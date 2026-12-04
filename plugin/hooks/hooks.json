@@ -1,0 +1,33 @@
+{
+  "description": "Records subagents and long background jobs into the project's monitor, reminds the coordinator of the owner's pending clicks, a dead button watcher and questions asked without a card, and while a gate runs refuses Bash commands that would kill the gate's processes or move the checkout it tests (git checkout/switch/reset --hard/merge/rebase/pull) (only in projects that have .claude/monitor.json).",
+  "hooks": {
+    "SessionStart": [
+      { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/record-agent.js\"", "timeout": 10 }] }
+    ],
+    "UserPromptSubmit": [
+      { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/session-guard.js\"", "timeout": 10 }] }
+    ],
+    "PreToolUse": [
+      { "matcher": "Agent|Task", "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/record-agent.js\"", "timeout": 10 }] },
+      { "matcher": "Bash", "hooks": [{ "type": "command", "command": "input=$(cat); case \"$input\" in *kill*) printf '%s' \"$input\" | node \"${CLAUDE_PLUGIN_ROOT}/hooks/guard-kill.js\" ;; esac", "timeout": 10 }] },
+      { "matcher": "Bash", "hooks": [{ "type": "command", "command": "input=$(cat); case \"$input\" in *checkout*|*switch*|*reset*|*merge*|*rebase*|*pull*) printf '%s' \"$input\" | node \"${CLAUDE_PLUGIN_ROOT}/hooks/guard-checkout.js\" ;; esac", "timeout": 10 }] }
+    ],
+    "PostToolUse": [
+      { "matcher": "Agent|Task|SendMessage|TaskStop|SubagentHandback", "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/record-agent.js\"", "timeout": 10 }] },
+      { "matcher": "Bash", "hooks": [{ "type": "command", "command": "input=$(cat); case \"$input\" in *run_in_background*) printf '%s' \"$input\" | node \"${CLAUDE_PLUGIN_ROOT}/hooks/session-guard.js\" ;; esac", "timeout": 10 }] },
+      { "matcher": "Monitor", "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/session-guard.js\"", "timeout": 10 }] }
+    ],
+    "PostToolUseFailure": [
+      { "matcher": "Agent|Task", "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/record-agent.js\"", "timeout": 10 }] }
+    ],
+    "SubagentStart": [
+      { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/record-agent.js\"", "timeout": 10 }] }
+    ],
+    "SubagentStop": [
+      { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/record-agent.js\"", "timeout": 10 }] }
+    ],
+    "Stop": [
+      { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/session-guard.js\"", "timeout": 10 }] }
+    ]
+  }
+}

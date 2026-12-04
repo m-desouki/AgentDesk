@@ -1,0 +1,63 @@
+// Keeps state/agents.json small: finished ("done") agents not updated for 24h move into
+// state/archive/agents-before-<YYYYMMDD>.json, and so do failed / stopped rows and "working" rows nobody updated for 7 days
+// (a lost stop event): by then the janitor ignores them too. Nothing is deleted.
+// The folder is <stateDir>/archive on purpose, not the project's archiveDir: the page counts the archived agents from there,
+// and existing projects already have their archives in it.
+// agent.js keeps writing to the same live file; both sides take the same lock (updateJson).
+//   node monitor/lib/archive-agents.js        run once, prints the counts
+const fs = require('fs');
+const path = require('path');
+const { updateJson, writeJsonAtomic } = require('./safe-write');
+
+const STATE = require('./config').loadConfig().stateDir;
+const FILE = path.join(STATE, 'agents.json');
+const ARCHIVE_DIR = path.join(STATE, 'archive');
+const KEEP_MS = 24 * 60 * 60 * 1000;
+const KEEP_UNFINISHED_MS = 7 * KEEP_MS;
+
+const archiveAgents = (now = Date.now()) => {
+  let moved = 0;
+  let kept = 0;
+  let file = '';
+  if (!fs.existsSync(FILE)) return { moved, kept, file };
+  updateJson(FILE, (agents) => {
+    const old = {};
+    for (const [id, a] of Object.entries(agents)) {
+      const at = Date.parse((a && (a.updatedAt || a.startedAt)) || 0) || 0;
+      if (!a || typeof a !== 'object') continue;
+      if (now - at > (a.status === 'done' ? KEEP_MS : KEEP_UNFINISHED_MS)) old[id] = a;
+    }
+    moved = Object.keys(old).length;
+    kept = Object.keys(agents).length - moved;
+    if (!moved) return undefined;
+    const d = new Date(now);
+    const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+    file = path.join(ARCHIVE_DIR, `agents-before-${stamp}.json`);
+    fs.mkdirSync(ARCHIVE_DIR, { recursive: true });
+    let prev = {};
+    try { prev = JSON.parse(fs.readFileSync(file, 'utf8')); } catch {}
+    // The archive is written (and fsynced) before the live file loses the entries.
+    writeJsonAtomic(file, { ...prev, ...old });
+    for (const id of Object.keys(old)) delete agents[id];
+    return agents;
+  });
+  return { moved, kept, file };
+};
+
+const archivedCount = () => {
+  let n = 0;
+  try {
+    for (const f of fs.readdirSync(ARCHIVE_DIR)) {
+      if (!/^agents-before-\d{8}\.json$/.test(f)) continue;
+      try { n += Object.keys(JSON.parse(fs.readFileSync(path.join(ARCHIVE_DIR, f), 'utf8'))).length; } catch {}
+    }
+  } catch {}
+  return n;
+};
+
+module.exports = { archiveAgents, archivedCount };
+
+if (require.main === module) {
+  const r = archiveAgents();
+  console.log(`archive-agents: moved ${r.moved}, kept ${r.kept}${r.file ? ` -> ${r.file}` : ''}`);
+}

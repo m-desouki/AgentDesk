@@ -1,0 +1,178 @@
+#!/usr/bin/env node
+// Cards the owner sees on the monitor, and the answers to the owner's button clicks. One JSON argument per call.
+//   card.js decision     '{"title":"…","summary":"…","options":[{"label":"…","effect":"…"}],"recommend":"…"}'
+//        creates a backlog decision (the "waiting on you" list) and fills its explanation; prints the new id
+//   card.js details      '{"id":"decision-12","summary":"…","options":[…],"recommend":"…"}'
+//        (re)writes the explanation of an existing decision / task / draft; a DRAFT-n also needs "title" (draft ids are reused)
+//   card.js suggestion-start '{"id":"DRAFT-3","title":"…"}'
+//        work starts on a suggestion: the draft becomes a task (backlog draft promote), so it leaves the suggestions list;
+//        prints the new task id. "title" is optional: when given it must be the draft's title (draft ids are reused)
+//   card.js action-open  '{"id":"renew-cert","title":"…","detail":"…","command":"…","risk":"…","question":false,"delegatable":true,"task":"TASK-12"}'
+//        a step the owner must do by hand (or a question that needs a typed answer)
+//   card.js action-done  '{"id":"renew-cert"}'
+//   card.js request-close '{"id":"<request id>","status":"picked|done|rejected","message":"…"}'
+//        every click gets a closing line: picked when work starts, then done or rejected.
+//        "picked" is a claim: a request that is already picked is refused, so two sessions never start the same work.
+//        An unknown id and a request that is already closed are refused too (repeating the same closing status is fine).
+const fs = require('fs');
+const path = require('path');
+const { execFileSync } = require('child_process');
+const { updateJson } = require('./lib/safe-write');
+const { closeRequest, RequestError, CLOSING_STATUSES } = require('./lib/requests');
+const { latestRequests } = require('./lib/open-requests');
+const { isClosedStatus, decisionStatus } = require('./lib/decisions');
+const config = require('./lib/config').loadConfigOrExit('card');
+
+const ITEM_ID = /^(TASK-\d{1,6}|DRAFT-\d{1,6}|decision-\d{1,6}|[\w.-]{1,64})$/;
+const USER_ACTION_ID = /^[\w.-]{1,64}$/;
+const REQUEST_ID = /^[0-9a-f]{8,32}$/;
+const DECISION_ID = /^decision-\d{1,6}$/;
+const MAX_MESSAGE = 300;
+
+class CardInputError extends Error {}
+
+const stateFile = (name) => path.join(config.stateDir, name);
+const requireText = (input, field) => {
+  if (typeof input[field] !== 'string' || !input[field].trim()) throw new CardInputError(`"${field}" is required`);
+  return input[field].trim();
+};
+
+const explanationOf = (input) => {
+  const options = input.options === undefined ? [] : input.options;
+  if (!Array.isArray(options) || options.some((o) => !o || typeof o.label !== 'string')) throw new CardInputError('"options" must be a list of { label, effect }');
+  return {
+    summary: requireText(input, 'summary'),
+    options: options.map((o) => ({ label: o.label, effect: String(o.effect || '') })),
+    recommendation: typeof input.recommend === 'string' ? input.recommend : String(input.recommendation || ''),
+    ...(typeof input.title === 'string' && input.title.trim() ? { title: input.title.trim() } : {}),
+  };
+};
+
+const writeDetails = (id, input) => {
+  if (!ITEM_ID.test(id)) throw new CardInputError(`invalid id ${JSON.stringify(id)}`);
+  if (/^DRAFT-/.test(id) && !input.title) throw new CardInputError('a DRAFT explanation needs "title" (the draft\'s exact title): draft ids are reused');
+  updateJson(stateFile('details.json'), (details) => { details[id] = explanationOf(input); });
+};
+
+// The backlog CLI is the only writer of backlog files.
+const backlog = (args) => {
+  try { return execFileSync('backlog', args, { cwd: config.repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }); }
+  catch (e) {
+    if (e.code === 'ENOENT') throw new CardInputError('the `backlog` CLI is not installed; decisions, tasks and suggestions live in the project backlog');
+    throw new CardInputError(`backlog ${args.slice(0, 2).join(' ')} failed: ${String(e.stderr || e.stdout || e.message).trim().split('\n')[0]}`);
+  }
+};
+
+// Its output names the new id ("decision-12").
+const createBacklogDecision = (title) => {
+  // the title is one argument of the backlog CLI: one that starts with a dash would be read as an option
+  if (title.startsWith('-')) throw new CardInputError('a decision title cannot start with "-" (the backlog CLI would read it as an option); start it with a word');
+  const output = backlog(['decision', 'create', title, '--plain']);
+  const id = (/decision-\d+/i.exec(output) || [])[0];
+  if (!id) throw new CardInputError(`backlog created the decision but printed no id: ${output.trim().slice(0, 200)}`);
+  return id.toLowerCase();
+};
+
+// Work starts on a suggestion: `backlog draft promote` turns the draft into a task, so the draft is gone from the suggestions
+// list in the same step. The CLI does not print the new task's id; it is the task file that was not there before.
+const DRAFT_ID = /^DRAFT-\d{1,6}$/;
+const taskFileIds = () => {
+  try { return fs.readdirSync(path.join(config.backlogDir, 'tasks')).map((name) => (/^task-(\d+(?:\.\d+)*)\b/i.exec(name) || [])[1]).filter(Boolean); }
+  catch { return []; }
+};
+const startSuggestion = (input) => {
+  const id = requireText(input, 'id').toUpperCase();
+  if (!DRAFT_ID.test(id)) throw new CardInputError(`invalid suggestion id ${JSON.stringify(input.id)} (expected DRAFT-n)`);
+  const title = ((/^Task DRAFT-\d+ - (.*)$/im.exec(backlog(['draft', 'view', id, '--plain'])) || [])[1] || '').trim();
+  if (!title) throw new CardInputError(`no draft ${id} (already promoted or archived?)`);
+  const expected = typeof input.title === 'string' ? input.title.trim() : '';
+  if (expected && expected !== title) throw new CardInputError(`${id} is now «${title}», not «${expected}» (draft ids are reused): nothing was changed`);
+  const before = new Set(taskFileIds());
+  backlog(['draft', 'promote', id]);
+  const created = taskFileIds().filter((number) => !before.has(number));
+  if (created.length !== 1) return `suggestion ${id} «${title}» was promoted to a task and left the suggestions list (new task id not found: see \`backlog task list\`)`;
+  return `suggestion ${id} «${title}» is now TASK-${created[0]} and left the suggestions list`;
+};
+
+// Safety net (docs/KNOWN-ISSUES.md, 8): the server sets a decision's status when the owner clicks. If that write did not
+// happen (an older server, a backlog CLI it could not run), closing the click as done must not leave the decision open.
+// Returns what to add to the note; a decision that is already closed, in any words, is left as it is.
+const settleDecisionOf = (requestId) => {
+  let text = '';
+  try { text = fs.readFileSync(stateFile('requests.jsonl'), 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+  const request = latestRequests(text).find((row) => row.id === requestId);
+  if (!request || request.type !== 'decide' || !DECISION_ID.test(String(request.target)) || !['accepted', 'rejected'].includes(request.choice)) return '';
+  const status = decisionStatus(config.backlogDir, request.target);
+  if (status === null || isClosedStatus(status)) return '';
+  try { backlog(['decision', 'edit', request.target, '-s', request.choice]); }
+  catch (e) {
+    if (!(e instanceof CardInputError)) throw e;
+    throw new CardInputError(`request ${requestId} is marked done, but ${request.target} is still "${status}": ${e.message}. Close it: backlog decision edit ${request.target} -s ${request.choice}`);
+  }
+  return `; ${request.target} was still "${status}" and is now ${request.choice}`;
+};
+
+const VERBS = {
+  decision: (input) => {
+    const title = requireText(input, 'title');
+    explanationOf(input); // reject a bad explanation before the backlog file exists
+    const id = createBacklogDecision(title);
+    writeDetails(id, { ...input, title: undefined });
+    return `decision ${id} created with its explanation`;
+  },
+  details: (input) => {
+    writeDetails(requireText(input, 'id'), input);
+    return `details saved for ${input.id}`;
+  },
+  'suggestion-start': startSuggestion,
+  'action-open': (input) => {
+    const id = requireText(input, 'id');
+    if (!USER_ACTION_ID.test(id) || /^(task|decision|draft)-/i.test(id)) throw new CardInputError(`invalid user-action id ${JSON.stringify(id)}`);
+    const title = requireText(input, 'title');
+    updateJson(stateFile('user-actions.json'), (actions) => {
+      // The page shows a card only when id equals its key, status is "open" and createdAt is set.
+      actions[id] = {
+        id, title, detail: String(input.detail || ''), command: String(input.command || ''), risk: String(input.risk || ''),
+        ...(input.question ? { kind: 'question' } : {}), ...(/^TASK-\d{1,6}$/i.test(String(input.task || '')) ? { task: String(input.task).toUpperCase() } : {}), delegatable: input.delegatable !== false, status: 'open',
+        createdAt: actions[id]?.createdAt || new Date().toISOString(),
+      };
+    });
+    return `user action ${id} is open`;
+  },
+  'action-done': (input) => {
+    const id = requireText(input, 'id');
+    let known = false;
+    updateJson(stateFile('user-actions.json'), (actions) => { known = Boolean(actions[id]); if (known) actions[id] = { ...actions[id], status: 'done', doneAt: new Date().toISOString() }; });
+    if (!known) throw new CardInputError(`no user action ${id}`);
+    return `user action ${id} closed`;
+  },
+  'request-close': (input) => {
+    const id = requireText(input, 'id');
+    if (!REQUEST_ID.test(id)) throw new CardInputError(`invalid request id ${JSON.stringify(id)}`);
+    if (!CLOSING_STATUSES.includes(input.status)) throw new CardInputError(`"status" must be one of ${CLOSING_STATUSES.join(', ')}`);
+    const message = String(input.message || '');
+    if ([...message].length > MAX_MESSAGE) throw new CardInputError(`"message" is over ${MAX_MESSAGE} characters`);
+    // who answers: the session id when the harness gives one, so a second session sees who already picked it
+    const by = typeof input.by === 'string' && input.by.trim() ? input.by.trim().slice(0, 64) : String(process.env.CLAUDE_SESSION_ID || '').slice(0, 64);
+    let note;
+    try { note = closeRequest(stateFile('requests.jsonl'), { id, status: input.status, message, by }).note; }
+    catch (e) { if (e instanceof RequestError) throw new CardInputError(e.message); throw e; }
+    return input.status === 'done' ? note + settleDecisionOf(id) : note;
+  },
+};
+
+const main = () => {
+  const [verb, json] = process.argv.slice(2);
+  if (!VERBS[verb]) throw new CardInputError(`usage: card.js <${Object.keys(VERBS).join('|')}> '<json>'`);
+  let input;
+  try { input = JSON.parse(json || ''); } catch { throw new CardInputError('the argument must be one JSON object'); }
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new CardInputError('the argument must be one JSON object');
+  console.log(`card: ${VERBS[verb](input)}`);
+};
+
+try { main(); }
+catch (e) {
+  if (!(e instanceof CardInputError)) throw e;
+  console.error(`card: ${e.message}`);
+  process.exit(1);
+}

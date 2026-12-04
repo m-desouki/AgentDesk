@@ -1,0 +1,7 @@
+node_modules/
+.monitor/
+*.log
+*.bak*
+.DS_Store
+.export-deny
+*-E

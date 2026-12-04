@@ -1,0 +1,28 @@
+# Changelog
+
+All notable changes. Versions follow [semantic versioning](https://semver.org); while the version is below 1.0 a minor release may change behaviour.
+
+## 0.2.28 (2026-12-04)
+
+First public release.
+
+### Changed
+
+- Test fixtures use neutral user names and made-up commit ids; the known-issues notes describe each fix in words.
+
+## 0.2.x
+
+- Live operations table with progress, ETA and a stall signal for silent agents.
+- Gates: browser lock, one full gate at a time, load wait, checkout and kill guards, event lines for the Monitor tool, a usual time learned from past runs, optional low-priority test commands.
+- Decisions with one button per option, notes on open cards, and clicks that settle a card at once.
+- Session guard hook: pending clicks, a dead button watcher and unanswered questions are raised by the harness.
+- Background jobs and deploys get their own rows; the where chip shows this machine or a remote host (`remoteHosts`).
+- Header internet ping, a scheduler drawer with a learned tab, lucide line icons throughout, and a lighter `/api/state`.
+
+## 0.2.0
+
+Renamed to **AgentDesk** and reworked the page into an operations and monitoring console (light and dark, English and Arabic).
+
+## 0.1.0
+
+First version as a separate plugin: one config, port and state folder per project; hooks that record subagents; an MCP server with the coordinator's tools; gates with a cache and locks; a janitor that closes only what the project started; token usage per model.

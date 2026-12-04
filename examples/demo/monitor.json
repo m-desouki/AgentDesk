@@ -1,0 +1,47 @@
+{
+  "name": "my-app",
+  "title": "Demo project - AgentDesk",
+  "port": 6400,
+  "language": "en",
+  "repo": ".",
+  "worktreesDir": "worktrees",
+  "mainBranch": "main",
+  "stateDir": ".monitor/state",
+  "archiveDir": ".monitor/archive",
+  "protectedPorts": [
+    6420
+  ],
+  "permanentWorktrees": [
+    "deploy"
+  ],
+  "gate": {
+    "lanes": {
+      "fast": {
+        "command": "npm run test:fast",
+        "usualSeconds": 40,
+        "requiresScript": "test:fast"
+      },
+      "full": {
+        "command": "npm test",
+        "usualSeconds": 300
+      }
+    },
+    "testDir": "test",
+    "testNames": "test-names.json"
+  },
+  "deploy": {
+    "backupPattern": "backups/my-app-before-deploy-{stamp}.sql.gz"
+  },
+  "janitor": {
+    "unscopedKinds": [
+      "chrome"
+    ],
+    "mainCheckoutGateOnly": true
+  },
+  "usage": {
+    "enabled": true
+  },
+  "pages": {
+    "map": "map.html"
+  }
+}

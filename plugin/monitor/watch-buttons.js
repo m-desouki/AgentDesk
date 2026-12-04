@@ -1,0 +1,139 @@
+// Button watcher: prints each new pending request from state/requests.jsonl.
+// Usage: node monitor/watch-buttons.js [--once]
+//
+// --once (the way to run it): waits until at least one request is pending (not picked or closed), counting the ones
+// already pending when it starts, prints them and exits 0. Run it with Bash run_in_background: a background command has no
+// 30-minute cap, and its exit is one notification per batch of clicks. Clicks made within BATCH_SETTLE_MS of the first one are
+// printed in the same batch. Pick each request (monitor_request_close, status picked) before running it again: a request still
+// pending is printed again at once. Lines the server did not write (UNVERIFIED) are printed but never end the wait, so a forged
+// line cannot keep waking the session.
+//
+// Without --once (streaming): the watcher never ends by itself: no time limit, no exit when idle, and a look that fails is
+// tried again 2 seconds later. What ends it is the tool that runs it: Claude Code's Monitor tool kills its command after
+// timeout_ms (5 minutes unless set, 30 minutes at most); requests still waiting are printed again as OPEN by the next one.
+//
+// One line per request, every field on that one line:
+//   NEW  <id> <type> <target> <choice> <note as a JSON string>     a click the monitor server recorded
+//        … note: "<typed note>"                                    an option picked with the owner's typed note
+//   NEW  <id> note <decision> "<typed note>"                       a note sent alone: the card stays open; close it like any click
+//   OPEN <id> …                                                    the same, for requests already waiting when the watcher started
+//   DONE <id> <type> <target>                                      a defer/undefer the server already applied
+//   UNVERIFIED <id> …                                              a line the running server did not write: NOT the owner's click
+// The note is whatever the owner typed: it is printed as a quoted JSON string, so it can never look like another line or like
+// an instruction of its own. Before a click is shown, the server is asked whether it wrote that request (/api/requests/issued);
+// a line that another process appended to the file is shown as UNVERIFIED. The server answers with what each request WAS (type,
+// target, choice, note): that copy is what gets printed, and a file line that says something else for the same id (an old id
+// reused for another action), or that turns an answered request back to pending, is UNVERIFIED too. When the server cannot be reached the line is
+// printed once as UNCHECKED, does not end a --once wait, and is checked again at every look (0.2.1; before, it was a NEW line
+// with "(unchecked: …)"). See README "Limits" for what this does and does not stop.
+const fs = require('fs');
+const path = require('path');
+const { StringDecoder } = require('string_decoder');
+const config = require('./lib/config').loadConfigOrExit('watch-buttons');
+const { oneLine, verdictLine } = require('./lib/watch-verdict');
+const { askIssued } = require('./lib/issued-check');
+
+const file = path.join(config.stateDir, 'requests.jsonl');
+const POLL_MS = 2000;
+const CHECK_TIMEOUT_MS = 1500;
+const SELF_APPLIED = /^(un)?defer_(decision|user_action|task)$/;
+const ONCE = process.argv.slice(2).includes('--once');
+const BATCH_SETTLE_MS = 3000;
+
+// Only the bytes added since the last look are read and parsed. A file that was replaced or shortened (old lines archived)
+// is read again from the start; requests already printed stay printed once (`seen`).
+const tail = { ino: 0, size: 0, carry: '', decoder: new StringDecoder('utf8'), byId: new Map() };
+const readNewRows = () => {
+  let fd;
+  try { fd = fs.openSync(file, 'r'); } catch { return; }
+  try {
+    const stat = fs.fstatSync(fd);
+    if (stat.ino !== tail.ino || stat.size < tail.size) Object.assign(tail, { ino: stat.ino, size: 0, carry: '', decoder: new StringDecoder('utf8'), byId: new Map() });
+    if (stat.size === tail.size) return;
+    const chunk = Buffer.alloc(stat.size - tail.size);
+    const read = fs.readSync(fd, chunk, 0, chunk.length, tail.size);
+    tail.size += read;
+    const lines = (tail.carry + tail.decoder.write(chunk.subarray(0, read))).split('\n');
+    tail.carry = lines.pop(); // a half-written last line waits for the next look
+    for (const line of lines) {
+      if (!line.trim()) continue;
+      let row;
+      try { row = JSON.parse(line); } catch { continue; }
+      if (!row || typeof row.id !== 'string') continue;
+      const before = tail.byId.get(row.id) || {};
+      // a request only ever moves pending -> picked -> closed: a later "pending" line for an answered id is not the server's
+      const answered = before.answered || (before.status !== undefined && before.status !== 'pending');
+      tail.byId.set(row.id, { ...before, ...row, answered, reopened: before.reopened || (answered && row.status === 'pending') });
+    }
+  } finally { fs.closeSync(fd); }
+};
+
+
+const askServer = (ids) => askIssued(config.port, ids, CHECK_TIMEOUT_MS);
+
+// Prints the rows; resolves to how many of them are real clicks to act on (not UNVERIFIED, not UNCHECKED).
+// While the server does not answer, a line is printed once as UNCHECKED and stays unseen: every later look asks again, and
+// once the server answers the line is printed with its real verdict (a NEW click, or UNVERIFIED).
+const seen = new Set();
+const shownUnchecked = new Set();
+const announce = async (label, rows) => {
+  if (!rows.length) return 0;
+  const ids = rows.map((row) => row.id).filter((id) => /^[0-9a-f]{8,32}$/.test(id));
+  const check = ids.length ? await askServer(ids) : { known: new Set() };
+  if (check.unreachable) {
+    for (const row of rows.filter((entry) => !shownUnchecked.has(entry.id))) { shownUnchecked.add(row.id); console.log(verdictLine(label, row, check)); }
+    return 0;
+  }
+  for (const row of rows) seen.add(row.id);
+  const lines = rows.map((row) => verdictLine(label, row, check));
+  for (const line of lines) console.log(line);
+  return lines.filter((line) => !line.startsWith('UNVERIFIED')).length;
+};
+
+// async: an error thrown while reading (the file is unreadable for a moment) is a failed look, not the end of the watcher
+const look = async (label) => {
+  readNewRows();
+  const rows = [...tail.byId.values()];
+  const pending = rows.filter((row) => row.type && row.status === 'pending' && !seen.has(row.id));
+  // Defer/undefer clicks are applied by the server and logged as done; they are printed too so the coordinator sees them.
+  const applied = rows.filter((row) => SELF_APPLIED.test(row.type || '') && row.status === 'done' && !seen.has(row.id));
+  for (const row of applied) { seen.add(row.id); if (label === 'NEW') console.log(`DONE ${oneLine(row.id)} ${oneLine(row.type)} ${oneLine(row.target)}`); }
+  return announce(label, pending);
+};
+
+// Heartbeat (lib/watcher-heartbeat.js): the session hooks tell the coordinator when no watcher is alive, so an expired one
+// is re-armed instead of clicks sitting unseen. Best effort: a heartbeat that cannot be written never stops the watcher.
+const heartbeat = require('./lib/watcher-heartbeat');
+const startedAt = new Date().toISOString();
+let lastBeat = 0;
+const beatNow = () => {
+  if (Date.now() - lastBeat < heartbeat.HEARTBEAT_EVERY_MS) return;
+  lastBeat = Date.now();
+  try { heartbeat.beat(config.stateDir, { startedAt }); } catch { /* the state folder is unwritable for a moment */ }
+};
+// the heartbeat goes first, then the signal is raised again: the process still ends by that signal, as before
+for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.once(signal, () => { heartbeat.clear(config.stateDir); process.kill(process.pid, signal); });
+// a normal end (a --once batch printed): the record stays with its exit time, so the hooks give the coordinator a moment to re-arm
+process.on('exit', () => heartbeat.markExited(config.stateDir));
+
+const stream = () => {
+  look('OPEN').catch(() => {}).finally(() => { setInterval(() => { beatNow(); look('NEW').catch(() => {}); }, POLL_MS); });
+};
+
+// --once: the heartbeat keeps going while it waits, so the session hooks count it as a live watcher. It ends by letting the
+// event loop empty (process.exit could cut stdout short when it is a pipe) and the exit handler marks the heartbeat as exited.
+const waitForBatch = async () => {
+  let found = await look('OPEN').catch(() => 0);
+  const timer = setInterval(beatNow, POLL_MS);
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  if (!found) {
+    while (!found) { await sleep(POLL_MS); found = await look('NEW').catch(() => 0); }
+    await sleep(BATCH_SETTLE_MS); // the owner often clicks a few cards in a row: one wake-up for all of them
+    await look('NEW').catch(() => 0);
+  }
+  clearInterval(timer);
+  process.exitCode = 0;
+};
+
+beatNow();
+if (ONCE) waitForBatch(); else stream();

@@ -1,0 +1,368 @@
+// Pure rules for the service janitor. No process, file or network access in here: everything takes plain data,
+// so the tests can feed fake process lists. monitor/janitor.js does the real inventory and the real kills.
+const path = require('path');
+
+// The only I/O-free input is the project config, read once: the rules below are scoped to this one project.
+const config = require('./config').loadConfig();
+const PROJECT_ROOT = config.root;
+const MAIN_APP = config.repo; // the main checkout: gates start their own servers, nobody else should run one here
+const PROTECTED_PORTS = config.protectedPorts; // this project's monitor, plus whatever the project lists (a backlog board, say)
+// Kinds that cannot always be tied to a folder (a headless Chrome on a temp profile whose driver died, simulators, emulators).
+// They are only ever closed with PROOF that this project started them: a live ancestor inside the project root, or an entry in
+// the project's claims registry (lib/janitor-claims.js: recorded while the ancestor was still alive, or claimed by hand).
+// A project that lists a kind here lets the registry count for it (and gets simulators looked at); without proof the verdict is
+// UNSURE: reported, never closed. A kind that is not listed is PROTECTED unless a live ancestor is inside the project.
+const UNSCOPED_KINDS = config.janitor.unscopedKinds;
+// true: only gates run a dev server in the main checkout, so a leftover there is closed whatever its age (janitor.mainCheckoutGateOnly).
+const MAIN_GATE_ONLY = config.janitor.mainCheckoutGateOnly;
+const OPEN_AGENT_MAX_SECONDS = 7 * 24 * 3600; // an unfinished agent row older than this no longer blocks anything
+const YOUNG_SECONDS = 10 * 60; // anything younger is assumed to be in use
+const SIM_MAX_SECONDS = 30 * 60; // simulators/emulators older than this need an agent that mentions them
+const STALE_AGENT_SECONDS = 6 * 3600; // a "working" agent not updated for this long is treated as abandoned (ASK, never kill)
+const SIM_WORDS = require('./i18n-safe').match.simulator; // the word in either language
+const WORKTREES_DIR = config.worktreesDir;
+const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const TASK_IN_PATH = new RegExp(`${escapeRegExp(WORKTREES_DIR)}/(TASK-\\d+)(?:/|$)`);
+const TASK_IN_ARGS = /\b(TASK-\d+)\b/;
+
+const parseEtime = (text) => {
+  const m = /^(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)$/.exec(String(text).trim());
+  if (!m) return 0;
+  const [, d = 0, h = 0, min, s] = m;
+  return ((Number(d) * 24 + Number(h)) * 60 + Number(min)) * 60 + Number(s);
+};
+
+// Output of: ps -axo pid=,ppid=,etime=,%cpu=,user=,command=
+const parsePs = (text) => text.split('\n').map((line) => {
+  const m = /^\s*(\d+)\s+(\d+)\s+(\S+)\s+([\d.]+)\s+(\S+)\s+(.*)$/.exec(line);
+  return m ? { pid: Number(m[1]), ppid: Number(m[2]), etimeSec: parseEtime(m[3]), cpu: Number(m[4]), user: m[5], command: m[6] } : null;
+}).filter(Boolean);
+
+const CHROME_DRIVER_MAX_SECONDS = 30 * 60; // a task-less headless Chrome whose driver process is still alive is kept this long
+// Broad on purpose: used only to PROTECT (a gate, its whole tree and its ancestors). A false match protects too much, never too little.
+const GATE_MENTION = /(?:monitor\/|\s)verify(?:\.next)?\.js(?:\s|$)/;
+
+const SHELL = /^(?:ba|z|da)?sh$/;
+const NODE_VALUE_OPTS = new Set(['-r', '--require', '--import', '--loader', '--experimental-loader', '-C', '--conditions']);
+const scriptPattern = (scripts) => (scripts.length ? new RegExp(`(?:^|/)(?:${scripts.map(escapeRegExp).join('|')})$`) : /(?!)/);
+const FIXTURE_SCRIPT = scriptPattern(config.janitor.fixtureScripts);
+const NEXT_LAUNCHER_SCRIPT = scriptPattern(config.janitor.nextLauncherScripts);
+const PLUMBING_SCRIPT = scriptPattern(['npm-cli.js', 'npx-cli.js', ...config.janitor.plumbingScripts]);
+const NEXT_KINDS = { dev: 'next-dev', build: 'next-build', start: 'next-start' };
+// Every service kind classify() can name (plus 'sim', found by simctl): what janitor.js --kinds accepts.
+const SERVICE_KINDS = ['sim', 'emulator', 'fixture', 'chrome', ...Object.values(NEXT_KINDS), 'node-test', 'meili'];
+const TEMP_DIR = /^(?:\/private)?\/(?:var\/folders\/|tmp\/|tmp$)|\/T\//;
+const baseName = (token) => token.slice(token.lastIndexOf('/') + 1);
+const isShellLed = (command) => /^(?:\S*\/)?(?:(?:ba|z|da)?sh|node|claude|npm|npx|env|timeout)\s/.test(command);
+
+const hasTempUserDataDir = (command) => {
+  const m = /--user-data-dir=(\S+)/.exec(command);
+  return Boolean(m) && TEMP_DIR.test(m[1]);
+};
+
+// node [options] <script> ...: the kind comes from the options before the script (`--test`) or from the script itself.
+// Text after the script (a prompt, a grep pattern) never counts.
+const classifyNode = (tokens) => {
+  let isTest = false;
+  for (let i = 1; i < tokens.length; i++) {
+    const t = tokens[i];
+    if (t === '--test' || t.startsWith('--test-')) { isTest = true; continue; }
+    if (NODE_VALUE_OPTS.has(t)) { i++; continue; }
+    if (t.startsWith('-')) continue;
+    if (isTest) return 'node-test';
+    if (/(?:^|\/)monitor\/verify(?:\.next)?\.js$/.test(t)) return 'gate';
+    if (FIXTURE_SCRIPT.test(t)) return 'fixture';
+    // a project's own launcher that runs Next in-process (`npm run dev` = `node scripts/start-next.js --dev`)
+    if (NEXT_LAUNCHER_SCRIPT.test(t)) return tokens.slice(i + 1).includes('--dev') ? 'next-dev' : 'next-start';
+    if (/(?:^|\/)next$/.test(t)) return NEXT_KINDS[tokens[i + 1]] || null;
+    return null;
+  }
+  return isTest ? 'node-test' : null;
+};
+
+const classifyTokens = (tokens, depth = 0) => {
+  const exe = baseName(tokens[0] || '');
+  if (exe === 'node') return classifyNode(tokens);
+  if (exe === 'next-server') return 'next-start'; // process title of the server `next dev` / `next start` spawns; promoted to next-dev in candidates()
+  if (exe === 'next') return NEXT_KINDS[tokens[1]] || null;
+  if (exe === 'npx' || exe === 'npm') {
+    const rest = tokens.slice(1).filter((t) => t !== 'exec' && t !== '--');
+    return rest[0] === 'next' ? NEXT_KINDS[rest[1]] || null : null;
+  }
+  // `sh -c <one direct command>` only. A wrapper that sources, cds or evals first (a Claude Bash call, a coordinator script) is not a
+  // service: its children are judged on their own.
+  if (SHELL.test(exe) && tokens[1] === '-c' && depth < 2) return classifyTokens(tokens.slice(tokens[2] === 'exec' ? 3 : 2), depth + 1);
+  return null;
+};
+
+// Which kind of service is this process, or null. The executable decides, never a word that merely appears in the arguments
+// (an agent prompt or a shell wrapper that mentions "next dev" / "node --test" must not match).
+// Real browsers (no --headless, or a profile outside a temp dir) are never a service.
+const classify = (proc) => {
+  const { command } = proc;
+  const byExe = classifyTokens(command.trim().split(/\s+/));
+  if (byExe) return byExe;
+  if (isShellLed(command)) return null;
+  // executables whose path may contain spaces ("Google Chrome.app"): look at the text before the first flag
+  const head = command.split(/\s-/, 1)[0];
+  if (/qemu-system|\/emulator\/emulator|emulator64|(?:^|\/)emulator$/.test(head)) return 'emulator';
+  // playwright-core launches: --remote-debugging-pipe + a temp playwright profile
+  if (/chrom/i.test(head) && /--headless|--remote-debugging-pipe|playwright_chromiumdev_profile/.test(command) && hasTempUserDataDir(command)) return 'chrome';
+  // the Meilisearch the search tests start: loopback address, index in a temp dir
+  const db = /--db-path\s+(\S+)/.exec(command);
+  if (db && TEMP_DIR.test(db[1]) && /--http-addr\s+127\.0\.0\.1:\d+/.test(command) && /--no-analytics/.test(command)) return 'meili';
+  return null;
+};
+
+const taskOf = (proc) => {
+  const fromCwd = TASK_IN_PATH.exec(proc.cwd || '');
+  if (fromCwd) return fromCwd[1];
+  const fromCmd = TASK_IN_PATH.exec(proc.command) || (proc.kind === 'gate' && TASK_IN_ARGS.exec(proc.command));
+  return fromCmd ? fromCmd[1] : '';
+};
+
+// Started inside this project: its own cwd or command line names the project root, or (startedInProject) an ancestor's does.
+// Relative invocations such as `node ../../monitor/verify.js` still have a project cwd.
+const inProject = (proc, root = PROJECT_ROOT) => proc.cwd === root || (proc.cwd || '').startsWith(`${root}/`) || proc.command.includes(`${root}/`)
+  || Boolean(proc.startedInProject);
+
+const isMainCheckout = (cwd) => cwd === MAIN_APP || (cwd || '').startsWith(`${MAIN_APP}/`);
+
+const byPid = (procs) => new Map(procs.map((p) => [p.pid, p]));
+
+const ancestorsOf = (pid, map) => {
+  const out = [];
+  for (let cur = map.get(pid); cur && cur.ppid > 0 && !out.includes(cur.ppid); cur = map.get(cur.ppid)) out.push(cur.ppid);
+  return out;
+};
+
+const descendantsOf = (rootPids, procs) => {
+  const seen = new Set(rootPids);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const p of procs) {
+      if (seen.has(p.ppid) && !seen.has(p.pid)) { seen.add(p.pid); grew = true; }
+    }
+  }
+  return seen;
+};
+
+// The process that owns a service: its nearest ancestor that is not just plumbing (npm, `sh -c`, a test runner, another service).
+// 0 = orphaned: the chain reaches launchd, so whatever started it (a gate that was killed, a finished script) is gone.
+const isPlumbing = (proc) => {
+  const kind = classify(proc);
+  if (kind && kind !== 'gate') return true;
+  const tokens = proc.command.trim().split(/\s+/);
+  const exe = baseName(tokens[0]);
+  if (exe === 'npm' || exe === 'npx' || (SHELL.test(exe) && tokens[1] === '-c')) return true;
+  return exe === 'node' && PLUMBING_SCRIPT.test(tokens.find((t, i) => i > 0 && !t.startsWith('-')) || '');
+};
+const ownerOf = (pid, map) => {
+  for (const a of ancestorsOf(pid, map)) {
+    const anc = map.get(a);
+    if (a <= 1 || !anc) return 0;
+    if (!isPlumbing(anc)) return a;
+  }
+  return 0;
+};
+const isTerminalShell = (proc) => Boolean(proc) && /^-?(?:\S*\/)?(?:ba|z|fi)?sh(?:\s+-[il]+)*$/.test(proc.command.trim());
+
+// pids that must never be touched: the janitor and its ancestors, the monitor/board, the button watcher, the load logger and every gate
+// with its whole process tree
+const protectedPids = (procs, { ports = {}, selfPid = process.pid } = {}) => {
+  const map = byPid(procs);
+  const out = new Map();
+  const add = (pid, why) => { if (!out.has(pid)) out.set(pid, why); };
+  add(selfPid, 'janitor itself');
+  for (const a of ancestorsOf(selfPid, map)) add(a, 'janitor ancestor');
+  const gates = procs.filter((p) => GATE_MENTION.test(p.command)).map((p) => p.pid);
+  for (const pid of descendantsOf(gates, procs)) add(pid, 'running gate');
+  for (const g of gates) for (const a of ancestorsOf(g, map)) add(a, 'running gate');
+  for (const p of procs) {
+    if (/monitor\/server\.js/.test(p.command) || /\bbacklog\b.*\bbrowser\b/.test(p.command) || /(?:agentdesk|dockstrator)(?:\.js)?\s+(?:serve|start)\b/.test(p.command)) add(p.pid, 'monitor / backlog board');
+    if (/(?:hooks\/record-agent|mcp\/server)\.js/.test(p.command)) add(p.pid, 'monitor plugin');
+    if (/load-\d{8}\.log|load-logger|monitor\/load/.test(p.command)) add(p.pid, 'load logger');
+    if (/monitor\/janitor\.js/.test(p.command)) add(p.pid, 'janitor');
+    if (/monitor\/watch-buttons\.js/.test(p.command)) add(p.pid, 'button watcher');
+    if ((ports[p.pid] || []).some((port) => PROTECTED_PORTS.includes(port))) add(p.pid, `protected port ${(ports[p.pid]).find((x) => PROTECTED_PORTS.includes(x))}`);
+  }
+  return out;
+};
+
+// Fill kind/task/ports on every process worth looking at. Everything else is dropped.
+// A process with no worktree of its own (headless chrome, say) inherits the task of its nearest ancestor that has one.
+const candidates = (procs, { cwds = {}, ports = {} } = {}) => {
+  const map = byPid(procs);
+  const inherited = (p) => {
+    for (const a of ancestorsOf(p.pid, map)) {
+      const anc = map.get(a);
+      const task = anc && taskOf({ cwd: cwds[a] || '', command: anc.command, kind: classify(anc) });
+      if (task) return task;
+    }
+    return '';
+  };
+  return procs
+    .map((p) => ({ ...p, kind: classify(p), cwd: cwds[p.pid] || p.cwd || '', ports: ports[p.pid] || [] }))
+    .filter((p) => p.kind && p.kind !== 'gate')
+    .map((p) => (p.kind === 'next-start' && ancestorsOf(p.pid, map).some((a) => map.get(a) && classify(map.get(a)) === 'next-dev') ? { ...p, kind: 'next-dev' } : p))
+    .map((p) => {
+      const ownerPid = ownerOf(p.pid, map);
+      const startedInProject = ancestorsOf(p.pid, map).some((a) => map.get(a) && inProject({ cwd: cwds[a] || '', command: map.get(a).command }));
+      return { ...p, task: taskOf(p) || inherited(p), ownerPid, ownerIsTerminal: isTerminalShell(map.get(ownerPid)), startedInProject };
+    });
+};
+
+const agentAge = (agent, now) => (now - Date.parse(agent.updatedAt || agent.startedAt || 0)) / 1000;
+
+const agentRows = (agents) => Object.values(agents || {}).filter((a) => a && typeof a === 'object' && !Array.isArray(a));
+
+// agents.json -> { active: [working and fresh], open: [not done and not active: stale-working/failed/stopped] }
+// A row that is not an object is skipped (one null entry used to stop every janitor run). A row nobody touched for a week
+// (a lost stop event, an old failure) is history: it no longer makes its task "unfinished".
+const agentSets = (agents, now = Date.now()) => {
+  const list = agentRows(agents);
+  const active = list.filter((a) => a.status === 'working' && agentAge(a, now) < STALE_AGENT_SECONDS);
+  const open = list.filter((a) => a.status !== 'done' && !active.includes(a) && !(agentAge(a, now) > OPEN_AGENT_MAX_SECONDS));
+  return { active, open };
+};
+
+const mentionsSim = (agents) => agents.some((a) => SIM_WORDS.test(a.note || ''));
+
+// verdict for one service: { action: 'KEEP'|'ASK'|'CLOSE'|'PROTECTED'|'UNSURE', why }
+//   UNSURE = nothing proves this project started it: reported, never closed (it may be another project's or the owner's).
+// A service whose owner is an interactive terminal was typed by a person: it is never closed, only asked about.
+const decide = (svc, ctx) => {
+  const verdict = decideUnowned(svc, ctx);
+  if (verdict.action === 'CLOSE' && svc.ownerIsTerminal) return { action: 'ASK', why: `started from a terminal (${verdict.why})` };
+  return verdict;
+};
+
+const decideUnowned = (svc, ctx) => {
+  const { protectedMap, agents, runningGateTasks = [], mainGateAgeSec = null, now = Date.now(), currentUser } = ctx;
+  const { active, open } = agentSets(agents, now);
+  const prot = protectedMap.get(svc.pid);
+  if (prot) return { action: 'PROTECTED', why: prot };
+  if (svc.ports.some((p) => PROTECTED_PORTS.includes(p))) return { action: 'PROTECTED', why: 'protected port' };
+  if (currentUser && svc.user && svc.user !== currentUser) return { action: 'PROTECTED', why: 'not owned by current user' };
+  if (!inProject(svc)) {
+    if (!UNSCOPED_KINDS.includes(svc.kind)) return { action: 'PROTECTED', why: 'not from this project' };
+    if (!svc.claimed) return { action: 'UNSURE', why: 'no proof this project started it: left alone' };
+  }
+  if (svc.kind === 'next-dev' && isMainCheckout(svc.cwd)) {
+    if (!MAIN_GATE_ONLY) {
+      // the main checkout is where people work: a dev server there is somebody's, never closed on a rule
+      if (svc.ownerPid) return { action: 'KEEP', why: 'dev server in the main checkout, its starter is still running' };
+      if (svc.etimeSec < YOUNG_SECONDS) return { action: 'KEEP', why: 'younger than 10 min' };
+      return { action: 'ASK', why: 'dev server in the main checkout, its starter is gone' };
+    }
+    // gate-only main checkout: a `next dev` there is a leftover whatever its age, gates start their own (those are protected as
+    // gate descendants). Only one that started after a running MAIN gate did is spared, since it may be that gate's own server.
+    if (svc.ownerIsTerminal) return { action: 'ASK', why: 'next dev in the main checkout, started from a terminal' };
+    if (mainGateAgeSec !== null && svc.etimeSec <= mainGateAgeSec) return { action: 'KEEP', why: 'started during a running MAIN gate' };
+    return { action: 'CLOSE', why: 'next dev in the main checkout, no gate owns it' };
+  }
+  // a test run is kept while whatever started it is alive; a tree whose gate/agent died (npm and sh still above it) is an orphan
+  if (svc.kind === 'node-test' && svc.ownerPid) return { action: 'KEEP', why: 'has a live parent' };
+  if (svc.etimeSec < YOUNG_SECONDS) return { action: 'KEEP', why: 'younger than 10 min' };
+  if (svc.task && runningGateTasks.includes(svc.task)) return { action: 'KEEP', why: `gate running for ${svc.task}` };
+
+  if (svc.kind === 'sim' || svc.kind === 'emulator') {
+    if (mentionsSim(active) && svc.etimeSec < SIM_MAX_SECONDS) return { action: 'KEEP', why: 'an active agent mentions simulator' };
+    if (mentionsSim(active)) return { action: 'ASK', task: active.find((a) => SIM_WORDS.test(a.note || '')).task, why: 'up >30 min while an agent mentions it' };
+    const stale = open.find((a) => SIM_WORDS.test(a.note || ''));
+    if (stale) return { action: 'ASK', task: stale.task, why: `agent ${stale.id} (${stale.status}) mentions it` };
+    return { action: 'CLOSE', why: 'no active agent mentions simulator/emulator' };
+  }
+
+  if (svc.task) {
+    if (active.some((a) => a.task === svc.task)) return { action: 'KEEP', why: `active agent on ${svc.task}` };
+    const stale = open.find((a) => a.task === svc.task);
+    if (stale) return { action: 'ASK', task: svc.task, why: `agent ${stale.id} is ${stale.status}, not done` };
+    return { action: 'CLOSE', why: `${svc.task} has no active agent or gate` };
+  }
+  // a browser nobody can attribute to a task, but whose driver script is still running, is probably in use (a review from the repo root)
+  if (svc.kind === 'chrome' && svc.ownerPid && svc.etimeSec < CHROME_DRIVER_MAX_SECONDS) return { action: 'KEEP', why: 'its driver process is still running (<30 min)' };
+  // no task id to tie it to, but agents are at work: it may be one of theirs (a `next dev` on a fix/… branch). Ask, never close (0.2.1).
+  if (active.length) return { action: 'ASK', why: `no task id, but ${active.length} agent${active.length === 1 ? ' is' : 's are'} working (${active.slice(0, 3).map((a) => a.id).join(', ')}): it may be theirs` };
+  return { action: 'CLOSE', why: 'no task, no gate, no working agent, older than 10 min' };
+};
+
+// Build the full plan. `sims` = [{udid, name, etimeSec, cpu}] already parsed from simctl, `gates` = parsed gate processes.
+// claims = { pids: Set of process ids, udids: Set of simulator ids } this project provably started (lib/janitor-claims.js).
+const plan = ({ procs, cwds, ports, agents, sims = [], gateTasks = [], selfPid, currentUser, now = Date.now(), claims = {} }) => {
+  const claimedPids = claims.pids || new Set();
+  const claimedUdids = claims.udids || new Set();
+  const protectedMap = protectedPids(procs, { ports, selfPid });
+  const gateProcTasks = procs.filter((p) => GATE_MENTION.test(p.command)).map((p) => (TASK_IN_ARGS.exec(p.command) || [])[1]).filter(Boolean);
+  const runningGateTasks = [...new Set([...gateProcTasks, ...gateTasks])];
+  // strict here (a real `node …verify.js` process): a wrapper script that only mentions verify.js can be hours old and would spare every leftover
+  const mainGates = procs.filter((p) => classify(p) === 'gate' && !TASK_IN_ARGS.test(p.command));
+  const mainGateAgeSec = mainGates.length ? Math.max(...mainGates.map((p) => p.etimeSec)) : null;
+  const items = candidates(procs, { cwds, ports }).map((p) => ({ ...p, claimed: claimedPids.has(p.pid) }));
+  const simItems = sims.map((s) => ({ kind: 'sim', pid: 0, ppid: 0, ownerPid: 0, user: currentUser, cwd: '', ports: [], task: '', command: `simulator ${s.name} ${s.udid}`, ...s, claimed: claimedUdids.has(s.udid) }));
+  return [...items, ...simItems].map((svc) => ({ ...svc, ...decide(svc, { protectedMap, agents, runningGateTasks, mainGateAgeSec, now, currentUser }) }));
+};
+
+// ---- Git worktrees under worktrees/ (pure: janitor.js reads git and the file times, this only decides) ----
+const MAIN_BRANCH = config.mainBranch;
+const PERMANENT_WORKTREES = config.permanentWorktrees; // checkouts that live forever (a deploy checkout, say)
+const WORKTREE_REMOVE_IDLE_SECONDS = 2 * 3600;
+const WORKTREE_ASK_IDLE_SECONDS = 24 * 3600;
+const TASK_IN_WORKTREE_NAME = /^(TASK-\d+)(?![\w])/;
+
+const worktreeTask = (name) => (TASK_IN_WORKTREE_NAME.exec(name) || [])[1] || '';
+
+// verdict for one worktree: { action: 'REMOVE'|'KEEP'|'ASK'|'PROTECTED', why, task, idleSec }
+// wt = { name, branch ('' when detached), locked, unmergedCount, changedCount (null = git could not tell), lastActivityMs,
+//        ignoredFiles: ignored paths that are not dependencies or build output (git removes ignored files without a word) }
+// REMOVE needs everything at once: merged into main, clean, nothing ignored worth keeping, on a branch, no agent or gate on its
+// TASK, idle for 2h.
+// Anything else is never removed; after 24h idle it becomes ASK so the coordinator can decide.
+const decideWorktree = (wt, { agents = {}, runningGateTasks = [], now = Date.now() } = {}) => {
+  const task = worktreeTask(wt.name);
+  const taskAgents = task ? agentRows(agents).filter((a) => a.task === task) : [];
+  const lastAgentMs = Math.max(0, ...taskAgents.map((a) => Date.parse(a.updatedAt || a.startedAt || 0) || 0));
+  const idleSec = Math.max(0, Math.floor((now - Math.max(wt.lastActivityMs || 0, lastAgentMs)) / 1000));
+  const verdict = (action, why) => ({ action, why, task, idleSec });
+  if (PERMANENT_WORKTREES.includes(wt.name)) return verdict('PROTECTED', 'permanent worktree');
+  if (wt.locked) return verdict('PROTECTED', 'locked with git worktree lock');
+  if (task && runningGateTasks.includes(task)) return verdict('KEEP', `gate running for ${task}`);
+  const { active, open } = agentSets(agents, now);
+  if (task && active.some((a) => a.task === task)) return verdict('KEEP', `active agent on ${task}`);
+  if (wt.unmergedCount === null || wt.changedCount === null) return verdict('KEEP', 'git could not read its state');
+
+  const blockers = [];
+  if (wt.unmergedCount > 0) blockers.push(`${wt.unmergedCount} commits not in ${MAIN_BRANCH}`);
+  if (wt.changedCount > 0) blockers.push(`${wt.changedCount} uncommitted or untracked files`);
+  const ignoredFiles = wt.ignoredFiles || [];
+  if (ignoredFiles.length) blockers.push(`${ignoredFiles.length} ignored files would be lost (${ignoredFiles.slice(0, 3).join(', ')}${ignoredFiles.length > 3 ? ', …' : ''})`);
+  if (!wt.branch) blockers.push('detached HEAD');
+  if (!task) blockers.push('no TASK id in its name');
+  const unfinishedAgent = open.find((a) => task && a.task === task);
+  if (unfinishedAgent) blockers.push(`agent ${unfinishedAgent.id} is ${unfinishedAgent.status}, not done`);
+  if (blockers.length) return verdict(idleSec > WORKTREE_ASK_IDLE_SECONDS ? 'ASK' : 'KEEP', blockers.join('; '));
+
+  if (idleSec < WORKTREE_REMOVE_IDLE_SECONDS) return verdict('KEEP', 'merged and clean, active in the last 2h');
+  return verdict('REMOVE', `merged into ${MAIN_BRANCH}, clean, no agent or gate, idle 2h+`);
+};
+
+// Ignored paths (`git status --porcelain --ignored`, the "!! path" lines) that are worth a question before a worktree goes:
+// everything except dependencies and build output (janitor.disposableIgnored: a name anywhere in the path).
+const DISPOSABLE_IGNORED = new Set(config.janitor.disposableIgnored);
+const keepWorthyIgnored = (statusText) => String(statusText || '').split('\n')
+  .filter((line) => line.startsWith('!! '))
+  .map((line) => line.slice(3).replace(/^"|"$/g, ''))
+  .filter((file) => !file.split('/').filter(Boolean).some((part) => DISPOSABLE_IGNORED.has(part)));
+
+const planWorktrees = (worktrees, ctx) => worktrees.map((wt) => ({ ...wt, ...decideWorktree(wt, ctx) }));
+
+// For the load logger: a macOS-safe count of agents and gates from a process list (pgrep -fc does not exist on macOS).
+// The shell command equivalent is: pgrep -f 'monitor/verify.js' | wc -l
+const countServices = (procs, { gates = /monitor\/verify(?:\.next)?\.js\s/, agents = /\bclaude\b.*(?:--output-format|--agent|stream-json)/ } = {}) => {
+  const real = procs.filter((p) => !/\b(?:pgrep|grep|ps)\b/.test(p.command.split(/\s+/, 1)[0]) && !/janitor/.test(p.command));
+  const count = (re) => real.filter((p) => re.test(p.command) && !/^(?:\/bin\/)?(?:ba|z)?sh -c\b/.test(p.command)).length;
+  return { agents: count(agents), gates: count(gates) };
+};
+
+module.exports = { SERVICE_KINDS, keepWorthyIgnored, agentRows, MAIN_GATE_ONLY, OPEN_AGENT_MAX_SECONDS, UNSCOPED_KINDS, WORKTREES_DIR, MAIN_BRANCH, PERMANENT_WORKTREES, WORKTREE_REMOVE_IDLE_SECONDS, WORKTREE_ASK_IDLE_SECONDS, worktreeTask, decideWorktree, planWorktrees, CHROME_DRIVER_MAX_SECONDS, GATE_MENTION, ownerOf, inProject, PROJECT_ROOT, MAIN_APP, isMainCheckout, PROTECTED_PORTS, YOUNG_SECONDS, SIM_MAX_SECONDS, STALE_AGENT_SECONDS, parseEtime, parsePs, classify, taskOf, protectedPids, candidates, agentSets, decide, plan, countServices, ancestorsOf, descendantsOf };

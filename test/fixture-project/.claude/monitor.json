@@ -1,0 +1,31 @@
+{
+  "name": "fixture",
+  "port": 6499,
+  "repo": "app",
+  "protectedPorts": [
+    6498
+  ],
+  "permanentWorktrees": [
+    "deploy"
+  ],
+  "gate": {
+    "lanes": {
+      "fast": {
+        "command": "npm run verify:fast",
+        "requiresScript": "verify:fast"
+      },
+      "full": {
+        "command": "npm run verify"
+      }
+    },
+    "testNames": "test-names.json"
+  },
+  "janitor": {
+    "unscopedKinds": [
+      "chrome",
+      "sim",
+      "emulator"
+    ],
+    "mainCheckoutGateOnly": true
+  }
+}

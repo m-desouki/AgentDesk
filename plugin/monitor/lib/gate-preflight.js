@@ -1,0 +1,58 @@
+// The gate's janitor pre-flight line (verify.js): what the janitor closed, or why it could not run.
+// Until 2026-11-29 a failed pre-flight printed only "skipped (exit 1)", which hid a janitor crash for ten days.
+const fs = require('fs');
+const path = require('path');
+const { redact } = require('./redact');
+
+const STDERR_LINES = 5;
+const STDERR_CHARS = 600;
+
+const lastLines = (text) => {
+  const lines = String(text || '').split('\n').map((line) => line.trim()).filter(Boolean).slice(-STDERR_LINES).join(' | ');
+  return redact(lines.length > STDERR_CHARS ? `…${lines.slice(-STDERR_CHARS)}` : lines);
+};
+
+// res: what spawnSync returned ({ status, signal, stdout, stderr, error })
+const describePreflight = (res) => {
+  if (res.error) return `janitor pre-flight failed (${redact(res.error.message)})`;
+  if (res.status === 0) {
+    const closed = String(res.stdout || '').split('\n').filter((line) => /^closed |^failed |^ASK /.test(line)).join('; ');
+    return `janitor pre-flight: ${closed || 'nothing to close'}`;
+  }
+  const why = lastLines(res.stderr);
+  return `janitor pre-flight failed (${res.signal ? `stopped by ${res.signal}` : `exit ${res.status}`})${why ? `: ${why}` : ''}`;
+};
+
+// A worktree made by `git worktree add` has no node_modules, so its gate died in half a second on "Cannot find module ...".
+// Before the lane runs: a target whose package.json declares dependencies but has no
+// node_modules gets a relative symlink to the main checkout's node_modules (the convention the project's worktrees already use);
+// when the main checkout has none either, the gate fails at once and says what to run.
+// Returns { ok, line }: line is '' when there was nothing to do.
+const declaresDependencies = (dir) => {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
+    return ['dependencies', 'devDependencies', 'optionalDependencies'].some((key) => pkg[key] && Object.keys(pkg[key]).length > 0);
+  } catch { return false; } // no package.json, or one that cannot be read: not ours to judge
+};
+const realOf = (dir) => { try { return fs.realpathSync(dir); } catch { return path.resolve(dir); } };
+const sameFile = (a, b) => { try { return fs.readFileSync(a, 'utf8') === fs.readFileSync(b, 'utf8'); } catch { return true; } };
+
+const ensureNodeModules = ({ target, mainRepo }) => {
+  if (!declaresDependencies(target)) return { ok: true, line: '' };
+  const link = path.join(target, 'node_modules');
+  if (fs.existsSync(link)) return { ok: true, line: '' };
+  let dangling = false;
+  try { fs.lstatSync(link); dangling = true; } catch { /* nothing there */ }
+  if (dangling) return { ok: false, line: `node_modules in ${target} is a broken link: remove it and run npm ci there, or link it to ${mainRepo}/node_modules` };
+  const mainModules = path.join(mainRepo, 'node_modules');
+  if (realOf(target) === realOf(mainRepo) || !fs.existsSync(mainModules)) {
+    return { ok: false, line: `${target} has no node_modules${realOf(target) === realOf(mainRepo) ? '' : ` and ${mainRepo} has none to link`}: run npm ci in ${target}` };
+  }
+  try { fs.symlinkSync(path.relative(target, mainModules), link, 'dir'); } catch (error) {
+    return { ok: false, line: `worktree has no node_modules and linking ${mainModules} failed (${redact(error.message)}): run npm ci in ${target}` };
+  }
+  const lockNote = sameFile(path.join(target, 'package-lock.json'), path.join(mainRepo, 'package-lock.json')) ? '' : ' (its package-lock.json differs from the main checkout: run npm ci there if a module is missing)';
+  return { ok: true, line: `worktree has no node_modules; linked to ${mainModules}${lockNote}` };
+};
+
+module.exports = { describePreflight, ensureNodeModules };

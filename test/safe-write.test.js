@@ -1,0 +1,128 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
+const { spawnSync } = require('child_process');
+const { tmpDir } = require('./helpers');
+const { updateJson, CorruptStateError } = require('../plugin/monitor/lib/safe-write');
+const { withFileLock, shortLockStale } = require('../plugin/monitor/lib/file-lock');
+const gateLock = require('../plugin/monitor/lib/gate-lock');
+
+const DEAD_PID = 2 ** 22 + 4321; // above the macOS pid range: never a live process
+
+test('L3: a lock left by a writer that died is taken over at once, not after a 3s wait', () => {
+  const file = path.join(tmpDir(), 'agents.json');
+  fs.writeFileSync(`${file}.lock`, JSON.stringify({ pid: DEAD_PID, at: new Date().toISOString() }));
+  const started = Date.now();
+  updateJson(file, (data) => { data.a = 1; });
+  assert.ok(Date.now() - started < 1000, 'no long wait');
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { a: 1 });
+  assert.equal(fs.existsSync(`${file}.lock`), false);
+});
+
+test('L3: a live holder is waited for, and an old-style empty lock only goes stale by age', () => {
+  const lock = path.join(tmpDir(), 'x.lock');
+  fs.writeFileSync(lock, JSON.stringify({ pid: process.pid, at: new Date().toISOString() }));
+  assert.throws(() => withFileLock(lock, () => 1, { waitMs: 120 }), /could not lock/);
+  assert.equal(fs.existsSync(lock), true, 'a live holder keeps its lock');
+  assert.equal(shortLockStale({ unreadable: true, ageMs: 500 }, 10000), false);
+  assert.equal(shortLockStale({ unreadable: true, ageMs: 10001 }, 10000), true);
+  assert.equal(shortLockStale({ holder: { pid: DEAD_PID }, ageMs: 5 }, 10000), true);
+});
+
+test('0.2.1: a lock whose holder is alive is not broken after 10 s, only after HELD_ALIVE_MAX_MS', () => {
+  const { HELD_ALIVE_MAX_MS } = require('../plugin/monitor/lib/file-lock');
+  const alive = () => true;
+  assert.equal(shortLockStale({ holder: { pid: 4242 }, ageMs: 30000 }, 10000, alive), false);
+  assert.equal(shortLockStale({ holder: { pid: 4242 }, ageMs: HELD_ALIVE_MAX_MS + 1 }, 10000, alive), true, 'a hung writer or a reused pid');
+  assert.equal(shortLockStale({ holder: { at: 'x' }, ageMs: 10001 }, 10000, alive), true, 'no pid: by age, as before');
+});
+
+test('L3: 20 processes updating one file lose no write', () => {
+  const file = path.join(tmpDir(), 'count.json');
+  const script = `const { updateJson } = require(${JSON.stringify(path.join(__dirname, '..', 'plugin', 'monitor', 'lib', 'safe-write.js'))}); updateJson(${JSON.stringify(file)}, (d) => { d[process.argv[1]] = true; });`;
+  const children = Array.from({ length: 20 }, (_unused, i) => require('child_process').spawn(process.execPath, ['-e', script, `w${i}`], { stdio: 'ignore' }));
+  return Promise.all(children.map((child) => new Promise((resolve) => child.on('close', resolve)))).then((codes) => {
+    assert.deepEqual(codes.filter((code) => code !== 0), []);
+    assert.equal(Object.keys(JSON.parse(fs.readFileSync(file, 'utf8'))).length, 20);
+  });
+});
+
+test('L4: a corrupt file is restored from its last good copy, with a feed warning, instead of starting empty', () => {
+  const dir = tmpDir();
+  const file = path.join(dir, 'agents.json');
+  fs.writeFileSync(path.join(dir, 'feed.jsonl'), '');
+  updateJson(file, (agents) => { agents.one = { status: 'working' }; });
+  updateJson(file, (agents) => { agents.two = { status: 'working' }; }); // .prev now holds { one }
+  fs.writeFileSync(file, '{"one": {"status": "wor'); // a broken hand edit
+  const next = updateJson(file, (agents) => { agents.three = { status: 'done' }; });
+  assert.deepEqual(Object.keys(next).sort(), ['one', 'three'], 'rows of the last good copy survive');
+  assert.equal(fs.readdirSync(dir).filter((name) => name.startsWith('agents.json.corrupt-')).length, 1);
+  const feed = fs.readFileSync(path.join(dir, 'feed.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+  assert.equal(feed.length, 1);
+  assert.equal(feed[0].kind, 'warn');
+});
+
+test('L4: a corrupt file with no good copy stops the write (and is reported once); a cache may reset', () => {
+  const dir = tmpDir();
+  const file = path.join(dir, 'checks.json');
+  fs.writeFileSync(path.join(dir, 'feed.jsonl'), '');
+  fs.writeFileSync(file, 'not json');
+  assert.throws(() => updateJson(file, (d) => { d.x = 1; }), CorruptStateError);
+  assert.throws(() => updateJson(file, (d) => { d.x = 1; }), CorruptStateError);
+  assert.equal(fs.readFileSync(file, 'utf8'), 'not json', 'the broken file is left for repair');
+  assert.equal(fs.readFileSync(path.join(dir, 'feed.jsonl'), 'utf8').trim().split('\n').length, 1, 'one warning, not one per attempt');
+  const cache = path.join(dir, 'gate-cache.json');
+  fs.writeFileSync(cache, 'not json');
+  assert.deepEqual(updateJson(cache, (d) => { d.k = 1; }, {}, { onCorrupt: 'reset' }), { k: 1 });
+});
+
+test('P4: with ps blocked, a gate lock of a live pid is trusted only while a gate could still be running', () => {
+  const blocked = { alive: () => true, startOf: () => '' };
+  const now = Date.now();
+  assert.equal(gateLock.holderAlive({ pid: 4242, procStart: 'x', at: new Date(now - 60 * 1000).toISOString() }, { ...blocked, now }), true);
+  assert.equal(gateLock.holderAlive({ pid: 4242, procStart: 'x', at: new Date(now - gateLock.MAX_UNVERIFIED_HOLD_MS - 1000).toISOString() }, { ...blocked, now }), false);
+  // ps answers: the start time decides, whatever the age
+  assert.equal(gateLock.holderAlive({ pid: 4242, procStart: 'A', at: new Date(now - 10 * 3600 * 1000).toISOString() }, { alive: () => true, startOf: () => 'A', now }), true);
+  assert.equal(gateLock.holderAlive({ pid: 4242, procStart: 'A', at: new Date(now).toISOString() }, { alive: () => true, startOf: () => 'B', now }), false);
+});
+
+test('H1: an over-long line is never cut silently; a locked request line is written whole', () => {
+  const { appendLine, MAX_LINE } = require('../plugin/monitor/lib/safe-write');
+  const file = path.join(tmpDir('agentdesk-append-'), 'log.jsonl');
+  const text = 'ن'.repeat(3000); // 6000 bytes
+  appendLine(file, { id: 'a', text });
+  appendLine(file, { id: 'b', comment: text }, { whole: true });
+  const [cut, whole] = fs.readFileSync(file, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+  assert.equal(cut.truncated, true, 'the cut line says so');
+  assert.ok(Buffer.byteLength(JSON.stringify(cut)) <= MAX_LINE);
+  assert.deepEqual(whole, { id: 'b', comment: text });
+});
+
+test('H1: a whole line after a half-written one starts on a line of its own', () => {
+  const { appendLine } = require('../plugin/monitor/lib/safe-write');
+  const file = path.join(tmpDir('agentdesk-append-'), 'requests.jsonl');
+  fs.writeFileSync(file, '{"id":"ok"}\n{"id":"half', 'utf8'); // a writer died mid-line
+  appendLine(file, { id: 'next', comment: 'ن'.repeat(3000) }, { whole: true });
+  const lines = fs.readFileSync(file, 'utf8').split('\n');
+  assert.deepEqual(lines.slice(0, 2), ['{"id":"ok"}', '{"id":"half']);
+  assert.equal(JSON.parse(lines[2]).id, 'next');
+  appendLine(file, { id: 'after' }, { whole: true });
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8').trim().split('\n').at(-1)).id, 'after', 'no empty line added after a whole one');
+  assert.equal(fs.readFileSync(file, 'utf8').split('\n').filter((line) => !line).length, 1, 'only the final newline');
+});
+
+test('H1: two processes adding long requests at once leave two whole lines', async () => {
+  const dir = tmpDir('agentdesk-requests-');
+  const file = path.join(dir, 'requests.jsonl');
+  const lib = path.join(__dirname, '..', 'plugin', 'monitor', 'lib', 'requests.js');
+  const startAt = Date.now() + 400;
+  const script = (n) => `const { addRequest } = require(${JSON.stringify(lib)}); while (Date.now() < ${startAt}) {}
+    addRequest(${JSON.stringify(file)}, { id: 'req-${n}', type: 'note', target: 'decision-${n}', comment: ${JSON.stringify(`${n}`.repeat(1) + 'ملاحظة '.repeat(2000))}, status: 'pending' }, { staleAfterHours: 6 });`;
+  const { spawn } = require('child_process');
+  const run = (n) => new Promise((resolve) => spawn(process.execPath, ['-e', script(n)], { stdio: 'inherit' }).on('close', resolve));
+  assert.deepEqual(await Promise.all([run(1), run(2)]), [0, 0]);
+  const rows = fs.readFileSync(file, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+  assert.deepEqual(rows.map((row) => row.id).sort(), ['req-1', 'req-2']);
+  for (const row of rows) assert.equal(row.comment.length, 1 + 'ملاحظة '.repeat(2000).length);
+});

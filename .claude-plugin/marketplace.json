@@ -1,0 +1,7 @@
+{
+  "name": "agentdesk-local",
+  "owner": { "name": "AgentDesk contributors" },
+  "plugins": [
+    { "name": "agentdesk", "source": "./plugin", "description": "Per-project coordinator monitor (enable it per project, never globally)." }
+  ]
+}

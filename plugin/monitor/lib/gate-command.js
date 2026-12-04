@@ -1,0 +1,148 @@
+// Does a shell command really START a MAIN gate, or does it only mention one?
+// background-jobs.js used to match /verify\.js\s+MAIN/ anywhere in the text, so `pgrep -f "verify.js MAIN"`, a grep of the gate log
+// or an `until ! pgrep ...` wait loop became a "MAIN gate" row and a false gate line in the feed.
+// This reads the command the way a shell would, roughly: quotes dropped, split into simple commands at && || ; | & and newlines,
+// leading VAR=value words, shell keywords and wrappers (cd is its own command; timeout, caffeinate, env, nice, nohup, npx...) skipped.
+// What is left must be node running verify.js with MAIN as its first argument, verify.js run directly, or `agentdesk gate MAIN`.
+// It reads text only: a guess for the monitor's rows, never a security check.
+const path = require('path');
+
+const KEYWORDS = new Set(['!', '(', '{', 'do', 'then', 'else', 'elif', 'while', 'until', 'if', 'time', 'exec', 'command', 'builtin']);
+// wrapper -> its options that take a value (the value is skipped with the option)
+const WRAPPERS = { timeout: ['-k', '-s', '--kill-after', '--signal'], gtimeout: ['-k', '-s'], caffeinate: ['-t', '-w'], env: ['-u', '-C', '-S'], nice: ['-n'], nohup: [], npx: ['-p', '--package'], sudo: ['-u'], sh: ['-o'], bash: ['-o'], zsh: ['-o'], dash: ['-o'] };
+const SKIPPABLE = /^-|^\d+(?:\.\d+)?[smhd]?$|^[A-Za-z_]\w*=/; // a flag, a duration or pid, an assignment
+const GATE_SCRIPT = /^verify(?:\.next)?\.js$/;
+const CLIS = new Set(['agentdesk', 'dockstrator']);
+
+const base = (word) => path.basename(word || '');
+// Operators split a command only OUTSIDE quotes: `grep -qE "verify.js (TASK-|MAIN)|deploy\.sh"` is one grep, not a pipe
+// that ends in a program called deploy.sh. Quotes and backslashes are dropped in place (PATH="/x:$PATH" stays one assignment
+// word); a backtick ends a word. Comments (`# don't wait`) and heredoc bodies are skipped, so an apostrophe in them opens no quote.
+// A deploy must never be missed: a command left inside an unterminated quote is read a second time quote-blind, and both readings count.
+const OPERATOR = /^(?:&&|\|\||[;|&\n])/;
+const HEREDOC = /^<<(-?)\s*(?:'([^'\n]+)'|"([^"\n]+)"|\\?([\w.-]+))/;
+const blindSplit = (text) => String(text || '').replace(/["'\\]/g, '').replace(/`/g, ' ').split(/&&|\|\||[;|&\n]/);
+const scanQuotes = (command) => {
+  const text = String(command || '').replace(/`/g, ' ');
+  const parts = [];
+  const pending = []; // heredoc delimiters waiting for their body, which starts after the next newline
+  let current = '';
+  let quote = '';
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quote) {
+      if (ch === quote) quote = '';
+      else if (ch === '\\' && quote === '"' && i + 1 < text.length) { i += 1; current += text[i]; }
+      else current += ch;
+      continue;
+    }
+    if (ch === '"' || ch === "'") { quote = ch; continue; }
+    if (ch === '\\') { i += 1; if (text[i] === '\n') current += ' '; continue; }
+    if (ch === '#' && (current === '' || /\s$/.test(current))) { while (i + 1 < text.length && text[i + 1] !== '\n') i += 1; continue; }
+    if (ch === '<' && text[i + 1] === '<' && text[i + 2] !== '<') {
+      const heredoc = HEREDOC.exec(text.slice(i));
+      if (heredoc) { pending.push({ word: heredoc[2] || heredoc[3] || heredoc[4], tabs: heredoc[1] === '-' }); i += heredoc[0].length - 1; continue; }
+    }
+    if (ch === '\n' && pending.length) {
+      parts.push(current); current = '';
+      for (const { word, tabs } of pending.splice(0)) {
+        for (;;) { // skip the body up to the delimiter line
+          const end = text.indexOf('\n', i + 1);
+          const line = text.slice(i + 1, end < 0 ? text.length : end);
+          i = end < 0 ? text.length : end;
+          if ((tabs ? line.replace(/^\t+/, '') : line) === word || end < 0) break;
+        }
+      }
+      continue;
+    }
+    const operator = OPERATOR.exec(text.slice(i, i + 2));
+    if (operator) { parts.push(current); current = ''; i += operator[0].length - 1; continue; }
+    current += ch;
+  }
+  parts.push(current);
+  return { parts, unterminated: Boolean(quote) };
+};
+const splitOutsideQuotes = (command) => {
+  try {
+    const { parts, unterminated } = scanQuotes(command);
+    return unterminated ? [...parts, ...blindSplit(command)] : parts;
+  } catch { return blindSplit(command); }
+};
+const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash']);
+const MAX_SHELL_DEPTH = 6;
+// `bash -lc "cd x && npm run deploy"`: the quoted program text of a shell is read again as commands of its own, as deep as it nests.
+const simpleCommands = (command, depth = 0) => splitOutsideQuotes(command).flatMap((segment) => {
+  const words = segment.split(/\s+/).filter(Boolean);
+  const shell = words.findIndex((word) => SHELLS.has(base(word)));
+  const script = depth < MAX_SHELL_DEPTH && shell >= 0 && /^-\w*c\w*$/.test(words[shell + 1] || '') ? words.slice(shell + 2).join(' ') : '';
+  return script ? [segment, ...simpleCommands(script, depth + 1)] : [segment];
+});
+const wordsOf = (segment) => segment.split(/\s+/).map((word) => word.replace(/^[({]+/, '')).filter(Boolean);
+
+// The words of a simple command from its real program on: assignments, keywords and wrappers (with their options) removed.
+const programWords = (words) => {
+  let at = 0;
+  for (;;) {
+    const word = words[at];
+    if (word === undefined) return [];
+    if (/^[A-Za-z_]\w*=/.test(word) || KEYWORDS.has(word)) { at += 1; continue; }
+    const takesValue = WRAPPERS[base(word)];
+    if (!takesValue) return words.slice(at);
+    at += 1;
+    while (words[at] !== undefined && SKIPPABLE.test(words[at])) at += takesValue.includes(words[at]) ? 2 : 1;
+  }
+};
+
+const firstArgument = (words) => words.find((word) => !word.startsWith('-'));
+
+const runsMainGate = (words) => {
+  const [program, ...rest] = programWords(words);
+  if (!program) return false;
+  const name = base(program);
+  if (GATE_SCRIPT.test(name)) return firstArgument(rest) === 'MAIN';
+  if (name === 'node' || name === 'nodejs') {
+    const script = rest.findIndex((word) => !word.startsWith('-'));
+    return script >= 0 && GATE_SCRIPT.test(base(rest[script])) && firstArgument(rest.slice(script + 1)) === 'MAIN';
+  }
+  if (CLIS.has(name)) return rest[0] === 'gate' && firstArgument(rest.slice(1)) === 'MAIN';
+  return false;
+};
+
+const startsMainGate = (command) => simpleCommands(command).some((segment) => runsMainGate(wordsOf(segment)));
+
+// Does a command really START a deploy? Same reading as the MAIN gate: `npm run deploy ...` (pnpm, yarn too), a deploy script
+// (deploy.js, deploy-x.sh ...) run directly or by node/python/a shell, or `agentdesk deploy-run`. A wait loop such as
+// `until ! pgrep -f "npm run deploy"` only mentions one (2026-11-29 12:19 it became a deploy row, then a false "deploy failed").
+const DEPLOY_SCRIPT = /^deploy(?:-[\w.]+)?\.(?:sh|js|mjs|cjs|py)$/;
+const PACKAGE_RUNNERS = new Set(['npm', 'pnpm', 'yarn']);
+const INTERPRETERS = /^(?:node|nodejs|python\d*(?:\.\d+)?)$/;
+
+const runsDeploy = (words) => {
+  const [program, ...rest] = programWords(words);
+  if (!program) return false;
+  const name = base(program);
+  if (DEPLOY_SCRIPT.test(name)) return true;
+  if (INTERPRETERS.test(name)) { const script = firstArgument(rest); return Boolean(script) && DEPLOY_SCRIPT.test(base(script)); }
+  if (PACKAGE_RUNNERS.has(name)) {
+    const run = rest.findIndex((word) => word === 'run' || word === 'run-script');
+    return run >= 0 && /^deploy\b/.test(firstArgument(rest.slice(run + 1)) || '');
+  }
+  if (CLIS.has(name)) return rest[0] === 'deploy-run';
+  return false;
+};
+
+const startsDeploy = (command) => simpleCommands(command).some((segment) => runsDeploy(wordsOf(segment)));
+
+// Does a command run one of the project's gate lanes directly (`npm run verify`, `npm run verify:fast`: gate.lanes[*].command), not through
+// verify.js? A task agent runs it in its own worktree; such a run once had no row. Compared word by word from the real
+// program on, so `npm run verify:fast` is not `npm run verify`, and `cd wt && npm run verify` and `timeout 600 npm run verify` both count.
+const runsLane = (words, laneWords) => {
+  const program = programWords(words).map((word) => word.replace(/^[({]+/, ''));
+  return laneWords.length > 0 && program.length >= laneWords.length && laneWords.every((word, i) => program[i] === word);
+};
+const startsLaneCommand = (command, laneCommands = []) => {
+  const lanes = laneCommands.map((lane) => wordsOf(String(lane || '').replace(/["'\\]/g, ''))).filter((words) => words.length);
+  return lanes.length > 0 && simpleCommands(command).some((segment) => lanes.some((laneWords) => runsLane(wordsOf(segment), laneWords)));
+};
+
+module.exports = { startsMainGate, startsDeploy, startsLaneCommand, simpleCommands, wordsOf, programWords };

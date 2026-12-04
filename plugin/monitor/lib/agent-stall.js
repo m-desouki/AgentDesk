@@ -1,0 +1,70 @@
+// The stall signal for a silent agent. Time since the agent's last activity is an absolute clock reading
+// (now minus lastActivity or the row's updatedAt), so a sleeping machine cannot pause it.
+//   quiet for half the timeout  -> 'warn' (amber badge: a long silence)
+//   quiet for the whole timeout -> 'bad'  (red badge, and one feed notice)
+// An agent inside a long tool call (`inTool`: a test run or a build writes nothing until it answers) is never flagged;
+// the coordinator's stall watcher gives it a longer limit of its own.
+const fs = require('fs');
+const crypto = require('crypto');
+const { lastActivityMs, isSilent } = require('./agent-activity');
+const { updateJson } = require('./safe-write');
+
+const MINUTE_MS = 60 * 1000;
+const STALL_TIMEOUT_MS = Math.max(1, Number(process.env.AGENTDESK_STALL_MIN) || 30) * MINUTE_MS;
+
+const stallOf = (agent, now = Date.now(), timeoutMs = STALL_TIMEOUT_MS) => {
+  if (!agent || agent.status !== 'working' || agent.inTool) return null;
+  const lastAt = lastActivityMs(agent);
+  if (!lastAt) return null;
+  const quietMs = Math.max(0, now - lastAt);
+  const level = quietMs >= timeoutMs ? 'bad' : quietMs >= timeoutMs / 2 ? 'warn' : null;
+  if (!level) return null;
+  return { level, quietMin: Math.floor(quietMs / MINUTE_MS), limitMin: Math.round(timeoutMs / MINUTE_MS) };
+};
+
+// An agent the monitor treats as gone ("silent", out of the live lists): only one inside a tool call that never answered, or a
+// row recorded by hand with no transcript. A transcript agent that is merely quiet stays working and wears the stall badge instead.
+const isPresumedGone = (agent, now = Date.now()) => isSilent(agent, now) && (Boolean(agent.inTool) || !agent.lastActivity);
+
+// The quiet spell an agent is in, named by the time it started from: new activity then another silence is a new spell.
+const spellOf = (agent) => new Date(lastActivityMs(agent)).toISOString();
+
+// The agents that crossed the timeout and have not been announced for their current spell.
+const stallNoticesDue = (agents, now = Date.now(), timeoutMs = STALL_TIMEOUT_MS, skip = () => false) => Object.entries(agents || {})
+  .filter(([, agent]) => stallOf(agent, now, timeoutMs)?.level === 'bad' && agent.stallNoticeFor !== spellOf(agent) && !skip(agent))
+  .map(([id, agent]) => ({ id, spell: spellOf(agent), agent, stall: stallOf(agent, now, timeoutMs) }));
+
+// Marks the due agents as announced (under the row lock) and returns the ones this call claimed.
+const claimNotices = (file, due) => {
+  const claimed = [];
+  updateJson(file, (current) => {
+    for (const notice of due) {
+      const row = current[notice.id];
+      if (!row || row.status !== 'working' || row.stallNoticeFor === notice.spell) continue;
+      current[notice.id] = { ...row, stallNoticeFor: notice.spell };
+      claimed.push(notice);
+    }
+  });
+  return claimed;
+};
+
+// One feed notice per stall. The claim is written first and the post comes after, one agent at a time: a failed post loses that
+// notice rather than repeating it on every sweep. `describe(notice)` gives the text; `post(entry)` appends it to the feed.
+// `skip(agent)` leaves out rows that need no notice (ended, or their task is finished). Returns the ids announced.
+const announceStalls = ({ file, now = Date.now(), describe, post, skip, timeoutMs = STALL_TIMEOUT_MS }) => {
+  let agents;
+  try { agents = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return []; }
+  const due = stallNoticesDue(agents, now, timeoutMs, skip);
+  if (!due.length) return [];
+  const announced = [];
+  for (const notice of claimNotices(file, due)) {
+    try {
+      const task = notice.agent.task || '';
+      post({ id: crypto.randomBytes(6).toString('hex'), at: new Date(now).toISOString(), kind: 'need', ref: /^TASK-\d+$/i.test(task) ? task : '', text: describe(notice) });
+      announced.push(notice.id);
+    } catch (e) { console.error(`stall notice for ${notice.id} not posted: ${e && e.message}`); }
+  }
+  return announced;
+};
+
+module.exports = { stallOf, stallNoticesDue, announceStalls, isPresumedGone, spellOf, STALL_TIMEOUT_MS };

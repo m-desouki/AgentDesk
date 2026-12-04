@@ -1,0 +1,130 @@
+// The expected finish (lib/eta.js): the longest chain among the running work, one shared MAIN Gate and Deploy, and metamorphic checks
+// (more progress never means a later finish; work that is already finished changes nothing).
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { computeEta } = require('../plugin/monitor/lib/eta');
+
+const NOW = Date.parse('2026-11-20T12:00:00Z');
+const MIN = 60000;
+const DUR = { 'build|fable': 8, 'build|sonnet': 3, 'build|opus': 13, 'review|sonnet': 2, 'review|opus': 4, gateFast: 1, gateFull: 10, deploy: 3, merge: 0.5 };
+const TIMING = { stage: { 'executor|fable': { n: 13 }, 'executor|sonnet': { n: 20 }, 'reviewer|sonnet': { n: 12 } }, gate: { n: 25 } };
+const agentRow = (id, { model = 'fable', progress, startedMin = 1, step = 0 } = {}) => ({
+  id, step, state: 'run', since: new Date(NOW - startedMin * MIN).toISOString(),
+  agent: { id: `exec-${id}`, role: step === 1 ? 'reviewer' : 'executor', model, startedAt: new Date(NOW - startedMin * MIN).toISOString(), ...(progress == null ? {} : { progress }) },
+});
+const eta = (rows, extra = {}) => computeEta({ rows, durations: DUR, timing: TIMING, now: NOW, load: { five: 2 }, ...extra });
+const kinds = (r) => r.stages.map((s) => s.kind);
+
+test('nothing running: idle', () => {
+  assert.equal(eta([]).idle, true);
+  assert.equal(eta([{ id: 'TASK-1', step: 0, state: 'wait' }]).idle, true, 'a task that has not started does not count');
+  assert.equal(eta([{ id: 'TASK-1', step: 2, state: 'fail' }]).idle, true, 'a failed task does not count');
+});
+
+test('one agent: remaining + review + fast Gate + Merge + MAIN + Deploy', () => {
+  const r = eta([agentRow('TASK-1', { model: 'sonnet', progress: 50, startedMin: 1.5 })]);
+  assert.deepEqual(kinds(r), ['build', 'review', 'gateFast', 'merge', 'main', 'deploy']);
+  assert.equal(r.minutes, 1.5 + 2 + 1 + 0.5 + 10 + 3);
+  assert.equal(r.at, new Date(NOW + r.minutes * MIN).toISOString());
+});
+
+test('chains run in parallel: the longest one decides, and MAIN and Deploy are counted once', () => {
+  const a = agentRow('TASK-1', { model: 'sonnet', progress: 0, startedMin: 0 });
+  const b = agentRow('TASK-2', { model: 'opus', progress: 0, startedMin: 0 });
+  const both = eta([a, b]);
+  assert.equal(both.chain, 'TASK-2');
+  assert.equal(both.minutes, eta([b]).minutes);
+  assert.equal(kinds(both).filter((k) => k === 'main').length, 1);
+  assert.equal(kinds(both).filter((k) => k === 'deploy').length, 1);
+  assert.deepEqual(both.stages.find((s) => s.kind === 'deploy').covers, ['TASK-1', 'TASK-2']);
+});
+
+test('stages already done are skipped: a task at the Merge only needs Merge, MAIN and Deploy; at Deploy only Deploy', () => {
+  const merge = eta([{ id: 'TASK-3', step: 3, state: 'wait' }]);
+  assert.deepEqual(kinds(merge), ['merge', 'main', 'deploy']);
+  const dep = eta([{ id: 'TASK-3', step: 5, state: 'wait' }]);
+  assert.deepEqual(kinds(dep), ['deploy']);
+  assert.equal(dep.minutes, 3);
+});
+
+test('the remaining time of an agent never drops under 15% of its usual time, and past its usual time the answer says so', () => {
+  const near = eta([agentRow('TASK-1', { model: 'opus', progress: 100, startedMin: 1 })]);
+  assert.equal(near.stages[0].minutes, 2); // 15% of 13 = 1.95, one decimal
+  assert.equal(near.overdue, false);
+  const late = eta([agentRow('TASK-1', { model: 'sonnet', progress: 40, startedMin: 9 })]);
+  assert.equal(late.overdue, true);
+  assert.equal(late.confidence.level, 1);
+});
+
+test('the range is +-30% on the running stage and +-15% on the fixed ones', () => {
+  const r = eta([agentRow('TASK-1', { model: 'sonnet', progress: 0, startedMin: 0 })]);
+  const running = 3; const fixed = 2 + 1 + 0.5 + 10 + 3;
+  assert.ok(Math.abs(r.lo - (running * 0.7 + fixed * 0.85)) < 0.06);
+  assert.ok(Math.abs(r.hi - (running * 1.3 + fixed * 1.15)) < 0.06);
+  assert.ok(r.lo < r.minutes && r.minutes < r.hi);
+});
+
+test('confidence: past runs, then a barely begun stage and a loaded machine take a level each', () => {
+  const base = agentRow('TASK-1', { model: 'fable', progress: 50, startedMin: 2 });
+  assert.equal(eta([base]).confidence.level, 3);
+  assert.equal(eta([agentRow('TASK-1', { model: 'fable', progress: 3, startedMin: 1 })]).confidence.level, 2);
+  assert.equal(eta([base], { load: { five: 9 } }).confidence.level, 2);
+  assert.equal(eta([base], { timing: { stage: { 'executor|fable': { n: 4 } } } }).confidence.level, 2);
+  assert.equal(eta([base], { timing: { stage: {} } }).confidence.level, 1);
+});
+
+test('learned durations are used only as given: the caller passes the learned table when learning is on', () => {
+  const rows = [agentRow('TASK-1', { model: 'sonnet', progress: 0, startedMin: 0 })];
+  const learned = eta(rows, { durations: { ...DUR, 'build|sonnet': 6 }, learned: true });
+  assert.equal(learned.learned, true);
+  assert.equal(learned.minutes, eta(rows).minutes + 3);
+});
+
+// ---- metamorphic ----
+
+test('metamorphic: more reported progress never means a later finish', () => {
+  let previous = Infinity;
+  for (const progress of [0, 10, 25, 50, 75, 90, 100]) {
+    const m = eta([agentRow('TASK-1', { model: 'opus', progress, startedMin: 1 })]).minutes;
+    assert.ok(m <= previous, `progress ${progress}: ${m} <= ${previous}`);
+    previous = m;
+  }
+});
+
+test('metamorphic: time passing never means a later finish (the clock time stays put when nothing is late)', () => {
+  const rows = (min) => [agentRow('TASK-1', { model: 'sonnet', startedMin: min })];
+  const at = (min) => computeEta({ rows: rows(min), durations: DUR, timing: TIMING, now: NOW, load: { five: 1 } }).minutes;
+  assert.ok(at(2) <= at(1) && at(1) <= at(0));
+});
+
+test('metamorphic: a task that moved one stage on never finishes later', () => {
+  const steps = [2, 3, 4, 5].map((step) => eta([{ id: 'TASK-1', step, state: 'wait' }]).minutes);
+  for (let i = 1; i < steps.length; i += 1) assert.ok(steps[i] <= steps[i - 1]);
+});
+
+test('metamorphic: finished work, failed work, waiting tasks and agents with no task change nothing', () => {
+  const rows = [agentRow('TASK-1', { model: 'fable', progress: 30, startedMin: 2 })];
+  const base = eta(rows);
+  const extras = [{ id: 'TASK-9', step: 6, state: 'done' }, { id: 'TASK-8', step: 2, state: 'fail' }, { id: 'TASK-7', step: 0, state: 'wait' }, { id: 'TASK-6', step: 2, state: 'hold' }];
+  assert.deepEqual(eta([...rows, ...extras]), base);
+  assert.deepEqual(eta([...extras, ...rows]), base, 'the order of the rows does not matter');
+});
+
+test('metamorphic: a second task that is shorter than the longest one changes nothing but who it covers', () => {
+  const long = agentRow('TASK-1', { model: 'opus', progress: 0, startedMin: 0 });
+  const short = { id: 'TASK-2', step: 3, state: 'wait' };
+  const one = eta([long]); const two = eta([long, short]);
+  assert.equal(two.minutes, one.minutes);
+  assert.equal(two.chain, 'TASK-1');
+});
+
+test('with nothing running the answer says which step it waits for, so the page shows no clock for work nobody started', () => {
+  const merged = [{ id: 'TASK-755', step: 4, state: 'wait' }, { id: 'TASK-757', step: 4, state: 'wait' }];
+  assert.equal(eta(merged).waiting, 'main', 'merged tasks waiting for the full gate');
+  assert.equal(eta([{ id: 'TASK-1', step: 2, state: 'wait' }]).waiting, 'gateFast');
+  assert.equal(eta([{ id: 'TASK-1', step: 1, state: 'wait' }]).waiting, 'review');
+  assert.equal(eta([{ id: 'TASK-1', step: 5, state: 'wait' }]).waiting, 'deploy');
+  assert.equal(eta([...merged, { id: 'TASK-756', step: 4, state: 'run', since: new Date(NOW - 2 * MIN).toISOString() }]).waiting, '', 'the full gate runs: a real clock');
+  assert.equal(eta([agentRow('TASK-1', { model: 'fable', startedMin: 2 }), ...merged]).waiting, '', 'one running agent is enough');
+  assert.equal(eta([]).waiting, undefined, 'idle answers stay as they were');
+});

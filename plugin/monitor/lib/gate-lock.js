@@ -1,0 +1,119 @@
+// Gate locks: one gate at a time per gate id and per target checkout (verify.js). No dependencies.
+// Two gates in the same checkout share `.next`, the dev-server lock and fixed ports, and two gates with the same id share
+// state/logs/<ID>.log and the checks.json record. Incident 2026-11-18: two MAIN gates in the main checkout, 12 browser tests failed.
+//
+// A lock is a file created with O_EXCL (atomic on a local disk) that holds { pid, procStart, task, target, at }.
+// It is stale when its pid is gone, or the pid now belongs to another process (different start time), or the file stayed
+// unreadable for more than a few seconds (the holder died between create and write).
+// Breaking a stale lock happens under a second short-lived file (`<lock>.break`), and the lock is re-read under it. Without that,
+// two waiters that both saw the same dead holder could each unlink, and the slower one would remove the faster one's fresh lock.
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { sleep, procStart, pidAlive, inspectPids, readHolder, breakStale: breakIfStale, tryCreate } = require('./file-lock');
+
+// Resolved on first use, so the pure helpers (and their tests) work without a project config.
+let defaultDir = '';
+const defaultLocksDir = () => defaultDir || (defaultDir = path.join(require('./config').loadConfig().stateDir, 'locks'));
+const UNREADABLE_GRACE_MS = 5000;
+// When `ps` cannot answer (a sandbox), a live pid cannot be told from a reused one. A gate never runs this long (verify.js stops
+// itself after gate.timeoutSeconds), so a lock older than this with an unverifiable holder is stale instead of blocking for ever.
+const MAX_UNVERIFIED_HOLD_MS = 3 * 3600 * 1000;
+
+// Is the process that wrote this lock still the one running? Unknown (ps blocked) counts as alive, never steal on a guess,
+// until the lock is older than any gate can be.
+const holderAlive = (holder, { alive = pidAlive, startOf = procStart, now = Date.now(), maxUnverifiedMs = MAX_UNVERIFIED_HOLD_MS } = {}) => {
+  if (!Number.isInteger(holder.pid) || holder.pid <= 0) return false;
+  if (!alive(holder.pid)) return false;
+  const startNow = startOf(holder.pid);
+  if (startNow) return !holder.procStart || startNow === holder.procStart;
+  const heldMs = now - Date.parse(holder.at || '');
+  return !(heldMs > maxUnverifiedMs);
+};
+
+const isStale = (state, probes) => (state.holder ? !holderAlive(state.holder, probes) : Boolean(state.unreadable) && state.ageMs > UNREADABLE_GRACE_MS);
+
+const breakStale = (file, probes) => breakIfStale(file, (state) => isStale(state, probes));
+
+const lockFile = (name, dir = defaultLocksDir()) => path.join(dir, `${name.replace(/[^\w.-]/g, '_')}.lock`);
+
+// Name of the lock for a checkout: the real path, so `my-app`, `./my-app/` and a symlink to it are the same lock.
+const dirLockName = (target) => {
+  let real = path.resolve(target);
+  try { real = fs.realpathSync(real); } catch { /* missing dir: the gate will fail on its own */ }
+  return `dir-${path.basename(real)}-${crypto.createHash('sha1').update(real).digest('hex').slice(0, 12)}`;
+};
+
+// Take the lock, waiting up to waitMs for a live holder. Returns { ok: true, file, waitedMs } or { ok: false, holder, waitedMs }.
+// onWait(holder) is called the first time a live holder is seen, and again each time the holder changes (another pid or task took
+// the lock while we waited), so a waiter can say who it is waiting for now.
+const acquire = (name, { dir = defaultLocksDir(), info = {}, waitMs = 0, pollMs = 1000, onWait = () => {}, pid = process.pid, probes = undefined } = {}) => {
+  const file = lockFile(name, dir);
+  fs.mkdirSync(dir, { recursive: true });
+  const body = `${JSON.stringify({ pid, procStart: (probes?.startOf || procStart)(pid), at: new Date().toISOString(), ...info })}\n`;
+  const started = Date.now();
+  let toldFor = '';
+  for (;;) {
+    if (tryCreate(file, body)) return { ok: true, file, waitedMs: Date.now() - started };
+    const state = readHolder(file);
+    if (state.missing) continue;
+    if (isStale(state, probes)) { breakStale(file, probes); sleep(20); continue; }
+    const holderKey = state.holder ? `${state.holder.pid}:${state.holder.procStart || ''}:${state.holder.task || ''}:${state.holder.at || ''}` : '';
+    if (holderKey && holderKey !== toldFor) { toldFor = holderKey; onWait(state.holder); }
+    if (Date.now() - started >= waitMs) return { ok: false, holder: state.holder || null, waitedMs: Date.now() - started };
+    sleep(Math.min(pollMs, Math.max(20, waitMs - (Date.now() - started))));
+  }
+};
+
+// Remove the lock, only if it is still ours (after a stale takeover it is somebody else's).
+const release = (name, { dir = defaultLocksDir(), pid = process.pid } = {}) => {
+  const file = lockFile(name, dir);
+  const state = readHolder(file);
+  if (!state.holder || state.holder.pid !== pid) return false;
+  try { fs.unlinkSync(file); return true; } catch (e) { if (e.code === 'ENOENT') return false; throw e; }
+};
+
+// Gates of THIS project that are running now: the live holders of the id locks in this project's state directory.
+// The process list cannot tell two projects' gates apart (both run `verify.js MAIN`); the lock directory can.
+// A pid alone is not enough: a stale lock whose pid was reused by an unrelated process would show a phantom gate. So the live pids
+// are checked with ONE `ps` call (start time and command line): the start time must match the one stored in the lock, and an old
+// lock without a stored start time must belong to a process whose command line looks like a verify.js run.
+// When ps cannot answer (sandbox), the pid is trusted: never hide a real gate on a guess.
+const ID_LOCK = /^id-(.+)\.lock$/;
+const GATE_COMMAND = /\bverify(?:\.next)?\.js\b/;
+// Same pid, same process? `info` is undefined when ps gave nothing for it.
+const sameProcess = (holder, info) => {
+  if (!info) return true;
+  if (holder.procStart) return info.start === holder.procStart;
+  return GATE_COMMAND.test(info.command);
+};
+
+const liveGateHolders = (dir = defaultLocksDir(), { alive = pidAlive, inspect = inspectPids } = {}) => {
+  let names = [];
+  try { names = fs.readdirSync(dir); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+  const candidates = [];
+  for (const name of names) {
+    if (!ID_LOCK.test(name)) continue;
+    const { holder } = readHolder(path.join(dir, name));
+    if (holder && Number.isInteger(holder.pid) && holder.pid > 0 && alive(holder.pid)) candidates.push({ holder, name });
+  }
+  const info = inspect([...new Set(candidates.map((c) => c.holder.pid))]);
+  return candidates
+    .filter(({ holder }) => sameProcess(holder, info.get(holder.pid)))
+    .map(({ holder, name }) => ({ pid: holder.pid, id: String(holder.task || ID_LOCK.exec(name)[1]) }));
+};
+
+// Live holders of the locks whose names start with `prefix` (the browser-<id> share locks). A stale one (dead pid) is left
+// for the next acquire to take over; it never counts as running.
+const liveHolders = (prefix, { dir = defaultLocksDir(), probes = undefined } = {}) => {
+  const wanted = path.basename(lockFile(`${prefix}x`, dir)).slice(0, -'x.lock'.length);
+  let names = [];
+  try { names = fs.readdirSync(dir); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+  return names
+    .filter((name) => name.startsWith(wanted) && name.endsWith('.lock'))
+    .map((name) => ({ name: name.slice(0, -'.lock'.length), state: readHolder(path.join(dir, name)) }))
+    .filter(({ state }) => state.holder && !isStale(state, probes))
+    .map(({ name, state }) => ({ name, ...state.holder }));
+};
+
+module.exports = { liveHolders, inspectPids, procStart, pidAlive, MAX_UNVERIFIED_HOLD_MS, liveGateHolders, acquire, release, dirLockName, lockFile, holderAlive, readHolder, defaultLocksDir };

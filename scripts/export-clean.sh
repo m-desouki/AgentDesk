@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Makes a fresh copy of the current tree with a single commit and a neutral author, ready to publish.
+# This repository's own history is left alone; the copy has none of it.
+#
+#   scripts/export-clean.sh [target-folder] [ref]
+#
+#   target-folder   default: ../agentdesk-public (beside this repository). Must not exist yet.
+#   ref             default: HEAD. Only files tracked at that commit are copied (nothing untracked or ignored).
+#
+# After the copy it searches the result for things that must not be published and fails if it finds any:
+#   - home-folder paths and e-mail addresses (built in);
+#   - every line of a deny list, if there is one: .export-deny in the repository root (git-ignored), or the file named by
+#     EXPORT_DENY_FILE. One extended regular expression per line, matched without regard to case; # starts a comment.
+#     Put project names, host names, people's names and ports there. The list itself is never copied.
+# It creates no remote and pushes nothing.
+set -euo pipefail
+
+repo="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
+target="${1:-$repo/../agentdesk-public}"
+ref="${2:-HEAD}"
+deny_file="${EXPORT_DENY_FILE:-$repo/.export-deny}"
+# a worktree has no ignored files of its own: fall back to the main checkout's list
+if [ ! -f "$deny_file" ]; then
+  main_checkout="$(dirname "$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir)")"
+  [ -f "$main_checkout/.export-deny" ] && deny_file="$main_checkout/.export-deny"
+fi
+
+if [ -e "$target" ]; then echo "export-clean: $target already exists; remove it or name another folder" >&2; exit 1; fi
+mkdir -p "$target"
+target="$(cd "$target" && pwd)"
+
+git -C "$repo" archive --format=tar "$ref" | tar -x -C "$target"
+version="$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$target/package.json" | head -1)"
+
+export GIT_AUTHOR_NAME="AgentDesk contributors" GIT_AUTHOR_EMAIL="noreply@agentdesk.invalid"
+export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME" GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
+git -C "$target" init -q -b main
+git -C "$target" add -A
+git -C "$target" -c commit.gpgsign=false commit -q -m "AgentDesk ${version:-0.0.0}"
+
+# ---- the check ----
+found=0
+report() { # report <what> <pattern> [grep -v pattern for allowed matches]
+  local hits
+  hits="$(grep -rnIiE --exclude-dir=.git -e "$2" "$target" || true)"
+  if [ -n "${3:-}" ] && [ -n "$hits" ]; then hits="$(printf '%s\n' "$hits" | grep -viE -e "$3" || true)"; fi
+  if [ -n "$hits" ]; then found=1; echo "export-clean: found $1:" >&2; printf '%s\n' "$hits" | sed "s|^$target/|  |" | cut -c1-220 | head -40 >&2; fi
+}
+# test files use made-up paths under /Users/dev, /Users/x and /home/dev
+report "a home-folder path" '(/Users/|/home/)[A-Za-z0-9._-]+' '(/Users/|/home/)(dev|x|me|you|name)([/ :"'"'"'`]|$)|/Users/\.\.\.|/home/\.\.\.'
+report "an e-mail address" '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}' '@([a-z0-9.-]+\.)?(example|invalid|local)\b|@example\.|noreply@|\.invalid'
+if [ -f "$deny_file" ]; then
+  while IFS= read -r line || [ -n "$line" ]; do
+    line="${line%%#*}"; line="$(printf '%s' "$line" | sed 's/[[:space:]]*$//')"
+    [ -z "$line" ] && continue
+    report "a deny-list match" "$line"
+  done < "$deny_file"
+  echo "export-clean: deny list checked ($(grep -cvE '^[[:space:]]*(#|$)' "$deny_file") patterns)"
+else
+  echo "export-clean: no deny list ($deny_file); only the built-in checks ran"
+fi
+authors="$(git -C "$target" log --format='%an <%ae> / %cn <%ce>' | sort -u)"
+echo "export-clean: $(git -C "$target" rev-list --count HEAD) commit, $(git -C "$target" ls-files | wc -l | tr -d ' ') files, author: $authors"
+if [ "$found" -ne 0 ]; then echo "export-clean: NOT clean. Fix the source tree, delete $target and run again." >&2; exit 2; fi
+echo "export-clean: clean copy at $target (no remote; nothing pushed)"

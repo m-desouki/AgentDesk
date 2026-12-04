@@ -1,0 +1,82 @@
+// Which background command really starts a MAIN gate (lib/gate-command.js). Previously any command that only mentioned
+// "verify.js MAIN" (a pgrep, a grep of a log, an echo) became a "MAIN gate" row and a false gate line in the feed.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { startsMainGate, startsDeploy } = require('../plugin/monitor/lib/gate-command');
+const { jobOf } = require('../plugin/monitor/lib/background-jobs');
+
+const STARTS = [
+  'node monitor/verify.js MAIN',
+  'node /repo/monitor/verify.js MAIN ../worktrees/deploy --events-only',
+  'cd /repo && VERIFY_NO_CACHE=1 timeout 1800 node monitor/verify.js MAIN 2>&1 | tail -5',
+  'caffeinate -i -s timeout -k 10 1800 node --max-old-space-size=4096 monitor/verify.js MAIN',
+  'nohup env FOO=1 nice -n 5 node monitor/verify.js MAIN > log &',
+  './monitor/verify.js MAIN',
+  'agentdesk gate MAIN --events-only',
+  '/x/plugin/bin/agentdesk gate MAIN',
+  'bash -lc "cd /repo && node monitor/verify.js MAIN"',
+  'while sleep 60; do node monitor/verify.js MAIN; done',
+];
+const MENTIONS = [
+  'pgrep -f "verify.js MAIN"',
+  'pkill -f "monitor/verify.js MAIN"',
+  'grep -n "verify.js MAIN" monitor/state/logs/MAIN.log',
+  'echo "run node monitor/verify.js MAIN later"',
+  'ps aux | grep "verify.js MAIN"',
+  'node monitor/verify.js TASK-12',
+  'node monitor/verify.js MAINTENANCE',
+  'cat monitor/verify.js',
+  'agentdesk gate TASK-3',
+  'agentdesk status MAIN',
+];
+
+test('a command that runs the MAIN gate is a MAIN gate start, through cd, env, timeout, caffeinate, pipes and sh -c', () => {
+  for (const command of STARTS) assert.equal(startsMainGate(command), true, command);
+});
+
+test('a command that only mentions the MAIN gate is not a start', () => {
+  for (const command of MENTIONS) assert.equal(startsMainGate(command), false, command);
+});
+
+test('jobOf: only a real MAIN gate start becomes a gate-main job', () => {
+  assert.equal(jobOf('cd /repo && node monitor/verify.js MAIN', 'en').kind, 'gate-main');
+  assert.equal(jobOf('agentdesk gate MAIN --events-only', 'en').kind, 'gate-main');
+  for (const command of ['pgrep -f "verify.js MAIN"', 'grep "verify.js MAIN" log', 'until ! pgrep -f "verify.js MAIN"; do sleep 60; done']) assert.equal(jobOf(command, 'en'), null, command);
+});
+
+const DEPLOY_STARTS = [
+  'npm run deploy -- deploy abc1234',
+  'cd /repo/my-app && npm run deploy -- deploy abc1234 2>&1 | tail -20',
+  'timeout 900 npm --prefix /repo run deploy',
+  'node scripts/deploy/deploy.js deploy abc1234',
+  'NODE_ENV=production node /repo/scripts/deploy/deploy.js deploy abc1234',
+  './scripts/deploy-prod.sh',
+  'bash scripts/deploy.sh',
+  'bash -lc "npm run deploy -- deploy abc1234"',
+  'agentdesk deploy-run abc1234',
+  'cd myapp && PATH="/usr/bin:$PATH" npm run deploy -- deploy 1a2b3c4d5e',
+];
+const DEPLOY_MENTIONS = [
+  'until ! pgrep -f "verify.js MAIN" && ! pgrep -f "npm run deploy"; do sleep 60; done',
+  'pgrep -f "npm run deploy"',
+  'grep -n "npm run deploy" monitor/state/logs/deploy.log',
+  'echo "then npm run deploy -- deploy abc1234"',
+  'cat scripts/deploy/deploy.js',
+  'npm run deployment-check',
+  'npm test',
+];
+
+test('a command that runs a deploy is a deploy start', () => {
+  for (const command of DEPLOY_STARTS) assert.equal(startsDeploy(command), true, command);
+});
+
+test('a command that only mentions a deploy is not a start', () => {
+  for (const command of DEPLOY_MENTIONS) assert.equal(startsDeploy(command), false, command);
+});
+
+test('jobOf: only a real deploy start becomes a deploy job, with its sha', () => {
+  const job = jobOf('npm run deploy -- deploy abc1234', 'en');
+  assert.equal(job.kind, 'deploy');
+  assert.equal(job.sha, 'abc1234');
+  assert.equal(jobOf('until ! pgrep -f "verify.js MAIN" && ! pgrep -f "npm run deploy"; do sleep 60; done', 'en'), null);
+});

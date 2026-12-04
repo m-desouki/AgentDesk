@@ -1,0 +1,57 @@
+# Contributing to AgentDesk
+
+Thanks for looking. AgentDesk is small on purpose: plain Node.js, no dependencies, no build step. Changes that keep it that way are the easiest to accept.
+
+## Before you start
+
+- For anything bigger than a small fix, open an issue first and say what you want to change and why.
+- Security problems do not go in public issues: see [SECURITY.md](SECURITY.md).
+- By taking part you agree to the [Code of Conduct](CODE_OF_CONDUCT.md).
+
+## Setting up
+
+```
+git clone https://github.com/<owner>/AgentDesk.git
+cd agentdesk
+npm test
+claude plugin validate plugin
+```
+
+Needs Node.js 20 or later and git. There is nothing to install. Run the tests outside the Claude Code sandbox: they start real servers on free ports and use `ps` and `git`. One test needs the `backlog` command and is skipped without it.
+
+To look at the page while you work:
+
+```
+node scripts/make-demo.js /tmp/agentdesk-demo --language en
+```
+
+then run the two lines it prints. The page file and the dictionary are read on every request, so a reload shows your change. The server and its libraries are loaded once: restart it after changing them.
+
+## Rules of the code
+
+- **No dependencies.** Node.js built-ins only, in the plugin and in the tests. If a library would really help, open an issue first.
+- **One project never touches another.** Every script finds its project from the working directory (hooks: from the session's project). Nothing is global, nothing is shared between projects.
+- **Hooks must never break a session.** A hook that fails writes to `logs/hooks.log` and exits 0.
+- **State writes go through `lib/safe-write.js`** (locked, atomic, with a previous copy).
+- **Every word the owner reads lives in `plugin/monitor/i18n.js`**, in Arabic and in English. `test/i18n.test.js` fails on text written anywhere else, on a key that exists in one language only, and on diacritics or Arabic-Indic digits in the Arabic text. Arabic is semi-formal Modern Standard Arabic.
+- **The page must work in both directions.** Use logical CSS properties (`margin-inline-start`, `inset-inline-end`), and check a layout change at 1440 and 390 px in both languages.
+- **Never close what the project did not start.** Changes to the janitor need a test with a fake process list in `test/janitor*.test.js`.
+- **No personal or project data** in examples, tests or docs. Use `my-app`, `TASK-12`, `/Users/dev/…`.
+- Comments say why, not what. Names are full words.
+
+## Tests
+
+`npm test` runs everything in `test/` with Node's own test runner. Add a test with every behaviour change; a bug fix comes with a test that fails without it. Tests use throwaway projects in the temp folder (`test/helpers.js`) and never a real one.
+
+## Pull requests
+
+- One change per pull request, with a description of what the owner or the coordinator will see differently.
+- `npm test` and `claude plugin validate plugin` pass.
+- Docs updated when behaviour, a config key, a command or a tool changes: `README.md`, `docs/GUIDE.md`, `docs/REFERENCE.md`, their Arabic versions (`README.ar.md`, `docs/ar/`), and a line in `CHANGELOG.md`.
+- Commit messages: a short subject that says what changed for the user, then why.
+
+## Releasing (maintainers)
+
+1. Update the version in `package.json`, `plugin/.claude-plugin/plugin.json` and `plugin/mcp/server.js`, and add the section to `CHANGELOG.md`.
+2. `npm test`, `claude plugin validate plugin`.
+3. If the public repository is published from a clean copy, run `scripts/export-clean.sh` and check its output.

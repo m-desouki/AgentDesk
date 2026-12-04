@@ -1,0 +1,189 @@
+// Languages: one dictionary (plugin/monitor/i18n.js) holds every word the owner reads, in Arabic and in English.
+// These checks keep it that way: the two languages stay in step, the Arabic stays plain (no diacritics, Western digits),
+// the page and the scripts use only keys that exist, and no owner-facing text is written outside the dictionary.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const net = require('net');
+const path = require('path');
+const vm = require('vm');
+const { MONITOR_DIR, PLUGIN_DIR, makeProject, startScript, runScript, waitFor } = require('./helpers');
+const i18n = require('../plugin/monitor/i18n');
+
+const { ar, en } = i18n.strings;
+const ARABIC_LETTER = /[؀-ۿݐ-ݿﭐ-﷿ﹰ-﻿]/;
+const DIACRITIC = /[ً-ْٰـ]/; // fathatan … sukun, dagger alif, tatweel
+const NON_WESTERN_DIGIT = /[٠-٩۰-۹]/;
+const html = fs.readFileSync(path.join(MONITOR_DIR, 'index.html'), 'utf8');
+const scriptStart = html.indexOf('<script>');
+const script = html.slice(scriptStart + '<script>'.length, html.lastIndexOf('</script>'));
+const leaves = (value) => (typeof value === 'string' ? [value] : Object.values(value));
+const isPlural = (value) => !Array.isArray(value) && typeof value === 'object' && 'other' in value;
+
+const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? walk(path.join(dir, entry.name)) : [path.join(dir, entry.name)]));
+const pluginFiles = walk(PLUGIN_DIR).filter((file) => /\.(js|html|md|json)$/.test(file) || path.dirname(file).endsWith('bin'));
+
+test('the two languages have the same keys, and each value has the same shape', () => {
+  assert.deepEqual(Object.keys(ar).filter((key) => !(key in en)), [], 'keys only in Arabic');
+  assert.deepEqual(Object.keys(en).filter((key) => !(key in ar)), [], 'keys only in English');
+  for (const key of Object.keys(ar)) {
+    assert.equal(typeof ar[key], typeof en[key], key);
+    assert.equal(Array.isArray(ar[key]), Array.isArray(en[key]), key);
+    if (Array.isArray(ar[key])) assert.equal(ar[key].length, en[key].length, `${key}: same number of items`);
+    else if (isPlural(ar[key]) || isPlural(en[key])) assert.ok(isPlural(ar[key]) && isPlural(en[key]), `${key}: a plural set in both`);
+    else if (typeof ar[key] === 'object') assert.deepEqual(Object.keys(ar[key]).sort(), Object.keys(en[key]).sort(), `${key}: same entries`);
+    // the same {slots} on both sides, so a caller's values land in both languages
+    const slots = (value) => [...new Set(leaves(value).flatMap((text) => text.match(/\{\w+\}/g) || []))].sort();
+    if (!isPlural(ar[key])) assert.deepEqual(slots(ar[key]), slots(en[key]), `${key}: same slots`);
+  }
+});
+
+test('Arabic text: Arabic letters, no diacritics, Western digits; English text has no Arabic', () => {
+  for (const [key, value] of Object.entries(ar)) {
+    for (const text of leaves(value)) {
+      assert.equal(DIACRITIC.test(text), false, `${key}: no diacritics or tatweel in "${text}"`);
+      assert.equal(NON_WESTERN_DIGIT.test(text), false, `${key}: Western digits only in "${text}"`);
+      assert.equal(/"/.test(text), false, `${key}: no double quote (the text goes into attributes)`);
+    }
+  }
+  for (const word of Object.values(i18n.testWords)) assert.equal(DIACRITIC.test(word) || NON_WESTERN_DIGIT.test(word), false, word);
+  for (const [key, value] of Object.entries(en)) {
+    for (const text of leaves(value)) {
+      assert.equal(ARABIC_LETTER.test(text), false, `${key}: Arabic in the English text "${text}"`);
+      assert.equal(/"/.test(text), false, `${key}: no double quote (the text goes into attributes)`);
+    }
+  }
+  // sentences, not labels, must really be translated
+  const sameInBoth = Object.keys(ar).filter((key) => typeof ar[key] === 'string' && ar[key] === en[key] && /[A-Za-z؀-ۿ]{4,}/.test(ar[key]));
+  assert.deepEqual(sameInBoth, []);
+});
+
+test('translate and plural: slots, fallbacks, Arabic plural forms', () => {
+  assert.equal(i18n.translate('en', 'inbox.tip', { n: 3 }), 'Waiting on you: 3');
+  assert.equal(i18n.translate('ar', 'inbox.tip', { n: 3 }), ar['inbox.tip'].replace('{n}', '3'));
+  assert.equal(i18n.translate('fr', 'close'), ar.close, 'an unknown language is the default language');
+  assert.equal(i18n.translate('en-GB', 'close'), 'Close');
+  assert.equal(i18n.translate('en', 'no.such.key'), 'no.such.key');
+  assert.deepEqual(i18n.translate('en', 'gate.steps'), ['Start', 'Lint', 'Tests', 'Result']);
+  assert.equal(i18n.plural('en', 'ago.min', 1), '1 minute ago');
+  assert.equal(i18n.plural('en', 'ago.min', 5), '5 minutes ago');
+  const forms = ar['ago.min'];
+  assert.deepEqual([1, 2, 5, 11, 100].map((n) => i18n.plural('ar', 'ago.min', n)), [forms.one, forms.two, forms.few.replace('{n}', '5'), forms.many.replace('{n}', '11'), forms.other.replace('{n}', '100')]);
+  assert.deepEqual([i18n.normalize('AR-eg'), i18n.normalize('en_US'), i18n.normalize(undefined), i18n.normalize('de')], ['ar', 'en', 'ar', 'ar']);
+  assert.deepEqual(i18n.direction, { ar: 'rtl', en: 'ltr' });
+});
+
+test('every key the page and the scripts use is in the dictionary, and every key in the dictionary is used', () => {
+  const used = new Set();
+  for (const match of html.matchAll(/\b(?:txn?|text)\('([^']+)'/g)) used.add(match[1]); // text(): the same lookup, handed to the parts a test runs
+  for (const match of html.matchAll(/data-i18n(?:-title|-aria-label|-placeholder)?="([^"]+)"/g)) used.add(match[1]);
+  const scripts = pluginFiles.filter((file) => file.endsWith('.js') && !file.endsWith('i18n.js')).map((file) => fs.readFileSync(file, 'utf8')).join('\n');
+  for (const match of scripts.matchAll(/(?:translate|plural)\([^,]+, (?:'([\w.]+)'|`([\w.]+)\$\{)/g)) used.add(match[1] || match[2]);
+  for (const match of scripts.matchAll(/\btext\('([\w.]+)'/g)) { used.add(`server.janitor.${match[1]}`); used.add(`testName.${match[1]}`); }
+  if (/restored \? 'server\.state\.restored' : 'server\.state\.broken'/.test(scripts)) { used.add('server.state.restored'); used.add('server.state.broken'); }
+  const prefixes = [...used].filter((key) => key.endsWith('.'));
+  const known = (key) => key in en || prefixes.includes(key) || key.startsWith('server.janitor.') || key.startsWith('testName.');
+  assert.deepEqual([...used].filter((key) => !known(key)), [], 'used but not in the dictionary');
+  assert.deepEqual(Object.keys(en).filter((key) => !used.has(key)), [], 'in the dictionary but never used');
+});
+
+test('no owner-facing text outside the dictionary: no Arabic anywhere else in the plugin', () => {
+  const stray = [];
+  for (const file of pluginFiles) {
+    if (file === path.join(MONITOR_DIR, 'i18n.js')) continue;
+    fs.readFileSync(file, 'utf8').split('\n').forEach((line, index) => { if (ARABIC_LETTER.test(line)) stray.push(`${path.relative(PLUGIN_DIR, file)}:${index + 1}`); });
+  }
+  assert.deepEqual(stray, []);
+});
+
+test('no owner-facing text outside the dictionary: the page has keys, never words', () => {
+  // static markup: no text between tags and no literal title / aria-label / placeholder / alt
+  const markup = html.slice(html.indexOf('<body>'), scriptStart).replace(/<!--[\s\S]*?-->/g, '').replace(/<svg[\s\S]*?<\/svg>/g, '');
+  const textNodes = [...markup.matchAll(/>([^<]+)</g)].map((match) => match[1].trim()).filter((text) => /\p{L}/u.test(text));
+  assert.deepEqual(textNodes, [], 'words in the markup');
+  assert.deepEqual(markup.match(/\s(?:title|aria-label|placeholder|alt)="[^"]*"/g) || [], [], 'literal attribute text in the markup');
+  // the script: text attributes and element text built in template strings come from tx(), not from a literal
+  const code = script.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+  const TECHNICAL = /^commit \$\{/; // a git word shown as it is in both languages
+  const literalAttributes = [...code.matchAll(/\b(?:title|aria-label|placeholder)="([^"$]+)/g)].map((match) => match[1]).filter((text) => /\p{L}/u.test(text) && !TECHNICAL.test(`${text}\${`));
+  assert.deepEqual(literalAttributes, [], 'literal attribute text in the script');
+  const literalText = [...code.matchAll(/>([^<>${}`'"]*\p{L}{2,}[^<>${}`'"]*)<\/(?:span|div|button|summary|small|h\d|b|th|td|p|li|label)>/gu)].map((match) => match[1].trim())
+    .filter((text) => !/^[\w*-]+(?:[.\/][\w*-]+)+$/.test(text)); // a file name pattern, shown as code
+  assert.deepEqual(literalText, [], 'literal element text in the script');
+  const literalAssignments = [...code.matchAll(/\.(?:textContent|title|placeholder|innerText)\s*=\s*(['"`])(?!\1)([^'"`$]*\p{L}{2,}[^'"`$]*)\1/gu)].map((match) => match[2]);
+  assert.deepEqual(literalAssignments, [], 'literal text assigned in the script');
+  assert.equal(/setAttribute\('aria-label', '[^']/.test(code), false, 'a literal aria-label in the script');
+});
+
+test('the dictionary can sit inside the page script, and the page reads it', () => {
+  const dictionary = fs.readFileSync(path.join(MONITOR_DIR, 'i18n.js'), 'utf8');
+  assert.equal(/<\/script/i.test(dictionary), false, 'the dictionary must not close the script tag it is put in');
+  assert.equal((html.match(/\/\*\{\{MONITOR_I18N\}\}\*\//g) || []).length, 1, 'one slot for the dictionary');
+  assert.ok(html.indexOf('/*{{MONITOR_I18N}}*/') > scriptStart);
+  assert.match(html, /<html lang="\{\{MONITOR_LANG\}\}" dir="\{\{MONITOR_DIR\}\}">/);
+  // as a plain script (no module) it defines the global the page uses
+  const sandbox = {};
+  vm.runInNewContext(dictionary, sandbox);
+  assert.equal(sandbox.AGENTDESK_I18N.translate('en', 'close'), 'Close');
+  assert.doesNotThrow(() => new vm.Script(script.replace('/*{{MONITOR_I18N}}*/', dictionary), { filename: 'index.html' }));
+  // the viewer's choice is read and saved inside try/catch (storage can be blocked)
+  assert.match(script, /try \{ saved = localStorage\.getItem\(LANG_KEY\); \} catch \{\}/);
+  assert.match(script, /try \{ localStorage\.setItem\(LANG_KEY, code\); \} catch \{\}/);
+});
+
+const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
+test('the server sends the page in the project language, with the dictionary inside; stored feed lines use that language too', async (t) => {
+  for (const [language, dir] of [[undefined, 'rtl'], ['en', 'ltr']]) {
+    const port = await freePort();
+    const project = makeProject({ withGit: true, config: { port, ...(language ? { language } : {}) } });
+    const server = startScript(project, 'server.js');
+    t.after(async () => { server.child.kill('SIGTERM'); await server.exited; });
+    const base = `http://127.0.0.1:${port}`;
+    await waitFor(async () => { try { return (await fetch(`${base}/api/whoami`)).ok; } catch { return false; } }, { what: 'the server to answer', timeoutMs: 15000 });
+    const page = await (await fetch(base)).text();
+    assert.match(page, new RegExp(`<html lang="${language || 'ar'}" dir="${dir}">`));
+    assert.equal(page.includes('{{MONITOR_'), false, 'every slot is filled');
+    assert.ok(page.includes('root.AGENTDESK_I18N = api'));
+    assert.match(page, /<title>AgentDesk - temp<\/title>/);
+  }
+  // a corrupt state file is reported in the feed in the project's language
+  for (const language of ['ar', 'en']) {
+    const project = makeProject({ config: { language } });
+    fs.mkdirSync(project.stateDir, { recursive: true });
+    fs.writeFileSync(path.join(project.stateDir, 'feed.jsonl'), '');
+    fs.writeFileSync(path.join(project.stateDir, 'agents.json'), '{ broken');
+    runScript(project, 'agent.js', ['a1', 'executor', 'working']);
+    const lines = fs.readFileSync(path.join(project.stateDir, 'feed.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line));
+    assert.equal(lines.length, 1, `one warning (${language})`);
+    assert.equal(ARABIC_LETTER.test(lines[0].text), language === 'ar', lines[0].text);
+    assert.ok(lines[0].text.includes('agents.json'));
+  }
+});
+
+test('Arabic plurals say the number once and agree with it', () => {
+  const p = (key, n, vars) => i18n.plural('ar', key, n, vars);
+  assert.equal(p('server.janitor.removed', 1, { list: 'x' }), '🧹 المنظف أزال نسخة عمل واحدة منتهية (مدمجة ونظيفة، أو رابطها مكسور): x');
+  assert.match(p('server.janitor.removed', 3, { list: 'x' }), /أزال 3 نسخ عمل/);
+  assert.match(p('server.janitor.removed', 11, { list: 'x' }), /أزال 11 نسخة عمل/);
+  assert.equal(p('more', 1), 'واختبار آخر');
+  assert.equal(p('more', 4), 'و4 اختبارات أخرى');
+  assert.match(p('eta.aria', 3, { clock: '07:38', conf: 'عالية' }), /^≈ 3 دقائق/);
+  assert.match(p('eta.aria', 11, { clock: '07:38', conf: 'عالية' }), /^≈ 11 دقيقة/);
+  assert.equal(p('notify.waitingMany', 2, { title: 't' }), 'بطاقتان جديدتان، أولاهما: t');
+  assert.equal(p('usual.runs', 20), '(آخر 20 فحصا)');
+  assert.equal(p('usual.runs', 5), '(آخر 5 فحوص)');
+  assert.equal(p('ops.agentsWorking', 2), 'مساعدان يعملان');
+  assert.match(p('remaining.waitingTip', 3), /^بانتظارك: 3 بنود/);
+  assert.equal(p('stale.sec', 45), '45 ثانية');
+});
+
+test('one name for the waiting panel, and no English words for the lanes, the gate or the main branch', () => {
+  const ar = i18n.strings.ar;
+  assert.equal(ar['wait.zone'], 'بانتظارك');
+  assert.equal(ar['remaining.waiting'], '{n} بانتظارك');
+  assert.deepEqual(ar.lane, { fast: 'سريع', full: 'كامل' });
+  assert.equal(ar['btn.delegate'], 'ينفذها المنسق');
+  for (const [key, value] of Object.entries(ar)) {
+    if (typeof value === 'string') assert.doesNotMatch(value, /مستنياك|\bMAIN\b|\bGate\b|\bDeploy\b|\bMerge\b/, key);
+  }
+});

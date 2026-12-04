@@ -1,0 +1,112 @@
+// Lock files shared by every writer of the monitor's state. No dependencies.
+// A lock is a file created with O_EXCL (atomic on a local disk) that holds at least { pid, at }.
+// Two users build on this: the short read-modify-write locks of safe-write.js / archive-feed.js (withFileLock), and the
+// long gate locks of gate-lock.js (which add the process start time and a wait of minutes).
+//
+// Breaking a stale lock always happens under a second short-lived file (`<lock>.break`), and the lock is looked at again
+// under it. Without that, two waiters that both saw the same stale lock could each unlink, and the slower one would
+// remove the faster one's fresh lock.
+const fs = require('fs');
+const { execFileSync } = require('child_process');
+
+const BREAK_STALE_MS = 10000;
+
+const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+// Start time of a process as `ps` prints it, or '' when ps is not allowed (sandbox) or the pid is gone.
+const procStart = (pid) => {
+  try { return execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return ''; }
+};
+
+const pidAlive = (pid) => {
+  try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
+};
+
+const LSTART_WIDTH = 24; // `Wed Nov 18 22:00:00 2026`
+
+// pid -> { start, command } for the pids ps still knows, in ONE ps call; empty when ps fails.
+const inspectPids = (pids) => {
+  const found = new Map();
+  if (!pids.length) return found;
+  let out = '';
+  try { out = execFileSync('ps', ['-ww', '-o', 'pid=,lstart=,command=', '-p', pids.join(',')], { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] }); } catch (e) { out = e.stdout ? String(e.stdout) : ''; }
+  for (const line of out.split('\n')) {
+    const m = /^\s*(\d+)\s(.*)$/.exec(line);
+    if (m) found.set(Number(m[1]), { start: m[2].slice(0, LSTART_WIDTH).trim(), command: m[2].slice(LSTART_WIDTH).trim() });
+  }
+  return found;
+};
+
+// { holder } for a readable lock, { unreadable, ageMs } for an empty or half-written one, { missing } when it is gone.
+// ageMs is always the age of the file.
+const readHolder = (file) => {
+  let text;
+  try { text = fs.readFileSync(file, 'utf8'); } catch (e) { if (e.code === 'ENOENT') return { missing: true }; throw e; }
+  let ageMs = 0;
+  try { ageMs = Date.now() - fs.statSync(file).mtimeMs; } catch { return { missing: true }; }
+  try { const holder = JSON.parse(text); if (holder && typeof holder === 'object') return { holder, ageMs }; } catch { /* half-written or garbage: handled by age */ }
+  return { unreadable: true, ageMs };
+};
+
+// Remove the lock only if isStale(state) still says so when looked at under the break file. Returns true when it was removed.
+const breakStale = (file, isStale) => {
+  const guard = `${file}.break`;
+  let fd;
+  try { fd = fs.openSync(guard, 'wx'); } catch (e) {
+    if (e.code !== 'EEXIST') throw e;
+    try { if (Date.now() - fs.statSync(guard).mtimeMs > BREAK_STALE_MS) fs.unlinkSync(guard); } catch { /* someone else removed it */ }
+    return false;
+  }
+  try {
+    if (!isStale(readHolder(file))) return false;
+    try { fs.unlinkSync(file); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+    return true;
+  } finally {
+    fs.closeSync(fd);
+    try { fs.unlinkSync(guard); } catch { /* already gone */ }
+  }
+};
+
+// Create the lock file with its body, or return false when it exists.
+const tryCreate = (file, body) => {
+  let fd;
+  try { fd = fs.openSync(file, 'wx'); } catch (e) { if (e.code === 'EEXIST') return false; throw e; }
+  try { fs.writeSync(fd, body); } finally { fs.closeSync(fd); }
+  return true;
+};
+
+// ---- Short locks: held for milliseconds around one read-modify-write. ----
+// Stale when the pid in it is gone (taken over at once: a writer that was killed must not block the next one). A lock with no
+// pid (empty, half-written, or left by an older version) is stale once older than staleMs. A lock whose holder is still
+// alive is NOT broken after staleMs (0.2.1: a slow writer lost its lock to a waiter and two writes raced); only after
+// HELD_ALIVE_MAX_MS, which covers a hung writer and a pid that the system gave to another process.
+const SHORT_STALE_MS = 10000;
+const HELD_ALIVE_MAX_MS = 2 * 60 * 1000;
+const SHORT_WAIT_MS = 3000;
+
+const shortLockStale = (state, staleMs, alive = pidAlive) => {
+  if (state.missing) return false;
+  const pid = state.holder && state.holder.pid;
+  if (!(Number.isInteger(pid) && pid > 0)) return state.ageMs > staleMs;
+  if (!alive(pid)) return true;
+  return state.ageMs > Math.max(staleMs, HELD_ALIVE_MAX_MS);
+};
+
+const withFileLock = (lockFile, work, { waitMs = SHORT_WAIT_MS, staleMs = SHORT_STALE_MS, what = lockFile, alive = pidAlive } = {}) => {
+  const body = `${JSON.stringify({ pid: process.pid, at: new Date().toISOString() })}\n`;
+  const deadline = Date.now() + waitMs;
+  const isStale = (state) => shortLockStale(state, staleMs, alive);
+  for (let wait = 5; !tryCreate(lockFile, body); wait = Math.min(wait * 2, 100)) {
+    if (isStale(readHolder(lockFile)) && breakStale(lockFile, isStale)) continue;
+    if (Date.now() > deadline) throw new Error(`could not lock ${what}`);
+    sleep(wait + Math.floor(Math.random() * wait));
+  }
+  try { return work(); }
+  finally {
+    // only our own lock: after a stale takeover the file belongs to somebody else
+    const state = readHolder(lockFile);
+    if (state.holder && state.holder.pid === process.pid) { try { fs.unlinkSync(lockFile); } catch { /* already gone */ } }
+  }
+};
+
+module.exports = { sleep, procStart, pidAlive, inspectPids, readHolder, breakStale, tryCreate, withFileLock, shortLockStale, SHORT_STALE_MS, HELD_ALIVE_MAX_MS };

@@ -1,0 +1,7 @@
+{
+  "cart-totals.test.js": "Cart totals",
+  "checkout-browser.test.js": "Checkout flow (browser)",
+  "search-basic.test.js": "Basic search",
+  "sign-in.test.js": "Sign-in form",
+  "settings-dark-mode.test.js": "Dark mode switch"
+}

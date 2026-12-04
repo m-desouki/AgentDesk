@@ -1,0 +1,320 @@
+// Pure rules for the kill guard (hooks/guard-kill.js): does this shell command kill processes of a running gate?
+// No process, file or network access in here: the hook passes the process list and the gate pids in, the tests pass fake ones.
+//
+// Incident 2026-11-19 (docs/KNOWN-ISSUES.md, item 6): an agent "cleaned up leftover headless Chrome" with a kill by name while a gate
+// was running. The janitor would have left that Chrome alone (PROTECTED: running gate); the agent's own kill did not ask the janitor.
+//
+// What is refused while a gate runs:
+//   - a kill by name or pattern (pkill, killall, or pgrep / pidof / `ps | grep` feeding a kill) whose pattern
+//       a) is only a generic browser / node name ("chrome", "Chromium", "node", "Google Chrome for Testing", "next dev" ...), or
+//       b) matches a process in the gate's tree right now;
+//   - `kill <pid>` of a process in the gate's tree (what the janitor marks PROTECTED "running gate"), or of an ancestor of the gate;
+//   - `kill -1` (every process of the user).
+// What is never refused: a kill of a pid outside the gate's tree (the agent's own server or browser), a pid the guard cannot read
+// (`kill $PID`, `kill %1`), a pattern that names something specific and matches nothing of the gate, and a kill of the gate's own
+// verify.js process (that is stopping the gate on purpose, and verify.js takes its tree down cleanly).
+// This is a guard against mistakes, not a security boundary: a command hidden in a script file is not seen.
+
+const baseName = (token) => String(token).slice(String(token).lastIndexOf('/') + 1);
+
+// Lines of a here-document are data (a commit message, a file being written), not commands.
+const stripHeredocs = (text) => {
+  const out = [];
+  let until = null;
+  for (const line of String(text).split('\n')) {
+    if (until !== null) { if (line.replace(until.tabs ? /^\t+/ : /^/, '') === until.word) until = null; continue; }
+    out.push(line);
+    const m = /<<(-?)\s*(?:'([^']+)'|"([^"]+)"|\\?([A-Za-z_][\w.-]*))/.exec(line.replace(/<<</g, '   '));
+    if (m) until = { tabs: Boolean(m[1]), word: m[2] || m[3] || m[4] };
+  }
+  return out.join('\n');
+};
+
+// Shell text -> simple commands, each a list of words. Quotes are honoured, `$( )` and backticks open a command of their own (also
+// inside double quotes), redirections are dropped. Good enough to find the kill commands; it is not a shell.
+const splitCommands = (text) => {
+  const src = stripHeredocs(text);
+  const commands = [];
+  let words = [];
+  let cur = null;
+  let skipWord = false;
+  const stack = ['top']; // top | sub | tick: command context; single | double: inside quotes
+  const endWord = () => {
+    if (cur === null) return;
+    if (skipWord) skipWord = false; else words.push(cur);
+    cur = null;
+  };
+  const endCommand = () => { endWord(); skipWord = false; if (words.length) commands.push(words); words = []; };
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i];
+    const ctx = stack[stack.length - 1];
+    if (ctx === 'single') { if (ch === "'") stack.pop(); else cur += ch; continue; }
+    if (ch === '\\' && i + 1 < src.length) { if (src[i + 1] !== '\n') cur = (cur ?? '') + src[i + 1]; i++; continue; }
+    if (ch === '$' && src[i + 1] === '(') { endCommand(); stack.push('sub'); i++; continue; }
+    if (ch === '`') { endCommand(); if (ctx === 'tick') stack.pop(); else stack.push('tick'); continue; }
+    if (ctx === 'double') { if (ch === '"') stack.pop(); else cur = (cur ?? '') + ch; continue; }
+    if (ch === "'") { cur = cur ?? ''; stack.push('single'); continue; }
+    if (ch === '"') { cur = cur ?? ''; stack.push('double'); continue; }
+    if (ch === ' ' || ch === '\t') { endWord(); continue; }
+    if (ch === '\n' || ch === ';' || ch === '|' || ch === '&' || ch === '(') { endCommand(); continue; }
+    if (ch === ')') { endCommand(); if (ctx === 'sub') { stack.pop(); if (stack[stack.length - 1] === 'double') cur = ''; } continue; }
+    if (ch === '#' && cur === null) { while (i < src.length && src[i] !== '\n') i++; i--; continue; }
+    if (ch === '<' || ch === '>') {
+      if (cur !== null && /^\d*$/.test(cur)) cur = null; else endWord(); // `2>` : the 2 is a file descriptor, not a word
+      while ('<>&'.includes(src[i + 1] || ' ') && src[i + 1]) i++;
+      skipWord = true;
+      continue;
+    }
+    cur = (cur ?? '') + ch;
+  }
+  endCommand();
+  return commands;
+};
+
+const WRAPPERS = new Set(['sudo', 'command', 'exec', 'nohup', 'time', 'builtin', 'env', '!', '{', '}', 'then', 'do', 'else', 'if', 'elif', 'while', 'until', 'nice']);
+const XARGS_VALUE_OPTS = new Set(['-I', '-n', '-P', '-L', '-s', '-d', '-E', '-J', '-R', '-S']);
+const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash']);
+
+// The words of a simple command with what only wraps it removed: `FOO=1 sudo timeout 5 xargs -n1 kill -9` -> [kill, -9].
+// viaXargs: the real arguments come from a pipe, so they are not in the text.
+const unwrap = (words) => {
+  let rest = [...words];
+  let viaXargs = false;
+  for (let guard = 0; guard < 12 && rest.length; guard++) {
+    const head = baseName(rest[0]);
+    if (/^[A-Za-z_]\w*=/.test(rest[0]) || WRAPPERS.has(head)) { rest = rest.slice(1); continue; }
+    if (head === 'timeout') { rest = rest.slice(1); while (rest.length && rest[0].startsWith('-')) rest = rest.slice(/^-[ks]$/.test(rest[0]) ? 2 : 1); rest = rest.slice(1); continue; }
+    if (head === 'xargs') {
+      viaXargs = true;
+      rest = rest.slice(1);
+      while (rest.length && rest[0].startsWith('-')) rest = rest.slice(XARGS_VALUE_OPTS.has(rest[0]) ? 2 : 1);
+      continue;
+    }
+    break;
+  }
+  return { argv: rest, viaXargs };
+};
+
+const SIGNAL_WORD = /^(?:\d+|(?:SIG)?[A-Z][A-Z0-9]{1,8})$/;
+const PGREP_VALUE_OPTS = new Set(['-u', '-U', '-g', '-G', '-t', '-s', '-F', '-d', '-c', '-r', '--signal', '--pidfile', '--ns', '--nslist', '--euid', '--uid', '--group', '--pgroup', '--terminal', '--session', '--delimiter', '--runstates']);
+
+// pkill / pgrep arguments -> { pattern, full, exact, icase, invert, parent }. parent: '' (none), a pid, or NaN (not readable: `$$`).
+const parsePgrep = (args) => {
+  const found = { pattern: '', full: false, exact: false, icase: false, invert: false, parent: '' };
+  let optionsEnded = false;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (optionsEnded || !arg.startsWith('-') || arg === '-') { if (!found.pattern) found.pattern = arg; continue; }
+    if (arg === '--') { optionsEnded = true; continue; }
+    if (arg === '-P' || arg === '--parent') { found.parent = Number.parseInt(args[++i], 10); continue; }
+    if (arg.startsWith('--parent=')) { found.parent = Number.parseInt(arg.slice(9), 10); continue; }
+    if (PGREP_VALUE_OPTS.has(arg)) { i++; continue; }
+    if (arg === '--full') { found.full = true; continue; }
+    if (arg === '--exact') { found.exact = true; continue; }
+    if (arg === '--ignore-case') { found.icase = true; continue; }
+    if (arg === '--inverse') { found.invert = true; continue; }
+    if (arg.startsWith('--') || SIGNAL_WORD.test(arg.slice(1))) continue; // a long option we do not need, or the signal (-9, -KILL)
+    for (const flag of arg.slice(1)) {
+      if (flag === 'f') found.full = true;
+      else if (flag === 'x') found.exact = true;
+      else if (flag === 'i') found.icase = true;
+      else if (flag === 'v') found.invert = true;
+    }
+  }
+  return found;
+};
+
+const KILLALL_VALUE_OPTS = new Set(['-u', '-t', '-c', '-d', '--user', '--signal', '-o', '-y', '--older-than', '--younger-than']);
+// killall arguments -> { names, regex, icase }
+const parseKillall = (args) => {
+  const found = { names: [], regex: false, icase: false };
+  let optionsEnded = false;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (optionsEnded || !arg.startsWith('-') || arg === '-') { found.names.push(arg); continue; }
+    if (arg === '--') { optionsEnded = true; continue; }
+    if (KILLALL_VALUE_OPTS.has(arg)) { i++; continue; }
+    // `-s` takes a signal on Linux and nothing on macOS (show only): the next word decides
+    if (arg === '-s') { if (SIGNAL_WORD.test(args[i + 1] || '')) i++; continue; }
+    if (arg === '-m' || arg === '-r' || arg === '--regexp') { found.regex = true; continue; }
+    if (arg === '-I' || arg === '--ignore-case') { found.icase = true; continue; }
+  }
+  return found;
+};
+
+// kill arguments -> { pids, groups, everything, unreadable }. `kill -9 123`: the first dash word is the signal; after it (or after
+// `--`) a negative number is a process group.
+const parseKill = (args) => {
+  const found = { pids: [], groups: [], everything: false, unreadable: false };
+  let signalSeen = false;
+  let optionsEnded = false;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (!optionsEnded && arg === '--') { optionsEnded = true; signalSeen = true; continue; }
+    if (!optionsEnded && !signalSeen && (arg === '-s' || arg === '-n')) { i++; signalSeen = true; continue; }
+    if (!optionsEnded && !signalSeen && arg === '-l') return found; // lists signal names, kills nothing
+    if (!optionsEnded && !signalSeen && arg.startsWith('-')) { signalSeen = true; continue; }
+    signalSeen = true;
+    if (/^\d+$/.test(arg)) { found.pids.push(Number(arg)); continue; }
+    if (arg === '-1') { found.everything = true; continue; }
+    if (/^-\d+$/.test(arg)) { found.groups.push(Number(arg.slice(1))); continue; }
+    found.unreadable = true; // $PID, %1, a name: not something this guard can judge
+  }
+  return found;
+};
+
+// grep arguments -> { pattern, icase } or null (`grep -v x` only removes lines: not what selects the victims).
+const parseGrep = (args) => {
+  const found = { pattern: '', icase: false, full: true, exact: false, invert: false, parent: '' };
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === '-e' || arg === '--regexp') { found.pattern = found.pattern || args[++i] || ''; continue; }
+    if (!arg.startsWith('-') || arg === '-') { if (!found.pattern) found.pattern = arg; continue; }
+    if (arg.startsWith('--')) { if (arg === '--ignore-case') found.icase = true; if (arg === '--invert-match') return null; continue; }
+    if (arg.includes('v')) return null;
+    if (arg.includes('i')) found.icase = true;
+  }
+  return found.pattern ? found : null;
+};
+
+// Everything in a command line that kills, or that selects what a kill in the same line gets.
+//   byPattern: [{ tool, pattern, full, exact, icase, invert, parent }]   pkill, or pgrep / `ps | grep` / pidof when a kill is in the line
+//   byName:    [{ tool: 'killall', name, regex, icase }]
+//   pids, groups: numbers given to kill;  everything: `kill -1`
+const analyze = (text, depth = 0) => {
+  const found = { byPattern: [], byName: [], pids: [], groups: [], everything: false, hasKill: false };
+  const finders = [];
+  let hasPs = false;
+  const merge = (inner) => {
+    found.byPattern.push(...inner.byPattern); found.byName.push(...inner.byName); found.pids.push(...inner.pids); found.groups.push(...inner.groups);
+    found.everything = found.everything || inner.everything; found.hasKill = found.hasKill || inner.hasKill;
+  };
+  for (const words of splitCommands(text)) {
+    const { argv } = unwrap(words);
+    if (!argv.length) continue;
+    const tool = baseName(argv[0]);
+    const args = argv.slice(1);
+    if (SHELLS.has(tool) && depth < 3) {
+      const at = args.findIndex((arg) => /^-[a-z]*c$/.test(arg));
+      if (at >= 0 && args[at + 1]) merge(analyze(args[at + 1], depth + 1));
+    } else if (tool === 'eval' && depth < 3) {
+      merge(analyze(args.join(' '), depth + 1));
+    } else if (tool === 'pkill') {
+      found.hasKill = true;
+      found.byPattern.push({ tool, ...parsePgrep(args) });
+    } else if (tool === 'killall') {
+      found.hasKill = true;
+      const parsed = parseKillall(args);
+      for (const name of parsed.names) found.byName.push({ tool, name, regex: parsed.regex, icase: parsed.icase });
+    } else if (tool === 'kill') {
+      found.hasKill = true;
+      const parsed = parseKill(args);
+      found.pids.push(...parsed.pids); found.groups.push(...parsed.groups);
+      found.everything = found.everything || parsed.everything;
+    } else if (tool === 'pgrep') {
+      finders.push({ tool, ...parsePgrep(args) });
+    } else if (tool === 'pidof') {
+      for (const name of args.filter((arg) => !arg.startsWith('-'))) finders.push({ tool, pattern: name, full: false, exact: true, icase: false, invert: false, parent: '' });
+    } else if (tool === 'grep' || tool === 'egrep' || tool === 'rg') {
+      const parsed = parseGrep(args);
+      if (parsed) finders.push({ tool: 'grep', ...parsed });
+    } else if (tool === 'ps') {
+      hasPs = true;
+    }
+  }
+  // A finder only matters when its output can reach a kill in the same line; a grep only when it reads a process list.
+  if (found.hasKill) found.byPattern.push(...finders.filter((finder) => finder.tool !== 'grep' || hasPs));
+  return found;
+};
+
+// A pattern made only of these words names "every browser" or "every node", never one process the agent started.
+const CORE_WORDS = new Set(['chrome', 'chromium', 'headless', 'node', 'nodejs', 'npm', 'npx', 'next', 'playwright', 'puppeteer']);
+const FILLER_WORDS = new Set(['google', 'for', 'testing', 'helper', 'renderer', 'gpu', 'shell', 'canary', 'app', 'server', 'dev', 'test', 'start', 'run', 'js', 'bin', 'remote', 'debugging', 'pipe', 'port']);
+const isGenericPattern = (pattern) => {
+  const words = String(pattern).toLowerCase().replace(/\[(\w)\]/g, '$1').split(/[^a-z0-9]+/).filter(Boolean);
+  return words.length > 0 && words.some((word) => CORE_WORDS.has(word)) && words.every((word) => CORE_WORDS.has(word) || FILLER_WORDS.has(word));
+};
+
+const COMM_WIDTH = 15; // Linux keeps 15 characters of the name, macOS 16: a longer name is compared by its start as well
+const toRegExp = (pattern, icase) => { try { return new RegExp(pattern, icase ? 'i' : ''); } catch { return null; } };
+const sameText = (a, b, icase) => (icase ? a.toLowerCase() === b.toLowerCase() : a === b);
+const sameName = (name, wanted, icase) => sameText(name, wanted, icase) || (wanted.length >= COMM_WIDTH && sameText(name.slice(0, wanted.length), wanted, icase)) || (name.length > COMM_WIDTH && sameText(name.slice(0, COMM_WIDTH), wanted, icase));
+
+// Would this pkill / pgrep / grep pattern pick this process? proc: { pid, ppid, name, command }
+const patternPicks = (rule, proc) => {
+  if (Number.isInteger(rule.parent) && proc.ppid !== rule.parent) return false;
+  if (!rule.pattern) return Number.isInteger(rule.parent); // `pkill -P 123`: every child of 123
+  const text = rule.full ? proc.command : proc.name;
+  let hit;
+  if (rule.exact) hit = rule.full ? sameText(text, rule.pattern, rule.icase) : sameName(text, rule.pattern, rule.icase);
+  else { const re = toRegExp(rule.pattern, rule.icase); hit = re ? re.test(text) : text.includes(rule.pattern); }
+  return rule.invert ? !hit : hit;
+};
+const namePicks = (rule, proc) => {
+  if (rule.regex) { const re = toRegExp(rule.name, rule.icase); return re ? re.test(proc.name) : false; }
+  return sameName(proc.name, rule.name, rule.icase);
+};
+
+// procs: [{ pid, ppid, name, command }] -> the gate's tree. tree: every descendant of a gate pid (the gate pids themselves are
+// not in it: killing verify.js is stopping the gate). ancestors: what started the gates (a shell, the session).
+const gateTree = (procs, gatePids) => {
+  const byPid = new Map(procs.map((proc) => [proc.pid, proc]));
+  const gates = new Set(gatePids);
+  const inTree = new Set(gates);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const proc of procs) if (inTree.has(proc.ppid) && !inTree.has(proc.pid)) { inTree.add(proc.pid); grew = true; }
+  }
+  const ancestors = new Set();
+  for (const gate of gates) {
+    for (let cur = byPid.get(gate), hops = 0; cur && cur.ppid > 1 && !ancestors.has(cur.ppid) && hops < 64; cur = byPid.get(cur.ppid), hops++) ancestors.add(cur.ppid);
+  }
+  for (const gate of gates) { inTree.delete(gate); ancestors.delete(gate); }
+  return { tree: inTree, ancestors, byPid };
+};
+
+const describeProc = (proc) => (proc ? `pid ${proc.pid} ${proc.name || baseName((proc.command || '').split(/\s+/)[0])}` : '');
+const quote = (text) => `\`${String(text).slice(0, 80)}\``;
+
+// reasons: [] = the command may run. A pattern is tried against the gate's tree only: what started the gate is a shell or the session
+// itself, whose command line holds the text of whatever it was asked to run, so a pattern hit there says nothing.
+const decide = (analysis, { procs = [], gatePids = [] } = {}) => {
+  const reasons = [];
+  const { tree, ancestors, byPid } = gateTree(procs, gatePids);
+  const guarded = procs.filter((proc) => tree.has(proc.pid));
+  if (analysis.everything) reasons.push('`kill -1` signals every process you own, the running gate included');
+  for (const rule of analysis.byPattern) {
+    const shown = `${rule.tool}${rule.full ? ' -f' : ''} ${quote(rule.pattern || `-P ${rule.parent}`)}`;
+    const scopedToParent = rule.parent !== '';
+    if (scopedToParent && !Number.isInteger(rule.parent)) continue; // `pkill -P $$ …`: its own children, whatever the pattern
+    if (!scopedToParent && !rule.invert && isGenericPattern(rule.pattern)) { reasons.push(`${shown} is a kill by a generic name: it takes every such process on the machine, the gate's included`); continue; }
+    const hit = guarded.find((proc) => patternPicks(rule, proc));
+    if (hit) reasons.push(`${shown} matches a process of the running gate (${describeProc(hit)})`);
+  }
+  for (const rule of analysis.byName) {
+    if (isGenericPattern(rule.name)) { reasons.push(`killall ${quote(rule.name)} is a kill by a generic name: it takes every such process on the machine, the gate's included`); continue; }
+    const hit = guarded.find((proc) => namePicks(rule, proc));
+    if (hit) reasons.push(`killall ${quote(rule.name)} matches a process of the running gate (${describeProc(hit)})`);
+  }
+  for (const pid of analysis.pids) {
+    if (tree.has(pid)) reasons.push(`pid ${pid} belongs to the running gate (${describeProc(byPid.get(pid))})`);
+    else if (ancestors.has(pid)) reasons.push(`pid ${pid} is what started the running gate (${describeProc(byPid.get(pid))}): killing it takes the gate down`);
+  }
+  for (const group of analysis.groups) {
+    if (tree.has(group)) reasons.push(`process group ${group} is the running gate's own test tree`);
+  }
+  return [...new Set(reasons)];
+};
+
+// Cheap first look, before anything is loaded or parsed: can this text kill at all?
+const mentionsKill = (text) => /(?:^|[^\w.-])(?:p?kill|killall)(?![\w.-])/.test(String(text));
+
+const blockMessage = (reasons, gateIds) => [
+  `Blocked by the AgentDesk kill guard: gate ${gateIds.join(', ')} is running in this project, and this command would hit processes you did not start.`,
+  ...reasons.map((reason) => `- ${reason}`),
+  'Close only what you started: keep the pid when you start something (`cmd & pid=$!`, or `browser.close()` / `server.close()` in the script) and kill that pid.',
+  'Never kill Chrome, Chromium or node by name or pattern while a gate runs. Leftovers from other work are the janitor\'s job (`agentdesk janitor`), and it leaves a running gate alone.',
+  'If you meant to stop the gate itself, kill its verify.js pid. Do not retry this command in another form.',
+].join('\n');
+
+module.exports = { stripHeredocs, splitCommands, unwrap, parsePgrep, parseKillall, parseKill, parseGrep, analyze, isGenericPattern, patternPicks, namePicks, gateTree, decide, mentionsKill, blockMessage };

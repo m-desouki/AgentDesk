@@ -1,0 +1,367 @@
+process.env.MONITOR_CONFIG = process.env.MONITOR_CONFIG || require('path').join(__dirname, 'fixture-project', '.claude', 'monitor.json'); // hermetic: these files load the project config when required, so they must not depend on npm test's env
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const rules = require('../plugin/monitor/lib/janitor-rules');
+
+const ROOT = rules.PROJECT_ROOT;
+const WT = (t) => `${ROOT}/worktrees/${t}`;
+const NOW = Date.parse('2026-11-15T12:00:00Z');
+const iso = (minAgo) => new Date(NOW - minAgo * 60000).toISOString();
+let nextPid = 1000;
+const proc = (o) => ({ pid: nextPid++, ppid: 1, etimeSec: 3600, cpu: 1, user: 'dev', command: '', ...o });
+const agent = (id, task, status, note = '', minAgo = 5) => ({ id, task, status, note, updatedAt: iso(minAgo), startedAt: iso(minAgo) });
+const runPlan = (procs, o = {}) => rules.plan({ procs, cwds: {}, ports: {}, agents: {}, sims: [], selfPid: 1, currentUser: 'dev', now: NOW, ...o });
+const run = runPlan;
+const only = (items, kind) => items.find((i) => i.kind === kind);
+
+const fixture = (o = {}) => proc({ command: `node ${WT('TASK-5')}/scripts/qa-fixture-server.js 4311`, ...o });
+
+test('parseEtime and parsePs', () => {
+  assert.equal(rules.parseEtime('01-02:30:00'), 95400);
+  assert.equal(rules.parseEtime('07:04'), 424);
+  assert.equal(rules.parseEtime('1:02:03'), 3723);
+  const [p] = rules.parsePs(' 42   1 01:00:00  12.5 dev node scripts/qa-fixture-server.js 4311');
+  assert.deepEqual([p.pid, p.ppid, p.etimeSec, p.cpu, p.user], [42, 1, 3600, 12.5, 'dev']);
+});
+
+test('classify: services yes, user browsers no', () => {
+  const chrome = '/Users/dev/Library/Caches/ms-playwright/chromium-1/chrome --headless --user-data-dir=/var/folders/ab/T/playwright_chromiumdev_profile-x';
+  assert.equal(rules.classify({ command: chrome }), 'chrome');
+  assert.equal(rules.classify({ command: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' }), null);
+  assert.equal(rules.classify({ command: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome --user-data-dir=/Users/dev/Library/Application Support/Google/Chrome' }), null);
+  assert.equal(rules.classify({ command: 'chrome --headless --user-data-dir=/Users/dev/profile' }), null, 'headless but profile outside temp');
+  assert.equal(rules.classify({ command: '/Applications/Firefox.app/Contents/MacOS/firefox' }), null);
+  assert.equal(rules.classify({ command: 'node node_modules/.bin/next build' }), 'next-build');
+  assert.equal(rules.classify({ command: 'node node_modules/.bin/next start -p 4000' }), 'next-start');
+  assert.equal(rules.classify({ command: 'node --test test/a.test.js' }), 'node-test');
+  assert.equal(rules.classify({ command: 'qemu-system-aarch64 -avd Pixel' }), 'emulator');
+});
+
+test('leftover vs needed: age, agent, gate', () => {
+  const old = fixture({ cwd: WT('TASK-5') });
+  const young = fixture({ etimeSec: 300, cwd: WT('TASK-5') });
+  const cwds = { [old.pid]: WT('TASK-5'), [young.pid]: WT('TASK-5') };
+  // no agents: old one is a leftover, young one is kept
+  let items = run([old, young], { cwds });
+  assert.equal(items.find((i) => i.pid === old.pid).action, 'CLOSE');
+  assert.equal(items.find((i) => i.pid === young.pid).action, 'KEEP');
+  // active agent on the task keeps it
+  items = run([old], { cwds, agents: { a: agent('a', 'TASK-5', 'working') } });
+  assert.equal(items[0].action, 'KEEP');
+  // a running gate for the task keeps it
+  items = run([old], { cwds, gateTasks: ['TASK-5'] });
+  assert.equal(items[0].action, 'KEEP');
+  // finished agent -> leftover
+  items = run([old], { cwds, agents: { a: agent('a', 'TASK-5', 'done') } });
+  assert.equal(items[0].action, 'CLOSE');
+});
+
+test('ASK for a task whose agent entry is not done and not freshly working', () => {
+  const old = fixture();
+  const cwds = { [old.pid]: WT('TASK-5') };
+  for (const status of ['failed', 'stopped']) {
+    const [i] = run([old], { cwds, agents: { a: agent('a', 'TASK-5', status) } });
+    assert.equal(i.action, 'ASK');
+    assert.equal(i.task, 'TASK-5');
+  }
+  const [stale] = run([old], { cwds, agents: { a: agent('a', 'TASK-5', 'working', '', 60 * 24) } });
+  assert.equal(stale.action, 'ASK', 'abandoned working agent is asked about, never silently killed');
+});
+
+test('claimed simulators: need an active agent that mentions them, 30 min cap', () => {
+  const sim = (age) => [{ udid: 'U-1', name: 'iPhone', etimeSec: age, cpu: 280 }];
+  const run = (procs, o = {}) => runPlan(procs, { claims: { udids: new Set(['U-1']) }, ...o });
+  assert.equal(run([], { sims: sim(3600) })[0].action, 'CLOSE');
+  assert.equal(run([], { sims: sim(300) })[0].action, 'KEEP');
+  const mention = { a: agent('a', 'TASK-9', 'working', 'review على الـ simulator') };
+  assert.equal(run([], { sims: sim(1200), agents: mention })[0].action, 'KEEP');
+  assert.equal(run([], { sims: sim(3600), agents: mention })[0].action, 'ASK');
+  const arabic = { a: agent('a', 'TASK-9', 'working', 'فحص على المحاكي') };
+  assert.equal(run([], { sims: sim(1200), agents: arabic })[0].action, 'KEEP');
+  const stopped = { a: agent('a', 'TASK-9', 'stopped', 'emulator test') };
+  assert.equal(run([], { sims: sim(3600), agents: stopped })[0].action, 'ASK');
+});
+
+test('protected: the project ports, monitor server, load logger, other users', () => {
+  const server = proc({ command: 'node monitor/server.js', cwd: ROOT });
+  const board = proc({ command: 'backlog browser --no-open --port 6420' });
+  const fixOnMonitorPort = fixture();
+  const logger = proc({ command: 'bash -c while true; do echo >> monitor/state/load-20261114.log; sleep 300; done' });
+  const other = fixture({ user: 'root' });
+  const items = run([server, board, fixOnMonitorPort, logger, other], { ports: { [fixOnMonitorPort.pid]: [6499] }, cwds: { [other.pid]: WT('TASK-5') } });
+  const get = (p) => items.find((i) => i.pid === p.pid);
+  assert.equal(get(fixOnMonitorPort).action, 'PROTECTED');
+  assert.equal(get(other).action, 'PROTECTED');
+  const prot = rules.protectedPids([server, board, logger]);
+  assert.ok(prot.has(server.pid) && prot.has(board.pid) && prot.has(logger.pid));
+});
+
+test('gate processes and their whole tree are protected and never listed', () => {
+  const gate = proc({ pid: 500, ppid: 400, command: `node ../../monitor/verify.js TASK-7 ${WT('TASK-7')}` });
+  const sh = proc({ pid: 501, ppid: 500, command: 'sh -c node --test test/*.test.js' });
+  const runner = proc({ pid: 502, ppid: 501, etimeSec: 9999, command: 'node --test test/a.test.js' });
+  const fix = proc({ pid: 503, ppid: 502, etimeSec: 9999, command: `node ${WT('TASK-7')}/scripts/qa-fixture-server.js 4400` });
+  const items = run([gate, sh, runner, fix], { cwds: { 503: WT('TASK-7'), 502: WT('TASK-7') } });
+  assert.ok(items.every((i) => i.action === 'PROTECTED' || i.action === 'KEEP'));
+  assert.equal(items.find((i) => i.pid === 503).why, 'running gate');
+  assert.ok(!items.some((i) => i.kind === 'gate'));
+});
+
+test('user Chrome/Firefox are never candidates, headless playwright chrome is', () => {
+  const user = proc({ command: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome --headless' });
+  const ff = proc({ command: '/Applications/Firefox.app/Contents/MacOS/firefox' });
+  const pw = proc({ command: 'chrome --headless --user-data-dir=/var/folders/zz/T/playwright_chromiumdev_profile-1' });
+  const items = run([user, ff, pw], { claims: { pids: new Set([pw.pid]) } });
+  assert.deepEqual(items.map((i) => i.pid), [pw.pid]);
+  assert.equal(items[0].action, 'CLOSE');
+});
+
+test('chrome inherits the task of its worktree ancestor; orphan node --test closes, live one is kept', () => {
+  const parent = proc({ pid: 700, ppid: 1, command: 'node pw.js' });
+  const chrome = proc({ pid: 701, ppid: 700, command: 'chrome --headless --user-data-dir=/var/folders/zz/T/pw-1' });
+  const orphan = proc({ pid: 702, ppid: 1, command: 'node --test test/x.test.js' });
+  const live = proc({ pid: 703, ppid: 700, command: 'node --test test/y.test.js' });
+  const items = run([parent, chrome, orphan, live], { cwds: { 700: WT('TASK-3'), 702: WT('TASK-3'), 703: WT('TASK-3') }, agents: { a: agent('a', 'TASK-3', 'working') } });
+  assert.equal(items.find((i) => i.pid === 701).task, 'TASK-3');
+  assert.equal(items.find((i) => i.pid === 701).action, 'KEEP');
+  assert.equal(items.find((i) => i.pid === 703).action, 'KEEP');
+  const done = run([parent, chrome, orphan, live], { cwds: { 700: WT('TASK-3'), 702: WT('TASK-3'), 703: WT('TASK-3') }, agents: { a: agent('a', 'TASK-3', 'done') } });
+  assert.equal(done.find((i) => i.pid === 702).action, 'CLOSE');
+  assert.equal(done.find((i) => i.pid === 703).action, 'KEEP');
+});
+
+test('a service from outside the project is not touched', () => {
+  const p = proc({ command: 'node /Users/dev/other/scripts/qa-fixture-server.js 4311' });
+  assert.equal(run([p], { cwds: { [p.pid]: '/Users/dev/other' } })[0].action, 'PROTECTED');
+});
+
+test('countServices counts gates without counting pgrep/grep/shell wrappers', () => {
+  const procs = [
+    proc({ command: 'node ../../monitor/verify.js TASK-1 /x' }),
+    proc({ command: 'node ../../monitor/verify.js TASK-2 /x' }),
+    proc({ command: '/bin/zsh -c node monitor/verify.js TASK-3' }),
+    proc({ command: 'grep monitor/verify.js x' }),
+    proc({ command: 'pgrep -f monitor/verify.js ' }),
+  ];
+  assert.equal(rules.countServices(procs).gates, 2);
+});
+
+const MAIN = rules.MAIN_APP;
+const nextDev = (o = {}) => proc({ command: 'node /x/node_modules/next/dist/bin/next dev -p 3000', ...o });
+const devChild = (ppid, o = {}) => proc({ ppid, command: 'next-server (v15.5.0)', ...o });
+
+test('classify: next dev, its next-server child, and look-alikes', () => {
+  assert.equal(rules.classify({ command: 'node node_modules/.bin/next dev' }), 'next-dev');
+  assert.equal(rules.classify({ command: 'next dev -p 3100' }), 'next-dev');
+  assert.equal(rules.classify({ command: '/bin/zsh -c next dev' }), 'next-dev');
+  assert.equal(rules.classify({ command: 'claude --print brief: run next dev and then close it' }), null, 'an agent command line that only mentions it');
+  assert.equal(rules.classify({ command: 'node node_modules/.bin/next start' }), 'next-start');
+});
+
+test('next dev in the main checkout is CLOSE even when young; its next-server child follows', () => {
+  const dev = nextDev({ pid: 800, etimeSec: 120 });
+  const child = devChild(800, { pid: 801, etimeSec: 120 });
+  const items = run([dev, child], { cwds: { 800: MAIN, 801: MAIN } });
+  assert.deepEqual(items.map((i) => [i.pid, i.kind, i.action]), [[800, 'next-dev', 'CLOSE'], [801, 'next-dev', 'CLOSE']]);
+});
+
+test('next dev in main: spared only when it started after a running MAIN gate; gate-owned ones are protected', () => {
+  const gate = proc({ pid: 900, ppid: 5, etimeSec: 300, command: `node monitor/verify.js MAIN my-app` });
+  const during = nextDev({ pid: 901, ppid: 1, etimeSec: 100 });
+  const before = nextDev({ pid: 902, ppid: 1, etimeSec: 4000 });
+  const owned = nextDev({ pid: 903, ppid: 900, etimeSec: 100 });
+  const items = run([gate, during, before, owned], { cwds: { 901: MAIN, 902: MAIN, 903: MAIN } });
+  const get = (pid) => items.find((i) => i.pid === pid).action;
+  assert.equal(get(901), 'KEEP');
+  assert.equal(get(902), 'CLOSE');
+  assert.equal(get(903), 'PROTECTED');
+});
+
+test('next dev in a worktree follows the normal agent/gate rules', () => {
+  const dev = nextDev({ pid: 810 });
+  const cwds = { 810: WT('TASK-8') };
+  assert.equal(run([dev], { cwds })[0].action, 'CLOSE');
+  assert.equal(run([dev], { cwds, agents: { a: agent('a', 'TASK-8', 'working') } })[0].action, 'KEEP');
+  assert.equal(run([dev], { cwds, gateTasks: ['TASK-8'] })[0].action, 'KEEP');
+  assert.equal(run([dev], { cwds, agents: { a: agent('a', 'TASK-8', 'failed') } })[0].action, 'ASK');
+  assert.equal(run([nextDev({ pid: 811, etimeSec: 120 })], { cwds: { 811: WT('TASK-8') } })[0].action, 'KEEP');
+});
+
+test('playwright-core chrome (--remote-debugging-pipe, temp playwright profile) is a service; real Chrome is not', () => {
+  const pw = proc({ command: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome --no-sandbox --user-data-dir=/var/folders/hk/T/playwright_chromiumdev_profile-ILEjCS --remote-debugging-pipe' });
+  const headedPw = proc({ command: 'chrome --user-data-dir=/var/folders/hk/T/playwright_chromiumdev_profile-Q --remote-debugging-pipe' });
+  const real = proc({ command: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome --remote-debugging-pipe --user-data-dir=/Users/dev/Library/Application Support/Google/Chrome' });
+  const items = run([pw, headedPw, real], { claims: { pids: new Set([pw.pid, headedPw.pid]) } });
+  assert.deepEqual(items.map((i) => [i.pid, i.action]), [[pw.pid, 'CLOSE'], [headedPw.pid, 'CLOSE']]);
+});
+
+test('pre-gate cleanup shape: a fresh working agent keeps its dev server, a gate never loses anything', () => {
+  const mine = nextDev({ pid: 820 });
+  const gate = proc({ pid: 821, ppid: 5, command: `node monitor/verify.js TASK-9 ${WT('TASK-9')}` });
+  const gateDev = nextDev({ pid: 822, ppid: 821 });
+  const items = run([mine, gate, gateDev], { cwds: { 820: WT('TASK-9'), 822: WT('TASK-9') }, agents: { a: agent('a', 'TASK-9', 'working') } });
+  assert.deepEqual(items.map((i) => [i.pid, i.action]), [[820, 'KEEP'], [822, 'PROTECTED']]);
+});
+
+// --- classify by executable, orphaned trees, owners -------------------------------------------------
+
+test('classify: a command line that only mentions a service is never one', () => {
+  const none = [
+    'claude -p run node --test test/a.test.js then node scripts/qa-fixture-server.js 4311 and next build',
+    'node /opt/claude/cli.js --print please run node --test and next dev',
+    "/bin/zsh -c source /x/snapshot.sh && eval 'cd /repo && node --test test/a.test.js' < /dev/null",
+    "/bin/zsh -c source /x/snapshot.sh && eval 'node scripts/qa-fixture-server.js 4311 & sleep 900'",
+    "/bin/zsh -c until ! pgrep -f next-server; do sleep 5; done; node --test test/*.test.js",
+    'grep -rn scripts/qa-fixture-server.js .',
+    'tail -f /tmp/next-server.log',
+    "/bin/zsh -c eval '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome --headless --user-data-dir=/tmp/x'",
+    'npm run dev',
+    'node scripts/check.js --test',
+  ];
+  for (const command of none) assert.equal(rules.classify({ command }), null, command);
+});
+
+test('classify: real launch shapes', () => {
+  const kinds = {
+    'sh -c node --test test/*.test.js': 'node-test',
+    '/opt/homebrew/bin/node --heap-prof-interval=524288 --watch-kill-signal=SIGTERM --test-timeout=0 --test-concurrency=0 test/a.test.js': 'node-test',
+    'node --require ./setup.js --test': 'node-test',
+    'node scripts/start-next.js --dev': 'next-dev',
+    'node scripts/start-next.js': 'next-start',
+    '/opt/homebrew/bin/node /repo/my-app/scripts/qa-fixture-server.js 4720': 'fixture',
+    'npx next dev -p 3100': 'next-dev',
+    'npm exec next build': 'next-build',
+    'sh -c exec next start': 'next-start',
+    'next-server (v15.5.0)': 'next-start',
+    'node ../../monitor/verify.js TASK-7 /x': 'gate',
+    '/opt/meili/meilisearch --http-addr 127.0.0.1:51234 --db-path /var/folders/ab/T/meili-x/index --no-analytics --max-indexing-threads 1': 'meili',
+    '/Users/dev/Library/Android/sdk/emulator/qemu/darwin-aarch64/qemu-system-aarch64 -avd Pixel_8': 'emulator',
+  };
+  for (const [command, kind] of Object.entries(kinds)) assert.equal(rules.classify({ command }), kind, command);
+  assert.equal(rules.classify({ command: 'meilisearch --http-addr 127.0.0.1:7700 --db-path /Users/dev/data.ms --no-analytics' }), null, 'a Meilisearch with a real index is not ours');
+});
+
+// npm -> sh -> test-lane.js -> node --test -> one test file, as `npm run verify:fast` builds it
+const testTree = (rootPpid, extra = []) => [
+  proc({ pid: 2000, ppid: rootPpid, command: 'npm run verify:fast' }),
+  proc({ pid: 2001, ppid: 2000, command: 'sh -c node scripts/check.js && node scripts/test-lane.js fast' }),
+  proc({ pid: 2002, ppid: 2001, command: 'node scripts/test-lane.js fast' }),
+  proc({ pid: 2003, ppid: 2002, command: 'node --test test/a.test.js test/b.test.js' }),
+  proc({ pid: 2004, ppid: 2003, command: 'node --test-timeout=0 test/a.test.js' }),
+  proc({ pid: 2005, ppid: 2004, command: 'node scripts/qa-fixture-server.js 4400' }),
+  ...extra,
+];
+const treeCwds = Object.fromEntries([2003, 2004, 2005].map((pid) => [pid, MAIN]));
+
+test('orphaned test tree (its verify.js died, npm and sh still above it) is closed; the same tree under a live owner is kept', () => {
+  const orphan = run(testTree(1), { cwds: treeCwds });
+  assert.deepEqual(orphan.map((i) => [i.pid, i.action]), [[2003, 'CLOSE'], [2004, 'CLOSE'], [2005, 'CLOSE']]);
+  assert.ok(orphan.every((i) => i.ownerPid === 0));
+
+  const claude = proc({ pid: 1900, ppid: 1, command: 'claude' });
+  const wrapper = proc({ pid: 1901, ppid: 1900, command: "/bin/zsh -c source /x/s.sh && eval 'npm run verify:fast'" });
+  const owned = run([claude, wrapper, ...testTree(1901)], { cwds: treeCwds });
+  assert.deepEqual(owned.filter((i) => i.kind === 'node-test').map((i) => [i.pid, i.action, i.ownerPid]), [[2003, 'KEEP', 1900], [2004, 'KEEP', 1900]]);
+
+  const gate = proc({ pid: 1950, ppid: 1, command: `node monitor/verify.js MAIN ${MAIN}` });
+  const gated = run([gate, ...testTree(1950)], { cwds: treeCwds });
+  assert.ok(gated.every((i) => i.action === 'PROTECTED' && i.why === 'running gate'));
+
+  const young = run(testTree(1).map((p) => ({ ...p, etimeSec: 120 })), { cwds: treeCwds });
+  assert.ok(young.every((i) => i.action === 'KEEP'), 'a young orphan tree may still be a detached run: it is left to finish');
+});
+
+test('an orphaned qa-fixture server younger than 10 min is kept: agents start them detached on purpose', () => {
+  const fresh = fixture({ ppid: 1, etimeSec: 200 });
+  assert.equal(run([fresh], { cwds: { [fresh.pid]: MAIN } })[0].action, 'KEEP');
+  const old = fixture({ ppid: 1, etimeSec: 700 });
+  assert.equal(run([old], { cwds: { [old.pid]: MAIN } })[0].action, 'CLOSE');
+});
+
+test('task-less headless Chrome: kept while its driver lives (up to 30 min), closed once orphaned', () => {
+  const pw = 'chrome --headless --user-data-dir=/var/folders/zz/T/playwright_chromiumdev_profile-9';
+  const driver = proc({ pid: 2100, ppid: 1, command: 'node review.js' });
+  const withDriver = (age) => run([driver, proc({ pid: 2101, ppid: 2100, etimeSec: age, command: pw }), proc({ pid: 2102, ppid: 2101, etimeSec: age, command: `${pw} --type=renderer` })], { cwds: { 2100: ROOT } });
+  assert.deepEqual(withDriver(20 * 60).map((i) => i.action), ['KEEP', 'KEEP']);
+  assert.deepEqual(withDriver(40 * 60).map((i) => i.action), ['CLOSE', 'CLOSE']);
+  const orphan = proc({ ppid: 1, etimeSec: 11 * 60, command: pw });
+  assert.equal(run([orphan], { claims: { pids: new Set([orphan.pid]) } })[0].action, 'CLOSE', 'orphaned, but recorded while its driver was alive');
+});
+
+test('the button watcher, its shell wrapper and a gate started as `node verify.js` are protected', () => {
+  const wrapper = proc({ command: "/bin/zsh -c source /x/s.sh && eval 'cd /repo && node monitor/watch-buttons.js'" });
+  const watcher = proc({ ppid: wrapper.pid, command: 'node monitor/watch-buttons.js' });
+  const gate = proc({ pid: 2200, command: 'node verify.js MAIN' });
+  const dev = nextDev({ pid: 2201, ppid: 2200 });
+  const prot = rules.protectedPids([wrapper, watcher, gate, dev]);
+  assert.ok([wrapper, watcher, gate, dev].every((p) => prot.has(p.pid)));
+});
+
+test('next dev in the main checkout started from a terminal is ASK, never closed', () => {
+  const shell = proc({ pid: 2300, ppid: 1, command: '-zsh' });
+  const npm = proc({ pid: 2301, ppid: 2300, command: 'npm run dev' });
+  const dev = proc({ pid: 2302, ppid: 2301, etimeSec: 120, command: 'node scripts/start-next.js --dev' });
+  const [item] = run([shell, npm, dev], { cwds: { 2302: MAIN } });
+  assert.deepEqual([item.kind, item.action], ['next-dev', 'ASK']);
+  // the same server started by an agent (no terminal above it) is a leftover at any age
+  const agentDev = proc({ pid: 2303, ppid: 1, etimeSec: 120, command: 'node scripts/start-next.js --dev' });
+  assert.equal(run([agentDev], { cwds: { 2303: MAIN } })[0].action, 'CLOSE');
+});
+
+test('an old script that only mentions verify.js protects its own tree but does not spare leftovers in main', () => {
+  const script = proc({ pid: 2400, ppid: 1, etimeSec: 9000, command: '/bin/zsh -c while sleep 60; do node monitor/verify.js MAIN; done' });
+  const leftover = nextDev({ pid: 2401, ppid: 1, etimeSec: 600 });
+  const items = run([script, leftover], { cwds: { 2401: MAIN } });
+  assert.equal(items.find((i) => i.pid === 2401).action, 'CLOSE');
+  assert.ok(rules.protectedPids([script]).has(2400));
+});
+
+test('project membership needs a path boundary; a test Meilisearch left behind is closed', () => {
+  assert.equal(rules.inProject({ cwd: `${ROOT}-old/app`, command: 'node scripts/qa-fixture-server.js 1' }), false);
+  assert.equal(rules.inProject({ cwd: `${ROOT}/my-app`, command: 'x' }), true);
+  const meili = proc({ ppid: 1, command: '/opt/meili/meilisearch --http-addr 127.0.0.1:51234 --db-path /var/folders/ab/T/m/index --no-analytics' });
+  assert.deepEqual(run([meili], { cwds: { [meili.pid]: MAIN } }).map((i) => [i.kind, i.action]), [['meili', 'CLOSE']]);
+  assert.equal(run([meili], { cwds: { [meili.pid]: '/Users/dev/other' } })[0].action, 'PROTECTED');
+});
+
+test('worktrees: removed only when merged, clean, idle 2h and nobody works on the task', () => {
+  const hoursAgo = (h) => NOW - h * 3600000;
+  const wt = (o) => ({ name: 'TASK-9', branch: 'task-9', locked: false, unmergedCount: 0, changedCount: 0, lastActivityMs: hoursAgo(3), ...o });
+  const verdict = (o, ctx = {}) => rules.decideWorktree(wt(o), { agents: {}, runningGateTasks: [], now: NOW, ...ctx });
+  assert.equal(verdict({}).action, 'REMOVE');
+  assert.equal(verdict({ lastActivityMs: hoursAgo(1) }).action, 'KEEP', 'idle under 2h');
+  // a fresh worktree sits exactly on main: only its agent, its gate or its age protect it
+  assert.equal(verdict({}, { agents: { a: agent('a', 'TASK-9', 'working') } }).action, 'KEEP');
+  assert.equal(verdict({}, { runningGateTasks: ['TASK-9'] }).action, 'KEEP');
+  assert.equal(verdict({}, { agents: { a: agent('a', 'TASK-9', 'done', '', 30) } }).action, 'KEEP', 'an agent finished 30 min ago: not idle yet');
+  assert.equal(verdict({}, { agents: { a: agent('a', 'TASK-9', 'done', '', 180) } }).action, 'REMOVE');
+  assert.equal(verdict({}, { agents: { a: agent('a', 'TASK-8', 'working') } }).action, 'REMOVE', 'another task does not protect it');
+  // never removed: deploy, locked, unmerged, dirty, detached, unknown git state, a name without a TASK id, an unfinished agent
+  assert.equal(verdict({ name: 'deploy', branch: '', lastActivityMs: hoursAgo(90) }).action, 'PROTECTED');
+  assert.equal(verdict({ locked: true }).action, 'PROTECTED');
+  assert.equal(verdict({ unmergedCount: 2 }).action, 'KEEP');
+  assert.equal(verdict({ changedCount: 1 }).action, 'KEEP');
+  assert.equal(verdict({ branch: '' }).action, 'KEEP');
+  assert.equal(verdict({ unmergedCount: null }).action, 'KEEP');
+  assert.equal(verdict({ changedCount: null, lastActivityMs: hoursAgo(90) }).action, 'KEEP');
+  assert.equal(verdict({ name: 'scratch' }).action, 'KEEP');
+  assert.equal(verdict({}, { agents: { a: agent('a', 'TASK-9', 'stopped', '', 180) } }).action, 'KEEP');
+  // idle for more than 24h they are reported instead, still never removed
+  const old = { lastActivityMs: hoursAgo(30) };
+  assert.deepEqual([verdict({ ...old, unmergedCount: 2 }).action, verdict({ ...old, unmergedCount: 2 }).why], ['ASK', '2 commits not in main']);
+  assert.equal(verdict({ ...old, changedCount: 3 }).action, 'ASK');
+  assert.equal(verdict({ ...old, name: 'scratch' }).action, 'ASK');
+  assert.equal(verdict({ ...old, unmergedCount: 2 }, { agents: { a: agent('a', 'TASK-9', 'working') } }).action, 'KEEP', 'a live agent wins over ASK');
+  assert.equal(verdict({ name: 'TASK-9-fix' }).task, 'TASK-9');
+  assert.equal(verdict({ name: 'TASK-90' }, { agents: { a: agent('a', 'TASK-9', 'working') } }).action, 'REMOVE', 'TASK-9 is not TASK-90');
+  assert.deepEqual(rules.planWorktrees([wt({}), wt({ name: 'deploy' })], { now: NOW }).map((w) => [w.name, w.action]), [['TASK-9', 'REMOVE'], ['deploy', 'PROTECTED']]);
+});
+
+test('0.2.1: a service with no task id is asked about, not closed, while any agent is working', () => {
+  const dev = () => proc({ command: `node ${WT('fix-login')}/node_modules/next/dist/bin/next dev -p 3005`, cwd: WT('fix-login'), etimeSec: 3600 });
+  const busy = only(run([dev()], { agents: { a: agent('exec-fix-1', '', 'working') } }), 'next-dev');
+  assert.equal(busy.action, 'ASK');
+  assert.match(busy.why, /1 agent is working \(exec-fix-1\)/);
+  const idle = only(run([dev()], { agents: { a: agent('exec-fix-1', '', 'done') } }), 'next-dev');
+  assert.equal(idle.action, 'CLOSE');
+});

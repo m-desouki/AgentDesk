@@ -1,0 +1,219 @@
+// Gate run safety (lib/gate-safety.js and its use in verify.js): keep the Mac awake, notice a checkout that moved and came
+// back, wait on a busy machine before a MAIN gate, and run one full gate at a time.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
+const { git, makeProject, runScript, startScript, readJson, waitFor } = require('./helpers');
+const safety = require('../plugin/monitor/lib/gate-safety');
+
+// --- background priority (opt-in) ---
+test('backgroundPriority: off unless VERIFY_BACKGROUND_QOS is 1/true/on/yes; then macOS taskpolicy -b, elsewhere nice -n 10', () => {
+  const has = () => true;
+  for (const env of [{}, { VERIFY_BACKGROUND_QOS: '' }, { VERIFY_BACKGROUND_QOS: '0' }, { VERIFY_BACKGROUND_QOS: 'off' }, { VERIFY_BACKGROUND_QOS: 'maybe' }]) {
+    const plain = safety.backgroundPriority('npm', ['test'], { platform: 'darwin', env, exists: has });
+    assert.deepEqual([plain.command, ...plain.args], ['npm', 'test'], JSON.stringify(env));
+    assert.match(plain.line, /priority: normal .*opt-in: VERIFY_BACKGROUND_QOS=1/);
+  }
+  for (const value of ['1', 'true', 'ON', 'Yes']) {
+    const mac = safety.backgroundPriority('npm', ['run', 'verify'], { platform: 'darwin', env: { VERIFY_BACKGROUND_QOS: value }, exists: has });
+    assert.deepEqual([mac.command, ...mac.args], ['/usr/sbin/taskpolicy', '-b', 'npm', 'run', 'verify'], value);
+    assert.match(mac.line, /taskpolicy -b/);
+  }
+  const noTool = safety.backgroundPriority('npm', ['test'], { platform: 'darwin', env: { VERIFY_BACKGROUND_QOS: '1' }, exists: () => false });
+  assert.deepEqual([noTool.command, ...noTool.args], ['nice', '-n', '10', 'npm', 'test']);
+  const linux = safety.backgroundPriority('sh', ['-c', 'a && b'], { platform: 'linux', env: { VERIFY_BACKGROUND_QOS: '1' }, exists: has });
+  assert.deepEqual([linux.command, ...linux.args], ['nice', '-n', '10', 'sh', '-c', 'a && b']);
+});
+
+test('backgroundPriority: a real child still runs and exits with its own code through the wrapper', () => {
+  const { spawnSync } = require('child_process');
+  const launch = safety.backgroundPriority(process.execPath, ['-e', 'process.exit(7)'], { env: { VERIFY_BACKGROUND_QOS: '1' } });
+  assert.equal(spawnSync(launch.command, launch.args).status, 7);
+});
+
+test('backgroundPriority: SIGTERM reaches the command through the wrapper', async () => {
+  const { spawn } = require('child_process');
+  const launch = safety.backgroundPriority(process.execPath, ['-e', 'setTimeout(()=>{},9e4)'], { env: { VERIFY_BACKGROUND_QOS: '1' } });
+  const child = spawn(launch.command, launch.args, { stdio: 'ignore' });
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  child.kill('SIGTERM');
+  const [code, signal] = await new Promise((resolve) => child.on('close', (c, s) => resolve([c, s])));
+  assert.equal(signal, 'SIGTERM', `code ${code}`);
+});
+
+// --- keep awake ---
+const fakeSpawn = () => {
+  const calls = [];
+  const spawn = (command, args) => { calls.push([command, ...args]); return { on: () => {}, unref: () => {} }; };
+  return { calls, spawn };
+};
+
+test('keepAwake: on macOS caffeinate watches the gate pid; elsewhere, or when turned off, nothing starts', () => {
+  const mac = fakeSpawn();
+  assert.match(safety.keepAwake(4321, { platform: 'darwin', env: {}, spawn: mac.spawn }), /caffeinate -i -s -w 4321/);
+  assert.deepEqual(mac.calls, [['caffeinate', '-i', '-s', '-w', '4321']]);
+  const linux = fakeSpawn();
+  assert.match(safety.keepAwake(4321, { platform: 'linux', env: {}, spawn: linux.spawn }), /not macOS/);
+  const off = fakeSpawn();
+  assert.match(safety.keepAwake(4321, { platform: 'darwin', env: { VERIFY_NO_CAFFEINATE: '1' }, spawn: off.spawn }), /off/);
+  assert.deepEqual([...linux.calls, ...off.calls], []);
+});
+
+test('keepAwake: a spawn that throws is a log line, never a failed gate', () => {
+  const line = safety.keepAwake(1, { platform: 'darwin', env: {}, spawn: () => { throw new Error('ENOENT'); } });
+  assert.match(line, /could not start caffeinate \(ENOENT\)/);
+});
+
+// --- reflog ---
+test('reflogSince: the entries written after the first look, newest first; none when nothing moved', () => {
+  const before = ['HEAD@{100} aaa commit: first'];
+  assert.deepEqual(safety.reflogSince(before, before), []);
+  const after = ['HEAD@{300} aaa checkout: moving from x to main', 'HEAD@{200} bbb checkout: moving from main to x', ...before];
+  assert.deepEqual(safety.reflogSince(before, after), after.slice(0, 2));
+  assert.deepEqual(safety.reflogSince([], ['HEAD@{1} aaa commit: x']), ['HEAD@{1} aaa commit: x'], 'a reflog that started empty');
+  assert.deepEqual(safety.reflogSince(before, []), [], 'no reflog at all (logAllRefUpdates off)');
+});
+
+test('describeReflog: oldest first, at most three, and how many more', () => {
+  const entries = ['HEAD@{4} d reset: moving to HEAD', 'HEAD@{3} c checkout: moving from x to main', 'HEAD@{2} b commit: w', 'HEAD@{1} a checkout: moving from main to x'];
+  assert.equal(safety.describeReflog(entries), 'commit: w; checkout: moving from x to main; reset: moving to HEAD; and 1 more');
+});
+
+// --- load wait ---
+const clock = () => { let t = 0; return { now: () => t, sleep: (ms) => { t += ms; } }; };
+
+test('waitForLoad: a quiet machine does not wait', () => {
+  const c = clock();
+  const result = safety.waitForLoad({ max: 10, waitMs: 600000, pollMs: 30000, load: () => 3, ...c });
+  assert.deepEqual(result, { load: 3, waitedMs: 0, waited: false, gaveUp: false });
+});
+
+test('waitForLoad: a busy machine is checked every poll until the load falls', () => {
+  const c = clock();
+  const loads = [40, 30, 12, 8];
+  const seen = [];
+  const result = safety.waitForLoad({ max: 10, waitMs: 600000, pollMs: 30000, load: () => loads.shift(), onWait: (load) => seen.push(load), ...c });
+  assert.deepEqual(result, { load: 8, waitedMs: 90000, waited: true, gaveUp: false });
+  assert.deepEqual(seen, [40], 'told once');
+});
+
+test('waitForLoad: after the longest wait the gate runs anyway; a wait of 0 never waits', () => {
+  const c = clock();
+  const result = safety.waitForLoad({ max: 10, waitMs: 600000, pollMs: 30000, load: () => 25, ...c });
+  assert.deepEqual(result, { load: 25, waitedMs: 600000, waited: true, gaveUp: true });
+  let told = false;
+  const none = safety.waitForLoad({ max: 10, waitMs: 0, pollMs: 30000, load: () => 25, onWait: () => { told = true; }, ...clock() });
+  assert.deepEqual([none.waited, none.gaveUp, told], [false, true, false]);
+});
+
+// --- verify.js, end to end ---
+const GATE_ENV = { VERIFY_NO_PREFLIGHT: '1' };
+const FLAG_GATE = "const fs = require('fs'); const t = setInterval(() => { if (fs.existsSync('.monitor/go')) { clearInterval(t); process.exit(0); } }, 30);\n";
+const flagProject = () => {
+  const project = makeProject({ withGit: true, config: { gate: { lanes: { full: { command: 'node wait-for-flag.js' } } } }, files: { 'wait-for-flag.js': FLAG_GATE } });
+  return project;
+};
+const checksOf = (project) => readJson(path.join(project.stateDir, 'checks.json'));
+const logOf = (project, id) => fs.readFileSync(path.join(project.stateDir, 'logs', `${id}.log`), 'utf8');
+
+test('a checkout that moved away and came back during the run fails the gate and names the moves', async () => {
+  const project = flagProject();
+  git(project.root, 'branch', 'side');
+  const gate = startScript(project, 'verify.js', ['MAIN'], { env: GATE_ENV });
+  await waitFor(() => checksOf(project).MAIN?.result === 'running', { what: 'the gate to start' });
+  git(project.root, 'checkout', '-q', 'side');
+  git(project.root, 'checkout', '-q', 'main');
+  fs.writeFileSync(path.join(project.root, '.monitor', 'go'), '');
+  const result = await gate.exited;
+  assert.equal(result.status, 1, result.stdout);
+  const check = checksOf(project).MAIN;
+  assert.equal(check.result, 'failed');
+  assert.match(check.note, /HEAD was moved during the gate .*checkout: moving from main to side; checkout: moving from side to main/);
+  assert.deepEqual(readJson(path.join(project.stateDir, 'gate-cache.json')), {}, 'nothing cached');
+});
+
+test('a gate whose checkout nobody touched still passes, and its log says how it kept the machine awake', () => {
+  const project = makeProject({ withGit: true, config: { gate: { lanes: { full: { command: 'node gate.js' } } } }, files: { 'gate.js': 'process.exit(0);\n' } });
+  const result = runScript(project, 'verify.js', ['MAIN'], { env: GATE_ENV });
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  assert.match(logOf(project, 'MAIN'), /^keep awake: /m);
+});
+
+test('the gate command runs at normal priority unless VERIFY_BACKGROUND_QOS=1, and the log says which', () => {
+  const make = () => makeProject({ withGit: true, config: { gate: { lanes: { full: { command: 'node gate.js' } } } }, files: { 'gate.js': 'process.exit(0);\n' } });
+  const project = make();
+  assert.equal(runScript(project, 'verify.js', ['MAIN'], { env: GATE_ENV }).status, 0);
+  assert.match(logOf(project, 'MAIN'), /^priority: normal \(background priority is opt-in/m);
+  const low = make();
+  assert.equal(runScript(low, 'verify.js', ['MAIN'], { env: { ...GATE_ENV, VERIFY_BACKGROUND_QOS: '1' } }).status, 0);
+  assert.match(logOf(low, 'MAIN'), /^priority: (background \(taskpolicy -b\)|nice -n 10)$/m);
+});
+
+test('a MAIN gate on a busy machine waits for the load, then runs anyway and says so', () => {
+  const project = makeProject({ withGit: true, config: { gate: { lanes: { full: { command: 'node gate.js' } } } }, files: { 'gate.js': 'process.exit(0);\n' } });
+  // any machine is "busy" above a load of 0.0001; wait at most 1 s, look every 0.2 s
+  const result = runScript(project, 'verify.js', ['MAIN'], { env: { ...GATE_ENV, VERIFY_LOAD_MAX: '0.0001', VERIFY_LOAD_WAIT_S: '1', VERIFY_LOAD_POLL_S: '0.2' } });
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  assert.match(result.stdout, /GATE-STEP waiting-for-load/);
+  assert.match(result.stdout, /MAIN: waiting, load average .* is above 0\.0001/);
+  assert.match(logOf(project, 'MAIN'), /^load wait: .*ran anyway after 1s/m);
+});
+
+test('a task gate does not wait for the load', () => {
+  const project = makeProject({ withGit: true, config: { gate: { lanes: { full: { command: 'node gate.js' } } } }, files: { 'gate.js': 'process.exit(0);\n' } });
+  const result = runScript(project, 'verify.js', ['TASK-7'], { env: { ...GATE_ENV, VERIFY_LOAD_MAX: '0.0001', VERIFY_LOAD_WAIT_S: '30' } });
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  assert.doesNotMatch(result.stdout, /waiting-for-load/);
+});
+
+test('one full gate at a time: a full gate in another checkout of the project waits for the running one', async () => {
+  const project = flagProject();
+  const worktree = path.join(project.root, '..', `${path.basename(project.root)}-wt`);
+  git(project.root, 'worktree', 'add', '-q', worktree, '-b', 'task-2');
+  const first = startScript(project, 'verify.js', ['MAIN'], { env: GATE_ENV });
+  await waitFor(() => checksOf(project).MAIN?.result === 'running', { what: 'the first gate to start' });
+  const second = startScript(project, 'verify.js', ['TASK-2', worktree], { env: { ...GATE_ENV, VERIFY_LOCK_WAIT_S: '30' } });
+  await waitFor(() => /waiting, another gate is running for the full lane/.test(second.output()), { what: 'the second gate to wait' });
+  fs.writeFileSync(path.join(project.root, '.monitor', 'go'), '');
+  assert.equal((await first.exited).status, 0);
+  fs.mkdirSync(path.join(worktree, '.monitor'), { recursive: true });
+  fs.writeFileSync(path.join(worktree, '.monitor', 'go'), '');
+  const result = await second.exited;
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+});
+
+// --- node_modules in a fresh worktree ---
+const { ensureNodeModules } = require('../plugin/monitor/lib/gate-preflight');
+const os = require('os');
+const nodeModulesFixture = ({ mainModules = true, deps = true } = {}) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nm-'));
+  const main = path.join(root, 'app');
+  const worktree = path.join(root, 'worktrees', 'TASK-1');
+  const pkg = JSON.stringify(deps ? { devDependencies: { x: '1' } } : { scripts: { test: 'true' } });
+  for (const dir of [main, worktree]) { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, 'package.json'), pkg); }
+  if (mainModules) fs.mkdirSync(path.join(main, 'node_modules', 'x'), { recursive: true });
+  return { root, main, worktree };
+};
+
+test('ensureNodeModules: a worktree without node_modules gets a relative link to the main checkout\'s', () => {
+  const { root, main, worktree } = nodeModulesFixture();
+  const result = ensureNodeModules({ target: worktree, mainRepo: main });
+  assert.equal(result.ok, true);
+  assert.match(result.line, /worktree has no node_modules; linked to .*app\/node_modules/);
+  assert.equal(fs.readlinkSync(path.join(worktree, 'node_modules')), path.join('..', '..', 'app', 'node_modules'));
+  assert.ok(fs.existsSync(path.join(worktree, 'node_modules', 'x')));
+  assert.deepEqual(ensureNodeModules({ target: worktree, mainRepo: main }), { ok: true, line: '' }, 'second run: nothing to do');
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test('ensureNodeModules: fails fast when there is nothing to link; leaves projects without dependencies alone', () => {
+  const none = nodeModulesFixture({ mainModules: false });
+  const result = ensureNodeModules({ target: none.worktree, mainRepo: none.main });
+  assert.equal(result.ok, false);
+  assert.match(result.line, /has no node_modules and .* has none to link: run npm ci/);
+  assert.equal(ensureNodeModules({ target: none.main, mainRepo: none.main }).ok, false, 'the main checkout itself');
+  const plain = nodeModulesFixture({ mainModules: false, deps: false });
+  assert.deepEqual(ensureNodeModules({ target: plain.worktree, mainRepo: plain.main }), { ok: true, line: '' });
+  for (const { root } of [none, plain]) fs.rmSync(root, { recursive: true, force: true });
+});

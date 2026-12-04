@@ -1,0 +1,597 @@
+# AgentDesk guide
+
+[العربية](ar/GUIDE.md) · [README](../README.md) · [Reference](REFERENCE.md)
+
+Everything about using AgentDesk, in the order you meet it. For the exact list of config keys, commands and tools, see [REFERENCE.md](REFERENCE.md).
+
+## Contents
+
+1. [The idea in five lines](#1-the-idea-in-five-lines)
+2. [First-time setup](#2-first-time-setup)
+3. [A tour of the page](#3-a-tour-of-the-page)
+4. [The life of a task](#4-the-life-of-a-task)
+5. [Cards and clicks, end to end](#5-cards-and-clicks-end-to-end)
+6. [Gates](#6-gates)
+7. [The janitor and the kill guard](#7-the-janitor-and-the-kill-guard)
+8. [Token usage](#8-token-usage)
+9. [Hooks: what fires when](#9-hooks-what-fires-when)
+10. [The state folder, file by file](#10-the-state-folder-file-by-file)
+11. [Several projects, upgrading, uninstalling](#11-several-projects-upgrading-uninstalling)
+12. [Limits and known issues](#12-limits-and-known-issues)
+13. [Troubleshooting and FAQ](#13-troubleshooting-and-faq)
+14. [Glossary](#14-glossary)
+
+## 1. The idea in five lines
+
+- You (the **owner**) talk to one Claude Code session, the **coordinator**. It does not write the code itself; it starts **agents** (subagents) for the work.
+- AgentDesk runs a small **server** on your machine for the project and serves one **page**. You follow the page, not the chat.
+- The plugin's **hooks** record every agent. The coordinator uses the plugin's **MCP tools** to post updates and to ask you things on **cards**.
+- Your clicks on cards are written to a file. A **watcher** inside the session prints them, and the coordinator acts on them.
+- A **janitor** closes what agents leave behind. A **gate** runs the project's tests before anything is merged.
+
+Everything lives in plain files in the project's **state folder**. There is no database and no account.
+
+## 2. First-time setup
+
+Each step lists what you should see. Paths are examples: the repository is at `~/tools/agentdesk` and the project at `~/code/my-app`.
+
+### Step 1. Check the requirements
+
+```
+claude --version      # 2.1.312 (Claude Code)   or newer
+node --version        # v20 or newer
+git --version
+backlog --version     # optional: 1.55.3 or newer
+```
+
+Requirements and what is tested are in the [README](../README.md#compatibility-and-requirements).
+
+### Step 2. Get AgentDesk
+
+```
+git clone https://github.com/<owner>/AgentDesk.git ~/tools/agentdesk
+```
+
+Nothing to install or build: it has no dependencies.
+
+### Step 3. Add the plugin to your project
+
+From the project root, in a normal terminal (not inside a session):
+
+```
+cd ~/code/my-app
+claude plugin marketplace add ~/tools/agentdesk
+claude plugin install agentdesk@agentdesk-local --scope local
+```
+
+Expected: the first command reports that the marketplace `agentdesk-local` was added, the second that `agentdesk` was installed. `.claude/settings.local.json` in the project now has:
+
+```json
+{
+  "extraKnownMarketplaces": {
+    "agentdesk-local": { "source": { "source": "directory", "path": "/Users/you/tools/agentdesk" } }
+  },
+  "enabledPlugins": { "agentdesk@agentdesk-local": true }
+}
+```
+
+Scopes: `local` is this project on this machine; `project` writes `.claude/settings.json`, which is shared with the repository; never use `user`, because a monitor belongs to one project.
+
+### Step 4. Give the project a monitor
+
+Pick a port that no other project's monitor uses. In the project root:
+
+```
+node ~/tools/agentdesk/plugin/bin/agentdesk init --name my-app --port 6400 --language en
+```
+
+Expected output:
+
+```
+created /Users/you/code/my-app/.claude/monitor.json
+browser pane: added the "monitor" entry in .claude/launch.json (Claude desktop app: open it beside the chat)
+state will live in /Users/you/code/my-app/.monitor (add .monitor/ to .gitignore)
+next: agentdesk start
+```
+
+and the file:
+
+```json
+{
+  "name": "my-app",
+  "port": 6400,
+  "language": "en",
+  "repo": ".",
+  "stateDir": ".monitor/state",
+  "gate": { "lanes": { "full": { "command": "npm test" } } }
+}
+```
+
+Edit it now if your tests run with another command, or if the git checkout is in a sub-folder (`repo`). Every key is in [REFERENCE.md](REFERENCE.md#1-the-config-file). Then:
+
+```
+echo ".monitor/" >> .gitignore
+```
+
+`init` refuses a port that is in use, the home folder, a folder inside another monitored project, and a folder that contains one.
+
+Inside a session the same step is `/agentdesk:init my-app 6400`.
+
+### Step 5. If you want tasks and decision cards: Backlog.md
+
+AgentDesk reads tasks, decisions and suggestions from [Backlog.md](https://github.com/MrLesk/Backlog.md) files in the project's `backlog/` folder. If the project has none yet:
+
+```
+backlog init
+```
+
+Without it everything else still works; the page just has no task lists, and `agentdesk card decision` answers `backlog decision create failed: No Backlog.md project found`.
+
+### Step 6. Start it
+
+```
+node ~/tools/agentdesk/plugin/bin/agentdesk start
+```
+
+Expected output:
+
+```
+project my-app (/Users/you/code/my-app)
+server started (pid 24967)
+janitor watcher started (pid 25021)
+monitor: http://localhost:6400
+browser pane: has the "monitor" entry in .claude/launch.json (Claude desktop app: open it beside the chat)
+button watcher: run `agentdesk watch --once` with Bash run_in_background (it must print into this session); run it again after each batch
+```
+
+Open `http://localhost:6400`. An empty project shows "No tasks are running right now" and "No updates yet".
+
+Check it at any time:
+
+```
+$ agentdesk status
+project:  my-app
+root:     /Users/you/code/my-app
+config:   /Users/you/code/my-app/.claude/monitor.json
+state:    /Users/you/code/my-app/.monitor/state
+url:      http://localhost:6400
+server:   running (pid 24967)
+janitor:  running (pid 25021)
+requests: 0 open, 0 stale
+```
+
+A `PORT CONFLICT` line means something else holds the port. AgentDesk never stops another program: pick another port in the config.
+
+### Step 7. Open a session and arm the watcher
+
+Start Claude Code in the project (`claude`, or the desktop app's Code tab). At session start the plugin tells the coordinator that the project has a monitor, whether its server is up, and to arm the button watcher. You can also type:
+
+```
+/agentdesk:start
+```
+
+It starts the server if needed and arms the watcher: `agentdesk watch --once` as a background Bash command. It has no time limit; it waits until you click, prints the clicks and exits, and that exit wakes the coordinator. The coordinator picks the requests and runs it again, and arms it again after every context compaction. Clicks made in between are not lost: the next watcher prints them as `OPEN`.
+
+Inside a session `agentdesk` is on the Bash tool's PATH. `start`, `gate` and `janitor` must run outside the Claude Code sandbox, because they need `ps`, `lsof` and a listening port.
+
+### Step 8. Try the loop once
+
+Ask the coordinator to post an update and open a card, or do it from a terminal:
+
+```
+$ agentdesk feed "Hello from the walkthrough" --kind info
+feed: posted 3f04bcc4199c
+
+$ agentdesk card action-open '{"id":"renew-key","title":"Renew the staging API key","detail":"Create a new key in the provider dashboard."}'
+card: user action renew-key is open
+```
+
+The line appears under "Recent changes" within 5 seconds and the hand icon in the header shows 1. Open it and click **Done ✓**. The watcher prints one line into the session:
+
+```
+NEW 5f0c2a9b7d1e4c33 user_done renew-key
+```
+
+and the coordinator answers it (`monitor_request_close` with `picked`, then `done`) and closes the card (`monitor_user_action_done`).
+
+Then ask the coordinator to start a small agent with the task id at the start of its description (`TASK-1 …`). Its row appears under "Live operations" by itself and turns to done when it hands back (and under "Recent agents" after that).
+
+### Step 9. Tell the coordinator how you work
+
+The plugin ships a `coordinator` skill with the general procedure. Your own rules belong in the project's `CLAUDE.md`: the language to write in, which model for which work, and above all **what needs your typed OK in the chat** and can never be approved by a click (schema changes, production settings, spending, irreversible deletes).
+
+## 3. A tour of the page
+
+The page is one operations and monitoring console. It asks the server for `/api/state` every 5 seconds (less often while the tab is hidden, and every 2 seconds for the test view while a gate runs). It fills the window: the columns share the height, and the list panels grow and scroll inside themselves, so a tall window shows more rows. Nothing on it is editable except the buttons described here. Every fact is shown once.
+
+The page is dark or light with no switch, in the Claude app's own warm greys and cream, and follows the browser's `prefers-color-scheme`. Only accents carry colour: amber, green, red and the model badges. The Arabic text is Modern Standard Arabic; official terms (Gate, Deploy, Merge, `TASK-n`, model names) stay in their own language.
+
+![The page](images/monitor-en.webp)
+
+### Header
+
+Row 1 holds the identity and the status. Row 2 holds the tabs (Work, Feed, Agents) and the tools.
+
+| Item | What it shows | Where the data comes from | Click |
+| --- | --- | --- | --- |
+| **Title** | `AgentDesk - <project>` (the `name` in the config; the browser tab uses the same, with the waiting count in front) | `.claude/monitor.json` | |
+| **Verdict** pill | One word for the whole page: healthy, or the number of alerts (green, amber, red; grey when the monitor is not answering). The alerts are its tooltip | Computed from the state, see [Alerts](#alerts) | Jumps to the health strip |
+| **Live** clock | When the monitor last answered; it stops when the connection is lost | `/api/state` | |
+| **Where** chip | Centred in row 1. A **laptop** when work runs on your machine (gate, tests, dev server, headless browser, simulator, high load), a **cloud** when agents are thinking on the model's servers, both, or both greyed when idle. Icons only; the tooltip names them. After a thin divider the same chip shows the **internet connection**: a wifi icon with the latency (green under 150 ms and no loss), amber with a faded outer arc when slow or losing packets, red with a crossed wifi and the minutes down after 3 failed pings in a row. Source: one `ping` to 1.1.1.1 every 10 seconds; `"net": false` in the config turns it off | Process list as the janitor classifies it, `agents.json`; the connection part: a `ping` to 1.1.1.1 every 10 seconds | Tooltip says what runs where, and the connection state |
+| **Language** switch | عربي / English. In Arabic it is the left-most item of row 1 (`EN`). The choice is kept in this browser (`localStorage`); the default is `language` in the config | | Reloads the page in that language |
+| **Bell** | Desktop notifications, off until you turn them on: a new card waiting on you, a gate that failed, a deploy that finished. The browser asks for permission only when you click the bell. Nothing is shown while the page is in front and focused. `"notifications": false` in the config removes the bell | Kept in this browser | Toggles |
+| **Speaker** | Sound on or off. The page beeps when something new appears | Kept in this browser | Toggles |
+| **Tabs** | Work, Feed, Agents, at every width. Under 480 px the inactive tabs show only their icon | | Switches the view |
+| **All tasks** | Icon and count of all tasks | Backlog.md task files in the repo and its worktrees | Opens the list; a row opens its details |
+| **Search** (magnifier, or the `/` key) | Finds tasks, decisions and suggestions by id or by words, archived tasks and closed decisions included. Every word has to match; case, diacritics and Arabic letter forms do not matter; a bare number finds the id that ends with it | The state the page already has | A result opens its details |
+| **Archive** | Icon and count: agents older than a few hours and cancelled tasks | `agents.json`, `backlog/archive/tasks` | Opens the list |
+| **Bulb** | Suggestions: icon and number, in the same plain style as the archive | Backlog.md drafts labelled `suggestion` | Opens the suggestions panel |
+| **Hand** | Waiting on you: icon and number, amber when above 0 | Open decisions, step cards, tasks that need a decision | Opens the panel |
+
+Decisions and suggestions have no zone on the page. They open only from the hand and the bulb, one panel at a time; `Esc` or a click outside closes the panel.
+
+If the page gets no answer for a minute, every dot turns grey and the verdict says so.
+
+The browser tab's title starts with the number of cards waiting on you, for example `(3) AgentDesk - my-app`, and has no number at 0. It is the hand's count: a card you have clicked leaves the count at once, before the coordinator answers.
+
+### Health strip
+
+Six cells in one row, each with an icon, a label and one value. A cell is a button: it jumps to the part of the page that explains it.
+
+| Cell | Value |
+| --- | --- |
+| **Agents** | How many agents are working, for example "1 agent running". Counts working agents only; gates are in the Gate cell (the tooltip says so, and names what runs where) |
+| **Gate** | The running gate as a small gauge, or "last: …" with the last result when none runs |
+| **Release** | "In sync with main", or how many merged commits are not in the last recorded deploy |
+| **Load** | The 5-minute load average as a bar with a mark at 10: green under 10, orange from 10, red from 20. The tooltip has the 1, 5 and 15 minute averages and the cores |
+| **Daily** | Today's total tokens, in short form such as 222.9M (a calendar-day icon). The tooltip splits it into input, output, cache write and cache read |
+| **Weekly** | The last 7 days' total tokens (a calendar-week icon), with the same tooltip. Shows a dash when there is no usage data |
+
+The page shows tokens, not dollars. See [section 8](#8-token-usage).
+
+### Alerts
+
+Under the strip, one line per thing that needs attention, each with a **View** button that jumps to its row. With nothing to show, the page says "Nothing needs attention". Alerts are computed on the page from the same state; a card that waits on you is never an alert (it is the hand's count). The kinds:
+
+- a task step that failed, or a side agent that failed;
+- a gate that failed, with the number of failed tests;
+- a running operation past its usual time, with the ratio ("over the usual ×1.8");
+- high machine load;
+- the monitor not answering.
+
+### Live operations
+
+One table with one row per running task and per side agent (an agent with no task). Columns: id, operation (the title), progress and stage, model, and elapsed time against the usual time.
+
+- Every row has a **percentage and a bar**. For a task the bar is segmented by stage (build, review, task gate, merge, full gate, deploy), weighted by how long each stage usually takes. The percentage is the finished stages plus the running stage's share.
+- A percentage marked **≈** is an estimate: from the usual time of agents with the same role and model, or a moving bar when there is no history to compare with. A number without ≈ is what the agent reported itself.
+- The elapsed time turns amber once it passes the usual time.
+- A finished pipeline leaves the table after 30 minutes.
+- Beside the heading, a colour legend names the model colours (Haiku, Sonnet, Opus, Fable). Each row has a dot of its model's colour in the model column.
+
+#### Agents report their own progress
+
+An agent can say how far it is and what it is doing, and the row shows that instead of an estimate:
+
+```
+node monitor/agent.js --task TASK-12 --progress 40 --step "writing the tests"
+node monitor/agent.js --match "words of the agent's description" --progress 60 --step "running the gate"
+```
+
+`--task TASK-n` finds the newest working agent of that task; `--match` finds the one working row whose note contains the words; `--agent <id>` takes the id the Agent tool returned, and a plain row id works too. `--progress` is a whole number from 0 to 100: of the stage the agent runs for a task, or of the whole job for side work. `--step` is a line of at most 80 characters. Only these two fields change; a new run of the same agent starts without them. The same is available to the coordinator as the `monitor_progress` tool, and the best place to ask for it is the agent's brief: "report your progress at each milestone".
+
+### Gates
+
+A table of gates: result, id, lane (Fast or Full, each with its own icon), commit, passed / failed / skipped, the duration drawn against the lane's usual time (the bar turns amber past the usual mark), and the time. A gate that is running shows its steps and the tests running now, with failed tests grouped by file. Data: `checks.json`, `gate-runs.json`, `logs/<id>.log`. The page asks for the last gates through `/api/gates?limit=n`.
+
+### Deploys, recent changes and the cost per model
+
+- **Deploys:** the last recorded release (name, time, how long ago, how long the deploy took), or "Nothing deployed yet today".
+- **Recent changes:** the feed, newest first, one line each with a kind (update, done, warning, needs you). A reference chip (`TASK-12`, `decision-7`) opens that item. **All** opens the Feed tab. Entries older than 3 days move to monthly archive files. Data: `feed.jsonl`.
+- **Recent agents:** the last agents that finished, newest first, read from the live and the archived rows: the job, its task, model, time taken and start. **All** opens the Agents tab.
+- **Today:** one row of small counts since local midnight: gates passed, gates failed, decisions closed, agents run; below it the cost per model (today, messages, last 7 days) with each model's share as a bar. The model colours appear here only. Numbers come from `agents.json`, `gate-runs.json`, `checks.json`, the decision files and `usage.json`. A cached gate pass is not a run and is not counted.
+
+### The Feed and Agents tabs
+
+**Feed** is the full timeline, grouped by day; **Older** loads more. **Agents** lists every agent of the last 24 hours: role (planner, builder, reviewer), the task or its own note, model, last activity, changed files, worktree and a status (working, done, failed, stopped, idle, no updates). Finished ones fold into a group after 30 minutes. Data: `agents.json` (written by the hooks) plus git worktrees. The tab also holds the **Model usage** panel: tokens per model for Today, Last 7 days or Since activation (input, output, cache, total, with a bar for each model's share) and the estimated cost. See [section 8](#8-token-usage).
+
+### The "Waiting on you" panel (hand icon)
+
+![The panel](images/panel-waiting-en.webp)
+
+| Row | Buttons | What a click does |
+| --- | --- | --- |
+| **Task** that needs a decision ("Start TASK-44: …?") | Start, Defer, Cancel | Start asks the coordinator to begin. Cancel asks for a reason and has the task archived, not deleted |
+| **Decision** | Approve, Reject, Defer. A decision with two or more options has one button per option instead of Approve, an **All** button, and a "Details and recommendation" link | The choice is sent to the coordinator with the option's label; **All** sends one answer that lists every option that is not a "no". The click also closes the decision |
+| **Question** | A text box and Send | Your text is sent as the answer |
+| **Step** for you | Done ✓, You do it, Skip, Defer; Copy next to a command | Done tells the coordinator you did it. "You do it" hands the step to the coordinator (hidden when the step cannot be handed over). Skip shows the risk and asks for a reason |
+| **Ready** task | Start, To decisions, Defer, Cancel | "To decisions" marks the task as needing a decision |
+| **In progress** group | none new | Cards you already answered and the coordinator picked up. Not counted as waiting |
+| **Deferred** group | Restore | Brings the card back |
+
+After a click the row shows the request's state: waiting for the coordinator → in progress → done or rejected, with the coordinator's message. Defer and Restore are applied by the server at once and need no answer. A request the coordinator picked but never closed for 6 hours (`requests.staleAfterHours`) is tagged "Old, check it", its card counts as waiting again, and its buttons work again.
+
+### The suggestions panel (bulb icon)
+
+Ideas the coordinator filed as Backlog.md drafts with the label `suggestion`. **Do it** turns the draft into a task and starts it, **Later** parks it, **Dismiss** archives it after asking for a reason. Answering is optional.
+
+### The details drawer
+
+Clicking any row opens a side panel: for a task its description, acceptance criteria, plan, notes, gate result and merge/deploy state; for a decision the summary, the options with their effects and the recommendation; for a step the detail, the command and the risk. The same buttons as the row are at the top. `Esc` closes it.
+
+![Details of a decision](images/panel-decision-en.webp)
+
+### Narrow windows
+
+The three tabs (Work, Feed, Agents) are there at every width. In a narrow window the health strip wraps and the tables scroll sideways; under 480 px the inactive tabs show only their icon.
+
+![Narrow](images/narrow-en.webp)
+
+## 4. The life of a task
+
+AgentDesk does not move a task along. The coordinator session does the work; AgentDesk works out where the task stands from what it can see, on every refresh:
+
+| Step | The page shows it when | Who does it |
+| --- | --- | --- |
+| 1. **Build** | An agent that is not a reviewer has a fresh `working` row for the task | The coordinator starts an agent whose description begins with the task id; the hooks record it |
+| 2. **Review** | A reviewer agent is working on the task; or the builder finished and no reviewer started yet (waiting) | The coordinator starts a reviewer |
+| 3. **Task gate** | `checks.json` has a running gate for the task id; passed or failed after it ends | The coordinator runs `agentdesk gate TASK-n <worktree>` |
+| 4. **Merge** | The task gate passed and the task's branch is not merged yet (waiting) | The coordinator merges into the main branch. AgentDesk sees the merge commit in git |
+| 5. **Full gate** | The branch is merged; the `MAIN` gate covering that merge is running, passed or failed | The coordinator runs `agentdesk gate MAIN` |
+| 6. **Deploy** | The full gate passed on a commit that contains the merge; an agent whose id starts with `deploy-` shows it as running | The coordinator (or a deploy agent) deploys in the project's own way |
+| 7. **Verified live** | The last deploy record contains the merge. Finished when the task's Backlog status is `Done` or the deploy agent ended | The coordinator calls `monitor_record_deploy` (or `agentdesk deploy <release> <commit>`), checks the live result and sets the task to Done |
+
+Rules worth knowing:
+
+- A task whose Backlog status is `Done` is finished, whatever the records say.
+- A task with no branch and no merge is "local": build → review → done, with no gate, merge or deploy.
+- The task branch is found by name: `task-12`, `TASK-12` or `task/TASK-12`. A merge is matched to its task by `(backlog id TASK-n)` in the merge subject, then by the `TASK-n:` prefix of the merged commit.
+- A failure shows on its step in red: a failed agent, a failed gate. The task stays there until someone acts.
+- "Deployed" means "the commit in `deploy.json` contains this merge". AgentDesk never contacts a server.
+
+A project that does not deploy (a library, a tool) simply never records a deploy; its tasks finish when their Backlog status becomes Done.
+
+## 5. Cards and clicks, end to end
+
+There are three kinds of cards.
+
+| Kind | For | Who creates it | Stored in |
+| --- | --- | --- | --- |
+| **Decision** | A choice | Coordinator: `monitor_decision_create` (title, summary, options, recommendation) | A Backlog.md decision file, plus its explanation in `details.json` |
+| **Step** (user action) | Something only you can do by hand, or a question that needs a typed answer (`question: true`) | Coordinator: `monitor_user_action_open` | `user-actions.json` |
+| **Suggestion** | An idea you may ignore | Coordinator: `backlog draft create "…" -l suggestion` | A Backlog.md draft |
+
+What happens when you click:
+
+1. The page posts the click to its own server (`POST /api/action`) with a header and a token that changes at every server start.
+2. The server checks it (the card exists and is open, no other fresh request for the same card, the note is short) and appends one line to `requests.jsonl` with status `pending`. A defer or restore is applied on the spot and logged as done.
+3. The watcher (`agentdesk watch`, running in the session) sees the new line, asks the server "did you write this?", and prints one line:
+   ```
+   NEW <request id> <type> <target> <choice> <note as a JSON string>
+   ```
+   for example `NEW 9c1d… decide decision-7 accepted "A small SVG helper"`. A line the server did not write is printed as `UNVERIFIED` and the coordinator must not act on it. Your typed text is always printed as a quoted string, so it cannot be mistaken for an instruction.
+
+   Every open decision card also has a **note field** under its buttons ("Note for the coordinator (optional)"). It is one line and grows to about four as you type. If you pick an option while it has text, the note goes with that click, on the same line: `NEW 9c1d… decide decision-7 accepted "A small SVG helper" note: "keep it under 2 KB"`. The send button next to the field (or Enter; Shift+Enter starts a new line, and on a phone Enter always does) sends the note alone, as a request of its own type: `NEW 4e2a… note decision-7 "wait for the first mockup"`. The card stays open, the hand's count does not change, and the card shows a green "Note sent" line with your text and the time. A note is plain text up to 2000 characters; line breaks are printed as `\n`, so the line stays one line. The coordinator closes a note with `monitor_request_close` like any click.
+4. The coordinator claims it: `monitor_request_close` with `picked`. The row moves to "In progress" on the page. If another session already picked it, the claim is refused.
+5. The coordinator does the work, then closes it: `monitor_request_close` with `done` or `rejected` and a short message, which the page shows on the row.
+6. The card itself closes like this. A **decision** is settled by your click: when you press Approve, Reject or an option, the server sets the decision's Backlog status at once (`backlog decision edit decision-N -s accepted` or `rejected`), so it leaves the list right away. If you answer in the chat instead, the coordinator runs that command. A **step** is closed by the coordinator with `monitor_user_action_done`. A **suggestion** leaves the list when `monitor_suggestion_start` turns its draft into a task.
+
+Click types: `start_task`, `to_decision`, `cancel_task`, `defer_task`, `undefer_task`, `decide`, `note`, `defer_decision`, `undefer_decision`, `user_done`, `delegate_step`, `skip_step`, `defer_user_action`, `undefer_user_action`, `accept_suggestion`, `dismiss_suggestion`, `defer_suggestion`, `undefer_suggestion`.
+
+If you never click and answer in the chat instead, that works too: the coordinator closes the card the same way.
+
+## 6. Gates
+
+A gate runs the project's test command and records the result for an id.
+
+```
+agentdesk gate TASK-12 worktrees/TASK-12     # a task, in its worktree: the fast lane if the project has one
+agentdesk gate MAIN                          # the main checkout: the full lane
+agentdesk gate MAIN --events-only            # only GATE-STEP / GATE-FAIL / GATE-DONE lines, for the Monitor tool
+```
+
+- **Lanes.** `gate.lanes.full` is required (`npm run verify` if you set nothing; `init` writes `npm test`). `gate.lanes.fast` is optional and used for `TASK-n` ids. `requiresScript` names an npm script that must exist in the checkout; if it does not, the full lane runs. `planCommand` (optional) prints `{"browserFiles": [...]}`; a gate with browser files waits for a running full gate and the full gate waits for it, while gates without browser files run beside it.
+- **Exit code.** 0 when the command passes. The record goes to `checks.json` and the output to `logs/<id>.log`.
+- **Cache.** A pass is remembered by git tree. A clean checkout whose tree already passed is recorded as passed without running (for example main right after merging a branch that was gated). A full pass also satisfies a fast gate, not the other way round. A dirty checkout always runs. `VERIFY_NO_CACHE=1` forces a run.
+- **Locks.** One gate per id and per checkout, and one full-lane gate at a time in the project. A second one waits (15 minutes by default), then usually returns the first one's cached pass.
+- **Busy machine.** A `MAIN` gate waits while the 1-minute load average is above 10, looking every 30 seconds for at most 10 minutes, then runs anyway (`VERIFY_LOAD_MAX`, `VERIFY_LOAD_WAIT_S`, `VERIFY_LOAD_POLL_S`).
+- **Sleep.** On macOS the gate starts `caffeinate -i -s -w <its pid>`, so the Mac does not sleep while it runs.
+- **Moved HEAD.** If the checkout's HEAD changes while the tests run, or its HEAD reflog gains an entry (a checkout that went away and came back), the gate fails with a note instead of recording a pass for the wrong commit. Do not merge into a checkout while its gate runs; the checkout guard below refuses it.
+- **Event lines (0.2.2).** Besides its normal output the gate prints `GATE-STEP <step>` (a few milestones: `started <lane> lane`, `waiting-for-lock`, `waiting-for-load`, `cached`, `lint-passed`, `summary`), `GATE-FAIL <lane> <file>:<line> <test name>` the moment a failing test is printed (node --test `✖` / TAP `not ok` lines, Vitest and pytest failure lines; the file and line come from the test titles in `gate.testDir`, `unknown:0` when not found), and last `GATE-DONE passed|failed <seconds>`. `gate.streamEvents: false` or `--no-stream` turns them off.
+- **Streaming a gate to the coordinator.** Claude Code's Monitor tool runs a command in the background and delivers each stdout line as a notification (30 minutes at most). `agentdesk gate MAIN --events-only` prints only the `GATE-*` lines on stdout (the normal output goes to stderr), so a full gate of about 13 minutes becomes a few notifications and each failing test arrives while the gate still runs. The coordinator skill uses it by default. The same pattern works for a project's deploy command if it prints step lines; AgentDesk does not own that tool. The button watcher stays on Bash `run_in_background`, because it runs longer than the Monitor limit.
+- **Time limit.** `gate.timeoutSeconds` (default 3600). A gate that runs longer is stopped and fails.
+- **Usual time.** The progress bar compares against `usualSeconds` until 3 passed runs exist, then against the median of the last 5.
+- **Live view.** With Node's test runner the page shows tests as they finish. Other runners still get a time bar and the final result.
+- **Before it starts** the gate runs the janitor for leftover dev servers, fixture servers and headless browsers, so a stale server cannot fail the run.
+
+The lock rules in full are in [JANITOR.md](JANITOR.md).
+
+## 7. The janitor and the kill guard
+
+**Janitor.** Agents start dev servers, headless browsers and simulators, and do not always stop them. The janitor finds those and closes the leftovers.
+
+```
+agentdesk janitor            # dry run: prints what it would do
+agentdesk janitor --apply    # does it, posts one feed line, logs to janitor.jsonl
+agentdesk janitor --claim <pid | simulator udid> [--note "who"]
+```
+
+`agentdesk start` also runs it as a watcher: a full round every 5 minutes.
+
+- It closes only processes that provably started inside the project (their own working directory or command line, or a live ancestor's), and removes only merged, clean worktrees under `worktreesDir`.
+- Verdicts: `CLOSE`, `KEEP` (young, or its task has a working agent, or a gate is using it), `ASK` (someone typed it in a terminal, or a worktree has unmerged work: the coordinator decides or asks you), `PROTECTED` (the monitor itself, running gates, other projects), `UNSURE` (a headless browser, emulator or simulator that nothing ties to this project: never closed).
+- Headless Chrome, Android emulators and iOS simulators cannot always be tied to a folder. A project opts in per kind with `janitor.unscopedKinds`; even then the janitor needs proof: a live ancestor in the project, or an entry in the project's claims registry.
+
+Every rule is in [JANITOR.md](JANITOR.md).
+
+**Kill guard.** A hook reads every Bash command of the session and its agents. While a gate of this project runs, it refuses a command that would kill the gate's processes: `pkill` or `killall` by a generic name (`chrome`, `node`), `kill` of a pid in the gate's process tree, `kill -1`. A kill of the agent's own process, or any kill when no gate runs, is never refused. Refusals are logged to `logs/kill-guard.log`. `gate.killGuard` can be `block` (default), `warn` or `off`. It reads command text only, so it is a guard against mistakes, not a security boundary.
+
+**Checkout guard.** While a gate holds a checkout, a hook refuses `git checkout`, `switch`, `reset --hard` (also `--merge`, `--keep`), `merge`, `rebase` and `pull` in that checkout or a folder inside it, following `cd` and `git -C` in the same command. Other checkouts and read-only git commands are never refused; the refusal suggests `git show`, `git diff` or a separate worktree. Refusals are logged to `logs/checkout-guard.log`. `gate.checkoutGuard` can be `block` (default), `warn` or `off`. Same limit as the kill guard: it reads command text only.
+
+## 8. Token usage
+
+The server reads Claude Code's session transcripts for this project (`~/.claude/projects/…`, including subagents and sessions opened in sub-folders or worktrees) every 60 seconds and adds up the usage each model reported.
+
+- Counted once per API answer, however often the transcript repeats it.
+- Counted from the moment the monitor was first activated on the project.
+- Only numbers are stored (`usage.json`, `usage-seen.txt`). No prompt or answer text. The counts stay after Claude Code deletes old transcripts.
+- An estimated cost in US dollars is shown next to the tokens, per model and in total. The prices are one table in `plugin/monitor/lib/prices.js`, copied from Anthropic's pricing page on the date written there; nothing is downloaded. `"pricing"` in the config replaces or adds a model, `"pricing": false` turns the estimate off, and `usage.pricesFile` still works. A model with no known price shows `—`, never a guess. It is an estimate: a Pro or Max subscription is not charged per token, cache writes are priced at the 5-minute rate, and Claude Haiku 5.5 at its rate for prompts up to 100,000 tokens.
+- `"usage": { "enabled": false }` turns it off.
+
+Same numbers on the page, in `agentdesk usage` and in the `monitor_usage` tool. More in [USAGE.md](USAGE.md).
+
+## 9. Hooks: what fires when
+
+The plugin registers these hooks. All of them do nothing in a project without `.claude/monitor.json`, and none of them can fail the session: errors go to `logs/hooks.log`.
+
+| Event | Matcher | What the hook does |
+| --- | --- | --- |
+| `SessionStart` (also after a compaction) | all | Adds a note to the session: the project's monitor URL, whether the server is up, to arm the button watcher, to use the MCP tools |
+| `PreToolUse` | `Agent\|Task` | An agent is about to start: remembers the launch (description, type, model, task id: the one in the description, else a `Task: TASK-n` line in the prompt; an id mentioned elsewhere in the prompt binds nothing) in `hook-launches.json`. The prompt is not stored |
+| `SubagentStart` | all | The agent has an id now: creates its row in `agents.json` as `working`, matched to the waiting launch of the same type. A start for an agent id that already has a row is a resume: the same row goes back to working, and no second row is made |
+| `PostToolUse` | `Agent\|Task\|SendMessage` | Links the launch to the agent id for certain, and corrects the row when two agents of one type started together. For `SendMessage`: when the answer says a finished agent was resumed, its row goes back to working |
+| `PostToolUseFailure` | `Agent\|Task` | The launch failed: the row is closed as failed |
+| `SubagentStop` | all | The agent finished: the row becomes `done` with a one-line last message. Background "ticks" with an empty agent type are ignored |
+| `PreToolUse` | `Bash` | The kill guard ([section 7](#7-the-janitor-and-the-kill-guard)). The hook script only starts when the command text contains `kill` |
+
+What hooks cannot know: an agent that failed without the tool reporting it, or one you cancelled with Esc. The coordinator marks those with `monitor_agent`. A `working` row with no update for 45 minutes shows as "no updates", and after 6 hours the janitor treats it as abandoned.
+
+The role is guessed from the agent type and description (a reviewer when they mention review, a planner for plan, otherwise a builder). Put the task id first in the description (`TASK-12 fix the filter`) so the row lands on the right task.
+
+## 10. The state folder, file by file
+
+Default: `<project>/.monitor/state`. Everything is JSON or JSON lines. Files that are rewritten keep one previous copy beside them (`*.prev`), and a file that becomes unreadable is restored from it and reported in the feed.
+
+| File | Written by | Content |
+| --- | --- | --- |
+| `agents.json` | Hooks, `agentdesk agent`, `monitor_agent` | One row per agent: id, harness agent id and type, role, status, task, note, model, session, start and update times, one-line last message |
+| `hook-launches.json` | Hooks | Launches waiting to be matched to an agent id: description, type, model, task. Short-lived |
+| `feed.jsonl` | `agentdesk feed`, `monitor_feed`, the janitor, the state guard | One update per line: id, time, kind, reference, text |
+| `requests.jsonl` | The server (clicks), `card request-close` | One line per click and one per status change: id, type, target, choice, note, status, message |
+| `user-actions.json` | `card action-open` / `action-done` | Step and question cards: id, title, detail, command, risk, status, times |
+| `details.json` | `card decision` / `details` | Explanations for decisions, tasks and drafts: summary, options, recommendation |
+| `deferred-decisions.json`, `deferred-user-actions.json`, `deferred-tasks.json` | The server | Ids you parked with Defer |
+| `checks.json` | `agentdesk gate` | Latest gate record per id: lane, result, exit code, commit, tree, times, seconds, log path, counts |
+| `gate-cache.json` | `agentdesk gate` | Passed trees per lane (kept 30 days) |
+| `gate-runs.json` | `agentdesk gate` | Durations of recent passed runs per lane, for the usual time |
+| `locks/` | `agentdesk gate` | `id-<ID>.lock` and `dir-<name>-<hash>.lock` while a gate runs |
+| `deploy.json` | `agentdesk deploy`, `monitor_record_deploy` | The last deploy (release, commit, time, backup name) and up to 30 earlier ones |
+| `usage.json`, `usage-seen.txt` | The server's usage scan, `agentdesk usage` | Token counts per day and model, the activation time, read positions; ids of answers already counted |
+| `janitor.jsonl` | `agentdesk janitor --apply` | One line per round that closed something |
+| `janitor-claims.json` | The janitor, a running gate, `--claim` | Processes and simulators this project provably started |
+| `janitor-worktrees.json` | The janitor | Worktrees already reported as needing a decision |
+| `../../.claude/launch.json` (outside the state folder) | `agentdesk init`, `agentdesk start` | One entry that lets the Claude desktop app open the monitor in its browser pane. Not written when `openInBrowser` is `false` |
+| `run/` | `agentdesk start` | Pid records of the server and the janitor watcher |
+| `logs/` | Everything | `server.log`, `janitor-watch.log`, `<gate id>.log`, `hooks.log`, `kill-guard.log`. Old gate logs are gzipped |
+| `archive/` | The server | Agent rows older than 24 hours (`agents-before-*.json`) |
+| `service-area.geojson`, `places-points.json` | The optional `/map` page | Only if the project uses `pages.map` |
+
+Beside the state folder, the archive folder (`.monitor/archive` by default) holds old feed entries (`feed-<YYYY-MM>.jsonl`), closed requests, closed step cards and old gate records. Old data is moved there, never deleted.
+
+Do not edit state files by hand while agents run. Use the tools; `agentdesk state-set` is the locked fallback.
+
+You can delete the whole `.monitor` folder at any time while the monitor is stopped. You lose the feed, the cards that are not Backlog.md files, gate history and usage counts; tasks and decisions live in `backlog/` and are untouched.
+
+## 11. Several projects, upgrading, uninstalling
+
+**Several projects.** Give each one its own `.claude/monitor.json` and its own port, and enable the plugin in each. Every command, hook and tool finds its project by walking up from the working directory (hooks: from the session's project folder) to the nearest `.claude/monitor.json`. A git worktree counts as its main checkout. No config means no effect: hooks exit silently and tools return an error.
+
+**Upgrading.**
+
+```
+agentdesk stop
+git -C ~/tools/agentdesk pull
+claude plugin update agentdesk@agentdesk-local      # in the project; refreshes the installed copy
+agentdesk start
+```
+
+Then start a new session (hooks and MCP servers load at session start). Read [CHANGELOG.md](../CHANGELOG.md) first; a release that needs more than this says so in [MIGRATION.md](../MIGRATION.md). The state folder needs no conversion between releases so far.
+
+**Uninstalling.**
+
+```
+agentdesk stop                                              # in the project
+claude plugin uninstall agentdesk@agentdesk-local --scope local
+claude plugin marketplace remove agentdesk-local            # if no other project uses it
+rm -rf .monitor .claude/monitor.json                        # the project's state and config
+rm -rf ~/tools/agentdesk                                    # the code
+```
+
+Also remove the `.monitor/` line from `.gitignore`, any `mcp__plugin_agentdesk_monitor__…` permission rules from the project's settings, and the AgentDesk lines from your `CLAUDE.md`. AgentDesk writes nothing outside the project folder; the only other copy is the plugin cache that `claude plugin uninstall` removes.
+
+## 12. Limits and known issues
+
+- **Not a security boundary.** Any program running as you can change the state files or produce a click. Keep irreversible or costly actions behind your typed consent in the chat.
+- **One user, one machine.** The server listens on `127.0.0.1` only. There is no login and no remote access, on purpose.
+- **The watcher ends after each batch.** `agentdesk watch --once` exits once it has printed a batch of clicks; the coordinator runs it again. Clicks in between are printed as `OPEN` by the next one. (Run under the Monitor tool, a watcher is stopped after 30 minutes at most: do not use that tool for it.)
+- **Hooks miss failures and cancels.** See [section 9](#9-hooks-what-fires-when).
+- **Two lanes.** The page draws a fast and a full lane, no more.
+- **Live test view** reads Node's test runner, Vitest and pytest summaries (0.2.1).
+- **macOS is the development platform; Linux has been used in a real project** (Node 20.20.2, Claude Code 2.1.326). Windows is not supported.
+- **Backlog.md is the only task source.**
+
+Problems met in real use, with their fixes, are in [KNOWN-ISSUES.md](KNOWN-ISSUES.md).
+
+## 13. Troubleshooting and FAQ
+
+**The page does not open.** Run `agentdesk status`. If the server is not running, `agentdesk start` (outside the sandbox). If it says `PORT CONFLICT`, another program has the port: change `port` in the config. Then look at `.monitor/state/logs/server.log`.
+
+**`no .claude/monitor.json found in … or any parent folder`.** The command was run outside a project that has `.claude/monitor.json`. `cd` into the project, or run `agentdesk init`.
+
+**Agents do not appear on the page.** The plugin is not enabled for this project, or the session started before it was. Check `/plugin` in the session, then start a new session. Then look at `.monitor/state/logs/hooks.log`.
+
+**An agent stays "working" for ever.** It failed or was cancelled, and no hook fired. The coordinator sets it with `monitor_agent` (`status: stopped` or `failed`).
+
+**I clicked and nothing happened.** The row says "waiting for the coordinator": the watcher is not armed. Ask the coordinator to arm it (`/agentdesk:start`); the click is printed as `OPEN`. If the row says "The monitor was restarted; click again", do that.
+
+**A card will not go away.** A step closes with `monitor_user_action_done`; closing the request alone does not close it. A decision closes when you click an answer, or when its Backlog status changes (`backlog decision edit decision-N -s accepted`). If the `backlog` command is missing, the click is still recorded and the card is treated as answered while its request is open or done.
+
+**The gate says "waiting, another gate is running".** One gate per id and per checkout. If no gate is really running, check `pgrep -fl monitor/verify.js`, then delete the stale file in `.monitor/state/locks/`.
+
+**The gate fails only when the machine is busy.** Look at the Load cell. A timing failure under heavy load is environmental: run it again when the load is lower.
+
+**The janitor closed something I wanted.** It only closes what started inside the project and is older than 10 minutes with no working agent or gate using it. Start long-lived services from your own terminal (it asks instead of closing), or outside the project folder. See [JANITOR.md](JANITOR.md).
+
+**The usage numbers look low.** Counting starts when the monitor was first activated on the project, and only for sessions opened in this project. See [USAGE.md](USAGE.md).
+
+**Can two people use one monitor?** No. It is local to one machine and one user.
+
+**Can I use it without Backlog.md?** Yes, without task lists, decision cards and suggestions. The feed, agents, step cards, gates, janitor and usage work.
+
+**Can I use it without deploying anything?** Yes. Never record a deploy; tasks finish when their Backlog status is Done.
+
+**Does it work with other agent tools?** No. Claude Code only.
+
+**Does it send my code or prompts anywhere?** No. It has no network client. See the [README](../README.md#security-and-privacy).
+
+**How do I get the light page?** There is no switch. The page follows the Claude desktop app's Theme setting when it is open in the app's browser pane, and the system's light or dark setting in an ordinary browser.
+
+**I turned the bell on and get no notifications.** They are shown only while the page is not in front and focused. If the bell's tooltip says the browser blocks them, allow notifications for `localhost` in the browser's settings.
+
+**How do I change the language?** The switch in the header, per browser. The default for everyone, and the language of lines the janitor writes into the feed, is `language` in the config (`ar` or `en`).
+
+## 14. Glossary
+
+| Term | Meaning |
+| --- | --- |
+| **Owner** | You: the person who decides and follows the page |
+| **Coordinator** | The main Claude Code session. It starts agents, runs gates, merges, deploys, and talks to you |
+| **Agent** | A subagent started by the coordinator: a builder (executor), reviewer or planner |
+| **Monitor** | The local server and its page for one project |
+| **Feed** | The list of short updates on the page |
+| **Card** | Something on the page that wants your answer: a decision, a step, a question, a suggestion |
+| **Decision** | A card with choices; a Backlog.md decision file |
+| **Step / user action** | A card for something only you can do by hand |
+| **Suggestion** | An optional idea; a Backlog.md draft labelled `suggestion` |
+| **Request** | One click of yours, on its way to the coordinator: pending → picked → done or rejected |
+| **Watcher** | `agentdesk watch`: prints requests into the session |
+| **Gate** | A run of the project's tests whose result is recorded for an id (`TASK-n`, `MAIN`) |
+| **Lane** | Which test command a gate runs: fast (task branches) or full |
+| **Task gate / full gate** | The gate of one task's branch; the gate of the main branch |
+| **Pipeline** | Build → review → task gate → merge → full gate → deploy → verified live |
+| **Worktree** | A git worktree for one task, under `worktreesDir` |
+| **Janitor** | The cleaner for leftover processes and merged worktrees |
+| **Claim** | A record that this project started a process or simulator, so the janitor may close it later |
+| **Kill guard** | The hook that refuses commands that would kill a running gate's processes |
+| **State folder** | The folder with all of AgentDesk's files for one project (`.monitor/state`) |
+| **Side work** | An agent that works without a task |

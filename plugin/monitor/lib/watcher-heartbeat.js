@@ -1,0 +1,53 @@
+// The button watcher's heartbeat: <state>/run/button-watcher.json = { pid, at, startedAt }. The watcher refreshes it while it
+// runs and removes it when it is stopped; the session hooks read it to tell the coordinator that no watcher is armed (the
+// Monitor tool ends `agentdesk watch` after at most 30 minutes, and a click then sat unseen for hours: 2026-11-22).
+// A watcher that ends normally (`--once` after printing a batch) leaves { …, exitedAt } instead (0.2.1): the coordinator is
+// about to run it again, so for EXIT_GRACE_MS after that exit nobody is told that no watcher runs. Before, the very next
+// prompt after every batch said "watcher NOT running".
+// No dependencies.
+const fs = require('fs');
+const path = require('path');
+const { writeJsonAtomic } = require('./safe-write');
+
+const HEARTBEAT_EVERY_MS = 20 * 1000;
+const ALIVE_WITHIN_MS = 2 * 60 * 1000;
+const EXIT_GRACE_MS = 2 * 60 * 1000;
+
+const heartbeatFile = (stateDir) => path.join(stateDir, 'run', 'button-watcher.json');
+const readRecord = (stateDir) => { try { return JSON.parse(fs.readFileSync(heartbeatFile(stateDir), 'utf8')); } catch { return null; } };
+
+const beat = (stateDir, { pid = process.pid, startedAt, now = Date.now() } = {}) => {
+  const file = heartbeatFile(stateDir);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  writeJsonAtomic(file, { pid, at: new Date(now).toISOString(), ...(startedAt ? { startedAt } : {}) });
+};
+
+// Removes the file only when it is this watcher's own (another watcher may have taken over meanwhile).
+const clear = (stateDir, pid = process.pid) => {
+  const file = heartbeatFile(stateDir);
+  try { if (JSON.parse(fs.readFileSync(file, 'utf8')).pid === pid) fs.unlinkSync(file); } catch { /* gone or unreadable */ }
+};
+
+// A normal end: the record stays, marked with when the watcher exited. Only this watcher's own record.
+const markExited = (stateDir, { pid = process.pid, now = Date.now() } = {}) => {
+  const record = readRecord(stateDir);
+  if (!record || record.pid !== pid) return;
+  try { writeJsonAtomic(heartbeatFile(stateDir), { ...record, exitedAt: new Date(now).toISOString() }); } catch { /* the state folder is unwritable for a moment */ }
+};
+
+// { alive, ageMs, pid, exited, graceLeftMs } — alive when a running watcher wrote a heartbeat within ALIVE_WITHIN_MS. A missing
+// or broken file is "not alive". exited: the last watcher ended normally; graceLeftMs > 0 while that end is recent.
+const watcherStatus = (stateDir, now = Date.now()) => {
+  const record = readRecord(stateDir);
+  const at = record ? Date.parse(record.at) : NaN;
+  if (Number.isNaN(at)) return { alive: false, ageMs: null, exited: false, graceLeftMs: 0 };
+  const ageMs = Math.max(0, now - at);
+  const exitedAt = Date.parse(record.exitedAt || '');
+  if (!Number.isNaN(exitedAt)) return { alive: false, ageMs, pid: record.pid, exited: true, graceLeftMs: Math.max(0, EXIT_GRACE_MS - Math.max(0, now - exitedAt)) };
+  return { alive: ageMs <= ALIVE_WITHIN_MS, ageMs, pid: record.pid, exited: false, graceLeftMs: 0 };
+};
+
+// Should the coordinator be told to arm a watcher? Not while one runs, nor in the grace after one ended normally.
+const watcherMissing = (status) => !status.alive && !(status.graceLeftMs > 0);
+
+module.exports = { heartbeatFile, beat, clear, markExited, watcherStatus, watcherMissing, HEARTBEAT_EVERY_MS, ALIVE_WITHIN_MS, EXIT_GRACE_MS };

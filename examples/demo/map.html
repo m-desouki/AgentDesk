@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Area map - my-app</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css" integrity="sha384-sHL9NAb7lN7rfvG5lfHpm643Xkcjzp4jFvuavGOndn6pjVqS6ny56CAt3nsEVT4H" crossorigin="anonymous">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.draw/1.0.4/leaflet.draw.css" integrity="sha384-NZLkVuBRMEeB4VeZz27WwTRvlhec30biQ8Xx7zG7JJnkvEKRg5qi6BNbEXo9ydwv" crossorigin="anonymous">
+<style>
+  :root { --bg:#f4f5f7; --panel:#fff; --ink:#1c2430; --mute:#5b6675; --line:#d9dde3; --in:#1f9d55; --out:#d64545; --none:#7b8794; --accent:#2457d6; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#14171c; --panel:#1d2128; --ink:#e8ebf0; --mute:#9aa4b2; --line:#323945; --in:#3ecf7d; --out:#ff6b6b; --none:#9aa4b2; --accent:#6c93ff; } }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { display: flex; flex-direction: column; gap: 8px; padding: 8px; background: var(--bg); color: var(--ink); font: 14px/1.5 system-ui, "Segoe UI", Tahoma, sans-serif; }
+  .bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }
+  .bar h1 { font-size: 16px; margin: 0; }
+  .count { font-weight: 600; font-variant-numeric: tabular-nums; }
+  .count i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-inline: 4px 2px; vertical-align: baseline; }
+  .grow { flex: 1; }
+  .btn { min-height: 36px; padding: 0 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); font: inherit; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; transition: background-color .15s, transform .1s; }
+  .btn:hover { background: var(--bg); }
+  .btn:active { transform: scale(.96); }
+  .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  .btn:disabled { opacity: .5; cursor: default; }
+  #status { color: var(--mute); font-size: 13px; }
+  #map { flex: 1; min-height: 300px; border: 1px solid var(--line); border-radius: 8px; direction: ltr; }
+  .legend { color: var(--mute); font-size: 12px; }
+  .leaflet-popup-content { font-family: inherit; }
+</style>
+</head>
+<body>
+<div class="bar">
+  <h1>🗺️ Area map</h1>
+  <span class="count" id="count" aria-live="polite"></span>
+  <span class="grow"></span>
+  <span id="status" role="status"></span>
+  <button class="btn primary" id="save" type="button">Save the outline</button>
+  <a class="btn" href="/">Back to the monitor</a>
+</div>
+<div id="map"></div>
+<div class="legend" id="legend"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js" integrity="sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH" crossorigin="anonymous"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet.draw/1.0.4/leaflet.draw.js" integrity="sha384-JP5UPxIO2Tm2o79Fb0tGYMa44jkWar53aBoCbd8ah0+LcCDoohTIYr+zIXyfGIJN" crossorigin="anonymous"></script>
+<script>
+// An example of an extra page a project can serve at /map (config: pages.map). It draws an area on a map, shows the points the
+// project put in <stateDir>/places-points.json ([{ id, name, address, lat, lng }]) and saves the outline to <stateDir>/service-area.geojson.
+// The starting outline below is a made-up square.
+const DRAFT = { type: 'FeatureCollection', features: [{ type: 'Feature', properties: { name: 'demo' }, geometry: { type: 'Polygon', coordinates: [[[-0.05, 0.05], [0.05, 0.05], [0.05, -0.05], [-0.05, -0.05], [-0.05, 0.05]]] } }] };
+const COLORS = { in: '#1f9d55', out: '#d64545', none: '#7b8794' };
+const fmt = (n) => new Intl.NumberFormat('en-US').format(n);
+const $ = (id) => document.getElementById(id);
+
+const map = L.map('map', { center: [0, 0], zoom: 11 });
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap' }).addTo(map);
+
+const drawn = new L.FeatureGroup().addTo(map);
+const addGeo = (fc) => L.geoJSON(fc).eachLayer((l) => {
+  // flatten multipolygons into separate editable polygons
+  const parts = l instanceof L.Polygon && Array.isArray(l.getLatLngs()[0]) && Array.isArray(l.getLatLngs()[0][0]) ? l.getLatLngs() : [l.getLatLngs()];
+  parts.forEach((p) => drawn.addLayer(L.polygon(p, { color: '#2457d6', weight: 2, fillOpacity: .12 })));
+});
+map.addControl(new L.Control.Draw({
+  edit: { featureGroup: drawn },
+  draw: { polygon: { allowIntersection: true, shapeOptions: { color: '#2457d6', weight: 2 } }, polyline: false, rectangle: false, circle: false, circlemarker: false, marker: false },
+}));
+
+// Ray-casting point-in-polygon over all drawn shapes (holes are not supported by the editor).
+const ringOf = (layer) => { const ll = layer.getLatLngs(); return (Array.isArray(ll[0]) ? ll[0] : ll).map((p) => [p.lat, p.lng]); };
+const inRing = (lat, lng, ring) => {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [yi, xi] = ring[i], [yj, xj] = ring[j];
+    if ((yi > lat) !== (yj > lat) && lng < ((xj - xi) * (lat - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+};
+const isInside = (lat, lng) => drawn.getLayers().some((l) => inRing(lat, lng, ringOf(l)));
+
+let dots = [];
+const recount = () => {
+  const c = { in: 0, out: 0, none: 0 };
+  dots.forEach((d) => {
+    const k = d.pt.lat == null ? 'none' : (isInside(d.pt.lat, d.pt.lng) ? 'in' : 'out');
+    c[k]++;
+    d.marker.setStyle({ fillColor: COLORS[k], color: '#fff' });
+  });
+  $('count').innerHTML = `Inside: <i style="background:${COLORS.in}"></i>${fmt(c.in)} · outside: <i style="background:${COLORS.out}"></i>${fmt(c.out)} · no coordinates: <i style="background:${COLORS.none}"></i>${fmt(c.none)}`;
+};
+['draw:created', 'draw:edited', 'draw:deleted', 'draw:editvertex', 'draw:editstop'].forEach((ev) => map.on(ev, (e) => {
+  if (ev === 'draw:created') drawn.addLayer(e.layer);
+  recount();
+}));
+
+const toGeoJSON = () => ({ type: 'FeatureCollection', features: drawn.getLayers().map((l) => {
+  const r = ringOf(l).map(([la, ln]) => [ln, la]);
+  r.push(r[0]);
+  return { type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [r] } };
+}) });
+
+$('save').addEventListener('click', async () => {
+  const btn = $('save'), st = $('status');
+  if (!drawn.getLayers().length) { st.textContent = 'Nothing to save'; return; }
+  btn.disabled = true; st.textContent = 'Saving...';
+  try {
+    // the save needs the server's per-start token, which every /api/map GET answer carries
+    const probe = await fetch('/api/map/area', { cache: 'no-store' });
+    const r = await fetch('/api/map/area', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-AgentDesk': '1', 'X-Monitor-Token': probe.headers.get('X-Monitor-Token') || '' }, body: JSON.stringify(toGeoJSON()) });
+    st.textContent = r.ok ? 'Outline saved ✓' : `Saving failed (${r.status})`;
+  } catch { st.textContent = 'Saving failed'; }
+  btn.disabled = false;
+});
+
+(async () => {
+  const getJson = async (u) => { try { const r = await fetch(u, { cache: 'no-store' }); return r.ok ? await r.json() : null; } catch { return null; } };
+  const [saved, points] = await Promise.all([getJson('/api/map/area'), getJson('/api/map/points')]);
+  addGeo(saved || DRAFT);
+  $('legend').textContent = saved ? 'This outline was saved earlier.' : 'A starting outline (not saved yet). Edit it, then press «Save the outline».';
+  (points || []).forEach((pt) => {
+    const has = pt.lat != null;
+    const marker = L.circleMarker(has ? [pt.lat, pt.lng] : [0, 0], { radius: 5, weight: 1.5, fillOpacity: .95 });
+    if (has) {
+      marker.addTo(map);
+      const box = document.createElement('div');
+      const b = document.createElement('b'); b.textContent = pt.name || pt.id;
+      const a = document.createElement('div'); a.textContent = pt.address || '';
+      box.append(b, a);
+      marker.bindPopup(box);
+    }
+    dots.push({ pt, marker });
+  });
+  recount();
+  if (drawn.getLayers().length) map.fitBounds(drawn.getBounds().pad(.1));
+})();
+</script>
+</body>
+</html>

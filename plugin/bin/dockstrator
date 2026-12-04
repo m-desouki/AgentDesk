@@ -1,0 +1,14 @@
+#!/usr/bin/env node
+// Old name of the `agentdesk` command, kept so projects that still call `dockstrator …` keep working until they switch.
+// It prints one note on stderr and runs the same command.
+const path = require('path');
+const { spawn } = require('child_process');
+
+console.error('note: `dockstrator` was renamed to `agentdesk`; this alias will be removed in a later release (see MIGRATION.md).');
+const child = spawn(process.execPath, [path.join(__dirname, 'agentdesk'), ...process.argv.slice(2)], { stdio: 'inherit' });
+for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(signal, () => { try { child.kill(signal); } catch { /* already gone */ } });
+child.on('error', (e) => { console.error(`agentdesk: ${e.message}`); process.exit(1); });
+child.on('close', (status, signal) => {
+  if (signal) { process.removeAllListeners(signal); process.kill(process.pid, signal); return; }
+  process.exit(status ?? 1);
+});

@@ -1,0 +1,41 @@
+// Vitest and pytest summary lines for the live test view (plugin/monitor/lib/test-summary.js) and background gate jobs.
+process.env.MONITOR_CONFIG = process.env.MONITOR_CONFIG || require('path').join(__dirname, 'fixture-project', '.claude', 'monitor.json'); // hermetic: these files load the project config when required, so they must not depend on npm test's env
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { parseRunnerLine } = require('../plugin/monitor/lib/test-summary');
+const { jobOf } = require('../plugin/monitor/lib/background-jobs');
+
+test('Vitest: the Tests line (with colours), its duration and a failed test', () => {
+  assert.deepEqual(parseRunnerLine('      Tests  4 passed | 1 failed | 2 skipped (7)'), { kind: 'summary', summary: { tests: 7, pass: 4, fail: 1, skipped: 2 } });
+  assert.deepEqual(parseRunnerLine('\u001b[2m      Tests \u001b[22m \u001b[1m\u001b[32m12 passed\u001b[39m\u001b[22m\u001b[90m (12)\u001b[39m'), { kind: 'summary', summary: { tests: 12, pass: 12, fail: 0, skipped: 0 } });
+  assert.deepEqual(parseRunnerLine('   Duration  1.52s (transform 20ms, setup 0ms)'), { kind: 'duration', ms: 1520 });
+  assert.deepEqual(parseRunnerLine(' FAIL  src/a.test.ts > math > adds'), { kind: 'failure', name: 'math > adds', file: 'src/a.test.ts' });
+  assert.equal(parseRunnerLine(' Test Files  2 passed (2)'), null, 'the files line is not the test count');
+});
+
+test('pytest: the closing summary with or without rulers, and a FAILED line', () => {
+  assert.deepEqual(parseRunnerLine('==== 2 failed, 10 passed, 1 skipped, 3 warnings in 1.23s ===='), { kind: 'summary', summary: { tests: 13, pass: 10, fail: 2, skipped: 1, duration_ms: 1230 } });
+  assert.deepEqual(parseRunnerLine('5 passed in 0.40s'), { kind: 'summary', summary: { tests: 5, pass: 5, fail: 0, skipped: 0, duration_ms: 400 } });
+  assert.deepEqual(parseRunnerLine('FAILED tests/test_a.py::test_x - AssertionError: no'), { kind: 'failure', name: 'test_x', file: 'tests/test_a.py' });
+  assert.equal(parseRunnerLine('ℹ pass 5'), null);
+  assert.equal(parseRunnerLine('all 3 checks in 2s look fine'), null);
+});
+
+test('gate.jobCommands: a matching background command is a gate job; the built-in kinds still win', () => {
+  assert.equal(jobOf('pnpm run test --run', 'en'), null, 'unknown without the setting');
+  const job = jobOf('cd app && pnpm run test --run', 'en', ['\\bpnpm (run )?test\\b']);
+  assert.deepEqual([job.kind, job.title], ['gate', 'Test gate in the background']);
+  assert.equal(jobOf('agentdesk gate MAIN', 'en', ['gate']).kind, 'gate-main');
+});
+
+test('the live parser counts a Vitest or pytest gate log from its summary, and knows its test count', () => {
+  const { parseLine, newStats, testsInTail } = require('../plugin/monitor/lib/gate-live');
+  const vitest = ['gate lane: fast (npm run test:fast)', ' ✓ src/a.test.ts (3 tests) 4ms', ' FAIL  src/b.test.ts > b > breaks', ' Test Files  1 failed | 1 passed (2)', '      Tests  1 failed | 5 passed (6)', '   Duration  900ms'];
+  const st = newStats();
+  for (const line of vitest) parseLine(st, line);
+  assert.deepEqual([st.pass, st.fail, st.skipped], [5, 1, 0]);
+  assert.deepEqual(st.summary, { tests: 6, pass: 5, fail: 1, skipped: 0, duration_ms: 900 });
+  assert.deepEqual(st.failures, [{ name: 'b > breaks', file: 'src/b.test.ts' }]);
+  assert.equal(testsInTail('gate lane: full\n===== 7 passed, 1 skipped in 2.00s =====\n'), 8);
+  assert.equal(testsInTail('ℹ tests 41\n'), 41);
+});

@@ -1,0 +1,111 @@
+// The checkout guard (lib/checkout-guard.js + plugin/hooks/guard-checkout.js): while a gate holds a checkout's lock, a git
+// command that would move HEAD or rewrite the files there is refused. Incident 2026-11-29: a reviewer ran `git checkout` in the main
+// checkout during the MAIN gate; the gate only noticed at the end.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
+const { spawn, spawnSync } = require('child_process');
+const { PLUGIN_DIR, makeProject, runScript, projectEnv, git, tmpDir } = require('./helpers');
+const { gitMoves, blockMessage } = require('../plugin/monitor/lib/checkout-guard');
+const gateLock = require('../plugin/monitor/lib/gate-lock');
+
+const subcommands = (command, cwd = '/repo') => gitMoves(command, cwd).map((move) => `${move.subcommand} ${move.dir}`);
+
+test('gitMoves: checkout, switch, reset --hard, merge, rebase and pull, with the directory they act on', () => {
+  assert.deepEqual(subcommands('git checkout main'), ['checkout /repo']);
+  assert.deepEqual(subcommands('git switch -c x'), ['switch /repo']);
+  assert.deepEqual(subcommands('git reset --hard HEAD~1'), ['reset /repo']);
+  assert.deepEqual(subcommands('git merge --no-edit main'), ['merge /repo']);
+  assert.deepEqual(subcommands('git rebase main'), ['rebase /repo']);
+  assert.deepEqual(subcommands('git pull --ff-only'), ['pull /repo']);
+  assert.deepEqual(subcommands('cd /other && git checkout main'), ['checkout /other']);
+  assert.deepEqual(subcommands('cd sub; git checkout main'), ['checkout /repo/sub']);
+  assert.deepEqual(subcommands('git -C ../wt -c core.x=1 checkout main'), ['checkout /wt']);
+  assert.deepEqual(subcommands('GIT_TRACE=1 timeout 30 git checkout -- file.txt'), ['checkout /repo']);
+});
+
+test('gitMoves: commands that do not move HEAD or the files are not moves', () => {
+  for (const command of ['git status', 'git log --oneline main', 'git diff main..x', 'git show main:file.js', 'git reset HEAD file.js', 'git reset --soft HEAD~1', 'git worktree add ../wt x', 'echo "git checkout main"', 'grep -rn "git checkout" docs', 'git merge-base main x', 'git branch -f x main'])
+    assert.deepEqual(subcommands(command), [], command);
+});
+
+test('the refusal names the gate, the checkout and what to do instead', () => {
+  const message = blockMessage({ subcommand: 'checkout', dir: '/repo' }, { task: 'MAIN', pid: 42, at: '2026-11-29T07:55:00Z', target: '/repo' });
+  assert.match(message, /checkout guard/);
+  assert.match(message, /gate MAIN is running in \/repo/);
+  assert.match(message, /git checkout/);
+  assert.match(message, /git show|git diff/);
+  assert.match(message, /worktree/);
+});
+
+// --- the hook, end to end ---
+const HOOK = path.join(PLUGIN_DIR, 'hooks', 'guard-checkout.js');
+const fire = (project, command, { cwd = project.root, tool = 'Bash' } = {}) => {
+  const result = runScript(project, HOOK, [], { input: JSON.stringify({ session_id: 's1', cwd, hook_event_name: 'PreToolUse', tool_name: tool, tool_input: { command } }), env: { CLAUDE_PROJECT_DIR: project.root } });
+  assert.equal(result.status, 0, 'a hook always exits 0');
+  return result.stdout ? JSON.parse(result.stdout).hookSpecificOutput : null;
+};
+
+// A stand-in gate: a live process that holds the dir lock of `target`.
+const holdCheckout = (project, target, task = 'MAIN') => {
+  const gate = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+  const locksDir = path.join(project.stateDir, 'locks');
+  assert.equal(gateLock.acquire(gateLock.dirLockName(target), { dir: locksDir, pid: gate.pid, info: { task, target } }).ok, true);
+  const closed = new Promise((resolve) => gate.once('close', resolve));
+  return async () => { gate.kill('SIGKILL'); await closed; };
+};
+
+test('the hook refuses a checkout in the checkout a gate is testing, and only there', async (t) => {
+  const project = makeProject({ withGit: true });
+  fs.mkdirSync(path.join(project.root, 'sub'));
+  const other = tmpDir('agentdesk-other-');
+  git(other, 'init', '-q', '-b', 'main');
+  assert.equal(fire(project, 'git checkout main'), null, 'no gate is running');
+
+  const stop = holdCheckout(project, project.root);
+  t.after(stop);
+  const refused = fire(project, 'git checkout -b x');
+  assert.equal(refused.permissionDecision, 'deny');
+  assert.match(refused.permissionDecisionReason, /gate MAIN is running/);
+  assert.equal(fire(project, 'git pull', { cwd: path.join(project.root, 'sub') }).permissionDecision, 'deny', 'a subfolder of the checkout');
+  assert.equal(fire(project, `cd ${project.root} && git reset --hard`, { cwd: other }).permissionDecision, 'deny', 'cd into the checkout first');
+
+  assert.equal(fire(project, 'git status'), null);
+  assert.equal(fire(project, 'git diff main'), null);
+  assert.equal(fire(project, 'git checkout main', { cwd: other }), null, 'another checkout');
+  assert.equal(fire(project, `git -C ${other} checkout main`), null, 'git -C another checkout');
+  assert.equal(fire(project, 'git checkout main', { tool: 'Read' }), null, 'only Bash');
+
+  const log = fs.readFileSync(path.join(project.stateDir, 'logs', 'checkout-guard.log'), 'utf8');
+  assert.equal(log.trim().split('\n').length, 3, 'every refusal is logged');
+  assert.equal(fs.existsSync(path.join(project.stateDir, 'logs', 'hooks.log')), false, 'no hook error');
+
+  await stop();
+  assert.equal(fire(project, 'git checkout main'), null, 'the gate ended: the lock is stale');
+});
+
+test('gate.checkoutGuard: warn lets the command run with a warning, off does nothing', async (t) => {
+  const warn = makeProject({ withGit: true, config: { gate: { checkoutGuard: 'warn' } } });
+  t.after(holdCheckout(warn, warn.root));
+  const warned = fire(warn, 'git rebase main');
+  assert.equal(warned.permissionDecision, undefined);
+  assert.match(warned.additionalContext, /^Warning from the AgentDesk checkout guard/);
+  const off = makeProject({ withGit: true, config: { gate: { checkoutGuard: 'off' } } });
+  t.after(holdCheckout(off, off.root));
+  assert.equal(fire(off, 'git rebase main'), null);
+});
+
+test('hooks.json starts the checkout guard only for a Bash command that names one of the moves', async (t) => {
+  const hooks = JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'hooks', 'hooks.json'), 'utf8')).hooks;
+  const entry = hooks.PreToolUse.find((hook) => hook.matcher === 'Bash' && hook.hooks[0].command.includes('guard-checkout.js'));
+  assert.ok(entry, 'PreToolUse has a Bash entry for the checkout guard');
+  const project = makeProject({ withGit: true });
+  t.after(holdCheckout(project, project.root));
+  const viaShell = (command, env = {}) => spawnSync('sh', ['-c', entry.hooks[0].command], { cwd: project.root, encoding: 'utf8', timeout: 30000, input: JSON.stringify({ cwd: project.root, hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command } }), env: projectEnv(project, { CLAUDE_PLUGIN_ROOT: PLUGIN_DIR, CLAUDE_PROJECT_DIR: project.root, ...env }) });
+  const refused = viaShell('git checkout main');
+  assert.equal(refused.status, 0, refused.stderr);
+  assert.equal(JSON.parse(refused.stdout).hookSpecificOutput.permissionDecision, 'deny');
+  const ordinary = viaShell('npm test', { CLAUDE_PLUGIN_ROOT: '/nonexistent' });
+  assert.deepEqual([ordinary.status, ordinary.stdout, ordinary.stderr], [0, '', '']);
+});

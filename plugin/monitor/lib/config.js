@@ -1,0 +1,340 @@
+// Per-project monitor configuration. One project = one config file = one port = one state directory.
+//
+// The config lives at <project root>/.claude/monitor.json. It is found by walking up from the working directory, so a
+// script started inside a sub-folder still lands on its own project and never on another one. A linked git worktree
+// belongs to the project of its main checkout: the search continues there, so a config file that is committed (and so
+// copied into every worktree) never splits the project's state.
+// MONITOR_CONFIG=<file> names the file explicitly (shims, test instances); only then may the file set "root" or point
+// its folders outside the project root.
+// No dependencies.
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const CONFIG_RELATIVE_PATH = path.join('.claude', 'monitor.json');
+const KNOWN_UNSCOPED_KINDS = ['chrome', 'sim', 'emulator'];
+// A gate has one full lane and, optionally, a fast one for task branches. The page draws exactly these two.
+const LANE_NAMES = ['fast', 'full'];
+const DEFAULT_GATE_TIMEOUT_SECONDS = 3600;
+// Scripts the janitor recognises by path (relative to a checkout). Defaults are the names the original project used; a project
+// with other names lists its own under "janitor".
+const DEFAULT_JANITOR_SCRIPTS = {
+  fixtureScripts: ['scripts/qa-fixture-server.js'], // a QA fixture server
+  nextLauncherScripts: ['scripts/start-next.js'], // a launcher that runs Next in-process (`--dev` = next dev)
+  plumbingScripts: ['scripts/test-lane.js', 'scripts/test-mariadb-isolated.js'], // wrappers that only start other things
+};
+// Ignored files that are safe to lose with a merged worktree (dependencies and build output).
+const DEFAULT_DISPOSABLE_IGNORED = ['node_modules', '.next', 'dist', 'build', 'out', 'coverage', '.turbo', '.cache', '.DS_Store'];
+const DEFAULT_LANES = {
+  full: { command: 'npm run verify', usualSeconds: 360 },
+};
+
+class MonitorConfigError extends Error {
+  constructor(message, code = 'BAD_CONFIG') {
+    super(message);
+    this.name = 'MonitorConfigError';
+    this.code = code;
+  }
+}
+
+// The main checkout of a linked git worktree, or '' when dir is not one. A linked worktree has a `.git` FILE that says
+// "gitdir: <main>/.git/worktrees/<name>" (a submodule's says ".git/modules/…" and is not a worktree). No git process is run.
+const mainCheckoutOf = (dir) => {
+  let text;
+  try { text = fs.readFileSync(path.join(dir, '.git'), 'utf8'); } catch { return ''; } // a folder (.git of a main checkout), or nothing
+  const found = /^gitdir:\s*(.+?)\s*$/m.exec(text);
+  if (!found) return '';
+  const gitDir = path.resolve(dir, found[1]);
+  const worktreesDir = path.dirname(gitDir);
+  if (path.basename(worktreesDir) !== 'worktrees') return '';
+  const commonDir = path.dirname(worktreesDir);
+  return path.basename(commonDir) === '.git' ? path.dirname(commonDir) : '';
+};
+
+// The config of the project that owns startDir: the nearest ancestor (itself included) that holds .claude/monitor.json,
+// where a linked git worktree is replaced by its main checkout on the way up. '' when there is none.
+const findConfigFile = (startDir) => {
+  let dir = path.resolve(startDir);
+  const jumped = new Set();
+  for (;;) {
+    const main = jumped.has(dir) ? '' : mainCheckoutOf(dir);
+    if (main && main !== dir) { jumped.add(dir); jumped.add(main); dir = main; continue; }
+    const candidate = path.join(dir, CONFIG_RELATIVE_PATH);
+    if (fs.existsSync(candidate)) return candidate;
+    const parent = path.dirname(dir);
+    if (parent === dir) return '';
+    dir = parent;
+  }
+};
+
+// Where the config comes from.
+//   CLI scripts: MONITOR_CONFIG, else the working directory, else CLAUDE_PROJECT_DIR.
+//   Hooks (forHook): the session's project folder first (CLAUDE_PROJECT_DIR), then the event's cwd, so a session whose cwd wandered
+//   into another monitored project still records into its own. MONITOR_CONFIG is ignored there (a shell that still has it
+//   exported would send every session's agents to that one project) unless AGENTDESK_HOOKS_USE_MONITOR_CONFIG=1 allows it
+//   (the old name DOCKSTRATOR_HOOKS_USE_MONITOR_CONFIG is still read).
+const locateConfigFile = ({ cwd = process.cwd(), env = process.env, forHook = false } = {}) => {
+  const envConfigAllowed = !forHook || [env.AGENTDESK_HOOKS_USE_MONITOR_CONFIG, env.DOCKSTRATOR_HOOKS_USE_MONITOR_CONFIG].includes('1');
+  if (env.MONITOR_CONFIG && envConfigAllowed) return { file: path.resolve(env.MONITOR_CONFIG), explicit: true };
+  const startDirs = forHook ? [env.CLAUDE_PROJECT_DIR, cwd] : [cwd, env.CLAUDE_PROJECT_DIR];
+  for (const startDir of startDirs.filter(Boolean)) {
+    const file = findConfigFile(startDir);
+    if (file) return { file, explicit: false };
+  }
+  return { file: '', explicit: false };
+};
+
+const readRawConfig = (file) => {
+  let text;
+  try { text = fs.readFileSync(file, 'utf8'); }
+  catch (e) { throw new MonitorConfigError(`cannot read monitor config ${file}: ${e.message}`, 'NO_CONFIG'); }
+  let raw;
+  try { raw = JSON.parse(text); }
+  catch (e) { throw new MonitorConfigError(`monitor config ${file} is not valid JSON: ${e.message}`); }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new MonitorConfigError(`monitor config ${file} must be a JSON object`);
+  return raw;
+};
+
+const requirePort = (value, file, field = 'port') => {
+  if (!Number.isInteger(value) || value < 1024 || value > 65535) throw new MonitorConfigError(`${file}: "${field}" must be an integer between 1024 and 65535`);
+  return value;
+};
+
+const normalizeLanes = (lanes, file) => {
+  const source = { ...DEFAULT_LANES, ...(lanes && typeof lanes === 'object' ? lanes : {}) };
+  const unknownLanes = Object.keys(source).filter((name) => !LANE_NAMES.includes(name));
+  if (unknownLanes.length) throw new MonitorConfigError(`${file}: gate.lanes may only hold ${LANE_NAMES.join(' and ')} (got ${unknownLanes.join(', ')})`);
+  const out = {};
+  for (const name of LANE_NAMES.filter((known) => source[known] !== undefined)) {
+    const lane = source[name];
+    if (!lane || typeof lane.command !== 'string' || !lane.command.trim()) throw new MonitorConfigError(`${file}: gate.lanes.${name}.command must be a non-empty string`);
+    out[name] = {
+      command: lane.command.trim(),
+      usualSeconds: Number(lane.usualSeconds) > 0 ? Number(lane.usualSeconds) : 300,
+      explain: typeof lane.explain === 'string' ? lane.explain : '',
+      // npm script that must exist in the checkout for this lane to run; without it the gate falls back to the default lane
+      requiresScript: typeof lane.requiresScript === 'string' ? lane.requiresScript : '',
+      // A command run in the checkout before the lane that prints {"browserFiles": [...]}; a non-empty list (or a plan that
+      // cannot be read) makes the gate take the project's browser lock. Without it a non-full lane never takes that lock.
+      planCommand: typeof lane.planCommand === 'string' ? lane.planCommand.trim() : '',
+    };
+  }
+  return out;
+};
+
+const staleAfterHours = (value, file) => {
+  if (value === undefined) return 6;
+  if (typeof value !== 'number' || !(value > 0)) throw new MonitorConfigError(`${file}: "requests.staleAfterHours" must be a number above 0`);
+  return value;
+};
+
+const isInside = (root, target) => target === root || target.startsWith(`${root}${path.sep}`);
+
+// A root that is the home folder or the disk root would make every process and folder below it "part of the project".
+const isTooWideRoot = (root) => root === path.parse(root).root || root === path.resolve(os.homedir());
+
+const scriptList = (value, fallback, file, field) => {
+  if (value === undefined) return fallback;
+  if (!Array.isArray(value) || value.some((entry) => typeof entry !== 'string' || !entry.trim())) throw new MonitorConfigError(`${file}: "janitor.${field}" must be a list of names`);
+  return value.map((entry) => entry.trim().replace(/^\.\//, ''));
+};
+
+// gate.jobCommands: regular expressions (as strings) for the project's own gate commands. A background Bash command that
+// matches one becomes a gate row on the monitor, like `agentdesk gate MAIN` (lib/background-jobs.js).
+const MAX_JOB_PATTERN = 200;
+const jobCommandsOf = (value, file) => {
+  if (value === undefined) return [];
+  const bad = (why) => new MonitorConfigError(`${file}: "gate.jobCommands" ${why}`);
+  if (!Array.isArray(value)) throw bad('must be a list of regular expressions (strings)');
+  return value.map((source) => {
+    if (typeof source !== 'string' || !source.trim() || source.length > MAX_JOB_PATTERN) throw bad(`entries must be non-empty strings of at most ${MAX_JOB_PATTERN} characters`);
+    try { new RegExp(source); } catch (e) { throw bad(`holds an invalid regular expression ${JSON.stringify(source)}: ${e.message}`); }
+    return source;
+  });
+};
+
+const gateTimeoutSeconds = (value, file) => {
+  if (value === undefined) return DEFAULT_GATE_TIMEOUT_SECONDS;
+  if (typeof value !== 'number' || !(value >= 0)) throw new MonitorConfigError(`${file}: "gate.timeoutSeconds" must be a number of seconds (0 = no limit)`);
+  return value;
+};
+
+const streamEventsOf = (value, file) => {
+  if (value === undefined) return true;
+  if (typeof value !== 'boolean') throw new MonitorConfigError(`${file}: "gate.streamEvents" must be true or false`);
+  return value;
+};
+
+const KILL_GUARD_MODES = ['block', 'warn', 'off'];
+const killGuardMode = (value, file, key = 'killGuard') => {
+  if (value === undefined) return 'block';
+  if (!KILL_GUARD_MODES.includes(value)) throw new MonitorConfigError(`${file}: "gate.${key}" must be one of ${KILL_GUARD_MODES.join(', ')}`);
+  return value;
+};
+
+const PRICE_FIELDS = ['input', 'output', 'cacheWrite', 'cacheRead'];
+const pricingOf = (value, file) => {
+  if (value === undefined) return {};
+  if (value === false) return false;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new MonitorConfigError(`${file}: "pricing" must be false or an object of { "model-id": { input, output, cacheWrite, cacheRead } } in US dollars per million tokens`);
+  for (const [model, entry] of Object.entries(value)) {
+    const bad = !entry || typeof entry !== 'object' || PRICE_FIELDS.some((field) => typeof entry[field] !== 'number' || !Number.isFinite(entry[field]) || entry[field] < 0);
+    if (bad) throw new MonitorConfigError(`${file}: "pricing"."${model}" needs four numbers of 0 or more: ${PRICE_FIELDS.join(', ')} (US dollars per million tokens)`);
+  }
+  return value;
+};
+
+// The scheduler (lib/scheduler): suggest-only by default. Numbers out of range fall back to the defaults; the weekly budget
+// stays null until the owner sets it (a spending decision).
+const SCHEDULER_MODES = ['off', 'suggest'];
+// scheduler.learning.mode (lib/scheduler/learn): shadow (default), on, frozen, off. Phase 0: collected and shown, no effect yet.
+const LEARNING_MODES = ['shadow', 'on', 'frozen', 'off'];
+const numberIn = (value, min, max, fallback) => (typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max ? value : fallback);
+const schedulerOf = (value, file) => {
+  const raw = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+  if (raw.mode !== undefined && !SCHEDULER_MODES.includes(raw.mode)) throw new MonitorConfigError(`${file}: "scheduler.mode" must be one of ${SCHEDULER_MODES.join(', ')} (automatic modes come after the suggest-only week)`);
+  const learningRaw = raw.learning && typeof raw.learning === 'object' && !Array.isArray(raw.learning) ? raw.learning : {};
+  if (learningRaw.mode !== undefined && !LEARNING_MODES.includes(learningRaw.mode)) throw new MonitorConfigError(`${file}: "scheduler.learning.mode" must be one of ${LEARNING_MODES.join(', ')}`);
+  const loadHard = numberIn(raw.loadHard, 1, 1000, 10);
+  const budget = raw.budget && typeof raw.budget === 'object' && !Array.isArray(raw.budget)
+    ? Object.fromEntries(Object.entries(raw.budget).filter(([, v]) => typeof v === 'number' && v > 0)) : null;
+  const impact = raw.impact && typeof raw.impact === 'object' ? Object.fromEntries(Object.entries(raw.impact).filter(([, v]) => typeof v === 'number' && v >= 0)) : {};
+  const areaPaths = raw.areaPaths && typeof raw.areaPaths === 'object' && !Array.isArray(raw.areaPaths)
+    ? Object.fromEntries(Object.entries(raw.areaPaths).filter(([, v]) => Array.isArray(v)).map(([k, v]) => [String(k).toLowerCase(), v.map(String).filter(Boolean)])) : {};
+  return {
+    mode: raw.mode || 'suggest',
+    intervalSeconds: numberIn(raw.intervalSeconds, 120, 300, 180),
+    sampleSeconds: 60,
+    loadStart: Math.min(numberIn(raw.loadStart, 0.5, 1000, 8.5), loadHard),
+    loadHard,
+    maxGates: numberIn(raw.maxGates, 1, 16, 4),
+    maxHeavy: numberIn(raw.maxHeavy, 0, 16, 3),
+    batchMax: numberIn(raw.batchMax, 1, 10, 3),
+    timeCapMs: numberIn(raw.timeCapMs, 1, 1000, 50),
+    impact,
+    budget: budget && Object.keys(budget).length ? budget : null,
+    costPerRun: raw.costPerRun && typeof raw.costPerRun === 'object' ? raw.costPerRun : null,
+    areaPaths,
+    learning: { mode: learningRaw.mode || 'shadow', shadowHours: numberIn(learningRaw.shadowHours, 1, 720, 24) },
+  };
+};
+
+const normalize = (raw, file, explicit) => {
+  if (typeof raw.name !== 'string' || !raw.name.trim()) throw new MonitorConfigError(`${file}: "name" is required`);
+  if (raw.root !== undefined && !explicit) throw new MonitorConfigError(`${file}: "root" is only allowed in a file named by MONITOR_CONFIG; a project config's root is its own folder`);
+  const root = raw.root ? path.resolve(raw.root) : path.dirname(path.dirname(file));
+  if (isTooWideRoot(root)) throw new MonitorConfigError(`${file}: the project root would be ${root}; a monitor project cannot be the home folder or the disk root (everything below would belong to it)`);
+  // A project file may only point inside its own root: a cloned repo's config must not be able to make the hooks write, or the
+  // server read, anywhere else. A file named by MONITOR_CONFIG is the user's own choice and is not limited.
+  const confined = (field, target) => {
+    if (!explicit && !isInside(root, target)) throw new MonitorConfigError(`${file}: "${field}" points outside the project root (${target}); that is only allowed in a file named by MONITOR_CONFIG`);
+    return target;
+  };
+  const inRoot = (value, fallback) => path.resolve(root, typeof value === 'string' && value ? value : fallback);
+  const port = requirePort(raw.port, file);
+  const repo = confined('repo', inRoot(raw.repo, '.'));
+  const stateDir = confined('stateDir', inRoot(raw.stateDir, path.join('.monitor', 'state')));
+  const gate = raw.gate && typeof raw.gate === 'object' ? raw.gate : {};
+  const lanes = normalizeLanes(gate.lanes, file);
+  const unscopedKinds = Array.isArray(raw.janitor?.unscopedKinds) ? raw.janitor.unscopedKinds : [];
+  const unknownKinds = unscopedKinds.filter((kind) => !KNOWN_UNSCOPED_KINDS.includes(kind));
+  if (unknownKinds.length) throw new MonitorConfigError(`${file}: janitor.unscopedKinds may only hold ${KNOWN_UNSCOPED_KINDS.join(', ')} (got ${unknownKinds.join(', ')})`);
+  const extraPorts = Array.isArray(raw.protectedPorts) ? raw.protectedPorts.map((p) => requirePort(p, file, 'protectedPorts[]')) : [];
+  return {
+    file,
+    root,
+    name: raw.name.trim(),
+    title: typeof raw.title === 'string' && raw.title.trim() ? raw.title.trim().replace(/^(.+) - AgentDesk$/, 'AgentDesk - $1') : `AgentDesk - ${raw.name.trim()}`,
+    language: typeof raw.language === 'string' ? raw.language : 'ar',
+    // false: do not add a .claude/launch.json entry for the monitor and do not ask the session to open the page in the desktop app's browser pane
+    openInBrowser: raw.openInBrowser !== false,
+    // false: the page offers no desktop notifications (the bell is not shown)
+    notifications: raw.notifications !== false,
+    port,
+    repo,
+    backlogDir: confined('backlogDir', path.resolve(repo, typeof raw.backlogDir === 'string' && raw.backlogDir ? raw.backlogDir : 'backlog')),
+    worktreesDir: confined('worktreesDir', inRoot(raw.worktreesDir, 'worktrees')),
+    mainBranch: typeof raw.mainBranch === 'string' && raw.mainBranch ? raw.mainBranch : 'main',
+    stateDir,
+    archiveDir: confined('archiveDir', inRoot(raw.archiveDir, path.join(path.relative(root, path.dirname(stateDir)) || '.', 'archive'))),
+    // host names whose mention in a job's command marks it as running on the server (the Linux icon)
+    remoteHosts: Array.isArray(raw.remoteHosts) ? [...new Set(raw.remoteHosts.filter((h) => typeof h === 'string' && h.trim()).map((h) => h.trim()))] : [],
+    protectedPorts: [...new Set([port, ...extraPorts])],
+    permanentWorktrees: Array.isArray(raw.permanentWorktrees) ? raw.permanentWorktrees.map(String) : [],
+    gate: {
+      lanes,
+      // TASK-n gates run the fast lane when the project has one; every other id (MAIN) runs the full lane
+      taskLane: lanes.fast ? 'fast' : 'full',
+      testDir: confined('gate.testDir', path.resolve(repo, typeof gate.testDir === 'string' && gate.testDir ? gate.testDir : 'test')),
+      testNamesFile: typeof gate.testNames === 'string' && gate.testNames ? confined('gate.testNames', path.resolve(root, gate.testNames)) : '',
+      // verify.js stops a gate that runs longer than this (a hung test would otherwise keep the checkout lock for ever); 0 = no limit
+      timeoutSeconds: gateTimeoutSeconds(gate.timeoutSeconds, file),
+      // 0.2.2: the gate prints GATE-STEP / GATE-FAIL / GATE-DONE event lines (lib/gate-events.js); false = only with --events-only
+      streamEvents: streamEventsOf(gate.streamEvents, file),
+      jobCommands: jobCommandsOf(gate.jobCommands, file),
+      // hooks/guard-kill.js, while a gate runs: 'block' refuses a Bash command that would kill the gate's processes, 'warn' lets it
+      // run with a warning, 'off' does nothing
+      killGuard: killGuardMode(gate.killGuard, file),
+      // hooks/guard-checkout.js, while a gate holds a checkout: 'block' refuses git checkout/switch/reset --hard/merge/
+      // rebase/pull in that checkout, 'warn' lets it run with a warning, 'off' does nothing
+      checkoutGuard: killGuardMode(gate.checkoutGuard, file, 'checkoutGuard'),
+    },
+    deploy: { backupPattern: typeof raw.deploy?.backupPattern === 'string' ? raw.deploy.backupPattern : '' },
+    janitor: {
+      unscopedKinds,
+      // true: nobody but a gate should run a dev server in the main checkout, so a leftover there is closed whatever its age.
+      // false (default): the main checkout is where people work; a dev server there is never closed, only asked about.
+      mainCheckoutGateOnly: raw.janitor?.mainCheckoutGateOnly === true,
+      fixtureScripts: scriptList(raw.janitor?.fixtureScripts, DEFAULT_JANITOR_SCRIPTS.fixtureScripts, file, 'fixtureScripts'),
+      nextLauncherScripts: scriptList(raw.janitor?.nextLauncherScripts, DEFAULT_JANITOR_SCRIPTS.nextLauncherScripts, file, 'nextLauncherScripts'),
+      plumbingScripts: scriptList(raw.janitor?.plumbingScripts, DEFAULT_JANITOR_SCRIPTS.plumbingScripts, file, 'plumbingScripts'),
+      // the project's names are ADDED to the built-in ones: listing "runtime" must not make node_modules block every worktree
+      disposableIgnored: [...new Set([...DEFAULT_DISPOSABLE_IGNORED, ...scriptList(raw.janitor?.disposableIgnored, [], file, 'disposableIgnored')])],
+    },
+    requests: { staleAfterHours: staleAfterHours(raw.requests?.staleAfterHours, file) },
+    // the header's internet-connection icon (a ping to 1.1.1.1 every 10 s, lib/net-ping.js); false, or { "enabled": false }, turns it off
+    net: { enabled: raw.net !== false && raw.net?.enabled !== false },
+    usage: {
+      // token usage per model, counted from Claude Code's session transcripts (lib/usage.js); false turns the counting off
+      enabled: raw.usage?.enabled !== false,
+      // optional local price file in LiteLLM's format; without it the monitor shows tokens only
+      pricesFile: typeof raw.usage?.pricesFile === 'string' && raw.usage.pricesFile ? confined('usage.pricesFile', path.resolve(root, raw.usage.pricesFile)) : '',
+    },
+    // cost estimate in the usage panel: false turns it off; an object replaces or adds list prices per model, in US dollars per
+    // million tokens ({ "model-id": { input, output, cacheWrite, cacheRead } }); see lib/prices.js for the built-in table
+    pricing: pricingOf(raw.pricing, file),
+    scheduler: schedulerOf(raw.scheduler, file),
+    pages: { map: typeof raw.pages?.map === 'string' && raw.pages.map ? confined('pages.map', path.resolve(root, raw.pages.map)) : '' },
+  };
+};
+
+let cached = null;
+
+// The config of the project this process belongs to. Throws MonitorConfigError (code NO_CONFIG when there is no file).
+const loadConfig = (options = {}) => {
+  const useCache = !options.cwd && !options.env && !options.forHook;
+  if (useCache && cached) return cached;
+  const { file, explicit } = locateConfigFile(options);
+  if (!file) throw new MonitorConfigError(`no ${CONFIG_RELATIVE_PATH} found in ${options.cwd || process.cwd()} or any parent folder. This project has no monitor; create the file first (see the README).`, 'NO_CONFIG');
+  const config = normalize(readRawConfig(file), file, explicit);
+  if (useCache) cached = config;
+  return config;
+};
+
+// For hooks: null when the project simply has no monitor (they must then do nothing). A broken config still throws.
+const loadConfigIfPresent = (options = {}) => {
+  try { return loadConfig(options); }
+  catch (e) { if (e instanceof MonitorConfigError && e.code === 'NO_CONFIG') return null; throw e; }
+};
+
+// CLI entry points: print the reason and stop, instead of a stack trace.
+const loadConfigOrExit = (scriptName) => {
+  try { return loadConfig(); }
+  catch (e) {
+    if (!(e instanceof MonitorConfigError)) throw e;
+    console.error(`${scriptName}: ${e.message}`);
+    return process.exit(2);
+  }
+};
+
+module.exports = { loadConfig, loadConfigIfPresent, loadConfigOrExit, findConfigFile, mainCheckoutOf, isTooWideRoot, MonitorConfigError, CONFIG_RELATIVE_PATH };

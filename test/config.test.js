@@ -1,0 +1,78 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { git, makeProject, runScript, tmpDir } = require('./helpers');
+const { loadConfig, findConfigFile, mainCheckoutOf, isTooWideRoot, MonitorConfigError } = require('../plugin/monitor/lib/config');
+
+const NO_ENV = {};
+
+test('M3: a committed config copied into a linked worktree resolves to the main project, so state is not split', () => {
+  const project = makeProject({ withGit: true }); // .claude/monitor.json is committed
+  const worktree = path.join(project.root, 'worktrees', 'TASK-1');
+  git(project.root, 'worktree', 'add', '-q', '-b', 'task-1', worktree);
+  assert.equal(fs.existsSync(path.join(worktree, '.claude', 'monitor.json')), true, 'the worktree has its own copy of the config');
+  assert.equal(mainCheckoutOf(worktree), project.root);
+  assert.equal(findConfigFile(path.join(worktree, '.claude')), project.configFile);
+  assert.equal(loadConfig({ cwd: worktree, env: NO_ENV }).stateDir, project.stateDir);
+  // end to end: a feed line posted from inside the worktree lands in the project's feed
+  const posted = runScript(project, 'feed.js', ['hello from the worktree'], { cwd: worktree });
+  assert.equal(posted.status, 0, posted.stderr);
+  assert.match(fs.readFileSync(path.join(project.stateDir, 'feed.jsonl'), 'utf8'), /hello from the worktree/);
+  assert.equal(fs.existsSync(path.join(worktree, '.monitor')), false);
+});
+
+test('M3: a worktree outside the project folder, and a config above the repo, still find the project', () => {
+  const outer = makeProject({ config: { repo: 'app' } });
+  const repo = path.join(outer.root, 'app');
+  fs.mkdirSync(repo);
+  fs.writeFileSync(path.join(repo, 'a.txt'), 'a');
+  git(repo, 'init', '-q', '-b', 'main'); git(repo, 'add', '-A'); git(repo, 'commit', '-q', '-m', 'first');
+  const elsewhere = path.join(tmpDir(), 'TASK-2');
+  git(repo, 'worktree', 'add', '-q', '-b', 'task-2', elsewhere);
+  assert.equal(findConfigFile(elsewhere), outer.configFile);
+  assert.equal(mainCheckoutOf(repo), '', 'a main checkout is not a linked worktree');
+});
+
+test('L5: a project config cannot point its folders outside the project; a file named by MONITOR_CONFIG can', () => {
+  for (const config of [{ stateDir: '../elsewhere' }, { stateDir: '/tmp/elsewhere' }, { archiveDir: '../x' }, { backlogDir: '../../x' }, { pages: { map: '/etc/hosts' } }, { gate: { testNames: '../names.json' } }, { repo: '..' }, { repo: '/tmp' }, { worktreesDir: '../wt' }]) {
+    const project = makeProject({ config });
+    assert.throws(() => loadConfig({ cwd: project.root, env: NO_ENV }), (e) => e instanceof MonitorConfigError && /outside the project root/.test(e.message), JSON.stringify(config));
+    assert.doesNotThrow(() => loadConfig({ cwd: os.tmpdir(), env: { MONITOR_CONFIG: project.configFile } }));
+  }
+});
+
+test('P2: the home folder or the disk root cannot be a project root', () => {
+  assert.equal(isTooWideRoot(os.homedir()), true);
+  assert.equal(isTooWideRoot(path.parse(os.homedir()).root), true);
+  assert.equal(isTooWideRoot(path.join(os.homedir(), 'some-project')), false);
+  const project = makeProject({ config: { root: os.homedir() } });
+  assert.throws(() => loadConfig({ cwd: os.tmpdir(), env: { MONITOR_CONFIG: project.configFile } }), /cannot be the home folder/);
+});
+
+test('P1: hooks use the session project first and ignore a leftover MONITOR_CONFIG', () => {
+  const session = makeProject({ config: { name: 'session-project' } });
+  const other = makeProject({ config: { name: 'other-project' } });
+  const env = { CLAUDE_PROJECT_DIR: session.root, MONITOR_CONFIG: other.configFile };
+  assert.equal(loadConfig({ cwd: other.root, env, forHook: true }).name, 'session-project');
+  assert.equal(loadConfig({ cwd: other.root, env: { ...env, AGENTDESK_HOOKS_USE_MONITOR_CONFIG: '1' }, forHook: true }).name, 'other-project');
+  assert.equal(loadConfig({ cwd: other.root, env: { ...env, DOCKSTRATOR_HOOKS_USE_MONITOR_CONFIG: '1' }, forHook: true }).name, 'other-project', 'the old variable name is still read');
+  assert.equal(loadConfig({ cwd: session.root, env }).name, 'other-project', 'CLI scripts still obey MONITOR_CONFIG');
+  assert.equal(loadConfig({ cwd: other.root, env: {}, forHook: true }).name, 'other-project', 'no project dir: the event cwd decides');
+});
+
+test('janitor.disposableIgnored adds to the built-in list, it does not replace it', () => {
+  const builtIn = ['node_modules', '.next', 'dist', 'build', 'out', 'coverage', '.turbo', '.cache', '.DS_Store'];
+  assert.deepEqual(loadConfig({ cwd: makeProject().root, env: NO_ENV }).janitor.disposableIgnored, builtIn);
+  const withRuntime = loadConfig({ cwd: makeProject({ config: { janitor: { disposableIgnored: ['runtime', 'node_modules'] } } }).root, env: NO_ENV });
+  assert.deepEqual(withRuntime.janitor.disposableIgnored, [...builtIn, 'runtime']);
+  assert.throws(() => loadConfig({ cwd: makeProject({ config: { janitor: { disposableIgnored: 'runtime' } } }).root, env: NO_ENV }), /must be a list/);
+});
+
+test('janitor and gate defaults', () => {
+  const config = loadConfig({ cwd: makeProject().root, env: NO_ENV });
+  assert.equal(config.janitor.mainCheckoutGateOnly, false);
+  assert.deepEqual(config.janitor.fixtureScripts, ['scripts/qa-fixture-server.js']);
+  assert.equal(config.gate.timeoutSeconds, 3600);
+});

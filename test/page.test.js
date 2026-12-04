@@ -1,0 +1,1347 @@
+// The page is one HTML file with an inline script (its CSP allows nothing else). Two checks that need no browser:
+// the script parses, and the rule that decides what counts as "waiting on the owner" behaves as specified.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const i18n = require('../plugin/monitor/i18n');
+
+const html = fs.readFileSync(path.join(__dirname, '..', 'plugin', 'monitor', 'index.html'), 'utf8');
+const scriptOf = (page) => page.slice(page.indexOf('<script>') + '<script>'.length, page.lastIndexOf('</script>'));
+
+test('the page script parses', () => {
+  assert.doesNotThrow(() => new vm.Script(scriptOf(html), { filename: 'index.html' }));
+});
+
+const between = (begin, end) => { const from = html.indexOf(begin); const to = html.indexOf(end, from); assert.ok(from > 0 && to > from, `${begin} … ${end} is in the page`); return html.slice(from + begin.length, to); };
+const HOUR = 3600 * 1000;
+const NOW = Date.parse('2026-11-19T12:00:00Z');
+const splitWaiting = vm.runInNewContext(`${between('/* waiting-split:begin */', '/* waiting-split:end */')}; splitWaiting`);
+
+test('the owner\'s click settles his part at once: pending, picked and (for answers) closed requests leave the waiting list; stale ones and unanswered cards stay', () => {
+  const cards = [{ id: 'decision-1' }, { id: 'decision-2' }, { id: 'decision-3' }, { id: 'decision-4' }, { id: 'decision-5' }, { id: 'renew-cert' }, { id: 'TASK-9' }, { id: 'TASK-10' }, { id: 'decision-6' }];
+  const hoursAgo = (h) => new Date(NOW - h * HOUR).toISOString();
+  const requests = new Map([
+    ['decision-1', { type: 'decide', status: 'picked', updatedAt: hoursAgo(5) }], // being worked on
+    ['decision-2', { type: 'decide', status: 'pending', updatedAt: hoursAgo(0) }], // clicked, not picked up yet: settled from his side too
+    ['decision-3', { type: 'decide', status: 'rejected', updatedAt: hoursAgo(1) }], // the coordinator closed it as refused: his click still stands
+    ['decision-4', { type: 'decide', status: 'picked', updatedAt: hoursAgo(7) }], // picked past the stale age: forgotten, back to the owner
+    ['decision-5', { type: 'decide', status: 'superseded' }],
+    ['renew-cert', { type: 'user_done', status: 'done', updatedAt: hoursAgo(1) }], // closed by the coordinator after the fact: stays settled
+    ['TASK-9', { type: 'start_task', status: 'pending', updatedAt: hoursAgo(0) }],
+    ['TASK-10', { type: 'start_task', status: 'rejected', updatedAt: hoursAgo(1) }], // a refused start: the task is the owner's again
+    ['decision-6', { type: 'to_decision', status: 'pending', updatedAt: hoursAgo(0) }], // only moves a card between lists
+  ]);
+  const { waiting, inProgress } = splitWaiting(cards, requests, { now: NOW, staleAfterMs: 6 * HOUR });
+  const ids = (list) => Array.from(list, (card) => card.id); // the lists come from another realm (vm)
+  assert.deepEqual(ids(inProgress), ['decision-1', 'decision-2', 'decision-3', 'renew-cert', 'TASK-9']);
+  assert.deepEqual(ids(waiting), ['decision-4', 'decision-5', 'TASK-10', 'decision-6'], 'a stale open request is the owner\'s to look at again');
+  assert.deepEqual(ids(splitWaiting(cards, requests, { now: NOW, staleAfterMs: 12 * HOUR }).inProgress), ['decision-1', 'decision-2', 'decision-3', 'decision-4', 'renew-cert', 'TASK-9']);
+  const none = splitWaiting([], requests, { now: NOW, staleAfterMs: 6 * HOUR });
+  assert.deepEqual([none.waiting.length, none.inProgress.length], [0, 0]);
+});
+
+test('the page wires the rule in: the hand badge counts only the waiting part, and "waiting for the coordinator" is its own group built from the requests', () => {
+  const script = scriptOf(html);
+  // every list the badge is built from goes through splitWaiting
+  for (const name of ['toTriage', 'openDecisions', 'userActions']) assert.match(script, new RegExp(`waiting: ${name}, inProgress: \\w+ \\} = splitWaiting\\([^\\n]*, requestsByTarget, freshness\\);`), name);
+  assert.match(script, /const freshness = \{ now: Date\.now\(\), staleAfterMs: staleRequestHours \* 3600 \* 1000 \};/);
+  assert.match(script, /renderLayout\(s, \{ decisions: inbox\.length, steps: steps\.length \}\)/);
+  assert.match(script, /const inbox = \[\.\.\.toTriage\.map\(triageRow\), \.\.\.openDecisions\.map\(decisionRow\), \.\.\.questions\.map\(userRow\)\];/);
+  assert.match(script, /!settledNow\(t, requestsByTarget\.get\(t\.id\), todoFreshness\)/, 'a ready task he started or cancelled leaves the ready list');
+  assert.match(html, /<div id="working"><\/div>/);
+  assert.match(script, /id="wait-working"[^\n]*tx\('working\.title'/);
+  assert.match(script, /const coordRequests = \[\.\.\.requestsByTarget\.values\(\)\]\.filter\(\(r\) => coordKinds\[r\.type\] && openFreshRequest\(r, freshness\.now, freshness\.staleAfterMs\)\);/);
+  // the request line of those rows carries the stale tag
+  assert.match(script, /r\.status === 'picked' && Date\.now\(\) - Date\.parse\(r\.updatedAt \|\| r\.createdAt \|\| 0\) >= staleRequestHours \* 3600 \* 1000 \? ` <span class="req stale">\$\{tx\('req\.stale'\)\}<\/span>`/);
+  // the waiting-for-the-coordinator rows are not what keeps the "nothing is waiting" line hidden
+  assert.match(script, /#waitbox \.row:not\(#wait-later \.row\):not\(#wait-working \.row\)/);
+});
+
+// ---- The click shows at once: optimistic state, and a failed POST restores the card ----
+const optimisticLogic = (() => {
+  const code = `${between('/* waiting-split:begin */', '/* waiting-split:end */')}
+    const optimistic = new Map(); const OPTIMISTIC_DEFER = { defer_decision: 'decisions', defer_user_action: 'userActions', defer_task: 'tasks' };
+    ${html.slice(html.indexOf('const withOptimistic = (s) => {'), html.indexOf('const render = (raw) =>'))}
+    ({ optimistic, withOptimistic, settledByOwner })`;
+  return vm.runInNewContext(code);
+})();
+
+test('an optimistic click settles the card on the page before the server answers; taking it back restores the card', () => {
+  const { optimistic, withOptimistic, settledByOwner } = optimisticLogic;
+  const state = { requests: [], decisions: [{ id: 'decision-1' }], userActions: [{ id: 'cf-login' }], tasks: [{ id: 'TASK-1' }] };
+  const freshness = { now: Date.now(), staleAfterMs: 6 * HOUR };
+  const settled = (s, target) => settledByOwner(Array.from(s.requests).find((r) => r.target === target), freshness);
+  for (const [type, target] of [['decide', 'decision-1'], ['user_done', 'cf-login'], ['start_task', 'TASK-1']]) {
+    assert.equal(settled(withOptimistic(state), target), false, `${type}: nothing clicked yet`);
+    optimistic.set(target, { type, choice: type === 'decide' ? 'rejected' : null, at: Date.now() });
+    assert.equal(settled(withOptimistic(state), target), true, `${type}: settled at once`);
+    optimistic.delete(target); // the POST failed
+    assert.equal(settled(withOptimistic(state), target), false, `${type}: restored`);
+  }
+  optimistic.set('decision-1', { type: 'defer_decision', at: Date.now() });
+  assert.equal(withOptimistic(state).decisions[0].deferred, true, 'defer drops the card at once');
+  assert.equal(state.decisions[0].deferred, undefined, 'the server state itself is not touched');
+  optimistic.delete('decision-1');
+  // the real request replaces the stand-in
+  optimistic.set('decision-1', { type: 'decide', choice: 'accepted', at: Date.now() });
+  const real = { ...state, requests: [{ id: 'abc', type: 'decide', target: 'decision-1', status: 'pending', createdAt: new Date().toISOString() }] };
+  assert.equal(Array.from(withOptimistic(real).requests).length, 1);
+  assert.equal(optimistic.size, 0);
+  // the failed POST path: taken back and told to the owner
+  const script = scriptOf(html);
+  assert.match(script, /const takeBack = \(message\) => \{ optimistic\.delete\(target\); setSendError\(target, message\); showToast\(message\); if \(rawState\) render\(rawState\); \};/);
+  assert.match(script, /takeBack\(tx\('send\.fail', \{ error: errText\(body\.error, res\.status\) \}\)\)/);
+  assert.match(script, /takeBack\(tx\('send\.fail', \{ error: tx\('send\.noServer'\) \}\)\)/);
+});
+
+// ---- A decision with several options: one button per option, in the "waiting on you" row and in the drawer ----
+const buttonsOf = (markup) => [...markup.matchAll(/<button type="button" class="act ([^"]*)" data-type="(\w+)" data-target="([^"]*)"(?: data-choice="(\w+)")?(?: data-note="([^"]*)")?( disabled)?>([^<]*)<\/button>/g)]
+  .map(([, cls, type, target, choice, note, , label]) => ({ cls: cls.trim(), type, target, choice: choice || '', note: note || '', label }));
+const escHtml = (text) => String(text).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const decisionButtons = vm.runInNewContext(`${between('/* decision-buttons:begin */', '/* decision-buttons:end */')}; decisionButtons`, { esc: escHtml, isBusy: () => false, I18N: i18n, tx: (key, vars) => i18n.translate('ar', key, vars) });
+const { 'btn.approve': APPROVE, 'btn.reject': REJECT } = i18n.strings.ar;
+
+test('a decision with 2+ options gets one button per option: accepted, with the option\'s label as the note; Reject stays', () => {
+  const buttons = buttonsOf(decisionButtons('decision-12', ['الخيار الأول', 'الخيار الثاني', 'الخيار الثالث']));
+  assert.deepEqual(buttons.map((b) => b.label), ['الخيار الأول', 'الخيار الثاني', 'الخيار الثالث', i18n.strings.ar['decision.all'], REJECT]);
+  for (const b of buttons.slice(0, 3)) assert.deepEqual([b.type, b.target, b.choice, b.note, b.cls], ['decide', 'decision-12', 'accepted', b.label, 'pick'], b.label);
+  assert.deepEqual([buttons[4].choice, buttons[4].note, buttons[4].cls], ['rejected', '', 'no']);
+  assert.ok(!buttons.some((b) => b.label === APPROVE), 'no bare Approve on a which-one question');
+});
+
+test('decision buttons: no options or one option keeps Approve / Reject; an option that means no is the reject button; labels are escaped', () => {
+  for (const options of [undefined, [], ['الوحيد'], ['', '  ']]) {
+    assert.deepEqual(buttonsOf(decisionButtons('decision-1', options)).map((b) => `${b.label}:${b.choice}:${b.note}`), [`${APPROVE}:accepted:`, `${REJECT}:rejected:`], JSON.stringify(options));
+  }
+  const withNo = buttonsOf(decisionButtons('decision-2', ['نبدأ دلوقتي', 'أجّل لبعدين']));
+  assert.deepEqual(withNo.map((b) => `${b.choice}:${b.cls}`), ['accepted:pick', 'rejected:no'], 'no second Reject when an option already says no');
+  assert.equal(withNo[1].note, 'أجّل لبعدين', 'the owner\'s own wording still reaches the coordinator');
+  const markup = decisionButtons('decision-3', ['<b>"x"</b> & y', 'تاني']);
+  assert.ok(!markup.includes('<b>'), 'a label is text, never markup');
+  assert.match(markup, /data-note="&lt;b&gt;&quot;x&quot;&lt;\/b&gt; &amp; y"/);
+});
+
+test('the page wires the option buttons into the inbox row and the drawer, keeps Defer, and opens the details from the row', () => {
+  const script = scriptOf(html);
+  // the row: a wrapping group of option buttons under the title when there are 2+, the plain pair otherwise; Defer in both
+  assert.match(script, /\(d\.options \|\| \[\]\)\.length >= 2 \? `<div class="opts" role="group" aria-label="\$\{tx\('decision\.optionsAria'\)\}">\$\{decisionButtons\(d\.id, d\.options\)\}\$\{actButton\(tx\('btn\.defer'\), 'defer_decision', d\.id\)\}<\/div>` : decisionButtons\(d\.id, d\.options\) \+ actButton\(tx\('btn\.defer'\), 'defer_decision', d\.id\)/);
+  // the drawer draws the same buttons from the same state
+  assert.match(script, /return decisionButtons\(id, d\.options\) \+ actButton\(tx\('btn\.defer'\), 'defer_decision', id\);/);
+  // a visible way into the details, and the click on it reaches openItemRow although it is a button
+  assert.match(script, /class="more-link" data-open-item>\$\{tx\('decision\.more'\)\}<\/button>/);
+  assert.match(script, /const more = e\.target\.closest\('\[data-open-item\]'\)\?\.closest\('\.row\[data-item\]'\);\n  if \(more\) \{ openItemRow\(more\); return; \}/);
+  // the option label travels as the note of the click, and the owner's typed note as its comment
+  assert.match(script, /const payload = \{ type, target, \.\.\.\(choice \? \{ choice \} : \{\}\), \.\.\.\(note \? \{ note \} : \{\}\), \.\.\.\(comment \? \{ comment \} : \{\}\) \};\n  try \{\n    const res = await postAction\(withClientId\(payload\)\);/);
+  // the waiting rows are not replaced by an identical redraw (a press that spans a redraw is still a click on the row)
+  for (const id of ['decisions', 'working', 'later']) assert.match(script, new RegExp(`setHtml\\('${id}', `), id);
+  assert.match(script, /if \(drawnHtml\.get\(id\) === html && \$\(id\)\.firstChild\) return;/);
+  assert.match(html, /\.opts \{ display: flex; flex-wrap: wrap;/);
+});
+
+test('the tab title carries the number of cards waiting on the owner, and nothing at 0', () => {
+  const titleWithCount = vm.runInNewContext(`${between('/* title-count:begin */', '/* title-count:end */')}; titleWithCount`);
+  assert.equal(titleWithCount('AgentDesk - my-app', 3), '(3) AgentDesk - my-app');
+  assert.equal(titleWithCount('AgentDesk - my-app', 12), '(12) AgentDesk - my-app');
+  assert.equal(titleWithCount('AgentDesk - my-app', 0), 'AgentDesk - my-app');
+  const script = scriptOf(html);
+  // the count is the hand badge's own (decisions, questions and steps that wait; deferred and picked-up cards are not in those lists)
+  // H3: the server's count (state.ownerWaiting) with this page's optimistic clicks on top, the page's own lists only without it
+  assert.match(script, /const counts = ownerCounts\(rawState, s, \{ count: c\.decisions \+ c\.steps, ideas: ownIdeas \}\);/);
+  assert.match(script, /const waitN = counts\.count;\n  document\.title = titleWithCount\(BASE_TITLE, waitN\);/);
+  assert.match(script, /const BASE_TITLE = document\.title;/, 'the base title is the one the server wrote, read once');
+});
+
+// ---- themes: colours are tokens, and the light set keeps text readable ----
+const cssOf = (page) => page.slice(page.indexOf('<style>'), page.indexOf('</style>'));
+const tokensOf = (block) => Object.fromEntries([...block.matchAll(/(--[\w-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2].trim()]));
+const css = cssOf(html);
+const darkTokens = tokensOf(css.slice(css.indexOf(':root {'), css.indexOf('@media (prefers-color-scheme: light)')));
+const lightBlock = css.slice(css.indexOf('@media (prefers-color-scheme: light)'));
+const lightTokens = tokensOf(lightBlock.slice(0, lightBlock.indexOf('\n  }\n') + 5));
+const luminance = (hex) => {
+  const [r, g, b] = [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+const contrast = (a, b) => { const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x); return (hi + 0.05) / (lo + 0.05); };
+
+test('themes: the page follows prefers-color-scheme with no switch of its own, and every colour is a token', () => {
+  assert.match(css, /@media \(prefers-color-scheme: light\) \{\n\s+:root \{\n\s+color-scheme: light;/);
+  assert.match(css, /:root \{\n\s+color-scheme: dark;/);
+  const script = scriptOf(html);
+  assert.equal(/monitor-theme|data-theme|matchMedia\('\(prefers-color-scheme/.test(html), false, 'no theme switch and no stored choice: CSS follows the browser live');
+  // the light set redefines every colour token of the dark set (sizes such as --gap and --r are shared)
+  const colourTokens = Object.keys(darkTokens).filter((name) => !['--ring', '--gap', '--r'].includes(name));
+  assert.deepEqual(colourTokens.filter((name) => !(name in lightTokens)), [], 'colour tokens missing from the light set');
+  // outside the two token blocks the stylesheet and the script name no colour directly
+  const rules = css.slice(css.indexOf('* { box-sizing: border-box; }'));
+  assert.deepEqual(rules.match(/#[0-9a-fA-F]{3,8}\b|rgba?\([^)]*\)/g) || [], [], 'a hard-coded colour in the stylesheet');
+  assert.deepEqual(script.replace(/&#\d+;/g, '').match(/#[0-9a-fA-F]{6}\b/g) || [], [], 'a hard-coded colour in the script');
+});
+
+test('themes: text colours keep WCAG AA contrast (4.5:1) on their surfaces, in light and in dark', () => {
+  const pairs = [];
+  for (const [name, tokens] of [['light', lightTokens], ['dark', darkTokens]]) {
+    for (const surface of ['--bg', '--panel', '--raise']) {
+      for (const colour of ['--text', '--muted', '--green', '--amber', '--blue', '--red', '--orange', '--teal', '--purple', '--cloud', '--m-fable', '--m-opus', '--m-sonnet', '--m-haiku']) pairs.push([name, colour, surface, tokens[colour], tokens[surface]]);
+    }
+    pairs.push([name, '--faint', '--panel', tokens['--faint'], tokens['--panel']]);
+    for (const accent of ['amber', 'green', 'red', 'blue', 'teal', 'amber-soft']) pairs.push([name, `--on-${accent}`, `--${accent}`, tokens[`--on-${accent}`], tokens[`--${accent}`]]);
+    pairs.push([name, '--tip-text', '--tip-bg', tokens['--tip-text'], tokens['--tip-bg']]);
+  }
+  // dark: the faint tertiary text and a few accents on the raised surface were below 4.5 before this change and are left as they were
+  const knownDark = new Set(['--faint on --panel']);
+  const low = pairs.map(([theme, colour, surface, a, b]) => ({ theme, pair: `${colour} on ${surface}`, ratio: Math.round(contrast(a, b) * 100) / 100 }))
+    .filter((row) => row.ratio < 4.5 && !(row.theme === 'dark' && knownDark.has(row.pair)));
+  assert.deepEqual(low, []);
+});
+
+test('decision buttons: "All" sends one accepted click whose note lists every option that is not a no', () => {
+  const tx = (language) => (key, vars) => i18n.translate(language, key, vars);
+  const inLanguage = (language) => vm.runInNewContext(`${between('/* decision-buttons:begin */', '/* decision-buttons:end */')}; decisionButtons`, { esc: escHtml, isBusy: () => false, I18N: i18n, tx: tx(language) });
+  const english = buttonsOf(inLanguage('en')('decision-5', ['Charts', ' Exports ', 'Search']));
+  assert.deepEqual(english.map((b) => b.label), ['Charts', ' Exports ', 'Search', 'All', 'Reject']);
+  assert.deepEqual([english[3].type, english[3].target, english[3].choice, english[3].note, english[3].cls], ['decide', 'decision-5', 'accepted', 'All: Charts, Exports, Search', 'pick all']);
+  const arabic = buttonsOf(decisionButtons('decision-5', ['الخيار الأول', 'الخيار الثاني']));
+  assert.equal(arabic.find((b) => b.cls === 'pick all').note, `${i18n.strings.ar['decision.all']}: الخيار الأول${i18n.strings.ar['list.sep']}الخيار الثاني`);
+  // an option that means "no" is not part of "All"; with one real option left there is nothing to combine
+  const withNo = buttonsOf(inLanguage('en')('decision-6', ['Ship it', 'Ship half', 'Not now']));
+  assert.equal(withNo.find((b) => b.cls === 'pick all').note, 'All: Ship it, Ship half');
+  assert.equal(buttonsOf(inLanguage('en')('decision-7', ['Ship it', 'Later'])).some((b) => b.cls === 'pick all'), false);
+  // no "All" on a plain yes/no card, nor when the list would not fit in a note
+  assert.equal(buttonsOf(inLanguage('en')('decision-8', [])).some((b) => b.cls === 'pick all'), false);
+  assert.equal(buttonsOf(inLanguage('en')('decision-9', ['a'.repeat(160), 'b'.repeat(160)])).some((b) => b.cls === 'pick all'), false);
+});
+
+test('desktop notifications: a new waiting card, a failed gate and a finished deploy; nothing on the first look or for old news', () => {
+  const newNotifications = vm.runInNewContext(`${between('/* notify:begin */', '/* notify:end */')}; newNotifications`);
+  const look = (waiting, failedGates = [], deployedAt = '', release = '') => ({ waiting: waiting.map((id) => ({ id, title: `title of ${id}` })), failedGates, deployedAt, release });
+  const kinds = (list) => Array.from(list, (item) => `${item.kind}:${item.id}${item.count ? `:${item.count}` : ''}`);
+  assert.deepEqual(kinds(newNotifications(null, look(['decision-1'], [{ id: 'MAIN', at: 't1' }], 'd1'))), [], 'the first look is the baseline');
+  const before = look(['decision-1'], [{ id: 'MAIN', at: 't1' }], 'd1', 'r1');
+  assert.deepEqual(kinds(newNotifications(before, before)), []);
+  assert.deepEqual(kinds(newNotifications(before, look(['decision-1', 'renew-key', 'decision-2'], [{ id: 'MAIN', at: 't1' }], 'd1', 'r1'))), ['waiting:renew-key:2'], 'one notification for the new cards, naming the first');
+  assert.deepEqual(kinds(newNotifications(before, look([], [{ id: 'MAIN', at: 't1' }], 'd1', 'r1'))), [], 'a card that left is no news');
+  assert.deepEqual(kinds(newNotifications(before, look(['decision-1'], [{ id: 'MAIN', at: 't2' }, { id: 'TASK-4', at: 't3' }, { id: 'MAIN', at: 't1' }], 'd1', 'r1'))), ['gateFailed:MAIN', 'gateFailed:TASK-4'], 'a gate that failed again is news again');
+  assert.deepEqual(kinds(newNotifications(before, look(['decision-1'], [{ id: 'MAIN', at: 't1' }], 'd2', 'r2'))), ['deployed:r2']);
+  assert.deepEqual(kinds(newNotifications(look([]), look([], [], '', ''))), [], 'no deploy record is not a deploy');
+
+  const script = scriptOf(html);
+  // permission is asked only inside the bell's click handler, the choice is stored through the guarded store, and nothing is shown while the page is in front
+  assert.equal((script.match(/Notification\.requestPermission\(/g) || []).length, 1);
+  assert.match(script, /\$\('notify'\)\.onclick = async \(\) => \{[\s\S]{0,260}Notification\.requestPermission\(\)/);
+  assert.match(script, /store\.set\(NOTIFY_KEY, notifyOn \? 'on' : 'off'\);/);
+  assert.match(script, /if \(!notifyOn \|\| !notifyAllowed \|\| pageInFront\(\) \|\| Notification\.permission !== 'granted'\) return;/);
+  assert.match(script, /const pageInFront = \(\) => document\.visibilityState === 'visible' && document\.hasFocus\(\);/);
+  assert.match(script, /notifyAllowed = s\.notifications !== false;/, 'the project config can remove the bell');
+});
+
+test('search: by id or by words, every word must match, archived and closed items included, Arabic letter forms folded', () => {
+  const searchItems = vm.runInNewContext(`${between('/* search:begin */', '/* search:end */')}; searchItems`);
+  const fold = i18n.foldForSearch;
+  const items = [
+    { id: 'TASK-42', title: 'Settings page: dark mode switch', kind: 'task', date: '2026-11-19 10:00' },
+    { id: 'TASK-142', title: 'Export orders as CSV', kind: 'archived', date: '2026-11-01 10:00' },
+    { id: 'decision-7', title: 'Which chart library for the reports page?', kind: 'decision', date: '2026-11-18' },
+    { id: 'TASK-9', title: '\u0635\u0641\u062D\u0629 \u0627\u0644\u0625\u0639\u062F\u0627\u062F\u0627\u062A: \u0645\u0641\u062A\u0627\u062D \u0627\u0644\u0648\u0636\u0639 \u0627\u0644\u062F\u0627\u0643\u0646', kind: 'task', date: '2026-11-17' },
+    { id: 'DRAFT-3', title: '\u0642\u0627\u0626\u0645\u0629 \u0627\u0644\u0645\u0647\u0645\u0629 \u0627\u0644\u0623\u0648\u0644\u0649', kind: 'suggestion', date: '2026-11-16' },
+  ];
+  const ids = (query) => Array.from(searchItems(items, query, fold).results, (item) => item.id);
+  assert.deepEqual(ids('42'), ['TASK-42', 'TASK-142'], 'a number finds the id that ends with it first, then ids that contain it');
+  assert.deepEqual(ids('task-142'), ['TASK-142']);
+  assert.deepEqual(ids('DECISION-7'), ['decision-7']);
+  assert.deepEqual(ids('dark settings'), ['TASK-42'], 'every word, in any order');
+  assert.deepEqual(ids('dark csv'), []);
+  assert.deepEqual(ids('   '), []);
+  assert.deepEqual(ids('csv'), ['TASK-142'], 'an archived task is found');
+  // Arabic: hamza forms, taa marbuta / haa, alef maqsura / yaa and diacritics do not matter
+  assert.deepEqual(ids('\u0627\u0639\u062F\u0627\u062F\u0627\u062A'), ['TASK-9'], 'alef without hamza finds the word written with it');
+  assert.deepEqual(ids('\u0635\u0641\u062D\u0647'), ['TASK-9'], 'haa finds taa marbuta');
+  assert.deepEqual(ids('\u0627\u0644\u0627\u0648\u0644\u064A \u0642\u0627\u064A\u0645\u0647'), ['DRAFT-3'], 'yaa for alef maqsura, and a hamza seat');
+  assert.deepEqual(ids('\u0645\u064F\u0641\u0652\u062A\u064E\u0627\u062D'), ['TASK-9'], 'diacritics in the query are ignored');
+  assert.equal(fold('  \u0625\u0650\u0639\u0652\u062F\u064E\u0627\u062F  DARK '), fold('\u0627\u0639\u062F\u0627\u062F dark'));
+  // more matches than the list shows: the total says so
+  const many = Array.from({ length: 45 }, (_v, n) => ({ id: `TASK-${n + 200}`, title: 'same words', kind: 'task', date: `2026-11-${String(n % 28 + 1).padStart(2, '0')}` }));
+  const found = searchItems(many, 'same', fold);
+  assert.deepEqual([found.results.length, found.total], [30, 45]);
+
+  const script = scriptOf(html);
+  assert.match(script, /\.\.\.\(s\.archivedTasks \|\| \[\]\)\.map/, 'archived tasks are in the pool');
+  assert.match(script, /<div class="row" data-item="\$\{esc\(item\.id\)\}" tabindex="0">/, 'a result is a row that opens the drawer like any other');
+});
+
+// ---- The recommended option: only what the card's own details name ----
+test('the filled button is the one option the recommendation names; none or several named leaves every button plain', () => {
+  const recommendedOption = vm.runInNewContext(`${between('/* recommend:begin */', '/* recommend:end */')}; recommendedOption`);
+  assert.equal(recommendedOption(['Push now', 'Wait until tomorrow'], 'Push now: all three are deployed and checked.'), 'Push now');
+  assert.equal(recommendedOption(['A: start now', 'B: put it off', 'C: cancel it'], 'We suggest to put it off for a month.'), 'B: put it off', 'the label without its letter also names it');
+  assert.equal(recommendedOption(['Push now', 'Wait'], 'Either Push now or Wait is fine.'), '', 'two options named: no pick');
+  assert.equal(recommendedOption(['Push now', 'Wait'], 'Ask again next week.'), '');
+  assert.equal(recommendedOption(['Push now', 'Wait'], ''), '');
+  assert.equal(recommendedOption(undefined, 'Push now'), '');
+  const script = scriptOf(html);
+  // the page asks the details once per open decision and never invents a pick: the mark is set only from recommendedOption
+  assert.match(script, /b\.classList\.toggle\('recd', !!label && b\.dataset\.note === label\)/);
+  assert.match(script, /if \(recommendations\.has\(d\.id\) \|\| \(d\.options \|\| \[\]\)\.length < 2\) continue;/);
+});
+
+// ---- The operations console: the stage bar, usual times and the alerts are plain rules, run here without a browser ----
+const opsLogic = vm.runInNewContext(`${between('/* ops-logic:begin */', '/* ops-logic:end */')}; ({ stageStates, usualMsOf, agentUsualMs, paceOf, computeAlerts, verdictOf })`);
+const plain = (value) => JSON.parse(JSON.stringify(value)); // the results come from another realm (vm)
+const MIN = 60 * 1000;
+const timing = { stage: { 'executor|fable': { n: 9, ms: 5 * MIN }, 'reviewer|sonnet': { n: 4, ms: 3 * MIN } } };
+const lanes = { fast: { usualMs: 52000 }, full: { usualMs: 468000 } };
+
+test('stage bar: steps before the current one are done, the current one carries the row\'s state, a finished task is all done', () => {
+  const { stageStates } = opsLogic;
+  assert.deepEqual(plain(stageStates({ step: 2, state: 'run' }, 7)), ['done', 'done', 'run', 'todo', 'todo', 'todo', 'todo']);
+  assert.deepEqual(plain(stageStates({ step: 3, state: 'wait' }, 7)), ['done', 'done', 'done', 'wait', 'todo', 'todo', 'todo']);
+  assert.deepEqual(plain(stageStates({ step: 4, state: 'fail' }, 7)), ['done', 'done', 'done', 'done', 'fail', 'todo', 'todo']);
+  assert.deepEqual(plain(stageStates({ step: 0, state: 'run' }, 3)), ['run', 'todo', 'todo']);
+  assert.deepEqual(plain(stageStates({ step: 6, state: 'done' }, 7)), Array(7).fill('done'));
+});
+
+test('usual time: build and review from the agents\' record, the two gates from their lane, nothing where no record exists', () => {
+  const { usualMsOf, agentUsualMs, paceOf } = opsLogic;
+  assert.equal(usualMsOf({ step: 0, state: 'run', agent: { role: 'executor', model: 'fable' } }, timing, lanes), 5 * MIN);
+  assert.equal(usualMsOf({ step: 1, state: 'run', agent: { role: 'reviewer', model: 'sonnet' } }, timing, lanes), 3 * MIN);
+  assert.equal(usualMsOf({ step: 0, state: 'run', agent: { role: 'executor', model: 'opus' } }, timing, lanes), 0, 'no finished run with this role and model');
+  assert.equal(usualMsOf({ step: 2, state: 'run', gate: 'TASK-9' }, timing, lanes), 52000);
+  assert.equal(usualMsOf({ step: 4, state: 'run', gate: 'MAIN' }, timing, lanes), 468000);
+  assert.equal(usualMsOf({ step: 2, state: 'run', local: true }, timing, lanes), 0, 'a monitor-only task has no gate');
+  for (const step of [3, 5, 6]) assert.equal(usualMsOf({ step, state: 'run' }, timing, lanes), 0, `step ${step} has no record`);
+  assert.equal(usualMsOf({ step: 2, state: 'wait' }, timing, lanes), 0, 'only a running step has a clock');
+  assert.equal(usualMsOf({ step: 2, state: 'run' }, undefined, undefined), 0);
+  assert.equal(agentUsualMs({ role: 'executor', model: 'fable' }, timing), 5 * MIN);
+  assert.equal(agentUsualMs({ role: 'executor' }, timing), 0);
+  // 0.2.1: one or two finished runs are no usual time, so no clock turns amber and no row is flagged late on them
+  const thin = { stage: { 'executor|haiku': { n: 2, ms: 38000 } } };
+  assert.equal(usualMsOf({ step: 0, state: 'run', agent: { role: 'executor', model: 'haiku' } }, thin, lanes), 0);
+  assert.equal(agentUsualMs({ role: 'executor', model: 'haiku' }, thin), 0);
+  assert.equal(agentUsualMs({ role: 'executor', model: 'haiku' }, { stage: { 'executor|haiku': { n: 3, ms: 38000 } } }), 38000);
+  assert.deepEqual([[4 * MIN, 5 * MIN], [8 * MIN, 5 * MIN], [11 * MIN, 5 * MIN], [11 * MIN, 0]].map(([elapsed, usual]) => paceOf(elapsed, usual)), ['ok', 'over', 'late', 'none']);
+});
+
+test('alerts: failed steps and gates, a failed side job, high load, a clock past twice its usual time; never a card that waits on the owner', () => {
+  const { computeAlerts, verdictOf } = opsLogic;
+  const at = (minutesAgo) => new Date(NOW - minutesAgo * MIN).toISOString();
+  const kinds = (alerts) => Array.from(alerts, (alert) => `${alert.level}:${alert.kind}:${alert.id || ''}`);
+  const calm = { rows: [{ id: 'TASK-1', step: 0, state: 'run', since: at(4), agent: { role: 'executor', model: 'fable' } }, { id: 'TASK-2', step: 3, state: 'wait', since: at(90) }],
+    loose: [{ id: 'side-1', role: 'executor', model: 'fable', startedAt: at(6), status: 'working', live: true }],
+    gatesRecent: [{ id: 'MAIN', result: 'passed', finishedAt: at(30) }, { id: 'MAIN', result: 'failed', finishedAt: at(300) }], machine: { five: 2.5 }, timing, lanes, now: NOW };
+  assert.deepEqual(kinds(computeAlerts(calm)), [], 'a waiting step, an older failure of a gate that passed since and a clock within its usual time are no alert');
+  assert.equal(verdictOf(computeAlerts(calm)), 'ok');
+  assert.deepEqual(kinds(computeAlerts({ now: NOW })), [], 'nothing known is nothing wrong');
+
+  const busy = computeAlerts({ ...calm,
+    rows: [{ id: 'TASK-3', step: 0, state: 'run', since: at(11), agent: { role: 'executor', model: 'fable' } }, { id: 'TASK-4', step: 2, state: 'fail', gate: 'TASK-4', since: at(5) }, { id: 'TASK-5', step: 4, state: 'run', gate: 'MAIN', since: at(9) }],
+    loose: [{ id: 'side-2', note: 'docs', role: 'reviewer', model: 'sonnet', startedAt: at(7), status: 'working', live: true }, { id: 'side-3', status: 'failed', live: false, endedAt: at(1), keepMs: 3 * MIN }, { id: 'side-4', status: 'failed', live: false, endedAt: at(10), keepMs: 3 * MIN }, { id: 'side-5', status: 'stopped', live: false, endedAt: at(1) }],
+    gatesRecent: [{ id: 'TASK-4', result: 'failed', finishedAt: at(5), fail: 2 }, { id: 'TASK-6', result: 'failed', finishedAt: at(20), summary: { fail: 3 } }, { id: 'TASK-7', result: 'failed', finishedAt: at(26 * 60) }],
+    machine: { five: 11.4 } });
+  assert.deepEqual(kinds(busy), ['bad:stepFailed:TASK-4', 'bad:gateFailed:TASK-6', 'bad:sideFailed:side-3', 'warn:load:', 'warn:late:TASK-3'],
+    'red first; the gate of a failed task row is said once; a failure older than a day, a side job that left the page and one the owner stopped are not alerts; the full gate is within its usual time; a side agent past its time (no task) is no alert');
+  assert.equal(busy.find((alert) => alert.kind === 'gateFailed').count, 3);
+  assert.equal(Math.round(busy.find((alert) => alert.id === 'TASK-3').ratio * 10), 22);
+  assert.equal(verdictOf(busy), 'bad');
+  assert.equal(verdictOf(computeAlerts({ ...calm, machine: { five: 10 } })), 'warn');
+  assert.deepEqual(kinds(computeAlerts({ ...calm, machine: { five: 20 } })), ['bad:load:']);
+  assert.equal(verdictOf(computeAlerts({ ...calm, lost: true })), 'lost');
+  // tasks that failed in the same full gate share one banner (2026-11-28: one MAIN failure showed as two red lines)
+  const together = computeAlerts({ now: NOW, rows: [{ id: 'TASK-8', step: 4, state: 'fail', gate: 'MAIN' }, { id: 'TASK-9', step: 4, state: 'fail', gate: 'MAIN' }, { id: 'TASK-10', step: 2, state: 'fail', gate: 'TASK-10' }] });
+  assert.deepEqual(kinds(together), ['bad:stepFailed:TASK-8, TASK-9', 'bad:stepFailed:TASK-10']);
+  // a full gate that failed on an older main is no alert once main has moved on: the rows say it must run again
+  const moved = { now: NOW, gatesRecent: [{ id: 'MAIN', result: 'failed', commit: '9e8d7c6b', finishedAt: at(60), fail: 3 }] };
+  assert.deepEqual(kinds(computeAlerts({ ...moved, mainHead: '3c4d5e6f' })), []);
+  assert.deepEqual(kinds(computeAlerts({ ...moved, mainHead: '9e8d7c6b' })), ['bad:gateFailed:MAIN']);
+
+  const script = scriptOf(html);
+  // the strip is fed from the state and the gates the page already holds, and a waiting card is only the hand icon's count
+  assert.match(script, /alertsNow = computeAlerts\(\{ rows, loose, gatesRecent: gates\?\.recent \|\| \[\], machine: s\.machine \|\| \{\}, timing: s\.timing, lanes: gates\?\.lanes, now, lost: document\.body\.classList\.contains\('lost'\), mainHead: s\.deploy\?\.mainHead \|\| '', stateWarnings: s\.stateWarnings \|\| \[\] \}\);/);
+  assert.equal(/waitingNow/.test(between('/* ops-logic:begin */', '/* ops-logic:end */')), false);
+  assert.match(script, /: ''\);\n  tickClocks\(\);/, 'with no alert the strip shows nothing under the cells: the verdict pill says it');
+  assert.match(html, /<section class="panel waitzone dock" id="inbox-sec" role="dialog"/);
+  assert.equal(/id="(decisions|ideas)"/.test(html.slice(html.indexOf('<main'), html.indexOf('</main>'))), false, 'decisions and suggestions open only from the header icons');
+});
+
+// ---- Progress: one number per row, from the stages and the clocks, or the agent's own report; never above the cap, never made up ----
+const progressLogic = vm.runInNewContext(`${between('/* ops-logic:begin */', '/* ops-logic:end */')}; ({ taskProgress, agentProgress, stageWeights, roleUsualMs })`);
+
+test('task progress: finished stages plus the running stage against its usual time, weighted by how long each stage takes', () => {
+  const { taskProgress, stageWeights, roleUsualMs } = progressLogic;
+  const since = (minutesAgo) => new Date(NOW - minutesAgo * MIN).toISOString();
+  assert.equal(roleUsualMs(timing, 'executor'), 5 * MIN);
+  assert.equal(roleUsualMs({ stage: { 'executor|fable': { n: 3, ms: 6 * MIN }, 'executor|sonnet': { n: 1, ms: 2 * MIN } } }, 'executor'), 5 * MIN, 'the roles\' runs, weighted by how many each model has');
+  assert.equal(roleUsualMs(undefined, 'reviewer'), 0);
+  // build 5 min, review 3 min, task gate 52 s, merge 60 s (no record), full gate 468 s, deploy 60 s, live check 60 s = 1180 s
+  assert.deepEqual(plain(stageWeights({ step: 0, state: 'wait' }, 7, timing, lanes)), [300000, 180000, 52000, 60000, 468000, 60000, 60000]);
+  const building = { step: 0, state: 'run', since: since(2.5), agent: { role: 'executor', model: 'fable' } };
+  assert.deepEqual(plain(taskProgress(building, 7, timing, lanes, NOW)), { pct: 13, estimated: true, over: false, stage: 1, total: 7, step: '' }, 'half of a 300 s build out of 1180 s');
+  // the full gate is the long stage: reaching it is far more than 4/7 of the way, and a merge that is waiting adds nothing yet
+  const atFullGate = { step: 4, state: 'run', gate: 'MAIN', since: since(3.9), times: [400000, 100000, 50000, 30000, null, null, null] };
+  assert.equal(taskProgress(atFullGate, 7, timing, lanes, NOW).pct, Math.round(((580000 + 234000) / (580000 + 468000 + 120000)) * 100), 'finished stages count what they really took');
+  assert.equal(taskProgress({ step: 3, state: 'wait', times: [300000, 180000, 52000] }, 7, timing, lanes, NOW).pct, 45);
+  assert.equal(taskProgress({ step: 2, state: 'fail', gate: 'TASK-4' }, 7, timing, lanes, NOW).pct, 41, 'a failed stage is not counted');
+  // past the usual time: the stage stays at 95% of itself, amber, and the task never shows more than the cap
+  const late = taskProgress({ ...building, since: since(30) }, 7, timing, lanes, NOW);
+  assert.deepEqual([late.pct, late.over, late.estimated], [Math.round(((300000 * 0.95) / 1180000) * 100), true, true]);
+  const lastStage = taskProgress({ step: 6, state: 'wait', times: [1, 1, 1, 1, 1, 1] }, 7, timing, lanes, NOW);
+  assert.ok(lastStage.pct <= 95);
+  assert.equal(taskProgress({ step: 6, state: 'run', agent: { role: 'executor', model: 'fable', progress: 100 }, since: since(1) }, 7, timing, lanes, NOW).pct, 95, 'held at the cap until the task is really done');
+  assert.deepEqual(plain(taskProgress({ step: 6, state: 'done' }, 7, timing, lanes, NOW)), { pct: 100, estimated: false, over: false, stage: 7, total: 7, step: '' });
+  // a stage with no record of its usual time adds nothing while it runs: the number is the finished stages, still an estimate
+  assert.equal(taskProgress({ step: 3, state: 'run', since: since(4), times: [300000, 180000, 52000] }, 7, timing, lanes, NOW).pct, 45);
+  // what the agent reported wins over the clock, and is not marked as an estimate
+  const reported = taskProgress({ ...building, agent: { ...building.agent, progress: 80, step: 'writing tests' } }, 7, timing, lanes, NOW);
+  assert.deepEqual([reported.pct, reported.estimated, reported.step], [Math.round(((300000 * 0.8) / 1180000) * 100), false, 'writing tests']);
+  assert.equal(taskProgress({ ...building, agent: { ...building.agent, progress: 140 } }, 7, timing, lanes, NOW).estimated, true, 'a report outside 0-100 is ignored');
+  // a monitor-only task: build and review, the third step is "done"
+  assert.equal(taskProgress({ step: 1, state: 'run', local: true, since: since(1.5), agent: { role: 'reviewer', model: 'sonnet' }, times: [300000] }, 3, timing, lanes, NOW).pct, Math.round(((300000 + 90000) / 480000) * 100));
+  assert.equal(taskProgress({ step: 2, state: 'wait', local: true, times: [300000, 180000] }, 3, timing, lanes, NOW).pct, 95);
+});
+
+test('side work progress: the report, else the clock against agents of the same role and model, else no number at all', () => {
+  const { agentProgress } = progressLogic;
+  const started = (minutesAgo) => new Date(NOW - minutesAgo * MIN).toISOString();
+  const agent = { role: 'executor', model: 'fable', startedAt: started(2) };
+  // A model agent that reported nothing is "no report", never a number made from its clock (it sat at ≈95%)
+  const silent = { pct: null, estimated: false, silent: true, over: false, step: '' };
+  assert.deepEqual(plain(agentProgress(agent, 'run', timing, NOW)), silent);
+  assert.deepEqual(plain(agentProgress({ ...agent, startedAt: started(12) }, 'run', timing, NOW)), silent, 'past the usual time too: no ≈95%');
+  assert.deepEqual(plain(agentProgress({ ...agent, model: 'opus' }, 'run', timing, NOW)), silent, 'no history either');
+  // a background job never reports: its clock against the usual time stays its progress, and a moving bar with no history
+  const job = { ...agent, id: 'job-gate-main-x1' };
+  assert.deepEqual(plain(agentProgress(job, 'run', timing, NOW)), { pct: 40, estimated: true, over: false, step: '' });
+  assert.deepEqual(plain(agentProgress({ ...job, startedAt: started(12) }, 'run', timing, NOW)), { pct: 95, estimated: true, over: true, step: '' }, 'past the usual time: 95%, amber, never more');
+  assert.deepEqual(plain(agentProgress({ ...job, model: 'opus' }, 'run', timing, NOW)), { pct: null, estimated: true, over: false, step: '' }, 'no history for this role and model: a moving bar, no number');
+  assert.equal(agentProgress({ ...agent, id: undefined, name: 'deploy-ab12' }, 'run', timing, NOW).silent, undefined, 'a deploy is a background job too');
+  assert.deepEqual(plain(agentProgress({ ...agent, model: 'opus', progress: 30, step: 'reading the code' }, 'run', timing, NOW)), { pct: 30, estimated: false, over: false, step: 'reading the code' });
+  assert.deepEqual(plain(agentProgress({ ...agent, startedAt: started(12), progress: 60 }, 'run', timing, NOW)), { pct: 60, estimated: false, over: true, step: '' }, 'a report is shown as it is, with the amber state when the clock is late');
+  assert.deepEqual([agentProgress(agent, 'report', timing, NOW).pct, agentProgress(agent, 'handed', timing, NOW).pct], [98, 100]);
+  assert.equal(agentProgress(agent, 'report', timing, NOW).estimated, false);
+  for (const phase of ['failed', 'stopped']) assert.deepEqual(plain(agentProgress({ ...agent, progress: 70 }, phase, timing, NOW)), { pct: null, estimated: false, over: false, step: '' }, phase);
+
+  const script = scriptOf(html);
+  // an estimate carries the mark, a row with no basis gets the moving bar, and the 1s timer moves the numbers
+  assert.match(script, /const pctText = \(p\) => \(p\.silent \? OPS\.noReport : p\.pct === null \? '' : `\$\{p\.estimated \? '≈' : ''\}\$\{p\.pct\}%`\);/);
+  assert.equal(i18n.strings.ar.ops.noReport, 'بلا تقرير بعد');
+  assert.match(script, /const barWidth = \(p\) => \(p\.silent \? 0 :/, 'a silent agent has an empty bar');
+  assert.match(script, /\$\{p\.silent \? ' silent' : ''\}/);
+  assert.match(html, /\.ox-pct\.silent \{ color: var\(--faint\); font-family: var\(--font\); font-size: 11px; font-weight: 500; \}/, '«لا تقرير» in a faint, light line');
+  assert.match(script, /el\.classList\.toggle\('silent', !!p\.silent\);/, 'the 1s timer switches it when the first report comes');
+  assert.match(script, /p\.pct === null && p\.estimated \? ' ind' : ''/);
+  assert.match(script, /  paintProgress\(\);\n/);
+  assert.match(script, /tx\('pipe\.cap', \{ n: at \+ 1, total: labels\.length, name: labels\[at\] \}\)/, 'the tooltip says "stage n of 7"');
+});
+
+test('the recent-agents list reads the archived agents too, newest first, and leaves out what the operations table shows', () => {
+  const recentAgentRows = vm.runInNewContext(`${between('/* recent-agents:begin */', '/* recent-agents:end */')}; recentAgentRows`);
+  const s = {
+    workers: [{ name: 'live', active: true, startedAt: '2026-11-20T08:00:00Z' }, { name: 'fresh', active: false, startedAt: '2026-11-20T07:00:00Z' }],
+    archivedWorkers: [{ name: 'old-1', active: false, startedAt: '2026-11-19T23:30:00Z' }, { name: 'old-2', active: false, startedAt: '2026-11-19T22:00:00Z' }, { name: 'in-ops', active: false, startedAt: '2026-11-19T21:00:00Z' }],
+    pipeline: { rows: [{ id: 'TASK-1', agent: { id: 'in-ops' } }], loose: [] },
+  };
+  assert.deepEqual(Array.from(recentAgentRows(s), (w) => w.name), ['fresh', 'old-1', 'old-2']);
+  assert.deepEqual(Array.from(recentAgentRows({ workers: [], archivedWorkers: [] })), []);
+  assert.ok(i18n.strings.ar['ops.recentEmpty'] && !/يعمل/.test(i18n.strings.ar['ops.recentEmpty']), 'the empty text says there are no recent agents');
+});
+
+test('duration bars: neutral up to the usual tick, amber for any run longer than usual, with the part past the tick in its own segment', () => {
+  const { bulletFill } = vm.runInNewContext(`${between('/* bullet-fill:begin */', '/* bullet-fill:end */')}; ({ bulletFill })`);
+  const at = (ms) => bulletFill(ms, 100);
+  assert.deepEqual([at(50).over, at(100).over, at(101).over], [false, false, true]);
+  assert.equal(at(100).beyond, 0);
+  assert.ok(at(110).beyond > 0 && at(110).beyond < at(150).beyond, 'a small overrun is visible and grows');
+  assert.equal(at(1000).fill, 100, 'capped at the end of the bar');
+  assert.match(scriptOf(html), /<b class="\$\{f\.over \? 'over' : cls\}"[^\n]*<i style=/);
+});
+
+// ---- The note field of a decision card: the owner's text is always drawn as text ----
+const notes = vm.runInNewContext(`${between('/* decision-notes:begin */', '/* decision-notes:end */')}; ({ noteBox, noteSentLine, noteDrafts, sentNotes, setNotes: (m) => { notesByTarget = m; } })`, {
+  esc: escHtml, ico: (name) => `<svg data-icon="${name}"></svg>`, agoC: () => '<time class="agoc">now</time>', Map, String, Boolean, tx: (key, vars) => i18n.translate('ar', key, vars),
+});
+
+test('the note field: a one-line textarea and a send button under every open decision; the typed text is escaped, never markup', () => {
+  const empty = notes.noteBox('decision-7');
+  assert.match(empty, /<textarea class="dnote" rows="1" maxlength="2000" dir="auto" data-target="decision-7" placeholder="ملاحظة للمنسق \(اختيارية\)"/);
+  assert.match(empty, /class="nsend" data-note-send="decision-7"[^>]* disabled>/, 'nothing to send while the field is empty');
+  assert.match(empty, /<div class="nhint">اختر خيارا لإرسالها معه، أو أرسلها وحدها بزر الإرسال<\/div>/);
+  assert.equal(notes.noteSentLine('decision-7'), '', 'no note sent yet: no green line');
+
+  const attack = '</textarea><img src=x onerror=alert(1)> "quoted" & <b>bold</b>';
+  notes.noteDrafts.set('decision-7', attack);
+  const typed = notes.noteBox('decision-7');
+  assert.ok(!typed.includes('<img') && !typed.includes('<b>'), typed);
+  assert.equal(typed.split('</textarea>').length, 2, 'the text cannot close the textarea early');
+  assert.ok(typed.includes('&lt;/textarea&gt;&lt;img src=x onerror=alert(1)&gt; &quot;quoted&quot; &amp; &lt;b&gt;bold&lt;/b&gt;</textarea>'));
+  assert.match(typed, /class="notebar has-text"/);
+  assert.doesNotMatch(typed, /data-note-send="decision-7"[^>]* disabled>/, 'text typed: the send button is on');
+
+  notes.setNotes(new Map([['decision-7', { target: 'decision-7', comment: attack, createdAt: '2026-11-20T10:00:00Z' }]]));
+  const sent = notes.noteSentLine('decision-7');
+  assert.ok(!sent.includes('<img') && !sent.includes('<b>'), sent);
+  assert.match(sent, /^<div class="nsent"><svg data-icon="checkCheck"><\/svg><span>أرسلت الملاحظة<\/span><q dir="auto" title="[^"<>]*">[^<>]*<\/q><time class="agoc">now<\/time><\/div>$/);
+  // the page's own copy of a note just sent wins until the state has a newer one
+  notes.sentNotes.set('decision-7', { comment: 'newer', createdAt: '2026-11-20T11:00:00Z' });
+  assert.match(notes.noteSentLine('decision-7'), />newer<\/q>/);
+});
+
+test('the note field is wired: in every open decision row, sent with an option click, sent alone by its button or Enter', () => {
+  const script = scriptOf(html);
+  assert.match(script, /\$\{d\.deferred \? '' : noteSentLine\(d\.id\) \+ noteBox\(d\.id\)\}/);
+  assert.match(script, /const comment = type === 'decide' \? noteFor\(btn, target\) : '';/);
+  assert.match(script, /const payload = \{ type: 'note', target, comment \};[\s\S]{0,80}postAction\(withClientId\(payload\)\)/);
+  // Enter sends, Shift+Enter is a new line, and on a touch screen Enter is always a new line
+  assert.match(script, /if \(e\.key !== 'Enter' \|\| e\.shiftKey \|\| e\.isComposing \|\| e\.keyCode === 229 \|\| !e\.target\.matches\?\.\('textarea\.dnote'\) \|\| touchScreen\(\)\) return;/);
+  assert.match(script, /const touchScreen = \(\) => matchMedia\('\(pointer: coarse\)'\)\.matches;/);
+  // a note sent alone does not close the panel (only an answered click does)
+  assert.doesNotMatch(between('const sendNote = async', 'const OPTIMISTIC_TYPES'), /setDock/);
+  // a click in the note area is not a click on the row (which would open the details)
+  assert.match(script, /e\.target\.closest\('button, a, summary, input, textarea, \.cmd, \.notebar, \.nhint, \.nsent'\)/);
+});
+
+// ---- The order of the live-operations table: running on top, held next, what ended at the bottom ----
+const { orderOps } = vm.runInNewContext(`${between('/* ops-order:begin */', '/* ops-order:end */')}; ({ orderOps })`);
+const at = (minute) => new Date(NOW + minute * MIN).toISOString();
+const phaseOf = (agent) => agent.phase;
+const orderOf = (rows, loose = [], others = []) => Array.from(orderOps(rows, loose, others, phaseOf), (entry) => `${entry.tier}:${entry.item.id || entry.item.name}`);
+
+test('live operations: running rows first by start time, then waiting and failed stages, then what ended with the latest end first', () => {
+  const rows = [
+    { id: 'TASK-1', state: 'done', since: at(-30) },
+    { id: 'TASK-2', state: 'wait', since: at(-9) },
+    { id: 'TASK-3', state: 'run', since: at(-4) },
+    { id: 'TASK-4', state: 'fail', since: at(-12) },
+    { id: 'TASK-5', state: 'done', since: at(-2) },
+    { id: 'TASK-6', state: 'run', since: at(-20) },
+  ];
+  const loose = [
+    { id: 'side-handed', phase: 'handed', startedAt: at(-50), endedAt: at(-3) },
+    { id: 'side-run', phase: 'run', startedAt: at(-10) },
+    { id: 'side-report', phase: 'report', startedAt: at(-40), endedAt: at(-1) },
+    { id: 'side-failed', phase: 'failed', startedAt: at(-6), endedAt: at(-5) },
+    { id: 'side-stopped', phase: 'stopped', startedAt: at(-8), endedAt: at(-7) },
+  ];
+  const others = [{ name: 'second-agent', startedAt: at(-15) }];
+  assert.deepEqual(orderOf(rows, loose, others), [
+    'run:TASK-6', 'run:second-agent', 'run:side-run', 'run:TASK-3',
+    'held:TASK-4', 'held:TASK-2',
+    'ended:side-report', 'ended:TASK-5', 'ended:side-handed', 'ended:side-failed', 'ended:side-stopped', 'ended:TASK-1',
+  ]);
+  const kinds = Array.from(orderOps(rows, loose, others, phaseOf), (entry) => entry.kind);
+  assert.deepEqual([kinds[0], kinds[1], kinds[2]], ['task', 'agent', 'side']);
+});
+
+test('live operations: a row with no usable time keeps its place after the dated rows of its group, and the inputs are left as they were', () => {
+  const rows = [{ id: 'TASK-1', state: 'run' }, { id: 'TASK-2', state: 'run', since: 'not a date' }, { id: 'TASK-3', state: 'run', since: at(-1) }, { id: 'TASK-4', state: 'done' }, { id: 'TASK-5', state: 'done', since: at(-1) }];
+  const before = JSON.stringify(rows);
+  assert.deepEqual(orderOf(rows), ['run:TASK-3', 'run:TASK-1', 'run:TASK-2', 'ended:TASK-5', 'ended:TASK-4']);
+  assert.equal(JSON.stringify(rows), before);
+  assert.deepEqual(orderOf([]), []);
+});
+
+test('the page draws the table in that order and marks the first ended row only when rows sit above it', () => {
+  const script = scriptOf(html);
+  assert.match(script, /const ordered = orderOps\(rows, loose, others, loosePhase\);/);
+  assert.match(script, /i === firstEnded && i > 0 \? rowHtml\.replace\('ox-tr', 'ox-tr ox-ended'\) : rowHtml/);
+  assert.match(html, /\.ox-tr\.ox-ended \{ border-top-color: var\(--line-2\); \}/);
+});
+
+// ---- The decision alerts: the hand's number, its pulse, the sound ----
+test('the hand badge shows only what waits on the owner: ready-to-start tasks never stand in for the count', () => {
+  const script = scriptOf(html);
+  assert.match(script, /badge\.textContent = waitN;/);
+  assert.doesNotMatch(script, /waitN \|\| todoN/, 'no fallback to the ready tasks when nothing waits');
+  assert.match(script, /badge\.classList\.toggle\('quiet', !waitN\);/, '0 is shown quiet');
+  assert.match(script, /document\.title = titleWithCount\(BASE_TITLE, waitN\);/, 'the tab title carries the same number');
+  assert.match(script, /waitN \? tx\('inbox\.tip', \{ n: waitN \}\) : todoN \? tx\('inbox\.tipReady', \{ n: todoN \}\) : tx\('inbox\.tipNone'\)/, 'the ready tasks stay in the tooltip');
+});
+
+test('the sound: only a new card that waits on the owner and a failed gate; one sound per look; his own clicks are silent', () => {
+  const alertRules = vm.runInNewContext(`${between('/* wait-alert:begin */', '/* wait-alert:end */')}; ({ freshWaitingIds, worthSound, soundOnce })`);
+  const none = new Map();
+  const fresh = (before, after, requests = none) => Array.from(alertRules.freshWaitingIds(before, after, requests, NOW));
+  assert.deepEqual(fresh(null, ['decision-1', 'decision-2']), [], 'the first look is the baseline');
+  assert.deepEqual(fresh([], ['decision-1']), ['decision-1'], '0 -> 1');
+  assert.deepEqual(fresh(['decision-1'], ['decision-1', 'decision-2']), ['decision-2'], 'a second card while one waits is news too');
+  assert.deepEqual(fresh(['decision-1', 'decision-2'], ['decision-2']), [], 'a card that left is no news');
+  assert.deepEqual(fresh(['decision-1'], ['decision-1']), []);
+  const restored = new Map([['decision-3', { type: 'undefer_decision', status: 'done', createdAt: new Date(NOW - 4000).toISOString() }]]);
+  assert.deepEqual(fresh([], ['decision-3'], restored), [], 'a card he restored himself a moment ago');
+  const restoredLongAgo = new Map([['decision-3', { type: 'undefer_decision', status: 'done', createdAt: new Date(NOW - 2 * HOUR).toISOString() }]]);
+  assert.deepEqual(fresh([], ['decision-3'], restoredLongAgo), ['decision-3'], 'an old restore does not silence a card that comes back later');
+
+  // two reasons, nothing else: the rule no longer looks at which rows changed on the page
+  assert.equal(alertRules.worthSound(['decision-2'], []), true, 'a new decision or step of his');
+  assert.equal(alertRules.worthSound([], [{ kind: 'gateFailed', id: 'TASK-7' }]), true, 'a task gate failed');
+  assert.equal(alertRules.worthSound([], [{ kind: 'gateFailed', id: 'MAIN' }]), true, 'the MAIN gate failed');
+  assert.equal(alertRules.worthSound([], []), false, 'agents, passing gates, feed lines, deploys, his own clicks: silent');
+  assert.equal(alertRules.worthSound.length, 2, 'no list of changed rows goes in');
+  assert.equal(alertRules.worthSound(fresh([], ['decision-3'], restored), []), false, 'a card he restored himself');
+
+  // one sound for one look, however many reasons it has; the next look sounds again
+  const queue = []; let played = 0;
+  const defer = (run) => queue.push(run); const play = () => { played += 1; };
+  alertRules.soundOnce(play, defer); alertRules.soundOnce(play, defer); alertRules.soundOnce(play, defer);
+  assert.equal(queue.length, 1);
+  queue.shift()();
+  assert.equal(played, 1, 'a new card and a failed gate in the same look: one sound');
+  alertRules.soundOnce(play, defer); queue.shift()();
+  assert.equal(played, 2);
+
+  // wired in: the waiting cards in renderState, the failed gates where the page already finds them (checkNotifications, before its
+  // "notifications allowed?" gate); the speaker button is the only direct beep()
+  const script = scriptOf(html);
+  assert.equal(script.match(/\bbeep\(\);/g).length, 1, 'beep() is called directly by the speaker button only');
+  assert.equal(script.match(/soundOnce\(beep, soundDefer\)/g).length, 2);
+  assert.match(script, /if \(worthSound\(freshWaiting, \[\]\)\) soundOnce\(beep, soundDefer\);/);
+  assert.match(script, /notifySeen = now;\n[^\n]*\n  if \(worthSound\(\[\], found\.filter\(\(item\) => item\.kind === 'gateFailed'\)\)\) soundOnce\(beep, soundDefer\);\n  if \(!notifyOn/, 'the gate sound does not depend on desktop notifications being on');
+  assert.doesNotMatch(script, /changed\.length\) beep|worthSound\(freshWaiting, changed/);
+  assert.match(script, /if \(freshWaiting\.length \|\| \(!prevWaitingIds && waitingIds\.length\)\) pulseHand\(\);/);
+  assert.match(script, /const waitingIds = waitingNow\.map\(\(card\) => card\.id\);/, 'the same cards the desktop notification and the badge are built from');
+  const layout = script.slice(script.indexOf('const renderLayout = '), script.indexOf('/* usage-panel:begin */'));
+  assert.doesNotMatch(layout, /beep\(|pulse/);
+  // a failed gate is found from the gates the page polls, by id and finish time: a pass, a deploy or a new card is not one
+  const newNotifications = vm.runInNewContext(`${between('/* notify:begin */', '/* notify:end */')}; newNotifications`);
+  const look = (failedGates, extra = {}) => ({ waiting: [], failedGates, deployedAt: '', release: '', ...extra });
+  const failed = (before, after) => Array.from(newNotifications(before, after)).filter((item) => item.kind === 'gateFailed').map((item) => item.id);
+  assert.deepEqual(failed(null, look([{ id: 'MAIN', at: 't1' }])), [], 'the first look is the baseline');
+  assert.deepEqual(failed(look([]), look([{ id: 'MAIN', at: 't1' }])), ['MAIN']);
+  assert.deepEqual(failed(look([{ id: 'MAIN', at: 't1' }]), look([{ id: 'MAIN', at: 't1' }, { id: 'TASK-9', at: 't2' }])), ['TASK-9']);
+  assert.deepEqual(failed(look([{ id: 'MAIN', at: 't1' }]), look([{ id: 'MAIN', at: 't1' }], { deployedAt: 'now', release: 'abc' })), [], 'a deploy is not a failed gate');
+});
+
+test('alerts that arrive while the browser still holds the audio are kept as one sound, never a burst', async () => {
+  const script = scriptOf(html);
+  const code = script.slice(script.indexOf('let audio;'), script.indexOf('// Unlock the audio on the first click'));
+  const run = (state) => {
+    const sandbox = { played: 0, soundOn: true, release: null };
+    sandbox.AudioContext = function AudioContext() {
+      this.state = state; this.currentTime = 0; this.destination = {};
+      this.createOscillator = () => { sandbox.played += 1; return { frequency: {}, connect: (node) => node, start() {}, stop() {} }; };
+      this.createGain = () => ({ gain: { setValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect: (node) => node });
+      this.resume = () => new Promise((resolve) => { sandbox.release = () => { this.state = 'running'; resolve(); }; });
+    };
+    vm.runInNewContext(`${code}; this.beep = beep;`, sandbox);
+    return sandbox;
+  };
+  const open = run('running');
+  open.beep(); open.beep();
+  assert.equal(open.played, 2, 'audio allowed: every alert is heard');
+  const held = run('suspended');
+  held.beep(); held.beep(); held.beep();
+  assert.equal(held.played, 0);
+  held.release();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(held.played, 1, 'three alerts before the first click: one sound when the audio is let through');
+  held.beep();
+  assert.equal(held.played, 2, 'and the next alert is heard as usual');
+});
+
+test('a drawing error in one zone does not take the hand count and the alerts down, and a failed refresh is never silent', () => {
+  const script = scriptOf(html);
+  assert.match(script, /for \(const \[zone, draw\] of \[\['machine', \(\) => renderMachine\(s\.machine\)\], \['feed', \(\) => renderFeed\(s\.feed \|\| \[\]\)\], \['now', \(\) => renderNow\(s\)\]\]\) \{\n    try \{ draw\(\); \} catch \(error\) \{ console\.error\(/);
+  assert.ok(script.indexOf("['now', () => renderNow(s)]") < script.indexOf('renderLayout(s, { decisions: inbox.length, steps: steps.length })'));
+  assert.match(script, /\} catch \(error\) \{\n    failures\+\+;\n    console\.warn\('monitor: refresh failed', error\);/);
+});
+
+test('title lines follow the page\'s direction: a leading TASK-n no longer turns them LTR (start at the start edge, cut at the end)', () => {
+  for (const cls of ['ox-t', 'all-title', 'title', 'grow title']) assert.doesNotMatch(html, new RegExp(`class="${cls}" dir="auto"`), cls);
+  assert.match(html, /\.ox-t \{ overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: start; \}/);
+  assert.doesNotMatch(html, /\[dir="rtl"\] \.ox-t \{ text-align: right; \}/);
+  // free text the owner types keeps dir="auto"
+  assert.match(html, /<textarea class="dnote" rows="1" maxlength="\$\{NOTE_MAX\}" dir="auto"/);
+});
+
+// ---- the pane layout ----
+const pane = vm.runInNewContext(`${between('/* pane-logic:begin */', '/* pane-logic:end */')}; ({ gatePct, stripAlerts, plainFeedText, busyTaskIds, shownTaskStatus, agentLabel, tokenShares, agentDots, AGENT_DOTS_MAX, GATE_PCT_CAP })`);
+
+test('a running gate has one number, and it is never 100% before the gate ends', () => {
+  const started = new Date(NOW - 6 * 60000).toISOString();
+  const gate = (over) => ({ startedAt: started, usualMs: 10 * 60000, streaming: true, pass: 0, fail: 0, skipped: 0, expectedTests: 3000, ...over });
+  assert.equal(pane.gatePct(gate({ pass: 3186, skipped: 29 }), NOW), 60, 'every expected test ran but the slow lane is still going: the clock holds the number back');
+  assert.equal(pane.gatePct(gate({ pass: 900 }), NOW), 30, 'the tests are behind the clock: the tests say it');
+  assert.equal(pane.gatePct(gate({ pass: 3186, startedAt: new Date(NOW - 15 * 60000).toISOString() }), NOW), pane.GATE_PCT_CAP, 'past its usual time with every test done: 99, not 100');
+  assert.equal(pane.GATE_PCT_CAP, 99);
+  assert.equal(pane.gatePct(gate({ streaming: false, usualMs: 0 }), NOW), null, 'nothing to base a number on: the row shows the play icon');
+  assert.equal(pane.gatePct(gate({ usualMs: 0, pass: 1500 }), NOW), 50, 'no usual time: the tests alone');
+  assert.equal(pane.gatePct(gate({ streaming: false }), NOW), 60, 'an old run with no counts: the clock alone');
+  const script = scriptOf(html);
+  const running = script.slice(script.indexOf('const runningGate = '), script.indexOf('const GATE_HEAD'));
+  assert.match(running, /const pct = gatePct\(g, Date\.now\(\)\);/);
+  assert.doesNotMatch(running, /Math\.min\(100/, 'the old tests-only share could say 100% minutes before the end');
+  assert.match(running, /\$\{pct === null \? ico\('play'\) : num\(`\$\{pct\}%`\)\}/);
+});
+
+test('high load is said once: its cell turns amber or red, and the strip under the cells has no line for it', () => {
+  const alerts = [{ level: 'bad', kind: 'gateFailed', id: 'MAIN' }, { level: 'warn', kind: 'load', load: 14.1 }, { level: 'warn', kind: 'late', id: 'TASK-1' }];
+  assert.deepEqual(Array.from(pane.stripAlerts(alerts), (alert) => alert.kind), ['gateFailed', 'late']);
+  assert.equal(opsLogic.verdictOf(alerts.filter((alert) => alert.kind === 'load')), 'warn', 'the verdict in the header still counts it');
+  const script = scriptOf(html);
+  assert.match(script, /const stripNow = stripAlerts\(alertsNow\);\n  setHtml\('alerts', stripNow\.length \? stripNow\.map/);
+  assert.match(script, /loadCls === 'bad' \? 'bad' : loadCls \? 'hot' : ''\);/);
+  assert.match(html, /\.hc\.hot \{ background: var\(--amber-bg\); \}/);
+  // the gate cell shows its state icon only; the gate ids are in its tooltip, and its clock is in the gates table
+  assert.match(script, /const gateVal = gateState === 'run' \? `<span class="ox-st wait">\$\{ico\('play'\)\}<\/span>`/);
+  assert.match(script, /tx\('gate\.tipOn', \{ ids: running\.map\(\(g\) => g\.id\)/);
+  assert.match(html, /\.hc \.v \.gid \{ display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; direction: ltr; \}/);
+});
+
+test('feed lines: the emoji a line starts with is dropped (the kind icon says it), the task id has its own column, and every clock is 24h', () => {
+  assert.equal(pane.plainFeedText('✅ gate TASK-640 نجح'), 'gate TASK-640 نجح');
+  assert.equal(pane.plainFeedText('🚀 TASK-641 نزل على الموقع'), 'TASK-641 نزل على الموقع');
+  assert.equal(pane.plainFeedText('⏸️ 🔀 اتدمج'), 'اتدمج', 'several, with variation selectors');
+  assert.equal(pane.plainFeedText('TASK-9 ✅ تم'), 'TASK-9 ✅ تم', 'only the start of the line');
+  assert.equal(pane.plainFeedText('44px على 390'), '44px على 390', 'a digit is not an emoji');
+  assert.equal(pane.plainFeedText(null), '');
+  const script = scriptOf(html);
+  assert.match(script, /<span class="ox-t">\$\{esc\(plainFeedText\(f\.text\)\)\}<\/span><span class="\$\{f\.ref === 'scheduler' \? 'ox-ref' : 'en ox-ref'\}">\$\{esc\(feedRefLabel\(f\.ref\)\)\}<\/span>/);
+  assert.match(script, /<div class="feed-text">\$\{esc\(plainFeedText\(f\.text\)\)\}<\/div>/, 'the Feed tab: the page direction, not dir="auto"');
+  assert.doesNotMatch(script, /clockTime|% 12 \|\| 12|time\.am|time\.pm/, 'no 12-hour clock is left on the page');
+  assert.match(html, /\.ox-feed \.ox-tr \{ grid-template-columns: 40px 14px minmax\(0, 1fr\) auto; \}/);
+});
+
+test('"ready to start" is never said of a task that is already moving through the stages', () => {
+  const rows = [{ id: 'TASK-1', step: 3, state: 'wait' }, { id: 'TASK-2', step: 0, state: 'run' }, { id: 'TASK-3', step: 0, state: 'wait' }, { id: 'TASK-4', step: 6, state: 'done' }];
+  const busy = pane.busyTaskIds(rows);
+  assert.deepEqual([...busy], ['TASK-1', 'TASK-2']);
+  assert.equal(pane.shownTaskStatus({ id: 'TASK-1', status: 'To Do' }, busy), 'In Progress');
+  assert.equal(pane.shownTaskStatus({ id: 'TASK-3', status: 'To Do' }, busy), 'To Do', 'nobody started it');
+  assert.equal(pane.shownTaskStatus({ id: 'TASK-1', status: 'Done' }, busy), 'Done');
+  assert.equal(pane.busyTaskIds(undefined).size, 0);
+  const script = scriptOf(html);
+  assert.match(script, /const todoAll = recent\(byStatus\('To Do'\)\.filter\(\(t\) => !liveTaskIds\.has\(t\.id\) && !busyIds\.has\(t\.id\)\)\);/, 'not in the "ready" fold of the hand panel either');
+  assert.match(script, /TASK_STATUS\[shownTaskStatus\(t, busyIds\)\]/);
+});
+
+test('agents are named in words, running ones show a percentage and a bar, and the Agents tab opens with the usage table folded', () => {
+  const verbs = { ...i18n.translate('ar', 'who.verb'), deploy: i18n.translate('ar', 'who.deploy') };
+  assert.equal(pane.agentLabel({ name: 'exec-task-640-ab257f', role: 'executor', taskId: 'TASK-640' }, verbs, 'x'), 'بناء TASK-640');
+  assert.equal(pane.agentLabel({ name: 'review-general-purpose-a29ff0', role: 'reviewer' }, verbs, 'x'), 'مراجعة');
+  assert.equal(pane.agentLabel({ name: 'deploy-0e1f2a3b', role: 'executor', taskId: 'TASK-641' }, verbs, 'x'), 'نشر TASK-641');
+  assert.equal(pane.agentLabel({ name: 'odd-1', role: 'other' }, verbs, 'عمل جانبي'), 'عمل جانبي');
+  const script = scriptOf(html);
+  assert.doesNotMatch(script, / · <span class="en">\$\{esc\(w\.name\)\}<\/span>/, 'the raw id is no longer a line of the row');
+  assert.match(script, /<span class="wname" title="\$\{esc\(w\.name\)\}">/, 'it stays as the tooltip');
+  assert.match(script, /return `<span class="wk-prog">\$\{pctCell\(key, p, WORKER_STATUS\.working\)\}\$\{barCell\(p, 'run'\)\}<\/span>`;/);
+  assert.match(script, /querySelectorAll\('#now \[data-prog\], #workers \[data-prog\]'\)/, 'the 1s timer moves them too');
+  assert.match(script, /pops\.archive = \(\) => `<h2>\$\{tx\('archive'\)\} · \$\{tx\('workers\.title'\)\}<\/h2>`/, 'the archive says it is the archive');
+  assert.match(script, /const FOLDS_CLOSED_AT_FIRST = \['usage'\];/, '«اكتملت مؤخرا» opens at first, so the tab has no empty half');
+  assert.match(script, /f\[el\.dataset\.fold\] \?\? FOLDS_CLOSED_AT_FIRST\.includes\(el\.dataset\.fold\)/, 'his own choice wins once he has made one');
+});
+
+test('the day is one line: the small numbers and one bar of each model\'s share of today\'s tokens', () => {
+  const shares = pane.tokenShares([{ family: 'opus', label: 'Opus', today: 300 }, { family: 'sonnet', label: 'Sonnet', today: 100 }, { family: 'haiku', label: 'Haiku', today: 0, week: 5 }]);
+  assert.deepEqual(Array.from(shares, (part) => [part.family, part.pct]), [['opus', 75], ['sonnet', 25]]);
+  assert.equal(Math.round(shares.reduce((sum, part) => sum + part.share, 0) * 100), 100);
+  assert.deepEqual(Array.from(pane.tokenShares([{ family: 'opus', today: 0 }])), []);
+  const script = scriptOf(html);
+  assert.doesNotMatch(script, /class="ox-cost"/, 'the per-model table left the Work tab (it is the usage panel of the Agents tab)');
+  assert.match(script, /class="tshare" data-jump="tab:team"/);
+  assert.match(html, /#today-sec, \.view\[data-view="now"\] \.col > #today-sec \{ display: flex; flex-direction: row;/);
+});
+
+test('header and rows as approved: «EN» only, even 8px gaps in row 2, the stage number beside its name, "since" on held rows', () => {
+  assert.match(html, /\.rowicons \.langsw button\.on \{ display: none; \}/, 'at every width the switch shows the other language only');
+  assert.match(html, /\.rowicons \.langsw \.l-long \{ display: none; \} \.rowicons \.langsw \.l-short \{ display: inline; \}/);
+  assert.match(html, /\.topbar \.hrow\.meta \{ gap: 8px; \}/);
+  assert.match(html, /\.ox-el \.u, \.ox-dash \{ color: var\(--muted\); \}/, 'the usual time and the dash pass 4.5:1 in dark');
+  const script = scriptOf(html);
+  assert.match(script, /<span class="sn">\$\{at \+ 1\}\/\$\{labels\.length\}<\/span> · \$\{esc\(p\.step \|\| labels\[at\]\)\}/);
+  assert.match(script, /r\.since \? sinceC\(r\.since\) : ''/);
+  assert.equal(i18n.translate('ar', 'ago.s.min', { n: 5 }), 'منذ 5 د');
+  assert.equal(i18n.translate('en', 'ago.s.hour', { n: 2 }), '2h ago');
+  // the wide window gives the title the room the stage bar had
+  assert.match(html, /grid-template-columns: 14px 70px minmax\(0, 1fr\) 160px 30px 104px;/);
+});
+
+test('the agents cell: one glowing dot per working agent in its model colour, no number and no words; a dim dot when nobody works', () => {
+  const worker = (name, active, model) => ({ name, active, model });
+  const two = pane.agentDots([worker('a', true, 'fable'), worker('b', false, 'opus'), worker('c', true, 'sonnet')], pane.AGENT_DOTS_MAX);
+  assert.deepEqual([two.count, two.more, Array.from(two.shown, (w) => w.name).join()], [2, 0, 'a,c'], 'only the working ones, in their order');
+  const many = pane.agentDots(Array.from({ length: 11 }, (_, i) => worker(`w${i}`, true, 'haiku')), pane.AGENT_DOTS_MAX);
+  assert.deepEqual([pane.AGENT_DOTS_MAX, many.count, many.shown.length, many.more, many.hidden.length], [8, 11, 8, 3, 3], 'past 8 dots the rest are a "+N"');
+  const none = pane.agentDots(undefined, pane.AGENT_DOTS_MAX);
+  assert.deepEqual([none.count, none.shown.length, none.more], [0, 0, 0]);
+  // a cloud is a model at work: a running deploy and edits in a worktree nobody is recorded on have no model, so they get no cloud (it would be a grey one)
+  const mixed = pane.agentDots([worker('exec-task-1-abc', true, 'opus'), { name: 'changelog', active: true, fromWorktree: true }, { name: 'deploy-7a8b9c0d', active: true }, worker('exec-x', true, '')], pane.AGENT_DOTS_MAX);
+  assert.deepEqual([mixed.count, Array.from(mixed.shown, (w) => w.name).join()], [2, 'exec-task-1-abc,exec-x'], 'no cloud for a worktree row or a deploy; a recorded agent keeps its cloud even with no model');
+  const script = scriptOf(html);
+  // the working rows of the Agents tab, less the rows that are not a model at work
+  assert.match(script, /const activeWorkers = s\.workers\.filter\(\(w\) => w\.active\);/);
+  assert.match(script, /const active = \(workers \|\| \[\]\)\.filter\(\(worker\) => worker\.active && runsOnModel\(worker\)\);/);
+  assert.match(script, /const thinkingAgents = \(s\.workers \|\| \[\]\)\.filter\(\(w\) => w\.active && runsOnModel\(w\)\)\.length;/, 'the "where" pill counts the same agents as the clouds');
+  assert.match(script, /const dots = agentDots\(s\.workers, AGENT_DOTS_MAX\);/);
+  const cell = script.slice(script.indexOf('const dots = agentDots('), script.indexOf('const running = gates?.running'));
+  assert.match(cell, /<i class="dot run" data-model="\$\{modelKey\(w\.model\) \|\| 'other'\}" role="img" title="\$\{dotTip\(w\)\}" aria-label="\$\{dotTip\(w\)\}"><\/i>/);
+  assert.match(cell, /: DASH\}<\/span>`,/, 'no agent working: the muted dash, never an off dot');
+  assert.doesNotMatch(cell, /dot idle/);
+  assert.ok(!html.includes('.adots .dot.idle'));
+  assert.match(cell, /\+\$\{dots\.more\}/);
+  assert.doesNotMatch(cell, /num\(|class="work"|ops\.working/, 'no visible count and no "working" word in the cell');
+  assert.match(cell, /\^job-\/\.test\(w\.name[^]*class="gdot"[^]*ico\('flask'\)/, 'a gate job without a model shows the gate flask, not a grey cloud');
+  assert.match(cell, /'', agentsAria\);/, 'the whole cell says the count to a screen reader');
+  for (const model of ['fable', 'opus', 'sonnet', 'haiku']) assert.ok(html.includes(`.adots .dot[data-model=${model}] { background: var(--m-${model}); }`), `${model} uses the legend's colour`);
+  assert.ok(html.includes('.mlegend .mdot { -webkit-mask: none; mask: none; width: 10px; height: 3px; border-radius: 2px; }'), 'the legend key is a small dash');
+  assert.ok(html.includes('.adots .dot[data-model=other] { color: var(--muted); background: var(--muted); }'), 'an unknown model is a neutral grey cloud, never a circle');
+  assert.match(html, /\.mdot, \.adots \.dot\[data-model\] \{ -webkit-mask: url\([^}]*border-radius: 0; \}/, 'the model mark is the filled cloud');
+  const key = new Function(`${html.match(/const modelKey = [^\n]*/)[0]}; return modelKey;`)();
+  assert.deepEqual(['claude-sonnet-5-5', 'Sonnet', 'opus[1m]', 'claude-haiku-5-5-20261001', 'fable', 'inherit', '', undefined].map(key), ['sonnet', 'sonnet', 'opus', 'haiku', 'fable', '', '', '']);
+  assert.match(html, /\.adots \{ display: flex; flex-wrap: wrap; [^}]*max-height: 20px; overflow: hidden; \}/, 'many dots wrap inside the cell, which keeps its size');
+  // stats strip: label and value both start on the cell's start edge (right in RTL); the number is isolated LTR inside, never the box
+  assert.ok(html.includes('.hc { display: grid;') && html.includes('text-align: start;'));
+  assert.ok(html.includes('.hc .v { justify-content: flex-start; text-align: start; } .hc .v .num, .hc .v .en, .hc .v .gid { direction: ltr; unicode-bidi: isolate; text-align: start; }'));
+  assert.doesNotMatch(html, /\.hc \.v \{[^}]*(justify-content: flex-end|direction: ltr)/);
+  assert.ok(html.includes('.hc .v { font-variant-numeric: tabular-nums; }'));
+  assert.equal(i18n.plural('ar', 'ops.agentsWorking', 2), 'مساعدان يعملان');
+  assert.equal(i18n.plural('ar', 'ops.agentsWorking', 1), 'مساعد واحد يعمل');
+  assert.equal(i18n.plural('ar', 'ops.agentsWorking', 5), '5 مساعدين يعملون');
+  assert.equal(i18n.plural('en', 'ops.agentsWorking', 2), '2 agents working');
+  assert.equal(i18n.translate('ar', 'ops.noneWorking'), 'لا مساعد يعمل');
+});
+
+test('the health strip is patched cell by cell, so an unchanged agents dot is never recreated (no flicker)', () => {
+  const script = scriptOf(html);
+  assert.match(script, /setCells\('hcells', \[agents, \.\.\.\(etaCell \? \[etaCell\] : \[\]\), gate, release, load, cost, week\]\);/);
+  assert.doesNotMatch(script, /setHtml\('hcells'/);
+  assert.match(script, /if \(prev\[i\] === html\) return;/);
+  assert.match(script, /box\.children\[i\]\.replaceWith\(/);
+});
+
+test('the model column of the operations table centres every icon and its header on one axis', () => {
+  assert.match(html, /\.ox-who \{ display: flex; align-items: center; justify-content: center; \}/);
+  const script = scriptOf(html);
+  assert.match(script, /<span class="ox-who">\$\{who\}<\/span>/);
+  assert.match(script, /<span class="ox-who">\$\{modelDot\(a\.model\) \|\| hostDot\(a\.host\) \|\| DASH\}<\/span>/);
+  assert.match(script, /<span class="ox-who">\$\{modelDot\(w\.model\) \|\| hostDot\(w\.host\) \|\| DASH\}<\/span>/);
+  assert.match(script, /i === 2 \? ' class="ox-who"'/);
+});
+
+// ---- Regression (third report): a click must drop the hand / bulb count at once and always reach /api/request, even when a redraw fails ----
+// The real sendAction, withOptimistic and splitWaiting run here against small stand-ins for the DOM and the network.
+const clickHarness = ({ renderThrows = false, postStatus = 200, state }) => {
+  const code = `${between('/* waiting-split:begin */', '/* waiting-split:end */')}
+    const optimistic = new Map(); const OPTIMISTIC_DEFER = { defer_decision: 'decisions', defer_user_action: 'userActions', defer_task: 'tasks' };
+    ${html.slice(html.indexOf('const withOptimistic = (s) => {'), html.indexOf('const render = (raw) =>'))}
+    ${html.slice(html.indexOf('const OPTIMISTIC_TYPES = new Set('), html.indexOf('// A start request the coordinator already answered'))}
+    ({ sendAction, withOptimistic, optimistic, suggestionSettled, splitWaiting })`;
+  const posts = []; const counts = []; const toasts = []; const clientIds = [];
+  const freshness = () => ({ now: Date.now(), staleAfterMs: 6 * HOUR });
+  const ctx = {
+    console: { error() {} }, Date, Math, Set, Map, Array, Object, String, Number, JSON, Promise,
+    isBusy: () => false, noteFor: () => '', NOTE_MAX: 2000, showToast: (m) => toasts.push(m), tx: (k) => k, errText: String,
+    drafts: new Map(), noteDrafts: new Map(), reasonDrafts: new Map(), setDraft: (map, k, v) => (String(v || '').trim() ? map.set(k, v) : map.delete(k)), dropDraft: (map, k) => map.delete(k), sending: new Set(), sendErrors: new Map(), drawnHtml: { clear() {} }, tick() {}, setDock() {},
+    askReason: async () => 'reason', lastState: state, rawState: state, CSS: { escape: (x) => x },
+    document: { querySelectorAll: () => [] },
+    postAction: async ({ clientId, ...body }) => { posts.push(body); clientIds.push(clientId); return { ok: postStatus === 200, status: postStatus, json: async () => ({}) }; },
+    setSendError: (target, message) => ctx.sendErrors.set(target, message), clearSendError: (target) => ctx.sendErrors.delete(target),
+    withClientId: (body) => ({ ...body, clientId: `cid-${body.type}-${body.target}` }), clickDone() {}, unsureClicks: new Map(), isAbort: (e) => e?.name === 'AbortError',
+  };
+  // render: what the page does with a state: the hand counts decisions that are not settled, the bulb counts suggestions that are not.
+  ctx.render = (raw) => {
+    const s = ctx.withOptimistic(raw);
+    const byTarget = new Map(); for (const r of s.requests) if (!byTarget.has(r.target)) byTarget.set(r.target, r);
+    const hand = ctx.splitWaiting(s.decisions.filter((d) => !d.deferred), byTarget, freshness()).waiting.length;
+    const bulb = s.suggestions.filter((x) => !x.deferred && !ctx.suggestionSettled(x, byTarget.get(x.id), freshness())).length;
+    counts.push({ hand, bulb });
+    if (renderThrows && counts.length === 1) throw new Error('drawing failed');
+  };
+  vm.createContext(ctx);
+  const api = vm.runInContext(code, ctx);
+  Object.assign(ctx, { withOptimistic: api.withOptimistic, suggestionSettled: api.suggestionSettled, splitWaiting: api.splitWaiting });
+  const press = (type, target, choice) => api.sendAction({ dataset: { type, target, ...(choice ? { choice } : {}) }, closest: () => null });
+  return { press, posts, counts, toasts, ctx, optimistic: api.optimistic, render: () => ctx.render(ctx.rawState) };
+};
+const oneOpenState = () => ({
+  requests: [], decisions: [{ id: 'decision-1', open: true }], userActions: [], tasks: [],
+  suggestions: [{ id: 'DRAFT-1', created_date: '2026-11-19T10:00:00Z' }, { id: 'DRAFT-2', created_date: '2026-11-19T10:00:00Z' }],
+});
+
+test('a decide click drops the hand count before the coordinator answers, and the POST is sent', async () => {
+  const h = clickHarness({ state: oneOpenState() });
+  h.render();
+  assert.deepEqual(h.counts.at(-1), { hand: 1, bulb: 2 });
+  await h.press('decide', 'decision-1', 'accepted');
+  assert.equal(h.counts.at(-1).hand, 0, 'settled in the optimistic redraw, no server answer yet');
+  assert.equal(JSON.stringify(h.posts), JSON.stringify([{ type: 'decide', target: 'decision-1', choice: 'accepted' }]));
+});
+
+test('accept and dismiss on a suggestion drop the bulb count at once and send the POST', async () => {
+  const h = clickHarness({ state: oneOpenState() });
+  await h.press('accept_suggestion', 'DRAFT-1');
+  assert.equal(h.counts.at(-1).bulb, 1);
+  await h.press('dismiss_suggestion', 'DRAFT-2');
+  assert.equal(h.counts.at(-1).bulb, 0);
+  assert.deepEqual(Array.from(h.posts, (p) => `${p.type}:${p.target}`), ['accept_suggestion:DRAFT-1', 'dismiss_suggestion:DRAFT-2']);
+});
+
+test('a redraw that throws never stops the POST', async () => {
+  const h = clickHarness({ state: oneOpenState(), renderThrows: true });
+  await assert.doesNotReject(h.press('decide', 'decision-1', 'rejected'));
+  assert.equal(h.posts.length, 1, 'the click reached /api/action although the first redraw threw');
+  assert.equal(h.posts[0].type, 'decide');
+  assert.equal(h.optimistic.has('decision-1'), true, 'and the card stays settled');
+});
+
+test('a refused POST takes the click back: the count returns and the owner is told', async () => {
+  const h = clickHarness({ state: oneOpenState(), postStatus: 400 });
+  await h.press('decide', 'decision-1', 'accepted');
+  assert.equal(h.counts.at(-1).hand, 1);
+  assert.equal(h.toasts.length, 1);
+});
+
+test('the optimistic list covers every click that settles a card, and the redraw is guarded', () => {
+  const script = scriptOf(html);
+  for (const type of ['decide', 'user_done', 'accept_suggestion', 'dismiss_suggestion']) assert.match(script.slice(script.indexOf('const OPTIMISTIC_TYPES')), new RegExp(`^[^\\n]*'${type}'`), type);
+  assert.match(script, /try \{ render\(rawState\); \} catch \(e\) \{ console\.error\('monitor: optimistic redraw failed', e\); \}/);
+  assert.match(script, /\$\('ideas-cnt'\)\.textContent = suggestions\.length;/);
+});
+
+// ---- tickClocks must never recurse into renderNow, whatever order the rows are in ----
+const clockHarness = ({ loose, domOrder, renderNowKeepsDom }) => {
+  const code = `let redrawingNow = false;\n${html.slice(html.indexOf('const tickClocks = () => {'), html.indexOf('setInterval(tickClocks, 1000);'))}; tickClocks`;
+  let depth = 0, maxDepth = 0, calls = 0;
+  const rows = domOrder.map(([key, phase]) => ({ dataset: { key, loosePhase: phase } }));
+  const ctx = {
+    Date, Number, document: { body: { classList: { contains: () => false } }, querySelectorAll: (sel) => (sel === '#now [data-loose-phase]' ? rows : []) },
+    fmtClock: String, paintProgress() {}, bulletFill: () => ({ fill: 0, over: false, beyond: 0 }),
+    lastState: { pipeline: { loose, rows: [] } }, loosePhase: (a) => a.phase, gates: null, alertsNow: [], computeAlerts: () => [], renderHealth() {},
+    renderNow: () => { calls++; depth++; maxDepth = Math.max(maxDepth, depth); if (!renderNowKeepsDom) rows.length = 0; ctx.tickClocks(); depth--; }, // the real renderNow ends with tickClocks()
+  };
+  vm.createContext(ctx);
+  ctx.tickClocks = vm.runInContext(code, ctx);
+  return { tick: () => ctx.tickClocks(), stats: () => ({ calls, maxDepth }) };
+};
+
+test('tickClocks: rows drawn in another order than the state lists them do not trigger a redraw', () => {
+  const loose = [{ id: 'a', phase: 'run' }, { id: 'b', phase: 'handed' }, { id: 'c', phase: 'run' }];
+  const h = clockHarness({ loose, domOrder: [['loose:c', 'run'], ['loose:a', 'run'], ['loose:b', 'handed']], renderNowKeepsDom: true });
+  h.tick();
+  assert.equal(h.stats().calls, 0);
+});
+
+test('tickClocks: a real difference redraws once and never recurses, even when the redraw does not fix it', () => {
+  const loose = [{ id: 'a', phase: 'run' }, { id: 'b', phase: 'gone' }];
+  const h = clockHarness({ loose, domOrder: [['loose:a', 'handed'], ['loose:b', 'run']], renderNowKeepsDom: true }); // renderNow leaves the rows as they are
+  assert.doesNotThrow(() => { h.tick(); h.tick(); });
+  assert.equal(h.stats().maxDepth, 1);
+  assert.equal(h.stats().calls, 2, 'one redraw per tick, not a chain');
+});
+
+test('the count of merged-but-not-deployed commits lives only in the deploy cell, not also in a header chip', () => {
+  assert.ok(!html.includes('id="pending-box"') && !html.includes('pending-count') && !html.includes('pending-chip'), 'no second pending counter in the header');
+  assert.match(html, /const release = cell\('shipped-sec', 'rocket'[\s\S]*?pend\.length/, 'the deploy cell shows the pending count');
+});
+
+test('header row 2 order (DOM): list, archive, search, ideas — so search sits between ideas and archive', () => {
+  const at = (id) => html.indexOf(`id="${id}"`);
+  assert.ok(at('all-tasks-box') < at('archive-box') && at('archive-box') < at('search-box') && at('search-box') < at('ideas-btn'));
+});
+
+test('the where chip picks the OS logo by the server\'s platform: darwin, linux and win32 differ; anything else keeps the Apple glyph', () => {
+  const { icons, names, pick } = vm.runInNewContext(`${between('/* where-icon:begin */', '/* where-icon:end */')}; ({ icons: WHERE_OS_ICONS, names: WHERE_OS_NAMES, pick: pickWhereOs })`);
+  assert.equal(pick('linux'), 'linux');
+  assert.equal(pick('win32'), 'win32');
+  assert.equal(pick('darwin'), 'darwin');
+  for (const other of ['freebsd', '', undefined, 'constructor', '__proto__']) assert.equal(pick(other), 'darwin');
+  assert.equal(new Set(Object.values(icons)).size, 3, 'three different logos');
+  for (const d of Object.values(icons)) assert.equal(/^[Mm][\d\s.,a-zA-Z-]+$/.test(d), true, 'one plain line path, no fill');
+  // the header icons are one set: every variant of the machine logo, the cloud and the wifi share size, stroke, no fill, neutral colour
+  assert.match(html, /\.spill\.where svg \{ width: 16px; height: 16px; stroke-width: 1\.9; fill: none; color: var\(--muted\); \}/);
+  assert.match(html, /\.spill\.where svg \{ width: 15px; height: 15px; \}/, 'the compact bar sizes all three alike');
+  assert.equal(/<path id="w-local-path"[^>]*(fill|stroke)/.test(html), false, 'the logo path carries no fill or stroke of its own: it takes the set\'s');
+  assert.equal(/\.where \.w-(local|model) svg \{ color/.test(html), false, 'no decorative amber or orange on the logo or the cloud');
+  assert.match(html, /\.where \.wnet\.ok \{ color: var\(--muted\); \}/, 'wifi is neutral when fine');
+  assert.match(html, /\.where \.wnet\.slow \{ color: var\(--amber\); \} \.where \.wnet\.down \{ color: var\(--red\); \}/, 'amber and red only for a real warning');
+  assert.deepEqual(Object.keys(names), Object.keys(icons));
+  assert.match(html, /<path id="w-local-path"/, 'the page has the one path the pick rewrites');
+});
+
+test('a failed gate\'s test list folds: newest failed gate open, older ones closed, the owner\'s choice kept per gate', () => {
+  const src = 'let newestFailKey' + between('let newestFailKey', "document.addEventListener('click'");
+  const saved = new Map();
+  const esc = (v) => String(v);
+  const ctx = {
+    store: { get: (k) => (saved.has(k) ? saved.get(k) : null), set: (k, v) => saved.set(k, v) },
+    tx: (k, v) => (k === 'fails.title' ? `T${v.n}` : k), txn: () => '', esc, ico: () => '<svg></svg>',
+  };
+  const api = vm.runInNewContext(`${src}; ({ failsBlock, failsKey, set: (k) => { newestFailKey = k; } })`, ctx);
+  const failures = [{ name: 'a', label: 'L' }];
+  const g = { id: 'MAIN', finishedAt: '2026-11-28T17:18:00Z' };
+  const key = api.failsKey(g);
+  api.set(key);
+  let html1 = api.failsBlock(failures, 3, key);
+  assert.match(html1, /class="fails"/);
+  assert.match(html1, /aria-expanded="true"/);
+  assert.match(html1, /title="fails\.fold"/);
+  assert.doesNotMatch(html1, /aria-label/, 'the visible text is the button\'s name');
+  api.set('other');
+  const closed = api.failsBlock(failures, 3, key);
+  assert.match(closed, /class="fails closed"/);
+  assert.match(closed, /aria-expanded="false"/);
+  assert.match(closed, /title="fails\.unfold"/);
+  saved.set(`gate-fails:${key}`, '1');
+  assert.match(api.failsBlock(failures, 3, key), /class="fails"/, 'the saved choice beats the default');
+  saved.clear();
+  api.set('other'); // a stale gate is never the newest
+  const old = api.failsBlock(failures, 3, key, true);
+  assert.match(old, /class="fails closed stale"/, 'a stale failed gate starts folded and grey');
+  assert.match(old, /fails\.stale/);
+  assert.doesNotMatch(api.failsBlock(failures, 3), /data-fails/, 'a running gate has no fold');
+  assert.match(html, /\.fails\.closed ul/);
+  assert.match(html, /@media \(prefers-reduced-motion: reduce\) \{ \.fails h5 \.ft svg/);
+});
+
+test('the fold button keeps focus across a table re-draw, and choices of gates that left the list are dropped', () => {
+  const draw = between('const renderTests = () => {', 'const more = $(\'gates-more\');');
+  assert.ok(draw.indexOf('focusedFold = document.activeElement?.dataset?.fails') < draw.indexOf("setHtml('tests'"), 'focus is read before the rebuild');
+  assert.match(draw, /querySelector\(`\[data-fails="\$\{CSS\.escape\(focusedFold\)\}"\]`\)\?\.focus\(\)/, 'and given back after it');
+  const items = new Map([['gate-fails:A:1', '1'], ['gate-fails:B:2', '0'], ['other', 'x']]);
+  const localStorage = { get length() { return items.size; }, key: (i) => [...items.keys()][i], removeItem: (k) => items.delete(k) };
+  const src = 'const failsKey = (g) => `${g.id}:${g.finishedAt}`;' + 'const pruneFailsChoices = ' + between('const pruneFailsChoices = ', 'document.addEventListener(\'click\'');
+  vm.runInNewContext(`${src}; pruneFailsChoices()`, { localStorage, gates: { recent: [{ id: 'A', finishedAt: '1' }] } });
+  assert.deepEqual([...items.keys()], ['gate-fails:A:1', 'other']);
+});
+
+// ---- Visual details: tabs, the over-time line, the ETA cell, the Agents tab ----
+test('tabs: the three names show from 400px; under it the inactive tabs keep their icon only', () => {
+  const css = html.slice(html.indexOf('<style'), html.indexOf('</style>'));
+  const block = (query) => { const at = css.indexOf(`@media (${query}) {`); assert.ok(at > 0, query); let depth = 0; for (let i = css.indexOf('{', at); i < css.length; i += 1) { if (css[i] === '{') depth += 1; if (css[i] === '}' && --depth === 0) return css.slice(at, i + 1); } return ''; };
+  assert.match(block('max-width: 399px'), /\.tabs button:not\(\.on\) > span \{ display: none; \}/);
+  assert.equal(css.split('.tabs button:not(.on) > span { display: none; }').length, 2, 'the rule is in one place only, no longer at 480px');
+  assert.match(css, /#all-tasks-box \.num, #archive-box \.num \{ display: none; \}/, 'the rest of the narrow layout is unchanged');
+});
+
+test('top area: side agents raise no over-time banner, the tasks over time are ONE calm line, the header still counts each', () => {
+  const late = (id, ratio) => ({ level: 'warn', kind: 'late', id, name: id, ratio, go: 'now-sec' });
+  const alerts = [{ level: 'bad', kind: 'gateFailed', id: 'MAIN' }, { level: 'warn', kind: 'load', load: 11.1 }, late('TASK-755', 2.4), late('TASK-757', 2.4), late('TASK-759', 9.9)];
+  const strip = pane.stripAlerts(alerts);
+  assert.deepEqual(Array.from(strip, (alert) => alert.kind), ['gateFailed', 'lateSum'], 'load stays in its cell, the late tasks are one line in place of the first');
+  assert.deepEqual(plain(strip[1].items), [{ id: 'TASK-755', name: 'TASK-755', ratio: 2.4 }, { id: 'TASK-757', name: 'TASK-757', ratio: 2.4 }, { id: 'TASK-759', name: 'TASK-759', ratio: 9.9 }]);
+  assert.equal(strip[1].go, 'now-sec');
+  assert.deepEqual(Array.from(pane.stripAlerts([late('TASK-1', 3)]), (alert) => alert.kind), ['late'], 'one task alone keeps its own line');
+  assert.equal(opsLogic.verdictOf(alerts), 'bad');
+
+  const at = (minutesAgo) => new Date(NOW - minutesAgo * MIN).toISOString();
+  const side = computeAlertsOf({ now: NOW, timing, lanes, loose: [{ id: 'fable-review', note: 'مراجعة', role: 'reviewer', model: 'sonnet', startedAt: at(120), status: 'working', live: true }] });
+  assert.deepEqual(side, [], 'a two-hour side review is not "late" against a two-minute median');
+
+  const render = vm.runInNewContext(`${html.slice(html.indexOf('const ALERT_ICON = '), html.indexOf('const VERDICT_ICON = '))}; alertLineHtml`, {
+    esc: escHtml, ico: (name) => `<svg data-icon="${name}"></svg>`, OPS: { view: 'عرض' }, alertText: () => 'x', tx: (key, vars) => i18n.translate('ar', key, vars),
+  });
+  const line = render(strip[1]);
+  assert.equal(line, '<button type="button" class="al sum" role="listitem" data-jump="now-sec" data-key="alert:lateSum" title="تجاوز المدة: TASK-755 ×2.4 · TASK-757 ×2.4 · TASK-759 ×9.9"><svg data-icon="timer"></svg><span class="t" dir="auto">تجاوز المدة: <span class="en">TASK-755</span> <b class="num">×2.4</b> · <span class="en">TASK-757</span> <b class="num">×2.4</b> · <span class="en">TASK-759</span> <b class="num">×9.9</b></span></button>');
+  assert.match(render({ level: 'bad', kind: 'gateFailed', id: 'MAIN', go: 'tests-sec' }), /^<button type="button" class="al bad" role="listitem" data-jump="tests-sec"/, 'the other lines are drawn as before');
+  assert.match(html, /\.al\.sum \{ color: var\(--muted\); \} \.al\.sum > svg \{ color: var\(--muted\); \}/, 'no amber on the one line');
+  assert.match(scriptOf(html), /setHtml\('alerts', stripNow\.length \? stripNow\.map\(alertLineHtml\)\.join\(''\)/);
+});
+const computeAlertsOf = (args) => Array.from(opsLogic.computeAlerts(args), (alert) => alert.kind);
+
+test('ETA cell: «بانتظار Gate» instead of a clock while nothing runs; the clock otherwise', () => {
+  const block = html.slice(html.indexOf('const ETA_CONF = '), html.indexOf('const renderHealth = '));
+  const etaCellHtml = vm.runInNewContext(`${block}; etaCellHtml`, {
+    tx: (key, vars) => i18n.translate('ar', key, vars), txn: (key, n, vars) => i18n.plural('ar', key, n, vars), ico: (name) => `<svg data-icon="${name}"></svg>`, esc: escHtml, num: (v, c = '') => `<span class="num${c ? ` ${c}` : ''}">${v}</span>`, clock24: () => '22:41', MODEL_NAME: {},
+    ETA_TX: { ...i18n.translate('ar', 'eta'), conf: i18n.translate('ar', 'eta.conf') },
+  });
+  const cell = (jump, icon, label, value, tip, cls, aria) => JSON.stringify({ jump, icon, label, value, tip, cls, aria });
+  const base = { idle: false, at: '2026-11-28T22:41:00Z', minutes: 16, lo: 13, hi: 19, overdue: false, chain: 'TASK-755', confidence: { level: 2, samples: 9, progress: null, load: 11.1 }, stages: [{ kind: 'main', minutes: 13 }, { kind: 'deploy', minutes: 3, covers: ['TASK-755', 'TASK-757'] }] };
+  const waiting = JSON.parse(etaCellHtml({ ...base, waiting: 'main' }, cell));
+  assert.equal(waiting.value, '<span class="eta-wait"><span class="ew-st"><svg data-icon="shieldCheck"></svg></span><span class="ew-hg"><svg data-icon="hourglass"></svg></span></span>', 'icons only, no visible text');
+  assert.equal(waiting.value.replace(/<[^>]*>/g, ''), '', 'no visible wait text');
+  assert.equal(waiting.aria, waiting.tip, 'aria-label equals the tooltip');
+  for (const [stage, icon] of [['review', 'eye'], ['gateFast', 'shieldCheck'], ['main', 'shieldCheck'], ['merge', 'merge'], ['deploy', 'rocket']]) {
+    assert.ok(JSON.parse(etaCellHtml({ ...base, waiting: stage }, cell)).value.includes(`data-icon="${icon}"`), `${stage} uses ${icon}`);
+  }
+  assert.equal(waiting.label, 'الانتهاء');
+  assert.ok(waiting.tip.startsWith(i18n.translate('ar', 'eta.waitTip', { what: 'بانتظار الفحص' })), 'the tooltip says why there is no clock');
+  assert.equal(/22:41/.test(waiting.value), false);
+  assert.equal(JSON.parse(etaCellHtml({ ...base, waiting: 'merge' }, cell)).tip.includes('الدمج'), true, 'the Arabic stage name is in the tooltip');
+  const running = JSON.parse(etaCellHtml({ ...base, waiting: '' }, cell));
+  assert.equal(running.value, '<span class="num">≈ 16 د</span>', 'minutes only while the next step runs, never hh:mm');
+  assert.equal(JSON.parse(etaCellHtml({ ...base, minutes: 95, waiting: '' }, cell)).value, '<span class="num">≈ 95 د</span>', 'over an hour stays in minutes');
+  assert.equal(/22:41/.test(running.value), false);
+  assert.equal(etaCellHtml({ idle: true }, cell), '');
+  assert.match(html, /\.hc \.v \.eta-wait \{ display: inline-flex;[^}]*white-space: nowrap;/);
+  assert.match(html, /\.eta-wait \.ew-st svg \{ width: 17px; height: 17px;/);
+  assert.match(html, /\.eta-wait \.ew-hg \{ color: var\(--amber\);/);
+  assert.match(html, /\.eta-wait \.ew-hg svg \{ width: 13px; height: 13px;/);
+});
+
+test('Agents tab: «اكتملت مؤخرا» opens at first, and line icons replace the emoji of the tab', () => {
+  const { emojiIcon } = vm.runInNewContext(`${between('/* emoji-icon:begin */', '/* emoji-icon:end */')}; ({ emojiIcon })`, { esc: escHtml, ico: (name) => `<svg data-icon="${name}"></svg>`, String });
+  assert.equal(emojiIcon(i18n.translate('ar', 'workers.finished', { n: 13 })), '<span class="eic ok"><svg data-icon="circleCheck"></svg></span>انتهوا (13)');
+  assert.equal(emojiIcon('❌ فشل الفحص'), '<span class="eic bad"><svg data-icon="circleX"></svg></span>فشل الفحص');
+  assert.equal(emojiIcon('⏳ بانتظار الفحص'), '<span class="eic wait"><svg data-icon="hourglass"></svg></span>بانتظار الفحص');
+  assert.equal(emojiIcon('🔄 قيد التنفيذ'), '<span class="eic run"><svg data-icon="refresh"></svg></span>قيد التنفيذ');
+  assert.equal(emojiIcon('↩️ <b>x</b>'), '&lt;b&gt;x&lt;/b&gt;', 'an emoji with no icon is dropped, and the text is escaped');
+  const script = scriptOf(html);
+  assert.equal(script.includes('· 🌿'), false, 'the branch name has the branch line icon');
+  assert.match(script, /<span class="eic muted">\$\{ico\('branch'\)\}<\/span><span class="en">\$\{esc\(w\.worktrees\.join\(', '\)\)\}<\/span>/);
+  assert.match(script, /<summary>\$\{emojiIcon\(tx\('workers\.finished', \{ n: oldFinished\.length \}\)\)\}<\/summary>/);
+  assert.match(script, /return `<span class="tag" style="border-color:\$\{color\}">\$\{emojiIcon\(label\)\}<\/span>`;/, 'the merge state of a finished task');
+  assert.match(script, /REQ_STATUS\[r\.status\] \? emojiIcon\(REQ_STATUS\[r\.status\]\) : esc\(r\.status\)/, 'the request state of a row');
+  for (const name of ['circleX', 'refresh']) assert.match(script, new RegExp(`\\n  ${name}: '<`), `${name} is in the icon set`);
+  assert.match(script, /const FOLDS_CLOSED_AT_FIRST = \['usage'\];/);
+});
+
+// ---- The owner's clicks are never lost or miscounted ----
+test('H3: a card the server marks ownerSettled stays settled with no request in the page\'s list; the counts are the server\'s with the optimistic click on top', () => {
+  const { optimistic, withOptimistic } = optimisticLogic;
+  const freshness = { now: NOW, staleAfterMs: 6 * HOUR };
+  const split = vm.runInNewContext(`${between('/* waiting-split:begin */', '/* waiting-split:end */')}; ({ splitWaiting, suggestionSettledNow })`);
+  const cards = [{ id: 'renew-cert', ownerSettled: true }, { id: 'open-port', ownerSettled: false }, { id: 'decision-9', ownerSettled: false }];
+  // 35 closed requests: the page receives only the newest 30, none of them for these cards
+  const requests = new Map(Array.from({ length: 30 }, (_x, i) => [`TASK-${900 + i}`, { type: 'start_task', status: 'rejected' }]));
+  const { waiting, inProgress } = split.splitWaiting(cards, requests, freshness);
+  assert.deepEqual([Array.from(waiting, (c) => c.id), Array.from(inProgress, (c) => c.id)], [['open-port', 'decision-9'], ['renew-cert']]);
+  // the server's "false" wins over a stray old request too
+  assert.equal(split.splitWaiting([{ id: 'x', ownerSettled: false }], new Map([['x', { type: 'decide', status: 'done' }]]), freshness).waiting.length, 1);
+  assert.equal(split.suggestionSettledNow({ id: 'DRAFT-1', ownerSettled: true }, undefined, freshness), true);
+
+  const { ownerCounts } = vm.runInNewContext(`${between('/* owner-count:begin */', '/* owner-count:end */')}; ({ ownerCounts })`);
+  const raw = { ownerWaiting: { count: 2, ideas: 1, ids: ['decision-9', 'open-port'], ideaIds: ['DRAFT-1'] }, decisions: [{ id: 'decision-9', open: true, ownerSettled: false }], userActions: cards.slice(0, 2), tasks: [], suggestions: [{ id: 'DRAFT-1', ownerSettled: false }], requests: [] };
+  assert.deepEqual({ ...ownerCounts(raw, raw, { count: 7, ideas: 7 }) }, { count: 2, ideas: 1 }, 'the server\'s numbers, not the page\'s own');
+  optimistic.set('decision-9', { type: 'decide', choice: 'accepted', at: Date.now() });
+  optimistic.set('DRAFT-1', { type: 'dismiss_suggestion', at: Date.now() });
+  const shown = withOptimistic(raw);
+  assert.equal(shown.decisions[0].ownerSettled, true, 'the click settles the card here before the server has it');
+  assert.deepEqual({ ...ownerCounts(raw, shown, { count: 7, ideas: 7 }) }, { count: 1, ideas: 0 });
+  optimistic.clear();
+  assert.deepEqual({ ...ownerCounts({ decisions: [] }, {}, { count: 3, ideas: 2 }) }, { count: 3, ideas: 2 }, 'no server numbers (older server): the page\'s own');
+});
+
+test('H4: the lists with buttons are redrawn only when their markup changed, so a press that spans a redraw stays on its row', () => {
+  const script = scriptOf(html);
+  for (const id of ['decisions', 'steps', 'ideas', 'todo', 'drawer-acts', 'tests']) {
+    assert.match(script, new RegExp(`setHtml\\('${id}'`), `#${id} uses setHtml`);
+    assert.doesNotMatch(script, new RegExp(`\\$\\('${id}'\\)\\.innerHTML =`), `#${id} is never rebuilt by hand`);
+  }
+  // a press starts on a row, a redraw with the same state runs, the press ends: the row under the pointer is the same element
+  let writes = 0;
+  const rows = [];
+  const box = { get firstChild() { return rows[0] || null; }, set innerHTML(value) { writes++; rows.length = 0; rows.push({ html: value }); } };
+  const { setHtml } = vm.runInNewContext(`const $ = () => box; ${html.slice(html.indexOf('const drawnHtml = new Map();'), html.indexOf('// The health strip is patched cell by cell'))}; ({ setHtml })`, { box });
+  setHtml('steps', '<div class="row">a</div>');
+  const pressed = box.firstChild;
+  setHtml('steps', '<div class="row">a</div>'); // the 5 s redraw during the press
+  assert.equal(box.firstChild, pressed);
+  assert.equal(writes, 1);
+  setHtml('steps', '<div class="row">b</div>');
+  assert.equal(writes, 2, 'a real change is drawn');
+});
+
+// The real postAction, sendAction, withOptimistic and settleUnsure against a server that never answers (fetch waits for the abort).
+const abortHarness = () => {
+  const code = `${between('/* waiting-split:begin */', '/* waiting-split:end */')}
+    const optimistic = new Map(); const OPTIMISTIC_DEFER = { defer_decision: 'decisions', defer_user_action: 'userActions', defer_task: 'tasks' };
+    ${html.slice(html.indexOf('const clickIds = new Map();'), html.indexOf('// A click the server has not answered in this time is given up'))}
+    ${html.slice(html.indexOf('const withOptimistic = (s) => {'), html.indexOf('const render = (raw) =>'))}
+    ${html.slice(html.indexOf('const postAction = async (body) => {'), html.indexOf('// A note sent alone'))}
+    ${html.slice(html.indexOf('const OPTIMISTIC_TYPES = new Set('), html.indexOf('// A start request the coordinator already answered'))}
+    ({ sendAction, withOptimistic, optimistic, splitWaiting, settleUnsure, unsureClicks, clickIds })`;
+  const toasts = []; const hands = []; const sent = []; let aborted = 0; let ticks = 0;
+  const state = oneOpenState();
+  const ctx = {
+    console: { error() {} }, Date, Math, Set, Map, Array, Object, String, Number, JSON, Promise, AbortController, setTimeout, clearTimeout, globalThis: {},
+    ACTION_TIMEOUT_MS: 60, actionToken: 't', refreshActionToken: async () => false,
+    // the server takes the request and never answers; only the abort ends the wait
+    fetch: (_url, { body, signal }) => { sent.push(JSON.parse(body)); return new Promise((_resolve, reject) => signal.addEventListener('abort', () => { aborted++; reject(Object.assign(new Error('aborted'), { name: 'AbortError' })); })); },
+    isBusy: () => false, noteFor: () => '', NOTE_MAX: 2000, showToast: (m) => toasts.push(m), tx: (k, v) => (v ? `${k}:${v.error}` : k), errText: String,
+    drafts: new Map(), noteDrafts: new Map(), reasonDrafts: new Map(), setDraft() {}, dropDraft() {}, sending: new Set(), sendErrors: new Map(), drawnHtml: { clear() {} }, tick: () => { ticks++; }, setDock() {},
+    setSendError: (target, message) => ctx.sendErrors.set(target, message), clearSendError: (target) => ctx.sendErrors.delete(target),
+    askReason: async () => 'reason', lastState: state, rawState: state, CSS: { escape: (x) => x }, document: { querySelectorAll: () => [] },
+  };
+  ctx.render = (raw) => { const s = ctx.api.withOptimistic(raw); const byTarget = new Map(); for (const r of s.requests) if (!byTarget.has(r.target)) byTarget.set(r.target, r); hands.push(ctx.api.splitWaiting(s.decisions, byTarget, { now: Date.now(), staleAfterMs: 6 * HOUR }).waiting.length); };
+  vm.createContext(ctx);
+  ctx.api = vm.runInContext(code, ctx);
+  const press = () => ctx.api.sendAction({ dataset: { type: 'decide', target: 'decision-1', choice: 'accepted' }, closest: () => null });
+  return { ctx, api: ctx.api, press, toasts, hands, sent, state, aborted: () => aborted, ticks: () => ticks };
+};
+
+test('H4: a POST with no answer is given up after ACTION_TIMEOUT_MS; it stays sent while the next state is checked, and a retry reuses its clientId', async () => {
+  assert.match(scriptOf(html), /const ACTION_TIMEOUT_MS = 15000;/);
+  const h = abortHarness();
+  const started = Date.now();
+  await h.press();
+  assert.ok(Date.now() - started < 2000, 'the wait ends');
+  assert.equal(h.aborted(), 1);
+  assert.deepEqual(h.toasts, ['send.checking'], '"no answer yet, checking", not "the server is not answering"');
+  assert.deepEqual(h.hands, [0], 'not rolled back at once');
+  assert.equal(h.ctx.sendErrors.size, 0, 'no error line');
+  assert.ok(h.ticks() >= 1, 'the state is looked at again at once');
+  assert.equal(h.api.unsureClicks.has('decision-1'), true);
+  assert.equal(h.ctx.sending.size, 0, 'the buttons work again');
+  // the owner clicks again: the same clientId, so the server can answer with the request it already has
+  await h.press();
+  assert.equal(h.sent.length, 2);
+  assert.equal(h.sent[0].clientId, h.sent[1].clientId);
+  assert.match(h.sent[0].clientId, /^[\w-]{8,64}$/);
+  // the next state has the request (made after the click): it arrived; it stays sent, nothing to tell
+  const arrived = { ...h.state, requests: [{ id: 'r1', type: 'decide', target: 'decision-1', status: 'pending', createdAt: new Date().toISOString() }] };
+  h.api.settleUnsure(arrived);
+  assert.equal(h.api.unsureClicks.size, 0);
+  assert.equal(h.api.clickIds.size, 0, 'its clientId is done with');
+  assert.equal(h.ctx.sendErrors.size, 0);
+  assert.deepEqual(h.toasts, ['send.checking', 'send.checking'], 'one "checking" per give-up, never an error');
+});
+
+test('H4: a clientId is reused for the same click only within 5 minutes; a much later click gets a fresh one', () => {
+  const page = vm.runInNewContext(`${html.slice(html.indexOf('const clickIds = new Map();'), html.indexOf('// A click the server has not answered in this time is given up'))}; ({ withClientId, clickDone, clickIds })`, { globalThis: {}, Date, Math, JSON, Map });
+  const click = { type: 'note', target: 'decision-1', comment: 'x' };
+  const now = Date.now();
+  const first = page.withClientId(click, now).clientId;
+  assert.equal(page.withClientId(click, now + 4 * 60000).clientId, first, 'a retry within 5 minutes');
+  assert.notEqual(page.withClientId({ ...click, comment: 'y' }, now).clientId, first, 'another click');
+  const later = page.withClientId(click, now + 6 * 60000).clientId;
+  assert.notEqual(later, first, 'six minutes later: a new click');
+  assert.equal(page.clickIds.size, 1, 'expired ids are dropped');
+  page.clickDone(click);
+  assert.equal(page.clickIds.size, 0);
+});
+
+test('H4: a click given up on that no state shows within UNSURE_MS is taken back: the card returns and the owner is told', async () => {
+  const h = abortHarness();
+  await h.press();
+  h.api.settleUnsure(h.state); // nothing yet: still checking
+  assert.equal(h.api.unsureClicks.size, 1);
+  const old = { ...h.state, requests: [{ id: 'r0', type: 'decide', target: 'decision-1', status: 'done', createdAt: new Date(Date.now() - HOUR).toISOString() }] };
+  h.api.settleUnsure(old, Date.now() + 11000); // only an old request for the card: not this click
+  assert.equal(h.api.unsureClicks.size, 0);
+  assert.equal(h.api.optimistic.size, 0, 'rolled back');
+  assert.deepEqual(h.toasts, ['send.checking', 'send.fail:send.noServer']);
+  assert.equal(h.ctx.sendErrors.get('decision-1'), 'send.fail:send.noServer');
+});
+
+test('H4: an error line goes once a real request for its card shows up; the request it already had does not clear it', () => {
+  const code = `let requestsByTarget = new Map(); ${html.slice(html.indexOf('const sendErrors = new Map();'), html.indexOf('};', html.indexOf('const clearAnsweredErrors = () => {')) + 2)}
+    ({ sendErrors, setSendError, clearAnsweredErrors, set: (m) => { requestsByTarget = m; } })`;
+  const page = vm.runInNewContext(code, { Map });
+  page.set(new Map([['decision-1', { id: 'old', type: 'decide' }]]));
+  page.setSendError('decision-1', 'busy');
+  page.clearAnsweredErrors();
+  assert.equal(page.sendErrors.has('decision-1'), true, 'the same request as when the error came');
+  page.set(new Map([['decision-1', { id: 'opt-decision-1', optimistic: true }]]));
+  page.clearAnsweredErrors();
+  assert.equal(page.sendErrors.has('decision-1'), true, 'a stand-in is not a real request');
+  page.set(new Map([['decision-1', { id: 'new', type: 'decide' }]]));
+  page.clearAnsweredErrors();
+  assert.equal(page.sendErrors.has('decision-1'), false);
+});
+
+test('L9: the reason typed in the cancel / skip / dismiss dialog is kept when the send fails and offered again; "type your answer first" goes once he types', async () => {
+  const asked = [];
+  const h = clickHarness({ state: { ...oneOpenState(), tasks: [{ id: 'TASK-5', status: 'To Do' }] }, postStatus: 500 });
+  h.ctx.askReason = async ({ value }) => { asked.push(value); return 'لا حاجة لها'; };
+  await h.press('cancel_task', 'TASK-5');
+  assert.equal(h.ctx.reasonDrafts.get('TASK-5'), 'لا حاجة لها', 'kept after the failed send');
+  await h.press('cancel_task', 'TASK-5');
+  assert.deepEqual(asked, [undefined, 'لا حاجة لها'], 'the second dialog starts with it');
+  const script = scriptOf(html);
+  assert.match(script, /const askReason = \(\{ title, message, value = '' \}\) =>/);
+  assert.match(script, /ta\.value = value;/);
+  assert.match(script, /if \(sendErrors\.get\(target\) === tx\('err\.answerFirst'\) && e\.target\.value\.trim\(\)\) \{\n    clearSendError\(target\);/);
+  assert.match(script, /dropDraft\(reasonDrafts, target\)/, 'a sent reason is dropped');
+});
+
+test('L9 + L4: refused clicks are told in the page\'s language, also a plain 403, 413 or 415', () => {
+  const errText = vm.runInNewContext(`${html.slice(html.indexOf('const errText = (e, status) => {'), html.indexOf('};', html.indexOf('const errText = (e, status) => {')) + 2)}; errText`, { tx: (key, vars) => i18n.translate('ar', key, vars) });
+  const arabic = /^[؀-ۿ\s«»،.0-9]+$/;
+  for (const [error, status] of [['body too large', 413], [undefined, 413], ['', 403], ['content-type must be application/json', 415], [undefined, 415], ['forbidden', 403], ['comment must be up to 2000 chars', 400]]) {
+    const text = errText(error, status);
+    assert.match(text, arabic, `${error} / ${status}: ${text}`);
+  }
+  assert.equal(errText('body too large', 413), 'النص طويل جدا');
+});
+
+const draftsHarness = (storage, lastState) => vm.runInNewContext(`${between('/* drafts-store:begin */', '/* drafts-store:end */')}; ({ drafts, noteDrafts, reasonDrafts, setDraft, dropDraft, hasDrafts, pruneDrafts, draftMeta })`,
+  { drafts: new Map(), noteDrafts: new Map(), reasonDrafts: new Map(), sessionStorage: storage, lastState, JSON, Array, Object, String, Number, Date });
+const memoryStorage = () => { const store = new Map(); return { store, getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, v) }; };
+const draftState = (over = {}) => ({ decisions: [{ id: 'decision-1', open: true, date: '2026-11-29' }], userActions: [{ id: 'cf-login', createdAt: '2026-11-29T10:00:00Z' }], tasks: [{ id: 'TASK-5', status: 'To Do', created_date: '2026-11-28' }], suggestions: [], ...over });
+
+test('M4: drafts of answers, notes and reasons survive a reload in sessionStorage as { value, at }; an empty draft is dropped and never blocks the reload', () => {
+  const storage = memoryStorage();
+  const page = draftsHarness(storage, draftState());
+  assert.equal(page.hasDrafts(), false);
+  page.setDraft(page.noteDrafts, 'decision-1', 'نص لم يرسل');
+  assert.equal(page.hasDrafts(), true, 'a note draft blocks the reload too, not only an answer');
+  page.setDraft(page.drafts, 'cf-login', '   ');
+  assert.equal(page.drafts.has('cf-login'), false, 'an empty draft is dropped');
+  page.setDraft(page.reasonDrafts, 'TASK-5', 'سبب');
+  const stored = JSON.parse(storage.store.get('agentdesk.drafts'));
+  assert.equal(stored.notes[0][1].value, 'نص لم يرسل');
+  assert.equal(typeof stored.notes[0][1].at, 'number');
+  assert.equal(stored.notes[0][1].stamp, '2026-11-29');
+  const after = draftsHarness(storage, null); // the reload
+  assert.equal(JSON.stringify([[...after.noteDrafts], [...after.reasonDrafts], after.drafts.size]), JSON.stringify([[['decision-1', 'نص لم يرسل']], [['TASK-5', 'سبب']], 0]));
+  after.setDraft(after.noteDrafts, 'decision-1', '');
+  after.dropDraft(after.reasonDrafts, 'TASK-5');
+  assert.equal(after.hasDrafts(), false, 'cleared: the reload may go ahead');
+  const broken = { getItem: () => { throw new Error('denied'); }, setItem: () => { throw new Error('denied'); } };
+  const blocked = draftsHarness(broken, draftState());
+  assert.doesNotThrow(() => blocked.setDraft(blocked.drafts, 'cf-login', 'y'));
+  assert.equal(blocked.hasDrafts(), true, 'without storage the drafts still live in the page');
+  assert.match(scriptOf(html), /!dockOpen && !hasDrafts\(\) && !sending\.size/);
+  assert.match(scriptOf(html), /settleUnsure\(raw\); pruneDrafts\(raw\);/, 'pruned on every new state');
+});
+
+test('M4: drafts are pruned against the open cards, expire after a day, and a reused id never gets the old card\'s text', () => {
+  const storage = memoryStorage();
+  const page = draftsHarness(storage, draftState());
+  page.setDraft(page.noteDrafts, 'decision-1', 'لقرار قديم');
+  page.setDraft(page.drafts, 'cf-login', 'رد');
+  page.setDraft(page.reasonDrafts, 'TASK-5', 'سبب');
+  // decision-1 was closed and TASK-5 is done: their drafts go; the open step keeps its answer
+  page.pruneDrafts(draftState({ decisions: [{ id: 'decision-1', open: false, date: '2026-11-29' }], tasks: [{ id: 'TASK-5', status: 'Done', created_date: '2026-11-28' }] }));
+  assert.equal(JSON.stringify([page.noteDrafts.size, page.reasonDrafts.size, [...page.drafts]]), JSON.stringify([0, 0, [['cf-login', 'رد']]]));
+  // a new card under the same id (another creation stamp): the old text is not offered for it, also after a reload
+  page.setDraft(page.reasonDrafts, 'TASK-5', 'سبب'); // lastState still has the first TASK-5 (2026-11-28)
+  const reloaded = draftsHarness(storage, null);
+  reloaded.pruneDrafts(draftState({ tasks: [{ id: 'TASK-5', status: 'To Do', created_date: '2026-11-29T12:00:00Z' }] }));
+  assert.equal(reloaded.reasonDrafts.has('TASK-5'), false, 'a reused id starts empty');
+  assert.equal(reloaded.drafts.get('cf-login'), 'رد');
+  // a day later: gone, and not restored from storage either
+  reloaded.pruneDrafts(draftState(), Date.now() + 25 * HOUR);
+  assert.equal(reloaded.hasDrafts(), false);
+  const old = memoryStorage();
+  old.setItem('agentdesk.drafts', JSON.stringify({ answers: [['cf-login', { value: 'قديم', at: Date.now() - 25 * HOUR, stamp: '' }]], notes: [['decision-1', 'a plain string from 0.2.9']] }));
+  assert.equal(draftsHarness(old, null).hasDrafts(), false);
+});
+
+test('M5: a state file that does not parse is an alert of the health strip, worded in the page\'s language', () => {
+  const { computeAlerts, verdictOf } = opsLogic;
+  const alerts = computeAlerts({ now: NOW, stateWarnings: [{ kind: 'stateFile', name: 'agents.json', from: 'prev' }, { kind: 'stateFile', name: 'checks.json', from: 'none' }] });
+  assert.deepEqual(Array.from(alerts, (a) => `${a.level}:${a.kind}:${a.id}`), ['bad:stateFile:checks.json', 'warn:stateFile:agents.json']);
+  assert.equal(verdictOf(alerts), 'bad');
+  assert.match(i18n.translate('ar', 'alert.stateFile', { name: 'agents.json' }), /agents\.json/);
+  assert.match(scriptOf(html), /alert\.kind === 'stateFile' \? \(alert\.from === 'none' \? tx\('alert\.stateFileEmpty'/);
+});
+
+test('day and week tiles show tokens without cache reads, the tooltip keeps the full split', () => {
+  const netTokens = vm.runInNewContext(`${between('/* net-tokens:begin */', '/* net-tokens:end */')}; netTokens`);
+  const counts = { input: 1000, output: 2000, cacheWrite: 3000, cacheRead: 459000, total: 465000 };
+  assert.equal(netTokens(counts), 6000);
+  assert.equal(netTokens(undefined), 0);
+  for (const lang of ['ar', 'en']) {
+    const tip = i18n.translate(lang, 'ops.tokensTip', { net: '6,000', input: '1,000', output: '2,000', write: '3,000', read: '459,000', total: '465,000' });
+    for (const n of ['6,000', '459,000', '465,000']) assert.ok(tip.includes(n), `${lang} tip has ${n}`);
+  }
+  assert.match(i18n.translate('ar', 'ops.tokensTip', { net: 1 }), /بدون قراءة الكاش/);
+  assert.match(i18n.translate('en', 'ops.tokensTip', { net: 1 }), /without cache reads/);
+});
+
+test('a job row with no model shows where it runs (Apple or Linux) instead of a dash', () => {
+  const { jobHost } = require('../plugin/monitor/lib/job-host');
+  assert.equal(jobHost({ id: 'deploy-abc1234', kind: 'job' }), 'server');
+  assert.equal(jobHost({ id: 'job-systemd-x', kind: 'job', jobKind: 'systemd' }), 'server');
+  assert.equal(jobHost({ id: 'job-gate-main-x', kind: 'job', jobKind: 'gate-main', command: 'node monitor/verify.js MAIN' }), 'local');
+  assert.equal(jobHost({ id: 'job-gate-x', kind: 'job', command: 'ssh app.example.invalid uptime' }), 'server');
+  assert.equal(jobHost({ id: 'job-x', kind: 'job', command: 'curl https://app.example.invalid/health' }), 'local');
+  assert.equal(jobHost({ id: 'job-x', kind: 'job', command: 'curl https://app.example.invalid/health' }, ['App.Example.invalid']), 'server');
+  assert.equal(jobHost({ id: 'abc', role: 'executor' }), '');
+  const script = scriptOf(html);
+  assert.match(script, /const hostDot = /);
+  assert.match(script, /host\.local/);
+  assert.match(html, /\.hdot \{[^}]*color: var\(--muted\)/);
+  const dict = require('../plugin/monitor/i18n.js');
+  assert.ok(JSON.stringify(dict).includes('يعمل على هذا الجهاز (macOS)') && JSON.stringify(dict).includes('يعمل على الخادم (Linux)'));
+});

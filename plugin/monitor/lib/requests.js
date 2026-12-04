@@ -1,0 +1,82 @@
+// The owner's button requests (state/requests.jsonl): one JSON line per event, the latest line of an id wins.
+//   pending  (written by the server when the owner clicks)  ->  picked  ->  done | rejected     (written by the coordinator)
+//   superseded: a pending/picked request that sat unanswered past requests.staleAfterHours and was replaced by a new click
+// Every write that depends on what the file says (closing, superseding, trimming) happens under one lock, so two sessions
+// cannot both pick the same request and no line is lost while old lines are archived. No dependencies.
+const fs = require('fs');
+const path = require('path');
+const { appendLine, writeTextAtomic } = require('./safe-write');
+const { withFileLock } = require('./file-lock');
+const { latestRequests, isStaleRequest } = require('./open-requests');
+
+const CLOSED_STATUSES = ['done', 'rejected', 'superseded'];
+const CLOSING_STATUSES = ['picked', 'done', 'rejected'];
+const ARCHIVE_CLOSED_AFTER_MS = 14 * 24 * 3600 * 1000;
+
+class RequestError extends Error {}
+
+const requestsFile = (stateDir) => path.join(stateDir, 'requests.jsonl');
+const withRequestsLock = (file, work) => { fs.mkdirSync(path.dirname(file), { recursive: true }); return withFileLock(`${file}.lock`, work, { what: file }); };
+// Every request line is written whole (never cut): the callers below hold the requests lock, so one long write cannot interleave.
+const appendRequestLine = (file, row) => appendLine(file, row, { whole: true });
+const readText = (file) => { try { return fs.readFileSync(file, 'utf8'); } catch (e) { if (e.code === 'ENOENT') return ''; throw e; } };
+
+// The coordinator's answer to a request. Returns { appended, status, note }.
+//   unknown id            refused (a typo must not create a phantom request)
+//   picked when picked    refused: "picked" is a claim, and a second session must not start the same work
+//   anything when closed  refused, except repeating the same closing status, which is accepted and changes nothing
+const closeRequest = (file, { id, status, message = '', by = '' }, now = new Date()) => withRequestsLock(file, () => {
+  if (!CLOSING_STATUSES.includes(status)) throw new RequestError(`"status" must be one of ${CLOSING_STATUSES.join(', ')}`);
+  const current = latestRequests(readText(file)).find((row) => row.id === id && row.type);
+  if (!current) throw new RequestError(`no request ${id}; list the open ones with monitor_status`);
+  if (CLOSED_STATUSES.includes(current.status)) {
+    if (current.status === status) return { appended: false, status, note: `request ${id} was already ${status}` };
+    throw new RequestError(`request ${id} is already ${current.status}${current.status === 'superseded' ? ' (the owner clicked again; answer the newer request)' : ''}; it cannot become ${status}`);
+  }
+  if (current.status === 'picked' && status === 'picked') throw new RequestError(`request ${id} was already picked${current.by ? ` by ${current.by}` : ''} at ${current.at || '?'}; do not start it again`);
+  appendRequestLine(file, { id, status, at: now.toISOString(), message, ...(by ? { by } : {}) });
+  return { appended: true, status, note: `request ${id} marked ${status}` };
+});
+
+// For the server, when the owner clicks: add the new request, first closing as superseded any request for the same target
+// that sat pending/picked past staleAfterHours (it would otherwise block the card for good). A fresh one still blocks:
+// returns { busy } then and writes nothing. A note (type "note", the owner's text sent alone) is outside all this: it is
+// always added, and an open note neither blocks a click nor is superseded by one.
+const NOTE_TYPE = 'note';
+const addRequest = (file, request, { staleAfterHours, now = Date.now() } = {}) => withRequestsLock(file, () => {
+  if (request.type === NOTE_TYPE) { appendRequestLine(file, request); return { busy: null, superseded: [] }; }
+  const open = latestRequests(readText(file)).filter((row) => row.type && row.type !== NOTE_TYPE && row.target === request.target && ['pending', 'picked'].includes(row.status));
+  const busy = open.find((row) => !isStaleRequest(row, now, staleAfterHours));
+  if (busy) return { busy, superseded: [] };
+  const at = new Date(now).toISOString();
+  for (const row of open) appendRequestLine(file, { id: row.id, status: 'superseded', at, message: `replaced by a newer click (${request.id}) after ${staleAfterHours}h without an answer` });
+  appendRequestLine(file, request);
+  return { busy: null, superseded: open.map((row) => row.id) };
+});
+
+// Moves every line of requests closed more than 14 days ago into <archiveDir>/requests-<YYYY-MM>.jsonl (the month the request
+// was closed). Open requests and recent ones stay. Nothing is deleted.
+const archiveClosedRequests = (file, archiveDir, now = Date.now()) => withRequestsLock(file, () => {
+  const lines = readText(file).split('\n').filter((line) => line.trim());
+  const closedAt = new Map(latestRequests(lines.join('\n')).filter((row) => CLOSED_STATUSES.includes(row.status)).map((row) => [row.id, Date.parse(row.at || row.createdAt || '') || 0]));
+  const idOf = (line) => { try { return JSON.parse(line).id; } catch { return undefined; } };
+  const isOld = (line) => { const at = closedAt.get(idOf(line)); return at !== undefined && now - at > ARCHIVE_CLOSED_AFTER_MS; };
+  const old = lines.filter(isOld);
+  if (!old.length) return { archived: 0, live: lines.length };
+  fs.mkdirSync(archiveDir, { recursive: true });
+  const byMonth = new Map();
+  for (const line of old) {
+    const name = `requests-${new Date(closedAt.get(idOf(line)) || now).toISOString().slice(0, 7)}.jsonl`;
+    byMonth.set(name, [...(byMonth.get(name) || []), line]);
+  }
+  // the archive is written (and fsynced) before the live file loses the lines
+  for (const [name, monthLines] of byMonth) {
+    const fd = fs.openSync(path.join(archiveDir, name), 'a');
+    try { fs.writeSync(fd, `${monthLines.join('\n')}\n`); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+  }
+  const live = lines.filter((line) => !isOld(line));
+  writeTextAtomic(file, live.length ? `${live.join('\n')}\n` : '');
+  return { archived: old.length, live: live.length };
+});
+
+module.exports = { RequestError, CLOSED_STATUSES, CLOSING_STATUSES, requestsFile, closeRequest, addRequest, archiveClosedRequests };

@@ -1,0 +1,58 @@
+// Rules of the checkout guard (hooks/guard-checkout.js): which git commands in a Bash command would move HEAD or rewrite
+// the files of a checkout, and in which directory. While a gate holds that checkout's lock (lib/gate-lock.js dirLockName) such a
+// command is refused: the gate would test half-switched files, then fail at the end ("the checkout moved") or, if HEAD came back,
+// record a pass for code it never fully ran. Incident 2026-11-29 07:55: a reviewer ran `git checkout` in the main checkout mid MAIN gate.
+// It reads command text only (quotes dropped, a `cd` earlier in the same command followed), so it guards against mistakes; it is not
+// a security boundary. No dependencies besides the shell reader in gate-command.js.
+const os = require('os');
+const path = require('path');
+const { simpleCommands, wordsOf, programWords } = require('./gate-command');
+
+const ALWAYS = new Set(['checkout', 'switch', 'merge', 'rebase', 'pull']);
+const RESET_MOVES = new Set(['--hard', '--merge', '--keep']); // a plain or --soft reset leaves the files alone
+const GIT_OPTIONS_WITH_VALUE = new Set(['-c', '--namespace', '--exec-path', '--config-env']);
+
+const expandHome = (dir) => (dir === '~' ? os.homedir() : dir.startsWith('~/') ? path.join(os.homedir(), dir.slice(2)) : dir);
+
+// The git subcommand of `git ...` words, and the directory it acts on (from `-C` and `--work-tree`), or null.
+const gitCall = (args, cwd) => {
+  let dir = cwd;
+  for (let at = 0; at < args.length; at += 1) {
+    const word = args[at];
+    if (word === '-C') { dir = path.resolve(dir, expandHome(args[at + 1] || '.')); at += 1; continue; }
+    if (word.startsWith('--work-tree=')) { dir = path.resolve(dir, expandHome(word.slice(12))); continue; }
+    if (GIT_OPTIONS_WITH_VALUE.has(word)) { at += 1; continue; }
+    if (word.startsWith('-')) continue;
+    return { subcommand: word, rest: args.slice(at + 1), dir };
+  }
+  return null;
+};
+
+const movesHead = ({ subcommand, rest }) => ALWAYS.has(subcommand) || (subcommand === 'reset' && rest.some((word) => RESET_MOVES.has(word)));
+
+// [{ subcommand, dir }] for every git command in `command` that would move HEAD or rewrite files; cwd: where the command starts.
+const gitMoves = (command, cwd) => {
+  const moves = [];
+  let dir = path.resolve(cwd || process.cwd());
+  for (const segment of simpleCommands(command)) {
+    const [program, ...rest] = programWords(wordsOf(segment));
+    if (!program) continue;
+    if (program === 'cd' || program === 'pushd') {
+      const to = rest.find((word) => !word.startsWith('-'));
+      if (to !== undefined || program === 'cd') dir = path.resolve(dir, expandHome(to === undefined ? '~' : to));
+      continue;
+    }
+    if (path.basename(program) !== 'git') continue;
+    const call = gitCall(rest, dir);
+    if (call && movesHead(call)) moves.push({ subcommand: call.subcommand, dir: call.dir });
+  }
+  return moves;
+};
+
+const blockMessage = (move, holder) => [
+  `Blocked by the AgentDesk checkout guard: gate ${holder.task || '?'} is running in ${holder.target || move.dir} (pid ${holder.pid}${holder.at ? `, since ${holder.at}` : ''}).`,
+  `\`git ${move.subcommand}\` there would change the code under test while the tests run, and the gate would fail or cover the wrong commit.`,
+  'Wait until the gate ends (GATE-DONE), or read other commits without moving HEAD: `git show <rev>:<file>`, `git diff <a> <b>`, `git log <rev>`, or use a separate worktree.',
+].join(' ');
+
+module.exports = { gitMoves, blockMessage };

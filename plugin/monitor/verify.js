@@ -1,0 +1,423 @@
+// Automatic acceptance check: runs the project's gate command (gate.lanes in .claude/monitor.json) and records the result for a task.
+// Usage: node monitor/verify.js <TASK-ID|MAIN> [checkoutPath]   (default checkout: the project's main repo)
+// Exit code matches the check, so a task is only "done" when this passes.
+// Results are cached by git tree hash (HEAD^{tree}). A clean worktree whose tree already passed
+// is recorded as passed without re-running (e.g. main right after a merge whose tree was gated on the branch).
+// Only passes are cached; a dirty worktree (tracked changes or untracked files) always runs and never writes the cache.
+// Set VERIFY_NO_CACHE=1 to force a run.
+// The commit, tree and cache key are read AFTER the locks are held and checked again when the run ends: the record names exactly
+// what was tested. If HEAD moved while the tests ran, the gate fails with a note instead of recording a pass for either commit.
+// Event lines (0.2.2): besides its normal output the gate prints GATE-STEP / GATE-FAIL / GATE-DONE lines (lib/gate-events.js) so Claude
+// Code's Monitor tool can hand each failure to the coordinator while the gate still runs. gate.streamEvents (default true) and
+// --no-stream turn them off; --events-only prints nothing but those lines on stdout (the normal output goes to stderr).
+// A gate that runs longer than gate.timeoutSeconds (default 3600; VERIFY_TIMEOUT_S overrides, 0 = no limit) is stopped and fails.
+// One gate at a time per gate id and per target checkout (lib/gate-lock.js, lock files in state/locks/). A second gate for the same
+// id or the same checkout waits for the first (VERIFY_LOCK_WAIT_S seconds, default 900; 0 = refuse at once), then looks at the cache
+// again, so it usually returns the first gate's pass without running. If the wait runs out it exits 1 and leaves the other gate's
+// record and log alone. A lock whose process is gone is taken over.
+// Two lanes. A TASK-N gate runs `npm run verify:fast` (check.js + every test except the slow lane in
+// test/lanes.json); MAIN (and any other id) runs `npm run verify`, the FULL suite, unchanged. VERIFY_LANE=full|fast
+// overrides. A branch without a verify:fast script runs full. The cache is keyed by lane:
+// a full pass keeps the old key (`<tree>:node-N`) and also satisfies a fast gate; a fast pass is stored under
+// `<tree>:node-N:fast` and never satisfies a full (MAIN) gate.
+const fs = require('fs');
+const path = require('path');
+const { updateJson } = require('./lib/safe-write');
+const { spawn, spawnSync, execFileSync } = require('child_process');
+const gateLock = require('./lib/gate-lock');
+const gateEstimate = require('./lib/gate-estimate');
+const gateEvents = require('./lib/gate-events');
+const backgroundJobs = require('./lib/background-jobs');
+const { describePreflight, ensureNodeModules } = require('./lib/gate-preflight');
+const gateSafety = require('./lib/gate-safety');
+
+const config = require('./lib/config').loadConfigOrExit('verify');
+const STATE = config.stateDir;
+const FILE = path.join(STATE, 'checks.json');
+const LOGS = path.join(STATE, 'logs');
+const CACHE = path.join(STATE, 'gate-cache.json');
+const CACHE_KEEP_MS = 30 * 24 * 3600 * 1000; // older passes are dropped from the cache when it is next written
+
+const FLAGS = ['--no-stream', '--events-only'];
+const argv = process.argv.slice(2);
+const flags = argv.filter((arg) => arg.startsWith('--'));
+const unknownFlag = flags.find((flag) => !FLAGS.includes(flag));
+const [task, target = config.repo] = argv.filter((arg) => !arg.startsWith('--'));
+if (!task || unknownFlag) { console.error(`${unknownFlag ? `verify: unknown option ${unknownFlag}\n` : ''}usage: verify.js <TASK-ID> [projectPath] [--no-stream | --events-only]`); process.exit(1); }
+if (flags.includes('--no-stream') && flags.includes('--events-only')) { console.error('verify: --events-only prints event lines only, so it cannot be combined with --no-stream'); process.exit(1); }
+const eventsOnly = flags.includes('--events-only');
+const streamEvents = eventsOnly || (config.gate.streamEvents && !flags.includes('--no-stream'));
+// events-only: stdout is the event stream; everything else the gate says goes to stderr (the Monitor tool keeps stderr in a file)
+if (eventsOnly) console.log = (...args) => console.error(...args);
+const scriptStart = Date.now();
+const emitEvent = (line) => { if (streamEvents) process.stdout.write(`${line}\n`); };
+const emitDone = (ok) => emitEvent(`GATE-DONE ${ok ? 'passed' : 'failed'} ${((Date.now() - scriptStart) / 1000).toFixed(1)}`);
+// The id names the log file and the lock file, so it must be a plain name: no path parts, no leading dot.
+const GATE_ID = /^[A-Za-z0-9][\w.-]{0,63}$/;
+if (!GATE_ID.test(task)) { console.error(`verify: invalid gate id ${JSON.stringify(task)} (use TASK-n, MAIN, or letters, digits, dot, dash, underscore)`); process.exit(1); }
+
+const now = () => new Date().toISOString();
+const record = (entry) => updateJson(FILE, (c) => { c[task] = { task, ...entry }; });
+
+fs.mkdirSync(LOGS, { recursive: true });
+
+const isTaskGate = /^TASK-\d+$/i.test(task);
+const requestedLane = process.env.VERIFY_LANE || (isTaskGate ? config.gate.taskLane : 'full');
+if (!['fast', 'full'].includes(requestedLane)) { console.error(`VERIFY_LANE must be fast or full, not ${requestedLane}`); process.exit(1); }
+const timeoutSeconds = Number(process.env.VERIFY_TIMEOUT_S ?? config.gate.timeoutSeconds);
+if (!Number.isFinite(timeoutSeconds) || timeoutSeconds < 0) { console.error(`VERIFY_TIMEOUT_S must be a number of seconds, not ${process.env.VERIFY_TIMEOUT_S}`); process.exit(1); }
+
+const git = (...args) => { try { return execFileSync('git', args, { cwd: target, encoding: 'utf8' }).trim(); } catch { return ''; } };
+const readCache = () => { try { return JSON.parse(fs.readFileSync(CACHE, 'utf8')); } catch { return {}; } };
+
+// What is in the checkout right now: commit, tree, clean or not, and the lane and cache keys that follow from them.
+// Read more than once on purpose: while this gate waits for a lock, a merge can move HEAD, and the record and the cache must name
+// the commit that was really tested, never the one seen before the wait.
+const readCheckout = () => {
+  const commit = git('rev-parse', '--short', 'HEAD');
+  const tree = git('rev-parse', 'HEAD^{tree}');
+  // a `git status` that fails says nothing about the checkout: that is "not known to be clean", never "clean"
+  let clean = false;
+  try { clean = execFileSync('git', ['status', '--porcelain', '--untracked-files=all'], { cwd: target, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() === ''; } catch { clean = false; }
+  let scripts = {};
+  try { scripts = JSON.parse(fs.readFileSync(path.join(target, 'package.json'), 'utf8')).scripts || {}; } catch {}
+  const requested = config.gate.lanes[requestedLane];
+  const laneUnavailable = !requested || (requested.requiresScript && !scripts[requested.requiresScript]);
+  const lane = laneUnavailable ? 'full' : requestedLane;
+  const laneNote = lane === requestedLane ? '' : requested ? ` (no ${requested.requiresScript} script on this branch)` : ' (this project has no fast lane)';
+  const laneCommand = config.gate.lanes[lane].command;
+  const fullKey = `${tree}:node-${process.versions.node.split('.')[0]}`; // entries from before the lanes are full passes
+  const cacheKey = lane === 'fast' ? `${fullKey}:fast` : fullKey;
+  return {
+    commit, tree, clean, lane, laneCommand, fullKey, cacheKey,
+    laneLine: `gate lane: ${lane} (${laneCommand})${laneNote}`,
+    acceptedKeys: lane === 'fast' ? [cacheKey, fullKey] : [fullKey], // a full pass covers fast, never the reverse
+    cacheable: Boolean(tree) && clean && !process.env.VERIFY_NO_CACHE,
+  };
+};
+
+const held = [];
+const releaseLocks = () => { for (const name of held.splice(0).reverse()) { try { gateLock.release(name); } catch { /* a leftover lock of a dead pid is taken over by the next gate */ } } };
+process.on('exit', releaseLocks);
+const ID_LOCK = `id-${task}`;
+const FULL_LANE_LOCK = 'lane-full';
+
+// Exits 0 when the tree in the checkout already passed. Called before the locks (the common case needs no wait) and again once they
+// are held. The checks.json record of an id belongs to whoever holds that id's lock: without it (another gate with this id is
+// running) the cached pass is only printed, so a running gate's record is never overwritten.
+const exitIfCached = (checkout) => {
+  const cache = checkout.cacheable ? readCache() : {};
+  const hitKey = checkout.acceptedKeys.find((key) => cache[key]);
+  const hit = hitKey && cache[hitKey];
+  if (!hit) return;
+  const hitLane = hitKey === checkout.fullKey ? 'full' : 'fast';
+  const locksHeld = held.includes(ID_LOCK);
+  const mayRecord = locksHeld || gateLock.acquire(ID_LOCK, { info: { task, target } }).ok;
+  if (mayRecord && !locksHeld) held.push(ID_LOCK);
+  // before the checkout lock, look once more under the id lock: the record must name the commit that is in the checkout now
+  const head = locksHeld || !mayRecord ? checkout : readCheckout();
+  if (head.tree !== checkout.tree || !head.clean) { releaseLocks(); return; }
+  if (mayRecord) record({ result: 'passed', exitCode: 0, commit: head.commit, tree: head.tree, lane: head.lane, cached: true, cachedLane: hitLane, cachedFrom: hit.commit, finishedAt: now(), log: hit.log });
+  emitEvent('GATE-STEP cached');
+  console.log(`${task}: passed (commit ${head.commit}) from the gate cache: tree ${head.tree.slice(0, 12)} already passed the ${hitLane} lane at ${hit.commit} on ${hit.at}; ${head.laneLine}${mayRecord ? '' : ' (record left to the gate that is running for this id)'}`);
+  releaseLocks();
+  emitDone(true);
+  process.exit(0);
+};
+exitIfCached(readCheckout());
+
+// Locks, always in the same order (id, then checkout) so two gates can never wait on each other.
+const waitSeconds = Number(process.env.VERIFY_LOCK_WAIT_S ?? 900);
+if (!Number.isFinite(waitSeconds) || waitSeconds < 0) { console.error(`VERIFY_LOCK_WAIT_S must be a number of seconds, not ${process.env.VERIFY_LOCK_WAIT_S}`); process.exit(1); }
+const lockDeadline = Date.now() + waitSeconds * 1000;
+// Browser waits (the full lane and the browser lock) have their own budget, VERIFY_BROWSER_WAIT_S (default 2700), counted
+// from when that wait starts: a task gate may wait out a whole MAIN gate (~10 min plus its load wait), which the id/checkout budget
+// counted from process start did not allow (healthy gates failed "not run: ... browser lock").
+const browserWaitSeconds = Number(process.env.VERIFY_BROWSER_WAIT_S ?? 2700);
+if (!Number.isFinite(browserWaitSeconds) || browserWaitSeconds < 0) { console.error(`VERIFY_BROWSER_WAIT_S must be a number of seconds, not ${process.env.VERIFY_BROWSER_WAIT_S}`); process.exit(1); }
+const LOCK_BUDGET = { deadline: lockDeadline, setting: 'VERIFY_LOCK_WAIT_S' };
+const browserBudget = () => ({ deadline: Date.now() + browserWaitSeconds * 1000, setting: 'VERIFY_BROWSER_WAIT_S' });
+const msLeft = (budget) => Math.max(0, budget.deadline - Date.now());
+const takeLock = (name, what, budget = LOCK_BUDGET) => {
+  const got = gateLock.acquire(name, {
+    info: { task, target },
+    waitMs: msLeft(budget),
+    onWait: (holder) => { emitEvent('GATE-STEP waiting-for-lock'); console.log(`${task}: waiting, another gate is running for ${what} (${holder.task || '?'}, pid ${holder.pid}, since ${holder.at || '?'})`); },
+  });
+  if (got.ok) { held.push(name); return; }
+  notRunAfterWait(what, got.holder, got.waitedMs, budget);
+};
+const notRunAfterWait = (what, holder, waitedMs, budget = LOCK_BUDGET) => {
+  const who = holder ? `${holder.task || '?'}, pid ${holder.pid}` : 'unknown holder';
+  console.error(`${task}: not run: another gate is still running for ${what} (${who}) after ${Math.round(waitedMs / 1000)}s. Wait for it, or raise ${budget.setting}.`);
+  // With the id lock in hand the record and the log are ours, so say why this gate did not run. Without it they belong to the other gate.
+  if (held.length) { const seen = readCheckout(); record({ result: 'failed', exitCode: 1, commit: seen.commit, tree: seen.tree, lane: seen.lane, ...(seen.clean ? {} : { dirty: true }), finishedAt: now(), note: `not run: checkout busy with ${who}` }); }
+  emitDone(false);
+  process.exit(1);
+};
+takeLock(ID_LOCK, `the same id ${task}`);
+takeLock(gateLock.dirLockName(target), `the same checkout ${target}`);
+// One full gate at a time in this project: two full suites at once each take far longer than one after the other and
+// their slow tests fail on time limits. Taken last, so the order id, checkout, full lane never changes.
+// The browser lock. 11-29 the MAIN gate failed ("fixture server exited 1") while a TASK gate ran its browser files beside
+// it. A full gate holds `lane-full` and then waits until no task gate holds a browser-<id> share. A task gate whose plan
+// (gate.lanes.<lane>.planCommand) has browser files takes `lane-full` only for a moment, to leave its share: it waits for a running
+// full gate, and a full gate waits for it. Task gates with browser files still run side by side; task gates without any take nothing.
+const BROWSER_SHARE = 'browser-';
+const browserPlan = (checkout) => {
+  if (checkout.lane === 'full') return { browser: true, line: '' };
+  const command = config.gate.lanes[checkout.lane].planCommand;
+  if (!command) return { browser: false, line: '' };
+  const run = spawnSync(command, { cwd: target, shell: true, encoding: 'utf8', timeout: 120000, stdio: ['ignore', 'pipe', 'pipe'] });
+  let files = null;
+  if (run.status === 0) {
+    try { const plan = JSON.parse(String(run.stdout).trim().split('\n').pop()); if (Array.isArray(plan.browserFiles)) files = plan.browserFiles.map(String); } catch { /* not a plan line */ }
+  }
+  if (!files) {
+    const why = run.error ? run.error.message : run.status !== 0 ? `exit ${run.status ?? run.signal}` : 'no {"browserFiles": [...]} line on stdout';
+    return { browser: true, line: `browser plan: \`${command}\` could not be read (${why}), so this gate takes the browser lock` };
+  }
+  if (!files.length) return { browser: false, line: 'browser plan: no browser files, so this gate runs without the browser lock' };
+  const named = `${files.slice(0, 5).join(', ')}${files.length > 5 ? ', ...' : ''}`;
+  return { browser: true, line: `browser plan: ${files.length} browser file(s) (${named}), so this gate takes the browser lock` };
+};
+const tellBrowserWait = (running) => { emitEvent('GATE-STEP waiting-for-browser-lock'); console.log(`${task}: waiting for browser lock (${running} running)`); };
+const takeBrowserShare = () => {
+  const info = { task, target, browserShare: true };
+  const budget = browserBudget();
+  const gate = gateLock.acquire(FULL_LANE_LOCK, {
+    info, pollMs: 250, waitMs: msLeft(budget),
+    // another task gate leaving its share holds the lock for a moment only: say nothing about that one. acquire calls this again
+    // when the holder changes, so a full gate that takes the lock after such a moment is still reported.
+    onWait: (holder) => { if (!holder.browserShare) tellBrowserWait(holder.task || 'a full gate'); },
+  });
+  if (!gate.ok) return notRunAfterWait('the browser lock', gate.holder, gate.waitedMs, budget);
+  held.push(FULL_LANE_LOCK);
+  const share = gateLock.acquire(`${BROWSER_SHARE}${task}`, { info, waitMs: msLeft(budget) });
+  gateLock.release(FULL_LANE_LOCK);
+  held.splice(held.indexOf(FULL_LANE_LOCK), 1);
+  if (!share.ok) return notRunAfterWait('the browser lock', share.holder, share.waitedMs, budget);
+  held.push(`${BROWSER_SHARE}${task}`);
+};
+const waitForBrowserShares = (budget) => {
+  const started = Date.now();
+  let toldFor = '';
+  for (;;) {
+    const running = gateLock.liveHolders(BROWSER_SHARE).filter((holder) => holder.pid !== process.pid);
+    if (!running.length) return;
+    const names = running.map((holder) => holder.task || holder.name).join(', ');
+    if (names !== toldFor) { toldFor = names; tellBrowserWait(`${names} with browser files`); }
+    if (Date.now() >= budget.deadline) return notRunAfterWait('the browser lock', running[0], Date.now() - started, budget);
+    require('./lib/file-lock').sleep(Math.min(1000, Math.max(20, msLeft(budget))));
+  }
+};
+
+// Keep the Mac awake while this process lives (11-28: it slept an hour mid-gate). caffeinate ends by itself when the gate exits.
+const keepAwakeLine = gateSafety.keepAwake(process.pid);
+
+// A MAIN gate waits while the machine is busy (at load 40 the MAIN gate took twice as long and slow tests timed out):
+// every VERIFY_LOAD_POLL_S (30) seconds while the 1-minute load average is above VERIFY_LOAD_MAX (10), for at most VERIFY_LOAD_WAIT_S
+// (600) seconds, then it runs anyway. The id and checkout locks are already held, so a merge during the wait is still seen by the read below.
+const loadWaitLine = (() => {
+  if (task !== 'MAIN') return '';
+  const setting = (name, fallback) => { const value = Number(process.env[name] ?? fallback); return Number.isFinite(value) && value >= 0 ? value : fallback; };
+  const max = setting('VERIFY_LOAD_MAX', 10);
+  const waitS = setting('VERIFY_LOAD_WAIT_S', 600);
+  const result = gateSafety.waitForLoad({
+    max, waitMs: waitS * 1000, pollMs: setting('VERIFY_LOAD_POLL_S', 30) * 1000, sleep: require('./lib/file-lock').sleep,
+    onWait: (load) => { emitEvent('GATE-STEP waiting-for-load'); console.log(`${task}: waiting, load average ${load.toFixed(1)} is above ${max} (checking every ${setting('VERIFY_LOAD_POLL_S', 30)}s, at most ${waitS}s)`); },
+  });
+  const seconds = Math.round(result.waitedMs / 1000);
+  if (result.gaveUp) return `load wait: load average ${result.load.toFixed(1)} still above ${max}, ran anyway after ${seconds}s`;
+  return result.waited ? `load wait: waited ${seconds}s for the load average to fall to ${result.load.toFixed(1)}` : '';
+})();
+
+// The full lane and the browser lock come AFTER the load wait: a MAIN gate waiting for the load must not hold `lane-full` (task gates
+// with browser files would wait behind its load wait as well as its run).
+const browserPlanLine = (() => {
+  const locked = readCheckout();
+  const plan = browserPlan(locked);
+  if (plan.line) console.log(`${task}: ${plan.line}`);
+  if (locked.lane === 'full') { const budget = browserBudget(); takeLock(FULL_LANE_LOCK, 'the full lane (one full gate at a time)', budget); waitForBrowserShares(budget); }
+  else if (plan.browser) takeBrowserShare();
+  return plan.line;
+})();
+
+// From here on nobody else gates this checkout. THIS is the state that gets tested, recorded and cached.
+const tested = readCheckout();
+exitIfCached(tested); // the gate we waited for may have just passed this very tree
+const { commit, tree, lane, laneCommand, laneLine } = tested;
+// HEAD's reflog now: compared at the end, so a checkout that moved and came back during the run is seen too
+const reflogAtStart = gateSafety.readReflog(git);
+
+// Janitor pre-flight: close leftover `next dev` / qa-fixture / headless Chrome that the janitor rules mark CLOSE, so they cannot block this
+// gate (e.g. "Another next dev server is already running"). Rules live in lib/janitor-rules.js; janitor.js never touches a running gate's
+// process tree or a fresh working agent's services. Best effort: any failure is only logged, the gate still runs.
+// VERIFY_NO_PREFLIGHT=1 skips it (tests).
+const preflight = () => {
+  if (process.env.VERIFY_NO_PREFLIGHT) return 'janitor pre-flight skipped (VERIFY_NO_PREFLIGHT)';
+  try {
+    // a failed janitor says why in the gate log (lib/gate-preflight.js); it used to say only "exit 1" and hid a crash for ten days
+    return describePreflight(spawnSync(process.execPath, [path.join(__dirname, 'janitor.js'), '--apply', '--kinds=next-dev,fixture,chrome'], { encoding: 'utf8', timeout: 90000 }));
+  } catch (e) { return describePreflight({ error: e }); }
+};
+const preflightLine = preflight();
+
+// A fresh worktree has no node_modules: link the main checkout's, or fail now with what to run (lib/gate-preflight.js)
+const modules = ensureNodeModules({ target, mainRepo: config.repo });
+if (!modules.ok) {
+  console.error(`${task}: not run: ${modules.line}`);
+  record({ result: 'failed', exitCode: 1, commit, tree, lane, ...(tested.clean ? {} : { dirty: true }), finishedAt: now(), note: `not run: ${modules.line}` });
+  emitDone(false);
+  process.exit(1);
+}
+
+// dirty: the checkout had uncommitted or untracked files, so the tests covered more than `commit`. The record says so.
+const dirtyFlag = (dirty) => (dirty ? { dirty: true } : {});
+// Expected duration: the median of this lane's last passed runs (lib/gate-estimate.js); the configured usualSeconds until there are enough.
+const fellBack = lane !== requestedLane; // a branch without the fast script ran the full lane: an older suite, not a sample
+const expected = (() => {
+  const usualSeconds = config.gate.lanes[lane].usualSeconds;
+  try {
+    let checks = {};
+    try { checks = JSON.parse(fs.readFileSync(FILE, 'utf8')); } catch { /* no record yet */ }
+    return gateEstimate.estimate(lane, { usualSeconds, history: gateEstimate.readRuns(STATE), checks, isFallbackRun: gateEstimate.fallbackRunTest(config.gate.taskLane) });
+  } catch { return { seconds: usualSeconds, source: 'config', samples: 0 }; }
+})();
+const expectedLine = `expected about ${expected.seconds}s (${expected.source === 'runs' ? `median of the last ${expected.samples} passed ${lane} runs` : `usualSeconds from the config: fewer than ${gateEstimate.MIN_SAMPLES} passed ${lane} runs recorded`})`;
+record({ result: 'running', commit, tree, lane, ...dirtyFlag(!tested.clean), startedAt: now() });
+console.log(`${task}: ${laneLine}`);
+console.log(`${task}: ${expectedLine}`);
+console.log(`${task}: ${preflightLine}`);
+if (loadWaitLine) console.log(`${task}: ${loadWaitLine}`);
+if (modules.line) console.log(`${task}: ${modules.line}`);
+emitEvent(`GATE-STEP started ${lane} lane`);
+
+const started = Date.now();
+// The child writes straight into the per-task log as it runs (single writer), so the monitor's live test view can
+// tail it by byte offset. Same content as before: lane line, npm output, then the exit line.
+// Background priority for the whole test tree (children, Chrome and Next inherit it). A shell command goes through `sh -c`.
+const needsShell = /[|&;<>()$`"'\\*?~]/.test(laneCommand);
+const [laneExecutable, ...laneArgs] = laneCommand.split(/\s+/);
+const launch = needsShell ? gateSafety.backgroundPriority('sh', ['-c', laneCommand]) : gateSafety.backgroundPriority(laneExecutable, laneArgs);
+const log = path.join(LOGS, `${task}.log`);
+const logFd = fs.openSync(log, 'w');
+const spawnOptions = { cwd: target, stdio: ['ignore', logFd, logFd], detached: true };
+fs.writeSync(logFd, `${laneLine}\n${preflightLine}\n${[browserPlanLine, keepAwakeLine, launch.line, loadWaitLine, modules.line].filter(Boolean).map((line) => `${line}\n`).join('')}`);
+
+let timedOut = false;
+
+// Follows the log the child writes (single writer) and turns it into event lines as it grows.
+const emitter = gateEvents.createEmitter({ lane, locate: (() => { let index = null; return (name) => { index = index || gateEvents.titleIndex(config.gate.testDir); return index.get(name) || ''; }; })(), write: emitEvent });
+const splitter = gateEvents.createLineSplitter((line) => emitter.push(line));
+const decoder = new (require('string_decoder').StringDecoder)('utf8');
+let logOffset = 0;
+const readNewLog = () => {
+  let fd;
+  try {
+    fd = fs.openSync(log, 'r');
+    const size = fs.fstatSync(fd).size;
+    if (size <= logOffset) return;
+    const buf = Buffer.alloc(Math.min(size - logOffset, 1024 * 1024));
+    const got = fs.readSync(fd, buf, 0, buf.length, logOffset);
+    logOffset += got;
+    splitter.write(decoder.write(buf.subarray(0, got)));
+  } catch { /* the stream is a convenience: a log that cannot be read now is read at the next tick */ }
+  finally { if (fd !== undefined) try { fs.closeSync(fd); } catch { /* closed */ } }
+};
+const logWatch = streamEvents ? setInterval(readNewLog, 400) : null;
+
+// Why a run that exited 0 still cannot count as a pass of `commit`, or ''. The checkout lock keeps other gates out, but a merge,
+// a checkout or a reset can still move HEAD while the tests run; then nobody knows which commit they covered.
+const movedDuringRun = (after) => {
+  if (after.commit !== commit || after.tree !== tree) return `the checkout moved during the gate (from ${commit} to ${after.commit || '?'}): run it again`;
+  const moves = gateSafety.reflogSince(reflogAtStart, gateSafety.readReflog(git));
+  if (moves.length) return `HEAD was moved during the gate (${gateSafety.describeReflog(moves)}), so the tests may have run on other code: run it again`;
+  return '';
+};
+
+// A gate faster than 0.05 s is printed as 0.0 s; as a sample it counts as 0.1 s, since a 0 is not a duration (lib/gate-estimate.js isSample).
+const MIN_SAMPLE_SECONDS = 0.1;
+const sampleSeconds = (seconds) => Math.max(MIN_SAMPLE_SECONDS, Number(seconds));
+
+const finish = (status, signal) => {
+  if (logWatch) { clearInterval(logWatch); for (let before = -1; before !== logOffset;) { before = logOffset; readNewLog(); } splitter.flush(); }
+  const seconds = ((Date.now() - started) / 1000).toFixed(1);
+  fs.writeSync(logFd, `\n${laneLine}: exit ${status} in ${seconds}s\n`);
+  const after = readCheckout();
+  const moved = status === 0 && !signal ? movedDuringRun(after) : '';
+  if (moved) fs.writeSync(logFd, `not recorded as passed: ${moved}\n`);
+  fs.closeSync(logFd);
+  const ok = status === 0 && !signal && !moved;
+  const note = timedOut ? `stopped: ran longer than ${timeoutSeconds}s (gate.timeoutSeconds / VERIFY_TIMEOUT_S)` : signal ? `stopped by ${signal}` : moved;
+  // a pass is only reusable when the tree was committed and untouched from the first line to the last
+  const cached = ok && tested.cacheable && after.clean;
+  const dirty = !tested.clean || !after.clean;
+  const finishedAt = now();
+  const stopped = !ok && !moved && (!timedOut && !!signal); // a time-limit failure stays failed (L11); a gate someone stopped is not a failed gate
+  record({ result: ok ? 'passed' : stopped ? 'stopped' : 'failed', exitCode: moved ? 1 : status, commit, tree, lane, ...dirtyFlag(dirty), seconds: Number(seconds), finishedAt, log, ...(note ? { note } : {}) });
+  // every pass that really ran is a sample for the lane's usual time (lib/gate-estimate.js), clean checkout or not;
+  // `at` is the record's finishedAt, so the same run is never counted twice
+  if (ok && !fellBack) {
+    try { updateJson(gateEstimate.runsFile(STATE), (runs) => { gateEstimate.addRun(runs, lane, { seconds: sampleSeconds(seconds), at: finishedAt, task, commit }); }, {}, { onCorrupt: 'reset' }); }
+    catch { /* the estimate is a convenience: a gate never fails over it */ }
+  }
+  if (cached) {
+    updateJson(CACHE, (entries) => {
+      for (const [key, entry] of Object.entries(entries)) if (Date.now() - (Date.parse(entry && entry.at) || 0) > CACHE_KEEP_MS) delete entries[key];
+      entries[tested.cacheKey] = { commit, at: now(), log, task, lane };
+    }, {}, { onCorrupt: 'reset' });
+  }
+  console.log(`${task}: ${ok ? 'passed' : stopped ? 'stopped' : 'failed'} (commit ${commit}${dirty ? ' + uncommitted changes' : ''}, ${lane} lane, ${seconds}s)${note ? ` ${note};` : ''} log: ${log}`);
+  releaseLocks();
+  try { backgroundJobs.closeGateJobs(config, task, ok); } catch { /* the page row is a convenience: a gate never fails over it */ }
+  emitDone(ok);
+  // stopped by a signal: die by the same signal, as before, so `timeout` and shells see what they always saw
+  if (signal && !timedOut) { process.removeAllListeners(signal); process.kill(process.pid, signal); return; }
+  process.exit(ok ? 0 : 1);
+};
+
+// npm runs in its own process group, so that when this gate is stopped (`timeout 1800`, Ctrl-C, a kill) the whole test tree goes with
+// it instead of living on as orphans: node --test, next, fixture servers, headless Chrome.
+// A plain command (`npm run verify`) is started directly, exactly as before; one that needs a shell (pipes, &&, quotes) goes through sh.
+const child = spawn(launch.command, launch.args, spawnOptions);
+let stopSignal = null;
+let done = false;
+const killTree = (signal) => { try { process.kill(-child.pid, signal); } catch { /* group already gone */ } };
+for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) {
+  process.on(signal, () => {
+    if (stopSignal) return;
+    stopSignal = signal;
+    if (!child.pid) return;
+    killTree(signal);
+    setTimeout(() => killTree('SIGKILL'), 8000).unref();
+  });
+}
+// Built-in time limit: a hung test must not keep the checkout lock for ever when nobody wrapped the gate in `timeout`.
+if (timeoutSeconds > 0) {
+  setTimeout(() => {
+    if (done || stopSignal) return;
+    timedOut = true;
+    stopSignal = 'SIGTERM';
+    try { fs.writeSync(logFd, `\ngate stopped: ran longer than ${timeoutSeconds}s\n`); } catch { /* log closed */ }
+    killTree('SIGTERM');
+    setTimeout(() => killTree('SIGKILL'), 8000).unref();
+  }, timeoutSeconds * 1000).unref();
+}
+// While the gate runs, note which headless browsers / emulators are in its own process tree (lib/janitor-claims.js). If the gate is
+// killed and one is left behind, the janitor can then prove it was this project's and close it; without the note it is left alone.
+const observeOwnTree = () => {
+  if (done || !child.pid) return;
+  try {
+    const rules = require('./lib/janitor-rules');
+    const kinds = ['chrome', 'emulator'].filter((kind) => rules.UNSCOPED_KINDS.includes(kind));
+    require('./lib/janitor-claims').observeTree(STATE, child.pid, { classify: rules.classify, kinds }).catch(() => {});
+  } catch { /* best effort */ }
+};
+if (!process.env.VERIFY_NO_PREFLIGHT) {
+  setTimeout(observeOwnTree, 3000).unref();
+  setInterval(observeOwnTree, 10000).unref();
+}
+const settle = (status) => { if (done) return; done = true; finish(status, stopSignal); };
+child.on('error', (e) => { try { fs.writeSync(logFd, `\ncould not start the gate command: ${e.message}\n`); } catch { /* log closed */ } settle(null); });
+child.on('close', (status) => settle(status));
