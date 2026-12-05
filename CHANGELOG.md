@@ -2,6 +2,12 @@
 
 All notable changes. Versions follow [semantic versioning](https://semver.org); while the version is below 1.0 a minor release may change behaviour.
 
+## 0.2.29 (2026-12-05)
+
+### Changed
+
+- Plugin and marketplace metadata now name the author and carry the version, so the plugin page shows a developer.
+
 ## 0.2.28 (2026-12-04)
 
 First public release.

@@ -1,7 +1,22 @@
 {
   "name": "agentdesk-local",
-  "owner": { "name": "AgentDesk contributors" },
+  "owner": {
+    "name": "Dos",
+    "email": "noreply@agentdesk.invalid"
+  },
   "plugins": [
-    { "name": "agentdesk", "source": "./plugin", "description": "Per-project coordinator monitor (enable it per project, never globally)." }
-  ]
+    {
+      "name": "agentdesk",
+      "source": "./plugin",
+      "displayName": "AgentDesk",
+      "description": "Per-project coordinator monitor (enable it per project, never globally).",
+      "version": "0.2.29",
+      "author": {
+        "name": "Dos"
+      },
+      "category": "development",
+      "license": "MIT"
+    }
+  ],
+  "description": "AgentDesk: per-project coordinator monitor plugin for Claude Code."
 }
