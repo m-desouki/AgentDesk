@@ -2,6 +2,12 @@
 
 All notable changes. Versions follow [semantic versioning](https://semver.org); while the version is below 1.0 a minor release may change behaviour.
 
+## 0.2.30 (2026-12-12)
+
+### Fixed
+
+- The running-operations table showed one agent per task, so a second agent on the same task (a reviewer beside the executor) was counted in the header but on no row. Every working agent now shows: the task row keeps the chosen one, and each other gets a sub-row with its model, note, progress and step.
+
 ## 0.2.29 (2026-12-05)
 
 ### Changed

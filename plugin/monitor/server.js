@@ -907,9 +907,12 @@ const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees 
     if (state === 'done' && now - lastActivity > PIPE_RECENT_MS) continue;
     if (state === 'wait' && !agent && !merge && !gateRunning(check) && now - lastActivity > PIPE_IDLE_MS) continue;
     const starts = ags.map((a) => Date.parse(a.startedAt || 0)).filter(Boolean);
+    // every other agent working on the task right now (a reviewer beside the executor): the row shows the chosen one in its cells and
+    // these as sub-rows, so no working agent is counted in the header but missing from the table
+    const also = state === 'done' ? [] : ags.filter((a) => fresh(a) && a !== agent && !(agent && a.id === agent.id)).sort((a, b) => String(a.startedAt).localeCompare(String(b.startedAt))).map(agentView);
     rows.push({
       id, title: String(t.title || ''), status: t.status || '', step, state, lane, gate, local,
-      agent: agentView(agent), lastNote: last ? last.note || '' : '', since: since || '',
+      agent: agentView(agent), ...(also.length ? { also } : {}), lastNote: last ? last.note || '' : '', since: since || '',
       startedAt: starts.length ? new Date(Math.min(...starts)).toISOString() : '',
       lastActivity: lastActivity ? new Date(lastActivity).toISOString() : '',
       commit: merge ? merge.sha.slice(0, 7) : (check && check.commit) || (t.refCommit || '').slice(0, 7),

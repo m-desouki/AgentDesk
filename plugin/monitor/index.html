@@ -640,6 +640,8 @@
   .ox-th { height: 22px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 10.5px; white-space: nowrap; }
   .ox-tr, .row.ox-tr { min-height: 30px; padding: 0 10px; border-top: 1px solid var(--line); border-radius: 0; font-size: 13px; }
   .ox-th + .ox-tr { border-top: 0; }
+  .ox-tr.ox-sub { border-top-style: dashed; min-height: 26px; font-size: 12.5px; }
+  .ox-tr.ox-sub .ox-t { padding-inline-start: 14px; color: var(--muted); }
   .ox-tr.ox-ended { border-top-color: var(--line-2); }
   .ox-tr:hover, .row.ox-tr[data-item]:hover { background: var(--hover); }
   .ox-tr > *, .ox-th > * { min-width: 0; }
@@ -3080,6 +3082,20 @@ const paintProgress = () => {
 };
 const segs = (states, label) => `<span class="ox-segs" role="img" aria-label="${esc(label)}">${states.map((st) => `<i class="${st}"></i>`).join('')}</span>`;
 // A task moving through its stages: status, id and title, the stage bar with the stage's name, who works on it, its clock.
+// Another agent working on the same task (a reviewer beside the executor): a sub-row under the task's row with its own model, note, progress and clock.
+const alsoRow = (r, a) => {
+  const verb = /^deploy-/.test(a.id) ? tx('who.deploy') : (WHO_VERB[a.role] || a.role || '');
+  const key = `also:${r.id}:${a.id}`;
+  const source = (now) => agentProgress(a, 'run', lastState?.timing, now);
+  progressSources.set(key, source);
+  const p = source(Date.now());
+  return `<div class="row ox-tr ox-sub${stallClass(a)}" data-item="${esc(r.id)}" tabindex="0" data-key="${esc(`also:${r.id}:${a.id}`)}" title="${esc(`${verb} ${r.id}${a.note ? ` · ${a.note}` : ''}`)}">
+    ${stIcon('run', WORKER_STATUS.working)}<span class="ox-c-id en"></span>
+    <span class="ox-t">${esc(a.note || verb)}${stallBadge(a.stall)}</span>
+    <span class="ox-stage">${pctCell(key, p, verb)}<span class="ox-bars">${barCell(p, 'run')}<span class="sl" dir="auto">${esc(p.step || verb)}</span></span></span>
+    <span class="ox-who">${modelDot(a.model) || hostDot(a.host) || DASH}</span><span class="ox-end">${elapsedCell(a.startedAt, agentUsualMs(a, lastState?.timing))}</span>
+  </div>`;
+};
 const opsRow = (r) => {
   const labels = r.local ? STEPS_LOCAL : STEPS;
   const at = Math.min(r.step, labels.length - 1);
@@ -3100,7 +3116,7 @@ const opsRow = (r) => {
     <span class="ox-t"><span class="ox-id"><span class="en">${esc(r.id)}</span></span>${esc(r.title)}${r.state === 'run' && a ? stallBadge(a.stall) : ''}</span>
     <span class="ox-stage">${pctCell(key, p, `${cap} · ${pipeWhat(r)}`)}<span class="ox-bars" title="${esc(`${cap} · ${pipeWhat(r)}${r.staleGate ? ` · ${tx('pipe.staleGateTip', r.staleGate)}` : ''}`)}">${segs(stageStates(r, labels.length), cap)}<span class="sl ${r.state}"><span class="sn">${at + 1}/${labels.length}</span> · ${esc(p.step || labels[at])}</span></span></span>
     <span class="ox-who">${who}</span><span class="ox-end">${time}</span>
-  </div>`;
+  </div>${(r.also || []).map((x) => alsoRow(r, x)).join('')}`;
 };
 // Side work (agents with no TASK-N): a live agent shows its clock against the usual time of its role and model. A finished one stays
 // for a few minutes (the server keeps it): handing over its report (already a check), then handed over, then the row leaves. A failed or
