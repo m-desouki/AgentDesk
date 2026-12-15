@@ -2,6 +2,12 @@
 
 All notable changes. Versions follow [semantic versioning](https://semver.org); while the version is below 1.0 a minor release may change behaviour.
 
+## 0.2.31 (2026-12-14)
+
+### Fixed
+
+- Manual-step cards no longer go stale. «Done» and «Skip» on a step close the card itself at once (it used to stay open until the coordinator closed it). A card whose task is Done or archived is flagged «Task finished» as a hint for the coordinator (it still shows and still counts). A card open for 7 days shows a quiet «Old — review it» tag.
+
 ## 0.2.30 (2026-12-12)
 
 ### Fixed

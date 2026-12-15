@@ -41,7 +41,7 @@ const archiveOldChecks = (stateDir, archiveDir, keepIds, now = Date.now()) => ar
   (check, id) => !keepIds.has(id) && check.result !== 'running' && now - (Date.parse(check.finishedAt || check.startedAt || '') || now) > CHECK_KEEP_MS, now);
 
 const archiveDoneUserActions = (stateDir, archiveDir, now = Date.now()) => archiveEntries(path.join(stateDir, 'user-actions.json'), archiveDir, 'user-actions',
-  (action) => action.status === 'done' && now - (Date.parse(action.doneAt || action.createdAt || '') || now) > USER_ACTION_KEEP_MS, now);
+  (action) => (action.status === 'done' || action.status === 'skipped') && now - (Date.parse(action.doneAt || action.createdAt || '') || now) > USER_ACTION_KEEP_MS, now);
 
 // Old gate logs are gzipped beside themselves (about a tenth of the size). The daemon logs are left to `agentdesk start`.
 const compressOldLogs = (logsDir, now = Date.now()) => {

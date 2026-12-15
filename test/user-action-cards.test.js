@@ -1,0 +1,125 @@
+// Manual-step (user-action) cards stay honest: the owner's «done» / «skip» closes the card itself at once, a card of a finished
+// task is flagged as a hint for the coordinator but still shown and counted, and a card open for 7 days wears a quiet «old» tag.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const net = require('net');
+const path = require('path');
+const { makeProject, startScript, waitFor, runScript } = require('./helpers');
+const { ownerWaiting } = require('../plugin/monitor/lib/owner-wait');
+const i18n = require('../plugin/monitor/i18n');
+
+const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
+const taskFile = (n, status) => `---\nid: TASK-${n}\ntitle: Work ${n}\nstatus: ${status}\ncreated_date: '2026-12-01 10:00'\nlabels: []\n---\n\nbody\n`;
+const DAY = 24 * 3600 * 1000;
+const card = (id, extra = {}) => ({ id, title: `Step ${id}`, detail: 'do it', status: 'open', createdAt: new Date(Date.now() - 60000).toISOString(), ...extra });
+
+const boot = async (t, actions, files = {}) => {
+  const port = await freePort();
+  const project = makeProject({ withGit: true, config: { port }, files });
+  fs.mkdirSync(project.stateDir, { recursive: true });
+  const file = path.join(project.stateDir, 'user-actions.json');
+  fs.writeFileSync(file, JSON.stringify(Object.fromEntries(actions.map((a) => [a.id, a]))));
+  const server = startScript(project, 'server.js', []);
+  t.after(async () => { server.child.kill('SIGTERM'); await server.exited; });
+  const base = `http://127.0.0.1:${port}`;
+  await waitFor(async () => { try { return (await fetch(`${base}/api/state`)).ok; } catch { return false; } }, { what: 'the server to answer', timeoutMs: 15000 });
+  const state = async () => (await fetch(`${base}/api/state`)).json();
+  const click = async (body) => fetch(`${base}/api/action`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: `http://localhost:${port}`, 'X-AgentDesk': '1', 'X-Monitor-Token': (await fetch(`${base}/api/state`)).headers.get('x-monitor-token') }, body: JSON.stringify(body) });
+  return { state, click, stored: () => JSON.parse(fs.readFileSync(file, 'utf8')) };
+};
+
+test('«done» closes the card itself at once, and «skip» closes it as skipped', async (t) => {
+  const { state, click, stored } = await boot(t, [card('step-a'), card('step-b'), card('step-c')]);
+  assert.equal((await state()).userActions.length, 3);
+  assert.equal((await click({ type: 'user_done', target: 'step-a' })).status, 200);
+  assert.equal((await click({ type: 'skip_step', target: 'step-b' })).status, 200);
+  const cards = stored();
+  assert.equal(cards['step-a'].status, 'done');
+  assert.equal(cards['step-b'].status, 'skipped');
+  assert.equal(cards['step-a'].closedBy, 'owner');
+  assert.ok(cards['step-a'].doneAt);
+  assert.equal(cards['step-c'].status, 'open', 'other cards are untouched');
+  const s = await state();
+  assert.deepEqual(s.userActions.map((u) => u.id), ['step-c'], 'the closed cards are gone from the next state');
+  assert.equal(s.ownerWaiting.steps, 1);
+  // a second click on a closed card is refused
+  assert.equal((await click({ type: 'user_done', target: 'step-a' })).status, 400);
+});
+
+test('«delegate» leaves the card open: the coordinator still has to do the step', async (t) => {
+  const { click, stored } = await boot(t, [card('step-a')]);
+  assert.equal((await click({ type: 'delegate_step', target: 'step-a' })).status, 200);
+  assert.equal(stored()['step-a'].status, 'open');
+});
+
+test('a card of a Done task, or of an archived one, is flagged taskDone and STILL counted', async (t) => {
+  const { state } = await boot(t, [card('s-done', { task: 'TASK-7' }), card('s-live', { task: 'TASK-8' }), card('s-gone', { task: 'TASK-9' }), card('s-plain')], {
+    'backlog/tasks/task-7 - Work-7.md': taskFile(7, 'Done'),
+    'backlog/tasks/task-8 - Work-8.md': taskFile(8, 'In Progress'),
+    'backlog/archive/tasks/task-9 - Work-9.md': taskFile(9, 'To Do'),
+  });
+  const s = await state();
+  const byId = Object.fromEntries(s.userActions.map((u) => [u.id, u]));
+  assert.equal(byId['s-done'].taskDone, true);
+  assert.equal(byId['s-gone'].taskDone, true);
+  assert.equal(byId['s-live'].taskDone, undefined);
+  assert.equal(byId['s-plain'].taskDone, undefined);
+  assert.equal(s.ownerWaiting.steps, 4, 'Done comes before merge, deploy and the live check: the card still counts');
+  assert.deepEqual(s.ownerWaiting.ids.sort(), ['s-done', 's-gone', 's-live', 's-plain']);
+});
+
+test('ownerWaiting: a step flagged taskDone, and a question card of a finished task, are still counted', () => {
+  const requestsByTarget = new Map();
+  const count = ownerWaiting({ userActions: [{ id: 'a' }, { id: 'b', taskDone: true }, { id: 'q', taskDone: true, isQuestion: true }], requestsByTarget, staleAfterMs: 6 * 3600 * 1000 });
+  assert.equal(count.steps, 3);
+  assert.deepEqual(count.ids, ['a', 'b', 'q']);
+});
+
+test('a question card whose task is Done stays in the state and is counted', async (t) => {
+  const { state } = await boot(t, [card('q-1', { task: 'TASK-7', kind: 'question' })], { 'backlog/tasks/task-7 - Work-7.md': taskFile(7, 'Done') });
+  const s = await state();
+  assert.deepEqual(s.userActions.map((u) => [u.id, u.isQuestion, u.taskDone]), [['q-1', true, true]]);
+  assert.equal(s.ownerWaiting.steps, 1);
+});
+
+test('card.js action-done after an owner skip keeps «skipped»', () => {
+  const project = makeProject({ withGit: true });
+  fs.mkdirSync(project.stateDir, { recursive: true });
+  const file = path.join(project.stateDir, 'user-actions.json');
+  fs.writeFileSync(file, JSON.stringify({ 's1': card('s1', { status: 'skipped', closedBy: 'owner' }), 's2': card('s2') }));
+  assert.match(runScript(project, 'card.js', ['action-done', JSON.stringify({ id: 's1' })]).stdout, /closed/);
+  assert.match(runScript(project, 'card.js', ['action-done', JSON.stringify({ id: 's2' })]).stdout, /closed/);
+  const cards = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.equal(cards.s1.status, 'skipped');
+  assert.equal(cards.s2.status, 'done');
+});
+
+test('archiving: old done and skipped cards move to the archive, open and recent ones stay', () => {
+  const { archiveDoneUserActions } = require('../plugin/monitor/lib/archive-state');
+  const project = makeProject({ withGit: true });
+  fs.mkdirSync(project.stateDir, { recursive: true });
+  const old = new Date(Date.now() - 60 * DAY).toISOString();
+  const file = path.join(project.stateDir, 'user-actions.json');
+  fs.writeFileSync(file, JSON.stringify({ d: card('d', { status: 'done', doneAt: old }), k: card('k', { status: 'skipped', doneAt: old }), r: card('r', { status: 'skipped', doneAt: new Date().toISOString() }), o: card('o', { createdAt: old }) }));
+  archiveDoneUserActions(project.stateDir, path.join(project.stateDir, 'archive'));
+  assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(file, 'utf8'))).sort(), ['o', 'r']);
+});
+
+test('the page tags: «old» after 7 days, «task finished» for a finished task, each after a « · » separator, and the cards still render', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'plugin', 'monitor', 'index.html'), 'utf8');
+  const code = html.slice(html.indexOf('const STEP_OLD_MS'), html.indexOf('const userRow'));
+  const tx = (key) => ({ 'ua.old': 'قديم — راجعه', 'ua.taskDone': 'المهمة انتهت' }[key]);
+  const stepTags = new Function('tx', `${code}; return stepTags;`)(tx);
+  const fresh = new Date(Date.now() - DAY).toISOString(), old = new Date(Date.now() - 8 * DAY).toISOString();
+  assert.equal(stepTags({ createdAt: fresh }), '');
+  assert.match(stepTags({ createdAt: old }), /^ · <span class="req stale">قديم — راجعه<\/span>$/);
+  assert.match(stepTags({ createdAt: fresh, taskDone: true }), /^ · <span class="req stale">المهمة انتهت<\/span>$/);
+  const both = stepTags({ createdAt: old, taskDone: true });
+  assert.ok(both.includes('المهمة انتهت') && both.includes('قديم — راجعه'));
+  assert.equal((html.match(/\$\{stepTags\(u\)\}/g) || []).length, 2, 'on the question/step row and on the grouped step row');
+  assert.doesNotMatch(html, /!u\.taskDone/, 'a finished task never hides its card');
+  const source = fs.readFileSync(path.join(__dirname, '..', 'plugin', 'monitor', 'i18n.js'), 'utf8');
+  for (const text of ['قديم — راجعه', 'المهمة انتهت', 'Old — review it', 'Task finished']) assert.ok(source.includes(text), text);
+  assert.ok(i18n);
+});

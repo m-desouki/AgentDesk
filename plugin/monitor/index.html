@@ -2276,7 +2276,7 @@ const renderDrawerActions = () => {
 const statusAr = (it) => it.kind === 'task' ? (TASK_STATUS_AR[it.status] || it.status || '')
   : it.kind === 'decision' ? (DECISION_STATUS_AR[String(it.status || '').toLowerCase()] || it.status || '')
   : it.kind === 'suggestion' ? tx('status.suggestion')
-  : it.status === 'done' ? tx('status.actionDone') : tx('inbox');
+  : it.status === 'done' || it.status === 'skipped' ? tx('status.actionDone') : tx('inbox');
 
 const renderDrawerBody = (it) => {
   const kindAr = tx('kind')[it.kind] || '';
@@ -2778,12 +2778,15 @@ const renderState = (s) => {
     ${d.deferred ? actButton(tx('btn.restore'), 'undefer_decision', d.id) : (d.options || []).length >= 2 ? `<div class="opts" role="group" aria-label="${tx('decision.optionsAria')}">${decisionButtons(d.id, d.options)}${actButton(tx('btn.defer'), 'defer_decision', d.id)}</div>` : decisionButtons(d.id, d.options) + actButton(tx('btn.defer'), 'defer_decision', d.id)}
     ${d.deferred ? '' : noteSentLine(d.id) + noteBox(d.id)}
   </div>`;
+  // quiet tags on a manual step: its task is finished (a hint for the coordinator: merge, deploy and the live check can still need the owner), or it has been open for 7 days (the coordinator should sweep it); both are hints, the card still shows and counts
+  const STEP_OLD_MS = 7 * 24 * 3600 * 1000;
+  const stepTags = (u) => `${u.taskDone ? ` · <span class="req stale">${tx('ua.taskDone')}</span>` : ''}${Date.now() - Date.parse(u.createdAt || 0) >= STEP_OLD_MS ? ` · <span class="req stale">${tx('ua.old')}</span>` : ''}`;
   const userRow = (u) => `<div class="row" data-item="${esc(u.id)}" tabindex="0" data-key="${esc('inbox:user:' + u.id)}">
     <span class="dot" style="background:var(--amber)"></span>
     <div class="grow"><div class="title" title="${esc(u.detail)}">${esc(u.title)}</div>
       ${u.command ? `<div class="cmd"><code title="${esc(u.command)}">${esc(u.command)}</code><button type="button" class="act copy" data-cmd="${esc(u.command)}">${tx('btn.copy')}</button></div>` : ''}
       ${u.detail && !u.isQuestion ? `<div class="sub"><b>${tx('ua.required')}</b></div>` : ''}
-      <div class="sub">${u.detail ? `${esc(u.detail)} · ` : ''}${ago(u.createdAt)}${reqStatus(u.id)}</div>
+      <div class="sub">${u.detail ? `${esc(u.detail)} · ` : ''}${ago(u.createdAt)}${stepTags(u)}${reqStatus(u.id)}</div>
       ${answerLine(u.id)}${u.isQuestion ? questionBox(u) : ''}</div>
     <div class="acts">${u.isQuestion ? '' : actButton(tx('btn.done'), 'user_done', u.id, null, 'ok')}${stepButtons(u)}${actButton(tx('btn.defer'), 'defer_user_action', u.id)}</div>
   </div>`;
@@ -2797,7 +2800,7 @@ const renderState = (s) => {
   const stepRow = (u, shortTitle) => `<div class="row step" data-item="${esc(u.id)}" tabindex="0" data-key="${esc('inbox:user:' + u.id)}">
     <span class="dot" style="background:var(--amber)"></span>
     <div class="grow"><div class="title">${esc(shortTitle || u.title)}</div>
-      <div class="sub">${u.detail ? `${esc(u.detail)} · ` : ''}${ago(u.createdAt)}${reqStatus(u.id)}</div>
+      <div class="sub">${u.detail ? `${esc(u.detail)} · ` : ''}${ago(u.createdAt)}${stepTags(u)}${reqStatus(u.id)}</div>
       ${u.command ? `<div class="cmd"><code title="${esc(u.command)}">${esc(u.command)}</code><button type="button" class="act copy" data-cmd="${esc(u.command)}">${tx('btn.copy')}</button></div>` : ''}</div>
     <div class="acts">${actButton(tx('btn.done'), 'user_done', u.id, null, 'ok')}${u.delegatable === false ? '' : actButton(tx('btn.delegate'), 'delegate_step', u.id)}${actButton(tx('btn.skip'), 'skip_step', u.id, null, 'no')}${actButton(tx('btn.defer'), 'defer_user_action', u.id)}</div>
   </div>`;

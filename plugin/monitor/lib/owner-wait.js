@@ -26,7 +26,7 @@ const ownerWaiting = ({ tasks = [], decisions = [], userActions = [], suggestion
   const todo = tasks.filter((task) => task.status === 'To Do' && !liveTaskIds.has(task.id));
   const needsDecision = (task) => (task.labels || []).includes('needs-decision');
   const waitingDecisions = decisions.filter((d) => d.open !== false && waits(d));
-  const waitingSteps = userActions.filter(waits);
+  const waitingSteps = userActions.filter(waits); // taskDone is only a hint for the coordinator: the card still counts
   const waitingTriage = todo.filter(needsDecision).filter(waits);
   const waitingIdeas = suggestions.filter((sg) => !sg.deferred && !suggestionSettled(sg, requestsByTarget.get(sg.id), { now, staleAfterMs }));
   const result = {

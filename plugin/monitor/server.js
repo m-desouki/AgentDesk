@@ -9,7 +9,7 @@ const { wireState, acceptsGzip, createGzipCache } = require('./lib/state-wire');
 const vm = require('vm');
 const os = require('os');
 const { StringDecoder } = require('string_decoder');
-const { writeTextAtomic: writeFileAtomic } = require('./lib/safe-write');
+const { writeTextAtomic: writeFileAtomic, updateJson } = require('./lib/safe-write');
 const { jobHost } = require('./lib/job-host');
 const { addRequest, closeRequest, archiveClosedRequests } = require('./lib/requests');
 const { isStaleRequest } = require('./lib/open-requests');
@@ -150,7 +150,7 @@ const readMachineLoad = async () => {
 
 const readUserActions = () => Object.values(readJson(USER_ACTIONS_FILE))
   .filter((a) => a && typeof a === 'object' && typeof a.id === 'string')
-  .map((a) => ({ id: a.id, title: String(a.title || ''), detail: String(a.detail || ''), command: a.command ? String(a.command) : '', risk: a.risk ? String(a.risk) : '', isQuestion: isQuestionItem(a), delegatable: a.delegatable !== false, status: a.status === 'done' ? 'done' : 'open', createdAt: String(a.createdAt || ''), ...(/^TASK-\d{1,6}$/i.test(a.task || '') ? { task: String(a.task).toUpperCase() } : {}) }));
+  .map((a) => ({ id: a.id, title: String(a.title || ''), detail: String(a.detail || ''), command: a.command ? String(a.command) : '', risk: a.risk ? String(a.risk) : '', isQuestion: isQuestionItem(a), delegatable: a.delegatable !== false, status: a.status === 'done' ? 'done' : a.status === 'skipped' ? 'skipped' : 'open', createdAt: String(a.createdAt || ''), ...(/^TASK-\d{1,6}$/i.test(a.task || '') ? { task: String(a.task).toUpperCase() } : {}) }));
 
 // News feed: feed.jsonl is append-only (written by monitor/feed.js). The state carries the newest FEED_LIMIT entries
 // (newest first); older ones are served on demand by /api/feed (the Older button).
@@ -1221,7 +1221,10 @@ const collectState = async () => {
   const newestRequest = new Map();
   for (const r of readRequests()) if (r.type !== NOTE_TYPE && !newestRequest.has(r.target)) newestRequest.set(r.target, r);
   const staleAfterMs = config.requests.staleAfterHours * 3600 * 1000;
-  const userActionList = readUserActions().filter((a) => a.status === 'open').map((a) => ({ ...a, deferred: deferredUserActionIds.has(a.id), ownerSettled: settledByOwner(newestRequest.get(a.id), { staleAfterMs }) })).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const archivedTaskIds = new Set(archivedTasks.map((t) => String(t.id).toUpperCase()));
+  // a card about a task that is Done or archived is flagged (a hint for the coordinator); it still shows and counts, Done comes before merge, deploy and the live check
+  const taskFinished = (a) => !!a.task && (tasks.get(a.task)?.status === 'Done' || (!tasks.has(a.task) && archivedTaskIds.has(a.task)));
+  const userActionList = readUserActions().filter((a) => a.status === 'open').map((a) => ({ ...a, deferred: deferredUserActionIds.has(a.id), ownerSettled: settledByOwner(newestRequest.get(a.id), { staleAfterMs }), ...(taskFinished(a) ? { taskDone: true } : {}) })).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   const liveTaskIds = new Set(workers.filter((w) => w.active && w.role === 'executor' && w.taskId).map((w) => String(w.taskId).toUpperCase()));
   // To Do / In Progress tasks whose merge is already on main: the page warns that the backlog status was not updated.
   const mergedOpen = mergedButOpen([...tasks.values()], merges);
@@ -1790,6 +1793,10 @@ const handleAction = (req, res) => {
 // The clicks behind the clientIds this server took (lib/client-clicks.js); older ones are found by the clientId on their request line.
 const CLIENT_ID = /^[\w-]{8,64}$/;
 const clientClicks = createClientClicks({ lookup: (clientId) => readRequests().find((r) => r.clientId === clientId) || null });
+const CARD_CLOSING_TYPES = { user_done: 'done', skip_step: 'skipped' };
+const closeUserActionCard = (id, status) => updateJson(USER_ACTIONS_FILE, (actions) => {
+  if (actions[id] && typeof actions[id] === 'object' && actions[id].status !== 'done' && actions[id].status !== 'skipped') actions[id] = { ...actions[id], status, doneAt: new Date().toISOString(), closedBy: 'owner' };
+});
 const runAction = async (action, clientId) => {
   let error;
   try { error = validateAction(action, await freshState()); }
@@ -1830,6 +1837,11 @@ const runAction = async (action, clientId) => {
     if (settlesCard) settled = settleCard(request);
   } catch (e) { console.error('could not record request', e && e.message); return [500, { error: 'could not record request' }]; }
   if (settlesCard) await settled; // a failed write is logged and retried; the decision is shown closed from the request alone
+  // «Done» / «Skip» on a manual step close the card itself at once; the coordinator's later reply only closes the request.
+  // The request is already written: a failed card write is logged and never turns the owner's click into an error.
+  if (CARD_CLOSING_TYPES[action.type]) {
+    try { closeUserActionCard(action.target, CARD_CLOSING_TYPES[action.type]); } catch (e) { console.error('could not close the user-action card', action.target, e && e.message); }
+  }
   await rebuildFresh(); // every click settles its card from the owner's side: the next /api/state already shows it (hand count, ownerWaiting)
   return [200, request];
 };

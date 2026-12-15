@@ -142,7 +142,7 @@ const VERBS = {
   'action-done': (input) => {
     const id = requireText(input, 'id');
     let known = false;
-    updateJson(stateFile('user-actions.json'), (actions) => { known = Boolean(actions[id]); if (known) actions[id] = { ...actions[id], status: 'done', doneAt: new Date().toISOString() }; });
+    updateJson(stateFile('user-actions.json'), (actions) => { known = Boolean(actions[id]); if (known && actions[id].status !== 'skipped' && actions[id].status !== 'done') actions[id] = { ...actions[id], status: 'done', doneAt: new Date().toISOString() }; });
     if (!known) throw new CardInputError(`no user action ${id}`);
     return `user action ${id} closed`;
   },

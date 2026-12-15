@@ -456,13 +456,13 @@ test('the hand count drops the moment the owner clicks, whatever the coordinator
     assert.equal((await waiting()).decisions, 2);
   });
 
-  await t.test('"done" on a user action: marked settled from the owner\'s side, still listed for the coordinator, not counted', async () => {
+  await t.test('"done" on a user action: the card itself closes at once (no longer listed), not counted', async () => {
     assert.equal((await s.click({ type: 'user_done', target: 'cf-login' })).status, 200);
     const now = await state();
     assert.equal(now.ownerWaiting.steps, 2);
-    assert.equal(now.userActions.find((u) => u.id === 'cf-login').ownerSettled, true);
+    assert.equal(now.userActions.find((u) => u.id === 'cf-login'), undefined, 'the closed card is gone');
     assert.equal(now.userActions.find((u) => u.id === 'renew-cert').ownerSettled, false);
-    // pressing it twice never counted twice, and the second press is refused while the first waits
+    // pressing it twice never counted twice, and the second press is refused, the card is already closed
     assert.equal((await s.click({ type: 'user_done', target: 'cf-login' })).status, 400);
     assert.equal((await waiting()).steps, 2);
   });
@@ -492,7 +492,7 @@ test('the hand count drops the moment the owner clicks, whatever the coordinator
     const after = await state();
     assert.equal(after.ownerWaiting.decisions, 1);
     assert.equal(after.ownerWaiting.steps, 1);
-    assert.equal(after.userActions.find((u) => u.id === 'cf-login').ownerSettled, true, 'closed done: still the owner\'s doing');
+    assert.equal(after.userActions.find((u) => u.id === 'cf-login'), undefined, 'the card stays closed after the coordinator closes the request');
     // requests the page lists under "waiting for the coordinator" are the open ones
     const open = after.requests.filter((r) => ['pending', 'picked'].includes(r.status)).map((r) => r.target).sort();
     assert.deepEqual(open, ['TASK-7'], 'only the start click is still open: the others were closed');

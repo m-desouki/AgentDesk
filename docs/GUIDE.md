@@ -192,7 +192,7 @@ The line appears under "Recent changes" within 5 seconds and the hand icon in th
 NEW 5f0c2a9b7d1e4c33 user_done renew-key
 ```
 
-and the coordinator answers it (`monitor_request_close` with `picked`, then `done`) and closes the card (`monitor_user_action_done`).
+and the coordinator answers it (`monitor_request_close` with `picked`, then `done`) and closes the card if your click has not already (`monitor_user_action_done`; Done and Skip close it themselves).
 
 Then ask the coordinator to start a small agent with the task id at the start of its description (`TASK-1 …`). Its row appears under "Live operations" by itself and turns to done when it hands back (and under "Recent agents" after that).
 
@@ -374,7 +374,7 @@ What happens when you click:
    Every open decision card also has a **note field** under its buttons ("Note for the coordinator (optional)"). It is one line and grows to about four as you type. If you pick an option while it has text, the note goes with that click, on the same line: `NEW 9c1d… decide decision-7 accepted "A small SVG helper" note: "keep it under 2 KB"`. The send button next to the field (or Enter; Shift+Enter starts a new line, and on a phone Enter always does) sends the note alone, as a request of its own type: `NEW 4e2a… note decision-7 "wait for the first mockup"`. The card stays open, the hand's count does not change, and the card shows a green "Note sent" line with your text and the time. A note is plain text up to 2000 characters; line breaks are printed as `\n`, so the line stays one line. The coordinator closes a note with `monitor_request_close` like any click.
 4. The coordinator claims it: `monitor_request_close` with `picked`. The row moves to "In progress" on the page. If another session already picked it, the claim is refused.
 5. The coordinator does the work, then closes it: `monitor_request_close` with `done` or `rejected` and a short message, which the page shows on the row.
-6. The card itself closes like this. A **decision** is settled by your click: when you press Approve, Reject or an option, the server sets the decision's Backlog status at once (`backlog decision edit decision-N -s accepted` or `rejected`), so it leaves the list right away. If you answer in the chat instead, the coordinator runs that command. A **step** is closed by the coordinator with `monitor_user_action_done`. A **suggestion** leaves the list when `monitor_suggestion_start` turns its draft into a task.
+6. The card itself closes like this. A **decision** is settled by your click: when you press Approve, Reject or an option, the server sets the decision's Backlog status at once (`backlog decision edit decision-N -s accepted` or `rejected`), so it leaves the list right away. If you answer in the chat instead, the coordinator runs that command. A **step** is closed by your click too: Done or Skip sets the card's status to `done` or `skipped` (with `closedBy: owner`) at once, and the coordinator's `monitor_user_action_done` afterwards leaves a `skipped` card as it is. Delegate leaves the card open. A step whose task is Done or archived wears a quiet «Task finished» tag, and one open for 7 days wears «Old — review it»; both are hints for the coordinator, the card still shows and still counts. A **suggestion** leaves the list when `monitor_suggestion_start` turns its draft into a task.
 
 Click types: `start_task`, `to_decision`, `cancel_task`, `defer_task`, `undefer_task`, `decide`, `note`, `defer_decision`, `undefer_decision`, `user_done`, `delegate_step`, `skip_step`, `defer_user_action`, `undefer_user_action`, `accept_suggestion`, `dismiss_suggestion`, `defer_suggestion`, `undefer_suggestion`.
 
@@ -468,7 +468,7 @@ Default: `<project>/.monitor/state`. Everything is JSON or JSON lines. Files tha
 | `hook-launches.json` | Hooks | Launches waiting to be matched to an agent id: description, type, model, task. Short-lived |
 | `feed.jsonl` | `agentdesk feed`, `monitor_feed`, the janitor, the state guard | One update per line: id, time, kind, reference, text |
 | `requests.jsonl` | The server (clicks), `card request-close` | One line per click and one per status change: id, type, target, choice, note, status, message |
-| `user-actions.json` | `card action-open` / `action-done` | Step and question cards: id, title, detail, command, risk, status, times |
+| `user-actions.json` | `card action-open` / `action-done` | Step and question cards: id, title, detail, command, risk, status (`open`, `done`, `skipped`), `closedBy` (`owner` when your click closed it), times |
 | `details.json` | `card decision` / `details` | Explanations for decisions, tasks and drafts: summary, options, recommendation |
 | `deferred-decisions.json`, `deferred-user-actions.json`, `deferred-tasks.json` | The server | Ids you parked with Defer |
 | `checks.json` | `agentdesk gate` | Latest gate record per id: lane, result, exit code, commit, tree, times, seconds, log path, counts |
@@ -544,7 +544,7 @@ Problems met in real use, with their fixes, are in [KNOWN-ISSUES.md](KNOWN-ISSUE
 
 **I clicked and nothing happened.** The row says "waiting for the coordinator": the watcher is not armed. Ask the coordinator to arm it (`/agentdesk:start`); the click is printed as `OPEN`. If the row says "The monitor was restarted; click again", do that.
 
-**A card will not go away.** A step closes with `monitor_user_action_done`; closing the request alone does not close it. A decision closes when you click an answer, or when its Backlog status changes (`backlog decision edit decision-N -s accepted`). If the `backlog` command is missing, the click is still recorded and the card is treated as answered while its request is open or done.
+**A card will not go away.** A step closes when you click Done or Skip (status `done` / `skipped`), or with `monitor_user_action_done`; closing the request alone does not close it. A decision closes when you click an answer, or when its Backlog status changes (`backlog decision edit decision-N -s accepted`). If the `backlog` command is missing, the click is still recorded and the card is treated as answered while its request is open or done.
 
 **The gate says "waiting, another gate is running".** One gate per id and per checkout. If no gate is really running, check `pgrep -fl monitor/verify.js`, then delete the stale file in `.monitor/state/locks/`.
 

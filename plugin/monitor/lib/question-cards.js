@@ -44,7 +44,7 @@ const openUserActionTitles = (stateDir) => {
   let actions = {};
   try { actions = JSON.parse(fs.readFileSync(path.join(stateDir, 'user-actions.json'), 'utf8')); } catch { return []; }
   return Object.values(actions && typeof actions === 'object' ? actions : {})
-    .filter((action) => action && typeof action === 'object' && action.status !== 'done')
+    .filter((action) => action && typeof action === 'object' && action.status !== 'done' && action.status !== 'skipped')
     .map((action) => String(action.title || '')).filter(Boolean);
 };
 
