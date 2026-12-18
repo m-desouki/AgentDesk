@@ -2,6 +2,12 @@
 
 All notable changes. Versions follow [semantic versioning](https://semver.org); while the version is below 1.0 a minor release may change behaviour.
 
+## 0.2.34 (2026-12-18)
+
+### Changed
+
+- The load in the header shows the 1-minute average (the first number `uptime` prints) instead of the 5-minute one, so the two agree. The tooltip still lists 1, 5 and 15 minutes. Alerts and scheduling keep their own averages.
+
 ## 0.2.33 (2026-12-18)
 
 ### Fixed

@@ -1353,3 +1353,9 @@ test('an unchanged poll redraws the load cell in the health strip', () => {
   assert.match(body, /renderHealth\(\);/);
   assert.match(scriptOf(html), /else renderMachine\(body\.machine\);/);
 });
+
+test('the header load cell shows the 1-minute average, not the 5-minute one', () => {
+  assert.match(scriptOf(html), /const oneMinute = Number\(m\.one\) \|\| 0;/);
+  assert.doesNotMatch(scriptOf(html), /const oneMinute = Number\(m\.five\)/);
+  assert.match(i18n.translate('ar', 'load.tip'), /آخر دقيقة \{one\}.*5 دقائق \{five\}/);
+});

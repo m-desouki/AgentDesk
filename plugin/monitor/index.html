@@ -3363,14 +3363,14 @@ const renderHealth = () => {
     deploying ? `<span class="dv wait spin">${ico('loader')}</span>` : dep.commit ? (pend.length ? num(pend.length, 'dv wait') : `<span class="dv ok">${ico('check')}</span>`) : DASH,
     relTip);
   const m = s.machine || {};
-  const five = Number(m.five) || 0;
-  const scale = Math.max(HIGH_LOAD * 1.2, five * 1.05);
-  const loadCls = five >= VERY_HIGH_LOAD ? 'bad' : five >= HIGH_LOAD ? 'over' : '';
+  const oneMinute = Number(m.one) || 0; // the header shows the last minute, the number `uptime` prints first; the tooltip lists all three
+  const scale = Math.max(HIGH_LOAD * 1.2, oneMinute * 1.05);
+  const loadCls = oneMinute >= VERY_HIGH_LOAD ? 'bad' : oneMinute >= HIGH_LOAD ? 'over' : '';
   const load = cell('health', 'cpu', OPS.load,
     // High load is said here, once: the cell turns amber (red when very high) and shows the warning sign; there is no second line for it under the strip.
-    loadCls ? `${ico('alert')}${num(five.toFixed(1), loadCls === 'bad' ? 'bad' : 'warn')}`
-      : `${num(five.toFixed(1))}<span class="ox-meter" aria-hidden="true" style="--at:${((HIGH_LOAD / scale) * 100).toFixed(1)}%"><b style="width:${Math.min(100, (five / scale) * 100).toFixed(1)}%"></b><u></u></span>`,
-    tx('load.tip', { name: tx('pill.load'), state: tx('load.level')[five >= VERY_HIGH_LOAD ? 'bad' : five >= HIGH_LOAD ? 'mid' : 'ok'], one: m.one, five: m.five, fifteen: m.fifteen, cores: m.cores, gates: (m.gateIds || []).join(tx('list.sep')) || tx('empty.none') }), loadCls === 'bad' ? 'bad' : loadCls ? 'hot' : '');
+    loadCls ? `${ico('alert')}${num(oneMinute.toFixed(1), loadCls === 'bad' ? 'bad' : 'warn')}`
+      : `${num(oneMinute.toFixed(1))}<span class="ox-meter" aria-hidden="true" style="--at:${((HIGH_LOAD / scale) * 100).toFixed(1)}%"><b style="width:${Math.min(100, (oneMinute / scale) * 100).toFixed(1)}%"></b><u></u></span>`,
+    tx('load.tip', { name: tx('pill.load'), state: tx('load.level')[oneMinute >= VERY_HIGH_LOAD ? 'bad' : oneMinute >= HIGH_LOAD ? 'mid' : 'ok'], one: m.one, five: m.five, fifteen: m.fifteen, cores: m.cores, gates: (m.gateIds || []).join(tx('list.sep')) || tx('empty.none') }), loadCls === 'bad' ? 'bad' : loadCls ? 'hot' : '');
   // Tokens today and this week, from the usage summary; the tooltip splits them into input, output and the two cache kinds.
   const tokenCell = (icon, label, counts) => cell('today-sec', icon, label,
     counts && typeof counts.total === 'number' ? tokensCell(counts) : DASH,
