@@ -740,17 +740,24 @@ let timingCache = { at: 0, value: null };
 const median = (xs) => { const s = [...xs].sort((a, b) => a - b); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 const readTiming = (agents) => {
   if (timingCache.value && Date.now() - timingCache.at < 4000) return timingCache.value;
-  const buckets = {};
+  const buckets = {}, jobBuckets = {};
   for (const a of Object.values(agents || {})) {
     if (!a || a.status !== 'done' || !a.startedAt || !a.updatedAt) continue;
     const ms = new Date(a.updatedAt) - new Date(a.startedAt);
     if (!(ms >= 10000 && ms <= 6 * 3600 * 1000)) continue;
+    // A background job is not a model agent: it never joins a role and model median. Finished deploys give the deploy job its own usual time.
+    if (a.kind === 'job' || a.jobKind || /^(job-|deploy-)/.test(a.id || '')) {
+      if (a.jobKind === 'deploy' || /^deploy-/.test(a.id || '')) (jobBuckets.deploy = jobBuckets.deploy || []).push(ms);
+      continue;
+    }
     const key = `${a.role}|${a.model || ''}`;
     (buckets[key] = buckets[key] || []).push(ms);
   }
   // A median of one or two runs is no usual time: one quick run made every later one "late" by 10x (bug report 2026-11-26, 4)
   const stage = {};
   for (const [k, v] of Object.entries(buckets)) if (v.length >= MIN_TIMING_SAMPLES) stage[k] = { n: v.length, ms: Math.round(median(v)) };
+  const job = {};
+  for (const [k, v] of Object.entries(jobBuckets)) if (v.length >= MIN_TIMING_SAMPLES) job[k] = { n: v.length, ms: Math.round(median(v)) };
   const logsDir = path.join(STATE_DIR, 'logs');
   const gateRunning = {};
   const gateDurations = [];
@@ -775,7 +782,7 @@ const readTiming = (agents) => {
     else if (closing) gateDurations.push(Number(closing[1]) * 1000);
     else if (Date.now() - x.mtime < GATE_LIVE_MS) gateRunning[x.f.replace(/\.log$/i, '').toUpperCase()] = new Date(x.birth && x.mtime - x.birth < 20 * 60 * 1000 ? x.birth : x.mtime).toISOString();
   });
-  const value = { stage, gate: { n: gateDurations.length, ms: gateDurations.length >= MIN_TIMING_SAMPLES ? Math.round(median(gateDurations)) : 0 }, gateRunning };
+  const value = { stage, job, gate: { n: gateDurations.length, ms: gateDurations.length >= MIN_TIMING_SAMPLES ? Math.round(median(gateDurations)) : 0 }, gateRunning };
   timingCache = { at: Date.now(), value };
   return value;
 };

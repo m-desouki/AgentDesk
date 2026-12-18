@@ -2,6 +2,12 @@
 
 All notable changes. Versions follow [semantic versioning](https://semver.org); while the version is below 1.0 a minor release may change behaviour.
 
+## 0.2.35 (2026-12-19)
+
+### Fixed
+
+- A background-job row (a gate or a deploy recorded by the hook) no longer shows the usual time of finished agents with the same role and model, which meant nothing for a job. A main gate now compares with the lane it runs (the full lane by default), a task gate with its lane (the fast lane by default), and a deploy with the median of past deploys (`timing.job.deploy`, from three on). Any other job shows no usual time. The progress percentage and the over-time colour use the same value, and job rows no longer feed the role and model medians.
+
 ## 0.2.34 (2026-12-18)
 
 ### Changed

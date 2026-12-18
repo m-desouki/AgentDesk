@@ -410,10 +410,11 @@ test('side work progress: the report, else the clock against agents of the same 
   assert.deepEqual(plain(agentProgress({ ...agent, startedAt: started(12) }, 'run', timing, NOW)), silent, 'past the usual time too: no ≈95%');
   assert.deepEqual(plain(agentProgress({ ...agent, model: 'opus' }, 'run', timing, NOW)), silent, 'no history either');
   // a background job never reports: its clock against the usual time stays its progress, and a moving bar with no history
-  const job = { ...agent, id: 'job-gate-main-x1' };
-  assert.deepEqual(plain(agentProgress(job, 'run', timing, NOW)), { pct: 40, estimated: true, over: false, step: '' });
-  assert.deepEqual(plain(agentProgress({ ...job, startedAt: started(12) }, 'run', timing, NOW)), { pct: 95, estimated: true, over: true, step: '' }, 'past the usual time: 95%, amber, never more');
-  assert.deepEqual(plain(agentProgress({ ...job, model: 'opus' }, 'run', timing, NOW)), { pct: null, estimated: true, over: false, step: '' }, 'no history for this role and model: a moving bar, no number');
+  const job = { ...agent, id: 'job-gate-main-x1', kind: 'job', jobKind: 'gate-main' };
+  const gateInfo = { lanes, running: [] };
+  assert.deepEqual(plain(agentProgress(job, 'run', timing, NOW, gateInfo)), { pct: 26, estimated: true, over: false, step: '' }, 'a main gate: 2 of the 7.8 usual minutes of the full lane, never the executor median');
+  assert.deepEqual(plain(agentProgress({ ...job, startedAt: started(12) }, 'run', timing, NOW, gateInfo)), { pct: 95, estimated: true, over: true, step: '' }, 'past the usual time: 95%, amber, never more');
+  assert.deepEqual(plain(agentProgress(job, 'run', timing, NOW)), { pct: null, estimated: true, over: false, step: '' }, 'no lane data: a moving bar, no number');
   assert.equal(agentProgress({ ...agent, id: undefined, name: 'deploy-ab12' }, 'run', timing, NOW).silent, undefined, 'a deploy is a background job too');
   assert.deepEqual(plain(agentProgress({ ...agent, model: 'opus', progress: 30, step: 'reading the code' }, 'run', timing, NOW)), { pct: 30, estimated: false, over: false, step: 'reading the code' });
   assert.deepEqual(plain(agentProgress({ ...agent, startedAt: started(12), progress: 60 }, 'run', timing, NOW)), { pct: 60, estimated: false, over: true, step: '' }, 'a report is shown as it is, with the amber state when the clock is late');
@@ -1358,4 +1359,25 @@ test('the header load cell shows the 1-minute average, not the 5-minute one', ()
   assert.match(scriptOf(html), /const oneMinute = Number\(m\.one\) \|\| 0;/);
   assert.doesNotMatch(scriptOf(html), /const oneMinute = Number\(m\.five\)/);
   assert.match(i18n.translate('ar', 'load.tip'), /آخر دقيقة \{one\}.*5 دقائق \{five\}/);
+});
+
+test('background job rows take their usual time from what the job is, never from the role and model median', () => {
+  const { agentUsualMs } = opsLogic;
+  const job = (jobKind, extra = {}) => ({ id: `job-${jobKind}-x1`, role: 'executor', model: 'fable', kind: 'job', jobKind, ...extra });
+  const gateInfo = { lanes, running: [] };
+  assert.equal(agentUsualMs(job('gate-main'), timing, gateInfo), 468000, 'a main gate: the full lane');
+  assert.equal(agentUsualMs(job('gate-task', { task: 'TASK-9' }), timing, gateInfo), 52000, 'a task gate: the fast lane');
+  assert.equal(agentUsualMs(job('gate', { task: 'TASK-9' }), timing, gateInfo), 52000, 'the hook records a task gate as "gate"');
+  const running = [{ id: 'MAIN', lane: 'fast' }, { id: 'TASK-9', lane: 'full' }];
+  assert.equal(agentUsualMs(job('gate-main'), timing, { lanes, running }), 52000, 'the lane the gate really runs wins');
+  assert.equal(agentUsualMs(job('gate-task', { task: 'task-9' }), timing, { lanes, running }), 468000);
+  assert.equal(agentUsualMs(job('gate-main'), timing), 0, 'no lane data: none, not the executor median');
+  assert.equal(agentUsualMs(job('bulk-approve'), timing, gateInfo), 0, 'any other job has none');
+  assert.equal(agentUsualMs(job('systemd'), timing, gateInfo), 0);
+  const deploy = { id: 'deploy-ab12cd3', role: 'executor', model: 'fable', kind: 'job', jobKind: 'deploy' };
+  assert.equal(agentUsualMs(deploy, timing, gateInfo), 0, 'no deploys on record');
+  assert.equal(agentUsualMs(deploy, { ...timing, job: { deploy: { n: 4, ms: 90000 } } }, gateInfo), 90000, 'a deploy: the median of past deploys');
+  assert.equal(agentUsualMs(deploy, { ...timing, job: { deploy: { n: 2, ms: 90000 } } }, gateInfo), 0, 'two deploys are no usual time');
+  assert.equal(agentUsualMs({ id: 'deploy-ab12', role: 'executor', model: 'fable' }, { ...timing, job: { deploy: { n: 3, ms: 5000 } } }, gateInfo), 5000, 'a deploy row recorded by hand has no jobKind');
+  assert.equal(agentUsualMs({ role: 'executor', model: 'fable' }, timing, gateInfo), 5 * MIN, 'a normal agent row still uses the role and model median');
 });

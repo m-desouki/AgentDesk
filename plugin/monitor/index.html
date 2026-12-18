@@ -2706,7 +2706,7 @@ const renderState = (s) => {
   const workerProgress = (w) => {
     if (!w.active) return '';
     const key = `team:${w.name}`;
-    const source = (now) => agentProgress(w, 'run', lastState?.timing, now);
+    const source = (now) => agentProgress(w, 'run', lastState?.timing, now, gates);
     teamSources.set(key, source);
     const p = source(Date.now());
     return `<span class="wk-prog">${pctCell(key, p, WORKER_STATUS.working)}${barCell(p, 'run')}</span>`;
@@ -2918,14 +2918,27 @@ const stageStates = (row, count) => Array.from({ length: count }, (_step, i) => 
 // same role and model (state.timing), the two gates from their lane's usual time (/api/gates). Merge, deploy and the live check have none.
 // A usual time needs MIN_USUAL_RUNS finished runs: a median of one quick run flagged every later run as late (0.2.1).
 const MIN_USUAL_RUNS = 3;
-const stageUsualMs = (timing, agent) => { const record = timing?.stage?.[`${agent.role}|${agent.model || ''}`]; return record && record.n >= MIN_USUAL_RUNS ? record.ms || 0 : 0; };
+// A background job (a gate or a deploy recorded by the hook) is not a model agent: the role and model median never applies to it.
+// Its usual time is what the job is: a main gate the lane it runs (else the full lane), a task gate its lane (else the fast lane), a deploy
+// the median of past deploys (state.timing.job.deploy); any other job has none.
+const isJobAgent = (agent) => Boolean(agent) && (agent.kind === 'job' || Boolean(agent.jobKind) || /^(job-|deploy-)/.test(agent.id || agent.name || ''));
+const jobKindOf = (agent) => agent.jobKind || (/^deploy-/.test(agent.id || agent.name || '') ? 'deploy' : /^job-gate-main/.test(agent.id || '') ? 'gate-main' : /^job-gate/.test(agent.id || '') ? 'gate' : '');
+const jobUsualMs = (agent, timing, gateInfo) => {
+  const kind = jobKindOf(agent), lanes = gateInfo?.lanes, running = gateInfo?.running || [];
+  if (kind === 'deploy') { const record = timing?.job?.deploy; return record && record.n >= MIN_USUAL_RUNS ? record.ms || 0 : 0; }
+  if (!/^gate/.test(kind)) return 0;
+  const main = kind === 'gate-main', id = main ? 'MAIN' : String(agent.task || '').toUpperCase();
+  const live = running.find((gate) => String(gate.id).toUpperCase() === id && lanes?.[gate.lane]?.usualMs > 0);
+  return (live ? lanes[live.lane].usualMs : main ? lanes?.full?.usualMs : lanes?.fast?.usualMs) || 0;
+};
+const stageUsualMs = (timing, agent) => { if (isJobAgent(agent)) return 0; const record = timing?.stage?.[`${agent.role}|${agent.model || ''}`]; return record && record.n >= MIN_USUAL_RUNS ? record.ms || 0 : 0; };
 const usualMsOf = (row, timing, lanes) => {
   if (!row || row.state !== 'run') return 0;
   if (row.step < 2) return row.agent ? stageUsualMs(timing, row.agent) : 0;
   if (row.local) return 0;
   return (row.step === 2 ? lanes?.fast?.usualMs : row.step === 4 ? lanes?.full?.usualMs : 0) || 0;
 };
-const agentUsualMs = (agent, timing) => stageUsualMs(timing, agent);
+const agentUsualMs = (agent, timing, gateInfo) => (isJobAgent(agent) ? jobUsualMs(agent, timing, gateInfo) : stageUsualMs(timing, agent));
 // 'none' without a usual time (nothing to compare with), then 'ok', 'over' (amber clock) and 'late' (an alert).
 const paceOf = (elapsedMs, usualMs) => (!(usualMs > 0) ? 'none' : elapsedMs > usualMs * LATE_USUAL ? 'late' : elapsedMs > usualMs * OVER_USUAL ? 'over' : 'ok');
 // The alerts, worst first. A card waiting on the owner is not one of them: that is the hand icon's count.
@@ -3004,12 +3017,12 @@ const taskProgress = (row, count, timing, lanes, now) => {
 // (handing over the report, handed over). A background job (gate, deploy) never reports: its clock against the usual run (held at
 // PROGRESS_CAP), or a moving bar with no history. A failed or stopped agent has no number either.
 const isBackgroundJob = (agent) => /^(job-|deploy-)/.test(agent.id || agent.name || '');
-const agentProgress = (agent, phase, timing, now) => {
+const agentProgress = (agent, phase, timing, now, gateInfo) => {
   const step = agent.step || '';
   if (phase === 'handed') return { pct: 100, estimated: false, over: false, step: '' };
   if (phase === 'report') return { pct: REPORT_PHASE_PCT, estimated: false, over: false, step: '' };
   if (phase !== 'run') return { pct: null, estimated: false, over: false, step: '' };
-  const usual = agentUsualMs(agent, timing), elapsed = now - Date.parse(agent.startedAt);
+  const usual = agentUsualMs(agent, timing, gateInfo), elapsed = now - Date.parse(agent.startedAt);
   const over = usual > 0 && elapsed > usual;
   const reported = reportedPct(agent);
   if (reported !== null) return { pct: reported, estimated: false, over, step };
@@ -3090,14 +3103,14 @@ const segs = (states, label) => `<span class="ox-segs" role="img" aria-label="${
 const alsoRow = (r, a) => {
   const verb = /^deploy-/.test(a.id) ? tx('who.deploy') : (WHO_VERB[a.role] || a.role || '');
   const key = `also:${r.id}:${a.id}`;
-  const source = (now) => agentProgress(a, 'run', lastState?.timing, now);
+  const source = (now) => agentProgress(a, 'run', lastState?.timing, now, gates);
   progressSources.set(key, source);
   const p = source(Date.now());
   return `<div class="row ox-tr ox-sub${stallClass(a)}" data-item="${esc(r.id)}" tabindex="0" data-key="${esc(`also:${r.id}:${a.id}`)}" title="${esc(`${verb} ${r.id}${a.note ? ` · ${a.note}` : ''}`)}">
     ${stIcon('run', WORKER_STATUS.working)}<span class="ox-c-id en"></span>
     <span class="ox-t">${esc(a.note || verb)}${stallBadge(a.stall)}</span>
     <span class="ox-stage">${pctCell(key, p, verb)}<span class="ox-bars">${barCell(p, 'run')}<span class="sl" dir="auto">${esc(p.step || verb)}</span></span></span>
-    <span class="ox-who">${modelDot(a.model) || hostDot(a.host) || DASH}</span><span class="ox-end">${elapsedCell(a.startedAt, agentUsualMs(a, lastState?.timing))}</span>
+    <span class="ox-who">${modelDot(a.model) || hostDot(a.host) || DASH}</span><span class="ox-end">${elapsedCell(a.startedAt, agentUsualMs(a, lastState?.timing, gates))}</span>
   </div>`;
 };
 const opsRow = (r) => {
@@ -3143,9 +3156,9 @@ const looseRow = (a) => {
   const phase = loosePhase(a);
   const [icon, seg] = LOOSE_LOOK[phase];
   const role = WHO_VERB[a.role] || ROLE[a.role] || a.role || '';
-  const time = phase === 'run' ? elapsedCell(a.startedAt, agentUsualMs(a, lastState?.timing)) : agoC(a.endedAt);
+  const time = phase === 'run' ? elapsedCell(a.startedAt, agentUsualMs(a, lastState?.timing, gates)) : agoC(a.endedAt);
   const key = `side:${a.id}`;
-  const source = (now) => agentProgress(a, loosePhase(a, now), lastState?.timing, now);
+  const source = (now) => agentProgress(a, loosePhase(a, now), lastState?.timing, now, gates);
   progressSources.set(key, source);
   const p = source(Date.now());
   const what = phase === 'run' ? `${tx('loose.title')}${role ? ` · ${role}` : ''}` : LOOSE_TEXT[phase];
@@ -3167,14 +3180,14 @@ const otherLiveAgents = (s) => {
 const agentRow = (w) => {
   const verb = /^deploy-/.test(w.name) ? tx('who.deploy') : (WHO_VERB[w.role] || w.role);
   const key = `agent:${w.name}`;
-  const source = (now) => agentProgress(w, 'run', lastState?.timing, now);
+  const source = (now) => agentProgress(w, 'run', lastState?.timing, now, gates);
   progressSources.set(key, source);
   const p = source(Date.now());
   return `<div class="${w.taskId ? 'row ' : ''}ox-tr${stallClass(w)}"${w.taskId ? ` data-item="${esc(w.taskId)}" tabindex="0"` : ''} data-key="${esc('who:' + w.name)}" title="${esc(`${verb}${w.taskId ? ` ${w.taskId}` : ''}${w.note ? ` · ${w.note}` : ''}`)}">
     ${stIcon('run', WORKER_STATUS.working)}<span class="ox-c-id en">${esc(w.taskId || '')}</span>
     <span class="ox-t">${w.taskId ? `<span class="ox-id"><span class="en">${esc(w.taskId)}</span></span>` : ''}${esc(w.note || w.task?.title || verb)}${stallBadge(w.stall)}</span>
     <span class="ox-stage">${pctCell(key, p, verb)}<span class="ox-bars">${barCell(p, 'run')}<span class="sl" dir="auto">${esc(p.step || verb)}</span></span></span>
-    <span class="ox-who">${modelDot(w.model) || hostDot(w.host) || DASH}</span><span class="ox-end">${elapsedCell(w.startedAt, agentUsualMs(w, lastState?.timing))}</span>
+    <span class="ox-who">${modelDot(w.model) || hostDot(w.host) || DASH}</span><span class="ox-end">${elapsedCell(w.startedAt, agentUsualMs(w, lastState?.timing, gates))}</span>
   </div>`;
 };
 const OPS_HEAD = tx('ops.th');
