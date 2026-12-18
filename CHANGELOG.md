@@ -2,6 +2,12 @@
 
 All notable changes. Versions follow [semantic versioning](https://semver.org); while the version is below 1.0 a minor release may change behaviour.
 
+## 0.2.33 (2026-12-18)
+
+### Fixed
+
+- The load shown in the header now follows the machine on every poll. On a quiet board it only changed with a full redraw, so it could lag by up to 40 seconds.
+
 ## 0.2.32 (2026-12-18)
 
 ### Added

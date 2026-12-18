@@ -1345,3 +1345,11 @@ test('a job row with no model shows where it runs (Apple or Linux) instead of a 
   const dict = require('../plugin/monitor/i18n.js');
   assert.ok(JSON.stringify(dict).includes('يعمل على هذا الجهاز (macOS)') && JSON.stringify(dict).includes('يعمل على الخادم (Linux)'));
 });
+
+test('an unchanged poll redraws the load cell in the health strip', () => {
+  // The unchanged-poll path stores the new machine block and calls renderMachine only, so renderMachine must redraw the load cell itself.
+  // (Static check: the page tick needs a browser; renderHealth reads the stored state and patches cell by cell, so a 5 s call is cheap.)
+  const body = between('const renderMachine = (m) => {', '\n};');
+  assert.match(body, /renderHealth\(\);/);
+  assert.match(scriptOf(html), /else renderMachine\(body\.machine\);/);
+});

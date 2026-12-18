@@ -2562,6 +2562,7 @@ const renderMachine = (m) => {
   if (!m) return;
   updateWherePill();
   updateNetChip();
+  renderHealth(); // the load cell lives in the health strip; an unchanged poll only brings a new machine block
 };
 
 // ---- The recommended option ----

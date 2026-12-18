@@ -1,6 +1,6 @@
 {
   "name": "agentdesk",
-  "version": "0.2.32",
+  "version": "0.2.33",
   "private": true,
   "license": "MIT",
   "repository": { "type": "git", "url": "git+https://github.com/<owner>/AgentDesk.git" },
