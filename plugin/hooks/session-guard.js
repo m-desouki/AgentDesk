@@ -15,6 +15,10 @@
 //                         AskUserQuestion call) and no decision / user-action card was made in this turn, and no open card
 //                         already asks it (each question once). A question asked through the host app's wrap-up tool
 //                         (mcp__ccd_turn__wrap_up "ask") is the app's own question box and does not count (0.2.1).
+//                     - the last message tells the owner to do a step by hand (a line starting with an imperative verb such as
+//                       open / click / run / review / type or its Arabic equivalents, or a shell code block; lib/owner-steps.js) and
+//                       no card was made in this turn or covers it (each step once). A message with the no-step marker, or
+//                       "ownerSteps": false in .claude/monitor.json, is never flagged (0.2.32).
 //                     Never when stop_hook_active is set (the turn already continues because of a Stop hook).
 //   PostToolUse(Bash, Monitor) a background shell (or a Monitor command, 0.2.2) running a long job (deploy, verify.js MAIN, bulk-approve, systemd-run) becomes a
 //                     row on the monitor (lib/background-jobs.js); UserPromptSubmit and Stop close it when the shell's
@@ -35,6 +39,8 @@ const { askIssued } = require('../monitor/lib/issued-check');
 const { watcherStatus, watcherMissing } = require('../monitor/lib/watcher-heartbeat');
 const { sameQuestion, openCardAsks } = require('../monitor/lib/question-cards');
 const { recordJob, settleJobs, hasWorkingJobs } = require('../monitor/lib/background-jobs');
+const { ownerStepLineOf } = require('../monitor/lib/owner-steps');
+const { NO_STEP_MARKER } = require('../monitor/lib/owner-steps-data');
 const turn = require('../monitor/lib/transcript-turn');
 
 const SERVER_CHECK_MS = 250;
@@ -135,19 +141,21 @@ const turnFacts = (event, entries) => {
   const textQuestion = questionLineOf(lastText);
   const fromText = textQuestion && !wrapUpAsks.some((ask) => sameQuestion(ask, textQuestion)) ? textQuestion : '';
   const question = fromText || (asked ? `${asked.name}: ${askedText(asked).slice(0, 120) || 'a question to the owner'}` : '');
-  return { question, questionText: fromText || (asked ? askedText(asked) : ''), cardMade };
+  return { question, questionText: fromText || (asked ? askedText(asked) : ''), cardMade, lastText };
 };
 // AskUserQuestion: { questions: [{ question }] } (or an older { question })
 const askedText = (use) => { const input = use.input || {}; return String(input.question || (Array.isArray(input.questions) && input.questions[0] && input.questions[0].question) || input.ask || ''); };
 
 const questionText = (question) => `Your message asks the owner a question ("${question.replace(/"/g, '\'')}") but no decision or user-action card was made in this turn. The owner follows the monitor, not the chat: create the card now (monitor_decision_create for a choice, monitor_user_action_open for a step or a typed answer), then end the turn. If the question is not for the owner, or an open card already asks it, just end the turn.`;
 
+const stepText = (step) => `Your message asks the owner to do a step by hand (${step.replace(/"/g, '\'')}) but no user-action card was made in this turn. The owner follows the monitor, not the chat: open one with monitor_user_action_open, then end the turn. If it is not a step for the owner, end the turn; add ${NO_STEP_MARKER} to the message to silence this.`;
+
 // ---- loop guard: what was already said -----------------------------------------------------------------------------------
 const nudgesFile = (config) => path.join(config.stateDir, 'hook-nudges.json');
 const hashOf = (text) => crypto.createHash('sha1').update(String(text)).digest('hex').slice(0, 16);
 
 const takeNudges = (config, sessionId, wanted) => {
-  const given = { requests: [], watcher: false, question: false };
+  const given = { requests: [], watcher: false, question: false, step: false };
   const nowMs = Date.now();
   updateJson(nudgesFile(config), (nudges) => {
     nudges.requests = nudges.requests || {};
@@ -161,6 +169,10 @@ const takeNudges = (config, sessionId, wanted) => {
     if (wanted.question) {
       const key = hashOf(wanted.question);
       if (!session.questions.includes(key)) { session.questions = [...session.questions, key].slice(-KEEP_QUESTIONS); given.question = true; }
+    }
+    if (wanted.step) { // shares the per-session list of already-nudged texts with questions; the "step:" prefix keeps the hashes apart
+      const key = hashOf(`step:${wanted.step}`);
+      if (!session.questions.includes(key)) { session.questions = [...session.questions, key].slice(-KEEP_QUESTIONS); given.step = true; }
     }
     nudges.sessions[sessionId] = { ...session, at };
   }, {}, { onCorrupt: 'reset' });
@@ -213,10 +225,12 @@ const onStop = async (config, event) => {
   const fresh = leftToWatcher(watcher, Date.now());
   const pending = pendingRequests(config).filter((row) => !fresh(row));
   const watcherWanted = watcherMissing(watcher) && await serverListening(config.port);
-  const { question, questionText: asks, cardMade } = turnFacts(event, turn.currentTurn(turn.parseLines(tail())));
+  const { question, questionText: asks, cardMade, lastText } = turnFacts(event, turn.currentTurn(turn.parseLines(tail())));
   const unanswered = question && !cardMade && !openCardAsks({ backlogDir: config.backlogDir, stateDir: config.stateDir }, asks || question);
-  const wanted = { requests: pending.map((row) => row.id), watcher: watcherWanted, question: unanswered ? question : '' };
-  if (!wanted.requests.length && !wanted.watcher && !wanted.question) return;
+  const stepLine = !config.ownerSteps.enabled || cardMade || unanswered ? '' : ownerStepLineOf(lastText, config.ownerSteps);
+  const step = stepLine && !openCardAsks({ backlogDir: config.backlogDir, stateDir: config.stateDir }, stepLine.replace(/`/g, '')) ? stepLine : '';
+  const wanted = { requests: pending.map((row) => row.id), watcher: watcherWanted, question: unanswered ? question : '', step };
+  if (!wanted.requests.length && !wanted.watcher && !wanted.question && !wanted.step) return;
   const given = takeNudges(config, event.session_id || 'session', wanted);
   const reasons = [];
   if (given.requests.length) {
@@ -225,6 +239,7 @@ const onStop = async (config, event) => {
   }
   if (given.watcher) reasons.push(watcherText(watcher));
   if (given.question) reasons.push(questionText(wanted.question));
+  if (given.step) reasons.push(stepText(wanted.step));
   if (reasons.length) say({ decision: 'block', reason: reasons.join('\n\n') });
 };
 

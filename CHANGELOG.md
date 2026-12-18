@@ -2,6 +2,12 @@
 
 All notable changes. Versions follow [semantic versioning](https://semver.org); while the version is below 1.0 a minor release may change behaviour.
 
+## 0.2.32 (2026-12-18)
+
+### Added
+
+- The Stop hook also catches a step asked of the owner as an instruction (not a question) with no card: a line that starts with a verb such as open, click, run, review, type (or the Arabic equivalents), or a shell code block. Conditions, suggestions, past tense and the agent's own plans, code, quotes and tables are skipped. Silence one message with `<!-- no-owner-step -->`, or the whole check with `"ownerSteps": false` in `.claude/monitor.json`. The word lists live in `plugin/monitor/lib/owner-steps-data.js`.
+
 ## 0.2.31 (2026-12-14)
 
 ### Fixed

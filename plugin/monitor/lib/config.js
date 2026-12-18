@@ -133,6 +133,23 @@ const isInside = (root, target) => target === root || target.startsWith(`${root}
 // A root that is the home folder or the disk root would make every process and folder below it "part of the project".
 const isTooWideRoot = (root) => root === path.parse(root).root || root === path.resolve(os.homedir());
 
+// ownerSteps: false, true, or { enabled, verbs: { ar, en }, skipVerbs: { ar, en } }. "verbs" are added to the built-in step verbs,
+// "skipVerbs" are removed from them. A wrong shape is an error, never a silently disabled or widened check.
+const ownerStepsOf = (value, file) => {
+  const fail = (what) => { throw new MonitorConfigError(`${file}: "ownerSteps${what}`); };
+  if (value === undefined || typeof value === 'boolean') return { enabled: value !== false, verbs: {}, skipVerbs: {} };
+  if (!value || typeof value !== 'object' || Array.isArray(value)) fail('" must be true, false or an object');
+  if (value.enabled !== undefined && typeof value.enabled !== 'boolean') fail('.enabled" must be true or false');
+  const wordLists = (lists, field) => {
+    if (lists === undefined) return {};
+    const isWordList = (list) => Array.isArray(list) && list.length > 0 && list.every((word) => typeof word === 'string' && word.trim());
+    const valid = lists && typeof lists === 'object' && !Array.isArray(lists) && Object.keys(lists).every((language) => ['ar', 'en'].includes(language) && isWordList(lists[language]));
+    if (!valid) fail(`.${field}" must be { "ar": [...], "en": [...] } with non-empty lists of words`);
+    return Object.fromEntries(Object.entries(lists).map(([language, words]) => [language, words.map((word) => word.trim())]));
+  };
+  return { enabled: value.enabled !== false, verbs: wordLists(value.verbs, 'verbs'), skipVerbs: wordLists(value.skipVerbs, 'skipVerbs') };
+};
+
 const scriptList = (value, fallback, file, field) => {
   if (value === undefined) return fallback;
   if (!Array.isArray(value) || value.some((entry) => typeof entry !== 'string' || !entry.trim())) throw new MonitorConfigError(`${file}: "janitor.${field}" must be a list of names`);
@@ -292,6 +309,9 @@ const normalize = (raw, file, explicit) => {
       disposableIgnored: [...new Set([...DEFAULT_DISPOSABLE_IGNORED, ...scriptList(raw.janitor?.disposableIgnored, [], file, 'disposableIgnored')])],
     },
     requests: { staleAfterHours: staleAfterHours(raw.requests?.staleAfterHours, file) },
+    // the session guard's "step asked of the owner with no card" check (lib/owner-steps.js); false, or { "enabled": false }, turns it off.
+    // "verbs" ({ ar, en }) are added to the built-in step verbs, "skipVerbs" are removed from them
+    ownerSteps: ownerStepsOf(raw.ownerSteps, file),
     // the header's internet-connection icon (a ping to 1.1.1.1 every 10 s, lib/net-ping.js); false, or { "enabled": false }, turns it off
     net: { enabled: raw.net !== false && raw.net?.enabled !== false },
     usage: {

@@ -150,7 +150,7 @@ test('SG7: no false alarms: statements, questions inside code or quotes, a URL q
     'Done.\n```\nwhat?\n```',
     '> did the owner ask why?\nAll good.',
     'Link: https://example.com/page?',
-    'Run `which node?` later.',
+    'Ran `which node?` earlier.',
   ];
   for (const message of quiet) {
     const file = writeTranscript(project, text(message));
@@ -358,4 +358,111 @@ test('SG21: closeGateJobs closes the MAIN gate row as done or failed when the ga
   const row = readJson(path.join(project.stateDir, 'agents.json'))['job-gate-main-mon12345'];
   assert.equal(row.status, 'failed');
   assert.equal(closeGateJobs(config, 'MAIN', true).length, 0, 'a closed row is not touched again');
+});
+
+// ---- steps asked of the owner without a card (0.2.32) ----
+const stepBlocked = (project, message, event = {}) => {
+  const file = writeTranscript(project, text(message));
+  return fire(project, { hook_event_name: 'Stop', transcript_path: file, ...event }).output;
+};
+const stepProject = (config) => { const project = makeProject({ config }); aliveWatcher(project); return project; };
+
+test('SG22: an instruction to the owner with no card blocks once, names the line and the marker', () => {
+  const project = stepProject();
+  const blocked = stepBlocked(project, 'Reviewed the inbox.\n- Open each alert and hide the closed place.');
+  assert.equal(blocked.decision, 'block');
+  assert.match(blocked.reason, /Open each alert/);
+  assert.match(blocked.reason, /monitor_user_action_open/);
+  assert.match(blocked.reason, /no-owner-step/);
+  assert.equal(stepBlocked(project, 'Reviewed the inbox.\n- Open each alert and hide the closed place.'), null, 'the same step once');
+  assert.equal(stepBlocked(stepProject(), 'تمام.\nافتح التطبيق وراجع الإعدادات').decision, 'block', 'Arabic');
+  assert.equal(stepBlocked(stepProject(), '1. **شغِّل** السيرفر من جديد').decision, 'block', 'marks and bold are ignored');
+  const steps = [
+    'سيب الماك صاحي', 'خلّي الماك صاحي', 'ادخل على الإعدادات وفعّل الخاصية', 'اضغطي على الزر', 'Press save when ready', 'Go to settings and enable it',
+    'Please open the admin and press save', 'You need to run the migration by hand', 'دلوقتي افتح الأدمن', 'ثم افتح الأدمن', 'محتاج منك تفتح الأدمن',
+    '- [ ] Open the admin and save', '- [x] Open the admin and save', 'Now, first open the admin', 'افتح الأدمن واضغط حفظ', 'عايزك تفتح الأدمن وتضغط حفظ', 'لازم تفتح الأدمن وتضغط حفظ', 'ياريت تفتح الأدمن',
+    'Run the migration now.', 'Open the admin now and press save', 'Keep the Mac awake until the deploy is done', 'Restart the app when the build is finished',
+    'Check that the banner is visible on the home page', 'Open the page and confirm the price is correct', 'Type the code that was sent to your phone',
+    'افتح الصفحة واتأكد ان السعر صح', 'افتح الأدمن دلوقتي وتمام كده', 'Run this: npm test', 
+  ];
+  assert.equal(stepBlocked(stepProject(), 'تمام.\n```bash\ncaffeinate -d\n```').decision, 'block', 'a bare acknowledgement before a shell block is not narration');
+  for (const step of steps) assert.equal(stepBlocked(stepProject(), `Status ok.\n${step}`).decision, 'block', step);
+});
+
+test('SG22b: a card made in the turn, or an open card that covers the step, clears it', () => {
+  const made = stepProject();
+  const file = writeTranscript(made, toolUse('mcp__plugin_agentdesk_monitor__monitor_user_action_open', { title: 'x' }), text('Open the settings page and enable it.'));
+  assert.equal(fire(made, { hook_event_name: 'Stop', transcript_path: file }).output, null);
+  const covered = stepProject();
+  fs.mkdirSync(covered.stateDir, { recursive: true });
+  fs.writeFileSync(path.join(covered.stateDir, 'user-actions.json'), JSON.stringify([{ id: 'a1', title: 'Open the settings page and enable it', status: 'open' }]));
+  assert.equal(stepBlocked(covered, 'Open the settings page and enable it.'), null);
+});
+
+test('SG23: no false alarms: code, quotes, conditions, suggestions, past tense and own plans', () => {
+  const project = stepProject();
+  const quiet = [
+    'Done.\n```js\nopen the door\n```',
+    'Use `run the tests` here.',
+    '> Open the inbox now\nAll good.',
+    '| Open | the | file |',
+    'لو احتجته افتحه',
+    'if you need it, open it later',
+    'جرّب تفتح الصفحة',
+    'ممكن تفتح الصفحة',
+    'فتحت الصفحة وراجعت كل حاجة',
+    'هفتح الملف وهشغّل الاختبارات',
+    "I opened the page and ran the tests",
+    "I'll run the tests now",
+    'Opened the file and fixed it',
+    'Open.',
+    'Done.\n```\nplain output\n```',
+    'Open questions: none.', 'Open issues remain in the backlog (3).', 'Open PRs: 2', 'Open source options checked: none fit.', '## Review findings',
+    'Review verdict: PASS', 'Review: two findings, both fixed.', 'Run time dropped from 9s to 3s.', 'Run 3 of 5 passed.', 'Type errors fixed in 3 files.',
+    'Type check passes.', 'Click handler fixed; type narrowing added.', 'راجع الوكيل التغيير ووافق عليه', 'شغل الوكيل انتهى', 'اختار المالك الخيار ب',
+    'Check passed on all 40 tests.', 'Set up is complete.', 'Copy updated in 3 pages.', 'Save button now works.', 'Install size dropped by 20%.',
+    'Restart was not needed.', 'Enable flag defaults to on.', 'Keep in mind the cache is 15 minutes.', 'Go build passes.', 'Select menu fixed on mobile.',
+    'Enter key now submits the form.', 'Type safety improved.', 'Paste handling fixed.', 'Tap targets are now 44px.', 'Review complete: PUSH.', 'Run finished in 9s.',
+    'Open cards: 2 decisions.', 'نزل الإصدار الجديد على السيرفر.', 'نزل عدد الأخطاء من 9 إلى 2.', 'ثبت أن المشكلة من الكاش.', 'خلي بالك إن الكاش 15 دقيقة.',
+    'شغل المراجعة خلص.', 'شغل تمام.', 'راجع التقرير جاهز على المونتر.', 'احفظ تم بنجاح.', 'اقفل الكارت اتقفل.',
+    'Review agent returned FIX with 4 findings.', 'Run log attached below.', 'Install step skipped on CI.', 'Restart count stays at 0.', 'Set by the owner on the monitor.',
+    'شغل البوابة لسه مكملش.', 'Keep in mind the deploy is manual.',
+    'The command:\n```bash\nnpm test\n```', 'Gate log:\n```bash\nnpm test\n```', 'What I executed:\n```bash\nnpm test\n```', 'نفّذت:\n```bash\nnpm test\n```',
+    'Deploy steps the script performs:\n```bash\nnpm test\n```',
+    'First check passed, second failed.', 'Next review is scheduled after the merge.', 'Also check passes on CI.',
+    'وبعد ذلك النتيجة:\n```bash\nnpm test\n```', 'الأمر المستخدم هناك:\n```bash\nnpm test\n```', 'Here is what the deploy script does for your server:\n```bash\nnpm test\n```',
+    'I ran this:\n```bash\nnpm test\n```', 'شغّلت الأمر ده:\n```bash\nnpm test\n```', 'The gate command is:\n```sh\nnpm test\n```\nI will run it',
+  ];
+  for (const message of quiet) assert.equal(stepBlocked(project, message), null, message);
+});
+
+test('SG24: a shell block (or a block after a step line) is a step; the marker silences a message', () => {
+  assert.match(stepBlocked(stepProject(), 'Here you go.\n```bash\nsudo pmset -a disablesleep 1\n```').reason, /pmset/);
+  assert.match(stepBlocked(stepProject(), 'Run this:\n```\nnpm run build\n```').reason, /npm run build/);
+  assert.match(stepBlocked(stepProject(), 'Here you go:\n  ~~~bash\n  make install\n  ~~~').reason, /make install/, 'indented ~~~ fence');
+  assert.match(stepBlocked(stepProject(), 'Run this command:\n```bash\nnpm test\n```').reason, /npm test/, 'a step line before a block is not narration');
+  assert.match(stepBlocked(stepProject(), 'Here you go:\n```console\n$ make install\n```').reason, /make install/);
+  assert.match(stepBlocked(stepProject(), 'Paste this in the terminal:\n```\nmake install\n```').reason, /make install/);
+  assert.equal(stepBlocked(stepProject(), 'Open the settings page and enable it.\n<!-- no-owner-step -->'), null);
+  assert.equal(stepBlocked(stepProject(), '```sh\nls\n```\n<!-- no-owner-step -->'), null);
+});
+
+test('SG25: "ownerSteps": false (or enabled: false) turns the check off; "verbs" add to the built-ins, "skipVerbs" remove from them', () => {
+  assert.equal(stepBlocked(stepProject({ ownerSteps: false }), 'Open the settings page and enable it.'), null);
+  assert.equal(stepBlocked(stepProject({ ownerSteps: { enabled: false } }), 'Open the settings page and enable it.'), null);
+  const custom = stepProject({ ownerSteps: { verbs: { en: ['reboot'] }, skipVerbs: { en: ['open'] } } });
+  assert.equal(stepBlocked(custom, 'Open the settings page.'), null);
+  assert.equal(stepBlocked(custom, 'Reboot the machine now.').decision, 'block');
+  assert.equal(stepBlocked(custom, 'Run the migration now.').decision, 'block', 'built-ins stay');
+});
+
+test('SG26: ownerSteps config errors are loud, and ownerStepLineOf accepts null options', () => {
+  const { ownerStepLineOf } = require(path.join(PLUGIN_DIR, 'monitor', 'lib', 'owner-steps'));
+  assert.equal(ownerStepLineOf('Open the admin page', null), 'Open the admin page');
+  assert.equal(ownerStepLineOf(null, null), '');
+  const { loadConfig } = require(path.join(PLUGIN_DIR, 'monitor', 'lib', 'config'));
+  for (const bad of ['yes', 5, [], { enabled: 'no' }, { verbs: { en: [] } }, { verbs: ['open'] }, { skipVerbs: { fr: ['x'] } }, { verbs: { en: [''] } }]) {
+    const project = makeProject({ config: { ownerSteps: bad } });
+    assert.throws(() => loadConfig({ cwd: project.root, env: { CLAUDE_PROJECT_DIR: project.root } }), /ownerSteps/, JSON.stringify(bad));
+  }
 });

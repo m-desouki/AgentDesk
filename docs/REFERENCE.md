@@ -78,6 +78,9 @@ Only the two lanes `fast` and `full` are allowed.
 | Key | Type | Default | Example | Meaning |
 | --- | --- | --- | --- | --- |
 | `requests.staleAfterHours` | number above 0 | `6` | `12` | A click left unanswered this long is listed as stale and stops blocking its card: a new click replaces it |
+| `ownerSteps` | boolean or object | `true` | `false` | The Stop hook's check for a step asked of the owner as an instruction with no card. `false` or `{ "enabled": false }` turns it off |
+| `ownerSteps.verbs` | `{ "ar": [...], "en": [...] }` | none | `{ "en": ["reboot"] }` | Verbs added to the built-in step verbs (a line's first word must be one of them) |
+| `ownerSteps.skipVerbs` | `{ "ar": [...], "en": [...] }` | none | `{ "en": ["keep"] }` | Built-in step verbs that never count in this project |
 | `usage.enabled` | boolean | `true` | `false` | Count tokens per model |
 | `usage.pricesFile` | path | none | `"prices.json"` | A local price file in LiteLLM's format, for a cost estimate ([USAGE.md](USAGE.md)) |
 | `pricing` | `false`, or an object | `{}` (the built-in list prices) | `{ "claude-opus-5-5": { "input": 4, "output": 20, "cacheWrite": 5, "cacheRead": 0.2 } }` | Prices for the cost estimate, in US dollars per million tokens, per model id. An entry replaces the built-in price of that model or adds a model; all four numbers are required. `false` turns the estimate off. Wins over `usage.pricesFile` |
