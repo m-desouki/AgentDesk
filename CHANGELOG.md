@@ -2,6 +2,13 @@
 
 All notable changes. Versions follow [semantic versioning](https://semver.org); while the version is below 1.0 a minor release may change behaviour.
 
+## 0.2.36 (2026-12-19)
+
+### Fixed
+
+- The Stop hook's "question or step with no card" check no longer flags a line a card already covers when that card was opened in an earlier turn (or closed in this one). A line counts as covered when a phrase quoted in it («…», "…", “…” or backticks) is in a card's title, text or saved explanation, when a version or id quoted in it is in a card, when it names an open card's id, or when it (or a line next to it) says a card exists and an open card was opened or changed in the last 12 hours. Matching a card's title works as before.
+- A question inside «…», "…", “…" or backticks (a check name such as «Is the pin in place?») no longer counts as a question to the owner. A real question on the same line still does.
+
 ## 0.2.35 (2026-12-19)
 
 ### Fixed

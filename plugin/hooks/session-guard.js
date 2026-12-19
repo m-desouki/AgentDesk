@@ -12,8 +12,10 @@
 //                         click within seconds, so blocking on it only raced the watcher: 2026-11-28);
 //                       - no button watcher is alive while the monitor server runs (at most once per 30 minutes a session);
 //                       - the last message asks the owner a question (a line ending in ? or the Arabic question mark, or an
-//                         AskUserQuestion call) and no decision / user-action card was made in this turn, and no open card
-//                         already asks it (each question once). A question asked through the host app's wrap-up tool
+//                         AskUserQuestion call) and no decision / user-action card was made in this turn, and no card
+//                         covers it (each question once; lib/question-cards.js cardCovers: same title, a quoted phrase in a
+//                         card, the card's id, or "card" said next to it while an open card is under 12 hours old, 0.2.36).
+//                         A question inside «…», "…", “…" or `…` does not count. A question asked through the host app's wrap-up tool
 //                         (mcp__ccd_turn__wrap_up "ask") is the app's own question box and does not count (0.2.1).
 //                     - the last message tells the owner to do a step by hand (a line starting with an imperative verb such as
 //                       open / click / run / review / type or its Arabic equivalents, or a shell code block; lib/owner-steps.js) and
@@ -37,7 +39,7 @@ const { ageHours } = require('../monitor/lib/open-requests');
 const { verdictLine } = require('../monitor/lib/watch-verdict');
 const { askIssued } = require('../monitor/lib/issued-check');
 const { watcherStatus, watcherMissing } = require('../monitor/lib/watcher-heartbeat');
-const { sameQuestion, openCardAsks } = require('../monitor/lib/question-cards');
+const { sameQuestion, cardCovers } = require('../monitor/lib/question-cards');
 const { recordJob, settleJobs, hasWorkingJobs } = require('../monitor/lib/background-jobs');
 const { ownerStepLineOf } = require('../monitor/lib/owner-steps');
 const { NO_STEP_MARKER } = require('../monitor/lib/owner-steps-data');
@@ -117,13 +119,15 @@ const ASK_TOOL = /^AskUserQuestion$/;
 const WRAP_UP_TOOL = /(?:^|__)wrap_up$/;
 
 // The first line of the text that asks something: it ends in ? or the Arabic question mark once markdown, quotes and brackets are stripped.
-// Code blocks, quoted lines and table rows do not count.
+// Code blocks, quoted lines and table rows do not count, nor a question inside «…», "…", “…” or `…` (a quoted title such as
+// «Is the pin in place?» is a name, not a question to the owner: 0.2.36).
+const QUOTED_SPANS = /«[^»\n]*»|“[^”\n]*”|"[^"\n]*"|`[^`\n]*`/g;
 const questionLineOf = (text) => {
-  const withoutCode = String(text || '').replace(/```[\s\S]*?```/g, '').replace(/`[^`\n]*`/g, '');
+  const withoutCode = String(text || '').replace(/(```|~~~)[\s\S]*?\1/g, '');
   for (const raw of withoutCode.split('\n')) {
     const line = raw.trim();
     if (!line || line.startsWith('>') || line.startsWith('|')) continue;
-    const bare = line.replace(/[\s*_)\]»"'”’.:!]+$/u, '');
+    const bare = line.replace(QUOTED_SPANS, ' ').replace(/[\s*_)\]»"'”’.:!\u060C,;-]+$/u, '');
     if (/[?\u061F]$/.test(bare) && !/https?:\/\/\S*\?$/.test(bare)) return line.slice(0, 160);
   }
   return '';
@@ -142,6 +146,11 @@ const turnFacts = (event, entries) => {
   const fromText = textQuestion && !wrapUpAsks.some((ask) => sameQuestion(ask, textQuestion)) ? textQuestion : '';
   const question = fromText || (asked ? `${asked.name}: ${askedText(asked).slice(0, 120) || 'a question to the owner'}` : '');
   return { question, questionText: fromText || (asked ? askedText(asked) : ''), cardMade, lastText };
+};
+// When the current turn started: the timestamp of the owner's prompt that opened it (0 when the transcript has none).
+const turnStartMs = (entries) => {
+  for (let i = entries.length - 1; i >= 0; i--) if (turn.startsTurn(entries[i])) return Date.parse(entries[i].timestamp || '') || 0;
+  return 0;
 };
 // AskUserQuestion: { questions: [{ question }] } (or an older { question })
 const askedText = (use) => { const input = use.input || {}; return String(input.question || (Array.isArray(input.questions) && input.questions[0] && input.questions[0].question) || input.ask || ''); };
@@ -225,10 +234,14 @@ const onStop = async (config, event) => {
   const fresh = leftToWatcher(watcher, Date.now());
   const pending = pendingRequests(config).filter((row) => !fresh(row));
   const watcherWanted = watcherMissing(watcher) && await serverListening(config.port);
-  const { question, questionText: asks, cardMade, lastText } = turnFacts(event, turn.currentTurn(turn.parseLines(tail())));
-  const unanswered = question && !cardMade && !openCardAsks({ backlogDir: config.backlogDir, stateDir: config.stateDir }, asks || question);
+  const entries = turn.parseLines(tail());
+  const { question, questionText: asks, cardMade, lastText } = turnFacts(event, turn.currentTurn(entries));
+  // a card made in an earlier turn, or closed in this one, covers the line too (0.2.36)
+  const dirs = { backlogDir: config.backlogDir, stateDir: config.stateDir };
+  const covers = (line) => cardCovers(dirs, line, { message: lastText, sinceMs: turnStartMs(entries) });
+  const unanswered = question && !cardMade && !covers(asks || question);
   const stepLine = !config.ownerSteps.enabled || cardMade || unanswered ? '' : ownerStepLineOf(lastText, config.ownerSteps);
-  const step = stepLine && !openCardAsks({ backlogDir: config.backlogDir, stateDir: config.stateDir }, stepLine.replace(/`/g, '')) ? stepLine : '';
+  const step = stepLine && !covers(stepLine) ? stepLine : '';
   const wanted = { requests: pending.map((row) => row.id), watcher: watcherWanted, question: unanswered ? question : '', step };
   if (!wanted.requests.length && !wanted.watcher && !wanted.question && !wanted.step) return;
   const given = takeNudges(config, event.session_id || 'session', wanted);

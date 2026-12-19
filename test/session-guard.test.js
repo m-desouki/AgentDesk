@@ -466,3 +466,72 @@ test('SG26: ownerSteps config errors are loud, and ownerStepLineOf accepts null 
     assert.throws(() => loadConfig({ cwd: project.root, env: { CLAUDE_PROJECT_DIR: project.root } }), /ownerSteps/, JSON.stringify(bad));
   }
 });
+
+// ---- cards opened in an earlier turn, and quoted questions (0.2.36) ----
+const hoursAgo = (hours) => new Date(Date.now() - hours * 3600 * 1000).toISOString();
+const withActions = (actions, config) => {
+  const project = stepProject(config);
+  fs.mkdirSync(project.stateDir, { recursive: true });
+  fs.writeFileSync(path.join(project.stateDir, 'user-actions.json'), JSON.stringify(actions));
+  return project;
+};
+
+test('SG27: a step whose card was opened in an earlier turn is covered: quoted phrase, distinctive token, card id, or "card" said next to a recent card', () => {
+  const release = { rel: { id: 'rel', title: 'Approve the release', detail: 'Type «ship 4.5.6» in the chat to approve', status: 'open', createdAt: hoursAgo(30) } };
+  assert.equal(stepBlocked(withActions(release), 'Build is ready.\nType «ship 4.5.6» to approve.'), null, 'the quoted text is in the card');
+  assert.equal(stepBlocked(withActions(release), 'Build is ready.\nType «go 4.5.6» to approve.'), null, 'the version alone picks the card');
+  const arabic = { pub: { id: 'pub', title: 'الموافقة على نشر الإصدار الجديد', status: 'open', createdAt: hoursAgo(2) } };
+  assert.equal(stepBlocked(withActions(arabic), 'الإصدار جاهز.\nاكتب «انشر 7.8.9» عشان أكمل، وعملت لده كارت على المونيتور.'), null, 'the message says a card exists and one is recent');
+  assert.equal(stepBlocked(withActions(arabic), 'الإصدار جاهز.\nاكتب «انشر 7.8.9» عشان أكمل.\nالكارت على المونيتور.'), null, 'the card line may follow the step');
+  const byId = makeProject({ files: { 'backlog/decisions/decision-5 - Plan.md': "---\nid: decision-5\ntitle: Pick a layout\nstatus: proposed\n---\n\nbody\n" } });
+  aliveWatcher(byId);
+  assert.equal(stepBlocked(byId, 'Plan written.\nReview the options in decision-5 and pick one.'), null, 'the line names the open card');
+  const detailed = withActions({});
+  fs.writeFileSync(path.join(detailed.stateDir, 'details.json'), JSON.stringify({ 'decision-9': { summary: 'Reply «keep both» to keep the two pages' } }));
+  fs.mkdirSync(path.join(detailed.root, 'backlog', 'decisions'), { recursive: true });
+  fs.writeFileSync(path.join(detailed.root, 'backlog', 'decisions', 'decision-9 - Pages.md'), "---\nid: decision-9\ntitle: Merge the pages\nstatus: proposed\n---\n");
+  assert.equal(stepBlocked(detailed, 'Type «keep both» if you agree.'), null, 'the quoted text is in the card\'s saved explanation');
+});
+
+test('SG27b: real steps are still caught: no card, an unrelated old card, a closed card, or "card" said with no recent card', () => {
+  assert.equal(stepBlocked(stepProject(), 'الإصدار جاهز.\nاكتب «انشر 1.2.3» عشان أكمل').decision, 'block', 'a typed OK with no card at all');
+  const old = { old: { id: 'old', title: 'Renew the domain', status: 'open', createdAt: hoursAgo(20) } };
+  assert.equal(stepBlocked(withActions(old), 'Build is ready.\nType «ship 9.9.9» to approve.').decision, 'block', 'an unrelated card');
+  assert.equal(stepBlocked(withActions(old), 'Build is ready.\nType «ship 9.9.9» to approve; the card is on the monitor.').decision, 'block', 'says "card" but none is recent');
+  const done = { rel: { id: 'rel', title: 'Approve the release', detail: 'Type «ship 4.5.6»', status: 'done', createdAt: hoursAgo(3), doneAt: hoursAgo(2) } };
+  assert.equal(stepBlocked(withActions(done), 'Build is ready.\nType «ship 4.5.6» to approve.').decision, 'block', 'a card closed in an earlier turn');
+  const shortPhrase = { x: { id: 'x', title: 'Rotate the logs', detail: 'run ls first', status: 'open', createdAt: hoursAgo(30) } };
+  assert.equal(stepBlocked(withActions(shortPhrase), 'Run `ls` in the folder and paste the list.').decision, 'block', 'a short quoted phrase is not matched by chance');
+});
+
+test('SG27c: a card closed in this turn covers the step; the turn starts at the owner\'s prompt', () => {
+  const project = withActions({ key: { id: 'key', title: 'Open the billing page and renew the key', status: 'done', createdAt: hoursAgo(5), doneAt: new Date(Date.now() - 1000).toISOString() } });
+  const file = path.join(project.root, 'transcript.jsonl');
+  const entries = [
+    { type: 'user', timestamp: new Date(Date.now() - 60000).toISOString(), message: { role: 'user', content: 'done, renewed it' } },
+    { type: 'assistant', timestamp: new Date().toISOString(), message: { role: 'assistant', content: text('Thanks.\nOpen the billing page and renew the key there too.') } },
+  ];
+  fs.writeFileSync(file, entries.map((entry) => JSON.stringify(entry)).join('\n') + '\n');
+  assert.equal(fire(project, { hook_event_name: 'Stop', transcript_path: file }).output, null);
+  entries[0].timestamp = new Date(Date.now() + 60000).toISOString(); // the card was closed before this turn
+  fs.writeFileSync(file, entries.map((entry) => JSON.stringify(entry)).join('\n') + '\n');
+  assert.equal(fire(project, { hook_event_name: 'Stop', transcript_path: file }).output.decision, 'block');
+});
+
+test('SG28: a question inside «…», "…", “…" or backticks is a name, not a question to the owner; a real question still blocks', () => {
+  const quiet = [
+    'Checks passed: «هل تحرّك موقع المكان؟» and «هل يوجد تطبيق؟».',
+    'الفحص «هل يوجد تطبيق؟»',
+    '- `هل يوجد تطبيق؟`',
+    'The check "Is the pin in place?" passed.',
+    'Renamed the test to “Does the page load?”',
+    'Done.\n~~~\nwhat?\n~~~',
+  ];
+  for (const message of quiet) assert.equal(stepBlocked(stepProject(), message), null, message);
+  const asking = ['تحب أعمل الخطوة دي؟', 'Should I run "make release" now?', '«هل يوجد تطبيق؟» فشل، تحب أصلحه؟', 'Which one: «A» or «B»?'];
+  for (const message of asking) {
+    const blocked = stepBlocked(stepProject(), `Status ok.\n${message}`);
+    assert.equal(blocked && blocked.decision, 'block', message);
+    assert.match(blocked.reason, /monitor_decision_create/, message);
+  }
+});

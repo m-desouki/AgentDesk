@@ -1,6 +1,11 @@
-// Does an open card already ask this question? For the session guard's "question with no card" check. No dependencies.
-// The open cards are the decisions whose status is not closed (backlog/decisions) and the open user actions
-// (<state>/user-actions.json). Two texts ask the same thing when most of the shorter one's words are in the other.
+// Does a card already cover this question or step? For the session guard's "question / step with no card" checks. No dependencies.
+// The cards are the decisions whose status is not closed (backlog/decisions) and the open user actions (<state>/user-actions.json),
+// plus those closed in the current turn. A line is covered (cardCovers) when
+//   - a card's title asks the same thing: most of the shorter text's words are in the other (sameQuestion);
+//   - a phrase quoted in the line («…», "…", “…” or `…`) is in a card's title or text, or asks the same as its title, or one of
+//     its distinctive tokens (with a digit, 3+ characters: a version, an id) is in a card's text;
+//   - the line or a line next to it names an open card's id, or it says a card exists (the word "card" in English or Arabic, CARD_WORDS) and an open
+//     card was opened or changed in the last RECENT_CARD_HOURS hours (the card was made in an earlier turn).
 const fs = require('fs');
 const path = require('path');
 const { isClosedStatus } = require('./decisions');
@@ -8,11 +13,20 @@ const { isClosedStatus } = require('./decisions');
 const MIN_SHARED_WORDS = 2;
 const MIN_SHARED_SHARE = 0.6;
 const MAX_DECISION_FILES = 400;
+const RECENT_CARD_HOURS = 12;
+const MIN_PHRASE_CHARS = 6; // shorter quoted phrases ("ok", `ls`) are found in unrelated card texts by chance
+const CARD_WORDS = /(?:^|[^\p{L}])(?:cards?|\u0643\u0627\u0631\u062A|\u0627\u0644\u0643\u0627\u0631\u062A|\u0628\u0637\u0627\u0642[\u0629\u0647]|\u0627\u0644\u0628\u0637\u0627\u0642[\u0629\u0647])(?![\p{L}])/iu;
+const QUOTED = /«([^»\n]+)»|“([^”\n]+)”|"([^"\n]+)"|`([^`\n]+)`/g;
 
 // Words of two letters or more, lowercased; Arabic diacritics and tatweel are dropped, alef forms are folded.
 const wordsOf = (text) => new Set((String(text || '').toLowerCase()
   .replace(/[\u064B-\u0652\u0640]/g, '').replace(/[\u0623\u0625\u0622]/g, '\u0627').replace(/\u0649/g, '\u064A').replace(/\u0629/g, '\u0647')
   .match(/[\p{L}\p{N}]{2,}/gu) || []));
+
+// The same folding as a whole string, spaces collapsed: for "is this phrase in that text".
+const foldText = (text) => String(text || '').toLowerCase()
+  .replace(/[\u064B-\u0652\u0640]/g, '').replace(/[\u0623\u0625\u0622]/g, '\u0627').replace(/\u0649/g, '\u064A').replace(/\u0629/g, '\u0647')
+  .replace(/\s+/g, ' ').trim();
 
 const sameQuestion = (one, other) => {
   const a = wordsOf(one);
@@ -26,28 +40,92 @@ const sameQuestion = (one, other) => {
 
 const frontField = (front, key) => ((new RegExp(`^${key}:[ \\t]*(.*)$`, 'm').exec(front) || [])[1] || '').trim().replace(/^(['"])(.*)\1$/, '$2');
 
-const openDecisionTitles = (backlogDir) => {
+const mtimeMs = (file) => { try { return fs.statSync(file).mtimeMs; } catch { return 0; } };
+const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
+
+// The explanation saved for a card (details.json): its summary, option labels and recommendation.
+const detailsTextOf = (details, id) => {
+  const entry = details && typeof details === 'object' ? details[id] : null;
+  if (!entry || typeof entry !== 'object') return '';
+  return [entry.title, entry.summary, entry.recommendation, ...(Array.isArray(entry.options) ? entry.options.map((o) => `${o && o.label} ${o && o.effect}`) : [])].filter(Boolean).join('\n');
+};
+
+// Decisions: { id, title, text, atMs, open }; a closed one only when its file changed at or after sinceMs (closed this turn).
+const decisionCards = (backlogDir, details, sinceMs) => {
   const dir = path.join(backlogDir, 'decisions');
   let names = [];
   try { names = fs.readdirSync(dir).filter((name) => name.toLowerCase().endsWith('.md')).slice(-MAX_DECISION_FILES); } catch { return []; }
-  const titles = [];
+  const cards = [];
   for (const name of names) {
+    const file = path.join(dir, name);
     let text = '';
-    try { text = fs.readFileSync(path.join(dir, name), 'utf8'); } catch { continue; }
+    try { text = fs.readFileSync(file, 'utf8'); } catch { continue; }
     const front = (/^---\n([\s\S]*?)\n---/.exec(text) || [])[1] || '';
-    if (!isClosedStatus(frontField(front, 'status'))) titles.push(frontField(front, 'title'));
+    const open = !isClosedStatus(frontField(front, 'status'));
+    const atMs = mtimeMs(file);
+    if (!open && !(sinceMs && atMs >= sinceMs)) continue;
+    const id = frontField(front, 'id');
+    cards.push({ id, title: frontField(front, 'title'), text: `${text}\n${detailsTextOf(details, id)}`, atMs, open });
   }
-  return titles.filter(Boolean);
+  return cards;
 };
 
-const openUserActionTitles = (stateDir) => {
-  let actions = {};
-  try { actions = JSON.parse(fs.readFileSync(path.join(stateDir, 'user-actions.json'), 'utf8')); } catch { return []; }
-  return Object.values(actions && typeof actions === 'object' ? actions : {})
-    .filter((action) => action && typeof action === 'object' && action.status !== 'done' && action.status !== 'skipped')
-    .map((action) => String(action.title || '')).filter(Boolean);
+// User actions: open ones, and ones closed (doneAt) at or after sinceMs.
+const userActionCards = (stateDir, details, sinceMs) => {
+  const actions = readJson(path.join(stateDir, 'user-actions.json'));
+  return Object.entries(actions && typeof actions === 'object' ? actions : {})
+    .filter(([, action]) => action && typeof action === 'object')
+    .map(([key, action]) => {
+      const open = action.status !== 'done' && action.status !== 'skipped';
+      const id = String(action.id || key);
+      return { id, title: String(action.title || ''), text: [action.title, action.detail, action.command, detailsTextOf(details, id)].filter(Boolean).join('\n'),
+        atMs: Date.parse(action.updatedAt || action.createdAt || '') || 0, open, closedAt: Date.parse(action.doneAt || action.skippedAt || '') || 0 };
+    })
+    .filter((card) => card.open || (sinceMs && card.closedAt >= sinceMs));
 };
 
-const openCardAsks = ({ backlogDir, stateDir }, question) => [...openDecisionTitles(backlogDir), ...openUserActionTitles(stateDir)].some((title) => sameQuestion(question, title));
+const cardsOf = ({ backlogDir, stateDir }, sinceMs = 0) => {
+  const details = stateDir ? readJson(path.join(stateDir, 'details.json')) : null;
+  return [...(backlogDir ? decisionCards(backlogDir, details, sinceMs) : []), ...(stateDir ? userActionCards(stateDir, details, sinceMs) : [])]
+    .filter((card) => card.title || card.text);
+};
 
-module.exports = { wordsOf, sameQuestion, openCardAsks };
+// The phrases quoted in a line: «…», "…", “…” and `…`.
+const quotedPhrasesOf = (line) => [...String(line || '').matchAll(QUOTED)].map((match) => (match[1] || match[2] || match[3] || match[4]).trim()).filter(Boolean);
+// Tokens of a phrase that pick out one card: a digit in them and 3+ characters ("0.4.1", "TASK-12").
+const distinctiveTokensOf = (phrase) => phrase.split(/\s+/).map((token) => token.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '')).filter((token) => token.length >= 3 && /\d/.test(token));
+const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const containsToken = (text, token) => new RegExp(`(?:^|[^\\p{L}\\p{N}.])${escapeRegExp(token.toLowerCase())}(?![\\p{L}\\p{N}]|\\.\\d)`, 'u').test(text);
+
+const phraseCovered = (phrase, cards) => {
+  const folded = foldText(phrase);
+  const tokens = distinctiveTokensOf(phrase);
+  return cards.some((card) => {
+    const text = foldText(`${card.title}\n${card.text}`);
+    return (folded.length >= MIN_PHRASE_CHARS && text.includes(folded)) || sameQuestion(phrase, card.title) || tokens.some((token) => containsToken(text, token));
+  });
+};
+
+// The line and its neighbours in the message (where "the card is on the monitor" is usually said).
+const windowOf = (line, message) => {
+  const lines = String(message || '').split('\n');
+  const probe = String(line || '').replace(/`/g, '').trim().slice(0, 40);
+  const at = probe ? lines.findIndex((candidate) => candidate.replace(/`/g, '').includes(probe)) : -1;
+  return at < 0 ? String(line || '') : lines.slice(Math.max(0, at - 1), at + 2).join('\n');
+};
+const namesId = (text, id) => Boolean(id) && new RegExp(`(?:^|[^\\w-])${escapeRegExp(id)}(?![\\w-])`, 'i').test(text);
+
+// options: { message: the whole last message, sinceMs: when the current turn started, nowMs }.
+const cardCovers = (dirs, line, { message = '', sinceMs = 0, nowMs = Date.now() } = {}) => {
+  const cards = cardsOf(dirs, sinceMs);
+  if (!cards.length) return false;
+  if (cards.some((card) => sameQuestion(line, card.title))) return true;
+  if (quotedPhrasesOf(line).some((phrase) => phraseCovered(phrase, cards))) return true;
+  const around = windowOf(line, message);
+  if (cards.some((card) => namesId(around, card.id))) return true;
+  return CARD_WORDS.test(around) && cards.some((card) => card.open && nowMs - card.atMs <= RECENT_CARD_HOURS * 3600 * 1000);
+};
+
+const openCardAsks = (dirs, question) => cardsOf(dirs).filter((card) => card.open).some((card) => sameQuestion(question, card.title));
+
+module.exports = { wordsOf, sameQuestion, openCardAsks, cardCovers, quotedPhrasesOf };
