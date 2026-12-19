@@ -1,5 +1,5 @@
 ---
-description: Show which project this monitor serves, its port, state folder and what is running
+description: Any time - show which project this monitor serves, its port, state folder and what is running
 allowed-tools: Bash
 ---
 

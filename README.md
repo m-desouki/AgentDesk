@@ -6,6 +6,13 @@ A local control desk for one person who runs many Claude Code agents on a projec
 
 AgentDesk is a Claude Code plugin plus a small web page on your own machine. The page shows who is working on what, where each task stands between "an agent is building it" and "it is deployed", the tests of a running gate, a feed of short updates, and the cards that wait for you: decisions to make, steps to do by hand, suggestions. When you click a button on a card, the click reaches the Claude Code session that coordinates the work.
 
+**Start here.** In a Claude Code session in your project, run these two commands:
+
+1. `/agentdesk:init my-app 6400`: once per project. It names the project's monitor and gives it a port of its own.
+2. `/agentdesk:start`: in each session. It starts the monitor and, in the desktop app, opens it beside the chat.
+
+Details are in [Quick start](#quick-start).
+
 **It works with Claude Code only.** It is not for Codex, Gemini CLI, Cursor, Copilot or the claude.ai web chat. AgentDesk is an independent project and is not affiliated with or endorsed by Anthropic.
 
 ![The monitor page with made-up data](docs/images/monitor-en.webp)

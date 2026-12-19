@@ -2,6 +2,12 @@
 
 All notable changes. Versions follow [semantic versioning](https://semver.org); while the version is below 1.0 a minor release may change behaviour.
 
+## 0.2.44 (2026-12-19)
+
+### Changed
+
+- The way to start is said where people look first: the plugin's description in Claude Code starts with "run /agentdesk:init once, then /agentdesk:start", each command says its step ("Step 1, once per project", "Step 2, in each session", "Any time"), `/agentdesk:init` ends by naming the next step, and both READMEs open with a "Start here" block.
+
 ## 0.2.43 (2026-12-19)
 
 ### Security

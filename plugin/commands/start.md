@@ -1,5 +1,5 @@
 ---
-description: Start this project's monitor (server on the project's own port, janitor watcher) and arm the button watcher
+description: Step 2, in each session - start this project's monitor (server on the project's own port, janitor watcher) and arm the button watcher
 allowed-tools: Bash
 ---
 

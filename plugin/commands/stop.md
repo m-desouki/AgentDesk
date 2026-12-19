@@ -1,5 +1,5 @@
 ---
-description: Stop this project's monitor server and janitor watcher
+description: Any time - stop this project's monitor server and janitor watcher
 allowed-tools: Bash
 ---
 
