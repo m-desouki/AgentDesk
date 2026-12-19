@@ -2,6 +2,12 @@
 
 All notable changes. Versions follow [semantic versioning](https://semver.org); while the version is below 1.0 a minor release may change behaviour.
 
+## 0.2.37 (2026-12-19)
+
+### Fixed
+
+- A note sent alone from a card in the inbox panel now closes the panel once it arrived, the same way an option click does, and clears the draft. If the send fails, the panel stays open with the text.
+
 ## 0.2.36 (2026-12-19)
 
 ### Fixed

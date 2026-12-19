@@ -495,8 +495,8 @@ test('the note field is wired: in every open decision row, sent with an option c
   // Enter sends, Shift+Enter is a new line, and on a touch screen Enter is always a new line
   assert.match(script, /if \(e\.key !== 'Enter' \|\| e\.shiftKey \|\| e\.isComposing \|\| e\.keyCode === 229 \|\| !e\.target\.matches\?\.\('textarea\.dnote'\) \|\| touchScreen\(\)\) return;/);
   assert.match(script, /const touchScreen = \(\) => matchMedia\('\(pointer: coarse\)'\)\.matches;/);
-  // a note sent alone does not close the panel (only an answered click does)
-  assert.doesNotMatch(between('const sendNote = async', 'const OPTIMISTIC_TYPES'), /setDock/);
+  // a note sent alone closes the inbox panel only once it arrived, the way an answered click does
+  assert.match(between('const sendNote = async', 'const OPTIMISTIC_TYPES'), /dropDraft\(noteDrafts, target\); if \(inDock\) setDock\(null\); \}/);
   // a click in the note area is not a click on the row (which would open the details)
   assert.match(script, /e\.target\.closest\('button, a, summary, input, textarea, \.cmd, \.notebar, \.nhint, \.nsent'\)/);
 });
@@ -1380,4 +1380,38 @@ test('background job rows take their usual time from what the job is, never from
   assert.equal(agentUsualMs(deploy, { ...timing, job: { deploy: { n: 2, ms: 90000 } } }, gateInfo), 0, 'two deploys are no usual time');
   assert.equal(agentUsualMs({ id: 'deploy-ab12', role: 'executor', model: 'fable' }, { ...timing, job: { deploy: { n: 3, ms: 5000 } } }, gateInfo), 5000, 'a deploy row recorded by hand has no jobKind');
   assert.equal(agentUsualMs({ role: 'executor', model: 'fable' }, timing, gateInfo), 5 * MIN, 'a normal agent row still uses the role and model median');
+});
+
+// ---- A note sent alone from the inbox panel closes the panel like an option click; a failed note keeps it open with its text ----
+const noteHarness = ({ postStatus = 200, throws = false } = {}) => {
+  const code = `${html.slice(html.indexOf('const sendNote = async'), html.indexOf('const OPTIMISTIC_TYPES = new Set('))}; ({ sendNote })`;
+  const docks = []; const noteDrafts = new Map([['decision-1', 'hello']]);
+  const ctx = {
+    console, Date, Set, Map, String, Promise, noteDrafts, noteSending: new Set(), sentNotes: new Map(), unsureClicks: new Map(), NOTE_MAX: 2000,
+    tx: (k) => k, errText: String, showToast() {}, CSS: { escape: (x) => x }, document: { querySelectorAll: () => [] }, drawnHtml: { clear() {} }, rawState: null, tick() {}, render() {},
+    withClientId: (b) => b, clickDone() {}, isAbort: () => false, dropDraft: (map, k) => map.delete(k), setDock: (n) => docks.push(n),
+    postAction: async () => { if (throws) throw new Error('down'); return { ok: postStatus === 200, status: postStatus, json: async () => ({}) }; },
+  };
+  vm.createContext(ctx);
+  return { ...vm.runInContext(code, ctx), docks, noteDrafts };
+};
+test('a note that arrived from the inbox panel closes the panel and clears the draft', async () => {
+  const h = noteHarness();
+  await h.sendNote('decision-1', true);
+  assert.deepEqual(h.docks, [null]);
+  assert.equal(h.noteDrafts.has('decision-1'), false);
+});
+test('a note sent outside the panel leaves the panels alone', async () => {
+  const h = noteHarness();
+  await h.sendNote('decision-1', false);
+  assert.deepEqual(h.docks, []);
+  assert.equal(h.noteDrafts.has('decision-1'), false);
+});
+test('a failed note keeps the panel open with its text', async () => {
+  for (const opts of [{ postStatus: 500 }, { throws: true }]) {
+    const h = noteHarness(opts);
+    await h.sendNote('decision-1', true);
+    assert.deepEqual(h.docks, []);
+    assert.equal(h.noteDrafts.get('decision-1'), 'hello');
+  }
 });

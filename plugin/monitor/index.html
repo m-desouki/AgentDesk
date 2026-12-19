@@ -1872,11 +1872,11 @@ const touchScreen = () => matchMedia('(pointer: coarse)').matches;
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229 || !e.target.matches?.('textarea.dnote') || touchScreen()) return;
   e.preventDefault();
-  sendNote(e.target.dataset.target);
+  sendNote(e.target.dataset.target, !!e.target.closest('.dock'));
 });
 document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-note-send]');
-  if (b && !b.disabled) sendNote(b.dataset.noteSend);
+  if (b && !b.disabled) sendNote(b.dataset.noteSend, !!b.closest('.dock'));
 });
 // The note typed in the same card as an option button, for that click ('' when the card has no note field or it is empty).
 const noteFor = (btn, target) => {
@@ -1955,7 +1955,8 @@ const postAction = async (body) => {
   } finally { clearTimeout(timer); }
 };
 // A note sent alone: a "note" request. The card stays open and keeps its buttons; only the green "note sent" line is new.
-const sendNote = async (target) => {
+// Sent from the inbox panel, a note that arrived closes the panel just like an option click does (setDock(null)); a failed one leaves it open with its text.
+const sendNote = async (target, inDock = false) => {
   const comment = String(noteDrafts.get(target) || '').trim();
   if (!comment || noteSending.has(target)) return;
   if (comment.length > NOTE_MAX) { showToast(tx('send.fail', { error: errText(`comment must be up to ${NOTE_MAX} chars`) })); return; }
@@ -1968,7 +1969,7 @@ const sendNote = async (target) => {
     clickDone(payload);
     const body = await res.json().catch(() => ({}));
     if (!res.ok) showToast(tx('send.fail', { error: errText(body.error, res.status) }));
-    else { sentNotes.set(target, { comment: body.comment || comment, createdAt: body.createdAt || new Date().toISOString() }); dropDraft(noteDrafts, target); }
+    else { sentNotes.set(target, { comment: body.comment || comment, createdAt: body.createdAt || new Date().toISOString() }); dropDraft(noteDrafts, target); if (inDock) setDock(null); }
   } catch (error) {
     // given up: it may have arrived. The draft stays; sending it again reuses the clientId, so it is never recorded twice.
     if (isAbort(error)) { unsureClicks.set(target, { at, since: Date.now(), kind: 'note', body: payload }); showToast(tx('send.checking')); }
