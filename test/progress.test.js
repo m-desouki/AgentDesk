@@ -166,3 +166,102 @@ test('agent.js --expect and --progress on a finished row change nothing (updated
   assert.equal(runScript(project, 'agent.js', ['fin-1', '--progress', '50', '--expect', '30']).status, 0);
   assert.deepEqual([agentsOf(project)['fin-1'].progress, agentsOf(project)['fin-1'].expectedMs], [50, 30 * 60000]);
 });
+
+// Issue #3: the coordinator says which task a task waits on once its own work is done (agent.js --waiting-on, waitingOn on the tools).
+test('issue #3: agent.js --waiting-on goes on a finished row without moving updatedAt, takes only a TASK-n, clears with none and on a new run', () => {
+  const project = makeProject();
+  assert.equal(runScript(project, 'agent.js', ['exec-12', 'executor', 'working', 'TASK-12', 'Phase one']).status, 0);
+  assert.equal(runScript(project, 'agent.js', ['exec-12', 'executor', 'done', 'TASK-12']).status, 0);
+  const before = agentsOf(project)['exec-12'];
+  const byTask = runScript(project, 'agent.js', ['--task', 'task-12', '--waiting-on', 'task-9']);
+  assert.equal(byTask.status, 0, byTask.stderr);
+  assert.match(byTask.stdout, /exec-12: waiting on TASK-9/);
+  const row = agentsOf(project)['exec-12'];
+  assert.deepEqual([row.waitingOn, row.status, row.updatedAt, row.endedAt], ['TASK-9', 'done', before.updatedAt, before.endedAt], 'a finished row takes it and keeps its times');
+  const snapshot = JSON.stringify(agentsOf(project));
+  for (const value of ['9', 'TASK-', 'DRAFT-3', 'decision-4', 'TASK-9; rm', 'soon']) {
+    const refused = runScript(project, 'agent.js', ['exec-12', '--waiting-on', value]);
+    assert.equal(refused.status, 1, value);
+    assert.match(refused.stderr, /invalid --waiting-on/, value);
+  }
+  assert.match(runScript(project, 'agent.js', ['exec-12', '--waiting-on', 'TASK-12']).stderr, /does not wait on itself/);
+  assert.equal(JSON.stringify(agentsOf(project)), snapshot);
+  assert.ok(Date.parse(agentsOf(project)['exec-12'].waitingAt), 'waitingAt records when it was said');
+  const none = runScript(project, 'agent.js', ['exec-12', '--waiting-on', 'none']);
+  assert.equal(none.status, 0, none.stderr);
+  assert.match(none.stdout, /exec-12: not waiting/);
+  assert.equal(agentsOf(project)['exec-12'].waitingOn, 'none', 'none stays on the row: it also hides the backlog dependencies');
+  // only the task's newest row: an older one would be accepted and never shown
+  assert.equal(runScript(project, 'agent.js', ['rev-12', 'reviewer', 'done', 'TASK-12', 'Review']).status, 0);
+  const older = runScript(project, 'agent.js', ['exec-12', '--waiting-on', 'TASK-9']);
+  assert.equal(older.status, 1);
+  assert.match(older.stderr, /not the newest row of TASK-12 \(rev-12 is\)/);
+  // the full form (what monitor_agent runs) is held to the same rule
+  const olderFull = runScript(project, 'agent.js', ['exec-12', 'executor', 'done', 'TASK-12', '', '--waiting-on', 'TASK-9']);
+  assert.equal(olderFull.status, 1);
+  assert.match(olderFull.stderr, /not the newest row of TASK-12/);
+  assert.match(runScript(project, 'agent.js', ['side-2', 'researcher', 'done', 'DRAFT-3', 'Notes', '--waiting-on', 'TASK-9']).stderr, /has no TASK-n/);
+  assert.equal(agentsOf(project)['side-2'], undefined, 'a refused full form writes nothing');
+  // a verdict and a wait together go on a finished reviewer
+  const both = runScript(project, 'agent.js', ['rev-12', '--verdict', 'pass', '--waiting-on', 'TASK-9']);
+  assert.equal(both.status, 0, both.stderr);
+  assert.deepEqual([agentsOf(project)['rev-12'].verdict, agentsOf(project)['rev-12'].waitingOn], ['pass', 'TASK-9']);
+  // a row with no task takes no wait
+  assert.equal(runScript(project, 'agent.js', ['res-1', 'researcher', 'done', '', 'Look around']).status, 0);
+  assert.match(runScript(project, 'agent.js', ['res-1', '--waiting-on', 'TASK-9']).stderr, /has no TASK-n/);
+  assert.equal(runScript(project, 'agent.js', ['rev-12', 'reviewer', 'working', 'TASK-12', 'Review again']).status, 0);
+  assert.equal(runScript(project, 'agent.js', ['rev-12', 'reviewer', 'done', 'TASK-12']).status, 0);
+  assert.equal(runScript(project, 'agent.js', ['exec-12', 'executor', 'working', 'TASK-12', 'Phase one b']).status, 0);
+  // the full form takes it too; a new run of the same id starts without it
+  assert.equal(runScript(project, 'agent.js', ['exec-12', 'executor', 'done', 'TASK-12', 'Phase one', '--waiting-on', 'TASK-9']).status, 0);
+  assert.equal(agentsOf(project)['exec-12'].waitingOn, 'TASK-9');
+  assert.equal(runScript(project, 'agent.js', ['exec-12', 'executor', 'working', 'TASK-12', 'Phase two']).status, 0);
+  assert.equal(agentsOf(project)['exec-12'].waitingOn, undefined);
+});
+
+test('issue #3: monitor_agent and monitor_progress take waitingOn (TASK-n or none); the wire passes only a TASK-n', async () => {
+  const project = makeProject();
+  runScript(project, 'agent.js', ['exec-14', 'executor', 'working', 'TASK-14', 'Build']);
+  runScript(project, 'agent.js', ['exec-14', 'executor', 'done', 'TASK-14']);
+  const viaProgress = await callTool(project, 'monitor_progress', { task: 'TASK-14', waitingOn: 'TASK-9' });
+  assert.equal(viaProgress.result.isError, undefined, JSON.stringify(viaProgress.result));
+  assert.equal(agentsOf(project)['exec-14'].waitingOn, 'TASK-9');
+  const bad = await callTool(project, 'monitor_progress', { id: 'exec-14', waitingOn: 'later' });
+  assert.equal(bad.result.isError, true);
+  assert.equal(agentsOf(project)['exec-14'].waitingOn, 'TASK-9');
+  const cleared = await callTool(project, 'monitor_agent', { id: 'exec-14', role: 'executor', status: 'done', waitingOn: 'none' });
+  assert.equal(cleared.result.isError, undefined, JSON.stringify(cleared.result));
+  assert.equal(agentsOf(project)['exec-14'].waitingOn, 'none');
+
+  const server = fs.readFileSync(path.join(MONITOR_DIR, 'server.js'), 'utf8');
+  const from = server.indexOf('const reportedProgress =');
+  const reportedProgress = new Function(`${server.slice(from, from + server.slice(from).indexOf('\n});') + 4)}; return reportedProgress;`)();
+  assert.deepEqual(reportedProgress({ waitingOn: 'task-9' }), { waitingOn: 'TASK-9' });
+  for (const bad of ['', 'DRAFT-2', 'TASK-9 ', 9, null, '<b>TASK-9</b>']) assert.equal(reportedProgress({ waitingOn: bad }).waitingOn, bad === 'TASK-9 ' ? 'TASK-9' : undefined, String(bad));
+});
+
+test('issue #3: waitingOnOf: the coordinator\'s word first, then the backlog dependencies; only an open task; never while someone works; a stopped task only by word', () => {
+  const { waitingOnOf } = require('../plugin/monitor/lib/waiting-on');
+  const tasks = new Map([['TASK-9', { id: 'TASK-9', status: 'In Progress' }], ['TASK-8', { id: 'TASK-8', status: 'Done' }], ['TASK-7', { id: 'TASK-7', status: 'To Do' }]]);
+  const row = { id: 'TASK-12', state: 'wait' };
+  assert.equal(waitingOnOf({ row, said: 'TASK-9', tasks }), 'TASK-9');
+  assert.equal(waitingOnOf({ row, said: 'TASK-8', dependencies: ['task-8', 'TASK-7'], tasks }), 'TASK-7', 'a Done task is no wait; the first open dependency is');
+  assert.equal(waitingOnOf({ row, dependencies: 'TASK-8, TASK-9', tasks }), 'TASK-9');
+  assert.equal(waitingOnOf({ row, said: 'TASK-40', tasks }), '', 'an unknown (or archived) task is no wait');
+  assert.equal(waitingOnOf({ row, said: 'TASK-12', tasks: new Map([['TASK-12', { status: 'In Progress' }]]) }), '');
+  for (const state of ['run', 'fail', 'done']) assert.equal(waitingOnOf({ row: { ...row, state }, said: 'TASK-9', tasks }), '', state);
+  assert.equal(waitingOnOf({ row: { ...row, busy: true }, said: 'TASK-9', tasks }), '');
+  assert.equal(waitingOnOf({ row: { ...row, stopped: true }, dependencies: ['TASK-9'], tasks }), '', 'a stopped task keeps its pause icon');
+  assert.equal(waitingOnOf({ row: { ...row, stopped: true }, said: 'TASK-9', tasks }), 'TASK-9');
+  // "none" from the coordinator: no wait at all, not even on a dependency
+  assert.equal(waitingOnOf({ row, said: 'none', dependencies: ['TASK-9'], tasks }), '');
+  // after the gate (or a merge) a dependency is no wait; what the coordinator said still is
+  assert.equal(waitingOnOf({ row: { ...row, beforeGate: false }, dependencies: ['TASK-9'], tasks }), '');
+  assert.equal(waitingOnOf({ row: { ...row, beforeGate: false }, said: 'TASK-9', tasks }), 'TASK-9');
+  // a dependency that depends back on this task is no wait (no two rows waiting on each other)
+  const cycle = new Map([...tasks, ['TASK-6', { id: 'TASK-6', status: 'To Do', dependencies: ['TASK-12'] }]]);
+  assert.equal(waitingOnOf({ row, dependencies: ['TASK-6', 'TASK-7'], tasks: cycle }), 'TASK-7');
+  // the awaited task is Done now: the row is itself again
+  tasks.set('TASK-9', { id: 'TASK-9', status: 'Done' });
+  assert.equal(waitingOnOf({ row, said: 'TASK-9', dependencies: ['TASK-9'], tasks }), '');
+});

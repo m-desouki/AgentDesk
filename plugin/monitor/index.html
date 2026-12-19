@@ -564,7 +564,7 @@
   .ox > .ph .phsub { display: inline-flex; align-items: center; gap: 10px; min-width: 0; overflow: hidden; font-size: 11px; }
   .ox > .ph .phsub > span { display: inline-flex; align-items: center; gap: 4px; }
   .ox > .ph .phsub svg, .ox > .ph .more svg { width: 12px; height: 12px; }
-  .ox > .ph .phsub .run { color: var(--blue); } .ox > .ph .phsub .wait { color: var(--amber); } .ox > .ph .phsub .bad { color: var(--red); } .ox > .ph .phsub .off { color: var(--faint); }
+  .ox > .ph .phsub .run { color: var(--blue); } .ox > .ph .phsub .wait { color: var(--amber); } .ox > .ph .phsub .dep { color: var(--blue); } .ox > .ph .phsub .bad { color: var(--red); } .ox > .ph .phsub .off { color: var(--faint); }
   .ox > .ph .phsub .num { color: var(--muted); }
   .ox > .ph .more { display: inline-flex; align-items: center; gap: 3px; min-height: 24px; height: 24px; padding: 0 6px; font-size: 11px; }
   .ox > .ph .tail + .more { margin-inline-start: 0; }
@@ -617,6 +617,8 @@
   .stall { display: inline-flex; align-items: center; gap: 4px; margin-inline-start: 8px; padding: 1px 8px; border-radius: 6px; font-size: 12px; font-weight: 500; line-height: 1.5; white-space: nowrap; box-shadow: inset 0 0 0 1px currentColor; vertical-align: middle; }
   .stall svg { width: 14px; height: 14px; }
   .stall.warn { color: var(--amber); } .stall.bad { color: var(--red); }
+  .ox-wo { display: inline-flex; align-items: center; gap: 4px; margin-inline-end: 8px; padding: 1px 8px; border-radius: 6px; font-size: 12px; font-weight: 500; line-height: 1.5; white-space: nowrap; color: var(--blue); box-shadow: inset 0 0 0 1px currentColor; vertical-align: middle; }
+  .ox-wo svg { width: 13px; height: 13px; }
   .ox-tr.stalled-bad { box-shadow: inset 0 0 0 1px var(--red); border-radius: var(--r); }
   .ox-tr.stalled-warn .ox-bar b, .ox-tr.stalled-warn .ox-segs i.run { background: var(--amber); }
   .ox-tr.stalled-bad .ox-bar b, .ox-tr.stalled-bad .ox-segs i.run { background: var(--red); }
@@ -655,7 +657,7 @@
   .ox-dash { color: var(--faint); }
   .ox-st { display: inline-grid; place-items: center; width: 14px; height: 14px; }
   .ox-st svg { width: 13px; height: 13px; stroke-width: 2.4; }
-  .ox-st.ok, .ox-st.send, .ox-st.handed, .ox-st.k-done { color: var(--green); } .ox-st.fail, .ox-st.stop { color: var(--red); } .ox-st.wait, .ox-st.k-warn, .ox-st.k-need { color: var(--amber); } .ox-st.k-info, .ox-st.halt { color: var(--faint); }
+  .ox-st.ok, .ox-st.send, .ox-st.handed, .ox-st.k-done { color: var(--green); } .ox-st.fail, .ox-st.stop { color: var(--red); } .ox-st.wait, .ox-st.k-warn, .ox-st.k-need { color: var(--amber); } .ox-st.dep { color: var(--blue); } .ox-st.k-info, .ox-st.halt { color: var(--faint); }
   .ox-tr .mbadge { height: 18px; padding: 0 6px; border-radius: 4px; font-size: 11px; }
   .ox-tr .lane, .ox .lane { height: 18px; padding: 0 5px; gap: 3px; border-radius: 4px; font-size: 10.5px; }
   .ox .lane svg { width: 10px; height: 10px; }
@@ -2914,6 +2916,10 @@ const HIGH_LOAD = 10; // 5-minute load average: amber from here
 const VERY_HIGH_LOAD = 20; // red from here
 const FAILED_GATE_WINDOW_MS = 24 * 3600 * 1000; // a gate that failed longer ago than this is history, not an alert
 // One state per step of a row's stage bar: the steps before the current one are done, the current one has the row's state.
+// The status of a task row, one rule from the server's row: a finished one is ok; a waiting one whose own work is done and that waits on
+// another open task (row.waitingOn, set by the server: lib/waiting-on.js) is 'dep', an hourglass that names that task; every other wait
+// keeps the pause icon; run and fail as they are. When the awaited task is Done the server drops waitingOn and the row is itself again.
+const rowStatusKind = (row) => (row.state === 'done' ? 'ok' : row.state === 'wait' && !row.staleGate && /^TASK-\d+$/.test(row.waitingOn || '') ? 'dep' : row.state);
 const stageStates = (row, count) => Array.from({ length: count }, (_step, i) => (row.state === 'done' || i < row.step ? 'done' : i === row.step ? row.state : 'todo'));
 // The usual time of the running step, only where a record says it: build and review from the median run of finished agents with the
 // same role and model (state.timing), the two gates from their lane's usual time (/api/gates). Merge, deploy and the live check have none.
@@ -3103,11 +3109,11 @@ const DASH = '<span class="ox-dash">—</span>';
 // The slot of a row with no model (a background job): the icon of where it runs, from the row's host ('local' = this Mac, 'server' = Linux). A row with no host keeps the dash.
 const hostDot = (host) => { const os = host === 'server' ? 'linux' : host === 'local' ? 'darwin' : ''; if (!os) return ''; const tip = esc(host === 'server' ? tx('host.server') : tx('host.local')); return `<span class="hdot" data-host="${host}" role="img" title="${tip}" aria-label="${tip}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${WHERE_OS_ICONS[os]}"/></svg></span>`; };
 // A row's status: a pulsing dot while it runs, else an icon; the word is the title and the accessible name.
-const ST_ICON = { ok: 'check', fail: 'x', wait: 'pause', stop: 'circleStop', halt: 'circleStop', send: 'send', handed: 'checkCheck' };
+const ST_ICON = { ok: 'check', fail: 'x', wait: 'pause', dep: 'hourglass', stop: 'circleStop', halt: 'circleStop', send: 'send', handed: 'checkCheck' };
 const stIcon = (kind, label) => `<span class="ox-st ${kind}" role="img" aria-label="${esc(label)}" title="${esc(label)}">${kind === 'run' ? '<span class="dot run"></span>' : ico(ST_ICON[kind])}</span>`;
 // A running clock against its usual time ("4:10 / 7:48"); tickClocks moves the text and turns it amber past OVER_USUAL.
 const elapsedCell = (since, usual = NO_USUAL) => `<span class="ox-el" data-usual="${usual.ms || 0}" data-usual-src="${usual.source || 'none'}" title="${esc(`${tx('pipe.stepTime')} · ${usualTip(usual, tx, fmtClock)}`)}"><span class="num tk" data-since="${esc(since)}"></span>${usual.ms ? `<span class="num u">/ ${fmtClock(usual.ms)}</span>` : ''}</span>`;
-const pipeWhat = (r) => r.staleGate && r.state === 'wait' ? tx('pipe.staleGate') : r.state === 'done' ? (r.local ? tx('pipe.done') : tx('pipe.live')) : r.local && r.state === 'wait' && r.step === 2 ? tx('pipe.localWait') : r.state === 'run' ? RUN_TEXT[r.step] : r.state === 'fail' ? FAIL_TEXT[r.step] : WAIT_TEXT[r.step];
+const pipeWhat = (r) => r.staleGate && r.state === 'wait' ? tx('pipe.staleGate') : rowStatusKind(r) === 'dep' ? tx('pipe.waitingOn', { id: r.waitingOn }) : r.state === 'done' ? (r.local ? tx('pipe.done') : tx('pipe.live')) : r.local && r.state === 'wait' && r.step === 2 ? tx('pipe.localWait') : r.state === 'run' ? RUN_TEXT[r.step] : r.state === 'fail' ? FAIL_TEXT[r.step] : WAIT_TEXT[r.step];
 const ROLE_ICON = { planner: 'clipboard', executor: 'hammer', reviewer: 'eye' };
 // The progress of a row: the number ("≈" in front of an estimate), and for side work one bar (a moving one when there is no basis).
 // progressSources keeps how to work each row's number out again, so the 1s timer moves it without a redraw.
@@ -3148,6 +3154,8 @@ const alsoRow = (r, a) => {
     <span class="ox-who">${modelDot(a.model) || hostDot(a.host) || DASH}</span><span class="ox-end">${elapsedCell(a.startedAt, agentUsual(a, lastState?.timing, gates, 'task'))}</span>
   </div>`;
 };
+// The task a waiting row waits on, right after its id (so a long title never hides it); the tooltip says it goes back to its step.
+const waitingOnChip = (r) => (rowStatusKind(r) === 'dep' ? `<span class="ox-wo" title="${esc(tx('pipe.waitingOnTip', { id: r.waitingOn }))}">${ico('hourglass')}${esc(tx('pipe.waitingOn', { id: r.waitingOn }))}</span>` : '');
 const opsRow = (r) => {
   const labels = r.local ? STEPS_LOCAL : STEPS;
   const at = Math.min(r.step, labels.length - 1);
@@ -3157,15 +3165,15 @@ const opsRow = (r) => {
     : r.state === 'run' && r.gate ? laneIcon(r.lane === 'full' ? 'full' : 'fast') : DASH;
   const time = r.state === 'run' && r.since ? elapsedCell(r.since, usual) : r.since ? sinceC(r.since) : '';
   const note = (r.state === 'run' && a ? a.note : r.lastNote) || '';
-  const st = r.state === 'done' ? 'ok' : r.state;
+  const st = rowStatusKind(r);
   const key = `task:${r.id}`;
   const source = (now) => taskProgress(r, labels.length, lastState?.timing, gates?.lanes, now);
   progressSources.set(key, source);
   const p = source(Date.now());
   const cap = tx('pipe.cap', { n: at + 1, total: labels.length, name: labels[at] });
-  return `<div class="row ox-tr${r.state === 'done' ? ' ox-quiet' : ''}${r.state === 'run' ? stallClass(a) : ''}" data-item="${esc(r.id)}" tabindex="0" data-key="${esc(`pipe:${r.id}:${r.step}:${r.state}`)}" title="${esc(`${r.title}${note ? ` · ${note}` : ''}`)}">
+  return `<div class="row ox-tr${r.state === 'done' ? ' ox-quiet' : ''}${r.state === 'run' ? stallClass(a) : ''}" data-item="${esc(r.id)}" tabindex="0" data-key="${esc(`pipe:${r.id}:${r.step}:${r.state}:${r.waitingOn || ''}`)}" title="${esc(`${r.title}${note ? ` · ${note}` : ''}`)}">
     ${stIcon(st, pipeWhat(r))}<span class="ox-c-id en">${esc(r.id)}</span>
-    <span class="ox-t"><span class="ox-id"><span class="en">${esc(r.id)}</span></span>${esc(r.title)}${r.state === 'run' && a ? stallBadge(a.stall) : ''}</span>
+    <span class="ox-t"><span class="ox-id"><span class="en">${esc(r.id)}</span></span>${waitingOnChip(r)}${esc(r.title)}${r.state === 'run' && a ? stallBadge(a.stall) : ''}</span>
     <span class="ox-stage">${pctCell(key, p, `${cap} · ${pipeWhat(r)}`)}<span class="ox-bars" title="${esc(`${cap} · ${pipeWhat(r)}${r.staleGate ? ` · ${tx('pipe.staleGateTip', r.staleGate)}` : ''}`)}">${segs(stageStates(r, labels.length), cap)}<span class="sl ${r.state}"><span class="sn">${at + 1}/${labels.length}</span> · ${esc(p.step || labels[at])}</span></span></span>
     <span class="ox-who">${who}</span><span class="ox-end">${time}</span>
   </div>${(r.also || []).map((x) => alsoRow(r, x)).join('')}`;
@@ -3492,7 +3500,8 @@ const renderNow = (s) => {
   const liveCount = liveLoose(s).length;
   const open = rows.filter((r) => r.state !== 'done');
   const running = open.filter((r) => r.state === 'run').length + liveCount + others.length;
-  const waiting = open.filter((r) => r.state === 'wait').length;
+  const onTask = open.filter((r) => rowStatusKind(r) === 'dep').length;
+  const waiting = open.filter((r) => rowStatusKind(r) === 'wait').length;
   const failed = open.filter((r) => r.state === 'fail').length + loose.filter((a) => loosePhase(a) === 'failed').length;
   $('ops-cnt').textContent = open.length + liveCount + others.length;
   progressSources.clear();
@@ -3503,10 +3512,10 @@ const renderNow = (s) => {
   $('now').innerHTML = body.length ? `<div class="ox-ops" role="table"><div class="ox-th" role="row"><span></span><span class="ox-c-id">${OPS.id}</span>${OPS_HEAD.map((label, i) => `<span${i === 3 ? ' class="ox-end"' : i === 2 ? ' class="ox-who"' : ''}>${label}</span>`).join('')}</div>${body.join('')}</div>`
     : `<div class="empty pipeline-idle">${ico('pause')}<span>${PIPELINE_IDLE_TEXT}</span></div>`;
   const sub = $('now-sub');
-  sub.title = tx('now.sub', { run: running, wait: waiting, fail: failed });
+  sub.title = [tx('now.sub', { run: running, wait: waiting, fail: failed }), onTask ? tx('now.subDep', { n: onTask }) : ''].filter(Boolean).join(' · ');
   sub.setAttribute('aria-label', sub.title);
   sub.setAttribute('role', 'img');
-  sub.innerHTML = `<span class="${waiting ? 'wait' : 'off'}">${ico('pause')}${num(waiting)}</span><span class="${failed ? 'bad' : 'off'}">${ico('x')}${num(failed)}</span>`;
+  sub.innerHTML = `${onTask ? `<span class="dep">${ico('hourglass')}${num(onTask)}</span>` : ''}<span class="${waiting ? 'wait' : 'off'}">${ico('pause')}${num(waiting)}</span><span class="${failed ? 'bad' : 'off'}">${ico('x')}${num(failed)}</span>`;
   hasPipelineWork = body.length > 0;
   syncIdleLines();
   renderRecentAgents(s);

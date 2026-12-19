@@ -88,10 +88,14 @@ test('L8 agents: done rows after a day, failed/stopped/silent rows after a week,
     done2d: { id: 'done2d', status: 'done', updatedAt: at(2) }, doneNow: { id: 'doneNow', status: 'done', updatedAt: at(0.1) },
     failed3d: { id: 'failed3d', status: 'failed', updatedAt: at(3) }, failed9d: { id: 'failed9d', status: 'failed', updatedAt: at(9) },
     lost9d: { id: 'lost9d', status: 'working', updatedAt: at(9) }, working: { id: 'working', status: 'working', updatedAt: at(0.01) }, broken: null,
+    // a done row that waits on another task keeps the week, counted from when the wait was said; "none" is no wait
+    waits2d: { id: 'waits2d', status: 'done', updatedAt: at(3), waitingOn: 'TASK-9', waitingAt: at(2) },
+    waits8d: { id: 'waits8d', status: 'done', updatedAt: at(10), waitingOn: 'TASK-9', waitingAt: at(8) },
+    none2d: { id: 'none2d', status: 'done', updatedAt: at(2), waitingOn: 'none', waitingAt: at(2) },
   }));
   const result = runScript(project, path.join('lib', 'archive-agents.js'));
   assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(Object.keys(readJson(path.join(project.stateDir, 'agents.json'))).sort(), ['broken', 'doneNow', 'failed3d', 'working']);
+  assert.deepEqual(Object.keys(readJson(path.join(project.stateDir, 'agents.json'))).sort(), ['broken', 'doneNow', 'failed3d', 'waits2d', 'working']);
   const [archiveName] = fs.readdirSync(path.join(project.stateDir, 'archive'));
-  assert.deepEqual(Object.keys(readJson(path.join(project.stateDir, 'archive', archiveName))).sort(), ['done2d', 'failed9d', 'lost9d']);
+  assert.deepEqual(Object.keys(readJson(path.join(project.stateDir, 'archive', archiveName))).sort(), ['done2d', 'failed9d', 'lost9d', 'none2d', 'waits8d']);
 });

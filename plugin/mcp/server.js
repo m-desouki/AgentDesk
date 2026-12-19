@@ -59,6 +59,14 @@ const text = (description) => ({ type: 'string', description });
 // The expected time of an agent's run, set by the coordinator: whole minutes, 1 to 360 (agent.js --expect checks the range).
 const EXPECTED_MINUTES = { type: 'integer', minimum: 1, maximum: 360, description: 'Expected minutes for this run (1-360), set by the coordinator; the row\'s clock compares with it instead of past runs' };
 const expectArgs = (input) => (input.expectedMinutes != null ? ['--expect', String(input.expectedMinutes)] : []);
+// The task this one waits on once its own work is finished: TASK-n, or "none" for nothing (agent.js --waiting-on checks the shape).
+const WAITING_ON = { type: 'string', description: 'TASK-n this task waits on now that its own work is finished (the row shows an hourglass and "waiting on TASK-n" instead of the pause icon until that task is Done); "none" says it waits on nothing (its backlog dependencies are not shown either). Goes on a finished row too, only the newest row of the task' };
+const waitingArgs = (input) => {
+  if (input.waitingOn == null) return [];
+  const value = String(input.waitingOn).trim();
+  if (!/^(TASK-\d+|none)$/i.test(value)) throw new ToolError('"waitingOn" must be TASK-n, or none');
+  return ['--waiting-on', value];
+};
 
 // Tool arguments come from the model: check them against the tool's schema before anything reaches a script, so a missing or
 // mistyped argument is a clear message instead of an internal error (or the text "undefined" on the feed).
@@ -123,26 +131,26 @@ const TOOLS = [
         id: text('The monitor row id'), agentId: text('Or the harness agent id returned by the Agent tool'),
         role: { type: 'string', enum: ['planner', 'executor', 'reviewer', 'researcher'] }, status: { type: 'string', enum: ['working', 'done', 'failed', 'stopped'] },
         task: text('TASK-n, DRAFT-n or decision-n'), note: text('Short note in the project language'), model: { type: 'string', enum: ['fable', 'opus', 'sonnet', 'haiku'] },
-        expectedMinutes: EXPECTED_MINUTES,
+        expectedMinutes: EXPECTED_MINUTES, waitingOn: WAITING_ON,
       },
       required: ['role', 'status'],
     },
-    run: (input) => runScript('agent.js', [agentRowId(input), input.role, input.status, input.task || '', input.note || '', ...(input.model ? ['--model', input.model] : []), ...expectArgs(input)]),
+    run: (input) => runScript('agent.js', [agentRowId(input), input.role, input.status, input.task || '', input.note || '', ...(input.model ? ['--model', input.model] : []), ...expectArgs(input), ...waitingArgs(input)]),
   },
   {
     name: 'monitor_progress',
-    description: 'Report how far an agent is (0-100) and what it is doing now, so its row on the monitor shows real progress instead of an estimate. An agent calls it for itself at each milestone; give one of id, agentId, task (the working agent of that TASK-n) or match (words of the row note). The coordinator can also set the run\'s expected time (expectedMinutes), with or without progress.',
+    description: 'Report how far an agent is (0-100) and what it is doing now, so its row on the monitor shows real progress instead of an estimate. An agent calls it for itself at each milestone; give one of id, agentId, task (the working agent of that TASK-n) or match (words of the row note). The coordinator can also set the run\'s expected time (expectedMinutes), with or without progress, and the task it waits on once its own work is finished (waitingOn; with task, the task\'s newest row, finished or not).',
     inputSchema: {
       type: 'object',
       properties: {
         id: text('The monitor row id'), agentId: text('Or the harness agent id returned by the Agent tool'), task: text('Or TASK-n: its newest working agent'), match: text('Or words of the working row\'s note'),
         progress: { type: 'integer', minimum: 0, maximum: 100, description: 'Percent done: of the agent\'s own job, or of the stage it runs for a task' }, step: text('What it is doing now, at most 80 characters, in the project language'),
-        expectedMinutes: EXPECTED_MINUTES,
+        expectedMinutes: EXPECTED_MINUTES, waitingOn: WAITING_ON,
       },
     },
     run: (input) => {
-      if (input.progress == null && input.expectedMinutes == null) throw new ToolError('monitor_progress: give progress, expectedMinutes or both');
-      return runScript('agent.js', [...(input.id ? [input.id] : input.agentId ? ['--agent', input.agentId] : input.task ? ['--task', input.task] : ['--match', input.match || '']), ...(input.progress != null ? ['--progress', String(input.progress)] : []), ...(input.step ? ['--step', input.step] : []), ...expectArgs(input)]);
+      if (input.progress == null && input.expectedMinutes == null && input.waitingOn == null) throw new ToolError('monitor_progress: give progress, expectedMinutes, waitingOn or more than one');
+      return runScript('agent.js', [...(input.id ? [input.id] : input.agentId ? ['--agent', input.agentId] : input.task ? ['--task', input.task] : ['--match', input.match || '']), ...(input.progress != null ? ['--progress', String(input.progress)] : []), ...(input.step ? ['--step', input.step] : []), ...expectArgs(input), ...waitingArgs(input)]);
     },
   },
   {

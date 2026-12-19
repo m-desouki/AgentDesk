@@ -145,8 +145,8 @@ The plugin's MCP server is named `monitor`, so a tool's full name is `mcp__plugi
 | `monitor_status` | none | Project, URL, root, state folder, ids of working agents, `openRequests` and `staleRequests` |
 | `monitor_feed` | **`text`**, `kind` (`info`, `done`, `warn`, `need`), `ref` | Posts one feed line |
 | `monitor_agents` | none | The 40 most recent agent rows, working ones first |
-| `monitor_agent` | **`role`**, **`status`**, `id` or `agentId`, `task`, `note`, `model`, `expectedMinutes` (1-360) | Corrects or completes an agent row: what hooks cannot know (failed, stopped) |
-| `monitor_progress` | `progress` (0-100) and/or `expectedMinutes` (1-360), one of `id` / `agentId` / `task` / `match`, `step` | An agent's own progress and what it is doing now; the page shows it instead of its estimate. `expectedMinutes`: the run's expected time, set by the coordinator |
+| `monitor_agent` | **`role`**, **`status`**, `id` or `agentId`, `task`, `note`, `model`, `expectedMinutes` (1-360), `waitingOn` (`TASK-n` or `none`) | Corrects or completes an agent row: what hooks cannot know (failed, stopped, the task it now waits on) |
+| `monitor_progress` | `progress` (0-100), `expectedMinutes` (1-360) and/or `waitingOn` (`TASK-n` or `none`), one of `id` / `agentId` / `task` / `match`, `step` | An agent's own progress and what it is doing now; the page shows it instead of its estimate. `expectedMinutes`: the run's expected time, set by the coordinator. `waitingOn`: the task this one waits on once its own work is done (also on a finished row) |
 | `monitor_decision_create` | **`title`**, **`summary`**, `options` (`[{label, effect}]`), `recommend` | Creates a decision card |
 | `monitor_card_details` | **`id`**, **`summary`**, `options`, `recommend`, `title` (for a `DRAFT-n`) | Writes the explanation of a decision, task or draft |
 | `monitor_suggestion_start` | **`id`** (`DRAFT-n`), `title` | Turns a suggestion into a task and returns the `TASK-n` |

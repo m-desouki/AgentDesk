@@ -228,7 +228,7 @@ const resume = (config, agentId) => {
     if (!id) return;
     known = true;
     if (agents[id].status === 'working') { delete agents[id].waitingBackground; return; } // woken by its job's notification: it works again
-    const { endedAt: _endedAt, lastMessage: _lastMessage, lastActivity: _lastActivity, inTool: _inTool, expectedMs: _expectedMs, ...kept } = agents[id];
+    const { endedAt: _endedAt, lastMessage: _lastMessage, lastActivity: _lastActivity, inTool: _inTool, expectedMs: _expectedMs, waitingOn: _waitingOn, waitingAt: _waitingAt, ...kept } = agents[id];
     agents[id] = { ...kept, status: 'working', startedAt: now, updatedAt: now, resumedAt: now, resumes: (Number(kept.resumes) || 0) + 1 };
   });
   return known;

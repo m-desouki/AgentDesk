@@ -306,6 +306,52 @@ test('stage bar: steps before the current one are done, the current one carries 
   assert.deepEqual(plain(stageStates({ step: 6, state: 'done' }, 7)), Array(7).fill('done'));
 });
 
+// Issue #3: a task whose own work is done and that waits on another task shows an hourglass that names that task, never the pause icon.
+const pageLine = (name) => { const script = scriptOf(html); const at = script.indexOf(`\nconst ${name} = `); assert.ok(at > 0, `${name} is in the page`); return script.slice(at + 1, script.indexOf('\n', at + 1)); };
+const rowLook = (language = 'ar') => vm.runInNewContext(`${between('/* ops-logic:begin */', '/* ops-logic:end */')}
+${['ST_ICON', 'stIcon', 'pipeWhat', 'waitingOnChip'].map(pageLine).join('\n')}
+; ({ rowStatusKind, stIcon, pipeWhat, waitingOnChip })`, {
+  esc: escHtml, ico: (name) => `<svg data-icon="${name}"></svg>`, tx: (key, vars) => i18n.translate(language, key, vars),
+  RUN_TEXT: i18n.translate(language, 'pipe.run'), FAIL_TEXT: i18n.translate(language, 'pipe.fail'), WAIT_TEXT: i18n.translate(language, 'pipe.wait'),
+});
+
+test('issue #3: a finished task waiting on another one shows an hourglass naming it; only a really paused or stopped one keeps the pause icon', () => {
+  const { rowStatusKind, stIcon, pipeWhat, waitingOnChip } = rowLook('ar');
+  const waiting = { id: 'TASK-12', step: 1, state: 'wait', waitingOn: 'TASK-9' };
+  assert.equal(rowStatusKind(waiting), 'dep');
+  const icon = stIcon(rowStatusKind(waiting), pipeWhat(waiting));
+  assert.match(icon, /data-icon="hourglass"/);
+  assert.doesNotMatch(icon, /data-icon="pause"/, 'a finished-but-waiting task never shows the pause icon');
+  assert.match(icon, /aria-label="[^"]*TASK-9"/, 'the icon\'s accessible name says which task it waits on');
+  assert.equal(pipeWhat(waiting), i18n.translate('ar', 'pipe.waitingOn', { id: 'TASK-9' }));
+  assert.match(waitingOnChip(waiting), /TASK-9/, 'the row names the awaited task beside its title');
+  assert.match(waitingOnChip(waiting), /data-icon="hourglass"/);
+  assert.equal(rowLook('en').pipeWhat(waiting), 'Waiting on TASK-9');
+  // the awaited task is done: the server drops waitingOn and the row is back to its own step (here: waiting for review)
+  const released = { id: 'TASK-12', step: 1, state: 'wait' };
+  assert.equal(rowStatusKind(released), 'wait');
+  assert.equal(waitingOnChip(released), '');
+  assert.equal(pipeWhat(released), i18n.translate('ar', 'pipe.wait')[1]);
+  assert.equal(rowStatusKind({ ...waiting, state: 'run' }), 'run', 'an agent on it again: running, whatever waitingOn said');
+  assert.equal(rowStatusKind({ ...waiting, state: 'done' }), 'ok');
+  assert.equal(rowStatusKind({ ...waiting, state: 'fail' }), 'fail');
+  // a stale gate wins outright: its text, no hourglass, no chip
+  const stale = { ...waiting, step: 4, staleGate: { commit: 'abc12345', head: 'def67890', at: '' } };
+  assert.equal(rowStatusKind(stale), 'wait');
+  assert.equal(waitingOnChip(stale), '');
+  assert.equal(pipeWhat(stale), i18n.translate('ar', 'pipe.staleGate'));
+  // a stopped task (the server gives it no waitingOn) keeps the pause icon
+  const stopped = { id: 'TASK-13', step: 0, state: 'wait', stopped: true };
+  assert.equal(rowStatusKind(stopped), 'wait');
+  assert.match(stIcon(rowStatusKind(stopped), pipeWhat(stopped)), /data-icon="pause"/);
+  assert.equal(rowStatusKind({ ...released, waitingOn: 'nonsense' }), 'wait', 'only a TASK-n counts');
+  const script = scriptOf(html);
+  assert.match(script, /const st = rowStatusKind\(r\);/, 'the task row takes its icon from the one rule');
+  assert.match(script, /\$\{waitingOnChip\(r\)\}\$\{esc\(r\.title\)\}/);
+  assert.match(script, /:\$\{r\.waitingOn \|\| ''\}`\)\}"/, 'the row is redrawn when what it waits on changes');
+  assert.match(script, /const waiting = open\.filter\(\(r\) => rowStatusKind\(r\) === 'wait'\)\.length;/, 'the header\'s pause count leaves out the rows that wait on a task');
+});
+
 test('usual time: build and review from the agents\' record, the two gates from their lane, nothing where no record exists', () => {
   const { usualMsOf, agentUsualMs, paceOf } = opsLogic;
   assert.equal(usualMsOf({ step: 0, state: 'run', agent: { role: 'executor', model: 'fable' } }, timing, lanes), 5 * MIN);

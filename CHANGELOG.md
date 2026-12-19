@@ -2,6 +2,16 @@
 
 All notable changes. Versions follow [semantic versioning](https://semver.org); while the version is below 1.0 a minor release may change behaviour.
 
+## 0.2.39 (2026-12-19)
+
+### Fixed
+
+- In the live operations table, a task whose own work is done and that waits on another task no longer shows the pause icon, which read as stopped. It shows an hourglass and names the task it waits on beside its title («Waiting on TASK-9»); the pause icon stays for a task that was really stopped, and the header counts the two apart. When the awaited task is Done the row goes back to its own step on the next build.
+
+### Added
+
+- The coordinator can say what a task waits on: `agent.js <id>|--task TASK-n|--agent|--match --waiting-on TASK-m` (`none` says it waits on nothing, not even on its backlog dependencies; it goes on a finished row and leaves its times alone, only on the task's newest row; also on the full form), or `waitingOn` on `monitor_agent` and `monitor_progress` (which now takes `waitingOn` alone). A new run starts without it. Without it, the first of the backlog task's `dependencies` that is not Done counts, only before the task's gate (no gate result, no merge), never for a stopped task, and never a task that depends back on this one. A wait the coordinator said keeps the row in the table past the 6-hour idle cut, and its agent row past the 24-hour archive (7 days from when it was said). The server decides it once per row (`pipeline.rows[].waitingOn`, `lib/waiting-on.js`) and passes only a `TASK-n` on the wire.
+
 ## 0.2.38 (2026-12-19)
 
 ### Fixed

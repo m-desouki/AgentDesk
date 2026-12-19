@@ -11,6 +11,7 @@ const os = require('os');
 const { StringDecoder } = require('string_decoder');
 const { writeTextAtomic: writeFileAtomic, updateJson } = require('./lib/safe-write');
 const { jobHost } = require('./lib/job-host');
+const { waitingOnOf, taskRefOf } = require('./lib/waiting-on');
 const { addRequest, closeRequest, archiveClosedRequests } = require('./lib/requests');
 const { isStaleRequest } = require('./lib/open-requests');
 const { settledByOwner, suggestionSettled, ownerWaiting } = require('./lib/owner-wait');
@@ -805,11 +806,14 @@ const PIPE_RECENT_MS = 30 * 60 * 1000;
 const MERGE_QUIET_MS = 3 * 60 * 1000;
 const stillWorksAfterMerge = (a, now = Date.now()) => !!a.waitingBackground || now - lastActivityMs(a) < MERGE_QUIET_MS;
 // An open task with nobody on it, nothing merged and no gate running leaves «working now» after this long: an In Progress task
-// parked for days (waiting on testers) or left after its last agent read as running work.
+// parked for days (waiting on testers) or left after its last agent read as running work. A wait the coordinator said (waitingOn on
+// the task's newest agent row, issue #3) keeps the row: it is not idle, it waits until that task is Done.
 const PIPE_IDLE_MS = 6 * 60 * 60 * 1000;
 // What an agent reported about its own progress: a whole number 0-100 and a short line; anything else in the file is left out.
 // expectedMs: the time the coordinator set for this run, whole minutes from 1 to 360 (any other value is dropped).
+// waitingOn: the task the coordinator said this run's task waits on (a TASK-n; anything else, "none" included, is dropped).
 const reportedProgress = (a) => ({
+  ...(typeof a.waitingOn === 'string' && /^TASK-\d+$/i.test(a.waitingOn.trim()) ? { waitingOn: a.waitingOn.trim().toUpperCase() } : {}),
   ...(Number.isInteger(a.progress) && a.progress >= 0 && a.progress <= 100 ? { progress: a.progress } : {}),
   ...(Number.isInteger(a.expectedMs) && a.expectedMs >= 60000 && a.expectedMs <= 360 * 60000 && a.expectedMs % 60000 === 0 ? { expectedMs: a.expectedMs } : {}),
   ...(typeof a.step === 'string' && a.step.trim() ? { step: a.step.trim().slice(0, 80) } : {}),
@@ -916,11 +920,18 @@ const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees 
       else if (last && last.status === 'done') { step = last.role === 'reviewer' ? 2 : 1; state = 'wait'; since = last.updatedAt; }
       else if (last && last.status === 'stopped') { step = last.role === 'reviewer' ? 1 : 0; state = 'wait'; since = last.updatedAt; }
     }
+    // Waiting on another task (lib/waiting-on.js): the row keeps its pipeline state and names the task it waits on.
+    const newest = work.slice().sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)))[0];
+    const said = newest ? newest.waitingOn : '';
+    const beforeGate = !merge && !(check && check.result && checkAt >= lastAt);
+    const waitingOn = t.status === 'Done' ? '' : waitingOnOf({ row: { id, state, beforeGate, stopped: !!(last && last.status === 'stopped'), busy: ags.some(fresh) || gateRunning(check) }, said, dependencies: t.dependencies, tasks });
+    // A wait the coordinator said keeps the row on screen past the idle cut below: the task is not idle, it waits (until that task is Done).
+    const saidWait = !!waitingOn && waitingOn === taskRefOf(said);
     if (t.status === 'Done') { state = 'done'; step = local ? 2 : 6; agent = null; gate = ''; lane = ''; since = since || (last ? last.updatedAt : '') || t.updated_date || ''; }
     const lastActivity = Math.max(lastAt, checkAt, ...ags.map((a) => Date.parse(a.updatedAt || 0) || 0), Date.parse(since || 0) || 0);
     // A finished pipeline stays on screen for a while, then leaves; so does an idle task nobody touched today.
     if (state === 'done' && now - lastActivity > PIPE_RECENT_MS) continue;
-    if (state === 'wait' && !agent && !merge && !gateRunning(check) && now - lastActivity > PIPE_IDLE_MS) continue;
+    if (state === 'wait' && !agent && !merge && !gateRunning(check) && !saidWait && now - lastActivity > PIPE_IDLE_MS) continue;
     const starts = ags.map((a) => Date.parse(a.startedAt || 0)).filter(Boolean);
     // every other agent working on the task right now (a reviewer beside the executor): the row shows the chosen one in its cells and
     // these as sub-rows, so no working agent is counted in the header but missing from the table
@@ -934,6 +945,8 @@ const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees 
       branch: branch || '',
       // the last agent was stopped (TaskStop, or closed by hand): nobody is on the task, it waits for the coordinator
       ...(last && last.status === 'stopped' && state === 'wait' && !agent ? { stopped: true } : {}),
+      // its own work is finished and it waits on this open task (an hourglass on the page, never the pause icon)
+      ...(waitingOn ? { waitingOn } : {}),
       // the full gate failed on an older main (commits since): it has to run again before the deploy
       ...(staleGate ? { staleGate } : {}),
       // how long each finished step took, from the records; null where there is none (lib/stage-times.js)

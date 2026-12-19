@@ -1077,3 +1077,51 @@ test('issue #2: timing splits each role and model into task and side runs, still
   assert.equal('expectedMs' in loose, false, '90 seconds is not whole minutes: dropped');
   assert.equal(state.workers.find((w) => w.name === 'exec-task9-a').expectedMs, 60 * 60000);
 });
+
+test('issue #3: a finished task that waits on another names it on its row (said by the coordinator or from its dependencies), and is itself again once that task is Done', async (t) => {
+  const taskFile = (n, status, deps = '') => `---\nid: TASK-${n}\ntitle: Work ${n}\nstatus: ${status}\ncreated_date: '2026-11-19T10:00:00Z'\nlabels: []\n${deps ? `dependencies:\n${deps.split(',').map((d) => `  - ${d}`).join('\n')}\n` : ''}---\n\n## Description\n\nwork\n`;
+  const minutesAgo = (m) => new Date(Date.now() - m * 60000).toISOString();
+  const s = await startServer({}, {
+    extraFiles: {
+      'backlog/tasks/task-9 - Work-9.md': taskFile(9, 'In Progress'),
+      'backlog/tasks/task-8 - Work-8.md': taskFile(8, 'Done'),
+      'backlog/tasks/task-12 - Work-12.md': taskFile(12, 'In Progress'),
+      'backlog/tasks/task-13 - Work-13.md': taskFile(13, 'In Progress', 'TASK-8,TASK-9'),
+      'backlog/tasks/task-14 - Work-14.md': taskFile(14, 'In Progress', 'TASK-9'),
+      'backlog/tasks/task-15 - Work-15.md': taskFile(15, 'In Progress', 'TASK-9'),
+      'backlog/tasks/task-16 - Work-16.md': taskFile(16, 'In Progress'),
+      'backlog/tasks/task-17 - Work-17.md': taskFile(17, 'In Progress'),
+      'backlog/tasks/task-18 - Work-18.md': taskFile(18, 'In Progress'),
+      'backlog/tasks/task-19 - Work-19.md': taskFile(19, 'In Progress', 'TASK-9'),
+    },
+    beforeStart: (project) => {
+      fs.mkdirSync(project.stateDir, { recursive: true });
+      const run = (id, task, status, over = {}) => ({ id, role: 'executor', model: 'opus', status, task, note: id, startedAt: minutesAgo(20), updatedAt: minutesAgo(2), ...(status === 'working' ? {} : { endedAt: minutesAgo(2) }), ...over });
+      fs.writeFileSync(path.join(project.stateDir, 'agents.json'), JSON.stringify({
+        'exec-12': run('exec-12', 'TASK-12', 'done', { waitingOn: 'TASK-9' }), // the coordinator said it
+        'exec-13': run('exec-13', 'TASK-13', 'done'), // from the backlog: TASK-8 is Done, TASK-9 is not
+        'exec-14': run('exec-14', 'TASK-14', 'stopped'), // really stopped: keeps the pause icon
+        'exec-15': run('exec-15', 'TASK-15', 'working'), // someone works on it: not waiting
+        'exec-16': run('exec-16', 'TASK-16', 'done', { waitingOn: 'TASK-8' }), // waits on a Done task: not waiting
+        // finished 8 hours ago: a wait the coordinator said keeps the row past the 6-hour idle cut; an idle row without one leaves
+        'exec-17': run('exec-17', 'TASK-17', 'done', { startedAt: minutesAgo(600), updatedAt: minutesAgo(480), endedAt: minutesAgo(480), waitingOn: 'TASK-9' }),
+        'exec-18': run('exec-18', 'TASK-18', 'done', { startedAt: minutesAgo(600), updatedAt: minutesAgo(480), endedAt: minutesAgo(480) }),
+        'exec-19': run('exec-19', 'TASK-19', 'done', { waitingOn: 'none' }), // the coordinator said it waits on nothing: no dependency either
+      }));
+    },
+  });
+  t.after(s.stop);
+  const rowsOf = async () => new Map((await (await fetch(`${s.base}/api/state`)).json()).pipeline.rows.map((row) => [row.id, row]));
+  const rows = await rowsOf();
+  assert.deepEqual(['TASK-12', 'TASK-13', 'TASK-14', 'TASK-15', 'TASK-16'].map((id) => [id, rows.get(id).state, rows.get(id).waitingOn || '']),
+    [['TASK-12', 'wait', 'TASK-9'], ['TASK-13', 'wait', 'TASK-9'], ['TASK-14', 'wait', ''], ['TASK-15', 'run', ''], ['TASK-16', 'wait', '']]);
+  assert.equal(rows.get('TASK-14').stopped, true);
+  assert.equal(rows.get('TASK-17').waitingOn, 'TASK-9');
+  assert.equal(rows.has('TASK-18'), false);
+  assert.deepEqual([rows.get('TASK-19').state, rows.get('TASK-19').waitingOn], ['wait', undefined]);
+  // TASK-9 is Done now: the rows that waited on it are back to their own step, with nothing left of the wait
+  const file = path.join(s.project.root, 'backlog/tasks/task-9 - Work-9.md');
+  fs.writeFileSync(file, taskFile(9, 'Done').replace("created_date: '2026-11-19T10:00:00Z'", "created_date: '2026-11-19T10:00:00Z'\nupdated_date: '2026-11-20 10:00'"));
+  const after = await waitFor(async () => { const now = await rowsOf(); return !now.get('TASK-12').waitingOn && !now.get('TASK-13').waitingOn ? now : null; }, { what: 'the rows to stop waiting', timeoutMs: 15000 });
+  assert.deepEqual([after.get('TASK-12').state, after.get('TASK-12').step, after.get('TASK-13').state], ['wait', 1, 'wait']);
+});

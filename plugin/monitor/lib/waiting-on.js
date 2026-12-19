@@ -1,0 +1,41 @@
+// A task whose own work is finished but that waits on another task (issue #3). The server decides it once per pipeline row; the page
+// only draws it (an hourglass and «waiting on TASK-n» instead of the pause icon, which stays for a task that was really stopped).
+// Where the awaited task comes from, in this order:
+//   1. what the coordinator said on the task's newest agent row (agent.js --waiting-on TASK-n, waitingOn on monitor_agent /
+//      monitor_progress); a stopped task still shows it, since the coordinator said why it waits. "none" said there means "it waits
+//      on nothing": the backlog dependencies are not looked at either;
+//   2. else the backlog task's own dependencies, the first one not Done; only before the task's gate (no gate result, no merge: a task
+//      that passed its gate waits for the merge or the deploy, not for another task), never for a stopped task (that one keeps the
+//      pause icon), and never a task whose own dependencies name this one back (a cycle would show two tasks waiting on each other).
+// Only an open (not Done) task that exists in the backlog counts: once it is Done, or archived, the row goes back to its own
+// pipeline state on the next build, so it never stays "waiting". A task never waits on itself. No dependencies.
+const TASK_REF = /^TASK-\d+$/;
+
+// 'task-9', ' TASK-9 ' → 'TASK-9'; anything else → ''.
+const taskRefOf = (value) => {
+  const id = String(value ?? '').trim().toUpperCase();
+  return TASK_REF.test(id) ? id : '';
+};
+
+const listOf = (value) => (Array.isArray(value) ? value : typeof value === 'string' && value ? value.split(',') : []);
+const saysNone = (value) => /^none$/i.test(String(value ?? '').trim());
+
+// row: { id, state, stopped, busy, beforeGate } (busy: an agent or a job works on the task right now; beforeGate: no gate result and
+// no merge yet); said: the coordinator's waitingOn ('TASK-n' or 'none'); dependencies: the backlog task's list; tasks: Map id → task.
+const waitingOnOf = ({ row, said = '', dependencies = [], tasks }) => {
+  if (!row || row.state !== 'wait' || row.busy) return '';
+  const own = taskRefOf(row.id);
+  const taskOf = (ref) => tasks.get(ref) || tasks.get(ref.toLowerCase());
+  const isOpen = (ref) => {
+    if (!ref || ref === own) return false;
+    const task = taskOf(ref);
+    return Boolean(task) && task.status !== 'Done';
+  };
+  const named = taskRefOf(said);
+  if (isOpen(named)) return named;
+  if (saysNone(said) || row.stopped || row.beforeGate === false) return '';
+  const waitsBack = (ref) => listOf(taskOf(ref).dependencies).map(taskRefOf).includes(own);
+  return listOf(dependencies).map(taskRefOf).find((ref) => isOpen(ref) && !waitsBack(ref)) || '';
+};
+
+module.exports = { taskRefOf, waitingOnOf, saysNone };

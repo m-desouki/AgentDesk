@@ -1,6 +1,9 @@
 // Keeps state/agents.json small: finished ("done") agents not updated for 24h move into
 // state/archive/agents-before-<YYYYMMDD>.json, and so do failed / stopped rows and "working" rows nobody updated for 7 days
-// (a lost stop event): by then the janitor ignores them too. Nothing is deleted.
+// (a lost stop event): by then the janitor ignores them too. A done row the coordinator marked as waiting on another task
+// (waitingOn TASK-n, issue #3) keeps the 7-day rule, counted from when that was said (waitingAt), so a wait that lasts overnight keeps
+// its hourglass. It does not look whether that task is still open, so such a row may stay up to a week after it is Done (a little
+// growth of agents.json, nothing shown: the page drops a wait on a Done task). Nothing is deleted.
 // The folder is <stateDir>/archive on purpose, not the project's archiveDir: the page counts the archived agents from there,
 // and existing projects already have their archives in it.
 // agent.js keeps writing to the same live file; both sides take the same lock (updateJson).
@@ -23,9 +26,10 @@ const archiveAgents = (now = Date.now()) => {
   updateJson(FILE, (agents) => {
     const old = {};
     for (const [id, a] of Object.entries(agents)) {
-      const at = Date.parse((a && (a.updatedAt || a.startedAt)) || 0) || 0;
       if (!a || typeof a !== 'object') continue;
-      if (now - at > (a.status === 'done' ? KEEP_MS : KEEP_UNFINISHED_MS)) old[id] = a;
+      const waits = /^TASK-\d+$/i.test(String(a.waitingOn || '').trim());
+      const at = Math.max(Date.parse(a.updatedAt || a.startedAt || 0) || 0, waits ? Date.parse(a.waitingAt || 0) || 0 : 0);
+      if (now - at > (a.status === 'done' && !waits ? KEEP_MS : KEEP_UNFINISHED_MS)) old[id] = a;
     }
     moved = Object.keys(old).length;
     kept = Object.keys(agents).length - moved;

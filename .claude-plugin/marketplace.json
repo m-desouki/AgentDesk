@@ -10,7 +10,7 @@
       "source": "./plugin",
       "displayName": "AgentDesk",
       "description": "Per-project coordinator monitor (enable it per project, never globally).",
-      "version": "0.2.38",
+      "version": "0.2.39",
       "author": {
         "name": "Dos"
       },
