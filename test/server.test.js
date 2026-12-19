@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const net = require('net');
 const path = require('path');
-const { git, makeProject, runScript, startScript, readJson, sleep, waitFor, tmpDir } = require('./helpers');
+const { git, makeProject, runScript, startScript, readJson, sleep, waitFor, tmpDir, withCardFp, pageCookie } = require('./helpers');
 const { MAX_LINE } = require('../plugin/monitor/lib/safe-write');
 
 const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
@@ -31,11 +31,12 @@ const startServer = async (extraConfig = {}, { extraFiles = {}, beforeStart = ()
   const base = `http://127.0.0.1:${port}`;
   await waitFor(async () => { try { return (await fetch(`${base}/api/state`)).ok; } catch { return false; } }, { what: 'the server to answer', timeoutMs: 15000 });
   const origin = `http://localhost:${port}`;
-  const token = async () => (await fetch(`${base}/api/state`)).headers.get('x-monitor-token');
-  const click = async (body, headers = {}) => fetch(`${base}/api/action`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: origin, 'X-AgentDesk': '1', 'X-Monitor-Token': await token(), ...headers }, body: JSON.stringify(body) });
+  const cookie = () => pageCookie(base);
+  const token = async () => (await cookie()).split('=')[1];
+  const click = async (body, headers = {}) => fetch(`${base}/api/action`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: origin, 'X-AgentDesk': '1', Cookie: await cookie(), ...headers }, body: JSON.stringify(await withCardFp(base, body)) });
   const requestLines = () => { try { return fs.readFileSync(path.join(project.stateDir, 'requests.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line)); } catch { return []; } };
   const stop = async () => { server.child.kill('SIGTERM'); await server.exited; };
-  return { project, port, base, origin, token, click, requestLines, stop, server, env, backlogCalls, failBacklog };
+  return { project, port, base, origin, token, cookie, click, requestLines, stop, server, env, backlogCalls, failBacklog };
 };
 
 test('the server: browser defences, the per-start token, stale requests, verification, the map page', async (t) => {
@@ -68,13 +69,13 @@ test('the server: browser defences, the per-start token, stale requests, verific
   await t.test('M6: a click needs the token of THIS server run: a blind request with the right Origin and header is refused', async () => {
     const body = { type: 'decide', target: 'decision-1', choice: 'accepted' };
     for (const bad of ['', 'x', '0'.repeat(32), 'é'.repeat(32)]) {
-      const res = await s.click(body, { 'X-Monitor-Token': bad });
+      const res = await s.click(body, { Cookie: `agentdesk_token_${s.port}=${bad}` });
       assert.equal(res.status, 403);
       assert.equal((await res.json()).error, 'stale token');
     }
     assert.deepEqual(s.requestLines(), []);
     assert.match(await s.token(), /^[0-9a-f]{32}$/);
-    assert.equal((await fetch(`${s.base}/api/state`)).headers.get('access-control-allow-origin'), null, 'another origin cannot read the token');
+    assert.equal((await fetch(`${s.base}/api/state`)).headers.get('access-control-allow-origin'), null, 'another origin cannot read the state');
   });
 
   await t.test('a real click is recorded once; a second one for the same card waits', async () => {
@@ -161,16 +162,17 @@ test('the server: browser defences, the per-start token, stale requests, verific
     assert.match((await fetch(`${s.base}/`)).headers.get('content-security-policy'), /script-src 'unsafe-inline';/);
   });
 
-  await t.test('0.2.1: saving the map area needs the per-start token, which the map GET answers carry', async () => {
+  await t.test('saving the map area needs the per-start token, which the /map page sets as its cookie', async () => {
     const area = { type: 'FeatureCollection', features: [{ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [[[31, 30], [31.1, 30], [31.1, 30.1], [31, 30]]] } }] };
     const save = (headers) => fetch(`${s.base}/api/map/area`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: s.origin, 'X-AgentDesk': '1', ...headers }, body: JSON.stringify(area) });
     assert.equal((await save({})).status, 403, 'no token');
-    assert.equal((await save({ 'X-Monitor-Token': 'f'.repeat(32) })).status, 403, 'a wrong token');
+    assert.equal((await save({ Cookie: `agentdesk_token_${s.port}=${'f'.repeat(32)}` })).status, 403, 'a wrong token');
     const probe = await fetch(`${s.base}/api/map/area`);
     assert.equal(probe.status, 404, 'nothing saved yet');
-    const token = probe.headers.get('x-monitor-token');
-    assert.equal(token, await s.token());
-    assert.equal((await save({ 'X-Monitor-Token': token })).status, 200);
+    assert.equal(probe.headers.get('x-monitor-token'), null, 'no answer a script reads carries the token');
+    const cookie = await pageCookie(s.base, '/map');
+    assert.equal(cookie, await s.cookie());
+    assert.equal((await save({ Cookie: cookie })).status, 200);
     assert.equal((await fetch(`${s.base}/api/map/area`)).status, 200);
   });
 
@@ -268,7 +270,9 @@ test('the owner\'s click settles its card: the decision closes at once, and a re
     assert.equal(res.status, 200);
     assert.equal((await res.json()).status, 'pending');
     assert.equal(statusInFile(1), 'accepted');
-    assert.deepEqual(await decision(1), { id: 'decision-1', title: 'Pick one 1', status: 'accepted', date: '2026-11-19', open: false, deferred: false, ownerSettled: true }, 'closed in the very next state, no wait');
+    const { fp, ...shown } = await decision(1);
+    assert.deepEqual(shown, { id: 'decision-1', title: 'Pick one 1', status: 'accepted', date: '2026-11-19', open: false, deferred: false, ownerSettled: true }, 'closed in the very next state, no wait');
+    assert.match(fp, /^[0-9a-f]{16}$/);
     assert.deepEqual(s.backlogCalls().filter((call) => call[2] === 'decision-1'), [['decision', 'edit', 'decision-1', '-s', 'accepted']], 'one write, through the backlog CLI');
     assert.equal((await s.click({ type: 'decide', target: 'decision-2', choice: 'rejected' })).status, 200);
     assert.equal(statusInFile(2), 'rejected');
@@ -875,7 +879,7 @@ test('the learned values: GET /api/schedule/learned shows them; freeze, unfreeze
   assert.equal((await s.click({ type: 'learn_freeze', target: 'TASK-1' })).status, 400);
   const notFrozen = await s.click({ type: 'learn_unfreeze', target: 'learning' });
   assert.deepEqual([notFrozen.status, (await notFrozen.json()).error], [400, 'learning is not frozen']);
-  assert.equal((await s.click({ type: 'learn_freeze', target: 'learning' }, { 'X-Monitor-Token': 'wrong' })).status, 403);
+  assert.equal((await s.click({ type: 'learn_freeze', target: 'learning' }, { Cookie: `agentdesk_token_${s.port}=wrong` })).status, 403);
   assert.equal(readJson(file('sched-learned.json')).control.frozen, undefined, 'nothing was applied by a refused click');
 
   const freeze = await s.click({ type: 'learn_freeze', target: 'learning', note: 'checking' });
@@ -944,9 +948,9 @@ test('L4: the longest note in 4-byte characters fits the body limit, even \\u-es
   const s = await startServer();
   t.after(s.stop);
   const emoji = '😀'.repeat(1000); // 2000 UTF-16 units: the note limit; 4000 bytes as UTF-8, 12000 when every unit is escaped
-  const escaped = JSON.stringify({ type: 'note', target: 'decision-1', comment: emoji }).replace(/[\ud800-\udfff]/g, (c) => `\\u${c.charCodeAt(0).toString(16)}`);
+  const escaped = JSON.stringify(await withCardFp(s.base, { type: 'note', target: 'decision-1', comment: emoji })).replace(/[\ud800-\udfff]/g, (c) => `\\u${c.charCodeAt(0).toString(16)}`);
   assert.ok(Buffer.byteLength(escaped) > 12000);
-  const send = async (body) => fetch(`${s.base}/api/action`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: s.origin, 'X-AgentDesk': '1', 'X-Monitor-Token': await s.token() }, body });
+  const send = async (body) => fetch(`${s.base}/api/action`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: s.origin, 'X-AgentDesk': '1', Cookie: await s.cookie() }, body });
   const ok = await send(escaped);
   assert.equal(ok.status, 200);
   assert.equal((await ok.json()).comment, emoji);
@@ -1029,7 +1033,7 @@ test('M5b: a state file holding valid JSON that is not an object (null, a string
 test('the clientId of a click: the server takes it once; a retry after a lost answer gets the same request, never a second note or defer', async (t) => {
   const s = await startServer();
   t.after(s.stop);
-  const post = async (body, signal) => fetch(`${s.base}/api/action`, { method: 'POST', signal, headers: { 'Content-Type': 'application/json', Origin: s.origin, 'X-AgentDesk': '1', 'X-Monitor-Token': await s.token() }, body: JSON.stringify(body) });
+  const post = async (body, signal) => fetch(`${s.base}/api/action`, { method: 'POST', signal, headers: { 'Content-Type': 'application/json', Origin: s.origin, 'X-AgentDesk': '1', Cookie: await s.cookie() }, body: JSON.stringify(await withCardFp(s.base, body)) });
   const note = { type: 'note', target: 'decision-1', comment: 'ملاحظة واحدة', clientId: 'page-1a2b3c4d' };
   // the server takes the click; the page gives up before the answer comes
   const ctl = new AbortController();
@@ -1165,4 +1169,37 @@ test('(0.2.42) older feed entries page by cursor: new entries arriving between t
   const bySkip = await older('skip=10&limit=3');
   assert.deepEqual(ids(bySkip), ['e100', 'e99', 'e98']);
   assert.equal(bySkip.total, 110);
+});
+
+test('a task file written with a lowercase id (task-9) keeps its agent row; a decision closed today counts by its click, not by its file time', async (t) => {
+  const daysAgo = (d) => new Date(Date.now() - d * 24 * HOUR).toISOString();
+  const closedDecision = (n) => `---\nid: decision-${n}\ntitle: Pick one ${n}\ndate: '2026-11-19'\nstatus: accepted\n---\n\nbody\n`;
+  const s = await startServer({}, {
+    extraFiles: {
+      'backlog/tasks/task-9 - Work-9.md': "---\nid: task-9\ntitle: Work 9\nstatus: In Progress\ncreated_date: '2026-11-19T10:00:00Z'\nlabels: []\n---\n\n## Description\n\nwork\n",
+      'backlog/decisions/decision-2 - Pick-one-2.md': closedDecision(2), // clicked three days ago; its file was only touched today
+      'backlog/decisions/decision-3 - Pick-one-3.md': closedDecision(3), // clicked today
+    },
+    beforeStart: (project) => {
+      fs.mkdirSync(project.stateDir, { recursive: true });
+      fs.writeFileSync(path.join(project.stateDir, 'agents.json'), JSON.stringify({
+        'exec-task-9-a': { id: 'exec-task-9-a', role: 'executor', model: 'sonnet', task: 'TASK-9', status: 'working', note: 'work', startedAt: new Date().toISOString(), updatedAt: new Date().toISOString() },
+      }));
+      const click = (id, target, at) => JSON.stringify({ id, type: 'decide', target, choice: 'accepted', note: '', createdAt: at, status: 'done' });
+      fs.writeFileSync(path.join(project.stateDir, 'requests.jsonl'), `${click('a1a1a1a1a1a1a1a1', 'decision-2', daysAgo(3))}\n${click('b2b2b2b2b2b2b2b2', 'decision-3', new Date().toISOString())}\n`);
+    },
+  });
+  t.after(s.stop);
+  const state = await (await fetch(`${s.base}/api/state`)).json();
+  const row = state.pipeline.rows.find((r) => r.id === 'TASK-9');
+  assert.ok(row, 'the task has its pipeline row under TASK-9');
+  assert.equal(state.tasks.filter((task) => /^task-9$/i.test(task.id)).map((task) => task.id).join(), 'TASK-9');
+  assert.ok(JSON.stringify(row).includes('exec-task-9-a'), 'the working agent is on the row');
+  assert.equal(state.today.decisionsClosed, 1, 'only decision-3 was decided today');
+});
+
+test('(0.2.43) a lowercase dependency names the task in upper case', () => {
+  const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'plugin', 'monitor', 'server.js'), 'utf8');
+  assert.match(src, /data\.dependencies = data\.dependencies\.map\(\(d\) => \(\/\^task-\\d\+\$\/i\.test/);
+  assert.match(src, /const STAMP_DIRS = \[[^\]]*DRAFTS_DIR\]/);
 });

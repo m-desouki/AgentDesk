@@ -21,6 +21,8 @@ const SERVER_READY_TIMEOUT_MS = 8000;
 const LOG_ROTATE_BYTES = 5 * 1024 * 1024; // a daemon log bigger than this is moved to <log>.1 at the next start (one old copy is kept)
 const NESTED_SEARCH_DEPTH = 4;
 const NESTED_SEARCH_MAX_DIRS = 5000;
+const MIN_PORT = 1024; // the same range lib/config.js accepts
+const MAX_PORT = 65535;
 const SERVICES = {
   server: { script: 'server.js', args: [], log: 'server.log' },
   janitor: { script: 'janitor.js', args: ['--watch'], log: 'janitor-watch.log' },
@@ -136,7 +138,7 @@ const start = async (config) => {
   console.log(`project ${config.name} (${config.root})`);
   console.log(await startServer(config));
   console.log(startJanitor(config));
-  console.log(`monitor: http://localhost:${config.port}`);
+  console.log(`monitor: http://127.0.0.1:${config.port}`);
   const browserLine = launchLine(config);
   if (browserLine) console.log(browserLine);
   console.log('button watcher: run `agentdesk watch --once` with Bash run_in_background (it must print into this session); run it again after each batch');
@@ -247,11 +249,14 @@ const status = async (config) => {
     `root:     ${config.root}`,
     `config:   ${config.file}`,
     `state:    ${config.stateDir}`,
-    `url:      http://localhost:${config.port}`,
+    `url:      http://127.0.0.1:${config.port}`,
     `server:   ${serverLine}`,
     `janitor:  ${janitorLine}`,
     ...requestLines(config),
   ].join('\n'));
+  // a script or the owner can tell from the exit code that the page is not there: 2 = not running, 3 = another program on the port
+  if (!who) process.exitCode = 2;
+  else if (serverLine.startsWith('PORT CONFLICT')) process.exitCode = 3;
 };
 
 const readFlags = (argv) => {
@@ -282,6 +287,29 @@ const findConfigBelow = (startDir) => {
   return '';
 };
 
+// Ports named by the monitor configs of the folders beside this one (sibling projects, which may not be running now):
+// { port: config file }. Unreadable or broken configs are skipped.
+const siblingConfigPorts = (dir) => {
+  const parent = path.dirname(dir);
+  const ports = new Map();
+  let entries = [];
+  try { entries = fs.readdirSync(parent, { withFileTypes: true }); } catch { return ports; }
+  for (const entry of entries.slice(0, NESTED_SEARCH_MAX_DIRS)) {
+    if (!entry.isDirectory() || path.join(parent, entry.name) === dir) continue;
+    const file = path.join(parent, entry.name, CONFIG_RELATIVE_PATH);
+    try { const port = Number(JSON.parse(fs.readFileSync(file, 'utf8')).port); if (Number.isInteger(port) && !ports.has(port)) ports.set(port, file); } catch { /* none or broken */ }
+  }
+  return ports;
+};
+
+// The first port after `port` that no program listens on and no sibling config names, or 0.
+const suggestPort = async (port, taken) => {
+  for (let candidate = port + 1; candidate <= Math.min(port + 50, MAX_PORT); candidate++) {
+    if (!taken.has(candidate) && !(await askPort(candidate))) return candidate;
+  }
+  return 0;
+};
+
 // The desktop app's browser pane opens pages listed in .claude/launch.json: keep an entry for the monitor there (config openInBrowser).
 const launchLine = (config) => {
   if (!config.openInBrowser) return '';
@@ -302,8 +330,14 @@ const init = async (argv) => {
   if (parentConfig) throw new ControlError(`this folder already belongs to the monitor project at ${parentConfig}; a project inside a project would share its agents`);
   const nestedConfig = findConfigBelow(process.cwd());
   if (nestedConfig) throw new ControlError(`a folder below this one is already a monitor project (${nestedConfig}); a project around another project would treat its processes as its own`);
+  if (port < MIN_PORT || port > MAX_PORT) throw new ControlError(`--port must be a whole number between ${MIN_PORT} and ${MAX_PORT}`);
+  const taken = siblingConfigPorts(path.resolve(process.cwd()));
   const who = await askPort(port);
-  if (who) throw new ControlError(`port ${port} is already used by ${describeOccupant(who)}; pick another port`);
+  const usedBy = who ? describeOccupant(who) : taken.has(port) ? `the monitor config ${taken.get(port)} (not running now)` : '';
+  if (usedBy) {
+    const free = await suggestPort(port, taken);
+    throw new ControlError(`port ${port} is already used by ${usedBy}; each project needs its own port. ${free ? `Port ${free} is free: agentdesk init --name ${flags.name} --port ${free}` : 'Pick another port.'}`);
+  }
   const raw = { name: flags.name, ...(flags.title ? { title: flags.title } : {}), port, language: flags.language || 'ar', repo: flags.repo || '.', stateDir: '.monitor/state', gate: { lanes: { full: { command: 'npm test' } } } };
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, `${JSON.stringify(raw, null, 2)}\n`, { flag: 'wx' });

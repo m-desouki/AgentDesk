@@ -5,8 +5,8 @@
 A local tool for one user on one machine. It is not a security boundary and does not try to be one.
 
 - The server listens on `127.0.0.1` only. There is no login and no remote access.
-- It refuses requests whose `Host` is not its own `localhost` or `127.0.0.1` port, which stops DNS-rebinding from another site.
-- A click (`POST /api/action`) needs the page's own `Origin`, a custom header and a token that changes at every server start. That stops other web pages, blind requests and replays.
+- It refuses requests whose `Host` is not its own `127.0.0.1` or `localhost` port, which stops DNS-rebinding from another site. Every URL it prints uses `127.0.0.1`.
+- A click (`POST /api/action`) needs the page's own `Origin`, a custom header and a token that changes at every server start. That stops other web pages, blind requests and replays. The page gets the token only as an `HttpOnly`, `SameSite=Strict` cookie; local tools read it from `action-token` in the state folder, a file only you can read (mode `0600`). Browsers send a cookie to every port of a host, so a page you open on another `127.0.0.1` port also receives it; a click from there is still refused by the `Origin` check and the custom header.
 - The button watcher asks the server whether it wrote each request before showing it, and prints anything else as `UNVERIFIED`.
 - The page has a content security policy that allows only its own inline code and requests back to the same server. It loads nothing from the network.
 - Text you type on a card is printed to the session as a quoted string, and the coordinator skill tells the session to treat it as data.
@@ -15,7 +15,7 @@ A local tool for one user on one machine. It is not a security boundary and does
 
 ## What it does not protect against
 
-- **A program running as you.** It can edit the state files, or ask the local server for its token and post a click. "The gate passed" and "the owner clicked" are as trustworthy as the processes on your machine.
+- **A program running as you.** It can edit the state files, or load the page from the local server, keep its token cookie and post a click. The loopback port has no per-user check, so another account on the same machine can load the page too. "The gate passed" and "the owner clicked" are as trustworthy as the processes on your machine.
 - **A malicious project.** The gate runs the test command from the project's config, like `npm test` would.
 - **Prompt injection through project content.** Task titles, feed lines and agent notes are shown on the page (escaped) and can be read by the session.
 

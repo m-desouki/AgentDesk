@@ -3,7 +3,8 @@
 //   agents            subagents that started today (agents.json); job-gate-*, deploy-* and *-wait rows are jobs, not agents
 //   gatesPassed       gate runs that passed today (gate-runs.json keeps the last 20 passed runs per lane; a cached pass is not a run)
 //   gatesFailed       failed gate RUNS today: failed job-gate-* rows of agents.json, plus a gate whose latest record (checks.json) failed today and has no such row
-//   decisionsClosed   closed decisions whose file changed today (the server reads backlog/decisions and backlog/archive/decisions)
+//   decisionsClosed   closed decisions closed today: when the owner's decide click was made, else when the decision's file last changed
+//                     (the server reads backlog/decisions and backlog/archive/decisions; decisionClosedAt)
 //   deploys           deploys recorded today (deploy.json and its history)
 //   deployedTasks     ids of the tasks those deploys put live, worked out by the server from git
 //   costUsd           today's estimated cost from the usage summary, when there is one
@@ -18,6 +19,15 @@ const failedGateRuns = (start, agents, rawChecks) => {
   const covered = (key) => rows.some(([id, a]) => String(a.id || id).startsWith(`job-gate-${String(key).toLowerCase()}-`));
   const fromChecks = Object.entries(checks || {}).filter(([key, check]) => check && check.result === 'failed' && since(start, check.finishedAt) && !covered(key)).length;
   return rows.length + fromChecks;
+};
+
+// When a closed decision was closed: the time of the owner's decide click (accepted / rejected) when there is one. The file's own
+// time also moves when the file is only touched later (a checkout, a rewritten explanation), so it is the fallback only, for a
+// decision closed without a click (in chat).
+const DECIDED = new Set(['accepted', 'rejected']);
+const decisionClosedAt = (click, fileMs) => {
+  const clicked = click && DECIDED.has(click.choice) ? Date.parse(click.createdAt || '') : NaN;
+  return Number.isFinite(clicked) ? clicked : fileMs;
 };
 
 const todaySummary = ({ now = Date.now(), agents = {}, checks = {}, gateRuns = {}, decisions = [], deploys = [], deployedTasks = [], usage = null } = {}) => {
@@ -41,4 +51,4 @@ const deployRecords = (file) => {
   return [last, ...(Array.isArray(history) ? history : [])].filter((record) => record && record.deployedAt && record.commit);
 };
 
-module.exports = { todaySummary, startOfLocalDay, deployRecords };
+module.exports = { todaySummary, startOfLocalDay, deployRecords, decisionClosedAt };

@@ -145,3 +145,29 @@ test('M2: restart stops the old server, starts a new one and waits for /api/stat
     assert.equal(alive(before), false);
   } finally { runScript(project, 'control.js', ['stop']); }
 });
+
+test('init refuses a port out of range, and a port that a sibling project\'s config names, and suggests a free one', async () => {
+  const parent = tmpDir();
+  const port = await freePort();
+  fs.mkdirSync(path.join(parent, 'first', '.claude'), { recursive: true });
+  fs.writeFileSync(path.join(parent, 'first', '.claude', 'monitor.json'), JSON.stringify({ name: 'first', port }));
+  const second = path.join(parent, 'second');
+  fs.mkdirSync(second);
+  const low = runScript({ root: second }, 'control.js', ['init', '--name', 'second', '--port', '80']);
+  assert.equal(low.status, 1);
+  assert.match(low.stderr, /between 1024 and 65535/);
+  const clash = runScript({ root: second }, 'control.js', ['init', '--name', 'second', '--port', String(port)]);
+  assert.equal(clash.status, 1);
+  assert.match(clash.stderr, /already used by the monitor config .*first.*not running now/);
+  assert.match(clash.stderr, /Port \d+ is free: agentdesk init --name second --port \d+/);
+  assert.equal(fs.existsSync(path.join(second, '.claude', 'monitor.json')), false);
+  const other = await freePort();
+  assert.equal(runScript({ root: second }, 'control.js', ['init', '--name', 'second', '--port', String(other)]).status, 0);
+});
+
+test('status exits non-zero when the server is not running', async () => {
+  const project = makeProject({ config: { port: await freePort() } });
+  const out = runScript(project, 'control.js', ['status']);
+  assert.match(out.stdout, /server:\s+not running/);
+  assert.equal(out.status, 2);
+});

@@ -564,3 +564,53 @@ test('SG29: a broken monitor.json is said at every prompt and on stderr; Stop ne
   assert.equal(stop.output, null);
   assert.match(stop.stderr, /session-guard Stop: /);
 });
+
+test('(0.2.43) new lines in hooks.log are said once at the next prompt: how many, and the newest, masked and cut short', () => {
+  const project = makeProject();
+  aliveWatcher(project);
+  const logs = path.join(project.stateDir, 'logs');
+  fs.mkdirSync(logs, { recursive: true });
+  const log = path.join(logs, 'hooks.log');
+  const line = (minutesAgo, text) => `${new Date(Date.now() - minutesAgo * 60000).toISOString()} ${text}\n`;
+  // the first prompt of a session: only the last minutes count, not the file's whole history
+  fs.writeFileSync(log, line(60, 'PreToolUse: an old failure') + line(1, 'SubagentStart: EACCES writing agents.json'));
+  let context = contextOf(fire(project, { hook_event_name: 'UserPromptSubmit' }).output);
+  assert.match(context, /AgentDesk: 1 new error line in the hooks log/);
+  assert.match(context, /the newest: "SubagentStart: EACCES writing agents\.json"/);
+  assert.doesNotMatch(context, /old failure/);
+  // nothing new: nothing said
+  assert.equal(fire(project, { hook_event_name: 'UserPromptSubmit' }).output, null);
+  // two more, the newest with a token and a long tail; and a line still being written waits for the next prompt
+  fs.appendFileSync(log, line(0, 'PostToolUse: first') + line(0, `session-guard Stop: call failed token=abcdef123456 ${'x'.repeat(400)}`) + 'half a li');
+  context = contextOf(fire(project, { hook_event_name: 'UserPromptSubmit' }).output);
+  assert.match(context, /AgentDesk: 2 new error lines/);
+  assert.ok(!context.includes('abcdef123456'), 'masked');
+  assert.match(context, /token=\*\*\*/);
+  const newest = /the newest: "([^"]*)"/.exec(context)[1];
+  assert.equal([...newest].length, 200);
+  fs.appendFileSync(log, 'ne\n');
+  assert.match(contextOf(fire(project, { hook_event_name: 'UserPromptSubmit' }).output), /1 new error line in the hooks log .*the newest: "half a line"/s);
+  // another session is told on its own; a rotated (smaller) log is read from its start
+  assert.match(contextOf(fire(project, { hook_event_name: 'UserPromptSubmit', session_id: 's2' }).output), /new error line/);
+  fs.writeFileSync(log, line(0, 'PreToolUse: after rotation'));
+  assert.match(contextOf(fire(project, { hook_event_name: 'UserPromptSubmit' }).output), /the newest: "PreToolUse: after rotation"/);
+  // a state file it cannot use never breaks the prompt
+  fs.writeFileSync(path.join(project.stateDir, 'hook-nudges.json'), '{broken');
+  const { output, stderr } = fire(project, { hook_event_name: 'UserPromptSubmit' });
+  assert.equal(stderr, '');
+  assert.ok(output === null || /AgentDesk/.test(contextOf(output)));
+});
+
+test('(0.2.43) a large hooks.log is read from the end only, and stays fast', () => {
+  const project = makeProject();
+  aliveWatcher(project);
+  const logs = path.join(project.stateDir, 'logs');
+  fs.mkdirSync(logs, { recursive: true });
+  const stamp = new Date().toISOString();
+  fs.writeFileSync(path.join(logs, 'hooks.log'), `${stamp} PreToolUse: same failure\n`.repeat(200000));
+  const { output, ms } = fire(project, { hook_event_name: 'UserPromptSubmit' });
+  const context = contextOf(output);
+  assert.match(context, /AgentDesk: \d+ new error lines/);
+  assert.ok(Number(/(\d+) new error lines/.exec(context)[1]) < 3000, 'only the last 64 KB were read');
+  assert.ok(ms < 5000, `took ${ms} ms`);
+});

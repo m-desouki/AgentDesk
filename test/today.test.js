@@ -65,3 +65,13 @@ test('today: agents exclude job rows, gates failed counts runs, decisions closed
   assert.equal(summary.agents, 2, 'only real subagents');
   assert.equal(summary.gatesFailed, 3, 'two MAIN runs (the latest record is the same gate, not a third) + TASK-7 with no job row');
 });
+
+test('today: a closed decision counts from the owner\'s decide click, the file time only when there was no click', () => {
+  const { decisionClosedAt } = require('../plugin/monitor/lib/today');
+  const fileMs = now - HOUR; // touched today
+  assert.equal(decisionClosedAt({ choice: 'accepted', createdAt: at(72) }, fileMs), now - 72 * HOUR);
+  assert.equal(decisionClosedAt({ choice: 'rejected', createdAt: at(2) }, fileMs), now - 2 * HOUR);
+  assert.equal(decisionClosedAt(undefined, fileMs), fileMs, 'closed in chat: the file time');
+  assert.equal(decisionClosedAt({ choice: 'later', createdAt: at(72) }, fileMs), fileMs, 'not a decide answer');
+  assert.equal(decisionClosedAt({ choice: 'accepted', createdAt: 'garbage' }, fileMs), fileMs);
+});

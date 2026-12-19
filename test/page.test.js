@@ -133,7 +133,7 @@ test('the page wires the option buttons into the inbox row and the drawer, keeps
   assert.match(script, /class="more-link" data-open-item>\$\{tx\('decision\.more'\)\}<\/button>/);
   assert.match(script, /const more = e\.target\.closest\('\[data-open-item\]'\)\?\.closest\('\.row\[data-item\]'\);\n  if \(more\) \{ openItemRow\(more\); return; \}/);
   // the option label travels as the note of the click, and the owner's typed note as its comment
-  assert.match(script, /const payload = \{ type, target, \.\.\.\(choice \? \{ choice \} : \{\}\), \.\.\.\(note \? \{ note \} : \{\}\), \.\.\.\(comment \? \{ comment \} : \{\}\) \};\n  try \{\n    const res = await postAction\(withClientId\(payload\)\);/);
+  assert.match(script, /const payload = withFp\(\{ type, target, \.\.\.\(choice \? \{ choice \} : \{\}\), \.\.\.\(note \? \{ note \} : \{\}\), \.\.\.\(comment \? \{ comment \} : \{\}\) \}\);\n  try \{\n    const res = await postAction\(withClientId\(payload\)\);/);
   // the waiting rows are not replaced by an identical redraw (a press that spans a redraw is still a click on the row)
   for (const id of ['decisions', 'working', 'later']) assert.match(script, new RegExp(`setHtml\\('${id}', `), id);
   assert.match(script, /if \(drawnHtml\.get\(id\) === html && \$\(id\)\.firstChild\) return;/);
@@ -557,7 +557,7 @@ test('the note field is wired: in every open decision row, sent with an option c
   const script = scriptOf(html);
   assert.match(script, /\$\{d\.deferred \? '' : noteSentLine\(d\.id\) \+ noteBox\(d\.id\)\}/);
   assert.match(script, /const comment = type === 'decide' \? noteFor\(btn, target\) : '';/);
-  assert.match(script, /const payload = \{ type: 'note', target, comment \};[\s\S]{0,80}postAction\(withClientId\(payload\)\)/);
+  assert.match(script, /const payload = withFp\(\{ type: 'note', target, comment \}\);[\s\S]{0,80}postAction\(withClientId\(payload\)\)/);
   // Enter sends, Shift+Enter is a new line, and on a touch screen Enter is always a new line
   assert.match(script, /if \(e\.key !== 'Enter' \|\| e\.shiftKey \|\| e\.isComposing \|\| e\.keyCode === 229 \|\| !e\.target\.matches\?\.\('textarea\.dnote'\) \|\| touchScreen\(\)\) return;/);
   assert.match(script, /const touchScreen = \(\) => matchMedia\('\(pointer: coarse\)'\)\.matches;/);
@@ -890,6 +890,7 @@ const clickHarness = ({ renderThrows = false, postStatus = 200, state }) => {
   const code = `${between('/* waiting-split:begin */', '/* waiting-split:end */')}
     const optimistic = new Map(); const OPTIMISTIC_DEFER = { defer_decision: 'decisions', defer_user_action: 'userActions', defer_task: 'tasks' };
     ${html.slice(html.indexOf('const withOptimistic = (s) => {'), html.indexOf('const render = (raw) =>'))}
+    ${html.slice(html.indexOf('const cardFp = (target) =>'), html.indexOf('const OPTIMISTIC_TYPES = new Set('))}
     ${html.slice(html.indexOf('const OPTIMISTIC_TYPES = new Set('), html.indexOf('// A start request the coordinator already answered'))}
     ({ sendAction, withOptimistic, optimistic, suggestionSettled, splitWaiting })`;
   const posts = []; const counts = []; const toasts = []; const clientIds = [];
@@ -931,6 +932,44 @@ test('a decide click drops the hand count before the coordinator answers, and th
   await h.press('decide', 'decision-1', 'accepted');
   assert.equal(h.counts.at(-1).hand, 0, 'settled in the optimistic redraw, no server answer yet');
   assert.equal(JSON.stringify(h.posts), JSON.stringify([{ type: 'decide', target: 'decision-1', choice: 'accepted' }]));
+});
+
+test('a click on a card sends back the content fingerprint the server gave that card', async () => {
+  const state = { ...oneOpenState(), decisions: [{ id: 'decision-1', open: true, fp: '0123456789abcdef' }], userActions: [{ id: 'step-a', status: 'open', fp: 'aaaaaaaaaaaaaaaa' }],
+    suggestions: [{ id: 'DRAFT-1', created_date: '2026-11-19T10:00:00Z', fp: 'bbbbbbbbbbbbbbbb' }] };
+  const h = clickHarness({ state });
+  await h.press('decide', 'decision-1', 'accepted');
+  await h.press('user_done', 'step-a');
+  await h.press('accept_suggestion', 'DRAFT-1');
+  assert.deepEqual(Array.from(h.posts, (p) => `${p.target}:${p.fp}`), ['decision-1:0123456789abcdef', 'step-a:aaaaaaaaaaaaaaaa', 'DRAFT-1:bbbbbbbbbbbbbbbb']);
+  // the note sent alone carries it too, and the server's two refusals have words of their own in both languages
+  assert.match(between('const sendNote = async', 'const OPTIMISTIC_TYPES'), /const payload = withFp\(\{ type: 'note', target, comment \}\);/);
+  for (const language of ['ar', 'en']) for (const key of ['card changed', 'reload the page']) assert.ok(i18n.strings[language].errors[key], `${language} ${key}`);
+});
+
+test('the click token travels only as the page cookie; after a server restart one HEAD of the page brings the new one', async () => {
+  const script = scriptOf(html);
+  assert.ok(!/X-Monitor-Token/i.test(script), 'the page never reads or sends the token itself');
+  const code = `${html.slice(html.indexOf('const refreshActionToken = async'), html.indexOf('const sending = new Set();'))}
+    ${html.slice(html.indexOf('const postAction = async (body) => {'), html.indexOf('// A note sent alone'))}; ({ postAction })`;
+  const calls = []; let restarted = true;
+  const ctx = { AbortController, setTimeout, clearTimeout, JSON, ACTION_TIMEOUT_MS: 1000,
+    fetch: async (url, options = {}) => {
+      calls.push(`${options.method || 'GET'} ${url} ${JSON.stringify(options.headers || {})}`);
+      if (options.method === 'HEAD') { restarted = false; return { ok: true }; }
+      const status = restarted ? 403 : 200;
+      const body = restarted ? { error: 'stale token' } : {};
+      return { status, ok: status === 200, clone: () => ({ json: async () => body }), json: async () => body };
+    } };
+  vm.createContext(ctx);
+  const { postAction } = vm.runInContext(code, ctx);
+  const res = await postAction({ type: 'decide', target: 'decision-1', choice: 'accepted', fp: '0123456789abcdef' });
+  assert.equal(res.status, 200);
+  assert.deepEqual(calls, [
+    'POST /api/action {"Content-Type":"application/json","X-AgentDesk":"1"}',
+    'HEAD / {}',
+    'POST /api/action {"Content-Type":"application/json","X-AgentDesk":"1"}',
+  ]);
 });
 
 test('accept and dismiss on a suggestion drop the bulb count at once and send the POST', async () => {
@@ -1204,6 +1243,7 @@ const abortHarness = () => {
     ${html.slice(html.indexOf('const clickIds = new Map();'), html.indexOf('// A click the server has not answered in this time is given up'))}
     ${html.slice(html.indexOf('const withOptimistic = (s) => {'), html.indexOf('const render = (raw) =>'))}
     ${html.slice(html.indexOf('const postAction = async (body) => {'), html.indexOf('// A note sent alone'))}
+    ${html.slice(html.indexOf('const cardFp = (target) =>'), html.indexOf('const OPTIMISTIC_TYPES = new Set('))}
     ${html.slice(html.indexOf('const OPTIMISTIC_TYPES = new Set('), html.indexOf('// A start request the coordinator already answered'))}
     ({ sendAction, withOptimistic, optimistic, splitWaiting, settleUnsure, unsureClicks, clickIds })`;
   const toasts = []; const hands = []; const sent = []; let aborted = 0; let ticks = 0;
@@ -1456,7 +1496,7 @@ const noteHarness = ({ postStatus = 200, throws = false } = {}) => {
   const docks = []; const noteDrafts = new Map([['decision-1', 'hello']]);
   const ctx = {
     console, Date, Set, Map, String, Promise, noteDrafts, noteSending: new Set(), sentNotes: new Map(), unsureClicks: new Map(), NOTE_MAX: 2000,
-    tx: (k) => k, errText: String, showToast() {}, CSS: { escape: (x) => x }, document: { querySelectorAll: () => [] }, drawnHtml: { clear() {} }, rawState: null, tick() {}, render() {},
+    tx: (k) => k, errText: String, showToast() {}, CSS: { escape: (x) => x }, document: { querySelectorAll: () => [] }, drawnHtml: { clear() {} }, rawState: null, lastState: null, tick() {}, render() {},
     withClientId: (b) => b, clickDone() {}, isAbort: () => false, dropDraft: (map, k) => map.delete(k), setDock: (n) => docks.push(n),
     postAction: async () => { if (throws) throw new Error('down'); return { ok: postStatus === 200, status: postStatus, json: async () => ({}) }; },
   };

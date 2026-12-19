@@ -122,8 +122,9 @@ const normalizeLanes = (lanes, file) => {
   return out;
 };
 
-const staleAfterHours = (value, file) => {
-  if (value === undefined) return 6;
+const staleAfterHours = (raw, file) => {
+  if (raw === undefined) return 6;
+  const value = typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : raw; // "6" counts as 6
   if (typeof value !== 'number' || !(value > 0)) throw new MonitorConfigError(`${file}: "requests.staleAfterHours" must be a number above 0`);
   return value;
 };
@@ -206,7 +207,12 @@ const pricingOf = (value, file) => {
 const SCHEDULER_MODES = ['off', 'suggest'];
 // scheduler.learning.mode (lib/scheduler/learn): shadow (default), on, frozen, off. Phase 0: collected and shown, no effect yet.
 const LEARNING_MODES = ['shadow', 'on', 'frozen', 'off'];
-const numberIn = (value, min, max, fallback) => (typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max ? value : fallback);
+// A number may also be written as a string ("10"): it counts as that number.
+const numericOf = (value) => (typeof value === 'string' && value.trim() !== '' ? Number(value) : value);
+const numberIn = (value, min, max, fallback) => {
+  const number = numericOf(value);
+  return typeof number === 'number' && Number.isFinite(number) && number >= min && number <= max ? number : fallback;
+};
 const schedulerOf = (value, file) => {
   const raw = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
   if (raw.mode !== undefined && !SCHEDULER_MODES.includes(raw.mode)) throw new MonitorConfigError(`${file}: "scheduler.mode" must be one of ${SCHEDULER_MODES.join(', ')} (automatic modes come after the suggest-only week)`);
@@ -214,8 +220,8 @@ const schedulerOf = (value, file) => {
   if (learningRaw.mode !== undefined && !LEARNING_MODES.includes(learningRaw.mode)) throw new MonitorConfigError(`${file}: "scheduler.learning.mode" must be one of ${LEARNING_MODES.join(', ')}`);
   const loadHard = numberIn(raw.loadHard, 1, 1000, 10);
   const budget = raw.budget && typeof raw.budget === 'object' && !Array.isArray(raw.budget)
-    ? Object.fromEntries(Object.entries(raw.budget).filter(([, v]) => typeof v === 'number' && v > 0)) : null;
-  const impact = raw.impact && typeof raw.impact === 'object' ? Object.fromEntries(Object.entries(raw.impact).filter(([, v]) => typeof v === 'number' && v >= 0)) : {};
+    ? Object.fromEntries(Object.entries(raw.budget).map(([k, v]) => [k, numericOf(v)]).filter(([, v]) => typeof v === 'number' && v > 0)) : null;
+  const impact = raw.impact && typeof raw.impact === 'object' ? Object.fromEntries(Object.entries(raw.impact).map(([k, v]) => [k, numericOf(v)]).filter(([, v]) => typeof v === 'number' && Number.isFinite(v) && v >= 0)) : {};
   const areaPaths = raw.areaPaths && typeof raw.areaPaths === 'object' && !Array.isArray(raw.areaPaths)
     ? Object.fromEntries(Object.entries(raw.areaPaths).filter(([, v]) => Array.isArray(v)).map(([k, v]) => [String(k).toLowerCase(), v.map(String).filter(Boolean)])) : {};
   return {

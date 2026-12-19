@@ -16,7 +16,7 @@ test('launch.json: created when missing, with a url and no command', () => {
   const root = tmpDir();
   const result = ensureLaunchEntry({ root, port: 6400 });
   assert.deepEqual([result.name, result.changed, result.skipped], ['monitor', true, '']);
-  assert.deepEqual(readLaunch(root), { version: '0.0.1', configurations: [{ name: 'monitor', url: 'http://localhost:6400', port: 6400 }] });
+  assert.deepEqual(readLaunch(root), { version: '0.0.1', configurations: [{ name: 'monitor', url: 'http://127.0.0.1:6400', port: 6400 }] });
   assert.equal(findLaunchEntry({ root, port: 6400 }), 'monitor');
   // a second call changes nothing
   const before = fs.readFileSync(launchFile(root), 'utf8');
@@ -28,7 +28,7 @@ test('launch.json: merged into an existing file; other entries and unknown keys 
   const web = { name: 'web', runtimeExecutable: 'npm', runtimeArgs: ['run', 'dev'], port: 3000 };
   writeLaunch(root, { version: '0.0.1', note: 'kept', configurations: [web] });
   assert.equal(ensureLaunchEntry({ root, port: 6400 }).name, 'monitor');
-  assert.deepEqual(readLaunch(root), { version: '0.0.1', note: 'kept', configurations: [web, { name: 'monitor', url: 'http://localhost:6400', port: 6400 }] });
+  assert.deepEqual(readLaunch(root), { version: '0.0.1', note: 'kept', configurations: [web, { name: 'monitor', url: 'http://127.0.0.1:6400', port: 6400 }] });
 });
 
 test('launch.json: an entry named "monitor" that runs a command is never replaced; ours goes in as "agentdesk"', () => {
@@ -36,7 +36,7 @@ test('launch.json: an entry named "monitor" that runs a command is never replace
   const own = { name: 'monitor', runtimeExecutable: 'node', runtimeArgs: ['monitor/server.js'], port: 6400 };
   writeLaunch(root, { version: '0.0.1', configurations: [own] });
   assert.equal(ensureLaunchEntry({ root, port: 6400 }).name, 'agentdesk');
-  assert.deepEqual(readLaunch(root).configurations, [own, { name: 'agentdesk', url: 'http://localhost:6400', port: 6400 }]);
+  assert.deepEqual(readLaunch(root).configurations, [own, { name: 'agentdesk', url: 'http://127.0.0.1:6400', port: 6400 }]);
   // both names taken by entries with commands: nothing is written
   const second = tmpDir();
   const taken = [own, { name: 'agentdesk', runtimeExecutable: 'sh', runtimeArgs: ['x.sh'], port: 1 }];
@@ -51,10 +51,18 @@ test('launch.json: an entry named "monitor" that runs a command is never replace
 test('launch.json: our own entry follows a changed port; an entry for the same url under another name is reused', () => {
   const root = tmpDir();
   ensureLaunchEntry({ root, port: 6400 });
-  assert.deepEqual([ensureLaunchEntry({ root, port: 6410 }).name, readLaunch(root).configurations], ['monitor', [{ name: 'monitor', url: 'http://localhost:6410', port: 6410 }]]);
+  assert.deepEqual([ensureLaunchEntry({ root, port: 6410 }).name, readLaunch(root).configurations], ['monitor', [{ name: 'monitor', url: 'http://127.0.0.1:6410', port: 6410 }]]);
   const named = tmpDir();
-  writeLaunch(named, { version: '0.0.1', configurations: [{ name: 'desk', url: 'http://localhost:6400', port: 6400 }] });
+  writeLaunch(named, { version: '0.0.1', configurations: [{ name: 'desk', url: 'http://127.0.0.1:6400', port: 6400 }] });
   assert.deepEqual([ensureLaunchEntry({ root: named, port: 6400 }).name, ensureLaunchEntry({ root: named, port: 6400 }).changed, readLaunch(named).configurations.length], ['desk', false, 1]);
+});
+
+test('launch.json: the url is 127.0.0.1 (localhost can resolve to ::1), and our older localhost entry is moved to it', () => {
+  const root = tmpDir();
+  writeLaunch(root, { version: '0.0.1', configurations: [{ name: 'monitor', url: 'http://localhost:6400', port: 6400 }] });
+  assert.equal(ensureLaunchEntry({ root, port: 6400 }).changed, true);
+  assert.deepEqual(readLaunch(root).configurations, [{ name: 'monitor', url: 'http://127.0.0.1:6400', port: 6400 }]);
+  assert.equal(findLaunchEntry({ root, port: 6400 }), 'monitor');
 });
 
 test('launch.json: a file that is not valid, or not the expected shape, is left alone', () => {
@@ -75,14 +83,14 @@ test('init adds the entry; "openInBrowser": false keeps the session note and the
   const made = runScript({ root }, path.join(PLUGIN_DIR, 'bin', 'agentdesk'), ['init', '--name', 'demo', '--port', String(port)]);
   assert.equal(made.status, 0, made.stderr);
   assert.match(made.stdout, /browser pane: added the "monitor" entry/);
-  assert.equal(readLaunch(root).configurations[0].url, `http://localhost:${port}`);
+  assert.equal(readLaunch(root).configurations[0].url, `http://127.0.0.1:${port}`);
 
   const hook = (project) => JSON.parse(runScript(project, path.join(PLUGIN_DIR, 'hooks', 'record-agent.js'), [], { env: { CLAUDE_PROJECT_DIR: project.root }, input: JSON.stringify({ hook_event_name: 'SessionStart', cwd: project.root, session_id: 's1' }) }).stdout || '{}');
   const on = makeProject({ config: { port } });
   ensureLaunchEntry({ root: on.root, port });
   const note = JSON.stringify(hook(on));
   assert.match(note, /preview_start with name \\"monitor\\"/);
-  assert.match(note, new RegExp(`http://localhost:${port}`));
+  assert.match(note, new RegExp(`http://127.0.0.1:${port}`));
   const off = makeProject({ config: { port, openInBrowser: false } });
   assert.equal(/preview_start/.test(JSON.stringify(hook(off))), false);
   assert.equal(projectEnv(off).MONITOR_CONFIG, undefined);

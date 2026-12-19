@@ -285,3 +285,26 @@ test('0.2.42: --task never lands on a background job row of the task, for progre
   fs.writeFileSync(file, JSON.stringify({ [job.id]: job }));
   assert.match(runScript(project, 'agent.js', ['--task', 'TASK-12', '--progress', '50']).stderr, /no agent row matches/);
 });
+
+test('(0.2.43) the row key finds its own row when two agents work on one task, and wins over task and match; the old ways still work', async () => {
+  const project = makeProject();
+  const file = path.join(project.stateDir, 'agents.json');
+  fs.mkdirSync(project.stateDir, { recursive: true });
+  const row = (id, rowKey, startedAt) => ({ id, role: 'executor', status: 'working', task: 'TASK-8', note: 'TASK-8 build', rowKey, startedAt, updatedAt: startedAt });
+  fs.writeFileSync(file, JSON.stringify({ 'exec-a': row('exec-a', 'r-aaaa1111', '2026-01-01T00:00:00Z'), 'exec-b': row('exec-b', 'r-bbbb2222', '2026-01-01T00:01:00Z') }));
+  const byRow = runScript(project, 'agent.js', ['--row', 'r-aaaa1111', '--task', 'TASK-8', '--progress', '30', '--step', 'first']);
+  assert.equal(byRow.status, 0, byRow.stderr);
+  assert.deepEqual([agentsOf(project)['exec-a'].progress, agentsOf(project)['exec-b'].progress], [30, undefined], '--task alone would take the newest, exec-b');
+  const ok = await callTool(project, 'monitor_progress', { row: 'r-bbbb2222', match: 'TASK-8', progress: 70, step: 'second' });
+  assert.equal(ok.result.isError, undefined, JSON.stringify(ok.result));
+  assert.deepEqual([agentsOf(project)['exec-a'].progress, agentsOf(project)['exec-b'].progress], [30, 70]);
+  const alone = await callTool(project, 'monitor_progress', { row: 'r-aaaa1111', progress: 40 });
+  assert.equal(alone.result.isError, undefined, JSON.stringify(alone.result));
+  assert.equal(agentsOf(project)['exec-a'].progress, 40);
+  // an unknown key alone is refused; with a task it falls back to the old way
+  assert.match(runScript(project, 'agent.js', ['--row', 'r-none0000', '--progress', '5']).stderr, /no agent row matches/);
+  assert.equal(runScript(project, 'agent.js', ['--row', 'r-none0000', '--task', 'TASK-8', '--progress', '90']).status, 0);
+  assert.equal(agentsOf(project)['exec-b'].progress, 90);
+  assert.match(runScript(project, 'agent.js', ['exec-a', '--row', 'r-aaaa1111', '--progress', '5']).stderr, /exactly one of/);
+  assert.match(runScript(project, 'agent.js', ['--row', 'bad key', '--progress', '5']).stderr, /invalid --row/);
+});

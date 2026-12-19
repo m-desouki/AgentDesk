@@ -2,7 +2,7 @@
 // Makes a throwaway demo project ("my-app") with made-up tasks, cards, agents, gates and usage, so the monitor can be looked at
 // (and screenshots taken) without a real project. Nothing here comes from a real project.
 //   node scripts/make-demo.js <folder> [--port 6498] [--language en|ar]
-//   MONITOR_CONFIG=<folder>/.claude/monitor.json node plugin/monitor/server.js     # then open http://localhost:<port>
+//   MONITOR_CONFIG=<folder>/.claude/monitor.json node plugin/monitor/server.js     # then open http://127.0.0.1:<port>
 // The folder must not exist yet. Delete it when done.
 const fs = require('fs');
 const path = require('path');
@@ -117,4 +117,4 @@ json(state('usage.json'), { version: 1, activatedAt: iso(2 * DAY), activatedFrom
   [yesterday]: { 'claude-opus-5-5': counts(1210, 61000, 290000, 6400000, 150), 'claude-sonnet-5-5': counts(3020, 240100, 810000, 19300000, 566), 'claude-fable-5-2': counts(420, 38000, 120000, 2100000, 61) },
 } });
 
-console.log(`demo project: ${root}\nstart it:     MONITOR_CONFIG=${path.join(root, '.claude', 'monitor.json')} MONITOR_STATE_DIR=${path.join(root, '.monitor', 'state')} node ${path.join(__dirname, '..', 'plugin', 'monitor', 'server.js')}\nopen:         http://localhost:${port}`);
+console.log(`demo project: ${root}\nstart it:     MONITOR_CONFIG=${path.join(root, '.claude', 'monitor.json')} MONITOR_STATE_DIR=${path.join(root, '.monitor', 'state')} node ${path.join(__dirname, '..', 'plugin', 'monitor', 'server.js')}\nopen:         http://127.0.0.1:${port}`);

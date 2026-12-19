@@ -139,12 +139,12 @@ Expected output:
 project my-app (/Users/you/code/my-app)
 server started (pid 24967)
 janitor watcher started (pid 25021)
-monitor: http://localhost:6400
+monitor: http://127.0.0.1:6400
 browser pane: has the "monitor" entry in .claude/launch.json (Claude desktop app: open it beside the chat)
 button watcher: run `agentdesk watch --once` with Bash run_in_background (it must print into this session); run it again after each batch
 ```
 
-Open `http://localhost:6400`. An empty project shows "No tasks are running right now" and "No updates yet".
+Open `http://127.0.0.1:6400`. An empty project shows "No tasks are running right now" and "No updates yet".
 
 Check it at any time:
 
@@ -154,13 +154,13 @@ project:  my-app
 root:     /Users/you/code/my-app
 config:   /Users/you/code/my-app/.claude/monitor.json
 state:    /Users/you/code/my-app/.monitor/state
-url:      http://localhost:6400
+url:      http://127.0.0.1:6400
 server:   running (pid 24967)
 janitor:  running (pid 25021)
 requests: 0 open, 0 stale
 ```
 
-A `PORT CONFLICT` line means something else holds the port. AgentDesk never stops another program: pick another port in the config.
+A `PORT CONFLICT` line means something else holds the port. AgentDesk never stops another program: pick another port in the config. `agentdesk status` exits with 0 only when this project's server runs (2: not running, 3: port conflict), so a script can check it.
 
 ### Step 7. Open a session and arm the watcher
 
@@ -276,11 +276,12 @@ One table with one row per running task and per side agent (an agent with no tas
 An agent can say how far it is and what it is doing, and the row shows that instead of an estimate:
 
 ```
+node monitor/agent.js --row r-1a2b3c4d --progress 40 --step "writing the tests"
 node monitor/agent.js --task TASK-12 --progress 40 --step "writing the tests"
 node monitor/agent.js --match "words of the agent's description" --progress 60 --step "running the gate"
 ```
 
-`--task TASK-n` finds the newest working agent of that task; `--match` finds the one working row whose note contains the words; `--agent <id>` takes the id the Agent tool returned, and a plain row id works too. `--progress` is a whole number from 0 to 100: of the stage the agent runs for a task, or of the whole job for side work. `--step` is a line of at most 80 characters. Only these two fields change; a new run of the same agent starts without them. The same is available to the coordinator as the `monitor_progress` tool, and the best place to ask for it is the agent's brief: "report your progress at each milestone".
+`--row` is the surest: the plugin gives every Agent launch a row key and adds one line to the end of the agent's prompt, `AgentDesk row key: r-…`. The key is kept on the agent's row, so it finds that row and no other, even with two agents on one task; given with `--task`, `--agent` or `--match` it wins, and those are used only when no row has the key. `--task TASK-n` finds the newest working agent of that task; `--match` finds the one working row whose note contains the words; `--agent <id>` takes the id the Agent tool returned, and a plain row id works too. `--progress` is a whole number from 0 to 100: of the stage the agent runs for a task, or of the whole job for side work. `--step` is a line of at most 80 characters. Only these two fields change; a new run of the same agent starts without them. The same is available to the coordinator as the `monitor_progress` tool, and the best place to ask for it is the agent's brief: "report your progress at each milestone".
 
 ### Gates
 
@@ -291,7 +292,7 @@ A table of gates: result, id, lane (Fast or Full, each with its own icon), commi
 - **Deploys:** the last recorded release (name, time, how long ago, how long the deploy took), or "Nothing deployed yet today".
 - **Recent changes:** the feed, newest first, one line each with a kind (update, done, warning, needs you). A reference chip (`TASK-12`, `decision-7`) opens that item. **All** opens the Feed tab. Entries older than 3 days move to monthly archive files. Data: `feed.jsonl`.
 - **Recent agents:** the last agents that finished, newest first, read from the live and the archived rows: the job, its task, model, time taken and start. **All** opens the Agents tab.
-- **Today:** one row of small counts since local midnight: gates passed, gates failed, decisions closed, agents run; below it the cost per model (today, messages, last 7 days) with each model's share as a bar. The model colours appear here only. Numbers come from `agents.json`, `gate-runs.json`, `checks.json`, the decision files and `usage.json`. A cached gate pass is not a run and is not counted.
+- **Today:** one row of small counts since local midnight: gates passed, gates failed, decisions closed, agents run; below it the cost per model (today, messages, last 7 days) with each model's share as a bar. The model colours appear here only. Numbers come from `agents.json`, `gate-runs.json`, `checks.json`, the decision files and `usage.json`. A cached gate pass is not a run and is not counted. A decision counts as closed today when the owner's decide click was made today; a decision closed without a click (in chat) counts by when its file last changed.
 
 ### The Feed and Agents tabs
 
@@ -365,8 +366,8 @@ There are three kinds of cards.
 
 What happens when you click:
 
-1. The page posts the click to its own server (`POST /api/action`) with a header and a token that changes at every server start.
-2. The server checks it (the card exists and is open, no other fresh request for the same card, the note is short) and appends one line to `requests.jsonl` with status `pending`. A defer or restore is applied on the spot and logged as done.
+1. The page posts the click to its own server (`POST /api/action`) with a header and a token that changes at every server start. The token reaches the page only as an `HttpOnly`, `SameSite=Strict` cookie set with the page; after a server restart the page fetches the new one by itself and sends the click again.
+2. The server checks it (the card exists and is open, its text is still the text the page showed, no other fresh request for the same card, the note is short) and appends one line to `requests.jsonl` with status `pending`. A defer or restore is applied on the spot and logged as done.
 3. The watcher (`agentdesk watch`, running in the session) sees the new line, asks the server "did you write this?", and prints one line:
    ```
    NEW <request id> <type> <target> <choice> <note as a JSON string>
@@ -449,11 +450,12 @@ The plugin registers these hooks. All of them do nothing in a project without `.
 | Event | Matcher | What the hook does |
 | --- | --- | --- |
 | `SessionStart` (also after a compaction) | all | Adds a note to the session: the project's monitor URL, whether the server is up, to arm the button watcher, to use the MCP tools |
-| `PreToolUse` | `Agent\|Task` | An agent is about to start: remembers the launch (description, type, model, task id: the one in the description, else a `Task: TASK-n` line in the prompt; an id mentioned elsewhere in the prompt binds nothing) in `hook-launches.json`. The prompt is not stored |
+| `PreToolUse` | `Agent\|Task` | An agent is about to start: remembers the launch (description, type, model, task id: the one in the description, else a `Task: TASK-n` line in the prompt; an id mentioned elsewhere in the prompt binds nothing) in `hook-launches.json`, with a row key made for this launch. The prompt is not stored; one line is added to its end, `AgentDesk row key: r-…`, which the agent gives back with its progress (`monitor_progress` `row`, `agent.js --row`) so it lands on its own row even when two agents work on one task. The hook gives no permission decision: the call is allowed or asked exactly as before |
 | `SubagentStart` | all | The agent has an id now: creates its row in `agents.json` as `working`, matched to the waiting launch of the same type. A start for an agent id that already has a row is a resume: the same row goes back to working, and no second row is made |
 | `PostToolUse` | `Agent\|Task\|SendMessage` | Links the launch to the agent id for certain, and corrects the row when two agents of one type started together. For `SendMessage`: when the answer says a finished agent was resumed, its row goes back to working |
 | `PostToolUseFailure` | `Agent\|Task` | The launch failed: the row is closed as failed |
 | `SubagentStop` | all | The agent finished: the row becomes `done` with a one-line last message. Background "ticks" with an empty agent type are ignored |
+| `UserPromptSubmit` | all | Adds to the coordinator's context: the owner's clicks still pending, a missing button watcher, a broken `.claude/monitor.json`, and one health line when `logs/hooks.log` has error lines this session was not told yet: how many, and the newest one, masked and cut to 200 characters. Each line is told once per session (the read position is kept in `hook-nudges.json`), only the new bytes are read, and a session's first prompt counts only the last 10 minutes |
 | `PreToolUse` | `Bash` | The kill guard ([section 7](#7-the-janitor-and-the-kill-guard)). The hook script only starts when the command text contains `kill` or `fuser` |
 
 What hooks cannot know: an agent that failed without the tool reporting it, or one you cancelled with Esc. The coordinator marks those with `monitor_agent`. A `working` row with no update for 45 minutes shows as "no updates", and after 6 hours the janitor treats it as abandoned.
@@ -540,7 +542,7 @@ Problems met in real use, with their fixes, are in [KNOWN-ISSUES.md](KNOWN-ISSUE
 
 **`no .claude/monitor.json found in … or any parent folder`.** The command was run outside a project that has `.claude/monitor.json`. `cd` into the project, or run `agentdesk init`.
 
-**Agents do not appear on the page.** The plugin is not enabled for this project, or the session started before it was. Check `/plugin` in the session, then start a new session. Then look at `.monitor/state/logs/hooks.log`.
+**Agents do not appear on the page.** The plugin is not enabled for this project, or the session started before it was. Check `/plugin` in the session, then start a new session. Then look at `.monitor/state/logs/hooks.log`: new lines there are also named to the coordinator at the next prompt.
 
 **An agent stays "working" for ever.** It failed or was cancelled, and no hook fired. The coordinator sets it with `monitor_agent` (`status: stopped` or `failed`).
 
@@ -568,7 +570,7 @@ Problems met in real use, with their fixes, are in [KNOWN-ISSUES.md](KNOWN-ISSUE
 
 **How do I get the light page?** There is no switch. The page follows the Claude desktop app's Theme setting when it is open in the app's browser pane, and the system's light or dark setting in an ordinary browser.
 
-**I turned the bell on and get no notifications.** They are shown only while the page is not in front and focused. If the bell's tooltip says the browser blocks them, allow notifications for `localhost` in the browser's settings.
+**I turned the bell on and get no notifications.** They are shown only while the page is not in front and focused. If the bell's tooltip says the browser blocks them, allow notifications for `127.0.0.1` in the browser's settings.
 
 **How do I change the language?** The switch in the header, per browser. The default for everyone, and the language of lines the janitor writes into the feed, is `language` in the config (`ar` or `en`).
 

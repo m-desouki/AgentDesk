@@ -5,7 +5,9 @@
 //
 //   UserPromptSubmit  adds to the coordinator's context: the owner's clicks still pending in requests.jsonl, and a warning
 //                     when no button watcher is alive (no heartbeat from `agentdesk watch`, streaming or --once, for 2 minutes,
-//                     and no normal --once exit in the last 2 minutes; at most once per 30 minutes a session).
+//                     and no normal --once exit in the last 2 minutes; at most once per 30 minutes a session), and
+//                     (0.2.43) one line when <state>/logs/hooks.log has error lines this session was not told yet: how many,
+//                     and the newest, masked and cut short (lib/hooks-log-health.js; each line once, only new bytes are read).
 //   Stop              blocks the end of the turn, once per thing, when
 //                       - a click is still pending (each request id blocks once, ever); a click younger than
 //                         FRESH_CLICK_MS is left to the watcher while one is alive or in its exit grace (it picks a
@@ -45,6 +47,7 @@ const { recordJob, settleJobs, hasWorkingJobs } = require('../monitor/lib/backgr
 const { ownerStepLineOf } = require('../monitor/lib/owner-steps');
 const { NO_STEP_MARKER } = require('../monitor/lib/owner-steps-data');
 const turn = require('../monitor/lib/transcript-turn');
+const { newHookErrors, hookErrorsText } = require('../monitor/lib/hooks-log-health');
 
 const SERVER_CHECK_MS = 250;
 const MAX_LISTED = 10;
@@ -223,6 +226,8 @@ const onUserPromptSubmit = async (config, event) => {
   if (pending.length) parts.push(pendingText(await describePending(config, pending), pending.length));
   const watcher = watcherStatus(config.stateDir);
   if (watcherMissing(watcher) && takePromptWatcherNudge(config, event.session_id || 'session')) parts.push(watcherText(watcher));
+  const hookErrors = newHookErrors(config, event.session_id || 'session', { nudgesFile: nudgesFile(config) });
+  if (hookErrors.count) parts.push(hookErrorsText(config, hookErrors));
   if (parts.length) say({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: parts.join('\n\n') } });
 };
 

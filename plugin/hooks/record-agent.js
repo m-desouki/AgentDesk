@@ -22,6 +22,7 @@
 // So a start is matched to the oldest waiting launch of the same type, and PostToolUse corrects the match when two
 // agents of one type started together. While background work runs, the harness also sends SubagentStop "ticks" with an
 // empty agent_type and a fresh agent_id; those are not agents and are ignored.
+const crypto = require('crypto');
 const fs = require('fs');
 const net = require('net');
 const path = require('path');
@@ -203,12 +204,24 @@ const expectedTagOf = (description) => {
   return { description: text.replace(EXPECTED_TAG, ' ').replace(/\s+/g, ' ').trim(), expectedMs: minutes * 60000 };
 };
 
+// (0.2.43) The row key: a short, stable name for one launch, made from its tool_use_id at PreToolUse and kept on the agent's row
+// (rowKey). The agent is told it in one line added to the end of its prompt, and gives it back with its progress
+// (monitor_progress row, agent.js --row): it finds exactly that row, where a task id or words of the note can find another
+// agent's row when two agents work on one task. The harness id is not known yet when the prompt is sent, so it cannot be used.
+const ROW_KEY_LINE = /\n*AgentDesk row key: \S+[^\n]*$/;
+const rowKeyOf = (toolUseId) => `r-${crypto.createHash('sha1').update(String(toolUseId)).digest('hex').slice(0, 8)}`;
+const rowKeyLine = (key) => `AgentDesk row key: ${key} (report progress with monitor_progress row: "${key}", or agentdesk agent --row ${key} --progress N --step "...")`;
+// The launch's input with that line at the end of the prompt (a line left by an earlier launch of the same brief is replaced).
+// updatedInput replaces the whole input, so every other field is kept as it came.
+const withRowKey = (input, key) => ({ ...input, prompt: `${String(input.prompt || '').replace(ROW_KEY_LINE, '')}\n\n${rowKeyLine(key)}` });
+
 const describeLaunch = (launch, agentType) => {
   const description = launch?.description || agentType || 'agent';
   const task = launch ? launch.task || taskRefOf(launch.description, launch.prompt) : ''; // .prompt: launches saved by an older version
   const expectedMs = launch && isExpectedMs(launch.expectedMs) ? launch.expectedMs : 0;
   const role = launch && KNOWN_ROLES.includes(launch.role) ? launch.role : roleOf(agentType, description);
-  return { description, task, role, model: launch ? launch.model : '', worktrees: launch && Array.isArray(launch.worktrees) ? launch.worktrees : [], expectedMs };
+  const rowKey = launch && typeof launch.rowKey === 'string' ? launch.rowKey : '';
+  return { description, task, role, model: launch ? launch.model : '', worktrees: launch && Array.isArray(launch.worktrees) ? launch.worktrees : [], expectedMs, rowKey };
 };
 
 const saveLaunch = (config, event) => {
@@ -230,6 +243,7 @@ const saveLaunch = (config, event) => {
       task: taskRefOf(input.description, input.prompt),
       worktrees: worktreesNamedIn(config, event, input.description, input.prompt),
       model: launchModelOf(event),
+      rowKey: rowKeyOf(event.tool_use_id),
       at: new Date(now).toISOString(),
       claimedBy: '',
     };
@@ -283,13 +297,13 @@ const agentTranscriptOf = (event) => {
 
 const recordStart = (config, event, claimOptions) => {
   const launch = claimLaunch(config, event, claimOptions);
-  const { description, task, role, model, worktrees, expectedMs } = describeLaunch(launch, event.agent_type);
+  const { description, task, role, model, worktrees, expectedMs, rowKey } = describeLaunch(launch, event.agent_type);
   const now = new Date().toISOString();
   updateJson(agentsFile(config), (agents) => {
     if (findRecordId(agents, event.agent_id)) return;
     const id = recordIdOf(role, task, event.agent_type, event.agent_id, agents);
     const transcript = agentTranscriptOf(event);
-    agents[id] = { id, role, status: 'working', task, note: description, ...(model ? { model } : {}), ...(worktrees.length ? { worktrees } : {}), ...(expectedMs ? { expectedMs } : {}), startedAt: now, updatedAt: now, agentId: event.agent_id, agentType: event.agent_type, session: event.session_id || '', ...(transcript ? { transcript } : {}), recordedBy: 'hook' };
+    agents[id] = { id, role, status: 'working', task, note: description, ...(model ? { model } : {}), ...(worktrees.length ? { worktrees } : {}), ...(expectedMs ? { expectedMs } : {}), ...(rowKey ? { rowKey } : {}), startedAt: now, updatedAt: now, agentId: event.agent_id, agentType: event.agent_type, session: event.session_id || '', ...(transcript ? { transcript } : {}), recordedBy: 'hook' };
   });
   // PostToolUse may have confirmed another launch for this agent while this start was guessing
   applyConfirmedLaunch(config, event.agent_id);
@@ -363,7 +377,7 @@ const confirmLaunch = (config, event) => {
   }
 };
 
-const LAUNCH_FIELDS = ['role', 'task', 'note', 'model', 'worktrees', 'expectedMs'];
+const LAUNCH_FIELDS = ['role', 'task', 'note', 'model', 'worktrees', 'expectedMs', 'rowKey'];
 const sameLaunchFields = (row, corrected) => LAUNCH_FIELDS.every((field) => JSON.stringify(row[field] ?? null) === JSON.stringify(corrected[field] ?? null));
 
 // The launch PostToolUse confirmed for this agent, applied to its row when the row exists (then the launch is used up).
@@ -378,11 +392,11 @@ const applyConfirmedLaunch = (config, agentId) => {
     if (!id) return;
     hasRow = true;
     if (!launch) return;
-    const { description, task, role, model, worktrees, expectedMs } = describeLaunch(launch, launch.agentType);
+    const { description, task, role, model, worktrees, expectedMs, rowKey } = describeLaunch(launch, launch.agentType);
     if (agents[id].recordedBy !== 'hook') return;
     // the wrongly guessed launch's model, worktrees and expected time go with it
-    const { model: _model, worktrees: _worktrees, expectedMs: _expectedMs, ...own } = agents[id];
-    const corrected = { ...own, role, task, note: description, ...(model ? { model } : {}), ...(worktrees.length ? { worktrees } : {}), ...(expectedMs ? { expectedMs } : {}) };
+    const { model: _model, worktrees: _worktrees, expectedMs: _expectedMs, rowKey: _rowKey, ...own } = agents[id];
+    const corrected = { ...own, role, task, note: description, ...(model ? { model } : {}), ...(worktrees.length ? { worktrees } : {}), ...(expectedMs ? { expectedMs } : {}), ...(rowKey ? { rowKey } : {}) };
     // (0.2.42) not the note alone: two launches with the same description ("TASK-5 review") can differ in model, task or worktrees
     if (sameLaunchFields(agents[id], corrected)) return;
     const correctedId = recordIdOf(role, task, corrected.agentType, agentId, agents);
@@ -456,7 +470,7 @@ const browserPaneNote = (config) => {
 
 // Told to the coordinator at session start (and again after a compaction, when the watcher is gone).
 const sessionContext = (config, serverUp) => [
-  `This project has a coordinator monitor: "${plainName(config.name)}" on http://localhost:${config.port} (state: ${config.stateDir}).`,
+  `This project has a coordinator monitor: "${plainName(config.name)}" on http://127.0.0.1:${config.port} (state: ${config.stateDir}).`,
   ...(serverUp ? [] : [`Its server is NOT running right now (nothing listens on port ${config.port}): start it with /agentdesk:start before relying on the page.`]),
   'Subagents are recorded on it automatically by the AgentDesk plugin; do not record them by hand.',
   'If it is not running, start it with /agentdesk:start. Arm the button watcher now: run `agentdesk watch --once` with Bash run_in_background: true (not the Monitor tool, which stops it after 30 minutes). It exits after each batch of clicks, which notifies you: pick the requests, then run it in the background again. It does not survive a new session or a compaction. The plugin checks this for you: when no watcher is alive, or a click is still pending, or you ask the owner a question with no card, it says so at your next prompt or at the end of your turn.',
@@ -472,7 +486,15 @@ const HANDLERS = {
     const serverUp = await serverListening(config.port);
     process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: sessionContext(config, serverUp) } }));
   },
-  PreToolUse: (config, event) => { if (isAgentTool(event) && event.tool_use_id) saveLaunch(config, event); },
+  // (0.2.43) The launch is saved first: the prompt changes only when its row key is on record. No permissionDecision is given,
+  // so the call goes through the session's own permission rules as before; only the input changes.
+  PreToolUse: (config, event) => {
+    if (!isAgentTool(event) || !event.tool_use_id) return;
+    saveLaunch(config, event);
+    const input = event.tool_input;
+    if (!input || typeof input !== 'object' || typeof input.prompt !== 'string') return;
+    process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', updatedInput: withRowKey(input, rowKeyOf(event.tool_use_id)) } }));
+  },
   PostToolUse: (config, event) => {
     if (isAgentTool(event) && event.tool_use_id) confirmLaunch(config, event);
     else if (event.tool_name === MESSAGE_TOOL) recordResume(config, event);

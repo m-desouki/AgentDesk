@@ -38,9 +38,18 @@ const loadIssued = (stateDir, rows) => {
   return { issued, adoptedAll: !ledger, unvouched };
 };
 
+// While the server runs: drops the ids whose lines are no longer in requests.jsonl (closed requests moved to the archive), so the
+// map and its file do not grow for as long as the server runs. rows = the requests.jsonl rows. Returns how many ids went.
+const pruneIssued = (issued, rows) => {
+  const live = new Set(rows.map((row) => row && row.id));
+  let dropped = 0;
+  for (const id of [...issued.keys()]) if (!live.has(id)) { issued.delete(id); dropped++; }
+  return dropped;
+};
+
 const saveLedger = (stateDir, issued) => {
   fs.mkdirSync(path.dirname(ledgerFile(stateDir)), { recursive: true });
   writeJsonAtomic(ledgerFile(stateDir), { version: VERSION, requests: Object.fromEntries(issued) });
 };
 
-module.exports = { ledgerFile, issuedCopy, readLedger, loadIssued, saveLedger };
+module.exports = { ledgerFile, issuedCopy, readLedger, loadIssued, pruneIssued, saveLedger };

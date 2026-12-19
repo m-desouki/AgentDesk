@@ -103,9 +103,8 @@ $('save').addEventListener('click', async () => {
   if (!drawn.getLayers().length) { st.textContent = 'Nothing to save'; return; }
   btn.disabled = true; st.textContent = 'Saving...';
   try {
-    // the save needs the server's per-start token, which every /api/map GET answer carries
-    const probe = await fetch('/api/map/area', { cache: 'no-store' });
-    const r = await fetch('/api/map/area', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-AgentDesk': '1', 'X-Monitor-Token': probe.headers.get('X-Monitor-Token') || '' }, body: JSON.stringify(toGeoJSON()) });
+    // the save needs the server's per-start token: the cookie set with this page goes along by itself
+    const r = await fetch('/api/map/area', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-AgentDesk': '1' }, body: JSON.stringify(toGeoJSON()) });
     st.textContent = r.ok ? 'Outline saved ✓' : `Saving failed (${r.status})`;
   } catch { st.textContent = 'Saving failed'; }
   btn.disabled = false;

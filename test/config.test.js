@@ -76,3 +76,16 @@ test('janitor and gate defaults', () => {
   assert.deepEqual(config.janitor.fixtureScripts, ['scripts/qa-fixture-server.js']);
   assert.equal(config.gate.timeoutSeconds, 3600);
 });
+
+test('numbers written as strings in the config count as those numbers', () => {
+  const project = makeProject({ config: { scheduler: { loadHard: '12', loadStart: '9.5', maxGates: '2', budget: { opus: '40' }, impact: { agent: '1.5' } }, requests: { staleAfterHours: '3' } } });
+  const config = loadConfig({ cwd: project.root, env: NO_ENV });
+  assert.equal(config.scheduler.loadHard, 12);
+  assert.equal(config.scheduler.loadStart, 9.5);
+  assert.equal(config.scheduler.maxGates, 2);
+  assert.deepEqual(config.scheduler.budget, { opus: 40 });
+  assert.equal(config.scheduler.impact.agent, 1.5);
+  assert.equal(config.requests.staleAfterHours, 3);
+  const words = makeProject({ config: { scheduler: { maxGates: 'two', impact: { agent: 'x' } } } });
+  assert.equal(loadConfig({ cwd: words.root, env: NO_ENV }).scheduler.maxGates, 4, 'not a number: the default');
+});

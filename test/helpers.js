@@ -68,4 +68,17 @@ const waitFor = async (check, { timeoutMs = 10000, everyMs = 50, what = 'conditi
   }
 };
 
-module.exports = { MONITOR_DIR, PLUGIN_DIR, tmpDir, git, makeProject, projectEnv, runScript, startScript, readJson, sleep, waitFor };
+// A click on a decision, user-action or suggestion card carries the card's content fingerprint, as the page sends it: taken from
+// /api/state (a card that is not there gets a well-formed one that matches nothing). A body that names `fp` itself is kept as is.
+const CARD_TYPES = /^(decide|note|(un)?defer_decision|user_done|delegate_step|skip_step|(un)?defer_user_action|accept_suggestion|dismiss_suggestion|(un)?defer_suggestion)$/;
+const withCardFp = async (base, body) => {
+  if (!body || typeof body !== 'object' || 'fp' in body || !CARD_TYPES.test(body.type)) return body;
+  const state = await (await fetch(`${base}/api/state`)).json();
+  const card = [...(state.decisions || []), ...(state.userActions || []), ...(state.suggestions || [])].find((c) => c.id === body.target);
+  return { ...body, fp: card && card.fp ? card.fp : '0'.repeat(16) };
+};
+
+// The page's click token, as the browser holds it: the HttpOnly cookie the server sets with the page ("name=value").
+const pageCookie = async (base, pathname = '/') => String((await fetch(`${base}${pathname}`, { method: 'HEAD' })).headers.get('set-cookie') || '').split(';')[0];
+
+module.exports = { MONITOR_DIR, PLUGIN_DIR, tmpDir, git, makeProject, projectEnv, runScript, startScript, readJson, sleep, waitFor, withCardFp, pageCookie };

@@ -106,3 +106,31 @@ test('rename: `agentdesk` is the command; the old `dockstrator` name still runs 
   assert.equal(feedOf(project).at(-1).text, 'posted through the old name');
   assert.equal(spawnSync(process.execPath, [bin('dockstrator'), 'no-such-command'], { encoding: 'utf8' }).status, 1);
 });
+
+test('MCP: initialize reports the plugin version from its manifest, not a constant', async () => {
+  const project = makeProject();
+  const manifest = JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, '.claude-plugin', 'plugin.json'), 'utf8'));
+  const child = spawn(process.execPath, [path.join(PLUGIN_DIR, 'mcp', 'server.js')], { cwd: project.root, env: projectEnv(project, { CLAUDE_PROJECT_DIR: project.root }), stdio: ['pipe', 'pipe', 'inherit'] });
+  const reply = await new Promise((resolve, reject) => {
+    let out = '';
+    child.stdout.on('data', (chunk) => { out += chunk; if (out.includes('\n')) { child.kill(); try { resolve(JSON.parse(out.split('\n')[0])); } catch (e) { reject(e); } } });
+    child.on('error', reject);
+    child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} })}\n`);
+  });
+  assert.equal(reply.result.serverInfo.version, manifest.version);
+});
+
+test('skills and commands give shell commands that work from an installed plugin (agentdesk ..., not node monitor/...)', () => {
+  const files = [];
+  const walk = (dir) => { for (const entry of fs.readdirSync(dir, { withFileTypes: true })) { const full = path.join(dir, entry.name); if (entry.isDirectory()) walk(full); else if (entry.name.endsWith('.md')) files.push(full); } };
+  walk(path.join(PLUGIN_DIR, 'skills'));
+  walk(path.join(PLUGIN_DIR, 'commands'));
+  for (const file of files) assert.doesNotMatch(fs.readFileSync(file, 'utf8'), /(node |`)monitor\/[\w-]+\.js/, file);
+});
+
+test('agent: a task id written in lowercase (task-12) is recorded as TASK-12', () => {
+  const project = makeProject();
+  const out = runScript(project, 'agent.js', ['exec-lower', 'executor', 'working', 'task-12', 'work']);
+  assert.equal(out.status, 0, out.stderr);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(project.stateDir, 'agents.json'), 'utf8'))['exec-lower'].task, 'TASK-12');
+});

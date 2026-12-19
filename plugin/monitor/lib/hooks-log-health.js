@@ -1,0 +1,76 @@
+// (0.2.43) A health line at each prompt: the hooks write every failure to <state>/logs/hooks.log and exit 0, so a hook that
+// keeps failing (a full disk, a broken state file) used to go unseen for hours. At UserPromptSubmit the session guard asks
+// here for the lines added since this session's last prompt and adds one short line to the coordinator's context.
+//
+// The read position is kept per session in hook-nudges.json (sessions[id].hooksLog: the file's inode and byte offset), so each
+// line is told once. Only new bytes are read, at most MAX_READ_BYTES (the end of them, when more were written). A file that
+// shrank or was replaced (the archive rotates logs) is read again from its start. A session's first prompt has no position
+// yet: it counts only the lines of the last FIRST_LOOK_MS (a failure at SessionStart), not the file's whole history.
+// Never throws: any failure answers "nothing new".
+const fs = require('fs');
+const path = require('path');
+const { updateJson } = require('./safe-write');
+const { redact } = require('./redact');
+
+const MAX_READ_BYTES = 64 * 1024;
+const FIRST_LOOK_MS = 10 * 60 * 1000;
+const MAX_NEWEST = 200;
+const STAMP = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)\s+/;
+
+const hooksLogOf = (config) => path.join(config.stateDir, 'logs', 'hooks.log');
+
+const clip = (text, max) => { const chars = [...text]; return chars.length > max ? `${chars.slice(0, max - 1).join('')}…` : chars.join(''); };
+
+// The bytes [from, size) of the file, the end of them when there are more than MAX_READ_BYTES. cut: the read started inside a line.
+const readFrom = (file, from, size) => {
+  const start = Math.max(from, size - MAX_READ_BYTES);
+  const length = size - start;
+  if (length <= 0) return { bytes: Buffer.alloc(0), start, cut: false };
+  const fd = fs.openSync(file, 'r');
+  try {
+    const buffer = Buffer.alloc(length);
+    const read = fs.readSync(fd, buffer, 0, length, start);
+    return { bytes: buffer.subarray(0, read), start, cut: start > from };
+  } finally { fs.closeSync(fd); }
+};
+
+// Complete lines only: a line still being written (no newline yet) is left for the next prompt, and the position stops before it.
+const completeLines = ({ bytes, cut }) => {
+  const end = bytes.lastIndexOf(0x0a);
+  if (end < 0) return { lines: [], used: 0 };
+  const lines = bytes.subarray(0, end).toString('utf8').split('\n');
+  if (cut) lines.shift(); // the first line was cut by the read
+  return { lines: lines.filter((line) => line.trim()), used: end + 1 };
+};
+
+// { count, newest, more } for the lines this session has not been told yet; count 0 when there are none.
+// more: the read was capped, so there may be more lines than count.
+const newHookErrors = (config, sessionId, { now = Date.now(), nudgesFile } = {}) => {
+  const none = { count: 0, newest: '', more: false };
+  try {
+    const file = hooksLogOf(config);
+    let stat = null;
+    try { stat = fs.statSync(file); } catch { return none; }
+    let found = none;
+    updateJson(nudgesFile, (nudges) => {
+      nudges.sessions = nudges.sessions || {};
+      const session = nudges.sessions[sessionId] || { questions: [] };
+      const seen = session.hooksLog && typeof session.hooksLog === 'object' ? session.hooksLog : null;
+      const sameFile = seen && seen.ino === stat.ino && Number.isInteger(seen.at) && seen.at <= stat.size;
+      const from = sameFile ? seen.at : seen ? 0 : Math.max(0, stat.size - MAX_READ_BYTES);
+      const read = readFrom(file, from, stat.size);
+      const { lines, used } = completeLines({ ...read, cut: read.cut || (!seen && from > 0) });
+      const told = seen ? lines : lines.filter((line) => { const at = STAMP.exec(line); return at && now - Date.parse(at[1]) <= FIRST_LOOK_MS; });
+      if (told.length) {
+        const newest = redact(told[told.length - 1].replace(STAMP, '').replace(/\s+/g, ' ').trim());
+        found = { count: told.length, newest: clip(newest, MAX_NEWEST), more: read.cut };
+      }
+      nudges.sessions[sessionId] = { ...session, hooksLog: { ino: stat.ino, at: read.start + used }, at: new Date(now).toISOString() };
+    }, {}, { onCorrupt: 'reset' });
+    return found;
+  } catch { return none; }
+};
+
+const hookErrorsText = (config, { count, newest, more }) => `AgentDesk: ${more ? 'at least ' : ''}${count} new error line${count === 1 ? '' : 's'} in the hooks log (${hooksLogOf(config)}) since the last prompt; the newest: "${newest.replace(/"/g, '\'')}". The monitor may be missing rows or reminders: look at the log, and tell the owner if it keeps failing.`;
+
+module.exports = { newHookErrors, hookErrorsText, hooksLogOf, MAX_READ_BYTES, FIRST_LOOK_MS };

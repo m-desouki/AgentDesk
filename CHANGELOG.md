@@ -2,6 +2,26 @@
 
 All notable changes. Versions follow [semantic versioning](https://semver.org); while the version is below 1.0 a minor release may change behaviour.
 
+## 0.2.43 (2026-12-19)
+
+### Security
+
+- An owner click is bound to the card's content: each card carries a fingerprint of its title, summary and options, and a click on a card whose text changed since the page drew it is refused ("card changed"). A click with no fingerprint, from a page opened before this release, is refused with "reload the page".
+- The click token no longer appears in any JSON answer or header. The page gets it as an HttpOnly, SameSite=Strict cookie; the token file is written with mode 0600. Any local process can still load the page over loopback, so this narrows exposure, it is not a boundary (SECURITY.md).
+- Every URL the monitor prints or writes uses `127.0.0.1` instead of `localhost`, which can resolve to `::1`.
+
+### Added
+
+- Every Agent launch gets a row key (`r-…`) at the end of its prompt; `monitor_progress row` and `agentdesk agent --row` report into that exact row, so two agents on one task no longer write into each other's row. Task and description matching still work.
+- At each prompt the session is told about new error lines in the hooks log (each once, masked, never blocking).
+
+### Fixed
+
+- The coordinator skill gives `agentdesk agent …` commands instead of a repository path; the MCP server reports the plugin's real version.
+- `agentdesk init` refuses a port outside 1024-65535 or one a sibling project's monitor already names, and suggests a free one. `agentdesk status` exits non-zero when the server is down (2) or the port is taken (3).
+- The «Next suggestion» strip compares the load with the start limit, not the hard limit; an option worth zero or less is never picked; numbers written as strings in the config count as numbers.
+- A day archive of agents that does not parse is set aside, not overwritten. "Today's decisions" counts the owner's click time, not the file time. The issued-requests ledger no longer grows while the server runs. Lowercase task ids (`task-9`) are read as `TASK-9`.
+
 ## 0.2.42 (2026-12-19)
 
 ### Fixed

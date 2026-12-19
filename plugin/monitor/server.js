@@ -34,12 +34,12 @@ const { postFeedEntry } = require('./lib/archive-feed');
 const { readIndex: readUsageIndex, summarizeUsage, readPrices } = require('./lib/usage');
 const { resolvePrices } = require('./lib/prices');
 const { stageTimes } = require('./lib/stage-times');
-const { todaySummary, startOfLocalDay, deployRecords } = require('./lib/today');
+const { todaySummary, startOfLocalDay, deployRecords, decisionClosedAt } = require('./lib/today');
 const { createScheduler } = require('./lib/scheduler/service');
 const { readStore: readLearnStore } = require('./lib/scheduler/learn/store');
 const { mergedButOpen } = require('./lib/forgotten-status');
 const { taskRefsOf, mergedBranchOf, taskBranchOf, taskMergeOf, claimMerges } = require('./lib/task-refs');
-const { issuedCopy, loadIssued, saveLedger } = require('./lib/issued-ledger');
+const { issuedCopy, loadIssued, pruneIssued, saveLedger } = require('./lib/issued-ledger');
 const { createClientClicks } = require('./lib/client-clicks');
 // The node binary for child scripts: process.execPath disappears when Homebrew upgrades Node under a long-running process.
 const nodeBinary = () => (require('fs').existsSync(process.execPath) ? process.execPath : 'node');
@@ -65,15 +65,44 @@ const USER_ACTIONS_FILE = path.join(STATE_DIR, 'user-actions.json');
 // sent with every character \u-escaped (6 bytes per unit), plus a 1000-unit step answer the same way and the other fields.
 // 8192 bytes refused a long Arabic note with an emoji or two as "body too large".
 const MAX_BODY = 32 * 1024;
+// Every URL the monitor prints is http://127.0.0.1:<port>; the localhost name is still accepted for a page opened that way.
 const ALLOWED_ORIGINS = new Set([`http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`]);
 // Requests must name this server as their Host: a page on another site cannot reach the monitor through DNS rebinding.
 // (The server binds 127.0.0.1 only, so there is no IPv6 name to allow.)
 const ALLOWED_HOSTS = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`]);
-// A new random token at every server start. The page gets it with each /api/state answer and must send it back with a click.
-// It stops a request that never read from this server first: a blind curl, a replayed old request, a page on another origin
-// (which cannot read the header). It does NOT stop a local process that asks for the token first; see README "Limits".
+// A new random token at every server start. It is never put in an answer a script can read: the page gets it as an HttpOnly,
+// SameSite=Strict cookie set with the page itself (GET or HEAD /), and the browser sends it back with each click. Local tools
+// running as the owner read it from TOKEN_FILE (mode 0600, rewritten at each start) and send it as X-Monitor-Token.
+// It stops a request that never read from this server first: a blind curl, a replayed old request, a page on another origin.
+// It does NOT stop a local process that loads the page first and keeps the cookie; see README "Limits".
 const ACTION_TOKEN = crypto.randomBytes(16).toString('hex');
-const tokenMatches = (sent) => { const given = Buffer.from(String(sent || '')); const real = Buffer.from(ACTION_TOKEN); return given.length === real.length && crypto.timingSafeEqual(given, real); };
+const TOKEN_FILE = path.join(STATE_DIR, 'action-token');
+const TOKEN_COOKIE = `agentdesk_token_${PORT}`; // a cookie is per host, not per port: two monitors on one machine keep their own
+const TOKEN_COOKIE_HEADER = `${TOKEN_COOKIE}=${ACTION_TOKEN}; Path=/; HttpOnly; SameSite=Strict`;
+// created 0600 and chmod-ed again (a file left by an older server may be wider); a replay instance shares the live state folder
+// and must not replace the live server's token
+const writeTokenFile = () => {
+  if (REPLAY) return;
+  try {
+    fs.mkdirSync(STATE_DIR, { recursive: true });
+    const temp = `${TOKEN_FILE}.${process.pid}.tmp`;
+    fs.rmSync(temp, { force: true });
+    fs.writeFileSync(temp, `${ACTION_TOKEN}\n`, { mode: 0o600, flag: 'wx' });
+    fs.chmodSync(temp, 0o600);
+    fs.renameSync(temp, TOKEN_FILE);
+    fs.chmodSync(TOKEN_FILE, 0o600);
+  } catch (e) { console.error('could not write the action token file', e && e.message); }
+};
+writeTokenFile();
+const sameToken = (sent) => { const given = Buffer.from(String(sent || '')); const real = Buffer.from(ACTION_TOKEN); return given.length === real.length && crypto.timingSafeEqual(given, real); };
+const cookieToken = (req) => {
+  for (const part of String(req.headers.cookie || '').split(';')) {
+    const at = part.indexOf('=');
+    if (at > 0 && part.slice(0, at).trim() === TOKEN_COOKIE) return part.slice(at + 1).trim();
+  }
+  return '';
+};
+const tokenMatches = (req) => sameToken(cookieToken(req)) || sameToken(req.headers['x-monitor-token']);
 const DRAFTS_DIR = path.join(BACKLOG_DIR, 'drafts');
 const PRIORITY_RANK = { high: 0, medium: 1, low: 2 };
 
@@ -282,6 +311,8 @@ const parseFrontmatter = (text) => {
   }
   // labels and dependencies are lists; a one-value line (`dependencies: TASK-2`) parses as a string and broke the scheduler (0.2.41).
   for (const key of ['labels', 'dependencies']) if (data[key] !== undefined && !Array.isArray(data[key])) data[key] = data[key] ? String(data[key]).split(',').map((v) => unquote(v.trim())).filter(Boolean) : [];
+  // a lowercase dependency (task-9) names TASK-9, like a lowercase task id (0.2.43)
+  if (Array.isArray(data.dependencies)) data.dependencies = data.dependencies.map((d) => (/^task-\d+$/i.test(String(d)) ? String(d).toUpperCase() : d));
   return data;
 };
 
@@ -718,16 +749,18 @@ const readDeploy = async (tasks) => {
 // The "Today" card (lib/today.js). The server adds the two things that need the disk or git: when each closed decision's file last
 // changed, and which tasks today's deploys put live. A task counts when its merge is in today's last deploy and was not in the
 // last deploy before today; with no earlier deploy on record, only merges made today count. A commit git does not know gives none.
-const readToday = async ({ agents, checks, merges, decisions, usage }) => {
+const readToday = async ({ agents, checks, merges, decisions, usage, decideClicks = new Map() }) => {
   const now = Date.now();
   const start = startOfLocalDay(now);
+  let decisionFiles = [];
+  try { decisionFiles = fs.readdirSync(DECISION_DIR).filter((file) => file.toLowerCase().endsWith('.md')); } catch { /* no decisions folder: nothing closed today */ }
   const closed = decisions.filter((d) => d.open === false).map((d) => {
     let changedMs = NaN;
     try {
-      const name = fs.readdirSync(DECISION_DIR).find((file) => file.toLowerCase().endsWith('.md') && new RegExp(`^${d.id}(?!\\d)`, 'i').test(file));
+      const name = decisionFiles.find((file) => new RegExp(`^${d.id}(?!\\d)`, 'i').test(file));
       if (name) changedMs = fs.statSync(path.join(DECISION_DIR, name)).mtimeMs;
-    } catch { /* no decisions folder: nothing closed today */ }
-    return { closed: true, changedMs };
+    } catch { /* gone meanwhile */ }
+    return { closed: true, changedMs: decisionClosedAt(decideClicks.get(d.id), changedMs) };
   });
   // Decisions archived today were closed today but no longer reach /api/state.decisions: count their files too.
   try {
@@ -735,7 +768,7 @@ const readToday = async ({ agents, checks, merges, decisions, usage }) => {
       if (!file.toLowerCase().endsWith('.md')) continue;
       const id = (/^(decision-\d+)/i.exec(file) || [])[1];
       if (id && decisions.some((d) => String(d.id).toLowerCase() === id.toLowerCase())) continue;
-      closed.push({ closed: true, changedMs: fs.statSync(path.join(ARCHIVED_DECISIONS_DIR, file)).mtimeMs });
+      closed.push({ closed: true, changedMs: decisionClosedAt(id ? decideClicks.get(id.toLowerCase()) : undefined, fs.statSync(path.join(ARCHIVED_DECISIONS_DIR, file)).mtimeMs) });
     }
   } catch { /* no archive folder */ }
   const records = deployRecords(readJson(DEPLOY_FILE));
@@ -1048,7 +1081,14 @@ const readUsage = () => {
 const runStateArchive = () => {
   if (process.env.MONITOR_STATE_DIR || process.env.MONITOR_REPLAY) return;
   const step = (name, work) => { try { const n = work(); if (n) console.log(`archive: ${name} ${n}`); } catch (e) { console.error(`archive ${name} failed`, e && e.message); } };
-  step('closed requests', () => archiveClosedRequests(REQUESTS_FILE, config.archiveDir).archived);
+  step('closed requests', () => {
+    const { archived } = archiveClosedRequests(REQUESTS_FILE, config.archiveDir);
+    // the ids of the archived lines leave the issued ledger too (a click is added to it and to the file in one synchronous step)
+    // the ids are pruned only from a file that could be read: an empty answer from a failed open would forget every open click
+    let readable = true; try { fs.accessSync(REQUESTS_FILE, fs.constants.R_OK); } catch { readable = false; }
+    if (archived && readable && pruneIssued(issuedRequests, readJsonl(REQUESTS_FILE, (r) => (r && typeof r === 'object' && typeof r.id === 'string' ? r : null)))) persistIssued();
+    return archived;
+  });
   step('closed user actions', () => archiveDoneUserActions(STATE_DIR, config.archiveDir));
   step('old gate logs compressed', () => compressOldLogs(path.join(STATE_DIR, 'logs')));
   // explanations of cards finished more than 60 days ago move to archive/details-pruned.jsonl; open cards' entries never move
@@ -1061,6 +1101,9 @@ const runStateArchive = () => {
 
 // Ids of working agents whose task is already Done or merged (collectState works it out); a stall notice would be noise for them.
 const finishedAgentIds = new Set();
+// A task file whose id is written in lowercase (task-12) is TASK-12 everywhere else (agents, gates, merges, clicks): one spelling.
+const canonicalTaskId = (id) => { const upper = String(id).toUpperCase(); return /^TASK-\d+$/.test(upper) ? upper : String(id); };
+const canonicalTask = (row) => { const id = canonicalTaskId(row.id); return id === row.id ? row : { ...row, id }; };
 const collectState = async () => {
   const worktrees = await listWorktrees();
   const main = worktrees.find((w) => path.resolve(w.path) === PROJECT) || { path: PROJECT, branch: await git(PROJECT, ['branch', '--show-current']) };
@@ -1071,8 +1114,9 @@ const collectState = async () => {
   const taskDirs = worktrees.map((wt) => path.join(wt.path, BACKLOG_RELATIVE, 'tasks'));
   const taskRows = await mapLimit(worktrees, 4, (wt, i) => readMarkdownDir(taskDirs[i], wt === main ? 0 : OTHER_TASKS_TTL_MS + spreadOf(wt.path)), []);
   worktrees.forEach((wt, i) => {
-    for (const t of taskRows[i] || []) {
-      if (!t.id) continue;
+    for (const row of taskRows[i] || []) {
+      if (!row.id) continue;
+      const t = canonicalTask(row);
       const prev = tasks.get(t.id);
       const stamp = t.updated_date || t.created_date || '';
       if (!prev || stamp > (prev.updated_date || prev.created_date || '')) tasks.set(t.id, { ...t, labels: t.labels || [], branch: wt.branch });
@@ -1085,7 +1129,7 @@ const collectState = async () => {
   // Cancelled tasks are archived by the backlog CLI; list them read-only.
   const archivedTasks = (await readMarkdownDir(path.join(BACKLOG_DIR, 'archive', 'tasks')))
     .filter((t) => t.id)
-    .map((t) => ({ id: t.id, title: t.title || '', updated_date: t.updated_date || t.created_date || '' }))
+    .map((t) => ({ id: canonicalTaskId(t.id), title: t.title || '', updated_date: t.updated_date || t.created_date || '' }))
     .sort((a, b) => b.updated_date.localeCompare(a.updated_date));
   // An archived task stays archived: stale live copies in old worktrees must not bring it back,
   // unless that copy was updated after the archive.
@@ -1264,7 +1308,7 @@ const collectState = async () => {
 
   const deploy = await readDeploy(tasks);
   const usage = readUsage();
-  const today = await readToday({ agents, checks, merges, decisions, usage });
+  const today = await readToday({ agents, checks, merges, decisions, usage, decideClicks });
   const deferredTaskIds = deferredTasks();
   const deferredUserActionIds = deferredUserActions();
 
@@ -1297,9 +1341,9 @@ const collectState = async () => {
     deploy,
     // ownerSettled on each decision, task, step and suggestion: his click settled it, worked out from every request (the page gets
     // only the newest closed ones in "requests", too few to tell; H3)
-    decisions: decisions.map((d) => ({ ...d, ownerSettled: settledByOwner(newestRequest.get(d.id), { staleAfterMs }) })),
-    suggestions: suggestionList,
-    userActions: userActionList,
+    decisions: decisions.map((d) => ({ ...d, fp: cardFingerprint('decision', d), ownerSettled: settledByOwner(newestRequest.get(d.id), { staleAfterMs }) })),
+    suggestions: suggestionList.map((sg) => ({ ...sg, fp: cardFingerprint('suggestion', sg) })),
+    userActions: userActionList.map((a) => ({ ...a, fp: cardFingerprint('user_action', a) })),
     requests: visibleRequests(readRequests().filter((r) => r.type !== NOTE_TYPE)),
     notes: latestNotes(readRequests(), decisions),
     staleRequestHours: config.requests.staleAfterHours,
@@ -1379,7 +1423,7 @@ const refreshMachine = async () => {
 // The main checkout's task and decision files, as one fingerprint of their names and stats. /api/state compares it with the
 // snapshot's and rebuilds first when they differ, so the board answers from the files as they are now even when a file-watch
 // event was lost (the watcher and the 30s safety rebuild stay; this only closes their gap). At most one stat pass a second.
-const STAMP_DIRS = [path.join(BACKLOG_DIR, 'tasks'), path.join(BACKLOG_DIR, 'decisions')];
+const STAMP_DIRS = [path.join(BACKLOG_DIR, 'tasks'), path.join(BACKLOG_DIR, 'decisions'), DRAFTS_DIR]; // drafts too: a suggestion click is checked against fresh text
 const STAMP_EVERY_MS = 1000;
 let stampCache = { at: 0, value: null };
 const statFingerprint = async (dir) => {
@@ -1390,13 +1434,13 @@ const statFingerprint = async (dir) => {
   }, '');
   return `${dir}:${stats.join('/')}`;
 };
-const readBacklogStamp = () => {
-  if (stampCache.value && Date.now() - stampCache.at < STAMP_EVERY_MS) return stampCache.value;
+const readBacklogStamp = (fresh = false) => {
+  if (!fresh && stampCache.value && Date.now() - stampCache.at < STAMP_EVERY_MS) return stampCache.value;
   const value = Promise.all(STAMP_DIRS.map(statFingerprint)).then((parts) => crypto.createHash('sha1').update(parts.join('\n')).digest('hex'));
   stampCache = { at: Date.now(), value };
   return value;
 };
-const backlogChangedSinceSnapshot = async () => !!snapshot && (await readBacklogStamp()) !== snapshot.backlogStamp;
+const backlogChangedSinceSnapshot = async (fresh = false) => !!snapshot && (await readBacklogStamp(fresh)) !== snapshot.backlogStamp;
 
 const scheduleSafety = () => { setTimeout(async () => { ensureWatchers(); await rebuild(); scheduleSafety(); }, SAFETY_REFRESH_MS).unref?.(); };
 let watchTimer = null;
@@ -1465,7 +1509,7 @@ const sendState = (res, since, acceptEncoding = '') => {
   try { page = mainPage().version; } catch {}
   const unchanged = Boolean(since && since === snapshot.rev);
   const packed = !unchanged && acceptsGzip(acceptEncoding) ? gzipState(json) : null;
-  res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'X-Monitor-Page': page, 'X-Monitor-Token': ACTION_TOKEN, 'Vary': 'Accept-Encoding', ...(packed ? { 'Content-Encoding': 'gzip' } : {}) });
+  res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'X-Monitor-Page': page, 'Vary': 'Accept-Encoding', ...(packed ? { 'Content-Encoding': 'gzip' } : {}) });
   if (unchanged) return res.end(JSON.stringify({ unchanged: true, rev: snapshot.rev, machine: snapshot.state.machine, net: currentNet(), generatedAt: snapshot.state.generatedAt }));
   res.end(packed || json);
 };
@@ -1505,6 +1549,12 @@ const DRAFT_ID = /^DRAFT-\d{1,6}$/;
 const USER_ACTION_ID = /^[\w.-]{1,64}$/;
 
 const BUSY_ERROR = 'a request for this target is already pending';
+// Clicks on a decision, user-action or suggestion card carry the card's content fingerprint (`fp`, see cardFingerprint).
+const CARD_FP = /^[0-9a-f]{16}$/;
+const CARD_CHANGED_ERROR = 'card changed';
+const RELOAD_ERROR = 'reload the page';
+const cardKindOf = (type) => (type === 'decide' || type === NOTE_TYPE || DECISION_DEFER_TYPES.has(type) ? 'decision'
+  : STEP_TYPES.has(type) || USER_ACTION_DEFER_TYPES.has(type) ? 'user_action' : SUGGESTION_TYPES.has(type) ? 'suggestion' : '');
 // A note (the owner's free text, sent alone with the send button) never blocks a card and is never blocked: it settles nothing.
 const findBusyRequest = (target) => readRequests().find((r) => r.target === target && r.type !== NOTE_TYPE && isFreshOpenRequest(r));
 // The owner's typed note on a decision card ("comment"): sent with an option click (decide) or alone (type "note"). Plain text:
@@ -1520,10 +1570,14 @@ const cleanComment = (raw) => {
 // Returns an error string, or null when the action is acceptable against current state.
 const validateAction = (a, state) => {
   if (!a || typeof a !== 'object' || Array.isArray(a)) return 'body must be a JSON object';
-  const extra = Object.keys(a).filter((k) => !['type', 'target', 'choice', 'note', 'comment'].includes(k)); // clientId is taken off before
+  const extra = Object.keys(a).filter((k) => !['type', 'target', 'choice', 'note', 'comment', 'fp'].includes(k)); // clientId is taken off before
   if (extra.length) return `unknown fields: ${extra.join(', ')}`;
   if (!ACTION_TYPES.has(a.type)) return 'invalid type';
   if (typeof a.target !== 'string') return 'target must be a string';
+  const cardKind = cardKindOf(a.type);
+  if (a.fp !== undefined && (!cardKind || typeof a.fp !== 'string' || !CARD_FP.test(a.fp))) return 'invalid fp';
+  // a page from before the fingerprint sends none: refused, so the owner reloads instead of clicking text that may have changed
+  if (cardKind && a.fp === undefined) return RELOAD_ERROR;
   const noteLimit = a.type === 'user_done' ? 1000 : 300;
   if (a.note !== undefined && (typeof a.note !== 'string' || a.note.length > noteLimit)) return `note must be a string up to ${noteLimit} chars`;
   if (a.type !== 'decide' && a.choice !== undefined) return 'choice only allowed for decide';
@@ -1536,6 +1590,7 @@ const validateAction = (a, state) => {
     const decision = state.decisions.find((d) => d.id === a.target);
     if (!decision) return 'unknown decision';
     if (!decision.open) return 'decision is not open';
+    if (cardFingerprint('decision', decision) !== a.fp) return CARD_CHANGED_ERROR;
     return null; // never busy: see findBusyRequest
   }
   if (LEARN_CONTROL_TYPES.has(a.type)) {
@@ -1561,7 +1616,9 @@ const validateAction = (a, state) => {
     if (task.check?.result !== 'passed') return 'task check has not passed';
     if (task.merged) return 'task is already merged';
   } else if (SUGGESTION_TYPES.has(a.type)) {
-    if (!DRAFT_ID.test(a.target) || !state.suggestions.find((s) => s.id === a.target)) return 'unknown suggestion';
+    const suggestion = DRAFT_ID.test(a.target) && state.suggestions.find((s) => s.id === a.target);
+    if (!suggestion) return 'unknown suggestion';
+    if (cardFingerprint('suggestion', suggestion) !== a.fp) return CARD_CHANGED_ERROR;
   } else if (DECISION_DEFER_TYPES.has(a.type)) {
     if (!DECISION_ID.test(a.target)) return 'invalid decision id';
     const decision = state.decisions.find((d) => d.id === a.target);
@@ -1569,6 +1626,7 @@ const validateAction = (a, state) => {
     if (!decision.open) return 'decision is not open';
     if (a.type === 'defer_decision' && deferredDecisions().has(a.target)) return 'decision is already deferred';
     if (a.type === 'undefer_decision' && !deferredDecisions().has(a.target)) return 'decision is not deferred';
+    if (cardFingerprint('decision', decision) !== a.fp) return CARD_CHANGED_ERROR;
   } else if (USER_ACTION_DEFER_TYPES.has(a.type)) {
     if (!USER_ACTION_ID.test(a.target)) return 'invalid user action id';
     const step = readUserActions().find((u) => u.id === a.target);
@@ -1576,6 +1634,7 @@ const validateAction = (a, state) => {
     if (step.status !== 'open') return 'user action is not open';
     if (a.type === 'defer_user_action' && deferredUserActions().has(a.target)) return 'user action is already deferred';
     if (a.type === 'undefer_user_action' && !deferredUserActions().has(a.target)) return 'user action is not deferred';
+    if (cardFingerprint('user_action', step) !== a.fp) return CARD_CHANGED_ERROR;
   } else if (STEP_TYPES.has(a.type)) {
     if (!USER_ACTION_ID.test(a.target)) return 'invalid user action id';
     const step = readUserActions().find((u) => u.id === a.target);
@@ -1583,6 +1642,7 @@ const validateAction = (a, state) => {
     if (step.status !== 'open') return 'user action is not open';
     if (a.type === 'delegate_step' && !step.delegatable) return 'this step cannot be delegated';
     if (a.type === 'user_done' && step.isQuestion && !(a.note || '').trim()) return 'an answer is required for this question';
+    if (cardFingerprint('user_action', step) !== a.fp) return CARD_CHANGED_ERROR;
   } else {
     if (!DECISION_ID.test(a.target)) return 'invalid decision id';
     const decision = state.decisions.find((d) => d.id === a.target);
@@ -1590,6 +1650,7 @@ const validateAction = (a, state) => {
     // a click settles its decision at once, so a second click meets a closed decision: say that the first one is still being handled
     if (!decision.open) return findBusyRequest(a.target) ? BUSY_ERROR : 'decision is not open';
     if (!['accepted', 'rejected'].includes(a.choice)) return 'choice must be accepted or rejected';
+    if (cardFingerprint('decision', decision) !== a.fp) return CARD_CHANGED_ERROR;
   }
   // An unanswered request blocks its card only while it is fresh. One left pending or picked past requests.staleAfterHours no
   // longer does (the page enables the button again at the same age); the new click closes it as superseded (lib/requests.js).
@@ -1620,6 +1681,18 @@ const decisionOptionLabels = (id) => {
   if (!extra || typeof extra !== 'object' || !Array.isArray(extra.options)) return [];
   const labels = extra.options.map((o) => (o && typeof o === 'object' ? String(o.label || '').trim() : '')).filter((label) => label && label.length <= OPTION_LABEL_MAX);
   return [...new Set(labels)];
+};
+// The content fingerprint of a card the owner can click: a short sha256 over what the card says, its title, its summary and its
+// options (label and effect, from details.json). /api/state sends it as `fp` on each decision, user action and suggestion, and the
+// page sends it back with the click: a card whose text changed after the page drew it is refused, so a click is never applied to
+// words the owner did not see. kind: 'decision' | 'user_action' | 'suggestion'.
+const cardFingerprint = (kind, card) => {
+  const extra = readDetails()[card.id];
+  const own = extra && typeof extra === 'object' && !Array.isArray(extra) && (kind !== 'suggestion' || explainBelongsTo(extra, { ...card, kind })) ? extra : {};
+  const options = Array.isArray(own.options) ? own.options.filter((o) => o && typeof o === 'object').map((o) => [String(o.label || ''), String(o.effect || '')]) : [];
+  const summary = kind === 'user_action' ? [card.detail || '', card.command || '', card.risk || ''] : [card.summary || ''];
+  const text = JSON.stringify([kind, card.id, String(card.title || ''), summary, typeof own.summary === 'string' ? own.summary : '', options]);
+  return crypto.createHash('sha256').update(text).digest('hex').slice(0, 16);
 };
 const ensureDetailsFile = () => {
   try { fs.mkdirSync(STATE_DIR, { recursive: true }); fs.writeFileSync(DETAILS_FILE, '{}\n', { flag: 'wx' }); }
@@ -1809,8 +1882,8 @@ const applyLearnControl = (request) => {
 
 const handleAction = (req, res) => {
   if (!ALLOWED_ORIGINS.has(req.headers.origin) || req.headers['x-agentdesk'] !== '1') return sendJson(res, 403, { error: 'forbidden' });
-  // the page learns the token from /api/state; after a server restart its old one is refused and it fetches the new one
-  if (!tokenMatches(req.headers['x-monitor-token'])) return sendJson(res, 403, { error: 'stale token' });
+  // the page's cookie comes with the page; after a server restart its old one is refused and the page asks for the page head again
+  if (!tokenMatches(req)) return sendJson(res, 403, { error: 'stale token' });
   if (!/^application\/json\b/i.test(req.headers['content-type'] || '')) return sendJson(res, 415, { error: 'content-type must be application/json' });
   let size = 0;
   const chunks = [];
@@ -1850,7 +1923,11 @@ const closeUserActionCard = (id, status) => updateJson(USER_ACTIONS_FILE, (actio
 });
 const runAction = async (action, clientId) => {
   let error;
-  try { error = validateAction(action, await freshState()); }
+  try {
+    // a card click is checked against the card's text as it is now: a backlog file edited since the last build is read first
+    if (action && typeof action === 'object' && cardKindOf(action.type) && await backlogChangedSinceSnapshot(true)) await rebuildFresh();
+    error = validateAction(action, await freshState());
+  }
   catch (e) { console.error('action check failed', e && e.message); return [503, { error: 'state not ready' }]; }
   if (error) return [400, { error }];
   const request = {
@@ -1927,10 +2004,10 @@ const validRing = (r) => Array.isArray(r) && r.length >= 4 && r.every((c) => Arr
 const validPolygon = (p) => Array.isArray(p) && p.length > 0 && p.every(validRing);
 const validArea = (g) => g && g.type === 'FeatureCollection' && Array.isArray(g.features) && g.features.length > 0 && g.features.every((f) => f && f.type === 'Feature' && f.geometry
   && ((f.geometry.type === 'Polygon' && validPolygon(f.geometry.coordinates)) || (f.geometry.type === 'MultiPolygon' && Array.isArray(f.geometry.coordinates) && f.geometry.coordinates.every(validPolygon))));
-// A save needs the same per-start token as a click: the map's GET answers carry it in X-Monitor-Token (0.2.1).
+// A save needs the same per-start token as a click: the /map page sets it as the same cookie as the main page.
 const handleAreaSave = (req, res) => {
   if (!ALLOWED_ORIGINS.has(req.headers.origin) || req.headers['x-agentdesk'] !== '1') return sendJson(res, 403, { error: 'forbidden' });
-  if (!tokenMatches(req.headers['x-monitor-token'])) return sendJson(res, 403, { error: 'stale token' });
+  if (!tokenMatches(req)) return sendJson(res, 403, { error: 'stale token' });
   let size = 0; const chunks = []; let aborted = false;
   req.on('data', (chunk) => {
     if (aborted) return;
@@ -1957,7 +2034,7 @@ const handleMapRoute = (req, res, pathname) => {
   if (pathname === '/map') return sendPage(res, config.pages.map, MAP_CSP);
   const file = pathname === '/api/map/points' ? POINTS_FILE : AREA_FILE;
   let text;
-  const mapHeaders = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'X-Monitor-Token': ACTION_TOKEN };
+  const mapHeaders = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
   try { text = fs.readFileSync(file, 'utf8'); } catch { res.writeHead(404, mapHeaders); return res.end(JSON.stringify({ error: 'not found' })); }
   res.writeHead(200, mapHeaders);
   return res.end(text);
@@ -2023,14 +2100,14 @@ function sendMainPage(res, csp) {
   try { page = mainPage(); } catch (e) { console.error('page unavailable', e && e.message); return sendJson(res, 500, { error: 'page unavailable' }); }
   if (!page.html) return sendJson(res, 500, { error: 'page does not compile and there is no good copy yet', detail: pageProblem && pageProblem.message });
   const html = pageProblem ? page.html.replace(/<body[^>]*>/i, (tag) => tag + brokenPageNote()) : page.html;
-  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': csp });
+  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': csp, 'Set-Cookie': TOKEN_COOKIE_HEADER });
   res.end(html);
 }
 
 function sendPage(res, file, csp = '') {
   fs.readFile(file, (err, buf) => {
     if (err) return sendJson(res, 500, { error: 'page unavailable' });
-    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...(csp ? { 'Content-Security-Policy': csp } : {}) });
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Set-Cookie': TOKEN_COOKIE_HEADER, ...(csp ? { 'Content-Security-Policy': csp } : {}) });
     let dictionary = '';
     try { dictionary = fs.readFileSync(I18N_FILE, 'utf8'); } catch { return sendJson(res, 500, { error: 'page unavailable' }); }
     res.end(fillPage(buf, dictionary));

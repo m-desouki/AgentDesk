@@ -107,8 +107,8 @@ What changes: the code behind those commands lives in this repository, and agent
 
 ### 5. Check
 
-12. `http://localhost:<port>` loads with the same counts as before; an open tab reloads itself.
-13. `curl -s localhost:<port>/api/whoami` names the project and its root.
+12. `http://127.0.0.1:<port>` loads with the same counts as before; an open tab reloads itself.
+13. `curl -s 127.0.0.1:<port>/api/whoami` names the project and its root.
 14. Dispatch one small agent with `TASK-n` at the start of its description: its row appears under the agents list by itself and turns to done when it hands back. `<stateDir>/logs/hooks.log` does not exist or is empty.
 15. Click one button on the page (defer and restore a card): the watcher prints it.
 16. Run one task gate: the live test view shows it, and `<stateDir>/checks.json` records it.

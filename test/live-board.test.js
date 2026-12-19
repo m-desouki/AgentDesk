@@ -6,7 +6,7 @@ const fs = require('fs');
 const net = require('net');
 const path = require('path');
 const { spawn } = require('child_process');
-const { PLUGIN_DIR, git, makeProject, projectEnv, runScript, startScript, readJson, sleep, waitFor } = require('./helpers');
+const { PLUGIN_DIR, git, makeProject, projectEnv, runScript, startScript, readJson, sleep, waitFor, withCardFp, pageCookie } = require('./helpers');
 const { mergedButOpen } = require('../plugin/monitor/lib/forgotten-status');
 
 const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
@@ -80,8 +80,7 @@ test('the board: a merged task still "To Do" is flagged, and a status edit shows
       await waitFor(() => /^UNVERIFIED f0f0f0f0f0f0f0f0/m.test(watcher.output()), { what: 'the UNVERIFIED line' });
       await sleep(2500);
       assert.equal(watcher.child.exitCode, null, 'still waiting');
-      const token = (await fetch(`${base}/api/state`)).headers.get('x-monitor-token');
-      const res = await fetch(`${base}/api/action`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: `http://localhost:${port}`, 'X-AgentDesk': '1', 'X-Monitor-Token': token }, body: JSON.stringify({ type: 'decide', target: 'decision-1', choice: 'accepted' }) });
+      const res = await fetch(`${base}/api/action`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: `http://127.0.0.1:${port}`, 'X-AgentDesk': '1', Cookie: await pageCookie(base) }, body: JSON.stringify(await withCardFp(base, { type: 'decide', target: 'decision-1', choice: 'accepted' })) });
       assert.equal(res.status, 200);
       const ended = await watcher.exited;
       assert.equal(ended.status, 0);

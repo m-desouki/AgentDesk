@@ -11,6 +11,9 @@
 //   node monitor/agent.js --task TASK-12 --progress 40 --step "..."     the working agent of that task (the newest one; a background job row of the task is skipped)
 //   node monitor/agent.js --agent <harness agent id> --progress 40       the id the Agent tool returned
 //   node monitor/agent.js --match "words of the row's note" --progress 40   the one working row whose note contains the words
+//   node monitor/agent.js --row r-1a2b3c4d --progress 40   the row key the plugin added to the agent's prompt ("AgentDesk row key: ...").
+//   It names one launch's row and wins over --task / --agent / --match given with it (they are used only when no row has that key),
+//   so two agents on one task never report into each other's row.
 //   --progress is a whole number from 0 to 100 (of the agent's own job, or of the stage it runs for a task); --step is a short
 //   line saying what it is doing now. Only these two fields change; role, status, task and note stay as they are.
 //   Both flags are also accepted on the full form above. A new run of the same id starts without them.
@@ -43,7 +46,7 @@ const { redact } = require('./lib/redact');
 const FILE = path.join(loadConfigOrExit('agent.js').stateDir, 'agents.json');
 
 const usage = (why) => {
-  console.error(`agent.js: ${why}\nusage: agent.js <id> <${ROLES.join('|')}> <${STATUSES.join('|')}> [TASK-n|""] ["note"] [--model ${MODELS.join('|')}] [--progress 0-100] [--step "now doing"] [--expect 1-360] [--waiting-on TASK-n|none] [--verdict pass|changes]\n   or: agent.js <id>|--task TASK-n|--agent <agentId>|--match "note words" [--progress 0-100] [--step "now doing"] [--expect 1-360] [--waiting-on TASK-n|none]`);
+  console.error(`agent.js: ${why}\nusage: agent.js <id> <${ROLES.join('|')}> <${STATUSES.join('|')}> [TASK-n|""] ["note"] [--model ${MODELS.join('|')}] [--progress 0-100] [--step "now doing"] [--expect 1-360] [--waiting-on TASK-n|none] [--verdict pass|changes]\n   or: agent.js <id>|--row <rowKey>|--task TASK-n|--agent <agentId>|--match "note words" [--progress 0-100] [--step "now doing"] [--expect 1-360] [--waiting-on TASK-n|none]`);
   process.exit(1);
 };
 
@@ -62,6 +65,8 @@ const stepText = flag('step');
 const byTask = flag('task');
 const byAgent = flag('agent');
 const byMatch = flag('match');
+const byRow = flag('row');
+if (byRow !== undefined && !ID.test(byRow)) usage(`invalid --row ${JSON.stringify(byRow)}`);
 const verdictText = flag('verdict');
 const expectText = flag('expect');
 const MAX_EXPECT_MIN = 360;
@@ -95,7 +100,8 @@ const expected = expectMin !== undefined ? { expectedMs: expectMin * 60000 } : {
 const { updateJson } = require('./lib/safe-write');
 // Progress only: one existing row, found by its id or by one of the selectors; nothing else on the row changes.
 if ((Object.keys(reported).length || expectMin !== undefined || verdict !== undefined || waitingOn !== undefined) && argv.length <= 1) {
-  if ([argv[0], byTask, byAgent, byMatch].filter((value) => value !== undefined).length !== 1) usage('progress needs exactly one of: <id>, --task, --agent, --match');
+  const others = [argv[0], byTask, byAgent, byMatch].filter((value) => value !== undefined).length;
+  if (byRow === undefined ? others !== 1 : argv[0] !== undefined) usage('progress needs exactly one of: <id>, --row, --task, --agent, --match (--row may come with --task, --agent or --match, and wins)');
   if (byTask !== undefined && !/^TASK-\d+$/i.test(byTask)) usage(`invalid --task ${JSON.stringify(byTask)}`);
   if (!fs.existsSync(FILE)) usage('no agents recorded yet');
   let said = '', failed = '';
@@ -106,7 +112,9 @@ if ((Object.keys(reported).length || expectMin !== undefined || verdict !== unde
     const verdictOnly = afterRun && verdict !== undefined;
     const waitingOnly = afterRun && verdict === undefined && waitingOn !== undefined;
     const working = Object.values(agents).filter((a) => a && (verdictOnly ? a.role === 'reviewer' : waitingOnly ? !/^deploy-/.test(a.id || '') : a.status === 'working')).sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)));
-    const found = argv[0] !== undefined ? [agents[argv[0]]].filter(Boolean)
+    const keyed = byRow !== undefined ? Object.values(agents).filter((a) => a && (a.rowKey === byRow || (!a.rowKey && a.id === byRow))) : [];
+    const found = keyed.length || (byRow !== undefined && !others) ? keyed
+      : argv[0] !== undefined ? [agents[argv[0]]].filter(Boolean)
       : byAgent !== undefined ? Object.values(agents).filter((a) => a && a.agentId === byAgent)
       // (0.2.42) never a background job's row (a gate or deploy the hooks recorded under the task): the task's agent is meant
       : byTask !== undefined ? working.filter((a) => !isJob(a) && String(a.task || '').toUpperCase() === byTask.toUpperCase()).slice(0, 1)
@@ -129,7 +137,7 @@ if ((Object.keys(reported).length || expectMin !== undefined || verdict !== unde
   console.log(said);
   process.exit(0);
 }
-if (byTask !== undefined || byAgent !== undefined || byMatch !== undefined) usage('--task, --agent and --match only go with --progress, --step, --expect, --waiting-on or --verdict');
+if (byRow !== undefined || byTask !== undefined || byAgent !== undefined || byMatch !== undefined) usage('--row, --task, --agent and --match only go with --progress, --step, --expect, --waiting-on or --verdict');
 let model = '';
 const mi = argv.findIndex((a) => a === '--model' || a.startsWith('--model='));
 if (mi >= 0) {
@@ -138,7 +146,8 @@ if (mi >= 0) {
   if (!model) usage('--model needs a value');
 }
 const args = argv;
-const [id, role, status, task = '', givenNote = '', model6 = ''] = args;
+const [id, role, status, givenTask = '', givenNote = '', model6 = ''] = args;
+const task = /^task-\d+$/i.test(givenTask) ? givenTask.toUpperCase() : givenTask; // task-12 is TASK-12
 const note = redact(String(givenNote ?? '').slice(0, 4000), { prose: true }); // clipped first: the name=value pattern is slow on very long input
 if (model6) model = model6;
 model = model.toLowerCase();

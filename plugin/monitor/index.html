@@ -1635,10 +1635,10 @@ const workerStatusTag = (status) => WSTATUS_ICON[status] ? iconTag(WSTATUS_ICON[
 const REQ_STATUS = tx('req');
 let requestsByTarget = new Map();
 let staleRequestHours = 6;
-// The server's per-start token (X-Monitor-Token on every /api/state answer); a click must carry it. An older server sends none.
-let actionToken = '';
+// The server's per-start token reaches the page only as an HttpOnly, SameSite=Strict cookie set with the page itself, and each
+// same-origin click carries it. After a server restart the old cookie is refused: asking for the page head again sets the new one.
 const refreshActionToken = async () => {
-  try { const res = await fetch('/api/state?since=token', { cache: 'no-store' }); actionToken = res.headers.get('X-Monitor-Token') || ''; return Boolean(actionToken); } catch { return false; }
+  try { return (await fetch('/', { method: 'HEAD', cache: 'no-store' })).ok; } catch { return false; }
 };
 const sending = new Set();
 const sendErrors = new Map();
@@ -1939,14 +1939,14 @@ const isAbort = (error) => error?.name === 'AbortError';
 // A click the server has not answered in this time is given up: the card comes back and the owner is told. The server
 // answers after its state build and backlog write, usually well under a second.
 const ACTION_TIMEOUT_MS = 15000;
-// POST one click to the server with the page's token; after a server restart the token is new: fetch it and send once more.
+// POST one click to the server (the page's token goes as its cookie); after a server restart the token is new: get it and send once more.
 // Rejects (AbortError) when no answer came within ACTION_TIMEOUT_MS, the retry included.
 const postAction = async (body) => {
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), ACTION_TIMEOUT_MS);
   const post = () => fetch('/api/action', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-AgentDesk': '1', ...(actionToken ? { 'X-Monitor-Token': actionToken } : {}) },
+    headers: { 'Content-Type': 'application/json', 'X-AgentDesk': '1' },
     body: JSON.stringify(body),
     signal: ctl.signal,
   });
@@ -1964,7 +1964,7 @@ const sendNote = async (target, inDock = false) => {
   if (comment.length > NOTE_MAX) { showToast(tx('send.fail', { error: errText(`comment must be up to ${NOTE_MAX} chars`) })); return; }
   noteSending.add(target);
   document.querySelectorAll(`[data-note-send="${CSS.escape(target)}"]`).forEach((b) => { b.disabled = true; });
-  const payload = { type: 'note', target, comment };
+  const payload = withFp({ type: 'note', target, comment });
   const at = Date.now();
   try {
     const res = await postAction(withClientId(payload));
@@ -1983,6 +1983,16 @@ const sendNote = async (target, inDock = false) => {
   tick(true);
 };
 
+// The content fingerprint the server sent with the card the owner clicked (decisions, user actions, suggestions): the click carries
+// it back, and the server refuses it when the card's text changed after this page drew it.
+const cardFp = (target) => {
+  for (const list of [lastState?.decisions, lastState?.userActions, lastState?.suggestions]) {
+    const card = (list || []).find((c) => c.id === target);
+    if (card && typeof card.fp === 'string') return card.fp;
+  }
+  return '';
+};
+const withFp = (body) => { const fp = cardFp(body.target); return fp ? { ...body, fp } : body; };
 const OPTIMISTIC_TYPES = new Set(['decide', 'user_done', 'delegate_step', 'skip_step', 'start_task', 'cancel_task', 'accept_suggestion', 'dismiss_suggestion', ...Object.keys({ defer_decision: 1, defer_user_action: 1, defer_task: 1 })]);
 const sendAction = async (btn) => {
   const { type, target, choice } = btn.dataset;
@@ -2023,7 +2033,7 @@ const sendAction = async (btn) => {
   if (OPTIMISTIC_TYPES.has(type)) { optimistic.set(target, { type, choice, at: Date.now() }); if (rawState) { try { render(rawState); } catch (e) { console.error('monitor: optimistic redraw failed', e); } } }
   const takeBack = (message) => { optimistic.delete(target); setSendError(target, message); showToast(message); if (rawState) render(rawState); };
   document.querySelectorAll(`.act[data-target="${CSS.escape(target)}"]`).forEach((b) => { b.disabled = true; });
-  const payload = { type, target, ...(choice ? { choice } : {}), ...(note ? { note } : {}), ...(comment ? { comment } : {}) };
+  const payload = withFp({ type, target, ...(choice ? { choice } : {}), ...(note ? { note } : {}), ...(comment ? { comment } : {}) });
   try {
     const res = await postAction(withClientId(payload));
     clickDone(payload);
@@ -3968,7 +3978,7 @@ const schedRowHtml = (d, since) => {
   if (!(state === 'ok' ? entries.length > 0 : state === 'hold' && ((d.deferred?.length || 0) > 0 || Number(d.ready) > 0))) return '';
   const durations = d.inputs?.durations;
   const load = d.constraints?.load;
-  const why = state === 'ok' ? [entries[0]?.reason, load ? tx('sched.ui.loadAfter', { after: schedNum(load.after), limit: schedNum(load.hardLimit) }) : ''].filter(Boolean).join(' · ')
+  const why = state === 'ok' ? [entries[0]?.reason, load ? tx('sched.ui.loadAfter', { after: schedNum(load.after), limit: schedNum(load.startLimit) }) : ''].filter(Boolean).join(' · ')
     : state === 'hold' ? d.deferred?.[0]?.reason || '' : state === 'off' ? tx('sched.ui.offWhy') : tx('sched.ui.idleWhy');
   const acts = state === 'ok'
     ? entries.slice(0, SCHED_CHIPS).map((entry, i) => `<span class="sg-chip${i ? '' : ' first'}" title="${esc(schedTipText(entry, durations))}">${schedMark(entry)}</span>`).join('')
@@ -4653,7 +4663,6 @@ const tick = async (force = false) => {
     try {
       const res = await fetch(`/api/state${lastRev ? `?since=${encodeURIComponent(lastRev)}` : ''}`, { cache: 'no-store', signal: ctl.signal });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      actionToken = res.headers.get('X-Monitor-Token') || actionToken;
       // The page file changed on disk (a monitor update): load the new one, unless the owner is in the middle of something.
       const page = res.headers.get('X-Monitor-Page') || '';
       if (page && pageVersion && page !== pageVersion && !drawerId && !schedOpen && !dockOpen && !hasDrafts() && !sending.size && !document.querySelector('.dlg, .arch[open]')) { location.reload(); return; }

@@ -486,3 +486,17 @@ test('(0.2.42) one failed MAIN gate proposes one fix; the other tasks it covered
   const free = fixes.find((i) => !i.blocked).id;
   for (const held of fixes.filter((i) => i.blocked)) assert.deepEqual(held.blocked, { code: 'deps', detail: { waitingFor: [free] } });
 });
+
+test('limits written as strings ("10") still limit, and the greedy pass never takes an option worth less than nothing', () => {
+  const cfg = normalizeConfig({ loadStart: '5', maxGates: '1', impact: { agent: '2' } });
+  assert.equal(cfg.loadStart, 5);
+  assert.equal(cfg.maxGates, 1);
+  assert.equal(cfg.impact.agent, 2);
+  assert.equal(cfg.impact.gateFull, 3.5, 'the other impacts keep their defaults');
+  const two = plan(snap([item('TASK-1', 'task-gate'), item('TASK-2', 'task-gate', { priority: 'high' })], { load: { one: 1, five: 1 } }), cfg);
+  assert.deepEqual(actions(two), ['task-gate:TASK-2'], 'maxGates "1" allows one gate');
+
+  const greedy = solveGreedy([cand('A', 3, 1), cand('B', -2, 1), cand('C', 0, 1)], normalizeConfig({}), ctx0);
+  assert.deepEqual(greedy.choice.map((c) => c.cand.key), ['A']);
+  assert.equal(greedy.total, 3);
+});

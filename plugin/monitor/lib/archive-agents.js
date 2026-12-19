@@ -22,6 +22,7 @@ const archiveAgents = (now = Date.now()) => {
   let moved = 0;
   let kept = 0;
   let file = '';
+  let movedAside = ''; // where a corrupt day archive was moved aside
   if (!fs.existsSync(FILE)) return { moved, kept, file };
   updateJson(FILE, (agents) => {
     const old = {};
@@ -39,13 +40,20 @@ const archiveAgents = (now = Date.now()) => {
     file = path.join(ARCHIVE_DIR, `agents-before-${stamp}.json`);
     fs.mkdirSync(ARCHIVE_DIR, { recursive: true });
     let prev = {};
-    try { prev = JSON.parse(fs.readFileSync(file, 'utf8')); } catch {}
+    let text = null;
+    try { text = fs.readFileSync(file, 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+    try { if (text !== null) prev = JSON.parse(text); } catch {
+      // a day archive that does not parse is moved aside whole (never overwritten: it holds earlier rows) and a new one starts
+      movedAside = `${file}.corrupt-${Date.now()}`;
+      fs.renameSync(file, movedAside);
+    }
+    if (!prev || typeof prev !== 'object' || Array.isArray(prev)) prev = {};
     // The archive is written (and fsynced) before the live file loses the entries.
     writeJsonAtomic(file, { ...prev, ...old });
     for (const id of Object.keys(old)) delete agents[id];
     return agents;
   });
-  return { moved, kept, file };
+  return { moved, kept, file, ...(movedAside ? { corrupt: movedAside } : {}) };
 };
 
 const archivedCount = () => {
@@ -63,5 +71,5 @@ module.exports = { archiveAgents, archivedCount };
 
 if (require.main === module) {
   const r = archiveAgents();
-  console.log(`archive-agents: moved ${r.moved}, kept ${r.kept}${r.file ? ` -> ${r.file}` : ''}`);
+  console.log(`archive-agents: moved ${r.moved}, kept ${r.kept}${r.file ? ` -> ${r.file}` : ''}${r.corrupt ? ` (the old archive did not parse: kept as ${r.corrupt})` : ''}`);
 }

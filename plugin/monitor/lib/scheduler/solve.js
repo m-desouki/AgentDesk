@@ -29,10 +29,13 @@ const DEFAULTS = {
 const AGENT_ACTIONS = new Set(['start-build', 'start-mockup', 'start-fix', 'start-review']);
 const BUILD_ACTIONS = new Set(['start-build', 'start-mockup', 'start-fix']);
 
+// A number written as a string in the config ("10") counts as that number; anything else is left as it is.
+const numericOf = (value) => (typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value)) ? Number(value) : value);
+const numericValues = (object) => Object.fromEntries(Object.entries(object || {}).filter(([, v]) => v !== undefined).map(([k, v]) => [k, numericOf(v)]));
 const normalizeConfig = (raw = {}) => ({
   ...DEFAULTS,
-  ...Object.fromEntries(Object.entries(raw || {}).filter(([, v]) => v !== undefined)),
-  impact: { ...DEFAULTS.impact, ...((raw && raw.impact) || {}) },
+  ...numericValues(raw),
+  impact: { ...DEFAULTS.impact, ...numericValues(raw && raw.impact) },
 });
 
 const round1 = (n) => Math.round(n * 10) / 10;
@@ -190,12 +193,13 @@ const bestValue = (cand) => Math.max(...cand.options.map((o) => o.value));
 const sortCandidates = (candidates) => candidates.slice().sort((a, b) => bestValue(b) - bestValue(a) || a.key.localeCompare(b.key));
 const totalOf = (choice) => choice.reduce((sum, c) => sum + c.opt.value, 0);
 
-// Greedy: in score order, each candidate takes its best option that still fits.
+// Greedy: in score order, each candidate takes its best option that still fits. An option worth nothing or less (its cost
+// outweighs its urgency) is never taken: it would only lower the total, and the exact search never keeps it either.
 const solveGreedy = (candidates, cfg, ctx) => {
   const state = makeState(ctx);
   const choice = [];
   for (const cand of sortCandidates(candidates)) {
-    const opt = cand.options.slice().sort((a, b) => b.value - a.value).find((o) => fits(state, cand, o, cfg, ctx).ok);
+    const opt = cand.options.slice().sort((a, b) => b.value - a.value).find((o) => o.value > 0 && fits(state, cand, o, cfg, ctx).ok);
     if (opt) { apply(state, cand, opt); choice.push({ cand, opt }); }
   }
   return { choice, total: totalOf(choice) };

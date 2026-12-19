@@ -99,3 +99,28 @@ test('L8 agents: done rows after a day, failed/stopped/silent rows after a week,
   const [archiveName] = fs.readdirSync(path.join(project.stateDir, 'archive'));
   assert.deepEqual(Object.keys(readJson(path.join(project.stateDir, 'archive', archiveName))).sort(), ['done2d', 'failed9d', 'lost9d', 'none2d', 'waits8d']);
 });
+
+test('agents: a day archive that does not parse is moved aside, not overwritten', () => {
+  const project = makeProject();
+  fs.mkdirSync(path.join(project.stateDir, 'archive'), { recursive: true });
+  const d = new Date();
+  const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+  const dayFile = path.join(project.stateDir, 'archive', `agents-before-${stamp}.json`);
+  fs.writeFileSync(dayFile, '{"earlier": {"id": "earlier", "status": "done"'); // cut off mid-write
+  fs.writeFileSync(path.join(project.stateDir, 'agents.json'), JSON.stringify({ old: { id: 'old', status: 'done', updatedAt: new Date(Date.now() - 2 * DAY).toISOString() } }));
+  const result = runScript(project, path.join('lib', 'archive-agents.js'));
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /did not parse: kept as/);
+  assert.deepEqual(Object.keys(readJson(dayFile)), ['old']);
+  const aside = fs.readdirSync(path.join(project.stateDir, 'archive')).filter((name) => name.includes('.corrupt-'));
+  assert.equal(aside.length, 1);
+  assert.equal(fs.readFileSync(path.join(project.stateDir, 'archive', aside[0]), 'utf8'), '{"earlier": {"id": "earlier", "status": "done"');
+});
+
+test('requests: the issued ledger drops the ids whose lines went to the archive', () => {
+  const { pruneIssued } = require('../plugin/monitor/lib/issued-ledger');
+  const issued = new Map([['old', { type: 'decide' }], ['live', { type: 'merge_task' }]]);
+  assert.equal(pruneIssued(issued, [{ id: 'live' }, { id: 'live', status: 'done' }]), 1);
+  assert.deepEqual([...issued.keys()], ['live']);
+  assert.equal(pruneIssued(issued, [{ id: 'live' }]), 0);
+});

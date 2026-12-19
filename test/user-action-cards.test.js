@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const net = require('net');
 const path = require('path');
-const { makeProject, startScript, waitFor, runScript } = require('./helpers');
+const { makeProject, startScript, waitFor, runScript, withCardFp, pageCookie } = require('./helpers');
 const { ownerWaiting } = require('../plugin/monitor/lib/owner-wait');
 const i18n = require('../plugin/monitor/i18n');
 
@@ -25,7 +25,7 @@ const boot = async (t, actions, files = {}) => {
   const base = `http://127.0.0.1:${port}`;
   await waitFor(async () => { try { return (await fetch(`${base}/api/state`)).ok; } catch { return false; } }, { what: 'the server to answer', timeoutMs: 15000 });
   const state = async () => (await fetch(`${base}/api/state`)).json();
-  const click = async (body) => fetch(`${base}/api/action`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: `http://localhost:${port}`, 'X-AgentDesk': '1', 'X-Monitor-Token': (await fetch(`${base}/api/state`)).headers.get('x-monitor-token') }, body: JSON.stringify(body) });
+  const click = async (body) => fetch(`${base}/api/action`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: `http://127.0.0.1:${port}`, 'X-AgentDesk': '1', Cookie: await pageCookie(base) }, body: JSON.stringify(await withCardFp(base, body)) });
   return { state, click, stored: () => JSON.parse(fs.readFileSync(file, 'utf8')) };
 };
 

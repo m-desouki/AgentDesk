@@ -82,7 +82,7 @@ It is not a replacement for those tools if you want traces of every tool call. I
 **Does not work with**
 
 - Codex, Gemini CLI, Cursor, GitHub Copilot or any other agent tool. The plugin uses Claude Code's hooks, plugin format and tools.
-- The claude.ai web chat, and cloud sessions that run on another machine. The monitor must run on the same machine as Claude Code, because it reads the project's files and listens on `localhost`.
+- The claude.ai web chat, and cloud sessions that run on another machine. The monitor must run on the same machine as Claude Code, because it reads the project's files and listens on `127.0.0.1`.
 
 **What you need**
 
@@ -148,7 +148,7 @@ agentdesk start
 
 Outside a session the command is `node ~/tools/agentdesk/plugin/bin/agentdesk`.
 
-Then open `http://localhost:6400`. Add `.monitor/` to the project's `.gitignore`. From here the coordinator session posts updates with the MCP tools, and every subagent it starts appears on the page by itself.
+Then open `http://127.0.0.1:6400`. Add `.monitor/` to the project's `.gitignore`. From here the coordinator session posts updates with the MCP tools, and every subagent it starts appears on the page by itself.
 
 The full first-time walkthrough, with the output to expect at each step, is in [docs/GUIDE.md](docs/GUIDE.md#2-first-time-setup).
 
@@ -162,7 +162,7 @@ In the Claude desktop app the monitor sits next to the conversation, in the Code
   {
     "version": "0.0.1",
     "configurations": [
-      { "name": "monitor", "url": "http://localhost:6400", "port": 6400 }
+      { "name": "monitor", "url": "http://127.0.0.1:6400", "port": 6400 }
     ]
   }
   ```
@@ -237,7 +237,7 @@ All taken from the demo project (`scripts/make-demo.js`); every name and number 
 
 ## Security and privacy
 
-- **Local only.** The server listens on `127.0.0.1`. It refuses requests whose `Host` or `Origin` is not its own `localhost` port.
+- **Local only.** The server listens on `127.0.0.1`. It refuses requests whose `Host` or `Origin` is not its own port on `127.0.0.1` (or `localhost`).
 - **Nothing is sent anywhere.** AgentDesk has no telemetry, no update check and no network client. The page loads no fonts, scripts or images from the network; its content security policy allows only its own inline code and requests back to the same server. The monitor's connection icon sends one ICMP `ping` to 1.1.1.1 every 10 seconds (`"net": false` turns it off); nothing else leaves the machine. The other exception is the optional example map page (`examples/demo/map.html`), which loads a map library and tiles in your browser if you choose to use it.
 - **What is stored.** Plain files in the project's state folder (`.monitor/state` by default): agent rows, the feed, cards, gate results and logs, janitor logs, and token counts. For agents it keeps a one-line description and a one-line last message, never the prompt. For usage it keeps counts only, never prompt or answer text. Command lines written to logs are masked for common secret patterns.
 - **What is read.** The project's files and git state, the process list (janitor), and Claude Code's session transcripts under `~/.claude/projects/` for this project (usage counts only).

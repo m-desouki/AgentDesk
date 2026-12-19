@@ -15,6 +15,11 @@ const nodeBinary = () => (require('fs').existsSync(process.execPath) ? process.e
 const MONITOR_DIR = path.join(__dirname, '..', 'monitor');
 const PROJECT_DIR = process.env.CLAUDE_PROJECT_DIR || process.cwd();
 const PROTOCOL_VERSION = '2024-11-05';
+// The plugin's own version, from its manifest (one place to bump); 'unknown' if the manifest cannot be read.
+const PLUGIN_VERSION = (() => {
+  try { return JSON.parse(fs.readFileSync(path.join(__dirname, '..', '.claude-plugin', 'plugin.json'), 'utf8')).version || 'unknown'; }
+  catch { return 'unknown'; }
+})();
 const SCRIPT_TIMEOUT_MS = 20000;
 const METHOD_NOT_FOUND = -32601;
 const INVALID_PARAMS = -32602;
@@ -96,7 +101,7 @@ const TOOLS = [
     run: () => {
       const config = projectConfig();
       const working = Object.values(readStateJson('agents.json', {})).filter((agent) => agent && agent.status === 'working');
-      return JSON.stringify({ project: config.name, url: `http://localhost:${config.port}`, root: config.root, stateDir: config.stateDir, workingAgents: working.map((agent) => agent.id), ...requestLists() }, null, 2);
+      return JSON.stringify({ project: config.name, url: `http://127.0.0.1:${config.port}`, root: config.root, stateDir: config.stateDir, workingAgents: working.map((agent) => agent.id), ...requestLists() }, null, 2);
     },
   },
   {
@@ -139,10 +144,11 @@ const TOOLS = [
   },
   {
     name: 'monitor_progress',
-    description: 'Report how far an agent is (0-100) and what it is doing now, so its row on the monitor shows real progress instead of an estimate. An agent calls it for itself at each milestone; give one of id, agentId, task (the working agent of that TASK-n) or match (words of the row note). The coordinator can also set the run\'s expected time (expectedMinutes), with or without progress, and the task it waits on once its own work is finished (waitingOn; with task, the task\'s newest row, finished or not).',
+    description: 'Report how far an agent is (0-100) and what it is doing now, so its row on the monitor shows real progress instead of an estimate. An agent calls it for itself at each milestone; give row (the row key at the end of its prompt: "AgentDesk row key: r-..."), or one of id, agentId, task (the working agent of that TASK-n) or match (words of the row note). row wins over task and match: with two agents on one task, only the key finds the right row. The coordinator can also set the run\'s expected time (expectedMinutes), with or without progress, and the task it waits on once its own work is finished (waitingOn; with task, the task\'s newest row, finished or not).',
     inputSchema: {
       type: 'object',
       properties: {
+        row: text('The row key the plugin added to the end of the agent\'s prompt ("AgentDesk row key: r-..."); wins over task and match'),
         id: text('The monitor row id'), agentId: text('Or the harness agent id returned by the Agent tool'), task: text('Or TASK-n: its newest working agent'), match: text('Or words of the working row\'s note'),
         progress: { type: 'integer', minimum: 0, maximum: 100, description: 'Percent done: of the agent\'s own job, or of the stage it runs for a task' }, step: text('What it is doing now, at most 80 characters, in the project language'),
         expectedMinutes: EXPECTED_MINUTES, waitingOn: WAITING_ON,
@@ -150,7 +156,10 @@ const TOOLS = [
     },
     run: (input) => {
       if (input.progress == null && input.expectedMinutes == null && input.waitingOn == null) throw new ToolError('monitor_progress: give progress, expectedMinutes, waitingOn or more than one');
-      return runScript('agent.js', [...(input.id ? [input.id] : input.agentId ? ['--agent', input.agentId] : input.task ? ['--task', input.task] : ['--match', input.match || '']), ...(input.progress != null ? ['--progress', String(input.progress)] : []), ...(input.step ? ['--step', input.step] : []), ...expectArgs(input), ...waitingArgs(input)]);
+      // (0.2.43) the row key goes with the other selector, which agent.js uses only when no row carries the key
+      const fallback = input.agentId ? ['--agent', input.agentId] : input.task ? ['--task', input.task] : input.match ? ['--match', input.match] : [];
+      const selector = input.row ? ['--row', input.row, ...fallback] : input.id ? [input.id] : fallback.length ? fallback : ['--match', ''];
+      return runScript('agent.js', [...selector, ...(input.progress != null ? ['--progress', String(input.progress)] : []), ...(input.step ? ['--step', input.step] : []), ...expectArgs(input), ...waitingArgs(input)]);
     },
   },
   {
@@ -235,7 +244,7 @@ const callTool = (params) => {
 };
 
 const METHODS = {
-  initialize: (params) => ({ result: { protocolVersion: params?.protocolVersion || PROTOCOL_VERSION, capabilities: { tools: {} }, serverInfo: { name: 'agentdesk', version: '0.2.1' } } }),
+  initialize: (params) => ({ result: { protocolVersion: params?.protocolVersion || PROTOCOL_VERSION, capabilities: { tools: {} }, serverInfo: { name: 'agentdesk', version: PLUGIN_VERSION } } }),
   ping: () => ({ result: {} }),
   'tools/list': () => ({ result: { tools: TOOLS.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) } }),
   'tools/call': callTool,

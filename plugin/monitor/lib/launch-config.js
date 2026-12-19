@@ -8,7 +8,8 @@ const LAUNCH_RELATIVE_PATH = path.join('.claude', 'launch.json');
 const LAUNCH_VERSION = '0.0.1';
 const ENTRY_NAMES = ['monitor', 'agentdesk']; // the first name that is free, or that already is our entry
 
-const monitorUrl = (port) => `http://localhost:${port}`;
+// 127.0.0.1, not localhost: the server listens on IPv4 loopback only, and localhost can resolve to ::1 first.
+const monitorUrl = (port) => `http://127.0.0.1:${port}`;
 // An entry that only attaches to a page (no command of its own) is one this function may have written and may update.
 const attachesOnly = (entry) => !entry.runtimeExecutable && !entry.runtimeArgs && !entry.command && !entry.program;
 

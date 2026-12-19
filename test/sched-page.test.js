@@ -75,7 +75,8 @@ test('the row: ONE line: up to three marks with the first one lit, the model as 
   assert.match(row, /<svg data-icon="merge"><\/svg><span class="num">2<\/span><span class="sg-to" aria-hidden="true">←<\/span><bdi class="en" dir="ltr">MAIN<\/bdi>/, 'two merges into one MAIN gate');
   assert.match(row, /<span class="sg-open"><span class="num">3<\/span><svg data-icon="chev">/);
   const first = page.schedEntries(busy.suggestions)[0];
-  assert.ok(row.includes(`title="${escHtml(`${first.reason} · ${i18n.translate('ar', 'sched.ui.loadAfter', { after: busy.constraints.load.after, limit: 10 })}\n${i18n.strings.ar['sched.ui.modeSuggest']}`)}"`), 'the reason of the first suggestion and the load after the starts are the tooltip');
+  assert.ok(row.includes(`title="${escHtml(`${first.reason} · ${i18n.translate('ar', 'sched.ui.loadAfter', { after: busy.constraints.load.after, limit: 8.5 })}\n${i18n.strings.ar['sched.ui.modeSuggest']}`)}"`), 'the reason of the first suggestion and the load after the starts are the tooltip');
+  assert.equal(busy.constraints.load.startLimit, 8.5, 'the strip compares the load with the limit a start must stay under (loadStart), not with loadHard');
   assert.equal(/class="sg-why"|class="sg-mode"|data-since=/.test(row), false, 'no second line: no reason line, no eye and no age under the row');
   assert.match(row, /<span class="sg-open"><span class="num">3<\/span><svg data-icon="chev"><\/svg><\/span><\/button>$/);
   assert.match(html, /#sched \.sg \{ display: grid; grid-template-columns: auto minmax\(0, 1fr\) auto; align-items: center; gap: 2px 8px; width: 100%; min-height: 32px;/, 'one line high');

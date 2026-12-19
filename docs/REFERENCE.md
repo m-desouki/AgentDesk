@@ -15,6 +15,8 @@
 
 Paths are relative to the project root (the folder that holds `.claude/`), except `backlogDir` and `gate.testDir`, which are relative to `repo`. `repo`, `worktreesDir`, `stateDir`, `archiveDir`, `backlogDir`, `gate.testDir`, `gate.testNames`, `usage.pricesFile` and `pages.map` must stay inside the project root (`repo` and `worktreesDir` since 0.2.1). A file named by `MONITOR_CONFIG` is not limited. The home folder and the disk root are refused as a project root. A change to the file takes effect when the server is restarted (`agentdesk stop`, `agentdesk start`); commands read it on every run.
 
+The numbers of `scheduler` (and its `budget` and `impact`) and `requests.staleAfterHours` may also be written as strings (`"10"`): they count as those numbers. A scheduler number that is not a number, or out of its range, falls back to its default.
+
 A complete example is in [`examples/demo/monitor.json`](../examples/demo/monitor.json).
 
 ### Top level
@@ -96,10 +98,10 @@ One more key, `root`, is accepted only in a file named by `MONITOR_CONFIG`: it s
 
 | Command | What it does | Example |
 | --- | --- | --- |
-| `init --name <name> --port <port> [--repo <dir>] [--title "<title>"] [--language ar\|en]` | Creates `.claude/monitor.json` in the current folder | `agentdesk init --name my-app --port 6400 --language en` |
+| `init --name <name> --port <port> [--repo <dir>] [--title "<title>"] [--language ar\|en]` | Creates `.claude/monitor.json` in the current folder. The port must be from 1024 to 65535 and not taken: init refuses a port that a program listens on or that the config of a folder beside this one names (a sibling project that is not running now), and names a free port to use instead | `agentdesk init --name my-app --port 6400 --language en` |
 | `start` | Starts the server and the janitor watcher, detached. Refuses a port held by something else. Run outside the sandbox | `agentdesk start` |
 | `stop` | Stops what `start` started for this project, and nothing else | `agentdesk stop` |
-| `status` | Project, root, config, state folder, URL, whether the server and janitor run, open and stale requests | `agentdesk status` |
+| `status` | Project, root, config, state folder, URL, whether the server and janitor run, open and stale requests. Exit code 0 when this project's server runs, 2 when no server runs, 3 when another program holds the port (`PORT CONFLICT`) | `agentdesk status` |
 | `serve` | Runs the server in the foreground | `agentdesk serve` |
 | `watch` | Prints your clicks as they arrive (`NEW`, `OPEN`, `DONE`, `UNVERIFIED` lines), one line each: `NEW <id> <type> <target> <choice> "<note>"`, plus ` note: "<typed note>"` when an option was picked with a note, and `NEW <id> note <decision> "<typed note>"` for a note sent alone. Text is a JSON string, so a line break shows as `\n`. `--once`: waits until at least one request is pending (including ones pending at start), prints the batch and exits 0; run it with Bash `run_in_background` and again after each batch. Without `--once` it streams and never exits by itself | `agentdesk watch --once` |
 | `feed "<text>" [--kind info\|done\|warn\|need] [--ref <id>]` | Posts one feed line, at most 300 characters. Text after a lone `--` is text whatever it looks like | `agentdesk feed "TASK-12 merged" --kind done --ref TASK-12` |
@@ -114,7 +116,7 @@ One more key, `root`, is accepted only in a file named by `MONITOR_CONFIG`: it s
 | `janitor [--apply\|--watch]` | Dry run by default; `--apply` closes leftovers; `--watch` repeats every 5 minutes | `agentdesk janitor --apply` |
 | `janitor --claim <pid\|udid> [--note "who"]` | Records that this project started a process or simulator | `agentdesk janitor --claim 43122 --note "TASK-12 browser test"` |
 | `agent <id> <role> <status> [task] ["note"] [--model m]` | Sets an agent row by hand. Roles: `planner`, `executor`, `reviewer`. Statuses: `working`, `done`, `failed`, `stopped` | `agentdesk agent exec-task-12-a1b2c3 executor stopped TASK-12 "cancelled"` |
-| `agent <id>\|--task TASK-n\|--agent <agentId>\|--match "<words>" --progress <0-100> [--step "<now doing>"]` | Reports an agent's progress (a whole number from 0 to 100) and what it is doing now. `--task` finds the newest working agent of the task, `--match` the one working row whose note contains the words. Only these fields change; the page shows them instead of its own estimate (marked ≈) | `agentdesk agent --task TASK-12 --progress 40 --step "writing the tests"` |
+| `agent <id>\|--row <rowKey>\|--task TASK-n\|--agent <agentId>\|--match "<words>" --progress <0-100> [--step "<now doing>"]` | Reports an agent's progress (a whole number from 0 to 100) and what it is doing now. `--row` takes the row key the plugin added to the end of the agent's prompt (`AgentDesk row key: r-…`) and wins over `--task` / `--agent` / `--match` given with it. `--task` finds the newest working agent of the task, `--match` the one working row whose note contains the words. Only these fields change; the page shows them instead of its own estimate (marked ≈) | `agentdesk agent --task TASK-12 --progress 40 --step "writing the tests"` |
 | `usage [--json\|--no-scan\|--reset]` | Tokens per model, with an estimated cost at API list prices. `--reset` counts again from the transcripts that still exist | `agentdesk usage --json` |
 | `state-set <file> <key> '<json>'` | A locked edit of a state file (`agents`, `details`, `user-actions`, `deploy`, `checks`, `gate-cache`). Also `--patch <key.field> '<json>'` and `--delete <key>`. A last resort | `agentdesk state-set user-actions --patch renew-key.title '"Renew the key today"'` |
 | `help` | Lists the commands | `agentdesk help` |
@@ -146,7 +148,7 @@ The plugin's MCP server is named `monitor`, so a tool's full name is `mcp__plugi
 | `monitor_feed` | **`text`**, `kind` (`info`, `done`, `warn`, `need`), `ref` | Posts one feed line |
 | `monitor_agents` | none | The 40 most recent agent rows, working ones first |
 | `monitor_agent` | **`role`**, **`status`**, `id` or `agentId`, `task`, `note`, `model`, `expectedMinutes` (1-360), `waitingOn` (`TASK-n` or `none`) | Corrects or completes an agent row: what hooks cannot know (failed, stopped, the task it now waits on) |
-| `monitor_progress` | `progress` (0-100), `expectedMinutes` (1-360) and/or `waitingOn` (`TASK-n` or `none`), one of `id` / `agentId` / `task` / `match`, `step` | An agent's own progress and what it is doing now; the page shows it instead of its estimate. `expectedMinutes`: the run's expected time, set by the coordinator. `waitingOn`: the task this one waits on once its own work is done (also on a finished row) |
+| `monitor_progress` | `progress` (0-100), `expectedMinutes` (1-360) and/or `waitingOn` (`TASK-n` or `none`), `row` or one of `id` / `agentId` / `task` / `match`, `step` | An agent's own progress and what it is doing now; the page shows it instead of its estimate. `row`: the row key at the end of the agent's prompt; it wins over `task` and `match`, which are used only when no row has it. `expectedMinutes`: the run's expected time, set by the coordinator. `waitingOn`: the task this one waits on once its own work is done (also on a finished row) |
 | `monitor_decision_create` | **`title`**, **`summary`**, `options` (`[{label, effect}]`), `recommend` | Creates a decision card |
 | `monitor_card_details` | **`id`**, **`summary`**, `options`, `recommend`, `title` (for a `DRAFT-n`) | Writes the explanation of a decision, task or draft |
 | `monitor_suggestion_start` | **`id`** (`DRAFT-n`), `title` | Turns a suggestion into a task and returns the `TASK-n` |
@@ -204,6 +206,7 @@ To let the coordinator call these without a prompt each time, allow them in the 
 | `MONITOR_CONFIG` | commands | Names the config file explicitly instead of searching from the working directory. Only such a file may set `root` or point its folders outside the project. Hooks ignore it |
 | `AGENTDESK_HOOKS_USE_MONITOR_CONFIG=1` | hooks | Lets hooks obey `MONITOR_CONFIG` too (tests). The old name `DOCKSTRATOR_HOOKS_USE_MONITOR_CONFIG` is still read |
 | `CLAUDE_PROJECT_DIR` | hooks, MCP server, commands | Set by Claude Code. Hooks and tools find the project from it |
+| `AGENTDESK_SESSION_GUARD=0` | hooks | Turns off the session guard's reminders: pending clicks, the button watcher, questions and steps without a card, and the health line that names new errors in `logs/hooks.log` at each prompt. Background job rows are still recorded |
 | `MONITOR_STATE_DIR` | server | Reads another state folder: a replay instance on a test port. It archives nothing and scans no usage |
 | `MONITOR_INDEX` | server | Serves another page file from the monitor folder (previewing a page change on a test port) |
 | `MONITOR_TRANSCRIPTS_DIR` | usage | Where to read session transcripts from, instead of Claude Code's own folder |
@@ -223,16 +226,16 @@ To let the coordinator call these without a prompt each time, allow them in the 
 
 ## 6. Local HTTP endpoints
 
-The page uses these. They answer on `127.0.0.1:<port>` only, and refuse a `Host` that is not `localhost:<port>` or `127.0.0.1:<port>`. They are not a public API and may change between releases.
+The page uses these. The server listens on `127.0.0.1:<port>` only (IPv4 loopback; every URL it prints uses `127.0.0.1`, because `localhost` can resolve to `::1` first), and refuses a `Host` that is not `127.0.0.1:<port>` or `localhost:<port>`. They are not a public API and may change between releases.
 
 | Endpoint | Method | Answer |
 | --- | --- | --- |
-| `/` | GET | The page |
+| `/` | GET, HEAD | The page. It sets the click token as the cookie `agentdesk_token_<port>` (`HttpOnly`, `SameSite=Strict`, `Path=/`). The token is new at every server start and is never sent in a JSON answer or header. Local tools running as the owner read it from `<stateDir>/action-token` (mode `0600`, rewritten at each start). After a restart an open page asks for `HEAD /` once and sends the click again |
 | `/api/whoami` | GET | `{ project, root, port, pid }`: which project answers on this port |
-| `/api/state` | GET | Everything the page shows: tasks, decisions, step cards, suggestions, agents, feed, requests, pipeline, deploy, machine, usage. `?since=<rev>` answers `{ unchanged: true }` when nothing changed |
+| `/api/state` | GET | Everything the page shows: tasks, decisions, step cards, suggestions, agents, feed, requests, pipeline, deploy, machine, usage. `?since=<rev>` answers `{ unchanged: true }` when nothing changed. Each decision, step card and suggestion carries `fp`, a 16-hex fingerprint (sha256 prefix) of its title, summary and options (labels and effects) |
 | `/api/gates` | GET | Running and recent gates with their tests. `?limit=<n>` sets how many recent gates (1 to 60) |
 | `/api/feed?before=<at>&id=<id>&limit=<n>` | GET | Feed entries older than the given one (`skip=<n>` still works) |
 | `/api/item/<id>` | GET | The details of one task, decision, step or suggestion |
 | `/api/requests/issued?ids=…` | GET | What the server recorded for those request ids (the watcher's check) |
-| `/api/action` | POST | Records a click. Needs the page's `Origin`, the header `X-AgentDesk: 1` and the current `X-Monitor-Token`. Body: `type`, `target`, and `choice`, `note`, `comment` where they apply. `comment` is the owner's typed note on a decision (plain text, 1 to 2000 characters after trimming), allowed on `decide` and on `note`, the type for a note sent alone: it settles nothing, never blocks the card and is left out of `requests` (the newest one per open decision is in `notes`) |
-| `/map`, `/api/map/points`, `/api/map/area` | GET, POST | Only when `pages.map` is set. The GET answers of `/api/map/*` carry the current token in `X-Monitor-Token`; a POST to `/api/map/area` needs the page's `Origin`, `X-AgentDesk: 1` and that token (since 0.2.1) |
+| `/api/action` | POST | Records a click. Needs the page's `Origin`, the header `X-AgentDesk: 1` and the current token: the page's cookie, or the header `X-Monitor-Token` with the content of `action-token`. A wrong or old token is answered 403 `stale token`. Body: `type`, `target`, and `choice`, `note`, `comment` where they apply. A click on a decision, step or suggestion card also carries `fp`, the fingerprint the page got with that card: the server answers 400 `card changed` when the card's text changed since, and 400 `reload the page` when `fp` is missing (a page opened before this check). `comment` is the owner's typed note on a decision (plain text, 1 to 2000 characters after trimming), allowed on `decide` and on `note`, the type for a note sent alone: it settles nothing, never blocks the card and is left out of `requests` (the newest one per open decision is in `notes`) |
+| `/map`, `/api/map/points`, `/api/map/area` | GET, POST | Only when `pages.map` is set. `/map` sets the same token cookie as `/`; a POST to `/api/map/area` needs the page's `Origin`, `X-AgentDesk: 1` and that token. The GET answers of `/api/map/*` no longer carry `X-Monitor-Token` |
