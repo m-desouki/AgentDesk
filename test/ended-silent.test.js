@@ -50,3 +50,11 @@ test('rows with no transcript trail, and deploy rows, are never closed; the inte
   assert.equal(endReasonOf(row, interrupted.root, NOW), 'interrupted');
   assert.equal(endReasonOf({ ...row, recordedBy: '' }, interrupted.root, NOW), '', 'only hook rows use the interrupt line');
 });
+
+test('a row closed by the sweep ends when its transcript went quiet, not at the sweep time (0.2.42)', () => {
+  const project = setup({ 'late-row': { quietMin: 70, recordedBy: 'hook' } });
+  assert.deepEqual(closeEndedAgents({ stateDir: project.stateDir, root: project.root, now: NOW }), ['late-row']);
+  const row = rowsOf(project)['late-row'];
+  assert.equal(Math.round((NOW - Date.parse(row.endedAt)) / MIN), 70, 'endedAt is the last transcript write');
+  assert.equal(row.updatedAt, new Date(NOW).toISOString(), 'updatedAt is when the monitor learned it');
+});

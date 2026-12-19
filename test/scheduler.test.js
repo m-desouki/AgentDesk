@@ -457,3 +457,32 @@ test('a one-value dependencies line (a string, not a list) holds the task back a
   assert.equal(blocked['TASK-1'], 'deps');
   assert.equal(blocked['TASK-2'] || null, null);
 });
+
+test('a failed merge, MAIN gate or deploy still gives the strip a next step: a fix that names the stage (0.2.42)', () => {
+  const t = (id) => ({ id, title: id, status: 'In Progress', labels: [], dependencies: [], created_date: '2026-11-20T10:00:00Z' });
+  const rows = [
+    { id: 'TASK-1', step: 3, state: 'fail', since: '2026-11-20T11:30:00Z' },
+    { id: 'TASK-2', step: 4, state: 'fail', since: '2026-11-20T11:40:00Z' },
+    { id: 'TASK-3', step: 5, state: 'fail', since: '2026-11-20T11:50:00Z' },
+  ];
+  const s = buildSnapshot({ tasks: [t('TASK-1'), t('TASK-2'), t('TASK-3')], pipeline: { rows } }, { now: NOW, filesByTask: new Map(), checks: {} });
+  const by = Object.fromEntries(s.items.map((i) => [i.id, i]));
+  assert.deepEqual(['TASK-1', 'TASK-2', 'TASK-3'].map((id) => by[id] && [by[id].action, by[id].failedStage]), [['start-fix', 'merge'], ['start-fix', 'main'], ['start-fix', 'deploy']]);
+  const r = plan(s);
+  assert.equal(r.status, 'ok');
+  const reasons = Object.fromEntries(r.suggestions.map((x) => [x.item, x.reason]));
+  assert.ok(Object.values(reasons).length, 'the strip has something to show');
+  const { translate } = require('../plugin/monitor/i18n');
+  for (const [id, stage] of [['TASK-1', 'merge'], ['TASK-2', 'main'], ['TASK-3', 'deploy']]) if (reasons[id]) assert.ok(reasons[id].includes(translate('ar', `sched.stage.${stage}`)), reasons[id]);
+});
+
+test('(0.2.42) one failed MAIN gate proposes one fix; the other tasks it covered are listed as waiting for that fix', () => {
+  const t = (id) => ({ id, title: id, status: 'In Progress', labels: [], dependencies: [], created_date: '2026-11-20T10:00:00Z' });
+  const rows = ['TASK-1', 'TASK-2', 'TASK-3'].map((id) => ({ id, step: 4, state: 'fail', since: '2026-11-20T11:00:00Z' }));
+  const s = buildSnapshot({ tasks: [t('TASK-1'), t('TASK-2'), t('TASK-3')], pipeline: { rows } }, { now: NOW, filesByTask: new Map(), checks: {} });
+  const fixes = (s.items || []).filter((i) => i.action === 'start-fix');
+  assert.equal(fixes.length, 3);
+  assert.equal(fixes.filter((i) => !i.blocked).length, 1, 'one fix is proposed');
+  const free = fixes.find((i) => !i.blocked).id;
+  for (const held of fixes.filter((i) => i.blocked)) assert.deepEqual(held.blocked, { code: 'deps', detail: { waitingFor: [free] } });
+});

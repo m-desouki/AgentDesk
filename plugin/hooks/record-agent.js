@@ -26,6 +26,7 @@ const fs = require('fs');
 const net = require('net');
 const path = require('path');
 const { loadConfigIfPresent } = require('../monitor/lib/config');
+const { isBrokenConfig, brokenConfigText, reportBrokenConfig } = require('../monitor/lib/config-broken');
 const { updateJson } = require('../monitor/lib/safe-write');
 const { redact } = require('../monitor/lib/redact');
 const { findLaunchEntry, monitorUrl } = require('../monitor/lib/launch-config');
@@ -56,12 +57,47 @@ const explicitTaskOf = (prompt) => { const found = EXPLICIT_TASK_LINE.exec(Strin
 // (Before 0.2.1 the first id anywhere in the prompt counted, and an agent briefed with "TASK-1 is Done" took over TASK-1's row.)
 const taskRefOf = (description, prompt) => refIn(description) || explicitTaskOf(prompt);
 
+// The role of a run. (0.2.42) A role word anywhere in the description used to decide it: "TASK-12 fix the review findings" became a
+// reviewer and "build the plan page" a planner. Now, in this order: the coordinator's tag ([review], [plan], [exec], [research];
+// saveLaunch takes it out of the note), else a role word that opens the description once its task id is set aside ("TASK-12
+// review the diff", "Review TASK-12"; an Arabic article or "re-" before it is allowed), else the agent type ("code-reviewer",
+// "Plan", "Explore"), else executor.
+const ROLE_ORDER = ['reviewer', 'planner', 'researcher'];
+const LEADING_TASK = /^\s*(?:(?:TASK|DRAFT)-\d+|decision-\d+)\b[\s:.,;\u2014\u2013-]*/i;
+const LEAD_PREFIX = /^(?:\u0627\u0644|re-?)?/i; // the Arabic article, written escaped: no Arabic outside the dictionary
+const opensWith = (pattern, text) => {
+  const found = pattern.exec(text);
+  return Boolean(found) && (found.index === 0 || found.index === LEAD_PREFIX.exec(text)[0].length);
+};
+// A role word as a noun near the start also counts ("TASK-5 code review", "Security review of TASK-3", "second review pass"),
+// unless a word that does work comes before it: "fix the review findings" stays an executor (0.2.42).
+const DOING_WORDS = /^(?:fix|fixes|fixing|address|apply|handle|implement|build|write|update|resolve|act|do|make|add|merge)$/i;
+const nearStart = (pattern, lead) => {
+  const words = lead.split(/\s+/);
+  for (let i = 0; i < Math.min(words.length, 3); i += 1) {
+    if (DOING_WORDS.test(words[i].replace(/[^\w-]/g, ''))) return false;
+    if (opensWith(pattern, words.slice(i).join(' '))) return true; // the rest from this word, so the role words' own exceptions hold
+  }
+  return false;
+};
 const roleOf = (agentType, description) => {
-  const text = `${agentType} ${description}`;
-  if (WORDS.reviewer.test(text)) return 'reviewer';
-  if (WORDS.planner.test(text)) return 'planner';
-  if (WORDS.researcher.test(text)) return 'researcher';
-  return 'executor';
+  const lead = String(description || '').replace(LEADING_TASK, '').trim();
+  return ROLE_ORDER.find((role) => opensWith(WORDS[role], lead))
+    || ROLE_ORDER.find((role) => nearStart(WORDS[role], lead))
+    || ROLE_ORDER.find((role) => WORDS[role].test(String(agentType || '')))
+    || 'executor';
+};
+
+// "[review]" (or [reviewer], [plan], [exec], [research], any case) in the description: the role the coordinator gives the run.
+const ROLE_TAG = /\s*\[(review(?:er)?|plan(?:ner)?|exec(?:utor)?|research(?:er)?)\]/i;
+const TAGGED_ROLES = { review: 'reviewer', plan: 'planner', exec: 'executor', research: 'researcher' };
+const KNOWN_ROLES = ['executor', ...ROLE_ORDER];
+const roleTagOf = (description) => {
+  const text = String(description || '');
+  const found = text.match(ROLE_TAG);
+  if (!found) return { description: text, role: '' };
+  const word = found[1].toLowerCase().replace(/(?:er|ner|utor)$/, '');
+  return { description: text.replace(ROLE_TAG, ' ').replace(/\s+/g, ' ').trim(), role: TAGGED_ROLES[word] };
 };
 
 const modelOf = (model) => KNOWN_MODELS.find((known) => String(model || '').toLowerCase().includes(known)) || '';
@@ -171,14 +207,17 @@ const describeLaunch = (launch, agentType) => {
   const description = launch?.description || agentType || 'agent';
   const task = launch ? launch.task || taskRefOf(launch.description, launch.prompt) : ''; // .prompt: launches saved by an older version
   const expectedMs = launch && isExpectedMs(launch.expectedMs) ? launch.expectedMs : 0;
-  return { description, task, role: roleOf(agentType, description), model: launch ? launch.model : '', worktrees: launch && Array.isArray(launch.worktrees) ? launch.worktrees : [], expectedMs };
+  const role = launch && KNOWN_ROLES.includes(launch.role) ? launch.role : roleOf(agentType, description);
+  return { description, task, role, model: launch ? launch.model : '', worktrees: launch && Array.isArray(launch.worktrees) ? launch.worktrees : [], expectedMs };
 };
 
 const saveLaunch = (config, event) => {
   const input = event.tool_input || {};
   const now = Date.now();
-  // the [~Nm] tag is read before the note is clipped and masked, so a long description cannot cut it in half
-  const tagged = input.description ? expectedTagOf(input.description) : { description: '', expectedMs: 0 };
+  // the [~Nm] and role tags are read before the note is clipped and masked, so a long description cannot cut them in half
+  const timed = input.description ? expectedTagOf(input.description) : { description: '', expectedMs: 0 };
+  const roleTag = roleTagOf(timed.description);
+  const tagged = { ...timed, description: roleTag.description };
   updateLaunches(config, (launches) => {
     for (const [id, launch] of Object.entries(launches)) if (!launch || now - Date.parse(launch.at) > LAUNCH_KEEP_MS) delete launches[id];
     launches[event.tool_use_id] = {
@@ -186,6 +225,7 @@ const saveLaunch = (config, event) => {
       agentType: String(input.subagent_type || ''),
       description: redact(clip(tagged.description || firstLine(input.prompt), MAX_NOTE)),
       ...(tagged.expectedMs ? { expectedMs: tagged.expectedMs } : {}),
+      ...(roleTag.role ? { role: roleTag.role } : {}),
       // the prompt itself is not kept: only the task id and the worktree names found in it (a brief can hold things that do not belong in a state file)
       task: taskRefOf(input.description, input.prompt),
       worktrees: worktreesNamedIn(config, event, input.description, input.prompt),
@@ -323,6 +363,9 @@ const confirmLaunch = (config, event) => {
   }
 };
 
+const LAUNCH_FIELDS = ['role', 'task', 'note', 'model', 'worktrees', 'expectedMs'];
+const sameLaunchFields = (row, corrected) => LAUNCH_FIELDS.every((field) => JSON.stringify(row[field] ?? null) === JSON.stringify(corrected[field] ?? null));
+
 // The launch PostToolUse confirmed for this agent, applied to its row when the row exists (then the launch is used up).
 // Returns whether the agent has a row. Called by PostToolUse and again right after a start wrote its row, so whichever of the
 // two comes last settles it.
@@ -336,10 +379,12 @@ const applyConfirmedLaunch = (config, agentId) => {
     hasRow = true;
     if (!launch) return;
     const { description, task, role, model, worktrees, expectedMs } = describeLaunch(launch, launch.agentType);
-    if (agents[id].recordedBy !== 'hook' || agents[id].note === description) return;
+    if (agents[id].recordedBy !== 'hook') return;
     // the wrongly guessed launch's model, worktrees and expected time go with it
     const { model: _model, worktrees: _worktrees, expectedMs: _expectedMs, ...own } = agents[id];
     const corrected = { ...own, role, task, note: description, ...(model ? { model } : {}), ...(worktrees.length ? { worktrees } : {}), ...(expectedMs ? { expectedMs } : {}) };
+    // (0.2.42) not the note alone: two launches with the same description ("TASK-5 review") can differ in model, task or worktrees
+    if (sameLaunchFields(agents[id], corrected)) return;
     const correctedId = recordIdOf(role, task, corrected.agentType, agentId, agents);
     delete agents[id];
     agents[correctedId] = { ...corrected, id: correctedId };
@@ -381,10 +426,13 @@ const recordTaskStop = (config, event) => {
   if (taskId) finish(config, taskId, 'stopped'); // a shell task's id matches no agent row: nothing happens
 };
 
+// A launch whose Agent call failed. (0.2.42) Only an agent PostToolUse confirmed for it is failed: a claim made by a start's guess
+// belongs, most likely, to another launch of the same type (two parallel launches, one failing), and that agent is still
+// running. Dropping the launch clears the guess; the agent's own PostToolUse then corrects its row.
 const dropFailedLaunch = (config, event) => {
   let launch = null;
   updateLaunches(config, (launches) => { launch = launches[event.tool_use_id] || null; delete launches[event.tool_use_id]; });
-  if (launch && launch.claimedBy) finish(config, launch.claimedBy, 'failed');
+  if (launch && launch.claimedBy && launch.confirmed) finish(config, launch.claimedBy, 'failed');
 };
 
 // Does anything listen on the project's port? Resolves true / false within SERVER_PROBE_MS (a hook must stay fast).
@@ -455,7 +503,14 @@ const main = async () => {
     eventName = String(event.hook_event_name || '');
     const handler = HANDLERS[eventName];
     if (!handler) return;
-    config = loadConfigIfPresent({ cwd: event.cwd || process.cwd(), env: process.env, forHook: true });
+    try { config = loadConfigIfPresent({ cwd: event.cwd || process.cwd(), env: process.env, forHook: true }); }
+    catch (error) {
+      if (!isBrokenConfig(error)) throw error;
+      // (0.2.42) the file names the state folder, so hooks.log cannot be found: say it on stderr, and tell the session as it starts
+      reportBrokenConfig('record-agent', eventName, error);
+      if (eventName === 'SessionStart' && !event.agent_id) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: brokenConfigText(error) } }));
+      return;
+    }
     if (!config) return; // not a monitored project
     await handler(config, event);
   } catch (error) { logFailure(config, eventName, error); }

@@ -71,6 +71,15 @@ const endsWithNewline = (file) => {
   } catch (e) { if (e.code === 'ENOENT') return true; throw e; } finally { if (fd !== undefined) fs.closeSync(fd); }
 };
 
+// (0.2.42) One feed entry under the feed's lock (<feed>.lock, the one lib/archive-feed.js holds while it rewrites the live file).
+// A lock-free append that lands between the archive's read and its rename is lost. Here, not in archive-feed.js: that module
+// loads the project config when it is required, and this file is required by config.js's own users. Throws when the lock is
+// not had in time; feed writers that are best effort catch it.
+const appendFeedLine = (feedFile, entry) => {
+  fs.mkdirSync(path.dirname(feedFile), { recursive: true });
+  return withFileLock(`${feedFile}.lock`, () => appendLine(feedFile, entry), { what: feedFile });
+};
+
 const prevFile = (file) => `${file}.prev`;
 
 // The last version that parsed, kept as a hard link beside the file (no copy is made). Best effort.
@@ -93,7 +102,7 @@ const reportCorrupt = (file, restored) => {
   // required here, not at the top: config.js itself is loaded through this file's users
   const language = require('./config').loadConfigIfPresent()?.language;
   const text = require('./i18n-safe').translate(language, restored ? 'server.state.restored' : 'server.state.broken', { name, copy: path.basename(copy) });
-  try { appendLine(feed, { id: crypto.randomBytes(6).toString('hex'), at: new Date().toISOString(), kind: 'warn', ref: '', text }); } catch { /* the feed is best effort */ }
+  try { appendFeedLine(feed, { id: crypto.randomBytes(6).toString('hex'), at: new Date().toISOString(), kind: 'warn', ref: '', text }); } catch { /* the feed is best effort */ }
   return copy;
 };
 
@@ -127,4 +136,4 @@ const updateJson = (file, mutate, fallback = {}, { onCorrupt = 'throw' } = {}) =
   }, { what: file });
 };
 
-module.exports = { MAX_LINE, writeJsonAtomic, writeTextAtomic, appendLine, updateJson, CorruptStateError };
+module.exports = { MAX_LINE, writeJsonAtomic, writeTextAtomic, appendLine, appendFeedLine, updateJson, CorruptStateError };

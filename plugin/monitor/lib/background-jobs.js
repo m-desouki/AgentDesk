@@ -6,7 +6,7 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
-const { updateJson, appendLine } = require('./safe-write');
+const { updateJson, appendFeedLine } = require('./safe-write');
 const { redact } = require('./redact');
 const { translate } = require('./i18n-safe');
 const { startsMainGate, startsDeploy, startsLaneCommand } = require('./gate-command');
@@ -65,7 +65,8 @@ const agentsFile = (config) => path.join(config.stateDir, 'agents.json');
 const feedFile = (config) => path.join(config.stateDir, 'feed.jsonl');
 
 const feed = (config, kind, text, ref = '') => {
-  try { appendLine(feedFile(config), { id: crypto.randomBytes(6).toString('hex'), at: new Date().toISOString(), kind, ref, text }); } catch { /* the feed is best effort */ }
+  // (0.2.42) under the feed lock: the archive's rewrite of feed.jsonl would drop a line appended meanwhile
+  try { appendFeedLine(feedFile(config), { id: crypto.randomBytes(6).toString('hex'), at: new Date().toISOString(), kind, ref, text }); } catch { /* the feed is best effort */ }
 };
 
 // The row id. A deploy row is "deploy-…" (the page's pipeline recognises deploy rows by that prefix), and a deploy of a
@@ -156,7 +157,11 @@ const settleJobs = (config, sessionId, notifications = new Map(), nowMs = Date.n
       const failed = note.status === 'failed' || (note.exitCode !== null && note.exitCode !== 0);
       const status = note.status === 'killed' || note.status === 'stopped' ? 'stopped' : failed ? 'failed' : 'done';
       const step = stepOf(config.language, status, note.exitCode);
-      Object.assign(row, { status, step, endedAt: now, updatedAt: now });
+      // (0.2.42) endedAt: when the shell reported (the notification's transcript entry), not this hook event, which can come
+      // much later; kept between the start and now. updatedAt stays now.
+      const reportedMs = Date.parse(note.at || '') || 0;
+      const endedAt = reportedMs && reportedMs <= nowMs ? new Date(Math.max(reportedMs, Date.parse(row.startedAt || 0) || 0)).toISOString() : now;
+      Object.assign(row, { status, step, endedAt, updatedAt: now });
       settled.push({ id: row.id, status, title: row.note, task: row.task || '' });
     }
   });

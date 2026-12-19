@@ -1012,6 +1012,20 @@ test('M5: a state file that does not parse or cannot be read keeps the last valu
   }
 });
 
+test('M5b: a state file holding valid JSON that is not an object (null, a string) is a broken file, not a 503 (0.2.42)', async (t) => {
+  const s = await startServer({}, { beforeStart: (project) => {
+    fs.mkdirSync(project.stateDir, { recursive: true });
+    fs.writeFileSync(path.join(project.stateDir, 'agents.json'), 'null');
+    fs.writeFileSync(path.join(project.stateDir, 'user-actions.json'), '"oops"');
+  } });
+  t.after(s.stop);
+  const res = await fetch(`${s.base}/api/state`);
+  assert.equal(res.status, 200);
+  const state = await res.json();
+  assert.deepEqual(state.stateWarnings.map((w) => w.name).sort(), ['agents.json', 'user-actions.json']);
+  assert.deepEqual(state.userActions, []);
+});
+
 test('the clientId of a click: the server takes it once; a retry after a lost answer gets the same request, never a second note or defer', async (t) => {
   const s = await startServer();
   t.after(s.stop);
@@ -1100,6 +1114,8 @@ test('issue #3: a finished task that waits on another names it on its row (said 
       const run = (id, task, status, over = {}) => ({ id, role: 'executor', model: 'opus', status, task, note: id, startedAt: minutesAgo(20), updatedAt: minutesAgo(2), ...(status === 'working' ? {} : { endedAt: minutesAgo(2) }), ...over });
       fs.writeFileSync(path.join(project.stateDir, 'agents.json'), JSON.stringify({
         'exec-12': run('exec-12', 'TASK-12', 'done', { waitingOn: 'TASK-9' }), // the coordinator said it
+        // a background job recorded under the task after the agent finished: the wait is read from the agent's row (0.2.42)
+        'job-gate-12': run('job-gate-12', 'TASK-12', 'done', { kind: 'job', jobKind: 'gate', recordedBy: 'hook-job', startedAt: minutesAgo(10), model: undefined }),
         'exec-13': run('exec-13', 'TASK-13', 'done'), // from the backlog: TASK-8 is Done, TASK-9 is not
         'exec-14': run('exec-14', 'TASK-14', 'stopped'), // really stopped: keeps the pause icon
         'exec-15': run('exec-15', 'TASK-15', 'working'), // someone works on it: not waiting
@@ -1129,4 +1145,24 @@ test('issue #3: a finished task that waits on another names it on its row (said 
   fs.writeFileSync(file, taskFile(9, 'Done').replace("created_date: '2026-11-19T10:00:00Z'", "created_date: '2026-11-19T10:00:00Z'\nupdated_date: '2026-11-20 10:00'"));
   const after = await waitFor(async () => { const now = await rowsOf(); return !now.get('TASK-12').waitingOn && !now.get('TASK-13').waitingOn ? now : null; }, { what: 'the rows to stop waiting', timeoutMs: 15000 });
   assert.deepEqual([after.get('TASK-12').state, after.get('TASK-12').step, after.get('TASK-13').state], ['wait', 1, 'wait']);
+});
+
+test('(0.2.42) older feed entries page by cursor: new entries arriving between two clicks leave no hole; skip still works', async (t) => {
+  const entry = (n) => ({ id: `e${n}`, at: new Date(Date.UTC(2026, 10, 19, 0, n)).toISOString(), kind: 'info', ref: '', text: `entry ${n}` });
+  const lines = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => `${JSON.stringify(entry(from + i))}\n`).join('');
+  const s = await startServer({}, { beforeStart: (project) => { fs.mkdirSync(project.stateDir, { recursive: true }); fs.writeFileSync(path.join(project.stateDir, 'feed.jsonl'), lines(1, 100)); } });
+  t.after(s.stop);
+  const older = async (query) => (await fetch(`${s.base}/api/feed?${query}`)).json();
+  const ids = (body) => body.items.map((f) => f.id);
+  const cursor = (n) => `before=${encodeURIComponent(entry(n).at)}&id=e${n}&limit=5`;
+  assert.deepEqual(ids(await older(cursor(21))), ['e20', 'e19', 'e18', 'e17', 'e16']);
+  fs.appendFileSync(path.join(s.project.stateDir, 'feed.jsonl'), lines(101, 110));
+  assert.deepEqual(ids(await older(cursor(21))), ['e20', 'e19', 'e18', 'e17', 'e16'], 'ten new entries do not move the page');
+  assert.deepEqual(ids(await older(cursor(3))), ['e2', 'e1']);
+  assert.deepEqual(ids(await older(cursor(1))), [], 'nothing before the first entry');
+  // the cursor entry was archived: its time still places the page
+  assert.deepEqual(ids(await older(`before=${encodeURIComponent(entry(21).at)}&id=gone&limit=2`)), ['e20', 'e19']);
+  const bySkip = await older('skip=10&limit=3');
+  assert.deepEqual(ids(bySkip), ['e100', 'e99', 'e98']);
+  assert.equal(bySkip.total, 110);
 });

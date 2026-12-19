@@ -2405,6 +2405,13 @@ const FEED_FIRST = 25;
 let feedShown = FEED_FIRST;
 let feedOlder = [];
 let feedBusy = false;
+/* feed-paging:begin */
+// (0.2.42) Older entries are asked for by cursor (the oldest entry the page holds), not by a count: a count taken at the
+// click points elsewhere once new entries arrive. Once the page holds older entries it also keeps what slides out of
+// the state's newest window, so nothing falls between the two lists.
+const mergeFeed = (feed, older) => { const seen = new Set(); return [...feed, ...older].filter((f) => !seen.has(f.id + f.at) && seen.add(f.id + f.at)); };
+const olderFeedUrl = (loaded) => { const last = loaded.at(-1); return `/api/feed?${last ? `before=${encodeURIComponent(last.at)}&id=${encodeURIComponent(last.id)}&` : ''}limit=100`; };
+/* feed-paging:end */
 // The kind filter: all, or one kind (needs you, warning, done, update). It filters what is loaded; Older loads more.
 let feedKind = '';
 const FEED_KINDS = ['', 'need', 'warn', 'done', 'info'];
@@ -2420,12 +2427,17 @@ const dayLabel = (d) => {
 };
 const clockOf = (d) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 const renderFeed = (feed) => {
-  const seen = new Set();
-  const all = [...feed, ...feedOlder].filter((f) => !seen.has(f.id + f.at) && seen.add(f.id + f.at));
+  const all = mergeFeed(feed, feedOlder);
+  if (feedOlder.length) feedOlder = all;
   const total = Math.max(lastState?.feedTotal || 0, all.length);
   renderFeedKinds();
-  const shown = all.slice(0, feedShown).filter((f) => !feedKind || f.kind === feedKind);
-  if (!shown.length && total <= Math.min(all.length, feedShown)) { $('feed').innerHTML = `<div class="empty">${tx('feed.empty')}</div>`; return; }
+  // (0.2.42) Filter first, then take the page: slicing first hid every entry of a kind that sat past the first page.
+  const ofKind = all.filter((f) => !feedKind || f.kind === feedKind);
+  const shown = ofKind.slice(0, feedShown);
+  const more = ofKind.length > feedShown || total > all.length;
+  const olderButton = `<button type="button" class="more" id="feed-more"${feedBusy ? ' disabled' : ''}>${tx('feed.older')}</button>`;
+  // Nothing of this kind loaded yet: say so, and keep Older when older entries exist (the button alone read as a fault).
+  if (!shown.length) { $('feed').innerHTML = `<div class="empty">${feedKind ? tx('feed.emptyKind') : tx('feed.empty')}</div>${more ? olderButton : ''}`; return; }
   // The day as a timeline: one rail, the clock beside it, a node per entry (a ring for news, a mark for done / warning / needs you).
   let html = '', last = '';
   for (const f of shown) {
@@ -2439,7 +2451,7 @@ const renderFeed = (feed) => {
     </div>`;
   }
   // No count on the button: old entries move to monitor/archive/feed-<YYYY-MM>.jsonl (lib/archive-feed.js).
-  if (total > Math.min(all.length, feedShown)) html += `<button type="button" class="more" id="feed-more"${feedBusy ? ' disabled' : ''}>${tx('feed.older')}</button>`;
+  if (more) html += olderButton;
   else html += `<div class="sub feed-note">${tx('feed.archiveNote')} <span class="en">feed-*.jsonl</span></div>`;
   $('feed').innerHTML = html;
 };
@@ -2447,13 +2459,13 @@ document.addEventListener('click', async (e) => {
   const ref = e.target.closest('.feed-ref');
   if (ref) { openDrawer(ref.dataset.ref, ref.dataset.at || ''); return; }
   if (!e.target.closest('#feed-more') || feedBusy) return;
-  const have = (lastState?.feed || []).length + feedOlder.length;
+  const loaded = mergeFeed(lastState?.feed || [], feedOlder);
   feedShown += 50;
-  if (feedShown > have && have < (lastState?.feedTotal || 0)) {
+  if (feedShown > loaded.filter((f) => !feedKind || f.kind === feedKind).length && loaded.length < (lastState?.feedTotal || 0)) {
     feedBusy = true;
     try {
-      const res = await fetch(`/api/feed?skip=${have}&limit=100`, { cache: 'no-store' });
-      if (res.ok) feedOlder = feedOlder.concat((await res.json()).items || []);
+      const res = await fetch(olderFeedUrl(loaded), { cache: 'no-store' });
+      if (res.ok) feedOlder = mergeFeed(loaded, (await res.json()).items || []);
     } catch { /* the button stays; try again */ }
     feedBusy = false;
   }
@@ -4637,31 +4649,41 @@ const tick = async (force = false) => {
   const ctl = new AbortController();
   const timeout = setTimeout(() => ctl.abort(), 15000);
   try {
-    const res = await fetch(`/api/state${lastRev ? `?since=${encodeURIComponent(lastRev)}` : ''}`, { cache: 'no-store', signal: ctl.signal });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    actionToken = res.headers.get('X-Monitor-Token') || actionToken;
-    // The page file changed on disk (a monitor update): load the new one, unless the owner is in the middle of something.
-    const page = res.headers.get('X-Monitor-Page') || '';
-    if (page && pageVersion && page !== pageVersion && !drawerId && !schedOpen && !dockOpen && !hasDrafts() && !sending.size && !document.querySelector('.dlg, .arch[open]')) { location.reload(); return; }
-    if (page && !pageVersion) pageVersion = page;
-    const body = await res.json();
-    const redraw = forceNext || Date.now() - lastFull > REDRAW_MS;
-    forceNext = false;
-    if (body.unchanged && lastState) {
-      lastState.machine = body.machine;
-      lastState.net = body.net;
-      lastState.generatedAt = body.generatedAt;
-      if (redraw) { render(rawState || lastState); lastFull = Date.now(); } else renderMachine(body.machine);
-    } else if (!body.unchanged) {
-      render(body);
-      lastRev = body.rev || '';
-      lastFull = Date.now();
-    } else lastRev = '';
-    lastOk = Date.now();
-    failures = 0;
-  } catch (error) {
-    failures++;
-    console.warn('monitor: refresh failed', error); // never silent: a page that cannot draw shows no count and no alert
+    let body;
+    try {
+      const res = await fetch(`/api/state${lastRev ? `?since=${encodeURIComponent(lastRev)}` : ''}`, { cache: 'no-store', signal: ctl.signal });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      actionToken = res.headers.get('X-Monitor-Token') || actionToken;
+      // The page file changed on disk (a monitor update): load the new one, unless the owner is in the middle of something.
+      const page = res.headers.get('X-Monitor-Page') || '';
+      if (page && pageVersion && page !== pageVersion && !drawerId && !schedOpen && !dockOpen && !hasDrafts() && !sending.size && !document.querySelector('.dlg, .arch[open]')) { location.reload(); return; }
+      if (page && !pageVersion) pageVersion = page;
+      body = await res.json();
+      lastOk = Date.now();
+      failures = 0;
+    } catch (error) {
+      failures++;
+      console.warn('monitor: refresh failed', error); // never silent: a page that cannot draw shows no count and no alert
+      return;
+    }
+    // (0.2.42) Drawing has its own try: a drawing error is not a lost connection, so it neither counts as a failure
+    // nor greys the dots after a minute. A failed full draw keeps the old rev, so the next poll brings the full state again.
+    try {
+      const redraw = forceNext || Date.now() - lastFull > REDRAW_MS;
+      forceNext = false;
+      if (body.unchanged && lastState) {
+        lastState.machine = body.machine;
+        lastState.net = body.net;
+        lastState.generatedAt = body.generatedAt;
+        if (redraw) { render(rawState || lastState); lastFull = Date.now(); } else renderMachine(body.machine);
+      } else if (!body.unchanged) {
+        render(body);
+        lastRev = body.rev || '';
+        lastFull = Date.now();
+      } else lastRev = '';
+    } catch (error) {
+      console.error('monitor: drawing failed', error);
+    }
   } finally {
     clearTimeout(timeout);
     inFlight = false;

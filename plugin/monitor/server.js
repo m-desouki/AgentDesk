@@ -10,7 +10,7 @@ const vm = require('vm');
 const os = require('os');
 const { StringDecoder } = require('string_decoder');
 const { writeTextAtomic: writeFileAtomic, updateJson } = require('./lib/safe-write');
-const { jobHost } = require('./lib/job-host');
+const { jobHost, isJob } = require('./lib/job-host');
 const { waitingOnOf, taskRefOf } = require('./lib/waiting-on');
 const { addRequest, closeRequest, archiveClosedRequests } = require('./lib/requests');
 const { isStaleRequest } = require('./lib/open-requests');
@@ -87,7 +87,10 @@ const brokenJson = new Map(); // file -> { name, from: 'memory' | 'prev' | 'none
 const fallbackJson = (file, why) => {
   let value, from = 'none';
   if (lastGoodJson.has(file)) { value = structuredClone(lastGoodJson.get(file)); from = 'memory'; }
-  else { try { value = JSON.parse(fs.readFileSync(`${file}.prev`, 'utf8')); from = 'prev'; } catch { value = {}; } }
+  else {
+    try { value = JSON.parse(fs.readFileSync(`${file}.prev`, 'utf8')); from = 'prev'; } catch { value = {}; }
+    if (!value || typeof value !== 'object' || Array.isArray(value)) { value = {}; from = 'none'; } // (0.2.42) same rule as readJson
+  }
   if (brokenJson.get(file)?.from !== from) console.error(`${new Date().toISOString()} state file ${file} ${why}; using ${from === 'prev' ? 'its .prev copy' : from === 'memory' ? 'the last value read' : 'an empty value'}`);
   brokenJson.set(file, { name: path.basename(file), from });
   return value;
@@ -100,6 +103,9 @@ const readJson = (file) => {
   }
   let value;
   try { value = JSON.parse(text); } catch { return fallbackJson(file, 'does not parse'); }
+  // (0.2.42) Every file read here is an object keyed by id. Valid JSON that is not one (null, a string, a list) made each build
+  // throw on it, so /api/state answered 503 until the file changed; it is treated like a file that does not parse.
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return fallbackJson(file, 'is not a JSON object');
   lastGoodJson.set(file, structuredClone(value));
   brokenJson.delete(file);
   return value;
@@ -203,6 +209,19 @@ const readFeed = (skip = 0, limit = FEED_LIMIT) => {
   feedTotal = rows.length;
   const out = [];
   for (let i = rows.length - 1 - skip; i >= 0 && out.length < limit; i--) out.push(rows[i]);
+  return out;
+};
+// (0.2.42) Older entries by cursor: the entry the page holds last (its time and id), not a count. A count taken
+// when the button is pressed points elsewhere once new entries arrive, and the entries between are never shown.
+// A cursor entry that is no longer in the file (archived) falls back to its time.
+const readFeedBefore = (before, id, limit) => {
+  const rows = readJsonl(FEED_FILE, shapeFeed);
+  feedTotal = rows.length;
+  let from = -1, found = false;
+  for (let i = rows.length - 1; i >= 0; i--) if (rows[i].id === id && rows[i].at === before) { from = i - 1; found = true; break; }
+  if (!found) for (let i = rows.length - 1; i >= 0; i--) if (rows[i].at < before) { from = i; break; }
+  const out = [];
+  for (let i = from; i >= 0 && out.length < limit; i--) out.push(rows[i]);
   return out;
 };
 
@@ -923,7 +942,8 @@ const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees 
       else if (last && last.status === 'stopped') { step = last.role === 'reviewer' ? 1 : 0; state = 'wait'; since = last.updatedAt; }
     }
     // Waiting on another task (lib/waiting-on.js): the row keeps its pipeline state and names the task it waits on.
-    const newest = work.slice().sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)))[0];
+    // a background job's row (a gate run under the task) is not where the coordinator says the wait (agent.js --task skips it, 0.2.42)
+    const newest = work.filter((a) => !isJob(a)).sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)))[0];
     const said = newest ? newest.waitingOn : '';
     const beforeGate = !merge && !(check && check.result && checkAt >= lastAt);
     const waitingOn = t.status === 'Done' ? '' : waitingOnOf({ row: { id, state, beforeGate, stopped: !!(last && last.status === 'stopped'), busy: ags.some(fresh) || gateRunning(check) }, said, dependencies: t.dependencies, tasks });
@@ -2036,8 +2056,11 @@ const route = (req, res) => {
   }
   if (pathname === '/api/feed') {
     const q = new URLSearchParams(query);
-    const skip = Math.max(0, Math.floor(Number(q.get('skip')) || 0));
     const limit = Math.min(FEED_OLDER_MAX, Math.max(1, Math.floor(Number(q.get('limit')) || FEED_OLDER_MAX)));
+    const before = q.get('before');
+    if (before) return sendJson(res, 200, { items: readFeedBefore(before, q.get('id') || '', limit), total: feedTotal, before });
+    // skip=<n> stays for any caller that pages by count
+    const skip = Math.max(0, Math.floor(Number(q.get('skip')) || 0));
     const items = readFeed(skip, limit);
     return sendJson(res, 200, { items, total: feedTotal, skip });
   }

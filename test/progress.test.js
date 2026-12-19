@@ -265,3 +265,23 @@ test('issue #3: waitingOnOf: the coordinator\'s word first, then the backlog dep
   tasks.set('TASK-9', { id: 'TASK-9', status: 'Done' });
   assert.equal(waitingOnOf({ row, said: 'TASK-9', dependencies: ['TASK-9'], tasks }), '');
 });
+
+test('0.2.42: --task never lands on a background job row of the task, for progress or for a wait', () => {
+  const project = makeProject();
+  assert.equal(runScript(project, 'agent.js', ['exec-12', 'executor', 'working', 'TASK-12', 'Build the page']).status, 0);
+  const file = path.join(project.stateDir, 'agents.json');
+  const job = { id: 'job-gate-12', role: 'executor', status: 'working', task: 'TASK-12', note: 'gate', kind: 'job', jobKind: 'gate', recordedBy: 'hook-job', startedAt: new Date(Date.now() + 1000).toISOString(), updatedAt: new Date().toISOString() };
+  fs.writeFileSync(file, JSON.stringify({ ...agentsOf(project), [job.id]: job }));
+  const progress = runScript(project, 'agent.js', ['--task', 'TASK-12', '--progress', '40', '--step', 'tests']);
+  assert.equal(progress.status, 0, progress.stderr);
+  assert.match(progress.stdout, /^exec-12: progress 40/);
+  assert.equal(agentsOf(project)['job-gate-12'].progress, undefined);
+  assert.equal(runScript(project, 'agent.js', ['exec-12', 'executor', 'done', 'TASK-12']).status, 0);
+  const wait = runScript(project, 'agent.js', ['--task', 'TASK-12', '--waiting-on', 'TASK-9']);
+  assert.equal(wait.status, 0, wait.stderr);
+  assert.match(wait.stdout, /^exec-12: waiting on TASK-9/);
+  assert.equal(agentsOf(project)['job-gate-12'].waitingOn, undefined);
+  // only a job row under the task: nothing to report on
+  fs.writeFileSync(file, JSON.stringify({ [job.id]: job }));
+  assert.match(runScript(project, 'agent.js', ['--task', 'TASK-12', '--progress', '50']).stderr, /no agent row matches/);
+});

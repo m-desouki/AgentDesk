@@ -1,0 +1,55 @@
+// Secret masking (plugin/monitor/lib/redact.js) and the places that now run it: notes and steps written by agent.js, feed lines
+// posted by feed.js (0.2.42). The fake tokens are built at run time so that no scanner takes this file for a leak.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
+const { makeProject, runScript, readJson } = require('./helpers');
+const { redact } = require('../plugin/monitor/lib/redact');
+
+const ANTHROPIC = `sk-ant-api03-${'a1B2'.repeat(10)}`;
+const GITHUB = `ghp_${'Z9y8'.repeat(9)}`;
+const GITHUB_PAT = `github_pat_11${'Q'.repeat(20)}_${'r'.repeat(30)}`;
+const AWS = `AKIA${'X7'.repeat(8)}`;
+
+test('bare tokens are masked by their shape, with no name before them; the prefix stays', () => {
+  assert.equal(redact(`use ${ANTHROPIC} for the call`), 'use sk-ant-*** for the call');
+  assert.equal(redact(`git push https://${GITHUB}@example.invalid/x`), 'git push https://ghp_***@example.invalid/x');
+  assert.equal(redact(`pat ${GITHUB_PAT}.`), 'pat github_pat_***.');
+  assert.equal(redact(`aws ${AWS} id`), 'aws AKIA*** id');
+  assert.equal(redact(`GITHUB_TOKEN=${GITHUB} npm publish`), 'GITHUB_TOKEN=ghp_*** npm publish');
+  assert.equal(redact('curl -u admin:hunter2 https://x'), 'curl -u admin:*** https://x');
+  assert.equal(redact('curl --user="admin:hunter2" https://x'), 'curl --user="admin:***" https://x');
+  // left alone: short look-alikes and ordinary words
+  for (const text of ['sk-ant-x', 'ghp_short', 'AKIA is a prefix', 'mysql -u root', 'the key idea is simple', 'TASK-12 review the diff']) assert.equal(redact(text), text);
+  // in prose a short name before ": " is a heading; = still counts, and so do the long secret names
+  assert.equal(redact('auth: fixed the redirect', { prose: true }), 'auth: fixed the redirect');
+  assert.equal(redact('auth=abc123', { prose: true }), 'auth=***');
+  assert.equal(redact('password: hunter2', { prose: true }), 'password: ***');
+});
+
+test('agent.js masks a token in the note and the step; feed.js masks it in the line', () => {
+  const project = makeProject();
+  const set = runScript(project, 'agent.js', ['exec-1', 'executor', 'working', 'TASK-7', `deploy with ${ANTHROPIC}`]);
+  assert.equal(set.status, 0, set.stderr);
+  const step = runScript(project, 'agent.js', ['exec-1', '--progress', '20', '--step', `pushing with ${GITHUB}`]);
+  assert.equal(step.status, 0, step.stderr);
+  const saved = fs.readFileSync(path.join(project.stateDir, 'agents.json'), 'utf8');
+  assert.ok(!saved.includes(ANTHROPIC) && !saved.includes(GITHUB));
+  const row = readJson(path.join(project.stateDir, 'agents.json'))['exec-1'];
+  assert.deepEqual([row.note, row.step], ['deploy with sk-ant-***', 'pushing with ghp_***']);
+  const posted = runScript(project, 'feed.js', ['--kind', 'warn', '--', `key ${AWS} leaked; auth: rotated`]);
+  assert.equal(posted.status, 0, posted.stderr);
+  const feed = fs.readFileSync(path.join(project.stateDir, 'feed.jsonl'), 'utf8');
+  assert.ok(!feed.includes(AWS));
+  assert.equal(JSON.parse(feed.trim().split('\n').pop()).text, 'key AKIA*** leaked; auth: rotated');
+});
+
+test('(0.2.42) in prose a plain value after "name: " stays readable; a value shaped like a secret is still masked; uid:gid is not a password', () => {
+  for (const text of ['tokens: 1200 used', 'token: refresh works now', 'secret: the plan', 'credentials: updated the docs']) assert.equal(redact(text, { prose: true }), text);
+  assert.equal(redact('password: "hunter2"', { prose: true }), 'password: ***');
+  assert.equal(redact('api_key: sk9Xa83kLmQ2', { prose: true }), 'api_key: ***');
+  assert.equal(redact('token=abc', { prose: true }), 'token=***');
+  assert.equal(redact('docker run -u 1000:1000 img'), 'docker run -u 1000:1000 img');
+  assert.equal(redact('curl -u bob:pw1 x'), 'curl -u bob:*** x');
+});

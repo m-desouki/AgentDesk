@@ -190,6 +190,15 @@ test('L10: ignored files that are not dependencies or build output block the rem
   assert.equal(rules.decideWorktree({ ...worktree, ignoredFiles: ['.env.local'], lastActivityMs: NOW - 30 * 3600000 }, { now: NOW }).action, 'ASK');
 });
 
+test('(0.2.42) a worktree whose ignored files could not be listed is kept, like one whose status could not be read', () => {
+  const worktree = { name: 'TASK-9', branch: 'task-9', locked: false, unmergedCount: 0, changedCount: 0, lastActivityMs: NOW - 3 * 3600000 };
+  const verdict = rules.decideWorktree({ ...worktree, ignoredFiles: null }, { now: NOW });
+  assert.equal(verdict.action, 'KEEP', 'a failed `git status --ignored` is not "no ignored files"');
+  assert.match(verdict.why, /git could not read its state/);
+  assert.equal(rules.decideWorktree({ ...worktree, ignoredFiles: null, lastActivityMs: NOW - 90 * 3600000 }, { now: NOW }).action, 'KEEP');
+  assert.equal(rules.decideWorktree({ ...worktree, ignoredFiles: [] }, { now: NOW }).action, 'REMOVE');
+});
+
 test('L13: command lines are masked before they are logged', () => {
   assert.equal(redact('node server.js --token=abc123 --port 3000'), 'node server.js --token=*** --port 3000');
   assert.equal(redact('curl -H "Authorization: Bearer eyJhbGciOi.payload.sig" https://x'), 'curl -H "Authorization: Bearer ***" https://x');

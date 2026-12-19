@@ -450,3 +450,87 @@ test('issue #2: a resumed run starts without the expected time of the last one',
   const [row] = Object.values(agentsOf(project));
   assert.deepEqual([row.status, row.expectedMs], ['working', undefined]);
 });
+
+test('0.2.42: a broken monitor.json is said at SessionStart and on stderr, not swallowed; other events stay silent on stdout and exit 0', () => {
+  const project = makeProject();
+  fs.writeFileSync(project.configFile, '{ "name": "temp", "port": 6599, }\n');
+  const session = fire(project, { hook_event_name: 'SessionStart' });
+  const context = JSON.parse(session.stdout).hookSpecificOutput.additionalContext;
+  assert.match(context, /monitor\.json is broken/);
+  assert.match(context, /not valid JSON/);
+  assert.ok(!context.includes('\n'));
+  assert.match(session.stderr, /record-agent SessionStart: .*not valid JSON/);
+  // a bad field: its own message
+  fs.writeFileSync(project.configFile, JSON.stringify({ name: 'temp', port: 6599, gate: { lanes: { full: { command: 'run --token=abc123secret' } }, timeoutSeconds: 'x' } }));
+  const field = fire(project, { hook_event_name: 'SessionStart' });
+  assert.match(JSON.parse(field.stdout).hookSpecificOutput.additionalContext, /gate\.timeoutSeconds/);
+  const other = fire(project, launch('tool-b1', 'TASK-12 build'));
+  assert.equal(other.stdout, '');
+  assert.match(other.stderr, /record-agent PreToolUse: /);
+  assert.ok(!fs.existsSync(path.join(project.stateDir, 'hook-launches.json')));
+});
+
+test('0.2.42: the role comes from a [review]/[plan]/[exec]/[research] tag, else from the word that opens the description; a role word later on does not count', () => {
+  const project = makeProject();
+  const cases = [
+    ['TASK-12 fix the review findings', 'executor', 'TASK-12 fix the review findings'],
+    ['TASK-13 build the plan page', 'executor', 'TASK-13 build the plan page'],
+    ['TASK-14 explore nothing, build the audit view', 'researcher', 'TASK-14 explore nothing, build the audit view'],
+    ['TASK-15: review the diff', 'reviewer', 'TASK-15: review the diff'],
+    ['Review TASK-16 before the merge', 'reviewer', 'Review TASK-16 before the merge'],
+    ['TASK-17 Re-review the fixes', 'reviewer', 'TASK-17 Re-review the fixes'],
+    ['TASK-18 [review] second pass on the fixes', 'reviewer', 'TASK-18 second pass on the fixes'],
+    ['TASK-19 [~30m] [Plan] split the work', 'planner', 'TASK-19 split the work'],
+    ['TASK-20 review findings, fixed [exec]', 'executor', 'TASK-20 review findings, fixed'],
+    ['[research] compare the libraries', 'researcher', 'compare the libraries'],
+    ['TASK-21 المراجعة النهائية', 'reviewer', 'TASK-21 المراجعة النهائية'],
+    // a role noun near the start counts too, unless a word that does work comes first
+    ['TASK-23 code review', 'reviewer', 'TASK-23 code review'],
+    ['Security review of TASK-24', 'reviewer', 'Security review of TASK-24'],
+    ['TASK-25 second review pass', 'reviewer', 'TASK-25 second review pass'],
+    ['TASK-26 address the review notes', 'executor', 'TASK-26 address the review notes'],
+  ];
+  cases.forEach(([description], n) => { fire(project, launch(`tool-role${n}`, description)); fire(project, start(`agent-role${String(n).padStart(4, '0')}`)); });
+  const rows = Object.values(agentsOf(project));
+  cases.forEach(([description, role, note], n) => {
+    const row = rows.find((entry) => entry.agentId === `agent-role${String(n).padStart(4, '0')}`);
+    assert.deepEqual([row.role, row.note], [role, note], description);
+  });
+  assert.equal(rows.find((row) => row.agentId === 'agent-role0007').expectedMs, 30 * 60000, 'both tags are read');
+  // with no word in the description, the agent type still names the role
+  fire(project, { hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_use_id: 'tool-type', tool_input: { description: 'TASK-22 look at the diff', prompt: '', subagent_type: 'code-reviewer' } });
+  fire(project, { hook_event_name: 'SubagentStart', agent_id: 'agent-type001', agent_type: 'code-reviewer' });
+  assert.equal(Object.values(agentsOf(project)).find((row) => row.agentId === 'agent-type001').role, 'reviewer');
+});
+
+test('0.2.42: a failed launch fails only the agent PostToolUse confirmed for it, not one whose start only guessed it', () => {
+  const project = makeProject();
+  fire(project, launch('tool-f1', 'TASK-30 first'));
+  fire(project, launch('tool-f2', 'TASK-31 second'));
+  // the agent of the second launch starts first and guesses the oldest waiting launch; then the first launch fails
+  fire(project, start('agent-ffff0002'));
+  fire(project, { hook_event_name: 'PostToolUseFailure', tool_name: 'Agent', tool_use_id: 'tool-f1', error: 'boom' });
+  let row = Object.values(agentsOf(project)).find((entry) => entry.agentId === 'agent-ffff0002');
+  assert.equal(row.status, 'working', 'a guess is not enough to fail a running agent');
+  fire(project, { hook_event_name: 'PostToolUse', tool_name: 'Agent', tool_use_id: 'tool-f2', tool_response: { agentId: 'agent-ffff0002', status: 'async_launched' } });
+  row = Object.values(agentsOf(project)).find((entry) => entry.agentId === 'agent-ffff0002');
+  assert.deepEqual([row.status, row.task, row.note], ['working', 'TASK-31', 'TASK-31 second']);
+});
+
+test('0.2.42: a confirmed launch with the same description as the guessed one still corrects the model, task and worktrees', () => {
+  const project = makeProject();
+  const twin = (id, model, prompt) => ({ hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_use_id: id, tool_input: { description: 'review the diff', prompt, subagent_type: 'general-purpose', model } });
+  fire(project, twin('tool-t1', 'sonnet', 'Task: TASK-40\nWork in worktrees/task-40.'));
+  fire(project, twin('tool-t2', 'opus', 'Task: TASK-41\nWork in worktrees/task-41.'));
+  fire(project, start('agent-twin0002')); // guesses the older launch
+  let row = Object.values(agentsOf(project)).find((entry) => entry.agentId === 'agent-twin0002');
+  assert.deepEqual([row.task, row.model, row.worktrees], ['TASK-40', 'sonnet', ['task-40']]);
+  fire(project, { hook_event_name: 'PostToolUse', tool_name: 'Agent', tool_use_id: 'tool-t2', tool_response: { agentId: 'agent-twin0002', status: 'async_launched' } });
+  row = Object.values(agentsOf(project)).find((entry) => entry.agentId === 'agent-twin0002');
+  assert.deepEqual([row.task, row.model, row.worktrees, row.note], ['TASK-41', 'opus', ['task-41'], 'review the diff']);
+  assert.match(row.id, /task-41/);
+  // the other twin is free again for its own agent
+  fire(project, start('agent-twin0001'));
+  row = Object.values(agentsOf(project)).find((entry) => entry.agentId === 'agent-twin0001');
+  assert.deepEqual([row.task, row.model], ['TASK-40', 'sonnet']);
+});

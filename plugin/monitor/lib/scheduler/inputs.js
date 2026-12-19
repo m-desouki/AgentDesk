@@ -68,11 +68,14 @@ const stepOf = (task, row, agentsOfTask) => {
   if (last && ['done', 'stopped'].includes(last.status)) return { step: last.role === 'reviewer' ? 2 : 1, state: 'wait', since: last.lastActivity };
   return { step: 0, state: 'wait', since: task.updated_date || task.created_date || '' };
 };
-const failedStageOf = (step) => (step === 0 ? 'build' : step === 1 ? 'review' : 'gate');
+// (0.2.42) A failed merge, MAIN gate or deploy names its own stage: the fix is for that task, after what broke.
+const FAILED_STAGE = ['build', 'review', 'gate', 'merge', 'main', 'deploy'];
+const failedStageOf = (step) => FAILED_STAGE[step] || 'gate';
 
 const actionOf = ({ step, state, local }, task) => {
   if (local && step >= 2) return '';
-  if (state === 'fail') return step <= 2 ? 'start-fix' : '';
+  // (0.2.42) A failed step 3-5 (merge, MAIN gate, deploy) needs a fix too: returning nothing left no item, so the strip hid.
+  if (state === 'fail') return step <= 5 ? 'start-fix' : '';
   if (state !== 'wait') return '';
   if (step === 0) return hasLabel(task.labels, LABEL.visual) && !hasLabel(task.labels, LABEL.mockupOk) ? 'start-mockup' : 'start-build';
   return ({ 1: 'start-review', 2: 'task-gate', 3: 'merge', 4: 'main-gate', 5: 'deploy' })[step] || '';
@@ -120,6 +123,7 @@ const buildSnapshot = (state, extra = {}) => {
 
   const items = [];
   const mainCovers = [];
+  let mainFix = '';
   const deployCovers = [];
   let deployCommit = '';
   for (const task of tasks) {
@@ -151,6 +155,11 @@ const buildSnapshot = (state, extra = {}) => {
       dependents: dependentsOf.get(id) || 0,
     };
     if (action === 'start-fix') base.failedStage = failedStageOf(where.step);
+    // One failed MAIN gate marks every task its commit covers: one fix is proposed, the others are listed as waiting for it (0.2.42).
+    if (action === 'start-fix' && base.failedStage === 'main') {
+      if (mainFix) base.blocked = { code: 'deps', detail: { waitingFor: [mainFix] } };
+      else mainFix = id;
+    }
     if (action === 'main-gate') { mainCovers.push(base); continue; }
     if (action === 'deploy') { deployCovers.push(base); deployCommit = deployCommit || where.commit || ''; continue; }
     // Owner waits and dependencies (C8): only work that has not started yet is held back.

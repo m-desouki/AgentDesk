@@ -6,7 +6,7 @@
 const fs = require('fs');
 const crypto = require('crypto');
 const path = require('path');
-const { writeJsonAtomic } = require('../safe-write');
+const { writeJsonAtomic, appendFeedLine } = require('../safe-write');
 const { buildSnapshot, learnAreas, dirOf, durationsOf } = require('./inputs');
 const { plan, checkPlan, introducedViolations } = require('./solve');
 const { areasOf } = require('./rules');
@@ -73,7 +73,8 @@ const createScheduler = (deps) => {
   };
   const postFeed = (text) => {
     if (!deps.writeEnabled) return;
-    try { fs.appendFileSync(file('feed.jsonl'), `${JSON.stringify({ id: crypto.randomBytes(6).toString('hex'), at: new Date(now()).toISOString(), kind: 'warn', ref: 'scheduler', text })}\n`); } catch { /* the feed is best effort */ }
+    // (0.2.42) under the feed lock, like every other feed writer (lib/archive-feed.js rewrites the file under it)
+    try { appendFeedLine(file('feed.jsonl'), { id: crypto.randomBytes(6).toString('hex'), at: new Date(now()).toISOString(), kind: 'warn', ref: 'scheduler', text }); } catch { /* the feed is best effort */ }
   };
   // A suggestion made with learned values broke a hard rule (should be impossible): learning is frozen and the owner told.
   const freezeOnViolation = (count) => {

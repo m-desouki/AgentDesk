@@ -709,7 +709,7 @@ test('a drawing error in one zone does not take the hand count and the alerts do
   const script = scriptOf(html);
   assert.match(script, /for \(const \[zone, draw\] of \[\['machine', \(\) => renderMachine\(s\.machine\)\], \['feed', \(\) => renderFeed\(s\.feed \|\| \[\]\)\], \['now', \(\) => renderNow\(s\)\]\]\) \{\n    try \{ draw\(\); \} catch \(error\) \{ console\.error\(/);
   assert.ok(script.indexOf("['now', () => renderNow(s)]") < script.indexOf('renderLayout(s, { decisions: inbox.length, steps: steps.length })'));
-  assert.match(script, /\} catch \(error\) \{\n    failures\+\+;\n    console\.warn\('monitor: refresh failed', error\);/);
+  assert.match(script, /\} catch \(error\) \{\n      failures\+\+;\n      console\.warn\('monitor: refresh failed', error\);/);
 });
 
 test('title lines follow the page\'s direction: a leading TASK-n no longer turns them LTR (start at the start edge, cut at the end)', () => {
@@ -1554,4 +1554,87 @@ test('usual time: progress and stage weights use the set time; a running stage w
   const side = { role: 'executor', model: 'fable', startedAt: since(12), progress: 40, expectedMs: 20 * MIN };
   assert.equal(agentProgress(side, 'run', timing, NOW).over, false);
   assert.equal(agentProgress({ ...side, expectedMs: undefined }, 'run', timing, NOW).over, true);
+});
+
+// ---- (0.2.42) A drawing error is not a lost connection: only the fetch counts as a failure ----
+const tickHarness = ({ renderThrows = false, fetchFails = false } = {}) => {
+  const errors = []; const warnings = [];
+  const ctx = {
+    Date, Math, JSON, Promise, Error, encodeURIComponent, AbortController, setTimeout: () => 0, clearTimeout() {},
+    console: { error: (...a) => errors.push(a), warn: (...a) => warnings.push(a) },
+    fetch: async () => { if (fetchFails) throw new Error('connection refused'); return { ok: true, headers: { get: () => '' }, json: async () => ({ rev: 'r1', machine: {} }) }; },
+    render: () => { if (renderThrows) throw new Error('drawing failed'); },
+    renderMachine() {}, showFreshness() {}, schedulePoll() {}, hasDrafts: () => false, sending: new Set(),
+    drawerId: null, schedOpen: false, dockOpen: false, document: { querySelector: () => null }, location: { reload() {} },
+    lastState: null, rawState: null, actionToken: '',
+  };
+  vm.createContext(ctx);
+  const api = vm.runInContext(`let lastOk = 0, inFlight = false, again = false, failures = 0, pollTimer = null;
+    let lastRev = '', lastFull = 0, forceNext = false, pageVersion = '';
+    const REDRAW_MS = 30000;
+    ${html.slice(html.indexOf('const tick = async (force = false) => {'), html.indexOf('const schedulePoll = () => {'))}
+    ({ tick, read: () => ({ lastOk, failures, inFlight }) })`, ctx);
+  return { ...api, errors, warnings };
+};
+
+test('(0.2.42) a drawing error in tick is logged as such: no failure counted, lastOk set, so the page never says the monitor is unreachable', async () => {
+  const h = tickHarness({ renderThrows: true });
+  await h.tick();
+  const after = h.read();
+  assert.equal(after.failures, 0, 'the fetch worked: not a failure');
+  assert.ok(after.lastOk > 0, 'lastOk is set once the fetch succeeds');
+  assert.equal(after.inFlight, false);
+  assert.equal(h.warnings.length, 0, 'not reported as a failed refresh');
+  assert.equal(h.errors.length, 1, 'the drawing error is logged with console.error');
+  const lost = tickHarness({ fetchFails: true });
+  await lost.tick();
+  assert.equal(lost.read().failures, 1, 'a fetch error still counts');
+  assert.equal(lost.read().lastOk, 0);
+  assert.equal(lost.warnings.length, 1);
+});
+
+test('(0.2.42) the Older button pages by cursor, and entries that slide out of the state\'s window stay on the page', () => {
+  const { mergeFeed, olderFeedUrl } = vm.runInNewContext(`${between('/* feed-paging:begin */', '/* feed-paging:end */')}; ({ mergeFeed, olderFeedUrl })`);
+  const entry = (n) => ({ id: `e${n}`, at: `2026-11-19T00:${String(n).padStart(2, '0')}:00.000Z` });
+  const range = (from, to) => Array.from({ length: from - to + 1 }, (_, i) => entry(from - i)); // newest first
+  // the state holds e30..e21; the click asks for what comes before e21, by its time and id
+  const loaded = mergeFeed(range(30, 21), []);
+  assert.equal(olderFeedUrl(loaded), `/api/feed?before=${encodeURIComponent(entry(21).at)}&id=e21&limit=100`);
+  let older = mergeFeed(loaded, range(20, 11));
+  // five new entries push e25..e21 out of the state's window: the page keeps them, in order, once
+  older = mergeFeed(range(35, 26), older);
+  assert.deepEqual(Array.from(older, (f) => f.id), Array.from(range(35, 11), (f) => f.id));
+  assert.equal(olderFeedUrl(older), `/api/feed?before=${encodeURIComponent(entry(11).at)}&id=e11&limit=100`);
+  const script = scriptOf(html);
+  assert.match(script, /fetch\(olderFeedUrl\(loaded\), \{ cache: 'no-store' \}\)/);
+  assert.match(script, /if \(feedOlder\.length\) feedOlder = all;/);
+  assert.doesNotMatch(script, /api\/feed\?skip=/);
+});
+
+// (0.2.42) The kind filter picks from everything loaded, not from the first page of all kinds.
+const feedHarness = ({ feed, feedTotal, kind, shown = 25 }) => {
+  const box = { innerHTML: '' };
+  const ctx = {
+    Date, Set, String, encodeURIComponent, $: (id) => (id === 'feed' ? box : { innerHTML: '' }), tx: (k) => k, esc: String,
+    dayLabel: () => 'day', clock24: () => '00:00', plainFeedText: String, feedRefLabel: String, FEED_ICON: {}, renderFeedKinds() {},
+    lastState: { feed, feedTotal }, feedOlder: [], feedShown: shown, feedKind: kind, feedBusy: false,
+  };
+  vm.createContext(ctx);
+  vm.runInContext(`${between('/* feed-paging:begin */', '/* feed-paging:end */')}
+    var renderFeed; renderFeed = ${html.slice(html.indexOf('const renderFeed = (feed) => {') + 'const renderFeed = '.length, html.indexOf("document.addEventListener('click', async (e) => {\n  const ref"))}`, ctx);
+  ctx.renderFeed(feed);
+  return box.innerHTML;
+};
+
+test('(0.2.42) the kind filter filters first, then takes the page; nothing of that kind loaded shows the empty line and Older', () => {
+  const entry = (n, kind) => ({ id: `e${n}`, at: `2026-11-19T00:${String(n).padStart(2, '0')}:00.000Z`, kind, ref: '', text: `entry ${n}` });
+  const feed = [...Array.from({ length: 30 }, (_, i) => entry(59 - i, 'info')), ...Array.from({ length: 5 }, (_, i) => entry(29 - i, 'warn'))];
+  const warnings = feedHarness({ feed, feedTotal: 35, kind: 'warn' });
+  assert.equal((warnings.match(/class="feed-item warn"/g) || []).length, 5, 'the five warnings past the first 25 entries are shown');
+  assert.doesNotMatch(warnings, /id="feed-more"/, 'nothing older exists');
+  const none = feedHarness({ feed, feedTotal: 200, kind: 'need' });
+  assert.match(none, /<div class="empty">feed\.emptyKind<\/div>/, 'the empty line, not the button alone');
+  assert.match(none, /id="feed-more"/);
+  assert.match(feedHarness({ feed, feedTotal: 35, kind: 'need' }), /^<div class="empty">feed\.emptyKind<\/div>$/);
+  assert.equal((feedHarness({ feed, feedTotal: 35, kind: '' }).match(/class="feed-item/g) || []).length, 25, 'all kinds: the first page only');
 });

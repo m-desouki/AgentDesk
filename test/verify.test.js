@@ -28,6 +28,33 @@ test('a pass is recorded and cached for the commit in the checkout; the second r
   assert.equal(checksOf(project).MAIN.cached, true);
 });
 
+test('(0.2.42) a pass is cached per lane command: changing gate.lanes.full.command runs the gate again', () => {
+  const project = gateProject('node gate.js');
+  // the config leaves the tree, so editing it changes the lane command but neither the tree nor the clean state
+  fs.appendFileSync(path.join(project.root, '.git', 'info', 'exclude'), '.claude/\n');
+  git(project.root, 'rm', '-q', '--cached', '.claude/monitor.json'); git(project.root, 'commit', '-q', '-m', 'config out of the tree');
+  assert.equal(runScript(project, 'verify.js', ['MAIN'], { env: GATE_ENV }).status, 0);
+  const config = readJson(project.configFile);
+  config.gate.lanes.full.command = 'node gate.js --strict';
+  fs.writeFileSync(project.configFile, `${JSON.stringify(config, null, 2)}\n`);
+  const second = runScript(project, 'verify.js', ['MAIN'], { env: GATE_ENV });
+  assert.equal(second.status, 0, second.stderr + second.stdout);
+  assert.doesNotMatch(second.stdout, /from the gate cache/, 'a pass of another command is not reused');
+  assert.equal(checksOf(project).MAIN.cached, undefined);
+  const third = runScript(project, 'verify.js', ['MAIN'], { env: GATE_ENV });
+  assert.match(third.stdout, /from the gate cache/, 'the same command still hits the cache');
+});
+
+test('(0.2.42) a lane command with a pipe fails when the tests fail, not only when the last command does', () => {
+  const project = gateProject('node failing.js | cat');
+  fs.writeFileSync(path.join(project.root, 'failing.js'), "console.log('1 test failed'); process.exit(1);\n");
+  git(project.root, 'add', '-A'); git(project.root, 'commit', '-q', '-m', 'failing suite');
+  const result = runScript(project, 'verify.js', ['MAIN'], { env: GATE_ENV });
+  assert.equal(result.status, 1, result.stdout);
+  assert.equal(checksOf(project).MAIN.result, 'failed');
+  assert.match(fs.readFileSync(path.join(project.stateDir, 'logs', 'MAIN.log'), 'utf8'), /shell: bash -o pipefail/);
+});
+
 test('H1: HEAD moves while the gate waits for the checkout lock: the record and the cache name the commit that was tested', async () => {
   const project = gateProject('node gate.js');
   const before = { commit: git(project.root, 'rev-parse', '--short', 'HEAD'), tree: git(project.root, 'rev-parse', 'HEAD^{tree}') };

@@ -9,10 +9,15 @@
 //       a) is only a generic browser / node name ("chrome", "Chromium", "node", "Google Chrome for Testing", "next dev" ...), or
 //       b) matches a process in the gate's tree right now;
 //   - `kill <pid>` of a process in the gate's tree (what the janitor marks PROTECTED "running gate"), or of an ancestor of the gate;
-//   - `kill -1` (every process of the user).
+//   - `kill -1` (every process of the user);
+//   - (0.2.42) SIGKILL of the gate's own verify.js in any form: `kill -9 <pid>`, `kill -9 -<pid>` (its group), `pkill -9 -f verify.js`,
+//     `kill -9 $(pgrep -f verify.js)`, `pgrep -f verify.js | xargs kill -9`. KILL cannot be caught, so the test tree is orphaned;
+//   - (0.2.42) every kill by port (`lsof -ti:PORT | xargs kill`, `kill $(lsof -t -i :PORT)`, `fuser -k PORT/tcp`). The guard reads no
+//     sockets, so it cannot tell whose port it is, and a gate's fixture and Next servers listen on ports too: refusing them all while a
+//     gate runs is the simple rule that is never wrong in the dangerous direction. The pid kept at start is always the better handle.
 // What is never refused: a kill of a pid outside the gate's tree (the agent's own server or browser), a pid the guard cannot read
 // (`kill $PID`, `kill %1`), a pattern that names something specific and matches nothing of the gate, and a kill of the gate's own
-// verify.js process (that is stopping the gate on purpose, and verify.js takes its tree down cleanly).
+// verify.js process with a catchable signal (that is stopping the gate on purpose, and verify.js takes its tree down cleanly).
 // This is a guard against mistakes, not a security boundary: a command hidden in a script file is not seen.
 
 const baseName = (token) => String(token).slice(String(token).lastIndexOf('/') + 1);
@@ -96,11 +101,14 @@ const unwrap = (words) => {
 };
 
 const SIGNAL_WORD = /^(?:\d+|(?:SIG)?[A-Z][A-Z0-9]{1,8})$/;
+// KILL cannot be caught: verify.js never gets to take its own test tree down (0.2.41).
+const isHard = (name) => /^(?:SIG)?KILL$|^9$/i.test(String(name || '').replace(/^-/, ''));
 const PGREP_VALUE_OPTS = new Set(['-u', '-U', '-g', '-G', '-t', '-s', '-F', '-d', '-c', '-r', '--signal', '--pidfile', '--ns', '--nslist', '--euid', '--uid', '--group', '--pgroup', '--terminal', '--session', '--delimiter', '--runstates']);
 
-// pkill / pgrep arguments -> { pattern, full, exact, icase, invert, parent }. parent: '' (none), a pid, or NaN (not readable: `$$`).
+// pkill / pgrep arguments -> { pattern, full, exact, icase, invert, parent, hard }. parent: '' (none), a pid, or NaN (not readable: `$$`).
+// hard: the signal is KILL (`-9`, `-KILL`, `--signal KILL`).
 const parsePgrep = (args) => {
-  const found = { pattern: '', full: false, exact: false, icase: false, invert: false, parent: '' };
+  const found = { pattern: '', full: false, exact: false, icase: false, invert: false, parent: '', hard: false };
   let optionsEnded = false;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
@@ -108,12 +116,15 @@ const parsePgrep = (args) => {
     if (arg === '--') { optionsEnded = true; continue; }
     if (arg === '-P' || arg === '--parent') { found.parent = Number.parseInt(args[++i], 10); continue; }
     if (arg.startsWith('--parent=')) { found.parent = Number.parseInt(arg.slice(9), 10); continue; }
+    if (arg === '--signal') { found.hard = isHard(args[++i]); continue; }
+    if (arg.startsWith('--signal=')) { found.hard = isHard(arg.slice(9)); continue; }
     if (PGREP_VALUE_OPTS.has(arg)) { i++; continue; }
     if (arg === '--full') { found.full = true; continue; }
     if (arg === '--exact') { found.exact = true; continue; }
     if (arg === '--ignore-case') { found.icase = true; continue; }
     if (arg === '--inverse') { found.invert = true; continue; }
-    if (arg.startsWith('--') || SIGNAL_WORD.test(arg.slice(1))) continue; // a long option we do not need, or the signal (-9, -KILL)
+    if (arg.startsWith('--')) continue; // a long option we do not need
+    if (SIGNAL_WORD.test(arg.slice(1))) { found.hard = isHard(arg); continue; } // the signal (-9, -KILL)
     for (const flag of arg.slice(1)) {
       if (flag === 'f') found.full = true;
       else if (flag === 'x') found.exact = true;
@@ -147,8 +158,6 @@ const parseKillall = (args) => {
 const parseKill = (args) => {
   const found = { pids: [], groups: [], everything: false, unreadable: false, hard: false };
   let signalSeen = false;
-  // KILL cannot be caught: verify.js never gets to take its own test tree down (0.2.41).
-  const isHard = (name) => /^(?:SIG)?KILL$|^9$/i.test(String(name || '').replace(/^-/, ''));
   let optionsEnded = false;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
@@ -184,16 +193,20 @@ const parseGrep = (args) => {
 };
 
 // Everything in a command line that kills, or that selects what a kill in the same line gets.
-//   byPattern: [{ tool, pattern, full, exact, icase, invert, parent }]   pkill, or pgrep / `ps | grep` / pidof when a kill is in the line
+//   byPattern: [{ tool, pattern, full, exact, icase, invert, parent, hard }]   pkill, or pgrep / `ps | grep` / pidof when a kill is in the line
+//              (hard on a finder: a kill in the line sends KILL, so whatever it found gets KILL)
 //   byName:    [{ tool: 'killall', name, regex, icase }]
-//   pids, groups: numbers given to kill;  everything: `kill -1`
+//   pids, groups: numbers given to kill (hardPids, hardGroups: with KILL);  everything: `kill -1`
+//   byPort:    ['lsof -ti:3000', 'fuser -k 3000/tcp']   a kill that picks its victims by port (0.2.42)
 const analyze = (text, depth = 0) => {
-  const found = { byPattern: [], byName: [], pids: [], hardPids: [], groups: [], everything: false, hasKill: false };
+  const found = { byPattern: [], byName: [], pids: [], hardPids: [], groups: [], hardGroups: [], byPort: [], everything: false, hasKill: false, hardKill: false };
   const finders = [];
+  const portFinders = [];
   let hasPs = false;
   const merge = (inner) => {
     found.byPattern.push(...inner.byPattern); found.byName.push(...inner.byName); found.pids.push(...inner.pids); found.hardPids.push(...inner.hardPids); found.groups.push(...inner.groups);
-    found.everything = found.everything || inner.everything; found.hasKill = found.hasKill || inner.hasKill;
+    found.hardGroups.push(...inner.hardGroups); found.byPort.push(...inner.byPort);
+    found.everything = found.everything || inner.everything; found.hasKill = found.hasKill || inner.hasKill; found.hardKill = found.hardKill || inner.hardKill;
   };
   for (const words of splitCommands(text)) {
     const { argv } = unwrap(words);
@@ -207,7 +220,9 @@ const analyze = (text, depth = 0) => {
       merge(analyze(args.join(' '), depth + 1));
     } else if (tool === 'pkill') {
       found.hasKill = true;
-      found.byPattern.push({ tool, ...parsePgrep(args) });
+      const parsed = parsePgrep(args);
+      found.hardKill = found.hardKill || parsed.hard;
+      found.byPattern.push({ tool, ...parsed });
     } else if (tool === 'killall') {
       found.hasKill = true;
       const parsed = parseKillall(args);
@@ -216,7 +231,7 @@ const analyze = (text, depth = 0) => {
       found.hasKill = true;
       const parsed = parseKill(args);
       found.pids.push(...parsed.pids); found.groups.push(...parsed.groups);
-      if (parsed.hard) found.hardPids.push(...parsed.pids);
+      if (parsed.hard) { found.hardKill = true; found.hardPids.push(...parsed.pids); found.hardGroups.push(...parsed.groups); }
       found.everything = found.everything || parsed.everything;
     } else if (tool === 'pgrep') {
       finders.push({ tool, ...parsePgrep(args) });
@@ -227,10 +242,16 @@ const analyze = (text, depth = 0) => {
       if (parsed) finders.push({ tool: 'grep', ...parsed });
     } else if (tool === 'ps') {
       hasPs = true;
+    } else if (tool === 'lsof' && args.some((arg) => /^-\w*i/.test(arg)) && args.some((arg) => /^-[a-z]*t/.test(arg))) { // -t prints bare pids: only then can it feed a kill
+      portFinders.push(`lsof ${args.join(' ')}`); // `lsof -ti:3000`, `lsof -t -i :3000`: pids by port
+    } else if (tool === 'fuser' && args.some((arg) => /^-\w*k/.test(arg))) {
+      found.hasKill = true; // `fuser -k 3000/tcp` kills whatever holds the port
+      found.byPort.push(`fuser ${args.join(' ')}`);
     }
   }
   // A finder only matters when its output can reach a kill in the same line; a grep only when it reads a process list.
-  if (found.hasKill) found.byPattern.push(...finders.filter((finder) => finder.tool !== 'grep' || hasPs));
+  if (found.hasKill) found.byPattern.push(...finders.filter((finder) => finder.tool !== 'grep' || hasPs).map((finder) => ({ ...finder, hard: found.hardKill })));
+  if (found.hasKill) found.byPort.push(...portFinders);
   return found;
 };
 
@@ -289,6 +310,8 @@ const decide = (analysis, { procs = [], gatePids = [] } = {}) => {
   const reasons = [];
   const { tree, ancestors, byPid } = gateTree(procs, gatePids);
   const guarded = procs.filter((proc) => tree.has(proc.pid));
+  const listedGates = procs.filter((proc) => gatePids.includes(proc.pid));
+  const gateProcs = listedGates.length ? listedGates : gatePids.map((pid) => ({ pid, ppid: 0, name: 'node', command: 'node monitor/verify.js' }));
   if (analysis.everything) reasons.push('`kill -1` signals every process you own, the running gate included');
   for (const rule of analysis.byPattern) {
     const shown = `${rule.tool}${rule.full ? ' -f' : ''} ${quote(rule.pattern || `-P ${rule.parent}`)}`;
@@ -297,6 +320,10 @@ const decide = (analysis, { procs = [], gatePids = [] } = {}) => {
     if (!scopedToParent && !rule.invert && isGenericPattern(rule.pattern)) { reasons.push(`${shown} is a kill by a generic name: it takes every such process on the machine, the gate's included`); continue; }
     const hit = guarded.find((proc) => patternPicks(rule, proc));
     if (hit) reasons.push(`${shown} matches a process of the running gate (${describeProc(hit)})`);
+    // (0.2.42) the gate pids are not in `tree` (a plain kill of verify.js is allowed), so a KILL by pattern is tried against them here.
+    // Without a process list the pattern is tried against what a gate's command line looks like.
+    const gateHit = rule.hard && gateProcs.find((proc) => patternPicks(rule, proc));
+    if (gateHit) reasons.push(`${shown} with SIGKILL matches the gate's verify.js (pid ${gateHit.pid}) and leaves its whole test tree running: send it a plain kill (SIGTERM)`);
   }
   for (const rule of analysis.byName) {
     if (isGenericPattern(rule.name)) { reasons.push(`killall ${quote(rule.name)} is a kill by a generic name: it takes every such process on the machine, the gate's included`); continue; }
@@ -314,11 +341,17 @@ const decide = (analysis, { procs = [], gatePids = [] } = {}) => {
   for (const group of analysis.groups) {
     if (tree.has(group)) reasons.push(`process group ${group} is the running gate's own test tree`);
   }
+  for (const group of analysis.hardGroups || []) {
+    if (gatePids.includes(group)) reasons.push(`kill -9 (SIGKILL) of process group ${group}, the gate's verify.js, leaves its whole test tree running: use a plain \`kill ${group}\` (SIGTERM)`);
+  }
+  for (const finder of analysis.byPort || []) {
+    reasons.push(`${quote(finder)} kills by port: the guard cannot see whose port it is, and the gate's servers listen on ports too, so no kill by port runs while a gate runs. Kill the pid you kept when you started the server`);
+  }
   return [...new Set(reasons)];
 };
 
 // Cheap first look, before anything is loaded or parsed: can this text kill at all?
-const mentionsKill = (text) => /(?:^|[^\w.-])(?:p?kill|killall)(?![\w.-])/.test(String(text));
+const mentionsKill = (text) => /(?:^|[^\w.-])(?:p?kill|killall|fuser)(?![\w.-])/.test(String(text)); // fuser -k (0.2.42)
 
 const blockMessage = (reasons, gateIds) => [
   `Blocked by the AgentDesk kill guard: gate ${gateIds.join(', ')} is running in this project, and this command would hit processes you did not start.`,

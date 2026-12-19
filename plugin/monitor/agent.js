@@ -8,7 +8,7 @@
 //
 // Progress, reported by the agent itself or by the coordinator (the page prefers it to its own estimate):
 //   node monitor/agent.js <id> --progress 40 --step "writing the tests"
-//   node monitor/agent.js --task TASK-12 --progress 40 --step "..."     the working agent of that task (the newest one)
+//   node monitor/agent.js --task TASK-12 --progress 40 --step "..."     the working agent of that task (the newest one; a background job row of the task is skipped)
 //   node monitor/agent.js --agent <harness agent id> --progress 40       the id the Agent tool returned
 //   node monitor/agent.js --match "words of the row's note" --progress 40   the one working row whose note contains the words
 //   --progress is a whole number from 0 to 100 (of the agent's own job, or of the stage it runs for a task); --step is a short
@@ -38,6 +38,8 @@ const MODELS = ['fable', 'opus', 'sonnet', 'haiku'];
 const ID = /^[\w.-]{1,64}$/;
 const TASK_REF = /^(TASK-\d+|DRAFT-\d+|decision-\d+)?$/;
 const { loadConfigOrExit } = require('./lib/config');
+const { isJob } = require('./lib/job-host');
+const { redact } = require('./lib/redact');
 const FILE = path.join(loadConfigOrExit('agent.js').stateDir, 'agents.json');
 
 const usage = (why) => {
@@ -72,13 +74,13 @@ if (waitingOn === null) usage(`invalid --waiting-on ${JSON.stringify(waitingText
 const withWaiting = (row) => (waitingOn === undefined ? row : { ...row, waitingOn, waitingAt: new Date().toISOString() });
 const waitingSaid = () => (waitingOn === 'none' ? 'not waiting' : `waiting on ${waitingOn}`);
 const waitsOnSelf = (task) => waitingOn !== undefined && waitingOn !== 'none' && waitingOn === String(task || '').toUpperCase();
-// The page reads the wait from the task's newest row only (server.js: by startedAt, deploy rows left out): a value on any other row,
-// or on a row with no TASK-n, would be accepted and never shown. row: the row as it will be written; '' when it may take the wait.
+// The page reads the wait from the task's newest row only (server.js: by startedAt, deploy and job rows left out): a value on any
+// other row, or on a row with no TASK-n, would be accepted and never shown. row: the row as it will be written; '' when it may take the wait.
 const waitRefusal = (agents, row) => {
   if (waitingOn === undefined) return '';
   const task = String(row.task || '').toUpperCase();
   if (!/^TASK-\d+$/.test(task)) return `${row.id} has no TASK-n: --waiting-on goes on a task's row`;
-  const newest = Object.values({ ...agents, [row.id]: row }).filter((a) => a && !/^deploy-/.test(a.id || '') && String(a.task || '').toUpperCase() === task).sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)))[0];
+  const newest = Object.values({ ...agents, [row.id]: row }).filter((a) => a && !isJob(a) && String(a.task || '').toUpperCase() === task).sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)))[0];
   return newest && newest.id !== row.id ? `${row.id} is not the newest row of ${task} (${newest.id} is): say the wait alone, --task ${task} --waiting-on ${waitingOn}` : '';
 };
 const VERDICTS = ['pass', 'changes'];
@@ -86,7 +88,8 @@ if (verdictText !== undefined && !VERDICTS.includes(verdictText)) usage(`invalid
 const verdict = verdictText;
 const progress = progressText === undefined ? undefined : Number(progressText);
 if (progress !== undefined && !(Number.isInteger(progress) && progress >= 0 && progress <= 100)) usage(`invalid --progress ${JSON.stringify(progressText)} (a whole number from 0 to 100)`);
-const step = stepText === undefined ? undefined : stepText.replace(/\s+/g, ' ').trim().slice(0, MAX_STEP);
+// (0.2.42) the note and the step are shown on the page and kept in agents.json: a token pasted into them is masked first
+const step = stepText === undefined ? undefined : redact(stepText.replace(/\s+/g, ' ').trim().slice(0, 4000), { prose: true }).slice(0, MAX_STEP);
 const reported = { ...(progress !== undefined ? { progress } : {}), ...(step !== undefined ? { step } : {}) };
 const expected = expectMin !== undefined ? { expectedMs: expectMin * 60000 } : {};
 const { updateJson } = require('./lib/safe-write');
@@ -105,7 +108,8 @@ if ((Object.keys(reported).length || expectMin !== undefined || verdict !== unde
     const working = Object.values(agents).filter((a) => a && (verdictOnly ? a.role === 'reviewer' : waitingOnly ? !/^deploy-/.test(a.id || '') : a.status === 'working')).sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)));
     const found = argv[0] !== undefined ? [agents[argv[0]]].filter(Boolean)
       : byAgent !== undefined ? Object.values(agents).filter((a) => a && a.agentId === byAgent)
-      : byTask !== undefined ? working.filter((a) => String(a.task || '').toUpperCase() === byTask.toUpperCase()).slice(0, 1)
+      // (0.2.42) never a background job's row (a gate or deploy the hooks recorded under the task): the task's agent is meant
+      : byTask !== undefined ? working.filter((a) => !isJob(a) && String(a.task || '').toUpperCase() === byTask.toUpperCase()).slice(0, 1)
       : working.filter((a) => String(a.note || '').toLowerCase().includes(byMatch.toLowerCase()));
     if (found.length !== 1) { failed = found.length ? `${found.length} ${afterRun ? '' : 'working '}rows match ${JSON.stringify(byMatch)}: ${found.map((a) => a.id).join(', ')}` : 'no agent row matches'; return; }
     if (waitsOnSelf(found[0].task)) { failed = `${found[0].id} is ${waitingOn}: a task does not wait on itself`; return; }
@@ -134,7 +138,8 @@ if (mi >= 0) {
   if (!model) usage('--model needs a value');
 }
 const args = argv;
-const [id, role, status, task = '', note = '', model6 = ''] = args;
+const [id, role, status, task = '', givenNote = '', model6 = ''] = args;
+const note = redact(String(givenNote ?? '').slice(0, 4000), { prose: true }); // clipped first: the name=value pattern is slow on very long input
 if (model6) model = model6;
 model = model.toLowerCase();
 if (args.length > 6) usage('too many arguments — quote the note');

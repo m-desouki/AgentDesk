@@ -126,3 +126,37 @@ test('H1: two processes adding long requests at once leave two whole lines', asy
   assert.deepEqual(rows.map((row) => row.id).sort(), ['req-1', 'req-2']);
   for (const row of rows) assert.equal(row.comment.length, 1 + 'ملاحظة '.repeat(2000).length);
 });
+
+// (0.2.42) A process that holds the feed lock for 500 ms, as lib/archive-feed.js does while it rewrites feed.jsonl.
+const holdFeedLock = (feed, ms = 500) => {
+  const { spawn } = require('child_process');
+  const lock = `${feed}.lock`;
+  const child = spawn(process.execPath, ['-e', `const fs = require('fs'); fs.writeFileSync(${JSON.stringify(lock)}, JSON.stringify({ pid: process.pid, at: new Date().toISOString() })); setTimeout(() => fs.unlinkSync(${JSON.stringify(lock)}), ${ms});`], { stdio: 'ignore' });
+  const deadline = Date.now() + 5000;
+  while (!fs.existsSync(lock) && Date.now() < deadline) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+  assert.ok(fs.existsSync(lock), 'the helper holds the lock');
+  return child;
+};
+
+test('L9: feed lines from a corrupt-file report and from a background job wait for the feed lock the archive holds (0.2.42)', async () => {
+  const dir = tmpDir();
+  const feed = path.join(dir, 'feed.jsonl');
+  fs.writeFileSync(feed, '');
+  const file = path.join(dir, 'cache.json');
+  fs.writeFileSync(file, '{"broken');
+  let child = holdFeedLock(feed);
+  let started = Date.now();
+  updateJson(file, (data) => { data.a = 1; }, {}, { onCorrupt: 'reset' });
+  assert.ok(Date.now() - started >= 300, 'the corrupt-file warning waited for the lock');
+  await new Promise((resolve) => child.on('exit', resolve));
+  assert.equal(fs.readFileSync(feed, 'utf8').trim().split('\n').length, 1, 'and was written after it');
+
+  const { recordJob } = require('../plugin/monitor/lib/background-jobs');
+  child = holdFeedLock(feed);
+  started = Date.now();
+  const id = recordJob({ stateDir: dir, language: 'en', gate: {} }, { tool_name: 'Bash', tool_input: { command: 'npm run deploy -- deploy 1a2b3c4', run_in_background: true }, tool_response: { backgroundTaskId: 'bgl9' }, session_id: 's1' });
+  assert.equal(id, 'deploy-1a2b3c4');
+  assert.ok(Date.now() - started >= 300, 'the job line waited for the lock');
+  await new Promise((resolve) => child.on('exit', resolve));
+  assert.equal(fs.readFileSync(feed, 'utf8').trim().split('\n').length, 2);
+});

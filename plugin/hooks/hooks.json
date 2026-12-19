@@ -9,7 +9,7 @@
     ],
     "PreToolUse": [
       { "matcher": "Agent|Task", "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/record-agent.js\"", "timeout": 10 }] },
-      { "matcher": "Bash", "hooks": [{ "type": "command", "command": "input=$(cat); case \"$input\" in *kill*) printf '%s' \"$input\" | node \"${CLAUDE_PLUGIN_ROOT}/hooks/guard-kill.js\" ;; esac", "timeout": 10 }] },
+      { "matcher": "Bash", "hooks": [{ "type": "command", "command": "input=$(cat); case \"$input\" in *kill*|*fuser*) printf '%s' \"$input\" | node \"${CLAUDE_PLUGIN_ROOT}/hooks/guard-kill.js\" ;; esac", "timeout": 10 }] },
       { "matcher": "Bash", "hooks": [{ "type": "command", "command": "input=$(cat); case \"$input\" in *checkout*|*switch*|*reset*|*merge*|*rebase*|*pull*) printf '%s' \"$input\" | node \"${CLAUDE_PLUGIN_ROOT}/hooks/guard-checkout.js\" ;; esac", "timeout": 10 }] }
     ],
     "PostToolUse": [

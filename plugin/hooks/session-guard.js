@@ -34,6 +34,7 @@ const fs = require('fs');
 const net = require('net');
 const path = require('path');
 const { loadConfigIfPresent } = require('../monitor/lib/config');
+const { isBrokenConfig, brokenConfigText, reportBrokenConfig } = require('../monitor/lib/config-broken');
 const { updateJson } = require('../monitor/lib/safe-write');
 const { ageHours } = require('../monitor/lib/open-requests');
 const { verdictLine } = require('../monitor/lib/watch-verdict');
@@ -282,7 +283,14 @@ const main = async () => {
     const handler = HANDLERS[eventName];
     // Only the main session, except PostToolUse: a gate or deploy a subagent starts in the background needs its job row too.
     if (!handler || (event.agent_id && eventName !== 'PostToolUse')) return;
-    config = loadConfigIfPresent({ cwd: event.cwd || process.cwd(), env: process.env, forHook: true });
+    try { config = loadConfigIfPresent({ cwd: event.cwd || process.cwd(), env: process.env, forHook: true }); }
+    catch (error) {
+      if (!isBrokenConfig(error)) throw error;
+      // (0.2.42) a broken file used to turn every reminder off in silence: each prompt now says so (Stop never blocks on it)
+      reportBrokenConfig('session-guard', eventName, error);
+      if (eventName === 'UserPromptSubmit') say({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: brokenConfigText(error) } });
+      return;
+    }
     if (!config) return; // not a monitored project
     await handler(config, event);
   } catch (error) { logFailure(config, eventName, error); }

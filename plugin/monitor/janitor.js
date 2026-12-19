@@ -197,8 +197,9 @@ const worktreeInventory = () => {
         name, dir, branch: typeof fields.branch === 'string' ? fields.branch.replace('refs/heads/', '') : '', locked: Boolean(fields.locked),
         unmergedCount: countOf(git(dir, ['rev-list', '--count', `${rules.MAIN_BRANCH}..HEAD`]), (out) => Number(out.trim())),
         changedCount: countOf(git(dir, ['status', '--porcelain']), (out) => out.split('\n').filter(Boolean).length),
-        // `git worktree remove` refuses modified and untracked files but deletes ignored ones without a word (.env.local, local reports)
-        ignoredFiles: rules.keepWorthyIgnored(git(dir, ['status', '--porcelain', '--ignored']).out),
+        // `git worktree remove` refuses modified and untracked files but deletes ignored ones without a word (.env.local, local reports).
+        // (0.2.42) A status that fails is null ("not known"), never [] ("nothing to lose"): its empty output once let a worktree be removed.
+        ignoredFiles: countOf(git(dir, ['status', '--porcelain', '--ignored']), rules.keepWorthyIgnored),
         lastActivityMs: lastWorktreeActivityMs(dir, rules.worktreeTask(name), checks),
       };
     });

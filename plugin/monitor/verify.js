@@ -18,8 +18,8 @@
 // Two lanes. A TASK-N gate runs `npm run verify:fast` (check.js + every test except the slow lane in
 // test/lanes.json); MAIN (and any other id) runs `npm run verify`, the FULL suite, unchanged. VERIFY_LANE=full|fast
 // overrides. A branch without a verify:fast script runs full. The cache is keyed by lane:
-// a full pass keeps the old key (`<tree>:node-N`) and also satisfies a fast gate; a fast pass is stored under
-// `<tree>:node-N:fast` and never satisfies a full (MAIN) gate.
+// a full pass is stored under `<tree>:node-N:cmd-<hash>` and also satisfies a fast gate; a fast pass is stored under
+// `<tree>:node-N:cmd-<hash>:fast` and never satisfies a full (MAIN) gate. <hash> is the lane's command (0.2.42).
 const fs = require('fs');
 const path = require('path');
 const { updateJson } = require('./lib/safe-write');
@@ -68,6 +68,7 @@ const timeoutSeconds = Number(process.env.VERIFY_TIMEOUT_S ?? config.gate.timeou
 if (!Number.isFinite(timeoutSeconds) || timeoutSeconds < 0) { console.error(`VERIFY_TIMEOUT_S must be a number of seconds, not ${process.env.VERIFY_TIMEOUT_S}`); process.exit(1); }
 
 const git = (...args) => { try { return execFileSync('git', args, { cwd: target, encoding: 'utf8' }).trim(); } catch { return ''; } };
+const commandHash = (command) => require('crypto').createHash('sha256').update(String(command).trim()).digest('hex').slice(0, 8);
 const readCache = () => { try { return JSON.parse(fs.readFileSync(CACHE, 'utf8')); } catch { return {}; } };
 
 // What is in the checkout right now: commit, tree, clean or not, and the lane and cache keys that follow from them.
@@ -86,8 +87,12 @@ const readCheckout = () => {
   const lane = laneUnavailable ? 'full' : requestedLane;
   const laneNote = lane === requestedLane ? '' : requested ? ` (no ${requested.requiresScript} script on this branch)` : ' (this project has no fast lane)';
   const laneCommand = config.gate.lanes[lane].command;
-  const fullKey = `${tree}:node-${process.versions.node.split('.')[0]}`; // entries from before the lanes are full passes
-  const cacheKey = lane === 'fast' ? `${fullKey}:fast` : fullKey;
+  // (0.2.42) Each key carries a short hash of the lane command that produced the pass: a pass of `npm run verify` says nothing
+  // about `npm run verify:strict`, so changing gate.lanes.*.command runs the gate again instead of reusing old passes.
+  // planCommand is left out on purpose: it only decides the browser lock, never what the tests run.
+  const nodeKey = `${tree}:node-${process.versions.node.split('.')[0]}`;
+  const fullKey = `${nodeKey}:cmd-${commandHash(config.gate.lanes.full.command)}`;
+  const cacheKey = lane === 'fast' ? `${nodeKey}:cmd-${commandHash(laneCommand)}:fast` : fullKey;
   return {
     commit, tree, clean, lane, laneCommand, fullKey, cacheKey,
     laneLine: `gate lane: ${lane} (${laneCommand})${laneNote}`,
@@ -296,14 +301,19 @@ emitEvent(`GATE-STEP started ${lane} lane`);
 const started = Date.now();
 // The child writes straight into the per-task log as it runs (single writer), so the monitor's live test view can
 // tail it by byte offset. Same content as before: lane line, npm output, then the exit line.
-// Background priority for the whole test tree (children, Chrome and Next inherit it). A shell command goes through `sh -c`.
+// Background priority for the whole test tree (children, Chrome and Next inherit it). A shell command goes through
+// `bash -o pipefail -c` (0.2.42): under plain `sh -c`, `npm test | tee out.txt` exits with tee's 0 and a failing suite passed the gate.
+// Without bash it falls back to `sh -c` and the log says that a pipe then only fails when its last command does.
 const needsShell = /[|&;<>()$`"'\\*?~]/.test(laneCommand);
 const [laneExecutable, ...laneArgs] = laneCommand.split(/\s+/);
-const launch = needsShell ? gateSafety.backgroundPriority('sh', ['-c', laneCommand]) : gateSafety.backgroundPriority(laneExecutable, laneArgs);
+const BASH = ['/bin/bash', '/usr/bin/bash', '/usr/local/bin/bash'].find((file) => fs.existsSync(file));
+const shellLine = !needsShell ? '' : BASH ? 'shell: bash -o pipefail -c (a pipe fails when any command in it fails)' : 'shell: sh -c (no bash here: a pipe fails only when its last command fails)';
+const launch = !needsShell ? gateSafety.backgroundPriority(laneExecutable, laneArgs)
+  : BASH ? gateSafety.backgroundPriority(BASH, ['-o', 'pipefail', '-c', laneCommand]) : gateSafety.backgroundPriority('sh', ['-c', laneCommand]);
 const log = path.join(LOGS, `${task}.log`);
 const logFd = fs.openSync(log, 'w');
 const spawnOptions = { cwd: target, stdio: ['ignore', logFd, logFd], detached: true };
-fs.writeSync(logFd, `${laneLine}\n${preflightLine}\n${[browserPlanLine, keepAwakeLine, launch.line, loadWaitLine, modules.line].filter(Boolean).map((line) => `${line}\n`).join('')}`);
+fs.writeSync(logFd, `${laneLine}\n${preflightLine}\n${[browserPlanLine, keepAwakeLine, launch.line, shellLine, loadWaitLine, modules.line].filter(Boolean).map((line) => `${line}\n`).join('')}`);
 
 let timedOut = false;
 

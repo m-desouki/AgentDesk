@@ -2,6 +2,26 @@
 
 All notable changes. Versions follow [semantic versioning](https://semver.org); while the version is below 1.0 a minor release may change behaviour.
 
+## 0.2.42 (2026-12-19)
+
+### Fixed
+
+- A broken `.claude/monitor.json` no longer turns every hook off without a word: the session is told at its start and at each prompt, with the parser's message.
+- Progress sent with `task: TASK-n` no longer lands on the task's background gate or deploy row.
+- An agent's role comes from a `[review]`, `[plan]`, `[exec]` or `[research]` tag in its description, or else from the word that opens it: "TASK-12 fix the review findings" is an executor, no longer a reviewer.
+- A failed Agent launch no longer marks another agent failed when the match was only a guess, and a confirmed launch corrects a wrong guess even when the two descriptions are the same.
+- Bare tokens (`sk-ant-…`, `ghp_…`, `github_pat_…`, `AKIA…`, `-u user:pass`) are masked, and so are agent notes, progress steps and feed lines.
+- A drawing error on the page no longer reads as "monitor unreachable".
+- The feed's «Older» button pages by a cursor, so entries that arrive meanwhile leave no hole; the kind filter looks at every loaded entry, not the first page.
+- A failed merge, MAIN gate or deploy now gives the «Next suggestion» strip a next step instead of hiding it. A failed MAIN gate proposes one fix; the other tasks it covered wait for it.
+- Agents closed by the sweep and background jobs end at their real last activity, not when the end was noticed, so usual times are no longer stretched.
+- Feed lines from background jobs and corrupt-file warnings take the feed lock, so archiving can no longer drop them.
+- A state file holding `null` or a string no longer stops the server: it is read like a broken file.
+- The expected finish adds the MAIN gate and deploy only to tasks that ship, not to a longer local task.
+- A gate's cached pass is tied to the lane command: changing the command runs the tests again. Lane commands with a pipe run with `pipefail`, so `npm test | tee log` fails when the tests fail. A lane that pipes into a command that stops reading early (`| head`) now fails too: drop that pipe. Every cached pass runs once more after the upgrade.
+- The janitor keeps a worktree whose ignored files could not be listed, instead of removing it with them.
+- The kill guard also refuses SIGKILL of a gate by pattern or process group, and kills by port (`lsof … | kill`, `fuser -k`) while a gate runs.
+
 ## 0.2.41 (2026-12-19)
 
 ### Changed

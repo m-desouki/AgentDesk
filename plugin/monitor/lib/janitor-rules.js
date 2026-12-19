@@ -330,7 +330,8 @@ const decideWorktree = (wt, { agents = {}, runningGateTasks = [], now = Date.now
   if (task && runningGateTasks.includes(task)) return verdict('KEEP', `gate running for ${task}`);
   const { active, open } = agentSets(agents, now);
   if (task && active.some((a) => a.task === task)) return verdict('KEEP', `active agent on ${task}`);
-  if (wt.unmergedCount === null || wt.changedCount === null) return verdict('KEEP', 'git could not read its state');
+  // (0.2.42) ignoredFiles null: `git status --ignored` failed, so what a removal would delete is not known
+  if (wt.unmergedCount === null || wt.changedCount === null || wt.ignoredFiles === null) return verdict('KEEP', 'git could not read its state');
 
   const blockers = [];
   if (wt.unmergedCount > 0) blockers.push(`${wt.unmergedCount} commits not in ${MAIN_BRANCH}`);

@@ -9,7 +9,16 @@ const modelName = (m) => MODEL_NAME[m] || m || '';
 
 const createExplainer = (language = 'ar') => {
   const priorityName = (p) => (p === 'high' ? i18n.translate(language, 'sched.priority.high') : p === 'low' ? i18n.translate(language, 'sched.priority.low') : i18n.translate(language, 'sched.priority.medium'));
-  const stageName = (s) => (s === 'review' ? i18n.translate(language, 'sched.stage.review') : s === 'build' ? i18n.translate(language, 'sched.stage.build') : i18n.translate(language, 'sched.stage.gate'));
+  const stageName = (s) => {
+    switch (s) {
+      case 'build': return i18n.translate(language, 'sched.stage.build');
+      case 'review': return i18n.translate(language, 'sched.stage.review');
+      case 'merge': return i18n.translate(language, 'sched.stage.merge');
+      case 'main': return i18n.translate(language, 'sched.stage.main');
+      case 'deploy': return i18n.translate(language, 'sched.stage.deploy');
+      default: return i18n.translate(language, 'sched.stage.gate');
+    }
+  };
   // Minutes up to two hours, then hours up to two days, then days: 2544 minutes read as 42 hours, not as raw minutes.
   const waited = (min) => {
     if (!(min >= 1)) return '';

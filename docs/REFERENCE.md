@@ -231,7 +231,7 @@ The page uses these. They answer on `127.0.0.1:<port>` only, and refuse a `Host`
 | `/api/whoami` | GET | `{ project, root, port, pid }`: which project answers on this port |
 | `/api/state` | GET | Everything the page shows: tasks, decisions, step cards, suggestions, agents, feed, requests, pipeline, deploy, machine, usage. `?since=<rev>` answers `{ unchanged: true }` when nothing changed |
 | `/api/gates` | GET | Running and recent gates with their tests. `?limit=<n>` sets how many recent gates (1 to 60) |
-| `/api/feed?skip=<n>&limit=<n>` | GET | Older feed entries |
+| `/api/feed?before=<at>&id=<id>&limit=<n>` | GET | Feed entries older than the given one (`skip=<n>` still works) |
 | `/api/item/<id>` | GET | The details of one task, decision, step or suggestion |
 | `/api/requests/issued?ids=…` | GET | What the server recorded for those request ids (the watcher's check) |
 | `/api/action` | POST | Records a click. Needs the page's `Origin`, the header `X-AgentDesk: 1` and the current `X-Monitor-Token`. Body: `type`, `target`, and `choice`, `note`, `comment` where they apply. `comment` is the owner's typed note on a decision (plain text, 1 to 2000 characters after trimming), allowed on `decide` and on `note`, the type for a note sent alone: it settles nothing, never blocks the card and is left out of `requests` (the newest one per open decision is in `notes`) |

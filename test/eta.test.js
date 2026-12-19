@@ -151,3 +151,19 @@ test('a local task: build and review only, no gate, merge, MAIN or deploy (0.2.4
   assert.deepEqual(kinds(r), ['build', 'review']);
   assert.equal(eta([{ id: 'TASK-2', step: 2, state: 'wait', local: true }]).idle, true, 'a local task waiting to be marked Done has nothing left to time');
 });
+
+test('a local chain longer than the shipped ones does not get the MAIN and Deploy tail on top (0.2.42)', () => {
+  // local: Opus build (13) + review (2) = 15; shipped: waits for the MAIN gate (10) + deploy (3) = 13
+  const local = { ...agentRow('TASK-1', { model: 'opus', progress: 0, startedMin: 0 }), local: true };
+  const shipped = { id: 'TASK-2', step: 4, state: 'wait' };
+  const r = eta([local, shipped]);
+  assert.equal(r.minutes, 15, 'max(local 15, shipped 13), not 15 + 13');
+  assert.equal(r.chain, 'TASK-1');
+  assert.deepEqual(kinds(r), ['build', 'review']);
+  assert.deepEqual(r.chains, [{ id: 'TASK-1', minutes: 15 }, { id: 'TASK-2', minutes: 13 }]);
+  assert.ok(r.hi <= 15 * 1.3 + 0.1, `hi ${r.hi} has no tail either`);
+  // a shipped chain that is longer still decides, with its tail
+  const long = eta([{ ...agentRow('TASK-1', { model: 'sonnet', progress: 0, startedMin: 0 }), local: true }, shipped]);
+  assert.equal(long.minutes, 13);
+  assert.deepEqual(kinds(long), ['main', 'deploy']);
+});

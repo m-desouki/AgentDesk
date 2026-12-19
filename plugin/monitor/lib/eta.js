@@ -95,20 +95,25 @@ const computeEta = ({ rows, durations, timing, now = Date.now(), load, highLoad 
   const nominal = (s) => s.remaining;
   const low = (s) => s.remaining * (1 - spread(s));
   const high = (s) => s.remaining * (1 + spread(s));
+  // (0.2.42) A local chain ends at its review: the MAIN gate and the deploy tail come only after the shipped chains. Adding the tail
+  // to the longest chain, local or not, put a local task's build+review in front of a MAIN gate it never waits for.
+  const tailOf = (chain) => (chain.local ? [] : tail);
+  const total = (chain, pick) => sum(chain.stages, pick) + sum(tailOf(chain), pick);
   let critical = null;
   for (const chain of chains) {
-    const mid = sum(chain.stages, nominal);
+    const mid = total(chain, nominal);
     if (!critical || mid > critical.mid) critical = { chain, mid };
   }
-  const lo = Math.max(...chains.map((c) => sum(c.stages, low))) + sum(tail, low);
-  const hi = Math.max(...chains.map((c) => sum(c.stages, high))) + sum(tail, high);
-  const minutes = critical.mid + sum(tail, nominal);
+  const lo = Math.max(...chains.map((c) => total(c, low)));
+  const hi = Math.max(...chains.map((c) => total(c, high)));
+  const minutes = critical.mid;
+  const criticalStages = [...critical.chain.stages, ...tailOf(critical.chain)];
 
   const running = critical.chain.stages.find((s) => s.running) || null;
   const overdue = chains.some((c) => c.stages.some((s) => s.running && s.over));
   // Nothing runs at all (every live row waits between two stages): a finish time would only move forward and read as a promise.
   // waiting names the stage that has to start first (the critical chain's next stage, else the full gate or the deploy after it).
-  const nextStage = critical.chain.stages[0] || tail[0] || null;
+  const nextStage = criticalStages[0] || null;
   const waiting = live.some((row) => row.state === 'run') || !nextStage ? '' : nextStage.kind;
 
   // Confidence 1..3: the past runs behind the agent stage of the critical chain, less one for a stage that has barely begun and one
@@ -133,8 +138,8 @@ const computeEta = ({ rows, durations, timing, now = Date.now(), load, highLoad 
     overdue, learned: !!learned, waiting,
     confidence: { level, samples: n, progress, load: Number.isFinite(five) ? five : null },
     chain: critical.chain.id,
-    stages: [...critical.chain.stages, ...tail].map((s) => ({ kind: s.kind, id: s.id || '', model: s.model || '', minutes: round1(s.remaining), running: !!s.running, over: !!s.over, ...(s.covers ? { covers: s.covers } : {}) })),
-    chains: chains.map((c) => ({ id: c.id, minutes: round1(sum(c.stages, nominal) + sum(tail, nominal)) })),
+    stages: criticalStages.map((s) => ({ kind: s.kind, id: s.id || '', model: s.model || '', minutes: round1(s.remaining), running: !!s.running, over: !!s.over, ...(s.covers ? { covers: s.covers } : {}) })),
+    chains: chains.map((c) => ({ id: c.id, minutes: round1(total(c, nominal)) })),
   };
 };
 

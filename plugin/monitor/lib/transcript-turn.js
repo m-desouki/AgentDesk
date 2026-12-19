@@ -60,14 +60,22 @@ const lastAssistantTextOf = (entries) => {
   return '';
 };
 
-// <task-notification> blocks in the text: { taskId, status, exitCode } per background task (the last one wins).
+// <task-notification> blocks in the text: { taskId, status, exitCode, at } per background task (the last one wins).
 const INSIDE = '(?:(?!</task-notification>|<task-id>)[\\s\\S])'; // never runs into the next notification
 const NOTIFICATION = new RegExp(`<task-id>([\\w-]+)</task-id>${INSIDE}{0,1500}?<status>(\\w+)</status>(?:${INSIDE}{0,600}?exit code (-?\\d+))?`, 'g');
+// the transcript holds the notification as a JSON string: newlines and quotes are escaped there
+const unescape = (text) => String(text).replace(/\\n/g, '\n').replace(/\\"/g, '"');
+const ENTRY_TIME = /"timestamp"\s*:\s*"([^"]+)"/;
 const taskNotifications = (text) => {
   const found = new Map();
-  // the transcript holds the notification as a JSON string: newlines and quotes are escaped there
-  const plain = String(text).replace(/\\n/g, '\n').replace(/\\"/g, '"');
-  for (const match of plain.matchAll(NOTIFICATION)) found.set(match[1], { taskId: match[1], status: match[2], exitCode: match[3] === undefined ? null : Number(match[3]) });
+  for (const match of unescape(text).matchAll(NOTIFICATION)) found.set(match[1], { taskId: match[1], status: match[2], exitCode: match[3] === undefined ? null : Number(match[3]), at: '' });
+  // (0.2.42) at: the time of the transcript entry that carries the notification, so a job closed at the next hook event ends
+  // when its shell reported, not when the hook ran. Each transcript entry is one line; text without entries keeps at ''.
+  for (const line of String(text).split('\n')) {
+    const time = ENTRY_TIME.exec(line);
+    if (!time || !Date.parse(time[1])) continue;
+    for (const match of unescape(line).matchAll(NOTIFICATION)) if (found.has(match[1])) found.get(match[1]).at = time[1];
+  }
   return found;
 };
 

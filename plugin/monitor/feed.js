@@ -7,6 +7,7 @@
 const crypto = require('crypto');
 require('./lib/config').loadConfigOrExit('feed');
 const { postFeedEntry } = require('./lib/archive-feed');
+const { redact } = require('./lib/redact');
 
 const KINDS = ['info', 'done', 'warn', 'need'];
 const MAX_TEXT = 300;
@@ -39,7 +40,8 @@ if (tail) {
   }
   process.exit(0);
 }
-const given = words.join(' ').trim();
+// (0.2.42) a feed line is shown on the page and kept for good: a token pasted into it is masked before it is posted
+const given = redact(words.join(' ').trim().slice(0, 4000), { prose: true });
 if (!given) fail('usage: node monitor/feed.js "<message>" [--kind info|done|warn|need] [--ref TASK-n|decision-n] [--truncate]');
 const chars = [...given];
 if (chars.length > MAX_TEXT && !truncate) fail(`the text is ${chars.length} characters, ${chars.length - MAX_TEXT} over the feed's limit of ${MAX_TEXT}: nothing was posted. Shorten it, or pass --truncate to cut it to ${MAX_TEXT} characters ending in "…"`);

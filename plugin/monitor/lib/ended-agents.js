@@ -84,6 +84,18 @@ const endReasonOf = (agent, root, now) => {
   return '';
 };
 
+// (0.2.42) When the agent really stopped: the transcript's last write or the row's lastActivity, whichever is later. The sweep
+// runs up to an hour after that, and stamping its own time as endedAt stretched every duration and median built on it.
+// Never before the start, never after now; 0 when there is no trail (the caller keeps now).
+const lastActiveAtOf = (agent, root, now) => {
+  const file = transcriptOf(agent, root);
+  let mtime = 0;
+  if (file) { try { mtime = fs.statSync(file).mtimeMs; } catch { mtime = 0; } }
+  const at = Math.max(mtime, timeOf(agent.lastActivity));
+  if (!at) return 0;
+  return Math.min(now, Math.max(at, timeOf(agent.startedAt)));
+};
+
 const isOpenRow = (agent) => agent && agent.status === 'working' && !/^deploy-/.test(String(agent.id || ''));
 
 // Closes the ended rows in agents.json; returns their ids. Reads first and locks only when there is something to close.
@@ -95,21 +107,23 @@ const closeEndedAgents = ({ stateDir, root, now = Date.now() }) => {
   for (const [id, agent] of Object.entries(agents)) {
     if (!isOpenRow(agent)) continue;
     const reason = endReasonOf(agent, root, now);
-    if (reason) reasons.set(id, reason);
+    if (reason) reasons.set(id, { reason, endedMs: lastActiveAtOf(agent, root, now) || now });
   }
   if (!reasons.size) return [];
   const closed = [];
   const at = new Date(now).toISOString();
   updateJson(file, (current) => {
-    for (const [id, reason] of reasons) {
+    for (const [id, { reason, endedMs }] of reasons) {
       if (!isOpenRow(current[id])) continue; // closed meanwhile: that verdict stays
       const { waitingBackground: _waiting, ...row } = current[id];
-      if (reason === 'handback') { current[id] = { ...row, status: 'done', endedBy: 'transcript-handback', endReason: reason, endedAt: at, updatedAt: at }; closed.push(id); continue; }
-      current[id] = { ...row, status: 'stopped', endedBy: `transcript-${reason}`, endReason: reason, endedAt: at, updatedAt: at };
+      // endedAt: when it stopped working; updatedAt: when the monitor learned it (the sweep).
+      const endedAt = new Date(endedMs).toISOString();
+      if (reason === 'handback') { current[id] = { ...row, status: 'done', endedBy: 'transcript-handback', endReason: reason, endedAt, updatedAt: at }; closed.push(id); continue; }
+      current[id] = { ...row, status: 'stopped', endedBy: `transcript-${reason}`, endReason: reason, endedAt, updatedAt: at };
       closed.push(id);
     }
   });
   return closed;
 };
 
-module.exports = { closeEndedAgents, endReasonOf, transcriptOf, lastEntryOf, ENDED_QUIET_MS, SILENT_QUIET_MS };
+module.exports = { closeEndedAgents, endReasonOf, lastActiveAtOf, transcriptOf, lastEntryOf, ENDED_QUIET_MS, SILENT_QUIET_MS };

@@ -184,6 +184,9 @@ test('the command in hooks.json: no node process for a Bash call without "kill" 
   const refused = viaShell('pkill -f "chrome" && echo \'it\\\'s done\'');
   assert.equal(refused.status, 0, refused.stderr);
   assert.equal(JSON.parse(refused.stdout).hookSpecificOutput.permissionDecision, 'deny');
+  // `fuser -k` has no "kill" in it: the shell filter lets it through to the hook too (0.2.42)
+  const byPort = viaShell('fuser -k 3000/tcp');
+  assert.equal(JSON.parse(byPort.stdout || '{}').hookSpecificOutput?.permissionDecision, 'deny', byPort.stderr);
   // a plugin root that does not exist would make node fail loudly: an ordinary command never gets that far
   const ordinary = viaShell('npm test', { CLAUDE_PLUGIN_ROOT: '/nonexistent' });
   assert.deepEqual([ordinary.status, ordinary.stdout, ordinary.stderr], [0, '', '']);
@@ -220,4 +223,37 @@ test('the gate itself: a plain kill of verify.js stops it cleanly, SIGKILL is re
   for (const command of ['kill -9 100', 'kill -KILL 100', 'kill -SIGKILL 100', 'kill -s KILL 100', 'kill -n 9 100', 'kill -sKILL 100', 'kill -n9 100', 'kill -sigkill 100', 'kill --signal KILL 100', 'kill --signal=9 100', 'bash -c "kill -9 100"']) {
     assert.match(verdict(command).join('\n'), /SIGKILL\) of the gate's verify\.js pid 100/, command);
   }
+});
+
+test('(0.2.42) SIGKILL of the gate\'s verify.js by pattern, by group or through a finder is refused; a plain kill of it is not', () => {
+  for (const command of [
+    'pkill -9 -f verify.js', 'pkill -KILL -f "monitor/verify.js"', 'pkill -SIGKILL -f verify.js', 'pkill --signal KILL -f verify.js', 'pkill --signal=9 -f verify.js',
+    'kill -9 -100', 'kill -KILL -- -100', 'kill -9 $(pgrep -f verify.js)', 'pgrep -f verify.js | xargs kill -9', 'kill -s KILL `pgrep -f "monitor/verify"`',
+  ]) assert.match(verdict(command).join('\n'), /SIGKILL.*(?:verify\.js|process group 100)/, command);
+  // without a process list the pattern is tried against what a gate's command line looks like
+  assert.notDeepEqual(verdict('pkill -9 -f verify.js', []), []);
+  allowed('pkill -f verify.js');
+  allowed('pkill -TERM -f verify.js');
+  allowed('kill $(pgrep -f verify.js)');
+  allowed('pgrep -f verify.js | xargs kill');
+  allowed('kill -- -100'); // SIGTERM to the gate's group: verify.js takes its tree down
+  allowed('pkill -9 -f qa-fixture-server.js'); // SIGKILL of the agent's own process
+});
+
+test('(0.2.42) a kill by port is refused while a gate runs: the guard cannot see whose port it is', () => {
+  for (const command of ['lsof -ti:3000 | xargs kill', 'lsof -t -i :4100 | xargs kill -9', 'kill $(lsof -ti tcp:3000)', 'kill -9 `lsof -t -i:3000`', 'fuser -k 3000/tcp', 'fuser -kn tcp 3000', 'bash -c "lsof -ti:3000 | xargs kill"']) {
+    assert.match(verdict(command).join('\n'), /kills by port/, command);
+  }
+  assert.match(verdict('fuser -k 3000/tcp', []).join('\n'), /kills by port/, 'also without a process list');
+  assert.equal(guard.mentionsKill('fuser -k 3000/tcp'), true);
+  allowed('lsof -ti:3000'); // looking is not killing
+  allowed('fuser 3000/tcp');
+  allowed('lsof -p 300 | grep cwd && kill 300');
+});
+
+test('(0.2.42) lsof only counts as a kill by port when it prints bare pids (-t): looking at a port and then killing your own pid is allowed', () => {
+  allowed('lsof -i :3000; kill 500');
+  allowed('lsof -nP -iTCP:3000 -sTCP:LISTEN; kill $PID');
+  blocked('lsof -ti:3000 | xargs kill');
+  blocked('kill $(lsof -t -i :3000)');
 });

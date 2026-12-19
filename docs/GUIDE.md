@@ -426,7 +426,7 @@ agentdesk janitor --claim <pid | simulator udid> [--note "who"]
 
 Every rule is in [JANITOR.md](JANITOR.md).
 
-**Kill guard.** A hook reads every Bash command of the session and its agents. While a gate of this project runs, it refuses a command that would kill the gate's processes: `pkill` or `killall` by a generic name (`chrome`, `node`), `kill` of a pid in the gate's process tree, `kill -1`. A kill of the agent's own process, or any kill when no gate runs, is never refused. Refusals are logged to `logs/kill-guard.log`. `gate.killGuard` can be `block` (default), `warn` or `off`. It reads command text only, so it is a guard against mistakes, not a security boundary.
+**Kill guard.** A hook reads every Bash command of the session and its agents. While a gate of this project runs, it refuses a command that would kill the gate's processes: `pkill` or `killall` by a generic name (`chrome`, `node`), `kill` of a pid in the gate's process tree, `kill -1`, SIGKILL of the gate's own verify.js (a plain kill of it stops the gate cleanly), and any kill by port (`lsof -ti:PORT | xargs kill`, `fuser -k`). A kill of the agent's own process, or any kill when no gate runs, is never refused. Refusals are logged to `logs/kill-guard.log`. `gate.killGuard` can be `block` (default), `warn` or `off`. It reads command text only, so it is a guard against mistakes, not a security boundary.
 
 **Checkout guard.** While a gate holds a checkout, a hook refuses `git checkout`, `switch`, `reset --hard` (also `--merge`, `--keep`), `merge`, `rebase` and `pull` in that checkout or a folder inside it, following `cd` and `git -C` in the same command. Other checkouts and read-only git commands are never refused; the refusal suggests `git show`, `git diff` or a separate worktree. Refusals are logged to `logs/checkout-guard.log`. `gate.checkoutGuard` can be `block` (default), `warn` or `off`. Same limit as the kill guard: it reads command text only.
 
@@ -454,11 +454,11 @@ The plugin registers these hooks. All of them do nothing in a project without `.
 | `PostToolUse` | `Agent\|Task\|SendMessage` | Links the launch to the agent id for certain, and corrects the row when two agents of one type started together. For `SendMessage`: when the answer says a finished agent was resumed, its row goes back to working |
 | `PostToolUseFailure` | `Agent\|Task` | The launch failed: the row is closed as failed |
 | `SubagentStop` | all | The agent finished: the row becomes `done` with a one-line last message. Background "ticks" with an empty agent type are ignored |
-| `PreToolUse` | `Bash` | The kill guard ([section 7](#7-the-janitor-and-the-kill-guard)). The hook script only starts when the command text contains `kill` |
+| `PreToolUse` | `Bash` | The kill guard ([section 7](#7-the-janitor-and-the-kill-guard)). The hook script only starts when the command text contains `kill` or `fuser` |
 
 What hooks cannot know: an agent that failed without the tool reporting it, or one you cancelled with Esc. The coordinator marks those with `monitor_agent`. A `working` row with no update for 45 minutes shows as "no updates", and after 6 hours the janitor treats it as abandoned.
 
-The role is guessed from the agent type and description (a reviewer when they mention review, a planner for plan, otherwise a builder). Put the task id first in the description (`TASK-12 fix the filter`) so the row lands on the right task.
+The role comes from a tag in the description when there is one: `[review]`, `[plan]`, `[exec]` or `[research]` (`TASK-12 [review] second pass`; the tag leaves the note, like `[~60m]`). Otherwise from the word that opens the description after the task id (`TASK-12 review the diff` is a reviewer, `TASK-12 fix the review findings` a builder), then from the agent type (`code-reviewer`, `Plan`, `Explore`), otherwise a builder. Put the task id first in the description (`TASK-12 fix the filter`) so the row lands on the right task.
 
 ## 10. The state folder, file by file
 

@@ -11,4 +11,4 @@ const jobHost = (a, remoteHosts = []) => {
   const command = String(a.command || '');
   return REMOTE_COMMAND.test(command) || mentionsHost(command, remoteHosts) ? 'server' : 'local';
 };
-module.exports = { jobHost };
+module.exports = { jobHost, isJob };

@@ -284,6 +284,24 @@ test('SG13: the shell\'s task notification in the transcript settles the row at 
   assert.match(fs.readFileSync(path.join(project.stateDir, 'feed.jsonl'), 'utf8'), /فشل: الفحص الكامل للفرع الرئيسي/);
 });
 
+test('SG13b: a job settled at a later hook event ends when its notification arrived, not at the hook time (0.2.42)', () => {
+  const project = makeProject();
+  aliveWatcher(project);
+  fire(project, bash('npm run deploy -- deploy 1a2b3c4', { backgroundTaskId: 'bglate' }));
+  const reported = new Date(Date.now() - 40 * 60 * 1000).toISOString();
+  const file = path.join(project.root, 'transcript.jsonl');
+  const agentsPath = path.join(project.stateDir, 'agents.json');
+  const started = readJson(agentsPath);
+  started['deploy-1a2b3c4'].startedAt = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+  fs.writeFileSync(agentsPath, JSON.stringify(started));
+  fs.writeFileSync(file, `${JSON.stringify({ type: 'user', timestamp: reported, message: { role: 'user', content: notification('bglate', 'completed', 0) } })}\n`);
+  fire(project, { hook_event_name: 'UserPromptSubmit', transcript_path: file });
+  const row = readJson(agentsPath)['deploy-1a2b3c4'];
+  assert.equal(row.status, 'done');
+  assert.equal(row.endedAt, reported, 'endedAt is the notification entry time');
+  assert.ok(Date.now() - Date.parse(row.updatedAt) < 60 * 1000, 'updatedAt is the hook time');
+});
+
 test('SG14: TaskStop on the job\'s shell closes its row through the agent recorder', () => {
   const project = makeProject();
   fire(project, bash('npm run deploy -- deploy main', { backgroundTaskId: 'bgstop1' }));
@@ -534,4 +552,15 @@ test('SG28: a question inside «…», "…", “…" or backticks is a name, no
     assert.equal(blocked && blocked.decision, 'block', message);
     assert.match(blocked.reason, /monitor_decision_create/, message);
   }
+});
+
+test('SG29: a broken monitor.json is said at every prompt and on stderr; Stop never blocks on it (0.2.42)', () => {
+  const project = makeProject();
+  fs.writeFileSync(project.configFile, '{ "name": "temp", "port": ');
+  const prompt = fire(project, { hook_event_name: 'UserPromptSubmit' });
+  assert.match(contextOf(prompt.output), /monitor\.json is broken, so the monitor records nothing.*not valid JSON/);
+  assert.match(prompt.stderr, /session-guard UserPromptSubmit: /);
+  const stop = fire(project, { hook_event_name: 'Stop', last_assistant_message: 'Shall I go on?' });
+  assert.equal(stop.output, null);
+  assert.match(stop.stderr, /session-guard Stop: /);
 });
