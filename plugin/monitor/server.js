@@ -733,6 +733,8 @@ const readToday = async ({ agents, checks, merges, decisions, usage }) => {
 };
 
 // Timing data for the working-now panel: median durations of finished workers (by role+model) and of gate runs,
+// the same medians split by kind of work (byKind: "role|model|task" for agents bound to a TASK-n, "role|model|side" for the rest: the
+// page's usual time compares a run only with runs of its own kind, issue #2; stage keeps role|model for the stage weights and the ETA),
 // plus which tasks have a gate (verify.js) running right now. Cached briefly; the log scan is the only real cost.
 const GATE_LIVE_MS = 2 * 60 * 1000;
 const MIN_TIMING_SAMPLES = 3; // the same rule as the gate estimate (lib/gate-estimate.js MIN_SAMPLES)
@@ -740,7 +742,7 @@ let timingCache = { at: 0, value: null };
 const median = (xs) => { const s = [...xs].sort((a, b) => a - b); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 const readTiming = (agents) => {
   if (timingCache.value && Date.now() - timingCache.at < 4000) return timingCache.value;
-  const buckets = {}, jobBuckets = {};
+  const buckets = {}, kindBuckets = {}, jobBuckets = {};
   for (const a of Object.values(agents || {})) {
     if (!a || a.status !== 'done' || !a.startedAt || !a.updatedAt) continue;
     const ms = new Date(a.updatedAt) - new Date(a.startedAt);
@@ -752,10 +754,14 @@ const readTiming = (agents) => {
     }
     const key = `${a.role}|${a.model || ''}`;
     (buckets[key] = buckets[key] || []).push(ms);
+    const kindKey = `${key}|${TASK_ID.test(String(a.task || '').toUpperCase()) ? 'task' : 'side'}`;
+    (kindBuckets[kindKey] = kindBuckets[kindKey] || []).push(ms);
   }
   // A median of one or two runs is no usual time: one quick run made every later one "late" by 10x (bug report 2026-11-26, 4)
   const stage = {};
   for (const [k, v] of Object.entries(buckets)) if (v.length >= MIN_TIMING_SAMPLES) stage[k] = { n: v.length, ms: Math.round(median(v)) };
+  const byKind = {};
+  for (const [k, v] of Object.entries(kindBuckets)) if (v.length >= MIN_TIMING_SAMPLES) byKind[k] = { n: v.length, ms: Math.round(median(v)) };
   const job = {};
   for (const [k, v] of Object.entries(jobBuckets)) if (v.length >= MIN_TIMING_SAMPLES) job[k] = { n: v.length, ms: Math.round(median(v)) };
   const logsDir = path.join(STATE_DIR, 'logs');
@@ -782,7 +788,7 @@ const readTiming = (agents) => {
     else if (closing) gateDurations.push(Number(closing[1]) * 1000);
     else if (Date.now() - x.mtime < GATE_LIVE_MS) gateRunning[x.f.replace(/\.log$/i, '').toUpperCase()] = new Date(x.birth && x.mtime - x.birth < 20 * 60 * 1000 ? x.birth : x.mtime).toISOString();
   });
-  const value = { stage, job, gate: { n: gateDurations.length, ms: gateDurations.length >= MIN_TIMING_SAMPLES ? Math.round(median(gateDurations)) : 0 }, gateRunning };
+  const value = { stage, byKind, job, gate: { n: gateDurations.length, ms: gateDurations.length >= MIN_TIMING_SAMPLES ? Math.round(median(gateDurations)) : 0 }, gateRunning };
   timingCache = { at: Date.now(), value };
   return value;
 };
@@ -802,8 +808,10 @@ const stillWorksAfterMerge = (a, now = Date.now()) => !!a.waitingBackground || n
 // parked for days (waiting on testers) or left after its last agent read as running work.
 const PIPE_IDLE_MS = 6 * 60 * 60 * 1000;
 // What an agent reported about its own progress: a whole number 0-100 and a short line; anything else in the file is left out.
+// expectedMs: the time the coordinator set for this run, whole minutes from 1 to 360 (any other value is dropped).
 const reportedProgress = (a) => ({
   ...(Number.isInteger(a.progress) && a.progress >= 0 && a.progress <= 100 ? { progress: a.progress } : {}),
+  ...(Number.isInteger(a.expectedMs) && a.expectedMs >= 60000 && a.expectedMs <= 360 * 60000 && a.expectedMs % 60000 === 0 ? { expectedMs: a.expectedMs } : {}),
   ...(typeof a.step === 'string' && a.step.trim() ? { step: a.step.trim().slice(0, 80) } : {}),
 });
 // A finished side-work agent stays on its card for 3 minutes: the report step for the first minute, then handed over.

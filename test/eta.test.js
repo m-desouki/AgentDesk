@@ -128,3 +128,20 @@ test('with nothing running the answer says which step it waits for, so the page 
   assert.equal(eta([agentRow('TASK-1', { model: 'fable', startedMin: 2 }), ...merged]).waiting, '', 'one running agent is enough');
   assert.equal(eta([]).waiting, undefined, 'idle answers stay as they were');
 });
+
+test('issue #2: the running stage uses the agent\'s set time; a stage still to come and the scheduler durations do not', () => {
+  const plainRow = agentRow('TASK-1', { model: 'fable', startedMin: 10 });
+  const setRow = { ...plainRow, agent: { ...plainRow.agent, expectedMs: 60 * MIN } };
+  const before = eta([plainRow]).stages.find((s) => s.kind === 'build');
+  const after = eta([setRow]).stages.find((s) => s.kind === 'build');
+  assert.deepEqual([before.minutes, before.over], [1.2, true], 'past the 8-minute median: 15% of it left, overdue');
+  assert.deepEqual([after.minutes, after.over], [50, false], '10 of the 60 set minutes');
+  assert.equal(eta([setRow]).overdue, false);
+  for (const bad of [0, 61 * 1000, 400 * MIN]) assert.equal(eta([{ ...plainRow, agent: { ...plainRow.agent, expectedMs: bad } }]).stages[0].minutes, 1.2, String(bad));
+  // at the review step the set time belongs to the reviewer that runs; the build is behind it and nothing else changes
+  const review = agentRow('TASK-2', { model: 'sonnet', step: 1, startedMin: 1 });
+  assert.equal(eta([{ ...review, agent: { ...review.agent, expectedMs: 20 * MIN } }]).stages[0].minutes, 19);
+  const { durationsOf } = require('../plugin/monitor/lib/scheduler/inputs');
+  const timing = { stage: { 'executor|opus': { n: 5, ms: 20 * MIN } }, byKind: { 'executor|opus|task': { n: 5, ms: 90 * MIN }, 'executor|opus|side': { n: 5, ms: MIN } } };
+  assert.equal(durationsOf({ timing, gateRuns: {} })['build|opus'], 20, 'the split buckets never feed the scheduler durations');
+});

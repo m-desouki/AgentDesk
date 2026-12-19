@@ -1046,3 +1046,34 @@ test('the clientId of a click: the server takes it once; a retry after a lost an
   assert.deepEqual([bad.status, (await bad.json()).error], [400, 'invalid clientId']);
 });
 
+
+test('issue #2: timing splits each role and model into task and side runs, still leaves jobs out, and the wire passes only a valid expectedMs', async (t) => {
+  const task = `---\nid: TASK-9\ntitle: Work 9\nstatus: In Progress\ncreated_date: '2026-11-19T10:00:00Z'\nlabels: []\n---\n\n## Description\n\nwork\n`;
+  const minutesAgo = (m) => new Date(Date.now() - m * 60000).toISOString();
+  const s = await startServer({}, {
+    extraFiles: { 'backlog/tasks/task-9 - Work-9.md': task },
+    beforeStart: (project) => {
+      fs.mkdirSync(project.stateDir, { recursive: true });
+      const rows = {};
+      const done = (id, minutes, over) => { rows[id] = { id, role: 'executor', model: 'opus', status: 'done', note: id, startedAt: minutesAgo(300 + minutes), updatedAt: minutesAgo(300), ...over }; };
+      [30, 40, 50].forEach((m, i) => done(`exec-task${i + 1}`, m, { task: `TASK-${i + 1}` }));
+      [2, 3, 4].forEach((m, i) => done(`exec-side${i + 1}`, m, { task: i === 2 ? 'decision-4' : '' }));
+      [20, 20, 20].forEach((m, i) => done(`job-gate-x${i}`, m, { kind: 'job', jobKind: 'gate', task: 'TASK-1' }));
+      rows['exec-task9-a'] = { id: 'exec-task9-a', role: 'executor', model: 'opus', status: 'working', task: 'TASK-9', note: 'merge', startedAt: minutesAgo(5), updatedAt: minutesAgo(1), expectedMs: 60 * 60000 };
+      rows['exec-side-live'] = { id: 'exec-side-live', role: 'executor', model: 'opus', status: 'working', task: '', note: 'look around', startedAt: minutesAgo(5), updatedAt: minutesAgo(1), expectedMs: 90000 };
+      fs.writeFileSync(path.join(project.stateDir, 'agents.json'), JSON.stringify(rows));
+    },
+  });
+  t.after(s.stop);
+  const state = await (await fetch(`${s.base}/api/state`)).json();
+  const seconds = (record) => record && [record.n, Math.round(record.ms / 1000)]; // the rows' times are a few ms apart
+  assert.deepEqual(seconds(state.timing.stage['executor|opus']), [6, 17 * 60], 'the role and model median stays for the stage weights and the ETA');
+  assert.deepEqual(seconds(state.timing.byKind['executor|opus|task']), [3, 40 * 60]);
+  assert.deepEqual(seconds(state.timing.byKind['executor|opus|side']), [3, 3 * 60], 'a decision-n is no TASK: side work');
+  assert.equal(Object.keys(state.timing.byKind).length, 2, 'job rows join no bucket');
+  const row = state.pipeline.rows.find((r) => r.id === 'TASK-9');
+  assert.equal(row.agent.expectedMs, 60 * 60000, 'the task row\'s agent carries the set time');
+  const loose = state.pipeline.loose.find((a) => a.id === 'exec-side-live');
+  assert.equal('expectedMs' in loose, false, '90 seconds is not whole minutes: dropped');
+  assert.equal(state.workers.find((w) => w.name === 'exec-task9-a').expectedMs, 60 * 60000);
+});

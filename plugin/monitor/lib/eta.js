@@ -25,6 +25,8 @@ const minutesOf = (durations, key, fallbackKey) => {
   for (const k of [key, fallbackKey]) { const v = num(durations && durations[k]); if (v > 0) return v; }
   return 0;
 };
+// The time the coordinator set for an agent's run (agent.expectedMs: whole minutes, 1 to 360), in minutes; 0 when none.
+const setMinutesOf = (agent) => { const ms = agent && agent.expectedMs; return Number.isInteger(ms) && ms >= MS_MIN && ms <= 360 * MS_MIN && ms % MS_MIN === 0 ? ms / MS_MIN : 0; };
 const agentKey = (kind, model) => `${kind}|${familyOf(model)}`;
 
 // Past runs behind one agent stage (state.timing.stage: "executor|fable": { n, ms }).
@@ -48,7 +50,9 @@ const stageList = (row, durations, now) => {
     // The agent that is on this stage now gives its own model; a stage still to come uses the usual model.
     const agentHere = current && isAgentStage && agent ? agent : null;
     const model = agentHere ? familyOf(agentHere.model) : (s === 1 ? FALLBACK_REVIEW_MODEL : familyOf(agent && agent.model));
-    const expected = isAgentStage ? minutesOf(durations, agentKey(kind, model), `${kind}|${FALLBACK_REVIEW_MODEL}`) : minutesOf(durations, kind);
+    // The running agent's own expected time, when the coordinator set one, wins over the median (it never feeds the medians).
+    const set = agentHere ? setMinutesOf(agentHere) : 0;
+    const expected = set || (isAgentStage ? minutesOf(durations, agentKey(kind, model), `${kind}|${FALLBACK_REVIEW_MODEL}`) : minutesOf(durations, kind));
     if (!(expected > 0)) continue;
     if (!current) { stages.push({ kind, id: row.id, model: isAgentStage ? model : '', expected, remaining: expected, running: false, over: false }); continue; }
     const startedMs = agentHere ? at(agentHere.startedAt) || since : since;

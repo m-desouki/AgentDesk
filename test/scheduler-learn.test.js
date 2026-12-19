@@ -174,8 +174,8 @@ test('agent.js --verdict: only a reviewer row takes it, also after it finished; 
   assert.equal(agents()['rev-1'].verdict, 'changes');
   assert.equal(runScript(project, 'agent.js', ['rev-1', '--verdict', 'pass']).status, 0);
   assert.equal(agents()['rev-1'].verdict, 'pass');
-  // a progress report on the same row leaves the verdict alone
-  assert.equal(runScript(project, 'agent.js', ['rev-1', '--progress', '50']).status, 0);
+  // a progress report on the finished row is refused and leaves the verdict alone
+  assert.equal(runScript(project, 'agent.js', ['rev-1', '--progress', '50']).status, 1);
   assert.equal(agents()['rev-1'].verdict, 'pass');
   const viaTool = await callTool(project, 'monitor_review_verdict', { task: 'TASK-7', verdict: 'changes' });
   assert.equal(viaTool.result.isError, undefined, JSON.stringify(viaTool.result));

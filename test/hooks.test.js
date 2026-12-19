@@ -417,3 +417,36 @@ test('R1: research, inspection and mockup agents get the researcher role; a buil
   assert.equal(strings.ar.role.researcher, 'باحث');
   assert.ok(strings.en['who.verb'].researcher && strings.en.role.researcher);
 });
+
+test('issue #2: a [~Nm] tag in the description becomes the run\'s expected time and leaves the note; a malformed tag stays', () => {
+  const project = makeProject();
+  fire(project, launch('tool-x1', 'TASK-9 [~60m] merge three branches'));
+  fire(project, start('agent-exp0001'));
+  const rowOf = (agentId) => Object.values(agentsOf(project)).find((row) => row.agentId === agentId);
+  assert.deepEqual([rowOf('agent-exp0001').expectedMs, rowOf('agent-exp0001').note, rowOf('agent-exp0001').task], [60 * 60000, 'TASK-9 merge three branches', 'TASK-9']);
+  fire(project, launch('tool-x2', 'TASK-10 quick check [~5 m]'));
+  fire(project, start('agent-exp0002'));
+  assert.deepEqual([rowOf('agent-exp0002').expectedMs, rowOf('agent-exp0002').note], [5 * 60000, 'TASK-10 quick check']);
+  // a long description: the tag is read before the note is clipped
+  fire(project, launch('tool-x3', `TASK-11 ${'word '.repeat(60)}[~90m]`));
+  fire(project, start('agent-exp0003'));
+  assert.equal(rowOf('agent-exp0003').expectedMs, 90 * 60000);
+  assert.doesNotMatch(rowOf('agent-exp0003').note, /\[~/);
+  for (const [n, description] of [[4, 'TASK-12 [~0m] none'], [5, 'TASK-13 [~400m] too long'], [6, 'TASK-14 [~2h] hours'], [7, 'TASK-15 [~1.5m] part']]) {
+    fire(project, launch(`tool-x${n}`, description));
+    fire(project, start(`agent-exp000${n}`));
+    const row = rowOf(`agent-exp000${n}`);
+    assert.deepEqual([row.expectedMs, row.note], [undefined, description], description);
+  }
+});
+
+test('issue #2: a resumed run starts without the expected time of the last one', () => {
+  const project = makeProject();
+  fire(project, launch('tool-r1', 'TASK-12 [~30m] build the thing'));
+  fire(project, start('agent-rexp001'));
+  assert.equal(Object.values(agentsOf(project))[0].expectedMs, 30 * 60000);
+  fire(project, stop('agent-rexp001', 'done'));
+  fire(project, sendMessage('agent-rexp001', resumed('agent-rexp001')));
+  const [row] = Object.values(agentsOf(project));
+  assert.deepEqual([row.status, row.expectedMs], ['working', undefined]);
+});

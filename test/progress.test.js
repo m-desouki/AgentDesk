@@ -95,3 +95,74 @@ test('P-restart: a finished id started again by `agent.js` loses its stale lastA
   const row = JSON.parse(fs.readFileSync(file, 'utf8'))['rs-1'];
   assert.ok(!('lastActivity' in row) && !('inTool' in row) && !('stallNoticeFor' in row));
 });
+
+test('issue #2: agent.js --expect sets the run\'s expected time through the same selectors as --progress, and refuses anything but 1-360 whole minutes', () => {
+  const project = makeProject();
+  assert.equal(runScript(project, 'agent.js', ['exec-9', 'executor', 'working', 'TASK-9', 'Merge the branches', '--model', 'opus']).status, 0);
+  assert.equal(runScript(project, 'agent.js', ['side-9', 'researcher', 'working', '', 'Read the docs']).status, 0);
+  const byId = runScript(project, 'agent.js', ['exec-9', '--expect', '60']);
+  assert.equal(byId.status, 0, byId.stderr);
+  assert.match(byId.stdout, /exec-9: expected 60m/);
+  assert.deepEqual([agentsOf(project)['exec-9'].expectedMs, agentsOf(project)['exec-9'].progress, agentsOf(project)['exec-9'].note], [60 * 60000, undefined, 'Merge the branches']);
+  assert.equal(runScript(project, 'agent.js', ['--task', 'TASK-9', '--expect=45', '--progress', '20']).status, 0);
+  assert.deepEqual([agentsOf(project)['exec-9'].expectedMs, agentsOf(project)['exec-9'].progress], [45 * 60000, 20]);
+  assert.equal(runScript(project, 'agent.js', ['--match', 'the docs', '--expect', '1']).status, 0);
+  assert.equal(agentsOf(project)['side-9'].expectedMs, 60000);
+  const file = path.join(project.stateDir, 'agents.json');
+  fs.writeFileSync(file, JSON.stringify({ ...agentsOf(project), 'side-9': { ...agentsOf(project)['side-9'], agentId: 'h-77' } }));
+  assert.equal(runScript(project, 'agent.js', ['--agent', 'h-77', '--expect', '360']).status, 0);
+  assert.equal(agentsOf(project)['side-9'].expectedMs, 360 * 60000);
+  const snapshot = JSON.stringify(agentsOf(project));
+  for (const value of ['0', '361', '4.5', '-5', 'soon', '1e2']) {
+    const refused = runScript(project, 'agent.js', ['exec-9', '--expect', value]);
+    assert.equal(refused.status, 1, value);
+    assert.match(refused.stderr, /invalid --expect/, value);
+  }
+  assert.match(runScript(project, 'agent.js', ['--expect', '30']).stderr, /exactly one of/);
+  assert.equal(JSON.stringify(agentsOf(project)), snapshot);
+  // the full form takes it too; a new run of the same id starts without it
+  assert.equal(runScript(project, 'agent.js', ['exec-9', 'executor', 'working', 'TASK-9', 'Merge', '--expect', '90']).status, 0);
+  assert.equal(agentsOf(project)['exec-9'].expectedMs, 90 * 60000);
+  assert.equal(runScript(project, 'agent.js', ['exec-9', 'executor', 'done', 'TASK-9', 'Merged']).status, 0);
+  assert.equal(runScript(project, 'agent.js', ['exec-9', 'executor', 'working', 'TASK-9', 'Again']).status, 0);
+  assert.equal(agentsOf(project)['exec-9'].expectedMs, undefined);
+});
+
+test('issue #2: monitor_progress and monitor_agent take expectedMinutes; the wire passes a valid expectedMs and drops the rest', async () => {
+  const project = makeProject();
+  runScript(project, 'agent.js', ['exec-4', 'executor', 'working', 'TASK-4', 'Build']);
+  const onlyExpected = await callTool(project, 'monitor_progress', { task: 'TASK-4', expectedMinutes: 50 });
+  assert.equal(onlyExpected.result.isError, undefined, JSON.stringify(onlyExpected.result));
+  assert.deepEqual([agentsOf(project)['exec-4'].expectedMs, agentsOf(project)['exec-4'].progress], [50 * 60000, undefined]);
+  const nothing = await callTool(project, 'monitor_progress', { task: 'TASK-4' });
+  assert.equal(nothing.result.isError, true);
+  const outOfRange = await callTool(project, 'monitor_progress', { id: 'exec-4', expectedMinutes: 900 });
+  assert.equal(outOfRange.result.isError, true);
+  assert.equal(agentsOf(project)['exec-4'].expectedMs, 50 * 60000);
+  const viaAgent = await callTool(project, 'monitor_agent', { id: 'exec-4', role: 'executor', status: 'working', expectedMinutes: 75 });
+  assert.equal(viaAgent.result.isError, undefined, JSON.stringify(viaAgent.result));
+  assert.equal(agentsOf(project)['exec-4'].expectedMs, 75 * 60000);
+
+  const server = fs.readFileSync(path.join(MONITOR_DIR, 'server.js'), 'utf8');
+  const from = server.indexOf('const reportedProgress =');
+  const reportedProgress = new Function(`${server.slice(from, from + server.slice(from).indexOf('\n});') + 4)}; return reportedProgress;`)();
+  assert.deepEqual(reportedProgress({ expectedMs: 60 * 60000 }), { expectedMs: 60 * 60000 });
+  for (const bad of [0, 30000, 361 * 60000, '3600000', 90000.5, null]) assert.deepEqual(reportedProgress({ expectedMs: bad }), {}, String(bad));
+});
+
+test('agent.js --expect and --progress on a finished row change nothing (updatedAt stays), on a working row they still apply', () => {
+  const project = makeProject();
+  assert.equal(runScript(project, 'agent.js', ['fin-1', 'executor', 'working', 'TASK-5', 'Build']).status, 0);
+  assert.equal(runScript(project, 'agent.js', ['fin-1', 'executor', 'done', 'TASK-5']).status, 0);
+  const before = JSON.stringify(agentsOf(project));
+  for (const args of [['fin-1', '--expect', '30'], ['fin-1', '--progress', '50'], ['--agent', 'nope', '--progress', '5'], ['fin-1', '--progress', '50', '--expect', '30']]) {
+    const res = runScript(project, 'agent.js', args);
+    assert.notEqual(res.status, 0, args.join(' '));
+  }
+  const refused = runScript(project, 'agent.js', ['fin-1', '--progress', '50']);
+  assert.match(refused.stderr, /not working; nothing changed/);
+  assert.equal(JSON.stringify(agentsOf(project)), before);
+  assert.equal(runScript(project, 'agent.js', ['fin-1', 'executor', 'working', 'TASK-6', 'Again']).status, 0);
+  assert.equal(runScript(project, 'agent.js', ['fin-1', '--progress', '50', '--expect', '30']).status, 0);
+  assert.deepEqual([agentsOf(project)['fin-1'].progress, agentsOf(project)['fin-1'].expectedMs], [50, 30 * 60000]);
+});

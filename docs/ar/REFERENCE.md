@@ -145,8 +145,8 @@
 | `monitor_status` | لا يوجد | المشروع، والرابط، والجذر، ومجلد الحالة، وأرقام المساعدين العاملين، و`openRequests` و`staleRequests` |
 | `monitor_feed` | **`text`**، `kind` (`info`، `done`، `warn`، `need`)، `ref` | تنشر سطر خبر واحدا |
 | `monitor_agents` | لا يوجد | أحدث 40 صفا للمساعدين، والعاملون أولا |
-| `monitor_agent` | **`role`**، **`status`**، `id` أو `agentId`، `task`، `note`، `model` | تصحح صف مساعد أو تكمله: ما لا تستطيع hooks معرفته (فشل، توقف) |
-| `monitor_progress` | **`progress`** (0-100)، وواحد من `id` / `agentId` / `task` / `match`، و`step` | تقدم المساعد كما يبلغ به هو وما يفعله الآن؛ تعرضه الصفحة بدل تقديرها |
+| `monitor_agent` | **`role`**، **`status`**، `id` أو `agentId`، `task`، `note`، `model`، `expectedMinutes` (1-360) | تصحح صف مساعد أو تكمله: ما لا تستطيع hooks معرفته (فشل، توقف) |
+| `monitor_progress` | `progress` (0-100) أو `expectedMinutes` (1-360) أو كلاهما، وواحد من `id` / `agentId` / `task` / `match`، و`step` | تقدم المساعد كما يبلغ به هو وما يفعله الآن؛ تعرضه الصفحة بدل تقديرها. و`expectedMinutes` المدة المتوقعة للتشغيل يحددها المنسق |
 | `monitor_decision_create` | **`title`**، **`summary`**، `options` (`[{label, effect}]`)، `recommend` | تنشئ بطاقة قرار |
 | `monitor_card_details` | **`id`**، **`summary`**، `options`، `recommend`، `title` (للمسودة `DRAFT-n`) | تكتب شرح قرار أو مهمة أو مسودة |
 | `monitor_suggestion_start` | **`id`** (`DRAFT-n`)، `title` | تحول مقترحا إلى مهمة وتعيد `TASK-n` |

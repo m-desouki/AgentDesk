@@ -287,10 +287,14 @@ test('the filled button is the one option the recommendation names; none or seve
 });
 
 // ---- The operations console: the stage bar, usual times and the alerts are plain rules, run here without a browser ----
-const opsLogic = vm.runInNewContext(`${between('/* ops-logic:begin */', '/* ops-logic:end */')}; ({ stageStates, usualMsOf, agentUsualMs, paceOf, computeAlerts, verdictOf })`);
+const opsLogic = vm.runInNewContext(`${between('/* ops-logic:begin */', '/* ops-logic:end */')}; ({ stageStates, usualMsOf, agentUsualMs, agentUsual, rowUsual, usualTip, paceOf, computeAlerts, verdictOf })`);
 const plain = (value) => JSON.parse(JSON.stringify(value)); // the results come from another realm (vm)
 const MIN = 60 * 1000;
-const timing = { stage: { 'executor|fable': { n: 9, ms: 5 * MIN }, 'reviewer|sonnet': { n: 4, ms: 3 * MIN } } };
+// stage: the role|model medians (stage weights, ETA); byKind: the same split into task and side work (the usual time of a run, issue #2)
+const timing = {
+  stage: { 'executor|fable': { n: 9, ms: 5 * MIN }, 'reviewer|sonnet': { n: 4, ms: 3 * MIN } },
+  byKind: { 'executor|fable|task': { n: 6, ms: 5 * MIN }, 'executor|fable|side': { n: 3, ms: 5 * MIN }, 'reviewer|sonnet|task': { n: 4, ms: 3 * MIN } },
+};
 const lanes = { fast: { usualMs: 52000 }, full: { usualMs: 468000 } };
 
 test('stage bar: steps before the current one are done, the current one carries the row\'s state, a finished task is all done', () => {
@@ -316,10 +320,11 @@ test('usual time: build and review from the agents\' record, the two gates from 
   assert.equal(agentUsualMs({ role: 'executor', model: 'fable' }, timing), 5 * MIN);
   assert.equal(agentUsualMs({ role: 'executor' }, timing), 0);
   // 0.2.1: one or two finished runs are no usual time, so no clock turns amber and no row is flagged late on them
-  const thin = { stage: { 'executor|haiku': { n: 2, ms: 38000 } } };
+  const thin = { byKind: { 'executor|haiku|task': { n: 2, ms: 38000 }, 'executor|haiku|side': { n: 2, ms: 38000 } } };
   assert.equal(usualMsOf({ step: 0, state: 'run', agent: { role: 'executor', model: 'haiku' } }, thin, lanes), 0);
   assert.equal(agentUsualMs({ role: 'executor', model: 'haiku' }, thin), 0);
-  assert.equal(agentUsualMs({ role: 'executor', model: 'haiku' }, { stage: { 'executor|haiku': { n: 3, ms: 38000 } } }), 38000);
+  assert.equal(agentUsualMs({ role: 'executor', model: 'haiku' }, { byKind: { 'executor|haiku|side': { n: 3, ms: 38000 } } }), 38000);
+  assert.equal(agentUsualMs({ role: 'executor', model: 'haiku' }, { stage: { 'executor|haiku': { n: 9, ms: 38000 } } }), 0, 'issue #2: the mixed role and model median is never a fallback');
   assert.deepEqual([[4 * MIN, 5 * MIN], [8 * MIN, 5 * MIN], [11 * MIN, 5 * MIN], [11 * MIN, 0]].map(([elapsed, usual]) => paceOf(elapsed, usual)), ['ok', 'over', 'late', 'none']);
 });
 
@@ -1362,7 +1367,7 @@ test('the header load cell shows the 1-minute average, not the 5-minute one', ()
 });
 
 test('background job rows take their usual time from what the job is, never from the role and model median', () => {
-  const { agentUsualMs } = opsLogic;
+  const { agentUsualMs, agentUsual } = opsLogic;
   const job = (jobKind, extra = {}) => ({ id: `job-${jobKind}-x1`, role: 'executor', model: 'fable', kind: 'job', jobKind, ...extra });
   const gateInfo = { lanes, running: [] };
   assert.equal(agentUsualMs(job('gate-main'), timing, gateInfo), 468000, 'a main gate: the full lane');
@@ -1379,7 +1384,9 @@ test('background job rows take their usual time from what the job is, never from
   assert.equal(agentUsualMs(deploy, { ...timing, job: { deploy: { n: 4, ms: 90000 } } }, gateInfo), 90000, 'a deploy: the median of past deploys');
   assert.equal(agentUsualMs(deploy, { ...timing, job: { deploy: { n: 2, ms: 90000 } } }, gateInfo), 0, 'two deploys are no usual time');
   assert.equal(agentUsualMs({ id: 'deploy-ab12', role: 'executor', model: 'fable' }, { ...timing, job: { deploy: { n: 3, ms: 5000 } } }, gateInfo), 5000, 'a deploy row recorded by hand has no jobKind');
-  assert.equal(agentUsualMs({ role: 'executor', model: 'fable' }, timing, gateInfo), 5 * MIN, 'a normal agent row still uses the role and model median');
+  assert.equal(agentUsualMs({ role: 'executor', model: 'fable' }, timing, gateInfo), 5 * MIN, 'a normal agent row still uses the median of its role, model and kind of work');
+  assert.equal(agentUsual(job('gate-main', { expectedMs: 5 * MIN }), timing, gateInfo).ms, 468000, 'a set time never changes a job row (0.2.35)');
+  assert.equal(agentUsual(job('gate-main'), timing, gateInfo).source, 'job');
 });
 
 // ---- A note sent alone from the inbox panel closes the panel like an option click; a failed note keeps it open with its text ----
@@ -1414,4 +1421,76 @@ test('a failed note keeps the panel open with its text', async () => {
     assert.deepEqual(h.docks, []);
     assert.equal(h.noteDrafts.get('decision-1'), 'hello');
   }
+});
+
+// ---- Issue #2: the usual time of a run is the coordinator's set time, else the median of the same role, model AND kind of work ----
+test('usual time: a set time beats history, task and side runs have their own buckets, and a thin bucket gives nothing', () => {
+  const { agentUsual, rowUsual, usualMsOf } = opsLogic;
+  const exec = { role: 'executor', model: 'opus' };
+  const split = { byKind: { 'executor|opus|task': { n: 7, ms: 40 * MIN }, 'executor|opus|side': { n: 12, ms: 3 * MIN } } };
+  // the kind comes from the agent's task, or from the caller (a task row's agent is task work, a side row's is side work)
+  assert.deepEqual(plain(agentUsual({ ...exec, taskId: 'TASK-9' }, split)), { ms: 40 * MIN, source: 'history', n: 7, role: 'executor', model: 'opus', kind: 'task' });
+  assert.equal(agentUsual(exec, split).ms, 3 * MIN, 'no task: side work');
+  assert.equal(agentUsual(exec, split, undefined, 'task').ms, 40 * MIN);
+  assert.equal(rowUsual({ step: 0, state: 'run', agent: exec }, split).ms, 40 * MIN, 'a task row uses the task bucket');
+  // the coordinator's time wins, with the history figure beside it
+  const set = { ...exec, expectedMs: 60 * MIN };
+  assert.deepEqual(plain(rowUsual({ step: 0, state: 'run', agent: set }, split)), { ms: 60 * MIN, source: 'set', role: 'executor', model: 'opus', kind: 'task', historyMs: 40 * MIN, n: 7 });
+  assert.deepEqual(plain(agentUsual(set, {})), { ms: 60 * MIN, source: 'set', role: 'executor', model: 'opus', kind: 'side' }, 'a set time needs no history');
+  for (const bad of [0, 30000, 90000, 361 * MIN, '60', -MIN]) assert.notEqual(agentUsual({ ...exec, expectedMs: bad }, {}).source, 'set', `expectedMs ${bad} is not a set time`);
+  assert.equal(agentUsual({ ...exec, expectedMs: 360 * MIN }, {}).ms, 360 * MIN);
+  // fewer than 3 runs in the matching bucket: nothing, even when the other bucket and the mixed median are full
+  const thin = { stage: { 'executor|opus': { n: 20, ms: 4 * MIN } }, byKind: { 'executor|opus|task': { n: 2, ms: 40 * MIN }, 'executor|opus|side': { n: 18, ms: 3 * MIN } } };
+  assert.deepEqual(plain(rowUsual({ step: 0, state: 'run', agent: exec }, thin)), { ms: 0, source: 'none', role: 'executor', model: 'opus', kind: 'task' });
+  assert.equal(usualMsOf({ step: 0, state: 'run', agent: exec }, thin), 0);
+  assert.equal(agentUsual(exec, { byKind: { 'executor|opus|task': { n: 9, ms: 40 * MIN } } }).ms, 0, 'side work never borrows the task bucket');
+  // the gates of a task row keep their lane
+  assert.deepEqual(plain(rowUsual({ step: 4, state: 'run', gate: 'MAIN' }, split, lanes)), { ms: 468000, source: 'lane' });
+});
+
+test('usual time: the late alert comes at twice the set time and not before; a row with no comparable history raises none', () => {
+  const { computeAlerts } = opsLogic;
+  const at = (minutesAgo) => new Date(NOW - minutesAgo * MIN).toISOString();
+  const lateIds = (rows, timingData = timing) => Array.from(computeAlerts({ rows, timing: timingData, lanes, now: NOW }), (alert) => `${alert.kind}:${alert.id}`);
+  const merge = (minutes, extra = {}) => ({ id: 'TASK-9', step: 0, state: 'run', since: at(minutes), agent: { role: 'executor', model: 'fable', expectedMs: 60 * MIN, ...extra } });
+  // history says 5 minutes; the coordinator said 60: 43 minutes is on time, 119 too, 121 is late
+  assert.deepEqual(lateIds([merge(43)]), []);
+  assert.deepEqual(lateIds([merge(119)]), []);
+  assert.deepEqual(lateIds([merge(121)]), ['late:TASK-9']);
+  // with no set time and no history of its kind: no alert, however long it runs
+  const bare = { id: 'TASK-9', step: 0, state: 'run', since: at(500), agent: { role: 'executor', model: 'opus' } };
+  assert.deepEqual(lateIds([bare], { stage: { 'executor|opus': { n: 30, ms: 3 * MIN } } }), []);
+});
+
+test('usual time: the clock\'s tooltip says where the time comes from, in both languages', () => {
+  const { usualTip, agentUsual } = opsLogic;
+  const clock = (ms) => `${Math.round(ms / MIN)}m`;
+  const say = (lang) => (key, vars) => i18n.translate(lang, key, vars);
+  const split = { byKind: { 'executor|opus|task': { n: 7, ms: 40 * MIN } } };
+  const hist = agentUsual({ role: 'executor', model: 'opus', taskId: 'TASK-9' }, split);
+  assert.equal(usualTip(hist, say('en'), clock), 'usually 40m · median of 7 opus Builder task runs');
+  assert.equal(usualTip(agentUsual({ role: 'executor', model: 'opus', taskId: 'TASK-9', expectedMs: 60 * MIN }, split), say('en'), clock), 'usually 60m · set by the coordinator · past runs median 40m', 'the padding is visible');
+  assert.equal(usualTip(agentUsual({ role: 'executor', model: 'opus', expectedMs: 60 * MIN }, {}), say('en'), clock), 'usually 60m · set by the coordinator');
+  assert.equal(usualTip(agentUsual({ role: 'executor', model: 'opus' }, {}), say('en'), clock), i18n.strings.en.ops.noUsual);
+  const ar = usualTip(hist, say('ar'), clock);
+  assert.ok(ar.includes(i18n.strings.ar['usual.kind.task']) && ar.includes('منفذ') && ar.includes('7'), ar);
+  assert.ok(usualTip(agentUsual({ role: 'executor', model: 'opus', expectedMs: 60 * MIN }, {}), say('ar'), clock).includes(i18n.strings.ar['usual.set']));
+  for (const key of ['usual.set', 'usual.setHistory', 'usual.history', 'usual.kind.task', 'usual.kind.side']) assert.ok(i18n.strings.ar[key] && i18n.strings.en[key], key);
+  // the clock cell takes the resolver's answer: its number for the amber state, its source for the tooltip
+  const script = scriptOf(html);
+  assert.match(script, /const elapsedCell = \(since, usual = NO_USUAL\) => `<span class="ox-el" data-usual="\$\{usual\.ms \|\| 0\}" data-usual-src="\$\{usual\.source \|\| 'none'\}" title="\$\{esc\(`\$\{tx\('pipe\.stepTime'\)\} · \$\{usualTip\(usual, tx, fmtClock\)\}`\)\}"/);
+  assert.doesNotMatch(script, /stageUsualMs/, 'one resolver: the old role and model lookup is gone');
+});
+
+test('usual time: progress and stage weights use the set time; a running stage with a set time is no longer "over" at the median', () => {
+  const { taskProgress, agentProgress } = progressLogic;
+  const since = (minutesAgo) => new Date(NOW - minutesAgo * MIN).toISOString();
+  const row = { step: 0, state: 'run', since: since(30), agent: { role: 'executor', model: 'fable', expectedMs: 60 * MIN } };
+  const p = taskProgress(row, 7, timing, lanes, NOW);
+  assert.equal(p.over, false, '30 of 60 set minutes is not over, though the median is 5');
+  assert.equal(p.estimated, true);
+  assert.equal(taskProgress({ ...row, agent: { ...row.agent, expectedMs: undefined } }, 7, timing, lanes, NOW).over, true, 'without it, the task median of 5 minutes');
+  const side = { role: 'executor', model: 'fable', startedAt: since(12), progress: 40, expectedMs: 20 * MIN };
+  assert.equal(agentProgress(side, 'run', timing, NOW).over, false);
+  assert.equal(agentProgress({ ...side, expectedMs: undefined }, 'run', timing, NOW).over, true);
 });

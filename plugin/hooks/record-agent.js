@@ -154,21 +154,38 @@ const launchesFile = (config) => path.join(config.stateDir, 'hook-launches.json'
 const updateLaunches = (config, mutate) => updateJson(launchesFile(config), mutate, {}, { onCorrupt: 'reset' });
 const agentsFile = (config) => path.join(config.stateDir, 'agents.json');
 
+// The expected time the coordinator gives a run in its description: "TASK-9 [~60m] merge the branches". Whole minutes, 1 to 360.
+// A tag it can read is taken out of the note and kept as expectedMs; a malformed one ("[~0m]", "[~2h]") is ignored and stays in the note.
+const EXPECTED_TAG = /\s*\[~(\d+)\s*m\]/i;
+const MAX_EXPECTED_MIN = 360;
+const isExpectedMs = (ms) => Number.isInteger(ms) && ms >= 60000 && ms <= MAX_EXPECTED_MIN * 60000 && ms % 60000 === 0;
+const expectedTagOf = (description) => {
+  const text = String(description || '');
+  const found = text.match(EXPECTED_TAG);
+  const minutes = found ? Number(found[1]) : 0;
+  if (!(Number.isInteger(minutes) && minutes >= 1 && minutes <= MAX_EXPECTED_MIN)) return { description: text, expectedMs: 0 };
+  return { description: text.replace(EXPECTED_TAG, ' ').replace(/\s+/g, ' ').trim(), expectedMs: minutes * 60000 };
+};
+
 const describeLaunch = (launch, agentType) => {
   const description = launch?.description || agentType || 'agent';
   const task = launch ? launch.task || taskRefOf(launch.description, launch.prompt) : ''; // .prompt: launches saved by an older version
-  return { description, task, role: roleOf(agentType, description), model: launch ? launch.model : '', worktrees: launch && Array.isArray(launch.worktrees) ? launch.worktrees : [] };
+  const expectedMs = launch && isExpectedMs(launch.expectedMs) ? launch.expectedMs : 0;
+  return { description, task, role: roleOf(agentType, description), model: launch ? launch.model : '', worktrees: launch && Array.isArray(launch.worktrees) ? launch.worktrees : [], expectedMs };
 };
 
 const saveLaunch = (config, event) => {
   const input = event.tool_input || {};
   const now = Date.now();
+  // the [~Nm] tag is read before the note is clipped and masked, so a long description cannot cut it in half
+  const tagged = input.description ? expectedTagOf(input.description) : { description: '', expectedMs: 0 };
   updateLaunches(config, (launches) => {
     for (const [id, launch] of Object.entries(launches)) if (!launch || now - Date.parse(launch.at) > LAUNCH_KEEP_MS) delete launches[id];
     launches[event.tool_use_id] = {
       session: event.session_id || '',
       agentType: String(input.subagent_type || ''),
-      description: redact(clip(input.description || firstLine(input.prompt), MAX_NOTE)),
+      description: redact(clip(tagged.description || firstLine(input.prompt), MAX_NOTE)),
+      ...(tagged.expectedMs ? { expectedMs: tagged.expectedMs } : {}),
       // the prompt itself is not kept: only the task id and the worktree names found in it (a brief can hold things that do not belong in a state file)
       task: taskRefOf(input.description, input.prompt),
       worktrees: worktreesNamedIn(config, event, input.description, input.prompt),
@@ -211,7 +228,7 @@ const resume = (config, agentId) => {
     if (!id) return;
     known = true;
     if (agents[id].status === 'working') { delete agents[id].waitingBackground; return; } // woken by its job's notification: it works again
-    const { endedAt: _endedAt, lastMessage: _lastMessage, lastActivity: _lastActivity, inTool: _inTool, ...kept } = agents[id];
+    const { endedAt: _endedAt, lastMessage: _lastMessage, lastActivity: _lastActivity, inTool: _inTool, expectedMs: _expectedMs, ...kept } = agents[id];
     agents[id] = { ...kept, status: 'working', startedAt: now, updatedAt: now, resumedAt: now, resumes: (Number(kept.resumes) || 0) + 1 };
   });
   return known;
@@ -226,13 +243,13 @@ const agentTranscriptOf = (event) => {
 
 const recordStart = (config, event, claimOptions) => {
   const launch = claimLaunch(config, event, claimOptions);
-  const { description, task, role, model, worktrees } = describeLaunch(launch, event.agent_type);
+  const { description, task, role, model, worktrees, expectedMs } = describeLaunch(launch, event.agent_type);
   const now = new Date().toISOString();
   updateJson(agentsFile(config), (agents) => {
     if (findRecordId(agents, event.agent_id)) return;
     const id = recordIdOf(role, task, event.agent_type, event.agent_id, agents);
     const transcript = agentTranscriptOf(event);
-    agents[id] = { id, role, status: 'working', task, note: description, ...(model ? { model } : {}), ...(worktrees.length ? { worktrees } : {}), startedAt: now, updatedAt: now, agentId: event.agent_id, agentType: event.agent_type, session: event.session_id || '', ...(transcript ? { transcript } : {}), recordedBy: 'hook' };
+    agents[id] = { id, role, status: 'working', task, note: description, ...(model ? { model } : {}), ...(worktrees.length ? { worktrees } : {}), ...(expectedMs ? { expectedMs } : {}), startedAt: now, updatedAt: now, agentId: event.agent_id, agentType: event.agent_type, session: event.session_id || '', ...(transcript ? { transcript } : {}), recordedBy: 'hook' };
   });
   // PostToolUse may have confirmed another launch for this agent while this start was guessing
   applyConfirmedLaunch(config, event.agent_id);
@@ -318,11 +335,11 @@ const applyConfirmedLaunch = (config, agentId) => {
     if (!id) return;
     hasRow = true;
     if (!launch) return;
-    const { description, task, role, model, worktrees } = describeLaunch(launch, launch.agentType);
+    const { description, task, role, model, worktrees, expectedMs } = describeLaunch(launch, launch.agentType);
     if (agents[id].recordedBy !== 'hook' || agents[id].note === description) return;
-    // the wrongly guessed launch's model and worktrees go with it
-    const { model: _model, worktrees: _worktrees, ...own } = agents[id];
-    const corrected = { ...own, role, task, note: description, ...(model ? { model } : {}), ...(worktrees.length ? { worktrees } : {}) };
+    // the wrongly guessed launch's model, worktrees and expected time go with it
+    const { model: _model, worktrees: _worktrees, expectedMs: _expectedMs, ...own } = agents[id];
+    const corrected = { ...own, role, task, note: description, ...(model ? { model } : {}), ...(worktrees.length ? { worktrees } : {}), ...(expectedMs ? { expectedMs } : {}) };
     const correctedId = recordIdOf(role, task, corrected.agentType, agentId, agents);
     delete agents[id];
     agents[correctedId] = { ...corrected, id: correctedId };

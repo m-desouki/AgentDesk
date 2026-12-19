@@ -2932,14 +2932,48 @@ const jobUsualMs = (agent, timing, gateInfo) => {
   const live = running.find((gate) => String(gate.id).toUpperCase() === id && lanes?.[gate.lane]?.usualMs > 0);
   return (live ? lanes[live.lane].usualMs : main ? lanes?.full?.usualMs : lanes?.fast?.usualMs) || 0;
 };
-const stageUsualMs = (timing, agent) => { if (isJobAgent(agent)) return 0; const record = timing?.stage?.[`${agent.role}|${agent.model || ''}`]; return record && record.n >= MIN_USUAL_RUNS ? record.ms || 0 : 0; };
-const usualMsOf = (row, timing, lanes) => {
-  if (!row || row.state !== 'run') return 0;
-  if (row.step < 2) return row.agent ? stageUsualMs(timing, row.agent) : 0;
-  if (row.local) return 0;
-  return (row.step === 2 ? lanes?.fast?.usualMs : row.step === 4 ? lanes?.full?.usualMs : 0) || 0;
+// A model agent's usual time is never the median of all its role and model's runs: a 3-minute mockup and a 1-hour merge shared one
+// figure, so a long task looked 14x late (issue #2). The one resolver below returns { ms, source }, in this order:
+//   1. the time the coordinator set for this run (agent.expectedMs: the [~60m] tag, agent.js --expect, expectedMinutes) → 'set';
+//   2. the median of finished runs with the same role, model AND kind (task: bound to a TASK-n; side: no task), with at least
+//      MIN_USUAL_RUNS runs (state.timing.byKind) → 'history';
+//   3. else nothing: the clock runs alone, never amber, never an alert. The mixed role and model median is never a fallback.
+// Background jobs keep their own rule (jobUsualMs, 0.2.35) → 'job'; the gates of a task row their lane → 'lane'.
+const MAX_EXPECTED_MIN = 360, MINUTE_MS = 60000; // a set time is whole minutes, 1 to 360 (server.js and agent.js check the same)
+const isExpectedMs = (ms) => Number.isInteger(ms) && ms >= MINUTE_MS && ms <= MAX_EXPECTED_MIN * MINUTE_MS && ms % MINUTE_MS === 0;
+const workKindOf = (agent) => (/^TASK-\d+$/i.test(String(agent?.taskId || (typeof agent?.task === 'string' ? agent.task : agent?.task?.id) || '').trim()) ? 'task' : 'side');
+const NO_USUAL = { ms: 0, source: 'none' };
+const resolveUsual = (agent, timing, { kind, gateInfo } = {}) => {
+  if (!agent) return NO_USUAL;
+  if (isJobAgent(agent)) { const ms = jobUsualMs(agent, timing, gateInfo); return ms > 0 ? { ms, source: 'job' } : NO_USUAL; }
+  const work = kind || workKindOf(agent);
+  const record = timing?.byKind?.[`${agent.role}|${agent.model || ''}|${work}`];
+  const history = record && record.n >= MIN_USUAL_RUNS && record.ms > 0 ? record : null;
+  const about = { role: agent.role || '', model: agent.model || '', kind: work };
+  if (isExpectedMs(agent.expectedMs)) return { ms: agent.expectedMs, source: 'set', ...about, ...(history ? { historyMs: history.ms, n: history.n } : {}) };
+  if (history) return { ms: history.ms, source: 'history', n: history.n, ...about };
+  return { ...NO_USUAL, ...about };
 };
-const agentUsualMs = (agent, timing, gateInfo) => (isJobAgent(agent) ? jobUsualMs(agent, timing, gateInfo) : stageUsualMs(timing, agent));
+// The running step of a task row: build and review from its agent (always task work), the two gates from their lane.
+const rowUsual = (row, timing, lanes) => {
+  if (!row || row.state !== 'run') return NO_USUAL;
+  if (row.step < 2) return row.agent && !isJobAgent(row.agent) ? resolveUsual(row.agent, timing, { kind: 'task' }) : NO_USUAL;
+  if (row.local) return NO_USUAL;
+  const ms = (row.step === 2 ? lanes?.fast?.usualMs : row.step === 4 ? lanes?.full?.usualMs : 0) || 0;
+  return ms > 0 ? { ms, source: 'lane' } : NO_USUAL;
+};
+const usualMsOf = (row, timing, lanes) => rowUsual(row, timing, lanes).ms;
+const agentUsual = (agent, timing, gateInfo, kind) => resolveUsual(agent, timing, { kind, gateInfo });
+const agentUsualMs = (agent, timing, gateInfo, kind) => agentUsual(agent, timing, gateInfo, kind).ms;
+// Where a usual time comes from, for the clock's tooltip. text: the translator (tx), clock: the time format (fmtClock).
+const usualTip = (usual, text, clock) => {
+  if (!(usual?.ms > 0)) return text('ops').noUsual;
+  const head = text('pipe.usual', { time: clock(usual.ms) });
+  if (usual.source === 'set') return `${head} · ${usual.historyMs > 0 ? text('usual.setHistory', { time: clock(usual.historyMs) }) : text('usual.set')}`;
+  if (usual.source !== 'history') return head;
+  const kind = usual.kind === 'task' ? text('usual.kind.task') : text('usual.kind.side');
+  return `${head} · ${text('usual.history', { n: usual.n, model: usual.model || '—', role: text('role')?.[usual.role] || usual.role, kind })}`;
+};
 // 'none' without a usual time (nothing to compare with), then 'ok', 'over' (amber clock) and 'late' (an alert).
 const paceOf = (elapsedMs, usualMs) => (!(usualMs > 0) ? 'none' : elapsedMs > usualMs * LATE_USUAL ? 'late' : elapsedMs > usualMs * OVER_USUAL ? 'over' : 'ok');
 // The alerts, worst first. A card waiting on the owner is not one of them: that is the hand icon's count.
@@ -2970,11 +3004,11 @@ const computeAlerts = ({ rows = [], loose = [], gatesRecent = [], machine = {}, 
   if (five >= HIGH_LOAD) alerts.push({ level: five >= VERY_HIGH_LOAD ? 'bad' : 'warn', kind: 'load', load: five });
   for (const row of rows) {
     if (row.state !== 'run' || !row.since) continue;
-    const usual = usualMsOf(row, timing, lanes), elapsed = now - Date.parse(row.since);
+    const usual = rowUsual(row, timing, lanes).ms, elapsed = now - Date.parse(row.since);
     if (paceOf(elapsed, usual) === 'late') alerts.push({ level: 'warn', kind: 'late', id: row.id, name: row.id, ratio: elapsed / usual, go: 'now-sec' });
   }
-  // Side agents (no task) raise no over-time alert: their "usual" is the median of every agent of the same role and model, so a long
-  // review or search was flagged for good. Their amber clock in the operations table stays.
+  // Side agents (no task) raise no over-time alert: their "usual" is the per-kind side median (from 3 runs) or a set time, and a long
+  // review or search is not a fault. Their amber clock in the operations table stays.
   return [...alerts.filter((alert) => alert.level === 'bad'), ...alerts.filter((alert) => alert.level !== 'bad')];
 };
 // ---- Progress: one number per row, and never a made-up one. ----
@@ -2985,7 +3019,7 @@ const reportedPct = (agent) => (Number.isInteger(agent?.progress) && agent.progr
 // The usual run of a role over every model on record (weighted by how many runs each has): the weight of a build or a review that is not running.
 const roleUsualMs = (timing, role) => {
   let runs = 0, sum = 0;
-  for (const [key, record] of Object.entries(timing?.stage || {})) if (key.split('|')[0] === role && record?.ms > 0) { runs += record.n || 1; sum += record.ms * (record.n || 1); }
+  for (const [key, record] of Object.entries(timing?.stage || {})) if (key.split('|').length === 2 && key.split('|')[0] === role && record?.ms > 0) { runs += record.n || 1; sum += record.ms * (record.n || 1); }
   return runs ? sum / runs : 0;
 };
 // How much each stage counts: what it really took when it is finished (row.times), its usual time when a record says one
@@ -2993,7 +3027,7 @@ const roleUsualMs = (timing, role) => {
 const stageWeights = (row, count, timing, lanes) => Array.from({ length: count }, (_stage, i) => {
   if (row.local && i === count - 1) return 0;
   if (i < row.step && row.times && row.times[i] > 0) return row.times[i];
-  if (i === row.step && row.state === 'run') { const usual = usualMsOf(row, timing, lanes); if (usual) return usual; }
+  if (i === row.step && row.state === 'run') { const usual = rowUsual(row, timing, lanes).ms; if (usual) return usual; }
   const usual = i === 0 ? roleUsualMs(timing, 'executor') : i === 1 ? roleUsualMs(timing, 'reviewer') : row.local ? 0 : i === 2 ? lanes?.fast?.usualMs : i === 4 ? lanes?.full?.usualMs : 0;
   return usual > 0 ? usual : DEFAULT_STAGE_MS;
 });
@@ -3007,7 +3041,7 @@ const taskProgress = (row, count, timing, lanes, now) => {
   const done = weights.slice(0, stage).reduce((sum, weight) => sum + weight, 0);
   let share = 0, estimated = true, over = false;
   if (row.state === 'run') {
-    const usual = usualMsOf(row, timing, lanes), elapsed = row.since ? now - Date.parse(row.since) : 0;
+    const usual = rowUsual(row, timing, lanes).ms, elapsed = row.since ? now - Date.parse(row.since) : 0;
     const reported = reportedPct(row.agent);
     over = usual > 0 && elapsed > usual;
     if (reported !== null) { share = reported / 100; estimated = false; } else if (usual > 0) share = Math.min(elapsed / usual, PROGRESS_CAP / 100);
@@ -3018,12 +3052,12 @@ const taskProgress = (row, count, timing, lanes, now) => {
 // (handing over the report, handed over). A background job (gate, deploy) never reports: its clock against the usual run (held at
 // PROGRESS_CAP), or a moving bar with no history. A failed or stopped agent has no number either.
 const isBackgroundJob = (agent) => /^(job-|deploy-)/.test(agent.id || agent.name || '');
-const agentProgress = (agent, phase, timing, now, gateInfo) => {
+const agentProgress = (agent, phase, timing, now, gateInfo, kind) => {
   const step = agent.step || '';
   if (phase === 'handed') return { pct: 100, estimated: false, over: false, step: '' };
   if (phase === 'report') return { pct: REPORT_PHASE_PCT, estimated: false, over: false, step: '' };
   if (phase !== 'run') return { pct: null, estimated: false, over: false, step: '' };
-  const usual = agentUsualMs(agent, timing, gateInfo), elapsed = now - Date.parse(agent.startedAt);
+  const usual = agentUsual(agent, timing, gateInfo, kind).ms, elapsed = now - Date.parse(agent.startedAt);
   const over = usual > 0 && elapsed > usual;
   const reported = reportedPct(agent);
   if (reported !== null) return { pct: reported, estimated: false, over, step };
@@ -3072,7 +3106,7 @@ const hostDot = (host) => { const os = host === 'server' ? 'linux' : host === 'l
 const ST_ICON = { ok: 'check', fail: 'x', wait: 'pause', stop: 'circleStop', halt: 'circleStop', send: 'send', handed: 'checkCheck' };
 const stIcon = (kind, label) => `<span class="ox-st ${kind}" role="img" aria-label="${esc(label)}" title="${esc(label)}">${kind === 'run' ? '<span class="dot run"></span>' : ico(ST_ICON[kind])}</span>`;
 // A running clock against its usual time ("4:10 / 7:48"); tickClocks moves the text and turns it amber past OVER_USUAL.
-const elapsedCell = (since, usual) => `<span class="ox-el" data-usual="${usual || 0}" title="${tx('pipe.stepTime')} · ${usual ? tx('pipe.usual', { time: fmtClock(usual) }) : OPS.noUsual}"><span class="num tk" data-since="${esc(since)}"></span>${usual ? `<span class="num u">/ ${fmtClock(usual)}</span>` : ''}</span>`;
+const elapsedCell = (since, usual = NO_USUAL) => `<span class="ox-el" data-usual="${usual.ms || 0}" data-usual-src="${usual.source || 'none'}" title="${esc(`${tx('pipe.stepTime')} · ${usualTip(usual, tx, fmtClock)}`)}"><span class="num tk" data-since="${esc(since)}"></span>${usual.ms ? `<span class="num u">/ ${fmtClock(usual.ms)}</span>` : ''}</span>`;
 const pipeWhat = (r) => r.staleGate && r.state === 'wait' ? tx('pipe.staleGate') : r.state === 'done' ? (r.local ? tx('pipe.done') : tx('pipe.live')) : r.local && r.state === 'wait' && r.step === 2 ? tx('pipe.localWait') : r.state === 'run' ? RUN_TEXT[r.step] : r.state === 'fail' ? FAIL_TEXT[r.step] : WAIT_TEXT[r.step];
 const ROLE_ICON = { planner: 'clipboard', executor: 'hammer', reviewer: 'eye' };
 // The progress of a row: the number ("≈" in front of an estimate), and for side work one bar (a moving one when there is no basis).
@@ -3104,21 +3138,21 @@ const segs = (states, label) => `<span class="ox-segs" role="img" aria-label="${
 const alsoRow = (r, a) => {
   const verb = /^deploy-/.test(a.id) ? tx('who.deploy') : (WHO_VERB[a.role] || a.role || '');
   const key = `also:${r.id}:${a.id}`;
-  const source = (now) => agentProgress(a, 'run', lastState?.timing, now, gates);
+  const source = (now) => agentProgress(a, 'run', lastState?.timing, now, gates, 'task');
   progressSources.set(key, source);
   const p = source(Date.now());
   return `<div class="row ox-tr ox-sub${stallClass(a)}" data-item="${esc(r.id)}" tabindex="0" data-key="${esc(`also:${r.id}:${a.id}`)}" title="${esc(`${verb} ${r.id}${a.note ? ` · ${a.note}` : ''}`)}">
     ${stIcon('run', WORKER_STATUS.working)}<span class="ox-c-id en"></span>
     <span class="ox-t">${esc(a.note || verb)}${stallBadge(a.stall)}</span>
     <span class="ox-stage">${pctCell(key, p, verb)}<span class="ox-bars">${barCell(p, 'run')}<span class="sl" dir="auto">${esc(p.step || verb)}</span></span></span>
-    <span class="ox-who">${modelDot(a.model) || hostDot(a.host) || DASH}</span><span class="ox-end">${elapsedCell(a.startedAt, agentUsualMs(a, lastState?.timing, gates))}</span>
+    <span class="ox-who">${modelDot(a.model) || hostDot(a.host) || DASH}</span><span class="ox-end">${elapsedCell(a.startedAt, agentUsual(a, lastState?.timing, gates, 'task'))}</span>
   </div>`;
 };
 const opsRow = (r) => {
   const labels = r.local ? STEPS_LOCAL : STEPS;
   const at = Math.min(r.step, labels.length - 1);
   const a = r.agent;
-  const usual = usualMsOf(r, lastState?.timing, gates?.lanes);
+  const usual = rowUsual(r, lastState?.timing, gates?.lanes);
   const who = r.state === 'run' && a ? (/^deploy-/.test(a.id) ? `<span class="lane">${ico('rocket')}</span>` : modelDot(a.model) || DASH)
     : r.state === 'run' && r.gate ? laneIcon(r.lane === 'full' ? 'full' : 'fast') : DASH;
   const time = r.state === 'run' && r.since ? elapsedCell(r.since, usual) : r.since ? sinceC(r.since) : '';
@@ -3157,9 +3191,9 @@ const looseRow = (a) => {
   const phase = loosePhase(a);
   const [icon, seg] = LOOSE_LOOK[phase];
   const role = WHO_VERB[a.role] || ROLE[a.role] || a.role || '';
-  const time = phase === 'run' ? elapsedCell(a.startedAt, agentUsualMs(a, lastState?.timing, gates)) : agoC(a.endedAt);
+  const time = phase === 'run' ? elapsedCell(a.startedAt, agentUsual(a, lastState?.timing, gates, 'side')) : agoC(a.endedAt);
   const key = `side:${a.id}`;
-  const source = (now) => agentProgress(a, loosePhase(a, now), lastState?.timing, now, gates);
+  const source = (now) => agentProgress(a, loosePhase(a, now), lastState?.timing, now, gates, 'side');
   progressSources.set(key, source);
   const p = source(Date.now());
   const what = phase === 'run' ? `${tx('loose.title')}${role ? ` · ${role}` : ''}` : LOOSE_TEXT[phase];
@@ -3188,7 +3222,7 @@ const agentRow = (w) => {
     ${stIcon('run', WORKER_STATUS.working)}<span class="ox-c-id en">${esc(w.taskId || '')}</span>
     <span class="ox-t">${w.taskId ? `<span class="ox-id"><span class="en">${esc(w.taskId)}</span></span>` : ''}${esc(w.note || w.task?.title || verb)}${stallBadge(w.stall)}</span>
     <span class="ox-stage">${pctCell(key, p, verb)}<span class="ox-bars">${barCell(p, 'run')}<span class="sl" dir="auto">${esc(p.step || verb)}</span></span></span>
-    <span class="ox-who">${modelDot(w.model) || hostDot(w.host) || DASH}</span><span class="ox-end">${elapsedCell(w.startedAt, agentUsualMs(w, lastState?.timing, gates))}</span>
+    <span class="ox-who">${modelDot(w.model) || hostDot(w.host) || DASH}</span><span class="ox-end">${elapsedCell(w.startedAt, agentUsual(w, lastState?.timing, gates))}</span>
   </div>`;
 };
 const OPS_HEAD = tx('ops.th');

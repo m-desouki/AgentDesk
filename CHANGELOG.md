@@ -2,6 +2,17 @@
 
 All notable changes. Versions follow [semantic versioning](https://semver.org); while the version is below 1.0 a minor release may change behaviour.
 
+## 0.2.38 (2026-12-19)
+
+### Fixed
+
+- The usual time of a running agent no longer mixes every run of its role and model, so a long task (a merge of three branches) no longer looks many times late next to quick ones of the same role and model. Finished runs are now counted apart as task work (bound to a TASK-n) and side work (`timing.byKind`, `role|model|task` and `role|model|side`); a row compares only with its own kind, from three runs on, and shows no usual time (no amber, no alert) when there are fewer. The mixed median is never a fallback; `timing.stage` stays for the stage weights and the ETA. Job rows keep the 0.2.35 rule.
+
+### Added
+
+- The coordinator can set the expected time of a run, in whole minutes from 1 to 360: `[~60m]` in the Agent description (the hook keeps it as `expectedMs` and takes the tag out of the note; a malformed tag is left as it is), `agent.js <id>|--task|--agent|--match --expect 60` (also on the full form), or `expectedMinutes` on `monitor_progress` and `monitor_agent` (`monitor_progress` now takes `expectedMinutes` alone, without `progress`). It wins over the history for the clock, the over-time colour, the late alert (at twice it), the progress estimate and the ETA of the running stage, and never feeds the medians. A new run of the same id starts without it.
+- The clock's tooltip says where the usual time comes from: set by the coordinator (with the history figure beside it when there is one), or the median of N runs of that model, role and kind.
+
 ## 0.2.37 (2026-12-19)
 
 ### Fixed

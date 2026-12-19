@@ -264,7 +264,8 @@ Under the strip, one line per thing that needs attention, each with a **View** b
 One table with one row per running task and per side agent (an agent with no task). Columns: id, operation (the title), progress and stage, model, and elapsed time against the usual time.
 
 - Every row has a **percentage and a bar**. For a task the bar is segmented by stage (build, review, task gate, merge, full gate, deploy), weighted by how long each stage usually takes. The percentage is the finished stages plus the running stage's share.
-- A percentage marked **≈** is an estimate: from the usual time of agents with the same role and model, or a moving bar when there is no history to compare with. A number without ≈ is what the agent reported itself.
+- A percentage marked **≈** is an estimate: from the usual time, or a moving bar when there is no history to compare with. A number without ≈ is what the agent reported itself.
+- The **usual time** of an agent's run is, in this order: the time the coordinator set for it (`[~60m]` in the Agent description, `agent.js <id>|--task TASK-n --expect 60`, or `expectedMinutes` on `monitor_progress` / `monitor_agent`; whole minutes, 1 to 360; a new run starts without it); else the median of at least 3 finished runs with the same role, model and kind of work (task runs and side runs are counted apart); else none, and the clock runs without colour or alert. The clock's tooltip says which one it is. Gates and deploys keep their lane and deploy medians.
 - The elapsed time turns amber once it passes the usual time.
 - A finished pipeline leaves the table after 30 minutes.
 - Beside the heading, a colour legend names the model colours (Haiku, Sonnet, Opus, Fable). Each row has a dot of its model's colour in the model column.

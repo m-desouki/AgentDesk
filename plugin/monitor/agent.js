@@ -15,6 +15,10 @@
 //   line saying what it is doing now. Only these two fields change; role, status, task and note stay as they are.
 //   Both flags are also accepted on the full form above. A new run of the same id starts without them.
 //
+// Expected time of this run, set by the coordinator (the row's clock compares with it instead of past runs; see the README):
+//   node monitor/agent.js <id>|--task TASK-n|--agent <agentId>|--match "..." --expect 60
+//   --expect is whole minutes from 1 to 360. Also accepted on the full form; a new run of the same id starts without it.
+//
 // A reviewer's verdict (feeds the scheduler's learning data; only reviewer rows take it):
 //   node monitor/agent.js <id>|--task TASK-n|--agent <agentId>|--match "..." --verdict pass|changes
 const fs = require('fs');
@@ -29,7 +33,7 @@ const { loadConfigOrExit } = require('./lib/config');
 const FILE = path.join(loadConfigOrExit('agent.js').stateDir, 'agents.json');
 
 const usage = (why) => {
-  console.error(`agent.js: ${why}\nusage: agent.js <id> <${ROLES.join('|')}> <${STATUSES.join('|')}> [TASK-n|""] ["note"] [--model ${MODELS.join('|')}] [--progress 0-100] [--step "now doing"] [--verdict pass|changes]\n   or: agent.js <id>|--task TASK-n|--agent <agentId>|--match "note words" --progress 0-100 [--step "now doing"]`);
+  console.error(`agent.js: ${why}\nusage: agent.js <id> <${ROLES.join('|')}> <${STATUSES.join('|')}> [TASK-n|""] ["note"] [--model ${MODELS.join('|')}] [--progress 0-100] [--step "now doing"] [--expect 1-360] [--verdict pass|changes]\n   or: agent.js <id>|--task TASK-n|--agent <agentId>|--match "note words" [--progress 0-100] [--step "now doing"] [--expect 1-360]`);
   process.exit(1);
 };
 
@@ -49,6 +53,10 @@ const byTask = flag('task');
 const byAgent = flag('agent');
 const byMatch = flag('match');
 const verdictText = flag('verdict');
+const expectText = flag('expect');
+const MAX_EXPECT_MIN = 360;
+const expectMin = expectText === undefined ? undefined : Number(expectText);
+if (expectMin !== undefined && !(/^\d+$/.test(expectText) && Number.isInteger(expectMin) && expectMin >= 1 && expectMin <= MAX_EXPECT_MIN)) usage(`invalid --expect ${JSON.stringify(expectText)} (whole minutes from 1 to ${MAX_EXPECT_MIN})`);
 const VERDICTS = ['pass', 'changes'];
 if (verdictText !== undefined && !VERDICTS.includes(verdictText)) usage(`invalid --verdict ${JSON.stringify(verdictText)} (${VERDICTS.join(' or ')})`);
 const verdict = verdictText;
@@ -56,32 +64,35 @@ const progress = progressText === undefined ? undefined : Number(progressText);
 if (progress !== undefined && !(Number.isInteger(progress) && progress >= 0 && progress <= 100)) usage(`invalid --progress ${JSON.stringify(progressText)} (a whole number from 0 to 100)`);
 const step = stepText === undefined ? undefined : stepText.replace(/\s+/g, ' ').trim().slice(0, MAX_STEP);
 const reported = { ...(progress !== undefined ? { progress } : {}), ...(step !== undefined ? { step } : {}) };
+const expected = expectMin !== undefined ? { expectedMs: expectMin * 60000 } : {};
 const { updateJson } = require('./lib/safe-write');
 // Progress only: one existing row, found by its id or by one of the selectors; nothing else on the row changes.
-if ((Object.keys(reported).length || verdict !== undefined) && argv.length <= 1) {
+if ((Object.keys(reported).length || expectMin !== undefined || verdict !== undefined) && argv.length <= 1) {
   if ([argv[0], byTask, byAgent, byMatch].filter((value) => value !== undefined).length !== 1) usage('progress needs exactly one of: <id>, --task, --agent, --match');
   if (byTask !== undefined && !/^TASK-\d+$/i.test(byTask)) usage(`invalid --task ${JSON.stringify(byTask)}`);
   if (!fs.existsSync(FILE)) usage('no agents recorded yet');
   let said = '', failed = '';
   updateJson(FILE, (agents) => {
     // A verdict is recorded after the reviewer finished, so a verdict-only call looks at finished reviewer rows too.
-    const verdictOnly = verdict !== undefined && !Object.keys(reported).length;
+    const verdictOnly = verdict !== undefined && !Object.keys(reported).length && expectMin === undefined;
     const working = Object.values(agents).filter((a) => a && (verdictOnly ? a.role === 'reviewer' : a.status === 'working')).sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)));
     const found = argv[0] !== undefined ? [agents[argv[0]]].filter(Boolean)
       : byAgent !== undefined ? Object.values(agents).filter((a) => a && a.agentId === byAgent)
       : byTask !== undefined ? working.filter((a) => String(a.task || '').toUpperCase() === byTask.toUpperCase()).slice(0, 1)
       : working.filter((a) => String(a.note || '').toLowerCase().includes(byMatch.toLowerCase()));
     if (found.length !== 1) { failed = found.length ? `${found.length} working rows match ${JSON.stringify(byMatch)}: ${found.map((a) => a.id).join(', ')}` : 'no agent row matches'; return; }
+    // Progress / expected time only go on a running row: touching a finished one would move updatedAt and stretch its recorded duration.
+    if (!verdictOnly && found[0].status !== 'working') { failed = `${found[0].id} is ${found[0].status}, not working; nothing changed`; return; }
     const now = new Date().toISOString();
     if (verdict !== undefined && found[0].role !== 'reviewer') { failed = `${found[0].id} is not a reviewer row; --verdict only goes on reviewers`; return; }
-    Object.assign(found[0], Object.keys(reported).length ? { ...reported, progressAt: now } : {}, verdict !== undefined ? { verdict } : {}, { updatedAt: now });
-    said = `${found[0].id}:${Object.keys(reported).length ? ` progress ${found[0].progress ?? '-'}${found[0].step ? ` (${found[0].step})` : ''}` : ''}${verdict !== undefined ? ` verdict ${verdict}` : ''}`;
+    Object.assign(found[0], Object.keys(reported).length ? { ...reported, progressAt: now } : {}, expected, verdict !== undefined ? { verdict } : {}, { updatedAt: now });
+    said = `${found[0].id}:${Object.keys(reported).length ? ` progress ${found[0].progress ?? '-'}${found[0].step ? ` (${found[0].step})` : ''}` : ''}${expectMin !== undefined ? ` expected ${expectMin}m` : ''}${verdict !== undefined ? ` verdict ${verdict}` : ''}`;
   });
   if (failed) usage(failed);
   console.log(said);
   process.exit(0);
 }
-if (byTask !== undefined || byAgent !== undefined || byMatch !== undefined) usage('--task, --agent and --match only go with --progress, --step or --verdict');
+if (byTask !== undefined || byAgent !== undefined || byMatch !== undefined) usage('--task, --agent and --match only go with --progress, --step, --expect or --verdict');
 let model = '';
 const mi = argv.findIndex((a) => a === '--model' || a.startsWith('--model='));
 if (mi >= 0) {
@@ -111,10 +122,10 @@ updateJson(FILE, (agents) => {
   // endedAt: when the run finished (first done/failed/stopped after working); a later note edit keeps it, a new run clears it.
   const { endedAt: prevEnded, ...kept } = prev;
   // a new run starts with no reported progress
-  const { progress: _progress, step: _step, progressAt: _progressAt, verdict: _verdict, lastActivity: _lastActivity, inTool: _inTool, stallNoticeFor: _stallNoticeFor, ...fresh } = kept;
+  const { progress: _progress, step: _step, progressAt: _progressAt, verdict: _verdict, expectedMs: _expectedMs, lastActivity: _lastActivity, inTool: _inTool, stallNoticeFor: _stallNoticeFor, ...fresh } = kept;
   const rest = restarted ? fresh : kept;
   const ended = status === 'working' ? {} : { endedAt: prev.status === 'working' || !prevEnded ? now : prevEnded };
-  agents[id] = { ...rest, ...(restarted ? { startedAt: now } : {}), id, role, status, task: task || prev.task || '', note: note || prev.note || '', ...(model ? { model } : {}), ...(Object.keys(reported).length ? { ...reported, progressAt: now } : {}), ...(verdict !== undefined && role === 'reviewer' ? { verdict } : {}), ...ended, updatedAt: now };
+  agents[id] = { ...rest, ...(restarted ? { startedAt: now } : {}), id, role, status, task: task || prev.task || '', note: note || prev.note || '', ...(model ? { model } : {}), ...(Object.keys(reported).length ? { ...reported, progressAt: now } : {}), ...expected, ...(verdict !== undefined && role === 'reviewer' ? { verdict } : {}), ...ended, updatedAt: now };
   line = `${id}: ${role} ${status} ${agents[id].task}`;
 });
 console.log(line);

@@ -18,6 +18,7 @@ The monitor belongs to ONE project: the one whose root holds `.claude/monitor.js
 ## Agents
 - Subagent starts and finishes are recorded by the plugin hooks. Do not record them by hand.
 - Put the task id (`TASK-12`) at the start of the Agent `description`: the hook reads the task, role and model from the launch.
+- Give every task agent its expected time in the description, `[~Nm]` in whole minutes (`TASK-12 [~60m] merge the three branches`): its row compares with that instead of past runs, and the tag leaves the note. Correct it later with `monitor_progress` `expectedMinutes` or `agent.js --task TASK-12 --expect 90`.
 - Use `monitor_agent` only for what a hook cannot know: an agent that failed or was stopped, a wrong task, a better note. Find the row with `monitor_agents` or pass the `agentId` the Agent tool returned.
 - Progress: ask every agent, in its brief, to report its progress at each milestone with `monitor_progress` (`progress` 0-100, a short `step`, and `task: TASK-n` or `match: <words of its description>`), or from a shell: `node monitor/agent.js --task TASK-n --progress 40 --step "writing the tests"`. The row then shows that number instead of an estimate from the usual time.
 - After the machine slept or a session restarted, check which agents are really alive before dispatching again.
