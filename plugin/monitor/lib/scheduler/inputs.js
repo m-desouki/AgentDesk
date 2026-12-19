@@ -130,8 +130,10 @@ const buildSnapshot = (state, extra = {}) => {
     const action = actionOf(where, task);
     if (!action) continue;
     // Same rule as the pipeline rows (server.js PIPE_IDLE_MS): a task parked for hours with nobody on it, nothing merged and no
-    // gate running is not proposed again. Merge, MAIN and deploy steps are never dropped.
-    if (agentsOfTask.length && where.state === 'wait' && !task.merged && !['main-gate', 'deploy', 'merge'].includes(action)) {
+    // gate running is not proposed again. Merge, MAIN and deploy steps are never dropped, nor a row waiting on another task (it stays
+    // listed as held back, like its hourglass row stays on the page).
+    const waitsOn = row && TASK_ID.test(String(row.waitingOn || '')) ? row.waitingOn : '';
+    if (!waitsOn && agentsOfTask.length && where.state === 'wait' && !task.merged && !['main-gate', 'deploy', 'merge'].includes(action)) {
       const lastActivity = Math.max(ms(where.since), ...agentsOfTask.map((w) => ms(w.lastActivity)), 0);
       if (lastActivity && now - lastActivity > IDLE_MS) continue;
     }
@@ -156,6 +158,9 @@ const buildSnapshot = (state, extra = {}) => {
       else if (hasLabel(task.labels, LABEL.needsDecision)) base.blocked = { code: 'owner' };
       else if (waitingFor.length) base.blocked = { code: 'deps', detail: { waitingFor } };
     }
+    // A row the server marked as waiting on another open task (issue #3: the hourglass) is not proposed at any step either: the
+    // coordinator said so, or a backlog dependency holds it before its gate. Same reason as above, so the strip names the task.
+    if (!base.blocked && waitsOn) base.blocked = { code: 'deps', detail: { waitingFor: [waitsOn] } };
     items.push(base);
   }
   const strongest = (list) => PRIORITY_ORDER.find((p) => list.some((c) => c.priority === p)) || 'medium';

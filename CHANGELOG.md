@@ -2,6 +2,12 @@
 
 All notable changes. Versions follow [semantic versioning](https://semver.org); while the version is below 1.0 a minor release may change behaviour.
 
+## 0.2.40 (2026-12-19)
+
+### Fixed
+
+- The «Next suggestion» strip no longer proposes a task whose row shows the hourglass (it waits on another open task, issue #3), at any step: it lists it as held back, «Waits for TASK-n», like a task whose backlog dependencies are not Done. Before, only a task that had not started was held back, so a finished build waiting on another task was still proposed for review.
+
 ## 0.2.39 (2026-12-19)
 
 ### Fixed

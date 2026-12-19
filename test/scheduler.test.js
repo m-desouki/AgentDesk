@@ -274,12 +274,14 @@ test('snapshot from the monitor state: each open task lands on its next step', (
     tasks: [
       t('TASK-1'), t('TASK-2', { labels: ['visual'] }), t('TASK-3', { dependencies: ['TASK-1'] }), t('TASK-4', { labels: ['needs-decision'] }),
       t('TASK-5'), t('TASK-6'), t('TASK-7', { labels: ['hold'] }), t('TASK-8'), t('TASK-9'), t('TASK-10', { status: 'Done' }), t('TASK-11', { check: { result: 'passed', finishedAt: '2026-11-20T11:00:00Z' } }),
+      t('TASK-12', { status: 'In Progress' }),
     ],
     pipeline: { rows: [
       { id: 'TASK-5', step: 0, state: 'run', since: '2026-11-20T11:58:00Z' },
       { id: 'TASK-7', step: 3, state: 'wait', since: '2026-11-20T11:30:00Z' },
       { id: 'TASK-8', step: 4, state: 'wait', since: '2026-11-20T11:40:00Z' },
       { id: 'TASK-9', step: 5, state: 'wait', since: '2026-11-20T11:50:00Z', commit: 'abc1234' },
+      { id: 'TASK-12', step: 1, state: 'wait', since: '2026-11-20T11:50:00Z', waitingOn: 'TASK-1' },
     ] },
     workers: [{ name: 'exec-task-5', role: 'executor', model: 'claude-opus-5-5', active: true, taskId: 'TASK-5', startedAt: '2026-11-20T11:58:00Z' }],
     usage: { models: [{ model: 'claude-fable-5-2', week: { costUsd: 12.5 } }] },
@@ -289,6 +291,13 @@ test('snapshot from the monitor state: each open task lands on its next step', (
   assert.equal(by['TASK-1'].action, 'start-build');
   assert.equal(by['TASK-2'].action, 'start-mockup');
   assert.deepEqual(by['TASK-3'].blocked, { code: 'deps', detail: { waitingFor: ['TASK-1'] } });
+  // the hourglass row (waiting on TASK-1 after its build) is held back with the same reason, not proposed for review
+  assert.deepEqual([by['TASK-12'].action, by['TASK-12'].blocked], ['start-review', { code: 'deps', detail: { waitingFor: ['TASK-1'] } }]);
+  assert.ok(!plan(s).suggestions.some((x) => x.item === 'TASK-12'));
+  // a waiting row whose agent finished long ago is still listed as held back, not dropped by the idle cut
+  const old = { ...state, pipeline: { rows: state.pipeline.rows.map((r) => (r.id === 'TASK-12' ? { ...r, since: '2026-11-19T21:00:00Z' } : r)) }, workers: [...state.workers, { name: 'exec-task-12', role: 'executor', model: 'claude-sonnet-5-5', active: false, status: 'done', taskId: 'TASK-12', startedAt: '2026-11-19T20:00:00Z', lastActivity: '2026-11-19T21:00:00Z' }] };
+  const late = Object.fromEntries(buildSnapshot(old, { now: NOW, filesByTask: new Map(), checks: {} }).items.map((i) => [i.id, i]));
+  assert.deepEqual(late['TASK-12'] && late['TASK-12'].blocked, { code: 'deps', detail: { waitingFor: ['TASK-1'] } });
   assert.equal(by['TASK-4'].blocked.code, 'owner');
   assert.equal(by['TASK-5'], undefined, 'running');
   assert.equal(by['TASK-6'], undefined, 'its gate runs');
