@@ -145,3 +145,9 @@ test('issue #2: the running stage uses the agent\'s set time; a stage still to c
   const timing = { stage: { 'executor|opus': { n: 5, ms: 20 * MIN } }, byKind: { 'executor|opus|task': { n: 5, ms: 90 * MIN }, 'executor|opus|side': { n: 5, ms: MIN } } };
   assert.equal(durationsOf({ timing, gateRuns: {} })['build|opus'], 20, 'the split buckets never feed the scheduler durations');
 });
+
+test('a local task: build and review only, no gate, merge, MAIN or deploy (0.2.41)', () => {
+  const r = eta([{ ...agentRow('TASK-1', { model: 'sonnet', progress: 50, startedMin: 1.5 }), local: true }]);
+  assert.deepEqual(kinds(r), ['build', 'review']);
+  assert.equal(eta([{ id: 'TASK-2', step: 2, state: 'wait', local: true }]).idle, true, 'a local task waiting to be marked Done has nothing left to time');
+});

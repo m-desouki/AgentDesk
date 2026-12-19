@@ -43,7 +43,8 @@ const stageList = (row, durations, now) => {
   const since = at(row.since || row.startedAt);
   const agent = row.agent || null;
 
-  for (let s = step; s <= 3; s += 1) {
+  // A local (monitor-only) task has a build and a review, nothing after: no gate, merge, MAIN gate or deploy (0.2.41).
+  for (let s = step; s <= (row.local ? 1 : 3); s += 1) {
     const current = s === step && running;
     const kind = s === 0 ? 'build' : s === 1 ? 'review' : s === 2 ? 'gateFast' : 'merge';
     const isAgentStage = s <= 1;
@@ -68,17 +69,19 @@ const stageList = (row, durations, now) => {
 };
 
 // Rows that are in the pipeline: running now, or between two stages (step 1 or later). A task that has not started does not count.
-const liveRows = (rows) => (rows || []).filter((row) => row && (row.state === 'run' || (row.state === 'wait' && Number(row.step) >= 1)) && Number(row.step) <= 5);
+// A local task at step 2 only waits to be marked Done: nothing is left to time.
+const liveRows = (rows) => (rows || []).filter((row) => row && (row.state === 'run' || (row.state === 'wait' && Number(row.step) >= 1)) && Number(row.step) <= (row.local ? 1 : 5));
 
 const spread = (stage) => (stage.running ? RUNNING_SPREAD : FIXED_SPREAD);
 
 const computeEta = ({ rows, durations, timing, now = Date.now(), load, highLoad = DEFAULT_HIGH_LOAD, learned = false } = {}) => {
   const live = liveRows(rows);
   if (!live.length) return { idle: true, learned: !!learned };
-  const chains = live.map((row) => ({ id: row.id, step: Number(row.step) || 0, stages: stageList(row, durations, now) }));
+  const chains = live.map((row) => ({ id: row.id, step: Number(row.step) || 0, local: !!row.local, stages: stageList(row, durations, now) }));
+  const shipped = chains.filter((c) => !c.local); // only these go through the MAIN gate and the deploy
 
-  const needsMain = chains.some((c) => c.step <= 4);
-  const mainRunning = needsMain && !chains.some((c) => c.step < 4) ? live.find((r) => Number(r.step) === 4 && r.state === 'run') : null;
+  const needsMain = shipped.some((c) => c.step <= 4);
+  const mainRunning = needsMain && !shipped.some((c) => c.step < 4) ? live.find((r) => Number(r.step) === 4 && r.state === 'run') : null;
   const gateFull = minutesOf(durations, 'gateFull');
   const deploy = minutesOf(durations, 'deploy');
   const tail = [];
@@ -86,7 +89,7 @@ const computeEta = ({ rows, durations, timing, now = Date.now(), load, highLoad 
     const elapsed = mainRunning ? Math.max(0, (now - (at(mainRunning.since) || now)) / MS_MIN) : 0;
     tail.push({ kind: 'main', expected: gateFull, remaining: mainRunning ? Math.max(gateFull * REMAINING_FLOOR, gateFull - elapsed) : gateFull, running: false, over: false });
   }
-  if (deploy > 0) tail.push({ kind: 'deploy', expected: deploy, remaining: deploy, running: false, over: false, covers: chains.map((c) => c.id) });
+  if (deploy > 0 && shipped.length) tail.push({ kind: 'deploy', expected: deploy, remaining: deploy, running: false, over: false, covers: shipped.map((c) => c.id) });
 
   const sum = (stages, pick) => stages.reduce((total, s) => total + pick(s), 0);
   const nominal = (s) => s.remaining;

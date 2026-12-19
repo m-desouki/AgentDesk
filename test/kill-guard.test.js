@@ -213,3 +213,11 @@ test('a project without a monitor is left alone', () => {
   const plain = { root: tmpDir('agentdesk-plain-') };
   assert.equal(fire(plain, 'pkill -f chrome'), null);
 });
+
+test('the gate itself: a plain kill of verify.js stops it cleanly, SIGKILL is refused because it orphans the test tree (0.2.41)', () => {
+  allowed('kill 100');
+  allowed('kill -TERM 100');
+  for (const command of ['kill -9 100', 'kill -KILL 100', 'kill -SIGKILL 100', 'kill -s KILL 100', 'kill -n 9 100', 'kill -sKILL 100', 'kill -n9 100', 'kill -sigkill 100', 'kill --signal KILL 100', 'kill --signal=9 100', 'bash -c "kill -9 100"']) {
+    assert.match(verdict(command).join('\n'), /SIGKILL\) of the gate's verify\.js pid 100/, command);
+  }
+});

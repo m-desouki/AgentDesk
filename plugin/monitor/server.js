@@ -261,7 +261,8 @@ const parseFrontmatter = (text) => {
     const inline = value.match(/^\[(.*)\]$/);
     data[key] = inline ? inline[1].split(',').map((v) => unquote(v.trim())).filter(Boolean) : unquote(value);
   }
-  if (data.labels !== undefined && !Array.isArray(data.labels)) data.labels = data.labels ? [String(data.labels)] : [];
+  // labels and dependencies are lists; a one-value line (`dependencies: TASK-2`) parses as a string and broke the scheduler (0.2.41).
+  for (const key of ['labels', 'dependencies']) if (data[key] !== undefined && !Array.isArray(data[key])) data[key] = data[key] ? String(data[key]).split(',').map((v) => unquote(v.trim())).filter(Boolean) : [];
   return data;
 };
 
@@ -745,8 +746,9 @@ const readTiming = (agents) => {
   if (timingCache.value && Date.now() - timingCache.at < 4000) return timingCache.value;
   const buckets = {}, kindBuckets = {}, jobBuckets = {};
   for (const a of Object.values(agents || {})) {
-    if (!a || a.status !== 'done' || !a.startedAt || !a.updatedAt) continue;
-    const ms = new Date(a.updatedAt) - new Date(a.startedAt);
+    if (!a || a.status !== 'done' || !a.startedAt || !(a.endedAt || a.updatedAt)) continue;
+    // endedAt, not updatedAt: a note added to a finished row moves updatedAt and stretched its run in every median (0.2.41).
+    const ms = new Date(a.endedAt || a.updatedAt) - new Date(a.startedAt);
     if (!(ms >= 10000 && ms <= 6 * 3600 * 1000)) continue;
     // A background job is not a model agent: it never joins a role and model median. Finished deploys give the deploy job its own usual time.
     if (a.kind === 'job' || a.jobKind || /^(job-|deploy-)/.test(a.id || '')) {
@@ -944,7 +946,8 @@ const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees 
       commit: merge ? merge.sha.slice(0, 7) : (check && check.commit) || (t.refCommit || '').slice(0, 7),
       branch: branch || '',
       // the last agent was stopped (TaskStop, or closed by hand): nobody is on the task, it waits for the coordinator
-      ...(last && last.status === 'stopped' && state === 'wait' && !agent ? { stopped: true } : {}),
+      // a task gate stopped on purpose is the same: nobody is on it (0.2.41: it showed the clock of a row waiting for its next step)
+      ...((last && last.status === 'stopped' && state === 'wait' && !agent) || (!local && state === 'wait' && step === 2 && check && check.result === 'stopped' && checkAt >= lastAt) ? { stopped: true } : {}),
       // its own work is finished and it waits on this open task (an hourglass on the page, never the pause icon)
       ...(waitingOn ? { waitingOn } : {}),
       // the full gate failed on an older main (commits since): it has to run again before the deploy

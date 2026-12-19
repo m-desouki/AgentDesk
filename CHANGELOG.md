@@ -2,6 +2,21 @@
 
 All notable changes. Versions follow [semantic versioning](https://semver.org); while the version is below 1.0 a minor release may change behaviour.
 
+## 0.2.41 (2026-12-19)
+
+### Changed
+
+- In «Running operations», a task that finished its step and waits for the next one no longer shows the pause icon, which read as "stopped". A build waiting for its review shows an eye, a task waiting for its next pipeline step a clock, and a local task waiting only to be closed a green double check. The pause icon is kept for a task nobody works on: stopped, not started, or with a stale gate. The header counts these rows apart from the paused ones.
+
+### Fixed
+
+- A backlog task with a one-value `dependencies:` line (a string, not a list) no longer stops the «Next suggestion» strip: the scheduler threw on every cycle. The field is now read as a list, like `labels`.
+- The `node_modules` link a gate makes in a worktree no longer shows as an untracked file (`node_modules/` in `.gitignore` matches folders only). Every gate in such a worktree was marked dirty and never cached, and the janitor never removed the merged worktree. The gate adds `/node_modules` to the shared `info/exclude` once.
+- A gate that is stopped or runs out of time now waits up to 8 seconds for its test tree to end and then kills what is left, before it exits. The follow-up kill never ran before, so a slow server or a child that ignored SIGTERM kept its port and failed the next gate.
+- The kill guard refuses `kill -9` (any form of SIGKILL) aimed at a gate's `verify.js` pid: it cannot clean up, so its whole test tree was left running. A plain `kill` still stops the gate.
+- The expected finish no longer adds a gate, a merge, the MAIN gate and a deploy to a local (monitor-only) task, which has a build and a review only.
+- The usual run times are measured to an agent's end, not to its last edit: a note added to a finished row no longer stretches its run.
+
 ## 0.2.40 (2026-12-19)
 
 ### Fixed

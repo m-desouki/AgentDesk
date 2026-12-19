@@ -1056,7 +1056,8 @@ test('issue #2: timing splits each role and model into task and side runs, still
       fs.mkdirSync(project.stateDir, { recursive: true });
       const rows = {};
       const done = (id, minutes, over) => { rows[id] = { id, role: 'executor', model: 'opus', status: 'done', note: id, startedAt: minutesAgo(300 + minutes), updatedAt: minutesAgo(300), ...over }; };
-      [30, 40, 50].forEach((m, i) => done(`exec-task${i + 1}`, m, { task: `TASK-${i + 1}` }));
+      // a note added long after the end moves updatedAt only: the run is still measured to endedAt (0.2.41)
+      [30, 40, 50].forEach((m, i) => done(`exec-task${i + 1}`, m, { task: `TASK-${i + 1}`, endedAt: minutesAgo(300), updatedAt: minutesAgo(10) }));
       [2, 3, 4].forEach((m, i) => done(`exec-side${i + 1}`, m, { task: i === 2 ? 'decision-4' : '' }));
       [20, 20, 20].forEach((m, i) => done(`job-gate-x${i}`, m, { kind: 'job', jobKind: 'gate', task: 'TASK-1' }));
       rows['exec-task9-a'] = { id: 'exec-task9-a', role: 'executor', model: 'opus', status: 'working', task: 'TASK-9', note: 'merge', startedAt: minutesAgo(5), updatedAt: minutesAgo(1), expectedMs: 60 * 60000 };
@@ -1108,6 +1109,8 @@ test('issue #3: a finished task that waits on another names it on its row (said 
         'exec-18': run('exec-18', 'TASK-18', 'done', { startedAt: minutesAgo(600), updatedAt: minutesAgo(480), endedAt: minutesAgo(480) }),
         'exec-19': run('exec-19', 'TASK-19', 'done', { waitingOn: 'none' }), // the coordinator said it waits on nothing: no dependency either
       }));
+      // a local task has no gate: a stray stopped check never turns its row into a stopped one (0.2.41)
+      fs.writeFileSync(path.join(project.stateDir, 'checks.json'), JSON.stringify({ 'TASK-16': { task: 'TASK-16', result: 'stopped', lane: 'fast', finishedAt: minutesAgo(1) } }));
     },
   });
   t.after(s.stop);
@@ -1116,6 +1119,8 @@ test('issue #3: a finished task that waits on another names it on its row (said 
   assert.deepEqual(['TASK-12', 'TASK-13', 'TASK-14', 'TASK-15', 'TASK-16'].map((id) => [id, rows.get(id).state, rows.get(id).waitingOn || '']),
     [['TASK-12', 'wait', 'TASK-9'], ['TASK-13', 'wait', 'TASK-9'], ['TASK-14', 'wait', ''], ['TASK-15', 'run', ''], ['TASK-16', 'wait', '']]);
   assert.equal(rows.get('TASK-14').stopped, true);
+  assert.deepEqual([rows.get('TASK-16').step, rows.get('TASK-16').stopped], [1, undefined], 'a local task ignores a gate record');
+  assert.equal(rows.get('TASK-13').stopped, undefined);
   assert.equal(rows.get('TASK-17').waitingOn, 'TASK-9');
   assert.equal(rows.has('TASK-18'), false);
   assert.deepEqual([rows.get('TASK-19').state, rows.get('TASK-19').waitingOn], ['wait', undefined]);

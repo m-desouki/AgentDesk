@@ -449,3 +449,11 @@ test('reasons: long waits read in hours or days with Western digits, not raw min
   assert.match(reason(60 * 24 * 5), /، ينتظر منذ 5 أيام$/);
   assert.ok(!/[٠-٩]/.test(reason(2544)));
 });
+
+test('a one-value dependencies line (a string, not a list) holds the task back and never throws (0.2.41)', () => {
+  const t = (id, extra = {}) => ({ id, title: id, status: 'To Do', labels: [], created_date: '2026-11-20T10:00:00Z', ...extra });
+  const s = buildSnapshot({ tasks: [t('TASK-1', { dependencies: 'TASK-2' }), t('TASK-2', { dependencies: [] })], pipeline: { rows: [] } }, { now: NOW, filesByTask: new Map(), checks: {} });
+  const blocked = Object.fromEntries((s.items || []).map((i) => [i.id, i.blocked && i.blocked.code]));
+  assert.equal(blocked['TASK-1'], 'deps');
+  assert.equal(blocked['TASK-2'] || null, null);
+});

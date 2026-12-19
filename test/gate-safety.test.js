@@ -207,6 +207,22 @@ test('ensureNodeModules: a worktree without node_modules gets a relative link to
   fs.rmSync(root, { recursive: true, force: true });
 });
 
+test('ensureNodeModules: the link never makes the worktree dirty: /node_modules goes into the shared info/exclude once (0.2.41)', () => {
+  const { execFileSync } = require('child_process');
+  const { root, main, worktree } = nodeModulesFixture();
+  const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t.invalid', ...args], { cwd, encoding: 'utf8' });
+  fs.writeFileSync(path.join(main, '.gitignore'), 'node_modules/\n');
+  git(main, 'init', '-q'); git(main, 'add', '-A'); git(main, 'commit', '-qm', 'init');
+  fs.rmSync(worktree, { recursive: true, force: true });
+  git(main, 'worktree', 'add', '-q', worktree);
+  assert.equal(ensureNodeModules({ target: worktree, mainRepo: main }).ok, true);
+  assert.equal(git(worktree, 'status', '--porcelain'), '', 'the link is not listed as an untracked file');
+  ensureNodeModules({ target: worktree, mainRepo: main });
+  const exclude = fs.readFileSync(path.join(main, '.git', 'info', 'exclude'), 'utf8');
+  assert.equal(exclude.split('\n').filter((line) => line === '/node_modules').length, 1, 'added once');
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
 test('ensureNodeModules: fails fast when there is nothing to link; leaves projects without dependencies alone', () => {
   const none = nodeModulesFixture({ mainModules: false });
   const result = ensureNodeModules({ target: none.worktree, mainRepo: none.main });

@@ -2,6 +2,7 @@
 // Until 2026-11-29 a failed pre-flight printed only "skipped (exit 1)", which hid a janitor crash for ten days.
 const fs = require('fs');
 const path = require('path');
+const { execFileSync } = require('child_process');
 const { redact } = require('./redact');
 
 const STDERR_LINES = 5;
@@ -37,10 +38,27 @@ const declaresDependencies = (dir) => {
 const realOf = (dir) => { try { return fs.realpathSync(dir); } catch { return path.resolve(dir); } };
 const sameFile = (a, b) => { try { return fs.readFileSync(a, 'utf8') === fs.readFileSync(b, 'utf8'); } catch { return true; } };
 
+// The link is a symlink, and a `node_modules/` ignore line matches folders only: git listed it as `?? node_modules`, so every gate in a
+// linked worktree was "dirty" (no cache, "+ uncommitted changes") and the janitor never removed the merged worktree (0.2.41).
+// `/node_modules` in the shared info/exclude covers the link in every worktree; it is added once, never twice.
+const excludeLink = (target) => {
+  try {
+    const git = (...args) => String(execFileSync('git', args, { cwd: target, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })).trim();
+    // only a checkout's own top folder: a target inside another repo must not write that repo's exclude file
+    if (realOf(git('rev-parse', '--show-toplevel')) !== realOf(target)) return;
+    const file = path.resolve(target, git('rev-parse', '--git-path', 'info/exclude'));
+    const text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+    if (text.split(/\r?\n/).some((line) => line.trim() === '/node_modules')) return;
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.appendFileSync(file, `${text && !text.endsWith('\n') ? '\n' : ''}/node_modules\n`);
+  } catch { /* not a git checkout, or no right to write: the gate still runs, only marked dirty */ }
+};
+const isLink = (p) => { try { return fs.lstatSync(p).isSymbolicLink(); } catch { return false; } };
+
 const ensureNodeModules = ({ target, mainRepo }) => {
   if (!declaresDependencies(target)) return { ok: true, line: '' };
   const link = path.join(target, 'node_modules');
-  if (fs.existsSync(link)) return { ok: true, line: '' };
+  if (fs.existsSync(link)) { if (isLink(link)) excludeLink(target); return { ok: true, line: '' }; }
   let dangling = false;
   try { fs.lstatSync(link); dangling = true; } catch { /* nothing there */ }
   if (dangling) return { ok: false, line: `node_modules in ${target} is a broken link: remove it and run npm ci there, or link it to ${mainRepo}/node_modules` };
@@ -51,6 +69,7 @@ const ensureNodeModules = ({ target, mainRepo }) => {
   try { fs.symlinkSync(path.relative(target, mainModules), link, 'dir'); } catch (error) {
     return { ok: false, line: `worktree has no node_modules and linking ${mainModules} failed (${redact(error.message)}): run npm ci in ${target}` };
   }
+  excludeLink(target);
   const lockNote = sameFile(path.join(target, 'package-lock.json'), path.join(mainRepo, 'package-lock.json')) ? '' : ' (its package-lock.json differs from the main checkout: run npm ci there if a module is missing)';
   return { ok: true, line: `worktree has no node_modules; linked to ${mainModules}${lockNote}` };
 };

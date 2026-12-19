@@ -145,15 +145,21 @@ const parseKillall = (args) => {
 // kill arguments -> { pids, groups, everything, unreadable }. `kill -9 123`: the first dash word is the signal; after it (or after
 // `--`) a negative number is a process group.
 const parseKill = (args) => {
-  const found = { pids: [], groups: [], everything: false, unreadable: false };
+  const found = { pids: [], groups: [], everything: false, unreadable: false, hard: false };
   let signalSeen = false;
+  // KILL cannot be caught: verify.js never gets to take its own test tree down (0.2.41).
+  const isHard = (name) => /^(?:SIG)?KILL$|^9$/i.test(String(name || '').replace(/^-/, ''));
   let optionsEnded = false;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (!optionsEnded && arg === '--') { optionsEnded = true; signalSeen = true; continue; }
-    if (!optionsEnded && !signalSeen && (arg === '-s' || arg === '-n')) { i++; signalSeen = true; continue; }
+    const long = !optionsEnded && !signalSeen && arg.match(/^--signal(?:=(.*))?$/);
+    if (long) { if (long[1] === undefined) i++; found.hard = isHard(long[1] === undefined ? args[i] : long[1]); signalSeen = true; continue; }
+    const attached = !optionsEnded && !signalSeen && arg.match(/^-[sn](\w+)$/);
+    if (attached) { found.hard = isHard(attached[1]) || isHard(arg); signalSeen = true; continue; } // -sKILL, -n9, and -sigkill (lowercase -SIGKILL)
+    if (!optionsEnded && !signalSeen && (arg === '-s' || arg === '-n')) { found.hard = isHard(args[i + 1]); i++; signalSeen = true; continue; }
     if (!optionsEnded && !signalSeen && arg === '-l') return found; // lists signal names, kills nothing
-    if (!optionsEnded && !signalSeen && arg.startsWith('-')) { signalSeen = true; continue; }
+    if (!optionsEnded && !signalSeen && arg.startsWith('-')) { found.hard = isHard(arg); signalSeen = true; continue; }
     signalSeen = true;
     if (/^\d+$/.test(arg)) { found.pids.push(Number(arg)); continue; }
     if (arg === '-1') { found.everything = true; continue; }
@@ -182,11 +188,11 @@ const parseGrep = (args) => {
 //   byName:    [{ tool: 'killall', name, regex, icase }]
 //   pids, groups: numbers given to kill;  everything: `kill -1`
 const analyze = (text, depth = 0) => {
-  const found = { byPattern: [], byName: [], pids: [], groups: [], everything: false, hasKill: false };
+  const found = { byPattern: [], byName: [], pids: [], hardPids: [], groups: [], everything: false, hasKill: false };
   const finders = [];
   let hasPs = false;
   const merge = (inner) => {
-    found.byPattern.push(...inner.byPattern); found.byName.push(...inner.byName); found.pids.push(...inner.pids); found.groups.push(...inner.groups);
+    found.byPattern.push(...inner.byPattern); found.byName.push(...inner.byName); found.pids.push(...inner.pids); found.hardPids.push(...inner.hardPids); found.groups.push(...inner.groups);
     found.everything = found.everything || inner.everything; found.hasKill = found.hasKill || inner.hasKill;
   };
   for (const words of splitCommands(text)) {
@@ -210,6 +216,7 @@ const analyze = (text, depth = 0) => {
       found.hasKill = true;
       const parsed = parseKill(args);
       found.pids.push(...parsed.pids); found.groups.push(...parsed.groups);
+      if (parsed.hard) found.hardPids.push(...parsed.pids);
       found.everything = found.everything || parsed.everything;
     } else if (tool === 'pgrep') {
       finders.push({ tool, ...parsePgrep(args) });
@@ -300,6 +307,10 @@ const decide = (analysis, { procs = [], gatePids = [] } = {}) => {
     if (tree.has(pid)) reasons.push(`pid ${pid} belongs to the running gate (${describeProc(byPid.get(pid))})`);
     else if (ancestors.has(pid)) reasons.push(`pid ${pid} is what started the running gate (${describeProc(byPid.get(pid))}): killing it takes the gate down`);
   }
+  // A plain kill of verify.js stops the gate cleanly; SIGKILL leaves npm, node --test, servers and Chrome running as orphans.
+  for (const pid of analysis.hardPids || []) {
+    if (gatePids.includes(pid)) reasons.push(`kill -9 (SIGKILL) of the gate's verify.js pid ${pid} leaves its whole test tree running: use a plain \`kill ${pid}\` (SIGTERM)`);
+  }
   for (const group of analysis.groups) {
     if (tree.has(group)) reasons.push(`process group ${group} is the running gate's own test tree`);
   }
@@ -314,7 +325,7 @@ const blockMessage = (reasons, gateIds) => [
   ...reasons.map((reason) => `- ${reason}`),
   'Close only what you started: keep the pid when you start something (`cmd & pid=$!`, or `browser.close()` / `server.close()` in the script) and kill that pid.',
   'Never kill Chrome, Chromium or node by name or pattern while a gate runs. Leftovers from other work are the janitor\'s job (`agentdesk janitor`), and it leaves a running gate alone.',
-  'If you meant to stop the gate itself, kill its verify.js pid. Do not retry this command in another form.',
+  'If you meant to stop the gate itself, send its verify.js pid a plain kill (SIGTERM, never -9). Do not retry this command in another form.',
 ].join('\n');
 
 module.exports = { stripHeredocs, splitCommands, unwrap, parsePgrep, parseKillall, parseKill, parseGrep, analyze, isGenericPattern, patternPicks, namePicks, gateTree, decide, mentionsKill, blockMessage };

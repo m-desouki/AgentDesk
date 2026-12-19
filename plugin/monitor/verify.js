@@ -341,6 +341,7 @@ const MIN_SAMPLE_SECONDS = 0.1;
 const sampleSeconds = (seconds) => Math.max(MIN_SAMPLE_SECONDS, Number(seconds));
 
 const finish = (status, signal) => {
+  if (stopSignal) reapGroup(); // before the record and the locks: the next gate must not start into a port the old tree still holds
   if (logWatch) { clearInterval(logWatch); for (let before = -1; before !== logOffset;) { before = logOffset; readNewLog(); } splitter.flush(); }
   const seconds = ((Date.now() - started) / 1000).toFixed(1);
   fs.writeSync(logFd, `\n${laneLine}: exit ${status} in ${seconds}s\n`);
@@ -384,6 +385,16 @@ const child = spawn(launch.command, launch.args, spawnOptions);
 let stopSignal = null;
 let done = false;
 const killTree = (signal) => { try { process.kill(-child.pid, signal); } catch { /* group already gone */ } };
+// A stopped or timed-out gate exits as soon as npm does, so the 8-second SIGKILL timer below (unref'd) never fired: a child that
+// traps SIGTERM, or a slow `next dev`, outlived the gate and kept its port (0.2.41). Before exiting, wait up to 8 s for the group to
+// empty, then kill what is left.
+const groupAlive = () => { try { process.kill(-child.pid, 0); return true; } catch { return false; } }; // EPERM: what is left is not ours to kill, so waiting for it helps nobody
+const reapGroup = () => {
+  if (!child.pid) return;
+  const pause = new Int32Array(new SharedArrayBuffer(4));
+  for (const until = Date.now() + 8000; groupAlive() && Date.now() < until;) Atomics.wait(pause, 0, 0, 200);
+  if (groupAlive()) killTree('SIGKILL');
+};
 for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) {
   process.on(signal, () => {
     if (stopSignal) return;

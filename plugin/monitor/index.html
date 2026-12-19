@@ -657,7 +657,7 @@
   .ox-dash { color: var(--faint); }
   .ox-st { display: inline-grid; place-items: center; width: 14px; height: 14px; }
   .ox-st svg { width: 13px; height: 13px; stroke-width: 2.4; }
-  .ox-st.ok, .ox-st.send, .ox-st.handed, .ox-st.k-done { color: var(--green); } .ox-st.fail, .ox-st.stop { color: var(--red); } .ox-st.wait, .ox-st.k-warn, .ox-st.k-need { color: var(--amber); } .ox-st.dep { color: var(--blue); } .ox-st.k-info, .ox-st.halt { color: var(--faint); }
+  .ox-st.ok, .ox-st.send, .ox-st.handed, .ox-st.k-done { color: var(--green); } .ox-st.fail, .ox-st.stop { color: var(--red); } .ox-st.wait, .ox-st.k-warn, .ox-st.k-need { color: var(--amber); } .ox-st.dep, .ox-st.review, .ox-st.next { color: var(--blue); } .ox-st.closing { color: var(--green); } .ox-st.k-info, .ox-st.halt { color: var(--faint); }
   .ox-tr .mbadge { height: 18px; padding: 0 6px; border-radius: 4px; font-size: 11px; }
   .ox-tr .lane, .ox .lane { height: 18px; padding: 0 5px; gap: 3px; border-radius: 4px; font-size: 10.5px; }
   .ox .lane svg { width: 10px; height: 10px; }
@@ -2919,7 +2919,18 @@ const FAILED_GATE_WINDOW_MS = 24 * 3600 * 1000; // a gate that failed longer ago
 // The status of a task row, one rule from the server's row: a finished one is ok; a waiting one whose own work is done and that waits on
 // another open task (row.waitingOn, set by the server: lib/waiting-on.js) is 'dep', an hourglass that names that task; every other wait
 // keeps the pause icon; run and fail as they are. When the awaited task is Done the server drops waitingOn and the row is itself again.
-const rowStatusKind = (row) => (row.state === 'done' ? 'ok' : row.state === 'wait' && !row.staleGate && /^TASK-\d+$/.test(row.waitingOn || '') ? 'dep' : row.state);
+// A waiting row says what it waits for (0.2.41): another task (dep, hourglass), its review (review, eye), its next pipeline step
+// (next, clock), or only to be closed (closing, double check). The pause icon is kept for a row nobody works on: stopped, a stale gate,
+// or a task that has not started.
+const rowStatusKind = (row) => {
+  if (row.state === 'done') return 'ok';
+  if (row.state !== 'wait') return row.state;
+  if (row.staleGate) return 'wait';
+  if (/^TASK-\d+$/.test(row.waitingOn || '')) return 'dep';
+  if (row.stopped || !(row.step >= 1)) return 'wait';
+  if (row.local && row.step === 2) return 'closing';
+  return row.step === 1 ? 'review' : 'next';
+};
 const stageStates = (row, count) => Array.from({ length: count }, (_step, i) => (row.state === 'done' || i < row.step ? 'done' : i === row.step ? row.state : 'todo'));
 // The usual time of the running step, only where a record says it: build and review from the median run of finished agents with the
 // same role and model (state.timing), the two gates from their lane's usual time (/api/gates). Merge, deploy and the live check have none.
@@ -3109,7 +3120,7 @@ const DASH = '<span class="ox-dash">—</span>';
 // The slot of a row with no model (a background job): the icon of where it runs, from the row's host ('local' = this Mac, 'server' = Linux). A row with no host keeps the dash.
 const hostDot = (host) => { const os = host === 'server' ? 'linux' : host === 'local' ? 'darwin' : ''; if (!os) return ''; const tip = esc(host === 'server' ? tx('host.server') : tx('host.local')); return `<span class="hdot" data-host="${host}" role="img" title="${tip}" aria-label="${tip}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${WHERE_OS_ICONS[os]}"/></svg></span>`; };
 // A row's status: a pulsing dot while it runs, else an icon; the word is the title and the accessible name.
-const ST_ICON = { ok: 'check', fail: 'x', wait: 'pause', dep: 'hourglass', stop: 'circleStop', halt: 'circleStop', send: 'send', handed: 'checkCheck' };
+const ST_ICON = { ok: 'check', fail: 'x', wait: 'pause', dep: 'hourglass', review: 'eye', next: 'clock', closing: 'checkCheck', stop: 'circleStop', halt: 'circleStop', send: 'send', handed: 'checkCheck' };
 const stIcon = (kind, label) => `<span class="ox-st ${kind}" role="img" aria-label="${esc(label)}" title="${esc(label)}">${kind === 'run' ? '<span class="dot run"></span>' : ico(ST_ICON[kind])}</span>`;
 // A running clock against its usual time ("4:10 / 7:48"); tickClocks moves the text and turns it amber past OVER_USUAL.
 const elapsedCell = (since, usual = NO_USUAL) => `<span class="ox-el" data-usual="${usual.ms || 0}" data-usual-src="${usual.source || 'none'}" title="${esc(`${tx('pipe.stepTime')} · ${usualTip(usual, tx, fmtClock)}`)}"><span class="num tk" data-since="${esc(since)}"></span>${usual.ms ? `<span class="num u">/ ${fmtClock(usual.ms)}</span>` : ''}</span>`;
@@ -3502,6 +3513,7 @@ const renderNow = (s) => {
   const running = open.filter((r) => r.state === 'run').length + liveCount + others.length;
   const onTask = open.filter((r) => rowStatusKind(r) === 'dep').length;
   const waiting = open.filter((r) => rowStatusKind(r) === 'wait').length;
+  const ahead = open.filter((r) => ['review', 'next', 'closing'].includes(rowStatusKind(r))).length; // done with its step, waiting for the next
   const failed = open.filter((r) => r.state === 'fail').length + loose.filter((a) => loosePhase(a) === 'failed').length;
   $('ops-cnt').textContent = open.length + liveCount + others.length;
   progressSources.clear();
@@ -3512,10 +3524,10 @@ const renderNow = (s) => {
   $('now').innerHTML = body.length ? `<div class="ox-ops" role="table"><div class="ox-th" role="row"><span></span><span class="ox-c-id">${OPS.id}</span>${OPS_HEAD.map((label, i) => `<span${i === 3 ? ' class="ox-end"' : i === 2 ? ' class="ox-who"' : ''}>${label}</span>`).join('')}</div>${body.join('')}</div>`
     : `<div class="empty pipeline-idle">${ico('pause')}<span>${PIPELINE_IDLE_TEXT}</span></div>`;
   const sub = $('now-sub');
-  sub.title = [tx('now.sub', { run: running, wait: waiting, fail: failed }), onTask ? tx('now.subDep', { n: onTask }) : ''].filter(Boolean).join(' · ');
+  sub.title = [tx('now.sub', { run: running, wait: waiting, fail: failed }), onTask ? tx('now.subDep', { n: onTask }) : '', ahead ? tx('now.subNext', { n: ahead }) : ''].filter(Boolean).join(' · ');
   sub.setAttribute('aria-label', sub.title);
   sub.setAttribute('role', 'img');
-  sub.innerHTML = `${onTask ? `<span class="dep">${ico('hourglass')}${num(onTask)}</span>` : ''}<span class="${waiting ? 'wait' : 'off'}">${ico('pause')}${num(waiting)}</span><span class="${failed ? 'bad' : 'off'}">${ico('x')}${num(failed)}</span>`;
+  sub.innerHTML = `${ahead ? `<span class="dep">${ico('clock')}${num(ahead)}</span>` : ''}${onTask ? `<span class="dep">${ico('hourglass')}${num(onTask)}</span>` : ''}<span class="${waiting ? 'wait' : 'off'}">${ico('pause')}${num(waiting)}</span><span class="${failed ? 'bad' : 'off'}">${ico('x')}${num(failed)}</span>`;
   hasPipelineWork = body.length > 0;
   syncIdleLines();
   renderRecentAgents(s);

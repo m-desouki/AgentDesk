@@ -329,7 +329,7 @@ test('issue #3: a finished task waiting on another one shows an hourglass naming
   assert.equal(rowLook('en').pipeWhat(waiting), 'Waiting on TASK-9');
   // the awaited task is done: the server drops waitingOn and the row is back to its own step (here: waiting for review)
   const released = { id: 'TASK-12', step: 1, state: 'wait' };
-  assert.equal(rowStatusKind(released), 'wait');
+  assert.equal(rowStatusKind(released), 'review', 'back to its own step: waiting for its review (0.2.41), not paused');
   assert.equal(waitingOnChip(released), '');
   assert.equal(pipeWhat(released), i18n.translate('ar', 'pipe.wait')[1]);
   assert.equal(rowStatusKind({ ...waiting, state: 'run' }), 'run', 'an agent on it again: running, whatever waitingOn said');
@@ -344,12 +344,27 @@ test('issue #3: a finished task waiting on another one shows an hourglass naming
   const stopped = { id: 'TASK-13', step: 0, state: 'wait', stopped: true };
   assert.equal(rowStatusKind(stopped), 'wait');
   assert.match(stIcon(rowStatusKind(stopped), pipeWhat(stopped)), /data-icon="pause"/);
-  assert.equal(rowStatusKind({ ...released, waitingOn: 'nonsense' }), 'wait', 'only a TASK-n counts');
+  assert.equal(rowStatusKind({ ...released, waitingOn: 'nonsense' }), 'review', 'only a TASK-n counts');
   const script = scriptOf(html);
   assert.match(script, /const st = rowStatusKind\(r\);/, 'the task row takes its icon from the one rule');
   assert.match(script, /\$\{waitingOnChip\(r\)\}\$\{esc\(r\.title\)\}/);
   assert.match(script, /:\$\{r\.waitingOn \|\| ''\}`\)\}"/, 'the row is redrawn when what it waits on changes');
   assert.match(script, /const waiting = open\.filter\(\(r\) => rowStatusKind\(r\) === 'wait'\)\.length;/, 'the header\'s pause count leaves out the rows that wait on a task');
+});
+
+test('0.2.41: a row done with its step says what it waits for; the pause icon is only for a row nobody works on', () => {
+  const { rowStatusKind, stIcon, pipeWhat } = rowLook('ar');
+  const icon = (row) => (stIcon(rowStatusKind(row), pipeWhat(row)).match(/data-icon="(\w+)"/) || [])[1];
+  assert.equal(icon({ id: 'TASK-1', step: 1, state: 'wait' }), 'eye', 'build done, waiting for review');
+  assert.equal(icon({ id: 'TASK-1', step: 2, state: 'wait' }), 'clock', 'review done, waiting for the gate');
+  assert.equal(icon({ id: 'TASK-1', step: 5, state: 'wait' }), 'clock');
+  assert.equal(icon({ id: 'TASK-1', step: 2, state: 'wait', local: true }), 'checkCheck', 'a local task waiting only to be closed');
+  assert.equal(pipeWhat({ id: 'TASK-1', step: 2, state: 'wait', local: true }), i18n.translate('ar', 'pipe.localWait'));
+  assert.equal(icon({ id: 'TASK-1', step: 0, state: 'wait' }), 'pause', 'not started: nobody on it');
+  assert.equal(icon({ id: 'TASK-1', step: 1, state: 'wait', stopped: true }), 'pause', 'stopped');
+  assert.equal(icon({ id: 'TASK-1', step: 3, state: 'wait', staleGate: { commit: 'a', head: 'b' } }), 'pause', 'stale gate');
+  const script = scriptOf(html);
+  assert.match(script, /const ahead = open\.filter\(\(r\) => \['review', 'next', 'closing'\]\.includes\(rowStatusKind\(r\)\)\)\.length;/, 'the header counts them apart from the paused rows');
 });
 
 test('usual time: build and review from the agents\' record, the two gates from their lane, nothing where no record exists', () => {

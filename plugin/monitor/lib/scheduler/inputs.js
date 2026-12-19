@@ -9,6 +9,8 @@ const IDLE_MS = 6 * 60 * 60 * 1000;
 const RECENT_MS = 5 * 60 * 1000;
 const PRIORITY_ORDER = ['high', 'medium', 'low'];
 const ms = (iso) => Date.parse(String(iso || '')) || 0;
+// A task's dependencies as a list: a one-value front-matter line is a string (0.2.41: it threw and stopped the whole strip).
+const depsOf = (t) => (Array.isArray(t && t.dependencies) ? t.dependencies : t && t.dependencies ? [String(t.dependencies)] : []);
 const median = (xs) => { const s = xs.filter((x) => Number.isFinite(x)).sort((a, b) => a - b); if (!s.length) return 0; const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 
 // ---- file areas ----
@@ -113,7 +115,7 @@ const buildSnapshot = (state, extra = {}) => {
   const dependentsOf = new Map();
   for (const t of tasks) {
     if (t.status === 'Done') continue;
-    for (const dep of t.dependencies || []) { const d = String(dep).toUpperCase(); dependentsOf.set(d, (dependentsOf.get(d) || 0) + 1); }
+    for (const dep of depsOf(t)) { const d = String(dep).toUpperCase(); dependentsOf.set(d, (dependentsOf.get(d) || 0) + 1); }
   }
 
   const items = [];
@@ -153,7 +155,7 @@ const buildSnapshot = (state, extra = {}) => {
     if (action === 'deploy') { deployCovers.push(base); deployCommit = deployCommit || where.commit || ''; continue; }
     // Owner waits and dependencies (C8): only work that has not started yet is held back.
     if (action === 'start-build' || action === 'start-mockup') {
-      const waitingFor = (task.dependencies || []).map((d) => String(d).toUpperCase()).filter((d) => byId.has(d) && byId.get(d).status !== 'Done');
+      const waitingFor = depsOf(task).map((d) => String(d).toUpperCase()).filter((d) => byId.has(d) && byId.get(d).status !== 'Done');
       if (task.deferred) base.blocked = { code: 'deferred' };
       else if (hasLabel(task.labels, LABEL.needsDecision)) base.blocked = { code: 'owner' };
       else if (waitingFor.length) base.blocked = { code: 'deps', detail: { waitingFor } };
