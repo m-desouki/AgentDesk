@@ -93,7 +93,7 @@ test('the view: shadow summary, weights on their ranges at the prior, load throu
   const short = view.timeOfDay([day(20, 10, 2), day(20, 10, 4), day(21, 11, 6)]);
   assert.deepEqual([short.days, short.ready, short.hours[10], short.hours[11], short.hours[0]], [2, false, 3, 6, null]);
   assert.equal(view.timeOfDay([1, 2, 3, 4, 5, 6, 7].map((d) => day(20 + d, 3, 1))).ready, true);
-  assert.equal(view.timeOfDay([day(20, 23, 5)], { tzOffsetMin: -120 }).hours[1], 5, 'hours are local: 23:00Z is 01:00 in Cairo');
+  assert.equal(view.timeOfDay([day(20, 23, 5)], { tzOffsetMin: -120 }).hours[1], 5, 'hours are local: 23:00Z is 01:00 at UTC+2');
   const rules = build().rules;
   assert.deepEqual(rules.filter((r) => r.value !== null).map((r) => `${r.key}=${r.value}`), ['loadStart=8.5', 'loadHard=10', 'maxGates=4', 'batchMax=3', 'maxHeavy=3']);
   assert.equal(rules.length, 9);

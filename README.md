@@ -123,7 +123,7 @@ AgentDesk itself is light: one small Node.js server, one watcher that wakes up e
 Clone the repository somewhere outside your project, then add it to the project as a local marketplace. Run these from the project root, in a normal terminal:
 
 ```
-git clone https://github.com/<owner>/AgentDesk.git ~/tools/agentdesk
+git clone https://github.com/m-desouki/AgentDesk.git ~/tools/agentdesk
 cd /path/to/your/project
 claude plugin marketplace add ~/tools/agentdesk
 claude plugin install agentdesk@agentdesk-local --scope local
@@ -245,7 +245,7 @@ All taken from the demo project (`scripts/make-demo.js`); every name and number 
 ## Security and privacy
 
 - **Local only.** The server listens on `127.0.0.1`. It refuses requests whose `Host` or `Origin` is not its own port on `127.0.0.1` (or `localhost`).
-- **Nothing is sent anywhere.** AgentDesk has no telemetry, no update check and no network client. The page loads no fonts, scripts or images from the network; its content security policy allows only its own inline code and requests back to the same server. The monitor's connection icon sends one ICMP `ping` to 1.1.1.1 every 10 seconds (`"net": false` turns it off); nothing else leaves the machine. The other exception is the optional example map page (`examples/demo/map.html`), which loads a map library and tiles in your browser if you choose to use it.
+- **Nothing is sent anywhere.** AgentDesk has no telemetry and no update check. The page loads no fonts, scripts or images from the network; its content security policy allows only its own inline code and requests back to the same server. The monitor's connection icon sends one ICMP `ping` to 1.1.1.1 every 10 seconds (`"net": false` turns it off); nothing else leaves the machine. The other exception is the optional example map page (`examples/demo/map.html`), which loads a map library and tiles in your browser if you choose to use it.
 - **What is stored.** Plain files in the project's state folder (`.monitor/state` by default): agent rows, the feed, cards, gate results and logs, janitor logs, and token counts. For agents it keeps a one-line description and a one-line last message, never the prompt. For usage it keeps counts only, never prompt or answer text. Command lines written to logs are masked for common secret patterns.
 - **What is read.** The project's files and git state, the process list (janitor), and Claude Code's session transcripts under `~/.claude/projects/` for this project (usage counts only).
 - **A click is a convenience, not proof of identity.** See [Limits](#limits).

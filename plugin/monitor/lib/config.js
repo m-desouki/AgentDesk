@@ -16,7 +16,7 @@ const KNOWN_UNSCOPED_KINDS = ['chrome', 'sim', 'emulator'];
 // A gate has one full lane and, optionally, a fast one for task branches. The page draws exactly these two.
 const LANE_NAMES = ['fast', 'full'];
 const DEFAULT_GATE_TIMEOUT_SECONDS = 3600;
-// Scripts the janitor recognises by path (relative to a checkout). Defaults are the names the original project used; a project
+// Scripts the janitor recognises by path (relative to a checkout). The defaults are common names; a project
 // with other names lists its own under "janitor".
 const DEFAULT_JANITOR_SCRIPTS = {
   fixtureScripts: ['scripts/qa-fixture-server.js'], // a QA fixture server
@@ -130,6 +130,46 @@ const staleAfterHours = (raw, file) => {
 };
 
 const isInside = (root, target) => target === root || target.startsWith(`${root}${path.sep}`);
+
+// Where a path really leads once every symlink on the way is followed, for a path that may not exist yet (its missing tail is
+// kept as written). A dangling link counts as the place it names: writing to it would create that place. Walked one step at a
+// time like the system does, because "link/.." is the parent of the link's target, not the folder that holds the link.
+const MAX_LINKS = 40;
+const realTarget = (target) => {
+  try { return fs.realpathSync(target); } catch { /* missing, dangling or a loop: walked below */ }
+  const steps = (text) => text.split(path.sep).filter((step) => step && step !== '.');
+  let real = path.parse(target).root;
+  let links = 0;
+  const todo = steps(target);
+  while (todo.length) {
+    const step = todo.shift();
+    if (step === '..') { real = path.dirname(real); continue; }
+    const at = path.join(real, step);
+    let link = null;
+    try { link = fs.readlinkSync(at); } catch { /* not a link */ }
+    if (link === null) { real = at; continue; }
+    links += 1;
+    if (links > MAX_LINKS) return path.parse(target).root; // a loop leads nowhere: never inside
+    if (path.isAbsolute(link)) real = path.parse(link).root;
+    todo.unshift(...steps(link));
+  }
+  return real;
+};
+const leadsOutside = (root, target) => !isInside(realTarget(root), realTarget(target));
+
+// The first link in a folder the monitor writes to that leads outside the project, or ''. A linked feed.jsonl or hooks.log
+// would carry the writes out just like a linked state folder. Looked at: the folder itself and the subfolders the monitor
+// writes in; a project's own subfolders there (reports and the like) are never written by it.
+const WRITTEN_SUBFOLDERS = ['logs', 'locks', 'run', 'archive'];
+const leakingEntry = (root, store) => {
+  for (const dir of [store, ...WRITTEN_SUBFOLDERS.map((name) => path.join(store, name))]) {
+    let entries;
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { continue; }
+    const found = entries.find((entry) => entry.isSymbolicLink() && leadsOutside(root, path.join(dir, entry.name)));
+    if (found) return path.join(dir, found.name);
+  }
+  return '';
+};
 
 // A root that is the home folder or the disk root would make every process and folder below it "part of the project".
 const isTooWideRoot = (root) => root === path.parse(root).root || root === path.resolve(os.homedir());
@@ -251,12 +291,19 @@ const normalize = (raw, file, explicit) => {
   // server read, anywhere else. A file named by MONITOR_CONFIG is the user's own choice and is not limited.
   const confined = (field, target) => {
     if (!explicit && !isInside(root, target)) throw new MonitorConfigError(`${file}: "${field}" points outside the project root (${target}); that is only allowed in a file named by MONITOR_CONFIG`);
+    // the written path can be inside while a symlink on the way (one a cloned repository brought along) leads out
+    if (!explicit && leadsOutside(root, target)) throw new MonitorConfigError(`${file}: "${field}" (${target}) leads outside the project root through a symlink; that is only allowed in a file named by MONITOR_CONFIG`);
+    return target;
+  };
+  const confinedStore = (field, target) => {
+    const leak = explicit ? '' : leakingEntry(root, confined(field, target));
+    if (leak) throw new MonitorConfigError(`${file}: ${leak}, inside "${field}", is a symlink that leads outside the project root; remove it`);
     return target;
   };
   const inRoot = (value, fallback) => path.resolve(root, typeof value === 'string' && value ? value : fallback);
   const port = requirePort(raw.port, file);
   const repo = confined('repo', inRoot(raw.repo, '.'));
-  const stateDir = confined('stateDir', inRoot(raw.stateDir, path.join('.monitor', 'state')));
+  const stateDir = confinedStore('stateDir', inRoot(raw.stateDir, path.join('.monitor', 'state')));
   const gate = raw.gate && typeof raw.gate === 'object' ? raw.gate : {};
   const lanes = normalizeLanes(gate.lanes, file);
   const unscopedKinds = Array.isArray(raw.janitor?.unscopedKinds) ? raw.janitor.unscopedKinds : [];
@@ -279,7 +326,7 @@ const normalize = (raw, file, explicit) => {
     worktreesDir: confined('worktreesDir', inRoot(raw.worktreesDir, 'worktrees')),
     mainBranch: typeof raw.mainBranch === 'string' && raw.mainBranch ? raw.mainBranch : 'main',
     stateDir,
-    archiveDir: confined('archiveDir', inRoot(raw.archiveDir, path.join(path.relative(root, path.dirname(stateDir)) || '.', 'archive'))),
+    archiveDir: confinedStore('archiveDir', inRoot(raw.archiveDir, path.join(path.relative(root, path.dirname(stateDir)) || '.', 'archive'))),
     // host names whose mention in a job's command marks it as running on the server (the Linux icon)
     remoteHosts: Array.isArray(raw.remoteHosts) ? [...new Set(raw.remoteHosts.filter((h) => typeof h === 'string' && h.trim()).map((h) => h.trim()))] : [],
     protectedPorts: [...new Set([port, ...extraPorts])],
@@ -363,4 +410,4 @@ const loadConfigOrExit = (scriptName) => {
   }
 };
 
-module.exports = { loadConfig, loadConfigIfPresent, loadConfigOrExit, findConfigFile, mainCheckoutOf, isTooWideRoot, MonitorConfigError, CONFIG_RELATIVE_PATH };
+module.exports = { loadConfig, loadConfigIfPresent, loadConfigOrExit, findConfigFile, mainCheckoutOf, isTooWideRoot, leadsOutside, MonitorConfigError, CONFIG_RELATIVE_PATH };

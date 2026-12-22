@@ -4,6 +4,7 @@
 const fs = require('fs');
 const path = require('path');
 
+const { leadsOutside } = require('./config');
 const LAUNCH_RELATIVE_PATH = path.join('.claude', 'launch.json');
 const LAUNCH_VERSION = '0.0.1';
 const ENTRY_NAMES = ['monitor', 'agentdesk']; // the first name that is free, or that already is our entry
@@ -19,6 +20,7 @@ const ensureLaunchEntry = ({ root, port }) => {
   const url = monitorUrl(port);
   let launch = { version: LAUNCH_VERSION, configurations: [] };
   let existed = false;
+  if (leadsOutside(root, file)) return { file, name: '', changed: false, skipped: `${LAUNCH_RELATIVE_PATH} leads outside the project through a symlink; left as it is` };
   try {
     launch = JSON.parse(fs.readFileSync(file, 'utf8'));
     existed = true;

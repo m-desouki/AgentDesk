@@ -35,6 +35,55 @@ test('M3: a worktree outside the project folder, and a config above the repo, st
   assert.equal(mainCheckoutOf(repo), '', 'a main checkout is not a linked worktree');
 });
 
+test('a folder that leaves the project through a symlink is refused; one that stays inside is not', () => {
+  const refused = (project, pattern = /symlink/) => assert.throws(() => loadConfig({ cwd: project.root, env: NO_ENV }), (e) => e instanceof MonitorConfigError && pattern.test(e.message));
+  const link = (project, to, name) => { fs.rmSync(path.join(project.root, name), { recursive: true, force: true }); fs.mkdirSync(path.dirname(path.join(project.root, name)), { recursive: true }); fs.symlinkSync(to, path.join(project.root, name)); };
+  const outside = tmpDir();
+
+  const whole = makeProject({}); link(whole, outside, '.monitor'); refused(whole);
+  const dangling = makeProject({}); link(dangling, path.join(outside, 'not-there-yet'), '.monitor'); refused(dangling);
+  const relative = makeProject({}); link(relative, `../${path.basename(outside)}`, '.monitor'); refused(relative);
+  const loop = makeProject({}); link(loop, '.monitor', '.monitor'); refused(loop);
+  const map = makeProject({ config: { pages: { map: 'map.html' } } }); link(map, path.join(outside, 'secret.txt'), 'map.html'); refused(map);
+  const chain = makeProject({}); link(chain, outside, 'hop'); link(chain, 'hop', '.monitor'); refused(chain);
+
+  // a link inside the state folder carries the writes out just the same
+  const feed = makeProject({}); link(feed, path.join(outside, 'feed.jsonl'), '.monitor/state/feed.jsonl'); refused(feed, /feed\.jsonl.*symlink/);
+  const log = makeProject({}); link(log, path.join(outside, 'victim.txt'), '.monitor/state/logs/hooks.log'); refused(log, /hooks\.log.*symlink/);
+  // "link/.." is the parent of the link's target, not the folder that holds the link
+  const dots = makeProject({}); fs.mkdirSync(path.join(outside, 'sub')); link(dots, path.join(outside, 'sub'), 'out'); link(dots, '../../out/../new.jsonl', '.monitor/state/feed.jsonl'); refused(dots, /feed\.jsonl.*symlink/);
+  // a project's own subfolder of the state folder is not the monitor's to judge
+  const own = makeProject({}); link(own, outside, '.monitor/state/reports/latest'); assert.doesNotThrow(() => loadConfig({ cwd: own.root, env: NO_ENV }));
+
+  const inner = makeProject({}); fs.mkdirSync(path.join(inner.root, 'data')); link(inner, 'data', '.monitor');
+  assert.equal(loadConfig({ cwd: inner.root, env: NO_ENV }).stateDir, path.join(inner.root, '.monitor', 'state'), 'the path is kept as configured');
+
+  // the project itself may sit behind a link, and MONITOR_CONFIG is the user's own choice
+  const real = makeProject({}); const alias = path.join(tmpDir(), 'alias'); fs.symlinkSync(real.root, alias);
+  assert.doesNotThrow(() => loadConfig({ cwd: alias, env: NO_ENV }));
+  assert.doesNotThrow(() => loadConfig({ cwd: whole.root, env: { MONITOR_CONFIG: whole.configFile } }));
+});
+
+test('a hook writes nothing outside a project whose state folder is a symlink out', () => {
+  const project = makeProject({}); const outside = tmpDir();
+  fs.rmSync(path.join(project.root, '.monitor'), { recursive: true, force: true });
+  fs.symlinkSync(outside, path.join(project.root, '.monitor'));
+  const input = JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_use_id: 'toolu_1', session_id: 's1', cwd: project.root, tool_input: { description: 'TASK-9 try', prompt: 'x', subagent_type: 'general-purpose' } });
+  for (const hook of ['record-agent.js', 'session-guard.js']) {
+    require('child_process').spawnSync(process.execPath, [path.join(__dirname, '..', 'plugin', 'hooks', hook)], { input, cwd: project.root, encoding: 'utf8', env: { ...process.env, MONITOR_CONFIG: '', CLAUDE_PROJECT_DIR: project.root } });
+  }
+  assert.deepEqual(fs.readdirSync(outside), []);
+});
+
+test('the launch.json entry is not written through a symlink that leaves the project', () => {
+  const { ensureLaunchEntry } = require('../plugin/monitor/lib/launch-config');
+  const project = makeProject({}); const target = path.join(tmpDir(), 'launch.json');
+  fs.writeFileSync(target, '{}');
+  fs.symlinkSync(target, path.join(project.root, '.claude', 'launch.json'));
+  assert.match(ensureLaunchEntry({ root: project.root, port: 6400 }).skipped, /symlink/);
+  assert.equal(fs.readFileSync(target, 'utf8'), '{}');
+});
+
 test('L5: a project config cannot point its folders outside the project; a file named by MONITOR_CONFIG can', () => {
   for (const config of [{ stateDir: '../elsewhere' }, { stateDir: '/tmp/elsewhere' }, { archiveDir: '../x' }, { backlogDir: '../../x' }, { pages: { map: '/etc/hosts' } }, { gate: { testNames: '../names.json' } }, { repo: '..' }, { repo: '/tmp' }, { worktreesDir: '../wt' }]) {
     const project = makeProject({ config });

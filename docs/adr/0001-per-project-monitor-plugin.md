@@ -41,4 +41,4 @@ The monitor grew inside one project. Its paths, port, gate commands, Arabic test
 
 - [x] Switch the original project over (MIGRATION.md).
 - [ ] First real session with the plugin: confirm the hook payloads match the documented fields (`state/logs/hooks.log` stays empty, rows carry the right task).
-- [ ] Choose a licence before sharing the repository.
+- [x] Choose a licence before sharing the repository (MIT).

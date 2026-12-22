@@ -49,7 +49,7 @@ Requirements and what is tested are in the [README](../README.md#compatibility-a
 ### Step 2. Get AgentDesk
 
 ```
-git clone https://github.com/<owner>/AgentDesk.git ~/tools/agentdesk
+git clone https://github.com/m-desouki/AgentDesk.git ~/tools/agentdesk
 ```
 
 Nothing to install or build: it has no dependencies.
@@ -566,7 +566,7 @@ Problems met in real use, with their fixes, are in [KNOWN-ISSUES.md](KNOWN-ISSUE
 
 **Does it work with other agent tools?** No. Claude Code only.
 
-**Does it send my code or prompts anywhere?** No. It has no network client. See the [README](../README.md#security-and-privacy).
+**Does it send my code or prompts anywhere?** No. Its only regular network use is a `ping` to 1.1.1.1 for the connection icon, which carries no project data (`"net": false` turns it off). See the [README](../README.md#security-and-privacy).
 
 **How do I get the light page?** There is no switch. The page follows the Claude desktop app's Theme setting when it is open in the app's browser pane, and the system's light or dark setting in an ordinary browser.
 

@@ -163,7 +163,7 @@ test('L15: fixture and launcher scripts come from the project config', () => {
   assert.equal(custom.classify({ command: 'node tools/fake-api.js 4000' }), 'fixture');
   assert.equal(custom.classify({ command: 'node scripts/qa-fixture-server.js 4000' }), null);
   assert.equal(custom.classify({ command: 'node scripts/start-next.js --dev' }), null);
-  assert.equal(rules.classify({ command: 'node scripts/qa-fixture-server.js 4000' }), 'fixture', 'the defaults are the names the original project used');
+  assert.equal(rules.classify({ command: 'node scripts/qa-fixture-server.js 4000' }), 'fixture', 'the default names are recognised');
 });
 
 test('L9: a null row does not stop the janitor, and a week-old unfinished row no longer blocks a worktree or a service', () => {

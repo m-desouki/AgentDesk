@@ -2,6 +2,18 @@
 
 All notable changes. Versions follow [semantic versioning](https://semver.org); while the version is below 1.0 a minor release may change behaviour.
 
+## 0.2.45 (2026-12-22)
+
+### Security
+
+- A project's folders are checked after following symlinks. Before, a cloned repository with a committed link such as `.monitor -> ../elsewhere` could make the hooks write the monitor's state files outside the project. A configured folder that leads out, or a link inside the state or archive folder where the monitor writes that does, is now refused with the reason; a file named by `MONITOR_CONFIG` is still not limited.
+
+### Fixed
+
+- `THIRD_PARTY.md` named the wrong source for the three operating-system marks: they are Tabler Icons, and its MIT notice is now included.
+- `SECURITY.md`, the guide and the READMEs say plainly that the connection icon pings 1.1.1.1 every 10 seconds (`"net": false` turns it off), instead of "no network client".
+- The install commands and package links point at the real repository.
+
 ## 0.2.44 (2026-12-19)
 
 ### Changed

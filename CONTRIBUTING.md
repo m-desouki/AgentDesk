@@ -11,8 +11,8 @@ Thanks for looking. AgentDesk is small on purpose: plain Node.js, no dependencie
 ## Setting up
 
 ```
-git clone https://github.com/<owner>/AgentDesk.git
-cd agentdesk
+git clone https://github.com/m-desouki/AgentDesk.git
+cd AgentDesk
 npm test
 claude plugin validate plugin
 ```

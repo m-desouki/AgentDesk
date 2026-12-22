@@ -223,13 +223,13 @@ test('SG10: a background deploy, MAIN gate, bulk-approve or systemd-run becomes 
   assert.match(contextOf(output), /deploy-1a2b3c4/);
   fire(project, bash('node monitor/verify.js MAIN ../worktrees/deploy', { backgroundTaskId: 'bgmain01' }));
   fire(project, bash('ssh srv "sudo bulk-approve --all"', { backgroundTaskId: 'bgbulk01' }));
-  fire(project, bash('ssh srv sudo systemd-run --unit=reindex-places node reindex.js', { backgroundTaskId: 'bgsysd01' }));
+  fire(project, bash('ssh srv sudo systemd-run --unit=rebuild-index node rebuild.js', { backgroundTaskId: 'bgsysd01' }));
   const agents = readJson(path.join(project.stateDir, 'agents.json'));
   const deploy = agents['deploy-1a2b3c4'];
   assert.deepEqual([deploy.status, deploy.note, deploy.task, deploy.agentId, deploy.recordedBy], ['working', 'نشر النسخة 1a2b3c4 إلى الموقع', 'TASK-44', 'bg12345', 'hook-job']);
   assert.equal(agents['job-gate-main-bgmain01'].note, 'الفحص الكامل للفرع الرئيسي');
   assert.equal(agents['job-bulk-approve-bgbulk01'].note, 'اعتماد جماعي (bulk-approve) على الخادم');
-  assert.equal(agents['job-systemd-bgsysd01'].note, 'مهمة إنتاج على الخادم (reindex-places)');
+  assert.equal(agents['job-systemd-bgsysd01'].note, 'مهمة إنتاج على الخادم (rebuild-index)');
   const feed = fs.readFileSync(path.join(project.stateDir, 'feed.jsonl'), 'utf8');
   assert.match(feed, /بدأ في الخلفية: نشر النسخة 1a2b3c4/);
 });
