@@ -55,7 +55,7 @@ test('(0.2.42) a lane command with a pipe fails when the tests fail, not only wh
   assert.match(fs.readFileSync(path.join(project.stateDir, 'logs', 'MAIN.log'), 'utf8'), /shell: bash -o pipefail/);
 });
 
-test('H1: HEAD moves while the gate waits for the checkout lock: the record and the cache name the commit that was tested', async () => {
+test('HEAD moves while the gate waits for the checkout lock: the record and the cache name the commit that was tested', async () => {
   const project = gateProject('node gate.js');
   const before = { commit: git(project.root, 'rev-parse', '--short', 'HEAD'), tree: git(project.root, 'rev-parse', 'HEAD^{tree}') };
   const locksDir = path.join(project.stateDir, 'locks');
@@ -76,7 +76,7 @@ test('H1: HEAD moves while the gate waits for the checkout lock: the record and 
   assert.ok(!keys.some((key) => key.startsWith(`${before.tree}:`)), 'the tree seen before the wait is NOT cached');
 });
 
-test('H1: HEAD moves while the tests run: no pass is recorded and nothing is cached', async () => {
+test('HEAD moves while the tests run: no pass is recorded and nothing is cached', async () => {
   const project = gateProject('node wait-for-flag.js');
   fs.writeFileSync(path.join(project.root, 'wait-for-flag.js'), "const fs = require('fs'); const t = setInterval(() => { if (fs.existsSync('.monitor/go')) { clearInterval(t); process.exit(0); } }, 30);\n");
   git(project.root, 'add', '-A'); git(project.root, 'commit', '-q', '-m', 'gate script');
@@ -130,7 +130,7 @@ test('a gate on a dirty checkout says so in its record, and a git status that fa
   assert.equal(checksOf(broken).MAIN.cached, undefined);
 });
 
-test('M4: a gate id with path parts is refused and writes nothing', () => {
+test('a gate id with path parts is refused and writes nothing', () => {
   const project = gateProject('node gate.js');
   for (const id of ['../../../escaped', 'a/b', '..', '.hidden', '']) {
     const result = runScript(project, 'verify.js', [id], { env: GATE_ENV });
@@ -140,7 +140,7 @@ test('M4: a gate id with path parts is refused and writes nothing', () => {
   assert.deepEqual(checksOf(project), {});
 });
 
-test('L11: a cached pass does not overwrite the record of a gate that is running for the same id', () => {
+test('a cached pass does not overwrite the record of a gate that is running for the same id', () => {
   const project = gateProject('node gate.js');
   assert.equal(runScript(project, 'verify.js', ['MAIN'], { env: GATE_ENV }).status, 0); // fills the cache
   const locksDir = path.join(project.stateDir, 'locks');
@@ -154,7 +154,7 @@ test('L11: a cached pass does not overwrite the record of a gate that is running
   gateLock.release('id-TASK-1', { dir: locksDir });
 });
 
-test('L11: a gate that runs past its time limit is stopped, fails and frees its locks', () => {
+test('a gate that runs past its time limit is stopped, fails and frees its locks', () => {
   const project = gateProject('node slow.js');
   const result = runScript(project, 'verify.js', ['MAIN'], { env: { ...GATE_ENV, VERIFY_TIMEOUT_S: '1' } });
   assert.equal(result.status, 1);

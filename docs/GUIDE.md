@@ -38,7 +38,7 @@ Each step lists what you should see. Paths are examples: the repository is at `~
 ### Step 1. Check the requirements
 
 ```
-claude --version      # 2.1.312 (Claude Code)   or newer
+claude --version      # tested with 2.1.312 and 2.1.326
 node --version        # v20 or newer
 git --version
 backlog --version     # optional: 1.55.3 or newer
@@ -108,7 +108,7 @@ and the file:
 }
 ```
 
-`/agentdesk:init` picks the language you write in. In a terminal, without `--language`, `init` writes `"language": "ar"`; change it to `en` for an English default. Edit the file now if your tests run with another command, or if the git checkout is in a sub-folder (`repo`). Every key is in [REFERENCE.md](REFERENCE.md#1-the-config-file). Then:
+`/agentdesk:init` picks the language you write in. In a terminal, without `--language`, `init` writes `"language": "en"`; add `--language ar`, or change the value to `ar`, for an Arabic default. Edit the file now if your tests run with another command, or if the git checkout is in a sub-folder (`repo`). Every key is in [REFERENCE.md](REFERENCE.md#1-the-config-file). Then:
 
 ```
 echo ".monitor/" >> .gitignore
@@ -220,6 +220,7 @@ Row 1 holds the identity and the status. Row 2 holds the tabs (Work, Feed, Agent
 | **Live** clock | When the monitor last answered; it stops when the connection is lost | `/api/state` | |
 | **Where** chip | Centred in row 1. A **laptop** when work runs on your machine (gate, tests, dev server, headless browser, simulator, high load), a **cloud** when agents are thinking on the model's servers, both, or both greyed when idle. Icons only; the tooltip names them. After a thin divider the same chip shows the **internet connection**: a wifi icon with the latency (green under 150 ms and no loss), amber with a faded outer arc when slow or losing packets, red with a crossed wifi and the minutes down after 3 failed pings in a row. Source: one `ping` to 1.1.1.1 every 10 seconds; `"net": false` in the config turns it off | Process list as the janitor classifies it, `agents.json`; the connection part: a `ping` to 1.1.1.1 every 10 seconds | Tooltip says what runs where, and the connection state |
 | **Language** switch | عربي / English. In Arabic it is the left-most item of row 1 (`EN`). The choice is kept in this browser (`localStorage`); the default is `language` in the config | | Reloads the page in that language |
+| **Report** (speech bubble) | Always there: a problem or a suggestion for the AgentDesk project | [A report about AgentDesk](#a-report-about-agentdesk) | Opens the report window |
 | **Bell** | Desktop notifications, off until you turn them on: a new card waiting on you, a gate that failed, a deploy that finished. The browser asks for permission only when you click the bell. Nothing is shown while the page is in front and focused. `"notifications": false` in the config removes the bell | Kept in this browser | Toggles |
 | **Speaker** | Sound on or off. The page beeps when something new appears | Kept in this browser | Toggles |
 | **Tabs** | Work, Feed, Agents, at every width. Under 480 px the inactive tabs show only their icon | | Switches the view |
@@ -290,7 +291,7 @@ One table with one row per running task and per side agent (an agent with no tas
 
 - Every row has a **percentage and a bar**. For a task the bar is segmented by stage (build, review, task gate, merge, full gate, deploy), weighted by how long each stage usually takes. The percentage is the finished stages plus the running stage's share.
 - A percentage marked **≈** is an estimate: from the usual time, or a moving bar when there is no history to compare with. A number without ≈ is what the agent reported itself.
-- The **usual time** of an agent's run is, in this order: the time the coordinator set for it (`[~60m]` in the Agent description, `agent.js <id>|--task TASK-n --expect 60`, or `expectedMinutes` on `monitor_progress` / `monitor_agent`; whole minutes, 1 to 360; a new run starts without it); else the median of at least 3 finished runs with the same role, model and kind of work (task runs and side runs are counted apart); else none, and the clock runs without colour or alert. The clock's tooltip says which one it is. Gates and deploys keep their lane and deploy medians.
+- The **usual time** of an agent's run is, in this order: the time the coordinator set for it (`[~60m]` in the Agent description, `agentdesk agent <id>|--task TASK-n --expect 60`, or `expectedMinutes` on `monitor_progress` / `monitor_agent`; whole minutes, 1 to 360; a new run starts without it); else the median of at least 3 finished runs with the same role, model and kind of work (task runs and side runs are counted apart); else none, and the clock runs without colour or alert. The clock's tooltip says which one it is. Gates and deploys keep their lane and deploy medians.
 - The elapsed time turns amber once it passes the usual time.
 - A task whose own work is done and that **waits on another task** shows an hourglass and «Waiting on TASK-9» beside its title, not the pause icon (which stays for a task that was really stopped). The task it waits on is what the coordinator said (`agent.js --task TASK-12 --waiting-on TASK-9`, or `waitingOn` on `monitor_agent` / `monitor_progress`; `none` says it waits on nothing, a new run starts without it), else, before the task's gate, the first of the backlog task's `dependencies` that is not Done (never one that depends back on this task). Once that task is Done the row goes back to its own step. Until then the «Next suggestion» strip does not propose it: it lists it as held back, «Waits for TASK-9».
 - A finished pipeline leaves the table after 30 minutes.
@@ -301,9 +302,9 @@ One table with one row per running task and per side agent (an agent with no tas
 An agent can say how far it is and what it is doing, and the row shows that instead of an estimate:
 
 ```
-node monitor/agent.js --row r-1a2b3c4d --progress 40 --step "writing the tests"
-node monitor/agent.js --task TASK-12 --progress 40 --step "writing the tests"
-node monitor/agent.js --match "words of the agent's description" --progress 60 --step "running the gate"
+agentdesk agent --row r-1a2b3c4d --progress 40 --step "writing the tests"
+agentdesk agent --task TASK-12 --progress 40 --step "writing the tests"
+agentdesk agent --match "words of the agent's description" --progress 60 --step "running the gate"
 ```
 
 `--row` is the surest: the plugin gives every Agent launch a row key and adds one line to the end of the agent's prompt, `AgentDesk row key: r-…`. The key is kept on the agent's row, so it finds that row and no other, even with two agents on one task; given with `--task`, `--agent` or `--match` it wins, and those are used only when no row has the key. `--task TASK-n` finds the newest working agent of that task; `--match` finds the one working row whose note contains the words; `--agent <id>` takes the id the Agent tool returned, and a plain row id works too. `--progress` is a whole number from 0 to 100: of the stage the agent runs for a task, or of the whole job for side work. `--step` is a line of at most 80 characters. Only these two fields change; a new run of the same agent starts without them. The same is available to the coordinator as the `monitor_progress` tool, and the best place to ask for it is the agent's brief: "report your progress at each milestone".
@@ -338,6 +339,17 @@ A table of gates: result, id, lane (Fast or Full, each with its own icon), commi
 | **Deferred** group | Restore | Brings the card back |
 
 After a click the row shows the request's state: waiting for the coordinator → in progress → done or rejected, with the coordinator's message. Defer and Restore are applied by the server at once and need no answer. A request the coordinator picked but never closed for 6 hours (`requests.staleAfterHours`) is tagged "Old, check it", its card counts as waiting again, and its buttons work again.
+
+### A report about AgentDesk
+
+The hooks never stop your session when they fail; they write the error to `logs/hooks.log` in the state folder. When that log has errors from the last 24 hours, a line under the health strip says **Something went wrong in AgentDesk**, with two buttons:
+
+- **Review report** opens a window with the text of the newest error. You can edit it and add what you were doing. **Open in GitHub** opens the project's issue form with the text filled in. Nothing is published until you press Submit there, and the report is public, under your GitHub account.
+- **Ignore** hides the errors shown for 7 days in this browser. An error you reported is hidden the same way.
+
+The window never opens by itself. The speech bubble in the header opens it at any time, for a problem the page did not notice or for a suggestion.
+
+Before the text reaches the page, folder paths, the project's name, your user and machine names, addresses and values that look like secrets are replaced with marks such as `<project>`. This works by pattern and can miss something, so read the text before you send it. A text too long for a link is copied instead, for you to paste in the form.
 
 ### The suggestions panel (bulb icon)
 
@@ -426,7 +438,7 @@ agentdesk gate MAIN --events-only            # only GATE-STEP / GATE-FAIL / GATE
 - **Sleep.** On macOS the gate starts `caffeinate -i -s -w <its pid>`, so the Mac does not sleep while it runs.
 - **Moved HEAD.** If the checkout's HEAD changes while the tests run, or its HEAD reflog gains an entry (a checkout that went away and came back), the gate fails with a note instead of recording a pass for the wrong commit. Do not merge into a checkout while its gate runs; the checkout guard below refuses it.
 - **Event lines (0.2.2).** Besides its normal output the gate prints `GATE-STEP <step>` (a few milestones: `started <lane> lane`, `waiting-for-lock`, `waiting-for-load`, `cached`, `lint-passed`, `summary`), `GATE-FAIL <lane> <file>:<line> <test name>` the moment a failing test is printed (node --test `✖` / TAP `not ok` lines, Vitest and pytest failure lines; the file and line come from the test titles in `gate.testDir`, `unknown:0` when not found), and last `GATE-DONE passed|failed <seconds>`. `gate.streamEvents: false` or `--no-stream` turns them off.
-- **Streaming a gate to the coordinator.** Claude Code's Monitor tool runs a command in the background and delivers each stdout line as a notification (30 minutes at most). `agentdesk gate MAIN --events-only` prints only the `GATE-*` lines on stdout (the normal output goes to stderr), so a full gate of about 13 minutes becomes a few notifications and each failing test arrives while the gate still runs. The coordinator skill uses it by default. The same pattern works for a project's deploy command if it prints step lines; AgentDesk does not own that tool. The button watcher stays on Bash `run_in_background`, because it runs longer than the Monitor limit.
+- **Streaming a gate to the coordinator.** Claude Code's Monitor tool runs a command in the background and delivers each stdout line as a notification (30 minutes at most). `agentdesk gate MAIN --events-only` prints only the `GATE-*` lines on stdout (the normal output goes to stderr), so a long full gate becomes a few notifications and each failing test arrives while the gate still runs. The coordinator skill uses it by default. The same pattern works for a project's deploy command if it prints step lines; AgentDesk does not own that tool. The button watcher stays on Bash `run_in_background`, because it runs longer than the Monitor limit.
 - **Time limit.** `gate.timeoutSeconds` (default 3600). A gate that runs longer is stopped and fails.
 - **Usual time.** The progress bar compares against `usualSeconds` until 3 passed runs exist, then against the median of the last 5.
 - **Live view.** With Node's test runner the page shows tests as they finish. Other runners still get a time bar and the final result.

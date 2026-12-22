@@ -236,8 +236,8 @@ const laneStats = (checks) => {
   return value;
 };
 
-// Every test is shown by its file's Arabic name: `label` on a failure, `lastFile` for the test that just finished.
-// The English title/file stay in the answer for tooltips.
+// Every test is shown by its file's readable name (the project's own map, else made from the file name in the project's language): `label` on a failure, `lastFile` for the test that just finished.
+// The test's title and its file name stay in the answer for tooltips.
 const shape = (st, justDone = '') => {
   if (!st) return null;
   const lastFile = fileOfTitle(st.last) || justDone;

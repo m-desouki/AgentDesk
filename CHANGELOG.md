@@ -2,6 +2,17 @@
 
 All notable changes. Versions follow [semantic versioning](https://semver.org); while the version is below 1.0 a minor release may change behaviour.
 
+## 0.2.49 (2026-12-22)
+
+### Added
+
+- A report about AgentDesk itself. When a hook fails, a line under the health strip offers a report: you read and edit the text, then a button opens a filled-in issue form on GitHub. Nothing is published until you press Submit there. Folder paths, the project's name, user and machine names, addresses and values that look like secrets are replaced first. A speech-bubble button in the header opens the same window at any time, for a problem or a suggestion.
+
+### Changed
+
+- **English is the default language.** A config with no `language`, or an unknown one, now shows the page in English, and `agentdesk init` without `--language` writes `en`. Add `"language": "ar"` to `.claude/monitor.json` to keep Arabic. A config that already names its language is not affected.
+- The documentation, the code comments and the command texts were reviewed for readers from outside: wrong or old statements corrected, references to private history removed, and commands written the way an installed plugin runs them (`agentdesk agent`, `agentdesk janitor`).
+
 ## 0.2.48 (2026-12-22)
 
 ### Changed

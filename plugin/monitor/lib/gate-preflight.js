@@ -1,5 +1,5 @@
 // The gate's janitor pre-flight line (verify.js): what the janitor closed, or why it could not run.
-// Until 2026-11-29 a failed pre-flight printed only "skipped (exit 1)", which hid a janitor crash for ten days.
+// A failed pre-flight says why: "skipped (exit 1)" alone would hide a crash of the janitor.
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');

@@ -6,10 +6,13 @@ const fs = require('fs');
 const net = require('net');
 const path = require('path');
 const { makeProject, startScript, waitFor } = require('./helpers');
-const { plan, checkPlan, solveGreedy, solveExact, normalizeConfig, predictedLoad } = require('../plugin/monitor/lib/scheduler/solve');
+const { plan: planIn, checkPlan, solveGreedy, solveExact, normalizeConfig, predictedLoad } = require('../plugin/monitor/lib/scheduler/solve');
 const { buildSnapshot, areasFromFiles, learnAreas, durationsOf } = require('../plugin/monitor/lib/scheduler/inputs');
 const { priorityOf, classOf, areasOf, modelsFor } = require('../plugin/monitor/lib/scheduler/rules');
 const log = require('../plugin/monitor/lib/scheduler/log');
+
+// the reasons are checked in Arabic
+const plan = (snapshot, config, options = {}) => planIn(snapshot, config, { language: 'ar', ...options });
 
 const NOW = Date.parse('2026-11-20T12:00:00Z');
 const MIN = 60000;

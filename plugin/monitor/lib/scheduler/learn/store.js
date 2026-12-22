@@ -1,4 +1,4 @@
-// The learned-values store (plan: scheduler-learning, sections 5 and 9): the file, the modes, and the manual controls
+// The learned-values store: the file, the modes, and the manual controls
 // (freeze, drift acknowledgement, reset). The values themselves come from learn/index.js.
 //   shadow  collect the data; suggestions use the priors (default)
 //   on      suggestions use the learned values (the owner's click sets it in monitor.json)
@@ -17,7 +17,7 @@ const ALLOWED_GROUPS = ['durations', 'impact', 'success', 'weights', 'tod'];
 
 const isMode = (m) => MODES.includes(m);
 const collecting = (mode) => mode !== 'off';
-// Do suggestions read learned values? Only in `on`, and only when the store holds any (none in phase 0).
+// Do suggestions read learned values? Only in `on`, and only when the store holds any.
 const usesLearned = (mode, store) => mode === 'on' && ALLOWED_GROUPS.some((g) => store && store[g] && Object.keys(store[g]).length > 0);
 
 // Besides the learned groups: learnedAt (the last learning run), control ({ frozen, acked, resetAt }: the freeze, the drift
@@ -45,7 +45,7 @@ const readiness = ({ shadowStartedAt, now = Date.now(), shadowHours = 24, violat
   const hoursOk = hours >= shadowHours;
   return { hours: Math.round(hours * 10) / 10, shadowHours, ready: hoursOk && violations === 0, checks: { hours: hoursOk, violations: violations === 0 }, needsOwnerClick: true };
 };
-// Load-impact confidence (plan 3.2): low until 3 days and 60 samples of the activity exist, so 24 h of samples stays `low`
+// Load-impact confidence : low until 3 days and 60 samples of the activity exist, so 24 h of samples stays `low`
 // and the estimate stays pulled to its prior (the solver uses the upper estimate).
 const loadConfidence = ({ samples = 0, days = 0 } = {}) => (days >= 3 && samples >= 60 ? 'medium' : 'low');
 

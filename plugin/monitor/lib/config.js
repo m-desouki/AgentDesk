@@ -245,7 +245,7 @@ const pricingOf = (value, file) => {
 // The scheduler (lib/scheduler): suggest-only by default. Numbers out of range fall back to the defaults; the weekly budget
 // stays null until the owner sets it (a spending decision).
 const SCHEDULER_MODES = ['off', 'suggest'];
-// scheduler.learning.mode (lib/scheduler/learn): shadow (default), on, frozen, off. Phase 0: collected and shown, no effect yet.
+// scheduler.learning.mode (lib/scheduler/learn): shadow (default), on, frozen, off. Learned values change the suggestions only in `on`.
 const LEARNING_MODES = ['shadow', 'on', 'frozen', 'off'];
 // A number may also be written as a string ("10"): it counts as that number.
 const numericOf = (value) => (typeof value === 'string' && value.trim() !== '' ? Number(value) : value);
@@ -315,7 +315,7 @@ const normalize = (raw, file, explicit) => {
     root,
     name: raw.name.trim(),
     title: typeof raw.title === 'string' && raw.title.trim() ? raw.title.trim().replace(/^(.+) - AgentDesk$/, 'AgentDesk - $1') : `AgentDesk - ${raw.name.trim()}`,
-    language: typeof raw.language === 'string' ? raw.language : 'ar',
+    language: typeof raw.language === 'string' ? raw.language : 'en',
     // false: do not add a .claude/launch.json entry for the monitor and do not ask the session to open the page in the desktop app's browser pane
     openInBrowser: raw.openInBrowser !== false,
     // false: the page offers no desktop notifications (the bell is not shown)
@@ -370,7 +370,7 @@ const normalize = (raw, file, explicit) => {
     usage: {
       // token usage per model, counted from Claude Code's session transcripts (lib/usage.js); false turns the counting off
       enabled: raw.usage?.enabled !== false,
-      // optional local price file in LiteLLM's format; without it the monitor shows tokens only
+      // optional local price file in LiteLLM's format; without it the built-in list prices are used (lib/prices.js)
       pricesFile: typeof raw.usage?.pricesFile === 'string' && raw.usage.pricesFile ? confined('usage.pricesFile', path.resolve(root, raw.usage.pricesFile)) : '',
     },
     // cost estimate in the usage panel: false turns it off; an object replaces or adds list prices per model, in US dollars per

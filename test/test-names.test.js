@@ -36,7 +36,7 @@ test('a file that is not in the list gets a generated name in the project langua
 
   const made = describeTest('admin-new-prices-table-browser.test.js');
   assert.equal(made.mapped, false);
-  assert.equal(made.label, generate('admin-new-prices-table-browser'), 'the fixture project has no language: Arabic, the default');
+  assert.equal(made.label, generate('admin-new-prices-table-browser'), 'the fixture project has no language: English, the default');
   // Arabic: the words come from the dictionary's table, the area last, and the first word drops its article
   const words = require('../plugin/monitor/i18n').testWords;
   assert.equal(generate('admin-new-prices-table-browser', 'ar'), `${words.table.replace(/^ال/, '')} ${words.prices} في ${words.admin} (متصفح)`);

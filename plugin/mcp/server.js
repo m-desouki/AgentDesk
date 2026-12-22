@@ -106,7 +106,7 @@ const TOOLS = [
   },
   {
     name: 'monitor_usage',
-    description: 'Tokens this project used per model (input, output, cache write, cache read, total) for today, the last 7 days and since the monitor was activated here. Counted from Claude Code\'s session transcripts, subagents included. A cost appears only when the project has a local price file.',
+    description: 'Tokens this project used per model (input, output, cache write, cache read, total) for today, the last 7 days and since the monitor was activated here. Counted from Claude Code\'s session transcripts, subagents included. A cost estimate uses the built-in list prices; a price file in the config can replace them, and "pricing": false turns the cost off.',
     inputSchema: { type: 'object', properties: {} },
     run: () => runScript('usage.js', ['--json']),
   },

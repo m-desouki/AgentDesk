@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// Claude Code hook: things the coordinator used to have to remember, checked by the harness instead (2026-11-22/23: three
-// owner clicks sat unseen after the button watcher expired, questions were asked in chat with no card on the monitor, and
-// background deploys and gates did not show on the monitor until someone asked).
+// Claude Code hook: things the coordinator used to have to remember, checked by the harness instead: owner
+// clicks that sit unseen after the button watcher expired, questions asked in chat with no card on the monitor, and background
+// deploys and gates that do not show on the monitor.
 //
 //   UserPromptSubmit  adds to the coordinator's context: the owner's clicks still pending in requests.jsonl, and a warning
 //                     when no button watcher is alive (no heartbeat from `agentdesk watch`, streaming or --once, for 2 minutes,
@@ -11,7 +11,7 @@
 //   Stop              blocks the end of the turn, once per thing, when
 //                       - a click is still pending (each request id blocks once, ever); a click younger than
 //                         FRESH_CLICK_MS is left to the watcher while one is alive or in its exit grace (it picks a
-//                         click within seconds, so blocking on it only raced the watcher: 2026-11-28);
+//                         click within seconds, so blocking on it only raced the watcher);
 //                       - no button watcher is alive while the monitor server runs (at most once per 30 minutes a session);
 //                       - the last message asks the owner a question (a line ending in ? or the Arabic question mark, or an
 //                         AskUserQuestion call) and no decision / user-action card was made in this turn, and no card
@@ -192,7 +192,7 @@ const takeNudges = (config, sessionId, wanted) => {
   return given;
 };
 
-// The prompt path's own repeat limit for the watcher warning (the Stop path has hers in takeNudges): once per 30 minutes a session.
+// The prompt path's own repeat limit for the watcher warning (the Stop path has its own in takeNudges): once per 30 minutes a session.
 const takePromptWatcherNudge = (config, sessionId) => {
   let given = false;
   const nowMs = Date.now();
@@ -265,7 +265,7 @@ const onStop = async (config, event) => {
 const onPostToolUse = (config, event) => {
   if (event.tool_name !== 'Bash' && event.tool_name !== 'Monitor') return;
   const id = recordJob(config, event);
-  if (id) say({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: `AgentDesk recorded this background job on the monitor as row "${id}" (Arabic title, status working). It is closed automatically when its task notification arrives; do not record it again by hand. Update its step with: agentdesk agent ${id} --progress <0-100> --step "<step>".` } });
+  if (id) say({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: `AgentDesk recorded this background job on the monitor as row "${id}" (status working). It is closed automatically when its task notification arrives; do not record it again by hand. Update its step with: agentdesk agent ${id} --progress <0-100> --step "<step>".` } });
 };
 
 const HANDLERS = { UserPromptSubmit: onUserPromptSubmit, Stop: onStop, PostToolUse: onPostToolUse };

@@ -61,7 +61,7 @@ test('Arabic text: Arabic letters, no diacritics, Western digits; English text h
 test('translate and plural: slots, fallbacks, Arabic plural forms', () => {
   assert.equal(i18n.translate('en', 'inbox.tip', { n: 3 }), 'Waiting on you: 3');
   assert.equal(i18n.translate('ar', 'inbox.tip', { n: 3 }), ar['inbox.tip'].replace('{n}', '3'));
-  assert.equal(i18n.translate('fr', 'close'), ar.close, 'an unknown language is the default language');
+  assert.equal(i18n.translate('fr', 'close'), en.close, 'an unknown language is the default language');
   assert.equal(i18n.translate('en-GB', 'close'), 'Close');
   assert.equal(i18n.translate('en', 'no.such.key'), 'no.such.key');
   assert.deepEqual(i18n.translate('en', 'gate.steps'), ['Start', 'Lint', 'Tests', 'Result']);
@@ -69,7 +69,7 @@ test('translate and plural: slots, fallbacks, Arabic plural forms', () => {
   assert.equal(i18n.plural('en', 'ago.min', 5), '5 minutes ago');
   const forms = ar['ago.min'];
   assert.deepEqual([1, 2, 5, 11, 100].map((n) => i18n.plural('ar', 'ago.min', n)), [forms.one, forms.two, forms.few.replace('{n}', '5'), forms.many.replace('{n}', '11'), forms.other.replace('{n}', '100')]);
-  assert.deepEqual([i18n.normalize('AR-eg'), i18n.normalize('en_US'), i18n.normalize(undefined), i18n.normalize('de')], ['ar', 'en', 'ar', 'ar']);
+  assert.deepEqual([i18n.normalize('AR-eg'), i18n.normalize('en_US'), i18n.normalize(undefined), i18n.normalize('de')], ['ar', 'en', 'en', 'en']);
   assert.deepEqual(i18n.direction, { ar: 'rtl', en: 'ltr' });
 });
 
@@ -134,15 +134,15 @@ test('the dictionary can sit inside the page script, and the page reads it', () 
 
 const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 test('the server sends the page in the project language, with the dictionary inside; stored feed lines use that language too', async (t) => {
-  for (const [language, dir] of [[undefined, 'rtl'], ['en', 'ltr']]) {
+  for (const [language, dir] of [[undefined, 'ltr'], ['ar', 'rtl'], ['en', 'ltr']]) {
     const port = await freePort();
-    const project = makeProject({ withGit: true, config: { port, ...(language ? { language } : {}) } });
+    const project = makeProject({ withGit: true, config: { port, language } });
     const server = startScript(project, 'server.js');
     t.after(async () => { server.child.kill('SIGTERM'); await server.exited; });
     const base = `http://127.0.0.1:${port}`;
     await waitFor(async () => { try { return (await fetch(`${base}/api/whoami`)).ok; } catch { return false; } }, { what: 'the server to answer', timeoutMs: 15000 });
     const page = await (await fetch(base)).text();
-    assert.match(page, new RegExp(`<html lang="${language || 'ar'}" dir="${dir}">`));
+    assert.match(page, new RegExp(`<html lang="${language || 'en'}" dir="${dir}">`));
     assert.equal(page.includes('{{MONITOR_'), false, 'every slot is filled');
     assert.ok(page.includes('root.AGENTDESK_I18N = api'));
     assert.match(page, /<title>AgentDesk - temp<\/title>/);

@@ -1,7 +1,7 @@
 // Pure rules for the kill guard (hooks/guard-kill.js): does this shell command kill processes of a running gate?
 // No process, file or network access in here: the hook passes the process list and the gate pids in, the tests pass fake ones.
 //
-// Incident 2026-11-19 (docs/KNOWN-ISSUES.md, item 6): an agent "cleaned up leftover headless Chrome" with a kill by name while a gate
+// Why (docs/KNOWN-ISSUES.md, item 6): an agent "cleaned up leftover headless Chrome" with a kill by name while a gate
 // was running. The janitor would have left that Chrome alone (PROTECTED: running gate); the agent's own kill did not ask the janitor.
 //
 // What is refused while a gate runs:

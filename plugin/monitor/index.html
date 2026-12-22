@@ -516,6 +516,10 @@
     .meta > .arch > summary.btn, .meta > .ibtn { min-width: 28px; padding: 0 5px; }
     #ideas-badge { display: none; }
   }
+  /* No room for one more button beside the clock: the light stays, the time is in its tooltip. */
+  @media (max-width: 359px) {
+    #live-clock { display: none; }
+  }
   @media (prefers-reduced-motion: reduce) {
     .drawer, .backdrop, .row[data-item], button, summary.btn { transition: none; }
     #work-dot.ok, .dot.run, .ibtn.pulse, .flash { animation: none; }
@@ -614,6 +618,29 @@
   .al .go svg { width: 12px; height: 12px; }
   /* A line icon in place of a leading emoji, sized to the text it starts. */
   /* The stall badge on a silent agent's row: amber past half the limit, red past it. */
+  /* ---------- A report about AgentDesk itself: the alert line with its two buttons, and the drawer. ---------- */
+  .al.prob { padding-block: 6px; }
+  .al.prob .t { white-space: normal; }
+  .al.prob .t b { display: block; font-weight: 600; }
+  .al.prob .t small { display: block; color: var(--muted); font-size: 11.5px; }
+  .al.prob .act { min-height: 28px; padding: 0 10px; font-size: 12px; }
+  .rp-kinds { display: flex; gap: 6px; margin: 12px 0 2px; }
+  .rp-kinds button { min-height: 32px; padding: 0 14px; background: transparent; color: var(--muted); }
+  .rp-kinds button[aria-pressed="true"] { background: var(--raise); color: var(--text); font-weight: 600; }
+  .rp-f { display: block; margin-top: 12px; }
+  .rp-f > span { display: block; margin-bottom: 4px; color: var(--muted); font-size: 12.5px; }
+  .rp-f textarea, .rp-f input { display: block; width: 100%; padding: 8px 10px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; font-size: 14px; line-height: 1.6; }
+  .rp-f textarea { resize: vertical; }
+  .rp-f textarea::placeholder { color: var(--faint); opacity: 1; }
+  .rp-f textarea:focus-visible, .rp-f input:focus-visible { outline: 2px solid var(--blue); outline-offset: 0; border-color: transparent; }
+  .rp-f textarea.found { direction: ltr; text-align: left; font: 12.5px/1.7 var(--mono); }
+  .rp-f code { display: block; padding: 7px 10px; border-radius: 8px; background: var(--sunk); color: var(--muted); font: 12px/1.6 var(--mono); text-align: left; overflow-wrap: anywhere; }
+  .rp-hidden { margin: 10px 0 0; padding: 7px 10px; border-radius: 8px; background: var(--green-bg); font-size: 12.5px; }
+  .rp-note { margin: 12px 0 0; color: var(--muted); font-size: 12.5px; }
+  .report-drawer[data-kind="bug"] [data-for="idea"], .report-drawer[data-kind="idea"] [data-for="bug"], .report-drawer:not([data-found]) #report-hidden { display: none; }
+  .rp-foot { flex: none; display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--line); }
+  .rp-foot .act { min-height: 36px; }
+  .rp-foot a.act { display: inline-flex; align-items: center; border-radius: 8px; text-decoration: none; }
   .stall { display: inline-flex; align-items: center; gap: 4px; margin-inline-start: 8px; padding: 1px 8px; border-radius: 6px; font-size: 12px; font-weight: 500; line-height: 1.5; white-space: nowrap; box-shadow: inset 0 0 0 1px currentColor; vertical-align: middle; }
   .stall svg { width: 14px; height: 14px; }
   .stall.warn { color: var(--amber); } .stall.bad { color: var(--red); }
@@ -1158,8 +1185,8 @@
     <!-- The counters row is not shown; the hidden nodes stay only because the render code writes to them. -->
     <div class="brand"><b id="brand-name"></b><span id="brand-project"></span></div>
     <div class="statusrow" role="status" data-i18n-aria-label="status.aria"><button type="button" class="verdict ok" id="verdict" data-jump="health"></button><span class="live" id="live" role="img" aria-live="off"><i class="ld"></i><span class="ll" data-i18n="live.label"></span><span class="num" id="live-clock"></span></span><span class="spill where" id="sp-where" role="img" data-where="idle"><span class="wseg w-local"><svg viewBox="0 0 24 24" aria-hidden="true"><path id="w-local-path" d="M8.286 7.008c-3.216 0 -4.286 3.23 -4.286 5.92c0 3.229 2.143 8.072 4.286 8.072c1.165 -.05 1.799 -.538 3.214 -.538c1.406 0 1.607 .538 3.214 .538s4.286 -3.229 4.286 -5.381c-.03 -.011 -2.649 -.434 -2.679 -3.23c-.02 -2.335 2.589 -3.179 2.679 -3.228c-1.096 -1.606 -3.162 -2.113 -3.75 -2.153c-1.535 -.12 -3.032 1.077 -3.75 1.077c-.729 0 -2.036 -1.077 -3.214 -1.077z M12 4a2 2 0 0 0 2 -2a2 2 0 0 0 -2 2"/></svg></span><span class="wseg w-model"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg></span><span class="wnet" id="w-net" hidden></span></span></div>
-    <!-- At the end of the row: the bell, the sound and, last (far left in Arabic), the language switch. -->
-    <span class="rowicons"><button id="notify" class="ibtn" type="button" hidden></button><button id="sound" class="ibtn" type="button"></button><span class="langsw" id="langsw" role="group" data-i18n-aria-label="lang.switch"></span></span>
+    <!-- At the end of the row: a report about AgentDesk, the bell, the sound and, last (far left in Arabic), the language switch. -->
+    <span class="rowicons"><button id="report-open" class="ibtn" type="button" aria-haspopup="dialog" aria-controls="report-drawer" data-i18n-title="report.open" data-i18n-aria-label="report.open"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M12 7v4"/><path d="M12 14h.01"/></svg></button><button id="notify" class="ibtn" type="button" hidden></button><button id="sound" class="ibtn" type="button"></button><span class="langsw" id="langsw" role="group" data-i18n-aria-label="lang.switch"></span></span>
   </div>
   <div class="hrow meta">
     <nav class="tabs" id="tabs" data-i18n-aria-label="tabs.aria"><button type="button" data-go="now"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg><span data-i18n="tab.now"></span></button><button type="button" data-go="feed"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11a9 9 0 0 1 9 9"/><path d="M4 4a16 16 0 0 1 16 16"/><circle cx="5" cy="19" r="1"/></svg><span data-i18n="tab.feed"></span></button><button type="button" data-go="team"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></svg><span data-i18n="tab.team"></span></button></nav>
@@ -1225,6 +1252,24 @@
   <div class="sd-tabs" role="tablist" data-i18n-aria-label="sched.ui.tabsAria"><button type="button" class="sd-tab" role="tab" data-sched-tab="why" aria-controls="sched-body"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg><span data-i18n="sched.ui.tabWhy"></span></button><button type="button" class="sd-tab" role="tab" data-sched-tab="compare" aria-controls="sched-body"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg><span data-i18n="sched.ui.tabCompare"></span></button><button type="button" class="sd-tab" role="tab" data-sched-tab="learned" aria-controls="sched-body"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21.42 10.922a1 1 0 0 0-.019-1.838L12.83 5.18a2 2 0 0 0-1.66 0L2.6 9.08a1 1 0 0 0 0 1.832l8.57 3.908a2 2 0 0 0 1.66 0z"/><path d="M22 10v6"/><path d="M6 12.5V16a6 3 0 0 0 12 0v-3.5"/></svg><span data-i18n="sched.ui.tabLearned"></span></button></div>
   <div class="drawer-body" id="sched-body" role="tabpanel"></div>
   <div class="sd-foot"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></svg><span data-i18n="sched.ui.foot"></span></div>
+</aside>
+
+<aside class="drawer report-drawer" id="report-drawer" role="dialog" aria-modal="true" aria-labelledby="report-title" aria-hidden="true" data-kind="bug">
+  <div class="drawer-head">
+    <div class="grow"><h3 id="report-title" data-i18n="report.title"></h3></div>
+    <button type="button" class="x" id="report-close" data-i18n-aria-label="close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+  </div>
+  <div class="drawer-body">
+    <div class="rp-kinds" role="group" data-i18n-aria-label="report.kinds"><button type="button" data-report-kind="bug" aria-pressed="true" data-i18n="report.bug"></button><button type="button" data-report-kind="idea" aria-pressed="false" data-i18n="report.idea"></button></div>
+    <label class="rp-f" data-for="bug"><span data-i18n="report.steps"></span><textarea id="report-steps" rows="2" maxlength="2000" dir="auto" data-i18n-placeholder="report.stepsHint"></textarea></label>
+    <label class="rp-f" data-for="bug"><span id="report-what-label"></span><textarea id="report-what" rows="6" maxlength="4000" dir="auto"></textarea></label>
+    <p class="rp-hidden" id="report-hidden" data-for="bug" data-i18n="report.hidden"></p>
+    <label class="rp-f" data-for="idea"><span data-i18n="report.ideaTitle"></span><input type="text" id="report-idea" maxlength="200" dir="auto" autocomplete="off"></label>
+    <label class="rp-f" data-for="idea"><span data-i18n="report.ideaWhy"></span><textarea id="report-why" rows="6" maxlength="4000" dir="auto"></textarea></label>
+    <div class="rp-f"><span data-i18n="report.auto"></span><code id="report-about" dir="ltr"></code></div>
+    <p class="rp-note" data-i18n="report.note"></p>
+  </div>
+  <div class="rp-foot"><a class="act recd" id="report-send" target="_blank" rel="noopener noreferrer" data-i18n="report.send"></a><button type="button" class="act" id="report-copy" data-i18n="report.copy"></button><button type="button" class="act" id="report-cancel" data-i18n="report.cancel"></button></div>
 </aside>
 
 <div class="help" id="help" role="dialog" aria-modal="true" aria-labelledby="help-title" aria-hidden="true">
@@ -1663,7 +1708,7 @@ const isBusy = (target) => {
   return Boolean(r) && ['pending', 'picked'].includes(r.status) && Date.now() - Date.parse(r.updatedAt || r.createdAt || 0) < staleRequestHours * 3600 * 1000;
 };
 
-// "waiting on you" is only what waits on a click from the OWNER. The moment he clicks, his part of the card is done: it leaves the
+// "waiting on you" is only what waits on a click from the OWNER. The moment the owner clicks, their part of the card is done: it leaves the
 // waiting list and the hand badge, and is listed under "waiting for the coordinator" while the coordinator has not closed the request.
 //   decide / user_done / delegate_step / skip_step: settled for good (a later done or rejected from the coordinator never brings the card back)
 //   start_task / cancel_task: settled while the request is open (pending or picked) and fresh
@@ -1679,7 +1724,7 @@ const settledByOwner = (request, { now, staleAfterMs }) => {
   if (OWNER_FINAL_TYPES.includes(request.type) && ['done', 'rejected'].includes(request.status)) return true;
   return (OWNER_FINAL_TYPES.includes(request.type) || OWNER_OPEN_TYPES.includes(request.type)) && openFreshRequest(request, now, staleAfterMs);
 };
-// A suggestion is settled by his accept / dismiss click. Draft ids are reused after archiving: a request older than the draft belongs to an earlier one.
+// A suggestion is settled by the owner's accept / dismiss click. Draft ids are reused after archiving: a request older than the draft belongs to an earlier one.
 const suggestionSettled = (suggestion, request, freshness) => {
   if (!settledByOwner(request, freshness)) return false;
   const draftedAt = Date.parse(String(suggestion.created_date || '').trim().replace(' ', 'T'));
@@ -1753,7 +1798,7 @@ document.addEventListener('input', (e) => {
   if (!e.target.matches?.('textarea.answer')) return;
   const target = e.target.dataset.target;
   setDraft(drafts, target, e.target.value);
-  // "type your answer first" goes away once he types (L9)
+  // "type your answer first" goes away once the owner types
   if (sendErrors.get(target) === tx('err.answerFirst') && e.target.value.trim()) {
     clearSendError(target);
     drawnHtml.clear();
@@ -2716,14 +2761,14 @@ const renderState = (s) => {
   const activeWorkers = s.workers.filter((w) => w.active);
 
   const allSuggestions = s.suggestions || [];
-  const suggestions = allSuggestions.filter((x) => !x.deferred && !suggestionSettledNow(x, requestsByTarget.get(x.id), freshness)); // his accept / dismiss click settles it at once
+  const suggestions = allSuggestions.filter((x) => !x.deferred && !suggestionSettledNow(x, requestsByTarget.get(x.id), freshness)); // the owner's accept / dismiss click settles it at once
   const deferredSuggestions = allSuggestions.filter((x) => x.deferred);
   $('ideas-cnt').textContent = suggestions.length;
 
   const workerTask = (w) => w.task ? esc(w.task.title)
     : w.taskId ? `<span class="en">${esc(w.taskId)}</span>${w.branchHolds ? ` <span class="sub" style="display:inline">${tx('worker.branchHolds', { id: `<span class="en">${esc(w.branchHolds)}</span>` })}</span>` : ''}`
     : tx('worker.noTask');
-  // The task is the row's title; the second line names the agent in words ("Building TASK-640"); its technical id is the tooltip.
+  // The task is the row's title; the second line names the agent in words ("Building TASK-12"); its technical id is the tooltip.
   const AGENT_VERBS = { ...tx('who.verb'), deploy: tx('who.deploy') };
   const agentName = (w) => `<span class="wname" title="${esc(w.name)}">${esc(agentLabel(w, AGENT_VERBS, ROLE[w.role] || tx('loose.title')))}</span>`;
   // A running agent shows its progress here too: the number it reported (or the estimate, with "≈") and a bar.
@@ -2972,7 +3017,7 @@ const jobUsualMs = (agent, timing, gateInfo) => {
   return (live ? lanes[live.lane].usualMs : main ? lanes?.full?.usualMs : lanes?.fast?.usualMs) || 0;
 };
 // A model agent's usual time is never the median of all its role and model's runs: a 3-minute mockup and a 1-hour merge shared one
-// figure, so a long task looked 14x late (issue #2). The one resolver below returns { ms, source }, in this order:
+// figure, so a long task looked 14x late. The one resolver below returns { ms, source }, in this order:
 //   1. the time the coordinator set for this run (agent.expectedMs: the [~60m] tag, agent.js --expect, expectedMinutes) → 'set';
 //   2. the median of finished runs with the same role, model AND kind (task: bound to a TASK-n; side: no task), with at least
 //      MIN_USUAL_RUNS runs (state.timing.byKind) → 'history';
@@ -3016,11 +3061,13 @@ const usualTip = (usual, text, clock) => {
 // 'none' without a usual time (nothing to compare with), then 'ok', 'over' (amber clock) and 'late' (an alert).
 const paceOf = (elapsedMs, usualMs) => (!(usualMs > 0) ? 'none' : elapsedMs > usualMs * LATE_USUAL ? 'late' : elapsedMs > usualMs * OVER_USUAL ? 'over' : 'ok');
 // The alerts, worst first. A card waiting on the owner is not one of them: that is the hand icon's count.
-const computeAlerts = ({ rows = [], loose = [], gatesRecent = [], machine = {}, timing, lanes, now, lost = false, mainHead = '', stateWarnings = [] }) => {
+const computeAlerts = ({ rows = [], loose = [], gatesRecent = [], machine = {}, timing, lanes, now, lost = false, mainHead = '', stateWarnings = [], problems = [] }) => {
   const alerts = [];
   if (lost) alerts.push({ level: 'bad', kind: 'lost' });
-  // a state file of the server that does not parse (state.stateWarnings, M5): shown from its last good copy, or empty when there is none
+  // a state file of the server that does not parse (state.stateWarnings): shown from its last good copy, or empty when there is none
   for (const warning of stateWarnings) alerts.push({ level: warning.from === 'none' ? 'bad' : 'warn', kind: 'stateFile', id: warning.name, name: warning.name, from: warning.from });
+  // errors of AgentDesk itself (state.problems): one line for the newest, whatever their number
+  if (problems.length) alerts.push({ level: 'warn', kind: 'problem', id: problems[0].key, source: problems[0].source, at: problems[0].at });
   const failedRows = rows.filter((row) => row.state === 'fail');
   // One banner per failure: tasks that failed in the same gate (several merges in one MAIN run) share it, nothing said twice.
   const failures = new Map();
@@ -3347,20 +3394,58 @@ const renderToday = (s) => {
     + (s.today ? (ids.length ? `<div class="ox-kv line"><span class="k">${tx('today.deployed')}</span>${num(ids.length)}${ids.map((id) => `<button type="button" class="feed-ref en" data-ref="${esc(id)}" title="${esc(titleOf(id))}">${esc(id)}</button>`).join('')}</div>` : `<div class="empty line">${tx('shipped.empty')}</div>`) : ''));
 };
 
+// ---- A report about AgentDesk itself. The monitor sends nothing: the owner reads the text, then a link opens the project's
+// GitHub form with the text in it, and the owner presses Submit there. The errors come from the server already cleaned (state.problems).
+/* report:begin */
+const REPORT_NEW_ISSUE = 'https://github.com/m-desouki/AgentDesk/issues/new';
+const REPORT_URL_MAX = 6000; // GitHub refuses a longer address; an Arabic letter takes six characters in it
+const REPORT_TITLE_MAX = 120;
+const REPORT_QUIET_MS = 7 * 24 * 60 * 60 * 1000; // an error the owner ignored or reported stays quiet this long
+// The parts the hooks are named by in the log, in the words of a report (English: the form is one page for everyone).
+const problemText = (problem) => [`Hook: ${problem.source}${problem.event ? ` (${problem.event})` : ''}`, `Error: ${problem.message}`, `Seen: ${problem.count} time${problem.count === 1 ? '' : 's'} in the last 24 hours`].join('\n');
+const cutText = (text, max) => { const chars = [...text]; return chars.length > max ? `${chars.slice(0, max - 1).join('')}…` : text; };
+// values: { kind: 'bug' | 'idea', what, steps, idea, why }. The names of the fields are the ids in .github/ISSUE_TEMPLATE.
+//   missing: the first empty field that must be filled; long: the text does not fit in an address, so the form opens without it.
+const buildReport = (values, about, problem = null) => {
+  const clean = (text) => { const s = String(text || ''); return (s.toWellFormed ? s.toWellFormed() : s).trim(); }; // older browsers lack toWellFormed
+  const bug = values.kind !== 'idea';
+  const main = clean(bug ? values.what : values.idea);
+  const missing = !main ? (bug ? 'what' : 'idea') : !bug && !clean(values.why) ? 'why' : '';
+  // Always from the text as it is now: what the owner took out of the box must not come back in the title.
+  const error = bug && problem ? /^Error: (.+)$/m.exec(main) : null;
+  const heading = error ? `${problem.source}: ${error[1]}` : main.split('\n')[0];
+  const base = { template: bug ? 'bug_report.yml' : 'feature_request.yml', title: cutText(heading, REPORT_TITLE_MAX), version: about.version || '' };
+  const fields = bug ? { ...base, system: about.system || '', what: main, steps: clean(values.steps) || 'Not given (reported from the monitor).' } : { ...base, problem: clean(values.why), idea: main };
+  const address = (params) => `${REPORT_NEW_ISSUE}?${Object.entries(params).map(([key, value]) => `${key}=${encodeURIComponent(value)}`).join('&')}`;
+  const full = address(fields);
+  const long = full.length > REPORT_URL_MAX;
+  const text = [main, bug ? clean(values.steps) : clean(values.why), `AgentDesk ${about.version || '?'}, ${about.system || '?'}`].filter(Boolean).join('\n\n');
+  return { missing, long, text, url: long ? address({ template: base.template, version: base.version, ...(bug ? { system: fields.system } : {}) }) : full };
+};
+// The errors the owner has not ignored or reported lately. quiet: { key: when }.
+const openProblems = (problems, quiet, now) => (problems || []).filter((problem) => !(now - (quiet[problem.key] || 0) < REPORT_QUIET_MS));
+/* report:end */
+const REPORT_QUIET_KEY = 'monitor-report-quiet';
+const reportQuiet = () => { try { const saved = JSON.parse(store.get(REPORT_QUIET_KEY)); return saved && typeof saved === 'object' ? saved : {}; } catch { return {}; } };
+const problemsNow = () => openProblems(lastState?.problems, reportQuiet(), Date.now());
+
 // ---- The health strip: six cells (agents, gate, release, load, tokens today, tokens this week) and the alerts under them; the verdict pill in the header says the same in one word. ----
 let alertsNow = [];
+const problemWords = (alert) => tx('report.sources')[alert.source] || tx('report.sources').other;
 const alertText = (alert) => alert.kind === 'lost' ? tx('lost')
   : alert.kind === 'stepFailed' ? `${alert.id} · ${FAIL_TEXT[alert.step] || WORKER_STATUS.failed}`
   : alert.kind === 'gateFailed' ? tx('alert.gateFailed', { id: alert.id, n: alert.count })
   : alert.kind === 'sideFailed' ? `${alert.name} · ${LOOSE_TEXT.failed}`
   : alert.kind === 'load' ? tx('where.highLoad', { load: alert.load })
   : alert.kind === 'stateFile' ? (alert.from === 'none' ? tx('alert.stateFileEmpty', { name: alert.name }) : tx('alert.stateFile', { name: alert.name }))
+  : alert.kind === 'problem' ? `${tx('report.alert')} · ${problemWords(alert)}`
   : tx('alert.late', { name: alert.name, ratio: alert.ratio.toFixed(1) });
-const ALERT_ICON = { lost: 'alert', stateFile: 'alert', stepFailed: 'x', gateFailed: 'flask', sideFailed: 'x', load: 'cpu', late: 'timer', lateSum: 'timer' };
+const ALERT_ICON = { lost: 'alert', problem: 'alert', stateFile: 'alert', stepFailed: 'x', gateFailed: 'flask', sideFailed: 'x', load: 'cpu', late: 'timer', lateSum: 'timer' };
 // The one over-time line: the label, then each task with its multiple in bold.
 const lateSumHtml = (alert) => `${esc(tx('alert.lateSum'))} ${alert.items.map((item) => `<span class="en">${esc(item.name)}</span> <b class="num">×${item.ratio.toFixed(1)}</b>`).join(' · ')}`;
 const lateSumText = (alert) => `${tx('alert.lateSum')} ${alert.items.map((item) => `${item.name} ×${item.ratio.toFixed(1)}`).join(' · ')}`;
-const alertLineHtml = (alert) => alert.kind === 'lateSum'
+const problemLineHtml = (alert) => `<div class="al warn prob" role="listitem" data-key="alert:problem">${ico(ALERT_ICON.problem)}<span class="t"><b>${esc(tx('report.alert'))}</b><small>${esc(problemWords(alert))} · ${esc(ago(alert.at))}</small></span><button type="button" class="act recd" data-problem-act="review">${esc(tx('report.review'))}</button><button type="button" class="act" data-problem-act="ignore">${esc(tx('report.ignore'))}</button></div>`;
+const alertLineHtml = (alert) => alert.kind === 'problem' ? problemLineHtml(alert) : alert.kind === 'lateSum'
   ? `<button type="button" class="al sum" role="listitem" data-jump="${alert.go}" data-key="alert:lateSum" title="${esc(lateSumText(alert))}">${ico(ALERT_ICON.lateSum)}<span class="t" dir="auto">${lateSumHtml(alert)}</span></button>`
   : `<button type="button" class="al ${alert.level}" role="listitem"${alert.go ? ` data-jump="${alert.go}"` : ' disabled'} data-key="${esc(`alert:${alert.kind}:${alert.id || ''}`)}">${ico(ALERT_ICON[alert.kind])}<span class="t" dir="auto">${esc(alertText(alert))}</span>${alert.go ? `<span class="go">${OPS.view}${ico('chev')}</span>` : ''}</button>`;
 const VERDICT_ICON = { ok: 'circleCheck', warn: 'alert', bad: 'x', lost: 'alert' };
@@ -3412,7 +3497,7 @@ const renderHealth = () => {
   const now = Date.now();
   const rows = (s.pipeline?.rows || []).filter((r) => r.state !== 'done');
   const loose = s.pipeline?.loose || [];
-  alertsNow = computeAlerts({ rows, loose, gatesRecent: gates?.recent || [], machine: s.machine || {}, timing: s.timing, lanes: gates?.lanes, now, lost: document.body.classList.contains('lost'), mainHead: s.deploy?.mainHead || '', stateWarnings: s.stateWarnings || [] });
+  alertsNow = computeAlerts({ rows, loose, gatesRecent: gates?.recent || [], machine: s.machine || {}, timing: s.timing, lanes: gates?.lanes, now, lost: document.body.classList.contains('lost'), mainHead: s.deploy?.mainHead || '', stateWarnings: s.stateWarnings || [], problems: problemsNow() });
   const verdict = verdictOf(alertsNow);
   const v = $('verdict');
   v.className = `verdict ${verdict}`;
@@ -3755,7 +3840,7 @@ let redrawingNow = false;
 const tickClocks = () => {
   const now = Date.now();
   if (typeof paintStale === 'function') paintStale();
-  // Old figures stand still: every clock when the monitor itself is lost, the gates' clocks when only the schedule refresh failed (M10).
+  // Old figures stand still: every clock when the monitor itself is lost, the gates' clocks when only the schedule refresh failed.
   const frozen = document.body.classList.contains('lost') ? null : (typeof staleSched === 'function' && staleSched()) ? '#tests ' : '';
   const live = (el) => frozen === '' || (frozen !== null && !el.closest('#tests'));
   document.querySelectorAll('.tk[data-since]').forEach((el) => { if (live(el)) el.textContent = fmtClock(now - Date.parse(el.dataset.since)); });
@@ -3782,7 +3867,7 @@ const tickClocks = () => {
     const have = [...document.querySelectorAll('#now [data-loose-phase]')].map((el) => `${el.dataset.key}:${el.dataset.loosePhase}`).sort().join();
     if (want !== have) { redrawingNow = true; try { renderNow(lastState); } finally { redrawingNow = false; } return; }
     // A clock that crossed twice its usual time is a new alert: the strip is worked out again when the count would change.
-    const late = computeAlerts({ rows: (lastState.pipeline?.rows || []).filter((r) => r.state !== 'done'), loose: lastState.pipeline?.loose || [], gatesRecent: gates?.recent || [], machine: lastState.machine || {}, timing: lastState.timing, lanes: gates?.lanes, now, lost: document.body.classList.contains('lost'), mainHead: lastState.deploy?.mainHead || '', stateWarnings: lastState.stateWarnings || [] });
+    const late = computeAlerts({ rows: (lastState.pipeline?.rows || []).filter((r) => r.state !== 'done'), loose: lastState.pipeline?.loose || [], gatesRecent: gates?.recent || [], machine: lastState.machine || {}, timing: lastState.timing, lanes: gates?.lanes, now, lost: document.body.classList.contains('lost'), mainHead: lastState.deploy?.mainHead || '', stateWarnings: lastState.stateWarnings || [], problems: problemsNow() });
     if (late.length !== alertsNow.length) renderHealth();
   }
 };
@@ -3836,7 +3921,7 @@ document.addEventListener('click', (e) => {
 //   plainFeedText: a feed line without the emoji it starts with (the row's kind icon says it once).
 //   busyTaskIds: tasks that are moving through the stages (past the first one, or running): they are not "ready to start".
 //   shownTaskStatus: the status word of a task in the lists; a "To Do" task that is moving shows as in progress.
-//   agentLabel: a readable name for an agent ("Building TASK-640"); its technical id stays in the tooltip.
+//   agentLabel: a readable name for an agent ("Building TASK-12"); its technical id stays in the tooltip.
 //   tokenShares: each model family's share of today's tokens, for the one bar of the day line.
 //   agentDots: the agents working now, for the dots of the agents cell: at most `max` are drawn, the rest are a "+N".
 //   runsOnModel: a row that is a model at work. Two kinds of working row are not: a deploy (a script on this machine, shown in
@@ -4307,7 +4392,7 @@ const renderSchedDrawer = () => {
     setHtml('sched-body', schedCompare ? schedCompareHtml(schedCompare) : wait(schedCompareFailed));
   }
 };
-// A failed schedule refresh keeps the last numbers; after one missed poll they turn grey (M10) and the clocks that depend on them stop.
+// A failed schedule refresh keeps the last numbers; after one missed poll they turn grey and the clocks that depend on them stop.
 let schedLastOk = 0, schedFailing = false;
 const SCHED_STALE_MS = 15000;
 const staleSched = () => schedFailing && !!schedLastOk && Date.now() - schedLastOk >= SCHED_STALE_MS;
@@ -4443,11 +4528,77 @@ setInterval(() => { if (document.visibilityState !== 'visible') return; loadSche
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') loadSched(); });
 loadSched();
 
+// ---- The report drawer (the rules are above, report:begin). ----
+const quietProblems = (keys) => {
+  const now = Date.now();
+  const kept = Object.entries(reportQuiet()).filter(([, at]) => now - at < REPORT_QUIET_MS);
+  store.set(REPORT_QUIET_KEY, JSON.stringify({ ...Object.fromEntries(kept), ...Object.fromEntries(keys.map((key) => [key, now])) }));
+  renderHealth();
+};
+let reportOpen = false;
+let reportProblem = null; // the detected error in the drawer, or null for a report the owner writes from scratch
+let reportReturnFocus = null;
+const reportValues = () => ({ kind: $('report-drawer').dataset.kind, what: $('report-what').value, steps: $('report-steps').value, idea: $('report-idea').value, why: $('report-why').value });
+const currentReport = () => buildReport(reportValues(), lastState?.about || {}, reportProblem);
+const drawReport = () => {
+  const about = lastState?.about || {};
+  const { kind } = $('report-drawer').dataset;
+  for (const button of document.querySelectorAll('[data-report-kind]')) button.setAttribute('aria-pressed', String(button.dataset.reportKind === kind));
+  $('report-what-label').textContent = reportProblem ? tx('report.whatFound') : tx('report.what');
+  $('report-what').classList.toggle('found', !!reportProblem);
+  $('report-drawer').toggleAttribute('data-found', !!reportProblem);
+  $('report-about').textContent = kind === 'idea' ? `AgentDesk ${about.version || '?'}` : `AgentDesk ${about.version || '?'} · ${about.system || '?'}`;
+  $('report-send').href = currentReport().url;
+};
+const openReport = (problem = null) => {
+  setDock(null);
+  if (!reportOpen) reportReturnFocus = document.activeElement;
+  // What the owner wrote from scratch stays when the drawer is closed and opened again; a detected error always starts from its own text.
+  if (problem || reportProblem) { $('report-what').value = problem ? problemText(problem) : ''; $('report-steps').value = ''; }
+  if (problem) $('report-drawer').dataset.kind = 'bug';
+  reportProblem = problem;
+  reportOpen = true;
+  drawReport();
+  $('report-drawer').classList.add('open'); $('backdrop').classList.add('open');
+  $('report-drawer').setAttribute('aria-hidden', 'false');
+  $('report-close').focus();
+};
+const closeReport = () => {
+  if (!reportOpen) return;
+  reportOpen = false;
+  $('report-drawer').classList.remove('open');
+  if (!drawerId && !schedOpen) $('backdrop').classList.remove('open');
+  $('report-drawer').setAttribute('aria-hidden', 'true');
+  if (reportReturnFocus && document.contains(reportReturnFocus)) reportReturnFocus.focus(); else $('report-open').focus();
+};
+$('report-open').onclick = () => openReport();
+$('report-close').onclick = closeReport;
+$('report-cancel').onclick = closeReport;
+$('backdrop').addEventListener('click', closeReport);
+$('report-drawer').addEventListener('input', drawReport);
+document.addEventListener('keydown', (e) => { if (reportOpen && e.key === 'Escape') { e.preventDefault(); closeReport(); } });
+document.addEventListener('click', (e) => {
+  const kind = e.target.closest('[data-report-kind]');
+  if (kind) { $('report-drawer').dataset.kind = kind.dataset.reportKind; drawReport(); return; }
+  const act = e.target.closest('[data-problem-act]')?.dataset.problemAct;
+  if (act === 'review' && problemsNow().length) openReport(problemsNow()[0]);
+  if (act === 'ignore') quietProblems(problemsNow().map((problem) => problem.key));
+});
+const copyReport = async (text, done) => { try { await navigator.clipboard.writeText(text); showToast(done); } catch { showToast(tx('copy.fail')); } };
+$('report-copy').onclick = () => copyReport(currentReport().text, tx('copy.done'));
+$('report-send').addEventListener('click', (e) => {
+  const report = currentReport();
+  if (report.missing) { e.preventDefault(); $(`report-${report.missing}`).focus(); showToast(tx('report.missing')); return; }
+  $('report-send').href = report.url;
+  if (report.long) copyReport(report.text, tx('report.long'));
+  if (reportProblem) quietProblems([reportProblem.key]);
+});
+
 // The sound. It plays for two things only:
-//   a new card that waits on the owner's own click (a decision or a step of his), and a gate that failed (any TASK-n, or MAIN).
-// Nothing else makes a sound: agents starting or finishing, gates passing, feed lines, deploys, rows his own click makes.
-//   a card is new when it waits on him now and did not at the last look (the first look is the baseline: nothing is new);
-//   a card he has just brought back himself (restore) is not news to him;
+//   a new card that waits on the owner's own click (a decision or a step), and a gate that failed (any TASK-n, or MAIN).
+// Nothing else makes a sound: agents starting or finishing, gates passing, feed lines, deploys, rows the owner's own click makes.
+//   a card is new when it waits on the owner now and did not at the last look (the first look is the baseline: nothing is new);
+//   a card the owner has just brought back (restore) is not news;
 //   one look makes one sound at most (soundOnce), however many things changed in it.
 // (Kept free of page state so test/page.test.js can run it.)
 /* wait-alert:begin */
@@ -4480,7 +4631,7 @@ const BASE_TITLE = document.title;
   $('brand-project').textContent = project;
 }
 
-// The hand and bulb numbers are the server's (state.ownerWaiting, worked out from every request; H3), less the cards that a
+// The hand and bulb numbers are the server's (state.ownerWaiting, worked out from every request), less the cards that a
 // click on this page has just settled or deferred and that the server still counts. Without the server's numbers: the page's own.
 // (Kept free of page state so test/page.test.js can run it.)
 /* owner-count:begin */
@@ -4521,7 +4672,7 @@ const renderLayout = (s, c) => {
   const waitN = counts.count;
   document.title = titleWithCount(BASE_TITLE, waitN);
   const ib = $('inbox-btn'), badge = $('inbox-badge');
-  badge.textContent = waitN; // only what waits on his own click: ready tasks have their own line in the panel and in the tooltip
+  badge.textContent = waitN; // only what waits on the owner's own click: ready tasks have their own line in the panel and in the tooltip
   badge.classList.toggle('quiet', !waitN);
   ib.classList.toggle('hot', hot);
   ib.title = waitN ? tx('inbox.tip', { n: waitN }) : todoN ? tx('inbox.tipReady', { n: todoN }) : tx('inbox.tipNone');
@@ -4600,7 +4751,7 @@ document.addEventListener('click', (e) => {
   renderUsage();
 });
 const FOLD_KEY = 'monitor-fold';
-// Folded until the owner opens them (his choice is kept): the usage table. The agents list is the tab itself and stays open, and the
+// Folded until the owner opens them (the choice is kept): the usage table. The agents list is the tab itself and stays open, and the
 // finished list under it opens too, so the tab has no empty half.
 const FOLDS_CLOSED_AT_FIRST = ['usage'];
 const readFolds = () => { try { return JSON.parse(store.get(FOLD_KEY) || '{}') || {}; } catch { return {}; } };
@@ -4710,7 +4861,7 @@ window.addEventListener('focus', () => { if (Date.now() - lastOk > POLL_MS) tick
 setInterval(showFreshness, 1000);
 showFreshness();
 tick();
-document.addEventListener('click', (e) => { const b = e.target.closest('.act'); if (b && !b.disabled && !b.classList.contains('copy')) sendAction(b); });
+document.addEventListener('click', (e) => { const b = e.target.closest('.act[data-type]'); if (b && !b.disabled && !b.classList.contains('copy')) sendAction(b); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') document.querySelectorAll('.arch[open]').forEach((a) => { a.open = false; }); });
 document.addEventListener('click', (e) => { document.querySelectorAll('.arch[open]').forEach((a) => { if (!a.contains(e.target)) a.open = false; }); });
 

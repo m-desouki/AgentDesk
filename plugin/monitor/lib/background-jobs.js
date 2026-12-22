@@ -2,7 +2,7 @@
 // PostToolUse(Bash, run_in_background) and PostToolUse(Monitor, command; 0.2.2) record the row the moment the job starts; the session hooks settle it when the
 // task notification for that shell shows up in the transcript (the notification itself cannot be hooked), and TaskStop
 // closes it through the agent recorder (the row's agentId is the shell's task id).
-// Before this, such a job showed on the monitor only when the coordinator remembered to record it (2026-11-22/23).
+// Before this, such a job showed on the monitor only when the coordinator remembered to record it.
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');

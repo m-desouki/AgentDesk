@@ -1,4 +1,4 @@
-// The safety rails between a learned estimate and the value a suggestion may use (plan: scheduler-learning, sections 3 and 5):
+// The safety rails between a learned estimate and the value a suggestion may use:
 //   bounds      every parameter has a hard range; a value outside is clamped, and the clamp is shown
 //   weekly cap  the value moves at most CAP away from its anchor; the anchor starts at the prior and is renewed every 7 days
 //   drift       more than 50% away from the prior, a week-over-week raw move beyond the cap, or a one-day raw jump of more

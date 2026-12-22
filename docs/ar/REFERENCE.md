@@ -28,7 +28,7 @@
 | `name` | نص، إلزامي | لا يوجد | `"my-app"` | اسم المشروع. يظهر في مخرجات الأوامر ويستخدم في العنوان الافتراضي |
 | `port` | عدد صحيح 1024-65535، إلزامي | لا يوجد | `6400` | المنفذ الخاص بالمشروع. يرتبط الخادم بالعنوان `127.0.0.1` فقط. لا يجوز أن يتشارك مشروعان منفذا واحدا |
 | `title` | نص | `"AgentDesk - <name>"` | `"AgentDesk - My app"` | عنوان تبويب المتصفح |
-| `language` | `"ar"` أو `"en"` | `"ar"` | `"en"` | اللغة الافتراضية للصفحة (يستطيع كل مشاهد تبديلها)، ولغة أسطر الأخبار التي يكتبها المنظف وحارس الحالة. أي قيمة أخرى تعد `ar` |
+| `language` | `"en"` أو `"ar"` | `"en"` | `"ar"` | اللغة الافتراضية للصفحة (يستطيع كل مشاهد تبديلها)، ولغة أسطر الأخبار التي يكتبها المنظف وحارس الحالة. أي قيمة أخرى تعد `en` |
 | `openInBrowser` | قيمة منطقية | `true` | `false` | `true`: يبقي الأمران `init` و`start` مدخلا للوحة المتابعة في الملف `.claude/launch.json`، ويطلب من الجلسة عند بدئها فتح الصفحة في لوحة المتصفح داخل تطبيق Claude لسطح المكتب. و`false` يوقف الأمرين |
 | `repo` | مسار | `"."` | `"app"` | نسخة عمل git الرئيسية، إذا لم تكن جذر المشروع |
 | `backlogDir` | مسار نسبي إلى `repo` | `"backlog"` | `"docs/backlog"` | مجلد Backlog.md |
@@ -124,6 +124,7 @@
 | `init --name <name> --port <port> [--repo <dir>] [--title "<title>"] [--language ar\|en]` | ينشئ `.claude/monitor.json` في المجلد الحالي. يجب أن يكون المنفذ بين 1024 و65535 وأن يكون غير مستعمل: يرفض الأمر منفذا يستمع عليه برنامج، أو منفذا تذكره إعدادات مجلد مجاور (مشروع شقيق لا يعمل الآن)، ويقترح منفذا شاغرا بدلا منه | `agentdesk init --name my-app --port 6400 --language en` |
 | `start` | يشغل الخادم ومراقب المنظف منفصلين عن الطرفية. يرفض منفذا يشغله شيء آخر. نفذه خارج sandbox | `agentdesk start` |
 | `stop` | يوقف ما شغله `start` لهذا المشروع، ولا شيء غيره | `agentdesk stop` |
+| `restart` | `stop` ثم `start`، ثم ينتظر حتى تجيب بيانات الصفحة | `agentdesk restart` |
 | `status` | المشروع، والجذر، والإعدادات، ومجلد الحالة، والرابط، وهل يعمل الخادم والمنظف، والطلبات المفتوحة والقديمة. رمز الخروج 0 إذا كان خادم هذا المشروع يعمل، و2 إذا لم يكن أي خادم يعمل، و3 إذا كان برنامج آخر يشغل المنفذ (`PORT CONFLICT`) | `agentdesk status` |
 | `serve` | يشغل الخادم في الواجهة | `agentdesk serve` |
 | `watch` | يطبع ضغطاتك فور وصولها (أسطر `NEW` و`OPEN` و`DONE` و`UNVERIFIED`)، سطرا واحدا لكل ضغطة: `NEW <id> <type> <target> <choice> "<note>"`، ويضاف ` note: "<typed note>"` إذا اخترت خيارا مع ملاحظة، و`NEW <id> note <decision> "<typed note>"` للملاحظة المرسلة وحدها. النص سلسلة JSON، ففاصل السطر يظهر `\n`. مع `--once`: ينتظر حتى يوجد طلب معلق واحد على الأقل (ومنها المعلقة عند البدء)، ثم يطبع الدفعة وينتهي بالرمز 0؛ شغله بأمر Bash مع `run_in_background` ومن جديد بعد كل دفعة. ومن دون `--once` يبث ولا ينتهي من تلقاء نفسه | `agentdesk watch --once` |
@@ -138,7 +139,7 @@
 | `deploy <release> <commit> [backupStamp]` | يسجل نشرا مكتملا | `agentdesk deploy 2026-11-19-main abc1234` |
 | `janitor [--apply\|--watch]` | تشغيل تجريبي افتراضيا. `--apply` يغلق المتروك. `--watch` يكرر كل 5 دقائق | `agentdesk janitor --apply` |
 | `janitor --claim <pid\|udid> [--note "who"]` | يسجل أن هذا المشروع بدأ عملية أو محاكيا | `agentdesk janitor --claim 43122 --note "TASK-12 browser test"` |
-| `agent <id> <role> <status> [task] ["note"] [--model m]` | يضبط صف مساعد يدويا. الأدوار: `planner`، `executor`، `reviewer`. الحالات: `working`، `done`، `failed`، `stopped` | `agentdesk agent exec-task-12-a1b2c3 executor stopped TASK-12 "cancelled"` |
+| `agent <id> <role> <status> [task] ["note"] [--model m]` | يضبط صف مساعد يدويا. الأدوار: `planner`، `executor`، `reviewer`، `researcher`. الحالات: `working`، `done`، `failed`، `stopped` | `agentdesk agent exec-task-12-a1b2c3 executor stopped TASK-12 "cancelled"` |
 | `agent <id>\|--row <rowKey>\|--task TASK-n\|--agent <agentId>\|--match "<words>" [--progress <0-100>] [--step "<now doing>"] [--expect <1-360>] [--waiting-on TASK-n\|none] [--verdict pass\|changes]` | يحدث صفا موجودا، مع خيار واحد على الأقل. يأخذ `--row` مفتاح الصف الذي أضافه الملحق في آخر تعليمات المساعد (`AgentDesk row key: r-…`)، والحكم له على `--task` / `--agent` / `--match` إذا جاءت معه. يجد `--task` أحدث مساعد عامل في المهمة، ويجد `--match` صف العمل الوحيد الذي تحتوي ملاحظته الكلمات. `--progress` و`--step` يحلان محل تقدير الصفحة (المعلم بالرمز ≈)، و`--expect` يحدد الدقائق المتوقعة للتشغيل، و`--waiting-on` يذكر المهمة التي تنتظرها هذه، و`--verdict` يسجل حكم مراجع (على صفوف المراجعين فقط) | `agentdesk agent --task TASK-12 --progress 40 --step "writing the tests"` |
 | `usage [--json\|--no-scan\|--reset]` | التوكنات لكل نموذج. `--reset` يعيد الإحصاء من سجلات الجلسات التي ما زالت موجودة ومعها تكلفة تقديرية بأسعار API المعلنة | `agentdesk usage --json` |
 | `state-set <file> <key> '<json>'` | تعديل محمي بقفل لملف حالة (`agents`، `details`، `user-actions`، `deploy`، `checks`، `gate-cache`). وكذلك `--patch <key.field> '<json>'` و`--delete <key>`. ملاذ أخير | `agentdesk state-set user-actions --patch renew-key.title '"Renew the key today"'` |

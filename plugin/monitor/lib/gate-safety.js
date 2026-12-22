@@ -1,9 +1,9 @@
-// Guards around one gate run (verify.js), from the 2026-11-28/29 failures:
-// - keepAwake: the Mac slept mid-gate for an hour (pmset, 11-28 22:12); `caffeinate -i -s -w <pid>` keeps it awake while the gate's
+// Guards around one gate run (verify.js), each for a failure seen in real use:
+// - keepAwake: the Mac slept mid-gate; `caffeinate -i -s -w <pid>` keeps it awake while the gate's
 //   process lives and ends by itself when it exits, however it exits.
-// - reflog: a reviewer ran `git checkout` in the main checkout during the MAIN gate (11-29 07:55). Comparing HEAD at the start and the
+// - reflog: a reviewer ran `git checkout` in the main checkout during the MAIN gate. Comparing HEAD at the start and the
 //   end misses a checkout that came back; the HEAD reflog does not.
-// - waitForLoad: at load 40 the MAIN gate took 800-1245 s instead of 577 s, and slow tests failed on time limits. A MAIN gate waits
+// - waitForLoad: on a very busy machine a MAIN gate takes up to twice as long, and slow tests fail on time limits. A MAIN gate waits
 //   while the 1-minute load average is above a limit, then runs anyway.
 // Every probe is passed in, so the rules are tested without a Mac, a repo or a busy machine.
 const os = require('os');

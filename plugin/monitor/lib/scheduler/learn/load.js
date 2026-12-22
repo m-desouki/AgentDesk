@@ -1,4 +1,4 @@
-// Load impact per activity (plan: scheduler-learning, 3.2): how much one running Gate or agent adds to the 1-minute load.
+// Load impact per activity: how much one running Gate or agent adds to the 1-minute load.
 //   load1(t) = b0 + β_fast·nFast + β_full·nMain + Σ_m β_m·nAgents_m + ε
 // Bayesian ridge: least squares with a Gaussian prior centred on the fixed impacts (prior weight PRIOR_WEIGHT samples each),
 // the intercept b0 unpenalised. Counts are averaged over the minute before each sample (load1 lags by about a minute). The

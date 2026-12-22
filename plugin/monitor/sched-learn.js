@@ -1,4 +1,4 @@
-// The scheduler's learned values (plan: scheduler-learning, section 5): status, a learning run now, freeze, reset, drift ack.
+// The scheduler's learned values: status, a learning run now, freeze, reset, drift ack.
 // Usage: node monitor/sched-learn.js [--status]        mode, last run, the values in use with their samples and confidence
 //        node monitor/sched-learn.js --run             learn now (normally once a day after 04:00 and after each MAIN Gate)
 //        node monitor/sched-learn.js --freeze ["why"]  suggestions use the fixed values; learning keeps collecting

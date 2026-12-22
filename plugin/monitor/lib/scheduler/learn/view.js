@@ -1,4 +1,4 @@
-// What the drawer tab «what it learned» shows (plan: scheduler-learning, section 6), as one object for
+// What the drawer tab «what it learned» shows, as one object for
 // GET /api/schedule/learned. Pure: the store, the latest comparison, the snapshots' learned lines, the overrides and the load
 // samples go in; rows for the page come out. Nothing here changes a value: freeze and reset live in learn/store.js.
 const { CLASS_MODELS, PRIORITY_WEIGHT, OWNER_WAIT_FACTOR } = require('../rules');
@@ -12,7 +12,7 @@ const TOD_MIN_DAYS = 7;
 const CLASSES = Object.keys(CLASS_MODELS);
 const KIND_ORDER = { build: 0, review: 1 };
 
-// The WSJF parameters and their allowed ranges (plan 3.4). Learning them is phase 5: until then the value is the prior.
+// The WSJF parameters and their allowed ranges. They are not learned: the value is the prior.
 const WEIGHTS = [
   { key: 'priorityHigh', prior: PRIORITY_WEIGHT.high, lo: 3, hi: 6 },
   { key: 'priorityLow', prior: PRIORITY_WEIGHT.low, lo: 0.5, hi: 1.5 },
@@ -93,7 +93,7 @@ const timeOfDay = (samples = [], { tzOffsetMin = 0 } = {}) => {
   return { days: days.size, needDays: TOD_MIN_DAYS, ready: days.size >= TOD_MIN_DAYS, hours: byHour.map(median) };
 };
 
-// The fixed rules learning never changes (plan section 4), with the numbers from the scheduler config.
+// The fixed rules learning never changes, with the numbers from the scheduler config.
 const fixedRules = (cfg = {}) => [
   { key: 'loadStart', value: cfg.loadStart },
   { key: 'loadHard', value: cfg.loadHard },

@@ -112,7 +112,7 @@ const startsMainGate = (command) => simpleCommands(command).some((segment) => ru
 
 // Does a command really START a deploy? Same reading as the MAIN gate: `npm run deploy ...` (pnpm, yarn too), a deploy script
 // (deploy.js, deploy-x.sh ...) run directly or by node/python/a shell, or `agentdesk deploy-run`. A wait loop such as
-// `until ! pgrep -f "npm run deploy"` only mentions one (2026-11-29 12:19 it became a deploy row, then a false "deploy failed").
+// `until ! pgrep -f "npm run deploy"` only mentions one (it once became a deploy row, then a false "deploy failed").
 const DEPLOY_SCRIPT = /^deploy(?:-[\w.]+)?\.(?:sh|js|mjs|cjs|py)$/;
 const PACKAGE_RUNNERS = new Set(['npm', 'pnpm', 'yarn']);
 const INTERPRETERS = /^(?:node|nodejs|python\d*(?:\.\d+)?)$/;

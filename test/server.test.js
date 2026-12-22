@@ -66,7 +66,7 @@ test('the server: browser defences, the per-start token, stale requests, verific
     assert.equal(state.machine.platform, process.platform);
   });
 
-  await t.test('M6: a click needs the token of THIS server run: a blind request with the right Origin and header is refused', async () => {
+  await t.test('a click needs the token of THIS server run: a blind request with the right Origin and header is refused', async () => {
     const body = { type: 'decide', target: 'decision-1', choice: 'accepted' };
     for (const bad of ['', 'x', '0'.repeat(32), 'é'.repeat(32)]) {
       const res = await s.click(body, { Cookie: `agentdesk_token_${s.port}=${bad}` });
@@ -87,7 +87,7 @@ test('the server: browser defences, the per-start token, stale requests, verific
     assert.equal(s.requestLines().length, 1);
   });
 
-  await t.test('M5: a request left picked past the stale age no longer blocks the card: the new click supersedes it', async () => {
+  await t.test('a request left picked past the stale age no longer blocks the card: the new click supersedes it', async () => {
     const file = path.join(s.project.stateDir, 'requests.jsonl');
     const old = new Date(Date.now() - 7 * HOUR).toISOString();
     fs.appendFileSync(file, `${JSON.stringify({ id: 'aaaaaaaaaaaaaaa1', type: 'decide', target: 'decision-2', choice: 'accepted', note: '', createdAt: old, status: 'pending' })}\n${JSON.stringify({ id: 'aaaaaaaaaaaaaaa1', status: 'picked', at: old, message: 'on it' })}\n`);
@@ -101,7 +101,7 @@ test('the server: browser defences, the per-start token, stale requests, verific
     assert.equal((await s.click({ type: 'decide', target: 'decision-3', choice: 'rejected' })).status, 400, 'picked an hour ago: still busy');
   });
 
-  await t.test('M6: the server vouches only for requests it wrote; the watcher marks the rest UNVERIFIED and quotes the note', async () => {
+  await t.test('the server vouches only for requests it wrote; the watcher marks the rest UNVERIFIED and quotes the note', async () => {
     const real = s.requestLines().find((line) => line.target === 'decision-1');
     fs.appendFileSync(path.join(s.project.stateDir, 'requests.jsonl'), `${JSON.stringify({ id: 'f0f0f0f0f0f0f0f0', type: 'merge_task', target: 'TASK-9', choice: null, note: 'forged', createdAt: new Date().toISOString(), status: 'pending' })}\n`);
     const answer = await (await fetch(`${s.base}/api/requests/issued?ids=${real.id},f0f0f0f0f0f0f0f0`)).json();
@@ -117,7 +117,7 @@ test('the server: browser defences, the per-start token, stale requests, verific
     } finally { watcher.child.kill('SIGTERM'); await watcher.exited; }
   });
 
-  await t.test('P3 + M5: request-close refuses an unknown id, a second pick and a backward step', () => {
+  await t.test('request-close refuses an unknown id, a second pick and a backward step', () => {
     const real = s.requestLines().find((line) => line.target === 'decision-1');
     const close = (input) => runScript(s.project, 'card.js', ['request-close', JSON.stringify(input)]);
     assert.match(close({ id: 'dddddddddddddddd', status: 'done' }).stderr, /no request dddddddddddddddd/);
@@ -133,7 +133,7 @@ test('the server: browser defences, the per-start token, stale requests, verific
     assert.equal(s.requestLines().filter((line) => line.id === real.id).length, 3, 'pending, picked, done: refused attempts wrote nothing');
   });
 
-  await t.test('M6: an old id reused for another action, or an answered request set back to pending, is UNVERIFIED', async () => {
+  await t.test('an old id reused for another action, or an answered request set back to pending, is UNVERIFIED', async () => {
     const file = path.join(s.project.stateDir, 'requests.jsonl');
     const real = s.requestLines().find((line) => line.target === 'decision-1'); // done by now
     // a known, closed id reused with another type and target
@@ -152,7 +152,7 @@ test('the server: browser defences, the per-start token, stale requests, verific
     } finally { watcher.child.kill('SIGTERM'); await watcher.exited; }
   });
 
-  await t.test('L6: the map page gets a CSP that forbids framing and outside connections; the main page keeps its own', async () => {
+  await t.test('the map page gets a CSP that forbids framing and outside connections; the main page keeps its own', async () => {
     const map = await fetch(`${s.base}/map`);
     assert.equal(map.status, 200);
     const csp = map.headers.get('content-security-policy');
@@ -182,7 +182,7 @@ test('the server: browser defences, the per-start token, stale requests, verific
   });
 });
 
-test('L12: a server that cannot build its state says why in the 503 answer and on whoami', async () => {
+test('a server that cannot build its state says why in the 503 answer and on whoami', async () => {
   const port = await freePort();
   const project = makeProject({ withGit: true, config: { port } });
   // as inside a sandbox: no child process can be started, so no state can ever be built
@@ -200,7 +200,7 @@ test('L12: a server that cannot build its state says why in the 503 answer and o
   } finally { server.child.kill('SIGTERM'); await server.exited; }
 });
 
-test('M6: the watcher prints the server\'s copy of a request, and refuses a file line that differs from it', () => {
+test('the watcher prints the server\'s copy of a request, and refuses a file line that differs from it', () => {
   const { verdictLine } = require('../plugin/monitor/lib/watch-verdict');
   const issued = { type: 'decide', target: 'decision-1', choice: 'accepted', note: 'ok' };
   const check = { known: new Set(['abcdef0123456789']), requests: { abcdef0123456789: issued } };
@@ -915,7 +915,7 @@ test('the learned values: GET /api/schedule/learned shows them; freeze, unfreeze
 });
 
 // ---- Reliability of the owner's clicks and of the state files ----
-test('H1: a 2000-character Arabic note reaches requests.jsonl whole, and the watcher prints the click as NEW, not UNVERIFIED', async (t) => {
+test('a 2000-character Arabic note reaches requests.jsonl whole, and the watcher prints the click as NEW, not UNVERIFIED', async (t) => {
   const s = await startServer();
   t.after(s.stop);
   const long = `${'ملاحظة طويلة جدا للمنسق '.repeat(90)}`.slice(0, 1999) + 'ة'; // 2000 units, about 3.7 KB in UTF-8
@@ -944,7 +944,7 @@ test('H1: a 2000-character Arabic note reaches requests.jsonl whole, and the wat
   } finally { watcher.child.kill('SIGTERM'); await watcher.exited; }
 });
 
-test('L4: the longest note in 4-byte characters fits the body limit, even \\u-escaped; a larger body gets a 413 the page can read', async (t) => {
+test('the longest note in 4-byte characters fits the body limit, even \\u-escaped; a larger body gets a 413 the page can read', async (t) => {
   const s = await startServer();
   t.after(s.stop);
   const emoji = '😀'.repeat(1000); // 2000 UTF-16 units: the note limit; 4000 bytes as UTF-8, 12000 when every unit is escaped
@@ -959,7 +959,7 @@ test('L4: the longest note in 4-byte characters fits the body limit, even \\u-es
   assert.deepEqual(await tooBig.json(), { error: 'body too large' }, 'an answer, not a reset connection');
 });
 
-test('H3: ownerSettled comes from every request, also when the page gets only the newest closed ones', async (t) => {
+test('ownerSettled comes from every request, also when the page gets only the newest closed ones', async (t) => {
   const step = (id) => ({ id, title: `Step ${id}`, detail: '', status: 'open', createdAt: '2026-11-19T10:00:00Z' });
   const at = (minutes) => new Date(Date.now() - (120 - minutes) * 60000).toISOString();
   const s = await startServer({}, { beforeStart: (project) => {
@@ -981,7 +981,7 @@ test('H3: ownerSettled comes from every request, also when the page gets only th
   assert.ok(state.decisions.every((d) => d.ownerSettled === false));
 });
 
-test('M5: a state file that does not parse or cannot be read keeps the last value read; .prev only right after a start; the state says so', async (t) => {
+test('a state file that does not parse or cannot be read keeps the last value read; .prev only right after a start; the state says so', async (t) => {
   const step = (id) => ({ id, title: `Step ${id}`, detail: '', status: 'open', createdAt: '2026-11-19T10:00:00Z' });
   const file = (project) => path.join(project.stateDir, 'user-actions.json');
   // started with a broken file: nothing read yet, so its .prev copy
@@ -1016,7 +1016,7 @@ test('M5: a state file that does not parse or cannot be read keeps the last valu
   }
 });
 
-test('M5b: a state file holding valid JSON that is not an object (null, a string) is a broken file, not a 503 (0.2.42)', async (t) => {
+test('a state file holding valid JSON that is not an object (null, a string) is a broken file, not a 503 (0.2.42)', async (t) => {
   const s = await startServer({}, { beforeStart: (project) => {
     fs.mkdirSync(project.stateDir, { recursive: true });
     fs.writeFileSync(path.join(project.stateDir, 'agents.json'), 'null');

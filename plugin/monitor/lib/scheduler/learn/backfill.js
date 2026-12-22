@@ -1,4 +1,4 @@
-// One-shot backfill of learning data from the history the monitor already has (decision: shadow lasts 24 h, so the learner must
+// One-shot backfill of learning data from the history the monitor already has (shadow mode lasts 24 h by default, so the learner must
 // not start from zero). Pure: sources in, one record set out; `sched-backfill.js` reads the files and writes the result.
 // Every record carries source: 'backfill' so the learner can weight it below live data. A class that is not a backlog label is
 // inferred from the model and the words of the agent note / task title, and says so (classSource: 'inferred').

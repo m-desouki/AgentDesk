@@ -1,6 +1,6 @@
 # Known issues
 
-Problems the owner hit while using the monitor on the first project that used it, with what was done about each.
+Problems met in real use, with what was done about each.
 Status is **fixed** or **open**. Newest findings go at the end.
 
 Picking up a fix:
@@ -50,7 +50,7 @@ Not covered: a task created by hand under a different title. Use `suggestion-sta
 
 **Status: fixed** (before this list was started).
 
-The bulb's count looked like the amber "Waiting on you" badge. It now has its own solid teal badge and the tooltip says "Suggestions: N". The count is the suggestions that are not deferred (and, since the fix for issue 3, not already started).
+The bulb's count looked like the amber "Waiting on you" badge. The tooltip now says "Suggestions: N". The count is the suggestions that are not deferred (and, since the fix for issue 3, not already started).
 
 ## 5. The button watcher ends after 5 minutes under the Monitor tool
 
@@ -58,7 +58,7 @@ The bulb's count looked like the amber "Waiting on you" badge. It now has its ow
 
 `agentdesk watch` has no time limit and no idle exit: it polls `requests.jsonl` every 2 seconds for as long as it is left running. Claude Code's Monitor tool kills its command after `timeout_ms`, which is 5 minutes when not set and 30 minutes at most. The plugin cannot extend that.
 
-- Arm it with `timeout_ms: 1800000` and re-arm it at every expiry. The start command, the coordinator skill, the session-start reminder and the README now say so (they used to say "longest timeout available" or nothing).
+- Do not run the watcher under the Monitor tool. Run `agentdesk watch --once` as a background Bash command (below).
 - Nothing is lost between two watchers: a new watcher prints every request still pending as `OPEN`.
 - Fixed in the watcher: an error thrown while reading `requests.jsonl` was uncaught and ended the process. It is now a failed look, tried again 2 seconds later.
 
@@ -76,7 +76,7 @@ The janitor marks a running gate's Chrome as PROTECTED, but a subagent that "cle
 - `gate.killGuard` in the project config: `block` (default), `warn`, `off`. Refusals are logged in `<state>/logs/kill-guard.log`.
 - The skill and the README say briefs no longer need the manual line; keeping it does no harm.
 
-Not covered: a kill inside a script file the agent runs (the hook reads the command text only), a kill by port (`lsof -ti:3000 | xargs kill`), and tools other than Bash. Not built: `agentdesk janitor --close-mine <pid>`; an agent kills the pid it started directly.
+Not covered: a kill inside a script file the agent runs (the hook reads the command text only) and tools other than Bash. Not built: `agentdesk janitor --close-mine <pid>`; an agent kills the pid it started directly.
 
 ## 7. Gate time estimate drifts as the project's test suite grows
 
@@ -109,7 +109,7 @@ Not an answer: a request the coordinator closed as `rejected`, one replaced by a
 
 ## 9. A decision with several options showed only "Approve" / "Reject" in "Waiting on you"
 
-**Status: fixed** in the commit that adds this entry (server restart: the state gains `decision.options`; the page reloads by itself).
+**Status: fixed** (server restart: the state gains `decision.options`; the page reloads by itself).
 
 The owner could not find a decision. It ("which one first?") had a summary, 4 options and a recommendation in `details.json`, and its row in the "Waiting on you" panel showed the title with "Approve" / "Reject" / "Defer". "Approve" on a which-one question says nothing, and nothing on the row said that the options exist.
 
@@ -131,7 +131,7 @@ Not changed: the option buttons all look the same; the recommended one is not ma
 
 ## 10. An agent continued with SendMessage stayed "done" while it was working again
 
-**Status: fixed** in the commit that adds this entry (plugin update and a new session or `/reload-plugins`: hooks run from the installed copy).
+**Status: fixed** (plugin update and a new session or `/reload-plugins`: hooks run from the installed copy).
 
 The coordinator continued a finished background agent with the SendMessage tool, several times. The harness resumes the same agent (same agent id), and the monitor kept showing its row as done until someone ran `agentdesk agent <id> executor working …` by hand.
 

@@ -1,4 +1,4 @@
-// A task whose own work is finished but that waits on another task (issue #3). The server decides it once per pipeline row; the page
+// A task whose own work is finished but that waits on another task. The server decides it once per pipeline row; the page
 // only draws it (an hourglass and «waiting on TASK-n» instead of the pause icon, which stays for a task that was really stopped).
 // Where the awaited task comes from, in this order:
 //   1. what the coordinator said on the task's newest agent row (agent.js --waiting-on TASK-n, waitingOn on monitor_agent /

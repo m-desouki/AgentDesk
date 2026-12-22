@@ -41,6 +41,7 @@ const { mergedButOpen } = require('./lib/forgotten-status');
 const { taskRefsOf, mergedBranchOf, taskBranchOf, taskMergeOf, claimMerges } = require('./lib/task-refs');
 const { issuedCopy, loadIssued, pruneIssued, saveLedger } = require('./lib/issued-ledger');
 const { createClientClicks } = require('./lib/client-clicks');
+const { readProblems, aboutThisInstall } = require('./lib/problem-report');
 // The node binary for child scripts: process.execPath disappears when Homebrew upgrades Node under a long-running process.
 const nodeBinary = () => (require('fs').existsSync(process.execPath) ? process.execPath : 'node');
 
@@ -50,6 +51,7 @@ const BACKLOG_DIR = config.backlogDir;
 const BACKLOG_RELATIVE = path.relative(config.repo, config.backlogDir); // the same folder inside every worktree
 const PORT = config.port;
 const ACTIVE_WINDOW_MS = 2 * 60 * 1000;
+const ABOUT = aboutThisInstall(); // read once: the version this server started with
 // MONITOR_STATE_DIR / MONITOR_REPLAY are for a replay instance on a test port only (never set for the real monitor).
 const STATE_DIR = process.env.MONITOR_STATE_DIR ? path.resolve(process.env.MONITOR_STATE_DIR) : config.stateDir;
 const REPLAY = (() => { try { return process.env.MONITOR_REPLAY ? JSON.parse(process.env.MONITOR_REPLAY) : null; } catch { return null; } })();
@@ -653,7 +655,7 @@ const ensureDeployFile = () => {
   catch (e) { if (e.code !== 'EEXIST') console.error('could not create deploy.json', e.message); }
 };
 
-// Branch names and backlog ids can differ (branch task/TASK-53 held backlog TASK-52). The backlog id of a merge is,
+// Branch names and backlog ids can differ (a branch named task/TASK-n can hold backlog TASK-m). The backlog id of a merge is,
 // in order: "(backlog id TASK-n)" in the merge subject, the "TASK-n:" prefix of the merged branch tip, the subject's id.
 const TASK_IN = /TASK-\d+/i;
 let mergesCache = { head: '', value: [] };
@@ -788,7 +790,7 @@ const readToday = async ({ agents, checks, merges, decisions, usage, decideClick
 
 // Timing data for the working-now panel: median durations of finished workers (by role+model) and of gate runs,
 // the same medians split by kind of work (byKind: "role|model|task" for agents bound to a TASK-n, "role|model|side" for the rest: the
-// page's usual time compares a run only with runs of its own kind, issue #2; stage keeps role|model for the stage weights and the ETA),
+// page's usual time compares a run only with runs of its own kind; stage keeps role|model for the stage weights and the ETA),
 // plus which tasks have a gate (verify.js) running right now. Cached briefly; the log scan is the only real cost.
 const GATE_LIVE_MS = 2 * 60 * 1000;
 const MIN_TIMING_SAMPLES = 3; // the same rule as the gate estimate (lib/gate-estimate.js MIN_SAMPLES)
@@ -812,7 +814,7 @@ const readTiming = (agents) => {
     const kindKey = `${key}|${TASK_ID.test(String(a.task || '').toUpperCase()) ? 'task' : 'side'}`;
     (kindBuckets[kindKey] = kindBuckets[kindKey] || []).push(ms);
   }
-  // A median of one or two runs is no usual time: one quick run made every later one "late" by 10x (bug report 2026-11-26, 4)
+  // A median of one or two runs is no usual time: one quick run made every later one "late" by 10x
   const stage = {};
   for (const [k, v] of Object.entries(buckets)) if (v.length >= MIN_TIMING_SAMPLES) stage[k] = { n: v.length, ms: Math.round(median(v)) };
   const byKind = {};
@@ -861,7 +863,7 @@ const MERGE_QUIET_MS = 3 * 60 * 1000;
 const stillWorksAfterMerge = (a, now = Date.now()) => !!a.waitingBackground || now - lastActivityMs(a) < MERGE_QUIET_MS;
 // An open task with nobody on it, nothing merged and no gate running leaves «working now» after this long: an In Progress task
 // parked for days (waiting on testers) or left after its last agent read as running work. A wait the coordinator said (waitingOn on
-// the task's newest agent row, issue #3) keeps the row: it is not idle, it waits until that task is Done.
+// the task's newest agent row) keeps the row: it is not idle, it waits until that task is Done.
 const PIPE_IDLE_MS = 6 * 60 * 60 * 1000;
 // What an agent reported about its own progress: a whole number 0-100 and a short line; anything else in the file is left out.
 // expectedMs: the time the coordinator set for this run, whole minutes from 1 to 360 (any other value is dropped).
@@ -902,7 +904,7 @@ const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees 
   const ids = new Set();
   for (const t of tasks.values()) if (t.status === 'In Progress') ids.add(String(t.id).toUpperCase());
   // A recent agent brings in a Done task (its finished pipeline stays a while), never a task that is not In Progress: a paused
-  // To Do task whose agent was stopped showed as "building" (bug report 2026-11-26, 6).
+  // To Do task whose agent was stopped showed as "building".
   for (const [id, ags] of byTask) if (tasks.get(id)?.status === 'Done' && ags.some((a) => fresh(a) || now - Date.parse(a.updatedAt || 0) < PIPE_RECENT_MS)) ids.add(id);
   for (const c of Object.values(checks)) if (c && TASK_ID.test(c.task || '') && gateRunning(c)) ids.add(c.task);
   for (const p of deploy.pending || []) if (TASK_ID.test(p.id || '')) ids.add(p.id);
@@ -927,7 +929,7 @@ const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees 
     const tip = branch ? refsCache.tips.get(branch) || '' : '';
     const merge = taskMergeOf({ id, branch, tip, refCommit: t.refCommit || '', merges, task: t });
     // An agent that started after the task's merge only names the task (the merge holds its code): it must not pull the row back to
-    // "building 1%" (2026-11-28); the row stays at the merge step or later.
+    // "building 1%"; the row stays at the merge step or later.
     // A task reopened after its merge stays at the merge step too (its new work is a new merge once it lands).
     const afterMerge = (a) => !!merge && Date.parse(a.startedAt || 0) > Date.parse(merge.date || 0);
     const rev = work.find((a) => fresh(a) && a.role === 'reviewer' && !afterMerge(a));
@@ -1171,7 +1173,7 @@ const collectState = async () => {
     const taskId = String(a.task || '').toUpperCase();
     const taskRow = taskById(a.task);
     // Display-only: a "working" agent whose task is Done, or whose task branch was merged into main, has finished (agents.json is untouched).
-    // Not a deploy record: a deploy always runs after its task's merge (deploy-459 showed "done" the moment it started). Nor an agent
+    // Not a deploy record: a deploy always runs after its task's merge (such a row showed "done" the moment it started). Nor an agent
     // that started after the merge: that is new work which only names the task.
     const branchName = taskBranchNames(taskId).find((b) => refsCache.tips.has(b));
     const mergeDate = branchName ? mergedAt.get(refsCache.tips.get(branchName)) : undefined;
@@ -1312,7 +1314,7 @@ const collectState = async () => {
   const deferredTaskIds = deferredTasks();
   const deferredUserActionIds = deferredUserActions();
 
-  // What waits on the owner's click, worked out here too (state.ownerWaiting): his click settles a card at once, whatever the coordinator does.
+  // What waits on the owner's click, worked out here too (state.ownerWaiting): that click settles a card at once, whatever the coordinator does.
   const newestRequest = new Map();
   for (const r of readRequests()) if (r.type !== NOTE_TYPE && !newestRequest.has(r.target)) newestRequest.set(r.target, r);
   const staleAfterMs = config.requests.staleAfterHours * 3600 * 1000;
@@ -1339,8 +1341,8 @@ const collectState = async () => {
     tasks: [...tasks.values()].map((t) => ({ ...t, ownerSettled: settledByOwner(newestRequest.get(t.id), { staleAfterMs }), branch: taskBranchOf({ id: String(t.id).toUpperCase(), names: taskBranchNames(String(t.id).toUpperCase()), task: t, tips: refsCache.tips, agents: agentsByTask.get(String(t.id).toUpperCase()) || [], worktrees, mainBranch: MAIN_BRANCH }), checkout: t.branch, deferred: deferredTaskIds.has(t.id), check: checks[t.id] || null, merged: t.status === 'Done' ? isMerged(t.id) : false, deployState: deploy.states[t.id] || '', ...(mergedOpen.has(t.id) ? { mergedOnMain: mergedOpen.get(t.id) } : {}) })),
     archivedTasks,
     deploy,
-    // ownerSettled on each decision, task, step and suggestion: his click settled it, worked out from every request (the page gets
-    // only the newest closed ones in "requests", too few to tell; H3)
+    // ownerSettled on each decision, task, step and suggestion: the owner's click settled it, worked out from every request (the page gets
+    // only the newest closed ones in "requests", too few to tell)
     decisions: decisions.map((d) => ({ ...d, fp: cardFingerprint('decision', d), ownerSettled: settledByOwner(newestRequest.get(d.id), { staleAfterMs }) })),
     suggestions: suggestionList.map((sg) => ({ ...sg, fp: cardFingerprint('suggestion', sg) })),
     userActions: userActionList.map((a) => ({ ...a, fp: cardFingerprint('user_action', a) })),
@@ -1359,6 +1361,9 @@ const collectState = async () => {
     feed: readFeed(),
     feedTotal,
     stateWarnings: stateWarnings(),
+    // errors of AgentDesk itself, cleaned for a public report, and the version and system the report names (lib/problem-report.js)
+    problems: readProblems({ root: config.root, stateDir: STATE_DIR, name: config.name }),
+    about: ABOUT,
     generatedAt: new Date().toISOString(),
   };
 };
@@ -1892,7 +1897,7 @@ const handleAction = (req, res) => {
     size += chunk.length;
     if (aborted) { if (size > MAX_BODY * 4) req.destroy(); return; } // a sender that never stops is cut off
     if (size > MAX_BODY) {
-      // answered before the rest arrives, and the rest is read and dropped: a reset connection reached the page as "no server" (L4)
+      // answered before the rest arrives, and the rest is read and dropped: a reset connection reached the page as "no server"
       aborted = true; res.setHeader('Connection', 'close'); sendJson(res, 413, { error: 'body too large' });
       return;
     }

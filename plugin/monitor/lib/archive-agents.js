@@ -1,7 +1,7 @@
 // Keeps state/agents.json small: finished ("done") agents not updated for 24h move into
 // state/archive/agents-before-<YYYYMMDD>.json, and so do failed / stopped rows and "working" rows nobody updated for 7 days
 // (a lost stop event): by then the janitor ignores them too. A done row the coordinator marked as waiting on another task
-// (waitingOn TASK-n, issue #3) keeps the 7-day rule, counted from when that was said (waitingAt), so a wait that lasts overnight keeps
+// (waitingOn TASK-n) keeps the 7-day rule, counted from when that was said (waitingAt), so a wait that lasts overnight keeps
 // its hourglass. It does not look whether that task is still open, so such a row may stay up to a week after it is Done (a little
 // growth of agents.json, nothing shown: the page drops a wait on a Done task). Nothing is deleted.
 // The folder is <stateDir>/archive on purpose, not the project's archiveDir: the page counts the archived agents from there,

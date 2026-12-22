@@ -3,7 +3,7 @@
 // A text over MAX_TEXT characters is refused with how much too long it is; --truncate cuts it instead, ending in "…".
 // Everything after a lone `--` is message text, whatever it looks like: feed.js --kind warn -- "--kind is a flag"
 // node monitor/feed.js --tail [N] prints the latest N entries (default 10) and posts nothing.
-// Any other word starting with a dash and a letter is refused: `feed.js --tail 5` once posted "--tail 5" as news (2026-11-28).
+// Any other word starting with a dash and a letter is refused: `feed.js --tail 5` once posted "--tail 5" as news.
 const crypto = require('crypto');
 require('./lib/config').loadConfigOrExit('feed');
 const { postFeedEntry } = require('./lib/archive-feed');

@@ -10,7 +10,7 @@ const gateLock = require('../plugin/monitor/lib/gate-lock');
 
 const DEAD_PID = 2 ** 22 + 4321; // above the macOS pid range: never a live process
 
-test('L3: a lock left by a writer that died is taken over at once, not after a 3s wait', () => {
+test('a lock left by a writer that died is taken over at once, not after a 3s wait', () => {
   const file = path.join(tmpDir(), 'agents.json');
   fs.writeFileSync(`${file}.lock`, JSON.stringify({ pid: DEAD_PID, at: new Date().toISOString() }));
   const started = Date.now();
@@ -20,7 +20,7 @@ test('L3: a lock left by a writer that died is taken over at once, not after a 3
   assert.equal(fs.existsSync(`${file}.lock`), false);
 });
 
-test('L3: a live holder is waited for, and an old-style empty lock only goes stale by age', () => {
+test('a live holder is waited for, and an old-style empty lock only goes stale by age', () => {
   const lock = path.join(tmpDir(), 'x.lock');
   fs.writeFileSync(lock, JSON.stringify({ pid: process.pid, at: new Date().toISOString() }));
   assert.throws(() => withFileLock(lock, () => 1, { waitMs: 120 }), /could not lock/);
@@ -38,7 +38,7 @@ test('0.2.1: a lock whose holder is alive is not broken after 10 s, only after H
   assert.equal(shortLockStale({ holder: { at: 'x' }, ageMs: 10001 }, 10000, alive), true, 'no pid: by age, as before');
 });
 
-test('L3: 20 processes updating one file lose no write', () => {
+test('20 processes updating one file lose no write', () => {
   const file = path.join(tmpDir(), 'count.json');
   const script = `const { updateJson } = require(${JSON.stringify(path.join(__dirname, '..', 'plugin', 'monitor', 'lib', 'safe-write.js'))}); updateJson(${JSON.stringify(file)}, (d) => { d[process.argv[1]] = true; });`;
   const children = Array.from({ length: 20 }, (_unused, i) => require('child_process').spawn(process.execPath, ['-e', script, `w${i}`], { stdio: 'ignore' }));
@@ -48,7 +48,7 @@ test('L3: 20 processes updating one file lose no write', () => {
   });
 });
 
-test('L4: a corrupt file is restored from its last good copy, with a feed warning, instead of starting empty', () => {
+test('a corrupt file is restored from its last good copy, with a feed warning, instead of starting empty', () => {
   const dir = tmpDir();
   const file = path.join(dir, 'agents.json');
   fs.writeFileSync(path.join(dir, 'feed.jsonl'), '');
@@ -63,7 +63,7 @@ test('L4: a corrupt file is restored from its last good copy, with a feed warnin
   assert.equal(feed[0].kind, 'warn');
 });
 
-test('L4: a corrupt file with no good copy stops the write (and is reported once); a cache may reset', () => {
+test('a corrupt file with no good copy stops the write (and is reported once); a cache may reset', () => {
   const dir = tmpDir();
   const file = path.join(dir, 'checks.json');
   fs.writeFileSync(path.join(dir, 'feed.jsonl'), '');
@@ -77,7 +77,7 @@ test('L4: a corrupt file with no good copy stops the write (and is reported once
   assert.deepEqual(updateJson(cache, (d) => { d.k = 1; }, {}, { onCorrupt: 'reset' }), { k: 1 });
 });
 
-test('P4: with ps blocked, a gate lock of a live pid is trusted only while a gate could still be running', () => {
+test('with ps blocked, a gate lock of a live pid is trusted only while a gate could still be running', () => {
   const blocked = { alive: () => true, startOf: () => '' };
   const now = Date.now();
   assert.equal(gateLock.holderAlive({ pid: 4242, procStart: 'x', at: new Date(now - 60 * 1000).toISOString() }, { ...blocked, now }), true);
@@ -87,7 +87,7 @@ test('P4: with ps blocked, a gate lock of a live pid is trusted only while a gat
   assert.equal(gateLock.holderAlive({ pid: 4242, procStart: 'A', at: new Date(now).toISOString() }, { alive: () => true, startOf: () => 'B', now }), false);
 });
 
-test('H1: an over-long line is never cut silently; a locked request line is written whole', () => {
+test('an over-long line is never cut silently; a locked request line is written whole', () => {
   const { appendLine, MAX_LINE } = require('../plugin/monitor/lib/safe-write');
   const file = path.join(tmpDir('agentdesk-append-'), 'log.jsonl');
   const text = 'ن'.repeat(3000); // 6000 bytes
@@ -99,7 +99,7 @@ test('H1: an over-long line is never cut silently; a locked request line is writ
   assert.deepEqual(whole, { id: 'b', comment: text });
 });
 
-test('H1: a whole line after a half-written one starts on a line of its own', () => {
+test('a whole line after a half-written one starts on a line of its own', () => {
   const { appendLine } = require('../plugin/monitor/lib/safe-write');
   const file = path.join(tmpDir('agentdesk-append-'), 'requests.jsonl');
   fs.writeFileSync(file, '{"id":"ok"}\n{"id":"half', 'utf8'); // a writer died mid-line
@@ -112,7 +112,7 @@ test('H1: a whole line after a half-written one starts on a line of its own', ()
   assert.equal(fs.readFileSync(file, 'utf8').split('\n').filter((line) => !line).length, 1, 'only the final newline');
 });
 
-test('H1: two processes adding long requests at once leave two whole lines', async () => {
+test('two processes adding long requests at once leave two whole lines', async () => {
   const dir = tmpDir('agentdesk-requests-');
   const file = path.join(dir, 'requests.jsonl');
   const lib = path.join(__dirname, '..', 'plugin', 'monitor', 'lib', 'requests.js');
@@ -138,7 +138,7 @@ const holdFeedLock = (feed, ms = 500) => {
   return child;
 };
 
-test('L9: feed lines from a corrupt-file report and from a background job wait for the feed lock the archive holds (0.2.42)', async () => {
+test('feed lines from a corrupt-file report and from a background job wait for the feed lock the archive holds (0.2.42)', async () => {
   const dir = tmpDir();
   const feed = path.join(dir, 'feed.jsonl');
   fs.writeFileSync(feed, '');

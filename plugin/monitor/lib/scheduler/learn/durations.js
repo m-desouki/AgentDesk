@@ -1,4 +1,4 @@
-// Duration per class x model, per stage (plan: scheduler-learning, 3.1). Durations are right-skewed, so the centre is the
+// Duration per class x model, per stage. Durations are right-skewed, so the centre is the
 // recency-weighted median of log(minutes), shrunk to its parent: class x model -> model -> the fixed prior (DEFAULT_MINUTES).
 // A level is trusted from MIN_TRUSTED effective samples; below that the parent's value stands. Pure: records in, values out.
 // Bounds and weekly caps are applied later (learn/guards.js), so the metamorphic properties hold on these raw values.

@@ -1,7 +1,7 @@
 // «Remaining»: the open tasks (any status but Done) that «Live operations» does not already show, grouped by
 // why they wait. No dependencies.
 // Owner items are not listed (the waiting panel shows them); they are only counted in `owner`: a task an open decision or user-action
-// card names ("decision" / "action"), a To Do task labelled needs-decision (his approval), and every waiting card naming no task.
+// card names ("decision" / "action"), a To Do task labelled needs-decision (the owner's approval), and every waiting card naming no task.
 // `owner` is the hand's own number when the server passes it (`ownerCount`, state.ownerWaiting.count), so the chip never disagrees with the hand.
 // A task an agent is on, or that has a pipeline step, is already a row of «Live operations» and is not listed here (agent, stage kinds).
 // The rows that are left carry a `group`: notStarted (To Do, or waiting for a mockup), stalled (In Progress, nobody on it), deferred.
@@ -13,7 +13,7 @@
 //   idle   nothing of the above: To Do "not started", In Progress "nobody on it"
 // A card names a task by its TASK-n in the title (decisions, user actions) or by a user action's `task` field. A waiting card that
 // names no task is never guessed onto one; it only adds to the owner count.
-// "Waiting" is the hand's rule (lib/owner-wait.js): open, not deferred, not settled by his click.
+// "Waiting" is the hand's rule (lib/owner-wait.js): open, not deferred, not settled by the owner's click.
 const { settledByOwner } = require('./owner-wait');
 
 const TASK_REF = /\bTASK-(\d{1,6})\b/gi;
@@ -70,7 +70,7 @@ const groupOf = (task, kind) => (shownStatus(task) === 'later' ? 'deferred' : ki
 const remainingTasks = ({ ownerCount, tasks = [], decisions = [], userActions = [], liveTaskIds = new Set(), pipelineRows = [], requestsByTarget = new Map(), now = Date.now(), staleAfterMs = Infinity }) => {
   const waits = (item) => !item.deferred && !settledByOwner(requestsByTarget.get(item.id), { now, staleAfterMs });
   const { byTask: cardsByTask, untied } = ownerCards({ decisions, userActions, waits });
-  // the hand's triage rule: a To Do task labelled needs-decision, no live agent on it, not deferred and not settled by his click
+  // the hand's triage rule: a To Do task labelled needs-decision, no live agent on it, not deferred and not settled by the owner's click
   const awaitsApproval = (task) => task.status === 'To Do' && (task.labels || []).includes('needs-decision') && !liveTaskIds.has(task.id) && waits(task);
   const pipelineById = new Map(pipelineRows.map((r) => [normalId(r.id), r]));
   const live = new Set([...liveTaskIds].map(normalId));

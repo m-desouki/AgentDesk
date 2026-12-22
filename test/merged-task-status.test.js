@@ -19,7 +19,7 @@ const serve = async (project, port) => {
 };
 const taskFile = (n, status) => `---\nid: TASK-${n}\ntitle: Task ${n}\nstatus: ${status}\nlabels: []\ncreated_date: '2026-11-01T00:00:00Z'\nupdated_date: '2026-11-01T00:00:00Z'\n---\n`;
 
-test('H2: a task merged into main stays on the merge chain while its executor still works; it is listed once and not "not started"', async (t) => {
+test('a task merged into main stays on the merge chain while its executor still works; it is listed once and not "not started"', async (t) => {
   const port = await freePort();
   const project = makeProject({ withGit: true, config: { port }, files: { 'backlog/tasks/task-5 - A.md': taskFile(5, 'In Progress') } });
   git(project.root, 'checkout', '-q', '-b', 'task/TASK-5');
@@ -45,7 +45,7 @@ test('H2: a task merged into main stays on the merge chain while its executor st
   assert.ok(!state.remaining.rows.some((r) => r.id === 'TASK-5'), 'not listed as waiting to start');
 });
 
-test('H2: a merged task that is still To Do gets its merge-chain row, so «Remaining» does not call it not started', async (t) => {
+test('a merged task that is still To Do gets its merge-chain row, so «Remaining» does not call it not started', async (t) => {
   const port = await freePort();
   const project = makeProject({ withGit: true, config: { port }, files: { 'backlog/tasks/task-6 - B.md': taskFile(6, 'To Do') } });
   git(project.root, 'checkout', '-q', '-b', 'task/TASK-6');
@@ -60,7 +60,7 @@ test('H2: a merged task that is still To Do gets its merge-chain row, so «Remai
   assert.ok(!state.remaining.rows.some((r) => r.id === 'TASK-6'));
 });
 
-test('M12: the page lists a task once: an agent on a task that has its own row is not a second line', () => {
+test('the page lists a task once: an agent on a task that has its own row is not a second line', () => {
   const html = fs.readFileSync(path.join(MONITOR_DIR, 'index.html'), 'utf8');
   const body = /const otherLiveAgents = \(s\) => \{[\s\S]*?\n\};/.exec(html)[0];
   const otherLiveAgents = new Function('liveLoose', `${body}; return otherLiveAgents;`)(() => []);

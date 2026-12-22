@@ -214,9 +214,9 @@ const resetUsage = (config) => withFileLock(`${indexFile(config.stateDir)}.lock`
   writeJsonAtomic(indexFile(config.stateDir), { ...emptyIndex(), activatedAt, activatedFrom });
 }, { waitMs: 60000, staleMs: 5 * 60 * 1000, what: 'the usage index' });
 
-// Optional prices: a local JSON file in LiteLLM's model-price format ({ "<model>": { input_cost_per_token, output_cost_per_token,
+// An optional price file that adds to or replaces the built-in list prices (lib/prices.js): a local JSON file in LiteLLM's model-price format ({ "<model>": { input_cost_per_token, output_cost_per_token,
 // cache_creation_input_token_cost, cache_read_input_token_cost } }, USD per token). A model the file does not list, or lists
-// without all four prices, gets no cost. Nothing is fetched and no price is built in.
+// without all four prices, gets no cost. Nothing is fetched.
 const PRICE_FIELDS = { input: 'input_cost_per_token', output: 'output_cost_per_token', cacheWrite: 'cache_creation_input_token_cost', cacheRead: 'cache_read_input_token_cost' };
 const readPrices = (file) => {
   if (!file) return null;

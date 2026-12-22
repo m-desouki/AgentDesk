@@ -1,4 +1,4 @@
-// Why the coordinator did not follow a suggestion (plan: scheduler-learning, 3.4). One line per override in
+// Why the coordinator did not follow a suggestion. One line per override in
 // sched-overrides.jsonl, written by `sched-why.js` (or the monitor_sched_why tool).
 //   owner   the owner asked for it            rule    a missing rule            unseen  information the scheduler cannot see
 //   order   the scheduler ranked wrongly      model   the wrong model was suggested

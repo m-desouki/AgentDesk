@@ -1,4 +1,4 @@
-// First-pass success per model x class (plan: scheduler-learning, 3.3), Beta-Bernoulli with hierarchical priors:
+// First-pass success per model x class, Beta-Bernoulli with hierarchical priors:
 //   model  Beta(8·0.8, 8·0.2) + the model's outcomes (all classes pooled)
 //   cell   Beta(4·p_model, 4·(1 − p_model)) + the outcomes of that model in that class
 // Observations are recency-weighted (backfilled history counts half). A cell may change a model choice only from MIN_TRUSTED

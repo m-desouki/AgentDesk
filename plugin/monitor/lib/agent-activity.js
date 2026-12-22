@@ -1,6 +1,6 @@
 // A subagent's real last activity, from its own transcript. Every turn and every tool call or result the agent makes is a
-// line in that file, so its mtime moves while the agent works even when it never reports progress (2026-11-28: 19 of 78
-// rows had no progress at all and still showed "working" until SILENT_AFTER_MS).
+// line in that file, so its mtime moves while the agent works even when it never reports progress (such rows
+// used to show "working" long after the agent had stopped).
 // The server's sweep copies it into agents.json as `lastActivity` (plus `inTool` when a tool call in the transcript tail has
 // not answered yet), so the page and any stall watcher read one field instead of every agent's file.
 // Silent ("no updates", presumed gone: lib/agent-stall.js isPresumedGone):

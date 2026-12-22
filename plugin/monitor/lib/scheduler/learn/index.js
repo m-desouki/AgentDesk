@@ -1,4 +1,4 @@
-// The learner (plan: scheduler-learning, phases 1 and 2): durations per class x model, the load impact per activity, and the
+// The learner: durations per class x model, the load impact per activity, and the
 // first-pass success per model x class, turned into guarded values (learn/guards.js) in sched-learned.json.
 //   learnAll(inputs)            raw estimates (pure)
 //   buildStore(prev, learned)   bounds, weekly caps, drift -> the next store (pure)

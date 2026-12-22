@@ -1,6 +1,6 @@
 # Service janitor
 
-> `monitor/…` below is `plugin/monitor/…` in this repository, `state/` is the project's `stateDir`, and the commands can be run as `agentdesk janitor …` / `agentdesk gate …`. Ports, the main checkout, the main branch, the worktrees folder, the permanent worktrees and the script names it recognises come from the project's `.claude/monitor.json`. Examples use the first project's values (monitor on 6400, a backlog board on 6420, `scripts/qa-fixture-server.js`).
+> `monitor/…` below is `plugin/monitor/…` in this repository, `state/` is the project's `stateDir`, and the commands can be run as `agentdesk janitor …` / `agentdesk gate …`. Ports, the main checkout, the main branch, the worktrees folder, the permanent worktrees and the script names it recognises come from the project's `.claude/monitor.json`. Examples use sample values (monitor on 6400, a backlog board on 6420, `scripts/qa-fixture-server.js`).
 >
 > Scope: the janitor only acts on processes that started inside the project root and on worktrees under the project's `worktreesDir`. A headless Chrome on a temp profile, an emulator or a simulator is closed only with proof that this project started it (see "Proof of origin"). Running gates of the project are read from its own lock files.
 
@@ -8,12 +8,12 @@
 Finds services we started and closes the ones whose work is finished, so leftovers (a booted iOS Simulator, a QA fixture server, headless Chrome...) stop eating CPU and timing out gates.
 
 ```
-node monitor/janitor.js            # dry run: prints a table, touches nothing
-node monitor/janitor.js --apply    # closes leftovers, one feed line, appends to state/janitor.jsonl
-node monitor/janitor.js --watch    # --apply every 5 minutes (run it in the background)
-node monitor/janitor.js --apply --kinds=next-dev,fixture,chrome   # only these kinds (what verify.js runs before a gate)
-node monitor/janitor.js --claim <pid|simulator udid> [--note "who"]   # record that this project started it
-node monitor/janitor.js --unclaim <pid|udid>
+agentdesk janitor            # dry run: prints a table, touches nothing
+agentdesk janitor --apply    # closes leftovers, one feed line, appends to state/janitor.jsonl
+agentdesk janitor --watch    # --apply every 5 minutes (run it in the background)
+agentdesk janitor --apply --kinds=next-dev,fixture,chrome   # only these kinds (what verify.js runs before a gate)
+agentdesk janitor --claim <pid|simulator udid> [--note "who"]   # record that this project started it
+agentdesk janitor --unclaim <pid|udid>
 ```
 
 Run it from a normal shell: `ps` and `lsof` are blocked inside the Claude sandbox.
@@ -26,7 +26,7 @@ A process is classified by its executable and script, never by a word in its arg
 Each row shows pid, ppid, age, CPU%, command and the TASK (from the worktree in its cwd, or inherited from the nearest ancestor that has one).
 
 ## Proof of origin (headless Chrome, emulators, simulators)
-These cannot always be tied to a folder: a browser's driver script exits, a simulator has no parent at all. Closing them on age alone once shut down other projects' browsers and the owner's simulator, so the janitor needs proof:
+These cannot always be tied to a folder: a browser's driver script exits, a simulator has no parent at all. Age alone would close other projects' browsers or your own simulator, so the janitor needs proof:
 - a live ancestor (or its own cwd / command line) inside the project root, or
 - an entry in `state/janitor-claims.json`: `{ pid, start time }` for a process, `{ udid, boot time }` for a simulator. A pid counts only together with its start time, so a reused pid proves nothing.
 
@@ -35,16 +35,16 @@ The registry is filled three ways: every `--apply` round and, in `--watch`, a li
 The registry only counts for kinds the project lists in `janitor.unscopedKinds` (simulators are also only looked at then). Without proof the verdict is UNSURE.
 
 ## Verdicts
-- PROTECTED: never touched. The monitor (the project's `port`), the ports in `protectedPorts` (for example a Backlog.md board on 6420), anything listening on those ports, `watch-buttons.js`, the load logger, the janitor and its ancestors, every `verify.js` gate with its whole process tree, processes of another user, anything whose cwd/command is outside this project, and any real browser (Chrome without `--headless`, or a profile outside a temp dir, Firefox, other apps).
+- PROTECTED: never touched. The monitor (the project's `port`), the ports in `protectedPorts` (for example a Backlog.md board on 6420), anything listening on those ports, `watch-buttons.js`, the janitor and its ancestors, every `verify.js` gate with its whole process tree, processes of another user, anything whose cwd/command is outside this project, and any real browser (Chrome without `--headless`, or a profile outside a temp dir, Firefox, other apps).
 - UNSURE: a headless Chrome, emulator or simulator with no proof of origin. Printed as `UNSURE <pid|udid>` and never closed: it may be another project's or the owner's. If it is this project's, claim it.
 - Started from a terminal: a service whose owner (see below) is an interactive shell was typed by a person. Where the rules would say CLOSE it is ASK instead, in the main checkout and in a worktree alike.
 - `next dev` in the main checkout depends on `janitor.mainCheckoutGateOnly`.
   - `false` (default): the main checkout is where people work. A dev server there is KEEP while whatever started it is alive (an IDE, a preview), and ASK once that is gone and it is older than 10 minutes. Never CLOSE.
   - `true`: only gates run one there, so it is CLOSE whatever its age (a gate's own servers are PROTECTED as part of its process tree). Only one that started after a running MAIN gate did is KEPT, and one typed in a terminal is ASK.
   A `next dev` in a worktree follows the normal rules below. A command line that merely mentions "next dev" (an agent prompt) is not matched: the launcher must be node/next/npm/sh.
-- KEEP: younger than 10 minutes; a gate is running for its TASK; its TASK has a fresh `working` agent (updated in the last 6 hours); a `node --test` that still has a live owner (see below); a task-less headless Chrome whose driver process is still alive, for up to 30 minutes; a simulator/emulator up less than 30 minutes while a working agent's note mentions simulator / emulator / محاكي.
+- KEEP: younger than 10 minutes; a gate is running for its TASK; its TASK has a fresh `working` agent (updated in the last 6 hours); a `node --test` that still has a live owner (see below); a task-less headless Chrome whose driver process is still alive, for up to 30 minutes; a simulator/emulator up less than 30 minutes while a working agent's note mentions a simulator or emulator (in English or Arabic).
 - ASK: the TASK has an agent entry that is not `done` and not freshly working (`failed`, `stopped`, or `working` but silent for 6+ hours; a row nobody touched for 7 days no longer counts), or a simulator/emulator is mentioned by such an agent, or is older than 30 minutes while a working agent mentions it. Printed as `ASK <pid> <TASK>` and never killed. The coordinator decides.
-- CLOSE: everything else older than 10 minutes that is provably this project's. Since 0.2.1 a service with no TASK id is ASK instead while any agent is working (it may be theirs, say a `next dev` on a `fix/…` branch). A claimed simulator/emulator with no active agent mentioning simulator/emulator/محاكي is a leftover.
+- CLOSE: everything else older than 10 minutes that is provably this project's. Since 0.2.1 a service with no TASK id is ASK instead while any agent is working (it may be theirs, say a `next dev` on a `fix/…` branch). A claimed simulator/emulator with no active agent mentioning one is a leftover.
 
 Owner: the nearest ancestor that is not plumbing (npm, `sh -c`, `scripts/test-lane.js`, a test runner or another service). No owner means the chain reaches launchd, so whatever started the tree is gone. That is how a test tree whose `verify.js` was killed is found: npm and sh are still above `node --test`, but nobody owns them. Such a tree is closed once it is older than 10 minutes and no gate or working agent covers its TASK.
 

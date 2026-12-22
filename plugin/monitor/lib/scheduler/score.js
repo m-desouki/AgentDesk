@@ -1,8 +1,8 @@
-// The priority score of one option (plan.md 3.5): WSJF, the weight over the remaining time to deploy, raised by waiting time
+// The priority score of one option: WSJF, the weight over the remaining time to deploy, raised by waiting time
 // and by the tasks it unblocks, lowered by the model's cost when a weekly budget is set. Pure functions.
 const { PRIORITY_WEIGHT, OWNER_WAIT_FACTOR } = require('./rules');
 
-// Minutes, used until the records give a median (plan.md section 2).
+// Minutes, used until the records give a median.
 const DEFAULT_MINUTES = {
   'build|haiku': 1.5, 'build|sonnet': 2.8, 'build|opus': 14.7, 'build|fable': 7.9,
   'review|sonnet': 2.5, 'review|opus': 3.3, 'review|fable': 3.3, 'review|haiku': 1.5,
@@ -54,7 +54,7 @@ const lambdaOf = (model, budget) => {
 
 const costOf = (model, costPerRun) => (model ? Number((costPerRun || DEFAULT_COST)[model] ?? DEFAULT_COST[model] ?? 0) : 0);
 
-// Expected rework (plan: scheduler-learning, 3.3): with first-pass success s, a build needs a fix with probability 1 − s, so
+// Expected rework: with first-pass success s, a build needs a fix with probability 1 − s, so
 //   p_eff = p + (1 − s)·p_fix   and   k_eff = k + (1 − s)·k_fix
 // where the fix runs on the class's fix model. Only with learned success rates (rework = s); without them nothing changes.
 const reworkOf = (item, s, { durations, costPerRun, fixModel }) => {

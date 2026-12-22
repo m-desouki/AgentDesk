@@ -1,4 +1,4 @@
-// Pure numeric helpers for the scheduler's learning (plan: scheduler-learning, section 8): hand-written on purpose, the plugin
+// Pure numeric helpers for the scheduler's learning: hand-written on purpose, the plugin
 // stays dependency-free. Weighted median and quantile, recency weights, log-space shrinkage, Beta posteriors, and a small
 // Gauss-Jordan solve for the ridge regression of the load impact.
 

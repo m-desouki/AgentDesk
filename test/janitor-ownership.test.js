@@ -36,7 +36,7 @@ const rulesFor = (configFile) => {
   }
 };
 
-test('H2: another project\'s headless Chrome is never closed, whatever its age, driver alive or not', () => {
+test('another project\'s headless Chrome is never closed, whatever its age, driver alive or not', () => {
   const driver = proc({ pid: 5100, ppid: 1, command: 'node e2e.js' });
   const driven = proc({ pid: 5101, ppid: 5100, etimeSec: 5 * 3600, command: HEADLESS });
   const orphan = proc({ pid: 5102, ppid: 1, etimeSec: 5 * 3600, command: HEADLESS });
@@ -45,7 +45,7 @@ test('H2: another project\'s headless Chrome is never closed, whatever its age, 
   assert.match(items[0].why, /no proof this project started it/);
 });
 
-test('H2: a headless Chrome is closed only with proof: a live ancestor in the project, or a registry entry', () => {
+test('a headless Chrome is closed only with proof: a live ancestor in the project, or a registry entry', () => {
   const orphan = proc({ pid: 5110, ppid: 1, etimeSec: 3600, command: HEADLESS });
   assert.equal(run([orphan])[0].action, 'UNSURE');
   assert.equal(run([orphan], { claims: { pids: new Set([5110]) } })[0].action, 'CLOSE');
@@ -54,14 +54,14 @@ test('H2: a headless Chrome is closed only with proof: a live ancestor in the pr
   assert.equal(run([driver, child], { cwds: { 5111: WT('TASK-4') } }).find((i) => i.pid === 5112).action, 'CLOSE', 'started inside the project, its task has no agent');
 });
 
-test('H2: a booted simulator nobody claimed is left alone; a claimed one follows the agent rules', () => {
+test('a booted simulator nobody claimed is left alone; a claimed one follows the agent rules', () => {
   const sims = [{ udid: 'AAAA', name: 'iPhone 17', etimeSec: 6 * 3600, cpu: 200 }];
   assert.equal(run([], { sims })[0].action, 'UNSURE', 'it may be the owner\'s Xcode simulator, or the coordinator\'s own');
   assert.equal(run([], { sims, claims: { udids: new Set(['AAAA']) } })[0].action, 'CLOSE');
   assert.equal(run([], { sims, claims: { udids: new Set(['BBBB']) } })[0].action, 'UNSURE', 'a claim on another simulator proves nothing');
 });
 
-test('H2: an emulator outside the project is UNSURE; a kind the project does not list stays PROTECTED', () => {
+test('an emulator outside the project is UNSURE; a kind the project does not list stays PROTECTED', () => {
   const emulator = proc({ command: '/sdk/emulator/qemu/darwin-aarch64/qemu-system-aarch64 -avd Pixel_8' });
   assert.equal(run([emulator])[0].action, 'UNSURE');
   const fixture = proc({ command: 'node /Users/dev/other/scripts/qa-fixture-server.js 4311' });
@@ -126,7 +126,7 @@ test('H2 registry: a gate notes the browsers in its own process tree, and nobody
   assert.deepEqual(claims.claimableDescendants(ps, 101, { classify: rules.classify, kinds: [] }), []);
 });
 
-test('M2: a service somebody typed in a terminal is asked about, never closed, in a worktree too', () => {
+test('a service somebody typed in a terminal is asked about, never closed, in a worktree too', () => {
   const shell = proc({ pid: 5200, ppid: 1, command: '-zsh' });
   const npm = proc({ pid: 5201, ppid: 5200, command: 'npm run dev' });
   const dev = proc({ pid: 5202, ppid: 5201, etimeSec: 3 * 3600, command: 'node /x/node_modules/next/dist/bin/next dev -p 3000' });
@@ -138,7 +138,7 @@ test('M2: a service somebody typed in a terminal is asked about, never closed, i
   assert.equal(run([agentDev], { cwds: { 5203: WT('TASK-7') } })[0].action, 'CLOSE');
 });
 
-test('M2: without janitor.mainCheckoutGateOnly a dev server in the main checkout is never closed', () => {
+test('without janitor.mainCheckoutGateOnly a dev server in the main checkout is never closed', () => {
   const project = makeProject({ config: { name: 'generic', port: 6598 } }); // repo ".", the flag is off
   const generic = rulesFor(project.configFile);
   assert.equal(generic.MAIN_GATE_ONLY, false);
@@ -157,7 +157,7 @@ test('M2: without janitor.mainCheckoutGateOnly a dev server in the main checkout
   assert.equal(run([dev({ pid: 5305, ppid: 1, etimeSec: 5 })], { cwds: { 5305: MAIN } })[0].action, 'CLOSE');
 });
 
-test('L15: fixture and launcher scripts come from the project config', () => {
+test('fixture and launcher scripts come from the project config', () => {
   const project = makeProject({ config: { name: 'other-names', port: 6597, janitor: { fixtureScripts: ['tools/fake-api.js'], nextLauncherScripts: [], plumbingScripts: ['tools/run-all.js'] } } });
   const custom = rulesFor(project.configFile);
   assert.equal(custom.classify({ command: 'node tools/fake-api.js 4000' }), 'fixture');
@@ -166,7 +166,7 @@ test('L15: fixture and launcher scripts come from the project config', () => {
   assert.equal(rules.classify({ command: 'node scripts/qa-fixture-server.js 4000' }), 'fixture', 'the default names are recognised');
 });
 
-test('L9: a null row does not stop the janitor, and a week-old unfinished row no longer blocks a worktree or a service', () => {
+test('a null row does not stop the janitor, and a week-old unfinished row no longer blocks a worktree or a service', () => {
   const agents = { broken: null, text: 'x', old: { id: 'old', task: 'TASK-9', status: 'failed', updatedAt: iso(8 * 24 * 60) }, lost: { id: 'lost', task: 'TASK-9', status: 'working', updatedAt: iso(9 * 24 * 60) } };
   assert.doesNotThrow(() => rules.agentSets(agents, NOW));
   assert.deepEqual(rules.agentSets(agents, NOW), { active: [], open: [] });
@@ -178,7 +178,7 @@ test('L9: a null row does not stop the janitor, and a week-old unfinished row no
   assert.equal(run([fixture], { cwds: { [fixture.pid]: WT('TASK-9') }, agents })[0].action, 'CLOSE');
 });
 
-test('L10: ignored files that are not dependencies or build output block the removal of a worktree', () => {
+test('ignored files that are not dependencies or build output block the removal of a worktree', () => {
   const status = ['!! node_modules/', '!! .next/', '!! apps/web/node_modules/', '!! .env.local', '!! reports/run-1.json', '?? new.txt', ' M a.js'].join('\n');
   assert.deepEqual(rules.keepWorthyIgnored(status), ['.env.local', 'reports/run-1.json']);
   assert.deepEqual(rules.keepWorthyIgnored('!! node_modules/\n!! dist/\n'), []);
@@ -199,7 +199,7 @@ test('(0.2.42) a worktree whose ignored files could not be listed is kept, like 
   assert.equal(rules.decideWorktree({ ...worktree, ignoredFiles: [] }, { now: NOW }).action, 'REMOVE');
 });
 
-test('L13: command lines are masked before they are logged', () => {
+test('command lines are masked before they are logged', () => {
   assert.equal(redact('node server.js --token=abc123 --port 3000'), 'node server.js --token=*** --port 3000');
   assert.equal(redact('curl -H "Authorization: Bearer eyJhbGciOi.payload.sig" https://x'), 'curl -H "Authorization: Bearer ***" https://x');
   assert.equal(redact('API_KEY=sk-live-1234 node x.js'), 'API_KEY=*** node x.js');

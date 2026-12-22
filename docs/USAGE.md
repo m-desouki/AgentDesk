@@ -20,7 +20,7 @@ Each line of type `assistant` carries `message.model` and `message.usage` (`inpu
 
 ## Counting rules
 
-- **One answer, once.** Claude Code writes one API answer as several lines (one per content block), each with the same `message.id` and the same usage. A resumed or forked session also copies earlier lines into its new file. An id is counted the first time it is seen, in any file. (On the first project, 43% of the assistant lines were such repeats, and about one answer in five in a file was a copy from another file. The repeats always carried the same usage.)
+- **One answer, once.** Claude Code writes one API answer as several lines (one per content block), each with the same `message.id` and the same usage. A resumed or forked session also copies earlier lines into its new file. An id is counted the first time it is seen, in any file. (In one measured project 43% of the assistant lines were such repeats, always with the same usage.)
 - **Only from activation on.** A line older than `activatedAt` is skipped. A transcript last written before the activation is not opened at all.
 - **Only this project.** The folder name loses characters (`/a/b.c` and `/a/b/c` encode the same), so a transcript also has to say, in its own lines' `cwd`, that it ran inside the project root (or its `repo` / `worktreesDir`). Otherwise it is skipped.
 - **Local "synthetic" answers** (model `<synthetic>`, no tokens) are skipped.

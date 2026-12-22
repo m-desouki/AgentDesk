@@ -1,4 +1,4 @@
-// The owner's rules for the scheduler (plan.md 3.3 and 3.4): which models an item may use, the weights, the labels the
+// The owner's rules for the scheduler: which models an item may use, the weights, the labels the
 // coordinator puts on backlog tasks, and the defaults when a label is missing. Pure functions, no I/O.
 
 // Work classes (label `class:<name>`) and the models each may use, in the owner's order of preference. Fable appears only
@@ -15,7 +15,7 @@ const CLASS_MODELS = {
   'fable-followup': ['fable'],
 };
 const DEFAULT_CLASS = 'normal';
-// Reviews: a security/admin/permissions class gets the strong reviewer, everything else a Sonnet reviewer.
+// Reviews: a security/admin/permissions class gets Fable or Opus, a hard build Opus or Sonnet, everything else Sonnet.
 const REVIEW_MODELS = { security: ['fable', 'opus'], hard: ['opus', 'sonnet'] };
 const DEFAULT_REVIEW_MODELS = ['sonnet'];
 // A fix after a failed gate or review: a fresh agent, never a resumed Fable one.
@@ -72,7 +72,7 @@ const areasOf = (task) => {
   return [...new Set(out)];
 };
 
-// The models an action may use for a class, in order of preference (M_i in the plan). [null]: the action runs no model.
+// The models an action may use for a class, in order of preference. [null]: the action runs no model.
 const modelsFor = (action, cls) => {
   if (action === 'start-review') return REVIEW_MODELS[cls] || DEFAULT_REVIEW_MODELS;
   if (action === 'start-fix') return FIX_MODELS[cls] || DEFAULT_FIX_MODELS;

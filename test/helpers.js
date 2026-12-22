@@ -11,11 +11,12 @@ const tmpDir = (prefix = 'agentdesk-') => fs.realpathSync(fs.mkdtempSync(path.jo
 
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid' } }).trim();
 
-// A project folder with .claude/monitor.json. options.git: also make it a git repo with one commit.
+// A project folder with .claude/monitor.json, in Arabic unless the config says otherwise (many tests read the Arabic lines;
+// `language: undefined` leaves the key out). options.withGit: also make it a git repo with one commit.
 const makeProject = ({ config = {}, withGit = false, files = {} } = {}) => {
   const root = tmpDir('agentdesk-project-');
   fs.mkdirSync(path.join(root, '.claude'), { recursive: true });
-  const raw = { name: 'temp', port: 6599, ...config };
+  const raw = { name: 'temp', port: 6599, language: 'ar', ...config };
   fs.writeFileSync(path.join(root, '.claude', 'monitor.json'), `${JSON.stringify(raw, null, 2)}\n`);
   for (const [name, text] of Object.entries(files)) {
     fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });

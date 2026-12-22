@@ -1,4 +1,4 @@
-// Size limits for the files the learning plumbing writes (plan: scheduler-learning, phase 0). Nothing here is read by
+// Size limits for the files the learning plumbing writes. Nothing here is read by
 // /api/state; the files live in the state folder next to the other sched-* logs and must never grow without a bound.
 const fs = require('fs');
 const path = require('path');

@@ -1,4 +1,4 @@
-// One compact input snapshot per suggestion cycle (plan: scheduler-learning, phase 0, section 7.1), so an offline replay can
+// One compact input snapshot per suggestion cycle, so an offline replay can
 // re-solve a past cycle with plan(). The line holds what plan() read (the snapshot and the numbers of the config that matter)
 // plus what it answered, without titles and without the full reasoning.
 const MAX_FILES = 100; // per item; the real count stays in filesTotal

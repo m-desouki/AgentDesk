@@ -1,5 +1,5 @@
 // What waits on a click from the OWNER, and what no longer does. No dependencies.
-// The owner's click settles its card from his side at once; the coordinator's later reply (picked, done, rejected) only adds status
+// The owner's click settles its card from the owner's side at once; the coordinator's later reply (picked, done, rejected) only adds status
 // text. The page has the same rule (splitWaiting in index.html); test/owner-wait.test.js keeps the two in step.
 //   FINAL_TYPES  one answer finishes the owner's part for good: a later close (done OR rejected) never brings the card back
 //   OPEN_TYPES   settled while the request is open (pending/picked) and not stale; the card then leaves or changes on its own
@@ -18,8 +18,8 @@ const settledByOwner = (request, { now = Date.now(), staleAfterMs }) => {
 
 // The counts the hand icon shows, worked out from the state's lists and the newest request per target.
 //   count = decisions + steps + triage: the hand's number, and nothing else is ever shown in it (0 when nothing waits);
-//   ideas = suggestions (the bulb's number): not deferred and not settled by his accept / dismiss click
-//   ready = tasks only waiting for his start: listed in the panel and named in the hand's tooltip, never in its number
+//   ideas = suggestions (the bulb's number): not deferred and not settled by the owner's accept / dismiss click
+//   ready = tasks only waiting for the owner's start: listed in the panel and named in the hand's tooltip, never in its number
 //   ids, ideaIds = the cards behind count and ideas
 const ownerWaiting = ({ tasks = [], decisions = [], userActions = [], suggestions = [], liveTaskIds = new Set(), requestsByTarget, now = Date.now(), staleAfterMs }) => {
   const waits = (item) => !item.deferred && !settledByOwner(requestsByTarget.get(item.id), { now, staleAfterMs });
@@ -40,7 +40,7 @@ const ownerWaiting = ({ tasks = [], decisions = [], userActions = [], suggestion
   return { ...result, count: result.decisions + result.steps + result.triage, ids: [...waitingDecisions, ...waitingSteps, ...waitingTriage].map((item) => item.id), ideaIds: waitingIdeas.map((sg) => sg.id) };
 };
 
-// A suggestion (a Backlog draft) is settled by his accept or dismiss click. Draft ids are reused after archiving, so a request older
+// A suggestion (a Backlog draft) is settled by the owner's accept or dismiss click. Draft ids are reused after archiving, so a request older
 // than the draft itself belongs to an earlier draft with that id and settles nothing.
 const draftTime = (value) => Date.parse(String(value || '').trim().replace(' ', 'T'));
 const suggestionSettled = (suggestion, request, { now = Date.now(), staleAfterMs }) => {

@@ -1,4 +1,4 @@
-// What happened to each task the first time through (plan: scheduler-learning, 3.3), taken from the records the monitor keeps
+// What happened to each task the first time through, taken from the records the monitor keeps
 // anyway: agents.json (executors, reviewers and the reviewer `verdict` set with `agent.js --verdict`) and checks.json (the
 // gate result). checks.json keeps one record per gate id, so the FIRST finished gate result is remembered here the first time
 // it is seen; later runs never overwrite it.

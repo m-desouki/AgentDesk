@@ -15,9 +15,9 @@
 // id or the same checkout waits for the first (VERIFY_LOCK_WAIT_S seconds, default 900; 0 = refuse at once), then looks at the cache
 // again, so it usually returns the first gate's pass without running. If the wait runs out it exits 1 and leaves the other gate's
 // record and log alone. A lock whose process is gone is taken over.
-// Two lanes. A TASK-N gate runs `npm run verify:fast` (check.js + every test except the slow lane in
-// test/lanes.json); MAIN (and any other id) runs `npm run verify`, the FULL suite, unchanged. VERIFY_LANE=full|fast
-// overrides. A branch without a verify:fast script runs full. The cache is keyed by lane:
+// Up to two lanes (gate.lanes in the config). A TASK-n gate runs the lane named by gate.taskLane, the fast one when the
+// project has it; MAIN (and any other id) runs the full lane. VERIFY_LANE=full|fast overrides. A branch without the fast
+// lane's npm script runs full. The cache is keyed by lane:
 // a full pass is stored under `<tree>:node-N:cmd-<hash>` and also satisfies a fast gate; a fast pass is stored under
 // `<tree>:node-N:cmd-<hash>:fast` and never satisfies a full (MAIN) gate. <hash> is the lane's command (0.2.42).
 const fs = require('fs');
@@ -43,7 +43,7 @@ const argv = process.argv.slice(2);
 const flags = argv.filter((arg) => arg.startsWith('--'));
 const unknownFlag = flags.find((flag) => !FLAGS.includes(flag));
 const [task, target = config.repo] = argv.filter((arg) => !arg.startsWith('--'));
-if (!task || unknownFlag) { console.error(`${unknownFlag ? `verify: unknown option ${unknownFlag}\n` : ''}usage: verify.js <TASK-ID> [projectPath] [--no-stream | --events-only]`); process.exit(1); }
+if (!task || unknownFlag) { console.error(`${unknownFlag ? `verify: unknown option ${unknownFlag}\n` : ''}usage: verify.js <TASK-n|MAIN> [checkoutPath] [--no-stream | --events-only]`); process.exit(1); }
 if (flags.includes('--no-stream') && flags.includes('--events-only')) { console.error('verify: --events-only prints event lines only, so it cannot be combined with --no-stream'); process.exit(1); }
 const eventsOnly = flags.includes('--events-only');
 const streamEvents = eventsOnly || (config.gate.streamEvents && !flags.includes('--no-stream'));
@@ -164,8 +164,7 @@ takeLock(ID_LOCK, `the same id ${task}`);
 takeLock(gateLock.dirLockName(target), `the same checkout ${target}`);
 // One full gate at a time in this project: two full suites at once each take far longer than one after the other and
 // their slow tests fail on time limits. Taken last, so the order id, checkout, full lane never changes.
-// The browser lock. 11-29 the MAIN gate failed ("fixture server exited 1") while a TASK gate ran its browser files beside
-// it. A full gate holds `lane-full` and then waits until no task gate holds a browser-<id> share. A task gate whose plan
+// The browser lock: a MAIN gate fails when a TASK gate runs its browser files beside it (both need the same fixture server). A full gate holds `lane-full` and then waits until no task gate holds a browser-<id> share. A task gate whose plan
 // (gate.lanes.<lane>.planCommand) has browser files takes `lane-full` only for a moment, to leave its share: it waits for a running
 // full gate, and a full gate waits for it. Task gates with browser files still run side by side; task gates without any take nothing.
 const BROWSER_SHARE = 'browser-';
@@ -217,7 +216,7 @@ const waitForBrowserShares = (budget) => {
   }
 };
 
-// Keep the Mac awake while this process lives (11-28: it slept an hour mid-gate). caffeinate ends by itself when the gate exits.
+// Keep the Mac awake while this process lives: a Mac that sleeps mid-gate fails it. caffeinate ends by itself when the gate exits.
 const keepAwakeLine = gateSafety.keepAwake(process.pid);
 
 // A MAIN gate waits while the machine is busy (at load 40 the MAIN gate took twice as long and slow tests timed out):
@@ -365,7 +364,7 @@ const finish = (status, signal) => {
   const cached = ok && tested.cacheable && after.clean;
   const dirty = !tested.clean || !after.clean;
   const finishedAt = now();
-  const stopped = !ok && !moved && (!timedOut && !!signal); // a time-limit failure stays failed (L11); a gate someone stopped is not a failed gate
+  const stopped = !ok && !moved && (!timedOut && !!signal); // a time-limit failure stays failed; a gate someone stopped is not a failed gate
   record({ result: ok ? 'passed' : stopped ? 'stopped' : 'failed', exitCode: moved ? 1 : status, commit, tree, lane, ...dirtyFlag(dirty), seconds: Number(seconds), finishedAt, log, ...(note ? { note } : {}) });
   // every pass that really ran is a sample for the lane's usual time (lib/gate-estimate.js), clean checkout or not;
   // `at` is the record's finishedAt, so the same run is never counted twice

@@ -54,7 +54,7 @@ const createScheduler = (deps) => {
   let lastLoggedAt = null;
   let cycleRunning = false;
   const timers = [];
-  // Learning (plan: scheduler-learning): data is collected in every mode but `off`. Only `on` (the owner's click) lets the
+  // Learning: data is collected in every mode but `off`. Only `on` (the owner's click) lets the
   // learned values change a suggestion; `shadow` and `frozen` compute the learned plan next to the fixed one and log both.
   const learningMode = () => (learnStore.isMode(cfg.learning && cfg.learning.mode) ? cfg.learning.mode : learnStore.DEFAULT_MODE);
   const learningStatus = (store = learnStore.readStore(deps.stateDir)) => {

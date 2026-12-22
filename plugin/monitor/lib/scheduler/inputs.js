@@ -1,4 +1,4 @@
-// Builds the solver's snapshot from the monitor's state (plan.md 5): the waiting items with their next step, the running
+// Builds the solver's snapshot from the monitor's state: the waiting items with their next step, the running
 // work with its files, the load, the gates, and the medians the scores need. Pure: the server passes in what it read.
 const { priorityOf, classOf, areasOf, hasLabel, LABEL, shortModel } = require('./rules');
 const { DEFAULT_MINUTES } = require('./score');
@@ -169,7 +169,7 @@ const buildSnapshot = (state, extra = {}) => {
       else if (hasLabel(task.labels, LABEL.needsDecision)) base.blocked = { code: 'owner' };
       else if (waitingFor.length) base.blocked = { code: 'deps', detail: { waitingFor } };
     }
-    // A row the server marked as waiting on another open task (issue #3: the hourglass) is not proposed at any step either: the
+    // A row the server marked as waiting on another open task (the hourglass) is not proposed at any step either: the
     // coordinator said so, or a backlog dependency holds it before its gate. Same reason as above, so the strip names the task.
     if (!base.blocked && waitsOn) base.blocked = { code: 'deps', detail: { waitingFor: [waitsOn] } };
     items.push(base);

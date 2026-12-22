@@ -1,6 +1,6 @@
 // Gate locks: one gate at a time per gate id and per target checkout (verify.js). No dependencies.
 // Two gates in the same checkout share `.next`, the dev-server lock and fixed ports, and two gates with the same id share
-// state/logs/<ID>.log and the checks.json record. Incident 2026-11-18: two MAIN gates in the main checkout, 12 browser tests failed.
+// state/logs/<ID>.log and the checks.json record. Two MAIN gates in one checkout made each other's browser tests fail.
 //
 // A lock is a file created with O_EXCL (atomic on a local disk) that holds { pid, procStart, task, target, at }.
 // It is stale when its pid is gone, or the pid now belongs to another process (different start time), or the file stayed

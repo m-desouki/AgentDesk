@@ -1,4 +1,4 @@
-// The suggest-only week (plan.md 7): what the scheduler suggested, what really happened, and the comparison metrics.
+// The suggest-only week: what the scheduler suggested, what really happened, and the comparison metrics.
 //   sched-suggestions.jsonl  one line per cycle (every 2-5 min): the ranked suggestions and the constraints at that time
 //   sched-samples.jsonl      one line per minute: load, running gates, live agents per model
 // Matching: a suggestion is "matched" when the same item had the same kind of step started on the same model within
@@ -128,7 +128,7 @@ const matchEpisodes = (episodes, events, { now = Date.now(), windowMs = MATCH_WI
 
 const localDay = (t) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 
-// ---- the comparison (plan.md 7.2) ----
+// ---- the comparison ----
 // cycles: lines of sched-suggestions.jsonl; events: actualEvents(); samples: lines of sched-samples.jsonl;
 // tasks: backlog rows (for the Fable-outside-class check); options: { now, intervalMs, loadHard }.
 const compare = ({ cycles = [], events = [], samples = [], tasks = [] } = {}, { now = Date.now(), intervalMs = 180000, loadHard = 10 } = {}) => {

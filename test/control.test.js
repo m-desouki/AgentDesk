@@ -14,7 +14,7 @@ const freePort = () => new Promise((resolve) => { const s = net.createServer(); 
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const psWorks = inspectPids([process.pid]).size > 0;
 
-test('M1: a stale pid file that now names an unrelated program: status says not running, stop kills nothing, start starts a janitor', { skip: !psWorks && 'ps is blocked here (sandbox)' }, async () => {
+test('a stale pid file that now names an unrelated program: status says not running, stop kills nothing, start starts a janitor', { skip: !psWorks && 'ps is blocked here (sandbox)' }, async () => {
   const project = makeProject({ withGit: true, config: { port: await freePort() } });
   const unrelated = spawn('sleep', ['300'], { stdio: 'ignore' });
   try {
@@ -59,7 +59,7 @@ test('M1: a stale pid file that now names an unrelated program: status says not 
   } finally { unrelated.kill('SIGKILL'); }
 });
 
-test('M1: recordState needs the pid, its start time and the script name to agree', () => {
+test('recordState needs the pid, its start time and the script name to agree', () => {
   const { recordState } = require('../plugin/monitor/control.js');
   const self = process.pid;
   const ps = (start, command) => (pids) => new Map(pids.includes(self) ? [[self, { start, command }]] : []);
@@ -79,7 +79,7 @@ test('M1: recordState needs the pid, its start time and the script name to agree
   assert.equal(recordState(null, 'janitor'), 'gone');
 });
 
-test('P2: init refuses the home folder and a folder that contains a monitored project', async () => {
+test('init refuses the home folder and a folder that contains a monitored project', async () => {
   const outer = tmpDir();
   const inner = path.join(outer, 'apps', 'inner');
   fs.mkdirSync(path.join(inner, '.claude'), { recursive: true });
@@ -97,7 +97,7 @@ test('P2: init refuses the home folder and a folder that contains a monitored pr
 });
 
 // stop finds the server by its port, not by the pid file: no pid file, and a wrapper process between the shell and node.
-test('M2: stop kills a server that has no pid file, with its wrapper parent, and waits for the port; other projects and programs stay', { skip: !psWorks && 'ps is blocked here (sandbox)' }, async () => {
+test('stop kills a server that has no pid file, with its wrapper parent, and waits for the port; other projects and programs stay', { skip: !psWorks && 'ps is blocked here (sandbox)' }, async () => {
   const project = makeProject({ withGit: true, config: { port: await freePort() } });
   const other = makeProject({ withGit: true, config: { port: await freePort() } });
   const wrapperFile = path.join(tmpDir(), 'wrapper-server.js'); // command line names server.js, like `disclaimer -- node monitor/server.js`
@@ -132,7 +132,7 @@ test('M2: stop kills a server that has no pid file, with its wrapper parent, and
   }
 });
 
-test('M2: restart stops the old server, starts a new one and waits for /api/state 200', { skip: !psWorks && 'ps is blocked here (sandbox)' }, async () => {
+test('restart stops the old server, starts a new one and waits for /api/state 200', { skip: !psWorks && 'ps is blocked here (sandbox)' }, async () => {
   const project = makeProject({ withGit: true, config: { port: await freePort() } });
   try {
     const first = runScript(project, 'control.js', ['start']);

@@ -1,9 +1,9 @@
-// The scheduler's solver (plan.md 3 and 4): which waiting items start NOW, on which model, under the owner's limits.
+// The scheduler's solver: which waiting items start NOW, on which model, under the owner's limits.
 // Each item gets a WSJF score (score.js); a small branch-and-bound picks the set with the highest total score that fits
 // every constraint; a greedy pass gives the first answer and is the fallback when the search runs past its time cap.
 // Pure JavaScript, no dependencies, no I/O. Suggest-only: nothing here starts anything.
 //
-// Constraints (plan.md 3.3):
+// Constraints:
 //   C1 one model per item          C2 load: predicted + new <= loadStart, nothing at all at loadHard
 //   C3 at most maxGates gates      C4 no two builds with overlapping file areas, none overlapping running work
 //   C5 no merge / MAIN Gate while MAIN runs; up to batchMax merges per MAIN Gate
@@ -149,7 +149,7 @@ const buildCandidates = (snapshot, cfg, ctx) => {
   return { candidates, deferred };
 };
 
-// First-pass success rates for the options of one item (plan: scheduler-learning, 3.3), or null. success holds only applied
+// First-pass success rates for the options of one item, or null. success holds only applied
 // (trusted: at least 8 outcomes) rates: 'opus|design' for a class x model cell, 'opus' for the model over all classes.
 // Each option gets its own rate only when EVERY option has a trusted cell; otherwise all options share the first model's rate
 // (its cell, else its model), so the expected rework still prices the item but the model choice stays the owner's order.
@@ -266,7 +266,7 @@ const suggestionOf = (item, opt, extra, reasonFor) => {
 
 const plan = (snapshot, rawConfig = {}, options = {}) => {
   const cfg = normalizeConfig(rawConfig);
-  const explain = createExplainer(options.language || 'ar');
+  const explain = createExplainer(options.language || 'en');
   const { deferralText, headlineFor, reasonFor } = explain;
   const now = Number(snapshot.now) || Date.now();
   const snap = { ...snapshot, now };

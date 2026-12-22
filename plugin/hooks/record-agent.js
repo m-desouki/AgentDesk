@@ -18,7 +18,7 @@
 //   PostToolUse(SendMessage)  tool_response.resumedAgentId: a finished agent was woken up again with a new message
 //   SubagentStart, again        the same agent_id as before: that resumed agent is running again (it stops with SubagentStop)
 //   PostToolUse(TaskStop)       tool_input.task_id: a background agent the coordinator stopped. No SubagentStop follows a stop,
-//                               so without this the row stayed "working" for hours (2026-11-21, two reviewers).
+//                               so without this the row stayed "working" for hours.
 // So a start is matched to the oldest waiting launch of the same type, and PostToolUse corrects the match when two
 // agents of one type started together. While background work runs, the harness also sends SubagentStop "ticks" with an
 // empty agent_type and a fresh agent_id; those are not agents and are ignored.

@@ -7,7 +7,7 @@ const MODEL_NAME = { haiku: 'Haiku', sonnet: 'Sonnet', opus: 'Opus', fable: 'Fab
 const num = (n) => String(Math.round(Number(n) * 10) / 10);
 const modelName = (m) => MODEL_NAME[m] || m || '';
 
-const createExplainer = (language = 'ar') => {
+const createExplainer = (language = 'en') => {
   const priorityName = (p) => (p === 'high' ? i18n.translate(language, 'sched.priority.high') : p === 'low' ? i18n.translate(language, 'sched.priority.low') : i18n.translate(language, 'sched.priority.medium'));
   const stageName = (s) => {
     switch (s) {

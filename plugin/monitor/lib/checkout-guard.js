@@ -1,7 +1,7 @@
 // Rules of the checkout guard (hooks/guard-checkout.js): which git commands in a Bash command would move HEAD or rewrite
 // the files of a checkout, and in which directory. While a gate holds that checkout's lock (lib/gate-lock.js dirLockName) such a
 // command is refused: the gate would test half-switched files, then fail at the end ("the checkout moved") or, if HEAD came back,
-// record a pass for code it never fully ran. Incident 2026-11-29 07:55: a reviewer ran `git checkout` in the main checkout mid MAIN gate.
+// record a pass for code it never fully ran. It happened: a reviewer ran `git checkout` in the main checkout in the middle of a MAIN gate.
 // It reads command text only (quotes dropped, a `cd` earlier in the same command followed), so it guards against mistakes; it is not
 // a security boundary. No dependencies besides the shell reader in gate-command.js.
 const os = require('os');

@@ -5,8 +5,8 @@
 //   control.js restart  stop + start, then waits for /api/state 200
 //   control.js status
 //   control.js init --name <name> --port <port> [--repo <dir>] [--title "<title>"]
-// The button watcher is not started here: it has to print into the coordinator's session (run `agentdesk watch`
-// with the Monitor tool). Run start outside the Claude sandbox: the janitor needs `ps` and `lsof`.
+// The button watcher is not started here: it has to print into the coordinator's session (run `agentdesk watch --once`
+// with Bash run_in_background). Run start outside the Claude sandbox: the janitor needs `ps` and `lsof`.
 const fs = require('fs');
 const http = require('http');
 const path = require('path');
@@ -338,7 +338,7 @@ const init = async (argv) => {
     const free = await suggestPort(port, taken);
     throw new ControlError(`port ${port} is already used by ${usedBy}; each project needs its own port. ${free ? `Port ${free} is free: agentdesk init --name ${flags.name} --port ${free}` : 'Pick another port.'}`);
   }
-  const raw = { name: flags.name, ...(flags.title ? { title: flags.title } : {}), port, language: flags.language || 'ar', repo: flags.repo || '.', stateDir: '.monitor/state', gate: { lanes: { full: { command: 'npm test' } } } };
+  const raw = { name: flags.name, ...(flags.title ? { title: flags.title } : {}), port, language: flags.language || 'en', repo: flags.repo || '.', stateDir: '.monitor/state', gate: { lanes: { full: { command: 'npm test' } } } };
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, `${JSON.stringify(raw, null, 2)}\n`, { flag: 'wx' });
   const browserLine = launchLine({ root: process.cwd(), port, openInBrowser: true });

@@ -12,3 +12,7 @@ body:
     id: idea
     attributes:
       label: What would you like to see?
+  - type: input
+    id: version
+    attributes:
+      label: AgentDesk version

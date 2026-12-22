@@ -8,7 +8,7 @@ const { loadConfig, findConfigFile, mainCheckoutOf, isTooWideRoot, MonitorConfig
 
 const NO_ENV = {};
 
-test('M3: a committed config copied into a linked worktree resolves to the main project, so state is not split', () => {
+test('a committed config copied into a linked worktree resolves to the main project, so state is not split', () => {
   const project = makeProject({ withGit: true }); // .claude/monitor.json is committed
   const worktree = path.join(project.root, 'worktrees', 'TASK-1');
   git(project.root, 'worktree', 'add', '-q', '-b', 'task-1', worktree);
@@ -23,7 +23,7 @@ test('M3: a committed config copied into a linked worktree resolves to the main 
   assert.equal(fs.existsSync(path.join(worktree, '.monitor')), false);
 });
 
-test('M3: a worktree outside the project folder, and a config above the repo, still find the project', () => {
+test('a worktree outside the project folder, and a config above the repo, still find the project', () => {
   const outer = makeProject({ config: { repo: 'app' } });
   const repo = path.join(outer.root, 'app');
   fs.mkdirSync(repo);
@@ -84,7 +84,7 @@ test('the launch.json entry is not written through a symlink that leaves the pro
   assert.equal(fs.readFileSync(target, 'utf8'), '{}');
 });
 
-test('L5: a project config cannot point its folders outside the project; a file named by MONITOR_CONFIG can', () => {
+test('a project config cannot point its folders outside the project; a file named by MONITOR_CONFIG can', () => {
   for (const config of [{ stateDir: '../elsewhere' }, { stateDir: '/tmp/elsewhere' }, { archiveDir: '../x' }, { backlogDir: '../../x' }, { pages: { map: '/etc/hosts' } }, { gate: { testNames: '../names.json' } }, { repo: '..' }, { repo: '/tmp' }, { worktreesDir: '../wt' }]) {
     const project = makeProject({ config });
     assert.throws(() => loadConfig({ cwd: project.root, env: NO_ENV }), (e) => e instanceof MonitorConfigError && /outside the project root/.test(e.message), JSON.stringify(config));
@@ -92,7 +92,7 @@ test('L5: a project config cannot point its folders outside the project; a file 
   }
 });
 
-test('P2: the home folder or the disk root cannot be a project root', () => {
+test('the home folder or the disk root cannot be a project root', () => {
   assert.equal(isTooWideRoot(os.homedir()), true);
   assert.equal(isTooWideRoot(path.parse(os.homedir()).root), true);
   assert.equal(isTooWideRoot(path.join(os.homedir(), 'some-project')), false);
@@ -100,7 +100,7 @@ test('P2: the home folder or the disk root cannot be a project root', () => {
   assert.throws(() => loadConfig({ cwd: os.tmpdir(), env: { MONITOR_CONFIG: project.configFile } }), /cannot be the home folder/);
 });
 
-test('P1: hooks use the session project first and ignore a leftover MONITOR_CONFIG', () => {
+test('hooks use the session project first and ignore a leftover MONITOR_CONFIG', () => {
   const session = makeProject({ config: { name: 'session-project' } });
   const other = makeProject({ config: { name: 'other-project' } });
   const env = { CLAUDE_PROJECT_DIR: session.root, MONITOR_CONFIG: other.configFile };

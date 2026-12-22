@@ -43,7 +43,7 @@ const writeTranscript = (project, ...assistantBlocks) => {
 const text = (value) => [{ type: 'text', text: value }];
 const toolUse = (name, input = {}) => [{ type: 'tool_use', id: `t-${name}`, name, input }];
 
-test('SG1: no monitor config: silent, exit 0; a broken event exits 0 too', () => {
+test('no monitor config: silent, exit 0; a broken event exits 0 too', () => {
   const project = makeProject();
   fs.rmSync(path.join(project.root, '.claude'), { recursive: true });
   assert.equal(fire(project, { hook_event_name: 'UserPromptSubmit' }).output, null);
@@ -51,7 +51,7 @@ test('SG1: no monitor config: silent, exit 0; a broken event exits 0 too', () =>
   assert.equal(res.status, 0);
 });
 
-test('SG2: UserPromptSubmit lists pending clicks (not picked or closed ones) and says when no watcher is alive', () => {
+test('UserPromptSubmit lists pending clicks (not picked or closed ones) and says when no watcher is alive', () => {
   const project = makeProject();
   writeRequests(project, [click('aaaaaaaa01'), click('bbbbbbbb02', { target: 'decision-8' }), { id: 'bbbbbbbb02', status: 'picked', at: new Date().toISOString() }, click('cccccccc03', { type: 'note', target: 'decision-9', comment: 'ملاحظة' })]);
   const { output } = fire(project, { hook_event_name: 'UserPromptSubmit' });
@@ -64,7 +64,7 @@ test('SG2: UserPromptSubmit lists pending clicks (not picked or closed ones) and
   assert.match(context, /button watcher is NOT running/);
 });
 
-test('SG3: nothing pending and a live watcher: UserPromptSubmit says nothing; AGENTDESK_SESSION_GUARD=0 silences it', () => {
+test('nothing pending and a live watcher: UserPromptSubmit says nothing; AGENTDESK_SESSION_GUARD=0 silences it', () => {
   const project = makeProject();
   aliveWatcher(project);
   assert.equal(fire(project, { hook_event_name: 'UserPromptSubmit' }).output, null);
@@ -72,14 +72,14 @@ test('SG3: nothing pending and a live watcher: UserPromptSubmit says nothing; AG
   assert.equal(fire(project, { hook_event_name: 'UserPromptSubmit' }, { env: { AGENTDESK_SESSION_GUARD: '0' } }).output, null);
 });
 
-test('SG4: a stale heartbeat counts as no watcher', () => {
+test('a stale heartbeat counts as no watcher', () => {
   const project = makeProject();
   fs.mkdirSync(path.join(project.stateDir, 'run'), { recursive: true });
   fs.writeFileSync(path.join(project.stateDir, 'run', 'button-watcher.json'), JSON.stringify({ pid: 1, at: new Date(Date.now() - 10 * 60000).toISOString() }));
   assert.match(contextOf(fire(project, { hook_event_name: 'UserPromptSubmit' }).output), /last heartbeat 10 min ago/);
 });
 
-test('SG5: Stop blocks once per pending request id, never while stop_hook_active, and again for a new id', () => {
+test('Stop blocks once per pending request id, never while stop_hook_active, and again for a new id', () => {
   const project = makeProject();
   aliveWatcher(project);
   writeRequests(project, [click('aaaaaaaa01')]);
@@ -94,7 +94,7 @@ test('SG5: Stop blocks once per pending request id, never while stop_hook_active
   assert.doesNotMatch(second.reason, /aaaaaaaa01/);
 });
 
-test('SG5b: Stop leaves a click younger than 20 s to a live watcher (not one in its exit grace), and does not claim a miss', () => {
+test('Stop leaves a click younger than 20 s to a live watcher (not one in its exit grace), and does not claim a miss', () => {
   const justNow = () => ({ createdAt: new Date(Date.now() - 3000).toISOString(), at: new Date(Date.now() - 3000).toISOString() });
   const project = makeProject();
   aliveWatcher(project);
@@ -124,7 +124,7 @@ test('SG5b: Stop leaves a click younger than 20 s to a live watcher (not one in 
   assert.match(fire(deadProject, { hook_event_name: 'Stop' }).output.reason, /abababab07/, 'no watcher at all: even a fresh click blocks');
 });
 
-test('SG6: Stop blocks for a question with no card in this turn, once; a card made in the turn (tool or command) clears it', () => {
+test('Stop blocks for a question with no card in this turn, once; a card made in the turn (tool or command) clears it', () => {
   const project = makeProject();
   aliveWatcher(project);
   const asking = writeTranscript(project, text('خلصت المراجعة.\nتحب أنشر دلوقتي؟'));
@@ -142,7 +142,7 @@ test('SG6: Stop blocks for a question with no card in this turn, once; a card ma
   assert.equal(fire(other, { hook_event_name: 'Stop', transcript_path: withCommand }).output, null);
 });
 
-test('SG7: no false alarms: statements, questions inside code or quotes, a URL query; last_assistant_message is preferred', () => {
+test('no false alarms: statements, questions inside code or quotes, a URL query; last_assistant_message is preferred', () => {
   const project = makeProject();
   aliveWatcher(project);
   const quiet = [
@@ -161,7 +161,7 @@ test('SG7: no false alarms: statements, questions inside code or quotes, a URL q
   assert.equal(blocked.decision, 'block');
 });
 
-test('SG8: an AskUserQuestion call counts as a question; a wrap_up ask (the host app\'s own question box) does not, nor the same question in the text (0.2.1)', () => {
+test('an AskUserQuestion call counts as a question; a wrap_up ask (the host app\'s own question box) does not, nor the same question in the text (0.2.1)', () => {
   const project = makeProject();
   aliveWatcher(project);
   const asked = writeTranscript(project, toolUse('AskUserQuestion', { questions: [{ question: 'Which colour?' }] }), text('Done.'));
@@ -172,7 +172,7 @@ test('SG8: an AskUserQuestion call counts as a question; a wrap_up ask (the host
   assert.equal(fire(project, { hook_event_name: 'Stop', transcript_path: repeated }).output, null);
 });
 
-test('SG8b: a question an open card already asks is not flagged; a closed card does not count (0.2.1)', () => {
+test('a question an open card already asks is not flagged; a closed card does not count (0.2.1)', () => {
   const project = makeProject({ files: {
     'backlog/decisions/decision-3 - Publish.md': "---\nid: decision-3\ntitle: 'Publish the new map page now?'\nstatus: proposed\n---\n\nbody\n",
     'backlog/decisions/decision-4 - Colour.md': "---\nid: decision-4\ntitle: Which colour for the header?\nstatus: accepted\n---\n\nbody\n",
@@ -187,7 +187,7 @@ test('SG8b: a question an open card already asks is not flagged; a closed card d
   assert.equal(fire(project, { hook_event_name: 'Stop', transcript_path: closed }).output.decision, 'block', 'decision-4 is closed');
 });
 
-test('SG8c: the watcher warning: none for 2 minutes after a normal --once exit, then once per 30 minutes on the prompt path (0.2.1)', () => {
+test('the watcher warning: none for 2 minutes after a normal --once exit, then once per 30 minutes on the prompt path (0.2.1)', () => {
   const project = makeProject();
   const record = (exitedMinutesAgo) => {
     fs.mkdirSync(path.join(project.stateDir, 'run'), { recursive: true });
@@ -201,7 +201,7 @@ test('SG8c: the watcher warning: none for 2 minutes after a normal --once exit, 
   assert.match(contextOf(fire(project, { hook_event_name: 'UserPromptSubmit', session_id: 's2' }).output), /NOT running/, 'per session');
 });
 
-test('SG9: Stop asks to re-arm a dead watcher only while the server runs, at most once per 30 minutes', async () => {
+test('Stop asks to re-arm a dead watcher only while the server runs, at most once per 30 minutes', async () => {
   const server = net.createServer((socket) => socket.destroy());
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   try {
@@ -217,7 +217,7 @@ test('SG9: Stop asks to re-arm a dead watcher only while the server runs, at mos
 
 const bash = (command, response = { backgroundTaskId: 'bg12345' }, background = true) => ({ hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_use_id: 'tool-bg', tool_input: { command, run_in_background: background, description: 'x' }, tool_response: response });
 
-test('SG10: a background deploy, MAIN gate, bulk-approve or systemd-run becomes a working row with an Arabic title', () => {
+test('a background deploy, MAIN gate, bulk-approve or systemd-run becomes a working row with an Arabic title', () => {
   const project = makeProject();
   const { output } = fire(project, bash('cd myapp && PATH="/usr/bin:$PATH" npm run deploy -- deploy 1a2b3c4d5e --host srv.example TASK-44'));
   assert.match(contextOf(output), /deploy-1a2b3c4/);
@@ -234,7 +234,7 @@ test('SG10: a background deploy, MAIN gate, bulk-approve or systemd-run becomes 
   assert.match(feed, /بدأ في الخلفية: نشر النسخة 1a2b3c4/);
 });
 
-test('SG10b: a background job started by a subagent gets a row too, but a subagent never gets the prompt or Stop nudges', () => {
+test('a background job started by a subagent gets a row too, but a subagent never gets the prompt or Stop nudges', () => {
   const project = makeProject();
   const fromSubagent = { ...bash('node monitor/verify.js MAIN ../worktrees/deploy', { backgroundTaskId: 'bgsub0001' }), agent_id: 'sub-1', agent_type: 'general-purpose' };
   assert.match(contextOf(fire(project, fromSubagent).output), /job-gate-main-bgsub0001/);
@@ -243,7 +243,7 @@ test('SG10b: a background job started by a subagent gets a row too, but a subage
   assert.equal(fire(project, { hook_event_name: 'Stop', agent_id: 'sub-1' }).output, null);
 });
 
-test('SG11: foreground commands and ordinary background commands record nothing', () => {
+test('foreground commands and ordinary background commands record nothing', () => {
   const project = makeProject();
   assert.equal(fire(project, bash('npm run deploy -- deploy main', {}, false)).output, null);
   assert.equal(fire(project, bash('npm test')).output, null);
@@ -251,7 +251,7 @@ test('SG11: foreground commands and ordinary background commands record nothing'
   assert.equal(fs.existsSync(path.join(project.stateDir, 'agents.json')), false);
 });
 
-test('SG12: a row the coordinator recorded by hand for the same deploy is linked, not doubled', () => {
+test('a row the coordinator recorded by hand for the same deploy is linked, not doubled', () => {
   const project = makeProject();
   fs.mkdirSync(project.stateDir, { recursive: true });
   fs.writeFileSync(path.join(project.stateDir, 'agents.json'), JSON.stringify({ 'deploy-1a2b3c4': { id: 'deploy-1a2b3c4', role: 'executor', status: 'working', task: 'TASK-44', note: 'by hand' } }));
@@ -263,7 +263,7 @@ test('SG12: a row the coordinator recorded by hand for the same deploy is linked
 
 const notification = (taskId, status, exitCode) => `<task-notification>\n<task-id>${taskId}</task-id>\n<tool-use-id>toolu_x</tool-use-id>\n<status>${status}</status>\n<summary>Background command "x" ${status}${exitCode === undefined ? '' : ` (exit code ${exitCode})`}</summary>\n</task-notification>`;
 
-test('SG13: the shell\'s task notification in the transcript settles the row at the next prompt or stop: done, failed, stopped', () => {
+test('the shell\'s task notification in the transcript settles the row at the next prompt or stop: done, failed, stopped', () => {
   const project = makeProject();
   aliveWatcher(project);
   fire(project, bash('npm run deploy -- deploy 1a2b3c4', { backgroundTaskId: 'bgok' }));
@@ -284,7 +284,7 @@ test('SG13: the shell\'s task notification in the transcript settles the row at 
   assert.match(fs.readFileSync(path.join(project.stateDir, 'feed.jsonl'), 'utf8'), /فشل: الفحص الكامل للفرع الرئيسي/);
 });
 
-test('SG13b: a job settled at a later hook event ends when its notification arrived, not at the hook time (0.2.42)', () => {
+test('a job settled at a later hook event ends when its notification arrived, not at the hook time (0.2.42)', () => {
   const project = makeProject();
   aliveWatcher(project);
   fire(project, bash('npm run deploy -- deploy 1a2b3c4', { backgroundTaskId: 'bglate' }));
@@ -302,7 +302,7 @@ test('SG13b: a job settled at a later hook event ends when its notification arri
   assert.ok(Date.now() - Date.parse(row.updatedAt) < 60 * 1000, 'updatedAt is the hook time');
 });
 
-test('SG14: TaskStop on the job\'s shell closes its row through the agent recorder', () => {
+test('TaskStop on the job\'s shell closes its row through the agent recorder', () => {
   const project = makeProject();
   fire(project, bash('npm run deploy -- deploy main', { backgroundTaskId: 'bgstop1' }));
   runScript(project, path.join(PLUGIN_DIR, 'hooks', 'record-agent.js'), [], { input: JSON.stringify({ hook_event_name: 'PostToolUse', session_id: 's1', cwd: project.root, tool_name: 'TaskStop', tool_input: { task_id: 'bgstop1' }, tool_response: {} }), env: { CLAUDE_PROJECT_DIR: project.root } });
@@ -310,7 +310,7 @@ test('SG14: TaskStop on the job\'s shell closes its row through the agent record
   assert.equal(row.status, 'stopped');
 });
 
-test('SG15: the watcher writes its heartbeat while it runs and removes it when stopped', async () => {
+test('the watcher writes its heartbeat while it runs and removes it when stopped', async () => {
   const project = makeProject();
   const file = path.join(project.stateDir, 'run', 'button-watcher.json');
   const watcher = startScript(project, 'watch-buttons.js');
@@ -323,7 +323,7 @@ test('SG15: the watcher writes its heartbeat while it runs and removes it when s
   assert.equal(fs.existsSync(file), false);
 });
 
-test('SG16: hooks.json routes UserPromptSubmit, Stop and background Bash to the guard', () => {
+test('hooks.json routes UserPromptSubmit, Stop and background Bash to the guard', () => {
   const hooks = JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'hooks', 'hooks.json'), 'utf8')).hooks;
   assert.match(hooks.UserPromptSubmit[0].hooks[0].command, /session-guard\.js/);
   assert.match(hooks.Stop[0].hooks[0].command, /session-guard\.js/);
@@ -333,7 +333,7 @@ test('SG16: hooks.json routes UserPromptSubmit, Stop and background Bash to the 
   assert.match(filter, /background\)\n.*run_in_background.*session-guard\.js/);
 });
 
-test('SG16c: the background command of hooks.json, run by a shell, records the job; an ordinary call starts no node', (t) => {
+test('the background command of hooks.json, run by a shell, records the job; an ordinary call starts no node', (t) => {
   const { spawnSync } = require('child_process');
   const { projectEnv, filterOnlyRoot } = require('./helpers');
   const hooks = readJson(path.join(PLUGIN_DIR, 'hooks', 'hooks.json')).hooks;
@@ -347,7 +347,7 @@ test('SG16c: the background command of hooks.json, run by a shell, records the j
   assert.deepEqual([ordinary.status, ordinary.stdout, ordinary.stderr], [0, '', '']);
 });
 
-test('SG16b: every command in hooks.json names its file under the plugin root, with no other shell in it', () => {
+test('every command in hooks.json names its file under the plugin root, with no other shell in it', () => {
   const hooks = JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'hooks', 'hooks.json'), 'utf8')).hooks;
   for (const { command } of Object.values(hooks).flat().flatMap((entry) => entry.hooks)) {
     const m = /^(?:node|sh) "\$\{CLAUDE_PLUGIN_ROOT\}\/(hooks\/[\w-]+\.(?:js|sh))"(?: [a-z]+)?$/.exec(command);
@@ -356,7 +356,7 @@ test('SG16b: every command in hooks.json names its file under the plugin root, w
   }
 });
 
-test('SG17: fast: a Stop with pending clicks, a transcript and no server stays well under a second', () => {
+test('fast: a Stop with pending clicks, a transcript and no server stays well under a second', () => {
   const project = makeProject();
   aliveWatcher(project);
   writeRequests(project, Array.from({ length: 50 }, (_, n) => click(`eeeeeeee${String(n).padStart(2, '0')}`, { target: `decision-${n}` })));
@@ -370,7 +370,7 @@ test('SG17: fast: a Stop with pending clicks, a transcript and no server stays w
 // ---- 0.2.2: gates started through the Monitor tool ----
 const monitorCall = (command, response = { taskId: 'mon12345' }) => ({ hook_event_name: 'PostToolUse', tool_name: 'Monitor', tool_use_id: 'tool-mon', tool_input: { command, description: 'gate MAIN', timeout_ms: 1800000 }, tool_response: response });
 
-test('SG18: a gate started through the Monitor tool (no run_in_background flag) becomes a working row', () => {
+test('a gate started through the Monitor tool (no run_in_background flag) becomes a working row', () => {
   const project = makeProject();
   const { output } = fire(project, monitorCall('agentdesk gate MAIN --events-only'));
   assert.match(contextOf(output), /job-gate-main-mon12345/);
@@ -378,20 +378,20 @@ test('SG18: a gate started through the Monitor tool (no run_in_background flag) 
   assert.deepEqual([row.status, row.jobKind, row.agentId, row.recordedBy], ['working', 'gate-main', 'mon12345', 'hook-job']);
 });
 
-test('SG19: a Monitor call that is not a long job, or has no command (ws source), records nothing', () => {
+test('a Monitor call that is not a long job, or has no command (ws source), records nothing', () => {
   const project = makeProject();
   assert.equal(fire(project, monitorCall('tail -f app.log | grep --line-buffered ERROR')).output, null);
   assert.equal(fire(project, { ...monitorCall(''), tool_input: { ws: { url: 'wss://x.example/s' }, description: 'x', timeout_ms: 1000 } }).output, null);
   assert.equal(fs.existsSync(path.join(project.stateDir, 'agents.json')), false);
 });
 
-test('SG20: hooks.json routes the Monitor tool to the guard', () => {
+test('hooks.json routes the Monitor tool to the guard', () => {
   const hooks = JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'hooks', 'hooks.json'), 'utf8')).hooks;
   const monitorPost = hooks.PostToolUse.find((entry) => entry.matcher === 'Monitor');
   assert.match(monitorPost.hooks[0].command, /session-guard\.js/);
 });
 
-test('SG21: closeGateJobs closes the MAIN gate row as done or failed when the gate itself finishes', () => {
+test('closeGateJobs closes the MAIN gate row as done or failed when the gate itself finishes', () => {
   const { closeGateJobs } = require('../plugin/monitor/lib/background-jobs');
   const project = makeProject();
   fire(project, monitorCall('agentdesk gate MAIN --events-only'));
@@ -410,7 +410,7 @@ const stepBlocked = (project, message, event = {}) => {
 };
 const stepProject = (config) => { const project = makeProject({ config }); aliveWatcher(project); return project; };
 
-test('SG22: an instruction to the owner with no card blocks once, names the line and the marker', () => {
+test('an instruction to the owner with no card blocks once, names the line and the marker', () => {
   const project = stepProject();
   const blocked = stepBlocked(project, 'Reviewed the inbox.\n- Open each alert and hide the closed place.');
   assert.equal(blocked.decision, 'block');
@@ -432,7 +432,7 @@ test('SG22: an instruction to the owner with no card blocks once, names the line
   for (const step of steps) assert.equal(stepBlocked(stepProject(), `Status ok.\n${step}`).decision, 'block', step);
 });
 
-test('SG22b: a card made in the turn, or an open card that covers the step, clears it', () => {
+test('a card made in the turn, or an open card that covers the step, clears it', () => {
   const made = stepProject();
   const file = writeTranscript(made, toolUse('mcp__plugin_agentdesk_monitor__monitor_user_action_open', { title: 'x' }), text('Open the settings page and enable it.'));
   assert.equal(fire(made, { hook_event_name: 'Stop', transcript_path: file }).output, null);
@@ -442,7 +442,7 @@ test('SG22b: a card made in the turn, or an open card that covers the step, clea
   assert.equal(stepBlocked(covered, 'Open the settings page and enable it.'), null);
 });
 
-test('SG23: no false alarms: code, quotes, conditions, suggestions, past tense and own plans', () => {
+test('no false alarms: code, quotes, conditions, suggestions, past tense and own plans', () => {
   const project = stepProject();
   const quiet = [
     'Done.\n```js\nopen the door\n```',
@@ -479,7 +479,7 @@ test('SG23: no false alarms: code, quotes, conditions, suggestions, past tense a
   for (const message of quiet) assert.equal(stepBlocked(project, message), null, message);
 });
 
-test('SG24: a shell block (or a block after a step line) is a step; the marker silences a message', () => {
+test('a shell block (or a block after a step line) is a step; the marker silences a message', () => {
   assert.match(stepBlocked(stepProject(), 'Here you go.\n```bash\nsudo pmset -a disablesleep 1\n```').reason, /pmset/);
   assert.match(stepBlocked(stepProject(), 'Run this:\n```\nnpm run build\n```').reason, /npm run build/);
   assert.match(stepBlocked(stepProject(), 'Here you go:\n  ~~~bash\n  make install\n  ~~~').reason, /make install/, 'indented ~~~ fence');
@@ -490,7 +490,7 @@ test('SG24: a shell block (or a block after a step line) is a step; the marker s
   assert.equal(stepBlocked(stepProject(), '```sh\nls\n```\n<!-- no-owner-step -->'), null);
 });
 
-test('SG25: "ownerSteps": false (or enabled: false) turns the check off; "verbs" add to the built-ins, "skipVerbs" remove from them', () => {
+test('"ownerSteps": false (or enabled: false) turns the check off; "verbs" add to the built-ins, "skipVerbs" remove from them', () => {
   assert.equal(stepBlocked(stepProject({ ownerSteps: false }), 'Open the settings page and enable it.'), null);
   assert.equal(stepBlocked(stepProject({ ownerSteps: { enabled: false } }), 'Open the settings page and enable it.'), null);
   const custom = stepProject({ ownerSteps: { verbs: { en: ['reboot'] }, skipVerbs: { en: ['open'] } } });
@@ -499,7 +499,7 @@ test('SG25: "ownerSteps": false (or enabled: false) turns the check off; "verbs"
   assert.equal(stepBlocked(custom, 'Run the migration now.').decision, 'block', 'built-ins stay');
 });
 
-test('SG26: ownerSteps config errors are loud, and ownerStepLineOf accepts null options', () => {
+test('ownerSteps config errors are loud, and ownerStepLineOf accepts null options', () => {
   const { ownerStepLineOf } = require(path.join(PLUGIN_DIR, 'monitor', 'lib', 'owner-steps'));
   assert.equal(ownerStepLineOf('Open the admin page', null), 'Open the admin page');
   assert.equal(ownerStepLineOf(null, null), '');
@@ -519,7 +519,7 @@ const withActions = (actions, config) => {
   return project;
 };
 
-test('SG27: a step whose card was opened in an earlier turn is covered: quoted phrase, distinctive token, card id, or "card" said next to a recent card', () => {
+test('a step whose card was opened in an earlier turn is covered: quoted phrase, distinctive token, card id, or "card" said next to a recent card', () => {
   const release = { rel: { id: 'rel', title: 'Approve the release', detail: 'Type «ship 4.5.6» in the chat to approve', status: 'open', createdAt: hoursAgo(30) } };
   assert.equal(stepBlocked(withActions(release), 'Build is ready.\nType «ship 4.5.6» to approve.'), null, 'the quoted text is in the card');
   assert.equal(stepBlocked(withActions(release), 'Build is ready.\nType «go 4.5.6» to approve.'), null, 'the version alone picks the card');
@@ -536,7 +536,7 @@ test('SG27: a step whose card was opened in an earlier turn is covered: quoted p
   assert.equal(stepBlocked(detailed, 'Type «keep both» if you agree.'), null, 'the quoted text is in the card\'s saved explanation');
 });
 
-test('SG27b: real steps are still caught: no card, an unrelated old card, a closed card, or "card" said with no recent card', () => {
+test('real steps are still caught: no card, an unrelated old card, a closed card, or "card" said with no recent card', () => {
   assert.equal(stepBlocked(stepProject(), 'الإصدار جاهز.\nاكتب «انشر 1.2.3» عشان أكمل').decision, 'block', 'a typed OK with no card at all');
   const old = { old: { id: 'old', title: 'Renew the domain', status: 'open', createdAt: hoursAgo(20) } };
   assert.equal(stepBlocked(withActions(old), 'Build is ready.\nType «ship 9.9.9» to approve.').decision, 'block', 'an unrelated card');
@@ -547,7 +547,7 @@ test('SG27b: real steps are still caught: no card, an unrelated old card, a clos
   assert.equal(stepBlocked(withActions(shortPhrase), 'Run `ls` in the folder and paste the list.').decision, 'block', 'a short quoted phrase is not matched by chance');
 });
 
-test('SG27c: a card closed in this turn covers the step; the turn starts at the owner\'s prompt', () => {
+test('a card closed in this turn covers the step; the turn starts at the owner\'s prompt', () => {
   const project = withActions({ key: { id: 'key', title: 'Open the billing page and renew the key', status: 'done', createdAt: hoursAgo(5), doneAt: new Date(Date.now() - 1000).toISOString() } });
   const file = path.join(project.root, 'transcript.jsonl');
   const entries = [
@@ -561,7 +561,7 @@ test('SG27c: a card closed in this turn covers the step; the turn starts at the 
   assert.equal(fire(project, { hook_event_name: 'Stop', transcript_path: file }).output.decision, 'block');
 });
 
-test('SG28: a question inside «…», "…", “…" or backticks is a name, not a question to the owner; a real question still blocks', () => {
+test('a question inside «…», "…", “…" or backticks is a name, not a question to the owner; a real question still blocks', () => {
   const quiet = [
     'Checks passed: «هل تحرّك موقع المكان؟» and «هل يوجد تطبيق؟».',
     'الفحص «هل يوجد تطبيق؟»',
@@ -579,7 +579,7 @@ test('SG28: a question inside «…», "…", “…" or backticks is a name, no
   }
 });
 
-test('SG29: a broken monitor.json is said at every prompt and on stderr; Stop never blocks on it (0.2.42)', () => {
+test('a broken monitor.json is said at every prompt and on stderr; Stop never blocks on it (0.2.42)', () => {
   const project = makeProject();
   fs.writeFileSync(project.configFile, '{ "name": "temp", "port": ');
   const prompt = fire(project, { hook_event_name: 'UserPromptSubmit' });

@@ -147,7 +147,7 @@ test('the tab title carries the number of cards waiting on the owner, and nothin
   assert.equal(titleWithCount('AgentDesk - my-app', 0), 'AgentDesk - my-app');
   const script = scriptOf(html);
   // the count is the hand badge's own (decisions, questions and steps that wait; deferred and picked-up cards are not in those lists)
-  // H3: the server's count (state.ownerWaiting) with this page's optimistic clicks on top, the page's own lists only without it
+  // the server's count (state.ownerWaiting) with this page's optimistic clicks on top, the page's own lists only without it
   assert.match(script, /const counts = ownerCounts\(rawState, s, \{ count: c\.decisions \+ c\.steps, ideas: ownIdeas \}\);/);
   assert.match(script, /const waitN = counts\.count;\n  document\.title = titleWithCount\(BASE_TITLE, waitN\);/);
   assert.match(script, /const BASE_TITLE = document\.title;/, 'the base title is the one the server wrote, read once');
@@ -423,7 +423,7 @@ test('alerts: failed steps and gates, a failed side job, high load, a clock past
 
   const script = scriptOf(html);
   // the strip is fed from the state and the gates the page already holds, and a waiting card is only the hand icon's count
-  assert.match(script, /alertsNow = computeAlerts\(\{ rows, loose, gatesRecent: gates\?\.recent \|\| \[\], machine: s\.machine \|\| \{\}, timing: s\.timing, lanes: gates\?\.lanes, now, lost: document\.body\.classList\.contains\('lost'\), mainHead: s\.deploy\?\.mainHead \|\| '', stateWarnings: s\.stateWarnings \|\| \[\] \}\);/);
+  assert.match(script, /alertsNow = computeAlerts\(\{ rows, loose, gatesRecent: gates\?\.recent \|\| \[\], machine: s\.machine \|\| \{\}, timing: s\.timing, lanes: gates\?\.lanes, now, lost: document\.body\.classList\.contains\('lost'\), mainHead: s\.deploy\?\.mainHead \|\| '', stateWarnings: s\.stateWarnings \|\| \[\], problems: problemsNow\(\) \}\);/);
   assert.equal(/waitingNow/.test(between('/* ops-logic:begin */', '/* ops-logic:end */')), false);
   assert.match(script, /: ''\);\n  tickClocks\(\);/, 'with no alert the strip shows nothing under the cells: the verdict pill says it');
   assert.match(html, /<section class="panel waitzone dock" id="inbox-sec" role="dialog"/);
@@ -1012,6 +1012,7 @@ const clockHarness = ({ loose, domOrder, renderNowKeepsDom }) => {
     Date, Number, document: { body: { classList: { contains: () => false } }, querySelectorAll: (sel) => (sel === '#now [data-loose-phase]' ? rows : []) },
     fmtClock: String, paintProgress() {}, bulletFill: () => ({ fill: 0, over: false, beyond: 0 }),
     lastState: { pipeline: { loose, rows: [] } }, loosePhase: (a) => a.phase, gates: null, alertsNow: [], computeAlerts: () => [], renderHealth() {},
+    problemsNow: () => [],
     renderNow: () => { calls++; depth++; maxDepth = Math.max(maxDepth, depth); if (!renderNowKeepsDom) rows.length = 0; ctx.tickClocks(); depth--; }, // the real renderNow ends with tickClocks()
   };
   vm.createContext(ctx);
@@ -1191,7 +1192,7 @@ test('Agents tab: «اكتملت مؤخرا» opens at first, and line icons rep
 });
 
 // ---- The owner's clicks are never lost or miscounted ----
-test('H3: a card the server marks ownerSettled stays settled with no request in the page\'s list; the counts are the server\'s with the optimistic click on top', () => {
+test('a card the server marks ownerSettled stays settled with no request in the page\'s list; the counts are the server\'s with the optimistic click on top', () => {
   const { optimistic, withOptimistic } = optimisticLogic;
   const freshness = { now: NOW, staleAfterMs: 6 * HOUR };
   const split = vm.runInNewContext(`${between('/* waiting-split:begin */', '/* waiting-split:end */')}; ({ splitWaiting, suggestionSettledNow })`);
@@ -1216,7 +1217,7 @@ test('H3: a card the server marks ownerSettled stays settled with no request in 
   assert.deepEqual({ ...ownerCounts({ decisions: [] }, {}, { count: 3, ideas: 2 }) }, { count: 3, ideas: 2 }, 'no server numbers (older server): the page\'s own');
 });
 
-test('H4: the lists with buttons are redrawn only when their markup changed, so a press that spans a redraw stays on its row', () => {
+test('the lists with buttons are redrawn only when their markup changed, so a press that spans a redraw stays on its row', () => {
   const script = scriptOf(html);
   for (const id of ['decisions', 'steps', 'ideas', 'todo', 'drawer-acts', 'tests']) {
     assert.match(script, new RegExp(`setHtml\\('${id}'`), `#${id} uses setHtml`);
@@ -1265,7 +1266,7 @@ const abortHarness = () => {
   return { ctx, api: ctx.api, press, toasts, hands, sent, state, aborted: () => aborted, ticks: () => ticks };
 };
 
-test('H4: a POST with no answer is given up after ACTION_TIMEOUT_MS; it stays sent while the next state is checked, and a retry reuses its clientId', async () => {
+test('a POST with no answer is given up after ACTION_TIMEOUT_MS; it stays sent while the next state is checked, and a retry reuses its clientId', async () => {
   assert.match(scriptOf(html), /const ACTION_TIMEOUT_MS = 15000;/);
   const h = abortHarness();
   const started = Date.now();
@@ -1292,7 +1293,7 @@ test('H4: a POST with no answer is given up after ACTION_TIMEOUT_MS; it stays se
   assert.deepEqual(h.toasts, ['send.checking', 'send.checking'], 'one "checking" per give-up, never an error');
 });
 
-test('H4: a clientId is reused for the same click only within 5 minutes; a much later click gets a fresh one', () => {
+test('a clientId is reused for the same click only within 5 minutes; a much later click gets a fresh one', () => {
   const page = vm.runInNewContext(`${html.slice(html.indexOf('const clickIds = new Map();'), html.indexOf('// A click the server has not answered in this time is given up'))}; ({ withClientId, clickDone, clickIds })`, { globalThis: {}, Date, Math, JSON, Map });
   const click = { type: 'note', target: 'decision-1', comment: 'x' };
   const now = Date.now();
@@ -1306,7 +1307,7 @@ test('H4: a clientId is reused for the same click only within 5 minutes; a much 
   assert.equal(page.clickIds.size, 0);
 });
 
-test('H4: a click given up on that no state shows within UNSURE_MS is taken back: the card returns and the owner is told', async () => {
+test('a click given up on that no state shows within UNSURE_MS is taken back: the card returns and the owner is told', async () => {
   const h = abortHarness();
   await h.press();
   h.api.settleUnsure(h.state); // nothing yet: still checking
@@ -1319,7 +1320,7 @@ test('H4: a click given up on that no state shows within UNSURE_MS is taken back
   assert.equal(h.ctx.sendErrors.get('decision-1'), 'send.fail:send.noServer');
 });
 
-test('H4: an error line goes once a real request for its card shows up; the request it already had does not clear it', () => {
+test('an error line goes once a real request for its card shows up; the request it already had does not clear it', () => {
   const code = `let requestsByTarget = new Map(); ${html.slice(html.indexOf('const sendErrors = new Map();'), html.indexOf('};', html.indexOf('const clearAnsweredErrors = () => {')) + 2)}
     ({ sendErrors, setSendError, clearAnsweredErrors, set: (m) => { requestsByTarget = m; } })`;
   const page = vm.runInNewContext(code, { Map });
@@ -1335,7 +1336,7 @@ test('H4: an error line goes once a real request for its card shows up; the requ
   assert.equal(page.sendErrors.has('decision-1'), false);
 });
 
-test('L9: the reason typed in the cancel / skip / dismiss dialog is kept when the send fails and offered again; "type your answer first" goes once he types', async () => {
+test('the reason typed in the cancel / skip / dismiss dialog is kept when the send fails and offered again; "type your answer first" goes once he types', async () => {
   const asked = [];
   const h = clickHarness({ state: { ...oneOpenState(), tasks: [{ id: 'TASK-5', status: 'To Do' }] }, postStatus: 500 });
   h.ctx.askReason = async ({ value }) => { asked.push(value); return 'لا حاجة لها'; };
@@ -1350,7 +1351,7 @@ test('L9: the reason typed in the cancel / skip / dismiss dialog is kept when th
   assert.match(script, /dropDraft\(reasonDrafts, target\)/, 'a sent reason is dropped');
 });
 
-test('L9 + L4: refused clicks are told in the page\'s language, also a plain 403, 413 or 415', () => {
+test('refused clicks are told in the page\'s language, also a plain 403, 413 or 415', () => {
   const errText = vm.runInNewContext(`${html.slice(html.indexOf('const errText = (e, status) => {'), html.indexOf('};', html.indexOf('const errText = (e, status) => {')) + 2)}; errText`, { tx: (key, vars) => i18n.translate('ar', key, vars) });
   const arabic = /^[؀-ۿ\s«»،.0-9]+$/;
   for (const [error, status] of [['body too large', 413], [undefined, 413], ['', 403], ['content-type must be application/json', 415], [undefined, 415], ['forbidden', 403], ['comment must be up to 2000 chars', 400]]) {
@@ -1365,7 +1366,7 @@ const draftsHarness = (storage, lastState) => vm.runInNewContext(`${between('/* 
 const memoryStorage = () => { const store = new Map(); return { store, getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, v) }; };
 const draftState = (over = {}) => ({ decisions: [{ id: 'decision-1', open: true, date: '2026-11-29' }], userActions: [{ id: 'cf-login', createdAt: '2026-11-29T10:00:00Z' }], tasks: [{ id: 'TASK-5', status: 'To Do', created_date: '2026-11-28' }], suggestions: [], ...over });
 
-test('M4: drafts of answers, notes and reasons survive a reload in sessionStorage as { value, at }; an empty draft is dropped and never blocks the reload', () => {
+test('drafts of answers, notes and reasons survive a reload in sessionStorage as { value, at }; an empty draft is dropped and never blocks the reload', () => {
   const storage = memoryStorage();
   const page = draftsHarness(storage, draftState());
   assert.equal(page.hasDrafts(), false);
@@ -1391,7 +1392,7 @@ test('M4: drafts of answers, notes and reasons survive a reload in sessionStorag
   assert.match(scriptOf(html), /settleUnsure\(raw\); pruneDrafts\(raw\);/, 'pruned on every new state');
 });
 
-test('M4: drafts are pruned against the open cards, expire after a day, and a reused id never gets the old card\'s text', () => {
+test('drafts are pruned against the open cards, expire after a day, and a reused id never gets the old card\'s text', () => {
   const storage = memoryStorage();
   const page = draftsHarness(storage, draftState());
   page.setDraft(page.noteDrafts, 'decision-1', 'لقرار قديم');
@@ -1414,7 +1415,7 @@ test('M4: drafts are pruned against the open cards, expire after a day, and a re
   assert.equal(draftsHarness(old, null).hasDrafts(), false);
 });
 
-test('M5: a state file that does not parse is an alert of the health strip, worded in the page\'s language', () => {
+test('a state file that does not parse is an alert of the health strip, worded in the page\'s language', () => {
   const { computeAlerts, verdictOf } = opsLogic;
   const alerts = computeAlerts({ now: NOW, stateWarnings: [{ kind: 'stateFile', name: 'agents.json', from: 'prev' }, { kind: 'stateFile', name: 'checks.json', from: 'none' }] });
   assert.deepEqual(Array.from(alerts, (a) => `${a.level}:${a.kind}:${a.id}`), ['bad:stateFile:checks.json', 'warn:stateFile:agents.json']);
