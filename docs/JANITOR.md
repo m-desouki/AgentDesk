@@ -1,11 +1,36 @@
 # Service janitor
 
-> `monitor/…` below is `plugin/monitor/…` in this repository, `state/` is the project's `stateDir`, and the commands can be run as `agentdesk janitor …` / `agentdesk gate …`. Ports, the main checkout, the main branch, the worktrees folder, the permanent worktrees and the script names it recognises come from the project's `.claude/monitor.json`. Examples use sample values (monitor on 6400, a backlog board on 6420, `scripts/qa-fixture-server.js`).
+[Arabic](ar/JANITOR.md) · [README](../README.md) · [Guide](GUIDE.md)
+
+> `monitor/…` below is `plugin/monitor/…` in this repository, `state/` is the project's `stateDir`, and `agentdesk <command>` is the [shell function from the guide](GUIDE.md#step-3-optional-the-command-in-your-own-terminal). Ports, the main checkout, the main branch, the worktrees folder, the permanent worktrees and the script names it recognises come from the project's `.claude/monitor.json`. Examples use sample values (monitor on 6400, a backlog board on 6420, `scripts/qa-fixture-server.js`).
 >
 > Scope: the janitor only acts on processes that started inside the project root and on worktrees under the project's `worktreesDir`. A headless Chrome on a temp profile, an emulator or a simulator is closed only with proof that this project started it (see "Proof of origin"). Running gates of the project are read from its own lock files.
 
 
 Finds services we started and closes the ones whose work is finished, so leftovers (a booted iOS Simulator, a QA fixture server, headless Chrome...) stop eating CPU and timing out gates.
+
+## In short
+
+- **When it runs:** a full round when the monitor starts and then every 5 minutes, until `agentdesk stop`. A gate runs it before the tests, for dev servers, fixture servers and headless browsers only. The coordinator runs a full round after each agent finishes.
+- **What it closes:** `next dev`, `next build` and `next start`, the test fixture server, headless Chrome, orphaned `node --test` runs and the search tests' Meilisearch, once they are older than 10 minutes and no gate or working agent uses them. Emulators and simulators only when the project lists them in `janitor.unscopedKinds`.
+- **What it removes:** merged, clean worktrees that were idle for 2 hours, with their branch; links in the worktrees folder that point nowhere; git's records of worktrees whose folder is gone.
+- **What it never touches:** other projects, other users' processes, your real browser, the monitor, protected ports, running gates, unmerged or uncommitted work. Without `lsof` it closes no process at all.
+- **When it waits:** while an agent of a session [bound to another project's monitor](GUIDE.md#one-session-for-another-projects-monitor) works, or that monitor cannot be read, it closes nothing and removes no worktree in the folder that session is open in. The verdict is `KEEP`, with the reason. A row that stays `working` there after its agent has died holds the janitor of this folder back in the same way, for up to 7 days: mark it `stopped` on that monitor (`agentdesk agent <id> <role> stopped`, or ask Claude) to end that sooner. An agent row without news for 7 days no longer counts, nor does an unreadable monitor 7 days after the binding once the session has ended.
+- **What it asks about:** a service you started from a terminal, one whose agent did not finish, a dev server in the main checkout whose starter is gone. These are printed as `ASK` for the coordinator, never closed. A worktree that cannot be removed safely and was idle for 24 hours also gets one line on the page.
+- **Preview:** `agentdesk janitor` lists what it would do and touches nothing.
+- **Log:** `state/janitor.jsonl` has one line per round that closed or removed something, with the reason, and the updates on the page say it too. The watcher's own output is in `state/logs/janitor-watch.log`.
+
+### Turning it off
+
+In `.claude/monitor.json`:
+
+```json
+{ "janitor": { "enabled": false } }
+```
+
+Then run `/agentdesk:start` (or `agentdesk start`): it stops the watcher that still runs, and the page stays up. From then on nothing is closed or removed: there is no watcher, a gate skips its cleanup, and `janitor --apply` answers `off`. The dry run and `--claim` still work, and `status` shows `janitor:  off`. A leftover dev server can then make a gate fail. To turn it on again, set `true` or remove the key, and run `start`.
+
+## Commands
 
 ```
 agentdesk janitor            # dry run: prints a table, touches nothing
@@ -16,7 +41,7 @@ agentdesk janitor --claim <pid|simulator udid> [--note "who"]   # record that th
 agentdesk janitor --unclaim <pid|udid>
 ```
 
-Run it from a normal shell: `ps` and `lsof` are blocked inside the Claude sandbox.
+It needs `ps` and `lsof`. In a session where the command sandbox blocks them, Claude asks you to approve running it outside the sandbox.
 
 ## What it looks at (read-only inventory)
 `ps`, `lsof` (cwd and listening ports), `xcrun simctl list devices booted`, `adb devices`:
@@ -35,9 +60,10 @@ The registry is filled three ways: every `--apply` round and, in `--watch`, a li
 The registry only counts for kinds the project lists in `janitor.unscopedKinds` (simulators are also only looked at then). Without proof the verdict is UNSURE.
 
 ## Verdicts
-- PROTECTED: never touched. The monitor (the project's `port`), the ports in `protectedPorts` (for example a Backlog.md board on 6420), anything listening on those ports, `watch-buttons.js`, the janitor and its ancestors, every `verify.js` gate with its whole process tree, processes of another user, anything whose cwd/command is outside this project, and any real browser (Chrome without `--headless`, or a profile outside a temp dir, Firefox, other apps).
+- PROTECTED: never touched. The monitor (the project's `port`), the ports in `protectedPorts` (for example a Backlog.md board on 6420), anything listening on those ports, `watch-buttons.js`, the janitor and its ancestors, every `verify.js` gate with its whole process tree, processes of another user (compared by numeric user id; an owner that cannot be read counts as another user), anything whose cwd/command is outside this project, and any real browser (Chrome without `--headless`, or a profile outside a temp dir, Firefox, other apps).
+- Without `lsof` the folder and the ports of a process are unknown: no service is closed, and the first line of the output says so. Worktrees are still looked at.
 - UNSURE: a headless Chrome, emulator or simulator with no proof of origin. Printed as `UNSURE <pid|udid>` and never closed: it may be another project's or the owner's. If it is this project's, claim it.
-- Started from a terminal: a service whose owner (see below) is an interactive shell was typed by a person. Where the rules would say CLOSE it is ASK instead, in the main checkout and in a worktree alike.
+- Started from a terminal: a service whose owner (see below) is a shell at a prompt (no script and no `-c`, whatever its other options) or a multiplexer (tmux, screen) was typed by a person. Where the rules would say CLOSE it is ASK instead, in the main checkout and in a worktree alike.
 - `next dev` in the main checkout depends on `janitor.mainCheckoutGateOnly`.
   - `false` (default): the main checkout is where people work. A dev server there is KEEP while whatever started it is alive (an IDE, a preview), and ASK once that is gone and it is older than 10 minutes. Never CLOSE.
   - `true`: only gates run one there, so it is CLOSE whatever its age (a gate's own servers are PROTECTED as part of its process tree). Only one that started after a running MAIN gate did is KEPT, and one typed in a terminal is ASK.
@@ -46,14 +72,14 @@ The registry only counts for kinds the project lists in `janitor.unscopedKinds` 
 - ASK: the TASK has an agent entry that is not `done` and not freshly working (`failed`, `stopped`, or `working` but silent for 6+ hours; a row nobody touched for 7 days no longer counts), or a simulator/emulator is mentioned by such an agent, or is older than 30 minutes while a working agent mentions it. Printed as `ASK <pid> <TASK>` and never killed. The coordinator decides.
 - CLOSE: everything else older than 10 minutes that is provably this project's. Since 0.2.1 a service with no TASK id is ASK instead while any agent is working (it may be theirs, say a `next dev` on a `fix/…` branch). A claimed simulator/emulator with no active agent mentioning one is a leftover.
 
-Owner: the nearest ancestor that is not plumbing (npm, `sh -c`, `scripts/test-lane.js`, a test runner or another service). No owner means the chain reaches launchd, so whatever started the tree is gone. That is how a test tree whose `verify.js` was killed is found: npm and sh are still above `node --test`, but nobody owns them. Such a tree is closed once it is older than 10 minutes and no gate or working agent covers its TASK.
+Owner: the nearest ancestor that is not plumbing (npm, `sh -c`, `scripts/test-lane.js`, a test runner or another service). No owner means the chain reaches process 1 (launchd, init), so whatever started the tree is gone. On Linux an orphan can also be taken by `systemd --user`, or by `tini` / `docker-init`; those count as no owner (for tini: only a child that started later than tini itself). A job you run as a `systemd --user` unit therefore looks like an orphan too, as a launchd job does on macOS. That is how a test tree whose `verify.js` was killed is found: npm and sh are still above `node --test`, but nobody owns them. Such a tree is closed once it is older than 10 minutes and no gate or working agent covers its TASK.
 
 Left alone on purpose: an orphaned `qa-fixture-server.js` younger than 10 minutes (agents start them detached, so "parent is launchd" does not mean leftover), and playwright "drivers" (playwright-core runs in the test process, there is no separate driver).
 
 ## Git worktrees (`worktrees/`)
 Every run without `--kinds` also looks at the git worktrees directly under `worktrees/` (second table). Rule: `decideWorktree` in `lib/janitor-rules.js`.
 - REMOVE: the branch is fully merged (`git rev-list --count main..HEAD` is 0), `git status --porcelain` is empty, no ignored file would be lost except dependencies and build output (`janitor.disposableIgnored`; `git worktree remove` deletes ignored files without a word), it is on a branch, its name starts with a TASK id, no gate runs for that TASK, no agent entry for it is `working` or unfinished, and nothing happened for 2 hours (worktree directory, its git `HEAD`/`index`, last commit, last agent update, last gate). Done with `git worktree remove` and `git branch -d`, never `--force` / `-D`, so git itself refuses anything unsafe.
-- PROTECTED: `deploy`, and anything locked with `git worktree lock`.
+- PROTECTED: the worktrees in `permanentWorktrees` (a `deploy` checkout, say), and anything locked with `git worktree lock`.
 - KEEP / ASK: unmerged commits, uncommitted or untracked files, ignored files worth keeping (`.env.local`, local reports), a detached HEAD, a name without a TASK id, or an unfinished agent are never removed. Idle for more than 24 hours they become ASK: one `ASK worktree <name>` line and one feed line (`--kind warn`) naming them. Reported names are remembered in `state/janitor-worktrees.json`, so the 5-minute loop does not repeat them; a name is forgotten when it stops being ASK.
 - `git worktree prune` runs first (registered worktrees whose directory is gone). A symlink in `worktrees/` whose target is missing is unlinked (git does not know about those). Both are skipped for a path on a volume that is not mounted (`/Volumes/<name>` missing): that worktree is out of reach, not gone.
 - Removals are appended to `state/janitor.jsonl` (`worktrees` with the removed branch's tip commit, `pruned`) with one feed line. Command lines written to the log are masked for values that look like secrets. The dry run prints what would happen and touches nothing.
@@ -64,7 +90,7 @@ Every run without `--kinds` also looks at the git worktrees directly under `work
 - `--apply` posts `node monitor/feed.js "🧹 ..."` (in the project language: what was closed and the CPU freed) and appends one JSON line to `monitor/state/janitor.jsonl`. Nothing closed means no feed line.
 
 ## Pre-gate cleanup (verify.js)
-Before spawning npm (and not on a cache hit), `monitor/verify.js` runs `janitor.js --apply --kinds=next-dev,fixture,chrome`, so a leftover `next dev` cannot make a gate fail with "Another next dev server is already running". It uses the same rules: anything owned by a running gate (whole tree) or a fresh working agent is never touched. It is best effort; a failure is logged as `janitor pre-flight failed (exit N): <the last lines of its stderr>` and the gate still runs. The result line is the second line of `state/logs/<TASK>.log`. `ASK` rows are added to that line. This run skips `simctl` and `adb`.
+Before spawning npm (and not on a cache hit), `monitor/verify.js` runs `janitor.js --apply --kinds=next-dev,fixture,chrome`, so a leftover `next dev` cannot make a gate fail with "Another next dev server is already running". It uses the same rules: anything owned by a running gate (whole tree) or a fresh working agent is never touched. It is best effort; a failure is logged as `janitor pre-flight failed (exit N): <the last lines of its stderr>` and the gate still runs. The result line is the second line of `state/logs/<TASK>.log`. `ASK` rows are added to that line. This run skips `simctl` and `adb`. With `janitor.enabled` `false` it does not run, and the line says so.
 
 ## What a gate records (verify.js)
 The commit, the tree and the cache key are read after both locks are held, and looked at again when the run ends, so the record in `checks.json` and the entry in `gate-cache.json` name exactly what was tested. If HEAD moved while the tests ran, or the HEAD reflog gained entries (a checkout that left and came back), the gate fails with a note (nobody knows which commit they covered). A full-lane gate also takes the project's `lane-full` lock after the id and checkout locks, so only one full suite runs at a time. A `MAIN` gate then waits while the load average is above `VERIFY_LOAD_MAX` (10), at most `VERIFY_LOAD_WAIT_S` (600 s), and on macOS keeps the machine awake with `caffeinate -i -s -w <pid>`; both are lines in the gate log after the pre-flight line. A checkout that was edited during the run can pass but is not cached. A gate on a checkout with uncommitted or untracked files records `dirty: true` (a `git status` that fails counts as dirty). A gate id must be a plain name. A gate that runs longer than `gate.timeoutSeconds` (default 3600, `VERIFY_TIMEOUT_S`) is stopped and fails.
@@ -75,11 +101,12 @@ Two gates in the same checkout collide (`.next`, the dev-server lock, ports), an
 - Wait ran out: exit 1 and `not run: another gate is still running…`. The other gate's record and log are untouched.
 - Stale: a lock whose pid is gone (or was recycled: different start time) is taken over. The removal is done under `<lock>.break` and the lock is re-read there, so two waiters cannot both take it.
 - Stopping a gate (SIGTERM from `timeout`, Ctrl-C, SIGHUP): verify.js stops the whole npm process group (SIGKILL after 8 seconds), records `failed` with `note: stopped by …`, releases the locks and exits by the same signal. `kill -9` cannot be caught: the tree becomes an orphan (closed by the rule above) and the lock goes stale.
+- Each lock also names the process space it was written in (on Linux: the pid namespace). A lock from another container or sandbox cannot be checked, so it is trusted for 3 hours, then treated as stale. The short locks around a state file write work the same way with 2 minutes.
 - When `ps` is blocked (a sandbox) a live pid cannot be told from a reused one: such a lock is trusted for 3 hours, then treated as stale.
 - Stuck lock by hand: check `pgrep -fl monitor/verify.js`, then delete the file in `monitor/state/locks/`.
 
 ## Restarting the watcher
-`agentdesk stop` then `agentdesk start` (outside the sandbox). The watcher runs detached; its output goes to `state/logs/janitor-watch.log`, which only gets a full table when something changed since the last round and is moved to `janitor-watch.log.1` at start once it passes 5 MB. Its pid file (`state/run/janitor.json`) holds the start time too: `stop` only signals a process that still has that pid, that start time and `janitor.js` in its command line.
+`agentdesk stop` then `agentdesk start`. The watcher runs detached; its output goes to `state/logs/janitor-watch.log`, which only gets a full table when something changed since the last round and is moved to `janitor-watch.log.1` at start once it passes 5 MB. Its pid file (`state/run/janitor.json`) holds the start time too: `stop` only signals a process that still has that pid, that start time and `janitor.js` in its command line.
 
 ## Counting gates and agents from a process list
 `countServices(procs)` in `monitor/lib/janitor-rules.js` takes the parsed `ps` list and returns `{ agents, gates }`; it does not count `pgrep`/`grep` or shell wrappers. The default `agents` pattern is a guess; pass your own regex. (macOS `pgrep` has no `-c`: use `pgrep -f 'monitor/verify.js' | wc -l`.)

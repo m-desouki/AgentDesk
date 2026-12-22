@@ -12,8 +12,9 @@ const STARTS = [
   'caffeinate -i -s timeout -k 10 1800 node --max-old-space-size=4096 monitor/verify.js MAIN',
   'nohup env FOO=1 nice -n 5 node monitor/verify.js MAIN > log &',
   './monitor/verify.js MAIN',
-  'agentdesk gate MAIN --events-only',
-  '/x/plugin/bin/agentdesk gate MAIN',
+  'agentdesk gate MAIN --events-only', // a shell function of that name, or the command before it left the PATH
+  'node "/x/plugin/cli/agentdesk.js" gate MAIN',
+  'cd /repo && node "/Users/dev/Application Support/plugin/cli/agentdesk.js" gate MAIN --events-only',
   'bash -lc "cd /repo && node monitor/verify.js MAIN"',
   'while sleep 60; do node monitor/verify.js MAIN; done',
 ];
@@ -28,6 +29,9 @@ const MENTIONS = [
   'cat monitor/verify.js',
   'agentdesk gate TASK-3',
   'agentdesk status MAIN',
+  'node "/x/plugin/cli/agentdesk.js" gate TASK-3',
+  'cat /x/plugin/cli/agentdesk.js gate MAIN',
+  'node build.js agentdesk gate MAIN',
 ];
 
 test('a command that runs the MAIN gate is a MAIN gate start, through cd, env, timeout, caffeinate, pipes and sh -c', () => {

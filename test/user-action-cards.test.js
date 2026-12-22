@@ -123,3 +123,27 @@ test('the page tags: «old» after 7 days, «task finished» for a finished task
   for (const text of ['قديم — راجعه', 'المهمة انتهت', 'Old — review it', 'Task finished']) assert.ok(source.includes(text), text);
   assert.ok(i18n);
 });
+
+test('card.js refuses a field it does not know and names the ones it has, before anything is written', () => {
+  const project = makeProject();
+  const card = (verb, input) => runScript(project, 'card.js', [verb, JSON.stringify(input)]);
+  const wrong = card('details', { id: 'TASK-1', summary: 's', choices: [{ label: 'a' }] });
+  assert.equal(wrong.status, 1);
+  assert.match(wrong.stderr, /card details has no field "choices"; it has id, title, summary, options/);
+  assert.match(card('details', { id: 'TASK-1', summary: 's', options: [{ label: 'a', detail: 'x' }] }).stderr, /an option has no field "detail"; it has label, effect/);
+  assert.match(card('request-close', { id: 'aaaaaaaa11', status: 'done', note: 'x' }).stderr, /has no field "note"; it has id, status, message, by/);
+  assert.equal(fs.existsSync(path.join(project.stateDir, 'details.json')), false);
+  assert.equal(card('details', { id: 'TASK-1', summary: 's', options: [{ label: 'a', effect: 'x' }], recommend: 'a' }).status, 0);
+  const help = runScript(project, 'card.js', ['--help']).stderr;
+  assert.match(help, /decision: title, summary, options, combinable, recommend/);
+  assert.match(help, /options is a list of/);
+});
+
+test('every field an MCP card tool offers is one card.js reads', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'plugin', 'monitor', 'card.js'), 'utf8');
+  const fields = new Function(`${/const FIELDS = \{[\s\S]*?\n\};/.exec(source)[0]} return FIELDS;`)();
+  const server = fs.readFileSync(path.join(__dirname, '..', 'plugin', 'mcp', 'server.js'), 'utf8');
+  const shared = [...(/const explanationProperties = \{([\s\S]*?)\n\};/.exec(server)[1]).matchAll(/^  (\w+):/gm)].map((found) => found[1]);
+  assert.deepEqual(shared.filter((name) => !fields.decision.includes(name) || !fields.details.includes(name)), []);
+  assert.ok(shared.length >= 4);
+});

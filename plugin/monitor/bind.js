@@ -1,0 +1,90 @@
+// Binds the Claude Code session this command runs in to a monitor other than its folder's, shows the binding, or undoes it. Only when
+// the user asks for it. Nothing has to be restarted: hooks, MCP tools and commands read the binding each time (lib/session-binding.js).
+//   bind.js bind <project folder>    everything this session records goes to that project's monitor from now on
+//   bind.js bind                     which monitor this session uses, and why
+//   bind.js unbind                   back to the monitor of the session's folder
+require('./lib/node-version').requireNode();
+const fs = require('fs');
+const path = require('path');
+const { loadConfig, loadConfigIfPresent, otherMonitors, bindingHint, MonitorConfigError } = require('./lib/config');
+const { sessionIdIn, sessionFile, bindingUnknown, writeBinding, noteProcess } = require('./lib/session-binding');
+const { cliCommand, shownPath } = require('./lib/cli-command');
+
+class BindInputError extends Error {}
+
+const nameOf = (config) => `"${String(config.name).replace(/\s+/g, ' ')}" (${shownPath(config.root)}, http://127.0.0.1:${config.port})`;
+
+const requireSession = () => {
+  const session = sessionIdIn();
+  if (!session) throw new BindInputError('a binding belongs to one Claude Code session, and this command was not run by one. Say it to Claude in that session, for example: "bind this session to the monitor of ~/work/other-project"');
+  return session;
+};
+
+const save = (session, target) => {
+  // where the session's folder is: only a guess when the command was run from elsewhere, so the janitor (lib/bound-agents.js) treats this project's own as unknown
+  const folder = (() => { try { return loadConfigIfPresent({ session, ignoreBinding: true, env: { ...process.env, MONITOR_CONFIG: '' } }); } catch { return null; } })();
+  try { writeBinding(session, target, process.env, folder ? folder.file : ''); }
+  catch (e) {
+    if (['EPERM', 'EACCES', 'EROFS'].includes(e.code)) throw new BindInputError(`${sessionFile(session)} could not be written (${e.code}); nothing was changed. If the command sandbox blocks it, ask the user to approve running this one command outside the sandbox.`);
+    throw e;
+  }
+  noteProcess(process.env.CLAUDE_PID, session, process.env, { create: true });
+};
+
+// Rows this session opened on a monitor it leaves: their end is still recorded there.
+const openRowsOf = (config, session) => {
+  try { return Object.values(JSON.parse(fs.readFileSync(path.join(config.stateDir, 'agents.json'), 'utf8'))).filter((row) => row && row.status === 'working' && row.session === session).map((row) => row.id); }
+  catch { return []; }
+};
+const changedLines = (session, config) => {
+  const left = otherMonitors(config, { session }).map((other) => ({ other, rows: openRowsOf(other, session) })).filter(({ rows }) => rows.length);
+  return [
+    ...left.map(({ other, rows }) => `still working on ${nameOf(other)}: ${rows.join(', ')}. Their end is recorded there; their progress reports will not find them.`),
+    'a button watcher this session started before still waits for the clicks of the monitor it was started for: stop that task',
+  ];
+};
+
+const bind = (folder) => {
+  const session = requireSession();
+  if (process.env.MONITOR_CONFIG) throw new BindInputError(`MONITOR_CONFIG is set here (${process.env.MONITOR_CONFIG}) and wins over a binding in every command. Remove it from this command, or from the environment, first.`);
+  const dir = path.resolve(folder);
+  if (!fs.existsSync(dir)) throw new BindInputError(`${dir} does not exist`);
+  const config = loadConfig({ cwd: dir, env: {} });
+  save(session, config);
+  console.log([
+    `this session is now bound to the monitor ${nameOf(config)}`,
+    'its agents, cards, clicks, end-of-turn check, MCP tools and AgentDesk commands go there; other sessions are not changed',
+    `run \`backlog\` commands in ${shownPath(config.repo)}`,
+    ...changedLines(session, config),
+    `next: run \`${cliCommand('watch --once')}\` with Bash run_in_background: true, and check that monitor_status answers root ${shownPath(config.root)}`,
+    `to undo it: ${cliCommand('unbind')}`,
+  ].join('\n'));
+};
+
+const show = () => {
+  const session = requireSession();
+  const hidden = bindingUnknown(session);
+  if (hidden) { console.log(hidden); return; }
+  const config = loadConfigIfPresent({ session });
+  if (!config) console.log('this session is not bound, and its folder has no monitor');
+  else if (config.bound) console.log(`this session is bound to the monitor ${nameOf(config)} since ${config.bound.at}, because the user asked for it`);
+  else console.log(`this session is not bound: it uses the monitor of its folder, ${nameOf(config)}`);
+};
+
+const unbind = () => {
+  const session = requireSession();
+  if (!fs.existsSync(sessionFile(session))) { console.log('this session is not bound; nothing was changed'); return; }
+  save(session, null);
+  const config = loadConfigIfPresent({ session });
+  console.log([`this session is no longer bound: it uses the monitor of its folder${config ? `, ${nameOf(config)}` : ' (it has none)'}`, ...changedLines(session, config)].join('\n'));
+};
+
+const [verb, ...args] = process.argv.slice(2);
+try {
+  if (args.length > 1 || (verb === 'unbind' && args.length) || (args[0] || '').startsWith('-')) throw new BindInputError(`usage: ${cliCommand('bind [project folder]')}, or ${cliCommand('unbind')}`);
+  if (verb === 'unbind') unbind(); else if (args.length) bind(args[0]); else show();
+} catch (e) {
+  if (!(e instanceof BindInputError) && !(e instanceof MonitorConfigError)) throw e;
+  console.error(`agentdesk: ${e.message}${bindingHint(e)}`);
+  process.exit(1);
+}

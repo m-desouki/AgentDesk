@@ -7,6 +7,8 @@
 // under it. Without that, two waiters that both saw the same stale lock could each unlink, and the slower one would
 // remove the faster one's fresh lock.
 const fs = require('fs');
+const os = require('os');
+const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 
 const BREAK_STALE_MS = 10000;
@@ -20,6 +22,25 @@ const procStart = (pid) => {
 
 const pidAlive = (pid) => {
   try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
+};
+
+// Which set of process numbers this process lives in. A pid means something only there: in a container, or a Linux sandbox started
+// with its own pid namespace, the pids of everybody else look dead (or belong to other programs). Linux: the pid namespace, plus the
+// host name because a namespace number says nothing on another machine (hashed: only equality matters). The number of the machine's
+// own namespace survives a reboot, so a lock left by a crash still counts as local. '' = cannot be read, which never equals anything.
+// Other systems have no pid namespaces.
+const readPidSpace = () => {
+  if (process.platform !== 'linux') return process.platform;
+  try { return `linux-${crypto.createHash('sha256').update(`${os.hostname()} ${fs.readlinkSync('/proc/self/ns/pid')}`).digest('hex').slice(0, 16)}`; } catch { return ''; }
+};
+let ownPidSpace = null;
+const pidSpace = () => (ownPidSpace === null ? (ownPidSpace = readPidSpace()) : ownPidSpace);
+
+// Can the pid in this record (a lock, a pid file) be judged from here? A record of an older version has no `space`: on Linux nobody
+// knows where it was written, elsewhere there is only one place.
+const pidIsLocal = (record) => {
+  if (!record.space) return process.platform !== 'linux';
+  return record.space === pidSpace();
 };
 
 const LSTART_WIDTH = 24; // `Wed Nov 18 22:00:00 2026`
@@ -76,7 +97,9 @@ const tryCreate = (file, body) => {
 };
 
 // ---- Short locks: held for milliseconds around one read-modify-write. ----
-// Stale when the pid in it is gone (taken over at once: a writer that was killed must not block the next one). A lock with no
+// Stale when the pid in it is gone (taken over at once: a writer that was killed must not block the next one), as long as that pid
+// can be judged from here (pidIsLocal). A lock from another container or sandbox is judged by age only: its holder looks dead from
+// here while it is writing, and taking its lock let two writers overlap. A lock with no
 // pid (empty, half-written, or left by an older version) is stale once older than staleMs. A lock whose holder is still
 // alive is NOT broken after staleMs (0.2.1: a slow writer lost its lock to a waiter and two writes raced); only after
 // HELD_ALIVE_MAX_MS, which covers a hung writer and a pid that the system gave to another process.
@@ -88,12 +111,13 @@ const shortLockStale = (state, staleMs, alive = pidAlive) => {
   if (state.missing) return false;
   const pid = state.holder && state.holder.pid;
   if (!(Number.isInteger(pid) && pid > 0)) return state.ageMs > staleMs;
-  if (!alive(pid)) return true;
+  if (pidIsLocal(state.holder) && !alive(pid)) return true;
   return state.ageMs > Math.max(staleMs, HELD_ALIVE_MAX_MS);
 };
 
 const withFileLock = (lockFile, work, { waitMs = SHORT_WAIT_MS, staleMs = SHORT_STALE_MS, what = lockFile, alive = pidAlive } = {}) => {
-  const body = `${JSON.stringify({ pid: process.pid, at: new Date().toISOString() })}\n`;
+  const mine = { pid: process.pid, space: pidSpace(), at: new Date().toISOString() };
+  const body = `${JSON.stringify(mine)}\n`;
   const deadline = Date.now() + waitMs;
   const isStale = (state) => shortLockStale(state, staleMs, alive);
   for (let wait = 5; !tryCreate(lockFile, body); wait = Math.min(wait * 2, 100)) {
@@ -103,10 +127,10 @@ const withFileLock = (lockFile, work, { waitMs = SHORT_WAIT_MS, staleMs = SHORT_
   }
   try { return work(); }
   finally {
-    // only our own lock: after a stale takeover the file belongs to somebody else
-    const state = readHolder(lockFile);
-    if (state.holder && state.holder.pid === process.pid) { try { fs.unlinkSync(lockFile); } catch { /* already gone */ } }
+    // only our own lock: after a stale takeover the file belongs to somebody else (in another container perhaps with the same pid)
+    const { holder } = readHolder(lockFile);
+    if (holder && holder.pid === mine.pid && holder.space === mine.space && holder.at === mine.at) { try { fs.unlinkSync(lockFile); } catch { /* already gone */ } }
   }
 };
 
-module.exports = { sleep, procStart, pidAlive, inspectPids, readHolder, breakStale, tryCreate, withFileLock, shortLockStale, SHORT_STALE_MS, HELD_ALIVE_MAX_MS };
+module.exports = { sleep, pidSpace, pidIsLocal, procStart, pidAlive, inspectPids, readHolder, breakStale, tryCreate, withFileLock, shortLockStale, SHORT_STALE_MS, HELD_ALIVE_MAX_MS };

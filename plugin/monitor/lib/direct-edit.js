@@ -6,6 +6,9 @@ const { mainCheckoutOf } = require('./config');
 
 const EDIT_TOOLS = ['Edit', 'Write', 'NotebookEdit'];
 
+// The monitor's own folders beside its state: all of `.monitor`, or only `share` when the state folder was moved somewhere else.
+const besideState = (stateDir) => { const parent = path.dirname(stateDir); return path.basename(parent) === '.monitor' ? parent : path.join(parent, 'share'); };
+
 const real = (target) => { try { return fs.realpathSync(target); } catch { return path.resolve(target); } };
 const isInside = (folder, target) => target === folder || target.startsWith(`${folder}${path.sep}`);
 
@@ -19,7 +22,7 @@ const inMainCheckout = (file) => {
 };
 
 // The file's path from the project root, or '' when the edit is the coordinator's own business: another place, the backlog, the
-// monitor's state, .claude or a CLAUDE.md.
+// monitor's own folders, .claude or a CLAUDE.md.
 const directEditOf = (config, event) => {
   if (!EDIT_TOOLS.includes(event.tool_name)) return '';
   const input = event.tool_input || {};
@@ -29,7 +32,7 @@ const directEditOf = (config, event) => {
   const file = inMainCheckout(real(path.resolve(event.cwd || config.root, named)));
   if (!isInside(root, file) || path.basename(file) === 'CLAUDE.md') return '';
   const inProject = path.relative(root, file);
-  const own = [config.backlogDir, config.stateDir, config.archiveDir, path.join(config.root, '.claude')];
+  const own = [config.backlogDir, config.stateDir, config.archiveDir, besideState(config.stateDir), path.join(config.root, '.claude')];
   return own.some((folder) => isInside(folder, path.join(config.root, inProject))) ? '' : inProject;
 };
 

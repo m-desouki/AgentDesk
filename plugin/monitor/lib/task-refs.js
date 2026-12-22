@@ -7,9 +7,10 @@
 //   3. the branch of a worktree that an agent of this task named in its brief (agents.json "worktrees").
 // The merge is then the one the task's own commit names, else the one of that branch's tip, else the one whose subject names
 // that branch ("Merge pull request #29 from owner/fix/x", "Merge branch 'fix/x'"), else the merge whose subject names the task.
+const { timeOf } = require('./backlog-time');
 const BRANCH_NAME = /^(?!.*\.\.)(?!\/)[\w.\/-]{1,120}$/;
 const COMMIT_SHA = /^[0-9a-f]{7,40}$/i;
-const REF_LINE = /^[\s>*_-]*(branch|commit)[\s*_]*:[\s*_`]*([^\s`*]+)/gim;
+const REF_LINE = /^(?:[^\S\r\n\u2028\u2029]|[>*_-])*(branch|commit)[\s*_]*:[\s*_`]*([^\s`*]+)/gim;
 
 const validBranch = (value) => (typeof value === 'string' && BRANCH_NAME.test(value.trim()) ? value.trim() : '');
 const validCommit = (value) => (typeof value === 'string' && COMMIT_SHA.test(value.trim()) ? value.trim().toLowerCase() : '');
@@ -64,7 +65,7 @@ const taskMergeOf = ({ id, branch = '', tip = '', refCommit = '', merges = [], t
 // the start of that minute). An explicit "(backlog id TASK-n)" marker (merge.annotated) is the exception. Unknown dates never block.
 const mergeFitsTask = (merge, task) => {
   if (!merge || merge.annotated || !task) return true;
-  const created = Date.parse(String(task.created_date || '').replace(' ', 'T'));
+  const created = timeOf(task.created_date);
   const merged = Date.parse(merge.date || '');
   if (!Number.isFinite(created) || !Number.isFinite(merged)) return true;
   return !(merged < created);

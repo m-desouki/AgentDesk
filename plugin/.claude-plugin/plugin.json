@@ -1,7 +1,15 @@
 {
   "name": "agentdesk",
-  "version": "0.2.51",
-  "description": "To start: run /agentdesk:init <name> <port> once in the project, then /agentdesk:start in each session. Per-project coordinator monitor: records subagents automatically, and gives the coordinator tools for the feed, decision cards, user actions and deploy records. Enable it per project only.",
+  "displayName": "AgentDesk",
+  "version": "0.2.52",
+  "description": "A local page that shows what your Claude Code agents are doing and what is waiting for you. Records subagents automatically, shows test gates and deploys, and gives you cards to answer. Also stops leftover processes and removes merged worktrees of the project. Does nothing in a project until you run /agentdesk:init there. macOS and Linux, needs Node.js 20 or later.",
+  "author": {
+    "name": "Mohamed Desouki",
+    "email": "eng.mohameddesouki@gmail.com"
+  },
+  "homepage": "https://github.com/m-desouki/AgentDesk",
+  "repository": "https://github.com/m-desouki/AgentDesk",
+  "license": "MIT",
   "keywords": [
     "monitor",
     "coordinator",
@@ -9,6 +17,10 @@
     "hooks",
     "mcp"
   ],
+  "icon": "./.claude-plugin/icon.png",
+  "documentationUrl": "https://github.com/m-desouki/AgentDesk/blob/main/docs/GUIDE.md",
+  "supportUrl": "https://github.com/m-desouki/AgentDesk/issues",
+  "privacyPolicyUrl": "https://github.com/m-desouki/AgentDesk/blob/main/PRIVACY.md",
   "mcpServers": {
     "monitor": {
       "command": "node",
@@ -16,10 +28,5 @@
         "${CLAUDE_PLUGIN_ROOT}/mcp/server.js"
       ]
     }
-  },
-  "author": {
-    "name": "Mohamed Desouki",
-    "email": "noreply@agentdesk.invalid"
-  },
-  "license": "MIT"
+  }
 }

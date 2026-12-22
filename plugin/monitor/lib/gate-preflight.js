@@ -9,8 +9,8 @@ const STDERR_LINES = 5;
 const STDERR_CHARS = 600;
 
 const lastLines = (text) => {
-  const lines = String(text || '').split('\n').map((line) => line.trim()).filter(Boolean).slice(-STDERR_LINES).join(' | ');
-  return redact(lines.length > STDERR_CHARS ? `…${lines.slice(-STDERR_CHARS)}` : lines);
+  const lines = redact(String(text || '').split('\n').map((line) => line.trim()).filter(Boolean).slice(-STDERR_LINES).join(' | '));
+  return lines.length > STDERR_CHARS ? `…${lines.slice(-STDERR_CHARS)}` : lines;
 };
 
 // res: what spawnSync returned ({ status, signal, stdout, stderr, error })

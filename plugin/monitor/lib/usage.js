@@ -16,6 +16,7 @@ const fs = require('fs');
 const { PRICES_CHECKED_ON, priceFor } = require('./prices');
 const os = require('os');
 const path = require('path');
+const { cliCommand } = require('./cli-command');
 const { writeJsonAtomic } = require('./safe-write');
 const { withFileLock } = require('./file-lock');
 
@@ -57,7 +58,7 @@ const listTranscripts = (dir, depth = 0, found = []) => {
 };
 
 // When AgentDesk started serving this project: the earliest creation time of the two things only AgentDesk makes, the
-// config file (`agentdesk init`) and the state folder's run/ (`agentdesk start`). The state folder itself may be older
+// config file (`init`) and the state folder's run/ (`start`). The state folder itself may be older
 // (a project that moved from another monitor). With neither, it is now.
 const detectActivation = (config, now = Date.now()) => {
   const candidates = [[config.file, 'config file'], [path.join(config.stateDir, 'run'), 'run folder']]
@@ -148,7 +149,7 @@ const appendSeen = (file, seenBytes, ids) => {
   let size = 0;
   try { size = fs.statSync(file).size; } catch { /* created below */ }
   if (size > seenBytes) fs.truncateSync(file, seenBytes);
-  if (size < seenBytes) throw new Error(`${file} is shorter than the usage index says; run "agentdesk usage --reset" to count again from the transcripts that are left`);
+  if (size < seenBytes) throw new Error(`${file} is shorter than the usage index says; run ${cliCommand('usage --reset')} to count again from the transcripts that are left`);
   if (!ids.length) return seenBytes;
   const text = `${ids.join('\n')}\n`;
   fs.appendFileSync(file, text);

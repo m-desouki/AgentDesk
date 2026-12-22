@@ -8,7 +8,7 @@ const path = require('path');
 const zlib = require('zlib');
 const { makeProject, startScript, waitFor, tmpDir } = require('./helpers');
 const { wireState, acceptsGzip, createGzipCache } = require('../plugin/monitor/lib/state-wire');
-const { pruneJsonlByAge, pruneDetails, finishedCards, openCards, restoreDetails } = require('../plugin/monitor/lib/retention');
+const { pruneDetails, finishedCards, openCards, restoreDetails } = require('../plugin/monitor/lib/retention');
 
 const DAY = 86400000;
 const NOW = Date.parse('2026-11-29T12:00:00Z');
@@ -35,23 +35,6 @@ test('gzip: only for clients that accept it and bodies worth it; one compressed 
   assert.equal(pack(body), first);
   assert.equal(zlib.gunzipSync(first).toString(), body);
   assert.notEqual(pack(body + ' '), first);
-});
-
-test('pruneJsonlByAge drops lines older than keepDays, keeps newer, unreadable and time-less lines, rewrites atomically', () => {
-  const dir = tmpDir();
-  const file = path.join(dir, 'sched-samples.jsonl');
-  const lines = [JSON.stringify({ at: iso(40), one: 1 }), JSON.stringify({ at: iso(34), one: 2 }), 'not json', JSON.stringify({ one: 3 }), JSON.stringify({ at: iso(1), one: 4 })];
-  fs.writeFileSync(file, `${lines.join('\n')}\n`);
-  assert.equal(pruneJsonlByAge(file, { now: NOW }), 1);
-  assert.deepEqual(fs.readFileSync(file, 'utf8').trim().split('\n'), lines.slice(1));
-  assert.equal(pruneJsonlByAge(file, { now: NOW }), 0);
-  assert.equal(pruneJsonlByAge(path.join(dir, 'missing.jsonl'), { now: NOW }), 0);
-  assert.deepEqual(fs.readdirSync(dir), ['sched-samples.jsonl'], 'no temp file left');
-});
-
-test('the default keep (35 days) covers every window learning and the comparison read (30 days)', () => {
-  const { DEFAULT_KEEP_DAYS } = require('../plugin/monitor/lib/retention');
-  assert.ok(DEFAULT_KEEP_DAYS > 30);
 });
 
 test('pruneDetails moves old finished cards to the archive; open cards and unknown ids never move', () => {

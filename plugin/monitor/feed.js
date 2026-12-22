@@ -41,7 +41,7 @@ if (tail) {
   process.exit(0);
 }
 // (0.2.42) a feed line is shown on the page and kept for good: a token pasted into it is masked before it is posted
-const given = redact(words.join(' ').trim().slice(0, 4000), { prose: true });
+const given = redact(words.join(' ').trim(), { prose: true }).slice(0, 4000);
 if (!given) fail('usage: node monitor/feed.js "<message>" [--kind info|done|warn|need] [--ref TASK-n|decision-n] [--truncate]');
 const chars = [...given];
 if (chars.length > MAX_TEXT && !truncate) fail(`the text is ${chars.length} characters, ${chars.length - MAX_TEXT} over the feed's limit of ${MAX_TEXT}: nothing was posted. Shorten it, or pass --truncate to cut it to ${MAX_TEXT} characters ending in "…"`);

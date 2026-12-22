@@ -53,3 +53,23 @@ test('(0.2.42) in prose a plain value after "name: " stays readable; a value sha
   assert.equal(redact('docker run -u 1000:1000 img'), 'docker run -u 1000:1000 img');
   assert.equal(redact('curl -u bob:pw1 x'), 'curl -u bob:*** x');
 });
+
+test('masking takes time in proportion to the text: one unbroken run of 400,000 characters is quick', () => {
+  const runs = ['a', '-', 'a-', '-a', 'a.', 'secret-', 'token', 'key ', 'a://', 'key="', ' -u ', '/abc', ' '];
+  const started = performance.now();
+  for (const run of runs) for (const prose of [false, true]) redact(run.repeat(Math.floor(400000 / run.length)), { prose });
+  assert.ok(performance.now() - started < 3000, '80,000 characters used to take up to 18 s');
+  // the names are still found wherever the word stands in them
+  assert.equal(redact('MY-long_token-name=abc --db-password x1 the my-key=v'), 'MY-long_token-name=*** --db-password *** the my-key=***');
+  assert.equal(redact('see .https://bob:pw@host and git+ssh://bob:pw@host'), 'see .https://bob:***@host and git+ssh://bob:***@host');
+});
+
+test('a secret is masked before the text is cut, so half of one never shows', () => {
+  const project = makeProject();
+  const half = `${'x'.repeat(3990)} ${ANTHROPIC}`; // the cut at 4000 falls inside it
+  assert.equal(runScript(project, 'agent.js', ['exec-1', 'executor', 'working', 'TASK-7', half]).status, 0);
+  assert.ok(!readJson(path.join(project.stateDir, 'agents.json'))['exec-1'].note.includes('api03'));
+  const { describePreflight } = require('../plugin/monitor/lib/gate-preflight');
+  const said = describePreflight({ status: 1, stderr: `password=${'hunter2'.repeat(20)} ${'y'.repeat(560)}` }); // the start of the line is cut off
+  assert.doesNotMatch(said, /hunter2/);
+});

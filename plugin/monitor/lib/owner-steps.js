@@ -6,6 +6,7 @@
 // imperative verb and at least one more word follows. It does not count when:
 //   - that word is a condition, a suggestion or a past-tense / first-person form;
 //   - it is spelled with a hamza and the same sentence has a first-person cue, so it reads "I open", not "open";
+//   - it is also a noun, and nothing after it makes it an order ("the work of the next release …", isNounHere);
 //   - the first word ends in ":", or the second does and more words follow ("Review verdict: PASS");
 //   - the second word is a number or status wording ("Run 3 of 5 passed", "Open issues remain");
 //   - one of the two words after the verb is a status word ("Check passed", "Save button now works").
@@ -80,13 +81,33 @@ const speaksOfSelf = (words, stepVerbs) => {
   });
 };
 
+// Folded as the word lists are, with the final ya and ta marbuta too.
+const foldWord = (word) => normalizeWord(word).replace(/\u0649$/, '\u064A').replace(/\u0629$/, '\u0647');
+const foldedSet = (words) => new Set(words.map(foldWord));
+const NOUN_VERBS = new Map(Object.entries(D.NOUN_VERBS).map(([word, { objects }]) => [normalizeWord(word), { objects: objects && foldedSet(objects) }]));
+const NEWS_VERBS = foldedSet(D.NEWS_VERBS);
+const REFLEXIVE_ORDERS = foldedSet(D.REFLEXIVE_ORDERS);
+const NEW_SUBJECT = foldedSet(D.NEW_SUBJECT);
+const isNewsVerb = (word) => NEWS_VERBS.has(word) || (/^\u0627\u062A\p{L}{3,}$/u.test(word) && !REFLEXIVE_ORDERS.has(word));
+
+// The first word is a noun here ("the work of …"), not the order it is spelled like.
+const isNounHere = (words) => {
+  const noun = NOUN_VERBS.get(normalizeWord(words[0]));
+  if (!noun || words[0].includes('\u0651')) return false;
+  const end = words.findIndex((word, index) => index > 0 && /[.,;:!?\u060C\u061B\u061F][*_]*$/u.test(word));
+  const clause = words.slice(1, end < 0 ? words.length : end + 1).map(foldWord);
+  const other = clause.findIndex((word) => NEW_SUBJECT.has(word));
+  if ((other < 0 ? clause : clause.slice(0, other)).some(isNewsVerb)) return true;
+  return Boolean(noun.objects) && !clause.some((word) => noun.objects.has(word) || /^[a-z./]/.test(word));
+};
+
 const isStepLine = (line, stepVerbs) => {
   if (!line || line.startsWith('|') || QUOTE_START.test(line)) return false;
   const { rest, presentForm } = stripLeadIns(line.replace(LINE_PREFIX, '').split(/\s+/).filter(Boolean));
   const objectFollows = rest.length > 1 && DETERMINERS.has(normalizeWord(rest[1]));
   if (rest.length < MIN_WORDS || /:$/.test(rest[0]) || (rest.length > 2 && !objectFollows && /:$/.test(rest[1]))) return false;
   const verb = verbOf(rest[0], stepVerbs, presentForm);
-  if (!verb || SKIP_WORDS.has(verb) || speaksOfSelf(rest, stepVerbs)) return false;
+  if (!verb || SKIP_WORDS.has(verb) || speaksOfSelf(rest, stepVerbs) || isNounHere(rest) || D.DUE_TO.test(rest.slice(0, 2).map(foldWord).join(' '))) return false;
   if (SKIP_PHRASES.some((parts) => parts.every((part, index) => normalizeWord(rest[index]) === part))) return false;
   const second = normalizeWord(rest[1]);
   return objectFollows || (!/^\d/.test(second) && !STATUS_SECOND.has(second) && !reportsStatus(rest));

@@ -26,7 +26,7 @@ body:
     attributes:
       label: AgentDesk version
       description: "`claude plugin list` shows it"
-      placeholder: 0.2.51
+      placeholder: 0.2.52
     validations:
       required: true
   - type: input
@@ -44,5 +44,11 @@ body:
   - type: textarea
     id: output
     attributes:
-      label: Output of `agentdesk status`, or a screenshot
+      label: Output of `/agentdesk:status`, or a screenshot
       description: The output contains folder paths. Shorten them if they are private.
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics
+      description: "Optional, and it often saves a round of questions. In the monitor's report window press Show under Diagnostics, or run the command that `/agentdesk:status` prints, with `diagnostics` in place of `<command>`. The task rows hold numbers and states only; read the error messages before you paste."
+      render: text

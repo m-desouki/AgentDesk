@@ -155,9 +155,10 @@ test('a ping that cannot start (ENOENT, EPERM, EACCES) is not an outage: hidden,
   assert.equal(probe.snapshot().lossPct, 100);
 });
 
-test('the page: idle greys only the where icons; one role=img with both readings; click shows the net tip; icon only, no text', () => {
-  assert.match(html, /\.where\[data-where="idle"\] \.wseg svg \{/);
-  assert.equal(/\.where\[data-where="idle"\] svg \{/.test(html), false, 'the wifi icon is not greyed by idle');
+test('the page: the three icons always stay, lit in use and dim otherwise; one role=img with both readings; click shows the net tip; icon only, no text', () => {
+  assert.match(html, /\.where \.wseg, \.where \.wnet \{ display: inline-flex; \}/);
+  assert.equal(/\.where[^{}]*\{[^}]*display: none/.test(html), false, 'no icon of the chip is ever hidden');
+  assert.equal(/id="w-net"[^>]*hidden/.test(html), false, 'the wifi is there before the first answer');
   assert.match(html, /addEventListener\('click', \(e\) => \{ const el = e\.target\.closest\?\.\('\.topbar \.wnet, \.topbar \.spill'\)/);
   const update = html.slice(html.indexOf('const updateNetChip'), html.indexOf('const renderMachine'));
   assert.match(update, /pill\.setAttribute\('aria-label', \[pill\.dataset\.tip, tip\]/, 'the parent label includes the net tip');
@@ -168,4 +169,33 @@ test('the page: idle greys only the where icons; one role=img with both readings
   // No divider, so the chip's one gap spaces all three icons evenly
   assert.doesNotMatch(html, /\.where \.wnet \{[^}]*(border|padding|margin)/, 'no divider, no extra spacing on the net part');
   assert.match(i18n.translate('ar', 'net.tipOk', { ms: 18 }), /18 ملي ثانية/);
+});
+
+test('the where chip says in use or not in use for each icon, and a connection with no answer is dim, not hidden', () => {
+  const src = html.slice(html.indexOf('/* where-icon:begin */'), html.indexOf('const renderMachine'));
+  const run = (language, state) => {
+    const make = () => ({ dataset: {}, attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, getAttribute(k) { return this.attrs[k]; } });
+    const els = { 'sp-where': make(), 'w-net': make(), 'w-local-path': make() };
+    vm.runInNewContext(`${src}; updateWherePill(); updateNetChip();`, {
+      lastState: state, gates: null, $: (id) => els[id], ico: (name) => name, runsOnModel: () => true,
+      tx: (key, vars) => i18n.translate(language, key, vars), txn: (key, n, vars) => i18n.plural(language, key, n, vars),
+    });
+    return { where: els['sp-where'].dataset.where, tip: els['sp-where'].dataset.tip, label: els['sp-where'].attrs['aria-label'], net: els['w-net'] };
+  };
+  const machine = { platform: 'darwin' }, busy = { ...machine, gateIds: ['TASK-7'] }, workers = [{ active: true }];
+  const idle = run('en', { machine });
+  assert.equal(idle.where, 'idle');
+  assert.equal(idle.net.className, 'wnet off');
+  assert.equal(idle.net.innerHTML, 'wifi');
+  assert.equal(idle.label.match(/Not in use/g).length, 3, idle.label);
+  const both = run('en', { machine: busy, workers, net: { ok: true, ms: 18, lossPct: 0, downSince: null } });
+  assert.equal(both.where, 'both');
+  assert.equal(both.net.className, 'wnet ok');
+  assert.equal(both.label.match(/In use/g).length, 3, both.label);
+  const local = run('en', { machine: busy });
+  assert.equal(local.where, 'local');
+  assert.match(local.tip, /In use: .*TASK-7.*Not in use: cloud/);
+  const model = run('ar', { machine, workers });
+  assert.equal(model.where, 'model');
+  assert.match(model.tip, /غير مستخدم الآن: هذا الجهاز.*قيد الاستخدام: سحابي/);
 });

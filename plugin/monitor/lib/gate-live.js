@@ -163,7 +163,7 @@ const refreshProcs = () => {
     }
     // Only this project's gates: a test process belongs to a gate when one of its ancestors holds that gate's id lock here.
     let gateIdByPid = new Map();
-    try { gateIdByPid = new Map(liveGateHolders(LOCKS_DIR).map((holder) => [holder.pid, holder.id])); } catch { /* unreadable locks: no attribution this round */ }
+    try { gateIdByPid = new Map(liveGateHolders(LOCKS_DIR).filter((holder) => !holder.elsewhere).map((holder) => [holder.pid, holder.id])); } catch { /* unreadable locks: no attribution this round */ }
     const gateOf = (pid) => {
       for (let i = 0, cur = pid, p = procs.get(pid); p && i < 12; i++, cur = p.ppid, p = procs.get(p.ppid)) {
         if (gateIdByPid.has(cur)) return gateIdByPid.get(cur);

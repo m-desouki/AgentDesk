@@ -8,3 +8,9 @@ test('the left-over reminder follows a note with exactly one full stop', () => {
     assert.equal(withLeftOverNote(note), 'request a1 marked done. If any part of it is still to do, record that part as a task now', note);
   }
 });
+
+test('a very long run of spaces is trimmed fast', () => {
+  const started = performance.now();
+  assert.ok(withLeftOverNote(`${' '.repeat(200000)}x`).endsWith('x. If any part of it is still to do, record that part as a task now'));
+  assert.ok(performance.now() - started < 1000);
+});

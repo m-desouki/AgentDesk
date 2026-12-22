@@ -49,6 +49,14 @@ const currentTurn = (entries) => {
   return entries.slice(start).filter((entry) => !entry.isSidechain);
 };
 
+// The slash command that started the current turn, such as "/agentdesk:status", or '' when it was something else. The transcript holds
+// it as <command-name>…</command-name> in the entry of the prompt.
+const commandOf = (entries) => {
+  const first = entries.findLast(startsTurn);
+  const text = first ? blocksOf(first).map((block) => block.text || '').join('\n') : '';
+  return (/^\s*(?:<command-message>[^<]*<\/command-message>\s*)?<command-name>\s*(\/[\w:-]+)\s*<\/command-name>/.exec(text) || [])[1] || '';
+};
+
 const toolUsesOf = (entries) => entries.filter((entry) => entry.type === 'assistant').flatMap((entry) => blocksOf(entry).filter((block) => block.type === 'tool_use'));
 
 const lastAssistantTextOf = (entries) => {
@@ -79,4 +87,4 @@ const taskNotifications = (text) => {
   return found;
 };
 
-module.exports = { readTail, parseLines, currentTurn, toolUsesOf, lastAssistantTextOf, taskNotifications, startsTurn };
+module.exports = { readTail, parseLines, currentTurn, commandOf, toolUsesOf, lastAssistantTextOf, taskNotifications, startsTurn };

@@ -204,7 +204,7 @@ test('the block sits right under the live operations on the Work tab', () => {
   const next = html.indexOf('id="tests-sec"');
   assert.ok(now > 0 && rem > now && next > rem, 'now-sec, then remaining-sec, then tests-sec');
   assert.match(html, /<div class="ph rem-h"><button type="button" class="rem-fold" id="rem-toggle" aria-expanded="true" aria-controls="rem-list"/);
-  assert.match(html, /const renderNow = \(s\) => \{\n  renderToday\(s\);\n  renderSince\(s\);\n  renderRemaining\(s\.remaining\);\n/);
+  assert.match(html, /const renderNow = \(s\) => \{\n  renderToday\(s\);\n  renderSince\(s\);\n  renderRemaining\(s\.remaining, [^\n]+\);\n/);
 });
 
 const fakeEl = () => {
@@ -224,8 +224,9 @@ const pageWith = (stored, language = 'ar') => {
     ico: (name) => `<svg data-icon="${name}"></svg>`,
     esc: (v) => String(v ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])),
     setHtml: (id, value) => { els[id].innerHTML = value; },
+    lineDir: () => '',
   };
-  vm.runInNewContext(between('/* remaining:begin */', '/* remaining:end */'), ctx);
+  vm.runInNewContext(`${html.match(/\nconst waitingIds = [^\n]+/)[0]}\n${between('/* remaining:begin */', '/* remaining:end */')}`, ctx);
   return { els, saved, ctx, render: (r) => vm.runInNewContext('renderRemaining(r)', Object.assign(ctx, { r })) };
 };
 
@@ -328,6 +329,20 @@ test('the page shows the awaited task with the blue hourglass, in both languages
     assert.ok(row.includes(`<span>${text}</span>`), row);
   }
   assert.match(html, /#rem-cnt \{[^}]*font-family: var\(--font\)/);
+});
+
+test('a task waiting on the owner says it also waits on tasks; several open dependencies are counted', () => {
+  const tasks = [task(1), task(2), task(3, { status: 'Done' }), task(4, { dependencies: ['TASK-1', 'TASK-2', 'TASK-3'] }), task(5, { dependencies: ['TASK-1'], labels: ['needs-decision'] }), task(6, { dependencies: ['TASK-1', 'TASK-2', 'TASK-4', 'TASK-5'] })];
+  const result = remainingTasks({ ...base, tasks, decisions: [{ id: 'decision-1', title: 'TASK-4: which way?' }] });
+  const waits = (n) => { const r = reasonOf(result, `TASK-${n}`); return [r.group, r.waitingOn, r.waitingMore]; };
+  assert.deepEqual([4, 5, 6].map(waits), [['owner', 'TASK-1', 1], ['owner', 'TASK-1', undefined], ['notStarted', 'TASK-1', 3]]);
+  for (const [language, texts] of [['en', ['1 card: a decision · Waiting on TASK-1 and 1 more', '1 card: your approval · Waiting on TASK-1', 'Waiting on TASK-1 and 3 more']], ['ar', ['بطاقة: قرار · تنتظر TASK-1 وواحدة أخرى', 'بطاقة: اعتماد · تنتظر TASK-1', 'تنتظر TASK-1 و3 غيرها']]]) {
+    const { els, render } = pageWith(null, language);
+    render(result);
+    const list = els['rem-list'].innerHTML;
+    for (const text of texts) assert.ok(list.includes(`<span>${text}</span>`), `${text}\n${list}`);
+    assert.match(list.split('data-item="TASK-4"')[1], /^[^]*?<span class="rem-ic k-owner"><svg data-icon="user">/, 'the owner icon stays');
+  }
 });
 
 test('a task with a pipeline row is never listed, at any step (it is a row of Live operations)', () => {

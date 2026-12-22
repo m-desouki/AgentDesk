@@ -1,6 +1,8 @@
 process.env.MONITOR_CONFIG = process.env.MONITOR_CONFIG || require('path').join(__dirname, 'fixture-project', '.claude', 'monitor.json'); // hermetic: these files load the project config when required, so they must not depend on npm test's env
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
 const rules = require('../plugin/monitor/lib/janitor-rules');
 
 const ROOT = rules.PROJECT_ROOT;
@@ -8,9 +10,9 @@ const WT = (t) => `${ROOT}/worktrees/${t}`;
 const NOW = Date.parse('2026-11-15T12:00:00Z');
 const iso = (minAgo) => new Date(NOW - minAgo * 60000).toISOString();
 let nextPid = 1000;
-const proc = (o) => ({ pid: nextPid++, ppid: 1, etimeSec: 3600, cpu: 1, user: 'dev', command: '', ...o });
+const proc = (o) => ({ pid: nextPid++, ppid: 1, etimeSec: 3600, cpu: 1, uid: 501, command: '', ...o });
 const agent = (id, task, status, note = '', minAgo = 5) => ({ id, task, status, note, updatedAt: iso(minAgo), startedAt: iso(minAgo) });
-const runPlan = (procs, o = {}) => rules.plan({ procs, cwds: {}, ports: {}, agents: {}, sims: [], selfPid: 1, currentUser: 'dev', now: NOW, ...o });
+const runPlan = (procs, o = {}) => rules.plan({ procs, cwds: {}, ports: {}, agents: {}, sims: [], selfPid: 1, currentUid: 501, now: NOW, ...o });
 const run = runPlan;
 const only = (items, kind) => items.find((i) => i.kind === kind);
 
@@ -20,8 +22,8 @@ test('parseEtime and parsePs', () => {
   assert.equal(rules.parseEtime('01-02:30:00'), 95400);
   assert.equal(rules.parseEtime('07:04'), 424);
   assert.equal(rules.parseEtime('1:02:03'), 3723);
-  const [p] = rules.parsePs(' 42   1 01:00:00  12.5 dev node scripts/qa-fixture-server.js 4311');
-  assert.deepEqual([p.pid, p.ppid, p.etimeSec, p.cpu, p.user], [42, 1, 3600, 12.5, 'dev']);
+  const [p] = rules.parsePs(' 42   1 01:00:00  12.5 1001 node scripts/qa-fixture-server.js 4311');
+  assert.deepEqual([p.pid, p.ppid, p.etimeSec, p.cpu, p.uid], [42, 1, 3600, 12.5, 1001]);
 });
 
 test('classify: services yes, user browsers no', () => {
@@ -87,7 +89,7 @@ test('protected: the project ports, monitor server, load logger, other users', (
   const board = proc({ command: 'backlog browser --no-open --port 6420' });
   const fixOnMonitorPort = fixture();
   const logger = proc({ command: 'bash -c while true; do echo >> monitor/state/load-20261114.log; sleep 300; done' });
-  const other = fixture({ user: 'root' });
+  const other = fixture({ uid: 0 });
   const items = run([server, board, fixOnMonitorPort, logger, other], { ports: { [fixOnMonitorPort.pid]: [6499] }, cwds: { [other.pid]: WT('TASK-5') } });
   const get = (p) => items.find((i) => i.pid === p.pid);
   assert.equal(get(fixOnMonitorPort).action, 'PROTECTED');
@@ -364,4 +366,41 @@ test('0.2.1: a service with no task id is asked about, not closed, while any age
   assert.match(busy.why, /1 agent is working \(exec-fix-1\)/);
   const idle = only(run([dev()], { agents: { a: agent('exec-fix-1', '', 'done') } }), 'next-dev');
   assert.equal(idle.action, 'CLOSE');
+});
+
+test('work of a session bound to another monitor: what would be closed or removed is kept, the rest is judged as before', () => {
+  const fixture = proc({ ppid: 1, command: `node ${ROOT}/scripts/qa-fixture-server.js 4311` });
+  const boundWork = 'x works for a session bound to another monitor';
+  assert.equal(run([fixture])[0].action, 'CLOSE');
+  assert.deepEqual(run([fixture], { boundWork }).map((i) => [i.action, i.why]), [['KEEP', boundWork]]);
+  assert.equal(run([{ ...fixture, uid: 502 }], { boundWork })[0].action, 'PROTECTED');
+  const tree = { name: 'TASK-3', branch: 'x', unmergedCount: 0, changedCount: 0, ignoredFiles: [], lastActivityMs: 0 };
+  assert.deepEqual([rules.decideWorktree(tree).action, rules.decideWorktree(tree, { boundWork }).action], ['REMOVE', 'KEEP']);
+});
+
+test('a project reached through a link knows its worktrees and what runs in them', () => {
+  const { git, makeProject, runScript, tmpDir } = require('./helpers');
+  const project = makeProject({ config: { language: 'en', worktreesDir: 'trees' }, withGit: true });
+  git(project.root, 'worktree', 'add', '-q', path.join(project.root, 'trees', 'TASK-3'), '-b', 'x');
+  const link = path.join(tmpDir(), 'link');
+  fs.symlinkSync(project.root, link);
+  const MONITOR_CONFIG = path.join(link, '.claude', 'monitor.json');
+  const seen = runScript(project, 'janitor.js', [], { env: { MONITOR_CONFIG } });
+  assert.match(seen.stdout, /KEEP +TASK-3 +x /, seen.stderr);
+  const script = `const r = require('./lib/janitor-rules'); const at = (cwd) => ({ cwd, command: '' });
+    console.log(JSON.stringify([${JSON.stringify(project.root)}, ${JSON.stringify(link)}].map((root) => [r.inProject(at(root + '/a')), r.isMainCheckout(root + '/a'), r.taskOf(at(root + '/trees/TASK-3/a')), r.inProject(at(root + '-old/a'))])))`;
+  const said = require('child_process').execFileSync(process.execPath, ['-e', script], { cwd: path.join(__dirname, '..', 'plugin', 'monitor'), encoding: 'utf8', env: { ...process.env, MONITOR_CONFIG } });
+  assert.deepEqual(JSON.parse(said), [[true, true, 'TASK-3', false], [true, true, 'TASK-3', false]]);
+});
+
+test('a project without git: the janitor has no worktrees and says nothing about it; a repository git cannot read is still named', () => {
+  const { makeProject, runScript } = require('./helpers');
+  const project = makeProject({ config: { language: 'en' } });
+  for (const args of [[], ['--apply']]) {
+    const { status, stdout, stderr } = runScript(project, 'janitor.js', args);
+    assert.equal(status, 0, stderr);
+    assert.doesNotMatch(stdout + stderr, /worktree|fatal/i);
+  }
+  fs.mkdirSync(path.join(project.root, '.git'));
+  assert.match(runScript(project, 'janitor.js').stdout, /worktrees skipped: git worktree list failed/);
 });

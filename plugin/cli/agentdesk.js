@@ -1,0 +1,50 @@
+#!/usr/bin/env node
+// One entry point for a project's monitor. The project is the one that owns the working directory (.claude/monitor.json).
+//   node <plugin>/cli/agentdesk.js <command> [args]      `help` prints the list
+// Each command runs its script as a child process, so the process list still shows `monitor/verify.js`, `monitor/janitor.js`...
+// (the janitor recognises and protects them by those names).
+require('../monitor/lib/node-version').requireNode(); // first: older versions stop here with one line
+const path = require('path');
+const { spawn } = require('child_process');
+
+const { cliCommand } = require('../monitor/lib/cli-command');
+
+const MONITOR_DIR = path.join(__dirname, '..', 'monitor');
+const COMMANDS = {
+  start: { script: 'control.js', prefix: ['start'], help: 'start this project\'s server and janitor watcher (detached)' },
+  stop: { script: 'control.js', prefix: ['stop'], help: 'stop them' },
+  restart: { script: 'control.js', prefix: ['restart'], help: 'stop + start, then wait until /api/state answers 200' },
+  status: { script: 'control.js', prefix: ['status'], help: 'what is running, on which port, for which project' },
+  diagnostics: { script: 'control.js', prefix: ['diagnostics'], help: 'the text to add to a problem report: numbers and states, and cleaned error messages (read them first)' },
+  init: { script: 'control.js', prefix: ['init'], help: 'create .claude/monitor.json here: init --name <name> --port <port> [--language ar|en]' },
+  bind: { script: 'bind.js', prefix: ['bind'], help: 'only when the user asks: use another project\'s monitor in THIS Claude Code session: bind <project folder>; without a folder, show which monitor it uses' },
+  unbind: { script: 'bind.js', prefix: ['unbind'], help: 'back to the monitor of the session\'s folder' },
+  survey: { script: 'survey.js', help: 'what this project already holds (branches, worktrees, uncommitted changes, plan files, backlog), read-only: survey [--json|--done]' },
+  serve: { script: 'server.js', help: 'run the server in the foreground' },
+  feed: { script: 'feed.js', help: 'post a feed line: feed "<text>" [--kind info|done|warn|need] [--ref TASK-n]' },
+  agent: { script: 'agent.js', help: 'record an agent by hand: agent <id> <role> <status> [TASK-n] ["note"] [--model m]' },
+  card: { script: 'card.js', help: 'decision / user-action cards and request closing: card <verb> \'<json>\'' },
+  deploy: { script: 'record-deploy.js', help: 'record a deploy: deploy <release> <commit> [backupStamp]' },
+  'state-set': { script: 'state-set.js', help: 'locked edit of a state file' },
+  watch: { script: 'watch-buttons.js', help: 'print the owner\'s button clicks: watch --once waits for a batch, prints it and exits (run it with Bash run_in_background, again after each batch); without --once it streams and never exits' },
+  usage: { script: 'usage.js', help: 'tokens used per model since the monitor was activated here: usage [--json|--no-scan|--reset]' },
+  janitor: { script: 'janitor.js', help: 'close leftover services of this project: janitor [--apply|--watch]' },
+  'ready-stats': { script: 'ready-stats.js', help: 'is the list «Ready now» useful: three numbers from its log: ready-stats [--days 14] [--json]' },
+  gate: { script: 'verify.js', help: 'run the gate: gate <TASK-n|MAIN> [checkout] [--no-stream|--events-only]; it prints GATE-STEP / GATE-FAIL / GATE-DONE lines, and --events-only prints only those (for the Monitor tool)' },
+};
+
+const [name, ...args] = process.argv.slice(2);
+const command = COMMANDS[name];
+if (!command) {
+  const lines = Object.entries(COMMANDS).map(([key, value]) => `  ${key.padEnd(11)} ${value.help}`);
+  console.log(`usage: ${cliCommand('<command> [args]')}\n${lines.join('\n')}`);
+  process.exit(name && name !== 'help' ? 1 : 0);
+}
+
+const child = spawn(process.execPath, [path.join(MONITOR_DIR, command.script), ...(command.prefix || []), ...args], { stdio: 'inherit' });
+for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(signal, () => { try { child.kill(signal); } catch { /* already gone */ } });
+child.on('error', (e) => { console.error(`agentdesk: could not start ${command.script}: ${e.message}`); process.exit(1); });
+child.on('close', (status, signal) => {
+  if (signal) { process.removeAllListeners(signal); process.kill(process.pid, signal); return; }
+  process.exit(status === null ? 1 : status);
+});

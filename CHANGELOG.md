@@ -2,6 +2,129 @@
 
 All notable changes. Versions follow [semantic versioning](https://semver.org); while the version is below 1.0 a minor release may change behaviour.
 
+## 0.2.52 (2026-12-22)
+
+If you update: restart Claude Code, then run `/agentdesk:stop` and `/agentdesk:start`. If your `CLAUDE.md`, permission rules or scripts say `agentdesk <command>`, read [MIGRATION.md](MIGRATION.md#the-agentdesk-command-left-the-path) first.
+
+### Added
+
+- **A project with work under way no longer starts with an empty page.** `init` counts what is there, and the first session records it once: tasks with their evidence and real status, a card only where you must decide, one feed line. It starts, merges, deletes and commits nothing. Older leftovers wait for you on one card. In a project set up before this version, ask the coordinator to "record the existing work".
+- **One session can use another project's monitor.** Tell Claude "bind this session to the monitor of `<folder>`". Its agents, cards, clicks, end-of-turn check, tools and commands go there at once, without a restart; other sessions in the same folder are not touched, the guards still protect the gates of both projects, and the janitor of the session's own folder closes nothing while its agents work for the other one. `bind` shows it, `unbind` undoes it. If that monitor is gone, Claude says so and nothing moves elsewhere by itself. See the [guide](docs/GUIDE.md#one-session-for-another-projects-monitor).
+- **The empty page of a new project says how to begin**, and **Remaining** says what tasks and decision cards need when the project has no Backlog.md folder.
+- **Diagnostics in a problem report.** The report window has a folded, optional block with what a maintainer needs to understand a problem: versions, the errors of the last 24 hours (hooks, server and page), totals, and one line per task with its status, dependencies, place on the page, next step and last agents. You read it, edit it and copy it; nothing is sent automatically, and it is not in the link. The task lines hold `TASK-n` ids, numbers and fixed words only; error messages are cleaned by pattern, so read them first. The command `diagnostics` prints the same text, also when the server does not answer, and the bug report form has a box for it.
+- **A monitor left on an old version says so.** After an update, `start` and `status` name the version of the running server and of the plugin, with the restart command. A new session is told once, and the report window on the page says it too. Only `/agentdesk:start` restarts it. `/api/whoami` names the server's version.
+- **`init` prints two optional permission rules.** With them Claude Code no longer asks each time Claude uses the monitor's tools or goes back to waiting for your clicks. They allow only that. The rule for the clicks names the exact command, version included: after an update, change the version in it, or Claude Code asks about the wait again. `init` does not write them: you add them, or not. The READMEs and the guide explain them.
+- **The janitor can be turned off.** `"janitor": { "enabled": false }` in `.claude/monitor.json`, then `/agentdesk:start`: no watcher, no cleanup before a gate, and `janitor --apply` closes nothing. `status` says `off`; the dry run still works. It is on by default, as before.
+- The page's help window can be opened: a link beside the first line of a new project. Its button was hidden before.
+- What the janitor does is written out in the READMEs and in SECURITY.md: when it runs, what it closes and never touches, how to preview it, where its log is. The janitor page starts with a summary, and has an Arabic version.
+- A page for the plugin itself (`plugin/README.md`) that lists every hook, file, program and network use, and a [privacy policy](PRIVACY.md). Newly spelled out there: the entry kept in `.claude/launch.json`, that `ps` lists every process on the machine, `caffeinate` during a gate, and which commands the sandbox may block.
+- The command `survey [--json|--done]`: the facts that taking over existing work starts from, read-only and local (open tasks against git, unmerged branches, worktrees, uncommitted changes, stashes, plan files), with the tasks that hold each finding already, so nothing is recorded twice.
+- The command `ready-stats [--days 14] [--json]`: how often what started was in the top three of the list, how often the list was wrong, and how often a start came after the coordinator read it. It reads a small log (`ready-log.jsonl`, at most 1 MB, no titles).
+- `card.js --help` lists the fields of each card command.
+- Every MCP tool has a title and says whether it only reads, adds, or replaces and closes things.
+- On Linux a gate keeps the machine awake with `systemd-inhibit`, where that exists and is allowed. Otherwise it runs as before, and its log says so.
+- The manifest has a display name, an icon, and links to the source, the guide, support and the privacy policy. It has a contact address that is read.
+- The guide says what to do when `claude plugin update` finds nothing new while the main folder of a project with several worktrees stays on the old version.
+
+### Changed
+
+- **The bare `agentdesk` command is gone from the PATH**, and so is its old alias `dockstrator`. claude.ai and Cowork do not install a plugin that has a `bin/` folder. The same script is now `node "<plugin folder>/cli/agentdesk.js" <command>`. `/agentdesk:init`, `start`, `status` and `stop` work as before, with permissions just as narrow. Claude is told the full path at session start, `status` prints it, and the guide has a one-line function for your own terminal.
+- **"Next suggestion" is now "Ready now".** One line and one page: what can start now, what waits and for what, and the room left. The order is plain: the step closest to done, then the priority, then how many tasks wait on it, then who has waited longest. Work nobody moved for over 6 hours is under a fold, tasks no agent ever ran on included. It never offers a task that has an open card, is labelled `later`, or waits for a mockup or another task, and it follows the language of the page.
+- **A decision card has an "All" button only when the options can be taken together.** The coordinator says so with `combinable: true` (`monitor_decision_create`, `monitor_card_details`, `card.js`). Without it, and on every card that is already open, there is no such button, and the server refuses an answer that names more than one option.
+- The icons in the middle of the header (this machine, cloud, internet) always stay in place: lit when in use, dim when not. Their tooltips say "in use" or "not in use". Amber and red still mean a slow or lost connection.
+- A high load is a warning, measured against the machine's core count (`scheduler.loadStart` sets another number). It no longer empties the list. The number of Opus and Fable agents is shown as room and holds nothing back.
+- Two builds wait for each other only when they carry the same `area:` label. Files and past merges are no longer compared.
+- `monitor_status` gives the coordinator the same list as "Ready now" (`next`), and the coordinator skill says to read it before dispatching.
+- `visual` tasks without `mockup-ok` show in **Remaining** as waiting for a mockup.
+- The pause icon of the "Deferred" group in the waiting panel is amber, so the group is easy to see.
+- The coordinator skill now holds the basic rules of coordinating, so every project gets them: start ready tasks without being told and say what a waiting one waits for, keep statuses current, close settled cards, write cards that can be answered as they are, check before asking you to check, show a picture before a visual change, review the change in use, and say when an answer corrects an earlier one. A push, a change to anything public, a permanent deletion and spending need your typed words. The session-start note carries the two that matter first. Your `CLAUDE.md` still wins.
+- The coordinator skill says when the main session answers a question itself and when it sends an agent, and the reply says which it was.
+- Faults found on the way are no longer left in the chat: the coordinator files each one outside the task at hand as a backlog task with its evidence, accounts for what agents saw and left alone, and fixes the ready ones by priority.
+- Claude no longer leaves the command sandbox before trying. It runs the command normally, and if the sandbox blocks it you are asked. In a sandbox that would cripple the page's server, `start` and `restart` now start and stop nothing and say why.
+- Updating is explained the easy way first: turn auto-update on once in `/plugin`, or run one line, `claude plugin update agentdesk@agentdesk-local`. A running monitor keeps the old version until it is stopped and started.
+- The plugin's description says what it does and what it needs, also that it stops leftover processes and removes merged worktrees. Its page adds that the janitor deletes links that point nowhere and runs `git worktree prune`, and that the old `sched-*` files are deleted after 30 days.
+- Every line in `logs/server.log` starts with its time, the lines of a stack included.
+
+### Removed
+
+- The model choice for each suggestion and the `class:` and `owner-wait` labels, which no longer have an effect. The model table in the coordinator skill stays.
+- The score, the exact search, the load forecast, the weekly budgets and the merge batches.
+- The Comparison and "What it learned" tabs, all learning, and its Freeze, Unfreeze and Back to the priors buttons. `GET /api/schedule/compare` and `/api/schedule/learned` answer 410; `GET /api/schedule` stays, with a new shape.
+- The `monitor_sched_why` tool. If the list is wrong, correct the task, or report it from the page. `monitor_review_verdict` stays: a verdict of `changes` sends the task back to a fix.
+- `ownerWaiting.ready` in `/api/state`, which nothing read.
+- The scripts `sched-learn.js`, `sched-backfill.js` and `sched-why.js`. `ready-stats` is the one command about the list.
+- The `scheduler` keys `intervalSeconds`, `loadHard`, `maxGates`, `batchMax`, `timeCapMs`, `impact`, `budget`, `costPerRun`, `areaPaths` and `learning`. A config that still has them works; they are ignored. The `sched-*` files in the state folder are not read, and the server deletes them 30 days after their last change.
+
+### Fixed
+
+#### Tasks, cards and agents
+
+- **Tasks show in a folder that is not a git repository.** The page read tasks only from the checkouts git listed, so without git it said "no tasks left" and warned of nothing. It now always reads the project's own backlog, and adds the worktrees git can name. The same goes for a project in a subfolder of a repository, and for one opened through a link or in another letter case. Running `git init` later doubles nothing.
+- **An empty page says why.** A backlog folder or file that cannot be read, a backlog in another folder than the one the config names, and a git that is missing, refuses the folder or gives no answer are now alerts on the page.
+- **An agent's row no longer takes the name and task of an older launch.** A launch that was refused stayed on file, and the next agent of the same type took it, hours later too. A row now takes a launch only when it is recent and the only one that fits; otherwise it says what is really known, and gets its own launch as soon as that is certain. Launches no agent came from are removed after two hours.
+- **One agent on two tasks counts for both.** The second one was listed as if nobody worked on it. The description names them (`TASK-1 and TASK-2 …`, `TASK-1 …, and TASK-2 …`), or `monitor_agent` `addTask` / `agent --add-task TASK-n` adds one to a running agent. The row stays one line.
+- A subagent started by another subagent is shown under its parent's task, never moves that task's stage, and stops counting for it when the parent ends.
+- A card that is opened again comes back. A decision set back to `proposed` after its answer was applied was closed again within seconds by the old click, and a step opened again with the same id stayed hidden. An old click now settles only the card as it was when clicked, also after a server restart; a click whose status change was lost is still applied. Closing the old request leaves the reopened card alone, and a new click replaces a request that is still open.
+- A card you bring back with Restore no longer says "Done" while it waits on you.
+- Ages and dates are right when an older Backlog.md wrote them: it writes UTC without saying so, and it was read as local time ("5 hours ago" for 3). This also holds when a merge or an answered suggestion is matched to its task.
+- "Tasks waiting on you" also says when the task waits on another one, and several open dependencies are counted: "Waiting on TASK-31 and 3 more", there and in Live operations.
+- A task that is not started is called "Not started" in the task list, in search and in its details, as in **Remaining**. It said "Ready to start", also for one that waits on you or on another task.
+- A task with no branch whose review passed says "To be closed", not "Done", until it is Done.
+- An agent that checks, scans, verifies or evaluates is recorded as research, and "security and hygiene review of …" as a review, so its task no longer shows as being built. "Check and fix …" is still a build.
+- Progress by row key works for an agent whose launch was refused and sent again: the row keeps the key that is already in the prompt.
+- The Deploys panel no longer says "Nothing deployed yet today" under a release deployed today with no task in it.
+- A failed gate with no test counts says "Gate TASK-12 failed", not "failing tests: 0".
+
+#### On the page
+
+- Arabic card text on the English page, and English text on the Arabic one, no longer scrambles the words beside it, such as "2 minutes ago". The same for agents' notes, suggestions, request messages and alerts.
+- Small display faults on the page:
+  - In a narrow window (390 px) the Gates headers no longer run into each other, the "cards waiting on you" button fits its row, and a status chip in Agents stays beside its title.
+  - In the 570 px pane "Deployed", "Side work · Building" and the stage of an agent handing over its report are no longer cut.
+  - On the Arabic page an estimate reads in the right order (≈, number, unit), an empty note box starts on the right, and a long English line keeps its beginning. A long Arabic line on the English page does too.
+  - A folded list's arrow points in the reading direction and an open one points down, everywhere.
+  - In a task's details, an icon and the word beside it no longer touch.
+  - The chips of deferred cards can be seen in the light theme.
+  - A decision's details highlight the recommended option, as its card does.
+  - The person icon on a task that waits on you can be seen in the light theme.
+  - In a narrow window a title in Agents no longer breaks inside a word.
+- The short message after an action has a solid background, and with a side window open it sits over the window's title instead of its buttons.
+
+#### Setup, commands and hooks
+
+- A command run before the setup names `/agentdesk:init`, and a second `init` says that the project is set up already and what to run.
+- The READMEs say how to add Backlog.md and what `backlog init` creates. Uninstalling starts with `/agentdesk:stop`.
+- `card.js` and the card tools refuse a field they do not know and name the ones they have. A misspelled `options` made a card with no choices, without a word.
+- `/agentdesk:status` only answers: it never restarts anything, and the end-of-turn check asks for no click watcher in that turn, nor in the turn of `/agentdesk:stop`. `/agentdesk:start` may restart a server that is older than the plugin without asking for permission, only when no gate or deploy runs, and says it did.
+- `restart` refuses while a gate runs, and names it.
+- A hook no longer hangs now and then on a very large event.
+- One very long unbroken word in a plan file, a task, a command or a note no longer holds up `init`, `survey` or a hook for seconds. The same for a very long run of spaces or newlines in an agent's description or brief.
+- The janitor knows the worktrees of a project that is reached through a link, and what runs in them. In a project without git it no longer logs that `git worktree list` failed.
+- Secrets are masked before a text is cut to length, so half of one can no longer show in a note, a job row, a gate's log line or a problem report.
+- Editing a file in any folder of `.monitor`, such as `share`, no longer sets off the reminder to give the work to an agent.
+- In a demo project (`scripts/make-demo.js`) a click on a decision now reaches the decision's file.
+- The demo's recommendation names one of the options on its card.
+
+#### End-of-turn check
+
+- The end-of-turn check no longer flags a sentence that says nothing is needed from you, or one about work that waits for the coordinator. "Your decision is needed, and nothing else is" is still an ask.
+- The end-of-turn check no longer misses an ask that stands beside a denial: "I will not push; TASK-7 needs your decision" asks for a card. A denial cancels only the ask in its own clause, in Arabic too.
+- The end-of-turn check no longer reads an Arabic status line as an order when it starts with a word that is both ("the work of …" and "run …").
+- The end-of-turn check stays fast on a message with thousands of titles, and closing a request on a note with a very long run of spaces.
+
+#### Linux
+
+Each fault here was reproduced in a Debian 12 container first.
+
+- **The janitor closed nothing for a user whose name is longer than 8 characters.** `ps` cuts such a name (`develop+`), so the user's own processes counted as somebody else's. It compares the numeric user id now; a process whose owner is not known is never closed.
+- An orphan taken over by `systemd --user` or by `tini` is no longer kept for ever as "has a live parent".
+- A server typed in a terminal is asked about, never closed, however its shell was started: `bash --login`, `--posix`, `--rcfile`, `--init-file` (the terminal in VS Code), the same for zsh, fish, dash and sh, and commands run by tmux or screen.
+- **Two containers, or a sandbox with its own process numbers, no longer write over each other.** A lock whose writer runs in another one looked abandoned and was taken at once. Locks and pid files now say where they were written; one from elsewhere is only given up by age. `stop` never signals a pid that belongs to another container.
+- **`agentdesk stop` and `restart` fail when they could not stop something**, with exit code 1. Without `ps` they used to exit 0, and `restart` said "ready" while the old server was still running. The message says whether the tool is not installed or a sandbox hides the processes, and names the real file.
+- Work on this machine shows the machine's own system and logo, not always macOS.
+- A backlog file, a branch or a worktree that was saved by replacing the file is seen at once every time, not only the first time.
+- One clear line when git is missing, when the folder is not a git repository or has no commit (`init`, `start`, the gate; no more raw `fatal:` lines, in whatever language git speaks), when `lsof` is missing (the janitor then closes no service), and when Node.js is older than 20.
+
 ## 0.2.51 (2026-12-22)
 
 ### Added

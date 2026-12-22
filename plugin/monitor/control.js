@@ -1,19 +1,31 @@
 #!/usr/bin/env node
 // Start / stop / status of ONE project's monitor processes, and `init` for a new project.
-//   control.js start    server (the project's port) + janitor --watch, both detached; safe to run again
+//   control.js start    server (the project's port) + janitor --watch, both detached; safe to run again. With janitor.enabled false:
+//                       the server only, and a janitor that still runs is stopped
 //   control.js stop     stops this project's server (found by its port) and janitor, nothing else
 //   control.js restart  stop + start, then waits for /api/state 200
 //   control.js status
+//   control.js diagnostics   the text a problem report can carry (lib/diagnostics.js); works when the server is down too
 //   control.js init --name <name> --port <port> [--repo <dir>] [--title "<title>"]
-// The button watcher is not started here: it has to print into the coordinator's session (run `agentdesk watch --once`
-// with Bash run_in_background). Run start outside the Claude sandbox: the janitor needs `ps` and `lsof`.
+// The button watcher is not started here: it has to print into the coordinator's session (`watch --once` with
+// Bash run_in_background). start refuses to run where a sandbox would cripple the server and the janitor (sandboxBlocks below).
+require('./lib/node-version').requireNode();
 const fs = require('fs');
 const http = require('http');
 const path = require('path');
 const { spawn, execFileSync } = require('child_process');
-const { loadConfig, MonitorConfigError, CONFIG_RELATIVE_PATH, findConfigFile, isTooWideRoot } = require('./lib/config');
+const { loadConfig, bindingHint, sayBindingUnknown, MonitorConfigError, CONFIG_RELATIVE_PATH, findConfigFile, isTooWideRoot } = require('./lib/config');
 const { ensureLaunchEntry, LAUNCH_RELATIVE_PATH } = require('./lib/launch-config');
-const { inspectPids } = require('./lib/file-lock');
+const { inspectPids, pidSpace, pidIsLocal } = require('./lib/file-lock');
+const { toolProblem, gitProblem } = require('./lib/system-tools');
+const { offlineText } = require('./lib/diagnostics');
+const { cliCommand, allowRules } = require('./lib/cli-command');
+const { withoutSession, bindingUnknown, sessionIdIn } = require('./lib/session-binding');
+const { liveGateHolders } = require('./lib/gate-lock');
+const { parseFrontmatter } = require('./lib/frontmatter');
+const { survey, countsOf, hasHistory } = require('./lib/survey');
+const { isTakeoverPending, setTakeover, TAKEOVER_LINE } = require('./lib/takeover');
+const { runningVersion, staleServerLine } = require('./lib/server-version');
 const { latestRequests, splitOpenRequests, STALE_HINT } = require('./lib/open-requests');
 
 const WHOAMI_TIMEOUT_MS = 1500;
@@ -23,6 +35,9 @@ const NESTED_SEARCH_DEPTH = 4;
 const NESTED_SEARCH_MAX_DIRS = 5000;
 const MIN_PORT = 1024; // the same range lib/config.js accepts
 const MAX_PORT = 65535;
+// The janitor writes at least one line to its log every 5 minutes (janitor.js WATCH_MS). Where its process cannot be looked at (another
+// container), a log quiet for longer than this means it is gone.
+const JANITOR_QUIET_MS = 15 * 60 * 1000;
 const SERVICES = {
   server: { script: 'server.js', args: [], log: 'server.log' },
   janitor: { script: 'janitor.js', args: ['--watch'], log: 'janitor-watch.log' },
@@ -41,13 +56,15 @@ const readPidRecord = (config, service) => {
   try { return JSON.parse(text); } catch { return null; }
 };
 
-// Is the recorded process still the one we started? 'running', 'gone', or 'unknown' (ps is blocked, so nothing can be proven).
+// Is the recorded process still the one we started? 'running', 'gone', 'unknown' (ps is missing or blocked, so nothing can be proven),
+// or 'elsewhere' (started in another container or sandbox: its pid means nothing here).
 // A pid file outlives its process (reboot, crash) and pids are reused: the pid alone once made `stop` kill an unrelated program.
 // So the pid must still exist, have the recorded start time, and its command line must name the script.
 // A record without a start time (written by an older version, or while ps was blocked) proves less: every project's janitor has
 // the same script name. Then the process must also be running in THIS project's root (start sets cwd = root); when its working
 // directory cannot be read the answer is 'unknown', and nothing is killed on it.
 const workingDirOf = (pid) => {
+  if (process.platform === 'linux') { try { return fs.readlinkSync(`/proc/${pid}/cwd`); } catch { /* not ours to read: lsof says the same */ } }
   try {
     const out = execFileSync('lsof', ['-a', '-d', 'cwd', '-Fn', '-p', String(pid)], { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] });
     return (out.split('\n').find((line) => line.startsWith('n')) || '').slice(1);
@@ -57,6 +74,7 @@ const samePath = (a, b) => { const real = (p) => { try { return fs.realpathSync(
 
 const recordState = (record, service, { inspect = inspectPids, cwdOf = workingDirOf, root = '' } = {}) => {
   if (!record || !Number.isInteger(record.pid) || record.pid <= 0) return 'gone';
+  if (record.space && !pidIsLocal(record)) return 'elsewhere';
   try { process.kill(record.pid, 0); } catch (e) { if (e.code !== 'EPERM') return 'gone'; }
   const info = inspect([record.pid]).get(record.pid);
   if (!info) return inspect([process.pid]).size ? 'gone' : 'unknown';
@@ -70,7 +88,16 @@ const recordState = (record, service, { inspect = inspectPids, cwdOf = workingDi
 // { record, state }: record is null when there is no pid file.
 const serviceRecord = (config, service) => {
   const record = readPidRecord(config, service);
-  return { record, state: recordState(record, service, { root: config.root }) };
+  const state = recordState(record, service, { root: config.root });
+  return { record, state: state === 'elsewhere' && service === 'janitor' && logQuietMs(config, service) > JANITOR_QUIET_MS ? 'gone' : state };
+};
+const logQuietMs = (config, service) => { try { return Date.now() - fs.statSync(path.join(config.stateDir, 'logs', SERVICES[service].log)).mtimeMs; } catch { return Infinity; } };
+
+// Why a recorded process cannot be judged from here, and what to do about it.
+const whyUnverified = (config, service, state) => {
+  if (state === 'elsewhere') return 'was started in another container or sandbox and cannot be reached from here: do this where it was started';
+  const byHand = `if it still cannot be checked, stop that process by hand and delete ${pidFile(config, service)}`;
+  return `cannot be checked: ${toolProblem('ps') || toolProblem('lsof') || 'its working folder cannot be read'}; ${byHand}`;
 };
 
 const rotateLog = (file) => {
@@ -101,20 +128,26 @@ const startDetached = (config, service) => {
   rotateLog(path.join(logsDir, log));
   const logFd = fs.openSync(path.join(logsDir, log), 'a');
   // cwd = the project root, so the child (and everything it starts) resolves this project's config and no other
-  const child = spawn(process.execPath, [path.join(__dirname, script), ...args], { cwd: config.root, detached: true, stdio: ['ignore', logFd, logFd] });
+  const child = spawn(process.execPath, [path.join(__dirname, script), ...args], { cwd: config.root, env: withoutSession(), detached: true, stdio: ['ignore', logFd, logFd] });
   fs.closeSync(logFd);
   child.unref();
   const procStart = inspectPids([child.pid]).get(child.pid)?.start || '';
-  fs.writeFileSync(pidFile(config, service), `${JSON.stringify({ pid: child.pid, procStart, startedAt: new Date().toISOString(), script })}\n`);
+  fs.writeFileSync(pidFile(config, service), `${JSON.stringify({ pid: child.pid, space: pidSpace(), procStart, startedAt: new Date().toISOString(), script })}\n`);
   return child.pid;
 };
+
+// '' unless the server that answers is older than this plugin.
+const oldServerLine = async (config, who) => staleServerLine(await runningVersion(config.port, config.root, { who, command: inspectPids([who.pid]).get(who.pid)?.command }));
 
 const startServer = async (config) => {
   const who = await askPort(config.port);
   if (who && (who === 'other' || path.resolve(who.root) !== config.root)) {
     throw new ControlError(`port ${config.port} is already used by ${describeOccupant(who)}. Each project needs its own port: change "port" in ${config.file}, or stop that program.`);
   }
-  if (who) return `server already running (pid ${who.pid})`;
+  if (who) {
+    const old = await oldServerLine(config, who);
+    return `server already running (pid ${who.pid})${old ? `\n${old}` : ''}`;
+  }
   const pid = startDetached(config, 'server');
   const deadline = Date.now() + SERVER_READY_TIMEOUT_MS;
   while (Date.now() < deadline) {
@@ -125,23 +158,53 @@ const startServer = async (config) => {
   throw new ControlError(`the server did not answer on port ${config.port} within ${SERVER_READY_TIMEOUT_MS / 1000}s; see ${path.join(config.stateDir, 'logs', SERVICES.server.log)}`);
 };
 
-const UNVERIFIED = 'cannot be checked (ps or lsof gave no answer: run this outside the sandbox; if it still cannot be checked, stop that process by hand and delete its file in <stateDir>/run)';
-
+const JANITOR_OFF = 'off (janitor.enabled is false in monitor.json)';
 const startJanitor = (config) => {
   const { record, state } = serviceRecord(config, 'janitor');
+  if (!config.janitor.enabled) {
+    // one still running was started before the setting changed: it holds the old config, so it is stopped here
+    if (state === 'gone') return `janitor watcher: ${JANITOR_OFF}`;
+    const { ok, line } = stopJanitor(config);
+    if (!ok) process.exitCode = 1;
+    return `janitor watcher: ${JANITOR_OFF}\n${line}`;
+  }
   if (state === 'running') return `janitor watcher already running (pid ${record.pid})`;
-  if (state === 'unknown') return `janitor watcher not started: pid ${record.pid} from an earlier start ${UNVERIFIED}`;
+  if (state === 'unknown' || state === 'elsewhere') return `janitor watcher not started: pid ${record.pid} from an earlier start ${whyUnverified(config, 'janitor', state)}`;
+  const psProblem = toolProblem('ps');
+  if (psProblem) return `janitor watcher not started: ${psProblem}`;
   return `janitor watcher started (pid ${startDetached(config, 'janitor')})`;
 };
 
+// A server or janitor started inside a command sandbox inherits it: git and ps fail for as long as they live, and on Linux the port
+// opens in the sandbox's own network, where no browser reaches it. Better to start nothing and say why; the user decides.
+// (A machine with no ps at all is not a sandbox.)
+const sandboxBlocks = () => {
+  if (process.platform === 'linux' && process.env.SANDBOX_RUNTIME) return true;
+  try { execFileSync('ps', ['-p', String(process.pid)], { timeout: 5000, stdio: 'ignore' }); return false; }
+  catch (e) { return e.code === 'EPERM' || e.code === 'EACCES'; }
+};
+const refuseInSandbox = () => {
+  if (sandboxBlocks()) throw new ControlError('blocked by the command sandbox: the server and the janitor need ps, lsof, git and a port the browser can reach, for as long as they run. Nothing was started or stopped. Ask the user to approve running this command outside the sandbox.');
+};
+
+// One line when the folder has no git history to work with: everything else still runs.
+const gitNote = (dir) => { const why = gitProblem(dir); return why ? `note: ${why}: gates name no commit, and tasks show no branches or merges` : ''; };
+
+// Why this command acts on another project than the folder's; nothing for a session that is not bound.
+const boundLines = (config) => (bindingUnknown(sessionIdIn()) ? [`session:  ${bindingUnknown(sessionIdIn())}`] : config.bound ? [`session:  bound to this monitor since ${config.bound.at}, because the user asked for it, instead of the monitor of the session's folder (\`${cliCommand('unbind')}\` undoes it)`] : []);
+
 const start = async (config) => {
-  console.log(`project ${config.name} (${config.root})`);
+  refuseInSandbox();
+  console.log([`project ${config.name} (${config.root})`, ...boundLines(config)].join('\n'));
   console.log(await startServer(config));
   console.log(startJanitor(config));
   console.log(`monitor: http://127.0.0.1:${config.port}`);
   const browserLine = launchLine(config);
   if (browserLine) console.log(browserLine);
-  console.log('button watcher: run `agentdesk watch --once` with Bash run_in_background (it must print into this session); run it again after each batch');
+  const noGit = gitNote(config.repo);
+  if (noGit) console.log(noGit);
+  console.log(`button watcher: run \`${cliCommand('watch --once')}\` with Bash run_in_background (it must print into this session); run it again after each batch`);
+  if (isTakeoverPending(config)) console.log(TAKEOVER_LINE);
 };
 
 // Processes that listen on the port (lsof), [] when lsof is blocked or nothing listens.
@@ -174,14 +237,20 @@ const waitPortFree = async (port, ms) => {
 // between the shell and node. What is killed: the answering pid and the port's listeners, each only if its command names
 // server.js (the listeners other than the answering pid must also run in this root), plus a wrapper parent whose command
 // names server.js and runs in this root. Anything else is never signalled. Then it waits until the port is free.
+// Both stop functions return { ok, line }; ok is false when something of this project was left running.
 const stopServer = async (config) => {
   const who = await askPort(config.port);
-  if (!who) { fs.rmSync(pidFile(config, 'server'), { force: true }); return 'server: not running'; }
-  if (who === 'other' || path.resolve(who.root) !== config.root) return `server: port ${config.port} is used by ${describeOccupant(who)}, not this project; nothing was stopped`;
+  if (!who) {
+    if (serviceRecord(config, 'server').state === 'elsewhere') return { ok: true, line: 'server: not running here; it was last started in another container or sandbox: if it still runs, stop it there' };
+    fs.rmSync(pidFile(config, 'server'), { force: true });
+    return { ok: true, line: 'server: not running' };
+  }
+  if (who === 'other' || path.resolve(who.root) !== config.root) return { ok: true, line: `server: port ${config.port} is used by ${describeOccupant(who)}, not this project; nothing was stopped` };
+  if (who.pidSpace && who.pidSpace !== pidSpace()) return { ok: false, line: `server: NOT stopped, it still answers on port ${config.port}: it runs in another container or sandbox (pid ${who.pid} there), so stop it where it was started` };
   const targets = new Set();
   if (Number.isInteger(who.pid) && who.pid > 0 && isServerProcess(who.pid, config.root, { checkCwd: false })) targets.add(who.pid);
   for (const pid of listenersOn(config.port)) if (isServerProcess(pid, config.root, { checkCwd: true })) targets.add(pid);
-  if (!targets.size) return `server: answers on port ${config.port} as pid ${who.pid} but that process cannot be verified (ps or lsof gave no answer: run this outside the sandbox); nothing was stopped`;
+  if (!targets.size) return { ok: false, line: `server: NOT stopped, it still answers on port ${config.port} (pid ${who.pid}): ${toolProblem('ps') || `\`ps\` does not show that process as this monitor's server; if a sandbox hides it, ask the user to approve running this command outside it`}` };
   const wrappers = new Set();
   for (const pid of targets) {
     const parent = parentOf(pid);
@@ -193,20 +262,28 @@ const stopServer = async (config) => {
   if (!free) { for (const pid of all) signal(pid, 'SIGKILL'); free = await waitPortFree(config.port, 3000); }
   if (!free) throw new ControlError(`server: sent stop to pid ${all.join(', ')} but port ${config.port} is still in use`);
   fs.rmSync(pidFile(config, 'server'), { force: true });
-  return `server: stopped (pid ${all.join(', ')})`;
+  return { ok: true, line: `server: stopped (pid ${all.join(', ')})` };
 };
 
 const stopJanitor = (config) => {
   const { record, state } = serviceRecord(config, 'janitor');
-  if (state === 'unknown') return `janitor: pid ${record.pid} ${UNVERIFIED}; nothing was stopped`;
-  if (state !== 'running') { fs.rmSync(pidFile(config, 'janitor'), { force: true }); return 'janitor: not running'; }
-  // (state 'unknown' returned above: an unverifiable record is never signalled and its pid file is kept)
+  if (state === 'unknown' || state === 'elsewhere') return { ok: false, line: `janitor: NOT stopped, pid ${record.pid} ${whyUnverified(config, 'janitor', state)}` };
+  if (state !== 'running') { fs.rmSync(pidFile(config, 'janitor'), { force: true }); return { ok: true, line: 'janitor: not running' }; }
+  // (an unverifiable record returned above: it is never signalled and its pid file is kept)
   process.kill(record.pid, 'SIGTERM');
   fs.rmSync(pidFile(config, 'janitor'), { force: true });
-  return `janitor: stopped (pid ${record.pid})`;
+  return { ok: true, line: `janitor: stopped (pid ${record.pid})` };
 };
 
-const stop = async (config) => { console.log(await stopServer(config)); console.log(stopJanitor(config)); };
+// What could not be stopped makes the command fail: a script (or a person who reads only the exit code) must not take it for stopped.
+const stop = async (config, { saysBound = true } = {}) => {
+  if (saysBound) for (const line of boundLines(config)) console.log(line);
+  const server = await stopServer(config);
+  const janitor = stopJanitor(config);
+  for (const { ok, line } of [server, janitor]) (ok ? console.log : console.error)(line);
+  if (!server.ok || !janitor.ok) process.exitCode = 1;
+  return { serverStopped: server.ok };
+};
 
 const STATE_READY_TIMEOUT_MS = 20000;
 const stateAnswers = (port) => new Promise((resolve) => {
@@ -217,7 +294,12 @@ const stateAnswers = (port) => new Promise((resolve) => {
 
 // stop + start, then wait until /api/state answers 200 (the new server code is really serving).
 const restart = async (config) => {
-  await stop(config);
+  refuseInSandbox(); // before the stop: a refused restart must leave the running server alone
+  const locks = path.join(config.stateDir, 'locks');
+  const gates = liveGateHolders(locks);
+  if (gates.length) throw new ControlError(`not restarted: a gate is running (${gates.map((gate) => `${gate.id}, pid ${gate.pid}${gate.elsewhere ? ' in another container or sandbox' : ''}`).join('; ')}). Nothing was stopped; restart when it has finished. Its lock is in ${locks}`);
+  const { serverStopped } = await stop(config, { saysBound: false }); // the start below says it
+  if (!serverStopped) throw new ControlError('not restarted: the old server is still the one that serves');
   await start(config);
   const deadline = Date.now() + STATE_READY_TIMEOUT_MS;
   while (Date.now() < deadline) { if (await stateAnswers(config.port)) { console.log('server: ready (/api/state 200)'); return; } await sleep(300); }
@@ -238,25 +320,75 @@ const requestLines = (config) => {
 
 const status = async (config) => {
   const who = await askPort(config.port);
+  const isOurs = Boolean(who) && who !== 'other' && path.resolve(who.root) === config.root;
+  const old = isOurs ? await oldServerLine(config, who) : '';
   const serverLine = !who ? 'not running'
-    : who !== 'other' && path.resolve(who.root) === config.root ? `running (pid ${who.pid})`
+    : isOurs ? `running (pid ${who.pid})`
       : `PORT CONFLICT: ${config.port} is used by ${describeOccupant(who)}`;
   const janitor = serviceRecord(config, 'janitor');
-  const janitorLine = janitor.state === 'running' ? `running (pid ${janitor.record.pid})`
-    : janitor.state === 'unknown' ? `pid ${janitor.record.pid} ${UNVERIFIED}` : 'not started by `agentdesk start`';
+  const janitorOn = config.janitor.enabled;
+  const janitorLine = janitor.state === 'running' ? `running (pid ${janitor.record.pid})${janitorOn ? '' : `, but janitor.enabled is now false: \`${cliCommand('start')}\` stops it`}`
+    : janitor.state === 'unknown' || janitor.state === 'elsewhere' ? `pid ${janitor.record.pid} ${whyUnverified(config, 'janitor', janitor.state)}` : janitorOn ? 'not started' : JANITOR_OFF;
   console.log([
     `project:  ${config.name}`,
     `root:     ${config.root}`,
+    ...boundLines(config),
     `config:   ${config.file}`,
     `state:    ${config.stateDir}`,
     `url:      http://127.0.0.1:${config.port}`,
     `server:   ${serverLine}`,
+    ...(old ? [`version:  ${old}`] : []),
     `janitor:  ${janitorLine}`,
+    `command:  ${cliCommand('<command>')}`,
     ...requestLines(config),
   ].join('\n'));
   // a script or the owner can tell from the exit code that the page is not there: 2 = not running, 3 = another program on the port
   if (!who) process.exitCode = 2;
   else if (serverLine.startsWith('PORT CONFLICT')) process.exitCode = 3;
+};
+
+// The server's own text, or '' when it gives none (down, an older version, a failure).
+const DIAGNOSTICS_TIMEOUT_MS = 10000;
+const askDiagnostics = async (port) => {
+  try {
+    const response = await fetch(`http://127.0.0.1:${port}/api/diagnostics`, { signal: AbortSignal.timeout(DIAGNOSTICS_TIMEOUT_MS) });
+    const { text } = response.ok ? await response.json() : {};
+    return typeof text === 'string' ? text : '';
+  } catch { return ''; }
+};
+// The titles of the tasks, drafts and decisions, archived ones too.
+const MAX_CARD_BYTES = 1024 * 1024;
+const MAX_TITLE = 200;
+const backlogTitles = (backlogDir) => ['tasks', 'drafts', 'decisions', 'completed', 'archive/tasks', 'archive/drafts', 'archive/decisions'].flatMap((folder) => {
+  const dir = path.join(backlogDir, folder);
+  let files = [];
+  try { files = fs.readdirSync(dir).filter((name) => name.endsWith('.md')); } catch { return []; }
+  return files.map((name) => {
+    const file = path.join(dir, name);
+    try {
+      const stat = fs.statSync(file);
+      if (!stat.isFile() || stat.size > MAX_CARD_BYTES) return '';
+      return String(parseFrontmatter(fs.readFileSync(file, 'utf8')).title || '').slice(0, MAX_TITLE);
+    } catch { return ''; }
+  });
+});
+// Titles, branch and agent names, for taking them out of the error messages; whatever cannot be read is left out.
+const projectWords = (config) => {
+  const read = (work) => { try { return work(); } catch { return []; } };
+  return [
+    ...read(() => execFileSync('git', ['for-each-ref', '--format=%(refname:short)'], { cwd: config.repo, encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] }).split('\n')),
+    ...read(() => Object.values(JSON.parse(fs.readFileSync(path.join(config.stateDir, 'agents.json'), 'utf8'))).flatMap((agent) => (agent ? [agent.id, agent.note, agent.step] : []))),
+    ...backlogTitles(config.backlogDir),
+    ...config.remoteHosts,
+  ];
+};
+const diagnostics = async (config) => {
+  const who = await askPort(config.port);
+  const isOurs = Boolean(who) && who !== 'other' && path.resolve(who.root) === config.root;
+  const text = isOurs ? await askDiagnostics(config.port) : '';
+  if (text) { console.log(text); return; }
+  const portState = !who ? 'free' : isOurs ? 'this project\'s server answers, without diagnostics' : who === 'other' ? 'another program' : 'the monitor of another project';
+  console.log(offlineText({ config, processState: serviceRecord(config, 'server').state, portState, names: projectWords(config) }));
 };
 
 const readFlags = (argv) => {
@@ -318,13 +450,31 @@ const launchLine = (config) => {
   return `browser pane: ${launch.changed ? 'added' : 'has'} the "${launch.name}" entry in ${LAUNCH_RELATIVE_PATH} (Claude desktop app: open it beside the chat)`;
 };
 
+// A project that has history gets the marker that asks the first session to record it (lib/takeover.js); a new one gets one quiet line.
+// The setup is done by now, so nothing here may fail it.
+const noteExistingWork = () => {
+  try {
+    const config = loadConfig({ cwd: process.cwd(), env: {} });
+    const facts = survey(config);
+    if (!hasHistory(facts)) return 'existing work: none found, the page starts empty';
+    setTakeover(config, 'pending');
+    return `existing work: ${countsOf(facts).join(', ') || `${facts.commits} commits, nothing open`} (not on the page yet; Claude records it after /agentdesk:start)`;
+  } catch (e) { return `existing work: could not be looked at (${e.message})`; }
+};
+
+// Said, never written: the settings are the user's.
+const permissionLines = () => [
+  'optional: Claude Code asks before Claude uses the monitor\'s tools and before it waits for your clicks again. To allow only these two, add to .claude/settings.local.json (the second rule names this version: after an update, change the version in it, or Claude Code asks about the wait again):',
+  `  ${JSON.stringify({ permissions: { allow: allowRules() } })}`,
+].join('\n');
+
 const init = async (argv) => {
   const flags = readFlags(argv);
   const port = Number(flags.port);
-  if (!flags.name || !Number.isInteger(port)) throw new ControlError('usage: agentdesk init --name <name> --port <port> [--repo <dir>] [--title "<title>"] [--language ar|en]');
+  if (!flags.name || !Number.isInteger(port)) throw new ControlError(`usage: ${cliCommand('init --name <name> --port <port> [--repo <dir>] [--title "<title>"] [--language ar|en]')}`);
   if (flags.language !== undefined && !['ar', 'en'].includes(flags.language)) throw new ControlError('--language must be ar or en');
   const file = path.join(process.cwd(), CONFIG_RELATIVE_PATH);
-  if (fs.existsSync(file)) throw new ControlError(`${file} already exists`);
+  if (fs.existsSync(file)) throw new ControlError(`this project is set up already (${file}). Run /agentdesk:start in a session, or ${cliCommand('start')}. To change the port or the name, edit that file.`);
   if (isTooWideRoot(path.resolve(process.cwd()))) throw new ControlError('a monitor project cannot be the home folder or the disk root: every folder and process below would belong to it. Run init inside the project folder.');
   const parentConfig = findConfigFile(process.cwd());
   if (parentConfig) throw new ControlError(`this folder already belongs to the monitor project at ${parentConfig}; a project inside a project would share its agents`);
@@ -336,23 +486,26 @@ const init = async (argv) => {
   const usedBy = who ? describeOccupant(who) : taken.has(port) ? `the monitor config ${taken.get(port)} (not running now)` : '';
   if (usedBy) {
     const free = await suggestPort(port, taken);
-    throw new ControlError(`port ${port} is already used by ${usedBy}; each project needs its own port. ${free ? `Port ${free} is free: agentdesk init --name ${flags.name} --port ${free}` : 'Pick another port.'}`);
+    throw new ControlError(`port ${port} is already used by ${usedBy}; each project needs its own port. ${free ? `Port ${free} is free: run init again with --port ${free}` : 'Pick another port.'}`);
   }
   const raw = { name: flags.name, ...(flags.title ? { title: flags.title } : {}), port, language: flags.language || 'en', repo: flags.repo || '.', stateDir: '.monitor/state', gate: { lanes: { full: { command: 'npm test' } } } };
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, `${JSON.stringify(raw, null, 2)}\n`, { flag: 'wx' });
   const browserLine = launchLine({ root: process.cwd(), port, openInBrowser: true });
-  console.log(`created ${file}\n${browserLine}\nstate will live in ${path.join(process.cwd(), '.monitor')} (add .monitor/ to .gitignore)\nnext: agentdesk start`);
+  const noGit = gitNote(path.resolve(process.cwd(), raw.repo));
+  if (noGit) console.log(noGit);
+  console.log(`created ${file}\n${browserLine}\n${noteExistingWork()}\nstate will live in ${path.join(process.cwd(), '.monitor')} (add .monitor/ to .gitignore)\nnext: /agentdesk:start in a session, or ${cliCommand('start')}\n${permissionLines()}`);
 };
 
 const main = async () => {
   const [verb, ...rest] = process.argv.slice(2);
   if (verb === 'init') return init(rest);
-  if (!['start', 'stop', 'restart', 'status'].includes(verb)) throw new ControlError('usage: control.js start|stop|restart|status|init');
+  if (!['start', 'stop', 'restart', 'status', 'diagnostics'].includes(verb)) throw new ControlError('usage: control.js start|stop|restart|status|diagnostics|init');
   const config = loadConfig();
   if (verb === 'start') return start(config);
   if (verb === 'stop') return stop(config);
   if (verb === 'restart') return restart(config);
+  if (verb === 'diagnostics') { sayBindingUnknown('agentdesk'); return diagnostics(config); }
   return status(config);
 };
 
@@ -360,6 +513,6 @@ module.exports = { recordState, findConfigBelow };
 
 if (require.main === module) main().catch((e) => {
   if (!(e instanceof ControlError) && !(e instanceof MonitorConfigError)) throw e;
-  console.error(`agentdesk: ${e.message}`);
+  console.error(`agentdesk: ${e.message}${bindingHint(e)}`);
   process.exit(1);
 });

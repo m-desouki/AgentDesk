@@ -1,8 +1,9 @@
 // What a hook says when the project's .claude/monitor.json exists but cannot be used (not JSON, a bad field). Before 0.2.42
 // such a file switched every hook off without a word: hooks.log lives in the state folder the broken file names, so the
-// failure was written nowhere, and the coordinator recorded nothing for hours without knowing why. No dependencies.
+// failure was written nowhere, and the coordinator recorded nothing for hours without knowing why. No outside dependencies.
 const { MonitorConfigError } = require('./config');
 const { redact } = require('./redact');
+const { cliCommand, bindingWays } = require('./cli-command');
 
 const MAX_REASON = 300;
 
@@ -15,7 +16,7 @@ const brokenConfigReason = (error) => {
   return chars.length > MAX_REASON ? `${chars.slice(0, MAX_REASON - 1).join('')}…` : chars.join('');
 };
 
-const brokenConfigText = (error) => `AgentDesk: this project's .claude/monitor.json is broken, so the monitor records nothing (no agent rows, no job rows, no reminders) until it is fixed: ${brokenConfigReason(error)}. Tell the owner, or fix the file and check it with \`agentdesk status\`.`;
+const brokenConfigText = (error) => (error.code === 'BINDING' ? `AgentDesk: ${brokenConfigReason(error)}. Nothing of this session is recorded on any monitor until that is settled (it was not moved to another one by itself). Tell the owner. ${bindingWays()}.` : `AgentDesk: this project's .claude/monitor.json is broken, so the monitor records nothing (no agent rows, no job rows, no reminders) until it is fixed: ${brokenConfigReason(error)}. Tell the owner, or fix the file and check it with \`${cliCommand('status')}\`.`);
 
 // stderr: the harness keeps it in its debug log; the hook still exits 0 and never blocks.
 const reportBrokenConfig = (hookName, eventName, error) => {

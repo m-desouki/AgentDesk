@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { quietPort } = require('./helpers');
 const { spawnSync } = require('child_process');
 const { latestRequests, splitOpenRequests, STALE_HINT } = require('../plugin/monitor/lib/open-requests');
 const { loadConfig, MonitorConfigError } = require('../plugin/monitor/lib/config');
@@ -58,7 +59,7 @@ test('monitor_status over MCP separates openRequests from staleRequests', () => 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stale-mcp-'));
   fs.mkdirSync(path.join(dir, '.claude'));
   fs.mkdirSync(path.join(dir, '.monitor', 'state'), { recursive: true });
-  fs.writeFileSync(path.join(dir, '.claude', 'monitor.json'), JSON.stringify({ name: 'p', port: 6478 }));
+  fs.writeFileSync(path.join(dir, '.claude', 'monitor.json'), JSON.stringify({ name: 'p', port: quietPort() }));
   fs.writeFileSync(path.join(dir, '.monitor', 'state', 'requests.jsonl'), `${lines([
     { id: 'n', type: 't', status: 'pending', createdAt: new Date().toISOString() },
     { id: 'o', type: 't', status: 'picked', createdAt: hoursAgo(40), at: hoursAgo(30) },

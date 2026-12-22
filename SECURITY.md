@@ -24,7 +24,17 @@ So keep anything irreversible or costly behind your own typed words in the chat,
 
 ## What is stored and sent
 
-Everything is stored in plain files inside the project folder (the state and archive folders). None of it is sent anywhere: AgentDesk has no telemetry and no update check. It uses the network by itself in two places only. A problem report reaches GitHub only when you press its button, and is published only when you press Submit there. The connection icon sends one ICMP `ping` to 1.1.1.1 every 10 seconds, which carries no project data (`"net": false` in the project's config turns it off). The optional example map page loads a map library and map tiles in your browser if you choose to serve it.
+Everything is stored in plain files inside the project folder (the state and archive folders). The one exception is `~/.agentdesk`, written only after you first bind a session to another project's monitor (from then on every session start notes its session id and process number there, and a session's record is deleted after 90 days without use): it is outside every project so that a cloned repository cannot redirect a session, and a record that is a link or that another user could write is refused. None of it is sent anywhere: AgentDesk has no telemetry and no update check. It uses the network by itself in two places only. A problem report reaches GitHub only when you press its button, and is published only when you press Submit there. The diagnostics of a report are not part of that link: they stay folded until you press Show, and leave the page only when you copy them. The connection icon sends one ICMP `ping` to 1.1.1.1 every 10 seconds, which carries no project data (`"net": false` in the project's config turns it off). The optional example map page loads a map library and map tiles in your browser if you choose to serve it.
+
+## What it stops and removes
+
+The janitor ends processes and removes git worktrees without asking each time, with your user's rights. It acts only on processes of your user that it can tie to the project, by their folder, their command line, a live parent process or its own record; it sends SIGTERM, and SIGKILL after 10 seconds. It removes a worktree only when it is merged, clean and idle for 2 hours, with git's own checks and never by force. These rules prevent accidents. They are not a boundary: a program running as you can edit the records they read. `"janitor": { "enabled": false }` in `.claude/monitor.json`, then `/agentdesk:start`, turns it off. The exact rules, the preview and the log are in [docs/JANITOR.md](docs/JANITOR.md).
+
+## The diagnostics of a problem report
+
+`GET /api/diagnostics`, the report window and the command `node "<plugin folder>/cli/agentdesk.js" diagnostics` give the same text. It is meant to be pasted in a public issue, so it is built from fixed words: numbers, `TASK-n` ids, and states, roles and models from fixed lists (anything else prints `other`). It holds no titles, notes, agent names, branch names, gate ids, paths or URLs. From Claude Code's newest session transcript it takes two values, the version and where it runs (desktop app or terminal).
+
+The error messages in it are the exception, because they are free text. Quoted text, paths, addresses, emails, values that look like keys, and the names of this project's branches, agents and tasks are replaced. This works by pattern: a private word that stands alone in a message, without quotes, can be missed. Read those lines before you paste. Errors of the page itself carry only their kind, function, line and column.
 
 ## Reporting a vulnerability
 

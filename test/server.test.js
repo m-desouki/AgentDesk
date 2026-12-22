@@ -453,7 +453,7 @@ test('the hand count drops the moment the owner clicks, whatever the coordinator
   const close = (input) => runScript(s.project, 'card.js', ['request-close', JSON.stringify(input)], { env: s.env });
   const requestOf = (target) => s.requestLines().find((line) => line.target === target && line.type);
 
-  assert.deepEqual(await waiting(), { decisions: 3, steps: 3, triage: 1, ideas: 0, ready: 2, count: 7 });
+  assert.deepEqual(await waiting(), { decisions: 3, steps: 3, triage: 1, ideas: 0, count: 7 });
 
   await t.test('a decision option', async () => {
     assert.equal((await s.click({ type: 'decide', target: 'decision-1', choice: 'accepted', note: 'B' })).status, 200);
@@ -478,17 +478,16 @@ test('the hand count drops the moment the owner clicks, whatever the coordinator
     assert.equal((await waiting()).decisions, 1);
   });
 
-  await t.test('start and cancel a task: it leaves ready / triage at once', async () => {
+  await t.test('start and cancel a task: it leaves triage at once', async () => {
     assert.equal((await s.click({ type: 'start_task', target: 'TASK-7' })).status, 200);
-    assert.equal((await waiting()).ready, 1);
     assert.equal((await s.click({ type: 'cancel_task', target: 'TASK-9', note: 'no' })).status, 200);
     assert.equal((await waiting()).triage, 0);
-    assert.deepEqual(await waiting(), { decisions: 1, steps: 1, triage: 0, ideas: 0, ready: 1, count: 2 });
+    assert.deepEqual(await waiting(), { decisions: 1, steps: 1, triage: 0, ideas: 0, count: 2 });
   });
 
   await t.test('the coordinator closing the requests afterwards adds nothing back, and monitor_request_close still works', async () => {
     assert.match(close({ id: requestOf('decision-1').id, status: 'picked', message: 'on it' }).stdout, /marked picked/);
-    assert.deepEqual(await waiting(), { decisions: 1, steps: 1, triage: 0, ideas: 0, ready: 1, count: 2 });
+    assert.deepEqual(await waiting(), { decisions: 1, steps: 1, triage: 0, ideas: 0, count: 2 });
     assert.match(close({ id: requestOf('decision-1').id, status: 'rejected', message: 'cannot' }).stdout, /marked rejected/);
     assert.match(close({ id: requestOf('cf-login').id, status: 'done', message: 'ok' }).stdout, /marked done/);
     assert.match(close({ id: requestOf('TASK-9').id, status: 'rejected', message: 'x' }).stdout, /marked rejected/);
@@ -849,71 +848,6 @@ test('attribution: a task whose commit names a merge holds it, not the task numb
   assert.ok(!rows['TASK-42']?.commit, 'TASK-42 is only numbered in the subject: no merge');
 });
 
-test('the learned values: GET /api/schedule/learned shows them; freeze, unfreeze and reset are confirmed clicks that never touch the history files', async (t) => {
-  const store = {
-    version: 1, learnedAt: '2026-11-28T15:00:00.000Z', shadowStartedAt: '2026-11-20T19:00:00.000Z',
-    durations: { 'build|opus': { value: 9.5, prior: 14.7, n: 101, trusted: true, confidence: 'high', applied: 10.3, drift: null } },
-    impact: { gateFull: { mean: 4.1, sd: 0.1, upper: 4.2, prior: 3.5, n: 954, trusted: true, confidence: 'high', applied: 4.2, drift: null } },
-    success: { opus: { mean: 0.5, sd: 0.07, n: 77, prior: 0.8, trusted: true, confidence: 'high', applied: null, drift: ['week'] } },
-    control: {}, anchors: { 'durations.build|opus': { value: 14.7, at: '2026-11-25T00:00:00.000Z' } }, meta: { load: { b0: 1.3, samples: 50, days: 1 } },
-  };
-  const history = `${JSON.stringify({ at: '2026-11-28T15:00:00.000Z', raw: { 'durations.build|opus': 9.5 } })}\n`;
-  const samples = `${JSON.stringify({ at: '2026-11-28T10:00:00.000Z', one: 3, five: 3, gates: [], agents: {} })}\n`;
-  const s = await startServer({}, { beforeStart: (project) => {
-    fs.mkdirSync(project.stateDir, { recursive: true });
-    fs.writeFileSync(path.join(project.stateDir, 'sched-learned.json'), JSON.stringify(store));
-    fs.writeFileSync(path.join(project.stateDir, 'sched-learned-history.jsonl'), history);
-    fs.writeFileSync(path.join(project.stateDir, 'sched-samples.jsonl'), samples);
-  } });
-  t.after(s.stop);
-  const file = (name) => path.join(s.project.stateDir, name);
-  const learned = async () => { const res = await fetch(`${s.base}/api/schedule/learned?fresh=1`); assert.equal(res.status, 200); return res.json(); };
-
-  const view = await learned();
-  assert.deepEqual([view.durations[0].key, view.durations[0].applied, view.impact[0].key, view.drift.map((d) => d.param).join()], ['build|opus', 10.3, 'gateFull', 'success.opus']);
-  assert.equal(view.frozen, null);
-  assert.ok(view.rules.length >= 8 && view.success.rows.length > 0 && view.weights.length === 6);
-  assert.equal((await fetch(`${s.base}/api/schedule/learned`, { method: 'POST' })).status, 405, 'the GET endpoint changes nothing');
-
-  // refused: a foreign target, an unfreeze while not frozen, no token
-  assert.equal((await s.click({ type: 'learn_freeze', target: 'TASK-1' })).status, 400);
-  const notFrozen = await s.click({ type: 'learn_unfreeze', target: 'learning' });
-  assert.deepEqual([notFrozen.status, (await notFrozen.json()).error], [400, 'learning is not frozen']);
-  assert.equal((await s.click({ type: 'learn_freeze', target: 'learning' }, { Cookie: `agentdesk_token_${s.port}=wrong` })).status, 403);
-  assert.equal(readJson(file('sched-learned.json')).control.frozen, undefined, 'nothing was applied by a refused click');
-
-  const freeze = await s.click({ type: 'learn_freeze', target: 'learning', note: 'checking' });
-  assert.equal(freeze.status, 200);
-  assert.deepEqual([readJson(file('sched-learned.json')).control.frozen.reason, (await learned()).frozen.reason], ['checking', 'checking']);
-  assert.equal(readJson(file('sched-learned.json')).durations['build|opus'].applied, 10.3, 'a freeze keeps the values; suggestions use the priors');
-  assert.equal((await s.click({ type: 'learn_freeze', target: 'learning' })).status, 400, 'already frozen');
-  assert.equal((await s.click({ type: 'learn_unfreeze', target: 'learning' })).status, 200);
-  assert.equal((await learned()).frozen, null);
-
-  assert.equal((await s.click({ type: 'learn_reset', target: 'learning' })).status, 200);
-  const after = readJson(file('sched-learned.json'));
-  assert.deepEqual([Object.keys(after.durations).length, Object.keys(after.anchors).length, after.shadowStartedAt], [0, 0, store.shadowStartedAt], 'every value starts again from its prior');
-  const archived = fs.readdirSync(s.project.stateDir).filter((n) => /^sched-learned-\d{8}\.json$/.test(n));
-  assert.equal(archived.length, 1, 'the old values are archived');
-  assert.equal(readJson(file(archived[0])).durations['build|opus'].applied, 10.3);
-  assert.equal(fs.readFileSync(file('sched-learned-history.jsonl'), 'utf8'), history, 'the history file is never touched');
-  assert.equal(fs.readFileSync(file('sched-samples.jsonl'), 'utf8'), samples);
-
-  // each click is written first (pending), then closed: done when applied
-  const latest = () => { const rows = s.requestLines(); return rows.filter((r) => r.type && r.type.startsWith('learn_')).map((r) => ({ ...r, ...rows.filter((x) => x.id === r.id && !x.type).at(-1) })); };
-  assert.deepEqual(latest().map((r) => `${r.type}:${r.target}:${r.status}`), ['learn_freeze:learning:done', 'learn_unfreeze:learning:done', 'learn_reset:learning:done']);
-
-  // a change that fails for another reason: a 500 with a plain message (no path), and the request is closed as rejected
-  fs.rmSync(file('sched-learned.json'));
-  fs.mkdirSync(file('sched-learned.json'));
-  const broken = await s.click({ type: 'learn_reset', target: 'learning' });
-  const body = await broken.json();
-  assert.deepEqual([broken.status, body.error], [500, 'could not change the learned values']);
-  assert.equal(JSON.stringify(body).includes(s.project.stateDir), false, 'no file path reaches the page');
-  assert.deepEqual(latest().map((r) => r.status), ['done', 'done', 'done', 'rejected']);
-  assert.equal(fs.readFileSync(file('sched-learned-history.jsonl'), 'utf8'), history);
-});
-
 // ---- Reliability of the owner's clicks and of the state files ----
 test('a 2000-character Arabic note reaches requests.jsonl whole, and the watcher prints the click as NEW, not UNVERIFIED', async (t) => {
   const s = await startServer();
@@ -1200,6 +1134,112 @@ test('a task file written with a lowercase id (task-9) keeps its agent row; a de
 
 test('(0.2.43) a lowercase dependency names the task in upper case', () => {
   const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'plugin', 'monitor', 'server.js'), 'utf8');
-  assert.match(src, /data\.dependencies = data\.dependencies\.map\(\(d\) => \(\/\^task-\\d\+\$\/i\.test/);
+  const { parseFrontmatter } = require('../plugin/monitor/lib/frontmatter');
+  assert.deepEqual(parseFrontmatter('---\nid: TASK-1\ndependencies:\n  - task-9\n  - TASK-3\n---\n').dependencies, ['TASK-9', 'TASK-3']);
   assert.match(src, /const STAMP_DIRS = \[[^\]]*DRAFTS_DIR\]/);
+});
+
+test('a card opened again after its click comes back and stays; a click whose write was lost is still applied; also after a restart', async (t) => {
+  const step = (id) => ({ id, title: `Step ${id}`, detail: '', status: 'open', createdAt: '2026-11-19T10:00:00Z' });
+  const s = await startServer({}, { extraFiles: { 'backlog/decisions/decision-4 - Pick-one-4.md': decisionFile(4) }, beforeStart: (project) => {
+    fs.mkdirSync(project.stateDir, { recursive: true });
+    fs.writeFileSync(path.join(project.stateDir, 'user-actions.json'), JSON.stringify({ 'renew-cert': step('renew-cert'), 'open-port': step('open-port') }));
+  } });
+  let server = s.server;
+  t.after(async () => { server.child.kill('SIGTERM'); await server.exited; });
+  const state = async () => (await fetch(`${s.base}/api/state`)).json();
+  const decision = async (n) => (await state()).decisions.find((d) => d.id === `decision-${n}`);
+  const action = async (id) => (await state()).userActions.find((a) => a.id === id);
+  const fileOf = (n) => path.join(s.project.root, 'backlog', 'decisions', `decision-${n} - Pick-one-${n}.md`);
+  const statusInFile = (n) => /^status: (.*)$/m.exec(fs.readFileSync(fileOf(n), 'utf8'))[1];
+  const setStatus = (n, status) => fs.writeFileSync(fileOf(n), fs.readFileSync(fileOf(n), 'utf8').replace(/^status:.*$/m, `status: ${status}`));
+  const card = (verb, input) => runScript(s.project, 'card.js', [verb, JSON.stringify(input)], { env: s.env });
+  const lastRequest = (target) => s.requestLines().filter((line) => line.target === target).pop();
+  const clicked = async (body) => { const res = await s.click(body); assert.equal(res.status, 200, JSON.stringify(await res.clone().json())); };
+  const restart = async (whileDown = () => {}) => {
+    server.child.kill('SIGTERM'); await server.exited;
+    whileDown();
+    server = startScript(s.project, 'server.js', [], { env: s.env });
+    await waitFor(async () => { try { return (await fetch(`${s.base}/api/state`)).ok; } catch { return false; } }, { what: 'the server to answer again', timeoutMs: 15000 });
+  };
+
+  await t.test('a decision: answered, closed, set back to proposed', async () => {
+    await clicked({ type: 'decide', target: 'decision-1', choice: 'accepted' });
+    assert.equal(card('request-close', { id: lastRequest('decision-1').id, status: 'done' }).status, 0);
+    const before = (await state()).ownerWaiting.count;
+    setStatus(1, 'proposed');
+    await waitFor(async () => (await decision(1)).open, { what: 'decision-1 to come back', timeoutMs: 8000 });
+    await sleep(1500);
+    assert.equal(statusInFile(1), 'proposed', 'the old click is not written again');
+    const now = await state();
+    assert.deepEqual([now.decisions.find((d) => d.id === 'decision-1').ownerSettled, now.ownerWaiting.count], [false, before + 1]);
+    assert.equal(now.requests.some((r) => r.target === 'decision-1'), false, 'the old answer is not shown on the reopened card');
+  });
+
+  await t.test('it stays open after a restart, and one reopened while the server was down does too', async () => {
+    await clicked({ type: 'decide', target: 'decision-2', choice: 'rejected' });
+    await restart(() => setStatus(2, 'proposed'));
+    await sleep(1500);
+    assert.deepEqual([statusInFile(1), statusInFile(2)], ['proposed', 'proposed']);
+    assert.deepEqual([(await decision(1)).open, (await decision(2)).open], [true, true]);
+  });
+
+  await t.test('closing the old request does not close the reopened decision, and a new click does', async () => {
+    const old = lastRequest('decision-2');
+    assert.equal(card('request-close', { id: old.id, status: 'picked' }).status, 0);
+    const closed = card('request-close', { id: old.id, status: 'done' });
+    assert.equal(closed.status, 0);
+    assert.match(closed.stdout, /decision-2 was opened again after this click and stays "proposed"/);
+    assert.equal(statusInFile(2), 'proposed');
+    await clicked({ type: 'decide', target: 'decision-1', choice: 'rejected' });
+    assert.equal(statusInFile(1), 'rejected');
+    assert.equal((await decision(1)).open, false);
+  });
+
+  await t.test('reopened while its first request is still open: the new click replaces it', async () => {
+    await clicked({ type: 'decide', target: 'decision-3', choice: 'accepted' });
+    const old = lastRequest('decision-3');
+    setStatus(3, 'proposed');
+    await waitFor(async () => (await decision(3)).open, { what: 'decision-3 to come back', timeoutMs: 8000 });
+    await clicked({ type: 'decide', target: 'decision-3', choice: 'rejected' });
+    const line = s.requestLines().filter((row) => row.id === old.id).pop();
+    assert.equal(line.status, 'superseded');
+    assert.match(line.message, /opened again/);
+    assert.equal(statusInFile(3), 'rejected');
+  });
+
+  await t.test('a lost write is not a reopening: still closed on the page, and written at the next start', async () => {
+    s.failBacklog(true);
+    await clicked({ type: 'decide', target: 'decision-4', choice: 'accepted' });
+    assert.deepEqual([statusInFile(4), (await decision(4)).open], ['proposed', false]);
+    await restart(() => s.failBacklog(false));
+    await waitFor(() => statusInFile(4) === 'accepted', { what: 'the lost answer to be written' });
+    assert.equal((await decision(4)).open, false);
+  });
+
+  await t.test('a step: Done, closed, opened again with the same id', async () => {
+    const before = (await state()).ownerWaiting.steps;
+    await clicked({ type: 'user_done', target: 'renew-cert' });
+    assert.equal(card('request-close', { id: lastRequest('renew-cert').id, status: 'done' }).status, 0);
+    assert.equal((await state()).ownerWaiting.steps, before - 1);
+    assert.match(card('action-open', { id: 'renew-cert', title: 'Step renew-cert' }).stdout, /is open/);
+    await waitFor(async () => (await action('renew-cert'))?.ownerSettled === false, { what: 'the step to come back', timeoutMs: 8000 });
+    assert.equal((await state()).ownerWaiting.steps, before);
+    await restart();
+    assert.equal((await action('renew-cert')).ownerSettled, false);
+    await clicked({ type: 'user_done', target: 'renew-cert' });
+    assert.equal(await action('renew-cert'), undefined, 'a new click settles it again');
+  });
+
+  await t.test('a step handed over (its card is still open) comes back when it is opened again; with no click an edit keeps its age', async () => {
+    const file = path.join(s.project.stateDir, 'user-actions.json');
+    card('action-open', { id: 'open-port', title: 'Step open-port, new words' });
+    assert.equal(readJson(file)['open-port'].createdAt, '2026-11-19T10:00:00Z');
+    await waitFor(async () => /new words/.test((await action('open-port')).title), { what: 'the new title', timeoutMs: 8000 });
+    await clicked({ type: 'delegate_step', target: 'open-port' });
+    assert.equal((await action('open-port')).ownerSettled, true);
+    card('action-open', { id: 'open-port', title: 'Step open-port' });
+    await waitFor(async () => (await action('open-port')).ownerSettled === false, { what: 'the step to come back', timeoutMs: 8000 });
+    await clicked({ type: 'user_done', target: 'open-port' });
+  });
 });

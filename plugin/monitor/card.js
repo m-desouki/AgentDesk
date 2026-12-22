@@ -1,14 +1,16 @@
 #!/usr/bin/env node
 // Cards the owner sees on the monitor, and the answers to the owner's button clicks. One JSON argument per call.
-//   card.js decision     '{"title":"…","summary":"…","options":[{"label":"…","effect":"…"}],"recommend":"…"}'
-//        creates a backlog decision (the "waiting on you" list) and fills its explanation; prints the new id
+//   card.js decision     '{"title":"…","summary":"…","options":[{"label":"…","effect":"…"}],"combinable":false,"recommend":"…"}'
+//        creates a backlog decision (the "waiting on you" list) and fills its explanation; prints the new id.
+//        "combinable": true only when the owner may take all the options together: the card then has an "All" button
 //   card.js details      '{"id":"decision-12","summary":"…","options":[…],"recommend":"…"}'
 //        (re)writes the explanation of an existing decision / task / draft; a DRAFT-n also needs "title" (draft ids are reused)
 //   card.js suggestion-start '{"id":"DRAFT-3","title":"…"}'
 //        work starts on a suggestion: the draft becomes a task (backlog draft promote), so it leaves the suggestions list;
 //        prints the new task id. "title" is optional: when given it must be the draft's title (draft ids are reused)
 //   card.js action-open  '{"id":"renew-cert","title":"…","detail":"…","command":"…","risk":"…","question":false,"delegatable":true,"task":"TASK-12"}'
-//        a step the owner must do by hand (or a question that needs a typed answer)
+//        a step the owner must do by hand (or a question that needs a typed answer). A card the owner already answered is opened
+//        again: it shows as new, and the old click no longer settles it
 //   card.js action-done  '{"id":"renew-cert"}'
 //   card.js request-close '{"id":"<request id>","status":"picked|done|rejected","message":"…"}'
 //        every click gets a closing line: picked when work starts, then done or rejected.
@@ -20,7 +22,8 @@ const { execFileSync } = require('child_process');
 const { updateJson } = require('./lib/safe-write');
 const { closeRequest, RequestError, CLOSING_STATUSES, withLeftOverNote } = require('./lib/requests');
 const { latestRequests } = require('./lib/open-requests');
-const { isClosedStatus, decisionStatus } = require('./lib/decisions');
+const { isClosedStatus, decisionStatus, isApplied, rememberApplied } = require('./lib/decisions');
+const { FINAL_TYPES } = require('./lib/owner-wait');
 const config = require('./lib/config').loadConfigOrExit('card');
 
 const ITEM_ID = /^(TASK-\d{1,6}|DRAFT-\d{1,6}|decision-\d{1,6}|[\w.-]{1,64})$/;
@@ -40,9 +43,12 @@ const requireText = (input, field) => {
 const explanationOf = (input) => {
   const options = input.options === undefined ? [] : input.options;
   if (!Array.isArray(options) || options.some((o) => !o || typeof o.label !== 'string')) throw new CardInputError('"options" must be a list of { label, effect }');
+  for (const option of options) refuseUnknown(option, OPTION_FIELDS, 'an option');
+  if (input.combinable !== undefined && input.combinable !== null && typeof input.combinable !== 'boolean') throw new CardInputError('"combinable" must be true or false');
   return {
     summary: requireText(input, 'summary'),
     options: options.map((o) => ({ label: o.label, effect: String(o.effect || '') })),
+    ...(input.combinable === true ? { combinable: true } : {}),
     recommendation: typeof input.recommend === 'string' ? input.recommend : String(input.recommendation || ''),
     ...(typeof input.title === 'string' && input.title.trim() ? { title: input.title.trim() } : {}),
   };
@@ -97,20 +103,55 @@ const startSuggestion = (input) => {
 // Safety net (docs/KNOWN-ISSUES.md, 8): the server sets a decision's status when the owner clicks. If that write did not
 // happen (an older server, a backlog CLI it could not run), closing the click as done must not leave the decision open.
 // Returns what to add to the note; a decision that is already closed, in any words, is left as it is.
+// One that was opened again after this click was applied stays open (lib/decisions.js tells the two apart).
+const savedRequests = () => {
+  try { return latestRequests(fs.readFileSync(stateFile('requests.jsonl'), 'utf8')); }
+  catch (e) { if (e.code === 'ENOENT') return []; throw e; }
+};
 const settleDecisionOf = (requestId) => {
-  let text = '';
-  try { text = fs.readFileSync(stateFile('requests.jsonl'), 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw e; }
-  const request = latestRequests(text).find((row) => row.id === requestId);
+  const request = savedRequests().find((row) => row.id === requestId);
   if (!request || request.type !== 'decide' || !DECISION_ID.test(String(request.target)) || !['accepted', 'rejected'].includes(request.choice)) return '';
   const status = decisionStatus(config.backlogDir, request.target);
   if (status === null || isClosedStatus(status)) return '';
+  if (isApplied(config.stateDir, request)) return `; ${request.target} was opened again after this click and stays "${status}"`;
   try { backlog(['decision', 'edit', request.target, '-s', request.choice]); }
   catch (e) {
     if (!(e instanceof CardInputError)) throw e;
     throw new CardInputError(`request ${requestId} is marked done, but ${request.target} is still "${status}": ${e.message}. Close it: backlog decision edit ${request.target} -s ${request.choice}`);
   }
+  rememberApplied(config.stateDir, request);
   return `; ${request.target} was still "${status}" and is now ${request.choice}`;
 };
+
+// When a card counts as opened: now, for a new one, a closed one, or one the owner answered since (his click is then older than
+// the card and settles nothing). Any other change of an open card keeps its age.
+const openedAt = (id, current) => {
+  const now = Date.now();
+  if (current?.status !== 'open' || !current.createdAt) return new Date(now).toISOString();
+  const clicks = savedRequests().filter((row) => row.target === id && FINAL_TYPES.has(row.type) && row.status !== 'superseded').map((row) => Date.parse(row.createdAt || '') || 0);
+  const newest = Math.max(0, ...clicks);
+  return newest >= Date.parse(current.createdAt) ? new Date(Math.max(now, newest + 1)).toISOString() : current.createdAt;
+};
+
+// The fields each verb reads. Any other name is refused: a misspelled "options" used to make a card with no choices, without a word.
+const FIELDS = {
+  decision: ['title', 'summary', 'options', 'combinable', 'recommend', 'recommendation'],
+  details: ['id', 'title', 'summary', 'options', 'combinable', 'recommend', 'recommendation'],
+  'suggestion-start': ['id', 'title'],
+  'action-open': ['id', 'title', 'detail', 'command', 'risk', 'question', 'delegatable', 'task'],
+  'action-done': ['id'],
+  'request-close': ['id', 'status', 'message', 'by'],
+};
+const OPTION_FIELDS = ['label', 'effect'];
+const refuseUnknown = (input, known, where) => {
+  const unknown = Object.keys(input).filter((key) => !known.includes(key));
+  if (unknown.length) throw new CardInputError(`${where} has no field ${unknown.map((key) => JSON.stringify(key.slice(0, 40))).join(', ')}; it has ${known.join(', ')}`);
+};
+const usageText = () => [
+  `usage: card.js <${Object.keys(VERBS).join('|')}> '<json>'`,
+  ...Object.entries(FIELDS).map(([verb, fields]) => `  ${verb}: ${fields.filter((field) => field !== 'recommendation').join(', ')}`),
+  '  options is a list of { "label": "…", "effect": "…" }',
+].join('\n');
 
 const VERBS = {
   decision: (input) => {
@@ -134,7 +175,7 @@ const VERBS = {
       actions[id] = {
         id, title, detail: String(input.detail || ''), command: String(input.command || ''), risk: String(input.risk || ''),
         ...(input.question ? { kind: 'question' } : {}), ...(/^TASK-\d{1,6}$/i.test(String(input.task || '')) ? { task: String(input.task).toUpperCase() } : {}), delegatable: input.delegatable !== false, status: 'open',
-        createdAt: (actions[id]?.status === 'open' && actions[id].createdAt) || new Date().toISOString(), // a closed card opened again is new
+        createdAt: openedAt(id, actions[id]),
       };
     });
     return `user action ${id} is open`;
@@ -163,10 +204,11 @@ const VERBS = {
 
 const main = () => {
   const [verb, json] = process.argv.slice(2);
-  if (!VERBS[verb]) throw new CardInputError(`usage: card.js <${Object.keys(VERBS).join('|')}> '<json>'`);
+  if (!VERBS[verb]) throw new CardInputError(usageText());
   let input;
   try { input = JSON.parse(json || ''); } catch { throw new CardInputError('the argument must be one JSON object'); }
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new CardInputError('the argument must be one JSON object');
+  refuseUnknown(input, FIELDS[verb], `card ${verb}`);
   console.log(`card: ${VERBS[verb](input)}`);
 };
 

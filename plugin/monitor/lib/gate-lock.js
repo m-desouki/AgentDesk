@@ -2,15 +2,16 @@
 // Two gates in the same checkout share `.next`, the dev-server lock and fixed ports, and two gates with the same id share
 // state/logs/<ID>.log and the checks.json record. Two MAIN gates in one checkout made each other's browser tests fail.
 //
-// A lock is a file created with O_EXCL (atomic on a local disk) that holds { pid, procStart, task, target, at }.
+// A lock is a file created with O_EXCL (atomic on a local disk) that holds { pid, space, procStart, task, target, at }.
 // It is stale when its pid is gone, or the pid now belongs to another process (different start time), or the file stayed
 // unreadable for more than a few seconds (the holder died between create and write).
+// A pid from another container or sandbox (its `space` is not ours) cannot be judged from here: such a lock goes stale by age only.
 // Breaking a stale lock happens under a second short-lived file (`<lock>.break`), and the lock is re-read under it. Without that,
 // two waiters that both saw the same dead holder could each unlink, and the slower one would remove the faster one's fresh lock.
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { sleep, procStart, pidAlive, inspectPids, readHolder, breakStale: breakIfStale, tryCreate } = require('./file-lock');
+const { sleep, procStart, pidAlive, inspectPids, readHolder, breakStale: breakIfStale, tryCreate, pidSpace, pidIsLocal } = require('./file-lock');
 
 // Resolved on first use, so the pure helpers (and their tests) work without a project config.
 let defaultDir = '';
@@ -20,13 +21,15 @@ const UNREADABLE_GRACE_MS = 5000;
 // itself after gate.timeoutSeconds), so a lock older than this with an unverifiable holder is stale instead of blocking for ever.
 const MAX_UNVERIFIED_HOLD_MS = 3 * 3600 * 1000;
 
-// Is the process that wrote this lock still the one running? Unknown (ps blocked) counts as alive, never steal on a guess,
+// Is the process that wrote this lock still the one running? Unknown (ps blocked, another container or sandbox) counts as alive, never steal on a guess,
 // until the lock is older than any gate can be.
 const holderAlive = (holder, { alive = pidAlive, startOf = procStart, now = Date.now(), maxUnverifiedMs = MAX_UNVERIFIED_HOLD_MS } = {}) => {
   if (!Number.isInteger(holder.pid) || holder.pid <= 0) return false;
-  if (!alive(holder.pid)) return false;
-  const startNow = startOf(holder.pid);
-  if (startNow) return !holder.procStart || startNow === holder.procStart;
+  if (pidIsLocal(holder)) {
+    if (!alive(holder.pid)) return false;
+    const startNow = startOf(holder.pid);
+    if (startNow) return !holder.procStart || startNow === holder.procStart;
+  }
   const heldMs = now - Date.parse(holder.at || '');
   return !(heldMs > maxUnverifiedMs);
 };
@@ -50,7 +53,7 @@ const dirLockName = (target) => {
 const acquire = (name, { dir = defaultLocksDir(), info = {}, waitMs = 0, pollMs = 1000, onWait = () => {}, pid = process.pid, probes = undefined } = {}) => {
   const file = lockFile(name, dir);
   fs.mkdirSync(dir, { recursive: true });
-  const body = `${JSON.stringify({ pid, procStart: (probes?.startOf || procStart)(pid), at: new Date().toISOString(), ...info })}\n`;
+  const body = `${JSON.stringify({ pid, space: pidSpace(), procStart: (probes?.startOf || procStart)(pid), at: new Date().toISOString(), ...info })}\n`;
   const started = Date.now();
   let toldFor = '';
   for (;;) {
@@ -69,7 +72,7 @@ const acquire = (name, { dir = defaultLocksDir(), info = {}, waitMs = 0, pollMs 
 const release = (name, { dir = defaultLocksDir(), pid = process.pid } = {}) => {
   const file = lockFile(name, dir);
   const state = readHolder(file);
-  if (!state.holder || state.holder.pid !== pid) return false;
+  if (!state.holder || state.holder.pid !== pid || state.holder.space !== pidSpace()) return false;
   try { fs.unlinkSync(file); return true; } catch (e) { if (e.code === 'ENOENT') return false; throw e; }
 };
 
@@ -79,6 +82,7 @@ const release = (name, { dir = defaultLocksDir(), pid = process.pid } = {}) => {
 // are checked with ONE `ps` call (start time and command line): the start time must match the one stored in the lock, and an old
 // lock without a stored start time must belong to a process whose command line looks like a verify.js run.
 // When ps cannot answer (sandbox), the pid is trusted: never hide a real gate on a guess.
+// A gate in another container or sandbox is listed with elsewhere: true (until its lock is too old): its pid means nothing here.
 const ID_LOCK = /^id-(.+)\.lock$/;
 const GATE_COMMAND = /\bverify(?:\.next)?\.js\b/;
 // Same pid, same process? `info` is undefined when ps gave nothing for it.
@@ -92,15 +96,19 @@ const liveGateHolders = (dir = defaultLocksDir(), { alive = pidAlive, inspect = 
   let names = [];
   try { names = fs.readdirSync(dir); } catch (e) { if (e.code !== 'ENOENT') throw e; }
   const candidates = [];
+  const elsewhere = [];
+  const idOf = (holder, name) => String(holder.task || ID_LOCK.exec(name)[1]);
   for (const name of names) {
     if (!ID_LOCK.test(name)) continue;
     const { holder } = readHolder(path.join(dir, name));
-    if (holder && Number.isInteger(holder.pid) && holder.pid > 0 && alive(holder.pid)) candidates.push({ holder, name });
+    if (!holder || !Number.isInteger(holder.pid) || holder.pid <= 0) continue;
+    if (!pidIsLocal(holder)) { if (holderAlive(holder)) elsewhere.push({ pid: holder.pid, id: idOf(holder, name), elsewhere: true }); }
+    else if (alive(holder.pid)) candidates.push({ holder, name });
   }
   const info = inspect([...new Set(candidates.map((c) => c.holder.pid))]);
-  return candidates
+  return [...candidates
     .filter(({ holder }) => sameProcess(holder, info.get(holder.pid)))
-    .map(({ holder, name }) => ({ pid: holder.pid, id: String(holder.task || ID_LOCK.exec(name)[1]) }));
+    .map(({ holder, name }) => ({ pid: holder.pid, id: idOf(holder, name) })), ...elsewhere];
 };
 
 // Live holders of the locks whose names start with `prefix` (the browser-<id> share locks). A stale one (dead pid) is left
@@ -116,4 +124,4 @@ const liveHolders = (prefix, { dir = defaultLocksDir(), probes = undefined } = {
     .map(({ name, state }) => ({ name, ...state.holder }));
 };
 
-module.exports = { liveHolders, inspectPids, procStart, pidAlive, MAX_UNVERIFIED_HOLD_MS, liveGateHolders, acquire, release, dirLockName, lockFile, holderAlive, readHolder, defaultLocksDir };
+module.exports = { liveHolders, pidSpace, pidIsLocal, inspectPids, procStart, pidAlive, MAX_UNVERIFIED_HOLD_MS, liveGateHolders, acquire, release, dirLockName, lockFile, holderAlive, readHolder, defaultLocksDir };

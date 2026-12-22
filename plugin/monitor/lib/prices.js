@@ -1,4 +1,4 @@
-// List prices of the Claude API, for the cost estimate in the usage panel, `agentdesk usage` and the monitor_usage tool.
+// List prices of the Claude API, for the cost estimate in the usage panel, the CLI's `usage` and the monitor_usage tool.
 //
 // This is the one table to edit when prices change. Every number is US dollars per million tokens, copied from Anthropic's
 // pricing page (the "Model pricing" table) on the date below. Nothing is downloaded; update the table and the date by hand.

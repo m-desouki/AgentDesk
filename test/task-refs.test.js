@@ -73,3 +73,13 @@ test('a task\'s own commit claims its merge, whatever the subject says; that tas
   ];
   assert.deepEqual(claimMerges(merges, tasks).map((m) => m.backlogId), ['TASK-755', 'TASK-754', ''], 'the last merge names TASK-754, which already holds another commit');
 });
+
+test('a created_date without a zone is UTC, whatever zone the machine is in', () => {
+  const lib = require('path').join(__dirname, '..', 'plugin', 'monitor', 'lib');
+  const script = `const { mergeFitsTask } = require('./task-refs'); const { suggestionSettled } = require('./owner-wait');
+    const fits = (date) => mergeFitsTask({ date }, { created_date: '2026-11-28 15:00' });
+    const settled = (createdAt) => suggestionSettled({ created_date: '2026-11-28 15:00' }, { type: 'dismiss_suggestion', status: 'done', createdAt }, { now: Date.parse('2026-11-28T18:00:00Z'), staleAfterMs: 1e12 });
+    console.log(JSON.stringify([fits('2026-11-28T14:59:00Z'), fits('2026-11-28T15:01:00Z'), settled('2026-11-28T14:59:00Z'), settled('2026-11-28T15:01:00Z')]))`;
+  for (const TZ of ['UTC', 'America/New_York', 'Asia/Tokyo'])
+    assert.deepEqual(JSON.parse(require('child_process').execFileSync(process.execPath, ['-e', script], { cwd: lib, encoding: 'utf8', env: { ...process.env, TZ } })), [false, true, false, true], TZ);
+});

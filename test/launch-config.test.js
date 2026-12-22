@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const net = require('net');
 const path = require('path');
-const { PLUGIN_DIR, tmpDir, makeProject, projectEnv, runScript } = require('./helpers');
+const { CLI_FILE, PLUGIN_DIR, tmpDir, makeProject, projectEnv, runScript } = require('./helpers');
 const { ensureLaunchEntry, findLaunchEntry } = require('../plugin/monitor/lib/launch-config');
 
 const launchFile = (root) => path.join(root, '.claude', 'launch.json');
@@ -80,7 +80,7 @@ const freePort = () => new Promise((resolve) => { const s = net.createServer(); 
 test('init adds the entry; "openInBrowser": false keeps the session note and the entry out', async () => {
   const root = tmpDir();
   const port = await freePort();
-  const made = runScript({ root }, path.join(PLUGIN_DIR, 'bin', 'agentdesk'), ['init', '--name', 'demo', '--port', String(port)]);
+  const made = runScript({ root }, CLI_FILE, ['init', '--name', 'demo', '--port', String(port)]);
   assert.equal(made.status, 0, made.stderr);
   assert.match(made.stdout, /browser pane: added the "monitor" entry/);
   assert.equal(readLaunch(root).configurations[0].url, `http://127.0.0.1:${port}`);

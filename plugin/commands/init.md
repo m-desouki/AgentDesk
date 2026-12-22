@@ -1,13 +1,15 @@
 ---
 description: "Type /agentdesk:init my-app 6400 (name, port) - only once"
 argument-hint: <name> <port>
-allowed-tools: Bash(agentdesk init *), Bash(node "${CLAUDE_PLUGIN_ROOT}/bin/agentdesk" init *)
+allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/cli/agentdesk.js" init *)
 ---
 
 Arguments: $ARGUMENTS (project name, then port).
 
 1. If either is missing, ask the user for it. The port must be one no other project's monitor uses (ask; do not guess).
-2. From the project root, run `agentdesk init --name <name> --port <port> --language <ar|en>` (`ar` when the user writes Arabic, else `en`; the page has a switch for it too) (or `node "${CLAUDE_PLUGIN_ROOT}/bin/agentdesk" init ...`). It refuses if the port is taken or the project already has a config.
-3. Show the user the created `.claude/monitor.json` and what to adjust: `repo`, `gate.lanes`, `title`. Suggest adding `.monitor/` to `.gitignore`.
-4. End with the next step, in the user's language: "Next: run /agentdesk:start to start the monitor."
-5. Do not edit any settings file and do not enable the plugin anywhere: enabling is done by the user, per project.
+2. From the project root, run `node "${CLAUDE_PLUGIN_ROOT}/cli/agentdesk.js" init --name <name> --port <port> --language <ar|en>` (`ar` when the user writes Arabic, else `en`; the page has a switch for it too). It refuses if the port is taken or the project already has a config.
+3. Show the user the created `.claude/monitor.json` and what to adjust: `repo`, `gate.lanes`, `title`, and `mainBranch` when the main branch is not `main`. Say that it also added an entry to `.claude/launch.json`, if it did. Suggest adding `.monitor/` to `.gitignore`.
+4. Read its `existing work:` line. When it lists something, tell the user in one sentence what was found, and that after the start you record it on the page as tasks, without starting, merging or deleting anything. If the project has no `backlog` folder, add that tasks can only be stored with Backlog.md (`backlog init`), best done before the start. When it says none was found, add nothing.
+5. Pass on its `optional:` lines as they are: the two permission rules, that they allow only the monitor's own tools and the command that waits for clicks, and that the second names this version: after an update the version in it is changed, or Claude Code asks about the wait again. The user adds them, or not; do not write them yourself.
+6. End with the next step, in the user's language: "Next: run /agentdesk:start to start the monitor."
+7. Do not edit any settings file and do not enable the plugin anywhere: enabling is done by the user, per project.

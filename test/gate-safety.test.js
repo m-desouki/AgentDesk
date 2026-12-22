@@ -1,10 +1,11 @@
-// Gate run safety (lib/gate-safety.js and its use in verify.js): keep the Mac awake, notice a checkout that moved and came
+// Gate run safety (lib/gate-safety.js and its use in verify.js): keep the machine awake, notice a checkout that moved and came
 // back, wait on a busy machine before a MAIN gate, and run one full gate at a time.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
-const { git, makeProject, runScript, startScript, readJson, waitFor } = require('./helpers');
+const { git, makeProject, runScript, startScript, readJson, waitFor, tmpDir } = require('./helpers');
+const { spawn, spawnSync } = require('child_process');
 const safety = require('../plugin/monitor/lib/gate-safety');
 
 // --- background priority (opt-in) ---
@@ -49,15 +50,56 @@ const fakeSpawn = () => {
   return { calls, spawn };
 };
 
-test('keepAwake: on macOS caffeinate watches the gate pid; elsewhere, or when turned off, nothing starts', () => {
+test('keepAwake: on macOS caffeinate watches the gate pid; on another system, or when turned off, nothing starts', () => {
   const mac = fakeSpawn();
   assert.match(safety.keepAwake(4321, { platform: 'darwin', env: {}, spawn: mac.spawn }), /caffeinate -i -s -w 4321/);
   assert.deepEqual(mac.calls, [['caffeinate', '-i', '-s', '-w', '4321']]);
-  const linux = fakeSpawn();
-  assert.match(safety.keepAwake(4321, { platform: 'linux', env: {}, spawn: linux.spawn }), /not macOS/);
+  const other = fakeSpawn();
+  assert.match(safety.keepAwake(4321, { platform: 'freebsd', env: {}, spawn: other.spawn, spawnSync: other.spawn }), /nothing to do/);
   const off = fakeSpawn();
   assert.match(safety.keepAwake(4321, { platform: 'darwin', env: { VERIFY_NO_CAFFEINATE: '1' }, spawn: off.spawn }), /off/);
-  assert.deepEqual([...linux.calls, ...off.calls], []);
+  assert.match(safety.keepAwake(4321, { platform: 'linux', env: { VERIFY_NO_CAFFEINATE: '1' }, spawn: off.spawn, spawnSync: off.spawn }), /off/);
+  assert.deepEqual([...other.calls, ...off.calls], []);
+});
+
+test('keepAwake on Linux: without systemd-inhibit, or when it is refused, the gate runs on and the line says so', () => {
+  const awake = (result) => { const started = fakeSpawn(); const line = safety.keepAwake(1, { platform: 'linux', env: {}, spawn: started.spawn, spawnSync: () => result }); assert.deepEqual(started.calls, []); return line; };
+  assert.match(awake({ status: null, error: Object.assign(new Error('spawnSync systemd-inhibit ENOENT'), { code: 'ENOENT' }) }), /no systemd-inhibit here, the machine may sleep/);
+  assert.match(awake({ status: 1, stderr: 'Failed to inhibit: Access denied\n' }), /does not work here \(Failed to inhibit: Access denied\)/);
+  assert.match(awake({ status: null, error: Object.assign(new Error('spawnSync systemd-inhibit ETIMEDOUT'), { code: 'ETIMEDOUT' }) }), /does not work here \(.*ETIMEDOUT\)/);
+  assert.match(safety.keepAwake(1, { platform: 'linux', env: {}, spawnSync: () => ({ status: 0 }), spawn: () => { throw new Error('EAGAIN'); } }), /could not start systemd-inhibit \(EAGAIN\)/);
+});
+
+test('keepAwake on Linux: the lock is held while the gate lives and let go when it is killed', async () => {
+  // a stand-in for systemd-inhibit: notes its options, then runs the command after them, as the real one does
+  const bin = tmpDir('agentdesk-inhibit-');
+  const seen = path.join(bin, 'seen');
+  const pidFile = path.join(bin, 'pid');
+  fs.writeFileSync(path.join(bin, 'systemd-inhibit'), `#!/bin/sh\necho "$*" >> "${seen}"\nwhile [ "\${1#--}" != "$1" ]; do shift; done\nif [ "$1" = cat ]; then echo $$ > "${pidFile}"; fi\nexec "$@"\n`, { mode: 0o755 });
+  const script = `const s = require(${JSON.stringify(require.resolve('../plugin/monitor/lib/gate-safety'))}); console.log(s.keepAwake(process.pid, { platform: 'linux' })); setInterval(() => {}, 1000);`;
+  const gate = spawn(process.execPath, ['-e', script], { env: { ...process.env, VERIFY_NO_CAFFEINATE: '', PATH: `${bin}${path.delimiter}${process.env.PATH}` }, stdio: ['ignore', 'pipe', 'inherit'] });
+  let out = '';
+  gate.stdout.on('data', (chunk) => { out += chunk; });
+  const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  try {
+    const holder = await waitFor(() => { try { return Number(fs.readFileSync(pidFile, 'utf8')) || 0; } catch { return 0; } }, { what: 'the lock to be held' });
+    await waitFor(() => out.includes('\n'), { what: 'the log line' });
+    assert.equal(out.trim(), 'keep awake: systemd-inhibit --what=idle:sleep');
+    assert.equal(alive(holder), true);
+    gate.kill('SIGKILL');
+    await waitFor(() => !alive(holder), { what: 'the lock to be let go' });
+  } finally { gate.kill('SIGKILL'); }
+  const lines = fs.readFileSync(seen, 'utf8').trim().split('\n');
+  assert.deepEqual(lines.map((line) => line.split(' ').at(-1)), ['true', 'cat'], 'tried once, then held');
+  for (const line of lines) assert.match(line, /^--what=idle:sleep --mode=block /);
+});
+
+test('keepAwake on Linux: a process that ends by itself is not held open by the lock', () => {
+  const bin = tmpDir('agentdesk-inhibit-');
+  fs.writeFileSync(path.join(bin, 'systemd-inhibit'), '#!/bin/sh\nwhile [ "${1#--}" != "$1" ]; do shift; done\nexec "$@"\n', { mode: 0o755 });
+  const script = `require(${JSON.stringify(require.resolve('../plugin/monitor/lib/gate-safety'))}).keepAwake(process.pid, { platform: 'linux' });`;
+  const ended = spawnSync(process.execPath, ['-e', script], { env: { ...process.env, VERIFY_NO_CAFFEINATE: '', PATH: `${bin}${path.delimiter}${process.env.PATH}` }, timeout: 20000 });
+  assert.equal(ended.status, 0, String(ended.error || ended.stderr));
 });
 
 test('keepAwake: a spawn that throws is a log line, never a failed gate', () => {

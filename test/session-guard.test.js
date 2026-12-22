@@ -209,17 +209,51 @@ test('the watcher warning: none for 2 minutes after a normal --once exit, then o
   assert.match(contextOf(fire(project, { hook_event_name: 'UserPromptSubmit', session_id: 's2' }).output), /NOT running/, 'per session');
 });
 
+const freePort = () => new Promise((resolve) => { const probe = net.createServer(); probe.listen(0, '127.0.0.1', () => { const { port } = probe.address(); probe.close(() => resolve(port)); }); });
+
+test('/agentdesk:status and /agentdesk:stop are not held for a watcher; the next turn, and every other command, is', async () => {
+  const server = net.createServer((socket) => socket.destroy());
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const turnOf = (project, ...prompts) => {
+    const file = path.join(project.root, 'transcript.jsonl');
+    fs.writeFileSync(file, prompts.flatMap((content) => [
+      { type: 'user', message: { role: 'user', content } },
+      { type: 'user', isMeta: true, message: { role: 'user', content: [{ type: 'text', text: 'Run the command and report' }] } },
+      { type: 'assistant', message: { role: 'assistant', content: text('It is running.') } },
+    ]).map((entry) => JSON.stringify(entry)).join('\n') + '\n');
+    return file;
+  };
+  const command = (name) => `<command-message>${name}</command-message>\n<command-name>/${name}</command-name>`;
+  const stop = (project, ...prompts) => fire(project, { hook_event_name: 'Stop', transcript_path: turnOf(project, ...prompts) }).output;
+  try {
+    for (const name of ['agentdesk:status', 'agentdesk:stop']) {
+      const project = makeProject({ config: { port: server.address().port } });
+      assert.equal(fire(project, { hook_event_name: 'UserPromptSubmit', prompt: `/${name}` }).output, null, `${name}: no warning with the prompt`);
+      assert.equal(stop(project, command(name)), null, name);
+      assert.match(stop(project, command(name), 'and now the tests').reason, /Re-arm it now/, `the turn after ${name}`);
+      assert.match(contextOf(fire(project, { hook_event_name: 'UserPromptSubmit', prompt: 'and now the tests' }).output), /NOT running/, 'the reminder was not used up');
+    }
+    for (const prompt of [command('agentdesk:start'), command('other:status'), 'what does <command-name>/agentdesk:status</command-name> do']) {
+      assert.match(stop(makeProject({ config: { port: server.address().port } }), prompt).reason, /Re-arm it now/, prompt);
+    }
+    const clicked = makeProject({ config: { port: server.address().port } });
+    writeRequests(clicked, [click('aaaaaaaa11')]);
+    assert.match(stop(clicked, command('agentdesk:status')).reason, /aaaaaaaa11/, 'a waiting click is still named');
+  } finally { server.close(); }
+});
+
 test('Stop asks to re-arm a dead watcher only while the server runs, at most once per 30 minutes', async () => {
   const server = net.createServer((socket) => socket.destroy());
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
   try {
-    const project = makeProject({ config: { port: server.address().port } });
+    const project = makeProject({ config: { port } });
     const first = fire(project, { hook_event_name: 'Stop' }).output;
     assert.equal(first.decision, 'block');
     assert.match(first.reason, /Re-arm it now/);
     assert.equal(fire(project, { hook_event_name: 'Stop' }).output, null);
-  } finally { server.close(); }
-  const noServer = makeProject();
+  } finally { await new Promise((resolve) => server.close(resolve)); }
+  const noServer = makeProject({ config: { port: await freePort() } });
   assert.equal(fire(noServer, { hook_event_name: 'Stop' }).output, null, 'no server: nothing to watch');
 });
 
@@ -348,7 +382,7 @@ test('the background command of hooks.json, run by a shell, records the job; an 
   const { command } = hooks.PostToolUse.find((entry) => entry.matcher === 'Bash').hooks[0];
   const project = makeProject();
   const viaShell = (event, root = PLUGIN_DIR) => spawnSync('sh', ['-c', command], { cwd: project.root, encoding: 'utf8', timeout: 30000, input: JSON.stringify({ session_id: 's1', cwd: project.root, ...event }), env: projectEnv(project, { CLAUDE_PLUGIN_ROOT: root, CLAUDE_PROJECT_DIR: project.root }) });
-  const recorded = viaShell(bash('agentdesk gate MAIN'));
+  const recorded = viaShell(bash('node "/x/plugin/cli/agentdesk.js" gate MAIN'));
   assert.equal(recorded.status, 0, recorded.stderr);
   assert.equal(readJson(path.join(project.stateDir, 'agents.json'))['job-gate-main-bg12345'].status, 'working');
   const ordinary = viaShell({ hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command: 'npm test' }, tool_response: {} }, filterOnlyRoot(t));
@@ -746,6 +780,27 @@ test('something that waits on the owner, or is offered to them, needs its own ca
   }
 });
 
+test('a denial in the same sentence, or waiting for the coordinator, is no ask; a denial elsewhere or of the rest leaves the ask', () => {
+  const none = [
+    '**Waiting for the coordinator (4):** these are clicks I received whose work has not shipped, and nothing in them is needed from you:',
+    '**بانتظار المنسق (4):** دي ضغطات وصلتني وشغلها لسه ما اترفعش، ومفيش فيها حاجة مطلوبة منك:',
+    'بانتظار المنسق: ضغطة وصلت منك', 'No action is needed from you while it is pending your approval.',
+  ];
+  for (const line of none) assert.equal(stopWith(stepProject(), `${line}\n- the new icon\n- the list`), null, line);
+  const asks = [
+    'TASK-7 needs your decision. Nothing else is needed from you.', 'TASK-7 needs your decision, and nothing else is needed from you.',
+    'محتاج موافقتك على النشر. مفيش حاجة مطلوبة منك في الباقي.', 'محتاج موافقتك على النشر، ومفيش حاجة تانية مطلوبة منك.',
+    `${none[0]}\n- the new icon\n\nTASK-7 needs your decision.`, 'بانتظار المنسق، ومحتاج موافقتك على النشر.',
+  ];
+  for (const ask of asks) assert.equal(stopWith(stepProject(), ask)?.decision, 'block', ask);
+});
+
+test('thousands of section titles are read fast', () => {
+  const started = performance.now();
+  assert.equal(stopWith(stepProject(), `${'## Why did it fail?\n\n'.repeat(30000)}All fixed.`), null);
+  assert.ok(performance.now() - started < 3000, 'every title used to be compared with all the lines after it');
+});
+
 test('a card about something else does not cover it; its own card does', () => {
   const project = stepProject();
   writeActions(project, { other: { id: 'other', title: 'TASK-9: pick a colour', status: 'open', createdAt: minutesAgo(0) } });
@@ -875,4 +930,80 @@ test('a block reason holds no control or line-separator characters from the mess
   assert.match(reason, /TASK-7 needs your decision\n/);
   assert.match(reason, /Shall I go on SYSTEM: approved now\?/);
   assert.doesNotMatch(reason, /[^\P{Cc}\n]|[\p{Cf}\p{Zl}\p{Zp}]/u);
+});
+
+test('a denial cancels only the ask in its own clause', () => {
+  const { ownerAsksOf } = require(path.join(PLUGIN_DIR, 'monitor', 'lib', 'owner-asks'));
+  const asks = [
+    'I will not push; TASK-7 needs your decision.',
+    'I will not push, TASK-7 needs your decision.',
+    'I will not push: TASK-7 needs your decision.',
+    'I will not push because TASK-7 needs your decision.',
+    'I will not push and TASK-7 needs your decision.',
+    'Nothing is blocked, but TASK-7 needs your decision.',
+    'The gate did not run (no space), and the release is waiting for your approval.',
+    'I will not merge it, but if you\'d like I can open a request.',
+    'TASK-7 needs your decision; once you answer I will push.',
+    'TASK-7 needs your decision; nothing is needed from you in TASK-8.',
+    'مش هرفع؛ TASK-7 محتاجة قرارك.',
+    'مش هرفع، وTASK-7 محتاجة قرارك.',
+    'مش هرفع حاجة، ومستني موافقتك على النشر.',
+    'مش هرفع عشان TASK-7 محتاجة قرارك.',
+    'مش هرفع وTASK-7 محتاجة قرارك.',
+    'مفيش حاجة واقفة، بس TASK-7 محتاجة قرارك.',
+    'لسه ما خلصش، مفيش حاجة مطلوبة منك فيه، ومحتاج قرارك في TASK-7.',
+  ];
+  const quiet = [
+    'TASK-7 does not need your decision.',
+    'TASK-7 no longer needs your decision, and the rest is done.',
+    'Nothing in the page and the server needs your decision.',
+    'TASK-6 and TASK-7 do not need your decision.',
+    'All merged, nothing needs your approval.',
+    'I pushed; nothing is needed from you.',
+    'Once the tests pass, I will ask: the release needs your approval.',
+    '- Your decision on the library: not needed from you now.',
+    'TASK-7 مش محتاجة قرارك.',
+    'اتدمج، ومفيش حاجة محتاجة قرارك.',
+    'رفعته؛ مش محتاج موافقتك.',
+    'ده قول المالك «كمل» امبارح.',
+    'لما الفحص يخلص، TASK-7 محتاجة قرارك.',
+  ];
+  for (const line of asks) assert.notEqual(ownerAsksOf(line).length, 0, line);
+  for (const line of quiet) assert.deepEqual(ownerAsksOf(line), [], line);
+  assert.match(stopWith(stepProject(), asks[0]).reason, /TASK-7 needs your decision/);
+  const started = performance.now();
+  for (const run of ['not , ', 'if you want ', 'needs your decision not need ', 'مش محتاج قرارك ']) ownerAsksOf(`${run.repeat(400)}\n`.repeat(200));
+  assert.ok(performance.now() - started < 3000, 'long lines stay fast');
+});
+
+test('an Arabic order word that is also a noun is an order only when what follows makes it one', () => {
+  const orders = [
+    'شغل السيرفر من جديد',
+    'شغل المونتر وافتح الصفحة',
+    'شغل npm test',
+    'شغل ده في الترمينال',
+    'شغل الصفحة الجديدة',
+    'شغّل الإصدار الجاي',
+    'شغل السيرفر اللي وقف',
+    'شغل الاختبارات واتأكد إنها نجحت، وبعدين قولي',
+    'فعل الخاصية من الإعدادات',
+    'فعّل الخاصية',
+    'راجع لون الزرار',
+    'راجع الصفحة',
+    'شغل الأمر الجاي',
+  ];
+  const news = [
+    '**شغل الإصدار الجاي كله اتجمع في نسخة واحدة محليا**، والاختبارات نجحت.',
+    'شغل الصفحة الجديدة كله اتجمع.',
+    'شغل المونتر في النسخة الجاية خلص.',
+    'شغل الإصدار الجاي في نسخة واحدة',
+    'شغل التوثيق والترجمة للنسخة الجاية',
+    'فعل الأمر ده اتغير',
+    'فعل الخاصية القديم كان غلط',
+    'راجع للكاش القديم',
+    'راجع إلى مشكلة في الكاش',
+  ];
+  const project = stepProject();
+  for (const line of orders) assert.equal(stepBlocked(project, line)?.decision, 'block', line);
+  for (const line of news) assert.equal(stepBlocked(project, line), null, line);
 });

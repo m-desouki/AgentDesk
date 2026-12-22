@@ -17,7 +17,7 @@ npm test
 claude plugin validate plugin
 ```
 
-Needs Node.js 20 or later and git. There is nothing to install. Run the tests outside the Claude Code sandbox: they start real servers on free ports and use `ps` and `git`. One test needs the `backlog` command and is skipped without it.
+Needs Node.js 20 or later and git. There is nothing to install. The tests start real servers on free ports and use `ps` and `git`. If you run them through Claude Code and its sandbox blocks that, approve running them outside it. One test needs the `backlog` command and is skipped without it.
 
 To look at the page while you work:
 
@@ -47,11 +47,11 @@ then run the two lines it prints. The page file and the dictionary are read on e
 
 - One change per pull request, with a description of what the owner or the coordinator will see differently.
 - `npm test` and `claude plugin validate plugin` pass.
-- Docs updated when behaviour, a config key, a command or a tool changes: `README.md`, `docs/GUIDE.md`, `docs/REFERENCE.md`, their Arabic versions (`README.ar.md`, `docs/ar/`), and a line in `CHANGELOG.md`.
+- Docs updated when behaviour, a config key, a command or a tool changes: `README.md`, `docs/GUIDE.md`, `docs/REFERENCE.md`, their Arabic versions (`README.ar.md`, `docs/ar/`), and a line in `CHANGELOG.md`. What the plugin does on a user's machine (a hook, a file, a program, a network use) is listed in full in one place, `plugin/README.md`: change it there.
 - Commit messages: a short subject that says what changed for the user, then why.
 
 ## Releasing (maintainers)
 
 1. Update the version in `package.json`, `plugin/.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json` (the MCP server reads it from `plugin.json`), and add the section to `CHANGELOG.md`.
-2. `npm test`, `claude plugin validate plugin`.
+2. `npm test`, `claude plugin validate plugin --profile directory --strict`.
 3. If the public repository is published from a clean copy, run `scripts/export-clean.sh` and check its output.

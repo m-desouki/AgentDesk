@@ -105,9 +105,9 @@ const { 'btn.approve': APPROVE, 'btn.reject': REJECT } = i18n.strings.ar;
 
 test('a decision with 2+ options gets one button per option: accepted, with the option\'s label as the note; Reject stays', () => {
   const buttons = buttonsOf(decisionButtons('decision-12', ['الخيار الأول', 'الخيار الثاني', 'الخيار الثالث']));
-  assert.deepEqual(buttons.map((b) => b.label), ['الخيار الأول', 'الخيار الثاني', 'الخيار الثالث', i18n.strings.ar['decision.all'], REJECT]);
+  assert.deepEqual(buttons.map((b) => b.label), ['الخيار الأول', 'الخيار الثاني', 'الخيار الثالث', REJECT]);
   for (const b of buttons.slice(0, 3)) assert.deepEqual([b.type, b.target, b.choice, b.note, b.cls], ['decide', 'decision-12', 'accepted', b.label, 'pick'], b.label);
-  assert.deepEqual([buttons[4].choice, buttons[4].note, buttons[4].cls], ['rejected', '', 'no']);
+  assert.deepEqual([buttons[3].choice, buttons[3].note, buttons[3].cls], ['rejected', '', 'no']);
   assert.ok(!buttons.some((b) => b.label === APPROVE), 'no bare Approve on a which-one question');
 });
 
@@ -126,9 +126,9 @@ test('decision buttons: no options or one option keeps Approve / Reject; an opti
 test('the page wires the option buttons into the inbox row and the drawer, keeps Defer, and opens the details from the row', () => {
   const script = scriptOf(html);
   // the row: a wrapping group of option buttons under the title when there are 2+, the plain pair otherwise; Defer in both
-  assert.match(script, /\(d\.options \|\| \[\]\)\.length >= 2 \? `<div class="opts" role="group" aria-label="\$\{tx\('decision\.optionsAria'\)\}">\$\{decisionButtons\(d\.id, d\.options\)\}\$\{actButton\(tx\('btn\.defer'\), 'defer_decision', d\.id\)\}<\/div>` : decisionButtons\(d\.id, d\.options\) \+ actButton\(tx\('btn\.defer'\), 'defer_decision', d\.id\)/);
+  assert.match(script, /\(d\.options \|\| \[\]\)\.length >= 2 \? `<div class="opts" role="group" aria-label="\$\{tx\('decision\.optionsAria'\)\}">\$\{decisionButtons\(d\.id, d\.options, d\.combinable\)\}\$\{actButton\(tx\('btn\.defer'\), 'defer_decision', d\.id\)\}<\/div>` : decisionButtons\(d\.id, d\.options, d\.combinable\) \+ actButton\(tx\('btn\.defer'\), 'defer_decision', d\.id\)/);
   // the drawer draws the same buttons from the same state
-  assert.match(script, /return decisionButtons\(id, d\.options\) \+ actButton\(tx\('btn\.defer'\), 'defer_decision', id\);/);
+  assert.match(script, /return decisionButtons\(id, d\.options, d\.combinable\) \+ actButton\(tx\('btn\.defer'\), 'defer_decision', id\);/);
   // a visible way into the details, and the click on it reaches openItemRow although it is a button
   assert.match(script, /class="more-link" data-open-item>\$\{tx\('decision\.more'\)\}<\/button>/);
   assert.match(script, /const more = e\.target\.closest\('\[data-open-item\]'\)\?\.closest\('\.row\[data-item\]'\);\n  if \(more\) \{ openItemRow\(more\); return; \}/);
@@ -197,21 +197,31 @@ test('themes: text colours keep WCAG AA contrast (4.5:1) on their surfaces, in l
   assert.deepEqual(low, []);
 });
 
+test('decision buttons: no "All" unless the card says its options can be combined', () => {
+  const labels = (html) => buttonsOf(html).map((b) => b.cls);
+  assert.deepEqual(labels(decisionButtons('decision-5', ['Stripe', 'Adyen'])), ['pick', 'pick', 'no']);
+  assert.deepEqual(labels(decisionButtons('decision-5', ['Stripe', 'Adyen'], undefined)), ['pick', 'pick', 'no']);
+  assert.deepEqual(labels(decisionButtons('decision-5', ['Charts', 'Exports'], true)), ['pick', 'pick', 'pick all', 'no']);
+  const script = scriptOf(html);
+  // the row (with and without options) and the drawer all pass the card's own flag on
+  assert.equal((script.match(/decisionButtons\((?:d\.id|id), d\.options, d\.combinable\)/g) || []).length, 3);
+});
+
 test('decision buttons: "All" sends one accepted click whose note lists every option that is not a no', () => {
   const tx = (language) => (key, vars) => i18n.translate(language, key, vars);
   const inLanguage = (language) => vm.runInNewContext(`${between('/* decision-buttons:begin */', '/* decision-buttons:end */')}; decisionButtons`, { esc: escHtml, isBusy: () => false, I18N: i18n, tx: tx(language) });
-  const english = buttonsOf(inLanguage('en')('decision-5', ['Charts', ' Exports ', 'Search']));
+  const english = buttonsOf(inLanguage('en')('decision-5', ['Charts', ' Exports ', 'Search'], true));
   assert.deepEqual(english.map((b) => b.label), ['Charts', ' Exports ', 'Search', 'All', 'Reject']);
   assert.deepEqual([english[3].type, english[3].target, english[3].choice, english[3].note, english[3].cls], ['decide', 'decision-5', 'accepted', 'All: Charts, Exports, Search', 'pick all']);
-  const arabic = buttonsOf(decisionButtons('decision-5', ['الخيار الأول', 'الخيار الثاني']));
+  const arabic = buttonsOf(decisionButtons('decision-5', ['الخيار الأول', 'الخيار الثاني'], true));
   assert.equal(arabic.find((b) => b.cls === 'pick all').note, `${i18n.strings.ar['decision.all']}: الخيار الأول${i18n.strings.ar['list.sep']}الخيار الثاني`);
   // an option that means "no" is not part of "All"; with one real option left there is nothing to combine
-  const withNo = buttonsOf(inLanguage('en')('decision-6', ['Ship it', 'Ship half', 'Not now']));
+  const withNo = buttonsOf(inLanguage('en')('decision-6', ['Ship it', 'Ship half', 'Not now'], true));
   assert.equal(withNo.find((b) => b.cls === 'pick all').note, 'All: Ship it, Ship half');
-  assert.equal(buttonsOf(inLanguage('en')('decision-7', ['Ship it', 'Later'])).some((b) => b.cls === 'pick all'), false);
+  assert.equal(buttonsOf(inLanguage('en')('decision-7', ['Ship it', 'Later'], true)).some((b) => b.cls === 'pick all'), false);
   // no "All" on a plain yes/no card, nor when the list would not fit in a note
-  assert.equal(buttonsOf(inLanguage('en')('decision-8', [])).some((b) => b.cls === 'pick all'), false);
-  assert.equal(buttonsOf(inLanguage('en')('decision-9', ['a'.repeat(160), 'b'.repeat(160)])).some((b) => b.cls === 'pick all'), false);
+  assert.equal(buttonsOf(inLanguage('en')('decision-8', [], true)).some((b) => b.cls === 'pick all'), false);
+  assert.equal(buttonsOf(inLanguage('en')('decision-9', ['a'.repeat(160), 'b'.repeat(160)], true)).some((b) => b.cls === 'pick all'), false);
 });
 
 test('desktop notifications: a new waiting card, a failed gate and a finished deploy; nothing on the first look or for old news', () => {
@@ -309,10 +319,10 @@ test('stage bar: steps before the current one are done, the current one carries 
 // Issue #3: a task whose own work is done and that waits on another task shows an hourglass that names that task, never the pause icon.
 const pageLine = (name) => { const script = scriptOf(html); const at = script.indexOf(`\nconst ${name} = `); assert.ok(at > 0, `${name} is in the page`); return script.slice(at + 1, script.indexOf('\n', at + 1)); };
 const rowLook = (language = 'ar') => vm.runInNewContext(`${between('/* ops-logic:begin */', '/* ops-logic:end */')}
-${['ST_ICON', 'stIcon', 'pipeWhat', 'waitingOnChip'].map(pageLine).join('\n')}
+${['ST_ICON', 'stIcon', 'waitingIds', 'pipeWhat', 'waitingOnChip'].map(pageLine).join('\n')}
 ; ({ rowStatusKind, stIcon, pipeWhat, waitingOnChip })`, {
   esc: escHtml, ico: (name) => `<svg data-icon="${name}"></svg>`, tx: (key, vars) => i18n.translate(language, key, vars),
-  RUN_TEXT: i18n.translate(language, 'pipe.run'), FAIL_TEXT: i18n.translate(language, 'pipe.fail'), WAIT_TEXT: i18n.translate(language, 'pipe.wait'),
+  txn: (key, n, vars) => i18n.plural(language, key, n, vars), RUN_TEXT: i18n.translate(language, 'pipe.run'), FAIL_TEXT: i18n.translate(language, 'pipe.fail'), WAIT_TEXT: i18n.translate(language, 'pipe.wait'),
 });
 
 test('issue #3: a finished task waiting on another one shows an hourglass naming it; only a really paused or stopped one keeps the pause icon', () => {
@@ -327,6 +337,8 @@ test('issue #3: a finished task waiting on another one shows an hourglass naming
   assert.match(waitingOnChip(waiting), /TASK-9/, 'the row names the awaited task beside its title');
   assert.match(waitingOnChip(waiting), /data-icon="hourglass"/);
   assert.equal(rowLook('en').pipeWhat(waiting), 'Waiting on TASK-9');
+  assert.equal(rowLook('en').pipeWhat({ ...waiting, waitingMore: 3 }), 'Waiting on TASK-9 and 3 more');
+  assert.match(rowLook('en').waitingOnChip({ ...waiting, waitingMore: 1 }), />Waiting on TASK-9 and 1 more<\/span>$/);
   // the awaited task is done: the server drops waitingOn and the row is back to its own step (here: waiting for review)
   const released = { id: 'TASK-12', step: 1, state: 'wait' };
   assert.equal(rowStatusKind(released), 'review', 'back to its own step: waiting for its review (0.2.41), not paused');
@@ -347,9 +359,33 @@ test('issue #3: a finished task waiting on another one shows an hourglass naming
   assert.equal(rowStatusKind({ ...released, waitingOn: 'nonsense' }), 'review', 'only a TASK-n counts');
   const script = scriptOf(html);
   assert.match(script, /const st = rowStatusKind\(r\);/, 'the task row takes its icon from the one rule');
-  assert.match(script, /\$\{waitingOnChip\(r\)\}\$\{esc\(r\.title\)\}/);
+  assert.match(script, /\$\{waitingOnChip\(r\)\}<bdi\$\{lineDir\(r\.title\)\}>\$\{esc\(r\.title\)\}<\/bdi>/);
   assert.match(script, /:\$\{r\.waitingOn \|\| ''\}`\)\}"/, 'the row is redrawn when what it waits on changes');
   assert.match(script, /const waiting = open\.filter\(\(r\) => rowStatusKind\(r\) === 'wait'\)\.length;/, 'the header\'s pause count leaves out the rows that wait on a task');
+});
+
+test('a task with no branch whose review passed says it waits to be closed, not that it is done', () => {
+  const script = scriptOf(html);
+  const labels = script.match(/const opsRow = \(r\) => \{\n(?:  \/\/[^\n]*\n)*  const labels = ([^\n]+);\n/)[1];
+  const nameOf = (language, row) => vm.runInNewContext(`(${labels})[2]`, { r: row, STEPS: i18n.translate(language, 'pipe.steps'), STEPS_LOCAL: i18n.translate(language, 'pipe.stepsLocal'), tx: (key) => i18n.translate(language, key) });
+  assert.deepEqual(['en', 'ar'].map((language) => nameOf(language, { local: true, step: 2, state: 'wait' })), ['To be closed', 'بانتظار الإغلاق']);
+  assert.deepEqual([nameOf('en', { local: true, step: 2, state: 'done' }), nameOf('en', { step: 2, state: 'wait' })], ['Done', 'Task gate']);
+});
+
+test('owner or agent text and page text on one line: each keeps its own direction', () => {
+  const script = scriptOf(html);
+  const line = script.split('\n').filter((text) => /u\.detail \? `/.test(text) && /class="sub"/.test(text));
+  assert.equal(line.length, 3, 'the question, the step and the deferred step');
+  for (const text of line) assert.ok(text.includes("${u.detail ? `${bdi(esc(u.detail))} · ` : ''}${agoI(u.createdAt)}"), text);
+  // no owner text beside a bare age, a separator or page words
+  assert.doesNotMatch(script, /esc\((?:u\.detail|sg\.summary|w\.note|r\.message)\)\} ·|· \$\{esc\((?:w\.note|p\.step)/);
+  const look = vm.runInNewContext(`${['bdi', 'isolated'].map(pageLine).join('\n')}\n; ({ bdi, isolated })`);
+  assert.deepEqual([look.bdi('x'), look.isolated('x')], ['<bdi>x</bdi>', '\u2068x\u2069']);
+});
+
+test('the short message after an action has a solid background, and sits over a drawer\'s title, not its buttons', () => {
+  assert.match(html, /#toast \{[^}]*background: linear-gradient\(var\(--red-bg\), var\(--red-bg\)\), var\(--panel\);/);
+  assert.match(html, /body:has\(\.drawer\.open\) #toast \{ top: 8px; bottom: auto;/);
 });
 
 test('0.2.41: a row done with its step says what it waits for; the pause icon is only for a row nobody works on', () => {
@@ -762,7 +798,7 @@ test('feed lines: the emoji a line starts with is dropped (the kind icon says it
   assert.equal(pane.plainFeedText('44px على 390'), '44px على 390', 'a digit is not an emoji');
   assert.equal(pane.plainFeedText(null), '');
   const script = scriptOf(html);
-  assert.match(script, /<span class="ox-t">\$\{esc\(plainFeedText\(f\.text\)\)\}<\/span><span class="\$\{f\.ref === 'scheduler' \? 'ox-ref' : 'en ox-ref'\}">\$\{esc\(feedRefLabel\(f\.ref\)\)\}<\/span>/);
+  assert.match(script, /<span class="ox-t"\$\{lineDir\(f\.text\)\}>\$\{esc\(plainFeedText\(f\.text\)\)\}<\/span><span class="\$\{f\.ref === 'scheduler' \? 'ox-ref' : 'en ox-ref'\}">\$\{esc\(feedRefLabel\(f\.ref\)\)\}<\/span>/);
   assert.match(script, /<div class="feed-text">\$\{esc\(plainFeedText\(f\.text\)\)\}<\/div>/, 'the Feed tab: the page direction, not dir="auto"');
   assert.doesNotMatch(script, /clockTime|% 12 \|\| 12|time\.am|time\.pm/, 'no 12-hour clock is left on the page');
   assert.match(html, /\.ox-feed \.ox-tr \{ grid-template-columns: 40px 14px minmax\(0, 1fr\) auto; \}/);
@@ -814,7 +850,7 @@ test('header and rows as approved: «EN» only, even 8px gaps in row 2, the stag
   assert.match(html, /\.topbar \.hrow\.meta \{ gap: 8px; \}/);
   assert.match(html, /\.ox-el \.u, \.ox-dash \{ color: var\(--muted\); \}/, 'the usual time and the dash pass 4.5:1 in dark');
   const script = scriptOf(html);
-  assert.match(script, /<span class="sn">\$\{at \+ 1\}\/\$\{labels\.length\}<\/span> · \$\{esc\(p\.step \|\| labels\[at\]\)\}/);
+  assert.match(script, /<span class="sn">\$\{at \+ 1\}\/\$\{labels\.length\}<\/span> · \$\{bdi\(esc\(p\.step \|\| labels\[at\]\)\)\}/);
   assert.match(script, /r\.since \? sinceC\(r\.since\) : ''/);
   assert.equal(i18n.translate('ar', 'ago.s.min', { n: 5 }), 'منذ 5 د');
   assert.equal(i18n.translate('en', 'ago.s.hour', { n: 2 }), '2h ago');
@@ -944,7 +980,7 @@ test('a click on a card sends back the content fingerprint the server gave that 
   assert.deepEqual(Array.from(h.posts, (p) => `${p.target}:${p.fp}`), ['decision-1:0123456789abcdef', 'step-a:aaaaaaaaaaaaaaaa', 'DRAFT-1:bbbbbbbbbbbbbbbb']);
   // the note sent alone carries it too, and the server's two refusals have words of their own in both languages
   assert.match(between('const sendNote = async', 'const OPTIMISTIC_TYPES'), /const payload = withFp\(\{ type: 'note', target, comment \}\);/);
-  for (const language of ['ar', 'en']) for (const key of ['card changed', 'reload the page']) assert.ok(i18n.strings[language].errors[key], `${language} ${key}`);
+  for (const language of ['ar', 'en']) for (const key of ['card changed', 'reload the page', 'pick one option']) assert.ok(i18n.strings[language].errors[key], `${language} ${key}`);
 });
 
 test('the click token travels only as the page cookie; after a server restart one HEAD of the page brings the new one', async () => {
@@ -1053,13 +1089,15 @@ test('the where chip picks the OS logo by the server\'s platform: darwin, linux 
   for (const other of ['freebsd', '', undefined, 'constructor', '__proto__']) assert.equal(pick(other), 'darwin');
   assert.equal(new Set(Object.values(icons)).size, 3, 'three different logos');
   for (const d of Object.values(icons)) assert.equal(/^[Mm][\d\s.,a-zA-Z-]+$/.test(d), true, 'one plain line path, no fill');
-  // the header icons are one set: every variant of the machine logo, the cloud and the wifi share size, stroke, no fill, neutral colour
-  assert.match(html, /\.spill\.where svg \{ width: 16px; height: 16px; stroke-width: 1\.9; fill: none; color: var\(--muted\); \}/);
+  // the header icons are one set: every variant of the machine logo, the cloud and the wifi share size and stroke; dim until in use
+  assert.match(html, /\.spill\.where svg \{ width: 16px; height: 16px; stroke-width: 1\.9; fill: none; color: var\(--muted\); opacity: \.4; \}/);
   assert.match(html, /\.spill\.where svg \{ width: 15px; height: 15px; \}/, 'the compact bar sizes all three alike');
   assert.equal(/<path id="w-local-path"[^>]*(fill|stroke)/.test(html), false, 'the logo path carries no fill or stroke of its own: it takes the set\'s');
-  assert.equal(/\.where \.w-(local|model) svg \{ color/.test(html), false, 'no decorative amber or orange on the logo or the cloud');
-  assert.match(html, /\.where \.wnet\.ok \{ color: var\(--muted\); \}/, 'wifi is neutral when fine');
-  assert.match(html, /\.where \.wnet\.slow \{ color: var\(--amber\); \} \.where \.wnet\.down \{ color: var\(--red\); \}/, 'amber and red only for a real warning');
+  const lit = /\n  (\.where:is[^{\n]*\.w-local svg,[^{\n]*\.w-model svg, \.where \.wnet:not\(\.off\) svg) \{ ([^}]*)\}/.exec(html);
+  assert.ok(lit, 'one rule lights all three');
+  assert.match(lit[2], /color: var\(--blue\);.*opacity: 1;/, 'lit by strength as well as colour');
+  assert.match(html, /\.w-local path:not\(\[data-os="linux"\]\),[^{\n]*\.w-model path \{ fill: color-mix/, 'the closed shapes are filled when lit');
+  assert.match(html, /\.where \.wnet\.slow svg \{ color: var\(--amber\); \} \.where \.wnet\.down svg \{ color: var\(--red\); \}/, 'amber and red only for a real warning');
   assert.deepEqual(Object.keys(names), Object.keys(icons));
   assert.match(html, /<path id="w-local-path"/, 'the page has the one path the pick rewrites');
 });
@@ -1164,8 +1202,8 @@ test('ETA cell: «بانتظار Gate» instead of a clock while nothing runs; t
   assert.equal(/22:41/.test(waiting.value), false);
   assert.equal(JSON.parse(etaCellHtml({ ...base, waiting: 'merge' }, cell)).tip.includes('الدمج'), true, 'the Arabic stage name is in the tooltip');
   const running = JSON.parse(etaCellHtml({ ...base, waiting: '' }, cell));
-  assert.equal(running.value, '<span class="num">≈ 16 د</span>', 'minutes only while the next step runs, never hh:mm');
-  assert.equal(JSON.parse(etaCellHtml({ ...base, minutes: 95, waiting: '' }, cell)).value, '<span class="num">≈ 95 د</span>', 'over an hour stays in minutes');
+  assert.equal(running.value, '<span class="num approx">≈ 16 د</span>', 'minutes only while the next step runs, never hh:mm');
+  assert.equal(JSON.parse(etaCellHtml({ ...base, minutes: 95, waiting: '' }, cell)).value, '<span class="num approx">≈ 95 د</span>', 'over an hour stays in minutes');
   assert.equal(/22:41/.test(running.value), false);
   assert.equal(etaCellHtml({ idle: true }, cell), '');
   assert.match(html, /\.hc \.v \.eta-wait \{ display: inline-flex;[^}]*white-space: nowrap;/);
@@ -1424,6 +1462,14 @@ test('a state file that does not parse is an alert of the health strip, worded i
   assert.match(scriptOf(html), /alert\.kind === 'stateFile' \? \(alert\.from === 'none' \? tx\('alert\.stateFileEmpty'/);
 });
 
+test('tasks that cannot be read, a backlog elsewhere and a git with no answer are alerts of the health strip', () => {
+  const alerts = opsLogic.computeAlerts({ now: NOW, stateWarnings: [{ kind: 'git', name: 'owner' }, { kind: 'backlogRead', name: 'backlog/tasks', files: 0 }, { kind: 'backlogElsewhere', name: '.backlog', expected: 'backlog' }] });
+  assert.deepEqual(Array.from(alerts, (a) => `${a.level}:${a.kind}`), ['bad:backlogRead', 'bad:backlogElsewhere', 'warn:git']);
+  for (const key of ['alert.backlogFolder', 'alert.backlogFiles', 'alert.backlogElsewhere', 'alert.git.missing', 'alert.git.owner', 'alert.git.failed']) {
+    for (const language of ['ar', 'en']) assert.notEqual(i18n.translate(language, key, { name: 'x', n: 2, expected: 'y' }), key);
+  }
+});
+
 test('day and week tiles show tokens without cache reads, the tooltip keeps the full split', () => {
   const netTokens = vm.runInNewContext(`${between('/* net-tokens:begin */', '/* net-tokens:end */')}; netTokens`);
   const counts = { input: 1000, output: 2000, cacheWrite: 3000, cacheRead: 459000, total: 465000 };
@@ -1437,7 +1483,24 @@ test('day and week tiles show tokens without cache reads, the tooltip keeps the 
   assert.match(i18n.translate('en', 'ops.tokensTip', { net: 1 }), /without cache reads/);
 });
 
-test('a job row with no model shows where it runs (Apple or Linux) instead of a dash', () => {
+test('a line cut to one row keeps its text\'s own direction, so the cut falls on its end', () => {
+  const lineDirIn = (rtl) => vm.runInNewContext(`${between('/* line-dir:begin */', '/* line-dir:end */')}; lineDir`, { RTL: rtl });
+  const arabic = lineDirIn(true); const english = lineDirIn(false);
+  assert.equal(arabic('Existing work found: 1 branch'), ' data-line dir="ltr"');
+  assert.equal(english('عمل قائم: فرع واحد'), ' data-line dir="rtl"');
+  for (const text of ['تصفية الأقسام', 'TASK-41: تصفية الأقسام تعمل', 'main نجح فحصه', 'TASK-41 نشرت', '4:52', '']) assert.equal(arabic(text), '', `${text}: the page's own direction`);
+  for (const text of ['TASK-41 is deployed', '4:52', '']) assert.equal(english(text), '', text);
+  assert.match(html, /:root\[dir="rtl"\] \[data-line\] \{ text-align: right; \}/, 'it still starts at the page\'s start edge');
+});
+
+test('fold arrows: one character and one rule, closed in the reading direction and open downwards', () => {
+  assert.doesNotMatch(html, /content: '‹'/, 'the browser mirrors the character on a right-to-left page');
+  assert.match(html, /\[dir="ltr"\] \.fold\.collapsed > h2::before \{ transform: rotate\(-90deg\); \}/);
+  assert.match(html, /\n {2}\.folded \.rem-chev \{ transform: rotate\(-90deg\); \}\n {2}\[dir="rtl"\] \.folded \.rem-chev \{ transform: rotate\(90deg\); \}/);
+  assert.doesNotMatch(html, /\.rem-chev \{ transform: rotate\(180deg\)/);
+});
+
+test('a job row with no model shows where it runs (this machine by its platform, or the server) instead of a dash', () => {
   const { jobHost } = require('../plugin/monitor/lib/job-host');
   assert.equal(jobHost({ id: 'deploy-abc1234', kind: 'job' }), 'server');
   assert.equal(jobHost({ id: 'job-systemd-x', kind: 'job', jobKind: 'systemd' }), 'server');
@@ -1451,7 +1514,16 @@ test('a job row with no model shows where it runs (Apple or Linux) instead of a 
   assert.match(script, /host\.local/);
   assert.match(html, /\.hdot \{[^}]*color: var\(--muted\)/);
   const dict = require('../plugin/monitor/i18n.js');
-  assert.ok(JSON.stringify(dict).includes('يعمل على هذا الجهاز (macOS)') && JSON.stringify(dict).includes('يعمل على الخادم (Linux)'));
+  assert.ok(JSON.stringify(dict).includes('يعمل على الخادم (Linux)'));
+  // the local icon and its words follow the machine the server runs on, never a fixed macOS
+  const i18n = require('../plugin/monitor/lib/i18n-safe');
+  const dotOn = (platform, language) => vm.runInNewContext(`${between('/* where-icon:begin */', '/* where-icon:end */')}; ${/const describeMachine = .*/.exec(script)[0]} ${/const hostDot = .*/.exec(script)[0]} ({ dot: hostDot('local'), icons: WHERE_OS_ICONS })`, { lastState: { machine: { platform } }, esc: String, tx: (key, vars) => i18n.translate(language, key, vars) });
+  for (const [platform, name] of [['linux', 'Linux'], ['darwin', 'macOS']]) {
+    const { dot, icons } = dotOn(platform, 'en');
+    assert.ok(dot.includes(icons[platform]), `${platform}: its own logo`);
+    assert.match(dot, new RegExp(`title="Runs on this machine \\(${name}\\)"`));
+    assert.ok(dotOn(platform, 'ar').dot.includes(`يعمل على هذا الجهاز (${name})`));
+  }
 });
 
 test('an unchanged poll redraws the load cell in the health strip', () => {
@@ -1678,4 +1750,40 @@ test('(0.2.42) the kind filter filters first, then takes the page; nothing of th
   assert.match(none, /id="feed-more"/);
   assert.match(feedHarness({ feed, feedTotal: 35, kind: 'need' }), /^<div class="empty">feed\.emptyKind<\/div>$/);
   assert.equal((feedHarness({ feed, feedTotal: 35, kind: '' }).match(/class="feed-item/g) || []).length, 25, 'all kinds: the first page only');
+});
+
+test('the page speaks to the owner as "you": no text of the page calls them the owner', () => {
+  for (const language of ['en', 'ar']) {
+    const texts = Object.entries(i18n.strings[language]).filter(([key]) => key.startsWith('sched.'));
+    for (const [key, value] of texts) assert.doesNotMatch(JSON.stringify(value), /\bowner\b|المالك/i, `${language} ${key}`);
+  }
+});
+
+test('the open drawer marks the recommended option as the card does; a drawer of another item has no mark', () => {
+  const src = html.slice(html.indexOf('/* recommend:begin */'), html.indexOf('const loadRecommendations'));
+  const picks = ['A small helper', 'A full library'].map((note) => { const b = { dataset: { note }, on: false }; b.classList = { toggle: (_name, on) => { b.on = on; } }; return b; });
+  const run = (drawerId) => vm.runInNewContext(`${src}; recommendations.set('decision-7', 'A small helper: light.'); markRecommended();`, {
+    drawerId, $: () => ({ querySelectorAll: () => picks }), document: { querySelectorAll: () => [] }, tx: (k) => k, esc: String, lineDir: () => '',
+  });
+  run('decision-7');
+  assert.deepEqual(picks.map((b) => b.on), [true, false]);
+  run('decision-8');
+  assert.deepEqual(picks.map((b) => b.on), [false, false]);
+  assert.match(html.slice(html.indexOf('const renderDrawerActions')).slice(0, 1200), /answerLine\(drawerId\)\);\n  markDrawerPick\(\);/, 'marked again whenever the buttons are redrawn');
+});
+
+test('a title in Agents keeps its words whole at 390 px, and the person tile shows on its amber row in the light theme', () => {
+  assert.match(html, /\.wk \.title \.t \{ flex: 1 1 min-content; max-width: max-content; overflow-wrap: break-word; \}/);
+  assert.match(html, /prefers-color-scheme: light\) \{ \.rem-ic\.k-owner \{ background: var\(--amber-soft\); \} \}/);
+});
+
+test('an agent on several tasks: the row names them, and in a narrow one-line row shows only their count', () => {
+  const src = html.slice(html.indexOf('const alsoTasksChip'), html.indexOf('// The task a waiting row waits on'));
+  const chip = vm.runInNewContext(`${src}; alsoTasksChip`, { esc: String, tx: (key, vars) => i18n.translate('en', key, vars) });
+  assert.equal(chip(undefined), '');
+  assert.equal(chip({ alsoTasks: [] }), '');
+  const out = chip({ alsoTasks: ['TASK-43', 'TASK-44'] });
+  assert.match(out, /aria-label="The same agent also works on TASK-43 \+ TASK-44"/);
+  assert.match(out, /class="en l">\+ TASK-43 \+ TASK-44<.*class="en n">\+2</);
+  assert.match(html, /\(min-width: 481px\) and \(max-width: 1179px\) \{ \.ox-also \.l \{ display: none; \} \.ox-also \.n \{ display: inline; \} \}/);
 });

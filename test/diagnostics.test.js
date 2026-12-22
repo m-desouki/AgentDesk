@@ -1,0 +1,388 @@
+// The diagnostics text of a problem report (lib/diagnostics.js): it is pasted in a public issue, so nothing private may be in it,
+// whatever the state files, the logs and the page's errors hold.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const net = require('net');
+const path = require('path');
+const vm = require('vm');
+const { spawnSync } = require('child_process');
+const { MONITOR_DIR, PLUGIN_DIR, makeProject, projectEnv, startScript, waitFor, tmpDir, git } = require('./helpers');
+const { diagnosticsText, offlineText, nextStepOf, ACTIONS, HOLDS, claudeCodeLine, PAGE_LINE, PAGE_ERRORS_LINE } = require('../plugin/monitor/lib/diagnostics');
+const { stampErrors, parseLine, labelOf, isError } = require('../plugin/monitor/lib/server-errors');
+const { strictClean, namesPattern, MAX_MESSAGE } = require('../plugin/monitor/lib/strict-clean');
+const { encodeProjectPath } = require('../plugin/monitor/lib/usage');
+
+const NOW = Date.parse('2026-02-03T12:00:00.000Z');
+const minutesAgo = (n, now = NOW) => new Date(now - n * 60000).toISOString();
+const IDENTITY = { home: '/Users/casey', user: 'casey', host: 'caseys-laptop.local', pluginRoot: '/opt/plugins/agentdesk' };
+const ABOUT = { version: '9.9.9', system: 'macOS (Darwin 1.2), Node 24.0.0' };
+const NO_TRANSCRIPTS = '/nonexistent/projects';
+
+const makeConfig = (logs = {}) => {
+  const root = tmpDir('zeta-shop-');
+  const stateDir = path.join(root, '.monitor', 'state');
+  fs.mkdirSync(path.join(stateDir, 'logs'), { recursive: true });
+  for (const [name, lines] of Object.entries(logs)) fs.writeFileSync(path.join(stateDir, 'logs', name), `${lines.join('\n')}\n`);
+  return { root, stateDir, name: 'Zeta Shop' };
+};
+const textOf = (options = {}) => diagnosticsText({ config: makeConfig(options.logs), state: null, agents: {}, uptimeMs: 84 * 60000, about: ABOUT, now: NOW, identity: IDENTITY, projectsDir: NO_TRANSCRIPTS, ...options });
+
+const task = (n, status, extra = {}) => ({ id: `TASK-${n}`, title: 'Refund the zeta invoice', status, dependencies: [], branch: '', check: null, merged: false, deployState: '', ...extra });
+const agent = (id, taskId, role, model, status, minutes, extra = {}) => ({ id, task: taskId, role, model, status, note: 'private note', startedAt: minutesAgo(minutes + 10), updatedAt: minutesAgo(minutes), recordedBy: 'hook', ...extra });
+const board = () => ({
+  computeMs: 62, stateWarnings: [], machine: { one: 5, cores: 10, gates: 0 }, ownerWaiting: { count: 1 },
+  tasks: [
+    task(3, 'In Progress', { branch: 'fix/zeta-refunds', check: { result: 'failed' } }), task(4, 'To Do', { dependencies: ['TASK-3', 'task-99'] }),
+    task(5, 'Done', { merged: true }), task(6, 'Done'), task(7, 'In Progress', { mergedOnMain: { sha: 'abc' } }), task(8, 'To Do'),
+  ],
+  pipeline: { rows: [{ id: 'TASK-3', step: 1, state: 'wait', local: false }, { id: 'TASK-7', step: 4, state: 'wait', waitingOn: 'TASK-3' }, { id: 'TASK-5', step: 6, state: 'done' }] },
+  remaining: { rows: [{ id: 'TASK-4', group: 'notStarted' }] },
+  workers: [{ name: 'a4', status: 'silent', active: false }, { name: 'a5', status: 'working', active: true, taskId: 'TASK-8' }],
+  archivedWorkers: [],
+});
+const boardAgents = () => ({
+  a1: agent('a1', 'TASK-3', 'executor', 'claude-opus-5-6', 'done', 200), a2: agent('a2', 'TASK-3', 'reviewer', 'sonnet', 'done', 60),
+  a3: agent('a3', 'TASK-3', 'executor', 'fable', 'failed', 30), a4: agent('a4', 'TASK-3', 'executor', 'haiku', 'working', 5),
+  a5: agent('a5', 'TASK-8', 'planner', '', 'working', 0), side: agent('side', '', 'executor', 'sonnet', 'done', 3000, { recordedBy: undefined }),
+  'job-1': agent('job-1', '', 'executor', '', 'done', 1, { kind: 'job' }),
+});
+const PLAN = { status: 'ok', ready: [{ item: 'TASK-3', action: 'start-review' }], idle: [], waiting: [{ item: 'TASK-4', action: 'start-build', hold: { code: 'deps', on: ['TASK-3'] } }] };
+
+test('the text says what the records hold and where the page shows it, in fixed words', () => {
+  const text = textOf({ state: board(), agents: boardAgents(), plan: PLAN });
+  assert.equal(text, `AgentDesk diagnostics (numbers and states, and cleaned error messages; ages in m, h, d)
+AgentDesk 9.9.9, server up 84m
+macOS (Darwin 1.2), Node 24.0.0
+Claude Code version unknown
+${PAGE_LINE}
+
+Hook errors, 24 h: none
+Server errors, 24 h: no log file
+${PAGE_ERRORS_LINE}
+
+State: built in 62 ms, unreadable files 0
+Load: 5 on 10 cores, gates running 0
+Tasks: todo 2, doing 2, done 2; page: live 4, remaining 1, waiting on owner 1
+Agents: working 2, done 4, failed 1, stopped 0; page: 1 working, 1 silent
+Agents with no task, last 3: executor/sonnet/done/2d/by-hand job/none/done/1m
+
+Open tasks and those on the page (5 of 5):
+TASK-3 doing | needs none | page live:review/wait | next start-review | branch yes, gate failed, merged no | agents (4) reviewer/sonnet/done/60m executor/fable/failed/30m executor/haiku/working(page:silent)/15m
+TASK-4 todo | needs TASK-3:doing,TASK-99:missing | page remaining:notStarted | next start-build(held:deps) | branch no, gate none, merged no | agents none
+TASK-5 done | needs none | page live:done/done | next none | branch no, gate none, merged yes | agents none
+TASK-7 doing | needs none | page live:main-gate/wait(on TASK-3) | next none | branch no, gate none, merged yes | agents none
+TASK-8 todo | needs none | page live:agent | next none | branch no, gate none, merged no | agents planner/none/working/10m`);
+});
+
+test('free text in a state, a role, a model, a code or an id prints as other, or not at all', () => {
+  const evil = 'zeta secret';
+  const state = {
+    computeMs: evil, stateWarnings: [{ name: evil }], machine: { one: evil, cores: evil, gates: evil }, ownerWaiting: { count: evil },
+    tasks: [task(1, evil, { branch: evil, check: { result: evil, task: evil }, dependencies: ['TASK-2', evil], deployState: evil }), task(2, 'constructor'), { id: `TASK-3 ${evil}`, status: 'To Do' }, { id: evil, status: 'To Do' }, null, evil],
+    pipeline: { rows: [{ id: 'TASK-1', step: evil, state: evil, waitingOn: evil }, { id: evil }, null] },
+    remaining: { rows: [{ id: 'TASK-2', group: evil }] },
+    workers: [{ name: 'x', status: evil, active: true, taskId: evil }, null], archivedWorkers: evil,
+  };
+  const agents = { x: agent('x', 'TASK-1', evil, evil, evil, 1), y: agent('y', evil, evil, evil, 'done', 1, { updatedAt: evil }), z: null, w: evil };
+  const plan = { status: evil, ready: [{ item: 'TASK-1', action: evil }], idle: [null, { item: evil, covers: evil }], waiting: [{ item: 'TASK-2', action: evil, hold: { code: evil } }, null] };
+  const text = textOf({ state, agents, plan, buildFailure: { message: `"${evil}"`, since: evil, count: evil } });
+  assert.doesNotMatch(text, /zeta|secret/);
+  assert.match(text, /^TASK-1 other \| needs TASK-2:other \| page live:other\/other \| next other \| branch yes, gate other, merged no \| agents other\/other\/other\(page:other\)|^TASK-1 other/m);
+  assert.match(text, /^TASK-2 other \| needs none \| page remaining:other \| next other\(held:other\)/m);
+  assert.match(text, /^Agents with no task, last 3: other\/other\/done\/\?$/m);
+  assert.match(text, /^Load: \? on \? cores, gates running \?$/m);
+});
+
+test('damaged state: nothing built, wrong shapes, no scheduler answer', () => {
+  assert.match(textOf({ buildFailure: { message: 'git failed', since: minutesAgo(5), count: 3 } }), /State: the build fails now, 3 times since 5m: git failed\nState: not built$/);
+  for (const state of [{}, { tasks: 'x', workers: 4, pipeline: [], remaining: null, machine: null }]) for (const agents of [{}, [], null, 'x']) assert.match(textOf({ state, agents }), /^Open tasks and those on the page \(0 of 0\):$/m);
+  for (const plan of [null, undefined, {}, { ready: [] }, { suggestions: [], deferred: [] }, 'x']) assert.equal(nextStepOf(plan, 'TASK-1'), 'unknown');
+  assert.equal(nextStepOf({ ready: [], idle: [], waiting: [] }, 'TASK-1'), 'none');
+});
+
+test('the next step follows the scheduler: ready, idle, held, covered by the MAIN gate or the deploy, off', () => {
+  const plan = {
+    status: 'ok', ready: [{ item: 'MAIN', action: 'main-gate', covers: ['TASK-1', 'TASK-2'] }], idle: [{ item: 'TASK-3', action: 'merge' }],
+    waiting: [{ item: 'DEPLOY', action: 'deploy', covers: ['TASK-4'], hold: { code: 'noGatePassed' } }, { item: 'TASK-5', action: 'start-build', hold: { code: 'mockup' } }],
+  };
+  assert.deepEqual([2, 3, 4, 5, 6].map((n) => nextStepOf(plan, `TASK-${n}`)), ['main-gate', 'merge(idle)', 'deploy(held:noGatePassed)', 'start-build(held:mockup)', 'none']);
+  assert.equal(nextStepOf({ status: 'off', ready: [], idle: [], waiting: [] }, 'TASK-1'), 'off');
+});
+
+test('every action and hold code the scheduler writes has its word here, and none is left over', () => {
+  const read = (file) => fs.readFileSync(path.join(MONITOR_DIR, 'lib', file), 'utf8');
+  const [inputs, ready, remaining] = ['scheduler/inputs.js', 'scheduler/ready.js', 'remaining.js'].map(read);
+  const words = (text, pattern) => [...text.matchAll(pattern)].map((m) => m[1]);
+  const startHold = remaining.slice(remaining.indexOf('const startHold'), remaining.indexOf('const groupOf'));
+  const codes = [...words(inputs + ready + startHold, /\bcode: '(\w+)'/g), 'owner', 'deferred']; // these two pass through as the reason
+  assert.deepEqual([...new Set(codes)].sort(), [...HOLDS].sort());
+  const actions = words(inputs, /'(start-\w+|task-gate|merge|main-gate|deploy)'/g);
+  assert.deepEqual([...new Set(actions)].sort(), [...ACTIONS].sort());
+});
+
+test('at most 15 tasks, the open ones first, and under 60 lines with every error list full', () => {
+  const hooks = Array.from({ length: 9 }, (_v, i) => `${minutesAgo(i + 1)} PreToolUse: ${'word '.repeat(i + 1)}`);
+  const server = Array.from({ length: 9 }, (_v, i) => `${minutesAgo(i + 1)} state build failed ${'word '.repeat(i + 1)}`);
+  const state = { ...board(), tasks: Array.from({ length: 60 }, (_v, i) => task(i + 1, i < 40 ? 'Done' : 'To Do')), pipeline: { rows: Array.from({ length: 10 }, (_v, i) => ({ id: `TASK-${i + 1}`, step: 6, state: 'done' })) }, remaining: { rows: [] } };
+  const lines = textOf({ state, agents: {}, logs: { 'hooks.log': hooks, 'server.log': server } }).split('\n');
+  assert.ok(lines.includes('Open tasks and those on the page (15 of 30):'));
+  assert.ok(lines.at(-1).startsWith('TASK-55 todo') && !lines.some((line) => line.startsWith('TASK-1 ')));
+  assert.ok(lines.length + 5 < 60, `${lines.length} lines, and up to 5 more for the page`);
+  assert.deepEqual([lines.includes('Hook errors, 24 h, last 5:'), lines.includes('Server errors, 24 h, last 5:')], [true, true]);
+});
+
+// ---- hostile error messages ----
+const NAMES = ['feature/refund-flow', 'refundflow', 'exec-task-9-c0ffee', 'Refund the invoice twice', 'vault-01'];
+const HOSTILE = [
+  "ENOENT: no such file or directory, open '/Users/casey/work/zeta-shop/src/refunds.ts'",
+  'spawn /Users/casey/Client Work/zeta/tool ENOENT', 'open C:\\Users\\casey\\zeta\\x.txt', 'cannot stat ~/zeta/deal.txt', 'cannot read src/zeta/deal.ts now',
+  `bad token=${'a1B2'.repeat(6)} given`, `sk-ant-${'zeta1'.repeat(5)}`, `opaque ${'Zeta9q'.repeat(6)} value`, 'password: zeta-pass-1',
+  'Zeta Shop on caseys-laptop.local by casey', 'z\u200beta-shop \u202eplan and ca\u200bsey', 'fatal: not a valid object name feature/refund-flow', 'cannot lock ref refundflow',
+  'fetch https://git.zeta.example/x?token=1 failed', 'getaddrinfo ENOTFOUND db.zeta.example', 'connect ECONNREFUSED 10.1.2.3:5432', 'connect fe80::1ff:fe23:4567:890a refused',
+  'mail casey@zeta.example or @casey-zeta', 'branch fix-zeta-shop-login and casey_zeta', 'agent "Refund the "zeta" invoice" stopped', "agent 'fix casey's zeta' \"stop", 'agent \u201czeta plan\u201d and \u00abzeta\u00bb', '`zeta` unclosed `zeta',
+  'Command failed: git commit -m zeta secret words', 'row exec-task-9-c0ffee is gone', 'Refund the invoice twice was not found', 'cannot open /Users/casey/zeta-shop/.monitor/state/gates/zeta-gate.json',
+  `long ${'zeta/'.repeat(4000)}`, `"${'zeta '.repeat(400)}`, '\u001b[31mred\u0007 \u0000end',
+  'mac 0a:1b:2c:3d:4e:5f', 'gate zeta-full-lane-7 is held', 'commit c0ffee1234567 is gone',
+];
+const PRIVATE = [/zeta/i, /casey/i, /refund/i, /c0ffee/i, /a1B2/, /secret/i, /10\.1\.2\.3/, /fe80/, /https?:/, /Users/, /vault-01/, /0a:1b/, /[\p{Cc}\p{Cf}]/u];
+const assertPrivate = (text, from) => { for (const line of text.split('\n')) for (const pattern of PRIVATE) assert.doesNotMatch(line, pattern, from); };
+
+test('nothing private survives from hook errors and server errors', () => {
+  const starts = ['state build failed', 'request failed', 'unhandled', 'monitor server stopped by an uncaught error: Error:', 'backlog decision edit zeta failed:', 'archive zeta failed', 'stall notice for zeta-agent not posted:', 'could not close the user-action card zeta-card', 'agent activity: cannot read', 'nobody listed this zeta line'];
+  for (const message of HOSTILE) {
+    const logs = { 'hooks.log': [`${minutesAgo(3)} PreToolUse: ${message}`, `${minutesAgo(2)} Zeta: ${message}`], 'server.log': starts.slice(0, 5).map((start) => `${minutesAgo(1)} ${start} ${message}`) };
+    assertPrivate(textOf({ logs, names: NAMES }), message);
+    assertPrivate(textOf({ logs: { 'server.log': starts.slice(5).map((start) => `${minutesAgo(1)} ${start} ${message}`) }, names: NAMES }), message);
+    const offline = offlineText({ config: makeConfig(logs), processState: 'zeta', portState: 'free', names: NAMES, about: ABOUT, now: NOW, identity: IDENTITY, projectsDir: NO_TRANSCRIPTS });
+    assertPrivate(offline, message);
+    assert.match(offline, /^Server process: other; port: free$/m);
+    for (const line of offline.split('\n')) assert.ok([...line].length < MAX_MESSAGE + 120, line);
+  }
+});
+
+test('what helps to find the fault stays: our own file, the kind of error, the code around it', () => {
+  const kept = [
+    ["EACCES: permission denied, open '<state>/agents.json'", 'EACCES: permission denied, open <state>/agents.json'],
+    ["rename '<state>/agents.json.12.tmp' -> '<state>/agents.json'", 'rename <state>/agents.json -> <state>/agents.json'],
+    ["Cannot find module '<plugin>/hooks/x.js'", 'Cannot find module <plugin>/hooks/x.js'],
+    ["open '<state>/logs/TASK-1-lane.log'", 'open <state>/<path>'],
+    ['rows.map is not a function', 'rows.map is not a function'], ['retry 3/4 of TASK-12', 'retry 3/4 of TASK-12'],
+    ['Command failed: git -C <project>/<path> status', 'Command failed: git'], ['spawn <path> ENOENT', 'spawn <path> ENOENT'],
+    ["Cannot read properties of undefined (reading 'at')", 'Cannot read properties of undefined (reading <text>)'],
+  ];
+  for (const [message, expected] of kept) assert.equal(strictClean(message, namesPattern(NAMES)), expected);
+  assert.equal(namesPattern(['', 'abc', 'main', 'TASK-1', null]), null);
+  const started = performance.now();
+  for (const piece of ['a.', 'a/', '"', 'a-', ':', "'x ", '<state>/']) strictClean(piece.repeat(500 / piece.length));
+  assert.ok(performance.now() - started < 500);
+});
+
+test('server log: a time on every line, a label from the list, lines that are no error left out', () => {
+  const written = [];
+  const add = (text) => written.push(text);
+  const target = { error: add, warn: add, log: add };
+  stampErrors(target, () => minutesAgo(2));
+  target.error('state build failed', 'x'); target.error(`${minutesAgo(1)} state file /x does not parse`); target.log('monitor for x on http://127.0.0.1:1'); target.warn('100%', 1);
+  assert.deepEqual(written, [`${minutesAgo(2)} state build failed x`, `${minutesAgo(1)} state file /x does not parse`, `${minutesAgo(2)} monitor for x on http://127.0.0.1:1`, `${minutesAgo(2)} 100% 1`]);
+  target.error(new Error('y')); target.error(`${minutesAgo(1)} monitor server stopped by an uncaught error: Error: z\n    at a (b:1:1)`);
+  assert.ok(written.slice(4).join('\n').split('\n').every((line) => /^\d{4}-\d\d-\d\dT\S+Z /.test(line)), written.join('\n'));
+  assert.deepEqual(written[5].split('\n').map((line) => parseLine(line)?.source), ['monitor server stopped by an uncaught error', undefined], 'a stack is one error');
+  const at = minutesAgo(1);
+  assert.deepEqual(parseLine(`${at} archive old checks failed boom`), { at, source: 'archive failed', event: '', message: 'boom' });
+  assert.deepEqual(parseLine(`${at} something new boom`), { at, source: 'other', event: '', message: '' });
+  for (const line of [`${at} closed agent rows whose transcripts ended: zeta`, `${at} 2 request line(s) in requests.jsonl were not written by this server (x)`, 'state build failed boom', '    at x (y:1:1)', `${at} monitor for x on http://127.0.0.1:1`, `${at} archive: old checks 3`]) assert.equal(parseLine(line), null);
+});
+
+test('every error line the server process writes has its label', () => {
+  const lib = path.join(MONITOR_DIR, 'lib');
+  // archive-feed.js to agent-stall.js run inside the server; config.js ends the process before the log matters
+  const files = [path.join(MONITOR_DIR, 'server.js'), ...fs.readdirSync(lib, { recursive: true }).filter((name) => name.endsWith('.js') && name !== 'config.js').map((name) => path.join(lib, name))];
+  const unlisted = [];
+  let seen = 0;
+  for (const file of files) {
+    for (const match of fs.readFileSync(file, 'utf8').matchAll(/console\.error\((['"`])(.*?)\1[,)]/g)) {
+      const line = match[2].replace(/^\$\{[^}]*\} /, '').replace(/\$\{[^}]*\}/g, '7');
+      seen += 1;
+      if (isError(line) && !labelOf(line)) unlisted.push(`${path.basename(file)}: ${line}`);
+    }
+  }
+  assert.ok(seen > 35, `${seen} lines found`);
+  assert.deepEqual(unlisted, []);
+});
+
+test('a server started in another container is named, not printed as other', () => {
+  const offline = (processState) => offlineText({ config: makeConfig({}), processState, portState: 'free', names: [], about: ABOUT, now: NOW, identity: IDENTITY, projectsDir: NO_TRANSCRIPTS });
+  for (const state of ['running', 'gone', 'unknown', 'elsewhere']) assert.ok(offline(state).includes(`Server process: ${state}; port: free`), state);
+});
+
+test('Claude Code: only the version and where it runs, from the newest session of this very project', () => {
+  const projects = tmpDir('transcripts-');
+  const root = '/srv/zeta/app';
+  const write = (folder, name, lines, minutes) => {
+    const file = path.join(projects, folder, name);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, lines.map((line) => (typeof line === 'string' ? line : JSON.stringify(line))).join('\n'));
+    fs.utimesSync(file, new Date(NOW - minutes * 60000), new Date(NOW - minutes * 60000));
+  };
+  const line = () => claudeCodeLine(root, projects);
+  assert.equal(line(), 'Claude Code version unknown');
+  write(encodeProjectPath(`${root}-two`), 'z.jsonl', [{ version: '7.7.7', entrypoint: 'cli' }], 1);
+  assert.equal(line(), 'Claude Code version unknown', 'another project whose name starts the same is not read');
+  write(encodeProjectPath(root), 'old.jsonl', [{ version: '1.0.0', entrypoint: 'cli' }], 60);
+  assert.equal(line(), 'Claude Code 1.0.0, terminal');
+  write(encodeProjectPath(root), 'new.jsonl', [{ version: '2.1.354', entrypoint: 'claude-desktop', message: 'zeta' }, { type: 'x', message: '"version":"9.9.9"' }, '{"version":"8.8'], 5);
+  assert.equal(line(), 'Claude Code 2.1.354, desktop app');
+  write(encodeProjectPath(root), 'odd.jsonl', [{ version: 'zeta', entrypoint: 'zeta' }, { version: '3.0.0', entrypoint: 'zeta' }], 1);
+  assert.equal(line(), 'Claude Code 3.0.0, other');
+});
+
+// ---- the server and the command ----
+const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
+const runCommand = (project) => spawnSync(process.execPath, [path.join(PLUGIN_DIR, 'cli', 'agentdesk.js'), 'diagnostics'], { cwd: project.root, encoding: 'utf8', timeout: 60000, env: projectEnv(project, { MONITOR_TRANSCRIPTS_DIR: NO_TRANSCRIPTS }) });
+
+test('GET /api/diagnostics and the diagnostics command: the same text, under the rules of the other endpoints; the command works with the server down', async (t) => {
+  const port = await freePort();
+  const taskFile = (n, status) => `---\nid: TASK-${n}\ntitle: Refund the zeta invoice\nstatus: ${status}\ncreated_date: '2026-01-01 10:00'\nlabels: []\ndependencies: []\n---\n`;
+  const project = makeProject({ withGit: true, config: { port, name: 'zeta-shop' }, files: { 'backlog/tasks/task-1 - zeta.md': taskFile(1, 'In Progress'), 'backlog/tasks/task-2 - zeta.md': taskFile(2, 'To Do') } });
+  git(project.root, 'branch', 'refundflow');
+  fs.mkdirSync(path.join(project.root, 'backlog/archive/tasks'), { recursive: true });
+  fs.writeFileSync(path.join(project.root, 'backlog/archive/tasks/task-3 - old.md'), taskFile(3, 'Done').replace('Refund the zeta invoice', 'Quarterly numbers'));
+  fs.mkdirSync(path.join(project.stateDir, 'logs'), { recursive: true });
+  const at = new Date(Date.now() - 60000).toISOString();
+  fs.writeFileSync(path.join(project.stateDir, 'logs', 'hooks.log'), `${at} PreToolUse: cannot lock ref refundflow in ${project.root}\n${at} Stop: cannot save Refund the zeta invoice\n${at} Stop: cannot open Quarterly numbers\n`);
+  fs.writeFileSync(path.join(project.stateDir, 'logs', 'server.log'), `${at} state build failed cannot lock ref refundflow\n`);
+  fs.writeFileSync(path.join(project.stateDir, 'agents.json'), '{ "zeta": broken');
+
+  const down = runCommand(project);
+  assert.equal(down.status, 0, down.stderr);
+  assert.match(down.stdout, /, the server does not answer$/m);
+  assert.match(down.stdout, /^Server process: gone; port: free$/m);
+  assert.match(down.stdout, /^- 1m record-agent PreToolUse: cannot lock ref <name> in <project>$/m);
+  assert.match(down.stdout, /^- 1m state build failed: cannot lock ref <name>$/m);
+  assert.match(down.stdout, /record-agent Stop: cannot save <name>$/m, 'task titles are taken out with the server down too');
+  assert.match(down.stdout, /record-agent Stop: cannot open <name>$/m, 'and those of archived tasks');
+  assert.doesNotMatch(down.stdout, /zeta|refund|quarterly/i);
+
+  const server = startScript(project, 'server.js', [], { env: { MONITOR_TRANSCRIPTS_DIR: NO_TRANSCRIPTS } });
+  t.after(async () => { server.child.kill('SIGTERM'); await server.exited; });
+  const url = `http://127.0.0.1:${port}/api/diagnostics`;
+  await waitFor(async () => (await fetch(`http://127.0.0.1:${port}/api/state`).catch(() => null))?.ok, { what: 'the state', timeoutMs: 20000 });
+  const { text } = await (await fetch(url)).json();
+  assert.match(text, /^Tasks: todo 1, doing 1, done 0; page: /m);
+  assert.match(text, /^TASK-1 doing \| needs none \| page \S+ \| next \S+ \| branch no, gate none, merged no \| agents none$/m);
+  assert.match(text, /unreadable files 1$/m);
+  assert.match(text, /^- \d+m record-agent PreToolUse: cannot lock ref <name> in <project>$/m);
+  assert.doesNotMatch(text, /zeta|refund/i);
+  assert.equal((await fetch(url, { method: 'POST' })).status, 405);
+  const foreign = await new Promise((resolve, reject) => require('http').get({ host: '127.0.0.1', port, path: '/api/diagnostics', headers: { Host: 'evil.example' } }, (res) => { res.resume(); resolve(res.statusCode); }).on('error', reject));
+  assert.equal(foreign, 403);
+  const up = runCommand(project);
+  assert.match(up.stdout, /, server up 0m$/m);
+  assert.match(up.stdout, /^TASK-1 doing/m);
+  assert.match(server.errors(), /^\d{4}-\d\d-\d\dT\S+Z state file /m);
+});
+
+// ---- the page's side ----
+const html = fs.readFileSync(path.join(MONITOR_DIR, 'index.html'), 'utf8');
+const between = (from, to) => html.slice(html.indexOf(from), html.indexOf(to));
+
+test('page errors: kind, function, line and column of this page only, the last five, counted', () => {
+  const listeners = {};
+  const written = [];
+  const pageConsole = { error: (...args) => written.push(args) };
+  const { notePageError, pageErrors, PageError } = vm.runInNewContext(`${between('/* page-errors:begin */', '/* page-errors:end */')}; ({ notePageError, pageErrors, PageError: Error })`, { console: pageConsole, window: { addEventListener: (name, listener) => { listeners[name] = listener; } }, location: { origin: 'http://127.0.0.1:6400' } });
+  const fail = (name, stack) => ({ name, message: 'zeta secret', stack });
+  const seen = () => Array.from(pageErrors, ({ kind, place, count }) => `${kind} ${place} ${count}`);
+  notePageError(fail('TypeError', 'TypeError: zeta secret\n    at Object.draw (http://127.0.0.1:6400/:12:3)\n    at render (http://127.0.0.1:6400/:20:1)'));
+  notePageError(fail('TypeError', 'TypeError: zeta secret\n    at Object.draw (http://127.0.0.1:6400/:12:3)'));
+  assert.deepEqual(seen(), ['TypeError draw 12:3 2']);
+  listeners.unhandledrejection({ reason: fail('RangeError', 'renderHealth/<@http://127.0.0.1:6400/:7:9\n@http://127.0.0.1:6400/:1:1') });
+  listeners.error({ error: null, message: 'zeta secret', filename: 'http://127.0.0.1:6400/', lineno: 5, colno: 6 });
+  notePageError(fail('ZetaError', 'x\n    at zetaCode (chrome-extension://zeta/a.js:1:1)\n    at http://zeta.example/x.js:3:3'));
+  notePageError('zeta secret'); notePageError(undefined); notePageError(fail('Error', 'at zeta secret (http://127.0.0.1:6400/:1:2)'));
+  assert.deepEqual(seen(), ['Error secret 1:2 1', 'other other 3', 'other anonymous 5:6 1', 'RangeError renderHealth 7:9 1', 'TypeError draw 12:3 2']);
+  for (let i = 0; i < 9; i++) notePageError(fail('Error', `at draw (http://127.0.0.1:6400/:${i}:1)`));
+  assert.equal(pageErrors.length, 5);
+  assert.ok(html.indexOf('/* page-errors:begin */') < html.indexOf('/*{{MONITOR_I18N}}*/'), 'it listens before the rest of the script runs');
+  // a caught drawing error reaches the list through the console
+  pageConsole.error('monitor: drawing failed', new PageError('zeta secret'));
+  assert.deepEqual([pageErrors.length, pageErrors[0].kind, written.length], [5, 'Error', 1]);
+});
+
+test('the window puts the page into the text: browser and version, size, theme and language, and its errors', () => {
+  const page = vm.runInNewContext(`${between('/* diagnostics:begin */', '/* diagnostics:end */')}; ({ pageLine, pageErrorText, withPageLines, withDiagnostics, browserName })`);
+  const chrome = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.1.2 Safari/537.36';
+  const agents = [[chrome, 'Chrome 159'], [`${chrome} Edg/158.0.0.1`, 'Edge 158'], ['Mozilla/5.0 (X11; rv:140.0) Gecko/20100101 Firefox/140.0', 'Firefox 140'], ['Mozilla/5.0 (Macintosh) AppleWebKit/605.1 Version/27.1 Safari/605.1', 'Safari 27'], ['X HeadlessChrome/159.0', 'Chrome 159'], ['zeta', 'other browser']];
+  for (const [userAgent, name] of agents) assert.equal(page.browserName(userAgent), name);
+  const line = page.pageLine({ userAgent: chrome, width: 570, light: false, language: 'ar' });
+  assert.equal(line, 'Page: Chrome 159, 570 px wide, dark, ar');
+  const errors = page.pageErrorText([{ kind: 'TypeError', place: 'draw 12:3', count: 2, at: NOW - 180000 }], NOW);
+  const text = page.withPageLines(textOf({ state: board(), agents: {}, plan: PLAN }), line, errors);
+  assert.match(text, /^Page: Chrome 159, 570 px wide, dark, ar$/m);
+  assert.match(text, /^Page errors, last 1:\n- 3m TypeError in draw 12:3 x2$/m);
+  assert.doesNotMatch(text, /not included here/);
+  assert.match(page.withPageLines(textOf(), line, page.pageErrorText([], NOW)), /^Page errors: none$/m);
+  assert.equal(page.withDiagnostics('report', ' '), 'report');
+  assert.equal(page.withDiagnostics('report', 'text\n'), 'report\n\n```text\ntext\n```');
+});
+
+test('the window: folded, the copy button only under the open text, nothing in the link, and the form has the box', () => {
+  const drawer = between('id="report-drawer"', '<div class="help" id="help"');
+  assert.match(drawer, /<div id="diag-body" hidden>\s*<textarea id="diag-text"[\s\S]*?id="diag-copy"[\s\S]*?<\/div>\s*<\/div>/);
+  assert.doesNotMatch(between('/* report:begin */', '/* report:end */'), /diag/i, 'the link is built without the diagnostics');
+  const form = fs.readFileSync(path.join(__dirname, '..', '.github', 'ISSUE_TEMPLATE', 'bug_report.yml'), 'utf8').split(/^  - type: /m).find((part) => /id: diagnostics/.test(part));
+  assert.match(form, /label: Diagnostics\n/);
+  assert.match(form, /render: text/);
+  assert.doesNotMatch(form, /required: true/);
+});
+
+// The window's own code, with a page made of plain objects.
+const openWindow = ({ long = false, ok = true } = {}) => {
+  const elements = new Map();
+  const copied = []; const toasts = [];
+  const $ = (id) => { if (!elements.has(id)) elements.set(id, { value: '', dataset: { kind: 'bug' }, setAttribute() {}, toggleAttribute() {}, classList: { toggle() {}, add() {}, remove() {} }, addEventListener(name, listener) { this[`on${name}`] = listener; }, focus() {} }); return elements.get(id); };
+  const code = `${between('/* diagnostics:begin */', '/* diagnostics:end */')}
+    ${html.slice(html.indexOf('let reportOpen = false;'), html.indexOf('// The sound. It plays for two things only:'))}`;
+  vm.runInNewContext(code, {
+    $, tx: (key) => key, showToast: (text) => toasts.push(text), lastState: null, LANG: 'en', pageErrors: [], drawerId: null, schedOpen: false, setDock() {}, problemText: () => '', problemsNow: () => [], quietProblems() {}, getComputedStyle: () => ({ colorScheme: 'light' }),
+    buildReport: () => ({ url: 'link', text: 'REPORT', long, missing: '' }), window: { innerWidth: 570 },
+    navigator: { userAgent: 'Chrome/159.0', clipboard: { writeText: async (text) => { copied.push(text); } } }, document: { documentElement: {}, querySelectorAll: () => [], addEventListener() {}, contains: () => false },
+    fetch: async () => ({ ok, status: 500, json: async () => ({ text: `${PAGE_LINE}\n${PAGE_ERRORS_LINE}` }) }),
+  });
+  return { $, copied, toasts, settle: () => new Promise((resolve) => setImmediate(resolve)) };
+};
+
+test('show, edit, copy; a long report and the diagnostics share one copy', async () => {
+  const shown = 'Page: Chrome 159, 570 px wide, light, en\nPage errors: none';
+  const both = 'REPORT\n\n```text\nedited\n```';
+  const short = openWindow();
+  short.$('report-open').onclick();
+  assert.equal(short.$('diag-body').hidden, true, 'folded when it opens');
+  await short.$('diag-toggle').onclick();
+  assert.deepEqual([short.$('diag-body').hidden, short.$('diag-text').value], [false, shown]);
+  short.$('diag-text').value = 'edited';
+  short.$('diag-copy').onclick(); await short.settle();
+  short.$('report-send').onclick({ preventDefault() {} }); await short.settle();
+  assert.deepEqual(short.copied, ['edited'], 'a report that fits in the link leaves the clipboard alone');
+  await short.$('diag-toggle').onclick(); await short.$('diag-toggle').onclick();
+  assert.equal(short.$('diag-text').value, 'edited', 'folding keeps the edit');
+  short.$('report-close').onclick(); short.$('report-open').onclick();
+  assert.deepEqual([short.$('diag-body').hidden, short.$('diag-text').value], [true, ''], 'folded and fresh at the next opening');
+
+  const long = openWindow({ long: true });
+  long.$('report-open').onclick();
+  long.$('report-send').onclick({ preventDefault() {} }); await long.settle();
+  await long.$('diag-toggle').onclick(); long.$('diag-text').value = 'edited';
+  long.$('diag-copy').onclick(); await long.settle();
+  await long.$('diag-toggle').onclick(); // folded again, but already copied
+  long.$('report-send').onclick({ preventDefault() {} }); await long.settle();
+  long.$('report-drawer').dataset.kind = 'idea';
+  long.$('report-send').onclick({ preventDefault() {} }); await long.settle();
+  assert.deepEqual(long.copied, ['REPORT', both, both, 'REPORT'], 'never one without the other once the owner copied the diagnostics; a suggestion has none');
+
+  const broken = openWindow({ ok: false });
+  broken.$('report-open').onclick();
+  await broken.$('diag-toggle').onclick();
+  assert.deepEqual([broken.$('diag-body').hidden, broken.toasts], [true, ['report.diag.fail']]);
+});

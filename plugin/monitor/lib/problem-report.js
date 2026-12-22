@@ -15,7 +15,7 @@ const PROBLEM_WINDOW_MS = 24 * 60 * 60 * 1000;
 const MAX_READ_BYTES = 64 * 1024;
 const MAX_PROBLEMS = 5;
 const MAX_MESSAGE = 500;
-const MAX_RAW_MESSAGE = 1000; // cut before the patterns run: some take long on a very long line
+const MAX_RAW_MESSAGE = 1000; // cut after the secrets are masked and before the patterns below run: some of those take long on a very long line
 const CLOCK_SLACK_MS = 5 * 60 * 1000;
 const LINE = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)\s+(?:(session-guard|guard-kill|guard-checkout)\b\s*)?(\w*): (.*)$/;
 const PLUGIN_ROOT = path.resolve(__dirname, '..', '..');
@@ -38,8 +38,10 @@ const privateWords = ({ root, stateDir, name }, { home = quiet(() => os.homedir(
 
 // The plugin's and the state folder keep their file names (they say which file failed), and so does the project's
 // .claude/monitor.json; every other path loses everything after its mark.
+// Characters nobody can see go first: one inside a name or a folder would hide it from the patterns.
+const withoutInvisible = (text) => text.replace(/\p{Cf}/gu, '').replace(/[\p{Cc}\p{Cs}]/gu, ' ');
 const cleanText = (text, { folders, names }) => {
-  let out = redact([...String(text ?? '')].slice(0, MAX_RAW_MESSAGE).join('').replace(/\s+/g, ' ').trim());
+  let out = [...redact(withoutInvisible(String(text ?? '')).replace(/\s+/g, ' ').trim())].slice(0, MAX_RAW_MESSAGE).join('');
   for (const [dir, mark] of folders) out = out.replace(new RegExp(`${escapeRe(dir)}(?=$|\\.(?:\\s|$)|[/\\\\\\s'"\`:;,)\\]}>|])`, 'g'), mark);
   out = out
     // JSON.parse quotes a piece of the file it could not read
@@ -78,26 +80,30 @@ const readTail = (file) => {
   } finally { fs.closeSync(fd); }
 };
 
-// Every error line of the log, cleaned. The server asks at each build of its state, so an unchanged file is cleaned once.
-let lastClean = { stamp: '', lines: [] };
-const cleanLines = (config, identity) => {
-  const file = path.join(config.stateDir, 'logs', 'hooks.log');
+// A log of errors AgentDesk writes about itself: the file under <state>/logs, and how one of its lines is read
+// (the server's log is described in lib/server-errors.js).
+const HOOKS_LOG = { file: 'hooks.log', parse: parseLine };
+
+// Every error line of a log, cleaned. The server asks at each build of its state, so an unchanged file is cleaned once.
+const lastClean = new Map(); // log file name -> { stamp, lines }
+const cleanLines = (config, identity, log) => {
+  const file = path.join(config.stateDir, 'logs', log.file);
   try {
     const { ino, size, mtimeMs } = fs.statSync(file);
     const stamp = JSON.stringify([file, ino, size, mtimeMs, config.name, identity]);
-    if (lastClean.stamp !== stamp) {
+    if (lastClean.get(log.file)?.stamp !== stamp) {
       const words = privateWords(config, identity);
-      const lines = readTail(file).map(parseLine).filter(Boolean).map((parsed) => ({ ...parsed, message: cleanText(parsed.message, words) }));
-      lastClean = { stamp, lines: lines.map((line) => ({ ...line, key: keyOf(line) })) };
+      const lines = readTail(file).map(log.parse).filter(Boolean).map((parsed) => ({ ...parsed, message: cleanText(parsed.message, words) }));
+      lastClean.set(log.file, { stamp, lines: lines.map((line) => ({ ...line, key: keyOf(line) })) });
     }
-    return lastClean.lines;
+    return lastClean.get(log.file).lines;
   } catch { return []; }
 };
 
 // [{ key, source, event, message, count, at }], the newest first; [] when there is no log or it cannot be read.
-const readProblems = (config, { now = Date.now(), identity } = {}) => {
+const readProblems = (config, { now = Date.now(), identity, log = HOOKS_LOG } = {}) => {
   const problems = new Map();
-  for (const { key, ...problem } of cleanLines(config, identity)) {
+  for (const { key, ...problem } of cleanLines(config, identity, log)) {
     const age = now - Date.parse(problem.at);
     if (!(age <= PROBLEM_WINDOW_MS && age >= -CLOCK_SLACK_MS)) continue;
     const count = (problems.get(key)?.count || 0) + 1;

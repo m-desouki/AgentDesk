@@ -40,20 +40,27 @@ const closeRequest = (file, { id, status, message = '', by = '' }, now = new Dat
 
 // What the coordinator is told after it closes a request as done. An answered card leaves the page, and what it started but
 // did not finish leaves with it.
-const withLeftOverNote = (note) => `${note.replace(/[.\s]+$/, '')}. If any part of it is still to do, record that part as a task now`;
+// (a loop, not /[.\s]+$/: that one is slow on a long run of spaces)
+const withoutEnd = (text) => {
+  let end = text.length;
+  while (end && /[.\s]/.test(text[end - 1])) end -= 1;
+  return text.slice(0, end);
+};
+const withLeftOverNote = (note) => `${withoutEnd(note)}. If any part of it is still to do, record that part as a task now`;
 
 // For the server, when the owner clicks: add the new request, first closing as superseded any request for the same target
 // that sat pending/picked past staleAfterHours (it would otherwise block the card for good). A fresh one still blocks:
-// returns { busy } then and writes nothing. A note (type "note", the owner's text sent alone) is outside all this: it is
+// returns { busy } then and writes nothing, unless isOutdated(row) says it answered the card before it was opened again.
+// A note (type "note", the owner's text sent alone) is outside all this: it is
 // always added, and an open note neither blocks a click nor is superseded by one.
 const NOTE_TYPE = 'note';
-const addRequest = (file, request, { staleAfterHours, now = Date.now() } = {}) => withRequestsLock(file, () => {
+const addRequest = (file, request, { staleAfterHours, now = Date.now(), isOutdated = () => false } = {}) => withRequestsLock(file, () => {
   if (request.type === NOTE_TYPE) { appendRequestLine(file, request); return { busy: null, superseded: [] }; }
   const open = latestRequests(readText(file)).filter((row) => row.type && row.type !== NOTE_TYPE && row.target === request.target && ['pending', 'picked'].includes(row.status));
-  const busy = open.find((row) => !isStaleRequest(row, now, staleAfterHours));
+  const busy = open.find((row) => !isStaleRequest(row, now, staleAfterHours) && !isOutdated(row));
   if (busy) return { busy, superseded: [] };
   const at = new Date(now).toISOString();
-  for (const row of open) appendRequestLine(file, { id: row.id, status: 'superseded', at, message: `replaced by a newer click (${request.id}) after ${staleAfterHours}h without an answer` });
+  for (const row of open) appendRequestLine(file, { id: row.id, status: 'superseded', at, message: `replaced by a newer click (${request.id}) ${isOutdated(row) ? 'made after the card was opened again' : `after ${staleAfterHours}h without an answer`}` });
   appendRequestLine(file, request);
   return { busy: null, superseded: open.map((row) => row.id) };
 });

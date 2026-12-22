@@ -8,7 +8,7 @@
 #   ref             default: HEAD. Only files tracked at that commit are copied (nothing untracked or ignored).
 #
 # After the copy it searches the result for things that must not be published and fails if it finds any:
-#   - home-folder paths and e-mail addresses (built in);
+#   - home-folder paths and e-mail addresses (built in; the manifests' contact address is allowed in its own places);
 #   - every line of a deny list, if there is one: .export-deny in the repository root (git-ignored), or the file named by
 #     EXPORT_DENY_FILE. One extended regular expression per line, matched without regard to case; # starts a comment.
 #     Put project names, host names, people's names and ports there. The list itself is never copied.
@@ -48,7 +48,10 @@ report() { # report <what> <pattern> [grep -v pattern for allowed matches]
 }
 # test files use made-up paths under /Users/dev, /Users/x and /home/dev
 report "a home-folder path" '(/Users/|/home/)[A-Za-z0-9._-]+' '(/Users/|/home/)(dev|x|me|you|name)([/ :"'"'"'`]|$)|/Users/\.\.\.|/home/\.\.\.'
-report "an e-mail address" '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}' '@([a-z0-9.-]+\.)?(example|invalid|local)\b|@example\.|noreply@|\.invalid'
+# the one real address is the author's contact, and only in the places meant for it
+contact="$(sed -n 's/.*"email": *"\([^"]*\)".*/\1/p' "$target/plugin/.claude-plugin/plugin.json" | head -1 | sed 's/[.]/[.]/g')"
+contact_files='/(\.claude-plugin/marketplace\.json|plugin/\.claude-plugin/plugin\.json|plugin/README\.md)'
+report "an e-mail address" '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}' '@([a-z0-9.-]+\.)?(example|invalid|local)\b|@example\.|noreply@|\.invalid'"${contact:+|$contact_files:[0-9]+:.*$contact}"
 if [ -f "$deny_file" ]; then
   while IFS= read -r line || [ -n "$line" ]; do
     line="${line%%#*}"; line="$(printf '%s' "$line" | sed 's/[[:space:]]*$//')"

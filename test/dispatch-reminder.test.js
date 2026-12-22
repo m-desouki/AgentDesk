@@ -74,7 +74,7 @@ test('a subagent is never reminded, and node does not start for its edits or wit
 test('no reminder outside the project, nor for the backlog, the state and archive folders, .claude and CLAUDE.md', () => {
   const project = makeProject();
   const outside = tmpDir('outside-');
-  for (const file of [path.join(outside, 'a.js'), `${project.root}-other/a.js`, 'backlog/tasks/task-1.md', '.monitor/state/feed.jsonl', '.monitor/archive/a.json', '.claude/monitor.json', 'CLAUDE.md', 'docs/CLAUDE.md']) {
+  for (const file of [path.join(outside, 'a.js'), `${project.root}-other/a.js`, 'backlog/tasks/task-1.md', '.monitor/state/feed.jsonl', '.monitor/archive/a.json', '.monitor/share/note.md', '.monitor/serve.log', '.claude/monitor.json', 'CLAUDE.md', 'docs/CLAUDE.md']) {
     if (file === '.claude/monitor.json') assert.ok(fs.existsSync(path.join(project.root, file)));
     assert.equal(edit(project, file), '', file);
   }
@@ -82,6 +82,9 @@ test('no reminder outside the project, nor for the backlog, the state and archiv
   const custom = makeProject({ config: { backlogDir: 'plan' } });
   assert.equal(edit(custom, 'plan/tasks/task-1.md'), '');
   assert.ok(edit(custom, 'backlog/a.js'), 'the configured folder decides');
+  const moved = makeProject({ config: { stateDir: 'tools/state' } });
+  for (const file of ['tools/state/feed.jsonl', 'tools/share/note.md']) assert.equal(edit(moved, file), '', file);
+  assert.ok(edit(moved, 'tools/build.js'), 'the folder around a configured state folder is project work');
 });
 
 test('a linked worktree outside the project folder is project work; its backlog is not', () => {

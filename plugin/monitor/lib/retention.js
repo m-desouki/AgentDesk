@@ -1,36 +1,14 @@
 // Retention for the files that only grow. Nothing here runs on a replay instance.
-//  - jsonl logs keyed by an "at" timestamp (sched-samples, sched-suggestions): lines older than keepDays are dropped, the rest
-//    is rewritten atomically. The windows the scheduler reads are 30 days (learn/index.js SAMPLE_DAYS, service.js comparison
-//    max 30, learn history 10), so the default keepDays is 35: learning never loses a line it still reads.
 //  - details.json: the explanation of a card that is finished (task Done, decision closed) and older than keepDays moves to
 //    an archive file, never deleted. An entry of an open card, or of an id this code does not know as finished, stays.
 const fs = require('fs');
 const path = require('path');
-const { writeTextAtomic, updateJson } = require('./safe-write');
+const { updateJson } = require('./safe-write');
 
 const DAY_MS = 86400000;
-const DEFAULT_KEEP_DAYS = 35;
 const DETAILS_KEEP_DAYS = 60;
 
 const timeOf = (value) => { const t = Date.parse(value || ''); return Number.isFinite(t) ? t : NaN; };
-
-// Returns the number of lines dropped. A line that is not JSON or has no time is kept (never guess about data we cannot read).
-const pruneJsonlByAge = (file, { now = Date.now(), keepDays = DEFAULT_KEEP_DAYS, field = 'at' } = {}) => {
-  let text;
-  try { text = fs.readFileSync(file, 'utf8'); } catch { return 0; }
-  const cutoff = now - keepDays * DAY_MS;
-  const kept = [];
-  let dropped = 0;
-  for (const line of text.split('\n')) {
-    if (!line.trim()) continue;
-    let at = NaN;
-    try { at = timeOf(JSON.parse(line)[field]); } catch { /* keep it */ }
-    if (Number.isFinite(at) && at < cutoff) dropped++; else kept.push(line);
-  }
-  if (!dropped) return 0;
-  writeTextAtomic(file, kept.length ? `${kept.join('\n')}\n` : '');
-  return dropped;
-};
 
 // finished: Map of card id -> the ISO date it was last touched, for finished cards only. Returns the ids moved to archiveFile.
 const pruneDetails = (file, archiveFile, finished, { now = Date.now(), keepDays = DETAILS_KEEP_DAYS } = {}) => {
@@ -80,4 +58,4 @@ const restoreDetails = (file, archiveFile, open) => {
   return ids;
 };
 
-module.exports = { pruneJsonlByAge, pruneDetails, finishedCards, openCards, restoreDetails, DEFAULT_KEEP_DAYS, DETAILS_KEEP_DAYS };
+module.exports = { pruneDetails, finishedCards, openCards, restoreDetails, DETAILS_KEEP_DAYS };

@@ -1,6 +1,6 @@
 // The Claude desktop app can show a local page in its built-in browser pane, beside the chat. It reads the pages it may open from
 // <project>/.claude/launch.json. This adds one entry there for the project's monitor: a url and no command, so the pane attaches to
-// the server `agentdesk start` already runs and never starts one itself. Other entries in the file are never changed. No dependencies.
+// the server `start` already runs and never starts one itself. Other entries in the file are never changed. No dependencies.
 const fs = require('fs');
 const path = require('path');
 

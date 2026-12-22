@@ -1,505 +1,369 @@
-// The scheduler (lib/scheduler): the solver's constraints, optimal versus greedy, the time cap, the inputs from the monitor's
-// state, the suggestion/actual matcher and its metrics, and the two GET endpoints.
+// The scheduler (lib/scheduler), the list «Ready now»: its order, the fold, what holds an item, the load warning, the inputs from the
+// monitor's state, the coordinator's copy (monitor_status), the log with its three numbers, old projects and the endpoints.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const net = require('net');
 const path = require('path');
-const { makeProject, startScript, waitFor } = require('./helpers');
-const { plan: planIn, checkPlan, solveGreedy, solveExact, normalizeConfig, predictedLoad } = require('../plugin/monitor/lib/scheduler/solve');
-const { buildSnapshot, areasFromFiles, learnAreas, durationsOf } = require('../plugin/monitor/lib/scheduler/inputs');
-const { priorityOf, classOf, areasOf, modelsFor } = require('../plugin/monitor/lib/scheduler/rules');
-const log = require('../plugin/monitor/lib/scheduler/log');
-
-// the reasons are checked in Arabic
-const plan = (snapshot, config, options = {}) => planIn(snapshot, config, { language: 'ar', ...options });
+const { spawn } = require('child_process');
+const { makeProject, startScript, runScript, projectEnv, waitFor, tmpDir, git } = require('./helpers');
+const { readyList, compactList } = require('../plugin/monitor/lib/scheduler/ready');
+const { buildSnapshot, durationsOf } = require('../plugin/monitor/lib/scheduler/inputs');
+const { priorityOf, areasOf } = require('../plugin/monitor/lib/scheduler/rules');
+const { LOG_FILE, append, readLog } = require('../plugin/monitor/lib/scheduler/ready-log');
+const { readyStats } = require('../plugin/monitor/ready-stats');
+const { loadConfig } = require('../plugin/monitor/lib/config');
 
 const NOW = Date.parse('2026-11-20T12:00:00Z');
 const MIN = 60000;
-const item = (id, action, extra = {}) => ({ id, action, priority: 'medium', cls: 'normal', areas: [], files: [], readyAt: NOW - 5 * MIN, dependents: 0, ...extra });
-const snap = (items, extra = {}) => ({ now: NOW, load: { one: 2, five: 2 }, gatesRunning: [], running: [], items, ...extra });
-const actions = (r) => r.suggestions.map((s) => `${s.action}:${s.item}${s.model ? `@${s.model}` : ''}`);
-const deferredCode = (r, id) => (r.deferred.find((d) => d.item === id) || {}).code;
-const noViolations = (s, r, cfg) => assert.deepEqual(checkPlan(s, r, cfg), []);
+const HOUR = 60 * MIN;
+const ago = (ms) => new Date(NOW - ms).toISOString();
+const GATED = { fast: [{ task: 'TASK-90', seconds: 60, at: ago(48 * HOUR) }] }; // the project has recorded a gate
+const task = (n, extra = {}) => ({ id: `TASK-${n}`, title: `Work ${n}`, status: 'To Do', labels: [], dependencies: [], created_date: ago(30 * MIN), ...extra });
+const row = (n, step, state = 'wait', extra = {}) => ({ id: `TASK-${n}`, step, state, since: ago(10 * MIN), ...extra });
+const worker = (n, extra = {}) => ({ name: `exec-${n}`, role: 'executor', status: 'working', active: true, model: 'claude-sonnet-5-6', taskId: `TASK-${n}`, startedAt: ago(5 * MIN), lastActivity: ago(MIN), ...extra });
+const listOf = ({ tasks, rows = [], workers = [], machine = {}, extra = {}, config = {} }) => readyList(buildSnapshot(
+  { tasks, workers, pipeline: { rows }, machine: { one: 2, cores: 10, gateIds: [], ...machine } },
+  { now: NOW, gateRuns: GATED, ...extra },
+), config);
+const names = (lines) => lines.map((line) => `${line.item}:${line.action}`);
+const holdOf = (list, n) => (list.waiting.find((line) => line.item === `TASK-${n}`) || {}).hold;
 
-// ---------- solver: constraints ----------
+// ---------- order ----------
 
-test('load: nothing starts at the hard limit 10; new work only while the load after it stays at 8.5 or below', () => {
-  const items = [item('TASK-1', 'start-build'), item('TASK-2', 'task-gate')];
-  const high = plan(snap(items, { load: { one: 10.2, five: 9 } }));
-  assert.equal(high.status, 'load-high');
-  assert.deepEqual(high.suggestions, []);
-  assert.equal(deferredCode(high, 'TASK-1'), 'hard');
+test('order: the step first (closest to done, the deploy last), then priority, then how many wait on it, then who waited longest', () => {
+  const steps = listOf({
+    tasks: [1, 2, 3, 4, 5, 6].map((n) => task(n, { status: 'In Progress', priority: n === 1 ? 'high' : 'low' })),
+    rows: [row(2, 1), row(3, 2), row(4, 3), row(5, 4), row(6, 5, 'wait', { commit: 'abc12345' })],
+  });
+  assert.deepEqual(names(steps.ready), ['MAIN:main-gate', 'TASK-4:merge', 'TASK-3:task-gate', 'TASK-2:start-review', 'TASK-1:start-build', 'DEPLOY:deploy']);
 
-  const edge = plan(snap([item('TASK-1', 'start-build')], { load: { one: 7.6, five: 7 } }));
-  assert.deepEqual(edge.suggestions, [], '7.6 + 1 > 8.5');
-  assert.equal(deferredCode(edge, 'TASK-1'), 'load');
-  const fits = plan(snap([item('TASK-1', 'start-build')], { load: { one: 7.5, five: 7 } }));
-  assert.deepEqual(actions(fits), ['start-build:TASK-1@sonnet']);
-  noViolations(snap([item('TASK-1', 'start-build')], { load: { one: 7.5, five: 7 } }), fits);
+  const one = listOf({ tasks: [
+    task(1, { created_date: ago(5 * HOUR) }), task(2, { priority: 'low', created_date: ago(5 * HOUR) }), task(3, { created_date: ago(2 * HOUR) }), task(4, { priority: 'high', created_date: ago(HOUR) }),
+    task(5, { created_date: ago(HOUR) }), task(6, { dependencies: ['TASK-5'] }), task(7, { dependencies: ['TASK-5'] }),
+  ] });
+  assert.deepEqual(names(one.ready), ['TASK-4:start-build', 'TASK-5:start-build', 'TASK-1:start-build', 'TASK-3:start-build', 'TASK-2:start-build']);
+  assert.equal(one.ready[1].dependents, 2);
 });
 
-test('load: what started in the last 5 minutes counts before the load average shows it', () => {
-  const cfg = normalizeConfig({});
-  const s = snap([item('TASK-1', 'start-build')], { load: { one: 5, five: 4 }, recentStarts: [{ at: NOW - 30000, kind: 'gateFull' }, { at: NOW - 10 * MIN, kind: 'gateFull' }] });
-  const l = predictedLoad(s, cfg);
-  assert.ok(l.value > 8 && l.value < 8.5, `predicted ${l.value}`);
-  assert.deepEqual(plan(s).suggestions, [], 'the fresh MAIN gate leaves no room for an agent');
+test('a failed step is listed as a fix at the step that broke; one fix covers a failed MAIN gate, the other tasks wait for it', () => {
+  const list = listOf({ tasks: [1, 2, 3, 4, 5].map((n) => task(n, { status: 'In Progress' })), rows: [row(1, 3, 'fail'), row(2, 4, 'fail'), row(3, 4, 'fail'), row(4, 0, 'fail'), row(5, 5, 'fail')] });
+  assert.deepEqual(list.ready.map((l) => [l.item, l.action, l.failedStage]), [['TASK-5', 'start-fix', 'deploy'], ['TASK-2', 'start-fix', 'main'], ['TASK-1', 'start-fix', 'merge'], ['TASK-4', 'start-fix', 'build']]);
+  assert.deepEqual(holdOf(list, 3), { code: 'deps', on: ['TASK-2'] });
 });
 
-test('gates: at most 4 at once, counting the ones already running', () => {
-  const s = snap([item('TASK-1', 'task-gate'), item('TASK-2', 'task-gate', { priority: 'high' })], { gatesRunning: ['TASK-7', 'TASK-8', 'TASK-9'], load: { one: 1, five: 1 } });
-  const r = plan(s);
-  assert.deepEqual(actions(r), ['task-gate:TASK-2']);
-  assert.equal(deferredCode(r, 'TASK-1'), 'gates');
-  noViolations(s, r);
+// ---------- the fold ----------
+
+test('the fold: over 6 hours without a move, a task with no agent rows included; a finished dependency or a merge starts the clock again', () => {
+  const old = { created_date: ago(3 * 24 * HOUR) };
+  const list = listOf({
+    tasks: [task(1, old), task(2, { created_date: ago(5 * HOUR) }), task(3, { ...old, updated_date: ago(HOUR) }), task(4, { ...old, dependencies: ['TASK-5'] }), task(5, { status: 'Done', updated_date: ago(20 * MIN) }), task(6, { ...old, status: 'In Progress' }), task(7, { ...old, status: 'In Progress' })],
+    rows: [row(6, 1, 'wait', { since: ago(9 * HOUR) }), row(7, 4, 'wait', { since: '' })],
+    workers: [worker(6, { active: false, status: 'done', startedAt: ago(10 * HOUR), lastActivity: ago(9 * HOUR) })],
+    extra: { mergedAt: new Map([['TASK-7', ago(30 * MIN)]]) },
+  });
+  assert.deepEqual(names(list.idle), ['TASK-6:start-review', 'TASK-1:start-build']);
+  assert.deepEqual(names(list.ready), ['MAIN:main-gate', 'TASK-2:start-build', 'TASK-3:start-build', 'TASK-4:start-build']);
+  const all = listOf({ tasks: [task(1, old)] });
+  assert.deepEqual([all.status, all.ready.length, all.idle.length], ['waiting', 0, 1]);
 });
 
-test('file areas: no build overlapping running work, and no two new builds sharing an area or a file', () => {
-  const running = [{ item: 'TASK-1', model: 'sonnet', areas: ['search'], files: ['src/search/a.js'] }];
-  const s = snap([
-    item('TASK-2', 'start-build', { areas: ['search'] }),
-    item('TASK-3', 'start-build', { areas: ['admin'], priority: 'high' }),
-    item('TASK-4', 'start-build', { areas: ['admin'] }),
-    item('TASK-5', 'start-build', { files: ['src/search/a.js'] }),
-    item('TASK-6', 'start-build'), // no area: does not conflict
-  ], { running });
-  const r = plan(s);
-  assert.deepEqual(actions(r).sort(), ['start-build:TASK-3@sonnet', 'start-build:TASK-6@sonnet']);
-  assert.equal(deferredCode(r, 'TASK-2'), 'files');
-  assert.equal(deferredCode(r, 'TASK-4'), 'files');
-  assert.equal(deferredCode(r, 'TASK-5'), 'files');
-  noViolations(s, r);
+test('a bare Backlog.md date ("2026-11-20 05:30") is read as UTC, whatever the zone of the machine', () => {
+  const list = listOf({ tasks: [task(1, { created_date: '2026-11-20 06:30' }), task(2, { created_date: '2026-11-20 05:30' })] });
+  assert.deepEqual([names(list.ready), names(list.idle)], [['TASK-1:start-build'], ['TASK-2:start-build']]);
 });
 
-test('MAIN gate: while it runs nothing is merged and no second MAIN gate starts', () => {
-  const s = snap([item('TASK-1', 'merge'), item('MAIN', 'main-gate', { covers: [item('TASK-9', 'main-gate')] }), item('TASK-2', 'task-gate')], { gatesRunning: ['MAIN'] });
-  const r = plan(s);
-  assert.deepEqual(actions(r), ['task-gate:TASK-2']);
-  assert.equal(deferredCode(r, 'TASK-1'), 'main');
-  assert.equal(deferredCode(r, 'MAIN'), 'main');
-  noViolations(s, r);
+// ---------- holds ----------
+
+test('holds: dependencies, the owner, a task set aside, a held merge; "waits on nothing" sets the dependencies aside', () => {
+  const list = listOf({
+    tasks: [task(1), task(2, { dependencies: 'TASK-1' }), task(3, { labels: ['needs-decision'] }), task(4, { deferred: true }), task(5, { status: 'In Progress', labels: ['hold'] }), task(6, { status: 'In Progress' }), task(7, { dependencies: ['TASK-1'] })],
+    rows: [row(5, 3), row(6, 1, 'wait', { waitingOn: 'TASK-1' })],
+    workers: [worker(7, { active: false, status: 'stopped', waitsOnNothing: true })],
+  });
+  assert.deepEqual(names(list.ready), ['TASK-1:start-build', 'TASK-7:start-build']);
+  assert.deepEqual([2, 3, 4, 5, 6].map((n) => holdOf(list, n)), [{ code: 'deps', on: ['TASK-1'] }, { code: 'owner' }, { code: 'deferred' }, { code: 'held' }, { code: 'deps', on: ['TASK-1'] }]);
 });
 
-test('merges: up to 3 per MAIN gate, the most urgent first, then one MAIN gate', () => {
-  const s = snap([
-    item('TASK-1', 'merge', { priority: 'low' }), item('TASK-2', 'merge', { priority: 'high' }), item('TASK-3', 'merge'),
-    item('TASK-4', 'merge', { ownerWait: true }), item('TASK-5', 'merge', { priority: 'low', readyAt: NOW }),
-  ]);
-  const r = plan(s);
-  const merges = r.suggestions.filter((x) => x.action === 'merge').map((x) => x.item);
-  assert.deepEqual(merges.sort(), ['TASK-2', 'TASK-3', 'TASK-4']);
-  const main = r.suggestions.find((x) => x.action === 'main-gate');
-  assert.ok(main, 'a MAIN gate follows the batch');
-  assert.deepEqual(main.after.sort(), ['TASK-2', 'TASK-3', 'TASK-4']);
-  assert.equal(deferredCode(r, 'TASK-1'), 'batch');
-  assert.equal(deferredCode(r, 'TASK-5'), 'batch');
-  assert.match(main.reason, /فحص الفرع الرئيسي/);
-  noViolations(s, r);
+test('while the MAIN gate runs, merges and the next MAIN gate wait; builds and reviews do not', () => {
+  const input = { tasks: [1, 2, 3].map((n) => task(n, { status: 'In Progress' })).concat(task(4)), rows: [row(1, 3), row(2, 4), row(3, 1)] };
+  assert.deepEqual(names(listOf(input).ready), ['MAIN:main-gate', 'TASK-1:merge', 'TASK-3:start-review', 'TASK-4:start-build']);
+  const busy = listOf({ ...input, machine: { gateIds: ['MAIN'] } });
+  assert.deepEqual(names(busy.ready), ['TASK-3:start-review', 'TASK-4:start-build']);
+  assert.deepEqual(names(busy.waiting), ['MAIN:main-gate', 'TASK-1:merge']);
+  assert.deepEqual(busy.waiting.map((l) => l.hold.code), ['main', 'main']);
+  assert.equal(busy.room.main.running, true);
 });
 
-test('held items are never merged or deployed', () => {
-  const s = snap([
-    item('TASK-1', 'merge', { held: true, priority: 'high' }),
-    item('DEPLOY', 'deploy', { commit: 'abc1234', covers: [item('TASK-2', 'deploy', { held: true })] }),
-  ]);
-  const r = plan(s);
-  assert.deepEqual(r.suggestions, []);
-  assert.equal(deferredCode(r, 'TASK-1'), 'held');
-  assert.equal(deferredCode(r, 'DEPLOY'), 'held');
-  const tampered = { suggestions: [{ action: 'merge', item: 'TASK-1' }] };
-  assert.equal(checkPlan(s, tampered)[0].constraint, 'C7');
+test('areas come from labels only: a build waits for running work or an earlier ready build of its area, never for an idle one, and a review never does', () => {
+  const area = { labels: ['area:search'] };
+  const input = { tasks: [task(1, area), task(2, { ...area, priority: 'high' }), task(3, { labels: ['area:docs'] }), task(4, { ...area, status: 'In Progress' })], rows: [row(4, 1)] };
+  const free = listOf(input);
+  assert.deepEqual(names(free.ready), ['TASK-4:start-review', 'TASK-2:start-build', 'TASK-3:start-build']);
+  assert.deepEqual(holdOf(free, 1), { code: 'area', on: ['TASK-2'], area: 'search' });
+  const busy = listOf({ ...input, tasks: [...input.tasks, task(9, { ...area, status: 'In Progress' })], workers: [worker(9)] });
+  assert.deepEqual([holdOf(busy, 1), holdOf(busy, 2)], [1, 2].map(() => ({ code: 'area', on: ['TASK-9'], area: 'search' })));
+  const parked = listOf({ tasks: [task(1, area), task(2, { ...area, priority: 'high', created_date: ago(50 * HOUR) })] });
+  assert.deepEqual([names(parked.ready), names(parked.idle)], [['TASK-1:start-build'], ['TASK-2:start-build']]);
 });
 
-test('models: Fable only for the classes that need it, the owner\'s order first, a fallback only when the first does not fit', () => {
-  const s = snap([
-    item('TASK-1', 'start-build', { cls: 'normal', priority: 'high' }),
-    item('TASK-2', 'start-build', { cls: 'design' }),
-    item('TASK-3', 'start-build', { cls: 'mechanical' }),
-    item('TASK-4', 'start-review', { cls: 'normal' }),
-  ]);
-  const r = plan(s);
-  assert.deepEqual(actions(r).sort(), ['start-build:TASK-1@sonnet', 'start-build:TASK-2@fable', 'start-build:TASK-3@haiku', 'start-review:TASK-4@sonnet']);
-  for (const cls of ['normal', 'tweak', 'big', 'mechanical']) assert.ok(!modelsFor('start-build', cls).includes('fable'), cls);
-  assert.ok(!modelsFor('start-fix', 'design').includes('fable'), 'a fix never resumes Fable');
-
-  // two heavy agents already run, the cap is 3: the big task gets Opus, the second big one falls back to Sonnet
-  const heavy = snap([item('TASK-5', 'start-build', { cls: 'big', priority: 'high' }), item('TASK-6', 'start-build', { cls: 'big' })], { running: [{ item: 'x', model: 'opus' }, { item: 'y', model: 'fable' }] });
-  const h = plan(heavy);
-  assert.deepEqual(actions(h).sort(), ['start-build:TASK-5@opus', 'start-build:TASK-6@sonnet']);
-  noViolations(heavy, h);
-  // the cap is full: a design task (Fable, then Opus) waits instead of going to a model its class does not allow
-  const full = snap([item('TASK-7', 'start-build', { cls: 'design' })], { running: [{ item: 'x', model: 'opus' }, { item: 'y', model: 'fable' }, { item: 'z', model: 'opus' }] });
-  assert.equal(deferredCode(plan(full), 'TASK-7'), 'heavy');
-
-  const tampered = { suggestions: [{ action: 'start-build', item: 'TASK-1', model: 'fable' }] };
-  assert.ok(checkPlan(s, tampered).some((v) => v.constraint === 'fable'));
+test('gates: a project that never recorded one goes from the review to the merge and says so; a deploy needs a commit the MAIN gate passed', () => {
+  const input = { tasks: [1, 2].map((n) => task(n, { status: 'In Progress' })), rows: [row(1, 2), row(2, 4)] };
+  const none = listOf({ ...input, extra: { gateRuns: {} } });
+  assert.deepEqual([names(none.ready), none.ready[0].noGate], [['TASK-1:merge'], true]);
+  assert.deepEqual(names(listOf(input).ready), ['MAIN:main-gate', 'TASK-1:task-gate']);
+  const deploy = (extra, checks) => listOf({ tasks: [task(3, { status: 'In Progress' })], rows: [row(3, 5, 'wait', extra)], extra: { checks } });
+  assert.deepEqual(deploy({}, {}).waiting[0].hold, { code: 'noGatePassed' });
+  const passed = deploy({}, { MAIN: { result: 'passed', commit: 'def56789aa' } }).ready[0];
+  assert.deepEqual([passed.item, passed.commit, passed.covers], ['DEPLOY', 'def56789', ['TASK-3']]);
 });
 
-test('budget: off while null (the default); when set, a model whose weekly money is spent is not suggested', () => {
-  assert.equal(normalizeConfig({}).budget, null);
-  const s = snap([item('TASK-1', 'start-build', { cls: 'big' })], { spent: { opus: 99 } });
-  assert.deepEqual(actions(plan(s)), ['start-build:TASK-1@opus']);
-  assert.deepEqual(actions(plan(s, { budget: { opus: 100 } })), ['start-build:TASK-1@sonnet'], '1$ left, an Opus run costs about 12$');
+test('running work, a running gate, done tasks and a local task past its review are not listed; a visual change waits for its mockup', () => {
+  const list = listOf({
+    tasks: [task(1, { status: 'In Progress' }), task(2), task(3, { status: 'Done' }), task(4, { status: 'In Progress' }), task(5, { labels: ['visual'] }), task(6, { labels: ['visual', 'mockup-ok'] })],
+    rows: [row(1, 0, 'run'), row(4, 2, 'wait', { local: true })], workers: [worker(1)], machine: { gateIds: ['TASK-2'] },
+  });
+  assert.deepEqual(names(list.ready), ['TASK-6:start-build']);
+  assert.deepEqual([list.waiting.length, holdOf(list, 5)], [1, { code: 'mockup' }]);
 });
 
-test('blocked work (owner decision, dependencies) is listed with its reason and never suggested', () => {
-  const s = snap([item('TASK-1', 'start-build', { blocked: { code: 'deps', detail: { waitingFor: ['TASK-9'] } } }), item('TASK-2', 'start-build', { blocked: { code: 'owner' } })]);
-  const r = plan(s);
-  assert.deepEqual(r.suggestions, []);
-  assert.equal(r.status, 'blocked');
-  assert.match(r.deferred.find((d) => d.item === 'TASK-1').reason, /TASK-9/);
-  assert.equal(plan(snap([])).status, 'idle');
-});
+// ---------- one rule with «Remaining» ----------
 
-test('every suggestion carries a one-line reason in Arabic and its full reasoning', () => {
-  const r = plan(snap([item('TASK-1', 'start-build', { priority: 'high', ownerWait: true, dependents: 2, readyAt: NOW - 40 * MIN })]));
-  const [s] = r.suggestions;
-  assert.match(s.reason, /^بدء البناء على Sonnet: أولوية عالية، ينتظر منذ 40 د، والمالك ينتظر النتيجة، وتتوقف عليه مهام عددها 2$/);
-  assert.equal(s.reasoning.factors.weight, 8);
-  assert.deepEqual(s.reasoning.allowedModels, ['sonnet']);
-  assert.ok(!/[٠-٩]/.test(JSON.stringify(r)), 'western digits only');
-  assert.ok(r.formula);
-});
-
-// ---------- solver: optimal versus greedy, time cap ----------
-
-const cand = (key, value, load, extra = {}) => ({ key, kind: 'item', build: false, item: { id: key, action: 'task-gate' }, options: [{ model: null, value, load, gate: 0, heavy: 0, cost: 0, ...extra }] });
-const ctx0 = { load: 4.5, gatesRunning: 0, heavyRunning: 0, budget: null };
-
-test('fixed case: greedy takes the single best item, branch-and-bound finds the better pair', () => {
-  const cfg = normalizeConfig({});
-  const cands = [cand('A', 0.35, 3.5), cand('B', 0.3, 2), cand('C', 0.3, 2)]; // room for 4.0
-  const g = solveGreedy(cands, cfg, ctx0);
-  const e = solveExact(cands, cfg, ctx0);
-  assert.deepEqual(g.choice.map((c) => c.cand.key), ['A']);
-  assert.deepEqual(e.choice.map((c) => c.cand.key).sort(), ['B', 'C']);
-  assert.ok(Math.abs(e.total - 0.6) < 1e-9 && Math.abs(g.total - 0.35) < 1e-9);
-  assert.equal(e.solver, 'bnb');
-  assert.equal(e.timedOut, false);
-});
-
-test('fixed case through plan(): a batch+MAIN gate against two task gates, the optimum beats greedy', () => {
-  // room for 4.0: the batch (3.5) scores higher than one task gate (2.0) but lower than two
-  const s = snap([item('TASK-1', 'merge', { readyAt: NOW }), item('TASK-2', 'task-gate', { readyAt: NOW - 60 * MIN }), item('TASK-3', 'task-gate', { readyAt: NOW - 60 * MIN })], { load: { one: 4.5, five: 4 } });
-  const r = plan(s);
-  assert.deepEqual(actions(r).sort(), ['task-gate:TASK-2', 'task-gate:TASK-3']);
-  assert.ok(r.total > r.greedyTotal + 0.1, `optimum ${r.total} against greedy ${r.greedyTotal}`);
-  assert.equal(r.solver, 'bnb');
-  assert.equal(deferredCode(r, 'TASK-1'), 'load');
-  noViolations(s, r);
-});
-
-// A small deterministic random generator, so a failure can be reproduced.
-const rng = (seed) => () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 2 ** 32; };
-const randomSnapshot = (rand, n) => {
-  const acts = ['start-build', 'start-build', 'start-review', 'task-gate', 'merge', 'start-fix'];
-  const classes = ['normal', 'big', 'design', 'mechanical', 'security'];
-  const areas = ['search', 'admin', 'public-ui', 'data'];
-  const items = [];
-  for (let i = 0; i < n; i++) {
-    items.push(item(`TASK-${i + 1}`, acts[Math.floor(rand() * acts.length)], {
-      priority: ['high', 'medium', 'low'][Math.floor(rand() * 3)], cls: classes[Math.floor(rand() * classes.length)],
-      areas: rand() < 0.5 ? [areas[Math.floor(rand() * areas.length)]] : [], readyAt: NOW - Math.floor(rand() * 180) * MIN,
-      held: rand() < 0.1, ownerWait: rand() < 0.15, dependents: Math.floor(rand() * 3),
-    }));
-  }
-  const running = rand() < 0.5 ? [{ item: 'R', model: rand() < 0.5 ? 'opus' : 'sonnet', areas: [areas[Math.floor(rand() * areas.length)]], files: [] }] : [];
-  return snap(items, { load: { one: rand() * 8, five: rand() * 8 }, running, gatesRunning: rand() < 0.3 ? ['MAIN'] : [] });
+const { remainingTasks } = require('../plugin/monitor/lib/remaining');
+const HELD_TASKS = {
+  tasks: [
+    task(1), task(2), task(3, { labels: ['later'] }), task(4, { labels: ['mockup'] }), task(5, { labels: ['visual'] }), task(6, { dependencies: ['TASK-1'] }),
+    task(7, { dependencies: ['TASK-8'] }), task(8, { dependencies: ['TASK-7'] }), task(9, { dependencies: ['TASK-10'] }), task(10, { dependencies: ['TASK-11'] }), task(11, { dependencies: ['TASK-9'] }),
+    task(12), task(13), task(14, { labels: ['needs-decision'] }), task(15, { dependencies: 'TASK-90, TASK-1' }), task(16, { deferred: true }), task(17, { dependencies: ['TASK-17'] }), task(18, { labels: ['visual', 'mockup-ok'] }),
+  ],
+  decisions: [{ id: 'decision-1', title: 'TASK-2: which layout', open: true }, { id: 'decision-2', title: 'TASK-12: closed', open: false }],
+  userActions: [{ id: 'ua-1', task: 'TASK-13', title: 'try it on a phone', status: 'open' }, { id: 'ua-2', task: 'TASK-12', title: 'set aside', status: 'open', deferred: true }],
 };
+const listOfState = (state) => readyList(buildSnapshot({ workers: [], pipeline: { rows: [] }, machine: { one: 1, cores: 10, gateIds: [] }, ...state }, { now: NOW, gateRuns: GATED }));
 
-test('300 random cases of 20 items: the plan always respects every constraint and is never worse than greedy', () => {
-  const rand = rng(42);
-  let better = 0;
-  for (let k = 0; k < 300; k++) {
-    const s = randomSnapshot(rand, 20);
-    const r = plan(s);
-    noViolations(s, r);
-    assert.ok(r.total >= r.greedyTotal - 1e-9, `case ${k}`);
-    if (r.total > r.greedyTotal + 1e-9) better++;
-    // real wall-clock under a parallel full suite can be preempted; the strict cap is asserted on the fake clock below
-    assert.ok(r.elapsedMs < 250, `case ${k} took ${r.elapsedMs} ms`);
-  }
-  assert.ok(better > 0, 'the search beats greedy in some cases (the plan measured about 8%)');
+test('a task with an open card, labelled later, waiting for a mockup or a dependency, or in a cycle is never offered, and never against «Remaining»', () => {
+  const list = listOfState(HELD_TASKS);
+  assert.deepEqual(list.ready.map((l) => l.item), ['TASK-1', 'TASK-12', 'TASK-17', 'TASK-18']);
+  const holds = Object.fromEntries(list.waiting.map((l) => [l.item, `${l.hold.code} ${(l.hold.on || []).join()}`.trim()]));
+  assert.deepEqual(holds, {
+    'TASK-2': 'owner', 'TASK-3': 'deferred', 'TASK-4': 'mockup', 'TASK-5': 'mockup', 'TASK-6': 'deps TASK-1', 'TASK-7': 'cycle TASK-8', 'TASK-8': 'cycle TASK-7',
+    'TASK-9': 'deps TASK-10', 'TASK-10': 'deps TASK-11', 'TASK-11': 'deps TASK-9', 'TASK-13': 'owner', 'TASK-14': 'owner', 'TASK-15': 'deps TASK-1', 'TASK-16': 'deferred',
+  });
+  // the same answer from «Remaining»: offered exactly when it gives no reason to wait
+  const free = remainingTasks(HELD_TASKS).rows.filter((r) => r.group === 'notStarted' && r.reason === 'notStarted').map((r) => r.id);
+  assert.deepEqual([...list.ready.map((l) => l.item)].sort(), [...free, 'TASK-17'].filter((id, i, all) => all.indexOf(id) === i).sort());
+  assert.equal(JSON.stringify(compactList(list)).includes('undefined'), false);
 });
 
-test('time cap: the search stops at timeCapMs and returns the best feasible answer found (at least greedy)', () => {
-  const cfg = normalizeConfig({ timeCapMs: 5, loadStart: 100, loadHard: 200 });
-  const many = Array.from({ length: 40 }, (_, i) => cand(`K${i}`, 1 + (i % 3) * 1e-6, 1 + (i % 5)));
-  let t = 0;
-  const clock = () => (t += 0.01); // every call moves 10 microseconds: the cap is reached after a known number of nodes
-  const tightCtx = { ...ctx0, load: 0 };
-  const e = solveExact(many, { ...cfg, loadStart: 30 }, tightCtx, { clock });
-  assert.equal(e.timedOut, true);
-  const g = solveGreedy(many, { ...cfg, loadStart: 30 }, tightCtx);
-  assert.ok(e.total >= g.total - 1e-9);
-  const used = e.choice.reduce((sum, c) => sum + c.opt.load, 0);
-  assert.ok(used <= 30, 'the timed-out answer still fits');
+test('a card, "later" and an open dependency hold a review or a merge too; the click that settles the card frees it', () => {
+  const state = (card) => ({ tasks: [1, 2, 3, 4].map((n) => task(n, { status: 'In Progress', ...(n === 2 ? { labels: ['later'] } : {}), ...(n === 3 ? { dependencies: ['TASK-4'] } : {}) })), pipeline: { rows: [row(1, 1), row(2, 1), row(3, 3), row(4, 1)] }, userActions: [{ id: 'ua-1', task: 'TASK-1', title: 'x', status: 'open', ...card }] });
+  const held = listOfState(state({}));
+  assert.deepEqual([names(held.ready), [1, 2, 3].map((n) => holdOf(held, n).code)], [['TASK-4:start-review'], ['owner', 'deferred', 'deps']]);
+  assert.deepEqual(names(listOfState(state({ ownerSettled: true })).ready), ['TASK-4:start-review', 'TASK-1:start-review']);
+});
 
-  // the real clock: plan() on 40 items comes back fast even when the search is cut
-  const big = randomSnapshot(rng(7), 40);
-  const started = Date.now();
-  const r = plan(big, { timeCapMs: 20 });
-  assert.ok(Date.now() - started < 1000);
-  noViolations(big, r);
+// ---------- load and room ----------
+
+test('load: a warning from the core count that never shortens the list; loadStart moves it; heavy agents are only counted', () => {
+  const tasks = [task(1), task(2)];
+  const heavy = [4, 5, 6, 7].map((n) => worker(n, { model: n % 2 ? 'claude-opus-5-6' : 'claude-fable-5-2' }));
+  const list = listOf({ tasks: [...tasks, ...[4, 5, 6, 7].map((n) => task(n, { status: 'In Progress' }))], workers: heavy, machine: { one: 25 } });
+  assert.deepEqual(names(list.ready), ['TASK-1:start-build', 'TASK-2:start-build'], 'load 25 of 10 and 4 of 3 heavy agents hold nothing back');
+  assert.deepEqual(list.room, { heavy: { running: 4, limit: 3 }, load: { one: 25, limit: 10, cores: 10, high: true }, main: { running: false } });
+  const high = (one, config, machine = {}) => { const { load } = listOf({ tasks, machine: { one, ...machine }, config }).room; return [load.limit, load.high]; };
+  assert.deepEqual(high(9.9, {}), [10, false]);
+  assert.deepEqual(high(5, { loadStart: 4 }), [4, true]);
+  assert.deepEqual(high(5, {}, { cores: 0 }), [8, false], 'an unknown core count');
 });
 
 // ---------- inputs ----------
 
-test('labels: priority, class and area with their defaults', () => {
-  assert.deepEqual(priorityOf({ priority: 'high' }), { value: 'high', source: 'field' });
-  assert.deepEqual(priorityOf({ labels: ['priority:low'] }), { value: 'low', source: 'label' });
-  assert.deepEqual(priorityOf({}), { value: 'medium', source: 'default' });
-  assert.deepEqual(classOf({ labels: ['class:design'] }), { value: 'design', source: 'label' });
-  assert.deepEqual(classOf({ labels: ['class:nonsense'] }), { value: 'normal', source: 'default' });
+test('labels: priority and area with their defaults', () => {
+  assert.deepEqual([{ priority: 'High' }, { labels: ['priority:low'] }, {}, { priority: 'urgent' }].map(priorityOf), ['high', 'low', 'medium', 'medium']);
   assert.deepEqual(areasOf({ labels: ['area:search+admin', 'area:Data', 'x'] }), ['search', 'admin', 'data']);
+  assert.deepEqual(areasOf(null), []);
 });
 
-test('file areas: configured prefixes and folders learned from labelled merges (seen twice)', () => {
-  let learned = learnAreas({}, ['admin'], ['src/app/admin/page.tsx', 'src/app/admin/x.tsx']);
-  assert.deepEqual(areasFromFiles(['src/app/other.ts'], { learned }), [], 'seen once only');
-  learned = learnAreas(learned, ['admin'], ['src/app/admin/y.tsx']);
-  assert.deepEqual(areasFromFiles(['src/app/other.ts'], { learned }), ['admin']);
-  assert.deepEqual(areasFromFiles(['lib/search/match.js'], { areaPaths: { search: ['lib/search/'] } }), ['search']);
-});
-
-test('durations: medians from the records once there are 3 samples, the plan\'s numbers before', () => {
+test('durations: medians from the records once there are 3 samples, the built-in numbers before', () => {
   const d = durationsOf({ timing: { stage: { 'executor|opus': { n: 5, ms: 20 * MIN }, 'reviewer|sonnet': { n: 2, ms: MIN } } }, gateRuns: { full: [{ seconds: 600 }, { seconds: 540 }, { seconds: 660 }] } });
-  assert.equal(d['build|opus'], 20);
-  assert.equal(d['review|sonnet'], 2.5, 'two samples are not enough');
-  assert.equal(d.gateFull, 10);
+  assert.deepEqual([d['build|opus'], d['review|sonnet'], d.gateFull, d.gateFast], [20, 2.5, 10, 1]);
 });
 
-test('snapshot from the monitor state: each open task lands on its next step', () => {
-  const t = (id, extra = {}) => ({ id, title: id, status: 'To Do', labels: [], dependencies: [], created_date: '2026-11-20T10:00:00Z', ...extra });
-  const state = {
-    machine: { one: 3, five: 2, gateIds: ['TASK-6'] },
-    tasks: [
-      t('TASK-1'), t('TASK-2', { labels: ['visual'] }), t('TASK-3', { dependencies: ['TASK-1'] }), t('TASK-4', { labels: ['needs-decision'] }),
-      t('TASK-5'), t('TASK-6'), t('TASK-7', { labels: ['hold'] }), t('TASK-8'), t('TASK-9'), t('TASK-10', { status: 'Done' }), t('TASK-11', { check: { result: 'passed', finishedAt: '2026-11-20T11:00:00Z' } }),
-      t('TASK-12', { status: 'In Progress' }),
-    ],
-    pipeline: { rows: [
-      { id: 'TASK-5', step: 0, state: 'run', since: '2026-11-20T11:58:00Z' },
-      { id: 'TASK-7', step: 3, state: 'wait', since: '2026-11-20T11:30:00Z' },
-      { id: 'TASK-8', step: 4, state: 'wait', since: '2026-11-20T11:40:00Z' },
-      { id: 'TASK-9', step: 5, state: 'wait', since: '2026-11-20T11:50:00Z', commit: 'abc1234' },
-      { id: 'TASK-12', step: 1, state: 'wait', since: '2026-11-20T11:50:00Z', waitingOn: 'TASK-1' },
-    ] },
-    workers: [{ name: 'exec-task-5', role: 'executor', model: 'claude-opus-5-5', active: true, taskId: 'TASK-5', startedAt: '2026-11-20T11:58:00Z' }],
-    usage: { models: [{ model: 'claude-fable-5-2', week: { costUsd: 12.5 } }] },
-  };
-  const s = buildSnapshot(state, { now: NOW, filesByTask: new Map([['TASK-5', ['src/a.js']]]), checks: { MAIN: { result: 'passed', commit: 'def56789aa' } } });
-  const by = Object.fromEntries(s.items.map((i) => [i.id, i]));
-  assert.equal(by['TASK-1'].action, 'start-build');
-  assert.equal(by['TASK-2'].action, 'start-mockup');
-  assert.deepEqual(by['TASK-3'].blocked, { code: 'deps', detail: { waitingFor: ['TASK-1'] } });
-  // the hourglass row (waiting on TASK-1 after its build) is held back with the same reason, not proposed for review
-  assert.deepEqual([by['TASK-12'].action, by['TASK-12'].blocked], ['start-review', { code: 'deps', detail: { waitingFor: ['TASK-1'] } }]);
-  assert.ok(!plan(s).suggestions.some((x) => x.item === 'TASK-12'));
-  // a waiting row whose agent finished long ago is still listed as held back, not dropped by the idle cut
-  const old = { ...state, pipeline: { rows: state.pipeline.rows.map((r) => (r.id === 'TASK-12' ? { ...r, since: '2026-11-19T21:00:00Z' } : r)) }, workers: [...state.workers, { name: 'exec-task-12', role: 'executor', model: 'claude-sonnet-5-5', active: false, status: 'done', taskId: 'TASK-12', startedAt: '2026-11-19T20:00:00Z', lastActivity: '2026-11-19T21:00:00Z' }] };
-  const late = Object.fromEntries(buildSnapshot(old, { now: NOW, filesByTask: new Map(), checks: {} }).items.map((i) => [i.id, i]));
-  assert.deepEqual(late['TASK-12'] && late['TASK-12'].blocked, { code: 'deps', detail: { waitingFor: ['TASK-1'] } });
-  assert.equal(by['TASK-4'].blocked.code, 'owner');
-  assert.equal(by['TASK-5'], undefined, 'running');
-  assert.equal(by['TASK-6'], undefined, 'its gate runs');
-  assert.equal(by['TASK-7'].action, 'merge');
-  assert.equal(by['TASK-7'].held, true);
-  assert.deepEqual(by.MAIN.covers.map((c) => c.id), ['TASK-8']);
-  assert.equal(by.DEPLOY.commit, 'def56789');
-  assert.equal(by['TASK-11'].action, 'merge');
-  assert.equal(by['TASK-1'].dependents, 1);
-  assert.deepEqual(s.running, [{ item: 'TASK-5', action: 'start-build', model: 'opus', startedAt: '2026-11-20T11:58:00Z', areas: [], files: ['src/a.js'] }]);
-  assert.equal(s.recentStarts.length, 1);
-  assert.deepEqual(s.gatesRunning, ['TASK-6']);
-  assert.equal(s.spent.fable, 12.5);
-  const r = plan(s);
-  noViolations(s, r);
-  assert.ok(!r.suggestions.some((x) => ['TASK-3', 'TASK-4', 'TASK-7'].includes(x.item)));
-});
+// ---------- the coordinator's copy ----------
 
-// ---------- matcher and metrics ----------
-
-const iso = (minutes) => new Date(NOW + minutes * MIN).toISOString();
-const cycle = (minutes, suggestions, extra = {}) => ({ at: iso(minutes), status: suggestions.length ? 'ok' : 'blocked', load: 3, suggestions, violations: [], ...extra });
-const sug = (action, item, model = null) => ({ action, item, model });
-
-test('matcher: same item and model within 10 minutes; repeated suggestions are one episode', () => {
-  const cycles = [
-    cycle(0, [sug('start-build', 'TASK-1', 'sonnet'), sug('start-build', 'TASK-2', 'opus'), sug('task-gate', 'TASK-3')]),
-    cycle(3, [sug('start-build', 'TASK-1', 'sonnet'), sug('start-build', 'TASK-2', 'opus'), sug('start-build', 'TASK-4', 'sonnet')]),
-    cycle(6, [sug('merge', 'TASK-5')]),
-  ];
-  const events = [
-    { at: NOW + 8 * MIN, family: 'build', item: 'TASK-1', model: 'sonnet' }, // 5 min after the last suggestion: match
-    { at: NOW + 4 * MIN, family: 'build', item: 'TASK-2', model: 'sonnet' }, // other model
-    { at: NOW + 30 * MIN, family: 'task-gate', item: 'TASK-3', model: null }, // too late: missed
-  ];
-  const eps = log.matchEpisodes(log.episodesOf(cycles), events, { now: NOW + 12 * MIN });
-  const out = Object.fromEntries(eps.map((e) => [e.item, e.outcome]));
-  assert.equal(eps.filter((e) => e.item === 'TASK-1').length, 1, 'one episode for two cycles');
-  assert.deepEqual(out, { 'TASK-1': 'match', 'TASK-2': 'model-differs', 'TASK-3': 'missed', 'TASK-4': 'pending', 'TASK-5': 'pending' });
-});
-
-test('actual events come from agents, launches, gate runs (start = end - duration), merges and deploys', () => {
-  const ev = log.actualEvents({
-    agents: [{ task: 'TASK-1', role: 'executor', model: 'claude-sonnet-5', startedAt: iso(1) }, { task: 'TASK-1', role: 'reviewer', model: 'sonnet', startedAt: iso(5) }, { task: '', startedAt: iso(1) }],
-    launches: [{ task: 'TASK-1', model: 'sonnet', at: iso(1) }, { task: 'TASK-2', model: 'opus', at: iso(2), description: 'Build x' }],
-    gateRuns: { fast: [{ task: 'TASK-1', seconds: 60, at: iso(9) }], full: [{ task: 'MAIN', seconds: 600, at: iso(30) }] },
-    merges: [{ backlogId: 'TASK-1', date: iso(12) }],
-    deploys: [{ deployedAt: iso(40), commit: 'abc' }],
+test('the compact list: steps, holds and room in short English lines, no titles, long lists capped', () => {
+  const list = listOf({
+    tasks: [task(1, { status: 'In Progress', priority: 'high' }), task(2, { dependencies: ['TASK-1'] }), task(3, { created_date: ago(9 * HOUR) }), ...Array.from({ length: 15 }, (_t, i) => task(20 + i))],
+    rows: [row(1, 1, 'wait', { rereview: true })], machine: { one: 12.4 },
   });
-  assert.deepEqual(ev.map((e) => `${e.family}:${e.item}:${e.model || ''}@${(e.at - NOW) / MIN}`), [
-    'build:TASK-1:sonnet@1', 'build:TASK-2:opus@2', 'start-review:TASK-1:sonnet@5', 'task-gate:TASK-1:@8', 'merge:TASK-1:@12', 'main-gate:MAIN:@20', 'deploy:DEPLOY:@40',
-  ]);
+  const compact = compactList(list);
+  assert.equal(compact.ready[0], 'TASK-1: review (again, after the fix), high priority, 1 waiting on it');
+  assert.deepEqual([compact.ready.length, compact.ready.at(-1)], [13, '+4 more']);
+  assert.deepEqual(compact.waiting, ['TASK-2: build waits on TASK-1']);
+  assert.deepEqual(compact.idleOver6h, ['TASK-3: build']);
+  assert.deepEqual(compact.room, { heavyAgents: '0 of 3', load: '12.4 of 10 (high)', mainGate: 'free' });
+  assert.equal(JSON.stringify(compact).includes('Work '), false, 'no titles');
+  assert.deepEqual(Object.keys(compactList({ status: 'off' })), ['off']);
 });
 
-test('comparison: match rate, violations on both sides, idle time against the suggestions', () => {
-  const cycles = [
-    cycle(0, [sug('start-build', 'TASK-1', 'sonnet')]),
-    cycle(3, [sug('start-build', 'TASK-2', 'sonnet')], { violations: [{ constraint: 'C5', item: 'TASK-9', detail: 'x' }] }),
-    cycle(6, [], { status: 'blocked', load: 4 }),
-    cycle(9, [], { status: 'idle' }),
+// ---------- the log and its numbers ----------
+
+test('the log stays under its cap by dropping the oldest half, and a broken line is skipped', () => {
+  const dir = tmpDir();
+  for (let i = 0; i < 100; i += 1) append(dir, { at: ago((200 - i) * MIN), ready: [`TASK-${i}:start-build`] }, 2000);
+  const file = path.join(dir, LOG_FILE);
+  assert.ok(fs.statSync(file).size <= 2000);
+  assert.deepEqual(readLog(dir).at(-1).ready, ['TASK-99:start-build']);
+  fs.appendFileSync(file, 'not json\n');
+  assert.deepEqual(readLog(dir).at(-1).ready, ['TASK-99:start-build']);
+  assert.deepEqual(readLog(tmpDir()), []);
+});
+
+test('ready-stats: starts in the top three, wrong items, and starts that came after a read', () => {
+  const agent = (n, role, minutesAgo) => ({ id: `${role}-${n}-${minutesAgo}`, role, status: 'done', task: `TASK-${n}`, startedAt: ago(minutesAgo * MIN) });
+  const log = [
+    { at: ago(120 * MIN), ready: ['TASK-1:start-review', 'TASK-2:start-build', 'TASK-3:start-build', 'TASK-4:start-build', 'TASK-6:start-review'], idle: ['TASK-5:start-build'], openDeps: ['TASK-3'] },
+    { at: ago(100 * MIN), read: true },
+    { at: ago(60 * MIN), ready: ['TASK-3:start-build'], idle: [], gates: ['TASK-6'] },
   ];
-  const events = [{ at: NOW + MIN, family: 'build', item: 'TASK-1', model: 'sonnet' }, { at: NOW + 20 * MIN, family: 'build', item: 'TASK-7', model: 'fable' }];
-  const samples = [{ at: iso(19), one: 11, five: 9 }];
-  const c = log.compare({ cycles, events, samples, tasks: [{ id: 'TASK-7', labels: [] }] }, { now: NOW + 60 * MIN, intervalMs: 3 * MIN, loadHard: 10 });
-  assert.equal(c.episodes, 2);
-  assert.deepEqual(c.outcomes, { match: 1, modelDiffers: 0, missed: 1, pending: 0 });
-  assert.equal(c.matchRate, 0.5);
-  assert.equal(c.violations.suggestions, 1);
-  assert.deepEqual(c.violations.list.filter((v) => v.side === 'actual').map((v) => v.constraint).sort(), ['C2', 'fable']);
-  assert.equal(c.idle.actualMinutes, 3, 'the TASK-2 cycle had work and nothing started');
-  assert.equal(c.idle.suggestedMinutes, 3, 'the blocked cycle');
-  assert.equal(c.loadOverHardMinutes, 1);
-  assert.equal(c.unsuggestedActions, 1);
-  assert.equal(c.activation.ready, false);
-  assert.equal(c.daily.length, 1);
+  const agents = [
+    agent(1, 'reviewer', 95), // in the top three, after a read
+    agent(4, 'executor', 90), // listed fourth, after the same read
+    agent(5, 'executor', 70), // under the fold; the read is too old
+    agent(9, 'executor', 65), // never listed: not a candidate
+    agent(2, 'executor', 130), // before the log began
+    { ...agent(1, 'executor', 80), kind: 'job' },
+  ];
+  const stats = readyStats({ log, agents, gateRuns: {} });
+  assert.deepEqual([stats.topThree.count, stats.topThree.of, stats.topThree.met], [1, 3, false]);
+  // 5 episodes; TASK-3 has an open dependency, and TASK-6 was listed for review but its next start was its gate
+  assert.deepEqual([stats.wrong.count, stats.wrong.of, stats.wrong.met], [2, 5, false]);
+  assert.deepEqual([stats.reads.count, stats.reads.of, stats.reads.met], [2, 4, true]);
+  // the same gate in gate-runs.json is counted once
+  const twice = readyStats({ log: [{ at: ago(120 * MIN), ready: ['TASK-6:task-gate'] }, { at: ago(60 * MIN), ready: [], gates: ['TASK-6'] }], agents: [], gateRuns: { fast: [{ task: 'TASK-6', at: ago(59 * MIN), seconds: 90 }] } });
+  assert.deepEqual([twice.topThree.count, twice.topThree.of], [1, 1]);
+  assert.deepEqual(readyStats({ log: [], agents, gateRuns: {} }).topThree, { count: 0, of: 0, share: null, met: null });
 });
 
-// ---------- the API ----------
+// ---------- old projects ----------
+
+const OLD_KEYS = { loadHard: 12, maxGates: 'two', batchMax: 3, timeCapMs: 0, intervalSeconds: 5, budget: { opus: -1 }, costPerRun: 7, impact: 'x', areaPaths: [], learning: { mode: 'nonsense', shadowHours: -4 } };
+
+test('config: mode, maxHeavy and loadStart; the keys of older versions are ignored without an error', () => {
+  const schedulerOf = (scheduler) => loadConfig({ cwd: makeProject({ config: { scheduler } }).root, env: {} }).scheduler;
+  assert.deepEqual(schedulerOf(undefined), { mode: 'suggest', maxHeavy: 3, loadStart: null });
+  assert.deepEqual(schedulerOf({ ...OLD_KEYS, maxHeavy: '5', loadStart: '9.5' }), { mode: 'suggest', maxHeavy: 5, loadStart: 9.5 });
+  assert.deepEqual(schedulerOf({ maxHeavy: 'many', loadStart: 0 }), { mode: 'suggest', maxHeavy: 3, loadStart: null });
+  assert.throws(() => schedulerOf({ mode: 'auto' }), /scheduler.mode/);
+});
+
+// ---------- the server ----------
 
 const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
-
-test('GET /api/schedule and /api/schedule/compare: the shapes the page reads; nothing is executed', async (t) => {
+const taskFile = (n, extra = '') => `---\nid: TASK-${n}\ntitle: Secret work ${n}\nstatus: To Do\nlabels: []\ndependencies: []\ncreated_date: '${new Date().toISOString()}'\n${extra}---\n\nbody\n`;
+const startServer = async (t, { scheduler, state = {}, files } = {}) => {
   const port = await freePort();
-  const task = (n, labels = '[]') => `---\nid: TASK-${n}\ntitle: Work ${n}\nstatus: To Do\nlabels: ${labels}\ndependencies: []\npriority: high\ncreated_date: '2026-11-20 10:00'\n---\n\nbody\n`;
-  const project = makeProject({ withGit: true, config: { port, scheduler: { mode: 'suggest' } }, files: {
-    'backlog/tasks/task-1 - Work-1.md': task(1, '[class:design, area:search]'),
-    'backlog/tasks/task-2 - Work-2.md': task(2),
+  const project = makeProject({ withGit: true, config: { port, ...(scheduler ? { scheduler } : {}) }, files: files || {
+    'backlog/tasks/task-1 - Work-1.md': taskFile(1, 'priority: high\n'),
+    'backlog/tasks/task-2 - Work-2.md': taskFile(2).replace('dependencies: []', 'dependencies: [TASK-1]'),
   } });
+  fs.mkdirSync(project.stateDir, { recursive: true });
+  for (const [name, text] of Object.entries(state)) fs.writeFileSync(path.join(project.stateDir, name), text);
   const server = startScript(project, 'server.js');
   t.after(async () => { server.child.kill('SIGTERM'); await server.exited; });
   const base = `http://127.0.0.1:${port}`;
   await waitFor(async () => { try { return (await fetch(`${base}/api/state`)).ok; } catch { return false; } }, { what: 'the server', timeoutMs: 15000 });
+  return { project, base, server };
+};
+const mcpCall = (project, name, args = {}) => new Promise((resolve) => {
+  const child = spawn(process.execPath, [path.join(__dirname, '..', 'plugin', 'mcp', 'server.js')], { cwd: project.root, env: projectEnv(project, { CLAUDE_PROJECT_DIR: project.root }) });
+  let out = '';
+  child.stdout.on('data', (chunk) => { out += chunk; });
+  child.on('close', () => resolve(JSON.parse(out)));
+  child.stdin.end(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })}\n`);
+});
 
-  const plan = await (await fetch(`${base}/api/schedule?fresh=1`)).json();
-  for (const key of ['at', 'mode', 'status', 'headline', 'solver', 'suggestions', 'deferred', 'constraints', 'violations', 'inputs', 'formula']) assert.ok(key in plan, key);
-  assert.equal(plan.mode, 'suggest');
-  assert.deepEqual(plan.violations, []);
-  assert.equal(plan.inputs.labels.open, 2);
-  assert.equal(plan.inputs.labels.class, 1);
-  const all = [...plan.suggestions, ...plan.deferred].map((s) => s.item).sort();
-  assert.deepEqual(all, ['TASK-1', 'TASK-2']);
-  for (const s of plan.suggestions) {
-    for (const key of ['rank', 'action', 'item', 'model', 'score', 'reason', 'reasoning']) assert.ok(key in s, key);
-    if (s.item === 'TASK-1') assert.equal(s.model, 'fable');
-    if (s.item === 'TASK-2') assert.equal(s.model, 'sonnet');
+test('the state files of the old scheduler go a month after their last change; nothing else in the folder does', () => {
+  const { removeOldFiles } = require('../plugin/monitor/lib/scheduler/old-files');
+  const dir = tmpDir('agentdesk-sched-');
+  const now = Date.now();
+  const write = (name, days) => { const file = path.join(dir, name); fs.writeFileSync(file, 'x'); const at = new Date(now - days * 86400000); fs.utimesSync(file, at, at); };
+  const unused = ['sched-suggestions.jsonl', 'sched-samples.jsonl', 'sched-overrides.jsonl', 'sched-learned-history.jsonl', 'sched-snapshots-20200101.jsonl', 'sched-areas.json', 'sched-learned.json', 'sched-learned-20200101.json', 'sched-learned-20200101-2.json', 'sched-outcomes.json', 'sched-ignore.json', 'sched-backfill.json', 'sched-samples.jsonl.123.tmp'];
+  const kept = ['ready-log.jsonl', 'agents.json', 'sched-notes.json', 'my-sched-areas.json', 'sched-snapshots-mine.jsonl'];
+  for (const name of [...unused, ...kept]) write(name, 31);
+  write('sched-snapshots-20200102.jsonl', 29); // changed less than a month ago
+  fs.mkdirSync(path.join(dir, 'sched-snapshots-20200103.jsonl')); // a folder is not one of them
+  assert.deepEqual(removeOldFiles(dir, { now }).sort(), [...unused].sort());
+  assert.deepEqual(fs.readdirSync(dir).sort(), [...kept, 'sched-snapshots-20200102.jsonl', 'sched-snapshots-20200103.jsonl'].sort());
+  assert.deepEqual(removeOldFiles(dir, { now }), []);
+  assert.deepEqual(removeOldFiles(path.join(dir, 'missing'), { now }), []);
+});
+
+test('an old project: its keys and state files change nothing, the files stay as they were, removed endpoints answer 410', async (t) => {
+  const state = { 'sched-learned.json': '{ broken', 'sched-suggestions.jsonl': '{"at":"2020-01-01T00:00:00Z"}\n', 'sched-samples.jsonl': '{"at":"2020-01-01T00:00:00Z"}\n', 'sched-areas.json': '[]', 'sched-snapshots-20200101.jsonl': 'x\n' };
+  const { project, base, server } = await startServer(t, { scheduler: { ...OLD_KEYS, mode: 'suggest' }, state });
+  const list = await (await fetch(`${base}/api/schedule`)).json();
+  assert.deepEqual([list.status, names(list.ready), names(list.waiting), list.eta.idle], ['ok', ['TASK-1:start-build'], ['TASK-2:start-build'], true]);
+  for (const route of ['compare?days=7', 'learned']) {
+    const res = await fetch(`${base}/api/schedule/${route}`);
+    assert.deepEqual([res.status, (await res.json()).error], [410, 'removed'], route);
   }
-
-  const cmp = await (await fetch(`${base}/api/schedule/compare?days=3`)).json();
-  for (const key of ['days', 'cycles', 'episodes', 'outcomes', 'matchRate', 'violations', 'idle', 'daily', 'recent', 'targets', 'activation']) assert.ok(key in cmp, key);
-  assert.equal(cmp.days, 3);
-
   assert.equal((await fetch(`${base}/api/schedule`, { method: 'POST' })).status, 405);
-  // suggest-only: computing a plan wrote nothing into the backlog
-  assert.match(fs.readFileSync(path.join(project.root, 'backlog/tasks/task-1 - Work-1.md'), 'utf8'), /status: To Do/);
+  for (const [name, text] of Object.entries(state)) assert.equal(fs.readFileSync(path.join(project.stateDir, name), 'utf8'), text, name);
+  assert.deepEqual(fs.readdirSync(project.stateDir).filter((name) => name.startsWith('sched-')).sort(), Object.keys(state).sort(), 'no new sched-* file');
+  // a machine without ping (a container image) logs that once
+  assert.equal(server.errors().replace(/^\S+ net probe failed spawn ping ENOENT\n/, ''), '');
 });
 
-test('config: the scheduler block, its defaults and its limits', () => {
-  const { loadConfig } = require('../plugin/monitor/lib/config');
-  const p = makeProject({ config: { scheduler: { loadStart: 12, intervalSeconds: 30, budget: { fable: 300, opus: -1 } } } });
-  const c = loadConfig({ cwd: p.root, env: {} }).scheduler;
-  assert.equal(c.loadStart, 10, 'never above the hard limit');
-  assert.equal(c.intervalSeconds, 180, 'outside 2-5 minutes: the default');
-  assert.deepEqual(c.budget, { fable: 300 });
-  const bad = makeProject({ config: { scheduler: { mode: 'auto' } } });
-  assert.throws(() => loadConfig({ cwd: bad.root, env: {} }), /scheduler.mode/);
+test('monitor_status gives the coordinator the list and logs the read, without titles; a server that is down or another project is said, not thrown', async (t) => {
+  const { project, server } = await startServer(t);
+  const status = async (p) => JSON.parse((await mcpCall(p, 'monitor_status')).result.content[0].text);
+  const { next } = await status(project);
+  assert.deepEqual(next.ready, ['TASK-1: build, high priority, 1 waiting on it']);
+  assert.deepEqual(next.waiting, ['TASK-2: build waits on TASK-1']);
+  assert.deepEqual(Object.keys(next.room), ['heavyAgents', 'load', 'mainGate']);
+  const log = fs.readFileSync(path.join(project.stateDir, LOG_FILE), 'utf8');
+  assert.deepEqual(readLog(project.stateDir).map((e) => (e.read ? 'read' : e.ready.join())), ['TASK-1:start-build', 'read']);
+  assert.equal(/Secret/.test(log), false);
+
+  const other = makeProject({ config: { port: loadConfig({ cwd: project.root, env: {} }).port } });
+  assert.match((await status(other)).next.unavailable, /answered by another project/);
+  server.child.kill('SIGTERM');
+  await server.exited;
+  const down = await status(project);
+  assert.match(down.next.unavailable, /not running/);
+  assert.equal(down.project, 'temp', 'the rest of the status is there');
+  assert.match(runScript(project, 'ready-stats.js').stdout, /Starts that were in the top three\s+no data yet/);
+  assert.equal(JSON.parse(runScript(project, 'ready-stats.js', ['--json']).stdout).wrong.of, 1);
+  assert.equal(runScript(project, 'ready-stats.js', ['--days', 'x']).status, 1);
+  assert.match((await mcpCall(project, 'monitor_sched_why', { item: 'TASK-1', code: 'owner' })).error.message, /unknown tool/);
 });
 
-test('snapshot: a parked task whose last agent is old is not proposed (>6h idle), a recent one is', () => {
-  const t = (id, extra = {}) => ({ id, title: id, status: 'In Progress', labels: [], dependencies: [], created_date: '2026-11-10T10:00:00Z', ...extra });
-  const worker = (taskId, lastActivity) => ({ name: `exec-${taskId}`, role: 'executor', model: 'claude-sonnet-5-5', active: false, status: 'done', taskId, startedAt: lastActivity, lastActivity });
-  const state = {
-    machine: { one: 2, five: 2, gateIds: [] },
-    tasks: [t('TASK-1'), t('TASK-2'), t('TASK-3', { status: 'To Do' })],
-    pipeline: { rows: [] },
-    workers: [worker('TASK-1', '2026-11-18T08:00:00Z'), worker('TASK-2', '2026-11-20T10:00:00Z')],
-  };
-  const by = Object.fromEntries(buildSnapshot(state, { now: NOW }).items.map((i) => [i.id, i]));
-  assert.equal(by['TASK-1'], undefined, 'idle for two days');
-  assert.equal(by['TASK-2'].action, 'start-review', 'idle for two hours');
-  assert.equal(by['TASK-3'].action, 'start-build', 'never started: age alone does not drop it');
+test('a real card holds its task in the list, the same moment «Remaining» puts it with the owner', async (t) => {
+  const { project, base } = await startServer(t);
+  const opened = runScript(project, 'card.js', ['action-open', JSON.stringify({ id: 'try-it', title: 'Try it on a phone', detail: 'Open the page on a phone and say what you see', task: 'TASK-1' })]);
+  assert.equal(opened.status, 0, opened.stderr);
+  const list = await waitFor(async () => { const l = await (await fetch(`${base}/api/schedule?fresh=1`)).json(); return l.ready.length === 0 && l; }, { what: 'the card in the list', timeoutMs: 15000 });
+  assert.deepEqual(list.waiting.map((l) => [l.item, l.hold.code]), [['TASK-1', 'owner'], ['TASK-2', 'deps']]);
+  const { remaining } = await (await fetch(`${base}/api/state`)).json();
+  assert.deepEqual(remaining.rows.map((r) => [r.id, r.reason]), [['TASK-1', 'owner'], ['TASK-2', 'dep']]);
 });
 
-test('reasons: long waits read in hours or days with Western digits, not raw minutes', () => {
-  const reason = (ageMin) => plan(snap([item('TASK-1', 'start-review', { readyAt: NOW - ageMin * MIN })])).suggestions[0].reason;
-  assert.match(reason(2544), /، ينتظر منذ 42 س$/);
-  assert.match(reason(3000), /، ينتظر منذ يومين$/);
-  assert.match(reason(600), /، ينتظر منذ 10 س$/);
-  assert.match(reason(90), /، ينتظر منذ 90 د$/);
-  assert.match(reason(60 * 24 * 5), /، ينتظر منذ 5 أيام$/);
-  assert.ok(!/[٠-٩]/.test(reason(2544)));
+test('mode off: no list and no log, the expected finish is still there', async (t) => {
+  const { project, base } = await startServer(t, { scheduler: { mode: 'off' } });
+  const list = await (await fetch(`${base}/api/schedule`)).json();
+  assert.deepEqual([list.status, list.ready, list.room, list.eta.idle], ['off', [], undefined, true]);
+  assert.deepEqual(Object.keys(await (await fetch(`${base}/api/schedule/next`)).json()), ['off']);
+  assert.equal(fs.existsSync(path.join(project.stateDir, LOG_FILE)), false);
 });
 
-test('a one-value dependencies line (a string, not a list) holds the task back and never throws (0.2.41)', () => {
-  const t = (id, extra = {}) => ({ id, title: id, status: 'To Do', labels: [], created_date: '2026-11-20T10:00:00Z', ...extra });
-  const s = buildSnapshot({ tasks: [t('TASK-1', { dependencies: 'TASK-2' }), t('TASK-2', { dependencies: [] })], pipeline: { rows: [] } }, { now: NOW, filesByTask: new Map(), checks: {} });
-  const blocked = Object.fromEntries((s.items || []).map((i) => [i.id, i.blocked && i.blocked.code]));
-  assert.equal(blocked['TASK-1'], 'deps');
-  assert.equal(blocked['TASK-2'] || null, null);
-});
-
-test('a failed merge, MAIN gate or deploy still gives the strip a next step: a fix that names the stage (0.2.42)', () => {
-  const t = (id) => ({ id, title: id, status: 'In Progress', labels: [], dependencies: [], created_date: '2026-11-20T10:00:00Z' });
-  const rows = [
-    { id: 'TASK-1', step: 3, state: 'fail', since: '2026-11-20T11:30:00Z' },
-    { id: 'TASK-2', step: 4, state: 'fail', since: '2026-11-20T11:40:00Z' },
-    { id: 'TASK-3', step: 5, state: 'fail', since: '2026-11-20T11:50:00Z' },
-  ];
-  const s = buildSnapshot({ tasks: [t('TASK-1'), t('TASK-2'), t('TASK-3')], pipeline: { rows } }, { now: NOW, filesByTask: new Map(), checks: {} });
-  const by = Object.fromEntries(s.items.map((i) => [i.id, i]));
-  assert.deepEqual(['TASK-1', 'TASK-2', 'TASK-3'].map((id) => by[id] && [by[id].action, by[id].failedStage]), [['start-fix', 'merge'], ['start-fix', 'main'], ['start-fix', 'deploy']]);
-  const r = plan(s);
-  assert.equal(r.status, 'ok');
-  const reasons = Object.fromEntries(r.suggestions.map((x) => [x.item, x.reason]));
-  assert.ok(Object.values(reasons).length, 'the strip has something to show');
-  const { translate } = require('../plugin/monitor/i18n');
-  for (const [id, stage] of [['TASK-1', 'merge'], ['TASK-2', 'main'], ['TASK-3', 'deploy']]) if (reasons[id]) assert.ok(reasons[id].includes(translate('ar', `sched.stage.${stage}`)), reasons[id]);
-});
-
-test('(0.2.42) one failed MAIN gate proposes one fix; the other tasks it covered are listed as waiting for that fix', () => {
-  const t = (id) => ({ id, title: id, status: 'In Progress', labels: [], dependencies: [], created_date: '2026-11-20T10:00:00Z' });
-  const rows = ['TASK-1', 'TASK-2', 'TASK-3'].map((id) => ({ id, step: 4, state: 'fail', since: '2026-11-20T11:00:00Z' }));
-  const s = buildSnapshot({ tasks: [t('TASK-1'), t('TASK-2'), t('TASK-3')], pipeline: { rows } }, { now: NOW, filesByTask: new Map(), checks: {} });
-  const fixes = (s.items || []).filter((i) => i.action === 'start-fix');
-  assert.equal(fixes.length, 3);
-  assert.equal(fixes.filter((i) => !i.blocked).length, 1, 'one fix is proposed');
-  const free = fixes.find((i) => !i.blocked).id;
-  for (const held of fixes.filter((i) => i.blocked)) assert.deepEqual(held.blocked, { code: 'deps', detail: { waitingFor: [free] } });
-});
-
-test('limits written as strings ("10") still limit, and the greedy pass never takes an option worth less than nothing', () => {
-  const cfg = normalizeConfig({ loadStart: '5', maxGates: '1', impact: { agent: '2' } });
-  assert.equal(cfg.loadStart, 5);
-  assert.equal(cfg.maxGates, 1);
-  assert.equal(cfg.impact.agent, 2);
-  assert.equal(cfg.impact.gateFull, 3.5, 'the other impacts keep their defaults');
-  const two = plan(snap([item('TASK-1', 'task-gate'), item('TASK-2', 'task-gate', { priority: 'high' })], { load: { one: 1, five: 1 } }), cfg);
-  assert.deepEqual(actions(two), ['task-gate:TASK-2'], 'maxGates "1" allows one gate');
-
-  const greedy = solveGreedy([cand('A', 3, 1), cand('B', -2, 1), cand('C', 0, 1)], normalizeConfig({}), ctx0);
-  assert.deepEqual(greedy.choice.map((c) => c.cand.key), ['A']);
-  assert.equal(greedy.total, 3);
+test('a To Do task somebody ran on: a worktree that changed something is ready for review, an unchanged one for its build', async (t) => {
+  const done = (n) => ({ id: `exec-${n}`, role: 'executor', status: 'done', task: `TASK-${n}`, model: 'sonnet', startedAt: new Date(Date.now() - 9 * HOUR).toISOString(), updatedAt: new Date(Date.now() - 8 * HOUR).toISOString(), endedAt: new Date(Date.now() - 8 * HOUR).toISOString() });
+  const { project, base } = await startServer(t, { state: { 'agents.json': JSON.stringify({ 'exec-1': done(1), 'exec-2': done(2) }) }, files: { 'backlog/tasks/task-1 - Work-1.md': taskFile(1), 'backlog/tasks/task-2 - Work-2.md': taskFile(2) } });
+  const worktree = (n) => { const dir = path.join(loadConfig({ cwd: project.root, env: {} }).worktreesDir, `TASK-${n}`); git(project.root, 'worktree', 'add', '-q', '-b', `task/TASK-${n}`, dir); return dir; };
+  fs.writeFileSync(path.join(worktree(1), 'new.txt'), 'x');
+  worktree(2);
+  const list = await (await fetch(`${base}/api/schedule?fresh=1`)).json();
+  const action = (n) => [...list.ready, ...list.idle].find((l) => l.item === `TASK-${n}`).action;
+  assert.deepEqual([action(1), action(2)], ['start-review', 'start-build']);
 });

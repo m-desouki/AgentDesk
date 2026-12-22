@@ -21,7 +21,7 @@ const leaves = (value) => (typeof value === 'string' ? [value] : Object.values(v
 const isPlural = (value) => !Array.isArray(value) && typeof value === 'object' && 'other' in value;
 
 const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? walk(path.join(dir, entry.name)) : [path.join(dir, entry.name)]));
-const pluginFiles = walk(PLUGIN_DIR).filter((file) => /\.(js|html|md|json)$/.test(file) || path.dirname(file).endsWith('bin'));
+const pluginFiles = walk(PLUGIN_DIR).filter((file) => /\.(js|html|md|json)$/.test(file));
 
 test('the two languages have the same keys, and each value has the same shape', () => {
   assert.deepEqual(Object.keys(ar).filter((key) => !(key in en)), [], 'keys only in Arabic');

@@ -114,7 +114,7 @@ const recordJob = (config, event) => {
       id, role: 'executor', status: 'working', task: job.task, note: job.title, kind: 'job', jobKind: job.kind,
       step: translate(config.language, 'jobs.step.running'), startedAt: now, updatedAt: now,
       ...(taskId ? { agentId: taskId } : {}), session: event.session_id || '',
-      command: redact(String(input.command || '').replace(/\s+/g, ' ').slice(0, 200)),
+      command: redact(String(input.command || '').replace(/\s+/g, ' ')).slice(0, 200),
       recordedBy: 'hook-job',
     };
   });

@@ -119,6 +119,15 @@ test('janitor.disposableIgnored adds to the built-in list, it does not replace i
   assert.throws(() => loadConfig({ cwd: makeProject({ config: { janitor: { disposableIgnored: 'runtime' } } }).root, env: NO_ENV }), /must be a list/);
 });
 
+test('janitor.enabled: on by default, off only with a real false; anything else is an error', () => {
+  const load = (janitor) => loadConfig({ cwd: makeProject({ config: janitor === undefined ? {} : { janitor } }).root, env: NO_ENV }).janitor.enabled;
+  assert.equal(load(undefined), true);
+  assert.equal(load({}), true);
+  assert.equal(load({ enabled: true }), true);
+  assert.equal(load({ enabled: false }), false);
+  for (const wrong of ['false', 0, 'off']) assert.throws(() => load({ enabled: wrong }), /janitor\.enabled must be true or false/);
+});
+
 test('janitor and gate defaults', () => {
   const config = loadConfig({ cwd: makeProject().root, env: NO_ENV });
   assert.equal(config.janitor.mainCheckoutGateOnly, false);
@@ -127,14 +136,10 @@ test('janitor and gate defaults', () => {
 });
 
 test('numbers written as strings in the config count as those numbers', () => {
-  const project = makeProject({ config: { scheduler: { loadHard: '12', loadStart: '9.5', maxGates: '2', budget: { opus: '40' }, impact: { agent: '1.5' } }, requests: { staleAfterHours: '3' } } });
+  const project = makeProject({ config: { scheduler: { loadStart: '9.5', maxHeavy: '2' }, requests: { staleAfterHours: '3' } } });
   const config = loadConfig({ cwd: project.root, env: NO_ENV });
-  assert.equal(config.scheduler.loadHard, 12);
-  assert.equal(config.scheduler.loadStart, 9.5);
-  assert.equal(config.scheduler.maxGates, 2);
-  assert.deepEqual(config.scheduler.budget, { opus: 40 });
-  assert.equal(config.scheduler.impact.agent, 1.5);
+  assert.deepEqual([config.scheduler.loadStart, config.scheduler.maxHeavy], [9.5, 2]);
   assert.equal(config.requests.staleAfterHours, 3);
-  const words = makeProject({ config: { scheduler: { maxGates: 'two', impact: { agent: 'x' } } } });
-  assert.equal(loadConfig({ cwd: words.root, env: NO_ENV }).scheduler.maxGates, 4, 'not a number: the default');
+  const words = makeProject({ config: { scheduler: { maxHeavy: 'two' } } });
+  assert.equal(loadConfig({ cwd: words.root, env: NO_ENV }).scheduler.maxHeavy, 3, 'not a number: the default');
 });

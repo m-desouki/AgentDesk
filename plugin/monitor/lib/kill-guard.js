@@ -357,7 +357,7 @@ const blockMessage = (reasons, gateIds) => [
   `Blocked by the AgentDesk kill guard: gate ${gateIds.join(', ')} is running in this project, and this command would hit processes you did not start.`,
   ...reasons.map((reason) => `- ${reason}`),
   'Close only what you started: keep the pid when you start something (`cmd & pid=$!`, or `browser.close()` / `server.close()` in the script) and kill that pid.',
-  'Never kill Chrome, Chromium or node by name or pattern while a gate runs. Leftovers from other work are the janitor\'s job (`agentdesk janitor`), and it leaves a running gate alone.',
+  'Never kill Chrome, Chromium or node by name or pattern while a gate runs. Leftovers from other work are the janitor\'s job (the AgentDesk `janitor` command), and it leaves a running gate alone.',
   'If you meant to stop the gate itself, send its verify.js pid a plain kill (SIGTERM, never -9). Do not retry this command in another form.',
 ].join('\n');
 

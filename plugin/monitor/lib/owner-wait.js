@@ -4,6 +4,7 @@
 //   FINAL_TYPES  one answer finishes the owner's part for good: a later close (done OR rejected) never brings the card back
 //   OPEN_TYPES   settled while the request is open (pending/picked) and not stale; the card then leaves or changes on its own
 //   other types (to_decision, merge_task...) move a card between lists: the owner is still the one to act, so they never settle
+const { timeOf } = require('./backlog-time');
 const FINAL_TYPES = new Set(['decide', 'user_done', 'delegate_step', 'skip_step', 'accept_suggestion', 'dismiss_suggestion']);
 const OPEN_TYPES = new Set(['start_task', 'cancel_task']);
 
@@ -16,25 +17,26 @@ const settledByOwner = (request, { now = Date.now(), staleAfterMs }) => {
   return (FINAL_TYPES.has(request.type) || OPEN_TYPES.has(request.type)) && isOpenFresh(request, now, staleAfterMs);
 };
 
+// A click answers the card as it was when it was clicked. A step opened again (card.js action-open) gets a new createdAt, so a
+// click made before that time settles nothing. A time that cannot be read is no reopening.
+const clickedBefore = (request, openedAt) => Date.parse(request.createdAt || '') < Date.parse(openedAt || '');
+
 // The counts the hand icon shows, worked out from the state's lists and the newest request per target.
 //   count = decisions + steps + triage: the hand's number, and nothing else is ever shown in it (0 when nothing waits);
 //   ideas = suggestions (the bulb's number): not deferred and not settled by the owner's accept / dismiss click
-//   ready = tasks only waiting for the owner's start: listed in the panel and named in the hand's tooltip, never in its number
 //   ids, ideaIds = the cards behind count and ideas
 const ownerWaiting = ({ tasks = [], decisions = [], userActions = [], suggestions = [], liveTaskIds = new Set(), requestsByTarget, now = Date.now(), staleAfterMs }) => {
   const waits = (item) => !item.deferred && !settledByOwner(requestsByTarget.get(item.id), { now, staleAfterMs });
-  const todo = tasks.filter((task) => task.status === 'To Do' && !liveTaskIds.has(task.id));
-  const needsDecision = (task) => (task.labels || []).includes('needs-decision');
+  const needsDecision = (task) => task.status === 'To Do' && !liveTaskIds.has(task.id) && (task.labels || []).includes('needs-decision');
   const waitingDecisions = decisions.filter((d) => d.open !== false && waits(d));
   const waitingSteps = userActions.filter(waits); // taskDone is only a hint for the coordinator: the card still counts
-  const waitingTriage = todo.filter(needsDecision).filter(waits);
+  const waitingTriage = tasks.filter(needsDecision).filter(waits);
   const waitingIdeas = suggestions.filter((sg) => !sg.deferred && !suggestionSettled(sg, requestsByTarget.get(sg.id), { now, staleAfterMs }));
   const result = {
     decisions: waitingDecisions.length,
     steps: waitingSteps.length,
     triage: waitingTriage.length,
     ideas: waitingIdeas.length,
-    ready: todo.filter((task) => !needsDecision(task)).filter(waits).length,
   };
   // ids / ideaIds: which cards the hand / the bulb count, so the page takes off only those for a click it has just made
   return { ...result, count: result.decisions + result.steps + result.triage, ids: [...waitingDecisions, ...waitingSteps, ...waitingTriage].map((item) => item.id), ideaIds: waitingIdeas.map((sg) => sg.id) };
@@ -42,12 +44,11 @@ const ownerWaiting = ({ tasks = [], decisions = [], userActions = [], suggestion
 
 // A suggestion (a Backlog draft) is settled by the owner's accept or dismiss click. Draft ids are reused after archiving, so a request older
 // than the draft itself belongs to an earlier draft with that id and settles nothing.
-const draftTime = (value) => Date.parse(String(value || '').trim().replace(' ', 'T'));
 const suggestionSettled = (suggestion, request, { now = Date.now(), staleAfterMs }) => {
   if (!settledByOwner(request, { now, staleAfterMs })) return false;
-  const draftedAt = draftTime(suggestion.created_date);
+  const draftedAt = timeOf(suggestion.created_date);
   const clickedAt = Date.parse(request.createdAt || 0);
   return Number.isNaN(draftedAt) || Number.isNaN(clickedAt) || clickedAt >= draftedAt;
 };
 
-module.exports = { FINAL_TYPES, OPEN_TYPES, settledByOwner, suggestionSettled, ownerWaiting };
+module.exports = { FINAL_TYPES, OPEN_TYPES, settledByOwner, clickedBefore, suggestionSettled, ownerWaiting };

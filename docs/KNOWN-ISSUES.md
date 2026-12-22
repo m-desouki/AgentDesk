@@ -6,7 +6,7 @@ Status is **fixed** or **open**. Newest findings go at the end.
 Picking up a fix:
 
 - `plugin/monitor/index.html` is read on every request and the open page reloads itself: no restart.
-- `plugin/monitor/server.js` and what it requires are loaded once: the server has to be restarted (`agentdesk stop`, then `agentdesk start`, outside the sandbox). Open pages reconnect by themselves.
+- `plugin/monitor/server.js` and what it requires are loaded once: the server has to be restarted (`/agentdesk:stop`, then `/agentdesk:start`). Open pages reconnect by themselves.
 - Scripts run per call (`card`, `feed`, `watch`, `gate`, `janitor`) use the new code the next time they run. The janitor watcher is long-lived and restarts with `stop`/`start`.
 - The MCP tools, hooks, commands and the skill run from the copy Claude Code installed (`~/.claude/plugins/cache/…`), not from this repo: update the plugin there and start a new session.
 
@@ -105,7 +105,7 @@ Root cause: nothing in the plugin ever wrote the decision. A `decide` click only
 - Safety net in `card request-close` / `monitor_request_close`: closing a `decide` request as `done` sets a decision that is still open to the choice. If the backlog CLI refuses, the command fails and names the command to run. A decision already closed in other words ("accepted in chat") is left alone.
 - A second click on a card whose first click is still being handled answers "already pending", as before.
 
-Not an answer: a request the coordinator closed as `rejected`, one replaced by a newer click, and one left unanswered past `requests.staleAfterHours` whose backlog write also never worked (the card shows again, as in issue 1). After a `rejected` close the decision's file keeps the status the click gave it; reopen it with `backlog decision edit <id> -s proposed`. To ask an answered question again, create a new decision: a `done` request keeps its old card closed. A replay instance (`MONITOR_STATE_DIR` / `MONITOR_REPLAY`) never writes to the backlog.
+Not an answer: a request the coordinator closed as `rejected`, one replaced by a newer click, and one left unanswered past `requests.staleAfterHours` whose backlog write also never worked (the card shows again, as in issue 1). After a `rejected` close the decision's file keeps the status the click gave it; reopen it with `backlog decision edit <id> -s proposed`. Setting an answered decision back to `proposed` brings its card back, also after a restart: `applied-decisions.json` in the state folder keeps, per decision, the click that reached its file, so an open file after that click is a reopening, and one whose click is not there is a lost write that is applied again. A replay instance (`MONITOR_STATE_DIR` / `MONITOR_REPLAY`) never writes to the backlog.
 
 ## 9. A decision with several options showed only "Approve" / "Reject" in "Waiting on you"
 
@@ -121,7 +121,7 @@ Not a regression from the earlier fixes: the row has drawn the plain pair since 
 What changed:
 
 - `/api/state` lists a decision's option labels (`options`: trimmed, once each; a label that is empty or longer than a note, 300 chars, is left out). A decision without options keeps its old shape.
-- A decision with 2 or more options gets one button per option, in the row (a wrapping line under the title) and in the drawer, drawn by one function (`decisionButtons`). The click is the same `decide` request as before: `choice` `accepted` (or `rejected` for an option that itself means no), and the option's label in `note`. No schema change: `note` was already allowed on `decide`. The server settles the decision as in issue 8, and the watcher prints the label: `NEW <id> decide decision-12 accepted "Option two"`.
+- A decision with 2 or more options gets one button per option, in the row (a wrapping line under the title) and in the drawer, drawn by one function (`decisionButtons`). The click is the same `decide` request as before: `choice` `accepted` (or `rejected` for an option that itself means no), and the option's label in `note`. No schema change: `note` was already allowed on `decide`. An "All" button, which sends one note that lists the options, is there only when the coordinator set `combinable` on the card; the server refuses such a note on any other card. The server settles the decision as in issue 8, and the watcher prints the label: `NEW <id> decide decision-12 accepted "Option two"`.
 - "Reject" and "Defer" stay next to the options, in the row and in the drawer (the drawer had dropped both when options were shown). A decision with no options, or one, keeps "Approve" / "Reject".
 - The row has a "Details and recommendation" button that opens the drawer (also by keyboard); a click on the row still does.
 - The rows of "Waiting on you" are written only when their HTML changed, so a press that spans a state refresh is still a click.
@@ -156,3 +156,22 @@ What changed (`plugin/hooks/record-agent.js`, `plugin/hooks/hooks.json`):
 - A row the coordinator had closed by hand (`failed`, `stopped`) also goes back to working: the agent is running, whatever the old verdict said.
 
 Not changed: a launch refused by the permission classifier stays in `hook-launches.json` for 24 hours (no `PostToolUseFailure` comes for it), and the next new agent of the session can claim it until its own `PostToolUse` corrects the row.
+
+## 11. Faults on Linux
+
+**Status: fixed** (restart the server and the janitor), with the limits below.
+
+Tried on Linux: the full test suite in a Debian 12 container (Node 22, procps 4.0), where each fault was also reproduced, and monitors in daily use on an Ubuntu 24.04 server with 0.2.51. Not tried: `systemd-inhibit`, a machine that reaches its inotify limit, a Linux desktop, other distributions.
+
+- `ps` prints `develop+` for a user name longer than 8 characters, so the janitor took the user's own processes for another user's and closed nothing. It compares the numeric uid with its own.
+- An orphan does not always go to process 1. `systemd --user` and `tini` take it, and it was kept as "has a live parent".
+- Only `bash`, `bash -l` and `bash -i` were known as a terminal, so a server typed in the terminal of VS Code (`bash --init-file …`) could be closed.
+- A pid means nothing in another container or in a sandbox started with its own pid namespace. The writer of a lock looked dead there and its lock was taken while it was writing. A lock now carries the process space of its writer; one from elsewhere is given up by age only: 2 minutes for a state file, 3 hours for a gate.
+- `stop` without `ps` said that nothing was stopped and exited 0; `restart` then found the old server and called it ready.
+- Node's recursive `fs.watch` on Linux watches files, not names. A file replaced by rename was seen once and then never again, until the 30-second refresh. The server watches the folders now (`lib/watch-tree.js`).
+
+Still open:
+
+- A janitor started in another container counts as running while its log moves (15 minutes at most after it ended); until then `start` does not start a second one.
+- In a container with its own network, `start` cannot see a server that another container runs for the same folder, and starts one of its own.
+- A lock left on Linux by version 0.2.51 or older does not say where it was written, so it is given up by age as well.

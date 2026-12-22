@@ -1,0 +1,125 @@
+# AgentDesk
+
+AgentDesk is a local page that shows what your Claude Code agents are doing and what is waiting for you. Subagents appear on it by themselves, with their task, role, model and time. Test runs and deploys show there too, and when Claude needs a decision, a card appears that you answer with a click.
+
+It runs on your machine only, needs no account, has no dependencies, and does nothing in a project until you set that project up.
+
+This page says how to start and exactly what the plugin does on your machine. Pictures, a tour and the full guide are in the [main README](https://github.com/m-desouki/AgentDesk#readme).
+
+## Requirements
+
+Claude Code (terminal, or the Code tab of the desktop app) on macOS or Linux, Node.js 20 or later, and git. [Backlog.md](https://github.com/MrLesk/Backlog.md) is optional and adds tasks and decision cards. Windows, claude.ai chat and cloud sessions are not supported: the page has to run on the same machine as Claude Code.
+
+## Install
+
+Add it from the Claude plugin directory. Or, in Claude Code 2.1.275 or later:
+
+```
+/plugin install agentdesk --marketplace m-desouki/AgentDesk
+```
+
+To install it for one project only, see the [guide](https://github.com/m-desouki/AgentDesk/blob/main/docs/GUIDE.md#step-2-add-the-plugin-to-your-project).
+
+## Start
+
+1. Once in each project, in a Claude Code session: `/agentdesk:init my-app 6400` (a name, and a port no other project uses).
+2. In each session: `/agentdesk:start`. It prints the page's address, here `http://127.0.0.1:6400`.
+   If the project already has work under way, that first session records it on the page as tasks, and asks you only about what needs you. It starts and changes nothing.
+3. Add `.monitor/` to the project's `.gitignore`.
+
+`/agentdesk:status` says whether it runs, and `/agentdesk:stop` turns it off.
+
+## Update
+
+- **Automatic, turned on once:** in a session type `/plugin`, open the **Marketplaces** tab, choose the marketplace you installed AgentDesk from and turn auto-update on. It is off by default for marketplaces that are not Anthropic's. New versions load the next time you start Claude Code, or with `/reload-plugins`.
+- **By hand:** `claude plugin update agentdesk@agentdesk-local` in a terminal, from the project's root. After an install from the plugin directory the part after `@` is another name: `claude plugin list` shows it. Then restart Claude Code or type `/reload-plugins`.
+
+A monitor that is already running keeps the old version until you run `/agentdesk:stop` and then `/agentdesk:start`.
+
+## Three things to try
+
+- `/agentdesk:init my-app 6400`, then `/agentdesk:start`: the empty page opens.
+- "Start two agents: one to review the login code, one to write tests for it." Both appear on the page by themselves.
+- "I need to choose between SQLite and Postgres. Put the decision on the monitor with your recommendation." A card appears, and your click goes back to the session. (Decision cards need Backlog.md.)
+
+## What the plugin does on your machine
+
+In a project without `.claude/monitor.json` the hooks do nothing and the tools answer with an error. The rest of this section is about projects you set up.
+
+### Hooks
+
+| When | What the hook does |
+| --- | --- |
+| A session starts | Adds a note to the session: the page's address, that the session coordinates and agents do the work, that ready tasks start without being told, what needs the owner's typed words, how to run the plugin's command and, once, that work the project already had is not recorded yet |
+| You send a message | Saves the time of the message, never its text. Adds a reminder when a click of yours is unanswered, nothing is listening for clicks, or a hook failed |
+| An agent is about to start | Records the launch and **adds one line to the end of the agent's prompt**, `AgentDesk row key: r-…`, so its progress reaches the right row. Makes no permission decision |
+| An agent starts, stops, is resumed or fails | Updates its row on the page |
+| A long background command starts (tests, a deploy) | Adds a row for it |
+| The main session edits a project file itself | Reminds it, at most once in 30 minutes, to give the work to an agent. Never blocks. `"dispatchReminder": false` turns it off |
+| A Bash command runs **while a test gate is running** | **Refuses it** if it would kill the gate's processes or switch the checkout under test. `gate.killGuard` and `gate.checkoutGuard` change this to a warning or turn it off |
+| Claude ends its turn | **Can keep Claude going**, once per item, when a click is unanswered, nothing is listening for clicks, or a question, a manual step or leftover work in the last message has no card or task |
+
+`AGENTDESK_SESSION_GUARD=0` in the environment turns off the reminders and the end-of-turn hold. The hooks never approve a command and never change Claude's settings or permissions.
+
+### Conversation files it reads
+
+- The last part (up to 1 MB) of the current session's transcript: at the end of each turn, to notice a question or a step without a card, and at a prompt while a recorded background job is open, to close it when it has finished.
+- The end of the transcript of an agent it recorded, to close the row of an agent that was interrupted.
+- Claude Code's session files of this project, to count tokens per model. For the diagnostics of a problem report, also Claude Code's version and whether it runs in the desktop app or a terminal.
+
+They can hold anything you typed. They are read on your machine, never changed and never sent. What is kept from them is listed below.
+
+### Project files it reads
+
+Git status, history and worktrees, and Backlog.md files. When the monitor is set up, and when you ask for it, also what the project already has under way: branches, names of uncommitted files, stashes, and plan files by name (`TODO.md`, `PLAN.md`, `ROADMAP.md` and the like). Files that git ignores, such as `.env`, are never opened for this, and no remote is contacted.
+
+### Data it stores
+
+Plain files in the project's `.monitor/` folder: a one-line description, task, role, model and times of each agent (the first line of its brief when it has no description), the first line of its last message, background jobs, updates, cards and the notes you type on them, test results and logs, deploy records, token counts, and which task ids the list of ready work showed. Never your prompts or Claude's answers in full. Common kinds of secrets in command lines are masked, as well as it can.
+
+It also writes `.claude/monitor.json` (made by `init`), **one entry in `.claude/launch.json`** (kept by `init` and `start`, so that the desktop app can show the page beside the chat; `"openInBrowser": false` turns it off), and Backlog.md files if you use Backlog.md. Outside the project, only if you bind a session to another project's monitor: small files in `~/.agentdesk` with the session's id, the names and folders of the projects involved, and Claude Code's process number. From the first bind on, every session start notes its session id and process number there; a note goes when its process has ended, a session's record after 90 days without use.
+
+Everything stays until you delete it (stop the monitor and delete `.monitor/`), except the `sched-*` files of older versions, which the server deletes 30 days after their last change. More in the [privacy policy](https://github.com/m-desouki/AgentDesk/blob/main/PRIVACY.md).
+
+### Network
+
+No telemetry, no update check, no remote server. The page is served on `127.0.0.1` only. Two things leave the machine:
+
+- One `ping` to 1.1.1.1 every 10 seconds while the monitor runs, for the connection icon. `"net": false` turns it off.
+- A problem report, only if you choose to send one: you read and edit the text, a button opens a filled-in form on GitHub, and it is published when you press Submit there. The optional diagnostics are not in that link: they leave the page only when you copy them.
+
+If you add your own optional map page, that page can load a map library and tiles in your browser.
+
+### Programs it runs
+
+| Program | Why |
+| --- | --- |
+| `node` | The plugin's own scripts: hooks, tools, the page's server, and the janitor, which wakes every 30 seconds while the monitor runs |
+| `ps`, `lsof` | To find this project's processes and ports. `ps` lists **every process on the machine**; the list is used locally |
+| `git` | To read status, history and worktrees. The janitor removes this project's idle, clean, fully merged worktrees and their branches, never by force. It also deletes links in the worktrees folder that point nowhere, and runs `git worktree prune`, which clears git's records of worktrees whose folder is gone |
+| Your test command | From `.claude/monitor.json`, when a gate runs |
+| `caffeinate` (macOS), `systemd-inhibit` (Linux, if present) | Keeps the machine awake while a gate runs |
+| `ping` | The connection icon |
+| `backlog` | If you use Backlog.md |
+| `xcrun simctl`, `adb` | If present: to find and close simulators and emulators this project started |
+
+It stops processes too: its own server and janitor, a gate it started, and Next.js dev servers, test servers, headless browsers, emulators, simulators or test runs left behind that it can tie to this project. What it cannot tie to the project is left alone.
+
+This janitor works every 5 minutes while the monitor runs, before a gate, and when Claude runs it after an agent finishes. `janitor` without `--apply` only lists what it would do. What it closed or removed is in the updates on the page and in `.monitor/state/janitor.jsonl`. `"janitor": { "enabled": false }` in `.claude/monitor.json`, then `/agentdesk:start`, turns it off. The [janitor page](https://github.com/m-desouki/AgentDesk/blob/main/docs/JANITOR.md) has the exact rules.
+
+### The sandbox
+
+Every command is tried normally first. If you use Claude Code's command sandbox, it may block `start`, `restart`, `stop`, `gate` and `janitor`: they need `ps` and `lsof`, and the page's server has to stay running on a port your browser can reach. Claude then says what was blocked, and you decide whether that one command may run outside the sandbox. `init`, updates and cards work inside it, and so does `status`, except that it cannot check the janitor.
+
+### Limits
+
+It is a tool for one user on one machine, not a security boundary. The page has no login. It checks where a request comes from and needs a token that changes at every start, but another program running as you could still make a click. Keep deletions, spending and production changes behind words you type in the chat. Details: [SECURITY.md](https://github.com/m-desouki/AgentDesk/blob/main/SECURITY.md).
+
+## Help and contact
+
+- [Guide and troubleshooting](https://github.com/m-desouki/AgentDesk/blob/main/docs/GUIDE.md), also [in Arabic](https://github.com/m-desouki/AgentDesk/blob/main/docs/ar/GUIDE.md)
+- [Report a problem or an idea](https://github.com/m-desouki/AgentDesk/issues)
+- [Report a security problem privately](https://github.com/m-desouki/AgentDesk/security)
+- Contact: [eng.mohameddesouki@gmail.com](mailto:eng.mohameddesouki@gmail.com)
+
+MIT licence. An independent project, not affiliated with or endorsed by Anthropic.

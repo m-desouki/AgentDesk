@@ -4,6 +4,7 @@
 //   node monitor/janitor.js            dry run, prints a table (never touches anything)
 //   node monitor/janitor.js --apply    closes leftovers, posts one feed line, appends to state/janitor.jsonl
 //   node monitor/janitor.js --watch    --apply every 5 minutes
+//   With janitor.enabled false in monitor.json, --apply and --watch say so and close nothing; the dry run and the claims still work.
 //   Worktrees (worktrees/TASK-n): merged + clean + idle 2h + no agent/gate -> `git worktree remove` and `git branch -d` (never forced);
 //   unmerged or dirty and idle 24h -> one ASK line and one feed line; missing directories are pruned. Not run with --kinds.
 //   --kinds=a,b  limit --apply to these kinds (used by verify.js before a gate: next-dev,fixture,chrome)
@@ -12,7 +13,6 @@
 // A headless Chrome, an emulator or a simulator is only closed with proof that this project started it (a live ancestor inside the
 // project, or an entry in state/janitor-claims.json, see lib/janitor-claims.js). Without proof it is UNSURE: printed, never closed.
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const config = require('./lib/config').loadConfigOrExit('janitor');
@@ -20,6 +20,9 @@ const rules = require('./lib/janitor-rules');
 const claimsRegistry = require('./lib/janitor-claims');
 const { inspectPids } = require('./lib/file-lock');
 const { redact } = require('./lib/redact');
+const { toolProblem } = require('./lib/system-tools');
+const { realPath } = require('./lib/checkouts');
+const { boundWorkOf } = require('./lib/bound-agents');
 const { appendLine, updateJson } = require('./lib/safe-write');
 const i18n = require('./lib/i18n-safe');
 // The node binary for child scripts: process.execPath disappears when Homebrew upgrades Node under a long-running process.
@@ -57,14 +60,15 @@ const lsofGroups = (text) => {
   return out;
 };
 
-const PS_COLUMNS = 'pid=,ppid=,etime=,%cpu=,user=,command=';
+const { PS_COLUMNS } = rules;
 
 // withDevices=false skips simctl/adb (slow, and `adb devices` starts an adb daemon): the pre-gate cleanup never needs them.
 // withPorts=false skips the listening-port scan (the observe pass only needs who started what).
 const inventory = ({ withDevices = true, withPorts = true } = {}) => {
   const psText = run('ps', ['-axww', '-o', PS_COLUMNS]);
-  if (!psText) throw new Error('ps failed (blocked by a sandbox?). Run the janitor from a normal shell.');
+  if (!psText) throw new Error(toolProblem('ps') || 'ps gave no answer');
   const procs = rules.parsePs(psText);
+  const lsofProblem = withPorts ? toolProblem('lsof') : ''; // the observe pass closes nothing
   const ports = {};
   for (const [pid, names] of withPorts ? lsofGroups(run('lsof', ['-nP', '-iTCP', '-sTCP:LISTEN', '-Fpn'], 30000)) : []) {
     ports[pid] = names.map((n) => Number(/:(\d+)$/.exec(n)?.[1])).filter(Boolean);
@@ -83,7 +87,7 @@ const inventory = ({ withDevices = true, withPorts = true } = {}) => {
   // adb only when an emulator process exists: a bare `adb devices` would leave an adb server running that nobody asked for
   const hasEmulator = withDevices && rules.UNSCOPED_KINDS.includes('emulator') && procs.some((p) => rules.classify(p) === 'emulator');
   const adb = hasEmulator ? (run('adb', ['devices']) || '').split('\n').slice(1).filter((l) => /\tdevice/.test(l)).map((l) => l.split('\t')[0]) : [];
-  return { procs, ports, cwds, sims: withDevices && rules.UNSCOPED_KINDS.includes('sim') ? bootedSims(procs) : [], adb };
+  return { procs, ports, cwds, lsofProblem, sims: withDevices && rules.UNSCOPED_KINDS.includes('sim') ? bootedSims(procs) : [], adb };
 };
 
 const bootedSims = (procs) => {
@@ -130,7 +134,7 @@ const makePlan = (options = {}) => {
   const inv = inventory(options);
   const agents = readJson(path.join(STATE, 'agents.json'), {});
   const claims = originClaims(inv, { record: Boolean(options.record) });
-  const items = rules.plan({ ...inv, agents, gateTasks: runningGateTasks(), selfPid: process.pid, currentUser: os.userInfo().username, claims });
+  const items = rules.plan({ ...inv, agents, gateTasks: runningGateTasks(), selfPid: process.pid, currentUid: process.getuid(), claims, blind: Boolean(inv.lsofProblem), boundWork: boundWorkOf(config) });
   return { inv, items };
 };
 
@@ -152,7 +156,7 @@ const claim = (id, note) => {
   if (!/^\d+$/.test(id)) throw new Error(`--claim needs a process id or a simulator udid, got ${JSON.stringify(id)}`);
   const pid = Number(id);
   const info = inspectPids([pid]).get(pid);
-  if (!info) throw new Error(`no process ${pid} (or ps is blocked: run outside the sandbox)`);
+  if (!info) throw new Error(toolProblem('ps') || `no process ${pid}`);
   const kind = rules.classify({ command: info.command });
   if (!rules.UNSCOPED_KINDS.includes(kind)) throw new Error(`process ${pid} is not a headless Chrome or emulator this project lists in janitor.unscopedKinds (it looks like: ${kind || 'no service'})`);
   claimsRegistry.recordProcs(STATE, [{ pid, start: info.start, kind }], `claimed${note ? `: ${note}` : ''}`);
@@ -160,9 +164,9 @@ const claim = (id, note) => {
 };
 
 // ---- Git worktrees ----
-// Unlike run(): the caller needs to know whether git succeeded, and why not.
+// Unlike run(): the caller needs to know whether git succeeded, and why not (in English, whatever the machine speaks).
 const git = (cwd, args) => {
-  try { return { ok: true, out: execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', timeout: 30000, stdio: ['ignore', 'pipe', 'pipe'] }) }; }
+  try { return { ok: true, out: execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', timeout: 30000, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, LC_ALL: 'C' } }) }; }
   catch (e) { return { ok: false, out: '', error: String(e.stderr || e.message).trim().split('\n')[0] }; }
 };
 
@@ -183,13 +187,16 @@ const lastWorktreeActivityMs = (dir, task, checks) => {
   return Math.max(mtimeMs(dir), commitSec * 1000, ...gitFiles, ...gateTimes);
 };
 
+// null: the project is not in a git repository, a normal way to work, so there are no worktrees and nothing to report.
 const worktreeInventory = () => {
   const listed = git(rules.MAIN_APP, ['worktree', 'list', '--porcelain']);
+  if (!listed.ok && /not a git repository/i.test(listed.error) && !fs.existsSync(path.join(rules.MAIN_APP, '.git'))) return null;
   if (!listed.ok) throw new Error(`git worktree list failed: ${listed.error}`);
   const checks = readJson(path.join(STATE, 'checks.json'), {});
   const countOf = (result, count) => (result.ok ? count(result.out) : null);
+  const home = realPath(WORKTREES_DIR); // git names real paths, the config may reach the folder through a link
   const worktrees = parseWorktreeList(listed.out)
-    .filter((fields) => path.dirname(fields.worktree) === WORKTREES_DIR && fs.existsSync(fields.worktree))
+    .filter((fields) => path.dirname(realPath(fields.worktree)) === home && fs.existsSync(fields.worktree))
     .map((fields) => {
       const dir = fields.worktree;
       const name = path.basename(dir);
@@ -212,10 +219,12 @@ const worktreeInventory = () => {
 };
 
 const makeWorktreePlan = () => {
-  const { worktrees, danglingLinks } = worktreeInventory();
+  const found = worktreeInventory();
+  if (!found) return null;
+  const { worktrees, danglingLinks } = found;
   const agents = readJson(path.join(STATE, 'agents.json'), {});
   const gateProcTasks = rules.parsePs(run('ps', ['-axww', '-o', PS_COLUMNS]) || '').filter((p) => rules.GATE_MENTION.test(p.command)).map((p) => (/\b(TASK-\d+)\b/.exec(p.command) || [])[1]).filter(Boolean);
-  return { items: rules.planWorktrees(worktrees, { agents, runningGateTasks: [...new Set([...gateProcTasks, ...runningGateTasks()])] }), danglingLinks };
+  return { items: rules.planWorktrees(worktrees, { agents, runningGateTasks: [...new Set([...gateProcTasks, ...runningGateTasks()])], boundWork: boundWorkOf(config) }), danglingLinks };
 };
 
 const printWorktreeTable = ({ items, danglingLinks }) => {
@@ -268,7 +277,7 @@ const applyWorktreePlan = () => {
   else pruned = git(rules.MAIN_APP, ['worktree', 'prune', '-v']);
   if (!pruned.ok) console.log(`worktree prune failed: ${pruned.error}`);
   // planned after the prune and right before removing, so an agent or gate that just started keeps its worktree
-  const { items, danglingLinks } = makeWorktreePlan();
+  const { items, danglingLinks } = makeWorktreePlan() || { items: [], danglingLinks: [] };
   const done = [];
   for (const w of items.filter((i) => i.action === 'REMOVE')) {
     try { done.push({ name: w.name, branch: w.branch, idleSec: w.idleSec, why: w.why, ...removeWorktree(w) }); }
@@ -355,7 +364,8 @@ const DEVICE_KINDS = ['sim', 'emulator'];
 // What a round found, without the parts that change every time (age, CPU): --watch prints the tables only when this changes,
 // so janitor-watch.log does not grow by a full table every 5 minutes.
 let lastSignature = '';
-const signatureOf = (items, worktreePlan) => JSON.stringify([
+const signatureOf = (inv, items, worktreePlan) => JSON.stringify([
+  inv.lsofProblem,
   items.map((s) => [s.action, s.kind, s.pid, s.udid || '', s.why]),
   worktreePlan ? worktreePlan.items.map((w) => [w.action, w.name, w.why]) : null,
   worktreePlan ? worktreePlan.danglingLinks.map((l) => l.name) : null,
@@ -369,16 +379,17 @@ const once = async (doApply, kinds = null, { quietWhenUnchanged = false } = {}) 
   let worktreePlan = null;
   let worktreeError = '';
   if (!kinds) { try { worktreePlan = makeWorktreePlan(); } catch (e) { worktreeError = e.message; } }
-  const signature = signatureOf(items, worktreePlan) + worktreeError;
+  const signature = signatureOf(inv, items, worktreePlan) + worktreeError;
   const unchanged = quietWhenUnchanged && signature === lastSignature;
   lastSignature = signature;
   const header = `janitor ${new Date().toISOString()} ${doApply ? '(apply)' : '(dry run)'} | emulators on adb: ${inv.adb.join(',') || 'none'}`;
   if (unchanged) console.log(`${header} | no change: ${items.length} services, ${worktreePlan ? worktreePlan.items.length : 0} worktrees`);
   else {
     console.log(header);
+    if (inv.lsofProblem) console.log(`no service is closed: ${inv.lsofProblem}`);
     printTable(items);
     for (const s of items.filter((i) => i.action === 'ASK')) console.log(`ASK ${s.pid || s.udid} ${s.task || '-'}  (${s.kind}: ${s.why})`);
-    for (const s of items.filter((i) => i.action === 'UNSURE')) console.log(`UNSURE ${s.pid || s.udid}  (${s.kind}: ${s.why}; if it is this project's: janitor --claim ${s.pid || s.udid})`);
+    for (const s of items.filter((i) => i.action === 'UNSURE')) console.log(`UNSURE ${s.pid || s.udid}  (${s.kind}: ${s.why}${inv.lsofProblem ? '' : `; if it is this project's: janitor --claim ${s.pid || s.udid}`})`);
     if (worktreePlan) printWorktreeTable(worktreePlan);
     if (worktreeError) console.log(`worktrees skipped: ${worktreeError}`);
   }
@@ -407,13 +418,17 @@ const main = async () => {
   const valueOf = (flag) => { const at = flags.indexOf(flag); return at >= 0 ? flags[at + 1] || '' : null; };
   if (valueOf('--claim') !== null) { console.log(claim(valueOf('--claim'), valueOf('--note') || '')); return undefined; }
   if (valueOf('--unclaim') !== null) { claimsRegistry.unclaim(STATE, valueOf('--unclaim')); console.log(`unclaimed ${valueOf('--unclaim')}`); return undefined; }
+  if (doApply && !config.janitor.enabled) { console.log('janitor: off (janitor.enabled is false in monitor.json): nothing was closed or removed'); return undefined; }
   if (!watch) return once(doApply, kinds);
+  // the same failure (no `ps`, say) comes back every 30 seconds: it is written again only when it changes
+  let lastFailure = '';
+  const failed = (message) => { if (message !== lastFailure) console.error(`janitor: ${message}`); lastFailure = message; };
   for (;;) {
-    try { await once(true, null, { quietWhenUnchanged: true }); } catch (e) { console.error(`janitor: ${e.message}`); }
+    try { await once(true, null, { quietWhenUnchanged: true }); lastFailure = ''; } catch (e) { failed(e.message); }
     // between cleaning rounds: only note which browsers/emulators the project is running, so their origin stays provable
     for (let waited = OBSERVE_MS; waited < WATCH_MS; waited += OBSERVE_MS) {
       await sleep(OBSERVE_MS);
-      try { observe(); } catch (e) { console.error(`janitor observe: ${e.message}`); }
+      try { observe(); } catch (e) { failed(e.message); }
     }
     await sleep(OBSERVE_MS);
   }

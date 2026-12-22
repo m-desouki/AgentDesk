@@ -3,7 +3,7 @@
 // or an `until ! pgrep ...` wait loop became a "MAIN gate" row and a false gate line in the feed.
 // This reads the command the way a shell would, roughly: quotes dropped, split into simple commands at && || ; | & and newlines,
 // leading VAR=value words, shell keywords and wrappers (cd is its own command; timeout, caffeinate, env, nice, nohup, npx...) skipped.
-// What is left must be node running verify.js with MAIN as its first argument, verify.js run directly, or `agentdesk gate MAIN`.
+// What is left must be node running verify.js with MAIN as its first argument, verify.js run directly, or the CLI's `gate MAIN` (`node "<plugin>/cli/agentdesk.js" gate MAIN`).
 // It reads text only: a guess for the monitor's rows, never a security check.
 const path = require('path');
 
@@ -12,7 +12,7 @@ const KEYWORDS = new Set(['!', '(', '{', 'do', 'then', 'else', 'elif', 'while', 
 const WRAPPERS = { timeout: ['-k', '-s', '--kill-after', '--signal'], gtimeout: ['-k', '-s'], caffeinate: ['-t', '-w'], env: ['-u', '-C', '-S'], nice: ['-n'], nohup: [], npx: ['-p', '--package'], sudo: ['-u'], sh: ['-o'], bash: ['-o'], zsh: ['-o'], dash: ['-o'] };
 const SKIPPABLE = /^-|^\d+(?:\.\d+)?[smhd]?$|^[A-Za-z_]\w*=/; // a flag, a duration or pid, an assignment
 const GATE_SCRIPT = /^verify(?:\.next)?\.js$/;
-const CLIS = new Set(['agentdesk', 'dockstrator']);
+const CLI = /^(?:agentdesk|dockstrator)(?:\.js)?$/; // `node <plugin>/cli/agentdesk.js`, or a shell function or old command of that name
 
 const base = (word) => path.basename(word || '');
 // Operators split a command only OUTSIDE quotes: `grep -qE "verify.js (TASK-|MAIN)|deploy\.sh"` is one grep, not a pipe
@@ -95,23 +95,33 @@ const programWords = (words) => {
 
 const firstArgument = (words) => words.find((word) => !word.startsWith('-'));
 
+const NODE = /^node(?:js)?$/;
+// The arguments of an AgentDesk CLI call, or null. Quotes are gone by now, so a plugin path with a space in it is several words:
+// under node the CLI is looked for by its file name, not only in the first word.
+const cliArguments = ([program, ...rest]) => {
+  if (CLI.test(base(program))) return rest;
+  const at = NODE.test(base(program)) ? rest.findIndex((word) => /\.js$/.test(word) && CLI.test(base(word))) : -1;
+  return at >= 0 ? rest.slice(at + 1) : null;
+};
+
 const runsMainGate = (words) => {
   const [program, ...rest] = programWords(words);
   if (!program) return false;
   const name = base(program);
   if (GATE_SCRIPT.test(name)) return firstArgument(rest) === 'MAIN';
-  if (name === 'node' || name === 'nodejs') {
+  const cli = cliArguments([program, ...rest]);
+  if (cli) return cli[0] === 'gate' && firstArgument(cli.slice(1)) === 'MAIN';
+  if (NODE.test(name)) {
     const script = rest.findIndex((word) => !word.startsWith('-'));
     return script >= 0 && GATE_SCRIPT.test(base(rest[script])) && firstArgument(rest.slice(script + 1)) === 'MAIN';
   }
-  if (CLIS.has(name)) return rest[0] === 'gate' && firstArgument(rest.slice(1)) === 'MAIN';
   return false;
 };
 
 const startsMainGate = (command) => simpleCommands(command).some((segment) => runsMainGate(wordsOf(segment)));
 
 // Does a command really START a deploy? Same reading as the MAIN gate: `npm run deploy ...` (pnpm, yarn too), a deploy script
-// (deploy.js, deploy-x.sh ...) run directly or by node/python/a shell, or `agentdesk deploy-run`. A wait loop such as
+// (deploy.js, deploy-x.sh ...) run directly or by node/python/a shell, or the CLI's `deploy-run`. A wait loop such as
 // `until ! pgrep -f "npm run deploy"` only mentions one (it once became a deploy row, then a false "deploy failed").
 const DEPLOY_SCRIPT = /^deploy(?:-[\w.]+)?\.(?:sh|js|mjs|cjs|py)$/;
 const PACKAGE_RUNNERS = new Set(['npm', 'pnpm', 'yarn']);
@@ -122,12 +132,13 @@ const runsDeploy = (words) => {
   if (!program) return false;
   const name = base(program);
   if (DEPLOY_SCRIPT.test(name)) return true;
+  const cli = cliArguments([program, ...rest]);
+  if (cli) return cli[0] === 'deploy-run';
   if (INTERPRETERS.test(name)) { const script = firstArgument(rest); return Boolean(script) && DEPLOY_SCRIPT.test(base(script)); }
   if (PACKAGE_RUNNERS.has(name)) {
     const run = rest.findIndex((word) => word === 'run' || word === 'run-script');
     return run >= 0 && /^deploy\b/.test(firstArgument(rest.slice(run + 1)) || '');
   }
-  if (CLIS.has(name)) return rest[0] === 'deploy-run';
   return false;
 };
 

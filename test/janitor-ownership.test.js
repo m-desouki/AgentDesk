@@ -16,8 +16,8 @@ const WT = (t) => `${ROOT}/worktrees/${t}`;
 const NOW = Date.parse('2026-11-19T12:00:00Z');
 const iso = (minAgo) => new Date(NOW - minAgo * 60000).toISOString();
 let nextPid = 5000;
-const proc = (o) => ({ pid: nextPid++, ppid: 1, etimeSec: 3600, cpu: 1, user: 'dev', command: '', ...o });
-const run = (procs, o = {}) => rules.plan({ procs, cwds: {}, ports: {}, agents: {}, sims: [], selfPid: 1, currentUser: 'dev', now: NOW, ...o });
+const proc = (o) => ({ pid: nextPid++, ppid: 1, etimeSec: 3600, cpu: 1, uid: 501, command: '', ...o });
+const run = (procs, o = {}) => rules.plan({ procs, cwds: {}, ports: {}, agents: {}, sims: [], selfPid: 1, currentUid: 501, now: NOW, ...o });
 const HEADLESS = 'chrome --headless --user-data-dir=/var/folders/zz/T/playwright_chromiumdev_profile-7';
 
 // The rules read their project config once, when the module loads: a second copy for a project with other settings.
@@ -142,7 +142,7 @@ test('without janitor.mainCheckoutGateOnly a dev server in the main checkout is 
   const project = makeProject({ config: { name: 'generic', port: 6598 } }); // repo ".", the flag is off
   const generic = rulesFor(project.configFile);
   assert.equal(generic.MAIN_GATE_ONLY, false);
-  const plan = (procs, cwds) => generic.plan({ procs, cwds, ports: {}, agents: {}, sims: [], selfPid: 1, currentUser: 'dev', now: NOW });
+  const plan = (procs, cwds) => generic.plan({ procs, cwds, ports: {}, agents: {}, sims: [], selfPid: 1, currentUid: 501, now: NOW });
   const dev = (o) => proc({ command: 'node /x/node_modules/next/dist/bin/next dev -p 3000', ...o });
   const ide = proc({ pid: 5300, ppid: 1, command: '/Applications/IDE.app/Contents/MacOS/ide' });
   const fromIde = dev({ pid: 5301, ppid: 5300, etimeSec: 5 });

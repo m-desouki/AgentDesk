@@ -1,4 +1,4 @@
-// Where a task stands according to its runs (lib/task-stage.js), and what the scheduler suggests from it: for a task with no pipeline
+// Where a task stands according to its runs (lib/task-stage.js), and what the list «Ready now» says from it: for a task with no pipeline
 // row (snapshot tests) and for the rows the server builds (one server test).
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -8,22 +8,21 @@ const path = require('path');
 const { makeProject, startScript, waitFor } = require('./helpers');
 const { stageFromRuns } = require('../plugin/monitor/lib/task-stage');
 const { buildSnapshot } = require('../plugin/monitor/lib/scheduler/inputs');
-const { remainingMinutes, DEFAULT_MINUTES } = require('../plugin/monitor/lib/scheduler/score');
-const { plan } = require('../plugin/monitor/lib/scheduler/solve');
+const { readyList } = require('../plugin/monitor/lib/scheduler/ready');
 
 const NOW = Date.parse('2026-11-20T12:00:00Z');
 const at = (minutesAgo) => new Date(NOW - minutesAgo * 60000).toISOString();
 const run = (role, status, started, ended, extra = {}) => ({ name: `${role}-${started}`, role, status, model: 'claude-sonnet-5-5', active: false, taskId: 'TASK-1', startedAt: at(started), lastActivity: at(ended), ...extra });
 const task = (id, extra = {}) => ({ id, title: id, status: 'To Do', labels: [], dependencies: [], created_date: at(600), ...extra });
-const CHANGED = new Map([['TASK-1', ['src/a.js']]]);
-const snapshotOf = ({ runs = [], files = new Map(), one = {}, two = {}, rows = [] }) => buildSnapshot(
+const CHANGED = new Set(['TASK-1']);
+const snapshotOf = ({ runs = [], files = new Set(), one = {}, two = {}, rows = [] }) => buildSnapshot(
   { machine: { one: 1, five: 1, gateIds: [] }, tasks: [task('TASK-1', one), task('TASK-2', { status: 'In Progress', ...two })], pipeline: { rows: [{ id: 'TASK-2', step: 0, state: 'run' }, ...rows] }, workers: runs },
-  { now: NOW, filesByTask: files, checks: {} },
+  { now: NOW, changed: files, gateRuns: { fast: [{ seconds: 60 }] } },
 );
 const first = (input) => snapshotOf(input).items.find((i) => i.id === 'TASK-1');
 const stepAndState = (runs) => { const s = stageFromRuns(runs); return s && [s.step, s.state, s.rereview]; };
 const DEPENDS = { dependencies: ['TASK-2'] };
-const HELD = { code: 'deps', detail: { waitingFor: ['TASK-2'] } };
+const HELD = { code: 'deps', on: ['TASK-2'] };
 
 test('stage: executor and reviewer runs move the task, a stopped or failed run stays at its own step', () => {
   assert.deepEqual(stepAndState([run('executor', 'done', 60, 30)]), [1, 'wait', false]);
@@ -57,30 +56,21 @@ test('stage: build, review, fix is a second review; a later review clears it, an
   assert.deepEqual(stepAndState([run('reviewer', 'done', 90, 80), run('executor', 'done', 50, 40)]), [1, 'wait', false], 'a plan review');
   assert.deepEqual(stepAndState([fixed[0], run('reviewer', 'stopped', 70, 60), fixed[2]]), [1, 'wait', false], 'the review never finished');
 
-  const s = snapshotOf({ runs: fixed, files: CHANGED });
-  const said = (language) => plan(s, {}, { language }).suggestions.find((x) => x.item === 'TASK-1');
-  assert.equal(said('en').action, 'start-review');
-  assert.match(said('en').reason, /^Review again on Sonnet: the fix after the last review is done/);
-  assert.match(said('ar').reason, /^إعادة المراجعة على Sonnet: انتهى الإصلاح بعد المراجعة السابقة/);
+  const again = readyList(snapshotOf({ runs: fixed, files: CHANGED })).ready.find((l) => l.item === 'TASK-1');
+  assert.deepEqual([again.action, again.rereview], ['start-review', true]);
   assert.equal(first({ runs: fixed, files: CHANGED, one: { status: 'Done' } }), undefined, 'Done clears it');
-  const plain = plan(snapshotOf({ runs: fixed.slice(0, 1), files: CHANGED }), {}, { language: 'en' }).suggestions.find((x) => x.item === 'TASK-1');
-  assert.match(plain.reason, /^Review on Sonnet: the build is done/);
-});
-
-test('score: the time left after a fix counts its second review', () => {
-  assert.equal(remainingMinutes('start-fix', 'sonnet', {}), remainingMinutes('start-build', 'sonnet', {}));
-  assert.ok(remainingMinutes('start-fix', 'sonnet', {}) > DEFAULT_MINUTES['build|sonnet'] + DEFAULT_MINUTES['review|sonnet'] + DEFAULT_MINUTES.gateFull);
+  assert.equal(readyList(snapshotOf({ runs: fixed.slice(0, 1), files: CHANGED })).ready.find((l) => l.item === 'TASK-1').rereview, undefined);
 });
 
 test('no row: a To Do task whose worktree changed nothing is still to be built, and its open dependency holds it', () => {
   const runs = [run('executor', 'done', 60, 30)];
   const held = first({ runs, one: DEPENDS });
   assert.deepEqual([held.action, held.blocked], ['start-build', HELD]);
-  const r = plan(snapshotOf({ runs, one: DEPENDS }), {}, { language: 'en' });
-  assert.ok(r.deferred.some((d) => d.item === 'TASK-1' && d.code === 'deps') && !r.suggestions.some((x) => x.item === 'TASK-1'));
+  const list = readyList(snapshotOf({ runs, one: DEPENDS }));
+  assert.deepEqual([list.waiting.map((l) => l.item), list.ready], [['TASK-1'], []]);
   const free = first({ runs, one: DEPENDS, two: { status: 'Done' } });
   assert.deepEqual([free.action, free.blocked], ['start-build', undefined]);
-  assert.equal(first({ runs, files: new Map([['TASK-1', []]]) }).action, 'start-build', 'an unchanged worktree');
+  assert.equal(first({ runs, files: new Set() }).action, 'start-build', 'an unchanged worktree');
   assert.equal(first({ runs, files: CHANGED }).action, 'start-review', 'changed files: it was built');
 });
 
@@ -95,10 +85,11 @@ test('no row: an open dependency holds a review and a fix back too, unless the c
   }
 });
 
-test('with a row: the row decides what the task waits on, its backlog dependencies do not hold a review', () => {
+test('with a row: an open dependency holds a review whether or not the row names it; "waits on nothing" frees it', () => {
   const row = { id: 'TASK-1', step: 1, state: 'wait', since: at(30) };
   const input = { runs: [run('executor', 'done', 60, 30)], one: { status: 'In Progress', ...DEPENDS } };
-  assert.equal(first({ ...input, rows: [row] }).blocked, undefined, 'the row names no wait');
+  assert.deepEqual(first({ ...input, rows: [row] }).blocked, HELD);
+  assert.equal(first({ ...input, runs: [{ ...input.runs[0], waitsOnNothing: true }], rows: [row] }).blocked, undefined);
   assert.deepEqual(first({ ...input, rows: [{ ...row, waitingOn: 'TASK-2' }] }).blocked, HELD);
 });
 
@@ -143,7 +134,7 @@ test('a reviewer that went silent leaves the task waiting at review', () => {
 
 const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 
-test('server rows: the same rule, and the suggestions follow them', async (t) => {
+test('server rows: the same rule, and the list follows them', async (t) => {
   const ago = (minutes) => new Date(Date.now() - minutes * 60000).toISOString();
   const row = (id, role, status, n, started, ended, extra = {}) => ({ id, role, status, task: `TASK-${n}`, note: id, model: 'sonnet', startedAt: ago(started), updatedAt: ago(ended), endedAt: ago(ended), lastActivity: ago(ended), ...extra });
   const agents = [
@@ -193,13 +184,12 @@ test('server rows: the same rule, and the suggestions follow them', async (t) =>
   assert.equal(state.workers.find((w) => w.name === 'exec-7').waitsOnNothing, true);
 
   const schedule = await (await fetch(`${base}/api/schedule`)).json();
-  const listed = [...schedule.suggestions, ...schedule.deferred];
+  const listed = [...schedule.ready, ...schedule.idle, ...schedule.waiting];
   const actionOf = (n) => (listed.find((x) => x.item === `TASK-${n}`) || {}).action;
   assert.deepEqual([1, 2, 3, 5, 7, 8].map(actionOf), ['start-build', 'start-build', 'start-build', 'start-review', 'start-review', 'start-review']);
   assert.deepEqual([4, 6].map(actionOf), [undefined, undefined], 'a local task has nothing after its review');
   assert.deepEqual([9, 10, 11].map(actionOf), [undefined, undefined, undefined], 'someone is on it: nothing to start');
   assert.deepEqual([12, 13].map(actionOf), ['start-fix', 'start-review']);
-  // read from the snapshot, not the plan: on a busy machine the plan defers everything for the load
-  const blocked = Object.fromEntries(buildSnapshot(state, { now: Date.now() }).items.map((i) => [i.id, i.blocked && i.blocked.detail.waitingFor]));
+  const blocked = Object.fromEntries(schedule.waiting.map((l) => [l.item, l.hold.on]));
   assert.deepEqual([blocked['TASK-7'], blocked['TASK-8']], [undefined, ['TASK-3']]);
 });

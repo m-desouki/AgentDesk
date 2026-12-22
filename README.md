@@ -25,7 +25,7 @@ It is free, has no dependencies, needs no account, and keeps its data in your pr
 
 ## Install
 
-You need Claude Code on macOS or Linux, Node.js 20 or later, and git. [Backlog.md](https://github.com/MrLesk/Backlog.md) is optional and adds tasks and decision cards. ([Full requirements](docs/GUIDE.md#step-1-check-the-requirements))
+You need Claude Code on macOS or Linux, Node.js 20 or later, and git. Backlog.md is optional: without it there are no tasks and no decision cards. ([Full requirements](docs/GUIDE.md#step-1-check-the-requirements))
 
 **1. Add the plugin.** In a terminal, from your project's root:
 
@@ -47,6 +47,32 @@ claude plugin install agentdesk@agentdesk-local --scope local
 ```
 
 In the desktop app the page opens beside the chat. In a terminal, open `http://127.0.0.1:6400` in any browser. Add `.monitor/` to the project's `.gitignore`.
+
+**Fewer permission questions (optional).** Claude Code asks before Claude uses the monitor's tools, and each time it waits for your clicks again. `init` prints two rules that end this. Add them yourself to the project's `.claude/settings.local.json`, beside what is there:
+
+```json
+{
+  "permissions": {
+    "allow": [
+      "mcp__plugin_agentdesk_monitor__*",
+      "Bash(node \"/Users/you/.claude/plugins/cache/agentdesk-local/agentdesk/<version>/cli/agentdesk.js\" watch --once)"
+    ]
+  }
+}
+```
+
+The first allows the monitor's own tools: this project's cards, tasks, updates, agent rows, records and token counts. The second allows one exact command, the one that waits for your clicks; copy its path from what `init` printed. Nothing else is allowed by them. The path holds the version, so after an update change it in the rule; until then Claude Code asks about the wait again, and nothing breaks.
+
+**Tasks and decision cards (optional)** need [Backlog.md](https://github.com/MrLesk/Backlog.md). In a terminal, from your project's root:
+
+```bash
+npm install -g backlog.md
+backlog init
+```
+
+`backlog init` asks a few questions, then creates the `backlog/` folder and, if you choose agent instructions, a file for them such as `AGENTS.md`.
+
+**A project with work under way** does not start empty: the first session lists what is there (branches, uncommitted changes, plan files, open tasks), records it as tasks and asks you, on a card, only about what needs you. It starts and changes nothing in that step. Later, ask Claude to "record the existing work".
 
 From here, work as usual: ask Claude to start agents, and they appear on the page by themselves. The [guide](docs/GUIDE.md#2-first-time-setup) walks through the first setup with the output to expect at each step.
 
@@ -94,11 +120,18 @@ Click or type, and the session receives it and carries on.
 
 **It follows a task to the end.** Build → review → task gate → merge → full gate → deploy → verified live, worked out from the agents, the test results, git and the deploy record.
 
-**It runs your tests as a gate.** `agentdesk gate TASK-12 <worktree>` runs your project's test command, shows it live, remembers a pass, and never runs two gates in one checkout.
+**It runs your tests as a gate.** Before a merge the coordinator runs your project's test command, shows it live, remembers a pass, and never runs two gates in one checkout.
 
-**It suggests the next step** within limits you set on load and heavy models. It only suggests.
+**It shows what is ready now**: the tasks that can start, in order, what each of the others waits for, and how much room the machine has. It only suggests.
 
-**It cleans up.** The janitor closes the dev servers, headless browsers and merged worktrees this project's agents left behind, and nothing else.
+**It cleans up.** Agents leave things running. The janitor runs with the monitor, every 5 minutes, before each test gate, and when an agent finishes:
+
+- **Closes** Next.js dev servers, test servers, headless browsers and test runs that started in this project and that nobody uses any more. **Removes** a worktree only when it is merged, clean and idle for 2 hours.
+- **Never touches** other projects, your own browser, a running gate, or work that is not merged. When in doubt it reports and leaves it alone.
+- **Preview:** ask Claude to run the janitor without `--apply`. It lists what it would do and closes nothing. What it did is in the updates and in `.monitor/state/janitor.jsonl`.
+- **Turn it off:** `"janitor": { "enabled": false }` in `.claude/monitor.json`, then `/agentdesk:start`.
+
+All the rules are on the [janitor page](docs/JANITOR.md).
 
 **What it does not do.** It does not start agents, merge or deploy by itself: your Claude session does. It also does not record every tool call; for full traces, use an observability tool beside it.
 
@@ -122,7 +155,7 @@ Each project has its own port and its own files, so several projects on one mach
 | Where | Details |
 | --- | --- |
 | ✅ Claude Code | In the terminal, and in the Code tab of the Claude desktop app |
-| ✅ macOS, Linux | Developed on macOS, used on Linux in a real project |
+| ✅ macOS, Linux | Developed on macOS. On Linux: the full test suite in a Debian 12 container, and daily use on an Ubuntu 24.04 server; a Linux desktop has not been tried |
 | ❌ Windows | Not supported |
 | ❌ claude.ai web chat, cloud sessions | The page must run on the same machine as Claude Code |
 | ❌ Codex, Gemini CLI, Cursor, Copilot | The plugin is built on Claude Code's own hooks and tools |
@@ -140,10 +173,12 @@ Any way of running Claude Code works: a subscription or an API key. AgentDesk co
 
 A plugin runs code on your machine, so here is what it does. In a project without `.claude/monitor.json` the hooks do nothing.
 
-- **Reads** the recent part of the session transcript at each prompt and at the end of each turn, to close finished background jobs and to notice a question that has no card. It also reads Claude Code's session files for this project, to count tokens. From your message it saves only the time, never the text.
-- **Adds** one line with a row key to the prompt of each agent it records, and reminders to the session. At the end of a turn it can keep Claude going once, when a click or a question without a card would be missed. `AGENTDESK_SESSION_GUARD=0` turns both off.
+- **Reads** the recent part of the session transcript, to close finished background jobs and to notice a question that has no card. It also reads Claude Code's session files for this project, to count tokens. From your message it saves only the time, never the text.
+- **Adds** one line with a row key to the prompt of each agent it records, and reminders to the session. At the end of a turn it can keep Claude going once, when a click or a question without a card would be missed. `AGENTDESK_SESSION_GUARD=0` turns off the reminders and that hold.
 - **Refuses**, only while a gate runs, a command that would kill the tests or switch the checkout under them. You can set this to warn or turn it off.
-- **Stores** plain files in the project's `.monitor/` folder: agents and background jobs with a one-line description, updates, cards, test results and token counts. Never your prompts or Claude's answers in full.
+- **Stores** plain files in the project's `.monitor/` folder: agents and background jobs with a one-line description, updates, cards, test results and token counts. Never your prompts or Claude's answers in full. It also keeps one entry in `.claude/launch.json`, so that the desktop app can show the page.
+
+**The full list is on the [plugin's own page](plugin/README.md#what-the-plugin-does-on-your-machine)**: every hook, file, program and network use, and which commands may need your approval to run outside the sandbox. See also the [privacy policy](PRIVACY.md).
 
 ### Know the limits
 
@@ -153,12 +188,19 @@ Details are in [SECURITY.md](SECURITY.md), the [full hook list](docs/GUIDE.md#9-
 
 ## Update or remove
 
+**Automatic, turned on once.** In a Claude Code session type `/plugin`, open the **Marketplaces** tab, choose `agentdesk-local` and turn auto-update on. It is off by default for every marketplace that is not Anthropic's, and a plugin's author cannot turn it on for you. From then on Claude Code fetches new versions in the background. They load the next time you start Claude Code, or at once with `/reload-plugins`.
+
+**By hand.** In a terminal, from your project's root:
+
 ```bash
-claude plugin marketplace update agentdesk-local
-claude plugin update agentdesk@agentdesk-local --scope local
+claude plugin update agentdesk@agentdesk-local
 ```
 
-Restart Claude Code, then run `/agentdesk:stop` and `/agentdesk:start`. What changed is in the [changelog](CHANGELOG.md). To remove it, see [Uninstalling](docs/GUIDE.md#11-several-projects-upgrading-uninstalling).
+Then restart Claude Code, or type `/reload-plugins`.
+
+**Either way, restart the monitor too.** A monitor that is already running keeps the old version until you run `/agentdesk:stop` and then `/agentdesk:start`.
+
+What changed is in the [changelog](CHANGELOG.md). To remove it, see [Uninstalling](docs/GUIDE.md#11-several-projects-upgrading-uninstalling).
 
 ## Documentation
 
@@ -166,7 +208,7 @@ Restart Claude Code, then run `/agentdesk:stop` and `/agentdesk:start`. What cha
 | --- | --- |
 | Set it up step by step, tour the page, fix a problem | [Guide](docs/GUIDE.md) |
 | Look up a setting, a command or a tool | [Reference](docs/REFERENCE.md) |
-| Know what the janitor may close | [Janitor](docs/JANITOR.md) |
+| Know what the janitor may close, and turn it off | [Janitor](docs/JANITOR.md) |
 | Know how tokens are counted | [Token usage](docs/USAGE.md) |
 | Move from the old name, dockstrator | [Migration](MIGRATION.md) |
 | Try the demo or change the code | [Contributing](CONTRIBUTING.md) |

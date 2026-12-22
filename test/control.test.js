@@ -1,4 +1,4 @@
-// agentdesk start / stop / status / init against a throwaway project. `start` really starts a server on a free port and a janitor
+// start / stop / status / init against a throwaway project. `start` really starts a server on a free port and a janitor
 // watcher for the temp project (it has no services and no worktrees, so the janitor finds nothing to do); both are stopped again.
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -57,6 +57,31 @@ test('a stale pid file that now names an unrelated program: status says not runn
     assert.equal(record, null);
     assert.equal(alive(unrelated.pid), true);
   } finally { unrelated.kill('SIGKILL'); }
+});
+
+test('janitor.enabled false: start and restart run the server only and stop a janitor left from before; status says off', { skip: !psWorks && 'ps is blocked here (sandbox)' }, async () => {
+  const project = makeProject({ withGit: true, config: { port: await freePort() } });
+  const setEnabled = (enabled) => fs.writeFileSync(project.configFile, JSON.stringify({ ...readJson(project.configFile), janitor: { enabled } }));
+  const janitorFile = path.join(project.stateDir, 'run', 'janitor.json');
+  try {
+    assert.match(runScript(project, 'control.js', ['start']).stdout, /janitor watcher started/);
+    const { pid } = readJson(janitorFile);
+    // it has read its config once it writes its first round
+    await waitFor(() => /^janitor /m.test(fs.readFileSync(path.join(project.stateDir, 'logs', 'janitor-watch.log'), 'utf8')), { what: 'the first janitor round', timeoutMs: 30000 });
+    setEnabled(false);
+    assert.match(runScript(project, 'control.js', ['status']).stdout, new RegExp(`janitor:\\s+running \\(pid ${pid}\\), but janitor\\.enabled is now false`));
+    const again = runScript(project, 'control.js', ['start']);
+    assert.equal(again.status, 0, again.stderr);
+    assert.match(again.stdout, /server already running[\s\S]*janitor watcher: off \(janitor\.enabled is false[^\n]*\njanitor: stopped/);
+    await waitFor(() => !alive(pid), { what: 'the old janitor to end' });
+    assert.match(runScript(project, 'control.js', ['status']).stdout, /janitor:\s+off \(janitor\.enabled is false/);
+    const restarted = runScript(project, 'control.js', ['restart']);
+    assert.equal(restarted.status, 0, restarted.stderr);
+    assert.match(restarted.stdout, /server started[\s\S]*janitor watcher: off/);
+    assert.equal(fs.existsSync(janitorFile), false);
+    setEnabled(true);
+    assert.match(runScript(project, 'control.js', ['start']).stdout, /janitor watcher started/, 'on again');
+  } finally { runScript(project, 'control.js', ['stop']); }
 });
 
 test('recordState needs the pid, its start time and the script name to agree', () => {
@@ -146,6 +171,55 @@ test('restart stops the old server, starts a new one and waits for /api/state 20
   } finally { runScript(project, 'control.js', ['stop']); }
 });
 
+test('restart refuses while a gate runs, and leaves the server alone', { skip: !psWorks && 'ps is blocked here (sandbox)' }, async () => {
+  const project = makeProject({ config: { port: await freePort() } });
+  const gate = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+  const gateLock = require('../plugin/monitor/lib/gate-lock');
+  try {
+    assert.equal(runScript(project, 'control.js', ['start']).status, 0);
+    const { pid } = readJson(path.join(project.stateDir, 'run', 'server.json'));
+    const locks = path.join(project.stateDir, 'locks');
+    assert.equal(gateLock.acquire('id-TASK-7', { dir: locks, pid: gate.pid, info: { task: 'TASK-7', target: project.root } }).ok, true);
+    const refused = runScript(project, 'control.js', ['restart']);
+    assert.equal(refused.status, 1);
+    assert.match(refused.stderr, new RegExp(`not restarted: a gate is running \\(TASK-7, pid ${gate.pid}\\)`));
+    assert.ok(refused.stderr.includes(locks));
+    assert.equal(alive(pid), true);
+    const closed = new Promise((resolve) => gate.once('close', resolve));
+    gate.kill('SIGKILL');
+    await closed;
+    assert.equal(runScript(project, 'control.js', ['restart']).status, 0, 'a lock left by a dead gate does not hold it back');
+  } finally { gate.kill('SIGKILL'); runScript(project, 'control.js', ['stop']); }
+});
+
+test('diagnostics without a server: titles are masked by their first 200 characters, and a card that is a FIFO or over 1 MB is skipped', async () => {
+  const title = `Velvet harbour ${'and more '.repeat(40)}`;
+  const card = (name, rest = '') => `---\nid: TASK-1\ntitle: ${name}\n---\n${rest}`;
+  const project = makeProject({ config: { port: await freePort() }, files: { 'backlog/tasks/task-1 - A.md': card(title), 'backlog/tasks/task-2 - B.md': card('Copper lantern', 'x'.repeat(2 * 1024 * 1024)) } });
+  require('child_process').execFileSync('mkfifo', [path.join(project.root, 'backlog', 'tasks', 'task-3 - C.md')]);
+  fs.mkdirSync(path.join(project.stateDir, 'logs'), { recursive: true });
+  const at = new Date().toISOString();
+  fs.writeFileSync(path.join(project.stateDir, 'logs', 'hooks.log'), `${at} Stop: cannot save ${title.slice(0, 200)}\n${at} Stop: cannot open Copper lantern\n`);
+  const began = Date.now();
+  const out = runScript(project, 'control.js', ['diagnostics']);
+  assert.equal(out.status, 0, out.stderr);
+  assert.ok(Date.now() - began < 10000);
+  assert.match(out.stdout, /cannot save/);
+  assert.doesNotMatch(out.stdout, /Velvet|harbour/);
+  assert.match(out.stdout, /Copper lantern/i, 'the big card was not read, so its title is not known');
+});
+
+test('in a sandbox that blocks ps, start and restart start nothing, stop nothing and ask for the user\'s approval', async () => {
+  const project = makeProject({ config: { port: await freePort() } });
+  const blocked = { env: { NODE_OPTIONS: `--require ${path.join(__dirname, 'support', 'ps-blocked.js')}` } };
+  for (const verb of ['start', 'restart']) {
+    const out = runScript(project, 'control.js', [verb], blocked);
+    assert.equal(out.status, 1, verb);
+    assert.match(out.stderr, /blocked by the command sandbox.*Nothing was started or stopped.*Ask the user to approve/);
+  }
+  assert.equal(fs.existsSync(path.join(project.stateDir, 'run')), false);
+});
+
 test('init refuses a port out of range, and a port that a sibling project\'s config names, and suggests a free one', async () => {
   const parent = tmpDir();
   const port = await freePort();
@@ -159,7 +233,7 @@ test('init refuses a port out of range, and a port that a sibling project\'s con
   const clash = runScript({ root: second }, 'control.js', ['init', '--name', 'second', '--port', String(port)]);
   assert.equal(clash.status, 1);
   assert.match(clash.stderr, /already used by the monitor config .*first.*not running now/);
-  assert.match(clash.stderr, /Port \d+ is free: agentdesk init --name second --port \d+/);
+  assert.match(clash.stderr, /Port \d+ is free: run init again with --port \d+/);
   assert.equal(fs.existsSync(path.join(second, '.claude', 'monitor.json')), false);
   const other = await freePort();
   assert.equal(runScript({ root: second }, 'control.js', ['init', '--name', 'second', '--port', String(other)]).status, 0);
@@ -170,4 +244,23 @@ test('status exits non-zero when the server is not running', async () => {
   const out = runScript(project, 'control.js', ['status']);
   assert.match(out.stdout, /server:\s+not running/);
   assert.equal(out.status, 2);
+});
+
+test('a newcomer is told the command: before init, and when init runs twice; init prints the optional allow rules and writes no settings', async (t) => {
+  const { root } = makeProject();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.rmSync(path.join(root, '.claude'), { recursive: true });
+  const early = runScript({ root }, 'control.js', ['start']);
+  assert.equal(early.status, 1);
+  assert.match(early.stderr, /no monitor yet: in its main folder run \/agentdesk:init <name> <port>/);
+  const port = String(await freePort());
+  const first = runScript({ root }, 'control.js', ['init', '--name', 'new', '--port', port]);
+  assert.equal(first.status, 0, first.stderr);
+  const rules = JSON.parse(first.stdout.split('\n').find((line) => line.trim().startsWith('{')));
+  assert.deepEqual(rules, { permissions: { allow: require('../plugin/monitor/lib/cli-command').allowRules() } });
+  assert.match(first.stdout, /^optional: /m);
+  assert.deepEqual(fs.readdirSync(path.join(root, '.claude')).sort(), ['launch.json', 'monitor.json']);
+  const again = runScript({ root }, 'control.js', ['init', '--name', 'new', '--port', port]);
+  assert.equal(again.status, 1);
+  assert.match(again.stderr, /set up already .*Run \/agentdesk:start.*edit that file/);
 });

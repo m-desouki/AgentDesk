@@ -22,8 +22,9 @@ const saysNone = (value) => /^none$/i.test(String(value ?? '').trim());
 
 // row: { id, state, stopped, busy, beforeGate } (busy: an agent or a job works on the task right now; beforeGate: no gate result and
 // no merge yet); said: the coordinator's waitingOn ('TASK-n' or 'none'); dependencies: the backlog task's list; tasks: Map id → task.
-const waitingOnOf = ({ row, said = '', dependencies = [], tasks }) => {
-  if (!row || row.state !== 'wait' || row.busy) return '';
+// Every open task it waits on, the one to name first in front.
+const waitsOf = ({ row, said = '', dependencies = [], tasks }) => {
+  if (!row || row.state !== 'wait' || row.busy) return [];
   const own = taskRefOf(row.id);
   const taskOf = (ref) => tasks.get(ref) || tasks.get(ref.toLowerCase());
   const isOpen = (ref) => {
@@ -31,11 +32,13 @@ const waitingOnOf = ({ row, said = '', dependencies = [], tasks }) => {
     const task = taskOf(ref);
     return Boolean(task) && task.status !== 'Done';
   };
-  const named = taskRefOf(said);
-  if (isOpen(named)) return named;
-  if (saysNone(said) || row.stopped || row.beforeGate === false) return '';
+  const named = [taskRefOf(said)].filter(isOpen);
+  if (saysNone(said) || row.stopped || row.beforeGate === false) return named;
   const waitsBack = (ref) => listOf(taskOf(ref).dependencies).map(taskRefOf).includes(own);
-  return listOf(dependencies).map(taskRefOf).find((ref) => isOpen(ref) && !waitsBack(ref)) || '';
+  return [...new Set([...named, ...listOf(dependencies).map(taskRefOf).filter((ref) => isOpen(ref) && !waitsBack(ref))])];
 };
+const waitingOnOf = (input) => waitsOf(input)[0] || '';
+// The fields a row carries: { waitingOn, waitingMore } (waitingMore: how many other open tasks, left out when none), {} for no wait.
+const waitFieldsOf = (waits) => (waits.length ? { waitingOn: waits[0], ...(waits.length > 1 ? { waitingMore: waits.length - 1 } : {}) } : {});
 
-module.exports = { taskRefOf, waitingOnOf, saysNone };
+module.exports = { taskRefOf, waitsOf, waitingOnOf, waitFieldsOf, saysNone };

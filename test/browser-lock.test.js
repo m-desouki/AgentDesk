@@ -137,7 +137,7 @@ test('liveHolders: the live locks of one prefix only; a dead holder never counts
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'browser-locks-'));
   assert.equal(gateLock.acquire('browser-TASK-1', { dir, info: { task: 'TASK-1' } }).ok, true);
   assert.equal(gateLock.acquire('id-TASK-1', { dir, info: { task: 'TASK-1' } }).ok, true);
-  fs.writeFileSync(path.join(dir, 'browser-TASK-9.lock'), `${JSON.stringify({ pid: 2 ** 22 + 12345, task: 'TASK-9', at: new Date().toISOString() })}\n`);
+  fs.writeFileSync(path.join(dir, 'browser-TASK-9.lock'), `${JSON.stringify({ pid: 2 ** 22 + 12345, space: gateLock.pidSpace(), task: 'TASK-9', at: new Date().toISOString() })}\n`);
   assert.deepEqual(gateLock.liveHolders('browser-', { dir }).map((holder) => [holder.name, holder.task]), [['browser-TASK-1', 'TASK-1']]);
   fs.rmSync(dir, { recursive: true, force: true });
 });

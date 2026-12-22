@@ -1,6 +1,6 @@
 // Guards around one gate run (verify.js), each for a failure seen in real use:
 // - keepAwake: the Mac slept mid-gate; `caffeinate -i -s -w <pid>` keeps it awake while the gate's
-//   process lives and ends by itself when it exits, however it exits.
+//   process lives and ends by itself when it exits, however it exits. On Linux `systemd-inhibit` does the same, where it works.
 // - reflog: a reviewer ran `git checkout` in the main checkout during the MAIN gate. Comparing HEAD at the start and the
 //   end misses a checkout that came back; the HEAD reflog does not.
 // - waitForLoad: on a very busy machine a MAIN gate takes up to twice as long, and slow tests fail on time limits. A MAIN gate waits
@@ -8,10 +8,36 @@
 // Every probe is passed in, so the rules are tested without a Mac, a repo or a busy machine.
 const os = require('os');
 
-// Start `caffeinate` for `pid` on macOS. Returns a line for the gate log; never throws (a gate must not fail over sleep prevention).
-const keepAwake = (pid, { platform = process.platform, env = process.env, spawn = require('child_process').spawn } = {}) => {
-  if (platform !== 'darwin') return 'keep awake: not macOS, nothing to do';
+// systemd-inhibit holds its lock while the command it was given runs. That command is `cat` on a pipe from this process: the pipe closes
+// when this process ends, however it ends, so `cat` ends and the lock goes with it. Many Linux machines have no systemd (a container),
+// or refuse the lock (a session over ssh may need a password), so it is tried once with `true` first. Without a terminal on stdin it
+// cannot stop to ask for a password.
+const INHIBIT = ['--what=idle:sleep', '--mode=block', '--who=AgentDesk', '--why=A test gate is running'];
+const INHIBIT_PROBE_MS = 5000;
+const keepLinuxAwake = ({ env, spawn, spawnSync }) => {
+  const tried = spawnSync('systemd-inhibit', [...INHIBIT, 'true'], { stdio: ['ignore', 'ignore', 'pipe'], encoding: 'utf8', timeout: INHIBIT_PROBE_MS, env });
+  if (tried.error && tried.error.code === 'ENOENT') return 'keep awake: no systemd-inhibit here, the machine may sleep during the gate';
+  if (tried.error || tried.status !== 0) {
+    const why = String((tried.error && tried.error.message) || tried.stderr || '').trim().split('\n')[0].slice(0, 200);
+    return `keep awake: systemd-inhibit does not work here (${why || `exit ${tried.status}`}), the machine may sleep during the gate`;
+  }
+  const child = spawn('systemd-inhibit', [...INHIBIT, 'cat'], { stdio: ['pipe', 'ignore', 'ignore'], env });
+  child.on('error', () => { /* gone since the try: the gate runs as before */ });
+  child.stdin.on('error', () => { /* it ended before us */ });
+  child.stdin.unref?.();
+  child.unref();
+  return 'keep awake: systemd-inhibit --what=idle:sleep';
+};
+
+// Keep the machine awake while `pid` (this process) lives: `caffeinate` on macOS, `systemd-inhibit` on Linux where it works. Returns a
+// line for the gate log; never throws (a gate must not fail over sleep prevention). VERIFY_NO_CAFFEINATE turns both off.
+const keepAwake = (pid, { platform = process.platform, env = process.env, spawn = require('child_process').spawn, spawnSync = require('child_process').spawnSync } = {}) => {
+  if (platform !== 'darwin' && platform !== 'linux') return 'keep awake: neither macOS nor Linux, nothing to do';
   if (env.VERIFY_NO_CAFFEINATE) return 'keep awake: off (VERIFY_NO_CAFFEINATE)';
+  if (platform === 'linux') {
+    try { return keepLinuxAwake({ env, spawn, spawnSync }); }
+    catch (error) { return `keep awake: could not start systemd-inhibit (${error.message})`; }
+  }
   try {
     const child = spawn('caffeinate', ['-i', '-s', '-w', String(pid)], { stdio: 'ignore' });
     child.on('error', () => { /* no caffeinate: the gate runs as before */ });

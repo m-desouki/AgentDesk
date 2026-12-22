@@ -28,6 +28,9 @@ json('.claude/monitor.json', { name: 'my-app', title: pick('Demo project - Agent
 write('.gitignore', '.monitor/\nnode_modules/\n');
 write('README.md', '# my-app\n\nA made-up project for the AgentDesk demo.\n');
 
+// Without it the backlog command calls the project not initialised, and a click on a decision never reaches the decision's file.
+write('backlog/config.yml', 'project_name: "my-app"\ndefault_status: "To Do"\nstatuses: ["To Do", "In Progress", "Done"]\nremote_operations: false\nauto_commit: false\ncheck_active_branches: false\ntask_prefix: "task"\n');
+
 const task = (n, title, status, { ago = HOUR, labels = [], done = 0, open = 0, description = '' } = {}) => write(`backlog/tasks/task-${n} - demo.md`, [
   '---', `id: TASK-${n}`, `title: '${title}'`, `status: ${status}`, 'assignee: []', `created_date: '${day(ago + DAY)}'`, `updated_date: '${day(ago)}'`,
   labels.length ? `labels:\n${labels.map((label) => `  - ${label}`).join('\n')}` : 'labels: []', 'dependencies: []', '---', '',
@@ -96,7 +99,7 @@ json(state('details.json'), {
       { label: pick('A full chart library', 'مكتبة رسوم كاملة'), effect: pick('Ready in an hour, adds about 60 KB to the page.', 'جاهزة خلال ساعة، وتضيف نحو 60 كيلوبايت إلى الصفحة.') },
       { label: pick('Later', 'لاحقا'), effect: pick('The reports page ships with tables only.', 'تنشر صفحة التقارير بالجداول فقط.') },
     ],
-    recommendation: pick('The small SVG helper: the page stays light and we only need two charts.', 'أداة SVG الصغيرة: تبقى الصفحة خفيفة ولا نحتاج إلا إلى رسمين.'),
+    recommendation: pick('A small SVG helper: the page stays light and we only need two charts.', 'أداة SVG صغيرة: تبقى الصفحة خفيفة ولا نحتاج إلا إلى رسمين.'),
   },
 });
 json(state('user-actions.json'), {
@@ -120,4 +123,5 @@ json(state('usage.json'), { version: 1, activatedAt: iso(2 * DAY), activatedFrom
   [yesterday]: { 'claude-opus-5-5': counts(1210, 61000, 290000, 6400000, 150), 'claude-sonnet-5-5': counts(3020, 240100, 810000, 19300000, 566), 'claude-fable-5-2': counts(420, 38000, 120000, 2100000, 61) },
 } });
 
-console.log(`demo project: ${root}\nstart it:     MONITOR_CONFIG=${path.join(root, '.claude', 'monitor.json')} MONITOR_STATE_DIR=${path.join(root, '.monitor', 'state')} node ${path.join(__dirname, '..', 'plugin', 'monitor', 'server.js')}\nopen:         http://127.0.0.1:${port}`);
+// No MONITOR_STATE_DIR here: it would make the server a replay instance, which never writes to the backlog.
+console.log(`demo project: ${root}\nstart it:     MONITOR_CONFIG=${path.join(root, '.claude', 'monitor.json')} node ${path.join(__dirname, '..', 'plugin', 'monitor', 'server.js')}\nopen:         http://127.0.0.1:${port}`);

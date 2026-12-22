@@ -73,13 +73,6 @@ test('confidence: past runs, then a barely begun stage and a loaded machine take
   assert.equal(eta([base], { timing: { stage: {} } }).confidence.level, 1);
 });
 
-test('learned durations are used only as given: the caller passes the learned table when learning is on', () => {
-  const rows = [agentRow('TASK-1', { model: 'sonnet', progress: 0, startedMin: 0 })];
-  const learned = eta(rows, { durations: { ...DUR, 'build|sonnet': 6 }, learned: true });
-  assert.equal(learned.learned, true);
-  assert.equal(learned.minutes, eta(rows).minutes + 3);
-});
-
 // ---- metamorphic ----
 
 test('metamorphic: more reported progress never means a later finish', () => {

@@ -6,6 +6,8 @@ const path = require('path');
 const { spawn } = require('child_process');
 const lock = require('../plugin/monitor/lib/gate-lock');
 
+const space = lock.pidSpace(); // a lock written by a process this one can look at
+
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'gate-lock-'));
 const DEAD_PID = 2 ** 22 + 12345; // above the macOS pid range: never a live process
 const probes = { alive: (pid) => pid !== DEAD_PID, startOf: () => 'Wed Nov 18 22:00:00 2026' };
@@ -28,7 +30,7 @@ test('acquire tells the waiter again when the holder changes («waiting for brow
   const dir = tmp();
   const file = lock.lockFile('lane-full', dir);
   fs.mkdirSync(dir, { recursive: true });
-  const holders = [{ pid: process.pid, task: 'TASK-2', browserShare: true, at: '2026-11-29T10:00:00.000Z' }, { pid: process.pid, task: 'MAIN', at: '2026-11-29T10:00:01.000Z' }];
+  const holders = [{ pid: process.pid, space, task: 'TASK-2', browserShare: true, at: '2026-11-29T10:00:00.000Z' }, { pid: process.pid, space, task: 'MAIN', at: '2026-11-29T10:00:01.000Z' }];
   fs.writeFileSync(file, JSON.stringify(holders[0]));
   const seen = [];
   let polls = 0;
@@ -49,16 +51,16 @@ test('acquire tells the waiter again when the holder changes («waiting for brow
 test('a lock of a dead pid, of a recycled pid, or left unreadable is taken over; a live one is not', () => {
   const dir = tmp();
   const file = lock.lockFile('id-X', dir);
-  fs.writeFileSync(file, JSON.stringify({ pid: DEAD_PID, task: 'X' }));
+  fs.writeFileSync(file, JSON.stringify({ pid: DEAD_PID, space, task: 'X' }));
   assert.equal(lock.acquire('id-X', { dir, probes }).ok, true, 'dead pid');
-  fs.writeFileSync(file, JSON.stringify({ pid: process.pid, procStart: 'Mon Nov 16 09:00:00 2026', task: 'X' }));
+  fs.writeFileSync(file, JSON.stringify({ pid: process.pid, space, procStart: 'Mon Nov 16 09:00:00 2026', task: 'X' }));
   assert.equal(lock.acquire('id-X', { dir, probes }).ok, true, 'same pid number, another process');
   fs.writeFileSync(file, '{"pid":');
   assert.equal(lock.acquire('id-X', { dir, probes }).ok, false, 'a half-written lock is fresh: its holder is still writing');
   fs.utimesSync(file, new Date(Date.now() - 60000), new Date(Date.now() - 60000));
   assert.equal(lock.acquire('id-X', { dir, probes }).ok, true, 'unreadable for a minute');
   // ps not allowed (sandbox): a live pid is trusted
-  fs.writeFileSync(file, JSON.stringify({ pid: process.pid, procStart: 'Mon Nov 16 09:00:00 2026' }));
+  fs.writeFileSync(file, JSON.stringify({ pid: process.pid, space, procStart: 'Mon Nov 16 09:00:00 2026' }));
   assert.equal(lock.acquire('id-X', { dir, probes: { alive: () => true, startOf: () => '' } }).ok, false);
 });
 
@@ -82,7 +84,7 @@ test('dirLockName: one name per real directory', () => {
 // Real processes racing for one lock that starts out stale: at no moment may two of them be inside.
 test('8 processes racing over a stale lock never hold it together', async () => {
   const dir = tmp();
-  fs.writeFileSync(lock.lockFile('race', dir), JSON.stringify({ pid: DEAD_PID }));
+  fs.writeFileSync(lock.lockFile('race', dir), JSON.stringify({ pid: DEAD_PID, space }));
   const journal = path.join(dir, 'journal.txt');
   const worker = `
     const fs = require('fs');
@@ -111,7 +113,7 @@ test('8 processes racing over a stale lock never hold it together', async () => 
 // liveGateHolders: a live pid is not enough, the process must be the one that wrote the lock.
 test('liveGateHolders ignores a lock whose pid was reused by another process', () => {
   const dir = tmp();
-  const write = (name, body) => fs.writeFileSync(path.join(dir, name), JSON.stringify(body));
+  const write = (name, body) => fs.writeFileSync(path.join(dir, name), JSON.stringify({ space, ...body }));
   const START = 'Wed Nov 18 22:00:00 2026';
   write('id-TASK-1.lock', { pid: 101, procStart: START, task: 'TASK-1' }); // same process
   write('id-TASK-2.lock', { pid: 102, procStart: START, task: 'TASK-2' }); // pid reused: started later

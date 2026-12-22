@@ -6,7 +6,7 @@ const net = require('net');
 const path = require('path');
 const vm = require('vm');
 const { spawn } = require('child_process');
-const { PLUGIN_DIR, MONITOR_DIR, tmpDir, makeProject, runScript, startScript, projectEnv, readJson, waitFor } = require('./helpers');
+const { CLI_FILE, PLUGIN_DIR, MONITOR_DIR, tmpDir, makeProject, runScript, startScript, projectEnv, readJson, waitFor } = require('./helpers');
 const { loadConfig } = require('../plugin/monitor/lib/config');
 const usage = require('../plugin/monitor/lib/usage');
 
@@ -188,11 +188,11 @@ const callTool = (project, name, args, env) => new Promise((resolve, reject) => 
   child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })}\n`);
 });
 
-test('usage: `agentdesk usage` and the monitor_usage tool print the same numbers; "usage.enabled": false turns it off', async () => {
+test('usage: the usage command and the monitor_usage tool print the same numbers; "usage.enabled": false turns it off', async () => {
   const s = setup();
   s.write(`${s.name}/a.jsonl`, [answer({ id: 'a', at: s.now - HOUR, cwd: s.project.root, input: 1234567 })]);
   const env = { MONITOR_TRANSCRIPTS_DIR: s.projectsDir };
-  const table = runScript(s.project, path.join(PLUGIN_DIR, 'bin', 'agentdesk'), ['usage'], { env });
+  const table = runScript(s.project, CLI_FILE, ['usage'], { env });
   assert.equal(table.status, 0, table.stderr);
   assert.match(table.stdout, /claude-opus-5-5\s+1,234,567\s+20\s+300\s+4,000\s+1,238,887\s+\$4\.94\n/, 'tokens, then the cost at list prices');
   assert.match(table.stdout, /est\. cost: tokens at Claude API list prices \(checked \d{4}-\d\d-\d\d\), an estimate\. It is not your bill/);

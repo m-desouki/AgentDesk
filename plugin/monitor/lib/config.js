@@ -6,10 +6,13 @@
 // copied into every worktree) never splits the project's state.
 // MONITOR_CONFIG=<file> names the file explicitly (shims, test instances); only then may the file set "root" or point
 // its folders outside the project root.
-// No dependencies.
+// A session the user bound to another project's monitor (lib/session-binding.js) uses that one, whatever folder it is in.
+// No outside dependencies.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { cliCommand } = require('./cli-command');
+const { BindingError, bindingUnknown, readBinding, sessionIdIn } = require('./session-binding');
 
 const CONFIG_RELATIVE_PATH = path.join('.claude', 'monitor.json');
 const KNOWN_UNSCOPED_KINDS = ['chrome', 'sim', 'emulator'];
@@ -73,9 +76,21 @@ const findConfigFile = (startDir) => {
 //   into another monitored project still records into its own. MONITOR_CONFIG is ignored there (a shell that still has it
 //   exported would send every session's agents to that one project) unless AGENTDESK_HOOKS_USE_MONITOR_CONFIG=1 allows it
 //   (the old name DOCKSTRATOR_HOOKS_USE_MONITOR_CONFIG is still read).
-const locateConfigFile = ({ cwd = process.cwd(), env = process.env, forHook = false } = {}) => {
+//   Both: a MONITOR_CONFIG that counts comes first, then the monitor the session is bound to, then the folders. session: the id from the
+//   hook's event, or the one the MCP server worked out; a script reads it from its environment. A binding that cannot be followed is an
+//   error (code BINDING): falling back to the folder's monitor would mix two projects without a word.
+const bindingOf = ({ env = process.env, session = sessionIdIn(env) }) => {
+  try { return readBinding(session, env); }
+  catch (e) { if (e instanceof BindingError) throw new MonitorConfigError(e.message, 'BINDING'); throw e; }
+};
+const locateConfigFile = ({ cwd = process.cwd(), env = process.env, forHook = false, session, ignoreBinding = false } = {}) => {
   const envConfigAllowed = !forHook || [env.AGENTDESK_HOOKS_USE_MONITOR_CONFIG, env.DOCKSTRATOR_HOOKS_USE_MONITOR_CONFIG].includes('1');
   if (env.MONITOR_CONFIG && envConfigAllowed) return { file: path.resolve(env.MONITOR_CONFIG), explicit: true };
+  const binding = ignoreBinding ? null : bindingOf({ env, session });
+  if (binding && binding.config) {
+    if (!fs.existsSync(binding.config)) throw new MonitorConfigError(`the monitor this session is bound to is gone: ${binding.config} does not exist`, 'BINDING');
+    return { file: binding.config, explicit: false, bound: { at: binding.at } };
+  }
   const startDirs = forHook ? [env.CLAUDE_PROJECT_DIR, cwd] : [cwd, env.CLAUDE_PROJECT_DIR];
   for (const startDir of startDirs.filter(Boolean)) {
     const file = findConfigFile(startDir);
@@ -205,7 +220,7 @@ const scriptList = (value, fallback, file, field) => {
 };
 
 // gate.jobCommands: regular expressions (as strings) for the project's own gate commands. A background Bash command that
-// matches one becomes a gate row on the monitor, like `agentdesk gate MAIN` (lib/background-jobs.js).
+// matches one becomes a gate row on the monitor, like the CLI's `gate MAIN` (lib/background-jobs.js).
 const MAX_JOB_PATTERN = 200;
 const jobCommandsOf = (value, file) => {
   if (value === undefined) return [];
@@ -249,11 +264,9 @@ const pricingOf = (value, file) => {
   return value;
 };
 
-// The scheduler (lib/scheduler): suggest-only by default. Numbers out of range fall back to the defaults; the weekly budget
-// stays null until the owner sets it (a spending decision).
+// The scheduler (lib/scheduler), the list «Ready now»: a view, it starts nothing. A number out of range falls back to the default.
+// Keys of older versions (loadHard, budget, learning, …) are ignored.
 const SCHEDULER_MODES = ['off', 'suggest'];
-// scheduler.learning.mode (lib/scheduler/learn): shadow (default), on, frozen, off. Learned values change the suggestions only in `on`.
-const LEARNING_MODES = ['shadow', 'on', 'frozen', 'off'];
 // A number may also be written as a string ("10"): it counts as that number.
 const numericOf = (value) => (typeof value === 'string' && value.trim() !== '' ? Number(value) : value);
 const numberIn = (value, min, max, fallback) => {
@@ -262,30 +275,11 @@ const numberIn = (value, min, max, fallback) => {
 };
 const schedulerOf = (value, file) => {
   const raw = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
-  if (raw.mode !== undefined && !SCHEDULER_MODES.includes(raw.mode)) throw new MonitorConfigError(`${file}: "scheduler.mode" must be one of ${SCHEDULER_MODES.join(', ')} (automatic modes come after the suggest-only week)`);
-  const learningRaw = raw.learning && typeof raw.learning === 'object' && !Array.isArray(raw.learning) ? raw.learning : {};
-  if (learningRaw.mode !== undefined && !LEARNING_MODES.includes(learningRaw.mode)) throw new MonitorConfigError(`${file}: "scheduler.learning.mode" must be one of ${LEARNING_MODES.join(', ')}`);
-  const loadHard = numberIn(raw.loadHard, 1, 1000, 10);
-  const budget = raw.budget && typeof raw.budget === 'object' && !Array.isArray(raw.budget)
-    ? Object.fromEntries(Object.entries(raw.budget).map(([k, v]) => [k, numericOf(v)]).filter(([, v]) => typeof v === 'number' && v > 0)) : null;
-  const impact = raw.impact && typeof raw.impact === 'object' ? Object.fromEntries(Object.entries(raw.impact).map(([k, v]) => [k, numericOf(v)]).filter(([, v]) => typeof v === 'number' && Number.isFinite(v) && v >= 0)) : {};
-  const areaPaths = raw.areaPaths && typeof raw.areaPaths === 'object' && !Array.isArray(raw.areaPaths)
-    ? Object.fromEntries(Object.entries(raw.areaPaths).filter(([, v]) => Array.isArray(v)).map(([k, v]) => [String(k).toLowerCase(), v.map(String).filter(Boolean)])) : {};
+  if (raw.mode !== undefined && !SCHEDULER_MODES.includes(raw.mode)) throw new MonitorConfigError(`${file}: "scheduler.mode" must be one of ${SCHEDULER_MODES.join(', ')}`);
   return {
     mode: raw.mode || 'suggest',
-    intervalSeconds: numberIn(raw.intervalSeconds, 120, 300, 180),
-    sampleSeconds: 60,
-    loadStart: Math.min(numberIn(raw.loadStart, 0.5, 1000, 8.5), loadHard),
-    loadHard,
-    maxGates: numberIn(raw.maxGates, 1, 16, 4),
-    maxHeavy: numberIn(raw.maxHeavy, 0, 16, 3),
-    batchMax: numberIn(raw.batchMax, 1, 10, 3),
-    timeCapMs: numberIn(raw.timeCapMs, 1, 1000, 50),
-    impact,
-    budget: budget && Object.keys(budget).length ? budget : null,
-    costPerRun: raw.costPerRun && typeof raw.costPerRun === 'object' ? raw.costPerRun : null,
-    areaPaths,
-    learning: { mode: learningRaw.mode || 'shadow', shadowHours: numberIn(learningRaw.shadowHours, 1, 720, 24) },
+    maxHeavy: numberIn(raw.maxHeavy, 0, 16, 3), // Opus and Fable agents at once: shown as room, never a limit
+    loadStart: numberIn(raw.loadStart, 0.5, 1000, null), // load average that counts as high; null: the machine's core count
   };
 };
 
@@ -314,6 +308,9 @@ const normalize = (raw, file, explicit) => {
   const gate = raw.gate && typeof raw.gate === 'object' ? raw.gate : {};
   const lanes = normalizeLanes(gate.lanes, file);
   const unscopedKinds = Array.isArray(raw.janitor?.unscopedKinds) ? raw.janitor.unscopedKinds : [];
+  // only a real true or false: "false" in quotes must not leave the janitor on without a word
+  const janitorEnabled = raw.janitor?.enabled ?? true;
+  if (typeof janitorEnabled !== 'boolean') throw new MonitorConfigError(`${file}: janitor.enabled must be true or false`);
   const unknownKinds = unscopedKinds.filter((kind) => !KNOWN_UNSCOPED_KINDS.includes(kind));
   if (unknownKinds.length) throw new MonitorConfigError(`${file}: janitor.unscopedKinds may only hold ${KNOWN_UNSCOPED_KINDS.join(', ')} (got ${unknownKinds.join(', ')})`);
   const extraPorts = Array.isArray(raw.protectedPorts) ? raw.protectedPorts.map((p) => requirePort(p, file, 'protectedPorts[]')) : [];
@@ -358,6 +355,7 @@ const normalize = (raw, file, explicit) => {
     },
     deploy: { backupPattern: typeof raw.deploy?.backupPattern === 'string' ? raw.deploy.backupPattern : '' },
     janitor: {
+      enabled: janitorEnabled, // false: nothing is closed or removed, by the watcher, a gate or --apply; the dry run still works
       unscopedKinds,
       // true: nobody but a gate should run a dev server in the main checkout, so a leftover there is closed whatever its age.
       // false (default): the main checkout is where people work; a dev server there is never closed, only asked about.
@@ -394,14 +392,16 @@ let cached = null;
 
 // The config of the project this process belongs to. Throws MonitorConfigError (code NO_CONFIG when there is no file).
 const loadConfig = (options = {}) => {
-  const useCache = !options.cwd && !options.env && !options.forHook;
+  const useCache = !options.cwd && !options.env && !options.forHook && !options.session;
   if (useCache && cached) return cached;
-  const { file, explicit } = locateConfigFile(options);
-  if (!file) throw new MonitorConfigError(`no ${CONFIG_RELATIVE_PATH} found in ${options.cwd || process.cwd()} or any parent folder. This project has no monitor; create the file first (see the README).`, 'NO_CONFIG');
-  const config = normalize(readRawConfig(file), file, explicit);
+  const { file, explicit, bound } = locateConfigFile(options);
+  if (!file) throw new MonitorConfigError(`no ${CONFIG_RELATIVE_PATH} found in ${options.cwd || process.cwd()} or any parent folder. This project has no monitor yet: in its main folder run /agentdesk:init <name> <port> in a Claude Code session, or ${cliCommand('init --name <name> --port <port>')}`, 'NO_CONFIG');
+  const config = { ...normalize(readRawConfig(file), file, explicit), ...(bound ? { bound } : {}) }; // bound: { at }, only when a session's binding chose it
   if (useCache) cached = config;
   return config;
 };
+
+const loadConfigFile = (file) => normalize(readRawConfig(file), file, false); // another project's, named by its file
 
 // For hooks: null when the project simply has no monitor (they must then do nothing). A broken config still throws.
 const loadConfigIfPresent = (options = {}) => {
@@ -409,14 +409,46 @@ const loadConfigIfPresent = (options = {}) => {
   catch (e) { if (e instanceof MonitorConfigError && e.code === 'NO_CONFIG') return null; throw e; }
 };
 
+// The other monitors a session that is or was bound has to do with: its folder's, and those it was bound to before. For the guards, which
+// protect every one of them, and for the rows this session opened there. [] for a session that was never bound; one that cannot be
+// loaded is left out. config: the monitor in use, or null.
+const otherMonitors = (config, options = {}) => {
+  let binding = null;
+  try { binding = bindingOf(options); } catch { binding = { earlier: [] }; }
+  if (!binding) return [];
+  const load = (read) => { try { return read(); } catch { return null; } };
+  const found = [load(() => loadConfig({ ...options, ignoreBinding: true })), ...[binding.config, ...binding.earlier].filter(Boolean).map((file) => load(() => loadConfigFile(file)))];
+  const files = new Set(config ? [config.file] : []);
+  return found.filter((other) => other && !files.has(other.file) && files.add(other.file));
+};
+
+// The monitors whose gates a hook protects: the one in use and the others above. A binding that cannot be followed takes no
+// protection away from the folder's project.
+const guardedMonitors = (options) => {
+  let config = null;
+  let failure = null;
+  try { config = loadConfigIfPresent(options); } catch (e) { failure = e; }
+  const others = otherMonitors(config, options);
+  if (failure && !others.length) throw failure;
+  return [...(config ? [config] : []), ...others];
+};
+
 // CLI entry points: print the reason and stop, instead of a stack trace.
+const bindingHint = (error) => (error.code === 'BINDING' ? `. ${require('./cli-command').bindingWays()}` : '');
+// When a sandbox hides the records, a bound session's command would act on its folder's monitor without a word. On stderr, so that what
+// a command prints for a program stays as it is. `start`, `stop`, `status` and `bind` say it in their own output.
+const sayBindingUnknown = (scriptName) => {
+  const unknown = process.env.MONITOR_CONFIG ? '' : bindingUnknown(sessionIdIn());
+  if (unknown) console.error(`${scriptName}: ${unknown}`);
+};
 const loadConfigOrExit = (scriptName) => {
-  try { return loadConfig(); }
+  require('./node-version').requireNode();
+  try { const config = loadConfig(); sayBindingUnknown(scriptName); return config; }
   catch (e) {
     if (!(e instanceof MonitorConfigError)) throw e;
-    console.error(`${scriptName}: ${e.message}`);
+    console.error(`${scriptName}: ${e.message}${bindingHint(e)}`);
     return process.exit(2);
   }
 };
 
-module.exports = { loadConfig, loadConfigIfPresent, loadConfigOrExit, findConfigFile, mainCheckoutOf, isTooWideRoot, leadsOutside, MonitorConfigError, CONFIG_RELATIVE_PATH };
+module.exports = { loadConfig, loadConfigFile, loadConfigIfPresent, otherMonitors, guardedMonitors, bindingHint, sayBindingUnknown, loadConfigOrExit, findConfigFile, mainCheckoutOf, isTooWideRoot, leadsOutside, MonitorConfigError, CONFIG_RELATIVE_PATH };

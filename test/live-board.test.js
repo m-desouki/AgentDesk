@@ -1,12 +1,12 @@
 // The task board follows the live backlog files and flags a task whose merge is on main while its status is
-// still open; `agentdesk watch --once` waits for a batch of clicks, prints it and exits (run in the background, no time cap).
+// still open; `watch --once` waits for a batch of clicks, prints it and exits (run in the background, no time cap).
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const net = require('net');
 const path = require('path');
 const { spawn } = require('child_process');
-const { PLUGIN_DIR, git, makeProject, projectEnv, runScript, startScript, readJson, sleep, waitFor, withCardFp, pageCookie } = require('./helpers');
+const { CLI_FILE, PLUGIN_DIR, git, makeProject, projectEnv, runScript, startScript, readJson, sleep, waitFor, withCardFp, pageCookie } = require('./helpers');
 const { mergedButOpen } = require('../plugin/monitor/lib/forgotten-status');
 
 const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
@@ -110,7 +110,7 @@ test('watch --once: requests already pending at start are printed as OPEN and it
     const project = makeProject({ config: { port: issuer.port } });
     appendRequest(project, pending);
     appendRequest(project, pendingClick('abcdef0123456780', { status: 'picked' }));
-    const child = spawn(process.execPath, [path.join(PLUGIN_DIR, 'bin', 'agentdesk'), 'watch', '--once'], { cwd: project.root, env: projectEnv(project), stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(process.execPath, [CLI_FILE, 'watch', '--once'], { cwd: project.root, env: projectEnv(project), stdio: ['ignore', 'pipe', 'pipe'] });
     let stdout = '';
     child.stdout.on('data', (chunk) => { stdout += chunk; });
     const started = Date.now();
@@ -171,5 +171,5 @@ test('watch --once: waits with a live heartbeat (no "watcher NOT running" warnin
   // past the grace after that exit, the guard asks for it again
   const record = readJson(heartbeatFile(project));
   fs.writeFileSync(heartbeatFile(project), JSON.stringify({ ...record, exitedAt: new Date(Date.now() - 3 * 60000).toISOString() }));
-  assert.match(guardSays(project), /NOT running.*agentdesk watch --once/s, 'once the grace is over, the guard asks for it again');
+  assert.match(guardSays(project), /NOT running.*cli\/agentdesk\.js" watch --once/s, 'once the grace is over, the guard asks for it again');
 });

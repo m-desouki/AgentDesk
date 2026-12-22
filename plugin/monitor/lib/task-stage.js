@@ -1,6 +1,7 @@
 // Where a task stands according to its recorded runs. One rule for the pipeline rows (server.js buildPipeline) and for the
 // scheduler's tasks that have no row (lib/scheduler/inputs.js):
 //   - only an executor's or a reviewer's run moves a task; planning, research and background jobs (recorded as executors) build nothing;
+//   - a subagent's own helper (sideOf, lib/agent-tasks.js) moves nothing: its parent's run says where the task stands;
 //   - the latest run is the one that STARTED last: a builder's row can close after the reviewer it handed over to;
 //   - a finished build waits for its review, a finished review for the task gate; a stopped or failed run stays at its own step;
 //   - a review whose verdict is `changes` sends the task back to the build step, as a fix; it stays a fix until an executor
@@ -12,7 +13,7 @@ const { isJob } = require('./job-host');
 const ms = (iso) => Date.parse(String(iso || '')) || 0;
 const endOf = (run) => run.updatedAt || run.lastActivity || '';
 const startOf = (run) => ms(run.startedAt) || ms(endOf(run));
-const movesTask = (run) => Boolean(run) && ['executor', 'reviewer'].includes(run.role) && !isJob({ kind: run.kind, id: run.id || run.name });
+const movesTask = (run) => Boolean(run) && !run.sideOf && ['executor', 'reviewer'].includes(run.role) && !isJob({ kind: run.kind, id: run.id || run.name });
 
 // The runs that move the task, the latest first.
 const stageRuns = (runs) => (runs || []).filter(movesTask).sort((a, b) => startOf(b) - startOf(a) || ms(endOf(b)) - ms(endOf(a)));

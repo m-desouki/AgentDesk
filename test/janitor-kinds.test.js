@@ -3,7 +3,12 @@
 process.env.MONITOR_CONFIG = process.env.MONITOR_CONFIG || require('path').join(__dirname, 'fixture-project', '.claude', 'monitor.json'); // hermetic: these files load the project config when required, so they must not depend on npm test's env
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
 const { makeProject, runScript } = require('./helpers');
+const { inspectPids } = require('../plugin/monitor/lib/file-lock');
+
+const psWorks = inspectPids([process.pid]).size > 0;
 
 test('janitor --kinds accepts the kinds the gate pre-flight passes', () => {
   const project = makeProject();
@@ -48,4 +53,31 @@ test('pre-flight line: long stderr is cut to its last lines and secrets are mask
   assert.doesNotMatch(line, /line 1\b/);
   assert.match(line, /line 29/);
   assert.doesNotMatch(line, /abcdefghijklmnopqrstuvwxyz0123456789/);
+});
+
+test('janitor.enabled false: --apply and --watch close and remove nothing, the dry run still works, and a gate skips its cleanup', () => {
+  const project = makeProject({ withGit: true, config: { janitor: { enabled: false }, gate: { lanes: { full: { command: 'node -e 0' } } } } });
+  // a symlink with no target in the worktrees folder: the one leftover a round always removes, whatever its age
+  const worktrees = path.join(project.root, 'worktrees');
+  fs.mkdirSync(worktrees, { recursive: true });
+  const link = path.join(worktrees, 'TASK-9');
+  fs.symlinkSync(path.join(project.root, 'nowhere'), link);
+  const isThere = () => fs.lstatSync(link, { throwIfNoEntry: false }) !== undefined;
+  for (const args of [['--apply'], ['--watch'], ['--apply', '--kinds=next-dev,fixture,chrome']]) {
+    const result = runScript(project, 'janitor.js', args);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /^janitor: off \(janitor\.enabled is false in monitor\.json\): nothing was closed or removed\n$/);
+    assert.ok(isThere());
+  }
+  const gate = runScript(project, 'verify.js', ['MAIN']);
+  assert.equal(gate.status, 0, gate.stderr + gate.stdout);
+  assert.match(fs.readFileSync(path.join(project.stateDir, 'logs', 'MAIN.log'), 'utf8'), /janitor pre-flight skipped \(janitor\.enabled is false\)/);
+  if (!psWorks) return;
+  assert.match(runScript(project, 'janitor.js', []).stdout, /Dry run[\s\S]*dangling symlinks to unlink: TASK-9/);
+  assert.ok(isThere());
+  // the same project with the janitor on: --apply does remove it
+  const config = JSON.parse(fs.readFileSync(project.configFile, 'utf8'));
+  fs.writeFileSync(project.configFile, JSON.stringify({ ...config, janitor: {} }));
+  assert.equal(runScript(project, 'janitor.js', ['--apply']).status, 0);
+  assert.equal(isThere(), false);
 });

@@ -1,5 +1,5 @@
 // Event lines of a running gate, for Claude Code's Monitor tool (0.2.2): one short line per fact, each starting with GATE-, so a
-// filter (`agentdesk gate MAIN --events-only`, or `grep '^GATE-'`) leaves only what the coordinator should act on.
+// filter (the CLI's `gate MAIN --events-only`, or `grep '^GATE-'`) leaves only what the coordinator should act on.
 //   GATE-STEP <step>                                  a milestone (a few per gate)
 //   GATE-FAIL <lane> <file>:<line> <test name>        a failing test, the moment its line is printed
 //   GATE-DONE passed|failed <seconds>                 always the last line

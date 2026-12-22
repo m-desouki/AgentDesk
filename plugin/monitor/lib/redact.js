@@ -1,9 +1,14 @@
 // Masks values that look like secrets in text the monitor stores or prints (command lines in the janitor log, an agent's
 // last message, notes and feed lines). Best effort by pattern; it never guarantees that a secret cannot appear. No dependencies.
-const SECRET_NAME = '(?:[\\w-]*(?:token|secret|passwd|password|api[-_]?key|access[-_]?key|private[-_]?key|credential)[\\w-]*|authorization|auth|key|pwd)';
-const NAMED_VALUE = new RegExp(`(--?${SECRET_NAME}|\\b${SECRET_NAME})(\\s*[=:]\\s*|\\s+)("[^"]*"|'[^']*'|[^\\s"'&]+)`, 'gi');
+// Every pattern here takes time in proportion to the length of the text, also on one unbroken run of a million characters. So a
+// long name is read once as a whole word, which holds one of these words anywhere: a lookahead never goes back into what it
+// matched, and \2 is that whole word.
+const SECRET_WORD = '(?:token|secret|passwd|password|api[-_]?key|access[-_]?key|private[-_]?key|credential)';
+const LONG_NAME = `(?<![\\w-])(?=[\\w-]*${SECRET_WORD})(?=([\\w-]+))\\2`;
+const SHORT_NAME = '(?:--?|\\b)(?:authorization|auth|key|pwd)';
+const NAMED_VALUE = new RegExp(`(${LONG_NAME}|${SHORT_NAME})(\\s*[=:]\\s*|\\s+)("[^"]*"|'[^']*'|[^\\s"'&]+)`, 'gi');
 const BEARER = /\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi;
-const URL_PASSWORD = /(\b[a-z][a-z0-9+.-]*:\/\/[^\s/:@]+):[^\s/@]+@/gi;
+const URL_PASSWORD = /([a-z0-9+.-]:\/\/[^\s/:@]+):[^\s/@]+@/gi; // the last character of the scheme is enough
 // (0.2.42) Tokens that are secrets by their shape alone, with no name before them: Anthropic keys, GitHub tokens, AWS access
 // key ids. The prefix stays, so a reader still sees what kind of value was there.
 const BARE_TOKENS = [
@@ -28,7 +33,7 @@ const redact = (text, { prose = false } = {}) => BARE_TOKENS.reduce((out, patter
   .replace(USER_PASSWORD, `$1$2$3:${MASK}$2`)
   .replace(URL_PASSWORD, `$1:${MASK}@`)
   .replace(BEARER, `$1 ${MASK}`)
-  .replace(NAMED_VALUE, (match, name, separator, value) => {
+  .replace(NAMED_VALUE, (match, name, _word, separator, value) => {
     if (value === MASK || /^(bearer|basic)$/i.test(value) || value.endsWith(MASK)) return match;
     const isFlag = name.startsWith('-');
     if (!isFlag && !/[=:]/.test(separator)) return match;

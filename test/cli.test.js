@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { spawn, spawnSync } = require('child_process');
-const { PLUGIN_DIR, makeProject, runScript, projectEnv } = require('./helpers');
+const { CLI_FILE, PLUGIN_DIR, tmpDir, makeProject, runScript, projectEnv } = require('./helpers');
 
 const feedOf = (project) => fs.readFileSync(path.join(project.stateDir, 'feed.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
 
@@ -92,19 +92,28 @@ test('L7 MCP: a missing or mistyped argument is a clear tool error, and nothing 
   assert.equal(feedOf(project)[0].text, '--kind looks like a flag');
 });
 
-test('rename: `agentdesk` is the command; the old `dockstrator` name still runs it and says it was renamed', () => {
-  const project = makeProject();
-  const bin = (name) => path.join(PLUGIN_DIR, 'bin', name);
-  const current = spawnSync(process.execPath, [bin('agentdesk'), 'help'], { encoding: 'utf8' });
-  assert.equal(current.status, 0);
-  assert.match(current.stdout, /^usage: agentdesk <command>/);
-  assert.equal(current.stderr, '');
+test('the CLI runs by its path from any folder of the project, and names that path in its own usage line', () => {
+  const project = makeProject({ files: { 'src/deep/file.txt': '' } });
+  const help = spawnSync(process.execPath, [CLI_FILE, 'help'], { encoding: 'utf8' });
+  assert.equal(help.status, 0);
+  assert.equal(help.stdout.split('\n')[0], `usage: node "${CLI_FILE}" <command> [args]`);
+  const posted = spawnSync(process.execPath, [CLI_FILE, 'feed', 'posted by path'], { cwd: path.join(project.root, 'src', 'deep'), encoding: 'utf8', env: projectEnv(project) });
+  assert.equal(posted.status, 0, posted.stderr);
+  assert.equal(feedOf(project).at(-1).text, 'posted by path');
+  assert.equal(spawnSync(process.execPath, [CLI_FILE, 'no-such-command'], { encoding: 'utf8' }).status, 1);
+});
 
-  const old = spawnSync(process.execPath, [bin('dockstrator'), 'feed', 'posted through the old name'], { cwd: project.root, encoding: 'utf8', env: projectEnv(project) });
-  assert.equal(old.status, 0);
-  assert.match(old.stderr, /renamed to `agentdesk`/);
-  assert.equal(feedOf(project).at(-1).text, 'posted through the old name');
-  assert.equal(spawnSync(process.execPath, [bin('dockstrator'), 'no-such-command'], { encoding: 'utf8' }).status, 1);
+test('cliCommand: what a hook or a script prints runs as it is, also from a plugin folder with a space, a quote or a dollar in its name', () => {
+  const parent = tmpDir();
+  const plugin = path.join(parent, 'plug in $HOME "x"');
+  for (const file of ['cli/agentdesk.js', 'monitor/lib/cli-command.js', 'monitor/lib/node-version.js']) {
+    fs.mkdirSync(path.dirname(path.join(plugin, file)), { recursive: true });
+    fs.copyFileSync(path.join(PLUGIN_DIR, file), path.join(plugin, file));
+  }
+  const command = require(path.join(plugin, 'monitor', 'lib', 'cli-command.js')).cliCommand('help');
+  const out = spawnSync('sh', ['-c', command], { cwd: parent, encoding: 'utf8' });
+  assert.equal(out.status, 0, out.stderr);
+  assert.match(out.stdout, /^usage: node /);
 });
 
 test('MCP: initialize reports the plugin version from its manifest, not a constant', async () => {

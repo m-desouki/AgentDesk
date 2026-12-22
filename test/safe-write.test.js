@@ -5,14 +5,15 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 const { tmpDir } = require('./helpers');
 const { updateJson, CorruptStateError } = require('../plugin/monitor/lib/safe-write');
-const { withFileLock, shortLockStale } = require('../plugin/monitor/lib/file-lock');
+const { withFileLock, shortLockStale, pidSpace } = require('../plugin/monitor/lib/file-lock');
 const gateLock = require('../plugin/monitor/lib/gate-lock');
 
+const space = pidSpace(); // a lock written by a process this one can look at
 const DEAD_PID = 2 ** 22 + 4321; // above the macOS pid range: never a live process
 
 test('a lock left by a writer that died is taken over at once, not after a 3s wait', () => {
   const file = path.join(tmpDir(), 'agents.json');
-  fs.writeFileSync(`${file}.lock`, JSON.stringify({ pid: DEAD_PID, at: new Date().toISOString() }));
+  fs.writeFileSync(`${file}.lock`, JSON.stringify({ pid: DEAD_PID, space, at: new Date().toISOString() }));
   const started = Date.now();
   updateJson(file, (data) => { data.a = 1; });
   assert.ok(Date.now() - started < 1000, 'no long wait');
@@ -22,19 +23,19 @@ test('a lock left by a writer that died is taken over at once, not after a 3s wa
 
 test('a live holder is waited for, and an old-style empty lock only goes stale by age', () => {
   const lock = path.join(tmpDir(), 'x.lock');
-  fs.writeFileSync(lock, JSON.stringify({ pid: process.pid, at: new Date().toISOString() }));
+  fs.writeFileSync(lock, JSON.stringify({ pid: process.pid, space, at: new Date().toISOString() }));
   assert.throws(() => withFileLock(lock, () => 1, { waitMs: 120 }), /could not lock/);
   assert.equal(fs.existsSync(lock), true, 'a live holder keeps its lock');
   assert.equal(shortLockStale({ unreadable: true, ageMs: 500 }, 10000), false);
   assert.equal(shortLockStale({ unreadable: true, ageMs: 10001 }, 10000), true);
-  assert.equal(shortLockStale({ holder: { pid: DEAD_PID }, ageMs: 5 }, 10000), true);
+  assert.equal(shortLockStale({ holder: { pid: DEAD_PID, space }, ageMs: 5 }, 10000), true);
 });
 
 test('0.2.1: a lock whose holder is alive is not broken after 10 s, only after HELD_ALIVE_MAX_MS', () => {
   const { HELD_ALIVE_MAX_MS } = require('../plugin/monitor/lib/file-lock');
   const alive = () => true;
-  assert.equal(shortLockStale({ holder: { pid: 4242 }, ageMs: 30000 }, 10000, alive), false);
-  assert.equal(shortLockStale({ holder: { pid: 4242 }, ageMs: HELD_ALIVE_MAX_MS + 1 }, 10000, alive), true, 'a hung writer or a reused pid');
+  assert.equal(shortLockStale({ holder: { pid: 4242, space }, ageMs: 30000 }, 10000, alive), false);
+  assert.equal(shortLockStale({ holder: { pid: 4242, space }, ageMs: HELD_ALIVE_MAX_MS + 1 }, 10000, alive), true, 'a hung writer or a reused pid');
   assert.equal(shortLockStale({ holder: { at: 'x' }, ageMs: 10001 }, 10000, alive), true, 'no pid: by age, as before');
 });
 
@@ -80,11 +81,11 @@ test('a corrupt file with no good copy stops the write (and is reported once); a
 test('with ps blocked, a gate lock of a live pid is trusted only while a gate could still be running', () => {
   const blocked = { alive: () => true, startOf: () => '' };
   const now = Date.now();
-  assert.equal(gateLock.holderAlive({ pid: 4242, procStart: 'x', at: new Date(now - 60 * 1000).toISOString() }, { ...blocked, now }), true);
-  assert.equal(gateLock.holderAlive({ pid: 4242, procStart: 'x', at: new Date(now - gateLock.MAX_UNVERIFIED_HOLD_MS - 1000).toISOString() }, { ...blocked, now }), false);
+  assert.equal(gateLock.holderAlive({ pid: 4242, space, procStart: 'x', at: new Date(now - 60 * 1000).toISOString() }, { ...blocked, now }), true);
+  assert.equal(gateLock.holderAlive({ pid: 4242, space, procStart: 'x', at: new Date(now - gateLock.MAX_UNVERIFIED_HOLD_MS - 1000).toISOString() }, { ...blocked, now }), false);
   // ps answers: the start time decides, whatever the age
-  assert.equal(gateLock.holderAlive({ pid: 4242, procStart: 'A', at: new Date(now - 10 * 3600 * 1000).toISOString() }, { alive: () => true, startOf: () => 'A', now }), true);
-  assert.equal(gateLock.holderAlive({ pid: 4242, procStart: 'A', at: new Date(now).toISOString() }, { alive: () => true, startOf: () => 'B', now }), false);
+  assert.equal(gateLock.holderAlive({ pid: 4242, space, procStart: 'A', at: new Date(now - 10 * 3600 * 1000).toISOString() }, { alive: () => true, startOf: () => 'A', now }), true);
+  assert.equal(gateLock.holderAlive({ pid: 4242, space, procStart: 'A', at: new Date(now).toISOString() }, { alive: () => true, startOf: () => 'B', now }), false);
 });
 
 test('an over-long line is never cut silently; a locked request line is written whole', () => {

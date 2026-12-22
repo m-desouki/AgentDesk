@@ -1,0 +1,64 @@
+// The error lines of the server's own log (<state>/logs/server.log), for the diagnostics of a problem report.
+//   stampErrors   puts the time in front of every line the server process writes with console.error, warn or log, also the ones its
+//                 libraries write; a later line of the same text (a stack) also gets "| ", which marks it as no error of its own;
+//   parseLine     reads one such line back as { at, source, event, message }: source is a label from the fixed list below, never
+//                 words from the line. null for a line that is not an error, and for the lines of a stack under one.
+// A new console.error line needs its label here (or in NOT_ERRORS); test/diagnostics.test.js looks for lines without one.
+const { format } = require('util');
+
+const STAMP = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)\s+(.*)$/;
+
+// [how the line starts, the label]. What follows the match is the message.
+const LABELS = [
+  ...['could not write the action token file', 'could not read the gate locks', 'worktree sweep failed', 'could not create deploy.json',
+    'agent launch sweep failed', 'agent activity sweep failed', 'ended-agents sweep failed', 'stall notice failed', 'agents archive failed', 'usage scan failed',
+    'usage summary failed', 'net probe failed', 'state build failed', 'could not create details.json',
+    'action failed', 'action check failed', 'could not record request',
+    'could not save the issued-requests ledger', 'page guard: could not save the last good page', 'page unavailable', 'gates failed',
+    'schedule failed', 'schedule for the coordinator failed', 'backlog freshness check failed', 'diagnostics failed',
+    'request failed', 'unhandled', 'monitor server stopped by an uncaught error', 'state file', 'feed: archive skipped',
+    'scheduler: git read failed', 'scheduler: the list was not logged', 'scheduler refresh failed',
+  ].map((label) => [new RegExp(`^${label.replace(/[.]/g, '\\.')}(?![\\w-])`), label]),
+  [/^page guard: index\.html or i18n\.js does not compile/, 'page does not compile'],
+  [/^could not close the user-action card(?: \S+)?/, 'could not close the user-action card'],
+  [/^could not note the applied decision(?: \S+)?/, 'could not note the applied decision'],
+  [/^backlog .*? failed(?=:)/, 'backlog command failed'],
+  [/^archive .*? failed(?=\s|$)/, 'archive failed'],
+  [/^agent activity: cannot read/, 'agent activity: cannot read'],
+  [/^stall notice for .*? not posted/, 'stall notice not posted'],
+  [/^test-names: could not read/, 'test names: could not read'],
+];
+const NOT_ERRORS = [/^\| /, /^monitor for .* on http:/, /^archive: /, /^closed agent rows whose transcripts ended/, /^\d+ request line\(s\) in requests\.jsonl were not written by this server/];
+
+const labelOf = (text) => {
+  for (const [start, label] of LABELS) {
+    const found = start.exec(text);
+    if (found) return { label, message: text.slice(found[0].length).replace(/^[\s:]+/, '') };
+  }
+  return null;
+};
+const isError = (text) => !NOT_ERRORS.some((pattern) => pattern.test(text));
+
+const parseLine = (line) => {
+  const found = STAMP.exec(line);
+  if (!found || !isError(found[2])) return null;
+  const known = labelOf(found[2]);
+  // a line nobody listed is counted, without its words
+  return { at: found[1], source: known ? known.label : 'other', event: '', message: known ? known.message : '' };
+};
+
+const stampErrors = (target = console, now = () => new Date().toISOString()) => {
+  for (const method of ['error', 'warn', 'log'].filter((name) => target[name])) {
+    const write = target[method].bind(target);
+    target[method] = (...args) => {
+      const [first, ...rest] = format(...args).split('\n');
+      const found = STAMP.exec(first);
+      const at = found ? found[1] : now();
+      write([found ? first : `${at} ${first}`, ...rest.map((line) => `${at} | ${line}`)].join('\n'));
+    };
+  }
+};
+
+const SERVER_LOG = { file: 'server.log', parse: parseLine };
+
+module.exports = { stampErrors, parseLine, labelOf, isError, SERVER_LOG };

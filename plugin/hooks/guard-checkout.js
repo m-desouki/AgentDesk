@@ -3,14 +3,15 @@
 // git checkout / switch / reset --hard / merge / rebase / pull in that checkout. The rules are in
 // monitor/lib/checkout-guard.js; this file only gathers the facts: the command, the directory it acts on, and the live dir locks.
 //
-// Same guard as the kill guard: only in a project that has .claude/monitor.json, only that project's gates. A hook must never break
+// Same guard as the kill guard: only in a project that has .claude/monitor.json, only that project's gates (in a session bound to another
+// monitor: the gates of both). A hook must never break
 // or slow the session: on-bash.sh starts node only when the command text names one of the moves at all, a command without a git move
 // leaves before the config is read, and every failure is written to <state>/logs/hooks.log and lets the command through.
 // gate.checkoutGuard in the config: block (default), warn, off.
 const fs = require('fs');
 const path = require('path');
 
-const readStdin = () => { try { return fs.readFileSync(0, 'utf8'); } catch { return ''; } };
+const readStdin = () => { try { return fs.readFileSync(0).toString('utf8'); } catch { return ''; } };
 
 const logLine = (config, file, line) => {
   if (!config) return;
@@ -38,35 +39,42 @@ const gateHolding = (gateLock, locksDir, checkouts) => {
   return null;
 };
 
+// The refusal or warning of one project for these moves, or null.
+const judge = (config, moves, event, command) => {
+  if (config.gate.checkoutGuard === 'off') return null;
+  const locksDir = path.join(config.stateDir, 'locks');
+  let names = [];
+  try { names = fs.readdirSync(locksDir); } catch { return null; } // no locks folder: no gate has ever run
+  if (!names.some((name) => /^dir-.*\.lock$/.test(name))) return null;
+  const gateLock = require('../monitor/lib/gate-lock');
+  for (const move of moves) {
+    const holder = gateHolding(gateLock, locksDir, checkoutsOf(move.dir));
+    if (!holder) continue;
+    const message = require('../monitor/lib/checkout-guard').blockMessage(move, holder);
+    const warnOnly = config.gate.checkoutGuard === 'warn';
+    const { redact } = require('../monitor/lib/redact');
+    logLine(config, 'checkout-guard.log', `${warnOnly ? 'warned' : 'blocked'} agent=${event.agent_type || 'main'} gate=${holder.task || '?'} ${JSON.stringify(redact(command).slice(0, 300))}`);
+    return warnOnly ? { additionalContext: message.replace(/^Blocked by/, 'Warning from') } : { permissionDecision: 'deny', permissionDecisionReason: message };
+  }
+  return null;
+};
+
 const main = () => {
   let config = null;
+  let warning = null;
+  const say = (output) => process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', ...output } }));
   try {
     const event = JSON.parse(readStdin() || '{}');
     if (event.hook_event_name !== 'PreToolUse' || event.tool_name !== 'Bash') return;
     const command = event.tool_input && typeof event.tool_input.command === 'string' ? event.tool_input.command : '';
     const moves = require('../monitor/lib/checkout-guard').gitMoves(command, event.cwd || process.cwd());
     if (!moves.length) return;
-    config = require('../monitor/lib/config').loadConfigIfPresent({ cwd: event.cwd || process.cwd(), env: process.env, forHook: true });
-    if (!config || config.gate.checkoutGuard === 'off') return;
-    const locksDir = path.join(config.stateDir, 'locks');
-    let names = [];
-    try { names = fs.readdirSync(locksDir); } catch { return; } // no locks folder: no gate has ever run
-    if (!names.some((name) => /^dir-.*\.lock$/.test(name))) return;
-    const gateLock = require('../monitor/lib/gate-lock');
-    for (const move of moves) {
-      const holder = gateHolding(gateLock, locksDir, checkoutsOf(move.dir));
-      if (!holder) continue;
-      const guard = require('../monitor/lib/checkout-guard');
-      const warnOnly = config.gate.checkoutGuard === 'warn';
-      const message = guard.blockMessage(move, holder);
-      const { redact } = require('../monitor/lib/redact');
-      logLine(config, 'checkout-guard.log', `${warnOnly ? 'warned' : 'blocked'} agent=${event.agent_type || 'main'} gate=${holder.task || '?'} ${JSON.stringify(redact(command).slice(0, 300))}`);
-      const output = warnOnly
-        ? { hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: message.replace(/^Blocked by/, 'Warning from') } }
-        : { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: message } };
-      process.stdout.write(JSON.stringify(output));
-      return;
+    for (config of require('../monitor/lib/config').guardedMonitors({ cwd: event.cwd || process.cwd(), env: process.env, forHook: true, session: event.session_id })) {
+      const answer = judge(config, moves, event, command);
+      if (answer && answer.permissionDecision) { say(answer); return; }
+      warning = warning || answer;
     }
+    if (warning) say(warning);
   } catch (error) { logLine(config, 'hooks.log', `guard-checkout: ${error && error.message}`); }
 };
 

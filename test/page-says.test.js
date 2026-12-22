@@ -1,0 +1,77 @@
+// What the page says agrees with the records behind it: ages, the Deploys panel, the status words, the failed-gate line, a restored card.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const { spawnSync } = require('child_process');
+const i18n = require('../plugin/monitor/i18n');
+
+const html = fs.readFileSync(path.join(__dirname, '..', 'plugin', 'monitor', 'index.html'), 'utf8');
+const between = (begin, end) => { const from = html.indexOf(begin); const to = html.indexOf(end, from); assert.ok(from > 0 && to > from, `${begin} … ${end} is in the page`); return html.slice(from, to); };
+const words = (language) => ({ tx: (key, vars) => i18n.translate(language, key, vars), txn: (key, count, vars) => i18n.plural(language, key, count, vars) });
+
+test('ages: a bare Backlog.md date is UTC, in every time zone of the reader', () => {
+  const code = `${between('/* when:begin */', '/* when:end */')}; console.log(JSON.stringify(['2026-11-20 10:00', '2026-11-20T10:00', '2026-11-20 10:00:30', '2026-11-20T10:00:00Z', '2026-11-20T12:00:00+02:00'].map(whenMs)))`;
+  const ten = Date.parse('2026-11-20T10:00:00Z');
+  for (const TZ of ['UTC', 'Asia/Tokyo', 'America/Los_Angeles']) {
+    const out = spawnSync(process.execPath, ['-e', code], { encoding: 'utf8', env: { ...process.env, TZ } });
+    assert.deepEqual(JSON.parse(out.stdout), [ten, ten, ten + 30000, ten, ten], TZ);
+  }
+  const ages = between('const ago = (iso) => {', '// The server answers a click in English');
+  assert.doesNotMatch(ages, /new Date\(iso\)/, 'the three age forms read the time the same way');
+});
+
+test('Deploys: "Nothing deployed yet today" only when nothing was', () => {
+  const line = /\+ \(s\.today \? (\(ids\.length .*\)) : ''\)\);\n\};/.exec(html);
+  assert.ok(line, 'the last line of the Deploys panel');
+  const say = (deploys, ids) => vm.runInNewContext(line[1], { s: { today: { deploys } }, ids, num: String, esc: String, titleOf: () => '', ...words('en') });
+  assert.match(say(0, []), /Nothing deployed yet today/);
+  assert.equal(say(1, []), '', 'a release with no task in it is a deploy');
+  assert.match(say(1, ['TASK-9']), /TASK-9/);
+});
+
+test('a task that is not started has one name on the whole page', () => {
+  for (const language of i18n.languages) assert.equal(i18n.translate(language, 'tstatus')['To Do'], i18n.translate(language, 'remaining.status')['To Do'], language);
+});
+
+test('a failed gate names a number of failed tests only when there is one', () => {
+  const alertText = vm.runInNewContext(`${between('const alertText = (alert) =>', 'const ALERT_ICON')}; alertText`, { ...words('en'), FAIL_TEXT: {}, WORKER_STATUS: {}, isolated: String, problemWords: String });
+  assert.equal(alertText({ kind: 'gateFailed', id: 'TASK-12', count: 0 }), 'Gate TASK-12 failed');
+  assert.equal(alertText({ kind: 'gateFailed', id: 'TASK-12', count: 3 }), 'Gate TASK-12 failed · failing tests: 3');
+});
+
+test('a restored card does not say "Done"; an answered one does', () => {
+  const requestsByTarget = new Map([['a', { type: 'undefer_decision', status: 'done' }], ['b', { type: 'decide', status: 'done' }], ['c', { type: 'undefer_decision', status: 'pending', createdAt: new Date().toISOString() }]]);
+  const reqStatus = vm.runInNewContext(`${between('const reqStatus = (target) => {', '// Typed answers survive')}; reqStatus`, { requestsByTarget, sendErrors: new Map(), REQ_STATUS: { done: 'Done', pending: 'Waiting' }, emojiIcon: String, esc: String, bdi: String, agoI: () => 'now', staleRequestHours: 6, Date, ...words('en') });
+  assert.equal(reqStatus('a'), '');
+  assert.match(reqStatus('b'), /Done/);
+  assert.match(reqStatus('c'), /Waiting/);
+});
+
+test('a suggestion whose task was made after it leaves the list, whichever way the two dates are written', () => {
+  const server = fs.readFileSync(path.join(__dirname, '..', 'plugin', 'monitor', 'server.js'), 'utf8');
+  const from = server.indexOf('const titleKey = '); const to = server.indexOf('// The main checkout and the worktrees', from);
+  assert.ok(from > 0 && to > from);
+  const code = `const { timeOf } = require(${JSON.stringify(path.join(__dirname, '..', 'plugin', 'monitor', 'lib', 'backlog-time.js'))}); ${server.slice(from, to)}; const left = (draft, task) => notYetStarted([{ title: 'A', created_date: draft }], [{ title: 'A', created_date: task }]).length;
+    console.log(JSON.stringify([left('2026-11-20 10:00', '2026-11-20T10:30:00Z'), left('2026-11-20 10:00', '2026-11-20T09:30:00Z'), left('2026-11-20T10:00:00Z', '2026-11-20 10:30'), left('2026-11-20T10:00:00Z', '2026-11-20 09:30')]))`;
+  for (const TZ of ['UTC', 'Asia/Tokyo', 'America/Los_Angeles']) {
+    const out = spawnSync(process.execPath, ['-e', code], { encoding: 'utf8', env: { ...process.env, TZ } });
+    assert.deepEqual(JSON.parse(out.stdout), [0, 1, 0, 1], TZ);
+  }
+});
+
+test('an empty page of a new project says how to begin; a project with any past, or with unreadable data, does not', () => {
+  const isNewProject = vm.runInNewContext(`${between('/* new-project:begin */', '/* new-project:end */')}; isNewProject`);
+  const empty = { workers: [], archivedWorkers: [], tasks: [], archivedTasks: [], decisions: [], suggestions: [], userActions: [], feedTotal: 0, archivedAgentsCount: 0, stateWarnings: [], deploy: {} };
+  const gates = { running: [], recent: [] };
+  assert.equal(isNewProject(empty, gates), true);
+  assert.equal(isNewProject(null, gates), false);
+  assert.equal(isNewProject(empty, null), false, 'not before the gates are known');
+  assert.equal(isNewProject(empty, { running: [], recent: [{}] }), false);
+  for (const change of [{ workers: [{}] }, { archivedWorkers: [{}] }, { tasks: [{}] }, { decisions: [{}] }, { userActions: [{}] }, { feedTotal: 3 }, { archivedAgentsCount: 1 }, { deploy: { commit: 'abc1234' } }, { stateWarnings: [{ name: 'agents.json' }] }]) {
+    assert.equal(isNewProject({ ...empty, ...change }, gates), false, JSON.stringify(change));
+  }
+  assert.match(html, /noBacklog \? NO_BACKLOG_HTML/);
+  assert.match(html, /closest\('\.help-link'\)\) openHelp\(\)/, 'the help window has a way in');
+});

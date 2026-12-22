@@ -30,6 +30,7 @@ const gateEvents = require('./lib/gate-events');
 const backgroundJobs = require('./lib/background-jobs');
 const { describePreflight, ensureNodeModules } = require('./lib/gate-preflight');
 const gateSafety = require('./lib/gate-safety');
+const { gitProblem } = require('./lib/system-tools');
 
 const config = require('./lib/config').loadConfigOrExit('verify');
 const STATE = config.stateDir;
@@ -67,7 +68,9 @@ if (!['fast', 'full'].includes(requestedLane)) { console.error(`VERIFY_LANE must
 const timeoutSeconds = Number(process.env.VERIFY_TIMEOUT_S ?? config.gate.timeoutSeconds);
 if (!Number.isFinite(timeoutSeconds) || timeoutSeconds < 0) { console.error(`VERIFY_TIMEOUT_S must be a number of seconds, not ${process.env.VERIFY_TIMEOUT_S}`); process.exit(1); }
 
-const git = (...args) => { try { return execFileSync('git', args, { cwd: target, encoding: 'utf8' }).trim(); } catch { return ''; } };
+// Why there is no commit to record ('' when there is one). Said once, in words; git's own "fatal: ..." lines, one per call, are not shown.
+const noCommitWhy = fs.existsSync(target) ? gitProblem(target) : '';
+const git = (...args) => { try { return execFileSync('git', args, { cwd: target, encoding: 'utf8', stdio: ['ignore', 'pipe', noCommitWhy ? 'ignore' : 'inherit'] }).trim(); } catch { return ''; } };
 const commandHash = (command) => require('crypto').createHash('sha256').update(String(command).trim()).digest('hex').slice(0, 8);
 const readCache = () => { try { return JSON.parse(fs.readFileSync(CACHE, 'utf8')); } catch { return {}; } };
 
@@ -129,6 +132,7 @@ const exitIfCached = (checkout) => {
   emitDone(true);
   process.exit(0);
 };
+if (noCommitWhy) console.log(`${task}: ${noCommitWhy}: the tests run, but the result names no commit and is not kept for the next gate`);
 exitIfCached(readCheckout());
 
 // Locks, always in the same order (id, then checkout) so two gates can never wait on each other.
@@ -143,18 +147,20 @@ if (!Number.isFinite(browserWaitSeconds) || browserWaitSeconds < 0) { console.er
 const LOCK_BUDGET = { deadline: lockDeadline, setting: 'VERIFY_LOCK_WAIT_S' };
 const browserBudget = () => ({ deadline: Date.now() + browserWaitSeconds * 1000, setting: 'VERIFY_BROWSER_WAIT_S' });
 const msLeft = (budget) => Math.max(0, budget.deadline - Date.now());
+// A holder in another container or sandbox cannot be checked from here (its pid means nothing), so its lock only goes stale with age.
+const whereHeld = (holder) => (gateLock.pidIsLocal(holder) ? `pid ${holder.pid}` : `pid ${holder.pid} in another container or sandbox`);
 const takeLock = (name, what, budget = LOCK_BUDGET) => {
   const got = gateLock.acquire(name, {
     info: { task, target },
     waitMs: msLeft(budget),
-    onWait: (holder) => { emitEvent('GATE-STEP waiting-for-lock'); console.log(`${task}: waiting, another gate is running for ${what} (${holder.task || '?'}, pid ${holder.pid}, since ${holder.at || '?'})`); },
+    onWait: (holder) => { emitEvent('GATE-STEP waiting-for-lock'); console.log(`${task}: waiting, another gate is running for ${what} (${holder.task || '?'}, ${whereHeld(holder)}, since ${holder.at || '?'})`); },
   });
   if (got.ok) { held.push(name); return; }
   notRunAfterWait(what, got.holder, got.waitedMs, budget);
 };
 const notRunAfterWait = (what, holder, waitedMs, budget = LOCK_BUDGET) => {
-  const who = holder ? `${holder.task || '?'}, pid ${holder.pid}` : 'unknown holder';
-  console.error(`${task}: not run: another gate is still running for ${what} (${who}) after ${Math.round(waitedMs / 1000)}s. Wait for it, or raise ${budget.setting}.`);
+  const who = holder ? `${holder.task || '?'}, ${whereHeld(holder)}` : 'unknown holder';
+  console.error(`${task}: not run: another gate is still running for ${what} (${who}) after ${Math.round(waitedMs / 1000)}s. Wait for it, or raise ${budget.setting}.${holder && !gateLock.pidIsLocal(holder) ? ` If that container or sandbox is gone, delete its lock file in ${gateLock.defaultLocksDir()}.` : ''}`);
   // With the id lock in hand the record and the log are ours, so say why this gate did not run. Without it they belong to the other gate.
   if (held.length) { const seen = readCheckout(); record({ result: 'failed', exitCode: 1, commit: seen.commit, tree: seen.tree, lane: seen.lane, ...(seen.clean ? {} : { dirty: true }), finishedAt: now(), note: `not run: checkout busy with ${who}` }); }
   emitDone(false);
@@ -207,7 +213,7 @@ const waitForBrowserShares = (budget) => {
   const started = Date.now();
   let toldFor = '';
   for (;;) {
-    const running = gateLock.liveHolders(BROWSER_SHARE).filter((holder) => holder.pid !== process.pid);
+    const running = gateLock.liveHolders(BROWSER_SHARE).filter((holder) => holder.pid !== process.pid || !gateLock.pidIsLocal(holder));
     if (!running.length) return;
     const names = running.map((holder) => holder.task || holder.name).join(', ');
     if (names !== toldFor) { toldFor = names; tellBrowserWait(`${names} with browser files`); }
@@ -216,7 +222,7 @@ const waitForBrowserShares = (budget) => {
   }
 };
 
-// Keep the Mac awake while this process lives: a Mac that sleeps mid-gate fails it. caffeinate ends by itself when the gate exits.
+// Keep the machine awake while this process lives: one that sleeps mid-gate fails it. The helper ends by itself when the gate exits.
 const keepAwakeLine = gateSafety.keepAwake(process.pid);
 
 // A MAIN gate waits while the machine is busy (at load 40 the MAIN gate took twice as long and slow tests timed out):
@@ -257,9 +263,10 @@ const reflogAtStart = gateSafety.readReflog(git);
 // Janitor pre-flight: close leftover `next dev` / qa-fixture / headless Chrome that the janitor rules mark CLOSE, so they cannot block this
 // gate (e.g. "Another next dev server is already running"). Rules live in lib/janitor-rules.js; janitor.js never touches a running gate's
 // process tree or a fresh working agent's services. Best effort: any failure is only logged, the gate still runs.
-// VERIFY_NO_PREFLIGHT=1 skips it (tests).
+// VERIFY_NO_PREFLIGHT=1 skips it (tests), and so does a project whose janitor is off.
 const preflight = () => {
   if (process.env.VERIFY_NO_PREFLIGHT) return 'janitor pre-flight skipped (VERIFY_NO_PREFLIGHT)';
+  if (!config.janitor.enabled) return 'janitor pre-flight skipped (janitor.enabled is false)';
   try {
     // a failed janitor says why in the gate log (lib/gate-preflight.js); it used to say only "exit 1" and hid a crash for ten days
     return describePreflight(spawnSync(process.execPath, [path.join(__dirname, 'janitor.js'), '--apply', '--kinds=next-dev,fixture,chrome'], { encoding: 'utf8', timeout: 90000 }));
@@ -311,7 +318,8 @@ const launch = !needsShell ? gateSafety.backgroundPriority(laneExecutable, laneA
   : BASH ? gateSafety.backgroundPriority(BASH, ['-o', 'pipefail', '-c', laneCommand]) : gateSafety.backgroundPriority('sh', ['-c', laneCommand]);
 const log = path.join(LOGS, `${task}.log`);
 const logFd = fs.openSync(log, 'w');
-const spawnOptions = { cwd: target, stdio: ['ignore', logFd, logFd], detached: true };
+// a test that runs AgentDesk itself must find its own project, not the monitor this session is bound to
+const spawnOptions = { cwd: target, ...(config.bound ? { env: require('./lib/session-binding').withoutSession() } : {}), stdio: ['ignore', logFd, logFd], detached: true };
 fs.writeSync(logFd, `${laneLine}\n${preflightLine}\n${[browserPlanLine, keepAwakeLine, launch.line, shellLine, loadWaitLine, modules.line].filter(Boolean).map((line) => `${line}\n`).join('')}`);
 
 let timedOut = false;
@@ -378,7 +386,7 @@ const finish = (status, signal) => {
       entries[tested.cacheKey] = { commit, at: now(), log, task, lane };
     }, {}, { onCorrupt: 'reset' });
   }
-  console.log(`${task}: ${ok ? 'passed' : stopped ? 'stopped' : 'failed'} (commit ${commit}${dirty ? ' + uncommitted changes' : ''}, ${lane} lane, ${seconds}s)${note ? ` ${note};` : ''} log: ${log}`);
+  console.log(`${task}: ${ok ? 'passed' : stopped ? 'stopped' : 'failed'} (${commit ? `commit ${commit}${dirty ? ' + uncommitted changes' : ''}` : 'no commit'}, ${lane} lane, ${seconds}s)${note ? ` ${note};` : ''} log: ${log}`);
   releaseLocks();
   try { backgroundJobs.closeGateJobs(config, task, ok); } catch { /* the page row is a convenience: a gate never fails over it */ }
   emitDone(ok);

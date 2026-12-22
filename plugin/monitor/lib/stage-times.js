@@ -31,7 +31,7 @@ const gateTime = (check) => (check && (check.result === 'passed' || check.result
 // agents: the task's agent rows; check: its gate record; merge: { date } of its merge commit; fullGate: the MAIN gate record, only
 // when its commit contains the merge; local: a task with nothing to gate, merge or deploy.
 const stageTimes = ({ agents = [], check = null, merge = null, fullGate = null, local = false } = {}) => {
-  const work = agents.filter((agent) => agent && !isDeployAgent(agent));
+  const work = agents.filter((agent) => agent && !isDeployAgent(agent) && !agent.sideOf); // a helper ran inside its parent's time
   const times = new Array(local ? LOCAL_STEP_COUNT : STEP_COUNT).fill(null);
   times[0] = runTime(work.filter((agent) => agent.role !== 'reviewer'));
   times[1] = runTime(work.filter((agent) => agent.role === 'reviewer'));

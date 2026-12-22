@@ -25,7 +25,7 @@ const createNetProbe = ({ exec = execFile, host = HOST, intervalMs = INTERVAL_MS
   let child = null;
   let running = false;
   let stopped = false;
-  let unavailable = false; // ping cannot be started here (missing, or not allowed): the icon stays hidden
+  let unavailable = false; // ping cannot be started here (missing, or not allowed): the icon stays dim
 
   const record = (result) => {
     results = [...results, result].slice(-WINDOW);

@@ -74,9 +74,9 @@ const liveRows = (rows) => (rows || []).filter((row) => row && (row.state === 'r
 
 const spread = (stage) => (stage.running ? RUNNING_SPREAD : FIXED_SPREAD);
 
-const computeEta = ({ rows, durations, timing, now = Date.now(), load, highLoad = DEFAULT_HIGH_LOAD, learned = false } = {}) => {
+const computeEta = ({ rows, durations, timing, now = Date.now(), load, highLoad = DEFAULT_HIGH_LOAD } = {}) => {
   const live = liveRows(rows);
-  if (!live.length) return { idle: true, learned: !!learned };
+  if (!live.length) return { idle: true };
   const chains = live.map((row) => ({ id: row.id, step: Number(row.step) || 0, local: !!row.local, stages: stageList(row, durations, now) }));
   const shipped = chains.filter((c) => !c.local); // only these go through the MAIN gate and the deploy
 
@@ -135,7 +135,7 @@ const computeEta = ({ rows, durations, timing, now = Date.now(), load, highLoad 
     idle: false,
     at: new Date(now + minutes * MS_MIN).toISOString(),
     minutes: round1(minutes), lo: round1(lo), hi: round1(hi),
-    overdue, learned: !!learned, waiting,
+    overdue, waiting,
     confidence: { level, samples: n, progress, load: Number.isFinite(five) ? five : null },
     chain: critical.chain.id,
     stages: criticalStages.map((s) => ({ kind: s.kind, id: s.id || '', model: s.model || '', minutes: round1(s.remaining), running: !!s.running, over: !!s.over, ...(s.covers ? { covers: s.covers } : {}) })),

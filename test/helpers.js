@@ -6,17 +6,34 @@ const { spawn, spawnSync, execFileSync } = require('child_process');
 
 const MONITOR_DIR = path.join(__dirname, '..', 'plugin', 'monitor');
 const PLUGIN_DIR = path.join(__dirname, '..', 'plugin');
+const CLI_FILE = path.join(PLUGIN_DIR, 'cli', 'agentdesk.js');
+
+// The suite may run inside a Claude Code session, which may even be bound to a monitor: no test follows that, or writes to the account's own folder.
+delete process.env.CLAUDE_CODE_SESSION_ID;
+delete process.env.CLAUDE_PID;
+process.env.AGENTDESK_HOME = path.join(os.tmpdir(), `agentdesk-home-${process.pid}`);
+process.on('exit', () => fs.rmSync(process.env.AGENTDESK_HOME, { recursive: true, force: true }));
 
 const tmpDir = (prefix = 'agentdesk-') => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
 
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid' } }).trim();
+
+// A port nothing listens on, for a test that needs "no server here" and cannot wait for one. A child looks for it, because listening
+// is asynchronous. Below the range the system hands out by itself, so no other connection takes it later. One per test file.
+let unusedPort = 0;
+const quietPort = () => {
+  if (unusedPort) return unusedPort;
+  const script = "const net = require('net'); const look = () => { const port = 20000 + Math.floor(Math.random() * 10000); const s = net.createServer(); s.on('error', look); s.listen(port, '127.0.0.1', () => s.close(() => console.log(port))); }; look();";
+  unusedPort = Number(execFileSync(process.execPath, ['-e', script], { encoding: 'utf8', timeout: 20000 }));
+  return unusedPort;
+};
 
 // A project folder with .claude/monitor.json, in Arabic unless the config says otherwise (many tests read the Arabic lines;
 // `language: undefined` leaves the key out). options.withGit: also make it a git repo with one commit.
 const makeProject = ({ config = {}, withGit = false, files = {} } = {}) => {
   const root = tmpDir('agentdesk-project-');
   fs.mkdirSync(path.join(root, '.claude'), { recursive: true });
-  const raw = { name: 'temp', port: 6599, language: 'ar', ...config };
+  const raw = { name: 'temp', port: config.port || quietPort(), language: 'ar', ...config };
   fs.writeFileSync(path.join(root, '.claude', 'monitor.json'), `${JSON.stringify(raw, null, 2)}\n`);
   for (const [name, text] of Object.entries(files)) {
     fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
@@ -91,4 +108,4 @@ const filterOnlyRoot = (t) => {
   return root;
 };
 
-module.exports = { filterOnlyRoot, MONITOR_DIR, PLUGIN_DIR, tmpDir, git, makeProject, projectEnv, runScript, startScript, readJson, sleep, waitFor, withCardFp, pageCookie };
+module.exports = { CLI_FILE, filterOnlyRoot, MONITOR_DIR, PLUGIN_DIR, tmpDir, git, makeProject, quietPort, projectEnv, runScript, startScript, readJson, sleep, waitFor, withCardFp, pageCookie };

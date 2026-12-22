@@ -5,13 +5,15 @@
 // Guard: the project is the one the session was opened in (CLAUDE_PROJECT_DIR, else the event's cwd; .claude/monitor.json in
 // it or a parent). No config = not a monitored project = do nothing. Two projects can never mix: each one writes only to its
 // own state directory, and a MONITOR_CONFIG left in the shell's environment is ignored here (lib/config.js, forHook).
+// A session the user bound to another project's monitor (lib/session-binding.js) records there; other sessions are not touched by that.
 //
 // A hook must never break or slow the session: every failure is written to <state>/logs/hooks.log and the exit code is 0.
 //
 // What the harness tells us, and when:
 //   PreToolUse(Agent)   the launch: description, subagent_type, model, prompt, tool_use_id   (no agent id yet)
 //                       model is often left out: the agent then runs on the session's own model, read from the transcript
-//   SubagentStart       agent_id + agent_type                                                 (no description)
+//                       agent_id: the agent that made the call, when a subagent starts another one (absent for the main session)
+//   SubagentStart       agent_id + agent_type                                (no description, no tool_use_id, no parent)
 //   PostToolUse(Agent)  tool_use_id + tool_response.agentId: the one reliable link between the two above
 //   SubagentStop        agent_id + agent_type + last_assistant_message: the agent finished (foreground or background);
 //                       agent_transcript_path: its own transcript, which names the model it really ran on
@@ -26,12 +28,17 @@ const crypto = require('crypto');
 const fs = require('fs');
 const net = require('net');
 const path = require('path');
-const { loadConfigIfPresent } = require('../monitor/lib/config');
+const { loadConfigIfPresent, otherMonitors } = require('../monitor/lib/config');
+const { keepRecords, noteFolder, noteProcess, readBinding } = require('../monitor/lib/session-binding');
 const { isBrokenConfig, brokenConfigText, reportBrokenConfig } = require('../monitor/lib/config-broken');
+const { isTakeoverPending, TAKEOVER_NOTE } = require('../monitor/lib/takeover');
+const { cliCommand, shownPath } = require('../monitor/lib/cli-command');
 const { updateJson } = require('../monitor/lib/safe-write');
 const { redact } = require('../monitor/lib/redact');
+const { staleServerNote } = require('../monitor/lib/server-version');
 const { findLaunchEntry, monitorUrl } = require('../monitor/lib/launch-config');
 const { pendingBackgroundTasks, HANDBACK_TOOL } = require('../monitor/lib/agent-background');
+const { tasksOf, alsoTasksOf, alsoTasksIn, rowOfAgent } = require('../monitor/lib/agent-tasks');
 const WORDS = require('../monitor/lib/i18n-safe').match; // role words, in either language
 
 const AGENT_TOOLS = ['Agent', 'Task'];
@@ -39,12 +46,16 @@ const MESSAGE_TOOL = 'SendMessage';
 const STOP_TOOL = 'TaskStop';
 const KNOWN_MODELS = ['fable', 'opus', 'sonnet', 'haiku'];
 const LAUNCH_KEEP_MS = 24 * 60 * 60 * 1000;
+const LAUNCH_WAIT_MS = 2 * 60 * 60 * 1000; // a launch no agent came from: refused, or cancelled (no event says so)
+const LAUNCH_GUESS_MS = 10 * 60 * 1000; // from the launch to its agent's start, with a permission check between the two
 const MAX_NOTE = 160;
 const MAX_LAST_MESSAGE = 300;
 const TASK_REF = /\b(TASK-\d+|DRAFT-\d+|decision-\d+)\b/i;
 const SERVER_PROBE_MS = 400;
 
-const readStdin = () => { try { return fs.readFileSync(0, 'utf8'); } catch { return ''; } };
+// Briefs and descriptions can hold a run of 100,000 spaces or newlines. A pattern below that starts with a repeated class has a
+// (?<!…) before it: it starts only where a run starts, not again at each character of it.
+const readStdin = () => { try { return fs.readFileSync(0).toString('utf8'); } catch { return ''; } };
 const firstLine = (text) => String(text || '').split('\n').find((line) => line.trim()) || '';
 const clip = (text, max) => { const chars = [...String(text || '').trim()]; return chars.length > max ? `${chars.slice(0, max - 1).join('')}…` : chars.join(''); };
 
@@ -52,7 +63,7 @@ const normalRef = (ref) => (/^decision/i.test(ref) ? ref.toLowerCase() : ref.toU
 const refIn = (text) => { const found = TASK_REF.exec(String(text || '')); return found ? normalRef(found[1]) : ''; };
 // A brief names its task on a line that starts with "Task:" ("Task: TASK-12", any case, optionally bulleted or bold). An id
 // mentioned anywhere else in the prompt, as context ("TASK-1 is Done, so…"), binds nothing.
-const EXPLICIT_TASK_LINE = /^[\s>*_-]*task[\s*_]*:[\s*_`]*(TASK-\d+|DRAFT-\d+|decision-\d+)\b/im;
+const EXPLICIT_TASK_LINE = /^(?:[^\S\r\n\u2028\u2029]|[>*_-])*task[\s*_]*:[\s*_`]*(TASK-\d+|DRAFT-\d+|decision-\d+)\b/im;
 const explicitTaskOf = (prompt) => { const found = EXPLICIT_TASK_LINE.exec(String(prompt || '')); return found ? normalRef(found[1]) : ''; };
 // The task an agent works on: the id in its description, else an explicit "Task: TASK-n" line at the top of its prompt.
 // (Before 0.2.1 the first id anywhere in the prompt counted, and an agent briefed with "TASK-1 is Done" took over TASK-1's row.)
@@ -72,7 +83,7 @@ const opensWith = (pattern, text) => {
 };
 // A role word as a noun near the start also counts ("TASK-5 code review", "Security review of TASK-3", "second review pass"),
 // unless a word that does work comes before it: "fix the review findings" stays an executor (0.2.42).
-const DOING_WORDS = /^(?:fix|fixes|fixing|address|apply|handle|implement|build|write|update|resolve|act|do|make|add|merge)$/i;
+const DOING_WORDS = /^(?:fix|fixes|fixing|address|apply|handle|implement|build|write|update|resolve|act|do|make|add|merge|repair|create|change|improve|remove|rename|redesign|simplify|finish|prepare)$/i;
 const nearStart = (pattern, lead) => {
   const words = lead.split(/\s+/);
   for (let i = 0; i < Math.min(words.length, 3); i += 1) {
@@ -81,16 +92,31 @@ const nearStart = (pattern, lead) => {
   }
   return false;
 };
+// A check, a scan or an evaluation builds nothing, so it is recorded as research (it moves no task). These words also name things to
+// build, so they count only where they are the work: as the opening verb ("check the release notes"), or as a noun with its object
+// ("use check of 1.2 on screen", also "security and hygiene review of 1.2"), with no word that does work or places it elsewhere
+// before the noun ("page for the review of orders"), and not when a fix follows ("check and fix the sign-in").
+const PLACING_WORDS = /^(?:for|to|in|on|with|after|before|from|of|by)$/i;
+const isNounOfWork = (pattern, lead) => {
+  const found = pattern.exec(lead);
+  return Boolean(found) && !found[1].split(/\s+/).some((word) => DOING_WORDS.test(word) || PLACING_WORDS.test(word));
+};
+const checkRoleOf = (lead) => {
+  if (WORDS.thenBuilds.test(lead)) return '';
+  if (isNounOfWork(WORDS.reviewOf, lead)) return 'reviewer';
+  return WORDS.checkVerb.test(lead) || isNounOfWork(WORDS.checkOf, lead) ? 'researcher' : '';
+};
 const roleOf = (agentType, description) => {
   const lead = String(description || '').replace(LEADING_TASK, '').trim();
   return ROLE_ORDER.find((role) => opensWith(WORDS[role], lead))
     || ROLE_ORDER.find((role) => nearStart(WORDS[role], lead))
+    || checkRoleOf(lead)
     || ROLE_ORDER.find((role) => WORDS[role].test(String(agentType || '')))
     || 'executor';
 };
 
 // "[review]" (or [reviewer], [plan], [exec], [research], any case) in the description: the role the coordinator gives the run.
-const ROLE_TAG = /\s*\[(review(?:er)?|plan(?:ner)?|exec(?:utor)?|research(?:er)?)\]/i;
+const ROLE_TAG = /(?<!\s)\s*\[(review(?:er)?|plan(?:ner)?|exec(?:utor)?|research(?:er)?)\]/i;
 const TAGGED_ROLES = { review: 'reviewer', plan: 'planner', exec: 'executor', research: 'researcher' };
 const KNOWN_ROLES = ['executor', ...ROLE_ORDER];
 const roleTagOf = (description) => {
@@ -149,14 +175,14 @@ const launchModelOf = (event) => {
 // full path, or a file inside it). The folder need not exist yet: a brief often tells the agent to create it. Only folder
 // names are kept. The server uses them to fold such a worktree into its agent's row; without them a worktree whose name
 // holds no task id showed as a second, model-less "working" row next to the agent that was editing it.
-const PATH_IN_TEXT = /[\w.~@+\/-]*\/[\w.~@+\/-]+/g;
+const PATH_IN_TEXT = /(?<![\w.~@+\/-])[\w.~@+\/-]*\/[\w.~@+\/-]+/g;
 const MAX_WORKTREES = 8;
 const worktreesNamedIn = (config, event, ...texts) => {
   const names = new Set();
   const bases = [...new Set([config.root, config.repo, event.cwd].filter(Boolean))];
   for (const text of texts) {
     for (const found of String(text || '').match(PATH_IN_TEXT) || []) {
-      const token = found.replace(/[.\/]+$/, '');
+      const token = found.replace(/(?<![.\/])[.\/]+$/, '');
       for (const base of bases) {
         const inside = path.relative(config.worktreesDir, path.resolve(base, token));
         if (!inside || inside.startsWith('..') || path.isAbsolute(inside)) continue;
@@ -193,7 +219,7 @@ const agentsFile = (config) => path.join(config.stateDir, 'agents.json');
 
 // The expected time the coordinator gives a run in its description: "TASK-9 [~60m] merge the branches". Whole minutes, 1 to 360.
 // A tag it can read is taken out of the note and kept as expectedMs; a malformed one ("[~0m]", "[~2h]") is ignored and stays in the note.
-const EXPECTED_TAG = /\s*\[~(\d+)\s*m\]/i;
+const EXPECTED_TAG = /(?<!\s)\s*\[~(\d+)\s*m\]/i;
 const MAX_EXPECTED_MIN = 360;
 const isExpectedMs = (ms) => Number.isInteger(ms) && ms >= 60000 && ms <= MAX_EXPECTED_MIN * 60000 && ms % 60000 === 0;
 const expectedTagOf = (description) => {
@@ -208,12 +234,28 @@ const expectedTagOf = (description) => {
 // (rowKey). The agent is told it in one line added to the end of its prompt, and gives it back with its progress
 // (monitor_progress row, agent.js --row): it finds exactly that row, where a task id or words of the note can find another
 // agent's row when two agents work on one task. The harness id is not known yet when the prompt is sent, so it cannot be used.
-const ROW_KEY_LINE = /\n*AgentDesk row key: \S+[^\n]*$/;
+const ROW_KEY_LINES = /(?:^|(?<!\n)\n+)AgentDesk row key: \S+[^\n]*(?=\n|$)/g;
+const rowKeyIn = (prompt) => ([...String(prompt || '').matchAll(/^AgentDesk row key: (r-[0-9a-f]{8})\b/gm)].pop() || [])[1] || '';
 const rowKeyOf = (toolUseId) => `r-${crypto.createHash('sha1').update(String(toolUseId)).digest('hex').slice(0, 8)}`;
-const rowKeyLine = (key) => `AgentDesk row key: ${key} (report progress with monitor_progress row: "${key}", or agentdesk agent --row ${key} --progress N --step "...")`;
+const rowKeyLine = (key) => `AgentDesk row key: ${key} (report progress with monitor_progress row: "${key}", or ${cliCommand(`agent --row ${key} --progress N --step "..."`)})`;
 // The launch's input with that line at the end of the prompt (a line left by an earlier launch of the same brief is replaced).
 // updatedInput replaces the whole input, so every other field is kept as it came.
-const withRowKey = (input, key) => ({ ...input, prompt: `${String(input.prompt || '').replace(ROW_KEY_LINE, '')}\n\n${rowKeyLine(key)}` });
+const withRowKey = (input, key) => ({ ...input, prompt: `${String(input.prompt || '').replace(ROW_KEY_LINES, '')}\n\n${rowKeyLine(key)}` });
+
+// The key of this launch. A launch that was refused and sent again carries the refused one's line, and the harness may start the
+// agent with that prompt as it is, whatever the hook answers: so the key in the prompt is kept, and the refused launch forgotten.
+// Not when another agent has that key (a brief copied from it), or another waiting launch already took it over.
+const launchKeyOf = (config, launches, event) => {
+  const own = rowKeyOf(event.tool_use_id);
+  if (launches[event.tool_use_id]?.rowKey) return launches[event.tool_use_id].rowKey; // the hook ran twice for one call
+  const held = rowKeyIn(event.tool_input && event.tool_input.prompt);
+  if (!held) return own;
+  try { if (Object.values(readAgents(config)).some((row) => row && row.rowKey === held)) return own; } catch { return own; }
+  const holders = Object.keys(launches).filter((id) => launches[id].rowKey === held);
+  if (holders.some((id) => launches[id].claimedBy || rowKeyOf(id) !== held)) return own;
+  for (const id of holders) delete launches[id];
+  return held;
+};
 
 const describeLaunch = (launch, agentType) => {
   const description = launch?.description || agentType || 'agent';
@@ -221,49 +263,73 @@ const describeLaunch = (launch, agentType) => {
   const expectedMs = launch && isExpectedMs(launch.expectedMs) ? launch.expectedMs : 0;
   const role = launch && KNOWN_ROLES.includes(launch.role) ? launch.role : roleOf(agentType, description);
   const rowKey = launch && typeof launch.rowKey === 'string' ? launch.rowKey : '';
-  return { description, task, role, model: launch ? launch.model : '', worktrees: launch && Array.isArray(launch.worktrees) ? launch.worktrees : [], expectedMs, rowKey };
+  return { description, task, role, model: launch ? launch.model : '', worktrees: launch && Array.isArray(launch.worktrees) ? launch.worktrees : [], expectedMs, rowKey, alsoTasks: alsoTasksOf({ task, alsoTasks: launch?.alsoTasks }), parent: String(launch?.parent || '') };
 };
 
-const saveLaunch = (config, event) => {
+const launchOf = (config, event, rowKey) => {
   const input = event.tool_input || {};
-  const now = Date.now();
   // the [~Nm] and role tags are read before the note is clipped and masked, so a long description cannot cut them in half
   const timed = input.description ? expectedTagOf(input.description) : { description: '', expectedMs: 0 };
   const roleTag = roleTagOf(timed.description);
   const tagged = { ...timed, description: roleTag.description };
-  updateLaunches(config, (launches) => {
-    for (const [id, launch] of Object.entries(launches)) if (!launch || now - Date.parse(launch.at) > LAUNCH_KEEP_MS) delete launches[id];
-    launches[event.tool_use_id] = {
-      session: event.session_id || '',
-      agentType: String(input.subagent_type || ''),
-      description: redact(clip(tagged.description || firstLine(input.prompt), MAX_NOTE)),
-      ...(tagged.expectedMs ? { expectedMs: tagged.expectedMs } : {}),
-      ...(roleTag.role ? { role: roleTag.role } : {}),
-      // the prompt itself is not kept: only the task id and the worktree names found in it (a brief can hold things that do not belong in a state file)
-      task: taskRefOf(input.description, input.prompt),
-      worktrees: worktreesNamedIn(config, event, input.description, input.prompt),
-      model: launchModelOf(event),
-      rowKey: rowKeyOf(event.tool_use_id),
-      at: new Date(now).toISOString(),
-      claimedBy: '',
-    };
-  });
+  const alsoTasks = alsoTasksIn(input.description);
+  return {
+    session: event.session_id || '',
+    agentType: String(input.subagent_type || ''),
+    description: clip(redact(tagged.description || firstLine(input.prompt)), MAX_NOTE), // masked before it is cut: half a secret is not recognised
+    ...(tagged.expectedMs ? { expectedMs: tagged.expectedMs } : {}),
+    ...(roleTag.role ? { role: roleTag.role } : {}),
+    // the prompt itself is not kept: only the task id and the worktree names found in it (a brief can hold things that do not belong in a state file)
+    task: taskRefOf(input.description, input.prompt),
+    ...(alsoTasks.length ? { alsoTasks } : {}),
+    ...(event.agent_id ? { parent: String(event.agent_id) } : {}),
+    worktrees: worktreesNamedIn(config, event, input.description, input.prompt),
+    model: launchModelOf(event),
+    rowKey,
+    at: new Date().toISOString(),
+    claimedBy: '',
+  };
 };
 
-// The launch this agent came from: the one PostToolUse already confirmed for it, else the oldest launch of this session
-// that no agent has claimed yet (same type first).
+const saveLaunch = (config, event) => {
+  const now = Date.now();
+  let rowKey = '';
+  updateLaunches(config, (launches) => {
+    for (const [id, launch] of Object.entries(launches)) if (!launch || now - Date.parse(launch.at) > (launch.claimedBy ? LAUNCH_KEEP_MS : LAUNCH_WAIT_MS)) delete launches[id];
+    rowKey = launchKeyOf(config, launches, event);
+    launches[event.tool_use_id] = launchOf(config, event, rowKey);
+  });
+  return rowKey;
+};
+
+// What is known of the launch this agent came from. The one PostToolUse already confirmed for it is certain. Else the start names only a
+// type, so the launch is taken when a single one fits: same session, same type, unclaimed, minutes old. When several fit (parallel
+// launches, or a refused one sent again) none is taken: the row gets what they all agree on, and settleAgents() finds the right one.
+// (Before, the oldest one was taken whatever its age: a refused launch gave its name and task to a later agent.)
 // confirmedOnly: take nothing on a guess (used for a stop whose start was never seen).
 const claimLaunch = (config, event, { confirmedOnly = false } = {}) => {
-  let claimed = null;
+  const unknown = describeLaunch(null, event.agent_type);
+  let known = unknown;
   updateLaunches(config, (launches) => {
     const confirmedKey = Object.keys(launches).find((key) => launches[key].confirmed && launches[key].claimedBy === event.agent_id);
-    if (confirmedKey) { claimed = launches[confirmedKey]; delete launches[confirmedKey]; return; }
+    if (confirmedKey) { known = describeLaunch(launches[confirmedKey], event.agent_type); delete launches[confirmedKey]; return; }
     if (confirmedOnly) return;
-    const waiting = Object.values(launches).filter((launch) => !launch.claimedBy && launch.session === (event.session_id || '')).sort((x, y) => x.at.localeCompare(y.at));
-    claimed = waiting.find((launch) => launch.agentType === event.agent_type) || waiting.find((launch) => !launch.agentType) || null;
-    if (claimed) claimed.claimedBy = event.agent_id;
+    const waiting = Object.values(launches).filter((launch) => !launch.claimedBy && launch.session === (event.session_id || '') && Date.now() - Date.parse(launch.at) <= LAUNCH_GUESS_MS);
+    const sameType = waiting.filter((launch) => launch.agentType === event.agent_type);
+    const fitting = sameType.length ? sameType : waiting.filter((launch) => !launch.agentType);
+    if (!fitting.length) return;
+    if (fitting.length === 1) fitting[0].claimedBy = event.agent_id;
+    const [first, ...others] = fitting.map((launch) => describeLaunch(launch, event.agent_type));
+    known = Object.fromEntries(Object.entries(first).map(([field, value]) => [field, others.every((other) => JSON.stringify(other[field]) === JSON.stringify(value)) ? value : unknown[field]]));
   });
-  return claimed;
+  return known;
+};
+
+// Where a row stands: its own task, or its parent's when another subagent started it and it names none (sideOf, lib/agent-tasks.js).
+const placeOf = (agents, { task, alsoTasks, parent }) => {
+  const above = tasksOf(rowOfAgent(agents, parent));
+  const under = above.length && (!task || above.includes(task)) ? task || above[0] : '';
+  return { task: task || under, ...(alsoTasks.length ? { alsoTasks } : {}), ...(parent ? { parentAgentId: parent } : {}), ...(under ? { sideOf: under } : {}) };
 };
 
 const readAgents = (config) => { try { return JSON.parse(fs.readFileSync(agentsFile(config), 'utf8')); } catch (e) { if (e.code === 'ENOENT') return {}; throw e; } };
@@ -271,7 +337,7 @@ const readAgents = (config) => { try { return JSON.parse(fs.readFileSync(agentsF
 const findRecordId = (agents, agentId) => Object.keys(agents).find((id) => agents[id] && agents[id].agentId === agentId) || '';
 
 // A finished agent that runs again (the coordinator continued it with SendMessage): the same row goes back to working,
-// with its name, task, role, model and note. As with `agentdesk agent`, the new run's clock starts now.
+// with its name, task, role, model and note. As with the CLI's `agent`, the new run's clock starts now.
 // A row that is already working is left as it is, so the two signals of one resume (PostToolUse(SendMessage) and the
 // second SubagentStart) count once. Returns whether the agent has a row at all.
 const resume = (config, agentId) => {
@@ -296,14 +362,14 @@ const agentTranscriptOf = (event) => {
 };
 
 const recordStart = (config, event, claimOptions) => {
-  const launch = claimLaunch(config, event, claimOptions);
-  const { description, task, role, model, worktrees, expectedMs, rowKey } = describeLaunch(launch, event.agent_type);
+  const known = claimLaunch(config, event, claimOptions);
+  const { description, task, role, model, worktrees, expectedMs, rowKey } = known;
   const now = new Date().toISOString();
   updateJson(agentsFile(config), (agents) => {
     if (findRecordId(agents, event.agent_id)) return;
     const id = recordIdOf(role, task, event.agent_type, event.agent_id, agents);
     const transcript = agentTranscriptOf(event);
-    agents[id] = { id, role, status: 'working', task, note: description, ...(model ? { model } : {}), ...(worktrees.length ? { worktrees } : {}), ...(expectedMs ? { expectedMs } : {}), ...(rowKey ? { rowKey } : {}), startedAt: now, updatedAt: now, agentId: event.agent_id, agentType: event.agent_type, session: event.session_id || '', ...(transcript ? { transcript } : {}), recordedBy: 'hook' };
+    agents[id] = { id, role, status: 'working', ...placeOf(agents, known), note: description, ...(model ? { model } : {}), ...(worktrees.length ? { worktrees } : {}), ...(expectedMs ? { expectedMs } : {}), ...(rowKey ? { rowKey } : {}), startedAt: now, updatedAt: now, agentId: event.agent_id, agentType: event.agent_type, session: event.session_id || '', ...(transcript ? { transcript } : {}), recordedBy: 'hook' };
   });
   // PostToolUse may have confirmed another launch for this agent while this start was guessing
   applyConfirmedLaunch(config, event.agent_id);
@@ -341,11 +407,12 @@ const recordStop = (config, event) => {
   // it must not take the oldest waiting launch, which belongs to an agent that is about to start (that once marked another
   // task's agent as done). Only a launch PostToolUse already confirmed for this very agent is used.
   if (!findRecordId(readAgents(config), event.agent_id)) recordStart(config, event, { confirmedOnly: true });
+  settleAgents(config, event.agent_id);
   // The agent's own transcript names the model it really ran on: that settles a launch that named none, whatever its type.
   const pending = pendingBackgroundTasks(agentTranscriptOf(event));
   if (pending > 0 && keepWaiting(config, event.agent_id, pending)) return;
   const ranOn = lastModelIn(event.agent_transcript_path);
-  finish(config, event.agent_id, 'done', { ...(ranOn ? { model: ranOn } : {}), ...(event.last_assistant_message ? { lastMessage: redact(clip(firstLine(event.last_assistant_message), MAX_LAST_MESSAGE)) } : {}) });
+  finish(config, event.agent_id, 'done', { ...(ranOn ? { model: ranOn } : {}), ...(event.last_assistant_message ? { lastMessage: clip(redact(firstLine(event.last_assistant_message)), MAX_LAST_MESSAGE) } : {}) });
 };
 
 // PostToolUse knows for certain which agent a launch became (tool_response.agentId). The launch is marked confirmed for
@@ -357,16 +424,23 @@ const confirmLaunch = (config, event) => {
   const agentId = event.tool_response && (event.tool_response.agentId || event.tool_response.agent_id);
   let known = false;
   updateLaunches(config, (launches) => {
+    // the launch expired while the call waited for its approval: made again from the same input, unless the row already has its own
+    if (!launches[event.tool_use_id] && agentId && event.tool_input && !rowOfAgent(readAgents(config), agentId)?.rowKey) {
+      launches[event.tool_use_id] = launchOf(config, event, rowKeyIn(event.tool_input.prompt) || rowKeyOf(event.tool_use_id));
+    }
     const launch = launches[event.tool_use_id];
     if (!launch) return;
     known = true;
     if (!agentId) { delete launches[event.tool_use_id]; return; }
     launch.claimedBy = agentId; launch.confirmed = true;
+    delete launch.settled;
     // a wrong guess: another launch that this agent had claimed is free again for the agent it really belongs to
     for (const other of Object.values(launches)) if (other !== launch && !other.confirmed && other.claimedBy === agentId) other.claimedBy = '';
   });
   if (!known || !agentId) return;
   const hasRow = applyConfirmedLaunch(config, agentId);
+  // It ran and ended with no start or stop event (some agent types): nothing will take this launch.
+  if (!hasRow && event.tool_response.status === 'completed') updateLaunches(config, (launches) => { delete launches[event.tool_use_id]; });
   // A foreground agent is finished when its tool call returns; a background one ("async_launched") finishes at SubagentStop.
   if (hasRow && event.tool_response.status === 'completed') {
     // "completed" is also what the platform reports when the agent's turn ended with its own background job still running
@@ -377,7 +451,7 @@ const confirmLaunch = (config, event) => {
   }
 };
 
-const LAUNCH_FIELDS = ['role', 'task', 'note', 'model', 'worktrees', 'expectedMs', 'rowKey'];
+const LAUNCH_FIELDS = ['role', 'task', 'note', 'model', 'worktrees', 'expectedMs', 'rowKey', 'parentAgentId'];
 const sameLaunchFields = (row, corrected) => LAUNCH_FIELDS.every((field) => JSON.stringify(row[field] ?? null) === JSON.stringify(corrected[field] ?? null));
 
 // The launch PostToolUse confirmed for this agent, applied to its row when the row exists (then the launch is used up).
@@ -392,19 +466,75 @@ const applyConfirmedLaunch = (config, agentId) => {
     if (!id) return;
     hasRow = true;
     if (!launch) return;
-    const { description, task, role, model, worktrees, expectedMs, rowKey } = describeLaunch(launch, launch.agentType);
+    const known = describeLaunch(launch, launch.agentType);
+    const { description, task, role, model, worktrees, expectedMs, rowKey } = known;
     if (agents[id].recordedBy !== 'hook') return;
-    // the wrongly guessed launch's model, worktrees and expected time go with it
-    const { model: _model, worktrees: _worktrees, expectedMs: _expectedMs, rowKey: _rowKey, ...own } = agents[id];
-    const corrected = { ...own, role, task, note: description, ...(model ? { model } : {}), ...(worktrees.length ? { worktrees } : {}), ...(expectedMs ? { expectedMs } : {}), ...(rowKey ? { rowKey } : {}) };
+    // the wrongly guessed launch's model, worktrees, expected time, further tasks and parent go with it; on a row that had no launch, the
+    // further tasks were given by hand (agent.js --add-task) and stay
+    const { model: _model, worktrees: _worktrees, expectedMs: _expectedMs, rowKey: guessed, alsoTasks: _alsoTasks, parentAgentId: _parent, sideOf: _sideOf, ...own } = agents[id];
+    const alsoTasks = alsoTasksOf({ task, alsoTasks: [...known.alsoTasks, ...(guessed ? [] : alsoTasksOf(agents[id]))] });
+    const corrected = { ...own, role, ...placeOf(agents, { ...known, alsoTasks }), note: description, ...(model ? { model } : {}), ...(worktrees.length ? { worktrees } : {}), ...(expectedMs ? { expectedMs } : {}), ...(rowKey ? { rowKey } : {}) };
     // (0.2.42) not the note alone: two launches with the same description ("TASK-5 review") can differ in model, task or worktrees
     if (sameLaunchFields(agents[id], corrected)) return;
     const correctedId = recordIdOf(role, task, corrected.agentType, agentId, agents);
     delete agents[id];
     agents[correctedId] = { ...corrected, id: correctedId };
   });
-  if (hasRow && launch) updateLaunches(config, (launches) => { for (const [key, entry] of Object.entries(launches)) if (entry.confirmed && entry.claimedBy === agentId) delete launches[key]; });
+  if (hasRow && launch) updateLaunches(config, (launches) => { for (const [key, entry] of Object.entries(launches)) if (entry.confirmed && !entry.settled && entry.claimedBy === agentId) delete launches[key]; });
   return hasRow;
+};
+
+// A row that started with no certain launch (several fitted, or one was taken as the only one that did) gets the right one from what
+// Claude Code writes beside the agent's transcript moments after the start: agent-<id>.meta.json names the tool_use_id, and the
+// transcript opens with the prompt, which holds the row key. Neither file is documented, so nothing depends on them: without them
+// PostToolUse settles the row when the call answers. Run by the agent's stop, the server's sweep and agent.js --row.
+const HEAD_BYTES = 512 * 1024;
+const readHead = (file) => {
+  const fd = fs.openSync(file, 'r');
+  try { const buffer = Buffer.alloc(HEAD_BYTES); return buffer.toString('utf8', 0, fs.readSync(fd, buffer, 0, HEAD_BYTES, 0)); } finally { fs.closeSync(fd); }
+};
+const promptKeyIn = (transcript) => {
+  let key = '';
+  for (const line of readHead(transcript).split('\n')) {
+    let entry = null;
+    try { entry = JSON.parse(line); } catch { continue; }
+    if (entry?.type === 'assistant') break; // the prompt comes before the agent's first turn
+    const content = entry?.type === 'user' && entry.message ? entry.message.content : '';
+    key = rowKeyIn(Array.isArray(content) ? content.map((block) => block?.text || '').join('\n') : content) || key;
+  }
+  return key;
+};
+const launchIdOf = (row, launches) => {
+  const transcript = String(row.transcript || '');
+  if (!transcript.endsWith('.jsonl')) return '';
+  try {
+    const { toolUseId } = JSON.parse(fs.readFileSync(transcript.replace(/\.jsonl$/, '.meta.json'), 'utf8'));
+    if (toolUseId) return Object.hasOwn(launches, toolUseId) ? toolUseId : '';
+  } catch { /* not written yet, or another version of Claude Code */ }
+  if (row.agentType === FORK_TYPE) return ''; // its transcript opens with its parent's prompt
+  try { const key = promptKeyIn(transcript); return (key && Object.keys(launches).find((id) => launches[id].rowKey === key)) || ''; } catch { return ''; }
+};
+const settleAgents = (config, onlyAgentId = '') => {
+  let agents = {}; let launches = {};
+  try { agents = readAgents(config); launches = JSON.parse(fs.readFileSync(launchesFile(config), 'utf8')); } catch { return []; }
+  const settled = [];
+  for (const row of Object.values(agents)) {
+    if (!row || !row.agentId || row.recordedBy !== 'hook' || row.status !== 'working' || (onlyAgentId && row.agentId !== onlyAgentId)) continue;
+    const own = Object.values(launches).filter((launch) => launch && launch.claimedBy === row.agentId);
+    if (own.some((launch) => launch.confirmed) || (row.rowKey && !own.length)) continue; // already certain
+    const id = launchIdOf(row, launches);
+    if (!id) continue;
+    let done = false;
+    updateLaunches(config, (current) => {
+      if (!current[id] || current[id].confirmed) return;
+      for (const other of Object.values(current)) if (other.claimedBy === row.agentId) other.claimedBy = '';
+      // settled: kept until its PostToolUse, which still has to say whether the call failed
+      Object.assign(current[id], { claimedBy: row.agentId, confirmed: true, settled: true });
+      done = true;
+    });
+    if (done && applyConfirmedLaunch(config, row.agentId)) settled.push(row.agentId);
+  }
+  return settled;
 };
 
 // SendMessage answers in one of two ways: "queued for delivery" (the agent is still running: nothing to record), or
@@ -431,8 +561,9 @@ const recordResume = (config, event) => {
 // resume(); a handback therefore never closes a later run for good.
 const recordHandback = (config, event) => {
   if (!event.agent_id) return;
+  settleAgents(config, event.agent_id);
   const message = event.tool_input && event.tool_input.message;
-  finish(config, event.agent_id, 'done', message ? { lastMessage: redact(clip(firstLine(message), MAX_LAST_MESSAGE)) } : {});
+  finish(config, event.agent_id, 'done', message ? { lastMessage: clip(redact(firstLine(message)), MAX_LAST_MESSAGE) } : {});
 };
 
 const recordTaskStop = (config, event) => {
@@ -463,38 +594,79 @@ const plainName = (name) => String(name).replace(/[\u0000-\u001f\u007f"'`\\<>]/g
 
 // The owner follows the page: in the desktop app it can sit beside the chat. A hook cannot open the pane, so the session is asked to.
 const browserPaneNote = (config) => {
-  const entry = findLaunchEntry(config);
+  const entry = config.bound ? '' : findLaunchEntry(config); // a bound session's folder has another project's launch.json
   const how = entry ? `preview_start with name "${entry}" (an entry in .claude/launch.json that attaches to the running server), or with url ${monitorUrl(config.port)}` : `preview_start with url ${monitorUrl(config.port)}`;
   return `Once the server is running: if this session runs in the Claude desktop app (the built-in Browser pane tool preview_start is available), open the monitor in that pane now so the owner sees it beside the chat: ${how}. Do it once per session, and do not start a server through the pane. In a terminal session there is no pane: just tell the owner the URL.`;
 };
 
 // Told to the coordinator at session start (and again after a compaction, when the watcher is gone).
-const sessionContext = (config, serverUp) => [
-  `This project has a coordinator monitor: "${plainName(config.name)}" on http://127.0.0.1:${config.port} (state: ${config.stateDir}).`,
+const boundNote = (config) => `This session is bound to the coordinator monitor "${plainName(config.name)}" on http://127.0.0.1:${config.port} (project: ${shownPath(config.root)}, state: ${shownPath(config.stateDir)}), because the user asked for it; the monitor of the folder it is open in is not used. Everything of this session goes to the bound one: agents, cards, clicks, the end-of-turn check, the MCP tools and the AgentDesk command. Run \`backlog\` commands in ${shownPath(config.repo)}. Only when the user asks: \`${cliCommand('unbind')}\` goes back to the folder's monitor.`;
+// After /clear or a branch the same window is a new session, and a binding belongs to one session.
+const leftBinding = (event) => {
+  const before = noteProcess(process.env.CLAUDE_PID, event.session_id);
+  keepRecords(event.session_id);
+  if (!before || !['clear', 'fork'].includes(event.source)) return '';
+  try {
+    const old = readBinding(before);
+    const now = readBinding(event.session_id);
+    return old && old.config && !now ? `The session in this window before this one was bound to the monitor of ${shownPath(old.root)}. This is a new session and is not bound: if the user still wants that monitor here, ask, then run \`${cliCommand(`bind ${shownPath(old.root)}`)}\`.` : '';
+  } catch { return ''; }
+};
+
+const sessionContext = (config, serverUp, oldServer = '', left = '') => [
+  config.bound ? boundNote(config) : `This project has a coordinator monitor: "${plainName(config.name)}" on http://127.0.0.1:${config.port} (state: ${config.stateDir}).`,
+  ...(left ? [left] : []),
   ...(serverUp ? [] : [`Its server is NOT running right now (nothing listens on port ${config.port}): start it with /agentdesk:start before relying on the page.`]),
+  ...(oldServer ? [oldServer] : []),
   'Subagents are recorded on it automatically by the AgentDesk plugin; do not record them by hand.',
   'You are the coordinator: give code, tests, docs, investigations and mockups to subagents (description starting with TASK-n, with a model) instead of doing them yourself, because direct work is not recorded and the monitor looks idle; the project\'s CLAUDE.md wins.',
-  'If it is not running, start it with /agentdesk:start. Arm the button watcher now: run `agentdesk watch --once` with Bash run_in_background: true (not the Monitor tool, which stops it after 30 minutes). It exits after each batch of clicks, which notifies you: pick the requests, then run it in the background again. It does not survive a new session or a compaction. The plugin checks this for you: when no watcher is alive, or a click is still pending, or you ask the owner a question with no card, it says so at your next prompt or at the end of your turn.',
+  `If it is not running, start it with /agentdesk:start. Arm the button watcher now: run \`${cliCommand('watch --once')}\` with Bash run_in_background: true (not the Monitor tool, which stops it after 30 minutes). It exits after each batch of clicks, which notifies you: pick the requests, then run it in the background again. It does not survive a new session or a compaction. The plugin checks this for you: when no watcher is alive, or a click is still pending, or you ask the owner a question with no card, it says so at your next prompt or at the end of your turn.`,
   ...(config.openInBrowser ? [browserPaneNote(config)] : []),
-  'Use the AgentDesk MCP tools (or the `agentdesk` command) for feed lines, cards, closing requests and deploy records. A question to the owner goes on a card only: in chat name the card in one line, do not repeat the question. An optional offer ("if you like, I can …") is a card too, and work left for later is a backlog task in the same turn: what stays only in the chat is forgotten. Coordinator procedure: the agentdesk:coordinator skill.',
+  ...(isTakeoverPending(config) ? [TAKEOVER_NOTE] : []),
+  `The AgentDesk command is \`${cliCommand('<command>')}\`, run from ${config.bound ? 'any folder in this session' : 'the project'}; there is no \`agentdesk\` on the PATH, so where this project's notes say \`agentdesk <command>\`, run that instead with the same arguments.`,
+  'Use the AgentDesk MCP tools (or that command) for feed lines, cards, closing requests and deploy records. A question to the owner goes on a card only: in chat name the card in one line, do not repeat the question. An optional offer ("if you like, I can …") is a card too, and work left for later, or a fault found outside the task, is a backlog task in the same turn: what stays only in the chat is forgotten. Start a recorded task that needs no decision from the owner as soon as nothing blocks it, without waiting to be told. A push, a change to anything public and a permanent deletion need the owner\'s typed words in the chat, not a click, unless CLAUDE.md allows them. Coordinator procedure: the agentdesk:coordinator skill.',
 ].join(' ');
+
+// Where an event is recorded. An agent or a launch this session started before it was bound to another monitor, or before that was undone,
+// has its row on the monitor of that time: its end must close that row, not make a second one here.
+const agentIdOf = (event) => { // the agent the event is about, not the one that made the call (agent_id of a tool event)
+  const response = event.tool_response || {};
+  if (event.tool_name === MESSAGE_TOOL) return resumedAgentOf(event.tool_response);
+  if (event.tool_name === STOP_TOOL) return String((event.tool_input && event.tool_input.task_id) || '');
+  return String((AGENT_TOOLS.includes(event.tool_name) ? response.agentId || response.agent_id : event.agent_id) || '');
+};
+const knows = (config, event) => {
+  const read = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')) || {}; } catch { return {}; } };
+  const agentId = agentIdOf(event);
+  if (agentId && findRecordId(read(agentsFile(config)), agentId)) return true;
+  const launches = read(launchesFile(config));
+  return Boolean(event.tool_use_id && launches[event.tool_use_id]);
+};
+const monitorOf = (config, event, options) => {
+  if (['SessionStart', 'PreToolUse'].includes(event.hook_event_name)) return config;
+  const others = otherMonitors(config, options);
+  return others.length && !knows(config, event) ? others.find((other) => knows(other, event)) || config : config;
+};
 
 const isAgentTool = (event) => AGENT_TOOLS.includes(event.tool_name);
 
 const HANDLERS = {
-  SessionStart: async (config, event) => {
+  SessionStart: async (config, event, left) => {
     if (event.agent_id) return; // only the main session coordinates
     const serverUp = await serverListening(config.port);
-    process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: sessionContext(config, serverUp) } }));
+    let oldServer = '';
+    // Its own failure must not take the rest of the text with it.
+    try { if (serverUp) oldServer = await staleServerNote(config, event.session_id || 'session'); } catch (error) { logFailure(config, 'SessionStart', error); }
+    process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: sessionContext(config, serverUp, oldServer, left) } }));
   },
   // (0.2.43) The launch is saved first: the prompt changes only when its row key is on record. No permissionDecision is given,
   // so the call goes through the session's own permission rules as before; only the input changes.
   PreToolUse: (config, event) => {
     if (!isAgentTool(event) || !event.tool_use_id) return;
-    saveLaunch(config, event);
+    const rowKey = saveLaunch(config, event);
     const input = event.tool_input;
     if (!input || typeof input !== 'object' || typeof input.prompt !== 'string') return;
-    process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', updatedInput: withRowKey(input, rowKeyOf(event.tool_use_id)) } }));
+    process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', updatedInput: withRowKey(input, rowKey) } }));
   },
   PostToolUse: (config, event) => {
     if (isAgentTool(event) && event.tool_use_id) confirmLaunch(config, event);
@@ -526,7 +698,9 @@ const main = async () => {
     eventName = String(event.hook_event_name || '');
     const handler = HANDLERS[eventName];
     if (!handler) return;
-    try { config = loadConfigIfPresent({ cwd: event.cwd || process.cwd(), env: process.env, forHook: true }); }
+    const left = eventName === 'SessionStart' && !event.agent_id ? leftBinding(event) : '';
+    const options = { cwd: event.cwd || process.cwd(), env: process.env, forHook: true, session: event.session_id };
+    try { config = loadConfigIfPresent(options); }
     catch (error) {
       if (!isBrokenConfig(error)) throw error;
       // (0.2.42) the file names the state folder, so hooks.log cannot be found: say it on stderr, and tell the session as it starts
@@ -534,9 +708,18 @@ const main = async () => {
       if (eventName === 'SessionStart' && !event.agent_id) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: brokenConfigText(error) } }));
       return;
     }
-    if (!config) return; // not a monitored project
-    await handler(config, event);
+    if (!config) { // not a monitored project
+      if (left) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: left } }));
+      return;
+    }
+    if (config.bound && eventName === 'PreToolUse') { // an agent is about to start: the janitor of the session's folder must know of it
+      const folder = loadConfigIfPresent({ ...options, ignoreBinding: true });
+      if (folder) noteFolder(event.session_id, folder.file);
+    }
+    config = monitorOf(config, event, options);
+    await handler(config, event, left);
   } catch (error) { logFailure(config, eventName, error); }
 };
 
-main().finally(() => { process.exitCode = 0; });
+if (require.main === module) main().finally(() => { process.exitCode = 0; });
+else module.exports = { settleAgents };

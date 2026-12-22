@@ -34,11 +34,36 @@ const ownWords = (sentence) => fold(sentence.replace(/`[^`\n]*`/g, ' code ').rep
 
 const unlisted = (sentence) => sentence.replace(/^- /, '').slice(0, MAX_CHARS);
 
+// The clauses the text between two positions lies in.
+const clausesAround = (text, marks, from, to) => {
+  const before = marks.filter((mark) => mark.end <= from).pop();
+  const after = marks.find((mark) => mark.start >= to);
+  return text.slice(before ? before.end : 0, after ? after.start : text.length);
+};
+const MAX_TRIES = 50; // places looked at in one sentence
+
+// Whether the pattern finds an ask that its own clause does not deny ("nothing is needed from you").
+const asksWith = (pattern, text, marks) => {
+  const search = new RegExp(pattern.source, `${pattern.flags}g`);
+  for (let tries = 0; tries < MAX_TRIES; tries++) {
+    const found = search.exec(text);
+    if (!found) return false;
+    const from = found.index + found[0].search(/[\p{L}\p{N}]/u); // the match can begin with the comma before its clause
+    if (!D.DENIED.test(clausesAround(text, marks, from, found.index + found[0].length))) return true;
+    search.lastIndex = from + 1;
+  }
+  return false;
+};
+
+const partKindOf = (part) => {
+  if (D.LATER.test(part)) return '';
+  const marks = [...part.matchAll(D.CLAUSE_MARK)].map((mark) => ({ start: mark.index, end: mark.index + mark[0].length }));
+  if (asksWith(D.WAITS, part, marks) || (D.OWED_HEAD.test(part) && !D.DENIED.test(part))) return 'waits';
+  return asksWith(D.OFFERS, part, marks) && !isHowTo(part) ? 'offer' : '';
+};
 const askKindOf = (sentence) => {
-  const own = ownWords(sentence).replace(D.NARRATED, '');
-  if (D.NOT_NOW.test(own)) return '';
-  if (D.WAITS.test(own) || D.OWED_HEAD.test(own)) return 'waits';
-  return D.OFFERS.test(own) && !isHowTo(own) ? 'offer' : '';
+  const kinds = ownWords(sentence).replace(D.NARRATED, '').replace(D.COORDINATOR_WAITS, '').split(D.PART_MARK).map((part) => partKindOf(part.trimStart()));
+  return ['waits', 'offer'].find((kind) => kinds.includes(kind)) || '';
 };
 
 // [{ kind: waits | offer, text, phrase }]; phrase: the words the owner is told to type, '' when none.

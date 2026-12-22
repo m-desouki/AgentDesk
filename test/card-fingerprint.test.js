@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const net = require('net');
 const path = require('path');
-const { makeProject, startScript, waitFor, tmpDir, pageCookie } = require('./helpers');
+const { makeProject, runScript, startScript, waitFor, tmpDir, pageCookie } = require('./helpers');
 
 const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 const decisionFile = (n, title = `Pick one ${n}`) => `---\nid: decision-${n}\ntitle: ${title}\ndate: '2026-11-19'\nstatus: proposed\n---\n\nbody\n`;
@@ -92,4 +92,45 @@ test('a click with no fingerprint (a page from before) is refused with "reload t
   assert.deepEqual(await s.click({ type: 'decide', target: 'decision-1', choice: 'accepted', fp: 'nothex' }), [400, 'invalid fp']);
   assert.deepEqual(await s.click({ type: 'start_task', target: 'TASK-1', fp: '0123456789abcdef' }), [400, 'invalid fp'], 'only card clicks take one');
   assert.deepEqual(s.requests(), []);
+});
+
+test('"All" is taken only on a card whose options can be combined; the flag is part of the card', async (t) => {
+  const s = await boot(t);
+  const card = (n) => s.state().then((st) => st.decisions.find((d) => d.id === `decision-${n}`));
+  const write = (combinable) => fs.writeFileSync(s.detailsFile, JSON.stringify(Object.fromEntries([1, 2].map((n) => [`decision-${n}`, { summary: 'which one', options: [{ label: 'A', effect: 'ship A' }, { label: 'B', effect: 'ship B' }], ...(combinable === undefined ? {} : { combinable }) }]))));
+  const all = (fp, n = 1) => s.click({ type: 'decide', target: `decision-${n}`, choice: 'accepted', note: 'All: A, B', fp });
+
+  const plain = await card(1);
+  assert.equal('combinable' in plain, false, 'a card from before the flag has none');
+  assert.deepEqual(await all(plain.fp), [400, 'pick one option']);
+  write('yes');
+  assert.deepEqual(await all(await s.fpOf('decision-1')), [400, 'pick one option'], 'only true counts');
+  assert.deepEqual(s.requests(), [], 'nothing recorded');
+
+  write(true);
+  assert.deepEqual(await all(plain.fp), [400, 'card changed'], 'the page has to show the card again first');
+  const open = await waitFor(async () => { const now = await card(1); return now.combinable && now; }, { what: 'the flag in the state' });
+  assert.notEqual(open.fp, plain.fp);
+  assert.deepEqual(await all(open.fp), [200, undefined]);
+  assert.equal(s.requests().at(-1).note, 'All: A, B');
+
+  // taken back: a click from a page that still shows "All" is refused, one option goes through
+  const seen = await s.fpOf('decision-2');
+  write(false);
+  assert.deepEqual(await all(seen, 2), [400, 'card changed']);
+  const fresh = await waitFor(async () => { const fp = await s.fpOf('decision-2'); return fp !== seen && fp; }, { what: 'the flag to leave the state' });
+  assert.deepEqual(await all(fresh, 2), [400, 'pick one option']);
+  assert.deepEqual(await s.click({ type: 'decide', target: 'decision-2', choice: 'accepted', note: 'B', fp: fresh }), [200, undefined]);
+});
+
+test('card.js stores the flag beside the options: only a real true, and an explanation written again without it drops it', () => {
+  const project = makeProject({ withGit: true });
+  const saved = () => JSON.parse(fs.readFileSync(path.join(project.stateDir, 'details.json'), 'utf8'))['decision-1'];
+  const details = (extra) => runScript(project, 'card.js', ['details', JSON.stringify({ id: 'decision-1', summary: 's', options: [{ label: 'A' }, { label: 'B' }], ...extra })]);
+  assert.equal(details({ combinable: true }).status, 0);
+  assert.equal(saved().combinable, true);
+  for (const extra of [{}, { combinable: false }]) { assert.equal(details(extra).status, 0); assert.equal('combinable' in saved(), false); }
+  const wrong = details({ combinable: 'yes' });
+  assert.equal(wrong.status, 1);
+  assert.match(wrong.stderr, /"combinable" must be true or false/);
 });

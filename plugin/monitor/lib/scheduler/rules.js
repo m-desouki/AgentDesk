@@ -1,94 +1,32 @@
-// The owner's rules for the scheduler: which models an item may use, the weights, the labels the
-// coordinator puts on backlog tasks, and the defaults when a label is missing. Pure functions, no I/O.
+// What the scheduler reads from a backlog task: its priority and the labels the coordinator puts on it, with the defaults when one
+// is missing. Pure functions, no I/O. Which model does the work is not decided here: that is the coordinator's table (SKILL.md).
 
-// Work classes (label `class:<name>`) and the models each may use, in the owner's order of preference. Fable appears only
-// where the project's rules allow it: brand and identity visuals and big new designs, security/admin reviews, hard builds, and the
-// Fable agent that designed a screen building it. A small tweak after Fable is never Fable again.
-const CLASS_MODELS = {
-  mechanical: ['haiku'],
-  normal: ['sonnet'],
-  tweak: ['sonnet'],
-  big: ['opus', 'sonnet'],
-  design: ['fable', 'opus'],
-  security: ['fable', 'opus'],
-  hard: ['fable', 'opus'],
-  'fable-followup': ['fable'],
-};
-const DEFAULT_CLASS = 'normal';
-// Reviews: a security/admin/permissions class gets Fable or Opus, a hard build Opus or Sonnet, everything else Sonnet.
-const REVIEW_MODELS = { security: ['fable', 'opus'], hard: ['opus', 'sonnet'] };
-const DEFAULT_REVIEW_MODELS = ['sonnet'];
-// A fix after a failed gate or review: a fresh agent, never a resumed Fable one.
-const FIX_MODELS = { big: ['opus', 'sonnet'], hard: ['opus', 'sonnet'], security: ['opus', 'sonnet'], mechanical: ['haiku', 'sonnet'] };
-const DEFAULT_FIX_MODELS = ['sonnet'];
+// The agents that use the most of the plan and of the machine: shown as room ("2 of 3"), never a limit.
 const HEAVY_MODELS = new Set(['opus', 'fable']);
-// The only classes in which Fable may ever be suggested (owner rule). solve.checkPlan asserts it independently of CLASS_MODELS,
-// so a change to the model lists alone cannot let Fable out; learning never touches either.
-const FABLE_CLASSES = Object.freeze(['design', 'security', 'hard', 'fable-followup']);
-
-const PRIORITY_WEIGHT = { high: 4, medium: 2, low: 1 };
+const PRIORITIES = ['high', 'medium', 'low']; // in order
 const DEFAULT_PRIORITY = 'medium';
-const OWNER_WAIT_FACTOR = 2;
-
-// File areas (label `area:<name>`). Free text is accepted; these are the names the coordinator should use.
-const KNOWN_AREAS = ['public-ui', 'admin', 'search', 'data', 'monitor', 'tests', 'docs'];
 
 const LABEL = {
-  ownerWait: 'owner-wait', // the owner waits for the result: weight x2
-  hold: 'hold', // held merge (it would change an earlier owner decision): never merged or deployed
+  hold: 'hold', // held merge (it would change an earlier owner decision): never listed as ready to merge or deploy
   needsDecision: 'needs-decision', // waits on the owner: nothing starts
-  visual: 'visual', // a visual change: the mockup comes first
-  mockupOk: 'mockup-ok', // the owner chose the mockup: the build may start
 };
 
-const labelValue = (labels, prefix) => {
-  for (const raw of labels || []) {
-    const label = String(raw).trim().toLowerCase();
-    if (label.startsWith(`${prefix}:`)) return label.slice(prefix.length + 1).trim();
-  }
-  return '';
-};
-const hasLabel = (labels, name) => (labels || []).some((l) => String(l).trim().toLowerCase() === name);
+const labelsOf = (task) => ((task && task.labels) || []).map((label) => String(label).trim().toLowerCase());
+const hasLabel = (task, name) => labelsOf(task).includes(name);
 
 // Backlog writes priority as a front-matter field; a `priority:<p>` label is read too.
 const priorityOf = (task) => {
   const field = String((task && task.priority) || '').trim().toLowerCase();
-  if (PRIORITY_WEIGHT[field]) return { value: field, source: 'field' };
-  const label = labelValue(task && task.labels, 'priority');
-  if (PRIORITY_WEIGHT[label]) return { value: label, source: 'label' };
-  return { value: DEFAULT_PRIORITY, source: 'default' };
-};
-const classOf = (task) => {
-  const label = labelValue(task && task.labels, 'class');
-  if (CLASS_MODELS[label]) return { value: label, source: 'label' };
-  return { value: DEFAULT_CLASS, source: 'default' };
-};
-const areasOf = (task) => {
-  const out = [];
-  for (const raw of (task && task.labels) || []) {
-    const label = String(raw).trim().toLowerCase();
-    if (label.startsWith('area:')) out.push(...label.slice(5).split(/[,+]/).map((a) => a.trim()).filter(Boolean));
-  }
-  return [...new Set(out)];
+  if (PRIORITIES.includes(field)) return field;
+  const label = labelsOf(task).find((l) => l.startsWith('priority:'));
+  const value = label ? label.slice('priority:'.length).trim() : '';
+  return PRIORITIES.includes(value) ? value : DEFAULT_PRIORITY;
 };
 
-// The models an action may use for a class, in order of preference. [null]: the action runs no model.
-const modelsFor = (action, cls) => {
-  if (action === 'start-review') return REVIEW_MODELS[cls] || DEFAULT_REVIEW_MODELS;
-  if (action === 'start-fix') return FIX_MODELS[cls] || DEFAULT_FIX_MODELS;
-  if (action === 'start-build' || action === 'start-mockup') return CLASS_MODELS[cls] || CLASS_MODELS[DEFAULT_CLASS];
-  return [null];
-};
-const fableAllowed = (action, cls) => modelsFor(action, cls).includes('fable');
+// `area:<name>`, or several in one label (`area:search+admin`). Free text.
+const areasOf = (task) => [...new Set(labelsOf(task).filter((l) => l.startsWith('area:')).flatMap((l) => l.slice('area:'.length).split(/[,+]/)).map((a) => a.trim()).filter(Boolean))];
 
 // Model names from agents.json / usage ("claude-opus-5-5", "opus", "Fable") as one short name.
-const shortModel = (name) => {
-  const s = String(name || '').toLowerCase();
-  for (const m of ['haiku', 'sonnet', 'opus', 'fable']) if (s.includes(m)) return m;
-  return '';
-};
+const shortModel = (name) => ['haiku', 'sonnet', 'opus', 'fable'].find((m) => String(name || '').toLowerCase().includes(m)) || '';
 
-module.exports = {
-  CLASS_MODELS, DEFAULT_CLASS, HEAVY_MODELS, FABLE_CLASSES, PRIORITY_WEIGHT, DEFAULT_PRIORITY, OWNER_WAIT_FACTOR, KNOWN_AREAS, LABEL,
-  labelValue, hasLabel, priorityOf, classOf, areasOf, modelsFor, fableAllowed, shortModel,
-};
+module.exports = { HEAVY_MODELS, PRIORITIES, DEFAULT_PRIORITY, LABEL, hasLabel, priorityOf, areasOf, shortModel };

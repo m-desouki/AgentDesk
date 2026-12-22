@@ -4,7 +4,7 @@
 // deploys and gates that do not show on the monitor.
 //
 //   UserPromptSubmit  adds to the coordinator's context: the owner's clicks still pending in requests.jsonl, and a warning
-//                     when no button watcher is alive (no heartbeat from `agentdesk watch`, streaming or --once, for 2 minutes,
+//                     when no button watcher is alive (no heartbeat from the CLI's `watch`, streaming or --once, for 2 minutes,
 //                     and no normal --once exit in the last 2 minutes; at most once per 30 minutes a session), and
 //                     (0.2.43) one line when <state>/logs/hooks.log has error lines this session was not told yet: how many,
 //                     and the newest, masked and cut short (lib/hooks-log-health.js; each line once, only new bytes are read).
@@ -13,7 +13,8 @@
 //                       - a click is still pending (each request id blocks once, ever); a click younger than
 //                         FRESH_CLICK_MS is left to the watcher while one is alive or in its exit grace (it picks a
 //                         click within seconds, so blocking on it only raced the watcher);
-//                       - no button watcher is alive while the monitor server runs (at most once per 30 minutes a session);
+//                       - no button watcher is alive while the monitor server runs (at most once per 30 minutes a session; not in a
+//                         turn that is only /agentdesk:status or /agentdesk:stop: the first only reads, the second turns it off);
 //                       - the last message asks the owner a question (a line ending in ? or the Arabic question mark, or an
 //                         AskUserQuestion call) and no decision / user-action card was created in this turn, and no card
 //                         covers it (each question once; lib/question-cards.js cardCovers: same title, a quoted phrase in a
@@ -36,6 +37,7 @@
 //                     reminder that the main session only coordinates, at most once per 30 minutes a session. Never blocks. Off with
 //                     "dispatchReminder": false.
 //
+// In a session the user bound to another monitor (lib/session-binding.js) all of this is about that monitor, not the folder's.
 // Only in projects with .claude/monitor.json, only in the main session. AGENTDESK_SESSION_GUARD=0 turns the reminders off
 // (job rows are still recorded). Silent when there is nothing to say; every failure goes to <state>/logs/hooks.log and the
 // exit code is always 0.
@@ -43,8 +45,9 @@ const crypto = require('crypto');
 const fs = require('fs');
 const net = require('net');
 const path = require('path');
-const { loadConfigIfPresent } = require('../monitor/lib/config');
+const { loadConfigIfPresent, otherMonitors } = require('../monitor/lib/config');
 const { isBrokenConfig, brokenConfigText, reportBrokenConfig } = require('../monitor/lib/config-broken');
+const { cliCommand } = require('../monitor/lib/cli-command');
 const { updateJson } = require('../monitor/lib/safe-write');
 const { ageHours } = require('../monitor/lib/open-requests');
 const { verdictLine } = require('../monitor/lib/watch-verdict');
@@ -65,9 +68,9 @@ const NUDGE_EVERY_MS = 30 * 60 * 1000;
 const FRESH_CLICK_MS = 20 * 1000;
 const KEEP_NUDGES_MS = 14 * 24 * 3600 * 1000;
 const KEEP_QUESTIONS = 30;
-const WATCH_HOW = 'run `agentdesk watch --once` (or `node <plugin>/monitor/watch-buttons.js --once`) with Bash run_in_background: true; it exits after each batch of clicks, so run it again after picking them';
+const WATCH_HOW = `run \`${cliCommand('watch --once')}\` with Bash run_in_background: true; it exits after each batch of clicks, so run it again after picking them`;
 
-const readStdin = () => { try { return fs.readFileSync(0, 'utf8'); } catch { return ''; } };
+const readStdin = () => { try { return fs.readFileSync(0).toString('utf8'); } catch { return ''; } };
 const readJson = (file, fallback) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; } };
 
 // ---- the owner's pending clicks ------------------------------------------------------------------------------------------
@@ -116,7 +119,10 @@ const pendingText = (lines, total) => [
 ].join('\n');
 
 // ---- the button watcher --------------------------------------------------------------------------------------------------
-const watcherText = (status) => `The button watcher is NOT running (${status.ageMs === null ? 'no heartbeat from `agentdesk watch`' : `last heartbeat ${Math.round(status.ageMs / 60000)} min ago`}), so the owner's clicks on the monitor are not reaching you. Re-arm it now: ${WATCH_HOW}.`;
+const watcherText = (status) => `The button watcher is NOT running (${status.ageMs === null ? 'no heartbeat from it' : `last heartbeat ${Math.round(status.ageMs / 60000)} min ago`}), so the owner's clicks on the monitor are not reaching you. Re-arm it now: ${WATCH_HOW}.`;
+
+// These two commands ask for one answer, not for a watcher; the next turn is checked as always.
+const NO_WATCHER_NEEDED = /^\/agentdesk:(?:status|stop)$/;
 
 const serverListening = (port) => new Promise((resolve) => {
   const socket = net.connect({ host: '127.0.0.1', port });
@@ -137,6 +143,7 @@ const WRAP_UP_TOOL = /(?:^|__)wrap_up$/;
 // explains it (0.2.51). A title that asks the owner for permission or a choice stays a question (titleAsksOwner), and so does
 // one that is the last line of the message.
 const MAX_LINE = 2000; // only the end of a longer line is read: the question mark is there
+const MAX_UNDER_TITLE = 60; // lines read under a title: enough for the options of a choice, and thousands of titles stay fast
 const QUOTED_SPANS = /«[^«»\n]*»|“[^“”\n]*”|"[^"\n]*"|`[^`\n]*`/g;
 const HEADING = /^(?:(?:[-*+]|\p{Nd}+[.)])\s+)?#{1,6}\s/u;
 const BOLD_LINE = /^(?:(?:[-*+]|\p{Nd}+[.)])\s+)?(?:\*\*(?:[^*]|\*(?!\*))+\*\*|__(?:[^_]|_(?!_))+__)\s*:?$/u;
@@ -147,7 +154,7 @@ const questionLineOf = (text) => {
   const lastFilled = lines.reduce((last, line, at) => (line ? at : last), -1);
   for (const [at, line] of lines.entries()) {
     if (!line || line.startsWith('>') || line.startsWith('|') || line === '~~~') continue;
-    if (at < lastFilled && isTitle(line) && !titleAsksOwner(line, lines.slice(at + 1))) continue;
+    if (at < lastFilled && isTitle(line) && !titleAsksOwner(line, lines.slice(at + 1, at + 1 + MAX_UNDER_TITLE))) continue;
     const bare = line.slice(-MAX_LINE).replace(QUOTED_SPANS, ' ').replace(/[\s*_)\]»"'”’.:!\u060C,;-]+$/u, '');
     if (/[?\u061F]$/.test(bare) && !/https?:\/\/\S*\?$/.test(bare)) return line.slice(0, 160);
   }
@@ -248,15 +255,20 @@ const takeTimedNudge = (config, sessionId, field) => {
   return given;
 };
 
+const whereOf = (event) => ({ cwd: event.cwd || process.cwd(), env: process.env, forHook: true, session: event.session_id });
+const othersOf = (config, event) => otherMonitors(config, whereOf(event));
+
 // ---- events --------------------------------------------------------------------------------------------------------------
 const guardOn = () => process.env.AGENTDESK_SESSION_GUARD !== '0';
 const say = (output) => process.stdout.write(JSON.stringify(output));
 
 // Background jobs whose shell has reported back: closed on the monitor. Only reads the transcript when a job is open.
+// A session bound to another monitor also closes the jobs it had started on the one before.
 const settleFinishedJobs = (config, event, tail) => {
-  const agents = readJson(path.join(config.stateDir, 'agents.json'), {});
-  if (!hasWorkingJobs(agents, event.session_id)) return [];
-  return settleJobs(config, event.session_id || '', turn.taskNotifications(tail()));
+  for (const monitor of [config, ...othersOf(config, event)]) {
+    const agents = readJson(path.join(monitor.stateDir, 'agents.json'), {});
+    if (hasWorkingJobs(agents, event.session_id)) settleJobs(monitor, event.session_id || '', turn.taskNotifications(tail()));
+  }
 };
 
 const onUserPromptSubmit = async (config, event) => {
@@ -270,7 +282,8 @@ const onUserPromptSubmit = async (config, event) => {
   const pending = pendingRequests(config);
   if (pending.length) parts.push(pendingText(await describePending(config, pending), pending.length));
   const watcher = watcherStatus(config.stateDir);
-  if (watcherMissing(watcher) && takeTimedNudge(config, event.session_id || 'session', 'watcherPromptAt')) parts.push(watcherText(watcher));
+  const command = String(event.prompt || '').trim().split(/\s/)[0];
+  if (watcherMissing(watcher) && !NO_WATCHER_NEEDED.test(command) && takeTimedNudge(config, event.session_id || 'session', 'watcherPromptAt')) parts.push(watcherText(watcher));
   const hookErrors = newHookErrors(config, event.session_id || 'session', { nudgesFile: nudgesFile(config) });
   if (hookErrors.count) parts.push(hookErrorsText(config, hookErrors));
   if (parts.length) say({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: parts.join('\n\n') } });
@@ -284,8 +297,8 @@ const onStop = async (config, event) => {
   const watcher = watcherStatus(config.stateDir);
   const fresh = leftToWatcher(watcher, Date.now());
   const pending = pendingRequests(config).filter((row) => !fresh(row));
-  const watcherWanted = watcherMissing(watcher) && await serverListening(config.port);
   const entries = turn.parseLines(tail());
+  const watcherWanted = watcherMissing(watcher) && !NO_WATCHER_NEEDED.test(turn.commandOf(entries)) && await serverListening(config.port);
   const { question, questionText: asked, asks, lastText } = turnFacts(event, turn.currentTurn(entries));
   // a card made in an earlier turn, or closed in this one, covers the line too (0.2.36)
   const dirs = { backlogDir: config.backlogDir, stateDir: config.stateDir };
@@ -314,7 +327,7 @@ const onStop = async (config, event) => {
 
 const onEdit = (config, event) => {
   if (event.agent_id || !guardOn() || !config.dispatchReminder.enabled) return;
-  const file = directEditOf(config, event);
+  const file = [config, ...othersOf(config, event)].map((monitor) => directEditOf(monitor, event)).find(Boolean);
   if (!file || !takeTimedNudge(config, event.session_id || 'session', 'dispatchAt')) return;
   say({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: dispatchText(file) } });
 };
@@ -323,7 +336,7 @@ const onPostToolUse = (config, event) => {
   if (EDIT_TOOLS.includes(event.tool_name)) { onEdit(config, event); return; }
   if (event.tool_name !== 'Bash' && event.tool_name !== 'Monitor') return;
   const id = recordJob(config, event);
-  if (id) say({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: `AgentDesk recorded this background job on the monitor as row "${id}" (status working). It is closed automatically when its task notification arrives; do not record it again by hand. Update its step with: agentdesk agent ${id} --progress <0-100> --step "<step>".` } });
+  if (id) say({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: `AgentDesk recorded this background job on the monitor as row "${id}" (status working). It is closed automatically when its task notification arrives; do not record it again by hand. Update its step with: ${cliCommand(`agent ${id} --progress <0-100> --step "<step>"`)}` } });
 };
 
 const HANDLERS = { UserPromptSubmit: onUserPromptSubmit, Stop: onStop, PostToolUse: onPostToolUse };
@@ -346,7 +359,7 @@ const main = async () => {
     const handler = HANDLERS[eventName];
     // Only the main session, except PostToolUse: a gate or deploy a subagent starts in the background needs its job row too.
     if (!handler || (event.agent_id && eventName !== 'PostToolUse')) return;
-    try { config = loadConfigIfPresent({ cwd: event.cwd || process.cwd(), env: process.env, forHook: true }); }
+    try { config = loadConfigIfPresent(whereOf(event)); }
     catch (error) {
       if (!isBrokenConfig(error)) throw error;
       // (0.2.42) a broken file used to turn every reminder off in silence: each prompt now says so (Stop never blocks on it)

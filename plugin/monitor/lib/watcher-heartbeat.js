@@ -1,6 +1,6 @@
 // The button watcher's heartbeat: <state>/run/button-watcher.json = { pid, at, startedAt }. The watcher refreshes it while it
 // runs and removes it when it is stopped; the session hooks read it to tell the coordinator that no watcher is armed (the
-// Monitor tool ends `agentdesk watch` after at most 30 minutes, and a click could then sit unseen for hours).
+// Monitor tool ends `watch` after at most 30 minutes, and a click could then sit unseen for hours).
 // A watcher that ends normally (`--once` after printing a batch) leaves { …, exitedAt } instead (0.2.1): the coordinator is
 // about to run it again, so for EXIT_GRACE_MS after that exit nobody is told that no watcher runs. Before, the very next
 // prompt after every batch said "watcher NOT running".
