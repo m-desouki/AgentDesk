@@ -105,14 +105,7 @@ claude plugin install agentdesk@agentdesk-local --scope local
 
 ## كيف يعمل
 
-```mermaid
-flowchart LR
-  You["أنت"] -- "محادثة" --> Claude["جلسة Claude Code<br>(المنسق)"]
-  Claude -- "تبدأ" --> Agents["المساعدون"]
-  Agents -- "تسجلهم hooks" --> Page["صفحة AgentDesk"]
-  Claude -- "أخبار وبطاقات" --> Page
-  Page -- "ضغطاتك" --> Claude
-```
+<img src="docs/images/how-it-works-ar.webp" width="860" alt="تتحدث مع جلسة Claude Code وهي المنسق. تبدأ الجلسة المساعدين، وتسجلهم hooks على صفحة AgentDesk، وترسل إليها الأخبار والبطاقات. وتعود ضغطاتك إلى الجلسة.">
 
 - **ملف إعدادات واحد**، <code dir="ltr">.claude/monitor.json</code>، يفعل AgentDesk في المشروع. ومن دونه لا تفعل الإضافة شيئا فيه.
 - **hooks** تسجل المساعدين، وتخبر الجلسة بأنها المنسق.

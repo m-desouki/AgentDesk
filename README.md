@@ -103,14 +103,7 @@ Click or type, and the session receives it and carries on.
 
 ## How it works
 
-```mermaid
-flowchart LR
-  You -- "talk" --> Claude["Claude Code session<br>(the coordinator)"]
-  Claude -- "starts" --> Agents
-  Agents -- "recorded by hooks" --> Page["AgentDesk page"]
-  Claude -- "updates and cards" --> Page
-  Page -- "your clicks" --> Claude
-```
+<img src="docs/images/how-it-works-en.webp" width="860" alt="You talk to the Claude Code session, the coordinator. It starts agents, which hooks record on the AgentDesk page, and sends updates and cards there. Your clicks go back to the session.">
 
 - **One config file**, `.claude/monitor.json`, turns AgentDesk on for a project. Without it the plugin does nothing there.
 - **Hooks** record the agents and tell the session that it is the coordinator.
