@@ -1,0 +1,48 @@
+name: Bug report
+description: Something in AgentDesk does not work as the docs say
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please remove private project names, paths and tokens before you post. For a security problem use "Report a vulnerability" under the Security tab instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. /agentdesk:start
+        2. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: AgentDesk version
+      description: "`claude plugin list` shows it"
+      placeholder: 0.2.48
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System and Node version
+      placeholder: macOS 27, Node 24
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where do you run Claude Code?
+      options: [Desktop app, Terminal, IDE extension, Other]
+  - type: textarea
+    id: output
+    attributes:
+      label: Output of `agentdesk status`, or a screenshot
+      description: The output contains folder paths. Shorten them if they are private.

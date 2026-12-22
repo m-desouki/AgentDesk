@@ -1,6 +1,6 @@
 {
   "name": "agentdesk",
-  "version": "0.2.47",
+  "version": "0.2.48",
   "description": "To start: run /agentdesk:init <name> <port> once in the project, then /agentdesk:start in each session. Per-project coordinator monitor: records subagents automatically, and gives the coordinator tools for the feed, decision cards, user actions and deploy records. Enable it per project only.",
   "keywords": [
     "monitor",

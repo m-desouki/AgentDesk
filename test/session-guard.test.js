@@ -328,7 +328,32 @@ test('SG16: hooks.json routes UserPromptSubmit, Stop and background Bash to the 
   assert.match(hooks.UserPromptSubmit[0].hooks[0].command, /session-guard\.js/);
   assert.match(hooks.Stop[0].hooks[0].command, /session-guard\.js/);
   const bashPost = hooks.PostToolUse.find((entry) => entry.matcher === 'Bash');
-  assert.match(bashPost.hooks[0].command, /run_in_background.*session-guard\.js/);
+  assert.match(bashPost.hooks[0].command, /on-bash\.sh" background$/);
+  const filter = fs.readFileSync(path.join(PLUGIN_DIR, 'hooks', 'on-bash.sh'), 'utf8');
+  assert.match(filter, /background\)\n.*run_in_background.*session-guard\.js/);
+});
+
+test('SG16c: the background command of hooks.json, run by a shell, records the job; an ordinary call starts no node', (t) => {
+  const { spawnSync } = require('child_process');
+  const { projectEnv, filterOnlyRoot } = require('./helpers');
+  const hooks = readJson(path.join(PLUGIN_DIR, 'hooks', 'hooks.json')).hooks;
+  const { command } = hooks.PostToolUse.find((entry) => entry.matcher === 'Bash').hooks[0];
+  const project = makeProject();
+  const viaShell = (event, root = PLUGIN_DIR) => spawnSync('sh', ['-c', command], { cwd: project.root, encoding: 'utf8', timeout: 30000, input: JSON.stringify({ session_id: 's1', cwd: project.root, ...event }), env: projectEnv(project, { CLAUDE_PLUGIN_ROOT: root, CLAUDE_PROJECT_DIR: project.root }) });
+  const recorded = viaShell(bash('agentdesk gate MAIN'));
+  assert.equal(recorded.status, 0, recorded.stderr);
+  assert.equal(readJson(path.join(project.stateDir, 'agents.json'))['job-gate-main-bg12345'].status, 'working');
+  const ordinary = viaShell({ hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command: 'npm test' }, tool_response: {} }, filterOnlyRoot(t));
+  assert.deepEqual([ordinary.status, ordinary.stdout, ordinary.stderr], [0, '', '']);
+});
+
+test('SG16b: every command in hooks.json names its file under the plugin root, with no other shell in it', () => {
+  const hooks = JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'hooks', 'hooks.json'), 'utf8')).hooks;
+  for (const { command } of Object.values(hooks).flat().flatMap((entry) => entry.hooks)) {
+    const m = /^(?:node|sh) "\$\{CLAUDE_PLUGIN_ROOT\}\/(hooks\/[\w-]+\.(?:js|sh))"(?: [a-z]+)?$/.exec(command);
+    assert.ok(m, command);
+    assert.ok(fs.existsSync(path.join(PLUGIN_DIR, m[1])), m[1]);
+  }
 });
 
 test('SG17: fast: a Stop with pending clicks, a transcript and no server stays well under a second', () => {

@@ -173,7 +173,7 @@ test('the hook refuses a kill of the running gate\'s processes, lets everything 
 
 test('the command in hooks.json: no node process for a Bash call without "kill" in it, the same refusal for one with', async (t) => {
   const { spawnSync } = require('child_process');
-  const { projectEnv } = require('./helpers');
+  const { projectEnv, filterOnlyRoot } = require('./helpers');
   const hooks = JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'hooks', 'hooks.json'), 'utf8')).hooks;
   const entry = hooks.PreToolUse.find((hook) => hook.matcher === 'Bash');
   assert.ok(entry, 'PreToolUse has a Bash matcher');
@@ -187,8 +187,10 @@ test('the command in hooks.json: no node process for a Bash call without "kill" 
   // `fuser -k` has no "kill" in it: the shell filter lets it through to the hook too (0.2.42)
   const byPort = viaShell('fuser -k 3000/tcp');
   assert.equal(JSON.parse(byPort.stdout || '{}').hookSpecificOutput?.permissionDecision, 'deny', byPort.stderr);
-  // a plugin root that does not exist would make node fail loudly: an ordinary command never gets that far
-  const ordinary = viaShell('npm test', { CLAUDE_PLUGIN_ROOT: '/nonexistent' });
+  // a plugin root with only the shell filter would make node fail loudly: an ordinary command never gets that far
+  const filterOnly = filterOnlyRoot(t);
+  assert.notEqual(viaShell('pkill -f chrome', { CLAUDE_PLUGIN_ROOT: filterOnly }).stderr, '');
+  const ordinary = viaShell('npm test', { CLAUDE_PLUGIN_ROOT: filterOnly });
   assert.deepEqual([ordinary.status, ordinary.stdout, ordinary.stderr], [0, '', '']);
 });
 

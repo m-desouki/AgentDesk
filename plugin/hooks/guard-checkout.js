@@ -4,7 +4,7 @@
 // monitor/lib/checkout-guard.js; this file only gathers the facts: the command, the directory it acts on, and the live dir locks.
 //
 // Same guard as the kill guard: only in a project that has .claude/monitor.json, only that project's gates. A hook must never break
-// or slow the session: hooks.json starts node only when the command text names one of the moves at all, a command without a git move
+// or slow the session: on-bash.sh starts node only when the command text names one of the moves at all, a command without a git move
 // leaves before the config is read, and every failure is written to <state>/logs/hooks.log and lets the command through.
 // gate.checkoutGuard in the config: block (default), warn, off.
 const fs = require('fs');

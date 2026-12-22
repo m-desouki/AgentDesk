@@ -81,4 +81,13 @@ const withCardFp = async (base, body) => {
 // The page's click token, as the browser holds it: the HttpOnly cookie the server sets with the page ("name=value").
 const pageCookie = async (base, pathname = '/') => String((await fetch(`${base}${pathname}`, { method: 'HEAD' })).headers.get('set-cookie') || '').split(';')[0];
 
-module.exports = { MONITOR_DIR, PLUGIN_DIR, tmpDir, git, makeProject, projectEnv, runScript, startScript, readJson, sleep, waitFor, withCardFp, pageCookie };
+// A plugin root that holds only the shell filter of the Bash hooks: a call the filter lets through fails loudly, node has nothing to run.
+const filterOnlyRoot = (t) => {
+  const root = tmpDir('filter-only-');
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(root, 'hooks'));
+  fs.copyFileSync(path.join(PLUGIN_DIR, 'hooks', 'on-bash.sh'), path.join(root, 'hooks', 'on-bash.sh'));
+  return root;
+};
+
+module.exports = { filterOnlyRoot, MONITOR_DIR, PLUGIN_DIR, tmpDir, git, makeProject, projectEnv, runScript, startScript, readJson, sleep, waitFor, withCardFp, pageCookie };

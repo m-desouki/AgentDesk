@@ -13,6 +13,12 @@ AgentDesk is a Claude Code plugin plus a small web page on your own machine. The
 1. `/agentdesk:init my-app 6400`: once per project. It names the project's monitor and gives it a port of its own.
 2. `/agentdesk:start`: in each session. It starts the monitor and, in the desktop app, opens it beside the chat.
 
+**Best in the built-in browser.** Keep the monitor in the Claude desktop app's own browser pane, next to the conversation: you see the cards and click their buttons without leaving the session. If you work in a terminal, open the address in any browser.
+
+<img src="docs/images/beside-chat-en.webp" width="800" alt="The chat on the left and the monitor in the browser pane on the right">
+
+*The monitor is the real page with demo data; the chat around it is drawn.*
+
 Details are in [Quick start](#quick-start).
 
 **It works with Claude Code only.** It is not for Codex, Gemini CLI, Cursor, Copilot or the claude.ai web chat. AgentDesk is an independent project and is not affiliated with or endorsed by Anthropic.
@@ -215,7 +221,7 @@ In the Claude desktop app the monitor sits next to the conversation, in the Code
 - To turn both off, set `"openInBrowser": false` in `.claude/monitor.json`.
 - Background jobs that run on a server get a server icon. To mark your own hosts, list them in `"remoteHosts"` in `.claude/monitor.json` (see [docs/REFERENCE.md](docs/REFERENCE.md)).
 
-Any ordinary browser works just as well. (The `launch.json` format belongs to the desktop app and may change; the entry was written from the app's own description of it. No screenshot of the side-by-side view is included here.)
+The page also works in any ordinary browser, but the built-in pane is the recommended place. (The `launch.json` format belongs to the desktop app and may change; the entry was written from the app's own description of it.)
 
 ### A demo without a project
 

@@ -159,7 +159,7 @@ const turnStartMs = (entries) => {
 // AskUserQuestion: { questions: [{ question }] } (or an older { question })
 const askedText = (use) => { const input = use.input || {}; return String(input.question || (Array.isArray(input.questions) && input.questions[0] && input.questions[0].question) || input.ask || ''); };
 
-const questionText = (question) => `Your message asks the owner a question ("${question.replace(/"/g, '\'')}") but no decision or user-action card was made in this turn. The owner follows the monitor, not the chat: create the card now (monitor_decision_create for a choice, monitor_user_action_open for a step or a typed answer), then end the turn. If the question is not for the owner, or an open card already asks it, just end the turn.`;
+const questionText = (question) => `Your message asks the owner a question ("${question.replace(/"/g, '\'')}") but no decision or user-action card was made in this turn. The owner follows the monitor, not the chat: create the card now (monitor_decision_create for a choice, monitor_user_action_open for a step or a typed answer), then end the turn with one line that names the card, without repeating the question or its options. If the question is not for the owner, or an open card already asks it, just end the turn.`;
 
 const stepText = (step) => `Your message asks the owner to do a step by hand (${step.replace(/"/g, '\'')}) but no user-action card was made in this turn. The owner follows the monitor, not the chat: open one with monitor_user_action_open, then end the turn. If it is not a step for the owner, end the turn; add ${NO_STEP_MARKER} to the message to silence this.`;
 

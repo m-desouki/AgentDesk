@@ -5,7 +5,7 @@
 // locks in this project's state folder) and the process list.
 //
 // Same guard as the recorder: only in a project that has .claude/monitor.json, only that project's gates.
-// A hook must never break or slow the session: hooks.json starts node only when the event text holds the word "kill" at all (this
+// A hook must never break or slow the session: on-bash.sh starts node only when the event text holds the word "kill" at all (this
 // hook sees every Bash call), and a command that cannot kill leaves at once, before anything is loaded; every failure
 // is written to <state>/logs/hooks.log and lets the command through. gate.killGuard in the config: block (default), warn, off.
 const fs = require('fs');

@@ -261,6 +261,11 @@ test('R8: messages queued for a running agent do not count as resumes, and its o
   assert.ok(row.endedAt);
 });
 
+test('the session-start text and the coordinator skill say that a question to the owner goes on its card only', () => {
+  assert.match(fs.readFileSync(path.join(PLUGIN_DIR, 'hooks', 'record-agent.js'), 'utf8'), /A question to the owner goes on a card only/);
+  assert.match(fs.readFileSync(path.join(PLUGIN_DIR, 'skills', 'coordinator', 'SKILL.md'), 'utf8'), /A question to the owner lives on its card only/);
+});
+
 test('R6: hooks.json sends the SendMessage answer to the recorder', () => {
   const hooks = readJson(path.join(PLUGIN_DIR, 'hooks', 'hooks.json')).hooks;
   const matcher = hooks.PostToolUse.map((entry) => entry.matcher).find((text) => new RegExp(`^(${text})$`).test('SendMessage'));

@@ -2,6 +2,18 @@
 
 All notable changes. Versions follow [semantic versioning](https://semver.org); while the version is below 1.0 a minor release may change behaviour.
 
+## 0.2.48 (2026-12-22)
+
+### Changed
+
+- The three Bash hooks run a script file (`plugin/hooks/on-bash.sh`) instead of shell code written inside `hooks.json`, as the Claude plugin directory asks. What they do is the same: node still starts only for a command that a guard cares about.
+- A question to the owner is asked once, on its card. The session is told, at its start, in the coordinator skill and in the end-of-turn reminder, to name the card in chat and not to repeat the question there.
+- Both READMEs say that the built-in browser pane is the best place for the monitor, with a picture of it beside the chat.
+
+### Added
+
+- Issue forms for bug reports and suggestions.
+
 ## 0.2.47 (2026-12-22)
 
 ### Added

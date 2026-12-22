@@ -9,12 +9,12 @@
     ],
     "PreToolUse": [
       { "matcher": "Agent|Task", "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/record-agent.js\"", "timeout": 10 }] },
-      { "matcher": "Bash", "hooks": [{ "type": "command", "command": "input=$(cat); case \"$input\" in *kill*|*fuser*) printf '%s' \"$input\" | node \"${CLAUDE_PLUGIN_ROOT}/hooks/guard-kill.js\" ;; esac", "timeout": 10 }] },
-      { "matcher": "Bash", "hooks": [{ "type": "command", "command": "input=$(cat); case \"$input\" in *checkout*|*switch*|*reset*|*merge*|*rebase*|*pull*) printf '%s' \"$input\" | node \"${CLAUDE_PLUGIN_ROOT}/hooks/guard-checkout.js\" ;; esac", "timeout": 10 }] }
+      { "matcher": "Bash", "hooks": [{ "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/on-bash.sh\" kill", "timeout": 10 }] },
+      { "matcher": "Bash", "hooks": [{ "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/on-bash.sh\" checkout", "timeout": 10 }] }
     ],
     "PostToolUse": [
       { "matcher": "Agent|Task|SendMessage|TaskStop|SubagentHandback", "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/record-agent.js\"", "timeout": 10 }] },
-      { "matcher": "Bash", "hooks": [{ "type": "command", "command": "input=$(cat); case \"$input\" in *run_in_background*) printf '%s' \"$input\" | node \"${CLAUDE_PLUGIN_ROOT}/hooks/session-guard.js\" ;; esac", "timeout": 10 }] },
+      { "matcher": "Bash", "hooks": [{ "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/on-bash.sh\" background", "timeout": 10 }] },
       { "matcher": "Monitor", "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/session-guard.js\"", "timeout": 10 }] }
     ],
     "PostToolUseFailure": [

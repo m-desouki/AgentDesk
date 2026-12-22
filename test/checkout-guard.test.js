@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { spawn, spawnSync } = require('child_process');
-const { PLUGIN_DIR, makeProject, runScript, projectEnv, git, tmpDir } = require('./helpers');
+const { filterOnlyRoot, PLUGIN_DIR, makeProject, runScript, projectEnv, git, tmpDir } = require('./helpers');
 const { gitMoves, blockMessage } = require('../plugin/monitor/lib/checkout-guard');
 const gateLock = require('../plugin/monitor/lib/gate-lock');
 
@@ -98,7 +98,7 @@ test('gate.checkoutGuard: warn lets the command run with a warning, off does not
 
 test('hooks.json starts the checkout guard only for a Bash command that names one of the moves', async (t) => {
   const hooks = JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'hooks', 'hooks.json'), 'utf8')).hooks;
-  const entry = hooks.PreToolUse.find((hook) => hook.matcher === 'Bash' && hook.hooks[0].command.includes('guard-checkout.js'));
+  const entry = hooks.PreToolUse.find((hook) => hook.matcher === 'Bash' && /on-bash\.sh" checkout$/.test(hook.hooks[0].command));
   assert.ok(entry, 'PreToolUse has a Bash entry for the checkout guard');
   const project = makeProject({ withGit: true });
   t.after(holdCheckout(project, project.root));
@@ -106,6 +106,6 @@ test('hooks.json starts the checkout guard only for a Bash command that names on
   const refused = viaShell('git checkout main');
   assert.equal(refused.status, 0, refused.stderr);
   assert.equal(JSON.parse(refused.stdout).hookSpecificOutput.permissionDecision, 'deny');
-  const ordinary = viaShell('npm test', { CLAUDE_PLUGIN_ROOT: '/nonexistent' });
+  const ordinary = viaShell('npm test', { CLAUDE_PLUGIN_ROOT: filterOnlyRoot(t) });
   assert.deepEqual([ordinary.status, ordinary.stdout, ordinary.stderr], [0, '', '']);
 });

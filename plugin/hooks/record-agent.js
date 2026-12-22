@@ -475,7 +475,7 @@ const sessionContext = (config, serverUp) => [
   'Subagents are recorded on it automatically by the AgentDesk plugin; do not record them by hand.',
   'If it is not running, start it with /agentdesk:start. Arm the button watcher now: run `agentdesk watch --once` with Bash run_in_background: true (not the Monitor tool, which stops it after 30 minutes). It exits after each batch of clicks, which notifies you: pick the requests, then run it in the background again. It does not survive a new session or a compaction. The plugin checks this for you: when no watcher is alive, or a click is still pending, or you ask the owner a question with no card, it says so at your next prompt or at the end of your turn.',
   ...(config.openInBrowser ? [browserPaneNote(config)] : []),
-  'Use the AgentDesk MCP tools (or the `agentdesk` command) for feed lines, cards, closing requests and deploy records. Coordinator procedure: the agentdesk:coordinator skill.',
+  'Use the AgentDesk MCP tools (or the `agentdesk` command) for feed lines, cards, closing requests and deploy records. A question to the owner goes on a card only: in chat name the card in one line, do not repeat the question. Coordinator procedure: the agentdesk:coordinator skill.',
 ].join(' ');
 
 const isAgentTool = (event) => AGENT_TOOLS.includes(event.tool_name);
