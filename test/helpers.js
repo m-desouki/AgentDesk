@@ -14,6 +14,11 @@ delete process.env.CLAUDE_PID;
 process.env.AGENTDESK_HOME = path.join(os.tmpdir(), `agentdesk-home-${process.pid}`);
 process.on('exit', () => fs.rmSync(process.env.AGENTDESK_HOME, { recursive: true, force: true }));
 
+// No test reads this machine's git settings: GitHub's runners set `safe.directory = *` (in the system file on Linux, in the
+// account's own file on macOS), and with it git refuses no folder.
+process.env.GIT_CONFIG_NOSYSTEM = '1';
+process.env.GIT_CONFIG_GLOBAL = os.devNull;
+
 const tmpDir = (prefix = 'agentdesk-') => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
 
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid' } }).trim();
