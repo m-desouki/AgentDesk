@@ -24,7 +24,7 @@ To install it for one project only, see the [guide](https://github.com/m-desouki
 
 1. Once in each project, in a Claude Code session: `/agentdesk:init my-app 6400` (a name, and a port no other project uses).
 2. In each session: `/agentdesk:start`. It prints the page's address, here `http://127.0.0.1:6400`.
-   If the project already has work under way, that first session records it on the page as tasks, and asks you only about what needs you. It starts and changes nothing.
+   If the project already has work under way, that first session records it on the page as tasks, and asks you only about what needs you. The tasks need Backlog.md (`backlog init`). It starts and changes nothing.
 3. Add `.monitor/` to the project's `.gitignore`.
 
 `/agentdesk:status` says whether it runs, and `/agentdesk:stop` turns it off.
@@ -50,16 +50,17 @@ In a project without `.claude/monitor.json` the hooks do nothing and the tools a
 
 | When | What the hook does |
 | --- | --- |
-| A session starts | Adds a note to the session: the page's address, that the session coordinates and agents do the work, that ready tasks start without being told, what needs the owner's typed words, how to run the plugin's command and, once, that work the project already had is not recorded yet |
-| You send a message | Saves the time of the message, never its text. Adds a reminder when a click of yours is unanswered, nothing is listening for clicks, or a hook failed |
+| A session starts | Adds a note to the session: the page's address, that the session coordinates and agents do the work, that ready tasks start without being told (unless your `CLAUDE.md` says to wait), what needs the owner's typed words, how to run the plugin's command and, once, that work the project already had is not recorded yet |
+| You send a message | Saves the time of the message, never its text. Adds a reminder when a click of yours is unanswered, nothing is listening for clicks, a hook failed, or a task's status does not match who works on it (To Do while an agent builds it, In Progress with nobody on it for 12 hours). It reads the backlog's task files for that |
 | An agent is about to start | Records the launch and **adds one line to the end of the agent's prompt**, `AgentDesk row key: r-…`, so its progress reaches the right row. Makes no permission decision |
 | An agent starts, stops, is resumed or fails | Updates its row on the page |
 | A long background command starts (tests, a deploy) | Adds a row for it |
 | The main session edits a project file itself | Reminds it, at most once in 30 minutes, to give the work to an agent. Never blocks. `"dispatchReminder": false` turns it off |
+| The main session runs `git stash` and the repository has more than one worktree | Reminds it, once a session, that they all share one stash. Never blocks |
 | A Bash command runs **while a test gate is running** | **Refuses it** if it would kill the gate's processes or switch the checkout under test. `gate.killGuard` and `gate.checkoutGuard` change this to a warning or turn it off |
 | Claude ends its turn | **Can keep Claude going**, once per item, when a click is unanswered, nothing is listening for clicks, or a question, a manual step or leftover work in the last message has no card or task |
 
-`AGENTDESK_SESSION_GUARD=0` in the environment turns off the reminders and the end-of-turn hold. The hooks never approve a command and never change Claude's settings or permissions.
+`"coordinatorReminders": false` in `.claude/monitor.json` turns off the reminders about failed hooks, task statuses and `git stash`. `AGENTDESK_SESSION_GUARD=0` in the environment turns off all the reminders and the end-of-turn hold. The hooks never approve a command and never change Claude's settings or permissions.
 
 ### Conversation files it reads
 

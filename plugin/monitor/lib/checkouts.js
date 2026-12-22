@@ -8,11 +8,12 @@ const path = require('path');
 const realPath = (dir) => { try { return fs.realpathSync.native(dir); } catch { return path.resolve(dir); } };
 const isInside = (folder, target) => target === folder || target.startsWith(folder.endsWith(path.sep) ? folder : `${folder}${path.sep}`);
 
-// `git worktree list --porcelain` -> [{ path, branch }], the main checkout first, as git names them.
+// `git worktree list --porcelain` -> [{ path, branch, head }], the main checkout first, as git names them.
+const COMMIT = /^[0-9a-f]{40,64}$/; // a new repository names zeros, and nothing but a commit id is passed on to git
 const parseWorktreeList = (text) => String(text).split('\n\n').filter(Boolean).map((block) => {
   const fields = {};
   for (const line of block.split('\n')) { const [key, ...rest] = line.split(' '); fields[key] = rest.join(' '); }
-  return { path: fields.worktree || '', branch: (fields.branch || '').replace('refs/heads/', '') || 'detached' };
+  return { path: fields.worktree || '', branch: (fields.branch || '').replace('refs/heads/', '') || 'detached', head: COMMIT.test(fields.HEAD || '') && !/^0+$/.test(fields.HEAD) ? fields.HEAD : '' };
 }).filter((tree) => tree.path);
 
 // listing: what git printed ('' when there is no repository or git gave no answer). The answer always starts with the project's own
@@ -26,7 +27,7 @@ const ownCheckouts = (listing, { repo, worktreesDir }) => {
   const inside = holder ? path.relative(holder.real, project) : '';
   const home = realPath(worktreesDir);
   const linked = trees.filter((tree) => tree !== holder && path.dirname(tree.real) === home);
-  return [{ path: repo, branch: holder ? holder.branch : '', main: true, inside: '' }, ...linked.map(({ path: dir, branch }) => ({ path: dir, branch, inside }))];
+  return [{ path: repo, branch: holder ? holder.branch : '', head: holder ? holder.head : '', main: true, inside: '' }, ...linked.map(({ path: dir, branch, head }) => ({ path: dir, branch, head, inside }))];
 };
 
 // Why `git worktree list` gave nothing: '' when the folder is simply not in a repository (a normal way to work), else 'missing' (no

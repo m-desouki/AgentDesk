@@ -60,7 +60,7 @@ const announceStalls = ({ file, now = Date.now(), describe, post, skip, timeoutM
   for (const notice of claimNotices(file, due)) {
     try {
       const task = notice.agent.task || '';
-      post({ id: crypto.randomBytes(6).toString('hex'), at: new Date(now).toISOString(), kind: 'need', ref: /^TASK-\d+$/i.test(task) ? task : '', text: describe(notice) });
+      post({ id: crypto.randomBytes(6).toString('hex'), at: new Date(now).toISOString(), kind: 'need', ref: /^TASK-\d+(?:\.\d+)*$/i.test(task) ? task : '', text: describe(notice) });
       announced.push(notice.id);
     } catch (e) { console.error(`stall notice for ${notice.id} not posted: ${e && e.message}`); }
   }

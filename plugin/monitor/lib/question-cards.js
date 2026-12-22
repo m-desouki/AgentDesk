@@ -9,6 +9,7 @@
 const fs = require('fs');
 const path = require('path');
 const { isClosedStatus } = require('./decisions');
+const { parseFrontmatter, fieldOf } = require('./frontmatter');
 const { trackerIdsOf } = require('./tracker-ids');
 
 const MIN_SHARED_WORDS = 2;
@@ -39,8 +40,6 @@ const sameQuestion = (one, other) => {
   return shared >= Math.min(MIN_SHARED_WORDS, shorter.size) && shared / shorter.size >= MIN_SHARED_SHARE;
 };
 
-const frontField = (front, key) => ((new RegExp(`^${key}:[ \\t]*(.*)$`, 'm').exec(front) || [])[1] || '').trim().replace(/^(['"])(.*)\1$/, '$2');
-
 const mtimeMs = (file) => { try { return fs.statSync(file).mtimeMs; } catch { return 0; } };
 const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
 
@@ -53,7 +52,7 @@ const detailsTextOf = (details, id) => {
 
 // The CLI writes the creation time in UTC, to the minute. Without a time of day in it, the file's birth time counts.
 const decisionMadeMs = (front, file) => {
-  const date = frontField(front, 'date');
+  const date = fieldOf(front, 'date');
   const written = /^\d{4}-\d\d-\d\d$/.test(date) ? NaN : Date.parse(/^\d{4}-\d\d-\d\d[ T][\d:.]+$/.test(date) ? `${date.replace(' ', 'T')}Z` : date);
   if (Number.isFinite(written)) return written + 59999;
   try { return fs.statSync(file).birthtimeMs; } catch { return 0; }
@@ -69,12 +68,12 @@ const decisionCards = (backlogDir, details, sinceMs) => {
     const file = path.join(dir, name);
     let text = '';
     try { text = fs.readFileSync(file, 'utf8'); } catch { continue; }
-    const front = (/^---\n([\s\S]*?)\n---/.exec(text) || [])[1] || '';
-    const open = !isClosedStatus(frontField(front, 'status'));
+    const front = parseFrontmatter(text);
+    const open = !isClosedStatus(fieldOf(front, 'status'));
     const atMs = mtimeMs(file);
     if (!open && !(sinceMs && atMs >= sinceMs)) continue;
-    const id = frontField(front, 'id');
-    cards.push({ id, title: frontField(front, 'title'), text: `${text}\n${detailsTextOf(details, id)}`, atMs, open, madeMs: decisionMadeMs(front, file) });
+    const id = fieldOf(front, 'id');
+    cards.push({ id, title: fieldOf(front, 'title'), text: `${text}\n${detailsTextOf(details, id)}`, atMs, open, madeMs: decisionMadeMs(front, file) });
   }
   return cards;
 };
@@ -164,4 +163,4 @@ const askCovered = (dirs, ask, { message = '', sinceMs = 0, nowMs = Date.now() }
 const madeInTurn = (cards, sinceMs) => Boolean(sinceMs) && cards.some((card) => card.madeMs >= sinceMs);
 const cardMadeSince = (dirs, sinceMs) => madeInTurn(cardsOf(dirs, sinceMs), sinceMs);
 
-module.exports = { wordsOf, sameQuestion, openCardAsks, cardCovers, askCovered, cardMadeSince, quotedPhrasesOf };
+module.exports = { cardsOf, wordsOf, sameQuestion, openCardAsks, cardCovers, askCovered, cardMadeSince, quotedPhrasesOf };

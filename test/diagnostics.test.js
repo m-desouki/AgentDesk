@@ -115,7 +115,7 @@ test('every action and hold code the scheduler writes has its word here, and non
   const [inputs, ready, remaining] = ['scheduler/inputs.js', 'scheduler/ready.js', 'remaining.js'].map(read);
   const words = (text, pattern) => [...text.matchAll(pattern)].map((m) => m[1]);
   const startHold = remaining.slice(remaining.indexOf('const startHold'), remaining.indexOf('const groupOf'));
-  const codes = [...words(inputs + ready + startHold, /\bcode: '(\w+)'/g), 'owner', 'deferred']; // these two pass through as the reason
+  const codes = [...words(inputs + ready + startHold, /\bcode: '(\w+)'/g), 'owner', 'answered', 'deferred']; // these three pass through as the reason
   assert.deepEqual([...new Set(codes)].sort(), [...HOLDS].sort());
   const actions = words(inputs, /'(start-\w+|task-gate|merge|main-gate|deploy)'/g);
   assert.deepEqual([...new Set(actions)].sort(), [...ACTIONS].sort());

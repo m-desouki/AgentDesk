@@ -6,7 +6,7 @@ const net = require('net');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const { git, makeProject, runScript, startScript, tmpDir, waitFor } = require('./helpers');
-const { ownCheckouts, gitTrouble, otherBacklog } = require('../plugin/monitor/lib/checkouts');
+const { ownCheckouts, parseWorktreeList, gitTrouble, otherBacklog } = require('../plugin/monitor/lib/checkouts');
 
 const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 const item = (id, title, extra = '') => `---\nid: ${id}\ntitle: ${title}\nstatus: To Do\ncreated_date: '2026-11-19 10:00'\n${extra}---\n\nbody\n`;
@@ -125,6 +125,12 @@ test('a backlog folder or file that cannot be read is a warning, until it can', 
 });
 
 const ignoresCase = (dir) => { try { return fs.statSync(dir.toUpperCase()).ino === fs.statSync(dir).ino; } catch { return false; } };
+
+test('only a commit id is taken as the head of a worktree', () => {
+  const head = (value) => parseWorktreeList(`worktree /x\nHEAD ${value}\nbranch refs/heads/main\n`)[0].head;
+  for (const id of ['a'.repeat(40), '0f'.repeat(32)]) assert.equal(head(id), id);
+  for (const bad of ['', '0'.repeat(40), '0'.repeat(64), '--output=x', 'HEAD', 'a'.repeat(39), 'A'.repeat(40), `${'a'.repeat(40)}..main`]) assert.equal(head(bad), '', bad);
+});
 
 test('a project reached through a link, or written in another letter case, is one checkout', (t) => {
   const repo = tmpDir('agentdesk-one-');

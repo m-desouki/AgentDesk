@@ -7,7 +7,9 @@
 //                     when no button watcher is alive (no heartbeat from the CLI's `watch`, streaming or --once, for 2 minutes,
 //                     and no normal --once exit in the last 2 minutes; at most once per 30 minutes a session), and
 //                     (0.2.43) one line when <state>/logs/hooks.log has error lines this session was not told yet: how many,
-//                     and the newest, masked and cut short (lib/hooks-log-health.js; each line once, only new bytes are read).
+//                     and the newest, masked and cut short (lib/hooks-log-health.js; each kind of error once, only new bytes are read).
+//                     Two reminders about task statuses, once per task: To Do while an agent builds it, and In Progress with nobody on it
+//                     for hours (lib/status-reminder.js).
 //                     It also writes the time of the owner's message, never the text (lib/finished-since.js).
 //   Stop              blocks the end of the turn, once per thing, when
 //                       - a click is still pending (each request id blocks once, ever); a click younger than
@@ -33,6 +35,9 @@
 //   PostToolUse(Bash, Monitor) a background shell (or a Monitor command, 0.2.2) running a long job (deploy, verify.js MAIN, bulk-approve, systemd-run) becomes a
 //                     row on the monitor (lib/background-jobs.js); UserPromptSubmit and Stop close it when the shell's
 //                     task notification shows up in the transcript.
+//   PostToolUse(Bash) a `git stash` by the main session in a repository with more than one worktree: a reminder that they share it, once a
+//                     session (lib/shared-stash.js).
+//                     "coordinatorReminders": false turns off this one, the task statuses and the hooks.log line.
 //   PostToolUse       of Edit, Write or NotebookEdit by the main session (through on-edit.sh): when the file is project work, a
 //                     reminder that the main session only coordinates, at most once per 30 minutes a session. Never blocks. Off with
 //                     "dispatchReminder": false.
@@ -60,7 +65,10 @@ const { ownerAsksOf, unrecordedWorkOf, titleAsksOwner } = require('../monitor/li
 const { EDIT_TOOLS, directEditOf } = require('../monitor/lib/direct-edit');
 const turn = require('../monitor/lib/transcript-turn');
 const { newHookErrors, hookErrorsText } = require('../monitor/lib/hooks-log-health');
+const { statusMismatches, behindText, idleText } = require('../monitor/lib/status-reminder');
+const { stashSharers, stashText } = require('../monitor/lib/shared-stash');
 const { noteOwnerMessage } = require('../monitor/lib/finished-since');
+const { olderPluginNote } = require('../monitor/lib/server-version');
 
 const SERVER_CHECK_MS = 250;
 const MAX_LISTED = 10;
@@ -255,6 +263,38 @@ const takeTimedNudge = (config, sessionId, field) => {
   return given;
 };
 
+// Once per task, whatever the session: the ones not said yet. A task that left the status starts afresh.
+const takeStatusNudges = (config, { behind, idle, tasks }) => {
+  const wanted = [...behind.map((id) => `behind:${id}`), ...idle.map((id) => `idle:${id}`)];
+  const isOver = (key) => { const [kind, id] = key.split(':'); return tasks.get(id)?.status !== (kind === 'behind' ? 'To Do' : 'In Progress'); };
+  const said = Object.keys(readJson(nudgesFile(config), {}).statuses || {});
+  if (!said.some(isOver) && wanted.every((key) => said.includes(key))) return { behind: [], idle: [] }; // nothing to change: no lock, no write
+  const given = new Set();
+  updateJson(nudgesFile(config), (nudges) => {
+    nudges.statuses = nudges.statuses || {};
+    for (const key of Object.keys(nudges.statuses)) if (isOver(key)) delete nudges.statuses[key];
+    for (const key of wanted) if (!nudges.statuses[key]) { nudges.statuses[key] = new Date().toISOString(); given.add(key); }
+  }, {}, { onCorrupt: 'reset' });
+  return { behind: behind.filter((id) => given.has(`behind:${id}`)), idle: idle.filter((id) => given.has(`idle:${id}`)) };
+};
+const statusTexts = (config, sessionId) => {
+  const { behind, idle } = takeStatusNudges(config, statusMismatches(config, sessionId));
+  return [...(behind.length ? [behindText(behind)] : []), ...(idle.length ? [idleText(idle)] : [])];
+};
+
+// True the first time in a session, for a thing that is said only once in it.
+const takeSessionNudge = (config, sessionId, field) => {
+  let given = false;
+  updateJson(nudgesFile(config), (nudges) => {
+    nudges.sessions = nudges.sessions || {};
+    const session = nudges.sessions[sessionId] || { questions: [] };
+    given = !session[field];
+    const at = new Date().toISOString();
+    nudges.sessions[sessionId] = { ...session, [field]: session[field] || at, at };
+  }, {}, { onCorrupt: 'reset' });
+  return given;
+};
+
 const whereOf = (event) => ({ cwd: event.cwd || process.cwd(), env: process.env, forHook: true, session: event.session_id });
 const othersOf = (config, event) => otherMonitors(config, whereOf(event));
 
@@ -284,8 +324,14 @@ const onUserPromptSubmit = async (config, event) => {
   const watcher = watcherStatus(config.stateDir);
   const command = String(event.prompt || '').trim().split(/\s/)[0];
   if (watcherMissing(watcher) && !NO_WATCHER_NEEDED.test(command) && takeTimedNudge(config, event.session_id || 'session', 'watcherPromptAt')) parts.push(watcherText(watcher));
-  const hookErrors = newHookErrors(config, event.session_id || 'session', { nudgesFile: nudgesFile(config) });
-  if (hookErrors.count) parts.push(hookErrorsText(config, hookErrors));
+  // Its own failure must not take the reminders with it.
+  try { const older = await olderPluginNote(config, event.session_id || 'session'); if (older) parts.push(older); } catch (error) { logFailure(config, 'UserPromptSubmit', error); }
+  if (config.coordinatorReminders.enabled) {
+    const hookErrors = newHookErrors(config, event.session_id || 'session', { nudgesFile: nudgesFile(config) });
+    if (hookErrors.count) parts.push(hookErrorsText(config, hookErrors));
+    // Its own failure must not take the reminders above with it.
+    try { parts.push(...statusTexts(config, event.session_id || 'session')); } catch (error) { logFailure(config, 'UserPromptSubmit', error); }
+  }
   if (parts.length) say({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: parts.join('\n\n') } });
 };
 
@@ -332,11 +378,22 @@ const onEdit = (config, event) => {
   say({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: dispatchText(file) } });
 };
 
+const stashReminder = (config, event) => {
+  const command = event.tool_name === 'Bash' && !event.agent_id ? (event.tool_input || {}).command : '';
+  if (typeof command !== 'string' || !command.includes('stash') || !guardOn() || !config.coordinatorReminders.enabled) return '';
+  const sharers = stashSharers(config, command, event.cwd || process.cwd());
+  return sharers && takeSessionNudge(config, event.session_id || 'session', 'stashAt') ? stashText(sharers) : '';
+};
+
 const onPostToolUse = (config, event) => {
   if (EDIT_TOOLS.includes(event.tool_name)) { onEdit(config, event); return; }
   if (event.tool_name !== 'Bash' && event.tool_name !== 'Monitor') return;
   const id = recordJob(config, event);
-  if (id) say({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: `AgentDesk recorded this background job on the monitor as row "${id}" (status working). It is closed automatically when its task notification arrives; do not record it again by hand. Update its step with: ${cliCommand(`agent ${id} --progress <0-100> --step "<step>"`)}` } });
+  const parts = [];
+  if (id) parts.push(`AgentDesk recorded this background job on the monitor as row "${id}" (status working). It is closed automatically when its task notification arrives; do not record it again by hand. Update its step with: ${cliCommand(`agent ${id} --progress <0-100> --step "<step>"`)}`);
+  const stash = stashReminder(config, event);
+  if (stash) parts.push(stash);
+  if (parts.length) say({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: parts.join('\n\n') } });
 };
 
 const HANDLERS = { UserPromptSubmit: onUserPromptSubmit, Stop: onStop, PostToolUse: onPostToolUse };

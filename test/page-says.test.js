@@ -36,8 +36,11 @@ test('a task that is not started has one name on the whole page', () => {
 });
 
 test('a failed gate names a number of failed tests only when there is one', () => {
-  const alertText = vm.runInNewContext(`${between('const alertText = (alert) =>', 'const ALERT_ICON')}; alertText`, { ...words('en'), FAIL_TEXT: {}, WORKER_STATUS: {}, isolated: String, problemWords: String });
+  const alertText = vm.runInNewContext(`${between('const failedWork = (role) =>', 'const ALERT_ICON')}; alertText`, { ...words('en'), FAIL_TEXT: {}, WORKER_STATUS: {}, isolated: String, problemWords: String });
   assert.equal(alertText({ kind: 'gateFailed', id: 'TASK-12', count: 0 }), 'Gate TASK-12 failed');
+  // the kind of work that failed, not always the build
+  assert.deepEqual(['executor', 'reviewer', 'researcher', 'someone'].map((role) => alertText({ kind: 'stepFailed', id: 'TASK-12', step: 0, role })), ['TASK-12 · Build failed', 'TASK-12 · Review failed', 'TASK-12 · Research failed', 'TASK-12 · Failed']);
+  assert.match(alertText({ kind: 'sideFailed', id: 'a', name: 'Compare tools', role: 'researcher' }), /Compare tools.* · Research failed$/);
   assert.equal(alertText({ kind: 'gateFailed', id: 'TASK-12', count: 3 }), 'Gate TASK-12 failed · failing tests: 3');
 });
 

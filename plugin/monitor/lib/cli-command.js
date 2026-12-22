@@ -13,12 +13,14 @@ const cliCommand = (args = '') => `node ${inDoubleQuotes(CLI_FILE)}${args ? ` ${
 // The permission rules that end the questions after the setup: the monitor's own tools, and the one command that waits for clicks.
 // The path is exact, its version included, so the rule is added again after an update. A star in place of the version would also match
 // spaces and further words: `node "<this CLI>" stop "/x/cli/agentdesk.js" watch --once` then runs without a question.
+// The same holds for a star in the install path itself, and a parenthesis there may end the rule early: such a path gets no Bash rule.
+const fitsInRule = (cliFile = CLI_FILE) => !/[*()]/.test(cliFile);
 const allowRules = (cliFile = CLI_FILE) => [
   'mcp__plugin_agentdesk_monitor__*',
-  `Bash(node ${inDoubleQuotes(cliFile)} watch --once)`,
+  ...(fitsInRule(cliFile) ? [`Bash(node ${inDoubleQuotes(cliFile)} watch --once)`] : []),
 ];
 
 // What a session does when the monitor it is bound to cannot be used.
-const bindingWays = () => `Ask the user: \`${cliCommand('bind <project folder>')}\` binds the session to a monitor again, \`${cliCommand('unbind')}\` goes back to the monitor of its folder`;
+const bindingWays = () => `Ask the user: \`${cliCommand('bind <project folder>')}\` binds the session to a monitor again, \`${cliCommand('unbind')}\` goes back to the monitor of its folder. Each writes one small file under ~/.agentdesk, which the command sandbox may need the user's approval for`;
 
-module.exports = { shownPath, CLI_FILE, cliCommand, allowRules, bindingWays };
+module.exports = { shownPath, CLI_FILE, cliCommand, fitsInRule, allowRules, bindingWays };

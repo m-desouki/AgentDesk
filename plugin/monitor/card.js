@@ -22,11 +22,13 @@ const { execFileSync } = require('child_process');
 const { updateJson } = require('./lib/safe-write');
 const { closeRequest, RequestError, CLOSING_STATUSES, withLeftOverNote } = require('./lib/requests');
 const { latestRequests } = require('./lib/open-requests');
-const { isClosedStatus, decisionStatus, isApplied, rememberApplied } = require('./lib/decisions');
+const { isClosedStatus, decisionFacts, isOfEarlierDecision, isApplied, rememberApplied, answeredStatus } = require('./lib/decisions');
+const { cliCommand } = require('./lib/cli-command');
 const { FINAL_TYPES } = require('./lib/owner-wait');
+const { hiddenCard, deferredIds, DEFERRED_FILES } = require('./lib/card-visibility');
 const config = require('./lib/config').loadConfigOrExit('card');
 
-const ITEM_ID = /^(TASK-\d{1,6}|DRAFT-\d{1,6}|decision-\d{1,6}|[\w.-]{1,64})$/;
+const ITEM_ID = /^(TASK-\d{1,6}(?:\.\d+)*|DRAFT-\d{1,6}|decision-\d{1,6}|[\w.-]{1,64})$/;
 const USER_ACTION_ID = /^[\w.-]{1,64}$/;
 const REQUEST_ID = /^[0-9a-f]{8,32}$/;
 const DECISION_ID = /^decision-\d{1,6}$/;
@@ -108,13 +110,16 @@ const savedRequests = () => {
   try { return latestRequests(fs.readFileSync(stateFile('requests.jsonl'), 'utf8')); }
   catch (e) { if (e.code === 'ENOENT') return []; throw e; }
 };
+const readDetails = () => { try { return JSON.parse(fs.readFileSync(stateFile('details.json'), 'utf8')) || {}; } catch { return {}; } };
 const settleDecisionOf = (requestId) => {
   const request = savedRequests().find((row) => row.id === requestId);
   if (!request || request.type !== 'decide' || !DECISION_ID.test(String(request.target)) || !['accepted', 'rejected'].includes(request.choice)) return '';
-  const status = decisionStatus(config.backlogDir, request.target);
-  if (status === null || isClosedStatus(status)) return '';
+  const decision = decisionFacts(config.backlogDir, request.target);
+  if (!decision || isClosedStatus(decision.status)) return '';
+  const { status, date } = decision;
+  if (isOfEarlierDecision(request, date)) return `; ${request.target} is a newer decision than this click and stays "${status}"`;
   if (isApplied(config.stateDir, request)) return `; ${request.target} was opened again after this click and stays "${status}"`;
-  try { backlog(['decision', 'edit', request.target, '-s', request.choice]); }
+  try { backlog(['decision', 'edit', request.target, '-s', answeredStatus(request, readDetails()[request.target])]); }
   catch (e) {
     if (!(e instanceof CardInputError)) throw e;
     throw new CardInputError(`request ${requestId} is marked done, but ${request.target} is still "${status}": ${e.message}. Close it: backlog decision edit ${request.target} -s ${request.choice}`);
@@ -127,10 +132,26 @@ const settleDecisionOf = (requestId) => {
 // the card and settles nothing). Any other change of an open card keeps its age.
 const openedAt = (id, current) => {
   const now = Date.now();
-  if (current?.status !== 'open' || !current.createdAt) return new Date(now).toISOString();
+  if (!current) return new Date(now).toISOString();
   const clicks = savedRequests().filter((row) => row.target === id && FINAL_TYPES.has(row.type) && row.status !== 'superseded').map((row) => Date.parse(row.createdAt || '') || 0);
   const newest = Math.max(0, ...clicks);
-  return newest >= Date.parse(current.createdAt) ? new Date(Math.max(now, newest + 1)).toISOString() : current.createdAt;
+  const isUnanswered = current.status === 'open' && newest < Date.parse(current.createdAt || '');
+  return isUnanswered ? current.createdAt : new Date(Math.max(now, newest + 1)).toISOString();
+};
+
+// The owner set the earlier opening aside, not this one: a card that was closed (or is new) starts without a deferral.
+const dropDeferral = (id) => {
+  const file = stateFile(DEFERRED_FILES.user_action);
+  if (deferredIds(file).has(id)) updateJson(file, (ids) => ids.filter((other) => other !== id), []);
+};
+
+// What to say after opening a card: never a plain "open" for one the page does not show as waiting.
+const openedLine = (plain, kind, id, createdAt) => {
+  const hidden = hiddenCard(config, kind, id, createdAt);
+  if (!hidden) return plain;
+  if (hidden.deferred) return `${plain}, but deferred: the owner set ${id} aside, so it is listed as deferred and not counted as waiting. They can bring it back on the page.`;
+  const again = kind === 'decision' ? 'Ask again with a new decision' : 'Open it again under a new id';
+  return `${plain}, but the page does NOT show it: the owner's earlier "${hidden.click.type}" click (request ${hidden.click.id}, ${hidden.click.status}) still answers ${id}. ${again}.`;
 };
 
 // The fields each verb reads. Any other name is refused: a misspelled "options" used to make a card with no choices, without a word.
@@ -148,7 +169,7 @@ const refuseUnknown = (input, known, where) => {
   if (unknown.length) throw new CardInputError(`${where} has no field ${unknown.map((key) => JSON.stringify(key.slice(0, 40))).join(', ')}; it has ${known.join(', ')}`);
 };
 const usageText = () => [
-  `usage: card.js <${Object.keys(VERBS).join('|')}> '<json>'`,
+  `usage: ${cliCommand(`card <${Object.keys(VERBS).join('|')}> '<json>'`)}`,
   ...Object.entries(FIELDS).map(([verb, fields]) => `  ${verb}: ${fields.filter((field) => field !== 'recommendation').join(', ')}`),
   '  options is a list of { "label": "…", "effect": "…" }',
 ].join('\n');
@@ -159,7 +180,7 @@ const VERBS = {
     explanationOf(input); // reject a bad explanation before the backlog file exists
     const id = createBacklogDecision(title);
     writeDetails(id, { ...input, title: undefined });
-    return `decision ${id} created with its explanation`;
+    return openedLine(`decision ${id} created with its explanation`, 'decision', id);
   },
   details: (input) => {
     writeDetails(requireText(input, 'id'), input);
@@ -170,15 +191,20 @@ const VERBS = {
     const id = requireText(input, 'id');
     if (!USER_ACTION_ID.test(id) || /^(task|decision|draft)-/i.test(id)) throw new CardInputError(`invalid user-action id ${JSON.stringify(id)}`);
     const title = requireText(input, 'title');
+    let createdAt = '';
+    let wasOpen = false;
     updateJson(stateFile('user-actions.json'), (actions) => {
+      createdAt = openedAt(id, actions[id]);
+      wasOpen = actions[id]?.status === 'open';
       // The page shows a card only when id equals its key, status is "open" and createdAt is set.
       actions[id] = {
         id, title, detail: String(input.detail || ''), command: String(input.command || ''), risk: String(input.risk || ''),
-        ...(input.question ? { kind: 'question' } : {}), ...(/^TASK-\d{1,6}$/i.test(String(input.task || '')) ? { task: String(input.task).toUpperCase() } : {}), delegatable: input.delegatable !== false, status: 'open',
-        createdAt: openedAt(id, actions[id]),
+        ...(input.question ? { kind: 'question' } : {}), ...(/^TASK-\d{1,6}(?:\.\d+)*$/i.test(String(input.task || '')) ? { task: String(input.task).toUpperCase() } : {}), delegatable: input.delegatable !== false, status: 'open',
+        createdAt,
       };
     });
-    return `user action ${id} is open`;
+    if (!wasOpen) dropDeferral(id);
+    return openedLine(`user action ${id} is open`, 'user_action', id, createdAt);
   },
   'action-done': (input) => {
     const id = requireText(input, 'id');

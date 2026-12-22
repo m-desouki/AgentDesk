@@ -40,6 +40,9 @@ test('the allow rules init prints: the monitor\'s own tools, and the one exact c
   assert.equal(allowRules()[1], `Bash(${CLI.replace('${CLAUDE_PLUGIN_ROOT}', PLUGIN_DIR)} watch --once)`, 'this copy, by its exact path');
   for (const rule of allowRules().filter((one) => one.startsWith('Bash('))) assert.ok(!rule.includes('*'), 'a star in a Bash rule also matches other commands');
   assert.equal(CLI_FILE, path.join(PLUGIN_DIR, 'cli', 'agentdesk.js'));
+  for (const odd of ['/Users/you/my * tools/cli/agentdesk.js', '/Users/you/tools (old)/cli/agentdesk.js', '/x)/cli/agentdesk.js']) {
+    assert.deepEqual(allowRules(odd), ['mcp__plugin_agentdesk_monitor__*'], `${odd}: no Bash rule, it could match more`);
+  }
   const [tools, watch] = allowRules(installed);
   for (const file of ['README.md', 'README.ar.md', 'docs/GUIDE.md', 'docs/ar/GUIDE.md']) {
     const said = fs.readFileSync(path.join(PLUGIN_DIR, '..', file), 'utf8');

@@ -11,7 +11,7 @@ const { redact } = require('./redact');
 const { translate } = require('./i18n-safe');
 const { startsMainGate, startsDeploy, startsLaneCommand } = require('./gate-command');
 
-const TASK_REF = /\b(TASK-\d+)\b/i;
+const TASK_REF = /\b(TASK-\d+(?:\.\d+)*)\b/i;
 const SHA = /\b(?:deploy|release)\s+([0-9a-f]{7,40})\b/i;
 
 // Which kind of long job a command is, or null. The first rule that matches wins. Titles come from the dictionary (jobs.*) in

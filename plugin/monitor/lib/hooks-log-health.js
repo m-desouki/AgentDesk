@@ -1,12 +1,14 @@
 // (0.2.43) A health line at each prompt: the hooks write every failure to <state>/logs/hooks.log and exit 0, so a hook that
 // keeps failing (a full disk, a broken state file) used to go unseen for hours. At UserPromptSubmit the session guard asks
-// here for the lines added since this session's last prompt and adds one short line to the coordinator's context.
+// here for the lines added since this session's last prompt and adds one short line to the coordinator's context. A failure that
+// repeats is told once per session: a line counts only when its kind (the text without its numbers and paths) is new to the session.
 //
 // The read position is kept per session in hook-nudges.json (sessions[id].hooksLog: the file's inode and byte offset), so each
 // line is told once. Only new bytes are read, at most MAX_READ_BYTES (the end of them, when more were written). A file that
 // shrank or was replaced (the archive rotates logs) is read again from its start. A session's first prompt has no position
 // yet: it counts only the lines of the last FIRST_LOOK_MS (a failure at SessionStart), not the file's whole history.
 // Never throws: any failure answers "nothing new".
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { updateJson } = require('./safe-write');
@@ -15,9 +17,15 @@ const { redact } = require('./redact');
 const MAX_READ_BYTES = 64 * 1024;
 const FIRST_LOOK_MS = 10 * 60 * 1000;
 const MAX_NEWEST = 200;
+const KEEP_KINDS = 50;
+const MAX_KIND = 300;
 const STAMP = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)\s+/;
 
 const hooksLogOf = (config) => path.join(config.stateDir, 'logs', 'hooks.log');
+
+// Two lines are the same kind when only paths, ids and numbers differ.
+const kindOf = (line) => crypto.createHash('sha1').update(line.replace(STAMP, '').slice(0, MAX_KIND)
+  .replace(/\/[^\s'"]+/g, '/').replace(/\b[0-9a-f]{6,}\b/gi, '#').replace(/\d+/g, '#')).digest('hex').slice(0, 12);
 
 const clip = (text, max) => { const chars = [...text]; return chars.length > max ? `${chars.slice(0, max - 1).join('')}…` : chars.join(''); };
 
@@ -43,7 +51,7 @@ const completeLines = ({ bytes, cut }) => {
   return { lines: lines.filter((line) => line.trim()), used: end + 1 };
 };
 
-// { count, newest, more } for the lines this session has not been told yet; count 0 when there are none.
+// { count, newest, more } for the lines of a kind this session has not been told yet; count 0 when there are none.
 // more: the read was capped, so there may be more lines than count.
 const newHookErrors = (config, sessionId, { now = Date.now(), nudgesFile } = {}) => {
   const none = { count: 0, newest: '', more: false };
@@ -60,17 +68,20 @@ const newHookErrors = (config, sessionId, { now = Date.now(), nudgesFile } = {})
       const from = sameFile ? seen.at : seen ? 0 : Math.max(0, stat.size - MAX_READ_BYTES);
       const read = readFrom(file, from, stat.size);
       const { lines, used } = completeLines({ ...read, cut: read.cut || (!seen && from > 0) });
-      const told = seen ? lines : lines.filter((line) => { const at = STAMP.exec(line); return at && now - Date.parse(at[1]) <= FIRST_LOOK_MS; });
+      const fresh = seen ? lines : lines.filter((line) => { const at = STAMP.exec(line); return at && now - Date.parse(at[1]) <= FIRST_LOOK_MS; });
+      const known = Array.isArray(session.hookErrorKinds) ? session.hookErrorKinds : [];
+      const told = fresh.filter((line) => !known.includes(kindOf(line)));
+      const kinds = [...new Set([...known, ...told.map(kindOf)])].slice(-KEEP_KINDS);
       if (told.length) {
         const newest = redact(told[told.length - 1].replace(STAMP, '').replace(/\s+/g, ' ').trim());
         found = { count: told.length, newest: clip(newest, MAX_NEWEST), more: read.cut };
       }
-      nudges.sessions[sessionId] = { ...session, hooksLog: { ino: stat.ino, at: read.start + used }, at: new Date(now).toISOString() };
+      nudges.sessions[sessionId] = { ...session, ...(kinds.length ? { hookErrorKinds: kinds } : {}), hooksLog: { ino: stat.ino, at: read.start + used }, at: new Date(now).toISOString() };
     }, {}, { onCorrupt: 'reset' });
     return found;
   } catch { return none; }
 };
 
-const hookErrorsText = (config, { count, newest, more }) => `AgentDesk: ${more ? 'at least ' : ''}${count} new error line${count === 1 ? '' : 's'} in the hooks log (${hooksLogOf(config)}) since the last prompt; the newest: "${newest.replace(/"/g, '\'')}". The monitor may be missing rows or reminders: look at the log, and tell the owner if it keeps failing.`;
+const hookErrorsText = (config, { count, newest, more }) => `AgentDesk: ${more ? 'at least ' : ''}${count} new error line${count === 1 ? '' : 's'} in the hooks log (${hooksLogOf(config)}) since the last prompt; the newest: "${newest.replace(/"/g, '\'')}". The monitor may be missing rows or reminders: look at the log, and tell the owner if it keeps failing. The same kind of error is not said again in this session.`;
 
 module.exports = { newHookErrors, hookErrorsText, hooksLogOf, MAX_READ_BYTES, FIRST_LOOK_MS };

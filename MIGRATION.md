@@ -1,5 +1,12 @@
 # Migration
 
+## 0.2.53: decision status and worktrees
+
+Only scripts and notes of your own can be affected; the page, the hooks and the commands read both forms.
+
+- A decision answered on the page now has the status `accepted: <option>` in `backlog/decisions/`. Decisions answered before stay `accepted`. A script that compares the status with `accepted` should test how it begins. A long option is folded over several lines in the file, as YAML allows, so read it with a YAML parser.
+- `stop`, `restart` and `janitor --apply` refuse inside a git worktree. Run them in the main folder, or add `--from-worktree`.
+
 ## The `agentdesk` command left the PATH
 
 Version 0.2.52 removes the plugin's `bin/` folder, because claude.ai and Cowork do not install a plugin that has one. The bare commands `agentdesk` and `dockstrator` are gone from the Bash tool's PATH. The script itself is the same and moved to `cli/agentdesk.js` in the plugin's folder:
@@ -10,11 +17,11 @@ node "<plugin folder>/cli/agentdesk.js" <command>
 
 **Most projects have nothing to do.** After the update restart Claude Code, then run `/agentdesk:stop` and `/agentdesk:start`. The slash commands, the page, the MCP tools, the config, the state folder and the `launch.json` entry that `init` and `start` keep all work as before. At session start Claude is told the full path, and to use it where the project's notes say `agentdesk <command>`.
 
-Look for the old name in these places (`grep -rnE "agentdesk|dockstrator" CLAUDE.md .claude package.json scripts` finds most of them):
+Look for the old name in these places (`grep -rnsE --exclude='*.sample' "agentdesk|dockstrator" CLAUDE.md AGENTS.md .claude package.json scripts .husky "$(git rev-parse --git-path hooks)"` finds most of them):
 
 | Where it may be written | What happens after the update | What to do |
 | --- | --- | --- |
-| `CLAUDE.md`, agent briefs, memory notes: `agentdesk gate …`, `agentdesk janitor …` | The main session translates it. A subagent is not told, and would get "command not found" | Write "the AgentDesk `gate` command", or name the MCP tool (`monitor_feed`, `monitor_progress`, …) |
+| `CLAUDE.md`, `AGENTS.md`, agent briefs, memory notes: `agentdesk gate …`, `agentdesk janitor …` | The main session translates it. A subagent is not told, and would get "command not found" | Write "the AgentDesk `gate` command", or name the MCP tool (`monitor_feed`, `monitor_progress`, …) |
 | Permission rules in `.claude/settings.json` or `settings.local.json`: `Bash(agentdesk …)`, `Bash(node …/bin/agentdesk …)` | They match nothing, so Claude Code asks again | Delete them. Approve the new command when asked, with "don't ask again" if you want a rule. That rule holds the version's folder, so expect the question once after each update. Do not put a `*` in place of the version: such a rule allows more than this command |
 | `sandbox.excludedCommands` entries that name `agentdesk` | They match nothing: the command is tried in the sandbox, and you are asked if it is blocked | Delete them |
 | Scripts, `package.json`, git hooks, deploy scripts, cron: `agentdesk deploy …`, `<clone>/plugin/bin/agentdesk`, `<clone>/plugin/bin/dockstrator` | "command not found" | With a clone, `node <clone>/plugin/cli/agentdesk.js …`. Otherwise use the function below inside the script |
@@ -58,6 +65,7 @@ Do the switch when no gate is running and no agent is mid-task. Run the shell st
    claude plugin uninstall dockstrator@dockstrator-local --scope local
    claude plugin marketplace remove dockstrator-local
    ```
+   The second line removes the plugin from every project on this machine. With several projects, run it once, after the last of them has switched.
 4. Add the new ones:
    ```
    claude plugin marketplace add <repo> --scope local

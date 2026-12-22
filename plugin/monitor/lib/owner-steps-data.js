@@ -77,6 +77,8 @@ const OWED = '(?:ok|go-ahead|approval|decision|answer|reply|choice|confirmation)
 const OWED_END = '(?=\\s*(?:$|[^\\p{L}\\p{N}\\s]|(?:on|for|to|in|at|by|before|after|about|and|or|so|if|as|with|via|first|now|here|there|today|again|until|since|because|whether|when|once|then|too|is|from)\\b))';
 // The words after this are what a program or a page says: "the script prints: …".
 const NARRATED = /\b(?:prints?|printed|shows?|says?|displays?|outputs?|reads?|logs?)\b[^.:]{0,20}: .*$/;
+// A text or a page explains that something may need the owner: "the guide now says it may need your approval". Only with that "may".
+const EXPLAINED = new RegExp(`${START}(?:ال)?(?:شرح|دليل|رساله|نص|تعليمات|وثائق|صفحه|تلميح)${END}(?: (?:بقي|بقت))? (?:ب?[يت](?:قول|وضح|ذكر|شرح))${END}[^.,:;\\u060C\\u061B]{0,40}${START}(?:ممكن|قد|ربما) [يت]حتاج (?:الي )?(?:رايك|قرارك|موافقتك|اختيارك|مراجعتك|تاكيدك)${END}`, 'gu');
 // The owner is waited on: "waiting for your approval", "TASK-7 needs your decision", "type «ship 1.4»".
 const WAITS = anyOf(
   `${START}و?(?:مستني|مستنيه|مستنيين|منتظر|منتظره|بانتظار|في انتظار|بستني|محتاج|محتاجه|محتاجين|يحتاج|تحتاج|فاضل|فاضله|باقي|يلزم|لسه)${END}[^.]{0,40}${START}(?:منك|ردك|رايك|قرارك|موافقتك|اختيارك|مراجعتك|تاكيدك|كلمتك)${END}`,
@@ -86,7 +88,8 @@ const WAITS = anyOf(
   `\\bneeds? (?:a |an )?(?:your ${OWED}${OWED_END}|(?:decision|approval|answer|reply|ok) from you\\b)`,
   '(?:^[-•\\d.) ]*|[,;:] |\\bplease |\\bjust )(?:reply|answer|respond|type|say) (?:with )?["\\u201c«]');
 // A line that opens with what the owner owes: "- Your decision on the library".
-const OWED_HEAD = /^\s*(?:[-*•]|\d+[.)])\s*(?:قرارك|موافقتك|مراجعتك|اختيارك|تاكيدك|your (?:decision|approval|review|answer|choice)(?! [^.]*\b(?:is|are|was|were|has|now)\b(?! (?:still )?(?:needed|required|pending))))(?!\p{L})/u;
+// "- Your choice is written in the file" tells what happens to it.
+const OWED_HEAD = /^\s*(?:[-*•]|\d+[.)])\s*(?:(?:قرارك|موافقتك|مراجعتك|اختيارك|تاكيدك)(?! ب?[يت]ت?(?:كتب|حفظ|سجل|خزن)(?!\p{L}))|your (?:decision|approval|review|answer|choice)(?! [^.]*\b(?:is|are|was|were|has|now)\b(?! (?:still )?(?:needed|required|pending))))(?!\p{L})/u;
 // An offer that hangs on the owner's wish: "if you'd like …, …", "I can … if you want", "let me know if you want …".
 const WISH = '(?:you(?:d| would)? (?:like|want|prefer|wish|agree|approve)|youre (?:ok|happy))\\b';
 const OFFERS = anyOf(
@@ -147,4 +150,4 @@ const TELLS_OF_THE_PAST = /\b(?:changed|was|were|did|got|failed|broke)\b|(?<!\p{
 // The phrase the owner is told to type.
 const TYPE_PHRASE = /(?:اكتب|اكتبلي|رد ب|قولي|مستني|type|reply|answer|respond|say)[^«"\u201c]{0,30}[«"\u201c]([^»"\u201d]+)[»"\u201d]/u;
 
-module.exports = { NOUN_VERBS, NEWS_VERBS, REFLEXIVE_ORDERS, NEW_SUBJECT, DUE_TO, LATER, DENIED, CLAUSE_MARK, PART_MARK, LEFT_FOR_LATER, ASKS_THE_OWNER, WAITS_FOR_ANSWER, CHOICE_TITLE, TELLS_OF_THE_PAST, NARRATED, WAITS, OWED_HEAD, OFFERS, COORDINATOR_WAITS, HOW_TO_VERBS, TYPE_PHRASE, STEP_VERBS, LEAD_IN_WORDS, LEAD_IN_PHRASES, CONDITION_WORDS, SUGGESTION_WORDS, OWN_ACTION_WORDS, FIRST_PERSON_WORDS, SKIP_PHRASES, STATUS_WORDS, STATUS_SECOND_WORDS, NARRATION_CUES, RAW_NARRATION_CUE, DETERMINERS, SHELL_TAGS, NO_STEP_MARKER };
+module.exports = { NOUN_VERBS, NEWS_VERBS, REFLEXIVE_ORDERS, NEW_SUBJECT, DUE_TO, LATER, DENIED, CLAUSE_MARK, PART_MARK, LEFT_FOR_LATER, ASKS_THE_OWNER, WAITS_FOR_ANSWER, CHOICE_TITLE, TELLS_OF_THE_PAST, NARRATED, EXPLAINED, WAITS, OWED_HEAD, OFFERS, COORDINATOR_WAITS, HOW_TO_VERBS, TYPE_PHRASE, STEP_VERBS, LEAD_IN_WORDS, LEAD_IN_PHRASES, CONDITION_WORDS, SUGGESTION_WORDS, OWN_ACTION_WORDS, FIRST_PERSON_WORDS, SKIP_PHRASES, STATUS_WORDS, STATUS_SECOND_WORDS, NARRATION_CUES, RAW_NARRATION_CUE, DETERMINERS, SHELL_TAGS, NO_STEP_MARKER };

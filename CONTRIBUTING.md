@@ -50,8 +50,27 @@ then run the two lines it prints. The page file and the dictionary are read on e
 - Docs updated when behaviour, a config key, a command or a tool changes: `README.md`, `docs/GUIDE.md`, `docs/REFERENCE.md`, their Arabic versions (`README.ar.md`, `docs/ar/`), and a line in `CHANGELOG.md`. What the plugin does on a user's machine (a hook, a file, a program, a network use) is listed in full in one place, `plugin/README.md`: change it there.
 - Commit messages: a short subject that says what changed for the user, then why.
 
+## Check by hand before a release
+
+On a scratch project (a new folder, a free port, a Backlog.md backlog), with the page open. Never on a project somebody works on.
+
+1. Two tasks, the second depends on the first: Remaining names the first as the reason, Ready now lists only the first.
+2. The first `In Progress` with an agent: one row, step Build, counted in Agents. A second agent on it: each shows its own percentage.
+3. In a worktree, tick a criterion with `backlog`: the status stays the main folder's. Archive a task the worktree also holds: it stays archived.
+4. An agent that fails, on an `In Progress` and on a `To Do` task: both red, with an alert.
+5. A review that asks for changes, a fix, a review that passes: back to Build, then Task gate.
+6. A failing gate: red, with the test's name. Then a passing one: Merge.
+7. Merge, MAIN gate, deploy, `Done`: Merge, Full gate, Deploy, live, 100%.
+8. A decision, a question and a step on one task: the hand, the tab title and Remaining give the same number.
+9. Answer one card in two tabs: the second is refused with a message, and the answered card keeps its title.
+10. Stop the server for 70 seconds, end an agent meanwhile, start it: "connection lost", then the right state within 40 seconds.
+11. Damage a task file: an alert names it.
+12. Every open task is in Live operations or in Remaining, never in neither. Repeat 1 and 8 in Arabic at 570 px.
+
 ## Releasing (maintainers)
 
-1. Update the version in `package.json`, `plugin/.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json` (the MCP server reads it from `plugin.json`), and add the section to `CHANGELOG.md`.
-2. `npm test`, `claude plugin validate plugin --profile directory --strict`.
-3. If the public repository is published from a clean copy, run `scripts/export-clean.sh` and check its output.
+1. The checks by hand above.
+
+2. Update the version in `package.json`, `plugin/.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json` (the MCP server reads it from `plugin.json`), and add the section to `CHANGELOG.md`.
+3. `npm test`, `claude plugin validate plugin --profile directory --strict`.
+4. If the public repository is published from a clean copy, run `scripts/export-clean.sh` and check its output.

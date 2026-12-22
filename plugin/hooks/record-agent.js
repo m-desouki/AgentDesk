@@ -18,6 +18,8 @@
 //   SubagentStop        agent_id + agent_type + last_assistant_message: the agent finished (foreground or background);
 //                       agent_transcript_path: its own transcript, which names the model it really ran on
 //   PostToolUse(SendMessage)  tool_response.resumedAgentId: a finished agent was woken up again with a new message
+//   StopFailure         an API error ended the turn. agent_id names the agent, in the background or not; without one it is the main
+//                       session's. No SubagentStop follows it (checked with Claude Code 2.1.354 and a scripted model)
 //   SubagentStart, again        the same agent_id as before: that resumed agent is running again (it stops with SubagentStop)
 //   PostToolUse(TaskStop)       tool_input.task_id: a background agent the coordinator stopped. No SubagentStop follows a stop,
 //                               so without this the row stayed "working" for hours.
@@ -33,9 +35,10 @@ const { keepRecords, noteFolder, noteProcess, readBinding } = require('../monito
 const { isBrokenConfig, brokenConfigText, reportBrokenConfig } = require('../monitor/lib/config-broken');
 const { isTakeoverPending, TAKEOVER_NOTE } = require('../monitor/lib/takeover');
 const { cliCommand, shownPath } = require('../monitor/lib/cli-command');
+const { plainName } = require('../monitor/lib/plain-name');
 const { updateJson } = require('../monitor/lib/safe-write');
 const { redact } = require('../monitor/lib/redact');
-const { staleServerNote } = require('../monitor/lib/server-version');
+const { staleServerNote, olderPluginNote } = require('../monitor/lib/server-version');
 const { findLaunchEntry, monitorUrl } = require('../monitor/lib/launch-config');
 const { pendingBackgroundTasks, HANDBACK_TOOL } = require('../monitor/lib/agent-background');
 const { tasksOf, alsoTasksOf, alsoTasksIn, rowOfAgent } = require('../monitor/lib/agent-tasks');
@@ -50,7 +53,7 @@ const LAUNCH_WAIT_MS = 2 * 60 * 60 * 1000; // a launch no agent came from: refus
 const LAUNCH_GUESS_MS = 10 * 60 * 1000; // from the launch to its agent's start, with a permission check between the two
 const MAX_NOTE = 160;
 const MAX_LAST_MESSAGE = 300;
-const TASK_REF = /\b(TASK-\d+|DRAFT-\d+|decision-\d+)\b/i;
+const TASK_REF = /\b(TASK-\d+(?:\.\d+)*|DRAFT-\d+|decision-\d+)\b/i;
 const SERVER_PROBE_MS = 400;
 
 // Briefs and descriptions can hold a run of 100,000 spaces or newlines. A pattern below that starts with a repeated class has a
@@ -63,7 +66,7 @@ const normalRef = (ref) => (/^decision/i.test(ref) ? ref.toLowerCase() : ref.toU
 const refIn = (text) => { const found = TASK_REF.exec(String(text || '')); return found ? normalRef(found[1]) : ''; };
 // A brief names its task on a line that starts with "Task:" ("Task: TASK-12", any case, optionally bulleted or bold). An id
 // mentioned anywhere else in the prompt, as context ("TASK-1 is Done, so…"), binds nothing.
-const EXPLICIT_TASK_LINE = /^(?:[^\S\r\n\u2028\u2029]|[>*_-])*task[\s*_]*:[\s*_`]*(TASK-\d+|DRAFT-\d+|decision-\d+)\b/im;
+const EXPLICIT_TASK_LINE = /^(?:[^\S\r\n\u2028\u2029]|[>*_-])*task[\s*_]*:[\s*_`]*(TASK-\d+(?:\.\d+)*|DRAFT-\d+|decision-\d+)\b/im;
 const explicitTaskOf = (prompt) => { const found = EXPLICIT_TASK_LINE.exec(String(prompt || '')); return found ? normalRef(found[1]) : ''; };
 // The task an agent works on: the id in its description, else an explicit "Task: TASK-n" line at the top of its prompt.
 // (Before 0.2.1 the first id anywhere in the prompt counted, and an agent briefed with "TASK-1 is Done" took over TASK-1's row.)
@@ -337,7 +340,7 @@ const readAgents = (config) => { try { return JSON.parse(fs.readFileSync(agentsF
 const findRecordId = (agents, agentId) => Object.keys(agents).find((id) => agents[id] && agents[id].agentId === agentId) || '';
 
 // A finished agent that runs again (the coordinator continued it with SendMessage): the same row goes back to working,
-// with its name, task, role, model and note. As with the CLI's `agent`, the new run's clock starts now.
+// with its name, task, role, model and note. As with the CLI's `agent`, the new run's clock starts now and its progress is unknown.
 // A row that is already working is left as it is, so the two signals of one resume (PostToolUse(SendMessage) and the
 // second SubagentStart) count once. Returns whether the agent has a row at all.
 const resume = (config, agentId) => {
@@ -348,7 +351,7 @@ const resume = (config, agentId) => {
     if (!id) return;
     known = true;
     if (agents[id].status === 'working') { delete agents[id].waitingBackground; return; } // woken by its job's notification: it works again
-    const { endedAt: _endedAt, lastMessage: _lastMessage, lastActivity: _lastActivity, inTool: _inTool, expectedMs: _expectedMs, waitingOn: _waitingOn, waitingAt: _waitingAt, ...kept } = agents[id];
+    const { endedAt: _endedAt, lastMessage: _lastMessage, lastActivity: _lastActivity, inTool: _inTool, expectedMs: _expectedMs, waitingOn: _waitingOn, waitingAt: _waitingAt, progress: _progress, step: _step, progressAt: _progressAt, ...kept } = agents[id];
     agents[id] = { ...kept, status: 'working', startedAt: now, updatedAt: now, resumedAt: now, resumes: (Number(kept.resumes) || 0) + 1 };
   });
   return known;
@@ -413,6 +416,14 @@ const recordStop = (config, event) => {
   if (pending > 0 && keepWaiting(config, event.agent_id, pending)) return;
   const ranOn = lastModelIn(event.agent_transcript_path);
   finish(config, event.agent_id, 'done', { ...(ranOn ? { model: ranOn } : {}), ...(event.last_assistant_message ? { lastMessage: clip(redact(firstLine(event.last_assistant_message)), MAX_LAST_MESSAGE) } : {}) });
+};
+
+// An API error ended the agent: its row is failed, with the error as its last message. Continued with SendMessage it works again (resume).
+const recordFailure = (config, event) => {
+  if (!findRecordId(readAgents(config), event.agent_id)) recordStart(config, event, { confirmedOnly: true });
+  settleAgents(config, event.agent_id);
+  const said = firstLine(event.last_assistant_message || event.error || '');
+  finish(config, event.agent_id, 'failed', said ? { lastMessage: clip(redact(said), MAX_LAST_MESSAGE) } : {});
 };
 
 // PostToolUse knows for certain which agent a launch became (tool_response.agentId). The launch is marked confirmed for
@@ -589,9 +600,6 @@ const serverListening = (port) => new Promise((resolve) => {
   socket.once('error', () => answer(false));
 });
 
-// The project name goes into the session's context: keep it one plain phrase, whatever the config file says.
-const plainName = (name) => String(name).replace(/[\u0000-\u001f\u007f"'`\\<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
-
 // The owner follows the page: in the desktop app it can sit beside the chat. A hook cannot open the pane, so the session is asked to.
 const browserPaneNote = (config) => {
   const entry = config.bound ? '' : findLaunchEntry(config); // a bound session's folder has another project's launch.json
@@ -600,7 +608,7 @@ const browserPaneNote = (config) => {
 };
 
 // Told to the coordinator at session start (and again after a compaction, when the watcher is gone).
-const boundNote = (config) => `This session is bound to the coordinator monitor "${plainName(config.name)}" on http://127.0.0.1:${config.port} (project: ${shownPath(config.root)}, state: ${shownPath(config.stateDir)}), because the user asked for it; the monitor of the folder it is open in is not used. Everything of this session goes to the bound one: agents, cards, clicks, the end-of-turn check, the MCP tools and the AgentDesk command. Run \`backlog\` commands in ${shownPath(config.repo)}. Only when the user asks: \`${cliCommand('unbind')}\` goes back to the folder's monitor.`;
+const boundNote = (config) => `This session is bound to the coordinator monitor "${plainName(config.name)}" on http://127.0.0.1:${config.port} (project: ${shownPath(config.root)}, state: ${shownPath(config.stateDir)}), with \`bind\`; the monitor of the folder it is open in is not used. Everything of this session goes to the bound one: agents, cards, clicks, the end-of-turn check, the MCP tools and the AgentDesk command. Run \`backlog\` commands in ${shownPath(config.repo)}. Only when the user asks: \`${cliCommand('unbind')}\` goes back to the folder's monitor (it writes one small file under ~/.agentdesk, so the command sandbox may ask the user to approve running it outside).`;
 // After /clear or a branch the same window is a new session, and a binding belongs to one session.
 const leftBinding = (event) => {
   const before = noteProcess(process.env.CLAUDE_PID, event.session_id);
@@ -624,7 +632,7 @@ const sessionContext = (config, serverUp, oldServer = '', left = '') => [
   ...(config.openInBrowser ? [browserPaneNote(config)] : []),
   ...(isTakeoverPending(config) ? [TAKEOVER_NOTE] : []),
   `The AgentDesk command is \`${cliCommand('<command>')}\`, run from ${config.bound ? 'any folder in this session' : 'the project'}; there is no \`agentdesk\` on the PATH, so where this project's notes say \`agentdesk <command>\`, run that instead with the same arguments.`,
-  'Use the AgentDesk MCP tools (or that command) for feed lines, cards, closing requests and deploy records. A question to the owner goes on a card only: in chat name the card in one line, do not repeat the question. An optional offer ("if you like, I can …") is a card too, and work left for later, or a fault found outside the task, is a backlog task in the same turn: what stays only in the chat is forgotten. Start a recorded task that needs no decision from the owner as soon as nothing blocks it, without waiting to be told. A push, a change to anything public and a permanent deletion need the owner\'s typed words in the chat, not a click, unless CLAUDE.md allows them. Coordinator procedure: the agentdesk:coordinator skill.',
+  'Use the AgentDesk MCP tools (or that command) for feed lines, cards, closing requests and deploy records. A question to the owner goes on a card only: in chat name the card in one line, do not repeat the question. An optional offer ("if you like, I can …") is a card too, and work left for later, or a fault found outside the task, is a backlog task in the same turn: what stays only in the chat is forgotten. Start a recorded task that needs no decision from the owner as soon as nothing blocks it, without waiting to be told, unless CLAUDE.md says to wait. A push, a change to anything public and a permanent deletion need the owner\'s typed words in the chat, not a click, unless CLAUDE.md allows them. Coordinator procedure: the agentdesk:coordinator skill.',
 ].join(' ');
 
 // Where an event is recorded. An agent or a launch this session started before it was bound to another monitor, or before that was undone,
@@ -656,7 +664,7 @@ const HANDLERS = {
     const serverUp = await serverListening(config.port);
     let oldServer = '';
     // Its own failure must not take the rest of the text with it.
-    try { if (serverUp) oldServer = await staleServerNote(config, event.session_id || 'session'); } catch (error) { logFailure(config, 'SessionStart', error); }
+    try { if (serverUp) oldServer = await staleServerNote(config, event.session_id || 'session') || await olderPluginNote(config, event.session_id || 'session'); } catch (error) { logFailure(config, 'SessionStart', error); }
     process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: sessionContext(config, serverUp, oldServer, left) } }));
   },
   // (0.2.43) The launch is saved first: the prompt changes only when its row key is on record. No permissionDecision is given,
@@ -679,6 +687,7 @@ const HANDLERS = {
   // an agent about to start) and must not get a second row.
   SubagentStart: (config, event) => { if (event.agent_id && event.agent_type && !resume(config, event.agent_id)) recordStart(config, event); },
   SubagentStop: (config, event) => { if (event.agent_id && event.agent_type) recordStop(config, event); },
+  StopFailure: (config, event) => { if (event.agent_id && event.agent_type) recordFailure(config, event); },
 };
 
 const logFailure = (config, eventName, error) => {

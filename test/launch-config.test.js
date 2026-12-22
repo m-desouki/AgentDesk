@@ -78,7 +78,8 @@ test('launch.json: a file that is not valid, or not the expected shape, is left 
 
 const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 test('init adds the entry; "openInBrowser": false keeps the session note and the entry out', async () => {
-  const root = tmpDir();
+  const root = path.join(tmpDir(), 'demo'); // init looks at the neighbour folders: other tests' projects must not be among them
+  fs.mkdirSync(root);
   const port = await freePort();
   const made = runScript({ root }, CLI_FILE, ['init', '--name', 'demo', '--port', String(port)]);
   assert.equal(made.status, 0, made.stderr);

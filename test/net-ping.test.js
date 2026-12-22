@@ -177,7 +177,7 @@ test('the where chip says in use or not in use for each icon, and a connection w
     const make = () => ({ dataset: {}, attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, getAttribute(k) { return this.attrs[k]; } });
     const els = { 'sp-where': make(), 'w-net': make(), 'w-local-path': make() };
     vm.runInNewContext(`${src}; updateWherePill(); updateNetChip();`, {
-      lastState: state, gates: null, $: (id) => els[id], ico: (name) => name, runsOnModel: () => true,
+      lastState: state, gates: null, $: (id) => els[id], ico: (name) => name, workingAgents: (list) => (list || []).filter((w) => w.active),
       tx: (key, vars) => i18n.translate(language, key, vars), txn: (key, n, vars) => i18n.plural(language, key, n, vars),
     });
     return { where: els['sp-where'].dataset.where, tip: els['sp-where'].dataset.tip, label: els['sp-where'].attrs['aria-label'], net: els['w-net'] };

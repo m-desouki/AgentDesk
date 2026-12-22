@@ -45,7 +45,7 @@ test('a task merged into main stays on the merge chain while its executor still 
   assert.ok(!state.remaining.rows.some((r) => r.id === 'TASK-5'), 'not listed as waiting to start');
 });
 
-test('a merged task that is still To Do gets its merge-chain row, so «Remaining» does not call it not started', async (t) => {
+test('a merged task that is still To Do: listed as merged while AgentDesk ran nothing, on the merge chain once a gate or an agent is on record', async (t) => {
   const port = await freePort();
   const project = makeProject({ withGit: true, config: { port }, files: { 'backlog/tasks/task-6 - B.md': taskFile(6, 'To Do') } });
   git(project.root, 'checkout', '-q', '-b', 'task/TASK-6');
@@ -55,8 +55,42 @@ test('a merged task that is still To Do gets its merge-chain row, so «Remaining
   git(project.root, 'merge', '-q', '--no-ff', '-m', 'Merge task/TASK-6', 'task/TASK-6');
   const s = await serve(project, port);
   t.after(s.stop);
+  const read = async () => (await fetch(`${s.base}/api/state`)).json();
+  const isRow = (state) => state.pipeline.rows.some((r) => r.id === 'TASK-6' && r.step >= 3);
+  const reasonIn = (state) => state.remaining.rows.find((r) => r.id === 'TASK-6')?.reason;
+  const byHand = await read();
+  assert.deepEqual([isRow(byHand), reasonIn(byHand)], [false, 'merged']);
+  const ready = await (await fetch(`${s.base}/api/schedule`)).json();
+  assert.ok(![...ready.ready, ...ready.idle, ...ready.waiting].some((line) => line.item === 'TASK-6'), 'its build is not offered');
+  // each record alone brings the row back
+  const records = {
+    'checks.json': { 'TASK-1': { task: 'TASK-1', result: 'passed', finishedAt: new Date().toISOString() } },
+    'agents.json': { a: { id: 'a', role: 'executor', status: 'done', task: 'TASK-6', startedAt: '2026-11-01T00:00:00Z', updatedAt: '2026-11-01T00:10:00Z' } },
+  };
+  for (const [name, record] of Object.entries(records)) {
+    const file = path.join(project.stateDir, name);
+    fs.writeFileSync(file, JSON.stringify(record));
+    await waitFor(async () => { const state = await read(); return isRow(state) && !reasonIn(state); }, { what: `the row after ${name}`, timeoutMs: 20000 });
+    fs.writeFileSync(file, '{}');
+    await waitFor(async () => reasonIn(await read()) === 'merged', { what: `no row without ${name}`, timeoutMs: 20000 });
+  }
+});
+
+test('a task merged by hand keeps its MAIN gate where the project set a gate command; the ones init writes or the built-in one do not count', async (t) => {
+  const { loadConfig } = require(path.join(MONITOR_DIR, 'lib', 'config'));
+  const isOwn = (lanes) => loadConfig({ cwd: makeProject({ config: { gate: { lanes } } }).root, env: {} }).gate.hasOwnLanes;
+  assert.deepEqual([undefined, { full: { command: 'npm test' } }, { full: { command: ' npm run verify ' } }, { full: { command: 'make check' } }, { fast: { command: 'npm test' } }].map(isOwn), [false, false, false, true, true]);
+  const port = await freePort();
+  const project = makeProject({ withGit: true, config: { port, gate: { lanes: { full: { command: 'make check' } } } }, files: { 'backlog/tasks/task-6 - B.md': taskFile(6, 'In Progress') } });
+  git(project.root, 'checkout', '-q', '-b', 'task/TASK-6');
+  fs.writeFileSync(path.join(project.root, 'g.txt'), 'x');
+  git(project.root, 'add', '-A'); git(project.root, 'commit', '-q', '-m', 'TASK-6: work');
+  git(project.root, 'checkout', '-q', 'main');
+  git(project.root, 'merge', '-q', '--no-ff', '-m', 'Merge task/TASK-6', 'task/TASK-6');
+  const s = await serve(project, port);
+  t.after(s.stop);
   const state = await (await fetch(`${s.base}/api/state`)).json();
-  assert.ok(state.pipeline.rows.some((r) => r.id === 'TASK-6' && r.step >= 3), 'a row on the merge chain');
+  assert.ok(state.pipeline.rows.some((r) => r.id === 'TASK-6' && r.step >= 3), 'on the merge chain');
   assert.ok(!state.remaining.rows.some((r) => r.id === 'TASK-6'));
 });
 

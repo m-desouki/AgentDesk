@@ -3,8 +3,8 @@
 // "(backlog id TASK-m)" in the subject names the real backlog task when the branch number differs. A merge never closes a task
 // created after it (the branch number ran ahead of the backlog) unless that marker names the task explicitly.
 // commits: [{ subject, date }]; createdOf(id) -> ISO/"YYYY-MM-DD HH:mm" string or ''; the date rule is mergeFitsTask (lib/task-refs.js). Returns { ids, skipped: [{ id, reason }] }.
-const MERGE_SUBJECT = /^Merge (?:task\/)?TASK-(\d+)/i;
-const MARKER = /backlog id TASK-(\d+)/i;
+const MERGE_SUBJECT = /^Merge (?:task\/)?TASK-(\d+(?:\.\d+)*)/i;
+const MARKER = /backlog id TASK-(\d+(?:\.\d+)*)/i;
 const { mergeFitsTask } = require('./task-refs');
 
 // refCommits: Map(id -> sha prefix) of tasks whose own `commit:` names a commit. That commit closes that task, whatever its subject

@@ -5,7 +5,7 @@ const MAX_MESSAGE = 240;
 const MIN_NAME = 4;
 
 const escapeRe = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const isPublicWord = (word) => /^(?:TASK-\d+|MAIN|main|master|HEAD|agentdesk)$/i.test(word);
+const isPublicWord = (word) => /^(?:TASK-\d+(?:\.\d+)*|MAIN|main|master|HEAD|agentdesk)$/i.test(word);
 
 // One pattern for all the names, the longest first; null when there is none.
 const namesPattern = (names) => {

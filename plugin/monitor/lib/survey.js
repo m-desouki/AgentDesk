@@ -31,7 +31,7 @@ const SKIPPED_FOLDER = /(?:^|\/)(?:node_modules|vendor|third_party|dist|build)\/
 const OPEN_POINT = /^\s*(?:[-*+]|\d+[.)])\s+\[ \]\s+(.+)$/;
 const DONE_POINT = /^\s*(?:[-*+]|\d+[.)])\s+\[[xX]\]\s+/;
 const OWN_FILES = new Set(['.claude/monitor.json', '.claude/launch.json']); // written by the setup itself
-const TASK_MERGE = /^Merge (?:branch ')?(?:task\/)?TASK-(\d+)/i;
+const TASK_MERGE = /^Merge (?:branch ')?(?:task\/)?TASK-(\d+(?:\.\d+)*)/i;
 
 const flat = (text) => String(text || '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
 // Masked first, cut after (clip): a secret cut in half is no longer recognised.
@@ -169,9 +169,34 @@ const readPlan = (repo, file) => {
   try { return !fs.lstatSync(full).isFile() || leadsOutside(repo, full) ? null : fs.readFileSync(full, 'utf8').slice(0, MAX_PLAN_CHARS); } // never through a link
   catch { return null; }
 };
-const readPlans = (repo, { tasks, skip, failed }) => {
-  const known = git(repo, ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], () => failed('the plan files could not be looked for'));
-  const files = [...new Set(known.split('\0'))].filter((file) => PLAN_NAME.test(path.posix.basename(file)) && !SKIPPED_FOLDER.test(file) && !skip(file))
+// The files of a folder without git, a few levels deep. Dot folders, links and a repository of its own inside it are left out.
+const MAX_DEPTH = 4;
+const MAX_ENTRIES = 20000;
+const filesWithoutGit = (repo) => {
+  const files = [];
+  const queue = [{ folder: '', depth: 0 }];
+  let seen = 0;
+  while (queue.length && seen < MAX_ENTRIES) {
+    const { folder, depth } = queue.shift();
+    let entries = [];
+    try { entries = fs.readdirSync(path.join(repo, folder), { withFileTypes: true }); } catch { continue; }
+    if (folder && entries.some((entry) => entry.name === '.git')) continue;
+    seen += entries.length;
+    for (const entry of entries) {
+      const name = `${folder}${entry.name}`;
+      if (entry.isFile()) files.push(name);
+      else if (entry.isDirectory() && depth < MAX_DEPTH && !entry.name.startsWith('.') && !SKIPPED_FOLDER.test(`${name}/`)) queue.push({ folder: `${name}/`, depth: depth + 1 });
+    }
+  }
+  return files;
+};
+// A repository that git cannot read (another owner, git not installed) is not one without git: what it ignores is unknown there.
+const isInRepository = (dir) => { for (let at = path.resolve(dir); ; at = path.dirname(at)) { if (fs.existsSync(path.join(at, '.git'))) return true; if (path.dirname(at) === at) return false; } };
+const filesOfGit = (repo, failed) => git(repo, ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], () => failed('the plan files could not be looked for')).split('\0');
+
+const readPlans = (repo, isGit, { tasks, skip, failed }) => {
+  const known = isGit ? filesOfGit(repo, failed) : filesWithoutGit(repo);
+  const files = [...new Set(known)].filter((file) => PLAN_NAME.test(path.posix.basename(file)) && !SKIPPED_FOLDER.test(file) && !skip(file))
     .sort((a, b) => a.split('/').length - b.split('/').length || a.localeCompare(b));
   let room = MAX_PLAN_POINTS;
   const list = files.slice(0, MAX_PLAN_FILES).map((file) => {
@@ -181,7 +206,7 @@ const readPlans = (repo, { tasks, skip, failed }) => {
     const points = lines.flatMap((line, index) => { const open = OPEN_POINT.exec(line); return open ? [{ line: index + 1, text: clip(open[1]) }] : []; });
     const shown = points.slice(0, room).map((point) => { const evidence = `${file}: ${point.text}`; return { ...point, evidence, recordedIn: covering(tasks, evidence) }; });
     room -= shown.length;
-    return { file: clip(file), lastCommit: git(repo, ['--literal-pathspecs', 'log', '-1', '--format=%cs', '--', file]), open: points.length, done: lines.filter((line) => DONE_POINT.test(line)).length, points: shown };
+    return { file: clip(file), lastCommit: isGit ? git(repo, ['--literal-pathspecs', 'log', '-1', '--format=%cs', '--', file]) : '', open: points.length, done: lines.filter((line) => DONE_POINT.test(line)).length, points: shown };
   }).filter(Boolean);
   return { list, ...(files.length > MAX_PLAN_FILES ? { notRead: files.length - MAX_PLAN_FILES } : {}) };
 };
@@ -244,7 +269,7 @@ const survey = (config, { now = Date.now() } = {}) => {
     worktrees: readWorktrees(trees, context),
     uncommitted: isGit ? changesOf(repo, 'the main checkout', context) : null,
     stashes: linesOf(isGit ? git(repo, ['stash', 'list', '--format=%cs%x09%gs']) : '').slice(0, MAX_STASHES).map((line) => { const [date, ...text] = line.split('\t'); return { date, text: clip(text.join(' ')) }; }),
-    plans: isGit ? readPlans(repo, context) : { list: [] },
+    plans: isGit || !isInRepository(repo) ? readPlans(repo, isGit, context) : { list: [] },
     ...(problems.length ? { problems } : {}),
   };
 };

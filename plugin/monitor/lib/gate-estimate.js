@@ -45,7 +45,7 @@ const estimate = (lane, { usualSeconds, sampleRuns = SAMPLE_RUNS, minSamples = M
 };
 
 // The isFallbackRun test for a project: when task gates have their own lane, a TASK-n record on the full lane is a fallback run.
-const fallbackRunTest = (taskLane) => (check) => taskLane !== 'full' && check.lane === 'full' && /^TASK-\d+$/i.test(check.task || '');
+const fallbackRunTest = (taskLane) => (check) => taskLane !== 'full' && check.lane === 'full' && /^TASK-\d+(?:\.\d+)*$/i.test(check.task || '');
 
 const readRuns = (stateDir) => {
   try { const value = JSON.parse(fs.readFileSync(runsFile(stateDir), 'utf8')); return value && typeof value === 'object' && !Array.isArray(value) ? value : {}; } catch { return {}; }

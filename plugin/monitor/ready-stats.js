@@ -10,6 +10,7 @@ const fs = require('fs');
 const path = require('path');
 const { loadConfigOrExit } = require('./lib/config');
 const { readLog } = require('./lib/scheduler/ready-log');
+const { cliCommand } = require('./lib/cli-command');
 const { movesTask } = require('./lib/task-stage');
 
 const TOP = 3;
@@ -17,7 +18,7 @@ const READ_WINDOW_MS = 15 * 60 * 1000;
 const SAME_GATE_MS = 3 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const TARGETS = { topThree: 0.7, wrong: 0.05, reads: 0.5 };
-const TASK_ID = /^TASK-\d+$/;
+const TASK_ID = /^TASK-\d+(?:\.\d+)*$/;
 const STEP = { 'start-build': 0, 'start-fix': 0, 'start-review': 1, 'task-gate': 2 };
 const ms = (iso) => Date.parse(String(iso || '')) || 0;
 
@@ -84,8 +85,8 @@ const main = () => {
   const args = process.argv.slice(2);
   const at = args.indexOf('--days');
   const days = at >= 0 ? Number(args[at + 1]) : 14;
-  if (!(days > 0)) { console.error('usage: ready-stats [--days 14] [--json]'); process.exit(1); }
-  const config = loadConfigOrExit('ready-stats.js');
+  if (!(days > 0)) { console.error(`usage: ${cliCommand('ready-stats [--days 14] [--json]')}`); process.exit(1); }
+  const config = loadConfigOrExit('ready-stats');
   const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return {}; } };
   let archives = [];
   const archiveDir = path.join(config.stateDir, 'archive'); // lib/archive-agents.js

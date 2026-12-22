@@ -4,6 +4,7 @@
 //   node monitor/janitor.js            dry run, prints a table (never touches anything)
 //   node monitor/janitor.js --apply    closes leftovers, posts one feed line, appends to state/janitor.jsonl
 //   node monitor/janitor.js --watch    --apply every 5 minutes
+//   Inside a git worktree --apply and --watch refuse, unless --from-worktree is given (lib/from-worktree.js): they act on the whole project
 //   With janitor.enabled false in monitor.json, --apply and --watch say so and close nothing; the dry run and the claims still work.
 //   Worktrees (worktrees/TASK-n): merged + clean + idle 2h + no agent/gate -> `git worktree remove` and `git branch -d` (never forced);
 //   unmerged or dirty and idle 24h -> one ASK line and one feed line; missing directories are pruned. Not run with --kinds.
@@ -16,6 +17,7 @@ const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const config = require('./lib/config').loadConfigOrExit('janitor');
+const { refusalFromWorktree } = require('./lib/from-worktree');
 const rules = require('./lib/janitor-rules');
 const claimsRegistry = require('./lib/janitor-claims');
 const { inspectPids } = require('./lib/file-lock');
@@ -223,7 +225,7 @@ const makeWorktreePlan = () => {
   if (!found) return null;
   const { worktrees, danglingLinks } = found;
   const agents = readJson(path.join(STATE, 'agents.json'), {});
-  const gateProcTasks = rules.parsePs(run('ps', ['-axww', '-o', PS_COLUMNS]) || '').filter((p) => rules.GATE_MENTION.test(p.command)).map((p) => (/\b(TASK-\d+)\b/.exec(p.command) || [])[1]).filter(Boolean);
+  const gateProcTasks = rules.parsePs(run('ps', ['-axww', '-o', PS_COLUMNS]) || '').filter((p) => rules.GATE_MENTION.test(p.command)).map((p) => (/\b(TASK-\d+(?:\.\d+)*)\b/.exec(p.command) || [])[1]).filter(Boolean);
   return { items: rules.planWorktrees(worktrees, { agents, runningGateTasks: [...new Set([...gateProcTasks, ...runningGateTasks()])], boundWork: boundWorkOf(config) }), danglingLinks };
 };
 
@@ -419,6 +421,8 @@ const main = async () => {
   if (valueOf('--claim') !== null) { console.log(claim(valueOf('--claim'), valueOf('--note') || '')); return undefined; }
   if (valueOf('--unclaim') !== null) { claimsRegistry.unclaim(STATE, valueOf('--unclaim')); console.log(`unclaimed ${valueOf('--unclaim')}`); return undefined; }
   if (doApply && !config.janitor.enabled) { console.log('janitor: off (janitor.enabled is false in monitor.json): nothing was closed or removed'); return undefined; }
+  const refusal = doApply && refusalFromWorktree(config, { what: 'close leftover processes and remove merged worktrees of', args: flags });
+  if (refusal) throw new Error(refusal);
   if (!watch) return once(doApply, kinds);
   // the same failure (no `ps`, say) comes back every 30 seconds: it is written again only when it changes
   let lastFailure = '';

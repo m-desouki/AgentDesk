@@ -176,10 +176,6 @@
   .meta #inbox-badge:not(.quiet) { color: var(--amber); }
   .ibtn.pulse { animation: ipulse 1.6s ease-out 3; }
   @keyframes ipulse { 0% { box-shadow: 0 0 0 1px var(--amber), 0 0 0 0 color-mix(in srgb, var(--amber) 50%, transparent); } 100% { box-shadow: 0 0 0 1px var(--amber-line), 0 0 0 10px transparent; } }
-  /* The coordinator's model: a quiet label beside the tabs (not clickable). */
-  .coord { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 8px; color: var(--muted); font-size: 13px; white-space: nowrap; cursor: default; }
-  .coord[data-model=fable] { --cm: var(--m-fable); } .coord[data-model=opus] { --cm: var(--m-opus); } .coord[data-model=sonnet] { --cm: var(--m-sonnet); } .coord[data-model=haiku] { --cm: var(--m-haiku); }
-  .coord .cname { color: var(--cm, inherit); font-family: var(--mono); font-size: 12.5px; font-weight: 600; }
   /* The lists behind the tools open as one panel under the header. */
   .arch .pop { scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; position: fixed; top: calc(var(--hdr-h, 100px) + 6px); left: 50%; transform: translateX(-50%); z-index: 10; width: min(720px, calc(100vw - 16px)); max-height: calc(100vh - var(--hdr-h, 100px) - 20px); overflow: auto; background: var(--panel); box-shadow: 0 0 0 1px var(--line-2), 0 12px 32px var(--shadow); border-radius: 12px; padding: 8px 14px; color: var(--text); white-space: normal; font-size: 14px; }
   .pop h2 { font-size: 14.5px; margin: 6px 0; font-weight: 650; }
@@ -301,7 +297,7 @@
 
   #tests-sec[hidden] { display: none; }
   /* The model mark is a filled cloud: the lucide cloud path, filled and stroked 2px, cut from the model's colour with a mask. */
-  .mdot, .adots .dot[data-model] { -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z' fill='%23000' stroke='%23000' stroke-width='2' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z' fill='%23000' stroke='%23000' stroke-width='2' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat; border-radius: 0; }
+  .mdot { -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z' fill='%23000' stroke='%23000' stroke-width='2' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z' fill='%23000' stroke='%23000' stroke-width='2' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat; border-radius: 0; }
   /* A job row has no model: the slot shows where the job runs instead (this machine's own logo, or Linux = the server), muted like the where chip. */
   .hdot { display: inline-grid; place-items: center; width: 14px; height: 14px; flex: none; color: var(--muted); }
   .hdot svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
@@ -410,6 +406,7 @@
   .drawer-acts:empty { display: none; }
   .drawer-acts .act { min-height: 36px; }
   .drawer-body { flex: 1; min-height: 0; overflow: auto; padding: 4px 16px 24px; overflow-wrap: anywhere; }
+  .drawer-body .log-path { display: block; overflow: visible; margin-top: 4px; } .log-path .en { display: block; } /* the whole path, on its own left-to-right line */
   .drawer-body h4 { font-size: 12.5px; color: var(--muted); margin: 16px 0 6px; font-weight: 600; }
   .explain { background: var(--blue-bg); border-radius: 10px; padding: 8px 12px; margin-top: 12px; }
   .explain h4:first-child { margin-top: 2px; }
@@ -475,7 +472,7 @@
   }
   @media (min-width: 900px) { .l-long { display: inline; } }
   @media (max-width: 899px) {
-    .l-long, .brand span, .coord .lbl { display: none; }
+    .l-long, .brand span { display: none; }
     .l-short { display: inline; }
     .langsw .l-long { display: inline; } .langsw .l-short { display: none; }
   }
@@ -510,7 +507,7 @@
     .rowicons .ibtn { width: 28px; height: 32px; }
     .langsw { margin-inline-start: 0; padding: 2px; } .langsw button { min-width: 30px; padding: 0 6px; }
     .meta { gap: 4px; }
-    .coord, .since-at { display: none; }
+    .since-at { display: none; }
     .tabs button { padding: 0 9px; gap: 5px; }
     .meta > .arch > summary.btn, .meta > .ibtn { padding: 0 6px; }
     #all-tasks-box .num, #archive-box .num { display: none; }
@@ -521,6 +518,8 @@
   /* From 400px up the three tab names show; narrower, inactive tabs show their icon only and the active one keeps its icon and label. */
   @media (max-width: 399px) {
     .tabs button:not(.on) > span { display: none; }
+    .tabs button:not(.on) { padding-inline: 6px; } /* leaves the open tab its whole name, also beside two-digit counts */
+    .tabs button.on { padding-inline: 7px; }
   }
   @media (max-width: 380px) {
     .top-in, .page { padding-inline: 8px; }
@@ -562,7 +561,6 @@
   .meta { gap: 2px; }
   .meta > .arch > summary.btn, .meta > .ibtn { height: 26px; min-width: 28px; padding: 0 7px; border-radius: 6px; background: transparent; box-shadow: none; font-size: 12px; }
   .meta .num, .meta .ibadge { font-size: 12px; }
-  .coord { height: 26px; font-size: 12px; }
   /* The verdict: one word for the whole strip (healthy, n alerts, disconnected); the alerts are its tooltip. Beside it, the time of the last answer from the monitor. */
   .verdict { --vb: var(--green-bg); display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px; border-radius: 12px; background: var(--vb); box-shadow: none; color: var(--green); font-size: 12px; font-weight: 600; }
   .verdict:hover:not(:disabled) { background: var(--vb); box-shadow: inset 0 0 0 1px currentColor; }
@@ -769,6 +767,7 @@
   .rem-1 .num { flex: none; font-size: 12px; color: var(--muted); white-space: nowrap; }
   .rem-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.4; }
   .rem-2 { display: flex; align-items: center; gap: 6px; min-width: 0; margin-top: 1px; color: var(--muted); font-size: 12px; white-space: nowrap; }
+  .rem-2 > span { flex: none; } .rem-2 > .rem-why { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; } /* too long: "…", the whole text in its tooltip */
   .rem-2 .sep { flex: none; width: 3px; height: 3px; border-radius: 50%; background: var(--faint); }
   .rem-by { flex: none; display: inline-flex; align-items: center; gap: 4px; padding: 0 9px 0 8px; border-radius: 11px; font-size: 12px; font-weight: 600; line-height: 22px; white-space: nowrap; }
   .rem-by svg { width: 13px; height: 13px; }
@@ -913,7 +912,12 @@
     .ox-cost .ox-th > :nth-child(4), .ox-cost .ox-tr > :nth-child(4) { display: none; }
     .ox-cost .ox-th, .ox-cost .ox-tr { grid-template-columns: 62px minmax(30px, 1fr) 58px 62px; }
   }
-  @media (max-width: 440px) { .hcells { grid-auto-flow: row; grid-template-columns: repeat(3, minmax(0, 1fr)); } .hc:nth-child(n+4) { border-top: 1px solid var(--line); } .hc:nth-child(4) { border-inline-start: 0; } }
+  @media (max-width: 440px) { .hcells { grid-auto-flow: row; grid-template-columns: repeat(3, minmax(0, 1fr)); } .hc:nth-child(n+4) { border-top: 1px solid var(--line); } .hc:nth-child(4) { border-inline-start: 0; }
+    /* seven cells (with "Ends"): four and three, so the last one is not alone on a third row */
+    .hcells:has(.hc:nth-child(7)) { grid-template-columns: repeat(12, minmax(0, 1fr)); }
+    .hcells:has(.hc:nth-child(7)) .hc { grid-column: span 3; } .hcells:has(.hc:nth-child(7)) .hc:nth-child(n+5) { grid-column: span 4; }
+    .hcells:has(.hc:nth-child(7)) .hc:nth-child(4) { border-top: 0; border-inline-start: 1px solid var(--line); } .hcells:has(.hc:nth-child(7)) .hc:nth-child(5) { border-inline-start: 0; }
+  }
   @media (prefers-reduced-motion: reduce) { .live .ld, .ox-bar.ind b { animation: none; } .ox-bar b { transition: none; } }
   /* ---- the pane layout ----
      The load cell carries its own warning (no second strip for it); the gate cell names the gate and never cuts its id; the day is one line;
@@ -923,17 +927,8 @@
   /* The ETA cell: minutes and the clock time of the expected finish, and three bars for how far to trust it (amber = medium, green = high, red = low). */
   /* The ETA bar under the cells: remaining time and the clock time, how far to trust it (amber = medium, green = high, red = low), and the critical path as one segmented line. */
   .hc .v .gid { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; direction: ltr; }
-  /* The agents cell: one glowing dot per agent working now, in its model's colour (the legend's colours). Many dots wrap to a second line inside the cell's own height. */
-  .adots { display: flex; flex-wrap: wrap; align-items: center; align-content: center; gap: 3px 4px; min-width: 0; max-height: 20px; overflow: hidden; }
-  .adots .dot.run { background: var(--muted); }
-  .adots .dot[data-model=fable] { background: var(--m-fable); } .adots .dot[data-model=opus] { background: var(--m-opus); } .adots .dot[data-model=sonnet] { background: var(--m-sonnet); } .adots .dot[data-model=haiku] { background: var(--m-haiku); }
-  .adots .dot[data-model=other] { color: var(--muted); background: var(--muted); }
-  .adots .dot[data-model] { width: 13px; height: 13px; filter: drop-shadow(0 0 3px currentColor); }
-  .adots .dot[data-model=fable] { color: var(--m-fable); } .adots .dot[data-model=opus] { color: var(--m-opus); } .adots .dot[data-model=sonnet] { color: var(--m-sonnet); } .adots .dot[data-model=haiku] { color: var(--m-haiku); }
-  .adots .gdot { display: inline-grid; place-items: center; color: var(--muted); } .adots .gdot svg { width: 13px; height: 13px; }
-  /* Narrow pane: the label keeps its whole word (the cell's bot icon is dropped there, the tooltip and aria carry the full wording), the model clouds stay on one line. */
-  @media (max-width: 700px) { .hc[data-jump="now-sec"] .k svg { display: none; } .hc[data-jump="now-sec"] .kt { overflow: visible; text-overflow: clip; } .hc .v .adots { flex-wrap: nowrap; } .adots .dot[data-model], .adots .gdot svg { width: 11px; height: 11px; } }
-  .adots .rest { color: var(--muted); font-size: 10px; font-weight: 400; line-height: 8px; direction: ltr; unicode-bidi: isolate; }
+  /* Narrow pane: the agents and ETA cells drop their icon, so the label keeps its whole word. */
+  @media (max-width: 700px) { .hc[data-jump="now-sec"] .k svg { display: none; } .hc[data-jump="now-sec"] .kt { overflow: visible; text-overflow: clip; } }
   .ox-el .u, .ox-dash { color: var(--muted); }
   .topbar .hrow.meta { gap: 8px; }
   .rowicons .langsw button { color: var(--text); }
@@ -1062,9 +1057,9 @@
     .ibtn, .tabs button, .langsw button, .arch > summary.btn, .rem-fold, .act { min-height: 32px; }
     .ibtn, .arch > summary.btn, .langsw button { min-width: 32px; }
     .hc { min-height: 48px; }
-    .hc .k { font-size: 12px; } .hc .v .adots { flex-wrap: wrap; justify-content: center; gap: 3px; overflow: visible; max-width: none; }
+    .hc .k { font-size: 12px; }
     .ox-stage .sl { font-size: 11.5px; line-height: 14px; }
-    .ox-th, .ox-tr .lane, .ox .lane, .ox-badge, .sd-sec > h4 .cnt, .adots .rest { font-size: 11px; }
+    .ox-th, .ox-tr .lane, .ox .lane, .ox-badge, .sd-sec > h4 .cnt { font-size: 11px; }
     .ox-ops .ox-th { display: none; }
     .ox-ops .ox-tr { grid-template-columns: 14px minmax(0, 1fr) auto auto !important; grid-template-areas: "st t t t" "st stage who end"; row-gap: 5px; column-gap: 8px; padding-block: 8px; min-height: 56px; align-items: center; }
     .ox-ops .ox-tr > .ox-st { grid-area: st; align-self: start; margin-top: 5px; }
@@ -1092,7 +1087,6 @@
   </div>
   <div class="hrow meta">
     <nav class="tabs" id="tabs" data-i18n-aria-label="tabs.aria"><button type="button" data-go="now"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg><span data-i18n="tab.now"></span></button><button type="button" data-go="feed"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11a9 9 0 0 1 9 9"/><path d="M4 4a16 16 0 0 1 16 16"/><circle cx="5" cy="19" r="1"/></svg><span data-i18n="tab.feed"></span></button><button type="button" data-go="team"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></svg><span data-i18n="tab.team"></span></button></nav>
-    <span class="coord" id="coord" data-model="" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg><span class="lbl" data-i18n="coord.label" data-i18n-sp></span><span class="cname"></span></span>
     <details class="arch" id="all-tasks-box"><summary class="btn" data-i18n-title="alltasks" data-i18n-aria-label="alltasks"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h.01"/><path d="M3 18h.01"/><path d="M3 6h.01"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M8 6h13"/></svg><span class="num" id="all-tasks-count">0</span></summary><div class="pop" id="all-tasks"></div></details>
     <details class="arch" id="archive-box"><summary class="btn" data-i18n-title="archive" data-i18n-aria-label="archive"><svg viewBox="0 0 24 24" aria-hidden="true"><rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/></svg><span class="num" id="archive-count">0</span></summary><div class="pop" id="archive"></div></details>
     <details class="arch" id="search-box"><summary class="btn" data-i18n-title="search" data-i18n-aria-label="search"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg></summary><div class="pop search-pop"><input type="search" id="search-input" class="search-input" autocomplete="off" spellcheck="false" dir="auto" data-i18n-placeholder="search.placeholder" data-i18n-aria-label="search.placeholder"><div id="search-results"></div></div></details>
@@ -1326,7 +1320,7 @@ for (const el of document.querySelectorAll('[data-i18n-title]')) el.title = tx(e
 for (const el of document.querySelectorAll('[data-i18n-placeholder]')) el.placeholder = tx(el.dataset.i18nPlaceholder);
 for (const el of document.querySelectorAll('[data-i18n-aria-label]')) el.setAttribute('aria-label', tx(el.dataset.i18nAriaLabel));
 // The switch: both names, each in its own language. Choosing one saves it and loads the page again in that language.
-$('langsw').innerHTML = I18N.languages.map((code) => `<button type="button" data-lang="${code}" lang="${code}" aria-pressed="${code === LANG}"${code === LANG ? ' class="on"' : ''}><span class="l-long">${I18N.languageNames[code].long}</span><span class="l-short">${I18N.languageNames[code].short}</span></button>`).join('');
+$('langsw').innerHTML = I18N.languages.map((code) => `<button type="button" data-lang="${code}" lang="${code}" title="${esc(`${tx('lang.switch')}: ${I18N.languageNames[code].long}`)}" aria-pressed="${code === LANG}"${code === LANG ? ' class="on"' : ''}><span class="l-long">${I18N.languageNames[code].long}</span><span class="l-short">${I18N.languageNames[code].short}</span></button>`).join('');
 $('langsw').addEventListener('click', (e) => {
   const code = e.target.closest('[data-lang]')?.dataset.lang;
   if (!code || code === LANG) return;
@@ -1676,7 +1670,7 @@ const settledByOwner = (request, { now, staleAfterMs }) => {
 // A suggestion is settled by the owner's accept / dismiss click. Draft ids are reused after archiving: a request older than the draft belongs to an earlier one.
 const suggestionSettled = (suggestion, request, freshness) => {
   if (!settledByOwner(request, freshness)) return false;
-  const draftedAt = Date.parse(String(suggestion.created_date || '').trim().replace(' ', 'T'));
+  const draftedAt = whenMs(suggestion.created_date);
   const clickedAt = Date.parse(request.createdAt || 0);
   return Number.isNaN(draftedAt) || Number.isNaN(clickedAt) || clickedAt >= draftedAt;
 };
@@ -2132,7 +2126,7 @@ const searchItems = (items, query, fold) => {
 const searchPool = (s) => [
   ...(s.tasks || []).map((t) => ({ id: t.id, title: t.title, kind: 'task', date: t.updated_date || t.created_date, status: TASK_STATUS_AR[t.status] || t.status || '' })),
   ...(s.archivedTasks || []).map((t) => ({ id: t.id, title: t.title, kind: 'archived', date: t.updated_date, status: '' })),
-  ...(s.decisions || []).map((d) => ({ id: d.id, title: d.title, kind: 'decision', date: d.date || d.created_date, status: DECISION_STATUS_AR[String(d.status || '').toLowerCase()] || '' })),
+  ...(s.decisions || []).map((d) => ({ id: d.id, title: d.title, kind: 'decision', date: d.date || d.created_date, status: decisionStatusText(d.status, '') })),
   ...(s.suggestions || []).map((x) => ({ id: x.id, title: x.title, kind: 'suggestion', date: x.updated_date || x.created_date, status: '' })),
 ];
 const renderSearch = () => {
@@ -2199,9 +2193,18 @@ document.addEventListener('toggle', (e) => {
 }, true);
 const TASK_STATUS_AR = tx('tstatus');
 const DECISION_STATUS_AR = tx('dstatus');
+// "accepted: Blue" is the choice and the option that was taken (lib/decisions.js answeredStatus).
+const decisionStatusText = (status, unknown = String(status || '')) => {
+  const [, word, taken = ''] = /^([^:]*)(?::\s*(.+))?$/s.exec(String(status || ''));
+  const known = DECISION_STATUS_AR[word.trim().toLowerCase()];
+  return known ? `${known}${taken ? `: ${taken}` : ''}` : unknown;
+};
 let drawerId = null;
 let drawerHistoric = false;
 let drawerToken = 0;
+let drawerUrl = ''; // what the open drawer was read from, its last answer and when
+let drawerAnswer = '';
+let drawerReadAt = 0;
 let drawerReturnFocus = null;
 
 // Escape first, then apply a small markdown subset: headings, lists, fenced/inline code, bold, line breaks.
@@ -2286,7 +2289,7 @@ const renderDrawerActions = () => {
 };
 
 const statusAr = (it) => it.kind === 'task' ? (TASK_STATUS_AR[it.status] || it.status || '')
-  : it.kind === 'decision' ? (DECISION_STATUS_AR[String(it.status || '').toLowerCase()] || it.status || '')
+  : it.kind === 'decision' ? decisionStatusText(it.status)
   : it.kind === 'suggestion' ? tx('status.suggestion')
   : it.status === 'done' || it.status === 'skipped' ? tx('status.actionDone') : tx('inbox');
 
@@ -2310,7 +2313,7 @@ const renderDrawerBody = (it) => {
     const counts = c ? ['total', 'passed', 'failed', 'skipped'].filter((k) => typeof c[k] === 'number').map((k) => `${tx('sec.counts')[k]} ${c[k]}`).join(' · ') : '';
     html += `<h4>${tx('sec.gate')}</h4><div class="kv">${checkTag(c)}${c?.commit ? `<span class="tag">commit <span class="en">${esc(c.commit)}</span></span>` : ''}${c?.finishedAt ? `<span class="sub">${ago(c.finishedAt)}</span>` : ''}</div>`
       + (counts ? `<div class="sub" style="margin-top:4px">${counts}</div>` : '')
-      + (c?.log ? `<div class="sub" style="margin-top:4px">${tx('sec.log')} <span class="en">${esc(c.log)}</span></div>` : '');
+      + (c?.log ? `<div class="sub log-path">${tx('sec.log')} <bdi class="en" dir="ltr">${esc(c.log)}</bdi></div>` : '');
     const dep = (lastState?.tasks || []).find((x) => x.id === it.id)?.deployState;
     const depText = dep === 'deployed' ? tx('md.deployed') : dep === 'pending' ? tx('md.pending') : '';
     html += `<h4>${tx('sec.mergeDeploy')}</h4><div>${it.status !== 'Done' ? tx('md.notDone') : it.merged ? `${tx('md.merged')}${depText}` : tx('md.notMerged')}</div>`;
@@ -2343,18 +2346,22 @@ const openDrawer = async (id, asOf = '') => {
   $('drawer-meta').innerHTML = `<span class="en">${esc(id)}</span>`;
   $('drawer-title').textContent = tx('loading');
   $('drawer-body').innerHTML = '';
+  drawerUrl = '';
   renderDrawerActions();
   $('drawer').classList.add('open'); $('backdrop').classList.add('open');
   $('drawer').setAttribute('aria-hidden', 'false');
   $('drawer-close').focus();
   try {
-    const qs = asOf ? `?asOf=${encodeURIComponent(asOf)}` : '';
-    const res = await fetch(`/api/item/${encodeURIComponent(id)}${qs}`, { cache: 'no-store' });
+    const url = `/api/item/${encodeURIComponent(id)}${asOf ? `?asOf=${encodeURIComponent(asOf)}` : ''}`;
+    const res = await fetch(url, { cache: 'no-store' });
     const body = await res.json().catch(() => ({}));
     if (token !== drawerToken) return;
     if (res.status === 404) throw new Error(tx('drawer.gone'));
     if (!res.ok) throw new Error(errText(body.error, res.status));
     drawerHistoric = !!body.historic;
+    drawerUrl = url;
+    drawerAnswer = JSON.stringify(body);
+    drawerReadAt = Date.now();
     renderDrawerBody(body);
     renderDrawerActions();
   } catch (err) {
@@ -2363,6 +2370,32 @@ const openDrawer = async (id, asOf = '') => {
     $('drawer-body').innerHTML = `<div class="req err" style="margin-top:12px">${esc(tx('drawer.fail', { error: err.message }))}</div>`;
   }
 };
+
+// The open details follow the files: read again after every change of the state, and now and then for what the state does not hold (notes,
+// a plan). Drawn again only when something in them changed, at the same scroll place, and never under a text selection. An item that is
+// gone meanwhile keeps its last text.
+/* drawer-refresh:begin */
+const DRAWER_REREAD_MS = 15000;
+const refreshDrawer = async (stateChanged) => {
+  if (!drawerId || !drawerUrl || drawerHistoric || (!stateChanged && Date.now() - drawerReadAt < DRAWER_REREAD_MS)) return;
+  const token = drawerToken;
+  drawerReadAt = Date.now();
+  try {
+    const res = await fetch(drawerUrl, { cache: 'no-store' });
+    if (!res.ok) return;
+    const body = await res.json();
+    const answer = JSON.stringify(body);
+    const selection = getSelection();
+    if (token !== drawerToken || answer === drawerAnswer || (!selection.isCollapsed && $('drawer-body').contains(selection.anchorNode))) return;
+    drawerAnswer = answer;
+    drawerHistoric = !!body.historic;
+    const { scrollTop } = $('drawer-body');
+    renderDrawerBody(body);
+    $('drawer-body').scrollTop = scrollTop;
+    renderDrawerActions();
+  } catch { /* the next poll tries again */ }
+};
+/* drawer-refresh:end */
 
 const closeDrawer = () => {
   if (!drawerId) return;
@@ -2501,7 +2534,7 @@ const hideTip = () => { clearTimeout(tipTimer); $('tip').hidden = true; };
 const TIP_SHOWN_MS = 4000;
 document.documentElement.addEventListener('mouseleave', hideTip);
 window.addEventListener('blur', hideTip);
-const tipTarget = (e) => e.target.closest?.('.topbar .wnet, .topbar .spill, .topbar .live, .topbar .coord, .topbar summary, .topbar button, #sched .sg-chip, #sched .sg-warn');
+const tipTarget = (e) => e.target.closest?.('.topbar .wnet, .topbar .spill, .topbar .live, .topbar summary, .topbar button, #sched .sg-chip, #sched .sg-warn');
 document.addEventListener('mouseover', (e) => { const el = tipTarget(e); if (el) showTip(el); else hideTip(); });
 document.addEventListener('focusin', (e) => { const el = tipTarget(e); if (el) showTip(el); else hideTip(); });
 document.addEventListener('click', (e) => { const el = e.target.closest?.('.topbar .wnet, .topbar .spill'); if (el) showTip(el); else hideTip(); });
@@ -2533,7 +2566,7 @@ const describeLocalWork = (s) => {
   return Number(m.five) >= HIGH_LOAD_AVERAGE ? tx('where.highLoad', { load: m.five }) : '';
 };
 const describeModelWork = (s) => {
-  const thinkingAgents = (s.workers || []).filter((w) => w.active && runsOnModel(w)).length;
+  const thinkingAgents = workingAgents(s.workers).length;
   if (!thinkingAgents) return '';
   return tx('where.model', { agents: txn('where.agents', thinkingAgents) });
 };
@@ -2687,7 +2720,6 @@ const showToast = (text) => {
   clearTimeout(toastTimer); toastTimer = setTimeout(() => { el.hidden = true; }, 6000);
 };
 const renderState = (s) => {
-  const cm = s?.coordinator?.model; const ce = document.getElementById('coord'); if (ce && MODEL_NAME[cm] && ce.dataset.model !== cm) { ce.dataset.model = cm; ce.hidden = false; ce.querySelector('.cname').textContent = MODEL_NAME[cm]; ce.title = tx('coord.tip', { model: MODEL_NAME[cm] }); }
   const ae = document.activeElement;
   const keepFocus = ae?.matches?.('textarea.answer, textarea.dnote') ? { cls: ae.classList.contains('dnote') ? 'dnote' : 'answer', target: ae.dataset.target, inDrawer: !!ae.closest('#drawer'), start: ae.selectionStart, end: ae.selectionEnd } : null;
   requestsByTarget = new Map();
@@ -2701,7 +2733,7 @@ const renderState = (s) => {
   const busyIds = busyTaskIds(s.pipeline?.rows); // past the first stage, or running: not "ready to start"
   const startedToDo = byStatus('To Do').filter((t) => liveTaskIds.has(t.id) || busyIds.has(t.id));
   const progress = recent([...byStatus('In Progress'), ...startedToDo]);
-  const needsDecision = (t) => (t.labels || []).includes('needs-decision');
+  const needsDecision = (t) => (t.labels || []).includes('needs-decision') && !t.asked; // asked: a decision card asks it already (lib/owner-wait.js)
   const todoAll = recent(byStatus('To Do').filter((t) => !liveTaskIds.has(t.id) && !busyIds.has(t.id)));
   const todoFreshness = { now: Date.now(), staleAfterMs: staleRequestHours * 3600 * 1000 };
   const startable = schedStartable(schedData, s.remaining); // the same list as «Ready now»
@@ -2879,8 +2911,8 @@ const renderState = (s) => {
   const coordKinds = { decide: [tx('chip.decision'), 't-dec'], user_done: [tx('chip.step'), 't-step'], delegate_step: [tx('chip.step'), 't-step'], skip_step: [tx('chip.step'), 't-step'], start_task: [tx('chip.task'), 't-task'], cancel_task: [tx('chip.task'), 't-task'] };
   const coordRow = (r) => {
     const card = cardOf(r.target);
-    const [label, cls] = card?.isQuestion ? [tx('chip.question'), 't-step'] : coordKinds[r.type];
-    return `<div class="row" data-item="${esc(r.target)}" tabindex="0" data-key="${esc('inbox:coord:' + r.target)}"><span class="rtag ${cls}">${label}</span><span class="dot" style="background:var(--amber)"></span><div class="grow"><div class="title">${esc(card?.title || r.target)}</div><div class="sub"><span class="en">${esc(r.target)}</span>${reqStatus(r.target)}</div></div></div>`;
+    const [label, cls] = (card || r).isQuestion ? [tx('chip.question'), 't-step'] : coordKinds[r.type];
+    return `<div class="row" data-item="${esc(r.target)}" tabindex="0" data-key="${esc('inbox:coord:' + r.target)}"><span class="rtag ${cls}">${label}</span><span class="dot" style="background:var(--amber)"></span><div class="grow"><div class="title">${esc(card?.title || r.title || r.target)}</div><div class="sub"><span class="en">${esc(r.target)}</span>${reqStatus(r.target)}</div></div></div>`;
   };
   const coordRequests = [...requestsByTarget.values()].filter((r) => coordKinds[r.type] && openFreshRequest(r, freshness.now, freshness.staleAfterMs));
   const workingRows = coordRequests.map(coordRow);
@@ -2955,7 +2987,7 @@ const rowStatusKind = (row) => {
   if (row.state === 'done') return 'ok';
   if (row.state !== 'wait') return row.state;
   if (row.staleGate) return 'wait';
-  if (/^TASK-\d+$/.test(row.waitingOn || '')) return 'dep';
+  if (/^TASK-\d+(?:\.\d+)*$/.test(row.waitingOn || '')) return 'dep';
   if (row.stopped || !(row.step >= 1)) return 'wait';
   if (row.local && row.step === 2) return 'closing';
   return row.step === 1 ? 'review' : 'next';
@@ -2987,7 +3019,7 @@ const jobUsualMs = (agent, timing, gateInfo) => {
 // Background jobs keep their own rule (jobUsualMs, 0.2.35) → 'job'; the gates of a task row their lane → 'lane'.
 const MAX_EXPECTED_MIN = 360, MINUTE_MS = 60000; // a set time is whole minutes, 1 to 360 (server.js and agent.js check the same)
 const isExpectedMs = (ms) => Number.isInteger(ms) && ms >= MINUTE_MS && ms <= MAX_EXPECTED_MIN * MINUTE_MS && ms % MINUTE_MS === 0;
-const workKindOf = (agent) => (!agent?.sideOf && /^TASK-\d+$/i.test(String(agent?.taskId || (typeof agent?.task === 'string' ? agent.task : agent?.task?.id) || '').trim()) ? 'task' : 'side');
+const workKindOf = (agent) => (!agent?.sideOf && /^TASK-\d+(?:\.\d+)*$/i.test(String(agent?.taskId || (typeof agent?.task === 'string' ? agent.task : agent?.task?.id) || '').trim()) ? 'task' : 'side');
 const NO_USUAL = { ms: 0, source: 'none' };
 const resolveUsual = (agent, timing, { kind, gateInfo } = {}) => {
   if (!agent) return NO_USUAL;
@@ -3039,10 +3071,10 @@ const computeAlerts = ({ rows = [], loose = [], gatesRecent = [], machine = {}, 
   const failures = new Map();
   for (const row of failedRows) {
     const key = row.gate && row.gate !== row.id ? `gate:${row.gate}:${row.step}` : `row:${row.id}`;
-    if (!failures.has(key)) failures.set(key, { step: row.step, ids: [] });
+    if (!failures.has(key)) failures.set(key, { step: row.step, ids: [], role: row.agent?.role || '' });
     failures.get(key).ids.push(row.id);
   }
-  for (const { step, ids } of failures.values()) alerts.push({ level: 'bad', kind: 'stepFailed', id: ids.join(', '), step, go: 'now-sec' });
+  for (const { step, ids, role } of failures.values()) alerts.push({ level: 'bad', kind: 'stepFailed', id: ids.join(', '), step, ...(role ? { role } : {}), go: 'now-sec' });
   const latest = new Map();
   for (const gate of gatesRecent) if (!latest.has(gate.id)) latest.set(gate.id, gate);
   for (const gate of latest.values()) {
@@ -3051,7 +3083,7 @@ const computeAlerts = ({ rows = [], loose = [], gatesRecent = [], machine = {}, 
     if (gate.id === 'MAIN' && mainHead && gate.commit && String(gate.commit).slice(0, 7) !== String(mainHead).slice(0, 7)) continue; // main moved on: the rows say it must run again
     alerts.push({ level: 'bad', kind: 'gateFailed', id: gate.id, count: gate.summary?.fail ?? gate.fail ?? 0, go: 'tests-sec' });
   }
-  for (const agent of loose) if (agent.status === 'failed' && now - Date.parse(agent.endedAt || 0) < (agent.keepMs || 180000)) alerts.push({ level: 'bad', kind: 'sideFailed', id: agent.id, name: agent.note || agent.id, go: 'now-sec' });
+  for (const agent of loose) if (agent.status === 'failed' && now - Date.parse(agent.endedAt || 0) < (agent.keepMs || 180000)) alerts.push({ level: 'bad', kind: 'sideFailed', id: agent.id, name: agent.note || agent.id, role: agent.role || '', go: 'now-sec' });
   const five = Number(machine.five) || 0;
   if (five >= HIGH_LOAD) alerts.push({ level: five >= VERY_HIGH_LOAD ? 'bad' : 'warn', kind: 'load', load: five });
   for (const row of rows) {
@@ -3197,7 +3229,7 @@ const alsoRow = (r, a) => {
   const p = source(Date.now());
   return `<div class="row ox-tr ox-sub${stallClass(a)}" data-item="${esc(r.id)}" tabindex="0" data-key="${esc(`also:${r.id}:${a.id}`)}" title="${esc(`${verb} ${r.id}${a.note ? ` · ${a.note}` : ''}`)}">
     ${stIcon('run', WORKER_STATUS.working)}<span class="ox-c-id en"></span>
-    <span class="ox-t"${lineDir(a.note || verb)}>${esc(a.note || verb)}${stallBadge(a.stall)}</span>
+    <span class="ox-t"${lineDir(a.note || verb)}>${alsoTasksChip(a)}${esc(a.note || verb)}${stallBadge(a.stall)}</span>
     <span class="ox-stage">${pctCell(key, p, verb)}<span class="ox-bars">${barCell(p, 'run')}<span class="sl" dir="auto">${esc(p.step || verb)}</span></span></span>
     <span class="ox-who">${modelDot(a.model) || hostDot(a.host) || DASH}</span><span class="ox-end">${elapsedCell(a.startedAt, agentUsual(a, lastState?.timing, gates, a.sideOf ? 'side' : 'task'))}</span>
   </div>`;
@@ -3265,12 +3297,14 @@ const looseRow = (a) => {
 };
 // A live agent that is neither side work nor the agent of a task row above (for example a second agent on the same task).
 const WHO_VERB = tx('who.verb');
+/* other-agents:begin */
 const otherLiveAgents = (s) => {
   const shown = new Set([...liveLoose(s).map((a) => a.id), ...(s.pipeline?.rows || []).filter((r) => r.agent).map((r) => r.agent.id)]);
   // a task that has its own row above is shown once: an agent on it (one that started after the merge, a second one) is not a second line
   const rowTasks = new Set((s.pipeline?.rows || []).map((r) => r.id));
   return (s.workers || []).filter((w) => w.active && !w.fromWorktree && !shown.has(w.name) && !(w.taskId && rowTasks.has(String(w.taskId).toUpperCase()))).sort((a, b) => String(a.startedAt).localeCompare(String(b.startedAt)));
 };
+/* other-agents:end */
 const agentRow = (w) => {
   const verb = /^deploy-/.test(w.name) ? tx('who.deploy') : (WHO_VERB[w.role] || w.role);
   const key = `agent:${w.name}`;
@@ -3427,12 +3461,14 @@ const problemsNow = () => openProblems(lastState?.problems, reportQuiet(), Date.
 // ---- The health strip: six cells (agents, gate, release, load, tokens today, tokens this week) and the alerts under them; the verdict pill in the header says the same in one word. ----
 let alertsNow = [];
 const problemWords = (alert) => tx('report.sources')[alert.source] || tx('report.sources').other;
+// What failed, by the kind of work of the agent: "Review failed", "Research failed".
+const failedWork = (role) => (tx('since.words')[role] || tx('since.words').other).failed;
 const alertText = (alert) => alert.kind === 'lost' ? tx('lost')
-  : alert.kind === 'stepFailed' ? `${alert.id} · ${FAIL_TEXT[alert.step] || WORKER_STATUS.failed}`
+  : alert.kind === 'stepFailed' ? `${alert.id} · ${alert.role ? failedWork(alert.role) : FAIL_TEXT[alert.step] || WORKER_STATUS.failed}`
   : alert.kind === 'gateFailed' ? (alert.count ? tx('alert.gateFailed', { id: alert.id, n: alert.count }) : tx('alert.gateFailedPlain', { id: alert.id }))
-  : alert.kind === 'sideFailed' ? `${isolated(alert.name)} · ${LOOSE_TEXT.failed}`
+  : alert.kind === 'sideFailed' ? `${isolated(alert.name)} · ${failedWork(alert.role)}`
   : alert.kind === 'load' ? tx('where.highLoad', { load: alert.load })
-  : alert.kind === 'backlogRead' ? (alert.files ? tx('alert.backlogFiles', { name: alert.name, n: alert.files }) : tx('alert.backlogFolder', { name: alert.name }))
+  : alert.kind === 'backlogRead' ? (alert.files === 1 && alert.file ? tx('alert.backlogFile', { name: alert.name, file: isolated(alert.file) }) : alert.files ? tx('alert.backlogFiles', { name: alert.name, n: alert.files, file: isolated(alert.file || '—') }) : tx('alert.backlogFolder', { name: alert.name }))
   : alert.kind === 'backlogElsewhere' ? tx('alert.backlogElsewhere', { name: alert.name, expected: alert.expected })
   : alert.kind === 'git' ? (alert.name === 'missing' ? tx('alert.git.missing') : alert.name === 'owner' ? tx('alert.git.owner') : tx('alert.git.failed'))
   : alert.kind === 'stateFile' ? (alert.from === 'none' ? tx('alert.stateFileEmpty', { name: alert.name }) : tx('alert.stateFile', { name: alert.name }))
@@ -3505,15 +3541,17 @@ const renderHealth = () => {
   v.setAttribute('aria-label', `${v.textContent} · ${v.dataset.tip}`);
 
   const cell = (jump, icon, label, value, tip, cls = '', aria = '') => `<button type="button" class="hc${cls ? ` ${cls}` : ''}" data-jump="${jump}" title="${esc(tip)}"${aria ? ` aria-label="${esc(aria)}"` : ''}><span class="k">${ico(icon)}<span class="kt${String(label).length > 9 ? ' tw' : ''}">${label}</span></span><span class="v">${value}</span></button>`;
-  // One glowing dot per working agent (the same agents as the working rows of the Agents tab), coloured by its model; no number, no words.
-  const dots = agentDots(s.workers, AGENT_DOTS_MAX);
-  const dotName = (w) => { const label = agentLabel(w, { ...WHO_VERB, deploy: tx('who.deploy') }, ROLE[w.role] || tx('loose.title')); return w.taskId ? (w.task?.title ? `${label} · ${w.task.title}` : label) : w.note || label; };
-  const dotTip = (w) => esc(MODEL_NAME[w.model] ? `${dotName(w)} · ${MODEL_NAME[w.model]}` : dotName(w));
-  const agentsAria = dots.count ? txn('ops.agentsWorking', dots.count) : tx('ops.noneWorking');
-  const agents = cell('now-sec', 'bot', OPS.agents,
-    `<span class="adots">${dots.count ? dots.shown.map((w) => /^job-/.test(w.name || '') && !modelKey(w.model) ? `<span class="gdot" role="img" title="${esc(`${dotName(w)} · ${tx('ops.gateNoModel')}`)}" aria-label="${esc(`${dotName(w)} · ${tx('ops.gateNoModel')}`)}">${ico('flask')}</span>` : `<i class="dot run" data-model="${modelKey(w.model) || 'other'}" role="img" title="${dotTip(w)}" aria-label="${dotTip(w)}"></i>`).join('') + (dots.more ? `<span class="rest" title="${esc(dots.hidden.map(dotName).join(tx('list.sep')))}">+${dots.more}</span>` : '')
-      : DASH}</span>`,
-    `${dots.count ? describeModelWork(s) || agentsAria : tx('ops.noneWorking')} · ${tx('ops.agentsTip')}`, '', agentsAria);
+  // How many agents are working, as a number; the tooltip and the screen-reader label name each one, with its task and model.
+  const working = workingAgents(s.workers);
+  const agentName = (w) => { const label = agentLabel(w, { ...WHO_VERB, deploy: tx('who.deploy') }, ROLE[w.role] || tx('loose.title')); return w.taskId ? (w.task?.title ? `${label} · ${w.task.title}` : label) : w.note || label; };
+  const agentLine = (w) => {
+    return MODEL_NAME[w.model] ? `${agentName(w)} · ${MODEL_NAME[w.model]}` : agentName(w);
+  };
+  const named = working.map(agentLine);
+  const agentsCount = working.length ? txn('ops.agentsWorking', working.length) : tx('ops.noneWorking');
+  const agents = cell('now-sec', 'bot', OPS.agents, working.length ? num(working.length) : DASH,
+    [(working.length && describeModelWork(s)) || agentsCount, ...named, tx('ops.agentsTip')].join('\n'), '',
+    working.length ? `${agentsCount}: ${named.join(tx('list.sep'))}` : agentsCount);
   const running = gates?.running || [];
   const recent = gates?.recent || [];
   // One state, not a history: running (amber, with its percentage), else how the last finished gate ended.
@@ -3564,21 +3602,22 @@ const REM_OPEN_KEY = 'monitor-remaining-open';
 const REM_GROUP_ICON = { owner: 'user', notStarted: 'circleDashed', stalled: 'alert', deferred: 'pause' };
 const REM_GROUP_CLASS = { owner: 'k-owner', notStarted: 'k-idle', stalled: 'k-warn', deferred: 'k-defer' };
 // How many cards name the task and their kinds, in words: "2 cards: a decision and a step".
-const remCards = ({ decision = 0, action = 0, approval = 0 }) => {
-  const kinds = [decision && txn('remaining.decisions', decision), action && txn('remaining.actions', action), approval && txn('remaining.approvals', approval)].filter(Boolean);
-  return txn('remaining.cards', decision + action + approval, { kinds: kinds.reduce((a, b) => tx('remaining.and', { a, b })) });
+const remCards = ({ decision = 0, question = 0, action = 0, approval = 0 }) => {
+  const kinds = [decision && txn('remaining.decisions', decision), question && txn('remaining.questions', question), action && txn('remaining.actions', action), approval && txn('remaining.approvals', approval)].filter(Boolean);
+  return txn('remaining.cards', decision + question + action + approval, { kinds: kinds.reduce((a, b) => tx('remaining.and', { a, b })) });
 };
 const remReason = (row) => {
   const waits = row.waitingOn ? tx('pipe.waitingOn', { id: waitingIds(row) }) : '';
   if (row.group === 'owner') return [remCards(row.cards), waits].filter(Boolean).join(' · ');
   if (waits) return waits;
+  if (row.reason === 'cycle') return row.cycleWith ? tx('remaining.cycle', { id: row.cycleWith }) : '';
   return tx('remaining.reason')[row.reason] || '';
 };
 const remRow = (row) => {
   const status = tx('remaining.status')[row.status] || tx('tstatus')[row.status] || row.status;
   const reason = remReason(row);
   const icon = row.waitingOn && row.group !== 'owner' ? { name: 'hourglass', cls: 'k-agent' } : { name: REM_GROUP_ICON[row.group], cls: REM_GROUP_CLASS[row.group] };
-  return `<div class="row rem-r ${REM_GROUP_CLASS[row.group]}" role="listitem" data-item="${esc(row.id)}" tabindex="0" data-key="${esc('rem:' + row.id + ':' + row.group)}"><span class="rem-ic ${icon.cls}">${ico(icon.name)}</span><div class="rem-b"><div class="rem-1"><span class="num">${esc(row.id)}</span><span class="rem-t"${lineDir(row.title)}><bdi>${esc(row.title)}</bdi></span></div><div class="rem-2"><span>${esc(status)}</span>${reason ? `<span class="sep" aria-hidden="true"></span><span>${esc(reason)}</span>` : ''}</div></div></div>`;
+  return `<div class="row rem-r ${REM_GROUP_CLASS[row.group]}" role="listitem" data-item="${esc(row.id)}" tabindex="0" data-key="${esc('rem:' + row.id + ':' + row.group)}"><span class="rem-ic ${icon.cls}">${ico(icon.name)}</span><div class="rem-b"><div class="rem-1"><span class="num">${esc(row.id)}</span><span class="rem-t"${lineDir(row.title)}><bdi>${esc(row.title)}</bdi></span></div><div class="rem-2"><span>${esc(status)}</span>${reason ? `<span class="sep" aria-hidden="true"></span><span class="rem-why" title="${esc(reason)}">${esc(reason)}</span>` : ''}</div></div></div>`;
 };
 const remGroups = (rows) => Object.keys(REM_GROUP_ICON).map((group) => {
   const inGroup = rows.filter((row) => row.group === group);
@@ -3985,9 +4024,9 @@ document.addEventListener('click', (e) => {
 //   shownTaskStatus: the status word of a task in the lists; a "To Do" task that is moving shows as in progress.
 //   agentLabel: a readable name for an agent ("Building TASK-12"); its technical id stays in the tooltip.
 //   tokenShares: each model family's share of today's tokens, for the one bar of the day line.
-//   agentDots: the agents working now, for the dots of the agents cell: at most `max` are drawn, the rest are a "+N".
-//   runsOnModel: a row that is a model at work. Two kinds of working row are not: a deploy (a script on this machine, shown in
-//     the release cell) and fresh edits in a worktree no recorded agent owns. They keep their rows, but get no model mark.
+//   workingAgents: the agents working now; the agents cell shows how many and names each, the "where" pill counts the same ones.
+//   runsOnModel: a row that is a model at work, so an agent. Not one: a background job (a gate, a deploy, a long command or a
+//     wait; gates and deploys have their own cells) and fresh edits in a worktree no recorded agent owns. They keep their rows.
 /* pane-logic:begin */
 const GATE_PCT_CAP = 99;
 const gatePct = (gate, now) => {
@@ -4022,12 +4061,8 @@ const tokenShares = (parts) => {
   const total = parts.reduce((sum, part) => sum + (part.today > 0 ? part.today : 0), 0);
   return total > 0 ? parts.filter((part) => part.today > 0).map((part) => ({ ...part, share: part.today / total, pct: Math.round((part.today / total) * 100) })) : [];
 };
-const AGENT_DOTS_MAX = 8;
-const runsOnModel = (worker) => !worker.fromWorktree && !/^deploy-/.test(worker.name || '');
-const agentDots = (workers, max) => {
-  const active = (workers || []).filter((worker) => worker.active && runsOnModel(worker));
-  return { count: active.length, shown: active.slice(0, max), hidden: active.slice(max), more: Math.max(0, active.length - max) };
-};
+const runsOnModel = (worker) => !worker.fromWorktree && worker.kind !== 'job' && !/^(?:deploy|job)-|-wait$/.test(worker.name || '');
+const workingAgents = (workers) => (workers || []).filter((worker) => worker.active && runsOnModel(worker));
 /* pane-logic:end */
 
 // ---- The scheduler («Ready now»): the last line of the health panel, and a drawer with what can start, what waits and the room. ----
@@ -4038,7 +4073,7 @@ const agentDots = (workers, max) => {
 const SCHED_CHIPS = 3; // the line shows this many; the number beside them says how many there are
 const SCHED_FOLD_AFTER = 6; // a longer waiting list keeps the rest under a closed fold
 const SCHED_ACTION_ICON = { 'start-build': 'play', 'start-fix': 'wrench', 'start-review': 'searchCheck', 'task-gate': 'flask', merge: 'merge', 'main-gate': 'shieldCheck', deploy: 'rocket' };
-const SCHED_HOLD_ICON = { deps: 'link', cycle: 'link', mockup: 'hourglass', area: 'copy', main: 'lock', held: 'hand', owner: 'hand', deferred: 'hand', noGatePassed: 'hourglass' };
+const SCHED_HOLD_ICON = { deps: 'link', cycle: 'link', mockup: 'hourglass', status: 'pause', area: 'copy', main: 'lock', held: 'hand', owner: 'hand', deferred: 'hand', answered: 'hourglass', noGatePassed: 'hourglass' };
 
 const schedNum = (value) => String(Math.round(Number(value) * 10) / 10);
 const schedClock = (iso) => { const d = new Date(iso); return isNaN(d) ? '—' : `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
@@ -4065,16 +4100,18 @@ const schedWhy = (line, now) => {
 const schedReason = (line, now) => [`${tx('sched.step')[line.action]}: ${schedWhy(line, now)}`, line.dependents ? txn('sched.dependents', line.dependents) : ''].filter(Boolean).join(' · ');
 const schedTitle = (line) => (line.covers ? tx('sched.covers', { list: schedList(line.covers) }) : line.title || '');
 const schedHold = (hold) => {
-  const vars = { list: schedList(hold.on), area: hold.area };
+  const vars = { list: schedList(hold.on), area: hold.area, status: hold.status };
   switch (hold.code) {
     case 'deps': return tx('sched.hold.deps', vars);
     case 'cycle': return tx('sched.hold.cycle', vars);
     case 'mockup': return tx('sched.hold.mockup');
+    case 'status': return tx('sched.hold.status', vars);
     case 'area': return tx('sched.hold.area', vars);
     case 'main': return tx('sched.hold.main');
     case 'held': return tx('sched.hold.held');
     case 'owner': return tx('sched.hold.owner');
     case 'deferred': return tx('sched.hold.deferred');
+    case 'answered': return tx('sched.hold.answered');
     default: return tx('sched.hold.noGatePassed');
   }
 };
@@ -4585,6 +4622,7 @@ const tick = async (force = false) => {
         lastRev = body.rev || '';
         lastFull = Date.now();
       } else lastRev = '';
+      refreshDrawer(!body.unchanged);
     } catch (error) {
       console.error('monitor: drawing failed', error);
     }

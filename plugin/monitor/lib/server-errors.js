@@ -12,7 +12,7 @@ const STAMP = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)\s+(.*)$/;
 const LABELS = [
   ...['could not write the action token file', 'could not read the gate locks', 'worktree sweep failed', 'could not create deploy.json',
     'agent launch sweep failed', 'agent activity sweep failed', 'ended-agents sweep failed', 'stall notice failed', 'agents archive failed', 'usage scan failed',
-    'usage summary failed', 'net probe failed', 'state build failed', 'could not create details.json',
+    'usage summary failed', 'net probe failed', 'worktree copies failed', 'state build failed', 'could not create details.json',
     'action failed', 'action check failed', 'could not record request',
     'could not save the issued-requests ledger', 'page guard: could not save the last good page', 'page unavailable', 'gates failed',
     'schedule failed', 'schedule for the coordinator failed', 'backlog freshness check failed', 'diagnostics failed',

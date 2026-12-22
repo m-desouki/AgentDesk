@@ -976,6 +976,23 @@ test('a denial cancels only the ask in its own clause', () => {
   assert.ok(performance.now() - started < 3000, 'long lines stay fast');
 });
 
+test('a sentence that explains a feature asks for nothing; the same words asked for do', () => {
+  const { ownerAsksOf } = require(path.join(PLUGIN_DIR, 'monitor', 'lib', 'owner-asks'));
+  const quiet = [
+    '- **ربط الجلسة:** الشرح بقى يقول من الأول إنه ممكن يحتاج موافقتك، ورسايله بقت أوضح.',
+    '- اختيارك بيتكتب جوه ملف القرار نفسه، زي «accepted: الأزرق»، بدل ما كان محفوظ عند المونتر بس.',
+    'الدليل يوضح أن الأمر قد يحتاج موافقتك.',
+  ];
+  const asks = [
+    'محتاج موافقتك على الرفع', 'مستني اختيارك', 'ممكن يحتاج موافقتك على الرفع', 'الرفع يحتاج موافقتك',
+    'الشرح جاهز، ومحتاج موافقتك على الرفع', 'الصفحة بتقول إن TASK-7 محتاجة قرارك',
+    'الشرح بقى يقول إنه ممكن يحتاج موافقتك، ومستني موافقتك على الرفع', '- اختيارك للون', '- موافقتك على الرفع',
+    '- موافقتك بيتوقف عليها الرفع', '- اختيارك بيتكتب في الملف، ومستني اختيارك',
+  ];
+  for (const line of quiet) assert.deepEqual(ownerAsksOf(line), [], line);
+  for (const line of asks) assert.notEqual(ownerAsksOf(line).length, 0, line);
+});
+
 test('an Arabic order word that is also a noun is an order only when what follows makes it one', () => {
   const orders = [
     'شغل السيرفر من جديد',

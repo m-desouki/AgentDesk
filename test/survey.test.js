@@ -191,3 +191,30 @@ test('survey: very long unbroken text in a plan or a task does not slow it, and 
   assert.match(facts.plans.list[0].points[1].text, /token=\*\*\* ghp_\*\*\*$/);
   assert.doesNotMatch(JSON.stringify(facts), /c1c1|Z9y8/);
 });
+
+test('without git the plan files are read too, not deep inside other folders, and init says what tasks need', (t) => {
+  const project = makeProject({ files: {
+    'TODO.md': '- [ ] Coupon codes\n- [x] done\n', 'docs/PLAN.md': '- [ ] Email\n', 'node_modules/x/TODO.md': '- [ ] not ours\n',
+    '.cache/TODO.md': '- [ ] hidden\n', 'other/.git/HEAD': 'x', 'other/TODO.md': '- [ ] another repository\n',
+  } });
+  const { root } = project;
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.symlinkSync(path.join(root, 'docs'), path.join(root, 'linked'));
+  const facts = surveyOf(project);
+  assert.deepEqual([facts.git, facts.problems], [false, undefined]);
+  assert.deepEqual(facts.plans.list.map((plan) => [plan.file, plan.open, plan.done, plan.lastCommit]), [['TODO.md', 1, 1, ''], ['docs/PLAN.md', 1, 0, '']]);
+  assert.match(runScript(project, 'survey.js').stdout, /^existing work: 2 open points in plan files$/m);
+
+  fs.rmSync(path.join(root, '.claude'), { recursive: true });
+  const init = () => spawnSync(process.execPath, [CLI_FILE, 'init', '--name', 'x', '--port', String(quietPort())], { cwd: root, encoding: 'utf8', env: projectEnv(project) });
+  const first = init();
+  assert.equal(first.status, 0, first.stderr);
+  assert.match(first.stdout, /^existing work: 2 open points in plan files .*\ntasks: this project has no Backlog\.md folder.*`backlog init`/m);
+  fs.rmSync(path.join(root, '.claude'), { recursive: true });
+  fs.mkdirSync(path.join(root, 'backlog', 'tasks'), { recursive: true });
+  assert.doesNotMatch(init().stdout, /^tasks: /m);
+
+  // git does not answer for a folder that has a .git: what it ignores is unknown, so nothing is opened
+  fs.mkdirSync(path.join(root, '.git'));
+  assert.deepEqual(surveyOf(project).plans.list, []);
+});

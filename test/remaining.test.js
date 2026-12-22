@@ -6,6 +6,8 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const { remainingTasks, taskRefs } = require('../plugin/monitor/lib/remaining');
+const { askedByDecision, ownerWaiting } = require('../plugin/monitor/lib/owner-wait');
+const { buildSnapshot } = require('../plugin/monitor/lib/scheduler/inputs');
 const i18n = require('../plugin/monitor/i18n');
 
 const NOW = Date.parse('2026-11-29T12:00:00Z');
@@ -40,7 +42,7 @@ test('a waiting card that names no task adds to the chip count but is never list
     tasks: [task(20), task(21, { status: 'In Progress' })],
     decisions: [{ id: 'decision-398', title: 'iPhone app: start now or later?', open: true }, { id: 'decision-399', title: 'Pick the palette', open: true }],
     userActions: [{ id: 'play-apply', title: 'Apply for production on Google Play', status: 'open' }],
-    liveTaskIds: new Set(['TASK-21']),
+    shownTaskIds: new Set(['TASK-21']),
   });
   assert.deepEqual(result.rows.map((r) => r.id), ['TASK-20'], 'TASK-21 has an agent: «Live operations» shows it');
   assert.equal(result.owner, 3);
@@ -75,11 +77,12 @@ test('a deferred, closed, done or already-clicked card is not shown and not coun
 test('needs-decision waits for his approval only on the hand\'s terms: not deferred, not clicked, no live agent', () => {
   const requestsByTarget = new Map([['TASK-61', { type: 'start_task', status: 'pending', createdAt: new Date(NOW - HOUR).toISOString() }]]);
   const nd = { labels: ['needs-decision'] };
-  const result = remainingTasks({ ...base, tasks: [task(60, nd), task(61, nd), task(62, { ...nd, deferred: true }), task(63, nd)], liveTaskIds: new Set(['TASK-63']), requestsByTarget });
+  const result = remainingTasks({ ...base, tasks: [task(60, nd), task(61, nd), task(62, { ...nd, deferred: true }), task(63, nd), task(64, nd)], liveTaskIds: new Set(['TASK-63', 'TASK-64']), shownTaskIds: new Set(['TASK-63']), requestsByTarget });
   assert.deepEqual([reasonOf(result, 'TASK-60').group, reasonOf(result, 'TASK-60').cards], ['owner', { approval: 1 }]);
   assert.equal(reasonOf(result, 'TASK-61').kind, 'idle', 'his start click settled it');
   assert.equal(reasonOf(result, 'TASK-62').kind, 'idle');
   assert.equal(reasonOf(result, 'TASK-63'), undefined, 'a live agent: shown in Live operations, not here');
+  assert.equal(reasonOf(result, 'TASK-64').kind, 'idle', 'edits in its worktree, no recorded agent: listed here, and no approval is asked');
   assert.equal(result.owner, 1);
 });
 
@@ -87,7 +90,7 @@ test('a live agent, then the pipeline step, then a mockup label, then not starte
   const result = remainingTasks({
     ...base,
     tasks: [task(30, { status: 'In Progress' }), task(31, { status: 'In Progress' }), task(32, { status: 'In Progress' }), task(33, { labels: ['mockup'] }), task(34), task(35, { status: 'In Progress' }), task(36, { status: 'In Progress', labels: ['mockup'] }), task(37, { status: 'In Progress' }), task(38, { status: 'In Progress' }), task(39, { status: 'In Progress' })],
-    liveTaskIds: new Set(['TASK-30']),
+    shownTaskIds: new Set(['TASK-30']),
     pipelineRows: [
       { id: 'TASK-31', step: 2, state: 'wait' },
       { id: 'TASK-32', step: 0, state: 'run', agent: { id: 'exec-task-32' } },
@@ -110,8 +113,7 @@ test('a task in Live operations is not listed, even when a card names it; the ch
     ...base,
     tasks: [task(40, { status: 'In Progress' }), task(41, { labels: ['needs-decision'] }), task(42, { status: 'In Progress' }), task(43), task(44, { status: 'In Progress' })],
     decisions: [40, 42, 43, 44].map((n) => ({ id: `decision-${n}`, title: `TASK-${n} pick a colour`, open: true })),
-    liveTaskIds: new Set(['TASK-40']),
-    shownTaskIds: new Set(['TASK-43']), // a live agent that is not an executor
+    shownTaskIds: new Set(['TASK-40', 'TASK-43']),
     pipelineRows: [{ id: 'TASK-42', step: 1, state: 'wait' }, { id: 'TASK-44', step: 6, state: 'done' }],
   });
   assert.deepEqual(result.rows.map((r) => r.id), ['TASK-41']);
@@ -150,7 +152,7 @@ test('two tasks that depend on each other do not wait on each other, and are not
   assert.deepEqual(result.rows.map((r) => [r.id, r.reason, r.waitingOn]), [['TASK-1', 'cycle', undefined], ['TASK-2', 'dep', 'TASK-3'], ['TASK-3', 'notStarted', undefined]]);
   const { els, render } = pageWith(null);
   render(result);
-  assert.equal((els['rem-list'].innerHTML.match(/لا شروط سابقة/g) || []).length, 1);
+  assert.equal((els['rem-list'].innerHTML.match(/>لا شروط سابقة</g) || []).length, 1);
 });
 
 test('what the coordinator said a task waits on comes before its dependencies', () => {
@@ -166,7 +168,7 @@ test('sorted by group, then by task number; agent and pipeline tasks absent', ()
     ...base,
     tasks: [task(9), task(8, { labels: ['mockup'] }), task(7, { status: 'In Progress' }), task(6, { status: 'In Progress' }), task(5), task(4)],
     decisions: [{ id: 'decision-1', title: 'TASK-5 and TASK-4', open: true }],
-    liveTaskIds: new Set(['TASK-6']),
+    shownTaskIds: new Set(['TASK-6']),
     pipelineRows: [{ id: 'TASK-7', step: 1, state: 'wait' }],
   });
   assert.deepEqual(result.rows.map((r) => r.id), ['TASK-4', 'TASK-5', 'TASK-8', 'TASK-9']);
@@ -235,7 +237,7 @@ test('the page draws the groups, the count of listed tasks and the amber chip; t
     ...base,
     tasks: [task(1), task(2, { status: 'In Progress' }), task(3, { status: 'In Progress' }), task(4, { labels: ['later'] })],
     decisions: [{ id: 'decision-1', title: 'TASK-1 colours', open: true }],
-    liveTaskIds: new Set(['TASK-2']),
+    shownTaskIds: new Set(['TASK-2']),
   });
   const { els, saved, render } = pageWith(null);
   render(remaining);
@@ -246,7 +248,7 @@ test('the page draws the groups, the count of listed tasks and the amber chip; t
   assert.equal(els['rem-wait'].hidden, false);
   assert.equal(els['rem-wait'].innerHTML, 'بطاقة بانتظارك');
   const list = els['rem-list'].innerHTML;
-  assert.match(list, /^<div class="rem-g"[^>]*><svg data-icon="user"><\/svg><span>مهام تنتظر ردك<\/span><span class="num">1<\/span><\/div><div class="row rem-r k-owner"[^>]*data-item="TASK-1"[\s\S]*?<span>بطاقة: قرار<\/span>/);
+  assert.match(list, /^<div class="rem-g"[^>]*><svg data-icon="user"><\/svg><span>مهام تنتظر ردك<\/span><span class="num">1<\/span><\/div><div class="row rem-r k-owner"[^>]*data-item="TASK-1"[\s\S]*?<span class="rem-why"[^>]*>بطاقة: قرار<\/span>/);
   assert.doesNotMatch(list, /rem-by|وكيل/, 'no constant «agent» pill, and no agent rows (Live operations shows them)');
   assert.equal(els['rem-toggle'].getAttribute('aria-expanded'), 'true');
   els['rem-toggle'].getAttribute('onclick')();
@@ -301,6 +303,36 @@ test('no owner wait hides the chip; an old server without the field hides the bl
   assert.match(html, /set: \(k, v\) => \{ try \{ localStorage\.setItem\(k, v\); \} catch \{\} \}/);
 });
 
+test('one question, one card: a decision card that names a needs-decision task takes its start card away, and the task keeps a reason', () => {
+  const nd = { labels: ['needs-decision'] };
+  const at = (hours) => new Date(NOW - hours * HOUR).toISOString();
+  const waitingOn = (decision, click) => {
+    const requestsByTarget = new Map(click ? [['decision-1', { type: 'decide', choice: 'accepted', ...click }]] : []);
+    const decisions = [{ id: 'decision-1', title: 'TASK-1: which colour?', open: true, ...decision }];
+    const asked = askedByDecision({ decisions, requestsByTarget, ...base });
+    const tasks = [task(1, { ...nd, asked: asked.get('TASK-1') }), task(2, { asked: asked.get('TASK-2') })];
+    const hand = ownerWaiting({ tasks, decisions, requestsByTarget, ...base });
+    const result = remainingTasks({ ...base, tasks, decisions, requestsByTarget });
+    const row = reasonOf(result, 'TASK-1');
+    const state = { tasks, decisions: decisions.map((d) => ({ ...d, ownerSettled: Boolean(click) && d.open === false })), userActions: [], workers: [], pipeline: { rows: [] }, machine: {} };
+    const { blocked } = buildSnapshot(state, { now: NOW }).items.find((item) => item.id === 'TASK-1');
+    assert.equal(result.owner, hand.count, 'the hand and Remaining');
+    return [hand.count, hand.triage, `${row.group}/${row.reason}`, row.cards, blocked.code];
+  };
+  assert.deepEqual(waitingOn({}), [1, 0, 'owner/owner', { decision: 1 }, 'owner'], 'open: the decision card alone');
+  assert.deepEqual(waitingOn({ deferred: true }), [0, 0, 'deferred/deferred', undefined, 'deferred'], 'set aside: no second card for the same question');
+  assert.deepEqual(waitingOn({ open: false }, { status: 'picked', createdAt: at(1), updatedAt: at(1) }), [0, 0, 'notStarted/answered', undefined, 'answered'], 'answered, the coordinator is on it');
+  const back = [1, 1, 'owner/owner', { approval: 1 }, 'owner'];
+  assert.deepEqual(waitingOn({ open: false }, { status: 'done', createdAt: at(1), updatedAt: at(1) }), back, 'the click is closed and the label still there: the start card is back');
+  assert.deepEqual(waitingOn({ open: false }, { status: 'picked', createdAt: at(9), updatedAt: at(9) }), back, 'a click nobody finished does not hide the task');
+  assert.deepEqual(waitingOn({ title: 'TASK-2: another one', open: true }), [2, 1, 'owner/owner', { approval: 1 }, 'owner'], 'a decision about another task changes nothing');
+});
+
+test('a task merged by hand is listed as merged, not as not started', () => {
+  const { rows } = remainingTasks({ ...base, tasks: [task(1, { mergedUnclosed: true }), task(2, { status: 'In Progress', mergedUnclosed: true }), task(3, { mergedUnclosed: true, labels: ['later'] })] });
+  assert.deepEqual(rows.map((r) => `${r.id} ${r.group}/${r.reason}`), ['TASK-1 stalled/merged', 'TASK-2 stalled/merged', 'TASK-3 deferred/deferred']);
+});
+
 test('the header and the card line agree with their numbers in both languages', () => {
   const plain = (text) => text.replace(/<[^>]+>/g, '');
   const header = (language, n) => {
@@ -316,6 +348,8 @@ test('the header and the card line agree with their numbers in both languages', 
   assert.equal(line('ar', { decision: 1, action: 1 }), 'بطاقتان: قرار وإجراء');
   assert.equal(line('ar', { decision: 3, approval: 1 }), '4 بطاقات: 3 قرارات واعتماد');
   assert.equal(line('en', { action: 1 }), '1 card: a step');
+  assert.equal(line('en', { action: 1, question: 1 }), '2 cards: a question and a step', 'a question is called what the panel calls it');
+  assert.equal(line('ar', { decision: 1, question: 2 }), '3 بطاقات: قرار وسؤالان');
   assert.equal(line('en', { decision: 2, action: 1 }), '3 cards: 2 decisions and a step');
 });
 
@@ -326,7 +360,7 @@ test('the page shows the awaited task with the blue hourglass, in both languages
     render(remaining);
     const row = els['rem-list'].innerHTML.split('data-item="TASK-2"')[1];
     assert.match(row, /<span class="rem-ic k-agent"><svg data-icon="hourglass">/);
-    assert.ok(row.includes(`<span>${text}</span>`), row);
+    assert.ok(row.includes(`<span class="rem-why" title="${text}">${text}</span>`), row);
   }
   assert.match(html, /#rem-cnt \{[^}]*font-family: var\(--font\)/);
 });
@@ -340,7 +374,7 @@ test('a task waiting on the owner says it also waits on tasks; several open depe
     const { els, render } = pageWith(null, language);
     render(result);
     const list = els['rem-list'].innerHTML;
-    for (const text of texts) assert.ok(list.includes(`<span>${text}</span>`), `${text}\n${list}`);
+    for (const text of texts) assert.ok(list.includes(`>${text}</span>`), `${text}\n${list}`);
     assert.match(list.split('data-item="TASK-4"')[1], /^[^]*?<span class="rem-ic k-owner"><svg data-icon="user">/, 'the owner icon stays');
   }
 });

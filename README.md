@@ -72,7 +72,7 @@ backlog init
 
 `backlog init` asks a few questions, then creates the `backlog/` folder and, if you choose agent instructions, a file for them such as `AGENTS.md`.
 
-**A project with work under way** does not start empty: the first session lists what is there (branches, uncommitted changes, plan files, open tasks), records it as tasks and asks you, on a card, only about what needs you. It starts and changes nothing in that step. Later, ask Claude to "record the existing work".
+**A project with work under way** does not start empty: the first session lists what is there (branches, uncommitted changes, plan files, open tasks), records it as tasks and asks you, on a card, only about what needs you. The tasks and cards need Backlog.md, so run `backlog init` first. It starts and changes nothing in that step. Later, ask Claude to "record the existing work".
 
 From here, work as usual: ask Claude to start agents, and they appear on the page by themselves. The [guide](docs/GUIDE.md#2-first-time-setup) walks through the first setup with the output to expect at each step.
 
@@ -133,7 +133,7 @@ Click or type, and the session receives it and carries on.
 
 All the rules are on the [janitor page](docs/JANITOR.md).
 
-**What it does not do.** It does not start agents, merge or deploy by itself: your Claude session does. It also does not record every tool call; for full traces, use an observability tool beside it.
+**What it does not do.** It does not start agents, merge or deploy by itself: your Claude session does. That session starts recorded tasks that nothing blocks without asking each time, which uses tokens; to decide each start yourself, write in your `CLAUDE.md`: "Do not start recorded tasks until I say so." It also does not record every tool call; for full traces, use an observability tool beside it.
 
 ## How it works
 
@@ -196,7 +196,7 @@ Details are in [SECURITY.md](SECURITY.md), the [full hook list](docs/GUIDE.md#9-
 claude plugin update agentdesk@agentdesk-local
 ```
 
-Then restart Claude Code, or type `/reload-plugins`.
+Then restart Claude Code, or type `/reload-plugins`. From 0.2.51 or older, read [Migration](MIGRATION.md) too: lines such as `agentdesk gate …` in your `CLAUDE.md` or scripts no longer work.
 
 **Either way, restart the monitor too.** A monitor that is already running keeps the old version until you run `/agentdesk:stop` and then `/agentdesk:start`.
 
@@ -210,7 +210,7 @@ What changed is in the [changelog](CHANGELOG.md). To remove it, see [Uninstallin
 | Look up a setting, a command or a tool | [Reference](docs/REFERENCE.md) |
 | Know what the janitor may close, and turn it off | [Janitor](docs/JANITOR.md) |
 | Know how tokens are counted | [Token usage](docs/USAGE.md) |
-| Move from the old name, dockstrator | [Migration](MIGRATION.md) |
+| Update from 0.2.51 or older, or from the old name dockstrator | [Migration](MIGRATION.md) |
 | Try the demo or change the code | [Contributing](CONTRIBUTING.md) |
 
 Found a problem or have an idea? Use the speech-bubble button at the top of the page, or [open an issue](https://github.com/m-desouki/AgentDesk/issues/new/choose).

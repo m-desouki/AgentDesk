@@ -6,7 +6,7 @@
 // Pure.
 const WORDS = require('./i18n-safe').match;
 
-const TASK_ID = /^TASK-\d+$/;
+const TASK_ID = /^TASK-\d+(?:\.\d+)*$/;
 const idOf = (ref) => String(ref || '').trim().toUpperCase();
 const alsoTasksOf = (row) => {
   const main = idOf(row && row.task);
@@ -24,7 +24,7 @@ const MAX_ALSO = 8;
 const TAGS = /\[[^\]]{0,20}\]/g;
 const alsoTasksIn = (description) => {
   const text = String(description || '').slice(0, 1000).replace(TAGS, ' ').replace(/\s+/g, ' ');
-  const found = [...text.matchAll(/\bTASK-\d+\b/gi)];
+  const found = [...text.matchAll(/\bTASK-\d+(?:\.\d+)*\b/gi)];
   if (found.length < 2 || WORDS.taskIsContext.test(text.slice(0, found[0].index))) return [];
   const bound = [];
   let previousIsWork = true;

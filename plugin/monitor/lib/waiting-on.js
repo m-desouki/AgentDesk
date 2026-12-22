@@ -9,13 +9,17 @@
 //      pause icon), and never a task whose own dependencies name this one back (a cycle would show two tasks waiting on each other).
 // Only an open (not Done) task that exists in the backlog counts: once it is Done, or archived, the row goes back to its own
 // pipeline state on the next build, so it never stays "waiting". A task never waits on itself. No dependencies.
-const TASK_REF = /^TASK-\d+$/;
+const TASK_REF = /^TASK-\d+(?:\.\d+)*$/;
 
 // 'task-9', ' TASK-9 ' → 'TASK-9'; anything else → ''.
 const taskRefOf = (value) => {
   const id = String(value ?? '').trim().toUpperCase();
   return TASK_REF.test(id) ? id : '';
 };
+
+// The tasks a card's title names. TASK-1.2 is a sub-task of TASK-1, a task like any other.
+const TASK_NAMED = /\bTASK-(\d{1,6}(?:\.\d{1,6})*)\b/gi;
+const taskRefs = (text) => [...String(text || '').matchAll(TASK_NAMED)].map((m) => `TASK-${m[1].split('.').map(Number).join('.')}`);
 
 const listOf = (value) => (Array.isArray(value) ? value : typeof value === 'string' && value ? value.split(',') : []);
 const saysNone = (value) => /^none$/i.test(String(value ?? '').trim());
@@ -41,4 +45,4 @@ const waitingOnOf = (input) => waitsOf(input)[0] || '';
 // The fields a row carries: { waitingOn, waitingMore } (waitingMore: how many other open tasks, left out when none), {} for no wait.
 const waitFieldsOf = (waits) => (waits.length ? { waitingOn: waits[0], ...(waits.length > 1 ? { waitingMore: waits.length - 1 } : {}) } : {});
 
-module.exports = { taskRefOf, waitsOf, waitingOnOf, waitFieldsOf, saysNone };
+module.exports = { taskRefOf, taskRefs, waitsOf, waitingOnOf, waitFieldsOf, saysNone };

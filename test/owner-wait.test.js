@@ -8,7 +8,8 @@ const vm = require('vm');
 const { settledByOwner, suggestionSettled, ownerWaiting } = require('../plugin/monitor/lib/owner-wait');
 
 const html = fs.readFileSync(path.join(__dirname, '..', 'plugin', 'monitor', 'index.html'), 'utf8');
-const block = html.slice(html.indexOf('/* waiting-split:begin */'), html.indexOf('/* waiting-split:end */'));
+const between = (name) => html.slice(html.indexOf(`/* ${name}:begin */`), html.indexOf(`/* ${name}:end */`));
+const block = `${between('when')}\n${between('waiting-split')}`;
 const page = vm.runInNewContext(`${block}; ({ settledByOwner, suggestionSettled })`);
 const HOUR = 3600 * 1000;
 const NOW = Date.parse('2026-11-20T12:00:00Z');

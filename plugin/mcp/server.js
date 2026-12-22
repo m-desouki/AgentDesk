@@ -58,6 +58,12 @@ const readyNow = () => {
   catch (e) { return { unavailable: e instanceof ToolError ? e.message : 'the monitor gave no list' }; }
 };
 
+// Once a session: this server's code is older than the running monitor (lib/server-version.js). Never fails the status.
+const updateNote = () => {
+  try { return runScript('version-note.js', []); }
+  catch (e) { if (e instanceof ToolError) return ''; throw e; }
+};
+
 // The harness names an agent by its agent id; the monitor row has its own readable id. Either one is accepted.
 const agentRowId = ({ id, agentId }) => {
   if (id) return id;
@@ -77,7 +83,7 @@ const WAITING_ON = { type: 'string', description: 'TASK-n this task waits on now
 const waitingArgs = (input) => {
   if (input.waitingOn == null) return [];
   const value = String(input.waitingOn).trim();
-  if (!/^(TASK-\d+|none)$/i.test(value)) throw new ToolError('"waitingOn" must be TASK-n, or none');
+  if (!/^(TASK-\d+(?:\.\d+)*|none)$/i.test(value)) throw new ToolError('"waitingOn" must be TASK-n, or none');
   return ['--waiting-on', value];
 };
 
@@ -119,7 +125,8 @@ const TOOLS = [
     run: () => {
       const config = projectConfig();
       const working = Object.values(readStateJson('agents.json', {})).filter((agent) => agent && agent.status === 'working');
-      return JSON.stringify({ project: config.name, url: `http://127.0.0.1:${config.port}`, root: config.root, ...(config.bound ? { session: `bound to this monitor since ${config.bound.at}, because the user asked for it` } : {}), stateDir: config.stateDir, workingAgents: working.map((agent) => agent.id), ...requestLists(), next: readyNow() }, null, 2);
+      const update = updateNote();
+      return JSON.stringify({ project: config.name, url: `http://127.0.0.1:${config.port}`, root: config.root, ...(config.bound ? { session: `bound to this monitor since ${config.bound.at}, with \`bind\`` } : {}), ...(update ? { update } : {}), stateDir: config.stateDir, workingAgents: working.map((agent) => agent.id), ...requestLists(), next: readyNow() }, null, 2);
     },
   },
   {

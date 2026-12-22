@@ -28,7 +28,7 @@ const archiveAgents = (now = Date.now()) => {
     const old = {};
     for (const [id, a] of Object.entries(agents)) {
       if (!a || typeof a !== 'object') continue;
-      const waits = /^TASK-\d+$/i.test(String(a.waitingOn || '').trim());
+      const waits = /^TASK-\d+(?:\.\d+)*$/i.test(String(a.waitingOn || '').trim());
       const at = Math.max(Date.parse(a.updatedAt || a.startedAt || 0) || 0, waits ? Date.parse(a.waitingAt || 0) || 0 : 0);
       if (now - at > (a.status === 'done' && !waits ? KEEP_MS : KEEP_UNFINISHED_MS)) old[id] = a;
     }

@@ -30,9 +30,9 @@ const gitCall = (args, cwd) => {
 
 const movesHead = ({ subcommand, rest }) => ALWAYS.has(subcommand) || (subcommand === 'reset' && rest.some((word) => RESET_MOVES.has(word)));
 
-// [{ subcommand, dir }] for every git command in `command` that would move HEAD or rewrite files; cwd: where the command starts.
-const gitMoves = (command, cwd) => {
-  const moves = [];
+// [{ subcommand, rest, dir }] for every git command in `command`; cwd: where the command starts.
+const gitCalls = (command, cwd) => {
+  const calls = [];
   let dir = path.resolve(cwd || process.cwd());
   for (const segment of simpleCommands(command)) {
     const [program, ...rest] = programWords(wordsOf(segment));
@@ -44,10 +44,12 @@ const gitMoves = (command, cwd) => {
     }
     if (path.basename(program) !== 'git') continue;
     const call = gitCall(rest, dir);
-    if (call && movesHead(call)) moves.push({ subcommand: call.subcommand, dir: call.dir });
+    if (call) calls.push(call);
   }
-  return moves;
+  return calls;
 };
+// The ones that would move HEAD or rewrite files: [{ subcommand, dir }].
+const gitMoves = (command, cwd) => gitCalls(command, cwd).filter(movesHead).map(({ subcommand, dir }) => ({ subcommand, dir }));
 
 const blockMessage = (move, holder) => [
   `Blocked by the AgentDesk checkout guard: gate ${holder.task || '?'} is running in ${holder.target || move.dir} (pid ${holder.pid}${holder.at ? `, since ${holder.at}` : ''}).`,
@@ -55,4 +57,4 @@ const blockMessage = (move, holder) => [
   'Wait until the gate ends (GATE-DONE), or read other commits without moving HEAD: `git show <rev>:<file>`, `git diff <a> <b>`, `git log <rev>`, or use a separate worktree.',
 ].join(' ');
 
-module.exports = { gitMoves, blockMessage };
+module.exports = { gitCalls, gitMoves, blockMessage };

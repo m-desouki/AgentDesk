@@ -12,6 +12,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { cliCommand } = require('./cli-command');
+const { unknownKeys } = require('./config-keys');
 const { BindingError, bindingUnknown, readBinding, sessionIdIn } = require('./session-binding');
 
 const CONFIG_RELATIVE_PATH = path.join('.claude', 'monitor.json');
@@ -28,6 +29,7 @@ const DEFAULT_JANITOR_SCRIPTS = {
 };
 // Ignored files that are safe to lose with a merged worktree (dependencies and build output).
 const DEFAULT_DISPOSABLE_IGNORED = ['node_modules', '.next', 'dist', 'build', 'out', 'coverage', '.turbo', '.cache', '.DS_Store'];
+const INIT_LANES = { full: { command: 'npm test' } }; // what `init` writes
 const DEFAULT_LANES = {
   full: { command: 'npm run verify', usualSeconds: 360 },
 };
@@ -114,6 +116,10 @@ const requirePort = (value, file, field = 'port') => {
   if (!Number.isInteger(value) || value < 1024 || value > 65535) throw new MonitorConfigError(`${file}: "${field}" must be an integer between 1024 and 65535`);
   return value;
 };
+
+// Whether somebody set a gate command for this project: one that is neither built in nor written by `init`.
+const hasOwnLanes = (lanes) => Boolean(lanes && typeof lanes === 'object') && Object.entries(lanes)
+  .some(([name, lane]) => ![DEFAULT_LANES, INIT_LANES].some((known) => known[name]?.command === String(lane?.command || '').trim()));
 
 const normalizeLanes = (lanes, file) => {
   const source = { ...DEFAULT_LANES, ...(lanes && typeof lanes === 'object' ? lanes : {}) };
@@ -206,10 +212,10 @@ const ownerStepsOf = (value, file) => {
   return { enabled: value.enabled !== false, verbs: wordLists(value.verbs, 'verbs'), skipVerbs: wordLists(value.skipVerbs, 'skipVerbs') };
 };
 
-// dispatchReminder: true, false, or { enabled }.
-const dispatchReminderOf = (value, file) => {
+// dispatchReminder, coordinatorReminders: true, false, or { enabled }.
+const switchOf = (value, file, key) => {
   const enabled = value && typeof value === 'object' && !Array.isArray(value) ? value.enabled : value;
-  if (value === null || (enabled !== undefined && typeof enabled !== 'boolean')) throw new MonitorConfigError(`${file}: "dispatchReminder" must be true, false or { "enabled": true or false }`);
+  if (value === null || (enabled !== undefined && typeof enabled !== 'boolean')) throw new MonitorConfigError(`${file}: "${key}" must be true, false or { "enabled": true or false }`);
   return { enabled: enabled !== false };
 };
 
@@ -317,6 +323,7 @@ const normalize = (raw, file, explicit) => {
   return {
     file,
     root,
+    unknownKeys: unknownKeys(raw), // misspelled, most likely: said by init, start and status, never refused
     name: raw.name.trim(),
     title: typeof raw.title === 'string' && raw.title.trim() ? raw.title.trim().replace(/^(.+) - AgentDesk$/, 'AgentDesk - $1') : `AgentDesk - ${raw.name.trim()}`,
     language: typeof raw.language === 'string' ? raw.language : 'en',
@@ -337,6 +344,7 @@ const normalize = (raw, file, explicit) => {
     permanentWorktrees: Array.isArray(raw.permanentWorktrees) ? raw.permanentWorktrees.map(String) : [],
     gate: {
       lanes,
+      hasOwnLanes: hasOwnLanes(gate.lanes),
       // TASK-n gates run the fast lane when the project has one; every other id (MAIN) runs the full lane
       taskLane: lanes.fast ? 'fast' : 'full',
       testDir: confined('gate.testDir', path.resolve(repo, typeof gate.testDir === 'string' && gate.testDir ? gate.testDir : 'test')),
@@ -371,7 +379,9 @@ const normalize = (raw, file, explicit) => {
     // "verbs" ({ ar, en }) are added to the built-in step verbs, "skipVerbs" are removed from them
     ownerSteps: ownerStepsOf(raw.ownerSteps, file),
     // the reminder to a main session that edits project files itself (lib/direct-edit.js); false, or { "enabled": false }, turns it off
-    dispatchReminder: dispatchReminderOf(raw.dispatchReminder, file),
+    dispatchReminder: switchOf(raw.dispatchReminder, file, 'dispatchReminder'),
+    // the reminders about task statuses, a shared git stash and new kinds of hook errors (hooks/session-guard.js); false turns them off
+    coordinatorReminders: switchOf(raw.coordinatorReminders, file, 'coordinatorReminders'),
     // the header's internet-connection icon (a ping to 1.1.1.1 every 10 s, lib/net-ping.js); false, or { "enabled": false }, turns it off
     net: { enabled: raw.net !== false && raw.net?.enabled !== false },
     usage: {
@@ -451,4 +461,4 @@ const loadConfigOrExit = (scriptName) => {
   }
 };
 
-module.exports = { loadConfig, loadConfigFile, loadConfigIfPresent, otherMonitors, guardedMonitors, bindingHint, sayBindingUnknown, loadConfigOrExit, findConfigFile, mainCheckoutOf, isTooWideRoot, leadsOutside, MonitorConfigError, CONFIG_RELATIVE_PATH };
+module.exports = { loadConfig, loadConfigFile, loadConfigIfPresent, otherMonitors, guardedMonitors, bindingHint, sayBindingUnknown, loadConfigOrExit, findConfigFile, mainCheckoutOf, isTooWideRoot, leadsOutside, MonitorConfigError, CONFIG_RELATIVE_PATH, INIT_LANES };

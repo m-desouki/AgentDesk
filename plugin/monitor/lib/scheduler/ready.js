@@ -72,14 +72,14 @@ const readyList = (snapshot, config = {}) => {
 
 // ---- the same list for the coordinator (monitor_status): short, no titles, in English ----
 const STEP_WORD = { 'start-build': 'build', 'start-fix': 'fix', 'start-review': 'review', 'task-gate': 'task gate', merge: 'merge', 'main-gate': 'MAIN gate', deploy: 'deploy' };
-const HOLD_WORD = { owner: 'the owner\'s decision', deferred: 'the owner, who set it aside', mockup: 'an approved mockup', held: 'the owner: it is held', noGatePassed: 'no commit has passed the MAIN gate' };
+const HOLD_WORD = { owner: 'the owner\'s decision', answered: 'you: the owner answered its decision card, act on the answer', deferred: 'the owner, who set it aside', mockup: 'an approved mockup', held: 'the owner: it is held', noGatePassed: 'no commit has passed the MAIN gate' };
 const MAX_LINES = 12;
 
 const stepText = (line) => [
   STEP_WORD[line.action] || line.action,
   line.rereview ? '(again, after the fix)' : line.failedStage ? `(after the ${line.failedStage})` : line.noGate ? '(no gate recorded in this project)' : '',
 ].filter(Boolean).join(' ');
-const holdText = (hold) => (hold.code === 'area' ? `${hold.on[0]} (same area: ${hold.area})` : hold.code === 'main' ? 'the running MAIN gate' : hold.code === 'cycle' ? `${hold.on.join(', ')} (they depend on each other)` : hold.on ? hold.on.join(', ') : HOLD_WORD[hold.code] || hold.code);
+const holdText = (hold) => (hold.code === 'area' ? `${hold.on[0]} (same area: ${hold.area})` : hold.code === 'main' ? 'the running MAIN gate' : hold.code === 'status' ? `a change of its status (${hold.status})` : hold.code === 'cycle' ? `${hold.on.join(', ')} (they depend on each other)` : hold.on ? hold.on.join(', ') : HOLD_WORD[hold.code] || hold.code);
 const capped = (lines, toText) => [...lines.slice(0, MAX_LINES).map(toText), ...(lines.length > MAX_LINES ? [`+${lines.length - MAX_LINES} more`] : [])];
 
 const compactList = (list) => {

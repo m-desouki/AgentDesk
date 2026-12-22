@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // One entry point for a project's monitor. The project is the one that owns the working directory (.claude/monitor.json).
-//   node <plugin>/cli/agentdesk.js <command> [args]      `help` prints the list
+//   node <plugin>/cli/agentdesk.js <command> [args]      `help` prints the list, `--version` the version
 // Each command runs its script as a child process, so the process list still shows `monitor/verify.js`, `monitor/janitor.js`...
 // (the janitor recognises and protects them by those names).
 require('../monitor/lib/node-version').requireNode(); // first: older versions stop here with one line
@@ -12,12 +12,12 @@ const { cliCommand } = require('../monitor/lib/cli-command');
 const MONITOR_DIR = path.join(__dirname, '..', 'monitor');
 const COMMANDS = {
   start: { script: 'control.js', prefix: ['start'], help: 'start this project\'s server and janitor watcher (detached)' },
-  stop: { script: 'control.js', prefix: ['stop'], help: 'stop them' },
-  restart: { script: 'control.js', prefix: ['restart'], help: 'stop + start, then wait until /api/state answers 200' },
+  stop: { script: 'control.js', prefix: ['stop'], help: 'stop them; in a git worktree it refuses, because the monitor is the main folder\'s: stop [--from-worktree]' },
+  restart: { script: 'control.js', prefix: ['restart'], help: 'stop + start, then wait until /api/state answers 200; refuses in a git worktree like stop' },
   status: { script: 'control.js', prefix: ['status'], help: 'what is running, on which port, for which project' },
   diagnostics: { script: 'control.js', prefix: ['diagnostics'], help: 'the text to add to a problem report: numbers and states, and cleaned error messages (read them first)' },
   init: { script: 'control.js', prefix: ['init'], help: 'create .claude/monitor.json here: init --name <name> --port <port> [--language ar|en]' },
-  bind: { script: 'bind.js', prefix: ['bind'], help: 'only when the user asks: use another project\'s monitor in THIS Claude Code session: bind <project folder>; without a folder, show which monitor it uses' },
+  bind: { script: 'bind.js', prefix: ['bind'], help: 'only when the user asks: use another project\'s monitor in THIS Claude Code session: bind <project folder>; without a folder, show which monitor it uses. Writes one small file under ~/.agentdesk (a command sandbox may need the user\'s approval)' },
   unbind: { script: 'bind.js', prefix: ['unbind'], help: 'back to the monitor of the session\'s folder' },
   survey: { script: 'survey.js', help: 'what this project already holds (branches, worktrees, uncommitted changes, plan files, backlog), read-only: survey [--json|--done]' },
   serve: { script: 'server.js', help: 'run the server in the foreground' },
@@ -28,17 +28,27 @@ const COMMANDS = {
   'state-set': { script: 'state-set.js', help: 'locked edit of a state file' },
   watch: { script: 'watch-buttons.js', help: 'print the owner\'s button clicks: watch --once waits for a batch, prints it and exits (run it with Bash run_in_background, again after each batch); without --once it streams and never exits' },
   usage: { script: 'usage.js', help: 'tokens used per model since the monitor was activated here: usage [--json|--no-scan|--reset]' },
-  janitor: { script: 'janitor.js', help: 'close leftover services of this project: janitor [--apply|--watch]' },
+  janitor: { script: 'janitor.js', help: 'close leftover services of this project: janitor [--apply|--watch]; closing refuses in a git worktree like stop' },
   'ready-stats': { script: 'ready-stats.js', help: 'is the list «Ready now» useful: three numbers from its log: ready-stats [--days 14] [--json]' },
   gate: { script: 'verify.js', help: 'run the gate: gate <TASK-n|MAIN> [checkout] [--no-stream|--events-only]; it prints GATE-STEP / GATE-FAIL / GATE-DONE lines, and --events-only prints only those (for the Monitor tool)' },
 };
 
 const [name, ...args] = process.argv.slice(2);
-const command = COMMANDS[name];
+const command = Object.hasOwn(COMMANDS, name || '') ? COMMANDS[name] : null;
+if (['--version', '-v', 'version'].includes(name)) {
+  console.log(require('../.claude-plugin/plugin.json').version);
+  process.exit(0);
+}
+const wantsHelp = !name || ['help', '--help', '-h'].includes(name);
+if (!command && !wantsHelp) {
+  const near = require('../monitor/lib/nearest-word').nearestWord(name, Object.keys(COMMANDS));
+  console.error(`agentdesk: unknown command ${JSON.stringify(name.slice(0, 60))}${near ? `, did you mean "${near}"?` : ''}\n${cliCommand('help')} prints the list`);
+  process.exit(1);
+}
 if (!command) {
   const lines = Object.entries(COMMANDS).map(([key, value]) => `  ${key.padEnd(11)} ${value.help}`);
   console.log(`usage: ${cliCommand('<command> [args]')}\n${lines.join('\n')}`);
-  process.exit(name && name !== 'help' ? 1 : 0);
+  process.exit(0);
 }
 
 const child = spawn(process.execPath, [path.join(MONITOR_DIR, command.script), ...(command.prefix || []), ...args], { stdio: 'inherit' });

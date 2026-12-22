@@ -6,8 +6,8 @@ const fs = require('fs');
 const net = require('net');
 const os = require('os');
 const path = require('path');
-const { spawn } = require('child_process');
-const { makeProject, runScript, tmpDir, readJson, waitFor, projectEnv } = require('./helpers');
+const { spawn, spawnSync } = require('child_process');
+const { makeProject, runScript, tmpDir, readJson, waitFor, projectEnv, quietPort, PLUGIN_DIR } = require('./helpers');
 const { inspectPids } = require('../plugin/monitor/lib/file-lock');
 
 const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
@@ -260,7 +260,22 @@ test('a newcomer is told the command: before init, and when init runs twice; ini
   assert.deepEqual(rules, { permissions: { allow: require('../plugin/monitor/lib/cli-command').allowRules() } });
   assert.match(first.stdout, /^optional: /m);
   assert.deepEqual(fs.readdirSync(path.join(root, '.claude')).sort(), ['launch.json', 'monitor.json']);
+  assert.doesNotMatch(first.stdout, /no rule for the wait/);
   const again = runScript({ root }, 'control.js', ['init', '--name', 'new', '--port', port]);
   assert.equal(again.status, 1);
   assert.match(again.stderr, /set up already .*Run \/agentdesk:start.*edit that file/);
+});
+
+test('init from a plugin folder with a star in its path prints only the rule for the tools, and why', () => {
+  const home = tmpDir('star-');
+  const plugin = path.join(home, 'my * plugin');
+  fs.cpSync(PLUGIN_DIR, plugin, { recursive: true });
+  const root = path.join(home, 'shop');
+  fs.mkdirSync(root);
+  const out = spawnSync(process.execPath, [path.join(plugin, 'cli', 'agentdesk.js'), 'init', '--name', 'shop', '--port', String(quietPort())], { cwd: root, encoding: 'utf8', env: projectEnv({ root }) });
+  fs.rmSync(home, { recursive: true, force: true });
+  assert.equal(out.status, 0, out.stderr);
+  const rules = JSON.parse(out.stdout.split('\n').find((line) => line.trim().startsWith('{')));
+  assert.deepEqual(rules.permissions.allow, ['mcp__plugin_agentdesk_monitor__*']);
+  assert.match(out.stdout, /^no rule for the wait for your clicks: .*"\*" or a parenthesis/m);
 });

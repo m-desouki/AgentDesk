@@ -5,12 +5,13 @@
 //   backupStamp fills the project's deploy.backupPattern ("{stamp}"); projects without a pattern leave it out.
 const path = require('path');
 const { updateJson } = require('./lib/safe-write');
-const config = require('./lib/config').loadConfigOrExit('record-deploy');
+const { cliCommand } = require('./lib/cli-command');
+const config = require('./lib/config').loadConfigOrExit('deploy');
 
 const HISTORY_LIMIT = 30;
 const COMMIT = /^[0-9a-f]{4,40}$/i;
 
-const fail = (message) => { console.error(`record-deploy: ${message}\nusage: record-deploy.js <release> <commit> [backupStamp]`); process.exit(1); };
+const fail = (message) => { console.error(`deploy: ${message}\nusage: ${cliCommand('deploy <release> <commit> [backupStamp]')}`); process.exit(1); };
 
 const [release, commit, backupStamp = ''] = process.argv.slice(2);
 if (!release) fail('release is required');

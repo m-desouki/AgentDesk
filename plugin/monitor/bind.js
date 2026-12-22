@@ -25,7 +25,7 @@ const save = (session, target) => {
   const folder = (() => { try { return loadConfigIfPresent({ session, ignoreBinding: true, env: { ...process.env, MONITOR_CONFIG: '' } }); } catch { return null; } })();
   try { writeBinding(session, target, process.env, folder ? folder.file : ''); }
   catch (e) {
-    if (['EPERM', 'EACCES', 'EROFS'].includes(e.code)) throw new BindInputError(`${sessionFile(session)} could not be written (${e.code}); nothing was changed. If the command sandbox blocks it, ask the user to approve running this one command outside the sandbox.`);
+    if (['EPERM', 'EACCES', 'EROFS'].includes(e.code)) throw new BindInputError(`this command writes one small file under ~/.agentdesk, outside the project, and ${sessionFile(session)} could not be written (${e.code}); nothing was changed. If the command sandbox blocked it, ask the user to approve running this one command outside the sandbox.`);
     throw e;
   }
   noteProcess(process.env.CLAUDE_PID, session, process.env, { create: true });
@@ -67,7 +67,7 @@ const show = () => {
   if (hidden) { console.log(hidden); return; }
   const config = loadConfigIfPresent({ session });
   if (!config) console.log('this session is not bound, and its folder has no monitor');
-  else if (config.bound) console.log(`this session is bound to the monitor ${nameOf(config)} since ${config.bound.at}, because the user asked for it`);
+  else if (config.bound) console.log(`this session is bound to the monitor ${nameOf(config)} since ${config.bound.at}, with \`bind\``);
   else console.log(`this session is not bound: it uses the monitor of its folder, ${nameOf(config)}`);
 };
 

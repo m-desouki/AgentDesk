@@ -28,8 +28,8 @@ const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const bothForms = (dir) => [...new Set([dir, realPath(dir)])];
 const PROJECT_ROOTS = bothForms(PROJECT_ROOT);
 const MAIN_APPS = bothForms(MAIN_APP);
-const TASK_IN_PATH = new RegExp(`(?:${bothForms(WORKTREES_DIR).map(escapeRegExp).join('|')})/(TASK-\\d+)(?:/|$)`);
-const TASK_IN_ARGS = /\b(TASK-\d+)\b/;
+const TASK_IN_PATH = new RegExp(`(?:${bothForms(WORKTREES_DIR).map(escapeRegExp).join('|')})/(TASK-\\d+(?:\\.\\d+)*)(?:/|$)`);
+const TASK_IN_ARGS = /\b(TASK-\d+(?:\.\d+)*)\b/;
 
 const parseEtime = (text) => {
   const m = /^(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)$/.exec(String(text).trim());
@@ -365,7 +365,7 @@ const MAIN_BRANCH = config.mainBranch;
 const PERMANENT_WORKTREES = config.permanentWorktrees; // checkouts that live forever (a deploy checkout, say)
 const WORKTREE_REMOVE_IDLE_SECONDS = 2 * 3600;
 const WORKTREE_ASK_IDLE_SECONDS = 24 * 3600;
-const TASK_IN_WORKTREE_NAME = /^(TASK-\d+)(?![\w])/;
+const TASK_IN_WORKTREE_NAME = /^(TASK-\d+(?:\.\d+)*)(?![\w])/;
 
 const worktreeTask = (name) => (TASK_IN_WORKTREE_NAME.exec(name) || [])[1] || '';
 

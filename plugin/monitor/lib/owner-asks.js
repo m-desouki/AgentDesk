@@ -62,7 +62,7 @@ const partKindOf = (part) => {
   return asksWith(D.OFFERS, part, marks) && !isHowTo(part) ? 'offer' : '';
 };
 const askKindOf = (sentence) => {
-  const kinds = ownWords(sentence).replace(D.NARRATED, '').replace(D.COORDINATOR_WAITS, '').split(D.PART_MARK).map((part) => partKindOf(part.trimStart()));
+  const kinds = ownWords(sentence).replace(D.NARRATED, '').replace(D.EXPLAINED, '').replace(D.COORDINATOR_WAITS, '').split(D.PART_MARK).map((part) => partKindOf(part.trimStart()));
   return ['waits', 'offer'].find((kind) => kinds.includes(kind)) || '';
 };
 

@@ -100,7 +100,7 @@ The owner clicked "Approve" on a decision. The watcher printed the click, the co
 
 Root cause: nothing in the plugin ever wrote the decision. A `decide` click only appended a request to `requests.jsonl`; setting the decision's status was a manual step left to the coordinator ("apply the decision"), separate from closing the request, and `monitor_request_close` did not look at the decision at all. Every time that step was forgotten, or skipped because the answer was handled inside other work, the card stayed open. `to_decision` had the same gap (the `needs-decision` label was the coordinator's to add). `defer_decision` did not: the server applies it itself.
 
-- The click settles the card. On `decide` the server runs `backlog decision edit <id> -s <choice>` before it answers the click, so the decision is closed in the very next page state; on `to_decision` it runs `backlog task edit <id> --add-label needs-decision`. The request is still written as `pending` and printed by the watcher: the coordinator acts on the answer as before.
+- The click settles the card. On `decide` the server runs `backlog decision edit <id> -s <choice>` (with the option taken: `accepted: Blue`) before it answers the click, so the decision is closed in the very next page state; on `to_decision` it runs `backlog task edit <id> --add-label needs-decision`. The request is still written as `pending` and printed by the watcher: the coordinator acts on the answer as before.
 - Safety net in the server, for a backlog CLI that is missing or fails: a decision whose latest `decide` request is `done`, or still open and fresh, is listed as closed whatever its file says (with `answer: <choice>` in the state), and the write is tried again on later state builds (up to 5 times, a minute apart; again after a restart). A request closed as `done` therefore can never leave its decision on the open list.
 - Safety net in `card request-close` / `monitor_request_close`: closing a `decide` request as `done` sets a decision that is still open to the choice. If the backlog CLI refuses, the command fails and names the command to run. A decision already closed in other words ("accepted in chat") is left alone.
 - A second click on a card whose first click is still being handled answers "already pending", as before.
@@ -175,3 +175,11 @@ Still open:
 - A janitor started in another container counts as running while its log moves (15 minutes at most after it ended); until then `start` does not start a second one.
 - In a container with its own network, `start` cannot see a server that another container runs for the same folder, and starts one of its own.
 - A lock left on Linux by version 0.2.51 or older does not say where it was written, so it is given up by age as well.
+
+## 12. A decision id used again at once can take the old answer
+
+**Status: open**.
+
+Backlog.md gives the id of a deleted decision to the next one. An old click no longer answers the new decision: a click made before the decision's own date does not count. That date is written to the minute, so when the old decision is clicked, deleted and replaced within one minute, the new one can still take the old answer. The same holds for a whole day when the date was written by hand without a time.
+
+If it happens, set the status back: `backlog decision edit decision-N -s proposed`.

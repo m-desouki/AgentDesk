@@ -6,7 +6,7 @@ const http = require('http');
 const path = require('path');
 const { spawn } = require('child_process');
 const { CLI_FILE, MONITOR_DIR, PLUGIN_DIR, makeProject, projectEnv, readJson, startScript, waitFor } = require('./helpers');
-const { isOlder, versionInCommand, runningVersion, staleServerLine, staleServerNote, newerPluginVersion } = require('../plugin/monitor/lib/server-version');
+const { isOlder, versionInCommand, runningVersion, staleServerLine, staleServerNote, olderPluginNote, newerPluginVersion } = require('../plugin/monitor/lib/server-version');
 
 const OWN = readJson(path.join(PLUGIN_DIR, '.claude-plugin', 'plugin.json')).version;
 const RESTART = `node "${CLI_FILE}" restart`;
@@ -79,7 +79,7 @@ test('session start: said once a session, quiet when equal, newer, off or silent
   assert.ok(first.includes(`restart it with \`${RESTART}\` when no gate or deploy is running; while one runs, wait.`), first);
   asked.length = 0;
   assert.doesNotMatch(await sessionStart(project, 's1'), /older than/);
-  assert.deepEqual(asked, [], 'the server is not asked again');
+  assert.deepEqual(asked, ['/api/whoami'], 'only whether the server is newer: its state is not asked again');
   assert.match(await sessionStart(project, 's2'), /older than the installed plugin/);
   for (const options of [{ version: OWN }, { version: '99.0.0' }, { silent: true }]) {
     const other = await fakeServer(t, options);
@@ -110,4 +110,36 @@ test('a real server names its version, and the newer one the page shows', async 
   assert.equal((await get('whoami')).version, OWN);
   assert.deepEqual([state.about.version, state.about.newer], [OWN, '99.0.0']);
   assert.match(server.output(), /^\d{4}-\S+Z monitor for temp on http/);
+});
+
+const olderLine = (running) => `This session runs AgentDesk ${OWN} and the monitor runs ${running}: ask the user to reopen Claude Code to load the new one (in a terminal, /reload-plugins does it too).`;
+
+test('a session older than the server is told once; equal, older or silent says nothing', async (t) => {
+  const { config } = await fakeServer(t, { version: '99.0.0' });
+  assert.equal(await olderPluginNote(config, 'a'), olderLine('99.0.0'));
+  assert.equal(await olderPluginNote(config, 'a'), '');
+  assert.equal(await olderPluginNote(config, 'b'), olderLine('99.0.0'));
+  for (const options of [{ version: OWN }, { version: '0.0.1' }, { about: { version: '99.0.0' } }, { version: '99.0.0', root: '/another/project' }, { silent: true }]) {
+    const other = await fakeServer(t, options);
+    assert.equal(await olderPluginNote(other.config, 'a'), '', JSON.stringify(options));
+  }
+});
+
+test('the older session hears it at the session start, or at the next message, or from monitor_status', async (t) => {
+  const { project } = await fakeServer(t, { version: '99.0.0' });
+  assert.ok((await sessionStart(project, 's1')).includes(olderLine('99.0.0')));
+  const prompt = (id) => run(project, [path.join(PLUGIN_DIR, 'hooks', 'session-guard.js')], JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: id, cwd: project.root, prompt: '/agentdesk:status' }));
+  assert.doesNotMatch(await prompt('s1'), /AgentDesk 0/, 'already said');
+  assert.ok((await prompt('s2')).includes('the monitor runs 99.0.0'));
+  const call = { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'monitor_status', arguments: {} } };
+  const status = async () => JSON.parse(JSON.parse(await run(project, [path.join(PLUGIN_DIR, 'mcp', 'server.js')], `${JSON.stringify(call)}\n`)).result.content[0].text);
+  assert.equal((await status()).update, olderLine('99.0.0'));
+  assert.equal((await status()).update, undefined);
+});
+
+test('a session older than the server does not take back the newer plugin the page was told of', async (t) => {
+  const { config } = await fakeServer(t, { version: '0.3.0' });
+  await staleServerNote(config, 'a', { own: '0.3.1' });
+  await staleServerNote(config, 'b', { own: '0.2.0' });
+  assert.equal(newerPluginVersion(config.stateDir, '0.3.0'), '0.3.1');
 });

@@ -341,7 +341,7 @@ test('a decision with options: the state lists their labels, and the picked opti
   assert.equal(res.status, 200);
   const request = await res.json();
   assert.deepEqual([request.choice, request.note, request.status], ['accepted', 'الخيار الثاني', 'pending']);
-  assert.deepEqual(s.backlogCalls().filter((call) => call[2] === 'decision-1'), [['decision', 'edit', 'decision-1', '-s', 'accepted']], 'settled like any accepted decision');
+  assert.deepEqual(s.backlogCalls().filter((call) => call[2] === 'decision-1'), [['decision', 'edit', 'decision-1', '-s', 'accepted: الخيار الثاني']], 'settled like any accepted decision, with the option that was taken');
   assert.equal((await (await fetch(`${s.base}/api/state`)).json()).decisions.find((d) => d.id === 'decision-1').open, false);
   const watcher = startScript(s.project, 'watch-buttons.js', [], { env: s.env });
   try {
@@ -812,6 +812,7 @@ test('attribution: a merge never belongs to a task created after it; an agent st
         git(project.root, 'branch', '-q', '-D', branch);
       }
       fs.mkdirSync(project.stateDir, { recursive: true });
+      fs.writeFileSync(path.join(project.stateDir, 'checks.json'), JSON.stringify({ 'TASK-1': { task: 'TASK-1', result: 'passed', finishedAt: '2026-11-19T09:00:00Z' } })); // the project runs gates, so a merged open task has a row
       fs.writeFileSync(path.join(project.stateDir, 'agents.json'), JSON.stringify({
         'exec-task-32-new': { id: 'exec-task-32-new', role: 'executor', status: 'working', task: 'TASK-32', startedAt: later, updatedAt: new Date().toISOString() },
       }));
@@ -839,6 +840,8 @@ test('attribution: a task whose commit names a merge holds it, not the task numb
       sha = git(project.root, 'rev-parse', '--short=7', 'HEAD');
       fs.writeFileSync(path.join(project.root, 'backlog/tasks/task-41 - Work-41.md'), task(41, `commit: ${sha}\n`));
       git(project.root, 'add', '-A'); git(project.root, 'commit', '-q', '-m', 'task 41 names its commit');
+      fs.mkdirSync(project.stateDir, { recursive: true });
+      fs.writeFileSync(path.join(project.stateDir, 'checks.json'), JSON.stringify({ 'TASK-1': { task: 'TASK-1', result: 'passed', finishedAt: '2026-11-19T09:00:00Z' } })); // the project runs gates, so a merged open task has a row
     },
   });
   t.after(s.stop);

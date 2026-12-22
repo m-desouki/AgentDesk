@@ -31,8 +31,9 @@ const backgroundJobs = require('./lib/background-jobs');
 const { describePreflight, ensureNodeModules } = require('./lib/gate-preflight');
 const gateSafety = require('./lib/gate-safety');
 const { gitProblem } = require('./lib/system-tools');
+const { cliCommand } = require('./lib/cli-command');
 
-const config = require('./lib/config').loadConfigOrExit('verify');
+const config = require('./lib/config').loadConfigOrExit('gate');
 const STATE = config.stateDir;
 const FILE = path.join(STATE, 'checks.json');
 const LOGS = path.join(STATE, 'logs');
@@ -44,7 +45,7 @@ const argv = process.argv.slice(2);
 const flags = argv.filter((arg) => arg.startsWith('--'));
 const unknownFlag = flags.find((flag) => !FLAGS.includes(flag));
 const [task, target = config.repo] = argv.filter((arg) => !arg.startsWith('--'));
-if (!task || unknownFlag) { console.error(`${unknownFlag ? `verify: unknown option ${unknownFlag}\n` : ''}usage: verify.js <TASK-n|MAIN> [checkoutPath] [--no-stream | --events-only]`); process.exit(1); }
+if (!task || unknownFlag) { console.error(`${unknownFlag ? `gate: unknown option ${unknownFlag}\n` : ''}usage: ${cliCommand('gate <TASK-n|MAIN> [checkout] [--no-stream | --events-only]')}`); process.exit(1); }
 if (flags.includes('--no-stream') && flags.includes('--events-only')) { console.error('verify: --events-only prints event lines only, so it cannot be combined with --no-stream'); process.exit(1); }
 const eventsOnly = flags.includes('--events-only');
 const streamEvents = eventsOnly || (config.gate.streamEvents && !flags.includes('--no-stream'));
@@ -62,7 +63,7 @@ const record = (entry) => updateJson(FILE, (c) => { c[task] = { task, ...entry }
 
 fs.mkdirSync(LOGS, { recursive: true });
 
-const isTaskGate = /^TASK-\d+$/i.test(task);
+const isTaskGate = /^TASK-\d+(?:\.\d+)*$/i.test(task);
 const requestedLane = process.env.VERIFY_LANE || (isTaskGate ? config.gate.taskLane : 'full');
 if (!['fast', 'full'].includes(requestedLane)) { console.error(`VERIFY_LANE must be fast or full, not ${requestedLane}`); process.exit(1); }
 const timeoutSeconds = Number(process.env.VERIFY_TIMEOUT_S ?? config.gate.timeoutSeconds);
@@ -269,7 +270,7 @@ const preflight = () => {
   if (!config.janitor.enabled) return 'janitor pre-flight skipped (janitor.enabled is false)';
   try {
     // a failed janitor says why in the gate log (lib/gate-preflight.js); it used to say only "exit 1" and hid a crash for ten days
-    return describePreflight(spawnSync(process.execPath, [path.join(__dirname, 'janitor.js'), '--apply', '--kinds=next-dev,fixture,chrome'], { encoding: 'utf8', timeout: 90000 }));
+    return describePreflight(spawnSync(process.execPath, [path.join(__dirname, 'janitor.js'), '--apply', '--from-worktree', '--kinds=next-dev,fixture,chrome'], { encoding: 'utf8', timeout: 90000 }));
   } catch (e) { return describePreflight({ error: e }); }
 };
 const preflightLine = preflight();

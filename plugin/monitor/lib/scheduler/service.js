@@ -10,7 +10,7 @@ const { append, listEntry } = require('./ready-log');
 const { computeEta } = require('../eta');
 const { movesTask } = require('../task-stage');
 
-const TASK_BRANCH = /^(?:task\/)?(TASK-\d+)$/i;
+const TASK_BRANCH = /^(?:task\/)?(TASK-\d+(?:\.\d+)*)$/i;
 const CURRENT_TTL_MS = 10 * 1000;
 const CHANGES_TTL_MS = 60 * 1000;
 const REFRESH_MS = 60 * 1000; // with no page open the log still follows the list

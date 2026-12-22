@@ -258,7 +258,7 @@ const snapshot = (liveIds = [], limit = RECENT_SHOWN) => {
   const checks = readChecks();
   const lanes = laneStats(checks);
   const live = new Set(liveIds);
-  const all = Object.values(checks).filter((c) => c && typeof c.task === 'string' && /^(TASK-\d+|MAIN)$/.test(c.task));
+  const all = Object.values(checks).filter((c) => c && typeof c.task === 'string' && /^(TASK-\d+(?:\.\d+)*|MAIN)$/.test(c.task));
   const running = all.filter((c) => c.result === 'running' && (live.has(c.task) || Date.now() - Date.parse(c.startedAt || 0) < 20000))
     .sort((a, b) => String(a.startedAt).localeCompare(String(b.startedAt)))
     .map((c) => {

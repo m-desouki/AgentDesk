@@ -4,6 +4,7 @@
 //                       the server only, and a janitor that still runs is stopped
 //   control.js stop     stops this project's server (found by its port) and janitor, nothing else
 //   control.js restart  stop + start, then waits for /api/state 200
+//                       stop and restart refuse inside a git worktree, unless --from-worktree is given (lib/from-worktree.js)
 //   control.js status
 //   control.js diagnostics   the text a problem report can carry (lib/diagnostics.js); works when the server is down too
 //   control.js init --name <name> --port <port> [--repo <dir>] [--title "<title>"]
@@ -14,13 +15,15 @@ const fs = require('fs');
 const http = require('http');
 const path = require('path');
 const { spawn, execFileSync } = require('child_process');
-const { loadConfig, bindingHint, sayBindingUnknown, MonitorConfigError, CONFIG_RELATIVE_PATH, findConfigFile, isTooWideRoot } = require('./lib/config');
+const { loadConfig, bindingHint, sayBindingUnknown, MonitorConfigError, CONFIG_RELATIVE_PATH, INIT_LANES, findConfigFile, isTooWideRoot } = require('./lib/config');
+const { unknownKeys, unknownKeysLine } = require('./lib/config-keys');
 const { ensureLaunchEntry, LAUNCH_RELATIVE_PATH } = require('./lib/launch-config');
 const { inspectPids, pidSpace, pidIsLocal } = require('./lib/file-lock');
 const { toolProblem, gitProblem } = require('./lib/system-tools');
 const { offlineText } = require('./lib/diagnostics');
-const { cliCommand, allowRules } = require('./lib/cli-command');
+const { CLI_FILE, cliCommand, fitsInRule, allowRules } = require('./lib/cli-command');
 const { withoutSession, bindingUnknown, sessionIdIn } = require('./lib/session-binding');
+const { refusalFromWorktree } = require('./lib/from-worktree');
 const { liveGateHolders } = require('./lib/gate-lock');
 const { parseFrontmatter } = require('./lib/frontmatter');
 const { survey, countsOf, hasHistory } = require('./lib/survey');
@@ -191,7 +194,7 @@ const refuseInSandbox = () => {
 const gitNote = (dir) => { const why = gitProblem(dir); return why ? `note: ${why}: gates name no commit, and tasks show no branches or merges` : ''; };
 
 // Why this command acts on another project than the folder's; nothing for a session that is not bound.
-const boundLines = (config) => (bindingUnknown(sessionIdIn()) ? [`session:  ${bindingUnknown(sessionIdIn())}`] : config.bound ? [`session:  bound to this monitor since ${config.bound.at}, because the user asked for it, instead of the monitor of the session's folder (\`${cliCommand('unbind')}\` undoes it)`] : []);
+const boundLines = (config) => (bindingUnknown(sessionIdIn()) ? [`session:  ${bindingUnknown(sessionIdIn())}`] : config.bound ? [`session:  bound to this monitor since ${config.bound.at}, with \`bind\`, instead of the monitor of the session's folder (\`${cliCommand('unbind')}\` undoes it)`] : []);
 
 const start = async (config) => {
   refuseInSandbox();
@@ -203,6 +206,7 @@ const start = async (config) => {
   if (browserLine) console.log(browserLine);
   const noGit = gitNote(config.repo);
   if (noGit) console.log(noGit);
+  if (config.unknownKeys.length) console.log(unknownKeysLine(config.unknownKeys));
   console.log(`button watcher: run \`${cliCommand('watch --once')}\` with Bash run_in_background (it must print into this session); run it again after each batch`);
   if (isTakeoverPending(config)) console.log(TAKEOVER_LINE);
 };
@@ -334,6 +338,7 @@ const status = async (config) => {
     `root:     ${config.root}`,
     ...boundLines(config),
     `config:   ${config.file}`,
+    ...(config.unknownKeys.length ? [unknownKeysLine(config.unknownKeys)] : []),
     `state:    ${config.stateDir}`,
     `url:      http://127.0.0.1:${config.port}`,
     `server:   ${serverLine}`,
@@ -450,23 +455,33 @@ const launchLine = (config) => {
   return `browser pane: ${launch.changed ? 'added' : 'has'} the "${launch.name}" entry in ${LAUNCH_RELATIVE_PATH} (Claude desktop app: open it beside the chat)`;
 };
 
+// What tasks need, said before the first start: without the folder the existing work has nowhere to go.
+const backlogLine = (facts) => (facts.backlog.present ? '' : '\ntasks: this project has no Backlog.md folder. Tasks, decision cards and existing work recorded as tasks need it: `npm install -g backlog.md`, then `backlog init` here, best before the first start');
 // A project that has history gets the marker that asks the first session to record it (lib/takeover.js); a new one gets one quiet line.
 // The setup is done by now, so nothing here may fail it.
 const noteExistingWork = () => {
   try {
     const config = loadConfig({ cwd: process.cwd(), env: {} });
     const facts = survey(config);
-    if (!hasHistory(facts)) return 'existing work: none found, the page starts empty';
+    if (!hasHistory(facts)) return `existing work: none found, the page starts empty${backlogLine(facts)}`;
     setTakeover(config, 'pending');
-    return `existing work: ${countsOf(facts).join(', ') || `${facts.commits} commits, nothing open`} (not on the page yet; Claude records it after /agentdesk:start)`;
+    return `existing work: ${countsOf(facts).join(', ') || `${facts.commits} commits, nothing open`} (not on the page yet; Claude records it after /agentdesk:start)${backlogLine(facts)}`;
   } catch (e) { return `existing work: could not be looked at (${e.message})`; }
 };
 
 // Said, never written: the settings are the user's.
-const permissionLines = () => [
-  'optional: Claude Code asks before Claude uses the monitor\'s tools and before it waits for your clicks again. To allow only these two, add to .claude/settings.local.json (the second rule names this version: after an update, change the version in it, or Claude Code asks about the wait again):',
-  `  ${JSON.stringify({ permissions: { allow: allowRules() } })}`,
+const permissionLines = (cliFile = CLI_FILE) => [
+  fitsInRule(cliFile)
+    ? 'optional: Claude Code asks before Claude uses the monitor\'s tools and before it waits for your clicks again. To allow only these two, add to .claude/settings.local.json (the second rule names this version: after an update, change the version in it, or Claude Code asks about the wait again):'
+    : 'optional: Claude Code asks before Claude uses the monitor\'s tools. To allow only them, add to .claude/settings.local.json:',
+  `  ${JSON.stringify({ permissions: { allow: allowRules(cliFile) } })}`,
+  ...(fitsInRule(cliFile) ? [] : [`no rule for the wait for your clicks: the path of this plugin has a "*" or a parenthesis, and a rule with it could allow other commands too (${cliFile}). Claude Code goes on asking about it.`]),
 ].join('\n');
+
+// The line about misspelled keys for a config that is there already; one that cannot be read is `start`'s to refuse.
+const misspelledIn = (file) => {
+  try { const line = unknownKeysLine(unknownKeys(JSON.parse(fs.readFileSync(file, 'utf8')))); return line && `\n${line}`; } catch { return ''; }
+};
 
 const init = async (argv) => {
   const flags = readFlags(argv);
@@ -474,7 +489,7 @@ const init = async (argv) => {
   if (!flags.name || !Number.isInteger(port)) throw new ControlError(`usage: ${cliCommand('init --name <name> --port <port> [--repo <dir>] [--title "<title>"] [--language ar|en]')}`);
   if (flags.language !== undefined && !['ar', 'en'].includes(flags.language)) throw new ControlError('--language must be ar or en');
   const file = path.join(process.cwd(), CONFIG_RELATIVE_PATH);
-  if (fs.existsSync(file)) throw new ControlError(`this project is set up already (${file}). Run /agentdesk:start in a session, or ${cliCommand('start')}. To change the port or the name, edit that file.`);
+  if (fs.existsSync(file)) throw new ControlError(`this project is set up already (${file}). Run /agentdesk:start in a session, or ${cliCommand('start')}. To change the port or the name, edit that file.${misspelledIn(file)}`);
   if (isTooWideRoot(path.resolve(process.cwd()))) throw new ControlError('a monitor project cannot be the home folder or the disk root: every folder and process below would belong to it. Run init inside the project folder.');
   const parentConfig = findConfigFile(process.cwd());
   if (parentConfig) throw new ControlError(`this folder already belongs to the monitor project at ${parentConfig}; a project inside a project would share its agents`);
@@ -488,7 +503,7 @@ const init = async (argv) => {
     const free = await suggestPort(port, taken);
     throw new ControlError(`port ${port} is already used by ${usedBy}; each project needs its own port. ${free ? `Port ${free} is free: run init again with --port ${free}` : 'Pick another port.'}`);
   }
-  const raw = { name: flags.name, ...(flags.title ? { title: flags.title } : {}), port, language: flags.language || 'en', repo: flags.repo || '.', stateDir: '.monitor/state', gate: { lanes: { full: { command: 'npm test' } } } };
+  const raw = { name: flags.name, ...(flags.title ? { title: flags.title } : {}), port, language: flags.language || 'en', repo: flags.repo || '.', stateDir: '.monitor/state', gate: { lanes: INIT_LANES } };
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, `${JSON.stringify(raw, null, 2)}\n`, { flag: 'wx' });
   const browserLine = launchLine({ root: process.cwd(), port, openInBrowser: true });
@@ -500,8 +515,10 @@ const init = async (argv) => {
 const main = async () => {
   const [verb, ...rest] = process.argv.slice(2);
   if (verb === 'init') return init(rest);
-  if (!['start', 'stop', 'restart', 'status', 'diagnostics'].includes(verb)) throw new ControlError('usage: control.js start|stop|restart|status|diagnostics|init');
+  if (!['start', 'stop', 'restart', 'status', 'diagnostics'].includes(verb)) throw new ControlError(`usage: ${cliCommand('start|stop|restart|status|diagnostics|init')}`);
   const config = loadConfig();
+  const refusal = ['stop', 'restart'].includes(verb) && refusalFromWorktree(config, { what: `${verb} the monitor of`, args: rest });
+  if (refusal) throw new ControlError(refusal);
   if (verb === 'start') return start(config);
   if (verb === 'stop') return stop(config);
   if (verb === 'restart') return restart(config);

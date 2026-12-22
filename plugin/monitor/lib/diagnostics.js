@@ -35,9 +35,9 @@ const ROW_STATES = ['run', 'wait', 'fail', 'done'];
 const REMAINING_GROUPS = ['owner', 'notStarted', 'stalled', 'deferred'];
 // The scheduler's own words: the actions of lib/scheduler/inputs.js, the hold codes of lib/remaining.js startHold and lib/scheduler/ready.js.
 const ACTIONS = ['start-build', 'start-fix', 'start-review', 'task-gate', 'merge', 'main-gate', 'deploy'];
-const HOLDS = ['owner', 'deferred', 'deps', 'cycle', 'mockup', 'held', 'main', 'noGatePassed', 'area'];
+const HOLDS = ['owner', 'answered', 'deferred', 'deps', 'cycle', 'mockup', 'status', 'held', 'main', 'noGatePassed', 'area'];
 const HOOKS = ['record-agent', 'session-guard', 'guard-kill', 'guard-checkout'];
-const EVENTS = ['SessionStart', 'SessionEnd', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'SubagentStart', 'SubagentStop', 'Stop', 'Notification'];
+const EVENTS = ['SessionStart', 'SessionEnd', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'SubagentStart', 'SubagentStop', 'Stop', 'StopFailure', 'Notification'];
 const ENTRYPOINTS = { 'claude-desktop': 'desktop app', cli: 'terminal', 'claude-vscode': 'IDE extension' };
 
 const HEADING = 'AgentDesk diagnostics (numbers and states, and cleaned error messages; ages in m, h, d)';

@@ -4,7 +4,7 @@ const { priorityOf, areasOf, hasLabel, LABEL, PRIORITIES, shortModel } = require
 const { stageFromRuns } = require('../task-stage');
 const { waitContext, startHold } = require('../remaining');
 
-const TASK_ID = /^TASK-\d+$/;
+const TASK_ID = /^TASK-\d+(?:\.\d+)*$/;
 // Minutes, used until the records give a median (for the expected finish, lib/eta.js).
 const DEFAULT_MINUTES = {
   'build|haiku': 1.5, 'build|sonnet': 2.8, 'build|opus': 14.7, 'build|fable': 7.9,
@@ -109,7 +109,7 @@ const buildSnapshot = (state, extra = {}) => {
   for (const task of tasks) {
     const id = idOf(task);
     const row = rows.get(id);
-    if (task.status === 'Done' || busy.has(id) || (row && ['run', 'done'].includes(row.state))) continue;
+    if (task.status === 'Done' || task.mergedUnclosed || busy.has(id) || (row && ['run', 'done'].includes(row.state))) continue;
     const runs = runsOf.get(id) || [];
     const where = stepOf(task, row, runs, changed.has(id));
     const action = actionOf(where, gates);
@@ -140,7 +140,7 @@ const buildSnapshot = (state, extra = {}) => {
     const merged = where.step >= 4;
     const hold = startHold(task, holds);
     const waitsOn = row && TASK_ID.test(String(row.waitingOn || '')) ? row.waitingOn : '';
-    if (hold && !(merged && hold.on) && !(hold.code === 'mockup' && action !== 'start-build')) item.blocked = hold;
+    if (hold && !(merged && (hold.on || hold.code === 'status')) && !(hold.code === 'mockup' && action !== 'start-build')) item.blocked = hold;
     else if (waitsOn) item.blocked = { code: 'deps', on: [waitsOn] };
     else if (action === 'start-build' && hasLabel(task, LABEL.needsDecision) && !task.ownerSettled) item.blocked = { code: 'owner' };
     // One failed MAIN gate marks every task its commit covers: one fix is listed, the others wait for it.

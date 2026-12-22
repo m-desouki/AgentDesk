@@ -757,7 +757,7 @@ test('title lines follow the page\'s direction: a leading TASK-n no longer turns
 });
 
 // ---- the pane layout ----
-const pane = vm.runInNewContext(`${between('/* pane-logic:begin */', '/* pane-logic:end */')}; ({ gatePct, stripAlerts, plainFeedText, busyTaskIds, shownTaskStatus, agentLabel, tokenShares, agentDots, AGENT_DOTS_MAX, GATE_PCT_CAP })`);
+const pane = vm.runInNewContext(`${between('/* pane-logic:begin */', '/* pane-logic:end */')}; ({ gatePct, stripAlerts, plainFeedText, busyTaskIds, shownTaskStatus, agentLabel, tokenShares, workingAgents, GATE_PCT_CAP })`);
 
 test('a running gate has one number, and it is never 100% before the gate ends', () => {
   const started = new Date(NOW - 6 * 60000).toISOString();
@@ -858,39 +858,32 @@ test('header and rows as approved: «EN» only, even 8px gaps in row 2, the stag
   assert.match(html, /grid-template-columns: 14px 70px minmax\(0, 1fr\) 160px 30px 104px;/);
 });
 
-test('the agents cell: one glowing dot per working agent in its model colour, no number and no words; a dim dot when nobody works', () => {
+test('the agents cell: the number of working agents, a dash for none, and every one named in the tooltip and for a screen reader', () => {
   const worker = (name, active, model) => ({ name, active, model });
-  const two = pane.agentDots([worker('a', true, 'fable'), worker('b', false, 'opus'), worker('c', true, 'sonnet')], pane.AGENT_DOTS_MAX);
-  assert.deepEqual([two.count, two.more, Array.from(two.shown, (w) => w.name).join()], [2, 0, 'a,c'], 'only the working ones, in their order');
-  const many = pane.agentDots(Array.from({ length: 11 }, (_, i) => worker(`w${i}`, true, 'haiku')), pane.AGENT_DOTS_MAX);
-  assert.deepEqual([pane.AGENT_DOTS_MAX, many.count, many.shown.length, many.more, many.hidden.length], [8, 11, 8, 3, 3], 'past 8 dots the rest are a "+N"');
-  const none = pane.agentDots(undefined, pane.AGENT_DOTS_MAX);
-  assert.deepEqual([none.count, none.shown.length, none.more], [0, 0, 0]);
-  // a cloud is a model at work: a running deploy and edits in a worktree nobody is recorded on have no model, so they get no cloud (it would be a grey one)
-  const mixed = pane.agentDots([worker('exec-task-1-abc', true, 'opus'), { name: 'changelog', active: true, fromWorktree: true }, { name: 'deploy-7a8b9c0d', active: true }, worker('exec-x', true, '')], pane.AGENT_DOTS_MAX);
-  assert.deepEqual([mixed.count, Array.from(mixed.shown, (w) => w.name).join()], [2, 'exec-task-1-abc,exec-x'], 'no cloud for a worktree row or a deploy; a recorded agent keeps its cloud even with no model');
+  const names = (list) => Array.from(list, (w) => w.name).join();
+  assert.equal(names(pane.workingAgents([worker('a', true, 'fable'), worker('b', false, 'opus'), worker('c', true, 'sonnet')])), 'a,c', 'only the working ones, in their order');
+  assert.equal(pane.workingAgents(Array.from({ length: 12 }, (_, i) => worker(`w${i}`, true, 'haiku'))).length, 12, 'no cap: every one is counted');
+  assert.equal(pane.workingAgents(undefined).length, 0, 'no state yet: zero');
+  assert.equal(pane.workingAgents([worker('a', false, 'opus')]).length, 0, 'nobody working: zero');
+  // a running deploy and edits in a worktree nobody is recorded on are not a model at work
+  const mixed = pane.workingAgents([worker('exec-task-1-abc', true, 'opus'), { name: 'changelog', active: true, fromWorktree: true }, { name: 'deploy-7a8b9c0d', active: true }, worker('exec-x', true, '')]);
+  assert.equal(names(mixed), 'exec-task-1-abc,exec-x', 'a recorded agent counts even with no model');
+  // a background job (a gate, a long command, a wait) is not an agent: the gate has its own cell
+  const gateJob = { name: 'job-gate-task1-abc', kind: 'job', active: true };
+  assert.equal(names(pane.workingAgents([worker('exec-task-1-abc', true, 'opus'), gateJob])), 'exec-task-1-abc', 'one agent and one gate job: 1');
+  assert.equal(pane.workingAgents([gateJob]).length, 0, 'a gate job alone: zero, so the cell shows a dash and the cloud is not in use');
+  assert.equal(pane.workingAgents([{ name: 'job-gate-main-abc', active: true }, { name: 'linked', kind: 'job', active: true }, { name: 'release-wait', active: true }]).length, 0);
   const script = scriptOf(html);
-  // the working rows of the Agents tab, less the rows that are not a model at work
-  assert.match(script, /const activeWorkers = s\.workers\.filter\(\(w\) => w\.active\);/);
-  assert.match(script, /const active = \(workers \|\| \[\]\)\.filter\(\(worker\) => worker\.active && runsOnModel\(worker\)\);/);
-  assert.match(script, /const thinkingAgents = \(s\.workers \|\| \[\]\)\.filter\(\(w\) => w\.active && runsOnModel\(w\)\)\.length;/, 'the "where" pill counts the same agents as the clouds');
-  assert.match(script, /const dots = agentDots\(s\.workers, AGENT_DOTS_MAX\);/);
-  const cell = script.slice(script.indexOf('const dots = agentDots('), script.indexOf('const running = gates?.running'));
-  assert.match(cell, /<i class="dot run" data-model="\$\{modelKey\(w\.model\) \|\| 'other'\}" role="img" title="\$\{dotTip\(w\)\}" aria-label="\$\{dotTip\(w\)\}"><\/i>/);
-  assert.match(cell, /: DASH\}<\/span>`,/, 'no agent working: the muted dash, never an off dot');
-  assert.doesNotMatch(cell, /dot idle/);
-  assert.ok(!html.includes('.adots .dot.idle'));
-  assert.match(cell, /\+\$\{dots\.more\}/);
-  assert.doesNotMatch(cell, /num\(|class="work"|ops\.working/, 'no visible count and no "working" word in the cell');
-  assert.match(cell, /\^job-\/\.test\(w\.name[^]*class="gdot"[^]*ico\('flask'\)/, 'a gate job without a model shows the gate flask, not a grey cloud');
-  assert.match(cell, /'', agentsAria\);/, 'the whole cell says the count to a screen reader');
-  for (const model of ['fable', 'opus', 'sonnet', 'haiku']) assert.ok(html.includes(`.adots .dot[data-model=${model}] { background: var(--m-${model}); }`), `${model} uses the legend's colour`);
+  assert.match(script, /const thinkingAgents = workingAgents\(s\.workers\)\.length;/, 'the "where" pill counts the same agents as the cell');
+  const cell = script.slice(script.indexOf('const working = workingAgents('), script.indexOf('const running = gates?.running'));
+  assert.match(cell, /working\.length \? num\(working\.length\) : DASH/, 'a number in the style of the other cells; a dash for zero');
+  assert.match(cell, /\.\.\.named, tx\('ops\.agentsTip'\)\]\.join\('\\n'\)/, 'the tooltip has one line per agent');
+  assert.match(cell, /\$\{agentsCount\}: \$\{named\.join\(tx\('list\.sep'\)\)\}/, 'the screen-reader label names them too');
+  assert.doesNotMatch(html, /\.adots|\.gdot/, 'no row of marks that could be cut');
   assert.ok(html.includes('.mlegend .mdot { -webkit-mask: none; mask: none; width: 10px; height: 3px; border-radius: 2px; }'), 'the legend key is a small dash');
-  assert.ok(html.includes('.adots .dot[data-model=other] { color: var(--muted); background: var(--muted); }'), 'an unknown model is a neutral grey cloud, never a circle');
-  assert.match(html, /\.mdot, \.adots \.dot\[data-model\] \{ -webkit-mask: url\([^}]*border-radius: 0; \}/, 'the model mark is the filled cloud');
+  assert.match(html, /\.mdot \{ -webkit-mask: url\([^}]*border-radius: 0; \}/, 'the model mark is the filled cloud');
   const key = new Function(`${html.match(/const modelKey = [^\n]*/)[0]}; return modelKey;`)();
   assert.deepEqual(['claude-sonnet-5-5', 'Sonnet', 'opus[1m]', 'claude-haiku-5-5-20261001', 'fable', 'inherit', '', undefined].map(key), ['sonnet', 'sonnet', 'opus', 'haiku', 'fable', '', '', '']);
-  assert.match(html, /\.adots \{ display: flex; flex-wrap: wrap; [^}]*max-height: 20px; overflow: hidden; \}/, 'many dots wrap inside the cell, which keeps its size');
   // stats strip: label and value both start on the cell's start edge (right in RTL); the number is isolated LTR inside, never the box
   assert.ok(html.includes('.hc { display: grid;') && html.includes('text-align: start;'));
   assert.ok(html.includes('.hc .v { justify-content: flex-start; text-align: start; } .hc .v .num, .hc .v .en, .hc .v .gid { direction: ltr; unicode-bidi: isolate; text-align: start; }'));
@@ -903,12 +896,26 @@ test('the agents cell: one glowing dot per working agent in its model colour, no
   assert.equal(i18n.translate('ar', 'ops.noneWorking'), 'لا مساعد يعمل');
 });
 
-test('the health strip is patched cell by cell, so an unchanged agents dot is never recreated (no flicker)', () => {
+test('the health strip is patched cell by cell, so an unchanged cell is never recreated (no flicker)', () => {
   const script = scriptOf(html);
   assert.match(script, /setCells\('hcells', \[agents, \.\.\.\(etaCell \? \[etaCell\] : \[\]\), gate, release, load, cost, week\]\);/);
   assert.doesNotMatch(script, /setHtml\('hcells'/);
   assert.match(script, /if \(prev\[i\] === html\) return;/);
   assert.match(script, /box\.children\[i\]\.replaceWith\(/);
+});
+
+test('seven cells on a narrow page are four and three, and six stay three and three', () => {
+  const narrow = html.slice(html.indexOf('@media (max-width: 440px) { .hcells'), html.indexOf('.hc.hot {'));
+  assert.match(narrow, /\.hcells \{ grid-auto-flow: row; grid-template-columns: repeat\(3, /);
+  const seven = '.hcells:has(.hc:nth-child(7))';
+  assert.ok(narrow.includes(`${seven} { grid-template-columns: repeat(12, `));
+  assert.ok(narrow.includes(`${seven} .hc { grid-column: span 3; }`), 'four of three columns fill the first row');
+  assert.ok(narrow.includes(`${seven} .hc:nth-child(n+5) { grid-column: span 4; }`), 'three of four columns fill the second');
+});
+
+test('the path of a gate log is whole and reads left to right in both languages', () => {
+  assert.ok(html.includes('<div class="sub log-path">${tx(\'sec.log\')} <bdi class="en" dir="ltr">${esc(c.log)}</bdi></div>'));
+  assert.match(html, /\.drawer-body \.log-path \{ display: block; overflow: visible;/, 'not clamped to two lines as other small text');
 });
 
 test('the model column of the operations table centres every icon and its header on one axis', () => {
@@ -923,7 +930,8 @@ test('the model column of the operations table centres every icon and its header
 // ---- Regression (third report): a click must drop the hand / bulb count at once and always reach /api/request, even when a redraw fails ----
 // The real sendAction, withOptimistic and splitWaiting run here against small stand-ins for the DOM and the network.
 const clickHarness = ({ renderThrows = false, postStatus = 200, state }) => {
-  const code = `${between('/* waiting-split:begin */', '/* waiting-split:end */')}
+  const code = `${between('/* when:begin */', '/* when:end */')}
+    ${between('/* waiting-split:begin */', '/* waiting-split:end */')}
     const optimistic = new Map(); const OPTIMISTIC_DEFER = { defer_decision: 'decisions', defer_user_action: 'userActions', defer_task: 'tasks' };
     ${html.slice(html.indexOf('const withOptimistic = (s) => {'), html.indexOf('const render = (raw) =>'))}
     ${html.slice(html.indexOf('const cardFp = (target) =>'), html.indexOf('const OPTIMISTIC_TYPES = new Set('))}

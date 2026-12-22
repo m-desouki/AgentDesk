@@ -2,6 +2,79 @@
 
 All notable changes. Versions follow [semantic versioning](https://semver.org); while the version is below 1.0 a minor release may change behaviour.
 
+## 0.2.53 (2026-12-22)
+
+If you update from 0.2.52: restart Claude Code, then run `/agentdesk:stop` and `/agentdesk:start` in the project's main folder. If you added the optional permission rule for the wait for your clicks, change the version in it. If a script of yours reads decision files or runs `stop`, `restart` or `janitor --apply` in a worktree, read [MIGRATION.md](MIGRATION.md#0253-decision-status-and-worktrees). From 0.2.51 or older, read [the note on the `agentdesk` command](MIGRATION.md#the-agentdesk-command-left-the-path) too.
+
+### Added
+
+- **Every open task is in Live operations or in Remaining, never in neither.** A task somebody edits in a worktree, and one whose agent failed or finished while it stayed `To Do`, were in no list. A failed agent on such a task is now a red row with an alert for a day; after that, and for a finished or stopped one, Remaining says how the last run ended.
+- **Sub-tasks (`TASK-12.1`) work everywhere**: rows, agents, gates, branches, merges, cards, dependencies and the janitor. They were missing, or counted for their parent.
+- **The option you pick stays in the project**: a decision's status in `backlog/decisions/` now reads `accepted: <option>`, not only `accepted`. Its text is not touched.
+- **The coordinator is reminded, once and without blocking anything,** of a task that is still `To Do` while an agent builds it, a task `In Progress` that nobody has touched for 12 hours with nothing that says why, and a `git stash` in a repository whose worktrees share it. `"coordinatorReminders": false` in `.claude/monitor.json` turns these off, with the line about failed hooks.
+- **A session whose plugin is older than the running monitor is told so, once**, with both versions: reopen Claude Code to load the new one. Only sessions that loaded this version or a later one can say it.
+- `init`, `start` and `status` name a key in `monitor.json` that AgentDesk does not know, with the one it looks like. It is never refused.
+- `--version`, and "unknown command" with the nearest name instead of the whole usage. `--help` exits 0.
+- `init` says that tasks and decision cards need Backlog.md when the project has none. In a folder without git, `init` and `survey` read its plan files (`TODO.md` and the like) too.
+- The guides describe Remaining, the README says that recorded ready tasks start by themselves and how to stop that, and CONTRIBUTING has a list of checks by hand before a release.
+
+### Changed
+
+- **`stop`, `restart` and `janitor --apply` refuse from inside a git worktree.** They act on the main folder's monitor, which surprised whoever typed them in a branch's folder. The message names the project, the port and the folder; `--from-worktree` does it on purpose. The main folder, and `start`, are as before.
+- **The Agents cell of the top strip is a number.** It was one cloud per working agent, cut in the middle from about five agents. The tooltip and the screen-reader label name each agent, its task and model. Background jobs (a gate, a long command, a wait) are no longer counted as agents, and no longer light the cloud.
+- An open task whose branch you merged yourself is under Remaining as "merged, status not updated", when the project has no gate command of its own and AgentDesk ran no agent, gate or deploy for it. It was shown on its way through a full gate.
+- A task in a status of your own (`Blocked`, `Review`) is no longer offered as a build in Ready now; it waits there with its status as the reason, and is under "Stalled" in Remaining.
+- A hook that keeps failing in the same way is named to the coordinator once a session, not at every prompt.
+- Usage messages show the command you can run, not an internal script.
+- Removed: a label for the coordinator's model in the header, which never had data.
+
+### Fixed
+
+Data and safety:
+
+- **Uninstalling: the guide's steps for one project removed AgentDesk from every project.** `claude plugin marketplace remove` does that, also with `--scope local`. It now stands apart, for when no project uses AgentDesk any more.
+- **A new decision that got the id of a deleted one is no longer answered by the old click.** It was hidden, and its status set to the old choice. One case is left, within the same minute: see [known issues](docs/KNOWN-ISSUES.md#12-a-decision-id-used-again-at-once-can-take-the-old-answer).
+- **A worktree's copy of a task no longer overrides the main folder.** A newer date in a branch won over the status, title or archive you set in main. Now a branch adds only what it changed itself since it was cut; when both changed, main's status, title and archive win, and ticked criteria and notes are joined.
+- `init` prints no permission rule for the wait for your clicks when the plugin's own path has a `*` or a parenthesis, and says why: such a rule could allow other commands too.
+
+Agents and tasks:
+
+- **An agent ended by an API error is shown as failed**, with the error. Its row stayed "working" for up to an hour.
+- An agent continued with a message starts with no progress; it kept the percentage and the step of its last run.
+- The alert of a failed agent names its kind of work; it said "Build stopped" for a review or a research too.
+- Two tasks that depend on each other say so in Remaining, with the other task's id. No reason was shown.
+- A change made only in a worktree shows within about 35 seconds. It could take up to 45.
+- A task file that cannot be read is named in its alert.
+- Quotes in a title read as they were written: `Fix "x"` lost its last quote, and an apostrophe could show twice.
+
+Cards and clicks:
+
+- **One question, one card.** A `needs-decision` task named by an open decision card also had a start card, and was counted twice.
+- A question card is called a question in Remaining, not a step.
+- A step that was deferred, closed and opened again is no longer deferred from the start.
+- Opening a step or decision card says when the page will not show it as waiting: the card is deferred, or an earlier click still answers it. It only said that the card is open.
+- An answered question or step keeps its title in the list of clicks; it showed its id.
+- West of UTC, a dismissed suggestion written by an older Backlog.md went on being counted.
+- The end-of-turn check no longer asks for a card when an Arabic reply only explains that something may need your approval, or where your choice is written.
+
+The page:
+
+- An open details drawer follows its task: it showed the text of the moment it was opened.
+- A long reason in Remaining ends in "…" with the full text in its tooltip; it was cut without a sign.
+- In task details the path of a gate's log is shown whole, on its own left-to-right line. In Arabic a long one was cut and its parts read out of order.
+- On a narrow page with an "Ends" estimate the seven cells at the top are four and three; "Weekly" stood alone on a third row.
+- On a 390 px Arabic page the name of the open Agents tab is no longer cut.
+- The language switch has a tooltip with the language's full name.
+
+One session on another project's monitor:
+
+- `status`, `monitor_status` and the session-start text say a session is bound with `bind`; they no longer say you asked for it, whoever ran it.
+- The guide and the `bind` error say beforehand that `bind` writes one small file under `~/.agentdesk`, which the command sandbox may need your approval for.
+
+Migration notes:
+
+- The README points those who update from 0.2.51 or older to them, and their search now covers `AGENTS.md` and git hooks.
+
 ## 0.2.52 (2026-12-22)
 
 If you update: restart Claude Code, then run `/agentdesk:stop` and `/agentdesk:start`. If your `CLAUDE.md`, permission rules or scripts say `agentdesk <command>`, read [MIGRATION.md](MIGRATION.md#the-agentdesk-command-left-the-path) first.

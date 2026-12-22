@@ -159,6 +159,36 @@ test('R1b: a resumed agent starts with no stale lastActivity or inTool from its 
   assert.ok(!('lastActivity' in row) && !('inTool' in row));
 });
 
+test('a resumed agent does not keep the progress and the step of its last run', () => {
+  const project = makeProject();
+  const first = finishedAgent(project);
+  const file = path.join(project.stateDir, 'agents.json');
+  const agents = agentsOf(project);
+  agents[first.id] = { ...agents[first.id], progress: 90, step: 'writing the report', progressAt: new Date().toISOString() };
+  fs.writeFileSync(file, JSON.stringify(agents));
+  fire(project, start('agent-aaaaaa1'));
+  const row = agentsOf(project)[first.id];
+  assert.deepEqual([row.status, row.progress, row.step, row.progressAt], ['working', undefined, undefined, undefined]);
+});
+
+// The payloads of Claude Code 2.1.354 for an agent whose model answered with an API error: no SubagentStop comes.
+const apiError = (agentId) => ({ hook_event_name: 'StopFailure', ...(agentId ? { agent_id: agentId, agent_type: 'general-purpose' } : {}), error: 'unknown', last_assistant_message: 'API Error: 400 scripted failure' });
+test('an API error ends an agent: its row is failed with the error, works again when it is continued, and the main session\'s own error touches no row', () => {
+  const project = makeProject();
+  fire(project, start('agent-aaaaaa1'));
+  fire(project, start('agent-bbbbbb2'));
+  fire(project, apiError(''));
+  assert.deepEqual(Object.values(agentsOf(project)).map((row) => row.status), ['working', 'working']);
+  fire(project, apiError('agent-aaaaaa1'));
+  const byAgent = () => Object.fromEntries(Object.values(agentsOf(project)).map((row) => [row.agentId, row]));
+  assert.deepEqual([byAgent()['agent-aaaaaa1'].status, byAgent()['agent-aaaaaa1'].lastMessage], ['failed', 'API Error: 400 scripted failure']);
+  assert.equal(byAgent()['agent-bbbbbb2'].status, 'working');
+  fire(project, start('agent-aaaaaa1'));
+  assert.equal(byAgent()['agent-aaaaaa1'].status, 'working');
+  const hooks = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'plugin', 'hooks', 'hooks.json'), 'utf8')).hooks;
+  assert.match(JSON.stringify(hooks.StopFailure), /record-agent\.js/);
+});
+
 test('R2: each signal alone is enough: the SendMessage answer (object, JSON text or text blocks), or the second SubagentStart', () => {
   const answers = [resumed('agent-aaaaaa1'), JSON.stringify(resumed('agent-aaaaaa1')), [{ type: 'text', text: JSON.stringify(resumed('agent-aaaaaa1')) }]];
   for (const answer of answers) {
