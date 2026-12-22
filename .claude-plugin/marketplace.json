@@ -1,7 +1,7 @@
 {
   "name": "agentdesk-local",
   "owner": {
-    "name": "Dos",
+    "name": "Mohamed Desouki",
     "email": "noreply@agentdesk.invalid"
   },
   "plugins": [
@@ -10,9 +10,9 @@
       "source": "./plugin",
       "displayName": "AgentDesk",
       "description": "To start: run /agentdesk:init <name> <port> once in the project, then /agentdesk:start in each session. Per-project coordinator monitor (enable it per project, never globally).",
-      "version": "0.2.45",
+      "version": "0.2.46",
       "author": {
-        "name": "Dos"
+        "name": "Mohamed Desouki"
       },
       "category": "development",
       "license": "MIT"

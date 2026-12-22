@@ -1,6 +1,6 @@
 ---
-description: Step 2, in each session - start this project's monitor (server on the project's own port, janitor watcher) and arm the button watcher
-allowed-tools: Bash
+description: "Type /agentdesk:start in each session - opens the monitor"
+allowed-tools: Bash(agentdesk start), Bash(node "${CLAUDE_PLUGIN_ROOT}/bin/agentdesk" start), Bash(agentdesk watch --once), Bash(node "${CLAUDE_PLUGIN_ROOT}/bin/agentdesk" watch --once)
 ---
 
 Start the coordinator monitor of the project this session is in. Never start it for another project.

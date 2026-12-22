@@ -15,7 +15,7 @@
 
 `<project root>/.claude/monitor.json`. لكل مشروع ملف واحد. المفتاحان `name` و`port` وحدهما إلزاميان.
 
-المسارات نسبية إلى جذر المشروع (المجلد الذي يحتوي على `.claude/`)، ما عدا `backlogDir` و`gate.testDir` فهما نسبيان إلى `repo`. المفاتيح `stateDir` و`archiveDir` و`backlogDir` و`gate.testDir` و`gate.testNames` و`usage.pricesFile` و`pages.map` يجب أن تبقى داخل جذر المشروع. يرفض مجلد المنزل وجذر القرص جذرا للمشروع. أي تغيير في الملف يسري عند إعادة تشغيل الخادم (`agentdesk stop` ثم `agentdesk start`). أما الأوامر فتقرؤه في كل تشغيل.
+المسارات نسبية إلى جذر المشروع (المجلد الذي يحتوي على `.claude/`)، ما عدا `backlogDir` و`gate.testDir` فهما نسبيان إلى `repo`. المفاتيح `repo` و`worktreesDir` و`stateDir` و`archiveDir` و`backlogDir` و`gate.testDir` و`gate.testNames` و`usage.pricesFile` و`pages.map` يجب أن تبقى داخل جذر المشروع (`repo` و`worktreesDir` منذ 0.2.1). وتتبع الروابط الرمزية قبل هذا التحقق (منذ 0.2.45): المجلد الذي يؤدي إلى الخارج، أو الرابط داخل مجلد الحالة أو الأرشيف حيث تكتب لوحة المتابعة، يرفض مع ذكر السبب. الملف الذي يسميه `MONITOR_CONFIG` غير مقيد. يرفض مجلد المنزل وجذر القرص جذرا للمشروع. أي تغيير في الملف يسري عند إعادة تشغيل الخادم (`agentdesk stop` ثم `agentdesk start`). أما الأوامر فتقرؤه في كل تشغيل.
 
 يجوز أن تكتب أرقام `scheduler` (ومعها `budget` و`impact`) و`requests.staleAfterHours` نصوصا أيضا (`"10"`): فتحتسب أرقاما. ورقم المجدول الذي ليس رقما، أو الخارج عن مداه، يرجع إلى قيمته الافتراضية.
 
@@ -51,10 +51,12 @@
 | `gate.lanes.<lane>.planCommand` | نص | `""` | `"node scripts/test-lane.js plan touched"` | يعمل في نسخة العمل قبل أي مسار غير الكامل. آخر سطر يطبعه هو `{"browserFiles": [...]}`. إذا كانت القائمة غير فارغة، أو تعذرت قراءة الخطة، يأخذ الفحص قفل المتصفح للمشروع: ينتظر الفحص الكامل الجاري، والفحص الكامل ينتظره. الفحص بقائمة فارغة أو بلا planCommand لا يأخذ القفل |
 | `gate.lanes.<lane>.explain` | نص | `""` | `"Lint and unit tests"` | وصف حر للمسار، تعيده النقطة `/api/gates` |
 | `gate.testDir` | مسار نسبي إلى `repo` | `"test"` | `"tests"` | مجلد الاختبارات، ويستخدم لعد الاختبارات |
+| `gate.jobCommands` | قائمة نصوص | `[]` | `["\\bpnpm (run )?test\\b", "\\bpytest\\b"]` | تعابير نمطية لأوامر الفحص الخاصة بالمشروع. أمر Bash خلفي من الجلسة الرئيسية يطابق أحدها يصبح صف فحص على اللوحة، مثل `agentdesk gate MAIN` (منذ 0.2.1). يسجل المهمة فقط، أما عدادات الفحص فمن `agentdesk gate` |
 | `gate.testNames` | مسار | لا يوجد | `"test-names.json"` | خريطة بالشكل `{ "file.test.js": "Readable name" }` للعرض المباشر للاختبارات. الملفات غير الموجودة فيها تأخذ اسما مولدا من اسم الملف |
 | `gate.timeoutSeconds` | رقم، `0` = بلا حد | `3600` | `1800` | الفحص الذي يطول أكثر من ذلك يوقف ويفشل |
 | `gate.streamEvents` | `true`, `false` | `true` | `false` | يطبع الفحص `GATE-STEP` / `GATE-FAIL` / `GATE-DONE` أسطر أحداث إلى جانب مخرجاته (منذ 0.2.2). الخيار `--no-stream` يوقفها لتشغيلة واحدة، و`--events-only` يطبعها دائما |
 | `gate.killGuard` | `"block"` أو `"warn"` أو `"off"` | `"block"` | `"warn"` | ما يفعله حارس الإيقاف أثناء عمل الفحص |
+| `gate.checkoutGuard` | `"block"` أو `"warn"` أو `"off"` | `"block"` | `"warn"` | ما يفعله حارس نسخة العمل مع `git checkout`/`switch`/`reset --hard`/`merge`/`rebase`/`pull` في نسخة عمل يختبرها فحص |
 
 لا يسمح إلا بالمسارين `fast` و`full`.
 
@@ -74,6 +76,27 @@
 | `janitor.nextLauncherScripts` | قائمة مسارات | `["scripts/start-next.js"]` | `[]` | السكربتات التي تشغل Next.js داخل العملية نفسها |
 | `janitor.plumbingScripts` | قائمة مسارات | `["scripts/test-lane.js", "scripts/test-mariadb-isolated.js"]` | `["scripts/run-tests.js"]` | مغلفات تكتفي بتشغيل أشياء أخرى. تتخطى عند البحث عن صاحب العملية |
 | `janitor.disposableIgnored` | قائمة أسماء | `[]`، تضاف إلى القائمة المدمجة | `["runtime"]` | ملفات متجاهلة يجوز أن تفقد مع worktree مدمجة. المدمج: `node_modules`، `.next`، `dist`، `build`، `out`، `coverage`، `.turbo`، `.cache`، `.DS_Store`. أي ملف متجاهل آخر يمنع إزالة worktree |
+
+### `scheduler`
+
+[الاقتراح التالي](GUIDE.md#الاقتراح-التالي). الرقم الخارج عن مداه، أو الذي ليس رقما، يرجع إلى القيمة الافتراضية. أما قيمة `mode` أو `learning.mode` غير المعروفة فخطأ في الإعدادات.
+
+| المفتاح | النوع | الافتراضي | المدى | المعنى |
+| --- | --- | --- | --- | --- |
+| `scheduler.mode` | `"suggest"`، `"off"` | `"suggest"` | | `off`: بلا اقتراحات (ويبقى وقت الانتهاء المتوقع ظاهرا) |
+| `scheduler.intervalSeconds` | رقم | `180` | 120-300 | كل كم ثانية تسجل دورة |
+| `scheduler.loadStart` | رقم | `8.5` | 0.5-1000، ولا يزيد على `loadHard` | لا بدء يرفع الحمل المتوقع فوقه |
+| `scheduler.loadHard` | رقم | `10` | 1-1000 | لا يقترح شيء عند هذا الحمل |
+| `scheduler.maxGates` | رقم | `4` | 1-16 | الفحوص في وقت واحد |
+| `scheduler.maxHeavy` | رقم | `3` | 0-16 | مساعدو Opus وFable في وقت واحد |
+| `scheduler.batchMax` | رقم | `3` | 1-10 | عمليات الدمج لكل فحص MAIN |
+| `scheduler.timeCapMs` | رقم | `50` | 1-1000 | الوقت المتاح للحساب بالملي ثانية |
+| `scheduler.impact` | كائن أرقام من 0 فأكثر | `{"agent": 1, "gateFast": 2, "gateFull": 3.5, "deploy": 0.5}` | | الحمل الذي يضيفه كل نشاط |
+| `scheduler.budget` | كائن: نموذج إلى دولارات فوق 0 | لا يوجد | | ميزانية أسبوعية لكل نموذج (`opus`، `sonnet`، …) مقابل التكلفة التقديرية لآخر 7 أيام |
+| `scheduler.costPerRun` | كائن: نموذج إلى دولارات | `{"haiku": 0.3, "sonnet": 1.5, "opus": 12, "fable": 10}` | | التكلفة المتوقعة لتشغيل واحد، وتستخدم مع الميزانية فقط |
+| `scheduler.areaPaths` | كائن: منطقة إلى بدايات مسارات | `{}` | | الملفات التابعة لوسم `area:`، إضافة إلى ما يتعلم من عمليات الدمج |
+| `scheduler.learning.mode` | `"shadow"`، `"on"`، `"frozen"`، `"off"` | `"shadow"` | | `shadow`: تسجل القيم المتعلمة ولا تستخدم. `on`: تؤثر في الاقتراحات. `frozen`: لا تستخدم. `off`: لا يجمع شيء |
+| `scheduler.learning.shadowHours` | رقم | `24` | 1-720 | ساعات المراقبة قبل أن يعلن أن التعلم جاهز |
 
 ### `requests`، `usage`، `pages`
 
@@ -103,7 +126,7 @@
 | `stop` | يوقف ما شغله `start` لهذا المشروع، ولا شيء غيره | `agentdesk stop` |
 | `status` | المشروع، والجذر، والإعدادات، ومجلد الحالة، والرابط، وهل يعمل الخادم والمنظف، والطلبات المفتوحة والقديمة. رمز الخروج 0 إذا كان خادم هذا المشروع يعمل، و2 إذا لم يكن أي خادم يعمل، و3 إذا كان برنامج آخر يشغل المنفذ (`PORT CONFLICT`) | `agentdesk status` |
 | `serve` | يشغل الخادم في الواجهة | `agentdesk serve` |
-| `watch` | يطبع ضغطاتك فور وصولها (أسطر `NEW` و`OPEN` و`DONE` و`UNVERIFIED`)، سطرا واحدا لكل ضغطة: `NEW <id> <type> <target> <choice> "<note>"`، ويضاف ` note: "<typed note>"` إذا اخترت خيارا مع ملاحظة، و`NEW <id> note <decision> "<typed note>"` للملاحظة المرسلة وحدها. النص سلسلة JSON، ففاصل السطر يظهر `\n`. لا ينتهي من تلقاء نفسه أبدا. شغله بأداة Monitor مع `timeout_ms: 1800000` | `agentdesk watch` |
+| `watch` | يطبع ضغطاتك فور وصولها (أسطر `NEW` و`OPEN` و`DONE` و`UNVERIFIED`)، سطرا واحدا لكل ضغطة: `NEW <id> <type> <target> <choice> "<note>"`، ويضاف ` note: "<typed note>"` إذا اخترت خيارا مع ملاحظة، و`NEW <id> note <decision> "<typed note>"` للملاحظة المرسلة وحدها. النص سلسلة JSON، ففاصل السطر يظهر `\n`. مع `--once`: ينتظر حتى يوجد طلب معلق واحد على الأقل (ومنها المعلقة عند البدء)، ثم يطبع الدفعة وينتهي بالرمز 0؛ شغله بأمر Bash مع `run_in_background` ومن جديد بعد كل دفعة. ومن دون `--once` يبث ولا ينتهي من تلقاء نفسه | `agentdesk watch --once` |
 | `feed "<text>" [--kind info\|done\|warn\|need] [--ref <id>]` | ينشر سطر خبر واحدا، 300 حرف على الأكثر. النص الوارد بعد `--` منفردة يعد نصا مهما كان شكله | `agentdesk feed "TASK-12 merged" --kind done --ref TASK-12` |
 | `card decision '<json>'` | ينشئ بطاقة قرار (يحتاج إلى الأمر `backlog`). يطبع الرقم الجديد | `agentdesk card decision '{"title":"Which chart library?","summary":"Two charts are needed.","options":[{"label":"Small SVG helper","effect":"No dependency"},{"label":"Full library","effect":"Adds 60 KB"}],"recommend":"Small SVG helper"}'` |
 | `card details '<json>'` | يكتب شرح قرار أو مهمة أو مسودة موجودة. المسودة `DRAFT-n` تحتاج كذلك إلى قيمة `title` المطابقة تماما | `agentdesk card details '{"id":"TASK-12","summary":"…","options":[],"recommend":"…"}'` |
@@ -111,12 +134,12 @@
 | `card action-open '<json>'` | يفتح بطاقة خطوة، أو سؤالا مع `"question": true`. الحقول: `id`، `title`، `detail`، `command`، `risk`، `question`، `delegatable` | `agentdesk card action-open '{"id":"renew-key","title":"Renew the staging API key","detail":"…","risk":"Staging stops on Friday","delegatable":false}'` |
 | `card action-done '<json>'` | يغلق بطاقة خطوة | `agentdesk card action-done '{"id":"renew-key"}'` |
 | `card request-close '<json>'` | يرد على ضغطة: `picked`، ثم `done` أو `rejected`، مع رسالة قصيرة | `agentdesk card request-close '{"id":"9c1d…","status":"done","message":"Started TASK-12"}'` |
-| `gate <TASK-n\|MAIN> [checkout]` | يشغل الفحص ويسجله. رمز الخروج 0 عند النجاح. نفذه خارج sandbox | `agentdesk gate TASK-12 worktrees/TASK-12` |
+| `gate <TASK-n\|MAIN> [checkout] [--no-stream\|--events-only]` | يشغل الفحص ويسجله. رمز الخروج 0 عند النجاح. نفذه خارج sandbox. يطبع أسطر `GATE-STEP <step>` و`GATE-FAIL <lane> <file>:<line> <test name>` و`GATE-DONE passed\|failed <seconds>` (منذ 0.2.2). الخيار `--events-only` يطبع هذه فقط على stdout والباقي على stderr لأداة Monitor، و`--no-stream` لا يطبع منها شيئا | `agentdesk gate TASK-12 worktrees/TASK-12` |
 | `deploy <release> <commit> [backupStamp]` | يسجل نشرا مكتملا | `agentdesk deploy 2026-11-19-main abc1234` |
 | `janitor [--apply\|--watch]` | تشغيل تجريبي افتراضيا. `--apply` يغلق المتروك. `--watch` يكرر كل 5 دقائق | `agentdesk janitor --apply` |
 | `janitor --claim <pid\|udid> [--note "who"]` | يسجل أن هذا المشروع بدأ عملية أو محاكيا | `agentdesk janitor --claim 43122 --note "TASK-12 browser test"` |
 | `agent <id> <role> <status> [task] ["note"] [--model m]` | يضبط صف مساعد يدويا. الأدوار: `planner`، `executor`، `reviewer`. الحالات: `working`، `done`، `failed`، `stopped` | `agentdesk agent exec-task-12-a1b2c3 executor stopped TASK-12 "cancelled"` |
-| `agent <id>\|--row <rowKey>\|--task TASK-n\|--agent <agentId>\|--match "<words>" --progress <0-100> [--step "<now doing>"]` | يبلغ بتقدم مساعد (عدد صحيح من 0 إلى 100) وبما يفعله الآن. يأخذ `--row` مفتاح الصف الذي أضافه الملحق في آخر تعليمات المساعد (`AgentDesk row key: r-…`)، والحكم له على `--task` / `--agent` / `--match` إذا جاءت معه. يجد `--task` أحدث مساعد عامل في المهمة، ويجد `--match` صف العمل الوحيد الذي تحتوي ملاحظته الكلمات. لا يتغير غير هذين الحقلين، وتعرضهما الصفحة بدل تقديرها (المعلم بالرمز ≈) | `agentdesk agent --task TASK-12 --progress 40 --step "writing the tests"` |
+| `agent <id>\|--row <rowKey>\|--task TASK-n\|--agent <agentId>\|--match "<words>" [--progress <0-100>] [--step "<now doing>"] [--expect <1-360>] [--waiting-on TASK-n\|none] [--verdict pass\|changes]` | يحدث صفا موجودا، مع خيار واحد على الأقل. يأخذ `--row` مفتاح الصف الذي أضافه الملحق في آخر تعليمات المساعد (`AgentDesk row key: r-…`)، والحكم له على `--task` / `--agent` / `--match` إذا جاءت معه. يجد `--task` أحدث مساعد عامل في المهمة، ويجد `--match` صف العمل الوحيد الذي تحتوي ملاحظته الكلمات. `--progress` و`--step` يحلان محل تقدير الصفحة (المعلم بالرمز ≈)، و`--expect` يحدد الدقائق المتوقعة للتشغيل، و`--waiting-on` يذكر المهمة التي تنتظرها هذه، و`--verdict` يسجل حكم مراجع (على صفوف المراجعين فقط) | `agentdesk agent --task TASK-12 --progress 40 --step "writing the tests"` |
 | `usage [--json\|--no-scan\|--reset]` | التوكنات لكل نموذج. `--reset` يعيد الإحصاء من سجلات الجلسات التي ما زالت موجودة ومعها تكلفة تقديرية بأسعار API المعلنة | `agentdesk usage --json` |
 | `state-set <file> <key> '<json>'` | تعديل محمي بقفل لملف حالة (`agents`، `details`، `user-actions`، `deploy`، `checks`، `gate-cache`). وكذلك `--patch <key.field> '<json>'` و`--delete <key>`. ملاذ أخير | `agentdesk state-set user-actions --patch renew-key.title '"Renew the key today"'` |
 | `help` | يسرد الأوامر | `agentdesk help` |
@@ -149,6 +172,8 @@
 | `monitor_agents` | لا يوجد | أحدث 40 صفا للمساعدين، والعاملون أولا |
 | `monitor_agent` | **`role`**، **`status`**، `id` أو `agentId`، `task`، `note`، `model`، `expectedMinutes` (1-360)، `waitingOn` (`TASK-n` أو `none`) | تصحح صف مساعد أو تكمله: ما لا تستطيع hooks معرفته (فشل، توقف، المهمة التي تنتظرها الآن) |
 | `monitor_progress` | `progress` (0-100) أو `expectedMinutes` (1-360) أو `waitingOn` (`TASK-n` أو `none`)، واحد منها أو أكثر، و`row` أو واحد من `id` / `agentId` / `task` / `match`، و`step` | تقدم المساعد كما يبلغ به هو وما يفعله الآن؛ تعرضه الصفحة بدل تقديرها. و`row` مفتاح الصف في آخر تعليمات المساعد، والحكم له على `task` و`match`، ولا يُرجع إليهما إلا إذا لم يحمله أي صف. و`expectedMinutes` المدة المتوقعة للتشغيل يحددها المنسق. و`waitingOn` المهمة التي تنتظرها هذه المهمة بعد اكتمال عملها (تقبل على صف منته أيضا) |
+| `monitor_review_verdict` | **`verdict`** (`pass`، `changes`)، وواحد من `id` / `agentId` / `task` / `match` | تسجل حكم المراجع على صفه، ويتعلم منه المجدول |
+| `monitor_sched_why` | **`item`** (`TASK-n`، `MAIN`، `DEPLOY`)، **`code`** (`owner`، `rule`، `unseen`، `order`، `model`)، `note` | تذكر سبب عدم اتباع اقتراح. تغذي بيانات التعلم فقط |
 | `monitor_decision_create` | **`title`**، **`summary`**، `options` (`[{label, effect}]`)، `recommend` | تنشئ بطاقة قرار |
 | `monitor_card_details` | **`id`**، **`summary`**، `options`، `recommend`، `title` (للمسودة `DRAFT-n`) | تكتب شرح قرار أو مهمة أو مسودة |
 | `monitor_suggestion_start` | **`id`** (`DRAFT-n`)، `title` | تحول مقترحا إلى مهمة وتعيد `TASK-n` |
@@ -182,7 +207,7 @@
 
 ```json
 { "tool": "monitor_request_close", "arguments": { "id": "9c1d0e5f2a7b4c66", "status": "picked" } }
-{ "tool": "monitor_request_close", "arguments": { "id": "9c1d0e5f2a7b4c66", "status": "done", "message": "Going with the SVG helper; TASK-45 created" } }
+{ "tool": "monitor_request_close", "arguments": { "id": "9c1d0e5f2a7b4c66", "status": "done", "message": "Going with the SVG helper; TASK-12 created" } }
 ```
 
 ```json
@@ -217,6 +242,10 @@
 | `VERIFY_LOCK_WAIT_S` | الفحص | مدة انتظار فحص آخر (الافتراضي 900، و`0` يرفض فورا) |
 | `VERIFY_BROWSER_WAIT_S` | الفحص | أقصى مدة لانتظار مسار الفحص الكامل أو قفل المتصفح، تُحسب من بداية ذلك الانتظار (الافتراضي 2700، و`0` يرفض فورا). فحص `MAIN` ينتظر انخفاض الحمل أولا ثم يأخذ المسار الكامل |
 | `VERIFY_NO_PREFLIGHT=1` | الفحص | يتخطى جولة المنظف قبل الفحص |
+| `VERIFY_LOAD_MAX` | الفحص | فحص `MAIN` ينتظر ما دام متوسط الحمل لآخر دقيقة فوق هذه القيمة (الافتراضي 10، و`0` لا ينتظر أبدا) |
+| `VERIFY_LOAD_WAIT_S` | الفحص | أطول مدة لهذا الانتظار، ثم يعمل على أي حال (الافتراضي 600) |
+| `VERIFY_LOAD_POLL_S` | الفحص | كل كم ثانية ينظر إلى الحمل أثناء الانتظار (الافتراضي 30) |
+| `VERIFY_NO_CAFFEINATE=1` | الفحص | على macOS، لا يشغل `caffeinate -i -s -w <gate pid>` |
 | `VERIFY_BACKGROUND_QOS=1` | الفحص | اختياري. مع القيمة `1` أو `true` أو `on` أو `yes` (بأي حالة أحرف) تعمل أوامر اختبار الفحص بأولوية خلفية (على macOS `taskpolicy -b` وفي غيره `nice -n 10`، وترثها العمليات الفرعية وكروم وNext) ليبقى الجهاز صالحًا للاستخدام أثناء الفحص. عند عدم ضبطه أو مع أي قيمة أخرى تعمل بالأولوية العادية. هو مطفأ افتراضيًا لأن أثره على الاختبارات ذات المهل الضيقة لم يُقَس بعد؛ سطر `priority:` في سجل الفحص يبيّن الوضع |
 | `TEST_DIR` | `test/test-names.test.js` | مجلد اختبارات مشروع، للتحقق من اكتمال خريطة أسماء اختباراته |
 
@@ -229,6 +258,7 @@
 | `/` | GET، HEAD | الصفحة. تضع رمز الضغطات في ملف تعريف الارتباط `agentdesk_token_<port>` (`HttpOnly` و`SameSite=Strict` و`Path=/`). الرمز جديد عند كل تشغيل للخادم ولا يرسل أبدا في رد JSON أو في ترويسة. وتقرؤه الأدوات المحلية العاملة باسم المالك من الملف `<stateDir>/action-token` (بالصلاحيات `0600`، ويعاد كتابته عند كل تشغيل). وبعد إعادة التشغيل تطلب الصفحة المفتوحة `HEAD /` مرة واحدة ثم ترسل الضغطة من جديد |
 | `/api/whoami` | GET | `{ project, root, port, pid }`: أي مشروع يرد على هذا المنفذ |
 | `/api/state` | GET | كل ما تعرضه الصفحة: المهام، والقرارات، وبطاقات الخطوات، والمقترحات، والمساعدون، والأخبار، والطلبات، ومسار العمل، والنشر، والجهاز، والاستهلاك. `?since=<rev>` يرد بالقيمة `{ unchanged: true }` عندما لا يتغير شيء. كل قرار وبطاقة خطوة ومقترح يحمل `fp`، وهي بصمة من 16 رمزا ست عشريا (بادئة sha256) لعنوانه وملخصه وخياراته (العناوين والآثار) |
+| `/api/schedule`، `/api/schedule/compare`، `/api/schedule/learned` | GET | الاقتراح التالي مع وقت الانتهاء المتوقع؛ والمقترح مقابل ما جرى؛ وما تعلمه المجدول |
 | `/api/gates` | GET | الفحوص الجارية والأخيرة مع اختباراتها. القيمة `?limit=<n>` تحدد عدد الفحوص الأخيرة (من 1 إلى 60) |
 | `/api/feed?before=<at>&id=<id>&limit=<n>` | GET | الأخبار الأقدم من الخبر المذكور (ولا يزال `skip=<n>` يعمل) |
 | `/api/item/<id>` | GET | تفاصيل مهمة أو قرار أو خطوة أو مقترح |

@@ -52,6 +52,6 @@ then run the two lines it prints. The page file and the dictionary are read on e
 
 ## Releasing (maintainers)
 
-1. Update the version in `package.json`, `plugin/.claude-plugin/plugin.json` and `plugin/mcp/server.js`, and add the section to `CHANGELOG.md`.
+1. Update the version in `package.json`, `plugin/.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json` (the MCP server reads it from `plugin.json`), and add the section to `CHANGELOG.md`.
 2. `npm test`, `claude plugin validate plugin`.
 3. If the public repository is published from a clean copy, run `scripts/export-clean.sh` and check its output.

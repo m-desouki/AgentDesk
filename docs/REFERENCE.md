@@ -13,7 +13,7 @@
 
 `<project root>/.claude/monitor.json`. One project, one file. Only `name` and `port` are required.
 
-Paths are relative to the project root (the folder that holds `.claude/`), except `backlogDir` and `gate.testDir`, which are relative to `repo`. `repo`, `worktreesDir`, `stateDir`, `archiveDir`, `backlogDir`, `gate.testDir`, `gate.testNames`, `usage.pricesFile` and `pages.map` must stay inside the project root (`repo` and `worktreesDir` since 0.2.1). A file named by `MONITOR_CONFIG` is not limited. The home folder and the disk root are refused as a project root. A change to the file takes effect when the server is restarted (`agentdesk stop`, `agentdesk start`); commands read it on every run.
+Paths are relative to the project root (the folder that holds `.claude/`), except `backlogDir` and `gate.testDir`, which are relative to `repo`. `repo`, `worktreesDir`, `stateDir`, `archiveDir`, `backlogDir`, `gate.testDir`, `gate.testNames`, `usage.pricesFile` and `pages.map` must stay inside the project root (`repo` and `worktreesDir` since 0.2.1). Symlinks are followed before this check (since 0.2.45): a folder that leads out, or a link inside the state or archive folder where the monitor writes that does, is refused with the reason. A file named by `MONITOR_CONFIG` is not limited. The home folder and the disk root are refused as a project root. A change to the file takes effect when the server is restarted (`agentdesk stop`, `agentdesk start`); commands read it on every run.
 
 The numbers of `scheduler` (and its `budget` and `impact`) and `requests.staleAfterHours` may also be written as strings (`"10"`): they count as those numbers. A scheduler number that is not a number, or out of its range, falls back to its default.
 
@@ -75,6 +75,27 @@ Only the two lanes `fast` and `full` are allowed.
 | `janitor.plumbingScripts` | list of paths | `["scripts/test-lane.js", "scripts/test-mariadb-isolated.js"]` | `["scripts/run-tests.js"]` | Wrappers that only start other things; skipped when looking for a process's owner |
 | `janitor.disposableIgnored` | list of names | `[]`, added to the built-in list | `["runtime"]` | Ignored files that may be lost with a merged worktree. Built in: `node_modules`, `.next`, `dist`, `build`, `out`, `coverage`, `.turbo`, `.cache`, `.DS_Store`. Any other ignored file blocks the worktree's removal |
 
+### `scheduler`
+
+The [next suggestion](GUIDE.md#next-suggestion). A number outside its range, or not a number, falls back to the default; an unknown `mode` or `learning.mode` is a config error.
+
+| Key | Type | Default | Range | Meaning |
+| --- | --- | --- | --- | --- |
+| `scheduler.mode` | `"suggest"`, `"off"` | `"suggest"` | | `off`: no suggestions (the expected finish is still shown) |
+| `scheduler.intervalSeconds` | number | `180` | 120-300 | How often a cycle is logged |
+| `scheduler.loadStart` | number | `8.5` | 0.5-1000, never above `loadHard` | No start that would take the expected load above this |
+| `scheduler.loadHard` | number | `10` | 1-1000 | Nothing is suggested at this load |
+| `scheduler.maxGates` | number | `4` | 1-16 | Gates at once |
+| `scheduler.maxHeavy` | number | `3` | 0-16 | Opus and Fable agents at once |
+| `scheduler.batchMax` | number | `3` | 1-10 | Merges per MAIN gate |
+| `scheduler.timeCapMs` | number | `50` | 1-1000 | Time the solver may take |
+| `scheduler.impact` | object of numbers, 0 or more | `{"agent": 1, "gateFast": 2, "gateFull": 3.5, "deploy": 0.5}` | | Load each activity adds |
+| `scheduler.budget` | object: model to dollars above 0 | none | | Weekly budget per model (`opus`, `sonnet`, …), against the estimated cost of the last 7 days |
+| `scheduler.costPerRun` | object: model to dollars | `{"haiku": 0.3, "sonnet": 1.5, "opus": 12, "fable": 10}` | | Expected cost of one run; used only with a budget |
+| `scheduler.areaPaths` | object: area to path prefixes | `{}` | | Which files belong to an `area:` label, besides what is learned from merges |
+| `scheduler.learning.mode` | `"shadow"`, `"on"`, `"frozen"`, `"off"` | `"shadow"` | | `shadow`: learned values are logged, not used. `on`: they shape the suggestions. `frozen`: not used. `off`: nothing is collected |
+| `scheduler.learning.shadowHours` | number | `24` | 1-720 | Hours of watching before learning is reported ready |
+
 ### `requests`, `usage`, `pages`
 
 | Key | Type | Default | Example | Meaning |
@@ -116,7 +137,7 @@ One more key, `root`, is accepted only in a file named by `MONITOR_CONFIG`: it s
 | `janitor [--apply\|--watch]` | Dry run by default; `--apply` closes leftovers; `--watch` repeats every 5 minutes | `agentdesk janitor --apply` |
 | `janitor --claim <pid\|udid> [--note "who"]` | Records that this project started a process or simulator | `agentdesk janitor --claim 43122 --note "TASK-12 browser test"` |
 | `agent <id> <role> <status> [task] ["note"] [--model m]` | Sets an agent row by hand. Roles: `planner`, `executor`, `reviewer`. Statuses: `working`, `done`, `failed`, `stopped` | `agentdesk agent exec-task-12-a1b2c3 executor stopped TASK-12 "cancelled"` |
-| `agent <id>\|--row <rowKey>\|--task TASK-n\|--agent <agentId>\|--match "<words>" --progress <0-100> [--step "<now doing>"]` | Reports an agent's progress (a whole number from 0 to 100) and what it is doing now. `--row` takes the row key the plugin added to the end of the agent's prompt (`AgentDesk row key: r-…`) and wins over `--task` / `--agent` / `--match` given with it. `--task` finds the newest working agent of the task, `--match` the one working row whose note contains the words. Only these fields change; the page shows them instead of its own estimate (marked ≈) | `agentdesk agent --task TASK-12 --progress 40 --step "writing the tests"` |
+| `agent <id>\|--row <rowKey>\|--task TASK-n\|--agent <agentId>\|--match "<words>" [--progress <0-100>] [--step "<now doing>"] [--expect <1-360>] [--waiting-on TASK-n\|none] [--verdict pass\|changes]` | Reports on an existing row; give at least one of the options. `--row` takes the row key the plugin added to the end of the agent's prompt (`AgentDesk row key: r-…`) and wins over `--task` / `--agent` / `--match` given with it. `--task` finds the newest working agent of the task, `--match` the one working row whose note contains the words. `--progress` and `--step` replace the page's own estimate (marked ≈); `--expect` sets the run's expected minutes; `--waiting-on` says which task this one waits on; `--verdict` records a reviewer's verdict (reviewer rows only) | `agentdesk agent --task TASK-12 --progress 40 --step "writing the tests"` |
 | `usage [--json\|--no-scan\|--reset]` | Tokens per model, with an estimated cost at API list prices. `--reset` counts again from the transcripts that still exist | `agentdesk usage --json` |
 | `state-set <file> <key> '<json>'` | A locked edit of a state file (`agents`, `details`, `user-actions`, `deploy`, `checks`, `gate-cache`). Also `--patch <key.field> '<json>'` and `--delete <key>`. A last resort | `agentdesk state-set user-actions --patch renew-key.title '"Renew the key today"'` |
 | `help` | Lists the commands | `agentdesk help` |
@@ -149,6 +170,8 @@ The plugin's MCP server is named `monitor`, so a tool's full name is `mcp__plugi
 | `monitor_agents` | none | The 40 most recent agent rows, working ones first |
 | `monitor_agent` | **`role`**, **`status`**, `id` or `agentId`, `task`, `note`, `model`, `expectedMinutes` (1-360), `waitingOn` (`TASK-n` or `none`) | Corrects or completes an agent row: what hooks cannot know (failed, stopped, the task it now waits on) |
 | `monitor_progress` | `progress` (0-100), `expectedMinutes` (1-360) and/or `waitingOn` (`TASK-n` or `none`), `row` or one of `id` / `agentId` / `task` / `match`, `step` | An agent's own progress and what it is doing now; the page shows it instead of its estimate. `row`: the row key at the end of the agent's prompt; it wins over `task` and `match`, which are used only when no row has it. `expectedMinutes`: the run's expected time, set by the coordinator. `waitingOn`: the task this one waits on once its own work is done (also on a finished row) |
+| `monitor_review_verdict` | **`verdict`** (`pass`, `changes`), one of `id` / `agentId` / `task` / `match` | Records a reviewer's verdict on its row; the scheduler learns from it |
+| `monitor_sched_why` | **`item`** (`TASK-n`, `MAIN`, `DEPLOY`), **`code`** (`owner`, `rule`, `unseen`, `order`, `model`), `note` | Says why a suggestion was not followed. Feeds the learning data only |
 | `monitor_decision_create` | **`title`**, **`summary`**, `options` (`[{label, effect}]`), `recommend` | Creates a decision card |
 | `monitor_card_details` | **`id`**, **`summary`**, `options`, `recommend`, `title` (for a `DRAFT-n`) | Writes the explanation of a decision, task or draft |
 | `monitor_suggestion_start` | **`id`** (`DRAFT-n`), `title` | Turns a suggestion into a task and returns the `TASK-n` |
@@ -182,7 +205,7 @@ Examples, as the coordinator would call them:
 
 ```json
 { "tool": "monitor_request_close", "arguments": { "id": "9c1d0e5f2a7b4c66", "status": "picked" } }
-{ "tool": "monitor_request_close", "arguments": { "id": "9c1d0e5f2a7b4c66", "status": "done", "message": "Going with the SVG helper; TASK-45 created" } }
+{ "tool": "monitor_request_close", "arguments": { "id": "9c1d0e5f2a7b4c66", "status": "done", "message": "Going with the SVG helper; TASK-12 created" } }
 ```
 
 ```json
@@ -233,6 +256,7 @@ The page uses these. The server listens on `127.0.0.1:<port>` only (IPv4 loopbac
 | `/` | GET, HEAD | The page. It sets the click token as the cookie `agentdesk_token_<port>` (`HttpOnly`, `SameSite=Strict`, `Path=/`). The token is new at every server start and is never sent in a JSON answer or header. Local tools running as the owner read it from `<stateDir>/action-token` (mode `0600`, rewritten at each start). After a restart an open page asks for `HEAD /` once and sends the click again |
 | `/api/whoami` | GET | `{ project, root, port, pid }`: which project answers on this port |
 | `/api/state` | GET | Everything the page shows: tasks, decisions, step cards, suggestions, agents, feed, requests, pipeline, deploy, machine, usage. `?since=<rev>` answers `{ unchanged: true }` when nothing changed. Each decision, step card and suggestion carries `fp`, a 16-hex fingerprint (sha256 prefix) of its title, summary and options (labels and effects) |
+| `/api/schedule`, `/api/schedule/compare`, `/api/schedule/learned` | GET | The next suggestion with the expected finish; suggested against what ran; what the scheduler learned |
 | `/api/gates` | GET | Running and recent gates with their tests. `?limit=<n>` sets how many recent gates (1 to 60) |
 | `/api/feed?before=<at>&id=<id>&limit=<n>` | GET | Feed entries older than the given one (`skip=<n>` still works) |
 | `/api/item/<id>` | GET | The details of one task, decision, step or suggestion |

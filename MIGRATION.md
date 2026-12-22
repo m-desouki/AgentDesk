@@ -34,7 +34,7 @@ Do the switch when no gate is running and no agent is mid-task. Run the shell st
    ```
 4. Add the new ones:
    ```
-   claude plugin marketplace add <repo>
+   claude plugin marketplace add <repo> --scope local
    claude plugin install agentdesk@agentdesk-local --scope local
    ```
 5. Check the project's `.claude/settings.local.json` (or `.claude/settings.json`, wherever the plugin was enabled). It must have the new keys and none of the old ones:
@@ -100,7 +100,7 @@ What changes: the code behind those commands lives in this repository, and agent
 10. Trial first, no settings changed: start the session with `claude --plugin-dir <repo>/plugin`.
 11. To keep it, from the project root:
     ```
-    claude plugin marketplace add <repo>
+    claude plugin marketplace add <repo> --scope local
     claude plugin install agentdesk@agentdesk-local --scope local
     ```
     Do not enable it in `~/.claude/settings.json`: a monitor belongs to one project.

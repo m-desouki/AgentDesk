@@ -26,6 +26,7 @@ Details are in [Quick start](#quick-start).
 - [How it differs from agent dashboards](#how-it-differs-from-agent-dashboards)
 - [Compatibility and requirements](#compatibility-and-requirements)
 - [Install](#install)
+- [Update](#update)
 - [Quick start](#quick-start)
 - [The page in one minute](#the-page-in-one-minute)
 - [Screenshots](#screenshots)
@@ -38,10 +39,11 @@ Details are in [Quick start](#quick-start).
 ## What it does
 
 - **Records agents by itself.** Plugin hooks write every subagent the session starts into the project's state: its task, role, model and a one-line description, and close the row when the agent hands back. Nobody records agents by hand.
-- **Is an operations console.** A health strip (agents, gate, release, load, today's and the week's tokens), alerts under it, and a table of live operations with a percentage and a bar for each row. Agents can report their own progress (`node monitor/agent.js --task TASK-12 --progress 40 --step "writing the tests"`); where they do not, the page estimates it from the usual time and marks it ≈. The coordinator can set a run's expected time (`[~60m]` in the Agent description, or `--expect 60`); otherwise the usual time is the median of the same role, model and kind of work (task or side), see [the guide](docs/GUIDE.md#live-operations).
+- **Is an operations console.** A health strip (agents, the expected finish while work runs, gate, release, load, today's and the week's tokens), alerts under it, and a table of live operations with a percentage and a bar for each row. Agents can report their own progress (`node monitor/agent.js --task TASK-12 --progress 40 --step "writing the tests"`); where they do not, the page estimates it from the usual time and marks it ≈. The coordinator can set a run's expected time (`[~60m]` in the Agent description, or `--expect 60`); otherwise the usual time is the median of the same role, model and kind of work (task or side), see [the guide](docs/GUIDE.md#live-operations).
 - **Shows the pipeline of each task.** Build → review → task gate → merge → full gate → deploy → verified live, worked out from the agents, the gate records, the merges on the main branch and the last deploy record.
 - **Runs gates.** `agentdesk gate TASK-12 <worktree>` runs the project's test command, shows the tests live on the page, caches a pass by git tree, and locks the checkout so two gates never run in it together. With `--events-only` it prints one `GATE-FAIL` line per failing test while it runs, so Claude Code's Monitor tool can hand each failure to the coordinator at once.
 - **Puts your decisions on cards.** The coordinator asks with a decision card (options, what each one does, a recommendation) or a step card ("renew this key", "answer this question"). Your click or typed answer goes back to the session through a watcher, and the coordinator closes the request.
+- **Suggests what to start next.** A line under the health strip names the next steps (a build, a review, a gate, a merge, a deploy) within limits on load, gates and heavy models. It only suggests; nothing runs by itself. See [the guide](docs/GUIDE.md#next-suggestion).
 - **Cleans up after agents.** The janitor closes dev servers, headless browsers, simulators and merged worktrees that this project left behind, and nothing else. While a gate runs, a kill guard refuses agent commands that would kill the gate's processes.
 - **Counts tokens per model.** Read from Claude Code's own session transcripts, for today, the last 7 days and since the monitor was first used on the project. The page shows tokens only; the `agentdesk usage` command and the `monitor_usage` tool can also give an estimated cost.
 - **Speaks two languages, in light and dark.** Arabic (right-to-left) and English, with a switch in the header. The page follows the Claude app's theme, or the system's in an ordinary browser.
@@ -95,17 +97,18 @@ It is not a replacement for those tools if you want traces of every tool call. I
 
 | | Requirement | Status |
 | --- | --- | --- |
-| Claude Code | A recent version with plugin support. The plugin uses: plugin hooks (`SessionStart`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `SubagentStart`, `SubagentStop`), a plugin MCP server, the plugin `bin/` folder on the Bash tool's PATH, and the Monitor tool (for the button watcher) | Developed and tested on 2.1.312; also used on 2.1.326 (Linux). The lowest version that works is **not verified** |
+| Claude Code | A recent version with plugin support. The plugin uses: plugin hooks (`SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `SubagentStart`, `SubagentStop`, `Stop`), a plugin MCP server, the plugin `bin/` folder on the Bash tool's PATH, and Bash background commands (for the button watcher) | Developed and tested on 2.1.312; also used on 2.1.326 (Linux). The lowest version that works is **not verified** |
 | Node.js | 20 or later (`engines` in `package.json`) | Developed on Node 26; also used on Node 20.20.2 (Linux). Node 20 is the declared minimum and is **not re-tested** on every change |
 | git | Any recent version. The page reads branches, worktrees and merges | Tested with git 2.56 |
 | Operating system | macOS, Linux | Developed on macOS. Used on Linux in a real project (Node 20.20.2, Claude Code 2.1.326); the issues found there are fixed in 0.2.1. Windows is **not supported** |
+| `ps` and `lsof` | Both on the PATH. `start`, `stop` and the janitor use them to identify processes. macOS has both; some Linux installs need the `lsof` package | |
 | [Backlog.md](https://github.com/MrLesk/Backlog.md) (`backlog` command) | Optional. Tasks, decisions and suggestions are Backlog.md files in the project. Without it the feed, agents, step cards, gates, janitor and usage still work; there are no task lists, decision cards or suggestions | Tested with 1.55.3 |
 | Docker | Not needed | |
 
 **Account and cost**
 
 - AgentDesk needs no particular plan. It works with any way of running Claude Code: a subscription plan or an API key.
-- AgentDesk is free, and it makes no network calls of its own.
+- AgentDesk is free, and its only network traffic is the connection icon's `ping` (`"net": false` turns it off).
 - What you spend depends on how many agents you run. Many agents in parallel use up a subscription's limits sooner, and with an API key every token is billed. The usage panel shows the tokens per model so you can watch it.
 
 **Machine**
@@ -120,22 +123,53 @@ AgentDesk itself is light: one small Node.js server, one watcher that wakes up e
 
 ## Install
 
-Clone the repository somewhere outside your project, then add it to the project as a local marketplace. Run these from the project root, in a normal terminal:
+From your project's root, in a normal terminal:
+
+```
+claude plugin marketplace add m-desouki/AgentDesk --scope local
+claude plugin install agentdesk@agentdesk-local --scope local
+```
+
+Then start a new Claude Code session in the project. `agentdesk-local` is the marketplace's name, also when it comes from GitHub.
+
+`--scope local` keeps the plugin to this project on this machine (`.claude/settings.local.json`). Use `--scope project` on both commands to declare it in `.claude/settings.json`, which is committed with the project. Do not use `--scope user`: a monitor belongs to one project. (`marketplace add` without `--scope` declares the marketplace in your user settings.)
+
+### From a clone (terminal use, the demo, development)
+
+With the GitHub route the `agentdesk` command is on the PATH inside Claude Code sessions only. To run it from your own terminal, to try the demo or to work on the code, clone the repository outside your project and add the clone as the marketplace instead:
 
 ```
 git clone https://github.com/m-desouki/AgentDesk.git ~/tools/agentdesk
 cd /path/to/your/project
-claude plugin marketplace add ~/tools/agentdesk
+claude plugin marketplace add ~/tools/agentdesk --scope local
 claude plugin install agentdesk@agentdesk-local --scope local
 ```
-
-`--scope local` enables the plugin for this project on this machine only (`.claude/settings.local.json`). Use `--scope project` to share it with everyone who clones the project. Do not use `--scope user`: a monitor belongs to one project.
 
 To try it for one session without changing any settings:
 
 ```
 claude --plugin-dir ~/tools/agentdesk/plugin
 ```
+
+### What the plugin does in your sessions
+
+A plugin runs code on your machine, and Claude Code reminds you to trust it before you install. In a project that has `.claude/monitor.json`, this is what AgentDesk's hooks and tools do; in any other project the hooks do nothing.
+
+- **They read the session.** At each prompt and at the end of each turn a hook reads the recent part of the session transcript, to close finished background jobs on the page and, at the end of a turn, to notice a question or a step asked of you with no card. Claude Code also hands the hook the text of your prompt; the hook does not use it. It can then add a reminder, or keep the turn going once. `AGENTDESK_SESSION_GUARD=0` turns the reminders off.
+- **They change one thing in a tool call.** When an agent is started, one line with a row key (`AgentDesk row key: r-…`) is added to the end of its prompt. The prompt is not stored (only its first line, when the agent has no description), and no permission decision is made for the call.
+- **They can refuse a command, during a gate only.** Two Bash guards refuse a command that would kill the running gate's processes, or move the checkout it is testing (`gate.killGuard`, `gate.checkoutGuard`: `block`, `warn` or `off`).
+- **They record.** Agents and long background jobs are written to the project's state folder.
+
+The full list is in [the guide](docs/GUIDE.md#9-hooks-what-fires-when).
+
+## Update
+
+```
+claude plugin marketplace update agentdesk-local
+claude plugin update agentdesk@agentdesk-local --scope local
+```
+
+Restart Claude Code, then run `/agentdesk:stop` and `/agentdesk:start`, so the server runs the new code. With a clone, run `git -C ~/tools/agentdesk pull` first. Read [CHANGELOG.md](CHANGELOG.md) before you update.
 
 ## Quick start
 
@@ -146,14 +180,14 @@ Inside a Claude Code session in the project:
 /agentdesk:start
 ```
 
-Or from a terminal, in the project root:
+The page starts in the language you wrote to Claude in, Arabic or English. The switch in the header changes it for your browser; `"language"` in `.claude/monitor.json` (`ar` or `en`) sets the default.
+
+Or from your own terminal, in the project root (this needs the [clone](#from-a-clone-terminal-use-the-demo-development); `agentdesk` is not on your terminal's PATH):
 
 ```
-agentdesk init --name my-app --port 6400 --language en
-agentdesk start
+node ~/tools/agentdesk/plugin/bin/agentdesk init --name my-app --port 6400 --language en
+node ~/tools/agentdesk/plugin/bin/agentdesk start
 ```
-
-Outside a session the command is `node ~/tools/agentdesk/plugin/bin/agentdesk`.
 
 Then open `http://127.0.0.1:6400`. Add `.monitor/` to the project's `.gitignore`. From here the coordinator session posts updates with the MCP tools, and every subagent it starts appears on the page by itself.
 
@@ -183,9 +217,10 @@ Any ordinary browser works just as well. (The `launch.json` format belongs to th
 
 ### A demo without a project
 
-To look at the page without a project of your own:
+To look at the page without a project of your own, from a clone:
 
 ```
+cd ~/tools/agentdesk
 node scripts/make-demo.js /tmp/agentdesk-demo --language en
 ```
 
@@ -197,7 +232,7 @@ and run the two lines it prints.
 | --- | --- |
 | Header, row 1 | The title `AgentDesk - <project>`, a verdict pill (healthy, or the number of alerts) with the time of the last update, a chip that says whether work runs on your machine (a laptop), on the model's servers (a cloud) or both, the language switch, the notification bell and the sound switch |
 | Header, row 2 | The tabs (Work, Feed, Agents), then all tasks, search, the archive, suggestions (bulb) and "waiting on you" (hand), each an icon and a number. Decisions and suggestions open only from the hand and the bulb |
-| Health strip | Six cells: agents running, gate, release, load, today's tokens, the week's tokens. Alerts appear under it |
+| Health strip | Six cells: agents running, gate, release, load, today's tokens, the week's tokens; and the expected finish while work runs or waits for its next step. Alerts appear under it, and the next suggestion when there is one |
 | Live operations | One row per running task or side agent, with a percentage and a bar (≈ marks an estimate; an agent can report its own progress) and the time against the usual time |
 | Gates | Results with the duration drawn against the lane's usual time |
 | Deploys, recent changes, recent agents, today | The last release, the feed, the agents that just finished, and the day's counts with the tokens per model |
@@ -246,8 +281,8 @@ All taken from the demo project (`scripts/make-demo.js`); every name and number 
 
 - **Local only.** The server listens on `127.0.0.1`. It refuses requests whose `Host` or `Origin` is not its own port on `127.0.0.1` (or `localhost`).
 - **Nothing is sent anywhere.** AgentDesk has no telemetry and no update check. The page loads no fonts, scripts or images from the network; its content security policy allows only its own inline code and requests back to the same server. The monitor's connection icon sends one ICMP `ping` to 1.1.1.1 every 10 seconds (`"net": false` turns it off); nothing else leaves the machine. The other exception is the optional example map page (`examples/demo/map.html`), which loads a map library and tiles in your browser if you choose to use it.
-- **What is stored.** Plain files in the project's state folder (`.monitor/state` by default): agent rows, the feed, cards, gate results and logs, janitor logs, and token counts. For agents it keeps a one-line description and a one-line last message, never the prompt. For usage it keeps counts only, never prompt or answer text. Command lines written to logs are masked for common secret patterns.
-- **What is read.** The project's files and git state, the process list (janitor), and Claude Code's session transcripts under `~/.claude/projects/` for this project (usage counts only).
+- **What is stored.** Plain files in the project's state folder (`.monitor/state` by default): agent rows, the feed, cards, gate results and logs, janitor logs, and token counts. For agents it keeps a one-line description and a one-line last message, not the prompt (its first line stands in when there is no description). For usage it keeps counts only, never prompt or answer text. Command lines written to logs are masked for common secret patterns.
+- **What is read.** The project's files and git state, the process list (janitor), and Claude Code's session transcripts under `~/.claude/projects/` for this project (token counts, and what the hooks read, described under Install).
 - **A click is a convenience, not proof of identity.** See [Limits](#limits).
 
 Details: [SECURITY.md](SECURITY.md) and [docs/GUIDE.md](docs/GUIDE.md#12-limits-and-known-issues).

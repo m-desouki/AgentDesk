@@ -1,6 +1,6 @@
 ---
 name: coordinator
-description: Coordinator procedure for a project that has a agentdesk dashboard - dispatching agents, the review/gate/merge/deploy pipeline, feed lines, decision and user-action cards, closing the owner's button requests, and running the janitor after each hand-back. Use when coordinating background agents in a project with .claude/monitor.json, or when the owner clicks a button on the monitor.
+description: Claude uses this by itself, you do not run it. How to coordinate a project that has an AgentDesk monitor - dispatching agents, the review/gate/merge/deploy pipeline, feed lines, decision and user-action cards, closing the owner's button requests, and running the janitor after each hand-back. Use when coordinating background agents in a project with .claude/monitor.json, or when the owner clicks a button on the monitor.
 ---
 
 # Coordinating with the monitor

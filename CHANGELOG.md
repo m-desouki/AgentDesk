@@ -2,6 +2,20 @@
 
 All notable changes. Versions follow [semantic versioning](https://semver.org); while the version is below 1.0 a minor release may change behaviour.
 
+## 0.2.46 (2026-12-22)
+
+### Security
+
+- The four commands (`/agentdesk:init`, `start`, `status`, `stop`) ask only for the `agentdesk` command they run, not for every shell command.
+
+### Changed
+
+- The guides and READMEs, in both languages, match this version: installing straight from GitHub, updating, what Claude Code says about the plugin's hooks at install, the "Next suggestion" strip and the `scheduler` settings. The Arabic files are level with the English ones again.
+- `/agentdesk:init` sets the page's language from the language the user writes in; before, it was always Arabic.
+- The plugin page in the Claude app: each command's line gives the full command to type (`/agentdesk:start`, not only `/start`) and is short enough to be read whole. The skill's line says Claude uses it by itself.
+- New screenshots of the current page, from made-up data.
+- The MIT licence names its holder, Mohamed Desouki, who is also the plugin's author on its page.
+
 ## 0.2.45 (2026-12-22)
 
 ### Security
