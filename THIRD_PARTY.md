@@ -92,6 +92,10 @@ No ccusage code is included and it is not a dependency (`docs/USAGE.md` says why
 | [Backlog.md](https://github.com/MrLesk/Backlog.md) | MIT | Optional. AgentDesk reads its task, decision and draft files and calls its `backlog` command to create decisions and promote drafts. No Backlog.md code is included |
 | Claude Code | Anthropic's terms | AgentDesk is a plugin for it. AgentDesk is an independent project, not affiliated with or endorsed by Anthropic |
 
+## Images
+
+The plugin icon (`plugin/.claude-plugin/icon.png`) and the scene at the top of the READMEs (`docs/images/agentdesk-scene.webp`) were generated with Google Gemini, then cropped and adjusted.
+
 ## Documentation
 
 `CODE_OF_CONDUCT.md` is adapted from the [Contributor Covenant](https://www.contributor-covenant.org), version 2.1, which is licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).

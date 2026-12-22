@@ -2,6 +2,12 @@
 
 All notable changes. Versions follow [semantic versioning](https://semver.org); while the version is below 1.0 a minor release may change behaviour.
 
+## 0.2.47 (2026-12-22)
+
+### Added
+
+- An icon for the plugin: a coordinator robot with a headset and two helpers at a desk that shows their progress, with the monitor on the wall behind them (`plugin/.claude-plugin/icon.png`). The same scene opens both READMEs.
+
 ## 0.2.46 (2026-12-22)
 
 ### Security

@@ -2,6 +2,8 @@
 
 [العربية](README.ar.md)
 
+<img src="docs/images/agentdesk-scene.webp" width="560" alt="A coordinator robot with a headset and two helper robots at a desk with progress bars, in front of a large monitor">
+
 A local control desk for one person who runs many Claude Code agents on a project.
 
 AgentDesk is a Claude Code plugin plus a small web page on your own machine. The page shows who is working on what, where each task stands between "an agent is building it" and "it is deployed", the tests of a running gate, a feed of short updates, and the cards that wait for you: decisions to make, steps to do by hand, suggestions. When you click a button on a card, the click reaches the Claude Code session that coordinates the work.
