@@ -16,12 +16,13 @@
 //   deferred    deferred by the owner, or labelled later, or its decision card was deferred
 // `count` is the listed tasks (the sum of the groups). `owner` is the waiting cards, the hand's own number when the server passes it
 // (`ownerCount`, state.ownerWaiting.count): one card can name two tasks, two cards one task, and a card can name none.
-// A card names a task by its TASK-n in the title (decisions, user actions) or by a user action's `task` field. A waiting card that
+// A card names a task by its TASK-n in the title (decisions, user actions) or by a user action's `task` field. A decision whose card
+// has a `task` field asks about those tasks only (askedTasksOf, lib/waiting-on.js). A waiting card that
 // names no task is never guessed onto one; it only adds to the owner count.
 // "Waiting" is the hand's rule (lib/owner-wait.js): open, not deferred, not settled by the owner's click.
 const { settledByOwner } = require('./owner-wait');
 const { tasksOf } = require('./agent-tasks');
-const { taskRefOf, taskRefs, waitsOf, waitFieldsOf, saysNone } = require('./waiting-on');
+const { taskRefOf, taskRefs, askedTasksOf, waitsOf, waitFieldsOf, saysNone } = require('./waiting-on');
 
 const GROUP_ORDER = ['owner', 'notStarted', 'stalled', 'deferred'];
 
@@ -43,7 +44,7 @@ const ownerCards = ({ decisions, userActions, waits }) => {
       byTask.set(id, { ...cards, [kind]: (cards[kind] || 0) + 1 });
     }
   };
-  for (const d of decisions) if (d.open !== false && waits(d)) add(taskRefs(d.title), 'decision');
+  for (const d of decisions) if (d.open !== false && waits(d)) add(askedTasksOf(d), 'decision');
   for (const a of userActions) if (a.status !== 'done' && waits(a)) add([normalId(a.task), ...taskRefs(a.title)].filter(Boolean), a.isQuestion ? 'question' : 'action');
   return { byTask, total };
 };

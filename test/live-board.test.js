@@ -6,7 +6,7 @@ const fs = require('fs');
 const net = require('net');
 const path = require('path');
 const { spawn } = require('child_process');
-const { CLI_FILE, PLUGIN_DIR, git, makeProject, projectEnv, runScript, startScript, readJson, sleep, waitFor, withCardFp, pageCookie } = require('./helpers');
+const { CLI_FILE, PLUGIN_DIR, git, makeStartedProject: makeProject, projectEnv, runScript, startScript, readJson, sleep, waitFor, withCardFp, pageCookie } = require('./helpers');
 const { mergedButOpen } = require('../plugin/monitor/lib/forgotten-status');
 
 const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });

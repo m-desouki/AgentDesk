@@ -123,6 +123,21 @@ test('"All" is taken only on a card whose options can be combined; the flag is p
   assert.deepEqual(await s.click({ type: 'decide', target: 'decision-2', choice: 'accepted', note: 'B', fp: fresh }), [200, undefined]);
 });
 
+test('a decision\'s "task" is saved by card.js, kept when its explanation is written again, and sent to the page', async (t) => {
+  const s = await boot(t);
+  const details = (extra) => runScript(s.project, 'card.js', ['details', JSON.stringify({ id: 'decision-1', summary: 's', ...extra })]);
+  const about = async () => (await s.state()).decisions.find((d) => d.id === 'decision-1').about;
+  assert.equal(await about(), undefined);
+  assert.equal(details({ task: 'task-3, TASK-4' }).status, 0);
+  assert.equal(details({}).status, 0);
+  assert.equal(JSON.parse(fs.readFileSync(s.detailsFile, 'utf8'))['decision-1'].task, 'TASK-3, TASK-4');
+  await waitFor(async () => String(await about()) === 'TASK-3,TASK-4', { what: 'the tasks on the card' });
+  assert.equal(details({ task: 'none' }).status, 0);
+  await waitFor(async () => (await about())?.length === 0, { what: '"none"' });
+  assert.match(details({ task: 'the colour' }).stderr, /"task" must be TASK-n/);
+  assert.match(details({ id: 'TASK-3', task: 'TASK-4' }).stderr, /on a decision only/);
+});
+
 test('card.js stores the flag beside the options: only a real true, and an explanation written again without it drops it', () => {
   const project = makeProject({ withGit: true });
   const saved = () => JSON.parse(fs.readFileSync(path.join(project.stateDir, 'details.json'), 'utf8'))['decision-1'];
@@ -131,6 +146,6 @@ test('card.js stores the flag beside the options: only a real true, and an expla
   assert.equal(saved().combinable, true);
   for (const extra of [{}, { combinable: false }]) { assert.equal(details(extra).status, 0); assert.equal('combinable' in saved(), false); }
   const wrong = details({ combinable: 'yes' });
-  assert.equal(wrong.status, 1);
+  assert.equal(wrong.status, 2);
   assert.match(wrong.stderr, /"combinable" must be true or false/);
 });

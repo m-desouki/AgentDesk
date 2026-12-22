@@ -8,6 +8,8 @@
 
 **صفحة واحدة تعرض ما يفعله مساعدو Claude Code في مشروعك، وما ينتظرك أنت.**
 
+[![الاختبارات](https://github.com/m-desouki/AgentDesk/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/m-desouki/AgentDesk/actions/workflows/test.yml)
+
 [التثبيت](#التثبيت) · [ما الذي تراه](#ما-الذي-تراه) · [الخصوصية](#الخصوصية-والأمان) · [الدليل](docs/ar/GUIDE.md) · [English](README.md)
 
 </div>
@@ -33,14 +35,25 @@
 
 ```bash
 claude plugin marketplace add m-desouki/AgentDesk --scope local
-claude plugin install agentdesk@agentdesk-local --scope local
+claude plugin install agentdesk@agentdesk --scope local
 ```
+
+إذا كان AgentDesk مثبتا على هذا الجهاز من الإصدار 0.2.53 أو أقدم فلن يجد الأمر الثاني متجرا باسم <code dir="ltr">agentdesk</code>، لأن اسمه كان <code dir="ltr">agentdesk-local</code>. الأوامر المطلوبة في [الانتقال](MIGRATION.md#the-marketplace-is-now-agentdesk) (بالإنجليزية).
 
 **2. جهز المشروع، مرة واحدة.** في جلسة Claude Code جديدة داخل المشروع، أعط اللوحة اسما ومنفذا خاصا بها:
 
 ```
 /agentdesk:init my-app 6400
 ```
+
+**المهام وبطاقات القرار (اختياري)** تحتاج إلى [Backlog.md](https://github.com/MrLesk/Backlog.md). في الطرفية، من جذر مشروعك:
+
+```bash
+npm install -g backlog.md
+backlog init
+```
+
+يسألك `backlog init` بضعة أسئلة، ثم ينشئ المجلد <code dir="ltr">backlog/</code>، وملف تعليمات للمساعدين مثل <code dir="ltr">AGENTS.md</code> إذا اخترت ذلك.
 
 **3. شغل اللوحة، في كل جلسة.**
 
@@ -57,7 +70,7 @@ claude plugin install agentdesk@agentdesk-local --scope local
   "permissions": {
     "allow": [
       "mcp__plugin_agentdesk_monitor__*",
-      "Bash(node \"/Users/you/.claude/plugins/cache/agentdesk-local/agentdesk/<version>/cli/agentdesk.js\" watch --once)"
+      "Bash(node \"/Users/you/.claude/plugins/cache/agentdesk/agentdesk/<version>/cli/agentdesk.js\" watch --once)"
     ]
   }
 }
@@ -65,16 +78,11 @@ claude plugin install agentdesk@agentdesk-local --scope local
 
 تسمح الأولى بأدوات اللوحة نفسها: بطاقات هذا المشروع ومهامه وأخباره وصفوف مساعديه وسجلاته وعدد الـ tokens فيه. وتسمح الثانية بأمر واحد بنصه هو الذي ينتظر ضغطاتك، فانسخ مساره مما طبعه `init`. ولا تسمحان بشيء آخر. في المسار رقم الإصدار، فغيره في القاعدة بعد كل تحديث. وإلى أن تغيره يعود Claude Code إلى السؤال عن الانتظار، ولا يتعطل شيء.
 
-**المهام وبطاقات القرار (اختياري)** تحتاج إلى [Backlog.md](https://github.com/MrLesk/Backlog.md). في الطرفية، من جذر مشروعك:
-
-```bash
-npm install -g backlog.md
-backlog init
-```
-
-يسألك `backlog init` بضعة أسئلة، ثم ينشئ المجلد <code dir="ltr">backlog/</code>، وملف تعليمات للمساعدين مثل <code dir="ltr">AGENTS.md</code> إذا اخترت ذلك.
-
 **المشروع الذي فيه عمل قائم** لا يبدأ بصفحة فارغة: تحصر أول جلسة الموجود (الفروع، والتغييرات غير المحفوظة في git، وملفات الخطط، والمهام المفتوحة)، وتسجله مهام، ولا تسألك ببطاقة إلا عما يحتاج إليك. وتحتاج المهام والبطاقات إلى Backlog.md، فنفذ `backlog init` أولا. لا تبدأ في هذه الخطوة شيئا ولا تغير شيئا. ولاحقا اطلب من Claude: «سجل العمل القائم».
+
+**اختباراتك ليست <code dir="ltr">npm test</code>؟** اكتب أمرك في <code dir="ltr">.claude/monitor.json</code>: راجع [الفحوص](docs/ar/GUIDE.md#6-الفحوص).
+
+**المشروع الثاني** تضيف إليه الإضافة أيضا وتنفذ فيه `init` بمنفذ خاص به: راجع [عدة مشاريع](docs/ar/GUIDE.md#11-عدة-مشاريع-والترقية-وإزالة-التثبيت).
 
 بعد ذلك اعمل كالمعتاد: اطلب من Claude أن يبدأ مساعدين، فيظهروا على الصفحة تلقائيا. يشرح [الدليل](docs/ar/GUIDE.md#2-الإعداد-لأول-مرة) الإعداد أول مرة مع المخرجات المتوقعة في كل خطوة.
 
@@ -190,15 +198,21 @@ AgentDesk أداة لمستخدم واحد، وليس حدا أمنيا. **ال�
 
 ## التحديث أو الإزالة
 
-**تلقائيا، بتفعيل مرة واحدة.** في جلسة Claude Code اكتب <code dir="ltr">/plugin</code>، وافتح تبويب **Marketplaces**، واختر <code dir="ltr">agentdesk-local</code>، ثم شغل التحديث التلقائي (auto-update). هو متوقف افتراضيا لكل متجر إضافات ليس من Anthropic، ولا يستطيع مطور الإضافة تشغيله نيابة عنك. بعد ذلك يجلب Claude Code الإصدارات الجديدة في الخلفية، وتعمل عند تشغيله في المرة التالية، أو فورا بالأمر <code dir="ltr">/reload-plugins</code>.
+لتصلك أخبار النسخ الجديدة، افتح [المستودع](https://github.com/m-desouki/AgentDesk) على GitHub واختر **Watch** ثم **Custom** ثم **Releases**.
+
+**تلقائيا، بتفعيل مرة واحدة.** في جلسة Claude Code اكتب <code dir="ltr">/plugin</code>، وافتح تبويب **Marketplaces**، واختر <code dir="ltr">agentdesk</code>، ثم شغل التحديث التلقائي (auto-update). هو متوقف افتراضيا لكل متجر إضافات ليس من Anthropic، ولا يستطيع مطور الإضافة تشغيله نيابة عنك. بعد ذلك يجلب Claude Code الإصدارات الجديدة في الخلفية، وتعمل عند تشغيله في المرة التالية، أو فورا بالأمر <code dir="ltr">/reload-plugins</code>.
 
 **يدويا.** في الطرفية، من المجلد الرئيسي لمشروعك:
 
 ```bash
-claude plugin update agentdesk@agentdesk-local
+claude plugin update agentdesk@agentdesk
 ```
 
-ثم أعد تشغيل Claude Code، أو اكتب <code dir="ltr">/reload-plugins</code>. وإذا كنت تحدث من 0.2.51 أو أقدم فاقرأ [الانتقال](MIGRATION.md) أيضا (بالإنجليزية): لم تعد تعمل أسطر مثل <code dir="ltr">agentdesk gate …</code> في ملف <code dir="ltr">CLAUDE.md</code> أو في سكربتاتك.
+إذا أجاب بأن لديك أحدث إصدار، وفي [سجل التغييرات](CHANGELOG.md) إصدار أحدث منه، فنفذ قبله <code dir="ltr">claude plugin marketplace update agentdesk</code>.
+
+إذا أظهر الأمر <code dir="ltr">claude plugin list</code> الاسم <code dir="ltr">agentdesk@agentdesk-local</code> فاستخدمه هنا وفي تبويب **Marketplaces**: ما زالت التحديثات تصل إليه، أو [انتقل إلى الاسم الجديد](MIGRATION.md#the-marketplace-is-now-agentdesk).
+
+ثم أعد تشغيل Claude Code، أو اكتب <code dir="ltr">/reload-plugins</code>. وإذا كنت تحدث من 0.2.x فاقرأ [الانتقال من 0.2.x إلى 1.0.0](MIGRATION.md#from-02x-to-100) (بالإنجليزية): تغيرت بعض رموز الخروج، ومن 0.2.51 أو أقدم لم تعد تعمل أسطر مثل <code dir="ltr">agentdesk gate …</code> في ملف <code dir="ltr">CLAUDE.md</code> أو في سكربتاتك.
 
 **وفي الحالتين أعد تشغيل اللوحة أيضا.** اللوحة العاملة تبقى على الإصدار القديم حتى تنفذ <code dir="ltr">/agentdesk:stop</code> ثم <code dir="ltr">/agentdesk:start</code>.
 
@@ -210,9 +224,10 @@ claude plugin update agentdesk@agentdesk-local
 | --- | --- |
 | أجهزه خطوة بخطوة، أو أتجول في الصفحة، أو أحل مشكلة | [الدليل](docs/ar/GUIDE.md) |
 | أبحث عن إعداد أو أمر أو أداة | [المرجع](docs/ar/REFERENCE.md) |
+| أعرف الأسماء التي لن تتغير قبل 2.0.0 | [الثبات](docs/ar/REFERENCE.md#7-الثبات) |
 | أعرف ما يجوز للمنظف إغلاقه، وكيف أوقفه | [المنظف](docs/ar/JANITOR.md) |
 | أعرف كيف تحصى التوكنات | [استهلاك التوكنات](docs/USAGE.md) (بالإنجليزية) |
-| أحدث من 0.2.51 أو أقدم، أو أنتقل من الاسم القديم dockstrator | [الانتقال](MIGRATION.md) (بالإنجليزية) |
+| أحدث من 0.2.x، أو أنتقل من الاسم القديم dockstrator | [الانتقال](MIGRATION.md#from-02x-to-100) (بالإنجليزية) |
 | أجرب العرض التجريبي أو أعدل الكود | [المساهمة](CONTRIBUTING.md) (بالإنجليزية) |
 
 وجدت مشكلة أو لديك فكرة؟ استخدم زر فقاعة الكلام أعلى الصفحة، أو [افتح بلاغا](https://github.com/m-desouki/AgentDesk/issues/new/choose).

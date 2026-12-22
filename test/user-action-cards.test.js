@@ -128,7 +128,7 @@ test('card.js refuses a field it does not know and names the ones it has, before
   const project = makeProject();
   const card = (verb, input) => runScript(project, 'card.js', [verb, JSON.stringify(input)]);
   const wrong = card('details', { id: 'TASK-1', summary: 's', choices: [{ label: 'a' }] });
-  assert.equal(wrong.status, 1);
+  assert.equal(wrong.status, 2);
   assert.match(wrong.stderr, /card details has no field "choices"; it has id, title, summary, options/);
   assert.match(card('details', { id: 'TASK-1', summary: 's', options: [{ label: 'a', detail: 'x' }] }).stderr, /an option has no field "detail"; it has label, effect/);
   assert.match(card('request-close', { id: 'aaaaaaaa11', status: 'done', note: 'x' }).stderr, /has no field "note"; it has id, status, message, by/);

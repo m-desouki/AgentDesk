@@ -1,6 +1,47 @@
 # Changelog
 
-All notable changes. Versions follow [semantic versioning](https://semver.org); while the version is below 1.0 a minor release may change behaviour.
+All notable changes. Versions follow [semantic versioning](https://semver.org): from 1.0.0 on, the names listed under [Stability](docs/REFERENCE.md#7-stability) change only with a new major version. The 0.2.x releases promised nothing.
+
+## 1.0.0 (2026-12-23)
+
+AgentDesk is a Claude Code plugin: a page on your own machine that shows what your agents are doing and what is waiting for you. You answer a card with a click, and the session carries on.
+It is for one person on macOS or Linux, with Node.js 20 or later and git. To begin, follow [Install](README.md#install).
+From 1.0.0 on, the settings, commands, tools and exit codes you rely on do not change until 2.0.0 ([Stability](docs/REFERENCE.md#7-stability)).
+
+### If you update from 0.2.x
+
+**The marketplace has a new name: `agentdesk`, formerly `agentdesk-local`.** An install you already have keeps working and still gets updates under the old name. You have to act to use AgentDesk in one more project on the same computer, or if your repository shares the old name in `.claude/settings.json`; for the rest, moving is a good idea but not urgent. [MIGRATION.md](MIGRATION.md#the-marketplace-is-now-agentdesk) has the commands for one project, for several, and for going back. New installs use `agentdesk@agentdesk`.
+
+To update, run `claude plugin marketplace update agentdesk-local`, then `claude plugin update agentdesk@agentdesk-local` (`claude plugin list` shows the name you have). Then restart Claude Code and run `/agentdesk:stop` and `/agentdesk:start` in the project's main folder. If you added the optional permission rule for the wait for your clicks, change the version in it.
+
+**Exit codes now mean one thing each**: 1 failed, 2 wrong usage or no config, 3 another program on the port (`stop` too), 4 `status` when no server runs (was 2). If a script of yours reads an exit code of the command, or runs on a machine with more than one version of AgentDesk, read [MIGRATION.md](MIGRATION.md#100-exit-codes-and-variable-names). The whole move is in [From 0.2.x to 1.0.0](MIGRATION.md#from-02x-to-100).
+
+### Added
+
+- The reference says which names stay the same and what is internal ([Stability](docs/REFERENCE.md#7-stability)), and lists every command's exit codes and the names it had left out.
+- A decision card can say which task it asks about (`task`), so a task its title only mentions keeps its own start card ([known issues](docs/KNOWN-ISSUES.md#13-a-decision-that-only-mentions-a-task-can-hide-its-start-card)).
+- GitHub runs the tests on Linux and macOS, with Node.js 20 and the current long-term support release, on every pull request and every push to `main`. A badge in the READMEs shows the result.
+- The READMEs say how to be told about new versions, and MIGRATION says how to go back to an earlier one.
+- For maintainers: `scripts/release-notes.js` prints one version's notes for its GitHub release; CONTRIBUTING says how to make one.
+
+### Changed
+
+- `status`, and once per project the note at session start, say when the plugin was installed under the old name, with the commands to move. `start` and `status` say when the running monitor was started from the other name's install, which Claude Code deletes later.
+- The variables you set are `AGENTDESK_GATE_*`, `AGENTDESK_CONFIG` and `AGENTDESK_TRANSCRIPTS_DIR`; the old names still work. `ownerSteps` can be written `closingCheck`.
+
+### Fixed
+
+- **Security:** a `mainBranch` value in `.claude/monitor.json` that starts with `-` was passed to git as an option, so the config of a cloned repository could create or empty a file of yours once its monitor was started. It must now be the name of a branch. 0.2.x has this fault; 0.2.x gets no fix, so update.
+- The end-of-turn check also catches a question to you that has more text after it on the same line, and an Arabic "so I need your approval".
+- A quoted title folded over two lines no longer keeps its opening quote.
+- Titles and options in the other language than the page keep their own direction, quote marks included.
+- A card that asks for a typed answer is called a question in the card list and the drawer too.
+- A request picked from the command line now records the session that picked it.
+- `init` finishes when the command sandbox or a file's permissions keep `.claude/launch.json` from being written: it says so, and `start` adds the entry later. A file that cannot be used is named in one line by `init`, `start`, `stop` and `bind`, with no stack trace.
+- `init` writes `mainBranch` when git shows the main branch is not `main`.
+- Before the monitor was ever started, the session hooks give no reminder: there is no page to put a card on yet.
+- Where processes cannot be looked at, `status`, `start` and `stop` no longer advise stopping the janitor's process and deleting its record.
+- A quoted value that never closes in a long task or decision file no longer slows the hooks down.
 
 ## 0.2.53 (2026-12-22)
 

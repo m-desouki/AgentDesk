@@ -43,7 +43,8 @@
 //                     "dispatchReminder": false.
 //
 // In a session the user bound to another monitor (lib/session-binding.js) all of this is about that monitor, not the folder's.
-// Only in projects with .claude/monitor.json, only in the main session. AGENTDESK_SESSION_GUARD=0 turns the reminders off
+// Only in projects with .claude/monitor.json, only in the main session. No reminder before the monitor has been started once (its
+// server leaves <state>/action-token): there is no page yet to put a card on. AGENTDESK_SESSION_GUARD=0 turns the reminders off
 // (job rows are still recorded). Silent when there is nothing to say; every failure goes to <state>/logs/hooks.log and the
 // exit code is always 0.
 const crypto = require('crypto');
@@ -61,7 +62,7 @@ const { watcherStatus, watcherMissing } = require('../monitor/lib/watcher-heartb
 const { sameQuestion, cardCovers, askCovered, cardMadeSince } = require('../monitor/lib/question-cards');
 const { recordJob, settleJobs, hasWorkingJobs } = require('../monitor/lib/background-jobs');
 const { ownerStepLineOf } = require('../monitor/lib/owner-steps');
-const { ownerAsksOf, unrecordedWorkOf, titleAsksOwner } = require('../monitor/lib/owner-asks');
+const { ownerAsksOf, unrecordedWorkOf, titleAsksOwner, askedInside } = require('../monitor/lib/owner-asks');
 const { EDIT_TOOLS, directEditOf } = require('../monitor/lib/direct-edit');
 const turn = require('../monitor/lib/transcript-turn');
 const { newHookErrors, hookErrorsText } = require('../monitor/lib/hooks-log-health');
@@ -144,7 +145,8 @@ const serverListening = (port) => new Promise((resolve) => {
 const ASK_TOOL = /^AskUserQuestion$/;
 const WRAP_UP_TOOL = /(?:^|__)wrap_up$/;
 
-// The first line of the text that asks something: it ends in ? or the Arabic question mark once markdown, quotes and brackets are stripped.
+// The first line of the text that asks something: it ends in ? or the Arabic question mark once markdown, quotes and brackets are stripped,
+// or a sentence inside it asks the owner for permission or a choice (askedInside, lib/owner-asks.js).
 // Code blocks, quoted lines and table rows do not count, nor a question inside «…», "…", “…” or `…` (a quoted title such as
 // «Is the pin in place?» is a name, not a question to the owner: 0.2.36).
 // Nor a section title of an answer: a markdown heading, or a line that is all bold, with text after it that answers or
@@ -163,8 +165,9 @@ const questionLineOf = (text) => {
   for (const [at, line] of lines.entries()) {
     if (!line || line.startsWith('>') || line.startsWith('|') || line === '~~~') continue;
     if (at < lastFilled && isTitle(line) && !titleAsksOwner(line, lines.slice(at + 1, at + 1 + MAX_UNDER_TITLE))) continue;
-    const bare = line.slice(-MAX_LINE).replace(QUOTED_SPANS, ' ').replace(/[\s*_)\]»"'”’.:!\u060C,;-]+$/u, '');
-    if (/[?\u061F]$/.test(bare) && !/https?:\/\/\S*\?$/.test(bare)) return line.slice(0, 160);
+    const own = line.slice(-MAX_LINE).replace(QUOTED_SPANS, ' ');
+    const bare = own.replace(/[\s*_)\]»"'”’.:!\u060C,;-]+$/u, '');
+    if ((/[?\u061F]$/.test(bare) && !/https?:\/\/\S*\?$/.test(bare)) || askedInside(own)) return line.slice(0, 160);
   }
   return '';
 };
@@ -299,7 +302,8 @@ const whereOf = (event) => ({ cwd: event.cwd || process.cwd(), env: process.env,
 const othersOf = (config, event) => otherMonitors(config, whereOf(event));
 
 // ---- events --------------------------------------------------------------------------------------------------------------
-const guardOn = () => process.env.AGENTDESK_SESSION_GUARD !== '0';
+const started = (config) => fs.existsSync(path.join(config.stateDir, 'action-token'));
+const guardOn = (config) => process.env.AGENTDESK_SESSION_GUARD !== '0' && started(config);
 const say = (output) => process.stdout.write(JSON.stringify(output));
 
 // Background jobs whose shell has reported back: closed on the monitor. Only reads the transcript when a job is open.
@@ -317,7 +321,7 @@ const onUserPromptSubmit = async (config, event) => {
   settleFinishedJobs(config, event, tail);
   // Its own failure must not take the reminders below with it.
   try { noteOwnerMessage(config, event.prompt); } catch (error) { logFailure(config, 'UserPromptSubmit', error); }
-  if (!guardOn()) return;
+  if (!guardOn(config)) return;
   const parts = [];
   const pending = pendingRequests(config);
   if (pending.length) parts.push(pendingText(await describePending(config, pending), pending.length));
@@ -339,7 +343,7 @@ const onStop = async (config, event) => {
   let tailText = null;
   const tail = () => { if (tailText === null) tailText = turn.readTail(event.transcript_path); return tailText; };
   settleFinishedJobs(config, event, tail);
-  if (!guardOn() || event.stop_hook_active) return; // the turn already goes on because of a Stop hook: never block again
+  if (!guardOn(config) || event.stop_hook_active) return; // the turn already goes on because of a Stop hook: never block again
   const watcher = watcherStatus(config.stateDir);
   const fresh = leftToWatcher(watcher, Date.now());
   const pending = pendingRequests(config).filter((row) => !fresh(row));
@@ -372,7 +376,7 @@ const onStop = async (config, event) => {
 };
 
 const onEdit = (config, event) => {
-  if (event.agent_id || !guardOn() || !config.dispatchReminder.enabled) return;
+  if (event.agent_id || !guardOn(config) || !config.dispatchReminder.enabled) return;
   const file = [config, ...othersOf(config, event)].map((monitor) => directEditOf(monitor, event)).find(Boolean);
   if (!file || !takeTimedNudge(config, event.session_id || 'session', 'dispatchAt')) return;
   say({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: dispatchText(file) } });
@@ -380,7 +384,7 @@ const onEdit = (config, event) => {
 
 const stashReminder = (config, event) => {
   const command = event.tool_name === 'Bash' && !event.agent_id ? (event.tool_input || {}).command : '';
-  if (typeof command !== 'string' || !command.includes('stash') || !guardOn() || !config.coordinatorReminders.enabled) return '';
+  if (typeof command !== 'string' || !command.includes('stash') || !guardOn(config) || !config.coordinatorReminders.enabled) return '';
   const sharers = stashSharers(config, command, event.cwd || process.cwd());
   return sharers && takeSessionNudge(config, event.session_id || 'session', 'stashAt') ? stashText(sharers) : '';
 };

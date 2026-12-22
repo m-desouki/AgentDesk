@@ -95,4 +95,14 @@ const titleAsksOwner = (title, following) => {
   return D.CHOICE_TITLE.test(own) && !D.TELLS_OF_THE_PAST.test(own) && lines.every((line) => /^(?:[-*+•]|\p{Nd}+[.)]|[A-Da-d][.)])\s/u.test(line));
 };
 
-module.exports = { ownerAsksOf, unrecordedWorkOf, titleAsksOwner };
+// A question to the owner that does not end its line: "Do you approve the release? Everything else is ready." The hook reads the end
+// of a line for any question; inside a line most questions are rhetorical, so only one in the owner's own words counts.
+// line: its quoted words and code already taken out.
+const askedInside = (line) => {
+  const sentences = line.split(SENTENCE_END);
+  return sentences.slice(0, -1).some((sentence, at) => /[?\u061F][\s*_)\]]*$/.test(sentence)
+    && D.ASKS_THE_OWNER.test(fold(sentence).replace(/^[\s#>+.\d)-]+/, ''))
+    && !D.ANSWERED_AT_ONCE.test(fold(sentences[at + 1]).trim()));
+};
+
+module.exports = { ownerAsksOf, unrecordedWorkOf, titleAsksOwner, askedInside };

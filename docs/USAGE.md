@@ -14,7 +14,7 @@ Claude Code writes every session to a transcript, one JSON object per line:
 | Subagents | `~/.claude/projects/<encoded project path>/<session id>/subagents/agent-<id>.jsonl` |
 | Sessions opened in a sub-folder or a worktree | their own folder, whose name starts with the project's encoded path |
 
-The encoded path is the project root with every character that is not a letter or a digit replaced by `-`. `CLAUDE_CONFIG_DIR` moves `~/.claude`; `MONITOR_TRANSCRIPTS_DIR` names the `projects` folder directly (tests).
+The encoded path is the project root with every character that is not a letter or a digit replaced by `-`. `CLAUDE_CONFIG_DIR` moves `~/.claude`; `AGENTDESK_TRANSCRIPTS_DIR` names the `projects` folder directly (tests).
 
 Each line of type `assistant` carries `message.model` and `message.usage` (`input_tokens`, `output_tokens`, `cache_creation_input_tokens`, `cache_read_input_tokens`). Those four numbers are what is counted. The transcripts are only read, never changed.
 

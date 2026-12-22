@@ -1350,6 +1350,13 @@ const lineDir = (text) => {
   const rtl = /[\u0600-\u06ff\u0750-\u077f\ufb50-\ufdff\ufe70-\ufeff]/.test(text);
   return rtl === RTL || !(rtl || /[A-Za-z]/.test(text)) ? '' : ` data-line dir="${rtl ? 'rtl' : 'ltr'}"`;
 };
+// The direction of a title's or an option's own words, by the same rule.
+const textDir = (text) => (/[\u0600-\u06ff\u0750-\u077f\ufb50-\ufdff\ufe70-\ufeff]/.test(text) ? 'rtl' : /[A-Za-z]/.test(text) ? 'ltr' : 'auto');
+// For an element that holds only those words: lineDir where it differs from the page, else the same direction said outright.
+const bdiDir = (text) => lineDir(text) || ` dir="${textDir(text)}"`;
+// Those words inside the page's markup, kept apart: without it an Arabic title on an English page shows its closing quote mark on
+// the wrong side, and an English one on an Arabic page does the same.
+const ownText = (text) => `<bdi dir="${textDir(text)}">${esc(text)}</bdi>`;
 /* line-dir:end */
 const agoI = (iso) => bdi(ago(iso));
 const isolated = (text) => `\u2068${text}\u2069`;
@@ -1705,7 +1712,7 @@ const drafts = new Map();
 const questionBox = (u) => `<div class="qbox"><textarea class="answer" rows="2" maxlength="1000" placeholder="${tx('answer.placeholder')}" data-target="${esc(u.id)}"${isBusy(u.id) ? ' disabled' : ''}>\n${esc(drafts.get(u.id) || '')}</textarea>${actButton(tx('btn.send'), 'user_done', u.id, null, 'ok', true)}</div>`;
 const answerLine = (target) => {
   const r = requestsByTarget.get(target);
-  return r && r.type === 'user_done' && r.note ? `<div class="ans-line"><span class="eic muted">${ico('cornerUpLeft')}</span>${esc(r.note)}</div>` : '';
+  return r && r.type === 'user_done' && r.note ? `<div class="ans-line"><span class="eic muted">${ico('cornerUpLeft')}</span>${bdi(esc(r.note))}</div>` : '';
 };
 
 /* decision-buttons:begin */
@@ -1722,7 +1729,7 @@ const decisionButtons = (id, options, combinable = false) => {
   const labels = (options || []).filter((label) => typeof label === 'string' && label.trim());
   const reject = actButton(tx('btn.reject'), 'decide', id, 'rejected', 'no');
   if (labels.length < 2) return actButton(tx('btn.approve'), 'decide', id, 'accepted', 'ok') + reject;
-  const picks = labels.map((label) => actButton(esc(label), 'decide', id, optionChoice(label), optionChoice(label) === 'rejected' ? 'no' : 'pick', false, label)).join('');
+  const picks = labels.map((label) => actButton(ownText(label), 'decide', id, optionChoice(label), optionChoice(label) === 'rejected' ? 'no' : 'pick', false, label)).join('');
   // "All": only on a card whose options can be taken together (decision.combinable, set by the coordinator; the server refuses it
   // elsewhere). One click that takes every option that is not a "no": the same decide/accepted click, with the labels listed in
   // the note ("All: a, b, c"), so it settles the card and reaches the coordinator like any other answer. Left out when fewer than
@@ -2006,7 +2013,7 @@ const sendAction = async (btn) => {
   }
   if (type === 'dismiss_suggestion') {
     const sg = (lastState?.suggestions || []).find((x) => x.id === target);
-    const reason = await askReason({ title: tx('dismiss.title'), message: tx('dismiss.msg', { title: sg?.title || target }), value: reasonDrafts.get(target) });
+    const reason = await askReason({ title: tx('dismiss.title'), message: tx('dismiss.msg', { title: isolated(sg?.title || target) }), value: reasonDrafts.get(target) });
     if (reason === null) return;
     setDraft(reasonDrafts, target, reason);
     note = reason;
@@ -2062,7 +2069,7 @@ const taskRow = (t, color, action = '', extra = '') => {
   return `<div class="row" data-item="${esc(t.id)}" tabindex="0" data-key="${esc(t.id + t.status + (t.check?.result || '') + (t.mergedOnMain ? ':mergedOpen' : ''))}">
     <span class="dot" style="background:${color}"></span>
     <div class="grow">
-      <div class="title">${bdi(esc(t.title))}</div>
+      <div class="title">${ownText(t.title)}</div>
       <div class="sub"><span class="en">${esc(t.id)}</span> · ${t.acTotal ? `${tx('task.ac', { done: t.acDone, total: t.acTotal })} · ` : ''}${ago(t.updated_date || t.created_date)}${waiting && t.status === 'To Do' ? '' : reqStatus(t.id)}</div>
       ${extra}${t.acTotal ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ''}
     </div>
@@ -2137,7 +2144,7 @@ const renderSearch = () => {
   const { results, total } = searchItems(searchPool(lastState), query, I18N.foldForSearch);
   const html = results.length ? results.map((item) => `<div class="row" data-item="${esc(item.id)}" tabindex="0">
     <span class="tag">${tx('search.kind')[item.kind]}</span>
-    <div class="grow"><div class="all-title"><span class="en">${esc(item.id)}</span> — ${esc(item.title)}</div>
+    <div class="grow"><div class="all-title"><span class="en">${esc(item.id)}</span> — ${ownText(item.title)}</div>
       <div class="sub">${[item.status && bdi(esc(item.status)), item.date && agoI(item.date)].filter(Boolean).join(' · ')}</div></div>
   </div>`).join('') + (total > results.length ? `<div class="sub search-hint">${tx('search.more', { n: results.length })}</div>` : '') : `<div class="empty">${tx('search.none')}</div>`;
   if (box.dataset.html !== html) { box.dataset.html = html; box.innerHTML = html; }
@@ -2197,7 +2204,8 @@ const DECISION_STATUS_AR = tx('dstatus');
 const decisionStatusText = (status, unknown = String(status || '')) => {
   const [, word, taken = ''] = /^([^:]*)(?::\s*(.+))?$/s.exec(String(status || ''));
   const known = DECISION_STATUS_AR[word.trim().toLowerCase()];
-  return known ? `${known}${taken ? `: ${taken}` : ''}` : unknown;
+  // an Arabic option keeps its own direction after the page's word (see optionText)
+  return known ? `${known}${taken ? `: ${/[\u0600-\u06ff]/.test(taken) ? `\u2068${taken}\u2069` : taken}` : ''}` : unknown;
 };
 let drawerId = null;
 let drawerHistoric = false;
@@ -2283,7 +2291,7 @@ const renderDrawerActions = () => {
   const html = drawerButtons(drawerId);
   const status = reqStatus(drawerId).replace(/^ · /, '');
   const asked = requestsByTarget.get(drawerId);
-  const picked = asked && asked.type === 'decide' && asked.note ? `<span class="sub">${esc(tx('decision.picked', { choice: asked.note }))}</span>` : '';
+  const picked = asked && asked.type === 'decide' && asked.note ? `<span class="sub">${esc(tx('decision.picked', { choice: isolated(asked.note) }))}</span>` : '';
   setHtml('drawer-acts', html + picked + (status ? `<span class="sub">${status}</span>` : '') + answerLine(drawerId));
   markDrawerPick();
 };
@@ -2294,13 +2302,13 @@ const statusAr = (it) => it.kind === 'task' ? (TASK_STATUS_AR[it.status] || it.s
   : it.status === 'done' || it.status === 'skipped' ? tx('status.actionDone') : tx('inbox');
 
 const renderDrawerBody = (it) => {
-  const kindAr = tx('kind')[it.kind] || '';
+  const kindAr = it.isQuestion ? tx('chip.question') : tx('kind')[it.kind] || '';
   $('drawer-meta').innerHTML = `${kindAr} · <span class="en">${esc(it.id)}</span> · ${esc(it.historic ? tx('drawer.old') : statusAr(it))}${it.archived ? ` · ${tx('drawer.archived')}` : ''}`;
-  $('drawer-title').textContent = it.title || it.id;
+  $('drawer-title').innerHTML = ownText(it.title || it.id);
   let html = '';
   const ex = it.explain;
   if (ex && (ex.summary || ex.options.length || ex.recommendation)) {
-    html += `<div class="explain">${section(tx('sec.summary'), ex.summary ? md(ex.summary) : '')}${ex.options.length ? `<h4>${tx('sec.options')}</h4>${ex.options.map((o) => `<div class="opt"><b>${esc(o.label)}</b>${md(o.effect)}</div>`).join('')}` : ''}${ex.recommendation ? `<div class="rec"><b>${tx('sec.recommend')}</b> ${md(ex.recommendation)}</div>` : ''}</div>`;
+    html += `<div class="explain">${section(tx('sec.summary'), ex.summary ? md(ex.summary) : '')}${ex.options.length ? `<h4>${tx('sec.options')}</h4>${ex.options.map((o) => `<div class="opt"><b>${ownText(o.label)}</b>${md(o.effect)}</div>`).join('')}` : ''}${ex.recommendation ? `<div class="rec"><b>${tx('sec.recommend')}</b> ${md(ex.recommendation)}</div>` : ''}</div>`;
   }
   if (it.kind === 'task') {
     html += section(tx('sec.description'), it.description ? md(it.description) : '');
@@ -2759,7 +2767,7 @@ const renderState = (s) => {
   const deferredSuggestions = allSuggestions.filter((x) => x.deferred);
   $('ideas-cnt').textContent = suggestions.length;
 
-  const workerTask = (w) => w.task ? esc(w.task.title)
+  const workerTask = (w) => w.task ? ownText(w.task.title)
     : w.taskId ? `<span class="en">${esc(w.taskId)}</span>${w.branchHolds ? ` <span class="sub" style="display:inline">${tx('worker.branchHolds', { id: `<span class="en">${esc(w.branchHolds)}</span>` })}</span>` : ''}`
     : tx('worker.noTask');
   // The task is the row's title; the second line names the agent in words ("Building TASK-12"); its technical id is the tooltip.
@@ -2779,7 +2787,7 @@ const renderState = (s) => {
     <span class="dot" style="background:${w.active ? 'var(--green)' : w.status === 'failed' ? 'var(--red)' : w.status === 'silent' ? 'var(--amber)' : 'var(--gray)'}"></span>
     <span class="tag ic" style="border-color:${ROLE_COLOR[w.role] || 'var(--line)'};color:${ROLE_COLOR[w.role] || 'var(--text)'}" title="${esc(ROLE[w.role] || w.role)}" role="img" aria-label="${esc(ROLE[w.role] || w.role)}">${ico(ROLE_ICON[w.role] || 'activity')}</span>
     <div class="grow">
-      <div class="title"><span class="t">${w.task || w.taskId || !w.note ? workerTask(w) : esc(w.note)}</span>${modelBadge(w.model)}${workerProgress(w)}</div>
+      <div class="title"><span class="t">${w.task || w.taskId || !w.note ? workerTask(w) : ownText(w.note)}</span>${modelBadge(w.model)}${workerProgress(w)}</div>
       <div class="sub"><span class="lastact" title="${esc(tx('worker.last', { ago: ago(w.lastActivity) }))}" role="img" aria-label="${esc(tx('worker.last', { ago: ago(w.lastActivity) }))}">${ico('clock')}${agoC(w.lastActivity)}</span>${w.changed ? ` · ${txn('worker.changed', w.changed)}` : ''}${w.note && (w.task || w.taskId) ? ` · ${bdi(esc(w.note))}` : ''} · ${agentName(w)}${w.worktrees?.length ? ` · <span class="eic muted">${ico('branch')}</span><span class="en">${esc(w.worktrees.join(', '))}</span>` : ''}</div>
     </div>
     ${workerStatusTag(w.status)}
@@ -2799,11 +2807,11 @@ const renderState = (s) => {
   pops.archive = () => `<h2>${tx('archive')} · ${tx('workers.title')}</h2>` + list(s.archivedWorkers, (w) => `<div class="row">
     ${iconTag(ROLE_ICON[w.role] || 'activity', 'var(--line-2)', ROLE[w.role] || w.role)}
     <div class="grow">
-      <div class="title">${esc(w.task?.title || w.note || agentLabel(w, AGENT_VERBS, ROLE[w.role] || tx('loose.title')))} ${modelBadge(w.model)}</div>
+      <div class="title">${ownText(w.task?.title || w.note || agentLabel(w, AGENT_VERBS, ROLE[w.role] || tx('loose.title')))} ${modelBadge(w.model)}</div>
       <div class="sub">${workerStatusTag(w.status)} ${agoC(w.lastActivity)} · ${agentName(w)}${w.note && w.task ? ` · ${bdi(esc(w.note))}` : ''}</div>
     </div>
   </div>`, tx('archive.agentsEmpty')) + (s.archivedAgentsCount ? `<div class="sub" style="white-space:normal;padding:6px 0">${tx('archive.older', { n: s.archivedAgentsCount })} <span class="en">archive/agents-before-*.json</span></div>` : '') + `<h2 style="margin-top:8px">${tx('archive.cancelled')}</h2>` + list(archivedTasks, (t) => `<div class="row" data-item="${esc(t.id)}" tabindex="0">
-    <div class="grow"><div class="all-title"><span class="en">${esc(t.id)}</span> — ${esc(t.title)}</div>
+    <div class="grow"><div class="all-title"><span class="en">${esc(t.id)}</span> — ${ownText(t.title)}</div>
       <div class="sub">${ago(t.updated_date)}</div></div>
   </div>`, tx('archive.cancelledEmpty'));
 
@@ -2815,7 +2823,7 @@ const renderState = (s) => {
   $('all-tasks-count').textContent = allTasks.length;
   pops['all-tasks'] = () => list(allTasks, (t) => `<div class="row" data-item="${esc(t.id)}" tabindex="0">
     <span class="tag">${TASK_STATUS[shownTaskStatus(t, busyIds)] || esc(t.status)}</span>
-    <div class="grow"><div class="all-title"><span class="en">${esc(t.id)}</span> — ${esc(t.title)}</div>
+    <div class="grow"><div class="all-title"><span class="en">${esc(t.id)}</span> — ${ownText(t.title)}</div>
       <div class="sub">${ago(t.updated_date || t.created_date)}${t.merged === true ? ` · ${tx('tasks.merged')}` : t.merged === false ? ` · ${tx('tasks.notMerged')}` : ''}</div></div>
     ${mergedOpenTag(t)}
     ${checkTag(t.check, t)}
@@ -2834,12 +2842,12 @@ const renderState = (s) => {
   // Inbox: everything waiting on the user — tasks to triage, then decisions, then manual steps.
   const triageRow = (t) => `<div class="row" data-item="${esc(t.id)}" tabindex="0" data-key="${esc('inbox:triage:' + t.id)}">
     <span class="dot" style="background:var(--blue)"></span>
-    <div class="grow"><div class="title">${tx('triage.title', { id: `<span class="en">${esc(t.id)}</span>`, title: bdi(esc(t.title)) })}</div><div class="sub">${tx('triage.sub')} · ${agoI(t.updated_date || t.created_date)}${openStart(t.id) ? '' : t.deferred ? ` · ${tx('deferred.f')}` : reqStatus(t.id)}</div>${openStart(t.id) ? waitLine(openStart(t.id)) : ''}</div>
+    <div class="grow"><div class="title">${tx('triage.title', { id: `<span class="en">${esc(t.id)}</span>`, title: ownText(t.title) })}</div><div class="sub">${tx('triage.sub')} · ${agoI(t.updated_date || t.created_date)}${openStart(t.id) ? '' : t.deferred ? ` · ${tx('deferred.f')}` : reqStatus(t.id)}</div>${openStart(t.id) ? waitLine(openStart(t.id)) : ''}</div>
     ${openStart(t.id) ? '' : t.deferred ? actButton(tx('btn.restore'), 'undefer_task', t.id) : actButton(tx('btn.start'), 'start_task', t.id, null, 'ok') + actButton(tx('btn.defer'), 'defer_task', t.id) + actButton(tx('btn.cancel'), 'cancel_task', t.id, null, 'no')}
   </div>`;
   const decisionRow = (d) => `<div class="row" data-item="${esc(d.id)}" tabindex="0" data-key="${esc('inbox:decision:' + d.id)}">
     <span class="dot" style="background:var(--red)"></span>
-    <div class="grow"><div class="title">${bdi(esc(d.title))}</div><div class="sub"><span class="en">${esc(d.id)}</span> · ${agoI(d.date || d.created_date)}${d.options?.length ? ` · <button type="button" class="more-link" data-open-item>${tx('decision.more')}</button>` : ''}${d.deferred ? ` · ${tx('deferred.m')}` : reqStatus(d.id)}</div></div>
+    <div class="grow"><div class="title">${ownText(d.title)}</div><div class="sub"><span class="en">${esc(d.id)}</span> · ${agoI(d.date || d.created_date)}${d.options?.length ? ` · <button type="button" class="more-link" data-open-item>${tx('decision.more')}</button>` : ''}${d.deferred ? ` · ${tx('deferred.m')}` : reqStatus(d.id)}</div></div>
     ${d.deferred ? actButton(tx('btn.restore'), 'undefer_decision', d.id) : (d.options || []).length >= 2 ? `<div class="opts" role="group" aria-label="${tx('decision.optionsAria')}">${decisionButtons(d.id, d.options, d.combinable)}${actButton(tx('btn.defer'), 'defer_decision', d.id)}</div>` : decisionButtons(d.id, d.options, d.combinable) + actButton(tx('btn.defer'), 'defer_decision', d.id)}
     ${d.deferred ? '' : noteSentLine(d.id) + noteBox(d.id)}
   </div>`;
@@ -2848,7 +2856,7 @@ const renderState = (s) => {
   const stepTags = (u) => `${u.taskDone ? ` · <span class="req stale">${tx('ua.taskDone')}</span>` : ''}${Date.now() - Date.parse(u.createdAt || 0) >= STEP_OLD_MS ? ` · <span class="req stale">${tx('ua.old')}</span>` : ''}`;
   const userRow = (u) => `<div class="row" data-item="${esc(u.id)}" tabindex="0" data-key="${esc('inbox:user:' + u.id)}">
     <span class="dot" style="background:var(--amber)"></span>
-    <div class="grow"><div class="title" title="${esc(u.detail)}">${bdi(esc(u.title))}</div>
+    <div class="grow"><div class="title" title="${esc(u.detail)}">${ownText(u.title)}</div>
       ${u.command ? `<div class="cmd"><code title="${esc(u.command)}">${esc(shownCommand(u.command))}</code><button type="button" class="act copy" data-cmd="${esc(u.command)}">${tx('btn.copy')}</button></div>` : ''}
       ${u.detail && !u.isQuestion ? `<div class="sub"><b>${tx('ua.required')}</b></div>` : ''}
       <div class="sub"${lineDir(u.detail || '')}>${u.detail ? `${bdi(esc(u.detail))} · ` : ''}${agoI(u.createdAt)}${stepTags(u)}${reqStatus(u.id)}</div>
@@ -2864,14 +2872,14 @@ const renderState = (s) => {
   const STEP_PREFIX = /^([^:：]{2,24}?)\s*[:：]\s+(.+)$/;
   const stepRow = (u, shortTitle) => `<div class="row step" data-item="${esc(u.id)}" tabindex="0" data-key="${esc('inbox:user:' + u.id)}">
     <span class="dot" style="background:var(--amber)"></span>
-    <div class="grow"><div class="title">${bdi(esc(shortTitle || u.title))}</div>
+    <div class="grow"><div class="title">${ownText(shortTitle || u.title)}</div>
       <div class="sub"${lineDir(u.detail || '')}>${u.detail ? `${bdi(esc(u.detail))} · ` : ''}${agoI(u.createdAt)}${stepTags(u)}${reqStatus(u.id)}</div>
       ${u.command ? `<div class="cmd"><code title="${esc(u.command)}">${esc(shownCommand(u.command))}</code><button type="button" class="act copy" data-cmd="${esc(u.command)}">${tx('btn.copy')}</button></div>` : ''}</div>
     <div class="acts">${actButton(tx('btn.done'), 'user_done', u.id, null, 'ok')}${u.delegatable === false ? '' : actButton(tx('btn.delegate'), 'delegate_step', u.id)}${actButton(tx('btn.skip'), 'skip_step', u.id, null, 'no')}${actButton(tx('btn.defer'), 'defer_user_action', u.id)}</div>
   </div>`;
   const laterStepRow = (u) => `<div class="row step" data-item="${esc(u.id)}" tabindex="0" data-key="${esc('inbox:user:' + u.id)}">
     <span class="dot" style="background:var(--amber)"></span>
-    <div class="grow"><div class="title">${bdi(esc(u.title))}</div>
+    <div class="grow"><div class="title">${ownText(u.title)}</div>
       <div class="sub"${lineDir(u.detail || '')}>${u.detail ? `${bdi(esc(u.detail))} · ` : ''}${agoI(u.createdAt)} · ${tx('deferred.f')}</div></div>
     <div class="acts">${actButton(tx('btn.restore'), 'undefer_user_action', u.id)}</div>
   </div>`;
@@ -2886,13 +2894,13 @@ const renderState = (s) => {
     if (!key || items.length < 2) return items.map((u) => stepRow(u)).join('');
     const gid = `steps:${key}`;
     const busy = items.filter((u) => isBusy(u.id)).length;
-    return `<details class="grp" data-grp="${esc(gid)}"${grpOpen(gid) ? ' open' : ''}><summary>${esc(key)} (${txn('steps.count', items.length)})${busy ? `<span class="sub">${tx('steps.busy', { n: busy })}</span>` : ''}</summary>${items.map((u) => stepRow(u, u.title.match(STEP_PREFIX)[2])).join('')}</details>`;
+    return `<details class="grp" data-grp="${esc(gid)}"${grpOpen(gid) ? ' open' : ''}><summary>${ownText(key)} (${txn('steps.count', items.length)})${busy ? `<span class="sub">${tx('steps.busy', { n: busy })}</span>` : ''}</summary>${items.map((u) => stepRow(u, u.title.match(STEP_PREFIX)[2])).join('')}</details>`;
   }).join('');
   $('steps-sec').hidden = !steps.length && !deferredUserActions.length;
   setHtml('steps', stepsHtml);
   const suggestionRow = (sg) => `<div class="row" data-item="${esc(sg.id)}" tabindex="0" data-key="${esc('inbox:sugg:' + sg.id)}">
     <span class="dot" style="background:var(--amber)"></span>
-    <div class="grow"><div class="title">${esc(sg.title)}</div>
+    <div class="grow"><div class="title">${ownText(sg.title)}</div>
       <div class="sub">${sg.summary ? `${bdi(esc(sg.summary))} · ` : ''}<span class="en">${esc(sg.id)}</span>${reqStatus(sg.id)}</div></div>
     ${sg.priority ? priorityTag(sg.priority) : ''}
     <div class="acts">${suggestionButtons(sg.id)}</div>
@@ -2902,7 +2910,7 @@ const renderState = (s) => {
   // One combined deferred section (deferred decisions + deferred manual steps) at the bottom of the panel; rows carry their own type chip.
   const chip = (label, cls, html) => html.replace('>', `><span class="rtag ${cls}">${label}</span>`);
   const laterRow = (item, label, cls, restore) => `<div class="row later-row" data-item="${esc(item.id)}" tabindex="0" data-key="${esc('inbox:later:' + item.id)}"><span class="rtag ${cls}">${label}</span><div class="grow title"${lineDir(item.title)}>${esc(item.title)}</div>${actButton(tx('btn.restore'), restore, item.id)}</div>`;
-  const laterRows = [...deferredTasks.map((t) => laterRow(t, tx('chip.task'), 't-task', 'undefer_task')), ...deferredDecisions.map((d) => laterRow(d, tx('chip.decision'), 't-dec', 'undefer_decision')), ...deferredUserActions.map((u) => laterRow(u, tx('chip.step'), 't-step', 'undefer_user_action'))];
+  const laterRows = [...deferredTasks.map((t) => laterRow(t, tx('chip.task'), 't-task', 'undefer_task')), ...deferredDecisions.map((d) => laterRow(d, tx('chip.decision'), 't-dec', 'undefer_decision')), ...deferredUserActions.map((u) => laterRow(u, tx(u.isQuestion ? 'chip.question' : 'chip.step'), 't-step', 'undefer_user_action'))];
   // "in progress": the owner already answered these and the coordinator picked the answer up. Shown apart, collapsed, never counted as
   // waiting. Each row keeps its request line (and the "old, check it" tag when it was picked long ago).
   // "waiting for the coordinator": the owner's clicks that arrived and that the coordinator has not closed yet. Built from the requests
@@ -2912,7 +2920,7 @@ const renderState = (s) => {
   const coordRow = (r) => {
     const card = cardOf(r.target);
     const [label, cls] = (card || r).isQuestion ? [tx('chip.question'), 't-step'] : coordKinds[r.type];
-    return `<div class="row" data-item="${esc(r.target)}" tabindex="0" data-key="${esc('inbox:coord:' + r.target)}"><span class="rtag ${cls}">${label}</span><span class="dot" style="background:var(--amber)"></span><div class="grow"><div class="title">${esc(card?.title || r.title || r.target)}</div><div class="sub"><span class="en">${esc(r.target)}</span>${reqStatus(r.target)}</div></div></div>`;
+    return `<div class="row" data-item="${esc(r.target)}" tabindex="0" data-key="${esc('inbox:coord:' + r.target)}"><span class="rtag ${cls}">${label}</span><span class="dot" style="background:var(--amber)"></span><div class="grow"><div class="title">${ownText(card?.title || r.title || r.target)}</div><div class="sub"><span class="en">${esc(r.target)}</span>${reqStatus(r.target)}</div></div></div>`;
   };
   const coordRequests = [...requestsByTarget.values()].filter((r) => coordKinds[r.type] && openFreshRequest(r, freshness.now, freshness.staleAfterMs));
   const workingRows = coordRequests.map(coordRow);
@@ -3256,7 +3264,7 @@ const opsRow = (r) => {
   const cap = tx('pipe.cap', { n: at + 1, total: labels.length, name: labels[at] });
   return `<div class="row ox-tr${r.state === 'done' ? ' ox-quiet' : ''}${r.state === 'run' ? stallClass(a) : ''}" data-item="${esc(r.id)}" tabindex="0" data-key="${esc(`pipe:${r.id}:${r.step}:${r.state}:${r.waitingOn || ''}`)}" title="${esc(`${r.title}${note ? ` · ${note}` : ''}`)}">
     ${stIcon(st, pipeWhat(r))}<span class="ox-c-id en">${esc(r.id)}</span>
-    <span class="ox-t ids"><span class="ox-id"><span class="en">${esc(r.id)}</span></span>${alsoTasksChip(a)}${waitingOnChip(r)}<bdi${lineDir(r.title)}>${esc(r.title)}</bdi>${r.state === 'run' && a ? stallBadge(a.stall) : ''}</span>
+    <span class="ox-t ids"><span class="ox-id"><span class="en">${esc(r.id)}</span></span>${alsoTasksChip(a)}${waitingOnChip(r)}<bdi${bdiDir(r.title)}>${esc(r.title)}</bdi>${r.state === 'run' && a ? stallBadge(a.stall) : ''}</span>
     <span class="ox-stage">${pctCell(key, p, `${cap} · ${pipeWhat(r)}`)}<span class="ox-bars" title="${esc(`${cap} · ${pipeWhat(r)}${r.staleGate ? ` · ${tx('pipe.staleGateTip', r.staleGate)}` : ''}`)}">${segs(stageStates(r, labels.length), cap)}<span class="sl ${r.state}"><span class="sn">${at + 1}/${labels.length}</span> · ${bdi(esc(p.step || labels[at]))}</span></span></span>
     <span class="ox-who">${who}</span><span class="ox-end">${time}</span>
   </div>${(r.also || []).map((x) => alsoRow(r, x)).join('')}`;
@@ -3313,7 +3321,7 @@ const agentRow = (w) => {
   const p = source(Date.now());
   return `<div class="${w.taskId ? 'row ' : ''}ox-tr${stallClass(w)}"${w.taskId ? ` data-item="${esc(w.taskId)}" tabindex="0"` : ''} data-key="${esc('who:' + w.name)}" title="${esc(`${verb}${w.taskId ? ` ${w.taskId}` : ''}${w.note ? ` · ${w.note}` : ''}`)}">
     ${stIcon('run', WORKER_STATUS.working)}<span class="ox-c-id en">${esc(w.taskId || '')}</span>
-    <span class="ox-t ids">${w.taskId ? `<span class="ox-id"><span class="en">${esc(w.taskId)}</span></span>` : ''}${alsoTasksChip(w)}<bdi${lineDir(w.note || w.task?.title || verb)}>${esc(w.note || w.task?.title || verb)}</bdi>${stallBadge(w.stall)}</span>
+    <span class="ox-t ids">${w.taskId ? `<span class="ox-id"><span class="en">${esc(w.taskId)}</span></span>` : ''}${alsoTasksChip(w)}<bdi${bdiDir(w.note || w.task?.title || verb)}>${esc(w.note || w.task?.title || verb)}</bdi>${stallBadge(w.stall)}</span>
     <span class="ox-stage">${pctCell(key, p, verb)}<span class="ox-bars">${barCell(p, 'run')}<span class="sl" dir="auto">${esc(p.step || verb)}</span></span></span>
     <span class="ox-who">${modelDot(w.model) || hostDot(w.host) || DASH}</span><span class="ox-end">${elapsedCell(w.startedAt, agentUsual(w, lastState?.timing, gates))}</span>
   </div>`;
@@ -3403,7 +3411,7 @@ const renderToday = (s) => {
   const run = (w) => {
     const st = DEPLOY_STATUS[w.status] || 'ok';
     const took = st === 'run' ? `<span class="num tk" data-since="${esc(w.startedAt)}"></span>` : num(fmtClock(Date.parse(w.lastActivity || w.startedAt) - Date.parse(w.startedAt)));
-    return `<div class="${w.taskId ? 'row ' : ''}ox-tr"${w.taskId ? ` data-item="${esc(w.taskId)}" tabindex="0"` : ''} data-key="${esc(`deploy:${w.name}:${w.status}`)}">${stIcon(st, WORKER_STATUS[w.status] || w.status)}<span class="en">${esc(w.name.slice(7))}</span><span class="ox-t ids">${w.taskId ? `<span class="ox-id"><span class="en">${esc(w.taskId)}</span></span>` : ''}<bdi class="m"${lineDir(titleOf(w.taskId) || deployNote(w.note))}>${esc(titleOf(w.taskId) || deployNote(w.note))}</bdi></span><span class="ox-end m" title="${OPS.took}">${took}</span><span class="ox-end m" title="${esc(ago(w.startedAt))}">${num(clock24(w.startedAt) || '—')}</span></div>`;
+    return `<div class="${w.taskId ? 'row ' : ''}ox-tr"${w.taskId ? ` data-item="${esc(w.taskId)}" tabindex="0"` : ''} data-key="${esc(`deploy:${w.name}:${w.status}`)}">${stIcon(st, WORKER_STATUS[w.status] || w.status)}<span class="en">${esc(w.name.slice(7))}</span><span class="ox-t ids">${w.taskId ? `<span class="ox-id"><span class="en">${esc(w.taskId)}</span></span>` : ''}<bdi class="m"${bdiDir(titleOf(w.taskId) || deployNote(w.note))}>${esc(titleOf(w.taskId) || deployNote(w.note))}</bdi></span><span class="ox-end m" title="${OPS.took}">${took}</span><span class="ox-end m" title="${esc(ago(w.startedAt))}">${num(clock24(w.startedAt) || '—')}</span></div>`;
   };
   setHtml('shipped', (dep.release ? `<div class="ox-kv"><span><span class="k">${OPS.release}</span><span class="en">${esc(dep.release)}</span></span>${dep.deployedAt ? `<span><span class="k">${OPS.deployedAt}</span>${num(clock24(dep.deployedAt))}${agoC(dep.deployedAt)}</span>` : ''}</div>` : '')
     + (runs.length ? `<div class="ox-dep">${runs.map(run).join('')}</div>` : '')
@@ -3617,7 +3625,7 @@ const remRow = (row) => {
   const status = tx('remaining.status')[row.status] || tx('tstatus')[row.status] || row.status;
   const reason = remReason(row);
   const icon = row.waitingOn && row.group !== 'owner' ? { name: 'hourglass', cls: 'k-agent' } : { name: REM_GROUP_ICON[row.group], cls: REM_GROUP_CLASS[row.group] };
-  return `<div class="row rem-r ${REM_GROUP_CLASS[row.group]}" role="listitem" data-item="${esc(row.id)}" tabindex="0" data-key="${esc('rem:' + row.id + ':' + row.group)}"><span class="rem-ic ${icon.cls}">${ico(icon.name)}</span><div class="rem-b"><div class="rem-1"><span class="num">${esc(row.id)}</span><span class="rem-t"${lineDir(row.title)}><bdi>${esc(row.title)}</bdi></span></div><div class="rem-2"><span>${esc(status)}</span>${reason ? `<span class="sep" aria-hidden="true"></span><span class="rem-why" title="${esc(reason)}">${esc(reason)}</span>` : ''}</div></div></div>`;
+  return `<div class="row rem-r ${REM_GROUP_CLASS[row.group]}" role="listitem" data-item="${esc(row.id)}" tabindex="0" data-key="${esc('rem:' + row.id + ':' + row.group)}"><span class="rem-ic ${icon.cls}">${ico(icon.name)}</span><div class="rem-b"><div class="rem-1"><span class="num">${esc(row.id)}</span><span class="rem-t"${lineDir(row.title)}><bdi dir="${textDir(row.title)}">${esc(row.title)}</bdi></span></div><div class="rem-2"><span>${esc(status)}</span>${reason ? `<span class="sep" aria-hidden="true"></span><span class="rem-why" title="${esc(reason)}">${esc(reason)}</span>` : ''}</div></div></div>`;
 };
 const remGroups = (rows) => Object.keys(REM_GROUP_ICON).map((group) => {
   const inGroup = rows.filter((row) => row.group === group);
@@ -3677,7 +3685,7 @@ const sinceRow = (item, titles) => {
   const id = item.kind === 'gate' && !item.task ? item.id : item.kind === 'deploy' ? item.note : item.task;
   const took = item.ms === null ? '' : ` · <span class="num">${fmtClock(item.ms)}</span>`;
   const opens = item.task && titles.has(item.task);
-  return `<div class="${opens ? 'row ' : ''}ox-tr"${opens ? ` data-item="${esc(item.task)}" tabindex="0"` : ''} data-key="${esc(`since:${item.kind}:${item.id}`)}" title="${esc(item.note || title)}">${stIcon(SINCE_ICON[item.result] || 'ok', words[item.result] || '')}<span class="since-t"><span class="since-n">${id ? `<span class="en">${esc(id)}</span>` : ''}<span class="since-name" dir="auto">${esc(title)}</span></span><small>${esc(words[item.result] || '')}${took}</small></span>${num(clock24(item.endedAt || item.at), 'm')}</div>`;
+  return `<div class="${opens ? 'row ' : ''}ox-tr"${opens ? ` data-item="${esc(item.task)}" tabindex="0"` : ''} data-key="${esc(`since:${item.kind}:${item.id}`)}" title="${esc(item.note || title)}">${stIcon(SINCE_ICON[item.result] || 'ok', words[item.result] || '')}<span class="since-t"><span class="since-n">${id ? `<span class="en">${esc(id)}</span>` : ''}<span class="since-name" dir="${item.kind === 'gate' || item.kind === 'deploy' ? 'auto' : textDir(title)}">${esc(title)}</span></span><small>${esc(words[item.result] || '')}${took}</small></span>${num(clock24(item.endedAt || item.at), 'm')}</div>`;
 };
 const paintSinceFold = () => {
   $('since-sec').classList.toggle('folded', !sinceOpen);
@@ -3800,7 +3808,7 @@ $('model-legend').title = tx('legend.title');
 const gateTitle = (id) => {
   if (id === 'MAIN') return tx('gate.titleMain');
   const t = (lastState?.tasks || []).find((x) => x.id === id);
-  return t ? tx('gate.titleTask', { title: t.title }) : tx('gate.titleDefault');
+  return t ? tx('gate.titleTask', { title: isolated(t.title) }) : tx('gate.titleDefault');
 };
 // Failed tests are listed by their file's readable name (the server maps it); the file name and test title are in the tooltip.
 // A finished gate's list folds: open for the newest failed gate, closed for older ones, until the owner chooses (kept per gate in this browser).
@@ -4139,14 +4147,14 @@ const schedRowHtml = (d, now = Date.now()) => {
 const schedPickHtml = (line, now, rank = 0) => {
   const reason = schedReason(line, now);
   const title = schedTitle(line);
-  return `<div class="sd-pick${rank === 1 ? ' first' : ''}"><span class="rk">${rank || ''}</span>${ico(SCHED_ACTION_ICON[line.action])}${schedIdTag(line.item)}<span class="t"${lineDir(title)} title="${esc(title)}"><bdi>${esc(title)}</bdi></span><span class="pr ${line.priority}">${tx('sched.priority')[line.priority]}</span><span class="rs" title="${esc(reason)}">${esc(reason)}</span></div>`;
+  return `<div class="sd-pick${rank === 1 ? ' first' : ''}"><span class="rk">${rank || ''}</span>${ico(SCHED_ACTION_ICON[line.action])}${schedIdTag(line.item)}<span class="t"${lineDir(title)} title="${esc(title)}"><bdi dir="${textDir(title)}">${esc(title)}</bdi></span><span class="pr ${line.priority}">${tx('sched.priority')[line.priority]}</span><span class="rs" title="${esc(reason)}">${esc(reason)}</span></div>`;
 };
 const schedWaitHtml = (line) => {
   const reason = schedHold(line.hold);
   // each id is isolated, so a list of ids reads in the page's direction
   const marked = esc(reason).replace(/[\w.-]+/g, (word) => ((line.hold.on || []).includes(word) ? schedIdTag(word) : word));
   const title = schedTitle(line);
-  return `<div class="sd-wait">${ico(SCHED_HOLD_ICON[line.hold.code] || 'pause')}${schedIdTag(line.item)}<span class="t"${lineDir(title)} title="${esc(title)}"><bdi>${esc(title)}</bdi></span><span class="rs" title="${esc(reason)}">${marked}</span></div>`;
+  return `<div class="sd-wait">${ico(SCHED_HOLD_ICON[line.hold.code] || 'pause')}${schedIdTag(line.item)}<span class="t"${lineDir(title)} title="${esc(title)}"><bdi dir="${textDir(title)}">${esc(title)}</bdi></span><span class="rs" title="${esc(reason)}">${marked}</span></div>`;
 };
 const schedFold = (rows) => (rows.length > SCHED_FOLD_AFTER
   ? `${rows.slice(0, SCHED_FOLD_AFTER).join('')}<details class="sd-more" data-fold="waiting"><summary>${ico('chev')}${num(`+${rows.length - SCHED_FOLD_AFTER}`)}</summary>${rows.slice(SCHED_FOLD_AFTER).join('')}</details>`
@@ -4440,7 +4448,8 @@ const renderLayout = (s, c) => {
       if (r.querySelector(':scope > .rtag')) return;
       const sg = (r.dataset.key || '').startsWith('inbox:sugg');
       const triage = (r.dataset.key || '').startsWith('inbox:triage');
-      r.insertAdjacentHTML('afterbegin', `<span class="rtag ${sg ? '' : triage ? 't-task' : cls}">${sg ? tx('chip.suggestion') : triage ? tx('chip.task') : label}</span>`);
+      const word = r.querySelector('.qbox') ? tx('chip.question') : label; // it asks for a typed answer
+      r.insertAdjacentHTML('afterbegin', `<span class="rtag ${sg ? '' : triage ? 't-task' : cls}">${sg ? tx('chip.suggestion') : triage ? tx('chip.task') : word}</span>`);
     });
   });
   const anyRow = !!document.querySelector('#waitbox .row:not(#wait-later .row):not(#wait-working .row):not(#todo .row)');

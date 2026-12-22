@@ -206,7 +206,7 @@ test('usage: the usage command and the monitor_usage tool print the same numbers
   assert.equal(tool.result.isError, undefined);
   assert.deepEqual(JSON.parse(tool.result.content[0].text).models, json.models);
   assert.equal(runScript(s.project, 'usage.js', ['--scan'], { env }).stdout, '');
-  assert.equal(runScript(s.project, 'usage.js', ['--everything'], { env }).status, 1);
+  assert.equal(runScript(s.project, 'usage.js', ['--everything'], { env }).status, 2);
 
   const reset = JSON.parse(runScript(s.project, 'usage.js', ['--reset', '--json'], { env }).stdout);
   assert.equal(reset.models[0].all.messages, 1, 'a reset counts the same transcripts again, once');

@@ -11,7 +11,7 @@ const config = require('./lib/config').loadConfigOrExit('deploy');
 const HISTORY_LIMIT = 30;
 const COMMIT = /^[0-9a-f]{4,40}$/i;
 
-const fail = (message) => { console.error(`deploy: ${message}\nusage: ${cliCommand('deploy <release> <commit> [backupStamp]')}`); process.exit(1); };
+const fail = (message) => { console.error(`deploy: ${message}\nusage: ${cliCommand('deploy <release> <commit> [backupStamp]')}`); process.exit(2); };
 
 const [release, commit, backupStamp = ''] = process.argv.slice(2);
 if (!release) fail('release is required');

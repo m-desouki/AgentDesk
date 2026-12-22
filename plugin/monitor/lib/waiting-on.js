@@ -21,6 +21,10 @@ const taskRefOf = (value) => {
 const TASK_NAMED = /\bTASK-(\d{1,6}(?:\.\d{1,6})*)\b/gi;
 const taskRefs = (text) => [...String(text || '').matchAll(TASK_NAMED)].map((m) => `TASK-${m[1].split('.').map(Number).join('.')}`);
 
+// The tasks a decision asks about. `about` is what its card says (card.js "task": TASK-n, several, or "none"): a task its title
+// only mentions is then not one of them. Without it, every task the title names counts.
+const askedTasksOf = (decision) => (Array.isArray(decision.about) ? decision.about : taskRefs(decision.title));
+
 const listOf = (value) => (Array.isArray(value) ? value : typeof value === 'string' && value ? value.split(',') : []);
 const saysNone = (value) => /^none$/i.test(String(value ?? '').trim());
 
@@ -45,4 +49,4 @@ const waitingOnOf = (input) => waitsOf(input)[0] || '';
 // The fields a row carries: { waitingOn, waitingMore } (waitingMore: how many other open tasks, left out when none), {} for no wait.
 const waitFieldsOf = (waits) => (waits.length ? { waitingOn: waits[0], ...(waits.length > 1 ? { waitingMore: waits.length - 1 } : {}) } : {});
 
-module.exports = { taskRefOf, taskRefs, waitsOf, waitingOnOf, waitFieldsOf, saysNone };
+module.exports = { taskRefOf, taskRefs, askedTasksOf, waitsOf, waitingOnOf, waitFieldsOf, saysNone };

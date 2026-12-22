@@ -26,7 +26,7 @@ Only when the user asks for this session's work to go to another project's monit
 
 **The command.** The plugin's command is `node "${CLAUDE_PLUGIN_ROOT}/cli/agentdesk.js" <command>`, run from the project. There is no `agentdesk` on the PATH: where a project's own notes say `agentdesk <command>`, run this one with the same arguments.
 
-**The sandbox.** Run every command normally first. `start`, `restart`, `stop`, `gate` and `janitor` use `ps`, `lsof` and local ports, which a command sandbox may block. If one is blocked, say what was blocked and let the user approve running that one command outside the sandbox; never work around it. A gate that failed because the sandbox blocked something is not a test result.
+**The sandbox.** Run every command normally first. `start`, `restart`, `stop`, `gate` and `janitor` use `ps`, `lsof` and local ports, which a command sandbox may block. If one is blocked, say in one line what was blocked, then run the same command again outside the sandbox: If Claude Code asks, that answer is the approval, so ask no separate question in chat; never widen it to another command, and never work around it. A gate that failed because the sandbox blocked something is not a test result.
 
 ## At session start, and after every compaction
 - `monitor_status`: check the project name and URL are the ones you expect.
@@ -116,7 +116,7 @@ agent → reviewer → task gate → merge into the main branch → MAIN gate �
 
 ## Cards
 - Before you ask the owner to check or try something, have an agent do it. A card is for what only the owner can decide or do.
-- A choice for the owner is a decision: `monitor_decision_create` with a title, a summary, the options with their effects, and your recommendation. Set `combinable: true` only when the owner may take all the options together; the card then has an "All" button.
+- A choice for the owner is a decision: `monitor_decision_create` with a title, a summary, the options with their effects, and your recommendation. Set `combinable: true` only when the owner may take all the options together; the card then has an "All" button. When the title names a task, set `task` to the tasks the question is about (or `"none"`), or a task it only mentions loses its own start card.
 - A step only the owner can do by hand is a user action: `monitor_user_action_open`. A question that needs a typed answer is a user action with `question: true`.
 - One matter per card, in plain words that can be answered without asking back: what happened, what each option changes, what you recommend and why. No unexplained ids or internal terms; options that look different each get a picture.
 - A question to the owner lives on its card only, opened in the same turn. In chat write one line that names the card (`decision-N` and its title in «…»): no question, no list of the options, no "reply yes", and not the same question in the host app's question box. The owner's click on a decision is the answer: do the work, do not ask again in chat unless it needs typed words.

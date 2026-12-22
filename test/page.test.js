@@ -97,10 +97,10 @@ test('an optimistic click settles the card on the page before the server answers
 });
 
 // ---- A decision with several options: one button per option, in the "waiting on you" row and in the drawer ----
-const buttonsOf = (markup) => [...markup.matchAll(/<button type="button" class="act ([^"]*)" data-type="(\w+)" data-target="([^"]*)"(?: data-choice="(\w+)")?(?: data-note="([^"]*)")?( disabled)?>([^<]*)<\/button>/g)]
+const buttonsOf = (markup) => [...markup.matchAll(/<button type="button" class="act ([^"]*)" data-type="(\w+)" data-target="([^"]*)"(?: data-choice="(\w+)")?(?: data-note="([^"]*)")?( disabled)?>(?:<bdi dir="\w+">)?([^<]*)(?:<\/bdi>)?<\/button>/g)]
   .map(([, cls, type, target, choice, note, , label]) => ({ cls: cls.trim(), type, target, choice: choice || '', note: note || '', label }));
 const escHtml = (text) => String(text).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const decisionButtons = vm.runInNewContext(`${between('/* decision-buttons:begin */', '/* decision-buttons:end */')}; decisionButtons`, { esc: escHtml, isBusy: () => false, I18N: i18n, tx: (key, vars) => i18n.translate('ar', key, vars) });
+const decisionButtons = vm.runInNewContext(`${between('/* line-dir:begin */', '/* line-dir:end */')}\n${between('/* decision-buttons:begin */', '/* decision-buttons:end */')}; decisionButtons`, { esc: escHtml, isBusy: () => false, I18N: i18n, tx: (key, vars) => i18n.translate('ar', key, vars) });
 const { 'btn.approve': APPROVE, 'btn.reject': REJECT } = i18n.strings.ar;
 
 test('a decision with 2+ options gets one button per option: accepted, with the option\'s label as the note; Reject stays', () => {
@@ -121,6 +121,45 @@ test('decision buttons: no options or one option keeps Approve / Reject; an opti
   const markup = decisionButtons('decision-3', ['<b>"x"</b> & y', 'تاني']);
   assert.ok(!markup.includes('<b>'), 'a label is text, never markup');
   assert.match(markup, /data-note="&lt;b&gt;&quot;x&quot;&lt;\/b&gt; &amp; y"/);
+});
+
+test('an option is kept apart with the direction of its own words, on a button and nowhere in the click', () => {
+  const markup = decisionButtons('decision-4', ['الإبقاء على «القديم»', 'Keep "old"', '1.4']);
+  assert.match(markup, /<bdi dir="rtl">الإبقاء على «القديم»<\/bdi><\/button>/);
+  assert.match(markup, /<bdi dir="ltr">Keep &quot;old&quot;<\/bdi><\/button>/);
+  assert.match(markup, /<bdi dir="auto">1\.4<\/bdi><\/button>/);
+  assert.match(markup, /data-note="الإبقاء على «القديم»"/);
+  const script = scriptOf(html);
+  assert.match(script, /<div class="opt"><b>\$\{ownText\(o\.label\)\}<\/b>/);
+  assert.match(script, /tx\('decision\.picked', \{ choice: isolated\(asked\.note\) \}\)/);
+});
+
+test('a title is printed apart with the direction of its own words, in both page directions', () => {
+  for (const rtl of [false, true]) {
+    const make = vm.runInNewContext(`${between('/* line-dir:begin */', '/* line-dir:end */')}; ({ ownText, bdiDir })`, { RTL: rtl, esc: escHtml });
+    assert.equal(make.ownText('TASK-6 اسمه «القديم»'), '<bdi dir="rtl">TASK-6 اسمه «القديم»</bdi>');
+    assert.equal(make.ownText('Keep "old"'), '<bdi dir="ltr">Keep &quot;old&quot;</bdi>');
+    assert.match(make.bdiDir('TASK-6 عربي'), /dir="rtl"/);
+    assert.match(make.bdiDir('Keep "old"'), /dir="ltr"/);
+  }
+  const script = scriptOf(html);
+  assert.match(script, /\$\('drawer-title'\)\.innerHTML = ownText\(it\.title \|\| it\.id\);/);
+  assert.doesNotMatch(script, /(?:\$\{|bdi\()esc\((?:t|d|u|sg|it|card)\??\.title[^)]*\)\)?\}<\/(?:div|span)>/, 'no title printed bare');
+  assert.doesNotMatch(script, /<bdi(?: class="m")?\$\{lineDir\(/, 'a bdi never guesses from the first letter');
+});
+
+test('a card that asks for a typed answer is called a question: in the card list, set aside, in the drawer and in Remaining', () => {
+  const script = scriptOf(html);
+  const tagging = script.slice(script.indexOf("[['decisions', tx('chip.decision')"), script.indexOf('const anyRow = '));
+  for (const [language, question, decision] of [['en', 'Question', 'Decision'], ['ar', 'سؤال', 'قرار']]) {
+    const row = (key, asks) => ({ dataset: { key }, tag: '', querySelector: (selector) => (selector === '.qbox' && asks ? {} : null), insertAdjacentHTML(_at, markup) { this.tag = markup.replace(/<[^>]+>/g, ''); } });
+    const rows = [row('inbox:user:pick-day', true), row('inbox:decision:decision-1', false)];
+    vm.runInNewContext(tagging, { tx: (key) => i18n.translate(language, key), document: { querySelectorAll: (selector) => (selector === '#decisions .row' ? rows : []) } });
+    assert.deepEqual(rows.map((r) => r.tag), [question, decision], language);
+    assert.equal(i18n.plural(language, 'remaining.questions', 1).includes(language === 'en' ? 'question' : 'سؤال'), true);
+  }
+  assert.match(script, /const kindAr = it\.isQuestion \? tx\('chip\.question'\) : tx\('kind'\)\[it\.kind\] \|\| '';/);
+  assert.match(script, /laterRow\(u, tx\(u\.isQuestion \? 'chip\.question' : 'chip\.step'\), 't-step', 'undefer_user_action'\)/);
 });
 
 test('the page wires the option buttons into the inbox row and the drawer, keeps Defer, and opens the details from the row', () => {
@@ -209,7 +248,7 @@ test('decision buttons: no "All" unless the card says its options can be combine
 
 test('decision buttons: "All" sends one accepted click whose note lists every option that is not a no', () => {
   const tx = (language) => (key, vars) => i18n.translate(language, key, vars);
-  const inLanguage = (language) => vm.runInNewContext(`${between('/* decision-buttons:begin */', '/* decision-buttons:end */')}; decisionButtons`, { esc: escHtml, isBusy: () => false, I18N: i18n, tx: tx(language) });
+  const inLanguage = (language) => vm.runInNewContext(`${between('/* line-dir:begin */', '/* line-dir:end */')}\n${between('/* decision-buttons:begin */', '/* decision-buttons:end */')}; decisionButtons`, { esc: escHtml, isBusy: () => false, I18N: i18n, tx: tx(language) });
   const english = buttonsOf(inLanguage('en')('decision-5', ['Charts', ' Exports ', 'Search'], true));
   assert.deepEqual(english.map((b) => b.label), ['Charts', ' Exports ', 'Search', 'All', 'Reject']);
   assert.deepEqual([english[3].type, english[3].target, english[3].choice, english[3].note, english[3].cls], ['decide', 'decision-5', 'accepted', 'All: Charts, Exports, Search', 'pick all']);
@@ -359,7 +398,7 @@ test('issue #3: a finished task waiting on another one shows an hourglass naming
   assert.equal(rowStatusKind({ ...released, waitingOn: 'nonsense' }), 'review', 'only a TASK-n counts');
   const script = scriptOf(html);
   assert.match(script, /const st = rowStatusKind\(r\);/, 'the task row takes its icon from the one rule');
-  assert.match(script, /\$\{waitingOnChip\(r\)\}<bdi\$\{lineDir\(r\.title\)\}>\$\{esc\(r\.title\)\}<\/bdi>/);
+  assert.match(script, /\$\{waitingOnChip\(r\)\}<bdi\$\{bdiDir\(r\.title\)\}>\$\{esc\(r\.title\)\}<\/bdi>/);
   assert.match(script, /:\$\{r\.waitingOn \|\| ''\}`\)\}"/, 'the row is redrawn when what it waits on changes');
   assert.match(script, /const waiting = open\.filter\(\(r\) => rowStatusKind\(r\) === 'wait'\)\.length;/, 'the header\'s pause count leaves out the rows that wait on a task');
 });
@@ -947,7 +986,7 @@ const clickHarness = ({ renderThrows = false, postStatus = 200, state }) => {
     document: { querySelectorAll: () => [] },
     postAction: async ({ clientId, ...body }) => { posts.push(body); clientIds.push(clientId); return { ok: postStatus === 200, status: postStatus, json: async () => ({}) }; },
     setSendError: (target, message) => ctx.sendErrors.set(target, message), clearSendError: (target) => ctx.sendErrors.delete(target),
-    withClientId: (body) => ({ ...body, clientId: `cid-${body.type}-${body.target}` }), clickDone() {}, unsureClicks: new Map(), isAbort: (e) => e?.name === 'AbortError',
+    isolated: (text) => text, withClientId: (body) => ({ ...body, clientId: `cid-${body.type}-${body.target}` }), clickDone() {}, unsureClicks: new Map(), isAbort: (e) => e?.name === 'AbortError',
   };
   // render: what the page does with a state: the hand counts decisions that are not settled, the bulb counts suggestions that are not.
   ctx.render = (raw) => {

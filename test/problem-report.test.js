@@ -7,7 +7,7 @@ const net = require('net');
 const os = require('os');
 const path = require('path');
 const vm = require('vm');
-const { MONITOR_DIR, makeProject, startScript, waitFor } = require('./helpers');
+const { MONITOR_DIR, makeStartedProject: makeProject, startScript, waitFor } = require('./helpers');
 const { readProblems, aboutThisInstall, cleanText, privateWords, parseLine, MAX_MESSAGE } = require('../plugin/monitor/lib/problem-report');
 
 const ROOT_DIR = path.join(__dirname, '..');

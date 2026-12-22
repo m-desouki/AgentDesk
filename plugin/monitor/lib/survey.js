@@ -7,6 +7,7 @@
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
+const { isBranchName } = require('./branch-name');
 const { parseFrontmatter } = require('./frontmatter');
 const { taskRefsOf, taskMergeOf, mergedBranchOf } = require('./task-refs');
 const { redact } = require('./redact');
@@ -51,7 +52,7 @@ const gitSays = (cwd, args) => { try { execFileSync('git', args, { cwd, timeout:
 const mainBranchOf = (repo, configured) => {
   const exists = (name) => Boolean(name) && gitSays(repo, ['rev-parse', '--verify', '--quiet', `${name}^{commit}`]);
   const remoteHead = git(repo, ['symbolic-ref', '--short', '-q', 'refs/remotes/origin/HEAD']);
-  return [configured, 'main', 'master', remoteHead.replace(/^origin\//, ''), remoteHead, git(repo, ['branch', '--show-current'])].find(exists) || '';
+  return [configured, 'main', 'master', remoteHead.replace(/^origin\//, ''), remoteHead, git(repo, ['branch', '--show-current'])].filter(isBranchName).find(exists) || '';
 };
 
 // ---- the backlog ---------------------------------------------------------------------------------------------------------

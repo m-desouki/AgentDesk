@@ -335,7 +335,7 @@ test('monitor_status gives the coordinator the list and logs the read, without t
   assert.equal(down.project, 'temp', 'the rest of the status is there');
   assert.match(runScript(project, 'ready-stats.js').stdout, /Starts that were in the top three\s+no data yet/);
   assert.equal(JSON.parse(runScript(project, 'ready-stats.js', ['--json']).stdout).wrong.of, 1);
-  assert.equal(runScript(project, 'ready-stats.js', ['--days', 'x']).status, 1);
+  assert.equal(runScript(project, 'ready-stats.js', ['--days', 'x']).status, 2);
   assert.match((await mcpCall(project, 'monitor_sched_why', { item: 'TASK-1', code: 'owner' })).error.message, /unknown tool/);
 });
 

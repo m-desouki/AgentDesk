@@ -13,7 +13,8 @@ const { cliCommand } = require('./lib/cli-command');
 const KINDS = ['info', 'done', 'warn', 'need'];
 const MAX_TEXT = 300;
 
-const fail = (msg) => { console.error(`feed: ${msg}`); process.exit(1); };
+// 2: the arguments are wrong, nothing was tried
+const fail = (msg, code = 2) => { console.error(`feed: ${msg}`); process.exit(code); };
 
 const parseArgs = (argv) => {
   const out = { kind: 'info', ref: '', truncate: false, tail: 0, words: [] };
@@ -51,5 +52,5 @@ if (!KINDS.includes(kind)) fail(`kind must be one of ${KINDS.join('|')}`);
 if (ref && !/^[\w.-]{1,64}$/.test(ref)) fail('invalid ref');
 
 const entry = { id: crypto.randomBytes(6).toString('hex'), at: new Date().toISOString(), kind, ref, text };
-try { postFeedEntry(entry); } catch (e) { fail(`could not post (${e.message})`); }
+try { postFeedEntry(entry); } catch (e) { fail(`could not post (${e.message})`, 1); }
 console.log(`feed: posted ${entry.id}`);

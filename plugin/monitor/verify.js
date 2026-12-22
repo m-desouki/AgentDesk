@@ -4,19 +4,19 @@
 // Results are cached by git tree hash (HEAD^{tree}). A clean worktree whose tree already passed
 // is recorded as passed without re-running (e.g. main right after a merge whose tree was gated on the branch).
 // Only passes are cached; a dirty worktree (tracked changes or untracked files) always runs and never writes the cache.
-// Set VERIFY_NO_CACHE=1 to force a run.
+// Set AGENTDESK_GATE_NO_CACHE=1 to force a run.
 // The commit, tree and cache key are read AFTER the locks are held and checked again when the run ends: the record names exactly
 // what was tested. If HEAD moved while the tests ran, the gate fails with a note instead of recording a pass for either commit.
 // Event lines (0.2.2): besides its normal output the gate prints GATE-STEP / GATE-FAIL / GATE-DONE lines (lib/gate-events.js) so Claude
 // Code's Monitor tool can hand each failure to the coordinator while the gate still runs. gate.streamEvents (default true) and
 // --no-stream turn them off; --events-only prints nothing but those lines on stdout (the normal output goes to stderr).
-// A gate that runs longer than gate.timeoutSeconds (default 3600; VERIFY_TIMEOUT_S overrides, 0 = no limit) is stopped and fails.
+// A gate that runs longer than gate.timeoutSeconds (default 3600; AGENTDESK_GATE_TIMEOUT_S overrides, 0 = no limit) is stopped and fails.
 // One gate at a time per gate id and per target checkout (lib/gate-lock.js, lock files in state/locks/). A second gate for the same
-// id or the same checkout waits for the first (VERIFY_LOCK_WAIT_S seconds, default 900; 0 = refuse at once), then looks at the cache
+// id or the same checkout waits for the first (AGENTDESK_GATE_LOCK_WAIT_S seconds, default 900; 0 = refuse at once), then looks at the cache
 // again, so it usually returns the first gate's pass without running. If the wait runs out it exits 1 and leaves the other gate's
 // record and log alone. A lock whose process is gone is taken over.
 // Up to two lanes (gate.lanes in the config). A TASK-n gate runs the lane named by gate.taskLane, the fast one when the
-// project has it; MAIN (and any other id) runs the full lane. VERIFY_LANE=full|fast overrides. A branch without the fast
+// project has it; MAIN (and any other id) runs the full lane. AGENTDESK_GATE_LANE=full|fast overrides. A branch without the fast
 // lane's npm script runs full. The cache is keyed by lane:
 // a full pass is stored under `<tree>:node-N:cmd-<hash>` and also satisfies a fast gate; a fast pass is stored under
 // `<tree>:node-N:cmd-<hash>:fast` and never satisfies a full (MAIN) gate. <hash> is the lane's command (0.2.42).
@@ -27,6 +27,7 @@ const { spawn, spawnSync, execFileSync } = require('child_process');
 const gateLock = require('./lib/gate-lock');
 const gateEstimate = require('./lib/gate-estimate');
 const gateEvents = require('./lib/gate-events');
+const { envValue, envName } = require('./lib/env-names');
 const backgroundJobs = require('./lib/background-jobs');
 const { describePreflight, ensureNodeModules } = require('./lib/gate-preflight');
 const gateSafety = require('./lib/gate-safety');
@@ -45,8 +46,8 @@ const argv = process.argv.slice(2);
 const flags = argv.filter((arg) => arg.startsWith('--'));
 const unknownFlag = flags.find((flag) => !FLAGS.includes(flag));
 const [task, target = config.repo] = argv.filter((arg) => !arg.startsWith('--'));
-if (!task || unknownFlag) { console.error(`${unknownFlag ? `gate: unknown option ${unknownFlag}\n` : ''}usage: ${cliCommand('gate <TASK-n|MAIN> [checkout] [--no-stream | --events-only]')}`); process.exit(1); }
-if (flags.includes('--no-stream') && flags.includes('--events-only')) { console.error('verify: --events-only prints event lines only, so it cannot be combined with --no-stream'); process.exit(1); }
+if (!task || unknownFlag) { console.error(`${unknownFlag ? `gate: unknown option ${unknownFlag}\n` : ''}usage: ${cliCommand('gate <TASK-n|MAIN> [checkout] [--no-stream | --events-only]')}`); process.exit(2); }
+if (flags.includes('--no-stream') && flags.includes('--events-only')) { console.error('verify: --events-only prints event lines only, so it cannot be combined with --no-stream'); process.exit(2); }
 const eventsOnly = flags.includes('--events-only');
 const streamEvents = eventsOnly || (config.gate.streamEvents && !flags.includes('--no-stream'));
 // events-only: stdout is the event stream; everything else the gate says goes to stderr (the Monitor tool keeps stderr in a file)
@@ -56,7 +57,7 @@ const emitEvent = (line) => { if (streamEvents) process.stdout.write(`${line}\n`
 const emitDone = (ok) => emitEvent(`GATE-DONE ${ok ? 'passed' : 'failed'} ${((Date.now() - scriptStart) / 1000).toFixed(1)}`);
 // The id names the log file and the lock file, so it must be a plain name: no path parts, no leading dot.
 const GATE_ID = /^[A-Za-z0-9][\w.-]{0,63}$/;
-if (!GATE_ID.test(task)) { console.error(`verify: invalid gate id ${JSON.stringify(task)} (use TASK-n, MAIN, or letters, digits, dot, dash, underscore)`); process.exit(1); }
+if (!GATE_ID.test(task)) { console.error(`verify: invalid gate id ${JSON.stringify(task)} (use TASK-n, MAIN, or letters, digits, dot, dash, underscore)`); process.exit(2); }
 
 const now = () => new Date().toISOString();
 const record = (entry) => updateJson(FILE, (c) => { c[task] = { task, ...entry }; });
@@ -64,10 +65,10 @@ const record = (entry) => updateJson(FILE, (c) => { c[task] = { task, ...entry }
 fs.mkdirSync(LOGS, { recursive: true });
 
 const isTaskGate = /^TASK-\d+(?:\.\d+)*$/i.test(task);
-const requestedLane = process.env.VERIFY_LANE || (isTaskGate ? config.gate.taskLane : 'full');
-if (!['fast', 'full'].includes(requestedLane)) { console.error(`VERIFY_LANE must be fast or full, not ${requestedLane}`); process.exit(1); }
-const timeoutSeconds = Number(process.env.VERIFY_TIMEOUT_S ?? config.gate.timeoutSeconds);
-if (!Number.isFinite(timeoutSeconds) || timeoutSeconds < 0) { console.error(`VERIFY_TIMEOUT_S must be a number of seconds, not ${process.env.VERIFY_TIMEOUT_S}`); process.exit(1); }
+const requestedLane = envValue('AGENTDESK_GATE_LANE') || (isTaskGate ? config.gate.taskLane : 'full');
+if (!['fast', 'full'].includes(requestedLane)) { console.error(`${envName('AGENTDESK_GATE_LANE')} must be fast or full, not ${requestedLane}`); process.exit(2); }
+const timeoutSeconds = Number(envValue('AGENTDESK_GATE_TIMEOUT_S') ?? config.gate.timeoutSeconds);
+if (!Number.isFinite(timeoutSeconds) || timeoutSeconds < 0) { console.error(`${envName('AGENTDESK_GATE_TIMEOUT_S')} must be a number of seconds, not ${envValue('AGENTDESK_GATE_TIMEOUT_S')}`); process.exit(2); }
 
 // Why there is no commit to record ('' when there is one). Said once, in words; git's own "fatal: ..." lines, one per call, are not shown.
 const noCommitWhy = fs.existsSync(target) ? gitProblem(target) : '';
@@ -101,7 +102,7 @@ const readCheckout = () => {
     commit, tree, clean, lane, laneCommand, fullKey, cacheKey,
     laneLine: `gate lane: ${lane} (${laneCommand})${laneNote}`,
     acceptedKeys: lane === 'fast' ? [cacheKey, fullKey] : [fullKey], // a full pass covers fast, never the reverse
-    cacheable: Boolean(tree) && clean && !process.env.VERIFY_NO_CACHE,
+    cacheable: Boolean(tree) && clean && !envValue('AGENTDESK_GATE_NO_CACHE'),
   };
 };
 
@@ -137,16 +138,16 @@ if (noCommitWhy) console.log(`${task}: ${noCommitWhy}: the tests run, but the re
 exitIfCached(readCheckout());
 
 // Locks, always in the same order (id, then checkout) so two gates can never wait on each other.
-const waitSeconds = Number(process.env.VERIFY_LOCK_WAIT_S ?? 900);
-if (!Number.isFinite(waitSeconds) || waitSeconds < 0) { console.error(`VERIFY_LOCK_WAIT_S must be a number of seconds, not ${process.env.VERIFY_LOCK_WAIT_S}`); process.exit(1); }
+const waitSeconds = Number(envValue('AGENTDESK_GATE_LOCK_WAIT_S') ?? 900);
+if (!Number.isFinite(waitSeconds) || waitSeconds < 0) { console.error(`${envName('AGENTDESK_GATE_LOCK_WAIT_S')} must be a number of seconds, not ${envValue('AGENTDESK_GATE_LOCK_WAIT_S')}`); process.exit(2); }
 const lockDeadline = Date.now() + waitSeconds * 1000;
-// Browser waits (the full lane and the browser lock) have their own budget, VERIFY_BROWSER_WAIT_S (default 2700), counted
+// Browser waits (the full lane and the browser lock) have their own budget, AGENTDESK_GATE_BROWSER_WAIT_S (default 2700), counted
 // from when that wait starts: a task gate may wait out a whole MAIN gate (~10 min plus its load wait), which the id/checkout budget
 // counted from process start did not allow (healthy gates failed "not run: ... browser lock").
-const browserWaitSeconds = Number(process.env.VERIFY_BROWSER_WAIT_S ?? 2700);
-if (!Number.isFinite(browserWaitSeconds) || browserWaitSeconds < 0) { console.error(`VERIFY_BROWSER_WAIT_S must be a number of seconds, not ${process.env.VERIFY_BROWSER_WAIT_S}`); process.exit(1); }
-const LOCK_BUDGET = { deadline: lockDeadline, setting: 'VERIFY_LOCK_WAIT_S' };
-const browserBudget = () => ({ deadline: Date.now() + browserWaitSeconds * 1000, setting: 'VERIFY_BROWSER_WAIT_S' });
+const browserWaitSeconds = Number(envValue('AGENTDESK_GATE_BROWSER_WAIT_S') ?? 2700);
+if (!Number.isFinite(browserWaitSeconds) || browserWaitSeconds < 0) { console.error(`${envName('AGENTDESK_GATE_BROWSER_WAIT_S')} must be a number of seconds, not ${envValue('AGENTDESK_GATE_BROWSER_WAIT_S')}`); process.exit(2); }
+const LOCK_BUDGET = { deadline: lockDeadline, setting: 'AGENTDESK_GATE_LOCK_WAIT_S' };
+const browserBudget = () => ({ deadline: Date.now() + browserWaitSeconds * 1000, setting: 'AGENTDESK_GATE_BROWSER_WAIT_S' });
 const msLeft = (budget) => Math.max(0, budget.deadline - Date.now());
 // A holder in another container or sandbox cannot be checked from here (its pid means nothing), so its lock only goes stale with age.
 const whereHeld = (holder) => (gateLock.pidIsLocal(holder) ? `pid ${holder.pid}` : `pid ${holder.pid} in another container or sandbox`);
@@ -227,16 +228,16 @@ const waitForBrowserShares = (budget) => {
 const keepAwakeLine = gateSafety.keepAwake(process.pid);
 
 // A MAIN gate waits while the machine is busy (at load 40 the MAIN gate took twice as long and slow tests timed out):
-// every VERIFY_LOAD_POLL_S (30) seconds while the 1-minute load average is above VERIFY_LOAD_MAX (10), for at most VERIFY_LOAD_WAIT_S
+// every AGENTDESK_GATE_LOAD_POLL_S (30) seconds while the 1-minute load average is above AGENTDESK_GATE_LOAD_MAX (10), for at most AGENTDESK_GATE_LOAD_WAIT_S
 // (600) seconds, then it runs anyway. The id and checkout locks are already held, so a merge during the wait is still seen by the read below.
 const loadWaitLine = (() => {
   if (task !== 'MAIN') return '';
-  const setting = (name, fallback) => { const value = Number(process.env[name] ?? fallback); return Number.isFinite(value) && value >= 0 ? value : fallback; };
-  const max = setting('VERIFY_LOAD_MAX', 10);
-  const waitS = setting('VERIFY_LOAD_WAIT_S', 600);
+  const setting = (name, fallback) => { const value = Number(envValue(name) ?? fallback); return Number.isFinite(value) && value >= 0 ? value : fallback; };
+  const max = setting('AGENTDESK_GATE_LOAD_MAX', 10);
+  const waitS = setting('AGENTDESK_GATE_LOAD_WAIT_S', 600);
   const result = gateSafety.waitForLoad({
-    max, waitMs: waitS * 1000, pollMs: setting('VERIFY_LOAD_POLL_S', 30) * 1000, sleep: require('./lib/file-lock').sleep,
-    onWait: (load) => { emitEvent('GATE-STEP waiting-for-load'); console.log(`${task}: waiting, load average ${load.toFixed(1)} is above ${max} (checking every ${setting('VERIFY_LOAD_POLL_S', 30)}s, at most ${waitS}s)`); },
+    max, waitMs: waitS * 1000, pollMs: setting('AGENTDESK_GATE_LOAD_POLL_S', 30) * 1000, sleep: require('./lib/file-lock').sleep,
+    onWait: (load) => { emitEvent('GATE-STEP waiting-for-load'); console.log(`${task}: waiting, load average ${load.toFixed(1)} is above ${max} (checking every ${setting('AGENTDESK_GATE_LOAD_POLL_S', 30)}s, at most ${waitS}s)`); },
   });
   const seconds = Math.round(result.waitedMs / 1000);
   if (result.gaveUp) return `load wait: load average ${result.load.toFixed(1)} still above ${max}, ran anyway after ${seconds}s`;
@@ -264,9 +265,9 @@ const reflogAtStart = gateSafety.readReflog(git);
 // Janitor pre-flight: close leftover `next dev` / qa-fixture / headless Chrome that the janitor rules mark CLOSE, so they cannot block this
 // gate (e.g. "Another next dev server is already running"). Rules live in lib/janitor-rules.js; janitor.js never touches a running gate's
 // process tree or a fresh working agent's services. Best effort: any failure is only logged, the gate still runs.
-// VERIFY_NO_PREFLIGHT=1 skips it (tests), and so does a project whose janitor is off.
+// AGENTDESK_GATE_NO_PREFLIGHT=1 skips it (tests), and so does a project whose janitor is off.
 const preflight = () => {
-  if (process.env.VERIFY_NO_PREFLIGHT) return 'janitor pre-flight skipped (VERIFY_NO_PREFLIGHT)';
+  if (envValue('AGENTDESK_GATE_NO_PREFLIGHT')) return 'janitor pre-flight skipped (AGENTDESK_GATE_NO_PREFLIGHT)';
   if (!config.janitor.enabled) return 'janitor pre-flight skipped (janitor.enabled is false)';
   try {
     // a failed janitor says why in the gate log (lib/gate-preflight.js); it used to say only "exit 1" and hid a crash for ten days
@@ -368,7 +369,7 @@ const finish = (status, signal) => {
   if (moved) fs.writeSync(logFd, `not recorded as passed: ${moved}\n`);
   fs.closeSync(logFd);
   const ok = status === 0 && !signal && !moved;
-  const note = timedOut ? `stopped: ran longer than ${timeoutSeconds}s (gate.timeoutSeconds / VERIFY_TIMEOUT_S)` : signal ? `stopped by ${signal}` : moved;
+  const note = timedOut ? `stopped: ran longer than ${timeoutSeconds}s (gate.timeoutSeconds / AGENTDESK_GATE_TIMEOUT_S)` : signal ? `stopped by ${signal}` : moved;
   // a pass is only reusable when the tree was committed and untouched from the first line to the last
   const cached = ok && tested.cacheable && after.clean;
   const dirty = !tested.clean || !after.clean;
@@ -443,7 +444,7 @@ const observeOwnTree = () => {
     require('./lib/janitor-claims').observeTree(STATE, child.pid, { classify: rules.classify, kinds }).catch(() => {});
   } catch { /* best effort */ }
 };
-if (!process.env.VERIFY_NO_PREFLIGHT) {
+if (!envValue('AGENTDESK_GATE_NO_PREFLIGHT')) {
   setTimeout(observeOwnTree, 3000).unref();
   setInterval(observeOwnTree, 10000).unref();
 }

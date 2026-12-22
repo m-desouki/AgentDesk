@@ -50,9 +50,10 @@ const { cliCommand } = require('./lib/cli-command');
 const { alsoTasksOf, tasksOf, worksOn } = require('./lib/agent-tasks');
 const FILE = path.join(loadConfigOrExit('agent').stateDir, 'agents.json');
 
-const usage = (why) => {
+// 2: wrong arguments; 1: they are fine, and the rows do not allow it
+const usage = (why, code = 2) => {
   console.error(`agent: ${why}\nusage: ${cliCommand('agent')} <id> <${ROLES.join('|')}> <${STATUSES.join('|')}> [TASK-n|""] ["note"] [--model ${MODELS.join('|')}] [--progress 0-100] [--step "now doing"] [--expect 1-360] [--waiting-on TASK-n|none] [--verdict pass|changes]\n   or: ${cliCommand('agent')} <id>|--row <rowKey>|--task TASK-n|--agent <agentId>|--match "note words" [--progress 0-100] [--step "now doing"] [--expect 1-360] [--waiting-on TASK-n|none] [--add-task TASK-n]`);
-  process.exit(1);
+  process.exit(code);
 };
 
 const argv = process.argv.slice(2);
@@ -117,7 +118,7 @@ if ((Object.keys(reported).length || expectMin !== undefined || verdict !== unde
   const others = [argv[0], byTask, byAgent, byMatch].filter((value) => value !== undefined).length;
   if (byRow === undefined ? others !== 1 : argv[0] !== undefined) usage('progress needs exactly one of: <id>, --row, --task, --agent, --match (--row may come with --task, --agent or --match, and wins)');
   if (byTask !== undefined && !/^TASK-\d+(?:\.\d+)*$/i.test(byTask)) usage(`invalid --task ${JSON.stringify(byTask)}`);
-  if (!fs.existsSync(FILE)) usage('no agents recorded yet');
+  if (!fs.existsSync(FILE)) usage('no agents recorded yet', 1);
   let said = '', failed = '';
   // a key no row has yet: the agent's launch was not certain when it started, and it is now (hooks/record-agent.js)
   if (byRow !== undefined && !Object.values(JSON.parse(fs.readFileSync(FILE, 'utf8'))).some((a) => a && a.rowKey === byRow)) {
@@ -151,7 +152,7 @@ if ((Object.keys(reported).length || expectMin !== undefined || verdict !== unde
     agents[found[0].id] = withTask(withWaiting(found[0]));
     said = `${found[0].id}:${Object.keys(reported).length ? ` progress ${found[0].progress ?? '-'}${found[0].step ? ` (${found[0].step})` : ''}` : ''}${expectMin !== undefined ? ` expected ${expectMin}m` : ''}${verdict !== undefined ? ` verdict ${verdict}` : ''}${waitingOn !== undefined ? ` ${waitingSaid()}` : ''}${addTask !== undefined ? ` works on ${tasksOf(agents[found[0].id]).join(', ')}` : ''}`;
   });
-  if (failed) usage(failed);
+  if (failed) usage(failed, 1);
   console.log(said);
   process.exit(0);
 }
@@ -197,5 +198,5 @@ updateJson(FILE, (agents) => {
   agents[id] = row;
   line = `${id}: ${role} ${status} ${agents[id].task}${waitingOn !== undefined ? ` ${waitingSaid()}` : ''}`;
 });
-if (refused) usage(refused);
+if (refused) usage(refused, 1);
 console.log(line);

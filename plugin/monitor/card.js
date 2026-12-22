@@ -2,6 +2,8 @@
 // Cards the owner sees on the monitor, and the answers to the owner's button clicks. One JSON argument per call.
 //   card.js decision     '{"title":"…","summary":"…","options":[{"label":"…","effect":"…"}],"combinable":false,"recommend":"…"}'
 //        creates a backlog decision (the "waiting on you" list) and fills its explanation; prints the new id.
+//        "task": "TASK-12" (or "TASK-12, TASK-13", or "none") says which tasks the question is about. Without it every task
+//        the title names counts, and a task labelled needs-decision that is only mentioned has no start card of its own.
 //        "combinable": true only when the owner may take all the options together: the card then has an "All" button
 //   card.js details      '{"id":"decision-12","summary":"…","options":[…],"recommend":"…"}'
 //        (re)writes the explanation of an existing decision / task / draft; a DRAFT-n also needs "title" (draft ids are reused)
@@ -24,6 +26,7 @@ const { closeRequest, RequestError, CLOSING_STATUSES, withLeftOverNote } = requi
 const { latestRequests } = require('./lib/open-requests');
 const { isClosedStatus, decisionFacts, isOfEarlierDecision, isApplied, rememberApplied, answeredStatus } = require('./lib/decisions');
 const { cliCommand } = require('./lib/cli-command');
+const { sessionIdIn } = require('./lib/session-binding');
 const { FINAL_TYPES } = require('./lib/owner-wait');
 const { hiddenCard, deferredIds, DEFERRED_FILES } = require('./lib/card-visibility');
 const config = require('./lib/config').loadConfigOrExit('card');
@@ -35,19 +38,24 @@ const DECISION_ID = /^decision-\d{1,6}$/;
 const MAX_MESSAGE = 300;
 
 class CardInputError extends Error {}
+class CardUsageError extends CardInputError {} // the argument itself is wrong: exit 2, not 1
 
 const stateFile = (name) => path.join(config.stateDir, name);
 const requireText = (input, field) => {
-  if (typeof input[field] !== 'string' || !input[field].trim()) throw new CardInputError(`"${field}" is required`);
+  if (typeof input[field] !== 'string' || !input[field].trim()) throw new CardUsageError(`"${field}" is required`);
   return input[field].trim();
 };
 
+const TASK_LIST = /^(?:none|TASK-\d{1,6}(?:\.\d+)*(?:\s*[,\u060C]\s*TASK-\d{1,6}(?:\.\d+)*)*)$/i;
 const explanationOf = (input) => {
   const options = input.options === undefined ? [] : input.options;
-  if (!Array.isArray(options) || options.some((o) => !o || typeof o.label !== 'string')) throw new CardInputError('"options" must be a list of { label, effect }');
+  if (!Array.isArray(options) || options.some((o) => !o || typeof o.label !== 'string')) throw new CardUsageError('"options" must be a list of { label, effect }');
   for (const option of options) refuseUnknown(option, OPTION_FIELDS, 'an option');
-  if (input.combinable !== undefined && input.combinable !== null && typeof input.combinable !== 'boolean') throw new CardInputError('"combinable" must be true or false');
+  if (input.combinable !== undefined && input.combinable !== null && typeof input.combinable !== 'boolean') throw new CardUsageError('"combinable" must be true or false');
+  const task = input.task === undefined || input.task === null ? '' : String(input.task).trim();
+  if (task && !TASK_LIST.test(task)) throw new CardUsageError('"task" must be TASK-n, several of them with commas, or "none"');
   return {
+    ...(task ? { task: task.toUpperCase() } : {}),
     summary: requireText(input, 'summary'),
     options: options.map((o) => ({ label: o.label, effect: String(o.effect || '') })),
     ...(input.combinable === true ? { combinable: true } : {}),
@@ -56,10 +64,16 @@ const explanationOf = (input) => {
   };
 };
 
-const writeDetails = (id, input) => {
-  if (!ITEM_ID.test(id)) throw new CardInputError(`invalid id ${JSON.stringify(id)}`);
-  if (/^DRAFT-/.test(id) && !input.title) throw new CardInputError('a DRAFT explanation needs "title" (the draft\'s exact title): draft ids are reused');
-  updateJson(stateFile('details.json'), (details) => { details[id] = explanationOf(input); });
+const writeDetails = (id, input, { keepTask = false } = {}) => {
+  if (!ITEM_ID.test(id)) throw new CardUsageError(`invalid id ${JSON.stringify(id)}`);
+  if (/^DRAFT-/.test(id) && !input.title) throw new CardUsageError('a DRAFT explanation needs "title" (the draft\'s exact title): draft ids are reused');
+  const isDecision = DECISION_ID.test(id);
+  if (input.task && !isDecision) throw new CardUsageError('"task" says what a decision is about; it goes on a decision only');
+  updateJson(stateFile('details.json'), (details) => {
+    // a decision's explanation written again keeps what it is about; a new decision starts clean, even on a reused id
+    const task = isDecision && keepTask ? details[id]?.task : undefined;
+    details[id] = { ...(task ? { task } : {}), ...explanationOf(input) };
+  });
 };
 
 // The backlog CLI is the only writer of backlog files.
@@ -74,7 +88,7 @@ const backlog = (args) => {
 // Its output names the new id ("decision-12").
 const createBacklogDecision = (title) => {
   // the title is one argument of the backlog CLI: one that starts with a dash would be read as an option
-  if (title.startsWith('-')) throw new CardInputError('a decision title cannot start with "-" (the backlog CLI would read it as an option); start it with a word');
+  if (title.startsWith('-')) throw new CardUsageError('a decision title cannot start with "-" (the backlog CLI would read it as an option); start it with a word');
   const output = backlog(['decision', 'create', title, '--plain']);
   const id = (/decision-\d+/i.exec(output) || [])[0];
   if (!id) throw new CardInputError(`backlog created the decision but printed no id: ${output.trim().slice(0, 200)}`);
@@ -90,7 +104,7 @@ const taskFileIds = () => {
 };
 const startSuggestion = (input) => {
   const id = requireText(input, 'id').toUpperCase();
-  if (!DRAFT_ID.test(id)) throw new CardInputError(`invalid suggestion id ${JSON.stringify(input.id)} (expected DRAFT-n)`);
+  if (!DRAFT_ID.test(id)) throw new CardUsageError(`invalid suggestion id ${JSON.stringify(input.id)} (expected DRAFT-n)`);
   const title = ((/^Task DRAFT-\d+ - (.*)$/im.exec(backlog(['draft', 'view', id, '--plain'])) || [])[1] || '').trim();
   if (!title) throw new CardInputError(`no draft ${id} (already promoted or archived?)`);
   const expected = typeof input.title === 'string' ? input.title.trim() : '';
@@ -156,8 +170,8 @@ const openedLine = (plain, kind, id, createdAt) => {
 
 // The fields each verb reads. Any other name is refused: a misspelled "options" used to make a card with no choices, without a word.
 const FIELDS = {
-  decision: ['title', 'summary', 'options', 'combinable', 'recommend', 'recommendation'],
-  details: ['id', 'title', 'summary', 'options', 'combinable', 'recommend', 'recommendation'],
+  decision: ['title', 'summary', 'options', 'combinable', 'recommend', 'recommendation', 'task'],
+  details: ['id', 'title', 'summary', 'options', 'combinable', 'recommend', 'recommendation', 'task'],
   'suggestion-start': ['id', 'title'],
   'action-open': ['id', 'title', 'detail', 'command', 'risk', 'question', 'delegatable', 'task'],
   'action-done': ['id'],
@@ -166,7 +180,7 @@ const FIELDS = {
 const OPTION_FIELDS = ['label', 'effect'];
 const refuseUnknown = (input, known, where) => {
   const unknown = Object.keys(input).filter((key) => !known.includes(key));
-  if (unknown.length) throw new CardInputError(`${where} has no field ${unknown.map((key) => JSON.stringify(key.slice(0, 40))).join(', ')}; it has ${known.join(', ')}`);
+  if (unknown.length) throw new CardUsageError(`${where} has no field ${unknown.map((key) => JSON.stringify(key.slice(0, 40))).join(', ')}; it has ${known.join(', ')}`);
 };
 const usageText = () => [
   `usage: ${cliCommand(`card <${Object.keys(VERBS).join('|')}> '<json>'`)}`,
@@ -183,13 +197,13 @@ const VERBS = {
     return openedLine(`decision ${id} created with its explanation`, 'decision', id);
   },
   details: (input) => {
-    writeDetails(requireText(input, 'id'), input);
+    writeDetails(requireText(input, 'id'), input, { keepTask: true });
     return `details saved for ${input.id}`;
   },
   'suggestion-start': startSuggestion,
   'action-open': (input) => {
     const id = requireText(input, 'id');
-    if (!USER_ACTION_ID.test(id) || /^(task|decision|draft)-/i.test(id)) throw new CardInputError(`invalid user-action id ${JSON.stringify(id)}`);
+    if (!USER_ACTION_ID.test(id) || /^(task|decision|draft)-/i.test(id)) throw new CardUsageError(`invalid user-action id ${JSON.stringify(id)}`);
     const title = requireText(input, 'title');
     let createdAt = '';
     let wasOpen = false;
@@ -215,12 +229,13 @@ const VERBS = {
   },
   'request-close': (input) => {
     const id = requireText(input, 'id');
-    if (!REQUEST_ID.test(id)) throw new CardInputError(`invalid request id ${JSON.stringify(id)}`);
-    if (!CLOSING_STATUSES.includes(input.status)) throw new CardInputError(`"status" must be one of ${CLOSING_STATUSES.join(', ')}`);
+    if (!REQUEST_ID.test(id)) throw new CardUsageError(`invalid request id ${JSON.stringify(id)}`);
+    if (!CLOSING_STATUSES.includes(input.status)) throw new CardUsageError(`"status" must be one of ${CLOSING_STATUSES.join(', ')}`);
     const message = String(input.message || '');
-    if ([...message].length > MAX_MESSAGE) throw new CardInputError(`"message" is over ${MAX_MESSAGE} characters`);
+    if ([...message].length > MAX_MESSAGE) throw new CardUsageError(`"message" is over ${MAX_MESSAGE} characters`);
     // who answers: the session id when the harness gives one, so a second session sees who already picked it
-    const by = typeof input.by === 'string' && input.by.trim() ? input.by.trim().slice(0, 64) : String(process.env.CLAUDE_SESSION_ID || '').slice(0, 64);
+    // CLAUDE_CODE_SESSION_ID is what Claude Code sets; CLAUDE_SESSION_ID, read here before, is kept behind it
+    const by = typeof input.by === 'string' && input.by.trim() ? input.by.trim().slice(0, 64) : (sessionIdIn() || String(process.env.CLAUDE_SESSION_ID || '')).slice(0, 64);
     let note;
     try { note = closeRequest(stateFile('requests.jsonl'), { id, status: input.status, message, by }).note; }
     catch (e) { if (e instanceof RequestError) throw new CardInputError(e.message); throw e; }
@@ -230,10 +245,10 @@ const VERBS = {
 
 const main = () => {
   const [verb, json] = process.argv.slice(2);
-  if (!VERBS[verb]) throw new CardInputError(usageText());
+  if (!VERBS[verb]) throw new CardUsageError(usageText());
   let input;
-  try { input = JSON.parse(json || ''); } catch { throw new CardInputError('the argument must be one JSON object'); }
-  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new CardInputError('the argument must be one JSON object');
+  try { input = JSON.parse(json || ''); } catch { throw new CardUsageError('the argument must be one JSON object'); }
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new CardUsageError('the argument must be one JSON object');
   refuseUnknown(input, FIELDS[verb], `card ${verb}`);
   console.log(`card: ${VERBS[verb](input)}`);
 };
@@ -242,5 +257,5 @@ try { main(); }
 catch (e) {
   if (!(e instanceof CardInputError)) throw e;
   console.error(`card: ${e.message}`);
-  process.exit(1);
+  process.exit(e instanceof CardUsageError ? 2 : 1);
 }

@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const net = require('net');
 const path = require('path');
-const { PLUGIN_DIR, git, makeProject, runScript, startScript, readJson, waitFor, tmpDir } = require('./helpers');
+const { PLUGIN_DIR, git, makeStartedProject: makeProject, runScript, startScript, readJson, waitFor, tmpDir } = require('./helpers');
 
 const MONITOR_DIR = path.join(PLUGIN_DIR, 'monitor');
 const HOOK = path.join(PLUGIN_DIR, 'hooks', 'record-agent.js');

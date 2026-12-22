@@ -40,6 +40,7 @@ test('the page says the status in its own words, with the option', () => {
   const say = vm.runInNewContext(`${code}; decisionStatusText`, { DECISION_STATUS_AR: i18n.translate('en', 'dstatus') });
   assert.deepEqual(['accepted', 'Accepted: Blue: dark', 'proposed', 'accepted in chat', ''].map((status) => say(status)), ['Approved', 'Approved: Blue: dark', 'Waiting for your decision', 'accepted in chat', '']);
   assert.equal(say('accepted in chat', ''), '');
+  assert.equal(say('accepted: الإبقاء على «القديم»'), 'Approved: \u2068الإبقاء على «القديم»\u2069', 'an Arabic option is kept apart');
 });
 
 // As Backlog.md 1.55 writes them: quoted when the text has ": ", and folded over several lines when it is longer than one.
@@ -119,4 +120,13 @@ test('an old click never answers a new decision with the same id, and a real cli
   assert.equal((await click()).decisionDate, '2099-01-01 10:00');
   assert.equal((await decision()).open, false);
   assert.match(fs.readFileSync(file, 'utf8'), /^status: .*accepted: Blue/m);
+});
+
+test('a quoted value folded over several lines loses both quotes; one that never closes stays as written', () => {
+  const front = (lines) => parseFrontmatter(`---\n${lines}\n---\n`);
+  assert.deepEqual(front('title: "Which colour\n  for the header?"\nstatus: proposed'), { title: 'Which colour for the header?', status: 'proposed' });
+  assert.equal(front("title: 'It''s two\n  lines'").title, "It's two lines");
+  assert.equal(front('title: "a\\\n  b\n\n  c \\"d\\""').title, 'ab\nc "d"');
+  assert.deepEqual(front('labels:\n  - "a\n    b"\n  - c').labels, ['a b', 'c']);
+  assert.deepEqual(front('title: "never closed\n  x\nid: x'), { title: '"never closed', id: 'x' });
 });

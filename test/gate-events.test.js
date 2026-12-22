@@ -91,8 +91,8 @@ test('GE9: a passing gate ends with GATE-DONE passed; a cached pass says so; bad
   assert.match(first.stdout.trim().split('\n').pop(), /^GATE-DONE passed \d+\.\d$/);
   const second = runScript(project, 'verify.js', ['MAIN', '--events-only'], { env: GATE_ENV });
   assert.match(second.stdout, /GATE-STEP cached\nGATE-DONE passed/);
-  assert.equal(runScript(project, 'verify.js', ['MAIN', '--bogus'], { env: GATE_ENV }).status, 1);
-  assert.equal(runScript(project, 'verify.js', ['MAIN', '--no-stream', '--events-only'], { env: GATE_ENV }).status, 1);
+  assert.equal(runScript(project, 'verify.js', ['MAIN', '--bogus'], { env: GATE_ENV }).status, 2);
+  assert.equal(runScript(project, 'verify.js', ['MAIN', '--no-stream', '--events-only'], { env: GATE_ENV }).status, 2);
 });
 
 test('GE10: gate.streamEvents must be true or false', () => {

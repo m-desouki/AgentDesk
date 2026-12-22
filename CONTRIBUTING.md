@@ -17,7 +17,7 @@ npm test
 claude plugin validate plugin
 ```
 
-Needs Node.js 20 or later and git. There is nothing to install. The tests start real servers on free ports and use `ps` and `git`. If you run them through Claude Code and its sandbox blocks that, approve running them outside it. One test needs the `backlog` command and is skipped without it.
+Needs Node.js 20 or later and git. There is nothing to install. The tests start real servers on free ports and use `ps` and `git`. If you run them through Claude Code and its sandbox blocks that, approve running them outside it. A few tests need the `backlog` command or a Chrome, and are skipped, with the reason, without it.
 
 To look at the page while you work:
 
@@ -46,7 +46,7 @@ then run the two lines it prints. The page file and the dictionary are read on e
 ## Pull requests
 
 - One change per pull request, with a description of what the owner or the coordinator will see differently.
-- `npm test` and `claude plugin validate plugin` pass.
+- `npm test` and `claude plugin validate plugin` pass. GitHub runs `npm test` on Linux and macOS (`.github/workflows/test.yml`).
 - Docs updated when behaviour, a config key, a command or a tool changes: `README.md`, `docs/GUIDE.md`, `docs/REFERENCE.md`, their Arabic versions (`README.ar.md`, `docs/ar/`), and a line in `CHANGELOG.md`. What the plugin does on a user's machine (a hook, a file, a program, a network use) is listed in full in one place, `plugin/README.md`: change it there.
 - Commit messages: a short subject that says what changed for the user, then why.
 
@@ -74,3 +74,13 @@ On a scratch project (a new folder, a free port, a Backlog.md backlog), with the
 2. Update the version in `package.json`, `plugin/.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json` (the MCP server reads it from `plugin.json`), and add the section to `CHANGELOG.md`.
 3. `npm test`, `claude plugin validate plugin --profile directory --strict`.
 4. If the public repository is published from a clean copy, run `scripts/export-clean.sh` and check its output.
+5. After the push to `main`, wait until the tests pass on GitHub for that commit. They run after the push, so a failure is fixed in a new version, and the failed one is not released.
+6. Make the release. Only a maintainer with write access to the repository does this, and it is public at once. The tag is the version with a `v` (`v1.0.0`), on the commit of `main` that brought that version in (the full 40-character hash). Run this in a checkout that has that version's `CHANGELOG.md`:
+
+```
+node scripts/release-notes.js 1.0.0 > release-notes.tmp && \
+gh release create v1.0.0 --repo m-desouki/AgentDesk --target <full commit hash> --title "AgentDesk 1.0.0" --notes-file release-notes.tmp
+rm release-notes.tmp
+```
+
+`gh` creates the tag with the release. Do not move or reuse a tag that is already public.

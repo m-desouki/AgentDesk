@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const net = require('net');
 const path = require('path');
-const { PLUGIN_DIR, makeProject, runScript, startScript, readJson, waitFor } = require('./helpers');
+const { PLUGIN_DIR, makeStartedProject: makeProject, runScript, startScript, readJson, waitFor } = require('./helpers');
 
 const HOOK = path.join(PLUGIN_DIR, 'hooks', 'session-guard.js');
 const fire = (project, event, { env = {} } = {}) => {
@@ -991,6 +991,36 @@ test('a sentence that explains a feature asks for nothing; the same words asked 
   ];
   for (const line of quiet) assert.deepEqual(ownerAsksOf(line), [], line);
   for (const line of asks) assert.notEqual(ownerAsksOf(line).length, 0, line);
+});
+
+test('a question to the owner is caught beside an explanation and with more text after it; other questions inside a line are not', () => {
+  const asks = [
+    'الدليل بيقول إنه قد يحتاج موافقتك، فهل توافق على النشر؟',
+    'هل توافق على النشر؟',
+    'هل توافق على النشر؟ الباقي كله جاهز.',
+    'الدليل بيقول إنه قد يحتاج موافقتك، فهل توافق على النشر؟ الباقي جاهز.',
+    'الدليل بيقول إنه قد يحتاج موافقتك، فمحتاج موافقتك على النشر.',
+    'Do you approve the release? Everything else is ready.',
+    'The checks passed. Shall I push now? The branch is clean.',
+    'تحب أنشر دلوقتي؟ كل الفحوص نجحت.',
+  ];
+  const quiet = [
+    'ليه فشل؟ البورت كان مشغول.',
+    'Why did it fail? The port was taken.',
+    'What happens on a second click? It is refused.',
+    'Is it documented? In the guide, under Cards.',
+    'Should I restart the server? No: it reloads by itself.',
+    'هل أعمل نسخة قبلها؟ لا، النسخة بتتعمل لوحدها.',
+    'الكارت بيسأل «هل توافق على النشر؟» وبعدين يستنى.',
+    'The coordinator asks "shall I deploy?" before every release.',
+    'The `Do you agree?` label is gone. The button says Approve.',
+    'الدليل بيقول إنه قد يحتاج موافقتك.',
+    'The page now explains why a task waits. It shows who it waits on.',
+    'فمفيش حاجة مطلوبة منك.',
+    'اتدمج، فمش محتاج موافقتك.',
+  ];
+  for (const line of asks) assert.equal(stopWith(stepProject(), `All good.\n${line}`)?.decision, 'block', line);
+  for (const line of quiet) assert.equal(stopWith(stepProject(), `All good.\n${line}`), null, line);
 });
 
 test('an Arabic order word that is also a noun is an order only when what follows makes it one', () => {

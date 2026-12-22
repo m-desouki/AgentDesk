@@ -7,6 +7,7 @@
 //   while the 1-minute load average is above a limit, then runs anyway.
 // Every probe is passed in, so the rules are tested without a Mac, a repo or a busy machine.
 const os = require('os');
+const { envValue } = require('./env-names');
 
 // systemd-inhibit holds its lock while the command it was given runs. That command is `cat` on a pipe from this process: the pipe closes
 // when this process ends, however it ends, so `cat` ends and the lock goes with it. Many Linux machines have no systemd (a container),
@@ -30,10 +31,10 @@ const keepLinuxAwake = ({ env, spawn, spawnSync }) => {
 };
 
 // Keep the machine awake while `pid` (this process) lives: `caffeinate` on macOS, `systemd-inhibit` on Linux where it works. Returns a
-// line for the gate log; never throws (a gate must not fail over sleep prevention). VERIFY_NO_CAFFEINATE turns both off.
+// line for the gate log; never throws (a gate must not fail over sleep prevention). AGENTDESK_GATE_NO_CAFFEINATE turns both off.
 const keepAwake = (pid, { platform = process.platform, env = process.env, spawn = require('child_process').spawn, spawnSync = require('child_process').spawnSync } = {}) => {
   if (platform !== 'darwin' && platform !== 'linux') return 'keep awake: neither macOS nor Linux, nothing to do';
-  if (env.VERIFY_NO_CAFFEINATE) return 'keep awake: off (VERIFY_NO_CAFFEINATE)';
+  if (envValue('AGENTDESK_GATE_NO_CAFFEINATE', env)) return 'keep awake: off (AGENTDESK_GATE_NO_CAFFEINATE)';
   if (platform === 'linux') {
     try { return keepLinuxAwake({ env, spawn, spawnSync }); }
     catch (error) { return `keep awake: could not start systemd-inhibit (${error.message})`; }
@@ -48,10 +49,10 @@ const keepAwake = (pid, { platform = process.platform, env = process.env, spawn 
 
 // Run the gate's test commands at background priority so the Mac stays usable while a gate runs. macOS: `taskpolicy -b`
 // (background QoS: low CPU/IO priority; children, Chrome and Next included, inherit it). Elsewhere: `nice -n 10`.
-// OPT-IN for now (its cost on timing tests is unmeasured): only VERIFY_BACKGROUND_QOS=1|true|on|yes turns it on. Returns { command, args, line }: spawn(command, args). Never throws.
+// OPT-IN for now (its cost on timing tests is unmeasured): only AGENTDESK_GATE_BACKGROUND_QOS=1|true|on|yes turns it on. Returns { command, args, line }: spawn(command, args). Never throws.
 const TASKPOLICY = '/usr/sbin/taskpolicy';
 const backgroundPriority = (command, args, { platform = process.platform, env = process.env, exists = (file) => require('fs').existsSync(file) } = {}) => {
-  if (!/^(1|true|on|yes)$/i.test(String(env.VERIFY_BACKGROUND_QOS || '').trim())) return { command, args, line: 'priority: normal (background priority is opt-in: VERIFY_BACKGROUND_QOS=1)' };
+  if (!/^(1|true|on|yes)$/i.test(String(envValue('AGENTDESK_GATE_BACKGROUND_QOS', env) || '').trim())) return { command, args, line: 'priority: normal (background priority is opt-in: AGENTDESK_GATE_BACKGROUND_QOS=1)' };
   if (platform === 'darwin' && exists(TASKPOLICY)) return { command: TASKPOLICY, args: ['-b', command, ...args], line: 'priority: background (taskpolicy -b)' };
   if (platform !== 'win32') return { command: 'nice', args: ['-n', '10', command, ...args], line: 'priority: nice -n 10' };
   return { command, args, line: 'priority: normal (no taskpolicy or nice here)' };

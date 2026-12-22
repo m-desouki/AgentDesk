@@ -5,7 +5,7 @@
 //   OPEN_TYPES   settled while the request is open (pending/picked) and not stale; the card then leaves or changes on its own
 //   other types (to_decision, merge_task...) move a card between lists: the owner is still the one to act, so they never settle
 const { timeOf } = require('./backlog-time');
-const { taskRefs } = require('./waiting-on');
+const { askedTasksOf } = require('./waiting-on');
 const FINAL_TYPES = new Set(['decide', 'user_done', 'delegate_step', 'skip_step', 'accept_suggestion', 'dismiss_suggestion']);
 const OPEN_TYPES = new Set(['start_task', 'cancel_task']);
 
@@ -24,7 +24,7 @@ const clickedBefore = (request, openedAt) => Date.parse(request.createdAt || '')
 
 // A To Do task labelled needs-decision has a start card of its own ("Start TASK-6?"), but not while a decision card asks the same thing.
 // Returns Map(TASK id -> why it has none), which the server puts on the task as `asked`:
-//   'open'      an open decision names the task in its title (a deferred one too: the owner set the question aside)
+//   'open'      an open decision asks about the task (askedTasksOf, lib/waiting-on.js; a deferred one too: the owner set it aside)
 //   'answered'  the owner answered it, and the coordinator has not closed that click yet: it acts on the answer. When the click is closed,
 //               or gets stale, and the task still has the label, its start card comes back: the task is never left without a reason.
 const askedByDecision = ({ decisions = [], requestsByTarget = new Map(), now = Date.now(), staleAfterMs }) => {
@@ -33,7 +33,7 @@ const askedByDecision = ({ decisions = [], requestsByTarget = new Map(), now = D
     const click = requestsByTarget.get(decision.id);
     const answered = Boolean(click) && click.type === 'decide' && isOpenFresh(click, now, staleAfterMs);
     if (decision.open === false && !answered) continue;
-    for (const id of taskRefs(decision.title)) if (asked.get(id) !== 'open') asked.set(id, answered ? 'answered' : 'open');
+    for (const id of askedTasksOf(decision)) if (asked.get(id) !== 'open') asked.set(id, answered ? 'answered' : 'open');
   }
   return asked;
 };

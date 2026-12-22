@@ -35,8 +35,8 @@ test('the text of a slash command gives the very command its permission rule all
 
 test('the allow rules init prints: the monitor\'s own tools, and the one exact command that waits for clicks', () => {
   const { allowRules, CLI_FILE } = require('../plugin/monitor/lib/cli-command');
-  const installed = '/Users/you/.claude/plugins/cache/agentdesk-local/agentdesk/<version>/cli/agentdesk.js';
-  assert.deepEqual(allowRules(installed), ['mcp__plugin_agentdesk_monitor__*', 'Bash(node "/Users/you/.claude/plugins/cache/agentdesk-local/agentdesk/<version>/cli/agentdesk.js" watch --once)']);
+  const installed = '/Users/you/.claude/plugins/cache/agentdesk/agentdesk/<version>/cli/agentdesk.js';
+  assert.deepEqual(allowRules(installed), ['mcp__plugin_agentdesk_monitor__*', 'Bash(node "/Users/you/.claude/plugins/cache/agentdesk/agentdesk/<version>/cli/agentdesk.js" watch --once)']);
   assert.equal(allowRules()[1], `Bash(${CLI.replace('${CLAUDE_PLUGIN_ROOT}', PLUGIN_DIR)} watch --once)`, 'this copy, by its exact path');
   for (const rule of allowRules().filter((one) => one.startsWith('Bash('))) assert.ok(!rule.includes('*'), 'a star in a Bash rule also matches other commands');
   assert.equal(CLI_FILE, path.join(PLUGIN_DIR, 'cli', 'agentdesk.js'));
@@ -71,10 +71,11 @@ test('no bin folder (claude.ai and Cowork do not install a plugin that has one),
 });
 
 test('nothing tells Claude to leave the sandbox before trying: the user approves it when something is blocked', () => {
-  for (const file of ['commands/start.md', 'commands/stop.md', 'skills/coordinator/SKILL.md']) {
+  for (const file of ['commands/init.md', 'commands/start.md', 'commands/stop.md', 'skills/coordinator/SKILL.md']) {
     const text = fs.readFileSync(path.join(PLUGIN_DIR, file), 'utf8');
     assert.doesNotMatch(text, /run (?:it|them|this)[^.]* outside the sandbox/i, file);
-    assert.match(text, /let (?:them|the user) approve running (?:this|that) one command outside the sandbox/, file);
+    assert.match(text, /run the same command again outside the sandbox/, file);
+    assert.match(text, /ask no separate question in chat/, file);
   }
 });
 

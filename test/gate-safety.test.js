@@ -14,7 +14,7 @@ test('backgroundPriority: off unless VERIFY_BACKGROUND_QOS is 1/true/on/yes; the
   for (const env of [{}, { VERIFY_BACKGROUND_QOS: '' }, { VERIFY_BACKGROUND_QOS: '0' }, { VERIFY_BACKGROUND_QOS: 'off' }, { VERIFY_BACKGROUND_QOS: 'maybe' }]) {
     const plain = safety.backgroundPriority('npm', ['test'], { platform: 'darwin', env, exists: has });
     assert.deepEqual([plain.command, ...plain.args], ['npm', 'test'], JSON.stringify(env));
-    assert.match(plain.line, /priority: normal .*opt-in: VERIFY_BACKGROUND_QOS=1/);
+    assert.match(plain.line, /priority: normal .*opt-in: AGENTDESK_GATE_BACKGROUND_QOS=1/);
   }
   for (const value of ['1', 'true', 'ON', 'Yes']) {
     const mac = safety.backgroundPriority('npm', ['run', 'verify'], { platform: 'darwin', env: { VERIFY_BACKGROUND_QOS: value }, exists: has });

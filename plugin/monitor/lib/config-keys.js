@@ -14,6 +14,7 @@ const KNOWN = {
   janitor: { enabled: 1, unscopedKinds: 1, mainCheckoutGateOnly: 1, fixtureScripts: 1, nextLauncherScripts: 1, plumbingScripts: 1, disposableIgnored: 1 },
   requests: { staleAfterHours: 1 },
   ownerSteps: { enabled: 1, verbs: 1, skipVerbs: 1 },
+  closingCheck: { enabled: 1, verbs: 1, skipVerbs: 1 },
   dispatchReminder: SWITCH, coordinatorReminders: SWITCH, net: SWITCH,
   usage: { enabled: 1, pricesFile: 1 },
   scheduler: { mode: 1, maxHeavy: 1, loadStart: 1 },

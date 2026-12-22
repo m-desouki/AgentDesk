@@ -4,14 +4,16 @@
 // script started inside a sub-folder still lands on its own project and never on another one. A linked git worktree
 // belongs to the project of its main checkout: the search continues there, so a config file that is committed (and so
 // copied into every worktree) never splits the project's state.
-// MONITOR_CONFIG=<file> names the file explicitly (shims, test instances); only then may the file set "root" or point
+// AGENTDESK_CONFIG=<file> (before: MONITOR_CONFIG, still read) names the file explicitly (shims, test instances); only then may the file set "root" or point
 // its folders outside the project root.
 // A session the user bound to another project's monitor (lib/session-binding.js) uses that one, whatever folder it is in.
 // No outside dependencies.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { isBranchName } = require('./branch-name');
 const { cliCommand } = require('./cli-command');
+const { envValue } = require('./env-names');
 const { unknownKeys } = require('./config-keys');
 const { BindingError, bindingUnknown, readBinding, sessionIdIn } = require('./session-binding');
 
@@ -73,12 +75,12 @@ const findConfigFile = (startDir) => {
 };
 
 // Where the config comes from.
-//   CLI scripts: MONITOR_CONFIG, else the working directory, else CLAUDE_PROJECT_DIR.
+//   CLI scripts: AGENTDESK_CONFIG, else the working directory, else CLAUDE_PROJECT_DIR.
 //   Hooks (forHook): the session's project folder first (CLAUDE_PROJECT_DIR), then the event's cwd, so a session whose cwd wandered
-//   into another monitored project still records into its own. MONITOR_CONFIG is ignored there (a shell that still has it
+//   into another monitored project still records into its own. AGENTDESK_CONFIG is ignored there (a shell that still has it
 //   exported would send every session's agents to that one project) unless AGENTDESK_HOOKS_USE_MONITOR_CONFIG=1 allows it
 //   (the old name DOCKSTRATOR_HOOKS_USE_MONITOR_CONFIG is still read).
-//   Both: a MONITOR_CONFIG that counts comes first, then the monitor the session is bound to, then the folders. session: the id from the
+//   Both: a AGENTDESK_CONFIG that counts comes first, then the monitor the session is bound to, then the folders. session: the id from the
 //   hook's event, or the one the MCP server worked out; a script reads it from its environment. A binding that cannot be followed is an
 //   error (code BINDING): falling back to the folder's monitor would mix two projects without a word.
 const bindingOf = ({ env = process.env, session = sessionIdIn(env) }) => {
@@ -87,7 +89,8 @@ const bindingOf = ({ env = process.env, session = sessionIdIn(env) }) => {
 };
 const locateConfigFile = ({ cwd = process.cwd(), env = process.env, forHook = false, session, ignoreBinding = false } = {}) => {
   const envConfigAllowed = !forHook || [env.AGENTDESK_HOOKS_USE_MONITOR_CONFIG, env.DOCKSTRATOR_HOOKS_USE_MONITOR_CONFIG].includes('1');
-  if (env.MONITOR_CONFIG && envConfigAllowed) return { file: path.resolve(env.MONITOR_CONFIG), explicit: true };
+  const named = envValue('AGENTDESK_CONFIG', env);
+  if (named && envConfigAllowed) return { file: path.resolve(named), explicit: true };
   const binding = ignoreBinding ? null : bindingOf({ env, session });
   if (binding && binding.config) {
     if (!fs.existsSync(binding.config)) throw new MonitorConfigError(`the monitor this session is bound to is gone: ${binding.config} does not exist`, 'BINDING');
@@ -197,8 +200,8 @@ const isTooWideRoot = (root) => root === path.parse(root).root || root === path.
 
 // ownerSteps: false, true, or { enabled, verbs: { ar, en }, skipVerbs: { ar, en } }. "verbs" are added to the built-in step verbs,
 // "skipVerbs" are removed from them. A wrong shape is an error, never a silently disabled or widened check.
-const ownerStepsOf = (value, file) => {
-  const fail = (what) => { throw new MonitorConfigError(`${file}: "ownerSteps${what}`); };
+const ownerStepsOf = (value, file, key) => {
+  const fail = (what) => { throw new MonitorConfigError(`${file}: "${key}${what}`); };
   if (value === undefined || typeof value === 'boolean') return { enabled: value !== false, verbs: {}, skipVerbs: {} };
   if (!value || typeof value !== 'object' || Array.isArray(value)) fail('" must be true, false or an object');
   if (value.enabled !== undefined && typeof value.enabled !== 'boolean') fail('.enabled" must be true or false');
@@ -210,6 +213,13 @@ const ownerStepsOf = (value, file) => {
     return Object.fromEntries(Object.entries(lists).map(([language, words]) => [language, words.map((word) => word.trim())]));
   };
   return { enabled: value.enabled !== false, verbs: wordLists(value.verbs, 'verbs'), skipVerbs: wordLists(value.skipVerbs, 'skipVerbs') };
+};
+
+// It goes to git as an argument, so it must be a branch name (lib/branch-name.js); anything that is not text means `main`, as before.
+const mainBranchNameOf = (value, file) => {
+  if (typeof value !== 'string' || !value) return 'main';
+  if (!isBranchName(value)) throw new MonitorConfigError(`${file}: "mainBranch" must be the name of a git branch (not starting with "-", no spaces)`);
+  return value;
 };
 
 // dispatchReminder, coordinatorReminders: true, false, or { enabled }.
@@ -291,15 +301,15 @@ const schedulerOf = (value, file) => {
 
 const normalize = (raw, file, explicit) => {
   if (typeof raw.name !== 'string' || !raw.name.trim()) throw new MonitorConfigError(`${file}: "name" is required`);
-  if (raw.root !== undefined && !explicit) throw new MonitorConfigError(`${file}: "root" is only allowed in a file named by MONITOR_CONFIG; a project config's root is its own folder`);
+  if (raw.root !== undefined && !explicit) throw new MonitorConfigError(`${file}: "root" is only allowed in a file named by AGENTDESK_CONFIG; a project config's root is its own folder`);
   const root = raw.root ? path.resolve(raw.root) : path.dirname(path.dirname(file));
   if (isTooWideRoot(root)) throw new MonitorConfigError(`${file}: the project root would be ${root}; a monitor project cannot be the home folder or the disk root (everything below would belong to it)`);
   // A project file may only point inside its own root: a cloned repo's config must not be able to make the hooks write, or the
-  // server read, anywhere else. A file named by MONITOR_CONFIG is the user's own choice and is not limited.
+  // server read, anywhere else. A file named by AGENTDESK_CONFIG is the user's own choice and is not limited.
   const confined = (field, target) => {
-    if (!explicit && !isInside(root, target)) throw new MonitorConfigError(`${file}: "${field}" points outside the project root (${target}); that is only allowed in a file named by MONITOR_CONFIG`);
+    if (!explicit && !isInside(root, target)) throw new MonitorConfigError(`${file}: "${field}" points outside the project root (${target}); that is only allowed in a file named by AGENTDESK_CONFIG`);
     // the written path can be inside while a symlink on the way (one a cloned repository brought along) leads out
-    if (!explicit && leadsOutside(root, target)) throw new MonitorConfigError(`${file}: "${field}" (${target}) leads outside the project root through a symlink; that is only allowed in a file named by MONITOR_CONFIG`);
+    if (!explicit && leadsOutside(root, target)) throw new MonitorConfigError(`${file}: "${field}" (${target}) leads outside the project root through a symlink; that is only allowed in a file named by AGENTDESK_CONFIG`);
     return target;
   };
   const confinedStore = (field, target) => {
@@ -335,7 +345,7 @@ const normalize = (raw, file, explicit) => {
     repo,
     backlogDir: confined('backlogDir', path.resolve(repo, typeof raw.backlogDir === 'string' && raw.backlogDir ? raw.backlogDir : 'backlog')),
     worktreesDir: confined('worktreesDir', inRoot(raw.worktreesDir, 'worktrees')),
-    mainBranch: typeof raw.mainBranch === 'string' && raw.mainBranch ? raw.mainBranch : 'main',
+    mainBranch: mainBranchNameOf(raw.mainBranch, file),
     stateDir,
     archiveDir: confinedStore('archiveDir', inRoot(raw.archiveDir, path.join(path.relative(root, path.dirname(stateDir)) || '.', 'archive'))),
     // host names whose mention in a job's command marks it as running on the server (the Linux icon)
@@ -377,7 +387,8 @@ const normalize = (raw, file, explicit) => {
     requests: { staleAfterHours: staleAfterHours(raw.requests?.staleAfterHours, file) },
     // the session guard's "step asked of the owner with no card" check (lib/owner-steps.js); false, or { "enabled": false }, turns it off.
     // "verbs" ({ ar, en }) are added to the built-in step verbs, "skipVerbs" are removed from them
-    ownerSteps: ownerStepsOf(raw.ownerSteps, file),
+    // also written "closingCheck", which wins
+    ownerSteps: [ownerStepsOf(raw.ownerSteps, file, 'ownerSteps'), ...(raw.closingCheck === undefined ? [] : [ownerStepsOf(raw.closingCheck, file, 'closingCheck')])].pop(),
     // the reminder to a main session that edits project files itself (lib/direct-edit.js); false, or { "enabled": false }, turns it off
     dispatchReminder: switchOf(raw.dispatchReminder, file, 'dispatchReminder'),
     // the reminders about task statuses, a shared git stash and new kinds of hook errors (hooks/session-guard.js); false turns them off
@@ -448,7 +459,7 @@ const bindingHint = (error) => (error.code === 'BINDING' ? `. ${require('./cli-c
 // When a sandbox hides the records, a bound session's command would act on its folder's monitor without a word. On stderr, so that what
 // a command prints for a program stays as it is. `start`, `stop`, `status` and `bind` say it in their own output.
 const sayBindingUnknown = (scriptName) => {
-  const unknown = process.env.MONITOR_CONFIG ? '' : bindingUnknown(sessionIdIn());
+  const unknown = envValue('AGENTDESK_CONFIG') ? '' : bindingUnknown(sessionIdIn());
   if (unknown) console.error(`${scriptName}: ${unknown}`);
 };
 const loadConfigOrExit = (scriptName) => {

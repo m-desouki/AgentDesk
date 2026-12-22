@@ -81,7 +81,7 @@ const NARRATED = /\b(?:prints?|printed|shows?|says?|displays?|outputs?|reads?|lo
 const EXPLAINED = new RegExp(`${START}(?:ال)?(?:شرح|دليل|رساله|نص|تعليمات|وثائق|صفحه|تلميح)${END}(?: (?:بقي|بقت))? (?:ب?[يت](?:قول|وضح|ذكر|شرح))${END}[^.,:;\\u060C\\u061B]{0,40}${START}(?:ممكن|قد|ربما) [يت]حتاج (?:الي )?(?:رايك|قرارك|موافقتك|اختيارك|مراجعتك|تاكيدك)${END}`, 'gu');
 // The owner is waited on: "waiting for your approval", "TASK-7 needs your decision", "type «ship 1.4»".
 const WAITS = anyOf(
-  `${START}و?(?:مستني|مستنيه|مستنيين|منتظر|منتظره|بانتظار|في انتظار|بستني|محتاج|محتاجه|محتاجين|يحتاج|تحتاج|فاضل|فاضله|باقي|يلزم|لسه)${END}[^.]{0,40}${START}(?:منك|ردك|رايك|قرارك|موافقتك|اختيارك|مراجعتك|تاكيدك|كلمتك)${END}`,
+  `${START}[وف]?(?:مستني|مستنيه|مستنيين|منتظر|منتظره|بانتظار|في انتظار|بستني|محتاج|محتاجه|محتاجين|يحتاج|تحتاج|فاضل|فاضله|باقي|يلزم|لسه)${END}[^.]{0,40}${START}(?:منك|ردك|رايك|قرارك|موافقتك|اختيارك|مراجعتك|تاكيدك|كلمتك)${END}`,
   `${START}(?:و?مستني|و?بانتظار|و?منتظر)${END}[^.]{0,6}«`,
   `${START}(?:اكتب|اكتبلي|رد ب|قول(?! (?:كان|ال(?!جمله|عباره|كلمه)))|قولي|قوللي)${END}[^.«]{0,30}«`,
   `\\b(?:waiting (?:for|on)|awaiting|pending) (?:you[.,]|your ${OWED}${OWED_END})`,
@@ -108,10 +108,10 @@ const LATER = anyOf(
 const NO_AND = '(?:(?! and |\\sو)[^.])';
 const DENIED = anyOf(
   `${START}مش ه(?!${NO_AND}*\\sو)`,
-  `${START}و?(?:مفيش|ليس|لا يوجد|بدون)${END}${NOT_THE_REST}[^.]{0,25}(?:مطلوب|منك|محتاج)`,
-  `${START}و?مش${END}${NOT_THE_REST}${NO_AND}{0,25}(?:مطلوب|منك|محتاج)`,
-  `${START}و?(?:مفيش|مافيش|ليس|لا يوجد|لا شيء|غير)${END}${NOT_THE_REST}[^.]{0,40}${START}منك${END}`,
-  `${START}و?(?:مش|لا)${END}${NOT_THE_REST}${NO_AND}{0,40}${START}منك${END}`,
+  `${START}[وف]?(?:مفيش|ليس|لا يوجد|بدون)${END}${NOT_THE_REST}[^.]{0,25}(?:مطلوب|منك|محتاج)`,
+  `${START}[وف]?مش${END}${NOT_THE_REST}${NO_AND}{0,25}(?:مطلوب|منك|محتاج)`,
+  `${START}[وف]?(?:مفيش|مافيش|ليس|لا يوجد|لا شيء|غير)${END}${NOT_THE_REST}[^.]{0,40}${START}منك${END}`,
+  `${START}[وف]?(?:مش|لا)${END}${NOT_THE_REST}${NO_AND}{0,40}${START}منك${END}`,
   `\\b(?:no|none)\\b${NOT_THE_REST}[^.,;:]{0,40}\\b(?:needed|required|expected|wanted) (?:from|of|by) you\\b`,
   `\\b(?:nothing|no longer)\\b${NOT_THE_REST}[^.]{0,60}\\b(?:need|wait|ask|you)`,
   `\\bnot\\b${NOT_THE_REST}${NO_AND}{0,60}\\b(?:need|wait|ask|you)`);
@@ -147,7 +147,11 @@ const WAITS_FOR_ANSWER = /^(?:i(?:ll| will) wait|waiting\b|let me know|tell me|y
 const CHOICE_TITLE = /^\W*which\b|\s(?:or)\s|(?<!\p{L})(?:انهي|ولا)(?!\p{L})/u;
 const TELLS_OF_THE_PAST = /\b(?:changed|was|were|did|got|failed|broke)\b|(?<!\p{L})(?:اتغير|كان|كانت|حصل)(?!\p{L})/u;
 
+// A question with more text after it is taken as asked of the owner only when it matches ASKS_THE_OWNER and is not answered
+// at once: "Should I restart it? No: it reloads by itself."
+const ANSWERED_AT_ONCE = /^(?:yes|no|نعم|لا|ايوه)\s*(?:[.,:\u060C]|\s[-\u2013\u2014]\s)/u;
+
 // The phrase the owner is told to type.
 const TYPE_PHRASE = /(?:اكتب|اكتبلي|رد ب|قولي|مستني|type|reply|answer|respond|say)[^«"\u201c]{0,30}[«"\u201c]([^»"\u201d]+)[»"\u201d]/u;
 
-module.exports = { NOUN_VERBS, NEWS_VERBS, REFLEXIVE_ORDERS, NEW_SUBJECT, DUE_TO, LATER, DENIED, CLAUSE_MARK, PART_MARK, LEFT_FOR_LATER, ASKS_THE_OWNER, WAITS_FOR_ANSWER, CHOICE_TITLE, TELLS_OF_THE_PAST, NARRATED, EXPLAINED, WAITS, OWED_HEAD, OFFERS, COORDINATOR_WAITS, HOW_TO_VERBS, TYPE_PHRASE, STEP_VERBS, LEAD_IN_WORDS, LEAD_IN_PHRASES, CONDITION_WORDS, SUGGESTION_WORDS, OWN_ACTION_WORDS, FIRST_PERSON_WORDS, SKIP_PHRASES, STATUS_WORDS, STATUS_SECOND_WORDS, NARRATION_CUES, RAW_NARRATION_CUE, DETERMINERS, SHELL_TAGS, NO_STEP_MARKER };
+module.exports = { NOUN_VERBS, NEWS_VERBS, REFLEXIVE_ORDERS, NEW_SUBJECT, DUE_TO, LATER, DENIED, CLAUSE_MARK, PART_MARK, LEFT_FOR_LATER, ASKS_THE_OWNER, WAITS_FOR_ANSWER, ANSWERED_AT_ONCE, CHOICE_TITLE, TELLS_OF_THE_PAST, NARRATED, EXPLAINED, WAITS, OWED_HEAD, OFFERS, COORDINATOR_WAITS, HOW_TO_VERBS, TYPE_PHRASE, STEP_VERBS, LEAD_IN_WORDS, LEAD_IN_PHRASES, CONDITION_WORDS, SUGGESTION_WORDS, OWN_ACTION_WORDS, FIRST_PERSON_WORDS, SKIP_PHRASES, STATUS_WORDS, STATUS_SECOND_WORDS, NARRATION_CUES, RAW_NARRATION_CUE, DETERMINERS, SHELL_TAGS, NO_STEP_MARKER };

@@ -9,8 +9,13 @@ const path = require('path');
 const { loadConfig, loadConfigIfPresent, otherMonitors, bindingHint, MonitorConfigError } = require('./lib/config');
 const { sessionIdIn, sessionFile, bindingUnknown, writeBinding, noteProcess } = require('./lib/session-binding');
 const { cliCommand, shownPath } = require('./lib/cli-command');
+const { envValue, envName } = require('./lib/env-names');
+const EXIT = require('./lib/exit-codes');
+const { isFileError, fileErrorText } = require('./lib/file-error');
 
-class BindInputError extends Error {}
+class BindInputError extends Error {
+  constructor(message, exitCode = EXIT.FAILED) { super(message); this.exitCode = exitCode; }
+}
 
 const nameOf = (config) => `"${String(config.name).replace(/\s+/g, ' ')}" (${shownPath(config.root)}, http://127.0.0.1:${config.port})`;
 
@@ -22,7 +27,7 @@ const requireSession = () => {
 
 const save = (session, target) => {
   // where the session's folder is: only a guess when the command was run from elsewhere, so the janitor (lib/bound-agents.js) treats this project's own as unknown
-  const folder = (() => { try { return loadConfigIfPresent({ session, ignoreBinding: true, env: { ...process.env, MONITOR_CONFIG: '' } }); } catch { return null; } })();
+  const folder = (() => { try { return loadConfigIfPresent({ session, ignoreBinding: true, env: { ...process.env, AGENTDESK_CONFIG: '', MONITOR_CONFIG: '' } }); } catch { return null; } })();
   try { writeBinding(session, target, process.env, folder ? folder.file : ''); }
   catch (e) {
     if (['EPERM', 'EACCES', 'EROFS'].includes(e.code)) throw new BindInputError(`this command writes one small file under ~/.agentdesk, outside the project, and ${sessionFile(session)} could not be written (${e.code}); nothing was changed. If the command sandbox blocked it, ask the user to approve running this one command outside the sandbox.`);
@@ -46,9 +51,9 @@ const changedLines = (session, config) => {
 
 const bind = (folder) => {
   const session = requireSession();
-  if (process.env.MONITOR_CONFIG) throw new BindInputError(`MONITOR_CONFIG is set here (${process.env.MONITOR_CONFIG}) and wins over a binding in every command. Remove it from this command, or from the environment, first.`);
+  if (envValue('AGENTDESK_CONFIG')) throw new BindInputError(`${envName('AGENTDESK_CONFIG')} is set here (${envValue('AGENTDESK_CONFIG')}) and wins over a binding in every command. Remove it from this command, or from the environment, first.`);
   const dir = path.resolve(folder);
-  if (!fs.existsSync(dir)) throw new BindInputError(`${dir} does not exist`);
+  if (!fs.existsSync(dir)) throw new BindInputError(`${dir} does not exist`, EXIT.USAGE);
   const config = loadConfig({ cwd: dir, env: {} });
   save(session, config);
   console.log([
@@ -81,10 +86,11 @@ const unbind = () => {
 
 const [verb, ...args] = process.argv.slice(2);
 try {
-  if (args.length > 1 || (verb === 'unbind' && args.length) || (args[0] || '').startsWith('-')) throw new BindInputError(`usage: ${cliCommand('bind [project folder]')}, or ${cliCommand('unbind')}`);
+  if (args.length > 1 || (verb === 'unbind' && args.length) || (args[0] || '').startsWith('-')) throw new BindInputError(`usage: ${cliCommand('bind [project folder]')}, or ${cliCommand('unbind')}`, EXIT.USAGE);
   if (verb === 'unbind') unbind(); else if (args.length) bind(args[0]); else show();
 } catch (e) {
+  if (isFileError(e)) { console.error(`agentdesk: ${fileErrorText(e)}`); process.exit(EXIT.FAILED); }
   if (!(e instanceof BindInputError) && !(e instanceof MonitorConfigError)) throw e;
   console.error(`agentdesk: ${e.message}${bindingHint(e)}`);
-  process.exit(1);
+  process.exit(e instanceof BindInputError ? e.exitCode : EXIT.USAGE); // else no config, or a broken one
 }

@@ -8,7 +8,7 @@ const http = require('http');
 const net = require('net');
 const path = require('path');
 const { spawn, execFileSync } = require('child_process');
-const { makeProject, runScript, tmpDir, git, readJson, waitFor, sleep, PLUGIN_DIR } = require('./helpers');
+const { makeProject, runScript, tmpDir, git, readJson, waitFor, sleep, PLUGIN_DIR, aloneDir } = require('./helpers');
 const rules = require('../plugin/monitor/lib/janitor-rules');
 const fileLock = require('../plugin/monitor/lib/file-lock');
 const gateLock = require('../plugin/monitor/lib/gate-lock');
@@ -187,10 +187,10 @@ test('stop and restart fail, and say why, when ps is missing or blocked; the ser
         assert.match(out.stderr, /janitor: NOT stopped/);
         assert.match(out.stderr, why);
         assert.doesNotMatch(out.stdout + out.stderr, /<stateDir>|server: ready/);
-        assert.ok(out.stderr.includes(path.join(project.stateDir, 'run', 'janitor.json')), 'the real file is named');
+        assert.doesNotMatch(out.stderr, /by hand|delete/i, 'a process that only cannot be looked at is not to be stopped');
         if (verb === 'restart') assert.match(out.stderr, /not restarted: the old server is still the one that serves/);
       }
-      assert.match(runScript(project, 'control.js', ['status'], { env: { PATH } }).stdout, why);
+      assert.match(runScript(project, 'control.js', ['status'], { env: { PATH } }).stdout, /`ps` is not installed|cannot be checked from here: run `status` again outside the command sandbox/);
     }
     assert.equal(readJson(path.join(project.stateDir, 'run', 'server.json')).pid, before);
   } finally {
@@ -201,7 +201,7 @@ test('stop and restart fail, and say why, when ps is missing or blocked; the ser
 
 test('the janitor names a missing ps or lsof in one line', needsPs, () => {
   const project = makeProject({ withGit: true, config: { language: 'en' } });
-  const noPs = runScript(project, 'janitor.js', [], { env: { PATH: pathWith(['git', 'lsof']) } });
+  const noPs = runScript(project, 'janitor.js', [], { env: { PATH: pathWith(['git'], { lsof: 'exit 0' }) } });
   assert.equal(noPs.status, 1);
   assert.match(noPs.stderr, /^janitor: `ps` is not installed[^\n]*\n$/);
   const noLsof = runScript(project, 'janitor.js', [], { env: { PATH: pathWith(['git', 'ps']) } });
@@ -233,7 +233,7 @@ test('no git, no repository, no commit: one line each from init, start and the g
     assert.doesNotMatch(gate.stdout + gate.stderr, /fatal:/);
   }
   for (const [env, why] of [[{ PATH: noGitPath }, /note: `git` is not installed/], [{}, /note: .* is not a git repository/]]) {
-    const root = tmpDir();
+    const root = aloneDir();
     const init = runScript({ root }, 'control.js', ['init', '--name', 'x', '--port', String(await freePort())], { env });
     assert.equal(init.status, 0, init.stderr);
     assert.match(init.stdout, why);

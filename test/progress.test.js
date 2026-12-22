@@ -36,7 +36,7 @@ test('agent.js --progress: only progress and step change on the row, found by id
     [['nobody', '--progress', '5'], /no agent row matches/], [['--task', 'TASK-99', '--progress', '5'], /no agent row matches/], [['--match', 'the', '--progress', '5'], /2 working rows match/],
     [['--progress', '5'], /exactly one of/], [['exec-1', '--task', 'TASK-7', '--progress', '5'], /exactly one of/], [['exec-1', 'executor', 'working', '--task', 'TASK-7'], /only go with --progress/]]) {
     const refused = runScript(project, 'agent.js', args);
-    assert.equal(refused.status, 1, args.join(' '));
+    assert.equal(refused.status, /no agent row|rows match/.test(refused.stderr.split('\n')[0]) ? 1 : 2, args.join(' '));
     assert.match(refused.stderr, message, args.join(' '));
   }
   assert.equal(JSON.stringify(agentsOf(project)), snapshot);
@@ -115,7 +115,7 @@ test('issue #2: agent.js --expect sets the run\'s expected time through the same
   const snapshot = JSON.stringify(agentsOf(project));
   for (const value of ['0', '361', '4.5', '-5', 'soon', '1e2']) {
     const refused = runScript(project, 'agent.js', ['exec-9', '--expect', value]);
-    assert.equal(refused.status, 1, value);
+    assert.equal(refused.status, 2, value);
     assert.match(refused.stderr, /invalid --expect/, value);
   }
   assert.match(runScript(project, 'agent.js', ['--expect', '30']).stderr, /exactly one of/);
@@ -181,7 +181,7 @@ test('issue #3: agent.js --waiting-on goes on a finished row without moving upda
   const snapshot = JSON.stringify(agentsOf(project));
   for (const value of ['9', 'TASK-', 'DRAFT-3', 'decision-4', 'TASK-9; rm', 'soon']) {
     const refused = runScript(project, 'agent.js', ['exec-12', '--waiting-on', value]);
-    assert.equal(refused.status, 1, value);
+    assert.equal(refused.status, 2, value);
     assert.match(refused.stderr, /invalid --waiting-on/, value);
   }
   assert.match(runScript(project, 'agent.js', ['exec-12', '--waiting-on', 'TASK-12']).stderr, /does not wait on itself/);

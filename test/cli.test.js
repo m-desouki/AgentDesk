@@ -21,7 +21,7 @@ test('0.2.1 feed: an over-long text is refused with how much too long it is, or 
   const project = makeProject();
   const long = 'ك'.repeat(310);
   const refused = runScript(project, 'feed.js', [long]);
-  assert.equal(refused.status, 1);
+  assert.equal(refused.status, 2);
   assert.match(refused.stderr, /310 characters, 10 over the feed's limit of 300: nothing was posted.*--truncate/);
   assert.equal(runScript(project, 'feed.js', ['--truncate', '--', long]).status, 0);
   const [entry] = feedOf(project);
@@ -32,7 +32,7 @@ test('0.2.1 feed: an over-long text is refused with how much too long it is, or 
 test('L7 card: a decision title that starts with a dash is refused before the backlog CLI sees it', () => {
   const project = makeProject();
   const result = runScript(project, 'card.js', ['decision', JSON.stringify({ title: '--help', summary: 's' })]);
-  assert.equal(result.status, 1);
+  assert.equal(result.status, 2);
   assert.match(result.stderr, /cannot start with "-"/);
 });
 
@@ -64,7 +64,7 @@ test('card suggestion-start: the draft becomes a task in one step and is gone fr
   const again = runScript(project, 'card.js', ['suggestion-start', JSON.stringify({ id: firstId })]);
   assert.equal(again.status, 1);
   assert.match(again.stderr, /no draft /);
-  assert.equal(runScript(project, 'card.js', ['suggestion-start', JSON.stringify({ id: 'TASK-1' })]).status, 1);
+  assert.equal(runScript(project, 'card.js', ['suggestion-start', JSON.stringify({ id: 'TASK-1' })]).status, 2);
   assert.equal(names('tasks').length, 2);
 });
 
@@ -100,7 +100,7 @@ test('the CLI runs by its path from any folder of the project, and names that pa
   const posted = spawnSync(process.execPath, [CLI_FILE, 'feed', 'posted by path'], { cwd: path.join(project.root, 'src', 'deep'), encoding: 'utf8', env: projectEnv(project) });
   assert.equal(posted.status, 0, posted.stderr);
   assert.equal(feedOf(project).at(-1).text, 'posted by path');
-  assert.equal(spawnSync(process.execPath, [CLI_FILE, 'no-such-command'], { encoding: 'utf8' }).status, 1);
+  assert.equal(spawnSync(process.execPath, [CLI_FILE, 'no-such-command'], { encoding: 'utf8' }).status, 2);
 });
 
 test('cliCommand: what a hook or a script prints runs as it is, also from a plugin folder with a space, a quote or a dollar in its name', () => {

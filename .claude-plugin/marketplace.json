@@ -1,5 +1,5 @@
 {
-  "name": "agentdesk-local",
+  "name": "agentdesk",
   "owner": {
     "name": "Mohamed Desouki",
     "email": "eng.mohameddesouki@gmail.com"
@@ -10,7 +10,7 @@
       "source": "./plugin",
       "displayName": "AgentDesk",
       "description": "A local page that shows what your Claude Code agents are doing and what is waiting for you. Records subagents automatically, shows test gates and deploys, and gives you cards to answer. Also stops leftover processes and removes merged worktrees of the project. Does nothing in a project until you run /agentdesk:init there. macOS and Linux, needs Node.js 20 or later.",
-      "version": "0.2.53",
+      "version": "1.0.0",
       "author": {
         "name": "Mohamed Desouki"
       },

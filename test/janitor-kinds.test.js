@@ -20,7 +20,7 @@ test('janitor --kinds accepts the kinds the gate pre-flight passes', () => {
 test('janitor --kinds refuses an unknown kind and names the known ones', () => {
   const project = makeProject();
   const result = runScript(project, 'janitor.js', ['--kinds=next-dev,teapot']);
-  assert.equal(result.status, 1);
+  assert.equal(result.status, 2);
   assert.match(result.stderr, /unknown --kinds value: teapot \(known: .*next-dev.*\)/);
 });
 

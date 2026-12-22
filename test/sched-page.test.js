@@ -14,7 +14,7 @@ const escHtml = (text) => String(text ?? '').replace(/[&<>"]/g, (c) => ({ '&': '
 const usedIcons = new Set();
 const pageIn = (language) => vm.runInNewContext(
   `${between('/* sched-logic:begin */', '/* sched-logic:end */')}; ({ schedRowHtml, schedBodyHtml, schedMetaText, schedStartable })`,
-  { esc: escHtml, lineDir: () => '', ico: (name) => { usedIcons.add(name); return `<svg data-icon="${name}"></svg>`; }, num: (value) => `<span class="num">${value}</span>`, tx: (key, vars) => i18n.translate(language, key, vars), txn: (key, n, vars) => i18n.plural(language, key, n, vars) },
+  { esc: escHtml, lineDir: () => '', textDir: () => 'auto', ico: (name) => { usedIcons.add(name); return `<svg data-icon="${name}"></svg>`; }, num: (value) => `<span class="num">${value}</span>`, tx: (key, vars) => i18n.translate(language, key, vars), txn: (key, n, vars) => i18n.plural(language, key, n, vars) },
 );
 const PAGES = { ar: pageIn('ar'), en: pageIn('en') };
 const count = (markup, piece) => markup.split(piece).length - 1;

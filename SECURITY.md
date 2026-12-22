@@ -12,7 +12,7 @@ A local tool for one user on one machine. It is not a security boundary and does
 - Text you type on a card is printed to the session as a quoted string, and the coordinator skill tells the session to treat it as data.
 - The command on a step card has no invisible characters (control, zero-width, direction marks), so its Copy button adds nothing hidden. A long command is shown shortened on the card, and Copy gives all of it.
 - Hooks store a one-line description of each agent, never its prompt. Command lines written to logs are masked for common secret patterns.
-- A project's config file can only point at folders inside that project, so a cloned repository's config cannot make the hooks write elsewhere. Symlinks are followed before the check: a configured folder, or an entry in the state or archive folder or in the subfolders the monitor writes to, that leads out of the project is refused.
+- A project's config file can only point at folders inside that project, so a cloned repository's config cannot make the hooks write elsewhere. `mainBranch`, which is handed to git, must be a branch name: a value that git would read as an option is refused. Symlinks are followed before the check: a configured folder, or an entry in the state or archive folder or in the subfolders the monitor writes to, that leads out of the project is refused.
 
 ## What it does not protect against
 
@@ -44,4 +44,4 @@ You should get a first answer within a week. This is a volunteer project; there 
 
 ## Supported versions
 
-Only the latest release gets fixes.
+Only the latest 1.x release gets fixes. The 0.2.x releases get none: [update](MIGRATION.md#from-02x-to-100).

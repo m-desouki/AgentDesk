@@ -147,7 +147,7 @@ test('a running agent is given another task: agent.js --add-task and monitor_age
   answered(project, 'tool-1', 'agent-more0001');
   assert.deepEqual(rowOf(project, 'agent-more0001').alsoTasks, ['TASK-2', 'TASK-3'], 'kept when the call answers');
   assert.match(runScript(project, 'agent.js', ['--task', 'TASK-3', '--progress', '5']).stdout, /progress 5/);
-  assert.equal(runScript(project, 'agent.js', ['--task', 'TASK-1', '--add-task', 'nothing']).status, 1);
+  assert.equal(runScript(project, 'agent.js', ['--task', 'TASK-1', '--add-task', 'nothing']).status, 2);
   fire(project, { hook_event_name: 'SubagentStop', agent_id: 'agent-more0001', agent_type: TYPE });
   assert.equal(runScript(project, 'agent.js', ['--agent', 'agent-more0001', '--add-task', 'TASK-4']).status, 1);
 });

@@ -6,6 +6,39 @@ const unquote = (v) => {
   return v;
 };
 
+// A quoted value may go on over indented lines, folded as YAML folds it: a line break is one space, an empty line a new line, and
+// in a double-quoted value a backslash at the end of a line joins the next one without a space.
+// Whether this piece of a quoted value ends it. Only the new piece is read, so a value that never closes stays linear.
+// open.slash: the text so far ends in a backslash that escapes what comes next.
+const closes = (quote, piece, open) => {
+  if (quote === "'") return !/^(?:[^']|'')*$/.test(piece);
+  for (const char of piece) {
+    if (open.slash) open.slash = false;
+    else if (char === '\\') open.slash = true;
+    else if (char === '"') return true;
+  }
+  return false;
+};
+// The value starting at lines[at] and the last line it takes. A quote that never closes takes nothing more: it stays as written.
+const quotedValue = (start, lines, at, indent) => {
+  const quote = start[0];
+  const open = { slash: false };
+  if ((quote !== '"' && quote !== "'") || closes(quote, start.slice(1), open)) return [start, at];
+  const pieces = [start];
+  let empty = 0;
+  for (let i = at + 1; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!line) { empty++; continue; }
+    if (lines[i].length - lines[i].trimStart().length <= indent) break;
+    let gap = empty ? '\\n'.repeat(empty) : ' ';
+    if (open.slash && !empty) { pieces[pieces.length - 1] = pieces[pieces.length - 1].slice(0, -1); open.slash = false; gap = ''; }
+    pieces.push(gap + line);
+    empty = 0;
+    if (closes(quote, gap + line, open)) return [pieces.join(''), i];
+  }
+  return [start, at];
+};
+
 const parseFrontmatter = (text) => {
   const match = text.match(/^---\n([\s\S]*?)\n---/);
   if (!match) return {};
@@ -14,11 +47,18 @@ const parseFrontmatter = (text) => {
   const lines = match[1].split('\n');
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    const item = line.match(/^\s+-\s+(.*)$/);
-    if (item && listKey) { data[listKey].push(unquote(item[1])); continue; }
+    const item = line.match(/^(\s+)-\s+(.*)$/);
+    if (item && listKey) {
+      const [whole, last] = quotedValue(item[2], lines, i, item[1].length);
+      data[listKey].push(unquote(whole));
+      i = last;
+      continue;
+    }
     const pair = line.match(/^([\w_]+):\s*(.*)$/);
     if (!pair) continue;
-    const [, key, value] = pair;
+    const [, key, first] = pair;
+    const [value, last] = quotedValue(first, lines, i, 0);
+    i = last;
     const block = value.match(/^([>|])[+-]?$/);
     if (block) {
       const body = [];

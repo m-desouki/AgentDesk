@@ -85,7 +85,7 @@ const main = () => {
   const args = process.argv.slice(2);
   const at = args.indexOf('--days');
   const days = at >= 0 ? Number(args[at + 1]) : 14;
-  if (!(days > 0)) { console.error(`usage: ${cliCommand('ready-stats [--days 14] [--json]')}`); process.exit(1); }
+  if (!(days > 0)) { console.error(`usage: ${cliCommand('ready-stats [--days 14] [--json]')}`); process.exit(2); }
   const config = loadConfigOrExit('ready-stats');
   const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return {}; } };
   let archives = [];

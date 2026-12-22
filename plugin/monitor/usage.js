@@ -11,9 +11,9 @@ const { resolvePrices } = require('./lib/prices');
 
 const FLAGS = ['--json', '--scan', '--no-scan', '--reset'];
 const args = process.argv.slice(2);
-const fail = (message) => { console.error(`usage: ${message}`); process.exit(1); };
+const fail = (message, code = 1) => { console.error(`usage: ${message}`); process.exit(code); };
 const unknown = args.find((arg) => !FLAGS.includes(arg));
-if (unknown) fail(`unknown argument ${unknown}; the flags are ${FLAGS.join(' ')}`);
+if (unknown) fail(`unknown argument ${unknown}; the flags are ${FLAGS.join(' ')}`, 2);
 if (!config.usage.enabled) fail('token usage counting is turned off for this project ("usage": { "enabled": false } in .claude/monitor.json)');
 const has = (flag) => args.includes(flag);
 

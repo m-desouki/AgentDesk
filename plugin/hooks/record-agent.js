@@ -4,7 +4,7 @@
 //
 // Guard: the project is the one the session was opened in (CLAUDE_PROJECT_DIR, else the event's cwd; .claude/monitor.json in
 // it or a parent). No config = not a monitored project = do nothing. Two projects can never mix: each one writes only to its
-// own state directory, and a MONITOR_CONFIG left in the shell's environment is ignored here (lib/config.js, forHook).
+// own state directory, and an AGENTDESK_CONFIG left in the shell's environment is ignored here (lib/config.js, forHook).
 // A session the user bound to another project's monitor (lib/session-binding.js) records there; other sessions are not touched by that.
 //
 // A hook must never break or slow the session: every failure is written to <state>/logs/hooks.log and the exit code is 0.
@@ -39,6 +39,7 @@ const { plainName } = require('../monitor/lib/plain-name');
 const { updateJson } = require('../monitor/lib/safe-write');
 const { redact } = require('../monitor/lib/redact');
 const { staleServerNote, olderPluginNote } = require('../monitor/lib/server-version');
+const { oldNameNote } = require('../monitor/lib/marketplace-name');
 const { findLaunchEntry, monitorUrl } = require('../monitor/lib/launch-config');
 const { pendingBackgroundTasks, HANDBACK_TOOL } = require('../monitor/lib/agent-background');
 const { tasksOf, alsoTasksOf, alsoTasksIn, rowOfAgent } = require('../monitor/lib/agent-tasks');
@@ -665,7 +666,9 @@ const HANDLERS = {
     let oldServer = '';
     // Its own failure must not take the rest of the text with it.
     try { if (serverUp) oldServer = await staleServerNote(config, event.session_id || 'session') || await olderPluginNote(config, event.session_id || 'session'); } catch (error) { logFailure(config, 'SessionStart', error); }
-    process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: sessionContext(config, serverUp, oldServer, left) } }));
+    let oldName = '';
+    try { oldName = oldNameNote(config); } catch (error) { logFailure(config, 'SessionStart', error); }
+    process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: sessionContext(config, serverUp, [oldServer, oldName].filter(Boolean).join(' '), left) } }));
   },
   // (0.2.43) The launch is saved first: the prompt changes only when its row key is on record. No permissionDecision is given,
   // so the call goes through the session's own permission rules as before; only the input changes.

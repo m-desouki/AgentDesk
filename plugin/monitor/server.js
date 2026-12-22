@@ -12,7 +12,7 @@ const os = require('os');
 const { StringDecoder } = require('string_decoder');
 const { writeTextAtomic: writeFileAtomic, updateJson } = require('./lib/safe-write');
 const { jobHost, isJob } = require('./lib/job-host');
-const { waitsOf, waitFieldsOf, taskRefOf, saysNone } = require('./lib/waiting-on');
+const { waitsOf, waitFieldsOf, taskRefOf, taskRefs, saysNone } = require('./lib/waiting-on');
 const { watchTree } = require('./lib/watch-tree');
 const { pidSpace } = require('./lib/file-lock');
 const { movesTask, stageRuns, stageFromRuns } = require('./lib/task-stage');
@@ -599,7 +599,8 @@ const settleArgs = (request) => (request.type === 'decide'
 const settling = new Set();
 const settleTries = new Map(); // target -> { count, nextAt }, only while the backlog write keeps failing
 const canSettle = (target) => {
-  if (!SETTLE_ENABLED || settling.has(target)) return false;
+  // the target is an argument of the backlog CLI: one that starts with a dash would be read as an option
+  if (!SETTLE_ENABLED || settling.has(target) || String(target).startsWith('-')) return false;
   const tries = settleTries.get(target);
   return !tries || (tries.count < SETTLE_MAX_TRIES && Date.now() >= tries.nextAt);
 };
@@ -921,7 +922,8 @@ const ancestorCache = new Map();
 const isAncestor = async (a, b) => {
   const key = `${a}|${b}`;
   if (ancestorCache.has(key)) return ancestorCache.get(key);
-  const ok = await gitOk(PROJECT, ['merge-base', '--is-ancestor', a, b]);
+  // commits come from recorded checks and deploys too: one that starts with "-" would be read as an option
+  const ok = ![a, b].some((commit) => String(commit).startsWith('-')) && await gitOk(PROJECT, ['merge-base', '--is-ancestor', a, b]);
   if (ancestorCache.size > 500) ancestorCache.clear();
   ancestorCache.set(key, ok);
   return ok;
@@ -1420,7 +1422,8 @@ const collectState = async () => {
     const unsettled = !isClosedStatus(d.status) && !(click && isSpentClick(click)) && isAnswered(click) && ['accepted', 'rejected'].includes(click.choice);
     if (unsettled && canSettle(d.id)) settleCard(click);
     const options = decisionOptionLabels(d.id);
-    return { id: d.id, title: d.title, status: d.status || '', date: d.date || d.created_date || '', open: !isClosedStatus(d.status) && !unsettled, ...(unsettled ? { answer: click.choice } : {}), deferred: deferredDecisionIds.has(d.id), ...(options.length ? { options } : {}), ...(options.length >= 2 && isCombinable(d.id) ? { combinable: true } : {}) };
+    const about = decisionAbout(d.id);
+    return { ...(about ? { about } : {}), id: d.id, title: d.title, status: d.status || '', date: d.date || d.created_date || '', open: !isClosedStatus(d.status) && !unsettled, ...(unsettled ? { answer: click.choice } : {}), deferred: deferredDecisionIds.has(d.id), ...(options.length ? { options } : {}), ...(options.length >= 2 && isCombinable(d.id) ? { combinable: true } : {}) };
   });
   // A task sent to the decisions list whose label is still missing: only while its request is open (a closed one may be old
   // history, and the label can have been removed on purpose since).
@@ -1824,6 +1827,11 @@ const decisionOptionLabels = (id) => {
   if (!extra || typeof extra !== 'object' || !Array.isArray(extra.options)) return [];
   const labels = extra.options.map((o) => (o && typeof o === 'object' ? String(o.label || '').trim() : '')).filter((label) => label && label.length <= OPTION_LABEL_MAX);
   return [...new Set(labels)];
+};
+// The tasks a decision's card says it asks about (card.js "task"): [] for "none", undefined when the card says nothing.
+const decisionAbout = (id) => {
+  const said = readDetails()[id]?.task;
+  return typeof said === 'string' && said.trim() ? taskRefs(said) : undefined;
 };
 // Can the owner take all the options at once? Only when the coordinator said so on the card (details.json, card.js "combinable").
 const isCombinable = (id) => readDetails()[id]?.combinable === true;
@@ -2344,5 +2352,5 @@ process.on('unhandledRejection', (e) => console.error('unhandled', e && e.messag
 // Nothing restarts this server: at least leave a dated line saying why it ended (the SessionStart hook tells the coordinator it is down).
 process.on('uncaughtException', (e) => {
   console.error(`${new Date().toISOString()} monitor server stopped by an uncaught error: ${(e && e.stack) || e}`);
-  process.exit(1);
+  process.exit(e && e.code === 'EADDRINUSE' && e.syscall === 'listen' ? 3 : 1); // 3: another program holds the port
 });

@@ -106,6 +106,7 @@ const explanationProperties = {
   options: { type: 'array', description: 'The choices', items: { type: 'object', properties: { label: text('The choice'), effect: text('What happens if chosen') }, required: ['label'] } },
   combinable: { type: 'boolean', description: 'true only when the owner may take all the options together (several fixes, say): the card then gets an "All" button. Leave it out when one option excludes another (this or that, delete or keep)' },
   recommend: text('The recommended choice and why'),
+  task: text('Decisions only: the TASK-n the question is about (several with commas), or "none". A task its title only mentions then keeps its own start card'),
 };
 
 // What each tool does to its surroundings, in the words of the MCP specification. destructiveHint is false only for a tool that just

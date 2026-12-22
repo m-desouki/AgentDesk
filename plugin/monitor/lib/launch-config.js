@@ -14,7 +14,11 @@ const monitorUrl = (port) => `http://127.0.0.1:${port}`;
 // An entry that only attaches to a page (no command of its own) is one this function may have written and may update.
 const attachesOnly = (entry) => !entry.runtimeExecutable && !entry.runtimeArgs && !entry.command && !entry.program;
 
+const blocked = (file, done, error) => ({ file, name: '', changed: false, blocked: true, skipped: `${LAUNCH_RELATIVE_PATH} could not be ${done} (${error.code})` });
+
 // Returns { file, name, changed, skipped }: name is the entry to open ('' when nothing could be added), skipped says why not.
+// blocked: the system would not let the file be read or written (the command sandbox protects it), so a later `start` can add it.
+// Never throws for that: the setup and the start go on without the entry.
 const ensureLaunchEntry = ({ root, port }) => {
   const file = path.join(root, LAUNCH_RELATIVE_PATH);
   const url = monitorUrl(port);
@@ -25,7 +29,8 @@ const ensureLaunchEntry = ({ root, port }) => {
     launch = JSON.parse(fs.readFileSync(file, 'utf8'));
     existed = true;
   } catch (e) {
-    if (e.code !== 'ENOENT') return { file, name: '', changed: false, skipped: `${LAUNCH_RELATIVE_PATH} is not valid JSON; left as it is` };
+    if (e instanceof SyntaxError) return { file, name: '', changed: false, skipped: `${LAUNCH_RELATIVE_PATH} is not valid JSON; left as it is` };
+    if (e.code !== 'ENOENT') return blocked(file, 'read', e);
   }
   if (!launch || typeof launch !== 'object' || Array.isArray(launch)) return { file, name: '', changed: false, skipped: `${LAUNCH_RELATIVE_PATH} is not a JSON object; left as it is` };
   if (launch.configurations !== undefined && !Array.isArray(launch.configurations)) return { file, name: '', changed: false, skipped: `"configurations" in ${LAUNCH_RELATIVE_PATH} is not a list; left as it is` };
@@ -42,8 +47,10 @@ const ensureLaunchEntry = ({ root, port }) => {
     const configurations = entries.slice();
     if (at >= 0) configurations[at] = { ...entries[at], ...entry(name) }; // our older entry (the port changed)
     else configurations.push(entry(name));
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, `${JSON.stringify({ ...(existed ? launch : { version: LAUNCH_VERSION }), configurations }, null, 2)}\n`);
+    try {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, `${JSON.stringify({ ...(existed ? launch : { version: LAUNCH_VERSION }), configurations }, null, 2)}\n`);
+    } catch (e) { return blocked(file, 'written', e); }
     return { file, name, changed: true, skipped: '' };
   }
   return { file, name: '', changed: false, skipped: `${LAUNCH_RELATIVE_PATH} already has entries named ${ENTRY_NAMES.join(' and ')} with their own commands; none was changed` };

@@ -7,7 +7,7 @@
 const path = require('path');
 const { updateJson } = require('./lib/safe-write');
 const { cliCommand } = require('./lib/cli-command');
-const fail = (m) => { console.error(`state-set: ${m}`); process.exit(1); };
+const fail = (m) => { console.error(`state-set: ${m}`); process.exit(2); };
 const [name, a, b, c] = process.argv.slice(2);
 if (!name || !a) fail(`usage: ${cliCommand("state-set <file> <key> '<json>' | <file> --patch <key.field> '<json>' | <file> --delete <key>")}`);
 if (!/^[\w-]+(\.json)?$/.test(name)) fail('bad file name');

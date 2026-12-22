@@ -2,7 +2,7 @@
 // Makes a throwaway demo project ("my-app") with made-up tasks, cards, agents, gates and usage, so the monitor can be looked at
 // (and screenshots taken) without a real project. Nothing here comes from a real project.
 //   node scripts/make-demo.js <folder> [--port 6498] [--language en|ar]
-//   MONITOR_CONFIG=<folder>/.claude/monitor.json node plugin/monitor/server.js     # then open http://127.0.0.1:<port>
+//   AGENTDESK_CONFIG=<folder>/.claude/monitor.json node plugin/monitor/server.js     # then open http://127.0.0.1:<port>
 // The folder must not exist yet. Delete it when done.
 const fs = require('fs');
 const path = require('path');
@@ -124,4 +124,4 @@ json(state('usage.json'), { version: 1, activatedAt: iso(2 * DAY), activatedFrom
 } });
 
 // No MONITOR_STATE_DIR here: it would make the server a replay instance, which never writes to the backlog.
-console.log(`demo project: ${root}\nstart it:     MONITOR_CONFIG=${path.join(root, '.claude', 'monitor.json')} node ${path.join(__dirname, '..', 'plugin', 'monitor', 'server.js')}\nopen:         http://127.0.0.1:${port}`);
+console.log(`demo project: ${root}\nstart it:     AGENTDESK_CONFIG=${path.join(root, '.claude', 'monitor.json')} node ${path.join(__dirname, '..', 'plugin', 'monitor', 'server.js')}\nopen:         http://127.0.0.1:${port}`);

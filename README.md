@@ -6,6 +6,8 @@
 
 **One page that shows what your Claude Code agents are doing, and what is waiting for you.**
 
+[![Tests](https://github.com/m-desouki/AgentDesk/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/m-desouki/AgentDesk/actions/workflows/test.yml)
+
 [Install](#install) · [What you see](#what-you-see) · [Privacy](#privacy-and-safety) · [Guide](docs/GUIDE.md) · [العربية](README.ar.md)
 
 </div>
@@ -31,14 +33,25 @@ You need Claude Code on macOS or Linux, Node.js 20 or later, and git. Backlog.md
 
 ```bash
 claude plugin marketplace add m-desouki/AgentDesk --scope local
-claude plugin install agentdesk@agentdesk-local --scope local
+claude plugin install agentdesk@agentdesk --scope local
 ```
+
+If this computer already has AgentDesk from version 0.2.53 or before, the second command finds no marketplace called `agentdesk`: it was called `agentdesk-local` then. [Migration](MIGRATION.md#the-marketplace-is-now-agentdesk) has the commands.
 
 **2. Set the project up, once.** In a new Claude Code session in the project, give the monitor a name and a port of its own:
 
 ```
 /agentdesk:init my-app 6400
 ```
+
+**Tasks and decision cards (optional)** need [Backlog.md](https://github.com/MrLesk/Backlog.md). In a terminal, from your project's root:
+
+```bash
+npm install -g backlog.md
+backlog init
+```
+
+`backlog init` asks a few questions, then creates the `backlog/` folder and, if you choose agent instructions, a file for them such as `AGENTS.md`.
 
 **3. Start it, in each session.**
 
@@ -55,7 +68,7 @@ In the desktop app the page opens beside the chat. In a terminal, open `http://1
   "permissions": {
     "allow": [
       "mcp__plugin_agentdesk_monitor__*",
-      "Bash(node \"/Users/you/.claude/plugins/cache/agentdesk-local/agentdesk/<version>/cli/agentdesk.js\" watch --once)"
+      "Bash(node \"/Users/you/.claude/plugins/cache/agentdesk/agentdesk/<version>/cli/agentdesk.js\" watch --once)"
     ]
   }
 }
@@ -63,16 +76,11 @@ In the desktop app the page opens beside the chat. In a terminal, open `http://1
 
 The first allows the monitor's own tools: this project's cards, tasks, updates, agent rows, records and token counts. The second allows one exact command, the one that waits for your clicks; copy its path from what `init` printed. Nothing else is allowed by them. The path holds the version, so after an update change it in the rule; until then Claude Code asks about the wait again, and nothing breaks.
 
-**Tasks and decision cards (optional)** need [Backlog.md](https://github.com/MrLesk/Backlog.md). In a terminal, from your project's root:
-
-```bash
-npm install -g backlog.md
-backlog init
-```
-
-`backlog init` asks a few questions, then creates the `backlog/` folder and, if you choose agent instructions, a file for them such as `AGENTS.md`.
-
 **A project with work under way** does not start empty: the first session lists what is there (branches, uncommitted changes, plan files, open tasks), records it as tasks and asks you, on a card, only about what needs you. The tasks and cards need Backlog.md, so run `backlog init` first. It starts and changes nothing in that step. Later, ask Claude to "record the existing work".
+
+**Your tests are not `npm test`?** Put your command in `.claude/monitor.json`: see [gates](docs/GUIDE.md#6-gates).
+
+**A second project** adds the plugin there too and runs `init` with its own port: see [several projects](docs/GUIDE.md#11-several-projects-upgrading-uninstalling).
 
 From here, work as usual: ask Claude to start agents, and they appear on the page by themselves. The [guide](docs/GUIDE.md#2-first-time-setup) walks through the first setup with the output to expect at each step.
 
@@ -188,15 +196,21 @@ Details are in [SECURITY.md](SECURITY.md), the [full hook list](docs/GUIDE.md#9-
 
 ## Update or remove
 
-**Automatic, turned on once.** In a Claude Code session type `/plugin`, open the **Marketplaces** tab, choose `agentdesk-local` and turn auto-update on. It is off by default for every marketplace that is not Anthropic's, and a plugin's author cannot turn it on for you. From then on Claude Code fetches new versions in the background. They load the next time you start Claude Code, or at once with `/reload-plugins`.
+To be told about new versions, open [the repository](https://github.com/m-desouki/AgentDesk) on GitHub and choose **Watch** > **Custom** > **Releases**.
+
+**Automatic, turned on once.** In a Claude Code session type `/plugin`, open the **Marketplaces** tab, choose `agentdesk` and turn auto-update on. It is off by default for every marketplace that is not Anthropic's, and a plugin's author cannot turn it on for you. From then on Claude Code fetches new versions in the background. They load the next time you start Claude Code, or at once with `/reload-plugins`.
 
 **By hand.** In a terminal, from your project's root:
 
 ```bash
-claude plugin update agentdesk@agentdesk-local
+claude plugin update agentdesk@agentdesk
 ```
 
-Then restart Claude Code, or type `/reload-plugins`. From 0.2.51 or older, read [Migration](MIGRATION.md) too: lines such as `agentdesk gate …` in your `CLAUDE.md` or scripts no longer work.
+If it answers that you already have the latest version and the [changelog](CHANGELOG.md) shows a newer one, run `claude plugin marketplace update agentdesk` first.
+
+If `claude plugin list` shows `agentdesk@agentdesk-local`, use that name here and in the **Marketplaces** tab: it still gets updates, or [move to the new name](MIGRATION.md#the-marketplace-is-now-agentdesk).
+
+Then restart Claude Code, or type `/reload-plugins`. Coming from 0.2.x, read [From 0.2.x to 1.0.0](MIGRATION.md#from-02x-to-100): some exit codes changed, and from 0.2.51 or older, lines such as `agentdesk gate …` in your `CLAUDE.md` or scripts no longer work.
 
 **Either way, restart the monitor too.** A monitor that is already running keeps the old version until you run `/agentdesk:stop` and then `/agentdesk:start`.
 
@@ -208,9 +222,10 @@ What changed is in the [changelog](CHANGELOG.md). To remove it, see [Uninstallin
 | --- | --- |
 | Set it up step by step, tour the page, fix a problem | [Guide](docs/GUIDE.md) |
 | Look up a setting, a command or a tool | [Reference](docs/REFERENCE.md) |
+| Know which names will not change until 2.0.0 | [Stability](docs/REFERENCE.md#7-stability) |
 | Know what the janitor may close, and turn it off | [Janitor](docs/JANITOR.md) |
 | Know how tokens are counted | [Token usage](docs/USAGE.md) |
-| Update from 0.2.51 or older, or from the old name dockstrator | [Migration](MIGRATION.md) |
+| Update from 0.2.x, or from the old name dockstrator | [Migration](MIGRATION.md#from-02x-to-100) |
 | Try the demo or change the code | [Contributing](CONTRIBUTING.md) |
 
 Found a problem or have an idea? Use the speech-bubble button at the top of the page, or [open an issue](https://github.com/m-desouki/AgentDesk/issues/new/choose).

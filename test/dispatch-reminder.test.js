@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { PLUGIN_DIR, makeProject, projectEnv, readJson, tmpDir, git } = require('./helpers');
+const { PLUGIN_DIR, makeStartedProject: makeProject, projectEnv, readJson, tmpDir, git } = require('./helpers');
 
 const { hooks } = readJson(path.join(PLUGIN_DIR, 'hooks', 'hooks.json'));
 const { command } = hooks.PostToolUse.find((entry) => entry.matcher === 'Edit|Write|NotebookEdit').hooks[0];

@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const { describeTest, generate, NAMES } = require('../plugin/monitor/lib/test-names');
 
-// TEST_DIR=<a project's test folder> also checks that project's map is complete (run it with the project's MONITOR_CONFIG).
+// TEST_DIR=<a project's test folder> also checks that project's map is complete (run it with the project's AGENTDESK_CONFIG).
 const TEST_DIR = process.env.TEST_DIR || '';
 const ARABIC = /[ء-ي]/;
 const NON_WESTERN_DIGITS = /[٠-٩۰-۹]/;

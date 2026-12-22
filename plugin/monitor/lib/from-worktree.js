@@ -1,18 +1,19 @@
 // A command run inside a git worktree finds the project of the main folder (lib/config.js). For reading and recording that is right.
 // `stop`, `restart` and `janitor --apply` act on what every session of the project shares, so an agent that tries the CLI in its own
 // worktree would take the live monitor away from everyone. Those refuse there and say whose monitor it is; --from-worktree does it on
-// purpose, and so does MONITOR_CONFIG, which names the project itself. No dependencies.
+// purpose, and so does AGENTDESK_CONFIG, which names the project itself. No dependencies.
 const fs = require('fs');
 const path = require('path');
 const { findConfigFile, mainCheckoutOf } = require('./config');
 const { plainName } = require('./plain-name');
+const { envValue } = require('./env-names');
 
 const FLAG = '--from-worktree';
 const real = (dir) => { try { return fs.realpathSync(dir); } catch { return path.resolve(dir); } };
 
 // The linked worktree this folder is in, when the config was found through its main checkout; '' otherwise.
 const worktreeOf = (config, { cwd = process.cwd(), env = process.env } = {}) => {
-  if (env.MONITOR_CONFIG) return '';
+  if (envValue('AGENTDESK_CONFIG', env)) return '';
   const found = findConfigFile(cwd);
   if (!found || real(found) !== real(config.file)) return ''; // the project was named another way (a bound session, CLAUDE_PROJECT_DIR)
   for (let dir = path.resolve(cwd); ; dir = path.dirname(dir)) {

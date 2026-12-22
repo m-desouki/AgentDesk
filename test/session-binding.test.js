@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { spawn, spawnSync } = require('child_process');
-const { CLI_FILE, PLUGIN_DIR, git, makeProject, projectEnv, readJson, tmpDir } = require('./helpers');
+const { CLI_FILE, PLUGIN_DIR, git, makeStartedProject: makeProject, projectEnv, readJson, tmpDir } = require('./helpers');
 const gateLock = require('../plugin/monitor/lib/gate-lock');
 const binding = require('../plugin/monitor/lib/session-binding');
 const { boundWorkOf } = require('../plugin/monitor/lib/bound-agents');
@@ -138,7 +138,7 @@ test('a bound monitor that is gone: a clear message, nothing recorded anywhere, 
   agentStarts(hook, 'agent-lost', 'TASK-1', BOUND);
   assert.deepEqual([rows(folder), rows(target)], [[], []]);
   const status = cli(['status']);
-  assert.equal(status.status, 1);
+  assert.equal(status.status, 2);
   assert.match(status.stderr, /is gone.*bind <project folder>.*unbind/);
   assert.equal(cli(['unbind']).status, 0);
   assert.match(cli(['status']).stdout, /project: +folder/);
@@ -150,7 +150,7 @@ test('a record that is damaged, a link, or writable by others is refused with it
   assert.equal(fs.statSync(record).mode & 0o777, 0o600);
   assert.equal(fs.statSync(path.dirname(record)).mode & 0o777, 0o700);
   const good = fs.readFileSync(record, 'utf8');
-  const refused = (why) => { const res = cli(['status']); assert.equal(res.status, 1); assert.match(res.stderr, why); assert.ok(res.stderr.includes(record)); };
+  const refused = (why) => { const res = cli(['status']); assert.equal(res.status, 2); assert.match(res.stderr, why); assert.ok(res.stderr.includes(record)); };
   fs.writeFileSync(record, '{ broken'); refused(/not valid JSON/);
   fs.writeFileSync(record, good.replace(BOUND, OTHER)); refused(/names no monitor/);
   fs.writeFileSync(record, good); fs.chmodSync(record, 0o666); refused(/another user could have written it/);
@@ -201,10 +201,10 @@ test('the janitor of the session\'s folder keeps everything while an agent recor
 
 test('what `bind` refuses, in words', (t) => {
   const { folder, target, record, cli } = setUp(t);
-  const refused = (args, options, why) => { const res = cli(args, options); assert.equal(res.status, 1); assert.match(res.stderr, why); assert.ok(!fs.existsSync(record)); };
+  const refused = (args, options, why, code = 1) => { const res = cli(args, options); assert.equal(res.status, code); assert.match(res.stderr, why); assert.ok(!fs.existsSync(record)); };
   refused(['bind', target.root], { session: '' }, /not run by one/);
-  refused(['bind', path.join(folder.root, 'nowhere')], {}, /does not exist/);
-  refused(['bind', path.dirname(target.root)], {}, /no \.claude\/monitor\.json found/);
+  refused(['bind', path.join(folder.root, 'nowhere')], {}, /does not exist/, 2);
+  refused(['bind', path.dirname(target.root)], {}, /no \.claude\/monitor\.json found/, 2);
   refused(['bind', target.root], { env: { MONITOR_CONFIG: folder.configFile } }, /MONITOR_CONFIG is set/);
   assert.match(cli(['unbind']).stdout, /nothing was changed/);
 });

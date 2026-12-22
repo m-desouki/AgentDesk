@@ -153,7 +153,7 @@ test('init in a project with history: the session is asked to record it until `s
   assert.match(sessionNote(project), MISSING, 'looking is not recording');
   assert.equal(runScript(project, 'survey.js', ['--done']).status, 0);
   assert.doesNotMatch(sessionNote(project), MISSING);
-  assert.equal(runScript(project, 'survey.js', ['--dnoe']).status, 1);
+  assert.equal(runScript(project, 'survey.js', ['--dnoe']).status, 2);
 });
 
 test('init in an empty project says one quiet line and leaves no marker; a project set up earlier is not asked either', (t) => {
@@ -193,12 +193,12 @@ test('survey: very long unbroken text in a plan or a task does not slow it, and 
 });
 
 test('without git the plan files are read too, not deep inside other folders, and init says what tasks need', (t) => {
-  const project = makeProject({ files: {
+  const project = makeProject({ alone: true, files: {
     'TODO.md': '- [ ] Coupon codes\n- [x] done\n', 'docs/PLAN.md': '- [ ] Email\n', 'node_modules/x/TODO.md': '- [ ] not ours\n',
     '.cache/TODO.md': '- [ ] hidden\n', 'other/.git/HEAD': 'x', 'other/TODO.md': '- [ ] another repository\n',
   } });
   const { root } = project;
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  t.after(() => fs.rmSync(path.dirname(root), { recursive: true, force: true }));
   fs.symlinkSync(path.join(root, 'docs'), path.join(root, 'linked'));
   const facts = surveyOf(project);
   assert.deepEqual([facts.git, facts.problems], [false, undefined]);

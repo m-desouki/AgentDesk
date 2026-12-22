@@ -49,7 +49,7 @@ const textOf = (facts) => {
 
 const main = () => {
   const args = process.argv.slice(2);
-  if (args.length > 1 || (args.length && !['--json', '--done'].includes(args[0]))) { console.error(`survey: ${USAGE}`); process.exit(1); }
+  if (args.length > 1 || (args.length && !['--json', '--done'].includes(args[0]))) { console.error(`survey: ${USAGE}`); process.exit(2); }
   const config = loadConfigOrExit('survey');
   if (args[0] === '--done') { setTakeover(config, 'done'); console.log('survey: the existing work counts as recorded; no session is asked for it again'); return; }
   const facts = survey(config);

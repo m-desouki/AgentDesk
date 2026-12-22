@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { PLUGIN_DIR, filterOnlyRoot, git, makeProject, projectEnv, readJson, tmpDir } = require('./helpers');
+const { PLUGIN_DIR, filterOnlyRoot, git, makeStartedProject: makeProject, projectEnv, readJson, tmpDir } = require('./helpers');
 const { loadConfig } = require('../plugin/monitor/lib/config');
 
 const { hooks } = readJson(path.join(PLUGIN_DIR, 'hooks', 'hooks.json'));

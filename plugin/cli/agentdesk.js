@@ -43,7 +43,7 @@ const wantsHelp = !name || ['help', '--help', '-h'].includes(name);
 if (!command && !wantsHelp) {
   const near = require('../monitor/lib/nearest-word').nearestWord(name, Object.keys(COMMANDS));
   console.error(`agentdesk: unknown command ${JSON.stringify(name.slice(0, 60))}${near ? `, did you mean "${near}"?` : ''}\n${cliCommand('help')} prints the list`);
-  process.exit(1);
+  process.exit(2);
 }
 if (!command) {
   const lines = Object.entries(COMMANDS).map(([key, value]) => `  ${key.padEnd(11)} ${value.help}`);

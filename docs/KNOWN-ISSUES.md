@@ -183,3 +183,9 @@ Still open:
 Backlog.md gives the id of a deleted decision to the next one. An old click no longer answers the new decision: a click made before the decision's own date does not count. That date is written to the minute, so when the old decision is clicked, deleted and replaced within one minute, the new one can still take the old answer. The same holds for a whole day when the date was written by hand without a time.
 
 If it happens, set the status back: `backlog decision edit decision-N -s proposed`.
+
+## 13. A decision that only mentions a task can hide its start card
+
+**Status: fixed for cards that say what they are about**.
+
+A task labelled `needs-decision` has no start card while a decision card asks about it, so one question never has two cards. The monitor cannot tell from a title whether a task is the question or only mentioned in it. The card can say it: `task` on `monitor_decision_create` or `card decision` takes `TASK-n`, several with commas, or `none`. Without it, every task the title names counts, as before. To put it right on an open card: `card details` with `"task"` (and the `summary` and `options` again).

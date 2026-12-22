@@ -64,10 +64,10 @@ AgentDesk نفسه خفيف: خادم Node.js صغير واحد، ومراقب �
 ```
 cd ~/code/my-app
 claude plugin marketplace add m-desouki/AgentDesk --scope local
-claude plugin install agentdesk@agentdesk-local --scope local
+claude plugin install agentdesk@agentdesk --scope local
 ```
 
-المتوقع: يفيد الأمر الأول بأن `agentdesk-local` أضيف بوصفه marketplace، ويفيد الثاني بأن `agentdesk` ثبت. ويعلن ملف `.claude/settings.local.json` في المشروع عن الـ marketplace ويفعل `agentdesk@agentdesk-local`.
+المتوقع: يفيد الأمر الأول بأن `agentdesk` أضيف بوصفه marketplace، ويفيد الثاني بأن `agentdesk` ثبت. ويعلن ملف `.claude/settings.local.json` في المشروع عن الـ marketplace ويفعل `agentdesk@agentdesk`. وإذا أجاب الأمر الأول بأن `agentdesk-local` موجود من قبل (already on disk) فعلى هذا الجهاز نسخة من AgentDesk من الإصدار 0.2.53 أو أقدم: راجع [الاسم الجديد للمتجر](../../MIGRATION.md#the-marketplace-is-now-agentdesk) (بالإنجليزية).
 
 النطاقات: `local` يعني هذا المشروع على هذا الجهاز. و`project` يكتب في `.claude/settings.json` المشترك مع المستودع. ولا تستخدم `user` أبدا، لأن لوحة المتابعة تخص مشروعا واحدا. الأمر `marketplace add` بلا `--scope` يستخدم إعدادات المستخدم.
 
@@ -115,9 +115,9 @@ browser pane: added the "monitor" entry in .claude/launch.json (Claude desktop a
 existing work: none found, the page starts empty
 tasks: this project has no Backlog.md folder. Tasks, decision cards and existing work recorded as tasks need it: `npm install -g backlog.md`, then `backlog init` here, best before the first start
 state will live in /Users/you/code/my-app/.monitor (add .monitor/ to .gitignore)
-next: /agentdesk:start in a session, or node "/Users/you/.claude/plugins/cache/agentdesk-local/agentdesk/<version>/cli/agentdesk.js" start
+next: /agentdesk:start in a session, or node "/Users/you/.claude/plugins/cache/agentdesk/agentdesk/<version>/cli/agentdesk.js" start
 optional: Claude Code asks before Claude uses the monitor's tools and before it waits for your clicks again. To allow only these two, add to .claude/settings.local.json (the second rule names this version: after an update, change the version in it, or Claude Code asks about the wait again):
-  {"permissions":{"allow":["mcp__plugin_agentdesk_monitor__*","Bash(node \"/Users/you/.claude/plugins/cache/agentdesk-local/agentdesk/<version>/cli/agentdesk.js\" watch --once)"]}}
+  {"permissions":{"allow":["mcp__plugin_agentdesk_monitor__*","Bash(node \"/Users/you/.claude/plugins/cache/agentdesk/agentdesk/<version>/cli/agentdesk.js\" watch --once)"]}}
 ```
 
 والملف:
@@ -146,7 +146,7 @@ echo ".monitor/" >> .gitignore
   "permissions": {
     "allow": [
       "mcp__plugin_agentdesk_monitor__*",
-      "Bash(node \"/Users/you/.claude/plugins/cache/agentdesk-local/agentdesk/<version>/cli/agentdesk.js\" watch --once)"
+      "Bash(node \"/Users/you/.claude/plugins/cache/agentdesk/agentdesk/<version>/cli/agentdesk.js\" watch --once)"
     ]
   }
 }
@@ -194,7 +194,7 @@ server started (pid 24967)
 janitor watcher started (pid 25021)
 monitor: http://127.0.0.1:6400
 browser pane: has the "monitor" entry in .claude/launch.json (Claude desktop app: open it beside the chat)
-button watcher: run `node "/Users/you/.claude/plugins/cache/agentdesk-local/agentdesk/<version>/cli/agentdesk.js" watch --once` with Bash run_in_background (it must print into this session); run it again after each batch
+button watcher: run `node "/Users/you/.claude/plugins/cache/agentdesk/agentdesk/<version>/cli/agentdesk.js" watch --once` with Bash run_in_background (it must print into this session); run it again after each batch
 ```
 
 افتح `http://127.0.0.1:6400`. المشروع الجديد يعرض «للبدء: اطلب من Claude في المحادثة أن يبدأ مساعدا، فيظهر هنا تلقائيا» و«لا توجد أخبار بعد». وإذا لم يوجد المجلد `backlog/` ذكر قسم **المتبقي** ما تحتاج إليه المهام وبطاقات القرار.
@@ -210,11 +210,11 @@ state:    /Users/you/code/my-app/.monitor/state
 url:      http://127.0.0.1:6400
 server:   running (pid 24967)
 janitor:  running (pid 25021)
-command:  node "/Users/you/.claude/plugins/cache/agentdesk-local/agentdesk/<version>/cli/agentdesk.js" <command>
+command:  node "/Users/you/.claude/plugins/cache/agentdesk/agentdesk/<version>/cli/agentdesk.js" <command>
 requests: 0 open, 0 stale
 ```
 
-ظهور سطر `PORT CONFLICT` يعني أن شيئا آخر يشغل المنفذ. لا يوقف AgentDesk أي برنامج آخر أبدا: اختر منفذا آخر في الإعدادات. ولا يخرج `agentdesk status` بالرمز 0 إلا إذا كان خادم هذا المشروع يعمل (2: لا يعمل، 3: تعارض في المنفذ)، فيستطيع البرنامج النصي أن يتحقق من ذلك.
+ظهور سطر `PORT CONFLICT` يعني أن شيئا آخر يشغل المنفذ. لا يوقف AgentDesk أي برنامج آخر أبدا: اختر منفذا آخر في الإعدادات. ولا يخرج `agentdesk status` بالرمز 0 إلا إذا كان خادم هذا المشروع يعمل (4: لا يعمل، 3: تعارض في المنفذ)، فيستطيع البرنامج النصي أن يتحقق من ذلك.
 
 بعد التحديث يذكر `start` و`status` أيضا أن الخادم الذي يعمل أقدم من الإضافة، مع رقمي الإصدارين والأمر الذي يعيد تشغيله. وفي الجلسة يعيد `/agentdesk:start` تشغيله بدلا منك، فقط حين لا تعمل بوابة اختبارات ولا عملية نشر. ولا يعيد تشغيله شيء آخر من نفسه.
 
@@ -394,7 +394,7 @@ NEW 5f0c2a9b7d1e4c33 user_done renew-key
 
 | المجموعة | ما فيها |
 | --- | --- |
-| **مهام تنتظر ردك** | بطاقة تذكر المهمة، أو مهمة موسومة `needs-decision`. ويذكر الصف عدد البطاقات. وبطاقة القرار التي تذكر مهمة موسومة `needs-decision` تحل محل بطاقة بدئها: سؤال واحد، بطاقة واحدة |
+| **مهام تنتظر ردك** | بطاقة تذكر المهمة، أو مهمة موسومة `needs-decision`. ويذكر الصف عدد البطاقات. وبطاقة القرار التي تسأل عن مهمة موسومة `needs-decision` تحل محل بطاقة بدئها: سؤال واحد، بطاقة واحدة. ومهامها هي ما في حقل `task` فيها، وإلا فكل مهمة يذكرها عنوانها |
 | **لم تبدأ** | حالتها `To Do`، مع السبب: تنتظر مهمة، أو تنتظر تصورا، أو مهمتان تعتمد كل منهما على الأخرى (وتذكر الأخرى)، أو قرار أجبت عنه ويجري تنفيذه، أو لا شروط سابقة. وإذا سبق أن عمل عليها مساعد ولم تتغير حالتها ذكر الصف كيف انتهى عمله: اكتمل أو أخفق أو أوقف |
 | **متوقفة بلا منفذ** | حالتها `In Progress` ولا أحد يعمل عليها، أو حالة خاصة بمشروعك (`Blocked` أو `Review`)، أو فرع دمج وبقيت المهمة مفتوحة، في مشروع لم يضبط أمر فحص خاصا به ولم يشغل AgentDesk لها شيئا («مدمجة ولم تحدث حالتها»): لا تعرض الصفحة بناء هذه أبدا |
 | **مؤجلة** | أجلتها أنت أو أجلت القرار الذي يذكرها، أو موسومة `later` |
@@ -564,10 +564,10 @@ agentdesk gate MAIN --events-only            # only GATE-STEP / GATE-FAIL / GATE
 
 - **المسارات.** `gate.lanes.full` إلزامي (قيمته `npm run verify` إذا لم تحدد شيئا، و`init` يكتب `npm test`). `gate.lanes.fast` اختياري ويستخدم لأرقام `TASK-n`. المفتاح `requiresScript` يسمي سكربت npm يجب أن يكون موجودا في نسخة العمل. إذا لم يوجد يعمل المسار الكامل. المفتاح `planCommand` (اختياري) يطبع `{"browserFiles": [...]}`: الفحص الذي فيه ملفات متصفح ينتظر الفحص الكامل الجاري والفحص الكامل ينتظره، أما الفحص بلا ملفات متصفح فيعمل بجانبه.
 - **رمز الخروج.** 0 عندما ينجح الأمر. يكتب السجل في `checks.json` والمخرجات في `logs/<id>.log`.
-- **النتائج المحفوظة.** يحفظ النجاح بحسب شجرة git. نسخة العمل النظيفة التي سبق أن نجحت شجرتها تسجل ناجحة من دون تشغيل (مثلا main مباشرة بعد دمج فرع جرى فحصه). النجاح في المسار الكامل يكفي كذلك لفحص سريع، والعكس غير صحيح. نسخة العمل غير النظيفة تشغل دائما. `VERIFY_NO_CACHE=1` يفرض التشغيل.
+- **النتائج المحفوظة.** يحفظ النجاح بحسب شجرة git. نسخة العمل النظيفة التي سبق أن نجحت شجرتها تسجل ناجحة من دون تشغيل (مثلا main مباشرة بعد دمج فرع جرى فحصه). النجاح في المسار الكامل يكفي كذلك لفحص سريع، والعكس غير صحيح. نسخة العمل غير النظيفة تشغل دائما. `AGENTDESK_GATE_NO_CACHE=1` يفرض التشغيل.
 - **الأقفال.** فحص واحد لكل رقم ولكل نسخة عمل، وفحص واحد في المسار الكامل داخل المشروع في كل وقت. الثاني ينتظر (15 دقيقة افتراضيا)، ثم يعيد في الغالب النجاح المحفوظ للأول.
-- **الجهاز المشغول.** فحص `MAIN` ينتظر ما دام متوسط الحمل لآخر دقيقة فوق 10، وينظر كل 30 ثانية لمدة 10 دقائق على الأكثر، ثم يعمل على أي حال (`VERIFY_LOAD_MAX` و`VERIFY_LOAD_WAIT_S` و`VERIFY_LOAD_POLL_S`).
-- **السكون.** على macOS يشغل الفحص `caffeinate -i -s -w <its pid>` حتى لا ينام الجهاز أثناءه. وعلى Linux يستخدم قفل `systemd-inhibit` يمنع الخمول والسكون، إذا وجد الأمر وسمح به النظام. وإلا (حاوية، أو نظام بلا systemd، أو بعض جلسات ssh) يعمل الفحص كالمعتاد وقد ينام الجهاز. السطر `keep awake:` في سجل الفحص يذكر ما حدث. و`VERIFY_NO_CAFFEINATE=1` توقف ذلك على النظامين.
+- **الجهاز المشغول.** فحص `MAIN` ينتظر ما دام متوسط الحمل لآخر دقيقة فوق 10، وينظر كل 30 ثانية لمدة 10 دقائق على الأكثر، ثم يعمل على أي حال (`AGENTDESK_GATE_LOAD_MAX` و`AGENTDESK_GATE_LOAD_WAIT_S` و`AGENTDESK_GATE_LOAD_POLL_S`).
+- **السكون.** على macOS يشغل الفحص `caffeinate -i -s -w <its pid>` حتى لا ينام الجهاز أثناءه. وعلى Linux يستخدم قفل `systemd-inhibit` يمنع الخمول والسكون، إذا وجد الأمر وسمح به النظام. وإلا (حاوية، أو نظام بلا systemd، أو بعض جلسات ssh) يعمل الفحص كالمعتاد وقد ينام الجهاز. السطر `keep awake:` في سجل الفحص يذكر ما حدث. و`AGENTDESK_GATE_NO_CAFFEINATE=1` توقف ذلك على النظامين.
 - **تحرك HEAD.** إذا تغير HEAD في نسخة العمل أثناء الاختبارات، أو أضيف إلى reflog الخاص به سطر (نسخة عمل غادرت ثم عادت)، يفشل الفحص مع ملاحظة، ولا يسجل نجاحا لغير commit الصحيح. لا تدمج في نسخة عمل وفحصها يعمل، وحارس نسخة العمل أدناه يرفض ذلك.
 - **أسطر الأحداث (0.2.2).** إلى جانب مخرجاته العادية يطبع الفحص `GATE-STEP <step>` (محطات قليلة: `started <lane> lane`، `waiting-for-lock`، `waiting-for-load`، `cached`، `lint-passed`، `summary`)، و`GATE-FAIL <lane> <file>:<line> <test name>` لحظة طباعة اختبار فاشل (أسطر `✖` أو `not ok` في node --test، وأسطر الفشل في Vitest وpytest، ويؤخذ الملف والسطر من عناوين الاختبارات في `gate.testDir`، وإلا `unknown:0`)، وأخيرا `GATE-DONE passed|failed <seconds>`. القيمة `gate.streamEvents: false` أو الخيار `--no-stream` يوقفانها.
 - **بث الفحص إلى المنسق.** أداة Monitor في Claude Code تشغل أمرا في الخلفية وتسلم كل سطر يطبعه تنبيها (30 دقيقة على الأكثر). الأمر `agentdesk gate MAIN --events-only` يطبع على stdout أسطر `GATE-*` فقط (والمخرجات العادية على stderr)، فيصل كل اختبار فاشل والفحص ما زال يعمل. تستخدمه مهارة المنسق افتراضيا. أما مراقب الأزرار فيبقى على Bash مع `run_in_background` لأنه يعمل أطول من حد Monitor.
@@ -618,7 +618,7 @@ agentdesk janitor --claim <pid | simulator udid> [--note "who"]
 
 | الحدث | المطابقة | ما يفعله hook |
 | --- | --- | --- |
-| `SessionStart` (وكذلك بعد ضغط السياق) | الكل | يضيف ملاحظة إلى الجلسة: رابط لوحة المتابعة للمشروع، وهل الخادم يعمل، وهل هو أقدم من الإضافة (مرة واحدة لكل جلسة)، وأن الجلسة تنسق والمساعدين ينفذون العمل، وأن المهام الجاهزة تبدأ دون انتظار أمر، وما يحتاج إلى موافقتك المكتوبة، وتجهيز مراقب الأزرار، واستخدام أدوات MCP، وأن العمل القائم لم يسجل بعد إلى أن يسجل |
+| `SessionStart` (وكذلك بعد ضغط السياق) | الكل | يضيف ملاحظة إلى الجلسة: رابط لوحة المتابعة للمشروع، وهل الخادم يعمل، وهل هو أقدم من الإضافة (مرة واحدة لكل جلسة)، وأن الإضافة مثبتة بالاسم القديم للمتجر (مرة واحدة لكل مشروع)، وأن الجلسة تنسق والمساعدين ينفذون العمل، وأن المهام الجاهزة تبدأ دون انتظار أمر، وما يحتاج إلى موافقتك المكتوبة، وتجهيز مراقب الأزرار، واستخدام أدوات MCP، وأن العمل القائم لم يسجل بعد إلى أن يسجل |
 | `PreToolUse` | `Agent\|Task` | مساعد على وشك أن يبدأ: يحفظ بيانات التشغيل (الوصف، والنوع، والنموذج، ورقم المهمة: الموجود في الوصف، وإلا فالمذكور في سطر `Task: TASK-n` في نص التعليمات، ورقم مذكور في موضع آخر منه لا يربط شيئا) في `hook-launches.json`، مع مفتاح صف خاص بهذا التشغيل. نص التعليمات لا يخزن، إلا سطره الأول إذا لم يكن هناك وصف، ويضاف إلى آخره سطر واحد `AgentDesk row key: r-…`، يعيده المساعد مع تقدمه (`row` في `monitor_progress`، أو `agent.js --row`) فيقع على صفه هو ولو عمل مساعدان على مهمة واحدة. ولا يعطي hook قرار إذن: يُسمح بالاستدعاء أو يُسأل عنه كما كان من قبل |
 | `SubagentStart` | الكل | أصبح للمساعد رقم: ينشئ صفه في `agents.json` بالحالة `working`، ويربطه بالتشغيل المنتظر من النوع نفسه إذا لم يناسبه إلا تشغيل واحد من آخر 10 دقائق. وإذا ناسبه أكثر من واحد فلا يذكر الصف إلا ما تتفق عليه (ونوع المساعد إن لم تتفق على شيء) حتى يتأكد تشغيله، وذلك خلال دقيقة عادة. والتشغيل الذي لم يبدأ منه مساعد (رُفض أو ألغي) يحذف بعد ساعتين. والبدء لرقم مساعد له صف بالفعل هو استئناف: يعود الصف نفسه إلى حالة «يعمل» بلا نسبة تقدم بعد، ولا ينشأ صف ثان |
 | `PostToolUse` | `Agent\|Task\|SendMessage` | يربط التشغيل برقم المساعد بيقين، ويصحح الصف عندما يبدأ مساعدان من النوع نفسه معا. ومع `SendMessage`: إذا قال الرد إن مساعدا منتهيا قد استؤنف، يعود صفه إلى حالة «يعمل» |
@@ -676,7 +676,7 @@ agentdesk janitor --claim <pid | simulator udid> [--note "who"]
 
 بجانب مجلد الحالة يوجد مجلد الأرشيف (`.monitor/archive` افتراضيا)، وفيه الأخبار القديمة (`feed-<YYYY-MM>.jsonl`)، والطلبات المغلقة، وبطاقات الخطوات المغلقة، وسجلات الفحوص القديمة. البيانات القديمة تنقل إليه ولا تحذف أبدا.
 
-لا تعدل ملفات الحالة يدويا والمساعدون يعملون. استخدم الأدوات. والأمر `agentdesk state-set` هو البديل المحمي بقفل.
+لا تعدل ملفات الحالة يدويا والمساعدون يعملون. استخدم الأدوات. والأمر `agentdesk state-set` هو البديل المحمي بقفل. وهذه الملفات وصيغها داخلية وقد تتغير في أي إصدار، والتحديث ينقل بياناتك ([الثبات](REFERENCE.md#7-الثبات)).
 
 يمكنك حذف مجلد `.monitor` كله في أي وقت ما دامت لوحة المتابعة متوقفة. تفقد بذلك الأخبار، والبطاقات التي ليست ملفات Backlog.md، وسجل الفحوص، وأعداد الاستهلاك. أما المهام والقرارات فمكانها `backlog/` ولا تمس.
 
@@ -684,25 +684,25 @@ agentdesk janitor --claim <pid | simulator udid> [--note "who"]
 
 **عدة مشاريع.** أعط كل مشروع ملف `.claude/monitor.json` خاصا به ومنفذا خاصا به، وفعل الإضافة في كل منها. كل أمر وكل hook وكل أداة يعثر على مشروعه بالصعود من مجلد العمل (في hooks: من مجلد مشروع الجلسة) إلى أقرب `.claude/monitor.json`. كل worktree في git تعد جزءا من نسخة عملها الرئيسية. غياب الإعدادات يعني غياب الأثر: تخرج hooks بصمت، وتعيد الأدوات خطأ.
 
-**الترقية.**
+**الترقية.** اسم الإضافة المثبتة من الإصدار 0.2.53 أو أقدم هو `agentdesk@agentdesk-local`، ويظهر الاسم الذي لديك في `claude plugin list`. ما زالت التحديثات تصل إليه: استخدم ذلك الاسم في أوامر هذا القسم، أو [انتقل إلى الاسم الجديد](../../MIGRATION.md#the-marketplace-is-now-agentdesk) (بالإنجليزية).
 
-1. *تلقائيا، بتفعيل مرة واحدة.* في جلسة Claude Code اكتب `/plugin`، وافتح تبويب **Marketplaces**، واختر `agentdesk-local`، ثم شغل التحديث التلقائي (auto-update). هو متوقف افتراضيا لكل متجر إضافات ليس من Anthropic، ولا يستطيع مطور الإضافة تشغيله نيابة عنك. بعد ذلك يبحث Claude Code عن إصدار جديد في الخلفية، خلال نحو عشر دقائق من أول رسالة لك في الجلسة. ويعمل الإصدار الجديد عند تشغيل Claude Code في المرة التالية، أو فورا بالأمر `/reload-plugins`. ([صفحة Claude Code عن ذلك](https://code.claude.com/docs/en/plugins/install#turn-auto-update-on-or-off-for-a-marketplace)، بالإنجليزية)
+1. *تلقائيا، بتفعيل مرة واحدة.* في جلسة Claude Code اكتب `/plugin`، وافتح تبويب **Marketplaces**، واختر `agentdesk`، ثم شغل التحديث التلقائي (auto-update). هو متوقف افتراضيا لكل متجر إضافات ليس من Anthropic، ولا يستطيع مطور الإضافة تشغيله نيابة عنك. بعد ذلك يبحث Claude Code عن إصدار جديد في الخلفية، خلال نحو عشر دقائق من أول رسالة لك في الجلسة. ويعمل الإصدار الجديد عند تشغيل Claude Code في المرة التالية، أو فورا بالأمر `/reload-plugins`. ([صفحة Claude Code عن ذلك](https://code.claude.com/docs/en/plugins/install#turn-auto-update-on-or-off-for-a-marketplace)، بالإنجليزية)
 2. *يدويا.* في الطرفية، من المجلد الرئيسي للمشروع:
 
    ```
-   claude plugin update agentdesk@agentdesk-local
+   claude plugin update agentdesk@agentdesk
    ```
 
-   يحدث هذا الأمر بيانات المتجر أولا، ثم يحدث النسخة المثبتة لهذا المشروع. بعده أعد تشغيل Claude Code، أو اكتب `/reload-plugins`. وفي إصدارات Claude Code الأقدم من 2.1.281 أضف `--scope local`. وإذا لم يجد جديدا فنفذ قبله `claude plugin marketplace update agentdesk-local`.
+   يحدث هذا الأمر بيانات المتجر أولا، ثم يحدث النسخة المثبتة لهذا المشروع. بعده أعد تشغيل Claude Code، أو اكتب `/reload-plugins`. وفي إصدارات Claude Code الأقدم من 2.1.281 أضف `--scope local`. وإذا قال إن لديك أحدث إصدار، وفي [سجل التغييرات](../../CHANGELOG.md) إصدار أحدث منه، فنفذ قبله `claude plugin marketplace update agentdesk`: قد يتخطى تحديث القائمة إذا كانت جلبت منذ وقت قصير.
 
 **إذا لم يتغير الإصدار.** المشروع الذي له عدة git worktrees قد يكون له سجل تثبيت لكل مجلد. عندها قد يحدث `claude plugin update` سجل worktree آخر ويقول "already at the latest version"، ويبقى المجلد الرئيسي على الإصدار القديم. ولا تفيد إعادة الأمر. أزل الإضافة من المجلد الرئيسي ثم ثبتها فيه من جديد، وتبقى حالة اللوحة كما هي:
 
 ```
-claude plugin uninstall agentdesk@agentdesk-local --scope local
-claude plugin install agentdesk@agentdesk-local --scope local
+claude plugin uninstall agentdesk@agentdesk --scope local
+claude plugin install agentdesk@agentdesk --scope local
 ```
 
-**ثم أعد تشغيل لوحة المتابعة.** اللوحة العاملة تبقى على الإصدار القديم حتى تنفذ `/agentdesk:stop` ثم `/agentdesk:start`، أيا كانت طريقة التحديث. ويذكر `agentdesk start` و`agentdesk status` رقمي الإصدارين ما دام الخادم هو الأقدم، وتبلغ به كل جلسة جديدة مرة واحدة، وتذكره نافذة البلاغ في الصفحة أيضا. انتظر إذا كان فحص أو نشر يعمل.
+**ثم أعد تشغيل لوحة المتابعة.** اللوحة العاملة تبقى على الإصدار القديم حتى تنفذ `/agentdesk:stop` ثم `/agentdesk:start`، أيا كانت طريقة التحديث. ويذكر `agentdesk start` و`agentdesk status` رقمي الإصدارين ما دام الخادم هو الأقدم، ويذكران أيضا أنه يعمل من نسخة مثبتة أخرى إن كان كذلك، وتبلغ به كل جلسة جديدة مرة واحدة، وتذكره نافذة البلاغ في الصفحة أيضا. انتظر إذا كان فحص أو نشر يعمل.
 
 إذا ثبت الإضافة من نسخة محلية فنفذ `git -C ~/tools/agentdesk pull` بدلا من الطريقتين، ثم أعد تشغيل Claude Code واللوحة. اقرأ [CHANGELOG.md](../../CHANGELOG.md) أولا. الإصدار الذي يحتاج إلى أكثر من ذلك يذكره في [MIGRATION.md](../../MIGRATION.md). لم يحتج مجلد الحالة إلى أي تحويل بين الإصدارات حتى الآن.
 
@@ -710,20 +710,20 @@ claude plugin install agentdesk@agentdesk-local --scope local
 
 ```
 # first type /agentdesk:stop in a session of the project (or run `agentdesk stop`, if you added that function)
-claude plugin uninstall agentdesk@agentdesk-local --scope local
+claude plugin uninstall agentdesk@agentdesk --scope local
 rm -rf .monitor .claude/monitor.json                        # the project's state and config
 ```
 
 هذا يزيل AgentDesk من هذا المشروع وحده، ويبقى في المشاريع الأخرى. وإذا لم يعد **أي مشروع على هذا الجهاز** يستخدمه فأزل الـ marketplace أيضا:
 
 ```
-claude plugin marketplace remove agentdesk-local            # uninstalls AgentDesk from every project
+claude plugin marketplace remove agentdesk            # uninstalls AgentDesk from every project
 rm -rf ~/tools/agentdesk                                    # the clone, if you made one
 ```
 
 لا تنفذ هذا الأمر ما دام مشروع آخر يستخدم AgentDesk، ولو مع `--scope local`: يزيل Claude Code الإضافة عندها من كل المشاريع، بينما تبقى إعداداتها تقول إنها مفعلة وتبقى لوحاتها تعمل.
 
-احذف كذلك سطر `.monitor/` من `.gitignore`، وكل قواعد أذونات AgentDesk (`mcp__plugin_agentdesk_monitor__…`، وقاعدة `Bash(…)` التي تنتهي بـ `watch --once`) من إعدادات المشروع، والمدخل `agentdesk-local` تحت `extraKnownMarketplaces` من `.claude/settings.local.json`، ومدخل لوحة المتابعة من `.claude/launch.json`، والدالة `agentdesk` من ملف بدء الطرفية، وأسطر AgentDesk من ملف `CLAUDE.md`. أما المجلد `backlog/` والملف `AGENTS.md` فيخصان Backlog.md ويبقيان. لا يكتب AgentDesk خارج مجلد المشروع إلا في `~/.agentdesk`، وفقط إذا [ربطت جلسة](#جلسة-واحدة-على-لوحة-مشروع-آخر) بلوحة أخرى: احذفه أيضا إذا لم يعد أي مشروع يستخدم AgentDesk. ويحتفظ Claude Code بنسخه الخاصة من الإضافة والـ marketplace داخل مجلد إعداداته.
+احذف كذلك سطر `.monitor/` من `.gitignore`، وكل قواعد أذونات AgentDesk (`mcp__plugin_agentdesk_monitor__…`، وقاعدة `Bash(…)` التي تنتهي بـ `watch --once`) من إعدادات المشروع، والمدخل `agentdesk` تحت `extraKnownMarketplaces` من `.claude/settings.local.json`، ومدخل لوحة المتابعة من `.claude/launch.json`، والدالة `agentdesk` من ملف بدء الطرفية، وأسطر AgentDesk من ملف `CLAUDE.md`. أما المجلد `backlog/` والملف `AGENTS.md` فيخصان Backlog.md ويبقيان. لا يكتب AgentDesk خارج مجلد المشروع إلا في `~/.agentdesk`، وفقط إذا [ربطت جلسة](#جلسة-واحدة-على-لوحة-مشروع-آخر) بلوحة أخرى: احذفه أيضا إذا لم يعد أي مشروع يستخدم AgentDesk. ويحتفظ Claude Code بنسخه الخاصة من الإضافة والـ marketplace داخل مجلد إعداداته.
 
 ### جلسة واحدة على لوحة مشروع آخر
 

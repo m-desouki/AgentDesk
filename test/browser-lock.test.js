@@ -95,7 +95,7 @@ test('a plan that cannot be read counts as browser files: the gate takes the bro
   assert.equal(result.status, 1, 'the wait ran out while MAIN ran');
   assert.match(result.stdout, /browser plan: `node plan\.js` could not be read \(exit 3\), so this gate takes the browser lock/);
   assert.match(result.stdout, /waiting for browser lock \(MAIN running\)/);
-  assert.match(result.stderr, /not run: another gate is still running for the browser lock \(MAIN.*raise VERIFY_BROWSER_WAIT_S/);
+  assert.match(result.stderr, /not run: another gate is still running for the browser lock \(MAIN.*raise AGENTDESK_GATE_BROWSER_WAIT_S/);
   go(project.root);
   assert.equal((await main.exited).status, 0);
 });

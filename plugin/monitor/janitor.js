@@ -148,6 +148,7 @@ const observe = () => {
 };
 
 // --claim / --unclaim: the explicit way to say "this project started it" (a simulator has no parent process to prove it).
+const usageError = (message) => Object.assign(new Error(message), { exitCode: 2 });
 const claim = (id, note) => {
   if (claimsRegistry.UDID.test(id)) {
     const booted = rules.UNSCOPED_KINDS.includes('sim') ? bootedSims(rules.parsePs(run('ps', ['-axww', '-o', PS_COLUMNS]) || '')).find((s) => s.udid.toLowerCase() === id.toLowerCase()) : null;
@@ -155,7 +156,7 @@ const claim = (id, note) => {
     claimsRegistry.claimSim(STATE, booted ? booted.udid : id.toUpperCase(), start, note);
     return `claimed simulator ${id} (${start ? `booted ${start}` : 'not booted yet: the claim covers its next boot'})`;
   }
-  if (!/^\d+$/.test(id)) throw new Error(`--claim needs a process id or a simulator udid, got ${JSON.stringify(id)}`);
+  if (!/^\d+$/.test(id)) throw usageError(`--claim needs a process id or a simulator udid, got ${JSON.stringify(id)}`);
   const pid = Number(id);
   const info = inspectPids([pid]).get(pid);
   if (!info) throw new Error(toolProblem('ps') || `no process ${pid}`);
@@ -244,9 +245,9 @@ const postFeed = (line, kind = 'info') => {
 // Returns { how, tip }: tip is the commit the branch pointed at, logged so a removed branch can always be recreated.
 const removeWorktree = (w) => {
   const tip = git(rules.MAIN_APP, ['rev-parse', `refs/heads/${w.branch}`]).out.trim();
-  const removed = git(rules.MAIN_APP, ['worktree', 'remove', w.dir]); // no --force: git refuses if anything is modified or untracked
+  const removed = git(rules.MAIN_APP, ['worktree', 'remove', '--', w.dir]); // no --force: git refuses if anything is modified or untracked
   if (!removed.ok) throw new Error(`git worktree remove refused: ${removed.error}`);
-  const branch = git(rules.MAIN_APP, ['branch', '-d', w.branch]); // -d, never -D: git refuses an unmerged branch
+  const branch = git(rules.MAIN_APP, ['branch', '-d', '--', w.branch]); // -d, never -D: git refuses an unmerged branch
   return { tip, how: branch.ok ? 'worktree and branch removed' : `worktree removed, branch kept (${branch.error})` };
 };
 
@@ -416,7 +417,7 @@ const main = async () => {
   const kindsFlag = flags.find((f) => f.startsWith('--kinds='));
   const kinds = kindsFlag ? kindsFlag.slice(8).split(',').filter(Boolean) : null;
   const unknown = (kinds || []).filter((k) => !rules.SERVICE_KINDS.includes(k));
-  if (unknown.length) throw new Error(`unknown --kinds value: ${unknown.join(',')} (known: ${rules.SERVICE_KINDS.join(',')})`);
+  if (unknown.length) throw usageError(`unknown --kinds value: ${unknown.join(',')} (known: ${rules.SERVICE_KINDS.join(',')})`);
   const valueOf = (flag) => { const at = flags.indexOf(flag); return at >= 0 ? flags[at + 1] || '' : null; };
   if (valueOf('--claim') !== null) { console.log(claim(valueOf('--claim'), valueOf('--note') || '')); return undefined; }
   if (valueOf('--unclaim') !== null) { claimsRegistry.unclaim(STATE, valueOf('--unclaim')); console.log(`unclaimed ${valueOf('--unclaim')}`); return undefined; }
@@ -438,4 +439,4 @@ const main = async () => {
   }
 };
 
-main().catch((e) => { console.error(`janitor: ${e.message}`); process.exit(1); });
+main().catch((e) => { console.error(`janitor: ${e.message}`); process.exit(e.exitCode || 1); });

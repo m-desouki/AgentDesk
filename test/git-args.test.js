@@ -1,0 +1,106 @@
+// Values from a file never reach git as an option: the config's main branch, a repository's own branch names, and every git call in
+// the plugin that takes one.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
+const { execFileSync } = require('child_process');
+const { CLI_FILE, PLUGIN_DIR, aloneDir, git, makeProject, quietPort, runScript, tmpDir } = require('./helpers');
+const { isBranchName } = require('../plugin/monitor/lib/branch-name');
+const { loadConfig } = require('../plugin/monitor/lib/config');
+
+test('a branch name is what git accepts as one', () => {
+  const gitAccepts = (name) => { try { execFileSync('git', ['check-ref-format', `refs/heads/${name}`], { stdio: 'ignore' }); return !name.startsWith('-'); } catch { return false; } };
+  const names = ['main', 'master', 'release/1.0', 'a-b_c', 'x@y', 'v1.2', '-x', '--output=/tmp/f', 'a..b', 'a b', 'a~1', 'a^', 'a:b', 'a?', 'a*', 'a[', 'a\\b', 'a//b', '/a', 'a/', 'a.', '.a', 'a/.b', 'a.lock', 'a.lock/b', 'a@{1}', 'a\tb', 'locked', 'a.locks'];
+  for (const name of names) assert.equal(isBranchName(name), gitAccepts(name), JSON.stringify(name));
+  for (const name of ['', '@', null, 3]) assert.equal(isBranchName(name), false, String(name));
+});
+
+test('a config whose mainBranch is a git option is refused, and no command writes the file it names', () => {
+  const target = path.join(tmpDir(), 'written');
+  const project = makeProject({ withGit: true, config: { mainBranch: `--output=${target}`, language: 'en' } });
+  assert.throws(() => loadConfig({ cwd: project.root, env: {} }), /"mainBranch" must be the name of a git branch/);
+  for (const [script, args] of [['control.js', ['start']], ['control.js', ['status']], ['janitor.js', []], ['survey.js', []]]) {
+    const result = runScript(project, script, args);
+    assert.notEqual(result.status, 0, script);
+  }
+  assert.ok(!fs.existsSync(target));
+});
+
+test('a branch on disk with such a name is neither written into a new config nor handed to git', async () => {
+  const target = path.join(tmpDir(), 'written');
+  const name = `--output=${target}`;
+  const root = aloneDir('agentdesk-args-');
+  git(root, 'init', '-q', '-b', 'main', '.');
+  git(root, 'commit', '-q', '--allow-empty', '-m', 'first');
+  git(root, 'update-ref', `refs/heads/${name}`, 'HEAD');
+  git(root, 'update-ref', `refs/remotes/origin/${name}`, 'HEAD');
+  git(root, 'symbolic-ref', 'refs/remotes/origin/HEAD', `refs/remotes/origin/${name}`);
+  git(root, 'symbolic-ref', 'HEAD', `refs/heads/${name}`);
+  git(root, 'update-ref', '-d', 'refs/heads/main');
+  const port = String(await quietPort());
+  const env = { PATH: process.env.PATH, HOME: path.dirname(root), AGENTDESK_HOME: path.join(path.dirname(root), '.agentdesk') };
+  execFileSync(process.execPath, [CLI_FILE, 'init', '--name', 'trial', '--port', port], { cwd: root, env, stdio: 'ignore' });
+  assert.equal(JSON.parse(fs.readFileSync(path.join(root, '.claude', 'monitor.json'), 'utf8')).mainBranch, undefined);
+  execFileSync(process.execPath, [path.join(PLUGIN_DIR, 'monitor', 'survey.js')], { cwd: root, env, stdio: 'ignore' });
+  assert.ok(!fs.existsSync(target));
+});
+
+// The values git calls take today, each one looked at: a hash from git, a path git listed, a literal built here, or a branch name
+// checked with isBranchName (MAIN_BRANCH, main, mainBranch come from the checked config). A new one fails here.
+const LOOKED_AT = {
+  'monitor/janitor.js': [
+    "'rev-list', '--count', `${rules.MAIN_BRANCH}..HEAD`",
+    "'rev-parse', `refs/heads/${w.branch}`",
+    "'worktree', 'remove', '--', w.dir",
+    "'branch', '-d', '--', w.branch",
+  ],
+  'monitor/lib/scheduler/service.js': [
+    "'merge-base', deps.mainBranch, 'HEAD'",
+    "'diff', '--name-only', base",
+  ],
+  'monitor/lib/survey.js': [
+    "'rev-parse', '--verify', '--quiet', `${name}^{commit}`",
+    "'diff', '--name-only', '-z', `${main}...${tip}`",
+    "'--literal-pathspecs', 'diff', '--quiet', main, tip, '--', ...files",
+    "'for-each-ref', '--sort=-committerdate', `--no-merged=${main}`, `--format=${BRANCH_FORMAT}`, 'refs/heads', 'refs/remotes'",
+    "'rev-list', '--count', `${main}..${row.tip}`",
+    "'--literal-pathspecs', 'log', '-1', '--format=%cs', '--', file",
+    "'log', '--first-parent', '--merges', '-n', String(MAX_MERGES), '--format=%H%x09%P%x09%cI%x09%s', main, '--'",
+    "'rev-list', '--count', main",
+  ],
+  'monitor/lib/task-bases.js': [
+    "'merge-base', mainHead, head",
+    "'ls-tree', '-z', base, '--', `${tasksPath}/`",
+  ],
+  'monitor/server.js': [
+    "'branch', '--merged', MAIN_BRANCH, '--format=%(refname:short)'",
+    "'rev-parse', MAIN_BRANCH",
+    "'log', MAIN_BRANCH, '--first-parent', '--merges', '--format=%H%x1f%s%x1f%P%x1f%cI'",
+    "'log', '--no-walk=unsorted', '--format=%H%x1f%s', ...tips.slice(i, i + 200)",
+    "'log', `${MAIN_BRANCH}..${tip}`, '--no-merges', '--format=%s'",
+    "'rev-parse', MAIN_BRANCH",
+    "'rev-parse', '--verify', '--quiet', `${deployedCommit}^{commit}`",
+    "'rev-list', '--first-parent', `${deployed}..${MAIN_BRANCH}`",
+    "'rev-list', deployed",
+    "'rev-parse', '--short', MAIN_BRANCH",
+    "'merge-base', '--is-ancestor', a, b",
+  ],
+};
+const gitCallValues = () => {
+  const found = {};
+  const files = fs.readdirSync(PLUGIN_DIR, { recursive: true }).map(String).filter((file) => file.endsWith('.js'));
+  for (const file of files.sort()) {
+    for (const line of fs.readFileSync(path.join(PLUGIN_DIR, file), 'utf8').split('\n')) {
+      if (/^\s*\/\//.test(line)) continue;
+      for (const [, list] of line.matchAll(/\b(?:git|gitOk|gitSays|run)\((?:[\w.]+,\s*)?\[([^\]]*)\]/g)) {
+        if (/[A-Za-z_`]/.test(list.replace(/'[^']*'/g, ''))) (found[file.split(path.sep).join('/')] ||= []).push(list);
+      }
+    }
+  }
+  return found;
+};
+
+test('every git or helper call that takes a value is one that was looked at', () => {
+  assert.deepEqual(gitCallValues(), LOOKED_AT, 'a git call takes a new value: see that it cannot start with "-" (lib/branch-name.js), then list it here');
+});

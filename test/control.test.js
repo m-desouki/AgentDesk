@@ -7,7 +7,7 @@ const net = require('net');
 const os = require('os');
 const path = require('path');
 const { spawn, spawnSync } = require('child_process');
-const { makeProject, runScript, tmpDir, readJson, waitFor, projectEnv, quietPort, PLUGIN_DIR } = require('./helpers');
+const { makeProject, runScript, tmpDir, readJson, waitFor, projectEnv, quietPort, PLUGIN_DIR, aloneDir } = require('./helpers');
 const { inspectPids } = require('../plugin/monitor/lib/file-lock');
 
 const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
@@ -117,7 +117,7 @@ test('init refuses the home folder and a folder that contains a monitored projec
   const home = runScript({ root: os.homedir() }, 'control.js', ['init', '--name', 'home', '--port', port]);
   assert.equal(home.status, 1);
   assert.match(home.stderr, /cannot be the home folder|already/);
-  const fresh = tmpDir();
+  const fresh = aloneDir();
   assert.equal(runScript({ root: fresh }, 'control.js', ['init', '--name', 'fresh', '--port', port]).status, 0);
 });
 
@@ -228,7 +228,7 @@ test('init refuses a port out of range, and a port that a sibling project\'s con
   const second = path.join(parent, 'second');
   fs.mkdirSync(second);
   const low = runScript({ root: second }, 'control.js', ['init', '--name', 'second', '--port', '80']);
-  assert.equal(low.status, 1);
+  assert.equal(low.status, 2);
   assert.match(low.stderr, /between 1024 and 65535/);
   const clash = runScript({ root: second }, 'control.js', ['init', '--name', 'second', '--port', String(port)]);
   assert.equal(clash.status, 1);
@@ -243,15 +243,15 @@ test('status exits non-zero when the server is not running', async () => {
   const project = makeProject({ config: { port: await freePort() } });
   const out = runScript(project, 'control.js', ['status']);
   assert.match(out.stdout, /server:\s+not running/);
-  assert.equal(out.status, 2);
+  assert.equal(out.status, 4);
 });
 
 test('a newcomer is told the command: before init, and when init runs twice; init prints the optional allow rules and writes no settings', async (t) => {
-  const { root } = makeProject();
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const { root } = makeProject({ alone: true });
+  t.after(() => fs.rmSync(path.dirname(root), { recursive: true, force: true }));
   fs.rmSync(path.join(root, '.claude'), { recursive: true });
   const early = runScript({ root }, 'control.js', ['start']);
-  assert.equal(early.status, 1);
+  assert.equal(early.status, 2);
   assert.match(early.stderr, /no monitor yet: in its main folder run \/agentdesk:init <name> <port>/);
   const port = String(await freePort());
   const first = runScript({ root }, 'control.js', ['init', '--name', 'new', '--port', port]);

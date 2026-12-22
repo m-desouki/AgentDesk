@@ -62,10 +62,10 @@ From the project root, in a normal terminal (not inside a session):
 ```
 cd ~/code/my-app
 claude plugin marketplace add m-desouki/AgentDesk --scope local
-claude plugin install agentdesk@agentdesk-local --scope local
+claude plugin install agentdesk@agentdesk --scope local
 ```
 
-Expected: the first command reports that the marketplace `agentdesk-local` was added, the second that `agentdesk` was installed. `.claude/settings.local.json` in the project now declares the marketplace and enables `agentdesk@agentdesk-local`.
+Expected: the first command reports that the marketplace `agentdesk` was added, the second that `agentdesk` was installed. `.claude/settings.local.json` in the project now declares the marketplace and enables `agentdesk@agentdesk`. If the first command answers that `agentdesk-local` is already on disk, this computer has AgentDesk from version 0.2.53 or before: see [the new marketplace name](../MIGRATION.md#the-marketplace-is-now-agentdesk).
 
 Scopes: `local` is this project on this machine; `project` writes `.claude/settings.json`, which is shared with the repository; never use `user`, because a monitor belongs to one project. Without `--scope`, `marketplace add` uses your user settings.
 
@@ -113,9 +113,9 @@ browser pane: added the "monitor" entry in .claude/launch.json (Claude desktop a
 existing work: none found, the page starts empty
 tasks: this project has no Backlog.md folder. Tasks, decision cards and existing work recorded as tasks need it: `npm install -g backlog.md`, then `backlog init` here, best before the first start
 state will live in /Users/you/code/my-app/.monitor (add .monitor/ to .gitignore)
-next: /agentdesk:start in a session, or node "/Users/you/.claude/plugins/cache/agentdesk-local/agentdesk/<version>/cli/agentdesk.js" start
+next: /agentdesk:start in a session, or node "/Users/you/.claude/plugins/cache/agentdesk/agentdesk/<version>/cli/agentdesk.js" start
 optional: Claude Code asks before Claude uses the monitor's tools and before it waits for your clicks again. To allow only these two, add to .claude/settings.local.json (the second rule names this version: after an update, change the version in it, or Claude Code asks about the wait again):
-  {"permissions":{"allow":["mcp__plugin_agentdesk_monitor__*","Bash(node \"/Users/you/.claude/plugins/cache/agentdesk-local/agentdesk/<version>/cli/agentdesk.js\" watch --once)"]}}
+  {"permissions":{"allow":["mcp__plugin_agentdesk_monitor__*","Bash(node \"/Users/you/.claude/plugins/cache/agentdesk/agentdesk/<version>/cli/agentdesk.js\" watch --once)"]}}
 ```
 
 and the file:
@@ -144,7 +144,7 @@ The two `optional:` rules end most permission questions after the setup. Without
   "permissions": {
     "allow": [
       "mcp__plugin_agentdesk_monitor__*",
-      "Bash(node \"/Users/you/.claude/plugins/cache/agentdesk-local/agentdesk/<version>/cli/agentdesk.js\" watch --once)"
+      "Bash(node \"/Users/you/.claude/plugins/cache/agentdesk/agentdesk/<version>/cli/agentdesk.js\" watch --once)"
     ]
   }
 }
@@ -192,7 +192,7 @@ server started (pid 24967)
 janitor watcher started (pid 25021)
 monitor: http://127.0.0.1:6400
 browser pane: has the "monitor" entry in .claude/launch.json (Claude desktop app: open it beside the chat)
-button watcher: run `node "/Users/you/.claude/plugins/cache/agentdesk-local/agentdesk/<version>/cli/agentdesk.js" watch --once` with Bash run_in_background (it must print into this session); run it again after each batch
+button watcher: run `node "/Users/you/.claude/plugins/cache/agentdesk/agentdesk/<version>/cli/agentdesk.js" watch --once` with Bash run_in_background (it must print into this session); run it again after each batch
 ```
 
 Open `http://127.0.0.1:6400`. A new project shows "To begin, ask Claude in the chat to start an agent; it appears here by itself" and "No updates yet". Without a `backlog/` folder, **Remaining** says what tasks and decision cards need.
@@ -208,11 +208,11 @@ state:    /Users/you/code/my-app/.monitor/state
 url:      http://127.0.0.1:6400
 server:   running (pid 24967)
 janitor:  running (pid 25021)
-command:  node "/Users/you/.claude/plugins/cache/agentdesk-local/agentdesk/<version>/cli/agentdesk.js" <command>
+command:  node "/Users/you/.claude/plugins/cache/agentdesk/agentdesk/<version>/cli/agentdesk.js" <command>
 requests: 0 open, 0 stale
 ```
 
-A `PORT CONFLICT` line means something else holds the port. AgentDesk never stops another program: pick another port in the config. `agentdesk status` exits with 0 only when this project's server runs (2: not running, 3: port conflict), so a script can check it.
+A `PORT CONFLICT` line means something else holds the port. AgentDesk never stops another program: pick another port in the config. `agentdesk status` exits with 0 only when this project's server runs (4: not running, 3: port conflict), so a script can check it.
 
 After an update, `start` and `status` also say when the running server is older than the plugin, with both versions and the command that restarts it. In a session `/agentdesk:start` restarts it for you, only when no gate or deploy is running. Nothing else restarts it by itself.
 
@@ -392,7 +392,7 @@ Every open task (any status but `Done`) that Live operations does not show, in f
 
 | Group | What is in it |
 | --- | --- |
-| **Tasks waiting on you** | A card names the task, or it is labelled `needs-decision`. The row counts the cards. A decision card that names a `needs-decision` task takes the place of its own start card: one question, one card |
+| **Tasks waiting on you** | A card names the task, or it is labelled `needs-decision`. The row counts the cards. A decision card about a `needs-decision` task takes the place of its own start card: one question, one card. It is about the tasks in its `task` field, else every task its title names |
 | **Not started** | `To Do`, with the reason: waiting on a task, waiting for a mockup, two tasks that depend on each other (the other one is named), a decision you answered that is being carried out, or no prerequisites. When an agent already worked on it and the status was not changed, the row says how that ended: finished, failed or stopped |
 | **Stalled, nobody on it** | `In Progress` with nobody on it, or a status of your own (`Blocked`, `Review`), or a branch that was merged while the task stayed open, in a project with no gate command of its own where AgentDesk ran nothing for it ("merged, status not updated"): the page never offers to build those |
 | **Deferred** | You deferred it or the decision that names it, or it is labelled `later` |
@@ -562,10 +562,10 @@ agentdesk gate MAIN --events-only            # only GATE-STEP / GATE-FAIL / GATE
 
 - **Lanes.** `gate.lanes.full` is required (`npm run verify` if you set nothing; `init` writes `npm test`). `gate.lanes.fast` is optional and used for `TASK-n` ids. `requiresScript` names an npm script that must exist in the checkout; if it does not, the full lane runs. `planCommand` (optional) prints `{"browserFiles": [...]}`; a gate with browser files waits for a running full gate and the full gate waits for it, while gates without browser files run beside it.
 - **Exit code.** 0 when the command passes. The record goes to `checks.json` and the output to `logs/<id>.log`.
-- **Cache.** A pass is remembered by git tree. A clean checkout whose tree already passed is recorded as passed without running (for example main right after merging a branch that was gated). A full pass also satisfies a fast gate, not the other way round. A dirty checkout always runs. `VERIFY_NO_CACHE=1` forces a run.
+- **Cache.** A pass is remembered by git tree. A clean checkout whose tree already passed is recorded as passed without running (for example main right after merging a branch that was gated). A full pass also satisfies a fast gate, not the other way round. A dirty checkout always runs. `AGENTDESK_GATE_NO_CACHE=1` forces a run.
 - **Locks.** One gate per id and per checkout, and one full-lane gate at a time in the project. A second one waits (15 minutes by default), then usually returns the first one's cached pass.
-- **Busy machine.** A `MAIN` gate waits while the 1-minute load average is above 10, looking every 30 seconds for at most 10 minutes, then runs anyway (`VERIFY_LOAD_MAX`, `VERIFY_LOAD_WAIT_S`, `VERIFY_LOAD_POLL_S`).
-- **Sleep.** On macOS the gate starts `caffeinate -i -s -w <its pid>`, so the Mac does not sleep while it runs. On Linux it holds a `systemd-inhibit` lock against idle and sleep, if that command exists and the system allows it; otherwise (a container, no systemd, some ssh sessions) the gate runs normally and the machine may sleep. The line `keep awake:` in the gate's log says which. `VERIFY_NO_CAFFEINATE=1` turns it off on both.
+- **Busy machine.** A `MAIN` gate waits while the 1-minute load average is above 10, looking every 30 seconds for at most 10 minutes, then runs anyway (`AGENTDESK_GATE_LOAD_MAX`, `AGENTDESK_GATE_LOAD_WAIT_S`, `AGENTDESK_GATE_LOAD_POLL_S`).
+- **Sleep.** On macOS the gate starts `caffeinate -i -s -w <its pid>`, so the Mac does not sleep while it runs. On Linux it holds a `systemd-inhibit` lock against idle and sleep, if that command exists and the system allows it; otherwise (a container, no systemd, some ssh sessions) the gate runs normally and the machine may sleep. The line `keep awake:` in the gate's log says which. `AGENTDESK_GATE_NO_CAFFEINATE=1` turns it off on both.
 - **Moved HEAD.** If the checkout's HEAD changes while the tests run, or its HEAD reflog gains an entry (a checkout that went away and came back), the gate fails with a note instead of recording a pass for the wrong commit. Do not merge into a checkout while its gate runs; the checkout guard below refuses it.
 - **Event lines (0.2.2).** Besides its normal output the gate prints `GATE-STEP <step>` (a few milestones: `started <lane> lane`, `waiting-for-lock`, `waiting-for-load`, `cached`, `lint-passed`, `summary`), `GATE-FAIL <lane> <file>:<line> <test name>` the moment a failing test is printed (node --test `✖` / TAP `not ok` lines, Vitest and pytest failure lines; the file and line come from the test titles in `gate.testDir`, `unknown:0` when not found), and last `GATE-DONE passed|failed <seconds>`. `gate.streamEvents: false` or `--no-stream` turns them off.
 - **Streaming a gate to the coordinator.** Claude Code's Monitor tool runs a command in the background and delivers each stdout line as a notification (30 minutes at most). `agentdesk gate MAIN --events-only` prints only the `GATE-*` lines on stdout (the normal output goes to stderr), so a long full gate becomes a few notifications and each failing test arrives while the gate still runs. The coordinator skill uses it by default. The same pattern works for a project's deploy command if it prints step lines; AgentDesk does not own that tool. The button watcher stays on Bash `run_in_background`, because it runs longer than the Monitor limit.
@@ -616,7 +616,7 @@ The plugin registers these hooks. All of them do nothing in a project without `.
 
 | Event | Matcher | What the hook does |
 | --- | --- | --- |
-| `SessionStart` (also after a compaction) | all | Adds a note to the session: the project's monitor URL, whether the server is up, whether it is older than the plugin (once a session), that the session coordinates and agents do the work, that ready tasks start without being told, what needs your typed words, to arm the button watcher, to use the MCP tools, and that existing work is not recorded yet, until it is |
+| `SessionStart` (also after a compaction) | all | Adds a note to the session: the project's monitor URL, whether the server is up, whether it is older than the plugin (once a session), that the plugin was installed under its marketplace's old name (once a project), that the session coordinates and agents do the work, that ready tasks start without being told, what needs your typed words, to arm the button watcher, to use the MCP tools, and that existing work is not recorded yet, until it is |
 | `PreToolUse` | `Agent\|Task` | An agent is about to start: remembers the launch (description, type, model, task id: the one in the description, else a `Task: TASK-n` line in the prompt; an id mentioned elsewhere in the prompt binds nothing) in `hook-launches.json`, with a row key made for this launch. The prompt is not stored, except its first line when there is no description; one line is added to its end, `AgentDesk row key: r-…`, which the agent gives back with its progress (`monitor_progress` `row`, `agent.js --row`) so it lands on its own row even when two agents work on one task. The hook gives no permission decision: the call is allowed or asked exactly as before |
 | `SubagentStart` | all | The agent has an id now: creates its row in `agents.json` as `working`, matched to the waiting launch of the same type when only one from the last 10 minutes fits. When several fit, the row says only what they agree on (its type when nothing) until its launch is certain, usually within a minute. A launch no agent came from (refused, cancelled) is removed after 2 hours. A start for an agent id that already has a row is a resume: the same row goes back to working, with no progress yet, and no second row is made |
 | `PostToolUse` | `Agent\|Task\|SendMessage` | Links the launch to the agent id for certain, and corrects the row when two agents of one type started together. For `SendMessage`: when the answer says a finished agent was resumed, its row goes back to working |
@@ -674,7 +674,7 @@ Default: `<project>/.monitor/state`. Everything is JSON or JSON lines. Files tha
 
 Beside the state folder, the archive folder (`.monitor/archive` by default) holds old feed entries (`feed-<YYYY-MM>.jsonl`), closed requests, closed step cards and old gate records. Old data is moved there, never deleted.
 
-Do not edit state files by hand while agents run. Use the tools; `agentdesk state-set` is the locked fallback.
+Do not edit state files by hand while agents run. Use the tools; `agentdesk state-set` is the locked fallback. These files and their formats are internal and may change in any version; an update carries your data over ([Stability](REFERENCE.md#7-stability)).
 
 You can delete the whole `.monitor` folder at any time while the monitor is stopped. You lose the feed, the cards that are not Backlog.md files, gate history and usage counts; tasks and decisions live in `backlog/` and are untouched.
 
@@ -682,25 +682,25 @@ You can delete the whole `.monitor` folder at any time while the monitor is stop
 
 **Several projects.** Give each one its own `.claude/monitor.json` and its own port, and enable the plugin in each. Every command, hook and tool finds its project by walking up from the working directory (hooks: from the session's project folder) to the nearest `.claude/monitor.json`. A git worktree counts as its main checkout. No config means no effect: hooks exit silently and tools return an error.
 
-**Upgrading.**
+**Upgrading.** An install from version 0.2.53 or before is called `agentdesk@agentdesk-local`; `claude plugin list` shows which name you have. It still gets updates: use that name in the commands of this section, or [move to the new one](../MIGRATION.md#the-marketplace-is-now-agentdesk).
 
-1. *Automatic, turned on once.* In a Claude Code session type `/plugin`, open the **Marketplaces** tab, choose `agentdesk-local` and turn auto-update on. It is off by default for every marketplace that is not Anthropic's, and a plugin's author cannot turn it on for you. Claude Code then looks for a new version in the background, within about ten minutes of your first message in a session. The new version loads the next time you start Claude Code, or at once with `/reload-plugins`. ([Claude Code's page on this](https://code.claude.com/docs/en/plugins/install#turn-auto-update-on-or-off-for-a-marketplace))
+1. *Automatic, turned on once.* In a Claude Code session type `/plugin`, open the **Marketplaces** tab, choose `agentdesk` and turn auto-update on. It is off by default for every marketplace that is not Anthropic's, and a plugin's author cannot turn it on for you. Claude Code then looks for a new version in the background, within about ten minutes of your first message in a session. The new version loads the next time you start Claude Code, or at once with `/reload-plugins`. ([Claude Code's page on this](https://code.claude.com/docs/en/plugins/install#turn-auto-update-on-or-off-for-a-marketplace))
 2. *By hand.* In a terminal, from the project root:
 
    ```
-   claude plugin update agentdesk@agentdesk-local
+   claude plugin update agentdesk@agentdesk
    ```
 
-   It refreshes the marketplace first and updates the copy installed for this project. Then restart Claude Code, or type `/reload-plugins`. In Claude Code before 2.1.281 add `--scope local`; if it still finds nothing new, run `claude plugin marketplace update agentdesk-local` before it.
+   It refreshes the marketplace first and updates the copy installed for this project. Then restart Claude Code, or type `/reload-plugins`. In Claude Code before 2.1.281 add `--scope local`. If it says you have the latest version although the [changelog](../CHANGELOG.md) shows a newer one, run `claude plugin marketplace update agentdesk` before it: the refresh can be skipped when the list was fetched a short while ago.
 
 **If the version does not change.** A project with several git worktrees can have one install record per folder. `claude plugin update` may then update the record of another worktree and say "already at the latest version", while the main folder keeps the old one. Running it again does not help. In the main folder, remove the plugin and install it again; the monitor's state stays:
 
 ```
-claude plugin uninstall agentdesk@agentdesk-local --scope local
-claude plugin install agentdesk@agentdesk-local --scope local
+claude plugin uninstall agentdesk@agentdesk --scope local
+claude plugin install agentdesk@agentdesk --scope local
 ```
 
-**Then restart the monitor.** A monitor that is already running keeps the old version until you run `/agentdesk:stop` and then `/agentdesk:start`, whichever way you updated. `agentdesk start` and `agentdesk status` name both versions while the server is the older one, a new session is told once, and the report window on the page says it too. Wait while a gate or a deploy runs.
+**Then restart the monitor.** A monitor that is already running keeps the old version until you run `/agentdesk:stop` and then `/agentdesk:start`, whichever way you updated. `agentdesk start` and `agentdesk status` name both versions while the server is the older one, and say so when it was started from another install of the plugin, a new session is told once, and the report window on the page says it too. Wait while a gate or a deploy runs.
 
 If you installed from a clone, run `git -C ~/tools/agentdesk pull` instead of both, then restart Claude Code and the monitor. Read [CHANGELOG.md](../CHANGELOG.md) first; a release that needs more than this says so in [MIGRATION.md](../MIGRATION.md). The state folder needs no conversion between releases so far.
 
@@ -708,20 +708,20 @@ If you installed from a clone, run `git -C ~/tools/agentdesk pull` instead of bo
 
 ```
 # first type /agentdesk:stop in a session of the project (or run `agentdesk stop`, if you added that function)
-claude plugin uninstall agentdesk@agentdesk-local --scope local
+claude plugin uninstall agentdesk@agentdesk --scope local
 rm -rf .monitor .claude/monitor.json                        # the project's state and config
 ```
 
 This takes AgentDesk out of this project only; other projects keep it. When **no project on this machine** uses it any more, also remove the marketplace:
 
 ```
-claude plugin marketplace remove agentdesk-local            # uninstalls AgentDesk from every project
+claude plugin marketplace remove agentdesk            # uninstalls AgentDesk from every project
 rm -rf ~/tools/agentdesk                                    # the clone, if you made one
 ```
 
 Do not run it while another project still uses AgentDesk, not even with `--scope local`: Claude Code then uninstalls the plugin from every project, while their settings still say it is enabled and their monitors go on running.
 
-Also remove the `.monitor/` line from `.gitignore`, any AgentDesk permission rules (`mcp__plugin_agentdesk_monitor__…`, and the `Bash(…)` rule that ends in `watch --once`) from the project's settings, the `agentdesk-local` entry under `extraKnownMarketplaces` from `.claude/settings.local.json`, the monitor's entry from `.claude/launch.json`, the `agentdesk` function from your shell's start file, and the AgentDesk lines from your `CLAUDE.md`. The `backlog/` folder and `AGENTS.md` belong to Backlog.md and stay. Outside the project folder AgentDesk writes only `~/.agentdesk`, and only if you ever [bound a session](#one-session-for-another-projects-monitor) to another monitor: delete it too when no project uses AgentDesk any more. Claude Code keeps its own copies of the plugin and the marketplace under its config folder.
+Also remove the `.monitor/` line from `.gitignore`, any AgentDesk permission rules (`mcp__plugin_agentdesk_monitor__…`, and the `Bash(…)` rule that ends in `watch --once`) from the project's settings, the `agentdesk` entry under `extraKnownMarketplaces` from `.claude/settings.local.json`, the monitor's entry from `.claude/launch.json`, the `agentdesk` function from your shell's start file, and the AgentDesk lines from your `CLAUDE.md`. The `backlog/` folder and `AGENTS.md` belong to Backlog.md and stay. Outside the project folder AgentDesk writes only `~/.agentdesk`, and only if you ever [bound a session](#one-session-for-another-projects-monitor) to another monitor: delete it too when no project uses AgentDesk any more. Claude Code keeps its own copies of the plugin and the marketplace under its config folder.
 
 ### One session for another project's monitor
 

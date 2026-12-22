@@ -18,6 +18,10 @@ const tmpDir = (prefix = 'agentdesk-') => fs.realpathSync(fs.mkdtempSync(path.jo
 
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid' } }).trim();
 
+// `init` refuses a port that a config beside the folder names, and every test project lies in the temp folder: a test that runs
+// `init` does it in a folder with no neighbours.
+const aloneDir = (prefix) => { const dir = path.join(tmpDir(prefix), 'project'); fs.mkdirSync(dir); return dir; };
+
 // A port nothing listens on, for a test that needs "no server here" and cannot wait for one. A child looks for it, because listening
 // is asynchronous. Below the range the system hands out by itself, so no other connection takes it later. One per test file.
 let unusedPort = 0;
@@ -30,8 +34,8 @@ const quietPort = () => {
 
 // A project folder with .claude/monitor.json, in Arabic unless the config says otherwise (many tests read the Arabic lines;
 // `language: undefined` leaves the key out). options.withGit: also make it a git repo with one commit.
-const makeProject = ({ config = {}, withGit = false, files = {} } = {}) => {
-  const root = tmpDir('agentdesk-project-');
+const makeProject = ({ config = {}, withGit = false, files = {}, alone = false } = {}) => {
+  const root = (alone ? aloneDir : tmpDir)('agentdesk-project-');
   fs.mkdirSync(path.join(root, '.claude'), { recursive: true });
   const raw = { name: 'temp', port: config.port || quietPort(), language: 'ar', ...config };
   fs.writeFileSync(path.join(root, '.claude', 'monitor.json'), `${JSON.stringify(raw, null, 2)}\n`);
@@ -48,10 +52,24 @@ const makeProject = ({ config = {}, withGit = false, files = {} } = {}) => {
   return { root, configFile: path.join(root, '.claude', 'monitor.json'), stateDir: path.join(root, raw.stateDir || path.join('.monitor', 'state')) };
 };
 
+// The same, for a project whose monitor was started once (its server left action-token): the session guard is silent before that.
+const makeStartedProject = (options) => {
+  const project = makeProject(options);
+  fs.mkdirSync(project.stateDir, { recursive: true });
+  fs.writeFileSync(path.join(project.stateDir, 'action-token'), 'x\n', { mode: 0o600 });
+  return project;
+};
+
+// A test that fails before it stops what it started (a server that did not answer in time) would leave the file waiting on it
+// for ever: whatever still runs once the file's tests are over is ended, and the failure is reported.
+const running = new Set();
+require('node:test').after(() => { for (const child of running) child.kill('SIGKILL'); });
+
 // Environment for a child script: this project only, nothing inherited that could point at another one.
 const projectEnv = (project, extra = {}) => {
   const env = { ...process.env, ...extra };
   delete env.MONITOR_CONFIG;
+  delete env.AGENTDESK_CONFIG;
   delete env.CLAUDE_PROJECT_DIR;
   delete env.MONITOR_STATE_DIR;
   // a MAIN gate waits up to 10 minutes on a busy machine (verify.js); the tests run on one, so only a test that asks for it waits
@@ -71,6 +89,8 @@ const startScript = (project, script, args = [], { env = {}, cwd = project.root 
   child.stdout.on('data', (chunk) => { stdout += chunk; });
   child.stderr.on('data', (chunk) => { stderr += chunk; });
   const exited = new Promise((resolve) => child.on('close', (status, signal) => resolve({ status, signal, stdout, stderr })));
+  running.add(child);
+  exited.then(() => running.delete(child));
   return { child, exited, output: () => stdout, errors: () => stderr };
 };
 
@@ -108,4 +128,4 @@ const filterOnlyRoot = (t) => {
   return root;
 };
 
-module.exports = { CLI_FILE, filterOnlyRoot, MONITOR_DIR, PLUGIN_DIR, tmpDir, git, makeProject, quietPort, projectEnv, runScript, startScript, readJson, sleep, waitFor, withCardFp, pageCookie };
+module.exports = { aloneDir, CLI_FILE, filterOnlyRoot, MONITOR_DIR, PLUGIN_DIR, tmpDir, git, makeProject, makeStartedProject, quietPort, projectEnv, runScript, startScript, readJson, sleep, waitFor, withCardFp, pageCookie };

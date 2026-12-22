@@ -1,6 +1,6 @@
 // H4 in a real browser: a press that starts on a row, spans the 5 s redraw and ends on it is one click. The page's own
 // setHtml runs in headless Chrome, driven over the DevTools protocol (real mouse events, so the browser itself decides what a click
-// is). Skipped where no Chrome is installed. No dependencies: Node's WebSocket and fetch.
+// is). Skipped where no Chrome is installed, and on Node 20, which has no WebSocket. No dependencies: Node's WebSocket and fetch.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -24,7 +24,7 @@ const cdp = (url) => new Promise((resolve, reject) => {
   });
 });
 
-test('a press across a redraw is exactly one click with setHtml (and none with a plain innerHTML rebuild)', { skip: !CHROME || typeof WebSocket !== 'function' ? 'no Chrome here' : false, timeout: 60000 }, async (t) => {
+test('a press across a redraw is exactly one click with setHtml (and none with a plain innerHTML rebuild)', { skip: (!CHROME && 'no Chrome here') || (typeof WebSocket !== 'function' && 'this Node has no WebSocket (22 and later do)'), timeout: 60000 }, async (t) => {
   const dir = tmpDir('agentdesk-chrome-');
   const page = path.join(dir, 'page.html');
   fs.writeFileSync(page, `<!doctype html><meta charset="utf-8"><div id="steps"></div><script>

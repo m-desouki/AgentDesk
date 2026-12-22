@@ -5,7 +5,7 @@ const fs = require('fs');
 const http = require('http');
 const path = require('path');
 const { spawn } = require('child_process');
-const { CLI_FILE, MONITOR_DIR, PLUGIN_DIR, makeProject, projectEnv, readJson, startScript, waitFor } = require('./helpers');
+const { CLI_FILE, MONITOR_DIR, PLUGIN_DIR, makeStartedProject: makeProject, projectEnv, readJson, startScript, waitFor } = require('./helpers');
 const { isOlder, versionInCommand, runningVersion, staleServerLine, staleServerNote, olderPluginNote, newerPluginVersion } = require('../plugin/monitor/lib/server-version');
 
 const OWN = readJson(path.join(PLUGIN_DIR, '.claude-plugin', 'plugin.json')).version;
@@ -40,6 +40,7 @@ test('versions are compared as numbers; what cannot be read is never older', () 
   assert.equal(isOlder('0.2.9', '0.2.10'), true);
   assert.equal(isOlder('0.2.51', '0.2.51'), false);
   assert.equal(isOlder('1.0.0', '0.9.9'), false);
+  assert.deepEqual([isOlder('0.2.53', '1.0.0'), isOlder('1.0.0', '0.2.53')], [true, false], 'the first 1.x release over the last 0.2.x');
   for (const odd of ['', undefined, 'x', '0.2', '0.0.1 and more']) assert.equal(isOlder(odd, '0.2.51'), false, String(odd));
   assert.equal(versionInCommand('node /x/agentdesk/0.2.35/monitor/server.js'), '0.2.35');
   assert.equal(versionInCommand('node /x/plugin/monitor/server.js'), '');

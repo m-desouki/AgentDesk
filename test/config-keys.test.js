@@ -29,7 +29,7 @@ test('every key of the reference and of the example config is known, and the ref
     const documented = [...config.matchAll(/^\| `([\w.<>]+)` \|/gm)].flatMap(([, key]) => (key.includes('<lane>') ? ['fast', 'full'].map((lane) => key.replace('<lane>', lane)) : [key]));
     assert.ok(documented.length > 40, file);
     for (const key of documented) assert.ok(all.has(key), `${file}: ${key}`);
-    for (const key of [...all].filter((name) => name !== 'root' && !/^(ownerSteps|dispatchReminder|coordinatorReminders)\.enabled$/.test(name))) assert.ok(config.includes(`\`${key.replace(/lanes\.(fast|full)\./, 'lanes.<lane>.')}`) || config.includes(`\`${key}`), `${key} is not in ${file}`);
+    for (const key of [...all].filter((name) => name !== 'root' && !/^(ownerSteps|closingCheck|dispatchReminder|coordinatorReminders)\.enabled$/.test(name))) assert.ok(config.includes(`\`${key.replace(/lanes\.(fast|full)\./, 'lanes.<lane>.')}`) || config.includes(`\`${key}`), `${key} is not in ${file}`);
   }
   assert.deepEqual(unknownKeys(JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'examples', 'demo', 'monitor.json'), 'utf8'))), []);
 });
@@ -51,7 +51,7 @@ test('the command line: a version, help that succeeds, and a word it does not kn
   assert.deepEqual([run('--version').status, run('--version').stdout.trim()], [0, version]);
   for (const args of [[], ['help'], ['--help'], ['-h']]) { const out = run(...args); assert.equal(out.status, 0); assert.match(out.stdout, /^usage: node /); }
   const typo = run('staus');
-  assert.deepEqual([typo.status, typo.stdout], [1, '']);
+  assert.deepEqual([typo.status, typo.stdout], [2, '']);
   assert.equal(typo.stderr, `agentdesk: unknown command "staus", did you mean "status"?\nnode "${CLI_FILE}" help prints the list\n`);
   assert.match(run('toString').stderr, /^agentdesk: unknown command "toString"\n/);
 });
@@ -61,7 +61,7 @@ test('a usage line shows the command a user can run, not the script behind it', 
   const bad = { feed: [], card: [], agent: [], deploy: [], gate: [], 'state-set': [], survey: ['--what'], 'ready-stats': ['--days', 'x'] };
   for (const [command, args] of Object.entries(bad)) {
     const { status, stderr } = spawnSync(process.execPath, [CLI_FILE, command, ...args], { cwd: project.root, encoding: 'utf8', env: projectEnv(project) });
-    assert.equal(status, 1, command);
+    assert.equal(status, 2, command);
     assert.ok(stderr.includes(`usage: node "${CLI_FILE}" ${command}`), stderr);
     assert.doesNotMatch(stderr.replaceAll(CLI_FILE, ''), /\b[\w-]+\.js\b/, command);
   }

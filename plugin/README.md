@@ -32,7 +32,7 @@ To install it for one project only, see the [guide](https://github.com/m-desouki
 ## Update
 
 - **Automatic, turned on once:** in a session type `/plugin`, open the **Marketplaces** tab, choose the marketplace you installed AgentDesk from and turn auto-update on. It is off by default for marketplaces that are not Anthropic's. New versions load the next time you start Claude Code, or with `/reload-plugins`.
-- **By hand:** `claude plugin update agentdesk@agentdesk-local` in a terminal, from the project's root. After an install from the plugin directory the part after `@` is another name: `claude plugin list` shows it. Then restart Claude Code or type `/reload-plugins`.
+- **By hand:** `claude plugin update agentdesk@agentdesk` in a terminal, from the project's root. After an install from the plugin directory, or from version 0.2.53 or before (`agentdesk-local`), the part after `@` is another name: `claude plugin list` shows it. If it finds nothing new although a newer version is out, run `claude plugin marketplace update` with the name after `@` first. Then restart Claude Code or type `/reload-plugins`.
 
 A monitor that is already running keeps the old version until you run `/agentdesk:stop` and then `/agentdesk:start`.
 
@@ -50,7 +50,7 @@ In a project without `.claude/monitor.json` the hooks do nothing and the tools a
 
 | When | What the hook does |
 | --- | --- |
-| A session starts | Adds a note to the session: the page's address, that the session coordinates and agents do the work, that ready tasks start without being told (unless your `CLAUDE.md` says to wait), what needs the owner's typed words, how to run the plugin's command and, once, that work the project already had is not recorded yet |
+| A session starts | Adds a note to the session: the page's address, that the session coordinates and agents do the work, that ready tasks start without being told (unless your `CLAUDE.md` says to wait), what needs the owner's typed words, how to run the plugin's command and, once each, that the plugin was installed under its marketplace's old name and that work the project already had is not recorded yet |
 | You send a message | Saves the time of the message, never its text. Adds a reminder when a click of yours is unanswered, nothing is listening for clicks, a hook failed, or a task's status does not match who works on it (To Do while an agent builds it, In Progress with nobody on it for 12 hours). It reads the backlog's task files for that |
 | An agent is about to start | Records the launch and **adds one line to the end of the agent's prompt**, `AgentDesk row key: r-…`, so its progress reaches the right row. Makes no permission decision |
 | An agent starts, stops, is resumed or fails | Updates its row on the page |

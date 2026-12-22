@@ -16,6 +16,7 @@ const fs = require('fs');
 const { PRICES_CHECKED_ON, priceFor } = require('./prices');
 const os = require('os');
 const path = require('path');
+const { envValue } = require('./env-names');
 const { cliCommand } = require('./cli-command');
 const { writeJsonAtomic } = require('./safe-write');
 const { withFileLock } = require('./file-lock');
@@ -33,7 +34,7 @@ const NEWLINE = 0x0a;
 // Claude Code names a project's transcript folder after its path, every character that is not a letter or a digit as "-".
 const encodeProjectPath = (dir) => path.resolve(dir).replace(/[^A-Za-z0-9]/g, '-');
 
-const defaultProjectsDir = (env = process.env) => env.MONITOR_TRANSCRIPTS_DIR
+const defaultProjectsDir = (env = process.env) => envValue('AGENTDESK_TRANSCRIPTS_DIR', env)
   || path.join(env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects');
 
 const isInside = (root, target) => target === root || target.startsWith(`${root}${path.sep}`);

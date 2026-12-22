@@ -227,6 +227,7 @@ const pageWith = (stored, language = 'ar') => {
     esc: (v) => String(v ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])),
     setHtml: (id, value) => { els[id].innerHTML = value; },
     lineDir: () => '',
+    textDir: () => 'auto',
   };
   vm.runInNewContext(`${html.match(/\nconst waitingIds = [^\n]+/)[0]}\n${between('/* remaining:begin */', '/* remaining:end */')}`, ctx);
   return { els, saved, ctx, render: (r) => vm.runInNewContext('renderRemaining(r)', Object.assign(ctx, { r })) };
@@ -326,6 +327,21 @@ test('one question, one card: a decision card that names a needs-decision task t
   assert.deepEqual(waitingOn({ open: false }, { status: 'done', createdAt: at(1), updatedAt: at(1) }), back, 'the click is closed and the label still there: the start card is back');
   assert.deepEqual(waitingOn({ open: false }, { status: 'picked', createdAt: at(9), updatedAt: at(9) }), back, 'a click nobody finished does not hide the task');
   assert.deepEqual(waitingOn({ title: 'TASK-2: another one', open: true }), [2, 1, 'owner/owner', { approval: 1 }, 'owner'], 'a decision about another task changes nothing');
+});
+
+test('a decision that says what it is about hides only that task\'s start card, not one its title mentions', () => {
+  const nd = { labels: ['needs-decision'] };
+  const of = (about) => {
+    const decisions = [{ id: 'decision-1', title: 'TASK-1: the same colour as TASK-2?', open: true, ...(about ? { about } : {}) }];
+    const asked = askedByDecision({ decisions, requestsByTarget: new Map(), ...base });
+    const tasks = [task(1, { ...nd, asked: asked.get('TASK-1') }), task(2, { ...nd, asked: asked.get('TASK-2') })];
+    const hand = ownerWaiting({ tasks, decisions, requestsByTarget: new Map(), ...base });
+    const result = remainingTasks({ ...base, tasks, decisions });
+    return [hand.count, reasonOf(result, 'TASK-1').cards, reasonOf(result, 'TASK-2').cards];
+  };
+  assert.deepEqual(of(['TASK-1']), [2, { decision: 1 }, { approval: 1 }]);
+  assert.deepEqual(of([]), [3, { approval: 1 }, { approval: 1 }], '"none": the question is about no task');
+  assert.deepEqual(of(), [1, { decision: 1 }, { decision: 1 }], 'a card that says nothing: every task in the title, never two cards for one');
 });
 
 test('a task merged by hand is listed as merged, not as not started', () => {

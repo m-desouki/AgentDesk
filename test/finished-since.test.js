@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
-const { PLUGIN_DIR, makeProject, runScript, readJson } = require('./helpers');
+const { PLUGIN_DIR, makeStartedProject: makeProject, runScript, readJson } = require('./helpers');
 const { isOwnerPrompt, finishedSince, SEEN_FILE } = require('../plugin/monitor/lib/finished-since');
 
 const HTML = fs.readFileSync(path.join(PLUGIN_DIR, 'monitor', 'index.html'), 'utf8');

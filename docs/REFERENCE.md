@@ -2,18 +2,21 @@
 
 [العربية](ar/REFERENCE.md) · [README](../README.md) · [Guide](GUIDE.md)
 
+Which names on this page stay the same across versions: [Stability](#7-stability).
+
 1. [The config file](#1-the-config-file)
 2. [Commands](#2-commands)
 3. [Slash commands and the skill](#3-slash-commands-and-the-skill)
 4. [MCP tools](#4-mcp-tools)
 5. [Environment variables](#5-environment-variables)
 6. [Local HTTP endpoints](#6-local-http-endpoints)
+7. [Stability](#7-stability)
 
 ## 1. The config file
 
 `<project root>/.claude/monitor.json`. One project, one file. Only `name` and `port` are required.
 
-Paths are relative to the project root (the folder that holds `.claude/`), except `backlogDir` and `gate.testDir`, which are relative to `repo`. `repo`, `worktreesDir`, `stateDir`, `archiveDir`, `backlogDir`, `gate.testDir`, `gate.testNames`, `usage.pricesFile` and `pages.map` must stay inside the project root (`repo` and `worktreesDir` since 0.2.1). Symlinks are followed before this check (since 0.2.45): a folder that leads out, or a link inside the state or archive folder where the monitor writes that does, is refused with the reason. A file named by `MONITOR_CONFIG` is not limited. The home folder and the disk root are refused as a project root. A change to the file takes effect when the server is restarted (`agentdesk stop`, `agentdesk start`); commands read it on every run.
+Paths are relative to the project root (the folder that holds `.claude/`), except `backlogDir` and `gate.testDir`, which are relative to `repo`. `repo`, `worktreesDir`, `stateDir`, `archiveDir`, `backlogDir`, `gate.testDir`, `gate.testNames`, `usage.pricesFile` and `pages.map` must stay inside the project root (`repo` and `worktreesDir` since 0.2.1). Symlinks are followed before this check (since 0.2.45): a folder that leads out, or a link inside the state or archive folder where the monitor writes that does, is refused with the reason. A file named by `AGENTDESK_CONFIG` is not limited. The home folder and the disk root are refused as a project root. A change to the file takes effect when the server is restarted (`agentdesk stop`, `agentdesk start`); commands read it on every run.
 
 The numbers of `scheduler` and `requests.staleAfterHours` may also be written as strings (`"10"`): they count as those numbers. A scheduler number that is not a number, or out of its range, falls back to its default.
 
@@ -94,6 +97,7 @@ The list [Ready now](GUIDE.md#ready-now). A number outside its range, or not a n
 | `ownerSteps` | boolean or object | `true` | `false` | The Stop hook's check for things the closing message leaves with the owner: a step, something waiting on them or an offer with no card, and work left for later with no task. `false` or `{ "enabled": false }` turns it off |
 | `ownerSteps.verbs` | `{ "ar": [...], "en": [...] }` | none | `{ "en": ["reboot"] }` | Verbs added to the built-in step verbs (a line's first word must be one of them) |
 | `ownerSteps.skipVerbs` | `{ "ar": [...], "en": [...] }` | none | `{ "en": ["keep"] }` | Built-in step verbs that never count in this project |
+| `closingCheck` | boolean or object | `true` | `false` | Another name for `ownerSteps`, with the same `closingCheck.verbs` and `closingCheck.skipVerbs`. It wins when both are there |
 | `dispatchReminder` | boolean or object | `true` | `false` | The reminder to a main session that edits project files itself instead of giving the work to an agent, at most once per 30 minutes a session. `false` or `{ "enabled": false }` turns it off |
 | `coordinatorReminders` | boolean or object | `true` | `false` | The reminders to the main session about a task status that does not match who works on it, `git stash` in a repository with several worktrees, and new errors in `logs/hooks.log`. Each is said once and blocks nothing. `false` or `{ "enabled": false }` turns them all off |
 | `usage.enabled` | boolean | `true` | `false` | Count tokens per model |
@@ -103,7 +107,7 @@ The list [Ready now](GUIDE.md#ready-now). A number outside its range, or not a n
 | `net.enabled` | boolean | `true` | `false` | `false` (or `"net": false`) stops the internet check, and its icon in the header chip stays dim. While it is on, the monitor sends one ICMP `ping` to 1.1.1.1 every 10 seconds; nothing else leaves the machine |
 | `pages.map` | path | none | `"map.html"` | An optional extra page of your own, served at `/map` ([example](../examples/demo/map.html)) |
 
-One more key, `root`, is accepted only in a file named by `MONITOR_CONFIG`: it sets the project root when the config file lives elsewhere (tests, replay instances).
+One more key, `root`, is accepted only in a file named by `AGENTDESK_CONFIG`: it sets the project root when the config file lives elsewhere (tests, replay instances).
 
 ## 2. Commands
 
@@ -115,29 +119,50 @@ The command is a script inside the plugin: `node "<plugin folder>/cli/agentdesk.
 | `start` | Starts the server and the janitor watcher, detached. With `janitor.enabled` `false`, starts the server only and stops a watcher that still runs. Refuses a port held by something else, and refuses to start inside a sandbox that blocks `ps`. When the server already runs and is older than the plugin, names both versions and the restart command | `agentdesk start` |
 | `stop [--from-worktree]` | Stops what `start` started for this project, and nothing else. From inside a git worktree it refuses and names the project, port and folder it would act on; `--from-worktree` does it on purpose | `agentdesk stop` |
 | `restart [--from-worktree]` | `stop`, then `start`, then waits until the page's data answers. Refuses while a gate of the project runs, and from a worktree like `stop` | `agentdesk restart` |
-| `status` | Project, root, config, state folder, URL, whether the server and janitor run (`off` when `janitor.enabled` is `false`), both versions when the server is older than the plugin, open and stale requests. Exit code 0 when this project's server runs, 2 when no server runs, 3 when another program holds the port (`PORT CONFLICT`) | `agentdesk status` |
-| `bind [project folder]`, `unbind` | Only inside a Claude Code session: makes this one session use another project's monitor, or its folder's again. `bind` alone shows which one it uses. Refused when `MONITOR_CONFIG` is set. See [the guide](GUIDE.md#one-session-for-another-projects-monitor) | `agentdesk bind ~/work/other-project` |
+| `status` | Project, root, config, state folder, URL, whether the server and janitor run (`off` when `janitor.enabled` is `false`), both versions when the server is older than the plugin, open and stale requests. Exit code 0 when this project's server runs, 4 when no server runs, 3 when another program holds the port (`PORT CONFLICT`) | `agentdesk status` |
+| `bind [project folder]`, `unbind` | Only inside a Claude Code session: makes this one session use another project's monitor, or its folder's again. `bind` alone shows which one it uses. Refused when `AGENTDESK_CONFIG` is set. See [the guide](GUIDE.md#one-session-for-another-projects-monitor) | `agentdesk bind ~/work/other-project` |
 | `diagnostics` | The text a problem report can carry: versions, logged errors, totals and one line per task, in numbers and fixed words. When the server does not answer: versions, process and port state, and logged errors | `agentdesk diagnostics` |
 | `survey [--json\|--done]` | What the project already has, read-only: open tasks and the statuses git contradicts, unmerged branches, worktrees, uncommitted changes, stashes, open points of plan files, and which tasks hold each already. Without git: the tasks and the plan files. `--json` adds the `evidence` text of each finding. `--done` writes nothing but the marker that the existing work is recorded | `agentdesk survey` |
-| `serve` | Runs the server in the foreground | `agentdesk serve` |
-| `watch` | Prints your clicks as they arrive (`NEW`, `OPEN`, `DONE`, `UNVERIFIED` lines), one line each: `NEW <id> <type> <target> <choice> "<note>"`, plus ` note: "<typed note>"` when an option was picked with a note, and `NEW <id> note <decision> "<typed note>"` for a note sent alone. Text is a JSON string, so a line break shows as `\n`. `--once`: waits until at least one request is pending (including ones pending at start), prints the batch and exits 0; run it with Bash `run_in_background` and again after each batch. Without `--once` it streams and never exits by itself | `agentdesk watch --once` |
-| `feed "<text>" [--kind info\|done\|warn\|need] [--ref <id>]` | Posts one feed line, at most 300 characters. Text after a lone `--` is text whatever it looks like | `agentdesk feed "TASK-12 merged" --kind done --ref TASK-12` |
-| `card decision '<json>'` | Creates a decision card (needs the `backlog` command). Prints the new id. Every `card` command refuses a field it does not know and names the ones it has | `agentdesk card decision '{"title":"Which chart library?","summary":"Two charts are needed.","options":[{"label":"Small SVG helper","effect":"No dependency"},{"label":"Full library","effect":"Adds 60 KB"}],"recommend":"Small SVG helper"}'` |
-| `card details '<json>'` | Writes the explanation of an existing decision, task or draft. A `DRAFT-n` also needs its exact `title` | `agentdesk card details '{"id":"TASK-12","summary":"…","options":[],"recommend":"…"}'` |
+| `serve` | [Internal](#7-stability). Runs the server in the foreground | `agentdesk serve` |
+| `watch` | Prints your clicks as they arrive (`NEW`, `OPEN`, `DONE`, `UNVERIFIED`, `UNCHECKED` lines), one line each: `NEW <id> <type> <target> <choice> "<note>"`, plus ` note: "<typed note>"` when an option was picked with a note, and `NEW <id> note <decision> "<typed note>"` for a note sent alone. Text is a JSON string, so a line break shows as `\n`. `OPEN` is a click that was already waiting, `DONE <id> <type> <target>` a defer the server applied itself, `UNVERIFIED` a line the server did not write, `UNCHECKED` one that cannot be checked while the server is down; do not act on the last two. `--once`: waits until at least one request is pending (including ones pending at start), prints the batch and exits 0; run it with Bash `run_in_background` and again after each batch. Without `--once` it streams and never exits by itself | `agentdesk watch --once` |
+| `feed "<text>" [--kind info\|done\|warn\|need] [--ref <id>] [--truncate]`, `feed --tail [n]` | Posts one feed line, at most 300 characters; a longer one is refused, or cut with `--truncate`. `--tail` prints the latest entries (10) and posts nothing. Text after a lone `--` is text whatever it looks like | `agentdesk feed "TASK-12 merged" --kind done --ref TASK-12` |
+| `card decision '<json>'` | Creates a decision card (needs the `backlog` command). Prints the new id. `task` (`TASK-n`, several with commas, or `none`) says which tasks the question is about; without it every task the title names counts. Every `card` command refuses a field it does not know and names the ones it has | `agentdesk card decision '{"title":"Which chart library?","summary":"Two charts are needed.","options":[{"label":"Small SVG helper","effect":"No dependency"},{"label":"Full library","effect":"Adds 60 KB"}],"recommend":"Small SVG helper"}'` |
+| `card details '<json>'` | Writes the explanation of an existing decision, task or draft. A `DRAFT-n` also needs its exact `title`; a decision may take `task`, as in `card decision`, and keeps the one it has when none is given | `agentdesk card details '{"id":"TASK-12","summary":"…","options":[],"recommend":"…"}'` |
 | `card suggestion-start '<json>'` | Turns a suggestion draft into a task and prints the new task id | `agentdesk card suggestion-start '{"id":"DRAFT-3"}'` |
-| `card action-open '<json>'` | Opens a step card, or a question with `"question": true`. Fields: `id`, `title`, `detail`, `command`, `risk`, `question`, `delegatable` | `agentdesk card action-open '{"id":"renew-key","title":"Renew the staging API key","detail":"…","risk":"Staging stops on Friday","delegatable":false}'` |
+| `card action-open '<json>'` | Opens a step card, or a question with `"question": true`. Fields: `id`, `title`, `detail`, `command`, `risk`, `question`, `delegatable`, `task` (the `TASK-n` the step blocks) | `agentdesk card action-open '{"id":"renew-key","title":"Renew the staging API key","detail":"…","risk":"Staging stops on Friday","delegatable":false}'` |
 | `card action-done '<json>'` | Closes a step card | `agentdesk card action-done '{"id":"renew-key"}'` |
-| `card request-close '<json>'` | Answers a click: `picked`, then `done` or `rejected`, with a short message | `agentdesk card request-close '{"id":"9c1d…","status":"done","message":"Started TASK-12"}'` |
-| `gate <TASK-n\|MAIN> [checkout] [--no-stream\|--events-only]` | Runs the gate and records it. Exit code 0 on a pass. Prints `GATE-STEP <step>`, `GATE-FAIL <lane> <file>:<line> <test name>` and `GATE-DONE passed\|failed <seconds>` lines (since 0.2.2); `--events-only` prints only those on stdout and the rest on stderr, for the Monitor tool; `--no-stream` prints none | `agentdesk gate TASK-12 worktrees/TASK-12` |
+| `card request-close '<json>'` | Answers a click: `picked`, then `done` or `rejected`, with a short message. Fields: `id`, `status`, `message`, `by` (who answers) | `agentdesk card request-close '{"id":"9c1d…","status":"done","message":"Started TASK-12"}'` |
+| `gate <TASK-n\|MAIN> [checkout] [--no-stream\|--events-only]` | Runs the gate and records it. Exit code 0 on a pass. Prints `GATE-STEP <step>`, `GATE-FAIL <lane> <file>:<line> <test name>` and `GATE-DONE passed\|failed <seconds>` lines (since 0.2.2; `<step>` is `started <lane> lane`, `cached`, `waiting-for-lock`, `waiting-for-browser-lock`, `waiting-for-load`, `lint-passed` or `summary`; a test whose place is unknown shows `unknown:0`); `--events-only` prints only those on stdout and the rest on stderr, for the Monitor tool; `--no-stream` prints none | `agentdesk gate TASK-12 worktrees/TASK-12` |
 | `deploy <release> <commit> [backupStamp]` | Records a finished deploy | `agentdesk deploy 2026-11-19-main abc1234` |
 | `janitor [--apply\|--watch] [--from-worktree]` | Dry run by default; `--apply` closes leftovers; `--watch` repeats every 5 minutes. With `janitor.enabled` `false` only the dry run does anything. `--apply` and `--watch` refuse from a worktree like `stop` | `agentdesk janitor --apply` |
-| `janitor --claim <pid\|udid> [--note "who"]` | Records that this project started a process or simulator | `agentdesk janitor --claim 43122 --note "TASK-12 browser test"` |
+| `janitor --claim <pid\|udid> [--note "who"]`, `janitor --unclaim <pid\|udid>` | Records that this project started a process or simulator, or takes that back. `--kinds=<list>` limits a run to some [kinds](JANITOR.md) | `agentdesk janitor --claim 43122 --note "TASK-12 browser test"` |
 | `agent <id> <role> <status> [task] ["note"] [--model m]` | Sets an agent row by hand. Roles: `planner`, `executor`, `reviewer`, `researcher`. Statuses: `working`, `done`, `failed`, `stopped` | `agentdesk agent exec-task-12-a1b2c3 executor stopped TASK-12 "cancelled"` |
 | `agent <id>\|--row <rowKey>\|--task TASK-n\|--agent <agentId>\|--match "<words>" [--progress <0-100>] [--step "<now doing>"] [--expect <1-360>] [--waiting-on TASK-n\|none] [--add-task TASK-n] [--verdict pass\|changes]` | Reports on an existing row; give at least one of the options. `--add-task` puts another task on a working agent's row. `--row` takes the row key the plugin added to the end of the agent's prompt (`AgentDesk row key: r-…`) and wins over `--task` / `--agent` / `--match` given with it. `--task` finds the newest working agent of the task, `--match` the one working row whose note contains the words. `--progress` and `--step` replace the page's own estimate (marked ≈); `--expect` sets the run's expected minutes; `--waiting-on` says which task this one waits on; `--verdict` records a reviewer's verdict (reviewer rows only) | `agentdesk agent --task TASK-12 --progress 40 --step "writing the tests"` |
-| `ready-stats [--days 14] [--json]` | How well "Ready now" matched what started: starts in its top three, wrong lines, and starts after the coordinator read it | `agentdesk ready-stats` |
-| `usage [--json\|--no-scan\|--reset]` | Tokens per model, with an estimated cost at API list prices. `--reset` counts again from the transcripts that still exist | `agentdesk usage --json` |
-| `state-set <file> <key> '<json>'` | A locked edit of a state file (`agents`, `details`, `user-actions`, `deploy`, `checks`, `gate-cache`). Also `--patch <key.field> '<json>'` and `--delete <key>`. A last resort | `agentdesk state-set user-actions --patch renew-key.title '"Renew the key today"'` |
+| `ready-stats [--days 14] [--json]` | [Internal](#7-stability). How well "Ready now" matched what started: starts in its top three, wrong lines, and starts after the coordinator read it | `agentdesk ready-stats` |
+| `usage [--json\|--no-scan\|--scan\|--reset]` | Tokens per model, with an estimated cost at API list prices. `--reset` counts again from the transcripts that still exist; `--scan` only updates the counts and prints nothing | `agentdesk usage --json` |
+| `state-set <file> <key> '<json>'` | [Internal](#7-stability). A locked edit of a state file (`agents`, `details`, `user-actions`, `deploy`, `checks`, `gate-cache`). Also `--patch <key.field> '<json>'` and `--delete <key>`. A last resort: the files it edits are [internal](#7-stability) | `agentdesk state-set user-actions --patch renew-key.title '"Renew the key today"'` |
 | `help` | Lists the commands | `agentdesk help` |
+| `--version` | Prints the plugin's version | `agentdesk --version` |
+
+### Exit codes
+
+A number means the same in every command.
+
+| Command | `0` done | `1` failed | `2` wrong usage, no config | `3` port taken | `4` not running |
+| --- | --- | --- | --- | --- | --- |
+| `help`, `--version` | printed | | | | |
+| `init` | the file was created | refused: the port is taken, or a project is already there | a wrong or missing option | | |
+| `start`, `restart` | the server runs, also when the janitor watcher could not start (a `warning:` line says so) | not started: a command sandbox; `restart` also while a gate runs or from a worktree | no config | another program holds the port | |
+| `stop` | this project's monitor does not run any more | something could not be stopped, or run from a worktree | no config | another program holds the port: nothing of it was stopped | |
+| `status` | this project's server runs | | no config | another program holds the port (`PORT CONFLICT`) | this project's server does not run |
+| `diagnostics` | printed | | no config | | |
+| `bind` | bound, or shown | refused: not run by a Claude Code session, or `AGENTDESK_CONFIG` is set | wrong arguments, or the named folder has no config | | |
+| `unbind` | unbound, or was not bound | not run by a Claude Code session | wrong arguments | | |
+| `serve` | stopped by `SIGTERM` or `SIGINT` | stopped by an error | no config | another program holds the port | |
+| `gate` | passed | failed, or not run | wrong arguments or variable values, or no config | | |
+| `watch`, `survey`, `feed`, `card`, `agent`, `deploy`, `state-set`, `usage`, `janitor`, `ready-stats` | done (`watch --once`: a batch was printed) | the action could not be done or was refused | wrong arguments, or no config | | |
+
+"No config" means there is no `.claude/monitor.json` for the folder, it cannot be used, or the session's binding cannot be followed. A word that is not a command exits 2, Node older than 20 exits 1. `start`, `stop`, `restart`, `status`, `diagnostics`, `serve`, `watch` and `janitor` ignore an extra word they do not read. A command stopped by a signal (`gate`, `watch` without `--once`, `janitor --watch`) ends by that signal.
 
 Two helper scripts in the repository, not part of the plugin:
 
@@ -163,15 +188,15 @@ The plugin's MCP server is named `monitor`, so a tool's full name is `mcp__plugi
 | Tool | Arguments (required in bold) | What it does |
 | --- | --- | --- |
 | `monitor_status` | none | Project, URL, root, state folder, ids of working agents, `openRequests`, `staleRequests`, and `next`: the list "Ready now" in short (ready, waiting and for what, idle over 6 hours, room) |
-| `monitor_feed` | **`text`**, `kind` (`info`, `done`, `warn`, `need`), `ref` | Posts one feed line |
+| `monitor_feed` | **`text`**, `kind` (`info`, `done`, `warn`, `need`), `ref`, `truncate` | Posts one feed line |
 | `monitor_agents` | none | The 40 most recent agent rows, working ones first |
 | `monitor_agent` | `id` or `agentId`; **`role`** and **`status`**, or `addTask` (`TASK-n`) alone; `task`, `note`, `model`, `expectedMinutes` (1-360), `waitingOn` (`TASK-n` or `none`) | Corrects or completes an agent row: what hooks cannot know (failed, stopped, the task it now waits on). `addTask`: another task a working agent was given; both then count as being worked on |
 | `monitor_progress` | `progress` (0-100), `expectedMinutes` (1-360) and/or `waitingOn` (`TASK-n` or `none`), `row` or one of `id` / `agentId` / `task` / `match`, `step` | An agent's own progress and what it is doing now; the page shows it instead of its estimate. `row`: the row key at the end of the agent's prompt; it wins over `task` and `match`, which are used only when no row has it. `expectedMinutes`: the run's expected time, set by the coordinator. `waitingOn`: the task this one waits on once its own work is done (also on a finished row) |
 | `monitor_review_verdict` | **`verdict`** (`pass`, `changes`), one of `id` / `agentId` / `task` / `match` | Records a reviewer's verdict on its row: `changes` sends the task back to a fix |
-| `monitor_decision_create` | **`title`**, **`summary`**, `options` (`[{label, effect}]`), `combinable`, `recommend` | Creates a decision card. `combinable: true` only when you may take all the options together: the card then has an "All" button. Default: no button |
-| `monitor_card_details` | **`id`**, **`summary`**, `options`, `combinable`, `recommend`, `title` (for a `DRAFT-n`) | Writes the explanation of a decision, task or draft |
+| `monitor_decision_create` | **`title`**, **`summary`**, `options` (`[{label, effect}]`), `combinable`, `recommend`, `task` | Creates a decision card. `combinable: true` only when you may take all the options together: the card then has an "All" button. Default: no button. `task`: the tasks the question is about, or `none` |
+| `monitor_card_details` | **`id`**, **`summary`**, `options`, `combinable`, `recommend`, `title` (for a `DRAFT-n`), `task` (for a decision) | Writes the explanation of a decision, task or draft |
 | `monitor_suggestion_start` | **`id`** (`DRAFT-n`), `title` | Turns a suggestion into a task and returns the `TASK-n` |
-| `monitor_user_action_open` | **`id`**, **`title`**, `detail`, `command`, `risk`, `question`, `delegatable` | Opens a step card or a question, and says when the page will not show it as waiting (deferred, or an earlier click still answers it) |
+| `monitor_user_action_open` | **`id`**, **`title`**, `detail`, `command`, `risk`, `question`, `delegatable`, `task` | Opens a step card or a question, and says when the page will not show it as waiting (deferred, or an earlier click still answers it) |
 | `monitor_user_action_done` | **`id`** | Closes a step card |
 | `monitor_request_close` | **`id`**, **`status`** (`picked`, `done`, `rejected`), `message` | Answers one of your clicks |
 | `monitor_record_deploy` | **`release`**, **`commit`**, `backupStamp` | Records a finished deploy |
@@ -220,34 +245,35 @@ To let the coordinator call these without a prompt each time, allow them in the 
 
 ## 5. Environment variables
 
+An old name still works. When both are set, the new one wins; a new name set to nothing counts as unset, so the old one is read.
+
 | Variable | Used by | Meaning |
 | --- | --- | --- |
-| `MONITOR_CONFIG` | commands | Names the config file explicitly instead of searching from the working directory. Only such a file may set `root` or point its folders outside the project. Hooks ignore it |
-| `AGENTDESK_HOOKS_USE_MONITOR_CONFIG=1` | hooks | Lets hooks obey `MONITOR_CONFIG` too (tests). The old name `DOCKSTRATOR_HOOKS_USE_MONITOR_CONFIG` is still read |
+| `AGENTDESK_CONFIG` (old: `MONITOR_CONFIG`) | commands | Names the config file explicitly instead of searching from the working directory. Only such a file may set `root` or point its folders outside the project. Hooks ignore it |
+| `AGENTDESK_HOOKS_USE_MONITOR_CONFIG=1` | hooks | Lets hooks obey `AGENTDESK_CONFIG` too (tests) |
 | `CLAUDE_PROJECT_DIR` | hooks, MCP server, commands | Set by Claude Code. Hooks and tools find the project from it, unless the session is bound to another monitor |
 | `CLAUDE_CODE_SESSION_ID`, `CLAUDE_PID` | hooks, MCP server, commands | Set by Claude Code. They tell which session this is, for `bind` |
 | `AGENTDESK_HOME` | hooks, MCP server, commands | Where bindings are kept, if not `~/.agentdesk`. A full path outside the project and the repository around it; anything else is ignored |
 | `AGENTDESK_SESSION_GUARD=0` | hooks | Turns off the session guard's reminders: pending clicks, the button watcher, questions and steps without a card, the health line that names new errors in `logs/hooks.log`, and the reminders about task statuses and `git stash`. Background job rows are still recorded |
-| `MONITOR_STATE_DIR` | server | Reads another state folder: a replay instance on a test port. It archives nothing and scans no usage |
-| `MONITOR_INDEX` | server | Serves another page file from the monitor folder (previewing a page change on a test port) |
-| `MONITOR_TRANSCRIPTS_DIR` | usage | Where to read session transcripts from, instead of Claude Code's own folder |
+| `AGENTDESK_TRANSCRIPTS_DIR` (old: `MONITOR_TRANSCRIPTS_DIR`) | usage | Where to read session transcripts from, instead of Claude Code's own folder |
 | `CLAUDE_CONFIG_DIR` | usage | Claude Code's config folder, if it is not `~/.claude` |
-| `VERIFY_LANE=fast\|full` | gate | Forces a lane |
-| `VERIFY_NO_CACHE=1` | gate | Runs even if the tree already passed |
-| `VERIFY_TIMEOUT_S` | gate | Overrides `gate.timeoutSeconds` (`0` = no limit) |
-| `VERIFY_LOCK_WAIT_S` | gate | How long to wait for another gate (default 900; `0` refuses at once) |
-| `VERIFY_BROWSER_WAIT_S` | gate | How long one wait for the full lane or the browser lock may last, counted from when that wait starts (default 2700; `0` refuses at once). A `MAIN` gate does its load wait first, then takes the full lane |
-| `VERIFY_NO_PREFLIGHT=1` | gate | Skips the janitor round before the gate |
-| `VERIFY_LOAD_MAX` | gate | A `MAIN` gate waits while the 1-minute load average is above this (default 10; `0` = never wait) |
-| `VERIFY_LOAD_WAIT_S` | gate | The longest such wait, then it runs anyway (default 600) |
-| `VERIFY_LOAD_POLL_S` | gate | How often it looks at the load while waiting (default 30) |
-| `VERIFY_NO_CAFFEINATE=1` | gate | Does not keep the machine awake during the gate: no `caffeinate -i -s -w <gate pid>` on macOS, no `systemd-inhibit` on Linux |
-| `VERIFY_BACKGROUND_QOS=1` | gate | Opt-in. With `1`, `true`, `on` or `yes` (any case) the gate's test commands run at background priority (macOS `taskpolicy -b`, elsewhere `nice -n 10`; children, Chrome and Next inherit it), so the machine stays usable while a gate runs. Unset, or any other value, runs them at normal priority. Off by default because its cost on tests with tight timing limits is not measured yet; the gate log's `priority:` line says which mode ran |
-| `TEST_DIR` | `test/test-names.test.js` | A project's test folder, to check that its test-name map is complete |
+| `AGENTDESK_GATE_LANE=fast\|full` (old: `VERIFY_LANE`) | gate | Forces a lane |
+| `AGENTDESK_GATE_NO_CACHE=1` (old: `VERIFY_NO_CACHE`) | gate | Runs even if the tree already passed |
+| `AGENTDESK_GATE_TIMEOUT_S` (old: `VERIFY_TIMEOUT_S`) | gate | Overrides `gate.timeoutSeconds` (`0` = no limit) |
+| `AGENTDESK_GATE_LOCK_WAIT_S` (old: `VERIFY_LOCK_WAIT_S`) | gate | How long to wait for another gate (default 900; `0` refuses at once) |
+| `AGENTDESK_GATE_BROWSER_WAIT_S` (old: `VERIFY_BROWSER_WAIT_S`) | gate | How long one wait for the full lane or the browser lock may last, counted from when that wait starts (default 2700; `0` refuses at once). A `MAIN` gate does its load wait first, then takes the full lane |
+| `AGENTDESK_GATE_NO_PREFLIGHT=1` (old: `VERIFY_NO_PREFLIGHT`) | gate | Skips the janitor round before the gate |
+| `AGENTDESK_GATE_LOAD_MAX` (old: `VERIFY_LOAD_MAX`) | gate | A `MAIN` gate waits while the 1-minute load average is above this (default 10; `0` = never wait) |
+| `AGENTDESK_GATE_LOAD_WAIT_S` (old: `VERIFY_LOAD_WAIT_S`) | gate | The longest such wait, then it runs anyway (default 600) |
+| `AGENTDESK_GATE_LOAD_POLL_S` (old: `VERIFY_LOAD_POLL_S`) | gate | How often it looks at the load while waiting (default 30) |
+| `AGENTDESK_GATE_NO_CAFFEINATE=1` (old: `VERIFY_NO_CAFFEINATE`) | gate | Does not keep the machine awake during the gate: no `caffeinate -i -s -w <gate pid>` on macOS, no `systemd-inhibit` on Linux |
+| `AGENTDESK_GATE_BACKGROUND_QOS=1` (old: `VERIFY_BACKGROUND_QOS`) | gate | Opt-in. With `1`, `true`, `on` or `yes` (any case) the gate's test commands run at background priority (macOS `taskpolicy -b`, elsewhere `nice -n 10`; children, Chrome and Next inherit it), so the machine stays usable while a gate runs. Unset, or any other value, runs them at normal priority. Off by default because its cost on tests with tight timing limits is not measured yet; the gate log's `priority:` line says which mode ran |
+
+Internal, not promised: `MONITOR_STATE_DIR` (the server reads another state folder, for a replay instance on a test port; it archives nothing and scans no usage), `MONITOR_INDEX` (the server serves another page file from the monitor folder) and `AGENTDESK_STALL_MIN` (minutes a working agent may be quiet before the server shows it as silent; default 30).
 
 ## 6. Local HTTP endpoints
 
-The page uses these. The server listens on `127.0.0.1:<port>` only (IPv4 loopback; every URL it prints uses `127.0.0.1`, because `localhost` can resolve to `::1` first), and refuses a `Host` that is not `127.0.0.1:<port>` or `localhost:<port>`. They are not a public API and may change between releases.
+The page uses these. The server listens on `127.0.0.1:<port>` only (IPv4 loopback; every URL it prints uses `127.0.0.1`, because `localhost` can resolve to `::1` first), and refuses a `Host` that is not `127.0.0.1:<port>` or `localhost:<port>`. They are not a public API: they are [internal](#7-stability) and may change in any version.
 
 | Endpoint | Method | Answer |
 | --- | --- | --- |
@@ -263,3 +289,26 @@ The page uses these. The server listens on `127.0.0.1:<port>` only (IPv4 loopbac
 | `/api/requests/issued?ids=…` | GET | What the server recorded for those request ids (the watcher's check) |
 | `/api/action` | POST | Records a click. Needs the page's `Origin`, the header `X-AgentDesk: 1` and the current token: the page's cookie, or the header `X-Monitor-Token` with the content of `action-token`. A wrong or old token is answered 403 `stale token`. Body: `type`, `target`, and `choice`, `note`, `comment` where they apply. A click on a decision, step or suggestion card also carries `fp`, the fingerprint the page got with that card: the server answers 400 `card changed` when the card's text changed since, and 400 `reload the page` when `fp` is missing (a page opened before this check). On a decision with two or more options `note` is the label of the picked option; any other text, such as the list the "All" button sends, is answered 400 `pick one option` unless the decision is `combinable`. `comment` is the owner's typed note on a decision (plain text, 1 to 2000 characters after trimming), allowed on `decide` and on `note`, the type for a note sent alone: it settles nothing, never blocks the card and is left out of `requests` (the newest one per open decision is in `notes`) |
 | `/map`, `/api/map/points`, `/api/map/area` | GET, POST | Only when `pages.map` is set. `/map` sets the same token cookie as `/`; a POST to `/api/map/area` needs the page's `Origin`, `X-AgentDesk: 1` and that token. The GET answers of `/api/map/*` no longer carry `X-Monitor-Token` |
+
+## 7. Stability
+
+The names in the first list below stay: this promise holds from version 1.0.0. The 0.2.x releases before it promised nothing; [MIGRATION.md](../MIGRATION.md#from-02x-to-100) says what changed on the way.
+
+What is promised:
+
+- The keys of [`.claude/monitor.json`](#1-the-config-file), with their types and what they do.
+- The [commands](#2-commands), except those marked internal, with their arguments and options, and the [slash commands](#3-slash-commands-and-the-skill).
+- The names of the [MCP tools](#4-mcp-tools) and of their parameters.
+- The lines `watch` prints (`NEW`, `OPEN`, `DONE`, `UNVERIFIED`, `UNCHECKED`) and the lines `gate` prints (`GATE-STEP`, `GATE-FAIL`, `GATE-DONE`): the first word and the order of the fields. The explanation in parentheses at the end of a line is wording and may change.
+- The documented [exit codes](#exit-codes).
+- The [environment variables](#5-environment-variables) in the table, under the new and the old names. The `CLAUDE_*` ones belong to Claude Code and follow it.
+- The status of a decision answered on the page, in `backlog/decisions/`: `accepted: <option>` (`rejected: <option>`), with `; ` between the options of a combined answer and `…` at the end of a very long one. Without a listed option it is `accepted` or `rejected` alone.
+
+A new version may add keys, commands, options, tools, parameters, kinds of line and step names, so a script should skip what it does not know.
+
+**Removing or renaming** a promised name takes a new major version. From 1.0.0 on, a renamed name keeps working under its old name until that version, and a warning names the replacement. The `MONITOR_*` and `VERIFY_*` variable names, renamed before 1.0.0, are read without a warning.
+
+**Internal**, and free to change in any version: the commands `serve`, `state-set` and `ready-stats`, the variables `MONITOR_STATE_DIR`, `MONITOR_INDEX` and `AGENTDESK_STALL_MIN`, the `--json` output of commands, what MCP tools answer, the files of the state folder and their formats (including what `state-set` edits), the wording of hook messages and of the session-start note, the [HTTP endpoints](#6-local-http-endpoints), the markup of the page, and whatever a command or tool prints that the list above does not name.
+
+**Your data survives an update**: tasks, decisions, cards and the feed you already have stay, also when the format of the file that holds them changes.
+
