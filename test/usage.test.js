@@ -285,6 +285,8 @@ test('prices: the built-in list prices, model ids with tags and dates, and a mod
   const prices = require('../plugin/monitor/lib/prices');
   const table = prices.resolvePrices();
   // dollars per million tokens in the table, dollars per token in use
+  assert.deepEqual(prices.LIST_PRICES_PER_MTOK['claude-opus-5-6'], { input: 4, cacheWrite: 5, cacheRead: 0.2, output: 20 });
+  assert.deepEqual(prices.LIST_PRICES_PER_MTOK['claude-sonnet-5-6'], { input: 2, cacheWrite: 2.5, cacheRead: 0.1, output: 10 });
   assert.deepEqual(prices.LIST_PRICES_PER_MTOK['claude-opus-5-5'], { input: 4, cacheWrite: 5, cacheRead: 0.2, output: 20 });
   assert.deepEqual(prices.LIST_PRICES_PER_MTOK['claude-fable-5-2'], { input: 8, cacheWrite: 10, cacheRead: 0.2, output: 40 });
   assert.deepEqual(prices.LIST_PRICES_PER_MTOK['claude-sonnet-5-5'], { input: 2, cacheWrite: 2.5, cacheRead: 0.1, output: 10 });

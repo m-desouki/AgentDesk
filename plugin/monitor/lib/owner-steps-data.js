@@ -19,6 +19,10 @@ const SUGGESTION_WORDS = ['جرب', 'جربي', 'ممكن', 'maybe', 'consider',
 // Past tense or the agent's own plan: the first word is one of these forms ("فتحت", "هفتح", "I opened", "I'll run").
 const OWN_ACTION_WORDS = ['فتحت', 'شغلت', 'كتبت', 'راجعت', 'اخترت', 'ضغطت', 'دست', 'نفذت', 'جربت', 'هفتح', 'هشغل', 'هكتب', 'هراجع', 'هختار', 'هضغط', 'هدوس', 'i', 'ill', 'we', 'weve', 'ive', 'opened', 'ran', 'clicked', 'reviewed', 'typed'];
 
+// A verb written with a hamza ("أفتح") is either "I open" or an order with a stray or a form IV hamza. These later words
+// in the same sentence show that the writer speaks about themself ("by myself", "I").
+const FIRST_PERSON_WORDS = ['بنفسي', 'انا'];
+
 // Phrases (the first words of a line) that are not steps even though they start with a step verb ("خلي بالك" = "mind that").
 const SKIP_PHRASES = ['خلي بالك', 'keep in mind'];
 
@@ -44,7 +48,70 @@ const RAW_NARRATION_CUE = /\bcommand:\s*$/i;
 
 const SHELL_TAGS = ['bash', 'sh', 'shell', 'zsh', 'console', 'terminal', 'shellsession'];
 
-// Write this (an HTML comment, invisible when rendered) in a message that has no owner step to silence the check for it.
+// A message that has this is not checked. No longer suggested anywhere (some apps show it as text); kept for projects that use it.
 const NO_STEP_MARKER = '<!-- no-owner-step -->';
 
-module.exports = { STEP_VERBS, LEAD_IN_WORDS, LEAD_IN_PHRASES, CONDITION_WORDS, SUGGESTION_WORDS, OWN_ACTION_WORDS, SKIP_PHRASES, STATUS_WORDS, STATUS_SECOND_WORDS, NARRATION_CUES, RAW_NARRATION_CUE, DETERMINERS, SHELL_TAGS, NO_STEP_MARKER };
+// ---- asks that are neither a question nor an instruction (lib/owner-asks.js) ----
+// Matched on one sentence, lowercased, with Arabic marks dropped, alef forms, final ya and ta marbuta folded, apostrophes dropped.
+const START = '(?<!\\p{L})';
+const END = '(?!\\p{L})';
+const anyOf = (...patterns) => new RegExp(patterns.join('|'), 'u');
+
+const OWED = '(?:ok|go-ahead|approval|decision|answer|reply|choice|confirmation)';
+// What may follow it; another noun makes it a name ("your reply header").
+const OWED_END = '(?=\\s*(?:$|[^\\p{L}\\p{N}\\s]|(?:on|for|to|in|at|by|before|after|about|and|or|so|if|as|with|via|first|now|here|there|today|again|until|since|because|whether|when|once|then|too|is|from)\\b))';
+// The words after this are what a program or a page says: "the script prints: …".
+const NARRATED = /\b(?:prints?|printed|shows?|says?|displays?|outputs?|reads?|logs?)\b[^.:]{0,20}: .*$/;
+// The owner is waited on: "waiting for your approval", "TASK-7 needs your decision", "type «ship 1.4»".
+const WAITS = anyOf(
+  `${START}و?(?:مستني|مستنيه|مستنيين|منتظر|منتظره|بانتظار|في انتظار|بستني|محتاج|محتاجه|محتاجين|يحتاج|تحتاج|فاضل|فاضله|باقي|يلزم|لسه)${END}[^.]{0,40}${START}(?:منك|ردك|رايك|قرارك|موافقتك|اختيارك|مراجعتك|تاكيدك|كلمتك)${END}`,
+  `${START}(?:و?مستني|و?بانتظار|و?منتظر)${END}[^.]{0,6}«`,
+  `${START}(?:اكتب|اكتبلي|رد ب|قول|قولي|قوللي)${END}[^.«]{0,30}«`,
+  `\\b(?:waiting (?:for|on)|awaiting|pending) (?:you[.,]|your ${OWED}${OWED_END})`,
+  `\\bneeds? (?:a |an )?(?:your ${OWED}${OWED_END}|(?:decision|approval|answer|reply|ok) from you\\b)`,
+  '(?:^[-•\\d.) ]*|[,;:] |\\bplease |\\bjust )(?:reply|answer|respond|type|say) (?:with )?["\\u201c«]');
+// A line that opens with what the owner owes: "- Your decision on the library".
+const OWED_HEAD = /^\s*(?:[-*•]|\d+[.)])\s*(?:قرارك|موافقتك|مراجعتك|اختيارك|تاكيدك|your (?:decision|approval|review|answer|choice)(?! [^.]*\b(?:is|are|was|were|has|now)\b(?! (?:still )?(?:needed|required|pending))))(?!\p{L})/u;
+// An offer that hangs on the owner's wish: "if you'd like …, …", "I can … if you want", "let me know if you want …".
+const WISH = '(?:you(?:d| would)? (?:like|want|prefer|wish|agree|approve)|youre (?:ok|happy))\\b';
+const OFFERS = anyOf(
+  `${START}و?(?:لو|اذا|ان)${END} (?:انت )?${START}(?:عايز|عايزه|عايزني|عاوز|حابب|حبيت|تحب|موافق|وافقت|اردت|رغبت|احببت|شئت|عجبتك)${END}`,
+  `(?:^[-•\\d.) ]*|[,;:] )(?:and |or |but |also )?if ${WISH}(?! (?:more|to (?:revert|undo|see|read))\\b)`,
+  `\\bif ${WISH}.*\\b(?:i can|i could|ill|i will)\\b`, `\\b(?:i can|i could|ill|i will)\\b.*\\bif ${WISH}`,
+  `\\blet me know (?:(?:if|whether) (?:${WISH}(?! (?:more|anything)\\b)|(?:i|we) should\\b)|which\\b|your (?:decision|choice|answer|preference)\\b)`);
+// Later, or nothing: "once the tests pass I will ask", "nothing is needed from you".
+const NOT_NOW = anyOf(
+  `${START}(?:مش ه|غير لما|لما|اول ما|بعد ما|بعدها|بعدين|ساعتها|بعد|هيستني|هستني|واستناك|هيبقي|ه?طلب)`,
+  `${START}(?:مفيش|مش|ليس|لا يوجد|بدون)${END}[^.]{0,25}(?:مطلوب|منك|محتاج)`,
+  '\\b(?:once|after|when|until|nothing|no longer|not)\\b[^.]{0,60}\\b(?:need|wait|ask|you)');
+// After the comma of an offer, these say how to do it, not that it waits: "if you want the old behaviour, set FLAG=1".
+const HOW_TO_VERBS = ['set', 'run', 'see', 'read', 'use', 'add', 'pass', 'remove', 'change', 'try', 'استخدم', 'اضف', 'غير', 'شوف'];
+// Work left for later: "the next step is …", "what is left before the release is …". It must be a task, or it is forgotten.
+// A sentence that says nothing is left: "the next step is nothing", "what is left before the release: none", "we postponed
+// nothing". NONE is read right after the match or after a later "is" or ":" of the same clause; NOTHING_BEFORE before it.
+const NONE = `(?:none|nothing|no|running|done|automatic|complete|optional|ولا حاجه|لا شيء|مفيش|مافيش|لا يوجد|اختياري|اختياريه|تلقائي)${END}`;
+const NOT_LEFT = `(?![\\s:]*(?:(?:is|are|هو|هي)[\\s:]+)?${NONE})(?![^.;,:]{0,40}(?::|\\s(?:is|are|هو|هي)\\s)\\s*${NONE})`;
+const NOTHING_BEFORE = `(?<!${START}(?:nothing|مفيش|مافيش|لا يوجد|ليس هناك|لا شيء|ولا حاجه)${END}[^.;,:]{0,30})`;
+const LEFT_PATTERNS = [
+  `${START}الخطوه (?:الجايه|القادمه|التاليه) (?:هي|:)`, `${START}(?:و?(?:اللي|الي) (?:فاضل|باقي)|و?الباقي|و?المتبقي) (?:قبل|هو|هي|علي|:)`, `${START}(?:مؤجل|مؤجله|اجلنا)${END}`,
+  '\\bnext steps? (?:is|are|will be)\\b', '^[-• ]*(?:next steps?|remaining(?: work| steps?)?|still to do):',
+  '\\bwhat(?: i)?s (?:still )?left (?:to do|before)\\b', '\\b(?:is|are) still (?:left )?to do\\b(?!:)',
+  // "for later" ends the clause or names a time; "left in the queue for later processing" is how the code behaves
+  '\\bleft (?![^.]{0,60}\\bnothing\\b)[^.]{0,60}\\bfor later\\b(?= *(?:$|[^\\p{L}\\p{N} ]|(?:release|version|session|round|pass|pr|task|change|commit|if|and|but|so|because|as)\\b))',
+  '\\b(?:i|we|ive|weve|is|are) postponed\\b'];
+const LEFT_FOR_LATER = new RegExp(`${NOTHING_BEFORE}(?:${LEFT_PATTERNS.join('|')})${NOT_LEFT}`, 'u');
+// A bold line or a heading that ends in a question mark and has text under it is a section title, unless it asks the owner for
+// permission or a choice (hooks/session-guard.js). Matched like the asks above.
+const ASKS_THE_OWNER = anyOf(
+  '\\b(?:shall (?:i|we)|should (?:i|we)|may i|do you (?:want|prefer|agree|approve|need me)|would you (?:like|prefer|rather)|want me to|you want me|which (?:one )?(?:do|would|should) (?:you|i|we)|^(?:ok|okay|ready) to)\\b',
+  `${START}(?:و)?(?:تحب|تحبي|عايز|عايزه|عايزني|عاوز|تفضل|تختار|موافق|توافق|ينفع)${END}`,
+  `${START}(?:و)?(?:هل )?(?:ن|ا)(?:رفع|دفع|دمج|نشر|كمل|بدا|عمل|مسح|شيل|غير|ضيف)${END}`);
+// What follows such a title can also show it: the text only waits for the answer, or only lists the options of a choice.
+const WAITS_FOR_ANSWER = /^(?:i(?:ll| will) wait|waiting\b|let me know|tell me|your call|مستني|هستني|قولي|قوللي)/u;
+const CHOICE_TITLE = /^\W*which\b|\s(?:or)\s|(?<!\p{L})(?:انهي|ولا)(?!\p{L})/u;
+const TELLS_OF_THE_PAST = /\b(?:changed|was|were|did|got|failed|broke)\b|(?<!\p{L})(?:اتغير|كان|كانت|حصل)(?!\p{L})/u;
+
+// The phrase the owner is told to type.
+const TYPE_PHRASE = /(?:اكتب|اكتبلي|رد ب|قولي|مستني|type|reply|answer|respond|say)[^«"\u201c]{0,30}[«"\u201c]([^»"\u201d]+)[»"\u201d]/u;
+
+module.exports = { LEFT_FOR_LATER, ASKS_THE_OWNER, WAITS_FOR_ANSWER, CHOICE_TITLE, TELLS_OF_THE_PAST, NARRATED, WAITS, OWED_HEAD, OFFERS, NOT_NOW, HOW_TO_VERBS, TYPE_PHRASE, STEP_VERBS, LEAD_IN_WORDS, LEAD_IN_PHRASES, CONDITION_WORDS, SUGGESTION_WORDS, OWN_ACTION_WORDS, FIRST_PERSON_WORDS, SKIP_PHRASES, STATUS_WORDS, STATUS_SECOND_WORDS, NARRATION_CUES, RAW_NARRATION_CUE, DETERMINERS, SHELL_TAGS, NO_STEP_MARKER };

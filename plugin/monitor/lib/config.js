@@ -191,6 +191,13 @@ const ownerStepsOf = (value, file) => {
   return { enabled: value.enabled !== false, verbs: wordLists(value.verbs, 'verbs'), skipVerbs: wordLists(value.skipVerbs, 'skipVerbs') };
 };
 
+// dispatchReminder: true, false, or { enabled }.
+const dispatchReminderOf = (value, file) => {
+  const enabled = value && typeof value === 'object' && !Array.isArray(value) ? value.enabled : value;
+  if (value === null || (enabled !== undefined && typeof enabled !== 'boolean')) throw new MonitorConfigError(`${file}: "dispatchReminder" must be true, false or { "enabled": true or false }`);
+  return { enabled: enabled !== false };
+};
+
 const scriptList = (value, fallback, file, field) => {
   if (value === undefined) return fallback;
   if (!Array.isArray(value) || value.some((entry) => typeof entry !== 'string' || !entry.trim())) throw new MonitorConfigError(`${file}: "janitor.${field}" must be a list of names`);
@@ -365,6 +372,8 @@ const normalize = (raw, file, explicit) => {
     // the session guard's "step asked of the owner with no card" check (lib/owner-steps.js); false, or { "enabled": false }, turns it off.
     // "verbs" ({ ar, en }) are added to the built-in step verbs, "skipVerbs" are removed from them
     ownerSteps: ownerStepsOf(raw.ownerSteps, file),
+    // the reminder to a main session that edits project files itself (lib/direct-edit.js); false, or { "enabled": false }, turns it off
+    dispatchReminder: dispatchReminderOf(raw.dispatchReminder, file),
     // the header's internet-connection icon (a ping to 1.1.1.1 every 10 s, lib/net-ping.js); false, or { "enabled": false }, turns it off
     net: { enabled: raw.net !== false && raw.net?.enabled !== false },
     usage: {

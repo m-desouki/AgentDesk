@@ -181,7 +181,7 @@ test('Arabic plurals say the number once and agree with it', () => {
 test('one name for the waiting panel, and no English words for the lanes, the gate or the main branch', () => {
   const ar = i18n.strings.ar;
   assert.equal(ar['wait.zone'], 'بانتظارك');
-  assert.equal(ar['remaining.waiting'], '{n} بانتظارك');
+  for (const form of Object.values(ar['remaining.waiting'])) assert.match(form, / بانتظارك$/);
   assert.deepEqual(ar.lane, { fast: 'سريع', full: 'كامل' });
   assert.equal(ar['btn.delegate'], 'ينفذها المنسق');
   for (const [key, value] of Object.entries(ar)) {

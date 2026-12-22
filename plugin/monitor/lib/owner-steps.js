@@ -5,6 +5,7 @@
 // bullet, number, checkbox or bold marker and any lead-in ("please", "then", "you need to"), its first word is an
 // imperative verb and at least one more word follows. It does not count when:
 //   - that word is a condition, a suggestion or a past-tense / first-person form;
+//   - it is spelled with a hamza and the same sentence has a first-person cue, so it reads "I open", not "open";
 //   - the first word ends in ":", or the second does and more words follow ("Review verdict: PASS");
 //   - the second word is a number or status wording ("Run 3 of 5 passed", "Open issues remain");
 //   - one of the two words after the verb is a status word ("Check passed", "Save button now works").
@@ -28,6 +29,7 @@ const wordSet = (words) => new Set(words.map(normalizeWord));
 const LEAD_WORDS = wordSet(D.LEAD_IN_WORDS);
 const LEAD_PHRASES = D.LEAD_IN_PHRASES.map((phrase) => phrase.split(' ').map(normalizeWord));
 const SKIP_WORDS = wordSet([...D.CONDITION_WORDS, ...D.SUGGESTION_WORDS, ...D.OWN_ACTION_WORDS]);
+const FIRST_PERSON = wordSet(D.FIRST_PERSON_WORDS);
 const DETERMINERS = wordSet(D.DETERMINERS);
 const STATUS_SECOND = wordSet(D.STATUS_SECOND_WORDS);
 const STATUS_WORDS = wordSet(D.STATUS_WORDS);
@@ -67,13 +69,24 @@ const reportsStatus = (rest) => {
   return nearby.some((word) => STATUS_WORDS.has(word)) || (from >= 0 && later.indexOf('\u0627\u0644\u0649', from) > from);
 };
 
+// A verb that starts with a raw alef-hamza is "I ..." when the rest of its sentence also speaks in the first person: a cue word,
+// a future "I will" (seen + alef-hamza), or "and I ..." with a verb whose order has no alef, so the hamza can only mean "I".
+const speaksOfSelf = (words, stepVerbs) => {
+  if (!words[0].startsWith('\u0623')) return false;
+  const end = words.findIndex((word) => /[.!?\u061F]$/u.test(word));
+  return words.slice(1, end < 0 ? words.length : end + 1).some((word) => {
+    const joined = word.startsWith('\u0648\u0623') ? normalizeWord(word.slice(2)) : '';
+    return FIRST_PERSON.has(normalizeWord(word)) || /^[\u0648\u0641]?\u0633\u0623\p{L}{2}/u.test(word) || (stepVerbs.has(joined) && !joined.startsWith('\u0627'));
+  });
+};
+
 const isStepLine = (line, stepVerbs) => {
   if (!line || line.startsWith('|') || QUOTE_START.test(line)) return false;
   const { rest, presentForm } = stripLeadIns(line.replace(LINE_PREFIX, '').split(/\s+/).filter(Boolean));
   const objectFollows = rest.length > 1 && DETERMINERS.has(normalizeWord(rest[1]));
   if (rest.length < MIN_WORDS || /:$/.test(rest[0]) || (rest.length > 2 && !objectFollows && /:$/.test(rest[1]))) return false;
   const verb = verbOf(rest[0], stepVerbs, presentForm);
-  if (!verb || SKIP_WORDS.has(verb)) return false;
+  if (!verb || SKIP_WORDS.has(verb) || speaksOfSelf(rest, stepVerbs)) return false;
   if (SKIP_PHRASES.some((parts) => parts.every((part, index) => normalizeWord(rest[index]) === part))) return false;
   const second = normalizeWord(rest[1]);
   return objectFollows || (!/^\d/.test(second) && !STATUS_SECOND.has(second) && !reportsStatus(rest));
@@ -115,4 +128,4 @@ const ownerStepLineOf = (text, options) => {
   return line ? line.slice(0, MAX_LINE_CHARS) : '';
 };
 
-module.exports = { ownerStepLineOf };
+module.exports = { ownerStepLineOf, normalizeWord };

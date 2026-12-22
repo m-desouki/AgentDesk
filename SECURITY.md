@@ -10,6 +10,7 @@ A local tool for one user on one machine. It is not a security boundary and does
 - The button watcher asks the server whether it wrote each request before showing it, and prints anything else as `UNVERIFIED`.
 - The page has a content security policy that allows only its own inline code and requests back to the same server. It loads nothing from the network.
 - Text you type on a card is printed to the session as a quoted string, and the coordinator skill tells the session to treat it as data.
+- The command on a step card has no invisible characters (control, zero-width, direction marks), so its Copy button adds nothing hidden. A long command is shown shortened on the card, and Copy gives all of it.
 - Hooks store a one-line description of each agent, never its prompt. Command lines written to logs are masked for common secret patterns.
 - A project's config file can only point at folders inside that project, so a cloned repository's config cannot make the hooks write elsewhere. Symlinks are followed before the check: a configured folder, or an entry in the state or archive folder or in the subfolders the monitor writes to, that leads out of the project is refused.
 

@@ -35,7 +35,7 @@ const createExplainer = (language = 'en') => {
       case 'start-build': return i18n.translate(language, 'sched.reason.build', { model, priority: priorityName(p.priority), extra });
       case 'start-mockup': return i18n.translate(language, 'sched.reason.mockup', { model });
       case 'start-fix': return i18n.translate(language, 'sched.reason.fix', { model, stage: stageName(s.failedStage), extra });
-      case 'start-review': return i18n.translate(language, 'sched.reason.review', { model, extra });
+      case 'start-review': return s.rereview ? i18n.translate(language, 'sched.reason.rereview', { model, extra }) : i18n.translate(language, 'sched.reason.review', { model, extra });
       case 'task-gate': return i18n.translate(language, 'sched.reason.taskGate', { extra });
       case 'merge': return i18n.translate(language, 'sched.reason.merge', { n: s.batch.length });
       case 'main-gate': return i18n.translate(language, 'sched.reason.mainGate', { n: s.covers.length });

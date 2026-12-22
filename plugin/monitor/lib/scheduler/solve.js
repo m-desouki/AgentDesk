@@ -260,6 +260,7 @@ const suggestionOf = (item, opt, extra, reasonFor) => {
     },
   };
   if (item.failedStage) s.failedStage = item.failedStage;
+  if (item.rereview) s.rereview = true;
   s.reason = reasonFor(s);
   return s;
 };

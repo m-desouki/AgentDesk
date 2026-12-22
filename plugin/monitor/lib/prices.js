@@ -13,7 +13,7 @@
 //
 // A project can replace or add prices: "pricing" in .claude/monitor.json (dollars per million tokens, same four fields), or
 // "usage.pricesFile" (a LiteLLM-format file, dollars per token). "pricing": false turns the estimate off. No dependencies.
-const PRICES_CHECKED_ON = '2026-11-19';
+const PRICES_CHECKED_ON = '2026-12-22';
 const PRICES_SOURCE = 'https://platform.claude.com/docs/en/about-claude/pricing';
 
 //                              input   cache write (5m)   cache read   output
@@ -24,6 +24,7 @@ const LIST_PRICES_PER_MTOK = {
   'claude-mythos-5-1': { input: 10,   cacheWrite: 12.50, cacheRead: 0.25, output: 50 },
   'claude-fable-5':    { input: 10,   cacheWrite: 12.50, cacheRead: 1,    output: 50 },
   'claude-mythos-5':   { input: 10,   cacheWrite: 12.50, cacheRead: 1,    output: 50 },
+  'claude-opus-5-6':   { input: 4,    cacheWrite: 5,     cacheRead: 0.20, output: 20 },
   'claude-opus-5-5':   { input: 4,    cacheWrite: 5,     cacheRead: 0.20, output: 20 },
   'claude-opus-5':     { input: 5,    cacheWrite: 6.25,  cacheRead: 0.50, output: 25 },
   'claude-opus-4-8':   { input: 5,    cacheWrite: 6.25,  cacheRead: 0.50, output: 25 },
@@ -32,6 +33,7 @@ const LIST_PRICES_PER_MTOK = {
   'claude-opus-4-5':   { input: 5,    cacheWrite: 6.25,  cacheRead: 0.50, output: 25 },
   'claude-opus-4-1':   { input: 15,   cacheWrite: 18.75, cacheRead: 1.50, output: 75 },
   'claude-opus-4':     { input: 15,   cacheWrite: 18.75, cacheRead: 1.50, output: 75 },
+  'claude-sonnet-5-6': { input: 2,    cacheWrite: 2.50,  cacheRead: 0.10, output: 10 },
   'claude-sonnet-5-5': { input: 2,    cacheWrite: 2.50,  cacheRead: 0.10, output: 10 },
   'claude-sonnet-5':   { input: 2,    cacheWrite: 2.50,  cacheRead: 0.20, output: 10 },
   'claude-sonnet-4-6': { input: 3,    cacheWrite: 3.75,  cacheRead: 0.30, output: 15 },

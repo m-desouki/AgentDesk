@@ -2,6 +2,38 @@
 
 All notable changes. Versions follow [semantic versioning](https://semver.org); while the version is below 1.0 a minor release may change behaviour.
 
+## 0.2.51 (2026-12-22)
+
+### Added
+
+- **The main session coordinates, agents do the work.** The coordinator skill and the session-start note now say so plainly: only agents are recorded, so direct work leaves the page looking idle. When the main session edits a project file itself it gets a reminder, at most once per 30 minutes. Nothing is blocked. Edits by agents, files outside the project, the backlog, the monitor's own folders, `.claude` and `CLAUDE.md` do not count. `"dispatchReminder": false` in `.claude/monitor.json` turns the reminder off.
+- Which model for which work. The READMEs and the guide recommend Opus 5.6 at Medium effort for the coordinator session; AgentDesk cannot set it. The coordinator skill has a table of the model for each kind of work, to pass on every agent launch. It follows the scheduler's rules.
+- The cost estimate knows the list prices of Claude Opus 5.6 and Claude Sonnet 5.6. The whole price table was checked again on 2026-12-22.
+
+### Changed
+
+- **Remaining** starts with a new group, "Tasks waiting on you": the tasks that a waiting card names, or that need your approval, with how many cards and which kinds. These tasks used to be left out of the list. The header counts in words: "4 tasks" are the tasks listed, "2 cards waiting on you" are the cards.
+
+### Fixed
+
+- **Things left with you no longer pass without a card.** The end-of-turn check saw only questions and instructions. It now also sees statements such as "TASK-7 needs your decision" or "waiting for your approval", and offers such as "if you'd like, I can …", in English and Arabic. It lists them all in one reminder.
+- The same check reads the cards themselves: a card about one thing no longer hides a request about another, and a card call that failed no longer counts as a card.
+- Work left for later ("the next step is …") in a message that names no task gets a reminder to record it. Closing an answered request reminds Claude to record what is still to do. A sentence that says nothing is left, or that describes how the code behaves, does not count. `"ownerSteps": false` turns off these checks together with the other end-of-turn checks for steps.
+- Fewer false reminders. A section title inside an answer is no longer taken as a question to you; a title that asks for permission or a choice ("Shall I push now?") still is. An Arabic verb spelled with a hamza in a line about the writer ("I close the card myself") is no longer taken as a step for you.
+- A message with nothing for you no longer gets a hidden comment added to it, because the Claude app shows that comment as plain text. Claude now just ends the turn, and is told not to repeat its answer after a reminder. A message that already has the comment is still not checked.
+- **Remaining** no longer says "No prerequisites" for a task that waits on another one. It shows "Waiting on TASK-n" with an hourglass, as Live operations does. A task that is in Live operations is not listed a second time.
+- Wrong task stages and suggestions, in the pipeline rows and the scheduler:
+  - Only a builder's or a reviewer's run moves a task. A planner, researcher or background job neither finishes the build nor shows the task as building.
+  - A review that asked for changes sends the task back to the build step and suggests a fix, not the task gate. A fix run that stopped, failed or went silent still says fix.
+  - A finished fix is suggested for a second review, and the time left counts that review.
+  - A task whose reviewer went silent stays at the review step. A stopped builder leaves it at the build step.
+  - A builder's row that closes after its reviewer no longer asks for the review again.
+  - A To Do task whose worktree changed nothing stays at the build step. Open dependencies also hold back the review or fix of a task with no pipeline row, unless the coordinator said it waits on nothing.
+
+### Security
+
+- The command on a step card is cleaned of characters you cannot see (control and zero-width characters, direction marks, a line break at the end) before the page shows it, so **Copy** adds nothing hidden. A long command is shown shortened on the card; Copy gives all of it. A command of several lines shows a mark where each line ends.
+
 ## 0.2.50 (2026-12-22)
 
 ### Added

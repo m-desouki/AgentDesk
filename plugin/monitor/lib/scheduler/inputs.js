@@ -2,6 +2,7 @@
 // work with its files, the load, the gates, and the medians the scores need. Pure: the server passes in what it read.
 const { priorityOf, classOf, areasOf, hasLabel, LABEL, shortModel } = require('./rules');
 const { DEFAULT_MINUTES } = require('./score');
+const { stageFromRuns } = require('../task-stage');
 
 const TASK_ID = /^TASK-\d+$/;
 // An open task idle longer than this leaves the proposals, like the pipeline rows (server.js PIPE_IDLE_MS).
@@ -57,26 +58,29 @@ const durationsOf = ({ timing, gateRuns }) => {
 
 // ---- the step a task waits on ----
 // From the pipeline row when there is one (server.js buildPipeline: 0 build, 1 review, 2 task gate, 3 merge, 4 MAIN, 5 deploy);
-// else from the task's own records: a passed or failed gate, then its last finished agent.
-const stepOf = (task, row, agentsOfTask) => {
-  if (row) return { step: row.step, state: row.state, since: row.since, local: !!row.local, commit: row.commit || '' };
+// else from the task's own records: a passed or failed gate, then its latest build or review run (lib/task-stage.js).
+// files: what the task's worktree changed. A task still To Do with no changed file has not been built, whatever ran on it (a run that
+// only prepared the work is recorded as an executor too).
+const stepOf = (task, row, agentsOfTask, files = []) => {
+  if (row) return { step: row.step, state: row.state, since: row.since, local: !!row.local, commit: row.commit || '', rereview: !!row.rereview, fix: !!row.fix };
   const check = task.check;
   if (check && check.result === 'passed' && !task.merged) return { step: 3, state: 'wait', since: check.finishedAt };
   if (check && check.result === 'failed') return { step: 2, state: 'fail', since: check.finishedAt };
-  const last = agentsOfTask.slice().sort((a, b) => ms(b.lastActivity) - ms(a.lastActivity))[0];
-  if (last && last.status === 'failed') return { step: last.role === 'reviewer' ? 1 : 0, state: 'fail', since: last.lastActivity };
-  if (last && ['done', 'stopped'].includes(last.status)) return { step: last.role === 'reviewer' ? 2 : 1, state: 'wait', since: last.lastActivity };
+  const stage = task.status !== 'To Do' || files.length ? stageFromRuns(agentsOfTask) : null;
+  if (stage) return { step: stage.step, state: stage.state, since: stage.since, rereview: stage.rereview, fix: stage.fix };
   return { step: 0, state: 'wait', since: task.updated_date || task.created_date || '' };
 };
 // (0.2.42) A failed merge, MAIN gate or deploy names its own stage: the fix is for that task, after what broke.
 const FAILED_STAGE = ['build', 'review', 'gate', 'merge', 'main', 'deploy'];
 const failedStageOf = (step) => FAILED_STAGE[step] || 'gate';
 
-const actionOf = ({ step, state, local }, task) => {
+const actionOf = ({ step, state, local, fix }, task) => {
   if (local && step >= 2) return '';
   // (0.2.42) A failed step 3-5 (merge, MAIN gate, deploy) needs a fix too: returning nothing left no item, so the strip hid.
   if (state === 'fail') return step <= 5 ? 'start-fix' : '';
   if (state !== 'wait') return '';
+  // a review asked for changes: the build step is a fix
+  if (fix) return 'start-fix';
   if (step === 0) return hasLabel(task.labels, LABEL.visual) && !hasLabel(task.labels, LABEL.mockupOk) ? 'start-mockup' : 'start-build';
   return ({ 1: 'start-review', 2: 'task-gate', 3: 'merge', 4: 'main-gate', 5: 'deploy' })[step] || '';
 };
@@ -132,7 +136,8 @@ const buildSnapshot = (state, extra = {}) => {
     const row = rows.get(id);
     if (row && (row.state === 'run' || row.state === 'done')) continue;
     const agentsOfTask = workers.filter((w) => String(w.taskId || '').toUpperCase() === id);
-    const where = stepOf(task, row, agentsOfTask);
+    const files = filesByTask.get(id) || [];
+    const where = stepOf(task, row, agentsOfTask, files);
     const action = actionOf(where, task);
     if (!action) continue;
     // Same rule as the pipeline rows (server.js PIPE_IDLE_MS): a task parked for hours with nobody on it, nothing merged and no
@@ -145,7 +150,6 @@ const buildSnapshot = (state, extra = {}) => {
     }
     const priority = priorityOf(task);
     const cls = classOf(task);
-    const files = filesByTask.get(id) || [];
     const base = {
       id, title: String(task.title || ''), action,
       priority: priority.value, prioritySource: priority.source, cls: cls.value, classSource: cls.source,
@@ -154,7 +158,8 @@ const buildSnapshot = (state, extra = {}) => {
       readyAt: ms(where.since) || ms(task.updated_date) || ms(task.created_date) || now,
       dependents: dependentsOf.get(id) || 0,
     };
-    if (action === 'start-fix') base.failedStage = failedStageOf(where.step);
+    if (action === 'start-fix') base.failedStage = where.fix ? 'review' : failedStageOf(where.step);
+    if (action === 'start-review' && where.rereview) base.rereview = true;
     // One failed MAIN gate marks every task its commit covers: one fix is proposed, the others are listed as waiting for it (0.2.42).
     if (action === 'start-fix' && base.failedStage === 'main') {
       if (mainFix) base.blocked = { code: 'deps', detail: { waitingFor: [mainFix] } };
@@ -162,13 +167,17 @@ const buildSnapshot = (state, extra = {}) => {
     }
     if (action === 'main-gate') { mainCovers.push(base); continue; }
     if (action === 'deploy') { deployCovers.push(base); deployCommit = deployCommit || where.commit || ''; continue; }
-    // Owner waits and dependencies (C8): only work that has not started yet is held back.
+    // Owner waits and dependencies (C8): only work that has not started yet is held back. The coordinator's "waits on nothing" on the
+    // task's newest agent row (lib/waiting-on.js) sets the backlog dependencies aside.
+    const newestRun = agentsOfTask.filter((w) => w.kind !== 'job').sort((a, b) => ms(b.startedAt) - ms(a.startedAt))[0];
+    const waitingFor = newestRun && newestRun.waitsOnNothing ? [] : depsOf(task).map((d) => String(d).toUpperCase()).filter((d) => byId.has(d) && byId.get(d).status !== 'Done');
     if (action === 'start-build' || action === 'start-mockup') {
-      const waitingFor = depsOf(task).map((d) => String(d).toUpperCase()).filter((d) => byId.has(d) && byId.get(d).status !== 'Done');
       if (task.deferred) base.blocked = { code: 'deferred' };
       else if (hasLabel(task.labels, LABEL.needsDecision)) base.blocked = { code: 'owner' };
       else if (waitingFor.length) base.blocked = { code: 'deps', detail: { waitingFor } };
     }
+    // Without a pipeline row nobody worked out what the task waits on (the hourglass below), so its open dependencies hold a review or a fix too.
+    if (!base.blocked && !row && ['start-review', 'start-fix'].includes(action) && waitingFor.length) base.blocked = { code: 'deps', detail: { waitingFor } };
     // A row the server marked as waiting on another open task (the hourglass) is not proposed at any step either: the
     // coordinator said so, or a backlog dependency holds it before its gate. Same reason as above, so the strip names the task.
     if (!base.blocked && waitsOn) base.blocked = { code: 'deps', detail: { waitingFor: [waitsOn] } };

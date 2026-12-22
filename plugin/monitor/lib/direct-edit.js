@@ -1,0 +1,36 @@
+// Is a file the main session just edited project work that belongs to an agent? Only subagents are recorded on the monitor, so
+// hooks/session-guard.js reminds a coordinator that edits project files itself. Paths only: the file is never read.
+const fs = require('fs');
+const path = require('path');
+const { mainCheckoutOf } = require('./config');
+
+const EDIT_TOOLS = ['Edit', 'Write', 'NotebookEdit'];
+
+const real = (target) => { try { return fs.realpathSync(target); } catch { return path.resolve(target); } };
+const isInside = (folder, target) => target === folder || target.startsWith(`${folder}${path.sep}`);
+
+// A file in a linked worktree counts as the same file of the main checkout, wherever the worktree is.
+const inMainCheckout = (file) => {
+  for (let dir = path.dirname(file); dir !== path.dirname(dir); dir = path.dirname(dir)) {
+    const main = mainCheckoutOf(dir);
+    if (main) return path.join(real(main), path.relative(dir, file));
+  }
+  return file;
+};
+
+// The file's path from the project root, or '' when the edit is the coordinator's own business: another place, the backlog, the
+// monitor's state, .claude or a CLAUDE.md.
+const directEditOf = (config, event) => {
+  if (!EDIT_TOOLS.includes(event.tool_name)) return '';
+  const input = event.tool_input || {};
+  const named = input.file_path || input.notebook_path;
+  if (typeof named !== 'string' || !named) return '';
+  const root = real(config.root);
+  const file = inMainCheckout(real(path.resolve(event.cwd || config.root, named)));
+  if (!isInside(root, file) || path.basename(file) === 'CLAUDE.md') return '';
+  const inProject = path.relative(root, file);
+  const own = [config.backlogDir, config.stateDir, config.archiveDir, path.join(config.root, '.claude')];
+  return own.some((folder) => isInside(folder, path.join(config.root, inProject))) ? '' : inProject;
+};
+
+module.exports = { EDIT_TOOLS, directEditOf };

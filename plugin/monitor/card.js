@@ -18,7 +18,7 @@ const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const { updateJson } = require('./lib/safe-write');
-const { closeRequest, RequestError, CLOSING_STATUSES } = require('./lib/requests');
+const { closeRequest, RequestError, CLOSING_STATUSES, withLeftOverNote } = require('./lib/requests');
 const { latestRequests } = require('./lib/open-requests');
 const { isClosedStatus, decisionStatus } = require('./lib/decisions');
 const config = require('./lib/config').loadConfigOrExit('card');
@@ -134,7 +134,7 @@ const VERBS = {
       actions[id] = {
         id, title, detail: String(input.detail || ''), command: String(input.command || ''), risk: String(input.risk || ''),
         ...(input.question ? { kind: 'question' } : {}), ...(/^TASK-\d{1,6}$/i.test(String(input.task || '')) ? { task: String(input.task).toUpperCase() } : {}), delegatable: input.delegatable !== false, status: 'open',
-        createdAt: actions[id]?.createdAt || new Date().toISOString(),
+        createdAt: (actions[id]?.status === 'open' && actions[id].createdAt) || new Date().toISOString(), // a closed card opened again is new
       };
     });
     return `user action ${id} is open`;
@@ -157,7 +157,7 @@ const VERBS = {
     let note;
     try { note = closeRequest(stateFile('requests.jsonl'), { id, status: input.status, message, by }).note; }
     catch (e) { if (e instanceof RequestError) throw new CardInputError(e.message); throw e; }
-    return input.status === 'done' ? note + settleDecisionOf(id) : note;
+    return input.status === 'done' ? withLeftOverNote(`${note}${settleDecisionOf(id)}`) : note;
   },
 };
 

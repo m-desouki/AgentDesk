@@ -1,89 +1,93 @@
-// «Remaining»: the open tasks (any status but Done) that «Live operations» does not already show, grouped by
-// why they wait. No dependencies.
-// Owner items are not listed (the waiting panel shows them); they are only counted in `owner`: a task an open decision or user-action
-// card names ("decision" / "action"), a To Do task labelled needs-decision (the owner's approval), and every waiting card naming no task.
-// `owner` is the hand's own number when the server passes it (`ownerCount`, state.ownerWaiting.count), so the chip never disagrees with the hand.
-// A task an agent is on, or that has a pipeline step, is already a row of «Live operations» and is not listed here (agent, stage kinds).
-// The rows that are left carry a `group`: notStarted (To Do, or waiting for a mockup), stalled (In Progress, nobody on it), deferred.
-// The reason comes only from state the monitor already has, first match wins:
-//   owner  (counted, never listed) as above
-//   agent  a live executor agent is on the task now, or its pipeline row has an agent running a step
-//   stage  the task's pipeline row: review, gate, merge, deploy, live check, or a failed step
-//   mock   To Do, labelled `mockup`, nobody on it: it waits for a mockup (an In Progress task is past its mockup)
-//   idle   nothing of the above: To Do "not started", In Progress "nobody on it"
+// «Remaining»: the open tasks (any status but Done) that «Live operations» does not already show, grouped by why they wait.
+// A task with a pipeline row or a live agent is a row of «Live operations» and is not listed here, even when a card names it.
+// Each row carries a `group`, in this order:
+//   owner       a waiting card names it, or it is a To Do task labelled needs-decision (the owner's approval); `cards` says how many
+//               waiting cards of each kind: { decision, action, approval }
+//   notStarted  To Do. `waitingOn` names the open task it depends on, by the rule of lib/waiting-on.js (Done tasks and two tasks that
+//               name each other are no wait; what the coordinator said on the task's newest agent row comes first); reason notStarted
+//               ("no prerequisites") only when no open task is named at all, else dep, or cycle (the page then gives no reason);
+//               labelled `mockup`: it waits for a mockup
+//   stalled     In Progress, nobody on it
+//   deferred    deferred by the owner, or labelled later
+// `count` is the listed tasks (the sum of the groups). `owner` is the waiting cards, the hand's own number when the server passes it
+// (`ownerCount`, state.ownerWaiting.count): one card can name two tasks, two cards one task, and a card can name none.
 // A card names a task by its TASK-n in the title (decisions, user actions) or by a user action's `task` field. A waiting card that
 // names no task is never guessed onto one; it only adds to the owner count.
 // "Waiting" is the hand's rule (lib/owner-wait.js): open, not deferred, not settled by the owner's click.
 const { settledByOwner } = require('./owner-wait');
+const { taskRefOf, waitingOnOf, saysNone } = require('./waiting-on');
 
 const TASK_REF = /\bTASK-(\d{1,6})\b/gi;
-const KIND_ORDER = ['agent', 'stage', 'mock', 'idle'];
-const GROUP_ORDER = ['notStarted', 'stalled', 'deferred'];
-// Pipeline steps (server.js buildPipeline): 0 build, 1 review, 2 task gate, 3 merge, 4 MAIN gate, 5 deploy, 6 live check.
-const STEP_REASONS = ['', 'review', 'gate', 'merge', 'gate', 'deploy', 'verify'];
-const LOCAL_STEP_REASONS = ['', 'review'];
+const GROUP_ORDER = ['owner', 'notStarted', 'stalled', 'deferred'];
 
 const normalId = (id) => { const m = /^TASK-(\d{1,6})$/i.exec(String(id || '').trim()); return m ? `TASK-${Number(m[1])}` : ''; };
 const taskRefs = (text) => [...String(text || '').matchAll(TASK_REF)].map((m) => `TASK-${Number(m[1])}`);
 const taskNumber = (id) => Number(String(id).replace(/\D/g, '')) || 0;
 
-// byTask: TASK id -> 'decision' | 'action' for every card still waiting on the owner; untied: the waiting cards that name no task.
-const ownerCards = ({ decisions, userActions, waits }) => {
-  const byTask = new Map();
-  const untied = [];
-  const add = (card, ids, reason) => {
-    if (!ids.length) { untied.push({ card, reason }); return; }
-    for (const id of ids) if (!byTask.has(id)) byTask.set(id, reason);
-  };
-  for (const d of decisions) if (d.open !== false && waits(d)) add(d, taskRefs(d.title), 'decision');
-  for (const a of userActions) if (a.status !== 'done' && waits(a)) add(a, [...new Set([normalId(a.task), ...taskRefs(a.title)].filter(Boolean))], 'action');
-  return { byTask, untied };
-};
-
-const stageReason = (row) => {
-  if (!row || row.state === 'done') return '';
-  if (row.state === 'fail') return 'failed';
-  const reason = (row.local ? LOCAL_STEP_REASONS : STEP_REASONS)[row.step] || '';
-  return reason === 'gate' && row.state === 'run' ? 'gateRun' : reason;
-};
-
-const classify = (task, { cardsByTask, awaitsApproval, liveTaskIds, pipelineById }) => {
-  const id = normalId(task.id);
-  const labels = task.labels || [];
-  if (cardsByTask.has(id)) return { kind: 'owner', reason: cardsByTask.get(id) };
-  if (awaitsApproval(task)) return { kind: 'owner', reason: 'approval' };
-  if (liveTaskIds.has(id)) return { kind: 'agent', reason: 'agent' };
-  // a pipeline row that is not done is a row of «Live operations», whatever step it is at (a local row past review has no step name: build)
-  const row = pipelineById.get(id);
-  if (row && row.state !== 'done') return { kind: 'stage', reason: stageReason(row) || 'build' };
-  if (task.status === 'To Do' && labels.includes('mockup')) return { kind: 'mock', reason: 'mockup' };
-  return { kind: 'idle', reason: task.status === 'In Progress' ? 'idle' : 'notStarted' };
-};
-
 // 'later' (deferred, or labelled later) | the backlog status
 const shownStatus = (task) => (task.deferred || (task.labels || []).includes('later') ? 'later' : task.status);
 
-// 'deferred' (status later) | 'stalled' (In Progress, nobody on it) | 'notStarted' (everything else that is left)
-const groupOf = (task, kind) => (shownStatus(task) === 'later' ? 'deferred' : kind === 'idle' && task.status === 'In Progress' ? 'stalled' : 'notStarted');
-
-// rows: the tasks «Live operations» does not show (mock, idle), by group and then task number. count = the listed rows.
-const remainingTasks = ({ ownerCount, tasks = [], decisions = [], userActions = [], liveTaskIds = new Set(), pipelineRows = [], requestsByTarget = new Map(), now = Date.now(), staleAfterMs = Infinity }) => {
-  const waits = (item) => !item.deferred && !settledByOwner(requestsByTarget.get(item.id), { now, staleAfterMs });
-  const { byTask: cardsByTask, untied } = ownerCards({ decisions, userActions, waits });
-  // the hand's triage rule: a To Do task labelled needs-decision, no live agent on it, not deferred and not settled by the owner's click
-  const awaitsApproval = (task) => task.status === 'To Do' && (task.labels || []).includes('needs-decision') && !liveTaskIds.has(task.id) && waits(task);
-  const pipelineById = new Map(pipelineRows.map((r) => [normalId(r.id), r]));
-  const live = new Set([...liveTaskIds].map(normalId));
-  for (const row of pipelineRows) if (row.state === 'run' && row.agent) live.add(normalId(row.id));
-  const classified = tasks
-    .filter((t) => t && t.status !== 'Done' && normalId(t.id))
-    .map((t) => ({ task: t, ...classify(t, { cardsByTask, awaitsApproval, liveTaskIds: live, pipelineById }) }));
-  const ownTotal = untied.length + classified.filter(({ kind }) => kind === 'owner').length;
-  const rows = classified
-    .filter(({ kind }) => kind !== 'owner' && kind !== 'agent' && kind !== 'stage')
-    .map(({ task, kind, reason }) => ({ id: normalId(task.id), title: String(task.title || ''), status: shownStatus(task), kind, reason, group: groupOf(task, kind) }))
-    .sort((a, b) => GROUP_ORDER.indexOf(a.group) - GROUP_ORDER.indexOf(b.group) || taskNumber(a.id) - taskNumber(b.id));
-  return { count: rows.length, owner: Number.isFinite(ownerCount) ? ownerCount : ownTotal, rows };
+// The cards still waiting on the owner. byTask: TASK id -> how many of each kind name it, { decision: 1, action: 2 }; total: all of them.
+const ownerCards = ({ decisions, userActions, waits }) => {
+  const byTask = new Map();
+  let total = 0;
+  const add = (ids, kind) => {
+    total += 1;
+    for (const id of new Set(ids)) {
+      const cards = byTask.get(id) || {};
+      byTask.set(id, { ...cards, [kind]: (cards[kind] || 0) + 1 });
+    }
+  };
+  for (const d of decisions) if (d.open !== false && waits(d)) add(taskRefs(d.title), 'decision');
+  for (const a of userActions) if (a.status !== 'done' && waits(a)) add([normalId(a.task), ...taskRefs(a.title)].filter(Boolean), 'action');
+  return { byTask, total };
 };
 
-module.exports = { remainingTasks, taskRefs, KIND_ORDER, GROUP_ORDER };
+const dependenciesOf = (task) => (Array.isArray(task.dependencies) ? task.dependencies : String(task.dependencies || '').split(',')).map(taskRefOf).filter(Boolean);
+
+// What a To Do task waits for before it can start.
+const startReason = (task, { tasksById, saidByTask }) => {
+  const id = taskRefOf(task.id);
+  const said = saidByTask.get(id) || '';
+  const waitingOn = waitingOnOf({ row: { id, state: 'wait' }, said, dependencies: task.dependencies, tasks: tasksById });
+  if (waitingOn) return { kind: 'dep', reason: 'dep', waitingOn };
+  if ((task.labels || []).includes('mockup')) return { kind: 'mock', reason: 'mockup' };
+  const namesOpenTask = !saysNone(said) && dependenciesOf(task).some((ref) => ref !== id && tasksById.has(ref) && tasksById.get(ref).status !== 'Done');
+  return { kind: 'idle', reason: namesOpenTask ? 'cycle' : 'notStarted' };
+};
+
+const classify = (task, { cardsByTask, awaitsApproval, tasksById, saidByTask }) => {
+  const cards = { ...cardsByTask.get(normalId(task.id)), ...(awaitsApproval(task) ? { approval: 1 } : {}) };
+  if (Object.keys(cards).length) return { kind: 'owner', reason: 'owner', cards };
+  if (shownStatus(task) === 'later') return { kind: 'idle', reason: 'deferred' };
+  if (task.status === 'In Progress') return { kind: 'idle', reason: 'idle' };
+  return startReason(task, { tasksById, saidByTask });
+};
+
+const groupOf = (task, kind) => {
+  if (kind === 'owner') return 'owner';
+  if (shownStatus(task) === 'later') return 'deferred';
+  return task.status === 'In Progress' ? 'stalled' : 'notStarted';
+};
+
+// liveTaskIds: tasks an executor is on (the hand's rule for approvals); shownTaskIds: tasks with any live agent, all rows of «Live operations»;
+// saidByTask: TASK id -> what the coordinator said the task waits on ('TASK-n' or 'none').
+const remainingTasks = ({ ownerCount, tasks = [], decisions = [], userActions = [], liveTaskIds = new Set(), shownTaskIds = new Set(), pipelineRows = [], saidByTask = new Map(), requestsByTarget = new Map(), now = Date.now(), staleAfterMs = Infinity }) => {
+  const waits = (item) => !item.deferred && !settledByOwner(requestsByTarget.get(item.id), { now, staleAfterMs });
+  const { byTask: cardsByTask, total: cardTotal } = ownerCards({ decisions, userActions, waits });
+  // the hand's triage rule: a To Do task labelled needs-decision, no live agent on it, not deferred and not settled by the owner's click
+  const awaitsApproval = (task) => task.status === 'To Do' && (task.labels || []).includes('needs-decision') && !liveTaskIds.has(task.id) && waits(task);
+  const live = new Set([...liveTaskIds, ...shownTaskIds, ...pipelineRows.map((row) => row.id)].map(normalId));
+  const open = tasks.filter((t) => t && t.status !== 'Done' && normalId(t.id));
+  const tasksById = new Map(tasks.filter(Boolean).map((t) => [taskRefOf(t.id), t]));
+  const rows = open
+    .filter((t) => !live.has(normalId(t.id)))
+    .map((task) => {
+      const why = classify(task, { cardsByTask, awaitsApproval, tasksById, saidByTask });
+      return { id: normalId(task.id), title: String(task.title || ''), status: shownStatus(task), ...why, group: groupOf(task, why.kind) };
+    })
+    .sort((a, b) => GROUP_ORDER.indexOf(a.group) - GROUP_ORDER.indexOf(b.group) || taskNumber(a.id) - taskNumber(b.id));
+  return { count: rows.length, owner: Number.isFinite(ownerCount) ? ownerCount : cardTotal + open.filter(awaitsApproval).length, rows };
+};
+
+module.exports = { remainingTasks, taskRefs, GROUP_ORDER };

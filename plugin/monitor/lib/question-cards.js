@@ -9,6 +9,7 @@
 const fs = require('fs');
 const path = require('path');
 const { isClosedStatus } = require('./decisions');
+const { trackerIdsOf } = require('./tracker-ids');
 
 const MIN_SHARED_WORDS = 2;
 const MIN_SHARED_SHARE = 0.6;
@@ -16,7 +17,7 @@ const MAX_DECISION_FILES = 400;
 const RECENT_CARD_HOURS = 12;
 const MIN_PHRASE_CHARS = 6; // shorter quoted phrases ("ok", `ls`) are found in unrelated card texts by chance
 const CARD_WORDS = /(?:^|[^\p{L}])(?:cards?|\u0643\u0627\u0631\u062A|\u0627\u0644\u0643\u0627\u0631\u062A|\u0628\u0637\u0627\u0642[\u0629\u0647]|\u0627\u0644\u0628\u0637\u0627\u0642[\u0629\u0647])(?![\p{L}])/iu;
-const QUOTED = /«([^»\n]+)»|“([^”\n]+)”|"([^"\n]+)"|`([^`\n]+)`/g;
+const QUOTED = /«([^«»\n]+)»|“([^“”\n]+)”|"([^"\n]+)"|`([^`\n]+)`/g;
 
 // Words of two letters or more, lowercased; Arabic diacritics and tatweel are dropped, alef forms are folded.
 const wordsOf = (text) => new Set((String(text || '').toLowerCase()
@@ -50,6 +51,14 @@ const detailsTextOf = (details, id) => {
   return [entry.title, entry.summary, entry.recommendation, ...(Array.isArray(entry.options) ? entry.options.map((o) => `${o && o.label} ${o && o.effect}`) : [])].filter(Boolean).join('\n');
 };
 
+// The CLI writes the creation time in UTC, to the minute. Without a time of day in it, the file's birth time counts.
+const decisionMadeMs = (front, file) => {
+  const date = frontField(front, 'date');
+  const written = /^\d{4}-\d\d-\d\d$/.test(date) ? NaN : Date.parse(/^\d{4}-\d\d-\d\d[ T][\d:.]+$/.test(date) ? `${date.replace(' ', 'T')}Z` : date);
+  if (Number.isFinite(written)) return written + 59999;
+  try { return fs.statSync(file).birthtimeMs; } catch { return 0; }
+};
+
 // Decisions: { id, title, text, atMs, open }; a closed one only when its file changed at or after sinceMs (closed this turn).
 const decisionCards = (backlogDir, details, sinceMs) => {
   const dir = path.join(backlogDir, 'decisions');
@@ -65,7 +74,7 @@ const decisionCards = (backlogDir, details, sinceMs) => {
     const atMs = mtimeMs(file);
     if (!open && !(sinceMs && atMs >= sinceMs)) continue;
     const id = frontField(front, 'id');
-    cards.push({ id, title: frontField(front, 'title'), text: `${text}\n${detailsTextOf(details, id)}`, atMs, open });
+    cards.push({ id, title: frontField(front, 'title'), text: `${text}\n${detailsTextOf(details, id)}`, atMs, open, madeMs: decisionMadeMs(front, file) });
   }
   return cards;
 };
@@ -79,7 +88,7 @@ const userActionCards = (stateDir, details, sinceMs) => {
       const open = action.status !== 'done' && action.status !== 'skipped';
       const id = String(action.id || key);
       return { id, title: String(action.title || ''), text: [action.title, action.detail, action.command, detailsTextOf(details, id)].filter(Boolean).join('\n'),
-        atMs: Date.parse(action.updatedAt || action.createdAt || '') || 0, open, closedAt: Date.parse(action.doneAt || action.skippedAt || '') || 0 };
+        atMs: Date.parse(action.updatedAt || action.createdAt || '') || 0, madeMs: Date.parse(action.createdAt || '') || 0, open, closedAt: Date.parse(action.doneAt || action.skippedAt || '') || 0 };
     })
     .filter((card) => card.open || (sinceMs && card.closedAt >= sinceMs));
 };
@@ -115,6 +124,8 @@ const windowOf = (line, message) => {
 };
 const namesId = (text, id) => Boolean(id) && new RegExp(`(?:^|[^\\w-])${escapeRegExp(id)}(?![\\w-])`, 'i').test(text);
 
+const isRecent = (nowMs) => (card) => card.open && nowMs - card.atMs <= RECENT_CARD_HOURS * 3600 * 1000;
+
 // options: { message: the whole last message, sinceMs: when the current turn started, nowMs }.
 const cardCovers = (dirs, line, { message = '', sinceMs = 0, nowMs = Date.now() } = {}) => {
   const cards = cardsOf(dirs, sinceMs);
@@ -123,9 +134,34 @@ const cardCovers = (dirs, line, { message = '', sinceMs = 0, nowMs = Date.now() 
   if (quotedPhrasesOf(line).some((phrase) => phraseCovered(phrase, cards))) return true;
   const around = windowOf(line, message);
   if (cards.some((card) => namesId(around, card.id))) return true;
-  return CARD_WORDS.test(around) && cards.some((card) => card.open && nowMs - card.atMs <= RECENT_CARD_HOURS * 3600 * 1000);
+  return CARD_WORDS.test(around) && cards.some(isRecent(nowMs));
 };
 
 const openCardAsks = (dirs, question) => cardsOf(dirs).filter((card) => card.open).some((card) => sameQuestion(question, card.title));
 
-module.exports = { wordsOf, sameQuestion, openCardAsks, cardCovers, quotedPhrasesOf };
+// ---- an ask that is not a question: something waits on the owner, or is offered to them (lib/owner-asks.js) ----
+// Versions and other tokens with a digit in a sentence ("0.2.51", "sha256").
+const versionTokensOf = (text) => distinctiveTokensOf(text.replace(/https?:\S+/g, '')).map((token) => token.toLowerCase()).filter((token) => /\p{L}/u.test(token) || /^\d+\.\d/.test(token));
+// Each ask needs its own card, so a card about something else does not silence it. The first rule that applies decides:
+//   1. the sentence names a card's id, or asks the same as its title: covered;
+//   2. it tells the owner to type a phrase: covered as a step is (cardCovers: a card holds the phrase or its version, …);
+//   3. it names a tracked item (TASK-7): covered when a card's title holds the id. A version or another token with a digit (22.1,
+//      sha256): the same, or when a card was made in this turn;
+//   4. else the message as a whole points to a card: names one, says "card" while a recent one is open, or one was made in this turn.
+const askCovered = (dirs, ask, { message = '', sinceMs = 0, nowMs = Date.now() } = {}) => {
+  const cards = cardsOf(dirs, sinceMs);
+  if (cards.some((card) => namesId(ask.text, card.id) || (card.title && sameQuestion(ask.text, card.title)))) return true;
+  if (ask.phrase && ask.phrase.length >= MIN_PHRASE_CHARS) return cardCovers(dirs, ask.text, { message, sinceMs, nowMs });
+  const titleHolds = (tokens) => cards.some((card) => tokens.some((token) => containsToken(card.title.toLowerCase(), token)));
+  const ids = trackerIdsOf(ask.text);
+  if (ids.length) return titleHolds(ids);
+  const versions = versionTokensOf(ask.text);
+  if (versions.length) return madeInTurn(cards, sinceMs) || titleHolds(versions);
+  const said = foldText(message);
+  return madeInTurn(cards, sinceMs) || cards.some((card) => namesId(message, card.id) || (card.title.length >= MIN_PHRASE_CHARS && said.includes(foldText(card.title))))
+    || (CARD_WORDS.test(message) && cards.some(isRecent(nowMs)));
+};
+const madeInTurn = (cards, sinceMs) => Boolean(sinceMs) && cards.some((card) => card.madeMs >= sinceMs);
+const cardMadeSince = (dirs, sinceMs) => madeInTurn(cardsOf(dirs, sinceMs), sinceMs);
+
+module.exports = { wordsOf, sameQuestion, openCardAsks, cardCovers, askCovered, cardMadeSince, quotedPhrasesOf };

@@ -38,6 +38,10 @@ const closeRequest = (file, { id, status, message = '', by = '' }, now = new Dat
   return { appended: true, status, note: `request ${id} marked ${status}` };
 });
 
+// What the coordinator is told after it closes a request as done. An answered card leaves the page, and what it started but
+// did not finish leaves with it.
+const withLeftOverNote = (note) => `${note.replace(/[.\s]+$/, '')}. If any part of it is still to do, record that part as a task now`;
+
 // For the server, when the owner clicks: add the new request, first closing as superseded any request for the same target
 // that sat pending/picked past staleAfterHours (it would otherwise block the card for good). A fresh one still blocks:
 // returns { busy } then and writes nothing. A note (type "note", the owner's text sent alone) is outside all this: it is
@@ -79,4 +83,4 @@ const archiveClosedRequests = (file, archiveDir, now = Date.now()) => withReques
   return { archived: old.length, live: live.length };
 });
 
-module.exports = { RequestError, CLOSED_STATUSES, CLOSING_STATUSES, requestsFile, closeRequest, addRequest, archiveClosedRequests };
+module.exports = { RequestError, CLOSED_STATUSES, CLOSING_STATUSES, requestsFile, closeRequest, addRequest, archiveClosedRequests, withLeftOverNote };

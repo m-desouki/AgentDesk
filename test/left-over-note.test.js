@@ -1,0 +1,10 @@
+// The note a closed request is answered with (lib/requests.js): one full stop before the reminder, whatever the note ends in.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { withLeftOverNote } = require('../plugin/monitor/lib/requests');
+
+test('the left-over reminder follows a note with exactly one full stop', () => {
+  for (const note of ['request a1 marked done', 'request a1 marked done.', 'request a1 marked done. ']) {
+    assert.equal(withLeftOverNote(note), 'request a1 marked done. If any part of it is still to do, record that part as a task now', note);
+  }
+});

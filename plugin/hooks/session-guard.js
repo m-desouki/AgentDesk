@@ -15,7 +15,7 @@
 //                         click within seconds, so blocking on it only raced the watcher);
 //                       - no button watcher is alive while the monitor server runs (at most once per 30 minutes a session);
 //                       - the last message asks the owner a question (a line ending in ? or the Arabic question mark, or an
-//                         AskUserQuestion call) and no decision / user-action card was made in this turn, and no card
+//                         AskUserQuestion call) and no decision / user-action card was created in this turn, and no card
 //                         covers it (each question once; lib/question-cards.js cardCovers: same title, a quoted phrase in a
 //                         card, the card's id, or "card" said next to it while an open card is under 12 hours old, 0.2.36).
 //                         A question inside «…», "…", “…" or `…` does not count. A question asked through the host app's wrap-up tool
@@ -24,10 +24,17 @@
 //                       open / click / run / review / type or its Arabic equivalents, or a shell code block; lib/owner-steps.js) and
 //                       no card was made in this turn or covers it (each step once). A message with the no-step marker, or
 //                       "ownerSteps": false in .claude/monitor.json, is never flagged (0.2.32).
+//                     - the last message leaves something with the owner in a statement: it waits on them ("TASK-7 needs your decision") or
+//                       is offered ("if you'd like …"), and no card covers that one (lib/owner-asks.js, askCovered; each once, 0.2.51).
+//                       Off with "ownerSteps": false, and silenced by the no-step marker.
+//                     - the last message leaves work for later ("the next step is …") and names no tracked item such as TASK-12 or #12 (each once, 0.2.51).
 //                     Never when stop_hook_active is set (the turn already continues because of a Stop hook).
 //   PostToolUse(Bash, Monitor) a background shell (or a Monitor command, 0.2.2) running a long job (deploy, verify.js MAIN, bulk-approve, systemd-run) becomes a
 //                     row on the monitor (lib/background-jobs.js); UserPromptSubmit and Stop close it when the shell's
 //                     task notification shows up in the transcript.
+//   PostToolUse       of Edit, Write or NotebookEdit by the main session (through on-edit.sh): when the file is project work, a
+//                     reminder that the main session only coordinates, at most once per 30 minutes a session. Never blocks. Off with
+//                     "dispatchReminder": false.
 //
 // Only in projects with .claude/monitor.json, only in the main session. AGENTDESK_SESSION_GUARD=0 turns the reminders off
 // (job rows are still recorded). Silent when there is nothing to say; every failure goes to <state>/logs/hooks.log and the
@@ -43,17 +50,18 @@ const { ageHours } = require('../monitor/lib/open-requests');
 const { verdictLine } = require('../monitor/lib/watch-verdict');
 const { askIssued } = require('../monitor/lib/issued-check');
 const { watcherStatus, watcherMissing } = require('../monitor/lib/watcher-heartbeat');
-const { sameQuestion, cardCovers } = require('../monitor/lib/question-cards');
+const { sameQuestion, cardCovers, askCovered, cardMadeSince } = require('../monitor/lib/question-cards');
 const { recordJob, settleJobs, hasWorkingJobs } = require('../monitor/lib/background-jobs');
 const { ownerStepLineOf } = require('../monitor/lib/owner-steps');
-const { NO_STEP_MARKER } = require('../monitor/lib/owner-steps-data');
+const { ownerAsksOf, unrecordedWorkOf, titleAsksOwner } = require('../monitor/lib/owner-asks');
+const { EDIT_TOOLS, directEditOf } = require('../monitor/lib/direct-edit');
 const turn = require('../monitor/lib/transcript-turn');
 const { newHookErrors, hookErrorsText } = require('../monitor/lib/hooks-log-health');
 const { noteOwnerMessage } = require('../monitor/lib/finished-since');
 
 const SERVER_CHECK_MS = 250;
 const MAX_LISTED = 10;
-const WATCHER_NUDGE_EVERY_MS = 30 * 60 * 1000;
+const NUDGE_EVERY_MS = 30 * 60 * 1000;
 const FRESH_CLICK_MS = 20 * 1000;
 const KEEP_NUDGES_MS = 14 * 24 * 3600 * 1000;
 const KEEP_QUESTIONS = 30;
@@ -119,58 +127,80 @@ const serverListening = (port) => new Promise((resolve) => {
 });
 
 // ---- questions without a card --------------------------------------------------------------------------------------------
-const CARD_TOOL = /(?:^|__)monitor_(?:decision_create|user_action_open|card_details)$/;
-const CARD_COMMAND = /\bcard(?:\.js)?\s+['"]?(?:decision|action-open|details)\b|\bbacklog\s+decision\s+create\b|\bstate-set(?:\.js)?\b[^\n]*user-actions/;
 const ASK_TOOL = /^AskUserQuestion$/;
 const WRAP_UP_TOOL = /(?:^|__)wrap_up$/;
 
 // The first line of the text that asks something: it ends in ? or the Arabic question mark once markdown, quotes and brackets are stripped.
 // Code blocks, quoted lines and table rows do not count, nor a question inside «…», "…", “…” or `…` (a quoted title such as
 // «Is the pin in place?» is a name, not a question to the owner: 0.2.36).
-const QUOTED_SPANS = /«[^»\n]*»|“[^”\n]*”|"[^"\n]*"|`[^`\n]*`/g;
+// Nor a section title of an answer: a markdown heading, or a line that is all bold, with text after it that answers or
+// explains it (0.2.51). A title that asks the owner for permission or a choice stays a question (titleAsksOwner), and so does
+// one that is the last line of the message.
+const MAX_LINE = 2000; // only the end of a longer line is read: the question mark is there
+const QUOTED_SPANS = /«[^«»\n]*»|“[^“”\n]*”|"[^"\n]*"|`[^`\n]*`/g;
+const HEADING = /^(?:(?:[-*+]|\p{Nd}+[.)])\s+)?#{1,6}\s/u;
+const BOLD_LINE = /^(?:(?:[-*+]|\p{Nd}+[.)])\s+)?(?:\*\*(?:[^*]|\*(?!\*))+\*\*|__(?:[^_]|_(?!_))+__)\s*:?$/u;
+const isTitle = (line) => HEADING.test(line) || BOLD_LINE.test(line);
 const questionLineOf = (text) => {
-  const withoutCode = String(text || '').replace(/(```|~~~)[\s\S]*?\1/g, '');
-  for (const raw of withoutCode.split('\n')) {
-    const line = raw.trim();
-    if (!line || line.startsWith('>') || line.startsWith('|')) continue;
-    const bare = line.replace(QUOTED_SPANS, ' ').replace(/[\s*_)\]»"'”’.:!\u060C,;-]+$/u, '');
+  // A code block asks nothing, but it is still text under a title, so a mark stays in its place.
+  const lines = String(text || '').replace(/(```|~~~)[\s\S]*?\1/g, '\n$1\n').split('\n').map((raw) => raw.trim());
+  const lastFilled = lines.reduce((last, line, at) => (line ? at : last), -1);
+  for (const [at, line] of lines.entries()) {
+    if (!line || line.startsWith('>') || line.startsWith('|') || line === '~~~') continue;
+    if (at < lastFilled && isTitle(line) && !titleAsksOwner(line, lines.slice(at + 1))) continue;
+    const bare = line.slice(-MAX_LINE).replace(QUOTED_SPANS, ' ').replace(/[\s*_)\]»"'”’.:!\u060C,;-]+$/u, '');
     if (/[?\u061F]$/.test(bare) && !/https?:\/\/\S*\?$/.test(bare)) return line.slice(0, 160);
   }
   return '';
 };
 
-// What the current turn shows: the question asked (if any) and whether a card was made.
+// What the current turn shows: the question asked (if any) and the other asks. Whether a card was made is read from the cards
+// themselves (lib/question-cards.js), not from the tool calls: a call can fail, or be about something else (0.2.51).
 // A wrap-up ask is the host app's question box (the owner answers it there): neither it nor the same question repeated in the
 // closing text counts.
 const turnFacts = (event, entries) => {
   const uses = turn.toolUsesOf(entries);
-  const cardMade = uses.some((use) => CARD_TOOL.test(String(use.name || '')) || (use.name === 'Bash' && CARD_COMMAND.test(String((use.input || {}).command || ''))));
   const asked = uses.find((use) => ASK_TOOL.test(String(use.name || '')));
   const wrapUpAsks = uses.filter((use) => WRAP_UP_TOOL.test(String(use.name || ''))).map((use) => String((use.input || {}).ask || '').trim()).filter(Boolean);
   const lastText = String(event.last_assistant_message || '') || turn.lastAssistantTextOf(entries);
   const textQuestion = questionLineOf(lastText);
   const fromText = textQuestion && !wrapUpAsks.some((ask) => sameQuestion(ask, textQuestion)) ? textQuestion : '';
   const question = fromText || (asked ? `${asked.name}: ${askedText(asked).slice(0, 120) || 'a question to the owner'}` : '');
-  return { question, questionText: fromText || (asked ? askedText(asked) : ''), cardMade, lastText };
+  const asks = ownerAsksOf(lastText).filter((ask) => !wrapUpAsks.some((wrapUp) => sameQuestion(wrapUp, ask.text)));
+  return { question, questionText: fromText || (asked ? askedText(asked) : ''), asks, lastText };
 };
-// When the current turn started: the timestamp of the owner's prompt that opened it (0 when the transcript has none).
+// When the current turn started: the timestamp of the owner's prompt that opened it (a turn longer than the part of the
+// transcript that is read starts at its first entry; 0 when nothing has a time).
 const turnStartMs = (entries) => {
   for (let i = entries.length - 1; i >= 0; i--) if (turn.startsTurn(entries[i])) return Date.parse(entries[i].timestamp || '') || 0;
-  return 0;
+  return Date.parse((entries.find((entry) => entry.timestamp) || {}).timestamp || '') || 0;
 };
 // AskUserQuestion: { questions: [{ question }] } (or an older { question })
 const askedText = (use) => { const input = use.input || {}; return String(input.question || (Array.isArray(input.questions) && input.questions[0] && input.questions[0].question) || input.ask || ''); };
 
-const questionText = (question) => `Your message asks the owner a question ("${question.replace(/"/g, '\'')}") but no decision or user-action card was made in this turn. The owner follows the monitor, not the chat: create the card now (monitor_decision_create for a choice, monitor_user_action_open for a step or a typed answer), then end the turn with one line that names the card, without repeating the question or its options. If the question is not for the owner, or an open card already asks it, just end the turn.`;
+// Message text as it is put in a reason: one line, no control or invisible characters, no double quotes.
+const quotable = (text) => text.replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, ' ').replace(/\p{Cf}/gu, '').replace(/"/g, '\'');
 
-const stepText = (step) => `Your message asks the owner to do a step by hand (${step.replace(/"/g, '\'')}) but no user-action card was made in this turn. The owner follows the monitor, not the chat: open one with monitor_user_action_open, then end the turn. If it is not a step for the owner, end the turn; add ${NO_STEP_MARKER} to the message to silence this.`;
+const questionText = (question) => `Your message asks the owner a question ("${quotable(question)}") but no decision or user-action card was made in this turn. The owner follows the monitor, not the chat: create the card now (monitor_decision_create for a choice, monitor_user_action_open for a step or a typed answer), then end the turn with one line that names the card, without repeating the question or its options. If the question is not for the owner, or an open card already asks it, just end the turn, with nothing added to the message.`;
+
+const stepText = (step) => `Your message asks the owner to do a step by hand (${quotable(step)}) but no user-action card was made in this turn. The owner follows the monitor, not the chat: open one with monitor_user_action_open, then end the turn. If it is not a step for the owner, just end the turn, with nothing added to the message.`;
+
+const LIST_MARK = /^\s*(?:[-*+•]|\p{Nd}+[.)])\s+/u; // the reminder puts its own
+const asksText = (asks) => `Your message leaves something with the owner that no card shows:\n${asks.map((ask) => `- ${quotable(ask.text.replace(LIST_MARK, ''))}`).join('\n')}\nThe owner follows the monitor, not the chat. For each one: open a card (monitor_decision_create for a choice, also when it is optional; monitor_user_action_open for a step, with the exact phrase in it when words must be typed), or name the open card that already covers it. Then end the turn with one line that names the card. If it is not for the owner, just end the turn, with nothing added to the message.`;
+
+const laterText = (line) => `Your message leaves work for later ("${quotable(line)}") but names no task. What stays only in the chat is forgotten: record it now (backlog task create, or backlog draft create for an idea), or find the task that already holds it, then end the turn and name its id. If nothing is left to do, just end the turn, with nothing added to the message.`;
+
+// Said once under whatever blocked: the owner has already read the answer.
+const NO_REPEAT = 'Do not repeat your whole answer after this: one line is enough.';
+
+const dispatchText = (file) => `You edited a project file yourself (${quotable(file)}). In a project with an AgentDesk monitor the main session coordinates: give code, tests, docs, investigations and mockups to a subagent whose description starts with TASK-n. Only subagents are recorded, so while you do the work the monitor looks idle. Nothing is blocked; if the owner or the project's CLAUDE.md wants this done here, go on.`;
 
 // ---- loop guard: what was already said -----------------------------------------------------------------------------------
 const nudgesFile = (config) => path.join(config.stateDir, 'hook-nudges.json');
 const hashOf = (text) => crypto.createHash('sha1').update(String(text)).digest('hex').slice(0, 16);
 
 const takeNudges = (config, sessionId, wanted) => {
-  const given = { requests: [], watcher: false, question: false, step: false };
+  const given = { requests: [], watcher: false, question: false, step: false, asks: [], later: false };
   const nowMs = Date.now();
   updateJson(nudgesFile(config), (nudges) => {
     nudges.requests = nudges.requests || {};
@@ -180,7 +210,7 @@ const takeNudges = (config, sessionId, wanted) => {
     const session = nudges.sessions[sessionId] || { questions: [] };
     const at = new Date(nowMs).toISOString();
     for (const id of wanted.requests) if (!nudges.requests[id]) { nudges.requests[id] = at; given.requests.push(id); }
-    if (wanted.watcher && nowMs - Date.parse(session.watcherAt || 0) > WATCHER_NUDGE_EVERY_MS) { session.watcherAt = at; given.watcher = true; }
+    if (wanted.watcher && nowMs - Date.parse(session.watcherAt || 0) > NUDGE_EVERY_MS) { session.watcherAt = at; given.watcher = true; }
     if (wanted.question) {
       const key = hashOf(wanted.question);
       if (!session.questions.includes(key)) { session.questions = [...session.questions, key].slice(-KEEP_QUESTIONS); given.question = true; }
@@ -189,19 +219,30 @@ const takeNudges = (config, sessionId, wanted) => {
       const key = hashOf(`step:${wanted.step}`);
       if (!session.questions.includes(key)) { session.questions = [...session.questions, key].slice(-KEEP_QUESTIONS); given.step = true; }
     }
+    for (const ask of wanted.asks) {
+      const key = hashOf(`ask:${ask.text}`);
+      if (!session.questions.includes(key)) { session.questions = [...session.questions, key].slice(-KEEP_QUESTIONS); given.asks.push(ask); }
+    }
+    if (wanted.later) {
+      const key = hashOf(`later:${wanted.later}`);
+      if (!session.questions.includes(key)) { session.questions = [...session.questions, key].slice(-KEEP_QUESTIONS); given.later = true; }
+    }
     nudges.sessions[sessionId] = { ...session, at };
   }, {}, { onCorrupt: 'reset' });
   return given;
 };
 
-// The prompt path's own repeat limit for the watcher warning (the Stop path has its own in takeNudges): once per 30 minutes a session.
-const takePromptWatcherNudge = (config, sessionId) => {
+// Once per 30 minutes a session, for the time kept in the given field: watcherPromptAt (the prompt path's watcher warning; the Stop
+// path has its own in takeNudges) or dispatchAt (the reminder to dispatch).
+const takeTimedNudge = (config, sessionId, field) => {
   let given = false;
   const nowMs = Date.now();
+  const last = ((readJson(nudgesFile(config), {}).sessions || {})[sessionId] || {})[field];
+  if (nowMs - Date.parse(last || 0) <= NUDGE_EVERY_MS) return false; // said recently: no lock, no write
   updateJson(nudgesFile(config), (nudges) => {
     nudges.sessions = nudges.sessions || {};
     const session = nudges.sessions[sessionId] || { questions: [] };
-    if (nowMs - Date.parse(session.watcherPromptAt || 0) > WATCHER_NUDGE_EVERY_MS) { session.watcherPromptAt = new Date(nowMs).toISOString(); given = true; }
+    if (nowMs - Date.parse(session[field] || 0) > NUDGE_EVERY_MS) { session[field] = new Date(nowMs).toISOString(); given = true; }
     nudges.sessions[sessionId] = { ...session, at: new Date(nowMs).toISOString() };
   }, {}, { onCorrupt: 'reset' });
   return given;
@@ -229,7 +270,7 @@ const onUserPromptSubmit = async (config, event) => {
   const pending = pendingRequests(config);
   if (pending.length) parts.push(pendingText(await describePending(config, pending), pending.length));
   const watcher = watcherStatus(config.stateDir);
-  if (watcherMissing(watcher) && takePromptWatcherNudge(config, event.session_id || 'session')) parts.push(watcherText(watcher));
+  if (watcherMissing(watcher) && takeTimedNudge(config, event.session_id || 'session', 'watcherPromptAt')) parts.push(watcherText(watcher));
   const hookErrors = newHookErrors(config, event.session_id || 'session', { nudgesFile: nudgesFile(config) });
   if (hookErrors.count) parts.push(hookErrorsText(config, hookErrors));
   if (parts.length) say({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: parts.join('\n\n') } });
@@ -245,15 +286,18 @@ const onStop = async (config, event) => {
   const pending = pendingRequests(config).filter((row) => !fresh(row));
   const watcherWanted = watcherMissing(watcher) && await serverListening(config.port);
   const entries = turn.parseLines(tail());
-  const { question, questionText: asks, cardMade, lastText } = turnFacts(event, turn.currentTurn(entries));
+  const { question, questionText: asked, asks, lastText } = turnFacts(event, turn.currentTurn(entries));
   // a card made in an earlier turn, or closed in this one, covers the line too (0.2.36)
   const dirs = { backlogDir: config.backlogDir, stateDir: config.stateDir };
-  const covers = (line) => cardCovers(dirs, line, { message: lastText, sinceMs: turnStartMs(entries) });
-  const unanswered = question && !cardMade && !covers(asks || question);
-  const stepLine = !config.ownerSteps.enabled || cardMade || unanswered ? '' : ownerStepLineOf(lastText, config.ownerSteps);
+  const about = { message: lastText, sinceMs: turnStartMs(entries) };
+  const covers = (line) => cardMadeSince(dirs, about.sinceMs) || cardCovers(dirs, line, about);
+  const unanswered = question && !covers(asked || question);
+  const stepLine = !config.ownerSteps.enabled || unanswered ? '' : ownerStepLineOf(lastText, config.ownerSteps);
   const step = stepLine && !covers(stepLine) ? stepLine : '';
-  const wanted = { requests: pending.map((row) => row.id), watcher: watcherWanted, question: unanswered ? question : '', step };
-  if (!wanted.requests.length && !wanted.watcher && !wanted.question && !wanted.step) return;
+  const wanted = { requests: pending.map((row) => row.id), watcher: watcherWanted, question: unanswered ? question : '', step, asks: [], later: '' };
+  if (config.ownerSteps.enabled) wanted.later = unrecordedWorkOf(lastText);
+  if (config.ownerSteps.enabled) wanted.asks = asks.filter((ask) => !(wanted.question || step).includes(ask.text) && !askCovered(dirs, ask, about));
+  if (!wanted.requests.length && !wanted.watcher && !wanted.question && !wanted.step && !wanted.asks.length && !wanted.later) return;
   const given = takeNudges(config, event.session_id || 'session', wanted);
   const reasons = [];
   if (given.requests.length) {
@@ -263,10 +307,20 @@ const onStop = async (config, event) => {
   if (given.watcher) reasons.push(watcherText(watcher));
   if (given.question) reasons.push(questionText(wanted.question));
   if (given.step) reasons.push(stepText(wanted.step));
-  if (reasons.length) say({ decision: 'block', reason: reasons.join('\n\n') });
+  if (given.asks.length) reasons.push(asksText(given.asks));
+  if (given.later) reasons.push(laterText(wanted.later));
+  if (reasons.length) say({ decision: 'block', reason: [...reasons, NO_REPEAT].join('\n\n') });
+};
+
+const onEdit = (config, event) => {
+  if (event.agent_id || !guardOn() || !config.dispatchReminder.enabled) return;
+  const file = directEditOf(config, event);
+  if (!file || !takeTimedNudge(config, event.session_id || 'session', 'dispatchAt')) return;
+  say({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: dispatchText(file) } });
 };
 
 const onPostToolUse = (config, event) => {
+  if (EDIT_TOOLS.includes(event.tool_name)) { onEdit(config, event); return; }
   if (event.tool_name !== 'Bash' && event.tool_name !== 'Monitor') return;
   const id = recordJob(config, event);
   if (id) say({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: `AgentDesk recorded this background job on the monitor as row "${id}" (status working). It is closed automatically when its task notification arrives; do not record it again by hand. Update its step with: agentdesk agent ${id} --progress <0-100> --step "<step>".` } });

@@ -29,7 +29,8 @@ const remainingMinutes = (action, model, durations, cls) => {
   const tail = minutes(durations, 'gateFull') + minutes(durations, 'deploy');
   switch (action) {
     case 'start-build': return minutes(durations, `build|${model}`, cls) + minutes(durations, 'review|sonnet') + minutes(durations, 'gateFast') + tail;
-    case 'start-fix': return minutes(durations, `build|${model}`, cls) + minutes(durations, 'gateFast') + tail;
+    // a fix is reviewed again before its gate
+    case 'start-fix': return minutes(durations, `build|${model}`, cls) + minutes(durations, 'review|sonnet') + minutes(durations, 'gateFast') + tail;
     case 'start-mockup': return minutes(durations, `build|${model}`, cls);
     case 'start-review': return minutes(durations, `review|${model}`, cls) + minutes(durations, 'gateFast') + tail;
     case 'task-gate': return minutes(durations, 'gateFast') + tail;

@@ -715,6 +715,7 @@
   /* The id has its own element, so the title takes the direction of its own words and is cut at its own end. */
   .since-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .since-t small { color: var(--muted); font-size: 12px; }
   .ox > .ph.rem-h h2 > svg { color: var(--amber); }
+  .ox > .ph #rem-cnt { flex: none; font-family: var(--font); white-space: nowrap; }
   .rem-wait { flex: none; padding: 0 8px; border: 0; border-radius: 9px; background: var(--amber-bg); box-shadow: inset 0 0 0 1px var(--amber-line); color: var(--amber); font-size: 11.5px; line-height: 18px; white-space: nowrap; }
   .rem-wait:hover:not(:disabled) { background: var(--amber-bg); }
   .rem-wait b { font-family: var(--mono); font-weight: 700; font-variant-numeric: tabular-nums; }
@@ -732,8 +733,6 @@
   .rem-ic svg { width: 15px; height: 15px; }
   .rem-ic.k-owner { background: var(--amber-bg); color: var(--amber); }
   .rem-ic.k-agent { background: var(--blue-bg); color: var(--blue); }
-  .rem-ic.k-stage { background: var(--green-bg); color: var(--green); }
-  .rem-ic.k-stage.r-failed { background: var(--red-bg); color: var(--red); }
   .rem-ic.k-mock { background: color-mix(in srgb, var(--purple) 13%, transparent); color: var(--purple); }
   .rem-b { flex: 1; min-width: 0; }
   .rem-1 { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
@@ -1945,6 +1944,8 @@ const noteFor = (btn, target) => {
   return field ? String(noteDrafts.get(target) ?? field.value ?? '').trim() : '';
 };
 
+// The card shows a command on one line: a mark stands where each line of it ends.
+const shownCommand = (command) => command.replace(/\n/g, ' \u23ce ');
 document.addEventListener('click', async (e) => {
   const b = e.target.closest('.copy');
   if (!b) return;
@@ -2869,7 +2870,7 @@ const renderState = (s) => {
   const userRow = (u) => `<div class="row" data-item="${esc(u.id)}" tabindex="0" data-key="${esc('inbox:user:' + u.id)}">
     <span class="dot" style="background:var(--amber)"></span>
     <div class="grow"><div class="title" title="${esc(u.detail)}">${esc(u.title)}</div>
-      ${u.command ? `<div class="cmd"><code title="${esc(u.command)}">${esc(u.command)}</code><button type="button" class="act copy" data-cmd="${esc(u.command)}">${tx('btn.copy')}</button></div>` : ''}
+      ${u.command ? `<div class="cmd"><code title="${esc(u.command)}">${esc(shownCommand(u.command))}</code><button type="button" class="act copy" data-cmd="${esc(u.command)}">${tx('btn.copy')}</button></div>` : ''}
       ${u.detail && !u.isQuestion ? `<div class="sub"><b>${tx('ua.required')}</b></div>` : ''}
       <div class="sub">${u.detail ? `${esc(u.detail)} · ` : ''}${ago(u.createdAt)}${stepTags(u)}${reqStatus(u.id)}</div>
       ${answerLine(u.id)}${u.isQuestion ? questionBox(u) : ''}</div>
@@ -2886,7 +2887,7 @@ const renderState = (s) => {
     <span class="dot" style="background:var(--amber)"></span>
     <div class="grow"><div class="title">${esc(shortTitle || u.title)}</div>
       <div class="sub">${u.detail ? `${esc(u.detail)} · ` : ''}${ago(u.createdAt)}${stepTags(u)}${reqStatus(u.id)}</div>
-      ${u.command ? `<div class="cmd"><code title="${esc(u.command)}">${esc(u.command)}</code><button type="button" class="act copy" data-cmd="${esc(u.command)}">${tx('btn.copy')}</button></div>` : ''}</div>
+      ${u.command ? `<div class="cmd"><code title="${esc(u.command)}">${esc(shownCommand(u.command))}</code><button type="button" class="act copy" data-cmd="${esc(u.command)}">${tx('btn.copy')}</button></div>` : ''}</div>
     <div class="acts">${actButton(tx('btn.done'), 'user_done', u.id, null, 'ok')}${u.delegatable === false ? '' : actButton(tx('btn.delegate'), 'delegate_step', u.id)}${actButton(tx('btn.skip'), 'skip_step', u.id, null, 'no')}${actButton(tx('btn.defer'), 'defer_user_action', u.id)}</div>
   </div>`;
   const laterStepRow = (u) => `<div class="row step" data-item="${esc(u.id)}" tabindex="0" data-key="${esc('inbox:user:' + u.id)}">
@@ -3577,18 +3578,26 @@ const renderHealth = () => {
 // ---- Remaining: the server works out each open task's wait reason (lib/remaining.js); the page only draws it. ----
 /* remaining:begin */
 const REM_OPEN_KEY = 'monitor-remaining-open';
-const REM_GROUP_ICON = { notStarted: 'circleDashed', stalled: 'alert', deferred: 'pause' };
-const REM_GROUP_CLASS = { notStarted: 'k-idle', stalled: 'k-warn', deferred: 'k-defer' };
-const REM_ICON = { owner: 'user', agent: 'loader', mock: 'image', idle: 'circleDashed', review: 'eye', gate: 'shieldCheck', gateRun: 'shieldCheck', merge: 'merge', deploy: 'rocket', verify: 'searchCheck', failed: 'shieldX' };
-const remIcon = (row) => REM_ICON[row.kind === 'stage' ? row.reason : row.kind] || 'circleDashed';
+const REM_GROUP_ICON = { owner: 'user', notStarted: 'circleDashed', stalled: 'alert', deferred: 'pause' };
+const REM_GROUP_CLASS = { owner: 'k-owner', notStarted: 'k-idle', stalled: 'k-warn', deferred: 'k-defer' };
+// How many cards name the task and their kinds, in words: "2 cards: a decision and a step".
+const remCards = ({ decision = 0, action = 0, approval = 0 }) => {
+  const kinds = [decision && txn('remaining.decisions', decision), action && txn('remaining.actions', action), approval && txn('remaining.approvals', approval)].filter(Boolean);
+  return txn('remaining.cards', decision + action + approval, { kinds: kinds.reduce((a, b) => tx('remaining.and', { a, b })) });
+};
+const remReason = (row) => {
+  if (row.group === 'owner') return remCards(row.cards);
+  if (row.waitingOn) return tx('pipe.waitingOn', { id: row.waitingOn });
+  return tx('remaining.reason')[row.reason] || '';
+};
 const remRow = (row) => {
   const status = tx('remaining.status')[row.status] || tx('tstatus')[row.status] || row.status;
-  const group = row.group || 'notStarted';
-  const reason = tx('remaining.reason')[group === 'deferred' ? 'deferred' : row.reason] || '';
-  return `<div class="row rem-r ${REM_GROUP_CLASS[group]}" role="listitem" data-item="${esc(row.id)}" tabindex="0" data-key="${esc('rem:' + row.id + ':' + group)}"><span class="rem-ic ${REM_GROUP_CLASS[group]}">${ico(REM_GROUP_ICON[group])}</span><div class="rem-b"><div class="rem-1"><span class="num">${esc(row.id)}</span><span class="rem-t">${esc(row.title)}</span></div><div class="rem-2"><span>${esc(status)}</span><span class="sep" aria-hidden="true"></span><span>${esc(reason)}</span></div></div></div>`;
+  const reason = remReason(row);
+  const icon = row.waitingOn ? { name: 'hourglass', cls: 'k-agent' } : { name: REM_GROUP_ICON[row.group], cls: REM_GROUP_CLASS[row.group] };
+  return `<div class="row rem-r ${REM_GROUP_CLASS[row.group]}" role="listitem" data-item="${esc(row.id)}" tabindex="0" data-key="${esc('rem:' + row.id + ':' + row.group)}"><span class="rem-ic ${icon.cls}">${ico(icon.name)}</span><div class="rem-b"><div class="rem-1"><span class="num">${esc(row.id)}</span><span class="rem-t">${esc(row.title)}</span></div><div class="rem-2"><span>${esc(status)}</span>${reason ? `<span class="sep" aria-hidden="true"></span><span>${esc(reason)}</span>` : ''}</div></div></div>`;
 };
-const remGroups = (rows) => ['notStarted', 'stalled', 'deferred'].map((group) => {
-  const inGroup = rows.filter((row) => (row.group || 'notStarted') === group);
+const remGroups = (rows) => Object.keys(REM_GROUP_ICON).map((group) => {
+  const inGroup = rows.filter((row) => row.group === group);
   return inGroup.length ? `<div class="rem-g" role="presentation">${ico(REM_GROUP_ICON[group])}<span>${esc(tx('remaining.group')[group])}</span><span class="num">${inGroup.length}</span></div>${inGroup.map(remRow).join('')}` : '';
 }).join('');
 // The chip is the hand's own number (the server passes it as remaining.owner; the page then takes off the cards this tab just clicked).
@@ -3596,7 +3605,7 @@ const paintRemWait = (n) => {
   const wait = $('rem-wait');
   const count = Number(n) || 0;
   wait.hidden = !count;
-  wait.innerHTML = count ? tx('remaining.waiting', { n: `<b>${count}</b>` }) : '';
+  wait.innerHTML = count ? txn('remaining.waiting', count, { n: `<b>${count}</b>` }) : '';
   if (count) wait.setAttribute('title', txn('remaining.waitingTip', count));
 };
 const remainingOpen = () => store.get(REM_OPEN_KEY) !== 'closed';
@@ -3610,7 +3619,7 @@ const renderRemaining = (remaining) => {
   const sec = $('remaining-sec');
   sec.hidden = !remaining;
   if (!remaining) return;
-  $('rem-cnt').textContent = remaining.count;
+  $('rem-cnt').innerHTML = txn('remaining.count', remaining.count, { n: `<span class="num">${remaining.count}</span>` });
   paintRemWait(remaining.owner);
   setHtml('rem-list', remaining.rows.length ? remGroups(remaining.rows) : `<div class="empty">${ico('circleCheck')}${tx('remaining.empty')}</div>`);
   applyRemainingOpen();

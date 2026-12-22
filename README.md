@@ -14,6 +14,7 @@ When Claude Code runs several agents on your project, the chat soon stops tellin
 
 - **Follow** every agent and task, from the first line of code to the deploy.
 - **Decide** by clicking a card. Your answer goes straight back to the Claude session.
+- **Talk to one session.** It only coordinates: it hands the work to agents and brings you the results.
 - **Trust the result**: run your tests before a merge, and watch them run.
 
 It is free, has no dependencies, needs no account, and keeps its data in your project folder.
@@ -103,7 +104,11 @@ Click or type, and the session receives it and carries on.
 
 ## How it works
 
+**You talk to one Claude Code session, the coordinator. It only coordinates; agents do the work.** It starts an agent for each job, runs the gates, merges, and keeps the page up to date. When it edits project files itself, the plugin reminds it to use an agent. Your `CLAUDE.md` can say otherwise.
+
 <img src="docs/images/how-it-works-en.webp" width="860" alt="You talk to the Claude Code session, the coordinator. It starts agents, which hooks record on the AgentDesk page, and sends updates and cards there. Your clicks go back to the session.">
+
+**Which model?** A recommendation, not a requirement: run the coordinator session on Opus 5.6 at Medium effort. The coordinator picks each agent's model by the kind of work, for example a light model for a rename and a stronger one for a hard build. You choose the session's model and effort in Claude Code; AgentDesk cannot set them. [More in the guide](docs/GUIDE.md#which-model-for-which-work).
 
 - **One config file**, `.claude/monitor.json`, turns AgentDesk on for a project. Without it the plugin does nothing there.
 - **Hooks** record the agents and tell the session that it is the coordinator.

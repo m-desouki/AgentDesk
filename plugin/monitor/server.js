@@ -11,10 +11,12 @@ const os = require('os');
 const { StringDecoder } = require('string_decoder');
 const { writeTextAtomic: writeFileAtomic, updateJson } = require('./lib/safe-write');
 const { jobHost, isJob } = require('./lib/job-host');
-const { waitingOnOf, taskRefOf } = require('./lib/waiting-on');
+const { waitingOnOf, taskRefOf, saysNone } = require('./lib/waiting-on');
+const { movesTask, stageRuns, stageFromRuns } = require('./lib/task-stage');
 const { addRequest, closeRequest, archiveClosedRequests } = require('./lib/requests');
 const { isStaleRequest } = require('./lib/open-requests');
 const { settledByOwner, suggestionSettled, ownerWaiting } = require('./lib/owner-wait');
+const { plainCommand } = require('./lib/plain-command');
 const { remainingTasks } = require('./lib/remaining');
 const { isClosedStatus } = require('./lib/decisions');
 const { archiveOldChecks, archiveDoneUserActions, compressOldLogs } = require('./lib/archive-state');
@@ -189,7 +191,7 @@ const readMachineLoad = async () => {
 
 const readUserActions = () => Object.values(readJson(USER_ACTIONS_FILE))
   .filter((a) => a && typeof a === 'object' && typeof a.id === 'string')
-  .map((a) => ({ id: a.id, title: String(a.title || ''), detail: String(a.detail || ''), command: a.command ? String(a.command) : '', risk: a.risk ? String(a.risk) : '', isQuestion: isQuestionItem(a), delegatable: a.delegatable !== false, status: a.status === 'done' ? 'done' : a.status === 'skipped' ? 'skipped' : 'open', createdAt: String(a.createdAt || ''), ...(/^TASK-\d{1,6}$/i.test(a.task || '') ? { task: String(a.task).toUpperCase() } : {}) }));
+  .map((a) => ({ id: a.id, title: String(a.title || ''), detail: String(a.detail || ''), command: plainCommand(a.command), risk: a.risk ? String(a.risk) : '', isQuestion: isQuestionItem(a), delegatable: a.delegatable !== false, status: a.status === 'done' ? 'done' : a.status === 'skipped' ? 'skipped' : 'open', createdAt: String(a.createdAt || ''), ...(/^TASK-\d{1,6}$/i.test(a.task || '') ? { task: String(a.task).toUpperCase() } : {}) }));
 
 // News feed: feed.jsonl is append-only (written by monitor/feed.js). The state carries the newest FEED_LIMIT entries
 // (newest first); older ones are served on demand by /api/feed (the Older button).
@@ -887,12 +889,18 @@ const isAncestor = async (a, b) => {
   ancestorCache.set(key, ok);
   return ok;
 };
+const isDeployAgent = (a) => /^deploy-/.test(a.id || '');
+// What the coordinator said a task waits on ('TASK-n', 'none' or ''): it is on the task's newest agent row. A background job's row
+// (a gate run under the task) is not where it says so (agent.js --task skips it, 0.2.42).
+const saidWaitOf = (taskAgents) => {
+  const newest = taskAgents.filter((a) => !isDeployAgent(a) && !isJob(a)).sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)))[0];
+  return newest ? newest.waitingOn : '';
+};
 const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees = [], mergedOpen = new Map() }) => {
   const now = Date.now();
   const liveGates = new Set((machineCache && machineCache.gateIds) || []);
   const gateRunning = (c) => !!c && c.result === 'running' && (liveGates.has(c.task) || now - Date.parse(c.startedAt || 0) < 20000);
   const fresh = (a) => a.status === 'working' && !isPresumedGone(a, now);
-  const isDeployAgent = (a) => /^deploy-/.test(a.id || '');
   const list = Object.values(agents).filter((a) => a && typeof a === 'object' && typeof a.id === 'string');
   const byTask = new Map();
   for (const a of list) {
@@ -933,11 +941,17 @@ const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees 
     // "building 1%"; the row stays at the merge step or later.
     // A task reopened after its merge stays at the merge step too (its new work is a new merge once it lands).
     const afterMerge = (a) => !!merge && Date.parse(a.startedAt || 0) > Date.parse(merge.date || 0);
-    const rev = work.find((a) => fresh(a) && a.role === 'reviewer' && !afterMerge(a));
-    const exec = work.find((a) => fresh(a) && a.role !== 'reviewer' && !afterMerge(a));
+    const live = work.filter((a) => fresh(a) && !afterMerge(a));
+    // only a builder or a reviewer puts the row in a running step; a planner, researcher or job is listed under it (`also`)
+    const rev = live.find((a) => movesTask(a) && a.role === 'reviewer');
+    const exec = live.find((a) => movesTask(a) && a.role === 'executor');
     const deployed = !!merge && deploy.commitKnown && !pendingShas.has(merge.sha.slice(0, 7));
     const check = checks[id] || null;
-    const last = work[0] || null;
+    // the run that says where the task stands (lib/task-stage.js), and the newest row of any kind for the note
+    const last = stageRuns(work)[0] || null;
+    const stage = stageFromRuns(work);
+    const newestRow = work[0] || null;
+    const stoppedRun = (last || newestRow || {}).status === 'stopped';
     const lastAt = last ? Date.parse(last.updatedAt || 0) || 0 : 0;
     const checkAt = check ? Date.parse(check.finishedAt || 0) || 0 : 0;
     let step = 0, state = 'wait', agent = null, since = '', lane = '', gate = '', staleGate = null;
@@ -962,48 +976,46 @@ const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees 
     } else if (check && check.result === 'passed' && checkAt >= lastAt) { step = 3; state = 'wait'; since = check.finishedAt; }
     else if (check && check.result === 'failed' && checkAt >= lastAt) { step = 2; state = 'fail'; since = check.finishedAt; gate = id; }
     else if (check && check.result === 'stopped' && checkAt >= lastAt) { step = 2; state = 'wait'; since = check.finishedAt; } // stopped on purpose: waits for a new run, no failure
-    else if (last && last.status === 'failed') { step = last.role === 'reviewer' ? 1 : 0; state = 'fail'; agent = last; since = last.updatedAt; }
-    else if (last && last.status === 'done') { step = last.role === 'reviewer' ? 2 : 1; state = 'wait'; since = last.updatedAt; }
-    else if (last && last.status === 'stopped') { step = last.role === 'reviewer' ? 1 : 0; state = 'wait'; since = last.updatedAt; }
+    else if (stage) { ({ step, state, since } = stage); if (state === 'fail') agent = last; }
     // a working agent of a merged task rides along on its merge-chain row (it does not change the step or the state)
-    if (merge && !agent && state !== 'done') agent = exec || rev || null;
+    if (merge && !agent && state !== 'done') agent = live.find((a) => a.role !== 'reviewer') || rev || null;
     const local = !branch && !merge;
     if (local && state !== 'done' && !gateRunning(check)) {
       // Monitor-only task: three steps, nothing to gate, merge or deploy.
       step = 0; state = 'wait'; agent = null; since = '';
       if (rev) { step = 1; state = 'run'; agent = rev; since = rev.startedAt; }
       else if (exec) { step = 0; state = 'run'; agent = exec; since = exec.startedAt; }
-      else if (last && last.status === 'failed') { step = last.role === 'reviewer' ? 1 : 0; state = 'fail'; agent = last; since = last.updatedAt; }
-      else if (last && last.status === 'done') { step = last.role === 'reviewer' ? 2 : 1; state = 'wait'; since = last.updatedAt; }
-      else if (last && last.status === 'stopped') { step = last.role === 'reviewer' ? 1 : 0; state = 'wait'; since = last.updatedAt; }
+      else if (stage) { ({ step, state, since } = stage); if (state === 'fail') agent = last; }
     }
     // Waiting on another task (lib/waiting-on.js): the row keeps its pipeline state and names the task it waits on.
-    // a background job's row (a gate run under the task) is not where the coordinator says the wait (agent.js --task skips it, 0.2.42)
-    const newest = work.filter((a) => !isJob(a)).sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)))[0];
-    const said = newest ? newest.waitingOn : '';
+    const said = saidWaitOf(ags);
     const beforeGate = !merge && !(check && check.result && checkAt >= lastAt);
-    const waitingOn = t.status === 'Done' ? '' : waitingOnOf({ row: { id, state, beforeGate, stopped: !!(last && last.status === 'stopped'), busy: ags.some(fresh) || gateRunning(check) }, said, dependencies: t.dependencies, tasks });
+    const waitingOn = t.status === 'Done' ? '' : waitingOnOf({ row: { id, state, beforeGate, stopped: stoppedRun, busy: ags.some(fresh) || gateRunning(check) }, said, dependencies: t.dependencies, tasks });
     // A wait the coordinator said keeps the row on screen past the idle cut below: the task is not idle, it waits (until that task is Done).
     const saidWait = !!waitingOn && waitingOn === taskRefOf(said);
     if (t.status === 'Done') { state = 'done'; step = local ? 2 : 6; agent = null; gate = ''; lane = ''; since = since || (last ? last.updatedAt : '') || t.updated_date || ''; }
     const lastActivity = Math.max(lastAt, checkAt, ...ags.map((a) => Date.parse(a.updatedAt || 0) || 0), Date.parse(since || 0) || 0);
     // A finished pipeline stays on screen for a while, then leaves; so does an idle task nobody touched today.
     if (state === 'done' && now - lastActivity > PIPE_RECENT_MS) continue;
-    if (state === 'wait' && !agent && !merge && !gateRunning(check) && !saidWait && now - lastActivity > PIPE_IDLE_MS) continue;
+    if (state === 'wait' && !agent && !ags.some(fresh) && !merge && !gateRunning(check) && !saidWait && now - lastActivity > PIPE_IDLE_MS) continue;
     const starts = ags.map((a) => Date.parse(a.startedAt || 0)).filter(Boolean);
     // every other agent working on the task right now (a reviewer beside the executor): the row shows the chosen one in its cells and
     // these as sub-rows, so no working agent is counted in the header but missing from the table
     const also = state === 'done' ? [] : ags.filter((a) => fresh(a) && a !== agent && !(agent && a.id === agent.id)).sort((a, b) => String(a.startedAt).localeCompare(String(b.startedAt))).map(agentView);
     rows.push({
       id, title: String(t.title || ''), status: t.status || '', step, state, lane, gate, local,
-      agent: agentView(agent), ...(also.length ? { also } : {}), lastNote: last ? last.note || '' : '', since: since || '',
+      agent: agentView(agent), ...(also.length ? { also } : {}), lastNote: newestRow ? newestRow.note || '' : '', since: since || '',
       startedAt: starts.length ? new Date(Math.min(...starts)).toISOString() : '',
       lastActivity: lastActivity ? new Date(lastActivity).toISOString() : '',
       commit: merge ? merge.sha.slice(0, 7) : (check && check.commit) || (t.refCommit || '').slice(0, 7),
       branch: branch || '',
       // the last agent was stopped (TaskStop, or closed by hand): nobody is on the task, it waits for the coordinator
       // a task gate stopped on purpose is the same: nobody is on it (0.2.41: it showed the clock of a row waiting for its next step)
-      ...((last && last.status === 'stopped' && state === 'wait' && !agent) || (!local && state === 'wait' && step === 2 && check && check.result === 'stopped' && checkAt >= lastAt) ? { stopped: true } : {}),
+      ...((stoppedRun && state === 'wait' && !agent && !ags.some(fresh)) || (!local && state === 'wait' && step === 2 && check && check.result === 'stopped' && checkAt >= lastAt) ? { stopped: true } : {}),
+      // the review it waits for is a second one: an executor ran again after the last review
+      ...(step === 1 && state === 'wait' && stage && stage.rereview ? { rereview: true } : {}),
+      // the build it waits for is a fix: the last review asked for changes
+      ...(step === 0 && state === 'wait' && stage && stage.fix ? { fix: true } : {}),
       // its own work is finished and it waits on this open task (an hourglass on the page, never the pause icon)
       ...(waitingOn ? { waitingOn } : {}),
       // the full gate failed on an older main (commits since): it has to run again before the deploy
@@ -1190,12 +1202,16 @@ const collectState = async () => {
       name: a.id,
       role: a.role,
       model: a.model || '',
+      ...(isJob(a) ? { kind: 'job' } : {}),
       ...(jobHost(a, config.remoteHosts) ? { host: jobHost(a, config.remoteHosts) } : {}),
       startedAt: a.startedAt || '',
       status: taskFinished ? 'done' : silent ? 'silent' : a.status,
       note: a.note || '',
       ...(!taskFinished && stallOf(a) ? { stall: stallOf(a) } : {}),
       ...reportedProgress(a),
+      ...(a.verdict ? { verdict: a.verdict } : {}),
+      // the coordinator said its task waits on nothing: the scheduler then leaves the backlog dependencies aside
+      ...(saysNone(a.waitingOn) ? { waitsOnNothing: true } : {}),
       changed: null,
       lastActivity: lastActivityMs(a) ? new Date(lastActivityMs(a)).toISOString() : '',
       active: a.status === 'working' && !silent && !taskFinished,
@@ -1330,7 +1346,10 @@ const collectState = async () => {
   const waitingOnOwner = ownerWaiting({ tasks: [...tasks.values()].map((t) => ({ ...t, deferred: deferredTaskIds.has(t.id) })), decisions, userActions: userActionList, suggestions: suggestionList, liveTaskIds, requestsByTarget: newestRequest, staleAfterMs });
   const pipeline = await buildPipeline({ tasks, agents, checks, merges, deploy, worktrees, mergedOpen });
   // «Remaining» on the Work tab (lib/remaining.js): every open task with why it waits and on whom.
-  const remaining = remainingTasks({ ownerCount: waitingOnOwner.count, tasks: [...tasks.values()].map((t) => ({ ...t, deferred: deferredTaskIds.has(t.id) })), decisions, userActions: userActionList, liveTaskIds, pipelineRows: pipeline.rows, requestsByTarget: newestRequest, staleAfterMs });
+  const saidByTask = new Map([...agentsByTask].map(([id, taskAgents]) => [id, saidWaitOf(taskAgents)]));
+  // every live agent the page draws in «Live operations», whatever its role
+  const shownTaskIds = new Set(workers.filter((w) => w.active && !w.fromWorktree && w.taskId).map((w) => String(w.taskId).toUpperCase()));
+  const remaining = remainingTasks({ ownerCount: waitingOnOwner.count, shownTaskIds, saidByTask, tasks: [...tasks.values()].map((t) => ({ ...t, deferred: deferredTaskIds.has(t.id) })), decisions, userActions: userActionList, liveTaskIds, pipelineRows: pipeline.rows, requestsByTarget: newestRequest, staleAfterMs });
 
   return {
     ownerWaiting: waitingOnOwner,

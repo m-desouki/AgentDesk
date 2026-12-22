@@ -1,5 +1,5 @@
 {
-  "description": "Records subagents and long background jobs into the project's monitor, reminds the coordinator of the owner's pending clicks, a dead button watcher and questions asked without a card, and while a gate runs refuses Bash commands that would kill the gate's processes or move the checkout it tests (git checkout/switch/reset --hard/merge/rebase/pull) (only in projects that have .claude/monitor.json).",
+  "description": "Records subagents and long background jobs into the project's monitor, reminds the coordinator of the owner's pending clicks, a dead button watcher, questions asked without a card and project files it edits itself instead of giving the work to an agent, and while a gate runs refuses Bash commands that would kill the gate's processes or move the checkout it tests (git checkout/switch/reset --hard/merge/rebase/pull) (only in projects that have .claude/monitor.json).",
   "hooks": {
     "SessionStart": [
       { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/record-agent.js\"", "timeout": 10 }] }
@@ -15,6 +15,7 @@
     "PostToolUse": [
       { "matcher": "Agent|Task|SendMessage|TaskStop|SubagentHandback", "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/record-agent.js\"", "timeout": 10 }] },
       { "matcher": "Bash", "hooks": [{ "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/on-bash.sh\" background", "timeout": 10 }] },
+      { "matcher": "Edit|Write|NotebookEdit", "hooks": [{ "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/on-edit.sh\"", "timeout": 10 }] },
       { "matcher": "Monitor", "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/session-guard.js\"", "timeout": 10 }] }
     ],
     "PostToolUseFailure": [

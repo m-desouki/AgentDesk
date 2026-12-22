@@ -212,6 +212,13 @@ Then ask the coordinator to start a small agent with the task id at the start of
 
 The plugin ships a `coordinator` skill with the general procedure. Your own rules belong in the project's `CLAUDE.md`: the language to write in, which model for which work, and above all **what needs your typed OK in the chat** and can never be approved by a click (schema changes, production settings, spending, irreversible deletes).
 
+#### Which model for which work
+
+A recommendation, not a requirement:
+
+- **The coordinator session:** Opus 5.6 at Medium effort. You choose both in Claude Code, for example with `/model` and `/effort`. AgentDesk cannot set the session's model or effort.
+- **The agents:** the coordinator picks each agent's model by the kind of work and passes it when it starts the agent. The `coordinator` skill holds the table, the same one the [next suggestion](#next-suggestion) uses: Haiku for mechanical work, Sonnet for everyday work, Opus for big builds, Fable or Opus for big designs, security and hard builds. Your `CLAUDE.md` wins over it.
+
 ## 3. A tour of the page
 
 The page is one operations and monitoring console. It asks the server for `/api/state` every 5 seconds (less often while the tab is hidden, and every 2 seconds for the test view while a gate runs). It fills the window: the columns share the height, and the list panels grow and scroll inside themselves, so a tall window shows more rows. Nothing on it is editable except the buttons described here. Every fact is shown once.
@@ -390,7 +397,7 @@ The three tabs (Work, Feed, Agents) are there at every width. In a narrow window
 
 ## 4. The life of a task
 
-AgentDesk does not move a task along. The coordinator session does the work; AgentDesk works out where the task stands from what it can see, on every refresh:
+AgentDesk does not move a task along. The coordinator session moves it: it starts the agents that do the work, runs the gates and merges. AgentDesk works out where the task stands from what it can see, on every refresh:
 
 | Step | The page shows it when | Who does it |
 | --- | --- | --- |
@@ -507,7 +514,7 @@ The plugin registers these hooks. All of them do nothing in a project without `.
 
 | Event | Matcher | What the hook does |
 | --- | --- | --- |
-| `SessionStart` (also after a compaction) | all | Adds a note to the session: the project's monitor URL, whether the server is up, to arm the button watcher, to use the MCP tools |
+| `SessionStart` (also after a compaction) | all | Adds a note to the session: the project's monitor URL, whether the server is up, that the session coordinates and agents do the work, to arm the button watcher, to use the MCP tools |
 | `PreToolUse` | `Agent\|Task` | An agent is about to start: remembers the launch (description, type, model, task id: the one in the description, else a `Task: TASK-n` line in the prompt; an id mentioned elsewhere in the prompt binds nothing) in `hook-launches.json`, with a row key made for this launch. The prompt is not stored, except its first line when there is no description; one line is added to its end, `AgentDesk row key: r-…`, which the agent gives back with its progress (`monitor_progress` `row`, `agent.js --row`) so it lands on its own row even when two agents work on one task. The hook gives no permission decision: the call is allowed or asked exactly as before |
 | `SubagentStart` | all | The agent has an id now: creates its row in `agents.json` as `working`, matched to the waiting launch of the same type. A start for an agent id that already has a row is a resume: the same row goes back to working, and no second row is made |
 | `PostToolUse` | `Agent\|Task\|SendMessage` | Links the launch to the agent id for certain, and corrects the row when two agents of one type started together. For `SendMessage`: when the answer says a finished agent was resumed, its row goes back to working |
@@ -518,7 +525,8 @@ The plugin registers these hooks. All of them do nothing in a project without `.
 | `PreToolUse` | `Bash` | The checkout guard ([section 7](#7-the-janitor-and-the-kill-guard)). The script only starts when the command text contains `checkout`, `switch`, `reset`, `merge`, `rebase` or `pull` |
 | `PostToolUse` | `TaskStop\|SubagentHandback` | Closes the row of an agent that was stopped or handed its report back |
 | `PostToolUse` | `Bash` (background), `Monitor` | A long background job (a gate, a deploy) gets a row on the page |
-| `Stop` | all | Reads the end of the transcript. Holds the turn, once per thing, when a click is still pending, no watcher is alive, or a question or a manual step was asked of you with no card. `AGENTDESK_SESSION_GUARD=0` turns the reminders off |
+| `PostToolUse` | `Edit\|Write\|NotebookEdit` | When the main session edits a project file itself, reminds it to give the work to an agent, at most once per 30 minutes a session (the time is kept in `hook-nudges.json`). It never blocks. Not for an agent's edits, files outside the project, the backlog, state and archive folders, `.claude` or a `CLAUDE.md`. Node does not start for an agent's edit. `"dispatchReminder": false` turns it off, and so does `AGENTDESK_SESSION_GUARD=0` |
+| `Stop` | all | Reads the end of the transcript. Holds the turn, once per thing, when a click is still pending, no watcher is alive, a question or a manual step was asked of you with no card, something waits on you or is offered with no card, or the message leaves work for later and names no task. `AGENTDESK_SESSION_GUARD=0` turns the reminders off |
 
 What hooks cannot know: an agent that failed without the tool reporting it, or one you cancelled with Esc. The coordinator marks those with `monitor_agent`. A `working` row with no update for 45 minutes shows as "no updates", and after 6 hours the janitor treats it as abandoned.
 

@@ -281,7 +281,7 @@ test('the owner\'s click settles its card: the decision closes at once, and a re
     const again = await s.click({ type: 'decide', target: 'decision-1', choice: 'rejected' });
     assert.equal((await again.json()).error, 'a request for this target is already pending');
     const request = s.requestLines().find((line) => line.target === 'decision-1');
-    assert.match(close({ id: request.id, status: 'done', message: 'applied' }).stdout, /marked done\n$/, 'nothing left to settle');
+    assert.match(close({ id: request.id, status: 'done', message: 'applied' }).stdout, /marked done\. If any part of it is still to do, record that part as a task now\n$/, 'nothing left to settle');
     assert.equal((await (await s.click({ type: 'decide', target: 'decision-1', choice: 'rejected' })).json()).error, 'decision is not open');
   });
 
