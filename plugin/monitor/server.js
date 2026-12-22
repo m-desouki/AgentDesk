@@ -42,6 +42,7 @@ const { taskRefsOf, mergedBranchOf, taskBranchOf, taskMergeOf, claimMerges } = r
 const { issuedCopy, loadIssued, pruneIssued, saveLedger } = require('./lib/issued-ledger');
 const { createClientClicks } = require('./lib/client-clicks');
 const { readProblems, aboutThisInstall } = require('./lib/problem-report');
+const { finishedSince, SEEN_FILE } = require('./lib/finished-since');
 // The node binary for child scripts: process.execPath disappears when Homebrew upgrades Node under a long-running process.
 const nodeBinary = () => (require('fs').existsSync(process.execPath) ? process.execPath : 'node');
 
@@ -1358,6 +1359,8 @@ const collectState = async () => {
     archivedAgentsCount,
     usage,
     today,
+    // what ended since the owner's last message (lib/finished-since.js); null before the first one
+    finished: finishedSince({ seen: readJson(path.join(STATE_DIR, SEEN_FILE)), agents, checks, deploy: readJson(DEPLOY_FILE) }),
     feed: readFeed(),
     feedTotal,
     stateWarnings: stateWarnings(),
@@ -1454,7 +1457,7 @@ const kick = () => { clearTimeout(watchTimer); watchTimer = setTimeout(() => { r
 // fs.watch wrapper: recursive where supported (macOS/Windows, Linux Node 20+), one live watcher per key,
 // closed and re-armed on error (never leaks handles); ensureWatchers() re-arms missing ones (e.g. a dir created later).
 const GIT_DIR = path.join(PROJECT, '.git');
-const STATE_RE = /(^|[\\/])(agents|checks|deploy|details|user-actions|usage)\.json$|(requests|feed)\.jsonl$/;
+const STATE_RE = /(^|[\\/])(agents|checks|deploy|details|user-actions|usage|owner-seen)\.json$|(requests|feed)\.jsonl$/;
 const BACKLOG_RE = /\.md$/;
 const GIT_ROOT_RE = /^(HEAD|packed-refs)$/;
 const GIT_WT_RE = /(^|[\\/])HEAD$/;

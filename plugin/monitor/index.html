@@ -496,7 +496,7 @@
     .rowicons .ibtn { width: 28px; height: 32px; }
     .langsw { margin-inline-start: 0; padding: 2px; } .langsw button { min-width: 30px; padding: 0 6px; }
     .meta { gap: 4px; }
-    .coord { display: none; }
+    .coord, .since-at { display: none; }
     .tabs button { padding: 0 9px; gap: 5px; }
     .meta > .arch > summary.btn, .meta > .ibtn { padding: 0 6px; }
     #all-tasks-box .num, #archive-box .num { display: none; }
@@ -700,7 +700,20 @@
   .rem-fold:hover:not(:disabled), .rem-fold:active:not(:disabled) { background: none; transform: none; }
   .rem-fold:focus-visible, .rem-wait:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
   .rem-chev-btn { flex: none; }
-  .rem.folded > .ph.rem-h { border-bottom-color: transparent; }
+  .rem.folded > .ph.rem-h, .since.folded > .ph.rem-h { border-bottom-color: transparent; }
+  .ox.since > .ph.rem-h h2 > svg { color: var(--blue); }
+  .since:not(.folded) .rem-chev { transform: rotate(180deg); }
+  .since .rem-fold h2 { min-width: 0; } .since .rem-chev-btn { flex: none; }
+  #since-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .since-bad { color: var(--red); font-size: 12px; white-space: nowrap; }
+  .since-at { color: var(--muted); font-size: 12px; white-space: nowrap; }
+  .since-read { flex: none; min-height: 24px; padding: 2px 9px; font-size: 12px; }
+  .since-list { max-height: 45vh; overflow: auto; overscroll-behavior: contain; }
+  .since-list .ox-tr { grid-template-columns: 14px minmax(0, 1fr) 40px; min-height: 44px; }
+  .since-list .ox-tr:first-child { border-top: 0; }
+  .since-t { display: grid; gap: 1px; } .since-n { display: flex; gap: 6px; min-width: 0; } .since-n .en { flex: none; } 
+  /* The id has its own element, so the title takes the direction of its own words and is cut at its own end. */
+  .since-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .since-t small { color: var(--muted); font-size: 12px; }
   .ox > .ph.rem-h h2 > svg { color: var(--amber); }
   .rem-wait { flex: none; padding: 0 8px; border: 0; border-radius: 9px; background: var(--amber-bg); box-shadow: inset 0 0 0 1px var(--amber-line); color: var(--amber); font-size: 11.5px; line-height: 18px; white-space: nowrap; }
   .rem-wait:hover:not(:disabled) { background: var(--amber-bg); }
@@ -845,7 +858,7 @@
     .view[data-view="now"] .col > #recent-sec, .view[data-view="now"] .col > #changes-sec { flex: 1 1 0; }
     .view[data-view="now"] .col > #tests-sec { flex: 0 1 auto; }
     .view[data-view="now"] .col > #now-sec { flex: 0 0 auto; max-height: 44%; }
-    .view[data-view="now"] .col > #remaining-sec { flex: 0 0 auto; }
+    .view[data-view="now"] .col > #remaining-sec, .view[data-view="now"] .col > #since-sec { flex: 0 0 auto; }
   .view[data-view="now"] .col > #remaining-sec .rem-list { max-height: 55vh; overflow: auto; overscroll-behavior: contain; }
     .view[data-view="now"] .col > #shipped-sec { flex: 0 0 auto; max-height: 40%; }
     .view[data-view="now"] .col > #today-sec { flex: 0 0 auto; }
@@ -1205,6 +1218,7 @@
   <div class="view" data-view="now">
     <section class="panel ox health" id="health" tabindex="-1" data-i18n-aria-label="ops.aria"><div class="hcells" id="hcells"></div><div class="alerts" id="alerts" role="list"></div><div id="sched" hidden></div></section>
     <div class="col" id="dc1">
+      <section class="panel ox since" id="since-sec" hidden><div class="ph rem-h"><button type="button" class="rem-fold" id="since-toggle" aria-expanded="false" aria-controls="since-list" data-i18n-title="since.toggle"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg><span id="since-title"></span></h2><span class="cnt" id="since-cnt"></span><span class="since-bad" id="since-bad" hidden></span></button><span class="since-at" id="since-at"></span><button type="button" class="since-read" id="since-read" data-i18n="since.read" data-i18n-title="since.readTip"></button><button type="button" class="rem-fold rem-chev-btn" id="since-chev" tabindex="-1" aria-hidden="true"><svg viewBox="0 0 24 24" class="rem-chev"><path d="m6 9 6 6 6-6"/></svg></button></div><div class="list since-list" id="since-list"></div></section>
       <section class="panel ox" id="now-sec" tabindex="-1"><div class="ph"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8"/></svg><span data-i18n="ops.title"></span></h2><span class="cnt" id="ops-cnt"></span><span class="phsub" id="now-sub"></span><span class="mlegend tail" id="model-legend" role="list"></span></div><div class="list" id="now"></div></section>
       <section class="panel ox rem" id="remaining-sec" hidden><div class="ph rem-h"><button type="button" class="rem-fold" id="rem-toggle" aria-expanded="true" aria-controls="rem-list" data-i18n-title="remaining.toggle"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/><path d="M13 6h8"/><path d="M13 12h8"/><path d="M13 18h8"/></svg><span data-i18n="remaining.title"></span></h2><span class="cnt" id="rem-cnt"></span></button><span class="rem-note" data-i18n="remaining.note"></span><button type="button" class="rem-wait" id="rem-wait" hidden></button><button type="button" class="rem-fold rem-chev-btn" id="rem-chev" tabindex="-1" aria-hidden="true"><svg viewBox="0 0 24 24" class="rem-chev"><path d="m6 9 6 6 6-6"/></svg></button></div><div class="list rem-list" id="rem-list"></div></section>
       <section class="panel ox" id="tests-sec" tabindex="-1" hidden><div class="ph"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2v6a2 2 0 0 0 .245.96l5.51 10.08A2 2 0 0 1 18 22H6a2 2 0 0 1-1.755-2.96l5.51-10.08A2 2 0 0 0 10 8V2"/><path d="M6.453 15h11.094"/><path d="M8.5 2h7"/></svg><span id="gates-title"></span></h2><span class="cnt" id="gates-cnt"></span><span class="phsub tail" id="gates-sub"></span><button type="button" class="more" id="gates-more" hidden></button></div><div class="list" id="tests"></div></section>
@@ -3609,8 +3623,62 @@ $('rem-toggle').addEventListener('click', toggleRemaining);
 $('rem-chev').addEventListener('click', toggleRemaining);
 /* remaining:end */
 
+// ---- "Finished since your last message": one folded line above the operations. "Read" hides what is listed now, in this browser. ----
+const SINCE_READ_KEY = 'monitor-since-read';
+/* since:begin */
+// What to show: the server's list, less what was read here. The failed ones first, each group newest first (the server's order).
+const sinceView = (finished, readAt) => {
+  const read = Date.parse(readAt || '') || 0;
+  const items = (finished?.items || []).filter((item) => Date.parse(item.at) > read);
+  const failed = items.filter((item) => item.result === 'failed');
+  return { items: [...failed, ...items.filter((item) => item.result !== 'failed')], failed: failed.length, afterRead: read > Date.parse(finished?.since || ''), at: read > Date.parse(finished?.since || '') ? readAt : finished?.since };
+};
+/* since:end */
+const SINCE_ICON = { done: 'ok', failed: 'fail', stopped: 'stop' };
+const sinceNow = () => sinceView(lastState?.finished, store.get(SINCE_READ_KEY));
+let sinceOpen = false; // folded each time the page opens and each time a new list starts
+let sinceStart = '';
+const sinceRow = (item, titles) => {
+  const words = Object.hasOwn(tx('since.words'), item.role) ? tx('since.words')[item.role] : tx('since.words').other;
+  const title = item.kind === 'gate' ? gateTitle(item.id) : item.kind === 'deploy' ? tx('since.deploy') : titles.get(item.task) || item.note || item.id;
+  const id = item.kind === 'gate' && !item.task ? item.id : item.kind === 'deploy' ? item.note : item.task;
+  const took = item.ms === null ? '' : ` · <span class="num">${fmtClock(item.ms)}</span>`;
+  const opens = item.task && titles.has(item.task);
+  return `<div class="${opens ? 'row ' : ''}ox-tr"${opens ? ` data-item="${esc(item.task)}" tabindex="0"` : ''} data-key="${esc(`since:${item.kind}:${item.id}`)}" title="${esc(item.note || title)}">${stIcon(SINCE_ICON[item.result] || 'ok', words[item.result] || '')}<span class="since-t"><span class="since-n">${id ? `<span class="en">${esc(id)}</span>` : ''}<span class="since-name" dir="auto">${esc(title)}</span></span><small>${esc(words[item.result] || '')}${took}</small></span>${num(clock24(item.endedAt || item.at), 'm')}</div>`;
+};
+const paintSinceFold = () => {
+  $('since-sec').classList.toggle('folded', !sinceOpen);
+  $('since-toggle').setAttribute('aria-expanded', String(sinceOpen));
+  $('since-list').hidden = !sinceOpen;
+};
+const renderSince = (s) => {
+  const view = sinceView(s.finished, store.get(SINCE_READ_KEY));
+  $('since-sec').hidden = !view.items.length;
+  if (!view.items.length) return;
+  if (sinceStart !== view.at) { sinceStart = view.at; sinceOpen = false; }
+  $('since-title').textContent = view.afterRead ? tx('since.titleRead') : tx('since.title');
+  $('since-cnt').textContent = view.items.length;
+  $('since-bad').hidden = !view.failed;
+  $('since-bad').textContent = tx('since.failed', { n: view.failed });
+  $('since-at').textContent = tx('since.at', { time: clock24(view.at) });
+  $('since-at').title = new Date(view.at).toLocaleString('en-GB');
+  const titles = new Map([...(s.archivedTasks || []), ...(s.tasks || [])].map((task) => [task.id, task.title]));
+  setHtml('since-list', view.items.map((item) => sinceRow(item, titles)).join(''));
+  paintSinceFold();
+};
+const toggleSince = () => { sinceOpen = !sinceOpen; paintSinceFold(); };
+$('since-toggle').addEventListener('click', toggleSince);
+$('since-chev').addEventListener('click', toggleSince);
+$('since-read').addEventListener('click', () => {
+  // up to the newest item shown, not to this browser's clock: what ends meanwhile still shows
+  const newest = sinceNow().items.map((item) => item.at).sort().pop();
+  if (newest) store.set(SINCE_READ_KEY, newest);
+  renderSince(lastState);
+});
+
 const renderNow = (s) => {
   renderToday(s);
+  renderSince(s);
   renderRemaining(s.remaining);
   const rows = s.pipeline?.rows || [];
   const loose = shownLoose(s);

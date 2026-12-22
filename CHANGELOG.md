@@ -2,6 +2,16 @@
 
 All notable changes. Versions follow [semantic versioning](https://semver.org); while the version is below 1.0 a minor release may change behaviour.
 
+## 0.2.50 (2026-12-22)
+
+### Added
+
+- **Finished since your last message**: one folded line above the live operations says how many agents, gates and deploys ended since you last wrote in a session of this project, and how many failed. A click opens the list, failed ones first; "Read" hides it until something new finishes, and your next message starts a new list. The prompt hook saves only the time of your message in `<state>/owner-seen.json`, never its text.
+
+### Changed
+
+- Both READMEs are rewritten: what AgentDesk is for, three steps to install it, pictures of what you see, then privacy and limits. The full requirements, the clone and the demo moved to the guide. New screenshots.
+
 ## 0.2.49 (2026-12-22)
 
 ### Added

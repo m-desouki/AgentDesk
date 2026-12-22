@@ -160,7 +160,7 @@ test('the block sits right under the live operations on the Work tab', () => {
   const next = html.indexOf('id="tests-sec"');
   assert.ok(now > 0 && rem > now && next > rem, 'now-sec, then remaining-sec, then tests-sec');
   assert.match(html, /<div class="ph rem-h"><button type="button" class="rem-fold" id="rem-toggle" aria-expanded="true" aria-controls="rem-list"/);
-  assert.match(html, /const renderNow = \(s\) => \{\n  renderToday\(s\);\n  renderRemaining\(s\.remaining\);\n/);
+  assert.match(html, /const renderNow = \(s\) => \{\n  renderToday\(s\);\n  renderSince\(s\);\n  renderRemaining\(s\.remaining\);\n/);
 });
 
 const fakeEl = () => {

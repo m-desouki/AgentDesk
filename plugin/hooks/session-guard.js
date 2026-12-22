@@ -8,6 +8,7 @@
 //                     and no normal --once exit in the last 2 minutes; at most once per 30 minutes a session), and
 //                     (0.2.43) one line when <state>/logs/hooks.log has error lines this session was not told yet: how many,
 //                     and the newest, masked and cut short (lib/hooks-log-health.js; each line once, only new bytes are read).
+//                     It also writes the time of the owner's message, never the text (lib/finished-since.js).
 //   Stop              blocks the end of the turn, once per thing, when
 //                       - a click is still pending (each request id blocks once, ever); a click younger than
 //                         FRESH_CLICK_MS is left to the watcher while one is alive or in its exit grace (it picks a
@@ -48,6 +49,7 @@ const { ownerStepLineOf } = require('../monitor/lib/owner-steps');
 const { NO_STEP_MARKER } = require('../monitor/lib/owner-steps-data');
 const turn = require('../monitor/lib/transcript-turn');
 const { newHookErrors, hookErrorsText } = require('../monitor/lib/hooks-log-health');
+const { noteOwnerMessage } = require('../monitor/lib/finished-since');
 
 const SERVER_CHECK_MS = 250;
 const MAX_LISTED = 10;
@@ -220,6 +222,8 @@ const onUserPromptSubmit = async (config, event) => {
   let tailText = null;
   const tail = () => { if (tailText === null) tailText = turn.readTail(event.transcript_path); return tailText; };
   settleFinishedJobs(config, event, tail);
+  // Its own failure must not take the reminders below with it.
+  try { noteOwnerMessage(config, event.prompt); } catch (error) { logFailure(config, 'UserPromptSubmit', error); }
   if (!guardOn()) return;
   const parts = [];
   const pending = pendingRequests(config);

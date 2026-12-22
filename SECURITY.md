@@ -23,7 +23,7 @@ So keep anything irreversible or costly behind your own typed words in the chat,
 
 ## What is stored and sent
 
-Everything is stored in plain files inside the project folder (the state and archive folders). None of it is sent anywhere: AgentDesk has no telemetry and no update check. It uses the network in two places only. The connection icon sends one ICMP `ping` to 1.1.1.1 every 10 seconds, which carries no project data (`"net": false` in the project's config turns it off). The optional example map page loads a map library and map tiles in your browser if you choose to serve it.
+Everything is stored in plain files inside the project folder (the state and archive folders). None of it is sent anywhere: AgentDesk has no telemetry and no update check. It uses the network by itself in two places only. A problem report reaches GitHub only when you press its button, and is published only when you press Submit there. The connection icon sends one ICMP `ping` to 1.1.1.1 every 10 seconds, which carries no project data (`"net": false` in the project's config turns it off). The optional example map page loads a map library and map tiles in your browser if you choose to serve it.
 
 ## Reporting a vulnerability
 

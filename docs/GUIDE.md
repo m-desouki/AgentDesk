@@ -44,7 +44,16 @@ git --version
 backlog --version     # optional: 1.55.3 or newer
 ```
 
-Requirements and what is tested are in the [README](../README.md#compatibility-and-requirements).
+| | Needed | Tested with |
+| --- | --- | --- |
+| Claude Code | A recent version with plugin support: plugin hooks, a plugin MCP server, the plugin's `bin/` folder on the Bash tool's PATH, and Bash background commands | 2.1.312 (macOS), 2.1.326 (Linux). The lowest version that works is **not verified** |
+| Node.js | 20 or later | 26; also 20.20.2 (Linux). Not re-tested on 20 at every change |
+| git | Any recent version | 2.56 |
+| System | macOS or Linux. Windows is not supported | Developed on macOS, used on Linux in a real project |
+| `ps`, `lsof` | On the PATH. macOS has both; some Linux installs need the `lsof` package | |
+| Backlog.md | Optional: tasks, decision cards and suggestions. The feed, agents, step cards, gates, janitor and usage work without it | 1.55.3 |
+
+AgentDesk itself is light: one small Node.js server, one watcher that wakes up every 30 seconds, and plain files. How strong a machine you need depends on how many agents you run and on your project's own tests.
 
 ### Step 2. Add the plugin to your project
 
@@ -70,7 +79,9 @@ Inside a session `agentdesk` is on the PATH. To run it from your own terminal, t
 git clone https://github.com/m-desouki/AgentDesk.git ~/tools/agentdesk
 ```
 
-Nothing to install or build: it has no dependencies. To install the plugin from the clone, give `marketplace add` the folder `~/tools/agentdesk` in place of `m-desouki/AgentDesk` in step 2.
+Nothing to install or build: it has no dependencies. To install the plugin from the clone, give `marketplace add` the folder `~/tools/agentdesk` in place of `m-desouki/AgentDesk` in step 2. To try it for one session without changing any settings: `claude --plugin-dir ~/tools/agentdesk/plugin`.
+
+To look at the page without a project of your own, run `node scripts/make-demo.js /tmp/agentdesk-demo --language en` in the clone, then the two lines it prints.
 
 ### Step 4. Give the project a monitor
 
@@ -313,6 +324,10 @@ agentdesk agent --match "words of the agent's description" --progress 60 --step 
 
 A table of gates: result, id, lane (Fast or Full, each with its own icon), commit, passed / failed / skipped, the duration drawn against the lane's usual time (the bar turns amber past the usual mark), and the time. A gate that is running shows its steps and the tests running now, with failed tests grouped by file. Data: `checks.json`, `gate-runs.json`, `logs/<id>.log`. The page asks for the last gates through `/api/gates?limit=n`.
 
+### Finished since your last message
+
+One folded line above the live operations: how many agents, gates and deploys ended since you last wrote in a session of this project, and how many of them failed. It shows only when something ended. Click it for the list, the failed ones first; a row with a task opens that task. **Read** hides what is listed (in this browser) until something new finishes, and your next message starts a new list. Clicks on the monitor are not messages. Data: `agents.json`, `checks.json`, `deploy.json` and `owner-seen.json`, which holds only the time of your message, never its text.
+
 ### Deploys, recent changes and today
 
 - **Deploys:** the last recorded release (name, time, how long ago, how long the deploy took), or "Nothing deployed yet today".
@@ -323,6 +338,12 @@ A table of gates: result, id, lane (Fast or Full, each with its own icon), commi
 ### The Feed and Agents tabs
 
 **Feed** is the full timeline, grouped by day; **Older** loads more. **Agents** lists every agent of the last 24 hours: role (planner, builder, reviewer), the task or its own note, model, last activity, changed files, worktree and a status (working, done, failed, stopped, idle, no updates). Finished ones fold into a group after 30 minutes. Data: `agents.json` (written by the hooks) plus git worktrees. The tab also holds the **Model usage** panel: tokens per model for Today, Last 7 days or Since activation (input, output, cache, total, with a bar for each model's share). See [section 8](#8-token-usage).
+
+<img src="images/panel-feed-en.webp" width="560" alt="The Feed tab">
+
+<img src="images/panel-agents-en.webp" width="560" alt="Agents of the last 24 hours">
+
+<img src="images/panel-usage-en.webp" width="560" alt="Tokens per model">
 
 ### The "Waiting on you" panel (hand icon)
 
@@ -492,7 +513,7 @@ The plugin registers these hooks. All of them do nothing in a project without `.
 | `PostToolUse` | `Agent\|Task\|SendMessage` | Links the launch to the agent id for certain, and corrects the row when two agents of one type started together. For `SendMessage`: when the answer says a finished agent was resumed, its row goes back to working |
 | `PostToolUseFailure` | `Agent\|Task` | The launch failed: the row is closed as failed |
 | `SubagentStop` | all | The agent finished: the row becomes `done` with a one-line last message. Background "ticks" with an empty agent type are ignored |
-| `UserPromptSubmit` | all | Adds to the coordinator's context: the owner's clicks still pending, a missing button watcher, a broken `.claude/monitor.json`, and one health line when `logs/hooks.log` has error lines this session was not told yet: how many, and the newest one, masked and cut to 200 characters. Each line is told once per session (the read position is kept in `hook-nudges.json`), only the new bytes are read, and a session's first prompt counts only the last 10 minutes |
+| `UserPromptSubmit` | all | Saves the time of the owner's message, never its text (`owner-seen.json`). Adds to the coordinator's context: the owner's clicks still pending, a missing button watcher, a broken `.claude/monitor.json`, and one health line when `logs/hooks.log` has error lines this session was not told yet: how many, and the newest one, masked and cut to 200 characters. Each line is told once per session (the read position is kept in `hook-nudges.json`), only the new bytes are read, and a session's first prompt counts only the last 10 minutes |
 | `PreToolUse` | `Bash` | The kill guard ([section 7](#7-the-janitor-and-the-kill-guard)). The hook script only starts when the command text contains `kill` or `fuser` |
 | `PreToolUse` | `Bash` | The checkout guard ([section 7](#7-the-janitor-and-the-kill-guard)). The script only starts when the command text contains `checkout`, `switch`, `reset`, `merge`, `rebase` or `pull` |
 | `PostToolUse` | `TaskStop\|SubagentHandback` | Closes the row of an agent that was stopped or handed its report back |
@@ -513,6 +534,7 @@ Default: `<project>/.monitor/state`. Everything is JSON or JSON lines. Files tha
 | `hook-launches.json` | Hooks | Launches waiting to be matched to an agent id: description, type, model, task. Short-lived |
 | `feed.jsonl` | `agentdesk feed`, `monitor_feed`, the janitor, the state guard | One update per line: id, time, kind, reference, text |
 | `requests.jsonl` | The server (clicks), `card request-close` | One line per click and one per status change: id, type, target, choice, note, status, message |
+| `owner-seen.json` | Hooks | The time of the owner's last message, without its text |
 | `user-actions.json` | `card action-open` / `action-done` | Step and question cards: id, title, detail, command, risk, status (`open`, `done`, `skipped`), `closedBy` (`owner` when your click closed it), times |
 | `details.json` | `card decision` / `details` | Explanations for decisions, tasks and drafts: summary, options, recommendation |
 | `deferred-decisions.json`, `deferred-user-actions.json`, `deferred-tasks.json` | The server | Ids you parked with Defer |
@@ -608,7 +630,7 @@ Problems met in real use, with their fixes, are in [KNOWN-ISSUES.md](KNOWN-ISSUE
 
 **Does it work with other agent tools?** No. Claude Code only.
 
-**Does it send my code or prompts anywhere?** No. Its only regular network use is a `ping` to 1.1.1.1 for the connection icon, which carries no project data (`"net": false` turns it off). See the [README](../README.md#security-and-privacy).
+**Does it send my code or prompts anywhere?** No. Its only regular network use is a `ping` to 1.1.1.1 for the connection icon, which carries no project data (`"net": false` turns it off). See the [README](../README.md#privacy-and-safety).
 
 **How do I get the light page?** There is no switch. The page follows the Claude desktop app's Theme setting when it is open in the app's browser pane, and the system's light or dark setting in an ordinary browser.
 

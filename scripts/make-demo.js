@@ -73,6 +73,9 @@ json(state('agents.json'), Object.fromEntries([
   agent('exec-task-39-778899', 'executor', 'done', 'TASK-39', pick('Lazy-loads the hero image', 'تحميل مؤجل لصورة الواجهة'), 'sonnet', 6 * HOUR, 5 * HOUR),
 ].map((row) => [row.id, row])));
 
+// the owner last wrote four hours ago: "Finished since your last message" has something to show
+json(state('owner-seen.json'), { at: iso(4 * HOUR) });
+
 const feed = [
   [2 * MIN, 'info', 'TASK-41', pick('TASK-41: the category filter works for the first page of results; pagination next', 'TASK-41: تصفية الأقسام تعمل في الصفحة الأولى من النتائج، والتالي ترقيم الصفحات')],
   [6 * MIN, 'info', 'TASK-42', pick('TASK-42 is with the reviewer', 'TASK-42 لدى المراجع الآن')],
