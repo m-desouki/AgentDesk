@@ -33,6 +33,7 @@ const { describePreflight, ensureNodeModules } = require('./lib/gate-preflight')
 const gateSafety = require('./lib/gate-safety');
 const { gitProblem } = require('./lib/system-tools');
 const { cliCommand } = require('./lib/cli-command');
+const { readPlainFile } = require('./lib/project-file');
 
 const config = require('./lib/config').loadConfigOrExit('gate');
 const STATE = config.stateDir;
@@ -86,7 +87,7 @@ const readCheckout = () => {
   let clean = false;
   try { clean = execFileSync('git', ['status', '--porcelain', '--untracked-files=all'], { cwd: target, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() === ''; } catch { clean = false; }
   let scripts = {};
-  try { scripts = JSON.parse(fs.readFileSync(path.join(target, 'package.json'), 'utf8')).scripts || {}; } catch {}
+  try { scripts = JSON.parse(readPlainFile(path.join(target, 'package.json'))).scripts || {}; } catch {}
   const requested = config.gate.lanes[requestedLane];
   const laneUnavailable = !requested || (requested.requiresScript && !scripts[requested.requiresScript]);
   const lane = laneUnavailable ? 'full' : requestedLane;

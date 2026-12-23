@@ -1054,3 +1054,86 @@ test('an Arabic order word that is also a noun is an order only when what follow
   for (const line of orders) assert.equal(stepBlocked(project, line)?.decision, 'block', line);
   for (const line of news) assert.equal(stepBlocked(project, line), null, line);
 });
+
+test('how to get AgentDesk back with its own commands is information, not an ask or a step', () => {
+  const quiet = [
+    'لو عايز ترجّعها شغّل /agentdesk:start', 'لو عايز ترجّعها شغّل `/agentdesk:start`.', 'لو عايز ترجّعها، شغّل /agentdesk:start من تاني.', 'وقفت المونيتور؛ ولو حبيت ترجّعه اكتب /agentdesk:start',
+    'شغّل /agentdesk:start لو عايز ترجّعها.', '- إذا أردت إعادتها، استخدم **/agentdesk:start**.', 'لو عايز تتأكد شغّل /agentdesk:status.',
+    'If you want it back, run /agentdesk:start.', 'If you want it back run `/agentdesk:start`', "If you'd like it back, just run /agentdesk:start again.",
+    'Run /agentdesk:start if you want it back.', 'I stopped it; if you want it back run /agentdesk:start.', 'The page is off (if you want it back run /agentdesk:start).',
+    'If you want it off again, type /agentdesk:stop.', '- Run /agentdesk:status if you want to check.', 'If you want a page here, run /agentdesk:init!',
+  ];
+  for (const line of quiet) {
+    assert.equal(stopWith(stepProject(), `The monitor is stopped.\n${line}`), null, line);
+    assert.equal(stopWith(stepProject(), `The monitor is stopped.\r\n${line}\r\nThe config is unchanged.`), null, line);
+  }
+});
+
+test('a real ask or question beside the way back is still caught', () => {
+  for (const line of ['لو عايز ترجّعها شغّل /agentdesk:start.', 'If you want it back run /agentdesk:start.']) {
+    const question = stopWith(stepProject(), `The monitor is stopped.\n${line}\nتحب أنشر دلوقتي؟`);
+    assert.match(question.reason, /asks the owner a question \("تحب أنشر دلوقتي؟"\)/);
+    assert.doesNotMatch(question.reason, /agentdesk:start/);
+    const ask = stopWith(stepProject(), `${line} The release needs your decision.`);
+    assert.match(ask.reason, /The release needs your decision/);
+    assert.doesNotMatch(ask.reason, /agentdesk:start/);
+    assert.match(stopWith(stepProject(), `${line}\nOpen the settings page.`).reason, /Open the settings page/);
+  }
+  const caught = [
+    'Run /agentdesk:start.', 'شغّل /agentdesk:start', 'If you want it back run /agentdesk:start and approve the release.', 'Run /agentdesk:start if you want it back and then open the settings.',
+    'لو عايز أنا أنشر النسخة، شغّل /agentdesk:start', 'If you want me to publish it run /agentdesk:start.', 'لو عايز ترجّعها شغّل /agentdesk:start وابعتلي رأيك، محتاج موافقتك.',
+    "If you'd like, I can run /agentdesk:start.", 'لو عايز أشغّلها تاني قولي.', 'If you want it back run npm start.', 'If you want it back run /agentdesk:start and /other:deploy.',
+  ];
+  for (const line of caught) assert.equal(stopWith(stepProject(), `The monitor is stopped.\n${line}`)?.decision, 'block', line);
+  assert.match(stopWith(stepProject(), 'لو عايز ترجّعها شغّل /agentdesk:start؟').reason, /asks the owner a question/);
+});
+
+test('"none of them is waiting for you" asks for nothing, even with a subject between the negation and the verb', () => {
+  const quiet = [
+    '**ولا واحدة فيهم مستنية حاجة منك دلوقتي.**', 'ولا مهمة مستنياك.', 'مفيش ولا كارت مستني قرارك.', 'ومفيش كارت لسه محتاج موافقتك.', '- ولا واحدة منهم محتاجة موافقتك.', 'ولا حاجة من دول مستنية ردك.',
+    'ولا واحدة من التلاتة مستنية قرارك.', 'مفيش أي كارت مستني قرارك.',
+    'None of them is waiting for you.', '**None of the three tasks is waiting on you now.**', '- None of them needs your decision.', 'No card is pending your approval.', 'Neither of them is awaiting your answer.',
+  ];
+  for (const line of quiet) assert.equal(stopWith(stepProject(), `${line}\n- the chart is being built\n- the list is in review`), null, line);
+  const asks = [
+    'ولا واحدة خلصت، ومستني قرارك في النشر.', 'ولا واحدة خلصت ومستني قرارك في النشر.', 'ولا واحدة فيهم مستنية حاجة منك ومحتاج موافقتك على النشر.',
+    'ولا واحدة فيهم مستنية حاجة منك دلوقتي.\nمستني قرارك في النشر.', 'None of them is finished and the release is waiting for your approval.',
+    'None of them is waiting for you. The release needs your decision.', 'None of the tests failed, so it is waiting for your approval.',
+  ];
+  for (const ask of asks) assert.equal(stopWith(stepProject(), ask)?.decision, 'block', ask);
+});
+
+test('a denial does not cover an ask joined to it with "and"', () => {
+  const asks = [
+    'مفيش حاجة مطلوبة منك ومحتاج موافقتك على النشر', 'مفيش حاجة مطلوبة منك دلوقتي والنشر مستني موافقتك.', 'مفيش حاجة مطلوبة منك ولكن محتاج موافقتك.', 'مفيش حاجة مطلوبة منك بس محتاج موافقتك.',
+    'مفيش حاجة مطلوبة منك لكن محتاج موافقتك.', 'مفيش حاجة مطلوبة منك، ومحتاج موافقتك.', 'مفيش حاجة مطلوبة منك وانا مستني قرارك.',
+    'Nothing is needed from you now and the release is waiting for your approval.', 'Nothing is needed from you and I need your decision.', 'Nothing is needed from you but the release is waiting for your approval.',
+    'Nothing is needed from you, and the release needs your approval.', 'Nothing is waiting for you and the release needs a decision from you.',
+  ];
+  for (const ask of asks) assert.equal(stopWith(stepProject(), ask)?.decision, 'block', ask);
+  const quiet = [
+    'مفيش حاجة مطلوبة منك والتحديث وصل لوحده', 'مفيش حاجة مطلوبة منك ومش محتاج موافقتك.', 'مفيش حاجة مطلوبة منك ولا محتاج موافقتك.', 'مفيش حاجة مطلوبة منك والنشر مش مستني موافقتك.',
+    'Nothing is needed from you and the tests are waiting for the server.', 'Nothing is needed from you and nothing is waiting for your approval.', 'Nothing is needed from you and none of it needs your approval.',
+    'Nothing is needed from you and it never needs your approval.', 'Nothing is needed from you and the release isn\'t waiting for your approval.',
+  ];
+  for (const line of quiet) assert.equal(stopWith(stepProject(), `All good.\n${line}`), null, line);
+});
+
+test('a how-to that goes on to the owner\'s own approval is still an offer', () => {
+  const asks = [
+    'If you want it back, run /agentdesk:start and approve the release.', 'If you want it back, run /agentdesk:start, then approve the release.', 'If you want it back, run /agentdesk:start but approve the release first.',
+    'If you want it back, set FLAG=1 and approve the publish.', 'If you want the new page, run the build, and sign off on the plan.', 'لو عايز الصفحة الجديدة، استخدم الأمر ده ووافق على النشر.',
+  ];
+  for (const ask of asks) assert.equal(stopWith(stepProject(), ask)?.decision, 'block', ask);
+  const quiet = [
+    'If you want it back, run /agentdesk:start and approve the sandbox prompt.', 'If you want it back, run /agentdesk:start and approve the push request.',
+    'If you want the old behaviour, set FLAG=1 and restart.', 'If you want to check, run the tests and read the plan.',
+  ];
+  for (const line of quiet) assert.equal(stopWith(stepProject(), `All good.\n${line}`), null, line);
+});
+
+test('long lines beside the way back are read fast', () => {
+  const started = performance.now();
+  stopWith(stepProject(), `${'if you want '.repeat(20000)}/agentdesk:start\n${' '.repeat(200000)}x\n${'. if you want it '.repeat(5000)}`);
+  assert.ok(performance.now() - started < 3000);
+});

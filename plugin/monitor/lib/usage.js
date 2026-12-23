@@ -20,6 +20,7 @@ const { envValue } = require('./env-names');
 const { cliCommand } = require('./cli-command');
 const { writeJsonAtomic } = require('./safe-write');
 const { withFileLock } = require('./file-lock');
+const { readPlainFile } = require('./project-file');
 
 const INDEX_NAME = 'usage.json';
 const SEEN_NAME = 'usage-seen.txt';
@@ -223,7 +224,7 @@ const PRICE_FIELDS = { input: 'input_cost_per_token', output: 'output_cost_per_t
 const readPrices = (file) => {
   if (!file) return null;
   let raw;
-  try { raw = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
+  try { raw = JSON.parse(readPlainFile(file)); } catch { return null; }
   const prices = {};
   for (const [model, entry] of Object.entries(raw && typeof raw === 'object' ? raw : {})) {
     if (!entry || typeof entry !== 'object') continue;

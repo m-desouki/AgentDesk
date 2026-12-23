@@ -75,7 +75,8 @@ const liveRows = (rows) => (rows || []).filter((row) => row && (row.state === 'r
 const spread = (stage) => (stage.running ? RUNNING_SPREAD : FIXED_SPREAD);
 
 const computeEta = ({ rows, durations, timing, now = Date.now(), load, highLoad = DEFAULT_HIGH_LOAD } = {}) => {
-  const live = liveRows(rows);
+  // a planner or a researcher shown on a row (`aside`) runs no step: the task is timed as waiting at it
+  const live = liveRows((rows || []).map((row) => (row && row.aside ? { ...row, state: 'wait', agent: null, since: '' } : row)));
   if (!live.length) return { idle: true };
   const chains = live.map((row) => ({ id: row.id, step: Number(row.step) || 0, local: !!row.local, stages: stageList(row, durations, now) }));
   const shipped = chains.filter((c) => !c.local); // only these go through the MAIN gate and the deploy

@@ -136,10 +136,23 @@ test('server: status, archive and hand edits of main hold against newer worktree
   }, { files: Object.fromEntries(ids.map((id) => [nameOf(id), file(id)])) });
   assert.deepEqual(state.tasks.map((entry) => `${entry.id} ${entry.status} ${entry.acDone}/${entry.acTotal}`).sort(), ['TASK-1 In Progress 1/2', 'TASK-3 Done 0/2', 'TASK-5 To Do 1/2', 'TASK-6 To Do 0/2']);
   assert.equal(task('TASK-5').title, 'Edited by hand');
-  assert.deepEqual(state.archivedTasks.map((entry) => entry.id), ['TASK-2']);
+  assert.deepEqual(state.archivedTasks.map((entry) => entry.id).sort(), ['TASK-2', 'TASK-4']);
   const one = await get('/api/item/TASK-1');
   assert.deepEqual([one.status, one.notes, one.acceptanceCriteria.map((item) => item.done)], ['In Progress', 'Built.', [true, false]], 'the drawer says what the list says');
   assert.deepEqual([(await get('/api/item/TASK-2')).archived, (await get('/api/item/TASK-4')).archived], [true, false]);
+});
+
+test('server: finished tasks that Backlog.md 2 keeps in completed/ are in the archived list, each task once and newest first', async (t) => {
+  const { state } = await serve(t, ({ root }) => {
+    const at = (folder, id, options) => put(root, `backlog/${folder}/${id.toLowerCase()} - Work.md`, file(id, options));
+    at('archive/tasks', 'TASK-1', { updated: '2026-11-21 10:00' });
+    at('completed', 'TASK-2', { status: 'Done', updated: '2026-11-21T09:00:00Z' }); // version 2 writes the time this way
+    at('archive/tasks', 'TASK-3', { title: 'Before the upgrade' });
+    at('completed', 'TASK-3', { status: 'Done', title: 'After the upgrade' });
+    at('completed', 'TASK-4', { status: 'Done' }); // its number was given to a later task, which is on the board
+  }, { withGit: false, files: { [nameOf('TASK-4')]: file('TASK-4', { updated: LATE }) } });
+  assert.deepEqual(state.archivedTasks.map(({ id, title }) => `${id} ${title}`), ['TASK-1 Work TASK-1', 'TASK-2 Work TASK-2', 'TASK-3 After the upgrade']);
+  assert.deepEqual(state.tasks.map(({ id }) => id), ['TASK-4']);
 });
 
 test('server: a backlog that git ignores, with an old copy and a later one in the worktrees', async (t) => {

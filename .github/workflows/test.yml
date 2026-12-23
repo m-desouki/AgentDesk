@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   test:
-    name: ${{ matrix.os }}, Node ${{ matrix.node }}
+    name: ${{ matrix.os }}, Node ${{ matrix.node }}${{ matrix.backlog && format(', Backlog.md {0}', matrix.backlog) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
@@ -24,6 +24,11 @@ jobs:
         os: [ubuntu-latest, macos-latest]
         # 20 is the lowest version package.json supports; lts/* is the current long-term support release
         node: ['20', 'lts/*']
+        # No backlog command in these four. The two jobs below install it, one for each version the guides name as tested.
+        backlog: ['']
+        include:
+          - { os: ubuntu-latest, node: 'lts/*', backlog: 1.55.3 }
+          - { os: ubuntu-latest, node: 'lts/*', backlog: 2.0.5 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,5 +37,17 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
           package-manager-cache: false
-      # nothing to install: there are no dependencies. A test whose tool is missing here is skipped and names it.
+      # There are no dependencies to install. A test whose tool is missing is skipped and names it.
+      # Two jobs install the backlog command (test tooling, not a dependency of the plugin) so that its tests run somewhere.
+      # Exact version, and no install scripts; the check fails the job if the command does not start or is another version.
+      - name: Install the backlog command
+        if: matrix.backlog
+        run: |
+          npm install --global --ignore-scripts "backlog.md@$BACKLOG_VERSION"
+          test "$(backlog --version)" = "$BACKLOG_VERSION"
+        env:
+          BACKLOG_VERSION: ${{ matrix.backlog }}
       - run: npm test
+        env:
+          # where the command was installed its tests may not be skipped; empty elsewhere
+          REQUIRE_BACKLOG_CLI: ${{ matrix.backlog && '1' || '' }}

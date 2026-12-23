@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { spawn, spawnSync } = require('child_process');
-const { CLI_FILE, PLUGIN_DIR, tmpDir, makeProject, runScript, projectEnv } = require('./helpers');
+const { CLI_FILE, PLUGIN_DIR, tmpDir, makeProject, runScript, projectEnv, needsBacklogCli } = require('./helpers');
 
 const feedOf = (project) => fs.readFileSync(path.join(project.stateDir, 'feed.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
 
@@ -36,11 +36,10 @@ test('L7 card: a decision title that starts with a dash is refused before the ba
   assert.match(result.stderr, /cannot start with "-"/);
 });
 
-const hasBacklogCli = spawnSync('backlog', ['--version'], { encoding: 'utf8' }).status === 0;
-test('card suggestion-start: the draft becomes a task in one step and is gone from the drafts', { skip: hasBacklogCli ? false : 'the backlog CLI is not installed' }, () => {
+test('card suggestion-start: the draft becomes a task in one step and is gone from the drafts', needsBacklogCli(), () => {
   const project = makeProject({ withGit: true });
   const backlog = (...args) => spawnSync('backlog', args, { cwd: project.root, encoding: 'utf8', env: projectEnv(project) });
-  assert.equal(backlog('init', 'demo', '--defaults', '--integration-mode', 'none', '--auto-open-browser', 'false', '--check-branches', 'false', '--include-remote', 'false').status, 0);
+  assert.equal(backlog('init', 'demo', '--defaults', '--auto-open-browser', 'false', '--check-branches', 'false', '--include-remote', 'false').status, 0);
   backlog('task', 'create', 'older work');
   backlog('draft', 'create', 'first idea', '-l', 'suggestion');
   backlog('draft', 'create', 'second idea', '-l', 'suggestion');

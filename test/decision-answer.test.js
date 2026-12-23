@@ -5,8 +5,8 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const { spawnSync } = require('child_process');
-const { makeProject, pageCookie, projectEnv, runScript, startScript, waitFor, withCardFp } = require('./helpers');
-const { answeredStatus, decisionFacts, isClosedStatus } = require('../plugin/monitor/lib/decisions');
+const { makeProject, pageCookie, projectEnv, runScript, startScript, tmpDir, waitFor, withCardFp, needsBacklogCli } = require('./helpers');
+const { answeredStatus, decisionFacts, decisionFiles, isClosedStatus, plainAnswerArgs } = require('../plugin/monitor/lib/decisions');
 const { parseFrontmatter } = require('../plugin/monitor/lib/frontmatter');
 const { cardsOf } = require('../plugin/monitor/lib/question-cards');
 const { loadConfig } = require('../plugin/monitor/lib/config');
@@ -65,13 +65,13 @@ test('a status or title the CLI quoted or folded reads as it was chosen, for the
   assert.deepEqual(cardsOf(loadConfig({ cwd: project.root, env: {} })).filter((card) => card.open), [], 'no hook takes one for an open question');
 });
 
-const hasBacklogCli = spawnSync('backlog', ['--version'], { encoding: 'utf8' }).status === 0;
-const NEEDS_CLI = { skip: hasBacklogCli ? false : 'the backlog CLI is not installed' };
+const NEEDS_CLI = needsBacklogCli();
+const BACKLOG_MAJOR = Number.parseInt(spawnSync('backlog', ['--version'], { encoding: 'utf8' }).stdout, 10);
 // A project with one decision made by the real CLI; start() runs its server.
 const setUp = (t) => {
   const project = makeProject({ withGit: true });
   const backlog = (...args) => spawnSync('backlog', args, { cwd: project.root, encoding: 'utf8', env: projectEnv(project) });
-  assert.equal(backlog('init', 'demo', '--defaults', '--integration-mode', 'none', '--auto-open-browser', 'false', '--check-branches', 'false', '--include-remote', 'false').status, 0);
+  assert.equal(backlog('init', 'demo', '--defaults', '--auto-open-browser', 'false', '--check-branches', 'false', '--include-remote', 'false').status, 0);
   const created = runScript(project, 'card.js', ['decision', JSON.stringify({ title: 'Which colour', summary: 's', options: [{ label: 'Blue: "dark" #1' }, { label: 'Green' }] })]);
   assert.equal(created.status, 0, created.stderr);
   const dir = path.join(project.root, 'backlog', 'decisions');
@@ -99,10 +99,14 @@ test('a click writes the option into the decision, and nothing else in its file 
   await start();
   await click();
   const after = fs.readFileSync(file, 'utf8');
-  assert.match(after, /^status: .*accepted: Blue: "dark" #1.*$/m);
-  assert.equal(after.replace(/^status: .*$/m, ''), before.replace(/^status: .*$/m, ''));
+  // Backlog.md 2 notes the change's time, and takes no words after the status: there the option is the text of the Decision section
+  const rest = (text) => text.replace(/^(status|updated_date): .*\n/gm, '').replace('BEGIN -->\nBlue: "dark" #1\n', 'BEGIN -->\n');
+  const inStatus = BACKLOG_MAJOR < 2;
+  assert.match(after, inStatus ? /^status: .*accepted: Blue: "dark" #1.*$/m : /^status: accepted$/m);
+  assert.equal(after.includes('<!-- SECTION:DECISION:BEGIN -->\nBlue: "dark" #1\n<!-- SECTION:DECISION:END -->'), !inStatus);
+  assert.equal(rest(after), rest(before));
   const { open, status } = await decision();
-  assert.deepEqual([open, status], [false, 'accepted: Blue: "dark" #1']);
+  assert.deepEqual([open, status], [false, inStatus ? 'accepted: Blue: "dark" #1' : 'accepted']);
 });
 
 test('an old click never answers a new decision with the same id, and a real click on it does, whatever its date says', NEEDS_CLI, async (t) => {
@@ -119,7 +123,159 @@ test('an old click never answers a new decision with the same id, and a real cli
   assert.equal(fs.readFileSync(file, 'utf8'), before);
   assert.equal((await click()).decisionDate, '2099-01-01 10:00');
   assert.equal((await decision()).open, false);
-  assert.match(fs.readFileSync(file, 'utf8'), /^status: .*accepted: Blue/m);
+  assert.match(fs.readFileSync(file, 'utf8'), /^status: .*accepted/m);
+  assert.match(fs.readFileSync(file, 'utf8'), /Blue: "dark" #1/);
+});
+
+// ---- Backlog.md 2, without the command: its file names carry no id, and a decision status is one of four words -------------------------
+const madeByVersion2 = (id, title, { status = 'proposed', decided = '' } = {}) => `---\nid: ${id}\ntitle: ${title}\ndate: '2026-01-01T10:00:00Z'\nstatus: ${status}\n---\n## Context\n\n<!-- SECTION:CONTEXT:BEGIN -->\n<!-- SECTION:CONTEXT:END -->\n\n## Decision\n\n<!-- SECTION:DECISION:BEGIN -->\n${decided}<!-- SECTION:DECISION:END -->\n`;
+const projectVersion2 = (t, files) => {
+  const project = makeProject({ files: Object.fromEntries(Object.entries(files).map(([name, text]) => [path.join('backlog', 'decisions', name), text])) });
+  const bin = tmpDir('fake-backlog-');
+  t.after(() => fs.rmSync(bin, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(bin, 'backlog'), `#!/bin/sh\nexec "${process.execPath}" "${path.join(__dirname, 'support', 'fake-backlog.js')}" "$@"\n`, { mode: 0o755 });
+  const env = { PATH: `${bin}${path.delimiter}${process.env.PATH}`, FAKE_BACKLOG_DIR: bin, FAKE_BACKLOG_MAJOR: '2' };
+  fs.mkdirSync(project.stateDir, { recursive: true });
+  fs.writeFileSync(path.join(project.stateDir, 'details.json'), JSON.stringify({ 'decision-1': { summary: 's', options: [{ label: '- Blue: dark' }, { label: 'Green' }] } }));
+  return { project, env, textOf: (name) => fs.readFileSync(path.join(project.root, 'backlog', 'decisions', name), 'utf8') };
+};
+const serveVersion2 = async (t, files) => {
+  const { project, env, textOf } = projectVersion2(t, files);
+  const base = `http://127.0.0.1:${JSON.parse(fs.readFileSync(project.configFile, 'utf8')).port}`;
+  const get = async (where) => (await fetch(`${base}${where}`)).json();
+  const server = startScript(project, 'server.js', [], { env });
+  t.after(async () => { server.child.kill('SIGTERM'); await server.exited; });
+  await waitFor(async () => { try { return (await get('/api/state')).decisions.length; } catch { return false; } }, { what: 'the server', timeoutMs: 15000 });
+  const click = async (note) => fetch(`${base}/api/action`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: base, 'X-AgentDesk': '1', Cookie: await pageCookie(base) }, body: JSON.stringify(await withCardFp(base, { type: 'decide', target: 'decision-1', choice: 'accepted', note })) });
+  return { get, click, textOf };
+};
+
+test('Backlog.md 2: a click on an option closes the decision and writes the option into its Decision section', async (t) => {
+  const other = madeByVersion2('decision-2', 'Another');
+  const { get, click, textOf } = await serveVersion2(t, { 'decision-2-follow-up.md': madeByVersion2('decision-1', 'decision-2 follow up'), 'Another.md': other });
+  const item = await get('/api/item/decision-1');
+  assert.equal(item.title, 'decision-2 follow up', 'the card opens: its file is found by the id inside it');
+  assert.doesNotMatch(item.body, /SECTION/, 'the markers are not text');
+  const answer = await click('- Blue: dark');
+  assert.equal(answer.status, 200, await answer.clone().text());
+  assert.equal((await answer.json()).decisionDate, '2026-01-01T10:00:00Z');
+  assert.match(textOf('decision-2-follow-up.md'), /^status: accepted$[\s\S]*DECISION:BEGIN -->\n- Blue: dark\n<!--/m);
+  assert.equal(textOf('Another.md'), other);
+  const state = await get('/api/state');
+  assert.deepEqual(state.decisions.map((d) => [d.id, d.open]).sort(), [['decision-1', false], ['decision-2', true]]);
+});
+
+test('Backlog.md 2: closing the request writes the answer the click could not', (t) => {
+  const { project, env, textOf } = projectVersion2(t, { 'Pick.md': madeByVersion2('decision-1', 'Pick', { decided: 'Agreed before.\n' }) });
+  const id = 'aaaaaaaaaaaaaaaa';
+  fs.writeFileSync(path.join(project.stateDir, 'requests.jsonl'), `${JSON.stringify({ id, type: 'decide', target: 'decision-1', choice: 'accepted', note: 'Green', status: 'pending', createdAt: '2026-01-02T10:00:00.000Z' })}\n`);
+  const closed = runScript(project, 'card.js', ['request-close', JSON.stringify({ id, status: 'done' })], { env });
+  assert.equal(closed.status, 0, closed.stderr);
+  assert.match(closed.stdout, /decision-1 was still "proposed" and is now accepted/);
+  assert.match(textOf('Pick.md'), /^status: accepted$[\s\S]*DECISION:BEGIN -->\nAgreed before\.\n\nGreen\n<!--/m);
+});
+
+test('Backlog.md 2: the option never replaces text that is already in the decision', () => {
+  const project = makeProject();
+  const backlogDir = path.join(project.root, 'backlog');
+  fs.mkdirSync(path.join(backlogDir, 'decisions'), { recursive: true });
+  const argsFor = (body, status = 'accepted: Blue: dark') => {
+    fs.writeFileSync(path.join(backlogDir, 'decisions', 'Pick.md'), `---\nid: decision-1\ntitle: Pick\nstatus: proposed\n---\n${body}`);
+    return plainAnswerArgs(backlogDir, 'decision-1', status).slice(3);
+  };
+  const marked = (text) => `## Decision\n\n<!-- SECTION:DECISION:BEGIN -->\n${text}<!-- SECTION:DECISION:END -->\n`;
+  const write = (text) => ['-s', 'accepted', `--decision=${text}`];
+  assert.deepEqual(argsFor(marked('')), write('Blue: dark'));
+  assert.deepEqual(argsFor(marked('By hand.\n')), write('By hand.\n\nBlue: dark'));
+  assert.deepEqual(argsFor(marked('By hand.\n\nBlue: dark\n')), ['-s', 'accepted'], 'said once');
+  assert.deepEqual(argsFor('## Context\n\n## Decision\n\n## Consequences\n'), write('Blue: dark'), 'an empty section of version 1');
+  assert.deepEqual(argsFor('## Context\n'), write('Blue: dark'));
+  assert.deepEqual(argsFor('## Decision\n\nBy hand.\n\n## Consequences\n'), ['-s', 'accepted'], 'nothing says where this text ends');
+  assert.deepEqual(argsFor('## Decision\n\n## Decision\n'), ['-s', 'accepted']);
+  assert.deepEqual(argsFor(marked(''), 'accepted'), ['-s', 'accepted']);
+});
+
+const [BEGIN, END] = ['<!-- SECTION:DECISION:BEGIN -->', '<!-- SECTION:DECISION:END -->'];
+const markerArgs = () => {
+  const project = makeProject();
+  const backlogDir = path.join(project.root, 'backlog');
+  fs.mkdirSync(path.join(backlogDir, 'decisions'), { recursive: true });
+  return (title, body, status = 'accepted: Blue') => {
+    fs.writeFileSync(path.join(backlogDir, 'decisions', 'Pick.md'), `---\nid: decision-1\ntitle: ${title}\nstatus: proposed\n---\n${body}`);
+    return plainAnswerArgs(backlogDir, 'decision-1', status).slice(3);
+  };
+};
+test('Backlog.md 2: a section marker counts only as a whole line of the body', async (t) => {
+  const argsFor = markerArgs();
+  const section = (text) => `## Decision\n\n${BEGIN}\n${text}${END}\n`;
+  await t.test('in the title it is text', () => assert.deepEqual(argsFor(`About ${BEGIN} here`, section('')), ['-s', 'accepted', '--decision=Blue']));
+  await t.test('an option with a marker in it keeps its tail', () => assert.deepEqual(argsFor('Pick', section(`Keep ${END} whole\n`)), ['-s', 'accepted', `--decision=Keep ${END} whole\n\nBlue`]));
+  await t.test('the command refuses a text that is a marker line: only the status is written', () => assert.deepEqual(argsFor('Pick', section(''), `accepted: ${END}`), ['-s', 'accepted']));
+});
+
+test('Backlog.md 2: many markers with no end take no time', () => {
+  const argsFor = markerArgs();
+  const startedAt = Date.now();
+  argsFor('Pick', `${BEGIN}`.repeat(30000));
+  argsFor('Pick', `${BEGIN}\n`.repeat(30000));
+  assert.ok(Date.now() - startedAt < 1000);
+});
+
+test('only a plain file of up to 1 MB that is in the folder is read for a decision, and only when it changed', (t) => {
+  const outside = tmpDir('outside-');
+  const dir = path.join(tmpDir('decisions-'), 'decisions');
+  t.after(() => { for (const each of [outside, path.dirname(dir)]) fs.rmSync(each, { recursive: true, force: true }); });
+  fs.mkdirSync(dir);
+  const decision = (id, more = '') => `---\nid: ${id}\nstatus: proposed\n---\n${more}`;
+  const put = (name, text) => fs.writeFileSync(path.join(dir, name), text);
+  fs.writeFileSync(path.join(outside, 'secret.md'), decision('decision-2'));
+  fs.symlinkSync(path.join(outside, 'secret.md'), path.join(dir, 'decision-2 - Out.md'));
+  put('decision-3 - Big.md', decision('decision-3', 'x'.repeat(1024 * 1024)));
+  put('Largest.md', decision('decision-4').padEnd(1024 * 1024, 'x'));
+  put('Plain.md', decision('decision-1'));
+  fs.symlinkSync('Plain.md', path.join(dir, 'decision-1 - Link inside.md'));
+  assert.deepEqual([...decisionFiles(dir).keys()].sort(), ['decision-1', 'decision-4']);
+  assert.equal(decisionFacts(path.dirname(dir), 'decision-2'), null);
+  const read = t.mock.method(fs, 'readFileSync');
+  put('New.md', decision('decision-5'));
+  assert.equal(decisionFiles(dir).get('decision-5'), 'New.md');
+  assert.deepEqual(read.mock.calls.map((call) => path.basename(call.arguments[0])), ['New.md'], 'the others did not change');
+});
+
+test('the server answers with a device, a pipe, a huge file and a link out of the project in its backlog folders', { skip: process.platform === 'win32' }, async (t) => {
+  const project = makeProject({ files: { 'backlog/decisions/Pick.md': madeByVersion2('decision-1', 'Pick'), 'backlog/completed/task-1 - Done.md': '---\nid: TASK-1\ntitle: Finished\nstatus: Done\n---\n' } });
+  const outside = path.join(tmpDir('outside-'), 'secret.md');
+  fs.writeFileSync(outside, '---\nid: TASK-9\ntitle: Not of this project\nstatus: Done\n---\n');
+  const at = (name) => { const file = path.join(project.root, 'backlog', name); fs.mkdirSync(path.dirname(file), { recursive: true }); return file; };
+  fs.symlinkSync('/dev/zero', at('archive/decisions/x.md'));
+  for (const folder of ['decisions', 'archive/decisions', 'completed', 'tasks', 'archive/tasks', 'drafts']) assert.equal(spawnSync('mkfifo', [at(`${folder}/pipe.md`)]).status, 0);
+  fs.symlinkSync(outside, at('completed/task-9 - Out.md'));
+  fs.writeFileSync(at('completed/task-8 - Big.md'), `---\nid: TASK-8\ntitle: Big\nstatus: Done\n---\n${'x'.repeat(1024 * 1024)}`);
+  const base = `http://127.0.0.1:${JSON.parse(fs.readFileSync(project.configFile, 'utf8')).port}`;
+  const get = async (where) => (await fetch(`${base}${where}`, { signal: AbortSignal.timeout(2000) })).json();
+  const server = startScript(project, 'server.js');
+  t.after(async () => { server.child.kill('SIGKILL'); await server.exited; fs.rmSync(path.dirname(outside), { recursive: true, force: true }); }); // a frozen server hears no SIGTERM
+  const answered = (id) => waitFor(async () => { try { const state = await get('/api/state'); return state.decisions.some((each) => each.id === id) && state; } catch { return null; } }, { what: `the server to show ${id}`, timeoutMs: 10000 });
+  const state = await answered('decision-1');
+  assert.deepEqual(state.archivedTasks.map((task) => task.id), ['TASK-1']);
+  const warned = Object.fromEntries(state.stateWarnings.filter((warning) => warning.kind === 'backlogRead').map((warning) => [warning.name.split(path.sep).join('/'), warning.files]));
+  assert.deepEqual(warned, { 'backlog/completed': 3, 'backlog/decisions': 1, 'backlog/tasks': 1, 'backlog/archive/tasks': 1, 'backlog/drafts': 1 });
+  assert.equal((await get('/api/item/decision-1')).title, 'Pick');
+  fs.writeFileSync(at('decisions/Next.md'), madeByVersion2('decision-2', 'Next'));
+  await answered('decision-2');
+});
+
+test('a decision is found by the id in its file; its name counts only when the file says none', () => {
+  const dir = tmpDir('decisions-');
+  const put = (name, text) => fs.writeFileSync(path.join(dir, name), text);
+  assert.deepEqual([...decisionFiles(path.join(dir, 'none'))], []);
+  put('decision-1 - Old.md', '---\nid: decision-1\n---\n');
+  put('decision-3 - Damaged.md', 'no front matter');
+  put('decision-10-ways.md', '---\nid: decision-2\n---\n');
+  put('README.md', 'words');
+  assert.deepEqual([...decisionFiles(dir)].sort(), [['decision-1', 'decision-1 - Old.md'], ['decision-2', 'decision-10-ways.md'], ['decision-3', 'decision-3 - Damaged.md']]);
+  put('New.md', '---\nid: decision-10\n---\n');
+  assert.equal(decisionFiles(dir).get('decision-10'), 'New.md', 'a new file is seen at once');
 });
 
 test('a quoted value folded over several lines loses both quotes; one that never closes stays as written', () => {

@@ -9,6 +9,7 @@
 //   - a reviewer still recorded as working that no caller counts as live (silent) leaves the task waiting at review.
 // Runs are agents.json rows ({ id, updatedAt }) or the page's workers ({ name, lastActivity }). Pure.
 const { isJob } = require('./job-host');
+const { taskRefOf, saysNone } = require('./waiting-on');
 
 const ms = (iso) => Date.parse(String(iso || '')) || 0;
 const endOf = (run) => run.updatedAt || run.lastActivity || '';
@@ -31,6 +32,17 @@ const isFixOwed = (sorted) => {
   return Boolean(settled) && settled.role === 'reviewer' && settled.verdict === 'changes';
 };
 
+// What the coordinator said the task waits on: 'TASK-n', 'none' or ''. One rule for the rows, «Remaining» and «Ready now». It is
+// on the newest build or review, or on a later row that declares a wait of its own: a planner or a researcher started afterwards
+// says nothing about it, a later builder or reviewer that declares none clears it. Background jobs, deploys and helpers say nothing
+// (agent.js --task skips a job's row, 0.2.42).
+const declaredWait = (run) => (run.waitsOnNothing || saysNone(run.waitingOn) ? 'none' : taskRefOf(run.waitingOn));
+const saidWaitOf = (runs) => {
+  const newest = (runs || []).filter((run) => !run.sideOf && !isJob({ kind: run.kind, id: run.id || run.name }) && (movesTask(run) || declaredWait(run)))
+    .sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)))[0];
+  return newest ? declaredWait(newest) : '';
+};
+
 // { run, step, state, since, rereview, fix }: step 0 build, 1 review, 2 task gate; null when no run says where the task stands.
 const stageFromRuns = (runs) => {
   const sorted = stageRuns(runs);
@@ -48,4 +60,4 @@ const stageFromRuns = (runs) => {
   return { run, step, state: run.status === 'failed' ? 'fail' : 'wait', since: endOf(run), rereview: done && own === 0 && isFixAfterReview(sorted), fix };
 };
 
-module.exports = { movesTask, stageRuns, stageFromRuns };
+module.exports = { movesTask, stageRuns, stageFromRuns, saidWaitOf };

@@ -54,19 +54,21 @@ test('«delegate» leaves the card open: the coordinator still has to do the ste
 });
 
 test('a card of a Done task, or of an archived one, is flagged taskDone and STILL counted', async (t) => {
-  const { state } = await boot(t, [card('s-done', { task: 'TASK-7' }), card('s-live', { task: 'TASK-8' }), card('s-gone', { task: 'TASK-9' }), card('s-plain')], {
+  const { state } = await boot(t, [card('s-done', { task: 'TASK-7' }), card('s-live', { task: 'TASK-8' }), card('s-gone', { task: 'TASK-9' }), card('s-put-away', { task: 'TASK-6' }), card('s-plain')], {
     'backlog/tasks/task-7 - Work-7.md': taskFile(7, 'Done'),
     'backlog/tasks/task-8 - Work-8.md': taskFile(8, 'In Progress'),
     'backlog/archive/tasks/task-9 - Work-9.md': taskFile(9, 'To Do'),
+    'backlog/completed/task-6 - Work-6.md': taskFile(6, 'Done'),
   });
   const s = await state();
   const byId = Object.fromEntries(s.userActions.map((u) => [u.id, u]));
   assert.equal(byId['s-done'].taskDone, true);
   assert.equal(byId['s-gone'].taskDone, true);
+  assert.equal(byId['s-put-away'].taskDone, true, 'moved to completed/');
   assert.equal(byId['s-live'].taskDone, undefined);
   assert.equal(byId['s-plain'].taskDone, undefined);
-  assert.equal(s.ownerWaiting.steps, 4, 'Done comes before merge, deploy and the live check: the card still counts');
-  assert.deepEqual(s.ownerWaiting.ids.sort(), ['s-done', 's-gone', 's-live', 's-plain']);
+  assert.equal(s.ownerWaiting.steps, 5, 'Done comes before merge, deploy and the live check: the card still counts');
+  assert.deepEqual(s.ownerWaiting.ids.sort(), ['s-done', 's-gone', 's-live', 's-plain', 's-put-away']);
 });
 
 test('ownerWaiting: a step flagged taskDone, and a question card of a finished task, are still counted', () => {

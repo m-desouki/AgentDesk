@@ -8,10 +8,13 @@
 //               name each other are no wait; what the coordinator said on the task's newest agent row comes first); reason notStarted
 //               ("no prerequisites") only when no open task is named at all, else dep, or cycle (`cycleWith`: the task that names it back);
 //               an agent already ran on it and the status was never moved: ran, runFailed or runStopped, by how its last run ended;
+//               checkFailed: its gate failed and nothing was built or reviewed since (`checkFailed`, server.js); beside dep, cycle or
+//               mockup the row keeps that reason and carries `checkFailed`, and the page says both;
 //               answered: the owner answered its decision card and the coordinator has not acted on it yet;
 //               labelled `mockup`, or `visual` without `mockup-ok`: it waits for a mockup. `waitingMore`: how many other open tasks it
 //               depends on
-//   stalled     In Progress, nobody on it; also a status of the project's own (Blocked, Review): somebody put it there, so it is not "not started"
+//   stalled     In Progress, nobody on it, `waitingOn` the open task it waits on (backlog dependencies not once `ownWorkDone`: past
+//               its gate, or its last run stopped, server.js); also a status of the project's own (Blocked, Review): somebody put it there, so it is not "not started"
 //               merged: its merge is on the main branch and nobody updated its status (`mergedUnclosed`, server.js)
 //   deferred    deferred by the owner, or labelled later, or its decision card was deferred
 // `count` is the listed tasks (the sum of the groups). `owner` is the waiting cards, the hand's own number when the server passes it
@@ -51,9 +54,10 @@ const ownerCards = ({ decisions, userActions, waits }) => {
 
 const dependenciesOf = (task) => (Array.isArray(task.dependencies) ? task.dependencies : String(task.dependencies || '').split(',')).map(taskRefOf).filter(Boolean);
 
-const waitsOfTask = (task, { tasksById, saidByTask }) => {
+// stopped: name only what the coordinator said, no backlog dependency (lib/waiting-on.js).
+const waitsOfTask = (task, { tasksById, saidByTask }, stopped = false) => {
   const id = taskRefOf(task.id);
-  return waitFieldsOf(waitsOf({ row: { id, state: 'wait' }, said: saidByTask.get(id) || '', dependencies: task.dependencies, tasks: tasksById }));
+  return waitFieldsOf(waitsOf({ row: { id, state: 'wait', stopped }, said: saidByTask.get(id) || '', dependencies: task.dependencies, tasks: tasksById }));
 };
 const needsMockup = ({ labels = [] }) => labels.includes('mockup') || (labels.includes('visual') && !labels.includes('mockup-ok'));
 
@@ -80,7 +84,7 @@ const classify = (task, { cardsByTask, awaitsApproval, tasksById, saidByTask }) 
   if (task.mergedUnclosed) return { kind: 'idle', reason: 'merged' };
   // its decision card is not waiting now: answered, or set aside
   if (needsDecision(task) && task.asked) return { kind: 'idle', reason: task.asked === 'answered' ? 'answered' : 'deferred' };
-  if (task.status === 'In Progress') return { kind: 'idle', reason: 'idle' };
+  if (task.status === 'In Progress') return { kind: 'idle', reason: 'idle', ...waitsOfTask(task, { tasksById, saidByTask }, !!task.ownWorkDone) };
   if (isOwnStatus(task)) return { kind: 'idle', reason: 'idle', ...waitsOfTask(task, { tasksById, saidByTask }) };
   return startReason(task, { tasksById, saidByTask });
 };
@@ -138,7 +142,11 @@ const remainingTasks = ({ ownerCount, tasks = [], decisions = [], userActions = 
     .map((task) => {
       const settled = classify(task, context);
       const ran = settled.reason === 'notStarted' && RUN_REASON[lastRunByTask.get(shownId(task.id))];
-      const why = ran ? { ...settled, reason: ran } : settled;
+      const failedCheck = settled.reason === 'notStarted' && task.checkFailed && 'checkFailed';
+      const said = failedCheck || ran;
+      // a wait or a missing mockup keeps its reason, and the failed check is said beside it: neither hides the other
+      const beside = task.status === 'To Do' && task.checkFailed && ['dep', 'mockup', 'cycle'].includes(settled.reason);
+      const why = { ...settled, ...(said ? { reason: said } : {}), ...(beside ? { checkFailed: true } : {}) };
       return { id: shownId(task.id), title: String(task.title || ''), status: shownStatus(task), ...why, group: groupOf(task, why) };
     })
     .sort((a, b) => GROUP_ORDER.indexOf(a.group) - GROUP_ORDER.indexOf(b.group) || byNumber(a.id, b.id));

@@ -41,7 +41,7 @@ agentdesk janitor --claim <pid|simulator udid> [--note "who"]   # record that th
 agentdesk janitor --unclaim <pid|udid>
 ```
 
-It needs `ps` and `lsof`. In a session where the command sandbox blocks them, Claude asks you to approve running it outside the sandbox.
+It needs `ps` and `lsof`. In a session where the command sandbox blocks them, Claude is told to ask to run it outside the sandbox. [You are not always the one who approves](GUIDE.md#the-command-sandbox).
 
 ## What it looks at (read-only inventory)
 `ps`, `lsof` (cwd and listening ports), `xcrun simctl list devices booted`, `adb devices`:

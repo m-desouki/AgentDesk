@@ -175,8 +175,8 @@ test('server rows: the same rule, and the list follows them', async (t) => {
   assert.deepEqual(where(5), [1, 'wait', true], 'fixed after its review');
   assert.deepEqual(where(6), [2, 'wait', false], 'a job ended after the review');
   assert.deepEqual([rows['TASK-7'].waitingOn, rows['TASK-8'].waitingOn], [undefined, 'TASK-3']);
-  assert.deepEqual([9, 10, 11].map(where), [[0, 'wait', false], [2, 'wait', false], [1, 'wait', false]], 'a planner, a researcher and a job build nothing');
-  assert.deepEqual([9, 10, 11].map((n) => [rows[`TASK-${n}`].agent, rows[`TASK-${n}`].also.map((a) => a.id)]), [[null, ['plan-9']], [null, ['research-10']], [null, ['job-11']]], 'still shown under the row');
+  assert.deepEqual([9, 10, 11].map(where), [[0, 'run', false], [2, 'run', false], [1, 'wait', false]], 'a planner, a researcher and a job move no step; the first two run the row');
+  assert.deepEqual([9, 10, 11].map((n) => [rows[`TASK-${n}`].agent?.id || null, (rows[`TASK-${n}`].also || []).map((a) => a.id)]), [['plan-9', []], ['research-10', []], [null, ['job-11']]], 'on the row or under it, never both');
   assert.deepEqual(where(12), [0, 'wait', false], 'the review asked for changes');
   assert.deepEqual(where(13), [1, 'wait', false], 'its reviewer went silent');
   assert.equal(state.workers.find((w) => w.name === 'review-13').status, 'silent');

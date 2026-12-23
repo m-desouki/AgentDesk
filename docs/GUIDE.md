@@ -51,7 +51,7 @@ backlog --version     # optional: 1.55.3 or newer
 | git | Any recent version | 2.56 |
 | System | macOS or Linux. Windows is not supported | Developed on macOS. On Linux: see [what was tried](#12-limits-and-known-issues) |
 | `ps`, `lsof` | On the PATH. macOS has both; some Linux installs, and most container images, need the packages `procps` and `lsof`. BusyBox's own `ps` is not enough | procps 4.0 |
-| Backlog.md | Optional: tasks, decision cards and suggestions. The feed, agents, step cards, gates, janitor and usage work without it | 1.55.3 |
+| Backlog.md | Optional: tasks, decision cards and suggestions. The feed, agents, step cards, gates, janitor and usage work without it | 1.55.3 and 2.0.5 |
 
 AgentDesk itself is light: one small Node.js server, one watcher that wakes up every 30 seconds, and plain files. How strong a machine you need depends on how many agents you run and on your project's own tests.
 
@@ -172,6 +172,8 @@ backlog init
 
 `backlog init` asks a few questions. It creates the `backlog/` folder and, if you choose agent instructions, a file for them such as `AGENTS.md`; with `--defaults` it creates `AGENTS.md` without asking.
 
+**A project that already uses Backlog.md 1.** Version 2 upgrades the project's files at the first `backlog` command, without asking, and a click on the page can be that command. Commit the `backlog/` folder first, then run `backlog task list` yourself. It moves finished tasks from `backlog/archive/tasks/` to `backlog/completed/`, turns a task's `project` into a label, and rewrites its own section in `AGENTS.md` and `CLAUDE.md`. Use one version for a project: 1.55.3 does not find the decisions that version 2 made. Version 2 also has no MCP server any more; AgentDesk never used it.
+
 The project does not have to be a git repository (`backlog init --no-git`): tasks, cards and agents work the same, and only branches, merges and worktrees are missing.
 
 Without Backlog.md everything else still works; the page just has no task lists, and `agentdesk card decision` answers `backlog decision create failed: No Backlog.md project found`.
@@ -228,7 +230,43 @@ Start Claude Code in the project (`claude`, or the desktop app's Code tab). At s
 
 It starts the server if needed and arms the watcher: `agentdesk watch --once` as a background Bash command. It has no time limit; it waits until you click, prints the clicks and exits, and that exit wakes the coordinator. The coordinator picks the requests and runs it again, and arms it again after every context compaction. Clicks made in between are not lost: the next watcher prints them as `OPEN`.
 
-If you use Claude Code's command sandbox, every command is still tried normally first. The sandbox may block `start`, `restart`, `stop`, `gate` and `janitor`, because they need `ps` and `lsof`, and the server has to keep running on a port your browser can reach. `start` then starts nothing and says so, and Claude asks you whether that one command may run outside the sandbox.
+#### The command sandbox
+
+[Claude Code's command sandbox](https://code.claude.com/docs/en/sandbox-setup) is off unless you turn it on. With it on, these need to run outside it:
+
+| Command | Why | If it does not run outside |
+| --- | --- | --- |
+| `start`, `restart` | They need `ps`, `lsof` and `git`, and a server that stays running on a port your browser can reach | Nothing is started or stopped |
+| `stop` | It needs `ps` to find the server | The server may keep running |
+| `gate`, `janitor` | They need `ps` and `lsof` | No test result you can trust; nothing is closed by this run |
+| `status` | Only to check the janitor | The rest of the report is still given |
+| `init` | Only when the sandbox keeps a file from being written | The setup is not finished |
+| `bind`, `unbind` | They write one small file under `~/.agentdesk` | The session's monitor does not change |
+
+**What Claude is told to do.** Run the command inside the sandbox first. If it is blocked, say what was blocked, then ask Claude Code to run that same command outside the sandbox.
+
+**Who approves that request** depends on the permission mode. It is not always you.
+
+| Mode | Who decides |
+| --- | --- |
+| Manual (default), `acceptEdits` | You are asked |
+| `auto` | A classifier decides. You are normally not asked |
+| `plan` | You, the classifier or nobody, depending on your setup ([how plan mode handles commands](https://code.claude.com/docs/en/permission-modes#analyze-before-you-edit-with-plan-mode)) |
+| `dontAsk` | It is denied |
+| `bypassPermissions` | It runs without asking |
+
+A run with `-p` and nothing to answer a prompt is denied when it would need your approval.
+
+**An allow rule can also approve it without asking you.** This includes a "Yes, and don't ask again" you chose earlier. It also includes the plugin's own commands: `/agentdesk:init`, `start`, `status` and `stop` pre-approve the commands they run (`allowed-tools`; `start` also covers `restart` and the click watcher) until your next message after that turn. So you may get no question there, even in Manual mode.
+
+**What runs outside has your full access.** The server and the janitor stay outside until stopped, and the janitor stops processes and removes worktrees. A gate runs your test command outside the sandbox. The plugin's hooks and monitor tools are never inside it, with or without your approval.
+
+**To refuse**, answer No when asked. To make sure you are asked or nothing leaves the sandbox:
+
+- **Ask every time, in the modes that can ask:** add `{"permissions": {"ask": ["Bash(node *agentdesk.js*)"]}}` to your settings, beside what is there. An ask rule wins over allow rules, also in `auto` and `bypassPermissions`. It asks before every such command, including those that stay in the sandbox. It matches the command's text, so it is not a security boundary.
+- **Never leave the sandbox:** turn on [strict sandbox mode](https://code.claude.com/docs/en/sandbox-setup#turn-off-unsandboxed-retries) in `/sandbox`, or set `sandbox.allowUnsandboxedCommands` to `false` in `~/.claude/settings.json`. This applies to all of Claude's retries, not only AgentDesk's. Commands you excluded from the sandbox yourself still run outside it.
+
+After a refusal, what the table above lists does not happen. Agent rows and cards are still recorded. Without a running server there is no page and no clicks. You can run the command yourself in [your own terminal](#step-3-optional-the-command-in-your-own-terminal), outside Claude Code's sandbox.
 
 #### A project that already has work under way
 
@@ -312,7 +350,7 @@ Row 1 holds the identity and the status. Row 2 holds the tabs (Work, Feed, Agent
 | **Tabs** | Work, Feed, Agents, at every width. Under 480 px the inactive tabs show only their icon | | Switches the view |
 | **All tasks** | Icon and count of all tasks | Backlog.md task files in the repo and its worktrees | Opens the list; a row opens its details |
 | **Search** (magnifier, or the `/` key) | Finds tasks, decisions and suggestions by id or by words, archived tasks and closed decisions included. Every word has to match; case, diacritics and Arabic letter forms do not matter; a bare number finds the id that ends with it | The state the page already has | A result opens its details |
-| **Archive** | Icon and count: agents older than a few hours and cancelled tasks | `agents.json`, `backlog/archive/tasks` | Opens the list |
+| **Archive** | Icon and count: agents older than a few hours, and archived tasks, finished or cancelled | `agents.json`, `backlog/archive/tasks`, `backlog/completed` | Opens the list |
 | **Bulb** | Suggestions: icon and number, in the same plain style as the archive | Backlog.md drafts labelled `suggestion` | Opens the suggestions panel |
 | **Hand** | Waiting on you: icon and number, amber when above 0 | Open decisions, step cards, tasks that need a decision | Opens the panel |
 
@@ -393,8 +431,8 @@ Every open task (any status but `Done`) that Live operations does not show, in f
 | Group | What is in it |
 | --- | --- |
 | **Tasks waiting on you** | A card names the task, or it is labelled `needs-decision`. The row counts the cards. A decision card about a `needs-decision` task takes the place of its own start card: one question, one card. It is about the tasks in its `task` field, else every task its title names |
-| **Not started** | `To Do`, with the reason: waiting on a task, waiting for a mockup, two tasks that depend on each other (the other one is named), a decision you answered that is being carried out, or no prerequisites. When an agent already worked on it and the status was not changed, the row says how that ended: finished, failed or stopped |
-| **Stalled, nobody on it** | `In Progress` with nobody on it, or a status of your own (`Blocked`, `Review`), or a branch that was merged while the task stayed open, in a project with no gate command of its own where AgentDesk ran nothing for it ("merged, status not updated"): the page never offers to build those |
+| **Not started** | `To Do`, with the reason: waiting on a task, waiting for a mockup, two tasks that depend on each other (the other one is named), a decision you answered that is being carried out, or no prerequisites. When an agent already worked on it and the status was not changed, the row says how that ended: finished, failed or stopped, or that its check failed (beside the wait or the mockup, when there is one) |
+| **Stalled, nobody on it** | `In Progress` with nobody on it (with the task it waits on, when there is one), or a status of your own (`Blocked`, `Review`), or a branch that was merged while the task stayed open, in a project with no gate command of its own where AgentDesk ran nothing for it ("merged, status not updated"): the page never offers to build those |
 | **Deferred** | You deferred it or the decision that names it, or it is labelled `later` |
 
 A task whose agent failed is first a red row in Live operations with an alert, for a day; then it is here.
@@ -544,7 +582,7 @@ What happens when you click:
    Every open decision card also has a **note field** under its buttons ("Note for the coordinator (optional)"). It is one line and grows to about four as you type. If you pick an option while it has text, the note goes with that click, on the same line: `NEW 9c1d… decide decision-7 accepted "A small SVG helper" note: "keep it under 2 KB"`. The send button next to the field (or Enter; Shift+Enter starts a new line, and on a phone Enter always does) sends the note alone, as a request of its own type: `NEW 4e2a… note decision-7 "wait for the first mockup"`. The card stays open, the hand's count does not change, and the card shows a green "Note sent" line with your text and the time. A note is plain text up to 2000 characters; line breaks are printed as `\n`, so the line stays one line. The coordinator closes a note with `monitor_request_close` like any click.
 4. The coordinator claims it: `monitor_request_close` with `picked`. The row moves to "In progress" on the page. If another session already picked it, the claim is refused.
 5. The coordinator does the work, then closes it: `monitor_request_close` with `done` or `rejected` and a short message, which the page shows on the row.
-6. The card itself closes like this. A **decision** is settled by your click: when you press Approve, Reject or an option, the server sets the decision's Backlog status at once (`accepted` or `rejected`), with the option you took: `status: 'accepted: A small SVG helper'`. So the answer stays in `backlog/decisions/` when `.monitor` is deleted. The text of the decision is not touched, and your own note is not written there. The card leaves the list right away. If you answer in the chat instead, the coordinator sets it with `backlog decision edit decision-N -s "accepted: <option>"`. A **step** is closed by your click too: Done or Skip sets the card's status to `done` or `skipped` (with `closedBy: owner`) at once, and the coordinator's `monitor_user_action_done` afterwards leaves a `skipped` card as it is. "Coordinator does it" leaves the card open. A step whose task is Done or archived wears a quiet «Task finished» tag, and one open for 7 days wears «Old — review it»; both are hints for the coordinator, the card still shows and still counts. A **suggestion** leaves the list when `monitor_suggestion_start` turns its draft into a task.
+6. The card itself closes like this. A **decision** is settled by your click: when you press Approve, Reject or an option, the server sets the decision's Backlog status at once (`accepted` or `rejected`), with the option you took: `status: 'accepted: A small SVG helper'`. (Backlog.md 2 takes no words after the status: there the status is `accepted`, and the option goes into the decision's empty "Decision" section, or below the text it has.) So the answer stays in `backlog/decisions/` when `.monitor` is deleted. The rest of the decision's text is not touched, and your own note is not written there. The card leaves the list right away. If you answer in the chat instead, the coordinator sets it with `backlog decision edit decision-N -s "accepted: <option>"` (Backlog.md 2: `-s accepted --decision "<option>"`). A **step** is closed by your click too: Done or Skip sets the card's status to `done` or `skipped` (with `closedBy: owner`) at once, and the coordinator's `monitor_user_action_done` afterwards leaves a `skipped` card as it is. "Coordinator does it" leaves the card open. A step whose task is Done or archived wears a quiet «Task finished» tag, and one open for 7 days wears «Old — review it»; both are hints for the coordinator, the card still shows and still counts. A **suggestion** leaves the list when `monitor_suggestion_start` turns its draft into a task.
 
 Click types: `start_task`, `to_decision`, `cancel_task`, `defer_task`, `undefer_task`, `decide`, `note`, `defer_decision`, `undefer_decision`, `user_done`, `delegate_step`, `skip_step`, `defer_user_action`, `undefer_user_action`, `accept_suggestion`, `dismiss_suggestion`, `defer_suggestion`, `undefer_suggestion`.
 
@@ -725,7 +763,7 @@ Also remove the `.monitor/` line from `.gitignore`, any AgentDesk permission rul
 
 ### One session for another project's monitor
 
-A session uses the monitor of the folder it is open in. When its work belongs to another project that has a monitor of its own, say so in that session: "bind this session to the monitor of `~/work/other-project`". Claude runs `agentdesk bind <project folder>`. The session is not restarted, and other sessions in the same folder change nothing. `bind` (and `unbind`) writes one small file under `~/.agentdesk`, outside the project, so Claude Code's command sandbox may refuse it (`EPERM`) until you approve running it outside the sandbox.
+A session uses the monitor of the folder it is open in. When its work belongs to another project that has a monitor of its own, say so in that session: "bind this session to the monitor of `~/work/other-project`". Claude runs `agentdesk bind <project folder>`. The session is not restarted, and other sessions in the same folder change nothing. `bind` (and `unbind`) writes one small file under `~/.agentdesk`, outside the project, so Claude Code's command sandbox may refuse it (`EPERM`) until it runs outside the sandbox ([who approves that](#the-command-sandbox)).
 
 - From then on its agents, background jobs, cards, clicks, end-of-turn check, MCP tools and AgentDesk commands go to that monitor. The text at session start and `status` say that it is bound, and to what. An agent that was already working stays on the monitor it is on, and is closed there.
 - Claude then starts the button watcher again: the old one still waits for the other monitor's clicks. `backlog` commands run in the other project's folder.
@@ -753,7 +791,7 @@ Problems met in real use, with their fixes, are in [KNOWN-ISSUES.md](KNOWN-ISSUE
 
 ## 13. Troubleshooting and FAQ
 
-**The page does not open.** Run `agentdesk status`. If the server is not running, run `/agentdesk:start`. If the sandbox blocked it, approve running that command outside the sandbox. If it says `PORT CONFLICT`, another program has the port: change `port` in the config. Then look at `.monitor/state/logs/server.log`, or run the command with `diagnostics`, which prints its last errors.
+**The page does not open.** Run `agentdesk status`. If the server is not running, run `/agentdesk:start`. If the sandbox blocked it, that command has to run [outside the sandbox](#the-command-sandbox). If it says `PORT CONFLICT`, another program has the port: change `port` in the config. Then look at `.monitor/state/logs/server.log`, or run the command with `diagnostics`, which prints its last errors.
 
 **A folder is refused as "leads outside the project root through a symlink".** Since 0.2.45 the project's folders are checked after following symlinks. Remove the link, or point the key at a folder inside the project.
 

@@ -11,6 +11,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { readPlainFile } = require('./project-file');
 
 const SESSION_ID = /^[\w-]{1,128}$/;
 const MAX_EARLIER = 5;
@@ -27,7 +28,7 @@ const projectsAround = (dir) => {
   for (let at = dir; ; at = path.dirname(at)) {
     const git = path.join(at, '.git');
     if (fs.existsSync(git) || fs.existsSync(path.join(at, '.claude', 'monitor.json'))) found.push(at);
-    try { const main = /^gitdir: (.+)[\\/]\.git[\\/]worktrees[\\/]/.exec(fs.readFileSync(git, 'utf8').slice(0, 4096)); if (main) found.push(realPath(path.resolve(at, main[1]))); } catch { /* a folder, or none */ }
+    try { const main = /^gitdir: (.+)[\\/]\.git[\\/]worktrees[\\/]/.exec(readPlainFile(git).slice(0, 4096)); if (main) found.push(realPath(path.resolve(at, main[1]))); } catch { /* a folder, or none */ }
     if (at === path.dirname(at)) return found;
   }
 };

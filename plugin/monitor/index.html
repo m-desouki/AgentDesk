@@ -2810,10 +2810,10 @@ const renderState = (s) => {
       <div class="title">${ownText(w.task?.title || w.note || agentLabel(w, AGENT_VERBS, ROLE[w.role] || tx('loose.title')))} ${modelBadge(w.model)}</div>
       <div class="sub">${workerStatusTag(w.status)} ${agoC(w.lastActivity)} · ${agentName(w)}${w.note && w.task ? ` · ${bdi(esc(w.note))}` : ''}</div>
     </div>
-  </div>`, tx('archive.agentsEmpty')) + (s.archivedAgentsCount ? `<div class="sub" style="white-space:normal;padding:6px 0">${tx('archive.older', { n: s.archivedAgentsCount })} <span class="en">archive/agents-before-*.json</span></div>` : '') + `<h2 style="margin-top:8px">${tx('archive.cancelled')}</h2>` + list(archivedTasks, (t) => `<div class="row" data-item="${esc(t.id)}" tabindex="0">
+  </div>`, tx('archive.agentsEmpty')) + (s.archivedAgentsCount ? `<div class="sub" style="white-space:normal;padding:6px 0">${tx('archive.older', { n: s.archivedAgentsCount })} <span class="en">archive/agents-before-*.json</span></div>` : '') + `<h2 style="margin-top:8px">${tx('archive.tasks')}</h2>` + list(archivedTasks, (t) => `<div class="row" data-item="${esc(t.id)}" tabindex="0">
     <div class="grow"><div class="all-title"><span class="en">${esc(t.id)}</span> — ${ownText(t.title)}</div>
       <div class="sub">${ago(t.updated_date)}</div></div>
-  </div>`, tx('archive.cancelledEmpty'));
+  </div>`, tx('archive.tasksEmpty'));
 
   const dep = s.deploy || {};
   const pend = dep.pending || [];
@@ -3043,6 +3043,7 @@ const resolveUsual = (agent, timing, { kind, gateInfo } = {}) => {
 // The running step of a task row: build and review from its agent (always task work), the two gates from their lane.
 const rowUsual = (row, timing, lanes) => {
   if (!row || row.state !== 'run') return NO_USUAL;
+  if (row.aside) return resolveUsual(row.agent, timing, { kind: 'task' }); // a planner or a researcher, at whatever step
   if (row.step < 2) return row.agent && !isJobAgent(row.agent) ? resolveUsual(row.agent, timing, { kind: 'task' }) : NO_USUAL;
   if (row.local) return NO_USUAL;
   const ms = (row.step === 2 ? lanes?.fast?.usualMs : row.step === 4 ? lanes?.full?.usualMs : 0) || 0;
@@ -3095,7 +3096,7 @@ const computeAlerts = ({ rows = [], loose = [], gatesRecent = [], machine = {}, 
   const five = Number(machine.five) || 0;
   if (five >= HIGH_LOAD) alerts.push({ level: five >= VERY_HIGH_LOAD ? 'bad' : 'warn', kind: 'load', load: five });
   for (const row of rows) {
-    if (row.state !== 'run' || !row.since) continue;
+    if (row.state !== 'run' || !row.since || row.aside) continue; // a long search is not a fault
     const usual = rowUsual(row, timing, lanes).ms, elapsed = now - Date.parse(row.since);
     if (paceOf(elapsed, usual) === 'late') alerts.push({ level: 'warn', kind: 'late', id: row.id, name: row.id, ratio: elapsed / usual, go: 'now-sec' });
   }
@@ -3114,13 +3115,18 @@ const roleUsualMs = (timing, role) => {
   for (const [key, record] of Object.entries(timing?.stage || {})) if (key.split('|').length === 2 && key.split('|')[0] === role && record?.ms > 0) { runs += record.n || 1; sum += record.ms * (record.n || 1); }
   return runs ? sum / runs : 0;
 };
+// A review of a project with no review on record (under three runs of one model) counts as this share of the task's finished build:
+// weighed as a minute, a 40 minute build that nobody had reviewed yet read 95%.
+const REVIEW_SHARE_OF_BUILD = 1 / 3;
+const reviewStandInMs = (row) => (row.step >= 1 && row.times?.[0] > 0 ? Math.max(DEFAULT_STAGE_MS, row.times[0] * REVIEW_SHARE_OF_BUILD) : 0);
 // How much each stage counts: what it really took when it is finished (row.times), its usual time when a record says one
-// (so a long full gate counts more than a merge), else a short default. The last step of a monitor-only task is "done", not work.
+// (so a long full gate counts more than a merge), else a short default (a review: the share above). The last step of a
+// monitor-only task is "done", not work.
 const stageWeights = (row, count, timing, lanes) => Array.from({ length: count }, (_stage, i) => {
   if (row.local && i === count - 1) return 0;
   if (i < row.step && row.times && row.times[i] > 0) return row.times[i];
   if (i === row.step && row.state === 'run') { const usual = rowUsual(row, timing, lanes).ms; if (usual) return usual; }
-  const usual = i === 0 ? roleUsualMs(timing, 'executor') : i === 1 ? roleUsualMs(timing, 'reviewer') : row.local ? 0 : i === 2 ? lanes?.fast?.usualMs : i === 4 ? lanes?.full?.usualMs : 0;
+  const usual = i === 0 ? roleUsualMs(timing, 'executor') : i === 1 ? roleUsualMs(timing, 'reviewer') || reviewStandInMs(row) : row.local ? 0 : i === 2 ? lanes?.fast?.usualMs : i === 4 ? lanes?.full?.usualMs : 0;
   return usual > 0 ? usual : DEFAULT_STAGE_MS;
 });
 // A task: the finished stages, plus the running stage's share. That share is what its agent reported (then the number is not an
@@ -3201,7 +3207,7 @@ const stIcon = (kind, label) => `<span class="ox-st ${kind}" role="img" aria-lab
 const elapsedCell = (since, usual = NO_USUAL) => `<span class="ox-el" data-usual="${usual.ms || 0}" data-usual-src="${usual.source || 'none'}" title="${esc(`${tx('pipe.stepTime')} · ${usualTip(usual, tx, fmtClock)}`)}"><span class="num tk" data-since="${esc(since)}"></span>${usual.ms ? `<span class="num u">/ ${fmtClock(usual.ms)}</span>` : ''}</span>`;
 // The task a row waits on, with how many others: "TASK-31 and 3 more".
 const waitingIds = (row) => (row.waitingMore ? txn('pipe.waitingIds', row.waitingMore, { id: row.waitingOn }) : row.waitingOn);
-const pipeWhat = (r) => r.staleGate && r.state === 'wait' ? tx('pipe.staleGate') : rowStatusKind(r) === 'dep' ? tx('pipe.waitingOn', { id: waitingIds(r) }) : r.state === 'done' ? (r.local ? tx('pipe.done') : tx('pipe.live')) : r.local && r.state === 'wait' && r.step === 2 ? tx('pipe.localWait') : r.state === 'run' ? RUN_TEXT[r.step] : r.state === 'fail' ? FAIL_TEXT[r.step] : WAIT_TEXT[r.step];
+const pipeWhat = (r) => r.staleGate && r.state === 'wait' ? tx('pipe.staleGate') : rowStatusKind(r) === 'dep' ? tx('pipe.waitingOn', { id: waitingIds(r) }) : r.state === 'done' ? (r.local ? tx('pipe.done') : tx('pipe.live')) : r.local && r.state === 'wait' && r.step === 2 ? tx('pipe.localWait') : r.state === 'run' ? (r.aside ? tx('who.verb')[r.agent.role] : RUN_TEXT[r.step]) : r.state === 'fail' ? FAIL_TEXT[r.step] : WAIT_TEXT[r.step];
 const ROLE_ICON = { planner: 'clipboard', executor: 'hammer', reviewer: 'eye' };
 // The progress of a row: the number ("≈" in front of an estimate), and for side work one bar (a moving one when there is no basis).
 // progressSources keeps how to work each row's number out again, so the 1s timer moves it without a redraw.
@@ -3258,14 +3264,17 @@ const opsRow = (r) => {
   const note = (r.state === 'run' && a ? a.note : r.lastNote) || '';
   const st = rowStatusKind(r);
   const key = `task:${r.id}`;
-  const source = (now) => taskProgress(r, labels.length, lastState?.timing, gates?.lanes, now);
+  // an `aside` agent's number is its own, as on a sub-row: it is no share of the step
+  const source = (now) => (r.aside ? agentProgress(a, 'run', lastState?.timing, now, gates, 'task') : taskProgress(r, labels.length, lastState?.timing, gates?.lanes, now));
   progressSources.set(key, source);
   const p = source(Date.now());
   const cap = tx('pipe.cap', { n: at + 1, total: labels.length, name: labels[at] });
+  // under the bar: who works beside the step, or what a waiting row waits on, never the name of a step nobody is doing
+  const doing = p.step || (r.aside || st === 'dep' ? pipeWhat(r) : labels[at]);
   return `<div class="row ox-tr${r.state === 'done' ? ' ox-quiet' : ''}${r.state === 'run' ? stallClass(a) : ''}" data-item="${esc(r.id)}" tabindex="0" data-key="${esc(`pipe:${r.id}:${r.step}:${r.state}:${r.waitingOn || ''}`)}" title="${esc(`${r.title}${note ? ` · ${note}` : ''}`)}">
     ${stIcon(st, pipeWhat(r))}<span class="ox-c-id en">${esc(r.id)}</span>
     <span class="ox-t ids"><span class="ox-id"><span class="en">${esc(r.id)}</span></span>${alsoTasksChip(a)}${waitingOnChip(r)}<bdi${bdiDir(r.title)}>${esc(r.title)}</bdi>${r.state === 'run' && a ? stallBadge(a.stall) : ''}</span>
-    <span class="ox-stage">${pctCell(key, p, `${cap} · ${pipeWhat(r)}`)}<span class="ox-bars" title="${esc(`${cap} · ${pipeWhat(r)}${r.staleGate ? ` · ${tx('pipe.staleGateTip', r.staleGate)}` : ''}`)}">${segs(stageStates(r, labels.length), cap)}<span class="sl ${r.state}"><span class="sn">${at + 1}/${labels.length}</span> · ${bdi(esc(p.step || labels[at]))}</span></span></span>
+    <span class="ox-stage">${pctCell(key, p, `${cap} · ${pipeWhat(r)}`)}<span class="ox-bars" title="${esc(`${cap} · ${pipeWhat(r)}${r.staleGate ? ` · ${tx('pipe.staleGateTip', r.staleGate)}` : ''}`)}">${segs(stageStates(r, labels.length), cap)}<span class="sl ${r.state}"><span class="sn">${at + 1}/${labels.length}</span> · ${bdi(esc(doing))}</span></span></span>
     <span class="ox-who">${who}</span><span class="ox-end">${time}</span>
   </div>${(r.also || []).map((x) => alsoRow(r, x)).join('')}`;
 };
@@ -3617,9 +3626,8 @@ const remCards = ({ decision = 0, question = 0, action = 0, approval = 0 }) => {
 const remReason = (row) => {
   const waits = row.waitingOn ? tx('pipe.waitingOn', { id: waitingIds(row) }) : '';
   if (row.group === 'owner') return [remCards(row.cards), waits].filter(Boolean).join(' · ');
-  if (waits) return waits;
-  if (row.reason === 'cycle') return row.cycleWith ? tx('remaining.cycle', { id: row.cycleWith }) : '';
-  return tx('remaining.reason')[row.reason] || '';
+  const own = waits || (row.reason === 'cycle' ? (row.cycleWith ? tx('remaining.cycle', { id: row.cycleWith }) : '') : tx('remaining.reason')[row.reason] || '');
+  return [own, row.checkFailed ? tx('remaining.reason').checkFailed : ''].filter(Boolean).join(' · ');
 };
 const remRow = (row) => {
   const status = tx('remaining.status')[row.status] || tx('tstatus')[row.status] || row.status;

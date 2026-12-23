@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 
 const { leadsOutside } = require('./config');
+const { readPlainFile } = require('./project-file');
 const LAUNCH_RELATIVE_PATH = path.join('.claude', 'launch.json');
 const LAUNCH_VERSION = '0.0.1';
 const ENTRY_NAMES = ['monitor', 'agentdesk']; // the first name that is free, or that already is our entry
@@ -26,7 +27,7 @@ const ensureLaunchEntry = ({ root, port }) => {
   let existed = false;
   if (leadsOutside(root, file)) return { file, name: '', changed: false, skipped: `${LAUNCH_RELATIVE_PATH} leads outside the project through a symlink; left as it is` };
   try {
-    launch = JSON.parse(fs.readFileSync(file, 'utf8'));
+    launch = JSON.parse(readPlainFile(file));
     existed = true;
   } catch (e) {
     if (e instanceof SyntaxError) return { file, name: '', changed: false, skipped: `${LAUNCH_RELATIVE_PATH} is not valid JSON; left as it is` };
@@ -59,7 +60,7 @@ const ensureLaunchEntry = ({ root, port }) => {
 // The name of the entry that opens this project's monitor, or '' when the file has none. Reads only.
 const findLaunchEntry = ({ root, port }) => {
   try {
-    const launch = JSON.parse(fs.readFileSync(path.join(root, LAUNCH_RELATIVE_PATH), 'utf8'));
+    const launch = JSON.parse(readPlainFile(path.join(root, LAUNCH_RELATIVE_PATH)));
     const found = (launch.configurations || []).find((entry) => entry && attachesOnly(entry) && entry.url === monitorUrl(port));
     return found ? String(found.name || '') : '';
   } catch { return ''; }

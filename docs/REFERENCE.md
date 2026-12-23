@@ -111,7 +111,7 @@ One more key, `root`, is accepted only in a file named by `AGENTDESK_CONFIG`: it
 
 ## 2. Commands
 
-The command is a script inside the plugin: `node "<plugin folder>/cli/agentdesk.js" <command> [args]`. It is not on the PATH. Claude gets the full path at session start, and `/agentdesk:status` prints it. The table writes it as `agentdesk <command>`, the name of the [shell function for your own terminal](GUIDE.md#step-3-optional-the-command-in-your-own-terminal). Every command acts on the project that owns the working directory. If the command sandbox blocks one of them, you decide whether it may run outside the sandbox.
+The command is a script inside the plugin: `node "<plugin folder>/cli/agentdesk.js" <command> [args]`. It is not on the PATH. Claude gets the full path at session start, and `/agentdesk:status` prints it. The table writes it as `agentdesk <command>`, the name of the [shell function for your own terminal](GUIDE.md#step-3-optional-the-command-in-your-own-terminal). Every command acts on the project that owns the working directory. If the command sandbox blocks one of them, Claude is told to ask to run it outside the sandbox; [who approves that](GUIDE.md#the-command-sandbox) depends on your permission mode and rules.
 
 | Command | What it does | Example |
 | --- | --- | --- |
@@ -302,7 +302,7 @@ What is promised:
 - The lines `watch` prints (`NEW`, `OPEN`, `DONE`, `UNVERIFIED`, `UNCHECKED`) and the lines `gate` prints (`GATE-STEP`, `GATE-FAIL`, `GATE-DONE`): the first word and the order of the fields. The explanation in parentheses at the end of a line is wording and may change.
 - The documented [exit codes](#exit-codes).
 - The [environment variables](#5-environment-variables) in the table, under the new and the old names. The `CLAUDE_*` ones belong to Claude Code and follow it.
-- The status of a decision answered on the page, in `backlog/decisions/`: `accepted: <option>` (`rejected: <option>`), with `; ` between the options of a combined answer and `…` at the end of a very long one. Without a listed option it is `accepted` or `rejected` alone.
+- The status of a decision answered on the page, in `backlog/decisions/`: `accepted: <option>` (`rejected: <option>`), with `; ` between the options of a combined answer and `…` at the end of a very long one. Without a listed option it is `accepted` or `rejected` alone. With Backlog.md 2 it is always the word alone, and the option is in the decision's "Decision" section; when that section holds text without Backlog.md's own markers, the option is not written there.
 
 A new version may add keys, commands, options, tools, parameters, kinds of line and step names, so a script should skip what it does not know.
 

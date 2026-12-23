@@ -136,10 +136,16 @@ const shellStepOf = (text, stepVerbs) => {
   return '';
 };
 
+// The message without the sentences that only say how to get AgentDesk back (WAY_BACK in owner-steps-data.js).
+const withoutWayBack = (text) => {
+  const source = String(text || '');
+  return source.includes('/agentdesk:') ? source.replace(D.WAY_BACK, '') : source;
+};
+
 // The first line (or shell command) of the text that is a step for the owner, or '' when there is none.
 // options: { verbs, skipVerbs } from the project's "ownerSteps" config; null or missing means the built-ins.
 const ownerStepLineOf = (text, options) => {
-  const source = String(text || '');
+  const source = withoutWayBack(text);
   if (source.includes(D.NO_STEP_MARKER)) return '';
   const stepVerbs = stepVerbSetOf(options || {});
   const shell = shellStepOf(source, stepVerbs);
@@ -149,4 +155,4 @@ const ownerStepLineOf = (text, options) => {
   return line ? line.slice(0, MAX_LINE_CHARS) : '';
 };
 
-module.exports = { ownerStepLineOf, normalizeWord };
+module.exports = { ownerStepLineOf, normalizeWord, withoutWayBack };

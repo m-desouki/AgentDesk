@@ -28,6 +28,7 @@ const { withoutSession, bindingUnknown, sessionIdIn } = require('./lib/session-b
 const { refusalFromWorktree } = require('./lib/from-worktree');
 const { liveGateHolders } = require('./lib/gate-lock');
 const { parseFrontmatter } = require('./lib/frontmatter');
+const { readPlainFile } = require('./lib/project-file');
 const { survey, countsOf, hasHistory } = require('./lib/survey');
 const { isTakeoverPending, setTakeover, TAKEOVER_LINE } = require('./lib/takeover');
 const { runningVersion, staleServerLine } = require('./lib/server-version');
@@ -456,7 +457,7 @@ const siblingConfigPorts = (dir) => {
   for (const entry of entries.slice(0, NESTED_SEARCH_MAX_DIRS)) {
     if (!entry.isDirectory() || path.join(parent, entry.name) === dir) continue;
     const file = path.join(parent, entry.name, CONFIG_RELATIVE_PATH);
-    try { const port = Number(JSON.parse(fs.readFileSync(file, 'utf8')).port); if (Number.isInteger(port) && !ports.has(port)) ports.set(port, file); } catch { /* none or broken */ }
+    try { const port = Number(JSON.parse(readPlainFile(file)).port); if (Number.isInteger(port) && !ports.has(port)) ports.set(port, file); } catch { /* none or broken */ }
   }
   return ports;
 };
@@ -504,7 +505,7 @@ const permissionLines = (cliFile = CLI_FILE) => [
 
 // The line about misspelled keys for a config that is there already; one that cannot be read is `start`'s to refuse.
 const misspelledIn = (file) => {
-  try { const line = unknownKeysLine(unknownKeys(JSON.parse(fs.readFileSync(file, 'utf8')))); return line && `\n${line}`; } catch { return ''; }
+  try { const line = unknownKeysLine(unknownKeys(JSON.parse(readPlainFile(file)))); return line && `\n${line}`; } catch { return ''; }
 };
 
 // The repository's main branch when git shows it and it is not the default `main`, else ''. origin/HEAD says it; without that,

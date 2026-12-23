@@ -1,7 +1,7 @@
 // Builds the scheduler's snapshot from the monitor's state: every open task nobody is on, with its next step and what holds it, plus
 // the running work and the machine. Pure: the service passes in what it read. ready.js turns the snapshot into the list.
 const { priorityOf, areasOf, hasLabel, LABEL, PRIORITIES, shortModel } = require('./rules');
-const { stageFromRuns } = require('../task-stage');
+const { stageFromRuns, saidWaitOf } = require('../task-stage');
 const { waitContext, startHold } = require('../remaining');
 
 const TASK_ID = /^TASK-\d+(?:\.\d+)*$/;
@@ -91,14 +91,11 @@ const buildSnapshot = (state, extra = {}) => {
   const dependents = new Map();
   for (const t of tasks) if (t.status !== 'Done') for (const dep of depsOf(t)) if (dep !== idOf(t)) dependents.set(dep, (dependents.get(dep) || 0) + 1);
 
-  // Why a task must not start is the rule of «Remaining» (lib/remaining.js). What the coordinator said a task waits on is on its newest
-  // agent row, deploys and background jobs aside.
+  // Why a task must not start is the rule of «Remaining» (lib/remaining.js), and what the coordinator said a task waits on is read
+  // by one rule too (lib/task-stage.js).
   const runsOf = new Map();
   for (const w of workers) for (const id of [String(w.taskId || '').toUpperCase(), ...(w.alsoTasks || [])]) runsOf.set(id, [...(runsOf.get(id) || []), w]);
-  const saidByTask = new Map([...runsOf].map(([id, runs]) => {
-    const newest = runs.filter((w) => w.kind !== 'job' && !w.sideOf && !/^deploy-/.test(w.name || '')).sort((a, b) => ms(b.startedAt) - ms(a.startedAt))[0];
-    return [id, !newest ? '' : newest.waitsOnNothing ? 'none' : newest.waitingOn || ''];
-  }));
+  const saidByTask = new Map([...runsOf].map(([id, runs]) => [id, saidWaitOf(runs)]));
   const holds = waitContext({ tasks, decisions: state.decisions, userActions: state.userActions, saidByTask, waits: (card) => !card.deferred && !card.ownerSettled });
 
   const items = [];

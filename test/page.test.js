@@ -541,6 +541,20 @@ test('task progress: finished stages plus the running stage against its usual ti
   assert.equal(taskProgress({ step: 2, state: 'wait', local: true, times: [300000, 180000] }, 3, timing, lanes, NOW).pct, 95);
 });
 
+test('a finished build with no review on record: the review still to come counts as a third of the build, not as a minute', () => {
+  const { taskProgress, stageWeights } = progressLogic;
+  const built = { step: 1, state: 'wait', times: [40 * MIN] };
+  assert.equal(taskProgress({ ...built, local: true }, 3, {}, undefined, NOW).pct, 75);
+  assert.equal(taskProgress(built, 7, {}, undefined, NOW).pct, 69);
+  const reviewing = { ...built, local: true, state: 'run', since: new Date(NOW - MIN).toISOString(), agent: { role: 'reviewer', model: 'sonnet', progress: 50 } };
+  assert.equal(taskProgress(reviewing, 3, {}, undefined, NOW).pct, 88);
+  // the project's own reviews win over the share
+  assert.equal(taskProgress({ ...built, local: true }, 3, { stage: { 'reviewer|sonnet': { n: 3, ms: 10 * MIN } } }, undefined, NOW).pct, 80);
+  // a short build keeps the minute; a build still to be done has no share to take
+  assert.equal(stageWeights({ step: 1, state: 'wait', times: [2 * MIN] }, 7, {}, undefined)[1], MIN);
+  assert.equal(stageWeights({ step: 0, state: 'wait', times: [40 * MIN] }, 7, {}, undefined)[1], MIN);
+});
+
 test('side work progress: the report, else the clock against agents of the same role and model, else no number at all', () => {
   const { agentProgress } = progressLogic;
   const started = (minutesAgo) => new Date(NOW - minutesAgo * MIN).toISOString();
@@ -889,7 +903,7 @@ test('header and rows as approved: «EN» only, even 8px gaps in row 2, the stag
   assert.match(html, /\.topbar \.hrow\.meta \{ gap: 8px; \}/);
   assert.match(html, /\.ox-el \.u, \.ox-dash \{ color: var\(--muted\); \}/, 'the usual time and the dash pass 4.5:1 in dark');
   const script = scriptOf(html);
-  assert.match(script, /<span class="sn">\$\{at \+ 1\}\/\$\{labels\.length\}<\/span> · \$\{bdi\(esc\(p\.step \|\| labels\[at\]\)\)\}/);
+  assert.match(script, /<span class="sn">\$\{at \+ 1\}\/\$\{labels\.length\}<\/span> · \$\{bdi\(esc\(doing\)\)\}/);
   assert.match(script, /r\.since \? sinceC\(r\.since\) : ''/);
   assert.equal(i18n.translate('ar', 'ago.s.min', { n: 5 }), 'منذ 5 د');
   assert.equal(i18n.translate('en', 'ago.s.hour', { n: 2 }), '2h ago');

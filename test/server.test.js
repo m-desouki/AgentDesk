@@ -1088,6 +1088,57 @@ test('issue #3: a finished task that waits on another names it on its row (said 
   assert.deepEqual([after.get('TASK-12').state, after.get('TASK-12').step, after.get('TASK-13').state], ['wait', 1, 'wait']);
 });
 
+test('a failed task gate turns its row red whatever the branch is called: the gate record names the task', async (t) => {
+  const task = (n, status) => `---\nid: TASK-${n}\ntitle: Work ${n}\nstatus: ${status}\ncreated_date: '2026-11-19T10:00:00Z'\nlabels: []\n---\n\n## Description\n\nwork\n`;
+  const minutesAgo = (m) => new Date(Date.now() - m * 60000).toISOString();
+  const run = (n) => ({ id: `exec-${n}`, role: 'executor', model: 'opus', status: 'done', task: `TASK-${n}`, note: 'x', startedAt: minutesAgo(20), updatedAt: minutesAgo(10), endedAt: minutesAgo(10) });
+  const record = (id, result, at = minutesAgo(1)) => ({ task: id, result, lane: 'full', ...(result === 'running' ? { startedAt: at } : { finishedAt: at }) });
+  const numbers = [1, 10, 3, 4, 5, 6];
+  let worktree = '';
+  let gate = () => {};
+  const s = await startServer({ gate: { lanes: { full: { command: 'node gate.js' } } } }, {
+    extraFiles: {
+      'gate.js': "process.exit(require('fs').existsSync('broken') ? 1 : 0);\n",
+      ...Object.fromEntries(numbers.map((n) => [`backlog/tasks/task-${n} - Work-${n}.md`, task(n, n === 3 ? 'Done' : 'In Progress')])),
+    },
+    beforeStart: (project) => {
+      // a branch name the monitor does not recognise as the task's own
+      worktree = path.join(project.root, 'worktrees', 'task-1-parser');
+      git(project.root, 'worktree', 'add', '-q', '-b', 'task-1-parser', worktree);
+      fs.writeFileSync(path.join(worktree, 'broken'), 'x\n');
+      git(worktree, 'add', 'broken');
+      git(worktree, 'commit', '-q', '-m', 'work that fails');
+      git(project.root, 'branch', '-q', 'task/TASK-6');
+      fs.mkdirSync(project.stateDir, { recursive: true });
+      fs.writeFileSync(path.join(project.stateDir, 'agents.json'), JSON.stringify(Object.fromEntries(numbers.map((n) => [`exec-${n}`, run(n)]))));
+      fs.writeFileSync(path.join(project.stateDir, 'checks.json'), JSON.stringify({
+        MAIN: record('MAIN', 'failed'),
+        'TASK-3': record('TASK-3', 'failed', minutesAgo(15)), // finished since
+        'TASK-4': record('TASK-4', 'failed', minutesAgo(15)), // a fix run ended after this failure
+        'TASK-5': record('TASK-5', 'running', minutesAgo(0)),
+        'TASK-6': record('TASK-6', 'failed'), // a recognised branch
+      }));
+      gate = () => runScript(project, 'verify.js', ['TASK-1', worktree]);
+      assert.equal(gate().status, 1, 'the gate of TASK-1 fails');
+    },
+  });
+  t.after(s.stop);
+  const rowsOf = async () => Object.fromEntries((await (await fetch(`${s.base}/api/state`)).json()).pipeline.rows.map((row) => [row.id, row]));
+  const shape = (row) => [row.state, row.step, row.gate, row.local];
+  const rows = await rowsOf();
+  assert.deepEqual(shape(rows['TASK-1']), ['fail', 2, 'TASK-1', false]);
+  assert.deepEqual(shape(rows['TASK-10']), ['wait', 1, '', true], 'TASK-1 is not TASK-10, and a MAIN gate colours no task row');
+  assert.deepEqual(shape(rows['TASK-3']), ['done', 2, '', true], 'a finished task does not go red again');
+  assert.deepEqual([rows['TASK-4'].state, rows['TASK-4'].step], ['wait', 1], 'the fix that came after the failure waits for its review');
+  assert.deepEqual(shape(rows['TASK-5']), ['run', 2, 'TASK-5', false]);
+  assert.deepEqual(shape(rows['TASK-6']), ['fail', 2, 'TASK-6', false]);
+  git(worktree, 'rm', '-q', 'broken');
+  git(worktree, 'commit', '-q', '-m', 'fix');
+  assert.equal(gate().status, 0, 'the gate of TASK-1 passes');
+  const passed = await waitFor(async () => { const row = (await rowsOf())['TASK-1']; return row.state !== 'fail' && row; }, { what: 'the red to clear', timeoutMs: 15000 });
+  assert.deepEqual(shape(passed), ['wait', 3, '', false]);
+});
+
 test('(0.2.42) older feed entries page by cursor: new entries arriving between two clicks leave no hole; skip still works', async (t) => {
   const entry = (n) => ({ id: `e${n}`, at: new Date(Date.UTC(2026, 10, 19, 0, n)).toISOString(), kind: 'info', ref: '', text: `entry ${n}` });
   const lines = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => `${JSON.stringify(entry(from + i))}\n`).join('');

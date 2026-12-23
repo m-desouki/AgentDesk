@@ -110,7 +110,41 @@ This janitor works every 5 minutes while the monitor runs, before a gate, and wh
 
 ### The sandbox
 
-Every command is tried normally first. If you use Claude Code's command sandbox, it may block `start`, `restart`, `stop`, `gate` and `janitor`: they need `ps` and `lsof`, and the page's server has to stay running on a port your browser can reach. Claude then says what was blocked, and you decide whether that one command may run outside the sandbox. `init`, updates and cards work inside it, and so does `status`, except that it cannot check the janitor.
+[Claude Code's command sandbox](https://code.claude.com/docs/en/sandbox-setup) is off unless you turn it on. With it on, these need to run outside it:
+
+| Command | Why | If it does not run outside |
+| --- | --- | --- |
+| `start`, `restart` | They need `ps`, `lsof` and `git`, and a server that stays running on a port your browser can reach | Nothing is started or stopped |
+| `stop` | It needs `ps` to find the server | The server may keep running |
+| `gate`, `janitor` | They need `ps` and `lsof` | No test result you can trust; nothing is closed by this run |
+| `status` | Only to check the janitor | The rest of the report is still given |
+| `init` | Only when the sandbox keeps a file from being written | The setup is not finished |
+| `bind`, `unbind` | They write one small file under `~/.agentdesk` | The session's monitor does not change |
+
+**What Claude is told to do.** Run the command inside the sandbox first. If it is blocked, say what was blocked, then ask Claude Code to run that same command outside the sandbox.
+
+**Who approves that request** depends on the permission mode. It is not always you.
+
+| Mode | Who decides |
+| --- | --- |
+| Manual (default), `acceptEdits` | You are asked |
+| `auto` | A classifier decides. You are normally not asked |
+| `plan` | You, the classifier or nobody, depending on your setup ([how plan mode handles commands](https://code.claude.com/docs/en/permission-modes#analyze-before-you-edit-with-plan-mode)) |
+| `dontAsk` | It is denied |
+| `bypassPermissions` | It runs without asking |
+
+A run with `-p` and nothing to answer a prompt is denied when it would need your approval.
+
+**An allow rule can also approve it without asking you.** This includes a "Yes, and don't ask again" you chose earlier. It also includes the plugin's own commands: `/agentdesk:init`, `start`, `status` and `stop` pre-approve the commands they run (`allowed-tools`; `start` also covers `restart` and the click watcher) until your next message after that turn. So you may get no question there, even in Manual mode.
+
+**What runs outside has your full access.** The server and the janitor stay outside until stopped, and the janitor stops processes and removes worktrees. A gate runs your test command outside the sandbox. The plugin's hooks and monitor tools are never inside it, with or without your approval.
+
+**To refuse**, answer No when asked. To make sure you are asked or nothing leaves the sandbox:
+
+- **Ask every time, in the modes that can ask:** add `{"permissions": {"ask": ["Bash(node *agentdesk.js*)"]}}` to your settings, beside what is there. An ask rule wins over allow rules, also in `auto` and `bypassPermissions`. It asks before every such command, including those that stay in the sandbox. It matches the command's text, so it is not a security boundary.
+- **Never leave the sandbox:** turn on [strict sandbox mode](https://code.claude.com/docs/en/sandbox-setup#turn-off-unsandboxed-retries) in `/sandbox`, or set `sandbox.allowUnsandboxedCommands` to `false` in `~/.claude/settings.json`. This applies to all of Claude's retries, not only AgentDesk's. Commands you excluded from the sandbox yourself still run outside it.
+
+After a refusal, what the table above lists does not happen. Agent rows and cards are still recorded. Without a running server there is no page and no clicks. You can run the command yourself in [your own terminal](https://github.com/m-desouki/AgentDesk/blob/main/docs/GUIDE.md#step-3-optional-the-command-in-your-own-terminal), outside Claude Code's sandbox.
 
 ### Limits
 

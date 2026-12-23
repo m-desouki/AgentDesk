@@ -9,20 +9,22 @@
 const fs = require('fs');
 const path = require('path');
 const { parseRunnerLine } = require('./test-summary');
+const { readSmallFile } = require('./project-file');
 
 const UNKNOWN_LOCATION = 'unknown:0';
 const MAX_NAME = 200;
 
 // Test title -> "<file>:<line>" from the test sources. A title used twice is ambiguous and maps to the first place.
 const TITLE_RE = /\b(?:test|it)(?:\.(?:only|skip|todo))?\(\s*(['"`])((?:\\.|(?!\1)[^\\\n])*)\1/g;
-const titleIndex = (testDir, readDir = fs.readdirSync, readFile = fs.readFileSync) => {
+const titleIndex = (testDir, readDir = fs.readdirSync, readFile = readSmallFile) => {
   const index = new Map();
   let names = [];
   try { names = readDir(testDir); } catch { return index; } // no test folder: every location is unknown
   for (const name of names) {
     if (!/\.test\.[cm]?[jt]s$/.test(name)) continue;
-    let text;
-    try { text = readFile(path.join(testDir, name), 'utf8'); } catch { continue; }
+    let text = null;
+    try { text = readFile(path.join(testDir, name)); } catch { /* unreadable */ }
+    if (text === null) continue;
     TITLE_RE.lastIndex = 0;
     for (let m; (m = TITLE_RE.exec(text));) {
       if (m[1] === '`' && m[2].includes('${')) continue;

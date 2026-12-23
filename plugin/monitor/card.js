@@ -24,7 +24,7 @@ const { execFileSync } = require('child_process');
 const { updateJson } = require('./lib/safe-write');
 const { closeRequest, RequestError, CLOSING_STATUSES, withLeftOverNote } = require('./lib/requests');
 const { latestRequests } = require('./lib/open-requests');
-const { isClosedStatus, decisionFacts, isOfEarlierDecision, isApplied, rememberApplied, answeredStatus } = require('./lib/decisions');
+const { isClosedStatus, decisionFacts, isOfEarlierDecision, isApplied, rememberApplied, answeredStatus, answerArgs, isRefusedStatus, plainAnswerArgs } = require('./lib/decisions');
 const { cliCommand } = require('./lib/cli-command');
 const { sessionIdIn } = require('./lib/session-binding');
 const { FINAL_TYPES } = require('./lib/owner-wait');
@@ -81,7 +81,9 @@ const backlog = (args) => {
   try { return execFileSync('backlog', args, { cwd: config.repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }); }
   catch (e) {
     if (e.code === 'ENOENT') throw new CardInputError('the `backlog` CLI is not installed; decisions, tasks and suggestions live in the project backlog');
-    throw new CardInputError(`backlog ${args.slice(0, 2).join(' ')} failed: ${String(e.stderr || e.stdout || e.message).trim().split('\n')[0]}`);
+    // the first command of version 2 in a project of version 1 also says what it upgraded, before the error
+    const lines = String(e.stderr || e.stdout || e.message).trim().split('\n');
+    throw new CardInputError(`backlog ${args.slice(0, 2).join(' ')} failed: ${lines.find((line) => !/^(Upgraded|Updated) Backlog /.test(line)) || lines[0]}`);
   }
 };
 
@@ -102,10 +104,17 @@ const taskFileIds = () => {
   try { return fs.readdirSync(path.join(config.backlogDir, 'tasks')).map((name) => (/^task-(\d+(?:\.\d+)*)\b/i.exec(name) || [])[1]).filter(Boolean); }
   catch { return []; }
 };
+// Backlog.md 1 prints "Task DRAFT-3 - Title" and says nothing about a missing draft; version 2 prints "# DRAFT-3 - Title" and fails.
+const draftTitle = (id) => {
+  let shown = '';
+  try { shown = backlog(['draft', 'view', id, '--plain']); }
+  catch (e) { if (!/not found/i.test(e.message)) throw e; }
+  return ((/^(?:Task|#) DRAFT-\d+ - (.*)$/im.exec(shown) || [])[1] || '').trim();
+};
 const startSuggestion = (input) => {
   const id = requireText(input, 'id').toUpperCase();
   if (!DRAFT_ID.test(id)) throw new CardUsageError(`invalid suggestion id ${JSON.stringify(input.id)} (expected DRAFT-n)`);
-  const title = ((/^Task DRAFT-\d+ - (.*)$/im.exec(backlog(['draft', 'view', id, '--plain'])) || [])[1] || '').trim();
+  const title = draftTitle(id);
   if (!title) throw new CardInputError(`no draft ${id} (already promoted or archived?)`);
   const expected = typeof input.title === 'string' ? input.title.trim() : '';
   if (expected && expected !== title) throw new CardInputError(`${id} is now «${title}», not «${expected}» (draft ids are reused): nothing was changed`);
@@ -133,7 +142,11 @@ const settleDecisionOf = (requestId) => {
   const { status, date } = decision;
   if (isOfEarlierDecision(request, date)) return `; ${request.target} is a newer decision than this click and stays "${status}"`;
   if (isApplied(config.stateDir, request)) return `; ${request.target} was opened again after this click and stays "${status}"`;
-  try { backlog(['decision', 'edit', request.target, '-s', answeredStatus(request, readDetails()[request.target])]); }
+  const answer = answeredStatus(request, readDetails()[request.target]);
+  try {
+    try { backlog(answerArgs(request.target, answer)); }
+    catch (e) { if (answer === request.choice || !isRefusedStatus(e.message)) throw e; backlog(plainAnswerArgs(config.backlogDir, request.target, answer)); }
+  }
   catch (e) {
     if (!(e instanceof CardInputError)) throw e;
     throw new CardInputError(`request ${requestId} is marked done, but ${request.target} is still "${status}": ${e.message}. Close it: backlog decision edit ${request.target} -s ${request.choice}`);

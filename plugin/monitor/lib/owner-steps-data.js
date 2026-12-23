@@ -66,6 +66,23 @@ const SHELL_TAGS = ['bash', 'sh', 'shell', 'zsh', 'console', 'terminal', 'shells
 // A message that has this is not checked. No longer suggested anywhere (some apps show it as text); kept for projects that use it.
 const NO_STEP_MARKER = '<!-- no-owner-step -->';
 
+// ---- the way back to AgentDesk's own commands ----
+// "If you want it back, run /agentdesk:start" tells how to undo something and asks for nothing, so lib/owner-steps.js takes it
+// out before the step and offer checks read the message. Only that shape: a wish of the owner's ("if you want …") with no "me",
+// "I", "we", "and" or "or" in it, one run word and one AgentDesk command, in either order, ending the sentence. A question mark
+// or more words after it leave the sentence as it is.
+const MARKS = '[\\u064B-\\u0652\\u0640]*';
+const marked = (...words) => `(?:${words.map((word) => [...word].join(MARKS) + MARKS).join('|')})(?![\\p{L}\\p{M}])`;
+const WAY_BACK_IF = `(?:if you(?:['\u2019]d| would)? (?:want|like|wish|need)(?![\\p{L}])|${marked('لو', 'إذا', 'اذا')} (?:${marked('انت', 'إنت')} )?${marked('عايز', 'عايزه', 'عايزة', 'عاوز', 'عاوزه', 'عاوزة', 'حابب', 'حابة', 'حبيت', 'تحب', 'أردت', 'اردت', 'رغبت', 'احتجت')})`;
+// The rest of the wish: a few words of one clause.
+const WISH_REST = `(?:(?!(?<![\\p{L}\\p{M}])(?:me|i|we|us|and|or|أنا|انا|إني|اني)(?![\\p{L}\\p{M}]))[^.,;:!?\\u061F\\u060C\\u061B\\n/()]){0,60}?`;
+const RUN_WORD = `(?:(?:run|type|use)(?![\\p{L}])|${marked('شغل', 'شغلي', 'اكتب', 'اكتبي', 'استخدم', 'استخدمي')})`;
+const RUN_COMMAND = `(?:(?:just|simply) )?${RUN_WORD} {1,3}[\`*_]{0,3}/agentdesk:(?:start|stop|status|init)(?![\\p{L}\\p{N}_-])[\`*_]{0,3}(?: (?:again|any ?time|${marked('من تاني', 'تاني')}))?`;
+const WAY_BACK = new RegExp(
+  `(?<=^[ \\t]{0,8}(?:(?:[-*+•]|\\p{Nd}{1,3}[.)])[ \\t]{1,3})?|[.!;:,(\\u060C\\u061B\\u2014\\u2013][ \\t]{0,3}|[ \\t]-[ \\t])[*_]{0,3}(?:(?:and|but|or) )?(?:و|بس )?`
+  + `(?:${WAY_BACK_IF}${WISH_REST}(?:[ \\t]?[,:\\u060C\\u2014\\u2013-])?[ \\t]{1,3}(?:(?:then|just) )?${RUN_COMMAND}|${RUN_COMMAND},? {1,3}${WAY_BACK_IF}${WISH_REST})`
+  + `(?=[*_]{0,3}[ \\t]{0,3}(?:[.!;)\\u061B\\u2026]|\\r?$))`, 'gimu');
+
 // ---- asks that are neither a question nor an instruction (lib/owner-asks.js) ----
 // Matched on one sentence, lowercased, with Arabic marks dropped, alef forms, final ya and ta marbuta folded, apostrophes dropped.
 const START = '(?<!\\p{L})';
@@ -79,6 +96,15 @@ const OWED_END = '(?=\\s*(?:$|[^\\p{L}\\p{N}\\s]|(?:on|for|to|in|at|by|before|af
 const NARRATED = /\b(?:prints?|printed|shows?|says?|displays?|outputs?|reads?|logs?)\b[^.:]{0,20}: .*$/;
 // A text or a page explains that something may need the owner: "the guide now says it may need your approval". Only with that "may".
 const EXPLAINED = new RegExp(`${START}(?:ال)?(?:شرح|دليل|رساله|نص|تعليمات|وثائق|صفحه|تلميح)${END}(?: (?:بقي|بقت))? (?:ب?[يت](?:قول|وضح|ذكر|شرح))${END}[^.,:;\\u060C\\u061B]{0,40}${START}(?:ممكن|قد|ربما) [يت]حتاج (?:الي )?(?:رايك|قرارك|موافقتك|اختيارك|مراجعتك|تاكيدك)${END}`, 'gu');
+// "None of them is waiting for you", "ولا واحدة فيهم مستنية …": the negation, what it is about and the waiting verb are taken
+// out before the sentence is read, so an ask beside them is still read. Only these subjects, with nothing else before the verb:
+// in "ولا واحدة خلصت ومستني قرارك" another verb comes first, and the ask stays.
+const NONE_SUBJECT = '(?:واحد|واحده|مهمه|تاسك|كارت|بطاقه|حاجه)';
+const NONE_OF = '(?:فيهم|فيهن|فيها|منهم|منهن|منها|من (?:دول|ال\\p{L}+|\\p{Nd}+))';
+const NONE_WAITS = new RegExp([
+  `${START}[وف]?(?:(?:مفيش|مافيش|ما فيش) (?:ولا )?|ولا )(?:اي )?${NONE_SUBJECT}(?: ${NONE_OF})?(?: (?:دلوقتي|لسه|حاليا))? (?:مستني|مستنيه|مستنيين|منتظر|منتظره|بانتظار|محتاج|محتاجه|يحتاج|تحتاج|فاضل|فاضله|باقي)(?:ك|اك)?${END}`,
+  '\\b(?:none of (?:them|these|those|the (?:[\\p{L}\\p{Nd}-]+ ){0,2}?(?:tasks?|cards?|items?))|neither of (?:them|these|those)|not (?:one|a single one) of (?:them|these|those)|no (?:other )?(?:task|card|item|one)) (?:(?:is|are) )?(?:(?:currently|now|still) )?(?:waiting (?:for|on)|waits (?:for|on)|awaiting|pending|needs?)\\b',
+].join('|'), 'gu');
 // The owner is waited on: "waiting for your approval", "TASK-7 needs your decision", "type «ship 1.4»".
 const WAITS = anyOf(
   `${START}[وف]?(?:مستني|مستنيه|مستنيين|منتظر|منتظره|بانتظار|في انتظار|بستني|محتاج|محتاجه|محتاجين|يحتاج|تحتاج|فاضل|فاضله|باقي|يلزم|لسه)${END}[^.]{0,40}${START}(?:منك|ردك|رايك|قرارك|موافقتك|اختيارك|مراجعتك|تاكيدك|كلمتك)${END}`,
@@ -115,8 +141,21 @@ const DENIED = anyOf(
   `\\b(?:no|none)\\b${NOT_THE_REST}[^.,;:]{0,40}\\b(?:needed|required|expected|wanted) (?:from|of|by) you\\b`,
   `\\b(?:nothing|no longer)\\b${NOT_THE_REST}[^.]{0,60}\\b(?:need|wait|ask|you)`,
   `\\bnot\\b${NOT_THE_REST}${NO_AND}{0,60}\\b(?:need|wait|ask|you)`);
+// "and" does not end a clause in general ("nothing in the page and the server needs …"). It does after a finished denial
+// ("nothing is needed from you and …") when what follows asks in its own words and denies nothing; anything less clear stays
+// one clause, so it stays quiet.
+const NEGATION = '(?:no|none|nothing|neither|nobody|never|not|without|isnt|arent|doesnt|dont|didnt|wont|cant|neednt)';
+const AND_ASKS = `(?<=\\b(?:from|of|by|for|on) you(?: (?:right now|now|today|yet|here|for now|at the moment))?) and(?= (?:(?!${NEGATION}\\b)[^ .,;:]+ ){0,6}?(?:waiting (?:for|on)|awaiting|pending|needs?) (?:your\\b|(?:a |an )?(?:decision|approval|answer|reply|ok) from you\\b))`;
+// The same in Arabic: "و" or "ولكن", at most one subject ("والنشر"), then the word that waits.
+const WA_ASKS = `(?<=(?:منك|عليك)(?: (?:دلوقتي|حاليا|خالص|تاني|حالا|حاجه|هنا|في الباقي))?) (?=و(?:لكن|بس)? ?(?:(?:ال[^ .,]+|انا) )?(?:لسه )?(?:محتاج|محتاجه|محتاجين|مستني|مستنيه|مستنيين|منتظر|منتظره|بانتظار|في انتظار|بستني|فاضل|فاضله|باقي|يحتاج|تحتاج)(?!\\p{L}))`;
 // Where one clause ends and the next begins.
-const CLAUSE_MARK = /[,:()\u060C]|\s[-\u2013\u2014]\s|\s(?:but|because|so|بس|لكن|لان|عشان)(?=\s)/gu;
+const CLAUSE_MARK = new RegExp([/[,:()\u060C]|\s[-\u2013\u2014]\s|\s(?:but|because|so|بس|لكن|لان|عشان)(?=\s)/.source, AND_ASKS, WA_ASKS].join('|'), 'gu');
+// An offer that explains how to do something still asks when it goes on to the owner's own say: "…, run X and approve the
+// release". Only approving one of these things; "approve the sandbox prompt" is part of the how-to.
+const SIGN_OFF = new RegExp([
+  '\\b(?:and|then|but)(?: then)?(?: please)? (?:approve|sign off on) (?:the|this|that|my) (?:release|publish(?:ing)?|deploy(?:ment)?|merge|push|plan|rollout|upload|pr|pull request)\\b(?! (?:prompt|dialog|request|permission|command|script|step|button))',
+  `${START}(?:و|و?(?:ثم|بس|لكن) )(?:وافق|وافقي) علي (?:ال)?(?:نشر|اصدار|رفع|دمج|خطه)${END}`,
+].join('|'), 'u');
 const PART_MARK = /(?<=[;\u061B])/u;
 // Work that waits for the coordinator does not wait for the owner: these words are taken out before the sentence is read.
 const COORDINATOR_WAITS = new RegExp(`${START}و?(?:بانتظار|في انتظار|منتظر|منتظره|مستني|مستنيه) المنسق${END}|\\b(?:waiting (?:for|on)|awaiting|pending) the coordinator\\b`, 'gu');
@@ -154,4 +193,4 @@ const ANSWERED_AT_ONCE = /^(?:yes|no|نعم|لا|ايوه)\s*(?:[.,:\u060C]|\s[-
 // The phrase the owner is told to type.
 const TYPE_PHRASE = /(?:اكتب|اكتبلي|رد ب|قولي|مستني|type|reply|answer|respond|say)[^«"\u201c]{0,30}[«"\u201c]([^»"\u201d]+)[»"\u201d]/u;
 
-module.exports = { NOUN_VERBS, NEWS_VERBS, REFLEXIVE_ORDERS, NEW_SUBJECT, DUE_TO, LATER, DENIED, CLAUSE_MARK, PART_MARK, LEFT_FOR_LATER, ASKS_THE_OWNER, WAITS_FOR_ANSWER, ANSWERED_AT_ONCE, CHOICE_TITLE, TELLS_OF_THE_PAST, NARRATED, EXPLAINED, WAITS, OWED_HEAD, OFFERS, COORDINATOR_WAITS, HOW_TO_VERBS, TYPE_PHRASE, STEP_VERBS, LEAD_IN_WORDS, LEAD_IN_PHRASES, CONDITION_WORDS, SUGGESTION_WORDS, OWN_ACTION_WORDS, FIRST_PERSON_WORDS, SKIP_PHRASES, STATUS_WORDS, STATUS_SECOND_WORDS, NARRATION_CUES, RAW_NARRATION_CUE, DETERMINERS, SHELL_TAGS, NO_STEP_MARKER };
+module.exports = { NOUN_VERBS, NEWS_VERBS, REFLEXIVE_ORDERS, NEW_SUBJECT, DUE_TO, LATER, DENIED, CLAUSE_MARK, PART_MARK, LEFT_FOR_LATER, ASKS_THE_OWNER, WAITS_FOR_ANSWER, ANSWERED_AT_ONCE, CHOICE_TITLE, TELLS_OF_THE_PAST, NARRATED, EXPLAINED, WAITS, OWED_HEAD, OFFERS, COORDINATOR_WAITS, HOW_TO_VERBS, TYPE_PHRASE, STEP_VERBS, LEAD_IN_WORDS, LEAD_IN_PHRASES, CONDITION_WORDS, SUGGESTION_WORDS, OWN_ACTION_WORDS, FIRST_PERSON_WORDS, SKIP_PHRASES, STATUS_WORDS, STATUS_SECOND_WORDS, NARRATION_CUES, RAW_NARRATION_CUE, DETERMINERS, SHELL_TAGS, NO_STEP_MARKER, WAY_BACK, NONE_WAITS, SIGN_OFF };

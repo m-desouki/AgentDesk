@@ -4,9 +4,9 @@
 //                     TEST_DIR is set.
 //   describeTest()    the description, or - for a file that is not in the map - one generated from the words of the
 //                     file name, in the project's language (config `language`)
-const fs = require('fs');
 const path = require('path');
 const i18n = require('./i18n-safe');
+const { readPlainFile } = require('./project-file');
 
 const projectConfig = require('./config').loadConfigIfPresent();
 const LANGUAGE = i18n.normalize(projectConfig?.language);
@@ -15,7 +15,7 @@ const LANGUAGE = i18n.normalize(projectConfig?.language);
 const readNames = () => {
   const { testNamesFile } = projectConfig?.gate || {};
   if (!testNamesFile) return {};
-  try { return JSON.parse(fs.readFileSync(testNamesFile, 'utf8')); }
+  try { return JSON.parse(readPlainFile(testNamesFile)); }
   catch (e) { console.error(`test-names: could not read ${testNamesFile} (${e.message}); using generated names`); return {}; }
 };
 const NAMES = readNames();

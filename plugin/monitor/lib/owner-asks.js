@@ -4,7 +4,7 @@
 // Questions are found in hooks/session-guard.js, instructions in lib/owner-steps.js. No dependencies; the word lists live in
 // owner-steps-data.js.
 const D = require('./owner-steps-data');
-const { normalizeWord } = require('./owner-steps');
+const { normalizeWord, withoutWayBack } = require('./owner-steps');
 const { trackerIdsOf } = require('./tracker-ids');
 
 const MAX_ASKS = 5;
@@ -59,16 +59,16 @@ const partKindOf = (part) => {
   if (D.LATER.test(part)) return '';
   const marks = [...part.matchAll(D.CLAUSE_MARK)].map((mark) => ({ start: mark.index, end: mark.index + mark[0].length }));
   if (asksWith(D.WAITS, part, marks) || (D.OWED_HEAD.test(part) && !D.DENIED.test(part))) return 'waits';
-  return asksWith(D.OFFERS, part, marks) && !isHowTo(part) ? 'offer' : '';
+  return asksWith(D.OFFERS, part, marks) && (!isHowTo(part) || D.SIGN_OFF.test(part)) ? 'offer' : '';
 };
 const askKindOf = (sentence) => {
-  const kinds = ownWords(sentence).replace(D.NARRATED, '').replace(D.EXPLAINED, '').replace(D.COORDINATOR_WAITS, '').split(D.PART_MARK).map((part) => partKindOf(part.trimStart()));
+  const kinds = ownWords(sentence).replace(D.NARRATED, '').replace(D.EXPLAINED, '').replace(D.COORDINATOR_WAITS, '').replace(D.NONE_WAITS, 'x').split(D.PART_MARK).map((part) => partKindOf(part.trimStart()));
   return ['waits', 'offer'].find((kind) => kinds.includes(kind)) || '';
 };
 
 // [{ kind: waits | offer, text, phrase }]; phrase: the words the owner is told to type, '' when none.
 const ownerAsksOf = (text) => {
-  const source = String(text || '');
+  const source = withoutWayBack(text);
   if (source.includes(D.NO_STEP_MARKER)) return [];
   const asks = [];
   for (const sentence of sentencesOf(source)) {

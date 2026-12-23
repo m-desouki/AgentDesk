@@ -2,6 +2,43 @@
 
 All notable changes. Versions follow [semantic versioning](https://semver.org): from 1.0.0 on, the names listed under [Stability](docs/REFERENCE.md#7-stability) change only with a new major version. The 0.2.x releases promised nothing.
 
+## 1.0.1 (2026-12-23)
+
+**If you use Backlog.md 2, update.** `npm install -g backlog.md` now installs version 2, and AgentDesk 1.0.0 does not work with it: a decision card did not open, the option you chose was not saved in the decision's file, and a suggestion could not be started. All three work now, and Backlog.md 1.55.3 works as before.
+
+**A project that Backlog.md 2 has upgraded cannot safely go back to version 1.** Version 2 upgrades the project's files at the first `backlog` command, without asking, and 1.55.3 does not find the decisions that version 2 made. Commit the `backlog/` folder before that first command ([what version 2 changes](docs/GUIDE.md#step-5-if-you-want-tasks-and-decision-cards-backlogmd)).
+
+To update, run `claude plugin marketplace update agentdesk`, then `claude plugin update agentdesk@agentdesk` (`claude plugin list` shows the name you have). Then restart Claude Code and run `/agentdesk:stop` and `/agentdesk:start` in the project's main folder. If you added the optional permission rule for the wait for your clicks, change the version in it.
+
+### Fixed
+
+- **Security:** a link to a device, or a named pipe, where AgentDesk reads a file of your project could freeze the monitor, a hook at a prompt or at the end of a turn, `init`, `survey` or a gate. A repository you cloned can hold such a link; 1.0.0 has this fault, so update. AgentDesk now reads only plain files among the project's settings, tests, tasks, drafts and decisions, and in the `backlog/` folders only those of up to 1 MB that are really in the folder. For most folders an alert says when a file was left out. A `.claude/monitor.json` that links to a file elsewhere still works.
+
+Backlog.md 2:
+
+- A decision card opens with its text, and without Backlog.md's own section markers in it.
+- The option you choose is saved in the decision's file. Version 2 takes no words after the status, so the status is `accepted` or `rejected` and the option goes into the "Decision" section, below any text that is there. If that section has text without Backlog.md's own markers, only the status is written.
+- **Do it** on a suggestion turns it into a task again.
+- Finished tasks that version 2 keeps in `backlog/completed/` are in the page's archive and in the search. The list there is now called "Archived tasks", not "Cancelled tasks", because it holds both. A step card about such a task has the "Task finished" tag.
+
+The page:
+
+- A failed task gate turns the task's row red whatever the branch is called. On a branch name AgentDesk did not recognise, the failure was only in the list of checks.
+- A task that only a researcher or a planner is working on is one running row, with that agent's progress. It looked idle, and the agent was listed a second time below it.
+- A waiting row says which task it waits for, not the name of a step nobody is doing. A researcher or planner who starts after a builder no longer makes the row, Remaining and Ready now forget it.
+- Remaining says "Its check failed" for a `To Do` task whose gate failed, beside what the task waits for. It said "No prerequisites", or only the wait. For an idle `In Progress` task it names the task that one waits on.
+- A finished build in its first review, or waiting for it, no longer shows 95%. The review now counts for a third of the build's time, until the project has review times of its own.
+
+The end-of-turn check:
+
+- It no longer takes "If you want it back, run `/agentdesk:start`", or "none of them is waiting for you", for something you are asked to do.
+- It also catches a request that follows "nothing is needed from you and…", and an explanation of how to do something that ends in asking for your approval.
+
+### Documentation
+
+- The guides said that you decide whether a blocked command may run outside Claude Code's command sandbox. That is not always so: your permission mode and your allow rules can approve it without asking you. They now say [which commands need it, who approves, and how to refuse](docs/GUIDE.md#the-command-sandbox).
+- The guides name the Backlog.md versions AgentDesk was tested with, 1.55.3 and 2.0.5. The tests on GitHub run with both.
+
 ## 1.0.0 (2026-12-23)
 
 AgentDesk is a Claude Code plugin: a page on your own machine that shows what your agents are doing and what is waiting for you. You answer a card with a click, and the session carries on.

@@ -82,6 +82,13 @@ const projectEnv = (project, extra = {}) => {
   return { ...env, ...extra };
 };
 
+// The tests that need the backlog command are skipped without it. A run that installed it sets REQUIRE_BACKLOG_CLI=1,
+// so that there they fail instead.
+const needsBacklogCli = () => {
+  const skip = !process.env.REQUIRE_BACKLOG_CLI && spawnSync('backlog', ['--version']).status !== 0;
+  return { skip: skip ? 'the backlog CLI is not installed' : false };
+};
+
 const runScript = (project, script, args = [], { env = {}, cwd = project.root, input } = {}) => {
   const file = path.isAbsolute(script) ? script : path.join(MONITOR_DIR, script);
   const res = spawnSync(process.execPath, [file, ...args], { cwd, encoding: 'utf8', env: projectEnv(project, env), input, timeout: 60000 });
@@ -133,4 +140,4 @@ const filterOnlyRoot = (t) => {
   return root;
 };
 
-module.exports = { aloneDir, CLI_FILE, filterOnlyRoot, MONITOR_DIR, PLUGIN_DIR, tmpDir, git, makeProject, makeStartedProject, quietPort, projectEnv, runScript, startScript, readJson, sleep, waitFor, withCardFp, pageCookie };
+module.exports = { needsBacklogCli, aloneDir, CLI_FILE, filterOnlyRoot, MONITOR_DIR, PLUGIN_DIR, tmpDir, git, makeProject, makeStartedProject, quietPort, projectEnv, runScript, startScript, readJson, sleep, waitFor, withCardFp, pageCookie };

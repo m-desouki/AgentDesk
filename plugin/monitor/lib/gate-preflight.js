@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const { redact } = require('./redact');
+const { readPlainFile } = require('./project-file');
 
 const STDERR_LINES = 5;
 const STDERR_CHARS = 600;
@@ -31,12 +32,12 @@ const describePreflight = (res) => {
 // Returns { ok, line }: line is '' when there was nothing to do.
 const declaresDependencies = (dir) => {
   try {
-    const pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
+    const pkg = JSON.parse(readPlainFile(path.join(dir, 'package.json')));
     return ['dependencies', 'devDependencies', 'optionalDependencies'].some((key) => pkg[key] && Object.keys(pkg[key]).length > 0);
   } catch { return false; } // no package.json, or one that cannot be read: not ours to judge
 };
 const realOf = (dir) => { try { return fs.realpathSync(dir); } catch { return path.resolve(dir); } };
-const sameFile = (a, b) => { try { return fs.readFileSync(a, 'utf8') === fs.readFileSync(b, 'utf8'); } catch { return true; } };
+const sameFile = (a, b) => { try { return readPlainFile(a) === readPlainFile(b); } catch { return true; } };
 
 // The link is a symlink, and a `node_modules/` ignore line matches folders only: git listed it as `?? node_modules`, so every gate in a
 // linked worktree was "dirty" (no cache, "+ uncommitted changes") and the janitor never removed the merged worktree (0.2.41).

@@ -51,7 +51,7 @@ npm install -g backlog.md
 backlog init
 ```
 
-`backlog init` asks a few questions, then creates the `backlog/` folder and, if you choose agent instructions, a file for them such as `AGENTS.md`.
+`backlog init` asks a few questions, then creates the `backlog/` folder and, if you choose agent instructions, a file for them such as `AGENTS.md`. Tested with Backlog.md 1.55.3 and 2.0.5. If the project already uses version 1, read [what version 2 changes](docs/GUIDE.md#step-5-if-you-want-tasks-and-decision-cards-backlogmd) first.
 
 **3. Start it, in each session.**
 
@@ -186,7 +186,7 @@ A plugin runs code on your machine, so here is what it does. In a project withou
 - **Refuses**, only while a gate runs, a command that would kill the tests or switch the checkout under them. You can set this to warn or turn it off.
 - **Stores** plain files in the project's `.monitor/` folder: agents and background jobs with a one-line description, updates, cards, test results and token counts. Never your prompts or Claude's answers in full. It also keeps one entry in `.claude/launch.json`, so that the desktop app can show the page.
 
-**The full list is on the [plugin's own page](plugin/README.md#what-the-plugin-does-on-your-machine)**: every hook, file, program and network use, and which commands may need your approval to run outside the sandbox. See also the [privacy policy](PRIVACY.md).
+**The full list is on the [plugin's own page](plugin/README.md#what-the-plugin-does-on-your-machine)**: every hook, file, program and network use, and which commands may need to run outside the sandbox and [who approves that](plugin/README.md#the-sandbox). See also the [privacy policy](PRIVACY.md).
 
 ### Know the limits
 

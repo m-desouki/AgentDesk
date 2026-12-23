@@ -12,6 +12,7 @@ const { parseFrontmatter } = require('./frontmatter');
 const { taskRefsOf, taskMergeOf, mergedBranchOf } = require('./task-refs');
 const { redact } = require('./redact');
 const { leadsOutside } = require('./config');
+const { readFolderFile } = require('./project-file');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const RECENT_DAYS = 30; // a branch without a commit for longer than this is an old one
@@ -65,8 +66,9 @@ const readTasks = (backlogDir, failed) => {
   try { names = fs.readdirSync(dir).filter((name) => name.endsWith('.md')); }
   catch (e) { if (e.code !== 'ENOENT') failed('the backlog tasks could not be read'); return []; }
   return names.map((name) => {
-    let text;
-    try { text = fs.readFileSync(path.join(dir, name), 'utf8'); } catch { return null; }
+    let text = null;
+    try { text = readFolderFile(dir, name); } catch { /* unreadable */ }
+    if (text === null) return null;
     const meta = parseFrontmatter(text);
     const id = String(meta.id || '').toUpperCase();
     if (!id) return null;

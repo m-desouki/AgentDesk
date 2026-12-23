@@ -367,3 +367,12 @@ test('a To Do task somebody ran on: a worktree that changed something is ready f
   const action = (n) => [...list.ready, ...list.idle].find((l) => l.item === `TASK-${n}`).action;
   assert.deepEqual([action(1), action(2)], ['start-review', 'start-build']);
 });
+
+test('a declared wait is read by one rule: a later researcher neither drops it from «Ready now» nor from «Remaining»', () => {
+  const builder = worker(2, { name: 'exec-a', active: false, status: 'done', waitingOn: 'TASK-1', startedAt: ago(90 * MIN) });
+  const later = (role, extra = {}) => worker(2, { name: 'later-a', role, active: false, status: 'done', startedAt: ago(30 * MIN), ...extra });
+  const held = (workers) => holdOf(listOfState({ tasks: [task(1), task(2, { status: 'In Progress' })], workers }), 2);
+  for (const role of ['researcher', 'planner']) assert.deepEqual(held([builder, later(role)]), { code: 'deps', on: ['TASK-1'] }, role);
+  assert.equal(held([builder, later('executor')]), undefined, 'a newer builder that declares none clears it');
+  assert.equal(held([builder, later('researcher', { waitsOnNothing: true })]), undefined);
+});

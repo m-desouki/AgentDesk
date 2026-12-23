@@ -144,7 +144,7 @@ test('a To Do task with an open dependency waits on it; a Done or missing one, o
   for (const n of [3, 5, 7]) assert.deepEqual(pick(n), ['notStarted', 'dep', 'TASK-1'], `TASK-${n}`);
   for (const n of [1, 4, 6]) assert.deepEqual(pick(n), ['notStarted', 'notStarted', undefined], `TASK-${n}`);
   assert.deepEqual(pick(8), ['deferred', 'deferred', undefined]);
-  assert.deepEqual(pick(9), ['stalled', 'idle', undefined]);
+  assert.deepEqual(pick(9), ['stalled', 'idle', 'TASK-1'], 'begun and left: it names what it waits on');
 });
 
 test('two tasks that depend on each other do not wait on each other, and are not called free of prerequisites', () => {
@@ -457,4 +457,13 @@ test('a failed schedule refresh greys the figures after one missed poll, announc
   assert.equal(bar.hidden, true);
   assert.equal(classes.has('stale-sched'), false);
   assert.ok(health >= 2, 'the health strip is redrawn when it turns stale and when it clears');
+});
+
+test('a failed check is said beside the wait or the missing mockup, in both languages', () => {
+  const remaining = remainingTasks({ ...base, tasks: [task(1), task(2, { dependencies: ['TASK-1'], checkFailed: true }), task(3, { labels: ['mockup'], checkFailed: true })] });
+  for (const [language, both] of [['en', ['Waiting on TASK-1 · Its check failed', 'Waiting for a mockup · Its check failed']], ['ar', ['تنتظر TASK-1 · أخفق فحصها', 'ينتظر تصورا · أخفق فحصها']]]) {
+    const { els, render } = pageWith(null, language);
+    render(remaining);
+    for (const text of both) assert.ok(els['rem-list'].innerHTML.includes(`>${text}</span>`), `${text}\n${els['rem-list'].innerHTML}`);
+  }
 });

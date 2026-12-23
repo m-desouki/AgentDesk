@@ -13,7 +13,7 @@ Your tasks, decisions, cards, feed, `.claude/monitor.json` and state folder stay
 
    Without the first line the second may answer that you already have the latest version, when Claude Code fetched the list a short while ago.
 2. Restart Claude Code, then run `/agentdesk:stop` and `/agentdesk:start` in the project's main folder.
-3. If you added the optional permission rule that ends in `watch --once`, change the version in its path to `1.0.0`.
+3. If you added the optional permission rule that ends in `watch --once`, change the version in its path to the one you now have (`claude plugin list` shows it).
 
 Then, only where it applies to you:
 
@@ -163,7 +163,7 @@ An earlier version reads the old names only. Keep them in a script that must als
 
 Only scripts and notes of your own can be affected; the page, the hooks and the commands read both forms.
 
-- A decision answered on the page now has the status `accepted: <option>` in `backlog/decisions/`. Decisions answered before stay `accepted`. A script that compares the status with `accepted` should test how it begins. A long option is folded over several lines in the file, as YAML allows, so read it with a YAML parser.
+- A decision answered on the page now has the status `accepted: <option>` in `backlog/decisions/`. Decisions answered before stay `accepted`. With Backlog.md 2 (AgentDesk 1.0.1 or later) the status is the word alone, `accepted` or `rejected`, and the option is in the decision's "Decision" section. A script that compares the status with `accepted` should test how it begins. A long option is folded over several lines in the file, as YAML allows, so read it with a YAML parser.
 - `stop`, `restart` and `janitor --apply` refuse inside a git worktree. Run them in the main folder, or add `--from-worktree`.
 
 ## The `agentdesk` command left the PATH
@@ -182,7 +182,7 @@ Look for the old name in these places (`grep -rnsE --exclude='*.sample' "agentde
 | --- | --- | --- |
 | `CLAUDE.md`, `AGENTS.md`, agent briefs, memory notes: `agentdesk gate …`, `agentdesk janitor …` | The main session translates it. A subagent is not told, and would get "command not found" | Write "the AgentDesk `gate` command", or name the MCP tool (`monitor_feed`, `monitor_progress`, …) |
 | Permission rules in `.claude/settings.json` or `settings.local.json`: `Bash(agentdesk …)`, `Bash(node …/bin/agentdesk …)` | They match nothing, so Claude Code asks again | Delete them. Approve the new command when asked, with "don't ask again" if you want a rule. That rule holds the version's folder, so expect the question once after each update. Do not put a `*` in place of the version: such a rule allows more than this command |
-| `sandbox.excludedCommands` entries that name `agentdesk` | They match nothing: the command is tried in the sandbox, and you are asked if it is blocked | Delete them |
+| `sandbox.excludedCommands` entries that name `agentdesk` | They match nothing: the command is tried in the sandbox, and if it is blocked Claude asks to run it outside the sandbox ([who approves that](plugin/README.md#the-sandbox)) | Delete them |
 | Scripts, `package.json`, git hooks, deploy scripts, cron: `agentdesk deploy …`, `<clone>/plugin/bin/agentdesk`, `<clone>/plugin/bin/dockstrator` | "command not found" | With a clone, `node <clone>/plugin/cli/agentdesk.js …`. Otherwise use the function below inside the script |
 | Entries you wrote yourself in `.claude/launch.json` that run `agentdesk serve` | The entry does not start | The same change. The entry AgentDesk keeps there holds only a URL |
 | `gate.jobCommands` patterns that contain `agentdesk` | The pattern may not match the new form | Delete it: gates started through AgentDesk record themselves |

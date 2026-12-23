@@ -13,6 +13,7 @@ const { taskRefOf, saysNone } = require('./waiting-on');
 const { cardsOf } = require('./question-cards');
 const { linkedWorktreesOf } = require('./shared-stash');
 const { timeOf } = require('./backlog-time');
+const { readFolderFile } = require('./project-file');
 
 const BEHIND_MS = 2 * 60 * 1000;
 const IDLE_MS = 12 * 3600 * 1000;
@@ -30,8 +31,9 @@ const statusIn = (text) => fieldIn(text, /^status:[ \t]*(.*)$/m);
 const readTasks = (tasksDir) => {
   const tasks = new Map();
   for (const name of namesIn(tasksDir)) {
-    let text = '';
-    try { text = fs.readFileSync(path.join(tasksDir, name), 'utf8'); } catch { continue; }
+    let text = null;
+    try { text = readFolderFile(tasksDir, name); } catch { /* unreadable */ }
+    if (text === null) continue;
     const status = statusIn(text);
     const id = taskRefOf(fieldIn(text, /^id:[ \t]*(.*)$/m));
     if (id) tasks.set(id, { ...(status === 'Done' ? {} : parseFrontmatter(text)), id, status });
@@ -67,7 +69,7 @@ const movedInWorktree = (config, task) => {
   const prefix = `${task.id.toLowerCase()} `;
   return linkedWorktreesOf(config.repo).some((worktree) => namesIn(path.join(worktree, inside)).some((name) => {
     if (!name.toLowerCase().startsWith(prefix)) return false;
-    try { return statusIn(fs.readFileSync(path.join(worktree, inside, name), 'utf8')) !== task.status; } catch { return false; }
+    try { const text = readFolderFile(path.join(worktree, inside), name); return text !== null && statusIn(text) !== task.status; } catch { return false; }
   }));
 };
 

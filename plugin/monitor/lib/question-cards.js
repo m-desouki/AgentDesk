@@ -11,6 +11,7 @@ const path = require('path');
 const { isClosedStatus } = require('./decisions');
 const { parseFrontmatter, fieldOf } = require('./frontmatter');
 const { trackerIdsOf } = require('./tracker-ids');
+const { readFolderFile } = require('./project-file');
 
 const MIN_SHARED_WORDS = 2;
 const MIN_SHARED_SHARE = 0.6;
@@ -66,8 +67,9 @@ const decisionCards = (backlogDir, details, sinceMs) => {
   const cards = [];
   for (const name of names) {
     const file = path.join(dir, name);
-    let text = '';
-    try { text = fs.readFileSync(file, 'utf8'); } catch { continue; }
+    let text = null;
+    try { text = readFolderFile(dir, name); } catch { /* unreadable */ }
+    if (text === null) continue;
     const front = parseFrontmatter(text);
     const open = !isClosedStatus(fieldOf(front, 'status'));
     const atMs = mtimeMs(file);

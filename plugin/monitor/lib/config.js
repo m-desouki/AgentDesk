@@ -15,6 +15,7 @@ const { isBranchName } = require('./branch-name');
 const { cliCommand } = require('./cli-command');
 const { envValue } = require('./env-names');
 const { unknownKeys } = require('./config-keys');
+const { readPlainFile } = require('./project-file');
 const { BindingError, bindingUnknown, readBinding, sessionIdIn } = require('./session-binding');
 
 const CONFIG_RELATIVE_PATH = path.join('.claude', 'monitor.json');
@@ -48,7 +49,7 @@ class MonitorConfigError extends Error {
 // "gitdir: <main>/.git/worktrees/<name>" (a submodule's says ".git/modules/…" and is not a worktree). No git process is run.
 const mainCheckoutOf = (dir) => {
   let text;
-  try { text = fs.readFileSync(path.join(dir, '.git'), 'utf8'); } catch { return ''; } // a folder (.git of a main checkout), or nothing
+  try { text = readPlainFile(path.join(dir, '.git')); } catch { return ''; } // a folder (.git of a main checkout), or nothing
   const found = /^gitdir:\s*(.+?)\s*$/m.exec(text);
   if (!found) return '';
   const gitDir = path.resolve(dir, found[1]);
@@ -106,8 +107,8 @@ const locateConfigFile = ({ cwd = process.cwd(), env = process.env, forHook = fa
 
 const readRawConfig = (file) => {
   let text;
-  try { text = fs.readFileSync(file, 'utf8'); }
-  catch (e) { throw new MonitorConfigError(`cannot read monitor config ${file}: ${e.message}`, 'NO_CONFIG'); }
+  try { text = readPlainFile(file); }
+  catch (e) { throw new MonitorConfigError(`cannot read monitor config ${file}: ${e.message}`, e.code === 'ENOTFILE' ? 'BAD_CONFIG' : 'NO_CONFIG'); }
   let raw;
   try { raw = JSON.parse(text); }
   catch (e) { throw new MonitorConfigError(`monitor config ${file} is not valid JSON: ${e.message}`); }

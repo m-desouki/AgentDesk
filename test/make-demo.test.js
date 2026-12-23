@@ -4,11 +4,11 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { tmpDir } = require('./helpers');
+const { tmpDir, needsBacklogCli } = require('./helpers');
+const { decisionFiles } = require('../plugin/monitor/lib/decisions');
 
 // git may still be writing in the folder just after make-demo's commit: a removal that meets it is tried again
 const remove = (dir) => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-const hasBacklogCli = spawnSync('backlog', ['--version']).status === 0;
 
 const demo = (t) => {
   const root = path.join(tmpDir('demo-'), 'my-app');
@@ -24,11 +24,12 @@ test('the demo project has an initialised backlog, and its start line is not a r
   assert.doesNotMatch(made.stdout, /MONITOR_STATE_DIR/, 'a replay instance never writes to the backlog');
 });
 
-test('a click on a decision can be written to the demo\'s backlog', { skip: hasBacklogCli ? false : 'the backlog CLI is not installed' }, (t) => {
+test('a click on a decision can be written to the demo\'s backlog', needsBacklogCli(), (t) => {
   const { root } = demo(t);
   const edit = spawnSync('backlog', ['decision', 'edit', 'decision-7', '-s', 'accepted'], { cwd: root, encoding: 'utf8' });
   assert.equal(edit.status, 0, edit.stderr + edit.stdout);
-  assert.match(fs.readFileSync(path.join(root, 'backlog', 'decisions', 'decision-7 - demo.md'), 'utf8'), /^status: accepted$/m);
+  const dir = path.join(root, 'backlog', 'decisions'); // some versions rename the file after its title
+  assert.match(fs.readFileSync(path.join(dir, decisionFiles(dir).get('decision-7')), 'utf8'), /^status: accepted$/m);
 });
 
 test('the demo\'s recommendation names one of its options, in both languages, so the card shows the recommended button', () => {

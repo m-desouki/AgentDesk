@@ -11,6 +11,7 @@ const { describeTest } = require('./test-names');
 const gateEstimate = require('./gate-estimate');
 const { readChecks: asRead } = require('./gate-result');
 const { parseRunnerLine } = require('./test-summary');
+const { readSmallFile } = require('./project-file');
 
 // MONITOR_STATE_DIR / MONITOR_REPLAY: a replay instance on a test port only (see server.js).
 const config = require('./config').loadConfig();
@@ -50,8 +51,9 @@ const titleIndex = () => {
   try {
     for (const f of fs.readdirSync(TEST_DIR)) {
       if (!f.endsWith('.test.js')) continue;
-      let text;
-      try { text = fs.readFileSync(path.join(TEST_DIR, f), 'utf8'); } catch { continue; }
+      let text = null;
+      try { text = readSmallFile(path.join(TEST_DIR, f)); } catch { /* unreadable */ }
+      if (text === null) continue; // its titles stay without a file name
       TITLE_RE.lastIndex = 0;
       for (let m; (m = TITLE_RE.exec(text));) {
         if (m[1] === '`' && m[2].includes('${')) continue;
