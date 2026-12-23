@@ -92,7 +92,7 @@ const needsBacklogCli = () => {
 const runScript = (project, script, args = [], { env = {}, cwd = project.root, input } = {}) => {
   const file = path.isAbsolute(script) ? script : path.join(MONITOR_DIR, script);
   const res = spawnSync(process.execPath, [file, ...args], { cwd, encoding: 'utf8', env: projectEnv(project, env), input, timeout: 60000 });
-  return { status: res.status, stdout: res.stdout || '', stderr: res.stderr || '' };
+  return { status: res.status, signal: res.signal, stdout: res.stdout || '', stderr: res.stderr || '' };
 };
 
 const startScript = (project, script, args = [], { env = {}, cwd = project.root } = {}) => {

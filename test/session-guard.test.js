@@ -8,12 +8,19 @@ const path = require('path');
 const { PLUGIN_DIR, makeStartedProject: makeProject, runScript, startScript, readJson, waitFor } = require('./helpers');
 
 const HOOK = path.join(PLUGIN_DIR, 'hooks', 'session-guard.js');
-const fire = (project, event, { env = {} } = {}) => {
+const fireOne = (project, event, { env = {} } = {}) => {
   const started = Date.now();
   const result = runScript(project, HOOK, [], { input: JSON.stringify({ session_id: 's1', cwd: project.root, ...event }), env: { CLAUDE_PROJECT_DIR: project.root, ...env } });
   assert.equal(result.status, 0, 'a hook always exits 0');
   const output = result.stdout.trim() ? JSON.parse(result.stdout) : null;
   return { output, ms: Date.now() - started, stderr: result.stderr };
+};
+// turn: what the turn held before this event (turnOf below), sent as its own events first
+const fire = (project, { turn, ...event }, options) => {
+  if (!turn) return fireOne(project, event, options);
+  setTurnStart(project, turn.startedMs);
+  for (const { name, input } of turn.blocks.flat().filter((block) => block.type === 'tool_use')) fireOne(project, { hook_event_name: 'PostToolUse', tool_name: name, tool_input: input, tool_response: {} }, options);
+  return fireOne(project, { last_assistant_message: turn.blocks.flat().filter((block) => block.type === 'text').map((block) => block.text).at(-1), ...event }, options);
 };
 const contextOf = (output) => (output && output.hookSpecificOutput ? output.hookSpecificOutput.additionalContext : '');
 
@@ -28,24 +35,15 @@ const aliveWatcher = (project) => {
   fs.writeFileSync(path.join(project.stateDir, 'run', 'button-watcher.json'), JSON.stringify({ pid: 1, at: new Date().toISOString() }));
 };
 
-// A transcript: a prompt from the owner, then assistant entries with the given blocks.
-const writeTranscript = (project, ...assistantBlocks) => {
-  const file = path.join(project.root, 'transcript.jsonl');
-  const entries = [
-    { type: 'user', message: { role: 'user', content: 'an earlier prompt' } },
-    { type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'old', name: 'mcp__plugin_agentdesk_monitor__monitor_decision_create', input: {} }] } },
-    { type: 'user', message: { role: 'user', content: 'the owner asks something' } },
-    ...assistantBlocks.map((blocks) => ({ type: 'assistant', message: { role: 'assistant', content: blocks } })),
-  ];
-  fs.writeFileSync(file, entries.map((entry) => JSON.stringify(entry)).join('\n') + '\n');
-  return file;
-};
-// The same, with the times a real transcript has: the owner's prompt came a minute ago.
-const timedTurn = (project, ...assistantBlocks) => {
-  const file = writeTranscript(project, ...assistantBlocks);
-  const rows = fs.readFileSync(file, 'utf8').trim().split('\n').map((line, index) => JSON.stringify({ ...JSON.parse(line), timestamp: new Date(Date.now() - (index < 2 ? 3600000 : 60000)).toISOString() }));
-  fs.writeFileSync(file, rows.join('\n') + '\n');
-  return file;
+// A turn: the owner's prompt a minute ago, then what Claude did and said.
+const turnOf = (...blocks) => ({ blocks, startedMs: Date.now() - 60000 });
+// Its start as the prompt's own hook notes it, without the other notes that hook makes.
+const setTurnStart = (project, startedMs) => {
+  const file = path.join(project.stateDir, 'hook-nudges.json');
+  const nudges = readJson(file);
+  const sessions = nudges.sessions || {};
+  fs.mkdirSync(project.stateDir, { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ ...nudges, sessions: { ...sessions, s1: { questions: [], ...sessions.s1, turn: { at: new Date(startedMs).toISOString() } } } }));
 };
 const writeActions = (project, actions) => { fs.mkdirSync(project.stateDir, { recursive: true }); fs.writeFileSync(path.join(project.stateDir, 'user-actions.json'), JSON.stringify(actions)); };
 const text = (value) => [{ type: 'text', text: value }];
@@ -135,19 +133,19 @@ test('Stop leaves a click younger than 20 s to a live watcher (not one in its ex
 test('Stop blocks for a question with no card in this turn, once; a card made in the turn (tool or command) clears it', () => {
   const project = makeProject();
   aliveWatcher(project);
-  const asking = writeTranscript(project, text('خلصت المراجعة.\nتحب أنشر دلوقتي؟'));
-  const blocked = fire(project, { hook_event_name: 'Stop', transcript_path: asking }).output;
+  const asking = turnOf(text('خلصت المراجعة.\nتحب أنشر دلوقتي؟'));
+  const blocked = fire(project, { hook_event_name: 'Stop', turn: asking }).output;
   assert.equal(blocked.decision, 'block');
   assert.match(blocked.reason, /تحب أنشر دلوقتي؟/);
   assert.match(blocked.reason, /monitor_decision_create/);
-  assert.equal(fire(project, { hook_event_name: 'Stop', transcript_path: asking }).output, null, 'the same question once');
+  assert.equal(fire(project, { hook_event_name: 'Stop', turn: asking }).output, null, 'the same question once');
 
   const other = makeProject();
   aliveWatcher(other);
   const call = toolUse('mcp__plugin_agentdesk_monitor__monitor_decision_create', { title: 'x' });
-  assert.equal(fire(other, { hook_event_name: 'Stop', transcript_path: timedTurn(other, call, text('Shall I deploy now?')) }).output.decision, 'block', 'the call failed: no card was written (0.2.51)');
+  assert.equal(fire(other, { hook_event_name: 'Stop', turn: turnOf(call, text('Shall I deploy now?')) }).output.decision, 'block', 'the call failed: no card was written (0.2.51)');
   writeActions(other, { x: { id: 'x', title: 'Renew the key', status: 'open', createdAt: new Date().toISOString() } });
-  assert.equal(fire(other, { hook_event_name: 'Stop', transcript_path: timedTurn(other, text('Can you deploy it?')) }).output, null, 'a card was written in this turn');
+  assert.equal(fire(other, { hook_event_name: 'Stop', turn: turnOf(text('Can you deploy it?')) }).output, null, 'a card was written in this turn');
 });
 
 test('no false alarms: statements, questions inside code or quotes, a URL query; last_assistant_message is preferred', () => {
@@ -161,23 +159,23 @@ test('no false alarms: statements, questions inside code or quotes, a URL query;
     'Ran `which node?` earlier.',
   ];
   for (const message of quiet) {
-    const file = writeTranscript(project, text(message));
-    assert.equal(fire(project, { hook_event_name: 'Stop', transcript_path: file }).output, null, message);
+    const file = turnOf(text(message));
+    assert.equal(fire(project, { hook_event_name: 'Stop', turn: file }).output, null, message);
   }
-  const file = writeTranscript(project, text('All done.'));
-  const blocked = fire(project, { hook_event_name: 'Stop', transcript_path: file, last_assistant_message: 'Which option do you want? **' }).output;
+  const file = turnOf(text('All done.'));
+  const blocked = fire(project, { hook_event_name: 'Stop', turn: file, last_assistant_message: 'Which option do you want? **' }).output;
   assert.equal(blocked.decision, 'block');
 });
 
 test('an AskUserQuestion call counts as a question; a wrap_up ask (the host app\'s own question box) does not, nor the same question in the text (0.2.1)', () => {
   const project = makeProject();
   aliveWatcher(project);
-  const asked = writeTranscript(project, toolUse('AskUserQuestion', { questions: [{ question: 'Which colour?' }] }), text('Done.'));
-  assert.equal(fire(project, { hook_event_name: 'Stop', transcript_path: asked }).output.decision, 'block');
-  const wrapUp = writeTranscript(project, toolUse('mcp__ccd_turn__wrap_up', { recap: 'r', ask: 'Deploy now' }), text('Done.'));
-  assert.equal(fire(project, { hook_event_name: 'Stop', transcript_path: wrapUp }).output, null);
-  const repeated = writeTranscript(project, toolUse('mcp__ccd_turn__wrap_up', { recap: 'r', ask: 'Should I deploy the fix now?' }), text('All set.\nShould I deploy the fix now?'));
-  assert.equal(fire(project, { hook_event_name: 'Stop', transcript_path: repeated }).output, null);
+  const asked = turnOf(toolUse('AskUserQuestion', { questions: [{ question: 'Which colour?' }] }), text('Done.'));
+  assert.equal(fire(project, { hook_event_name: 'Stop', turn: asked }).output.decision, 'block');
+  const wrapUp = turnOf(toolUse('mcp__ccd_turn__wrap_up', { recap: 'r', ask: 'Deploy now' }), text('Done.'));
+  assert.equal(fire(project, { hook_event_name: 'Stop', turn: wrapUp }).output, null);
+  const repeated = turnOf(toolUse('mcp__ccd_turn__wrap_up', { recap: 'r', ask: 'Should I deploy the fix now?' }), text('All set.\nShould I deploy the fix now?'));
+  assert.equal(fire(project, { hook_event_name: 'Stop', turn: repeated }).output, null);
 });
 
 test('a question an open card already asks is not flagged; a closed card does not count (0.2.1)', () => {
@@ -187,12 +185,12 @@ test('a question an open card already asks is not flagged; a closed card does no
   } });
   aliveWatcher(project);
   fs.writeFileSync(path.join(project.stateDir, 'user-actions.json'), JSON.stringify({ renew: { id: 'renew', title: 'جدد مفتاح الخريطة؟', status: 'open' } }));
-  const open = writeTranscript(project, text('Ready.\nShall I publish the new map page now?'));
-  assert.equal(fire(project, { hook_event_name: 'Stop', transcript_path: open }).output, null, 'decision-3 asks it');
-  const action = writeTranscript(project, text('تحب تجدد مفتاح الخريطة؟'));
-  assert.equal(fire(project, { hook_event_name: 'Stop', transcript_path: action }).output, null, 'the open user action asks it');
-  const closed = writeTranscript(project, text('Which colour should the header be?'));
-  assert.equal(fire(project, { hook_event_name: 'Stop', transcript_path: closed }).output.decision, 'block', 'decision-4 is closed');
+  const open = turnOf(text('Ready.\nShall I publish the new map page now?'));
+  assert.equal(fire(project, { hook_event_name: 'Stop', turn: open }).output, null, 'decision-3 asks it');
+  const action = turnOf(text('تحب تجدد مفتاح الخريطة؟'));
+  assert.equal(fire(project, { hook_event_name: 'Stop', turn: action }).output, null, 'the open user action asks it');
+  const closed = { ...turnOf(text('Which colour should the header be?')), startedMs: Date.now() + 60000 }; // it was closed before this turn
+  assert.equal(fire(project, { hook_event_name: 'Stop', turn: closed }).output.decision, 'block', 'decision-4 is closed');
 });
 
 test('the watcher warning: none for 2 minutes after a normal --once exit, then once per 30 minutes on the prompt path (0.2.1)', () => {
@@ -214,31 +212,25 @@ const freePort = () => new Promise((resolve) => { const probe = net.createServer
 test('/agentdesk:status and /agentdesk:stop are not held for a watcher; the next turn, and every other command, is', async () => {
   const server = net.createServer((socket) => socket.destroy());
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const turnOf = (project, ...prompts) => {
-    const file = path.join(project.root, 'transcript.jsonl');
-    fs.writeFileSync(file, prompts.flatMap((content) => [
-      { type: 'user', message: { role: 'user', content } },
-      { type: 'user', isMeta: true, message: { role: 'user', content: [{ type: 'text', text: 'Run the command and report' }] } },
-      { type: 'assistant', message: { role: 'assistant', content: text('It is running.') } },
-    ]).map((entry) => JSON.stringify(entry)).join('\n') + '\n');
-    return file;
+  // one turn: its prompt, as Claude Code hands it to the hook (the typed text of a command), and its end
+  const turnWith = (project, prompt) => {
+    const said = fire(project, { hook_event_name: 'UserPromptSubmit', prompt }).output;
+    return { said, held: fire(project, { hook_event_name: 'Stop', last_assistant_message: 'It is running.' }).output };
   };
-  const command = (name) => `<command-message>${name}</command-message>\n<command-name>/${name}</command-name>`;
-  const stop = (project, ...prompts) => fire(project, { hook_event_name: 'Stop', transcript_path: turnOf(project, ...prompts) }).output;
   try {
-    for (const name of ['agentdesk:status', 'agentdesk:stop']) {
+    for (const name of ['/agentdesk:status', '/agentdesk:stop', ' /agentdesk:status now']) {
       const project = makeProject({ config: { port: server.address().port } });
-      assert.equal(fire(project, { hook_event_name: 'UserPromptSubmit', prompt: `/${name}` }).output, null, `${name}: no warning with the prompt`);
-      assert.equal(stop(project, command(name)), null, name);
-      assert.match(stop(project, command(name), 'and now the tests').reason, /Re-arm it now/, `the turn after ${name}`);
-      assert.match(contextOf(fire(project, { hook_event_name: 'UserPromptSubmit', prompt: 'and now the tests' }).output), /NOT running/, 'the reminder was not used up');
+      assert.deepEqual(turnWith(project, name), { said: null, held: null }, name);
+      const next = turnWith(project, 'and now the tests');
+      assert.match(contextOf(next.said), /NOT running/, 'the reminder was not used up');
+      assert.match(next.held.reason, /Re-arm it now/, `the turn after ${name}`);
     }
-    for (const prompt of [command('agentdesk:start'), command('other:status'), 'what does <command-name>/agentdesk:status</command-name> do']) {
-      assert.match(stop(makeProject({ config: { port: server.address().port } }), prompt).reason, /Re-arm it now/, prompt);
+    for (const prompt of ['/agentdesk:start', '/other:status', 'what does /agentdesk:status do']) {
+      assert.match(turnWith(makeProject({ config: { port: server.address().port } }), prompt).held.reason, /Re-arm it now/, prompt);
     }
     const clicked = makeProject({ config: { port: server.address().port } });
     writeRequests(clicked, [click('aaaaaaaa11')]);
-    assert.match(stop(clicked, command('agentdesk:status')).reason, /aaaaaaaa11/, 'a waiting click is still named');
+    assert.match(turnWith(clicked, '/agentdesk:status').held.reason, /aaaaaaaa11/, 'a waiting click is still named');
   } finally { server.close(); }
 });
 
@@ -305,20 +297,13 @@ test('a row the coordinator recorded by hand for the same deploy is linked, not 
 
 const notification = (taskId, status, exitCode) => `<task-notification>\n<task-id>${taskId}</task-id>\n<tool-use-id>toolu_x</tool-use-id>\n<status>${status}</status>\n<summary>Background command "x" ${status}${exitCode === undefined ? '' : ` (exit code ${exitCode})`}</summary>\n</task-notification>`;
 
-test('the shell\'s task notification in the transcript settles the row at the next prompt or stop: done, failed, stopped', () => {
+test('the shell\'s task notification settles the row when it reaches the session: done, failed, stopped', () => {
   const project = makeProject();
   aliveWatcher(project);
   fire(project, bash('npm run deploy -- deploy 1a2b3c4', { backgroundTaskId: 'bgok' }));
   fire(project, bash('node monitor/verify.js MAIN', { backgroundTaskId: 'bgfail' }));
   fire(project, bash('ssh srv systemd-run x', { backgroundTaskId: 'bgkill' }));
-  const file = path.join(project.root, 'transcript.jsonl');
-  const lines = [
-    { type: 'user', message: { role: 'user', content: notification('bgok', 'completed', 0) } },
-    { type: 'user', message: { role: 'user', content: notification('bgfail', 'completed', 1) } },
-    { type: 'user', message: { role: 'user', content: notification('bgkill', 'killed') } },
-  ];
-  fs.writeFileSync(file, lines.map((line) => JSON.stringify(line)).join('\n') + '\n');
-  fire(project, { hook_event_name: 'UserPromptSubmit', transcript_path: file });
+  fire(project, { hook_event_name: 'UserPromptSubmit', prompt: [notification('bgok', 'completed', 0), notification('bgfail', 'completed', 1), notification('bgkill', 'killed')].join('\n') });
   const agents = readJson(path.join(project.stateDir, 'agents.json'));
   assert.deepEqual([agents['deploy-1a2b3c4'].status, agents['deploy-1a2b3c4'].step], ['done', 'انتهى بنجاح']);
   assert.deepEqual([agents['job-gate-main-bgfail'].status, agents['job-gate-main-bgfail'].step], ['failed', 'فشل (رمز الخروج 1)']);
@@ -326,21 +311,18 @@ test('the shell\'s task notification in the transcript settles the row at the ne
   assert.match(fs.readFileSync(path.join(project.stateDir, 'feed.jsonl'), 'utf8'), /فشل: الفحص الكامل للفرع الرئيسي/);
 });
 
-test('a job settled at a later hook event ends when its notification arrived, not at the hook time (0.2.42)', () => {
+test('a job whose result comes late ended when a turn first ended without it, not when the result came', () => {
   const project = makeProject();
   aliveWatcher(project);
   fire(project, bash('npm run deploy -- deploy 1a2b3c4', { backgroundTaskId: 'bglate' }));
-  const reported = new Date(Date.now() - 40 * 60 * 1000).toISOString();
-  const file = path.join(project.root, 'transcript.jsonl');
   const agentsPath = path.join(project.stateDir, 'agents.json');
   const started = readJson(agentsPath);
-  started['deploy-1a2b3c4'].startedAt = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+  const goneAt = new Date(Date.now() - 40 * 60 * 1000).toISOString();
+  Object.assign(started['deploy-1a2b3c4'], { startedAt: new Date(Date.now() - 60 * 60 * 1000).toISOString(), goneAt });
   fs.writeFileSync(agentsPath, JSON.stringify(started));
-  fs.writeFileSync(file, `${JSON.stringify({ type: 'user', timestamp: reported, message: { role: 'user', content: notification('bglate', 'completed', 0) } })}\n`);
-  fire(project, { hook_event_name: 'UserPromptSubmit', transcript_path: file });
+  fire(project, { hook_event_name: 'UserPromptSubmit', prompt: notification('bglate', 'completed', 0) });
   const row = readJson(agentsPath)['deploy-1a2b3c4'];
-  assert.equal(row.status, 'done');
-  assert.equal(row.endedAt, reported, 'endedAt is the notification entry time');
+  assert.deepEqual([row.status, row.endedAt], ['done', goneAt]);
   assert.ok(Date.now() - Date.parse(row.updatedAt) < 60 * 1000, 'updatedAt is the hook time');
 });
 
@@ -398,12 +380,12 @@ test('every command in hooks.json names its file under the plugin root, with no 
   }
 });
 
-test('fast: a Stop with pending clicks, a transcript and no server stays well under a second', () => {
+test('fast: a Stop with pending clicks and no server stays well under a second', () => {
   const project = makeProject();
   aliveWatcher(project);
   writeRequests(project, Array.from({ length: 50 }, (_, n) => click(`eeeeeeee${String(n).padStart(2, '0')}`, { target: `decision-${n}` })));
-  const file = writeTranscript(project, text('Done.'));
-  const { output, ms } = fire(project, { hook_event_name: 'Stop', transcript_path: file });
+  const file = turnOf(text('Done.'));
+  const { output, ms } = fire(project, { hook_event_name: 'Stop', turn: file });
   assert.equal(output.decision, 'block');
   assert.match(output.reason, /and 40 more/);
   assert.ok(ms < 1000, `took ${ms} ms`);
@@ -447,8 +429,7 @@ test('closeGateJobs closes the MAIN gate row as done or failed when the gate its
 
 // ---- steps asked of the owner without a card (0.2.32) ----
 const stepBlocked = (project, message, event = {}) => {
-  const file = writeTranscript(project, text(message));
-  return fire(project, { hook_event_name: 'Stop', transcript_path: file, ...event }).output;
+  return fire(project, { hook_event_name: 'Stop', turn: turnOf(text(message)), ...event }).output;
 };
 const stepProject = (config) => { const project = makeProject({ config }); aliveWatcher(project); return project; };
 
@@ -479,8 +460,8 @@ test('an instruction to the owner with no card blocks once, names the line, not 
 test('a card made in the turn, or an open card that covers the step, clears it', () => {
   const made = stepProject();
   writeActions(made, { x: { id: 'x', title: 'Renew the key', status: 'open', createdAt: new Date().toISOString() } });
-  const file = timedTurn(made, text('Open the settings page and enable it.'));
-  assert.equal(fire(made, { hook_event_name: 'Stop', transcript_path: file }).output, null);
+  const file = turnOf(text('Open the settings page and enable it.'));
+  assert.equal(fire(made, { hook_event_name: 'Stop', turn: file }).output, null);
   const covered = stepProject();
   fs.mkdirSync(covered.stateDir, { recursive: true });
   fs.writeFileSync(path.join(covered.stateDir, 'user-actions.json'), JSON.stringify([{ id: 'a1', title: 'Open the settings page and enable it', status: 'open' }]));
@@ -620,16 +601,10 @@ test('real steps are still caught: no card, an unrelated old card, a closed card
 
 test('a card closed in this turn covers the step; the turn starts at the owner\'s prompt', () => {
   const project = withActions({ key: { id: 'key', title: 'Open the billing page and renew the key', status: 'done', createdAt: hoursAgo(5), doneAt: new Date(Date.now() - 1000).toISOString() } });
-  const file = path.join(project.root, 'transcript.jsonl');
-  const entries = [
-    { type: 'user', timestamp: new Date(Date.now() - 60000).toISOString(), message: { role: 'user', content: 'done, renewed it' } },
-    { type: 'assistant', timestamp: new Date().toISOString(), message: { role: 'assistant', content: text('Thanks.\nOpen the billing page and renew the key there too.') } },
-  ];
-  fs.writeFileSync(file, entries.map((entry) => JSON.stringify(entry)).join('\n') + '\n');
-  assert.equal(fire(project, { hook_event_name: 'Stop', transcript_path: file }).output, null);
-  entries[0].timestamp = new Date(Date.now() + 60000).toISOString(); // the card was closed before this turn
-  fs.writeFileSync(file, entries.map((entry) => JSON.stringify(entry)).join('\n') + '\n');
-  assert.equal(fire(project, { hook_event_name: 'Stop', transcript_path: file }).output.decision, 'block');
+  const turn = turnOf(text('Thanks.\nOpen the billing page and renew the key there too.'));
+  assert.equal(fire(project, { hook_event_name: 'Stop', turn }).output, null);
+  turn.startedMs = Date.now() + 60000; // the card was closed before this turn
+  assert.equal(fire(project, { hook_event_name: 'Stop', turn }).output.decision, 'block');
 });
 
 test('a question inside «…», "…", “…" or backticks is a name, not a question to the owner; a real question still blocks', () => {
@@ -766,7 +741,7 @@ test('(0.2.43) a large hooks.log is read from the end only, and stays fast', () 
 
 // ---- asks with no question mark, and work left for later (0.2.51) ----
 const minutesAgo = (minutes) => new Date(Date.now() - minutes * 60000).toISOString();
-const stopWith = (project, message) => fire(project, { hook_event_name: 'Stop', transcript_path: timedTurn(project, text(message)) }).output;
+const stopWith = (project, message) => fire(project, { hook_event_name: 'Stop', turn: turnOf(text(message)) }).output;
 
 test('something that waits on the owner, or is offered to them, needs its own card', () => {
   const asks = [
@@ -920,7 +895,7 @@ test('a decision date without a zone is UTC; a date alone falls back to the birt
 test('one very long line of opening quotes does not slow the hook', () => {
   for (const unit of ['«', '\u201c', 'type «', "'a ", '"']) {
     const project = stepProject();
-    const { ms } = fire(project, { hook_event_name: 'Stop', transcript_path: timedTurn(project, text('ok')), last_assistant_message: unit.repeat(Math.ceil(200000 / unit.length)) });
+    const { ms } = fire(project, { hook_event_name: 'Stop', turn: turnOf(text('ok')), last_assistant_message: unit.repeat(Math.ceil(200000 / unit.length)) });
     assert.ok(ms < 1000, `${unit}: took ${ms} ms`);
   }
 });

@@ -29,7 +29,79 @@
 
 ## التثبيت
 
-تحتاج إلى Claude Code على macOS أو Linux، وNode.js 20 أو أحدث، وgit. أما Backlog.md فاختياري: من دونه لا توجد مهام ولا بطاقات قرار. ([المتطلبات كاملة](docs/ar/GUIDE.md#الخطوة-1-التحقق-من-المتطلبات))
+تحتاج إلى Claude Code على macOS أو Linux، وNode.js 20 أو أحدث، وgit و`ps` و`lsof`. أما Backlog.md فاختياري: من دونه لا توجد مهام ولا بطاقات قرار. ([المتطلبات كاملة](docs/ar/GUIDE.md#الخطوة-1-التحقق-من-المتطلبات))
+
+### قبل أن تبدأ
+
+تحقق مما عندك. يطبع الأمر الأخير مسارين.
+
+```bash
+claude --version
+node --version
+git --version
+command -v ps lsof
+```
+
+ثبت الناقص فقط. كل صندوق يخص شيئا واحدا.
+
+<details>
+<summary><b>macOS</b></summary>
+
+Claude Code:
+
+```bash
+curl -fsSL https://claude.ai/install.sh | bash
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc && source ~/.zshrc
+```
+
+git (تفتح نافذة، فانتظر حتى تنتهي):
+
+```bash
+xcode-select --install
+```
+
+Node.js: نزل مثبت macOS (ملف <code dir="ltr">.pkg</code>) من [nodejs.org](https://nodejs.org/en/download) وافتحه. أو إذا كان عندك [Homebrew](https://brew.sh/):
+
+```bash
+brew install node
+```
+
+إذا لم يوجد `ps` أو `lsof`: هما جزء من macOS (<code dir="ltr">/bin/ps</code> و<code dir="ltr">/usr/sbin/lsof</code>)، فأعد مجلديهما إلى PATH:
+
+```bash
+echo 'export PATH="$PATH:/usr/sbin:/bin"' >> ~/.zshrc && source ~/.zshrc
+```
+
+</details>
+
+<details>
+<summary><b>Debian أو Ubuntu</b></summary>
+
+git و`ps` و`lsof` و`curl`:
+
+```bash
+sudo apt update
+sudo apt install -y curl ca-certificates git procps lsof
+```
+
+Claude Code:
+
+```bash
+curl -fsSL https://claude.ai/install.sh | bash
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc && source ~/.bashrc
+```
+
+Node.js 24 من NodeSource (قد تكون حزمة `nodejs` في توزيعتك أقدم من 20):
+
+```bash
+setup="$(mktemp)" && curl -fsSL https://deb.nodesource.com/setup_24.x -o "$setup" && sudo bash "$setup" && sudo apt install -y nodejs
+```
+
+إذا كنت المستخدم root فاحذف `sudo`.
+
+</details>
+
+Fedora وRHEL والحالات الأخرى وفائدة كل برنامج: [تثبيت الناقص](docs/ar/GUIDE.md#تثبيت-الناقص). بعد تثبيت Claude Code نفذ `claude` مرة وسجل دخولك.
 
 **1. أضف الإضافة.** في الطرفية، من جذر مشروعك:
 
@@ -40,11 +112,13 @@ claude plugin install agentdesk@agentdesk --scope local
 
 إذا كان AgentDesk مثبتا على هذا الجهاز من الإصدار 0.2.53 أو أقدم فلن يجد الأمر الثاني متجرا باسم <code dir="ltr">agentdesk</code>، لأن اسمه كان <code dir="ltr">agentdesk-local</code>. الأوامر المطلوبة في [الانتقال](MIGRATION.md#the-marketplace-is-now-agentdesk) (بالإنجليزية).
 
-**2. جهز المشروع، مرة واحدة.** في جلسة Claude Code جديدة داخل المشروع، أعط اللوحة اسما ومنفذا خاصا بها:
+**2. جهز المشروع، مرة واحدة.** في جلسة Claude Code جديدة داخل المشروع، نفذ:
 
 ```
 /agentdesk:init my-app 6400
 ```
+
+`my-app` و`6400` مثالان: اختر أي اسم، وأي رقم منفذ غير مشغول من 1024 إلى 65535 لا تستخدمه لوحة مشروع آخر. كلاهما اختياري: الأمر <code dir="ltr">/agentdesk:init</code> وحده يأخذ اسم المجلد وأول منفذ شاغر من 6400، ويطبعهما.
 
 **المهام وبطاقات القرار (اختياري)** تحتاج إلى [Backlog.md](https://github.com/MrLesk/Backlog.md). في الطرفية، من جذر مشروعك:
 
@@ -53,7 +127,7 @@ npm install -g backlog.md
 backlog init
 ```
 
-يسألك `backlog init` بضعة أسئلة، ثم ينشئ المجلد <code dir="ltr">backlog/</code>، وملف تعليمات للمساعدين مثل <code dir="ltr">AGENTS.md</code> إذا اخترت ذلك. اختبر مع Backlog.md بالإصدارين 1.55.3 و2.0.5. وإذا كان مشروعك يستخدم الإصدار 1 فاقرأ أولا [ما يغيره الإصدار 2](docs/ar/GUIDE.md#الخطوة-5-إذا-أردت-المهام-وبطاقات-القرار-backlogmd).
+يسألك `backlog init` بضعة أسئلة، ثم ينشئ المجلد <code dir="ltr">backlog/</code>، وملف تعليمات للمساعدين مثل <code dir="ltr">AGENTS.md</code> إذا اخترت ذلك. اختبر مع Backlog.md بالإصدارين 1.55.3 و2.0.5. يثبت الأمر أعلاه أحدث إصدار. أما المشروع الذي يستخدم الإصدار 1 وليس جاهزا للترقية فاستخدم له <code dir="ltr">npm install -g backlog.md@1.55.3</code>: فالإصدار 2 يرقي ملفات المشروع عند أول أمر، بلا طريق رجوع آمن ([ما يغيره الإصدار 2](docs/ar/GUIDE.md#الخطوة-5-إذا-أردت-المهام-وبطاقات-القرار-backlogmd)). وإذا أعطاك <code dir="ltr">npm</code> خطأ <code dir="ltr">permission denied</code> أي <code dir="ltr">EACCES</code> فراجع [الحل](docs/ar/GUIDE.md#إذا-قال-npm-install--g-إن-الإذن-مرفوض).
 
 **3. شغل اللوحة، في كل جلسة.**
 
@@ -61,7 +135,7 @@ backlog init
 /agentdesk:start
 ```
 
-في تطبيق سطح المكتب تفتح الصفحة بجانب المحادثة. وفي الطرفية افتح <code dir="ltr">http://127.0.0.1:6400</code> في أي متصفح. وأضف <code dir="ltr">.monitor/</code> إلى ملف <code dir="ltr">.gitignore</code> في المشروع.
+في تطبيق سطح المكتب تفتح الصفحة بجانب المحادثة. وفي الطرفية افتح العنوان الذي يطبعه (<code dir="ltr">http://127.0.0.1:6400</code> مع المنفذ أعلاه) في أي متصفح. وأضف <code dir="ltr">.monitor/</code> إلى ملف <code dir="ltr">.gitignore</code> في المشروع.
 
 **أسئلة إذن أقل (اختياري).** يسألك Claude Code قبل أن يستخدم Claude أدوات اللوحة، وفي كل مرة يعود فيها إلى انتظار ضغطاتك. يطبع `init` قاعدتين تنهيان ذلك. أضفهما بنفسك إلى الملف <code dir="ltr">.claude/settings.local.json</code> في المشروع، بجانب ما فيه:
 
@@ -183,7 +257,7 @@ backlog init
 
 الإضافة تشغل كودا على جهازك، وهذا ما تفعله. في مشروع ليس فيه <code dir="ltr">.claude/monitor.json</code> لا تفعل hooks شيئا.
 
-- **تقرأ** الجزء الأخير من سجل الجلسة، لتغلق المهام الخلفية المنتهية، ولتنتبه إلى سؤال بلا بطاقة. وتقرأ كذلك ملفات جلسات Claude Code لهذا المشروع لتحصي التوكنات. وتحفظ من رسالتك وقتها فقط، ولا تحفظ نصها أبدا.
+- **تقرأ** ما يسلمه Claude Code إلى hooks الإضافة (الرسائل، واستدعاءات الأدوات، وبدء المساعدين وتوقفهم)، لتتابع المساعدين والمهام الخلفية، ولتنتبه إلى سؤال بلا بطاقة. وتفتح ملفات جلسات Claude Code لهذا المشروع لتحصي التوكنات فقط. وتحفظ من رسالتك وقتها فقط، ولا تحفظ نصها أبدا.
 - **تضيف** سطرا واحدا فيه مفتاح الصف إلى تعليمات كل مساعد تسجله، وتذكيرات إلى الجلسة. وقد تبقي Claude يعمل مرة واحدة عند نهاية الدور، إذا كانت ضغطة أو سؤال بلا بطاقة سيفوتان. القيمة <code dir="ltr">AGENTDESK_SESSION_GUARD=0</code> توقف التذكيرات وهذا الإبقاء.
 - **ترفض**، أثناء الفحص فقط، أمرا قد يوقف الاختبارات أو يبدل نسخة العمل من تحتها. ويمكنك جعلها تحذر فقط أو إيقافها.
 - **تحفظ** ملفات عادية في مجلد <code dir="ltr">.monitor/</code> في المشروع: المساعدون والمهام الخلفية بوصف من سطر واحد، والأخبار، والبطاقات، ونتائج الاختبارات، وأعداد التوكنات. ولا تحفظ تعليماتك ولا ردود Claude كاملة أبدا. وتبقي كذلك مدخلا واحدا في <code dir="ltr">.claude/launch.json</code> ليستطيع تطبيق سطح المكتب عرض الصفحة.

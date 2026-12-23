@@ -9,6 +9,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { openStateFile } = require('./state-file');
 const { redact } = require('./redact');
 
 const PROBLEM_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -69,9 +70,8 @@ const parseLine = (line) => {
 const keyOf = ({ source, event, message }) => crypto.createHash('sha1').update(JSON.stringify([source, event, message.replace(/[0-9a-f]{8,}|\d+/gi, '#')])).digest('hex').slice(0, 12);
 
 const readTail = (file) => {
-  const fd = fs.openSync(file, 'r');
+  const { fd, stat: { size } } = openStateFile(file);
   try {
-    const { size } = fs.fstatSync(fd);
     const start = Math.max(0, size - MAX_READ_BYTES);
     const buffer = Buffer.alloc(size - start);
     const read = fs.readSync(fd, buffer, 0, buffer.length, start);

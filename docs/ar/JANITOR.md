@@ -42,7 +42,7 @@ agentdesk janitor --claim <pid|simulator udid> [--note "who"]   # record that th
 agentdesk janitor --unclaim <pid|udid>
 ```
 
-يحتاج إلى `ps` و`lsof`. وإذا منعهما sandbox الأوامر في الجلسة طلب من Claude أن يطلب تشغيله خارجه. و[لست دائما من يوافق](GUIDE.md#sandbox-الأوامر).
+يحتاج إلى `ps` و`lsof`. وإذا منعهما sandbox الأوامر في الجلسة طلب من Claude أن يشغله خارجه وأن يذكر الأمر والسبب. و[لست دائما من يوافق](GUIDE.md#sandbox-الأوامر).
 
 ## ما الذي ينظر إليه (قراءة فقط)
 

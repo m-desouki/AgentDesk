@@ -81,14 +81,11 @@ test('the watcher note and the end-of-turn check of a bound session are about th
   assert.ok(!fs.existsSync(path.join(folder.stateDir, 'owner-seen.json')));
 
   // a question asked in the chat, with its card on the bound monitor only: nothing to ask for; the other session, which has no card, is told
-  const minuteAgo = new Date(Date.now() - 60000).toISOString();
-  const transcript = path.join(folder.root, 'transcript.jsonl');
   const asked = 'Should the export keep the old column names?';
-  fs.writeFileSync(transcript, [{ type: 'user', timestamp: minuteAgo, message: { role: 'user', content: 'go on' } }, { type: 'assistant', timestamp: minuteAgo, message: { role: 'assistant', content: [{ type: 'text', text: asked }] } }].map((line) => JSON.stringify(line)).join('\n'));
   const card = path.join(target.root, 'backlog', 'decisions', 'decision-1 - Column-names.md');
   fs.mkdirSync(path.dirname(card), { recursive: true });
   fs.writeFileSync(card, `---\nid: decision-1\ntitle: ${asked}\ndate: '${new Date().toISOString().slice(0, 16).replace('T', ' ')}'\nstatus: proposed\n---\n\nbody\n`);
-  const stop = (session) => hook('session-guard.js', { hook_event_name: 'Stop', transcript_path: transcript, last_assistant_message: asked }, { session });
+  const stop = (session) => hook('session-guard.js', { hook_event_name: 'Stop', last_assistant_message: asked }, { session });
   assert.equal(stop(BOUND), null);
   assert.match(stop(OTHER).reason, /card/);
 });

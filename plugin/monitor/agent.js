@@ -113,6 +113,7 @@ const step = stepText === undefined ? undefined : redact(stepText.replace(/\s+/g
 const reported = { ...(progress !== undefined ? { progress } : {}), ...(step !== undefined ? { step } : {}) };
 const expected = expectMin !== undefined ? { expectedMs: expectMin * 60000 } : {};
 const { updateJson } = require('./lib/safe-write');
+require('./lib/state-file').endOnRefusal('agent');
 // Progress only: one existing row, found by its id or by one of the selectors; nothing else on the row changes.
 if ((Object.keys(reported).length || expectMin !== undefined || verdict !== undefined || waitingOn !== undefined || addTask !== undefined) && argv.length <= 1) {
   const others = [argv[0], byTask, byAgent, byMatch].filter((value) => value !== undefined).length;
@@ -120,10 +121,6 @@ if ((Object.keys(reported).length || expectMin !== undefined || verdict !== unde
   if (byTask !== undefined && !/^TASK-\d+(?:\.\d+)*$/i.test(byTask)) usage(`invalid --task ${JSON.stringify(byTask)}`);
   if (!fs.existsSync(FILE)) usage('no agents recorded yet', 1);
   let said = '', failed = '';
-  // a key no row has yet: the agent's launch was not certain when it started, and it is now (hooks/record-agent.js)
-  if (byRow !== undefined && !Object.values(JSON.parse(fs.readFileSync(FILE, 'utf8'))).some((a) => a && a.rowKey === byRow)) {
-    try { require('../hooks/record-agent').settleAgents({ stateDir: path.dirname(FILE) }); } catch { /* the lookup below says what is missing */ }
-  }
   updateJson(FILE, (agents) => {
     // A verdict is recorded after the reviewer finished, and a task waits on another one after its agent finished: a call with only
     // these two looks at finished rows too (reviewer rows for a verdict; never a deploy record).

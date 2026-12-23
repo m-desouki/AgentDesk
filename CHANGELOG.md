@@ -2,6 +2,56 @@
 
 All notable changes. Versions follow [semantic versioning](https://semver.org): from 1.0.0 on, the names listed under [Stability](docs/REFERENCE.md#7-stability) change only with a new major version. The 0.2.x releases promised nothing.
 
+## 1.1.0 (2026-12-23)
+
+**Update: this version fixes a security fault that every version up to 1.0.1 has.** A repository you cloned could make AgentDesk change the project's own files (see Security below). It also makes the name and the port of `init` optional, and follows agents from what Claude Code tells its hooks instead of its session transcripts.
+
+To update, run `claude plugin marketplace update agentdesk`, then `claude plugin update agentdesk@agentdesk` (`claude plugin list` shows the name you have). Then restart Claude Code and run `/agentdesk:stop` and `/agentdesk:start` in the project's main folder. If you added the optional permission rule for the wait for your clicks, change the version in it. If the monitor then says that the state folder holds a link, put the real file in its place when its content matters, else remove the link.
+
+Coming from 1.0.0, read [1.0.1](CHANGELOG.md#101-2026-12-23) too: it is needed for Backlog.md 2 and fixes another security fault.
+
+### Security
+
+- A repository you cloned could make AgentDesk change the project's own files through a link under `.monitor` that stayed inside the project. A gate's log written through such a link was emptied and filled, a file of lines had lines added to it, and `.log` files of two weeks or older in a linked `logs` folder were replaced by compressed copies (that also happened with no link, in a project folder that `monitor.json` named as `stateDir`). A linked JSON file was replaced, and what it led to was not touched. Such a file link is now refused with a message that names it, and nothing is deleted or compressed in a linked folder or under a name that is not the monitor's own; a damaged day archive in a linked archive folder is still renamed in place. If you ran an older version in a repository you did not write, look for links under `.monitor` and for `.log.gz` files you did not make.
+
+### Changed
+
+Setting up:
+
+- The name and the port of `/agentdesk:init` and `agentdesk init` are optional. Without a name it takes the folder's. Without a port it takes the first free one from 6400 that nothing listens on and that no monitor config it knows of names, and it says what it chose and how to change it. A name or a port you give is used as before. It does not see a stopped monitor in a folder that is neither beside this one nor bound to a session: `start` then says which project has the port.
+- `init` with no arguments stopped with a usage error, exit 2. In a project that is not set up yet it now creates the settings file. In one that is set up already it exits 1, "set up already", as it does with a name and a port.
+- The README and the guide give commands to check what AgentDesk needs and to install what is missing, on macOS, Debian and Ubuntu, and Fedora and RHEL ([install what is missing](docs/GUIDE.md#install-what-is-missing)).
+
+Agents and background jobs:
+
+- Agents and background jobs are followed from what Claude Code tells its hooks, no longer from the session transcripts. Transcripts are read to count tokens and for nothing else. The [privacy policy](PRIVACY.md) says what is read and kept.
+- A background job can now end as "its result did not arrive": it no longer runs, and Claude Code never said how it ended.
+- A question Claude asks you with a tool is kept in a file only you can read, and deleted when the turn or the session ends, when you interrupt it, or with your next message.
+- A small shell script of the plugin now runs at every tool call. For an agent on the page it notes the tool's name; for your own session it does nothing ([what the plugin does](plugin/README.md#what-the-plugin-does-on-your-machine)).
+- An older Claude Code sends its hooks less, and the page then knows less about an agent. The [guide](docs/GUIDE.md#9-hooks-what-fires-when) lists what each version adds.
+- The diagnostics of a problem report take the version of Claude Code from what it tells the hooks.
+
+### Fixed
+
+Agents and background jobs:
+
+- Pressing Esc closes the rows of the agents it stopped, at once (Claude Code 2.1.335 or later). An agent in the background keeps its row.
+- Closing a session closes the rows of the agents that were still at work in it.
+- An agent that waits for its own long job is no longer shown as stopped after an hour. One in the background that reports first and is woken by its job stays "working" until its last run ends; it was shown as done in between. A job that never ends, such as a dev server, keeps the row working for up to 12 hours. An agent that delivered its report is not shown as stopped when the turn or the session ends.
+- A finished agent that is continued for another task is recorded under that task, in a row of its own, when the message's summary or its first line starts with exactly one other `TASK-n`, says `recorded as TASK-n`, or starts `Next task:` with it. A mention elsewhere in the line does not count. Its finished row stays with the first task.
+- A job's result is taken from Claude Code's own report only, not from a text that quotes one, and a result that arrives late still counts.
+
+The state folder:
+
+- A named pipe, a device or a folder in the place of a file of the state folder no longer freezes a hook, a command or the server. Such a file, or one that is too large to read (64 MB for a JSON file, 256 MB for one with a line per event), is left as it is, never taken for an empty one, and a `.jsonl` file that large is not added to: the command says so and changes nothing, a hook writes one line to its log, and the page names the file when it holds what the page shows. `start`, `restart` and a gate say it when their log is such a file, and `restart` then stops nothing.
+- An archive file of old gate records or step cards that is damaged is moved aside, no longer overwritten.
+
+Messages and the page:
+
+- Messages no longer say that running a command outside Claude Code's sandbox takes your approval: a command you allowed beforehand can run there without a question. Claude is told to name the command and say why ([who decides](plugin/README.md#the-sandbox)). No permission changed.
+- A decision's drawer no longer shows a heading over an empty section, such as "Context" and "Consequences" after you answered a card on Backlog.md 2.
+- `start` says which project has the port when another project's monitor takes it while `start` is waiting for its own server. It waited and then said only that the server did not answer.
+
 ## 1.0.1 (2026-12-23)
 
 **If you use Backlog.md 2, update.** `npm install -g backlog.md` now installs version 2, and AgentDesk 1.0.0 does not work with it: a decision card did not open, the option you chose was not saved in the decision's file, and a suggestion could not be started. All three work now, and Backlog.md 1.55.3 works as before.

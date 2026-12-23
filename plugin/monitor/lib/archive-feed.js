@@ -7,6 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const { appendLine, writeTextAtomic } = require('./safe-write');
 const { withFileLock } = require('./file-lock');
+const { appendStateText, checkWritable, readStateText } = require('./state-file');
 
 const { loadConfig } = require('./config');
 
@@ -27,7 +28,7 @@ const withFeedLock = (work) => {
 
 const readLiveLines = () => {
   let text;
-  try { text = fs.readFileSync(FEED_FILE, 'utf8'); }
+  try { text = readStateText(FEED_FILE); }
   catch (e) { if (e.code === 'ENOENT') return []; throw e; }
   return text.split('\n').filter((line) => line.trim());
 };
@@ -50,12 +51,6 @@ const countLinesToArchive = (lines, now) => {
   return Math.max(overCap, Math.min(expired, mostAllowed));
 };
 
-const appendDurably = (file, text) => {
-  const fd = fs.openSync(file, 'a');
-  try { fs.writeSync(fd, text); fs.fsyncSync(fd); }
-  finally { fs.closeSync(fd); }
-};
-
 const archiveOldLinesLocked = (now) => {
   const lines = readLiveLines();
   const archivedCount = countLinesToArchive(lines, now);
@@ -67,7 +62,8 @@ const archiveOldLinesLocked = (now) => {
   }
   fs.mkdirSync(ARCHIVE_DIR, { recursive: true });
   // The archive is written (and fsynced) before the live file loses the lines.
-  for (const [name, archiveLines] of linesByArchive) appendDurably(path.join(ARCHIVE_DIR, name), `${archiveLines.join('\n')}\n`);
+  for (const name of linesByArchive.keys()) checkWritable(path.join(ARCHIVE_DIR, name)); // all of them, or none is added to
+  for (const [name, archiveLines] of linesByArchive) appendStateText(path.join(ARCHIVE_DIR, name), `${archiveLines.join('\n')}\n`, { sync: true });
   const liveLines = lines.slice(archivedCount);
   writeTextAtomic(FEED_FILE, liveLines.length ? `${liveLines.join('\n')}\n` : '');
   return { archived: archivedCount, live: liveLines.length, files: [...linesByArchive.keys()] };

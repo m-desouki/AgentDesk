@@ -38,22 +38,142 @@ Each step lists what you should see. Paths are examples: the repository is at `~
 ### Step 1. Check the requirements
 
 ```
-claude --version      # tested with 2.1.312 and 2.1.326
-node --version        # v20 or newer
+claude --version
+node --version
 git --version
-backlog --version     # optional: 1.55.3 or newer
+command -v ps lsof
+backlog --version
 ```
+
+Node.js must be v20 or newer, and `command -v ps lsof` prints two paths. Anything missing: [install what is missing](#install-what-is-missing). `backlog --version` is optional: 1.55.3 or newer.
 
 | | Needed | Tested with |
 | --- | --- | --- |
-| Claude Code | A recent version with plugin support: plugin hooks, a plugin MCP server, and Bash background commands | 2.1.312 (macOS), 2.1.326 (Linux). The lowest version that works is **not verified** |
+| Claude Code | A recent version with plugin support: plugin hooks, a plugin MCP server, and Bash background commands | 2.1.312 (macOS), 2.1.326 (Linux). The lowest version that works is **not verified**. Older versions tell the hooks less: see [section 9](#9-hooks-what-fires-when) |
 | Node.js | 20 or later | 26; also 20.20.2 (Linux). Not re-tested on 20 at every change |
 | git | Any recent version | 2.56 |
 | System | macOS or Linux. Windows is not supported | Developed on macOS. On Linux: see [what was tried](#12-limits-and-known-issues) |
-| `ps`, `lsof` | On the PATH. macOS has both; some Linux installs, and most container images, need the packages `procps` and `lsof`. BusyBox's own `ps` is not enough | procps 4.0 |
+| `ps`, `lsof` | On the PATH. macOS: `/bin/ps` and `/usr/sbin/lsof`, part of the system; if the check fails, see [macOS](#macos) below. Linux: some installs, and most container images, need the packages `procps` (Fedora and RHEL: `procps-ng`) and `lsof`. BusyBox's own `ps` is not enough | procps 4.0 |
 | Backlog.md | Optional: tasks, decision cards and suggestions. The feed, agents, step cards, gates, janitor and usage work without it | 1.55.3 and 2.0.5 |
 
 AgentDesk itself is light: one small Node.js server, one watcher that wakes up every 30 seconds, and plain files. How strong a machine you need depends on how many agents you run and on your project's own tests.
+
+Optional programs. Without one, only the thing it does is missing:
+
+| Program | What it does | Where it comes from |
+| --- | --- | --- |
+| A web browser on the same machine | Shows the page. The Claude desktop app has one built in | Already on most desktops |
+| `ping` | The internet connection icon | macOS has it. Debian and Ubuntu: `iputils-ping`. Fedora and RHEL: `iputils` |
+| `caffeinate` | Keeps a Mac awake while a gate runs | Part of macOS |
+| `systemd-inhibit` | The same on Linux | Part of systemd |
+
+`curl` is needed only by some of the install commands below; AgentDesk does not run it.
+
+#### Install what is missing
+
+Copy only the blocks for what is missing. After installing Claude Code, run `claude` once and sign in ([account requirements](https://code.claude.com/docs/en/setup#authenticate)). Then run the check above again.
+
+#### macOS
+
+Claude Code, with its [official installer](https://code.claude.com/docs/en/setup), and its folder added to the PATH:
+
+```bash
+curl -fsSL https://claude.ai/install.sh | bash
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc && source ~/.zshrc
+```
+
+git comes with Apple's Command Line Tools. A window opens; let it finish:
+
+```bash
+xcode-select --install
+```
+
+Or, with Homebrew: `brew install git`.
+
+Node.js is not part of macOS. Download the macOS installer (.pkg) of an LTS version from [nodejs.org](https://nodejs.org/en/download) and open it. Or, with Homebrew:
+
+```bash
+brew install node
+```
+
+No Homebrew yet? Its [official command](https://brew.sh/) installs it; at the end, run the lines it prints under "Next steps":
+
+```bash
+/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+```
+
+`ps` and `lsof` are part of macOS (`/bin/ps`, `/usr/sbin/lsof`). If `command -v` does not print them, a folder is usually missing from your PATH:
+
+```bash
+echo 'export PATH="$PATH:/usr/sbin:/bin"' >> ~/.zshrc && source ~/.zshrc
+```
+
+Only if `ls /usr/sbin/lsof` says the file is not there, install `lsof` with Homebrew, which does not put it on the PATH by itself:
+
+```bash
+brew install lsof
+echo "export PATH=\"\$PATH:$(brew --prefix lsof)/bin\"" >> ~/.zshrc && source ~/.zshrc
+```
+
+There is no `procps` package to install on macOS.
+
+#### Debian and Ubuntu
+
+git, `ps`, `lsof`, and `curl` for the two installers:
+
+```bash
+sudo apt update
+sudo apt install -y curl ca-certificates git procps lsof
+```
+
+Claude Code, with its [official installer](https://code.claude.com/docs/en/setup), and its folder added to the PATH:
+
+```bash
+curl -fsSL https://claude.ai/install.sh | bash
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc && source ~/.bashrc
+```
+
+Node.js 24. The `nodejs` package of your distribution can be older than 20, so this takes it from [NodeSource](https://github.com/nodesource/distributions). Then `node --version` must print v24:
+
+```bash
+setup="$(mktemp)" && curl -fsSL https://deb.nodesource.com/setup_24.x -o "$setup" && sudo bash "$setup" && sudo apt install -y nodejs
+```
+
+As root (usual in a container), leave out `sudo`. On other Linux distributions, install the same programs with your package manager, and Node.js from [nodejs.org](https://nodejs.org/en/download).
+
+#### Fedora and RHEL
+
+git, `ps` and `lsof`. `curl`, which the two installers use, is already there (do not add it: on RHEL it conflicts with `curl-minimal`):
+
+```bash
+sudo dnf install -y git procps-ng lsof
+```
+
+Claude Code, with its [official installer](https://code.claude.com/docs/en/setup), and its folder added to the PATH:
+
+```bash
+curl -fsSL https://claude.ai/install.sh | bash
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc && source ~/.bashrc
+```
+
+Node.js 24. The `nodejs` package of your distribution can be older than 20, so this takes it from [NodeSource](https://github.com/nodesource/distributions). Then `node --version` must print v24:
+
+```bash
+setup="$(mktemp)" && curl -fsSL https://rpm.nodesource.com/setup_24.x -o "$setup" && sudo bash "$setup" && sudo dnf install -y nodejs
+```
+
+As root (usual in a container), leave out `sudo`. On other Linux distributions, install the same programs with your package manager, and Node.js from [nodejs.org](https://nodejs.org/en/download).
+
+#### If `npm install -g` says permission denied
+
+With Node.js from NodeSource, `npm install -g` (used for Backlog.md in step 5) fails with `EACCES`. Do not add `sudo`. Give npm a folder of your own, as [npm's guide](https://docs.npmjs.com/resolving-eacces-permissions-errors-when-installing-packages-globally) does:
+
+```bash
+npm config set prefix ~/.local
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc && source ~/.bashrc
+```
+
+The macOS installer from nodejs.org can give the same error: use the same two commands with `~/.zshrc` in place of `~/.bashrc`.
 
 ### Step 2. Add the plugin to your project
 
@@ -93,11 +213,13 @@ To look at the page without a project of your own, run `node scripts/make-demo.j
 
 ### Step 4. Give the project a monitor
 
-Pick a port that no other project's monitor uses. Start a session in the project (a new one, if it was open during step 2) and run:
+Start a session in the project (a new one, if it was open during step 2) and run:
 
 ```
 /agentdesk:init my-app 6400
 ```
+
+`my-app` and `6400` are examples: choose any name, and any free port number from 1024 to 65535 that no other project's monitor uses. Both are optional: `/agentdesk:init` alone takes the folder's name and the first free port from 6400, and prints them.
 
 or, in a terminal in the project root:
 
@@ -169,6 +291,8 @@ AgentDesk reads tasks, decisions and suggestions from [Backlog.md](https://githu
 npm install -g backlog.md
 backlog init
 ```
+
+`npm install -g backlog.md` installs the newest version, which is right for a new project. Use `npm install -g backlog.md@1.55.3` only for a project already on version 1 that is not ready to be upgraded: see the paragraph on version 1 below. If `npm` says `permission denied`, see [the fix](#if-npm-install--g-says-permission-denied).
 
 `backlog init` asks a few questions. It creates the `backlog/` folder and, if you choose agent instructions, a file for them such as `AGENTS.md`; with `--defaults` it creates `AGENTS.md` without asking.
 
@@ -656,21 +780,35 @@ The plugin registers these hooks. All of them do nothing in a project without `.
 | --- | --- | --- |
 | `SessionStart` (also after a compaction) | all | Adds a note to the session: the project's monitor URL, whether the server is up, whether it is older than the plugin (once a session), that the plugin was installed under its marketplace's old name (once a project), that the session coordinates and agents do the work, that ready tasks start without being told, what needs your typed words, to arm the button watcher, to use the MCP tools, and that existing work is not recorded yet, until it is |
 | `PreToolUse` | `Agent\|Task` | An agent is about to start: remembers the launch (description, type, model, task id: the one in the description, else a `Task: TASK-n` line in the prompt; an id mentioned elsewhere in the prompt binds nothing) in `hook-launches.json`, with a row key made for this launch. The prompt is not stored, except its first line when there is no description; one line is added to its end, `AgentDesk row key: r-…`, which the agent gives back with its progress (`monitor_progress` `row`, `agent.js --row`) so it lands on its own row even when two agents work on one task. The hook gives no permission decision: the call is allowed or asked exactly as before |
-| `SubagentStart` | all | The agent has an id now: creates its row in `agents.json` as `working`, matched to the waiting launch of the same type when only one from the last 10 minutes fits. When several fit, the row says only what they agree on (its type when nothing) until its launch is certain, usually within a minute. A launch no agent came from (refused, cancelled) is removed after 2 hours. A start for an agent id that already has a row is a resume: the same row goes back to working, with no progress yet, and no second row is made |
-| `PostToolUse` | `Agent\|Task\|SendMessage` | Links the launch to the agent id for certain, and corrects the row when two agents of one type started together. For `SendMessage`: when the answer says a finished agent was resumed, its row goes back to working |
+| `SubagentStart` | all | The agent has an id now: creates its row in `agents.json` as `working`, matched to the waiting launch of the same type when only one from the last 10 minutes fits. When several fit, the row says only what they agree on (its type when nothing) until its launch is certain: at the agent's first progress report, or when its call answers. A launch no agent came from (refused, cancelled) is removed after 2 hours. A start for an agent id that already has a row is a resume: the same row goes back to working, with no progress yet, and no second row is made |
+| `PostToolUse` | `Agent\|Task\|SendMessage` | Links the launch to the agent id for certain, and corrects the row when two agents of one type started together. For `SendMessage`: when the answer says a finished agent was resumed, its row goes back to working. When the message's summary, or else its first line, gives it exactly one other `TASK-n`, the finished row stays with its task and the new run gets a row under that one. The id is given when the line starts with it (`TASK-5: …`, `for TASK-5: …`), says `recorded as TASK-5`, or starts `Next task:` with the id right there or in parentheses; a question or a mention elsewhere keeps the row on its task, and so does a task the backlog does not have |
 | `PostToolUseFailure` | `Agent\|Task` | The launch failed: the row is closed as failed |
-| `SubagentStop` | all | The agent finished: the row becomes `done` with a one-line last message. Background "ticks" with an empty agent type are ignored |
-| `StopFailure` | all | An API error ended an agent, in the background or not: its row is failed, with the error. An error of the session itself changes no row |
-| `UserPromptSubmit` | all | Saves the time of the owner's message, never its text (`owner-seen.json`). Adds to the coordinator's context: the owner's clicks still pending, a missing button watcher, a broken `.claude/monitor.json`, once that this session runs an older plugin than the running server (it asks the server's `/api/whoami`), and one health line when `logs/hooks.log` has error lines this session was not told yet: how many, and the newest one, masked and cut to 200 characters. A failure that repeats is told once per session (the read position is kept in `hook-nudges.json`), only the new bytes are read, and a session's first prompt counts only the last 10 minutes. Two reminders about task statuses, once per task: it is `To Do` while an agent this session started has been building it for 2 minutes, or it is `In Progress` and nobody has worked on it or changed it for 12 hours. They stay silent when something explains the status: an open card that names the task, another open task it waits for, a deferred task, one labelled `later`, `needs-decision` or `mockup`, or `visual` without `mockup-ok`, or another status in a worktree. `"coordinatorReminders": false` turns off the health line and these two |
+| `PreToolUse`, `PostToolUse`, `PostToolUseFailure` | all | An agent's sign of life: adds the tool's name and the agent's model to the agent's file in `run/agents/`, never the call's input or output. The server reads it once a minute. A shell script that ends at once for a call of the main session; Node starts for an agent's first event, and while its launch is not certain, for its progress report |
+| `SubagentStop` | all | The agent finished: the row becomes `done`, with the model it ran on. While a background job of its own still runs, the row stays `working`, until the call that started the agent answers that it completed. Background "ticks" with an empty agent type are ignored |
+| `StopFailure` | all | An API error ended an agent, in the background or not: its row is failed. An error of the session itself changes no row, and deletes a question kept for the end of the turn |
+| `Interrupt` | all | You interrupted Claude: closes the rows of this session's agents whose call had not answered yet (the ones in the foreground), and of the agents they had started. An agent in the background is left alone. A row comes back when its agent goes on; the late failure of the interrupted call does not count. Deletes a question kept for the end of the turn |
+| `SessionEnd` | all | The agents that still worked in this session ended with it: their rows are closed two minutes later, unless a sign of them follows. Not after `/clear` or `/resume`, where background agents may go on. Deletes a question kept for the end of the turn |
+| `UserPromptSubmit` | all | Saves the time of the owner's message, never its text (`owner-seen.json`). When the prompt is Claude Code's own report of a finished background job, closes that job's row with its result. Adds to the coordinator's context: the owner's clicks still pending, a missing button watcher, a broken `.claude/monitor.json`, once that this session runs an older plugin than the running server (it asks the server's `/api/whoami`), and one health line when `logs/hooks.log` has error lines this session was not told yet: how many, and the newest one, masked and cut to 200 characters. A failure that repeats is told once per session (the read position is kept in `hook-nudges.json`), only the new bytes are read, and a session's first prompt counts only the last 10 minutes. Two reminders about task statuses, once per task: it is `To Do` while an agent this session started has been building it for 2 minutes, or it is `In Progress` and nobody has worked on it or changed it for 12 hours. They stay silent when something explains the status: an open card that names the task, another open task it waits for, a deferred task, one labelled `later`, `needs-decision` or `mockup`, or `visual` without `mockup-ok`, or another status in a worktree. `"coordinatorReminders": false` turns off the health line and these two |
 | `PreToolUse` | `Bash` | The kill guard ([section 7](#7-the-janitor-and-the-kill-guard)). The hook script only starts when the command text contains `kill` or `fuser` |
 | `PreToolUse` | `Bash` | The checkout guard ([section 7](#7-the-janitor-and-the-kill-guard)). The script only starts when the command text contains `checkout`, `switch`, `reset`, `merge`, `rebase` or `pull` |
 | `PostToolUse` | `TaskStop\|SubagentHandback` | Closes the row of an agent that was stopped or handed its report back |
 | `PostToolUse` | `Bash` (background), `Monitor` | A long background job (a gate, a deploy) gets a row on the page |
+| `PostToolUse` | `AskUserQuestion`, a `wrap_up` tool | Keeps the question asked, masked and cut to 500 characters, in `run/asked/`, for the check at the end of the turn. Deleted then |
 | `PostToolUse` | `Bash` with `git stash` | Reminds the main session, once a session, that the worktrees of a repository share one stash, when there is more than one. It never blocks, and `list`, `show` and `apply` do not count. Node does not start for an agent's command. `"coordinatorReminders": false` turns it off |
 | `PostToolUse` | `Edit\|Write\|NotebookEdit` | When the main session edits a project file itself, reminds it to give the work to an agent, at most once per 30 minutes a session (the time is kept in `hook-nudges.json`). It never blocks. Not for an agent's edits, files outside the project, the backlog, the monitor's own folders (state, archive, share), `.claude` or a `CLAUDE.md`. Node does not start for an agent's edit. `"dispatchReminder": false` turns it off, and so does `AGENTDESK_SESSION_GUARD=0` |
-| `Stop` | all | Reads the end of the transcript. Holds the turn, once per thing, when a click is still pending, no watcher is alive, a question or a manual step was asked of you with no card, something waits on you or is offered with no card, or the message leaves work for later and names no task. `AGENTDESK_SESSION_GUARD=0` turns the reminders off |
+| `Stop` | all | Notes which recorded agents and background jobs no longer run, from the list Claude Code sends. A job that no longer runs and whose result has not come a minute later is closed as "its result did not arrive", at the end of the next turn; a result that arrives after that still replaces it. No hook opens a transcript. Holds the turn, once per thing, when a click is still pending, no watcher is alive, a question or a manual step was asked of you with no card, something waits on you or is offered with no card, or the message leaves work for later and names no task. `AGENTDESK_SESSION_GUARD=0` turns the reminders off |
 
-What hooks cannot know: an agent that failed without the tool reporting it, or one you cancelled with Esc. The coordinator marks those with `monitor_agent`. A `working` row with no update for 45 minutes shows as "no updates", and after 6 hours the janitor treats it as abandoned.
+What hooks cannot know at once: an agent that died without a word. Its row is closed two minutes after a turn of the main session ends without it in the list of what still runs, when its session ends, or after an hour without a sign of it. It takes 12 hours instead of one when something explains the silence: the agent is inside a tool call, it waits for its own background job, the last list named it, or it never gave a sign (its session may still run the hooks of an older version of the plugin). A row closed this way comes back if the agent goes on. An agent that failed in its work without saying so is marked by the coordinator with `monitor_agent`. A `working` row with no update for 45 minutes shows as "no updates", and after 6 hours the janitor treats it as abandoned.
+
+What older versions of Claude Code do not send, and what happens then:
+
+| Before | Missing | Then |
+| --- | --- | --- |
+| 2.1.345 | The model in an agent's events | The row shows the model named in the call; without one the model stays empty until the call answers with it, or for good |
+| 2.1.335 | `Interrupt` | The row of an interrupted agent is closed at the end of a later turn, when the session ends, or after 12 hours. A question kept for the end of the turn is deleted at your next message |
+| 2.1.145 | The list of what still runs | An agent that waits for its own background job counts as done until it is woken. An agent that died is closed when its session ends, after an hour, or after 12 hours inside a tool call. A job with no result is closed after 12 hours |
+| 2.1.69 | Which agent an event belongs to | No sign of life: the row lives on its progress reports, and is closed after 12 hours without one |
+| 2.1.47 | Claude's last message | No reminder about a question or a step written in the text |
 
 The role comes from a tag in the description when there is one: `[review]`, `[plan]`, `[exec]` or `[research]` (`TASK-12 [review] second pass`; the tag leaves the note, like `[~60m]`). Otherwise from the word that opens the description after the task id (`TASK-12 review the diff` is a reviewer, `TASK-12 fix the review findings` a builder); a check, a scan or an evaluation (`TASK-12 use check of 1.2 on screen`) is research, which moves no task, unless a fix follows (`check and fix`). Then from the agent type (`code-reviewer`, `Plan`, `Explore`), otherwise a builder. Put the task id first in the description (`TASK-12 fix the filter`) so the row lands on the right task.
 
@@ -684,7 +822,7 @@ Default: `<project>/.monitor/state`. Everything is JSON or JSON lines. Files tha
 
 | File | Written by | Content |
 | --- | --- | --- |
-| `agents.json` | Hooks, `agentdesk agent`, `monitor_agent` | One row per agent: id, harness agent id and type, role, status, task (`alsoTasks`: further ones), note, model, session, the agent that started it (`parentAgentId`; `sideOf`: the task is its parent's), start and update times, one-line last message |
+| `agents.json` | Hooks, `agentdesk agent`, `monitor_agent` | One row per agent: id, harness agent id and type, role, status, task (`alsoTasks`: further ones), note, model, session, the agent that started it (`parentAgentId`; `sideOf`: the task is its parent's), start and update times |
 | `hook-launches.json` | Hooks | Launches waiting to be matched to an agent id: description, type, model, task, the agent that made the launch. Short-lived |
 | `feed.jsonl` | `agentdesk feed`, `monitor_feed`, the janitor, the state guard | One update per line: id, time, kind, reference, text |
 | `requests.jsonl` | The server (clicks), `card request-close` | One line per click and one per status change: id, type, target, choice, note, status, message |
@@ -705,7 +843,7 @@ Default: `<project>/.monitor/state`. Everything is JSON or JSON lines. Files tha
 | `janitor-worktrees.json` | The janitor | Worktrees already reported as needing a decision |
 | `ready-log.jsonl` | The scheduler | What "Ready now" showed each time it changed, and when the coordinator read it: task ids and steps, no titles. At most 1 MB; `agentdesk ready-stats` reads it. The `sched-*` files of version 0.2.51 and older are not read; the server deletes them 30 days after their last change |
 | `../../.claude/launch.json` (outside the state folder) | `agentdesk init`, `agentdesk start` | One entry that lets the Claude desktop app open the monitor in its browser pane. Not written when `openInBrowser` is `false` |
-| `run/` | `agentdesk start` | Pid records of the server and the janitor watcher |
+| `run/` | `agentdesk start`, hooks | Pid records of the server and the janitor watcher; `claude-code.json`: Claude Code's version and where it runs; `agents/`: one small file per running agent, with the names of the tools it called, the id of its model and the ids of its own background jobs, and empty marker files beside it. Removed when the agent ends; when the monitor concluded the end itself, a day later, because the agent may go on, and only while the monitor runs. `asked/`: the question Claude asked with a tool in the current turn, removed when the turn or the session ends, on an interrupt, at the next message, or after a day. Only you can read the files in these two folders |
 | `logs/` | Everything | `server.log`, `janitor-watch.log`, `<gate id>.log`, `hooks.log`, `kill-guard.log`. Old gate logs are gzipped |
 | `archive/` | The server | Agent rows older than 24 hours (`agents-before-*.json`) |
 | `service-area.geojson`, `places-points.json` | The optional `/map` page | Only if the project uses `pages.map` |
@@ -793,7 +931,7 @@ Problems met in real use, with their fixes, are in [KNOWN-ISSUES.md](KNOWN-ISSUE
 
 **The page does not open.** Run `agentdesk status`. If the server is not running, run `/agentdesk:start`. If the sandbox blocked it, that command has to run [outside the sandbox](#the-command-sandbox). If it says `PORT CONFLICT`, another program has the port: change `port` in the config. Then look at `.monitor/state/logs/server.log`, or run the command with `diagnostics`, which prints its last errors.
 
-**A folder is refused as "leads outside the project root through a symlink".** Since 0.2.45 the project's folders are checked after following symlinks. Remove the link, or point the key at a folder inside the project.
+**A folder is refused as "leads outside the project root through a symlink".** Since 0.2.45 the project's folders are checked after following symlinks. Remove the link, or point the key at a folder inside the project. "Is a symlink in the place of a file the monitor writes" is the same check for a link that stays inside: writing through it would change another file of the project. Remove that link too; a linked folder inside the project is accepted.
 
 **`no .claude/monitor.json found in … or any parent folder`.** The command was run outside a project that has `.claude/monitor.json`. `cd` into the project, or run `agentdesk init`.
 

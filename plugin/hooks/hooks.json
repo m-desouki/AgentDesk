@@ -8,17 +8,21 @@
       { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/session-guard.js\"", "timeout": 10 }] }
     ],
     "PreToolUse": [
+      { "hooks": [{ "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/on-agent-tool.sh\" start", "timeout": 10 }] },
       { "matcher": "Agent|Task", "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/record-agent.js\"", "timeout": 10 }] },
       { "matcher": "Bash", "hooks": [{ "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/on-bash.sh\" kill", "timeout": 10 }] },
       { "matcher": "Bash", "hooks": [{ "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/on-bash.sh\" checkout", "timeout": 10 }] }
     ],
     "PostToolUse": [
+      { "hooks": [{ "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/on-agent-tool.sh\" end", "timeout": 10 }] },
+      { "matcher": "AskUserQuestion|mcp__.*__wrap_up", "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/session-guard.js\"", "timeout": 10 }] },
       { "matcher": "Agent|Task|SendMessage|TaskStop|SubagentHandback", "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/record-agent.js\"", "timeout": 10 }] },
       { "matcher": "Bash", "hooks": [{ "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/on-bash.sh\" background", "timeout": 10 }] },
       { "matcher": "Edit|Write|NotebookEdit", "hooks": [{ "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/on-edit.sh\"", "timeout": 10 }] },
       { "matcher": "Monitor", "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/session-guard.js\"", "timeout": 10 }] }
     ],
     "PostToolUseFailure": [
+      { "hooks": [{ "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/on-agent-tool.sh\" fail", "timeout": 10 }] },
       { "matcher": "Agent|Task", "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/record-agent.js\"", "timeout": 10 }] }
     ],
     "SubagentStart": [
@@ -29,6 +33,12 @@
     ],
     "StopFailure": [
       { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/record-agent.js\"", "timeout": 10 }] }
+    ],
+    "Interrupt": [
+      { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/record-agent.js\"", "timeout": 10 }] }
+    ],
+    "SessionEnd": [
+      { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/session-guard.js\"", "timeout": 10 }] }
     ],
     "Stop": [
       { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/session-guard.js\"", "timeout": 10 }] }

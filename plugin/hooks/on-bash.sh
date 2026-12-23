@@ -12,7 +12,7 @@ case "$1" in
   checkout)
     case "$event" in *checkout*|*switch*|*reset*|*merge*|*rebase*|*pull*) printf '%s' "$event" | node "${CLAUDE_PLUGIN_ROOT}/hooks/guard-checkout.js" ;; esac ;;
   background)
-    case "$event" in *run_in_background*) printf '%s' "$event" | node "${CLAUDE_PLUGIN_ROOT}/hooks/session-guard.js"; exit 0 ;; esac
+    case "$event" in *run_in_background*|*'"backgroundTaskId":"'*) printf '%s' "$event" | node "${CLAUDE_PLUGIN_ROOT}/hooks/session-guard.js"; exit 0 ;; esac
     # git stash is a reminder for the main session only: a subagent's event has a real "agent_id" field
     case "$event" in *'"agent_id":"'*) ;; *git*stash*) printf '%s' "$event" | node "${CLAUDE_PLUGIN_ROOT}/hooks/session-guard.js" ;; esac ;;
 esac

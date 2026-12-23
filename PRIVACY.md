@@ -1,6 +1,6 @@
 # Privacy policy
 
-*Last changed: 2026-12-22.*
+*Last changed: 2026-12-23.*
 
 AgentDesk is a Claude Code plugin that runs on your own machine. **Its developer receives no data from it.** There is no account, no telemetry, no update check and no server of ours.
 
@@ -8,8 +8,9 @@ AgentDesk is a Claude Code plugin that runs on your own machine. **Its developer
 
 Only in a project you set up with `/agentdesk:init`:
 
-- the last part of the current Claude Code session's transcript, and of the agents it recorded, to close finished work and to notice a question that has no card;
-- Claude Code's session files of that project, to count tokens per model, and for the diagnostics of a problem report to read Claude Code's version and where it runs;
+- what Claude Code hands to the plugin's hooks as it works: your message, Claude's last message of a turn, which tool is called and with what, and when an agent starts and stops. The hooks use it to follow agents and background jobs, and to notice a question that has no card. What is kept of it is listed below;
+- Claude Code's session files (transcripts) of that project, to count tokens per model, and for nothing else;
+- Claude Code's version and where it runs, for the diagnostics of a problem report;
 - the project's git history, its Backlog.md files if it has any, and the machine's process list;
 - when the monitor is set up, and when you ask for it: branches, names of uncommitted files, stashes, and plan files such as `TODO.md`, to record the work that is already under way. Files that git ignores are not opened for this.
 
@@ -17,7 +18,7 @@ Transcripts can hold anything you typed. They are read locally and never changed
 
 ## What it stores, and where
 
-Plain files in the project's `.monitor` folder: a short description of each agent and background job, updates, cards and the notes you type on them, test results and logs, deploy records, token counts, which task ids the list of ready work showed, and the time of your last message without its text. It does not store your prompts or Claude's answers in full. If you bind a session to another project's monitor, `~/.agentdesk` holds the session's id, the names and folders of the projects involved, and Claude Code's process number. From the first bind on, every session start notes its session id and process number there; a note goes when its process has ended, a session's record after 90 days without use. The files are listed one by one in the [guide](docs/GUIDE.md#10-the-state-folder-file-by-file).
+Plain files in the project's `.monitor` folder: a short description of each agent and background job, updates, cards and the notes you type on them, test results and logs, deploy records, token counts, for each running agent the names (never the input or output) of the tools it called, the id of its model and the ids of its own background jobs (deleted when it ends; when the monitor had to conclude that it ended, a day later, and only while the monitor runs), which task ids the list of ready work showed, and the time of your last message without its text. It does not store your prompts or Claude's answers in full. A question Claude asks you with a tool is kept in a file only you can read, cut to 500 characters and with common secrets masked, until that turn ends, you interrupt it or the session ends. If Claude Code was killed first, it goes with the session's next message, or after a day while the monitor runs. If you bind a session to another project's monitor, `~/.agentdesk` holds the session's id, the names and folders of the projects involved, and Claude Code's process number. From the first bind on, every session start notes its session id and process number there; a note goes when its process has ended, a session's record after 90 days without use. The files are listed one by one in the [guide](docs/GUIDE.md#10-the-state-folder-file-by-file).
 
 ## What leaves your machine
 

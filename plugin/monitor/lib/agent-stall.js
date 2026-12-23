@@ -6,14 +6,15 @@
 // the coordinator's stall watcher gives it a longer limit of its own.
 const fs = require('fs');
 const crypto = require('crypto');
-const { lastActivityMs, isSilent } = require('./agent-activity');
+const { lastActivityMs, isSilent, givesNoSign } = require('./agent-activity');
 const { updateJson } = require('./safe-write');
+const { readStateJsonOr } = require('./state-file');
 
 const MINUTE_MS = 60 * 1000;
 const STALL_TIMEOUT_MS = Math.max(1, Number(process.env.AGENTDESK_STALL_MIN) || 30) * MINUTE_MS;
 
 const stallOf = (agent, now = Date.now(), timeoutMs = STALL_TIMEOUT_MS) => {
-  if (!agent || agent.status !== 'working' || agent.inTool) return null;
+  if (!agent || agent.status !== 'working' || agent.inTool || givesNoSign(agent)) return null;
   const lastAt = lastActivityMs(agent);
   if (!lastAt) return null;
   const quietMs = Math.max(0, now - lastAt);
@@ -23,7 +24,7 @@ const stallOf = (agent, now = Date.now(), timeoutMs = STALL_TIMEOUT_MS) => {
 };
 
 // An agent the monitor treats as gone ("silent", out of the live lists): only one inside a tool call that never answered, or a
-// row recorded by hand with no transcript. A transcript agent that is merely quiet stays working and wears the stall badge instead.
+// row recorded by hand with no trail. An agent with a trail that is merely quiet stays working and wears the stall badge instead.
 const isPresumedGone = (agent, now = Date.now()) => isSilent(agent, now) && (Boolean(agent.inTool) || !agent.lastActivity);
 
 // The quiet spell an agent is in, named by the time it started from: new activity then another silence is a new spell.
@@ -52,8 +53,8 @@ const claimNotices = (file, due) => {
 // notice rather than repeating it on every sweep. `describe(notice)` gives the text; `post(entry)` appends it to the feed.
 // `skip(agent)` leaves out rows that need no notice (ended, or their task is finished). Returns the ids announced.
 const announceStalls = ({ file, now = Date.now(), describe, post, skip, timeoutMs = STALL_TIMEOUT_MS }) => {
-  let agents;
-  try { agents = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return []; }
+  const agents = readStateJsonOr(file, null);
+  if (!agents) return [];
   const due = stallNoticesDue(agents, now, timeoutMs, skip);
   if (!due.length) return [];
   const announced = [];

@@ -1,6 +1,7 @@
 // Decisions (backlog/decisions/*.md): when one counts as closed, what its file says now, and which click was applied to it.
 const fs = require('fs');
 const path = require('path');
+const { readStateJsonOr } = require('./state-file');
 const { updateJson } = require('./safe-write');
 const { redact } = require('./redact');
 const { parseFrontmatter, fieldOf } = require('./frontmatter');
@@ -135,7 +136,7 @@ const plainAnswerArgs = (backlogDir, id, status) => {
 // <state>/applied-decisions.json, { decision id: id of the newest click after which its file was seen closed }: a click that is
 // in it was applied, so an open file means a reopening; one that is not in it was lost.
 const APPLIED_FILE = 'applied-decisions.json';
-const appliedClicks = (stateDir) => { try { const saved = JSON.parse(fs.readFileSync(path.join(stateDir, APPLIED_FILE), 'utf8')); return saved && typeof saved === 'object' ? saved : {}; } catch { return {}; } };
+const appliedClicks = (stateDir) => { const saved = readStateJsonOr(path.join(stateDir, APPLIED_FILE), null); return saved && typeof saved === 'object' ? saved : {}; };
 const isApplied = (stateDir, request) => appliedClicks(stateDir)[request.target] === request.id;
 const rememberApplied = (stateDir, request) => updateJson(path.join(stateDir, APPLIED_FILE), (applied) => { applied[request.target] = request.id; }, {}, { onCorrupt: 'reset' });
 

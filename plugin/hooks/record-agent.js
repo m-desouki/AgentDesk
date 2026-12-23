@@ -11,13 +11,18 @@
 //
 // What the harness tells us, and when:
 //   PreToolUse(Agent)   the launch: description, subagent_type, model, prompt, tool_use_id   (no agent id yet)
-//                       model is often left out: the agent then runs on the session's own model, read from the transcript
+//                       tool_input.model is often left out, and the event's own `model` is the caller's, not the agent's
 //                       agent_id: the agent that made the call, when a subagent starts another one (absent for the main session)
 //   SubagentStart       agent_id + agent_type                                (no description, no tool_use_id, no parent)
-//   PostToolUse(Agent)  tool_use_id + tool_response.agentId: the one reliable link between the two above
-//   SubagentStop        agent_id + agent_type + last_assistant_message: the agent finished (foreground or background);
-//                       agent_transcript_path: its own transcript, which names the model it really ran on
-//   PostToolUse(SendMessage)  tool_response.resumedAgentId: a finished agent was woken up again with a new message
+//   PostToolUse(Agent)  tool_use_id + tool_response.agentId: the one reliable link between the two above; resolvedModel: what it runs on
+//   PreToolUse, PostToolUse of any tool inside an agent: agent_id, and model, the agent's own (Claude Code 2.1.345). They come through
+//                       hooks/on-agent-tool.sh, which writes the agent's trail (lib/agent-beat.js) and starts this script ("seen") only when
+//                       the recorder asked for it
+//   SubagentStop        agent_id + agent_type: the agent finished (foreground or background); model; background_tasks: what the session
+//                       still runs, the agent's own jobs included
+//   Interrupt           the main session's turn was interrupted (Claude Code 2.1.335). Nothing follows for the foreground agents it ended
+//   PostToolUse(SendMessage)  tool_response.resumedAgentId: a finished agent was woken up again with a new message; tool_input.summary and
+//                       .message: the words of it, the only sign of the task it is for (SubagentStart has none)
 //   StopFailure         an API error ended the turn. agent_id names the agent, in the background or not; without one it is the main
 //                       session's. No SubagentStop follows it (checked with Claude Code 2.1.354 and a scripted model)
 //   SubagentStart, again        the same agent_id as before: that resumed agent is running again (it stops with SubagentStop)
@@ -36,24 +41,27 @@ const { isBrokenConfig, brokenConfigText, reportBrokenConfig } = require('../mon
 const { isTakeoverPending, TAKEOVER_NOTE } = require('../monitor/lib/takeover');
 const { cliCommand, shownPath } = require('../monitor/lib/cli-command');
 const { plainName } = require('../monitor/lib/plain-name');
+const { appendStateText, isRefused, onRefused, readStateJson, readStateJsonOr, sayRefused } = require('../monitor/lib/state-file');
 const { updateJson } = require('../monitor/lib/safe-write');
 const { redact } = require('../monitor/lib/redact');
 const { staleServerNote, olderPluginNote } = require('../monitor/lib/server-version');
 const { oldNameNote } = require('../monitor/lib/marketplace-name');
 const { findLaunchEntry, monitorUrl } = require('../monitor/lib/launch-config');
-const { pendingBackgroundTasks, HANDBACK_TOOL } = require('../monitor/lib/agent-background');
-const { tasksOf, alsoTasksOf, alsoTasksIn, rowOfAgent } = require('../monitor/lib/agent-tasks');
+const { HANDBACK_TOOL, AGENT_TOOLS, addBeat, ask, closeBeat, has, openBeat, readBeat, runningTasks, unask } = require('../monitor/lib/agent-beat');
+const { closedByMonitor, noteSeen, reopened } = require('../monitor/lib/agent-activity');
+const { dropAsked } = require('../monitor/lib/asked-question');
+const { closedRow, markClosed } = require('../monitor/lib/ended-agents');
+const { noteClaudeCode } = require('../monitor/lib/claude-code');
+const { modelNameOf } = require('../monitor/lib/model-name');
+const { tasksOf, alsoTasksOf, alsoTasksIn, taskGivenIn, rowOfAgent, worksOn } = require('../monitor/lib/agent-tasks');
 const WORDS = require('../monitor/lib/i18n-safe').match; // role words, in either language
 
-const AGENT_TOOLS = ['Agent', 'Task'];
 const MESSAGE_TOOL = 'SendMessage';
 const STOP_TOOL = 'TaskStop';
-const KNOWN_MODELS = ['fable', 'opus', 'sonnet', 'haiku'];
 const LAUNCH_KEEP_MS = 24 * 60 * 60 * 1000;
 const LAUNCH_WAIT_MS = 2 * 60 * 60 * 1000; // a launch no agent came from: refused, or cancelled (no event says so)
 const LAUNCH_GUESS_MS = 10 * 60 * 1000; // from the launch to its agent's start, with a permission check between the two
 const MAX_NOTE = 160;
-const MAX_LAST_MESSAGE = 300;
 const TASK_REF = /\b(TASK-\d+(?:\.\d+)*|DRAFT-\d+|decision-\d+)\b/i;
 const SERVER_PROBE_MS = 400;
 
@@ -131,49 +139,10 @@ const roleTagOf = (description) => {
   return { description: text.replace(ROLE_TAG, ' ').replace(/\s+/g, ' ').trim(), role: TAGGED_ROLES[word] };
 };
 
-const modelOf = (model) => KNOWN_MODELS.find((known) => String(model || '').toLowerCase().includes(known)) || '';
-
-// The model of the newest assistant turn in a transcript (.jsonl), '' when it cannot be told. Only the end of the file is
-// read (a session transcript grows to tens of MB), line by line from the last: a line cut by the read simply fails to parse.
-const TRANSCRIPT_TAIL_BYTES = 512 * 1024;
-const lastModelIn = (transcriptPath, { ownTurnsOnly = false } = {}) => {
-  if (!transcriptPath) return '';
-  let tail = '';
-  try {
-    const fd = fs.openSync(transcriptPath, 'r');
-    try {
-      const { size } = fs.fstatSync(fd);
-      const length = Math.min(size, TRANSCRIPT_TAIL_BYTES);
-      const buffer = Buffer.alloc(length);
-      fs.readSync(fd, buffer, 0, length, size - length);
-      tail = buffer.toString('utf8');
-    } finally { fs.closeSync(fd); }
-  } catch { return ''; }
-  const lines = tail.split('\n');
-  for (let i = lines.length - 1; i >= 0; i--) {
-    if (!lines[i].includes('"assistant"')) continue;
-    let entry = null;
-    try { entry = JSON.parse(lines[i]); } catch { continue; }
-    if (!entry || entry.type !== 'assistant' || !entry.message || (ownTurnsOnly && entry.isSidechain)) continue;
-    const model = modelOf(entry.message.model); // "<synthetic>" and unknown ids: keep looking
-    if (model) return model;
-  }
-  return '';
-};
-
-// Agent types that run on the launching session's model when the call names none. Other types may set their own model in
-// their definition, which the hook cannot see: those stay without a model until their stop names the real one.
-const INHERITING_TYPES = ['', 'general-purpose', 'fork', 'claude'];
-const FORK_TYPE = 'fork'; // a fork always runs on its parent's model; a model given in the call is ignored
-const launchModelOf = (event) => {
-  const input = event.tool_input || {};
-  const agentType = String(input.subagent_type || '');
-  const asked = agentType === FORK_TYPE ? '' : modelOf(input.model);
-  if (asked) return asked;
-  // a launch made by a subagent inherits that subagent's model, which the session transcript does not tell
-  if (event.agent_id || !INHERITING_TYPES.includes(agentType)) return '';
-  return lastModelIn(event.transcript_path, { ownTurnsOnly: true });
-};
+// The model a call asks for by name, '' when it names none: the agent's first event then says what it runs on. The event's own `model` is
+// never taken: it is the session's, and an agent type can set another. A fork ignores the model it is given.
+const FORK_TYPE = 'fork';
+const askedModelOf = (input) => (String(input.subagent_type || '') === FORK_TYPE ? '' : modelNameOf(input.model));
 
 // The worktrees a brief names: paths that sit in the project's worktrees folder ("worktrees/changelog", or the same as a
 // full path, or a file inside it). The folder need not exist yet: a brief often tells the agent to create it. Only folder
@@ -288,7 +257,8 @@ const launchOf = (config, event, rowKey) => {
     ...(alsoTasks.length ? { alsoTasks } : {}),
     ...(event.agent_id ? { parent: String(event.agent_id) } : {}),
     worktrees: worktreesNamedIn(config, event, input.description, input.prompt),
-    model: launchModelOf(event),
+    model: askedModelOf(input),
+    ...(input.run_in_background === true ? { background: true } : {}),
     rowKey,
     at: new Date().toISOString(),
     claimedBy: '',
@@ -308,7 +278,7 @@ const saveLaunch = (config, event) => {
 
 // What is known of the launch this agent came from. The one PostToolUse already confirmed for it is certain. Else the start names only a
 // type, so the launch is taken when a single one fits: same session, same type, unclaimed, minutes old. When several fit (parallel
-// launches, or a refused one sent again) none is taken: the row gets what they all agree on, and settleAgents() finds the right one.
+// launches, or a refused one sent again) none is taken: the row gets what they all agree on, and settleByReport() or the call's answer finds the right one.
 // (Before, the oldest one was taken whatever its age: a refused launch gave its name and task to a later agent.)
 // confirmedOnly: take nothing on a guess (used for a stop whose start was never seen).
 const claimLaunch = (config, event, { confirmedOnly = false } = {}) => {
@@ -316,7 +286,7 @@ const claimLaunch = (config, event, { confirmedOnly = false } = {}) => {
   let known = unknown;
   updateLaunches(config, (launches) => {
     const confirmedKey = Object.keys(launches).find((key) => launches[key].confirmed && launches[key].claimedBy === event.agent_id);
-    if (confirmedKey) { known = describeLaunch(launches[confirmedKey], event.agent_type); delete launches[confirmedKey]; return; }
+    if (confirmedKey) { known = { ...describeLaunch(launches[confirmedKey], event.agent_type), certain: true }; delete launches[confirmedKey]; return; }
     if (confirmedOnly) return;
     const waiting = Object.values(launches).filter((launch) => !launch.claimedBy && launch.session === (event.session_id || '') && Date.now() - Date.parse(launch.at) <= LAUNCH_GUESS_MS);
     const sameType = waiting.filter((launch) => launch.agentType === event.agent_type);
@@ -336,7 +306,7 @@ const placeOf = (agents, { task, alsoTasks, parent }) => {
   return { task: task || under, ...(alsoTasks.length ? { alsoTasks } : {}), ...(parent ? { parentAgentId: parent } : {}), ...(under ? { sideOf: under } : {}) };
 };
 
-const readAgents = (config) => { try { return JSON.parse(fs.readFileSync(agentsFile(config), 'utf8')); } catch (e) { if (e.code === 'ENOENT') return {}; throw e; } };
+const readAgents = (config) => { try { return readStateJson(agentsFile(config)); } catch (e) { if (e.code === 'ENOENT') return {}; throw e; } };
 
 const findRecordId = (agents, agentId) => Object.keys(agents).find((id) => agents[id] && agents[id].agentId === agentId) || '';
 
@@ -344,25 +314,41 @@ const findRecordId = (agents, agentId) => Object.keys(agents).find((id) => agent
 // with its name, task, role, model and note. As with the CLI's `agent`, the new run's clock starts now and its progress is unknown.
 // A row that is already working is left as it is, so the two signals of one resume (PostToolUse(SendMessage) and the
 // second SubagentStart) count once. Returns whether the agent has a row at all.
-const resume = (config, agentId) => {
+// given: { task, note, worktrees } when the message that woke it names another task (taskGivenIn, lib/agent-tasks.js). The finished row then
+// stays with its own task as it ended, without the agent's id and row key, and the new run gets a row of its own that has them. The start
+// can come before the message's answer, which alone holds the message: until then the row keeps what it was (beforeResume).
+const ANSWER_WAIT_MS = 60 * 1000;
+const startOther = (agents, past, given, agentId, now) => {
+  const { agentId: _agentId, rowKey, beforeResume: _before, ...ended } = past;
+  delete agents[past.id];
+  const id = recordIdOf(past.role, given.task, past.agentType, agentId, { ...agents, [past.id]: ended });
+  agents[past.id] = { ...ended, continuedAs: id };
+  const own = Object.fromEntries(['role', 'model', 'worktrees', 'parentAgentId', 'agentType', 'session', 'recordedBy'].filter((field) => past[field] !== undefined).map((field) => [field, past[field]]));
+  agents[id] = { id, ...own, status: 'working', task: given.task, note: given.note, ...(given.worktrees.length ? { worktrees: given.worktrees } : {}), ...(rowKey ? { rowKey } : {}), startedAt: now, updatedAt: now, resumedAt: now, resumes: (Number(past.resumes) || 0) + 1, agentId };
+};
+const resume = (config, agentId, { given = null, isAnswer = false } = {}) => {
   let known = false;
   const now = new Date().toISOString();
   updateJson(agentsFile(config), (agents) => {
     const id = findRecordId(agents, agentId);
     if (!id) return;
     known = true;
-    if (agents[id].status === 'working') { delete agents[id].waitingBackground; return; } // woken by its job's notification: it works again
-    const { endedAt: _endedAt, lastMessage: _lastMessage, lastActivity: _lastActivity, inTool: _inTool, expectedMs: _expectedMs, waitingOn: _waitingOn, waitingAt: _waitingAt, progress: _progress, step: _step, progressAt: _progressAt, ...kept } = agents[id];
-    agents[id] = { ...kept, status: 'working', startedAt: now, updatedAt: now, resumedAt: now, resumes: (Number(kept.resumes) || 0) + 1 };
+    const isOther = (row) => Boolean(given && given.task) && !worksOn(row, given.task);
+    if (agents[id].status === 'working') { // woken by its job's notification: it works again
+      delete agents[id].waitingBackground;
+      const { beforeResume, resumedAt } = agents[id];
+      if (!isAnswer || !beforeResume) return;
+      delete agents[id].beforeResume;
+      if (isOther(beforeResume) && Date.now() - Date.parse(resumedAt) <= ANSWER_WAIT_MS) startOther(agents, beforeResume, given, agentId, resumedAt);
+      return;
+    }
+    openBeat(config.stateDir, agentId);
+    if (isOther(agents[id])) { startOther(agents, agents[id], given, agentId, now); return; }
+    const { beforeResume: _before, ...past } = agents[id];
+    const { endedAt: _endedAt, endedBy: _endedBy, endReason: _endReason, lastActivity: _lastActivity, inTool: _inTool, expectedMs: _expectedMs, waitingOn: _waitingOn, waitingAt: _waitingAt, progress: _progress, step: _step, progressAt: _progressAt, ...kept } = past;
+    agents[id] = { ...kept, status: 'working', startedAt: now, updatedAt: now, resumedAt: now, resumes: (Number(kept.resumes) || 0) + 1, ...(isAnswer ? {} : { beforeResume: past }) };
   });
   return known;
-};
-
-// A subagent's own transcript: <session transcript dir>/<session id>/subagents/agent-<agent id>.jsonl (the stop event names it too).
-const agentTranscriptOf = (event) => {
-  if (event.agent_transcript_path) return String(event.agent_transcript_path);
-  if (!event.transcript_path || !event.session_id || !/^[\w-]+$/.test(String(event.agent_id || ''))) return '';
-  return path.join(path.dirname(String(event.transcript_path)), String(event.session_id), 'subagents', `agent-${event.agent_id}.jsonl`);
 };
 
 const recordStart = (config, event, claimOptions) => {
@@ -372,8 +358,9 @@ const recordStart = (config, event, claimOptions) => {
   updateJson(agentsFile(config), (agents) => {
     if (findRecordId(agents, event.agent_id)) return;
     const id = recordIdOf(role, task, event.agent_type, event.agent_id, agents);
-    const transcript = agentTranscriptOf(event);
-    agents[id] = { id, role, status: 'working', ...placeOf(agents, known), note: description, ...(model ? { model } : {}), ...(worktrees.length ? { worktrees } : {}), ...(expectedMs ? { expectedMs } : {}), ...(rowKey ? { rowKey } : {}), startedAt: now, updatedAt: now, agentId: event.agent_id, agentType: event.agent_type, session: event.session_id || '', ...(transcript ? { transcript } : {}), recordedBy: 'hook' };
+    openBeat(config.stateDir, event.agent_id);
+    if (!known.certain) ask(config.stateDir, event.agent_id, 'unsure'); // until PostToolUse, or a report with its row key, says which launch this is
+    agents[id] = { id, role, status: 'working', ...placeOf(agents, known), note: description, ...(model ? { model } : {}), ...(worktrees.length ? { worktrees } : {}), ...(expectedMs ? { expectedMs } : {}), ...(rowKey ? { rowKey } : {}), startedAt: now, updatedAt: now, agentId: event.agent_id, agentType: event.agent_type, session: event.session_id || '', recordedBy: 'hook' };
   });
   // PostToolUse may have confirmed another launch for this agent while this start was guessing
   applyConfirmedLaunch(config, event.agent_id);
@@ -385,25 +372,32 @@ const finish = (config, agentId, status, extra = {}) => {
     const id = findRecordId(agents, agentId);
     if (!id) return;
     const current = agents[id];
-    // The coordinator may already have closed it by hand (failed / stopped with its own note): that verdict stays.
-    if (current.status !== 'working') return;
-    const { waitingBackground: _waiting, ...kept } = current;
+    // The coordinator may already have closed it by hand (failed / stopped with its own note): that verdict stays. What the monitor
+    // concluded by itself does not: this event knows better.
+    if (current.status !== 'working' && !closedByMonitor(current)) return;
+    const { waitingBackground: _waiting, beforeResume: _before, inTool: _inTool, endedBy: _endedBy, endReason: _endReason, ...kept } = current;
     agents[id] = { ...kept, status, ...extra, endedAt: now, updatedAt: now };
   });
+  closeBeat(config.stateDir, agentId);
 };
 
 // The agent's turn ended but its own background job still runs: the platform's interim stop is not a finish. The row
 // stays working and says so; the job's notification wakes the agent, and its real final stop (nothing pending) finishes it.
-const keepWaiting = (config, agentId, pending) => {
-  let kept = false;
+const keepWaiting = (config, agentId, pending, extra = {}) => {
   const now = new Date().toISOString();
   updateJson(agentsFile(config), (agents) => {
     const id = findRecordId(agents, agentId);
-    if (!id || agents[id].status !== 'working') return;
-    kept = true;
-    agents[id] = { ...agents[id], waitingBackground: pending, updatedAt: now };
+    if (!id) return;
+    const row = closedByMonitor(agents[id]) ? reopened(agents[id]) : agents[id];
+    if (row.status === 'working') agents[id] = { ...row, ...extra, waitingBackground: pending, updatedAt: now };
   });
-  return kept;
+};
+
+// How many of the agent's own background jobs still run: the ones its trail names that the event lists. An event with no list (Claude
+// Code before 2.1.145) cannot tell, and then the stop counts as the finish; an agent that is woken again is working again (resume).
+const ownJobsRunning = (config, event) => {
+  const running = new Set((runningTasks(event) || []).map((task) => String(task.id)));
+  return (readBeat(config.stateDir, event.agent_id)?.jobs || []).filter((id) => running.has(id)).length;
 };
 
 const recordStop = (config, event) => {
@@ -411,20 +405,18 @@ const recordStop = (config, event) => {
   // it must not take the oldest waiting launch, which belongs to an agent that is about to start (that once marked another
   // task's agent as done). Only a launch PostToolUse already confirmed for this very agent is used.
   if (!findRecordId(readAgents(config), event.agent_id)) recordStart(config, event, { confirmedOnly: true });
-  settleAgents(config, event.agent_id);
-  // The agent's own transcript names the model it really ran on: that settles a launch that named none, whatever its type.
-  const pending = pendingBackgroundTasks(agentTranscriptOf(event));
-  if (pending > 0 && keepWaiting(config, event.agent_id, pending)) return;
-  const ranOn = lastModelIn(event.agent_transcript_path);
-  finish(config, event.agent_id, 'done', { ...(ranOn ? { model: ranOn } : {}), ...(event.last_assistant_message ? { lastMessage: clip(redact(firstLine(event.last_assistant_message)), MAX_LAST_MESSAGE) } : {}) });
+  addBeat(config.stateDir, event.agent_id, '=');
+  const model = modelNameOf(event.model); // what it really ran on
+  const extra = model ? { model } : {};
+  const pending = ownJobsRunning(config, event);
+  if (pending) keepWaiting(config, event.agent_id, pending, extra);
+  else finish(config, event.agent_id, 'done', extra);
 };
 
-// An API error ended the agent: its row is failed, with the error as its last message. Continued with SendMessage it works again (resume).
+// An API error ended the agent: its row is failed. Continued with SendMessage it works again (resume).
 const recordFailure = (config, event) => {
   if (!findRecordId(readAgents(config), event.agent_id)) recordStart(config, event, { confirmedOnly: true });
-  settleAgents(config, event.agent_id);
-  const said = firstLine(event.last_assistant_message || event.error || '');
-  finish(config, event.agent_id, 'failed', said ? { lastMessage: clip(redact(said), MAX_LAST_MESSAGE) } : {});
+  finish(config, event.agent_id, 'failed');
 };
 
 // PostToolUse knows for certain which agent a launch became (tool_response.agentId). The launch is marked confirmed for
@@ -445,22 +437,39 @@ const confirmLaunch = (config, event) => {
     known = true;
     if (!agentId) { delete launches[event.tool_use_id]; return; }
     launch.claimedBy = agentId; launch.confirmed = true;
+    launch.model = modelNameOf(event.tool_response.resolvedModel) || launch.model;
     delete launch.settled;
     // a wrong guess: another launch that this agent had claimed is free again for the agent it really belongs to
-    for (const other of Object.values(launches)) if (other !== launch && !other.confirmed && other.claimedBy === agentId) other.claimedBy = '';
+    for (const other of Object.values(launches)) if (other !== launch && other.claimedBy === agentId) freeLaunch(other);
   });
   if (!known || !agentId) return;
   const hasRow = applyConfirmedLaunch(config, agentId);
+  settleLeftOver(config, event.session_id);
   // It ran and ended with no start or stop event (some agent types): nothing will take this launch.
   if (!hasRow && event.tool_response.status === 'completed') updateLaunches(config, (launches) => { delete launches[event.tool_use_id]; });
   // A foreground agent is finished when its tool call returns; a background one ("async_launched") finishes at SubagentStop.
+  // It is so with a background job of its own still open too: its report is delivered. Should the job's end wake it after all, its next event
+  // brings the row back.
   if (hasRow && event.tool_response.status === 'completed') {
-    // "completed" is also what the platform reports when the agent's turn ended with its own background job still running
-    let row = null;
-    try { row = Object.values(readAgents(config)).find((a) => a && a.agentId === agentId) || null; } catch { /* no file: finish as before */ }
-    const pending = row && row.transcript ? pendingBackgroundTasks(row.transcript) : 0;
-    if (!(pending > 0 && keepWaiting(config, agentId, pending))) finish(config, agentId, 'done');
+    if (rowOfAgent(readAgents(config), agentId)?.waitingBackground) closeAnswered(config, agentId);
+    else finish(config, agentId, 'done');
   }
+  // Closed on an interrupt while this answer was on its way: it runs in the background.
+  if (hasRow && event.tool_response.status === 'async_launched') reopen(config, agentId);
+};
+
+const closeAnswered = (config, agentId) => {
+  updateJson(agentsFile(config), (agents) => {
+    const id = findRecordId(agents, agentId);
+    const now = Date.now();
+    if (id && agents[id].status === 'working') agents[id] = closedRow(agents[id], 'answered', now, now);
+  });
+  markClosed(config.stateDir, agentId);
+};
+
+const reopen = (config, agentId) => {
+  if (!closedByMonitor(rowOfAgent(readAgents(config), agentId))) return;
+  updateJson(agentsFile(config), (agents) => { const id = findRecordId(agents, agentId); if (id && closedByMonitor(agents[id])) agents[id] = reopened(agents[id]); });
 };
 
 const LAUNCH_FIELDS = ['role', 'task', 'note', 'model', 'worktrees', 'expectedMs', 'rowKey', 'parentAgentId'];
@@ -479,7 +488,8 @@ const applyConfirmedLaunch = (config, agentId) => {
     hasRow = true;
     if (!launch) return;
     const known = describeLaunch(launch, launch.agentType);
-    const { description, task, role, model, worktrees, expectedMs, rowKey } = known;
+    const { description, task, role, worktrees, expectedMs, rowKey } = known;
+    const model = modelNameOf(readBeat(config.stateDir, agentId)?.model) || known.model; // what its own events name comes first
     if (agents[id].recordedBy !== 'hook') return;
     // the wrongly guessed launch's model, worktrees, expected time, further tasks and parent go with it; on a row that had no launch, the
     // further tasks were given by hand (agent.js --add-task) and stay
@@ -492,61 +502,90 @@ const applyConfirmedLaunch = (config, agentId) => {
     delete agents[id];
     agents[correctedId] = { ...corrected, id: correctedId };
   });
+  if (hasRow && launch) unask(config.stateDir, agentId, 'unsure');
   if (hasRow && launch) updateLaunches(config, (launches) => { for (const [key, entry] of Object.entries(launches)) if (entry.confirmed && !entry.settled && entry.claimedBy === agentId) delete launches[key]; });
   return hasRow;
 };
 
-// A row that started with no certain launch (several fitted, or one was taken as the only one that did) gets the right one from what
-// Claude Code writes beside the agent's transcript moments after the start: agent-<id>.meta.json names the tool_use_id, and the
-// transcript opens with the prompt, which holds the row key. Neither file is documented, so nothing depends on them: without them
-// PostToolUse settles the row when the call answers. Run by the agent's stop, the server's sweep and agent.js --row.
-const HEAD_BYTES = 512 * 1024;
-const readHead = (file) => {
-  const fd = fs.openSync(file, 'r');
-  try { const buffer = Buffer.alloc(HEAD_BYTES); return buffer.toString('utf8', 0, fs.readSync(fd, buffer, 0, HEAD_BYTES, 0)); } finally { fs.closeSync(fd); }
+// A row that started with no certain launch (several fitted, or one was taken as the only one that did) gets the right one from the agent's
+// first progress report: the report holds the row key of its launch, and the event says which agent makes it. Without a report,
+// PostToolUse settles the row when the call answers: at once for a background agent, at the end of a foreground one.
+const REPORTED_ROW = /--row[= ]\s*["']?(r-[0-9a-f]{8})\b/;
+const reportedKeyIn = (input) => {
+  if (!input || typeof input !== 'object') return '';
+  if (typeof input.row === 'string') return /^r-[0-9a-f]{8}$/.test(input.row) ? input.row : '';
+  return (REPORTED_ROW.exec(typeof input.command === 'string' ? input.command : '') || [])[1] || '';
 };
-const promptKeyIn = (transcript) => {
-  let key = '';
-  for (const line of readHead(transcript).split('\n')) {
-    let entry = null;
-    try { entry = JSON.parse(line); } catch { continue; }
-    if (entry?.type === 'assistant') break; // the prompt comes before the agent's first turn
-    const content = entry?.type === 'user' && entry.message ? entry.message.content : '';
-    key = rowKeyIn(Array.isArray(content) ? content.map((block) => block?.text || '').join('\n') : content) || key;
+const freeLaunch = (launch) => { launch.claimedBy = ''; delete launch.confirmed; delete launch.settled; };
+// settled: confirmed, but kept until its PostToolUse, which still has to say whether the call failed
+const settleLaunch = (config, agentId, id) => {
+  let done = false;
+  updateLaunches(config, (launches) => {
+    if (!launches[id] || launches[id].confirmed) return;
+    for (const other of Object.values(launches)) if (other.claimedBy === agentId) freeLaunch(other);
+    Object.assign(launches[id], { claimedBy: agentId, confirmed: true, settled: true });
+    done = true;
+  });
+  return done && applyConfirmedLaunch(config, agentId);
+};
+const readLaunches = (config) => readStateJsonOr(launchesFile(config), null) || {};
+const fitsAgent = (launch, row) => launch.session === row.session && (!launch.agentType || launch.agentType === row.agentType);
+const isUncertain = (row, launches) => {
+  const own = Object.values(launches).filter((launch) => launch.claimedBy === row.agentId);
+  return row.recordedBy === 'hook' && row.status === 'working' && !own.some((launch) => launch.confirmed) && !(row.rowKey && !own.length);
+};
+
+const settleByReport = (config, event) => {
+  const key = reportedKeyIn(event.tool_input);
+  const row = key && rowOfAgent(readAgents(config), event.agent_id);
+  const launches = readLaunches(config);
+  if (!row || !isUncertain(row, launches)) return;
+  const id = Object.keys(launches).find((launchId) => launches[launchId].rowKey === key && fitsAgent(launches[launchId], row));
+  if (id && settleLaunch(config, row.agentId, id)) settleLeftOver(config, event.session_id);
+};
+// Of agents that started together, the last one without a launch gets the last launch without an agent.
+const settleLeftOver = (config, session) => {
+  const launches = readLaunches(config);
+  const nameless = Object.values(readAgents(config)).filter((row) => row && row.session === (session || '') && !row.rowKey && isUncertain(row, launches));
+  for (const row of nameless) {
+    const startedAt = Date.parse(row.startedAt);
+    const fitting = Object.keys(launches).filter((id) => { const waited = startedAt - Date.parse(launches[id].at); return !launches[id].claimedBy && fitsAgent(launches[id], row) && waited >= 0 && waited <= LAUNCH_GUESS_MS; });
+    const rivals = nameless.filter((other) => other !== row && other.agentType === row.agentType);
+    if (fitting.length === 1 && !rivals.length) settleLaunch(config, row.agentId, fitting[0]);
   }
-  return key;
 };
-const launchIdOf = (row, launches) => {
-  const transcript = String(row.transcript || '');
-  if (!transcript.endsWith('.jsonl')) return '';
-  try {
-    const { toolUseId } = JSON.parse(fs.readFileSync(transcript.replace(/\.jsonl$/, '.meta.json'), 'utf8'));
-    if (toolUseId) return Object.hasOwn(launches, toolUseId) ? toolUseId : '';
-  } catch { /* not written yet, or another version of Claude Code */ }
-  if (row.agentType === FORK_TYPE) return ''; // its transcript opens with its parent's prompt
-  try { const key = promptKeyIn(transcript); return (key && Object.keys(launches).find((id) => launches[id].rowKey === key)) || ''; } catch { return ''; }
+
+// An event of an agent the recorder waits for (hooks/on-agent-tool.sh).
+const recordSeen = (config, event) => {
+  noteSeen(config.stateDir, event.agent_id);
+  if (event.hook_event_name === 'PreToolUse') settleByReport(config, event);
 };
-const settleAgents = (config, onlyAgentId = '') => {
-  let agents = {}; let launches = {};
-  try { agents = readAgents(config); launches = JSON.parse(fs.readFileSync(launchesFile(config), 'utf8')); } catch { return []; }
-  const settled = [];
-  for (const row of Object.values(agents)) {
-    if (!row || !row.agentId || row.recordedBy !== 'hook' || row.status !== 'working' || (onlyAgentId && row.agentId !== onlyAgentId)) continue;
-    const own = Object.values(launches).filter((launch) => launch && launch.claimedBy === row.agentId);
-    if (own.some((launch) => launch.confirmed) || (row.rowKey && !own.length)) continue; // already certain
-    const id = launchIdOf(row, launches);
-    if (!id) continue;
-    let done = false;
-    updateLaunches(config, (current) => {
-      if (!current[id] || current[id].confirmed) return;
-      for (const other of Object.values(current)) if (other.claimedBy === row.agentId) other.claimedBy = '';
-      // settled: kept until its PostToolUse, which still has to say whether the call failed
-      Object.assign(current[id], { claimedBy: row.agentId, confirmed: true, settled: true });
-      done = true;
-    });
-    if (done && applyConfirmedLaunch(config, row.agentId)) settled.push(row.agentId);
-  }
-  return settled;
+
+// The main session's turn was interrupted. Its foreground agents end with it, and no other event says so. An agent is in the foreground while
+// the call that started it has not answered; one in the background answered at once ("async_launched"), and it is left alone: it may
+// well go on. So is one started by an agent that goes on, and every agent of another session.
+const recordInterrupt = (config, event) => {
+  if (event.agent_id || !event.session_id) return;
+  dropAsked(config.stateDir, event.session_id);
+  if (!fs.existsSync(agentsFile(config))) return;
+  const launches = Object.values(readLaunches(config));
+  const isOpenCall = (launch) => !launch.background && (!launch.confirmed || launch.settled);
+  const mayBeForeground = (row) => {
+    const own = launches.find((launch) => launch.claimedBy === row.agentId);
+    if (own) return isOpenCall(own);
+    return !row.rowKey && launches.some((launch) => !launch.claimedBy && fitsAgent(launch, row) && isOpenCall(launch)); // its launch is not certain yet
+  };
+  const closed = [];
+  updateJson(agentsFile(config), (agents) => {
+    const working = Object.values(agents).filter((row) => row && row.status === 'working' && row.recordedBy === 'hook' && row.session === event.session_id);
+    const isInterrupted = (row) => {
+      const parent = working.find((other) => other !== row && other.agentId === row.parentAgentId);
+      return mayBeForeground(row) && (!row.parentAgentId || (Boolean(parent) && isInterrupted(parent)));
+    };
+    const now = Date.now();
+    for (const row of working.filter(isInterrupted)) { agents[row.id] = closedRow(row, 'interrupted', now, now); closed.push(row.agentId); }
+  });
+  for (const agentId of closed) markClosed(config.stateDir, agentId); // it comes back with the agent's next event
 };
 
 // SendMessage answers in one of two ways: "queued for delivery" (the agent is still running: nothing to record), or
@@ -560,9 +599,23 @@ const resumedAgentOf = (response) => {
   return String(response.resumedAgentId || response.revivedAgentId || '');
 };
 
+// Whether a message may move a row to this task: false only when the backlog's task files can be listed and none of them is it. Names
+// only are read. TASK-007 and task-7 are one task.
+const plainTaskId = (id) => String(id).toLowerCase().replace(/(^|[-.])0+(?=\d)/g, '$1');
+const inBacklog = (config, task) => {
+  const names = ['tasks', 'completed'].flatMap((folder) => { try { return fs.readdirSync(path.join(config.backlogDir, folder)); } catch { return []; } });
+  const ids = names.map((name) => (/^(task-\d+(?:\.\d+)*)\b/i.exec(name) || [])[1]).filter(Boolean);
+  return !ids.length || ids.map(plainTaskId).includes(plainTaskId(task));
+};
+
 const recordResume = (config, event) => {
   const agentId = resumedAgentOf(event.tool_response);
-  if (agentId) resume(config, agentId);
+  if (!agentId) return;
+  const { summary, message } = event.tool_input || {};
+  const given = taskGivenIn({ summary, message });
+  const task = given && inBacklog(config, given) ? given : '';
+  const note = clip(redact(firstLine(summary) || firstLine(typeof message === 'string' ? message : '')), MAX_NOTE);
+  resume(config, agentId, { given: task ? { task, note, worktrees: worktreesNamedIn(config, event, summary, message) } : null, isAnswer: true });
 };
 
 // A subagent's own call of SubagentHandback delivers its final report: the agent is finished, even with background work of its
@@ -573,9 +626,9 @@ const recordResume = (config, event) => {
 // resume(); a handback therefore never closes a later run for good.
 const recordHandback = (config, event) => {
   if (!event.agent_id) return;
-  settleAgents(config, event.agent_id);
-  const message = event.tool_input && event.tool_input.message;
-  finish(config, event.agent_id, 'done', message ? { lastMessage: clip(redact(firstLine(message)), MAX_LAST_MESSAGE) } : {});
+  // A background job of its own that goes on after the report wakes the agent again: whether one still runs is in its SubagentStop.
+  if (readBeat(config.stateDir, event.agent_id)?.jobs.length) return;
+  finish(config, event.agent_id, 'done');
 };
 
 const recordTaskStop = (config, event) => {
@@ -609,7 +662,7 @@ const browserPaneNote = (config) => {
 };
 
 // Told to the coordinator at session start (and again after a compaction, when the watcher is gone).
-const boundNote = (config) => `This session is bound to the coordinator monitor "${plainName(config.name)}" on http://127.0.0.1:${config.port} (project: ${shownPath(config.root)}, state: ${shownPath(config.stateDir)}), with \`bind\`; the monitor of the folder it is open in is not used. Everything of this session goes to the bound one: agents, cards, clicks, the end-of-turn check, the MCP tools and the AgentDesk command. Run \`backlog\` commands in ${shownPath(config.repo)}. Only when the user asks: \`${cliCommand('unbind')}\` goes back to the folder's monitor (it writes one small file under ~/.agentdesk, so the command sandbox may ask the user to approve running it outside).`;
+const boundNote = (config) => `This session is bound to the coordinator monitor "${plainName(config.name)}" on http://127.0.0.1:${config.port} (project: ${shownPath(config.root)}, state: ${shownPath(config.stateDir)}), with \`bind\`; the monitor of the folder it is open in is not used. Everything of this session goes to the bound one: agents, cards, clicks, the end-of-turn check, the MCP tools and the AgentDesk command. Run \`backlog\` commands in ${shownPath(config.repo)}. Only when the user asks: \`${cliCommand('unbind')}\` goes back to the folder's monitor (it writes one small file under ~/.agentdesk, so the command sandbox may block it: then run it outside the sandbox, and tell the user which command and why).`;
 // After /clear or a branch the same window is a new session, and a binding belongs to one session.
 const leftBinding = (event) => {
   const before = noteProcess(process.env.CLAUDE_PID, event.session_id);
@@ -645,7 +698,7 @@ const agentIdOf = (event) => { // the agent the event is about, not the one that
   return String((AGENT_TOOLS.includes(event.tool_name) ? response.agentId || response.agent_id : event.agent_id) || '');
 };
 const knows = (config, event) => {
-  const read = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')) || {}; } catch { return {}; } };
+  const read = (file) => readStateJsonOr(file, null) || {};
   const agentId = agentIdOf(event);
   if (agentId && findRecordId(read(agentsFile(config)), agentId)) return true;
   const launches = read(launchesFile(config));
@@ -657,11 +710,15 @@ const monitorOf = (config, event, options) => {
   return others.length && !knows(config, event) ? others.find((other) => knows(other, event)) || config : config;
 };
 
+// The monitor that has this agent's trail: the session's own, or one it was bound to when the agent started.
+const trailMonitor = (config, event, options) => [config, ...otherMonitors(config, options)].find((monitor) => has(monitor.stateDir, event.agent_id));
+
 const isAgentTool = (event) => AGENT_TOOLS.includes(event.tool_name);
 
 const HANDLERS = {
   SessionStart: async (config, event, left) => {
     if (event.agent_id) return; // only the main session coordinates
+    try { noteClaudeCode(config.stateDir); } catch (error) { logFailure(config, 'SessionStart', error); }
     const serverUp = await serverListening(config.port);
     let oldServer = '';
     // Its own failure must not take the rest of the text with it.
@@ -690,26 +747,34 @@ const HANDLERS = {
   // an agent about to start) and must not get a second row.
   SubagentStart: (config, event) => { if (event.agent_id && event.agent_type && !resume(config, event.agent_id)) recordStart(config, event); },
   SubagentStop: (config, event) => { if (event.agent_id && event.agent_type) recordStop(config, event); },
-  StopFailure: (config, event) => { if (event.agent_id && event.agent_type) recordFailure(config, event); },
+  StopFailure: (config, event) => {
+    if (event.agent_id && event.agent_type) recordFailure(config, event);
+    else if (!event.agent_id && event.session_id) dropAsked(config.stateDir, event.session_id); // the main turn is over, with no Stop
+  },
+  Interrupt: recordInterrupt, // on every monitor this session has rows on (main)
 };
 
-const logFailure = (config, eventName, error) => {
+// A refused state file is written once per run, however many steps met it.
+const logFailure = (config, eventName, error) => (isRefused(error) ? sayRefused(error) : writeFailure(config, eventName, error));
+const writeFailure = (config, eventName, error) => {
   if (!config) return;
   try {
     const logsDir = path.join(config.stateDir, 'logs');
     fs.mkdirSync(logsDir, { recursive: true });
-    fs.appendFileSync(path.join(logsDir, 'hooks.log'), `${new Date().toISOString()} ${eventName}: ${error && error.message}\n`);
+    appendStateText(path.join(logsDir, 'hooks.log'), `${new Date().toISOString()} ${eventName}: ${error && error.message}\n`);
   } catch { /* nowhere left to report; the session must go on */ }
 };
 
 const main = async () => {
   let config = null;
   let eventName = '';
+  onRefused((error) => writeFailure(config, eventName, error));
   try {
     const event = JSON.parse(readStdin() || '{}');
     eventName = String(event.hook_event_name || '');
-    const handler = HANDLERS[eventName];
-    if (!handler) return;
+    const seen = process.argv[2] === 'seen';
+    const handler = seen ? recordSeen : HANDLERS[eventName];
+    if (!handler || (seen && !event.agent_id)) return;
     const left = eventName === 'SessionStart' && !event.agent_id ? leftBinding(event) : '';
     const options = { cwd: event.cwd || process.cwd(), env: process.env, forHook: true, session: event.session_id };
     try { config = loadConfigIfPresent(options); }
@@ -724,6 +789,8 @@ const main = async () => {
       if (left) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: left } }));
       return;
     }
+    if (seen) { config = trailMonitor(config, event, options) || config; recordSeen(config, event); return; }
+    if (eventName === 'Interrupt') { for (const monitor of [config, ...otherMonitors(config, options)]) recordInterrupt(monitor, event); return; }
     if (config.bound && eventName === 'PreToolUse') { // an agent is about to start: the janitor of the session's folder must know of it
       const folder = loadConfigIfPresent({ ...options, ignoreBinding: true });
       if (folder) noteFolder(event.session_id, folder.file);
@@ -734,4 +801,3 @@ const main = async () => {
 };
 
 if (require.main === module) main().finally(() => { process.exitCode = 0; });
-else module.exports = { settleAgents };

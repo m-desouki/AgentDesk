@@ -10,6 +10,7 @@ const fs = require('fs');
 const os = require('os');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
+const { readStateText } = require('./state-file');
 
 const BREAK_STALE_MS = 10000;
 
@@ -62,7 +63,7 @@ const inspectPids = (pids) => {
 // ageMs is always the age of the file.
 const readHolder = (file) => {
   let text;
-  try { text = fs.readFileSync(file, 'utf8'); } catch (e) { if (e.code === 'ENOENT') return { missing: true }; throw e; }
+  try { text = readStateText(file); } catch (e) { if (e.code === 'ENOENT') return { missing: true }; throw e; }
   let ageMs = 0;
   try { ageMs = Date.now() - fs.statSync(file).mtimeMs; } catch { return { missing: true }; }
   try { const holder = JSON.parse(text); if (holder && typeof holder === 'object') return { holder, ageMs }; } catch { /* half-written or garbage: handled by age */ }

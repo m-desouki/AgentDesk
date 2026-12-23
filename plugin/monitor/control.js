@@ -7,7 +7,8 @@
 //                       stop and restart refuse inside a git worktree, unless --from-worktree is given (lib/from-worktree.js)
 //   control.js status
 //   control.js diagnostics   the text a problem report can carry (lib/diagnostics.js); works when the server is down too
-//   control.js init --name <name> --port <port> [--repo <dir>] [--title "<title>"]
+//   control.js init [<name>] [<port>] [--name <name>] [--port <port>] [--repo <dir>] [--title "<title>"]
+//                       without a name the folder's is used, without a port the first free one from 6400
 // The button watcher is not started here: it has to print into the coordinator's session (`watch --once` with
 // Bash run_in_background). start refuses to run where a sandbox would cripple the server and the janitor (sandboxBlocks below).
 require('./lib/node-version').requireNode();
@@ -24,11 +25,14 @@ const { inspectPids, pidSpace, pidIsLocal } = require('./lib/file-lock');
 const { toolProblem, gitProblem } = require('./lib/system-tools');
 const { offlineText } = require('./lib/diagnostics');
 const { CLI_FILE, cliCommand, fitsInRule, allowRules } = require('./lib/cli-command');
-const { withoutSession, bindingUnknown, sessionIdIn } = require('./lib/session-binding');
+const { withoutSession, bindingUnknown, sessionIdIn, boundSessions } = require('./lib/session-binding');
 const { refusalFromWorktree } = require('./lib/from-worktree');
+const { plainName } = require('./lib/plain-name');
+const { isOwnFolder } = require('./lib/own-folder');
 const { liveGateHolders } = require('./lib/gate-lock');
 const { parseFrontmatter } = require('./lib/frontmatter');
 const { readPlainFile } = require('./lib/project-file');
+const { checkWritable, isRefused, readStateJson, readStateText, openToAppend } = require('./lib/state-file');
 const { survey, countsOf, hasHistory } = require('./lib/survey');
 const { isTakeoverPending, setTakeover, TAKEOVER_LINE } = require('./lib/takeover');
 const { runningVersion, staleServerLine } = require('./lib/server-version');
@@ -43,6 +47,8 @@ const NESTED_SEARCH_DEPTH = 4;
 const NESTED_SEARCH_MAX_DIRS = 5000;
 const MIN_PORT = 1024; // the same range lib/config.js accepts
 const MAX_PORT = 65535;
+const FIRST_PORT = 6400; // where `init` looks when no port is given
+const PORTS_LOOKED_AT = 200;
 // The janitor writes at least one line to its log every 5 minutes (janitor.js WATCH_MS). Where its process cannot be looked at (another
 // container), a log quiet for longer than this means it is gone.
 const JANITOR_QUIET_MS = 15 * 60 * 1000;
@@ -61,7 +67,7 @@ const pidFile = (config, service) => path.join(runDir(config), `${service}.json`
 
 const readPidRecord = (config, service) => {
   let text;
-  try { text = fs.readFileSync(pidFile(config, service), 'utf8'); }
+  try { text = readStateText(pidFile(config, service)); }
   catch (e) { if (e.code === 'ENOENT') return null; throw e; }
   try { return JSON.parse(text); } catch { return null; }
 };
@@ -138,8 +144,9 @@ const startDetached = (config, service) => {
   const logsDir = path.join(config.stateDir, 'logs');
   fs.mkdirSync(logsDir, { recursive: true });
   fs.mkdirSync(runDir(config), { recursive: true });
-  rotateLog(path.join(logsDir, log));
-  const logFd = fs.openSync(path.join(logsDir, log), 'a');
+  if (isOwnFolder(logsDir, config)) rotateLog(path.join(logsDir, log));
+  checkWritable(path.join(logsDir, log), { maxBytes: Infinity });
+  const logFd = openToAppend(path.join(logsDir, log));
   // cwd = the project root, so the child (and everything it starts) resolves this project's config and no other
   const child = spawn(process.execPath, [path.join(__dirname, script), ...args], { cwd: config.root, env: withoutSession(), detached: true, stdio: ['ignore', logFd, logFd] });
   fs.closeSync(logFd);
@@ -174,7 +181,10 @@ const startServer = async (config) => {
   while (Date.now() < deadline) {
     await sleep(250);
     const now = await askPort(config.port);
-    if (now && now !== 'other' && path.resolve(now.root) === config.root) return `server started (pid ${pid})`;
+    if (!now || now === 'other') continue;
+    if (path.resolve(now.root) === config.root) return `server started (pid ${pid})`;
+    // another project's server took the port between the look above and ours
+    throw new ControlError(`port ${config.port} is already used by ${describeOccupant(now)}. Each project needs its own port: change "port" in ${config.file}, or stop that program.`, EXIT.PORT_TAKEN);
   }
   throw new ControlError(`the server did not answer on port ${config.port} within ${SERVER_READY_TIMEOUT_MS / 1000}s; see ${path.join(config.stateDir, 'logs', SERVICES.server.log)}`);
 };
@@ -207,7 +217,7 @@ const sandboxBlocks = () => {
   catch (e) { return e.code === 'EPERM' || e.code === 'EACCES'; }
 };
 const refuseInSandbox = () => {
-  if (sandboxBlocks()) throw new ControlError('blocked by the command sandbox: the server and the janitor need ps, lsof, git and a port the browser can reach, for as long as they run. Nothing was started or stopped. Ask the user to approve running this command outside the sandbox.');
+  if (sandboxBlocks()) throw new ControlError('blocked by the command sandbox: the server and the janitor need ps, lsof, git and a port the browser can reach, for as long as they run. Nothing was started or stopped. Run this command outside the sandbox, and tell the user which command and why.');
 };
 
 // One line when the folder has no git history to work with: everything else still runs.
@@ -274,7 +284,7 @@ const stopServer = async (config) => {
   const targets = new Set();
   if (Number.isInteger(who.pid) && who.pid > 0 && isServerProcess(who.pid, config.root, { checkCwd: false })) targets.add(who.pid);
   for (const pid of listenersOn(config.port)) if (isServerProcess(pid, config.root, { checkCwd: true })) targets.add(pid);
-  if (!targets.size) return { ok: false, line: `server: NOT stopped, it still answers on port ${config.port} (pid ${who.pid}): ${toolProblem('ps') || `\`ps\` does not show that process as this monitor's server; if a sandbox hides it, ask the user to approve running this command outside it`}` };
+  if (!targets.size) return { ok: false, line: `server: NOT stopped, it still answers on port ${config.port} (pid ${who.pid}): ${toolProblem('ps') || `\`ps\` does not show that process as this monitor's server; if a sandbox hides it, run this command outside the sandbox, and tell the user which command and why`}` };
   const wrappers = new Set();
   for (const pid of targets) {
     const parent = parentOf(pid);
@@ -318,9 +328,18 @@ const stateAnswers = (port) => new Promise((resolve) => {
   request.on('error', () => resolve(false));
 });
 
+// Both logs the start below opens, looked at while the old server still runs.
+const refuseBadLogs = (config) => {
+  for (const service of ['server', ...(config.janitor.enabled ? ['janitor'] : [])]) {
+    try { checkWritable(path.join(config.stateDir, 'logs', SERVICES[service].log), { maxBytes: Infinity }); }
+    catch (e) { if (!isRefused(e)) throw e; throw new ControlError(`not restarted: ${e.message}. Nothing was stopped`); }
+  }
+};
+
 // stop + start, then wait until /api/state answers 200 (the new server code is really serving).
 const restart = async (config) => {
   refuseInSandbox(); // before the stop: a refused restart must leave the running server alone
+  refuseBadLogs(config);
   const locks = path.join(config.stateDir, 'locks');
   const gates = liveGateHolders(locks);
   if (gates.length) throw new ControlError(`not restarted: a gate is running (${gates.map((gate) => `${gate.id}, pid ${gate.pid}${gate.elsewhere ? ' in another container or sandbox' : ''}`).join('; ')}). Nothing was stopped; restart when it has finished. Its lock is in ${locks}`);
@@ -334,7 +353,7 @@ const restart = async (config) => {
 
 const requestLines = (config) => {
   let text = '';
-  try { text = fs.readFileSync(path.join(config.stateDir, 'requests.jsonl'), 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+  try { text = readStateText(path.join(config.stateDir, 'requests.jsonl')); } catch (e) { if (e.code !== 'ENOENT') throw e; }
   const { openRequests, staleRequests } = splitOpenRequests(latestRequests(text), { staleAfterHours: config.requests.staleAfterHours });
   const line = (r) => `  ${r.id} ${r.type} ${r.target || ''} ${r.status} ${r.ageHours === null ? '?' : `${r.ageHours}h`}`;
   return [
@@ -405,7 +424,7 @@ const projectWords = (config) => {
   const read = (work) => { try { return work(); } catch { return []; } };
   return [
     ...read(() => execFileSync('git', ['for-each-ref', '--format=%(refname:short)'], { cwd: config.repo, encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] }).split('\n')),
-    ...read(() => Object.values(JSON.parse(fs.readFileSync(path.join(config.stateDir, 'agents.json'), 'utf8'))).flatMap((agent) => (agent ? [agent.id, agent.note, agent.step] : []))),
+    ...read(() => Object.values(readStateJson(path.join(config.stateDir, 'agents.json'))).flatMap((agent) => (agent ? [agent.id, agent.note, agent.step] : []))),
     ...backlogTitles(config.backlogDir),
     ...config.remoteHosts,
   ];
@@ -419,11 +438,20 @@ const diagnostics = async (config) => {
   console.log(offlineText({ config, processState: serviceRecord(config, 'server').state, portState, names: projectWords(config) }));
 };
 
+// `--flag value` pairs; a word on its own is the port when it is a number, else the name, each of them said once.
 const readFlags = (argv) => {
   const flags = {};
-  for (let i = 0; i < argv.length; i += 2) {
-    if (!argv[i].startsWith('--') || argv[i + 1] === undefined) throw new ControlError(`init: expected --flag value pairs, got ${argv[i]}`, EXIT.USAGE);
-    flags[argv[i].slice(2)] = argv[i + 1];
+  const words = [];
+  for (let i = 0; i < argv.length; i++) {
+    const word = argv[i];
+    if (!word.startsWith('-')) { words.push(word); continue; }
+    if (!word.startsWith('--') || argv[i + 1] === undefined) throw new ControlError(`init: expected --flag value pairs, got ${word}`, EXIT.USAGE);
+    flags[word.slice(2)] = argv[++i];
+  }
+  for (const word of words) {
+    const key = /^\d+$/.test(word) ? 'port' : 'name';
+    if (flags[key] !== undefined) throw new ControlError(`init: the ${key} was given twice, got ${word} (a name with spaces goes in quotes)`, EXIT.USAGE);
+    flags[key] = word;
   }
   return flags;
 };
@@ -460,6 +488,27 @@ const siblingConfigPorts = (dir) => {
     try { const port = Number(JSON.parse(readPlainFile(file)).port); if (Number.isInteger(port) && !ports.has(port)) ports.set(port, file); } catch { /* none or broken */ }
   }
   return ports;
+};
+
+// The same for every project this account's records know: the monitors a session was ever bound to, or was bound from.
+const boundConfigPorts = () => {
+  const ports = new Map();
+  let records = [];
+  try { records = boundSessions(); } catch { /* they cannot be read: the other checks stand */ }
+  const files = records.flatMap(({ binding }) => (binding ? [binding.config, binding.folder, ...binding.earlier] : []));
+  for (const file of new Set(files.filter(Boolean))) {
+    try { const port = Number(JSON.parse(readPlainFile(file)).port); if (Number.isInteger(port)) ports.set(port, file); } catch { /* gone or broken */ }
+  }
+  return ports;
+};
+
+// For `init` without a port: the first one from FIRST_PORT that nothing listens on and no known config names, or 0.
+const freePortFor = async (dir) => {
+  const taken = new Map([...boundConfigPorts(), ...siblingConfigPorts(dir)]);
+  for (let port = FIRST_PORT; port < FIRST_PORT + PORTS_LOOKED_AT; port++) {
+    if (!taken.has(port) && !(await askPort(port))) return port;
+  }
+  return 0;
 };
 
 // The first port after `port` that no program listens on and no sibling config names, or 0.
@@ -508,6 +557,17 @@ const misspelledIn = (file) => {
   try { const line = unknownKeysLine(unknownKeys(JSON.parse(readPlainFile(file)))); return line && `\n${line}`; } catch { return ''; }
 };
 
+// What `init` chose itself, and how to change it; '' when both were given.
+const chosenLines = ({ name, port }, chosen, file) => {
+  const lines = [
+    chosen.name && `name: ${name} (none given: the folder's name)`,
+    chosen.port && `port: ${port} (none given: the first free one from ${FIRST_PORT}); the page will be at http://127.0.0.1:${port}`,
+  ].filter(Boolean);
+  if (!lines.length) return '';
+  const keys = Object.keys(chosen).filter((key) => chosen[key]).map((key) => `"${key}"`).join(' or ');
+  return `\n${lines.join('\n')}\nto change: edit ${keys} in ${file} (with the monitor stopped)`;
+};
+
 // The repository's main branch when git shows it and it is not the default `main`, else ''. origin/HEAD says it; without that,
 // the branch checked out here counts when it is the only one or is called master or trunk (and there is no `main`).
 const mainBranchToWrite = (repo) => {
@@ -531,14 +591,14 @@ const writeConfig = (file, raw) => {
   } catch (e) {
     if (e.code !== 'EEXIST') { try { fs.rmSync(file, { force: true }); } catch { /* it was never made */ } }
     if (madeFolder) { try { fs.rmdirSync(folder); } catch { /* never made, or not empty */ } }
-    throw new ControlError(`nothing was set up: ${file} could not be written (${e.code}). If the command sandbox blocked it, ask the user to approve running this command outside the sandbox.`);
+    throw new ControlError(`nothing was set up: ${file} could not be written (${e.code}). If the command sandbox blocked it, run this command outside the sandbox, and tell the user which command and why.`);
   }
 };
 
 const init = async (argv) => {
   const flags = readFlags(argv);
-  const port = Number(flags.port);
-  if (!flags.name || !Number.isInteger(port)) throw new ControlError(`usage: ${cliCommand('init --name <name> --port <port> [--repo <dir>] [--title "<title>"] [--language ar|en]')}`, EXIT.USAGE);
+  const chosen = { name: flags.name === undefined, port: flags.port === undefined };
+  if (flags.name === '' || (!chosen.port && !Number.isInteger(Number(flags.port)))) throw new ControlError(`usage: ${cliCommand('init [--name <name>] [--port <port>] [--repo <dir>] [--title "<title>"] [--language ar|en]')}`, EXIT.USAGE);
   if (flags.language !== undefined && !['ar', 'en'].includes(flags.language)) throw new ControlError('--language must be ar or en', EXIT.USAGE);
   const file = path.join(process.cwd(), CONFIG_RELATIVE_PATH);
   if (fs.existsSync(file)) throw new ControlError(`this project is set up already (${file}). Run /agentdesk:start in a session, or ${cliCommand('start')}. To change the port or the name, edit that file.${misspelledIn(file)}`);
@@ -547,22 +607,25 @@ const init = async (argv) => {
   if (parentConfig) throw new ControlError(`this folder already belongs to the monitor project at ${parentConfig}; a project inside a project would share its agents`);
   const nestedConfig = findConfigBelow(process.cwd());
   if (nestedConfig) throw new ControlError(`a folder below this one is already a monitor project (${nestedConfig}); a project around another project would treat its processes as its own`);
+  const port = chosen.port ? await freePortFor(path.resolve(process.cwd())) : Number(flags.port);
+  if (!port) throw new ControlError(`no free port from ${FIRST_PORT} to ${FIRST_PORT + PORTS_LOOKED_AT - 1}: give one with --port <port>`);
   if (port < MIN_PORT || port > MAX_PORT) throw new ControlError(`--port must be a whole number between ${MIN_PORT} and ${MAX_PORT}`, EXIT.USAGE);
   const taken = siblingConfigPorts(path.resolve(process.cwd()));
-  const who = await askPort(port);
-  const usedBy = who ? describeOccupant(who) : taken.has(port) ? `the monitor config ${taken.get(port)} (not running now)` : '';
+  const who = chosen.port ? null : await askPort(port);
+  const usedBy = who ? describeOccupant(who) : !chosen.port && taken.has(port) ? `the monitor config ${taken.get(port)} (not running now)` : '';
   if (usedBy) {
     const free = await suggestPort(port, taken);
     throw new ControlError(`port ${port} is already used by ${usedBy}; each project needs its own port. ${free ? `Port ${free} is free: run init again with --port ${free}` : 'Pick another port.'}`);
   }
-  const raw = { name: flags.name, ...(flags.title ? { title: flags.title } : {}), port, language: flags.language || 'en', repo: flags.repo || '.', stateDir: '.monitor/state', gate: { lanes: INIT_LANES } };
+  const name = chosen.name ? plainName(path.basename(process.cwd())) || 'project' : flags.name;
+  const raw = { name, ...(flags.title ? { title: flags.title } : {}), port, language: flags.language || 'en', repo: flags.repo || '.', stateDir: '.monitor/state', gate: { lanes: INIT_LANES } };
   const mainBranch = mainBranchToWrite(path.resolve(process.cwd(), raw.repo));
   if (mainBranch) raw.mainBranch = mainBranch;
   writeConfig(file, raw);
   const browserLine = launchLine({ root: process.cwd(), port, openInBrowser: true });
   const noGit = gitNote(path.resolve(process.cwd(), raw.repo));
   if (noGit) console.log(noGit);
-  console.log(`created ${file}${mainBranch ? `\nmain branch: ${mainBranch} (written as mainBranch, from git)` : ''}\n${browserLine}\n${noteExistingWork()}\nstate will live in ${path.join(process.cwd(), '.monitor')} (add .monitor/ to .gitignore)\nnext: /agentdesk:start in a session, or ${cliCommand('start')}\n${permissionLines()}`);
+  console.log(`created ${file}${chosenLines(raw, chosen, file)}${mainBranch ? `\nmain branch: ${mainBranch} (written as mainBranch, from git)` : ''}\n${browserLine}\n${noteExistingWork()}\nstate will live in ${path.join(process.cwd(), '.monitor')} (add .monitor/ to .gitignore)\nnext: /agentdesk:start in a session, or ${cliCommand('start')}\n${permissionLines()}`);
 };
 
 const main = async () => {
@@ -583,6 +646,7 @@ module.exports = { recordState, findConfigBelow };
 
 if (require.main === module) main().catch((e) => {
   if (isFileError(e)) { console.error(`agentdesk: ${fileErrorText(e)}`); process.exit(EXIT.FAILED); }
+  if (isRefused(e)) { console.error(`agentdesk: ${e.message}`); process.exit(EXIT.FAILED); }
   if (!(e instanceof ControlError) && !(e instanceof MonitorConfigError)) throw e;
   console.error(`agentdesk: ${e.message}${bindingHint(e)}`);
   process.exit(e instanceof ControlError ? e.exitCode : EXIT.USAGE); // else no config, or a broken one

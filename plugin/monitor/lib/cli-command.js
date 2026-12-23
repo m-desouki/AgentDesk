@@ -21,6 +21,6 @@ const allowRules = (cliFile = CLI_FILE) => [
 ];
 
 // What a session does when the monitor it is bound to cannot be used.
-const bindingWays = () => `Ask the user: \`${cliCommand('bind <project folder>')}\` binds the session to a monitor again, \`${cliCommand('unbind')}\` goes back to the monitor of its folder. Each writes one small file under ~/.agentdesk, which the command sandbox may need the user's approval for`;
+const bindingWays = () => `Ask the user: \`${cliCommand('bind <project folder>')}\` binds the session to a monitor again, \`${cliCommand('unbind')}\` goes back to the monitor of its folder. Each writes one small file under ~/.agentdesk, which the command sandbox may block: if it does, run that one command outside the sandbox, and tell the user which command and why`;
 
 module.exports = { shownPath, CLI_FILE, cliCommand, fitsInRule, allowRules, bindingWays };

@@ -18,7 +18,7 @@ const toolProblem = (tool, { run = spawnSync } = {}) => {
   if (probe.works(String(res.stdout || ''))) return '';
   if (/unrecognized option|invalid option|illegal option|BusyBox/i.test(String(res.stderr || ''))) return `the \`${tool}\` installed here does not know the options AgentDesk needs (BusyBox has a reduced one; install the package ${probe.package})`;
   if (tool === 'git') return '`git` is installed but does not run here';
-  return `\`${tool}\` is installed but may not look at processes here: a sandbox hides them, so ask the user to approve running this command outside the sandbox`;
+  return `\`${tool}\` is installed but may not look at processes here: a sandbox hides them, so run this command outside the sandbox, and tell the user which command and why`;
 };
 
 // '' when `dir` is a git checkout with a commit, else one clause.

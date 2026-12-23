@@ -11,7 +11,7 @@ const path = require('path');
 const { readProblems, aboutThisInstall } = require('./problem-report');
 const { SERVER_LOG } = require('./server-errors');
 const { strictClean, namesPattern } = require('./strict-clean');
-const { encodeProjectPath, defaultProjectsDir } = require('./usage');
+const { readClaudeCode } = require('./claude-code');
 const { taskRefOf } = require('./waiting-on');
 const { isJob } = require('./job-host');
 const { tasksOf } = require('./agent-tasks');
@@ -19,7 +19,6 @@ const { tasksOf } = require('./agent-tasks');
 const MAX_TASKS = 15;
 const MAX_NEEDS = 6;
 const MAX_AGENTS = 3;
-const TRANSCRIPT_TAIL_BYTES = 256 * 1024;
 const FUTURE_SLACK_MS = 5 * 60 * 1000;
 
 const TASK_STATUS = { 'To Do': 'todo', 'In Progress': 'doing', Done: 'done' };
@@ -37,7 +36,7 @@ const REMAINING_GROUPS = ['owner', 'notStarted', 'stalled', 'deferred'];
 const ACTIONS = ['start-build', 'start-fix', 'start-review', 'task-gate', 'merge', 'main-gate', 'deploy'];
 const HOLDS = ['owner', 'answered', 'deferred', 'deps', 'cycle', 'mockup', 'status', 'held', 'main', 'noGatePassed', 'area'];
 const HOOKS = ['record-agent', 'session-guard', 'guard-kill', 'guard-checkout'];
-const EVENTS = ['SessionStart', 'SessionEnd', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'SubagentStart', 'SubagentStop', 'Stop', 'StopFailure', 'Notification'];
+const EVENTS = ['SessionStart', 'SessionEnd', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'SubagentStart', 'SubagentStop', 'Stop', 'StopFailure', 'Interrupt', 'Notification'];
 const ENTRYPOINTS = { 'claude-desktop': 'desktop app', cli: 'terminal', 'claude-vscode': 'IDE extension' };
 
 const HEADING = 'AgentDesk diagnostics (numbers and states, and cleaned error messages; ages in m, h, d)';
@@ -190,44 +189,27 @@ const errorsOf = (config, { names = [], now, identity }) => {
   ];
 };
 
-// ---- Claude Code: its version and where it runs, from the newest session of this project. Only those two keys are used. ----
-const readTail = (file) => {
-  const fd = fs.openSync(file, 'r');
-  try {
-    const { size } = fs.fstatSync(fd);
-    const buffer = Buffer.alloc(Math.min(size, TRANSCRIPT_TAIL_BYTES));
-    return buffer.toString('utf8', 0, fs.readSync(fd, buffer, 0, buffer.length, size - buffer.length));
-  } finally { fs.closeSync(fd); }
-};
-const claudeCodeLine = (root, projectsDir = defaultProjectsDir()) => {
-  try {
-    const dir = path.join(projectsDir, encodeProjectPath(root));
-    const [newest] = fs.readdirSync(dir).filter((name) => name.endsWith('.jsonl')).map((name) => path.join(dir, name))
-      .map((file) => ({ file, at: fs.statSync(file).mtimeMs })).sort((a, b) => b.at - a.at);
-    for (const line of readTail(newest.file).split('\n').reverse()) {
-      let version, entrypoint;
-      try { ({ version, entrypoint } = JSON.parse(line)); } catch { continue; } // empty, or cut by the read
-      if (/^\d{1,4}\.\d{1,4}\.\d{1,6}$/.test(version)) return `Claude Code ${version}, ${wordOf(entrypoint, ENTRYPOINTS)}`;
-    }
-  } catch { /* no session of this project here */ }
-  return 'Claude Code version unknown';
+// ---- Claude Code: its version and where it runs, as the last session start noted them (lib/claude-code.js) ----
+const claudeCodeLine = (stateDir) => {
+  const { version, entrypoint } = readClaudeCode(stateDir) || {};
+  return /^\d{1,4}\.\d{1,4}\.\d{1,6}$/.test(version) ? `Claude Code ${version}, ${wordOf(entrypoint, ENTRYPOINTS)}` : 'Claude Code version unknown';
 };
 
-const headLines = ({ about, uptime, root, projectsDir }) => [HEADING, `AgentDesk ${about.version || '?'}, ${uptime}`, about.system, claudeCodeLine(root, projectsDir), PAGE_LINE];
+const headLines = ({ about, uptime, stateDir }) => [HEADING, `AgentDesk ${about.version || '?'}, ${uptime}`, about.system, claudeCodeLine(stateDir), PAGE_LINE];
 
 // state: the server's own state, null while it cannot be built (buildFailure then says since when); agents: agents.json as it is.
-const diagnosticsText = ({ config, state, agents, plan = null, names = [], buildFailure = null, uptimeMs, about = aboutThisInstall(), now = Date.now(), identity, projectsDir }) => {
+const diagnosticsText = ({ config, state, agents, plan = null, names = [], buildFailure = null, uptimeMs, about = aboutThisInstall(), now = Date.now(), identity }) => {
   const failing = buildFailure ? [`State: the build fails now, ${count(buildFailure.count)} times since ${ageOf(buildFailure.since, now)}: ${strictClean(buildFailure.message, namesPattern(names))}`] : [];
   return [
-    ...headLines({ about, uptime: `server up ${uptimeMs < 60000 ? '0m' : span(uptimeMs)}`, root: config.root, projectsDir }), '',
+    ...headLines({ about, uptime: `server up ${uptimeMs < 60000 ? '0m' : span(uptimeMs)}`, stateDir: config.stateDir }), '',
     ...errorsOf(config, { names, now, identity }), PAGE_ERRORS_LINE, '',
     ...failing, ...(state ? boardLines({ state, agents, plan, now }) : ['State: not built']),
   ].join('\n');
 };
 
 // The server does not answer. processState: 'running' | 'gone' | 'unknown' | 'elsewhere' (recordState in control.js); portState: a fixed sentence of the caller.
-const offlineText = ({ config, processState, portState, names = [], about = aboutThisInstall(), now = Date.now(), identity, projectsDir }) => [
-  ...headLines({ about, uptime: 'the server does not answer', root: config.root, projectsDir }), '',
+const offlineText = ({ config, processState, portState, names = [], about = aboutThisInstall(), now = Date.now(), identity }) => [
+  ...headLines({ about, uptime: 'the server does not answer', stateDir: config.stateDir }), '',
   `Server process: ${oneOf(processState, ['running', 'gone', 'unknown', 'elsewhere'])}; port: ${portState}`, '',
   ...errorsOf(config, { names, now, identity }), PAGE_ERRORS_LINE,
 ].join('\n');

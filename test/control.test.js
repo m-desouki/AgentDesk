@@ -192,6 +192,26 @@ test('restart refuses while a gate runs, and leaves the server alone', { skip: !
   } finally { gate.kill('SIGKILL'); runScript(project, 'control.js', ['stop']); }
 });
 
+test('restart looks at both logs before it stops anything: a refused log leaves the monitor running', { skip: (!psWorks && 'ps is blocked here (sandbox)') || (process.platform === 'win32' && 'no named pipes here') }, async () => {
+  const project = makeProject({ config: { port: await freePort() } });
+  const pidOf = (service) => readJson(path.join(project.stateDir, 'run', `${service}.json`)).pid;
+  try {
+    assert.equal(runScript(project, 'control.js', ['start']).status, 0);
+    const running = [pidOf('server'), pidOf('janitor')];
+    for (const name of ['server.log', 'janitor-watch.log']) {
+      const log = path.join(project.stateDir, 'logs', name);
+      fs.rmSync(log, { force: true });
+      require('child_process').execFileSync('mkfifo', [log]);
+      const refused = runScript(project, 'control.js', ['restart']);
+      assert.equal(refused.status, 1, refused.stdout);
+      assert.ok(refused.stderr.includes(`not restarted: ${log} is not a plain file`), refused.stderr);
+      assert.match(refused.stderr, /Nothing was stopped/);
+      assert.deepEqual(running.map(alive), [true, true], name);
+      fs.rmSync(log);
+    }
+  } finally { runScript(project, 'control.js', ['stop']); }
+});
+
 test('diagnostics without a server: titles are masked by their first 200 characters, and a card that is a FIFO or over 1 MB is skipped', async () => {
   const title = `Velvet harbour ${'and more '.repeat(40)}`;
   const card = (name, rest = '') => `---\nid: TASK-1\ntitle: ${name}\n---\n${rest}`;
@@ -209,13 +229,13 @@ test('diagnostics without a server: titles are masked by their first 200 charact
   assert.match(out.stdout, /Copper lantern/i, 'the big card was not read, so its title is not known');
 });
 
-test('in a sandbox that blocks ps, start and restart start nothing, stop nothing and ask for the user\'s approval', async () => {
+test('in a sandbox that blocks ps, start and restart start nothing, stop nothing and say to run it outside the sandbox and tell the user', async () => {
   const project = makeProject({ config: { port: await freePort() } });
   const blocked = { env: { NODE_OPTIONS: `--require ${path.join(__dirname, 'support', 'ps-blocked.js')}` } };
   for (const verb of ['start', 'restart']) {
     const out = runScript(project, 'control.js', [verb], blocked);
     assert.equal(out.status, 1, verb);
-    assert.match(out.stderr, /blocked by the command sandbox.*Nothing was started or stopped.*Ask the user to approve/);
+    assert.match(out.stderr, /blocked by the command sandbox.*Nothing was started or stopped.*Run this command outside the sandbox, and tell the user which command and why/);
   }
   assert.equal(fs.existsSync(path.join(project.stateDir, 'run')), false);
 });
@@ -252,7 +272,7 @@ test('a newcomer is told the command: before init, and when init runs twice; ini
   fs.rmSync(path.join(root, '.claude'), { recursive: true });
   const early = runScript({ root }, 'control.js', ['start']);
   assert.equal(early.status, 2);
-  assert.match(early.stderr, /no monitor yet: in its main folder run \/agentdesk:init <name> <port>/);
+  assert.match(early.stderr, /no monitor yet: in its main folder run \/agentdesk:init in a Claude Code session/);
   const port = String(await freePort());
   const first = runScript({ root }, 'control.js', ['init', '--name', 'new', '--port', port]);
   assert.equal(first.status, 0, first.stderr);

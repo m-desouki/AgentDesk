@@ -32,6 +32,7 @@ const { StringDecoder } = require('string_decoder');
 const config = require('./lib/config').loadConfigOrExit('watch-buttons');
 const { oneLine, verdictLine } = require('./lib/watch-verdict');
 const { askIssued } = require('./lib/issued-check');
+const { isRefused, maxBytesOf, openStateFile, sayRefused } = require('./lib/state-file');
 
 const file = path.join(config.stateDir, 'requests.jsonl');
 const POLL_MS = 2000;
@@ -44,10 +45,9 @@ const BATCH_SETTLE_MS = 3000;
 // is read again from the start; requests already printed stay printed once (`seen`).
 const tail = { ino: 0, size: 0, carry: '', decoder: new StringDecoder('utf8'), byId: new Map() };
 const readNewRows = () => {
-  let fd;
-  try { fd = fs.openSync(file, 'r'); } catch { return; }
+  let fd, stat;
+  try { ({ fd, stat } = openStateFile(file, { maxBytes: maxBytesOf(file) })); } catch (e) { if (isRefused(e)) sayRefused(e); return; }
   try {
-    const stat = fs.fstatSync(fd);
     if (stat.ino !== tail.ino || stat.size < tail.size) Object.assign(tail, { ino: stat.ino, size: 0, carry: '', decoder: new StringDecoder('utf8'), byId: new Map() });
     if (stat.size === tail.size) return;
     const chunk = Buffer.alloc(stat.size - tail.size);

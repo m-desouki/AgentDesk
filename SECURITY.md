@@ -32,7 +32,7 @@ The janitor ends processes and removes git worktrees without asking each time, w
 
 ## The diagnostics of a problem report
 
-`GET /api/diagnostics`, the report window and the command `node "<plugin folder>/cli/agentdesk.js" diagnostics` give the same text. It is meant to be pasted in a public issue, so it is built from fixed words: numbers, `TASK-n` ids, and states, roles and models from fixed lists (anything else prints `other`). It holds no titles, notes, agent names, branch names, gate ids, paths or URLs. From Claude Code's newest session transcript it takes two values, the version and where it runs (desktop app or terminal).
+`GET /api/diagnostics`, the report window and the command `node "<plugin folder>/cli/agentdesk.js" diagnostics` give the same text. It is meant to be pasted in a public issue, so it is built from fixed words: numbers, `TASK-n` ids, and states, roles and models from fixed lists (anything else prints `other`). It holds no titles, notes, agent names, branch names, gate ids, paths or URLs. It names Claude Code's version and where it runs (desktop app or terminal), as the last session start noted them.
 
 The error messages in it are the exception, because they are free text. Quoted text, paths, addresses, emails, values that look like keys, and the names of this project's branches, agents and tasks are replaced. This works by pattern: a private word that stands alone in a message, without quotes, can be missed. Read those lines before you paste. Errors of the page itself carry only their kind, function, line and column.
 

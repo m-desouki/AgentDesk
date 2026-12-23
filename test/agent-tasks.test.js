@@ -7,7 +7,6 @@ const net = require('net');
 const path = require('path');
 const { PLUGIN_DIR, makeProject, runScript, startScript, waitFor, readJson } = require('./helpers');
 const { alsoTasksIn, tasksOf, liveView } = require('../plugin/monitor/lib/agent-tasks');
-const { settleAgents } = require('../plugin/hooks/record-agent');
 
 const HOOK = path.join(PLUGIN_DIR, 'hooks', 'record-agent.js');
 const TYPE = 'general-purpose';
@@ -44,31 +43,25 @@ test('a launch refused earlier never gives its name or task to a later agent, an
   assert.equal(logOf(project), '');
 });
 
-test('a launch refused a minute ago: the row carries no task of another, and settles once Claude Code has written the agent\'s files', () => {
-  for (const link of ['meta', 'prompt']) {
-    const project = makeProject();
-    const transcript = path.join(project.root, 't', 's1.jsonl');
-    const at = { transcript_path: transcript };
-    launch(project, 'tool-refused', 'TASK-1 check the page');
-    const sent = launch(project, 'tool-new', '[review] TASK-2 read it, and TASK-3 list the gaps');
-    start(project, 'agent-new00001', at);
-    let row = rowOf(project, 'agent-new00001');
-    assert.deepEqual([row.task, row.note, row.rowKey, row.model], ['', TYPE, undefined, 'sonnet'], 'only what both launches agree on');
-    assert.deepEqual(settleAgents({ stateDir: project.stateDir }), [], 'nothing written yet');
-    const own = path.join(project.root, 't', 's1', 'subagents', 'agent-agent-new00001.jsonl');
-    fs.mkdirSync(path.dirname(own), { recursive: true });
-    if (link === 'meta') fs.writeFileSync(own.replace(/\.jsonl$/, '.meta.json'), JSON.stringify({ toolUseId: 'tool-new' }));
-    else fs.writeFileSync(own, `${JSON.stringify({ type: 'user', message: { content: sent.prompt } })}\n${JSON.stringify({ type: 'assistant', message: { content: [] } })}\n`);
-    // the agent reports with its key before any sweep: that settles the row too
-    const said = runScript(project, 'agent.js', ['--row', launchesOf(project)['tool-new'].rowKey, '--progress', '40']);
-    assert.equal(said.status, 0, said.stderr);
-    row = rowOf(project, 'agent-new00001');
-    assert.deepEqual([row.role, row.task, row.alsoTasks, row.progress], ['reviewer', 'TASK-2', ['TASK-3'], 40], link);
-    // the call's own answer still closes it, and uses the launch up
-    answered(project, 'tool-new', 'agent-new00001', 'completed');
-    assert.equal(rowOf(project, 'agent-new00001').status, 'done');
-    assert.deepEqual(Object.keys(launchesOf(project)), ['tool-refused']);
-  }
+test('a launch refused a minute ago: the row carries no task of another, and settles with the agent\'s first progress report', () => {
+  const project = makeProject();
+  launch(project, 'tool-refused', 'TASK-1 check the page');
+  launch(project, 'tool-new', '[review] TASK-2 read it, and TASK-3 list the gaps');
+  start(project, 'agent-new00001');
+  let row = rowOf(project, 'agent-new00001');
+  assert.deepEqual([row.task, row.note, row.rowKey, row.model], ['', TYPE, undefined, 'sonnet'], 'only what both launches agree on');
+  // the hook sees the report's command before it runs, so the command finds its row
+  const command = ['--row', launchesOf(project)['tool-new'].rowKey, '--progress', '40'];
+  const event = { hook_event_name: 'PreToolUse', tool_name: 'Bash', agent_id: 'agent-new00001', agent_type: TYPE, tool_input: { command: `agentdesk agent ${command.join(' ')}` } };
+  assert.equal(runScript(project, HOOK, ['seen'], { input: JSON.stringify({ session_id: 's1', cwd: project.root, ...event }), env: { CLAUDE_PROJECT_DIR: project.root } }).status, 0);
+  const said = runScript(project, 'agent.js', command);
+  assert.equal(said.status, 0, said.stderr);
+  row = rowOf(project, 'agent-new00001');
+  assert.deepEqual([row.role, row.task, row.alsoTasks, row.progress], ['reviewer', 'TASK-2', ['TASK-3'], 40]);
+  // the call's own answer still closes it, and uses the launch up
+  answered(project, 'tool-new', 'agent-new00001', 'completed');
+  assert.equal(rowOf(project, 'agent-new00001').status, 'done');
+  assert.deepEqual(Object.keys(launchesOf(project)), ['tool-refused']);
 });
 
 test('a launch that expired while its call waited for approval is made again from the answer; one that ended with no start is dropped', () => {

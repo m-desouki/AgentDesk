@@ -37,7 +37,7 @@ const isDeployRowOf = (row, id, record) => (/^deploy-/.test(id) || row.jobKind =
   && (/^deploy-[0-9a-f]{7,}$/.test(id) && String(record.commit).startsWith(id.slice(7)) || timeOf(record.deployedAt) <= timeOf(row.endedAt || row.updatedAt) + CLOCK_SLACK_MS);
 // When the monitor learned of the end. The sweep and the job notifications date the end itself back, so a row can end before
 // the owner's message and still have looked alive then.
-const learnedAt = (row, end) => (/^transcript-/.test(row.endedBy || '') || row.kind === 'job') ? Math.max(end, timeOf(row.updatedAt) || 0) : end;
+const learnedAt = (row, end) => (/^(?:monitor|transcript)-/.test(row.endedBy || '') || row.kind === 'job') ? Math.max(end, timeOf(row.updatedAt) || 0) : end;
 const isWaitRow = (id) => /-wait$/.test(id);
 
 // { since, items: [{ kind, id, task, role, note, result, at, endedAt, ms }] }, the newest first; `at` is when the monitor learned

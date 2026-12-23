@@ -182,18 +182,24 @@ const realTarget = (target) => {
 };
 const leadsOutside = (root, target) => !isInside(realTarget(root), realTarget(target));
 
-// The first link in a folder the monitor writes to that leads outside the project, or ''. A linked feed.jsonl or hooks.log
-// would carry the writes out just like a linked state folder. Looked at: the folder itself and the subfolders the monitor
-// writes in; a project's own subfolders there (reports and the like) are never written by it.
-const WRITTEN_SUBFOLDERS = ['logs', 'locks', 'run', 'archive'];
+// The first link in a folder the monitor writes to that would carry a write away, or null: one that leads outside the project, or one in the
+// place of a state file that leads to another file of it (a cloned repository may bring run/server.pid -> .git/config). Looked at: the folder
+// itself and the subfolders the monitor writes in; a project's own subfolders there (reports and the like) are never written by it. A link to
+// a folder inside the project is the user's choice; what is deleted there is checked again (own-folder.js).
+const WRITTEN_SUBFOLDERS = ['logs', 'locks', 'run', path.join('run', 'agents'), path.join('run', 'asked'), 'archive'];
+const STATE_FILE_NAME = /^action-token|\.(?:json|jsonl|geojson|txt|log|lock|break|pid|prev|gz|tmp|wake|unsure|listed)$|\.log\.1$/;
+const leadsToFolder = (link) => { try { return fs.statSync(link).isDirectory(); } catch { return false; } };
 const leakingEntry = (root, store) => {
   for (const dir of [store, ...WRITTEN_SUBFOLDERS.map((name) => path.join(store, name))]) {
     let entries;
     try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { continue; }
-    const found = entries.find((entry) => entry.isSymbolicLink() && leadsOutside(root, path.join(dir, entry.name)));
-    if (found) return path.join(dir, found.name);
+    for (const { name } of entries.filter((entry) => entry.isSymbolicLink())) {
+      const link = path.join(dir, name);
+      if (leadsOutside(root, link)) return { link, why: 'is a symlink that leads outside the project root' };
+      if (STATE_FILE_NAME.test(name) && !leadsToFolder(link)) return { link, why: 'is a symlink in the place of a file the monitor writes' };
+    }
   }
-  return '';
+  return null;
 };
 
 // A root that is the home folder or the disk root would make every process and folder below it "part of the project".
@@ -314,8 +320,8 @@ const normalize = (raw, file, explicit) => {
     return target;
   };
   const confinedStore = (field, target) => {
-    const leak = explicit ? '' : leakingEntry(root, confined(field, target));
-    if (leak) throw new MonitorConfigError(`${file}: ${leak}, inside "${field}", is a symlink that leads outside the project root; remove it`);
+    const leak = explicit ? null : leakingEntry(root, confined(field, target));
+    if (leak) throw new MonitorConfigError(`${file}: ${leak.link}, inside "${field}", ${leak.why}; remove it, and if what it leads to matters put the real file or folder in its place`, 'STATE_LINK');
     return target;
   };
   const inRoot = (value, fallback) => path.resolve(root, typeof value === 'string' && value ? value : fallback);
@@ -417,7 +423,7 @@ const loadConfig = (options = {}) => {
   const useCache = !options.cwd && !options.env && !options.forHook && !options.session;
   if (useCache && cached) return cached;
   const { file, explicit, bound } = locateConfigFile(options);
-  if (!file) throw new MonitorConfigError(`no ${CONFIG_RELATIVE_PATH} found in ${options.cwd || process.cwd()} or any parent folder. This project has no monitor yet: in its main folder run /agentdesk:init <name> <port> in a Claude Code session, or ${cliCommand('init --name <name> --port <port>')}`, 'NO_CONFIG');
+  if (!file) throw new MonitorConfigError(`no ${CONFIG_RELATIVE_PATH} found in ${options.cwd || process.cwd()} or any parent folder. This project has no monitor yet: in its main folder run /agentdesk:init in a Claude Code session (a name and a port are optional), or ${cliCommand('init')}`, 'NO_CONFIG');
   const config = { ...normalize(readRawConfig(file), file, explicit), ...(bound ? { bound } : {}) }; // bound: { at }, only when a session's binding chose it
   if (useCache) cached = config;
   return config;

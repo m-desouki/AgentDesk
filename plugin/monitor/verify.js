@@ -34,6 +34,8 @@ const gateSafety = require('./lib/gate-safety');
 const { gitProblem } = require('./lib/system-tools');
 const { cliCommand } = require('./lib/cli-command');
 const { readPlainFile } = require('./lib/project-file');
+const { checkWritable, endOnRefusal, isRefused, openStateFile, readStateJsonOr, sayRefused, emptyStateFile, openToAppend } = require('./lib/state-file');
+endOnRefusal('gate');
 
 const config = require('./lib/config').loadConfigOrExit('gate');
 const STATE = config.stateDir;
@@ -64,6 +66,9 @@ const now = () => new Date().toISOString();
 const record = (entry) => updateJson(FILE, (c) => { c[task] = { task, ...entry }; });
 
 fs.mkdirSync(LOGS, { recursive: true });
+const log = path.join(LOGS, `${task}.log`);
+// before any lock, and before the record says that the gate runs
+try { checkWritable(log, { maxBytes: Infinity }); } catch (e) { console.error(`gate: ${e.message}`); emitDone(false); process.exit(1); }
 
 const isTaskGate = /^TASK-\d+(?:\.\d+)*$/i.test(task);
 const requestedLane = envValue('AGENTDESK_GATE_LANE') || (isTaskGate ? config.gate.taskLane : 'full');
@@ -75,7 +80,7 @@ if (!Number.isFinite(timeoutSeconds) || timeoutSeconds < 0) { console.error(`${e
 const noCommitWhy = fs.existsSync(target) ? gitProblem(target) : '';
 const git = (...args) => { try { return execFileSync('git', args, { cwd: target, encoding: 'utf8', stdio: ['ignore', 'pipe', noCommitWhy ? 'ignore' : 'inherit'] }).trim(); } catch { return ''; } };
 const commandHash = (command) => require('crypto').createHash('sha256').update(String(command).trim()).digest('hex').slice(0, 8);
-const readCache = () => { try { return JSON.parse(fs.readFileSync(CACHE, 'utf8')); } catch { return {}; } };
+const readCache = () => readStateJsonOr(CACHE, {});
 
 // What is in the checkout right now: commit, tree, clean or not, and the lane and cache keys that follow from them.
 // Read more than once on purpose: while this gate waits for a lock, a merge can move HEAD, and the record and the cache must name
@@ -293,8 +298,7 @@ const fellBack = lane !== requestedLane; // a branch without the fast script ran
 const expected = (() => {
   const usualSeconds = config.gate.lanes[lane].usualSeconds;
   try {
-    let checks = {};
-    try { checks = JSON.parse(fs.readFileSync(FILE, 'utf8')); } catch { /* no record yet */ }
+    const checks = readStateJsonOr(FILE, {});
     return gateEstimate.estimate(lane, { usualSeconds, history: gateEstimate.readRuns(STATE), checks, isFallbackRun: gateEstimate.fallbackRunTest(config.gate.taskLane) });
   } catch { return { seconds: usualSeconds, source: 'config', samples: 0 }; }
 })();
@@ -319,8 +323,8 @@ const BASH = ['/bin/bash', '/usr/bin/bash', '/usr/local/bin/bash'].find((file) =
 const shellLine = !needsShell ? '' : BASH ? 'shell: bash -o pipefail -c (a pipe fails when any command in it fails)' : 'shell: sh -c (no bash here: a pipe fails only when its last command fails)';
 const launch = !needsShell ? gateSafety.backgroundPriority(laneExecutable, laneArgs)
   : BASH ? gateSafety.backgroundPriority(BASH, ['-o', 'pipefail', '-c', laneCommand]) : gateSafety.backgroundPriority('sh', ['-c', laneCommand]);
-const log = path.join(LOGS, `${task}.log`);
-const logFd = fs.openSync(log, 'w');
+emptyStateFile(log);
+const logFd = openToAppend(log);
 // a test that runs AgentDesk itself must find its own project, not the monitor this session is bound to
 const spawnOptions = { cwd: target, ...(config.bound ? { env: require('./lib/session-binding').withoutSession() } : {}), stdio: ['ignore', logFd, logFd], detached: true };
 fs.writeSync(logFd, `${laneLine}\n${preflightLine}\n${[browserPlanLine, keepAwakeLine, launch.line, shellLine, loadWaitLine, modules.line].filter(Boolean).map((line) => `${line}\n`).join('')}`);
@@ -335,7 +339,7 @@ let logOffset = 0;
 const readNewLog = () => {
   let fd;
   try {
-    fd = fs.openSync(log, 'r');
+    ({ fd } = openStateFile(log));
     const size = fs.fstatSync(fd).size;
     if (size <= logOffset) return;
     const buf = Buffer.alloc(Math.min(size - logOffset, 1024 * 1024));
@@ -384,10 +388,11 @@ const finish = (status, signal) => {
     catch { /* the estimate is a convenience: a gate never fails over it */ }
   }
   if (cached) {
-    updateJson(CACHE, (entries) => {
+    try { updateJson(CACHE, (entries) => {
       for (const [key, entry] of Object.entries(entries)) if (Date.now() - (Date.parse(entry && entry.at) || 0) > CACHE_KEEP_MS) delete entries[key];
       entries[tested.cacheKey] = { commit, at: now(), log, task, lane };
-    }, {}, { onCorrupt: 'reset' });
+    }, {}, { onCorrupt: 'reset' }); }
+    catch (e) { if (!isRefused(e)) throw e; sayRefused(e); } // the pass is recorded; only its reuse is lost
   }
   console.log(`${task}: ${ok ? 'passed' : stopped ? 'stopped' : 'failed'} (${commit ? `commit ${commit}${dirty ? ' + uncommitted changes' : ''}` : 'no commit'}, ${lane} lane, ${seconds}s)${note ? ` ${note};` : ''} log: ${log}`);
   releaseLocks();

@@ -151,8 +151,9 @@ What changed (`plugin/hooks/record-agent.js`, `plugin/hooks/hooks.json`):
 - The `PostToolUse` matcher is `Agent|Task|SendMessage`. An answer that names a `resumedAgentId` puts that agent's row back to working. A "queued" answer, or an agent the monitor has no row for, changes nothing.
 - A `SubagentStart` for an agent id that already has a row is a resume: the same row goes back to working, and no launch is claimed.
 - Either signal alone is enough, and both together count once (a row that is already working is left alone).
-- The row keeps its id, task, role, model and note. `startedAt` moves to the resume, as when `agentdesk agent` restarts an id; `endedAt` and `lastMessage` of the earlier run are cleared; `resumedAt` and a `resumes` count are added. No second row.
-- The next `SubagentStop` marks it done with the new last message.
+- The row keeps its id, task, role, model and note. `startedAt` moves to the resume, as when `agentdesk agent` restarts an id; `endedAt` of the earlier run is cleared; `resumedAt` and a `resumes` count are added. No second row.
+- Since then: a message that gives the agent another task starts a row of its own for the new run, and the finished row stays with its task ([hooks](GUIDE.md#9-hooks-what-fires-when)).
+- The next `SubagentStop` marks it done.
 - A row the coordinator had closed by hand (`failed`, `stopped`) also goes back to working: the agent is running, whatever the old verdict said.
 
 Not changed: a launch refused by the permission classifier stays in `hook-launches.json` for 24 hours (no `PostToolUseFailure` comes for it), and the next new agent of the session can claim it until its own `PostToolUse` corrects the row.
@@ -189,3 +190,15 @@ If it happens, set the status back: `backlog decision edit decision-N -s propose
 **Status: fixed for cards that say what they are about**.
 
 A task labelled `needs-decision` has no start card while a decision card asks about it, so one question never has two cards. The monitor cannot tell from a title whether a task is the question or only mentioned in it. The card can say it: `task` on `monitor_decision_create` or `card decision` takes `TASK-n`, several with commas, or `none`. Without it, every task the title names counts, as before. To put it right on an open card: `card details` with `"task"` (and the `summary` and `options` again).
+
+## 14. What the page can get wrong about an agent's end
+
+**Status: known limits.**
+
+- An agent killed inside a tool call while its session goes on, and never named in a list of what runs, leaves the live lists after 45 minutes and is closed as stopped after 12 hours.
+- A launch that was refused can give its task to the next agent of the same type, and one that names no type to an agent of any type, until that agent reports progress or its call answers. When neither ever happens, the row keeps the wrong task. An interrupt before that can also close such an agent's row, until its next event.
+- When one message brings the reports of two agents and a job's result between them, the result is not taken from the message, because it cannot be told from one that a report quotes. The job is then closed as "its result did not arrive".
+- Two agents of one type that start together in the foreground have no title or task until one of them ends or reports progress: the start does not say which launch it belongs to.
+- When the window is closed, an agent's end time is its last sign of life, not the moment it was cut off.
+- An agent whose launch is not certain is not closed at the end of a turn while another agent runs: it may be that agent's helper.
+- A gate or a deploy an agent started, whose end nobody reports, is closed after 12 hours.

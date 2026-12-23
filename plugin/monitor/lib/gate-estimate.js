@@ -8,6 +8,7 @@
 // With fewer than MIN_SAMPLES runs the lane's configured `usualSeconds` is used.
 const fs = require('fs');
 const path = require('path');
+const { readStateJsonOr } = require('./state-file');
 
 const SAMPLE_RUNS = 5; // the median is taken over this many latest passes
 const MIN_SAMPLES = 3; // fewer than this: the configured usualSeconds
@@ -48,7 +49,8 @@ const estimate = (lane, { usualSeconds, sampleRuns = SAMPLE_RUNS, minSamples = M
 const fallbackRunTest = (taskLane) => (check) => taskLane !== 'full' && check.lane === 'full' && /^TASK-\d+(?:\.\d+)*$/i.test(check.task || '');
 
 const readRuns = (stateDir) => {
-  try { const value = JSON.parse(fs.readFileSync(runsFile(stateDir), 'utf8')); return value && typeof value === 'object' && !Array.isArray(value) ? value : {}; } catch { return {}; }
+  const value = readStateJsonOr(runsFile(stateDir), null);
+  return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 };
 
 // Called by verify.js after a pass that really ran. `runs` is the parsed file, changed in place (safe-write's updateJson).

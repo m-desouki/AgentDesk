@@ -6,6 +6,7 @@
 // <file> = agents | details | user-actions | deploy | checks | gate-cache (or a name with .json). Value must be valid JSON (strings need quotes).
 const path = require('path');
 const { updateJson } = require('./lib/safe-write');
+require('./lib/state-file').endOnRefusal('state-set');
 const { cliCommand } = require('./lib/cli-command');
 const fail = (m) => { console.error(`state-set: ${m}`); process.exit(2); };
 const [name, a, b, c] = process.argv.slice(2);

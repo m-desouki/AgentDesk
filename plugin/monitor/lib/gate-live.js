@@ -12,6 +12,7 @@ const gateEstimate = require('./gate-estimate');
 const { readChecks: asRead } = require('./gate-result');
 const { parseRunnerLine } = require('./test-summary');
 const { readSmallFile } = require('./project-file');
+const { isRefused, openStateFile, readStateJson, sayRefused } = require('./state-file');
 
 // MONITOR_STATE_DIR / MONITOR_REPLAY: a replay instance on a test port only (see server.js).
 const config = require('./config').loadConfig();
@@ -34,10 +35,10 @@ const readChecks = () => {
   try {
     const st = fs.statSync(CHECKS_FILE);
     if (st.mtimeMs !== checksCache.mtimeMs || st.size !== checksCache.size) {
-      const value = JSON.parse(fs.readFileSync(CHECKS_FILE, 'utf8'));
+      const value = readStateJson(CHECKS_FILE);
       checksCache = { mtimeMs: st.mtimeMs, size: st.size, value: value && typeof value === 'object' ? value : {} };
     }
-  } catch (e) { if (e && e.code === 'ENOENT') checksCache = { mtimeMs: -1, size: -1, value: {} }; }
+  } catch (e) { if (isRefused(e)) sayRefused(e); if (e && e.code === 'ENOENT') checksCache = { mtimeMs: -1, size: -1, value: {} }; }
   return asRead(checksCache.value);
 };
 
@@ -135,7 +136,7 @@ const tailLog = (id, key) => {
     const len = Math.min(size - t.offset, MAX_READ);
     const buf = Buffer.alloc(len);
     let fd;
-    try { fd = fs.openSync(file, 'r'); const got = fs.readSync(fd, buf, 0, len, t.offset); t.offset += got; t.carry += t.dec.write(buf.subarray(0, got)); }
+    try { ({ fd } = openStateFile(file)); const got = fs.readSync(fd, buf, 0, len, t.offset); t.offset += got; t.carry += t.dec.write(buf.subarray(0, got)); }
     catch { return t.st; }
     finally { if (fd !== undefined) try { fs.closeSync(fd); } catch {} }
     const lines = t.carry.split('\n');
@@ -222,7 +223,7 @@ const laneStats = (checks) => {
         const size = fs.statSync(file).size;
         const len = Math.min(size, 2500);
         const buf = Buffer.alloc(len);
-        const fd = fs.openSync(file, 'r');
+        const { fd } = openStateFile(file);
         try { fs.readSync(fd, buf, 0, len, size - len); } finally { fs.closeSync(fd); }
         const text = buf.toString('utf8');
         const count = testsInTail(text);

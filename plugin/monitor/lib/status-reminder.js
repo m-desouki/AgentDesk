@@ -7,6 +7,7 @@
 // Reads files only: the monitor server may be off. No dependencies.
 const fs = require('fs');
 const path = require('path');
+const { readStateJsonOr } = require('./state-file');
 const { parseFrontmatter } = require('./frontmatter');
 const { tasksOf } = require('./agent-tasks');
 const { taskRefOf, saysNone } = require('./waiting-on');
@@ -22,7 +23,7 @@ const MAX_NAMED = 5;
 const HOLD_LABELS = ['later', 'needs-decision', 'mockup'];
 const HEAD_CHARS = 4096;
 
-const readJson = (file, fallback) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')) || fallback; } catch { return fallback; } };
+const readJson = (file, fallback) => readStateJsonOr(file, null) || fallback;
 const namesIn = (dir) => { try { return fs.readdirSync(dir).filter((name) => name.endsWith('.md')); } catch { return []; } };
 const fieldIn = (text, pattern) => ((pattern.exec(text.slice(0, HEAD_CHARS)) || [])[1] || '').trim().replace(/^['"]|['"]$/g, '');
 const statusIn = (text) => fieldIn(text, /^status:[ \t]*(.*)$/m);

@@ -21,6 +21,7 @@ const { cliCommand } = require('./cli-command');
 const { writeJsonAtomic } = require('./safe-write');
 const { withFileLock } = require('./file-lock');
 const { readPlainFile } = require('./project-file');
+const { appendStateText, isRefused, maxBytesOf, openStateFile, readStateJson } = require('./state-file');
 
 const INDEX_NAME = 'usage.json';
 const SEEN_NAME = 'usage-seen.txt';
@@ -127,10 +128,10 @@ const indexFile = (stateDir) => path.join(stateDir, INDEX_NAME);
 
 const readIndex = (stateDir) => {
   try {
-    const index = JSON.parse(fs.readFileSync(indexFile(stateDir), 'utf8'));
+    const index = readStateJson(indexFile(stateDir));
     if (index && index.version === INDEX_VERSION && typeof index.activatedAt === 'string') return { ...emptyIndex(), ...index };
   }
-  catch { /* no index yet, or an unreadable one: start again (activation is detected again the same way) */ }
+  catch (e) { if (isRefused(e)) throw e; /* no index yet, or an unreadable one: start again (activation is detected again the same way) */ }
   return emptyIndex();
 };
 
@@ -139,11 +140,11 @@ const readIndex = (stateDir) => {
 const loadSeen = (file, seenBytes) => {
   let text = '';
   try {
-    const fd = fs.openSync(file, 'r');
+    const { fd } = openStateFile(file, { maxBytes: maxBytesOf(file) });
     try { const buf = Buffer.alloc(seenBytes); text = buf.subarray(0, seenBytes ? fs.readSync(fd, buf, 0, seenBytes, 0) : 0).toString('utf8'); }
     finally { fs.closeSync(fd); }
   }
-  catch { /* no ids file */ }
+  catch (e) { if (isRefused(e)) throw e; /* no ids file */ }
   return new Set(text.split('\n').filter(Boolean));
 };
 
@@ -154,7 +155,7 @@ const appendSeen = (file, seenBytes, ids) => {
   if (size < seenBytes) throw new Error(`${file} is shorter than the usage index says; run ${cliCommand('usage --reset')} to count again from the transcripts that are left`);
   if (!ids.length) return seenBytes;
   const text = `${ids.join('\n')}\n`;
-  fs.appendFileSync(file, text);
+  appendStateText(file, text);
   return seenBytes + Buffer.byteLength(text);
 };
 

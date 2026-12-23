@@ -12,6 +12,7 @@ const { cliCommand, shownPath } = require('./lib/cli-command');
 const { envValue, envName } = require('./lib/env-names');
 const EXIT = require('./lib/exit-codes');
 const { isFileError, fileErrorText } = require('./lib/file-error');
+const { readStateJsonOr } = require('./lib/state-file');
 
 class BindInputError extends Error {
   constructor(message, exitCode = EXIT.FAILED) { super(message); this.exitCode = exitCode; }
@@ -30,7 +31,7 @@ const save = (session, target) => {
   const folder = (() => { try { return loadConfigIfPresent({ session, ignoreBinding: true, env: { ...process.env, AGENTDESK_CONFIG: '', MONITOR_CONFIG: '' } }); } catch { return null; } })();
   try { writeBinding(session, target, process.env, folder ? folder.file : ''); }
   catch (e) {
-    if (['EPERM', 'EACCES', 'EROFS'].includes(e.code)) throw new BindInputError(`this command writes one small file under ~/.agentdesk, outside the project, and ${sessionFile(session)} could not be written (${e.code}); nothing was changed. If the command sandbox blocked it, ask the user to approve running this one command outside the sandbox.`);
+    if (['EPERM', 'EACCES', 'EROFS'].includes(e.code)) throw new BindInputError(`this command writes one small file under ~/.agentdesk, outside the project, and ${sessionFile(session)} could not be written (${e.code}); nothing was changed. If the command sandbox blocked it, run this one command outside the sandbox, and tell the user which command and why.`);
     throw e;
   }
   noteProcess(process.env.CLAUDE_PID, session, process.env, { create: true });
@@ -38,7 +39,7 @@ const save = (session, target) => {
 
 // Rows this session opened on a monitor it leaves: their end is still recorded there.
 const openRowsOf = (config, session) => {
-  try { return Object.values(JSON.parse(fs.readFileSync(path.join(config.stateDir, 'agents.json'), 'utf8'))).filter((row) => row && row.status === 'working' && row.session === session).map((row) => row.id); }
+  try { return Object.values(readStateJsonOr(path.join(config.stateDir, 'agents.json'), {})).filter((row) => row && row.status === 'working' && row.session === session).map((row) => row.id); }
   catch { return []; }
 };
 const changedLines = (session, config) => {

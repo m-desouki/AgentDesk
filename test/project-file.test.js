@@ -40,11 +40,8 @@ for (const [where, name] of Object.entries({ 'the tasks': 'backlog/tasks/task-9 
 
 pipeTest('a pipe among the decisions: the hook at the end of a turn still ends', () => {
   const project = makeStartedProject();
-  const transcript = path.join(project.root, 'transcript.jsonl');
-  const line = (type, content) => JSON.stringify({ type, timestamp: new Date().toISOString(), message: { role: type, content } });
-  fs.writeFileSync(transcript, `${line('user', 'go on')}\n${line('assistant', [{ type: 'text', text: 'Which of the two colours do you want, blue or green?' }])}\n`);
   pipe(project.root, 'backlog/decisions/pipe.md');
-  const result = guard(project, { hook_event_name: 'Stop', transcript_path: transcript });
+  const result = guard(project, { hook_event_name: 'Stop', last_assistant_message: 'Which of the two colours do you want, blue or green?' });
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /"block"/, 'it read the turn and the cards');
 });
@@ -128,4 +125,17 @@ pipeTest('the node_modules check of a gate, the names of the tests and the price
   for (const name of ['names.json', 'prices.json', 'package.json']) pipe(project.root, name);
   const root = JSON.stringify(project.root);
   assert.deepEqual(inNode(project, `const root = ${root}; process.env.AGENTDESK_CONFIG = root + '/.claude/monitor.json'; console.log(JSON.stringify([require(${lib('gate-preflight.js')}).ensureNodeModules({ target: root, mainRepo: root }), require(${lib('test-names.js')}).NAMES, require(${lib('usage.js')}).readPrices(root + '/prices.json')]))`, MONITOR_DIR), [{ ok: true, line: '' }, {}, null]);
+});
+
+pipeTest('a pipe in the place of a file that follows an agent or of a kept question stops nothing', () => {
+  const project = makeStartedProject();
+  const agent = { agent_id: 'a1111111aa', agent_type: 'general-purpose' };
+  const at = new Date().toISOString();
+  write(project.stateDir, 'agents.json', JSON.stringify({ x: { id: 'x', agentId: agent.agent_id, status: 'working', recordedBy: 'hook', session: 's1', startedAt: at, updatedAt: at } }));
+  for (const name of ['run/agents/a1111111aa.log', 'run/asked/s1.json', 'run/claude-code.json']) pipe(project.stateDir, name);
+  assert.equal(inNode(project, `const { readBeat } = require(${lib('agent-beat')}); try { readBeat(${JSON.stringify(project.stateDir)}, 'a1111111aa'); } catch (e) { console.log(JSON.stringify(e.code)); }`), 'ENOTFILE', 'the sweep notes it and goes on');
+  assert.equal(inNode(project, `const { readClaudeCode } = require(${lib('claude-code')}); console.log(JSON.stringify(readClaudeCode(${JSON.stringify(project.stateDir)})))`), null);
+  assert.deepEqual(guard(project, { hook_event_name: 'Stop', last_assistant_message: 'Done.', background_tasks: [] }).status, 0);
+  const sign = spawnSync('sh', [path.join(PLUGIN_DIR, 'hooks', 'on-agent-tool.sh'), 'start'], { cwd: project.root, encoding: 'utf8', timeout: 15000, killSignal: 'SIGKILL', env: projectEnv(project, { CLAUDE_PROJECT_DIR: project.root, CLAUDE_PLUGIN_ROOT: PLUGIN_DIR }), input: JSON.stringify({ session_id: 's1', ...agent, tool_name: 'Read', tool_input: {} }) });
+  assert.deepEqual([sign.signal, sign.status, sign.stderr], [null, 0, '']);
 });

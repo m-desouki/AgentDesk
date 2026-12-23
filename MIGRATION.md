@@ -314,7 +314,7 @@ Stop the new server and janitor (`node <repo>/plugin/cli/agentdesk.js stop`), th
 rm monitor/server.js monitor/agent.js monitor/feed.js monitor/state-set.js monitor/record-deploy.js monitor/watch-buttons.js monitor/janitor.js monitor/verify.js
 mv monitor/archive/bak/code-before-plugin/* monitor/
 ```
-and start the old server. The state stays readable by the old code: the new code only adds fields to agent rows (`agentId`, `agentType`, `session`, `recordedBy`, `lastMessage`) and new files (`hook-launches.json`, `run/`, `usage.json`). Uninstall the plugin (`claude plugin uninstall agentdesk@agentdesk --scope local`) so hooks stop writing.
+and start the old server. The state stays readable by the old code: the new code only adds fields to agent rows (`agentId`, `agentType`, `session`, `recordedBy`) and new files (`hook-launches.json`, `run/`, `usage.json`). Uninstall the plugin (`claude plugin uninstall agentdesk@agentdesk --scope local`) so hooks stop writing.
 
 ### Differences after the switch
 

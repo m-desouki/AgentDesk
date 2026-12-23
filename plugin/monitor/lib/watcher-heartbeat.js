@@ -8,13 +8,14 @@
 const fs = require('fs');
 const path = require('path');
 const { writeJsonAtomic } = require('./safe-write');
+const { readStateJson, readStateJsonOr } = require('./state-file');
 
 const HEARTBEAT_EVERY_MS = 20 * 1000;
 const ALIVE_WITHIN_MS = 2 * 60 * 1000;
 const EXIT_GRACE_MS = 2 * 60 * 1000;
 
 const heartbeatFile = (stateDir) => path.join(stateDir, 'run', 'button-watcher.json');
-const readRecord = (stateDir) => { try { return JSON.parse(fs.readFileSync(heartbeatFile(stateDir), 'utf8')); } catch { return null; } };
+const readRecord = (stateDir) => readStateJsonOr(heartbeatFile(stateDir), null);
 
 const beat = (stateDir, { pid = process.pid, startedAt, now = Date.now() } = {}) => {
   const file = heartbeatFile(stateDir);
@@ -25,7 +26,7 @@ const beat = (stateDir, { pid = process.pid, startedAt, now = Date.now() } = {})
 // Removes the file only when it is this watcher's own (another watcher may have taken over meanwhile).
 const clear = (stateDir, pid = process.pid) => {
   const file = heartbeatFile(stateDir);
-  try { if (JSON.parse(fs.readFileSync(file, 'utf8')).pid === pid) fs.unlinkSync(file); } catch { /* gone or unreadable */ }
+  try { if (readStateJson(file).pid === pid) fs.unlinkSync(file); } catch { /* gone or unreadable */ }
 };
 
 // A normal end: the record stays, marked with when the watcher exited. Only this watcher's own record.

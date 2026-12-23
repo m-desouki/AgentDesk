@@ -6,6 +6,7 @@
 // A project without a monitor config gets a clear error from every tool and no file is touched.
 const fs = require('fs');
 const path = require('path');
+const { isRefused, readStateJson, readStateText } = require('../monitor/lib/state-file');
 const readline = require('readline');
 const { spawnSync } = require('child_process');
 const { loadConfig, bindingHint, MonitorConfigError } = require('../monitor/lib/config');
@@ -27,6 +28,7 @@ const METHOD_NOT_FOUND = -32601;
 const INVALID_PARAMS = -32602;
 
 class ToolError extends Error {}
+const toolErrorOf = (error) => (isRefused(error) ? new ToolError(error.message) : error);
 
 const projectConfig = () => {
   try { return loadConfig({ cwd: PROJECT_DIR, env: process.env, session: sessionOfServer() }); } // asked each time: a binding can change while this runs
@@ -41,14 +43,14 @@ const runScript = (script, args) => {
   return result.stdout.trim();
 };
 
-const readStateJson = (name, fallback) => {
-  try { return JSON.parse(fs.readFileSync(path.join(projectConfig().stateDir, name), 'utf8')); }
-  catch (e) { if (e.code === 'ENOENT' || e instanceof SyntaxError) return fallback; throw e; }
+const stateJson = (name, fallback) => {
+  try { return readStateJson(path.join(projectConfig().stateDir, name)); }
+  catch (e) { if (e.code === 'ENOENT' || e instanceof SyntaxError) return fallback; throw toolErrorOf(e); }
 };
 
 const requestLists = () => {
   let text = '';
-  try { text = fs.readFileSync(path.join(projectConfig().stateDir, 'requests.jsonl'), 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+  try { text = readStateText(path.join(projectConfig().stateDir, 'requests.jsonl')); } catch (e) { if (e.code !== 'ENOENT') throw toolErrorOf(e); }
   return splitOpenRequests(latestRequests(text), { staleAfterHours: projectConfig().requests.staleAfterHours });
 };
 
@@ -68,7 +70,7 @@ const updateNote = () => {
 const agentRowId = ({ id, agentId }) => {
   if (id) return id;
   if (!agentId) throw new ToolError('give "id" (the monitor row) or "agentId" (the id the Agent tool returned)');
-  const agents = readStateJson('agents.json', {});
+  const agents = stateJson('agents.json', {});
   const found = Object.keys(agents).find((key) => agents[key] && agents[key].agentId === agentId);
   if (!found) throw new ToolError(`no monitor row for agent ${agentId}; list them with monitor_agents`);
   return found;
@@ -125,7 +127,7 @@ const TOOLS = [
     inputSchema: { type: 'object', properties: {} },
     run: () => {
       const config = projectConfig();
-      const working = Object.values(readStateJson('agents.json', {})).filter((agent) => agent && agent.status === 'working');
+      const working = Object.values(stateJson('agents.json', {})).filter((agent) => agent && agent.status === 'working');
       const update = updateNote();
       return JSON.stringify({ project: config.name, url: `http://127.0.0.1:${config.port}`, root: config.root, ...(config.bound ? { session: `bound to this monitor since ${config.bound.at}, with \`bind\`` } : {}), ...(update ? { update } : {}), stateDir: config.stateDir, workingAgents: working.map((agent) => agent.id), ...requestLists(), next: readyNow() }, null, 2);
     },
@@ -153,7 +155,7 @@ const TOOLS = [
     description: 'List the agents on the monitor (working ones first). Subagents are recorded automatically by the plugin hooks.',
     inputSchema: { type: 'object', properties: {} },
     run: () => {
-      const agents = Object.values(readStateJson('agents.json', {})).filter(Boolean)
+      const agents = Object.values(stateJson('agents.json', {})).filter(Boolean)
         .sort((a, b) => Number(b.status === 'working') - Number(a.status === 'working') || String(b.updatedAt).localeCompare(String(a.updatedAt))).slice(0, 40)
         .map(({ id, agentId, role, status, task, alsoTasks, sideOf, note, model, updatedAt }) => ({ id, agentId, role, status, task, alsoTasks, sideOf, note, model, updatedAt }));
       return JSON.stringify(agents, null, 2);

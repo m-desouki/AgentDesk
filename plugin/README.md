@@ -8,7 +8,7 @@ This page says how to start and exactly what the plugin does on your machine. Pi
 
 ## Requirements
 
-Claude Code (terminal, or the Code tab of the desktop app) on macOS or Linux, Node.js 20 or later, and git. [Backlog.md](https://github.com/MrLesk/Backlog.md) is optional and adds tasks and decision cards. Windows, claude.ai chat and cloud sessions are not supported: the page has to run on the same machine as Claude Code.
+Claude Code (terminal, or the Code tab of the desktop app) on macOS or Linux, Node.js 20 or later, and git. [Backlog.md](https://github.com/MrLesk/Backlog.md) is optional and adds tasks and decision cards. Windows, claude.ai chat and cloud sessions are not supported: the page has to run on the same machine as Claude Code. It also needs `ps` and `lsof`. Commands to check and install everything: the [guide](https://github.com/m-desouki/AgentDesk/blob/main/docs/GUIDE.md#step-1-check-the-requirements).
 
 ## Install
 
@@ -22,7 +22,7 @@ To install it for one project only, see the [guide](https://github.com/m-desouki
 
 ## Start
 
-1. Once in each project, in a Claude Code session: `/agentdesk:init my-app 6400` (a name, and a port no other project uses).
+1. Once in each project, in a Claude Code session: `/agentdesk:init my-app 6400`. `my-app` and `6400` are examples: choose any name, and any free port number from 1024 to 65535 that no other project's monitor uses. Both are optional: without them it takes the folder's name and the first free port from 6400.
 2. In each session: `/agentdesk:start`. It prints the page's address, here `http://127.0.0.1:6400`.
    If the project already has work under way, that first session records it on the page as tasks, and asks you only about what needs you. The tasks need Backlog.md (`backlog init`). It starts and changes nothing.
 3. Add `.monitor/` to the project's `.gitignore`.
@@ -54,6 +54,8 @@ In a project without `.claude/monitor.json` the hooks do nothing and the tools a
 | You send a message | Saves the time of the message, never its text. Adds a reminder when a click of yours is unanswered, nothing is listening for clicks, a hook failed, or a task's status does not match who works on it (To Do while an agent builds it, In Progress with nobody on it for 12 hours). It reads the backlog's task files for that |
 | An agent is about to start | Records the launch and **adds one line to the end of the agent's prompt**, `AgentDesk row key: r-…`, so its progress reaches the right row. Makes no permission decision |
 | An agent starts, stops, is resumed or fails | Updates its row on the page |
+| You interrupt Claude | Closes the rows of the agents that were running in the foreground of that session. A row comes back if its agent goes on |
+| Any tool is called, and when it answers | For an agent it recorded: adds the tool's name and the agent's model to that agent's activity file, so the page knows it is alive. For your own session it does nothing. A small shell script, about 10 ms |
 | A long background command starts (tests, a deploy) | Adds a row for it |
 | The main session edits a project file itself | Reminds it, at most once in 30 minutes, to give the work to an agent. Never blocks. `"dispatchReminder": false` turns it off |
 | The main session runs `git stash` and the repository has more than one worktree | Reminds it, once a session, that they all share one stash. Never blocks |
@@ -64,9 +66,9 @@ In a project without `.claude/monitor.json` the hooks do nothing and the tools a
 
 ### Conversation files it reads
 
-- The last part (up to 1 MB) of the current session's transcript: at the end of each turn, to notice a question or a step without a card, and at a prompt while a recorded background job is open, to close it when it has finished.
-- The end of the transcript of an agent it recorded, to close the row of an agent that was interrupted.
-- Claude Code's session files of this project, to count tokens per model. For the diagnostics of a problem report, also Claude Code's version and whether it runs in the desktop app or a terminal.
+- Claude Code's session files of this project, to count tokens per model.
+
+Nothing else opens a conversation file. The rest comes from what Claude Code hands to the hooks: your message, Claude's last message of the turn, and the tool calls.
 
 They can hold anything you typed. They are read on your machine, never changed and never sent. What is kept from them is listed below.
 
@@ -76,7 +78,7 @@ Git status, history and worktrees, and Backlog.md files. When the monitor is set
 
 ### Data it stores
 
-Plain files in the project's `.monitor/` folder: a one-line description, task, role, model and times of each agent (the first line of its brief when it has no description), the first line of its last message, background jobs, updates, cards and the notes you type on them, test results and logs, deploy records, token counts, and which task ids the list of ready work showed. Never your prompts or Claude's answers in full. Common kinds of secrets in command lines are masked, as well as it can.
+Plain files in the project's `.monitor/` folder: a one-line description, task, role, model and times of each agent (the first line of its brief when it has no description), while it runs the names of the tools it called (never their input or output), background jobs, updates, cards and the notes you type on them, test results and logs, deploy records, token counts, and which task ids the list of ready work showed. Never your prompts or Claude's answers in full. A question Claude asks you with a tool is kept in a file only you can read, cut to 500 characters and with common secrets masked, until that turn ends, you interrupt it or the session ends. If Claude Code was killed first, it goes with the session's next message, or after a day while the monitor runs. Claude Code's version and where it runs are kept for the diagnostics. Common kinds of secrets in command lines are masked, as well as it can.
 
 It also writes `.claude/monitor.json` (made by `init`), **one entry in `.claude/launch.json`** (kept by `init` and `start`, so that the desktop app can show the page beside the chat; `"openInBrowser": false` turns it off), and Backlog.md files if you use Backlog.md. Outside the project, only if you bind a session to another project's monitor: small files in `~/.agentdesk` with the session's id, the names and folders of the projects involved, and Claude Code's process number. From the first bind on, every session start notes its session id and process number there; a note goes when its process has ended, a session's record after 90 days without use.
 

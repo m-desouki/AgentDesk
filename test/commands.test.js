@@ -70,12 +70,23 @@ test('no bin folder (claude.ai and Cowork do not install a plugin that has one),
   }
 });
 
-test('nothing tells Claude to leave the sandbox before trying: the user approves it when something is blocked', () => {
+test('nothing tells Claude to leave the sandbox before trying: it goes out only when something is blocked', () => {
   for (const file of ['commands/init.md', 'commands/start.md', 'commands/stop.md', 'skills/coordinator/SKILL.md']) {
     const text = fs.readFileSync(path.join(PLUGIN_DIR, file), 'utf8');
     assert.doesNotMatch(text, /run (?:it|them|this)[^.]* outside the sandbox/i, file);
     assert.match(text, /run the same command again outside the sandbox/, file);
     assert.match(text, /ask no separate question in chat/, file);
+  }
+  for (const file of ['commands/init.md', 'commands/start.md', 'commands/status.md', 'commands/stop.md', 'skills/coordinator/SKILL.md']) {
+    assert.match(fs.readFileSync(path.join(PLUGIN_DIR, file), 'utf8'), /name that command to the user and say why, also when Claude Code asks nothing/, file);
+  }
+});
+
+test('no text says that leaving the sandbox takes the user\'s approval: an allowed command leaves it without a question', () => {
+  const claim = /ask the user to approve running|let the user approve|user's approval|approval of the user|the user approves it|ask the user to approve/i;
+  for (const file of fs.readdirSync(PLUGIN_DIR, { recursive: true }).filter((name) => /\.(js|md)$/.test(name))) {
+    const at = fs.readFileSync(path.join(PLUGIN_DIR, file), 'utf8').split('\n').findIndex((line) => claim.test(line.replace(/\\'/g, "'")));
+    assert.equal(at, -1, `${file}:${at + 1}`);
   }
 });
 

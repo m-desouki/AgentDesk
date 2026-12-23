@@ -27,7 +27,79 @@ It is free, has no dependencies, needs no account, and keeps its data in your pr
 
 ## Install
 
-You need Claude Code on macOS or Linux, Node.js 20 or later, and git. Backlog.md is optional: without it there are no tasks and no decision cards. ([Full requirements](docs/GUIDE.md#step-1-check-the-requirements))
+You need Claude Code on macOS or Linux, Node.js 20 or later, git, `ps` and `lsof`. Backlog.md is optional: without it there are no tasks and no decision cards. ([Full requirements](docs/GUIDE.md#step-1-check-the-requirements))
+
+### Before you start
+
+Check what you have. The last command prints two paths.
+
+```bash
+claude --version
+node --version
+git --version
+command -v ps lsof
+```
+
+Install only what is missing. Each block is for one thing.
+
+<details>
+<summary><b>macOS</b></summary>
+
+Claude Code:
+
+```bash
+curl -fsSL https://claude.ai/install.sh | bash
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc && source ~/.zshrc
+```
+
+git (a window opens; let it finish):
+
+```bash
+xcode-select --install
+```
+
+Node.js: download the macOS installer (.pkg) from [nodejs.org](https://nodejs.org/en/download) and open it. Or, if you have [Homebrew](https://brew.sh/):
+
+```bash
+brew install node
+```
+
+`ps` or `lsof` not found: they are part of macOS (`/bin/ps`, `/usr/sbin/lsof`), so put those folders back on your PATH:
+
+```bash
+echo 'export PATH="$PATH:/usr/sbin:/bin"' >> ~/.zshrc && source ~/.zshrc
+```
+
+</details>
+
+<details>
+<summary><b>Debian or Ubuntu</b></summary>
+
+git, `ps`, `lsof` and `curl`:
+
+```bash
+sudo apt update
+sudo apt install -y curl ca-certificates git procps lsof
+```
+
+Claude Code:
+
+```bash
+curl -fsSL https://claude.ai/install.sh | bash
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc && source ~/.bashrc
+```
+
+Node.js 24, from NodeSource (the `nodejs` package of your distribution can be older than 20):
+
+```bash
+setup="$(mktemp)" && curl -fsSL https://deb.nodesource.com/setup_24.x -o "$setup" && sudo bash "$setup" && sudo apt install -y nodejs
+```
+
+As root, leave out `sudo`.
+
+</details>
+
+Fedora, RHEL, other cases and what each program is for: [install what is missing](docs/GUIDE.md#install-what-is-missing). After installing Claude Code, run `claude` once and sign in.
 
 **1. Add the plugin.** In a terminal, from your project's root:
 
@@ -38,11 +110,13 @@ claude plugin install agentdesk@agentdesk --scope local
 
 If this computer already has AgentDesk from version 0.2.53 or before, the second command finds no marketplace called `agentdesk`: it was called `agentdesk-local` then. [Migration](MIGRATION.md#the-marketplace-is-now-agentdesk) has the commands.
 
-**2. Set the project up, once.** In a new Claude Code session in the project, give the monitor a name and a port of its own:
+**2. Set the project up, once.** In a new Claude Code session in the project, run:
 
 ```
 /agentdesk:init my-app 6400
 ```
+
+`my-app` and `6400` are examples: choose any name, and any free port number from 1024 to 65535 that no other project's monitor uses. Both are optional: `/agentdesk:init` alone takes the folder's name and the first free port from 6400, and prints them.
 
 **Tasks and decision cards (optional)** need [Backlog.md](https://github.com/MrLesk/Backlog.md). In a terminal, from your project's root:
 
@@ -51,7 +125,7 @@ npm install -g backlog.md
 backlog init
 ```
 
-`backlog init` asks a few questions, then creates the `backlog/` folder and, if you choose agent instructions, a file for them such as `AGENTS.md`. Tested with Backlog.md 1.55.3 and 2.0.5. If the project already uses version 1, read [what version 2 changes](docs/GUIDE.md#step-5-if-you-want-tasks-and-decision-cards-backlogmd) first.
+`backlog init` asks a few questions, then creates the `backlog/` folder and, if you choose agent instructions, a file for them such as `AGENTS.md`. Tested with Backlog.md 1.55.3 and 2.0.5. The command above installs the newest version. For a project already on version 1 that is not ready to be upgraded, use `npm install -g backlog.md@1.55.3`: version 2 upgrades the project's files at the first command, with no safe way back ([what version 2 changes](docs/GUIDE.md#step-5-if-you-want-tasks-and-decision-cards-backlogmd)). A `permission denied` (`EACCES`) error from `npm`: see [the fix](docs/GUIDE.md#if-npm-install--g-says-permission-denied).
 
 **3. Start it, in each session.**
 
@@ -59,7 +133,7 @@ backlog init
 /agentdesk:start
 ```
 
-In the desktop app the page opens beside the chat. In a terminal, open `http://127.0.0.1:6400` in any browser. Add `.monitor/` to the project's `.gitignore`.
+In the desktop app the page opens beside the chat. In a terminal, open the address it prints (`http://127.0.0.1:6400` with the port above) in any browser. Add `.monitor/` to the project's `.gitignore`.
 
 **Fewer permission questions (optional).** Claude Code asks before Claude uses the monitor's tools, and each time it waits for your clicks again. `init` prints two rules that end this. Add them yourself to the project's `.claude/settings.local.json`, beside what is there:
 
@@ -181,7 +255,7 @@ Any way of running Claude Code works: a subscription or an API key. AgentDesk co
 
 A plugin runs code on your machine, so here is what it does. In a project without `.claude/monitor.json` the hooks do nothing.
 
-- **Reads** the recent part of the session transcript, to close finished background jobs and to notice a question that has no card. It also reads Claude Code's session files for this project, to count tokens. From your message it saves only the time, never the text.
+- **Reads** what Claude Code hands to its hooks (messages, tool calls, when agents start and stop), to follow agents and background jobs and to notice a question that has no card. It opens Claude Code's session files for this project only to count tokens. From your message it saves only the time, never the text.
 - **Adds** one line with a row key to the prompt of each agent it records, and reminders to the session. At the end of a turn it can keep Claude going once, when a click or a question without a card would be missed. `AGENTDESK_SESSION_GUARD=0` turns off the reminders and that hold.
 - **Refuses**, only while a gate runs, a command that would kill the tests or switch the checkout under them. You can set this to warn or turn it off.
 - **Stores** plain files in the project's `.monitor/` folder: agents and background jobs with a one-line description, updates, cards, test results and token counts. Never your prompts or Claude's answers in full. It also keeps one entry in `.claude/launch.json`, so that the desktop app can show the page.

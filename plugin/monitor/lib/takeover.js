@@ -6,12 +6,13 @@
 const fs = require('fs');
 const path = require('path');
 const { updateJson } = require('./safe-write');
+const { readStateJsonOr } = require('./state-file');
 
 const TAKEOVER_FILE = 'takeover.json';
 const fileOf = (config) => path.join(config.stateDir, TAKEOVER_FILE);
 
 const isTakeoverPending = (config) => {
-  try { return JSON.parse(fs.readFileSync(fileOf(config), 'utf8')).status === 'pending'; } catch { return false; }
+  try { return readStateJsonOr(fileOf(config), {}).status === 'pending'; } catch { return false; }
 };
 const setTakeover = (config, status, now = Date.now()) => {
   fs.mkdirSync(config.stateDir, { recursive: true });

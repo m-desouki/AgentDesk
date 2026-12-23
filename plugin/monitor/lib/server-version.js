@@ -6,6 +6,7 @@
 const fs = require('fs');
 const http = require('http');
 const path = require('path');
+const { readStateJsonOr } = require('./state-file');
 const { updateJson } = require('./safe-write');
 const { aboutThisInstall } = require('./problem-report');
 const { cliCommand } = require('./cli-command');
@@ -65,7 +66,7 @@ const WAIT = 'If a gate or a deploy is running, wait until it ends.';
 const staleServerLine = (running, own = ownVersion()) => (isStale(running, own)
   ? `the running server is version ${running}, older than this plugin (${own}), and stays so until it is restarted: ${cliCommand('restart')}. ${WAIT}` : '');
 
-const readNudges = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')) || {}; } catch { return {}; } };
+const readNudges = (file) => readStateJsonOr(file, null) || {};
 
 // For the session-start text, once per session; '' otherwise. The plugin's version is also kept for the page (pluginVersion),
 // and corrected when the plugin went back to an older one.

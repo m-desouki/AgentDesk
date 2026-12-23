@@ -36,11 +36,11 @@ const gateResult = require('./lib/gate-result');
 const { liveGateHolders } = require('./lib/gate-lock');
 const { parsePs, classify, PS_COLUMNS } = require('./lib/janitor-rules');
 const { archiveAgents, archivedCount } = require('./lib/archive-agents');
-const { closeEndedAgents } = require('./lib/ended-agents');
-const { settleAgents } = require('../hooks/record-agent');
-const { refreshActivity, lastActivityMs } = require('./lib/agent-activity');
+const { closeEndedAgents, endReasonOf } = require('./lib/ended-agents');
+const { refreshActivity, beatOf, closedByMonitor, lastActivityMs } = require('./lib/agent-activity');
+const { pruneBeats } = require('./lib/agent-beat');
+const { pruneAsked } = require('./lib/asked-question');
 const { stallOf, announceStalls, isPresumedGone } = require('./lib/agent-stall');
-const { endReasonOf } = require('./lib/ended-agents');
 const { postFeedEntry } = require('./lib/archive-feed');
 const { readIndex: readUsageIndex, summarizeUsage, readPrices } = require('./lib/usage');
 const { resolvePrices } = require('./lib/prices');
@@ -51,6 +51,7 @@ const { removeOldFiles } = require('./lib/scheduler/old-files');
 const { mergedButOpen } = require('./lib/forgotten-status');
 const { parseFrontmatter } = require('./lib/frontmatter');
 const { isReadableFile, isInFolder, readFolderFile } = require('./lib/project-file');
+const { isRefused, maxBytesOf, openStateFile, readStateJson, readStateJsonOr, readStateText, sayRefused } = require('./lib/state-file');
 const { taskRefsOf, mergedBranchOf, taskBranchOf, taskMergeOf, claimMerges } = require('./lib/task-refs');
 const { issuedCopy, loadIssued, pruneIssued, saveLedger } = require('./lib/issued-ledger');
 const { createClientClicks } = require('./lib/client-clicks');
@@ -76,7 +77,7 @@ const STATE_DIR = process.env.MONITOR_STATE_DIR ? path.resolve(process.env.MONIT
 const REPLAY = (() => { try { return process.env.MONITOR_REPLAY ? JSON.parse(process.env.MONITOR_REPLAY) : null; } catch { return null; } })();
 // Finished agents stay in the panel (collapsed into the finished group after 30 min) for a few hours, then move to the archive.
 const ARCHIVE_AFTER_MS = 3 * 60 * 60 * 1000;
-// A recorded agent still "working" whose transcript (or, without one, its row) has been quiet too long is shown as silent
+// A recorded agent still "working" whose trail (or, without one, its row) has been quiet too long is shown as silent
 // (probably gone), not active: lib/agent-activity.js.
 // Pending/picked requests are always shown; closed ones only the most recent few.
 const CLOSED_REQUESTS_SHOWN = 30;
@@ -138,7 +139,7 @@ const fallbackJson = (file, why) => {
   let value, from = 'none';
   if (lastGoodJson.has(file)) { value = structuredClone(lastGoodJson.get(file)); from = 'memory'; }
   else {
-    try { value = JSON.parse(fs.readFileSync(`${file}.prev`, 'utf8')); from = 'prev'; } catch { value = {}; }
+    try { value = readStateJson(`${file}.prev`); from = 'prev'; } catch { value = {}; }
     if (!value || typeof value !== 'object' || Array.isArray(value)) { value = {}; from = 'none'; } // (0.2.42) same rule as readJson
   }
   if (brokenJson.get(file)?.from !== from) console.error(`${new Date().toISOString()} state file ${file} ${why}; using ${from === 'prev' ? 'its .prev copy' : from === 'memory' ? 'the last value read' : 'an empty value'}`);
@@ -147,7 +148,7 @@ const fallbackJson = (file, why) => {
 };
 const readJson = (file) => {
   let text;
-  try { text = fs.readFileSync(file, 'utf8'); } catch (e) {
+  try { text = readStateText(file); } catch (e) {
     if (e.code === 'ENOENT') { brokenJson.delete(file); lastGoodJson.delete(file); return {}; }
     return fallbackJson(file, `cannot be read (${e.code || e.message})`);
   }
@@ -231,10 +232,17 @@ const jsonlCache = new Map();
 const JSONL_ANCHOR = 64;
 const readAt = (fd, pos, len) => { const buf = Buffer.alloc(len); return buf.subarray(0, len ? fs.readSync(fd, buf, 0, len, pos) : 0); };
 const readJsonl = (file, shape) => {
-  let fd;
-  try { fd = fs.openSync(file, 'r'); } catch { jsonlCache.delete(file); return []; }
+  let fd, st;
+  try { ({ fd, stat: st } = openStateFile(file, { maxBytes: maxBytesOf(file) })); } catch (e) {
+    if (!isRefused(e)) { jsonlCache.delete(file); brokenJson.delete(file); return []; }
+    // refused (lib/state-file.js): the lines read before are kept, and the page says that the file cannot be read
+    const kept = jsonlCache.get(file);
+    sayRefused(e);
+    brokenJson.set(file, { name: path.basename(file), from: kept ? 'memory' : 'none' });
+    return kept ? kept.rows : [];
+  }
+  brokenJson.delete(file);
   try {
-    const st = fs.fstatSync(fd);
     let c = jsonlCache.get(file);
     if (c && (c.ino !== st.ino || st.size < c.size || !readAt(fd, c.size - c.anchor.length, c.anchor.length).equals(c.anchor))) c = null;
     if (!c) c = { ino: st.ino, size: 0, anchor: Buffer.alloc(0), carry: '', dec: new StringDecoder('utf8'), rows: [] };
@@ -887,7 +895,7 @@ const readTiming = (agents) => {
     }).sort((a, b) => b.mtime - a.mtime);
   } catch { /* no logs yet */ }
   const tailOf = (f, size) => {
-    const fd = fs.openSync(path.join(logsDir, f), 'r');
+    const { fd } = openStateFile(path.join(logsDir, f));
     try { const len = Math.min(size, 3000); const buf = Buffer.alloc(len); fs.readSync(fd, buf, 0, len, size - len); return buf.toString('utf8'); } finally { fs.closeSync(fd); }
   };
   files.slice(0, 25).forEach((x) => {
@@ -913,7 +921,7 @@ const readTiming = (agents) => {
 // state: 'run' (someone is on it now) | 'wait' (next up, nobody on it yet) | 'fail' | 'done' (whole pipeline finished).
 // Worked out from agents.json (role/status), checks.json (task gate + MAIN gate), main's merges and deploy.json.
 const PIPE_RECENT_MS = 30 * 60 * 1000;
-// An agent whose task was merged is not "finished" while it still works: it wrote to its transcript a moment ago, or it
+// An agent whose task was merged is not "finished" while it still works: it gave a sign a moment ago, or it
 // waits on its own background job (hooks/record-agent.js keeps such a row working and marks it waitingBackground).
 const MERGE_QUIET_MS = 3 * 60 * 1000;
 const stillWorksAfterMerge = (a, now = Date.now()) => !!a.waitingBackground || now - lastActivityMs(a) < MERGE_QUIET_MS;
@@ -1117,15 +1125,25 @@ const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees 
 
 // Agents archive: finished entries older than 24h move to state/archive/ (lib/archive-agents.js); checked every 6h.
 let archivedAgentsCount = 0;
-// Hook rows of agents that ended without a stop event (stopped, interrupted): closed from their transcripts (lib/ended-agents.js).
-// The same sweep copies each working agent's transcript time into its row as lastActivity (lib/agent-activity.js).
+// Rows of agents that ended without a stop event (interrupted, dead): closed from the trail their hooks leave (lib/ended-agents.js).
+// The same sweep copies each working agent's last sign of life into its row as lastActivity (lib/agent-activity.js).
 const ENDED_AGENTS_SWEEP_MS = 60 * 1000;
+const REOPEN_WITHIN_MS = 24 * 60 * 60 * 1000; // how long an agent the monitor closed by itself can come back
+let lastSweepAt = 0;
+// The machine may have slept, and every agent on it: before this server started, or before a sweep that comes minutes late.
+let awakeSince = Date.now();
 const runEndedAgentsSweep = async () => {
-  try { settleAgents({ stateDir: STATE_DIR }); } catch (e) { console.error('agent launch sweep failed', e && e.message); }
-  try { refreshActivity({ stateDir: STATE_DIR, root: config.root }); } catch (e) { console.error('agent activity sweep failed', e && e.message); }
+  const sweptAt = Date.now();
+  if (lastSweepAt && sweptAt - lastSweepAt > 3 * ENDED_AGENTS_SWEEP_MS) awakeSince = sweptAt;
+  lastSweepAt = sweptAt;
+  try { refreshActivity({ stateDir: STATE_DIR }); } catch (e) { console.error('agent activity sweep failed', e && e.message); }
   try {
-    const closed = closeEndedAgents({ stateDir: STATE_DIR, root: config.root });
-    if (closed.length) console.error(`${new Date().toISOString()} closed agent rows whose transcripts ended: ${closed.join(', ')}`);
+    const closed = closeEndedAgents({ stateDir: STATE_DIR, awakeSince });
+    if (closed.length) console.error(`${new Date().toISOString()} closed agent rows that ended without a word: ${closed.join(', ')}`);
+    pruneAsked(STATE_DIR, { root: config.root });
+    let rows = null; // null: the file is missing or cannot be read, so nothing is known of any agent
+    try { rows = Object.values(readStateJson(path.join(STATE_DIR, 'agents.json'))); } catch { /* the next sweep looks again */ }
+    if (rows) pruneBeats(STATE_DIR, (agentId) => rows.some((row) => row && row.agentId === agentId && (row.status === 'working' || (closedByMonitor(row) && sweptAt - Date.parse(row.endedAt) < REOPEN_WITHIN_MS))), { root: config.root });
   } catch (e) { console.error('ended-agents sweep failed', e && e.message); }
   // a replay instance shows another folder and must never post into the real feed
   if (!process.env.MONITOR_STATE_DIR && !process.env.MONITOR_REPLAY) try {
@@ -1133,7 +1151,7 @@ const runEndedAgentsSweep = async () => {
     // Done tasks are read here, not taken from the state build: the first sweep after a restart runs before any state exists.
     const doneTaskIds = new Set((await readMarkdownDir(path.join(BACKLOG_DIR, 'tasks'))).filter((t) => t.id && t.status === 'Done').map((t) => String(t.id).toUpperCase()));
     announceStalls({ file: path.join(STATE_DIR, 'agents.json'), post: postFeedEntry, now,
-      skip: (agent) => finishedAgentIds.has(agent.id) || (tasksOf(agent).length > 0 && tasksOf(agent).every((id) => doneTaskIds.has(id))) || !!endReasonOf(agent, config.root, now),
+      skip: (agent) => finishedAgentIds.has(agent.id) || (tasksOf(agent).length > 0 && tasksOf(agent).every((id) => doneTaskIds.has(id))) || !!endReasonOf(agent, beatOf(STATE_DIR, agent), now, awakeSince),
       describe: ({ id, stall, agent }) => i18n.translate(config.language, 'server.stall.notice', { id, ref: agent.task || '', min: stall.quietMin }) });
   } catch (e) { console.error('stall notice failed', e && e.message); }
 };
@@ -1186,7 +1204,7 @@ const runStateArchive = () => {
   });
   step('closed user actions', () => archiveDoneUserActions(STATE_DIR, config.archiveDir));
   step('unused scheduler files deleted', () => removeOldFiles(STATE_DIR).length);
-  step('old gate logs compressed', () => compressOldLogs(path.join(STATE_DIR, 'logs')));
+  step('old gate logs compressed', () => compressOldLogs(STATE_DIR, { root: config.root }));
   // explanations of cards finished more than 60 days ago move to archive/details-pruned.jsonl; open cards' entries never move
   // a card reopened after its explanation moved comes back first, so the prune below never takes an open card's entry again
   if (snapshot) step('reopened card details', () => restoreDetails(DETAILS_FILE, path.join(config.archiveDir, 'details-pruned.jsonl'), openCards(snapshot.state)).length);
@@ -1559,7 +1577,7 @@ let rebuildQueued = false;
 // Why the state cannot be built, while that lasts ({ message, since, count }): shown in the 503 answer and on /api/whoami, so a
 // server that can never build (started inside a sandbox: every git call fails with EPERM) says so instead of only logging it.
 let buildFailure = null;
-const buildFailureHint = () => (buildFailure && /EPERM|EACCES|not permitted/i.test(buildFailure.message) ? 'the server cannot run git/ps here; it was probably started inside a sandbox. Stop it, then start it outside the sandbox, with the approval of the user.' : '');
+const buildFailureHint = () => (buildFailure && /EPERM|EACCES|not permitted/i.test(buildFailure.message) ? 'the server cannot run git/ps here; it was probably started inside a sandbox. Stop it, then start it outside the sandbox, and tell the user which command and why.' : '');
 // Internet connection (lib/net-ping.js): merged into the state at serve time like the machine load; MONITOR_NET_FAKE fixes it on a replay instance.
 const netProbe = config.net.enabled ? createNetProbe({ onError: (e) => console.error('net probe failed', e && e.message) }) : null;
 const netFake = process.env.MONITOR_STATE_DIR && process.env.MONITOR_NET_FAKE ? fakeSnapshot(process.env.MONITOR_NET_FAKE) : null;
@@ -1972,11 +1990,14 @@ const readTaskDetails = async (id) => {
   };
 };
 
+// A heading of Backlog.md's decision template with nothing but blank lines up to the next one or the end.
+const EMPTY_DECISION_SECTION = /^##[ \t]+(?:Context|Decision|Consequences)[ \t]*$(?=\s*(?:^##[ \t]|(?![\s\S])))/gim;
+
 const readDecisionDetails = (id) => {
   const found = findItemFile(DECISION_DIR, decisionFile(BACKLOG_DIR, id) || id, id);
   if (!found) return null;
   const body = stripFrontmatter(found.text).replace(/^<!-- SECTION:[A-Z_]+:(?:BEGIN|END) -->\n?/gm, ''); // the markers of newer Backlog.md versions are not text
-  return { kind: 'decision', id, ...parseFrontmatter(found.text), body: body.trim() };
+  return { kind: 'decision', id, ...parseFrontmatter(found.text), body: body.replace(EMPTY_DECISION_SECTION, '').trim() };
 };
 
 // Draft ids are reused after archiving. With asOf (e.g. a feed entry's time), pick the draft that existed then:
@@ -2159,11 +2180,11 @@ ensureDeployFile();
 // line that says something else. For the requests already in the file at start, it is the first line of each id that counts.
 // Since 0.2.1 that start-time trust comes from the server's own ledger (lib/issued-ledger.js): a line appended while the server
 // was down is not adopted. The first start without a ledger adopts the file as before.
-const issuedStart = loadIssued(STATE_DIR, readJsonl(REQUESTS_FILE, (r) => (r && typeof r === 'object' && typeof r.id === 'string' ? r : null)));
+const issuedStart = loadIssued(STATE_DIR, readJsonl(REQUESTS_FILE, (r) => (r && typeof r === 'object' && typeof r.id === 'string' ? r : null)), { isUnread: brokenJson.has(REQUESTS_FILE) });
 const issuedRequests = issuedStart.issued;
 if (issuedStart.unvouched.length) console.error(`${new Date().toISOString()} ${issuedStart.unvouched.length} request line(s) in requests.jsonl were not written by this server (not in its ledger): the watcher shows them as UNVERIFIED (${issuedStart.unvouched.slice(0, 5).join(', ')})`);
 const persistIssued = () => { try { saveLedger(STATE_DIR, issuedRequests); } catch (e) { console.error('could not save the issued-requests ledger', e && e.message); } };
-persistIssued();
+if (!brokenJson.has(REQUESTS_FILE)) persistIssued();
 const handleIssued = (res, query) => {
   const ids = (new URLSearchParams(query).get('ids') || '').split(',').filter((id) => /^[0-9a-f]{8,32}$/.test(id)).slice(0, 200);
   const known = ids.filter((id) => issuedRequests.has(id));
@@ -2196,7 +2217,7 @@ const handleAreaSave = (req, res) => {
     if (!validArea(geo)) return sendJson(res, 400, { error: 'invalid GeoJSON polygon' });
     try {
       fs.mkdirSync(STATE_DIR, { recursive: true });
-      if (fs.existsSync(AREA_FILE)) fs.copyFileSync(AREA_FILE, `${AREA_FILE}.prev`);
+      if (fs.existsSync(AREA_FILE)) writeFileAtomic(`${AREA_FILE}.prev`, readStateText(AREA_FILE));
       writeFileAtomic(AREA_FILE, `${JSON.stringify(geo)}\n`);
     } catch { return sendJson(res, 500, { error: 'could not save' }); }
     sendJson(res, 200, { ok: true });
@@ -2209,7 +2230,7 @@ const handleMapRoute = (req, res, pathname) => {
   const file = pathname === '/api/map/points' ? POINTS_FILE : AREA_FILE;
   let text;
   const mapHeaders = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
-  try { text = fs.readFileSync(file, 'utf8'); } catch { res.writeHead(404, mapHeaders); return res.end(JSON.stringify({ error: 'not found' })); }
+  try { text = readStateText(file); } catch { res.writeHead(404, mapHeaders); return res.end(JSON.stringify({ error: 'not found' })); }
   res.writeHead(200, mapHeaders);
   return res.end(text);
 };
@@ -2248,7 +2269,8 @@ const scriptErrorIn = (html) => {
 let goodPage = null; // { key, version, html }
 let pageProblem = null; // { key, message, since }
 const loadSavedPage = () => {
-  try { const saved = JSON.parse(fs.readFileSync(PAGE_GOOD_FILE, 'utf8')); return saved && typeof saved.html === 'string' ? { key: '', version: String(saved.version || ''), html: saved.html } : null; } catch { return null; }
+  const saved = readStateJsonOr(PAGE_GOOD_FILE, null);
+  return saved && typeof saved.html === 'string' ? { key: '', version: String(saved.version || ''), html: saved.html } : null;
 };
 const mainPage = () => {
   const pageFile = path.join(__dirname, process.env.MONITOR_INDEX || 'index.html');

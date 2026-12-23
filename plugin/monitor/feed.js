@@ -33,10 +33,9 @@ const parseArgs = (argv) => {
 const { kind, ref, truncate, tail, words } = parseArgs(process.argv.slice(2));
 if (tail) {
   if (words.length) fail('--tail reads the feed; it takes no message');
-  const fs = require('fs');
   const path = require('path');
   let lines = [];
-  try { lines = fs.readFileSync(path.join(require('./lib/config').loadConfig().stateDir, 'feed.jsonl'), 'utf8').split('\n').filter(Boolean); } catch { /* no feed yet */ }
+  try { lines = require('./lib/state-file').readStateTextOr(path.join(require('./lib/config').loadConfig().stateDir, 'feed.jsonl'), '').split('\n').filter(Boolean); } catch { /* no feed yet */ }
   for (const line of lines.slice(-tail)) {
     try { const e = JSON.parse(line); console.log(`${e.at} ${e.kind}${e.ref ? ` ${e.ref}` : ''}: ${e.text}`); } catch { /* a torn line is skipped */ }
   }

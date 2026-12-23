@@ -70,14 +70,14 @@ test('L8 checks and user actions: only old, finished entries that the page no lo
 });
 
 test('L8 logs: gate logs untouched for 14 days are gzipped in place with their content intact; fresh and daemon logs stay', () => {
-  const logs = tmpDir();
+  const stateDir = tmpDir(); const logs = path.join(stateDir, 'logs'); fs.mkdirSync(logs);
   const old = new Date(NOW - 20 * DAY);
-  for (const name of ['TASK-1.log', 'server.log', 'janitor-watch.log']) { fs.writeFileSync(path.join(logs, name), `content of ${name}\n`); fs.utimesSync(path.join(logs, name), old, old); }
+  for (const name of ['TASK-1.log', 'server.log', 'janitor-watch.log']) { fs.writeFileSync(path.join(logs, name), `gate lane: full (${name})\n`); fs.utimesSync(path.join(logs, name), old, old); }
   fs.writeFileSync(path.join(logs, 'TASK-2.log'), 'fresh\n');
   fs.utimesSync(path.join(logs, 'TASK-2.log'), new Date(NOW - DAY), new Date(NOW - DAY));
-  assert.equal(compressOldLogs(logs, NOW), 1);
+  assert.equal(compressOldLogs(stateDir, { now: NOW }), 1);
   assert.deepEqual(fs.readdirSync(logs).sort(), ['TASK-1.log.gz', 'TASK-2.log', 'janitor-watch.log', 'server.log']);
-  assert.equal(zlib.gunzipSync(fs.readFileSync(path.join(logs, 'TASK-1.log.gz'))).toString(), 'content of TASK-1.log\n');
+  assert.equal(zlib.gunzipSync(fs.readFileSync(path.join(logs, 'TASK-1.log.gz'))).toString(), 'gate lane: full (TASK-1.log)\n');
 });
 
 test('L8 agents: done rows after a day, failed/stopped/silent rows after a week, a fresh working row never', () => {
@@ -123,4 +123,21 @@ test('requests: the issued ledger drops the ids whose lines went to the archive'
   assert.equal(pruneIssued(issued, [{ id: 'live' }, { id: 'live', status: 'done' }]), 1);
   assert.deepEqual([...issued.keys()], ['live']);
   assert.equal(pruneIssued(issued, [{ id: 'live' }]), 0);
+});
+
+test('a day archive that does not parse is moved aside whole, not overwritten; one that holds no object starts again', () => {
+  const dir = tmpDir();
+  const archive = path.join(dir, 'archive');
+  const day = path.join(archive, 'user-actions-before-20261119.json');
+  const put = (id) => fs.writeFileSync(path.join(dir, 'user-actions.json'), JSON.stringify({ [id]: { id, status: 'done', doneAt: ago(40) } }));
+  fs.mkdirSync(archive);
+  fs.writeFileSync(day, '{ "earlier": {');
+  put('a');
+  assert.equal(archiveDoneUserActions(dir, archive, NOW), 1);
+  const aside = fs.readdirSync(archive).filter((name) => name.includes('.corrupt-'));
+  assert.deepEqual(aside.map((name) => fs.readFileSync(path.join(archive, name), 'utf8')), ['{ "earlier": {']);
+  assert.deepEqual(Object.keys(readJson(day)), ['a']);
+  put('b');
+  assert.equal(archiveDoneUserActions(dir, archive, NOW), 1);
+  assert.deepEqual([Object.keys(readJson(day)), fs.readdirSync(archive).length], [['a', 'b'], 2], 'a whole one is added to');
 });

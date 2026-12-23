@@ -3,6 +3,7 @@
 // While that may be so the janitor closes nothing here. Whatever cannot be read counts as "may be so", for as long as an agent row counts.
 const fs = require('fs');
 const path = require('path');
+const { readStateJson } = require('./state-file');
 const { boundSessions } = require('./session-binding');
 const { loadConfigFile } = require('./config');
 
@@ -22,7 +23,7 @@ const boundWorkOf = (config, { env = process.env, now = Date.now() } = {}) => {
     for (const file of [binding.config, ...binding.earlier].filter((name) => name && name !== config.file)) {
       try {
         const agentsFile = path.join(loadConfigFile(file).stateDir, 'agents.json');
-        const rows = fs.existsSync(agentsFile) ? Object.values(JSON.parse(fs.readFileSync(agentsFile, 'utf8'))) : [];
+        const rows = fs.existsSync(agentsFile) ? Object.values(readStateJson(agentsFile)) : [];
         const row = rows.find((one) => one && one.status === 'working' && one.session === session && within(one.updatedAt || one.startedAt, ROW_COUNTS_MS, now));
         if (row) return `${row.id} works for a session bound to another monitor: it may be theirs`;
       } catch {

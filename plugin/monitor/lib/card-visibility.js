@@ -1,6 +1,6 @@
 // Would the page show this card as waiting? The server and card.js ask the same functions, so what a tool says is what the owner sees.
-const fs = require('fs');
 const path = require('path');
+const { readStateJsonOr, readStateText } = require('./state-file');
 const { FINAL_TYPES, settledByOwner, clickedBefore } = require('./owner-wait');
 const { latestRequests } = require('./open-requests');
 const { isClosedStatus, decisionFacts, isOfEarlierDecision, appliedClicks } = require('./decisions');
@@ -8,7 +8,7 @@ const { isClosedStatus, decisionFacts, isOfEarlierDecision, appliedClicks } = re
 const DEFERRED_FILES = { decision: 'deferred-decisions.json', user_action: 'deferred-user-actions.json' };
 const NOTE_TYPE = 'note'; // answers nothing
 
-const deferredIds = (file) => { try { const ids = JSON.parse(fs.readFileSync(file, 'utf8')); return new Set(Array.isArray(ids) ? ids : []); } catch { return new Set(); } };
+const deferredIds = (file) => { const ids = readStateJsonOr(file, []); return new Set(Array.isArray(ids) ? ids : []); };
 
 // A click that answered an earlier opening of its card: the decision was opened again after the click was applied, or the step was
 // opened again after it (its createdAt). So did a click made on an earlier decision with the same id. It settles nothing.
@@ -28,7 +28,7 @@ const spentCheck = ({ clicks, applied, steps, decisionOf }) => (r) => {
 // The requests, newest first, as the server reads them.
 const savedRequests = (stateDir) => {
   let text = '';
-  try { text = fs.readFileSync(path.join(stateDir, 'requests.jsonl'), 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+  try { text = readStateText(path.join(stateDir, 'requests.jsonl')); } catch (e) { if (e.code !== 'ENOENT') throw e; }
   return latestRequests(text).filter((r) => r.type && r.target).map((r) => ({ ...r, updatedAt: r.at || r.createdAt }))
     .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
 };

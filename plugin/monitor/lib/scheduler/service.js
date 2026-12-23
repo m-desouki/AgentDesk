@@ -9,19 +9,18 @@ const { readyList, compactList } = require('./ready');
 const { append, listEntry } = require('./ready-log');
 const { computeEta } = require('../eta');
 const { movesTask } = require('../task-stage');
+const { readStateJsonOr } = require('../state-file');
 
 const TASK_BRANCH = /^(?:task\/)?(TASK-\d+(?:\.\d+)*)$/i;
 const CURRENT_TTL_MS = 10 * 1000;
 const CHANGES_TTL_MS = 60 * 1000;
 const REFRESH_MS = 60 * 1000; // with no page open the log still follows the list
 
-const readJsonFile = (file, fallback) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; } };
-
 // deps: { stateDir, config (the scheduler block), mainBranch, project, getState, git, listWorktrees, mainMerges, writeEnabled, now }
 const createScheduler = (deps) => {
   const cfg = deps.config;
   const now = deps.now || (() => Date.now());
-  const stateFile = (name) => readJsonFile(path.join(deps.stateDir, name), {});
+  const stateFile = (name) => readStateJsonOr(path.join(deps.stateDir, name), {});
   let cache = { at: 0, value: null };
   let loggedList = '';
   let timer = null;

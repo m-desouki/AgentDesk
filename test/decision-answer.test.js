@@ -286,3 +286,19 @@ test('a quoted value folded over several lines loses both quotes; one that never
   assert.deepEqual(front('labels:\n  - "a\n    b"\n  - c').labels, ['a b', 'c']);
   assert.deepEqual(front('title: "never closed\n  x\nid: x'), { title: '"never closed', id: 'x' });
 });
+
+test('a section of a decision with no text does not show its heading: marker lines and blank lines are not text', async (t) => {
+  const head = (id) => `---\nid: ${id}\ntitle: ${id}\nstatus: accepted\n---\n`;
+  const marks = (name, text = '') => `## ${name[0]}${name.slice(1).toLowerCase()}\n\n<!-- SECTION:${name}:BEGIN -->\n${text}<!-- SECTION:${name}:END -->\n\n`;
+  const { get } = await serveVersion2(t, {
+    'One.md': head('decision-1') + marks('CONTEXT') + marks('DECISION', 'Blue\n') + marks('CONSEQUENCES'), // Backlog.md 2, answered
+    'Two.md': head('decision-2') + '## Context\n\n\n\n## Decision\n\nBy hand.\n\n## Consequences\n\n', // version 1
+    'Three.md': head('decision-3') + marks('CONTEXT', '\n  \n') + marks('DECISION') + marks('CONSEQUENCES'),
+    'Four.md': head('decision-4') + '## Context\r\n \r\n## Decision\r\n\r\n### Part\r\n\r\n## Consequences\r\n\r\n## Other\r\nkept\r\n',
+  });
+  const bodyOf = async (id) => (await get(`/api/item/${id}`)).body.replace(/\r/g, '').replace(/\n{2,}/g, '\n');
+  assert.equal(await bodyOf('decision-1'), '## Decision\nBlue');
+  assert.equal(await bodyOf('decision-2'), '## Decision\nBy hand.');
+  assert.equal(await bodyOf('decision-3'), '');
+  assert.equal(await bodyOf('decision-4'), '## Decision\n### Part\n## Other\nkept');
+});

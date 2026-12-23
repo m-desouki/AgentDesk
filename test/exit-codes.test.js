@@ -45,7 +45,7 @@ test('without a config each command exits with the code its row gives', () => {
 
 test('wrong arguments and unknown words exit 2; help and the version exit 0', () => {
   const project = makeProject();
-  const bad = { init: [], feed: [], agent: [], card: [], deploy: [], 'state-set': [], gate: [], survey: ['--what'], usage: ['--what'], 'ready-stats': ['--days', 'x'], janitor: ['--kinds=what'], bind: ['a', 'b'], unbind: ['a'] };
+  const bad = { init: ['two', 'names'], feed: [], agent: [], card: [], deploy: [], 'state-set': [], gate: [], survey: ['--what'], usage: ['--what'], 'ready-stats': ['--days', 'x'], janitor: ['--kinds=what'], bind: ['a', 'b'], unbind: ['a'] };
   for (const [name, args] of Object.entries(bad)) assert.equal(run(project.root, [name, ...args], projectEnv(project)).status, 2, name);
   assert.equal(run(project.root, ['no-such-command']).status, 2);
   for (const word of ['help', '--version']) assert.equal(run(project.root, [word]).status, 0, word);

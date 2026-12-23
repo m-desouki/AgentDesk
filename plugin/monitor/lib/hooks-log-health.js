@@ -11,6 +11,7 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const { openStateFile } = require('./state-file');
 const { updateJson } = require('./safe-write');
 const { redact } = require('./redact');
 
@@ -34,7 +35,7 @@ const readFrom = (file, from, size) => {
   const start = Math.max(from, size - MAX_READ_BYTES);
   const length = size - start;
   if (length <= 0) return { bytes: Buffer.alloc(0), start, cut: false };
-  const fd = fs.openSync(file, 'r');
+  const { fd } = openStateFile(file);
   try {
     const buffer = Buffer.alloc(length);
     const read = fs.readSync(fd, buffer, 0, length, start);

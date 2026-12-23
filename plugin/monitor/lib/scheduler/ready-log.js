@@ -6,6 +6,7 @@
 const fs = require('fs');
 const path = require('path');
 const { writeTextAtomic } = require('../safe-write');
+const { appendStateText, readStateText, readStateTextOr } = require('../state-file');
 
 const LOG_FILE = 'ready-log.jsonl';
 const MAX_BYTES = 1024 * 1024;
@@ -14,9 +15,9 @@ const MAX_ITEMS = 40;
 const append = (stateDir, entry, maxBytes = MAX_BYTES) => {
   const file = path.join(stateDir, LOG_FILE);
   fs.mkdirSync(stateDir, { recursive: true });
-  fs.appendFileSync(file, `${JSON.stringify(entry)}\n`);
+  appendStateText(file, `${JSON.stringify(entry)}\n`);
   if (fs.statSync(file).size <= maxBytes) return;
-  const lines = fs.readFileSync(file, 'utf8').split('\n').filter(Boolean);
+  const lines = readStateText(file).split('\n').filter(Boolean);
   writeTextAtomic(file, `${lines.slice(Math.ceil(lines.length / 2)).join('\n')}\n`);
 };
 
@@ -26,9 +27,7 @@ const listEntry = (list, { openDeps = [], gates = [] } = {}) => {
 };
 
 const readLog = (stateDir) => {
-  let text = '';
-  try { text = fs.readFileSync(path.join(stateDir, LOG_FILE), 'utf8'); } catch { return []; }
-  return text.split('\n').filter(Boolean).flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } }).filter((entry) => entry && Date.parse(entry.at));
+  return readStateTextOr(path.join(stateDir, LOG_FILE), '').split('\n').filter(Boolean).flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } }).filter((entry) => entry && Date.parse(entry.at));
 };
 
 module.exports = { LOG_FILE, MAX_BYTES, append, listEntry, readLog };

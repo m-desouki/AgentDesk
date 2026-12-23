@@ -5,7 +5,7 @@ const { MonitorConfigError } = require('./config');
 const { redact } = require('./redact');
 const { cliCommand, bindingWays } = require('./cli-command');
 
-const MAX_REASON = 300;
+const MAX_REASON = 500; // room for two full paths and what to do
 
 // A broken file, as opposed to a project with no monitor at all (NO_CONFIG), which the hooks must keep ignoring.
 const isBrokenConfig = (error) => error instanceof MonitorConfigError && error.code !== 'NO_CONFIG';
@@ -16,7 +16,9 @@ const brokenConfigReason = (error) => {
   return chars.length > MAX_REASON ? `${chars.slice(0, MAX_REASON - 1).join('')}…` : chars.join('');
 };
 
-const brokenConfigText = (error) => (error.code === 'BINDING' ? `AgentDesk: ${brokenConfigReason(error)}. Nothing of this session is recorded on any monitor until that is settled (it was not moved to another one by itself). Tell the owner. ${bindingWays()}.` : `AgentDesk: this project's .claude/monitor.json is broken, so the monitor records nothing (no agent rows, no job rows, no reminders) until it is fixed: ${brokenConfigReason(error)}. Tell the owner, or fix the file and check it with \`${cliCommand('status')}\`.`);
+const linkText = (error) => `AgentDesk: this project's state folder holds a link, so the monitor records nothing (no agent rows, no job rows, no reminders) until it is gone. The config file itself is fine. ${brokenConfigReason(error)}. Tell the owner.`;
+
+const brokenConfigText = (error) => (error.code === 'STATE_LINK' ? linkText(error) : error.code === 'BINDING' ? `AgentDesk: ${brokenConfigReason(error)}. Nothing of this session is recorded on any monitor until that is settled (it was not moved to another one by itself). Tell the owner. ${bindingWays()}.` : `AgentDesk: this project's .claude/monitor.json is broken, so the monitor records nothing (no agent rows, no job rows, no reminders) until it is fixed: ${brokenConfigReason(error)}. Tell the owner, or fix the file and check it with \`${cliCommand('status')}\`.`);
 
 // stderr: the harness keeps it in its debug log; the hook still exits 0 and never blocks.
 const reportBrokenConfig = (hookName, eventName, error) => {

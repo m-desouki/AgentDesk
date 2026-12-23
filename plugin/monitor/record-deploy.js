@@ -5,6 +5,7 @@
 //   backupStamp fills the project's deploy.backupPattern ("{stamp}"); projects without a pattern leave it out.
 const path = require('path');
 const { updateJson } = require('./lib/safe-write');
+require('./lib/state-file').endOnRefusal('deploy');
 const { cliCommand } = require('./lib/cli-command');
 const config = require('./lib/config').loadConfigOrExit('deploy');
 

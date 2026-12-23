@@ -4,18 +4,31 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
-const { PLUGIN_DIR, makeProject, runScript, readJson, tmpDir } = require('./helpers');
+const { PLUGIN_DIR, makeProject, runScript, readJson } = require('./helpers');
 
 const MONITOR_DIR = path.join(PLUGIN_DIR, 'monitor');
 const HOOK = path.join(PLUGIN_DIR, 'hooks', 'record-agent.js');
 const { startsDeploy, startsMainGate } = require(path.join(MONITOR_DIR, 'lib', 'gate-command'));
 const { jobOf } = require(path.join(MONITOR_DIR, 'lib', 'background-jobs'));
-const { pendingBackgroundTasks } = require(path.join(MONITOR_DIR, 'lib', 'agent-background'));
 const { closeEndedAgents } = require(path.join(MONITOR_DIR, 'lib', 'ended-agents'));
+const { fileOf, parseBeat } = require(path.join(MONITOR_DIR, 'lib', 'agent-beat'));
 
 const fire = (project, event) => assert.equal(runScript(project, HOOK, [], { input: JSON.stringify({ session_id: 's1', cwd: project.root, ...event }), env: { CLAUDE_PROJECT_DIR: project.root }, cwd: project.root }).status, 0);
-const launchLine = (id) => JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id, name: 'Bash', input: { command: 'npm test', run_in_background: true } }] } });
-const handbackLine = () => JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'hb', name: 'SubagentHandback', input: { message: 'done' } }] } });
+const JOB = 'j bjob1'; // a background job of the agent's own, as its trail names it: an agent in the background, the job goes on
+const ENDING_JOB = 'j bjob1 ends'; // an agent in the foreground: the job ends with its final report
+const HANDBACK = '+ SubagentHandback m\n- SubagentHandback m';
+const stillRuns = { background_tasks: [{ id: 'bjob1', type: 'shell', status: 'running', description: 'x', command: 'npm test' }] };
+const addTrail = (project, agentId, ...lines) => fs.appendFileSync(fileOf(project.stateDir, agentId), `${lines.join('\n')}\n`);
+// one working row of agent x, with this trail, quiet for some minutes
+const withTrail = (project, minutes, ...lines) => {
+  const at = Date.now() - minutes * 60000;
+  const file = fileOf(project.stateDir, 'agent-x');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, `${lines.join('\n')}\n`);
+  fs.utimesSync(file, at / 1000, at / 1000);
+  const old = new Date(at).toISOString();
+  fs.writeFileSync(path.join(project.stateDir, 'agents.json'), JSON.stringify({ x: { id: 'x', role: 'executor', status: 'working', task: 'TASK-9', note: 'keep me', startedAt: old, updatedAt: old, agentId: 'agent-x', waitingBackground: 1, recordedBy: 'hook' } }));
+};
 
 const WAIT_WITH_QUOTED_DEPLOY = 'until [ "$(uptime | awk -F\'load averages: \' \'{print $2}\' | awk \'{print int($2)}\')" -lt 8 ] && ! ps aux | grep -v grep | grep -qE "verify.js (TASK-|MAIN)|deploy\\.sh"; do sleep 20; done; cd /repo && node verify.js TASK-790';
 
@@ -50,63 +63,56 @@ test('a real deploy is never missed: comments, heredocs, unterminated quotes and
   for (const odd of ['', '"', "'", '<<', '<<EOF', '\\', '#', 'a <<-"X', null, undefined]) assert.doesNotThrow(() => startsDeploy(odd), String(odd));
 });
 
-test('pendingBackgroundTasks: the final report (SubagentHandback) closes every open task; a later launch opens a new one', () => {
-  const dir = tmpDir('agentdesk-t594-');
-  const file = path.join(dir, 'a.jsonl');
-  fs.writeFileSync(file, `${launchLine('t1')}\n${launchLine('t2')}\n`);
-  assert.equal(pendingBackgroundTasks(file), 2);
-  fs.appendFileSync(file, `${handbackLine()}\n`);
-  assert.equal(pendingBackgroundTasks(file), 0);
-  fs.appendFileSync(file, `${launchLine('t3')}\n`);
-  assert.equal(pendingBackgroundTasks(file), 1, 'resumed and working on new background work');
+test('the final report (SubagentHandback) ends the jobs marked so, and no other', () => {
+  assert.deepEqual(parseBeat('+ Bash m\nj b1\n- Bash m\nj b2').jobs, ['b1', 'b2']);
+  assert.deepEqual(parseBeat(`j b1 ends\nj b2\n${HANDBACK}`).jobs, ['b2']);
+  assert.deepEqual(parseBeat(`j b1 ends\n${HANDBACK}\n=\n+ Bash m\nj b3 ends`).jobs, ['b3'], 'resumed and working on new background work');
+  const late = parseBeat(`+ Bash m\nj b1\n- Bash m\n+ SubagentHandback m\n=\n- SubagentHandback m`);
+  assert.deepEqual([late.last, late.handback, late.inTool], ['=', false, false], 'its answer comes after the end of the turn');
 });
 
-test('the SubagentStop of an agent that handed back finishes the row although a background task is still open', () => {
+test('the SubagentStop of a foreground agent that handed back finishes the row although its background job is still listed', () => {
   const project = makeProject();
-  const transcript = path.join(tmpDir('agentdesk-t594-'), 'agent.jsonl');
   const row = () => Object.values(readJson(path.join(project.stateDir, 'agents.json')))[0];
   fire(project, { hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_use_id: 'l1', tool_input: { description: 'TASK-12 build', subagent_type: 'general-purpose', model: 'sonnet' } });
   fire(project, { hook_event_name: 'SubagentStart', agent_id: 'agent-hb0001', agent_type: 'general-purpose' });
-  fs.writeFileSync(transcript, `${launchLine('toolu_bg1')}\n${handbackLine()}\n`);
-  fire(project, { hook_event_name: 'SubagentStop', agent_id: 'agent-hb0001', agent_type: 'general-purpose', agent_transcript_path: transcript, last_assistant_message: 'report' });
+  addTrail(project, 'agent-hb0001', ENDING_JOB, HANDBACK);
+  fire(project, { hook_event_name: 'SubagentStop', agent_id: 'agent-hb0001', agent_type: 'general-purpose', last_assistant_message: 'report', ...stillRuns });
   assert.equal(row().status, 'done');
   assert.equal(row().waitingBackground, undefined);
   assert.equal(row().note, 'TASK-12 build', 'the note stays');
 });
 
-test('PostToolUse(SubagentHandback) from a subagent finishes its row even with background work waiting; the main session is ignored', () => {
+test('PostToolUse(SubagentHandback) from a foreground agent finishes its row even with background work waiting; the main session is ignored', () => {
   const project = makeProject();
   const row = () => Object.values(readJson(path.join(project.stateDir, 'agents.json')))[0];
   fire(project, { hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_use_id: 'l1', tool_input: { description: 'TASK-13 build', subagent_type: 'general-purpose' } });
   fire(project, { hook_event_name: 'SubagentStart', agent_id: 'agent-hb0002', agent_type: 'general-purpose' });
-  const transcript = path.join(tmpDir('agentdesk-t594-'), 'agent.jsonl');
-  fs.writeFileSync(transcript, `${launchLine('b1')}\n`);
-  fire(project, { hook_event_name: 'SubagentStop', agent_id: 'agent-hb0002', agent_type: 'general-purpose', agent_transcript_path: transcript });
+  addTrail(project, 'agent-hb0002', ENDING_JOB);
+  fire(project, { hook_event_name: 'SubagentStop', agent_id: 'agent-hb0002', agent_type: 'general-purpose', ...stillRuns });
   assert.equal(row().status, 'working');
   assert.equal(row().waitingBackground, 1);
   fire(project, { hook_event_name: 'PostToolUse', tool_name: 'SubagentHandback', tool_input: { message: 'all done' } }); // no agent_id: the coordinator itself
   assert.equal(row().status, 'working');
+  addTrail(project, 'agent-hb0002', '+ SubagentHandback m');
   fire(project, { hook_event_name: 'PostToolUse', tool_name: 'SubagentHandback', agent_id: 'agent-hb0002', tool_input: { message: 'all done\nmore' } });
   assert.equal(row().status, 'done');
-  assert.equal(row().lastMessage, 'all done');
+  assert.equal('lastMessage' in row(), false, 'nothing of the report is kept');
   assert.equal(row().waitingBackground, undefined);
   assert.equal(row().note, 'TASK-13 build');
   assert.match(fs.readFileSync(path.join(PLUGIN_DIR, 'hooks', 'hooks.json'), 'utf8'), /TaskStop\|SubagentHandback/);
 });
 
-test('safety net: a working row whose transcript ends with the handback is closed as done after two quiet minutes', () => {
+test('safety net: a working row whose last event is the handback is closed as done after two quiet minutes', () => {
   const project = makeProject();
-  const dir = tmpDir('agentdesk-t594-');
-  const transcript = path.join(dir, 'a.jsonl');
-  const NOW = Date.now();
-  fs.writeFileSync(transcript, `${launchLine('t1')}\n${handbackLine()}\n${JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'hb', content: 'Report delivered' }] } })}\n`);
-  fs.utimesSync(transcript, (NOW - 5 * 60000) / 1000, (NOW - 5 * 60000) / 1000);
-  fs.mkdirSync(project.stateDir, { recursive: true });
-  const old = new Date(NOW - 5 * 60000).toISOString();
-  fs.writeFileSync(path.join(project.stateDir, 'agents.json'), JSON.stringify({ x: { id: 'x', role: 'executor', status: 'working', task: 'TASK-9', note: 'keep me', startedAt: old, updatedAt: old, transcript, waitingBackground: 1, recordedBy: 'hook' } }));
-  assert.deepEqual(closeEndedAgents({ stateDir: project.stateDir, root: project.root, now: NOW }), ['x']);
-  const row = readJson(path.join(project.stateDir, 'agents.json')).x;
-  assert.deepEqual([row.status, row.endReason, row.note, row.waitingBackground], ['done', 'handback', 'keep me', undefined]);
+  withTrail(project, 1, JOB, HANDBACK);
+  assert.deepEqual(closeEndedAgents({ stateDir: project.stateDir }), []);
+  for (const report of [HANDBACK, '+ SubagentHandback m']) {
+    withTrail(project, 5, JOB, report);
+    assert.deepEqual(closeEndedAgents({ stateDir: project.stateDir }), ['x']);
+    const row = readJson(path.join(project.stateDir, 'agents.json')).x;
+    assert.deepEqual([row.status, row.endReason, row.note, row.waitingBackground], ['done', 'handback', 'keep me', undefined]);
+  }
 });
 
 test('agent.js: updating a row without a note keeps its note; a new note replaces it', () => {
@@ -119,22 +125,10 @@ test('agent.js: updating a row without a note keeps its note; a new note replace
   assert.equal(readJson(file)['exec-a'].note, 'new words');
 });
 
-test('safety net: a resume after the handback (a later user entry) is never closed, however silent the model call is', () => {
+test('safety net: an agent that goes on after the handback is not closed with it', () => {
   const project = makeProject();
-  const transcript = path.join(tmpDir('agentdesk-t594-'), 'a.jsonl');
-  const NOW = Date.now();
-  const result = JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'hb', content: 'Report delivered' }] } });
-  fs.writeFileSync(transcript, `${handbackLine()}\n${result}\n${JSON.stringify({ type: 'user', message: { content: 'one more thing' } })}\n`);
-  fs.utimesSync(transcript, (NOW - 10 * 60000) / 1000, (NOW - 10 * 60000) / 1000);
-  fs.mkdirSync(project.stateDir, { recursive: true });
-  const old = new Date(NOW - 10 * 60000).toISOString();
-  fs.writeFileSync(path.join(project.stateDir, 'agents.json'), JSON.stringify({ x: { id: 'x', role: 'executor', status: 'working', task: 'TASK-9', startedAt: old, updatedAt: old, transcript, recordedBy: 'hook' } }));
-  assert.deepEqual(closeEndedAgents({ stateDir: project.stateDir, root: project.root, now: NOW }), []);
-  assert.equal(readJson(path.join(project.stateDir, 'agents.json')).x.status, 'working');
-  // the handback itself as the last line closes it too
-  fs.writeFileSync(transcript, `${handbackLine()}\n`);
-  fs.utimesSync(transcript, (NOW - 10 * 60000) / 1000, (NOW - 10 * 60000) / 1000);
-  assert.deepEqual(closeEndedAgents({ stateDir: project.stateDir, root: project.root, now: NOW }), ['x']);
+  withTrail(project, 10, HANDBACK, '=', '+ Read m', '- Read m');
+  assert.deepEqual(closeEndedAgents({ stateDir: project.stateDir }), []);
 });
 
 test('a finished agent is reopened through every resume path, with its note', () => {

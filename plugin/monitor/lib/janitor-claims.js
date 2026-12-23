@@ -7,6 +7,7 @@
 const path = require('path');
 const { execFile } = require('child_process');
 const { updateJson } = require('./safe-write');
+const { readStateJsonOr } = require('./state-file');
 const { pidAlive } = require('./file-lock');
 
 const SIM_CLAIM_KEEP_MS = 7 * 24 * 3600 * 1000;
@@ -19,7 +20,7 @@ const emptyClaims = () => ({ procs: {}, sims: {} });
 const shaped = (claims) => ({ procs: (claims && typeof claims.procs === 'object' && claims.procs) || {}, sims: (claims && typeof claims.sims === 'object' && claims.sims) || {} });
 
 const readClaims = (stateDir) => {
-  try { return shaped(JSON.parse(require('fs').readFileSync(claimsFile(stateDir), 'utf8'))); } catch { return emptyClaims(); }
+  return shaped(readStateJsonOr(claimsFile(stateDir), null));
 };
 
 const update = (stateDir, mutate, { alive = pidAlive, now = Date.now() } = {}) => updateJson(claimsFile(stateDir), (raw) => {

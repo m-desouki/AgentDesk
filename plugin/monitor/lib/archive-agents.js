@@ -11,6 +11,7 @@
 const fs = require('fs');
 const path = require('path');
 const { updateJson, writeJsonAtomic } = require('./safe-write');
+const { readStateJsonOr, readStateText } = require('./state-file');
 
 const STATE = require('./config').loadConfig().stateDir;
 const FILE = path.join(STATE, 'agents.json');
@@ -41,7 +42,7 @@ const archiveAgents = (now = Date.now()) => {
     fs.mkdirSync(ARCHIVE_DIR, { recursive: true });
     let prev = {};
     let text = null;
-    try { text = fs.readFileSync(file, 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+    try { text = readStateText(file); } catch (e) { if (e.code !== 'ENOENT') throw e; }
     try { if (text !== null) prev = JSON.parse(text); } catch {
       // a day archive that does not parse is moved aside whole (never overwritten: it holds earlier rows) and a new one starts
       movedAside = `${file}.corrupt-${Date.now()}`;
@@ -61,7 +62,7 @@ const archivedCount = () => {
   try {
     for (const f of fs.readdirSync(ARCHIVE_DIR)) {
       if (!/^agents-before-\d{8}\.json$/.test(f)) continue;
-      try { n += Object.keys(JSON.parse(fs.readFileSync(path.join(ARCHIVE_DIR, f), 'utf8'))).length; } catch {}
+      try { n += Object.keys(readStateJsonOr(path.join(ARCHIVE_DIR, f), {})).length; } catch {}
     }
   } catch {}
   return n;

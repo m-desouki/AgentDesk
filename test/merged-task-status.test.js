@@ -5,10 +5,9 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const net = require('net');
 const path = require('path');
-const { PLUGIN_DIR, git, makeStartedProject: makeProject, runScript, startScript, readJson, waitFor, tmpDir } = require('./helpers');
+const { PLUGIN_DIR, git, makeStartedProject: makeProject, runScript, startScript, readJson, waitFor } = require('./helpers');
 
 const MONITOR_DIR = path.join(PLUGIN_DIR, 'monitor');
-const HOOK = path.join(PLUGIN_DIR, 'hooks', 'record-agent.js');
 const GUARD = path.join(PLUGIN_DIR, 'hooks', 'session-guard.js');
 const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 const serve = async (project, port) => {
@@ -103,42 +102,6 @@ test('the page lists a task once: an agent on a task that has its own row is not
     { name: 'b', active: true, taskId: 'TASK-9', startedAt: '2' },
     { name: 'c', active: true, taskId: '', startedAt: '3' }] };
   assert.deepEqual(otherLiveAgents(state).map((w) => w.name), ['b', 'c']);
-});
-
-const fire = (project, event, cwd) => assert.equal(runScript(project, HOOK, [], { input: JSON.stringify({ session_id: 's1', cwd: cwd || project.root, ...event }), env: { CLAUDE_PROJECT_DIR: project.root }, cwd: cwd || project.root }).status, 0);
-const launchLine = (id, extra = {}) => JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id, name: 'Bash', input: { command: 'npm test', run_in_background: true, ...extra } }] } });
-const notifyLine = (id, status) => JSON.stringify({ type: 'attachment', attachment: { type: 'queued_command', prompt: `<task-notification>\n<task-id>x</task-id>\n<tool-use-id>${id}</tool-use-id>\n<status>${status}</status>\n</task-notification>` } });
-
-test('an agent whose turn ended while its own background job runs stays working until the final stop', () => {
-  const project = makeProject();
-  const dir = tmpDir('agentdesk-transcript-');
-  const transcript = path.join(dir, 'agent.jsonl');
-  const row = () => Object.values(readJson(path.join(project.stateDir, 'agents.json')))[0];
-  fire(project, { hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_use_id: 'l1', tool_input: { description: 'TASK-12 build', subagent_type: 'general-purpose', model: 'sonnet' } });
-  fire(project, { hook_event_name: 'SubagentStart', agent_id: 'agent-bg0001', agent_type: 'general-purpose' });
-  const stop = { hook_event_name: 'SubagentStop', agent_id: 'agent-bg0001', agent_type: 'general-purpose', agent_transcript_path: transcript, last_assistant_message: 'waiting for the tests' };
-  fs.writeFileSync(transcript, `${launchLine('toolu_bg1')}\n`);
-  fire(project, stop);
-  assert.equal(row().status, 'working', 'the interim stop is not a finish');
-  assert.equal(row().waitingBackground, 1);
-  assert.ok(!row().endedAt);
-  // the job reports back, the agent is woken (a start for the known agent) and ends for good
-  fs.appendFileSync(transcript, `${notifyLine('toolu_bg1', 'completed')}\n`);
-  fire(project, { hook_event_name: 'SubagentStart', agent_id: 'agent-bg0001', agent_type: 'general-purpose' });
-  assert.equal(row().waitingBackground, undefined);
-  fire(project, stop);
-  assert.equal(row().status, 'done');
-  assert.ok(row().endedAt);
-});
-
-test('a background job that already reported, or no transcript at all, does not hold the row', () => {
-  const { pendingBackgroundTasks } = require(path.join(MONITOR_DIR, 'lib', 'agent-background'));
-  const dir = tmpDir('agentdesk-transcript-');
-  const file = path.join(dir, 'a.jsonl');
-  fs.writeFileSync(file, `${launchLine('t1')}\n${launchLine('t2')}\n${launchLine('t3', { run_in_background: false })}\n${notifyLine('t1', 'failed')}\n`);
-  assert.equal(pendingBackgroundTasks(file), 1, 't2 still runs; t1 reported; t3 is a foreground call');
-  assert.equal(pendingBackgroundTasks(path.join(dir, 'missing.jsonl')), 0);
-  assert.equal(pendingBackgroundTasks(''), 0);
 });
 
 test('a gate lane run straight in a worktree (npm run verify) gets a gate row with the worktree task', () => {

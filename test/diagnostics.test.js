@@ -11,7 +11,7 @@ const { MONITOR_DIR, PLUGIN_DIR, makeProject, projectEnv, startScript, waitFor, 
 const { diagnosticsText, offlineText, nextStepOf, ACTIONS, HOLDS, claudeCodeLine, PAGE_LINE, PAGE_ERRORS_LINE } = require('../plugin/monitor/lib/diagnostics');
 const { stampErrors, parseLine, labelOf, isError } = require('../plugin/monitor/lib/server-errors');
 const { strictClean, namesPattern, MAX_MESSAGE } = require('../plugin/monitor/lib/strict-clean');
-const { encodeProjectPath } = require('../plugin/monitor/lib/usage');
+const { noteClaudeCode } = require('../plugin/monitor/lib/claude-code');
 
 const NOW = Date.parse('2026-02-03T12:00:00.000Z');
 const minutesAgo = (n, now = NOW) => new Date(now - n * 60000).toISOString();
@@ -26,7 +26,7 @@ const makeConfig = (logs = {}) => {
   for (const [name, lines] of Object.entries(logs)) fs.writeFileSync(path.join(stateDir, 'logs', name), `${lines.join('\n')}\n`);
   return { root, stateDir, name: 'Zeta Shop' };
 };
-const textOf = (options = {}) => diagnosticsText({ config: makeConfig(options.logs), state: null, agents: {}, uptimeMs: 84 * 60000, about: ABOUT, now: NOW, identity: IDENTITY, projectsDir: NO_TRANSCRIPTS, ...options });
+const textOf = (options = {}) => diagnosticsText({ config: makeConfig(options.logs), state: null, agents: {}, uptimeMs: 84 * 60000, about: ABOUT, now: NOW, identity: IDENTITY, ...options });
 
 const task = (n, status, extra = {}) => ({ id: `TASK-${n}`, title: 'Refund the zeta invoice', status, dependencies: [], branch: '', check: null, merged: false, deployState: '', ...extra });
 const agent = (id, taskId, role, model, status, minutes, extra = {}) => ({ id, task: taskId, role, model, status, note: 'private note', startedAt: minutesAgo(minutes + 10), updatedAt: minutesAgo(minutes), recordedBy: 'hook', ...extra });
@@ -154,7 +154,7 @@ test('nothing private survives from hook errors and server errors', () => {
     const logs = { 'hooks.log': [`${minutesAgo(3)} PreToolUse: ${message}`, `${minutesAgo(2)} Zeta: ${message}`], 'server.log': starts.slice(0, 5).map((start) => `${minutesAgo(1)} ${start} ${message}`) };
     assertPrivate(textOf({ logs, names: NAMES }), message);
     assertPrivate(textOf({ logs: { 'server.log': starts.slice(5).map((start) => `${minutesAgo(1)} ${start} ${message}`) }, names: NAMES }), message);
-    const offline = offlineText({ config: makeConfig(logs), processState: 'zeta', portState: 'free', names: NAMES, about: ABOUT, now: NOW, identity: IDENTITY, projectsDir: NO_TRANSCRIPTS });
+    const offline = offlineText({ config: makeConfig(logs), processState: 'zeta', portState: 'free', names: NAMES, about: ABOUT, now: NOW, identity: IDENTITY });
     assertPrivate(offline, message);
     assert.match(offline, /^Server process: other; port: free$/m);
     for (const line of offline.split('\n')) assert.ok([...line].length < MAX_MESSAGE + 120, line);
@@ -212,29 +212,22 @@ test('every error line the server process writes has its label', () => {
 });
 
 test('a server started in another container is named, not printed as other', () => {
-  const offline = (processState) => offlineText({ config: makeConfig({}), processState, portState: 'free', names: [], about: ABOUT, now: NOW, identity: IDENTITY, projectsDir: NO_TRANSCRIPTS });
+  const offline = (processState) => offlineText({ config: makeConfig({}), processState, portState: 'free', names: [], about: ABOUT, now: NOW, identity: IDENTITY });
   for (const state of ['running', 'gone', 'unknown', 'elsewhere']) assert.ok(offline(state).includes(`Server process: ${state}; port: free`), state);
 });
 
-test('Claude Code: only the version and where it runs, from the newest session of this very project', () => {
-  const projects = tmpDir('transcripts-');
-  const root = '/srv/zeta/app';
-  const write = (folder, name, lines, minutes) => {
-    const file = path.join(projects, folder, name);
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, lines.map((line) => (typeof line === 'string' ? line : JSON.stringify(line))).join('\n'));
-    fs.utimesSync(file, new Date(NOW - minutes * 60000), new Date(NOW - minutes * 60000));
-  };
-  const line = () => claudeCodeLine(root, projects);
-  assert.equal(line(), 'Claude Code version unknown');
-  write(encodeProjectPath(`${root}-two`), 'z.jsonl', [{ version: '7.7.7', entrypoint: 'cli' }], 1);
-  assert.equal(line(), 'Claude Code version unknown', 'another project whose name starts the same is not read');
-  write(encodeProjectPath(root), 'old.jsonl', [{ version: '1.0.0', entrypoint: 'cli' }], 60);
-  assert.equal(line(), 'Claude Code 1.0.0, terminal');
-  write(encodeProjectPath(root), 'new.jsonl', [{ version: '2.1.354', entrypoint: 'claude-desktop', message: 'zeta' }, { type: 'x', message: '"version":"9.9.9"' }, '{"version":"8.8'], 5);
-  assert.equal(line(), 'Claude Code 2.1.354, desktop app');
-  write(encodeProjectPath(root), 'odd.jsonl', [{ version: 'zeta', entrypoint: 'zeta' }, { version: '3.0.0', entrypoint: 'zeta' }], 1);
-  assert.equal(line(), 'Claude Code 3.0.0, other');
+test('Claude Code: only the version and where it runs, as the last session start noted them', () => {
+  const stateDir = tmpDir('agentdesk-state-');
+  const line = (version, entrypoint) => { noteClaudeCode(stateDir, { AI_AGENT: version && `claude-code_${version}_harness`, CLAUDE_CODE_ENTRYPOINT: entrypoint }); return claudeCodeLine(stateDir); };
+  assert.equal(line('', 'cli'), 'Claude Code version unknown', 'an older version sets no AI_AGENT');
+  assert.equal(line('2-1-355', 'cli'), 'Claude Code 2.1.355, terminal');
+  assert.equal(line('2-1-355', 'claude-desktop'), 'Claude Code 2.1.355, desktop app');
+  assert.equal(line('3-0-0', 'zeta'), 'Claude Code 3.0.0, other');
+  assert.equal(line('zeta', 'cli'), 'Claude Code 3.0.0, other', 'what is not a version changes nothing');
+  assert.equal(line('3-0-1', 'a path/with spaces'), 'Claude Code 3.0.1, other');
+  assert.doesNotMatch(fs.readFileSync(path.join(stateDir, 'run', 'claude-code.json'), 'utf8'), /path/);
+  fs.writeFileSync(path.join(stateDir, 'run', 'claude-code.json'), '{"version":"zeta <b>","entrypoint":"cli"}');
+  assert.equal(claudeCodeLine(stateDir), 'Claude Code version unknown');
 });
 
 // ---- the server and the command ----

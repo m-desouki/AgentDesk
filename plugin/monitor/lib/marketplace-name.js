@@ -3,6 +3,7 @@
 // folder tells the name. A clone or --plugin-dir has no such folder: nothing is said there.
 const fs = require('fs');
 const path = require('path');
+const { readStateJsonOr } = require('./state-file');
 const { updateJson } = require('./safe-write');
 const { CLI_FILE } = require('./cli-command');
 
@@ -31,7 +32,7 @@ const oldNameLines = (file = CLI_FILE) => (marketplaceOf(file) === OLD_NAME ? [
 const oldNameNote = (config, { file = CLI_FILE } = {}) => {
   if (marketplaceOf(file) !== OLD_NAME) return '';
   const nudgesFile = path.join(config.stateDir, NUDGES_FILE);
-  try { if (JSON.parse(fs.readFileSync(nudgesFile, 'utf8')).oldMarketplaceSaidAt) return ''; } catch { /* none yet */ }
+  try { if (readStateJsonOr(nudgesFile, {}).oldMarketplaceSaidAt) return ''; } catch { /* none yet */ }
   let first = false;
   updateJson(nudgesFile, (nudges) => {
     first = !nudges.oldMarketplaceSaidAt;

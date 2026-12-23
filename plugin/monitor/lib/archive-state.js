@@ -7,7 +7,9 @@
 const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
+const { oldFilesIn } = require('./own-folder');
 const { updateJson, writeJsonAtomic } = require('./safe-write');
+const { readStateJson } = require('./state-file');
 
 const DAY_MS = 24 * 3600 * 1000;
 const CHECK_KEEP_MS = 30 * DAY_MS;
@@ -28,7 +30,11 @@ const archiveEntries = (file, archiveDir, name, pick, now) => {
     fs.mkdirSync(archiveDir, { recursive: true });
     const archive = path.join(archiveDir, `${name}-before-${stampOf(now)}.json`);
     let previous = {};
-    try { previous = JSON.parse(fs.readFileSync(archive, 'utf8')); } catch { /* first archive of the day */ }
+    try { previous = readStateJson(archive); } catch (e) {
+      if (e instanceof SyntaxError) fs.renameSync(archive, `${archive}.corrupt-${Date.now()}`); // moved aside whole: it holds earlier entries
+      else if (e.code !== 'ENOENT') throw e; // ENOENT: the first archive of the day
+    }
+    if (!previous || typeof previous !== 'object' || Array.isArray(previous)) previous = {};
     writeJsonAtomic(archive, { ...previous, ...old }); // written before the live file loses the entries
     for (const key of Object.keys(old)) delete entries[key];
     return entries;
@@ -43,19 +49,19 @@ const archiveOldChecks = (stateDir, archiveDir, keepIds, now = Date.now()) => ar
 const archiveDoneUserActions = (stateDir, archiveDir, now = Date.now()) => archiveEntries(path.join(stateDir, 'user-actions.json'), archiveDir, 'user-actions',
   (action) => (action.status === 'done' || action.status === 'skipped') && now - (Date.parse(action.doneAt || action.createdAt || '') || now) > USER_ACTION_KEEP_MS, now);
 
-// Old gate logs are gzipped beside themselves (about a tenth of the size). The daemon logs are left to `start`.
-const compressOldLogs = (logsDir, now = Date.now()) => {
-  let names = [];
-  try { names = fs.readdirSync(logsDir); } catch { return 0; }
+// Old gate logs are gzipped beside themselves (about a tenth of the size). The daemon logs are left to `start`. A gate's log is known by the
+// line it starts with (verify.js): the folder may hold a project's own logs too, when "stateDir" is a folder of its sources.
+const GATE_LOG_START = 'gate lane: ';
+const compressOldLogs = (stateDir, { root, now } = {}) => {
   let compressed = 0;
-  for (const name of names) {
-    if (!name.endsWith('.log') || DAEMON_LOGS.has(name)) continue;
-    const file = path.join(logsDir, name);
+  for (const { name, file } of oldFilesIn(path.join(stateDir, 'logs'), { stateDir, root }, { fits: /^[A-Za-z0-9][\w.-]*\.log$/, olderThanMs: LOG_COMPRESS_AFTER_MS, now })) {
+    if (DAEMON_LOGS.has(name)) continue;
+    const tmp = `${file}.gz.tmp`;
     try {
-      const stat = fs.statSync(file);
-      if (!stat.isFile() || now - stat.mtimeMs < LOG_COMPRESS_AFTER_MS) continue;
-      const tmp = `${file}.gz.tmp`;
-      fs.writeFileSync(tmp, zlib.gzipSync(fs.readFileSync(file)));
+      const text = fs.readFileSync(file);
+      if (!text.subarray(0, GATE_LOG_START.length).equals(Buffer.from(GATE_LOG_START))) continue;
+      fs.rmSync(tmp, { force: true });
+      fs.writeFileSync(tmp, zlib.gzipSync(text), { flag: 'wx' });
       fs.renameSync(tmp, `${file}.gz`);
       fs.unlinkSync(file); // only after the compressed copy is in place
       compressed++;

@@ -15,6 +15,7 @@
 // project, or an entry in state/janitor-claims.json, see lib/janitor-claims.js). Without proof it is UNSURE: printed, never closed.
 const fs = require('fs');
 const path = require('path');
+const { isRefused, readStateJson } = require('./lib/state-file');
 const { execFileSync } = require('child_process');
 const config = require('./lib/config').loadConfigOrExit('janitor');
 const { refusalFromWorktree } = require('./lib/from-worktree');
@@ -49,7 +50,8 @@ const run = (cmd, args, timeout = 15000) => {
   try { return execFileSync(cmd, args, { encoding: 'utf8', timeout, stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 32 * 1024 * 1024 }); } catch (e) { return e.stdout ? String(e.stdout) : null; }
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const readJson = (file, fallback) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; } };
+// a refused file ends the round: with no agents or gates in it, their processes and worktrees would look left over
+const readJson = (file, fallback) => { try { return readStateJson(file); } catch (e) { if (isRefused(e)) throw e; return fallback; } };
 
 // lsof -F output: lines "p<pid>" then "n<name>" (and "f<fd>" / "t<type>" lines we ignore)
 const lsofGroups = (text) => {

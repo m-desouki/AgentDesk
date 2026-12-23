@@ -8,6 +8,7 @@
 //   3. reads: agent starts that came within 15 minutes after the coordinator read the list (target: at least 50%)
 const fs = require('fs');
 const path = require('path');
+const { readStateJsonOr } = require('./lib/state-file');
 const { loadConfigOrExit } = require('./lib/config');
 const { readLog } = require('./lib/scheduler/ready-log');
 const { cliCommand } = require('./lib/cli-command');
@@ -87,7 +88,7 @@ const main = () => {
   const days = at >= 0 ? Number(args[at + 1]) : 14;
   if (!(days > 0)) { console.error(`usage: ${cliCommand('ready-stats [--days 14] [--json]')}`); process.exit(2); }
   const config = loadConfigOrExit('ready-stats');
-  const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return {}; } };
+  const readJson = (file) => readStateJsonOr(file, {});
   let archives = [];
   const archiveDir = path.join(config.stateDir, 'archive'); // lib/archive-agents.js
   try { archives = fs.readdirSync(archiveDir).filter((name) => /^agents-before-\d{8}\.json$/.test(name)).map((name) => path.join(archiveDir, name)); } catch { /* nothing archived yet */ }

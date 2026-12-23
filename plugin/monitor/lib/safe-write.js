@@ -3,6 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { withFileLock } = require('./file-lock');
+const { appendStateText, checkWritable, openStateFile, readStateJson, readStateText } = require('./state-file');
 
 const MAX_LINE = 3800; // keep one append under ~4KB so O_APPEND stays atomic
 
@@ -16,6 +17,7 @@ class CorruptStateError extends Error {
 
 // temp file in the same dir + fsync + rename over the target, so a reader never sees a half-written file
 const writeTextAtomic = (file, text) => {
+  checkWritable(file); // a pipe, a folder or a file too large to read is not replaced: nobody knows what it held
   const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
   let fd;
   try {
@@ -56,14 +58,15 @@ const appendLine = (file, obj, { whole = false } = {}) => {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   // whole: a half line left by a writer that died mid-write would swallow this one; it is ended first, so this line stays its own
   const lead = whole && !endsWithNewline(file) ? '\n' : '';
-  fs.appendFileSync(file, `${lead}${line}\n`);
+  appendStateText(file, `${lead}${line}\n`);
 };
 // true for an empty or missing file, or one whose last byte is a newline
 const endsWithNewline = (file) => {
   let fd;
   try {
-    fd = fs.openSync(file, 'r');
-    const { size } = fs.fstatSync(fd);
+    let stat;
+    ({ fd, stat } = openStateFile(file));
+    const { size } = stat;
     if (!size) return true;
     const last = Buffer.alloc(1);
     fs.readSync(fd, last, 0, 1, size - 1);
@@ -108,14 +111,14 @@ const reportCorrupt = (file, restored) => {
 
 // What to start from: the file, or - when it does not parse - its last good copy. A broken file with no good copy throws
 // (CorruptStateError) unless onCorrupt is 'reset': silently starting from {} once wiped every agent row, and the janitor then
-// saw no working agents.
+// saw no working agents. A refused file (lib/state-file.js) throws whatever onCorrupt says.
 const readCurrent = (file, fallback, onCorrupt) => {
   const empty = () => (typeof fallback === 'function' ? fallback() : fallback);
   let text;
-  try { text = fs.readFileSync(file, 'utf8'); } catch (e) { if (e.code === 'ENOENT') return { value: empty(), existed: false }; throw e; }
+  try { text = readStateText(file); } catch (e) { if (e.code === 'ENOENT') return { value: empty(), existed: false }; throw e; }
   try { return { value: JSON.parse(text), existed: true }; } catch (e) { if (!(e instanceof SyntaxError)) throw e; }
   let previous;
-  try { previous = JSON.parse(fs.readFileSync(prevFile(file), 'utf8')); } catch { previous = undefined; }
+  try { previous = readStateJson(prevFile(file)); } catch { previous = undefined; }
   const copy = reportCorrupt(file, previous !== undefined);
   if (previous !== undefined) return { value: previous, existed: false };
   if (onCorrupt === 'reset') return { value: empty(), existed: false };

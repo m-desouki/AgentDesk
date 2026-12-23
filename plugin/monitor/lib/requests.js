@@ -7,6 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const { appendLine, writeTextAtomic } = require('./safe-write');
 const { withFileLock } = require('./file-lock');
+const { appendStateText, checkWritable, readStateText } = require('./state-file');
 const { latestRequests, isStaleRequest } = require('./open-requests');
 
 const CLOSED_STATUSES = ['done', 'rejected', 'superseded'];
@@ -19,7 +20,7 @@ const requestsFile = (stateDir) => path.join(stateDir, 'requests.jsonl');
 const withRequestsLock = (file, work) => { fs.mkdirSync(path.dirname(file), { recursive: true }); return withFileLock(`${file}.lock`, work, { what: file }); };
 // Every request line is written whole (never cut): the callers below hold the requests lock, so one long write cannot interleave.
 const appendRequestLine = (file, row) => appendLine(file, row, { whole: true });
-const readText = (file) => { try { return fs.readFileSync(file, 'utf8'); } catch (e) { if (e.code === 'ENOENT') return ''; throw e; } };
+const readText = (file) => { try { return readStateText(file); } catch (e) { if (e.code === 'ENOENT') return ''; throw e; } };
 
 // The coordinator's answer to a request. Returns { appended, status, note }.
 //   unknown id            refused (a typo must not create a phantom request)
@@ -81,10 +82,8 @@ const archiveClosedRequests = (file, archiveDir, now = Date.now()) => withReques
     byMonth.set(name, [...(byMonth.get(name) || []), line]);
   }
   // the archive is written (and fsynced) before the live file loses the lines
-  for (const [name, monthLines] of byMonth) {
-    const fd = fs.openSync(path.join(archiveDir, name), 'a');
-    try { fs.writeSync(fd, `${monthLines.join('\n')}\n`); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
-  }
+  for (const name of byMonth.keys()) checkWritable(path.join(archiveDir, name)); // all of them, or none is added to
+  for (const [name, monthLines] of byMonth) appendStateText(path.join(archiveDir, name), `${monthLines.join('\n')}\n`, { sync: true });
   const live = lines.filter((line) => !isOld(line));
   writeTextAtomic(file, live.length ? `${live.join('\n')}\n` : '');
   return { archived: old.length, live: live.length };

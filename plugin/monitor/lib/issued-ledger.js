@@ -8,6 +8,7 @@
 const fs = require('fs');
 const path = require('path');
 const { writeJsonAtomic } = require('./safe-write');
+const { isRefused, readStateJson, sayRefused } = require('./state-file');
 
 const VERSION = 1;
 const ledgerFile = (stateDir) => path.join(stateDir, 'run', 'issued-requests.json');
@@ -18,15 +19,17 @@ const issuedCopy = (row) => ({ type: String(row.type || ''), target: String(row.
 // null when there is no usable ledger (first start after an upgrade, or a damaged file: then the file is adopted as before)
 const readLedger = (stateDir) => {
   try {
-    const value = JSON.parse(fs.readFileSync(ledgerFile(stateDir), 'utf8'));
+    const value = readStateJson(ledgerFile(stateDir));
     return value && value.version === VERSION && value.requests && typeof value.requests === 'object' && !Array.isArray(value.requests) ? value.requests : null;
-  } catch { return null; }
+  } catch (e) { if (!isRefused(e)) return null; sayRefused(e); return {}; } // refused: nothing is vouched for, and nothing adopted
 };
 
 // The issued map for a server start. rows = the requests.jsonl rows, oldest first. Only ids still in the file are kept, so the
-// ledger never outgrows the live file (old lines go to the archive). { issued: Map, adoptedAll, unvouched: [ids] }
-const loadIssued = (stateDir, rows) => {
+// ledger never outgrows the live file (old lines go to the archive). isUnread: the file was refused, so rows says nothing and every id of
+// the ledger is kept. { issued: Map, adoptedAll, unvouched: [ids] }
+const loadIssued = (stateDir, rows, { isUnread = false } = {}) => {
   const ledger = readLedger(stateDir);
+  if (isUnread) return { issued: new Map(Object.entries(ledger || {})), adoptedAll: false, unvouched: [] };
   const issued = new Map();
   const unvouched = [];
   for (const row of rows) {

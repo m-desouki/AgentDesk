@@ -10,7 +10,8 @@
 //                     and the newest, masked and cut short (lib/hooks-log-health.js; each kind of error once, only new bytes are read).
 //                     Two reminders about task statuses, once per task: To Do while an agent builds it, and In Progress with nobody on it
 //                     for hours (lib/status-reminder.js).
-//                     It also writes the time of the owner's message, never the text (lib/finished-since.js).
+//                     It also writes the time of the owner's message, never the text (lib/finished-since.js), and when this turn started.
+//                     A prompt that Claude Code sends itself, with the result of a background task, closes that job's row.
 //   Stop              blocks the end of the turn, once per thing, when
 //                       - a click is still pending (each request id blocks once, ever); a click younger than
 //                         FRESH_CLICK_MS is left to the watcher while one is alive or in its exit grace (it picks a
@@ -33,8 +34,10 @@
 //                     - the last message leaves work for later ("the next step is …") and names no tracked item such as TASK-12 or #12 (each once, 0.2.51).
 //                     Never when stop_hook_active is set (the turn already continues because of a Stop hook).
 //   PostToolUse(Bash, Monitor) a background shell (or a Monitor command, 0.2.2) running a long job (deploy, verify.js MAIN, bulk-approve, systemd-run) becomes a
-//                     row on the monitor (lib/background-jobs.js); UserPromptSubmit and Stop close it when the shell's
-//                     task notification shows up in the transcript.
+//                     row on the monitor (lib/background-jobs.js); UserPromptSubmit closes it with the result, Stop when it no longer runs.
+//                     One started by a subagent is noted in that agent's trail too, whatever it is (lib/agent-beat.js).
+//   PostToolUse(AskUserQuestion, wrap_up) the question asked, kept until the end of the turn for the check above (lib/asked-question.js).
+//   SessionEnd        drops such a question, and marks the agents that were still at work as ended (lib/ended-agents.js).
 //   PostToolUse(Bash) a `git stash` by the main session in a repository with more than one worktree: a reminder that they share it, once a
 //                     session (lib/shared-stash.js).
 //                     "coordinatorReminders": false turns off this one, the task statuses and the hooks.log line.
@@ -51,6 +54,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const net = require('net');
 const path = require('path');
+const { appendStateText, isRefused, onRefused, readStateJsonOr, readStateTextOr, sayRefused } = require('../monitor/lib/state-file');
 const { loadConfigIfPresent, otherMonitors } = require('../monitor/lib/config');
 const { isBrokenConfig, brokenConfigText, reportBrokenConfig } = require('../monitor/lib/config-broken');
 const { cliCommand } = require('../monitor/lib/cli-command');
@@ -60,11 +64,15 @@ const { verdictLine } = require('../monitor/lib/watch-verdict');
 const { askIssued } = require('../monitor/lib/issued-check');
 const { watcherStatus, watcherMissing } = require('../monitor/lib/watcher-heartbeat');
 const { sameQuestion, cardCovers, askCovered, cardMadeSince } = require('../monitor/lib/question-cards');
-const { recordJob, settleJobs, hasWorkingJobs } = require('../monitor/lib/background-jobs');
+const { recordJob, settleJobs, noteGoneJobs, taskIdOf, workingJobs } = require('../monitor/lib/background-jobs');
+const { taskNotifications } = require('../monitor/lib/task-notes');
+const { addBeat, has, runningTasks } = require('../monitor/lib/agent-beat');
+const { noteAsked, readAsked, dropAsked } = require('../monitor/lib/asked-question');
+const { noteRunningAgents, noteMissingAgents, noteSessionEnd } = require('../monitor/lib/ended-agents');
+const { redact } = require('../monitor/lib/redact');
 const { ownerStepLineOf } = require('../monitor/lib/owner-steps');
 const { ownerAsksOf, unrecordedWorkOf, titleAsksOwner, askedInside } = require('../monitor/lib/owner-asks');
 const { EDIT_TOOLS, directEditOf } = require('../monitor/lib/direct-edit');
-const turn = require('../monitor/lib/transcript-turn');
 const { newHookErrors, hookErrorsText } = require('../monitor/lib/hooks-log-health');
 const { statusMismatches, behindText, idleText } = require('../monitor/lib/status-reminder');
 const { stashSharers, stashText } = require('../monitor/lib/shared-stash');
@@ -80,14 +88,12 @@ const KEEP_QUESTIONS = 30;
 const WATCH_HOW = `run \`${cliCommand('watch --once')}\` with Bash run_in_background: true; it exits after each batch of clicks, so run it again after picking them`;
 
 const readStdin = () => { try { return fs.readFileSync(0).toString('utf8'); } catch { return ''; } };
-const readJson = (file, fallback) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; } };
 
 // ---- the owner's pending clicks ------------------------------------------------------------------------------------------
 // Latest line per id, merged, with the watcher's rule: a request only moves pending -> picked -> closed, so a later
 // "pending" line for an answered id is flagged (reopened) and shown as UNVERIFIED.
 const pendingRequests = (config) => {
-  let text = '';
-  try { text = fs.readFileSync(path.join(config.stateDir, 'requests.jsonl'), 'utf8'); } catch { return []; }
+  const text = readStateTextOr(path.join(config.stateDir, 'requests.jsonl'), '');
   const byId = new Map();
   for (const line of text.split('\n')) {
     if (!line.trim()) continue;
@@ -176,25 +182,16 @@ const questionLineOf = (text) => {
 // themselves (lib/question-cards.js), not from the tool calls: a call can fail, or be about something else (0.2.51).
 // A wrap-up ask is the host app's question box (the owner answers it there): neither it nor the same question repeated in the
 // closing text counts.
-const turnFacts = (event, entries) => {
-  const uses = turn.toolUsesOf(entries);
-  const asked = uses.find((use) => ASK_TOOL.test(String(use.name || '')));
-  const wrapUpAsks = uses.filter((use) => WRAP_UP_TOOL.test(String(use.name || ''))).map((use) => String((use.input || {}).ask || '').trim()).filter(Boolean);
-  const lastText = String(event.last_assistant_message || '') || turn.lastAssistantTextOf(entries);
+const turnFacts = (event, { asked = '', wrapUps = [] }) => {
+  const lastText = String(event.last_assistant_message || '');
   const textQuestion = questionLineOf(lastText);
-  const fromText = textQuestion && !wrapUpAsks.some((ask) => sameQuestion(ask, textQuestion)) ? textQuestion : '';
-  const question = fromText || (asked ? `${asked.name}: ${askedText(asked).slice(0, 120) || 'a question to the owner'}` : '');
-  const asks = ownerAsksOf(lastText).filter((ask) => !wrapUpAsks.some((wrapUp) => sameQuestion(wrapUp, ask.text)));
-  return { question, questionText: fromText || (asked ? askedText(asked) : ''), asks, lastText };
-};
-// When the current turn started: the timestamp of the owner's prompt that opened it (a turn longer than the part of the
-// transcript that is read starts at its first entry; 0 when nothing has a time).
-const turnStartMs = (entries) => {
-  for (let i = entries.length - 1; i >= 0; i--) if (turn.startsTurn(entries[i])) return Date.parse(entries[i].timestamp || '') || 0;
-  return Date.parse((entries.find((entry) => entry.timestamp) || {}).timestamp || '') || 0;
+  const fromText = textQuestion && !wrapUps.some((ask) => sameQuestion(ask, textQuestion)) ? textQuestion : '';
+  const question = fromText || (asked ? `AskUserQuestion: ${asked.slice(0, 120)}` : '');
+  const asks = ownerAsksOf(lastText).filter((ask) => !wrapUps.some((wrapUp) => sameQuestion(wrapUp, ask.text)));
+  return { question, questionText: fromText || asked, asks, lastText };
 };
 // AskUserQuestion: { questions: [{ question }] } (or an older { question })
-const askedText = (use) => { const input = use.input || {}; return String(input.question || (Array.isArray(input.questions) && input.questions[0] && input.questions[0].question) || input.ask || ''); };
+const askedText = (input) => String(input.question || (Array.isArray(input.questions) && input.questions[0] && input.questions[0].question) || input.ask || '');
 
 // Message text as it is put in a reason: one line, no control or invisible characters, no double quotes.
 const quotable = (text) => text.replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, ' ').replace(/\p{Cf}/gu, '').replace(/"/g, '\'');
@@ -255,7 +252,7 @@ const takeNudges = (config, sessionId, wanted) => {
 const takeTimedNudge = (config, sessionId, field) => {
   let given = false;
   const nowMs = Date.now();
-  const last = ((readJson(nudgesFile(config), {}).sessions || {})[sessionId] || {})[field];
+  const last = ((readStateJsonOr(nudgesFile(config), {}).sessions || {})[sessionId] || {})[field];
   if (nowMs - Date.parse(last || 0) <= NUDGE_EVERY_MS) return false; // said recently: no lock, no write
   updateJson(nudgesFile(config), (nudges) => {
     nudges.sessions = nudges.sessions || {};
@@ -270,7 +267,7 @@ const takeTimedNudge = (config, sessionId, field) => {
 const takeStatusNudges = (config, { behind, idle, tasks }) => {
   const wanted = [...behind.map((id) => `behind:${id}`), ...idle.map((id) => `idle:${id}`)];
   const isOver = (key) => { const [kind, id] = key.split(':'); return tasks.get(id)?.status !== (kind === 'behind' ? 'To Do' : 'In Progress'); };
-  const said = Object.keys(readJson(nudgesFile(config), {}).statuses || {});
+  const said = Object.keys(readStateJsonOr(nudgesFile(config), {}).statuses || {});
   if (!said.some(isOver) && wanted.every((key) => said.includes(key))) return { behind: [], idle: [] }; // nothing to change: no lock, no write
   const given = new Set();
   updateJson(nudgesFile(config), (nudges) => {
@@ -284,6 +281,23 @@ const statusTexts = (config, sessionId) => {
   const { behind, idle } = takeStatusNudges(config, statusMismatches(config, sessionId));
   return [...(behind.length ? [behindText(behind)] : []), ...(idle.length ? [idleText(idle)] : [])];
 };
+
+// The current turn of a session, in its record: { at: when its prompt came, quiet: only /agentdesk:status or stop }. The prompt opens it.
+const updateTurn = (config, sessionId, turn) => updateJson(nudgesFile(config), (nudges) => {
+  nudges.sessions = nudges.sessions || {};
+  const session = nudges.sessions[sessionId] || { questions: [] };
+  nudges.sessions[sessionId] = { ...session, turn, at: new Date().toISOString() };
+}, {}, { onCorrupt: 'reset' });
+const turnOf = (config, sessionId) => ((readStateJsonOr(nudgesFile(config), {}).sessions || {})[sessionId] || {}).turn || {};
+// A question asked with a tool: masked and cut short, in a file of its own.
+const MAX_ASKED = 500;
+const keepAsked = (config, event) => {
+  const said = redact(askedText(event.tool_input || {}), { prose: true }).trim().slice(0, MAX_ASKED);
+  noteAsked(config.stateDir, event.session_id, WRAP_UP_TOOL.test(event.tool_name) ? { wrapUp: said } : { asked: said || 'a question to the owner' });
+};
+
+// On every monitor of the session: it may have been bound to another one since it asked.
+const dropAskedOf = (config, event) => { for (const monitor of [config, ...othersOf(config, event)]) dropAsked(monitor.stateDir, event.session_id); };
 
 // True the first time in a session, for a thing that is said only once in it.
 const takeSessionNudge = (config, sessionId, field) => {
@@ -306,19 +320,30 @@ const started = (config) => fs.existsSync(path.join(config.stateDir, 'action-tok
 const guardOn = (config) => process.env.AGENTDESK_SESSION_GUARD !== '0' && started(config);
 const say = (output) => process.stdout.write(JSON.stringify(output));
 
-// Background jobs whose shell has reported back: closed on the monitor. Only reads the transcript when a job is open.
-// A session bound to another monitor also closes the jobs it had started on the one before.
-const settleFinishedJobs = (config, event, tail) => {
+// Background jobs that have ended: closed on the monitor. A session bound to another monitor also closes what it had started on the one before.
+const settleReportedJobs = (config, event) => {
+  const results = taskNotifications(event.prompt);
+  for (const monitor of [config, ...othersOf(config, event)]) settleJobs(monitor, results);
+};
+// At the end of a turn: what no longer runs. Claude Code before 2.1.145 names no running tasks: then a job without a result closes after 12 hours.
+const settleGoneJobs = (config, event) => {
+  const running = runningTasks(event);
+  const listed = new Set((running || []).map((task) => String(task.id)));
   for (const monitor of [config, ...othersOf(config, event)]) {
-    const agents = readJson(path.join(monitor.stateDir, 'agents.json'), {});
-    if (hasWorkingJobs(agents, event.session_id)) settleJobs(monitor, event.session_id || '', turn.taskNotifications(tail()));
+    const jobs = workingJobs(readStateJsonOr(path.join(monitor.stateDir, 'agents.json'), {}), event.session_id);
+    if (!jobs.length) continue;
+    settleJobs(monitor);
+    if (running) noteGoneJobs(monitor, jobs.map((row) => row.agentId).filter((id) => id && !listed.has(id)));
   }
 };
 
 const onUserPromptSubmit = async (config, event) => {
-  let tailText = null;
-  const tail = () => { if (tailText === null) tailText = turn.readTail(event.transcript_path); return tailText; };
-  settleFinishedJobs(config, event, tail);
+  const sessionId = event.session_id || 'session';
+  const command = String(event.prompt || '').trim().split(/\s/)[0];
+  dropAskedOf(config, event); // left by a turn that was cut off
+  settleReportedJobs(config, event);
+  // Its own failure must not take the reminders below with it.
+  try { updateTurn(config, sessionId, { at: new Date().toISOString(), ...(NO_WATCHER_NEEDED.test(command) ? { quiet: true } : {}) }); } catch (error) { logFailure(config, 'UserPromptSubmit', error); }
   // Its own failure must not take the reminders below with it.
   try { noteOwnerMessage(config, event.prompt); } catch (error) { logFailure(config, 'UserPromptSubmit', error); }
   if (!guardOn(config)) return;
@@ -326,7 +351,6 @@ const onUserPromptSubmit = async (config, event) => {
   const pending = pendingRequests(config);
   if (pending.length) parts.push(pendingText(await describePending(config, pending), pending.length));
   const watcher = watcherStatus(config.stateDir);
-  const command = String(event.prompt || '').trim().split(/\s/)[0];
   if (watcherMissing(watcher) && !NO_WATCHER_NEEDED.test(command) && takeTimedNudge(config, event.session_id || 'session', 'watcherPromptAt')) parts.push(watcherText(watcher));
   // Its own failure must not take the reminders with it.
   try { const older = await olderPluginNote(config, event.session_id || 'session'); if (older) parts.push(older); } catch (error) { logFailure(config, 'UserPromptSubmit', error); }
@@ -340,19 +364,20 @@ const onUserPromptSubmit = async (config, event) => {
 };
 
 const onStop = async (config, event) => {
-  let tailText = null;
-  const tail = () => { if (tailText === null) tailText = turn.readTail(event.transcript_path); return tailText; };
-  settleFinishedJobs(config, event, tail);
+  const sessionId = event.session_id || 'session';
+  const turn = { ...turnOf(config, sessionId), ...readAsked(config.stateDir, event.session_id) };
+  dropAskedOf(config, event);
+  settleGoneJobs(config, event);
+  for (const monitor of [config, ...othersOf(config, event)]) { noteRunningAgents(monitor, event); noteMissingAgents(monitor, event); }
   if (!guardOn(config) || event.stop_hook_active) return; // the turn already goes on because of a Stop hook: never block again
   const watcher = watcherStatus(config.stateDir);
   const fresh = leftToWatcher(watcher, Date.now());
   const pending = pendingRequests(config).filter((row) => !fresh(row));
-  const entries = turn.parseLines(tail());
-  const watcherWanted = watcherMissing(watcher) && !NO_WATCHER_NEEDED.test(turn.commandOf(entries)) && await serverListening(config.port);
-  const { question, questionText: asked, asks, lastText } = turnFacts(event, turn.currentTurn(entries));
+  const watcherWanted = watcherMissing(watcher) && !turn.quiet && await serverListening(config.port);
+  const { question, questionText: asked, asks, lastText } = turnFacts(event, turn);
   // a card made in an earlier turn, or closed in this one, covers the line too (0.2.36)
   const dirs = { backlogDir: config.backlogDir, stateDir: config.stateDir };
-  const about = { message: lastText, sinceMs: turnStartMs(entries) };
+  const about = { message: lastText, sinceMs: Date.parse(turn.at || '') || 0 };
   const covers = (line) => cardMadeSince(dirs, about.sinceMs) || cardCovers(dirs, line, about);
   const unanswered = question && !covers(asked || question);
   const stepLine = !config.ownerSteps.enabled || unanswered ? '' : ownerStepLineOf(lastText, config.ownerSteps);
@@ -391,7 +416,10 @@ const stashReminder = (config, event) => {
 
 const onPostToolUse = (config, event) => {
   if (EDIT_TOOLS.includes(event.tool_name)) { onEdit(config, event); return; }
+  if (ASK_TOOL.test(event.tool_name) || WRAP_UP_TOOL.test(event.tool_name)) { if (!event.agent_id && guardOn(config)) keepAsked(config, event); return; }
   if (event.tool_name !== 'Bash' && event.tool_name !== 'Monitor') return;
+  const taskId = event.agent_id ? taskIdOf(event.tool_response) : '';
+  if (taskId) { const monitor = [config, ...othersOf(config, event)].find(({ stateDir }) => has(stateDir, event.agent_id)); if (monitor) addBeat(monitor.stateDir, event.agent_id, `j ${taskId}${event.tool_response.backgroundEndsWithFinalResponse === true ? ' ends' : ''}`); }
   const id = recordJob(config, event);
   const parts = [];
   if (id) parts.push(`AgentDesk recorded this background job on the monitor as row "${id}" (status working). It is closed automatically when its task notification arrives; do not record it again by hand. Update its step with: ${cliCommand(`agent ${id} --progress <0-100> --step "<step>"`)}`);
@@ -400,20 +428,28 @@ const onPostToolUse = (config, event) => {
   if (parts.length) say({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: parts.join('\n\n') } });
 };
 
-const HANDLERS = { UserPromptSubmit: onUserPromptSubmit, Stop: onStop, PostToolUse: onPostToolUse };
+const onSessionEnd = (config, event) => {
+  dropAskedOf(config, event);
+  for (const monitor of [config, ...othersOf(config, event)]) noteSessionEnd(monitor, event);
+};
 
-const logFailure = (config, eventName, error) => {
+const HANDLERS = { UserPromptSubmit: onUserPromptSubmit, Stop: onStop, PostToolUse: onPostToolUse, SessionEnd: onSessionEnd };
+
+// A refused state file is written once per run, however many steps met it.
+const logFailure = (config, eventName, error) => (isRefused(error) ? sayRefused(error) : writeFailure(config, eventName, error));
+const writeFailure = (config, eventName, error) => {
   if (!config) return;
   try {
     const logsDir = path.join(config.stateDir, 'logs');
     fs.mkdirSync(logsDir, { recursive: true });
-    fs.appendFileSync(path.join(logsDir, 'hooks.log'), `${new Date().toISOString()} session-guard ${eventName}: ${error && error.message}\n`);
+    appendStateText(path.join(logsDir, 'hooks.log'), `${new Date().toISOString()} session-guard ${eventName}: ${error && error.message}\n`);
   } catch { /* nowhere left to report; the session must go on */ }
 };
 
 const main = async () => {
   let config = null;
   let eventName = '';
+  onRefused((error) => writeFailure(config, eventName, error));
   try {
     const event = JSON.parse(readStdin() || '{}');
     eventName = String(event.hook_event_name || '');

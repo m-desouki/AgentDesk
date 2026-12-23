@@ -64,29 +64,16 @@ test('i18n-safe: a broken i18n.js falls back to the committed copy instead of th
   assert.match(result.stderr, /last committed copy/);
 });
 
-test('an agent stopped with TaskStop is closed by the hook; an interrupted one by its transcript', () => {
+test('an agent stopped with TaskStop is closed by the hook, the other one goes on', () => {
   const project = makeProject();
   const fire = (event) => assert.equal(runScript(project, HOOK, [], { input: JSON.stringify({ session_id: 's1', cwd: project.root, ...event }), env: { CLAUDE_PROJECT_DIR: project.root }, cwd: project.root }).status, 0);
-  const transcriptDir = tmpDir('agentdesk-transcripts-');
-  fire({ hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_use_id: 't1', tool_input: { description: 'review one', subagent_type: 'general-purpose', model: 'sonnet' } });
-  fire({ hook_event_name: 'SubagentStart', agent_id: 'agentone1', agent_type: 'general-purpose', transcript_path: path.join(transcriptDir, 's1.jsonl') });
-  fire({ hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_use_id: 't2', tool_input: { description: 'review two', subagent_type: 'general-purpose', model: 'sonnet' } });
-  fire({ hook_event_name: 'SubagentStart', agent_id: 'agenttwo2', agent_type: 'general-purpose', transcript_path: path.join(transcriptDir, 's1.jsonl') });
+  for (const [call, agentId] of [['t1', 'agentone1'], ['t2', 'agenttwo2']]) {
+    fire({ hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_use_id: call, tool_input: { description: `review ${call}`, subagent_type: 'general-purpose', model: 'sonnet' } });
+    fire({ hook_event_name: 'SubagentStart', agent_id: agentId, agent_type: 'general-purpose' });
+  }
   fire({ hook_event_name: 'PostToolUse', tool_name: 'TaskStop', tool_use_id: 't3', tool_input: { task_id: 'agentone1' }, tool_response: { message: 'Successfully stopped task' } });
-  const rows = () => Object.values(readJson(path.join(project.stateDir, 'agents.json')));
-  assert.equal(rows().find((r) => r.agentId === 'agentone1').status, 'stopped');
-  const two = rows().find((r) => r.agentId === 'agenttwo2');
-  assert.equal(two.status, 'working');
-  assert.equal(two.transcript, path.join(transcriptDir, 's1', 'subagents', 'agent-agenttwo2.jsonl'));
-
-  // its transcript ends with the harness's interrupt line and has been still for a while: the sweep closes it
-  const { closeEndedAgents } = require(path.join(MONITOR_DIR, 'lib', 'ended-agents'));
-  fs.mkdirSync(path.dirname(two.transcript), { recursive: true });
-  fs.writeFileSync(two.transcript, `${JSON.stringify({ type: 'user', message: { content: [{ type: 'text', text: '[Request interrupted by user]' }] } })}\n`);
-  assert.deepEqual(closeEndedAgents({ stateDir: project.stateDir, root: project.root }), [], 'too fresh to tell');
-  const later = Date.now() + 10 * 60 * 1000;
-  assert.deepEqual(closeEndedAgents({ stateDir: project.stateDir, root: project.root, now: later }), [two.id]);
-  assert.equal(rows().find((r) => r.agentId === 'agenttwo2').status, 'stopped');
+  const rows = Object.values(readJson(path.join(project.stateDir, 'agents.json')));
+  assert.deepEqual(rows.map((row) => [row.agentId, row.status]), [['agentone1', 'stopped'], ['agenttwo2', 'working']]);
 });
 
 test('a deploy record, or an agent started after its task merged, is not shown as finished by that merge', async (t) => {

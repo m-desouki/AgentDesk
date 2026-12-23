@@ -4,6 +4,7 @@
 const fs = require('fs');
 const path = require('path');
 const { updateJson } = require('./safe-write');
+const { appendStateText, readStateTextOr } = require('./state-file');
 
 const DAY_MS = 86400000;
 const DETAILS_KEEP_DAYS = 60;
@@ -20,7 +21,7 @@ const pruneDetails = (file, archiveFile, finished, { now = Date.now(), keepDays 
     if (!moved.length) return;
     // archived first: a crash between the two steps leaves a copy in both places, never none
     fs.mkdirSync(path.dirname(archiveFile), { recursive: true });
-    fs.appendFileSync(archiveFile, moved.map(([id, entry]) => `${JSON.stringify({ id, prunedAt: new Date(now).toISOString(), entry })}\n`).join(''));
+    appendStateText(archiveFile, moved.map(([id, entry]) => `${JSON.stringify({ id, prunedAt: new Date(now).toISOString(), entry })}\n`).join(''));
     for (const [id] of moved) { delete details[id]; ids.push(id); }
   });
   return ids;
@@ -45,8 +46,7 @@ const openCards = (state) => {
 // A card reopened after its explanation moved to the archive: the newest archived copy goes back into details.json (the archive
 // keeps its line). Returns the ids restored. An entry already in details.json is never overwritten.
 const restoreDetails = (file, archiveFile, open) => {
-  let text;
-  try { text = fs.readFileSync(archiveFile, 'utf8'); } catch { return []; }
+  const text = readStateTextOr(archiveFile, '');
   const latest = new Map();
   for (const line of text.split('\n')) {
     if (!line.trim()) continue;

@@ -39,6 +39,36 @@ const alsoTasksIn = (description) => {
   return [...new Set(bound)].filter((id) => id !== idOf(found[0][0])).slice(0, MAX_ALSO);
 };
 
+// The one task a message gives a finished agent that it wakes, or ''. Its summary decides; when that names no task, the first line of the
+// message does. Only one id, by itself (not in quotes, a quoted line, a path or a branch name), that the line gives in so many words:
+// at its start ("TASK-5: ...", "for TASK-5: ..."), after "recorded as", or in a line that starts "Next task:", right there or in
+// parentheses. Never in a question. A mention anywhere else keeps the row on its task, and so does any doubt.
+const NAMED_TASK = /(?<![\w/.-])TASK-\d+(?:\.\d+)*(?![\w/-]|\.\d)/gi;
+const QUOTED = /`[^`]*(?:`|$)|"[^"]*(?:"|$)|“[^”]*(?:”|$)|«[^»]*(?:»|$)/g;
+const MORE_NUMBERS = /^\s*(?:[,\u060c&+/-]|\.\.|and\b|to\b)\s*#?\d/i; // "TASK-3, 4 and 5"
+const MAX_LINE = 1000;
+const lineOf = (text) => (typeof text === 'string' ? text.split('\n').find((line) => line.trim()) || '' : '').slice(0, MAX_LINE).trim();
+const isGiven = (text, before, after) => {
+  if (WORDS.taskIsAsked.test(text) || WORDS.taskIsAsked.test(after.trim().slice(0, 1)) || WORDS.taskIsState.test(after) || MORE_NUMBERS.test(after)) return false;
+  if (!before || WORDS.taskRecordedAs.test(before)) return true;
+  if (WORDS.taskFor.test(before)) return /^\s*:/.test(after);
+  const announced = WORDS.taskAnnounced.exec(before);
+  return Boolean(announced) && (/^[\s:-]*$/.test(before.slice(announced[0].length)) || before.endsWith('('));
+};
+
+const taskGivenIn = ({ summary, message } = {}) => {
+  for (const line of [lineOf(summary), lineOf(message)]) {
+    if (/^(?:[>|<]|```|~~~)/.test(line)) continue;
+    const text = line.replace(QUOTED, ' ').replace(/\s+/g, ' ');
+    const found = [...text.matchAll(NAMED_TASK)];
+    if (!found.length) continue;
+    const [{ 0: id, index }] = found;
+    const before = text.slice(0, index); const after = text.slice(index + id.length);
+    return new Set(found.map((one) => idOf(one[0]))).size === 1 && isGiven(text, before, after) ? idOf(id) : '';
+  }
+  return '';
+};
+
 const rowOfAgent = (agents, agentId) => (agentId ? Object.values(agents).find((row) => row && row.agentId === agentId) || null : null);
 
 // Is the agent that started this row still at work? isGone(row): a "working" row the caller treats as ended.
@@ -59,4 +89,4 @@ const liveView = (agents, { isDone = () => false, isGone } = {}) => Object.fromE
   return [key, { ...row, task: open[0], alsoTasks: tasksOf(row).filter((id) => id !== open[0]) }];
 }));
 
-module.exports = { tasksOf, alsoTasksOf, worksOn, alsoTasksIn, rowOfAgent, liveView };
+module.exports = { tasksOf, alsoTasksOf, worksOn, alsoTasksIn, taskGivenIn, rowOfAgent, liveView };

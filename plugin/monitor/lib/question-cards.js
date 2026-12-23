@@ -8,6 +8,7 @@
 //     card was opened or changed in the last RECENT_CARD_HOURS hours (the card was made in an earlier turn).
 const fs = require('fs');
 const path = require('path');
+const { readStateJsonOr } = require('./state-file');
 const { isClosedStatus } = require('./decisions');
 const { parseFrontmatter, fieldOf } = require('./frontmatter');
 const { trackerIdsOf } = require('./tracker-ids');
@@ -42,7 +43,7 @@ const sameQuestion = (one, other) => {
 };
 
 const mtimeMs = (file) => { try { return fs.statSync(file).mtimeMs; } catch { return 0; } };
-const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
+const readJson = (file) => readStateJsonOr(file, null);
 
 // The explanation saved for a card (details.json): its summary, option labels and recommendation.
 const detailsTextOf = (details, id) => {

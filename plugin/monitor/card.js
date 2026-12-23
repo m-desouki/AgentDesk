@@ -20,6 +20,7 @@
 //        An unknown id and a request that is already closed are refused too (repeating the same closing status is fine).
 const fs = require('fs');
 const path = require('path');
+const { isRefused, readStateJsonOr, readStateText } = require('./lib/state-file');
 const { execFileSync } = require('child_process');
 const { updateJson } = require('./lib/safe-write');
 const { closeRequest, RequestError, CLOSING_STATUSES, withLeftOverNote } = require('./lib/requests');
@@ -130,10 +131,10 @@ const startSuggestion = (input) => {
 // Returns what to add to the note; a decision that is already closed, in any words, is left as it is.
 // One that was opened again after this click was applied stays open (lib/decisions.js tells the two apart).
 const savedRequests = () => {
-  try { return latestRequests(fs.readFileSync(stateFile('requests.jsonl'), 'utf8')); }
+  try { return latestRequests(readStateText(stateFile('requests.jsonl'))); }
   catch (e) { if (e.code === 'ENOENT') return []; throw e; }
 };
-const readDetails = () => { try { return JSON.parse(fs.readFileSync(stateFile('details.json'), 'utf8')) || {}; } catch { return {}; } };
+const readDetails = () => readStateJsonOr(stateFile('details.json'), null) || {};
 const settleDecisionOf = (requestId) => {
   const request = savedRequests().find((row) => row.id === requestId);
   if (!request || request.type !== 'decide' || !DECISION_ID.test(String(request.target)) || !['accepted', 'rejected'].includes(request.choice)) return '';
@@ -268,7 +269,7 @@ const main = () => {
 
 try { main(); }
 catch (e) {
-  if (!(e instanceof CardInputError)) throw e;
+  if (!(e instanceof CardInputError) && !isRefused(e)) throw e;
   console.error(`card: ${e.message}`);
   process.exit(e instanceof CardUsageError ? 2 : 1);
 }

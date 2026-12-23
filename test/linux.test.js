@@ -178,7 +178,7 @@ test('stop and restart fail, and say why, when ps is missing or blocked; the ser
   try {
     assert.equal(runScript(project, 'control.js', ['start']).status, 0);
     const before = readJson(path.join(project.stateDir, 'run', 'server.json')).pid;
-    const cases = [[pathWith(['git']), /`ps` is not installed/], [pathWith(['git'], { ps: 'echo "ps: Operation not permitted" >&2; exit 1' }), /a sandbox hides them, so ask the user to approve running this command outside the sandbox/]];
+    const cases = [[pathWith(['git']), /`ps` is not installed/], [pathWith(['git'], { ps: 'echo "ps: Operation not permitted" >&2; exit 1' }), /a sandbox hides them, so run this command outside the sandbox, and tell the user which command and why/]];
     for (const [PATH, why] of cases) {
       for (const verb of ['stop', 'restart']) {
         const out = runScript(project, 'control.js', [verb], { env: { PATH } });

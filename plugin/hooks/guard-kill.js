@@ -19,7 +19,7 @@ const logLine = (config, file, line) => {
   try {
     const logsDir = path.join(config.stateDir, 'logs');
     fs.mkdirSync(logsDir, { recursive: true });
-    fs.appendFileSync(path.join(logsDir, file), `${new Date().toISOString()} ${line}\n`);
+    require('../monitor/lib/state-file').appendStateText(path.join(logsDir, file), `${new Date().toISOString()} ${line}\n`);
   } catch { /* nowhere left to report; the session must go on */ }
 };
 

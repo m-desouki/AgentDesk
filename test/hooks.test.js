@@ -2,14 +2,24 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
 const { PLUGIN_DIR, makeProject, runScript, projectEnv, readJson } = require('./helpers');
 
 const HOOK = path.join(PLUGIN_DIR, 'hooks', 'record-agent.js');
+// A hook that did not end was stopped by runScript's time limit. How far it got is seen in what it left: no hook-launches.json, it was still
+// reading its input or the config; a .lock or .tmp file, it was in a write; an answer on stdout, it was done and did not exit.
+const stuckText = (project, event, { status, signal, stdout, stderr }) => {
+  let files = [];
+  try { files = fs.readdirSync(project.stateDir, { recursive: true }).map(String); } catch { /* it made none */ }
+  let log = '';
+  try { log = fs.readFileSync(path.join(project.stateDir, 'logs', 'hooks.log'), 'utf8').slice(-2000); } catch { /* none */ }
+  return `a hook always exits 0: ${JSON.stringify({ event: event.hook_event_name, id: event.tool_use_id || event.agent_id, bytes: JSON.stringify(event).length, status, signal, answered: stdout.length, stderr: stderr.slice(-2000), files, log, load: os.loadavg() })}`;
+};
 const fire = (project, event, { env = {}, cwd } = {}) => {
   const result = runScript(project, HOOK, [], { input: JSON.stringify({ session_id: 's1', cwd: cwd || project.root, ...event }), env: { CLAUDE_PROJECT_DIR: project.root, ...env }, cwd: cwd || project.root });
-  assert.equal(result.status, 0, 'a hook always exits 0');
+  assert.equal(result.status, 0, result.status === 0 ? '' : stuckText(project, event, result));
   return result;
 };
 const agentsOf = (project) => readJson(path.join(project.stateDir, 'agents.json'));
@@ -26,7 +36,7 @@ test('a launch, start and stop become one row with the task, role and model', ()
   assert.deepEqual([rows[0].task, rows[0].status, rows[0].role, rows[0].model], ['TASK-12', 'working', 'executor', 'sonnet']);
   fire(project, stop('agent-aaaaaa1', 'all done'));
   rows = Object.values(agentsOf(project));
-  assert.deepEqual([rows[0].status, rows[0].lastMessage], ['done', 'all done']);
+  assert.deepEqual([rows[0].status, 'lastMessage' in rows[0]], ['done', false]);
 });
 
 test('a stop whose start was never seen gets a bare row and does not take another agent\'s waiting launch', () => {
@@ -65,7 +75,7 @@ test('the agent prompt is not stored, only the task id found in it; secrets in t
   fire(project, stop('agent-secret1', 'done, token=abc123 worked'));
   const [row] = Object.values(agentsOf(project));
   assert.equal(row.task, 'TASK-77');
-  assert.equal(row.lastMessage, 'done, token=*** worked');
+  assert.doesNotMatch(JSON.stringify(row), /worked|abc123/, 'nothing of what the agent said is kept');
 });
 
 test('0.2.1: the task comes from the description, or an explicit "Task: TASK-n" line in the prompt; an id named as context binds nothing', () => {
@@ -136,13 +146,13 @@ test('R1: a finished agent resumed with SendMessage goes back to working in its 
   assert.deepEqual(Object.keys(rows), [first.id], 'no second row');
   let row = rows[first.id];
   assert.deepEqual([row.status, row.task, row.role, row.model, row.note, row.resumes], ['working', 'TASK-12', 'executor', 'sonnet', 'TASK-12 build the thing', 1]);
-  assert.ok(!('endedAt' in row) && !('lastMessage' in row), 'the last run\'s end is cleared');
+  assert.ok(!('endedAt' in row), 'the last run\'s end is cleared');
   assert.ok(row.startedAt >= first.endedAt, 'the new run\'s clock starts at the resume');
   fire(project, stop('agent-aaaaaa1', 'second report'));
   rows = agentsOf(project);
   row = rows[first.id];
   assert.equal(Object.keys(rows).length, 1);
-  assert.deepEqual([row.status, row.lastMessage, row.task], ['done', 'second report', 'TASK-12']);
+  assert.deepEqual([row.status, row.task], ['done', 'TASK-12']);
   assert.ok(row.endedAt);
 });
 
@@ -173,7 +183,7 @@ test('a resumed agent does not keep the progress and the step of its last run', 
 
 // The payloads of Claude Code 2.1.354 for an agent whose model answered with an API error: no SubagentStop comes.
 const apiError = (agentId) => ({ hook_event_name: 'StopFailure', ...(agentId ? { agent_id: agentId, agent_type: 'general-purpose' } : {}), error: 'unknown', last_assistant_message: 'API Error: 400 scripted failure' });
-test('an API error ends an agent: its row is failed with the error, works again when it is continued, and the main session\'s own error touches no row', () => {
+test('an API error ends an agent: its row is failed, works again when it is continued, and the main session\'s own error touches no row', () => {
   const project = makeProject();
   fire(project, start('agent-aaaaaa1'));
   fire(project, start('agent-bbbbbb2'));
@@ -181,12 +191,112 @@ test('an API error ends an agent: its row is failed with the error, works again 
   assert.deepEqual(Object.values(agentsOf(project)).map((row) => row.status), ['working', 'working']);
   fire(project, apiError('agent-aaaaaa1'));
   const byAgent = () => Object.fromEntries(Object.values(agentsOf(project)).map((row) => [row.agentId, row]));
-  assert.deepEqual([byAgent()['agent-aaaaaa1'].status, byAgent()['agent-aaaaaa1'].lastMessage], ['failed', 'API Error: 400 scripted failure']);
+  assert.equal(byAgent()['agent-aaaaaa1'].status, 'failed');
   assert.equal(byAgent()['agent-bbbbbb2'].status, 'working');
   fire(project, start('agent-aaaaaa1'));
   assert.equal(byAgent()['agent-aaaaaa1'].status, 'working');
   const hooks = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'plugin', 'hooks', 'hooks.json'), 'utf8')).hooks;
   assert.match(JSON.stringify(hooks.StopFailure), /record-agent\.js/);
+});
+
+// A finished agent continued for another task.
+const continued = (agentId, summary, message = 'one more thing') => ({ ...sendMessage(agentId, resumed(agentId)), tool_input: { to: agentId, summary, message } });
+for (const startFirst of [false, true]) {
+  test(`R7: a message that gives a finished agent another task gets a row under it, and the finished row stays as it was (${startFirst ? 'the start' : 'the answer'} comes first)`, () => {
+    const project = makeProject();
+    const first = finishedAgent(project);
+    const signals = [continued('agent-aaaaaa1', 'Next task: the sign-in page (TASK-8)'), start('agent-aaaaaa1')];
+    for (const signal of startFirst ? signals.reverse() : signals) fire(project, signal);
+    let rows = agentsOf(project);
+    assert.equal(Object.keys(rows).length, 2);
+    const { agentId, rowKey, ...ended } = first;
+    const { continuedAs, ...past } = rows[first.id];
+    assert.deepEqual(past, ended, 'the past is not touched');
+    const row = rows[continuedAs];
+    assert.deepEqual([row.id, row.task, row.status, row.note, row.role, row.model, row.agentId, row.rowKey, row.resumes, row.beforeResume], [continuedAs, 'TASK-8', 'working', 'Next task: the sign-in page (TASK-8)', first.role, first.model, agentId, rowKey, 1, undefined]);
+    // what follows belongs to the new row, and a return to the first task is a third one
+    fire(project, stop('agent-aaaaaa1', 'second report'));
+    rows = agentsOf(project);
+    assert.deepEqual([rows[first.id].endedAt, rows[continuedAs].status], [first.endedAt, 'done']);
+    fire(project, continued('agent-aaaaaa1', 'TASK-12: one more fix'));
+    rows = agentsOf(project);
+    assert.deepEqual(Object.values(rows).map((entry) => [entry.task, entry.status]), [['TASK-12', 'done'], ['TASK-8', 'done'], ['TASK-12', 'working']]);
+    assert.deepEqual(Object.values(rows).filter((entry) => entry.agentId).length, 1, 'one row holds the agent');
+  });
+}
+
+test('R8: a message that names its own task, several, or none keeps the row, whichever signal comes first; a queued one and one for a working agent too', () => {
+  for (const summary of ['TASK-12: go on', 'Fix TASK-8 and TASK-9', 'One more thing', '']) for (const startFirst of [false, true]) {
+    const project = makeProject();
+    const first = finishedAgent(project);
+    const signals = [continued('agent-aaaaaa1', summary), start('agent-aaaaaa1')];
+    for (const signal of startFirst ? signals.reverse() : signals) fire(project, signal);
+    const rows = agentsOf(project);
+    assert.deepEqual(Object.values(rows).map((row) => [row.id, row.task, row.status, row.note, row.beforeResume]), [[first.id, 'TASK-12', 'working', first.note, undefined]], summary);
+  }
+  const project = makeProject();
+  const first = finishedAgent(project);
+  fire(project, { ...continued('agent-aaaaaa1', 'TASK-8 next'), tool_response: { success: true, message: 'Message queued for delivery' } });
+  assert.deepEqual(agentsOf(project), { [first.id]: first });
+  fire(project, start('agent-aaaaaa1'));
+  const file = path.join(project.stateDir, 'agents.json');
+  fs.writeFileSync(file, JSON.stringify({ [first.id]: { ...agentsOf(project)[first.id], resumedAt: new Date(Date.now() - 3600000).toISOString() } }));
+  fire(project, continued('agent-aaaaaa1', 'TASK-8 next'));
+  assert.deepEqual(Object.values(agentsOf(project)).map((row) => [row.task, row.status]), [['TASK-12', 'working']], 'a run that is long under way is not split');
+});
+
+test('R9: which task a message gives', () => {
+  const { taskGivenIn } = require('../plugin/monitor/lib/agent-tasks');
+  const given = (summary, message) => taskGivenIn({ summary, message });
+  for (const [summary, message, expected] of [
+    ['Next task: the sign-in page (TASK-9)', 'After TASK-3, go on', 'TASK-9'],
+    ['task-7.2 review', '', 'TASK-7.2'],
+    ['Second round', 'Good. Second round, recorded as TASK-9 (use --task TASK-9).', 'TASK-9'],
+    ['', '\n\nTask: TASK-5\nTASK-6 waits for it', 'TASK-5'],
+    [undefined, 'Go on with TASK-5.', ''],
+    ['Re: your question about TASK-5', '', ''],
+    ['Review of TASK-12', '', ''],
+    ['TASK-5?', '', ''],
+    ['', 'TASK-5 or the other one?', ''],
+    ['for TASK-9 too', '', ''],
+    ['Next task: like the page of TASK-3', '', ''],
+    ['For TASK-9: the sign-in page', '', 'TASK-9'],
+    ['Next task: TASK-9', '', 'TASK-9'],
+    ['TASK-9 the sign-in page', '', 'TASK-9'],
+    ['المهمة التالية: TASK-9', '', 'TASK-9'],
+    ['مهمة جديدة: صفحة الدخول (TASK-9)', '', 'TASK-9'],
+    ['لـ TASK-9: صفحة الدخول', '', 'TASK-9'],
+    ['الجولة التالية تسجل باسم TASK-9', '', 'TASK-9'],
+    ['رد على سؤالك عن TASK-5', '', ''],
+    ['Fix TASK-1 and TASK-2', 'TASK-3 now', ''],
+    ['TASK-1, 2 and 3', '', ''],
+    ['Go on after TASK-2', '', ''],
+    ['Go on', 'TASK-3 is done, so go on', ''],
+    ['Go on', 'Good work on TASK-3. Now the page', ''],
+    ['Go on', 'أحسنت في TASK-3، والآن الصفحة', ''],
+    ['The owner wrote "do TASK-4"', '', ''],
+    ['Go on', 'They said «TASK-4 first', ''],
+    ['Go on', '> TASK-4 is broken', ''],
+    ['Go on', '```\nTASK-4', ''],
+    ['Go on', '<report>TASK-4</report>', ''],
+    ['Merge task/TASK-4 and task-5-fix', 'in worktrees/task-6/', ''],
+    ['Go on', 'First the page.\nTASK-4 too', ''],
+    ['decision-4 and DRAFT-3', '', ''],
+    ['', { type: 'shutdown_request', text: 'TASK-4' }, ''],
+  ]) assert.equal(given(summary, message), expected, JSON.stringify([summary, message]));
+  assert.equal(taskGivenIn(), '');
+  const began = Date.now();
+  for (const filler of [' ', '"', '`', 'good ', 'TASK-1.1']) given(filler.repeat(200000), `TASK-4${filler.repeat(200000)}`);
+  assert.ok(Date.now() - began < 1000);
+});
+
+test('R10: a message cannot open a row for a task the backlog does not have; a task it has, open or finished, can', () => {
+  for (const [summary, expected] of [['TASK-9: the sign-in page', 'TASK-12'], ['TASK-7: the sign-in page', 'TASK-7'], ['TASK-8: the sign-in page', 'TASK-8']]) {
+    const project = makeProject({ files: { 'backlog/tasks/task-12 - A.md': 'a', 'backlog/tasks/task-7 - B.md': 'b', 'backlog/completed/task-008 - C.md': 'c' } });
+    finishedAgent(project);
+    fire(project, continued('agent-aaaaaa1', summary));
+    assert.deepEqual(Object.values(agentsOf(project)).filter((row) => row.status === 'working').map((row) => row.task), [expected], summary);
+  }
 });
 
 test('R2: each signal alone is enough: the SendMessage answer (object, JSON text or text blocks), or the second SubagentStart', () => {
@@ -207,12 +317,12 @@ test('R2: each signal alone is enough: the SendMessage answer (object, JSON text
 test('R3: a resumed agent\'s start does not take the launch waiting for a new agent', () => {
   const project = makeProject();
   finishedAgent(project);
-  fire(project, launch('tool-2', 'TASK-34 the next job'));
+  fire(project, launch('tool-2', 'TASK-8 the next job'));
   fire(project, start('agent-aaaaaa1'));
   fire(project, start('agent-bbbbbb2'));
   const rows = Object.values(agentsOf(project));
   assert.equal(rows.length, 2);
-  assert.deepEqual(rows.map((row) => [row.agentId, row.task, row.status]).sort(), [['agent-aaaaaa1', 'TASK-12', 'working'], ['agent-bbbbbb2', 'TASK-34', 'working']]);
+  assert.deepEqual(rows.map((row) => [row.agentId, row.task, row.status]).sort(), [['agent-aaaaaa1', 'TASK-12', 'working'], ['agent-bbbbbb2', 'TASK-8', 'working']]);
 });
 
 test('R4: a message queued for a running agent, or sent to an agent the monitor does not know, changes nothing', () => {
@@ -262,7 +372,7 @@ test('R7: side work resumed again and again settles as done after every stop: st
     fire(project, start(SIDE_AGENT));
     const working = rowNow();
     assert.deepEqual([working.status, working.resumes], ['working', index + 1], `resume ${index + 1}: back to working, counted once`);
-    assert.ok(!('endedAt' in working) && !('lastMessage' in working), 'a working row carries no end from the run before');
+    assert.ok(!('endedAt' in working), 'a working row carries no end from the run before');
     assert.ok(working.startedAt >= last.endedAt && working.updatedAt >= last.endedAt, 'the new run starts after the last one ended');
     // an agent that hands its report back through a tool ends with no last message: the stop still settles the row
     fire(project, stop(SIDE_AGENT, index === 1 ? '' : `report ${index + 2}`));
@@ -287,7 +397,7 @@ test('R8: messages queued for a running agent do not count as resumes, and its o
   assert.deepEqual([row.status, row.resumes], ['working', undefined]);
   fire(project, stop(SIDE_AGENT, 'all six notes done'));
   [row] = Object.values(agentsOf(project));
-  assert.deepEqual([row.status, row.lastMessage], ['done', 'all six notes done']);
+  assert.deepEqual([row.status, row.resumes], ['done', undefined]);
   assert.ok(row.endedAt);
 });
 
@@ -352,66 +462,35 @@ test('40 hook events at once: every row is written, none lost', async () => {
   assert.equal(fs.existsSync(path.join(project.stateDir, 'logs', 'hooks.log')), false, 'no failure was logged');
 });
 
-// A transcript as the harness writes it: one JSON object per line; an assistant turn names its model.
-const writeTranscript = (project, name, lines) => {
-  const file = path.join(project.root, name);
-  fs.writeFileSync(file, `${lines.map((line) => JSON.stringify(line)).join('\n')}\n`);
-  return file;
-};
-const turn = (model, extra = {}) => ({ type: 'assistant', isSidechain: false, message: { role: 'assistant', model, content: [] }, ...extra });
 const launchWith = (id, input, extra = {}) => ({ hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_use_id: id, tool_input: { description: `job ${id}`, prompt: 'do it', ...input }, ...extra });
 const startOf = (agentId, agentType = 'general-purpose') => ({ hook_event_name: 'SubagentStart', agent_id: agentId, agent_type: agentType });
 const rowOf = (project, agentId) => Object.values(agentsOf(project)).find((row) => row.agentId === agentId);
 
-test('MD1: a launch that names no model is recorded with the session\'s own model, read from the end of its transcript', () => {
+test('MD1: a launch is recorded with the model it names, and with none when it names none: the event\'s own model is the session\'s', () => {
   const project = makeProject();
-  const transcript = writeTranscript(project, 'session.jsonl', [
-    turn('claude-sonnet-5'),
-    { type: 'user', message: { role: 'user', content: 'go' } },
-    turn('claude-opus-5-5'),
-    // newer lines that must not be taken for the session's model: a subagent's turn, a synthetic turn, the launch's own input
-    turn('claude-haiku-5', { isSidechain: true }),
-    turn('<synthetic>'),
-    { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', content: '{"type":"assistant","message":{"model":"claude-haiku-5"}}' }] } },
-    'a line cut in the middle {"type":"assistant"',
-  ]);
-  fire(project, launchWith('tool-inherit', { subagent_type: 'general-purpose' }, { transcript_path: transcript }));
-  fire(project, startOf('agent-inherit1'));
-  assert.equal(rowOf(project, 'agent-inherit1').model, 'opus', 'the newest real turn of the session itself');
-
-  fire(project, launchWith('tool-word', { subagent_type: 'general-purpose', model: 'inherit' }, { transcript_path: transcript }));
-  fire(project, startOf('agent-word0001'));
-  assert.equal(rowOf(project, 'agent-word0001').model, 'opus', '"inherit" is not a model: the session\'s is used');
-
-  fire(project, launchWith('tool-asked', { subagent_type: 'general-purpose', model: 'claude-fable-5-2' }, { transcript_path: transcript }));
-  fire(project, startOf('agent-asked001'));
-  assert.equal(rowOf(project, 'agent-asked001').model, 'fable', 'a model named in the call wins, full id or short name');
-
-  fire(project, launchWith('tool-fork', { subagent_type: 'fork', model: 'haiku' }, { transcript_path: transcript }));
-  fire(project, startOf('agent-fork0001', 'fork'));
-  assert.equal(rowOf(project, 'agent-fork0001').model, 'opus', 'a fork always runs on its parent\'s model');
+  const cases = [
+    ['inherit1', { subagent_type: 'general-purpose' }, undefined], ['word0001', { subagent_type: 'general-purpose', model: 'inherit' }, undefined],
+    ['asked001', { subagent_type: 'general-purpose', model: 'claude-fable-5-2' }, 'fable'], ['typed001', { subagent_type: 'fast-worker' }, undefined],
+    ['fork0001', { subagent_type: 'fork', model: 'haiku' }, undefined], // a fork runs on its parent's model whatever it is given
+  ];
+  for (const [name, input, expected] of cases) {
+    fire(project, launchWith(`tool-${name}`, input, { model: 'claude-opus-5-6' }));
+    fire(project, startOf(`agent-${name}`, input.subagent_type));
+    assert.equal(rowOf(project, `agent-${name}`).model, expected, name);
+  }
 });
 
-test('MD2: an agent type that may set its own model is not guessed at the launch; its stop names the model it really ran on', () => {
+test('MD2: the stop of an agent names the model it really ran on; an older version names none, and nothing is guessed', () => {
   const project = makeProject();
-  const session = writeTranscript(project, 'session.jsonl', [turn('claude-opus-5-5')]);
-  fire(project, launchWith('tool-typed', { subagent_type: 'fast-worker' }, { transcript_path: session }));
+  const stopOf = (agentId, extra) => ({ hook_event_name: 'SubagentStop', agent_id: agentId, agent_type: 'fast-worker', last_assistant_message: 'done', ...extra });
+  fire(project, launchWith('tool-typed', { subagent_type: 'fast-worker', model: 'opus' }));
   fire(project, startOf('agent-typed001', 'fast-worker'));
-  assert.equal('model' in rowOf(project, 'agent-typed001'), false, 'not the session\'s model: the type\'s definition may name another');
-  const own = writeTranscript(project, 'agent-typed001.jsonl', [turn('claude-haiku-5', { isSidechain: true })]);
-  fire(project, { hook_event_name: 'SubagentStop', agent_id: 'agent-typed001', agent_type: 'fast-worker', last_assistant_message: 'done', agent_transcript_path: own });
+  fire(project, stopOf('agent-typed001', { model: 'claude-haiku-5-5' }));
   assert.deepEqual([rowOf(project, 'agent-typed001').status, rowOf(project, 'agent-typed001').model], ['done', 'haiku']);
-
-  // no transcript at all (an older harness, a file that is gone): nothing is guessed and nothing breaks
-  fire(project, launchWith('tool-blind', { subagent_type: 'general-purpose' }, { transcript_path: path.join(project.root, 'missing.jsonl') }));
-  fire(project, startOf('agent-blind001'));
-  fire(project, { hook_event_name: 'SubagentStop', agent_id: 'agent-blind001', agent_type: 'general-purpose', last_assistant_message: '' });
+  fire(project, launchWith('tool-blind', { subagent_type: 'fast-worker' }));
+  fire(project, startOf('agent-blind001', 'fast-worker'));
+  fire(project, stopOf('agent-blind001'));
   assert.deepEqual([rowOf(project, 'agent-blind001').status, 'model' in rowOf(project, 'agent-blind001')], ['done', false]);
-
-  // a launch made by a subagent inherits that subagent's model, not the session's
-  fire(project, launchWith('tool-nested', { subagent_type: 'general-purpose' }, { transcript_path: session, agent_id: 'agent-typed001' }));
-  fire(project, startOf('agent-nested01'));
-  assert.equal('model' in rowOf(project, 'agent-nested01'), false);
 });
 
 test('MD3: the worktrees a brief names are kept as folder names (the folder need not exist yet), and nothing else of the prompt', () => {

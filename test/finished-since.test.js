@@ -48,12 +48,14 @@ test('agents, gates and deploys that ended after the message are listed, the new
 });
 
 test('a row the monitor closed late is listed, with the time it really ended', () => {
+  for (const endedBy of ['monitor-silent', 'transcript-silent']) { // the second one was written by older versions
   const agents = {
-    swept: { id: 'swept', role: 'executor', status: 'stopped', endedBy: 'transcript-silent', startedAt: at(-90), endedAt: at(-65), updatedAt: at(-40) },
+    swept: { id: 'swept', role: 'executor', status: 'stopped', endedBy, startedAt: at(-90), endedAt: at(-65), updatedAt: at(-40) },
     edited: { id: 'edited', role: 'executor', status: 'done', startedAt: at(-90), endedAt: at(-65), updatedAt: at(-40) },
   };
   const { items } = finishedSince({ seen: { at: at(-60) }, agents, now: NOW });
   assert.deepEqual(items.map((item) => [item.id, item.at, item.endedAt, item.ms]), [['swept', at(-40), at(-65), 25 * 60000]]);
+  }
 });
 
 test('one run is listed once: a deploy seen by the hook, a gate with its job row; a job that died before its result stays', () => {

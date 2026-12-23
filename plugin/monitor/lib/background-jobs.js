@@ -1,11 +1,12 @@
 // Long jobs the coordinator runs in a background shell (deploys, the MAIN gate, production scripts) as rows on the monitor.
 // PostToolUse(Bash, run_in_background) and PostToolUse(Monitor, command; 0.2.2) record the row the moment the job starts; the session hooks settle it when the
-// task notification for that shell shows up in the transcript (the notification itself cannot be hooked), and TaskStop
+// task notification for that shell reaches the session (lib/task-notes.js), or the job is no longer among what still runs, and TaskStop
 // closes it through the agent recorder (the row's agentId is the shell's task id).
 // Before this, such a job showed on the monitor only when the coordinator remembered to record it.
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const { readStateJson } = require('./state-file');
 const { updateJson, appendFeedLine } = require('./safe-write');
 const { redact } = require('./redact');
 const { translate } = require('./i18n-safe');
@@ -116,13 +117,14 @@ const recordJob = (config, event) => {
       ...(taskId ? { agentId: taskId } : {}), session: event.session_id || '',
       command: redact(String(input.command || '').replace(/\s+/g, ' ')).slice(0, 200),
       recordedBy: 'hook-job',
+      ...(event.agent_id ? { startedByAgent: true } : {}),
     };
   });
   if (created) feed(config, 'info', translate(config.language, 'jobs.feed.started', { title: job.title }), job.task);
   return id;
 };
 
-// The working job rows of this session whose shell has reported back in the transcript: done, failed or stopped.
+// The working job rows of this session whose shell has reported back: done, failed or stopped.
 const stepOf = (language, status, exitCode) => {
   if (status === 'done') return translate(language, 'jobs.step.done');
   if (status === 'stopped') return translate(language, 'jobs.step.stopped');
@@ -136,32 +138,32 @@ const feedTextOf = (language, status, title) => {
 
 // A row whose shell never reported back (the session ended first) is closed as stopped after STALE_JOB_MS.
 const STALE_JOB_MS = 12 * 3600 * 1000;
-const settleJobs = (config, sessionId, notifications = new Map(), nowMs = Date.now()) => {
+const settleJobs = (config, notifications = new Map(), nowMs = Date.now()) => {
   const settled = [];
   const now = new Date(nowMs).toISOString();
-  const due = (row) => isJobRow(row) && row.status === 'working' && (nowMs - Date.parse(row.startedAt || 0) > STALE_JOB_MS || (Boolean(row.agentId) && notifications.has(row.agentId)));
+  const isStale = (row) => row.status === 'working' && nowMs - Date.parse(row.startedAt || 0) > STALE_JOB_MS;
+  // a result names its job by an id of its own, so it counts whatever the session is called now (/clear gives it a new id), and it
+  // replaces "its result did not arrive"
+  const isReported = (row) => (row.status === 'working' || Boolean(row.noResult)) && Boolean(row.agentId) && notifications.has(row.agentId);
+  const due = (row) => isJobRow(row) && (isReported(row) || isStale(row));
   let current = {};
-  try { current = JSON.parse(fs.readFileSync(agentsFile(config), 'utf8')); } catch { return settled; }
+  try { current = readStateJson(agentsFile(config)); } catch { return settled; }
   if (!Object.values(current).some(due)) return settled; // nothing to close: no lock, no write
   updateJson(agentsFile(config), (agents) => {
     for (const row of Object.values(agents)) {
-      if (!isJobRow(row) || row.status !== 'working') continue;
-      if (nowMs - Date.parse(row.startedAt || 0) > STALE_JOB_MS) {
+      if (!isJobRow(row)) continue;
+      if (!isReported(row)) {
+        if (!isStale(row)) continue;
         Object.assign(row, { status: 'stopped', step: translate(config.language, 'jobs.step.noNews'), endedAt: now, updatedAt: now });
         settled.push({ id: row.id, status: 'stopped', title: row.note, task: row.task || '' });
         continue;
       }
-      if (!row.agentId || (sessionId && row.session && row.session !== sessionId)) continue;
       const note = notifications.get(row.agentId);
-      if (!note) continue;
       const failed = note.status === 'failed' || (note.exitCode !== null && note.exitCode !== 0);
       const status = note.status === 'killed' || note.status === 'stopped' ? 'stopped' : failed ? 'failed' : 'done';
       const step = stepOf(config.language, status, note.exitCode);
-      // (0.2.42) endedAt: when the shell reported (the notification's transcript entry), not this hook event, which can come
-      // much later; kept between the start and now. updatedAt stays now.
-      const reportedMs = Date.parse(note.at || '') || 0;
-      const endedAt = reportedMs && reportedMs <= nowMs ? new Date(Math.max(reportedMs, Date.parse(row.startedAt || 0) || 0)).toISOString() : now;
-      Object.assign(row, { status, step, endedAt, updatedAt: now });
+      delete row.noResult;
+      Object.assign(row, { status, step, endedAt: row.goneAt || now, updatedAt: now }); // goneAt: the end of a turn had shown before that it no longer ran
       settled.push({ id: row.id, status, title: row.note, task: row.task || '' });
     }
   });
@@ -177,7 +179,7 @@ const closeGateJobs = (config, gateId, passed, nowMs = Date.now()) => {
   const main = String(gateId).toUpperCase() === 'MAIN';
   const ofThisGate = (row) => isJobRow(row) && row.status === 'working' && (main ? row.jobKind === 'gate-main' : row.task === String(gateId).toUpperCase() && /^gate/.test(row.jobKind || ''));
   let current = {};
-  try { current = JSON.parse(fs.readFileSync(agentsFile(config), 'utf8')); } catch { return []; }
+  try { current = readStateJson(agentsFile(config)); } catch { return []; }
   if (!Object.values(current).some(ofThisGate)) return [];
   const closed = [];
   const now = new Date(nowMs).toISOString();
@@ -193,6 +195,32 @@ const closeGateJobs = (config, gateId, passed, nowMs = Date.now()) => {
   return closed;
 };
 
-const hasWorkingJobs = (agents, sessionId) => Object.values(agents || {}).some((row) => isJobRow(row) && row.status === 'working' && (!sessionId || !row.session || row.session === sessionId));
+const workingJobs = (agents, sessionId) => Object.values(agents || {}).filter((row) => isJobRow(row) && row.status === 'working' && (!sessionId || !row.session || row.session === sessionId));
 
-module.exports = { jobOf, recordJob, settleJobs, closeGateJobs, startsInBackground, taskIdOf, hasWorkingJobs, rowIdOf, STALE_JOB_MS };
+// Jobs that no longer run and whose result has not come. The result may still be on its way as the next prompt, so the first time only
+// notes when that was; at a later end of a turn the row is closed as ended with no known result, never as done.
+// Not told this way: a gate (it closes its own row, with its result) and a job an agent started (the session's
+// list may leave it out, and its result goes to the agent).
+const isResultExpected = (row) => !row.startedByAgent && !/^gate/.test(row.jobKind || '');
+const RESULT_WAIT_MS = 60 * 1000;
+const noteGoneJobs = (config, taskIds, nowMs = Date.now()) => {
+  const isGone = (row) => isJobRow(row) && row.status === 'working' && taskIds.includes(row.agentId) && isResultExpected(row)
+    && !(nowMs - Date.parse(row.goneAt || '') < RESULT_WAIT_MS);
+  let current = {};
+  try { current = readStateJson(agentsFile(config)); } catch { return []; }
+  if (!Object.values(current).some(isGone)) return [];
+  const closed = [];
+  const now = new Date(nowMs).toISOString();
+  updateJson(agentsFile(config), (agents) => {
+    for (const row of Object.values(agents)) {
+      if (!isGone(row)) continue;
+      if (!row.goneAt) { row.goneAt = now; continue; }
+      Object.assign(row, { status: 'stopped', noResult: true, step: translate(config.language, 'jobs.step.noResult'), endedAt: row.goneAt, updatedAt: now });
+      closed.push(row);
+    }
+  });
+  for (const row of closed) feed(config, 'warn', translate(config.language, 'jobs.feed.noResult', { title: row.note }), row.task || '');
+  return closed.map((row) => row.id);
+};
+
+module.exports = { jobOf, recordJob, settleJobs, noteGoneJobs, closeGateJobs, startsInBackground, taskIdOf, workingJobs, rowIdOf, STALE_JOB_MS };

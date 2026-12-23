@@ -1,112 +1,100 @@
-// A subagent's real last activity, from its own transcript. Every turn and every tool call or result the agent makes is a
-// line in that file, so its mtime moves while the agent works even when it never reports progress (such rows
-// used to show "working" long after the agent had stopped).
-// The server's sweep copies it into agents.json as `lastActivity` (plus `inTool` when a tool call in the transcript tail has
-// not answered yet), so the page and any stall watcher read one field instead of every agent's file.
+// A subagent's real last activity, from the trail its own tool calls leave (lib/agent-beat.js): it moves while the agent works even when it
+// never reports progress (such rows used to show "working" long after the agent had stopped).
+// The server's sweep copies it into agents.json as `lastActivity` (plus `inTool` while a tool call has not answered yet), so the page and
+// any stall watcher read one field instead of every agent's trail. The same pass takes over the model the agent's events name, ends
+// a wait for a background job when the agent works again, and reopens a row the monitor had closed when its agent gives a new sign.
 // Silent ("no updates", presumed gone: lib/agent-stall.js isPresumedGone):
-//   - an agent inside a tool call that never answered: quiet for UPDATE_QUIET_MS (a long test run or foreground sub-agent writes
+//   - an agent inside a tool call that never answered: quiet for UPDATE_QUIET_MS (a long test run or foreground sub-agent sends
 //     nothing until the tool answers);
-//   - a row with no transcript (recorded by hand): no updatedAt for UPDATE_QUIET_MS.
-// A row with a known transcript that is merely quiet is NOT silent any more: it stays working and wears the stall badge (amber at
-// half the stall limit, red past it, lib/agent-stall.js). A network cut ends a run with no SubagentStop and leaves a tool result as
-// the newest line: that row shows red from 30 min and the sweep closes it as stopped after 60 min (lib/ended-agents.js).
+//   - a row recorded by hand with no trail: no updatedAt for UPDATE_QUIET_MS;
+//   - a row the hooks recorded, with no sign of its agent yet: only after NO_SIGN_QUIET_MS. Its session may still run the hooks of an older
+//     version, which give none: nothing can be said of that agent, so it is not hidden.
+// A row with a trail that is merely quiet is NOT silent: it stays working and wears the stall badge (amber at half the stall limit, red
+// past it, lib/agent-stall.js), and the sweep closes it as stopped after 60 min (lib/ended-agents.js).
 const fs = require('fs');
 const path = require('path');
+const { readStateJson } = require('./state-file');
 const { updateJson } = require('./safe-write');
-const { transcriptOf } = require('./ended-agents');
+const { adoptBeat, readBeat, unask } = require('./agent-beat');
+const { isJob } = require('./job-host');
+const { modelNameOf } = require('./model-name');
 
-const ACTIVE_QUIET_MS = 12 * 60 * 1000; // longer than the longest foreground Bash call (10 min) between two transcript lines
+const ACTIVE_QUIET_MS = 12 * 60 * 1000; // longer than the longest foreground Bash call (10 min) between two events
 const UPDATE_QUIET_MS = 45 * 60 * 1000;
-const TAIL_BYTES = 16 * 1024;
+const NO_SIGN_QUIET_MS = 12 * 60 * 60 * 1000;
+const ADOPT_WITHIN_MS = 24 * 60 * 60 * 1000;
 
 const timeOf = (iso) => Date.parse(iso || '') || 0;
 const lastActivityMs = (agent) => Math.max(timeOf(agent.updatedAt), timeOf(agent.lastActivity));
-const quietLimitOf = (agent) => (agent.lastActivity && !agent.inTool ? ACTIVE_QUIET_MS : UPDATE_QUIET_MS);
+const quietLimitOf = (agent) => {
+  if (!agent.lastActivity) return agent.recordedBy === 'hook' ? NO_SIGN_QUIET_MS : UPDATE_QUIET_MS;
+  return agent.inTool ? UPDATE_QUIET_MS : ACTIVE_QUIET_MS;
+};
+// Recorded by the hooks of an older version (they kept the transcript's path) and with no sign since: its silence says nothing.
+const givesNoSign = (agent) => Boolean(agent.transcript) && !agent.lastActivity;
 const isSilent = (agent, now = Date.now()) => agent.status === 'working' && now - lastActivityMs(agent) > quietLimitOf(agent);
 
-// Lines the harness writes between a tool call and its answer (api requests, attachments, data-flow records): not messages.
-const NON_MESSAGE_TYPES = new Set(['api-request', 'api-request-blob', 'attachment', 'data-flow-records']);
+// Closed by the monitor on what it saw, not by an event that says the agent ended ("transcript-…": older versions): a later sign of
+// the agent is worth more. The verdict of a stop event, or of the coordinator, stays.
+const closedByMonitor = (agent) => Boolean(agent) && agent.status !== 'working' && /^(?:monitor|transcript)-/.test(agent.endedBy || '');
+const reopened = (agent) => { const { endedAt: _endedAt, endedBy: _endedBy, endReason: _endReason, ...row } = agent; return { ...row, status: 'working' }; };
 
-const blocksOf = (entry) => (entry && entry.message && Array.isArray(entry.message.content) ? entry.message.content.filter(Boolean) : []);
-
-// Reads the transcript's last TAIL_BYTES and returns its parsed lines (a first line cut by the read is dropped),
-// or null when the newest line cannot be parsed: a tool call longer than the tail is cut at its start.
-const tailEntriesOf = (file, size) => {
-  const fd = fs.openSync(file, 'r');
-  let text;
-  try {
-    const length = Math.min(size, TAIL_BYTES);
-    const buffer = Buffer.alloc(length);
-    fs.readSync(fd, buffer, 0, length, size - length);
-    text = buffer.toString('utf8');
-  } finally { fs.closeSync(fd); }
-  const lines = text.split('\n').filter((line) => line.trim());
-  const parsed = [];
-  for (let i = 0; i < lines.length; i++) {
-    try { parsed.push(JSON.parse(lines[i])); } catch { if (i === lines.length - 1) return null; /* else the first line, cut by the read */ }
-  }
-  return parsed;
+const isTool = (beat) => beat.last === '+' || beat.last === '-';
+// The row as its trail says it is now; the same object when nothing changes.
+const withBeat = (agent, beat) => {
+  if (closedByMonitor(agent)) return beat && beat.back ? withBeat(reopened(agent), beat) : agent;
+  if (agent.status !== 'working' || !beat) return agent;
+  const { lastActivity, inTool, waitingBackground, ...rest } = agent;
+  const isSign = beat.last !== '!' && beat.last !== 'x';
+  const at = !beat.proven ? '' : isSign || !lastActivity ? new Date(beat.at).toISOString() : lastActivity;
+  const model = modelNameOf(beat.model) || agent.model;
+  const next = { ...rest, ...(model ? { model } : {}), ...(waitingBackground && !isTool(beat) ? { waitingBackground } : {}), ...(at ? { lastActivity: at } : {}), ...(beat.proven && beat.inTool ? { inTool: true } : {}) };
+  const same = next.lastActivity === lastActivity && Boolean(next.inTool) === Boolean(inTool) && next.model === agent.model && next.waitingBackground === waitingBackground;
+  return same ? agent : next;
 };
 
-// True while some tool call in the tail has no answer after it. Parallel calls answer one by one, so the last line alone says
-// nothing: the open ids are tracked through the whole tail.
-const waitsOnTool = (entries) => {
-  if (entries === null) return true;
-  const open = new Set();
-  for (const entry of entries) {
-    if (!entry || NON_MESSAGE_TYPES.has(entry.type)) continue;
-    for (const block of blocksOf(entry)) {
-      if (entry.type === 'assistant' && block.type === 'tool_use') open.add(block.id);
-      else if (entry.type === 'user' && block.type === 'tool_result') open.delete(block.tool_use_id);
-    }
-  }
-  return open.size > 0;
-};
-
-// A failure for one row must not stop the sweep for the others; each file is reported once, not every sweep.
+// A failure for one row must not stop the sweep for the others; each is reported once, not every sweep.
 const reported = new Set();
-const reportOnce = (file, error) => {
-  const key = `${file}:${error.code || error.message}`;
-  if (reported.has(key)) return;
-  reported.add(key);
-  console.error(`agent activity: cannot read ${file}: ${error.code || error.message}`);
+const beatOf = (stateDir, agent) => {
+  try { return readBeat(stateDir, agent.agentId); }
+  catch (error) {
+    const key = `${agent.agentId}:${error.code || error.message}`;
+    if (!reported.has(key)) { reported.add(key); console.error(`agent activity: cannot read the trail of ${agent.id}: ${error.code || error.message}`); }
+    return null;
+  }
 };
 
-// { at, inTool } from the transcript, or null when there is none to read (not written yet, a row recorded by hand, or a read error).
-const transcriptActivityOf = (agent, root) => {
-  const file = transcriptOf(agent, root);
-  if (!file) return null;
-  let stat;
-  try { stat = fs.statSync(file); } catch (error) { if (error.code !== 'ENOENT') reportOnce(file, error); return null; }
-  let inTool = false;
-  try { inTool = waitsOnTool(tailEntriesOf(file, stat.size)); } catch { /* unreadable for a moment: the time alone still counts */ }
-  return { at: new Date(stat.mtimeMs).toISOString(), inTool };
-};
-
-const changed = (agent, activity) => activity.at !== agent.lastActivity || activity.inTool !== Boolean(agent.inTool);
-
-// Writes lastActivity / inTool for the working rows whose transcript moved; returns their ids. Locks only when something changed.
-const refreshActivity = ({ stateDir, root }) => {
+// Updates the rows from their trails; returns the ids it changed. Locks only when something changed. only: one agent's id.
+const refreshActivity = ({ stateDir, now = Date.now(), only = '' }) => {
   const file = path.join(stateDir, 'agents.json');
   let agents;
-  try { agents = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return []; }
-  const found = new Map();
-  for (const [id, agent] of Object.entries(agents)) {
-    if (!agent || agent.status !== 'working') continue;
-    const activity = transcriptActivityOf(agent, root);
-    if (activity && changed(agent, activity)) found.set(id, activity);
-  }
-  if (!found.size) return [];
+  try { agents = readStateJson(file); } catch { return []; }
+  const rows = Object.entries(agents).filter(([, agent]) => agent && agent.agentId && !isJob(agent) && (!only || agent.agentId === only) && (agent.status === 'working' || closedByMonitor(agent)));
+  const moved = rows.filter(([, agent]) => {
+    const beat = beatOf(stateDir, agent);
+    // no trail: its start was recorded by an older version, or by hand. From now on its events count.
+    if (!beat && agent.status === 'working' && now - timeOf(agent.startedAt) < ADOPT_WITHIN_MS) { try { adoptBeat(stateDir, agent.agentId); } catch { /* it stays without one */ } }
+    return withBeat(agent, beat) !== agent;
+  }).map(([id]) => id);
+  if (!moved.length) return [];
   const written = [];
   updateJson(file, (current) => {
-    for (const [id, activity] of found) {
-      if (!current[id] || current[id].status !== 'working') continue; // finished meanwhile
-      const { inTool: _inTool, ...rest } = current[id];
-      current[id] = { ...rest, lastActivity: activity.at, ...(activity.inTool ? { inTool: true } : {}) };
+    for (const id of moved) {
+      if (!current[id]) continue;
+      const next = withBeat(current[id], beatOf(stateDir, current[id])); // read again: the row or its trail may have moved meanwhile
+      if (next === current[id]) continue;
+      current[id] = next;
       written.push(id);
     }
   });
   return written;
 };
 
-module.exports = { refreshActivity, isSilent, lastActivityMs, transcriptActivityOf, ACTIVE_QUIET_MS, UPDATE_QUIET_MS };
+// An event of the agent itself reached node (.wake): its row is brought up to date at once, not at the next sweep.
+// A late failure of a call that ended with the agent changes nothing, and the next event is still waited for.
+const noteSeen = (stateDir, agentId) => {
+  if (readBeat(stateDir, agentId)?.last !== 'x') unask(stateDir, agentId, 'wake');
+  return refreshActivity({ stateDir, only: agentId });
+};
+
+module.exports = { refreshActivity, noteSeen, withBeat, closedByMonitor, reopened, beatOf, givesNoSign, isSilent, lastActivityMs, ACTIVE_QUIET_MS, UPDATE_QUIET_MS, NO_SIGN_QUIET_MS };
