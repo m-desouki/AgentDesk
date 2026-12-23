@@ -6,7 +6,8 @@
 // Same guard as the kill guard: only in a project that has .claude/monitor.json, only that project's gates (in a session bound to another
 // monitor: the gates of both). A hook must never break
 // or slow the session: on-bash.sh starts node only when the command text names one of the moves at all, a command without a git move
-// leaves before the config is read, and every failure is written to <state>/logs/hooks.log and lets the command through.
+// leaves before the config is read, and every failure in here is written to <state>/logs/hooks.log and lets the command through.
+// When node itself cannot run this file, on-bash.sh decides.
 // gate.checkoutGuard in the config: block (default), warn, off.
 const fs = require('fs');
 const path = require('path');

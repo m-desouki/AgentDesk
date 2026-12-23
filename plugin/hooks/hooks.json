@@ -9,8 +9,8 @@
       { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/session-guard.js\"", "timeout": 10 }] }
     ],
     "PreToolUse": [
-      { "hooks": [{ "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/on-agent-tool.sh\" start", "timeout": 10 }] },
-      { "matcher": "Agent|Task", "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/record-agent.js\"", "timeout": 10 }] },
+      { "hooks": [{ "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/on-agent-tool.sh\" start", "timeout": 10, "onFailure": "continue" }] },
+      { "matcher": "Agent|Task", "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/record-agent.js\"", "timeout": 10, "onFailure": "continue" }] },
       { "matcher": "Bash", "hooks": [{ "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/on-bash.sh\" kill", "timeout": 10 }] },
       { "matcher": "Bash", "hooks": [{ "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/on-bash.sh\" checkout", "timeout": 10 }] }
     ],

@@ -6,7 +6,7 @@ const net = require('net');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const { git, makeProject, runScript, startScript, tmpDir, waitFor } = require('./helpers');
-const { ownCheckouts, parseWorktreeList, gitTrouble, otherBacklog } = require('../plugin/monitor/lib/checkouts');
+const { ownCheckouts, parseWorktreeList, gitTrouble, otherBacklog, isRootOf } = require('../plugin/monitor/lib/checkouts');
 
 const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 const item = (id, title, extra = '') => `---\nid: ${id}\ntitle: ${title}\nstatus: To Do\ncreated_date: '2026-11-19 10:00'\n${extra}---\n\nbody\n`;
@@ -176,4 +176,15 @@ test('the name of the backlog folder is read fast from a hostile settings file, 
   assert.equal(look(), '');
   assert.ok(Date.now() - began < 1000);
   fs.rmSync(root, { recursive: true, force: true });
+});
+
+test('a server is this project\'s when it names the config\'s root, as written or by its real path; its own word is not followed through a link', () => {
+  const dir = fs.realpathSync(tmpDir());
+  const [shop, other, link] = ['shop', 'other', 'link'].map((name) => path.join(dir, name));
+  fs.mkdirSync(shop); fs.mkdirSync(other); fs.symlinkSync(shop, link);
+  for (const [answered, root] of [[shop, shop], [`${shop}/`, shop], [shop, link], [link, link]]) assert.equal(isRootOf(answered, root), true, `${answered} ${root}`);
+  // a server started through the link, which leads to another project by now, is not that other project's
+  fs.rmSync(link); fs.symlinkSync(other, link);
+  for (const [answered, root] of [[link, other], [shop, link], [shop, other], [path.join(shop, 'inner'), shop], [dir, shop]]) assert.equal(isRootOf(answered, root), false, `${answered} ${root}`);
+  for (const answered of ['', '.', path.basename(shop), undefined, null, 7]) assert.equal(isRootOf(answered, process.cwd()), false, String(answered));
 });

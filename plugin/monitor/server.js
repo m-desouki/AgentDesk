@@ -55,7 +55,7 @@ const { createScheduler } = require('./lib/scheduler/service');
 const { removeOldFiles } = require('./lib/scheduler/old-files');
 const { mergedButOpen } = require('./lib/forgotten-status');
 const { parseFrontmatter } = require('./lib/frontmatter');
-const { isReadableFile, isInFolder, readFolderFile } = require('./lib/project-file');
+const { isReadableFile, isInFolder, readFolderFile, readHead } = require('./lib/project-file');
 const { isRefused, maxBytesOf, openStateFile, readStateJson, readStateJsonOr, readStateText, sayRefused } = require('./lib/state-file');
 const { taskRefsOf, mergedBranchOf, taskBranchOf, taskMergeOf, claimMerges } = require('./lib/task-refs');
 const { isPutOnTip, undoneBy } = require('./lib/merge-proof');
@@ -522,7 +522,7 @@ const worktreeGitDir = async (wtPath) => {
     const dotGit = path.join(wtPath, '.git');
     const kind = await fs.promises.stat(dotGit);
     if (kind.isDirectory()) dir = dotGit;
-    else if (kind.isFile()) dir = path.resolve(wtPath, ((await fs.promises.readFile(dotGit, 'utf8')).match(/^gitdir:\s*(.+)$/m) || [])[1] || '');
+    else if (kind.isFile()) dir = path.resolve(wtPath, (readHead(dotGit).match(/^gitdir:\s*(.+)$/m) || [])[1] || '');
   } catch { return ''; }
   if (wtGitDirs.size > 1000) wtGitDirs.clear();
   wtGitDirs.set(wtPath, dir);
@@ -2208,7 +2208,7 @@ const applySetting = (action) => {
   return changeWorkSettings(config.root, changeOf(action.type, action.target));
 };
 const settingFailure = (e) => (['EPERM', 'EACCES', 'EROFS'].includes(e && e.code)
-  ? { code: e.code, hint: 'The monitor server may not write to ~/.agentdesk. It was probably started inside the command sandbox: stop it, then start it outside the sandbox.' }
+  ? { code: e.code, hint: 'The monitor server may not read or write ~/.agentdesk. It was probably started inside the command sandbox: stop it, then start it outside the sandbox.' }
   : { hint: 'The file under ~/.agentdesk could not be written. The server log says why.' });
 const runAction = async (action, clientId) => {
   let error;

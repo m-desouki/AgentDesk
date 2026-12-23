@@ -59,7 +59,7 @@ project() {
 
 # the project a folder belongs to, as findConfigFile in lib/config.js looks for it: a linked worktree stands for its main checkout
 look() {
-  dir=$1; jumped=
+  dir=$1; jumped=; jumps=0
   while [ -n "$dir" ]; do
     if [ -f "$dir/.git" ] && [ "$dir" != "$jumped" ]; then
       main=$(head -c 4096 "$dir/.git"); main=${main%%$newline*}
@@ -67,7 +67,9 @@ look() {
         "gitdir: "*/.git/worktrees/*)
           main=${main#gitdir: }; main=${main%/.git/worktrees/*}
           case "$main" in /*) ;; *) main="$dir/$main" ;; esac
-          jumped=$main; dir=$main ;;
+          jumped=$main; dir=$main; jumps=$((jumps + 1))
+          # .git files that name each other would lead round for ever: nothing found
+          [ "$jumps" -le 4 ] || return 0 ;;
       esac
     fi
     if [ -f "$dir/.claude/monitor.json" ]; then project "$dir"; return 0; fi

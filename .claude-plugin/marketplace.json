@@ -9,8 +9,8 @@
       "name": "agentdesk",
       "source": "./plugin",
       "displayName": "AgentDesk",
-      "description": "A local page that shows what your Claude Code agents are doing and what is waiting for you. Records subagents automatically, shows test gates and deploys, and gives you cards to answer. Also stops leftover processes and removes merged worktrees of the project. Does nothing in a project until you run /agentdesk:init there. macOS and Linux, needs Node.js 20 or later.",
-      "version": "1.4.0",
+      "description": "A local page that shows what your Claude Code agents do and what waits for you. Records subagents, shows test gates and deploys, gives you cards to answer. After /agentdesk:start Claude starts ready tasks by itself; you can pause that. Also stops leftover processes and removes merged worktrees. Does nothing in a project until you run /agentdesk:init there. macOS and Linux, needs Node.js 20+.",
+      "version": "1.4.1",
       "author": {
         "name": "Mohamed Desouki"
       },

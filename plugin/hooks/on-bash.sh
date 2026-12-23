@@ -5,12 +5,109 @@
 #   on-bash.sh kill        PreToolUse   -> guard-kill.js
 #   on-bash.sh checkout    PreToolUse   -> guard-checkout.js
 #   on-bash.sh background  PostToolUse  -> session-guard.js
+# A guard that could not run (no node, a file of the plugin missing, node crashed) refuses the command, but only while a gate of this
+# project runs. With no gate there is nothing to guard, and a broken install must not cost the user every kill and git command.
 event=$(cat)
+newline='
+'
+names_kill() { case "$1" in *kill*|*fuser*) return 0 ;; esac; return 1; }
+names_move() { case "$1" in *checkout*|*switch*|*reset*|*merge*|*rebase*|*pull*) return 0 ;; esac; return 1; }
+
+# Everything from here to guard() is used only after a guard failed.
+
+# Does a gate that runs now hold one of these locks (lib/gate-lock.js)? Its process must be alive and have the start time in the lock: the
+# number of a gate that died may belong to another program by now. Without that proof (ps cannot tell) the answer is no.
+gate_runs() {
+  for lock in "$1/locks/$2"-*.lock; do
+    [ -f "$lock" ] && [ ! -L "$lock" ] || continue
+    { holder=$(head -c 4096 "$lock"); } 2>/dev/null
+    case "$holder" in *'"pid":'[1-9]*) ;; *) continue ;; esac
+    pid=${holder#*\"pid\":}; pid=${pid%%[!0-9]*}
+    kill -0 "$pid" 2>/dev/null || continue
+    start=$(ps -o lstart= -p "$pid" 2>/dev/null)
+    start=${start#"${start%%[! ]*}"}; start=${start%"${start##*[! ]}"}
+    [ -n "$start" ] || continue
+    case "$holder" in *"\"procStart\":\"$start\""*) return 0 ;; esac
+  done
+  return 1
+}
+
+# A folder with .claude/monitor.json, its state folder found as in on-agent-tool.sh: what the guard's setting makes of a gate that runs there.
+judge() {
+  { config=$(head -c 65536 "$1/.claude/monitor.json"); } 2>/dev/null
+  state=.monitor/state
+  case "$config" in *'"stateDir"'*) state=${config#*\"stateDir\"}; state=${state#*\"}; state=${state%%\"*} ;; esac
+  case "$state" in /*) ;; *) state="$1/$state" ;; esac
+  mode=block
+  case "$config" in *"\"$setting\""*) mode=${config#*\"$setting\"}; mode=${mode#*\"}; mode=${mode%%\"*} ;; esac
+  case "$mode" in block|warn) ;; *) return 0 ;; esac
+  gate_runs "$state" "$locks" || return 0
+  if [ "$mode" = block ]; then verdict=block; elif [ -z "$verdict" ]; then verdict=warn; fi
+}
+
+# The project a folder belongs to, as findConfigFile in lib/config.js looks for it: a linked worktree stands for its main checkout.
+look() {
+  dir=$1; jumped=; jumps=0
+  while [ -n "$dir" ]; do
+    if [ -f "$dir/.git" ] && [ "$dir" != "$jumped" ]; then
+      { main=$(head -c 4096 "$dir/.git"); } 2>/dev/null; main=${main%%$newline*}
+      case "$main" in
+        "gitdir: "*/.git/worktrees/*)
+          main=${main#gitdir: }; main=${main%/.git/worktrees/*}
+          case "$main" in /*) ;; *) main="$dir/$main" ;; esac
+          jumped=$main; dir=$main; jumps=$((jumps + 1))
+          # .git files that name each other would lead round for ever: nothing found
+          [ "$jumps" -le 4 ] || return 1 ;;
+      esac
+    fi
+    if [ -f "$dir/.claude/monitor.json" ]; then judge "$dir"; return 0; fi
+    case "$dir" in */*) dir=${dir%/*} ;; *) dir= ;; esac
+  done
+  return 1
+}
+
+# The project of the session, and those it is or was bound to (lib/session-binding.js).
+judge_all() {
+  verdict=
+  look "$CLAUDE_PROJECT_DIR" || look "$PWD"
+  session=; case "$event" in *'"session_id":"'*) session=${event#*\"session_id\":\"}; session=${session%%\"*} ;; esac
+  case "$session" in ''|*[!A-Za-z0-9_-]*) return 0 ;; esac
+  binding="${AGENTDESK_HOME:-$HOME/.agentdesk}/sessions/$session.json"
+  [ -f "$binding" ] || return 0
+  while IFS= read -r bound; do
+    case "$bound" in *'/.claude/monitor.json"'*) bound=${bound%/.claude/monitor.json\"*}; bound=${bound##*\"}; [ ! -f "$bound/.claude/monitor.json" ] || judge "$bound" ;; esac
+  done < "$binding"
+}
+
+# guard <kill|checkout> <its node hook> <its setting> <the locks it looks at> <the test for its words>
+guard() {
+  { said=$(printf '%s' "$event" | node "${CLAUDE_PLUGIN_ROOT}/hooks/$2" 2>&1 >&3); } 3>&1 2>/dev/null # not the shell's own "Killed"; what node says is in $said
+  code=$?
+  case "$code" in 0|2) ;; *)
+    setting=$3; locks=$4; verdict=
+    # the word must be in the call itself, not in the name of a folder
+    ! "$5" "${event#*\"tool_input\"}" || judge_all
+    if [ -n "$verdict" ]; then
+      why="node ended with code $code"
+      [ "$code" != 127 ] || why='node was not found'
+      # cut before it is searched: dash takes seconds for a long text
+      start=$(printf '%.4000s' "$said")
+      case "$start" in *'Error: '*) start=${start#*Error: }; why="$why: $(printf '%.200s' "${start%%$newline*}")" ;; esac
+      if [ "$verdict" = block ]; then
+        printf '%s\n' "Refused by the AgentDesk $1 guard: it could not check this command ($why), and a gate of this project is running. Wait until the gate has ended, then run the command again. If this happens again, tell the user: the guard needs node on the PATH of Claude Code and a complete AgentDesk plugin (reinstall or update it)." >&2
+        exit 2
+      fi
+      printf '%s' "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"additionalContext\":\"Warning from the AgentDesk $1 guard: it could not check this command (node ended with code $code), and a gate of this project is running. Do not stop the gate's processes or move the checkout it tests.\"}}"
+      exit 0
+    fi ;;
+  esac
+  [ -z "$said" ] || printf '%s\n' "$said" >&2
+  exit "$code"
+}
+
 case "$1" in
-  kill)
-    case "$event" in *kill*|*fuser*) printf '%s' "$event" | node "${CLAUDE_PLUGIN_ROOT}/hooks/guard-kill.js" ;; esac ;;
-  checkout)
-    case "$event" in *checkout*|*switch*|*reset*|*merge*|*rebase*|*pull*) printf '%s' "$event" | node "${CLAUDE_PLUGIN_ROOT}/hooks/guard-checkout.js" ;; esac ;;
+  kill) ! names_kill "$event" || guard kill guard-kill.js killGuard id names_kill ;;
+  checkout) ! names_move "$event" || guard checkout guard-checkout.js checkoutGuard dir names_move ;;
   background)
     case "$event" in *run_in_background*|*'"backgroundTaskId":"'*) printf '%s' "$event" | node "${CLAUDE_PLUGIN_ROOT}/hooks/session-guard.js"; exit 0 ;; esac
     # git stash is a reminder for the main session only: a subagent's event has a real "agent_id" field

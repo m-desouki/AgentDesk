@@ -16,7 +16,8 @@ const { cliCommand, shownPath } = require('./cli-command');
 const { inQuotes } = require('./plain-name');
 const { envValue } = require('./env-names');
 const { unknownKeys } = require('./config-keys');
-const { readPlainFile } = require('./project-file');
+const { readHead, readPlainFile } = require('./project-file');
+const { realPath, realTarget, isSameFolder } = require('./checkouts');
 const { BindingError, bindingUnknown, readBinding, sessionIdIn } = require('./session-binding');
 
 const CONFIG_RELATIVE_PATH = path.join('.claude', 'monitor.json');
@@ -50,7 +51,7 @@ class MonitorConfigError extends Error {
 // "gitdir: <main>/.git/worktrees/<name>" (a submodule's says ".git/modules/…" and is not a worktree). No git process is run.
 const mainCheckoutOf = (dir) => {
   let text;
-  try { text = readPlainFile(path.join(dir, '.git')); } catch { return ''; } // a folder (.git of a main checkout), or nothing
+  try { text = readHead(path.join(dir, '.git')); } catch { return ''; } // a folder (.git of a main checkout), or nothing
   const found = /^gitdir:\s*(.+?)\s*$/m.exec(text);
   if (!found) return '';
   const gitDir = path.resolve(dir, found[1]);
@@ -62,12 +63,14 @@ const mainCheckoutOf = (dir) => {
 
 // The config of the project that owns startDir: the nearest ancestor (itself included) that holds .claude/monitor.json,
 // where a linked git worktree is replaced by its main checkout on the way up. '' when there is none.
+const MAX_JUMPS = 4; // more only when .git files name each other, or a long row of them: then nothing is found, as in on-agent-tool.sh
 const findConfigFile = (startDir) => {
   let dir = path.resolve(startDir);
   const jumped = new Set();
+  let jumps = 0;
   for (;;) {
     const main = jumped.has(dir) ? '' : mainCheckoutOf(dir);
-    if (main && main !== dir) { jumped.add(dir); jumped.add(main); dir = main; continue; }
+    if (main && main !== dir) { if (++jumps > MAX_JUMPS) return ''; jumped.add(dir); jumped.add(main); dir = main; continue; }
     const candidate = path.join(dir, CONFIG_RELATIVE_PATH);
     if (fs.existsSync(candidate)) return candidate;
     const parent = path.dirname(dir);
@@ -157,30 +160,6 @@ const staleAfterHours = (raw, file) => {
 
 const isInside = (root, target) => target === root || target.startsWith(`${root}${path.sep}`);
 
-// Where a path really leads once every symlink on the way is followed, for a path that may not exist yet (its missing tail is
-// kept as written). A dangling link counts as the place it names: writing to it would create that place. Walked one step at a
-// time like the system does, because "link/.." is the parent of the link's target, not the folder that holds the link.
-const MAX_LINKS = 40;
-const realTarget = (target) => {
-  try { return fs.realpathSync(target); } catch { /* missing, dangling or a loop: walked below */ }
-  const steps = (text) => text.split(path.sep).filter((step) => step && step !== '.');
-  let real = path.parse(target).root;
-  let links = 0;
-  const todo = steps(target);
-  while (todo.length) {
-    const step = todo.shift();
-    if (step === '..') { real = path.dirname(real); continue; }
-    const at = path.join(real, step);
-    let link = null;
-    try { link = fs.readlinkSync(at); } catch { /* not a link */ }
-    if (link === null) { real = at; continue; }
-    links += 1;
-    if (links > MAX_LINKS) return path.parse(target).root; // a loop leads nowhere: never inside
-    if (path.isAbsolute(link)) real = path.parse(link).root;
-    todo.unshift(...steps(link));
-  }
-  return real;
-};
 const leadsOutside = (root, target) => !isInside(realTarget(root), realTarget(target));
 
 // The first link in a folder the monitor writes to that would carry a write away, or null: one that leads outside the project, or one in the
@@ -203,8 +182,23 @@ const leakingEntry = (root, store) => {
   return null;
 };
 
-// A root that is the home folder or the disk root would make every process and folder below it "part of the project".
-const isTooWideRoot = (root) => root === path.parse(root).root || root === path.resolve(os.homedir());
+// Whether the home folder is `folder` or lies somewhere below it, both by real path. The text is not enough: /System/Volumes/Data holds
+// /Users/x too, so the end of the home's path is looked for below the folder. A link there that leads to the home does not count.
+const holdsHome = (folder, home) => {
+  if (isInside(folder, home)) return true;
+  const steps = home.split(path.sep).filter(Boolean);
+  return [...steps, ''].some((_step, at) => { const there = path.join(folder, ...steps.slice(at)); return isSameFolder(there, home) && isInside(folder, realPath(there)); });
+};
+// A root that is the disk root, the home folder or a folder around it would make every process and folder below it "part of the project".
+// The home is the account's; $HOME counts too, but not what is around it: it can be set to a folder inside a project. An account without
+// an entry (some containers) leaves $HOME alone. With a home of "/" only the disk root is refused.
+const homeOfAccount = () => { try { return os.userInfo().homedir; } catch { return ''; } };
+const isTooWideRoot = (root) => {
+  const real = realPath(root);
+  if (real === path.parse(real).root) return true;
+  const [account, named] = [homeOfAccount(), os.homedir()].map((home) => (home && path.isAbsolute(home) ? realPath(home) : ''));
+  return Boolean(account && holdsHome(real, account)) || Boolean(named && (real === named || isSameFolder(real, named)));
+};
 
 // ownerSteps: false, true, or { enabled, verbs: { ar, en }, skipVerbs: { ar, en } }. "verbs" are added to the built-in step verbs,
 // "skipVerbs" are removed from them. A wrong shape is an error, never a silently disabled or widened check.
@@ -311,7 +305,7 @@ const normalize = (raw, file, explicit) => {
   if (typeof raw.name !== 'string' || !raw.name.trim()) throw new MonitorConfigError(`${file}: "name" is required`);
   if (raw.root !== undefined && !explicit) throw new MonitorConfigError(`${file}: "root" is only allowed in a file named by AGENTDESK_CONFIG; a project config's root is its own folder`);
   const root = raw.root ? path.resolve(raw.root) : path.dirname(path.dirname(file));
-  if (isTooWideRoot(root)) throw new MonitorConfigError(`${file}: the project root would be ${root}; a monitor project cannot be the home folder or the disk root (everything below would belong to it)`);
+  if (isTooWideRoot(root)) throw new MonitorConfigError(`${file}: the project root would be ${root}; a monitor project cannot be the home folder, a folder around it or the disk root (everything below would belong to it)`);
   // A project file may only point inside its own root: a cloned repo's config must not be able to make the hooks write, or the
   // server read, anywhere else. A file named by AGENTDESK_CONFIG is the user's own choice and is not limited.
   const confined = (field, target) => {

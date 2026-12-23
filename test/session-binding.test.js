@@ -164,6 +164,9 @@ test('a project cannot bind a session: AGENTDESK_HOME inside it does not count',
   assert.match(cli(['status'], { session: OTHER, env: { AGENTDESK_HOME: path.join(folder.root, 'desk') } }).stdout, /project: +folder/);
   assert.notEqual(binding.homeOf({ AGENTDESK_HOME: path.join(folder.root, 'desk'), CLAUDE_PROJECT_DIR: folder.root }), path.join(folder.root, 'desk'));
   assert.notEqual(binding.homeOf({ AGENTDESK_HOME: 'relative' }), 'relative');
+  const link = path.join(tmpDir(), 'link');
+  fs.symlinkSync(folder.root, link);
+  for (const named of [path.join(link, 'desk'), path.join(link, 'not-made-yet', 'desk')]) assert.notEqual(binding.homeOf({ AGENTDESK_HOME: named, CLAUDE_PROJECT_DIR: folder.root }), named, 'nor through a link, there or not yet');
   assert.equal(binding.readBinding('../../etc/x', {}), null, 'an id is never a path');
 });
 

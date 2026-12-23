@@ -92,6 +92,57 @@ test('a project config cannot point its folders outside the project; a file name
   }
 });
 
+test('the home folder is known by its real path, however HOME or the project root is written', (t) => {
+  const dir = fs.realpathSync(tmpDir());
+  const [home, link] = [path.join(dir, 'home'), path.join(dir, 'link')];
+  fs.mkdirSync(path.join(home, 'shop'), { recursive: true });
+  fs.symlinkSync(home, link);
+  const before = process.env.HOME;
+  t.after(() => { if (before === undefined) delete process.env.HOME; else process.env.HOME = before; });
+  for (const written of [home, link, `/${home}`, `${home}/`]) {
+    process.env.HOME = written;
+    assert.deepEqual([home, link, path.join(home, 'shop'), path.join(link, 'shop'), dir].map(isTooWideRoot), [true, true, false, false, false], written);
+  }
+  // macOS has a second name for every folder of the data volume, with no link between the two
+  const second = `/System/Volumes/Data${home}`;
+  if (fs.existsSync(second)) {
+    process.env.HOME = home;
+    assert.deepEqual([second, path.join(second, 'shop')].map(isTooWideRoot), [true, false]);
+  }
+  const gone = path.join(dir, 'gone');
+  process.env.HOME = gone;
+  assert.deepEqual([gone, path.join(gone, 'shop'), home].map(isTooWideRoot), [true, false, false], 'a folder that is not there is compared as written');
+});
+
+test('a folder around the account\'s home is no project root either, whatever HOME says; the projects in it and beside it are', (t) => {
+  const dir = fs.realpathSync(tmpDir());
+  const [users, home] = [path.join(dir, 'users'), path.join(dir, 'users', 'casey')];
+  const [shop, beside, scratch] = [path.join(home, 'shop'), path.join(dir, 'srv'), path.join(dir, 'srv', '.home')];
+  for (const folder of [shop, scratch]) fs.mkdirSync(folder, { recursive: true });
+  fs.symlinkSync(home, path.join(beside, 'casey')); // a link to the home does not put the home in the project
+  const before = process.env.HOME;
+  t.after(() => { if (before === undefined) delete process.env.HOME; else process.env.HOME = before; });
+  let accountIs = home;
+  t.mock.method(os, 'userInfo', () => { if (!accountIs) throw new Error('no such user'); return { homedir: accountIs }; });
+  const tooWide = (...folders) => folders.map(isTooWideRoot);
+
+  process.env.HOME = scratch;
+  assert.deepEqual(tooWide(home, users, dir, scratch), [true, true, true, true]);
+  assert.deepEqual(tooWide(shop, beside, path.join(dir, 'user')), [false, false, false], 'also with HOME inside the project');
+  const second = '/System/Volumes/Data';
+  if (fs.existsSync(second + dir)) assert.deepEqual(tooWide(second, second + users, second + home, second + shop, second + beside), [true, true, true, false, false]);
+
+  accountIs = ''; // an account without an entry, as in some containers: HOME alone is left, and only that folder itself is refused
+  process.env.HOME = home;
+  assert.deepEqual(tooWide(home, users, shop, beside), [true, false, false, false]);
+  process.env.HOME = scratch;
+  assert.deepEqual(tooWide('/', scratch, beside, dir), [true, true, false, false], 'HOME inside the project: the project and what is around it stay allowed');
+
+  accountIs = '/';
+  process.env.HOME = '/';
+  assert.deepEqual(tooWide('/', home, shop, beside, os.tmpdir(), '/opt', '/srv'), [true, false, false, false, false, false, false], 'a home of "/"');
+});
+
 test('the home folder or the disk root cannot be a project root', () => {
   assert.equal(isTooWideRoot(os.homedir()), true);
   assert.equal(isTooWideRoot(path.parse(os.homedir()).root), true);

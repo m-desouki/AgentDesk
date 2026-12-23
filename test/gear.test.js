@@ -70,7 +70,7 @@ const openPage = async (t, config = {}) => {
   const port = await freePort();
   const project = makeProject({ withGit: true, config: { port, language: 'en', ...config } });
   const dir = tmpDir('agentdesk-gear-');
-  const env = { AGENTDESK_HOME: path.join(dir, 'desk') };
+  const env = { AGENTDESK_HOME: path.join(dir, 'desk'), NODE_OPTIONS: `--require ${path.join(__dirname, 'support', 'calm-load.js')}` };
   const server = startScript(project, 'server.js', [], { env });
   const profile = path.join(dir, 'profile');
   const chrome = startChrome(profile);
@@ -129,7 +129,7 @@ test('the menu in a browser: saved by the server, the pause line, the keyboard, 
   // the pause: amber line on the page, still healthy, Resume ends it
   await run(`${click('gear')}; ${click('set-pause')}`);
   await waitFor(() => saved().paused === true, { what: 'the pause' });
-  assert.deepEqual(await run("[document.getElementById('pausebar').hidden, document.getElementById('pausebar').innerText.trim().split(/\\s*\\n\\s*/).join('|'), document.getElementById('verdict').textContent, document.getElementById('set-parallel-sub').textContent]"), [false, 'New tasks are paused|Resume', 'Healthy', 'Applies again when new tasks resume.']);
+  assert.deepEqual(await run("[document.getElementById('pausebar').hidden, document.getElementById('pausebar').innerText.trim().split(/\\s*\\n\\s*/).join('|'), document.getElementById('verdict').textContent, document.getElementById('verdict').dataset.tip, document.getElementById('set-parallel-sub').textContent]"), [false, 'New tasks are paused|Resume', 'Healthy', 'Nothing needs attention', 'Applies again when new tasks resume.']);
   await run("document.body.dispatchEvent(new MouseEvent('click', { bubbles: true }))");
   assert.equal(await run("document.getElementById('gear-menu').hidden"), true, 'a click outside closes the menu');
   await run(click('pause-resume'));

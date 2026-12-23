@@ -3,6 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const { mainCheckoutOf } = require('./config');
+const { readHead } = require('./project-file');
 const { gitCalls } = require('./checkout-guard');
 
 const real = (target) => { try { return fs.realpathSync(target); } catch { return path.resolve(target); } };
@@ -22,7 +23,7 @@ const linkedWorktreesOf = (checkout) => {
   try { names = fs.readdirSync(dir); } catch { return []; }
   return names.flatMap((name) => {
     try {
-      const gitFile = path.resolve(dir, name, fs.readFileSync(path.join(dir, name, 'gitdir'), 'utf8').trim());
+      const gitFile = path.resolve(dir, name, readHead(path.join(dir, name, 'gitdir')).trim());
       return fs.existsSync(gitFile) ? [path.dirname(gitFile)] : [];
     } catch { return []; }
   });

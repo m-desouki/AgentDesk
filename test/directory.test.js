@@ -48,10 +48,10 @@ test('plugin.json has only documented fields, its icon exists and its links are 
   for (const key of ['documentationUrl', 'privacyPolicyUrl']) assert.ok(fs.existsSync(path.join(REPO, manifest[key].split('/blob/main/')[1])), key);
 });
 
-test('the description says what the plugin shows, stops and removes, and is the same in both manifests', () => {
+test('the description says what the plugin shows, starts, stops and removes, and is the same in both manifests', () => {
   const market = JSON.parse(fs.readFileSync(path.join(REPO, '.claude-plugin', 'marketplace.json'), 'utf8')).plugins[0];
   assert.equal(market.description, manifest.description);
-  for (const fact of [/stops leftover processes/, /removes merged worktrees/, /Does nothing in a project until you run \/agentdesk:init/, /macOS and Linux, needs Node\.js 20/]) assert.match(manifest.description, fact);
+  for (const fact of [/After \/agentdesk:start Claude starts ready tasks by itself/, /stops leftover processes/, /removes merged worktrees/, /Does nothing in a project until you run \/agentdesk:init/, /macOS and Linux, needs Node\.js 20/]) assert.match(manifest.description, fact);
   assert.ok(manifest.description.length <= 400, `${manifest.description.length} characters`);
   const readme = fs.readFileSync(path.join(PLUGIN_DIR, 'README.md'), 'utf8');
   for (const fact of [/links in the worktrees folder that point nowhere/, /git worktree prune/, /deletes 30 days after/]) assert.match(readme, fact);

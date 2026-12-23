@@ -2,6 +2,32 @@
 
 All notable changes. Versions follow [semantic versioning](https://semver.org): from 1.0.0 on, the names listed under [Stability](docs/REFERENCE.md#7-stability) change only with a new major version. The 0.2.x releases promised nothing.
 
+## 1.4.1 (2026-12-23)
+
+**Update if you open projects from somebody else, such as an unpacked archive, or use the pause for new tasks.** Such a project could make every tool call of an agent wait for 10 seconds (see Security below). And with 1.4.0 a change in the gear menu could remove a saved pause, so new tasks could start again.
+
+One thing to know before you update: your home folder itself, and the folders around it, are no longer accepted as a project. Projects inside your home folder are not affected. If you had set one up there, set AgentDesk up again in the project's own folder.
+
+To update, run `claude plugin marketplace update agentdesk`, then `claude plugin update agentdesk@agentdesk` (`claude plugin list` shows the name you have). Then restart Claude Code and run `/agentdesk:stop` and `/agentdesk:start` in the project's main folder. If you added the optional permission rule for the wait for your clicks, change the version in it.
+
+### Security
+
+- A project from somebody else, such as an unpacked archive, could be made so that every tool call of an agent in it waited for 10 seconds, until Claude Code stopped the hook. Versions 1.1.0 to 1.4.0 have this. The search for the project's settings now ends after a few steps. The plugin also reads only the start of a project's `.git` file, so a huge one no longer holds it up.
+
+### Fixed
+
+- A change in the gear menu could remove a saved pause when the monitor's server could not see the folder of the settings. The change is refused now, and what was saved stays.
+- `init` accepted the home folder as a project when `HOME` named it through a link or with a double slash. Folders are compared by their real paths now, also where `AGENTDESK_HOME` is refused inside a project.
+- A folder around your home folder (`/Users`, `/home`) could be made a project, and so could the home folder itself while `HOME` named another one. Both are refused now, like the disk root.
+- With a config named through a link (`AGENTDESK_CONFIG`), `status`, `start` and `stop` took the project's own server for another project's.
+- A kill or checkout guard that could not run (node not on the PATH, node crashed, or a file of the plugin missing) let the command through while a gate was running. It now refuses the command and says why; with `warn` it only warns, and with `off` or no gate running nothing changes.
+- Windows is still not supported, but installing the plugin there should no longer stop a session. Without Git Bash, Claude Code refuses a tool call when a hook before it fails, and one of ours runs before every call. That hook and the one that records an agent's launch now let the call go on when they fail. This follows the documentation of Claude Code and was not tried on Windows. The two guards that protect a running gate do not get this.
+- The shell scripts of the plugin keep their line endings when git is set to convert them.
+
+### Changed
+
+- The plugin's own README now says that Claude starts ready tasks by itself after `/agentdesk:start`, at most 3 agents at once unless you change it, what it is told not to start, and how to hold it back. The main README says what it is told not to start too, and the plugin's description says in one sentence that ready tasks start by themselves.
+
 ## 1.4.0 (2026-12-23)
 
 **Update if you want to set how many agents work at once, or to pause new work.** Both are now on the page, under one gear with the notifications, the sound and the problem report. It also helps if you merge by hand: a new branch or a reverted merge no longer shows an open task as merged.

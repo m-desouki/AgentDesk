@@ -3,7 +3,8 @@
 // and a huge file takes the memory. No dependencies.
 //   readFolderFile   a file a backlog folder lists: a plain file, up to 1 MB, that is really in that folder
 //   readSmallFile    a file another folder lists (test sources): the same without the folder, which may hold links on purpose
-//   readPlainFile    one known file (.git, monitor.json, package.json): any size, and a link to a file elsewhere is the user's choice
+//   readHead         the first 4 KB of a plain file, when that is all it can need (.git, a backlog's settings)
+//   readPlainFile    one known file (monitor.json, package.json): any size, and a link to a file elsewhere is the user's choice
 const fs = require('fs');
 const path = require('path');
 
@@ -23,4 +24,14 @@ const readPlainFile = (file) => {
   return fs.readFileSync(file, 'utf8');
 };
 
-module.exports = { MAX_FILE_BYTES, isReadableFile, isInFolder, readSmallFile, readFolderFile, readPlainFile };
+const HEAD_BYTES = 4096;
+const readHead = (file) => {
+  const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0)); // opening a pipe does not wait for its other end
+  try {
+    if (!fs.fstatSync(fd).isFile()) throw Object.assign(new Error('it is not a plain file'), { code: 'ENOTFILE' });
+    const buffer = Buffer.alloc(HEAD_BYTES);
+    return buffer.toString('utf8', 0, fs.readSync(fd, buffer, 0, HEAD_BYTES, 0));
+  } finally { fs.closeSync(fd); }
+};
+
+module.exports = { MAX_FILE_BYTES, isReadableFile, isInFolder, readSmallFile, readFolderFile, readHead, readPlainFile };

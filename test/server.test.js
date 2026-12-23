@@ -257,7 +257,7 @@ test('the owner\'s click settles its card: the decision closes at once, and a re
   t.after(s.stop);
   const state = async () => (await fetch(`${s.base}/api/state`)).json();
   const decision = async (n) => (await state()).decisions.find((d) => d.id === `decision-${n}`);
-  const statusInFile = (n) => /^status: (.*)$/m.exec(fs.readFileSync(path.join(s.project.root, 'backlog', 'decisions', `decision-${n} - Pick-one-${n}.md`), 'utf8'))[1];
+  const statusInFile = (n) => (/^status: (.*)$/m.exec(fs.readFileSync(path.join(s.project.root, 'backlog', 'decisions', `decision-${n} - Pick-one-${n}.md`), 'utf8')) || [])[1] || ''; // '' while the file is being written again
   const close = (input) => runScript(s.project, 'card.js', ['request-close', JSON.stringify(input)], { env: s.env });
 
   await t.test('a request already done for a decision still "proposed": never listed as open, and its file is put right', async () => {
@@ -1206,7 +1206,7 @@ test('a card opened again after its click comes back and stays; a click whose wr
   const decision = async (n) => (await state()).decisions.find((d) => d.id === `decision-${n}`);
   const action = async (id) => (await state()).userActions.find((a) => a.id === id);
   const fileOf = (n) => path.join(s.project.root, 'backlog', 'decisions', `decision-${n} - Pick-one-${n}.md`);
-  const statusInFile = (n) => /^status: (.*)$/m.exec(fs.readFileSync(fileOf(n), 'utf8'))[1];
+  const statusInFile = (n) => (/^status: (.*)$/m.exec(fs.readFileSync(fileOf(n), 'utf8')) || [])[1] || ''; // '' while the file is being written again
   const setStatus = (n, status) => fs.writeFileSync(fileOf(n), fs.readFileSync(fileOf(n), 'utf8').replace(/^status:.*$/m, `status: ${status}`));
   const card = (verb, input) => runScript(s.project, 'card.js', [verb, JSON.stringify(input)], { env: s.env });
   const lastRequest = (target) => s.requestLines().filter((line) => line.target === target).pop();

@@ -3,8 +3,8 @@
 //   node monitor/next.js
 // Asks the running monitor server, and only the one of this project: another project's monitor on the port is refused.
 const http = require('http');
-const path = require('path');
 const { loadConfigOrExit } = require('./lib/config');
+const { isRootOf } = require('./lib/checkouts');
 
 const TIMEOUT_MS = 8000;
 const config = loadConfigOrExit('next.js');
@@ -25,6 +25,6 @@ const get = (route) => new Promise((resolve, reject) => {
 
 (async () => {
   const who = await get('/api/whoami');
-  if (!who || path.resolve(String(who.root || '')) !== config.root) fail(`port ${config.port} is answered by another project`);
+  if (!who || !isRootOf(who.root, config.root)) fail(`port ${config.port} is answered by another project`);
   console.log(JSON.stringify(await get('/api/schedule/next')));
 })().catch((e) => fail(e.message));

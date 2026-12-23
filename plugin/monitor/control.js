@@ -18,6 +18,7 @@ const path = require('path');
 const { spawn, execFileSync } = require('child_process');
 const { loadConfig, sayBindingUnknown, MonitorConfigError, CONFIG_RELATIVE_PATH, INIT_LANES, findConfigFile, isTooWideRoot } = require('./lib/config');
 const { configErrorText } = require('./lib/config-broken');
+const { isRootOf } = require('./lib/checkouts');
 const { unknownKeys, unknownKeysLine } = require('./lib/config-keys');
 const { ensureLaunchEntry, LAUNCH_RELATIVE_PATH } = require('./lib/launch-config');
 const { isFileError, fileErrorText, isSystemError, systemErrorText } = require('./lib/file-error');
@@ -173,7 +174,7 @@ const oldServerLine = async (config, who) => {
 
 const startServer = async (config) => {
   const who = await askPort(config.port);
-  if (who && (who === 'other' || path.resolve(who.root) !== config.root)) {
+  if (who && (who === 'other' || !isRootOf(who.root, config.root))) {
     throw new ControlError(`port ${config.port} is already used by ${describeOccupant(who)}. Each project needs its own port: change "port" in ${shownPath(config.file)}, or stop that program.`, EXIT.PORT_TAKEN);
   }
   if (who) {
@@ -186,7 +187,7 @@ const startServer = async (config) => {
     await sleep(250);
     const now = await askPort(config.port);
     if (!now || now === 'other') continue;
-    if (path.resolve(now.root) === config.root) return `server started (pid ${pid})`;
+    if (isRootOf(now.root, config.root)) return `server started (pid ${pid})`;
     // another project's server took the port between the look above and ours
     throw new ControlError(`port ${config.port} is already used by ${describeOccupant(now)}. Each project needs its own port: change "port" in ${shownPath(config.file)}, or stop that program.`, EXIT.PORT_TAKEN);
   }
@@ -282,7 +283,7 @@ const stopServer = async (config) => {
     fs.rmSync(pidFile(config, 'server'), { force: true });
     return { ok: true, line: 'server: not running' };
   }
-  if (who === 'other' || path.resolve(who.root) !== config.root) return { ok: true, portTaken: true, line: `server: port ${config.port} is used by ${describeOccupant(who)}, not this project; nothing was stopped` };
+  if (who === 'other' || !isRootOf(who.root, config.root)) return { ok: true, portTaken: true, line: `server: port ${config.port} is used by ${describeOccupant(who)}, not this project; nothing was stopped` };
   if (who.pidSpace && who.pidSpace !== pidSpace()) return { ok: false, line: `server: NOT stopped, it still answers on port ${config.port}: it runs in another container or sandbox (pid ${who.pid} there), so stop it where it was started` };
   const targets = new Set();
   if (Number.isInteger(who.pid) && who.pid > 0 && isServerProcess(who.pid, config.root, { checkCwd: false })) targets.add(who.pid);
@@ -368,7 +369,7 @@ const requestLines = (config) => {
 
 const status = async (config) => {
   const who = await askPort(config.port);
-  const isOurs = Boolean(who) && who !== 'other' && path.resolve(who.root) === config.root;
+  const isOurs = Boolean(who) && who !== 'other' && isRootOf(who.root, config.root);
   const old = isOurs ? await oldServerLine(config, who) : '';
   const serverLine = !who ? 'not running'
     : isOurs ? `running (pid ${who.pid})`
@@ -434,7 +435,7 @@ const projectWords = (config) => {
 };
 const diagnostics = async (config) => {
   const who = await askPort(config.port);
-  const isOurs = Boolean(who) && who !== 'other' && path.resolve(who.root) === config.root;
+  const isOurs = Boolean(who) && who !== 'other' && isRootOf(who.root, config.root);
   const text = isOurs ? await askDiagnostics(config.port) : '';
   if (text) { console.log(text); return; }
   const portState = !who ? 'free' : isOurs ? 'this project\'s server answers, without diagnostics' : who === 'other' ? 'another program' : 'the monitor of another project';
@@ -605,7 +606,7 @@ const init = async (argv) => {
   if (flags.language !== undefined && !['ar', 'en'].includes(flags.language)) throw new ControlError('--language must be ar or en', EXIT.USAGE);
   const file = path.join(process.cwd(), CONFIG_RELATIVE_PATH);
   if (fs.existsSync(file)) throw new ControlError(`this project is set up already (${shownPath(file)}). Run /agentdesk:start in a session, or ${cliCommand('start')}. To change the port or the name, edit that file.${misspelledIn(file)}`);
-  if (isTooWideRoot(path.resolve(process.cwd()))) throw new ControlError('a monitor project cannot be the home folder or the disk root: every folder and process below would belong to it. Run init inside the project folder.');
+  if (isTooWideRoot(path.resolve(process.cwd()))) throw new ControlError('a monitor project cannot be the home folder, a folder around it or the disk root: every folder and process below would belong to it. Run init inside the project folder.');
   const parentConfig = findConfigFile(process.cwd());
   if (parentConfig) throw new ControlError(`this folder already belongs to the monitor project at ${shownPath(parentConfig)}; a project inside a project would share its agents`);
   const nestedConfig = findConfigBelow(process.cwd());

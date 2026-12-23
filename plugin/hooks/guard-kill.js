@@ -8,7 +8,8 @@
 // another monitor: the gates of both, since it works in the one's folder and for the other.
 // A hook must never break or slow the session: on-bash.sh starts node only when the event text holds the word "kill" at all (this
 // hook sees every Bash call), and a command that cannot kill leaves at once, before anything is loaded; every failure
-// is written to <state>/logs/hooks.log and lets the command through. gate.killGuard in the config: block (default), warn, off.
+// in here is written to <state>/logs/hooks.log and lets the command through. When node itself cannot run this file, on-bash.sh decides.
+// gate.killGuard in the config: block (default), warn, off.
 const fs = require('fs');
 const path = require('path');
 

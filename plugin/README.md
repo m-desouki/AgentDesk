@@ -24,8 +24,10 @@ To install it for one project only, see the [guide](https://github.com/m-desouki
 
 1. Once in each project, in a Claude Code session: `/agentdesk:init my-app 6400`. `my-app` and `6400` are examples: choose any name, and any free port number from 1024 to 65535 that no other project's monitor uses. Both are optional: without them it takes the folder's name and the first free port from 6400.
 2. In each session: `/agentdesk:start`. It prints the page's address, here `http://127.0.0.1:6400`.
-   If the project already has work under way, that first session records it on the page as tasks, and asks you only about what needs you. The tasks need Backlog.md (`backlog init`). It starts and changes nothing.
+   If the project already has work under way, that first session records it on the page as tasks, and asks you only about what needs you. The tasks need Backlog.md (`backlog init`). Recording them starts and changes nothing.
 3. Add `.monitor/` to the project's `.gitignore`.
+
+**From then on Claude starts work by itself.** It gives recorded tasks (they need Backlog.md) that nothing blocks to agents without asking each time, at most 3 agents at once unless you change it, which uses tokens. It is told not to start a task that waits for your decision, an idea you only noted (a draft), or the build of a visual change before you approve a picture of it. To hold it back, open the gear at the top of the page: **Pause new tasks**, or change how many agents work at once. To decide each start yourself, write in your `CLAUDE.md`: "Do not start recorded tasks until I say so."
 
 `/agentdesk:status` says whether it runs, and `/agentdesk:stop` turns it off.
 

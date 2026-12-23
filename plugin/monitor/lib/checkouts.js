@@ -3,9 +3,49 @@
 // No dependencies.
 const fs = require('fs');
 const path = require('path');
+const { readHead } = require('./project-file');
 
 // The folder's one true path: links followed, and on a disk that ignores letter case, the case it was made with.
 const realPath = (dir) => { try { return fs.realpathSync.native(dir); } catch { return path.resolve(dir); } };
+// Whether two names lead to one folder that is there. Its number on the disk tells what a real path does not: on macOS
+// /System/Volumes/Data/Users/x is /Users/x, with no link between them.
+const isSameFolder = (one, other) => {
+  try { const [a, b] = [one, other].map((dir) => fs.statSync(dir, { bigint: true })); return a.ino !== 0n && a.ino === b.ino && a.dev === b.dev; } catch { return false; }
+};
+// Whether the root that a server names (/api/whoami) is the root of this config, which may itself be written through a link. The server's
+// word is not followed: a link in it can lead somewhere else than when that server started, and its project would be taken for this one.
+const isRootOf = (answered, root) => typeof answered === 'string' && path.isAbsolute(answered) && [root, realPath(root)].includes(path.resolve(answered));
+// Where a path really leads once every symlink on the way is followed, for a path that may not exist yet (its missing tail is
+// kept as written). A dangling link counts as the place it names: writing to it would create that place. Walked one step at a
+// time like the system does, because "link/.." is the parent of the link's target, not the folder that holds the link.
+const MAX_LINKS = 40;
+const realTarget = (target) => {
+  try { return fs.realpathSync(target); } catch { /* missing, dangling or a loop: walked below */ }
+  const steps = (text) => text.split(path.sep).filter((step) => step && step !== '.');
+  let real = path.parse(target).root;
+  let links = 0;
+  const todo = steps(target);
+  while (todo.length) {
+    const step = todo.shift();
+    if (step === '..') { real = path.dirname(real); continue; }
+    const at = path.join(real, step);
+    let link = null;
+    try { link = fs.readlinkSync(at); } catch { /* not a link */ }
+    if (link === null) { real = at; continue; }
+    links += 1;
+    if (links > MAX_LINKS) return path.parse(target).root; // a loop leads nowhere: never inside
+    if (path.isAbsolute(link)) real = path.parse(link).root;
+    todo.unshift(...steps(link));
+  }
+  return real;
+};
+// The same with the case the disk has, as realPath gives it: that of the nearest folder that is there, and the rest as written.
+const realPlace = (target) => {
+  const place = realTarget(target);
+  for (let at = place; ; at = path.dirname(at)) {
+    try { return path.join(fs.realpathSync.native(at), path.relative(at, place)); } catch { if (at === path.dirname(at)) return place; }
+  }
+};
 const isInside = (folder, target) => target === folder || target.startsWith(folder.endsWith(path.sep) ? folder : `${folder}${path.sep}`);
 
 // `git worktree list --porcelain` -> [{ path, branch, head }], the main checkout first, as git names them.
@@ -39,16 +79,7 @@ const gitTrouble = ({ ok, code, stderr }) => {
   return /dubious ownership/i.test(stderr) ? 'owner' : 'failed';
 };
 
-// The first few KB of a regular file, '' when there is none: the project's own content, read at every state build.
-const firstText = (file) => {
-  let fd;
-  try {
-    if (!fs.statSync(file).isFile()) return '';
-    fd = fs.openSync(file, 'r');
-    const buffer = Buffer.alloc(4096);
-    return buffer.toString('utf8', 0, fs.readSync(fd, buffer, 0, buffer.length, 0));
-  } catch { return ''; } finally { if (fd !== undefined) fs.closeSync(fd); }
-};
+const firstText = (file) => { try { return readHead(file); } catch { return ''; } };
 
 // Another backlog folder of this project that holds tasks, for a configured one that does not exist; '' when there is none.
 const BACKLOG_SETTINGS = 'backlog.config.yml'; // Backlog.md writes it in the project's root when the folder has another name
@@ -69,4 +100,4 @@ const gitFolderOf = (repo, mainCheckoutOf) => {
   }
 };
 
-module.exports = { realPath, parseWorktreeList, ownCheckouts, gitTrouble, otherBacklog, gitFolderOf };
+module.exports = { realPath, isSameFolder, isRootOf, realTarget, realPlace, parseWorktreeList, ownCheckouts, gitTrouble, otherBacklog, gitFolderOf };

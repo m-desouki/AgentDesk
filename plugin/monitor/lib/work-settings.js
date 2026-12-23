@@ -29,7 +29,13 @@ const settingsFile = (root, env = process.env) => {
 const isAllowed = ({ parallel, agents, paused }) => typeof parallel === 'boolean' && changeOf('set_agents', String(agents))?.agents === agents && typeof paused === 'boolean';
 
 // readOwn takes a file it cannot see for no file at all. Here that would drop a saved pause without a word (a sandbox that hides the home).
-const isUnseen = (file) => { try { fs.lstatSync(file); return false; } catch (e) { return e.code === 'EACCES' || e.code === 'EPERM'; } };
+const HIDDEN = ['EACCES', 'EPERM'];
+const isUnseen = (file) => { try { fs.lstatSync(file); return false; } catch (e) { return HIDDEN.includes(e.code); } };
+// Nor may it be written over: a folder can hide its files and still take a new one.
+const refuseUnseen = (file) => {
+  try { fs.lstatSync(file); }
+  catch (e) { if (HIDDEN.includes(e.code)) throw Object.assign(new Error('the settings saved before cannot be seen from here, so nothing was changed'), { code: e.code }); }
+};
 
 // { parallel, agents, paused }, with isSet when the owner has set something, or the defaults with `problem` when the file cannot be used. Never throws.
 const readWorkSettings = (root, env = process.env) => {
@@ -43,15 +49,17 @@ const readWorkSettings = (root, env = process.env) => {
   } catch (e) { return { ...DEFAULTS, problem: e.message }; }
 };
 
-// Applies one change. Returns { changed, undo }: undo puts back what this change set and leaves every other setting as it is by then. Throws when the file cannot be written; then nothing has changed.
+// Applies one change. Returns { changed, undo }: undo puts back what this change set and leaves every other setting as it is by then. Throws when the file cannot be written, or hides what it holds; then nothing has changed.
 const changeWorkSettings = (root, change, env = process.env) => {
   const file = settingsFile(root, env);
+  refuseUnseen(file);
   const before = readWorkSettings(root, env);
   const write = ({ parallel, agents, paused }) => writeOwn(file, { project: realPath(root), parallel, agents, paused, at: new Date().toISOString() });
   const after = { ...before, ...change };
   if (!before.problem && Object.keys(DEFAULTS).every((key) => before[key] === after[key])) return { changed: false, undo: () => {} };
   write(after);
   const undo = () => {
+    refuseUnseen(file);
     const { isSet, problem, ...now } = readWorkSettings(root, env);
     const back = { ...now };
     for (const key of Object.keys(change)) if (now[key] === after[key]) back[key] = before[key];

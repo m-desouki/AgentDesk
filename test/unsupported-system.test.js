@@ -1,0 +1,59 @@
+// A system the plugin does not support (Windows without Git Bash) must get a plugin that does nothing, not one that stops the session.
+// There a shell-form command hook runs in PowerShell, `sh` is not found, and a PreToolUse hook that fails refuses the call unless it says
+// "onFailure": "continue" (code.claude.com/docs/en/hooks, "Failed hooks on Windows without Git Bash"). A Claude Code older than the field
+// ignores it (tried: 2.1.145, 2.1.286).
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
+const { execFileSync, spawnSync } = require('child_process');
+const { PLUGIN_DIR, tmpDir } = require('./helpers');
+
+const REPO = path.join(__dirname, '..');
+const allHooks = ['hooks.json', 'interrupt.json'].flatMap((name) => Object.entries(JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'hooks', name), 'utf8')).hooks))
+  .flatMap(([event, entries]) => entries.flatMap(({ matcher = '', hooks }) => hooks.map((hook) => ({ event, matcher, ...hook }))));
+const nameOf = ({ event, matcher, command }) => `${event} ${matcher || 'all'} ${command.replace(/.*\/hooks\//, '').replace('"', '')}`;
+// The documented rule for a system without Git Bash.
+const BLOCKING_EVENTS = ['PreToolUse', 'PermissionRequest', 'PreSkillShellCommand'];
+const isRefused = ({ event, args, onFailure }, status) => status === 2 || (status !== 0 && BLOCKING_EVENTS.includes(event) && !args && onFailure !== 'continue');
+// Claude Code has neither the Bash tool nor Monitor there, so the hooks for Bash never run.
+const runsThere = ({ matcher }) => matcher !== 'Bash';
+
+test('without sh, or without node too, no hook refuses a call', (t) => {
+  const nodeOnly = tmpDir('node-only-');
+  const nothing = tmpDir('nothing-');
+  t.after(() => [nodeOnly, nothing].forEach((dir) => fs.rmSync(dir, { recursive: true, force: true })));
+  fs.symlinkSync(process.execPath, path.join(nodeOnly, 'node'));
+  for (const PATH of [nodeOnly, nothing]) {
+    const run = (hook) => spawnSync('/bin/sh', ['-c', hook.command], { cwd: nothing, encoding: 'utf8', timeout: 30000, input: JSON.stringify({ hook_event_name: hook.event, tool_name: 'Read', tool_input: {}, cwd: nothing }), env: { PATH, HOME: nothing, CLAUDE_PLUGIN_ROOT: PLUGIN_DIR, CLAUDE_PROJECT_DIR: nothing } });
+    for (const hook of allHooks.filter(runsThere)) {
+      const { status, stdout } = run(hook);
+      if (hook.command.startsWith('sh ') || PATH === nothing) assert.equal(status, 127, `${nameOf(hook)}: the stand-in has no such program`);
+      assert.equal(isRefused(hook, status), false, nameOf(hook));
+      assert.equal(stdout, '', nameOf(hook));
+    }
+  }
+});
+
+// On macOS and Linux "continue" is not quite the same as nothing: in Code Mode a hook that runs out of time refuses the call, and with
+// "continue" it no longer does. So a guard never gets the field.
+test('only the two hooks that record have "onFailure"; the guards do not', () => {
+  assert.deepEqual(allHooks.filter((hook) => 'onFailure' in hook).map((hook) => [nameOf(hook), hook.onFailure]), [
+    ['PreToolUse all on-agent-tool.sh start', 'continue'],
+    ['PreToolUse Agent|Task record-agent.js', 'continue'],
+  ]);
+  assert.deepEqual(allHooks.filter(({ event, matcher }) => event === 'PreToolUse' && matcher === 'Bash').map(nameOf), ['PreToolUse Bash on-bash.sh kill', 'PreToolUse Bash on-bash.sh checkout']);
+});
+
+// A copy of the files alone (an export) has no list and no attributes to ask git for.
+const listed = spawnSync('git', ['ls-files', '*.sh'], { cwd: REPO, encoding: 'utf8' });
+const NO_LIST = (listed.error || (listed.status !== 0 && !fs.existsSync(path.join(REPO, '.git')))) && 'git cannot list the files: this folder is not a repository, or git is missing';
+
+test('git never gives the shell scripts CRLF endings', { skip: NO_LIST }, () => {
+  assert.equal(listed.status, 0, listed.stderr);
+  const scripts = listed.stdout.trim().split('\n');
+  assert.ok(scripts.length >= 4);
+  assert.deepEqual(scripts.filter((file) => fs.readFileSync(path.join(REPO, file), 'utf8').includes('\r')), []);
+  const attributes = execFileSync('git', ['check-attr', 'eol', '--', ...scripts], { cwd: REPO, encoding: 'utf8' }).trim().split('\n');
+  assert.deepEqual(attributes.filter((line) => !line.endsWith(': eol: lf')), []);
+});

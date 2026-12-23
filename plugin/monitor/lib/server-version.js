@@ -10,6 +10,7 @@ const { readStateJsonOr } = require('./state-file');
 const { updateJson } = require('./safe-write');
 const { aboutThisInstall } = require('./problem-report');
 const { cliCommand } = require('./cli-command');
+const { isRootOf } = require('./checkouts');
 
 const FIRST_NAMED = '0.2.49';
 const ASK_TIMEOUT_MS = 1500;
@@ -49,7 +50,7 @@ const runningVersion = async (port, root, { who = null, command = '', timeoutMs 
   const signal = AbortSignal.timeout(timeoutMs);
   try {
     const answer = who || await getJson(port, '/api/whoami', signal);
-    if (!answer || typeof answer.root !== 'string' || path.resolve(answer.root) !== root) return '';
+    if (!answer || !isRootOf(answer.root, root)) return '';
     if (partsOf(answer.version)) return answer.version;
     const fromPath = versionInCommand(command);
     if (fromPath) return fromPath;
@@ -99,7 +100,7 @@ const olderPluginNote = async (config, sessionId, { timeoutMs = HOOK_TIMEOUT_MS,
   if (readNudges(file).sessions?.[sessionId]?.oldPluginAt) return '';
   let who = null;
   try { who = await getJson(config.port, '/api/whoami', AbortSignal.timeout(timeoutMs)); } catch { return ''; }
-  if (!who || typeof who.root !== 'string' || path.resolve(who.root) !== config.root || !isOlder(own, who.version)) return '';
+  if (!who || !isRootOf(who.root, config.root) || !isOlder(own, who.version)) return '';
   let first = false;
   updateJson(file, (nudges) => {
     nudges.sessions = nudges.sessions || {};

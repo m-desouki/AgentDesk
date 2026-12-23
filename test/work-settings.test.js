@@ -62,6 +62,24 @@ test('a folder that hides the file is said, not taken for "nothing saved": a pau
   assert.equal(readWorkSettings(root, env).paused, true, 'the pause is still there');
 });
 
+test('a change, and taking one back, are refused while the saved settings cannot be seen: nothing is written over them', { skip: isRoot && 'root sees everything' }, (t) => {
+  const env = { AGENTDESK_HOME: newHome(t) };
+  const root = tmpDir();
+  changeWorkSettings(root, { paused: true }, env);
+  const { undo } = changeWorkSettings(root, { agents: 4 }, env);
+  const file = settingsFile(root, env);
+  const saved = fs.readFileSync(file, 'utf8');
+  for (const folder of [path.dirname(file), env.AGENTDESK_HOME]) {
+    for (const act of [() => changeWorkSettings(root, { agents: 2 }, env), () => changeWorkSettings(root, { paused: false }, env), undo]) {
+      fs.chmodSync(folder, 0o000);
+      try { assert.throws(act, (e) => e.code === 'EACCES' && /cannot be seen from here, so nothing was changed/.test(e.message)); } finally { fs.chmodSync(folder, 0o700); }
+      assert.equal(fs.readFileSync(file, 'utf8'), saved);
+    }
+  }
+  undo();
+  assert.deepEqual(readWorkSettings(root, env), { parallel: true, agents: 3, paused: true, isSet: true });
+});
+
 test('undo puts back only what the change set: a change made since stays', (t) => {
   const env = { AGENTDESK_HOME: newHome(t) };
   const root = tmpDir();

@@ -46,6 +46,16 @@ test('versions are compared as numbers; what cannot be read is never older', () 
   assert.equal(versionInCommand('node /x/plugin/monitor/server.js'), '');
 });
 
+test('the project\'s own server is known through a link to the project; another project\'s is not', async (t) => {
+  const { port, project, config } = await fakeServer(t, { version: '999.0.0' });
+  const [link, elsewhere] = [path.join(project.stateDir, '..', 'link'), path.join(project.stateDir, '..', 'elsewhere')];
+  fs.mkdirSync(elsewhere, { recursive: true }); fs.symlinkSync(fs.realpathSync(project.root), link);
+  assert.equal(await runningVersion(port, link), '999.0.0');
+  assert.equal(await runningVersion(port, elsewhere), '');
+  assert.equal(await olderPluginNote({ ...config, root: elsewhere }, 's1'), '');
+  assert.notEqual(await olderPluginNote({ ...config, root: link }, 's1'), '');
+});
+
 test('the version comes from whoami, else from the script path, else from the state; no answer is no version', async (t) => {
   const ask = async (options, extra) => { const { config } = await fakeServer(t, options); return runningVersion(config.port, config.root, extra); };
   assert.equal(await ask({ version: '0.3.0' }), '0.3.0');

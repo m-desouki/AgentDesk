@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
-const { execFileSync } = require('child_process');
+const { spawnSync } = require('child_process');
 
 const REPO = path.join(__dirname, '..');
 // A call that starts a program, up to its end, when it names Chrome or its headless mode.
@@ -11,8 +11,13 @@ const launches = (code) => [...code.matchAll(/(?:\b(?:spawn|exec|execFile|fork)(
   .map(([call]) => call).filter((call) => /^(?:chromium|puppeteer|playwright)\.|^\w+\(\s*[^,)\n]*chrom|--headless/i.test(call));
 const isSafe = (call) => call.includes('--use-mock-keychain');
 
-test('no file of the repository starts Chrome without --use-mock-keychain', () => {
-  const files = execFileSync('git', ['ls-files', '-co', '--exclude-standard', '*.js', '*.mjs', '*.cjs'], { cwd: REPO, encoding: 'utf8' }).split('\n').filter((file) => file && file !== 'test/chrome-flags.test.js' && fs.existsSync(path.join(REPO, file)));
+// git names the files, without what .gitignore leaves out. A copy of the files alone (an export) has no list.
+const listed = spawnSync('git', ['ls-files', '-co', '--exclude-standard', '*.js', '*.mjs', '*.cjs'], { cwd: REPO, encoding: 'utf8' });
+const NO_LIST = (listed.error || (listed.status !== 0 && !fs.existsSync(path.join(REPO, '.git')))) && 'git cannot list the files: this folder is not a repository, or git is missing';
+
+test('no file of the repository starts Chrome without --use-mock-keychain', { skip: NO_LIST }, () => {
+  assert.equal(listed.status, 0, listed.stderr);
+  const files = listed.stdout.split('\n').filter((file) => file && file !== 'test/chrome-flags.test.js' && fs.existsSync(path.join(REPO, file)));
   const found = files.flatMap((file) => launches(fs.readFileSync(path.join(REPO, file), 'utf8')).map((call) => ({ file, call })));
   assert.ok(found.some(({ file }) => file === 'test/support/chrome.js'), 'the check sees the helper');
   assert.deepEqual(found.filter(({ call }) => !isSafe(call)).map(({ file }) => file), []);

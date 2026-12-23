@@ -121,6 +121,41 @@ test('init refuses the home folder and a folder that contains a monitored projec
   assert.equal(runScript({ root: fresh }, 'control.js', ['init', '--name', 'fresh', '--port', port]).status, 0);
 });
 
+test('init refuses the home folder when HOME names it through a link or with a double slash', async () => {
+  const dir = fs.realpathSync(aloneDir());
+  const home = path.join(dir, 'home');
+  fs.mkdirSync(path.join(home, 'shop'), { recursive: true });
+  fs.symlinkSync(home, path.join(dir, 'link'));
+  const port = String(await freePort());
+  const init = (root, HOME) => runScript({ root }, 'control.js', ['init', '--name', 'shop', '--port', port], { env: { HOME } });
+  for (const HOME of [path.join(dir, 'link'), `/${home}`]) {
+    const { status, stderr } = init(home, HOME);
+    assert.equal(status, 1, HOME);
+    assert.match(stderr, /cannot be the home folder/);
+    assert.equal(fs.existsSync(path.join(home, '.claude')), false);
+  }
+  assert.equal(init(path.join(home, 'shop'), path.join(dir, 'link')).status, 0, 'a project inside it is fine');
+});
+
+test('a config named through a link: status, next and stop know the project\'s own server, and still not another project\'s', { skip: !psWorks && 'ps is blocked here (sandbox)' }, async () => {
+  const port = await freePort();
+  const [project, other] = [makeProject({ withGit: true, config: { port } }), makeProject({ withGit: true, config: { port } })];
+  const named = (proj) => { const link = path.join(tmpDir(), 'link'); fs.symlinkSync(proj.root, link); return { env: { AGENTDESK_CONFIG: path.join(link, '.claude', 'monitor.json') } }; };
+  const [own, foreign] = [named(project), named(other)];
+  const server = spawn(process.execPath, [path.join(__dirname, '..', 'plugin', 'monitor', 'server.js')], { cwd: project.root, stdio: 'ignore', env: projectEnv(project) });
+  const gone = new Promise((resolve) => server.on('exit', resolve));
+  try {
+    await waitFor(async () => { try { return (await fetch(`http://127.0.0.1:${port}/api/state`)).ok; } catch { return false; } }, { what: 'the server', timeoutMs: 15000 });
+    assert.match(runScript(other, 'control.js', ['status'], foreign).stdout, /PORT CONFLICT/);
+    assert.match(runScript(other, 'next.js', [], foreign).stderr, /answered by another project/);
+    assert.match(runScript(other, 'control.js', ['stop'], foreign).stdout, /nothing was stopped/);
+    assert.match(runScript(project, 'control.js', ['status'], own).stdout, new RegExp(`running \\(pid ${server.pid}\\)`));
+    assert.equal(runScript(project, 'next.js', [], own).status, 0);
+    assert.match(runScript(project, 'control.js', ['stop'], own).stdout, /server: stopped/);
+    await gone;
+  } finally { server.kill('SIGKILL'); }
+});
+
 // stop finds the server by its port, not by the pid file: no pid file, and a wrapper process between the shell and node.
 test('stop kills a server that has no pid file, with its wrapper parent, and waits for the port; other projects and programs stay', { skip: !psWorks && 'ps is blocked here (sandbox)' }, async () => {
   const project = makeProject({ withGit: true, config: { port: await freePort() } });

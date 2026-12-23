@@ -11,8 +11,9 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { readPlainFile } = require('./project-file');
+const { readHead } = require('./project-file');
 const { pidAlive } = require('./pid-alive');
+const { realPath, realPlace } = require('./checkouts');
 
 const SESSION_ID = /^[\w-]{1,128}$/;
 const MAX_EARLIER = 5;
@@ -20,7 +21,6 @@ const DAY_MS = 24 * 3600 * 1000;
 const KEEP_UNUSED_MS = 90 * DAY_MS;
 const MAX_RECORD_BYTES = 64 * 1024;
 
-const realPath = (target) => { try { return fs.realpathSync.native(target); } catch { return path.resolve(target); } };
 const isInside = (folder, target) => target === folder || target.startsWith(`${folder}${path.sep}`);
 const accountHome = () => { try { return os.userInfo().homedir; } catch { return os.homedir(); } };
 // The folders whose content is not the user's word: `dir`, and every repository or monitored project above it (of a linked worktree also
@@ -30,7 +30,7 @@ const projectsAround = (dir) => {
   for (let at = dir; ; at = path.dirname(at)) {
     const git = path.join(at, '.git');
     if (fs.existsSync(git) || fs.existsSync(path.join(at, '.claude', 'monitor.json'))) found.push(at);
-    try { const main = /^gitdir: (.+)[\\/]\.git[\\/]worktrees[\\/]/.exec(readPlainFile(git).slice(0, 4096)); if (main) found.push(realPath(path.resolve(at, main[1]))); } catch { /* a folder, or none */ }
+    try { const main = /^gitdir: (.+)[\\/]\.git[\\/]worktrees[\\/]/.exec(readHead(git)); if (main) found.push(realPath(path.resolve(at, main[1]))); } catch { /* a folder, or none */ }
     if (at === path.dirname(at)) return found;
   }
 };
@@ -38,7 +38,7 @@ const homeOf = (env = process.env) => {
   const named = env.AGENTDESK_HOME;
   if (!named) return path.join(accountHome(), '.agentdesk');
   const projects = [env.CLAUDE_PROJECT_DIR, process.cwd()].filter(Boolean).map(realPath).flatMap(projectsAround);
-  const allowed = path.isAbsolute(named) && !projects.some((project) => project !== path.parse(project).root && isInside(project, realPath(named)));
+  const allowed = path.isAbsolute(named) && !projects.some((project) => project !== path.parse(project).root && isInside(project, realPlace(named)));
   return allowed ? named : path.join(accountHome(), '.agentdesk');
 };
 const sessionFile = (session, env) => path.join(homeOf(env), 'sessions', `${session}.json`);
@@ -171,4 +171,4 @@ const boundSessions = (env = process.env) => {
 // project, whatever the session that started it is bound to, now or later.
 const withoutSession = (env = process.env) => { const { CLAUDE_CODE_SESSION_ID: _session, ...rest } = env; return rest; };
 
-module.exports = { readOwn, writeOwn, keepRecords, bindingUnknown, BindingError, homeOf, sessionFile, sessionIdIn, readBinding, writeBinding, noteFolder, noteProcess, boundSessions, sessionOfServer, withoutSession };
+module.exports = { accountHome, readOwn, writeOwn, keepRecords, bindingUnknown, BindingError, homeOf, sessionFile, sessionIdIn, readBinding, writeBinding, noteFolder, noteProcess, boundSessions, sessionOfServer, withoutSession };

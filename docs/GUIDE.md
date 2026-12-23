@@ -277,7 +277,7 @@ The two `optional:` rules end most permission questions after the setup. Without
 
 In a project with history the `existing work:` line counts what was found, and the first session records it ([step 7](#a-project-that-already-has-work-under-way)).
 
-`init` refuses a port that is in use, the home folder, a folder inside another monitored project, a folder that contains one, and a project that is set up already.
+`init` refuses a port that is in use, the home folder or a folder around it, a folder inside another monitored project, a folder that contains one, and a project that is set up already.
 
 **Commit `.claude/monitor.json`?** Yes, if others work on the project or you clone it elsewhere: it holds the name, the port and the gate command, and no secret. The port must then be free on every machine. Leave it out of a public repository when it names hosts of yours (`remoteHosts`). Never commit `.monitor/`. **`.claude/launch.json`** can go either way: commit it if it has entries of your own. The one AgentDesk adds is only the page's address, and `start` writes it again where it is missing.
 
@@ -786,6 +786,8 @@ Every rule is in [JANITOR.md](JANITOR.md).
 **Kill guard.** A hook reads every Bash command of the session and its agents. While a gate of this project runs, it refuses a command that would kill the gate's processes: `pkill` or `killall` by a generic name (`chrome`, `node`), `kill` of a pid in the gate's process tree, `kill -1`, SIGKILL of the gate's own verify.js (a plain kill of it stops the gate cleanly), and any kill by port (`lsof -ti:PORT | xargs kill`, `fuser -k`). A kill of the agent's own process, or any kill when no gate runs, is never refused. Refusals are logged to `logs/kill-guard.log`. `gate.killGuard` can be `block` (default), `warn` or `off`. It reads command text only, so it is a guard against mistakes, not a security boundary.
 
 **Checkout guard.** While a gate holds a checkout, a hook refuses `git checkout`, `switch`, `reset --hard` (also `--merge`, `--keep`), `merge`, `rebase` and `pull` in that checkout or a folder inside it, following `cd` and `git -C` in the same command. Other checkouts and read-only git commands are never refused; the refusal suggests `git show`, `git diff` or a separate worktree. Refusals are logged to `logs/checkout-guard.log`. `gate.checkoutGuard` can be `block` (default), `warn` or `off`. Same limit as the kill guard: it reads command text only.
+
+**A guard that cannot run** (node is not on the PATH, or a file of the plugin is missing) refuses while a gate runs any command with one of its words in it (`kill`, `fuser`; `checkout`, `switch`, `reset`, `merge`, `rebase`, `pull`), and says why. With no gate running the command goes on. `warn` and `off` hold here too.
 
 ## 8. Token usage
 
