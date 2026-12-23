@@ -9,7 +9,7 @@
   "description": "Per-project coordinator monitor for Claude Code: dashboard, gate runner, janitor and a plugin that records agents automatically.",
   "engines": { "node": ">=20" },
   "scripts": {
-    "test": "MONITOR_CONFIG=test/fixture-project/.claude/monitor.json node --test test/*.test.js",
+    "test": "node scripts/test.js",
     "validate": "claude plugin validate plugin"
   }
 }

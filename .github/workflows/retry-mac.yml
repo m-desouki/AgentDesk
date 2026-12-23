@@ -3,7 +3,7 @@ name: Retry jobs that got no machine
 # GitHub sometimes cancels a macOS job after 15 minutes without ever giving it a machine, and the Tests run turns red
 # although no test ran: the run ends as `failure`, its jobs as `cancelled` with no steps. This reruns such a run on main
 # after a wait, only when every job that did not succeed is one of those. One job that ran and did not succeed means no
-# rerun: a real test failure stays red and is never run again here.
+# rerun: a real test failure stays red and is never run again here. The optional Windows job never fails a run, so it is not looked at.
 # No checkout and no third-party action: the token can write to Actions.
 on:
   workflow_run:
@@ -28,7 +28,7 @@ jobs:
           RUN_ID: ${{ github.event.workflow_run.id }}
           ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
         run: |
-          none_ran=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100" --jq '[.jobs[] | select(.conclusion != "success" and .conclusion != "skipped")] | length > 0 and all(.conclusion == "cancelled" and (.steps | length) == 0)')
+          none_ran=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100" --jq '[.jobs[] | select(.name != "windows-latest, Node lts/*") | select(.conclusion != "success" and .conclusion != "skipped")] | length > 0 and all(.conclusion == "cancelled" and (.steps | length) == 0)')
           if [ "$none_ran" != true ]; then
             echo "A job that ran did not succeed: nothing to retry."
             exit 0

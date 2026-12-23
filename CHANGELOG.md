@@ -2,6 +2,12 @@
 
 All notable changes. Versions follow [semantic versioning](https://semver.org): from 1.0.0 on, the names listed under [Stability](docs/REFERENCE.md#7-stability) change only with a new major version. The 0.2.x releases promised nothing.
 
+## Unreleased
+
+### Changed
+
+- `npm test` starts on Windows too (`scripts/test.js`). The test files that are not ready there are listed with a reason in `test/windows-skips.json` and skipped by name, and GitHub runs the others in a job that may fail. Not tried on Windows yet, and the plugin itself is still not supported there. All text files keep LF line endings on every system.
+
 ## 1.4.1 (2026-12-23)
 
 **Update if you open projects from somebody else, such as an unpacked archive, or use the pause for new tasks.** Such a project could make every tool call of an agent wait for 10 seconds (see Security below). And with 1.4.0 a change in the gear menu could remove a saved pause, so new tasks could start again.

@@ -1,2 +1,6 @@
+# LF on every system: git for Windows can be set to check text out with CRLF, and tests compare what is in the files.
+* text=auto eol=lf
 # With CRLF endings a hook script is a syntax error for sh: exit code 2, which refuses the tool call.
 *.sh text eol=lf
+*.png binary
+*.webp binary
