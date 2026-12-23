@@ -210,6 +210,7 @@
     'gates.duration': 'المدة',
     'today.tokensBy': 'الرموز لكل نموذج',
     'shipped.empty': 'لم ينشر شيء اليوم بعد',
+    'shipped.none': 'لم يسجل أي نشر بعد',
     'deploy.done': 'اكتمل النشر',
     'deploy.legacy': 'انتهى النشر',
     'pipe.cap': 'المرحلة {n} من {total}: {name}',
@@ -824,6 +825,7 @@
     'gates.duration': 'Duration',
     'today.tokensBy': 'Tokens by model',
     'shipped.empty': 'Nothing deployed yet today',
+    'shipped.none': 'No deploy recorded yet',
     'deploy.done': 'Deploy complete',
     'deploy.legacy': 'Deploy finished',
     'pipe.cap': 'Step {n} of {total}: {name}',
@@ -1240,7 +1242,8 @@
     recordedPrefix: /^(اتسجلت|سجلت|تم التسجيل|recorded|noted)\s*[—:-]\s*/i,
     startedPrefix: /^(بدأ|started)/i,
     questionEnd: /[؟?]\s*$/,
-    reviewer: /review|مراجع/i,
+    // "review verdict by task" is work on verdicts, not a review
+    reviewer: /review(?!\s+verdicts?\b)|مراجع/i,
     planner: /\bplan|تخطيط|خطة/i,
     // research, inspection and mockups (checked after reviewer and planner): not a build. «البحث» (a site's search feature)
     // and «الفحص» (the gate) are task subjects, not research, so the bare words only count without the article (ال / لل);

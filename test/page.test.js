@@ -475,6 +475,9 @@ test('alerts: failed steps and gates, a failed side job, high load, a clock past
   assert.equal(verdictOf(computeAlerts(calm)), 'ok');
   assert.deepEqual(kinds(computeAlerts({ now: NOW })), [], 'nothing known is nothing wrong');
 
+  const failedJob = computeAlerts({ ...calm, loose: [{ id: 'job-gate-ab12cd', role: 'executor', status: 'failed', live: false, endedAt: at(1), keepMs: 3 * MIN }] });
+  assert.deepEqual(Array.from(failedJob, (alert) => [alert.kind, alert.role]), [['sideFailed', 'job']], 'a background job that failed is no failed build');
+
   const busy = computeAlerts({ ...calm,
     rows: [{ id: 'TASK-3', step: 0, state: 'run', since: at(11), agent: { role: 'executor', model: 'fable' } }, { id: 'TASK-4', step: 2, state: 'fail', gate: 'TASK-4', since: at(5) }, { id: 'TASK-5', step: 4, state: 'run', gate: 'MAIN', since: at(9) }],
     loose: [{ id: 'side-2', note: 'docs', role: 'reviewer', model: 'sonnet', startedAt: at(7), status: 'working', live: true }, { id: 'side-3', status: 'failed', live: false, endedAt: at(1), keepMs: 3 * MIN }, { id: 'side-4', status: 'failed', live: false, endedAt: at(10), keepMs: 3 * MIN }, { id: 'side-5', status: 'stopped', live: false, endedAt: at(1) }],
@@ -810,7 +813,7 @@ test('title lines follow the page\'s direction: a leading TASK-n no longer turns
 });
 
 // ---- the pane layout ----
-const pane = vm.runInNewContext(`${between('/* pane-logic:begin */', '/* pane-logic:end */')}; ({ gatePct, stripAlerts, plainFeedText, busyTaskIds, shownTaskStatus, agentLabel, tokenShares, workingAgents, GATE_PCT_CAP })`);
+const pane = vm.runInNewContext(`${between('/* pane-logic:begin */', '/* pane-logic:end */')}; ({ gatePct, stripAlerts, plainFeedText, busyTaskIds, shownTaskStatus, workWord, agentLabel, tokenShares, workingAgents, GATE_PCT_CAP })`);
 
 test('a running gate has one number, and it is never 100% before the gate ends', () => {
   const started = new Date(NOW - 6 * 60000).toISOString();
@@ -871,7 +874,15 @@ test('"ready to start" is never said of a task that is already moving through th
 });
 
 test('agents are named in words, running ones show a percentage and a bar, and the Agents tab opens with the usage table folded', () => {
-  const verbs = { ...i18n.translate('ar', 'who.verb'), deploy: i18n.translate('ar', 'who.deploy') };
+  const verbsOf = (language) => vm.runInNewContext(`${/const WHO_VERB = .*;/.exec(html)[0]} WHO_VERB`, { tx: (key) => i18n.translate(language, key) });
+  const verbs = verbsOf('ar');
+  // a background job is recorded as an executor, and builds nothing
+  const jobs = [['job-gate-ab12cd', 'Gate TASK-9', 'الفحص TASK-9'], ['job-gate-main-ab12cd', 'Gate TASK-9', 'الفحص TASK-9'], ['deploy-0e1f2a3b', 'Deploying TASK-9', 'نشر TASK-9'], ['job-systemd-ab12cd', 'Side work TASK-9', 'عمل جانبي TASK-9']];
+  for (const [name, en, ar] of jobs) {
+    const row = { name, kind: 'job', role: 'executor', taskId: 'TASK-9' };
+    assert.deepEqual([pane.agentLabel(row, verbsOf('en'), 'x'), pane.agentLabel(row, verbs, 'x')], [en, ar], name);
+    assert.equal(`${pane.workWord({ id: name, role: 'executor' }, verbs, 'x')} TASK-9`, ar, 'the rows of Live operations carry the id only');
+  }
   assert.equal(pane.agentLabel({ name: 'exec-task-640-ab257f', role: 'executor', taskId: 'TASK-640' }, verbs, 'x'), 'بناء TASK-640');
   assert.equal(pane.agentLabel({ name: 'review-general-purpose-a29ff0', role: 'reviewer' }, verbs, 'x'), 'مراجعة');
   assert.equal(pane.agentLabel({ name: 'deploy-0e1f2a3b', role: 'executor', taskId: 'TASK-641' }, verbs, 'x'), 'نشر TASK-641');
@@ -1866,11 +1877,11 @@ for (const language of ['en', 'ar']) {
       const isLiveLoose = ${between('const isLiveLoose = ', '/* other-agents:begin */').replace(/\nconst WHO_VERB[^\n]*/, '')}
       const workerRow = ${between('const workerRow = ', '// Live first, then')}; ({ looseRow, loosePhase, workerRow, sinceRow, deployRow, archiveRow, recentRows: (s) => { renderRecentAgents(s); return drawn.recent; } })`, {
       tx: (key, vars) => i18n.translate(language, key, vars), esc: String, bdi: String, ownText: String, ico: (name) => `[${name}]`,
-      iconTag: (icon, color, label) => `<tag ${icon} ${color} ${label}>`, drawn, setHtml: (id, text) => { drawn[id] = text; }, $: () => ({}), AGENTS_HEAD: [], WIDE_WALL: () => true, RECENT_AGENTS: 8, RECENT_AGENTS_WALL: 30, OPS: {}, AGENT_VERBS: {},
+      iconTag: (icon, color, label) => `<tag ${icon} ${color} ${label}>`, drawn, setHtml: (id, text) => { drawn[id] = text; }, $: () => ({}), AGENTS_HEAD: [], WIDE_WALL: () => true, RECENT_AGENTS: 8, RECENT_AGENTS_WALL: 30, OPS: {}, 
       num: String, bdiDir: () => '', textDir: () => '', fmtClock: () => '1:00', clock24: () => '', titleOf: () => '', deployNote: String, agentLabel: () => '', gateTitle: String,
       stIcon: (kind, label) => `<icon ${kind} ${label}>`, barCell: (p, seg) => `<bar ${seg}>`, pctCell: () => '', elapsedCell: () => '', agoC: () => '', ago: () => '',
       agentProgress: (a, phase) => ({ step: phase === 'run' ? a.step : '' }), agentUsual: () => null, stallClass: () => '', stallBadge: () => '', lineDir: () => '', modelDot: () => '', hostDot: () => '', modelBadge: () => '',
-      workerProgress: () => '', agentName: () => '', workerTask: () => '', DASH: '', ROLE: {}, ROLE_ICON: {}, ROLE_COLOR: {}, WHO_VERB: {}, progressSources: new Map(), lastState: null, gates: null,
+      workerProgress: () => '', agentName: () => '', workerTask: () => '', DASH: '', ROLE: {}, ROLE_ICON: {}, ROLE_COLOR: {}, WHO_VERB: {}, workWord: pane.workWord, roleName: () => '', progressSources: new Map(), lastState: null, gates: null,
       clockOf: () => '', document: {}, Date, Object,
     });
     const job = (status, extra = {}) => ({ id: 'job-gate-1', name: 'job-gate-1', role: 'executor', note: 'x', status, live: status === 'working', startedAt: new Date(now - 90000).toISOString(), endedAt: new Date(now - 5000).toISOString(), ...extra });

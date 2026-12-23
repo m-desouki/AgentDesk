@@ -973,7 +973,7 @@ test('a denial cancels only the ask in its own clause', () => {
   for (const line of quiet) assert.deepEqual(ownerAsksOf(line), [], line);
   assert.match(stopWith(stepProject(), asks[0]).reason, /TASK-7 needs your decision/);
   const started = performance.now();
-  for (const run of ['not , ', 'if you want ', 'needs your decision not need ', 'مش محتاج قرارك ']) ownerAsksOf(`${run.repeat(400)}\n`.repeat(200));
+  for (const run of ['not , ', 'if you want ', 'needs your decision not need ', 'مش محتاج قرارك ', 'was waiting for your decision ', 'كانت مستنية قرارك ', 'استلم ']) ownerAsksOf(`${run.repeat(400)}\n`.repeat(200));
   assert.ok(performance.now() - started < 3000, 'long lines stay fast');
 });
 
@@ -1133,8 +1133,79 @@ test('a how-to that goes on to the owner\'s own approval is still an offer', () 
   for (const line of quiet) assert.equal(stopWith(stepProject(), `All good.\n${line}`), null, line);
 });
 
+test('a message that says the owner\'s answer has arrived asks for nothing; one that still waits for it, or for another, does', () => {
+  const quiet = [
+    'المساعد استلم قرارك، وبيكمّل الصفحة.', 'TASK-7 لسه شغالة: المساعد استلم قرارك، وبيكمّل التصميم.', 'لسه التصميم شغال، والمساعد استلم موافقتك.', 'وصل قرارك، ولسه الاختبارات شغالة.',
+    '- قرارك وصل للمساعد، وبيكمّل.', 'TASK-7 كانت مستنية قرارك، والمساعد استلمه وبيكمّل.',
+    'The agent received your decision and goes on.', '- Your decision reached the agent, which goes on.', 'TASK-7 was waiting for your decision; the agent received it and goes on.',
+  ];
+  for (const line of quiet) assert.equal(stopWith(stepProject(), `All good.\n${line}`), null, line);
+  const asks = [
+    'مستني أستلم قرارك.', 'المساعد لسه ما استلمش قرارك.', '- قرارك لسه ما وصلش.', 'المساعد استلم قرارك في اللون، ومستني موافقتك على النشر.', 'المساعد استلم قرارك، تحب أكمّل بالخط الجديد؟',
+    'TASK-7 كانت مستنية قرارك ولسه ما استلمتوش.', 'TASK-7 محتاجة قرارك.',
+    'The agent received your decision, and the release is waiting for your approval.', 'TASK-7 was waiting for your decision and has not received it.', 'TASK-7 was waiting for your decision and goes on once it has received it.', '- Your decision on the colour.',
+    // an answer that nobody has, that is in doubt, or that is not enough
+    'TASK-7 was waiting for your approval: please confirm that the agent received it.',
+    'TASK-8 was waiting for your decision and still is, though the agent received it wrong.', 'The release was awaiting your approval, the build has it ready, please approve.',
+    'TASK-7 was waiting on your answer and nobody received it yet.', 'TASK-7 was waiting for your decision and no one has it.', 'TASK-7 was waiting for your decision; unless the agent received it, I need it again.',
+    'TASK-7 was waiting for your decision and without it nothing got it done.', '- Your decision reached the agent? I need to know.', '- Your decision reached nobody.', '- Your decision came too late, I need a new one.',
+    '- Your decision just reached the limit: choose again.', '- قرارك وصل متأخر، محتاج قرار جديد.', '- قرارك وصل؟ محتاج أعرف.', 'TASK-7 كانت مستنية قرارك ومحدش استلمه.', 'TASK-7 كانت مستنية قرارك، ومش وصلها.',
+    'لسه محدش استلم قرارك.', 'TASK-7 لسه مستنية: المساعد استلم قرارك القديم.',
+  ];
+  for (const ask of asks) assert.equal(stopWith(stepProject(), `All good.\n${ask}`)?.decision, 'block', ask);
+});
+
+test('an ask about an open card named by its title in quotes, whole or up to its colon, is covered by it; other quotes are not', () => {
+  const card = (title, extra = {}) => withActions({ k1: { id: 'k1', title, status: 'open', createdAt: hoursAgo(30), ...extra } });
+  const arabic = 'شكل القائمة: على الجانب أو فوق المحتوى في كل الصفحات';
+  const english = 'Menu layout: at the side or above the content on every page';
+  for (const line of ['كارت «شكل القائمة» محتاج قرارك.', 'TASK-7 محتاجة قرارك في «شكل القائمة».', '- قرارك في كارت «شكل القائمة»، عشان نعرف TASK-7 تدخل ولا لا.', `«${arabic}» محتاجة قرارك.`]) assert.equal(stopWith(card(arabic), line), null, line);
+  assert.equal(stopWith(card(english), 'TASK-7 needs your decision on "Menu layout".'), null);
+  const quotes = [[arabic, 'TASK-7 محتاجة قرارك في «لون القائمة».'], [arabic, 'TASK-7 محتاجة قرارك في «شكل».'], [arabic, 'TASK-7 محتاجة قرارك.'], [english, 'TASK-7 needs your decision on "Menu colour".'],
+    // the title stands beside an ask about something else
+    [english, 'TASK-9 needs your approval to delete the database, see "Menu layout".'], [english, 'I need your decision on the deploy ("Menu layout" is open too).'],
+    [english, 'TASK-9 needs your decision on "Menu layout" and your approval to delete the database.'], [arabic, 'TASK-7 محتاجة موافقتك على الحذف، زي «شكل القائمة».'], [arabic, 'محتاج قرارك في «شكل القائمة» وموافقتك على الحذف في TASK-7.']];
+  for (const [title, line] of quotes) assert.equal(stopWith(card(title), line)?.decision, 'block', line);
+  assert.equal(stopWith(card(english, { status: 'done', doneAt: hoursAgo(2) }), 'TASK-7 needs your decision on "Menu layout".').decision, 'block', 'a card closed in an earlier turn');
+});
+
 test('long lines beside the way back are read fast', () => {
   const started = performance.now();
   stopWith(stepProject(), `${'if you want '.repeat(20000)}/agentdesk:start\n${' '.repeat(200000)}x\n${'. if you want it '.repeat(5000)}`);
   assert.ok(performance.now() - started < 3000);
+});
+
+test('a slow pattern in gate.jobCommands: the hook ends, the job is not a gate, and the next prompt names the setting without quoting the pattern', () => {
+  const project = makeProject({ config: { gate: { jobCommands: ['(a+)+$'] } } });
+  const env = projectEnv(project, { CLAUDE_PROJECT_DIR: project.root });
+  const input = JSON.stringify({ session_id: 'session-1', cwd: project.root, ...bash(`npm test ${'a'.repeat(60)}!`) });
+  const hook = require('child_process').spawnSync(process.execPath, [HOOK], { cwd: project.root, env, input, timeout: 15000, killSignal: 'SIGKILL', encoding: 'utf8' });
+  assert.deepEqual([hook.signal, hook.status, hook.stdout], [null, 0, '']);
+  const said = contextOf(fire(project, { hook_event_name: 'UserPromptSubmit', prompt: 'go on' }).output);
+  assert.match(said, /gate\.jobCommands in .{0,40}: pattern 1 took too long and was stopped, so it counts as no match/);
+  assert.ok(!said.includes('(a+)'));
+});
+
+test('an open card named by its title does not cover a question in the same sentence, nor a sentence too long to be read whole', () => {
+  const title = 'Menu layout: at the side or above the content on every page';
+  const stop = (message, name = title) => stopWith(withActions([{ id: 'ua-1', title: name, status: 'open', createdAt: hoursAgo(1) }]), message);
+  assert.equal(stop('TASK-7 needs your decision on "Menu layout".'), null);
+  assert.equal(stop('TASK-7 needs your decision on "Which menu layout?".', 'Which menu layout?'), null, 'the question mark is the title\'s own');
+  assert.equal(stop('TASK-7 needs your decision on "What is waiting for you".', 'What is waiting for you'), null, 'and so are these words');
+  for (const message of ['TASK-7 needs your decision on "Menu layout", and may I delete the database?', 'TASK-7 محتاجة قرارك في "Menu layout"، وأمسح قاعدة البيانات؟',
+    'TASK-7 needs your decision on "Menu layout", and TASK-8 is waiting for you.', 'TASK-7 needs your decision on "Menu layout", TASK-8 is awaiting you.',
+    'TASK-7 محتاجة قرارك في "Menu layout"، وTASK-8 مستنية رد منك.', 'TASK-7 محتاجة قرارك في "Menu layout"، وTASK-8 مستنياك.',
+    `TASK-7 needs your decision on "Menu layout", ${'and the work goes on, '.repeat(6)}and may I delete the database?`]) assert.equal(stop(message)?.decision, 'block', message);
+});
+
+test('a review that waits for the owner, and an answer named first, ask for a card; near misses stay quiet', () => {
+  const { ownerAsksOf } = require('../plugin/monitor/lib/owner-asks');
+  const waits = (line) => ownerAsksOf(line).map((ask) => ask.kind);
+  for (const line of ['TASK-8 is waiting for your review.', 'TASK-8 is waiting for your review of the diff.', 'TASK-7 is done, your approval is pending.', 'TASK-7 is done and your approval is still needed.',
+    'your approval is required for the deploy', 'موافقتك على الرفع مطلوبة', 'TASK-7 خلصت وموافقتك مطلوبة', 'مراجعتك لسه مطلوبة', 'المراجع بيقول: موافقتك مطلوبة', 'الكارت بيقول: تمام. موافقتك مطلوبة']) assert.deepEqual(waits(line), ['waits'], line);
+  for (const line of ['your review arrived', 'the code review is pending', 'TASK-8 is waiting for the review.', 'your approval is no longer required', 'your approval is not required', 'your review page is ready',
+    'If your approval is required, the agent opens a card.', 'The page shows when your approval is pending.', 'Your approval is required for every deploy.', 'The agent was waiting for your review and it received it.',
+    'موافقتك على الرفع مش مطلوبة', 'موافقتك على الرفع لم تعد مطلوبة', 'موافقتك غير مطلوبة', 'لو موافقتك مطلوبة هيظهر كارت', 'موافقتك مطلوبة لكل رفع', 'your approval is pending no longer', 'your approval is required no more.', 'The card says: your approval is required.', 'الكارت بيقول: موافقتك مطلوبة.', 'الصفحة بتعرض: TASK-7 جاهزة وموافقتك مطلوبة', 'مراجعتك وصلت', 'المراجعة مطلوبة']) assert.deepEqual(waits(line), [], line);
+  const slow = ['your approval ', 'موافقتك على ', 'موافقتك على ا ا ا ', ', your review is '].map((words) => { const from = performance.now(); ownerAsksOf(words.repeat(5000)); return performance.now() - from; });
+  assert.ok(Math.max(...slow) < 1000, 'no pattern gets slow on a long line');
 });

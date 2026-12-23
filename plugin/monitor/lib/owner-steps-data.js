@@ -89,9 +89,10 @@ const START = '(?<!\\p{L})';
 const END = '(?!\\p{L})';
 const anyOf = (...patterns) => new RegExp(patterns.join('|'), 'u');
 
-const OWED = '(?:ok|go-ahead|approval|decision|answer|reply|choice|confirmation)';
+const OWED = '(?:ok|go-ahead|approval|decision|answer|reply|choice|confirmation|review)';
 // What may follow it; another noun makes it a name ("your reply header").
 const OWED_END = '(?=\\s*(?:$|[^\\p{L}\\p{N}\\s]|(?:on|for|to|in|at|by|before|after|about|and|or|so|if|as|with|via|first|now|here|there|today|again|until|since|because|whether|when|once|then|too|is|from)\\b))';
+const OWED_HERE = `your (?:${OWED}${OWED_END}|review of\\b)`;
 // The words after this are what a program or a page says: "the script prints: …".
 const NARRATED = /\b(?:prints?|printed|shows?|says?|displays?|outputs?|reads?|logs?)\b[^.:]{0,20}: .*$/;
 // A text or a page explains that something may need the owner: "the guide now says it may need your approval". Only with that "may".
@@ -105,17 +106,51 @@ const NONE_WAITS = new RegExp([
   `${START}[وف]?(?:(?:مفيش|مافيش|ما فيش) (?:ولا )?|ولا )(?:اي )?${NONE_SUBJECT}(?: ${NONE_OF})?(?: (?:دلوقتي|لسه|حاليا))? (?:مستني|مستنيه|مستنيين|منتظر|منتظره|بانتظار|محتاج|محتاجه|يحتاج|تحتاج|فاضل|فاضله|باقي)(?:ك|اك)?${END}`,
   '\\b(?:none of (?:them|these|those|the (?:[\\p{L}\\p{Nd}-]+ ){0,2}?(?:tasks?|cards?|items?))|neither of (?:them|these|those)|not (?:one|a single one) of (?:them|these|those)|no (?:other )?(?:task|card|item|one)) (?:(?:is|are) )?(?:(?:currently|now|still) )?(?:waiting (?:for|on)|waits (?:for|on)|awaiting|pending|needs?)\\b',
 ].join('|'), 'gu');
+// "TASK-7 is done, your approval is pending", "your approval is required for the deploy": the answer comes first, at the start of a clause, so
+// "if your approval is required" is not one, nor is a sentence that tells how things work ("… is required for every deploy").
+// Nor what a page or a program says (SAYS_AR; NARRATED does this for English): "الكارت بيقول: موافقتك مطلوبة".
+const SAYS_AR = `${START}(?:ال)?(?:كارت|بطاقه|صفحه|لوحه|رساله|نص|دليل|سكربت|سكريبت|امر) ب?[يت](?:قول|عرض|كتب|طبع)${END}[^.:]{0,20}: `;
+const STILL_OWED = [
+  `(?:^[-•\\d.) ]*|[,;:(] ?|[\u2013\u2014-] |\\b(?:and|but|so) )your ${OWED} is (?:still )?(?:pending|required|needed)\\b(?! no (?:longer|more)\\b)(?![^.]*\\b(?:every|each|any|always|only|never|if|when|whenever|unless|default)\\b)`,
+  `(?:^[-•\\d.) ]*|[,;:(\u060C\u061B] ?|[\u2013\u2014-] | و)(?<!${SAYS_AR}[^.]*)و?(?:قرارك|موافقتك|اختيارك|ردك|رايك|تاكيدك|مراجعتك)(?: (?:علي|في|عن|بخصوص)(?: (?!(?:مش|غير|لم|لا|ما|مبقتش|مابقتش|ليست?|كانت?|كل|اي)${END})[^ .,;:\u060C\u061B]+){1,4}?)? (?:لسه )?(?:مطلوب|مطلوبه|معلق|معلقه)${END}(?![^.]*${START}(?:ل?كل|لاي|اي|دايما|دائما|لو|اذا|لما)${END})`,
+];
 // The owner is waited on: "waiting for your approval", "TASK-7 needs your decision", "type «ship 1.4»".
 const WAITS = anyOf(
   `${START}[وف]?(?:مستني|مستنيه|مستنيين|منتظر|منتظره|بانتظار|في انتظار|بستني|محتاج|محتاجه|محتاجين|يحتاج|تحتاج|فاضل|فاضله|باقي|يلزم|لسه)${END}[^.]{0,40}${START}(?:منك|ردك|رايك|قرارك|موافقتك|اختيارك|مراجعتك|تاكيدك|كلمتك)${END}`,
   `${START}(?:و?مستني|و?بانتظار|و?منتظر)${END}[^.]{0,6}«`,
   `${START}(?:اكتب|اكتبلي|رد ب|قول(?! (?:كان|ال(?!جمله|عباره|كلمه)))|قولي|قوللي)${END}[^.«]{0,30}«`,
-  `\\b(?:waiting (?:for|on)|awaiting|pending) (?:you[.,]|your ${OWED}${OWED_END})`,
-  `\\bneeds? (?:a |an )?(?:your ${OWED}${OWED_END}|(?:decision|approval|answer|reply|ok) from you\\b)`,
+  `\\b(?:waiting (?:for|on)|awaiting|pending) (?:you[.,]|${OWED_HERE})`,
+  ...STILL_OWED,
+  `\\bneeds? (?:a |an )?(?:${OWED_HERE}|(?:decision|approval|answer|reply|ok) from you\\b)`,
   '(?:^[-•\\d.) ]*|[,;:] |\\bplease |\\bjust )(?:reply|answer|respond|type|say) (?:with )?["\\u201c«]');
 // A line that opens with what the owner owes: "- Your decision on the library".
 // "- Your choice is written in the file" tells what happens to it.
 const OWED_HEAD = /^\s*(?:[-*•]|\d+[.)])\s*(?:(?:قرارك|موافقتك|مراجعتك|اختيارك|تاكيدك)(?! ب?[يت]ت?(?:كتب|حفظ|سجل|خزن)(?!\p{L}))|your (?:decision|approval|review|answer|choice)(?! [^.]*\b(?:is|are|was|were|has|now)\b(?! (?:still )?(?:needed|required|pending))))(?!\p{L})/u;
+// The owner's answer has arrived: "the agent received your decision and goes on", "your decision reached the agent", "TASK-7 was
+// waiting for your decision and the agent received it". These words are taken out and the rest of the sentence is read. Only these
+// plain shapes, up to the end of their clause, and only in a sentence with no word of IN_DOUBT: a missed ask is worse than a false alarm.
+const ANSWER = '(?:قرارك|موافقتك|اختيارك|ردك|رايك|تاكيدك)';
+const ARRIVED = '(?:وصل|وصلت|وصله|وصلها|وصلهم|وصلني|وصلنا)';
+const WAITING = '(?:مستني|مستنيه|مستنيين|منتظر|منتظره|بانتظار|في انتظار|محتاج|محتاجه|محتاجين)';
+const CLAUSE_START = '(?<=^[-•\\d.) ]{0,8}|[,;:(\\u060C\\u061B] ?)';
+const CLAUSE_END = '(?= ?(?:$|[.,;\\u060C\\u061B]| و| and\\b))';
+const RECEIVED = new RegExp([
+  `${CLAUSE_START}و?(?:ال\\p{L}+ )?(?:استلم|استلمت|استلمنا|استلموا|${ARRIVED}) ${ANSWER}${CLAUSE_END}`,
+  `${CLAUSE_START}و?${ANSWER} ${ARRIVED}(?: لل\\p{L}+)?${CLAUSE_END}`,
+  `${START}كان(?:ت|وا)? ${WAITING} ${ANSWER}(?=[,;\\u060C\\u061B]? و(?:ال\\p{L}+ )?(?:استلمه|استلمها|استلمته|استلمتها|وصله|وصلها|وصلني|وصلنا)${CLAUSE_END})`,
+  `\\b(?:was|were|had been) (?:waiting (?:for|on)|awaiting) your ${OWED}(?=[,;]? (?:and )?(?:(?:the|its) agent|it|i|we) (?:(?:has|have) )?(?:received|got) it${CLAUSE_END})`,
+  `${CLAUSE_START}your (?:decision|approval|answer|choice) (?:has )?(?:reached (?:the|its) agent|arrived)${CLAUSE_END}`,
+].join('|'), 'gu');
+// Something else is said of that answer, or another one is needed.
+const IN_DOUBT = anyOf('[?\\u061F]',
+  '\\b(?:not|never|no|nobody|none|nothing|without|unless|still|yet|wrong|late|confirm|please|again|new|another|needs?|wants?|if|whether|once|when|until|till|before|after|but|\\p{L}+(?:sn|dn|ven|on|ren)t)\\b',
+  `${START}[وف]?(?:محدش|حد|مش|ولا|لا|مفيش|مافيش|ما|لم|غير|الا|غلط|متاخر|متاخره|ناقص|ناقصه|تاني|تانيه|جديد|جديده|عايز|عايزه|لو|اذا|لما|هل|قبل|بعد|ياريت|لكن|بس|${WAITING})${END}(?<!${START}كان(?:ت|وا)? ${WAITING})`);
+// What stands right before the title of a card when the ask is about that card: "your decision on "…"", "your answer on the card "…"",
+// or the card opens the sentence. An answer word elsewhere is about something else ("your approval to delete it, see "…"").
+const ASKED_ON = new RegExp(`(?:^[-•\\d.) ]*(?:the )?card|\\byour ${OWED} (?:on|for|about|in|of)(?: the)?(?: card)?|^[-•\\d.) ]*(?:ال)?(?:كارت|بطاقه)|${START}${ANSWER} (?:في|علي|عن)(?: (?:ال)?(?:كارت|بطاقه))?) ?$`, 'u');
+const ANSWER_WORDS = new RegExp(`\\b(?!review\\b)${OWED}\\b|\\byour review\\b|${START}[وفب]?${ANSWER}${END}`, 'gu');
+// Something waits for the owner without an answer word: "TASK-8 is waiting for you".
+const WAITS_ON_YOU = anyOf('\\b(?:waiting (?:for|on)|awaiting) you\\b', `${START}[وف]?${WAITING}${END}[^.]{0,40}${START}منك${END}`, `${START}[وف]?(?:(?:مستني|منتظر)ا?ك|بانتظارك|في انتظارك)${END}`);
 // An offer that hangs on the owner's wish: "if you'd like …, …", "I can … if you want", "let me know if you want …".
 const WISH = '(?:you(?:d| would)? (?:like|want|prefer|wish|agree|approve)|youre (?:ok|happy))\\b';
 const OFFERS = anyOf(
@@ -193,4 +228,4 @@ const ANSWERED_AT_ONCE = /^(?:yes|no|نعم|لا|ايوه)\s*(?:[.,:\u060C]|\s[-
 // The phrase the owner is told to type.
 const TYPE_PHRASE = /(?:اكتب|اكتبلي|رد ب|قولي|مستني|type|reply|answer|respond|say)[^«"\u201c]{0,30}[«"\u201c]([^»"\u201d]+)[»"\u201d]/u;
 
-module.exports = { NOUN_VERBS, NEWS_VERBS, REFLEXIVE_ORDERS, NEW_SUBJECT, DUE_TO, LATER, DENIED, CLAUSE_MARK, PART_MARK, LEFT_FOR_LATER, ASKS_THE_OWNER, WAITS_FOR_ANSWER, ANSWERED_AT_ONCE, CHOICE_TITLE, TELLS_OF_THE_PAST, NARRATED, EXPLAINED, WAITS, OWED_HEAD, OFFERS, COORDINATOR_WAITS, HOW_TO_VERBS, TYPE_PHRASE, STEP_VERBS, LEAD_IN_WORDS, LEAD_IN_PHRASES, CONDITION_WORDS, SUGGESTION_WORDS, OWN_ACTION_WORDS, FIRST_PERSON_WORDS, SKIP_PHRASES, STATUS_WORDS, STATUS_SECOND_WORDS, NARRATION_CUES, RAW_NARRATION_CUE, DETERMINERS, SHELL_TAGS, NO_STEP_MARKER, WAY_BACK, NONE_WAITS, SIGN_OFF };
+module.exports = { NOUN_VERBS, NEWS_VERBS, REFLEXIVE_ORDERS, NEW_SUBJECT, DUE_TO, LATER, DENIED, CLAUSE_MARK, PART_MARK, LEFT_FOR_LATER, ASKS_THE_OWNER, WAITS_FOR_ANSWER, ANSWERED_AT_ONCE, CHOICE_TITLE, TELLS_OF_THE_PAST, NARRATED, EXPLAINED, WAITS, OWED_HEAD, OFFERS, COORDINATOR_WAITS, RECEIVED, IN_DOUBT, ASKED_ON, ANSWER_WORDS, WAITS_ON_YOU, HOW_TO_VERBS, TYPE_PHRASE, STEP_VERBS, LEAD_IN_WORDS, LEAD_IN_PHRASES, CONDITION_WORDS, SUGGESTION_WORDS, OWN_ACTION_WORDS, FIRST_PERSON_WORDS, SKIP_PHRASES, STATUS_WORDS, STATUS_SECOND_WORDS, NARRATION_CUES, RAW_NARRATION_CUE, DETERMINERS, SHELL_TAGS, NO_STEP_MARKER, WAY_BACK, NONE_WAITS, SIGN_OFF };

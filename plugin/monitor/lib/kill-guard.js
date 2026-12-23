@@ -28,7 +28,7 @@ const stripHeredocs = (text) => {
   const out = [];
   let until = null;
   for (const line of String(text).split('\n')) {
-    if (until !== null) { if (line.replace(until.tabs ? /^\t+/ : /^/, '') === until.word) until = null; continue; }
+    if (until !== null) { if ((until.tabs ? line.replace(/^\t+/, '') : line) === until.word) until = null; continue; }
     out.push(line);
     const m = /<<(-?)\s*(?:'([^']+)'|"([^"]+)"|\\?([A-Za-z_][\w.-]*))/.exec(line.replace(/<<</g, '   '));
     if (m) until = { tabs: Boolean(m[1]), word: m[2] || m[3] || m[4] };

@@ -39,3 +39,28 @@ test('the live parser counts a Vitest or pytest gate log from its summary, and k
   assert.equal(testsInTail('gate lane: full\n===== 7 passed, 1 skipped in 2.00s =====\n'), 8);
   assert.equal(testsInTail('ℹ tests 41\n'), 41);
 });
+
+// Patterns of at most 200 characters that are valid but would take hours; without a limit this test would not end, so each runs in a child
+// process that is killed after a while.
+test('gate.jobCommands: a slow pattern is stopped, counts as no match and is reported; the next one still matches', () => {
+  const lib = require('path').join(__dirname, '..', 'plugin', 'monitor', 'lib', 'background-jobs');
+  const run = (patterns, command) => {
+    const code = `const [patterns, command] = JSON.parse(process.argv[1]); const failed = []; const from = performance.now();
+      const job = require(${JSON.stringify(lib)}).jobOf(command, 'en', patterns, [], '', (at, why) => failed.push([at, why]));
+      console.log(JSON.stringify({ kind: job && job.kind, failed, ms: performance.now() - from }));`;
+    const child = require('child_process').spawnSync(process.execPath, ['-e', code, JSON.stringify([patterns, command])], { timeout: 15000, killSignal: 'SIGKILL', encoding: 'utf8' });
+    assert.equal(child.signal, null, `${patterns[0]} was not stopped`);
+    return JSON.parse(child.stdout);
+  };
+  const stopped = 'took too long and was stopped';
+  const command = `npm test ${'a'.repeat(60)}!`;
+  for (const slow of ['(a+)+$', '(a|a)*$', '(?:a|a?)+$', '(a*)*\\1$', '(?:(?:(?:a{0,50}){0,50}){0,50}){0,50}!x']) {
+    const { kind, failed, ms } = run([slow, '\\bnpm test\\b'], command);
+    assert.deepEqual([slow, kind, failed], [slow, 'gate', [[1, stopped]]]);
+    assert.ok(ms < 3000, `${slow}: ${ms} ms`);
+  }
+  const many = run(Array(50).fill('(a+)+$'), command);
+  assert.equal(many.kind, null);
+  assert.ok(many.failed.length < 50 && many.failed.at(-1)[1].startsWith('was not tried'), 'the time of all of them together ends too');
+  assert.ok(many.ms < 3000, `${many.ms} ms`);
+});

@@ -14,6 +14,7 @@ const { redact } = require('./redact');
 const { translate } = require('./i18n-safe');
 const { lastActivityMs } = require('./agent-activity');
 const { shellOf, lookAtShells } = require('./job-process');
+const { matchesAny } = require('./timed-match');
 const { startsMainGate, startsDeploy, startsLaneCommand } = require('./gate-command');
 
 const TASK_REF = /\b(TASK-\d+(?:\.\d+)*)\b/i;
@@ -39,7 +40,7 @@ const KINDS = [
 ];
 
 // The project's own gate commands (config gate.jobCommands), after the built-in kinds.
-const projectGateKind = (patterns) => ({ kind: 'gate', test: { test: (text) => patterns.some((source) => new RegExp(source).test(text)) }, title: (command, language) => translate(language, 'jobs.title.gate') });
+const projectGateKind = (patterns, onFailed) => ({ kind: 'gate', test: { test: (text) => matchesAny(patterns, text, onFailed) }, title: (command, language) => translate(language, 'jobs.title.gate') });
 
 // The task a worktree command belongs to: TASK-n in the command, else the worktree folder it runs in (`cd worktrees/TASK-12 && ...`, or the
 // session's cwd), named TASK-12 or task-12.
@@ -52,9 +53,10 @@ const taskOf = (text, cwd = '') => {
 };
 
 // laneCommands (gate.lanes[*].command) and cwd: a lane run directly in a worktree is a gate job too, after the built-in kinds and jobCommands.
-const jobOf = (command, language, gateCommands = [], laneCommands = [], cwd = '') => {
+// onFailed(position, why): a pattern of gateCommands that was stopped or could not be run.
+const jobOf = (command, language, gateCommands = [], laneCommands = [], cwd = '', onFailed = undefined) => {
   const text = String(command || '');
-  const kinds = gateCommands.length ? [...KINDS, projectGateKind(gateCommands)] : KINDS;
+  const kinds = gateCommands.length ? [...KINDS, projectGateKind(gateCommands, onFailed)] : KINDS;
   let found = kinds.find((rule) => rule.test.test(text));
   if (!found && startsLaneCommand(text, laneCommands)) found = { kind: 'gate', title: (_command, lang) => translate(lang, 'jobs.title.gate') };
   if (!found) return null;
@@ -102,10 +104,12 @@ const shellsOf = (config) => { try { return shellsIn(readStateJson(agentsFile(co
 
 const laneCommandsOf = (config) => Object.values((config.gate && config.gate.lanes) || {}).map((lane) => lane && lane.command).filter(Boolean);
 
-const recordJob = (config, event) => {
+// onProblem(text): a pattern of the config that did not work, for the hooks log.
+const recordJob = (config, event, onProblem = () => {}) => {
   const input = event.tool_input || {};
   if (!startsInBackground(event)) return '';
-  const job = jobOf(input.command, config.language, (config.gate && config.gate.jobCommands) || [], laneCommandsOf(config), event.cwd || '');
+  const job = jobOf(input.command, config.language, (config.gate && config.gate.jobCommands) || [], laneCommandsOf(config), event.cwd || '',
+    (at, why) => onProblem(`gate.jobCommands in .claude/monitor.json: pattern ${at} ${why}, so it counts as no match; make it simpler`));
   if (!job) return '';
   const response = event.tool_response || {};
   const taskId = taskIdOf(response);

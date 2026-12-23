@@ -15,6 +15,7 @@ const { cardsOf } = require('./question-cards');
 const { linkedWorktreesOf } = require('./shared-stash');
 const { timeOf } = require('./backlog-time');
 const { readFolderFile } = require('./project-file');
+const { escapeRegExp } = require('./plain-name');
 
 const BEHIND_MS = 2 * 60 * 1000;
 const IDLE_MS = 12 * 3600 * 1000;
@@ -48,7 +49,7 @@ const isHeld = (task, deferred) => {
 };
 
 const lastSignOf = (row) => Math.max(...[row.startedAt, row.updatedAt, row.lastActivity, row.progressAt, row.endedAt].map((at) => Date.parse(at || '') || 0));
-const mentions = (text, id) => new RegExp(`(?:^|[^\\w-])${id.replace(/\./g, '\\.')}(?!\\w|\\.\\d)`, 'i').test(String(text || ''));
+const mentions = (text, id) => new RegExp(`(?:^|[^\\w-])${escapeRegExp(id)}(?!\\w|\\.\\d)`, 'i').test(String(text || ''));
 
 const isBehind = (task, rows, sessionId, now) => rows.some((row) => row.status === 'working' && row.recordedBy === 'hook' && row.role === 'executor' && !row.sideOf
   && row.session === sessionId && tasksOf(row).includes(task.id) && now - Date.parse(row.startedAt || '') >= BEHIND_MS && now - lastSignOf(row) < LIVE_MS);

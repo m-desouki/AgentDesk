@@ -22,11 +22,17 @@ test('ages: a bare Backlog.md date is UTC, in every time zone of the reader', ()
   assert.doesNotMatch(ages, /new Date\(iso\)/, 'the three age forms read the time the same way');
 });
 
-test('Deploys: "Nothing deployed yet today" only when nothing was', () => {
+test('Deploys: "Nothing deployed yet today" only when nothing was, and never in a project with no deploy on record', () => {
   const line = /\+ \(s\.today \? (\(ids\.length .*\)) : ''\)\);\n\};/.exec(html);
   assert.ok(line, 'the last line of the Deploys panel');
-  const say = (deploys, ids) => vm.runInNewContext(line[1], { s: { today: { deploys } }, ids, num: String, esc: String, titleOf: () => '', ...words('en') });
+  const code = `${between('const noDeployText = ', 'const DEPLOY_STATUS')}; ${line[1]}`;
+  const say = (deploys, ids, state = { deploy: { release: 'v1', commit: 'abc1234' } }) => vm.runInNewContext(code, { s: { today: { deploys }, ...state }, ids, num: String, esc: String, titleOf: () => '', ...words('en') });
   assert.match(say(0, []), /Nothing deployed yet today/);
+  assert.match(say(0, [], { deploy: {}, archivedWorkers: [{ name: 'deploy-abc1234', status: 'failed' }] }), /Nothing deployed yet today/, 'a deploy was tried');
+  for (const state of [{}, { deploy: { release: '', commit: '' }, workers: [{ name: 'exec-task-1-a' }], archivedWorkers: [] }]) {
+    assert.match(say(0, [], state), /No deploy recorded yet/);
+    assert.doesNotMatch(say(0, [], state), /today/);
+  }
   assert.equal(say(1, []), '', 'a release with no task in it is a deploy');
   assert.match(say(1, ['TASK-9']), /TASK-9/);
 });

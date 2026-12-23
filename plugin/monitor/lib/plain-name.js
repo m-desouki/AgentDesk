@@ -8,6 +8,9 @@ const quotable = (text) => String(text).replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, ' ').
 // An id or a name that is one word: as it is, else `fallback`. A sentence is never one word.
 const oneWord = (value, fallback = '') => (/^[\p{L}\p{N}_.:-]{1,40}$/u.test(String(value ?? '')) ? String(value) : fallback);
 
+// Text as it is inside a regular expression: no character of it means anything there.
+const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 // Double quotes as the shell reads them: nothing inside runs or ends the quotes when the text is pasted, a last backslash included.
 const inDoubleQuotes = (text) => `"${text.replace(/[\\"$`]/g, '\\$&')}"`;
 
@@ -18,4 +21,4 @@ const cutTo = (text, max) => { const chars = [...text]; return chars.length > ma
 const inQuotes = (text, max = 200) => inDoubleQuotes(cutTo(quotable(text ?? '').trim(), max));
 const named = (value, max = 64) => { const text = String(value ?? ''); return text.length <= max && /^[\p{L}\p{N}_.:/@+-]+$/u.test(text) ? text : inQuotes(text, max); };
 
-module.exports = { plainName, quotable, oneWord, cutTo, inDoubleQuotes, inQuotes, named };
+module.exports = { escapeRegExp, plainName, quotable, oneWord, cutTo, inDoubleQuotes, inQuotes, named };

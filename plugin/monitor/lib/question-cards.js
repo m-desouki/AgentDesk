@@ -13,6 +13,9 @@ const { isClosedStatus } = require('./decisions');
 const { parseFrontmatter, fieldOf } = require('./frontmatter');
 const { trackerIdsOf } = require('./tracker-ids');
 const { readFolderFile } = require('./project-file');
+const { escapeRegExp } = require('./plain-name');
+const { MAX_CHARS: MAX_ASK_CHARS } = require('./owner-asks');
+const { ASKED_ON, ANSWER_WORDS, WAITS_ON_YOU } = require('./owner-steps-data');
 
 const MIN_SHARED_WORDS = 2;
 const MIN_SHARED_SHARE = 0.6;
@@ -105,7 +108,6 @@ const cardsOf = ({ backlogDir, stateDir }, sinceMs = 0) => {
 const quotedPhrasesOf = (line) => [...String(line || '').matchAll(QUOTED)].map((match) => (match[1] || match[2] || match[3] || match[4]).trim()).filter(Boolean);
 // Tokens of a phrase that pick out one card: a digit in them and 3+ characters ("0.4.1", "TASK-12").
 const distinctiveTokensOf = (phrase) => phrase.split(/\s+/).map((token) => token.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '')).filter((token) => token.length >= 3 && /\d/.test(token));
-const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const containsToken = (text, token) => new RegExp(`(?:^|[^\\p{L}\\p{N}.])${escapeRegExp(token.toLowerCase())}(?![\\p{L}\\p{N}]|\\.\\d)`, 'u').test(text);
 
 const phraseCovered = (phrase, cards) => {
@@ -144,15 +146,27 @@ const openCardAsks = (dirs, question) => cardsOf(dirs).filter((card) => card.ope
 // ---- an ask that is not a question: something waits on the owner, or is offered to them (lib/owner-asks.js) ----
 // Versions and other tokens with a digit in a sentence ("0.2.51", "sha256").
 const versionTokensOf = (text) => distinctiveTokensOf(text.replace(/https?:\S+/g, '')).map((token) => token.toLowerCase()).filter((token) => /\p{L}/u.test(token) || /^\d+\.\d/.test(token));
+// A title quoted the way a card is named in a sentence: «Menu layout» for "Menu layout: at the side or on top".
+const titleNamesOf = (title) => [title, title.split(':')[0]].map(bareName).filter((name) => name.length >= MIN_PHRASE_CHARS);
+const bareName = (text) => foldText(text).replace(/[\s:.?!\u061F\u060C\u2026]+$/u, '');
+// Only as what the ask is about (ASKED_ON), and only when the sentence asks for one answer and no question or other wait
+// stands beside it: the title does not cover another ask. Nor in a sentence that was cut: what else it asks is not known.
+const namesTitle = (line, card) => {
+  const names = titleNamesOf(card.title);
+  const own = line.replace(QUOTED, '');
+  if (line.length >= MAX_ASK_CHARS || /[?\u061F]/.test(own) || WAITS_ON_YOU.test(foldText(own))) return false;
+  return (foldText(line).match(ANSWER_WORDS) || []).length === 1 && [...line.matchAll(QUOTED)].some((quote) => names.includes(bareName(quote.slice(1).find(Boolean))) && ASKED_ON.test(foldText(line.slice(0, quote.index))));
+};
+
 // Each ask needs its own card, so a card about something else does not silence it. The first rule that applies decides:
-//   1. the sentence names a card's id, or asks the same as its title: covered;
+//   1. the sentence names a card's id, asks the same as its title, or asks about its title in quotes, whole or up to its first colon: covered;
 //   2. it tells the owner to type a phrase: covered as a step is (cardCovers: a card holds the phrase or its version, …);
 //   3. it names a tracked item (TASK-7): covered when a card's title holds the id. A version or another token with a digit (22.1,
 //      sha256): the same, or when a card was made in this turn;
 //   4. else the message as a whole points to a card: names one, says "card" while a recent one is open, or one was made in this turn.
 const askCovered = (dirs, ask, { message = '', sinceMs = 0, nowMs = Date.now() } = {}) => {
   const cards = cardsOf(dirs, sinceMs);
-  if (cards.some((card) => namesId(ask.text, card.id) || (card.title && sameQuestion(ask.text, card.title)))) return true;
+  if (cards.some((card) => namesId(ask.text, card.id) || (card.title && (sameQuestion(ask.text, card.title) || namesTitle(ask.text, card))))) return true;
   if (ask.phrase && ask.phrase.length >= MIN_PHRASE_CHARS) return cardCovers(dirs, ask.text, { message, sinceMs, nowMs });
   const titleHolds = (tokens) => cards.some((card) => tokens.some((token) => containsToken(card.title.toLowerCase(), token)));
   const ids = trackerIdsOf(ask.text);

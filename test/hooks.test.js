@@ -623,6 +623,13 @@ test('0.2.42: the role comes from a [review]/[plan]/[exec]/[research] tag, else 
     ['Security review of TASK-24', 'reviewer', 'Security review of TASK-24'],
     ['TASK-25 second review pass', 'reviewer', 'TASK-25 second review pass'],
     ['TASK-26 address the review notes', 'executor', 'TASK-26 address the review notes'],
+    ['TASK-36 review verdict by task, and a wrong line', 'executor', 'TASK-36 review verdict by task, and a wrong line'],
+    ['TASK-37 review the verdict page', 'reviewer', 'TASK-37 review the verdict page'],
+    // several tasks: the word after the whole list of ids
+    ['TASK-27, TASK-28 and TASK-29 review the diffs', 'reviewer', 'TASK-27, TASK-28 and TASK-29 review the diffs'],
+    ['TASK-30, TASK-31 check the release notes', 'researcher', 'TASK-30, TASK-31 check the release notes'],
+    ['TASK-32 وTASK-33 المراجعة النهائية', 'reviewer', 'TASK-32 وTASK-33 المراجعة النهائية'],
+    ['TASK-34 and TASK-35 fix the review findings', 'executor', 'TASK-34 and TASK-35 fix the review findings'],
   ];
   cases.forEach(([description], n) => { fire(project, launch(`tool-role${n}`, description)); fire(project, start(`agent-role${String(n).padStart(4, '0')}`)); });
   const rows = Object.values(agentsOf(project));

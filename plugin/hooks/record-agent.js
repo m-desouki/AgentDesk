@@ -88,7 +88,8 @@ const taskRefOf = (description, prompt) => refIn(description) || explicitTaskOf(
 // review the diff", "Review TASK-12"; an Arabic article or "re-" before it is allowed), else the agent type ("code-reviewer",
 // "Plan", "Explore"), else executor.
 const ROLE_ORDER = ['reviewer', 'planner', 'researcher'];
-const LEADING_TASK = /^\s*(?:(?:TASK|DRAFT)-\d+|decision-\d+)\b[\s:.,;\u2014\u2013-]*/i;
+// one id, or the list of them ("TASK-10, TASK-11 and TASK-12 review the diffs")
+const LEADING_TASKS = /^\s*(?:(?:(?:TASK|DRAFT)-\d+|decision-\d+)\b[\s:.,;\u060c\u2014\u2013&+/-]*(?:(?:and\s+|\u0648\s*)(?=TASK-\d))?)+/i;
 const LEAD_PREFIX = /^(?:\u0627\u0644|re-?)?/i; // the Arabic article, written escaped: no Arabic outside the dictionary
 const opensWith = (pattern, text) => {
   const found = pattern.exec(text);
@@ -120,7 +121,7 @@ const checkRoleOf = (lead) => {
   return WORDS.checkVerb.test(lead) || isNounOfWork(WORDS.checkOf, lead) ? 'researcher' : '';
 };
 const roleOf = (agentType, description) => {
-  const lead = String(description || '').replace(LEADING_TASK, '').trim();
+  const lead = String(description || '').replace(LEADING_TASKS, '').trim();
   return ROLE_ORDER.find((role) => opensWith(WORDS[role], lead))
     || ROLE_ORDER.find((role) => nearStart(WORDS[role], lead))
     || checkRoleOf(lead)

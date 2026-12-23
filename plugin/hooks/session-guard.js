@@ -418,7 +418,7 @@ const onPostToolUse = (config, event) => {
   if (event.tool_name !== 'Bash' && event.tool_name !== 'Monitor') return;
   const taskId = event.agent_id ? taskIdOf(event.tool_response) : '';
   if (taskId) { const monitor = [config, ...othersOf(config, event)].find(({ stateDir }) => has(stateDir, event.agent_id)); if (monitor) addBeat(monitor.stateDir, event.agent_id, `j ${taskId}${event.tool_response.backgroundEndsWithFinalResponse === true ? ' ends' : ''}`); }
-  const id = recordJob(config, event);
+  const id = recordJob(config, event, (message) => writeFailure(config, 'PostToolUse', { message }));
   const parts = [];
   if (id) parts.push(`AgentDesk recorded this background job on the monitor as row "${id}" (status working). It is closed automatically when the job ends; do not record it again by hand. Update its step with: ${cliCommand(`agent ${id} --progress <0-100> --step "<step>"`)}`);
   const stash = stashReminder(config, event);

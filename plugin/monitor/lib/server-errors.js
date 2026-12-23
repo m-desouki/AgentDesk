@@ -5,6 +5,7 @@
 //                 words from the line. null for a line that is not an error, and for the lines of a stack under one.
 // A new console.error line needs its label here (or in NOT_ERRORS); test/diagnostics.test.js looks for lines without one.
 const { format } = require('util');
+const { escapeRegExp } = require('./plain-name');
 
 const STAMP = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)\s+(.*)$/;
 
@@ -18,7 +19,7 @@ const LABELS = [
     'schedule failed', 'schedule for the coordinator failed', 'backlog freshness check failed', 'diagnostics failed',
     'request failed', 'unhandled', 'monitor server stopped by an uncaught error', 'state file', 'feed: archive skipped',
     'scheduler: git read failed', 'scheduler: the list was not logged', 'scheduler refresh failed',
-  ].map((label) => [new RegExp(`^${label.replace(/[.]/g, '\\.')}(?![\\w-])`), label]),
+  ].map((label) => [new RegExp(`^${escapeRegExp(label)}(?![\\w-])`), label]),
   [/^page guard: index\.html or i18n\.js does not compile/, 'page does not compile'],
   [/^could not close the user-action card(?: \S+)?/, 'could not close the user-action card'],
   [/^could not note the applied decision(?: \S+)?/, 'could not note the applied decision'],

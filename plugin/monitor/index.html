@@ -1621,6 +1621,7 @@ const MODEL_NAME = { fable: 'Fable', opus: 'Opus', sonnet: 'Sonnet', haiku: 'Hai
 const modelKey = (m) => { const k = String(m || '').toLowerCase().match(/fable|opus|sonnet|haiku/); return k ? k[0] : ''; };
 const modelDot = (m) => { const k = modelKey(m); return MODEL_NAME[k] ? `<i class="mdot m-${k}" role="img" title="${MODEL_NAME[k]}" aria-label="${MODEL_NAME[k]}"></i>` : ''; };
 const modelBadge = (m) => MODEL_NAME[m] ? `<span class="mbadge m-${m}" title="${tx('model.tip')}">${MODEL_NAME[m]}</span>` : '';
+const roleName = (w) => workWord(w, { ...ROLE, deploy: WHO_VERB.deploy, gate: WHO_VERB.gate, job: WHO_VERB.job }, w.role);
 const ROLE_COLOR = { planner: 'var(--blue)', executor: 'var(--amber)', reviewer: 'var(--purple)' };
 const WORKER_STATUS = tx('wstatus');
 const WSTATUS_ICON = { working: ['play', 'var(--green)'], done: ['check', 'var(--green)'], failed: ['x', 'var(--red)'], stopped: ['circleStop', 'var(--red)'], idle: ['pause', 'var(--muted)'], silent: ['alert', 'var(--amber)'], merged: ['branch', 'var(--green)'] };
@@ -2776,8 +2777,7 @@ const renderState = (s) => {
     : w.taskId ? `<span class="en">${esc(w.taskId)}</span>${w.branchHolds ? ` <span class="sub" style="display:inline">${tx('worker.branchHolds', { id: `<span class="en">${esc(w.branchHolds)}</span>` })}</span>` : ''}`
     : tx('worker.noTask');
   // The task is the row's title; the second line names the agent in words ("Building TASK-12"); its technical id is the tooltip.
-  const AGENT_VERBS = { ...tx('who.verb'), deploy: tx('who.deploy') };
-  const agentName = (w) => `<span class="wname" title="${esc(w.name)}">${esc(agentLabel(w, AGENT_VERBS, ROLE[w.role] || tx('loose.title')))}</span>`;
+  const agentName = (w) => `<span class="wname" title="${esc(w.name)}">${esc(agentLabel(w, WHO_VERB, ROLE[w.role] || tx('loose.title')))}</span>`;
   // A running agent shows its progress here too: the number it reported (or the estimate, with "≈") and a bar.
   teamSources.clear();
   const workerProgress = (w) => {
@@ -2790,7 +2790,7 @@ const renderState = (s) => {
   };
   const workerRow = (w) => `<div class="row wk${!w.active && ['silent', 'idle'].includes(w.status) ? ' stale' : ''}" data-key="${esc(w.name + w.status)}">
     <span class="dot" style="background:${w.active ? 'var(--green)' : w.status === 'failed' ? 'var(--red)' : w.status === 'silent' ? 'var(--amber)' : 'var(--gray)'}"></span>
-    <span class="tag ic" style="border-color:${ROLE_COLOR[w.role] || 'var(--line)'};color:${ROLE_COLOR[w.role] || 'var(--text)'}" title="${esc(ROLE[w.role] || w.role)}" role="img" aria-label="${esc(ROLE[w.role] || w.role)}">${ico(ROLE_ICON[w.role] || 'activity')}</span>
+    <span class="tag ic" style="border-color:${ROLE_COLOR[w.role] || 'var(--line)'};color:${ROLE_COLOR[w.role] || 'var(--text)'}" title="${esc(roleName(w))}" role="img" aria-label="${esc(roleName(w))}">${ico(ROLE_ICON[w.role] || 'activity')}</span>
     <div class="grow">
       <div class="title"><span class="t">${w.task || w.taskId || !w.note ? workerTask(w) : ownText(w.note)}</span>${modelBadge(w.model)}${workerProgress(w)}</div>
       <div class="sub"><span class="lastact" title="${esc(tx('worker.last', { ago: ago(w.lastActivity) }))}" role="img" aria-label="${esc(tx('worker.last', { ago: ago(w.lastActivity) }))}">${ico('clock')}${agoC(w.lastActivity)}</span>${w.changed ? ` · ${txn('worker.changed', w.changed)}` : ''}${w.note && (w.task || w.taskId) ? ` · ${bdi(esc(w.note))}` : ''} · ${agentName(w)}${w.worktrees?.length ? ` · <span class="eic muted">${ico('branch')}</span><span class="en">${esc(w.worktrees.join(', '))}</span>` : ''}${noResultNote(w)}</div>
@@ -2810,9 +2810,9 @@ const renderState = (s) => {
   const archivedTasks = s.archivedTasks || [];
   $('archive-count').textContent = s.archivedWorkers.length + archivedTasks.length;
   pops.archive = () => `<h2>${tx('archive')} · ${tx('workers.title')}</h2>` + list(s.archivedWorkers, (w) => `<div class="row">
-    ${iconTag(ROLE_ICON[w.role] || 'activity', 'var(--line-2)', ROLE[w.role] || w.role)}
+    ${iconTag(ROLE_ICON[w.role] || 'activity', 'var(--line-2)', roleName(w))}
     <div class="grow">
-      <div class="title">${ownText(w.task?.title || w.note || agentLabel(w, AGENT_VERBS, ROLE[w.role] || tx('loose.title')))} ${modelBadge(w.model)}</div>
+      <div class="title">${ownText(w.task?.title || w.note || agentLabel(w, WHO_VERB, ROLE[w.role] || tx('loose.title')))} ${modelBadge(w.model)}</div>
       <div class="sub">${agentStatusTag(w)} ${agoC(w.lastActivity)} · ${agentName(w)}${w.note && w.task ? ` · ${bdi(esc(w.note))}` : ''}${noResultNote(w)}</div>
     </div>
   </div>`, tx('archive.agentsEmpty')) + (s.archivedAgentsCount ? `<div class="sub" style="white-space:normal;padding:6px 0">${tx('archive.older', { n: s.archivedAgentsCount })} <span class="en">archive/agents-before-*.json</span></div>` : '') + `<h2 style="margin-top:8px">${tx('archive.tasks')}</h2>` + list(archivedTasks, (t) => `<div class="row" data-item="${esc(t.id)}" tabindex="0">
@@ -2913,7 +2913,6 @@ const renderState = (s) => {
   const laterHtml = deferredSuggestions.length ? `<details class="sugg" id="sugg-later"${laterOpen ? ' open' : ''}><summary>${tx('later.title', { n: deferredSuggestions.length })}</summary>${deferredSuggestions.map(suggestionRow).join('')}</details>` : '';
   setHtml('ideas', (suggestions.length ? suggestions.map(suggestionRow).join('') : `<div class="empty">${tx('ideas.empty')}</div>`) + laterHtml);
   // One combined deferred section (deferred decisions + deferred manual steps) at the bottom of the panel; rows carry their own type chip.
-  const chip = (label, cls, html) => html.replace('>', `><span class="rtag ${cls}">${label}</span>`);
   const laterRow = (item, label, cls, restore) => `<div class="row later-row" data-item="${esc(item.id)}" tabindex="0" data-key="${esc('inbox:later:' + item.id)}"><span class="rtag ${cls}">${label}</span><div class="grow title"${lineDir(item.title)}>${esc(item.title)}</div>${actButton(tx('btn.restore'), restore, item.id)}</div>`;
   const laterRows = [...deferredTasks.map((t) => laterRow(t, tx('chip.task'), 't-task', 'undefer_task')), ...deferredDecisions.map((d) => laterRow(d, tx('chip.decision'), 't-dec', 'undefer_decision')), ...deferredUserActions.map((u) => laterRow(u, tx(u.isQuestion ? 'chip.question' : 'chip.step'), 't-step', 'undefer_user_action'))];
   // "in progress": the owner already answered these and the coordinator picked the answer up. Shown apart, collapsed, never counted as
@@ -3097,7 +3096,7 @@ const computeAlerts = ({ rows = [], loose = [], gatesRecent = [], machine = {}, 
     if (gate.id === 'MAIN' && mainHead && gate.commit && String(gate.commit).slice(0, 7) !== String(mainHead).slice(0, 7)) continue; // main moved on: the rows say it must run again
     alerts.push({ level: 'bad', kind: 'gateFailed', id: gate.id, count: gate.summary?.fail ?? gate.fail ?? 0, go: 'tests-sec' });
   }
-  for (const agent of loose) if (agent.status === 'failed' && now - Date.parse(agent.endedAt || 0) < (agent.keepMs || 180000)) alerts.push({ level: 'bad', kind: 'sideFailed', id: agent.id, name: agent.note || agent.id, role: agent.role || '', go: 'now-sec' });
+  for (const agent of loose) if (agent.status === 'failed' && now - Date.parse(agent.endedAt || 0) < (agent.keepMs || 180000)) alerts.push({ level: 'bad', kind: 'sideFailed', id: agent.id, name: agent.note || agent.id, role: isJobAgent(agent) ? 'job' : agent.role || '', go: 'now-sec' });
   const five = Number(machine.five) || 0;
   if (five >= HIGH_LOAD) alerts.push({ level: five >= VERY_HIGH_LOAD ? 'bad' : 'warn', kind: 'load', load: five });
   for (const row of rows) {
@@ -3243,7 +3242,7 @@ const segs = (states, label) => `<span class="ox-segs" role="img" aria-label="${
 // A task moving through its stages: status, id and title, the stage bar with the stage's name, who works on it, its clock.
 // Another agent working on the same task (a reviewer beside the executor): a sub-row under the task's row with its own model, note, progress and clock.
 const alsoRow = (r, a) => {
-  const verb = /^deploy-/.test(a.id) ? tx('who.deploy') : (WHO_VERB[a.role] || a.role || '');
+  const verb = workWord(a, WHO_VERB, a.role || '');
   const key = `also:${r.id}:${a.id}`;
   const source = (now) => agentProgress(a, 'run', lastState?.timing, now, gates, a.sideOf ? 'side' : 'task');
   progressSources.set(key, source);
@@ -3308,7 +3307,8 @@ const stageTip = (a, text) => (isBackgroundJob(a) ? ` title="${esc(text)}"` : ''
 const looseRow = (a) => {
   const phase = loosePhase(a);
   const [icon, seg] = LOOSE_LOOK[phase];
-  const role = WHO_VERB[a.role] || ROLE[a.role] || a.role || '';
+  const word = workWord(a, WHO_VERB, ROLE[a.role] || a.role || '');
+  const role = word === tx('loose.title') ? '' : word; // the row says that already
   const time = phase === 'run' ? elapsedCell(a.startedAt, agentUsual(a, lastState?.timing, gates, 'side')) : agoC(a.endedAt);
   const key = `side:${a.id}`;
   const source = (now) => agentProgress(a, loosePhase(a, now), lastState?.timing, now, gates, 'side');
@@ -3324,7 +3324,7 @@ const looseRow = (a) => {
   </div>`;
 };
 // A live agent that is neither side work nor the agent of a task row above (for example a second agent on the same task).
-const WHO_VERB = tx('who.verb');
+const WHO_VERB = { ...tx('who.verb'), deploy: tx('who.deploy'), gate: tx('ops').gate, job: tx('loose.title') };
 /* other-agents:begin */
 const otherLiveAgents = (s) => {
   const shown = new Set([...liveLoose(s).map((a) => a.id), ...(s.pipeline?.rows || []).filter((r) => r.agent).map((r) => r.agent.id)]);
@@ -3334,7 +3334,7 @@ const otherLiveAgents = (s) => {
 };
 /* other-agents:end */
 const agentRow = (w) => {
-  const verb = /^deploy-/.test(w.name) ? tx('who.deploy') : (WHO_VERB[w.role] || w.role);
+  const verb = workWord(w, WHO_VERB, w.role);
   const key = `agent:${w.name}`;
   const source = (now) => agentProgress(w, 'run', lastState?.timing, now, gates);
   progressSources.set(key, source);
@@ -3408,6 +3408,8 @@ const tokensCell = (counts) => `<bdi dir="ltr" class="num" title="${esc(exactTok
 // Wide window (the ops wall): the lists show as many rows as the window holds (they scroll inside their panel); the side pane keeps the short lists.
 const WIDE_WALL = () => matchMedia('(min-width: 1000px) and (min-height: 520px)').matches;
 const DEPLOYS_SHOWN = 3, DEPLOYS_WALL = 8;
+// The line for a day with no deploy. In a project that never recorded one (it may well publish elsewhere) nothing is said about today.
+const noDeployText = (s) => (s.deploy?.release || s.deploy?.commit || s.today?.deploys || [...(s.workers || []), ...(s.archivedWorkers || [])].some((w) => /^deploy-/.test(w.name || '')) ? tx('shipped.empty') : tx('shipped.none'));
 const DEPLOY_STATUS = { working: 'run', done: 'ok', merged: 'ok', failed: 'fail', stopped: 'stop' };
 const renderToday = (s) => {
   $('today-sec').hidden = !s.today;
@@ -3435,7 +3437,7 @@ const renderToday = (s) => {
   };
   setHtml('shipped', (dep.release ? `<div class="ox-kv"><span><span class="k">${OPS.release}</span><span class="en">${esc(dep.release)}</span></span>${dep.deployedAt ? `<span><span class="k">${OPS.deployedAt}</span>${num(clock24(dep.deployedAt))}${agoC(dep.deployedAt)}</span>` : ''}</div>` : '')
     + (runs.length ? `<div class="ox-dep">${runs.map(run).join('')}</div>` : '')
-    + (s.today ? (ids.length ? `<div class="ox-kv line"><span class="k">${tx('today.deployed')}</span>${num(ids.length)}${ids.map((id) => `<button type="button" class="feed-ref en" data-ref="${esc(id)}" title="${esc(titleOf(id))}">${esc(id)}</button>`).join('')}</div>` : s.today.deploys ? '' : `<div class="empty line">${tx('shipped.empty')}</div>`) : ''));
+    + (s.today ? (ids.length ? `<div class="ox-kv line"><span class="k">${tx('today.deployed')}</span>${num(ids.length)}${ids.map((id) => `<button type="button" class="feed-ref en" data-ref="${esc(id)}" title="${esc(titleOf(id))}">${esc(id)}</button>`).join('')}</div>` : s.today.deploys ? '' : `<div class="empty line">${noDeployText(s)}</div>`) : ''));
 };
 
 // ---- A report about AgentDesk itself. The monitor sends nothing: the owner reads the text, then a link opens the project's
@@ -3571,7 +3573,7 @@ const renderHealth = () => {
   const cell = (jump, icon, label, value, tip, cls = '', aria = '') => `<button type="button" class="hc${cls ? ` ${cls}` : ''}" data-jump="${jump}" title="${esc(tip)}"${aria ? ` aria-label="${esc(aria)}"` : ''}><span class="k">${ico(icon)}<span class="kt${String(label).length > 9 ? ' tw' : ''}">${label}</span></span><span class="v">${value}</span></button>`;
   // How many agents are working, as a number; the tooltip and the screen-reader label name each one, with its task and model.
   const working = workingAgents(s.workers);
-  const agentName = (w) => { const label = agentLabel(w, { ...WHO_VERB, deploy: tx('who.deploy') }, ROLE[w.role] || tx('loose.title')); return w.taskId ? (w.task?.title ? `${label} · ${w.task.title}` : label) : w.note || label; };
+  const agentName = (w) => { const label = agentLabel(w, WHO_VERB, ROLE[w.role] || tx('loose.title')); return w.taskId ? (w.task?.title ? `${label} · ${w.task.title}` : label) : w.note || label; };
   const agentLine = (w) => {
     return MODEL_NAME[w.model] ? `${agentName(w)} · ${MODEL_NAME[w.model]}` : agentName(w);
   };
@@ -3596,7 +3598,7 @@ const renderHealth = () => {
   const pend = dep.pending || [];
   const deploying = (s.workers || []).some((w) => /^deploy-/.test(w.name || '') && w.status === 'working');
   const relState = deploying ? 'deploying' : pend.length ? 'toDeploy' : 'deployed';
-  const relTip = dep.commit ? (pend.length ? [tx('pending.sumTip', { head: dep.mainHead || '?', commit: dep.commit || '?' }), ...pend.map((t) => [t.id, t.title].filter(Boolean).join(' — '))].join('\n') : OPS.sync) : tx('shipped.empty');
+  const relTip = dep.commit ? (pend.length ? [tx('pending.sumTip', { head: dep.mainHead || '?', commit: dep.commit || '?' }), ...pend.map((t) => [t.id, t.title].filter(Boolean).join(' — '))].join('\n') : OPS.sync) : noDeployText(s);
   const release = cell('shipped-sec', 'rocket', dep.commit || deploying ? OPS[relState] : OPS.releaseCell,
     deploying ? `<span class="dv wait spin">${ico('loader')}</span>` : dep.commit ? (pend.length ? num(pend.length, 'dv wait') : `<span class="dv ok">${ico('check')}</span>`) : DASH,
     relTip);
@@ -4051,6 +4053,7 @@ document.addEventListener('click', (e) => {
 //   plainFeedText: a feed line without the emoji it starts with (the row's kind icon says it once).
 //   busyTaskIds: tasks that are moving through the stages (past the first one, or running): they are not "ready to start".
 //   shownTaskStatus: the status word of a task in the lists; a "To Do" task that is moving shows as in progress.
+//   workWord: the kind of work of a row in a word. A background job is recorded as an executor and builds nothing: a gate, a deploy, else side work.
 //   agentLabel: a readable name for an agent ("Building TASK-12"); its technical id stays in the tooltip.
 //   tokenShares: each model family's share of today's tokens, for the one bar of the day line.
 //   workingAgents: the agents working now; the agents cell shows how many and names each, the "where" pill counts the same ones.
@@ -4082,8 +4085,14 @@ const feedRefLabel = (ref) => (ref === 'scheduler' ? tx('sched.ui.name') : Strin
 const plainFeedText = (text) => String(text ?? '').replace(/^(?:[\p{Extended_Pictographic}\p{Regional_Indicator}\u{FE0F}\u{200D}\u{20E3}]+\s*)+/u, '');
 const busyTaskIds = (rows) => new Set((rows || []).filter((row) => row.state !== 'done' && (row.step > 0 || row.state === 'run')).map((row) => row.id));
 const shownTaskStatus = (task, busyIds) => (task.status === 'To Do' && busyIds.has(task.id) ? 'In Progress' : task.status);
+const workWord = (worker, words, fallback) => {
+  const id = worker.name || worker.id || '';
+  if (/^deploy-/.test(id)) return words.deploy;
+  if (/^job-gate/.test(id)) return words.gate;
+  return worker.kind === 'job' || /^job-/.test(id) ? words.job : words[worker.role] || fallback;
+};
 const agentLabel = (worker, verbs, fallback) => {
-  const verb = /^deploy-/.test(worker.name || '') ? verbs.deploy : verbs[worker.role] || fallback;
+  const verb = workWord(worker, verbs, fallback);
   return worker.taskId ? `${verb} ${worker.taskId}` : verb;
 };
 const tokenShares = (parts) => {

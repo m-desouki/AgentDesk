@@ -61,8 +61,9 @@ const partKindOf = (part) => {
   if (asksWith(D.WAITS, part, marks) || (D.OWED_HEAD.test(part) && !D.DENIED.test(part))) return 'waits';
   return asksWith(D.OFFERS, part, marks) && (!isHowTo(part) || D.SIGN_OFF.test(part)) ? 'offer' : '';
 };
+const withoutArrived = (own) => (D.IN_DOUBT.test(own) ? own : own.replace(D.RECEIVED, ' '));
 const askKindOf = (sentence) => {
-  const kinds = ownWords(sentence).replace(D.NARRATED, '').replace(D.EXPLAINED, '').replace(D.COORDINATOR_WAITS, '').replace(D.NONE_WAITS, 'x').split(D.PART_MARK).map((part) => partKindOf(part.trimStart()));
+  const kinds = withoutArrived(ownWords(sentence)).replace(D.NARRATED, '').replace(D.EXPLAINED, '').replace(D.COORDINATOR_WAITS, '').replace(D.NONE_WAITS, 'x').split(D.PART_MARK).map((part) => partKindOf(part.trimStart()));
   return ['waits', 'offer'].find((kind) => kinds.includes(kind)) || '';
 };
 
@@ -105,4 +106,4 @@ const askedInside = (line) => {
     && !D.ANSWERED_AT_ONCE.test(fold(sentences[at + 1]).trim()));
 };
 
-module.exports = { ownerAsksOf, unrecordedWorkOf, titleAsksOwner, askedInside };
+module.exports = { MAX_CHARS, ownerAsksOf, unrecordedWorkOf, titleAsksOwner, askedInside };

@@ -1387,7 +1387,8 @@ const collectState = async () => {
     if (held) ids.add(held);
     const branchTask = inProgressByBranch.get(w.branch);
     if (branchTask && w.branch !== main.branch) ids.add(String(branchTask.id).toUpperCase());
-    return ids;
+    // The front matter of a task file can say anything as its id; only a real one is compared with the agents.
+    return new Set([...ids].filter((id) => /^TASK-\d+(?:\.\d+)*$/.test(id)));
   };
   // The worktrees an agent's brief named (kept by the hook recorder as folder names). A worktree whose name holds no task
   // id ("changelog") can only be tied to its agent this way.

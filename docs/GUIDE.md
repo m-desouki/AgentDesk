@@ -587,7 +587,7 @@ One folded line above the live operations: how many agents, gates and deploys en
 
 ### Deploys, recent changes and today
 
-- **Deploys:** the last recorded release (name, time, how long ago, how long the deploy took), or "Nothing deployed yet today".
+- **Deploys:** the last recorded release (name, time, how long ago, how long the deploy took), or "Nothing deployed yet today"; in a project that has no deploy on record, "No deploy recorded yet".
 - **Recent changes:** the feed, newest first, one line each with a kind (update, done, warning, needs you). A reference chip (`TASK-12`, `decision-7`) opens that item. **All** opens the Feed tab. Entries older than 3 days move to monthly archive files. Data: `feed.jsonl`.
 - **Recent agents:** the last agents that finished, newest first, read from the live and the archived rows: the job, its task, model, time taken and start. **All** opens the Agents tab.
 - **Today:** one row of small counts since local midnight: gates passed, gates failed, decisions closed, agents run; beside them a bar of today's tokens by model family, labelled with the largest share (click it for the Agents tab). The numbers come from `agents.json`, `gate-runs.json`, `checks.json`, the decision files and `usage.json`. A cached gate pass is not a run and is not counted. A decision counts as closed today when the owner's decide click was made today; a decision closed without a click (in chat) counts by when its file last changed.
@@ -681,7 +681,7 @@ Rules worth knowing:
 - A sub-task (`TASK-12.1`) is a task like any other: its own row, agents, gate (`agentdesk gate TASK-12.1 …`), branch and cards. It neither moves nor finishes its parent.
 - A task file that exists in several worktrees: the main folder's copy counts, and a branch adds only what it changed itself since it was cut. When both changed something, the main folder's status, title and archive win, and ticked criteria and notes of both are shown. Archived or completed in the main folder means gone from the list. A change made only in a worktree shows within about 35 seconds, one in the main folder at once.
 - A task with no branch and no merge is "local": build → review → done, with no gate, merge or deploy.
-- The task branch is found by name: `task-12`, `TASK-12` or `task/TASK-12`. A merge is matched to its task by `(backlog id TASK-n)` in the merge subject, then by the `TASK-n:` prefix of the merged commit.
+- The task branch is found by name: `task-12`, `TASK-12` or `task/TASK-12`. A merge is matched to its task by `(backlog id TASK-n)` in the merge subject, then by the `TASK-n:` prefix of the merged commit. A merge you made by hand with none of these is not guessed at: when all of the task's work is in it, write `Commit: <hash>` on a line of its own in the task's notes (the merge commit or the last commit it brought in, at least 7 characters). Change or remove the line when more work follows or the merge is reverted. A squash or a fast-forward leaves no merge commit, so it cannot be named this way.
 - A failure shows on its step in red: a failed agent, a failed gate. The task stays there until someone acts.
 - "Deployed" means "the commit in `deploy.json` contains this merge". AgentDesk never contacts a server.
 
@@ -823,7 +823,7 @@ Tried with these versions: 2.1.145, 2.1.286 and 2.1.355. Nothing older than 2.1.
 
 The role comes from a tag in the description when there is one: `[review]`, `[plan]`, `[exec]` or `[research]` (`TASK-12 [review] second pass`; the tag leaves the note, like `[~60m]`). Otherwise from the word that opens the description after the task id (`TASK-12 review the diff` is a reviewer, `TASK-12 fix the review findings` a builder); a check, a scan or an evaluation (`TASK-12 use check of 1.2 on screen`) is research, which moves no task, unless a fix follows (`check and fix`). Then from the agent type (`code-reviewer`, `Plan`, `Explore`), otherwise a builder. Put the task id first in the description (`TASK-12 fix the filter`) so the row lands on the right task.
 
-One agent can work on several tasks: `TASK-12 and TASK-13 …`, or `TASK-12 fix the filter, and TASK-13 add the page`. Its row stays one line, under the first task, with `+ TASK-13` beside it (in a narrow pane a count, `+1`; its tooltip names the tasks); the others count as being worked on in Remaining, Ready now and their details. An id named as context (`the fix from TASK-9`, `after TASK-9`) binds nothing. For a task given later by a message, the coordinator says so: `monitor_agent` with `agentId` and `addTask`.
+One agent can work on several tasks: list the ids first (`TASK-12, TASK-13 …` or `TASK-12 and TASK-13 …`), or write `TASK-12 fix the filter, and TASK-13 add the page`. Its row stays one line, under the first task, with `+ TASK-13` beside it (in a narrow pane a count, `+1`; its tooltip names the tasks); the others count as being worked on in Remaining, Ready now and their details. An id named as context (`the fix from TASK-9`, `after TASK-9`) or in brackets (`(TASK-9)`) binds nothing. For a task given later by a message, the coordinator says so: `monitor_agent` with `agentId` and `addTask`.
 
 A subagent that another subagent started, with no task of its own, is shown under its parent's task. It never moves that task's stage, and once the parent has ended it no longer counts for the task.
 

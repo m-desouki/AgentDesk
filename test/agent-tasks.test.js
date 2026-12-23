@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const net = require('net');
 const path = require('path');
+const { execFileSync } = require('child_process');
 const { PLUGIN_DIR, makeProject, runScript, startScript, waitFor, readJson } = require('./helpers');
 const { alsoTasksIn, tasksOf, liveView } = require('../plugin/monitor/lib/agent-tasks');
 
@@ -101,6 +102,9 @@ test('a description binds a further task only when it is clearly work', () => {
     'TASK-1 and TASK-2 search': 'TASK-2', 'TASK-1, TASK-2: small faults': 'TASK-2', 'Review TASK-1 and TASK-2 code': 'TASK-2', 'TASK-1, TASK-2, and TASK-3 merge': 'TASK-2 TASK-3',
     'TASK-64 [~50m] tasks without git, and TASK-65 bind a session to a monitor': 'TASK-65', 'TASK-1 one page, plus TASK-2 models': 'TASK-2',
     'دمج TASK-1 وTASK-2 وTASK-3 والنشر': 'TASK-2 TASK-3',
+    // the form the coordinator skill teaches: every id first, the tags among or after them; one in brackets later on is a reference
+    'TASK-1, TASK-2 [~30m] verdict by task, and the wrong token line': 'TASK-2', 'TASK-1 [~30m], TASK-2 and TASK-3 [exec] three faults': 'TASK-2 TASK-3',
+    'TASK-1 [~30m] verdict by task, and the wrong token line (TASK-2)': '',
     'TASK-5 review the fix from TASK-3': '', 'TASK-1 build, after TASK-2 and TASK-3': '', 'fix what is left after TASK-1 and TASK-2': '', 'TASK-1 tabs + avatar fix (TASK-2)': '',
     'TASK-1 and TASK-2 are done': '', 'TASK-1 fix the lock, and TASK-3 is blocked': '', 'TASK-5 depends on TASK-2, and TASK-3 too': '', 'TASK-1 to TASK-4 merge': '',
     'TASK-5 compare docs, rules, and TASK-3 notes': '', 'TASK-1 update + TASK-2 nits': '', 'TASK-1 again TASK-1': '', 'مراجعة TASK-1 بعد TASK-2': '',
@@ -192,4 +196,30 @@ test('a helper of a working agent rides on the parent\'s row without moving its 
   assert.deepEqual(left.rows, []);
   assert.deepEqual(left.remaining, ['TASK-1'], 'nobody works on it');
   assert.deepEqual(left.state.pipeline.loose.map((a) => a.id), ['review-h'], 'the helper itself still shows, as side work');
+});
+
+// Every wait has a limit and the server is killed, not asked: a server that hangs fails this test, it does not hold it up.
+test('a task file in a linked worktree with a made-up id: the board still answers, and a real id still ties a worktree to its agent', async (t) => {
+  const port = await freePort();
+  const project = makeProject({ withGit: true, config: { port }, files: { 'backlog/tasks/task-1 - Work-1.md': taskFile(1, 'To Do') } });
+  const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { cwd, stdio: 'pipe' });
+  const madeUp = `X-${'('.repeat(8)}[^!]+${')+'.repeat(8)}!`;
+  for (const [branch, id] of [['layout', madeUp], ['search', 'TASK-5']]) {
+    const dir = path.join(project.root, 'worktrees', branch);
+    git(project.root, 'worktree', 'add', '-q', '-b', branch, dir);
+    fs.writeFileSync(path.join(dir, 'backlog', 'tasks', `${branch}.md`), taskFile(5, 'In Progress').replace('id: TASK-5', () => `id: ${id}`));
+    git(dir, 'add', '-A');
+    git(dir, 'commit', '-q', '-m', 'Work');
+  }
+  fs.mkdirSync(project.stateDir, { recursive: true });
+  const name = 'exec-task-5-search-page';
+  fs.writeFileSync(path.join(project.stateDir, 'agents.json'), JSON.stringify({ [name]: row(name, 'executor', '') }));
+  const server = startScript(project, 'server.js', []);
+  t.after(async () => { server.child.kill('SIGKILL'); await server.exited; });
+  const board = async () => { try { return await (await fetch(`http://127.0.0.1:${port}/api/state`, { signal: AbortSignal.timeout(3000) })).json(); } catch { return {}; } };
+  const workers = await waitFor(async () => {
+    const list = (await board()).workers || [];
+    return list.some((w) => w.name === 'layout') && list.some((w) => (w.worktrees || []).includes('search')) && list;
+  }, { what: 'both worktrees on the board', timeoutMs: 20000 });
+  assert.deepEqual(workers.map((w) => [w.name, w.worktrees || []]).sort(), [[name, ['search']], ['layout', []]]);
 });

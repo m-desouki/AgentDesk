@@ -2,6 +2,30 @@
 
 All notable changes. Versions follow [semantic versioning](https://semver.org): from 1.0.0 on, the names listed under [Stability](docs/REFERENCE.md#7-stability) change only with a new major version. The 0.2.x releases promised nothing.
 
+## 1.3.1 (2026-12-23)
+
+**Update if you use AgentDesk in repositories you did not write.** Up to 1.3.0 a project's own files could hold up a hook of the plugin, and Claude Code with it, or make the monitor stop answering (see Security below). The rest are small fixes: truer names for background jobs, truer roles for agents, and fewer needless requests for a card at the end of a turn.
+
+To update, run `claude plugin marketplace update agentdesk`, then `claude plugin update agentdesk@agentdesk` (`claude plugin list` shows the name you have). Then restart Claude Code and run `/agentdesk:stop` and `/agentdesk:start` in the project's main folder. If you added the optional permission rule for the wait for your clicks, change the version in it.
+
+### Security
+
+- A pattern in a project's `gate.jobCommands` could hold up the hook that reads it. Each pattern has a time limit now; one that is stopped counts as no match, and its position in the list is named in the hooks log.
+- A task file in a linked worktree with a made-up id could make the monitor stop answering. Only real task ids are matched with the agents now.
+
+### Fixed
+
+- The Deploys panel said "Nothing deployed yet today" in a project that never records a deploy, also on a day it had published a release. With no deploy on record at all it now says "No deploy recorded yet".
+- With three or more task ids at the start of an agent's description, the role could be missed (`TASK-1, TASK-2 and TASK-3 review the diffs` was recorded as a builder), and with two when the word was `check` or the like. The role is now read after the whole list.
+- An agent whose description starts with "review verdict" (work on verdicts) was recorded as a reviewer; it is a builder now. Other words after "review" still make a reviewer, and `[exec]` decides when the words mislead.
+- The check at the end of a turn asked for a card twice without need: for a sentence that says your decision has arrived ("TASK-7 is still running: the agent received your decision"), and for one that asks about an open card by its title in quotes, up to the colon (`your decision on "…"`). A question or a request with no card is still caught, also beside such a sentence.
+- The same check missed a review that waits for you ("TASK-8 is waiting for your review") and an answer named first ("TASK-7 is done, your approval is pending"). Both now ask for a card.
+- A background test run was called "Building" in the Agents tab and in Live operations, and a failed one "Build failed" in the alerts. It is now called "Gate", a deploy "Deploying", any other background job "Side work", and the alert says "Background job failed".
+
+### Changed
+
+- The coordinator skill tells Claude to list every task of an agent at the start of its description (`TASK-12, TASK-13 …`). That form was already linked; an id in brackets later on is still only a reference.
+
 ## 1.3.0 (2026-12-23)
 
 **Update if you use AgentDesk in repositories you did not write, or Claude Code in auto mode.** Up to 1.2.0 the text of a project's own files could reach Claude through what the commands print, as if it were the plugin's words (see Security below), and in auto mode Claude Code could refuse the call that starts an agent. Background jobs that an agent starts now close on the page when they end, and a review verdict can no longer land on another reviewer's row unnoticed.

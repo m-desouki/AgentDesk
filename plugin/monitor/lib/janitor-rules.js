@@ -2,7 +2,7 @@
 // so the tests can feed fake process lists. Exception: this project's own folders are resolved once. monitor/janitor.js does the real inventory and the real kills.
 const path = require('path');
 const { realPath } = require('./checkouts');
-const { named } = require('./plain-name');
+const { named, escapeRegExp } = require('./plain-name');
 const { listedPath } = require('./cli-command');
 
 // The only I/O-free input is the project config, read once: the rules below are scoped to this one project.
@@ -25,7 +25,6 @@ const STALE_AGENT_SECONDS = 6 * 3600; // a "working" agent not updated for this 
 const { worksOn } = require('./agent-tasks');
 const SIM_WORDS = require('./i18n-safe').match.simulator; // the word in either language
 const WORKTREES_DIR = config.worktreesDir;
-const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 // ps and lsof name a folder by its real path, a command line as it was typed: both forms count when a link leads to the project.
 const bothForms = (dir) => [...new Set([dir, realPath(dir)])];
 const PROJECT_ROOTS = bothForms(PROJECT_ROOT);
