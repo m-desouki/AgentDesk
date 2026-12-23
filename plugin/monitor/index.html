@@ -4511,7 +4511,8 @@ const usagePanelHtml = (usage, period, escapeText) => {
   const pick = `<div class="usage-pick" role="group" aria-label="${tx('usage.periodAria')}">${USAGE_PERIODS.map(([key, label]) => `<button type="button" data-usage-period="${key}" aria-pressed="${key === picked}"${key === picked ? ' class="on"' : ''}>${label}</button>`).join('')}</div>`;
   const rows = (usage.models || []).filter((row) => row[picked] && row[picked].total > 0);
   const since = usage.activatedAt ? usageSince(usage.activatedAt) : '';
-  const note = `${since ? `<div class="sub usage-note">${since}</div>` : ''}<div class="sub usage-note">${tx('usage.legend')}</div>`;
+  const tooOld = usage.tooOld ? `<div class="sub usage-note">${tx('usage.tooOld', { have: `<bdi dir="ltr">Claude Code ${escapeText(usage.tooOld.have)}</bdi>`, need: `<bdi dir="ltr">${escapeText(usage.tooOld.need)}</bdi>` })}</div>` : '';
+  const note = `${tooOld}${since ? `<div class="sub usage-note">${since}</div>` : ''}<div class="sub usage-note">${tx('usage.legend')}</div>`;
   if (!rows.length) return `${pick}<div class="empty">${tx('usage.empty')}</div>${note}`;
   const periodTotal = (usage.totals && usage.totals[picked] && usage.totals[picked].total) || rows.reduce((all, row) => all + row[picked].total, 0);
   const value = (counts, key) => (key === 'cache' ? (Number(counts.cacheWrite) || 0) + (Number(counts.cacheRead) || 0) : counts[key]);

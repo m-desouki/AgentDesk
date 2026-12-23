@@ -148,7 +148,7 @@ In the desktop app the page opens beside the chat. In a terminal, open the addre
 }
 ```
 
-The first allows the monitor's own tools: this project's cards, tasks, updates, agent rows, records and token counts. The second allows one exact command, the one that waits for your clicks; copy its path from what `init` printed. Nothing else is allowed by them. The path holds the version, so after an update change it in the rule; until then Claude Code asks about the wait again, and nothing breaks.
+The first allows the monitor's own tools: this project's cards, tasks, updates, agent rows, records and token counts. The second allows one exact command, the one that waits for your clicks; copy its path from what `init` printed. Nothing else is allowed by them: `/agentdesk:init`, `start` and `stop` still ask before they run ([a rule of your own](docs/GUIDE.md#the-command-sandbox) can end that). The path holds the version, so after an update change it in the rule; until then Claude Code asks about the wait again, and nothing breaks.
 
 **A project with work under way** does not start empty: the first session lists what is there (branches, uncommitted changes, plan files, open tasks), records it as tasks and asks you, on a card, only about what needs you. The tasks and cards need Backlog.md, so run `backlog init` first. It starts and changes nothing in that step. Later, ask Claude to "record the existing work".
 
@@ -198,7 +198,7 @@ Click or type, and the session receives it and carries on.
 
 ## What it does for you
 
-**It keeps the record.** Agents are recorded when they start and finish: task, role, model, time. Tokens are counted per model from Claude Code's own session files.
+**It keeps the record.** Agents are recorded when they start and finish: task, role, model, time. Tokens are counted per model from what Claude Code reports for each answer.
 
 **It follows a task to the end.** Build → review → task gate → merge → full gate → deploy → verified live, worked out from the agents, the test results, git and the deploy record.
 
@@ -215,7 +215,7 @@ Click or type, and the session receives it and carries on.
 
 All the rules are on the [janitor page](docs/JANITOR.md).
 
-**What it does not do.** It does not start agents, merge or deploy by itself: your Claude session does. That session starts recorded tasks that nothing blocks without asking each time, which uses tokens; to decide each start yourself, write in your `CLAUDE.md`: "Do not start recorded tasks until I say so." It also does not record every tool call; for full traces, use an observability tool beside it.
+**What it does not do.** It does not start agents, merge or deploy by itself: your Claude session does. After `/agentdesk:start`, or once Claude loads the plugin's coordinator skill, that session starts recorded tasks that nothing blocks without asking each time, which uses tokens; to decide each start yourself, write in your `CLAUDE.md`: "Do not start recorded tasks until I say so." It also does not record every tool call; for full traces, use an observability tool beside it.
 
 ## How it works
 
@@ -255,7 +255,7 @@ Any way of running Claude Code works: a subscription or an API key. AgentDesk co
 
 A plugin runs code on your machine, so here is what it does. In a project without `.claude/monitor.json` the hooks do nothing.
 
-- **Reads** what Claude Code hands to its hooks (messages, tool calls, when agents start and stop), to follow agents and background jobs and to notice a question that has no card. It opens Claude Code's session files for this project only to count tokens. From your message it saves only the time, never the text.
+- **Reads** what Claude Code hands to its hooks (messages, tool calls, when agents start and stop), to follow agents and background jobs and to notice a question that has no card. For each answer of the model it takes the token counts and the model's name, not the text; in a project without a monitor it drops them at once. It never opens Claude Code's session files. From your message it saves only the time, never the text.
 - **Adds** one line with a row key to the prompt of each agent it records, and reminders to the session. At the end of a turn it can keep Claude going once, when a click or a question without a card would be missed. `AGENTDESK_SESSION_GUARD=0` turns off the reminders and that hold.
 - **Refuses**, only while a gate runs, a command that would kill the tests or switch the checkout under them. You can set this to warn or turn it off.
 - **Stores** plain files in the project's `.monitor/` folder: agents and background jobs with a one-line description, updates, cards, test results and token counts. Never your prompts or Claude's answers in full. It also keeps one entry in `.claude/launch.json`, so that the desktop app can show the page.

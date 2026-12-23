@@ -403,7 +403,7 @@ const normalize = (raw, file, explicit) => {
     // the header's internet-connection icon (a ping to 1.1.1.1 every 10 s, lib/net-ping.js); false, or { "enabled": false }, turns it off
     net: { enabled: raw.net !== false && raw.net?.enabled !== false },
     usage: {
-      // token usage per model, counted from Claude Code's session transcripts (lib/usage.js); false turns the counting off
+      // token usage per model, counted from what Claude Code reports (lib/usage.js); false turns the counting off
       enabled: raw.usage?.enabled !== false,
       // optional local price file in LiteLLM's format; without it the built-in list prices are used (lib/prices.js)
       pricesFile: typeof raw.usage?.pricesFile === 'string' && raw.usage.pricesFile ? confined('usage.pricesFile', path.resolve(root, raw.usage.pricesFile)) : '',

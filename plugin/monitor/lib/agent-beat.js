@@ -8,6 +8,7 @@
 //   =                  its turn ended (SubagentStop)
 //   !                  the main session's turn ended and the agent was not among what still runs
 //   x                  the monitor closed the row without an event of the agent that says so
+//   >                  a message gave the agent, whose row was still open, new work (SendMessage), resumed or queued for it
 // The file's time is the agent's last sign of life. The tool hooks run for every call of every agent, so they only append to a file that is
 // there: no node, no lock, nothing in agents.json. The server's sweep reads the trail and updates the rows (lib/agent-activity.js).
 // Beside the log, empty files. Two ask for node at a later event of that agent, the third is a mark:
@@ -58,14 +59,16 @@ const addBeat = (stateDir, agentId, line) => { if (has(stateDir, agentId)) appen
 //   last       the newest mark ("j" aside). A failed call after "!" or "x" is what those marks tell of, not a new sign; back: a sign came after
 //              the monitor had closed the row; handback: that is the call that delivers its final report. Its
 //              answer comes after the end of the turn it ends ("="), and is no new sign then
-//   reported   a final report of this run was delivered (called and not failed): whatever ends the row afterwards, it is done
+//   reported   a final report of this run was delivered (called and not failed), with no new work given after it: whatever ends the
+//              row afterwards, it is done. One with no answer and no end of the turn, followed by a call of another tool, was not
 const parseBeat = (text) => {
   const open = new Map();
   const jobs = new Map(); // id -> does it end with the final report
-  let answered = false; let model = ''; let proven = false; let last = ''; let lastTool = ''; let closed = false; let back = false; let reported = false;
+  let answered = false; let model = ''; let proven = false; let last = ''; let lastTool = ''; let closed = false; let back = false; let reported = false; let unanswered = false;
   for (const line of String(text).split('\n')) {
     const [mark, name = '', named = ''] = line.split(' ');
     if (mark === 'j') { if (name) jobs.set(name, named === 'ends'); continue; }
+    if (mark === '>') { reported = false; lastTool = ''; continue; } // nor is the report its last call any more
     if (!['+', '-', 'f', '=', '!', 'x'].includes(mark)) continue;
     if (last === '=' && mark !== '+' && name === HANDBACK_TOOL) continue;
     const isLate = mark === 'f' && (last === '!' || last === 'x');
@@ -74,8 +77,9 @@ const parseBeat = (text) => {
     if (closed && (mark === '+' || mark === '-')) back = true;
     if (mark === '!' || mark === 'x') continue;
     proven = true;
-    if (name === HANDBACK_TOOL) reported = mark !== 'f';
-    if (mark === '=') { open.clear(); answered = false; continue; }
+    if (name === HANDBACK_TOOL) { reported = mark !== 'f'; unanswered = mark === '+'; }
+    else if (mark === '+' && unanswered) reported = false; // it works on: that report did not go through
+    if (mark === '=') { open.clear(); answered = false; unanswered = false; continue; }
     if (named) model = named;
     if (mark === '-' || mark === 'f') { open.set(name, Math.max(0, (open.get(name) || 0) - 1)); answered = true; continue; }
     if (answered) for (const tool of open.keys()) if (!AGENT_TOOLS.includes(tool)) open.delete(tool);

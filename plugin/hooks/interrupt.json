@@ -1,0 +1,8 @@
+{
+  "description": "The one event an older Claude Code does not know (Interrupt, from 2.1.335). It has a file of its own, named in plugin.json: in hooks.json it made such a version drop every hook.",
+  "hooks": {
+    "Interrupt": [
+      { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/record-agent.js\"", "timeout": 10 }] }
+    ]
+  }
+}

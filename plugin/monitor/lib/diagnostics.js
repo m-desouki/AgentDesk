@@ -35,7 +35,7 @@ const REMAINING_GROUPS = ['owner', 'notStarted', 'stalled', 'deferred'];
 // The scheduler's own words: the actions of lib/scheduler/inputs.js, the hold codes of lib/remaining.js startHold and lib/scheduler/ready.js.
 const ACTIONS = ['start-build', 'start-fix', 'start-review', 'task-gate', 'merge', 'main-gate', 'deploy'];
 const HOLDS = ['owner', 'answered', 'deferred', 'deps', 'cycle', 'mockup', 'status', 'held', 'main', 'noGatePassed', 'area'];
-const HOOKS = ['record-agent', 'session-guard', 'guard-kill', 'guard-checkout'];
+const HOOKS = ['record-agent', 'record-tokens', 'session-guard', 'guard-kill', 'guard-checkout'];
 const EVENTS = ['SessionStart', 'SessionEnd', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'SubagentStart', 'SubagentStop', 'Stop', 'StopFailure', 'Interrupt', 'Notification'];
 const ENTRYPOINTS = { 'claude-desktop': 'desktop app', cli: 'terminal', 'claude-vscode': 'IDE extension' };
 

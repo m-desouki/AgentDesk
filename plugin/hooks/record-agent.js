@@ -40,13 +40,13 @@ const { keepRecords, noteFolder, noteProcess, readBinding } = require('../monito
 const { isBrokenConfig, brokenConfigText, reportBrokenConfig } = require('../monitor/lib/config-broken');
 const { isTakeoverPending, TAKEOVER_NOTE } = require('../monitor/lib/takeover');
 const { cliCommand, shownPath } = require('../monitor/lib/cli-command');
-const { plainName } = require('../monitor/lib/plain-name');
+const { plainName, oneWord } = require('../monitor/lib/plain-name');
 const { appendStateText, isRefused, onRefused, readStateJson, readStateJsonOr, sayRefused } = require('../monitor/lib/state-file');
 const { updateJson } = require('../monitor/lib/safe-write');
 const { redact } = require('../monitor/lib/redact');
 const { staleServerNote, olderPluginNote } = require('../monitor/lib/server-version');
 const { oldNameNote } = require('../monitor/lib/marketplace-name');
-const { findLaunchEntry, monitorUrl } = require('../monitor/lib/launch-config');
+const { findLaunchEntry } = require('../monitor/lib/launch-config');
 const { HANDBACK_TOOL, AGENT_TOOLS, addBeat, ask, closeBeat, has, openBeat, readBeat, runningTasks, unask } = require('../monitor/lib/agent-beat');
 const { closedByMonitor, noteSeen, reopened } = require('../monitor/lib/agent-activity');
 const { dropAsked } = require('../monitor/lib/asked-question');
@@ -335,6 +335,7 @@ const resume = (config, agentId, { given = null, isAnswer = false } = {}) => {
     known = true;
     const isOther = (row) => Boolean(given && given.task) && !worksOn(row, given.task);
     if (agents[id].status === 'working') { // woken by its job's notification: it works again
+      if (isAnswer) addBeat(config.stateDir, agentId, '>'); // a message: new work, which an earlier report does not cover
       delete agents[id].waitingBackground;
       const { beforeResume, resumedAt } = agents[id];
       if (!isAnswer || !beforeResume) return;
@@ -366,7 +367,11 @@ const recordStart = (config, event, claimOptions) => {
   applyConfirmedLaunch(config, event.agent_id);
 };
 
-const finish = (config, agentId, status, extra = {}) => {
+// Once this run's final report was delivered (lib/agent-beat.js, `reported`), whatever ends the row afterwards, it is done.
+const isReported = (config, agentId) => Boolean(readBeat(config.stateDir, agentId)?.reported);
+
+const finish = (config, agentId, ending, extra = {}) => {
+  const status = isReported(config, agentId) ? 'done' : ending;
   const now = new Date().toISOString();
   updateJson(agentsFile(config), (agents) => {
     const id = findRecordId(agents, agentId);
@@ -564,6 +569,7 @@ const recordSeen = (config, event) => {
 // The main session's turn was interrupted. Its foreground agents end with it, and no other event says so. An agent is in the foreground while
 // the call that started it has not answered; one in the background answered at once ("async_launched"), and it is left alone: it may
 // well go on. So is one started by an agent that goes on, and every agent of another session.
+// One that delivered its report is done (isReported).
 const recordInterrupt = (config, event) => {
   if (event.agent_id || !event.session_id) return;
   dropAsked(config.stateDir, event.session_id);
@@ -583,7 +589,7 @@ const recordInterrupt = (config, event) => {
       return mayBeForeground(row) && (!row.parentAgentId || (Boolean(parent) && isInterrupted(parent)));
     };
     const now = Date.now();
-    for (const row of working.filter(isInterrupted)) { agents[row.id] = closedRow(row, 'interrupted', now, now); closed.push(row.agentId); }
+    for (const row of working.filter(isInterrupted)) { agents[row.id] = closedRow(row, isReported(config, row.agentId) ? 'finished' : 'interrupted', now, now); closed.push(row.agentId); }
   });
   for (const agentId of closed) markClosed(config.stateDir, agentId); // it comes back with the agent's next event
 };
@@ -591,13 +597,14 @@ const recordInterrupt = (config, event) => {
 // SendMessage answers in one of two ways: "queued for delivery" (the agent is still running: nothing to record), or
 // "Resuming agent" with resumedAgentId (it had finished and was started again). The answer is read as an object, as JSON
 // text, or as text blocks holding that JSON.
-const resumedAgentOf = (response) => {
-  if (!response) return '';
-  if (typeof response === 'string') { try { return resumedAgentOf(JSON.parse(response)); } catch { return ''; } }
-  if (Array.isArray(response)) return response.map((block) => resumedAgentOf(block && block.text)).find(Boolean) || '';
-  if (typeof response !== 'object') return '';
-  return String(response.resumedAgentId || response.revivedAgentId || '');
+// The answer's objects, however it arrives: an object, JSON text, or content blocks that hold it.
+const answersOf = (response) => {
+  if (!response) return [];
+  if (typeof response === 'string') { try { return answersOf(JSON.parse(response)); } catch { return []; } }
+  if (Array.isArray(response)) return response.flatMap((block) => answersOf(block && block.text));
+  return typeof response === 'object' ? [response] : [];
 };
+const resumedAgentOf = (response) => answersOf(response).map((answer) => String(answer.resumedAgentId || answer.revivedAgentId || '')).find(Boolean) || '';
 
 // Whether a message may move a row to this task: false only when the backlog's task files can be listed and none of them is it. Names
 // only are read. TASK-007 and task-7 are one task.
@@ -608,9 +615,20 @@ const inBacklog = (config, task) => {
   return !ids.length || ids.map(plainTaskId).includes(plainTaskId(task));
 };
 
+// A message "queued for delivery" reaches a running agent at its next tool round and names no resumed agent: `to` says whose it is, or, when
+// the agent was addressed by its name, the answer's `pin.id`. It is new work, which a report delivered before it does not cover; a report
+// that comes after it does.
+const noteQueued = (config, { tool_input: input, tool_response: response }) => {
+  const answers = answersOf(response);
+  if (answers.some((answer) => answer.success === false)) return;
+  const agents = readAgents(config);
+  const id = [input?.to, ...answers.map((answer) => answer.pin?.id)].find((one) => typeof one === 'string' && rowOfAgent(agents, one)?.status === 'working');
+  if (id) addBeat(config.stateDir, id, '>');
+};
+
 const recordResume = (config, event) => {
   const agentId = resumedAgentOf(event.tool_response);
-  if (!agentId) return;
+  if (!agentId) { noteQueued(config, event); return; }
   const { summary, message } = event.tool_input || {};
   const given = taskGivenIn({ summary, message });
   const task = given && inBacklog(config, given) ? given : '';
@@ -654,14 +672,14 @@ const serverListening = (port) => new Promise((resolve) => {
   socket.once('error', () => answer(false));
 });
 
-// The owner follows the page: in the desktop app it can sit beside the chat. A hook cannot open the pane, so the session is asked to.
+// Where the desktop app's browser pane finds the page. The name comes from a file of the project: one that is not a single word is not said. A bound session's folder has another project's launch.json.
 const browserPaneNote = (config) => {
-  const entry = config.bound ? '' : findLaunchEntry(config); // a bound session's folder has another project's launch.json
-  const how = entry ? `preview_start with name "${entry}" (an entry in .claude/launch.json that attaches to the running server), or with url ${monitorUrl(config.port)}` : `preview_start with url ${monitorUrl(config.port)}`;
-  return `Once the server is running: if this session runs in the Claude desktop app (the built-in Browser pane tool preview_start is available), open the monitor in that pane now so the owner sees it beside the chat: ${how}. Do it once per session, and do not start a server through the pane. In a terminal session there is no pane: just tell the owner the URL.`;
+  const entry = config.openInBrowser && !config.bound ? oneWord(findLaunchEntry(config)) : '';
+  return entry ? `The Claude desktop app's browser pane knows the page as "${entry}" (.claude/launch.json).` : '';
 };
 
-// Told to the coordinator at session start (and again after a compaction, when the watcher is gone).
+// Told to the main session at its start (and again after a compaction, when the watcher is gone): facts about the monitor, and how the owner's
+// clicks and answers arrive. How to work is not said here: that is /agentdesk:start and the coordinator skill, which the user asks for.
 const boundNote = (config) => `This session is bound to the coordinator monitor "${plainName(config.name)}" on http://127.0.0.1:${config.port} (project: ${shownPath(config.root)}, state: ${shownPath(config.stateDir)}), with \`bind\`; the monitor of the folder it is open in is not used. Everything of this session goes to the bound one: agents, cards, clicks, the end-of-turn check, the MCP tools and the AgentDesk command. Run \`backlog\` commands in ${shownPath(config.repo)}. Only when the user asks: \`${cliCommand('unbind')}\` goes back to the folder's monitor (it writes one small file under ~/.agentdesk, so the command sandbox may block it: then run it outside the sandbox, and tell the user which command and why).`;
 // After /clear or a branch the same window is a new session, and a binding belongs to one session.
 const leftBinding = (event) => {
@@ -676,17 +694,17 @@ const leftBinding = (event) => {
 };
 
 const sessionContext = (config, serverUp, oldServer = '', left = '') => [
-  config.bound ? boundNote(config) : `This project has a coordinator monitor: "${plainName(config.name)}" on http://127.0.0.1:${config.port} (state: ${config.stateDir}).`,
+  config.bound ? boundNote(config) : `This project has a coordinator monitor: "${plainName(config.name)}" on http://127.0.0.1:${config.port} (state: ${shownPath(config.stateDir)}).`,
   ...(left ? [left] : []),
-  ...(serverUp ? [] : [`Its server is NOT running right now (nothing listens on port ${config.port}): start it with /agentdesk:start before relying on the page.`]),
+  serverUp ? 'Its port answers, so the server should be running.' : `Its server is NOT running right now (nothing listens on port ${config.port}), so the page does not open; /agentdesk:start starts it.`,
   ...(oldServer ? [oldServer] : []),
-  'Subagents are recorded on it automatically by the AgentDesk plugin; do not record them by hand.',
-  'You are the coordinator: give code, tests, docs, investigations and mockups to subagents (description starting with TASK-n, with a model) instead of doing them yourself, because direct work is not recorded and the monitor looks idle; the project\'s CLAUDE.md wins.',
-  `If it is not running, start it with /agentdesk:start. Arm the button watcher now: run \`${cliCommand('watch --once')}\` with Bash run_in_background: true (not the Monitor tool, which stops it after 30 minutes). It exits after each batch of clicks, which notifies you: pick the requests, then run it in the background again. It does not survive a new session or a compaction. The plugin checks this for you: when no watcher is alive, or a click is still pending, or you ask the owner a question with no card, it says so at your next prompt or at the end of your turn.`,
-  ...(config.openInBrowser ? [browserPaneNote(config)] : []),
+  'The plugin records subagents on it by itself.',
+  `The owner's clicks on the page reach this session only while a watcher runs in it: \`${cliCommand('watch --once')}\` with Bash run_in_background: true (the Monitor tool would stop it after 30 minutes). It exits after each batch of clicks, which notifies the session, and the next batch needs a new run once the requests are picked. A new session, or one after a compaction, has no watcher yet. The plugin says so at the next prompt or at the end of a turn when no watcher is alive, a click is pending, or a question to the owner has no card.`,
+  'A question to the owner goes on a card of the page: monitor_decision_create for a choice, monitor_user_action_open for a step or a typed answer. A click there does not approve a push, a change to anything public or a permanent deletion: those take the owner\'s typed words in the chat, unless CLAUDE.md allows them. The tasks that can start are under `next` in monitor_status.',
+  ...[browserPaneNote(config)].filter(Boolean),
   ...(isTakeoverPending(config) ? [TAKEOVER_NOTE] : []),
-  `The AgentDesk command is \`${cliCommand('<command>')}\`, run from ${config.bound ? 'any folder in this session' : 'the project'}; there is no \`agentdesk\` on the PATH, so where this project's notes say \`agentdesk <command>\`, run that instead with the same arguments.`,
-  'Use the AgentDesk MCP tools (or that command) for feed lines, cards, closing requests and deploy records. A question to the owner goes on a card only: in chat name the card in one line, do not repeat the question. An optional offer ("if you like, I can …") is a card too, and work left for later, or a fault found outside the task, is a backlog task in the same turn: what stays only in the chat is forgotten. Start a recorded task that needs no decision from the owner as soon as nothing blocks it, without waiting to be told, unless CLAUDE.md says to wait. A push, a change to anything public and a permanent deletion need the owner\'s typed words in the chat, not a click, unless CLAUDE.md allows them. Coordinator procedure: the agentdesk:coordinator skill.',
+  `The AgentDesk command is \`${cliCommand('<command>')}\`, run from ${config.bound ? 'any folder in this session' : 'the project'}; there is no \`agentdesk\` on the PATH, so \`agentdesk <command>\` in this project's notes means that one.`,
+  'How to coordinate work with the monitor is in the agentdesk:coordinator skill; /agentdesk:start starts the monitor and follows it. The project\'s CLAUDE.md wins over both.',
 ].join(' ');
 
 // Where an event is recorded. An agent or a launch this session started before it was bound to another monitor, or before that was undone,

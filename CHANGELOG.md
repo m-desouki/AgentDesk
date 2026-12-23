@@ -2,6 +2,40 @@
 
 All notable changes. Versions follow [semantic versioning](https://semver.org): from 1.0.0 on, the names listed under [Stability](docs/REFERENCE.md#7-stability) change only with a new major version. The 0.2.x releases promised nothing.
 
+## 1.2.0 (2026-12-23)
+
+**Update: this version fixes a security fault that every version up to 1.1.0 has.** A repository you cloned could put a sentence of its own into the note Claude reads at session start (see Security below). And with an older Claude Code (seen on 2.1.145), 1.1.0 ran none of its hooks, so nothing was recorded: update (see Fixed). Also, no session transcript is read any more: tokens are counted from what Claude Code reports, which needs Claude Code 2.1.287 or later in the terminal, 2.1.286 in the desktop app. `init`, `start` and `stop` are no longer pre-approved, so you see one more question, and the note at session start is shorter.
+
+To update, run `claude plugin marketplace update agentdesk`, then `claude plugin update agentdesk@agentdesk` (`claude plugin list` shows the name you have). Then restart Claude Code and run `/agentdesk:stop` and `/agentdesk:start` in the project's main folder. If you added the optional permission rule for the wait for your clicks, change the version in it.
+
+Coming from 1.0.1 or earlier, read [1.1.0](CHANGELOG.md#110-2026-12-23) too: it fixes another security fault.
+
+### Security
+
+- A repository you cloned could put sentences of its own into what the plugin tells Claude, as if they were the plugin's words: at session start through the state folder's name in `monitor.json` or an entry's name in `launch.json`, and in other hook messages through an error about `monitor.json`, the hooks log, a line of `requests.jsonl` or a gate's lock file. Every version up to 1.1.0 has this. A path, an error and a log line are now shown on one line in quotes, and an id or a name that is not a single word is quoted or left out.
+
+### Changed
+
+- Tokens are counted from what Claude Code reports to the plugin for each answer. **No session transcript is read any more**, for this or for anything else. The totals you have stay, and the page, `agentdesk usage` and `monitor_usage` show the same numbers in the same form ([token usage](docs/USAGE.md)).
+- Counting needs Claude Code 2.1.287 or later in the terminal, 2.1.286 in the desktop app. With an older one nothing new is counted, and one line on the page and in `agentdesk usage` says which version is needed. It was tried in the terminal and with `claude -p`, not yet in the desktop app or the VS Code extension.
+- Claude Code hands the counts to the plugin in every project where it is on. In a project without a monitor they are dropped at once and stored nowhere.
+- A `usage.json` that cannot be read no longer stops the counting: it starts again from now, and the feed and `agentdesk usage` say what was lost.
+- After the update, type `/reload-plugins` in the sessions that are open, or restart them, and restart the monitor (`/agentdesk:stop`, then `/agentdesk:start`). A session that still runs the old version is not counted once the new monitor runs.
+- `agentdesk usage --reset` starts again from now. It used to count the transcripts again.
+- `agentdesk usage --scan` does nothing any more and says what replaced it. `--no-scan` is still accepted. `AGENTDESK_TRANSCRIPTS_DIR` has no effect, and `usage` says so when it is set.
+- The tokens of `/compact` itself are not counted. An answer you interrupt is counted with what Claude Code reports for it, which can be less than what was on screen.
+- The note at session start gives facts only: which monitor, whether its server is up, that agents are recorded by themselves, how your clicks reach the session, that questions to you go on cards, what a click does not approve, and where the procedure is. How to work (agents do the work, ready tasks start without being told, the page opens beside the chat) is now said by `/agentdesk:start` and the coordinator skill. A session in which you do not type `/agentdesk:start` is still told to arm the button watcher at your first message, and a question without a card is still caught at the end of the turn. The rest it follows only once Claude loads the skill by itself: type `/agentdesk:start` in each session to be sure.
+- **You will see one more question.** `/agentdesk:init`, `/agentdesk:start` and `/agentdesk:stop` no longer pre-approve the command they run, nor the `restart` that `start` may need: Claude Code asks you, or decides by your permission mode. A run with `-p` and nobody to answer is refused where it would ask. Only `status` and the wait for your clicks stay pre-approved, and Claude is told to run neither outside the sandbox: when the sandbox hides the janitor, `status` says that your own terminal shows it. If you want no question, add a rule of your own ([how](docs/GUIDE.md#the-command-sandbox)).
+- `monitor_status` is no longer marked as read-only: asking it notes the call in the project's state folder. Claude Code may ask before it where it did not.
+- The descriptions of the MCP tools say what each tool does and when it applies, and no longer tell Claude what it must do. The description of `/agentdesk:start` says that the session coordinates from then on.
+
+### Fixed
+
+- In 1.1.0 an older Claude Code (seen on 2.1.145) dropped all the plugin's hooks, because one of them is for an event it does not know, so nothing was recorded and no message said so; only `claude plugin list` showed that the plugin had failed to load. That event now has a file of its own, and the other hooks run. On 2.1.145 `claude plugin list` still says failed to load, for that one file.
+- Progress reported with `--task TASK-n` (`monitor_progress` `task`) could land on another agent's row when several working agents shared the task. It now goes to the one whose first task it is; when that does not leave exactly one, nothing is written, the exit code is 2 and the rows are listed with their `--row` keys.
+- An agent that had delivered its report while a background job of its own still ran showed as stopped when you interrupted the turn or the session stopped it, and as failed after an API error. Its row now ends as done. Work it gets after that report, a message queued for it included, is not covered by the report.
+- The tests on GitHub: a new workflow is set to ask, 30 minutes later, for another run of the jobs on `main` that got no machine. It leaves alone a run in which a job ran and did not succeed. A newer push to `main` no longer cancels the tests of an older commit.
+
 ## 1.1.0 (2026-12-23)
 
 **Update: this version fixes a security fault that every version up to 1.0.1 has.** A repository you cloned could make AgentDesk change the project's own files (see Security below). It also makes the name and the port of `init` optional, and follows agents from what Claude Code tells its hooks instead of its session transcripts.

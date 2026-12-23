@@ -9,8 +9,10 @@ on:
 permissions:
   contents: read
 
+# A pull request has one group, so a newer push to it cancels the older run. A push to main has one group per commit:
+# the run of an older commit goes on, and rerunning it (retry-mac.yml does) cannot cancel the run of a newer one.
 concurrency:
-  group: tests-${{ github.ref }}
+  group: tests-${{ github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: true
 
 jobs:

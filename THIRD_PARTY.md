@@ -77,13 +77,13 @@ Neither MIT project keys the description to the agent id, so the matching in `pl
 
 If code from either MIT project is ever copied in, add its full copyright and permission notice to this file.
 
-Before building the token usage counter (`plugin/monitor/lib/usage.js`) we looked at ccusage, which reads the same Claude Code transcripts:
+The token usage counter (`plugin/monitor/lib/usage.js`) read Claude Code's transcripts up to version 1.1.0. Before building it we looked at ccusage, which reads them too:
 
 | Project | Licence | What we took (ideas only) |
 | --- | --- | --- |
 | ccusage/ccusage | MIT, © @ryoppippi | That usage can be read from the `message.usage` of the assistant lines in `~/.claude/projects/**/*.jsonl`, and that one API answer must be counted once (its lines repeat). Its optional prices come from LiteLLM's model price list; our optional `usage.pricesFile` reads a local file in that same format. |
 
-No ccusage code is included and it is not a dependency (`docs/USAGE.md` says why). No LiteLLM price data is included either; a project that wants a cost estimate supplies its own file.
+No ccusage code is included and it is not a dependency. No LiteLLM price data is included either; a project that wants a cost estimate supplies its own file.
 
 ## Used alongside, not included
 

@@ -527,6 +527,7 @@
     'usage.cols': { input: 'المدخلات', output: 'المخرجات', cache: 'الكاش', total: 'الإجمالي' },
     'usage.periodAria': 'الفترة',
     'usage.since': 'يحتسب منذ {date} الساعة {time}',
+    'usage.tooOld': 'لا تحتسب أرقام جديدة: {have} لا يبلغ عن التوكنات، والمطلوب الإصدار {need} أو أحدث. الأرقام السابقة باقية.',
     'usage.legend': 'K = ألف، M = مليون. قف بالمؤشر على الرقم لعرضه كاملا.',
     'usage.empty': 'لا يوجد استهلاك مسجل في هذه الفترة',
     'usage.cacheTip': '{total} (كتابة {write} + قراءة {read})',
@@ -544,6 +545,7 @@
     'server.janitor.kinds': { sim: 'محاكي iOS', emulator: 'محاكي Android', fixture: 'خادم اختبار', chrome: 'متصفح بلا واجهة', 'next-dev': 'خادم التطوير', 'next-build': 'بناء المشروع', 'next-start': 'تشغيل المشروع', 'node-test': 'اختبارات', meili: 'Meilisearch للاختبارات' },
     'server.janitor.closed': '🧹 المنظف أغلق {n} خدمة متروكة ({parts}) وحرر نحو {cpu}% من المعالج',
     'server.state.restored': '⚠️ ملف الحالة {name} كان تالفا واستعيد من آخر نسخة سليمة. النسخة التالفة محفوظة: {copy}',
+    'server.state.reset': '⚠️ ملف الحالة {name} تالف ولا توجد نسخة سليمة منه، فبدأ من جديد فارغا. النسخة التالفة محفوظة: {copy}',
     'server.state.broken': '⚠️ ملف الحالة {name} تالف ولا توجد نسخة سليمة منه، والكتابة فيه متوقفة. أصلحه أو احذفه. النسخة التالفة: {copy}',
     'server.page.broken': 'في ملف الصفحة خطأ يمنع تشغيلها ({error})، فتعرض آخر نسخة سليمة إلى أن يصلح.',
 
@@ -1123,6 +1125,7 @@
     'usage.cols': { input: 'Input', output: 'Output', cache: 'Cache', total: 'Total' },
     'usage.periodAria': 'Period',
     'usage.since': 'Counting since {date}, {time}',
+    'usage.tooOld': 'Nothing new is counted: {have} does not report tokens, version {need} or later is needed. The totals so far stay.',
     'usage.legend': 'K = thousand, M = million. Hover a number for the exact value.',
     'usage.empty': 'No usage recorded in this period',
     'usage.cacheTip': '{total} (write {write} + read {read})',
@@ -1139,6 +1142,7 @@
     'server.janitor.kinds': { sim: 'iOS simulator', emulator: 'Android emulator', fixture: 'fixture server', chrome: 'headless Chrome', 'next-dev': 'next dev', 'next-build': 'next build', 'next-start': 'next start', 'node-test': 'node tests', meili: 'test Meilisearch' },
     'server.janitor.closed': '🧹 Janitor closed {n} leftover service(s) ({parts}) and freed about {cpu}% CPU',
     'server.state.restored': '⚠️ State file {name} was corrupt and was restored from the last good copy. The corrupt copy is kept: {copy}',
+    'server.state.reset': '⚠️ State file {name} was corrupt with no good copy, so it started again empty. The corrupt copy is kept: {copy}',
     'server.state.broken': '⚠️ State file {name} is corrupt and there is no good copy; writes to it are stopped. Fix or delete it. Corrupt copy: {copy}',
     'server.page.broken': 'A page file has an error that stops it from running ({error}); showing the last good copy until it is fixed.',
 

@@ -1,8 +1,7 @@
 ---
 description: "Type /agentdesk:stop - turns the monitor off"
-allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/cli/agentdesk.js" stop)
 ---
 
-Run `node "${CLAUDE_PLUGIN_ROOT}/cli/agentdesk.js" stop` and report what it printed. Run it as it is. If the sandbox blocks it (the output says so), do not work around it: say in one line what was blocked, then run the same command again outside the sandbox. If Claude Code asks, that answer is the approval, so ask no separate question in chat; never widen it to another command. When a command must run outside the sandbox, name that command to the user and say why, also when Claude Code asks nothing. If that is refused, stop and say so.
+Run `node "${CLAUDE_PLUGIN_ROOT}/cli/agentdesk.js" stop` and report what it printed. Run it as it is. If the sandbox blocks it (the output says so), do not work around it: say in one line what was blocked, then run the same command again outside the sandbox. Claude Code then asks the user (in Manual mode) or decides by the user's permission mode and rules. If it asks, that answer is the approval, so ask no separate question in chat; never widen it to another command. When a command must run outside the sandbox, name that command to the user and say why, also when Claude Code asks nothing. If that is refused, stop and say so.
 
 It finds this project's server by the port in .claude/monitor.json (even if another shell started it), checks it belongs to this project, and waits until the port is free. It never touches other projects or programs; it exits 3 when another of those holds the port, so say that this project's server was not the one there. `node "${CLAUDE_PLUGIN_ROOT}/cli/agentdesk.js" restart` does stop + start and waits for /api/state. Stop the button watcher task too if one is running in this session.

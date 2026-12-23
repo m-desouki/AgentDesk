@@ -18,7 +18,7 @@ const MAX_PROBLEMS = 5;
 const MAX_MESSAGE = 500;
 const MAX_RAW_MESSAGE = 1000; // cut after the secrets are masked and before the patterns below run: some of those take long on a very long line
 const CLOCK_SLACK_MS = 5 * 60 * 1000;
-const LINE = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)\s+(?:(session-guard|guard-kill|guard-checkout)\b\s*)?(\w*): (.*)$/;
+const LINE = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)\s+(?:(session-guard|record-tokens|guard-kill|guard-checkout)\b\s*)?(\w*): (.*)$/;
 const PLUGIN_ROOT = path.resolve(__dirname, '..', '..');
 
 const escapeRe = (text) => String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

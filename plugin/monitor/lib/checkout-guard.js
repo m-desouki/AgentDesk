@@ -7,6 +7,8 @@
 const os = require('os');
 const path = require('path');
 const { simpleCommands, wordsOf, programWords } = require('./gate-command');
+const { oneWord } = require('./plain-name');
+const { shownPath } = require('./cli-command');
 
 const ALWAYS = new Set(['checkout', 'switch', 'merge', 'rebase', 'pull']);
 const RESET_MOVES = new Set(['--hard', '--merge', '--keep']); // a plain or --soft reset leaves the files alone
@@ -51,8 +53,10 @@ const gitCalls = (command, cwd) => {
 // The ones that would move HEAD or rewrite files: [{ subcommand, dir }].
 const gitMoves = (command, cwd) => gitCalls(command, cwd).filter(movesHead).map(({ subcommand, dir }) => ({ subcommand, dir }));
 
+// The holder comes from a lock file in the state folder: only a word, a quoted path and a real time are taken from it.
+const sinceOf = (at) => { const ms = typeof at === 'string' ? Date.parse(at) : NaN; return Number.isNaN(ms) ? '' : `, since ${new Date(ms).toISOString()}`; };
 const blockMessage = (move, holder) => [
-  `Blocked by the AgentDesk checkout guard: gate ${holder.task || '?'} is running in ${holder.target || move.dir} (pid ${holder.pid}${holder.at ? `, since ${holder.at}` : ''}).`,
+  `Blocked by the AgentDesk checkout guard: gate ${oneWord(holder.task, '?')} is running in ${shownPath(holder.target || move.dir)} (pid ${Number(holder.pid)}${sinceOf(holder.at)}).`,
   `\`git ${move.subcommand}\` there would change the code under test while the tests run, and the gate would fail or cover the wrong commit.`,
   'Wait until the gate ends (GATE-DONE), or read other commits without moving HEAD: `git show <rev>:<file>`, `git diff <a> <b>`, `git log <rev>`, or use a separate worktree.',
 ].join(' ');

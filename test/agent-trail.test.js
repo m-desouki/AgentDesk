@@ -473,6 +473,140 @@ test('a foreground agent whose job ends with it is done at its report', () => {
   assert.equal(rowOf(project, A).status, 'done');
 });
 
+// a foreground agent with a job of its own that Claude Code did not mark to end with its report
+const startWithJob = (project) => {
+  const s = session(project);
+  begin(s, A, 'TASK-1 build');
+  s.before(A, 'Bash'); s.background(A, 'npm test', 'bjob1');
+  return s;
+};
+
+test('an interrupt after the report was delivered closes the row as done, though a job of the agent\'s own still runs', () => {
+  const project = makeProject();
+  const s = startWithJob(project);
+  handBack(s, A, [shellTask('bjob1')]);
+  assert.deepEqual([rowOf(project, A).status, rowOf(project, A).waitingBackground], ['working', 1]);
+  s.interrupt(); // before any sweep
+  const row = rowOf(project, A);
+  assert.deepEqual([row.status, row.endReason, row.waitingBackground], ['done', 'finished', undefined]);
+  assert.equal(logOf(project), '');
+});
+
+test('an interrupt before the report, or after one that failed, closes the row as stopped', () => {
+  for (const report of [() => {}, (s) => { s.before(A, 'SubagentHandback'); s.failed(A, 'SubagentHandback'); }]) {
+    const project = makeProject();
+    const s = startWithJob(project);
+    report(s);
+    s.agentStop(A, [shellTask('bjob1')]);
+    s.interrupt();
+    assert.deepEqual([rowOf(project, A).status, rowOf(project, A).endReason], ['stopped', 'interrupted']);
+  }
+});
+
+test('an agent woken by its job after the report and then interrupted is done: the report of this run was delivered', () => {
+  for (const wake of [(s) => s.before(A, 'Read'), (s) => { s.start(A); s.before(A, 'Read'); }]) {
+    const project = makeProject();
+    const s = startWithJob(project);
+    handBack(s, A, [shellTask('bjob1')]);
+    wake(s);
+    s.interrupt();
+    assert.deepEqual([rowOf(project, A).status, rowOf(project, A).endReason], ['done', 'finished']);
+  }
+});
+
+// The other ends of a run: the coordinator stops the agent, or an API error ends it. Both find a row that is still open: a background agent
+// whose own job still runs, woken by it in the case of the error.
+const taskStop = (s, agent) => s.after(null, 'TaskStop', { task_id: agent.id });
+const ENDS = [['stopped', (s) => taskStop(s, A)], ['failed', (s) => { s.before(A, 'Read'); s.stopFailure(A); }]];
+const sendWork = (s) => s.after(null, 'SendMessage', { to: A.id, message: 'One more thing.' }, { success: true, resumedAgentId: A.id });
+const startBackground = (project) => {
+  const s = startWithJob(project);
+  s.answer(`toolu_${A.id}`, A, 'async_launched');
+  return s;
+};
+
+test('a stop or an API error after the report was delivered ends the row as done', () => {
+  for (const [name, end] of ENDS) {
+    const project = makeProject();
+    const s = startBackground(project);
+    handBack(s, A, [shellTask('bjob1')]);
+    assert.equal(rowOf(project, A).status, 'working', name);
+    end(s);
+    assert.deepEqual([rowOf(project, A).status, rowOf(project, A).waitingBackground], ['done', undefined], name);
+    assert.equal(logOf(project), '');
+  }
+});
+
+test('a stop or an API error before the report, or after one that failed, keeps its own status', () => {
+  for (const [status, end] of ENDS) {
+    for (const report of [() => {}, (s) => { s.before(A, 'SubagentHandback'); s.failed(A, 'SubagentHandback'); }]) {
+      const project = makeProject();
+      const s = startBackground(project);
+      report(s);
+      s.agentStop(A, [shellTask('bjob1')]);
+      end(s);
+      assert.equal(rowOf(project, A).status, status);
+    }
+  }
+});
+
+test('an agent given new work after its report is not covered by that report', () => {
+  for (const [status, end] of ENDS) {
+    for (const [name, jobs, resume] of [
+      ['while it waits for its job', [shellTask('bjob1')], (s) => { sendWork(s); s.start(A); }],
+      ['while it waits, the start first', [shellTask('bjob1')], (s) => { s.start(A); sendWork(s); }],
+      ['after it was done', [], (s) => { sendWork(s); s.start(A); }],
+    ]) {
+      const project = makeProject();
+      const s = startBackground(project);
+      handBack(s, A, jobs);
+      resume(s);
+      s.before(A, 'Read');
+      end(s);
+      assert.equal(rowOf(project, A).status, status, name);
+      assert.equal(logOf(project), '');
+    }
+  }
+});
+
+// every way a run is ended from outside: an interrupt needs an agent in the foreground, the two others find one in the background
+const OUTSIDE_ENDS = [...ENDS.map(([status, end]) => [status, startBackground, end]), ['stopped', startWithJob, (s) => s.interrupt()]];
+const queueWork = (s, to = A.id, success = true, pin = { id: A.id }) => s.after(null, 'SendMessage', { to, message: 'One more thing.' },
+  { success, message: `Message queued for delivery to ${A.id} at its next tool round. If it finishes first, it is resumed with the message.`, ...(pin ? { pin: { ...pin, name: 'builder', ref: 'r1' } } : {}) });
+const reportsWith = (order) => OUTSIDE_ENDS.map(([status, start, end]) => {
+  const project = makeProject();
+  const s = start(project);
+  order(s);
+  end(s);
+  assert.equal(logOf(project), '');
+  return [status, rowOf(project, A).status];
+});
+const allDone = (results) => assert.deepEqual(results.map(([, got]) => got), ['done', 'done', 'done']);
+const noneDone = (results) => assert.deepEqual(results.map(([, got]) => got), results.map(([status]) => status));
+
+test('a report that was only called, with work after it, is not a delivered one', () => {
+  const unanswered = (s) => { s.before(A, 'SubagentHandback'); s.before(A, 'Read'); s.after(A, 'Read'); s.before(A, 'Edit'); };
+  noneDone(reportsWith(unanswered));
+  allDone(reportsWith((s) => { unanswered(s); handBack(s, A, [shellTask('bjob1')]); })); // reported again, and delivered
+  assert.equal(parseBeat('+ SubagentHandback m\n- SubagentHandback m\n+ Read m').reported, true, 'an answered one stays delivered');
+  assert.equal(parseBeat('+ SubagentHandback m\n=\n+ Read m').reported, true, 'and one that ended the turn');
+});
+
+test('a message queued for a working agent after its report is new work; one queued before the report is answered by it', () => {
+  noneDone(reportsWith((s) => { handBack(s, A, [shellTask('bjob1')]); queueWork(s); }));
+  allDone(reportsWith((s) => { s.before(A, 'Read'); queueWork(s); handBack(s, A, [shellTask('bjob1')]); }));
+});
+
+test('a message queued by the agent\'s name is new work too: the answer names its id', () => {
+  noneDone(reportsWith((s) => { handBack(s, A, [shellTask('bjob1')]); queueWork(s, 'builder'); }));
+});
+
+test('a queued message that names no working agent, by `to` or by the answer, or was not queued, changes nothing', () => {
+  for (const [to, success, pin] of [['builder', true, null], ['builder', true, { id: 'a9999999zz' }], ['builder', true, { id: '../../agents' }], ['builder', true, { id: 42 }], ['a9999999zz', true, null], ['', true, null], [42, true, null], [{ id: A.id }, true, null], [[A.id], true, null], [A.id, false], ['builder', false]]) {
+    allDone(reportsWith((s) => { handBack(s, A, [shellTask('bjob1')]); queueWork(s, to, success, pin); }));
+  }
+});
+
 test('a foreground agent whose call answered is done, also with a job of its own left behind; it is never called stopped', () => {
   const project = makeProject();
   const s = session(project);
@@ -716,15 +850,14 @@ test('the start of a session notes the version of Claude Code and where it runs,
 });
 
 // ---- nothing else opens a transcript ----
-test('only the token counter reads a transcript', () => {
-  const files = fs.readdirSync(PLUGIN_DIR, { recursive: true }).filter((file) => /\.(?:js|sh)$/.test(file));
+test('nothing in the plugin reads a transcript', () => {
+  const files = fs.readdirSync(PLUGIN_DIR, { recursive: true }).filter((file) => /\.(?:js|mjs|sh)$/.test(file));
   const code = (file) => fs.readFileSync(path.join(PLUGIN_DIR, file), 'utf8').split('\n').filter((line) => !/^\s*(?:\/\/|#)/.test(line)).join('\n');
   const using = (pattern) => files.filter((file) => pattern.test(code(file))).sort();
   assert.deepEqual(using(/transcript_?path/i), []);
   assert.deepEqual(using(/\.meta\.json|agent_transcript|outputFile|backgroundOutputPath/), []);
   // the folder of all sessions
-  assert.deepEqual(using(/defaultProjectsDir|encodeProjectPath|['"`]projects['"`]/), ['monitor/lib/usage.js']);
-  assert.deepEqual(using(/lib\/usage'|'\.\/usage'/), ['monitor/server.js', 'monitor/usage.js']);
+  assert.deepEqual(using(/defaultProjectsDir|encodeProjectPath|['"`]projects['"`]|CLAUDE_CONFIG_DIR/), []);
 });
 
 test('a session with every kind of event opens no transcript: the folder it names is a trap', () => {

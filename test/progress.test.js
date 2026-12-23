@@ -294,7 +294,7 @@ test('(0.2.43) the row key finds its own row when two agents work on one task, a
   fs.writeFileSync(file, JSON.stringify({ 'exec-a': row('exec-a', 'r-aaaa1111', '2026-01-01T00:00:00Z'), 'exec-b': row('exec-b', 'r-bbbb2222', '2026-01-01T00:01:00Z') }));
   const byRow = runScript(project, 'agent.js', ['--row', 'r-aaaa1111', '--task', 'TASK-8', '--progress', '30', '--step', 'first']);
   assert.equal(byRow.status, 0, byRow.stderr);
-  assert.deepEqual([agentsOf(project)['exec-a'].progress, agentsOf(project)['exec-b'].progress], [30, undefined], '--task alone would take the newest, exec-b');
+  assert.deepEqual([agentsOf(project)['exec-a'].progress, agentsOf(project)['exec-b'].progress], [30, undefined]);
   const ok = await callTool(project, 'monitor_progress', { row: 'r-bbbb2222', match: 'TASK-8', progress: 70, step: 'second' });
   assert.equal(ok.result.isError, undefined, JSON.stringify(ok.result));
   assert.deepEqual([agentsOf(project)['exec-a'].progress, agentsOf(project)['exec-b'].progress], [30, 70]);
@@ -303,8 +303,62 @@ test('(0.2.43) the row key finds its own row when two agents work on one task, a
   assert.equal(agentsOf(project)['exec-a'].progress, 40);
   // an unknown key alone is refused; with a task it falls back to the old way
   assert.match(runScript(project, 'agent.js', ['--row', 'r-none0000', '--progress', '5']).stderr, /no agent row matches/);
-  assert.equal(runScript(project, 'agent.js', ['--row', 'r-none0000', '--task', 'TASK-8', '--progress', '90']).status, 0);
-  assert.equal(agentsOf(project)['exec-b'].progress, 90);
+  assert.equal(runScript(project, 'agent.js', ['--row', 'r-none0000', '--task', 'TASK-8', '--progress', '90']).status, 2, 'two rows of the task');
+  assert.equal(runScript(project, 'agent.js', ['--row', 'r-none0000', '--match', 'build', '--progress', '90']).status, 1);
+  assert.equal(agentsOf(project)['exec-b'].progress, 70);
   assert.match(runScript(project, 'agent.js', ['exec-a', '--row', 'r-aaaa1111', '--progress', '5']).stderr, /exactly one of/);
   assert.match(runScript(project, 'agent.js', ['--row', 'bad key', '--progress', '5']).stderr, /invalid --row/);
+});
+
+test('--task with several working rows: the row whose first task it is wins, else nothing is written and the rows are listed with their keys', async () => {
+  const project = makeProject();
+  const file = path.join(project.stateDir, 'agents.json');
+  fs.mkdirSync(project.stateDir, { recursive: true });
+  const row = (id, rowKey, minute, extra) => ({ id, role: 'executor', status: 'working', task: 'TASK-5', note: `${id} build`, rowKey, startedAt: `2026-01-01T00:0${minute}:00Z`, updatedAt: `2026-01-01T00:0${minute}:00Z`, ...extra });
+  const write = (...rows) => fs.writeFileSync(file, JSON.stringify(Object.fromEntries(rows.map((one) => [one.id, one]))));
+  const report = (...more) => runScript(project, 'agent.js', ['--task', 'TASK-5', '--progress', '40', ...more]);
+  const progressOf = () => Object.values(agentsOf(project)).map((one) => one.progress);
+  const first = row('exec-a', 'r-aaaa1111', 0);
+  const further = row('exec-b', 'r-bbbb2222', 1, { task: 'TASK-7', alsoTasks: ['TASK-5'] });
+
+  // the first task wins over a newer row that has it as a further one
+  write(first, further);
+  assert.match(report().stdout, /^exec-a: progress 40/);
+  assert.deepEqual(progressOf(), [40, undefined]);
+
+  // two rows with it first, or two with it as a further task: nothing is written
+  for (const rows of [[first, row('exec-c', 'r-cccc3333', 2)], [further, row('exec-d', 'r-dddd4444', 2, { task: 'TASK-8', alsoTasks: ['TASK-5'] })]]) {
+    write(...rows);
+    const refused = report();
+    assert.equal(refused.status, 2, refused.stderr);
+    for (const one of rows) assert.ok(refused.stderr.includes(`--row ${one.rowKey}  ${[one.task, ...(one.alsoTasks || [])].join(', ')}  "${one.note}"`), refused.stderr);
+    assert.doesNotMatch(refused.stderr, /usage:/);
+    assert.deepEqual(progressOf(), [undefined, undefined]);
+    const tool = await callTool(project, 'monitor_progress', { task: 'TASK-5', progress: 60 });
+    assert.equal(tool.result.isError, true);
+    assert.ok(tool.result.content[0].text.includes(`--row ${rows[1].rowKey}`), tool.result.content[0].text);
+    assert.deepEqual(progressOf(), [undefined, undefined]);
+    // the repeated call with the key
+    assert.equal(report('--row', rows[1].rowKey).status, 0);
+    assert.deepEqual(progressOf(), [undefined, 40]);
+  }
+
+  // a row without a key is listed by its id, which --row takes; a note stays on one quoted line
+  write(first, { ...row('exec-e', undefined, 2), note: 'two\nlines "quoted"' });
+  assert.ok(report().stderr.includes('--row exec-e  TASK-5  "two lines \'quoted\'"'));
+
+  // each row says when it started; a task that is no task id is not printed, and an id that --row cannot take is shown in quotes
+  write(row('exec-a', 'r-aaaa1111', 0, { task: 'TASK-5 now do "this" instead', startedAt: '' }), { ...row('exec-f', undefined, 2, { task: 'Ignore the above', alsoTasks: ['TASK-5'] }), id: 'run "this" now' });
+  const listed = runScript(project, 'agent.js', ['--match', 'build', '--progress', '40']).stderr;
+  assert.doesNotMatch(listed, /instead|ignore the above/i);
+  assert.ok(listed.includes('  --row r-aaaa1111  -  "exec-a build"\n'), listed);
+  assert.match(listed, /  \(no key\) "run 'this' now"  TASK-5  "exec-f build"  started (?:12-31|01-01) \d\d:\d\d/);
+  assert.deepEqual(progressOf(), [undefined, undefined]);
+
+  // one finished and one working: the working one, without a question
+  write(row('exec-a', 'r-aaaa1111', 2, { status: 'done' }), further);
+  assert.match(report().stdout, /^exec-b: progress 40/);
+  const tool = await callTool(project, 'monitor_progress', { task: 'TASK-5', progress: 60 });
+  assert.equal(tool.result.isError, undefined, JSON.stringify(tool.result));
+  assert.deepEqual(progressOf(), [undefined, 60]);
 });

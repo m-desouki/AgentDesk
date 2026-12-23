@@ -42,7 +42,8 @@ const { pruneBeats } = require('./lib/agent-beat');
 const { pruneAsked } = require('./lib/asked-question');
 const { stallOf, announceStalls, isPresumedGone } = require('./lib/agent-stall');
 const { postFeedEntry } = require('./lib/archive-feed');
-const { readIndex: readUsageIndex, summarizeUsage, readPrices } = require('./lib/usage');
+const { indexOf: usageIndexOf, INDEX_NAME: USAGE_FILE, startUsage, summarizeUsage, readPrices } = require('./lib/usage');
+const { tooOldForTokens } = require('./lib/claude-code');
 const { resolvePrices } = require('./lib/prices');
 const { stageTimes } = require('./lib/stage-times');
 const { todaySummary, startOfLocalDay, deployRecords, decisionClosedAt } = require('./lib/today');
@@ -1158,20 +1159,11 @@ const runEndedAgentsSweep = async () => {
 const runAgentsArchive = () => {
   try { archiveAgents(); archivedAgentsCount = archivedCount(); } catch (e) { console.error('agents archive failed', e && e.message); }
 };
-// Token usage per model (lib/usage.js): a child process reads what is new in Claude Code's transcripts every minute and
-// updates usage.json; the snapshot only reads that file. A replay instance (MONITOR_STATE_DIR) shows what its folder holds.
-const USAGE_SCAN_MS = 60 * 1000;
-let usageScanRunning = false;
-const runUsageScan = () => {
-  if (!config.usage.enabled || usageScanRunning || process.env.MONITOR_STATE_DIR || process.env.MONITOR_REPLAY) return;
-  usageScanRunning = true;
-  const finished = (err, _out, stderr) => {
-    usageScanRunning = false;
-    if (err) console.error('usage scan failed', String(stderr || err.message).trim().slice(0, 300));
-  };
-  // where no child process can be started (a sandbox) execFile throws at once: the server must stay up without the counts
-  try { execFile(nodeBinary(), [path.join(__dirname, 'usage.js'), '--scan'], { cwd: config.root, timeout: 5 * 60 * 1000 }, finished); }
-  catch (e) { finished(e); }
+// Token usage per model (lib/usage.js): the plugin's hooks write usage.json, the snapshot reads it. A replay instance (MONITOR_STATE_DIR)
+// shows what its folder holds and writes nothing.
+const beginUsage = () => {
+  if (!config.usage.enabled || process.env.MONITOR_STATE_DIR || process.env.MONITOR_REPLAY) return;
+  try { startUsage(config); } catch (e) { console.error('usage start failed', e && e.message); }
 };
 // Prices for the cost estimate: the built-in list prices, then the project's price file, then its "pricing" (lib/prices.js).
 // The file is read again only when it changes.
@@ -1185,7 +1177,10 @@ const usagePrices = () => {
 };
 const readUsage = () => {
   if (!config.usage.enabled) return null;
-  try { return summarizeUsage(readUsageIndex(STATE_DIR), { prices: usagePrices() }); }
+  try {
+    const tooOld = tooOldForTokens(STATE_DIR);
+    return { ...summarizeUsage(usageIndexOf(readJson(path.join(STATE_DIR, USAGE_FILE))), { prices: usagePrices() }), ...(tooOld ? { tooOld } : {}) };
+  }
   catch (e) { console.error('usage summary failed', e && e.message); return null; }
 };
 // The rest of the housekeeping (lib/archive-state.js, lib/requests.js): closed requests, old gate records, closed cards, old gate logs.
@@ -2391,8 +2386,7 @@ http.createServer((req, res) => {
   runEndedAgentsSweep();
   setInterval(runEndedAgentsSweep, ENDED_AGENTS_SWEEP_MS).unref?.();
   setInterval(runAgentsArchive, 6 * 60 * 60 * 1000).unref?.();
-  runUsageScan();
-  setInterval(runUsageScan, USAGE_SCAN_MS).unref?.();
+  beginUsage();
   setTimeout(runStateArchive, 60 * 1000).unref?.();
   setInterval(runStateArchive, 6 * 60 * 60 * 1000).unref?.();
   scheduler.start();

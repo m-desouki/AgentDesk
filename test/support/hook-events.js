@@ -1,12 +1,13 @@
 // The events Claude Code 2.1.355 sends its hooks, with the field names seen in a recorded session, and a small stand-in for its dispatcher:
-// an event runs every command that plugin/hooks/hooks.json has for it, through a shell, as Claude Code does.
+// an event runs every command that the plugin's hook files have for it, through a shell, as Claude Code does.
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { PLUGIN_DIR, projectEnv, readJson } = require('../helpers');
 
-const HOOKS = JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'hooks', 'hooks.json'), 'utf8')).hooks;
+// the two files Claude Code merges: the standard one, and the one plugin.json names
+const HOOKS = Object.assign({}, ...['hooks.json', 'interrupt.json'].map((name) => JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'hooks', name), 'utf8')).hooks));
 const commandsFor = (event) => (HOOKS[event.hook_event_name] || [])
   .filter(({ matcher }) => !matcher || new RegExp(`^(?:${matcher})$`).test(event.tool_name || ''))
   .flatMap((entry) => entry.hooks.map((hook) => hook.command));

@@ -1,64 +1,33 @@
-// Token usage per model for one project, counted from Claude Code's own session transcripts. No dependencies.
+// Token usage per model for one project, counted from what Claude Code reports for each answer. No dependencies.
 //
-// Source: ~/.claude/projects/<encoded project path>/*.jsonl (main sessions) and <session>/subagents/*.jsonl (subagents),
-// plus the folders of sessions opened in a sub-folder or a worktree of the project (their encoded names start with the
-// project's). Every assistant line carries message.model and message.usage. The transcripts are only ever read.
+// Source: hooks/record-tokens.mjs, which Claude Code calls with the token counts of every answer, of the main session and of its
+// agents. No session transcript is opened, here or anywhere in the plugin.
 //
-// What is kept (in the project's state folder): counts per model per day, a byte offset per transcript, and the ids of the
-// messages already counted. Never any prompt or answer text.
+// What is kept (usage.json in the project's state folder): counts per model per day, and the ids of the last answers counted. Never any
+// prompt or answer text.
 //
-// Counting rules (the same idea as ccusage, https://github.com/ccusage/ccusage: one API answer is counted once):
-//   - one answer is written as several lines (one per content block) with the same message id and the same usage, and a
-//     resumed or forked session copies earlier lines into a new file: an id is counted the first time it is seen, in any file;
-//   - only answers at or after the project's activation time count;
-//   - totals are running sums, so they survive Claude Code deleting old transcripts.
+// Totals an older version counted from the transcripts stay: both add to the same `days`. After an update the server of the old version
+// may still run and read transcripts every minute, the ones of new sessions too. So while its last read (`scannedAt`, which nothing else
+// writes) is recent, a new answer waits in `pending`: it is dropped when a later read has passed its time, and counted when no read came.
 const fs = require('fs');
 const { PRICES_CHECKED_ON, priceFor } = require('./prices');
-const os = require('os');
 const path = require('path');
-const { envValue } = require('./env-names');
-const { cliCommand } = require('./cli-command');
-const { writeJsonAtomic } = require('./safe-write');
-const { withFileLock } = require('./file-lock');
+const { reportCorrupt, updateJson } = require('./safe-write');
 const { readPlainFile } = require('./project-file');
-const { appendStateText, isRefused, maxBytesOf, openStateFile, readStateJson } = require('./state-file');
+const { isRefused, readStateJson } = require('./state-file');
 
 const INDEX_NAME = 'usage.json';
-const SEEN_NAME = 'usage-seen.txt';
+const SEEN_NAME = 'usage-seen.txt'; // of the versions that read transcripts
 const INDEX_VERSION = 1;
-const CHUNK_BYTES = 4 * 1024 * 1024;
-const MAX_WALK_DEPTH = 4;
-const SKIPPED_FOLDERS = new Set(['tool-results', 'memory']);
+const RECENT_IDS = 2500; // more than twice what the module can hold back and send again (MAX_WAITING in hooks/record-tokens.mjs)
+const MAX_COUNT = 1e12;
+const DAY_MS = 24 * 3600 * 1000;
+const BROKEN = 'usage.json could not be read';
+const OLD_SERVER_MS = 3 * 60 * 1000; // it read once a minute
+const LOCK_WAIT_MS = 10000;
 const COUNTERS = ['input', 'output', 'cacheWrite', 'cacheRead', 'messages'];
-const MODEL_NAME = /^[A-Za-z0-9][\w.:@/-]{0,79}$/; // real model ids; "<synthetic>" (local, no tokens) does not match
-const NEWLINE = 0x0a;
-
-// Claude Code names a project's transcript folder after its path, every character that is not a letter or a digit as "-".
-const encodeProjectPath = (dir) => path.resolve(dir).replace(/[^A-Za-z0-9]/g, '-');
-
-const defaultProjectsDir = (env = process.env) => envValue('AGENTDESK_TRANSCRIPTS_DIR', env)
-  || path.join(env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects');
-
-const isInside = (root, target) => target === root || target.startsWith(`${root}${path.sep}`);
-
-// Folders that may hold this project's sessions. The encoding loses characters ("/a/b.c" and "/a/b/c" look the same), so
-// a folder name is only a candidate: each transcript is checked again by the working directory its own lines record.
-const candidateFolders = (projectsDir, root) => {
-  const encoded = encodeProjectPath(root);
-  let names;
-  try { names = fs.readdirSync(projectsDir); } catch { return []; }
-  return names.filter((name) => name === encoded || name.startsWith(`${encoded}-`)).sort();
-};
-
-const listTranscripts = (dir, depth = 0, found = []) => {
-  let entries;
-  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return found; }
-  for (const entry of entries) {
-    if (entry.isFile() && entry.name.endsWith('.jsonl')) found.push(path.join(dir, entry.name));
-    else if (entry.isDirectory() && depth < MAX_WALK_DEPTH && !SKIPPED_FOLDERS.has(entry.name)) listTranscripts(path.join(dir, entry.name), depth + 1, found);
-  }
-  return found;
-};
+const MODEL_NAME = /^[A-Za-z0-9][\w.:@/-]{0,199}(?:\[[\w-]{1,20}\])?$/;
+const ANSWER_ID = /^[^\p{C}]{1,200}$/u; // Claude Code's to choose (a uuid so far): anything short without control characters
 
 // When AgentDesk started serving this project: the earliest creation time of the two things only AgentDesk makes, the
 // config file (`init`) and the state folder's run/ (`start`). The state folder itself may be older
@@ -67,7 +36,7 @@ const detectActivation = (config, now = Date.now()) => {
   const candidates = [[config.file, 'config file'], [path.join(config.stateDir, 'run'), 'run folder']]
     .map(([file, source]) => { try { const st = fs.statSync(file); return { ms: Math.min(now, ...[st.birthtimeMs, st.mtimeMs].filter((ms) => ms > 0)), source }; } catch { return null; } })
     .filter(Boolean);
-  if (!candidates.length) return { at: new Date(now).toISOString(), source: 'first usage scan' };
+  if (!candidates.length) return { at: new Date(now).toISOString(), source: 'first count' };
   const earliest = candidates.reduce((a, b) => (b.ms < a.ms ? b : a));
   return { at: new Date(earliest.ms).toISOString(), source: `created: ${earliest.source}` };
 };
@@ -78,145 +47,101 @@ const dayKey = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${pa
 
 const tokenCount = (value) => (Number.isFinite(value) && value > 0 ? Math.floor(value) : 0);
 const emptyCounts = () => ({ input: 0, output: 0, cacheWrite: 0, cacheRead: 0, messages: 0 });
-const addCounts = (into, from) => { for (const key of COUNTERS) into[key] += tokenCount(from[key]); return into; };
+const addCounts = (into, from) => { for (const key of COUNTERS) into[key] = tokenCount(into[key]) + tokenCount(from[key]); return into; };
 
-// One transcript line → what to count, or null. `line` is a Buffer; most lines (tool results, attachments) are never parsed.
-const readUsageLine = (line) => {
-  if (!line.includes('"assistant"') || !line.includes('"usage"')) return null;
-  let entry;
-  try { entry = JSON.parse(line.toString('utf8')); } catch { return null; }
-  const message = entry && entry.type === 'assistant' ? entry.message : null;
-  const usage = message && message.usage;
-  if (!usage || typeof usage !== 'object' || typeof message.model !== 'string' || !MODEL_NAME.test(message.model)) return null;
-  const at = Date.parse(entry.timestamp);
-  if (!Number.isFinite(at)) return null;
-  const id = [message.id, entry.requestId, entry.uuid].find((value) => typeof value === 'string' && /^[\w-]{1,128}$/.test(value));
-  if (!id) return null;
+const timeOf = (iso) => Date.parse(iso) || 0;
+const emptyIndex = () => ({ version: INDEX_VERSION, activatedAt: '', activatedFrom: '', scannedAt: '', recordedAt: '', recent: [], pending: [], days: {} });
+const indexFile = (stateDir) => path.join(stateDir, INDEX_NAME);
+const listOr = (value) => (Array.isArray(value) ? value : []);
+const isPlain = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+const isDays = (days) => isPlain(days) && Object.values(days).every((models) => isPlain(models) && Object.values(models).every(isPlain));
+const isPending = (answer) => isPlain(answer) && typeof answer.id === 'string' && Number.isFinite(answer.at) && typeof answer.model === 'string' && isPlain(answer.counts);
+// The index with every field in its shape, or null for a file that is none: another version, or totals in another shape.
+const knownIndex = (index) => {
+  if (!isPlain(index) || index.version !== INDEX_VERSION || typeof index.activatedAt !== 'string' || !isDays(index.days ?? {})) return null;
+  const isTime = (value) => typeof value === 'string' && timeOf(value) <= Date.now() + DAY_MS; // a later scannedAt would hold back every answer
   return {
-    id, at, model: message.model, cwd: typeof entry.cwd === 'string' ? entry.cwd : '',
-    counts: { input: tokenCount(usage.input_tokens), output: tokenCount(usage.output_tokens), cacheWrite: tokenCount(usage.cache_creation_input_tokens), cacheRead: tokenCount(usage.cache_read_input_tokens), messages: 1 },
+    ...emptyIndex(), ...index, days: index.days ?? {}, recent: listOr(index.recent).filter((id) => typeof id === 'string'), pending: listOr(index.pending).filter(isPending),
+    scannedAt: isTime(index.scannedAt) ? index.scannedAt : '', recordedAt: isTime(index.recordedAt) ? index.recordedAt : '',
   };
 };
 
-// Calls onLine(buffer) for every complete line from `offset` on; returns the offset after the last complete line
-// (a last line without its newline is still being written and is left for the next scan).
-const readNewLines = (file, offset, size, onLine) => {
-  const fd = fs.openSync(file, 'r');
-  try {
-    const chunk = Buffer.allocUnsafe(Math.min(CHUNK_BYTES, Math.max(1, size - offset)));
-    let carry = null; let position = offset; let consumed = offset;
-    while (position < size) {
-      const got = fs.readSync(fd, chunk, 0, Math.min(chunk.length, size - position), position);
-      if (got <= 0) break;
-      position += got;
-      const data = carry ? Buffer.concat([carry, chunk.subarray(0, got)]) : chunk.subarray(0, got);
-      let start = 0;
-      for (let end = data.indexOf(NEWLINE, start); end !== -1; end = data.indexOf(NEWLINE, start)) {
-        if (end > start) onLine(data.subarray(start, end));
-        start = end + 1;
-      }
-      carry = start < data.length ? Buffer.from(data.subarray(start)) : null;
-      consumed = position - (carry ? carry.length : 0);
-    }
-    return consumed;
-  }
-  finally { fs.closeSync(fd); }
-};
-
-const emptyIndex = () => ({ version: INDEX_VERSION, activatedAt: '', activatedFrom: '', scannedAt: '', seenBytes: 0, files: {}, days: {} });
-const indexFile = (stateDir) => path.join(stateDir, INDEX_NAME);
+// What the page's server read of usage.json, as an index.
+const indexOf = (value) => knownIndex(value) || emptyIndex();
 
 const readIndex = (stateDir) => {
-  try {
-    const index = readStateJson(indexFile(stateDir));
-    if (index && index.version === INDEX_VERSION && typeof index.activatedAt === 'string') return { ...emptyIndex(), ...index };
+  let isBroken = false;
+  for (const file of [indexFile(stateDir), `${indexFile(stateDir)}.prev`]) {
+    try { const index = knownIndex(readStateJson(file)); if (index) return index; }
+    catch (e) { if (isRefused(e)) throw e; if (e.code === 'ENOENT') break; /* does not parse: the copy before it */ }
+    isBroken = true;
   }
-  catch (e) { if (isRefused(e)) throw e; /* no index yet, or an unreadable one: start again (activation is detected again the same way) */ }
-  return emptyIndex();
+  return { ...emptyIndex(), activatedFrom: isBroken ? BROKEN : '' };
 };
 
-// The ids already counted: the first seenBytes of the ids file. Anything after that was appended by a scan that did not
-// finish writing its index, and is dropped (those lines will be read again from the old offsets).
-const loadSeen = (file, seenBytes) => {
-  let text = '';
-  try {
-    const { fd } = openStateFile(file, { maxBytes: maxBytesOf(file) });
-    try { const buf = Buffer.alloc(seenBytes); text = buf.subarray(0, seenBytes ? fs.readSync(fd, buf, 0, seenBytes, 0) : 0).toString('utf8'); }
-    finally { fs.closeSync(fd); }
-  }
-  catch (e) { if (isRefused(e)) throw e; /* no ids file */ }
-  return new Set(text.split('\n').filter(Boolean));
+const isCount = (value) => Number.isSafeInteger(value) && value >= 0 && value < MAX_COUNT;
+// One answer as the module sends it, or null for anything else.
+const readAnswer = (answer, now) => {
+  const { id, at, model, counts } = answer || {};
+  if (typeof id !== 'string' || !ANSWER_ID.test(id) || !Number.isFinite(at) || Math.abs(now - at) > DAY_MS || typeof model !== 'string' || !MODEL_NAME.test(model) || !Array.isArray(counts) || counts.length !== 4 || !counts.every(isCount)) return null;
+  const [input, output, cacheWrite, cacheRead] = counts;
+  return { id, at, model, counts: { input, output, cacheWrite, cacheRead, messages: 1 } };
 };
 
-const appendSeen = (file, seenBytes, ids) => {
-  let size = 0;
-  try { size = fs.statSync(file).size; } catch { /* created below */ }
-  if (size > seenBytes) fs.truncateSync(file, seenBytes);
-  if (size < seenBytes) throw new Error(`${file} is shorter than the usage index says; run ${cliCommand('usage --reset')} to count again from the transcripts that are left`);
-  if (!ids.length) return seenBytes;
-  const text = `${ids.join('\n')}\n`;
-  appendStateText(file, text);
-  return seenBytes + Buffer.byteLength(text);
+const addAnswer = (days, { at, model, counts }) => {
+  const day = days[dayKey(at)] || (days[dayKey(at)] = {});
+  addCounts(day[model] || (day[model] = emptyCounts()), counts);
+};
+const isInOldTotals = (index, answer) => answer.at <= timeOf(index.scannedAt);
+
+// A file that cannot be read, or is no index, is copied aside and named on the feed (lib/safe-write.js). Its last good copy goes on, as
+// readIndex shows it; without one the counting starts again from now.
+const updateIndex = (config, now, change) => {
+  const file = indexFile(config.stateDir);
+  const startAgain = () => ({ ...emptyIndex(), activatedAt: new Date(now).toISOString(), activatedFrom: BROKEN });
+  const instead = () => {
+    let previous = null;
+    try { previous = knownIndex(readStateJson(`${file}.prev`)); } catch { /* no good copy */ }
+    reportCorrupt(file, previous ? 'restored' : 'reset');
+    return previous || startAgain();
+  };
+  return updateJson(file, (current) => change(knownIndex(current) || instead()), () => (fs.existsSync(file) ? startAgain() : emptyIndex()), { onCorrupt: 'reset', waitMs: LOCK_WAIT_MS });
+};
+// For the owner: what a broken file cost. '' when nothing was lost.
+const lostNote = ({ activatedAt, activatedFrom }) => (activatedFrom === BROKEN ? `${BROKEN}: the counts before ${activatedAt ? activatedAt.slice(0, 16).replace('T', ' ') + ' UTC' : 'now'} are lost` : '');
+const withActivation = (index, config, now) => {
+  if (index.activatedAt) return index;
+  const { at, source } = detectActivation(config, now);
+  return { ...index, activatedAt: at, activatedFrom: source };
 };
 
-// Reads what was added to the project's transcripts since the last scan and adds it to the index. Returns the index.
-const scanUsage = (config, { projectsDir = defaultProjectsDir(), now = Date.now() } = {}) => {
-  fs.mkdirSync(config.stateDir, { recursive: true });
-  return withFileLock(`${indexFile(config.stateDir)}.lock`, () => {
-    const index = readIndex(config.stateDir);
-    if (!index.activatedAt) { const activation = detectActivation(config, now); index.activatedAt = activation.at; index.activatedFrom = activation.source; }
-    const activatedMs = Date.parse(index.activatedAt);
-    const seenFile = path.join(config.stateDir, SEEN_NAME);
-    const seen = loadSeen(seenFile, index.seenBytes);
-    const newIds = [];
-    const projectRoots = [...new Set([config.root, config.repo, config.worktreesDir].filter(Boolean).map((dir) => path.resolve(dir)))];
-    const present = new Set();
-
-    for (const folder of candidateFolders(projectsDir, config.root)) {
-      for (const file of listTranscripts(path.join(projectsDir, folder))) {
-        const key = path.relative(projectsDir, file);
-        present.add(key);
-        let st;
-        try { st = fs.statSync(file); } catch { continue; }
-        let record = index.files[key];
-        if (!record && st.mtimeMs < activatedMs) continue; // last written before activation: nothing in it can count
-        if (!record || record.ino !== st.ino || st.size < record.offset) record = { ino: st.ino, offset: 0 };
-        index.files[key] = record;
-        if (record.foreign) { record.offset = st.size; continue; } // another project's sessions under a look-alike folder name
-        if (st.size === record.offset) continue;
-        try {
-          record.offset = readNewLines(file, record.offset, st.size, (line) => {
-            if (record.foreign) return;
-            const found = readUsageLine(line);
-            if (!found) return;
-            if (!record.ours && found.cwd) {
-              if (projectRoots.some((root) => isInside(root, path.resolve(found.cwd)))) record.ours = true;
-              else { record.foreign = true; return; }
-            }
-            if (found.at < activatedMs || seen.has(found.id)) return;
-            seen.add(found.id); newIds.push(found.id);
-            const day = index.days[dayKey(found.at)] || (index.days[dayKey(found.at)] = {});
-            addCounts(day[found.model] || (day[found.model] = emptyCounts()), found.counts);
-          });
-        }
-        catch (e) { if (e.code !== 'ENOENT' && e.code !== 'EACCES' && e.code !== 'EPERM') throw e; } // gone or unreadable: next scan tries again
-      }
-    }
-    for (const key of Object.keys(index.files)) if (!present.has(key)) delete index.files[key]; // transcript deleted: its counts stay
-
-    index.seenBytes = appendSeen(seenFile, index.seenBytes, newIds);
-    index.scannedAt = new Date(now).toISOString();
-    writeJsonAtomic(indexFile(config.stateDir), index);
-    return index;
-  }, { waitMs: 60000, staleMs: 5 * 60 * 1000, what: 'the usage index' });
+// Adds answers to the project's totals, each id once. Returns the index.
+const recordUsage = (config, answers, { now = Date.now() } = {}) => {
+  const found = (Array.isArray(answers) ? answers : []).map((answer) => readAnswer(answer, now)).filter(Boolean);
+  if (!found.length) return readIndex(config.stateDir);
+  return updateIndex(config, now, (before) => {
+    const index = withActivation(before, config, now);
+    const known = new Set([...index.recent, ...index.pending.map(({ id }) => id)]);
+    const fresh = found.filter(({ id }) => !known.has(id) && known.add(id));
+    const oldServerRuns = now - timeOf(index.scannedAt) < OLD_SERVER_MS;
+    const open = [...index.pending, ...fresh].filter((answer) => !isInOldTotals(index, answer));
+    const waits = (answer) => oldServerRuns && now - answer.at < OLD_SERVER_MS;
+    for (const answer of open) if (!waits(answer)) addAnswer(index.days, answer);
+    return { ...index, recordedAt: new Date(now).toISOString(), pending: open.filter(waits), recent: [...index.recent, ...fresh.map(({ id }) => id)].slice(-RECENT_IDS) };
+  });
 };
 
-// Forget the counts and count again from the transcripts that still exist. The activation time is kept.
-const resetUsage = (config) => withFileLock(`${indexFile(config.stateDir)}.lock`, () => {
-  const { activatedAt, activatedFrom } = readIndex(config.stateDir);
-  fs.rmSync(path.join(config.stateDir, SEEN_NAME), { force: true });
-  writeJsonAtomic(indexFile(config.stateDir), { ...emptyIndex(), activatedAt, activatedFrom });
-}, { waitMs: 60000, staleMs: 5 * 60 * 1000, what: 'the usage index' });
+// The time the counting started, written once when the monitor starts: "counting since" is on the page before the first answer.
+const startUsage = (config, { now = Date.now() } = {}) => {
+  if (readIndex(config.stateDir).activatedAt) return;
+  updateIndex(config, now, (index) => withActivation(index, config, now));
+};
+
+// Forgets the counts. The counting starts again now.
+const resetUsage = (config, { now = Date.now() } = {}) => {
+  updateIndex(config, now, () => ({ ...emptyIndex(), activatedAt: new Date(now).toISOString(), activatedFrom: 'reset' }));
+  for (const name of [SEEN_NAME, `${INDEX_NAME}.prev`]) fs.rmSync(path.join(config.stateDir, name), { force: true });
+};
 
 // An optional price file that adds to or replaces the built-in list prices (lib/prices.js): a local JSON file in LiteLLM's model-price format ({ "<model>": { input_cost_per_token, output_cost_per_token,
 // cache_creation_input_token_cost, cache_read_input_token_cost } }, USD per token). A model the file does not list, or lists
@@ -247,7 +172,9 @@ const summarizeUsage = (index, { now = Date.now(), prices = null } = {}) => {
   const today = dayKey(now);
   const weekStart = (() => { const d = new Date(now); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() - (WEEK_DAYS - 1)); return dayKey(d.getTime()); })();
   const perModel = new Map();
-  for (const [day, models] of Object.entries(index.days || {})) {
+  const days = structuredClone(index.days || {});
+  for (const answer of index.pending || []) if (!isInOldTotals(index, answer)) addAnswer(days, answer);
+  for (const [day, models] of Object.entries(days)) {
     for (const [model, counts] of Object.entries(models || {})) {
       const row = perModel.get(model) || perModel.set(model, { today: emptyCounts(), week: emptyCounts(), all: emptyCounts() }).get(model);
       addCounts(row.all, counts);
@@ -269,7 +196,8 @@ const summarizeUsage = (index, { now = Date.now(), prices = null } = {}) => {
     return { ...withTotal(counts, null), costUsd: Math.round(priced.reduce((acc, row) => acc + row[period].costUsd, 0) * 100) / 100, ...(priced.length < used.length ? { costPartial: true } : {}) };
   };
   return {
-    activatedAt: index.activatedAt || '', activatedFrom: index.activatedFrom || '', scannedAt: index.scannedAt || '',
+    activatedAt: index.activatedAt || '', activatedFrom: index.activatedFrom || '',
+    scannedAt: [index.scannedAt || '', index.recordedAt || ''].sort().pop(), // when the numbers last changed
     hasCost: models.some((row) => row.all.costUsd !== undefined),
     ...(prices ? { pricesCheckedOn: PRICES_CHECKED_ON } : {}),
     models, totals: { today: sum('today'), week: sum('week'), all: sum('all') },
@@ -294,4 +222,4 @@ const formatUsage = (summary, projectName = '') => {
   return lines.join('\n');
 };
 
-module.exports = { COST_NOTE, scanUsage, resetUsage, readIndex, summarizeUsage, formatUsage, readPrices, detectActivation, encodeProjectPath, candidateFolders, listTranscripts, readUsageLine, dayKey, defaultProjectsDir, INDEX_NAME, SEEN_NAME };
+module.exports = { COST_NOTE, recordUsage, startUsage, resetUsage, readIndex, indexOf, lostNote, RECENT_IDS, summarizeUsage, formatUsage, readPrices, detectActivation, dayKey, INDEX_NAME, SEEN_NAME };

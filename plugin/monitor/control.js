@@ -115,6 +115,8 @@ const whyUnverified = (config, service, state, verb) => {
   if (state === 'elsewhere') return 'was started in another container or sandbox and cannot be reached from here: do this where it was started';
   const tool = toolProblem('ps') || toolProblem('lsof');
   if (/is not installed|does not know the options/.test(tool)) return `cannot be checked: ${tool}`;
+  // `status` is approved ahead in its slash command, so its output never asks Claude to leave the sandbox.
+  if (tool && verb === 'status') return `cannot be checked from here, a command sandbox hides it: \`status\` in your own terminal shows it`;
   if (tool) return `cannot be checked from here: run \`${verb}\` again outside the command sandbox`;
   return `cannot be checked: its working folder cannot be read. Delete ${pidFile(config, service)} only if \`ps -p <pid>\` shows that it is not this project's ${service}`;
 };
@@ -523,7 +525,7 @@ const suggestPort = async (port, taken) => {
 const launchLine = (config) => {
   if (!config.openInBrowser) return '';
   const launch = ensureLaunchEntry(config);
-  if (launch.blocked) return `browser pane: not added, ${launch.skipped}; the command sandbox protects this file. The next \`start\` that can write it adds it (/agentdesk:start runs outside the sandbox); the page opens at its address without it.`;
+  if (launch.blocked) return `browser pane: not added, ${launch.skipped}; the command sandbox protects this file. The next \`start\` that can write it adds it (/agentdesk:start can, once it runs outside the sandbox); the page opens at its address without it.`;
   if (!launch.name) return `browser pane: no entry added (${launch.skipped})`;
   return `browser pane: ${launch.changed ? 'added' : 'has'} the "${launch.name}" entry in ${LAUNCH_RELATIVE_PATH} (Claude desktop app: open it beside the chat)`;
 };
@@ -645,7 +647,7 @@ const main = async () => {
 module.exports = { recordState, findConfigBelow };
 
 if (require.main === module) main().catch((e) => {
-  if (isFileError(e)) { console.error(`agentdesk: ${fileErrorText(e)}`); process.exit(EXIT.FAILED); }
+  if (isFileError(e)) { console.error(`agentdesk: ${fileErrorText(e, { staysInside: process.argv[2] === 'status' })}`); process.exit(EXIT.FAILED); }
   if (isRefused(e)) { console.error(`agentdesk: ${e.message}`); process.exit(EXIT.FAILED); }
   if (!(e instanceof ControlError) && !(e instanceof MonitorConfigError)) throw e;
   console.error(`agentdesk: ${e.message}${bindingHint(e)}`);

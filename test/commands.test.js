@@ -7,23 +7,24 @@ const { PLUGIN_DIR } = require('./helpers');
 const DIR = path.join(PLUGIN_DIR, 'commands');
 
 const CLI = 'node "${CLAUDE_PLUGIN_ROOT}/cli/agentdesk.js"';
-// Exactly what each slash command may run without asking. Only init takes arguments of its own.
-const ALLOWED = { init: ['init *'], start: ['start', 'restart', 'watch --once'], status: ['status'], stop: ['stop'] };
-const rulesOf = (text) => [...(/^allowed-tools: (.+)$/m.exec(text)[1]).matchAll(/Bash\((.+?)\)(?:, |$)/g)].map((found) => found[1]);
+// Exactly what each slash command may run without asking: only what never leaves the sandbox. The rest it runs is in RUNS.
+const ALLOWED = { init: [], start: ['watch --once'], status: ['status'], stop: [] };
+const RUNS = { init: ['init *'], start: ['start', 'restart', 'watch --once'], status: ['status'], stop: ['stop'] };
+const rulesOf = (text) => [...((/^allowed-tools: (.+)$/m.exec(text) || [])[1] || '').matchAll(/Bash\((.+?)\)(?:, |$)/g)].map((found) => found[1]);
 
 test('a slash command is allowed only the plugin calls it names, never every shell command', () => {
   assert.deepEqual(fs.readdirSync(DIR).sort(), Object.keys(ALLOWED).map((name) => `${name}.md`));
   for (const [name, calls] of Object.entries(ALLOWED)) {
     const text = fs.readFileSync(path.join(DIR, `${name}.md`), 'utf8');
     assert.deepEqual(rulesOf(text), calls.map((call) => `${CLI} ${call}`), name);
-    assert.equal(/^allowed-tools: (.+)$/m.exec(text)[1], calls.map((call) => `Bash(${CLI} ${call})`).join(', '), `${name}: nothing else is allowed`);
+    assert.equal((/^allowed-tools:(.*)$/m.exec(text) || [])[1], calls.length ? ` ${calls.map((call) => `Bash(${CLI} ${call})`).join(', ')}` : undefined, `${name}: nothing else is allowed`);
   }
 });
 
-test('the text of a slash command gives the very command its permission rule allows, and so do the hooks', () => {
+test('the text of a slash command gives the very command a permission rule allows, and so do the hooks', () => {
   const { cliCommand } = require('../plugin/monitor/lib/cli-command');
   const here = (rule) => rule.replace('${CLAUDE_PLUGIN_ROOT}', PLUGIN_DIR); // Claude Code puts the real path in the rule and in the text
-  for (const [name, calls] of Object.entries(ALLOWED)) {
+  for (const [name, calls] of Object.entries(RUNS)) {
     const body = fs.readFileSync(path.join(DIR, `${name}.md`), 'utf8').split('---\n').slice(2).join('---\n');
     for (const call of calls) {
       const start = `${CLI} ${call.replace(/ \*$/, '')}`;
@@ -76,10 +77,23 @@ test('nothing tells Claude to leave the sandbox before trying: it goes out only 
     assert.doesNotMatch(text, /run (?:it|them|this)[^.]* outside the sandbox/i, file);
     assert.match(text, /run the same command again outside the sandbox/, file);
     assert.match(text, /ask no separate question in chat/, file);
+    assert.match(text, /asks the user \(in Manual mode\) or decides by the user's permission mode and rules/, file);
   }
-  for (const file of ['commands/init.md', 'commands/start.md', 'commands/status.md', 'commands/stop.md', 'skills/coordinator/SKILL.md']) {
+  for (const file of ['commands/init.md', 'commands/start.md', 'commands/stop.md', 'skills/coordinator/SKILL.md']) {
     assert.match(fs.readFileSync(path.join(PLUGIN_DIR, file), 'utf8'), /name that command to the user and say why, also when Claude Code asks nothing/, file);
   }
+});
+
+test('what is approved ahead is not sent outside the sandbox', () => {
+  const read = (file) => fs.readFileSync(path.join(PLUGIN_DIR, file), 'utf8');
+  assert.match(read('commands/status.md'), /Do not run `status` outside the sandbox, also when its output says to/);
+  // anything added to a pre-approved command makes Claude Code ask
+  assert.match(read('commands/status.md'), /Run exactly this command and add nothing to it/);
+  assert.match(read('commands/start.md'), /watch --once`[^\n]*exactly this command with nothing added to it/);
+  assert.doesNotMatch(read('commands/status.md'), /Exit code \d/);
+  assert.doesNotMatch(read('commands/status.md'), /again outside the sandbox/);
+  assert.match(read('commands/start.md'), /watch --once` with Bash `run_in_background: true`[^\n]*This one stays inside the sandbox/);
+  assert.match(read('skills/coordinator/SKILL.md'), /Two commands stay inside: `status` and `watch --once`/);
 });
 
 test('no text says that leaving the sandbox takes the user\'s approval: an allowed command leaves it without a question', () => {

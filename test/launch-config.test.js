@@ -90,9 +90,9 @@ test('init adds the entry; "openInBrowser": false keeps the session note and the
   const on = makeProject({ config: { port } });
   ensureLaunchEntry({ root: on.root, port });
   const note = JSON.stringify(hook(on));
-  assert.match(note, /preview_start with name \\"monitor\\"/);
+  assert.match(note, /browser pane knows the page as \\"monitor\\"/);
   assert.match(note, new RegExp(`http://127.0.0.1:${port}`));
   const off = makeProject({ config: { port, openInBrowser: false } });
-  assert.equal(/preview_start/.test(JSON.stringify(hook(off))), false);
+  assert.equal(/browser pane/.test(JSON.stringify(hook(off))), false);
   assert.equal(projectEnv(off).MONITOR_CONFIG, undefined);
 });

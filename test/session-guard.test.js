@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const net = require('net');
 const path = require('path');
-const { PLUGIN_DIR, makeStartedProject: makeProject, runScript, startScript, readJson, waitFor } = require('./helpers');
+const { PLUGIN_DIR, makeStartedProject: makeProject, projectEnv, runScript, startScript, readJson, waitFor } = require('./helpers');
 
 const HOOK = path.join(PLUGIN_DIR, 'hooks', 'session-guard.js');
 const fireOne = (project, event, { env = {} } = {}) => {
@@ -55,6 +55,32 @@ test('no monitor config: silent, exit 0; a broken event exits 0 too', () => {
   assert.equal(fire(project, { hook_event_name: 'UserPromptSubmit' }).output, null);
   const res = runScript(project, HOOK, [], { input: '{not json', env: { CLAUDE_PROJECT_DIR: project.root } });
   assert.equal(res.status, 0);
+});
+
+test('a session that opens on a running monitor, with no /agentdesk:start: the note says how clicks arrive, the first prompt asks for the watcher, a question needs a card', async () => {
+  const project = makeProject();
+  const server = net.createServer((socket) => socket.end());
+  await new Promise((resolve) => { server.listen(readJson(project.configFile).port, '127.0.0.1', resolve); });
+  try {
+    // not runScript: this process is the server, so it must not block
+    const said = await new Promise((resolve, reject) => {
+      const child = require('child_process').spawn(process.execPath, [path.join(PLUGIN_DIR, 'hooks', 'record-agent.js')], { cwd: project.root, env: projectEnv(project, { CLAUDE_PROJECT_DIR: project.root }) });
+      let out = '';
+      child.stdout.on('data', (chunk) => { out += chunk; });
+      child.on('error', reject);
+      child.on('close', () => resolve(contextOf(JSON.parse(out))));
+      child.stdin.end(JSON.stringify({ hook_event_name: 'SessionStart', source: 'startup', session_id: 's1', cwd: project.root }));
+    });
+    assert.match(said, /Its port answers/);
+    assert.doesNotMatch(said, /NOT running/);
+    assert.match(said, /clicks on the page reach this session only while a watcher runs in it: `node "[^"]+" watch --once` with Bash run_in_background: true/);
+    assert.match(said, /A question to the owner goes on a card of the page/);
+  } finally { server.close(); }
+  assert.match(contextOf(fire(project, { hook_event_name: 'UserPromptSubmit', prompt: 'hello' }).output), /button watcher is NOT running.*Re-arm it now: run `node "[^"]+" watch --once`/s);
+  aliveWatcher(project);
+  const { output } = fire(project, { hook_event_name: 'Stop', last_assistant_message: 'Should the export keep the old column names?' });
+  assert.equal(output.decision, 'block');
+  assert.match(output.reason, /no decision or user-action card was made/);
 });
 
 test('UserPromptSubmit lists pending clicks (not picked or closed ones) and says when no watcher is alive', () => {
@@ -371,9 +397,9 @@ test('the background command of hooks.json, run by a shell, records the job; an 
   assert.deepEqual([ordinary.status, ordinary.stdout, ordinary.stderr], [0, '', '']);
 });
 
-test('every command in hooks.json names its file under the plugin root, with no other shell in it', () => {
-  const hooks = JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'hooks', 'hooks.json'), 'utf8')).hooks;
-  for (const { command } of Object.values(hooks).flat().flatMap((entry) => entry.hooks)) {
+test('every command in the hook files names its file under the plugin root, with no other shell in it', () => {
+  const hooks = ['hooks.json', 'interrupt.json'].flatMap((name) => Object.values(JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'hooks', name), 'utf8')).hooks));
+  for (const { command } of hooks.flat().flatMap((entry) => entry.hooks)) {
     const m = /^(?:node|sh) "\$\{CLAUDE_PLUGIN_ROOT\}\/(hooks\/[\w-]+\.(?:js|sh))"(?: [a-z]+)?$/.exec(command);
     assert.ok(m, command);
     assert.ok(fs.existsSync(path.join(PLUGIN_DIR, m[1])), m[1]);

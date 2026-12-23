@@ -27,7 +27,7 @@ const COMMANDS = {
   deploy: { script: 'record-deploy.js', help: 'record a deploy: deploy <release> <commit> [backupStamp]' },
   'state-set': { script: 'state-set.js', help: 'locked edit of a state file' },
   watch: { script: 'watch-buttons.js', help: 'print the owner\'s button clicks: watch --once waits for a batch, prints it and exits (run it with Bash run_in_background, again after each batch); without --once it streams and never exits' },
-  usage: { script: 'usage.js', help: 'tokens used per model since the monitor was activated here: usage [--json|--no-scan|--reset]' },
+  usage: { script: 'usage.js', help: 'tokens used per model since the monitor was activated here: usage [--json|--reset]' },
   janitor: { script: 'janitor.js', help: 'close leftover services of this project: janitor [--apply|--watch]; closing refuses in a git worktree like stop' },
   'ready-stats': { script: 'ready-stats.js', help: 'is the list «Ready now» useful: three numbers from its log: ready-stats [--days 14] [--json]' },
   gate: { script: 'verify.js', help: 'run the gate: gate <TASK-n|MAIN> [checkout] [--no-stream|--events-only]; it prints GATE-STEP / GATE-FAIL / GATE-DONE lines, and --events-only prints only those (for the Monitor tool)' },

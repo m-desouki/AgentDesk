@@ -1,7 +1,7 @@
 {
   "name": "agentdesk",
   "displayName": "AgentDesk",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "A local page that shows what your Claude Code agents are doing and what is waiting for you. Records subagents automatically, shows test gates and deploys, and gives you cards to answer. Also stops leftover processes and removes merged worktrees of the project. Does nothing in a project until you run /agentdesk:init there. macOS and Linux, needs Node.js 20 or later.",
   "author": {
     "name": "Mohamed Desouki",
@@ -21,6 +21,7 @@
   "documentationUrl": "https://github.com/m-desouki/AgentDesk/blob/main/docs/GUIDE.md",
   "supportUrl": "https://github.com/m-desouki/AgentDesk/issues",
   "privacyPolicyUrl": "https://github.com/m-desouki/AgentDesk/blob/main/PRIVACY.md",
+  "hooks": "./hooks/interrupt.json",
   "mcpServers": {
     "monitor": {
       "command": "node",

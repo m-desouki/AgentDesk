@@ -202,3 +202,12 @@ A task labelled `needs-decision` has no start card while a decision card asks ab
 - When the window is closed, an agent's end time is its last sign of life, not the moment it was cut off.
 - An agent whose launch is not certain is not closed at the end of a turn while another agent runs: it may be that agent's helper.
 - A gate or a deploy an agent started, whose end nobody reports, is closed after 12 hours.
+
+## 15. Tokens that are not counted
+
+**Status: known limits.**
+
+- Claude Code before 2.1.287 (2.1.286 in the desktop app) does not report the tokens of an answer to a plugin. Nothing new is counted there; the page and `agentdesk usage` say so.
+- The counting was tried in the terminal and with `claude -p`, not yet in the desktop app or the VS Code extension.
+- The summary of a compaction, sessions in which Claude Code runs no plugin module, and the last answers of a session that was killed are not counted ([what is not counted](USAGE.md#what-is-not-counted)).
+- At the update from 1.1.0 or earlier: the answers between the old server's last read and the moment a session loads the new version are missed. Type `/reload-plugins` in open sessions, or restart them, soon after the update.

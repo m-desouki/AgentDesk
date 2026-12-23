@@ -33,7 +33,7 @@ test('gitMoves: commands that do not move HEAD or the files are not moves', () =
 test('the refusal names the gate, the checkout and what to do instead', () => {
   const message = blockMessage({ subcommand: 'checkout', dir: '/repo' }, { task: 'MAIN', pid: 42, at: '2026-11-29T07:55:00Z', target: '/repo' });
   assert.match(message, /checkout guard/);
-  assert.match(message, /gate MAIN is running in \/repo/);
+  assert.match(message, /gate MAIN is running in "\/repo"/);
   assert.match(message, /git checkout/);
   assert.match(message, /git show|git diff/);
   assert.match(message, /worktree/);

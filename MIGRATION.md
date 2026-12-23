@@ -155,7 +155,7 @@ A script that treats any code but 0 as a failure needs no change, except that `s
 | --- | --- |
 | `VERIFY_*` | `AGENTDESK_GATE_*` (`VERIFY_TIMEOUT_S` is `AGENTDESK_GATE_TIMEOUT_S`) |
 | `MONITOR_CONFIG` | `AGENTDESK_CONFIG` |
-| `MONITOR_TRANSCRIPTS_DIR` | `AGENTDESK_TRANSCRIPTS_DIR` |
+| `MONITOR_TRANSCRIPTS_DIR` | `AGENTDESK_TRANSCRIPTS_DIR` (neither has an effect after 1.1.0) |
 
 An earlier version reads the old names only. Keep them in a script that must also work after [going back](#going-back-to-an-earlier-version).
 

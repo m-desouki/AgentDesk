@@ -17,7 +17,6 @@ const NOW = Date.parse('2026-02-03T12:00:00.000Z');
 const minutesAgo = (n, now = NOW) => new Date(now - n * 60000).toISOString();
 const IDENTITY = { home: '/Users/casey', user: 'casey', host: 'caseys-laptop.local', pluginRoot: '/opt/plugins/agentdesk' };
 const ABOUT = { version: '9.9.9', system: 'macOS (Darwin 1.2), Node 24.0.0' };
-const NO_TRANSCRIPTS = '/nonexistent/projects';
 
 const makeConfig = (logs = {}) => {
   const root = tmpDir('zeta-shop-');
@@ -232,7 +231,7 @@ test('Claude Code: only the version and where it runs, as the last session start
 
 // ---- the server and the command ----
 const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
-const runCommand = (project) => spawnSync(process.execPath, [path.join(PLUGIN_DIR, 'cli', 'agentdesk.js'), 'diagnostics'], { cwd: project.root, encoding: 'utf8', timeout: 60000, env: projectEnv(project, { MONITOR_TRANSCRIPTS_DIR: NO_TRANSCRIPTS }) });
+const runCommand = (project) => spawnSync(process.execPath, [path.join(PLUGIN_DIR, 'cli', 'agentdesk.js'), 'diagnostics'], { cwd: project.root, encoding: 'utf8', timeout: 60000, env: projectEnv(project) });
 
 test('GET /api/diagnostics and the diagnostics command: the same text, under the rules of the other endpoints; the command works with the server down', async (t) => {
   const port = await freePort();
@@ -257,7 +256,7 @@ test('GET /api/diagnostics and the diagnostics command: the same text, under the
   assert.match(down.stdout, /record-agent Stop: cannot open <name>$/m, 'and those of archived tasks');
   assert.doesNotMatch(down.stdout, /zeta|refund|quarterly/i);
 
-  const server = startScript(project, 'server.js', [], { env: { MONITOR_TRANSCRIPTS_DIR: NO_TRANSCRIPTS } });
+  const server = startScript(project, 'server.js', []);
   t.after(async () => { server.child.kill('SIGTERM'); await server.exited; });
   const url = `http://127.0.0.1:${port}/api/diagnostics`;
   await waitFor(async () => (await fetch(`http://127.0.0.1:${port}/api/state`).catch(() => null))?.ok, { what: 'the state', timeoutMs: 20000 });

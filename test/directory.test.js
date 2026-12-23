@@ -27,14 +27,21 @@ test('every MCP tool has a title and all four hints, and only the tools that wri
   }
   assert.equal(new Set(tools.map((tool) => tool.title)).size, tools.length, 'no two tools share a title');
   const named = (hint, value) => tools.filter((tool) => tool.annotations[hint] === value).map((tool) => tool.name).sort();
-  assert.deepEqual(named('readOnlyHint', true), ['monitor_agents', 'monitor_status']);
+  assert.deepEqual(named('readOnlyHint', true), ['monitor_agents', 'monitor_usage']);
   // only adds a record; every other writing tool replaces or closes something
   assert.deepEqual(named('destructiveHint', false), ['monitor_agents', 'monitor_decision_create', 'monitor_feed', 'monitor_record_deploy', 'monitor_status', 'monitor_usage']);
 });
 
+test('a tool description says what the tool does and when it applies, and gives no orders', () => {
+  for (const { name, description } of listTools()) {
+    assert.match(description, /^[A-Z]/, name);
+    assert.doesNotMatch(description, /\b(?:must|always|never|you decide|do not|right after|before dispatching)\b/i, name);
+  }
+});
+
 test('plugin.json has only documented fields, its icon exists and its links are https', () => {
   // https://code.claude.com/docs/en/plugins/manifest-reference
-  const known = ['name', 'displayName', 'version', 'description', 'author', 'homepage', 'repository', 'license', 'keywords', 'icon', 'documentationUrl', 'supportUrl', 'privacyPolicyUrl', 'mcpServers'];
+  const known = ['name', 'displayName', 'version', 'description', 'author', 'homepage', 'repository', 'license', 'keywords', 'icon', 'documentationUrl', 'supportUrl', 'privacyPolicyUrl', 'hooks', 'mcpServers'];
   assert.deepEqual(Object.keys(manifest).filter((key) => !known.includes(key)), []);
   assert.ok(manifest.icon.startsWith('./') && fs.existsSync(path.join(PLUGIN_DIR, manifest.icon)));
   for (const key of ['homepage', 'repository', 'documentationUrl', 'supportUrl', 'privacyPolicyUrl']) assert.match(manifest[key], /^https:\/\/github\.com\/m-desouki\/AgentDesk/, key);
@@ -61,4 +68,14 @@ test('the contact address is in the two manifests and on the listing page, and n
   const tracked = execFileSync('git', ['ls-files', '-co', '--exclude-standard'], { cwd: REPO, encoding: 'utf8' }).split('\n').filter(Boolean);
   const holders = tracked.filter((file) => fs.existsSync(path.join(REPO, file)) && fs.readFileSync(path.join(REPO, file)).includes(contact));
   assert.deepEqual(holders.sort(), ['.claude-plugin/marketplace.json', 'plugin/.claude-plugin/plugin.json', 'plugin/README.md']);
+});
+
+// Claude Code 2.1.145 refuses the whole of hooks.json over one event it does not know, and then no hook of the plugin runs. These are the
+// ones it took. An event added later goes into a file of its own that plugin.json names, as Interrupt does.
+test('hooks.json holds only events that old versions know, and the manifest names the file of the others', () => {
+  const known = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'SubagentStart', 'SubagentStop', 'Stop', 'StopFailure', 'SessionEnd'];
+  const eventsOf = (name) => Object.keys(JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'hooks', name), 'utf8')).hooks);
+  assert.deepEqual(eventsOf('hooks.json').filter((event) => !known.includes(event)), []);
+  assert.equal(manifest.hooks, './hooks/interrupt.json');
+  assert.deepEqual(eventsOf('interrupt.json'), ['Interrupt']);
 });

@@ -32,7 +32,7 @@
 | `port` | عدد صحيح 1024-65535، إلزامي | لا يوجد | `6400` | المنفذ الخاص بالمشروع. يرتبط الخادم بالعنوان `127.0.0.1` فقط. لا يجوز أن يتشارك مشروعان منفذا واحدا |
 | `title` | نص | `"AgentDesk - <name>"` | `"AgentDesk - My app"` | عنوان تبويب المتصفح |
 | `language` | `"en"` أو `"ar"` | `"en"` | `"ar"` | اللغة الافتراضية للصفحة (يستطيع كل مشاهد تبديلها)، ولغة أسطر الأخبار التي يكتبها المنظف وحارس الحالة. أي قيمة أخرى تعد `en` |
-| `openInBrowser` | قيمة منطقية | `true` | `false` | `true`: يبقي الأمران `init` و`start` مدخلا للوحة المتابعة في الملف `.claude/launch.json`، ويطلب من الجلسة عند بدئها فتح الصفحة في لوحة المتصفح داخل تطبيق Claude لسطح المكتب. و`false` يوقف الأمرين |
+| `openInBrowser` | قيمة منطقية | `true` | `false` | `true`: يبقي الأمران `init` و`start` مدخلا للوحة المتابعة في الملف `.claude/launch.json`، وتذكر الملاحظة عند بدء الجلسة اسم هذا المدخل، وبعد `/agentdesk:start` أو مع مهارة المنسق يفتح Claude الصفحة في لوحة المتصفح داخل تطبيق Claude لسطح المكتب. و`false` يوقف ذلك كله |
 | `repo` | مسار | `"."` | `"app"` | نسخة عمل git الرئيسية، إذا لم تكن جذر المشروع |
 | `backlogDir` | مسار نسبي إلى `repo` | `"backlog"` | `"docs/backlog"` | مجلد Backlog.md |
 | `worktreesDir` | مسار | `"worktrees"` | `"wt"` | مكان كل worktree للمهام. المجلد المسمى `TASK-12` هناك يخص تلك المهمة |
@@ -139,9 +139,9 @@
 | `janitor [--apply\|--watch] [--from-worktree]` | تشغيل تجريبي افتراضيا. `--apply` يغلق المتروك. `--watch` يكرر كل 5 دقائق. وإذا كانت `janitor.enabled` هي `false` فلا يعمل إلا التشغيل التجريبي. ويرفض `--apply` و`--watch` من داخل مجلد عمل مثل `stop` | `agentdesk janitor --apply` |
 | `janitor --claim <pid\|udid> [--note "who"]`، `janitor --unclaim <pid\|udid>` | يسجل أن هذا المشروع بدأ عملية أو محاكيا، أو يلغي ذلك. ويقصر `--kinds=<list>` التشغيلة على بعض [الأنواع](JANITOR.md) | `agentdesk janitor --claim 43122 --note "TASK-12 browser test"` |
 | `agent <id> <role> <status> [task] ["note"] [--model m]` | يضبط صف مساعد يدويا. الأدوار: `planner`، `executor`، `reviewer`، `researcher`. الحالات: `working`، `done`، `failed`، `stopped` | `agentdesk agent exec-task-12-a1b2c3 executor stopped TASK-12 "cancelled"` |
-| `agent <id>\|--row <rowKey>\|--task TASK-n\|--agent <agentId>\|--match "<words>" [--progress <0-100>] [--step "<now doing>"] [--expect <1-360>] [--waiting-on TASK-n\|none] [--add-task TASK-n] [--verdict pass\|changes]` | يحدث صفا موجودا، مع خيار واحد على الأقل. ويضيف `--add-task` مهمة أخرى إلى صف مساعد يعمل. يأخذ `--row` مفتاح الصف الذي أضافه الملحق في آخر تعليمات المساعد (`AgentDesk row key: r-…`)، والحكم له على `--task` / `--agent` / `--match` إذا جاءت معه. يجد `--task` أحدث مساعد عامل في المهمة، ويجد `--match` صف العمل الوحيد الذي تحتوي ملاحظته الكلمات. `--progress` و`--step` يحلان محل تقدير الصفحة (المعلم بالرمز ≈)، و`--expect` يحدد الدقائق المتوقعة للتشغيل، و`--waiting-on` يذكر المهمة التي تنتظرها هذه، و`--verdict` يسجل حكم مراجع (على صفوف المراجعين فقط) | `agentdesk agent --task TASK-12 --progress 40 --step "writing the tests"` |
+| `agent <id>\|--row <rowKey>\|--task TASK-n\|--agent <agentId>\|--match "<words>" [--progress <0-100>] [--step "<now doing>"] [--expect <1-360>] [--waiting-on TASK-n\|none] [--add-task TASK-n] [--verdict pass\|changes]` | يحدث صفا موجودا، مع خيار واحد على الأقل. ويضيف `--add-task` مهمة أخرى إلى صف مساعد يعمل. يأخذ `--row` مفتاح الصف الذي أضافه الملحق في آخر تعليمات المساعد (`AgentDesk row key: r-…`)، والحكم له على `--task` / `--agent` / `--match` إذا جاءت معه. يجد `--task` المساعد العامل في المهمة، وإذا عمل فيها عدة مساعدين فالذي هي مهمته الأولى قبل من هي عنده مهمة إضافية، وإذا لم يبق بذلك صف واحد بعينه فلا يُكتب شيء، ورمز الخروج 2، وتُسرد الصفوف بمفاتيح `--row` وأوصافها؛ ومع `--verdict` أو `--waiting-on` وحدهما يأخذ أحدث صف للمهمة. ويجد `--match` صف العمل الوحيد الذي تحتوي ملاحظته الكلمات. و`--progress` و`--step` يحلان محل تقدير الصفحة (المعلم بالرمز ≈)، و`--expect` يحدد الدقائق المتوقعة للتشغيل، و`--waiting-on` يذكر المهمة التي تنتظرها هذه، و`--verdict` يسجل حكم مراجع (على صفوف المراجعين فقط) | `agentdesk agent --task TASK-12 --progress 40 --step "writing the tests"` |
 | `ready-stats [--days 14] [--json]` | [داخلي](#7-الثبات). مدى مطابقة «الجاهز الآن» لما بدأ فعلا: ما بدأ وهو من الثلاثة الأولى، والأسطر الخاطئة، وما بدأ بعد أن قرأها المنسق | `agentdesk ready-stats` |
-| `usage [--json\|--no-scan\|--scan\|--reset]` | التوكنات لكل نموذج. `--reset` يعيد الإحصاء من سجلات الجلسات التي ما زالت موجودة ومعها تكلفة تقديرية بأسعار API المعلنة. ويكتفي `--scan` بتحديث الأعداد ولا يطبع شيئا | `agentdesk usage --json` |
+| `usage [--json\|--no-scan\|--scan\|--reset]` | التوكنات لكل نموذج، ومعها تكلفة تقديرية بأسعار API المعلنة. `--reset` يمحو الأعداد ويبدأ الإحصاء من الآن. ولم يعد `--scan` يفعل شيئا، ويقول ذلك: يبلغ Claude Code بالأعداد أثناء عمله. ولا يغير `--no-scan` شيئا | `agentdesk usage --json` |
 | `state-set <file> <key> '<json>'` | [داخلي](#7-الثبات). تعديل محمي بقفل لملف حالة (`agents`، `details`، `user-actions`، `deploy`، `checks`، `gate-cache`). وكذلك `--patch <key.field> '<json>'` و`--delete <key>`. ملاذ أخير: الملفات التي يعدلها [داخلية](#7-الثبات) | `agentdesk state-set user-actions --patch renew-key.title '"Renew the key today"'` |
 | `help` | يسرد الأوامر | `agentdesk help` |
 | `--version` | يطبع رقم إصدار الإضافة | `agentdesk --version` |
@@ -178,10 +178,12 @@
 | الاسم | ما يفعله |
 | --- | --- |
 | `/agentdesk:init <name> <port>` | ينفذ `agentdesk init`، ويعرض الملف وما يحتاج إلى تعديل وما في المشروع من عمل قائم |
-| `/agentdesk:start` | يشغل لوحة المتابعة ويجهز مراقب الأزرار. وفي المرة الأولى في مشروع فيه عمل قائم يسجل ذلك العمل أيضا |
+| `/agentdesk:start` | يشغل لوحة المتابعة ويجهز مراقب الأزرار، ومنذ ذلك تنسق الجلسة العمل وفق المهارة أدناه. وفي المرة الأولى في مشروع فيه عمل قائم يسجل ذلك العمل أيضا |
 | `/agentdesk:status` | يعرض نتيجة `agentdesk status` |
 | `/agentdesk:stop` | يوقف لوحة المتابعة ومهمة المراقب |
 | المهارة `agentdesk:coordinator` | إجراء المنسق: بدء الجلسة، وتسجيل العمل القائم، والمساعدون، ومسار العمل، وأسطر الأخبار، والبطاقات، وإغلاق الطلبات، والمنظف بعد كل تسليم. قواعد المشروع في `CLAUDE.md` مقدمة عليه |
+
+لا يسمح مسبقا إلا بأمرين: `status` في `/agentdesk:status`، و`watch --once` في `/agentdesk:start`. وفي غيرهما يسألك Claude Code أو يقرر بحسب وضع الصلاحيات ([sandbox الأوامر](GUIDE.md#sandbox-الأوامر)).
 
 ## 4. أدوات MCP
 
@@ -193,7 +195,7 @@
 | `monitor_feed` | **`text`**، `kind` (`info`، `done`، `warn`، `need`)، `ref`، `truncate` | تنشر سطر خبر واحدا |
 | `monitor_agents` | لا يوجد | أحدث 40 صفا للمساعدين، والعاملون أولا |
 | `monitor_agent` | `id` أو `agentId`؛ مع **`role`** و**`status`**، أو `addTask` (`TASK-n`) وحده؛ `task`، `note`، `model`، `expectedMinutes` (1-360)، `waitingOn` (`TASK-n` أو `none`) | تصحح صف مساعد أو تكمله: ما لا تستطيع hooks معرفته (فشل، توقف، المهمة التي تنتظرها الآن). `addTask`: مهمة أخرى أعطيت لمساعد يعمل، فتعد المهمتان قيد العمل |
-| `monitor_progress` | `progress` (0-100) أو `expectedMinutes` (1-360) أو `waitingOn` (`TASK-n` أو `none`)، واحد منها أو أكثر، و`row` أو واحد من `id` / `agentId` / `task` / `match`، و`step` | تقدم المساعد كما يبلغ به هو وما يفعله الآن؛ تعرضه الصفحة بدل تقديرها. و`row` مفتاح الصف في آخر تعليمات المساعد، والحكم له على `task` و`match`، ولا يُرجع إليهما إلا إذا لم يحمله أي صف. و`expectedMinutes` المدة المتوقعة للتشغيل يحددها المنسق. و`waitingOn` المهمة التي تنتظرها هذه المهمة بعد اكتمال عملها (تقبل على صف منته أيضا) |
+| `monitor_progress` | `progress` (0-100) أو `expectedMinutes` (1-360) أو `waitingOn` (`TASK-n` أو `none`)، واحد منها أو أكثر، و`row` أو واحد من `id` / `agentId` / `task` / `match`، و`step` | تقدم المساعد كما يبلغ به هو وما يفعله الآن؛ تعرضه الصفحة بدل تقديرها. و`row` مفتاح الصف في آخر تعليمات المساعد، والحكم له على `task` و`match`، ولا يُرجع إليهما إلا إذا لم يحمله أي صف. و`expectedMinutes` المدة المتوقعة للتشغيل يحددها المنسق. و`waitingOn` المهمة التي تنتظرها هذه المهمة بعد اكتمال عملها (تقبل على صف منته أيضا). و`task`: المساعد العامل في المهمة كما يجده `agent --task`؛ وإذا انطبقت على عدة صفوف عاد خطأ يسردها ولم يُكتب شيء |
 | `monitor_review_verdict` | **`verdict`** (`pass`، `changes`)، وواحد من `id` / `agentId` / `task` / `match` | تسجل حكم المراجع على صفه، والقيمة `changes` تعيد المهمة إلى الإصلاح |
 | `monitor_decision_create` | **`title`**، **`summary`**، `options` (`[{label, effect}]`)، `combinable`، `recommend`، `task` | تنشئ بطاقة قرار. القيمة `combinable: true` فقط عندما يمكنك أخذ الاختيارات كلها معا، فيظهر في البطاقة زر «الكل». والافتراضي ألا يظهر. والحقل `task`: المهام التي يسأل عنها القرار، أو `none` |
 | `monitor_card_details` | **`id`**، **`summary`**، `options`، `combinable`، `recommend`، `title` (للمسودة `DRAFT-n`)، `task` (للقرار) | تكتب شرح قرار أو مهمة أو مسودة |
@@ -202,7 +204,7 @@
 | `monitor_user_action_done` | **`id`** | تغلق بطاقة خطوة |
 | `monitor_request_close` | **`id`**، **`status`** (`picked`، `done`، `rejected`)، `message` | ترد على إحدى ضغطاتك |
 | `monitor_record_deploy` | **`release`**، **`commit`**، `backupStamp` | تسجل نشرا مكتملا |
-| `monitor_usage` | لا يوجد | التوكنات لكل نموذج بصيغة JSON، ومعها التكلفة التقديرية (`costUsd`) لكل نموذج وللمجموع، وتاريخ مراجعة الأسعار، وملاحظة بأنها ليست فاتورة |
+| `monitor_usage` | لا يوجد | التوكنات لكل نموذج بصيغة JSON، ومعها التكلفة التقديرية (`costUsd`) لكل نموذج وللمجموع، وتاريخ مراجعة الأسعار، وملاحظة بأنها ليست فاتورة. ولا يظهر `note` إلا إذا كان Claude Code أقدم من أن يحصي، وفيه الإصدار المطلوب |
 
 أمثلة، كما يستدعيها المنسق:
 
@@ -257,8 +259,7 @@
 | `CLAUDE_CODE_SESSION_ID`، `CLAUDE_PID` | hooks، خادم MCP، الأوامر | يحددهما Claude Code. يعرف منهما أي جلسة هذه، من أجل `bind` |
 | `AGENTDESK_HOME` | hooks، خادم MCP، الأوامر | مكان حفظ الربط، إذا لم يكن `~/.agentdesk`. مسار كامل خارج المشروع والمستودع المحيط به، ويهمل ما سوى ذلك |
 | `AGENTDESK_SESSION_GUARD=0` | hooks | يوقف تذكيرات حارس الجلسة: النقرات المعلقة، ومراقب الأزرار، والأسئلة والخطوات بلا بطاقة، وسطر الصحة الذي يذكر الأخطاء الجديدة في `logs/hooks.log`، والتذكير بحالة المهام وبأمر `git stash`. وتبقى صفوف المهام الخلفية تسجل |
-| `AGENTDESK_TRANSCRIPTS_DIR` (القديم: `MONITOR_TRANSCRIPTS_DIR`) | الاستهلاك | المكان الذي تقرأ منه سجلات الجلسات، بدل مجلد Claude Code نفسه |
-| `CLAUDE_CONFIG_DIR` | الاستهلاك | مجلد إعدادات Claude Code، إذا لم يكن `~/.claude` |
+| `AGENTDESK_TRANSCRIPTS_DIR` (القديم: `MONITOR_TRANSCRIPTS_DIR`) | الاستهلاك | لم يعد له أثر: لا يقرأ أي سجل جلسة. ويذكر `usage` ذلك إذا كان مضبوطا |
 | `AGENTDESK_GATE_LANE=fast\|full` (القديم: `VERIFY_LANE`) | الفحص | يفرض مسارا |
 | `AGENTDESK_GATE_NO_CACHE=1` (القديم: `VERIFY_NO_CACHE`) | الفحص | يشغل الفحص حتى إذا سبق أن نجحت الشجرة |
 | `AGENTDESK_GATE_TIMEOUT_S` (القديم: `VERIFY_TIMEOUT_S`) | الفحص | يتجاوز قيمة `gate.timeoutSeconds` (`0` = بلا حد) |
@@ -271,7 +272,7 @@
 | `AGENTDESK_GATE_NO_CAFFEINATE=1` (القديم: `VERIFY_NO_CAFFEINATE`) | الفحص | لا يمنع سكون الجهاز أثناء الفحص: لا يشغل `caffeinate -i -s -w <gate pid>` على macOS ولا `systemd-inhibit` على Linux |
 | `AGENTDESK_GATE_BACKGROUND_QOS=1` (القديم: `VERIFY_BACKGROUND_QOS`) | الفحص | اختياري. مع القيمة `1` أو `true` أو `on` أو `yes` (بأي حالة أحرف) تعمل أوامر اختبار الفحص بأولوية خلفية (على macOS `taskpolicy -b` وفي غيره `nice -n 10`، وترثها العمليات الفرعية وكروم وNext) ليبقى الجهاز صالحًا للاستخدام أثناء الفحص. عند عدم ضبطه أو مع أي قيمة أخرى تعمل بالأولوية العادية. هو مطفأ افتراضيًا لأن أثره على الاختبارات ذات المهل الضيقة لم يُقَس بعد؛ سطر `priority:` في سجل الفحص يبيّن الوضع |
 
-داخلية ولا وعد بثباتها: `MONITOR_STATE_DIR` (يقرأ الخادم مجلد حالة آخر لنسخة إعادة عرض على منفذ اختبار، فلا تؤرشف شيئا ولا تمسح الاستهلاك)، و`MONITOR_INDEX` (يقدم الخادم ملف صفحة آخر من مجلد لوحة المتابعة)، و`AGENTDESK_STALL_MIN` (عدد الدقائق التي يبقى فيها مساعد يعمل بلا نشاط قبل أن يعرضه الخادم صامتا، والافتراضي 30).
+داخلية ولا وعد بثباتها: `MONITOR_STATE_DIR` (يقرأ الخادم مجلد حالة آخر لنسخة إعادة عرض على منفذ اختبار، فلا تؤرشف شيئا ولا تبدأ إحصاء التوكنات)، و`MONITOR_INDEX` (يقدم الخادم ملف صفحة آخر من مجلد لوحة المتابعة)، و`AGENTDESK_STALL_MIN` (عدد الدقائق التي يبقى فيها مساعد يعمل بلا نشاط قبل أن يعرضه الخادم صامتا، والافتراضي 30).
 
 ## 6. نقاط HTTP المحلية
 

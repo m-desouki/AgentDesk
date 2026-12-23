@@ -1,150 +1,288 @@
-// Token usage per model: counted from fake Claude Code transcripts in a throwaway folder (the real ~/.claude is never touched).
+// Token usage per model: the module Claude Code calls with each answer's counts (driven here by a stand-in), its writer, and the totals.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const net = require('net');
 const path = require('path');
 const vm = require('vm');
-const { spawn } = require('child_process');
+const { pathToFileURL } = require('url');
+const { spawn, spawnSync } = require('child_process');
 const { CLI_FILE, PLUGIN_DIR, MONITOR_DIR, tmpDir, makeProject, runScript, startScript, projectEnv, readJson, waitFor } = require('./helpers');
 const { loadConfig } = require('../plugin/monitor/lib/config');
 const usage = require('../plugin/monitor/lib/usage');
+const { noteClaudeCode, tooOldForTokens } = require('../plugin/monitor/lib/claude-code');
 
 const HOUR = 3600 * 1000;
 const DAY = 24 * HOUR;
-const SECRET = 'the prompt text that must never be stored';
+const SECRET = 'the answer text that must never be stored';
+const MODULE = path.join(PLUGIN_DIR, 'hooks', 'record-tokens.mjs');
+const FILTER = path.join(PLUGIN_DIR, 'hooks', 'on-tokens.sh');
 
-// An assistant line the way Claude Code writes it (only the fields that matter, plus text that must not leak).
-const answer = ({ id, model = 'claude-opus-5-5', at, cwd, input = 10, output = 20, cacheWrite = 300, cacheRead = 4000 }) => JSON.stringify({
-  type: 'assistant', uuid: `uuid-${id}-${Math.random().toString(36).slice(2)}`, requestId: `req_${id}`, timestamp: new Date(at).toISOString(), cwd, isSidechain: false,
-  message: { id: `msg_${id}`, model, role: 'assistant', content: [{ type: 'text', text: SECRET }], usage: { input_tokens: input, output_tokens: output, cache_creation_input_tokens: cacheWrite, cache_read_input_tokens: cacheRead } },
-});
-const userLine = (cwd, at) => JSON.stringify({ type: 'user', timestamp: new Date(at).toISOString(), cwd, message: { role: 'user', content: `${SECRET} "assistant" "usage"` } });
+const answer = (id, at, { model = 'claude-opus-5-5', counts = [10, 20, 300, 4000] } = {}) => ({ id, at, model, counts });
+const usageOf = ([input, output, cacheWrite, cacheRead], model = 'claude-opus-5-5') => ({ input_tokens: input, output_tokens: output, cache_creation_input_tokens: cacheWrite, cache_read_input_tokens: cacheRead, model });
 
-// A project whose monitor was activated two days ago, and an empty transcripts folder for it.
+// A project whose monitor was activated two days ago.
 const setup = (config = {}, { withGit = false } = {}) => {
   const project = makeProject({ config, withGit });
-  const projectsDir = tmpDir('agentdesk-transcripts-');
   const loaded = loadConfig({ cwd: project.root, env: projectEnv(project) });
   const now = Date.now();
   const activatedAt = new Date(now - 2 * DAY).toISOString();
-  fs.mkdirSync(project.stateDir, { recursive: true });
-  fs.writeFileSync(path.join(project.stateDir, usage.INDEX_NAME), JSON.stringify({ version: 1, activatedAt, activatedFrom: 'test' }));
-  const folder = path.join(projectsDir, usage.encodeProjectPath(project.root));
-  const write = (relative, lines, { append = false, newline = true } = {}) => {
-    const file = path.join(projectsDir, relative);
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    (append ? fs.appendFileSync : fs.writeFileSync)(file, lines.join('\n') + (newline ? '\n' : ''));
-    return file;
-  };
-  const scan = (at = now) => usage.scanUsage(loaded, { projectsDir, now: at });
-  const totals = (at = now) => Object.fromEntries(usage.summarizeUsage(scan(at), { now: at }).models.map((row) => [row.model, row.all]));
-  return { project, projectsDir, config: loaded, now, activatedAt, folder, name: path.basename(folder), write, scan, totals };
+  const file = path.join(project.stateDir, usage.INDEX_NAME);
+  const writeIndex = (index) => { fs.mkdirSync(project.stateDir, { recursive: true }); fs.writeFileSync(file, JSON.stringify({ version: 1, activatedAt, activatedFrom: 'test', ...index })); };
+  writeIndex({});
+  const record = (answers, at = now) => usage.recordUsage(loaded, answers, { now: at });
+  const totals = (at = now) => Object.fromEntries(usage.summarizeUsage(usage.readIndex(loaded.stateDir), { now: at }).models.map((row) => [row.model, row.all]));
+  // what the module starts: the shell filter, with the environment Claude Code gives a hook
+  const filter = (input, { cwd = project.root, env = {} } = {}) => spawnSync('sh', [FILTER], { cwd, input, encoding: 'utf8', timeout: 20000, env: projectEnv(project, { CLAUDE_PLUGIN_ROOT: PLUGIN_DIR, CLAUDE_PROJECT_DIR: cwd, CLAUDE_CODE_SESSION_ID: '', ...env }) });
+  return { project, config: loaded, now, activatedAt, file, writeIndex, record, totals, filter };
 };
 
-test('usage: every answer is counted once per model: repeated lines, copies in other files and subagents included', () => {
-  const s = setup();
-  const cwd = s.project.root;
-  const at = s.now - HOUR;
-  s.write(`${s.name}/session-1.jsonl`, [
-    userLine(cwd, at),
-    answer({ id: 'a', at, cwd }), answer({ id: 'a', at, cwd }), answer({ id: 'a', at, cwd }), // one answer, three content blocks
-    answer({ id: 'b', at, cwd, model: 'claude-sonnet-5-5', input: 1, output: 2, cacheWrite: 3, cacheRead: 4 }),
-    answer({ id: 'old', at: Date.parse(s.activatedAt) - HOUR, cwd, input: 999999 }), // before the monitor was activated
-    answer({ id: 'local', at, cwd, model: '<synthetic>', input: 0, output: 0, cacheWrite: 0, cacheRead: 0 }),
-    'not json at all "assistant" "usage"',
-  ]);
-  s.write(`${s.name}/session-1/subagents/agent-x.jsonl`, [answer({ id: 'c', at, cwd: path.join(cwd, 'worktrees', 'TASK-1'), model: 'claude-fable-5-2' })]);
-  s.write(`${s.name}/session-2.jsonl`, [answer({ id: 'a', at, cwd }), answer({ id: 'd', at, cwd })]); // a resumed session copies «a»
-  s.write(`${s.name}/session-1/tool-results/big.jsonl`, [answer({ id: 'not-a-transcript', at, cwd, input: 5000 })]);
+// A stand-in for Claude Code around a fresh copy of the module. step() runs one request through it, complete() ends the turn.
+let copies = 0;
+const loadModule = async (run, { sleepEnds = false } = {}) => {
+  const slept = [];
+  const hooks = {};
+  (await import(`${pathToFileURL(MODULE)}?copy=${copies += 1}`)).register((event, hook) => { hooks[event] = hook; });
+  const sent = [];
+  const $ = { plugin: { root: PLUGIN_DIR }, session: { root: async () => '/the/project' }, clock: { sleep: (ms, { signal }) => { slept.push(ms); return new Promise((resolve, reject) => { signal.addEventListener('abort', () => reject(new Error('aborted'))); if (sleepEnds) setImmediate(() => setImmediate(resolve)); }); } }, process: { run: async (argv, options) => { sent.push({ argv, options, answers: JSON.parse(options.stdin) }); return run ? run(argv, options) : { exitCode: 0 }; } } };
+  const step = async (turnId, index, result) => {
+    const next = async function* () { yield 'part'; if (result instanceof Error) throw result; return result; };
+    const stream = hooks['turn.step']($, { turnId, index }, next);
+    const parts = [];
+    for (;;) { const { value, done } = await stream.next(); if (done) return { parts, value }; parts.push(value); }
+  };
+  const complete = async (e) => { const answered = await hooks['turn.complete']($, e, async () => 'done'); await new Promise(setImmediate); await new Promise(setImmediate); return answered; };
+  const end = () => hooks['session.end']($, { reason: 'other' }, async () => 'ended');
+  return { hooks, sent, slept, step, complete, end };
+};
 
-  const totals = s.totals();
-  assert.deepEqual(totals['claude-opus-5-5'], { input: 20, output: 40, cacheWrite: 600, cacheRead: 8000, messages: 2, total: 8660 });
-  assert.deepEqual(totals['claude-sonnet-5-5'], { input: 1, output: 2, cacheWrite: 3, cacheRead: 4, messages: 1, total: 10 });
-  assert.equal(totals['claude-fable-5-2'].messages, 1);
-  assert.deepEqual(Object.keys(totals).sort(), ['claude-fable-5-2', 'claude-opus-5-5', 'claude-sonnet-5-5']);
-  assert.deepEqual(s.totals(), totals, 'a second scan with nothing new changes nothing');
+test('usage module: takes the counts, the model, a time and an id of each answer, never its text, and hands the answer on unchanged', async () => {
+  const claude = await loadModule();
+  assert.deepEqual(Object.keys(claude.hooks), ['turn.step', 'turn.complete', 'session.end']);
+  const first = { answer: SECRET, toolUses: [{ input: SECRET }], usage: usageOf([1, 2, 3, 4]) };
+  const { parts, value } = await claude.step('t1', 0, first);
+  assert.equal(value, first);
+  assert.deepEqual(parts, ['part']);
+  await claude.step('t1', 1, { answer: SECRET, usage: null }); // a request that failed
+  await claude.step('t1', 2, { answer: SECRET, usage: usageOf([5, 6, 7, 8], 'claude-haiku-5-5') });
+  assert.equal(await claude.complete({ turnId: 't1', isAborted: false, answer: SECRET, usage: usageOf([6, 8, 10, 12]) }), 'done');
+  const answers = claude.sent.flatMap((call) => call.answers);
+  assert.deepEqual(answers.map(({ id, model, counts }) => [id, model, counts]), [['t1:0', 'claude-opus-5-5', [1, 2, 3, 4]], ['t1:2', 'claude-haiku-5-5', [5, 6, 7, 8]]]);
+  assert.deepEqual([...new Set(answers.flatMap(Object.keys))], ['id', 'at', 'model', 'counts']);
+  assert.ok(answers.every(({ at }) => Math.abs(Date.now() - at) < 5000));
+  assert.deepEqual([claude.sent[0].argv, claude.sent[0].options.env], [['sh', FILTER], { CLAUDE_PROJECT_DIR: '/the/project', CLAUDE_PLUGIN_ROOT: PLUGIN_DIR }]);
+  assert.doesNotMatch(JSON.stringify(claude.sent), /answer text/);
 });
 
-test('usage: sessions opened in a sub-folder or a worktree count; a look-alike folder of another project does not', () => {
-  const s = setup();
-  const at = s.now - HOUR;
-  const worktree = path.join(s.project.root, 'worktrees', 'TASK-7');
-  s.write(`${usage.encodeProjectPath(worktree)}/w.jsonl`, [answer({ id: 'w', at, cwd: worktree })]);
-  // "<root>-other" and "<root>/other" get the same folder name: only the working directory inside the lines tells them apart
-  s.write(`${s.name}-other/s.jsonl`, [answer({ id: 'x', at, cwd: `${s.project.root}-other`, input: 777 })]);
-  s.write(`${s.name}-other/t.jsonl`, [answer({ id: 'y', at, cwd: path.join(s.project.root, 'other') })]);
-  s.write(`unrelated-project/u.jsonl`, [answer({ id: 'z', at, cwd: '/somewhere/else', input: 555 })]);
-  assert.deepEqual(s.totals()['claude-opus-5-5'].messages, 2);
-  assert.equal(s.totals()['claude-opus-5-5'].input, 20);
+test('usage module: an answer cut by an interruption is counted from the end of its turn, without the answers before it', async () => {
+  const claude = await loadModule();
+  await claude.step('t1', 0, { usage: usageOf([100, 10, 0, 0]) });
+  await claude.step('t1', 1, undefined).catch(() => {});
+  await claude.complete({ turnId: 't1', isAborted: true, usage: usageOf([150, 11, 0, 7]) });
+  await claude.complete({ turnId: 'joined-late', isAborted: true, usage: usageOf([999, 0, 0, 0]) });
+  await claude.step('t2', 0, { usage: usageOf([1, 1, 0, 0]) });
+  await claude.complete({ turnId: 't2', isAborted: true, usage: usageOf([1, 1, 0, 0]) }); // interrupted between two answers: nothing left over
+  assert.deepEqual(claude.sent.flatMap((call) => call.answers).map(({ id, counts }) => [id, counts]), [['t1:0', [100, 10, 0, 0]], ['t1:cut', [50, 1, 0, 7]], ['t2:0', [1, 1, 0, 0]]]);
 });
 
-test('usage: scans are incremental: only new bytes are read, a half-written last line waits, and counts survive a deleted transcript', () => {
+test('usage module: a failure of its own never reaches the session, a failed write is sent again, and an error of the request passes through', async () => {
+  let fails = true;
+  const claude = await loadModule(async () => { if (fails) throw new Error('no process'); return { exitCode: 0 }; });
+  const odd = { get usage() { throw new Error('changed shape'); } };
+  assert.equal((await claude.step('t0', 0, odd)).value, odd);
+  await assert.rejects(claude.step('t0', 1, new Error('overloaded')), /overloaded/);
+  await claude.step('t1', 0, { usage: usageOf([1, 1, 1, 1]) });
+  assert.equal(await claude.complete({ turnId: 't1' }), 'done');
+  fails = false;
+  await claude.step('t2', 0, { usage: usageOf([2, 2, 2, 2]) });
+  await claude.complete({ turnId: 't2' });
+  assert.deepEqual(claude.sent.at(-1).answers.map(({ id }) => id), ['t1:0', 't2:0']);
+});
+
+test('usage module: the end of a session waits for the last write, tries a failed one again, and waits a second at most', async () => {
+  let done = 0;
+  const slow = await loadModule(async () => { await new Promise((resolve) => { setTimeout(resolve, 30); }); done += 1; return { exitCode: done === 1 ? 1 : 0 }; });
+  assert.equal(await slow.end(), 'ended');
+  assert.deepEqual([slow.sent.length, slow.slept], [0, []], 'nothing to write: no wait');
+  await slow.step('t1', 0, { usage: usageOf([1, 1, 1, 1]) });
+  assert.equal(await slow.end(), 'ended');
+  assert.deepEqual([done, slow.sent.map(({ answers }) => answers.map(({ id }) => id)), slow.slept], [2, [['t1:0'], ['t1:0']], [1000]]);
+
+  const stuck = await loadModule(() => new Promise(() => {}), { sleepEnds: true });
+  await stuck.step('t1', 0, { usage: usageOf([1, 1, 1, 1]) });
+  assert.equal(await stuck.end(), 'ended');
+});
+
+test('usage module: writers that never answer are three at most, and what waits goes with the next that ends', async () => {
+  const ends = [];
+  const claude = await loadModule(() => new Promise((resolve) => { ends.push(resolve); }));
+  for (let i = 0; i < 200; i += 1) {
+    await claude.step(`t${i}`, 0, { usage: usageOf([1, 1, 1, 1]) });
+    await claude.complete({ turnId: `t${i}` });
+  }
+  assert.equal(claude.sent.length, 3);
+  ends[0]({ exitCode: 0 });
+  await waitFor(() => claude.sent.length === 4, { what: 'the held write' });
+  assert.equal(new Set(claude.sent.flatMap(({ answers }) => answers.map(({ id }) => id))).size, 200);
+  // a writer that fails at once is not started again and again
+  let runs = 0;
+  const failing = await loadModule(async () => { runs += 1; return { exitCode: 1 }; });
+  await failing.step('t1', 0, { usage: usageOf([1, 1, 1, 1]) });
+  await failing.complete({ turnId: 't1' });
+  await new Promise((resolve) => { setTimeout(resolve, 50); });
+  assert.ok(runs <= 2, `${runs} runs`);
+});
+
+test('usage: a file that parses but is no index is copied aside and named, and its good copy goes on', () => {
+  const day = usage.dayKey(Date.now());
+  const others = { version: { version: 2, activatedAt: '2026-11-01T00:00:00.000Z', days: {} }, activatedAt: { version: 1, days: {} }, days: { version: 1, activatedAt: '', days: [] },
+    day: { version: 1, activatedAt: '', days: { [day]: [] } }, model: { version: 1, activatedAt: '', days: { [day]: { 'claude-opus-5-5': 7 } } }, list: [] };
+  for (const [name, other] of Object.entries(others)) {
+    const s = setup();
+    const text = JSON.stringify(other);
+    fs.writeFileSync(path.join(s.project.stateDir, 'feed.jsonl'), '');
+    fs.writeFileSync(s.file, text);
+    s.record([answer('t1:0', s.now)]);
+    s.record([answer('t2:0', s.now)]);
+    assert.equal(s.totals()['claude-opus-5-5'].messages, 2, name);
+    const copies = fs.readdirSync(s.project.stateDir).filter((file) => file.startsWith('usage.json.corrupt-'));
+    assert.deepEqual(copies.map((file) => fs.readFileSync(path.join(s.project.stateDir, file), 'utf8')), [text], name);
+    const feed = fs.readFileSync(path.join(s.project.stateDir, 'feed.jsonl'), 'utf8').trim().split('\n');
+    assert.ok(feed.length === 1 && feed[0].includes(copies[0]), name);
+    // the copy before it is an index: the totals go on from there
+    fs.writeFileSync(s.file, text);
+    s.record([answer('t3:0', s.now)]);
+    assert.equal(s.totals()['claude-opus-5-5'].messages, 2, `${name}: one from the copy, one new`);
+  }
+});
+
+test('usage: a wrong field beside good totals costs neither the totals nor the next answer', () => {
   const s = setup();
-  const cwd = s.project.root;
+  const days = { [usage.dayKey(s.now)]: { 'claude-opus-5-5': { input: 5, messages: 1 } } };
+  s.writeIndex({ days, recent: 'x', pending: [null, 7, { id: 'a' }], scannedAt: '2999-01-01T00:00:00.000Z', recordedAt: 4 });
+  s.record([answer('t1:0', s.now)]);
+  assert.deepEqual(s.totals()['claude-opus-5-5'], { input: 15, output: 20, cacheWrite: 300, cacheRead: 4000, messages: 2, total: 4335 });
+});
+
+test('usage: the writer remembers more than twice the answers the module can send again', () => {
+  const [, waiting] = /const MAX_WAITING = (\d+);/.exec(fs.readFileSync(MODULE, 'utf8'));
+  assert.ok(usage.RECENT_IDS >= 2 * Number(waiting));
+  const s = setup();
+  const batch = Array.from({ length: Number(waiting) }, (_, i) => answer(`t${i}:0`, s.now));
+  s.record(batch);
+  s.record(Array.from({ length: Number(waiting) }, (_, i) => answer(`other${i}:0`, s.now)));
+  s.record(batch);
+  assert.equal(s.totals()['claude-opus-5-5'].messages, 2 * Number(waiting));
+});
+
+test('usage: each answer is added once per model and day, and what is not an answer is ignored', () => {
+  const s = setup();
   const at = s.now - HOUR;
-  const file = s.write(`${s.name}/live.jsonl`, [answer({ id: 'a', at, cwd })]);
+  s.record([answer('t1:0', at), answer('t1:0', at), answer('t1:1', at), answer('t2:0', at, { model: 'claude-sonnet-5-5', counts: [1, 2, 3, 4] })]);
+  s.record([answer('t1:1', at), answer('t3:0', at - 20 * HOUR)]);
+  s.record([null, {}, answer('', at), answer('t4:0', at, { model: '<synthetic>' }), answer('t4:1', 'soon'), { ...answer('t4:2', at), counts: 'many' }, answer('t4\n:3', at), answer('x'.repeat(201), at),
+    answer('t4:4', s.now + 25 * HOUR), answer('t4:5', s.now - 25 * HOUR), ...[1.5, -1, 1e12, 1e300, '7', null].map((count, i) => answer(`t5:${i}`, at, { counts: [count, 1, 1, 1] })), answer('t6:0', at, { counts: [1, 1, 1] })]);
+  s.record([answer('turn/7 é:0', at, { model: 'claude-haiku-5-5' })]); // an id of another shape counts
+  assert.deepEqual(s.totals()['claude-opus-5-5'], { input: 30, output: 60, cacheWrite: 900, cacheRead: 12000, messages: 3, total: 12990 });
+  assert.deepEqual(s.totals()['claude-sonnet-5-5'], { input: 1, output: 2, cacheWrite: 3, cacheRead: 4, messages: 1, total: 10 });
+  assert.equal(s.totals()['claude-haiku-5-5'].messages, 1);
+  assert.equal(Object.keys(s.totals()).length, 3);
+});
+
+test('usage: totals counted from transcripts by an older version stay, and an old server that still counts adds nothing twice', () => {
+  const s = setup();
+  const day = usage.dayKey(s.now);
+  const old = (messages) => ({ [day]: { 'claude-opus-5-5': { input: messages, output: 0, cacheWrite: 0, cacheRead: 0, messages } } });
+  const messages = (at) => s.totals(at)['claude-opus-5-5'].messages;
+  const MINUTE = 60000;
+  s.writeIndex({ scannedAt: new Date(s.now - 30 * 1000).toISOString(), seenBytes: 12, files: { 'a.jsonl': { offset: 5 } }, days: old(7) });
+  s.record([answer('t1:0', s.now)]);
+  assert.equal(messages(s.now), 8, 'shown at once');
+  assert.equal(readJson(s.file).pending.length, 1, 'but not added yet: the old server may count it');
+  // the old server reads the transcript, adds the same answer itself, and keeps the fields it does not know
+  s.writeIndex({ ...readJson(s.file), scannedAt: new Date(s.now + 30 * 1000).toISOString(), days: old(8) });
+  assert.equal(messages(s.now + 31 * 1000), 8);
+  // it is stopped; the next answers are the module's alone
+  s.record([answer('t2:0', s.now + MINUTE)], s.now + MINUTE);
+  assert.equal(messages(s.now + MINUTE), 9);
+  s.record([answer('t3:0', s.now + 10 * MINUTE)], s.now + 10 * MINUTE);
+  const index = readJson(s.file);
+  assert.deepEqual([messages(s.now + 10 * MINUTE), index.pending, index.seenBytes, index.files], [10, [], 12, { 'a.jsonl': { offset: 5 } }]);
+});
+
+test('usage: the writer adds to the project of the session, and leaves nothing in a folder without a monitor or with counting turned off', () => {
+  const s = setup();
+  const input = JSON.stringify([{ ...answer('t1:0', s.now), text: SECRET }]);
+  const sub = path.join(s.project.root, 'a', 'b');
+  fs.mkdirSync(sub, { recursive: true });
+  const result = s.filter(input, { cwd: sub });
+  assert.deepEqual([result.status, result.stdout, result.stderr], [0, '', '']);
   assert.equal(s.totals()['claude-opus-5-5'].messages, 1);
-  const whole = answer({ id: 'b', at, cwd });
-  s.write(`${s.name}/live.jsonl`, [whole.slice(0, 40)], { append: true, newline: false });
-  assert.equal(s.totals()['claude-opus-5-5'].messages, 1, 'a line still being written is not read');
-  s.write(`${s.name}/live.jsonl`, [whole.slice(40), answer({ id: 'c', at, cwd })], { append: true });
-  assert.equal(s.totals()['claude-opus-5-5'].messages, 3);
-  const index = readJson(path.join(s.project.stateDir, usage.INDEX_NAME));
-  assert.equal(index.files[path.join(s.name, 'live.jsonl')].offset, fs.statSync(file).size);
+  assert.doesNotMatch(fs.readFileSync(s.file, 'utf8'), /answer text/);
 
-  // a transcript written only before the activation is never opened, and leaves no record
-  const oldFile = s.write(`${s.name}/old.jsonl`, [answer({ id: 'o', at: Date.parse(s.activatedAt) - DAY, cwd })]);
-  const before = new Date(Date.parse(s.activatedAt) - DAY);
-  fs.utimesSync(oldFile, before, before);
-  s.scan();
-  assert.equal(readJson(path.join(s.project.stateDir, usage.INDEX_NAME)).files[path.join(s.name, 'old.jsonl')], undefined);
+  const plain = tmpDir('no-monitor-');
+  assert.equal(s.filter(input, { cwd: plain }).status, 0);
+  assert.deepEqual(fs.readdirSync(plain), []);
 
-  fs.rmSync(file);
-  assert.equal(s.totals()['claude-opus-5-5'].messages, 3, 'Claude Code deleting an old transcript does not lose its counts');
-  assert.deepEqual(Object.keys(readJson(path.join(s.project.stateDir, usage.INDEX_NAME)).files), []);
-  // the same transcript restored (new file, same answers): still counted once
-  s.write(`${s.name}/live.jsonl`, [answer({ id: 'a', at, cwd }), whole, answer({ id: 'c', at, cwd }), answer({ id: 'e', at, cwd })]);
-  assert.equal(s.totals()['claude-opus-5-5'].messages, 4);
+  const off = setup({ usage: { enabled: false } });
+  const before = fs.readFileSync(off.file, 'utf8');
+  assert.equal(off.filter(input).status, 0);
+  assert.equal(fs.readFileSync(off.file, 'utf8'), before);
+
+  // a session bound to another project's monitor: tokens count for the folder it is open in
+  const other = setup();
+  const home = tmpDir('agentdesk-home-');
+  const env = { AGENTDESK_HOME: home, CLAUDE_CODE_SESSION_ID: 'bound-1' };
+  const bound = runScript(other.project, CLI_FILE, ['bind', s.project.root], { env: { ...env, CLAUDE_PROJECT_DIR: other.project.root } });
+  assert.equal(bound.status, 0, bound.stderr);
+  assert.equal(other.filter(input, { env }).status, 0);
+  assert.deepEqual([other.totals()['claude-opus-5-5'].messages, s.totals()['claude-opus-5-5'].messages], [1, 1]);
+
+  // a write that failed says so to the module, which keeps the counts, and to hooks.log
+  fs.rmSync(s.file);
+  fs.mkdirSync(s.file);
+  assert.equal(s.filter(input).status, 1);
+  assert.match(fs.readFileSync(path.join(s.project.stateDir, 'logs', 'hooks.log'), 'utf8'), /Z record-tokens: \S/);
 });
 
-test('usage: a scan that died after writing ids but before its index is read again without counting twice or losing answers', () => {
+test('usage: a broken usage.json with no good copy does not stop the counting, and what was lost is said', () => {
   const s = setup();
-  const cwd = s.project.root;
-  s.write(`${s.name}/a.jsonl`, [answer({ id: 'a', at: s.now - HOUR, cwd })]);
-  s.scan();
-  // the leftovers of a scan that never finished: ids appended, index (offsets, counts, seenBytes) not written
-  fs.appendFileSync(path.join(s.project.stateDir, usage.SEEN_NAME), 'msg_b\n');
-  s.write(`${s.name}/a.jsonl`, [answer({ id: 'b', at: s.now - HOUR, cwd })], { append: true });
-  assert.equal(s.totals()['claude-opus-5-5'].messages, 2);
-  assert.equal(fs.readFileSync(path.join(s.project.stateDir, usage.SEEN_NAME), 'utf8'), 'msg_a\nmsg_b\n');
-});
-
-test('usage: only counts are stored, never transcript text', () => {
-  const s = setup();
-  s.write(`${s.name}/a.jsonl`, [userLine(s.project.root, s.now), answer({ id: 'a', at: s.now - HOUR, cwd: s.project.root })]);
-  s.scan();
-  const stored = fs.readdirSync(s.project.stateDir).filter((name) => fs.statSync(path.join(s.project.stateDir, name)).isFile());
-  assert.deepEqual(stored.sort(), [usage.SEEN_NAME, usage.INDEX_NAME].sort());
-  for (const name of stored) assert.equal(fs.readFileSync(path.join(s.project.stateDir, name), 'utf8').includes('prompt text'), false, name);
+  fs.writeFileSync(path.join(s.project.stateDir, 'feed.jsonl'), '');
+  fs.writeFileSync(s.file, '{ broken');
+  assert.match(runScript(s.project, 'usage.js', []).stdout, /usage\.json could not be read: the counts before now are lost/);
+  s.record([answer('t1:0', s.now)]);
+  assert.equal(s.totals()['claude-opus-5-5'].messages, 1);
+  assert.equal(readJson(s.file).activatedAt, new Date(s.now).toISOString(), 'counting since now, not since the monitor was set up');
+  assert.match(JSON.parse(runScript(s.project, 'usage.js', ['--json']).stdout).note, /the counts before \d{4}-\d\d-\d\d \d\d:\d\d UTC are lost/);
+  const [copy] = fs.readdirSync(s.project.stateDir).filter((name) => name.startsWith('usage.json.corrupt-'));
+  assert.equal(fs.readFileSync(path.join(s.project.stateDir, copy), 'utf8'), '{ broken');
+  const feed = fs.readFileSync(path.join(s.project.stateDir, 'feed.jsonl'), 'utf8');
+  assert.ok(feed.includes(copy) && !/writes to it are stopped/.test(feed), feed);
+  // with a good copy, the totals come back
+  s.record([answer('t2:0', s.now)]);
+  fs.writeFileSync(s.file, '{ broken again');
+  s.record([answer('t3:0', s.now)]);
+  assert.equal(s.totals()['claude-opus-5-5'].messages, 2, 'the copy is one write old');
 });
 
 test('usage: the activation time is found once (config file or run folder, whichever is older) and then kept', () => {
   const project = makeProject();
   const config = loadConfig({ cwd: project.root, env: projectEnv(project) });
-  const projectsDir = tmpDir('agentdesk-transcripts-');
   const configBirth = fs.statSync(config.file).birthtimeMs;
   const found = usage.detectActivation(config);
   assert.ok(Math.abs(Date.parse(found.at) - configBirth) < 2000, `${found.at} is the config file's creation time`);
   assert.match(found.source, /config file/);
-  assert.match(usage.detectActivation({ file: path.join(project.root, 'missing.json'), stateDir: path.join(project.root, 'missing') }, 5000).source, /first usage scan/);
+  assert.match(usage.detectActivation({ file: path.join(project.root, 'missing.json'), stateDir: path.join(project.root, 'missing') }, 5000).source, /first count/);
 
-  const first = usage.scanUsage(config, { projectsDir });
-  assert.equal(first.activatedAt, found.at);
-  const later = usage.scanUsage(config, { projectsDir, now: Date.now() + 3 * DAY });
-  assert.equal(later.activatedAt, first.activatedAt);
-  usage.resetUsage(config);
-  assert.equal(usage.readIndex(config.stateDir).activatedAt, first.activatedAt, 'a reset counts again but keeps the activation time');
+  usage.startUsage(config);
+  assert.equal(usage.readIndex(config.stateDir).activatedAt, found.at);
+  usage.startUsage(config, { now: Date.now() + 3 * DAY });
+  usage.recordUsage(config, [answer('t1:0', Date.now())]);
+  assert.equal(usage.readIndex(config.stateDir).activatedAt, found.at);
+  const now = Date.now() + DAY;
+  usage.resetUsage(config, { now });
+  const { activatedAt, days } = usage.readIndex(config.stateDir);
+  assert.deepEqual([activatedAt, days], [new Date(now).toISOString(), {}], 'a reset starts again from now');
 });
 
 test('usage summary: today, the last 7 days and since activation, with a cost only for models that have a price', () => {
@@ -190,48 +328,80 @@ const callTool = (project, name, args, env) => new Promise((resolve, reject) => 
 
 test('usage: the usage command and the monitor_usage tool print the same numbers; "usage.enabled": false turns it off', async () => {
   const s = setup();
-  s.write(`${s.name}/a.jsonl`, [answer({ id: 'a', at: s.now - HOUR, cwd: s.project.root, input: 1234567 })]);
-  const env = { MONITOR_TRANSCRIPTS_DIR: s.projectsDir };
-  const table = runScript(s.project, CLI_FILE, ['usage'], { env });
+  s.record([answer('t1:0', s.now - HOUR, { counts: [1234567, 20, 300, 4000] })]);
+  const kept = fs.readFileSync(s.file, 'utf8');
+  const table = runScript(s.project, CLI_FILE, ['usage']);
   assert.equal(table.status, 0, table.stderr);
   assert.match(table.stdout, /claude-opus-5-5\s+1,234,567\s+20\s+300\s+4,000\s+1,238,887\s+\$4\.94\n/, 'tokens, then the cost at list prices');
   assert.match(table.stdout, /est\. cost: tokens at Claude API list prices \(checked \d{4}-\d\d-\d\d\), an estimate\. It is not your bill/);
-  const json = JSON.parse(runScript(s.project, 'usage.js', ['--json', '--no-scan'], { env }).stdout);
+  const json = JSON.parse(runScript(s.project, 'usage.js', ['--json', '--no-scan']).stdout);
   assert.equal(json.project, 'temp');
   assert.equal(json.models[0].all.total, 1238887);
   assert.deepEqual([json.models[0].all.costUsd, json.totals.all.costUsd, json.hasCost], [4.94, 4.94, true]);
   assert.match(json.costNote, /not your bill/);
   assert.match(json.pricesCheckedOn, /^\d{4}-\d\d-\d\d$/);
-  const tool = await callTool(s.project, 'monitor_usage', {}, env);
+  const tool = await callTool(s.project, 'monitor_usage', {});
   assert.equal(tool.result.isError, undefined);
   assert.deepEqual(JSON.parse(tool.result.content[0].text).models, json.models);
-  assert.equal(runScript(s.project, 'usage.js', ['--scan'], { env }).stdout, '');
-  assert.equal(runScript(s.project, 'usage.js', ['--everything'], { env }).status, 2);
+  const scan = runScript(s.project, 'usage.js', ['--scan']);
+  assert.deepEqual([scan.status, scan.stderr], [0, '']);
+  assert.match(scan.stdout, /^--scan has nothing to do any more: Claude Code reports the tokens.*\n$/);
+  const folder = runScript(s.project, 'usage.js', ['--no-scan'], { env: { MONITOR_TRANSCRIPTS_DIR: '/nowhere' } });
+  assert.deepEqual([folder.status, folder.stderr], [0, 'usage: MONITOR_TRANSCRIPTS_DIR has no effect any more: no session transcript is read\n']);
+  assert.equal(fs.readFileSync(s.file, 'utf8'), kept, 'reading the counts writes nothing');
+  assert.equal(runScript(s.project, 'usage.js', ['--everything']).status, 2);
 
-  const reset = JSON.parse(runScript(s.project, 'usage.js', ['--reset', '--json'], { env }).stdout);
-  assert.equal(reset.models[0].all.messages, 1, 'a reset counts the same transcripts again, once');
-  assert.equal(reset.activatedAt, s.activatedAt);
+  const reset = JSON.parse(runScript(s.project, 'usage.js', ['--reset', '--json']).stdout);
+  assert.deepEqual(reset.models, []);
+  assert.ok(Date.parse(reset.activatedAt) >= s.now);
 
   const off = setup({ usage: { enabled: false } });
-  const refused = runScript(off.project, 'usage.js', [], { env: { MONITOR_TRANSCRIPTS_DIR: off.projectsDir } });
+  const refused = runScript(off.project, 'usage.js', []);
   assert.equal(refused.status, 1);
   assert.match(refused.stderr, /turned off/);
 });
 
 const freePort = () => new Promise((resolve) => { const server = net.createServer(); server.listen(0, '127.0.0.1', () => { const { port } = server.address(); server.close(() => resolve(port)); }); });
 
-test('usage: the server counts by itself and puts the summary in the page state', async (t) => {
+test('usage: the server puts what the writer adds in the page state, and says when Claude Code is too old to count', async (t) => {
   const port = await freePort();
   const s = setup({ port }, { withGit: true }); // the server builds its state from a git repo
-  s.write(`${s.name}/a.jsonl`, [answer({ id: 'a', at: s.now, cwd: s.project.root })]);
-  const server = startScript(s.project, 'server.js', [], { env: { MONITOR_TRANSCRIPTS_DIR: s.projectsDir } });
+  const server = startScript(s.project, 'server.js', []);
   t.after(async () => { server.child.kill('SIGTERM'); await server.exited; });
-  const state = await waitFor(async () => {
-    try { const body = await (await fetch(`http://127.0.0.1:${port}/api/state`)).json(); return body.usage && body.usage.models.length ? body : null; } catch { return null; }
+  const stateWhen = (ready) => waitFor(async () => {
+    try { const body = await (await fetch(`http://127.0.0.1:${port}/api/state`)).json(); return body.usage && ready(body.usage) ? body : null; } catch { return null; }
   }, { what: 'the usage summary in /api/state', timeoutMs: 20000, everyMs: 200 });
+  const empty = await stateWhen(() => true);
+  assert.deepEqual([empty.usage.models, 'tooOld' in empty.usage], [[], false]);
+  assert.equal(s.filter(JSON.stringify([answer('t1:0', s.now)])).status, 0);
+  const state = await stateWhen(({ models }) => models.length);
   assert.equal(state.usage.activatedAt, s.activatedAt);
   assert.deepEqual(state.usage.models.map((row) => [row.model, row.today.total, row.all.messages]), [['claude-opus-5-5', 4330, 1]]);
-  assert.equal(JSON.stringify(state).includes('prompt text'), false);
+  noteClaudeCode(s.config.stateDir, { AI_AGENT: 'claude-code_2-1-280_x', CLAUDE_CODE_ENTRYPOINT: 'cli' });
+  s.filter(JSON.stringify([answer('t2:0', s.now)])); // any change of the state folder
+  const old = await stateWhen(({ tooOld }) => tooOld);
+  fs.writeFileSync(s.file, '{ broken');
+  const warned = await waitFor(async () => { const body = await (await fetch(`http://127.0.0.1:${port}/api/state`)).json(); return (body.stateWarnings || []).some(({ name }) => name === 'usage.json') ? body : null; }, { what: 'the warning about usage.json', timeoutMs: 20000, everyMs: 200 });
+  assert.equal(warned.usage.models[0].all.messages, 2, 'the last value read stays on the page');
+  assert.deepEqual([old.usage.tooOld, old.usage.models[0].all.messages], [{ have: '2.1.280', need: '2.1.287' }, 2]);
+});
+
+test('usage: a Claude Code that is too old is named with the version that is needed, and the totals stay', () => {
+  const s = setup();
+  s.record([answer('t1:0', s.now)]);
+  const at = (version, entrypoint) => { noteClaudeCode(s.config.stateDir, { AI_AGENT: `claude-code_${version}_x`, CLAUDE_CODE_ENTRYPOINT: entrypoint }); return tooOldForTokens(s.config.stateDir); };
+  assert.equal(tooOldForTokens(s.config.stateDir), null, 'an unknown version says nothing');
+  assert.deepEqual(at('2-1-286', 'cli'), { have: '2.1.286', need: '2.1.287' });
+  assert.equal(at('2-1-286', 'claude-desktop'), null);
+  assert.deepEqual(at('2-1-99', 'claude-desktop'), { have: '2.1.99', need: '2.1.286' });
+  for (const version of ['2-1-287', '2-2-0', '3-0-0']) assert.equal(at(version, 'cli'), null, version);
+  const json = () => JSON.parse(runScript(s.project, 'usage.js', ['--json']).stdout);
+  assert.equal('note' in json(), false);
+  at('2-0-300', 'cli');
+  assert.match(json().note, /^Claude Code 2\.0\.300 does not report its token counts: version 2\.1\.287 or later is needed/);
+  const table = runScript(s.project, 'usage.js', []);
+  assert.deepEqual([table.status, table.stdout.trimEnd().split('\n').filter((line) => /or later is needed/.test(line)).length], [0, 1]);
+  assert.match(table.stdout, /claude-opus-5-5\s+10\s+20/);
 });
 
 test('usage panel: labels from the dictionary in both languages, Western digits, short numbers with the exact one as tooltip', () => {
@@ -276,6 +446,9 @@ test('usage panel: labels from the dictionary in both languages, Western digits,
   assert.match(english, /<th scope="col">Model<\/th><th scope="col">Input<\/th><th scope="col">Output<\/th><th scope="col">Cache<\/th><th scope="col">Total<\/th>/);
   assert.match(english, /Counting since <bdi dir="ltr">\d\d\/11\/2026<\/bdi>, <bdi dir="ltr">\d\d:\d\d<\/bdi></);
   assert.equal(/[؀-ۿ]/.test(english), false, 'the English panel has no Arabic');
+  const tooOld = panelIn('en').usagePanelHtml({ ...summary, tooOld: { have: '2.1.<b>', need: '2.1.287' } }, 'all', escapeText);
+  assert.ok(tooOld.includes('<div class="sub usage-note">Nothing new is counted: <bdi dir="ltr">Claude Code 2.1.&lt;b></bdi> does not report tokens, version <bdi dir="ltr">2.1.287</bdi> or later is needed. The totals so far stay.</div>'));
+  assert.equal(tooOld.replace(/<div class="sub usage-note">Nothing new.*?<\/div>/, ''), english, 'the line is the only difference');
   const priced = usagePanelHtml({ ...summary, hasCost: true, pricesCheckedOn: '2026-11-19', models: [{ model: 'claude-opus-5-5', today: counts(0), week: counts(1), all: counts(1, { costUsd: 12.5 }) }, summary.models[1]] }, 'all', escapeText);
   assert.equal(/\$|u-cost|costNote/.test(priced), false, 'a priced summary still shows no dollar figure or cost column');
   assert.equal(/[٠-٩۰-۹]/.test(priced), false);

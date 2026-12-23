@@ -8,7 +8,9 @@
 //
 // Progress, reported by the agent itself or by the coordinator (the page prefers it to its own estimate):
 //   node monitor/agent.js <id> --progress 40 --step "writing the tests"
-//   node monitor/agent.js --task TASK-12 --progress 40 --step "..."     the working agent of that task (the newest one; a background job row of the task is skipped)
+//   node monitor/agent.js --task TASK-12 --progress 40 --step "..."     the one working agent of that task (a background job row of the task is skipped).
+//   With several, the one whose first task it is wins over those that have it as a further task; when that does not leave exactly
+//   one, nothing is written, the rows and their keys are listed, and the exit code is 2.
 //   node monitor/agent.js --agent <harness agent id> --progress 40       the id the Agent tool returned
 //   node monitor/agent.js --match "words of the row's note" --progress 40   the one working row whose note contains the words
 //   node monitor/agent.js --row r-1a2b3c4d --progress 40   the row key the plugin added to the agent's prompt ("AgentDesk row key: ...").
@@ -46,6 +48,7 @@ const TASK_REF = /^(TASK-\d+(?:\.\d+)*|DRAFT-\d+|decision-\d+)?$/;
 const { loadConfigOrExit } = require('./lib/config');
 const { isJob } = require('./lib/job-host');
 const { redact } = require('./lib/redact');
+const { quotable } = require('./lib/plain-name');
 const { cliCommand } = require('./lib/cli-command');
 const { alsoTasksOf, tasksOf, worksOn } = require('./lib/agent-tasks');
 const FILE = path.join(loadConfigOrExit('agent').stateDir, 'agents.json');
@@ -55,6 +58,21 @@ const usage = (why, code = 2) => {
   console.error(`agent: ${why}\nusage: ${cliCommand('agent')} <id> <${ROLES.join('|')}> <${STATUSES.join('|')}> [TASK-n|""] ["note"] [--model ${MODELS.join('|')}] [--progress 0-100] [--step "now doing"] [--expect 1-360] [--waiting-on TASK-n|none] [--verdict pass|changes]\n   or: ${cliCommand('agent')} <id>|--row <rowKey>|--task TASK-n|--agent <agentId>|--match "note words" [--progress 0-100] [--step "now doing"] [--expect 1-360] [--waiting-on TASK-n|none] [--add-task TASK-n]`);
   process.exit(code);
 };
+
+// When a row started, local and short, so that a stale row is seen; '' when the file says nothing usable.
+const startOf = (iso) => {
+  const at = new Date(Date.parse(iso || ''));
+  const two = (n) => String(n).padStart(2, '0');
+  return Number.isNaN(at.getTime()) ? '' : `  started ${two(at.getMonth() + 1)}-${two(at.getDate())} ${two(at.getHours())}:${two(at.getMinutes())}`;
+};
+// Several rows fit the words of the call: each with what --row takes for it, so the caller can repeat the call for its own row. agents.json
+// can come with a cloned repository: a task is printed only when it is a task id, everything else on one line in quotes.
+const severalRows = (rows, said, working) => `${rows.length} ${working}rows match ${said}; nothing was written. Repeat the call with --row (monitor_progress: row) and the key of your own row:\n${rows.map((row) => {
+  const key = [row.rowKey, row.id].find((value) => ID.test(value || ''));
+  const name = key ? `--row ${key}` : row.id ? `(no key) "${quotable(row.id).slice(0, 64)}"` : '(no key)';
+  const tasks = tasksOf(row).filter((task) => /^TASK-\d+(?:\.\d+)*$/.test(task));
+  return `  ${name}  ${tasks.join(', ') || '-'}  "${quotable(row.note || '').slice(0, 80)}"${startOf(row.startedAt)}`;
+}).join('\n')}`;
 
 const argv = process.argv.slice(2);
 const MAX_STEP = 80;
@@ -114,13 +132,24 @@ const reported = { ...(progress !== undefined ? { progress } : {}), ...(step !==
 const expected = expectMin !== undefined ? { expectedMs: expectMin * 60000 } : {};
 const { updateJson } = require('./lib/safe-write');
 require('./lib/state-file').endOnRefusal('agent');
+// The rows --task means. Never a background job's row (a gate or deploy the hooks recorded under the task, 0.2.42), and a subagent
+// of a subagent (sideOf: the task is its parent's) only when no other row has the task. A verdict or a wait alone (afterRun) goes
+// to the newest of them. A report goes to the one whose first task it is, else to the only one; several are returned as they are.
+const rowsOfTask = (rows, task, afterRun) => {
+  const of = rows.filter((a) => !isJob(a) && worksOn(a, task));
+  const own = of.filter((a) => !a.sideOf);
+  const agents = own.length ? own : of;
+  if (afterRun) return agents.slice(0, 1);
+  const first = agents.filter((a) => String(a.task || '').toUpperCase() === task.toUpperCase());
+  return first.length === 1 ? first : agents;
+};
 // Progress only: one existing row, found by its id or by one of the selectors; nothing else on the row changes.
 if ((Object.keys(reported).length || expectMin !== undefined || verdict !== undefined || waitingOn !== undefined || addTask !== undefined) && argv.length <= 1) {
   const others = [argv[0], byTask, byAgent, byMatch].filter((value) => value !== undefined).length;
   if (byRow === undefined ? others !== 1 : argv[0] !== undefined) usage('progress needs exactly one of: <id>, --row, --task, --agent, --match (--row may come with --task, --agent or --match, and wins)');
   if (byTask !== undefined && !/^TASK-\d+(?:\.\d+)*$/i.test(byTask)) usage(`invalid --task ${JSON.stringify(byTask)}`);
   if (!fs.existsSync(FILE)) usage('no agents recorded yet', 1);
-  let said = '', failed = '';
+  let said = '', failed = '', ambiguousTask = '';
   updateJson(FILE, (agents) => {
     // A verdict is recorded after the reviewer finished, and a task waits on another one after its agent finished: a call with only
     // these two looks at finished rows too (reviewer rows for a verdict; never a deploy record).
@@ -132,10 +161,10 @@ if ((Object.keys(reported).length || expectMin !== undefined || verdict !== unde
     const found = keyed.length || (byRow !== undefined && !others) ? keyed
       : argv[0] !== undefined ? [agents[argv[0]]].filter(Boolean)
       : byAgent !== undefined ? Object.values(agents).filter((a) => a && a.agentId === byAgent)
-      // (0.2.42) never a background job's row (a gate or deploy the hooks recorded under the task): the task's agent is meant
-      : byTask !== undefined ? working.filter((a) => !isJob(a) && worksOn(a, byTask)).sort((a, b) => Number(Boolean(a.sideOf)) - Number(Boolean(b.sideOf))).slice(0, 1)
+      : byTask !== undefined ? rowsOfTask(working, byTask, afterRun)
       : working.filter((a) => String(a.note || '').toLowerCase().includes(byMatch.toLowerCase()));
-    if (found.length !== 1) { failed = found.length ? `${found.length} ${afterRun ? '' : 'working '}rows match ${JSON.stringify(byMatch)}: ${found.map((a) => a.id).join(', ')}` : 'no agent row matches'; return; }
+    if (found.length > 1 && byTask !== undefined && !keyed.length) { ambiguousTask = severalRows(found, byTask.toUpperCase(), 'working '); return; }
+    if (found.length !== 1) { failed = found.length ? severalRows(found, JSON.stringify(byMatch ?? byAgent ?? byRow), afterRun ? '' : 'working ') : 'no agent row matches'; return; }
     if (waitsOnSelf(found[0].task)) { failed = `${found[0].id} is ${waitingOn}: a task does not wait on itself`; return; }
     failed = waitRefusal(agents, found[0]);
     if (failed) return;
@@ -149,6 +178,8 @@ if ((Object.keys(reported).length || expectMin !== undefined || verdict !== unde
     agents[found[0].id] = withTask(withWaiting(found[0]));
     said = `${found[0].id}:${Object.keys(reported).length ? ` progress ${found[0].progress ?? '-'}${found[0].step ? ` (${found[0].step})` : ''}` : ''}${expectMin !== undefined ? ` expected ${expectMin}m` : ''}${verdict !== undefined ? ` verdict ${verdict}` : ''}${waitingOn !== undefined ? ` ${waitingSaid()}` : ''}${addTask !== undefined ? ` works on ${tasksOf(agents[found[0].id]).join(', ')}` : ''}`;
   });
+  // --task alone did not say which row: wrong usage (2). The list is the message, so the usage lines are left out.
+  if (ambiguousTask) { console.error(`agent: ${ambiguousTask}`); process.exit(2); }
   if (failed) usage(failed, 1);
   console.log(said);
   process.exit(0);

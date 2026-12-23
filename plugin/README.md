@@ -44,13 +44,13 @@ A monitor that is already running keeps the old version until you run `/agentdes
 
 ## What the plugin does on your machine
 
-In a project without `.claude/monitor.json` the hooks do nothing and the tools answer with an error. The rest of this section is about projects you set up.
+In a project without `.claude/monitor.json` the hooks do nothing (the token counts below are dropped) and the tools answer with an error. The rest of this section is about projects you set up.
 
 ### Hooks
 
 | When | What the hook does |
 | --- | --- |
-| A session starts | Adds a note to the session: the page's address, that the session coordinates and agents do the work, that ready tasks start without being told (unless your `CLAUDE.md` says to wait), what needs the owner's typed words, how to run the plugin's command and, once each, that the plugin was installed under its marketplace's old name and that work the project already had is not recorded yet |
+| A session starts | Adds a note to the session: the page's address, whether its server is up, that agents are recorded by themselves, how your clicks reach the session, that questions to you go on cards, what a click does not approve, where the ready tasks are listed, how to run the plugin's command, where the procedure is and, once each, that the plugin was installed under its marketplace's old name and that work the project already had is not recorded yet |
 | You send a message | Saves the time of the message, never its text. Adds a reminder when a click of yours is unanswered, nothing is listening for clicks, a hook failed, or a task's status does not match who works on it (To Do while an agent builds it, In Progress with nobody on it for 12 hours). It reads the backlog's task files for that |
 | An agent is about to start | Records the launch and **adds one line to the end of the agent's prompt**, `AgentDesk row key: r-…`, so its progress reaches the right row. Makes no permission decision |
 | An agent starts, stops, is resumed or fails | Updates its row on the page |
@@ -64,13 +64,13 @@ In a project without `.claude/monitor.json` the hooks do nothing and the tools a
 
 `"coordinatorReminders": false` in `.claude/monitor.json` turns off the reminders about failed hooks, task statuses and `git stash`. `AGENTDESK_SESSION_GUARD=0` in the environment turns off all the reminders and the end-of-turn hold. The hooks never approve a command and never change Claude's settings or permissions.
 
-### Conversation files it reads
+### Token counts
 
-- Claude Code's session files of this project, to count tokens per model.
+`hooks/record-tokens.mjs` is a module that Claude Code loads and calls for each answer of the model (Claude Code calls this a mod). It takes four token counts and the model's name, adds the time and an id, and a small program adds them to the project's totals. It does not look at the text of a prompt or an answer, stores and logs none of it, and changes nothing about a request. Claude Code calls it in every project where the plugin is on; in one without a monitor the numbers are dropped at once and stored nowhere. `"usage": { "enabled": false }` stores no counts. It needs Claude Code 2.1.287 or later in the terminal, 2.1.286 in the desktop app.
 
-Nothing else opens a conversation file. The rest comes from what Claude Code hands to the hooks: your message, Claude's last message of the turn, and the tool calls.
+### Conversation files
 
-They can hold anything you typed. They are read on your machine, never changed and never sent. What is kept from them is listed below.
+It opens none. What it knows of a conversation is what Claude Code hands to the hooks: your message, Claude's last message of the turn, and the tool calls. What is kept from them is listed below.
 
 ### Project files it reads
 
@@ -119,7 +119,7 @@ This janitor works every 5 minutes while the monitor runs, before a gate, and wh
 | `start`, `restart` | They need `ps`, `lsof` and `git`, and a server that stays running on a port your browser can reach | Nothing is started or stopped |
 | `stop` | It needs `ps` to find the server | The server may keep running |
 | `gate`, `janitor` | They need `ps` and `lsof` | No test result you can trust; nothing is closed by this run |
-| `status` | Only to check the janitor | The rest of the report is still given |
+| `status` | Only to check the janitor. Claude does not run it outside; your own terminal shows it | The rest of the report is still given |
 | `init` | Only when the sandbox keeps a file from being written | The setup is not finished |
 | `bind`, `unbind` | They write one small file under `~/.agentdesk` | The session's monitor does not change |
 
@@ -137,7 +137,9 @@ This janitor works every 5 minutes while the monitor runs, before a gate, and wh
 
 A run with `-p` and nothing to answer a prompt is denied when it would need your approval.
 
-**An allow rule can also approve it without asking you.** This includes a "Yes, and don't ask again" you chose earlier. It also includes the plugin's own commands: `/agentdesk:init`, `start`, `status` and `stop` pre-approve the commands they run (`allowed-tools`; `start` also covers `restart` and the click watcher) until your next message after that turn. So you may get no question there, even in Manual mode.
+**An allow rule can also approve it without asking you.** This includes a "Yes, and don't ask again" you chose earlier. The plugin itself pre-approves only two commands (`allowed-tools`): `status`, in `/agentdesk:status`, and the wait for your clicks (`watch --once`), in `/agentdesk:start`, each until your next message after that turn. Claude is told to run neither outside the sandbox. What `/agentdesk:init`, `start` (with `restart`) and `stop` run is not pre-approved: Claude Code asks you or decides by your mode, as for any command.
+
+**If you want no question for them**, add a rule of your own beside what is in `.claude/settings.local.json`, one per command: `Bash(node "/Users/you/.claude/plugins/cache/agentdesk/agentdesk/<version>/cli/agentdesk.js" start)`, and the same with `restart` or `stop` at the end. The `command:` line of `/agentdesk:status` shows your path. It holds the version, so change it after an update. Such a rule also lets the command run outside the sandbox without a question.
 
 **What runs outside has your full access.** The server and the janitor stay outside until stopped, and the janitor stops processes and removes worktrees. A gate runs your test command outside the sandbox. The plugin's hooks and monitor tools are never inside it, with or without your approval.
 

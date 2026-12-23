@@ -30,7 +30,7 @@ A complete example is in [`examples/demo/monitor.json`](../examples/demo/monitor
 | `port` | integer 1024-65535, required | none | `6400` | The project's own port. The server binds `127.0.0.1` only. No two projects may share one |
 | `title` | string | `"AgentDesk - <name>"` | `"AgentDesk - My app"` | The browser tab title |
 | `language` | `"en"` or `"ar"` | `"en"` | `"ar"` | Default language of the page (each viewer can switch), and the language of feed lines the janitor and the state guard write. Any other value counts as `en` |
-| `openInBrowser` | boolean | `true` | `false` | `true`: `init` and `start` keep an entry for the monitor in `.claude/launch.json`, and at session start the session is asked to open the page in the Claude desktop app's browser pane. `false` turns both off |
+| `openInBrowser` | boolean | `true` | `false` | `true`: `init` and `start` keep an entry for the monitor in `.claude/launch.json`, the note at session start names that entry, and after `/agentdesk:start`, or with the coordinator skill, Claude opens the page in the Claude desktop app's browser pane. `false` turns all of it off |
 | `repo` | path | `"."` | `"app"` | The main git checkout, if it is not the project root |
 | `backlogDir` | path, relative to `repo` | `"backlog"` | `"docs/backlog"` | The Backlog.md folder |
 | `worktreesDir` | path | `"worktrees"` | `"wt"` | Where task worktrees live. A folder named `TASK-12` there belongs to that task |
@@ -137,9 +137,9 @@ The command is a script inside the plugin: `node "<plugin folder>/cli/agentdesk.
 | `janitor [--apply\|--watch] [--from-worktree]` | Dry run by default; `--apply` closes leftovers; `--watch` repeats every 5 minutes. With `janitor.enabled` `false` only the dry run does anything. `--apply` and `--watch` refuse from a worktree like `stop` | `agentdesk janitor --apply` |
 | `janitor --claim <pid\|udid> [--note "who"]`, `janitor --unclaim <pid\|udid>` | Records that this project started a process or simulator, or takes that back. `--kinds=<list>` limits a run to some [kinds](JANITOR.md) | `agentdesk janitor --claim 43122 --note "TASK-12 browser test"` |
 | `agent <id> <role> <status> [task] ["note"] [--model m]` | Sets an agent row by hand. Roles: `planner`, `executor`, `reviewer`, `researcher`. Statuses: `working`, `done`, `failed`, `stopped` | `agentdesk agent exec-task-12-a1b2c3 executor stopped TASK-12 "cancelled"` |
-| `agent <id>\|--row <rowKey>\|--task TASK-n\|--agent <agentId>\|--match "<words>" [--progress <0-100>] [--step "<now doing>"] [--expect <1-360>] [--waiting-on TASK-n\|none] [--add-task TASK-n] [--verdict pass\|changes]` | Reports on an existing row; give at least one of the options. `--add-task` puts another task on a working agent's row. `--row` takes the row key the plugin added to the end of the agent's prompt (`AgentDesk row key: r-…`) and wins over `--task` / `--agent` / `--match` given with it. `--task` finds the newest working agent of the task, `--match` the one working row whose note contains the words. `--progress` and `--step` replace the page's own estimate (marked ≈); `--expect` sets the run's expected minutes; `--waiting-on` says which task this one waits on; `--verdict` records a reviewer's verdict (reviewer rows only) | `agentdesk agent --task TASK-12 --progress 40 --step "writing the tests"` |
+| `agent <id>\|--row <rowKey>\|--task TASK-n\|--agent <agentId>\|--match "<words>" [--progress <0-100>] [--step "<now doing>"] [--expect <1-360>] [--waiting-on TASK-n\|none] [--add-task TASK-n] [--verdict pass\|changes]` | Reports on an existing row; give at least one of the options. `--add-task` puts another task on a working agent's row. `--row` takes the row key the plugin added to the end of the agent's prompt (`AgentDesk row key: r-…`) and wins over `--task` / `--agent` / `--match` given with it. `--task` finds the working agent of the task; among several, the one whose first task it is wins over those that have it as a further task, and when that does not leave exactly one nothing is written, the exit code is 2 and the rows are listed with their `--row` keys and descriptions. With `--verdict` or `--waiting-on` alone it takes the task's newest row. `--match` finds the one working row whose note contains the words. `--progress` and `--step` replace the page's own estimate (marked ≈); `--expect` sets the run's expected minutes; `--waiting-on` says which task this one waits on; `--verdict` records a reviewer's verdict (reviewer rows only) | `agentdesk agent --task TASK-12 --progress 40 --step "writing the tests"` |
 | `ready-stats [--days 14] [--json]` | [Internal](#7-stability). How well "Ready now" matched what started: starts in its top three, wrong lines, and starts after the coordinator read it | `agentdesk ready-stats` |
-| `usage [--json\|--no-scan\|--scan\|--reset]` | Tokens per model, with an estimated cost at API list prices. `--reset` counts again from the transcripts that still exist; `--scan` only updates the counts and prints nothing | `agentdesk usage --json` |
+| `usage [--json\|--no-scan\|--scan\|--reset]` | Tokens per model, with an estimated cost at API list prices. `--reset` forgets the counts and starts again from now. `--scan` does nothing any more and says so: Claude Code reports the counts as it works. `--no-scan` changes nothing | `agentdesk usage --json` |
 | `state-set <file> <key> '<json>'` | [Internal](#7-stability). A locked edit of a state file (`agents`, `details`, `user-actions`, `deploy`, `checks`, `gate-cache`). Also `--patch <key.field> '<json>'` and `--delete <key>`. A last resort: the files it edits are [internal](#7-stability) | `agentdesk state-set user-actions --patch renew-key.title '"Renew the key today"'` |
 | `help` | Lists the commands | `agentdesk help` |
 | `--version` | Prints the plugin's version | `agentdesk --version` |
@@ -162,7 +162,7 @@ A number means the same in every command.
 | `gate` | passed | failed, or not run | wrong arguments or variable values, or no config | | |
 | `watch`, `survey`, `feed`, `card`, `agent`, `deploy`, `state-set`, `usage`, `janitor`, `ready-stats` | done (`watch --once`: a batch was printed) | the action could not be done or was refused | wrong arguments, or no config | | |
 
-"No config" means there is no `.claude/monitor.json` for the folder, it cannot be used, or the session's binding cannot be followed. A word that is not a command exits 2, Node older than 20 exits 1. `start`, `stop`, `restart`, `status`, `diagnostics`, `serve`, `watch` and `janitor` ignore an extra word they do not read. A command stopped by a signal (`gate`, `watch` without `--once`, `janitor --watch`) ends by that signal.
+"No config" means there is no `.claude/monitor.json` for the folder, it cannot be used, or the session's binding cannot be followed. `agent --task` that fits several working rows also exits 2. A word that is not a command exits 2, Node older than 20 exits 1. `start`, `stop`, `restart`, `status`, `diagnostics`, `serve`, `watch` and `janitor` ignore an extra word they do not read. A command stopped by a signal (`gate`, `watch` without `--once`, `janitor --watch`) ends by that signal.
 
 Two helper scripts in the repository, not part of the plugin:
 
@@ -176,10 +176,12 @@ Two helper scripts in the repository, not part of the plugin:
 | Name | What it does |
 | --- | --- |
 | `/agentdesk:init <name> <port>` | Runs `agentdesk init`, shows the file, what to adjust and what the project already has |
-| `/agentdesk:start` | Starts the monitor and arms the button watcher. The first time in a project with work under way it also records that work |
+| `/agentdesk:start` | Starts the monitor and arms the button watcher; from then on the session coordinates, by the skill below. The first time in a project with work under way it also records that work |
 | `/agentdesk:status` | Reports `agentdesk status` |
 | `/agentdesk:stop` | Stops the monitor and the watcher task |
 | Skill `agentdesk:coordinator` | The coordinator's procedure: session start, taking over existing work, agents, the pipeline, feed lines, cards, closing requests, the janitor after each hand-back. Project rules in `CLAUDE.md` win over it |
+
+Only two commands are approved ahead: `status` in `/agentdesk:status`, and `watch --once` in `/agentdesk:start`. For the others Claude Code asks you or decides by your permission mode ([the command sandbox](GUIDE.md#the-command-sandbox)).
 
 ## 4. MCP tools
 
@@ -191,7 +193,7 @@ The plugin's MCP server is named `monitor`, so a tool's full name is `mcp__plugi
 | `monitor_feed` | **`text`**, `kind` (`info`, `done`, `warn`, `need`), `ref`, `truncate` | Posts one feed line |
 | `monitor_agents` | none | The 40 most recent agent rows, working ones first |
 | `monitor_agent` | `id` or `agentId`; **`role`** and **`status`**, or `addTask` (`TASK-n`) alone; `task`, `note`, `model`, `expectedMinutes` (1-360), `waitingOn` (`TASK-n` or `none`) | Corrects or completes an agent row: what hooks cannot know (failed, stopped, the task it now waits on). `addTask`: another task a working agent was given; both then count as being worked on |
-| `monitor_progress` | `progress` (0-100), `expectedMinutes` (1-360) and/or `waitingOn` (`TASK-n` or `none`), `row` or one of `id` / `agentId` / `task` / `match`, `step` | An agent's own progress and what it is doing now; the page shows it instead of its estimate. `row`: the row key at the end of the agent's prompt; it wins over `task` and `match`, which are used only when no row has it. `expectedMinutes`: the run's expected time, set by the coordinator. `waitingOn`: the task this one waits on once its own work is done (also on a finished row) |
+| `monitor_progress` | `progress` (0-100), `expectedMinutes` (1-360) and/or `waitingOn` (`TASK-n` or `none`), `row` or one of `id` / `agentId` / `task` / `match`, `step` | An agent's own progress and what it is doing now; the page shows it instead of its estimate. `row`: the row key at the end of the agent's prompt; it wins over `task` and `match`, which are used only when no row has it. `task`: the task's working agent, as `agent --task` finds it; when several rows fit, an error lists them and nothing is written. `expectedMinutes`: the run's expected time, set by the coordinator. `waitingOn`: the task this one waits on once its own work is done (also on a finished row) |
 | `monitor_review_verdict` | **`verdict`** (`pass`, `changes`), one of `id` / `agentId` / `task` / `match` | Records a reviewer's verdict on its row: `changes` sends the task back to a fix |
 | `monitor_decision_create` | **`title`**, **`summary`**, `options` (`[{label, effect}]`), `combinable`, `recommend`, `task` | Creates a decision card. `combinable: true` only when you may take all the options together: the card then has an "All" button. Default: no button. `task`: the tasks the question is about, or `none` |
 | `monitor_card_details` | **`id`**, **`summary`**, `options`, `combinable`, `recommend`, `title` (for a `DRAFT-n`), `task` (for a decision) | Writes the explanation of a decision, task or draft |
@@ -200,7 +202,7 @@ The plugin's MCP server is named `monitor`, so a tool's full name is `mcp__plugi
 | `monitor_user_action_done` | **`id`** | Closes a step card |
 | `monitor_request_close` | **`id`**, **`status`** (`picked`, `done`, `rejected`), `message` | Answers one of your clicks |
 | `monitor_record_deploy` | **`release`**, **`commit`**, `backupStamp` | Records a finished deploy |
-| `monitor_usage` | none | Tokens per model as JSON, with the estimated cost (`costUsd`) per model and in total, the date the prices were checked and a note that it is not a bill |
+| `monitor_usage` | none | Tokens per model as JSON, with the estimated cost (`costUsd`) per model and in total, the date the prices were checked and a note that it is not a bill. `note` is there only when Claude Code is too old to count, and names the version that is needed |
 
 Examples, as the coordinator would call them:
 
@@ -255,8 +257,7 @@ An old name still works. When both are set, the new one wins; a new name set to 
 | `CLAUDE_CODE_SESSION_ID`, `CLAUDE_PID` | hooks, MCP server, commands | Set by Claude Code. They tell which session this is, for `bind` |
 | `AGENTDESK_HOME` | hooks, MCP server, commands | Where bindings are kept, if not `~/.agentdesk`. A full path outside the project and the repository around it; anything else is ignored |
 | `AGENTDESK_SESSION_GUARD=0` | hooks | Turns off the session guard's reminders: pending clicks, the button watcher, questions and steps without a card, the health line that names new errors in `logs/hooks.log`, and the reminders about task statuses and `git stash`. Background job rows are still recorded |
-| `AGENTDESK_TRANSCRIPTS_DIR` (old: `MONITOR_TRANSCRIPTS_DIR`) | usage | Where to read session transcripts from, instead of Claude Code's own folder |
-| `CLAUDE_CONFIG_DIR` | usage | Claude Code's config folder, if it is not `~/.claude` |
+| `AGENTDESK_TRANSCRIPTS_DIR` (old: `MONITOR_TRANSCRIPTS_DIR`) | usage | Has no effect any more: no session transcript is read. `usage` says so when it is set |
 | `AGENTDESK_GATE_LANE=fast\|full` (old: `VERIFY_LANE`) | gate | Forces a lane |
 | `AGENTDESK_GATE_NO_CACHE=1` (old: `VERIFY_NO_CACHE`) | gate | Runs even if the tree already passed |
 | `AGENTDESK_GATE_TIMEOUT_S` (old: `VERIFY_TIMEOUT_S`) | gate | Overrides `gate.timeoutSeconds` (`0` = no limit) |
@@ -269,7 +270,7 @@ An old name still works. When both are set, the new one wins; a new name set to 
 | `AGENTDESK_GATE_NO_CAFFEINATE=1` (old: `VERIFY_NO_CAFFEINATE`) | gate | Does not keep the machine awake during the gate: no `caffeinate -i -s -w <gate pid>` on macOS, no `systemd-inhibit` on Linux |
 | `AGENTDESK_GATE_BACKGROUND_QOS=1` (old: `VERIFY_BACKGROUND_QOS`) | gate | Opt-in. With `1`, `true`, `on` or `yes` (any case) the gate's test commands run at background priority (macOS `taskpolicy -b`, elsewhere `nice -n 10`; children, Chrome and Next inherit it), so the machine stays usable while a gate runs. Unset, or any other value, runs them at normal priority. Off by default because its cost on tests with tight timing limits is not measured yet; the gate log's `priority:` line says which mode ran |
 
-Internal, not promised: `MONITOR_STATE_DIR` (the server reads another state folder, for a replay instance on a test port; it archives nothing and scans no usage), `MONITOR_INDEX` (the server serves another page file from the monitor folder) and `AGENTDESK_STALL_MIN` (minutes a working agent may be quiet before the server shows it as silent; default 30).
+Internal, not promised: `MONITOR_STATE_DIR` (the server reads another state folder, for a replay instance on a test port; it archives nothing and does not start the token count), `MONITOR_INDEX` (the server serves another page file from the monitor folder) and `AGENTDESK_STALL_MIN` (minutes a working agent may be quiet before the server shows it as silent; default 30).
 
 ## 6. Local HTTP endpoints
 

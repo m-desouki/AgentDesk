@@ -118,7 +118,7 @@ json(state('deploy.json'), { release: `${iso(3 * HOUR).slice(0, 10).replace(/-/g
 
 const counts = (input, output, cacheWrite, cacheRead, messages) => ({ input, output, cacheWrite, cacheRead, messages });
 const today = iso(0).slice(0, 10); const yesterday = iso(DAY).slice(0, 10);
-json(state('usage.json'), { version: 1, activatedAt: iso(2 * DAY), activatedFrom: 'demo', scannedAt: iso(0), seenBytes: 0, files: {}, days: {
+json(state('usage.json'), { version: 1, activatedAt: iso(2 * DAY), activatedFrom: 'demo', scannedAt: '', recordedAt: iso(0), recent: [], pending: [], days: {
   [today]: { 'claude-opus-5-5': counts(1840, 96200, 412000, 9150000, 212), 'claude-sonnet-5-5': counts(2210, 184500, 655000, 14800000, 431), 'claude-haiku-5-5': counts(310, 12400, 48000, 620000, 37) },
   [yesterday]: { 'claude-opus-5-5': counts(1210, 61000, 290000, 6400000, 150), 'claude-sonnet-5-5': counts(3020, 240100, 810000, 19300000, 566), 'claude-fable-5-2': counts(420, 38000, 120000, 2100000, 61) },
 } });

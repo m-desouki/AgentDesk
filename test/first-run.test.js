@@ -95,7 +95,7 @@ test('a janitor that cannot be looked at is not called broken: no line says to s
   fs.mkdirSync(bin);
   fs.writeFileSync(path.join(bin, 'ps'), '#!/bin/sh\necho "ps: Operation not permitted" >&2\nexit 1\n', { mode: 0o755 });
   const { stdout } = runScript(project, path.join(PLUGIN_DIR, 'monitor', 'control.js'), ['status'], { env: { PATH: `${bin}:${process.env.PATH}` } });
-  assert.match(stdout, /janitor: +pid \d+ cannot be checked from here: run `status` again outside the command sandbox/);
+  assert.match(stdout, /janitor: +pid \d+ cannot be checked from here, a command sandbox hides it: `status` in your own terminal shows it/);
   assert.doesNotMatch(stdout, /by hand|delete/i);
 });
 

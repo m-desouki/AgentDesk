@@ -3,12 +3,14 @@ const oneLine = (value) => String(value ?? '').replace(/\s+/g, ' ').trim().slice
 // Free text from the owner as a quoted JSON string: a newline is printed as \n, so the line stays one line. JSON leaves the
 // Unicode line and paragraph separators as they are; they are escaped too.
 const quoted = (text) => JSON.stringify(String(text)).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
+// An id, a type, a target or a choice is one word. Anything else was not written by the server, and is quoted like free text.
+const field = (value) => { const text = oneLine(value); return /^[\p{L}\p{N}_.:-]*$/u.test(text) ? text : quoted(text); };
 // every field on one line; the note (an option label, an answer, a reason) and the owner's typed note ("comment") quoted:
 //   <id> decide decision-4 accepted "option label" note: "typed note"      an option picked with a note
 //   <id> note decision-4 "typed note"                                       a note sent alone: the card stays open
 const describe = (row) => {
-  if (row.type === 'note') return `${oneLine(row.id)} note ${oneLine(row.target)} ${quoted(row.comment || '')}`;
-  const base = [oneLine(row.id), oneLine(row.type), oneLine(row.target), oneLine(row.choice), row.note ? quoted(row.note) : ''].join(' ').trimEnd();
+  if (row.type === 'note') return `${field(row.id)} note ${field(row.target)} ${quoted(row.comment || '')}`;
+  const base = [field(row.id), field(row.type), field(row.target), field(row.choice), row.note ? quoted(row.note) : ''].join(' ').trimEnd();
   return row.comment ? `${base} note: ${quoted(row.comment)}` : base;
 };
 
@@ -29,4 +31,4 @@ const verdictLine = (label, row, check) => {
   return `${label} ${describe({ id: row.id, ...issued })}`; // the server's copy, not the file's
 };
 
-module.exports = { oneLine, quoted, describe, verdictLine };
+module.exports = { field, quoted, describe, verdictLine };

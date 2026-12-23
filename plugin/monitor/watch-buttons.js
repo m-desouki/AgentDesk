@@ -30,7 +30,7 @@ const fs = require('fs');
 const path = require('path');
 const { StringDecoder } = require('string_decoder');
 const config = require('./lib/config').loadConfigOrExit('watch-buttons');
-const { oneLine, verdictLine } = require('./lib/watch-verdict');
+const { field, verdictLine } = require('./lib/watch-verdict');
 const { askIssued } = require('./lib/issued-check');
 const { isRefused, maxBytesOf, openStateFile, sayRefused } = require('./lib/state-file');
 
@@ -97,7 +97,7 @@ const look = async (label) => {
   const pending = rows.filter((row) => row.type && row.status === 'pending' && !seen.has(row.id));
   // Defer/undefer clicks are applied by the server and logged as done; they are printed too so the coordinator sees them.
   const applied = rows.filter((row) => SELF_APPLIED.test(row.type || '') && row.status === 'done' && !seen.has(row.id));
-  for (const row of applied) { seen.add(row.id); if (label === 'NEW') console.log(`DONE ${oneLine(row.id)} ${oneLine(row.type)} ${oneLine(row.target)}`); }
+  for (const row of applied) { seen.add(row.id); if (label === 'NEW') console.log(`DONE ${field(row.id)} ${field(row.type)} ${field(row.target)}`); }
   return announce(label, pending);
 };
 

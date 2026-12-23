@@ -259,7 +259,7 @@ and the file:
 echo ".monitor/" >> .gitignore
 ```
 
-The two `optional:` rules end most permission questions after the setup. Without them Claude Code asks the first time Claude uses each of the monitor's tools, and again when it goes back to waiting for your clicks: what `/agentdesk:start` may run without asking holds for that turn only. `init` writes nothing into your settings. To use the rules, add them to `.claude/settings.local.json` beside what is there (`claude plugin install` has already written to it):
+The two `optional:` rules end most permission questions after the setup. Without them Claude Code asks the first time Claude uses each of the monitor's tools, and again when it goes back to waiting for your clicks: `/agentdesk:start` may start that wait without asking for that turn only. `init` writes nothing into your settings. To use the rules, add them to `.claude/settings.local.json` beside what is there (`claude plugin install` has already written to it):
 
 ```json
 {
@@ -273,7 +273,7 @@ The two `optional:` rules end most permission questions after the setup. Without
 ```
 
 - `mcp__plugin_agentdesk_monitor__*` allows the monitor's own tools. They work on this project's cards, tasks, decisions, updates, agent rows and records, and read its token counts. In a [bound session](#one-session-for-another-projects-monitor) they do so for the other project. The star covers every tool of this monitor, also one that a later version adds.
-- The `Bash(…)` rule allows one exact command, the one that waits for your clicks and prints them. Copy the path from your own `init` output. It holds the version: after an update, change the version in the rule. Until then Claude Code asks about the wait again; nothing breaks. Do not put a `*` in its place: it would also match other AgentDesk commands, such as `stop`. `start`, `stop`, gates and every other command still ask.
+- The `Bash(…)` rule allows one exact command, the one that waits for your clicks and prints them. Copy the path from your own `init` output. It holds the version: after an update, change the version in the rule. Until then Claude Code asks about the wait again; nothing breaks. Do not put a `*` in its place: it would also match other AgentDesk commands, such as `stop`. `init`, `start`, `restart`, `stop`, gates and every other command still ask, also from the slash commands; [a rule of your own](#the-command-sandbox) can end that.
 
 In a project with history the `existing work:` line counts what was found, and the first session records it ([step 7](#a-project-that-already-has-work-under-way)).
 
@@ -346,13 +346,15 @@ A session that was open during the update keeps the version Claude Code loaded w
 
 ### Step 7. Open a session and arm the watcher
 
-Start Claude Code in the project (`claude`, or the desktop app's Code tab). At session start the plugin tells the coordinator that the project has a monitor, whether its server is up, and to arm the button watcher. You can also type:
+Start Claude Code in the project (`claude`, or the desktop app's Code tab). At session start the plugin tells Claude that the project has a monitor, whether its server is up, and how your clicks reach the session. Then type:
 
 ```
 /agentdesk:start
 ```
 
-It starts the server if needed and arms the watcher: `agentdesk watch --once` as a background Bash command. It has no time limit; it waits until you click, prints the clicks and exits, and that exit wakes the coordinator. The coordinator picks the requests and runs it again, and arms it again after every context compaction. Clicks made in between are not lost: the next watcher prints them as `OPEN`.
+From then on the session coordinates: it gives the work to agents, starts recorded tasks that nothing blocks, and asks you on cards. If you do not type it, agents are still recorded, Claude is still told at your first message to arm the watcher when none is running, and a question without a card is still caught at the end of the turn. The way of working then comes only when Claude loads the `coordinator` skill by itself, and the page does not open beside the chat until then.
+
+The command starts the server if needed and arms the watcher: `agentdesk watch --once` as a background Bash command. It has no time limit; it waits until you click, prints the clicks and exits, and that exit wakes the coordinator. The coordinator picks the requests and runs it again, and arms it again after every context compaction. Clicks made in between are not lost: the next watcher prints them as `OPEN`.
 
 #### The command sandbox
 
@@ -363,7 +365,7 @@ It starts the server if needed and arms the watcher: `agentdesk watch --once` as
 | `start`, `restart` | They need `ps`, `lsof` and `git`, and a server that stays running on a port your browser can reach | Nothing is started or stopped |
 | `stop` | It needs `ps` to find the server | The server may keep running |
 | `gate`, `janitor` | They need `ps` and `lsof` | No test result you can trust; nothing is closed by this run |
-| `status` | Only to check the janitor | The rest of the report is still given |
+| `status` | Only to check the janitor. Claude does not run it outside; your own terminal shows it | The rest of the report is still given |
 | `init` | Only when the sandbox keeps a file from being written | The setup is not finished |
 | `bind`, `unbind` | They write one small file under `~/.agentdesk` | The session's monitor does not change |
 
@@ -381,7 +383,9 @@ It starts the server if needed and arms the watcher: `agentdesk watch --once` as
 
 A run with `-p` and nothing to answer a prompt is denied when it would need your approval.
 
-**An allow rule can also approve it without asking you.** This includes a "Yes, and don't ask again" you chose earlier. It also includes the plugin's own commands: `/agentdesk:init`, `start`, `status` and `stop` pre-approve the commands they run (`allowed-tools`; `start` also covers `restart` and the click watcher) until your next message after that turn. So you may get no question there, even in Manual mode.
+**An allow rule can also approve it without asking you.** This includes a "Yes, and don't ask again" you chose earlier. The plugin itself pre-approves only two commands (`allowed-tools`): `status`, in `/agentdesk:status`, and the wait for your clicks (`watch --once`), in `/agentdesk:start`, each until your next message after that turn. Claude is told to run neither outside the sandbox. What `/agentdesk:init`, `start` (with `restart`) and `stop` run is not pre-approved: Claude Code asks you or decides by your mode, as for any command.
+
+**If you want no question for them**, add a rule of your own beside what is in `.claude/settings.local.json`, one per command: `Bash(node "/Users/you/.claude/plugins/cache/agentdesk/agentdesk/<version>/cli/agentdesk.js" start)`, and the same with `restart` or `stop` at the end. The `command:` line of `/agentdesk:status` shows your path. It holds the version, so change it after an update. Such a rule also lets the command run outside the sandbox without a question.
 
 **What runs outside has your full access.** The server and the janitor stay outside until stopped, and the janitor stops processes and removes worktrees. A gate runs your test command outside the sandbox. The plugin's hooks and monitor tools are never inside it, with or without your approval.
 
@@ -571,7 +575,7 @@ agentdesk agent --task TASK-12 --progress 40 --step "writing the tests"
 agentdesk agent --match "words of the agent's description" --progress 60 --step "running the gate"
 ```
 
-`--row` is the surest: the plugin gives every Agent launch a row key and adds one line to the end of the agent's prompt, `AgentDesk row key: r-…`. The key is kept on the agent's row, so it finds that row and no other, even with two agents on one task; a launch that was refused and sent again keeps the key its prompt already has; given with `--task`, `--agent` or `--match` it wins, and those are used only when no row has the key. `--task TASK-n` finds the newest working agent of that task; `--match` finds the one working row whose note contains the words; `--agent <id>` takes the id the Agent tool returned, and a plain row id works too. `--progress` is a whole number from 0 to 100: of the stage the agent runs for a task, or of the whole job for side work. `--step` is a line of at most 80 characters. Only these two fields change; a new run of the same agent starts without them. The same is available to the coordinator as the `monitor_progress` tool, and the best place to ask for it is the agent's brief: "report your progress at each milestone".
+`--row` is the surest: the plugin gives every Agent launch a row key and adds one line to the end of the agent's prompt, `AgentDesk row key: r-…`. The key is kept on the agent's row, so it finds that row and no other, even with two agents on one task; a launch that was refused and sent again keeps the key its prompt already has; given with `--task`, `--agent` or `--match` it wins, and those are used only when no row has the key. `--task TASK-n` finds the working agent of that task, and among several the one whose first task it is, over those that have it as a further one (when that does not leave exactly one, nothing is written, the exit code is 2 and the message lists the rows with their `--row` keys and descriptions, so the agent can repeat its call); `--match` finds the one working row whose note contains the words; `--agent <id>` takes the id the Agent tool returned, and a plain row id works too. `--progress` is a whole number from 0 to 100: of the stage the agent runs for a task, or of the whole job for side work. `--step` is a line of at most 80 characters. Only these two fields change; a new run of the same agent starts without them. The same is available to the coordinator as the `monitor_progress` tool, and the best place to ask for it is the agent's brief: "report your progress at each milestone".
 
 ### Gates
 
@@ -762,11 +766,13 @@ Every rule is in [JANITOR.md](JANITOR.md).
 
 ## 8. Token usage
 
-The server reads Claude Code's session transcripts for this project (`~/.claude/projects/…`, including subagents and sessions opened in sub-folders or worktrees) every 60 seconds and adds up the usage each model reported.
+Claude Code tells the plugin the token counts of each answer, of your session and of its agents, and the plugin adds them up per model and day. Sessions opened in a sub-folder or a worktree of the project count too. No session transcript is read.
 
-- Counted once per API answer, however often the transcript repeats it.
+- It needs Claude Code 2.1.287 or later in the terminal, 2.1.286 in the desktop app. With an older one nothing new is counted, the totals so far stay, and the Model usage panel and `agentdesk usage` say which version is needed.
+- Tried in the terminal and with `claude -p`. Claude Code's documentation says plugin modules also run in the desktop app and the VS Code extension; the counting was not tried there yet.
+- Each answer counts once. The tokens of `/compact` itself are not counted. An interrupted answer is counted with what Claude Code reports, which can be less than what was on screen.
 - Counted from the moment the monitor was first activated on the project.
-- Only numbers are stored (`usage.json`, `usage-seen.txt`). No prompt or answer text. The counts stay after Claude Code deletes old transcripts.
+- Only numbers are stored (`usage.json`). No prompt or answer text. What an earlier version counted from the transcripts stays in the totals.
 - The page shows tokens only. `agentdesk usage` and the `monitor_usage` tool add an estimated cost in US dollars, per model and in total. The prices are one table in `plugin/monitor/lib/prices.js`, copied from Anthropic's pricing page on the date written there; nothing is downloaded. `"pricing"` in the config replaces or adds a model, `"pricing": false` turns the estimate off, and `usage.pricesFile` still works. A model with no known price shows `—`, never a guess. It is an estimate: a Pro or Max subscription is not charged per token, cache writes are priced at the 5-minute rate, and Claude Haiku 5.5 at its rate for prompts up to 100,000 tokens.
 - `"usage": { "enabled": false }` turns it off.
 
@@ -778,7 +784,7 @@ The plugin registers these hooks. All of them do nothing in a project without `.
 
 | Event | Matcher | What the hook does |
 | --- | --- | --- |
-| `SessionStart` (also after a compaction) | all | Adds a note to the session: the project's monitor URL, whether the server is up, whether it is older than the plugin (once a session), that the plugin was installed under its marketplace's old name (once a project), that the session coordinates and agents do the work, that ready tasks start without being told, what needs your typed words, to arm the button watcher, to use the MCP tools, and that existing work is not recorded yet, until it is |
+| `SessionStart` (also after a compaction) | all | Adds a note to the session: the project's monitor URL, whether the server is up, whether it is older than the plugin (once a session), that the plugin was installed under its marketplace's old name (once a project), that the plugin records agents by itself, how your clicks reach the session (the button watcher), that questions to you go on cards, what a click does not approve, where the ready tasks are listed, the page's entry for the desktop app's browser pane, the plugin's command, where the procedure is, and that existing work is not recorded yet, until it is. How to work is not in the note: `/agentdesk:start` and the `coordinator` skill say it |
 | `PreToolUse` | `Agent\|Task` | An agent is about to start: remembers the launch (description, type, model, task id: the one in the description, else a `Task: TASK-n` line in the prompt; an id mentioned elsewhere in the prompt binds nothing) in `hook-launches.json`, with a row key made for this launch. The prompt is not stored, except its first line when there is no description; one line is added to its end, `AgentDesk row key: r-…`, which the agent gives back with its progress (`monitor_progress` `row`, `agent.js --row`) so it lands on its own row even when two agents work on one task. The hook gives no permission decision: the call is allowed or asked exactly as before |
 | `SubagentStart` | all | The agent has an id now: creates its row in `agents.json` as `working`, matched to the waiting launch of the same type when only one from the last 10 minutes fits. When several fit, the row says only what they agree on (its type when nothing) until its launch is certain: at the agent's first progress report, or when its call answers. A launch no agent came from (refused, cancelled) is removed after 2 hours. A start for an agent id that already has a row is a resume: the same row goes back to working, with no progress yet, and no second row is made |
 | `PostToolUse` | `Agent\|Task\|SendMessage` | Links the launch to the agent id for certain, and corrects the row when two agents of one type started together. For `SendMessage`: when the answer says a finished agent was resumed, its row goes back to working. When the message's summary, or else its first line, gives it exactly one other `TASK-n`, the finished row stays with its task and the new run gets a row under that one. The id is given when the line starts with it (`TASK-5: …`, `for TASK-5: …`), says `recorded as TASK-5`, or starts `Next task:` with the id right there or in parentheses; a question or a mention elsewhere keeps the row on its task, and so does a task the backlog does not have |
@@ -798,17 +804,20 @@ The plugin registers these hooks. All of them do nothing in a project without `.
 | `PostToolUse` | `Edit\|Write\|NotebookEdit` | When the main session edits a project file itself, reminds it to give the work to an agent, at most once per 30 minutes a session (the time is kept in `hook-nudges.json`). It never blocks. Not for an agent's edits, files outside the project, the backlog, the monitor's own folders (state, archive, share), `.claude` or a `CLAUDE.md`. Node does not start for an agent's edit. `"dispatchReminder": false` turns it off, and so does `AGENTDESK_SESSION_GUARD=0` |
 | `Stop` | all | Notes which recorded agents and background jobs no longer run, from the list Claude Code sends. A job that no longer runs and whose result has not come a minute later is closed as "its result did not arrive", at the end of the next turn; a result that arrives after that still replaces it. No hook opens a transcript. Holds the turn, once per thing, when a click is still pending, no watcher is alive, a question or a manual step was asked of you with no card, something waits on you or is offered with no card, or the message leaves work for later and names no task. `AGENTDESK_SESSION_GUARD=0` turns the reminders off |
 
+One module runs beside them: Claude Code calls it for each answer of the model, and it adds the answer's token counts to the project ([section 8](#8-token-usage)).
+
 What hooks cannot know at once: an agent that died without a word. Its row is closed two minutes after a turn of the main session ends without it in the list of what still runs, when its session ends, or after an hour without a sign of it. It takes 12 hours instead of one when something explains the silence: the agent is inside a tool call, it waits for its own background job, the last list named it, or it never gave a sign (its session may still run the hooks of an older version of the plugin). A row closed this way comes back if the agent goes on. An agent that failed in its work without saying so is marked by the coordinator with `monitor_agent`. A `working` row with no update for 45 minutes shows as "no updates", and after 6 hours the janitor treats it as abandoned.
 
 What older versions of Claude Code do not send, and what happens then:
 
 | Before | Missing | Then |
 | --- | --- | --- |
+| 2.1.287 (2.1.286 in the desktop app) | The token counts of an answer | No new tokens are counted, and the page says which version is needed |
 | 2.1.345 | The model in an agent's events | The row shows the model named in the call; without one the model stays empty until the call answers with it, or for good |
-| 2.1.335 | `Interrupt` | The row of an interrupted agent is closed at the end of a later turn, when the session ends, or after 12 hours. A question kept for the end of the turn is deleted at your next message |
+| 2.1.335 | `Interrupt` | The row of an interrupted agent is closed at the end of a later turn, when the session ends, or after 12 hours. A question kept for the end of the turn is deleted at your next message. On 2.1.145 `claude plugin list` also says the plugin failed to load, because of the file that holds this one event; the other hooks run |
 | 2.1.145 | The list of what still runs | An agent that waits for its own background job counts as done until it is woken. An agent that died is closed when its session ends, after an hour, or after 12 hours inside a tool call. A job with no result is closed after 12 hours |
-| 2.1.69 | Which agent an event belongs to | No sign of life: the row lives on its progress reports, and is closed after 12 hours without one |
-| 2.1.47 | Claude's last message | No reminder about a question or a step written in the text |
+
+Tried with these versions: 2.1.145, 2.1.286 and 2.1.355. Nothing older than 2.1.145 was tried. A Claude Code that does not know one of the events the plugin uses may drop all its hooks, so update it.
 
 The role comes from a tag in the description when there is one: `[review]`, `[plan]`, `[exec]` or `[research]` (`TASK-12 [review] second pass`; the tag leaves the note, like `[~60m]`). Otherwise from the word that opens the description after the task id (`TASK-12 review the diff` is a reviewer, `TASK-12 fix the review findings` a builder); a check, a scan or an evaluation (`TASK-12 use check of 1.2 on screen`) is research, which moves no task, unless a fix follows (`check and fix`). Then from the agent type (`code-reviewer`, `Plan`, `Explore`), otherwise a builder. Put the task id first in the description (`TASK-12 fix the filter`) so the row lands on the right task.
 
@@ -837,7 +846,8 @@ Default: `<project>/.monitor/state`. Everything is JSON or JSON lines. Files tha
 | `gate-runs.json` | `agentdesk gate` | Durations of recent passed runs per lane, for the usual time |
 | `locks/` | `agentdesk gate` | `id-<ID>.lock` and `dir-<name>-<hash>.lock` while a gate runs |
 | `deploy.json` | `agentdesk deploy`, `monitor_record_deploy` | The last deploy (release, commit, time, backup name) and up to 30 earlier ones |
-| `usage.json`, `usage-seen.txt` | The server's usage scan, `agentdesk usage` | Token counts per day and model, the activation time, read positions; ids of answers already counted |
+| `usage.json` | The token hook, `agentdesk usage --reset` | Token counts per day and model, the activation time, the ids of the last answers counted; while the server of a version up to 1.1.0 still runs, the newest answers with their time |
+| `usage-seen.txt` | Versions up to 1.1.0 | Ids of answers counted from transcripts. Not read any more; an earlier version needs it if you go back |
 | `janitor.jsonl` | `agentdesk janitor --apply` | One line per round that closed something |
 | `janitor-claims.json` | The janitor, a running gate, `--claim` | Processes and simulators this project provably started |
 | `janitor-worktrees.json` | The janitor | Worktrees already reported as needing a decision |
@@ -897,7 +907,7 @@ rm -rf ~/tools/agentdesk                                    # the clone, if you 
 
 Do not run it while another project still uses AgentDesk, not even with `--scope local`: Claude Code then uninstalls the plugin from every project, while their settings still say it is enabled and their monitors go on running.
 
-Also remove the `.monitor/` line from `.gitignore`, any AgentDesk permission rules (`mcp__plugin_agentdesk_monitor__…`, and the `Bash(…)` rule that ends in `watch --once`) from the project's settings, the `agentdesk` entry under `extraKnownMarketplaces` from `.claude/settings.local.json`, the monitor's entry from `.claude/launch.json`, the `agentdesk` function from your shell's start file, and the AgentDesk lines from your `CLAUDE.md`. The `backlog/` folder and `AGENTS.md` belong to Backlog.md and stay. Outside the project folder AgentDesk writes only `~/.agentdesk`, and only if you ever [bound a session](#one-session-for-another-projects-monitor) to another monitor: delete it too when no project uses AgentDesk any more. Claude Code keeps its own copies of the plugin and the marketplace under its config folder.
+Also remove the `.monitor/` line from `.gitignore`, any AgentDesk permission rules (`mcp__plugin_agentdesk_monitor__…`, and the `Bash(…)` rule that ends in `watch --once`) from the project's settings, the `agentdesk` entry under `extraKnownMarketplaces` from `.claude/settings.local.json`, the monitor's entry from `.claude/launch.json`, the `agentdesk` function from your shell's start file, and the AgentDesk lines from your `CLAUDE.md`. The `backlog/` folder and `AGENTS.md` belong to Backlog.md and stay. Outside the project folder AgentDesk writes only `~/.agentdesk`, and only if you ever [bound a session](#one-session-for-another-projects-monitor) to another monitor: delete it too when no project uses AgentDesk any more. Claude Code keeps its own copies of the plugin and the marketplace under its config folder, and makes an empty data folder there, `plugins/data/agentdesk-agentdesk`, that AgentDesk does not use: delete it if it is left.
 
 ### One session for another project's monitor
 
@@ -951,7 +961,7 @@ Problems met in real use, with their fixes, are in [KNOWN-ISSUES.md](KNOWN-ISSUE
 
 **The janitor closed something I wanted.** It only closes what started inside the project and is older than 10 minutes with no working agent or gate using it. Start long-lived services from your own terminal (it asks instead of closing), or outside the project folder. What it closed and why is in `janitor.jsonl`, and [it can be turned off](JANITOR.md#turning-it-off). See [JANITOR.md](JANITOR.md).
 
-**The usage numbers look low.** Counting starts when the monitor was first activated on the project, and only for sessions opened in this project. See [USAGE.md](USAGE.md).
+**The usage numbers look low.** Counting starts when the monitor was first activated on the project, and only for sessions opened in this project. A session that was open during the update to the version that stopped reading transcripts counts again after `/reload-plugins` or a restart. See [USAGE.md](USAGE.md).
 
 **Can two people use one monitor?** No. It is local to one machine and one user.
 

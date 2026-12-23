@@ -20,6 +20,7 @@
 // verify.js process with a catchable signal (that is stopping the gate on purpose, and verify.js takes its tree down cleanly).
 // This is a guard against mistakes, not a security boundary: a command hidden in a script file is not seen.
 
+const { oneWord, quotable } = require('./plain-name');
 const baseName = (token) => String(token).slice(String(token).lastIndexOf('/') + 1);
 
 // Lines of a here-document are data (a commit message, a file being written), not commands.
@@ -301,7 +302,7 @@ const gateTree = (procs, gatePids) => {
   return { tree: inTree, ancestors, byPid };
 };
 
-const describeProc = (proc) => (proc ? `pid ${proc.pid} ${proc.name || baseName((proc.command || '').split(/\s+/)[0])}` : '');
+const describeProc = (proc) => (proc ? `pid ${proc.pid} "${quotable(proc.name || baseName((proc.command || '').split(/\s+/)[0]))}"` : '');
 const quote = (text) => `\`${String(text).slice(0, 80)}\``;
 
 // reasons: [] = the command may run. A pattern is tried against the gate's tree only: what started the gate is a shell or the session
@@ -354,7 +355,7 @@ const decide = (analysis, { procs = [], gatePids = [] } = {}) => {
 const mentionsKill = (text) => /(?:^|[^\w.-])(?:p?kill|killall|fuser)(?![\w.-])/.test(String(text)); // fuser -k (0.2.42)
 
 const blockMessage = (reasons, gateIds) => [
-  `Blocked by the AgentDesk kill guard: gate ${gateIds.join(', ')} is running in this project, and this command would hit processes you did not start.`,
+  `Blocked by the AgentDesk kill guard: gate ${gateIds.map((id) => oneWord(id, '?')).join(', ')} is running in this project, and this command would hit processes you did not start.`,
   ...reasons.map((reason) => `- ${reason}`),
   'Close only what you started: keep the pid when you start something (`cmd & pid=$!`, or `browser.close()` / `server.close()` in the script) and kill that pid.',
   'Never kill Chrome, Chromium or node by name or pattern while a gate runs. Leftovers from other work are the janitor\'s job (the AgentDesk `janitor` command), and it leaves a running gate alone.',

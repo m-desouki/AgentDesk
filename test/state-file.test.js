@@ -222,14 +222,11 @@ pipeTest('a gate with a pipe as its log says so, ends as failed and leaves no re
 
 pipeTest('a refused usage file is not counted again from nothing', () => {
   const project = makeProject();
-  const { scanUsage } = require('../plugin/monitor/lib/usage');
-  const config = { root: project.root, repo: project.root, worktreesDir: '', stateDir: project.stateDir };
-  const projectsDir = tmpDir('transcripts-');
-  scanUsage(config, { projectsDir });
-  const index = readJson(path.join(project.stateDir, 'usage.json'));
-  const ids = pipe(project.stateDir, 'usage-seen.txt');
-  assert.throws(() => scanUsage(config, { projectsDir }), refusedWith('ENOTFILE'));
-  assert.deepEqual([readJson(path.join(project.stateDir, 'usage.json')), isPipe(ids)], [index, true]);
+  const { recordUsage } = require('../plugin/monitor/lib/usage');
+  const config = { file: project.configFile, root: project.root, stateDir: project.stateDir };
+  const file = pipe(project.stateDir, 'usage.json');
+  assert.throws(() => recordUsage(config, [{ id: 't1:0', at: Date.now(), model: 'm', counts: [1, 1, 1, 1] }]), refusedWith('ENOTFILE'));
+  assert.equal(isPipe(file), true);
 });
 
 unsandboxedPipeTest('the server with pipes in its state folder answers, names them on the page, refuses the click and keeps its ledger', async (t) => {

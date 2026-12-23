@@ -1,5 +1,6 @@
 {
-  "description": "Records subagents and long background jobs into the project's monitor, reminds the coordinator of the owner's pending clicks, a dead button watcher, questions asked without a card, project files it edits itself instead of giving the work to an agent, task statuses that do not match who works on them and git stash with several worktrees, and while a gate runs refuses Bash commands that would kill the gate's processes or move the checkout it tests (git checkout/switch/reset --hard/merge/rebase/pull) (only in projects that have .claude/monitor.json).",
+  "description": "Records subagents and long background jobs into the project's monitor, reminds the coordinator of the owner's pending clicks, a dead button watcher, questions asked without a card, project files it edits itself instead of giving the work to an agent, task statuses that do not match who works on them and git stash with several worktrees, and while a gate runs refuses Bash commands that would kill the gate's processes or move the checkout it tests (git checkout/switch/reset --hard/merge/rebase/pull) (only in projects that have .claude/monitor.json). The module under \"modules\" counts tokens per model there; it takes the numbers, never the text.",
+  "modules": ["./record-tokens.mjs"],
   "hooks": {
     "SessionStart": [
       { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/record-agent.js\"", "timeout": 10 }] }
@@ -32,9 +33,6 @@
       { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/record-agent.js\"", "timeout": 10 }] }
     ],
     "StopFailure": [
-      { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/record-agent.js\"", "timeout": 10 }] }
-    ],
-    "Interrupt": [
       { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/record-agent.js\"", "timeout": 10 }] }
     ],
     "SessionEnd": [

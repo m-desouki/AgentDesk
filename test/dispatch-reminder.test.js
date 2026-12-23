@@ -92,7 +92,7 @@ test('a linked worktree outside the project folder is project work; its backlog 
   const tree = path.join(tmpDir('trees-'), 'task-1');
   git(project.root, 'worktree', 'add', '-q', '-b', 'task-1', tree);
   assert.equal(edit(project, path.join(tree, 'backlog/tasks/task-1.md')), '');
-  assert.match(edit(project, path.join(tree, 'src/a.js')), /\(src\/a\.js\)/);
+  assert.match(edit(project, path.join(tree, 'src/a.js')), /\("src\/a\.js"\)/);
   assert.ok(edit({ ...project, root: tree }, path.join(tree, 'src/b.js'), { event: { session_id: 's2' } }), 'a session opened in the worktree');
 });
 

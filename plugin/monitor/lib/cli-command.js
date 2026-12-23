@@ -1,7 +1,7 @@
 // The command line that runs this copy of the plugin's CLI: node "<plugin>/cli/agentdesk.js" <args>.
 // There is no `agentdesk` on the PATH (claude.ai and Cowork do not install a plugin with a top-level bin/), so every text a hook,
 // a tool or a script gives to Claude or to the owner names the real path. It works from any folder and for any install scope, and
-// its quoting is the one the allowed-tools rules in commands/*.md use, so a rule there matches the command as it is copied.
+// its quoting is the one the permission rules use (allowed-tools in commands/*.md, and the ones `init` prints), so a rule there matches the command as it is copied.
 const path = require('path');
 
 const CLI_FILE = path.join(__dirname, '..', '..', 'cli', 'agentdesk.js');

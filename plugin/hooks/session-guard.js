@@ -70,6 +70,7 @@ const { addBeat, has, runningTasks } = require('../monitor/lib/agent-beat');
 const { noteAsked, readAsked, dropAsked } = require('../monitor/lib/asked-question');
 const { noteRunningAgents, noteMissingAgents, noteSessionEnd } = require('../monitor/lib/ended-agents');
 const { redact } = require('../monitor/lib/redact');
+const { quotable } = require('../monitor/lib/plain-name');
 const { ownerStepLineOf } = require('../monitor/lib/owner-steps');
 const { ownerAsksOf, unrecordedWorkOf, titleAsksOwner, askedInside } = require('../monitor/lib/owner-asks');
 const { EDIT_TOOLS, directEditOf } = require('../monitor/lib/direct-edit');
@@ -193,9 +194,6 @@ const turnFacts = (event, { asked = '', wrapUps = [] }) => {
 // AskUserQuestion: { questions: [{ question }] } (or an older { question })
 const askedText = (input) => String(input.question || (Array.isArray(input.questions) && input.questions[0] && input.questions[0].question) || input.ask || '');
 
-// Message text as it is put in a reason: one line, no control or invisible characters, no double quotes.
-const quotable = (text) => text.replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, ' ').replace(/\p{Cf}/gu, '').replace(/"/g, '\'');
-
 const questionText = (question) => `Your message asks the owner a question ("${quotable(question)}") but no decision or user-action card was made in this turn. The owner follows the monitor, not the chat: create the card now (monitor_decision_create for a choice, monitor_user_action_open for a step or a typed answer), then end the turn with one line that names the card, without repeating the question or its options. If the question is not for the owner, or an open card already asks it, just end the turn, with nothing added to the message.`;
 
 const stepText = (step) => `Your message asks the owner to do a step by hand (${quotable(step)}) but no user-action card was made in this turn. The owner follows the monitor, not the chat: open one with monitor_user_action_open, then end the turn. If it is not a step for the owner, just end the turn, with nothing added to the message.`;
@@ -208,7 +206,7 @@ const laterText = (line) => `Your message leaves work for later ("${quotable(lin
 // Said once under whatever blocked: the owner has already read the answer.
 const NO_REPEAT = 'Do not repeat your whole answer after this: one line is enough.';
 
-const dispatchText = (file) => `You edited a project file yourself (${quotable(file)}). In a project with an AgentDesk monitor the main session coordinates: give code, tests, docs, investigations and mockups to a subagent whose description starts with TASK-n. Only subagents are recorded, so while you do the work the monitor looks idle. Nothing is blocked; if the owner or the project's CLAUDE.md wants this done here, go on.`;
+const dispatchText = (file) => `You edited a project file yourself ("${quotable(file)}"). In a project with an AgentDesk monitor the main session coordinates: give code, tests, docs, investigations and mockups to a subagent whose description starts with TASK-n. Only subagents are recorded, so while you do the work the monitor looks idle. Nothing is blocked; if the owner or the project's CLAUDE.md wants this done here, go on.`;
 
 // ---- loop guard: what was already said -----------------------------------------------------------------------------------
 const nudgesFile = (config) => path.join(config.stateDir, 'hook-nudges.json');

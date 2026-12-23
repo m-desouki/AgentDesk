@@ -190,7 +190,7 @@ test('stop and restart fail, and say why, when ps is missing or blocked; the ser
         assert.doesNotMatch(out.stderr, /by hand|delete/i, 'a process that only cannot be looked at is not to be stopped');
         if (verb === 'restart') assert.match(out.stderr, /not restarted: the old server is still the one that serves/);
       }
-      assert.match(runScript(project, 'control.js', ['status'], { env: { PATH } }).stdout, /`ps` is not installed|cannot be checked from here: run `status` again outside the command sandbox/);
+      assert.match(runScript(project, 'control.js', ['status'], { env: { PATH } }).stdout, /`ps` is not installed|cannot be checked from here, a command sandbox hides it: `status` in your own terminal shows it/);
     }
     assert.equal(readJson(path.join(project.stateDir, 'run', 'server.json')).pid, before);
   } finally {

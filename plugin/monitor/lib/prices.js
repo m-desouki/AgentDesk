@@ -46,7 +46,7 @@ const LIST_PRICES_PER_MTOK = {
 const PRICE_KEYS = ['input', 'output', 'cacheWrite', 'cacheRead'];
 const PER_MTOK = 1e6;
 
-// The id a transcript names can carry a context-window tag or a snapshot date: claude-sonnet-5-5[1m], claude-haiku-5-5-20261001.
+// The id of an answer can carry a context-window tag or a snapshot date: claude-sonnet-5-5[1m], claude-haiku-5-5-20261001.
 const baseModelId = (model) => String(model || '').replace(/^anthropic\//, '').replace(/\[[^\]]*\]$/, '').replace(/-\d{8}$/, '');
 
 const isPrice = (entry) => Boolean(entry) && typeof entry === 'object' && PRICE_KEYS.every((key) => Number.isFinite(entry[key]) && entry[key] >= 0);

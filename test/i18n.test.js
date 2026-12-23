@@ -80,7 +80,7 @@ test('every key the page and the scripts use is in the dictionary, and every key
   const scripts = pluginFiles.filter((file) => file.endsWith('.js') && !file.endsWith('i18n.js')).map((file) => fs.readFileSync(file, 'utf8')).join('\n');
   for (const match of scripts.matchAll(/(?:translate|plural)\([^,]+, (?:'([\w.]+)'|`([\w.]+)\$\{)/g)) used.add(match[1] || match[2]);
   for (const match of scripts.matchAll(/\btext\('([\w.]+)'/g)) { used.add(`server.janitor.${match[1]}`); used.add(`testName.${match[1]}`); }
-  if (/restored \? 'server\.state\.restored' : 'server\.state\.broken'/.test(scripts)) { used.add('server.state.restored'); used.add('server.state.broken'); }
+  if (/`server\.state\.\$\{outcome\}`/.test(scripts)) for (const outcome of ['restored', 'reset', 'broken']) used.add(`server.state.${outcome}`);
   const prefixes = [...used].filter((key) => key.endsWith('.'));
   const known = (key) => key in en || prefixes.includes(key) || key.startsWith('server.janitor.') || key.startsWith('testName.');
   assert.deepEqual([...used].filter((key) => !known(key)), [], 'used but not in the dictionary');

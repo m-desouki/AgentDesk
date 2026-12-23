@@ -2,6 +2,7 @@
 // No dependencies.
 const OLD_NAMES = {
   AGENTDESK_CONFIG: 'MONITOR_CONFIG',
+  // names a folder nothing reads any more: `usage` says so. The name stays until 2.0.0
   AGENTDESK_TRANSCRIPTS_DIR: 'MONITOR_TRANSCRIPTS_DIR',
   ...Object.fromEntries(['LANE', 'NO_CACHE', 'TIMEOUT_S', 'LOCK_WAIT_S', 'BROWSER_WAIT_S', 'NO_PREFLIGHT', 'LOAD_MAX', 'LOAD_WAIT_S', 'LOAD_POLL_S', 'NO_CAFFEINATE', 'BACKGROUND_QOS']
     .map((name) => [`AGENTDESK_GATE_${name}`, `VERIFY_${name}`])),

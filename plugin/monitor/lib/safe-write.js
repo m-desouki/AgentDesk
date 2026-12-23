@@ -92,8 +92,8 @@ const keepPrevious = (file) => {
 };
 
 // A state file that does not parse: keep a copy (once per broken version) and tell the owner on the feed of that state folder.
-// Returns the copy's path.
-const reportCorrupt = (file, restored) => {
+// outcome: 'restored', 'reset' or 'broken', the ending of the feed line's key. Returns the copy's path.
+const reportCorrupt = (file, outcome) => {
   let stamp = Date.now();
   try { stamp = Math.round(fs.statSync(file).mtimeMs); } catch { /* gone meanwhile */ }
   const copy = `${file}.corrupt-${stamp}`;
@@ -104,7 +104,7 @@ const reportCorrupt = (file, restored) => {
   const name = path.basename(file);
   // required here, not at the top: config.js itself is loaded through this file's users
   const language = require('./config').loadConfigIfPresent()?.language;
-  const text = require('./i18n-safe').translate(language, restored ? 'server.state.restored' : 'server.state.broken', { name, copy: path.basename(copy) });
+  const text = require('./i18n-safe').translate(language, `server.state.${outcome}`, { name, copy: path.basename(copy) });
   try { appendFeedLine(feed, { id: crypto.randomBytes(6).toString('hex'), at: new Date().toISOString(), kind: 'warn', ref: '', text }); } catch { /* the feed is best effort */ }
   return copy;
 };
@@ -119,7 +119,7 @@ const readCurrent = (file, fallback, onCorrupt) => {
   try { return { value: JSON.parse(text), existed: true }; } catch (e) { if (!(e instanceof SyntaxError)) throw e; }
   let previous;
   try { previous = readStateJson(prevFile(file)); } catch { previous = undefined; }
-  const copy = reportCorrupt(file, previous !== undefined);
+  const copy = reportCorrupt(file, previous !== undefined ? 'restored' : onCorrupt === 'reset' ? 'reset' : 'broken');
   if (previous !== undefined) return { value: previous, existed: false };
   if (onCorrupt === 'reset') return { value: empty(), existed: false };
   throw new CorruptStateError(file, copy);
@@ -127,7 +127,7 @@ const readCurrent = (file, fallback, onCorrupt) => {
 
 // read-modify-write under a lock file. mutate(current) may mutate in place or return a new value.
 // options.onCorrupt: 'throw' (default) or 'reset' (for caches and scratch files that may start again from the fallback).
-const updateJson = (file, mutate, fallback = {}, { onCorrupt = 'throw' } = {}) => {
+const updateJson = (file, mutate, fallback = {}, { onCorrupt = 'throw', waitMs } = {}) => {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   return withFileLock(`${file}.lock`, () => {
     const { value: cur, existed } = readCurrent(file, fallback, onCorrupt);
@@ -136,7 +136,7 @@ const updateJson = (file, mutate, fallback = {}, { onCorrupt = 'throw' } = {}) =
     if (existed) keepPrevious(file);
     writeJsonAtomic(file, next);
     return next;
-  }, { what: file });
+  }, { what: file, waitMs });
 };
 
-module.exports = { MAX_LINE, writeJsonAtomic, writeTextAtomic, appendLine, appendFeedLine, updateJson, CorruptStateError };
+module.exports = { MAX_LINE, writeJsonAtomic, writeTextAtomic, appendLine, appendFeedLine, updateJson, reportCorrupt, CorruptStateError };
