@@ -439,7 +439,7 @@ The plugin ships a `coordinator` skill with the general procedure. Your own rule
 
 What the skill already asks of every coordinator, so you need not write it:
 
-- It starts a recorded task by itself once nothing blocks it, a backlog you had before included. To decide each start yourself, write in `CLAUDE.md`: "Do not start recorded tasks until I say so." It does not start an idea (a draft), a task labelled `needs-decision`, or a visual change before you approve a picture of it. A task that waits says what it waits for.
+- It starts a recorded task by itself once nothing blocks it, a backlog you had before included. How many agents work at once, and a pause, are [settings of the page](#how-many-agents-at-once-and-a-pause). To decide each start yourself, write in `CLAUDE.md`: "Do not start recorded tasks until I say so." It does not start an idea (a draft), a task labelled `needs-decision`, or a visual change before you approve a picture of it. A task that waits says what it waits for.
 - A fault it or an agent finds outside the task at hand becomes a backlog task in the same turn, with the evidence, unless an open task covers it; a problem a hand-back names and leaves is filed, joined to a task, or dropped with the reason. It is then fixed like any ready task, high priority first, and at once if it makes the current work wrong. For a fault in AgentDesk itself it points you to the page's report button.
 - It keeps each task's status current, and closes a card once its matter is settled, also when you answered in the chat.
 - It has an agent check a thing before asking you to, and writes cards you can answer without asking back.
@@ -472,9 +472,7 @@ Row 1 holds the identity and the status. Row 2 holds the tabs (Work, Feed, Agent
 | **Live** clock | When the monitor last answered; it stops when the connection is lost | `/api/state` | |
 | **Where** chip | Centred in row 1. Three icons that always keep their place: **lit** (blue) when in use, **dim** when not. **Your machine**, shown as the logo of its system (macOS, Linux, Windows): a gate, tests, a dev server, a headless browser, a simulator or high load. **Cloud**: agents are thinking on the model's servers. **Wifi**: the internet connection, lit when it answers in under 150 ms with nothing lost; amber with a faded outer arc when it is slow or losing packets; red and crossed after 3 failed pings in a row; dim when the check is off or has no answer yet. `"net": false` in the config turns the check off | Process list as the janitor classifies it, `agents.json`; the connection part: a `ping` to 1.1.1.1 every 10 seconds | Tooltip says what is in use and what is not, what runs where, and the latency or how long the connection has been down |
 | **Language** switch | Names the other language: one Arabic letter on an English page, `EN` on an Arabic one, where it is the left-most item of row 1. Its tooltip has the full name. The choice is kept in this browser (`localStorage`); the default is `language` in the config | | Reloads the page in that language |
-| **Report** (speech bubble) | Always there: a problem or a suggestion for the AgentDesk project | [A report about AgentDesk](#a-report-about-agentdesk) | Opens the report window |
-| **Bell** | Desktop notifications, off until you turn them on: a new card waiting on you, a gate that failed, a deploy that finished. The browser asks for permission only when you click the bell. Nothing is shown while the page is in front and focused. `"notifications": false` in the config removes the bell | Kept in this browser | Toggles |
-| **Speaker** | Sound on or off. The page beeps when something new appears | Kept in this browser | Toggles |
+| **Gear** | The settings and the report window, see [The gear](#the-gear). An amber mark on it: the browser blocks the notifications you turned on. A grey mark: the sound is muted. Its tooltip says which | | Opens the menu |
 | **Tabs** | Work, Feed, Agents, at every width. Under 480 px the inactive tabs show only their icon | | Switches the view |
 | **All tasks** | Icon and count of all tasks | Backlog.md task files in the repo and its worktrees | Opens the list; a row opens its details |
 | **Search** (magnifier, or the `/` key) | Finds tasks, decisions and suggestions by id or by words, archived tasks and closed decisions included. Every word has to match; case, diacritics and Arabic letter forms do not matter; a bare number finds the id that ends with it | The state the page already has | A result opens its details |
@@ -488,13 +486,27 @@ If the page gets no answer for a minute, every dot turns grey and the verdict sa
 
 The browser tab's title starts with the number of cards waiting on you, for example `(3) AgentDesk - my-app`, and has no number at 0. It is the hand's count: a card you have clicked leaves the count at once, before the coordinator answers.
 
+### The gear
+
+<img src="images/panel-settings-en.webp" width="480" alt="The gear's menu: work in parallel, pause new tasks, desktop notifications, sound, report a problem">
+
+| Row | What it does | Where it is kept |
+| --- | --- | --- |
+| **Work in parallel** | On or off, and at most 2, 3 or 4 agents at once, see [How many agents at once](#how-many-agents-at-once-and-a-pause) | For this project, by the page's server |
+| **Pause new tasks** | No new task starts until you lift it, see the same section | For this project, by the page's server |
+| **Desktop notifications** | Off until you turn them on: a new card waiting on you, a gate that failed, a deploy that finished. The browser asks for permission only when you turn this on. If the browser blocks them, the row says so and your choice is remembered: they work as soon as you allow them there. Nothing is shown while the page is in front and focused. `"notifications": false` in the config removes the row | In this browser |
+| **Sound** | A beep for a new card that waits on you and for a failed gate | In this browser |
+| **Report a problem** | A problem or a suggestion for the AgentDesk project | Opens the [report window](#a-report-about-agentdesk) |
+
+`Esc`, a click outside or a second click on the gear closes the menu; so does switching to another tab. In a low window it scrolls.
+
 ### Health strip
 
 Six cells in one row, and a seventh after **Agents** while work runs or waits for its next step. Each has an icon, a label and one value. A cell is a button: it jumps to the part of the page that explains it.
 
 | Cell | Value |
 | --- | --- |
-| **Agents** | How many agents are working, as a number (a dash when none). The tooltip names each with its task and model, and says what runs where. Background jobs (a gate, a deploy, a long command or a wait) and unclaimed edits in a worktree are not counted. An agent counts even when another one is on the same task, so the number can be higher than the running rows of Live operations, which also list gates, merges and deploys |
+| **Agents** | How many agents are working and the most that may work at once, such as "2 / 3" (a dash when none works; the second number is 1 when parallel work is off). The tooltip names each with its task and model, and says what runs where. Background jobs (a gate, a deploy, a long command or a wait) and unclaimed edits in a worktree are not counted. An agent counts even when another one is on the same task, so the number can be higher than the running rows of Live operations, which also list gates, merges and deploys |
 | **Ends** | The expected minutes until everything running now is finished, including the steps still ahead. An hourglass when nothing runs and a step waits to start. The tooltip breaks it down and says how sure it is |
 | **Gate** | The running gate as a small gauge, or "last: …" with the last result when none runs |
 | **Deploy** | "In sync with main", or how many merged commits are not in the last recorded deploy |
@@ -538,7 +550,18 @@ It reads Backlog.md tasks. The `priority` field (`high`, `medium`, `low`) and th
 | `hold` | Waits before the merge and the deploy |
 | `mockup`, or `visual` without `mockup-ok` | Waits for an approved mockup: not built |
 
-The coordinator gets the same list from `monitor_status` and decides what to start. The settings are the [`scheduler` keys](REFERENCE.md#scheduler); `"mode": "off"` removes the line. `agentdesk ready-stats` says how well the list matched what really started in the last 14 days.
+The coordinator gets the same list from `monitor_status` and decides what to start. What the list itself does is set by the [`scheduler` keys](REFERENCE.md#scheduler); `"mode": "off"` removes the line. `agentdesk ready-stats` says how well the list matched what really started in the last 14 days.
+
+### How many agents at once, and a pause
+
+Two settings under the gear in the header, for this project, tell the coordinator how much to start. The page's server stores them; Claude reads them with `monitor_status`, and a session that is idle hears of a change through the button watcher.
+
+- **Work in parallel:** on by default, with at most 2, 3 or 4 agents at once (3 unless you change it). The coordinator fills the free places with tasks that suit each other. Tasks that may touch the same files run one after the other. Every working agent counts, reviewers too; background jobs and gates do not. More agents at once use your plan's limits faster. Off means one task after another. After you lower the number the Agents cell can read "3 / 2" for a while: nobody is stopped.
+- **Pause new tasks:** no new task starts until you lift the pause. A task already under way goes on through its review, fixes, gate and merge as usual; only tasks not yet started wait. What you ask for in the chat, or start with a **Start** button, still starts. While it is on, a line above "Ready now" says so and has a button that lifts it.
+
+Neither one approves anything: a task that waits for your decision, or for a picture you have not approved, goes on waiting. While the machine's load is high nothing new starts either. AgentDesk does not enforce any of this: it tells the coordinator, as the rest of the `coordinator` skill does, and your `CLAUDE.md` wins.
+
+The settings are kept in `~/.agentdesk/settings`, not in the project, so a cloned repository cannot bring its own. They belong to the project's folder: a copy in another folder, or a project you move, starts with the defaults. If one cannot be saved (the server was started inside the command sandbox, for example), its row goes back to the saved value, says so and offers to try again.
 
 ### Live operations
 
@@ -625,7 +648,7 @@ The hooks never stop your session when they fail; they write the error to `logs/
 - **Review report** opens a window with the text of the newest error. You can edit it and add what you were doing. **Open in GitHub** opens the project's issue form with the text filled in. Nothing is published until you press Submit there, and the report is public, under your GitHub account.
 - **Ignore** hides the errors shown for 7 days in this browser. An error you reported is hidden the same way.
 
-The window never opens by itself. The speech bubble in the header opens it at any time, for a problem the page did not notice or for a suggestion.
+The window never opens by itself. **Report a problem** under the gear opens it at any time, for a problem the page did not notice or for a suggestion.
 
 Before the text reaches the page, folder paths, the project's name, your user and machine names, addresses and values that look like secrets are replaced with marks such as `<project>`. This works by pattern and can miss something, so read the text before you send it. A text too long for a link is copied instead, for you to paste in the form.
 
@@ -681,7 +704,7 @@ Rules worth knowing:
 - A sub-task (`TASK-12.1`) is a task like any other: its own row, agents, gate (`agentdesk gate TASK-12.1 …`), branch and cards. It neither moves nor finishes its parent.
 - A task file that exists in several worktrees: the main folder's copy counts, and a branch adds only what it changed itself since it was cut. When both changed something, the main folder's status, title and archive win, and ticked criteria and notes of both are shown. Archived or completed in the main folder means gone from the list. A change made only in a worktree shows within about 35 seconds, one in the main folder at once.
 - A task with no branch and no merge is "local": build → review → done, with no gate, merge or deploy.
-- The task branch is found by name: `task-12`, `TASK-12` or `task/TASK-12`. A merge is matched to its task by `(backlog id TASK-n)` in the merge subject, then by the `TASK-n:` prefix of the merged commit. A merge you made by hand with none of these is not guessed at: when all of the task's work is in it, write `Commit: <hash>` on a line of its own in the task's notes (the merge commit or the last commit it brought in, at least 7 characters). Change or remove the line when more work follows or the merge is reverted. A squash or a fast-forward leaves no merge commit, so it cannot be named this way.
+- The task branch is found by name: `task-12`, `TASK-12` or `task/TASK-12`. A merge is matched to its task by `(backlog id TASK-n)` in the merge subject, then by the `TASK-n:` prefix of the merged commit. A merge that names no task counts for the task's branch when it brought in the branch's last commit, unless git's reflog shows that the branch was only created or moved there and has no commit of its own. A merge that was undone with `git revert` and git's own message does not count, until that revert is reverted. A merge you made by hand with none of these is not guessed at: when all of the task's work is in it, write `Commit: <hash>` on a line of its own in the task's notes (the merge commit or the last commit it brought in, at least 7 characters). Change or remove the line when more work follows or the merge is reverted. A squash or a fast-forward leaves no merge commit, so it cannot be named this way.
 - A failure shows on its step in red: a failed agent, a failed gate. The task stays there until someone acts.
 - "Deployed" means "the commit in `deploy.json` contains this merge". AgentDesk never contacts a server.
 
@@ -700,7 +723,7 @@ There are three kinds of cards.
 What happens when you click:
 
 1. The page posts the click to its own server (`POST /api/action`) with a header and a token that changes at every server start. The token reaches the page only as an `HttpOnly`, `SameSite=Strict` cookie set with the page; after a server restart the page fetches the new one by itself and sends the click again.
-2. The server checks it (the card exists and is open, its text is still the text the page showed, no other fresh request for the same card, the note is short) and appends one line to `requests.jsonl` with status `pending`. A defer or restore is applied on the spot and logged as done.
+2. The server checks it (the card exists and is open, its text is still the text the page showed, no other fresh request for the same card, the note is short) and appends one line to `requests.jsonl` with status `pending`. A defer, a restore or a changed setting is applied on the spot and logged as done.
 3. The watcher (`agentdesk watch`, running in the session) sees the new line, asks the server "did you write this?", and prints one line:
    ```
    NEW <request id> <type> <target> <choice> <note as a JSON string>
@@ -712,7 +735,7 @@ What happens when you click:
 5. The coordinator does the work, then closes it: `monitor_request_close` with `done` or `rejected` and a short message, which the page shows on the row.
 6. The card itself closes like this. A **decision** is settled by your click: when you press Approve, Reject or an option, the server sets the decision's Backlog status at once (`accepted` or `rejected`), with the option you took: `status: 'accepted: A small SVG helper'`. (Backlog.md 2 takes no words after the status: there the status is `accepted`, and the option goes into the decision's empty "Decision" section, or below the text it has.) So the answer stays in `backlog/decisions/` when `.monitor` is deleted. The rest of the decision's text is not touched, and your own note is not written there. The card leaves the list right away. If you answer in the chat instead, the coordinator sets it with `backlog decision edit decision-N -s "accepted: <option>"` (Backlog.md 2: `-s accepted --decision "<option>"`). A **step** is closed by your click too: Done or Skip sets the card's status to `done` or `skipped` (with `closedBy: owner`) at once, and the coordinator's `monitor_user_action_done` afterwards leaves a `skipped` card as it is. "Coordinator does it" leaves the card open. A step whose task is Done or archived wears a quiet «Task finished» tag, and one open for 7 days wears «Old — review it»; both are hints for the coordinator, the card still shows and still counts. A **suggestion** leaves the list when `monitor_suggestion_start` turns its draft into a task.
 
-Click types: `start_task`, `to_decision`, `cancel_task`, `defer_task`, `undefer_task`, `decide`, `note`, `defer_decision`, `undefer_decision`, `user_done`, `delegate_step`, `skip_step`, `defer_user_action`, `undefer_user_action`, `accept_suggestion`, `dismiss_suggestion`, `defer_suggestion`, `undefer_suggestion`.
+Click types: `start_task`, `to_decision`, `cancel_task`, `defer_task`, `undefer_task`, `decide`, `note`, `defer_decision`, `undefer_decision`, `user_done`, `delegate_step`, `skip_step`, `defer_user_action`, `undefer_user_action`, `accept_suggestion`, `dismiss_suggestion`, `defer_suggestion`, `undefer_suggestion`, and for the page's settings `set_parallel` (`on`, `off`), `set_agents` (`2`, `3`, `4`) and `set_pause` (`on`, `off`).
 
 If you never click and answer in the chat instead, that works too: the coordinator closes the card the same way.
 
@@ -909,7 +932,7 @@ rm -rf ~/tools/agentdesk                                    # the clone, if you 
 
 Do not run it while another project still uses AgentDesk, not even with `--scope local`: Claude Code then uninstalls the plugin from every project, while their settings still say it is enabled and their monitors go on running.
 
-Also remove the `.monitor/` line from `.gitignore`, any AgentDesk permission rules (`mcp__plugin_agentdesk_monitor__…`, and the `Bash(…)` rule that ends in `watch --once`) from the project's settings, the `agentdesk` entry under `extraKnownMarketplaces` from `.claude/settings.local.json`, the monitor's entry from `.claude/launch.json`, the `agentdesk` function from your shell's start file, and the AgentDesk lines from your `CLAUDE.md`. The `backlog/` folder and `AGENTS.md` belong to Backlog.md and stay. Outside the project folder AgentDesk writes only `~/.agentdesk`, and only if you ever [bound a session](#one-session-for-another-projects-monitor) to another monitor: delete it too when no project uses AgentDesk any more. Claude Code keeps its own copies of the plugin and the marketplace under its config folder, and makes an empty data folder there, `plugins/data/agentdesk-agentdesk`, that AgentDesk does not use: delete it if it is left.
+Also remove the `.monitor/` line from `.gitignore`, any AgentDesk permission rules (`mcp__plugin_agentdesk_monitor__…`, and the `Bash(…)` rule that ends in `watch --once`) from the project's settings, the `agentdesk` entry under `extraKnownMarketplaces` from `.claude/settings.local.json`, the monitor's entry from `.claude/launch.json`, the `agentdesk` function from your shell's start file, and the AgentDesk lines from your `CLAUDE.md`. The `backlog/` folder and `AGENTS.md` belong to Backlog.md and stay. Outside the project folder AgentDesk writes only `~/.agentdesk`, and only if you ever [bound a session](#one-session-for-another-projects-monitor) to another monitor or changed [parallel work or the pause](#how-many-agents-at-once-and-a-pause) on the page: delete it too when no project uses AgentDesk any more. Claude Code keeps its own copies of the plugin and the marketplace under its config folder, and makes an empty data folder there, `plugins/data/agentdesk-agentdesk`, that AgentDesk does not use: delete it if it is left.
 
 ### One session for another project's monitor
 
@@ -929,7 +952,7 @@ A session uses the monitor of the folder it is open in. When its work belongs to
 
 - **Not a security boundary.** Any program running as you can change the state files or produce a click. Keep irreversible or costly actions behind your typed consent in the chat.
 - **One user, one machine.** The server listens on `127.0.0.1` only. There is no login and no remote access, on purpose.
-- **The watcher ends after each batch.** `agentdesk watch --once` exits once it has printed a batch of clicks; the coordinator runs it again. Clicks in between are printed as `OPEN` by the next one. (Run under the Monitor tool, a watcher is stopped after 30 minutes at most: do not use that tool for it.)
+- **The watcher ends after each batch.** `agentdesk watch --once` exits once it has printed a batch of clicks or a changed setting; the coordinator runs it again. Clicks in between are printed as `OPEN` by the next one. (Run under the Monitor tool, a watcher is stopped after 30 minutes at most: do not use that tool for it.)
 - **Hooks miss cancels.** See [section 9](#9-hooks-what-fires-when).
 - **Two lanes.** The page draws a fast and a full lane, no more.
 - **Live test view** reads Node's test runner, Vitest and pytest summaries (0.2.1).
@@ -977,7 +1000,7 @@ Problems met in real use, with their fixes, are in [KNOWN-ISSUES.md](KNOWN-ISSUE
 
 **How do I get the light page?** There is no switch. The page follows the Claude desktop app's Theme setting when it is open in the app's browser pane, and the system's light or dark setting in an ordinary browser.
 
-**I turned the bell on and get no notifications.** They are shown only while the page is not in front and focused. If the bell's tooltip says the browser blocks them, allow notifications for `127.0.0.1` in the browser's settings.
+**I turned notifications on and get none.** They are shown only while the page is not in front and focused. If the gear has an amber mark, the browser blocks them: allow notifications for `127.0.0.1` in the browser's settings. You do not have to turn them on again.
 
 **How do I change the language?** The switch in the header, per browser. The default for everyone, and the language of lines the janitor writes into the feed, is `language` in the config (`ar` or `en`).
 

@@ -337,7 +337,7 @@ const openWindow = ({ long = false, ok = true } = {}) => {
   const code = `${between('/* diagnostics:begin */', '/* diagnostics:end */')}
     ${html.slice(html.indexOf('let reportOpen = false;'), html.indexOf('// The sound. It plays for two things only:'))}`;
   vm.runInNewContext(code, {
-    $, tx: (key) => key, showToast: (text) => toasts.push(text), lastState: null, LANG: 'en', pageErrors: [], drawerId: null, schedOpen: false, setDock() {}, problemText: () => '', problemsNow: () => [], quietProblems() {}, getComputedStyle: () => ({ colorScheme: 'light' }),
+    $, tx: (key) => key, showToast: (text) => toasts.push(text), lastState: null, LANG: 'en', pageErrors: [], drawerId: null, schedOpen: false, setDock() {}, setGear() {}, problemText: () => '', problemsNow: () => [], quietProblems() {}, getComputedStyle: () => ({ colorScheme: 'light' }),
     buildReport: () => ({ url: 'link', text: 'REPORT', long, missing: '' }), window: { innerWidth: 570 },
     navigator: { userAgent: 'Chrome/159.0', clipboard: { writeText: async (text) => { copied.push(text); } } }, document: { documentElement: {}, querySelectorAll: () => [], addEventListener() {}, contains: () => false },
     fetch: async () => ({ ok, status: 500, json: async () => ({ text: `${PAGE_LINE}\n${PAGE_ERRORS_LINE}` }) }),

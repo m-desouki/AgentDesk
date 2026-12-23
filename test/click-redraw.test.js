@@ -5,11 +5,9 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
-const { spawn } = require('child_process');
 const { tmpDir, waitFor } = require('./helpers');
+const { CHROME, startChrome } = require('./support/chrome');
 
-const CHROME = [process.env.CHROME_PATH, '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser']
-  .find((file) => file && fs.existsSync(file));
 const html = fs.readFileSync(path.join(__dirname, '..', 'plugin', 'monitor', 'index.html'), 'utf8');
 const setHtmlCode = html.slice(html.indexOf('const drawnHtml = new Map();'), html.indexOf('// The health strip is patched cell by cell'));
 
@@ -38,7 +36,7 @@ test('a press across a redraw is exactly one click with setHtml (and none with a
     redraw();
   </script>`);
   const profile = path.join(dir, 'profile');
-  const chrome = spawn(CHROME, ['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', `--user-data-dir=${profile}`, '--remote-debugging-port=0', 'about:blank'], { stdio: 'ignore' });
+  const chrome = startChrome(profile);
   t.after(async () => { const exited = new Promise((resolve) => chrome.once('exit', resolve)); chrome.kill('SIGKILL'); await exited; fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
   const portFile = path.join(profile, 'DevToolsActivePort');
   const port = await waitFor(() => { try { return fs.readFileSync(portFile, 'utf8').split('\n')[0].trim() || null; } catch { return null; } }, { what: 'Chrome to start', timeoutMs: 30000 });

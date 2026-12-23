@@ -124,7 +124,7 @@ const TOOLS = [
     name: 'monitor_status',
     title: 'Monitor status',
     annotations: ADDS, // not READS: asking for the list «Ready now» is noted in ready-log.jsonl, and the old-version note in hook-nudges.json
-    description: 'Shows the state of this project\'s monitor: the project, the page\'s URL, the state folder, the agents at work, the owner\'s open requests (openRequests) and those picked long ago and still open (staleRequests: their work may be finished already). `next` is the list «Ready now»: ready (what can start now, best first), waiting (and on what), idleOver6h, and room (heavy agents, load, MAIN gate); it is a suggestion. Applies when the state of the work or the next task to start is in question. Takes no arguments.',
+    description: 'Shows the state of this project\'s monitor: the project, the page\'s URL, the state folder, the agents at work, the owner\'s open requests (openRequests) and those picked long ago and still open (staleRequests: their work may be finished already). `next` is the list «Ready now»: ready (what can start now, best first), waiting (and on what), idleOver6h, and room (agents, load, MAIN gate); it is a suggestion. In room, `agents` is how many agents work of how many the owner wants at once (background jobs and gates are left out), and `paused: true` means that tasks not yet started wait, while a task under way goes on through its review, fixes, gate and merge; the owner sets both on the page. Applies when the state of the work or the next task to start is in question. Takes no arguments.',
     inputSchema: { type: 'object', properties: {} },
     run: () => {
       const config = projectConfig();

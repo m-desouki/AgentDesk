@@ -48,7 +48,13 @@ const watcherStatus = (stateDir, now = Date.now()) => {
   return { alive: ageMs <= ALIVE_WITHIN_MS, ageMs, pid: record.pid, exited: false, graceLeftMs: 0 };
 };
 
+// Until when a watcher looked (ms): its normal end, else its last heartbeat. null without a record.
+const lastSeenAt = (stateDir) => {
+  const record = readRecord(stateDir);
+  return Date.parse(record?.exitedAt || record?.at || '') || null;
+};
+
 // Should the coordinator be told to arm a watcher? Not while one runs, nor in the grace after one ended normally.
 const watcherMissing = (status) => !status.alive && !(status.graceLeftMs > 0);
 
-module.exports = { heartbeatFile, beat, clear, markExited, watcherStatus, watcherMissing, HEARTBEAT_EVERY_MS, ALIVE_WITHIN_MS, EXIT_GRACE_MS };
+module.exports = { heartbeatFile, beat, clear, markExited, watcherStatus, watcherMissing, lastSeenAt, HEARTBEAT_EVERY_MS, ALIVE_WITHIN_MS, EXIT_GRACE_MS };

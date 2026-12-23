@@ -321,7 +321,7 @@ test('monitor_status gives the coordinator the list and logs the read, without t
   const { next } = await status(project);
   assert.deepEqual(next.ready, ['TASK-1: build, high priority, 1 waiting on it']);
   assert.deepEqual(next.waiting, ['TASK-2: build waits on TASK-1']);
-  assert.deepEqual(Object.keys(next.room), ['heavyAgents', 'load', 'mainGate']);
+  assert.deepEqual(Object.keys(next.room), ['agents', 'heavyAgents', 'load', 'mainGate']);
   const log = fs.readFileSync(path.join(project.stateDir, LOG_FILE), 'utf8');
   assert.deepEqual(readLog(project.stateDir).map((e) => (e.read ? 'read' : e.ready.join())), ['TASK-1:start-build', 'read']);
   assert.equal(/Secret/.test(log), false);
@@ -353,7 +353,7 @@ test('mode off: no list and no log, the expected finish is still there', async (
   const { project, base } = await startServer(t, { scheduler: { mode: 'off' } });
   const list = await (await fetch(`${base}/api/schedule`)).json();
   assert.deepEqual([list.status, list.ready, list.room, list.eta.idle], ['off', [], undefined, true]);
-  assert.deepEqual(Object.keys(await (await fetch(`${base}/api/schedule/next`)).json()), ['off']);
+  assert.deepEqual(Object.keys(await (await fetch(`${base}/api/schedule/next`)).json()), ['off', 'room'], 'how many agents may work is said without the list too');
   assert.equal(fs.existsSync(path.join(project.stateDir, LOG_FILE)), false);
 });
 

@@ -7,7 +7,7 @@
 // <home> is ~/.agentdesk of the account that runs, never a place in a project: a cloned repository must not be able to point a session
 // at another monitor. For the same reason $HOME is not asked, a file another user could have written is refused, and AGENTDESK_HOME
 // (tests, unusual setups) counts only as a full path outside the project and the repository it is in.
-// Nothing is written until the first `bind`. No dependencies.
+// None of it is written until the first `bind`. (<home>/settings is not about sessions: lib/work-settings.js.) No dependencies.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -18,6 +18,7 @@ const SESSION_ID = /^[\w-]{1,128}$/;
 const MAX_EARLIER = 5;
 const DAY_MS = 24 * 3600 * 1000;
 const KEEP_UNUSED_MS = 90 * DAY_MS;
+const MAX_RECORD_BYTES = 64 * 1024;
 
 const realPath = (target) => { try { return fs.realpathSync.native(target); } catch { return path.resolve(target); } };
 const isInside = (folder, target) => target === folder || target.startsWith(`${folder}${path.sep}`);
@@ -61,6 +62,7 @@ const readOwn = (file) => {
   try {
     const stat = fs.fstatSync(fd);
     if (!stat.isFile() || !onlyOurs(stat) || !onlyOurs(fs.statSync(path.dirname(file)))) throw new BindingError('another user could have written it');
+    if (stat.size > MAX_RECORD_BYTES) throw new BindingError('it is too large');
     const value = JSON.parse(fs.readFileSync(fd, 'utf8'));
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new BindingError('it is not a JSON object');
     return value;
@@ -121,7 +123,7 @@ const noteProcess = (pid, session, env = process.env, { create = false } = {}) =
   if (!validPid(pid) || !SESSION_ID.test(session || '')) return '';
   const file = processFile(pid, env);
   try {
-    if (!create && !fs.existsSync(homeOf(env))) return '';
+    if (!create && !fs.existsSync(path.join(homeOf(env), 'sessions'))) return '';
     let before = null;
     try { before = readOwn(file); } catch { /* replaced */ }
     if (before && before.session === session) return '';
@@ -169,4 +171,4 @@ const boundSessions = (env = process.env) => {
 // project, whatever the session that started it is bound to, now or later.
 const withoutSession = (env = process.env) => { const { CLAUDE_CODE_SESSION_ID: _session, ...rest } = env; return rest; };
 
-module.exports = { keepRecords, bindingUnknown, BindingError, homeOf, sessionFile, sessionIdIn, readBinding, writeBinding, noteFolder, noteProcess, boundSessions, sessionOfServer, withoutSession };
+module.exports = { readOwn, writeOwn, keepRecords, bindingUnknown, BindingError, homeOf, sessionFile, sessionIdIn, readBinding, writeBinding, noteFolder, noteProcess, boundSessions, sessionOfServer, withoutSession };

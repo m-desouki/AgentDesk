@@ -67,6 +67,9 @@ const LOOKED_AT = {
     "'rev-list', '--count', `${main}..${row.tip}`",
     "'--literal-pathspecs', 'log', '-1', '--format=%cs', '--', file",
     "'log', '--first-parent', '--merges', '-n', String(MAX_MERGES), '--format=%H%x09%P%x09%cI%x09%s', main, '--'",
+    "'log', main, '--topo-order', '-E', '--grep=^This reverts commit ', '--format=%H%x1f%B%x1e', '--'",
+    "'reflog', 'show', '--format=%H%x1f%gs', `refs/heads/${branch}`, '--'",
+    "'for-each-ref', '--format=%(upstream:short)', `refs/heads/${branch}`",
     "'rev-list', '--count', main",
   ],
   'monitor/lib/task-bases.js': [
@@ -75,12 +78,15 @@ const LOOKED_AT = {
   ],
   'monitor/server.js': [
     "'branch', '--merged', MAIN_BRANCH, '--format=%(refname:short)'",
+    "'log', sha, '--topo-order', '-E', '--grep=^This reverts commit ', '--format=%H%x1f%B%x1e', '--'",
     "'rev-parse', MAIN_BRANCH",
     "'log', MAIN_BRANCH, '--first-parent', '--merges', '--format=%H%x1f%s%x1f%P%x1f%cI'",
     "'log', '--no-walk=unsorted', '--format=%H%x1f%s', ...tips.slice(i, i + 200)",
+    "'rev-parse', '--verify', '--quiet', `${name}^{commit}`",
+    "'reflog', 'show', '--format=%H%x1f%gs', `refs/heads/${branch}`, '--'",
+    "'for-each-ref', '--format=%(upstream:short)', `refs/heads/${branch}`",
     "'log', `${MAIN_BRANCH}..${tip}`, '--no-merges', '--format=%s'",
     "'rev-parse', MAIN_BRANCH",
-    "'rev-parse', '--verify', '--quiet', `${deployedCommit}^{commit}`",
     "'rev-list', '--first-parent', `${deployed}..${MAIN_BRANCH}`",
     "'rev-list', deployed",
     "'rev-parse', '--short', MAIN_BRANCH",
@@ -93,7 +99,7 @@ const gitCallValues = () => {
   for (const file of files.sort()) {
     for (const line of fs.readFileSync(path.join(PLUGIN_DIR, file), 'utf8').split('\n')) {
       if (/^\s*\/\//.test(line)) continue;
-      for (const [, list] of line.matchAll(/\b(?:git|gitOk|gitSays|run)\((?:[\w.]+,\s*)?\[([^\]]*)\]/g)) {
+      for (const [, list] of line.matchAll(/\b(?:git|gitOk|gitRun|gitSays|run)\((?:[\w.]+,\s*)?\[([^\]]*)\]/g)) {
         if (/[A-Za-z_`]/.test(list.replace(/'[^']*'/g, ''))) (found[file.split(path.sep).join('/')] ||= []).push(list);
       }
     }

@@ -277,13 +277,13 @@ test('desktop notifications: a new waiting card, a failed gate and a finished de
   assert.deepEqual(kinds(newNotifications(look([]), look([], [], '', ''))), [], 'no deploy record is not a deploy');
 
   const script = scriptOf(html);
-  // permission is asked only inside the bell's click handler, the choice is stored through the guarded store, and nothing is shown while the page is in front
+  // permission is asked only inside the switch's click handler, the choice is stored through the guarded store, and nothing is shown while the page is in front
   assert.equal((script.match(/Notification\.requestPermission\(/g) || []).length, 1);
   assert.match(script, /\$\('notify'\)\.onclick = async \(\) => \{[\s\S]{0,260}Notification\.requestPermission\(\)/);
-  assert.match(script, /store\.set\(NOTIFY_KEY, notifyOn \? 'on' : 'off'\);/);
-  assert.match(script, /if \(!notifyOn \|\| !notifyAllowed \|\| pageInFront\(\) \|\| Notification\.permission !== 'granted'\) return;/);
+  assert.match(script, /store\.set\(NOTIFY_KEY, notifyWish \? 'on' : 'off'\);/, 'what is kept is the wish');
+  assert.match(script, /if \(!notifyOn\(\) \|\| !notifyAllowed \|\| pageInFront\(\) \|\| Notification\.permission !== 'granted'\) return;/);
   assert.match(script, /const pageInFront = \(\) => document\.visibilityState === 'visible' && document\.hasFocus\(\);/);
-  assert.match(script, /notifyAllowed = s\.notifications !== false;/, 'the project config can remove the bell');
+  assert.match(script, /notifyAllowed = s\.notifications !== false;/, 'the project config can remove the row');
 });
 
 test('search: by id or by words, every word must match, archived and closed items included, Arabic letter forms folded', () => {
@@ -940,8 +940,8 @@ test('the agents cell: the number of working agents, a dash for none, and every 
   const script = scriptOf(html);
   assert.match(script, /const thinkingAgents = workingAgents\(s\.workers\)\.length;/, 'the "where" pill counts the same agents as the cell');
   const cell = script.slice(script.indexOf('const working = workingAgents('), script.indexOf('const running = gates?.running'));
-  assert.match(cell, /working\.length \? num\(working\.length\) : DASH/, 'a number in the style of the other cells; a dash for zero');
-  assert.match(cell, /\.\.\.named, tx\('ops\.agentsTip'\)\]\.join\('\\n'\)/, 'the tooltip has one line per agent');
+  assert.match(cell, /working\.length \? `\$\{num\(working\.length\)\}\$\{limitText \? `<span class=\"of\">\/ \$\{num\(agentLimit\(work\)\)\}<\/span>` : ''\}` : DASH/, 'a number in the style of the other cells, with the limit after it; a dash for zero');
+  assert.match(cell, /\.\.\.named, limitText, tx\('ops\.agentsTip'\)\]\.filter\(Boolean\)\.join\('\\n'\)/, 'the tooltip has one line per agent, and the limit');
   assert.match(cell, /\$\{agentsCount\}: \$\{named\.join\(tx\('list\.sep'\)\)\}/, 'the screen-reader label names them too');
   assert.doesNotMatch(html, /\.adots|\.gdot/, 'no row of marks that could be cut');
   assert.ok(html.includes('.mlegend .mdot { -webkit-mask: none; mask: none; width: 10px; height: 3px; border-radius: 2px; }'), 'the legend key is a small dash');
@@ -1498,7 +1498,7 @@ test('drafts of answers, notes and reasons survive a reload in sessionStorage as
   const blocked = draftsHarness(broken, draftState());
   assert.doesNotThrow(() => blocked.setDraft(blocked.drafts, 'cf-login', 'y'));
   assert.equal(blocked.hasDrafts(), true, 'without storage the drafts still live in the page');
-  assert.match(scriptOf(html), /!dockOpen && !hasDrafts\(\) && !sending\.size/);
+  assert.match(scriptOf(html), /!dockOpen && !gearOpen && !hasDrafts\(\) && !sending\.size/);
   assert.match(scriptOf(html), /settleUnsure\(raw\); pruneDrafts\(raw\);/, 'pruned on every new state');
 });
 
@@ -1750,7 +1750,7 @@ const tickHarness = ({ renderThrows = false, fetchFails = false } = {}) => {
     fetch: async () => { if (fetchFails) throw new Error('connection refused'); return { ok: true, headers: { get: () => '' }, json: async () => ({ rev: 'r1', machine: {} }) }; },
     render: () => { if (renderThrows) throw new Error('drawing failed'); },
     renderMachine() {}, showFreshness() {}, schedulePoll() {}, hasDrafts: () => false, sending: new Set(),
-    drawerId: null, schedOpen: false, dockOpen: false, document: { querySelector: () => null }, location: { reload() {} },
+    drawerId: null, schedOpen: false, dockOpen: false, gearOpen: false, document: { querySelector: () => null }, location: { reload() {} },
     lastState: null, rawState: null, actionToken: '',
   };
   vm.createContext(ctx);

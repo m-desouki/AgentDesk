@@ -215,7 +215,7 @@ Click or type, and the session receives it and carries on.
 
 All the rules are on the [janitor page](docs/JANITOR.md).
 
-**What it does not do.** It does not start agents, merge or deploy by itself: your Claude session does. After `/agentdesk:start`, or once Claude loads the plugin's coordinator skill, that session starts recorded tasks that nothing blocks without asking each time, which uses tokens; to decide each start yourself, write in your `CLAUDE.md`: "Do not start recorded tasks until I say so." It also does not record every tool call; for full traces, use an observability tool beside it.
+**What it does not do.** It does not start agents, merge or deploy by itself: your Claude session does. After `/agentdesk:start`, or once Claude loads the plugin's coordinator skill, that session starts recorded tasks that nothing blocks without asking each time, which uses tokens. On the page you set how many agents work at once (up to 3 unless you change it), or [pause new tasks](docs/GUIDE.md#how-many-agents-at-once-and-a-pause); to decide each start yourself, write in your `CLAUDE.md`: "Do not start recorded tasks until I say so." It also does not record every tool call; for full traces, use an observability tool beside it.
 
 ## How it works
 
@@ -302,7 +302,7 @@ What changed is in the [changelog](CHANGELOG.md). To remove it, see [Uninstallin
 | Update from 0.2.x, or from the old name dockstrator | [Migration](MIGRATION.md#from-02x-to-100) |
 | Try the demo or change the code | [Contributing](CONTRIBUTING.md) |
 
-Found a problem or have an idea? Use the speech-bubble button at the top of the page, or [open an issue](https://github.com/m-desouki/AgentDesk/issues/new/choose).
+Found a problem or have an idea? Use **Report a problem** under the gear at the top of the page, or [open an issue](https://github.com/m-desouki/AgentDesk/issues/new/choose).
 
 ## Licence
 

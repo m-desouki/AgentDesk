@@ -14,6 +14,9 @@ const alsoTasksOf = (row) => {
 };
 const tasksOf = (row) => [idOf(row && row.task), ...alsoTasksOf(row)].filter(Boolean);
 const worksOn = (row, id) => tasksOf(row).includes(idOf(id));
+// Whether an agent's name ("exec-task-1.2-page") holds the number of the task: TASK-1 is not in the name of TASK-1.2's agent. The numbers are
+// read from the name and compared as text, so the id is never part of a pattern.
+const namesTask = (name, id) => TASK_ID.test(id) && [...String(name).matchAll(/task-?(\d+(?:\.\d+)*)/gi)].some(([, number]) => `TASK-${number}` === id);
 
 // The further tasks a description gives the run, after the first id in it. Bound only when the words say so:
 //   "TASK-1 and TASK-2 ...", "TASK-1, TASK-2: ..."      ids joined straight to one that is bound;
@@ -89,4 +92,4 @@ const liveView = (agents, { isDone = () => false, isGone } = {}) => Object.fromE
   return [key, { ...row, task: open[0], alsoTasks: tasksOf(row).filter((id) => id !== open[0]) }];
 }));
 
-module.exports = { tasksOf, alsoTasksOf, worksOn, alsoTasksIn, taskGivenIn, rowOfAgent, liveView };
+module.exports = { tasksOf, alsoTasksOf, worksOn, namesTask, alsoTasksIn, taskGivenIn, rowOfAgent, liveView };

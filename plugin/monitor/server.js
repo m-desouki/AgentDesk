@@ -16,12 +16,13 @@ const { waitsOf, waitFieldsOf, taskRefOf, taskRefs, saysNone } = require('./lib/
 const { watchTree } = require('./lib/watch-tree');
 const { pidSpace } = require('./lib/file-lock');
 const { movesTask, stageRuns, stageFromRuns, saidWaitOf } = require('./lib/task-stage');
-const { tasksOf, alsoTasksOf, liveView } = require('./lib/agent-tasks');
+const { tasksOf, alsoTasksOf, namesTask, liveView } = require('./lib/agent-tasks');
 const { addRequest, closeRequest, archiveClosedRequests } = require('./lib/requests');
 const { isStaleRequest } = require('./lib/open-requests');
 const { settledByOwner, suggestionSettled, askedByDecision, ownerWaiting } = require('./lib/owner-wait');
 const { spentCheck, deferredIds } = require('./lib/card-visibility');
 const { plainCommand } = require('./lib/plain-command');
+const { isSettingType, changeOf, readWorkSettings, changeWorkSettings, countAgents } = require('./lib/work-settings');
 const { shownPath } = require('./lib/cli-command');
 const { named } = require('./lib/plain-name');
 const { drawnTaskIds, remainingTasks } = require('./lib/remaining');
@@ -57,6 +58,8 @@ const { parseFrontmatter } = require('./lib/frontmatter');
 const { isReadableFile, isInFolder, readFolderFile } = require('./lib/project-file');
 const { isRefused, maxBytesOf, openStateFile, readStateJson, readStateJsonOr, readStateText, sayRefused } = require('./lib/state-file');
 const { taskRefsOf, mergedBranchOf, taskBranchOf, taskMergeOf, claimMerges } = require('./lib/task-refs');
+const { isPutOnTip, undoneBy } = require('./lib/merge-proof');
+const { createRevertLookup } = require('./lib/revert-lookup');
 const { issuedCopy, loadIssued, pruneIssued, saveLedger } = require('./lib/issued-ledger');
 const { createClientClicks } = require('./lib/client-clicks');
 const { readProblems, aboutThisInstall } = require('./lib/problem-report');
@@ -724,11 +727,17 @@ const ensureDeployFile = () => {
 // Branch names and backlog ids can differ (a branch named task/TASK-n can hold backlog TASK-m). The backlog id of a merge is,
 // in order: "(backlog id TASK-n)" in the merge subject, the "TASK-n:" prefix of the merged branch tip, the subject's id.
 const TASK_IN = /TASK-\d+(?:\.\d+)*/i;
-let mergesCache = { head: '', value: [] };
+const reverts = createRevertLookup({ readLog: (sha) => gitRun(PROJECT, ['log', sha, '--topo-order', '-E', '--grep=^This reverts commit ', '--format=%H%x1f%B%x1e', '--']) });
+const withReverts = (rows, isUndone) => rows.map((m) => ({ ...m, undone: isUndone(m.sha) || isUndone(m.tip) }));
+let mergesCache = { head: '', value: [] }; // without the reverts, which have a cache of their own
 const mainMerges = async () => {
   const head = await git(PROJECT, ['rev-parse', MAIN_BRANCH]);
   if (!head) return [];
-  if (mergesCache.head === head) return mergesCache.value;
+  if (mergesCache.head !== head) mergesCache = { head, value: await readMainMerges() };
+  const { value } = mergesCache;
+  return value.length ? withReverts(value, await reverts.of(head)) : value;
+};
+const readMainMerges = async () => {
   const rows = (await git(PROJECT, ['log', MAIN_BRANCH, '--first-parent', '--merges', '--format=%H%x1f%s%x1f%P%x1f%cI'])).split('\n').filter(Boolean)
     .map((l) => { const [sha, subject, parents, date] = l.split('\x1f'); return { sha, subject, tip: (parents || '').split(' ')[1] || '', date: date || '' }; });
   const tipSubjects = new Map();
@@ -737,14 +746,49 @@ const mainMerges = async () => {
     (await git(PROJECT, ['log', '--no-walk=unsorted', '--format=%H%x1f%s', ...tips.slice(i, i + 200)])).split('\n').filter(Boolean)
       .forEach((l) => { const [sha, s] = l.split('\x1f'); tipSubjects.set(sha, s); });
   }
-  const value = rows.map((r) => {
+  return rows.map((r) => {
     const annotated = r.subject.match(/backlog id (TASK-\d+(?:\.\d+)*)/i);
     const fromTip = (tipSubjects.get(r.tip) || '').match(/^(TASK-\d+(?:\.\d+)*)\b/i);
     const branchId = (r.subject.match(/^Merge (?:task\/)?(TASK-\d+(?:\.\d+)*)/i) || [])[1] || (mergedBranchOf(r.subject).match(/\bTASK-\d+(?:\.\d+)*\b/i) || [])[0] || '';
     const backlogId = (annotated?.[1] || fromTip?.[1] || branchId || '').toUpperCase();
     return { ...r, branchId: branchId.toUpperCase(), backlogId, annotated: !!annotated };
   });
-  mergesCache = { head, value };
+};
+
+// A commit that a file names, as its full hash, or '' (no hash, or git does not know it). Kept once found; that git
+// does not know it is kept for a minute (a fetch can bring it).
+const UNKNOWN_SHA_MS = 60 * 1000;
+const fullShas = new Map(); // name -> { sha, until }
+const fullShaOf = async (commit) => {
+  const name = String(commit || '').toLowerCase();
+  if (!/^[0-9a-f]{4,40}$/.test(name)) return '';
+  const kept = fullShas.get(name);
+  if (kept && Date.now() < kept.until) return kept.sha;
+  const sha = await git(PROJECT, ['rev-parse', '--verify', '--quiet', `${name}^{commit}`]);
+  if (fullShas.size > 100) fullShas.clear();
+  fullShas.set(name, { sha, until: sha ? Infinity : Date.now() + UNKNOWN_SHA_MS });
+  return sha;
+};
+
+// The same merges as they stood in a deployed commit: a revert that came after it took nothing off what was deployed.
+const mergesAt = async (commit) => {
+  const rows = await mainMerges();
+  const sha = rows.length ? await fullShaOf(commit) : '';
+  return withReverts(rows, sha ? await reverts.of(sha) : undoneBy(''));
+};
+
+// Was a branch only put on its tip, which a merge on main then brought in (lib/merge-proof.js)? Asked only for such a branch of an open
+// task, and once per tip.
+const putOnTipCache = new Map();
+const branchPutOnTip = async (branch, tip) => {
+  const key = `${branch}|${tip}`;
+  if (putOnTipCache.has(key)) return putOnTipCache.get(key);
+  const { ok, out: reflog } = await gitRun(PROJECT, ['reflog', 'show', '--format=%H%x1f%gs', `refs/heads/${branch}`, '--']);
+  if (!ok) return false; // git did not answer: asked again at the next build
+  const upstream = /\x1fpull\b/.test(reflog) ? await git(PROJECT, ['for-each-ref', '--format=%(upstream:short)', `refs/heads/${branch}`]) : '';
+  const value = isPutOnTip({ reflog, branch, tip, main: MAIN_BRANCH, upstreamOf: () => upstream.trim() });
+  if (putOnTipCache.size > 500) putOnTipCache.clear();
+  putOnTipCache.set(key, value);
   return value;
 };
 
@@ -774,22 +818,30 @@ const computePending = async (doneTasks, deployedCommit, titleOf, allTasks = [])
   if (!head) return none;
   const ids = doneTasks.map((t) => t.id).sort().join(',');
   const refs = allTasks.filter((t) => t.refCommit).map((t) => `${t.id}:${t.refCommit}:${t.created_date}`).sort().join(',');
-  const key = `${head}|${deployedCommit}|${ids}|${refs}`;
+  const deployed = await fullShaOf(deployedCommit);
+  if (deployed) await mergesAt(deployed); // before the key: a search for reverts that failed earlier may have its answer now
+  const key = `${head}|${deployed || deployedCommit}|${ids}|${refs}|${reverts.generation()}`;
   if (pendingCache.key === key) return pendingCache.value;
-  const deployed = await git(PROJECT, ['rev-parse', '--verify', '--quiet', `${deployedCommit}^{commit}`]);
   const value = [];
   const states = {};
   if (deployed) {
     const notLive = new Set((await git(PROJECT, ['rev-list', '--first-parent', `${deployed}..${MAIN_BRANCH}`])).split('\n').filter(Boolean));
     const merges = claimMerges(await mainMerges(), allTasks);
+    const mergesLive = claimMerges(await mergesAt(deployed), allTasks);
+    const offLive = new Set(mergesLive.filter((m) => m.undone).map((m) => m.sha)); // reverted in what is deployed
+    const isWaiting = (m) => notLive.has(m.sha) || (offLive.has(m.sha) && !m.undone);
     for (const m of merges) {
-      if (!notLive.has(m.sha)) continue;
+      if (!isWaiting(m)) continue;
       value.push({ id: m.backlogId, title: titleOf(m.backlogId) || m.subject, commit: m.sha.slice(0, 7), subject: m.subject });
     }
-    const checks = doneTasks.map((t) => ({ t, merge: merges.find((m) => m.backlogId === t.id) })).filter((x) => x.merge); // newest first; no merge = backlog-only task
     // One rev-list of everything the deployed commit contains (was: one `merge-base --is-ancestor` per Done task, ~380 git runs).
     const live = new Set((await git(PROJECT, ['rev-list', deployed])).split('\n').filter(Boolean));
-    for (const { t, merge } of checks) states[t.id] = !notLive.has(merge.sha) && live.has(merge.sha) ? 'deployed' : 'pending';
+    const isLive = (m) => !isWaiting(m) && live.has(m.sha);
+    for (const t of doneTasks) { // merges are newest first; no merge = backlog-only task
+      const merge = merges.find((m) => m.backlogId === t.id);
+      if (merge) states[t.id] = isLive(merge) ? 'deployed' : 'pending';
+      else if (mergesLive.some((m) => m.backlogId === t.id && live.has(m.sha))) states[t.id] = 'deployed'; // reverted on main since, and still live
+    }
   }
   value.states = states;
   value.known = !!deployed;
@@ -817,7 +869,7 @@ const readDeploy = async (tasks) => {
 // The "Today" card (lib/today.js). The server adds the two things that need the disk or git: when each closed decision's file last
 // changed, and which tasks today's deploys put live. A task counts when its merge is in today's last deploy and was not in the
 // last deploy before today; with no earlier deploy on record, only merges made today count. A commit git does not know gives none.
-const readToday = async ({ agents, checks, merges, decisions, usage, decideClicks = new Map() }) => {
+const readToday = async ({ agents, checks, tasks, decisions, usage, decideClicks = new Map() }) => {
   const now = Date.now();
   const start = startOfLocalDay(now);
   let files = new Map();
@@ -846,6 +898,7 @@ const readToday = async ({ agents, checks, merges, decisions, usage, decideClick
   const deployedTasks = [];
   if (todays.length) {
     const from = earlier ? Date.parse(earlier.deployedAt) : start;
+    const merges = claimMerges(await mergesAt(todays[0].commit), tasks.values());
     for (const merge of merges.filter((m) => m.backlogId && Date.parse(m.date) >= from)) {
       if (!(await isAncestor(merge.sha, todays[0].commit))) continue;
       if (earlier && await isAncestor(merge.sha, earlier.commit)) continue;
@@ -1011,7 +1064,8 @@ const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees 
     // the task's branch: named after it, named by the task itself, or the worktree its agents declared (lib/task-refs.js)
     const branch = taskBranchOf({ id, names: taskBranchNames(id), task: t, tips: refsCache.tips, agents: ags, worktrees, mainBranch: MAIN_BRANCH });
     const tip = branch ? refsCache.tips.get(branch) || '' : '';
-    const merge = taskMergeOf({ id, branch, tip, refCommit: t.refCommit || '', merges, task: t });
+    const putOnTip = t.status !== 'Done' && !!tip && merges.some((m) => m.tip === tip) && await branchPutOnTip(branch, tip);
+    const merge = taskMergeOf({ id, branch, tip, refCommit: t.refCommit || '', merges, task: t, putOnTip });
     // An agent that started after the task's merge only names the task (the merge holds its code): it must not pull the row back to
     // "building 1%"; the row stays at the merge step or later.
     // A task reopened after its merge stays at the merge step too (its new work is a new merge once it lands).
@@ -1327,7 +1381,16 @@ const collectState = async () => {
   const heldByBranch = new Map();
   await mapLimit(worktrees, 4, async (w) => { heldByBranch.set(w.branch, await branchHeldId(w.branch)); });
   const heldOf = (branch) => heldByBranch.get(branch) || '';
-  const mergedAt = new Map(merges.filter((m) => m.tip).map((m) => [m.tip, m.date]));
+  const mergedAt = new Map(merges.filter((m) => m.tip && !m.undone).map((m) => [m.tip, m.date]));
+  // the merge date of the branch a working agent's task is named after, worked out up front like the held ids
+  const mergeDateOf = new Map();
+  for (const a of Object.values(agents)) {
+    const taskId = String(a?.task || '').toUpperCase();
+    if (a?.status !== 'working' || !TASK_IN.test(taskId) || mergeDateOf.has(taskId)) continue;
+    const branch = taskBranchNames(taskId).find((name) => refsCache.tips.has(name));
+    const tip = refsCache.tips.get(branch);
+    if (mergedAt.has(tip) && !(await branchPutOnTip(branch, tip))) mergeDateOf.set(taskId, mergedAt.get(tip));
+  }
 
   // Agents recorded by the coordinator (planner / executor / reviewer).
   const recorded = Object.values(agents).filter((a) => a && typeof a === 'object' && /^[\w.-]{1,64}$/.test(a.id || '')).map((a) => {
@@ -1336,8 +1399,7 @@ const collectState = async () => {
     // Display-only: a "working" agent whose task is Done, or whose task branch was merged into main, has finished (agents.json is untouched).
     // Not a deploy record: a deploy always runs after its task's merge (such a row showed "done" the moment it started). Nor an agent
     // that started after the merge: that is new work which only names the task.
-    const branchName = taskBranchNames(taskId).find((b) => refsCache.tips.has(b));
-    const mergeDate = branchName ? mergedAt.get(refsCache.tips.get(branchName)) : undefined;
+    const mergeDate = mergeDateOf.get(taskId);
     const startedAfterMerge = !!mergeDate && Date.parse(a.startedAt || 0) > Date.parse(mergeDate);
     const taskFinished = a.status === 'working' && TASK_IN.test(taskId) && !/^deploy-/.test(a.id) && a.role !== 'deploy'
       && (taskRow?.status === 'Done' || (mergeDate !== undefined && !startedAfterMerge && !stillWorksAfterMerge(a) && !alsoTasksOf(a).some((id) => tasks.has(id) && tasks.get(id).status !== 'Done')));
@@ -1394,11 +1456,7 @@ const collectState = async () => {
   // id ("changelog") can only be tied to its agent this way.
   const briefWorktrees = new Map(Object.values(agents).filter((a) => a && Array.isArray(a.worktrees)).map((a) => [a.id, a.worktrees]));
   const briefedInto = (folder) => recorded.filter((a) => (briefWorktrees.get(a.name) || []).includes(folder));
-  const agentMatches = (agent, ids) => [...ids].some((id) => {
-    if (tasksOf({ task: agent.taskId, alsoTasks: agent.alsoTasks }).includes(id)) return true;
-    const n = id.split('-')[1].replace(/\./g, '\\.');
-    return new RegExp(`task-?${n}(?!\\d|\\.\\d)`, 'i').test(agent.name); // TASK-1 is not in the name of TASK-1.2's agent
-  });
+  const agentMatches = (agent, ids) => [...ids].some((id) => tasksOf({ task: agent.taskId, alsoTasks: agent.alsoTasks }).includes(id) || namesTask(agent.name, id));
 
   // Worktrees not covered by a recorded agent are shown as executors; covered ones fold into the agent row.
   // worktrees/deploy is the gate + deploy checkout, not an agent; keep it out of the workers list.
@@ -1483,14 +1541,14 @@ const collectState = async () => {
 
   const deploy = await readDeploy(tasks);
   const usage = readUsage();
-  const today = await readToday({ agents, checks, merges, decisions, usage, decideClicks });
+  const today = await readToday({ agents, checks, tasks, decisions, usage, decideClicks });
   const deferredTaskIds = deferredTasks();
   const deferredUserActionIds = deferredUserActions();
 
   // What waits on the owner's click, worked out here too (state.ownerWaiting): that click settles a card at once, whatever the coordinator does.
   const newestRequest = new Map();
   const isSpentNow = spentClickCheck(); // again: clicks can have come in since the decisions were read
-  const cardRequests = readRequests().filter((r) => r.type !== NOTE_TYPE && !isSpentNow(r));
+  const cardRequests = readRequests().filter((r) => r.type !== NOTE_TYPE && !isSettingType(r.type) && !isSpentNow(r));
   for (const r of cardRequests) if (!newestRequest.has(r.target)) newestRequest.set(r.target, r);
   const staleAfterMs = config.requests.staleAfterHours * 3600 * 1000;
   const archivedTaskIds = new Set(archivedTasks.map((t) => String(t.id).toUpperCase()));
@@ -1551,6 +1609,7 @@ const collectState = async () => {
     notes: latestNotes(readRequests(), decisions),
     staleRequestHours: config.requests.staleAfterHours,
     notifications: config.notifications,
+    work: { ...workSettings(), running: countAgents(workers) },
     workers,
     timing: readTiming(agents),
     pipeline,
@@ -1693,12 +1752,22 @@ const armWatcher = (spec) => {
 const ensureWatchers = () => WATCH_SPECS.forEach(armWatcher);
 const stopAll = () => { watchers.forEach((_w, k) => closeWatcher(k)); rearmTimers.forEach((t) => clearTimeout(t)); };
 const freshState = async () => { if (!snapshot) await rebuild(); currentJson(); return snapshot ? snapshot.state : collectState(); };
+// A replay or test-state instance shows recorded state: it computes but never writes outside it.
+const WRITES_ENABLED = !process.env.MONITOR_STATE_DIR && !process.env.MONITOR_REPLAY;
+// What the owner set on the page for starting work. A file that cannot be used is logged once, and the defaults hold.
+let settingsProblem = '';
+const workSettings = () => {
+  const { problem = '', ...settings } = readWorkSettings(config.root);
+  if (problem && problem !== settingsProblem) console.error(`the page's settings cannot be used (${problem}); the defaults hold`);
+  settingsProblem = problem;
+  return problem ? { ...settings, problem } : settings;
+};
 // The scheduler (lib/scheduler): the list «Ready now». It starts nothing; it answers GET /api/schedule (the page) and
 // /api/schedule/next (the coordinator), and keeps one small log. A replay or test-state instance computes but never writes.
 const scheduler = createScheduler({
   stateDir: STATE_DIR, config: config.scheduler, mainBranch: MAIN_BRANCH, project: PROJECT,
-  getState: freshState, git, listWorktrees, mainMerges,
-  writeEnabled: !process.env.MONITOR_STATE_DIR && !process.env.MONITOR_REPLAY,
+  getState: freshState, git, listWorktrees, mainMerges, workSettings,
+  writeEnabled: WRITES_ENABLED,
 });
 // A build that reflects everything written before this call (an in-flight build may have read the old files).
 const rebuildFresh = async () => { if (building) await building; return rebuild(); };
@@ -1778,8 +1847,12 @@ const validateAction = (a, state) => {
   if (!a || typeof a !== 'object' || Array.isArray(a)) return 'body must be a JSON object';
   const extra = Object.keys(a).filter((k) => !['type', 'target', 'choice', 'note', 'comment', 'fp'].includes(k)); // clientId is taken off before
   if (extra.length) return `unknown fields: ${extra.join(', ')}`;
-  if (!ACTION_TYPES.has(a.type)) return 'invalid type';
+  if (!ACTION_TYPES.has(a.type) && !isSettingType(a.type)) return 'invalid type';
   if (typeof a.target !== 'string') return 'target must be a string';
+  if (isSettingType(a.type)) {
+    if (Object.keys(a).length > 2) return 'a setting takes only type and target';
+    return changeOf(a.type, a.target) ? null : 'invalid setting';
+  }
   const cardKind = cardKindOf(a.type);
   if (a.fp !== undefined && (!cardKind || typeof a.fp !== 'string' || !CARD_FP.test(a.fp))) return 'invalid fp';
   // a page from before the fingerprint sends none: refused, so the owner reloads instead of clicking text that may have changed
@@ -2128,6 +2201,15 @@ const CARD_CLOSING_TYPES = { user_done: 'done', skip_step: 'skipped' };
 const closeUserActionCard = (id, status) => updateJson(USER_ACTIONS_FILE, (actions) => {
   if (actions[id] && typeof actions[id] === 'object' && actions[id].status !== 'done' && actions[id].status !== 'skipped') actions[id] = { ...actions[id], status, doneAt: new Date().toISOString(), closedBy: 'owner' };
 });
+// The page's settings (lib/work-settings.js) are kept outside the project, where a server started in a command sandbox may not write.
+const SETTING_ERROR = 'setting not saved';
+const applySetting = (action) => {
+  if (!WRITES_ENABLED) throw new Error('this instance only shows recorded state');
+  return changeWorkSettings(config.root, changeOf(action.type, action.target));
+};
+const settingFailure = (e) => (['EPERM', 'EACCES', 'EROFS'].includes(e && e.code)
+  ? { code: e.code, hint: 'The monitor server may not write to ~/.agentdesk. It was probably started inside the command sandbox: stop it, then start it outside the sandbox.' }
+  : { hint: 'The file under ~/.agentdesk could not be written. The server log says why.' });
 const runAction = async (action, clientId) => {
   let error;
   try {
@@ -2147,8 +2229,14 @@ const runAction = async (action, clientId) => {
     ...(clientId ? { clientId } : {}),
     ...(action.type === 'decide' ? { decisionDate: decisionFacts(BACKLOG_DIR, action.target)?.date || '' } : {}), // which decision had this id (lib/decisions.js)
     createdAt: new Date().toISOString(),
-    status: SELF_APPLIED_TYPES.has(action.type) ? 'done' : 'pending',
+    status: SELF_APPLIED_TYPES.has(action.type) || isSettingType(action.type) ? 'done' : 'pending',
   };
+  let setting = null;
+  if (isSettingType(action.type)) {
+    try { setting = applySetting(action); }
+    catch (e) { console.error('could not save the setting', e && e.message); return [500, { error: SETTING_ERROR, ...settingFailure(e) }]; }
+    if (!setting.changed) return [200, { ...request, unchanged: true }]; // clicked in a page that was behind: nothing to tell the session
+  }
   // Defer/undefer is applied here, so nothing is left for the coordinator; the row is logged as done and the watcher still prints it.
   // decide / to_decision are settled here too (the backlog write), but stay pending: the coordinator acts on the answer.
   const settlesCard = action.type === 'decide' || action.type === 'to_decision';
@@ -2160,13 +2248,17 @@ const runAction = async (action, clientId) => {
     issuedRequests.set(request.id, issuedCopy(request));
     persistIssued();
     const added = addRequest(REQUESTS_FILE, request, { staleAfterHours: config.requests.staleAfterHours, isOutdated: spentClickCheck() });
-    if (added.busy) { issuedRequests.delete(request.id); return [400, { error: BUSY_ERROR }]; }
+    if (added.busy) { issuedRequests.delete(request.id); setting?.undo(); return [400, { error: BUSY_ERROR }]; }
     if (DECISION_DEFER_TYPES.has(action.type)) setDecisionDeferred(action.target, action.type === 'defer_decision');
     else if (USER_ACTION_DEFER_TYPES.has(action.type)) setUserActionDeferred(action.target, action.type === 'defer_user_action');
     else if (TASK_DEFER_TYPES.has(action.type)) setTaskDeferred(action.target, action.type === 'defer_task');
     // started in this same tick (no await since the request was written), so a state build cannot start a second write
     if (settlesCard) settled = settleCard(request);
-  } catch (e) { console.error('could not record request', e && e.message); return [500, { error: 'could not record request' }]; }
+  } catch (e) {
+    console.error('could not record request', e && e.message);
+    try { setting?.undo(); } catch (again) { console.error('could not put the setting back', again && again.message); }
+    return [500, { error: 'could not record request' }];
+  }
   if (settlesCard) await settled; // a failed write is logged and retried; the decision is shown closed from the request alone
   // «Done» / «Skip» on a manual step close the card itself at once; the coordinator's later reply only closes the request.
   // The request is already written: a failed card write is logged and never turns the owner's click into an error.

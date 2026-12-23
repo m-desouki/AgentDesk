@@ -10,13 +10,14 @@ const { append, listEntry } = require('./ready-log');
 const { computeEta } = require('../eta');
 const { movesTask } = require('../task-stage');
 const { readStateJsonOr } = require('../state-file');
+const { countAgents, workFacts } = require('../work-settings');
 
 const TASK_BRANCH = /^(?:task\/)?(TASK-\d+(?:\.\d+)*)$/i;
 const CURRENT_TTL_MS = 10 * 1000;
 const CHANGES_TTL_MS = 60 * 1000;
 const REFRESH_MS = 60 * 1000; // with no page open the log still follows the list
 
-// deps: { stateDir, config (the scheduler block), mainBranch, project, getState, git, listWorktrees, mainMerges, writeEnabled, now }
+// deps: { stateDir, config (the scheduler block), mainBranch, project, getState, git, listWorktrees, mainMerges, workSettings, writeEnabled, now }
 const createScheduler = (deps) => {
   const cfg = deps.config;
   const now = deps.now || (() => Date.now());
@@ -86,7 +87,9 @@ const createScheduler = (deps) => {
   const next = async () => {
     const list = await current({ fresh: true });
     if (deps.writeEnabled && cfg.mode !== 'off') append(deps.stateDir, { at: new Date(now()).toISOString(), read: true });
-    return compactList(list);
+    // the owner's settings are said with the list turned off too: they are about starting work, not about the list
+    const short = compactList(list);
+    return { ...short, room: { ...workFacts(deps.workSettings(), countAgents((await deps.getState()).workers)), ...short.room } };
   };
 
   const start = () => {

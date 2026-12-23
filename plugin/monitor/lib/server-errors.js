@@ -14,7 +14,7 @@ const LABELS = [
   ...['could not write the action token file', 'could not read the gate locks', 'worktree sweep failed', 'could not create deploy.json',
     'agent activity sweep failed', 'ended-agents sweep failed', 'background jobs sweep failed', 'stall notice failed', 'agents archive failed', 'usage scan failed', 'usage start failed',
     'usage summary failed', 'net probe failed', 'worktree copies failed', 'state build failed', 'could not create details.json',
-    'action failed', 'action check failed', 'could not record request',
+    'action failed', 'action check failed', 'could not record request', 'could not save the setting', 'could not put the setting back', "the page's settings cannot be used",
     'could not save the issued-requests ledger', 'page guard: could not save the last good page', 'page unavailable', 'gates failed',
     'schedule failed', 'schedule for the coordinator failed', 'backlog freshness check failed', 'diagnostics failed',
     'request failed', 'unhandled', 'monitor server stopped by an uncaught error', 'state file', 'feed: archive skipped',

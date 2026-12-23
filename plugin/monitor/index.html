@@ -112,7 +112,7 @@
   .more::after { content: ''; position: absolute; inset: -4px 0; }
   .more:hover:not(:disabled) { background: var(--sunk); color: var(--text); }
 
-  /* ---------- Top bar: two rows. Status pills, where chip, bell / sound / language; then the tabs and the tools. ---------- */
+  /* ---------- Top bar: two rows. Status pills, where chip, gear and language; then the tabs and the tools. ---------- */
   .topbar { position: sticky; top: 0; z-index: 6; background: color-mix(in srgb, var(--bg) 90%, transparent); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
   .top-in, .page { max-width: 1480px; margin-inline: auto; padding-inline: 16px; }
   .hrow { display: flex; align-items: center; gap: 8px; min-width: 0; padding-block: 8px; }
@@ -120,7 +120,7 @@
   .brand { flex: none; display: flex; align-items: baseline; gap: 8px; margin-inline-end: 6px; white-space: nowrap; }
   .brand b { font-size: 16px; font-weight: 700; }
   .brand span { font-family: var(--mono); font-size: 12.5px; color: var(--muted); }
-  /* The pills sit together; the where chip is centred in the free space between the last pill and the bell, never closer than 12px to either. */
+  /* The pills sit together; the where chip is centred in the free space between the last pill and the gear, never closer than 12px to either. */
   .statusrow { flex: 1 1 0; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; min-width: 0; }
   .pills { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
   .spill { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 11px; border-radius: 99px; background: var(--panel); box-shadow: var(--card); font-size: 13.5px; color: var(--muted); white-space: nowrap; }
@@ -150,7 +150,6 @@
   .rowicons { flex: none; display: inline-flex; align-items: center; gap: 2px; }
   .rowicons .ibtn { display: inline-grid; place-items: center; width: 36px; height: 36px; padding: 0; border-radius: 10px; background: transparent; box-shadow: none; color: var(--text); }
   .rowicons .ibtn:hover:not(:disabled) { background: var(--sunk); }
-  .rowicons .ibtn.muted { color: var(--muted); }
   /* Language switch: both names side by side; on a narrow window only the other language, as a short code. */
   .langsw { display: inline-flex; padding: 3px; gap: 2px; margin-inline-start: 4px; border-radius: 10px; background: var(--sunk); box-shadow: inset 0 0 0 1px var(--line); }
   .langsw button { height: 28px; min-width: 38px; padding: 0 9px; border-radius: 7px; background: transparent; box-shadow: none; color: var(--muted); font-size: 13px; }
@@ -1074,6 +1073,57 @@
     .rem-t[data-line], .ox-ops .ox-tr > .ox-t[data-line] { margin-inline-end: -12px; padding-inline-end: 12px; }
     .rem-note { display: none; }
   }
+  /* ---------- The gear: one menu for the settings, under its button. placeGear() sets its place and height; it scrolls inside itself. ---------- */
+  .rowicons #gear { position: relative; }
+  .rowicons #gear[aria-expanded="true"] { background: var(--raise); box-shadow: inset 0 0 0 1px var(--line-2); }
+  .gmark { position: absolute; bottom: -2px; right: -2px; display: grid; place-items: center; width: 14px; height: 14px; border-radius: 50%; box-shadow: 0 0 0 2px var(--bg); background: var(--muted); }
+  .gmark::before { content: ''; width: 9px; height: 2px; border-radius: 1px; background: var(--bg); transform: rotate(45deg); }
+  .gmark[data-mark="blocked"] { background: var(--amber-solid); }
+  .gmark[data-mark="blocked"]::before { content: '!'; width: auto; height: auto; background: none; transform: none; color: var(--on-amber-solid); font: 700 10px/1 var(--font); }
+  .gearm { position: fixed; z-index: 12; width: min(341px, calc(100vw - 16px)); overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; padding: 0; border-radius: 12px; background: var(--panel); box-shadow: 0 0 0 1px var(--line-2), 0 12px 32px var(--shadow); font-size: 13px; line-height: 1.5; text-align: start; }
+  .gearm:focus { outline: none; }
+  .gearm h3 { margin: 0; padding: 9px 12px 2px; font-size: 12px; font-weight: 600; color: var(--muted); }
+  .gm-sec { border-top: 1px solid var(--line-2); }
+  .gm-row { display: flex; align-items: flex-start; gap: 10px; padding: 8px 12px; }
+  .gm-row + .gm-row { border-top: 1px solid var(--line); }
+  .gm-row > svg { width: 15px; height: 15px; margin-top: 2px; color: var(--muted); }
+  .gm-row.on > svg { color: var(--blue); }
+  .gm-row.pausing > svg { color: var(--amber); }
+  .gm-b { flex: 1; min-width: 0; }
+  .gm-h { display: flex; align-items: center; gap: 8px; }
+  .gm-t { flex: 1; min-width: 0; font-size: 13.5px; font-weight: 600; color: var(--text); }
+  label.gm-t { cursor: pointer; }
+  .gm-s { margin: 1px 0 0; font-size: 12px; color: var(--muted); white-space: normal; text-wrap: pretty; }
+  .gm-s.gm-warn { color: var(--amber); }
+  .sw { position: relative; flex: none; width: 28px; height: 16px; min-height: 0; padding: 0; border-radius: 99px; background: var(--sunk); box-shadow: inset 0 0 0 1px var(--muted); }
+  .sw::before { content: ''; position: absolute; inset-block-start: 3px; inset-inline-start: 3px; width: 10px; height: 10px; border-radius: 50%; background: var(--muted); }
+  .sw::after { content: ''; position: absolute; inset: -8px; }
+  .sw:hover:not(:disabled) { background: var(--sunk); }
+  .sw[aria-checked="true"], .sw[aria-checked="true"]:hover:not(:disabled) { background: var(--blue); box-shadow: none; }
+  .sw[aria-checked="true"]::before { inset-inline-start: 15px; background: var(--on-blue); }
+  #set-pause[aria-checked="true"], #set-pause[aria-checked="true"]:hover:not(:disabled) { background: var(--amber-solid); }
+  #set-pause[aria-checked="true"]::before { background: var(--on-amber-solid); }
+  .sw.blocked { opacity: .6; }
+  .gm-n { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 4px 0; font-size: 12px; color: var(--muted); }
+  .gm-seg { flex: none; display: inline-flex; padding: 2px; border-radius: 8px; background: var(--sunk); box-shadow: inset 0 0 0 1px var(--line); }
+  .gm-seg button { min-width: 35px; height: 22px; min-height: 0; padding: 0; border-radius: 6px; background: transparent; box-shadow: none; color: var(--muted); font: 600 12px/1 var(--mono); }
+  .gm-seg button[aria-pressed="true"] { background: var(--raise); color: var(--text); box-shadow: var(--card); }
+  .gm-fail { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 4px; font-size: 12px; color: var(--red); }
+  .gm-fail .act { min-height: 24px; padding: 0 9px; font-size: 12px; }
+  .gm-go { width: 100%; border-radius: 0 0 12px 12px; background: transparent; box-shadow: none; text-align: start; font: inherit; }
+  .gm-go:active:not(:disabled) { transform: none; }
+  .gm-go:focus-visible { outline-offset: -2px; }
+  .gm-go .gm-t, .gm-go .gm-s { display: block; }
+  .gm-go > .chev { color: var(--muted); }
+  [dir="ltr"] .gm-go > .chev { transform: scaleX(-1); }
+  @media (max-width: 480px) { .gm-seg button { min-width: 38px; height: 30px; } .gm-fail .act { min-height: 32px; } }
+  /* The pause, said on the Work tab too: over "Ready now", also when nothing is ready. */
+  .pausebar { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 3px 10px; border-top: 1px solid var(--line); background: var(--amber-bg); color: var(--amber); font-size: 12.5px; }
+  .pausebar svg { width: 14px; height: 14px; }
+  .pausebar > span { flex: 1; min-width: 0; }
+  .pausebar .act { min-height: 24px; padding: 0 10px; font-size: 12px; }
+  @media (max-width: 480px) { .pausebar .act { min-height: 32px; } }
+  .hc .v .of { color: var(--muted); font-size: 12px; font-weight: 400; } .hc .v .of .num { color: inherit; font-size: inherit; font-weight: inherit; }
 </style>
 </head>
 <body>
@@ -1082,8 +1132,8 @@
     <!-- The counters row is not shown; the hidden nodes stay only because the render code writes to them. -->
     <div class="brand"><b id="brand-name"></b><span id="brand-project"></span></div>
     <div class="statusrow" role="status" data-i18n-aria-label="status.aria"><button type="button" class="verdict ok" id="verdict" data-jump="health"></button><span class="live" id="live" role="img" aria-live="off"><i class="ld"></i><span class="ll" data-i18n="live.label"></span><span class="num" id="live-clock"></span></span><span class="spill where" id="sp-where" role="img" data-where="idle"><span class="wseg w-local"><svg viewBox="0 0 24 24" aria-hidden="true"><path id="w-local-path" d="M8.286 7.008c-3.216 0 -4.286 3.23 -4.286 5.92c0 3.229 2.143 8.072 4.286 8.072c1.165 -.05 1.799 -.538 3.214 -.538c1.406 0 1.607 .538 3.214 .538s4.286 -3.229 4.286 -5.381c-.03 -.011 -2.649 -.434 -2.679 -3.23c-.02 -2.335 2.589 -3.179 2.679 -3.228c-1.096 -1.606 -3.162 -2.113 -3.75 -2.153c-1.535 -.12 -3.032 1.077 -3.75 1.077c-.729 0 -2.036 -1.077 -3.214 -1.077z M12 4a2 2 0 0 0 2 -2a2 2 0 0 0 -2 2"/></svg></span><span class="wseg w-model"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg></span><span class="wnet off" id="w-net"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="arc" d="M2 8.82a15 15 0 0 1 20 0"/><path d="M5 12.859a10 10 0 0 1 14 0"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/><path d="M12 20h.01"/></svg></span></span></div>
-    <!-- At the end of the row: a report about AgentDesk, the bell, the sound and, last (far left in Arabic), the language switch. -->
-    <span class="rowicons"><button id="report-open" class="ibtn" type="button" aria-haspopup="dialog" aria-controls="report-drawer" data-i18n-title="report.open" data-i18n-aria-label="report.open"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M12 7v4"/><path d="M12 14h.01"/></svg></button><button id="notify" class="ibtn" type="button" hidden></button><button id="sound" class="ibtn" type="button"></button><span class="langsw" id="langsw" role="group" data-i18n-aria-label="lang.switch"></span></span>
+    <!-- At the end of the row: the gear with its menu of settings and, last (far left in Arabic), the language switch. -->
+    <span class="rowicons"><button id="gear" class="ibtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="gear-menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg><i class="gmark" id="gear-mark" hidden></i></button><div class="gearm" id="gear-menu" role="dialog" tabindex="-1" data-i18n-aria-label="gear" hidden><div id="gear-project"><h3 data-i18n="gear.project"></h3><div class="gm-row" id="set-parallel-row"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10"/><path d="M4 12h16"/><path d="M4 18h8"/></svg><div class="gm-b"><div class="gm-h"><label class="gm-t" for="set-parallel" data-i18n="gear.parallel"></label><button type="button" class="sw" id="set-parallel" role="switch" aria-checked="false" aria-describedby="set-parallel-sub"></button></div><div class="gm-n" id="set-agents-box"><span id="set-agents-label" data-i18n="gear.agents"></span><span class="gm-seg" role="group" aria-labelledby="set-agents-label"><button type="button" data-agents="2" aria-pressed="false">2</button><button type="button" data-agents="3" aria-pressed="false">3</button><button type="button" data-agents="4" aria-pressed="false">4</button></span></div><p class="gm-s" id="set-parallel-sub"></p><p class="gm-s gm-warn" id="gear-problem" data-i18n="gear.problem" hidden></p><div class="gm-fail" id="fail-work" role="alert" hidden><span></span><button type="button" class="act" data-retry="work" data-i18n="gear.retry"></button></div></div></div><div class="gm-row" id="set-pause-row"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/></svg><div class="gm-b"><div class="gm-h"><label class="gm-t" for="set-pause" data-i18n="gear.pause"></label><button type="button" class="sw" id="set-pause" role="switch" aria-checked="false" aria-describedby="set-pause-sub"></button></div><p class="gm-s" id="set-pause-sub"></p><div class="gm-fail" id="fail-pause" role="alert" hidden><span></span><button type="button" class="act" data-retry="pause" data-i18n="gear.retry"></button></div></div></div></div><div class="gm-sec"><h3 data-i18n="gear.browser"></h3><div class="gm-row" hidden id="notify-row"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/></svg><div class="gm-b"><div class="gm-h"><label class="gm-t" for="notify" data-i18n="gear.notify"></label><button type="button" class="sw" id="notify" role="switch" aria-checked="false" aria-describedby="notify-sub"></button></div><p class="gm-s" id="notify-sub"></p></div></div><div class="gm-row" id="sound-row"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/></svg><div class="gm-b"><div class="gm-h"><label class="gm-t" for="sound" data-i18n="gear.sound"></label><button type="button" class="sw" id="sound" role="switch" aria-checked="false" aria-describedby="sound-sub"></button></div><p class="gm-s" id="sound-sub"></p></div></div></div><div class="gm-sec"><button type="button" class="gm-row gm-go" id="report-open" aria-haspopup="dialog" aria-controls="report-drawer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M12 7v4"/><path d="M12 14h.01"/></svg><span class="gm-b"><span class="gm-t" data-i18n="gear.report"></span><span class="gm-s" data-i18n="gear.reportSub"></span></span><svg viewBox="0 0 24 24" class="chev" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button></div></div><span class="langsw" id="langsw" role="group" data-i18n-aria-label="lang.switch"></span></span>
   </div>
   <div class="hrow meta">
     <nav class="tabs" id="tabs" data-i18n-aria-label="tabs.aria"><button type="button" data-go="now"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg><span data-i18n="tab.now"></span></button><button type="button" data-go="feed"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11a9 9 0 0 1 9 9"/><path d="M4 4a16 16 0 0 1 16 16"/><circle cx="5" cy="19" r="1"/></svg><span data-i18n="tab.feed"></span></button><button type="button" data-go="team"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></svg><span data-i18n="tab.team"></span></button></nav>
@@ -1098,7 +1148,7 @@
 <main class="page">
   <!-- Work: the health strip with the alerts under it, then the live operations and the gates; deploys, the latest changes and the day beside them on a wide window. -->
   <div class="view" data-view="now">
-    <section class="panel ox health" id="health" tabindex="-1" data-i18n-aria-label="ops.aria"><div class="hcells" id="hcells"></div><div class="alerts" id="alerts" role="list"></div><div id="sched" hidden></div></section>
+    <section class="panel ox health" id="health" tabindex="-1" data-i18n-aria-label="ops.aria"><div class="hcells" id="hcells"></div><div class="alerts" id="alerts" role="list"></div><div class="pausebar" id="pausebar" role="status" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/></svg><span data-i18n="pause.line"></span><button type="button" class="act" id="pause-resume" data-i18n="pause.resume"></button></div><div id="sched" hidden></div></section>
     <div class="col" id="dc1">
       <section class="panel ox since" id="since-sec" hidden><div class="ph rem-h"><button type="button" class="rem-fold" id="since-toggle" aria-expanded="false" aria-controls="since-list" data-i18n-title="since.toggle"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg><span id="since-title"></span></h2><span class="cnt" id="since-cnt"></span><span class="since-bad" id="since-bad" hidden></span></button><span class="since-at" id="since-at"></span><button type="button" class="since-read" id="since-read" data-i18n="since.read" data-i18n-title="since.readTip"></button><button type="button" class="rem-fold rem-chev-btn" id="since-chev" tabindex="-1" aria-hidden="true"><svg viewBox="0 0 24 24" class="rem-chev"><path d="m6 9 6 6 6-6"/></svg></button></div><div class="list since-list" id="since-list"></div></section>
       <section class="panel ox" id="now-sec" tabindex="-1"><div class="ph"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8"/></svg><span data-i18n="ops.title"></span></h2><span class="cnt" id="ops-cnt"></span><span class="phsub" id="now-sub"></span><span class="mlegend tail" id="model-legend" role="list"></span></div><div class="list" id="now"></div></section>
@@ -1391,48 +1441,62 @@ const store = {
   set: (k, v) => { try { localStorage.setItem(k, v); } catch {} },
 };
 
-// Sound: on unless the owner muted it with the speaker button; the choice is saved in this browser.
+// Sound: on unless the owner muted it in the gear's menu; the choice is saved in this browser.
 let soundOn = store.get('monitor-sound') !== 'off';
-const renderSoundButton = () => {
-  const b = $('sound');
-  b.innerHTML = `<svg class="hi" viewBox="0 0 24 24" aria-hidden="true">${soundOn ? '<path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/>' : '<path d="M11 4.702a.7.7 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.7.7 0 0 0 11 19.298z"/><path d="m16.5 14.5 5-5"/><path d="m16.5 9.5 5 5"/>'}</svg>`;
-  b.classList.toggle('muted', !soundOn);
-  b.title = soundOn ? tx('sound.on') : tx('sound.off');
-  b.setAttribute('aria-label', b.title);
-  b.setAttribute('aria-pressed', String(!soundOn));
-};
-$('sound').onclick = () => { soundOn = !soundOn; store.set('monitor-sound', soundOn ? 'on' : 'off'); renderSoundButton(); if (soundOn) beep(); };
-renderSoundButton();
+$('sound').onclick = () => { soundOn = !soundOn; store.set('monitor-sound', soundOn ? 'on' : 'off'); renderBrowserSettings(); if (soundOn) beep(); };
 
 // ---- Desktop notifications (the browser's Notification API) ----
-// Off until the owner turns the bell on: the browser's permission question is asked only on that click, never by the page itself.
-// The choice is kept in this browser. Nothing is shown while this page is in front and focused (the owner is already looking),
-// and "notifications": false in the project's config removes the bell altogether.
+// Off until the owner turns them on in the gear's menu: the browser's permission question is asked only on that click, never by the page itself.
+// What is kept in this browser is the owner's wish: while the browser blocks notifications nothing is shown, and once it allows them
+// they work without another click. Nothing is shown while this page is in front and focused (the owner is already looking),
+// and "notifications": false in the project's config removes the row altogether.
 const NOTIFY_KEY = 'monitor-notify';
 const notifySupported = 'Notification' in window;
-let notifyOn = notifySupported && store.get(NOTIFY_KEY) === 'on' && Notification.permission === 'granted';
+const notifyPermission = () => (notifySupported ? Notification.permission : 'denied');
+let notifyWish = store.get(NOTIFY_KEY) === 'on';
 let notifyAllowed = true; // the project's config, from /api/state
-const renderNotifyButton = () => {
-  const b = $('notify');
-  b.hidden = !notifySupported || !notifyAllowed;
-  const blocked = notifySupported && Notification.permission === 'denied';
-  b.innerHTML = `<svg class="hi" viewBox="0 0 24 24" aria-hidden="true">${notifyOn ? '<path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/>' : '<path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M17 17H4a1 1 0 0 1-.74-1.673C4.59 13.956 6 12.499 6 8a6 6 0 0 1 .258-1.742"/><path d="m2 2 20 20"/><path d="M8.668 3.01A6 6 0 0 1 18 8c0 2.687.77 4.653 1.707 6.05"/>'}</svg>`;
-  b.classList.toggle('muted', !notifyOn);
-  b.title = blocked ? tx('notify.blocked') : notifyOn ? tx('notify.on') : tx('notify.off');
-  b.setAttribute('aria-label', b.title);
-  b.setAttribute('aria-pressed', String(notifyOn));
+/* gear-logic:begin */
+// The one mark on the gear. Blocked notifications (wanted, and the browser says no) win over a muted sound; notifications simply off have none.
+const gearMark = ({ wish, permission, shown, sound }) => (shown && wish && permission === 'denied' ? 'blocked' : sound ? '' : 'muted');
+// What a click on the notifications switch wants next: off when they are on, a second click while blocked takes the wish back, else on.
+const nextWish = (wish, permission) => !(wish && permission !== 'default');
+// The settings for starting work as the page shows them: the saved ones, with the clicks that are still on their way.
+const WORK_FIELD = { set_parallel: ['parallel', (value) => value === 'on'], set_agents: ['agents', Number], set_pause: ['paused', (value) => value === 'on'] };
+const isSaved = (work, type, target) => { const [field, read] = WORK_FIELD[type]; return work[field] === read(target); };
+const withWishes = (work, wishes) => {
+  const shown = { ...work };
+  for (const [type, { target }] of wishes) { const [field, read] = WORK_FIELD[type]; shown[field] = read(target); }
+  return shown;
+};
+const agentLimit = (work) => (work.parallel ? work.agents : 1);
+/* gear-logic:end */
+const notifyOn = () => notifyWish && notifyPermission() === 'granted';
+const setSwitch = (id, on) => { $(id).setAttribute('aria-checked', String(on)); $(`${id}-row`).classList.toggle('on', on); };
+const renderBrowserSettings = () => {
+  const shown = notifySupported && notifyAllowed;
+  const mark = gearMark({ wish: notifyWish, permission: notifyPermission(), shown, sound: soundOn });
+  $('notify-row').hidden = !shown;
+  setSwitch('notify', notifyOn());
+  $('notify').classList.toggle('blocked', mark === 'blocked');
+  $('notify-sub').textContent = mark === 'blocked' ? tx('notify.blocked') : tx('gear.notifySub');
+  $('notify-sub').classList.toggle('gm-warn', mark === 'blocked');
+  setSwitch('sound', soundOn);
+  $('sound-sub').textContent = soundOn ? tx('gear.soundSub') : tx('gear.soundOff');
+  $('gear-mark').hidden = !mark;
+  $('gear-mark').dataset.mark = mark;
+  $('gear').title = [tx('gear'), mark === 'blocked' ? tx('gear.markBlocked') : '', soundOn ? '' : tx('gear.markMuted')].filter(Boolean).join(' · ');
+  $('gear').setAttribute('aria-label', $('gear').title);
 };
 $('notify').onclick = async () => {
-  if (notifyOn) notifyOn = false;
-  else {
-    let permission = Notification.permission;
-    if (permission === 'default') { try { permission = await Notification.requestPermission(); } catch { permission = 'denied'; } }
-    notifyOn = permission === 'granted';
-  }
-  store.set(NOTIFY_KEY, notifyOn ? 'on' : 'off');
-  renderNotifyButton();
+  notifyWish = nextWish(notifyWish, notifyPermission());
+  store.set(NOTIFY_KEY, notifyWish ? 'on' : 'off');
+  if (notifyWish && notifyPermission() === 'default') { try { await Notification.requestPermission(); } catch { /* the permission itself says what came of it */ } }
+  renderBrowserSettings();
 };
-renderNotifyButton();
+renderBrowserSettings();
+// The owner may allow or block them in the browser while the page is open.
+if (notifySupported) navigator.permissions?.query({ name: 'notifications' }).then((status) => { status.onchange = renderBrowserSettings; }).catch(() => { /* asked again at the next focus */ });
+window.addEventListener('focus', renderBrowserSettings);
 // What changed between two looks at the monitor that is worth a notification: a card that newly waits on the owner, a gate that
 // failed, a deploy that finished. The first look is the baseline and announces nothing. (Kept free of page state so
 // test/page.test.js can run it.)
@@ -1458,7 +1522,7 @@ const checkNotifications = () => {
   notifySeen = now;
   // A gate that failed is the other thing worth the sound (with a new waiting card); the same look still makes one sound.
   if (worthSound([], found.filter((item) => item.kind === 'gateFailed'))) soundOnce(beep, soundDefer);
-  if (!notifyOn || !notifyAllowed || pageInFront() || Notification.permission !== 'granted') return;
+  if (!notifyOn() || !notifyAllowed || pageInFront() || Notification.permission !== 'granted') return;
   for (const item of found) {
     const body = item.kind === 'waiting' ? (item.count > 1 ? txn('notify.waitingMany', item.count, { title: item.title }) : item.title) : item.kind === 'gateFailed' ? tx('notify.gateFailedBody', { id: item.id }) : tx('notify.deployedBody', { release: item.id });
     try {
@@ -2871,7 +2935,7 @@ const renderState = (s) => {
   const inbox = [...toTriage.map(triageRow), ...openDecisions.map(decisionRow), ...questions.map(userRow)];
   const waitingCard = (kind) => (card) => ({ id: card.id, title: String(card.title || card.id), kind, at: card.date || card.created_date || card.createdAt || card.updated_date || '' });
   waitingNow = [...toTriage.map(waitingCard('task')), ...openDecisions.map(waitingCard('decision')), ...userActions.map(waitingCard('step'))];
-  if (notifyAllowed !== (s.notifications !== false)) { notifyAllowed = s.notifications !== false; renderNotifyButton(); }
+  if (notifyAllowed !== (s.notifications !== false)) { notifyAllowed = s.notifications !== false; renderBrowserSettings(); }
 
   // Manual steps: compact rows (title + one-line detail; click for the full text), grouped by a shared «Prefix:».
   const STEP_PREFIX = /^([^:：]{2,24}?)\s*[:：]\s+(.+)$/;
@@ -3558,6 +3622,7 @@ const etaCellHtml = (eta, cell, stale = false) => {
 const renderHealth = () => {
   const s = lastState;
   if (!s) return;
+  renderWork();
   const now = Date.now();
   const rows = (s.pipeline?.rows || []).filter((r) => r.state !== 'done');
   const loose = s.pipeline?.loose || [];
@@ -3579,9 +3644,11 @@ const renderHealth = () => {
   };
   const named = working.map(agentLine);
   const agentsCount = working.length ? txn('ops.agentsWorking', working.length) : tx('ops.noneWorking');
-  const agents = cell('now-sec', 'bot', OPS.agents, working.length ? num(working.length) : DASH,
-    [(working.length && describeModelWork(s)) || agentsCount, ...named, tx('ops.agentsTip')].join('\n'), '',
-    working.length ? `${agentsCount}: ${named.join(tx('list.sep'))}` : agentsCount);
+  const work = shownWork();
+  const limitText = !work ? '' : work.parallel ? txn('gear.limit', work.agents) : tx('gear.limitOne');
+  const agents = cell('now-sec', 'bot', OPS.agents, working.length ? `${num(working.length)}${limitText ? `<span class="of">/ ${num(agentLimit(work))}</span>` : ''}` : DASH,
+    [(working.length && describeModelWork(s)) || agentsCount, ...named, limitText, tx('ops.agentsTip')].filter(Boolean).join('\n'), '',
+    [working.length ? `${agentsCount}: ${named.join(tx('list.sep'))}` : agentsCount, limitText].filter(Boolean).join(' · '));
   const running = gates?.running || [];
   const recent = gates?.recent || [];
   // One state, not a history: running (amber, with its percentage), else how the last finished gate ended.
@@ -4011,6 +4078,7 @@ setInterval(tickClocks, 1000);
 const DOCKS = { inbox: ['inbox-btn', 'inbox-sec'], ideas: ['ideas-btn', 'ideas-sec'] };
 let dockOpen = null;
 const setDock = (name) => {
+  if (name) setGear(false);
   dockOpen = name;
   for (const [key, [btn, sec]] of Object.entries(DOCKS)) {
     $(sec).hidden = key !== name;
@@ -4031,6 +4099,105 @@ document.addEventListener('keydown', (e) => {
   setDock(null);
   btn.focus();
 }, true);
+// ---- The gear's menu: how much work starts at once, a pause, notifications, the sound, a report. ----
+// It is not modal: it closes on Escape, on a click outside, and when the keyboard leaves it.
+let gearOpen = false;
+// Under the gear, inside the window, never taller than what is left of it.
+const placeGear = () => {
+  if (!gearOpen) return;
+  const gear = $('gear').getBoundingClientRect(), menu = $('gear-menu');
+  const { clientWidth, clientHeight } = document.documentElement;
+  const left = RTL ? gear.left - 8 : gear.right + 8 - menu.offsetWidth;
+  menu.style.left = `${Math.round(Math.max(8, Math.min(left, clientWidth - menu.offsetWidth - 8)))}px`;
+  menu.style.top = `${Math.round(gear.bottom + 4)}px`;
+  menu.style.maxHeight = `${Math.max(120, Math.round(clientHeight - gear.bottom - 12))}px`;
+};
+const setGear = (open, refocus = false) => {
+  if (open === gearOpen) return;
+  if (open) setDock(null);
+  gearOpen = open;
+  $('gear-menu').hidden = !open;
+  $('gear').setAttribute('aria-expanded', String(open));
+  if (open) { renderBrowserSettings(); renderWork(); placeGear(); $('gear-menu').scrollTop = 0; $('gear-menu').focus({ preventScroll: true }); } else if (refocus) $('gear').focus();
+};
+$('gear').onclick = () => setGear(!gearOpen);
+window.addEventListener('resize', placeGear);
+// A page in the background closes it: an open menu holds back the reload that brings a newer page.
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') setGear(false, $('gear-menu').contains(document.activeElement)); });
+document.addEventListener('click', (e) => { if (gearOpen && document.contains(e.target) && !e.target.closest('#gear, #gear-menu')) setGear(false); });
+$('gear-menu').addEventListener('focusout', (e) => { if (e.relatedTarget && !e.relatedTarget.closest('#gear, #gear-menu')) setGear(false); });
+document.addEventListener('keydown', (e) => { if (gearOpen && e.key === 'Escape') { e.preventDefault(); setGear(false, true); } }, true);
+
+// The settings the server keeps for the project. A click shows at once; the newest click of each kind is the one that is sent last. What
+// could not be saved goes back to the saved value, with a line that says so and a button to try again.
+const workWishes = new Map(); // type -> { target, sending, until }
+const workFailed = new Map(); // type -> the target that was not saved
+const WISH_MS = 15000; // a saved click is shown until a state that has it arrives, at most this long
+const shownWork = () => (lastState?.work ? withWishes(lastState.work, workWishes) : null);
+const failLine = (id, type) => {
+  const saved = lastState?.work;
+  const failed = saved && workFailed.has(type);
+  $(id).hidden = !failed;
+  if (!failed) return;
+  $(id).dataset.type = type;
+  $(id).querySelector('span').textContent = type === 'set_agents' ? tx('gear.kept', { n: saved.agents }) : saved[WORK_FIELD[type][0]] ? tx('gear.keptOn') : tx('gear.keptOff');
+};
+const renderWork = () => {
+  const saved = lastState?.work;
+  if (saved) {
+    for (const [type, wish] of workWishes) if (!wish.sending && (isSaved(saved, type, wish.target) || Date.now() > wish.until)) workWishes.delete(type);
+    for (const [type, target] of workFailed) if (isSaved(saved, type, target)) workFailed.delete(type);
+  }
+  const work = shownWork();
+  $('gear-project').hidden = !work;
+  $('pausebar').hidden = !work?.paused;
+  if (!work) return;
+  setSwitch('set-parallel', work.parallel);
+  $('set-agents-box').hidden = !work.parallel;
+  for (const button of document.querySelectorAll('[data-agents]')) button.setAttribute('aria-pressed', String(Number(button.dataset.agents) === work.agents));
+  $('set-parallel-sub').textContent = work.paused ? tx('gear.afterPause') : work.parallel ? txn('gear.parallelSub', work.agents) : tx('gear.parallelOff');
+  $('gear-problem').hidden = !work.problem;
+  setSwitch('set-pause', work.paused);
+  $('set-pause-row').classList.toggle('pausing', work.paused);
+  $('set-pause-sub').textContent = work.paused ? tx('gear.pauseOn') : tx('gear.pauseSub');
+  failLine('fail-work', workFailed.has('set_agents') ? 'set_agents' : 'set_parallel');
+  failLine('fail-pause', 'set_pause');
+  placeGear();
+};
+const saveWork = async (type, target) => {
+  workFailed.delete(type);
+  const isSending = workWishes.get(type)?.sending;
+  workWishes.set(type, { target, sending: true });
+  renderHealth();
+  if (isSending) return; // the round under way sends the newest wish after its own
+  let sent, error;
+  do {
+    sent = workWishes.get(type).target;
+    error = '';
+    const payload = { type, target: sent };
+    try {
+      const res = await postAction(withClientId(payload));
+      clickDone(payload);
+      if (!res.ok) error = errText((await res.json().catch(() => ({}))).error, res.status);
+    } catch { error = tx('send.noServer'); }
+  } while (workWishes.get(type).target !== sent);
+  if (error) { workWishes.delete(type); workFailed.set(type, sent); showToast(tx('gear.failed', { error })); } else workWishes.set(type, { target: sent, sending: false, until: Date.now() + WISH_MS });
+  renderHealth();
+  tick(true);
+};
+const isOn = (id) => $(id).getAttribute('aria-checked') === 'true';
+$('set-parallel').onclick = () => saveWork('set_parallel', isOn('set-parallel') ? 'off' : 'on');
+$('set-pause').onclick = () => saveWork('set_pause', isOn('set-pause') ? 'off' : 'on');
+$('pause-resume').onclick = () => { $('health').focus({ preventScroll: true }); saveWork('set_pause', 'off'); }; // the line and its button go: the keyboard stays at the strip
+document.addEventListener('click', (e) => {
+  const agents = e.target.closest('[data-agents]');
+  if (agents && agents.getAttribute('aria-pressed') !== 'true') { saveWork('set_agents', agents.dataset.agents); return; }
+  const line = e.target.closest('[data-retry]')?.parentElement;
+  if (!line) return;
+  const { type } = line.dataset;
+  $(type === 'set_pause' ? 'set-pause' : 'set-parallel').focus({ preventScroll: true }); // the line goes with its button
+  saveWork(type, workFailed.get(type));
+});
 // A health cell, an alert, the verdict or an "All" button: jump to its zone on the Work tab, or to another tab.
 const jumpTo = (id) => {
   const zone = $(id);
@@ -4374,9 +4541,9 @@ const closeReport = () => {
   $('report-drawer').classList.remove('open');
   if (!drawerId && !schedOpen) $('backdrop').classList.remove('open');
   $('report-drawer').setAttribute('aria-hidden', 'true');
-  if (reportReturnFocus && document.contains(reportReturnFocus)) reportReturnFocus.focus(); else $('report-open').focus();
+  if (reportReturnFocus && document.contains(reportReturnFocus)) reportReturnFocus.focus(); else $('gear').focus();
 };
-$('report-open').onclick = () => openReport();
+$('report-open').onclick = () => { setGear(false, true); openReport(); }; // the focus comes back to the gear when the report closes
 $('report-close').onclick = closeReport;
 $('report-cancel').onclick = closeReport;
 $('backdrop').addEventListener('click', closeReport);
@@ -4637,7 +4804,7 @@ const tick = async (force = false) => {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       // The page file changed on disk (a monitor update): load the new one, unless the owner is in the middle of something.
       const page = res.headers.get('X-Monitor-Page') || '';
-      if (page && pageVersion && page !== pageVersion && !drawerId && !schedOpen && !dockOpen && !hasDrafts() && !sending.size && !document.querySelector('.dlg, .arch[open]')) { location.reload(); return; }
+      if (page && pageVersion && page !== pageVersion && !drawerId && !schedOpen && !dockOpen && !gearOpen && !hasDrafts() && !sending.size && !document.querySelector('.dlg, .arch[open]')) { location.reload(); return; }
       if (page && !pageVersion) pageVersion = page;
       body = await res.json();
       lastOk = Date.now();

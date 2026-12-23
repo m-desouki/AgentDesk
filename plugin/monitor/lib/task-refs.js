@@ -53,10 +53,13 @@ const baseName = (dir) => String(dir || '').split(/[\\/]/).filter(Boolean).pop()
 // The merge of a task on main, or null. merges = mainMerges() rows ({ sha, tip, subject, backlogId }).
 // The commit a task names wins. A branch that still exists counts only by its current tip (a reopened task is not "merged" by
 // an older merge); a branch that is gone (deleted after a pull request) by the merge subject that names it.
-const taskMergeOf = ({ id, branch = '', tip = '', refCommit = '', merges = [], task = null }) => {
+// putOnTip: the branch has no commit of its own at its tip (lib/merge-proof.js), so only a merge that names the task counts.
+// A merge that was reverted (merge.undone) holds nothing.
+const taskMergeOf = ({ id, branch = '', tip = '', refCommit = '', merges: all = [], task = null, putOnTip = false }) => {
+  const merges = all.filter((m) => !m.undone);
   const named = refCommit ? merges.find((m) => m.sha.startsWith(refCommit) || (m.tip || '').startsWith(refCommit)) : null;
   if (named) return named;
-  if (tip) return merges.find((m) => m.tip === tip) || null;
+  if (tip) return merges.find((m) => m.tip === tip && (!putOnTip || m.backlogId === id)) || null;
   const byName = branch ? merges.find((m) => mergedBranchOf(m.subject) === branch && mergeFitsTask(m, task)) : null;
   return byName || merges.find((m) => m.backlogId === id && mergeFitsTask(m, task)) || null;
 };
@@ -80,6 +83,7 @@ const claimMerges = (merges, tasks) => {
   const byId = new Map(all.map((t) => [String(t.id || '').toUpperCase(), t]));
   const named = all.filter((t) => t.refCommit);
   return merges.map((m) => {
+    if (m.undone) return { ...m, backlogId: '' };
     const owner = named.find((t) => m.sha.startsWith(t.refCommit) || (m.tip || '').startsWith(t.refCommit));
     if (owner) return { ...m, backlogId: String(owner.id).toUpperCase(), claimed: true };
     const task = m.backlogId ? byId.get(m.backlogId) : null;

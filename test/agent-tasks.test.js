@@ -7,7 +7,7 @@ const net = require('net');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const { PLUGIN_DIR, makeProject, runScript, startScript, waitFor, readJson } = require('./helpers');
-const { alsoTasksIn, tasksOf, liveView } = require('../plugin/monitor/lib/agent-tasks');
+const { alsoTasksIn, tasksOf, namesTask, liveView } = require('../plugin/monitor/lib/agent-tasks');
 
 const HOOK = path.join(PLUGIN_DIR, 'hooks', 'record-agent.js');
 const TYPE = 'general-purpose';
@@ -196,6 +196,14 @@ test('a helper of a working agent rides on the parent\'s row without moving its 
   assert.deepEqual(left.rows, []);
   assert.deepEqual(left.remaining, ['TASK-1'], 'nobody works on it');
   assert.deepEqual(left.state.pipeline.loose.map((a) => a.id), ['review-h'], 'the helper itself still shows, as side work');
+});
+
+test('an agent\'s name holds a task by its whole number, and an id that is not one is in no name', () => {
+  const held = [['exec-task-1-page', 'TASK-1'], ['exec-task-1.2-page', 'TASK-1.2'], ['review-TASK2', 'TASK-2'], ['exec-task-1.', 'TASK-1'], ['task-3-and-task-1.2.3', 'TASK-1.2.3'], ['subtask-4', 'TASK-4']];
+  for (const [name, id] of held) assert.equal(namesTask(name, id), true, `${name} ${id}`);
+  const other = [['exec-task-1.2-page', 'TASK-1'], ['exec-task-12', 'TASK-1'], ['exec-task-1', 'TASK-1.2'], ['exec-task-1.2.3', 'TASK-1.2'], ['exec-task-1x2', 'TASK-1.2'], ['exec-task-01', 'TASK-1'], ['page', 'TASK-1']];
+  for (const [name, id] of other) assert.equal(namesTask(name, id), false, `${name} ${id}`);
+  for (const id of ['TASK-1\\', 'TASK-1\\d', 'TASK-.*', 'TASK-(1+)+', 'TASK-1|x', 'X-1', 'TASK', '', undefined]) assert.equal(namesTask('exec-task-1-page', id), false, String(id));
 });
 
 // Every wait has a limit and the server is killed, not asked: a server that hangs fails this test, it does not hold it up.

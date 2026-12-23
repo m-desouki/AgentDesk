@@ -1,0 +1,84 @@
+// How this project's work is started, as the owner set it on the page: parallel work on or off, how many agents at once, and a pause.
+//   <home>/settings/<hash of the project's real path>.json   { project, parallel, agents, paused, at }
+// <home> is ~/.agentdesk (lib/session-binding.js), never a place in the project: a file that comes with a cloned repository must not
+// be able to start agents or to pause. A copy of the project in another folder is another project. Nothing is written before the first
+// change. In a pause a task already under way goes on through its review, fixes, gate and merge; only tasks not yet started wait.
+// These are facts for the coordinator (monitor_status); nothing here starts or stops an agent. No dependencies.
+const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
+const { homeOf, readOwn, writeOwn } = require('./session-binding');
+const { isJob } = require('./job-host');
+
+const DEFAULTS = Object.freeze({ parallel: true, agents: 3, paused: false });
+// The clicks that change a setting: their type, and the only targets each one takes.
+const ACTIONS = new Map([
+  ['set_parallel', new Map([['on', { parallel: true }], ['off', { parallel: false }]])],
+  ['set_agents', new Map([2, 3, 4].map((agents) => [String(agents), { agents }]))],
+  ['set_pause', new Map([['on', { paused: true }], ['off', { paused: false }]])],
+]);
+const isSettingType = (type) => ACTIONS.has(type);
+// What the click changes, or undefined when it is not one of the above.
+const changeOf = (type, target) => ACTIONS.get(type)?.get(target);
+
+const realPath = (dir) => { try { return fs.realpathSync.native(dir); } catch { return path.resolve(dir); } };
+const settingsFile = (root, env = process.env) => {
+  const name = crypto.createHash('sha256').update(realPath(root)).digest('hex').slice(0, 32);
+  return path.join(homeOf({ ...env, CLAUDE_PROJECT_DIR: root }), 'settings', `${name}.json`);
+};
+const isAllowed = ({ parallel, agents, paused }) => typeof parallel === 'boolean' && changeOf('set_agents', String(agents))?.agents === agents && typeof paused === 'boolean';
+
+// readOwn takes a file it cannot see for no file at all. Here that would drop a saved pause without a word (a sandbox that hides the home).
+const isUnseen = (file) => { try { fs.lstatSync(file); return false; } catch (e) { return e.code === 'EACCES' || e.code === 'EPERM'; } };
+
+// { parallel, agents, paused }, with isSet when the owner has set something, or the defaults with `problem` when the file cannot be used. Never throws.
+const readWorkSettings = (root, env = process.env) => {
+  try {
+    const file = settingsFile(root, env);
+    const value = readOwn(file);
+    if (!value && isUnseen(file)) throw new Error('it cannot be seen from here');
+    if (!value) return { ...DEFAULTS };
+    if (value.project !== realPath(root) || !isAllowed(value)) throw new Error('it holds something else than these settings');
+    return { parallel: value.parallel, agents: value.agents, paused: value.paused, isSet: true };
+  } catch (e) { return { ...DEFAULTS, problem: e.message }; }
+};
+
+// Applies one change. Returns { changed, undo }: undo puts back what this change set and leaves every other setting as it is by then. Throws when the file cannot be written; then nothing has changed.
+const changeWorkSettings = (root, change, env = process.env) => {
+  const file = settingsFile(root, env);
+  const before = readWorkSettings(root, env);
+  const write = ({ parallel, agents, paused }) => writeOwn(file, { project: realPath(root), parallel, agents, paused, at: new Date().toISOString() });
+  const after = { ...before, ...change };
+  if (!before.problem && Object.keys(DEFAULTS).every((key) => before[key] === after[key])) return { changed: false, undo: () => {} };
+  write(after);
+  const undo = () => {
+    const { isSet, problem, ...now } = readWorkSettings(root, env);
+    const back = { ...now };
+    for (const key of Object.keys(change)) if (now[key] === after[key]) back[key] = before[key];
+    if (!before.isSet && Object.keys(DEFAULTS).every((key) => back[key] === DEFAULTS[key])) fs.rmSync(file, { force: true }); else write(back);
+  };
+  return { changed: true, undo };
+};
+
+// The agents that count: every one at work for this project, reviewers and side jobs too. Not background jobs and gates, and not a
+// worktree that only shows changes (the rule of the page's Agents cell). workers: the state's list.
+const countAgents = (workers) => (workers || []).filter((w) => w && w.active && !w.fromWorktree && !isJob({ kind: w.kind, id: w.name }) && !/-wait$/.test(w.name || '')).length;
+
+// The same as short facts for the coordinator (monitor_status, next.room).
+const workFacts = (settings, running) => {
+  const source = settings.isSet ? 'set on the page' : 'the default';
+  return {
+    agents: settings.parallel ? `${running} of ${settings.agents} (${source})` : `${running} working; parallel work is off, one task after another (${source})`,
+    ...(settings.paused ? { paused: true } : {}),
+    ...(settings.problem ? { settings: `the file of the page's settings could not be used (${settings.problem}), these are the defaults` } : {}),
+  };
+};
+
+// What the button watcher adds to a change, in words.
+const CHANGE_WORDS = {
+  set_parallel: { on: 'parallel work is on', off: 'parallel work is off: one task after another' },
+  set_pause: { on: 'paused: no new task starts, those under way go on', off: 'the pause is lifted' },
+};
+const changeText = (type, target) => (changeOf(type, target) ? CHANGE_WORDS[type]?.[target] || `at most ${target} agents at once` : '');
+
+module.exports = { DEFAULTS, isSettingType, changeOf, settingsFile, readWorkSettings, changeWorkSettings, countAgents, workFacts, changeText };

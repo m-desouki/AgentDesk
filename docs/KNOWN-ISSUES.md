@@ -212,3 +212,17 @@ A task labelled `needs-decision` has no start card while a decision card asks ab
 - The counting was tried in the terminal and with `claude -p`, not yet in the desktop app or the VS Code extension.
 - The summary of a compaction, sessions in which Claude Code runs no plugin module, and the last answers of a session that was killed are not counted ([what is not counted](USAGE.md#what-is-not-counted)).
 - At the update from 1.1.0 or earlier: the answers between the old server's last read and the moment a session loads the new version are missed. Type `/reload-plugins` in open sessions, or restart them, soon after the update.
+
+## 16. When a task merged by hand is shown wrong
+
+**Status: known limits.**
+
+A merge whose message names no task counts for the task's branch when it brought in the branch's last commit. An open task is then still called merged in these cases, because git holds nothing that tells them apart:
+
+- The first part was merged, and nothing of the second part is committed on the branch yet.
+- Newer work for the task is committed on another branch.
+- The merge was reverted with a message of its own, without git's line "This reverts commit …".
+
+The other way round, a true merge is not shown when the commits were made elsewhere and the task's branch was only created on the last of them, or moved there (`git branch task-12` after committing on `main`, `git branch -f`, `git reset`). Nor is work that was reverted and came back in another way than by reverting the revert, such as a cherry-pick onto `main`: the reverted merge stays "not merged", also when the task names it. If the work came back with a new merge commit, name that one as below. Of one commit message, only the first 100 "This reverts commit" lines are read. A branch of the same name fetched from a remote counts, and so does one whose reflog is missing, expired or switched off: then a new branch without commits can still be called merged.
+
+To say it yourself, write `Commit: <hash>` in the task's notes ([how a merge is matched](GUIDE.md#4-the-life-of-a-task)).

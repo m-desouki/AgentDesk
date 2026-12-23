@@ -10,6 +10,7 @@ const { execFileSync } = require('child_process');
 const { isBranchName } = require('./branch-name');
 const { parseFrontmatter } = require('./frontmatter');
 const { taskRefsOf, taskMergeOf, mergedBranchOf } = require('./task-refs');
+const { isPutOnTip, undoneBy } = require('./merge-proof');
 const { redact } = require('./redact');
 const { leadsOutside } = require('./config');
 const { readFolderFile } = require('./project-file');
@@ -223,7 +224,8 @@ const readMerges = (repo, main) => linesOf(git(repo, ['log', '--first-parent', '
 });
 const contradictionsOf = (repo, main, { tasks, branches }) => {
   if (!main || !tasks.length) return [];
-  const merges = readMerges(repo, main);
+  const isUndone = undoneBy(git(repo, ['log', main, '--topo-order', '-E', '--grep=^This reverts commit ', '--format=%H%x1f%B%x1e', '--']));
+  const merges = readMerges(repo, main).map((merge) => ({ ...merge, undone: isUndone(merge.sha) || isUndone(merge.tip) }));
   const tips = new Map(linesOf(git(repo, ['for-each-ref', '--format=%(refname:short) %(objectname)', 'refs/heads'])).map((line) => line.split(' ')));
   const unmerged = new Map([...branches.recent, ...branches.old].map((branch) => [branch.name, branch]));
   // A task In Progress that has no branch of its own, but names one merged branch somewhere in its text. A task that names several, or
@@ -240,7 +242,9 @@ const contradictionsOf = (repo, main, { tasks, branches }) => {
     if (open && !open.sameOnMain) return { Done: `branch ${branch} is not merged`, 'To Do': `branch ${branch} already has commits` }[task.status] || '';
     if (task.status === 'Done') return '';
     if (open) return `the changes of branch ${branch} are on the main branch already`;
-    const merge = taskMergeOf({ id: task.id, branch, tip: tips.get(branch) || '', refCommit: task.refCommit, merges, task });
+    const tip = tips.get(branch) || '';
+    const putOnTip = !!tip && merges.some((row) => row.tip === tip) && isPutOnTip({ reflog: git(repo, ['reflog', 'show', '--format=%H%x1f%gs', `refs/heads/${branch}`, '--']), branch, tip, main, upstreamOf: () => git(repo, ['for-each-ref', '--format=%(upstream:short)', `refs/heads/${branch}`]).trim() });
+    const merge = taskMergeOf({ id: task.id, branch, tip, refCommit: task.refCommit, merges, task, putOnTip });
     return merge ? `merged into the main branch on ${merge.date.slice(0, 10)} (${merge.sha.slice(0, 7)})` : '';
   };
   return tasks.map((task) => ({ id: task.id, title: clip(task.title), status: task.status, git: saysOf(task) })).filter((row) => row.git);

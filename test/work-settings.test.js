@@ -1,0 +1,220 @@
+// The page's settings for starting work (lib/work-settings.js): where they are kept, what the server takes, what the watcher prints and what monitor_status says.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const net = require('net');
+const path = require('path');
+const { makeProject, startScript, runScript, waitFor, tmpDir, pageCookie, readJson, sleep, PLUGIN_DIR } = require('./helpers');
+const { DEFAULTS, changeOf, settingsFile, readWorkSettings, changeWorkSettings, countAgents, workFacts } = require('../plugin/monitor/lib/work-settings');
+
+const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
+const newHome = (t) => { const parent = tmpDir('agentdesk-settings-'); t.after(() => { try { fs.chmodSync(path.join(parent, 'desk'), 0o700); } catch { /* not made */ } fs.rmSync(parent, { recursive: true, force: true }); }); return path.join(parent, 'desk'); };
+const isRoot = Boolean(process.getuid) && process.getuid() === 0;
+
+test('the defaults, a change, and the same change again; one file per project, by its real path, that only this user can read', (t) => {
+  const env = { AGENTDESK_HOME: newHome(t) };
+  const [root, other] = [tmpDir(), tmpDir()];
+  assert.deepEqual(readWorkSettings(root, env), { ...DEFAULTS });
+  assert.equal(fs.existsSync(env.AGENTDESK_HOME), false, 'reading writes nothing');
+  assert.equal(changeWorkSettings(root, { paused: false }, env).changed, false);
+  assert.equal(fs.existsSync(env.AGENTDESK_HOME), false, 'nor does a change that changes nothing');
+  assert.equal(changeWorkSettings(root, { agents: 4 }, env).changed, true);
+  const pause = changeWorkSettings(root, { paused: true }, env);
+  const link = path.join(tmpDir(), 'link');
+  fs.symlinkSync(root, link);
+  assert.deepEqual(readWorkSettings(link, env), { parallel: true, agents: 4, paused: true, isSet: true });
+  assert.deepEqual(readWorkSettings(other, env), { ...DEFAULTS }, 'another project keeps its own');
+  const file = settingsFile(root, env);
+  assert.deepEqual([fs.statSync(file).mode & 0o777, fs.statSync(path.dirname(file)).mode & 0o777], [0o600, 0o700]);
+  pause.undo();
+  assert.equal(readWorkSettings(root, env).paused, false);
+});
+
+test('a file that cannot be trusted or read means the defaults, with the reason, and the next change replaces it', (t) => {
+  const env = { AGENTDESK_HOME: newHome(t) };
+  const root = tmpDir();
+  changeWorkSettings(root, { agents: 4 }, env);
+  const file = settingsFile(root, env);
+  const good = readJson(file);
+  const isDefault = (why) => { const { problem, ...rest } = readWorkSettings(root, env); assert.deepEqual(rest, { ...DEFAULTS }); assert.match(problem, why); };
+  const put = (value) => { fs.rmSync(file, { force: true }); fs.writeFileSync(file, typeof value === 'string' ? value : JSON.stringify(value), { mode: 0o600 }); };
+  put('{ broken'); isDefault(/not valid JSON/);
+  for (const bad of [{ agents: 40 }, { agents: '4' }, { agents: 1 }, { parallel: 'yes' }, { paused: 1 }, { project: '/somewhere/else' }]) { put({ ...good, ...bad }); isDefault(/something else/); }
+  put({ ...good, note: 'x'.repeat(70 * 1024) }); isDefault(/too large/);
+  put(good); fs.chmodSync(file, 0o666); isDefault(/another user/);
+  const copy = path.join(env.AGENTDESK_HOME, 'copy.json'); fs.writeFileSync(copy, JSON.stringify(good), { mode: 0o600 });
+  fs.rmSync(file); fs.symlinkSync(copy, file); isDefault(/link/);
+  changeWorkSettings(root, { agents: 2 }, env);
+  assert.deepEqual([readWorkSettings(root, env).agents, fs.lstatSync(file).isSymbolicLink(), readJson(copy).agents], [2, false, 4], 'the link is replaced, not followed');
+});
+
+test('a folder that hides the file is said, not taken for "nothing saved": a pause does not disappear without a word', { skip: isRoot && 'root sees everything' }, (t) => {
+  const env = { AGENTDESK_HOME: newHome(t) };
+  const root = tmpDir();
+  changeWorkSettings(root, { paused: true }, env);
+  for (const folder of [path.dirname(settingsFile(root, env)), env.AGENTDESK_HOME]) {
+    fs.chmodSync(folder, 0o000);
+    const read = readWorkSettings(root, env);
+    fs.chmodSync(folder, 0o700);
+    assert.deepEqual(read, { ...DEFAULTS, problem: 'it cannot be seen from here' }, folder);
+    assert.match(workFacts(read, 0).settings, /it cannot be seen from here/);
+  }
+  assert.equal(readWorkSettings(root, env).paused, true, 'the pause is still there');
+});
+
+test('undo puts back only what the change set: a change made since stays', (t) => {
+  const env = { AGENTDESK_HOME: newHome(t) };
+  const root = tmpDir();
+  const settings = () => { const { parallel, agents, paused } = readWorkSettings(root, env); return [parallel, agents, paused]; };
+  const agents = changeWorkSettings(root, { agents: 4 }, env); // the first change makes the file
+  const pause = changeWorkSettings(root, { paused: true }, env);
+  agents.undo();
+  assert.deepEqual(settings(), [true, 3, true], 'the pause stays');
+  pause.undo();
+  assert.deepEqual(settings(), [true, 3, false]);
+  const first = changeWorkSettings(root, { agents: 2 }, env);
+  changeWorkSettings(root, { agents: 4 }, env);
+  first.undo();
+  assert.deepEqual(settings(), [true, 4, false], 'nor is a newer value of the same setting taken back');
+});
+
+test('undo of the very first change leaves no file', (t) => {
+  const env = { AGENTDESK_HOME: newHome(t) };
+  const root = tmpDir();
+  changeWorkSettings(root, { paused: true }, env).undo();
+  assert.equal(fs.existsSync(settingsFile(root, env)), false);
+});
+
+test('a project cannot bring its own settings: a home inside it does not count', () => {
+  const root = tmpDir();
+  assert.ok(!settingsFile(root, { AGENTDESK_HOME: path.join(root, 'desk') }).startsWith(root));
+});
+
+test('only the listed values are a change', () => {
+  assert.deepEqual([changeOf('set_agents', '2'), changeOf('set_parallel', 'off'), changeOf('set_pause', 'on')], [{ agents: 2 }, { parallel: false }, { paused: true }]);
+  for (const [type, target] of [['set_agents', '1'], ['set_agents', '5'], ['set_agents', '02'], ['set_agents', 3], ['set_pause', 'yes'], ['set_parallel', 'constructor'], ['set_x', 'on'], ['constructor', 'on']]) assert.equal(changeOf(type, target), undefined, `${type} ${target}`);
+});
+
+test('what counts: every agent at work, not background jobs, gates or a worktree; and the facts for the coordinator', () => {
+  const at = (name, extra) => ({ name, active: true, ...extra });
+  const workers = [at('exec-1'), at('rev-1', { role: 'reviewer' }), at('side', { sideOf: 'exec-1' }), at('job-gate-1', { kind: 'job' }), at('deploy-1'), at('gate-wait'), at('task/TASK-3', { fromWorktree: true }), at('exec-2', { active: false })];
+  assert.equal(countAgents(workers), 3);
+  assert.equal(countAgents(undefined), 0);
+  assert.deepEqual(workFacts({ ...DEFAULTS }, 1), { agents: '1 of 3 (the default)' });
+  assert.deepEqual(workFacts({ parallel: true, agents: 4, paused: true, isSet: true }, 3), { agents: '3 of 4 (set on the page)', paused: true });
+  assert.match(workFacts({ ...DEFAULTS, parallel: false, isSet: true }, 2).agents, /^2 working; parallel work is off, one task after another/);
+  assert.match(workFacts({ ...DEFAULTS, problem: 'it is a link' }, 0).settings, /could not be used/);
+});
+
+const startServer = async (t, { config = {} } = {}) => {
+  const port = await freePort();
+  const project = makeProject({ withGit: true, config: { port, ...config } });
+  const env = { AGENTDESK_HOME: newHome(t) };
+  const server = startScript(project, 'server.js', [], { env });
+  t.after(async () => { server.child.kill('SIGTERM'); await server.exited; });
+  const base = `http://127.0.0.1:${port}`;
+  await waitFor(async () => { try { return (await fetch(`${base}/api/state`)).ok; } catch { return false; } }, { what: 'the server', timeoutMs: 15000 });
+  const cookie = await pageCookie(base);
+  const post = async (body, headers = {}) => {
+    const res = await fetch(`${base}/api/action`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: base, 'X-AgentDesk': '1', Cookie: cookie, ...headers }, body: JSON.stringify(body) });
+    return [res.status, await res.json()];
+  };
+  const get = async (route) => (await fetch(`${base}${route}`)).json();
+  const rows = () => { try { return fs.readFileSync(path.join(project.stateDir, 'requests.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line)); } catch { return []; } };
+  return { project, env, server, base, post, get, rows };
+};
+
+test('the server: takes the listed values only, with the checks of every click, applies them at once, and tells the page and the coordinator', async (t) => {
+  const { env, base, post, get, rows } = await startServer(t);
+  assert.deepEqual((await get('/api/state')).work, { ...DEFAULTS, running: 0 });
+  for (const headers of [{ Cookie: 'x=1' }, { Origin: 'http://evil.invalid' }, { 'X-AgentDesk': '' }]) assert.equal((await post({ type: 'set_agents', target: '4' }, headers))[0], 403);
+  for (const target of ['1', '5', 'on', '4 ', '__proto__']) assert.deepEqual(await post({ type: 'set_agents', target }), [400, { error: 'invalid setting' }], target);
+  assert.equal((await post({ type: 'set_agents', target: 4 }))[0], 400);
+  assert.deepEqual(await post({ type: 'set_pause', target: 'on', note: 'x' }), [400, { error: 'a setting takes only type and target' }]);
+  assert.equal(fs.existsSync(env.AGENTDESK_HOME), false, 'nothing written yet');
+
+  const [status, request] = await post({ type: 'set_agents', target: '4', clientId: 'click-0001' });
+  assert.deepEqual([status, request.type, request.target, request.status], [200, 'set_agents', '4', 'done']);
+  assert.equal((await post({ type: 'set_agents', target: '4', clientId: 'click-0001' }))[1].id, request.id, 'a retry is the same click');
+  assert.equal((await post({ type: 'set_agents', target: '4' }))[1].unchanged, true);
+  assert.equal((await post({ type: 'set_pause', target: 'on' }))[0], 200);
+  const state = await get('/api/state');
+  assert.deepEqual(state.work, { parallel: true, agents: 4, paused: true, isSet: true, running: 0 });
+  assert.deepEqual(state.requests, [], 'a setting is no card');
+  assert.deepEqual(rows().map((row) => `${row.type} ${row.target} ${row.status}`), ['set_agents 4 done', 'set_pause on done']);
+  const { room } = await get('/api/schedule/next');
+  assert.deepEqual([room.agents, room.paused], ['0 of 4 (set on the page)', true]);
+  assert.equal((await fetch(`${base}/api/state`)).ok, true);
+});
+
+test('the facts are there with the list turned off too', async (t) => {
+  const { get, post } = await startServer(t, { config: { scheduler: { mode: 'off' } } });
+  await post({ type: 'set_parallel', target: 'off' });
+  assert.match((await get('/api/schedule/next')).room.agents, /parallel work is off/);
+});
+
+test('a folder that cannot be written: a clear error, nothing changed, nothing told to the session', { skip: isRoot && 'root writes everywhere' }, async (t) => {
+  const { env, post, get, rows } = await startServer(t);
+  fs.mkdirSync(env.AGENTDESK_HOME, { mode: 0o500 });
+  const [status, body] = await post({ type: 'set_pause', target: 'on' });
+  assert.deepEqual([status, body.error, body.code], [500, 'setting not saved', 'EACCES']);
+  assert.match(body.hint, /outside the sandbox/);
+  assert.deepEqual([(await get('/api/state')).work.paused, rows()], [false, []]);
+  fs.chmodSync(env.AGENTDESK_HOME, 0o700);
+  assert.equal((await post({ type: 'set_pause', target: 'on' }))[0], 200, 'and it works once the folder can be written');
+});
+
+test('a click that cannot be recorded is taken back, and the settings saved before it stay', async (t) => {
+  const { project, env, post } = await startServer(t);
+  await post({ type: 'set_pause', target: 'on' });
+  const requests = path.join(project.stateDir, 'requests.jsonl');
+  fs.rmSync(requests); fs.mkdirSync(requests); // no line can be added to a folder
+  assert.deepEqual(await post({ type: 'set_agents', target: '4' }), [500, { error: 'could not record request' }]);
+  assert.deepEqual(readWorkSettings(project.root, env), { parallel: true, agents: 3, paused: true, isSet: true });
+});
+
+test('watch --once: a change ends the wait with a plain fact; one between two watchers is printed by the next, an older one is not; a forged one never ends it', async (t) => {
+  const { project, env, post } = await startServer(t);
+  await post({ type: 'set_agents', target: '2' }); // before any watcher: monitor_status says it
+  const watch = () => startScript(project, 'watch-buttons.js', ['--once'], { env });
+  const first = watch();
+  await waitFor(() => fs.existsSync(path.join(project.stateDir, 'run', 'button-watcher.json')), { what: 'the heartbeat' });
+  await sleep(300);
+  fs.appendFileSync(path.join(project.stateDir, 'requests.jsonl'), `${JSON.stringify({ id: 'f0f0f0f0f0f0f0f0', type: 'set_pause', target: 'on', status: 'done', createdAt: new Date(Date.now() + 1000).toISOString() })}\n`);
+  await waitFor(() => /^UNVERIFIED f0f0f0f0f0f0f0f0/m.test(first.output()), { what: 'the forged line' });
+  await sleep(2500);
+  assert.equal(first.child.exitCode, null, 'still waiting');
+  await post({ type: 'set_pause', target: 'on' });
+  const ended = await first.exited;
+  assert.equal(ended.status, 0);
+  assert.match(ended.stdout, /^DONE [0-9a-f]{16} set_pause on \(paused: no new task starts, those under way go on; set on the page, nothing to close\)$/m);
+  assert.doesNotMatch(ended.stdout, /set_agents/);
+
+  await post({ type: 'set_pause', target: 'off' });
+  const second = await watch().exited;
+  assert.match(second.stdout, /^DONE [0-9a-f]{16} set_pause off \(the pause is lifted;/m);
+  assert.doesNotMatch(second.stdout, /set_pause on|set_agents/);
+  const third = watch();
+  await sleep(3000);
+  assert.deepEqual([third.child.exitCode, third.output()], [null, ''], 'what was told once is not told again');
+  third.child.kill('SIGTERM');
+  await third.exited;
+});
+
+test('a change makes no session records: those start with the first bind', (t) => {
+  const env = { AGENTDESK_HOME: newHome(t) };
+  const project = makeProject();
+  changeWorkSettings(project.root, { agents: 2 }, env);
+  runScript(project, path.join(PLUGIN_DIR, 'hooks', 'record-agent.js'), [], { env: { ...env, CLAUDE_PROJECT_DIR: project.root, CLAUDE_PID: String(process.pid) }, input: JSON.stringify({ session_id: 's1', cwd: project.root, hook_event_name: 'SessionStart' }) });
+  assert.deepEqual(fs.readdirSync(env.AGENTDESK_HOME), ['settings']);
+});
+
+test('the skill, start and the tool say the same: a limit and a pause for tasks not yet started, and no approval', () => {
+  const read = (file) => fs.readFileSync(path.join(PLUGIN_DIR, file), 'utf8');
+  const skill = read('skills/coordinator/SKILL.md');
+  assert.match(skill, /^### How much at once$/m);
+  assert.match(skill, /start no new task until it is gone\. A task already under way goes on through its review, fixes, gate and merge as usual; only tasks not yet started wait/);
+  assert.match(skill, /A free place is no approval/);
+  assert.match(read('commands/start.md'), /`agents` and `paused` under `next\.room`/);
+  assert.match(read('mcp/server.js'), /tasks not yet started wait, while a task under way goes on through its review, fixes, gate and merge/);
+});

@@ -2,6 +2,33 @@
 
 All notable changes. Versions follow [semantic versioning](https://semver.org): from 1.0.0 on, the names listed under [Stability](docs/REFERENCE.md#7-stability) change only with a new major version. The 0.2.x releases promised nothing.
 
+## 1.4.0 (2026-12-23)
+
+**Update if you want to set how many agents work at once, or to pause new work.** Both are now on the page, under one gear with the notifications, the sound and the problem report. It also helps if you merge by hand: a new branch or a reverted merge no longer shows an open task as merged.
+
+After the update at most 3 agents work at once until you choose another number (see Changed below).
+
+To update, run `claude plugin marketplace update agentdesk`, then `claude plugin update agentdesk@agentdesk` (`claude plugin list` shows the name you have). Then restart Claude Code and run `/agentdesk:stop` and `/agentdesk:start` in the project's main folder. If you added the optional permission rule for the wait for your clicks, change the version in it.
+
+### Added
+
+- **How many agents work at once.** Parallel work is on by default, with at most 3 agents; you choose 2, 3 or 4, or turn it off for one task after another. The coordinator fills the free places with tasks that suit each other, and runs tasks that may touch the same files one after the other. A task that waits for your decision still waits.
+- **A pause for new tasks.** No new task starts until you lift it. A task already under way goes on through its review, fixes, gate and merge as usual. What you ask for in the chat still starts.
+- **One gear in the header** with a menu for both, and for desktop notifications, the sound and the report window. The language switch stays beside it. While new tasks are paused, a line above "Ready now" says so and has a **Resume** button. The Agents cell shows the limit too ("2 / 3").
+- `monitor_status` gives both under `next.room` (`agents`, `paused`), and the button watcher reports a change to an idle session. `watch --once` therefore also ends when a setting changes (`DONE <id> set_agents 4 (…)`).
+
+Both are kept per project in `~/.agentdesk/settings`, outside the project, so a repository you clone cannot set them. The folder is made at your first change. The monitor's server has to run outside the command sandbox to save them, and says so when it cannot.
+
+### Fixed
+
+- An open task was shown as merged when its branch was new and had no commit of its own (after `git pull` made a merge, or after `main` was merged into another branch), and when its merge had been reverted. Neither counts now; a merge undone with git's own revert message counts again once that revert is reverted, and one that was deployed before its revert stays deployed until the next deploy. What is still shown wrong is in [known issues, 16](docs/KNOWN-ISSUES.md#16-when-a-task-merged-by-hand-is-shown-wrong). A branch you only created on commits made elsewhere, or moved there (`git branch -f`, `git reset`), is no longer called merged: write `Commit: <hash>` in the task's notes.
+- Turning notifications on while the browser blocks them was saved as "off", so they stayed off after you allowed them in the browser. Your choice is remembered now, and the gear has an amber mark while the browser blocks them.
+
+### Changed
+
+- The bell, the speaker and the speech bubble left the header; they are rows of the gear's menu.
+- The coordinator skill and `/agentdesk:start` no longer leave the number of agents to the session: they follow these settings, and start no new task while the machine's load is high. Your `CLAUDE.md` still wins.
+
 ## 1.3.1 (2026-12-23)
 
 **Update if you use AgentDesk in repositories you did not write.** Up to 1.3.0 a project's own files could hold up a hook of the plugin, and Claude Code with it, or make the monitor stop answering (see Security below). The rest are small fixes: truer names for background jobs, truer roles for agents, and fewer needless requests for a card at the end of a turn.

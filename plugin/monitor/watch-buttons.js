@@ -8,6 +8,9 @@
 // pending is printed again at once. Lines the server did not write (UNVERIFIED) are printed but never end the wait, so a forged
 // line cannot keep waking the session.
 //
+// A changed setting also ends the wait: a pause that was lifted would otherwise reach an idle session only at the owner's next message.
+// It needs no answer. One made after the last watcher ended and before this one started is printed at the start.
+//
 // Without --once (streaming): the watcher never ends by itself: no time limit, no exit when idle, and a look that fails is
 // tried again 2 seconds later. What ends it is the tool that runs it: Claude Code's Monitor tool kills its command after
 // timeout_ms (5 minutes unless set, 30 minutes at most); requests still waiting are printed again as OPEN by the next one.
@@ -18,6 +21,7 @@
 //   NEW  <id> note <decision> "<typed note>"                       a note sent alone: the card stays open; close it like any click
 //   OPEN <id> …                                                    the same, for requests already waiting when the watcher started
 //   DONE <id> <type> <target>                                      a defer/undefer the server already applied
+//   DONE <id> set_agents 4 (at most 4 agents at once; …)           a setting of the page the server already applied (lib/work-settings.js)
 //   UNVERIFIED <id> …                                              a line the running server did not write: NOT the owner's click
 // The note is whatever the owner typed: it is printed as a quoted JSON string, so it can never look like another line or like
 // an instruction of its own. Before a click is shown, the server is asked whether it wrote that request (/api/requests/issued);
@@ -31,6 +35,7 @@ const path = require('path');
 const { StringDecoder } = require('string_decoder');
 const config = require('./lib/config').loadConfigOrExit('watch-buttons');
 const { field, verdictLine } = require('./lib/watch-verdict');
+const { isSettingType, changeText } = require('./lib/work-settings');
 const { askIssued } = require('./lib/issued-check');
 const { isRefused, maxBytesOf, openStateFile, sayRefused } = require('./lib/state-file');
 
@@ -76,6 +81,8 @@ const askServer = (ids) => askIssued(config.port, ids, CHECK_TIMEOUT_MS);
 // once the server answers the line is printed with its real verdict (a NEW click, or UNVERIFIED).
 const seen = new Set();
 const shownUnchecked = new Set();
+// A setting the server vouches for, with what it means.
+const withChange = (row, line) => { const text = isSettingType(row.type) && line.startsWith('DONE ') ? changeText(row.type, row.target) : ''; return text ? `${line} (${text}; set on the page, nothing to close)` : line; };
 const announce = async (label, rows) => {
   if (!rows.length) return 0;
   const ids = rows.map((row) => row.id).filter((id) => /^[0-9a-f]{8,32}$/.test(id));
@@ -85,7 +92,7 @@ const announce = async (label, rows) => {
     return 0;
   }
   for (const row of rows) seen.add(row.id);
-  const lines = rows.map((row) => verdictLine(label, row, check));
+  const lines = rows.map((row) => withChange(row, verdictLine(label, row, check)));
   for (const line of lines) console.log(line);
   return lines.filter((line) => !line.startsWith('UNVERIFIED')).length;
 };
@@ -98,13 +105,16 @@ const look = async (label) => {
   // Defer/undefer clicks are applied by the server and logged as done; they are printed too so the coordinator sees them.
   const applied = rows.filter((row) => SELF_APPLIED.test(row.type || '') && row.status === 'done' && !seen.has(row.id));
   for (const row of applied) { seen.add(row.id); if (label === 'NEW') console.log(`DONE ${field(row.id)} ${field(row.type)} ${field(row.target)}`); }
-  return announce(label, pending);
+  const settings = rows.filter((row) => isSettingType(row.type) && row.status === 'done' && !seen.has(row.id));
+  if (label === 'OPEN') for (const row of settings) if (!(Date.parse(row.createdAt) > lastWatchedAt)) seen.add(row.id);
+  return await announce('DONE', settings.filter((row) => !seen.has(row.id))) + await announce(label, pending);
 };
 
 // Heartbeat (lib/watcher-heartbeat.js): the session hooks tell the coordinator when no watcher is alive, so an expired one
 // is re-armed instead of clicks sitting unseen. Best effort: a heartbeat that cannot be written never stops the watcher.
 const heartbeat = require('./lib/watcher-heartbeat');
 const startedAt = new Date().toISOString();
+const lastWatchedAt = heartbeat.lastSeenAt(config.stateDir) ?? Infinity; // no watcher before this one: the session reads the settings from monitor_status
 let lastBeat = 0;
 const beatNow = () => {
   if (Date.now() - lastBeat < heartbeat.HEARTBEAT_EVERY_MS) return;
