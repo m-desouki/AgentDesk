@@ -60,7 +60,7 @@ const SKIP = (!CHROME && 'no Chrome here') || (typeof WebSocket !== 'function' &
 const connect = (url) => new Promise((resolve, reject) => {
   const ws = new WebSocket(url);
   let next = 0; const waiting = new Map();
-  ws.onmessage = (event) => { const msg = JSON.parse(event.data); waiting.get(msg.id)?.(msg); waiting.delete(msg.id); };
+  ws.onmessage = (event) => { const msg = JSON.parse(event.data); const done = waiting.get(msg.id); if (typeof done === 'function') done(msg); waiting.delete(msg.id); };
   ws.onerror = reject;
   ws.onopen = () => resolve({ send: (method, params = {}) => new Promise((done) => { const id = ++next; waiting.set(id, done); ws.send(JSON.stringify({ id, method, params })); }), close: () => ws.close() });
 });
