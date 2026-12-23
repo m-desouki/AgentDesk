@@ -3,13 +3,14 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { withFileLock } = require('./file-lock');
+const { shownPath } = require('./cli-command');
 const { appendStateText, checkWritable, openStateFile, readStateJson, readStateText } = require('./state-file');
 
 const MAX_LINE = 3800; // keep one append under ~4KB so O_APPEND stays atomic
 
 class CorruptStateError extends Error {
   constructor(file, copy) {
-    super(`${file} is not valid JSON and there is no good previous copy; nothing was written. The broken file was copied to ${copy}. Repair or remove ${file}.`);
+    super(`${shownPath(file)} is not valid JSON and there is no good previous copy; nothing was written. The broken file was copied to ${shownPath(copy)}. Repair or remove ${shownPath(file)}.`);
     this.name = 'CorruptStateError';
     this.code = 'CORRUPT_STATE';
   }

@@ -58,6 +58,14 @@ test('a row the monitor closed late is listed, with the time it really ended', (
   }
 });
 
+test('a job that ended without its result says so and who gets it; it is no failure, and a stopped one says nothing of it', () => {
+  const row = (id, extra) => ({ [id]: { id, kind: 'job', role: 'executor', status: 'stopped', note: 'tests', startedAt: at(-20), endedAt: at(-9), updatedAt: at(-9), ...extra } });
+  const { items } = finishedSince({ seen: { at: at(-60) }, now: NOW, agents: { ...row('job-gate-b1', { noResult: true, startedByAgent: true }), ...row('job-gate-b2', { noResult: true }), ...row('job-gate-b3') } });
+  assert.deepEqual(items.map((item) => [item.id, item.result, item.noResult]).sort(), [['job-gate-b1', 'stopped', 'agent'], ['job-gate-b2', 'stopped', 'session'], ['job-gate-b3', 'stopped', undefined]]);
+  const view = vm.runInNewContext(`${HTML.slice(HTML.indexOf('/* since:begin */'), HTML.indexOf('/* since:end */'))}; sinceView`, { Date });
+  assert.equal(view({ since: at(-60), items }, null).failed, 0);
+});
+
 test('one run is listed once: a deploy seen by the hook, a gate with its job row; a job that died before its result stays', () => {
   const row = (id, status, extra) => ({ [id]: { id, kind: 'job', role: 'executor', status, startedAt: at(-20), endedAt: at(-9), updatedAt: at(-9), ...extra } });
   const ids = (input) => finishedSince({ seen: { at: at(-60) }, now: NOW, ...input }).items.map((item) => `${item.kind}:${item.id}`);

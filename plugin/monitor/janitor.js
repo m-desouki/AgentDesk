@@ -21,9 +21,12 @@ const config = require('./lib/config').loadConfigOrExit('janitor');
 const { refusalFromWorktree } = require('./lib/from-worktree');
 const rules = require('./lib/janitor-rules');
 const claimsRegistry = require('./lib/janitor-claims');
-const { inspectPids } = require('./lib/file-lock');
+const { inspectPids, pidAlive } = require('./lib/file-lock');
 const { redact } = require('./lib/redact');
 const { toolProblem } = require('./lib/system-tools');
+const { shownPath, listedPath } = require('./lib/cli-command');
+const { inQuotes, named } = require('./lib/plain-name');
+const { isSystemError, systemErrorText } = require('./lib/file-error');
 const { realPath } = require('./lib/checkouts');
 const { boundWorkOf } = require('./lib/bound-agents');
 const { appendLine, updateJson } = require('./lib/safe-write');
@@ -49,6 +52,8 @@ const WORKTREE_ASKS_FILE = path.join(STATE, 'janitor-worktrees.json'); // which 
 const run = (cmd, args, timeout = 15000) => {
   try { return execFileSync(cmd, args, { encoding: 'utf8', timeout, stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 32 * 1024 * 1024 }); } catch (e) { return e.stdout ? String(e.stdout) : null; }
 };
+// The message of an error, for a line of the output: one from the system can hold any path, the janitor's own quote what they name.
+const whyOf = (e) => (isSystemError(e) ? systemErrorText(e) : e.message);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // a refused file ends the round: with no agents or gates in it, their processes and worktrees would look left over
 const readJson = (file, fallback) => { try { return readStateJson(file); } catch (e) { if (isRefused(e)) throw e; return fallback; } };
@@ -125,7 +130,7 @@ const originClaims = (inv, { record }) => {
       claimsRegistry.recordProcs(STATE, seen, 'observed');
       // a simulator claimed before it booted: pin the claim to this boot, so a later boot is not covered by it
       claimsRegistry.pinBootedSims(STATE, inv.sims.map((s) => ({ udid: s.udid, start: startOf(s.pid) })));
-    } catch (e) { console.log(`claims not recorded: ${e.message}`); }
+    } catch (e) { console.log(`claims not recorded: ${whyOf(e)}`); }
   }
   const registry = claimsRegistry.readClaims(STATE);
   return {
@@ -196,7 +201,7 @@ const lastWorktreeActivityMs = (dir, task, checks) => {
 const worktreeInventory = () => {
   const listed = git(rules.MAIN_APP, ['worktree', 'list', '--porcelain']);
   if (!listed.ok && /not a git repository/i.test(listed.error) && !fs.existsSync(path.join(rules.MAIN_APP, '.git'))) return null;
-  if (!listed.ok) throw new Error(`git worktree list failed: ${listed.error}`);
+  if (!listed.ok) throw new Error(`git worktree list failed: ${inQuotes(listed.error)}`);
   const checks = readJson(path.join(STATE, 'checks.json'), {});
   const countOf = (result, count) => (result.ok ? count(result.out) : null);
   const home = realPath(WORKTREES_DIR); // git names real paths, the config may reach the folder through a link
@@ -211,7 +216,7 @@ const worktreeInventory = () => {
         changedCount: countOf(git(dir, ['status', '--porcelain']), (out) => out.split('\n').filter(Boolean).length),
         // `git worktree remove` refuses modified and untracked files but deletes ignored ones without a word (.env.local, local reports).
         // (0.2.42) A status that fails is null ("not known"), never [] ("nothing to lose"): its empty output once let a worktree be removed.
-        ignoredFiles: countOf(git(dir, ['status', '--porcelain', '--ignored']), rules.keepWorthyIgnored),
+        ignoredFiles: countOf(git(dir, ['status', '--porcelain', '--ignored', '-z']), rules.keepWorthyIgnored),
         lastActivityMs: lastWorktreeActivityMs(dir, rules.worktreeTask(name), checks),
       };
     });
@@ -234,8 +239,8 @@ const makeWorktreePlan = () => {
 
 const printWorktreeTable = ({ items, danglingLinks }) => {
   console.log(`\n${[pad('ACTION', 9), pad('WORKTREE', 14), pad('BRANCH', 12), pad('AHEAD', 5), pad('DIRTY', 5), pad('IDLE', 7), 'WHY'].join(' ')}`);
-  for (const w of items) console.log([pad(w.action, 9), pad(w.name, 14), pad(w.branch || '(detached)', 12), pad(w.unmergedCount ?? '?', 5), pad(w.changedCount ?? '?', 5), pad(fmtAge(w.idleSec), 7), w.why].join(' '));
-  for (const link of danglingLinks) console.log([pad('UNLINK', 9), pad(link.name, 14), `dangling symlink -> ${link.target}`].join(' '));
+  for (const w of items) console.log([pad(w.action, 9), cell(w.name, 14), w.branch ? cell(w.branch, 12) : pad('(detached)', 12), pad(w.unmergedCount ?? '?', 5), pad(w.changedCount ?? '?', 5), pad(fmtAge(w.idleSec), 7), w.why].join(' '));
+  for (const link of danglingLinks) console.log([pad('UNLINK', 9), cell(link.name, 14), `dangling symlink -> ${shownPath(link.target)}`].join(' '));
 };
 
 const askReason = (w) => [w.unmergedCount > 0 && text('unmerged', { n: w.unmergedCount }), w.changedCount > 0 && text('changed', { n: w.changedCount })].filter(Boolean).join(text('and')) || text('needsReview');
@@ -248,7 +253,7 @@ const postFeed = (line, kind = 'info') => {
 const removeWorktree = (w) => {
   const tip = git(rules.MAIN_APP, ['rev-parse', `refs/heads/${w.branch}`]).out.trim();
   const removed = git(rules.MAIN_APP, ['worktree', 'remove', '--', w.dir]); // no --force: git refuses if anything is modified or untracked
-  if (!removed.ok) throw new Error(`git worktree remove refused: ${removed.error}`);
+  if (!removed.ok) throw new Error(`git worktree remove refused: ${inQuotes(removed.error)}`);
   const branch = git(rules.MAIN_APP, ['branch', '-d', '--', w.branch]); // -d, never -D: git refuses an unmerged branch
   return { tip, how: branch.ok ? 'worktree and branch removed' : `worktree removed, branch kept (${branch.error})` };
 };
@@ -270,7 +275,7 @@ const announceNewAsks = (asks) => {
     return { reported: Object.fromEntries(asks.map((w) => [w.name, reported[w.name] || { at, why: w.why }])) };
   });
   if (!fresh.length) return;
-  for (const w of fresh) console.log(`ASK worktree ${w.name}  (${w.why}; idle ${fmtAge(w.idleSec)})`);
+  for (const w of fresh) console.log(`ASK worktree ${listedPath(w.name)}  (${w.why}; idle ${fmtAge(w.idleSec)})`);
   postFeed(text('ask', { list: fresh.map((w) => `${w.name} (${askReason(w)})`).join(LIST_SEPARATOR) }).slice(0, 290), 'warn');
 };
 
@@ -278,20 +283,20 @@ const applyWorktreePlan = () => {
   const registered = git(rules.MAIN_APP, ['worktree', 'list', '--porcelain']);
   const unreachable = registered.ok ? parseWorktreeList(registered.out).map((fields) => fields.worktree).filter(onMissingVolume) : [];
   let pruned = { ok: true, out: '' };
-  if (unreachable.length) console.log(`worktree prune skipped: ${unreachable.join(', ')} is on a volume that is not mounted`);
+  if (unreachable.length) console.log(`worktree prune skipped: ${unreachable.map(shownPath).join(', ')} is on a volume that is not mounted`);
   else pruned = git(rules.MAIN_APP, ['worktree', 'prune', '-v']);
-  if (!pruned.ok) console.log(`worktree prune failed: ${pruned.error}`);
+  if (!pruned.ok) console.log(`worktree prune failed: ${inQuotes(pruned.error)}`);
   // planned after the prune and right before removing, so an agent or gate that just started keeps its worktree
   const { items, danglingLinks } = makeWorktreePlan() || { items: [], danglingLinks: [] };
   const done = [];
   for (const w of items.filter((i) => i.action === 'REMOVE')) {
     try { done.push({ name: w.name, branch: w.branch, idleSec: w.idleSec, why: w.why, ...removeWorktree(w) }); }
-    catch (e) { console.log(`failed worktree ${w.name}: ${e.message}`); }
+    catch (e) { console.log(`failed worktree ${listedPath(w.name)}: ${whyOf(e)}`); }
   }
   for (const link of danglingLinks) {
-    if (onMissingVolume(path.resolve(WORKTREES_DIR, link.target))) { console.log(`symlink ${link.name} kept: its volume is not mounted`); continue; }
+    if (onMissingVolume(path.resolve(WORKTREES_DIR, link.target))) { console.log(`symlink ${listedPath(link.name)} kept: its volume is not mounted`); continue; }
     try { fs.unlinkSync(link.file); done.push({ name: link.name, why: `dangling symlink -> ${link.target}`, how: 'symlink removed' }); }
-    catch (e) { console.log(`failed symlink ${link.name}: ${e.message}`); }
+    catch (e) { console.log(`failed symlink ${listedPath(link.name)}: ${whyOf(e)}`); }
   }
   const prunedText = (pruned.out || '').trim();
   if (done.length || prunedText) {
@@ -305,17 +310,29 @@ const applyWorktreePlan = () => {
 
 const fmtAge = (s) => (s >= 86400 ? `${Math.floor(s / 86400)}d${Math.floor((s % 86400) / 3600)}h` : s >= 3600 ? `${Math.floor(s / 3600)}h${Math.floor((s % 3600) / 60)}m` : `${Math.floor(s / 60)}m`);
 const pad = (v, n) => String(v).padEnd(n).slice(0, n);
+// A cell with text the project can set: a name with no space in it is cut like any other cell, anything else keeps its closing quote.
+const cell = (v, n) => {
+  if (!named(v, 1000).startsWith('"')) return pad(v, n);
+  let max = n - 2;
+  while (max > 1 && inQuotes(v, max).length > n) max -= 1; // the backslashes in it take room too
+  return pad(inQuotes(v, max), n);
+};
+const quoteIsOpen = (text) => text.replace(/\\./g, '').split('"').length % 2 === 0;
+const whyCell = (why, n) => {
+  const text = pad(why, n);
+  if (!quoteIsOpen(text)) return text;
+  const shorter = text.slice(0, -1).replace(/(\\\\)*\\?$/, (tail) => (tail.length % 2 ? tail.slice(1) : tail)); // no half of a pair at the end
+  return quoteIsOpen(shorter) ? `${shorter}"`.padEnd(n) : shorter.padEnd(n);
+};
 
 const printTable = (items) => {
   if (!items.length) { console.log('No services found (no simulators, emulators, fixtures, headless Chrome, next dev/build/start, Meilisearch or node --test).'); return; }
   console.log([pad('ACTION', 9), pad('KIND', 11), pad('PID', 7), pad('PPID', 7), pad('AGE', 7), pad('CPU%', 6), pad('TASK', 9), pad('WHY', 40), 'COMMAND'].join(' '));
   for (const s of items) {
-    console.log([pad(s.action, 9), pad(s.kind, 11), pad(s.pid || '-', 7), pad(s.ppid || '-', 7), pad(fmtAge(s.etimeSec), 7), pad(s.cpu, 6), pad(s.task || '-', 9), pad(s.why, 40), redact(s.command).slice(0, 90)].join(' '));
+    console.log([pad(s.action, 9), pad(s.kind, 11), pad(s.pid || '-', 7), pad(s.ppid || '-', 7), pad(fmtAge(s.etimeSec), 7), pad(s.cpu, 6), cell(s.task || '-', 9), whyCell(s.why, 40), inQuotes(redact(s.command), 90)].join(' '));
     if (s.ports.length) console.log(`          ports: ${s.ports.join(',')}`);
   }
 };
-
-const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
 
 // The pid still is the process we planned for: same command, and at least as old as it was in the plan.
 // A recycled pid is a brand-new process, so its age is near zero even if the command happens to be identical (two `next-server` rows).
@@ -330,13 +347,13 @@ const terminate = async (svc) => {
     const port = /-port\s+(\d+)/.exec(svc.command)?.[1];
     run('adb', port ? ['-s', `emulator-${port}`, 'emu', 'kill'] : ['emu', 'kill'], 30000);
     await sleep(3000);
-    if (!svc.pid || !alive(svc.pid)) return 'adb emu kill';
+    if (!svc.pid || !pidAlive(svc.pid)) return 'adb emu kill';
   }
   if (!samePid(svc)) return 'gone';
   try { process.kill(svc.pid, 'SIGTERM'); } catch (e) { if (e.code === 'ESRCH') return 'gone'; throw e; }
   const end = Date.now() + KILL_GRACE_MS;
-  while (Date.now() < end && alive(svc.pid)) await sleep(500);
-  if (alive(svc.pid) && samePid(svc)) { try { process.kill(svc.pid, 'SIGKILL'); } catch (e) { if (e.code !== 'ESRCH') throw e; } return 'SIGKILL'; }
+  while (Date.now() < end && pidAlive(svc.pid)) await sleep(500);
+  if (pidAlive(svc.pid) && samePid(svc)) { try { process.kill(svc.pid, 'SIGKILL'); } catch (e) { if (e.code !== 'ESRCH') throw e; } return 'SIGKILL'; }
   return 'SIGTERM';
 };
 
@@ -354,7 +371,7 @@ const apply = async (items, kinds = null, options = undefined) => {
   const stillClose = new Set(makePlan({ ...options, record: false }).items.filter((i) => i.action === 'CLOSE').map(key));
   for (const s of items.filter((i) => i.action === 'CLOSE' && stillClose.has(key(i)) && (!kinds || kinds.includes(i.kind)))) {
     // 'gone' = it exited by itself (its parent was closed a moment ago, or another janitor run got there first): not ours to report
-    try { const how = await terminate(s); if (how !== 'gone') closed.push({ ...s, how }); } catch (e) { console.log(`failed ${s.kind} ${s.pid || s.udid}: ${e.message}`); }
+    try { const how = await terminate(s); if (how !== 'gone') closed.push({ ...s, how }); } catch (e) { console.log(`failed ${s.kind} ${s.pid || s.udid}: ${whyOf(e)}`); }
   }
   if (!closed.length) return closed;
   const cpu = closed.reduce((sum, s) => sum + s.cpu, 0);
@@ -383,17 +400,17 @@ const once = async (doApply, kinds = null, { quietWhenUnchanged = false } = {}) 
   // worktrees are not part of the pre-gate cleanup (--kinds); a git failure there must not stop the service cleanup
   let worktreePlan = null;
   let worktreeError = '';
-  if (!kinds) { try { worktreePlan = makeWorktreePlan(); } catch (e) { worktreeError = e.message; } }
+  if (!kinds) { try { worktreePlan = makeWorktreePlan(); } catch (e) { worktreeError = whyOf(e); } }
   const signature = signatureOf(inv, items, worktreePlan) + worktreeError;
   const unchanged = quietWhenUnchanged && signature === lastSignature;
   lastSignature = signature;
-  const header = `janitor ${new Date().toISOString()} ${doApply ? '(apply)' : '(dry run)'} | emulators on adb: ${inv.adb.join(',') || 'none'}`;
+  const header = `janitor ${new Date().toISOString()} ${doApply ? '(apply)' : '(dry run)'} | emulators on adb: ${inv.adb.map((name) => named(name)).join(',') || 'none'}`;
   if (unchanged) console.log(`${header} | no change: ${items.length} services, ${worktreePlan ? worktreePlan.items.length : 0} worktrees`);
   else {
     console.log(header);
     if (inv.lsofProblem) console.log(`no service is closed: ${inv.lsofProblem}`);
     printTable(items);
-    for (const s of items.filter((i) => i.action === 'ASK')) console.log(`ASK ${s.pid || s.udid} ${s.task || '-'}  (${s.kind}: ${s.why})`);
+    for (const s of items.filter((i) => i.action === 'ASK')) console.log(`ASK ${s.pid || s.udid} ${s.task ? named(s.task) : '-'}  (${s.kind}: ${s.why})`);
     for (const s of items.filter((i) => i.action === 'UNSURE')) console.log(`UNSURE ${s.pid || s.udid}  (${s.kind}: ${s.why}${inv.lsofProblem ? '' : `; if it is this project's: janitor --claim ${s.pid || s.udid}`})`);
     if (worktreePlan) printWorktreeTable(worktreePlan);
     if (worktreeError) console.log(`worktrees skipped: ${worktreeError}`);
@@ -402,13 +419,13 @@ const once = async (doApply, kinds = null, { quietWhenUnchanged = false } = {}) 
   if (!doApply) {
     console.log(`\nDry run: ${todo.length} would be closed, ${items.filter((i) => i.action === 'ASK').length} need a decision, ${items.filter((i) => i.action === 'UNSURE').length} left alone (not provably this project's). Use --apply to close.`);
     if (worktreePlan) {
-      const names = (action) => worktreePlan.items.filter((w) => w.action === action).map((w) => w.name).join(', ') || 'none';
-      console.log(`Worktrees: would remove ${names('REMOVE')}; would report (ASK) ${names('ASK')}; dangling symlinks to unlink: ${worktreePlan.danglingLinks.map((l) => l.name).join(', ') || 'none'}; plus git worktree prune.`);
+      const names = (action) => worktreePlan.items.filter((w) => w.action === action).map((w) => listedPath(w.name)).join(', ') || 'none';
+      console.log(`Worktrees: would remove ${names('REMOVE')}; would report (ASK) ${names('ASK')}; dangling symlinks to unlink: ${worktreePlan.danglingLinks.map((l) => listedPath(l.name)).join(', ') || 'none'}; plus git worktree prune.`);
     }
     return;
   }
   const closed = await apply(items, kinds, options);
-  const removedWorktrees = worktreePlan ? (() => { try { return applyWorktreePlan().length; } catch (e) { console.log(`worktrees skipped: ${e.message}`); return 0; } })() : 0;
+  const removedWorktrees = worktreePlan ? (() => { try { return applyWorktreePlan().length; } catch (e) { console.log(`worktrees skipped: ${whyOf(e)}`); return 0; } })() : 0;
   if (!unchanged || closed.length || removedWorktrees) console.log(`closed ${closed.length}${worktreePlan ? `, worktrees removed ${removedWorktrees}` : ''}`);
 };
 
@@ -431,14 +448,14 @@ const main = async () => {
   let lastFailure = '';
   const failed = (message) => { if (message !== lastFailure) console.error(`janitor: ${message}`); lastFailure = message; };
   for (;;) {
-    try { await once(true, null, { quietWhenUnchanged: true }); lastFailure = ''; } catch (e) { failed(e.message); }
+    try { await once(true, null, { quietWhenUnchanged: true }); lastFailure = ''; } catch (e) { failed(whyOf(e)); }
     // between cleaning rounds: only note which browsers/emulators the project is running, so their origin stays provable
     for (let waited = OBSERVE_MS; waited < WATCH_MS; waited += OBSERVE_MS) {
       await sleep(OBSERVE_MS);
-      try { observe(); } catch (e) { failed(e.message); }
+      try { observe(); } catch (e) { failed(whyOf(e)); }
     }
     await sleep(OBSERVE_MS);
   }
 };
 
-main().catch((e) => { console.error(`janitor: ${e.message}`); process.exit(e.exitCode || 1); });
+main().catch((e) => { console.error(`janitor: ${whyOf(e)}`); process.exit(e.exitCode || 1); });

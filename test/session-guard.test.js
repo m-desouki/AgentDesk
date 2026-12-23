@@ -353,11 +353,11 @@ test('a job whose result comes late ended when a turn first ended without it, no
 });
 
 test('TaskStop on the job\'s shell closes its row through the agent recorder', () => {
-  const project = makeProject();
+  const project = makeProject({ config: { language: 'en' } });
   fire(project, bash('npm run deploy -- deploy main', { backgroundTaskId: 'bgstop1' }));
   runScript(project, path.join(PLUGIN_DIR, 'hooks', 'record-agent.js'), [], { input: JSON.stringify({ hook_event_name: 'PostToolUse', session_id: 's1', cwd: project.root, tool_name: 'TaskStop', tool_input: { task_id: 'bgstop1' }, tool_response: {} }), env: { CLAUDE_PROJECT_DIR: project.root } });
   const [row] = Object.values(readJson(path.join(project.stateDir, 'agents.json')));
-  assert.equal(row.status, 'stopped');
+  assert.deepEqual([row.status, row.step], ['stopped', 'stopped'], 'and no longer says that it runs');
 });
 
 test('the watcher writes its heartbeat while it runs and removes it when stopped', async () => {

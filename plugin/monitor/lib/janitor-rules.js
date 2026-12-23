@@ -2,6 +2,8 @@
 // so the tests can feed fake process lists. Exception: this project's own folders are resolved once. monitor/janitor.js does the real inventory and the real kills.
 const path = require('path');
 const { realPath } = require('./checkouts');
+const { named } = require('./plain-name');
+const { listedPath } = require('./cli-command');
 
 // The only I/O-free input is the project config, read once: the rules below are scoped to this one project.
 const config = require('./config').loadConfig();
@@ -325,20 +327,20 @@ const decideUnowned = (svc, ctx) => {
     if (mentionsSim(active) && svc.etimeSec < SIM_MAX_SECONDS) return { action: 'KEEP', why: 'an active agent mentions simulator' };
     if (mentionsSim(active)) return { action: 'ASK', task: active.find((a) => SIM_WORDS.test(a.note || '')).task, why: 'up >30 min while an agent mentions it' };
     const stale = open.find((a) => SIM_WORDS.test(a.note || ''));
-    if (stale) return { action: 'ASK', task: stale.task, why: `agent ${stale.id} (${stale.status}) mentions it` };
+    if (stale) return { action: 'ASK', task: stale.task, why: `agent ${named(stale.id)} (${named(stale.status)}) mentions it` };
     return { action: 'CLOSE', why: 'no active agent mentions simulator/emulator' };
   }
 
   if (svc.task) {
     if (active.some((a) => worksOn(a, svc.task))) return { action: 'KEEP', why: `active agent on ${svc.task}` };
     const stale = open.find((a) => worksOn(a, svc.task));
-    if (stale) return { action: 'ASK', task: svc.task, why: `agent ${stale.id} is ${stale.status}, not done` };
+    if (stale) return { action: 'ASK', task: svc.task, why: `agent ${named(stale.id)} is ${named(stale.status)}, not done` };
     return { action: 'CLOSE', why: `${svc.task} has no active agent or gate` };
   }
   // a browser nobody can attribute to a task, but whose driver script is still running, is probably in use (a review from the repo root)
   if (svc.kind === 'chrome' && svc.ownerPid && svc.etimeSec < CHROME_DRIVER_MAX_SECONDS) return { action: 'KEEP', why: 'its driver process is still running (<30 min)' };
   // no task id to tie it to, but agents are at work: it may be one of theirs (a `next dev` on a fix/… branch). Ask, never close (0.2.1).
-  if (active.length) return { action: 'ASK', why: `no task id, but ${active.length} agent${active.length === 1 ? ' is' : 's are'} working (${active.slice(0, 3).map((a) => a.id).join(', ')}): it may be theirs` };
+  if (active.length) return { action: 'ASK', why: `no task id, but ${active.length} agent${active.length === 1 ? ' is' : 's are'} working (${active.slice(0, 3).map((a) => named(a.id)).join(', ')}): it may be theirs` };
   return { action: 'CLOSE', why: 'no task, no gate, no working agent, older than 10 min' };
 };
 
@@ -390,25 +392,26 @@ const decideWorktree = (wt, { agents = {}, runningGateTasks = [], now = Date.now
   if (wt.unmergedCount === null || wt.changedCount === null || wt.ignoredFiles === null) return verdict('KEEP', 'git could not read its state');
 
   const blockers = [];
-  if (wt.unmergedCount > 0) blockers.push(`${wt.unmergedCount} commits not in ${MAIN_BRANCH}`);
+  if (wt.unmergedCount > 0) blockers.push(`${wt.unmergedCount} commits not in ${named(MAIN_BRANCH)}`);
   if (wt.changedCount > 0) blockers.push(`${wt.changedCount} uncommitted or untracked files`);
   const ignoredFiles = wt.ignoredFiles || [];
-  if (ignoredFiles.length) blockers.push(`${ignoredFiles.length} ignored files would be lost (${ignoredFiles.slice(0, 3).join(', ')}${ignoredFiles.length > 3 ? ', …' : ''})`);
+  if (ignoredFiles.length) blockers.push(`${ignoredFiles.length} ignored files would be lost (${ignoredFiles.slice(0, 3).map((file) => listedPath(file)).join(', ')}${ignoredFiles.length > 3 ? ', …' : ''})`);
   if (!wt.branch) blockers.push('detached HEAD');
   if (!task) blockers.push('no TASK id in its name');
   const unfinishedAgent = open.find((a) => task && worksOn(a, task));
-  if (unfinishedAgent) blockers.push(`agent ${unfinishedAgent.id} is ${unfinishedAgent.status}, not done`);
+  if (unfinishedAgent) blockers.push(`agent ${named(unfinishedAgent.id)} is ${named(unfinishedAgent.status)}, not done`);
   if (blockers.length) return verdict(idleSec > WORKTREE_ASK_IDLE_SECONDS ? 'ASK' : 'KEEP', blockers.join('; '));
 
   if (idleSec < WORKTREE_REMOVE_IDLE_SECONDS) return verdict('KEEP', 'merged and clean, active in the last 2h');
   if (boundWork) return verdict('KEEP', boundWork);
-  return verdict('REMOVE', `merged into ${MAIN_BRANCH}, clean, no agent or gate, idle 2h+`);
+  return verdict('REMOVE', `merged into ${named(MAIN_BRANCH)}, clean, no agent or gate, idle 2h+`);
 };
 
 // Ignored paths (`git status --porcelain --ignored`, the "!! path" lines) that are worth a question before a worktree goes:
-// everything except dependencies and build output (janitor.disposableIgnored: a name anywhere in the path).
+// everything except dependencies and build output (janitor.disposableIgnored: a name anywhere in the path). With -z each path ends in a
+// NUL and git writes it as it is, without its own quotes and escapes.
 const DISPOSABLE_IGNORED = new Set(config.janitor.disposableIgnored);
-const keepWorthyIgnored = (statusText) => String(statusText || '').split('\n')
+const keepWorthyIgnored = (statusText) => String(statusText || '').split(String(statusText).includes('\0') ? '\0' : '\n')
   .filter((line) => line.startsWith('!! '))
   .map((line) => line.slice(3).replace(/^"|"$/g, ''))
   .filter((file) => !file.split('/').filter(Boolean).some((part) => DISPOSABLE_IGNORED.has(part)));

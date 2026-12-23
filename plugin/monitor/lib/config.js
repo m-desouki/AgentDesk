@@ -12,7 +12,8 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { isBranchName } = require('./branch-name');
-const { cliCommand } = require('./cli-command');
+const { cliCommand, shownPath } = require('./cli-command');
+const { inQuotes } = require('./plain-name');
 const { envValue } = require('./env-names');
 const { unknownKeys } = require('./config-keys');
 const { readPlainFile } = require('./project-file');
@@ -108,7 +109,7 @@ const locateConfigFile = ({ cwd = process.cwd(), env = process.env, forHook = fa
 const readRawConfig = (file) => {
   let text;
   try { text = readPlainFile(file); }
-  catch (e) { throw new MonitorConfigError(`cannot read monitor config ${file}: ${e.message}`, e.code === 'ENOTFILE' ? 'BAD_CONFIG' : 'NO_CONFIG'); }
+  catch (e) { throw new MonitorConfigError(`cannot read monitor config ${shownPath(file)}: ${e.code === 'ENOTFILE' ? e.message : inQuotes(e.message)}`, e.code === 'ENOTFILE' ? 'BAD_CONFIG' : 'NO_CONFIG'); }
   let raw;
   try { raw = JSON.parse(text); }
   catch (e) { throw new MonitorConfigError(`monitor config ${file} is not valid JSON: ${e.message}`); }
@@ -423,7 +424,7 @@ const loadConfig = (options = {}) => {
   const useCache = !options.cwd && !options.env && !options.forHook && !options.session;
   if (useCache && cached) return cached;
   const { file, explicit, bound } = locateConfigFile(options);
-  if (!file) throw new MonitorConfigError(`no ${CONFIG_RELATIVE_PATH} found in ${options.cwd || process.cwd()} or any parent folder. This project has no monitor yet: in its main folder run /agentdesk:init in a Claude Code session (a name and a port are optional), or ${cliCommand('init')}`, 'NO_CONFIG');
+  if (!file) throw new MonitorConfigError(`no ${CONFIG_RELATIVE_PATH} found in ${shownPath(options.cwd || process.cwd())} or any parent folder. This project has no monitor yet: in its main folder run /agentdesk:init in a Claude Code session (a name and a port are optional), or ${cliCommand('init')}`, 'NO_CONFIG');
   const config = { ...normalize(readRawConfig(file), file, explicit), ...(bound ? { bound } : {}) }; // bound: { at }, only when a session's binding chose it
   if (useCache) cached = config;
   return config;
@@ -474,7 +475,7 @@ const loadConfigOrExit = (scriptName) => {
   try { const config = loadConfig(); sayBindingUnknown(scriptName); return config; }
   catch (e) {
     if (!(e instanceof MonitorConfigError)) throw e;
-    console.error(`${scriptName}: ${e.message}${bindingHint(e)}`);
+    console.error(`${scriptName}: ${require('./config-broken').configErrorText(e)}`);
     return process.exit(2);
   }
 };

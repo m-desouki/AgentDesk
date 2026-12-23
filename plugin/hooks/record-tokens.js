@@ -3,6 +3,7 @@
 // a JSON list of { id, at, model, counts: [input, output, cache write, cache read] }. A project without a monitor, or with
 // "usage.enabled": false, gets nothing written. Exit 1: not written, the module sends them again.
 const fs = require('fs');
+const { versionOf } = require('../monitor/lib/claude-code');
 const { loadConfigIfPresent } = require('../monitor/lib/config');
 const { isBrokenConfig } = require('../monitor/lib/config-broken');
 const { appendStateText } = require('../monitor/lib/state-file');
@@ -21,7 +22,7 @@ const main = () => {
   try {
     const answers = JSON.parse(fs.readFileSync(0).toString('utf8'));
     config = loadConfigIfPresent({ cwd: process.cwd(), env: process.env, forHook: true, ignoreBinding: true });
-    if (config && config.usage.enabled) recordUsage(config, answers);
+    if (config && config.usage.enabled) recordUsage(config, answers, { version: versionOf(process.env) });
   } catch (error) {
     if (isBrokenConfig(error)) return; // the start of the session says it (record-agent.js)
     if (config) logFailure(config, error);

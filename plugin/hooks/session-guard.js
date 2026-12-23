@@ -57,7 +57,7 @@ const path = require('path');
 const { appendStateText, isRefused, onRefused, readStateJsonOr, readStateTextOr, sayRefused } = require('../monitor/lib/state-file');
 const { loadConfigIfPresent, otherMonitors } = require('../monitor/lib/config');
 const { isBrokenConfig, brokenConfigText, reportBrokenConfig } = require('../monitor/lib/config-broken');
-const { cliCommand } = require('../monitor/lib/cli-command');
+const { cliCommand, shownPath } = require('../monitor/lib/cli-command');
 const { updateJson } = require('../monitor/lib/safe-write');
 const { ageHours } = require('../monitor/lib/open-requests');
 const { verdictLine } = require('../monitor/lib/watch-verdict');
@@ -206,7 +206,7 @@ const laterText = (line) => `Your message leaves work for later ("${quotable(lin
 // Said once under whatever blocked: the owner has already read the answer.
 const NO_REPEAT = 'Do not repeat your whole answer after this: one line is enough.';
 
-const dispatchText = (file) => `You edited a project file yourself ("${quotable(file)}"). In a project with an AgentDesk monitor the main session coordinates: give code, tests, docs, investigations and mockups to a subagent whose description starts with TASK-n. Only subagents are recorded, so while you do the work the monitor looks idle. Nothing is blocked; if the owner or the project's CLAUDE.md wants this done here, go on.`;
+const dispatchText = (file) => `You edited a project file yourself (${shownPath(file)}). In a project with an AgentDesk monitor the main session coordinates: give code, tests, docs, investigations and mockups to a subagent whose description starts with TASK-n. Only subagents are recorded, so while you do the work the monitor looks idle. Nothing is blocked; if the owner or the project's CLAUDE.md wants this done here, go on.`;
 
 // ---- loop guard: what was already said -----------------------------------------------------------------------------------
 const nudgesFile = (config) => path.join(config.stateDir, 'hook-nudges.json');
@@ -420,7 +420,7 @@ const onPostToolUse = (config, event) => {
   if (taskId) { const monitor = [config, ...othersOf(config, event)].find(({ stateDir }) => has(stateDir, event.agent_id)); if (monitor) addBeat(monitor.stateDir, event.agent_id, `j ${taskId}${event.tool_response.backgroundEndsWithFinalResponse === true ? ' ends' : ''}`); }
   const id = recordJob(config, event);
   const parts = [];
-  if (id) parts.push(`AgentDesk recorded this background job on the monitor as row "${id}" (status working). It is closed automatically when its task notification arrives; do not record it again by hand. Update its step with: ${cliCommand(`agent ${id} --progress <0-100> --step "<step>"`)}`);
+  if (id) parts.push(`AgentDesk recorded this background job on the monitor as row "${id}" (status working). It is closed automatically when the job ends; do not record it again by hand. Update its step with: ${cliCommand(`agent ${id} --progress <0-100> --step "<step>"`)}`);
   const stash = stashReminder(config, event);
   if (stash) parts.push(stash);
   if (parts.length) say({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: parts.join('\n\n') } });

@@ -14,7 +14,7 @@ const path = require('path');
 const { openStateFile } = require('./state-file');
 const { updateJson } = require('./safe-write');
 const { redact } = require('./redact');
-const { quotable } = require('./plain-name');
+const { inQuotes } = require('./plain-name');
 const { shownPath } = require('./cli-command');
 
 const MAX_READ_BYTES = 64 * 1024;
@@ -85,6 +85,6 @@ const newHookErrors = (config, sessionId, { now = Date.now(), nudgesFile } = {})
   } catch { return none; }
 };
 
-const hookErrorsText = (config, { count, newest, more }) => `AgentDesk: ${more ? 'at least ' : ''}${count} new error line${count === 1 ? '' : 's'} in the hooks log (${shownPath(hooksLogOf(config))}) since the last prompt; the newest: "${quotable(newest)}". The monitor may be missing rows or reminders: look at the log, and tell the owner if it keeps failing. The same kind of error is not said again in this session.`;
+const hookErrorsText = (config, { count, newest, more }) => `AgentDesk: ${more ? 'at least ' : ''}${count} new error line${count === 1 ? '' : 's'} in the hooks log (${shownPath(hooksLogOf(config))}) since the last prompt; the newest: ${inQuotes(newest, MAX_NEWEST)}. The monitor may be missing rows or reminders: look at the log, and tell the owner if it keeps failing. The same kind of error is not said again in this session.`;
 
 module.exports = { newHookErrors, hookErrorsText, hooksLogOf, MAX_READ_BYTES, FIRST_LOOK_MS };

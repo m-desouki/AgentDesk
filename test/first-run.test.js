@@ -50,7 +50,7 @@ test('init that cannot write monitor.json says so in one line and leaves nothing
   fs.writeFileSync(path.join(root, '.claude'), 'a file where the folder should be\n');
   const result = await init(root);
   assert.equal(result.status, 1);
-  assert.match(result.stderr, /^agentdesk: nothing was set up: .*monitor\.json could not be written \(E[A-Z]+\)/);
+  assert.match(result.stderr, /^agentdesk: nothing was set up: .*monitor\.json" could not be written \(E[A-Z]+\)/);
   assert.equal(result.stderr.trim().split('\n').length, 1);
   assert.ok(!fs.existsSync(path.join(root, '.monitor')));
 });

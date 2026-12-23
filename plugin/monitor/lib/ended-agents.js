@@ -10,7 +10,7 @@
 //                never gave a sign (its session may run the hooks of an older version).
 //   'answered'   the call that started it answered "completed" while a background job of its own still ran: done (hooks/record-agent.js).
 // The end of the session counts as an end of a turn at which nothing runs any more.
-// Rows recorded by hand with no trail and deploy-<commit> rows are never touched. All of these are conclusions, so the row comes back
+// Rows recorded by hand with no trail and background jobs, deploy-<commit> rows among them, are never touched. All of these are conclusions, so the row comes back
 // when its agent gives a new sign (lib/agent-activity.js), and a stop event still has the last word (hooks/record-agent.js).
 const fs = require('fs');
 const path = require('path');
@@ -49,7 +49,8 @@ const lastActiveAtOf = (agent, beat, now) => {
   return Math.min(now, Math.max(at, timeOf(agent.startedAt)));
 };
 
-const isOpenRow = (agent) => agent && agent.status === 'working' && !/^deploy-/.test(String(agent.id || ''));
+// Not a background job: it has no trail, and its end is known otherwise (lib/background-jobs.js).
+const isOpenRow = (agent) => Boolean(agent) && agent.status === 'working' && !isJob(agent);
 
 // The row closed by the monitor itself.
 const closedRow = (agent, reason, endedMs, now) => {
@@ -106,7 +107,7 @@ const noteMissingAgents = ({ stateDir }, event) => {
   let agents;
   try { agents = readStateJson(path.join(stateDir, 'agents.json')); } catch { return []; }
   const listed = new Set(running.map((task) => String(task.id)));
-  const working = Object.values(agents).filter((agent) => isOpenRow(agent) && agent.agentId && !isJob(agent) && agent.session === event.session_id);
+  const working = Object.values(agents).filter((agent) => isOpenRow(agent) && agent.agentId && agent.session === event.session_id);
   const missing = working.filter((agent) => !listed.has(agent.agentId));
   const mayBeNested = (agent) => has(stateDir, agent.agentId, 'unsure') && working.some((other) => listed.has(other.agentId));
   const isGone = (agent) => missing.includes(agent) && !mayBeNested(agent) && !working.some((parent) => parent !== agent && parent.agentId === agent.parentAgentId && !isGone(parent));
@@ -129,7 +130,7 @@ const noteSessionEnd = ({ stateDir }, event) => {
   const file = path.join(stateDir, 'agents.json');
   let agents;
   try { agents = readStateJson(file); } catch { return; }
-  const isLeft = (agent) => isOpenRow(agent) && agent.agentId && !isJob(agent) && agent.recordedBy === 'hook' && agent.session === event.session_id;
+  const isLeft = (agent) => isOpenRow(agent) && agent.agentId && agent.recordedBy === 'hook' && agent.session === event.session_id;
   const left = Object.values(agents).filter(isLeft);
   for (const { agentId } of left) { adoptBeat(stateDir, agentId); unask(stateDir, agentId, 'listed'); addBeat(stateDir, agentId, '!'); }
   if (left.some((agent) => agent.waitingBackground)) updateJson(file, (current) => { for (const { id } of left) if (isLeft(current[id])) delete current[id].waitingBackground; });

@@ -8,6 +8,7 @@ const path = require('path');
 const { appendLine, writeTextAtomic } = require('./safe-write');
 const { withFileLock } = require('./file-lock');
 const { appendStateText, checkWritable, readStateText } = require('./state-file');
+const { named } = require('./plain-name');
 const { latestRequests, isStaleRequest } = require('./open-requests');
 
 const CLOSED_STATUSES = ['done', 'rejected', 'superseded'];
@@ -34,7 +35,7 @@ const closeRequest = (file, { id, status, message = '', by = '' }, now = new Dat
     if (current.status === status) return { appended: false, status, note: `request ${id} was already ${status}` };
     throw new RequestError(`request ${id} is already ${current.status}${current.status === 'superseded' ? ' (the owner clicked again; answer the newer request)' : ''}; it cannot become ${status}`);
   }
-  if (current.status === 'picked' && status === 'picked') throw new RequestError(`request ${id} was already picked${current.by ? ` by ${current.by}` : ''} at ${current.at || '?'}; do not start it again`);
+  if (current.status === 'picked' && status === 'picked') throw new RequestError(`request ${id} was already picked${current.by ? ` by ${named(current.by)}` : ''} at ${named(current.at || '?')}; do not start it again`);
   appendRequestLine(file, { id, status, at: now.toISOString(), message, ...(by ? { by } : {}) });
   return { appended: true, status, note: `request ${id} marked ${status}` };
 });

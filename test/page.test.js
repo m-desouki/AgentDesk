@@ -1848,3 +1848,59 @@ test('an agent on several tasks: the row names them, and in a narrow one-line ro
   assert.match(out, /class="en l">\+ TASK-43 \+ TASK-44<.*class="en n">\+2</);
   assert.match(html, /\(min-width: 481px\) and \(max-width: 1179px\) \{ \.ox-also \.l \{ display: none; \} \.ox-also \.n \{ display: inline; \} \}/);
 });
+
+// ---- A background job that ended by itself with its result unknown: neutral, with its own words; stopped and failed stay red ----
+for (const language of ['en', 'ar']) {
+  test(`a job that ended without its result is neither red nor green, in every list of the page (${language})`, () => {
+    const words = i18n.translate(language, 'noResult');
+    const now = Date.now();
+    const drawn = {};
+    const page = vm.runInNewContext(`const WORKER_STATUS = ${between('const WORKER_STATUS = ', '// Action requests:')}
+      const agentStIcon = ${between('const agentStIcon = ', '\n')}
+      const SINCE_ICON = ${between('const SINCE_ICON = ', 'const paintSinceFold')}
+      const DEPLOY_STATUS = ${between('const DEPLOY_STATUS = ', '\n')}
+      const deployRow = (w) => ${between('const run = (w) => ', "setHtml('shipped'")}
+      const AGENT_ST = ${between('const AGENT_ST = ', '// The latest changes:')}
+      const archiveRow = ${between('list(s.archivedWorkers, ', ", tx('archive.agentsEmpty')")};
+      const isBackgroundJob = ${between('const isBackgroundJob = ', '\n')}
+      const isLiveLoose = ${between('const isLiveLoose = ', '/* other-agents:begin */').replace(/\nconst WHO_VERB[^\n]*/, '')}
+      const workerRow = ${between('const workerRow = ', '// Live first, then')}; ({ looseRow, loosePhase, workerRow, sinceRow, deployRow, archiveRow, recentRows: (s) => { renderRecentAgents(s); return drawn.recent; } })`, {
+      tx: (key, vars) => i18n.translate(language, key, vars), esc: String, bdi: String, ownText: String, ico: (name) => `[${name}]`,
+      iconTag: (icon, color, label) => `<tag ${icon} ${color} ${label}>`, drawn, setHtml: (id, text) => { drawn[id] = text; }, $: () => ({}), AGENTS_HEAD: [], WIDE_WALL: () => true, RECENT_AGENTS: 8, RECENT_AGENTS_WALL: 30, OPS: {}, AGENT_VERBS: {},
+      num: String, bdiDir: () => '', textDir: () => '', fmtClock: () => '1:00', clock24: () => '', titleOf: () => '', deployNote: String, agentLabel: () => '', gateTitle: String,
+      stIcon: (kind, label) => `<icon ${kind} ${label}>`, barCell: (p, seg) => `<bar ${seg}>`, pctCell: () => '', elapsedCell: () => '', agoC: () => '', ago: () => '',
+      agentProgress: (a, phase) => ({ step: phase === 'run' ? a.step : '' }), agentUsual: () => null, stallClass: () => '', stallBadge: () => '', lineDir: () => '', modelDot: () => '', hostDot: () => '', modelBadge: () => '',
+      workerProgress: () => '', agentName: () => '', workerTask: () => '', DASH: '', ROLE: {}, ROLE_ICON: {}, ROLE_COLOR: {}, WHO_VERB: {}, progressSources: new Map(), lastState: null, gates: null,
+      clockOf: () => '', document: {}, Date, Object,
+    });
+    const job = (status, extra = {}) => ({ id: 'job-gate-1', name: 'job-gate-1', role: 'executor', note: 'x', status, live: status === 'working', startedAt: new Date(now - 90000).toISOString(), endedAt: new Date(now - 5000).toISOString(), ...extra });
+    for (const whose of ['agent', 'session']) {
+      const ended = job('stopped', { noResult: whose });
+      const row = page.looseRow(ended);
+      assert.ok(row.includes(`<icon k-info ${words[whose]}>`) && row.includes('<bar ended>') && row.includes(`title="${words[whose]}">${words[whose]}</span>`), row);
+      assert.ok(!/fail|<icon stop|done/.test(row), row);
+      const worker = page.workerRow(ended);
+      assert.ok(worker.includes(`<tag info var(--muted) ${words[whose]}>`) && worker.includes(` · <bdi>${words[whose]}</bdi></div>`) && !/--red|--green/.test(worker), worker);
+      // the lists it moves to later: Recent agents, Deploys, the archive, Finished since your last message
+      const archived = page.archiveRow(ended);
+      assert.ok(archived.includes(`<tag info var(--muted) ${words[whose]}>`) && archived.includes(`<bdi>${words[whose]}</bdi>`) && !/--red|--green/.test(archived), archived);
+      const since = page.sinceRow({ kind: 'agent', id: 'job-gate-1', role: 'job', note: 'x', result: 'stopped', noResult: whose, ms: 60000 }, new Map());
+      for (const [place, text] of [['recent', page.recentRows({ workers: [ended] })], ['deploys', page.deployRow({ ...ended, name: 'deploy-abc1234' })], ['since', since]]) {
+        assert.ok(text.includes(`<icon k-info ${words[whose]}>`) && text.split(words[whose]).length === 3 && !/<icon (?:stop|fail|ok)/.test(text), `${place}: ${text}`);
+      }
+    }
+    for (const [status, icon] of [['stopped', 'stop'], ['failed', 'fail']]) {
+      const row = page.looseRow(job(status));
+      assert.ok(row.includes(`<icon ${icon} ${i18n.translate(language, 'loose.what')[status]}>`) && row.includes('<bar fail>'), row);
+      const word = i18n.translate(language, 'wstatus')[status];
+      const tag = `<tag ${status === 'failed' ? 'x' : 'circleStop'} var(--red) ${word}>`;
+      assert.ok(page.workerRow(job(status)).includes(tag) && page.archiveRow(job(status)).includes(tag));
+      assert.ok(page.recentRows({ workers: [job(status)] }).includes(`<icon ${icon} ${word}>`));
+      assert.ok(page.deployRow({ ...job(status), name: 'deploy-abc1234' }).includes(`<icon ${icon} ${word}>`));
+      assert.ok(page.sinceRow({ kind: 'agent', id: 'job-gate-1', role: 'job', note: 'x', result: status, ms: null }, new Map()).includes(`<icon ${icon} ${i18n.translate(language, 'since.words').job[status]}>`));
+    }
+    assert.equal(page.loosePhase(job('stopped', { noResult: 'agent', endedAt: new Date(now - 200000).toISOString() })), 'gone', 'it leaves the table after its three minutes');
+    const step = i18n.translate(language, 'jobs.step.running');
+    assert.ok(page.looseRow(job('working', { step })).includes(`title="${step}">${step}</span>`), 'the whole text of a running job is in its tooltip');
+  });
+}

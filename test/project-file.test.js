@@ -76,7 +76,7 @@ pipeTest('a monitor.json that is a pipe is refused in one clear line, by a comma
   pipe(project.root, '.claude/monitor.json');
   const command = run(project, CLI_FILE, ['status']);
   assert.equal(command.status, 2);
-  assert.match(command.stderr, /cannot read monitor config .*monitor\.json: it is not a plain file/);
+  assert.match(command.stderr, /cannot read monitor config .*monitor\.json': it is not a plain file/);
   assert.doesNotMatch(command.stderr, /\n\s+at /);
   const hook = guard(project, { hook_event_name: 'UserPromptSubmit', prompt: 'go on' });
   assert.equal(hook.status, 0);
@@ -112,8 +112,8 @@ pipeTest('a gate runs with a pipe as package.json; a pipe and a test file over 1
   const env = { VERIFY_NO_PREFLIGHT: '1' };
   const passed = run(project, script('verify.js'), ['MAIN'], { env });
   assert.equal(passed.status, 0, passed.stderr + passed.stdout);
-  assert.match(passed.stdout, /^GATE-FAIL full t\.test\.js:1 breaks$/m);
-  assert.match(passed.stdout, /^GATE-FAIL full unknown:0 in the big file$/m);
+  assert.match(passed.stdout, /^GATE-FAIL full t\.test\.js:1 "breaks"$/m);
+  assert.match(passed.stdout, /^GATE-FAIL full unknown:0 "in the big file"$/m);
   assert.equal(readJson(path.join(project.stateDir, 'checks.json')).MAIN.result, 'passed');
   // the page's view of a gate reads the same folder
   const failures = inNode(project, `process.env.AGENTDESK_CONFIG = ${JSON.stringify(project.configFile)}; console.log(JSON.stringify(require(${lib('gate-live.js')}).snapshot().recent[0].failures))`, MONITOR_DIR);

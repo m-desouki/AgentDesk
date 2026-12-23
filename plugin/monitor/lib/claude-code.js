@@ -9,11 +9,14 @@ const { writeJsonAtomic } = require('./safe-write');
 
 const fileOf = (stateDir) => path.join(stateDir, 'run', 'claude-code.json');
 
+// '2.1.355' from AI_AGENT, or '' when it names none. Claude Code also sets it for what its modules start, the token writer included.
+const versionOf = (env = process.env) => (/^claude-code_(\d{1,4})-(\d{1,4})-(\d{1,6})_/.exec(env.AI_AGENT || '') || []).slice(1).join('.');
+
 const noteClaudeCode = (stateDir, env = process.env) => {
-  const [, ...parts] = /^claude-code_(\d{1,4})-(\d{1,4})-(\d{1,6})_/.exec(env.AI_AGENT || '') || [];
-  if (!parts.length) return;
+  const version = versionOf(env);
+  if (!version) return;
   const entrypoint = /^[\w-]{1,40}$/.test(env.CLAUDE_CODE_ENTRYPOINT || '') ? env.CLAUDE_CODE_ENTRYPOINT : '';
-  const known = { version: parts.join('.'), entrypoint };
+  const known = { version, entrypoint };
   const before = readClaudeCode(stateDir);
   if (before && before.version === known.version && before.entrypoint === known.entrypoint) return;
   fs.mkdirSync(path.dirname(fileOf(stateDir)), { recursive: true });
@@ -29,12 +32,13 @@ const isOlder = (version, than) => {
   const at = a.findIndex((part, i) => part !== b[i]);
   return at >= 0 && a[at] < b[at];
 };
-// { have, need } when the last session here ran in a Claude Code that is too old to count tokens, else null.
-const tooOldForTokens = (stateDir) => {
+// { have, need } when the last session here ran in a Claude Code that is too old to count tokens, else null. countedBy: the versions
+// whose counts arrived (usage.json). One of them does report them, whatever the documentation says, so nothing is said about it.
+const tooOldForTokens = (stateDir, countedBy = []) => {
   const { version, entrypoint } = readClaudeCode(stateDir) || {};
-  if (!/^\d+\.\d+\.\d+$/.test(version || '')) return null;
+  if (!/^\d+\.\d+\.\d+$/.test(version || '') || countedBy.includes(version)) return null;
   const need = entrypoint === 'claude-desktop' ? TOKENS_SINCE.desktop : TOKENS_SINCE.terminal;
   return isOlder(version, need) ? { have: version, need } : null;
 };
 
-module.exports = { noteClaudeCode, readClaudeCode, tooOldForTokens, TOKENS_SINCE };
+module.exports = { versionOf, noteClaudeCode, readClaudeCode, tooOldForTokens, TOKENS_SINCE };

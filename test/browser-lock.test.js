@@ -93,7 +93,7 @@ test('a plan that cannot be read counts as browser files: the gate takes the bro
   const task = startScript(project, 'verify.js', ['TASK-4', wt], { env: { ...GATE_ENV, VERIFY_BROWSER_WAIT_S: '1' } });
   const result = await task.exited;
   assert.equal(result.status, 1, 'the wait ran out while MAIN ran');
-  assert.match(result.stdout, /browser plan: `node plan\.js` could not be read \(exit 3\), so this gate takes the browser lock/);
+  assert.match(result.stdout, /browser plan: "node plan\.js" could not be read \(exit 3\), so this gate takes the browser lock/);
   assert.match(result.stdout, /waiting for browser lock \(MAIN running\)/);
   assert.match(result.stderr, /not run: another gate is still running for the browser lock \(MAIN.*raise AGENTDESK_GATE_BROWSER_WAIT_S/);
   go(project.root);

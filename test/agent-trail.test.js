@@ -89,6 +89,101 @@ test('a guess that was wrong is put right by the answer, also when a report had 
   assert.deepEqual([rowOf(project, A).task, rowOf(project, B).task], ['TASK-3', 'TASK-2']);
 });
 
+const callTool = (project, name, args) => new Promise((resolve, reject) => {
+  const child = spawn(process.execPath, [path.join(PLUGIN_DIR, 'mcp', 'server.js')], { cwd: project.root, env: projectEnv(project, { CLAUDE_PROJECT_DIR: project.root }), stdio: ['pipe', 'pipe', 'inherit'] });
+  let out = '';
+  child.stdout.on('data', (chunk) => { out += chunk; if (out.includes('\n')) { child.kill(); try { resolve(JSON.parse(out.split('\n')[0])); } catch (e) { reject(e); } } });
+  child.on('error', reject);
+  child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })}\n`);
+});
+
+// ---- auto mode: the call stays as Claude wrote it, and the agent is told its key when it starts ----
+const keyIn = (outputs) => (/^AgentDesk row key: (r-[0-9a-f]{8}) \(/.exec(outputs[0]?.hookSpecificOutput.additionalContext || '') || [])[1];
+const report = (project, key, progress) => runScript(project, 'agent.js', ['--row', key, '--progress', String(progress)]);
+
+test('auto mode: no call is changed, and agents that start together each get a key that finds their own row, before and after the answers', () => {
+  const project = makeProject();
+  const s = session(project, { mode: 'auto' });
+  assert.deepEqual(s.launch('toolu_1a', { description: 'TASK-1 build the page' }), []);
+  assert.deepEqual(s.launch('toolu_1b', { description: 'TASK-2 review the diff' }), []);
+  const keys = { B: keyIn(s.start(B)), A: keyIn(s.start(A)) }; // the later call starts first
+  assert.ok(keys.A && keys.B && keys.A !== keys.B);
+  assert.equal(report(project, keys.A, 11).status, 0);
+  assert.equal(report(project, keys.B, 22).status, 0);
+  s.answer('toolu_1a', A, 'async_launched'); s.answer('toolu_1b', B, 'async_launched');
+  assert.deepEqual([A, B].map((agent) => [rowOf(project, agent).task, rowOf(project, agent).progress]), [['TASK-1', 11], ['TASK-2', 22]]);
+  assert.equal(report(project, keys.A, 33).status, 0);
+  assert.equal(report(project, rowOf(project, B).rowKey, 44).status, 0, 'the key the page and the lists show still finds the row');
+  assert.deepEqual([rowOf(project, A).progress, rowOf(project, B).progress], [33, 44]);
+  assert.equal(logOf(project), '');
+});
+
+test('auto mode: the key comes too when the call answers before the start, and again when the agent is resumed', () => {
+  const project = makeProject();
+  const s = session(project, { mode: 'auto' });
+  s.launch('toolu_1a', { description: 'TASK-1 build' });
+  s.answer('toolu_1a', A, 'async_launched');
+  const key = keyIn(s.start(A));
+  assert.ok(key);
+  s.agentStop(A);
+  assert.equal(keyIn(s.start(A)), key, 'the same line, which Claude Code adds only when the agent no longer has it');
+  assert.equal(report(project, key, 50).status, 0);
+  // resumed for another task: the new row is the one the key finds
+  s.agentStop(A);
+  s.start(A);
+  s.after(null, 'SendMessage', { to: A.id, summary: 'TASK-7: build the export', message: 'Go on.' }, { success: true, resumedAgentId: A.id });
+  assert.equal(rowOf(project, A).task, 'TASK-7');
+  assert.equal(report(project, key, 60).status, 0);
+  assert.equal(rowOf(project, A).progress, 60);
+  assert.equal(keyIn(s.start(A)), key);
+});
+
+test('auto mode: a prompt that already holds a key keeps it when it is this launch\'s, and loses it when it is another agent\'s', () => {
+  const project = makeProject();
+  const manual = session(project);
+  const [{ hookSpecificOutput: { updatedInput: sent } }] = manual.launch('toolu_1a', { description: 'TASK-1 build' });
+  const s = session(project, { mode: 'auto' });
+  assert.deepEqual(s.launch('toolu_1b', sent), [], 'refused, and sent again word for word');
+  s.start(A); s.answer('toolu_1b', A, 'async_launched');
+  const key = rowOf(project, A).rowKey;
+  assert.ok(sent.prompt.includes(`AgentDesk row key: ${key} `));
+  const [copied] = s.launch('toolu_1c', sent);
+  assert.ok(!copied.hookSpecificOutput.updatedInput.prompt.includes(key), 'two agents never share a key');
+});
+
+test('auto mode: the key an agent was told finds its row in every call that takes one, beside its background job, also once it has ended', async () => {
+  const project = makeProject();
+  const s = session(project, { mode: 'auto' });
+  s.launch('toolu_1a', { description: 'TASK-1 review the page' });
+  s.launch('toolu_1b', { description: 'TASK-1 review the server' });
+  const keys = { B: keyIn(s.start(B)), A: keyIn(s.start(A)) };
+  s.answer('toolu_1a', A, 'async_launched'); s.answer('toolu_1b', B, 'async_launched');
+  s.background(A, 'npm run deploy -- deploy 1a2b3c4', 'bjob1');
+  const call = (name, args) => callTool(project, name, args);
+  const isError = async (name, args) => Boolean((await call(name, args)).result.isError);
+  assert.equal(await isError('monitor_progress', { row: keys.A, task: 'TASK-1', progress: 40 }), false, 'a task two rows have does not matter beside the key');
+  assert.deepEqual([A, B].map((agent) => rowOf(project, agent).progress), [40, undefined]);
+  s.agentStop(A); s.agentStop(B);
+  assert.equal(await isError('monitor_review_verdict', { row: keys.B, task: 'TASK-1', verdict: 'changes' }), false);
+  assert.deepEqual([A, B].map((agent) => rowOf(project, agent).verdict), [undefined, 'changes']);
+  assert.equal(runScript(project, 'agent.js', ['--row', keys.A, '--verdict', 'pass']).status, 0);
+  assert.deepEqual([A, B].map((agent) => rowOf(project, agent).verdict), ['pass', 'changes']);
+  assert.equal(await isError('monitor_review_verdict', { row: 'r-00000000', task: 'TASK-1', verdict: 'pass' }), true, 'a key nobody was told is refused');
+  assert.deepEqual([A, B].map((agent) => rowOf(project, agent).verdict), ['pass', 'changes']);
+  const job = Object.values(agentsOf(project)).find((row) => row.agentId === 'bjob1');
+  assert.deepEqual([job.status, job.verdict, job.progress], ['stopped', undefined, undefined]);
+});
+
+test('other modes, and a Claude Code that sends no mode: the key is in the prompt, and the start says nothing', () => {
+  for (const mode of ['default', 'acceptEdits', 'plan', 'bypassPermissions', undefined]) {
+    const project = makeProject();
+    const s = session(project, { mode });
+    if (mode) assert.match(s.launch('toolu_1a', { description: 'TASK-1 build' })[0].hookSpecificOutput.updatedInput.prompt, /\n\nAgentDesk row key: r-/);
+    else assert.match(s.send({ ...s.common, hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_use_id: 'toolu_1a', tool_input: { prompt: 'Do it.', subagent_type: 'general-purpose' } })[0].hookSpecificOutput.updatedInput.prompt, /AgentDesk row key/);
+    assert.deepEqual(s.start(A), []);
+  }
+});
+
 test('a parent that names its helper\'s row key does not take the helper\'s place', () => {
   const project = makeProject();
   const s = session(project);

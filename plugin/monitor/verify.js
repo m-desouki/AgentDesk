@@ -32,7 +32,8 @@ const backgroundJobs = require('./lib/background-jobs');
 const { describePreflight, ensureNodeModules } = require('./lib/gate-preflight');
 const gateSafety = require('./lib/gate-safety');
 const { gitProblem } = require('./lib/system-tools');
-const { cliCommand } = require('./lib/cli-command');
+const { cliCommand, shownPath, listedPath } = require('./lib/cli-command');
+const { inQuotes, named, oneWord } = require('./lib/plain-name');
 const { readPlainFile } = require('./lib/project-file');
 const { checkWritable, endOnRefusal, isRefused, openStateFile, readStateJsonOr, sayRefused, emptyStateFile, openToAppend } = require('./lib/state-file');
 endOnRefusal('gate');
@@ -72,9 +73,9 @@ try { checkWritable(log, { maxBytes: Infinity }); } catch (e) { console.error(`g
 
 const isTaskGate = /^TASK-\d+(?:\.\d+)*$/i.test(task);
 const requestedLane = envValue('AGENTDESK_GATE_LANE') || (isTaskGate ? config.gate.taskLane : 'full');
-if (!['fast', 'full'].includes(requestedLane)) { console.error(`${envName('AGENTDESK_GATE_LANE')} must be fast or full, not ${requestedLane}`); process.exit(2); }
+if (!['fast', 'full'].includes(requestedLane)) { console.error(`${envName('AGENTDESK_GATE_LANE')} must be fast or full, not ${named(requestedLane)}`); process.exit(2); }
 const timeoutSeconds = Number(envValue('AGENTDESK_GATE_TIMEOUT_S') ?? config.gate.timeoutSeconds);
-if (!Number.isFinite(timeoutSeconds) || timeoutSeconds < 0) { console.error(`${envName('AGENTDESK_GATE_TIMEOUT_S')} must be a number of seconds, not ${envValue('AGENTDESK_GATE_TIMEOUT_S')}`); process.exit(2); }
+if (!Number.isFinite(timeoutSeconds) || timeoutSeconds < 0) { console.error(`${envName('AGENTDESK_GATE_TIMEOUT_S')} must be a number of seconds, not ${named(envValue('AGENTDESK_GATE_TIMEOUT_S'))}`); process.exit(2); }
 
 // Why there is no commit to record ('' when there is one). Said once, in words; git's own "fatal: ..." lines, one per call, are not shown.
 const noCommitWhy = fs.existsSync(target) ? gitProblem(target) : '';
@@ -96,7 +97,7 @@ const readCheckout = () => {
   const requested = config.gate.lanes[requestedLane];
   const laneUnavailable = !requested || (requested.requiresScript && !scripts[requested.requiresScript]);
   const lane = laneUnavailable ? 'full' : requestedLane;
-  const laneNote = lane === requestedLane ? '' : requested ? ` (no ${requested.requiresScript} script on this branch)` : ' (this project has no fast lane)';
+  const laneNote = lane === requestedLane ? '' : requested ? ` (no ${named(requested.requiresScript)} script on this branch)` : ' (this project has no fast lane)';
   const laneCommand = config.gate.lanes[lane].command;
   // (0.2.42) Each key carries a short hash of the lane command that produced the pass: a pass of `npm run verify` says nothing
   // about `npm run verify:strict`, so changing gate.lanes.*.command runs the gate again instead of reusing old passes.
@@ -106,7 +107,7 @@ const readCheckout = () => {
   const cacheKey = lane === 'fast' ? `${nodeKey}:cmd-${commandHash(laneCommand)}:fast` : fullKey;
   return {
     commit, tree, clean, lane, laneCommand, fullKey, cacheKey,
-    laneLine: `gate lane: ${lane} (${laneCommand})${laneNote}`,
+    laneLine: `gate lane: ${lane} (${inQuotes(laneCommand)})${laneNote}`,
     acceptedKeys: lane === 'fast' ? [cacheKey, fullKey] : [fullKey], // a full pass covers fast, never the reverse
     cacheable: Boolean(tree) && clean && !envValue('AGENTDESK_GATE_NO_CACHE'),
   };
@@ -135,7 +136,7 @@ const exitIfCached = (checkout) => {
   if (head.tree !== checkout.tree || !head.clean) { releaseLocks(); return; }
   if (mayRecord) record({ result: 'passed', exitCode: 0, commit: head.commit, tree: head.tree, lane: head.lane, cached: true, cachedLane: hitLane, cachedFrom: hit.commit, finishedAt: now(), log: hit.log });
   emitEvent('GATE-STEP cached');
-  console.log(`${task}: passed (commit ${head.commit}) from the gate cache: tree ${head.tree.slice(0, 12)} already passed the ${hitLane} lane at ${hit.commit} on ${hit.at}; ${head.laneLine}${mayRecord ? '' : ' (record left to the gate that is running for this id)'}`);
+  console.log(`${task}: passed (commit ${head.commit}) from the gate cache: tree ${head.tree.slice(0, 12)} already passed the ${hitLane} lane at ${named(hit.commit)} on ${named(hit.at)}; ${head.laneLine}${mayRecord ? '' : ' (record left to the gate that is running for this id)'}`);
   releaseLocks();
   emitDone(true);
   process.exit(0);
@@ -145,13 +146,13 @@ exitIfCached(readCheckout());
 
 // Locks, always in the same order (id, then checkout) so two gates can never wait on each other.
 const waitSeconds = Number(envValue('AGENTDESK_GATE_LOCK_WAIT_S') ?? 900);
-if (!Number.isFinite(waitSeconds) || waitSeconds < 0) { console.error(`${envName('AGENTDESK_GATE_LOCK_WAIT_S')} must be a number of seconds, not ${envValue('AGENTDESK_GATE_LOCK_WAIT_S')}`); process.exit(2); }
+if (!Number.isFinite(waitSeconds) || waitSeconds < 0) { console.error(`${envName('AGENTDESK_GATE_LOCK_WAIT_S')} must be a number of seconds, not ${named(envValue('AGENTDESK_GATE_LOCK_WAIT_S'))}`); process.exit(2); }
 const lockDeadline = Date.now() + waitSeconds * 1000;
 // Browser waits (the full lane and the browser lock) have their own budget, AGENTDESK_GATE_BROWSER_WAIT_S (default 2700), counted
 // from when that wait starts: a task gate may wait out a whole MAIN gate (~10 min plus its load wait), which the id/checkout budget
 // counted from process start did not allow (healthy gates failed "not run: ... browser lock").
 const browserWaitSeconds = Number(envValue('AGENTDESK_GATE_BROWSER_WAIT_S') ?? 2700);
-if (!Number.isFinite(browserWaitSeconds) || browserWaitSeconds < 0) { console.error(`${envName('AGENTDESK_GATE_BROWSER_WAIT_S')} must be a number of seconds, not ${envValue('AGENTDESK_GATE_BROWSER_WAIT_S')}`); process.exit(2); }
+if (!Number.isFinite(browserWaitSeconds) || browserWaitSeconds < 0) { console.error(`${envName('AGENTDESK_GATE_BROWSER_WAIT_S')} must be a number of seconds, not ${named(envValue('AGENTDESK_GATE_BROWSER_WAIT_S'))}`); process.exit(2); }
 const LOCK_BUDGET = { deadline: lockDeadline, setting: 'AGENTDESK_GATE_LOCK_WAIT_S' };
 const browserBudget = () => ({ deadline: Date.now() + browserWaitSeconds * 1000, setting: 'AGENTDESK_GATE_BROWSER_WAIT_S' });
 const msLeft = (budget) => Math.max(0, budget.deadline - Date.now());
@@ -161,21 +162,21 @@ const takeLock = (name, what, budget = LOCK_BUDGET) => {
   const got = gateLock.acquire(name, {
     info: { task, target },
     waitMs: msLeft(budget),
-    onWait: (holder) => { emitEvent('GATE-STEP waiting-for-lock'); console.log(`${task}: waiting, another gate is running for ${what} (${holder.task || '?'}, ${whereHeld(holder)}, since ${holder.at || '?'})`); },
+    onWait: (holder) => { emitEvent('GATE-STEP waiting-for-lock'); console.log(`${task}: waiting, another gate is running for ${what} (${oneWord(holder.task, '?')}, ${whereHeld(holder)}, since ${oneWord(holder.at, '?')})`); },
   });
   if (got.ok) { held.push(name); return; }
   notRunAfterWait(what, got.holder, got.waitedMs, budget);
 };
 const notRunAfterWait = (what, holder, waitedMs, budget = LOCK_BUDGET) => {
-  const who = holder ? `${holder.task || '?'}, ${whereHeld(holder)}` : 'unknown holder';
-  console.error(`${task}: not run: another gate is still running for ${what} (${who}) after ${Math.round(waitedMs / 1000)}s. Wait for it, or raise ${budget.setting}.${holder && !gateLock.pidIsLocal(holder) ? ` If that container or sandbox is gone, delete its lock file in ${gateLock.defaultLocksDir()}.` : ''}`);
+  const who = holder ? `${oneWord(holder.task, '?')}, ${whereHeld(holder)}` : 'unknown holder';
+  console.error(`${task}: not run: another gate is still running for ${what} (${who}) after ${Math.round(waitedMs / 1000)}s. Wait for it, or raise ${budget.setting}.${holder && !gateLock.pidIsLocal(holder) ? ` If that container or sandbox is gone, delete its lock file in ${shownPath(gateLock.defaultLocksDir())}.` : ''}`);
   // With the id lock in hand the record and the log are ours, so say why this gate did not run. Without it they belong to the other gate.
   if (held.length) { const seen = readCheckout(); record({ result: 'failed', exitCode: 1, commit: seen.commit, tree: seen.tree, lane: seen.lane, ...(seen.clean ? {} : { dirty: true }), finishedAt: now(), note: `not run: checkout busy with ${who}` }); }
   emitDone(false);
   process.exit(1);
 };
 takeLock(ID_LOCK, `the same id ${task}`);
-takeLock(gateLock.dirLockName(target), `the same checkout ${target}`);
+takeLock(gateLock.dirLockName(target), `the same checkout ${shownPath(target)}`);
 // One full gate at a time in this project: two full suites at once each take far longer than one after the other and
 // their slow tests fail on time limits. Taken last, so the order id, checkout, full lane never changes.
 // The browser lock: a MAIN gate fails when a TASK gate runs its browser files beside it (both need the same fixture server). A full gate holds `lane-full` and then waits until no task gate holds a browser-<id> share. A task gate whose plan
@@ -192,12 +193,12 @@ const browserPlan = (checkout) => {
     try { const plan = JSON.parse(String(run.stdout).trim().split('\n').pop()); if (Array.isArray(plan.browserFiles)) files = plan.browserFiles.map(String); } catch { /* not a plan line */ }
   }
   if (!files) {
-    const why = run.error ? run.error.message : run.status !== 0 ? `exit ${run.status ?? run.signal}` : 'no {"browserFiles": [...]} line on stdout';
-    return { browser: true, line: `browser plan: \`${command}\` could not be read (${why}), so this gate takes the browser lock` };
+    const why = run.error ? inQuotes(run.error.message) : run.status !== 0 ? `exit ${run.status ?? run.signal}` : 'no {"browserFiles": [...]} line on stdout';
+    return { browser: true, line: `browser plan: ${inQuotes(command)} could not be read (${why}), so this gate takes the browser lock` };
   }
   if (!files.length) return { browser: false, line: 'browser plan: no browser files, so this gate runs without the browser lock' };
-  const named = `${files.slice(0, 5).join(', ')}${files.length > 5 ? ', ...' : ''}`;
-  return { browser: true, line: `browser plan: ${files.length} browser file(s) (${named}), so this gate takes the browser lock` };
+  const firstFiles = `${files.slice(0, 5).map((file) => listedPath(file)).join(', ')}${files.length > 5 ? ', ...' : ''}`;
+  return { browser: true, line: `browser plan: ${files.length} browser file(s) (${firstFiles}), so this gate takes the browser lock` };
 };
 const tellBrowserWait = (running) => { emitEvent('GATE-STEP waiting-for-browser-lock'); console.log(`${task}: waiting for browser lock (${running} running)`); };
 const takeBrowserShare = () => {
@@ -207,7 +208,7 @@ const takeBrowserShare = () => {
     info, pollMs: 250, waitMs: msLeft(budget),
     // another task gate leaving its share holds the lock for a moment only: say nothing about that one. acquire calls this again
     // when the holder changes, so a full gate that takes the lock after such a moment is still reported.
-    onWait: (holder) => { if (!holder.browserShare) tellBrowserWait(holder.task || 'a full gate'); },
+    onWait: (holder) => { if (!holder.browserShare) tellBrowserWait(oneWord(holder.task, 'a full gate')); },
   });
   if (!gate.ok) return notRunAfterWait('the browser lock', gate.holder, gate.waitedMs, budget);
   held.push(FULL_LANE_LOCK);
@@ -223,7 +224,7 @@ const waitForBrowserShares = (budget) => {
   for (;;) {
     const running = gateLock.liveHolders(BROWSER_SHARE).filter((holder) => holder.pid !== process.pid || !gateLock.pidIsLocal(holder));
     if (!running.length) return;
-    const names = running.map((holder) => holder.task || holder.name).join(', ');
+    const names = running.map((holder) => oneWord(holder.task, '?')).join(', ');
     if (names !== toldFor) { toldFor = names; tellBrowserWait(`${names} with browser files`); }
     if (Date.now() >= budget.deadline) return notRunAfterWait('the browser lock', running[0], Date.now() - started, budget);
     require('./lib/file-lock').sleep(Math.min(1000, Math.max(20, msLeft(budget))));
@@ -356,7 +357,7 @@ const logWatch = streamEvents ? setInterval(readNewLog, 400) : null;
 const movedDuringRun = (after) => {
   if (after.commit !== commit || after.tree !== tree) return `the checkout moved during the gate (from ${commit} to ${after.commit || '?'}): run it again`;
   const moves = gateSafety.reflogSince(reflogAtStart, gateSafety.readReflog(git));
-  if (moves.length) return `HEAD was moved during the gate (${gateSafety.describeReflog(moves)}), so the tests may have run on other code: run it again`;
+  if (moves.length) return `HEAD was moved during the gate (${inQuotes(gateSafety.describeReflog(moves), 300)}), so the tests may have run on other code: run it again`;
   return '';
 };
 
@@ -394,7 +395,7 @@ const finish = (status, signal) => {
     }, {}, { onCorrupt: 'reset' }); }
     catch (e) { if (!isRefused(e)) throw e; sayRefused(e); } // the pass is recorded; only its reuse is lost
   }
-  console.log(`${task}: ${ok ? 'passed' : stopped ? 'stopped' : 'failed'} (${commit ? `commit ${commit}${dirty ? ' + uncommitted changes' : ''}` : 'no commit'}, ${lane} lane, ${seconds}s)${note ? ` ${note};` : ''} log: ${log}`);
+  console.log(`${task}: ${ok ? 'passed' : stopped ? 'stopped' : 'failed'} (${commit ? `commit ${commit}${dirty ? ' + uncommitted changes' : ''}` : 'no commit'}, ${lane} lane, ${seconds}s)${note ? ` ${note};` : ''} log: ${shownPath(log)}`);
   releaseLocks();
   try { backgroundJobs.closeGateJobs(config, task, ok); } catch { /* the page row is a convenience: a gate never fails over it */ }
   emitDone(ok);

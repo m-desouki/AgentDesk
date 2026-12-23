@@ -12,6 +12,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { readPlainFile } = require('./project-file');
+const { pidAlive } = require('./pid-alive');
 
 const SESSION_ID = /^[\w-]{1,128}$/;
 const MAX_EARLIER = 5;
@@ -113,7 +114,6 @@ const noteFolder = (session, folder, env = process.env) => {
   } catch { /* what `bind` wrote stays */ }
 };
 
-const isAlive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
 const validPid = (pid) => Number.isInteger(Number(pid)) && Number(pid) > 1;
 // The Claude Code with this pid is in this session now. Returns the session it was in before, '' when none or the same. Does nothing
 // until somebody on this account has bound a session (create: `bind` itself). Never throws: it only helps the MCP server.
@@ -126,7 +126,7 @@ const noteProcess = (pid, session, env = process.env, { create = false } = {}) =
     try { before = readOwn(file); } catch { /* replaced */ }
     if (before && before.session === session) return '';
     writeOwn(file, { session, at: new Date().toISOString() });
-    for (const name of fs.readdirSync(path.dirname(file))) if (/^\d+\.json$/.test(name) && !isAlive(parseInt(name, 10))) fs.rmSync(path.join(path.dirname(file), name), { force: true });
+    for (const name of fs.readdirSync(path.dirname(file))) if (/^\d+\.json$/.test(name) && !pidAlive(parseInt(name, 10))) fs.rmSync(path.join(path.dirname(file), name), { force: true });
     return before && SESSION_ID.test(before.session || '') ? before.session : '';
   } catch { return ''; }
 };
@@ -154,7 +154,7 @@ const boundSessions = (env = process.env) => {
   const names = (folder) => { try { return fs.readdirSync(path.join(homeOf(env), folder)); } catch (e) { if (e.code === 'ENOENT' || isHidden(e, homeOf(env))) return []; throw e; } };
   const files = names('sessions').filter((name) => name.endsWith('.json'));
   if (!files.length) return [];
-  const running = new Set(names('processes').filter((name) => /^\d+\.json$/.test(name) && isAlive(parseInt(name, 10))).map((name) => { try { return (readOwn(processFile(parseInt(name, 10), env)) || {}).session; } catch { return ''; } }));
+  const running = new Set(names('processes').filter((name) => /^\d+\.json$/.test(name) && pidAlive(parseInt(name, 10))).map((name) => { try { return (readOwn(processFile(parseInt(name, 10), env)) || {}).session; } catch { return ''; } }));
   return files.map((name) => {
     const session = name.slice(0, -'.json'.length);
     let binding = null;

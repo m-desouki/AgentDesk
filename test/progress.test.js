@@ -16,7 +16,7 @@ test('agent.js --progress: only progress and step change on the row, found by id
   const before = agentsOf(project)['exec-1'];
   const byId = runScript(project, 'agent.js', ['exec-1', '--progress', '40', '--step', '  writing   the tests ']);
   assert.equal(byId.status, 0, byId.stderr);
-  assert.match(byId.stdout, /exec-1: progress 40 \(writing the tests\)/);
+  assert.match(byId.stdout, /exec-1: progress 40 \("writing the tests"\)/);
   const row = agentsOf(project)['exec-1'];
   assert.deepEqual([row.progress, row.step, row.role, row.status, row.task, row.note, row.model, row.startedAt], [40, 'writing the tests', 'executor', 'working', 'TASK-7', 'Build the page', 'opus', before.startedAt]);
   assert.ok(row.progressAt);
@@ -361,4 +361,74 @@ test('--task with several working rows: the row whose first task it is wins, els
   const tool = await callTool(project, 'monitor_progress', { task: 'TASK-5', progress: 60 });
   assert.equal(tool.result.isError, undefined, JSON.stringify(tool.result));
   assert.deepEqual(progressOf(), [undefined, 60]);
+});
+
+// Reviewer rows as the hooks leave them, each with its key; times are minutes of one hour.
+const reviewers = (rows) => {
+  const project = makeProject();
+  const at = (minute) => `2026-01-05T10:${String(minute).padStart(2, '0')}:00.000Z`;
+  const file = path.join(project.stateDir, 'agents.json');
+  fs.mkdirSync(project.stateDir, { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(Object.fromEntries(Object.entries(rows).map(([id, { from, to, ...more }]) => [id, { id, role: 'reviewer', task: 'TASK-8', note: `Review ${id}`, rowKey: `r-${id}`, status: to === undefined ? 'working' : 'done', startedAt: at(from), ...(to === undefined ? {} : { endedAt: at(to) }), updatedAt: at(to ?? from), ...more }]))));
+  return { project, say: (...args) => runScript(project, 'agent.js', ['--task', 'task-8', '--verdict', ...args]), verdicts: () => Object.fromEntries(Object.values(agentsOf(project)).map((row) => [row.id, row.verdict])) };
+};
+
+test('a verdict by task with two reviewers side by side writes nothing and lists their keys; --row wins', () => {
+  for (const rows of [{ a: { from: 0, to: 9 }, b: { from: 1, to: 7 } }, { a: { from: 0 }, b: { from: 1, to: 7 } }, { a: { from: 0 }, b: { from: 1 } }]) {
+    const { say, verdicts } = reviewers(rows);
+    const refused = say('pass');
+    assert.equal(refused.status, 2, refused.stderr);
+    assert.match(refused.stderr, /2 reviewer rows match TASK-8; nothing was written.*monitor_review_verdict: row/);
+    assert.match(refused.stderr, /--row r-b {2}TASK-8 {2}"Review b".*\n {2}--row r-a /);
+    assert.deepEqual(verdicts(), { a: undefined, b: undefined });
+    assert.equal(say('changes', '--row', 'r-a').status, 0);
+    assert.deepEqual(verdicts(), { a: 'changes', b: undefined });
+    // one of them is answered: the other is the one that waits
+    assert.equal(say('pass').status, 0);
+    assert.deepEqual(verdicts(), { a: 'changes', b: 'pass' });
+    // both answered: a correction has to say which
+    assert.equal(say('pass').status, 2);
+  }
+});
+
+test('a verdict by task in a later round needs no key, whatever the earlier rounds left', () => {
+  for (const first of [{ verdict: 'changes' }, {}]) {
+    const { say, verdicts } = reviewers({ old: { from: 0, to: 9, ...first }, next: { from: 30, to: 40 } });
+    const said = say('pass');
+    assert.equal(said.status, 0, said.stderr);
+    assert.deepEqual(verdicts(), { old: first.verdict, next: 'pass' });
+    assert.equal(say('changes').status, 0, 'the only review of the round can be corrected');
+    assert.equal(verdicts().next, 'changes');
+  }
+  // a resumed reviewer keeps the verdict of its earlier run, and waits for one again
+  const { say, verdicts } = reviewers({ same: { from: 30, verdict: 'changes', resumedAt: '2026-01-05T10:30:00.000Z', resumes: 1 }, other: { from: 31 } });
+  assert.equal(say('pass').status, 2);
+  assert.equal(say('pass', '--row', 'r-same').status, 0);
+  assert.equal(say('pass').status, 0);
+  assert.deepEqual(verdicts(), { same: 'pass', other: 'pass' });
+});
+
+test('monitor_review_verdict: by task it refuses with two reviewers, and row names one', async () => {
+  const { project, verdicts } = reviewers({ a: { from: 0, to: 9 }, b: { from: 1, to: 7 } });
+  const refused = await callTool(project, 'monitor_review_verdict', { task: 'TASK-8', verdict: 'pass' });
+  assert.equal(refused.result.isError, true);
+  assert.match(JSON.stringify(refused.result), /--row r-a/);
+  const named = await callTool(project, 'monitor_review_verdict', { row: 'r-a', task: 'TASK-8', verdict: 'pass' });
+  assert.equal(named.result.isError, undefined, JSON.stringify(named.result));
+  assert.deepEqual(verdicts(), { a: 'pass', b: undefined });
+});
+
+test('a verdict with a row key that no row has is refused, whatever is given beside it; progress still falls back', async () => {
+  const { project, say, verdicts } = reviewers({ a: { from: 0 } });
+  for (const extra of [[], ['--progress', '50']]) {
+    const refused = say('pass', '--row', 'r-wrong', ...extra);
+    assert.equal(refused.status, 1, refused.stdout);
+    assert.match(refused.stderr, /no agent row has the key r-wrong/);
+  }
+  const viaTool = await callTool(project, 'monitor_review_verdict', { row: 'r-wrong', task: 'TASK-8', verdict: 'pass' });
+  assert.equal(viaTool.result.isError, true);
+  assert.match(JSON.stringify(viaTool.result), /no agent row has the key r-wrong/);
+  assert.deepEqual([verdicts().a, agentsOf(project).a.progress], [undefined, undefined]);
+  assert.equal(runScript(project, 'agent.js', ['--row', 'r-wrong', '--task', 'TASK-8', '--progress', '40']).status, 0);
+  assert.equal(agentsOf(project).a.progress, 40);
 });

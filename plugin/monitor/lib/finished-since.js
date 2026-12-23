@@ -4,6 +4,7 @@
 const path = require('path');
 const { updateJson } = require('./safe-write');
 const { deployRecords } = require('./today');
+const { resultGoesTo } = require('./background-jobs');
 
 const SEEN_FILE = 'owner-seen.json';
 const MAX_ITEMS = 100;
@@ -42,7 +43,8 @@ const isWaitRow = (id) => /-wait$/.test(id);
 
 // { since, items: [{ kind, id, task, role, note, result, at, endedAt, ms }] }, the newest first; `at` is when the monitor learned
 // of it (what the message and "Read" are compared with), `endedAt` when it ended. At most MAX_ITEMS, the failed ones kept first. null when no message was seen yet.
-//   agent   an agent or a background job that ended (agents.json); result: done | failed | stopped
+//   agent   an agent or a background job that ended (agents.json); result: done | failed | stopped; noResult when a job ended by itself
+//           and its result is not known here (it is then neither stopped nor failed for the page)
 //   gate    the latest run of a gate (checks.json); its own job row is left out
 //   deploy  a recorded deploy (deploy.json)
 const finishedSince = ({ seen, agents = {}, checks = {}, deploy = {}, now = Date.now() } = {}) => {
@@ -57,7 +59,7 @@ const finishedSince = ({ seen, agents = {}, checks = {}, deploy = {}, now = Date
     const id = String(agent.id || key);
     if (isWaitRow(id) || gates.some(([gate, check]) => isGateRowOf(agent, id, gate, check)) || deploys.some((record) => isDeployRowOf(agent, id, record))) continue;
     const end = timeOf(agent.endedAt || agent.updatedAt);
-    add({ kind: 'agent', id, task: String(agent.task || ''), role: agent.kind === 'job' ? 'job' : String(agent.role || ''), note: String(agent.note || ''), result: agent.status === 'merged' ? 'done' : agent.status },
+    add({ kind: 'agent', id, task: String(agent.task || ''), role: agent.kind === 'job' ? 'job' : String(agent.role || ''), note: String(agent.note || ''), result: agent.status === 'merged' ? 'done' : agent.status, ...(resultGoesTo(agent) ? { noResult: resultGoesTo(agent) } : {}) },
       end, timeOf(agent.startedAt), learnedAt(agent, end));
   }
   for (const [id, check] of gates) {

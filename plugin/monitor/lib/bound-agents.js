@@ -6,6 +6,7 @@ const path = require('path');
 const { readStateJson } = require('./state-file');
 const { boundSessions } = require('./session-binding');
 const { loadConfigFile } = require('./config');
+const { named, inQuotes } = require('./plain-name');
 
 const HOUR_MS = 3600 * 1000;
 const ROW_COUNTS_MS = 7 * 24 * HOUR_MS; // as OPEN_AGENT_MAX_SECONDS in janitor-rules.js
@@ -15,7 +16,7 @@ const within = (at, span, now) => !(now - Date.parse(at || 0) > span); // an unr
 // '' when nothing is known to run here for another monitor, else one clause that says what may.
 const boundWorkOf = (config, { env = process.env, now = Date.now() } = {}) => {
   let records;
-  try { records = boundSessions(env); } catch (e) { return `the records of bound sessions cannot be read (${e.code || e.message})`; }
+  try { records = boundSessions(env); } catch (e) { return `the records of bound sessions cannot be read (${e.code || inQuotes(e.message)})`; }
   for (const { session, binding, alive, changedAt } of records) {
     if (!binding) { if (within(changedAt, ROW_COUNTS_MS, now)) return 'a bound session\'s record cannot be used'; continue; }
     // folder: the monitor of the folder the session is open in; '' when it is not known, or was asked from inside the other project
@@ -25,7 +26,7 @@ const boundWorkOf = (config, { env = process.env, now = Date.now() } = {}) => {
         const agentsFile = path.join(loadConfigFile(file).stateDir, 'agents.json');
         const rows = fs.existsSync(agentsFile) ? Object.values(readStateJson(agentsFile)) : [];
         const row = rows.find((one) => one && one.status === 'working' && one.session === session && within(one.updatedAt || one.startedAt, ROW_COUNTS_MS, now));
-        if (row) return `${row.id} works for a session bound to another monitor: it may be theirs`;
+        if (row) return `${named(row.id)} works for a session bound to another monitor: it may be theirs`;
       } catch {
         const mayRun = file === binding.config ? alive || within(binding.at, ROW_COUNTS_MS, now) : within(binding.at, LEFT_COUNTS_MS, now);
         if (mayRun) return 'the monitor a session is bound to cannot be read: it may be its work';

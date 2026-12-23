@@ -1,13 +1,15 @@
 // Reads and appends the files of a state folder (JSON, JSONL and the monitor's own logs). A named pipe or a device in the place of one would
 // stop a hook, a command or the server for good, and a huge one would take the memory. Such a file is refused, which is not the same as
 // missing: nobody may start again from an empty value and write that over it (lib/safe-write.js refuses the write too). A link is followed;
-// what it leads to is judged (lib/config.js refuses one that leads out of the project). No dependencies.
+// what it leads to is judged (lib/config.js refuses one that leads out of the project).
 //
 // The limits only keep the memory safe. A real file stays far below them: the largest seen after weeks of daily use was 0.1 MB for a JSON
 // file (agents.json, details.json) and 1.3 MB for one with a line per event, and old entries move to the archive.
 //   JSON    64 MB    read and parsed as one value, some at each build of the page's state
 //   lines   256 MB   .jsonl, .txt, .log: these only grow, an archive of a month or of years among them. Node reads no text over 512 MB
 const fs = require('fs');
+const { shownPath } = require('./cli-command');
+const { isSystemError, systemErrorText } = require('./file-error');
 
 const MB = 1024 * 1024;
 const MAX_JSON_BYTES = 64 * MB;
@@ -20,7 +22,7 @@ const NO_WAIT = O_NONBLOCK | O_NOCTTY;
 // What open() itself says of a pipe nobody reads, a socket, a device, or a folder opened to write.
 const NOT_A_FILE_CODES = new Set(['ENXIO', 'EOPNOTSUPP', 'ENOTSUP', 'ENODEV', 'EISDIR']);
 
-const refusal = (file, code, why) => Object.assign(new Error(`${file} ${why}: it was not used and is left as it is. Move it away or repair it`), { code, refused: file });
+const refusal = (file, code, why) => Object.assign(new Error(`${shownPath(file)} ${why}: it was not used and is left as it is. Move it away or repair it`), { code, refused: file });
 const notAFile = (file) => refusal(file, 'ENOTFILE', 'is not a plain file');
 const isRefused = (error) => Boolean(error && error.refused);
 const checked = (file, stat, maxBytes) => {
@@ -85,7 +87,7 @@ const checkWritable = (file, { maxBytes = maxBytesOf(file) } = {}) => {
 
 // For a command: a refused file ends it with one line instead of a stack trace.
 const endOnRefusal = (command) => process.on('uncaughtException', (error) => {
-  console.error(isRefused(error) ? `${command}: ${error.message}` : error);
+  console.error(isRefused(error) ? `${command}: ${error.message}` : isSystemError(error) ? `${command}: ${systemErrorText(error)}` : error);
   process.exit(1);
 });
 

@@ -189,7 +189,7 @@ unsandboxedPipeTest('a command that needs a refused file says so in one line, ch
     if (args[1] === 'action-open') fs.rmSync(path.join(project.stateDir, 'requests.jsonl')); // read first
     const result = command(project, ...args);
     assert.notEqual(result.status, 0, args.join(' '));
-    assert.match(result.stderr, new RegExp(`${name.replace('.', '\\.')} is not a plain file`), args.join(' '));
+    assert.match(result.stderr, new RegExp(`${name.replace('.', '\\.')}" is not a plain file`), args.join(' '));
     assert.doesNotMatch(result.stderr, /\n\s+at /, args.join(' '));
   }
   assert.deepEqual(files.filter((file) => fs.existsSync(file) && !isPipe(file)), []);
@@ -197,7 +197,7 @@ unsandboxedPipeTest('a command that needs a refused file says so in one line, ch
   assert.equal(command(project, 'feed.js', '--tail', '5').status, 0);
   const mcp = run(project, path.join(PLUGIN_DIR, 'mcp', 'server.js'), [], { env: { CLAUDE_PROJECT_DIR: project.root }, input: `${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'monitor_agents', arguments: {} } })}\n` });
   assert.match(mcp.stdout, /"isError":true/);
-  assert.match(mcp.stdout, /agents\.json is not a plain file/);
+  assert.match(mcp.stdout, /agents\.json\\" is not a plain file/);
 });
 
 unsandboxedPipeTest('start with a pipe as the server\'s log says so and starts nothing', () => {
@@ -205,7 +205,7 @@ unsandboxedPipeTest('start with a pipe as the server\'s log says so and starts n
   const log = pipe(project.stateDir, 'logs/server.log');
   const result = run(project, path.join(MONITOR_DIR, 'control.js'), ['start'], { env: { SANDBOX_RUNTIME: '' } });
   assert.equal(result.status, 1, result.stderr);
-  assert.match(result.stderr, /^agentdesk: .*server\.log is not a plain file: it was not used and is left as it is/m);
+  assert.match(result.stderr, /^agentdesk: .*server\.log" is not a plain file: it was not used and is left as it is/m);
   assert.doesNotMatch(result.stderr, /\n\s+at /);
   assert.deepEqual([isPipe(log), fs.existsSync(path.join(project.stateDir, 'run', 'server.json'))], [true, false]);
 });
@@ -215,7 +215,7 @@ pipeTest('a gate with a pipe as its log says so, ends as failed and leaves no re
   const log = pipe(project.stateDir, 'logs/MAIN.log');
   const result = run(project, path.join(MONITOR_DIR, 'verify.js'), ['MAIN', '--events-only'], { env: { VERIFY_NO_PREFLIGHT: '1' } });
   assert.equal(result.status, 1, result.stderr);
-  assert.match(result.stderr, /^gate: .*MAIN\.log is not a plain file/m);
+  assert.match(result.stderr, /^gate: .*MAIN\.log" is not a plain file/m);
   assert.match(result.stdout, /^GATE-DONE failed/m);
   assert.deepEqual([isPipe(log), fs.existsSync(path.join(project.stateDir, 'checks.json')), fs.existsSync(path.join(project.stateDir, 'locks'))], [true, false, false]);
 });

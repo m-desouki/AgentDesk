@@ -399,7 +399,8 @@ test('a project without git: the janitor has no worktrees and says nothing about
   for (const args of [[], ['--apply']]) {
     const { status, stdout, stderr } = runScript(project, 'janitor.js', args);
     assert.equal(status, 0, stderr);
-    assert.doesNotMatch(stdout + stderr, /worktree|fatal/i);
+    // without the command lines in quotes: the table lists what runs on the whole machine, another test file named after worktrees too
+    assert.doesNotMatch((stdout + stderr).replace(/"(?:\\.|[^"\\\n])*"/g, '""'), /worktree|fatal/i);
   }
   fs.mkdirSync(path.join(project.root, '.git'));
   assert.match(runScript(project, 'janitor.js').stdout, /worktrees skipped: git worktree list failed/);

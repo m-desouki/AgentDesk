@@ -27,6 +27,8 @@ const { closeRequest, RequestError, CLOSING_STATUSES, withLeftOverNote } = requi
 const { latestRequests } = require('./lib/open-requests');
 const { isClosedStatus, decisionFacts, isOfEarlierDecision, isApplied, rememberApplied, answeredStatus, answerArgs, isRefusedStatus, plainAnswerArgs } = require('./lib/decisions');
 const { cliCommand } = require('./lib/cli-command');
+const { inQuotes, named } = require('./lib/plain-name');
+const { isSystemError, systemErrorText } = require('./lib/file-error');
 const { sessionIdIn } = require('./lib/session-binding');
 const { FINAL_TYPES } = require('./lib/owner-wait');
 const { hiddenCard, deferredIds, DEFERRED_FILES } = require('./lib/card-visibility');
@@ -84,7 +86,7 @@ const backlog = (args) => {
     if (e.code === 'ENOENT') throw new CardInputError('the `backlog` CLI is not installed; decisions, tasks and suggestions live in the project backlog');
     // the first command of version 2 in a project of version 1 also says what it upgraded, before the error
     const lines = String(e.stderr || e.stdout || e.message).trim().split('\n');
-    throw new CardInputError(`backlog ${args.slice(0, 2).join(' ')} failed: ${lines.find((line) => !/^(Upgraded|Updated) Backlog /.test(line)) || lines[0]}`);
+    throw new CardInputError(`backlog ${args.slice(0, 2).join(' ')} failed: ${inQuotes(lines.find((line) => !/^(Upgraded|Updated) Backlog /.test(line)) || lines[0], 300)}`);
   }
 };
 
@@ -94,7 +96,7 @@ const createBacklogDecision = (title) => {
   if (title.startsWith('-')) throw new CardUsageError('a decision title cannot start with "-" (the backlog CLI would read it as an option); start it with a word');
   const output = backlog(['decision', 'create', title, '--plain']);
   const id = (/decision-\d+/i.exec(output) || [])[0];
-  if (!id) throw new CardInputError(`backlog created the decision but printed no id: ${output.trim().slice(0, 200)}`);
+  if (!id) throw new CardInputError(`backlog created the decision but printed no id: ${inQuotes(output)}`);
   return id.toLowerCase();
 };
 
@@ -118,12 +120,12 @@ const startSuggestion = (input) => {
   const title = draftTitle(id);
   if (!title) throw new CardInputError(`no draft ${id} (already promoted or archived?)`);
   const expected = typeof input.title === 'string' ? input.title.trim() : '';
-  if (expected && expected !== title) throw new CardInputError(`${id} is now «${title}», not «${expected}» (draft ids are reused): nothing was changed`);
+  if (expected && expected !== title) throw new CardInputError(`${id} is now ${inQuotes(title)}, not ${inQuotes(expected)} (draft ids are reused): nothing was changed`);
   const before = new Set(taskFileIds());
   backlog(['draft', 'promote', id]);
   const created = taskFileIds().filter((number) => !before.has(number));
-  if (created.length !== 1) return `suggestion ${id} «${title}» was promoted to a task and left the suggestions list (new task id not found: see \`backlog task list\`)`;
-  return `suggestion ${id} «${title}» is now TASK-${created[0]} and left the suggestions list`;
+  if (created.length !== 1) return `suggestion ${id} ${inQuotes(title)} was promoted to a task and left the suggestions list (new task id not found: see \`backlog task list\`)`;
+  return `suggestion ${id} ${inQuotes(title)} is now TASK-${created[0]} and left the suggestions list`;
 };
 
 // Safety net (docs/KNOWN-ISSUES.md, 8): the server sets a decision's status when the owner clicks. If that write did not
@@ -141,8 +143,8 @@ const settleDecisionOf = (requestId) => {
   const decision = decisionFacts(config.backlogDir, request.target);
   if (!decision || isClosedStatus(decision.status)) return '';
   const { status, date } = decision;
-  if (isOfEarlierDecision(request, date)) return `; ${request.target} is a newer decision than this click and stays "${status}"`;
-  if (isApplied(config.stateDir, request)) return `; ${request.target} was opened again after this click and stays "${status}"`;
+  if (isOfEarlierDecision(request, date)) return `; ${request.target} is a newer decision than this click and stays ${inQuotes(status)}`;
+  if (isApplied(config.stateDir, request)) return `; ${request.target} was opened again after this click and stays ${inQuotes(status)}`;
   const answer = answeredStatus(request, readDetails()[request.target]);
   try {
     try { backlog(answerArgs(request.target, answer)); }
@@ -150,10 +152,10 @@ const settleDecisionOf = (requestId) => {
   }
   catch (e) {
     if (!(e instanceof CardInputError)) throw e;
-    throw new CardInputError(`request ${requestId} is marked done, but ${request.target} is still "${status}": ${e.message}. Close it: backlog decision edit ${request.target} -s ${request.choice}`);
+    throw new CardInputError(`request ${requestId} is marked done, but ${request.target} is still ${inQuotes(status)}: ${e.message}. Close it: backlog decision edit ${request.target} -s ${request.choice}`);
   }
   rememberApplied(config.stateDir, request);
-  return `; ${request.target} was still "${status}" and is now ${request.choice}`;
+  return `; ${request.target} was still ${inQuotes(status)} and is now ${request.choice}`;
 };
 
 // When a card counts as opened: now, for a new one, a closed one, or one the owner answered since (his click is then older than
@@ -179,7 +181,7 @@ const openedLine = (plain, kind, id, createdAt) => {
   if (!hidden) return plain;
   if (hidden.deferred) return `${plain}, but deferred: the owner set ${id} aside, so it is listed as deferred and not counted as waiting. They can bring it back on the page.`;
   const again = kind === 'decision' ? 'Ask again with a new decision' : 'Open it again under a new id';
-  return `${plain}, but the page does NOT show it: the owner's earlier "${hidden.click.type}" click (request ${hidden.click.id}, ${hidden.click.status}) still answers ${id}. ${again}.`;
+  return `${plain}, but the page does NOT show it: the owner's earlier ${inQuotes(hidden.click.type, 64)} click (request ${named(hidden.click.id)}, ${named(hidden.click.status)}) still answers ${id}. ${again}.`;
 };
 
 // The fields each verb reads. Any other name is refused: a misspelled "options" used to make a card with no choices, without a word.
@@ -269,6 +271,7 @@ const main = () => {
 
 try { main(); }
 catch (e) {
+  if (isSystemError(e)) { console.error(`card: ${systemErrorText(e)}`); process.exit(1); }
   if (!(e instanceof CardInputError) && !isRefused(e)) throw e;
   console.error(`card: ${e.message}`);
   process.exit(e instanceof CardUsageError ? 2 : 1);

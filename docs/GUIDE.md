@@ -230,11 +230,11 @@ agentdesk init --name my-app --port 6400 --language en
 Expected output of the command:
 
 ```
-created /Users/you/code/my-app/.claude/monitor.json
+created "/Users/you/code/my-app/.claude/monitor.json"
 browser pane: added the "monitor" entry in .claude/launch.json (Claude desktop app: open it beside the chat)
 existing work: none found, the page starts empty
 tasks: this project has no Backlog.md folder. Tasks, decision cards and existing work recorded as tasks need it: `npm install -g backlog.md`, then `backlog init` here, best before the first start
-state will live in /Users/you/code/my-app/.monitor (add .monitor/ to .gitignore)
+state will live in "/Users/you/code/my-app/.monitor" (add .monitor/ to .gitignore)
 next: /agentdesk:start in a session, or node "/Users/you/.claude/plugins/cache/agentdesk/agentdesk/<version>/cli/agentdesk.js" start
 optional: Claude Code asks before Claude uses the monitor's tools and before it waits for your clicks again. To allow only these two, add to .claude/settings.local.json (the second rule names this version: after an update, change the version in it, or Claude Code asks about the wait again):
   {"permissions":{"allow":["mcp__plugin_agentdesk_monitor__*","Bash(node \"/Users/you/.claude/plugins/cache/agentdesk/agentdesk/<version>/cli/agentdesk.js\" watch --once)"]}}
@@ -300,7 +300,7 @@ backlog init
 
 The project does not have to be a git repository (`backlog init --no-git`): tasks, cards and agents work the same, and only branches, merges and worktrees are missing.
 
-Without Backlog.md everything else still works; the page just has no task lists, and `agentdesk card decision` answers `backlog decision create failed: No Backlog.md project found`.
+Without Backlog.md everything else still works; the page just has no task lists, and `agentdesk card decision` answers `backlog decision create failed: "No Backlog.md project found"`.
 
 ### Step 6. Start it
 
@@ -313,7 +313,7 @@ agentdesk start
 Expected output:
 
 ```
-project my-app (/Users/you/code/my-app)
+project my-app ("/Users/you/code/my-app")
 server started (pid 24967)
 janitor watcher started (pid 25021)
 monitor: http://127.0.0.1:6400
@@ -328,9 +328,9 @@ Check it at any time:
 ```
 $ agentdesk status
 project:  my-app
-root:     /Users/you/code/my-app
-config:   /Users/you/code/my-app/.claude/monitor.json
-state:    /Users/you/code/my-app/.monitor/state
+root:     "/Users/you/code/my-app"
+config:   "/Users/you/code/my-app/.claude/monitor.json"
+state:    "/Users/you/code/my-app/.monitor/state"
 url:      http://127.0.0.1:6400
 server:   running (pid 24967)
 janitor:  running (pid 25021)
@@ -575,7 +575,7 @@ agentdesk agent --task TASK-12 --progress 40 --step "writing the tests"
 agentdesk agent --match "words of the agent's description" --progress 60 --step "running the gate"
 ```
 
-`--row` is the surest: the plugin gives every Agent launch a row key and adds one line to the end of the agent's prompt, `AgentDesk row key: r-…`. The key is kept on the agent's row, so it finds that row and no other, even with two agents on one task; a launch that was refused and sent again keeps the key its prompt already has; given with `--task`, `--agent` or `--match` it wins, and those are used only when no row has the key. `--task TASK-n` finds the working agent of that task, and among several the one whose first task it is, over those that have it as a further one (when that does not leave exactly one, nothing is written, the exit code is 2 and the message lists the rows with their `--row` keys and descriptions, so the agent can repeat its call); `--match` finds the one working row whose note contains the words; `--agent <id>` takes the id the Agent tool returned, and a plain row id works too. `--progress` is a whole number from 0 to 100: of the stage the agent runs for a task, or of the whole job for side work. `--step` is a line of at most 80 characters. Only these two fields change; a new run of the same agent starts without them. The same is available to the coordinator as the `monitor_progress` tool, and the best place to ask for it is the agent's brief: "report your progress at each milestone".
+`--row` is the surest: the plugin gives every Agent launch a row key and adds one line to the end of the agent's prompt, `AgentDesk row key: r-…` (in auto mode the agent gets this line when it starts instead, and the call is not changed). The key is kept on the agent's row, so it finds that row and no other, even with two agents on one task; a launch that was refused and sent again keeps the key its prompt already has; given with `--task`, `--agent` or `--match` it wins, and those are used only when no row has the key. `--task TASK-n` finds the working agent of that task, and among several the one whose first task it is, over those that have it as a further one (when that does not leave exactly one, nothing is written, the exit code is 2 and the message lists the rows with their `--row` keys and descriptions, so the agent can repeat its call); `--match` finds the one working row whose note contains the words; `--agent <id>` takes the id the Agent tool returned, and a plain row id works too. `--progress` is a whole number from 0 to 100: of the stage the agent runs for a task, or of the whole job for side work. `--step` is a line of at most 80 characters. Only these two fields change; a new run of the same agent starts without them. The same is available to the coordinator as the `monitor_progress` tool, and the best place to ask for it is the agent's brief: "report your progress at each milestone".
 
 ### Gates
 
@@ -733,7 +733,7 @@ agentdesk gate MAIN --events-only            # only GATE-STEP / GATE-FAIL / GATE
 - **Busy machine.** A `MAIN` gate waits while the 1-minute load average is above 10, looking every 30 seconds for at most 10 minutes, then runs anyway (`AGENTDESK_GATE_LOAD_MAX`, `AGENTDESK_GATE_LOAD_WAIT_S`, `AGENTDESK_GATE_LOAD_POLL_S`).
 - **Sleep.** On macOS the gate starts `caffeinate -i -s -w <its pid>`, so the Mac does not sleep while it runs. On Linux it holds a `systemd-inhibit` lock against idle and sleep, if that command exists and the system allows it; otherwise (a container, no systemd, some ssh sessions) the gate runs normally and the machine may sleep. The line `keep awake:` in the gate's log says which. `AGENTDESK_GATE_NO_CAFFEINATE=1` turns it off on both.
 - **Moved HEAD.** If the checkout's HEAD changes while the tests run, or its HEAD reflog gains an entry (a checkout that went away and came back), the gate fails with a note instead of recording a pass for the wrong commit. Do not merge into a checkout while its gate runs; the checkout guard below refuses it.
-- **Event lines (0.2.2).** Besides its normal output the gate prints `GATE-STEP <step>` (a few milestones: `started <lane> lane`, `waiting-for-lock`, `waiting-for-load`, `cached`, `lint-passed`, `summary`), `GATE-FAIL <lane> <file>:<line> <test name>` the moment a failing test is printed (node --test `✖` / TAP `not ok` lines, Vitest and pytest failure lines; the file and line come from the test titles in `gate.testDir`, `unknown:0` when not found), and last `GATE-DONE passed|failed <seconds>`. `gate.streamEvents: false` or `--no-stream` turns them off.
+- **Event lines (0.2.2).** Besides its normal output the gate prints `GATE-STEP <step>` (a few milestones: `started <lane> lane`, `waiting-for-lock`, `waiting-for-load`, `cached`, `lint-passed`, `summary`), `GATE-FAIL <lane> <file>:<line> "<test name>"` the moment a failing test is printed (node --test `✖` / TAP `not ok` lines, Vitest and pytest failure lines; the file and line come from the test titles in `gate.testDir`, `unknown:0` when not found), and last `GATE-DONE passed|failed <seconds>`. `gate.streamEvents: false` or `--no-stream` turns them off.
 - **Streaming a gate to the coordinator.** Claude Code's Monitor tool runs a command in the background and delivers each stdout line as a notification (30 minutes at most). `agentdesk gate MAIN --events-only` prints only the `GATE-*` lines on stdout (the normal output goes to stderr), so a long full gate becomes a few notifications and each failing test arrives while the gate still runs. The coordinator skill uses it by default. The same pattern works for a project's deploy command if it prints step lines; AgentDesk does not own that tool. The button watcher stays on Bash `run_in_background`, because it runs longer than the Monitor limit.
 - **Time limit.** `gate.timeoutSeconds` (default 3600). A gate that runs longer is stopped and fails.
 - **Usual time.** The progress bar compares against `usualSeconds` until 3 passed runs exist, then against the median of the last 5.
@@ -768,7 +768,7 @@ Every rule is in [JANITOR.md](JANITOR.md).
 
 Claude Code tells the plugin the token counts of each answer, of your session and of its agents, and the plugin adds them up per model and day. Sessions opened in a sub-folder or a worktree of the project count too. No session transcript is read.
 
-- It needs Claude Code 2.1.287 or later in the terminal, 2.1.286 in the desktop app. With an older one nothing new is counted, the totals so far stay, and the Model usage panel and `agentdesk usage` say which version is needed.
+- It needs Claude Code 2.1.287 or later in the terminal, 2.1.286 in the desktop app. With an older one nothing new is counted, the totals so far stay, and the Model usage panel and `agentdesk usage` say which version is needed. Should counts arrive from such a version all the same (seen with 2.1.286 in the terminal), they are counted and that line is not shown.
 - Tried in the terminal and with `claude -p`. Claude Code's documentation says plugin modules also run in the desktop app and the VS Code extension; the counting was not tried there yet.
 - Each answer counts once. The tokens of `/compact` itself are not counted. An interrupted answer is counted with what Claude Code reports, which can be less than what was on screen.
 - Counted from the moment the monitor was first activated on the project.
@@ -785,12 +785,12 @@ The plugin registers these hooks. All of them do nothing in a project without `.
 | Event | Matcher | What the hook does |
 | --- | --- | --- |
 | `SessionStart` (also after a compaction) | all | Adds a note to the session: the project's monitor URL, whether the server is up, whether it is older than the plugin (once a session), that the plugin was installed under its marketplace's old name (once a project), that the plugin records agents by itself, how your clicks reach the session (the button watcher), that questions to you go on cards, what a click does not approve, where the ready tasks are listed, the page's entry for the desktop app's browser pane, the plugin's command, where the procedure is, and that existing work is not recorded yet, until it is. How to work is not in the note: `/agentdesk:start` and the `coordinator` skill say it |
-| `PreToolUse` | `Agent\|Task` | An agent is about to start: remembers the launch (description, type, model, task id: the one in the description, else a `Task: TASK-n` line in the prompt; an id mentioned elsewhere in the prompt binds nothing) in `hook-launches.json`, with a row key made for this launch. The prompt is not stored, except its first line when there is no description; one line is added to its end, `AgentDesk row key: r-…`, which the agent gives back with its progress (`monitor_progress` `row`, `agent.js --row`) so it lands on its own row even when two agents work on one task. The hook gives no permission decision: the call is allowed or asked exactly as before |
-| `SubagentStart` | all | The agent has an id now: creates its row in `agents.json` as `working`, matched to the waiting launch of the same type when only one from the last 10 minutes fits. When several fit, the row says only what they agree on (its type when nothing) until its launch is certain: at the agent's first progress report, or when its call answers. A launch no agent came from (refused, cancelled) is removed after 2 hours. A start for an agent id that already has a row is a resume: the same row goes back to working, with no progress yet, and no second row is made |
+| `PreToolUse` | `Agent\|Task` | An agent is about to start: remembers the launch (description, type, model, task id: the one in the description, else a `Task: TASK-n` line in the prompt; an id mentioned elsewhere in the prompt binds nothing) in `hook-launches.json`, with a row key made for this launch. The prompt is not stored, except its first line when there is no description; one line is added to its end, `AgentDesk row key: r-…`, which the agent gives back with its progress (`monitor_progress` `row`, `agent.js --row`) so it lands on its own row even when two agents work on one task. In auto mode the prompt is left as it is, because Claude Code can refuse a call that a hook changed after auto mode reviewed it; `SubagentStart` gives the key. Only a key of another agent, in a copied brief, is still replaced. The hook gives no permission decision: the call is allowed or asked exactly as before |
+| `SubagentStart` | all | The agent has an id now: creates its row in `agents.json` as `working`, matched to the waiting launch of the same type when only one from the last 10 minutes fits. When several fit, the row says only what they agree on (its type when nothing) until its launch is certain: at the agent's first progress report (not in auto mode), or when its call answers. In auto mode it also tells the agent its row key, made from the agent's own id, so agents that start together cannot take each other's. A launch no agent came from (refused, cancelled) is removed after 2 hours. A start for an agent id that already has a row is a resume: the same row goes back to working, with no progress yet, and no second row is made |
 | `PostToolUse` | `Agent\|Task\|SendMessage` | Links the launch to the agent id for certain, and corrects the row when two agents of one type started together. For `SendMessage`: when the answer says a finished agent was resumed, its row goes back to working. When the message's summary, or else its first line, gives it exactly one other `TASK-n`, the finished row stays with its task and the new run gets a row under that one. The id is given when the line starts with it (`TASK-5: …`, `for TASK-5: …`), says `recorded as TASK-5`, or starts `Next task:` with the id right there or in parentheses; a question or a mention elsewhere keeps the row on its task, and so does a task the backlog does not have |
 | `PostToolUseFailure` | `Agent\|Task` | The launch failed: the row is closed as failed |
 | `PreToolUse`, `PostToolUse`, `PostToolUseFailure` | all | An agent's sign of life: adds the tool's name and the agent's model to the agent's file in `run/agents/`, never the call's input or output. The server reads it once a minute. A shell script that ends at once for a call of the main session; Node starts for an agent's first event, and while its launch is not certain, for its progress report |
-| `SubagentStop` | all | The agent finished: the row becomes `done`, with the model it ran on. While a background job of its own still runs, the row stays `working`, until the call that started the agent answers that it completed. Background "ticks" with an empty agent type are ignored |
+| `SubagentStop` | all | The agent finished: the row becomes `done`, with the model it ran on. While a background job of its own still runs, the row stays `working`, until the call that started the agent answers that it completed. The rows of the agent's background jobs that no longer run are closed. Background "ticks" with an empty agent type are ignored |
 | `StopFailure` | all | An API error ended an agent, in the background or not: its row is failed. An error of the session itself changes no row, and deletes a question kept for the end of the turn |
 | `Interrupt` | all | You interrupted Claude: closes the rows of this session's agents whose call had not answered yet (the ones in the foreground), and of the agents they had started. An agent in the background is left alone. A row comes back when its agent goes on; the late failure of the interrupted call does not count. Deletes a question kept for the end of the turn |
 | `SessionEnd` | all | The agents that still worked in this session ended with it: their rows are closed two minutes later, unless a sign of them follows. Not after `/clear` or `/resume`, where background agents may go on. Deletes a question kept for the end of the turn |
@@ -798,7 +798,7 @@ The plugin registers these hooks. All of them do nothing in a project without `.
 | `PreToolUse` | `Bash` | The kill guard ([section 7](#7-the-janitor-and-the-kill-guard)). The hook script only starts when the command text contains `kill` or `fuser` |
 | `PreToolUse` | `Bash` | The checkout guard ([section 7](#7-the-janitor-and-the-kill-guard)). The script only starts when the command text contains `checkout`, `switch`, `reset`, `merge`, `rebase` or `pull` |
 | `PostToolUse` | `TaskStop\|SubagentHandback` | Closes the row of an agent that was stopped or handed its report back |
-| `PostToolUse` | `Bash` (background), `Monitor` | A long background job (a gate, a deploy) gets a row on the page |
+| `PostToolUse` | `Bash` (background), `Monitor` | A long background job (a gate, a deploy) gets a row on the page, with the number of its process, or of the Claude Code that started it when the process is not found |
 | `PostToolUse` | `AskUserQuestion`, a `wrap_up` tool | Keeps the question asked, masked and cut to 500 characters, in `run/asked/`, for the check at the end of the turn. Deleted then |
 | `PostToolUse` | `Bash` with `git stash` | Reminds the main session, once a session, that the worktrees of a repository share one stash, when there is more than one. It never blocks, and `list`, `show` and `apply` do not count. Node does not start for an agent's command. `"coordinatorReminders": false` turns it off |
 | `PostToolUse` | `Edit\|Write\|NotebookEdit` | When the main session edits a project file itself, reminds it to give the work to an agent, at most once per 30 minutes a session (the time is kept in `hook-nudges.json`). It never blocks. Not for an agent's edits, files outside the project, the backlog, the monitor's own folders (state, archive, share), `.claude` or a `CLAUDE.md`. Node does not start for an agent's edit. `"dispatchReminder": false` turns it off, and so does `AGENTDESK_SESSION_GUARD=0` |
@@ -808,11 +808,13 @@ One module runs beside them: Claude Code calls it for each answer of the model, 
 
 What hooks cannot know at once: an agent that died without a word. Its row is closed two minutes after a turn of the main session ends without it in the list of what still runs, when its session ends, or after an hour without a sign of it. It takes 12 hours instead of one when something explains the silence: the agent is inside a tool call, it waits for its own background job, the last list named it, or it never gave a sign (its session may still run the hooks of an older version of the plugin). A row closed this way comes back if the agent goes on. An agent that failed in its work without saying so is marked by the coordinator with `monitor_agent`. A `working` row with no update for 45 minutes shows as "no updates", and after 6 hours the janitor treats it as abandoned.
 
+A background job that an agent started is another case: Claude Code tells its result to that agent alone. So the server asks the system once a minute whether the job's process still runs. When it is gone, the row closes as ended, "its result goes to its agent", never as done. A job of the main session is closed the same way when its result has not come five minutes later. How long a job is silent does not matter: while its process runs, the row stays open for up to 12 hours from the job's start, with no silence notice. A job that failed before the hook could find its process closes once Claude Code has no unrecorded program left from the same minute. This needs `ps`; where it cannot see the process, the row closes at the end of the agent's turn, or after 12 hours.
+
 What older versions of Claude Code do not send, and what happens then:
 
 | Before | Missing | Then |
 | --- | --- | --- |
-| 2.1.287 (2.1.286 in the desktop app) | The token counts of an answer | No new tokens are counted, and the page says which version is needed |
+| 2.1.287 (2.1.286 in the desktop app) | The token counts of an answer | No new tokens are counted, and the page says which version is needed (not where counts arrive all the same) |
 | 2.1.345 | The model in an agent's events | The row shows the model named in the call; without one the model stays empty until the call answers with it, or for good |
 | 2.1.335 | `Interrupt` | The row of an interrupted agent is closed at the end of a later turn, when the session ends, or after 12 hours. A question kept for the end of the turn is deleted at your next message. On 2.1.145 `claude plugin list` also says the plugin failed to load, because of the file that holds this one event; the other hooks run |
 | 2.1.145 | The list of what still runs | An agent that waits for its own background job counts as done until it is woken. An agent that died is closed when its session ends, after an hour, or after 12 hours inside a tool call. A job with no result is closed after 12 hours |

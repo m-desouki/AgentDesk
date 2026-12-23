@@ -13,9 +13,10 @@
 //   one, nothing is written, the rows and their keys are listed, and the exit code is 2.
 //   node monitor/agent.js --agent <harness agent id> --progress 40       the id the Agent tool returned
 //   node monitor/agent.js --match "words of the row's note" --progress 40   the one working row whose note contains the words
-//   node monitor/agent.js --row r-1a2b3c4d --progress 40   the row key the plugin added to the agent's prompt ("AgentDesk row key: ...").
-//   It names one launch's row and wins over --task / --agent / --match given with it (they are used only when no row has that key),
+//   node monitor/agent.js --row r-1a2b3c4d --progress 40   the row key the plugin gave the agent ("AgentDesk row key: ..." at the end
+//   of its prompt, or told at its start in auto mode: lib/row-key.js). It names one agent's row and wins over --task / --agent / --match given with it (they are used only when no row has that key),
 //   so two agents on one task never report into each other's row.
+//   Not so for --verdict: a key that no row has is refused, so a mistyped one cannot put the verdict on another review.
 //   --progress is a whole number from 0 to 100 (of the agent's own job, or of the stage it runs for a task); --step is a short
 //   line saying what it is doing now. Only these two fields change; role, status, task and note stay as they are.
 //   Both flags are also accepted on the full form above. A new run of the same id starts without them.
@@ -36,7 +37,9 @@
 //   node monitor/agent.js <id>|--row <key>|--task TASK-n|--agent <agentId>|--match "..." --add-task TASK-m
 //
 // A reviewer's verdict (only reviewer rows take it; `changes` sends the task back to the build step, as a fix, lib/task-stage.js):
-//   node monitor/agent.js <id>|--task TASK-n|--agent <agentId>|--match "..." --verdict pass|changes
+//   node monitor/agent.js <id>|--row <key>|--task TASK-n|--agent <agentId>|--match "..." --verdict pass|changes
+//   --task takes the review of the latest round: the newest reviewer row, with those that still ran when it started. Of these, the
+//   one that has no verdict yet. When that does not leave exactly one, nothing is written, the rows are listed, and the exit code is 2.
 const fs = require('fs');
 const path = require('path');
 
@@ -48,9 +51,10 @@ const TASK_REF = /^(TASK-\d+(?:\.\d+)*|DRAFT-\d+|decision-\d+)?$/;
 const { loadConfigOrExit } = require('./lib/config');
 const { isJob } = require('./lib/job-host');
 const { redact } = require('./lib/redact');
-const { quotable } = require('./lib/plain-name');
+const { inQuotes, named } = require('./lib/plain-name');
 const { cliCommand } = require('./lib/cli-command');
 const { alsoTasksOf, tasksOf, worksOn } = require('./lib/agent-tasks');
+const { agentKeyOf } = require('./lib/row-key');
 const FILE = path.join(loadConfigOrExit('agent').stateDir, 'agents.json');
 
 // 2: wrong arguments; 1: they are fine, and the rows do not allow it
@@ -65,13 +69,15 @@ const startOf = (iso) => {
   const two = (n) => String(n).padStart(2, '0');
   return Number.isNaN(at.getTime()) ? '' : `  started ${two(at.getMonth() + 1)}-${two(at.getDate())} ${two(at.getHours())}:${two(at.getMinutes())}`;
 };
+// A row's id, its status and its step as a line names them: they are read from the same file.
+const rowName = (row) => named(row.id);
 // Several rows fit the words of the call: each with what --row takes for it, so the caller can repeat the call for its own row. agents.json
 // can come with a cloned repository: a task is printed only when it is a task id, everything else on one line in quotes.
-const severalRows = (rows, said, working) => `${rows.length} ${working}rows match ${said}; nothing was written. Repeat the call with --row (monitor_progress: row) and the key of your own row:\n${rows.map((row) => {
+const severalRows = (rows, said, kind, how = '--row (monitor_progress: row) and the key of your own row') => `${rows.length} ${kind}rows match ${said}; nothing was written. Repeat the call with ${how}:\n${rows.map((row) => {
   const key = [row.rowKey, row.id].find((value) => ID.test(value || ''));
-  const name = key ? `--row ${key}` : row.id ? `(no key) "${quotable(row.id).slice(0, 64)}"` : '(no key)';
+  const name = key ? `--row ${key}` : row.id ? `(no key) ${inQuotes(row.id, 64)}` : '(no key)';
   const tasks = tasksOf(row).filter((task) => /^TASK-\d+(?:\.\d+)*$/.test(task));
-  return `  ${name}  ${tasks.join(', ') || '-'}  "${quotable(row.note || '').slice(0, 80)}"${startOf(row.startedAt)}`;
+  return `  ${name}  ${tasks.join(', ') || '-'}  ${inQuotes(row.note || '', 80)}${startOf(row.startedAt)}`;
 }).join('\n')}`;
 
 const argv = process.argv.slice(2);
@@ -117,9 +123,9 @@ const waitsOnSelf = (task) => waitingOn !== undefined && waitingOn !== 'none' &&
 const waitRefusal = (agents, row) => {
   if (waitingOn === undefined) return '';
   const task = String(row.task || '').toUpperCase();
-  if (!/^TASK-\d+(?:\.\d+)*$/.test(task)) return `${row.id} has no TASK-n: --waiting-on goes on a task's row`;
+  if (!/^TASK-\d+(?:\.\d+)*$/.test(task)) return `${rowName(row)} has no TASK-n: --waiting-on goes on a task's row`;
   const newest = Object.values({ ...agents, [row.id]: row }).filter((a) => a && !isJob(a) && !a.sideOf && String(a.task || '').toUpperCase() === task).sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)))[0];
-  return newest && newest.id !== row.id ? `${row.id} is not the newest row of ${task} (${newest.id} is): say the wait alone, --task ${task} --waiting-on ${waitingOn}` : '';
+  return newest && newest.id !== row.id ? `${rowName(row)} is not the newest row of ${task} (${rowName(newest)} is): say the wait alone, --task ${task} --waiting-on ${waitingOn}` : '';
 };
 const VERDICTS = ['pass', 'changes'];
 if (verdictText !== undefined && !VERDICTS.includes(verdictText)) usage(`invalid --verdict ${JSON.stringify(verdictText)} (${VERDICTS.join(' or ')})`);
@@ -132,13 +138,24 @@ const reported = { ...(progress !== undefined ? { progress } : {}), ...(step !==
 const expected = expectMin !== undefined ? { expectedMs: expectMin * 60000 } : {};
 const { updateJson } = require('./lib/safe-write');
 require('./lib/state-file').endOnRefusal('agent');
+// The reviews a verdict by task can be for, from the task's reviewer rows, newest first: the newest one and each one that still ran
+// when it started (they reviewed side by side; one that had ended before is of an earlier round). Of these, those still waiting for a
+// verdict; with none waiting, all of them. A resumed reviewer waits again: the verdict on its row is from before (no verdictAt since).
+const hasVerdict = (row) => Boolean(row.verdict) && !(row.resumedAt && String(row.verdictAt || '') < row.resumedAt);
+const reviewsInRound = ([newest, ...older]) => {
+  if (!newest) return [];
+  const round = [newest, ...older.filter((a) => a.status === 'working' || String(a.endedAt || '') > String(newest.startedAt))];
+  const waiting = round.filter((a) => !hasVerdict(a));
+  return waiting.length ? waiting : round;
+};
 // The rows --task means. Never a background job's row (a gate or deploy the hooks recorded under the task, 0.2.42), and a subagent
-// of a subagent (sideOf: the task is its parent's) only when no other row has the task. A verdict or a wait alone (afterRun) goes
-// to the newest of them. A report goes to the one whose first task it is, else to the only one; several are returned as they are.
-const rowsOfTask = (rows, task, afterRun) => {
+// of a subagent (sideOf: the task is its parent's) only when no other row has the task. A verdict alone goes to the review of the
+// latest round, a wait alone (both: afterRun) to the newest row. A report goes to the one whose first task it is, else to the only one; several are returned as they are.
+const rowsOfTask = (rows, task, afterRun, isVerdict) => {
   const of = rows.filter((a) => !isJob(a) && worksOn(a, task));
   const own = of.filter((a) => !a.sideOf);
   const agents = own.length ? own : of;
+  if (isVerdict) return reviewsInRound(agents);
   if (afterRun) return agents.slice(0, 1);
   const first = agents.filter((a) => String(a.task || '').toUpperCase() === task.toUpperCase());
   return first.length === 1 ? first : agents;
@@ -157,26 +174,32 @@ if ((Object.keys(reported).length || expectMin !== undefined || verdict !== unde
     const verdictOnly = afterRun && verdict !== undefined;
     const waitingOnly = afterRun && verdict === undefined && waitingOn !== undefined;
     const working = Object.values(agents).filter((a) => a && (verdictOnly ? a.role === 'reviewer' : waitingOnly ? !/^deploy-/.test(a.id || '') : a.status === 'working')).sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)));
-    const keyed = byRow !== undefined ? Object.values(agents).filter((a) => a && (a.rowKey === byRow || (!a.rowKey && a.id === byRow))) : [];
+    const keyed = byRow !== undefined ? Object.values(agents).filter((a) => a && (a.rowKey === byRow || (a.agentId && agentKeyOf(a.agentId) === byRow) || (!a.rowKey && a.id === byRow))) : [];
+    if (verdict !== undefined && byRow !== undefined && !keyed.length) { failed = `no agent row has the key ${named(byRow)}; a verdict goes only on the row that has it, so nothing was written`; return; }
     const found = keyed.length || (byRow !== undefined && !others) ? keyed
       : argv[0] !== undefined ? [agents[argv[0]]].filter(Boolean)
       : byAgent !== undefined ? Object.values(agents).filter((a) => a && a.agentId === byAgent)
-      : byTask !== undefined ? rowsOfTask(working, byTask, afterRun)
+      : byTask !== undefined ? rowsOfTask(working, byTask, afterRun, verdictOnly)
       : working.filter((a) => String(a.note || '').toLowerCase().includes(byMatch.toLowerCase()));
-    if (found.length > 1 && byTask !== undefined && !keyed.length) { ambiguousTask = severalRows(found, byTask.toUpperCase(), 'working '); return; }
+    if (found.length > 1 && byTask !== undefined && !keyed.length) {
+      ambiguousTask = verdictOnly
+        ? severalRows(found, byTask.toUpperCase(), 'reviewer ', '--row (monitor_review_verdict: row) and the key of the row the verdict is for')
+        : severalRows(found, byTask.toUpperCase(), 'working ');
+      return;
+    }
     if (found.length !== 1) { failed = found.length ? severalRows(found, JSON.stringify(byMatch ?? byAgent ?? byRow), afterRun ? '' : 'working ') : 'no agent row matches'; return; }
-    if (waitsOnSelf(found[0].task)) { failed = `${found[0].id} is ${waitingOn}: a task does not wait on itself`; return; }
+    if (waitsOnSelf(found[0].task)) { failed = `${rowName(found[0])} is ${waitingOn}: a task does not wait on itself`; return; }
     failed = waitRefusal(agents, found[0]);
     if (failed) return;
     // A waiting-only change keeps updatedAt: it says nothing about the run itself, and must not stretch a finished row's duration.
-    if (waitingOnly) { agents[found[0].id] = withWaiting(found[0]); said = `${found[0].id}: ${waitingSaid()}`; return; }
+    if (waitingOnly) { agents[found[0].id] = withWaiting(found[0]); said = `${rowName(found[0])}: ${waitingSaid()}`; return; }
     // Progress / expected time only go on a running row: touching a finished one would move updatedAt and stretch its recorded duration.
-    if (!verdictOnly && found[0].status !== 'working') { failed = `${found[0].id} is ${found[0].status}, not working; nothing changed`; return; }
+    if (!verdictOnly && found[0].status !== 'working') { failed = `${rowName(found[0])} is ${named(found[0].status)}, not working; nothing changed`; return; }
     const now = new Date().toISOString();
-    if (verdict !== undefined && found[0].role !== 'reviewer') { failed = `${found[0].id} is not a reviewer row; --verdict only goes on reviewers`; return; }
-    Object.assign(found[0], Object.keys(reported).length ? { ...reported, progressAt: now } : {}, expected, verdict !== undefined ? { verdict } : {}, { updatedAt: now });
+    if (verdict !== undefined && found[0].role !== 'reviewer') { failed = `${rowName(found[0])} is not a reviewer row; --verdict only goes on reviewers`; return; }
+    Object.assign(found[0], Object.keys(reported).length ? { ...reported, progressAt: now } : {}, expected, verdict !== undefined ? { verdict, verdictAt: now } : {}, { updatedAt: now });
     agents[found[0].id] = withTask(withWaiting(found[0]));
-    said = `${found[0].id}:${Object.keys(reported).length ? ` progress ${found[0].progress ?? '-'}${found[0].step ? ` (${found[0].step})` : ''}` : ''}${expectMin !== undefined ? ` expected ${expectMin}m` : ''}${verdict !== undefined ? ` verdict ${verdict}` : ''}${waitingOn !== undefined ? ` ${waitingSaid()}` : ''}${addTask !== undefined ? ` works on ${tasksOf(agents[found[0].id]).join(', ')}` : ''}`;
+    said = `${rowName(found[0])}:${Object.keys(reported).length ? ` progress ${named(found[0].progress ?? '-')}${found[0].step ? ` (${inQuotes(found[0].step)})` : ''}` : ''}${expectMin !== undefined ? ` expected ${expectMin}m` : ''}${verdict !== undefined ? ` verdict ${verdict}` : ''}${waitingOn !== undefined ? ` ${waitingSaid()}` : ''}${addTask !== undefined ? ` works on ${tasksOf(agents[found[0].id]).map((one) => named(one)).join(', ')}` : ''}`;
   });
   // --task alone did not say which row: wrong usage (2). The list is the message, so the usage lines are left out.
   if (ambiguousTask) { console.error(`agent: ${ambiguousTask}`); process.exit(2); }
@@ -220,11 +243,11 @@ updateJson(FILE, (agents) => {
   const rest = restarted ? fresh : kept;
   const ended = status === 'working' ? {} : { endedAt: prev.status === 'working' || !prevEnded ? now : prevEnded };
   if (waitsOnSelf(task || prev.task)) { refused = `${id} is ${waitingOn}: a task does not wait on itself`; return; }
-  const row = withTask(withWaiting({ ...rest, ...(restarted ? { startedAt: now } : {}), id, role, status, task: task || prev.task || '', note: note || prev.note || '', ...(model ? { model } : {}), ...(Object.keys(reported).length ? { ...reported, progressAt: now } : {}), ...expected, ...(verdict !== undefined && role === 'reviewer' ? { verdict } : {}), ...ended, updatedAt: now }));
+  const row = withTask(withWaiting({ ...rest, ...(restarted ? { startedAt: now } : {}), id, role, status, task: task || prev.task || '', note: note || prev.note || '', ...(model ? { model } : {}), ...(Object.keys(reported).length ? { ...reported, progressAt: now } : {}), ...expected, ...(verdict !== undefined && role === 'reviewer' ? { verdict, verdictAt: now } : {}), ...ended, updatedAt: now }));
   refused = waitRefusal(agents, row);
   if (refused) return;
   agents[id] = row;
-  line = `${id}: ${role} ${status} ${agents[id].task}${waitingOn !== undefined ? ` ${waitingSaid()}` : ''}`;
+  line = `${id}: ${role} ${status} ${agents[id].task ? named(agents[id].task) : ''}${waitingOn !== undefined ? ` ${waitingSaid()}` : ''}`;
 });
 if (refused) usage(refused, 1);
 console.log(line);

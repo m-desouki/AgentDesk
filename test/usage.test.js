@@ -379,7 +379,7 @@ test('usage: the server puts what the writer adds in the page state, and says wh
   assert.deepEqual(state.usage.models.map((row) => [row.model, row.today.total, row.all.messages]), [['claude-opus-5-5', 4330, 1]]);
   noteClaudeCode(s.config.stateDir, { AI_AGENT: 'claude-code_2-1-280_x', CLAUDE_CODE_ENTRYPOINT: 'cli' });
   s.filter(JSON.stringify([answer('t2:0', s.now)])); // any change of the state folder
-  const old = await stateWhen(({ tooOld }) => tooOld);
+  const old = await stateWhen(({ tooOld, models }) => tooOld && models[0].all.messages === 2); // the server may build between the two writes
   fs.writeFileSync(s.file, '{ broken');
   const warned = await waitFor(async () => { const body = await (await fetch(`http://127.0.0.1:${port}/api/state`)).json(); return (body.stateWarnings || []).some(({ name }) => name === 'usage.json') ? body : null; }, { what: 'the warning about usage.json', timeoutMs: 20000, everyMs: 200 });
   assert.equal(warned.usage.models[0].all.messages, 2, 'the last value read stays on the page');
@@ -402,6 +402,35 @@ test('usage: a Claude Code that is too old is named with the version that is nee
   const table = runScript(s.project, 'usage.js', []);
   assert.deepEqual([table.status, table.stdout.trimEnd().split('\n').filter((line) => /or later is needed/.test(line)).length], [0, 1]);
   assert.match(table.stdout, /claude-opus-5-5\s+10\s+20/);
+});
+
+test('usage: the line goes once counts arrive from the running version, and counts of another version do not hide it', () => {
+  const s = setup();
+  const env = (version) => ({ AI_AGENT: version && `claude-code_${version}_harness`, CLAUDE_CODE_ENTRYPOINT: 'cli' });
+  const send = (id, version) => assert.equal(s.filter(JSON.stringify([answer(id, s.now)]), { env: env(version) }).status, 0);
+  const note = () => JSON.parse(runScript(s.project, 'usage.js', ['--json']).stdout).note;
+  s.writeIndex({ recordedAt: new Date(s.now).toISOString() }); // as 1.2.0 left it: no version is recorded
+  noteClaudeCode(s.config.stateDir, env('2-1-286'));
+  assert.match(note(), /2\.1\.286 does not report/);
+  send('t1:0', '2-1-355');
+  send('t2:0', ''); // a version that names itself nowhere
+  assert.match(note(), /2\.1\.286 does not report/);
+  send('t3:0', '2-1-286');
+  assert.equal(note(), undefined);
+  send('t4:0', '2-1-355'); // a newer session beside it does not bring the line back
+  assert.equal(note(), undefined);
+  assert.deepEqual(readJson(s.file).countedBy, ['2.1.355', '2.1.286']);
+  noteClaudeCode(s.config.stateDir, env('2-1-280'));
+  assert.match(note(), /2\.1\.280 does not report/);
+});
+
+test('usage: countedBy read from usage.json keeps only version numbers, the last 10', () => {
+  const s = setup();
+  const versions = Array.from({ length: 12 }, (_, i) => `2.1.${300 + i}`);
+  s.writeIndex({ countedBy: [...versions.slice(0, 6), 'x'.repeat(10000), '2.1', '2.1.3 and more', 7, null, ...versions.slice(6)] });
+  assert.deepEqual(usage.readIndex(s.config.stateDir).countedBy, versions.slice(-10));
+  s.record([answer('t1:0', s.now)]);
+  assert.deepEqual(readJson(s.file).countedBy, versions.slice(-10));
 });
 
 test('usage panel: labels from the dictionary in both languages, Western digits, short numbers with the exact one as tooltip', () => {

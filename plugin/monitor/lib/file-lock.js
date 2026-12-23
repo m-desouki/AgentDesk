@@ -11,6 +11,8 @@ const os = require('os');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 const { readStateText } = require('./state-file');
+const { shownPath } = require('./cli-command');
+const { pidAlive } = require('./pid-alive');
 
 const BREAK_STALE_MS = 10000;
 
@@ -19,10 +21,6 @@ const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 
 // Start time of a process as `ps` prints it, or '' when ps is not allowed (sandbox) or the pid is gone.
 const procStart = (pid) => {
   try { return execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return ''; }
-};
-
-const pidAlive = (pid) => {
-  try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
 };
 
 // Which set of process numbers this process lives in. A pid means something only there: in a container, or a Linux sandbox started
@@ -123,7 +121,7 @@ const withFileLock = (lockFile, work, { waitMs = SHORT_WAIT_MS, staleMs = SHORT_
   const isStale = (state) => shortLockStale(state, staleMs, alive);
   for (let wait = 5; !tryCreate(lockFile, body); wait = Math.min(wait * 2, 100)) {
     if (isStale(readHolder(lockFile)) && breakStale(lockFile, isStale)) continue;
-    if (Date.now() > deadline) throw new Error(`could not lock ${what}`);
+    if (Date.now() > deadline) throw new Error(`could not lock ${shownPath(what)}`);
     sleep(wait + Math.floor(Math.random() * wait));
   }
   try { return work(); }

@@ -4,6 +4,8 @@ const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const { redact } = require('./redact');
+const { shownPath } = require('./cli-command');
+const { inQuotes } = require('./plain-name');
 const { readPlainFile } = require('./project-file');
 
 const STDERR_LINES = 5;
@@ -16,13 +18,13 @@ const lastLines = (text) => {
 
 // res: what spawnSync returned ({ status, signal, stdout, stderr, error })
 const describePreflight = (res) => {
-  if (res.error) return `janitor pre-flight failed (${redact(res.error.message)})`;
+  if (res.error) return `janitor pre-flight failed (${inQuotes(redact(res.error.message))})`;
   if (res.status === 0) {
     const closed = String(res.stdout || '').split('\n').filter((line) => /^closed |^failed |^ASK /.test(line)).join('; ');
     return `janitor pre-flight: ${closed || 'nothing to close'}`;
   }
   const why = lastLines(res.stderr);
-  return `janitor pre-flight failed (${res.signal ? `stopped by ${res.signal}` : `exit ${res.status}`})${why ? `: ${why}` : ''}`;
+  return `janitor pre-flight failed (${res.signal ? `stopped by ${res.signal}` : `exit ${res.status}`})${why ? `: ${inQuotes(why, STDERR_CHARS + 1)}` : ''}`;
 };
 
 // A worktree made by `git worktree add` has no node_modules, so its gate died in half a second on "Cannot find module ...".
@@ -62,17 +64,17 @@ const ensureNodeModules = ({ target, mainRepo }) => {
   if (fs.existsSync(link)) { if (isLink(link)) excludeLink(target); return { ok: true, line: '' }; }
   let dangling = false;
   try { fs.lstatSync(link); dangling = true; } catch { /* nothing there */ }
-  if (dangling) return { ok: false, line: `node_modules in ${target} is a broken link: remove it and run npm ci there, or link it to ${mainRepo}/node_modules` };
+  if (dangling) return { ok: false, line: `node_modules in ${shownPath(target)} is a broken link: remove it and run npm ci there, or link it to ${shownPath(path.join(mainRepo, 'node_modules'))}` };
   const mainModules = path.join(mainRepo, 'node_modules');
   if (realOf(target) === realOf(mainRepo) || !fs.existsSync(mainModules)) {
-    return { ok: false, line: `${target} has no node_modules${realOf(target) === realOf(mainRepo) ? '' : ` and ${mainRepo} has none to link`}: run npm ci in ${target}` };
+    return { ok: false, line: `${shownPath(target)} has no node_modules${realOf(target) === realOf(mainRepo) ? '' : ` and ${shownPath(mainRepo)} has none to link`}: run npm ci in ${shownPath(target)}` };
   }
   try { fs.symlinkSync(path.relative(target, mainModules), link, 'dir'); } catch (error) {
-    return { ok: false, line: `worktree has no node_modules and linking ${mainModules} failed (${redact(error.message)}): run npm ci in ${target}` };
+    return { ok: false, line: `worktree has no node_modules and linking ${shownPath(mainModules)} failed (${inQuotes(redact(error.message))}): run npm ci in ${shownPath(target)}` };
   }
   excludeLink(target);
   const lockNote = sameFile(path.join(target, 'package-lock.json'), path.join(mainRepo, 'package-lock.json')) ? '' : ' (its package-lock.json differs from the main checkout: run npm ci there if a module is missing)';
-  return { ok: true, line: `worktree has no node_modules; linked to ${mainModules}${lockNote}` };
+  return { ok: true, line: `worktree has no node_modules; linked to ${shownPath(mainModules)}${lockNote}` };
 };
 
 module.exports = { describePreflight, ensureNodeModules };

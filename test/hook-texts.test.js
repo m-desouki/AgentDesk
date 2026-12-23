@@ -87,7 +87,7 @@ test('the guards: a lock file and a process name give words, quoted text and a r
 
 test('status names a file it could not use without asking to leave the sandbox; other commands still ask', () => {
   const error = { path: '/x/server.log', code: 'EPERM' };
-  assert.equal(fileErrorText(error, { staysInside: true }), '/x/server.log could not be used (EPERM).');
+  assert.equal(fileErrorText(error, { staysInside: true }), '"/x/server.log" could not be used (EPERM).');
   assert.match(fileErrorText(error), /run this command outside the sandbox/);
   const control = fs.readFileSync(path.join(PLUGIN_DIR, 'monitor', 'control.js'), 'utf8');
   assert.match(control, /fileErrorText\(e, \{ staysInside: process\.argv\[2\] === 'status' \}\)/);

@@ -20,7 +20,7 @@
 // verify.js process with a catchable signal (that is stopping the gate on purpose, and verify.js takes its tree down cleanly).
 // This is a guard against mistakes, not a security boundary: a command hidden in a script file is not seen.
 
-const { oneWord, quotable } = require('./plain-name');
+const { oneWord, inQuotes } = require('./plain-name');
 const baseName = (token) => String(token).slice(String(token).lastIndexOf('/') + 1);
 
 // Lines of a here-document are data (a commit message, a file being written), not commands.
@@ -302,7 +302,7 @@ const gateTree = (procs, gatePids) => {
   return { tree: inTree, ancestors, byPid };
 };
 
-const describeProc = (proc) => (proc ? `pid ${proc.pid} "${quotable(proc.name || baseName((proc.command || '').split(/\s+/)[0]))}"` : '');
+const describeProc = (proc) => (proc ? `pid ${proc.pid} ${inQuotes(proc.name || baseName((proc.command || '').split(/\s+/)[0]))}` : '');
 const quote = (text) => `\`${String(text).slice(0, 80)}\``;
 
 // reasons: [] = the command may run. A pattern is tried against the gate's tree only: what started the gate is a shell or the session

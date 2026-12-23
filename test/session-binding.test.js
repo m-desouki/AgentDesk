@@ -58,7 +58,7 @@ test('two sessions in one folder, one of them bound: each one\'s agents, status 
   agentStops(hook, 'agent-bound', BOUND);
   assert.deepEqual([rows(target)[0].status, rows(folder)[0].status], ['done', 'working']);
 
-  assert.match(cli(['status']).stdout, new RegExp(`root: +${target.root}\\n.*bound to this monitor since .* with \`bind\`, instead of`));
+  assert.match(cli(['status']).stdout, new RegExp(`root: +"${target.root}"\\n.*bound to this monitor since .* with \`bind\`, instead of`));
   assert.match(cli(['status'], { cwd: folder.repo }).stdout, /project: +target/);
   const others = cli(['status'], { session: OTHER }).stdout;
   assert.match(others, /project: +folder/);

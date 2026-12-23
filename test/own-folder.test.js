@@ -79,29 +79,45 @@ test('the recorder does not write through a link named after an agent', () => {
 
 // ---- the shell hook, in every shell that can be `sh` here ----
 const SHELLS = ['/bin/dash', '/bin/bash'].filter((file) => fs.existsSync(file));
-const toolHook = (shell, project, event, env = {}) => {
-  const started = Date.now();
-  const result = spawnSync(shell, [path.join(PLUGIN_DIR, 'hooks', 'on-agent-tool.sh'), 'start'], { cwd: project.root, encoding: 'utf8', timeout: 60000, input: typeof event === 'string' ? event : JSON.stringify(event), env: projectEnv(project, { CLAUDE_PROJECT_DIR: project.root, CLAUDE_PLUGIN_ROOT: PLUGIN_DIR, ...env }) });
+const HOOK = path.join(PLUGIN_DIR, 'hooks', 'on-agent-tool.sh');
+const runShell = (shell, args, project, event, env = {}) => {
+  const result = spawnSync(shell, args, { cwd: project.root, encoding: 'utf8', timeout: 60000, killSignal: 'SIGKILL', input: typeof event === 'string' ? event : JSON.stringify(event), env: projectEnv(project, { CLAUDE_PROJECT_DIR: project.root, CLAUDE_PLUGIN_ROOT: PLUGIN_DIR, ...env }) });
   assert.deepEqual([result.status, result.stderr], [0, '']);
-  return Date.now() - started;
+  return result.stdout;
+};
+const toolHook = (shell, project, event, env) => runShell(shell, [HOOK, 'start'], project, event, env);
+// The processor time a script took in this shell, with the programs it started, in ms. Not the time on the clock: that one counts
+// the wait for a free processor too, so on a loaded machine it says nothing about the script.
+const cpuOf = (shell, script, project, event) => {
+  const said = runShell(shell, ['-c', `trap times EXIT; ${script}`, HOOK, 'start'], project, event);
+  const times = [...said.matchAll(/(\d+)m([\d.]+)s/g)];
+  assert.equal(times.length, 4, said);
+  return times.reduce((sum, [, minutes, seconds]) => sum + (Number(minutes) * 60 + Number(seconds)) * 1000, 0);
 };
 const eventOf = (rest = {}) => ({ session_id: 's1', agent_id: 'a1', agent_type: 'general-purpose', hook_event_name: 'PreToolUse', tool_name: 'Write', tool_input: { content: 'x' }, ...rest });
 const BIG = 5 * 1024 * 1024;
+// Every tool call waits for the hook, which has 10 seconds. Reading a large event and searching it once for a
+// fixed text is the measure, taken in the same run. The hook takes 6 times as much at most; a search that starts again at every place,
+// which it must not do, several hundred times.
+const ONE_SEARCH = `event=$(cat); case "$event" in *'--row r-'*) ;; esac`;
+const MOST_TIMES = 30;
 
 for (const shell of SHELLS) {
   test(`${path.basename(shell)}: a large event, settings file or .git file does not hold a tool call`, () => {
     const project = makeProject(); const trail = path.join(project.stateDir, 'run', 'agents', 'a1.log');
     write(trail, ''); write(trail.replace('.log', '.unsure'), '');
-    const quick = (event, lines, what) => { fs.writeFileSync(trail, ''); const took = toolHook(shell, project, event); assert.ok(took < 5000, `${what}: ${took} ms`); assert.equal(fs.readFileSync(trail, 'utf8'), '+ Write \n'.repeat(lines), what); };
+    const most = MOST_TIMES * cpuOf(shell, ONE_SEARCH, project, eventOf({ tool_input: { content: '--row '.repeat(BIG / 6) } }));
+    const isQuick = (event, what) => { const took = cpuOf(shell, '. "$0"', project, event); assert.ok(took < most, `${what}: ${took} ms of processor time, at most ${most}`); };
+    const quick = (event, lines, what) => { fs.writeFileSync(trail, ''); isQuick(event, what); assert.equal(fs.readFileSync(trail, 'utf8'), '+ Write \n'.repeat(lines), what); };
     quick(eventOf({ tool_input: { content: '--row '.repeat(BIG / 6) } }), 1, 'a large input');
     quick(eventOf({ tool_input: { content: 'x'.repeat(BIG) } }), 1, 'one long word');
     quick({ session_id: 's1', prompt: '"agent_id":"a1"'.repeat(BIG / 20), ...eventOf() }, 0, 'a large field first'); // no sign, and no other agent's
     quick({ ...eventOf(), agent_id: undefined, tool_input: { content: 'x'.repeat(BIG) } }, 0, 'the main session');
     fs.rmSync(trail);
     fs.writeFileSync(project.configFile, `${'\n'.repeat(BIG)}{}`);
-    assert.ok(toolHook(shell, project, eventOf()) < 5000);
+    isQuick(eventOf(), 'a large settings file');
     fs.writeFileSync(path.join(project.root, '.git'), `gitdir: ${'x'.repeat(BIG)}`);
-    assert.ok(toolHook(shell, project, eventOf()) < 5000);
+    isQuick(eventOf(), 'a large .git file');
   });
 
   test(`${path.basename(shell)}: the trail is found where "stateDir" says, "root" counts in the user's own file only, and no link is followed`, () => {

@@ -12,7 +12,7 @@ It takes nothing else. It does not look at the text of a prompt or an answer, an
 
 Claude Code calls the module in every project where the plugin is on. In one without a monitor the numbers are dropped at once and stored nowhere.
 
-It needs **Claude Code 2.1.287 or later in the terminal, 2.1.286 in the desktop app** (the versions its documentation names). Tried in the terminal and with `claude -p`. Claude Code's documentation says that plugin modules also run in the Code tab of the desktop app and in the VS Code extension; the counting was not tried there yet. With an older one nothing new is counted, the totals so far stay, and the Model usage panel and `agentdesk usage` say in one line which version is needed.
+It needs **Claude Code 2.1.287 or later in the terminal, 2.1.286 in the desktop app** (the versions its documentation names). Tried in the terminal and with `claude -p`. Claude Code's documentation says that plugin modules also run in the Code tab of the desktop app and in the VS Code extension; the counting was not tried there yet. With an older one nothing new is counted, the totals so far stay, and the Model usage panel and `agentdesk usage` say in one line which version is needed. An earlier version may send counts all the same (seen with 2.1.286 in the terminal): they are counted, and the line goes with the first of them.
 
 ## Counting rules
 
@@ -37,7 +37,7 @@ It needs **Claude Code 2.1.287 or later in the terminal, 2.1.286 in the desktop 
 
 ## What is stored
 
-One file in the project's state folder, `usage.json`: `activatedAt`, per day and model the five counters (input, output, cacheWrite, cacheRead, messages), and the ids of the last 2,500 answers, so that one sent twice counts once (about 115 KB when full). An answer whose numbers make no sense, or whose time is more than a day off, is not counted. No prompt, answer or tool text is ever stored.
+One file in the project's state folder, `usage.json`: `activatedAt`, per day and model the five counters (input, output, cacheWrite, cacheRead, messages), the ids of the last 2,500 answers, so that one sent twice counts once (about 115 KB when full), and in `countedBy` the last 10 Claude Code versions that sent counts. An answer whose numbers make no sense, or whose time is more than a day off, is not counted. No prompt, answer or tool text is ever stored.
 
 **After the update from a version up to 1.1.0** its server may still run for a while and read transcripts every minute. As long as it does, a new answer waits in `pending`, with its counts and its time, and is dropped if that server has counted it, so nothing counts twice. The fields `scannedAt`, `files` and `seenBytes` and the file `usage-seen.txt` are from those versions. Nothing uses the last three any more. If you go back to such a version, it reads the transcripts from where it had stopped and counts the time since the update again: run `agentdesk usage --reset` there once.
 

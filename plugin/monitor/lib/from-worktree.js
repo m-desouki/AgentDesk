@@ -6,6 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const { findConfigFile, mainCheckoutOf } = require('./config');
 const { plainName } = require('./plain-name');
+const { shownPath } = require('./cli-command');
 const { envValue } = require('./env-names');
 
 const FLAG = '--from-worktree';
@@ -27,7 +28,7 @@ const worktreeOf = (config, { cwd = process.cwd(), env = process.env } = {}) => 
 // Why the command does not run here, or ''. what: what it would do to the shared monitor or project ("stop the monitor of").
 const refusalFromWorktree = (config, { what, args = [], ...where }) => {
   const worktree = args.includes(FLAG) ? '' : worktreeOf(config, where);
-  return worktree && `refused: ${worktree} is a git worktree, and this would ${what} its main folder: project "${plainName(config.name)}", port ${config.port}, ${config.root}. Every session of that project uses it. Nothing was changed. If that is what you want, run it in ${config.root}, or add ${FLAG}. To try a changed version of AgentDesk, use a project of its own.`;
+  return worktree && `refused: ${shownPath(worktree)} is a git worktree, and this would ${what} its main folder: project "${plainName(config.name)}", port ${config.port}, ${shownPath(config.root)}. Every session of that project uses it. Nothing was changed. If that is what you want, run it in ${shownPath(config.root)}, or add ${FLAG}. To try a changed version of AgentDesk, use a project of its own.`;
 };
 
 module.exports = { FLAG, worktreeOf, refusalFromWorktree };

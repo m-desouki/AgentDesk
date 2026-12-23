@@ -2,6 +2,8 @@
 // PostToolUse(Bash, run_in_background) and PostToolUse(Monitor, command; 0.2.2) record the row the moment the job starts; the session hooks settle it when the
 // task notification for that shell reaches the session (lib/task-notes.js), or the job is no longer among what still runs, and TaskStop
 // closes it through the agent recorder (the row's agentId is the shell's task id).
+// A job a subagent started reports to that agent only, and no hook sees it. Its row is closed when its shell is gone (sweepJobs, once a minute in
+// the server; lib/job-process.js) or when the agent's turn ends without it among what still runs (closeJobsOfAgent), whichever comes first.
 // Before this, such a job showed on the monitor only when the coordinator remembered to record it.
 const crypto = require('crypto');
 const fs = require('fs');
@@ -10,6 +12,8 @@ const { readStateJson } = require('./state-file');
 const { updateJson, appendFeedLine } = require('./safe-write');
 const { redact } = require('./redact');
 const { translate } = require('./i18n-safe');
+const { lastActivityMs } = require('./agent-activity');
+const { shellOf, lookAtShells } = require('./job-process');
 const { startsMainGate, startsDeploy, startsLaneCommand } = require('./gate-command');
 
 const TASK_REF = /\b(TASK-\d+(?:\.\d+)*)\b/i;
@@ -92,6 +96,10 @@ const startsInBackground = (event) => {
   return event.tool_name === 'Monitor' ? typeof input.command === 'string' : input.run_in_background === true;
 };
 
+// the shells of the jobs that are open already: of two jobs with one command each has its own
+const shellsIn = (agents) => Object.values(agents).filter((row) => row && row.status === 'working' && row.shell).map((row) => row.shell.pid);
+const shellsOf = (config) => { try { return shellsIn(readStateJson(agentsFile(config))); } catch { return []; } };
+
 const laneCommandsOf = (config) => Object.values((config.gate && config.gate.lanes) || {}).map((lane) => lane && lane.command).filter(Boolean);
 
 const recordJob = (config, event) => {
@@ -103,11 +111,13 @@ const recordJob = (config, event) => {
   const taskId = taskIdOf(response);
   const id = rowIdOf(job, taskId || event.tool_use_id || '');
   const now = new Date().toISOString();
+  const shell = taskId ? shellOf(input.command, shellsOf(config)) : null;
+  const origin = { ...(shell ? { shell } : {}), ...(event.agent_id ? { startedByAgent: true, startedByAgentId: String(event.agent_id) } : {}) };
   let created = false;
   updateJson(agentsFile(config), (agents) => {
     const existing = agents[id];
     if (existing && existing.status === 'working') { // recorded by hand a moment ago: only link it to its shell
-      if (taskId && !existing.agentId) Object.assign(existing, { agentId: taskId, jobLinked: true, session: existing.session || event.session_id || '' });
+      if (taskId && !existing.agentId) Object.assign(existing, { agentId: taskId, jobLinked: true, session: existing.session || event.session_id || '', ...origin });
       return;
     }
     created = true;
@@ -117,7 +127,7 @@ const recordJob = (config, event) => {
       ...(taskId ? { agentId: taskId } : {}), session: event.session_id || '',
       command: redact(String(input.command || '').replace(/\s+/g, ' ')).slice(0, 200),
       recordedBy: 'hook-job',
-      ...(event.agent_id ? { startedByAgent: true } : {}),
+      ...origin,
     };
   });
   if (created) feed(config, 'info', translate(config.language, 'jobs.feed.started', { title: job.title }), job.task);
@@ -215,12 +225,71 @@ const noteGoneJobs = (config, taskIds, nowMs = Date.now()) => {
     for (const row of Object.values(agents)) {
       if (!isGone(row)) continue;
       if (!row.goneAt) { row.goneAt = now; continue; }
-      Object.assign(row, { status: 'stopped', noResult: true, step: translate(config.language, 'jobs.step.noResult'), endedAt: row.goneAt, updatedAt: now });
-      closed.push(row);
+      closed.push(endWithoutResult(config, row, row.goneAt, now));
     }
   });
-  for (const row of closed) feed(config, 'warn', translate(config.language, 'jobs.feed.noResult', { title: row.note }), row.task || '');
+  feedEnded(config, closed);
   return closed.map((row) => row.id);
 };
 
-module.exports = { jobOf, recordJob, settleJobs, noteGoneJobs, closeGateJobs, startsInBackground, taskIdOf, workingJobs, rowIdOf, STALE_JOB_MS };
+// The row of a job that is over while its result is not known here: ended, never "done". `noResult` lets a result that comes after all replace it.
+const endWithoutResult = (config, row, endedAt, now) => Object.assign(row, { status: 'stopped', noResult: true, endedAt, updatedAt: now,
+  step: row.startedByAgent ? translate(config.language, 'jobs.step.agentResult') : translate(config.language, 'jobs.step.noResult') });
+const feedEnded = (config, rows) => {
+  for (const row of rows) {
+    if (row.startedByAgent) feed(config, 'info', translate(config.language, 'jobs.feed.agentResult', { title: row.note }), row.task || '');
+    else feed(config, 'warn', translate(config.language, 'jobs.feed.noResult', { title: row.note }), row.task || '');
+  }
+};
+
+// A subagent's turn ended: its jobs that are not among what still runs are over. Whatever became of them, the agent was told.
+const closeJobsOfAgent = (config, agentId, runningIds, nowMs = Date.now()) => {
+  const isOver = (row) => isJobRow(row) && row.status === 'working' && row.startedByAgentId === agentId && Boolean(row.agentId) && !runningIds.has(row.agentId);
+  let current = {};
+  try { current = readStateJson(agentsFile(config)); } catch { return []; }
+  if (!Object.values(current).some(isOver)) return [];
+  const closed = [];
+  const now = new Date(nowMs).toISOString();
+  updateJson(agentsFile(config), (agents) => {
+    for (const row of Object.values(agents)) if (isOver(row)) closed.push(endWithoutResult(config, row, row.goneAt || now, now));
+  });
+  feedEnded(config, closed);
+  return closed.map((row) => row.id);
+};
+
+// The server's look at the shells of the open jobs. One that is gone: the row is closed at once when an agent started the job; the session's
+// own job has RESULT_LATE_MS for its result, which waits while the session is inside a long call. One that runs has given a sign of life,
+// however quiet it is, so no silence limit applies to it. Nothing is written for a job of which neither can be told.
+const RESULT_LATE_MS = 5 * 60 * 1000;
+const SIGN_EVERY_MS = 5 * 60 * 1000;
+const sweepJobs = async (config, { now: nowMs = Date.now(), look = lookAtShells } = {}) => {
+  const isOpen = (row) => isJobRow(row) && row.status === 'working' && Boolean(row.shell);
+  let current = {};
+  try { current = readStateJson(agentsFile(config)); } catch { return []; }
+  const open = Object.values(current).filter(isOpen);
+  if (!open.length) return [];
+  const looked = await look(open, shellsIn(current));
+  const isDue = (row) => (looked.get(row.id) ? nowMs - lastActivityMs(row) >= SIGN_EVERY_MS : !row.goneAt || row.startedByAgent || nowMs - Date.parse(row.goneAt) >= RESULT_LATE_MS);
+  const due = open.filter((row) => looked.has(row.id) && isDue(row));
+  if (!due.length) return [];
+  const closed = [];
+  const now = new Date(nowMs).toISOString();
+  updateJson(agentsFile(config), (agents) => {
+    for (const { id, agentId } of due) {
+      const row = agents[id];
+      if (!isOpen(row) || row.agentId !== agentId) continue; // closed meanwhile: that verdict stays
+      if (looked.get(id)) { row.lastActivity = now; continue; }
+      if (!row.startedByAgent && !row.goneAt) { row.goneAt = now; continue; }
+      closed.push(endWithoutResult(config, row, row.goneAt || now, now));
+    }
+  });
+  feedEnded(config, closed);
+  return closed.map((row) => row.id);
+};
+
+// What finish() in hooks/record-agent.js changes besides the status when TaskStop ends this row: a job no longer says that it runs.
+// Who gets the result of a job that ended while it is not known here ('agent' or 'session'), for the page's own words; '' for any other row.
+const resultGoesTo = (row) => (row.noResult === true && row.status === 'stopped' ? (row.startedByAgent ? 'agent' : 'session') : '');
+const stoppedFields = (config, row) => (isJobRow(row) ? { step: stepOf(config.language, 'stopped', null) } : {});
+
+module.exports = { jobOf, stoppedFields, resultGoesTo, recordJob, settleJobs, noteGoneJobs, closeJobsOfAgent, sweepJobs, closeGateJobs, startsInBackground, taskIdOf, workingJobs, rowIdOf, STALE_JOB_MS };

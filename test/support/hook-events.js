@@ -14,10 +14,10 @@ const commandsFor = (event) => (HOOKS[event.hook_event_name] || [])
 
 const MAIN_MODEL = 'claude-opus-5-6';
 // A session of `project`. Every method sends one event and returns what the hooks printed. older: the fields of Claude Code before 2.1.145
-// (no model, no background_tasks).
-const session = (project, { id = 's1', older = false, env = {}, root = PLUGIN_DIR, cwd = project.root } = {}) => {
+// (no model, no background_tasks). mode: the permission mode of the session.
+const session = (project, { id = 's1', older = false, mode = 'default', env = {}, root = PLUGIN_DIR, cwd = project.root } = {}) => {
   const common = { session_id: id, transcript_path: path.join(project.root, 'no-such-folder', `${id}.jsonl`), cwd, prompt_id: 'p1' };
-  const turn = (model) => ({ permission_mode: 'default', effort: { level: 'medium' }, ...(older ? {} : { model, context_window: { context_window_size: 200000 } }) });
+  const turn = (model) => ({ permission_mode: mode, effort: { level: 'medium' }, ...(older ? {} : { model, context_window: { context_window_size: 200000 } }) });
   const by = (agent) => (agent ? { agent_id: agent.id, agent_type: agent.type || 'general-purpose' } : {});
   const modelOf = (agent) => (agent ? agent.model || 'claude-sonnet-5-6' : MAIN_MODEL);
   const send = (event) => {

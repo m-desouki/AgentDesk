@@ -37,7 +37,7 @@ const TOOLS = {
   monitor_feed: 'text kind ref truncate',
   monitor_agent: 'id agentId role status task note model expectedMinutes waitingOn addTask',
   monitor_progress: 'row id agentId task match progress step expectedMinutes waitingOn',
-  monitor_review_verdict: 'id agentId task match verdict',
+  monitor_review_verdict: 'row id agentId task match verdict',
   monitor_decision_create: 'title summary options combinable recommend task',
   monitor_card_details: 'id title summary options combinable recommend task',
   monitor_suggestion_start: 'id title',

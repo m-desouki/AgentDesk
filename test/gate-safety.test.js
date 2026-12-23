@@ -7,6 +7,7 @@ const path = require('path');
 const { git, makeProject, runScript, startScript, readJson, waitFor, tmpDir } = require('./helpers');
 const { spawn, spawnSync } = require('child_process');
 const safety = require('../plugin/monitor/lib/gate-safety');
+const { pidAlive: alive } = require('../plugin/monitor/lib/pid-alive');
 
 // --- background priority (opt-in) ---
 test('backgroundPriority: off unless VERIFY_BACKGROUND_QOS is 1/true/on/yes; then macOS taskpolicy -b, elsewhere nice -n 10', () => {
@@ -80,7 +81,6 @@ test('keepAwake on Linux: the lock is held while the gate lives and let go when 
   const gate = spawn(process.execPath, ['-e', script], { env: { ...process.env, VERIFY_NO_CAFFEINATE: '', PATH: `${bin}${path.delimiter}${process.env.PATH}` }, stdio: ['ignore', 'pipe', 'inherit'] });
   let out = '';
   gate.stdout.on('data', (chunk) => { out += chunk; });
-  const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
   try {
     const holder = await waitFor(() => { try { return Number(fs.readFileSync(pidFile, 'utf8')) || 0; } catch { return 0; } }, { what: 'the lock to be held' });
     await waitFor(() => out.includes('\n'), { what: 'the log line' });

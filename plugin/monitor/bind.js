@@ -6,19 +6,21 @@
 require('./lib/node-version').requireNode();
 const fs = require('fs');
 const path = require('path');
-const { loadConfig, loadConfigIfPresent, otherMonitors, bindingHint, MonitorConfigError } = require('./lib/config');
+const { loadConfig, loadConfigIfPresent, otherMonitors, MonitorConfigError } = require('./lib/config');
+const { configErrorText } = require('./lib/config-broken');
+const { inQuotes, named } = require('./lib/plain-name');
 const { sessionIdIn, sessionFile, bindingUnknown, writeBinding, noteProcess } = require('./lib/session-binding');
 const { cliCommand, shownPath } = require('./lib/cli-command');
 const { envValue, envName } = require('./lib/env-names');
 const EXIT = require('./lib/exit-codes');
-const { isFileError, fileErrorText } = require('./lib/file-error');
+const { isFileError, fileErrorText, isSystemError, systemErrorText } = require('./lib/file-error');
 const { readStateJsonOr } = require('./lib/state-file');
 
 class BindInputError extends Error {
   constructor(message, exitCode = EXIT.FAILED) { super(message); this.exitCode = exitCode; }
 }
 
-const nameOf = (config) => `"${String(config.name).replace(/\s+/g, ' ')}" (${shownPath(config.root)}, http://127.0.0.1:${config.port})`;
+const nameOf = (config) => `${inQuotes(config.name, 80)} (${shownPath(config.root)}, http://127.0.0.1:${config.port})`;
 
 const requireSession = () => {
   const session = sessionIdIn();
@@ -45,16 +47,16 @@ const openRowsOf = (config, session) => {
 const changedLines = (session, config) => {
   const left = otherMonitors(config, { session }).map((other) => ({ other, rows: openRowsOf(other, session) })).filter(({ rows }) => rows.length);
   return [
-    ...left.map(({ other, rows }) => `still working on ${nameOf(other)}: ${rows.join(', ')}. Their end is recorded there; their progress reports will not find them.`),
+    ...left.map(({ other, rows }) => `still working on ${nameOf(other)}: ${rows.slice(0, 20).map((id) => named(id)).join(', ')}${rows.length > 20 ? ` and ${rows.length - 20} more` : ''}. Their end is recorded there; their progress reports will not find them.`),
     'a button watcher this session started before still waits for the clicks of the monitor it was started for: stop that task',
   ];
 };
 
 const bind = (folder) => {
   const session = requireSession();
-  if (envValue('AGENTDESK_CONFIG')) throw new BindInputError(`${envName('AGENTDESK_CONFIG')} is set here (${envValue('AGENTDESK_CONFIG')}) and wins over a binding in every command. Remove it from this command, or from the environment, first.`);
+  if (envValue('AGENTDESK_CONFIG')) throw new BindInputError(`${envName('AGENTDESK_CONFIG')} is set here (${shownPath(envValue('AGENTDESK_CONFIG'))}) and wins over a binding in every command. Remove it from this command, or from the environment, first.`);
   const dir = path.resolve(folder);
-  if (!fs.existsSync(dir)) throw new BindInputError(`${dir} does not exist`, EXIT.USAGE);
+  if (!fs.existsSync(dir)) throw new BindInputError(`${shownPath(dir)} does not exist`, EXIT.USAGE);
   const config = loadConfig({ cwd: dir, env: {} });
   save(session, config);
   console.log([
@@ -73,7 +75,7 @@ const show = () => {
   if (hidden) { console.log(hidden); return; }
   const config = loadConfigIfPresent({ session });
   if (!config) console.log('this session is not bound, and its folder has no monitor');
-  else if (config.bound) console.log(`this session is bound to the monitor ${nameOf(config)} since ${config.bound.at}, with \`bind\``);
+  else if (config.bound) console.log(`this session is bound to the monitor ${nameOf(config)} since ${named(config.bound.at)}, with \`bind\``);
   else console.log(`this session is not bound: it uses the monitor of its folder, ${nameOf(config)}`);
 };
 
@@ -91,7 +93,8 @@ try {
   if (verb === 'unbind') unbind(); else if (args.length) bind(args[0]); else show();
 } catch (e) {
   if (isFileError(e)) { console.error(`agentdesk: ${fileErrorText(e)}`); process.exit(EXIT.FAILED); }
+  if (isSystemError(e)) { console.error(`agentdesk: ${systemErrorText(e)}`); process.exit(EXIT.FAILED); }
   if (!(e instanceof BindInputError) && !(e instanceof MonitorConfigError)) throw e;
-  console.error(`agentdesk: ${e.message}${bindingHint(e)}`);
+  console.error(`agentdesk: ${e instanceof MonitorConfigError ? configErrorText(e) : e.message}`);
   process.exit(e instanceof BindInputError ? e.exitCode : EXIT.USAGE); // else no config, or a broken one
 }

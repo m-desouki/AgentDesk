@@ -34,7 +34,7 @@ const unknownKeys = (raw, known = KNOWN, prefix = '') => Object.keys(raw).flatMa
 });
 
 const MAX_NAMED = 5;
-const shown = (text) => JSON.stringify(text.replace(/[\p{Cf}\p{Zl}\p{Zp}]/gu, '').slice(0, 60)); // one line that reads as it is, whatever the file holds
+const shown = (text) => JSON.stringify(text.replace(/[\p{Cf}\p{Zl}\p{Zp}\u007f-\u009f]/gu, '').slice(0, 60)); // one line that reads as it is, whatever the file holds
 // One line for a terminal, or ''.
 const unknownKeysLine = (found) => {
   if (!found.length) return '';

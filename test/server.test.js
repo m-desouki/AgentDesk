@@ -1135,7 +1135,8 @@ test('a failed task gate turns its row red whatever the branch is called: the ga
   git(worktree, 'rm', '-q', 'broken');
   git(worktree, 'commit', '-q', '-m', 'fix');
   assert.equal(gate().status, 0, 'the gate of TASK-1 passes');
-  const passed = await waitFor(async () => { const row = (await rowsOf())['TASK-1']; return row.state !== 'fail' && row; }, { what: 'the red to clear', timeoutMs: 15000 });
+  // the board follows the record files a moment later: it may still show the red, or the run of this gate that has just ended
+  const passed = await waitFor(async () => { const row = (await rowsOf())['TASK-1']; return !['fail', 'run'].includes(row.state) && row; }, { what: 'the passed gate to show', timeoutMs: 15000 });
   assert.deepEqual(shape(passed), ['wait', 3, '', false]);
 });
 

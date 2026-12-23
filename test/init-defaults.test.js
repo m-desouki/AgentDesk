@@ -31,7 +31,7 @@ test('init with no values takes the folder name and a free port from 6400, and s
   const { name, port } = config(root);
   assert.equal(name, 'My quoted app');
   assert.ok(port >= 6400 && port < 6600, String(port));
-  assert.match(out.stdout, /^name: My quoted app \(none given: the folder's name\)$/m);
+  assert.match(out.stdout, /^name: "My quoted app" \(none given: the folder's name\)$/m);
   assert.match(out.stdout, new RegExp(`^port: ${port} \\(none given: the first free one from 6400\\); the page will be at http://127\\.0\\.0\\.1:${port}$`, 'm'));
   assert.match(out.stdout, /^to change: edit "name" or "port" in .*monitor\.json/m);
 });

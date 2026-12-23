@@ -3,11 +3,15 @@
 // a tool or a script gives to Claude or to the owner names the real path. It works from any folder and for any install scope, and
 // its quoting is the one the permission rules use (allowed-tools in commands/*.md, and the ones `init` prints), so a rule there matches the command as it is copied.
 const path = require('path');
+const { cutTo, inDoubleQuotes } = require('./plain-name');
 
 const CLI_FILE = path.join(__dirname, '..', '..', 'cli', 'agentdesk.js');
-const inDoubleQuotes = (text) => `"${text.replace(/[\\"$`]/g, '\\$&')}"`;
-// A path from a config or a record, for a text Claude reads or a command it runs: one line, quoted for the shell.
-const shownPath = (target) => inDoubleQuotes(String(target).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' '));
+// A path from a config or a record, for a text Claude reads or a command it runs: one line, without marks that are not seen, quoted for the
+// shell. Only a path longer than any real one is cut.
+const MAX_PATH = 400;
+const shownPath = (target) => inDoubleQuotes(cutTo(String(target).replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, ' ').replace(/\p{Cf}/gu, ''), MAX_PATH));
+// The same path in a list: without quotes while it is one plain word.
+const listedPath = (target) => (/^[\p{L}\p{N}_.:/@+-]{1,140}$/u.test(String(target)) ? String(target) : shownPath(target));
 const cliCommand = (args = '') => `node ${inDoubleQuotes(CLI_FILE)}${args ? ` ${args}` : ''}`;
 
 // The permission rules that end the questions after the setup: the monitor's own tools, and the one command that waits for clicks.
@@ -23,4 +27,4 @@ const allowRules = (cliFile = CLI_FILE) => [
 // What a session does when the monitor it is bound to cannot be used.
 const bindingWays = () => `Ask the user: \`${cliCommand('bind <project folder>')}\` binds the session to a monitor again, \`${cliCommand('unbind')}\` goes back to the monitor of its folder. Each writes one small file under ~/.agentdesk, which the command sandbox may block: if it does, run that one command outside the sandbox, and tell the user which command and why`;
 
-module.exports = { shownPath, CLI_FILE, cliCommand, fitsInRule, allowRules, bindingWays };
+module.exports = { shownPath, listedPath, CLI_FILE, cliCommand, fitsInRule, allowRules, bindingWays };

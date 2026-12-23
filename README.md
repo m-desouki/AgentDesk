@@ -256,7 +256,7 @@ Any way of running Claude Code works: a subscription or an API key. AgentDesk co
 A plugin runs code on your machine, so here is what it does. In a project without `.claude/monitor.json` the hooks do nothing.
 
 - **Reads** what Claude Code hands to its hooks (messages, tool calls, when agents start and stop), to follow agents and background jobs and to notice a question that has no card. For each answer of the model it takes the token counts and the model's name, not the text; in a project without a monitor it drops them at once. It never opens Claude Code's session files. From your message it saves only the time, never the text.
-- **Adds** one line with a row key to the prompt of each agent it records, and reminders to the session. At the end of a turn it can keep Claude going once, when a click or a question without a card would be missed. `AGENTDESK_SESSION_GUARD=0` turns off the reminders and that hold.
+- **Adds** one line with a row key to the prompt of each agent it records (in auto mode, to what the agent is told at its start), and reminders to the session. At the end of a turn it can keep Claude going once, when a click or a question without a card would be missed. `AGENTDESK_SESSION_GUARD=0` turns off the reminders and that hold.
 - **Refuses**, only while a gate runs, a command that would kill the tests or switch the checkout under them. You can set this to warn or turn it off.
 - **Stores** plain files in the project's `.monitor/` folder: agents and background jobs with a one-line description, updates, cards, test results and token counts. Never your prompts or Claude's answers in full. It also keeps one entry in `.claude/launch.json`, so that the desktop app can show the page.
 

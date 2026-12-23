@@ -40,11 +40,11 @@ test('pre-flight line: what was closed on success', () => {
 
 test('pre-flight line: a failed janitor shows its stderr, not only the exit code', () => {
   const line = describePreflight({ status: 1, stdout: '', stderr: 'janitor: KIND_AR is not defined\n' });
-  assert.equal(line, 'janitor pre-flight failed (exit 1): janitor: KIND_AR is not defined');
+  assert.equal(line, 'janitor pre-flight failed (exit 1): "janitor: KIND_AR is not defined"');
 });
 
 test('pre-flight line: a janitor that could not start or timed out says so', () => {
-  assert.equal(describePreflight({ status: null, signal: 'SIGTERM', stdout: '', stderr: '', error: new Error('spawnSync node ETIMEDOUT') }), 'janitor pre-flight failed (spawnSync node ETIMEDOUT)');
+  assert.equal(describePreflight({ status: null, signal: 'SIGTERM', stdout: '', stderr: '', error: new Error('spawnSync node ETIMEDOUT') }), 'janitor pre-flight failed ("spawnSync node ETIMEDOUT")');
 });
 
 test('pre-flight line: long stderr is cut to its last lines and secrets are masked', () => {

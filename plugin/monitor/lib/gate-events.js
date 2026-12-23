@@ -1,7 +1,7 @@
 // Event lines of a running gate, for Claude Code's Monitor tool (0.2.2): one short line per fact, each starting with GATE-, so a
 // filter (the CLI's `gate MAIN --events-only`, or `grep '^GATE-'`) leaves only what the coordinator should act on.
 //   GATE-STEP <step>                                  a milestone (a few per gate)
-//   GATE-FAIL <lane> <file>:<line> <test name>        a failing test, the moment its line is printed
+//   GATE-FAIL <lane> <file>:<line> "<test name>"      a failing test, the moment its line is printed
 //   GATE-DONE passed|failed <seconds>                 always the last line
 // Pure apart from reading the test sources once (titleIndex). No dependencies: node --test prints one `✖ name (ms)` line per
 // failing test (spec reporter) or `not ok n - name` (TAP); Vitest and pytest failure lines come from lib/test-summary.js.
@@ -10,6 +10,7 @@ const fs = require('fs');
 const path = require('path');
 const { parseRunnerLine } = require('./test-summary');
 const { readSmallFile } = require('./project-file');
+const { inQuotes, named } = require('./plain-name');
 
 const UNKNOWN_LOCATION = 'unknown:0';
 const MAX_NAME = 200;
@@ -53,7 +54,7 @@ const createEmitter = ({ lane, locate = () => '', write }) => {
     const clean = oneLine(name);
     if (!clean || said.has(clean)) return;
     said.add(clean);
-    write(`GATE-FAIL ${lane} ${file || locate(clean) || UNKNOWN_LOCATION} ${clean}`);
+    write(`GATE-FAIL ${lane} ${named(file || locate(clean) || UNKNOWN_LOCATION, MAX_NAME)} ${inQuotes(clean, MAX_NAME)}`);
   };
   const push = (line) => {
     if (RE_LINT_PASSED.test(line)) { step('lint-passed'); return; }

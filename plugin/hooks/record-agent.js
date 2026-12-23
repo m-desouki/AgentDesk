@@ -31,7 +31,6 @@
 // So a start is matched to the oldest waiting launch of the same type, and PostToolUse corrects the match when two
 // agents of one type started together. While background work runs, the harness also sends SubagentStop "ticks" with an
 // empty agent_type and a fresh agent_id; those are not agents and are ignored.
-const crypto = require('crypto');
 const fs = require('fs');
 const net = require('net');
 const path = require('path');
@@ -51,9 +50,11 @@ const { HANDBACK_TOOL, AGENT_TOOLS, addBeat, ask, closeBeat, has, openBeat, read
 const { closedByMonitor, noteSeen, reopened } = require('../monitor/lib/agent-activity');
 const { dropAsked } = require('../monitor/lib/asked-question');
 const { closedRow, markClosed } = require('../monitor/lib/ended-agents');
+const { closeJobsOfAgent, stoppedFields } = require('../monitor/lib/background-jobs');
 const { noteClaudeCode } = require('../monitor/lib/claude-code');
 const { modelNameOf } = require('../monitor/lib/model-name');
 const { tasksOf, alsoTasksOf, alsoTasksIn, taskGivenIn, rowOfAgent, worksOn } = require('../monitor/lib/agent-tasks');
+const { rowKeyOf, agentKeyOf } = require('../monitor/lib/row-key');
 const WORDS = require('../monitor/lib/i18n-safe').match; // role words, in either language
 
 const MESSAGE_TOOL = 'SendMessage';
@@ -207,9 +208,11 @@ const expectedTagOf = (description) => {
 // (rowKey). The agent is told it in one line added to the end of its prompt, and gives it back with its progress
 // (monitor_progress row, agent.js --row): it finds exactly that row, where a task id or words of the note can find another
 // agent's row when two agents work on one task. The harness id is not known yet when the prompt is sent, so it cannot be used.
+// In auto mode the prompt stays as Claude wrote it: Claude Code can refuse a call that a hook changed after auto mode reviewed it, and the
+// calls after it in the same answer. The launch is marked keyAtStart, and the agent is told a key when it starts (startKeyNote): the one
+// made from its own id (agentKeyOf), because the start does not say which launch it belongs to.
 const ROW_KEY_LINES = /(?:^|(?<!\n)\n+)AgentDesk row key: \S+[^\n]*(?=\n|$)/g;
 const rowKeyIn = (prompt) => ([...String(prompt || '').matchAll(/^AgentDesk row key: (r-[0-9a-f]{8})\b/gm)].pop() || [])[1] || '';
-const rowKeyOf = (toolUseId) => `r-${crypto.createHash('sha1').update(String(toolUseId)).digest('hex').slice(0, 8)}`;
 const rowKeyLine = (key) => `AgentDesk row key: ${key} (report progress with monitor_progress row: "${key}", or ${cliCommand(`agent --row ${key} --progress N --step "..."`)})`;
 // The launch's input with that line at the end of the prompt (a line left by an earlier launch of the same brief is replaced).
 // updatedInput replaces the whole input, so every other field is kept as it came.
@@ -239,7 +242,7 @@ const describeLaunch = (launch, agentType) => {
   return { description, task, role, model: launch ? launch.model : '', worktrees: launch && Array.isArray(launch.worktrees) ? launch.worktrees : [], expectedMs, rowKey, alsoTasks: alsoTasksOf({ task, alsoTasks: launch?.alsoTasks }), parent: String(launch?.parent || '') };
 };
 
-const launchOf = (config, event, rowKey) => {
+const launchOf = (config, event, rowKey, keyAtStart = false) => {
   const input = event.tool_input || {};
   // the [~Nm] and role tags are read before the note is clipped and masked, so a long description cannot cut them in half
   const timed = input.description ? expectedTagOf(input.description) : { description: '', expectedMs: 0 };
@@ -260,21 +263,32 @@ const launchOf = (config, event, rowKey) => {
     model: askedModelOf(input),
     ...(input.run_in_background === true ? { background: true } : {}),
     rowKey,
+    ...(keyAtStart ? { keyAtStart } : {}),
     at: new Date().toISOString(),
     claimedBy: '',
   };
 };
 
+// Returns the row key to put in the prompt; '' when the prompt stays as it is.
 const saveLaunch = (config, event) => {
   const now = Date.now();
   let rowKey = '';
+  let keyAtStart = false;
   updateLaunches(config, (launches) => {
     for (const [id, launch] of Object.entries(launches)) if (!launch || now - Date.parse(launch.at) > (launch.claimedBy ? LAUNCH_KEEP_MS : LAUNCH_WAIT_MS)) delete launches[id];
     rowKey = launchKeyOf(config, launches, event);
-    launches[event.tool_use_id] = launchOf(config, event, rowKey);
+    // a prompt that holds a key already: this launch's own needs no change, and another agent's (a copied brief) is replaced in any mode
+    const held = rowKeyIn(event.tool_input && event.tool_input.prompt);
+    keyAtStart = event.permission_mode === 'auto' && (!held || held === rowKey);
+    launches[event.tool_use_id] = launchOf(config, event, rowKey, keyAtStart);
   });
-  return rowKey;
+  return keyAtStart ? '' : rowKey;
 };
+
+// Whether an agent that starts now may come from a launch whose prompt was left as it was. A wrong yes costs one line: the key is the agent's own.
+const mayNeedKey = (config, event) => Object.values(readLaunches(config)).some((launch) => launch && launch.keyAtStart && launch.session === (event.session_id || '')
+  && (launch.confirmed ? launch.claimedBy === event.agent_id : Date.now() - Date.parse(launch.at) <= LAUNCH_GUESS_MS));
+const startKeyNote = (agentId) => process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SubagentStart', additionalContext: rowKeyLine(agentKeyOf(agentId)) } }));
 
 // What is known of the launch this agent came from. The one PostToolUse already confirmed for it is certain. Else the start names only a
 // type, so the launch is taken when a single one fits: same session, same type, unclaimed, minutes old. When several fit (parallel
@@ -323,7 +337,7 @@ const startOther = (agents, past, given, agentId, now) => {
   delete agents[past.id];
   const id = recordIdOf(past.role, given.task, past.agentType, agentId, { ...agents, [past.id]: ended });
   agents[past.id] = { ...ended, continuedAs: id };
-  const own = Object.fromEntries(['role', 'model', 'worktrees', 'parentAgentId', 'agentType', 'session', 'recordedBy'].filter((field) => past[field] !== undefined).map((field) => [field, past[field]]));
+  const own = Object.fromEntries(['role', 'model', 'worktrees', 'keyAtStart', 'parentAgentId', 'agentType', 'session', 'recordedBy'].filter((field) => past[field] !== undefined).map((field) => [field, past[field]]));
   agents[id] = { id, ...own, status: 'working', task: given.task, note: given.note, ...(given.worktrees.length ? { worktrees: given.worktrees } : {}), ...(rowKey ? { rowKey } : {}), startedAt: now, updatedAt: now, resumedAt: now, resumes: (Number(past.resumes) || 0) + 1, agentId };
 };
 const resume = (config, agentId, { given = null, isAnswer = false } = {}) => {
@@ -353,6 +367,7 @@ const resume = (config, agentId, { given = null, isAnswer = false } = {}) => {
 };
 
 const recordStart = (config, event, claimOptions) => {
+  const keyAtStart = event.hook_event_name === 'SubagentStart' && mayNeedKey(config, event); // read before the launch is used up
   const known = claimLaunch(config, event, claimOptions);
   const { description, task, role, model, worktrees, expectedMs, rowKey } = known;
   const now = new Date().toISOString();
@@ -361,8 +376,9 @@ const recordStart = (config, event, claimOptions) => {
     const id = recordIdOf(role, task, event.agent_type, event.agent_id, agents);
     openBeat(config.stateDir, event.agent_id);
     if (!known.certain) ask(config.stateDir, event.agent_id, 'unsure'); // until PostToolUse, or a report with its row key, says which launch this is
-    agents[id] = { id, role, status: 'working', ...placeOf(agents, known), note: description, ...(model ? { model } : {}), ...(worktrees.length ? { worktrees } : {}), ...(expectedMs ? { expectedMs } : {}), ...(rowKey ? { rowKey } : {}), startedAt: now, updatedAt: now, agentId: event.agent_id, agentType: event.agent_type, session: event.session_id || '', recordedBy: 'hook' };
+    agents[id] = { id, role, status: 'working', ...placeOf(agents, known), note: description, ...(model ? { model } : {}), ...(worktrees.length ? { worktrees } : {}), ...(expectedMs ? { expectedMs } : {}), ...(rowKey ? { rowKey } : {}), ...(keyAtStart ? { keyAtStart } : {}), startedAt: now, updatedAt: now, agentId: event.agent_id, agentType: event.agent_type, session: event.session_id || '', recordedBy: 'hook' };
   });
+  if (keyAtStart) startKeyNote(event.agent_id);
   // PostToolUse may have confirmed another launch for this agent while this start was guessing
   applyConfirmedLaunch(config, event.agent_id);
 };
@@ -416,6 +432,8 @@ const recordStop = (config, event) => {
   const pending = ownJobsRunning(config, event);
   if (pending) keepWaiting(config, event.agent_id, pending, extra);
   else finish(config, event.agent_id, 'done', extra);
+  const running = runningTasks(event);
+  if (running) closeJobsOfAgent(config, event.agent_id, new Set(running.map((task) => String(task.id))));
 };
 
 // An API error ended the agent: its row is failed. Continued with SendMessage it works again (resume).
@@ -651,7 +669,9 @@ const recordHandback = (config, event) => {
 
 const recordTaskStop = (config, event) => {
   const taskId = String((event.tool_input && event.tool_input.task_id) || '');
-  if (taskId) finish(config, taskId, 'stopped'); // a shell task's id matches no agent row: nothing happens
+  if (!taskId) return;
+  const agents = readAgents(config);
+  finish(config, taskId, 'stopped', stoppedFields(config, agents[findRecordId(agents, taskId)])); // an id no row has: nothing happens
 };
 
 // A launch whose Agent call failed. (0.2.42) Only an agent PostToolUse confirmed for it is failed: a claim made by a start's guess
@@ -745,13 +765,13 @@ const HANDLERS = {
     try { oldName = oldNameNote(config); } catch (error) { logFailure(config, 'SessionStart', error); }
     process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: sessionContext(config, serverUp, [oldServer, oldName].filter(Boolean).join(' '), left) } }));
   },
-  // (0.2.43) The launch is saved first: the prompt changes only when its row key is on record. No permissionDecision is given,
+  // (0.2.43) The launch is saved first: the prompt changes only when its row key is on record, and in auto mode it is left alone. No permissionDecision is given,
   // so the call goes through the session's own permission rules as before; only the input changes.
   PreToolUse: (config, event) => {
     if (!isAgentTool(event) || !event.tool_use_id) return;
     const rowKey = saveLaunch(config, event);
     const input = event.tool_input;
-    if (!input || typeof input !== 'object' || typeof input.prompt !== 'string') return;
+    if (!rowKey || !input || typeof input !== 'object' || typeof input.prompt !== 'string') return;
     process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', updatedInput: withRowKey(input, rowKey) } }));
   },
   PostToolUse: (config, event) => {
@@ -763,7 +783,12 @@ const HANDLERS = {
   PostToolUseFailure: (config, event) => { if (isAgentTool(event) && event.tool_use_id) dropFailedLaunch(config, event); },
   // A start for an agent that already has a row is that agent resumed: it must not take a waiting launch (that belongs to
   // an agent about to start) and must not get a second row.
-  SubagentStart: (config, event) => { if (event.agent_id && event.agent_type && !resume(config, event.agent_id)) recordStart(config, event); },
+  // One that was told its key at its start is told it again: Claude Code adds the line only when the agent no longer has it (a compaction).
+  SubagentStart: (config, event) => {
+    if (!event.agent_id || !event.agent_type) return;
+    if (!resume(config, event.agent_id)) recordStart(config, event);
+    else if (rowOfAgent(readAgents(config), event.agent_id)?.keyAtStart) startKeyNote(event.agent_id);
+  },
   SubagentStop: (config, event) => { if (event.agent_id && event.agent_type) recordStop(config, event); },
   StopFailure: (config, event) => {
     if (event.agent_id && event.agent_type) recordFailure(config, event);

@@ -9,6 +9,8 @@ require('./lib/config').loadConfigOrExit('feed');
 const { postFeedEntry } = require('./lib/archive-feed');
 const { redact } = require('./lib/redact');
 const { cliCommand } = require('./lib/cli-command');
+const { inQuotes, named } = require('./lib/plain-name');
+const { isRefused } = require('./lib/state-file');
 
 const KINDS = ['info', 'done', 'warn', 'need'];
 const MAX_TEXT = 300;
@@ -37,7 +39,7 @@ if (tail) {
   let lines = [];
   try { lines = require('./lib/state-file').readStateTextOr(path.join(require('./lib/config').loadConfig().stateDir, 'feed.jsonl'), '').split('\n').filter(Boolean); } catch { /* no feed yet */ }
   for (const line of lines.slice(-tail)) {
-    try { const e = JSON.parse(line); console.log(`${e.at} ${e.kind}${e.ref ? ` ${e.ref}` : ''}: ${e.text}`); } catch { /* a torn line is skipped */ }
+    try { const e = JSON.parse(line); console.log(`${named(e.at)} ${named(e.kind)}${e.ref ? ` ${named(e.ref)}` : ''}: ${inQuotes(e.text, MAX_TEXT)}`); } catch { /* a torn line is skipped */ }
   }
   process.exit(0);
 }
@@ -51,5 +53,5 @@ if (!KINDS.includes(kind)) fail(`kind must be one of ${KINDS.join('|')}`);
 if (ref && !/^[\w.-]{1,64}$/.test(ref)) fail('invalid ref');
 
 const entry = { id: crypto.randomBytes(6).toString('hex'), at: new Date().toISOString(), kind, ref, text };
-try { postFeedEntry(entry); } catch (e) { fail(`could not post (${e.message})`, 1); }
+try { postFeedEntry(entry); } catch (e) { fail(`could not post (${isRefused(e) ? e.message : inQuotes(e.message, 500)})`, 1); }
 console.log(`feed: posted ${entry.id}`);

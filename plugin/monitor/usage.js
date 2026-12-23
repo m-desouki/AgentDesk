@@ -9,6 +9,8 @@ const config = require('./lib/config').loadConfigOrExit('usage');
 const { resetUsage, readIndex, summarizeUsage, formatUsage, lostNote, readPrices, COST_NOTE } = require('./lib/usage');
 const { tooOldForTokens } = require('./lib/claude-code');
 const { resolvePrices } = require('./lib/prices');
+const { isRefused } = require('./lib/state-file');
+const { inQuotes } = require('./lib/plain-name');
 const { envName, envValue } = require('./lib/env-names');
 
 const FLAGS = ['--json', '--scan', '--no-scan', '--reset'];
@@ -22,14 +24,14 @@ if (envValue('AGENTDESK_TRANSCRIPTS_DIR')) console.error(`usage: ${envName('AGEN
 
 try {
   if (has('--reset')) resetUsage(config);
-  const old = tooOldForTokens(config.stateDir);
+  const index = readIndex(config.stateDir);
+  const old = tooOldForTokens(config.stateDir, index.countedBy);
   const tooOld = old ? `Claude Code ${old.have} does not report its token counts: version ${old.need} or later is needed. The totals so far stay` : '';
   if (has('--scan')) console.log('--scan has nothing to do any more: Claude Code reports the tokens of each answer as it works, and no session transcript is read. Without it, this command prints the counts');
   else {
-    const index = readIndex(config.stateDir);
     const note = [lostNote(index), tooOld].filter(Boolean).join('. ');
     const summary = summarizeUsage(index, { prices: resolvePrices({ pricing: config.pricing, filePrices: readPrices(config.usage.pricesFile) }) });
     console.log(has('--json') ? JSON.stringify({ project: config.name, ...summary, ...(summary.hasCost ? { costNote: COST_NOTE(summary.pricesCheckedOn) } : {}), ...(note ? { note } : {}) }, null, 2) : [formatUsage(summary, config.name), ...(note ? ['', note] : [])].join('\n'));
   }
 }
-catch (e) { fail(e.message); }
+catch (e) { fail(isRefused(e) ? e.message : inQuotes(e.message, 500)); }

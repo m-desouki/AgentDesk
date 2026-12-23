@@ -198,16 +198,17 @@ A task labelled `needs-decision` has no start card while a decision card asks ab
 - An agent killed inside a tool call while its session goes on, and never named in a list of what runs, leaves the live lists after 45 minutes and is closed as stopped after 12 hours.
 - A launch that was refused can give its task to the next agent of the same type, and one that names no type to an agent of any type, until that agent reports progress or its call answers. When neither ever happens, the row keeps the wrong task. An interrupt before that can also close such an agent's row, until its next event.
 - When one message brings the reports of two agents and a job's result between them, the result is not taken from the message, because it cannot be told from one that a report quotes. The job is then closed as "its result did not arrive".
-- Two agents of one type that start together in the foreground have no title or task until one of them ends or reports progress: the start does not say which launch it belongs to.
+- Two agents of one type that start together in the foreground have no title or task until one of them ends or reports progress (in auto mode: until one ends): the start does not say which launch it belongs to.
+- In auto mode the plugin leaves an Agent call as Claude wrote it, with one exception: a prompt that already holds the row key of another agent, in a copied brief, gets a key of its own. Claude Code can refuse that call once ("a hook changed this call's input after auto mode reviewed it"), and Claude then sends it again. A brief without the `AgentDesk row key:` line avoids it.
 - When the window is closed, an agent's end time is its last sign of life, not the moment it was cut off.
 - An agent whose launch is not certain is not closed at the end of a turn while another agent runs: it may be that agent's helper.
-- A gate or a deploy an agent started, whose end nobody reports, is closed after 12 hours.
+- A gate or a deploy an agent started, whose process the monitor cannot see and whose end nobody reports, is closed after 12 hours. So is the row of any background job that still runs 12 hours after its start.
 
 ## 15. Tokens that are not counted
 
 **Status: known limits.**
 
-- Claude Code before 2.1.287 (2.1.286 in the desktop app) does not report the tokens of an answer to a plugin. Nothing new is counted there; the page and `agentdesk usage` say so.
+- Claude Code before 2.1.287 (2.1.286 in the desktop app) does not report the tokens of an answer to a plugin. Nothing new is counted there; the page and `agentdesk usage` say so. Where counts arrive from such a version all the same (seen with 2.1.286 in the terminal), they are counted and the line is not shown.
 - The counting was tried in the terminal and with `claude -p`, not yet in the desktop app or the VS Code extension.
 - The summary of a compaction, sessions in which Claude Code runs no plugin module, and the last answers of a session that was killed are not counted ([what is not counted](USAGE.md#what-is-not-counted)).
 - At the update from 1.1.0 or earlier: the answers between the old server's last read and the moment a session loads the new version are missed. Type `/reload-plugins` in open sessions, or restart them, soon after the update.

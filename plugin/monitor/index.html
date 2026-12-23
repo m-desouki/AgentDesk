@@ -789,7 +789,7 @@
   .ox-bars { display: grid; gap: 3px; min-width: 0; }
   .ox-bar { position: relative; display: block; height: 5px; border-radius: 2.5px; background: var(--line-2); overflow: hidden; }
   .ox-bar b { position: absolute; inset-block: 0; inset-inline-start: 0; max-width: 100%; border-radius: 2.5px; background: var(--blue); transition: width 1s linear; }
-  .ox-bar.over b { background: var(--amber); } .ox-bar.done b { background: var(--green); } .ox-bar.fail b { background: var(--red); }
+  .ox-bar.over b { background: var(--amber); } .ox-bar.done b { background: var(--green); } .ox-bar.fail b { background: var(--red); } .ox-bar.ended b { background: var(--gray); }
   .ox-bar.ind b { animation: slide 1.6s ease-in-out infinite alternate; }
   @keyframes slide { from { inset-inline-start: 0; } to { inset-inline-start: 65%; } }
   .ox-segs { display: flex; gap: 2px; height: 5px; }
@@ -1624,7 +1624,12 @@ const modelBadge = (m) => MODEL_NAME[m] ? `<span class="mbadge m-${m}" title="${
 const ROLE_COLOR = { planner: 'var(--blue)', executor: 'var(--amber)', reviewer: 'var(--purple)' };
 const WORKER_STATUS = tx('wstatus');
 const WSTATUS_ICON = { working: ['play', 'var(--green)'], done: ['check', 'var(--green)'], failed: ['x', 'var(--red)'], stopped: ['circleStop', 'var(--red)'], idle: ['pause', 'var(--muted)'], silent: ['alert', 'var(--amber)'], merged: ['branch', 'var(--green)'] };
+// A background job that ended by itself, its result not known here: neither stopped by someone nor failed, and no success either.
+const NO_RESULT = tx('noResult');
+const isResultUnknown = (a) => a.status === 'stopped' && Object.hasOwn(NO_RESULT, a.noResult || '');
 const workerStatusTag = (status) => WSTATUS_ICON[status] ? iconTag(WSTATUS_ICON[status][0], WSTATUS_ICON[status][1], WORKER_STATUS[status] || status) : `<span class="tag">${esc(WORKER_STATUS[status] || status)}</span>`;
+const agentStatusTag = (w) => (isResultUnknown(w) ? iconTag('info', 'var(--muted)', NO_RESULT[w.noResult]) : workerStatusTag(w.status));
+const noResultNote = (w) => (isResultUnknown(w) ? ` · <bdi>${esc(NO_RESULT[w.noResult])}</bdi>` : '');
 
 // Action requests: the page records them; the coordinator moves them pending → picked → done/rejected.
 const REQ_STATUS = tx('req');
@@ -2788,9 +2793,9 @@ const renderState = (s) => {
     <span class="tag ic" style="border-color:${ROLE_COLOR[w.role] || 'var(--line)'};color:${ROLE_COLOR[w.role] || 'var(--text)'}" title="${esc(ROLE[w.role] || w.role)}" role="img" aria-label="${esc(ROLE[w.role] || w.role)}">${ico(ROLE_ICON[w.role] || 'activity')}</span>
     <div class="grow">
       <div class="title"><span class="t">${w.task || w.taskId || !w.note ? workerTask(w) : ownText(w.note)}</span>${modelBadge(w.model)}${workerProgress(w)}</div>
-      <div class="sub"><span class="lastact" title="${esc(tx('worker.last', { ago: ago(w.lastActivity) }))}" role="img" aria-label="${esc(tx('worker.last', { ago: ago(w.lastActivity) }))}">${ico('clock')}${agoC(w.lastActivity)}</span>${w.changed ? ` · ${txn('worker.changed', w.changed)}` : ''}${w.note && (w.task || w.taskId) ? ` · ${bdi(esc(w.note))}` : ''} · ${agentName(w)}${w.worktrees?.length ? ` · <span class="eic muted">${ico('branch')}</span><span class="en">${esc(w.worktrees.join(', '))}</span>` : ''}</div>
+      <div class="sub"><span class="lastact" title="${esc(tx('worker.last', { ago: ago(w.lastActivity) }))}" role="img" aria-label="${esc(tx('worker.last', { ago: ago(w.lastActivity) }))}">${ico('clock')}${agoC(w.lastActivity)}</span>${w.changed ? ` · ${txn('worker.changed', w.changed)}` : ''}${w.note && (w.task || w.taskId) ? ` · ${bdi(esc(w.note))}` : ''} · ${agentName(w)}${w.worktrees?.length ? ` · <span class="eic muted">${ico('branch')}</span><span class="en">${esc(w.worktrees.join(', '))}</span>` : ''}${noResultNote(w)}</div>
     </div>
-    ${workerStatusTag(w.status)}
+    ${agentStatusTag(w)}
   </div>`;
   // Live first, then the recently finished; finished more than 30 min ago fold into one group.
   const FINISHED_FOLD_MS = 30 * 60 * 1000;
@@ -2808,7 +2813,7 @@ const renderState = (s) => {
     ${iconTag(ROLE_ICON[w.role] || 'activity', 'var(--line-2)', ROLE[w.role] || w.role)}
     <div class="grow">
       <div class="title">${ownText(w.task?.title || w.note || agentLabel(w, AGENT_VERBS, ROLE[w.role] || tx('loose.title')))} ${modelBadge(w.model)}</div>
-      <div class="sub">${workerStatusTag(w.status)} ${agoC(w.lastActivity)} · ${agentName(w)}${w.note && w.task ? ` · ${bdi(esc(w.note))}` : ''}</div>
+      <div class="sub">${agentStatusTag(w)} ${agoC(w.lastActivity)} · ${agentName(w)}${w.note && w.task ? ` · ${bdi(esc(w.note))}` : ''}${noResultNote(w)}</div>
     </div>
   </div>`, tx('archive.agentsEmpty')) + (s.archivedAgentsCount ? `<div class="sub" style="white-space:normal;padding:6px 0">${tx('archive.older', { n: s.archivedAgentsCount })} <span class="en">archive/agents-before-*.json</span></div>` : '') + `<h2 style="margin-top:8px">${tx('archive.tasks')}</h2>` + list(archivedTasks, (t) => `<div class="row" data-item="${esc(t.id)}" tabindex="0">
     <div class="grow"><div class="all-title"><span class="en">${esc(t.id)}</span> — ${ownText(t.title)}</div>
@@ -3201,8 +3206,10 @@ const DASH = '<span class="ox-dash">—</span>';
 // The slot of a row with no model (a background job): the icon of where it runs, from the row's host ('local' = this machine, by its platform; 'server' = Linux). A row with no host keeps the dash.
 const hostDot = (host) => { const os = host === 'server' ? 'linux' : host === 'local' ? pickWhereOs(lastState?.machine?.platform) : ''; if (!os) return ''; const tip = esc(host === 'server' ? tx('host.server') : tx('host.local', { machine: describeMachine(lastState?.machine?.platform) })); return `<span class="hdot" data-host="${host}" role="img" title="${tip}" aria-label="${tip}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${WHERE_OS_ICONS[os]}"/></svg></span>`; };
 // A row's status: a pulsing dot while it runs, else an icon; the word is the title and the accessible name.
-const ST_ICON = { ok: 'check', fail: 'x', wait: 'pause', dep: 'hourglass', review: 'eye', next: 'clock', closing: 'checkCheck', stop: 'circleStop', halt: 'circleStop', send: 'send', handed: 'checkCheck' };
+const ST_ICON = { ok: 'check', fail: 'x', wait: 'pause', dep: 'hourglass', review: 'eye', next: 'clock', closing: 'checkCheck', stop: 'circleStop', halt: 'circleStop', send: 'send', handed: 'checkCheck', 'k-info': 'info' };
 const stIcon = (kind, label) => `<span class="ox-st ${kind}" role="img" aria-label="${esc(label)}" title="${esc(label)}">${kind === 'run' ? '<span class="dot run"></span>' : ico(ST_ICON[kind])}</span>`;
+// The icon of an agent's or a job's row in the lists of the Work tab.
+const agentStIcon = (w, kind) => (isResultUnknown(w) ? stIcon('k-info', NO_RESULT[w.noResult]) : stIcon(kind, WORKER_STATUS[w.status] || w.status));
 // A running clock against its usual time ("4:10 / 7:48"); tickClocks moves the text and turns it amber past OVER_USUAL.
 const elapsedCell = (since, usual = NO_USUAL) => `<span class="ox-el" data-usual="${usual.ms || 0}" data-usual-src="${usual.source || 'none'}" title="${esc(`${tx('pipe.stepTime')} · ${usualTip(usual, tx, fmtClock)}`)}"><span class="num tk" data-since="${esc(since)}"></span>${usual.ms ? `<span class="num u">/ ${fmtClock(usual.ms)}</span>` : ''}</span>`;
 // The task a row waits on, with how many others: "TASK-31 and 3 more".
@@ -3244,7 +3251,7 @@ const alsoRow = (r, a) => {
   return `<div class="row ox-tr ox-sub${stallClass(a)}" data-item="${esc(r.id)}" tabindex="0" data-key="${esc(`also:${r.id}:${a.id}`)}" title="${esc(`${verb} ${r.id}${a.note ? ` · ${a.note}` : ''}`)}">
     ${stIcon('run', WORKER_STATUS.working)}<span class="ox-c-id en"></span>
     <span class="ox-t"${lineDir(a.note || verb)}>${alsoTasksChip(a)}${esc(a.note || verb)}${stallBadge(a.stall)}</span>
-    <span class="ox-stage">${pctCell(key, p, verb)}<span class="ox-bars">${barCell(p, 'run')}<span class="sl" dir="auto">${esc(p.step || verb)}</span></span></span>
+    <span class="ox-stage">${pctCell(key, p, verb)}<span class="ox-bars">${barCell(p, 'run')}<span class="sl" dir="auto"${stageTip(a, p.step || verb)}>${esc(p.step || verb)}</span></span></span>
     <span class="ox-who">${modelDot(a.model) || hostDot(a.host) || DASH}</span><span class="ox-end">${elapsedCell(a.startedAt, agentUsual(a, lastState?.timing, gates, a.sideOf ? 'side' : 'task'))}</span>
   </div>`;
 };
@@ -3280,12 +3287,13 @@ const opsRow = (r) => {
 };
 // Side work (agents with no TASK-N): a live agent shows its clock against the usual time of its role and model. A finished one stays
 // for a few minutes (the server keeps it): handing over its report (already a check), then handed over, then the row leaves. A failed or
-// stopped one says so in red. The phase is worked out here from endedAt, so it moves on time between server snapshots.
+// stopped one says so in red; a job whose end was seen without its result says that, in gray. The phase is worked out here from endedAt, so it moves on time between server snapshots.
 const isLiveLoose = (a) => a.live !== false && (a.status || 'working') === 'working';
 const loosePhase = (a, now = Date.now()) => {
   if (isLiveLoose(a)) return 'run';
   const age = now - Date.parse(a.endedAt || 0);
   if (!(age < (a.keepMs || 180000))) return 'gone';
+  if (isResultUnknown(a)) return 'ended';
   if (a.status === 'failed' || a.status === 'stopped') return a.status;
   return age < (a.reportMs || 60000) ? 'report' : 'handed';
 };
@@ -3294,7 +3302,9 @@ const shownLoose = (s) => (s?.pipeline?.loose || []).filter((a) => loosePhase(a)
 // One clock on the whole page: 24 hours, Western digits.
 const clock24 = (iso) => { const d = new Date(iso); return isNaN(d) ? '' : clockOf(d); };
 const LOOSE_TEXT = tx('loose.what');
-const LOOSE_LOOK = { run: ['run', 'run'], report: ['send', 'done'], handed: ['handed', 'done'], failed: ['fail', 'fail'], stopped: ['stop', 'fail'] };
+const LOOSE_LOOK = { run: ['run', 'run'], report: ['send', 'done'], handed: ['handed', 'done'], failed: ['fail', 'fail'], stopped: ['stop', 'fail'], ended: ['k-info', 'ended'] };
+// The text under a bar is often cut: that of a background job, running or ended by itself, is whole in its tooltip.
+const stageTip = (a, text) => (isBackgroundJob(a) ? ` title="${esc(text)}"` : '');
 const looseRow = (a) => {
   const phase = loosePhase(a);
   const [icon, seg] = LOOSE_LOOK[phase];
@@ -3304,11 +3314,12 @@ const looseRow = (a) => {
   const source = (now) => agentProgress(a, loosePhase(a, now), lastState?.timing, now, gates, 'side');
   progressSources.set(key, source);
   const p = source(Date.now());
-  const what = phase === 'run' ? `${tx('loose.title')}${role ? ` · ${role}` : ''}` : phase === 'report' ? tx('loose.handing') : LOOSE_TEXT[phase];
+  const phaseText = phase === 'ended' ? NO_RESULT[a.noResult] : LOOSE_TEXT[phase];
+  const what = phase === 'run' ? `${tx('loose.title')}${role ? ` · ${role}` : ''}` : phase === 'report' ? tx('loose.handing') : phaseText;
   return `<div class="ox-tr${phase === 'handed' ? ' ox-quiet' : ''}${phase === 'run' ? stallClass(a) : ''}" data-loose-phase="${phase}" data-key="${esc('loose:' + a.id)}" title="${esc(`${a.note || a.id}${clock24(a.startedAt) ? ` · ${tx('loose.started', { time: clock24(a.startedAt) })}` : ''}`)}">
-    ${stIcon(icon, LOOSE_TEXT[phase])}<span class="ox-c-id en">${a.ref ? esc(a.ref) : ''}</span>
+    ${stIcon(icon, phaseText)}<span class="ox-c-id en">${a.ref ? esc(a.ref) : ''}</span>
     <span class="ox-t"${lineDir(a.note || '')}>${a.note ? esc(a.note) : `<span class="en">${esc(a.id)}</span>`}${phase === 'run' ? stallBadge(a.stall) : ''}</span>
-    <span class="ox-stage">${pctCell(key, p, `${what} · ${LOOSE_TEXT[phase]}`)}<span class="ox-bars">${barCell(p, seg)}<span class="sl ${seg === 'fail' ? 'fail' : ''}" dir="auto">${esc(p.step || what)}</span></span></span>
+    <span class="ox-stage">${pctCell(key, p, phase === 'ended' ? what : `${what} · ${phaseText}`)}<span class="ox-bars">${barCell(p, seg)}<span class="sl ${seg === 'fail' ? 'fail' : ''}" dir="auto"${['run', 'ended'].includes(phase) ? stageTip(a, p.step || what) : ''}>${esc(p.step || what)}</span></span></span>
     <span class="ox-who">${modelDot(a.model) || hostDot(a.host) || DASH}</span><span class="ox-end">${time}</span>
   </div>`;
 };
@@ -3331,7 +3342,7 @@ const agentRow = (w) => {
   return `<div class="${w.taskId ? 'row ' : ''}ox-tr${stallClass(w)}"${w.taskId ? ` data-item="${esc(w.taskId)}" tabindex="0"` : ''} data-key="${esc('who:' + w.name)}" title="${esc(`${verb}${w.taskId ? ` ${w.taskId}` : ''}${w.note ? ` · ${w.note}` : ''}`)}">
     ${stIcon('run', WORKER_STATUS.working)}<span class="ox-c-id en">${esc(w.taskId || '')}</span>
     <span class="ox-t ids">${w.taskId ? `<span class="ox-id"><span class="en">${esc(w.taskId)}</span></span>` : ''}${alsoTasksChip(w)}<bdi${bdiDir(w.note || w.task?.title || verb)}>${esc(w.note || w.task?.title || verb)}</bdi>${stallBadge(w.stall)}</span>
-    <span class="ox-stage">${pctCell(key, p, verb)}<span class="ox-bars">${barCell(p, 'run')}<span class="sl" dir="auto">${esc(p.step || verb)}</span></span></span>
+    <span class="ox-stage">${pctCell(key, p, verb)}<span class="ox-bars">${barCell(p, 'run')}<span class="sl" dir="auto"${stageTip(w, p.step || verb)}>${esc(p.step || verb)}</span></span></span>
     <span class="ox-who">${modelDot(w.model) || hostDot(w.host) || DASH}</span><span class="ox-end">${elapsedCell(w.startedAt, agentUsual(w, lastState?.timing, gates))}</span>
   </div>`;
 };
@@ -3420,7 +3431,7 @@ const renderToday = (s) => {
   const run = (w) => {
     const st = DEPLOY_STATUS[w.status] || 'ok';
     const took = st === 'run' ? `<span class="num tk" data-since="${esc(w.startedAt)}"></span>` : num(fmtClock(Date.parse(w.lastActivity || w.startedAt) - Date.parse(w.startedAt)));
-    return `<div class="${w.taskId ? 'row ' : ''}ox-tr"${w.taskId ? ` data-item="${esc(w.taskId)}" tabindex="0"` : ''} data-key="${esc(`deploy:${w.name}:${w.status}`)}">${stIcon(st, WORKER_STATUS[w.status] || w.status)}<span class="en">${esc(w.name.slice(7))}</span><span class="ox-t ids">${w.taskId ? `<span class="ox-id"><span class="en">${esc(w.taskId)}</span></span>` : ''}<bdi class="m"${bdiDir(titleOf(w.taskId) || deployNote(w.note))}>${esc(titleOf(w.taskId) || deployNote(w.note))}</bdi></span><span class="ox-end m" title="${OPS.took}">${took}</span><span class="ox-end m" title="${esc(ago(w.startedAt))}">${num(clock24(w.startedAt) || '—')}</span></div>`;
+    return `<div class="${w.taskId ? 'row ' : ''}ox-tr"${w.taskId ? ` data-item="${esc(w.taskId)}" tabindex="0"` : ''} data-key="${esc(`deploy:${w.name}:${w.status}`)}">${agentStIcon(w, st)}<span class="en">${esc(w.name.slice(7))}</span><span class="ox-t ids">${w.taskId ? `<span class="ox-id"><span class="en">${esc(w.taskId)}</span></span>` : ''}<bdi class="m"${bdiDir(titleOf(w.taskId) || deployNote(w.note))}>${esc(titleOf(w.taskId) || deployNote(w.note))}${noResultNote(w)}</bdi></span><span class="ox-end m" title="${OPS.took}">${took}</span><span class="ox-end m" title="${esc(ago(w.startedAt))}">${num(clock24(w.startedAt) || '—')}</span></div>`;
   };
   setHtml('shipped', (dep.release ? `<div class="ox-kv"><span><span class="k">${OPS.release}</span><span class="en">${esc(dep.release)}</span></span>${dep.deployedAt ? `<span><span class="k">${OPS.deployedAt}</span>${num(clock24(dep.deployedAt))}${agoC(dep.deployedAt)}</span>` : ''}</div>` : '')
     + (runs.length ? `<div class="ox-dep">${runs.map(run).join('')}</div>` : '')
@@ -3691,9 +3702,11 @@ const sinceRow = (item, titles) => {
   const words = Object.hasOwn(tx('since.words'), item.role) ? tx('since.words')[item.role] : tx('since.words').other;
   const title = item.kind === 'gate' ? gateTitle(item.id) : item.kind === 'deploy' ? tx('since.deploy') : titles.get(item.task) || item.note || item.id;
   const id = item.kind === 'gate' && !item.task ? item.id : item.kind === 'deploy' ? item.note : item.task;
+  const isUnknown = isResultUnknown({ status: item.result, noResult: item.noResult });
+  const word = isUnknown ? NO_RESULT[item.noResult] : words[item.result] || '';
   const took = item.ms === null ? '' : ` · <span class="num">${fmtClock(item.ms)}</span>`;
   const opens = item.task && titles.has(item.task);
-  return `<div class="${opens ? 'row ' : ''}ox-tr"${opens ? ` data-item="${esc(item.task)}" tabindex="0"` : ''} data-key="${esc(`since:${item.kind}:${item.id}`)}" title="${esc(item.note || title)}">${stIcon(SINCE_ICON[item.result] || 'ok', words[item.result] || '')}<span class="since-t"><span class="since-n">${id ? `<span class="en">${esc(id)}</span>` : ''}<span class="since-name" dir="${item.kind === 'gate' || item.kind === 'deploy' ? 'auto' : textDir(title)}">${esc(title)}</span></span><small>${esc(words[item.result] || '')}${took}</small></span>${num(clock24(item.endedAt || item.at), 'm')}</div>`;
+  return `<div class="${opens ? 'row ' : ''}ox-tr"${opens ? ` data-item="${esc(item.task)}" tabindex="0"` : ''} data-key="${esc(`since:${item.kind}:${item.id}`)}" title="${esc(item.note || title)}">${stIcon(isUnknown ? 'k-info' : SINCE_ICON[item.result] || 'ok', word)}<span class="since-t"><span class="since-n">${id ? `<span class="en">${esc(id)}</span>` : ''}<span class="since-name" dir="${item.kind === 'gate' || item.kind === 'deploy' ? 'auto' : textDir(title)}">${esc(title)}</span></span><small>${esc(word)}${took}</small></span>${num(clock24(item.endedAt || item.at), 'm')}</div>`;
 };
 const paintSinceFold = () => {
   $('since-sec').classList.toggle('folded', !sinceOpen);
@@ -3776,7 +3789,7 @@ const renderRecentAgents = (s) => {
   setHtml('recent', all.length ? `<div class="ox-agents" role="table"><div class="ox-th" role="row"><span></span>${AGENTS_HEAD.map((label, i) => `<span${i > 2 ? ' class="ox-end"' : ''}>${label}</span>`).join('')}</div>${all.slice(0, WIDE_WALL() ? RECENT_AGENTS_WALL : RECENT_AGENTS).map((w) => {
     const st = w.active ? 'run' : AGENT_ST[w.status] || 'wait';
     const took = st === 'run' ? `<span class="num tk" data-since="${esc(w.startedAt)}"></span>` : num(fmtClock(Date.parse(w.lastActivity || w.startedAt) - Date.parse(w.startedAt)), 'm');
-    return `<div class="${w.taskId ? 'row ' : ''}ox-tr"${w.taskId ? ` data-item="${esc(w.taskId)}" tabindex="0"` : ''} title="${esc(w.name)}">${stIcon(st, WORKER_STATUS[w.status] || w.status)}<span class="ox-t"${lineDir(w.note || w.task?.title || w.name)}>${esc(w.note || w.task?.title || w.name)}</span><span class="en">${esc(w.taskId || '')}</span><span>${modelBadge(w.model) || hostDot(w.host) || DASH}</span><span class="ox-end">${took}</span><span class="ox-end m">${num(clock24(w.startedAt) || '—')}</span></div>`;
+    return `<div class="${w.taskId ? 'row ' : ''}ox-tr"${w.taskId ? ` data-item="${esc(w.taskId)}" tabindex="0"` : ''} title="${esc(w.name)}">${agentStIcon(w, st)}<span class="ox-t"${lineDir(w.note || w.task?.title || w.name)}>${esc(w.note || w.task?.title || w.name)}${isResultUnknown(w) ? `<span class="m">${noResultNote(w)}</span>` : ''}</span><span class="en">${esc(w.taskId || '')}</span><span>${modelBadge(w.model) || hostDot(w.host) || DASH}</span><span class="ox-end">${took}</span><span class="ox-end m">${num(clock24(w.startedAt) || '—')}</span></div>`;
   }).join('')}</div>` : `<div class="empty">${tx('ops.recentEmpty')}</div>`);
 };
 // The latest changes: the top of the feed, one line each (the clock, the kind, the text); a click opens the whole text. The Feed tab has all of it.

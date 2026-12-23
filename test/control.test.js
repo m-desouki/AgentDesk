@@ -9,9 +9,9 @@ const path = require('path');
 const { spawn, spawnSync } = require('child_process');
 const { makeProject, runScript, tmpDir, readJson, waitFor, projectEnv, quietPort, PLUGIN_DIR, aloneDir } = require('./helpers');
 const { inspectPids } = require('../plugin/monitor/lib/file-lock');
+const { pidAlive: alive } = require('../plugin/monitor/lib/pid-alive');
 
 const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
-const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const psWorks = inspectPids([process.pid]).size > 0;
 
 test('a stale pid file that now names an unrelated program: status says not running, stop kills nothing, start starts a janitor', { skip: !psWorks && 'ps is blocked here (sandbox)' }, async () => {
@@ -204,7 +204,7 @@ test('restart looks at both logs before it stops anything: a refused log leaves 
       require('child_process').execFileSync('mkfifo', [log]);
       const refused = runScript(project, 'control.js', ['restart']);
       assert.equal(refused.status, 1, refused.stdout);
-      assert.ok(refused.stderr.includes(`not restarted: ${log} is not a plain file`), refused.stderr);
+      assert.ok(refused.stderr.includes(`not restarted: "${log}" is not a plain file`), refused.stderr);
       assert.match(refused.stderr, /Nothing was stopped/);
       assert.deepEqual(running.map(alive), [true, true], name);
       fs.rmSync(log);

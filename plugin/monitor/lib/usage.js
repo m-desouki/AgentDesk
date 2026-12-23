@@ -3,8 +3,8 @@
 // Source: hooks/record-tokens.mjs, which Claude Code calls with the token counts of every answer, of the main session and of its
 // agents. No session transcript is opened, here or anywhere in the plugin.
 //
-// What is kept (usage.json in the project's state folder): counts per model per day, and the ids of the last answers counted. Never any
-// prompt or answer text.
+// What is kept (usage.json in the project's state folder): counts per model per day, the ids of the last answers counted, and the
+// Claude Code versions that sent counts. Never any prompt or answer text.
 //
 // Totals an older version counted from the transcripts stay: both add to the same `days`. After an update the server of the old version
 // may still run and read transcripts every minute, the ones of new sessions too. So while its last read (`scannedAt`, which nothing else
@@ -12,6 +12,7 @@
 const fs = require('fs');
 const { PRICES_CHECKED_ON, priceFor } = require('./prices');
 const path = require('path');
+const { inQuotes, named } = require('./plain-name');
 const { reportCorrupt, updateJson } = require('./safe-write');
 const { readPlainFile } = require('./project-file');
 const { isRefused, readStateJson } = require('./state-file');
@@ -21,6 +22,8 @@ const SEEN_NAME = 'usage-seen.txt'; // of the versions that read transcripts
 const INDEX_VERSION = 1;
 const RECENT_IDS = 2500; // more than twice what the module can hold back and send again (MAX_WAITING in hooks/record-tokens.mjs)
 const MAX_COUNT = 1e12;
+const KEPT_VERSIONS = 10;
+const VERSION = /^\d+\.\d+\.\d+$/;
 const DAY_MS = 24 * 3600 * 1000;
 const BROKEN = 'usage.json could not be read';
 const OLD_SERVER_MS = 3 * 60 * 1000; // it read once a minute
@@ -50,7 +53,7 @@ const emptyCounts = () => ({ input: 0, output: 0, cacheWrite: 0, cacheRead: 0, m
 const addCounts = (into, from) => { for (const key of COUNTERS) into[key] = tokenCount(into[key]) + tokenCount(from[key]); return into; };
 
 const timeOf = (iso) => Date.parse(iso) || 0;
-const emptyIndex = () => ({ version: INDEX_VERSION, activatedAt: '', activatedFrom: '', scannedAt: '', recordedAt: '', recent: [], pending: [], days: {} });
+const emptyIndex = () => ({ version: INDEX_VERSION, activatedAt: '', activatedFrom: '', scannedAt: '', recordedAt: '', recent: [], pending: [], countedBy: [], days: {} });
 const indexFile = (stateDir) => path.join(stateDir, INDEX_NAME);
 const listOr = (value) => (Array.isArray(value) ? value : []);
 const isPlain = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -62,6 +65,7 @@ const knownIndex = (index) => {
   const isTime = (value) => typeof value === 'string' && timeOf(value) <= Date.now() + DAY_MS; // a later scannedAt would hold back every answer
   return {
     ...emptyIndex(), ...index, days: index.days ?? {}, recent: listOr(index.recent).filter((id) => typeof id === 'string'), pending: listOr(index.pending).filter(isPending),
+    countedBy: listOr(index.countedBy).filter((version) => typeof version === 'string' && VERSION.test(version)).slice(-KEPT_VERSIONS),
     scannedAt: isTime(index.scannedAt) ? index.scannedAt : '', recordedAt: isTime(index.recordedAt) ? index.recordedAt : '',
   };
 };
@@ -108,7 +112,7 @@ const updateIndex = (config, now, change) => {
   return updateJson(file, (current) => change(knownIndex(current) || instead()), () => (fs.existsSync(file) ? startAgain() : emptyIndex()), { onCorrupt: 'reset', waitMs: LOCK_WAIT_MS });
 };
 // For the owner: what a broken file cost. '' when nothing was lost.
-const lostNote = ({ activatedAt, activatedFrom }) => (activatedFrom === BROKEN ? `${BROKEN}: the counts before ${activatedAt ? activatedAt.slice(0, 16).replace('T', ' ') + ' UTC' : 'now'} are lost` : '');
+const lostNote = ({ activatedAt, activatedFrom }) => (activatedFrom === BROKEN ? `${BROKEN}: the counts before ${activatedAt ? named(activatedAt.slice(0, 16)).replace('T', ' ') + ' UTC' : 'now'} are lost` : '');
 const withActivation = (index, config, now) => {
   if (index.activatedAt) return index;
   const { at, source } = detectActivation(config, now);
@@ -116,7 +120,7 @@ const withActivation = (index, config, now) => {
 };
 
 // Adds answers to the project's totals, each id once. Returns the index.
-const recordUsage = (config, answers, { now = Date.now() } = {}) => {
+const recordUsage = (config, answers, { now = Date.now(), version = '' } = {}) => {
   const found = (Array.isArray(answers) ? answers : []).map((answer) => readAnswer(answer, now)).filter(Boolean);
   if (!found.length) return readIndex(config.stateDir);
   return updateIndex(config, now, (before) => {
@@ -127,7 +131,8 @@ const recordUsage = (config, answers, { now = Date.now() } = {}) => {
     const open = [...index.pending, ...fresh].filter((answer) => !isInOldTotals(index, answer));
     const waits = (answer) => oldServerRuns && now - answer.at < OLD_SERVER_MS;
     for (const answer of open) if (!waits(answer)) addAnswer(index.days, answer);
-    return { ...index, recordedAt: new Date(now).toISOString(), pending: open.filter(waits), recent: [...index.recent, ...fresh.map(({ id }) => id)].slice(-RECENT_IDS) };
+    const countedBy = version && !index.countedBy.includes(version) ? [...index.countedBy, version].slice(-KEPT_VERSIONS) : index.countedBy;
+    return { ...index, countedBy, recordedAt: new Date(now).toISOString(), pending: open.filter(waits), recent: [...index.recent, ...fresh.map(({ id }) => id)].slice(-RECENT_IDS) };
   });
 };
 
@@ -209,10 +214,10 @@ const COLUMNS = [['input', 'input'], ['output', 'output'], ['cacheWrite', 'cache
 const formatNumber = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 
 const formatUsage = (summary, projectName = '') => {
-  const lines = [`token usage${projectName ? ` for ${projectName}` : ''}, counted since ${summary.activatedAt || '(not activated)'}${summary.activatedFrom ? ` (${summary.activatedFrom})` : ''}`];
+  const lines = [`token usage${projectName ? ` for ${named(projectName, 80)}` : ''}, counted since ${summary.activatedAt ? named(summary.activatedAt) : '(not activated)'}${summary.activatedFrom ? ` (${inQuotes(summary.activatedFrom, 120)})` : ''}`];
   if (!summary.models.length) return `${lines[0]}\nno usage recorded yet`;
   for (const [period, label] of PERIODS) {
-    const rows = [...summary.models.filter((row) => row[period].total > 0).map((row) => [row.model, row[period]]), ['all models', summary.totals[period]]];
+    const rows = [...summary.models.filter((row) => row[period].total > 0).map((row) => [MODEL_NAME.test(row.model) ? row.model : inQuotes(row.model, 80), row[period]]), ['all models', summary.totals[period]]];
     const table = [['model', ...COLUMNS.map(([, title]) => title), ...(summary.hasCost ? ['est. cost'] : [])],
       ...rows.map(([name, counts]) => [name, ...COLUMNS.map(([key]) => formatNumber(counts[key])), ...(summary.hasCost ? [counts.costUsd === undefined ? '-' : `$${counts.costUsd.toFixed(2)}${counts.costPartial ? '+' : ''}`] : [])])];
     const widths = table[0].map((_, column) => Math.max(...table.map((row) => row[column].length)));

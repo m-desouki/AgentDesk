@@ -17,17 +17,17 @@ const emitted = (lines, options = {}) => {
 test('GE1: a node --test failure line is an event at once, with the file and line from the test sources', () => {
   const locate = (name) => (name === 'adds two' ? 'math.test.js:12' : '');
   const out = emitted(['✔ fine (1.2ms)', '✖ adds two (3.4ms)', '✔ later (1ms)'], { locate });
-  assert.deepEqual(out, ['GATE-FAIL full math.test.js:12 adds two']);
+  assert.deepEqual(out, ['GATE-FAIL full math.test.js:12 "adds two"']);
 });
 
 test('GE2: a failure the closing list repeats is reported once; an unknown location says so', () => {
   const out = emitted(['✖ a (1ms)', 'ℹ tests 2', '✖ failing tests:', 'test at x.test.js:3:1', '✖ a (1ms)', '✖ b (2ms)']);
-  assert.deepEqual(out, ['GATE-FAIL full unknown:0 a', 'GATE-STEP summary', 'GATE-FAIL full unknown:0 b']);
+  assert.deepEqual(out, ['GATE-FAIL full unknown:0 "a"', 'GATE-STEP summary', 'GATE-FAIL full unknown:0 "b"']);
 });
 
 test('GE3: TAP not ok lines count, skip and todo do not; Vitest and pytest failure lines carry their file', () => {
   const out = emitted(['ok 1 - fine', 'not ok 2 - broken', 'not ok 3 - later # SKIP no', ' FAIL  src/a.test.ts > suite > name', 'FAILED tests/test_a.py::test_x - assert 1 == 2']);
-  assert.deepEqual(out, ['GATE-FAIL full unknown:0 broken', 'GATE-FAIL full src/a.test.ts:0 suite > name', 'GATE-FAIL full tests/test_a.py:0 test_x']);
+  assert.deepEqual(out, ['GATE-FAIL full unknown:0 "broken"', 'GATE-FAIL full src/a.test.ts:0 "suite > name"', 'GATE-FAIL full tests/test_a.py:0 "test_x"']);
 });
 
 test('GE4: milestones are said once and the splitter keeps a partial line for the next chunk', () => {
@@ -37,7 +37,7 @@ test('GE4: milestones are said once and the splitter keeps a partial line for th
   splitter.write('Biome lint (x) passed\nBiome lint (y) passed\n✖ sp');
   splitter.write('lit name (1ms)\n');
   splitter.flush();
-  assert.deepEqual(out, ['GATE-STEP lint-passed', 'GATE-FAIL fast unknown:0 split name']);
+  assert.deepEqual(out, ['GATE-STEP lint-passed', 'GATE-FAIL fast unknown:0 "split name"']);
 });
 
 test('GE5: titleIndex maps a test title to its file and line', () => {
@@ -63,7 +63,7 @@ test('GE6: a gate prints its event lines with the normal output, and GATE-DONE i
   assert.equal(res.status, 1);
   assert.match(res.stdout, /MAIN: gate lane: full/);
   const events = eventLines(res.stdout);
-  assert.deepEqual(events.slice(0, 3), ['GATE-STEP started full lane', 'GATE-STEP lint-passed', 'GATE-FAIL full t.test.js:1 breaks']);
+  assert.deepEqual(events.slice(0, 3), ['GATE-STEP started full lane', 'GATE-STEP lint-passed', 'GATE-FAIL full t.test.js:1 "breaks"']);
   assert.match(events[events.length - 1], /^GATE-DONE failed \d+\.\d$/);
 });
 
@@ -72,7 +72,7 @@ test('GE7: --events-only leaves nothing but GATE- lines on stdout; the normal ou
   const res = runScript(project, 'verify.js', ['MAIN', '--events-only'], { env: GATE_ENV });
   assert.equal(res.status, 1);
   assert.ok(res.stdout.trim().split('\n').every((line) => /^GATE-/.test(line)), res.stdout);
-  assert.match(res.stdout, /GATE-FAIL full t\.test\.js:1 breaks/);
+  assert.match(res.stdout, /GATE-FAIL full t\.test\.js:1 "breaks"/);
   assert.match(res.stderr, /MAIN: gate lane: full/);
 });
 

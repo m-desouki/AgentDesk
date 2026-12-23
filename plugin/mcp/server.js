@@ -9,7 +9,8 @@ const path = require('path');
 const { isRefused, readStateJson, readStateText } = require('../monitor/lib/state-file');
 const readline = require('readline');
 const { spawnSync } = require('child_process');
-const { loadConfig, bindingHint, MonitorConfigError } = require('../monitor/lib/config');
+const { loadConfig, MonitorConfigError } = require('../monitor/lib/config');
+const { configErrorText } = require('../monitor/lib/config-broken');
 const { sessionOfServer } = require('../monitor/lib/session-binding');
 const { latestRequests, splitOpenRequests } = require('../monitor/lib/open-requests');
 // The node binary for child scripts: process.execPath disappears when Homebrew upgrades Node under a long-running process.
@@ -32,7 +33,7 @@ const toolErrorOf = (error) => (isRefused(error) ? new ToolError(error.message) 
 
 const projectConfig = () => {
   try { return loadConfig({ cwd: PROJECT_DIR, env: process.env, session: sessionOfServer() }); } // asked each time: a binding can change while this runs
-  catch (e) { if (e instanceof MonitorConfigError) throw new ToolError(`${e.message}${bindingHint(e)}`); throw e; }
+  catch (e) { if (e instanceof MonitorConfigError) throw new ToolError(configErrorText(e)); throw e; }
 };
 
 const runScript = (script, args) => {
@@ -185,11 +186,11 @@ const TOOLS = [
     name: 'monitor_progress',
     title: 'Report progress',
     annotations: { ...CHANGES, idempotentHint: true },
-    description: 'Records how far an agent is (0-100) and what it is doing now; its row on the monitor then shows that instead of an estimate. Applies when an agent reaches a milestone of its own work. The row is found by row (the row key at the end of its prompt: "AgentDesk row key: r-..."), or by one of id, agentId, task (the one working agent of that TASK-n; a row whose first task it is wins over rows that have it as a further task) or match (words of the row note). row wins over task and match. When several rows fit, nothing is written and the error lists them with their keys. It also sets the run\'s expected time (expectedMinutes), with or without progress, and the task it waits on once its own work is finished (waitingOn; with task, the task\'s newest row, finished or not).',
+    description: 'Records how far an agent is (0-100) and what it is doing now; its row on the monitor then shows that instead of an estimate. Applies when an agent reaches a milestone of its own work. The row is found by row (the row key the plugin gave it: "AgentDesk row key: r-..."), or by one of id, agentId, task (the one working agent of that TASK-n; a row whose first task it is wins over rows that have it as a further task) or match (words of the row note). row wins over task and match. When several rows fit, nothing is written and the error lists them with their keys. It also sets the run\'s expected time (expectedMinutes), with or without progress, and the task it waits on once its own work is finished (waitingOn; with task, the task\'s newest row, finished or not).',
     inputSchema: {
       type: 'object',
       properties: {
-        row: text('The row key the plugin added to the end of the agent\'s prompt ("AgentDesk row key: r-..."); wins over task and match'),
+        row: text('The row key the plugin gave the agent, at the end of its prompt or at its start ("AgentDesk row key: r-..."); wins over task and match'),
         id: text('The monitor row id'), agentId: text('Or the harness agent id returned by the Agent tool'), task: text('Or TASK-n: its one working agent'), match: text('Or words of the working row\'s note'),
         progress: { type: 'integer', minimum: 0, maximum: 100, description: 'Percent done: of the agent\'s own job, or of the stage it runs for a task' }, step: text('What it is doing now, at most 80 characters, in the project language'),
         expectedMinutes: EXPECTED_MINUTES, waitingOn: WAITING_ON,
@@ -207,16 +208,21 @@ const TOOLS = [
     name: 'monitor_review_verdict',
     title: 'Record a review verdict',
     annotations: CHANGES,
-    description: 'Records a reviewer\'s verdict on its monitor row: pass, or changes when it asked for fixes (the task then goes back to the build step as a fix). Applies when a review has ended. The row is found by one of id, agentId, task (its newest reviewer row) or match (words of the row note).',
+    description: 'Records a reviewer\'s verdict on its monitor row: pass, or changes when it asked for fixes (the task then goes back to the build step as a fix). Applies when a review has ended. The row is found by row (the row key the plugin gave the reviewer), or by one of id, agentId, task (the reviewer of its latest round that has no verdict yet) or match (words of the row note). row wins over task and match, and a row that no record has is refused. When several reviewers could be meant, nothing is written and the error lists their rows with their keys.',
     inputSchema: {
       type: 'object',
       properties: {
-        id: text('The monitor row id'), agentId: text('Or the harness agent id returned by the Agent tool'), task: text('Or TASK-n: its newest reviewer'), match: text('Or words of the reviewer row\'s note'),
+        row: text('The row key of the reviewer ("AgentDesk row key: r-..."); wins over task and match'),
+        id: text('The monitor row id'), agentId: text('Or the harness agent id returned by the Agent tool'), task: text('Or TASK-n: the reviewer of its latest round'), match: text('Or words of the reviewer row\'s note'),
         verdict: { type: 'string', enum: ['pass', 'changes'] },
       },
       required: ['verdict'],
     },
-    run: (input) => runScript('agent.js', [...(input.id ? [input.id] : input.agentId ? ['--agent', input.agentId] : input.task ? ['--task', input.task] : ['--match', input.match || '']), '--verdict', input.verdict]),
+    run: (input) => {
+      const fallback = input.agentId ? ['--agent', input.agentId] : input.task ? ['--task', input.task] : input.match ? ['--match', input.match] : [];
+      const selector = input.row ? ['--row', input.row, ...fallback] : input.id ? [input.id] : fallback.length ? fallback : ['--match', ''];
+      return runScript('agent.js', [...selector, '--verdict', input.verdict]);
+    },
   },
   {
     name: 'monitor_decision_create',

@@ -22,6 +22,8 @@ const { isStaleRequest } = require('./lib/open-requests');
 const { settledByOwner, suggestionSettled, askedByDecision, ownerWaiting } = require('./lib/owner-wait');
 const { spentCheck, deferredIds } = require('./lib/card-visibility');
 const { plainCommand } = require('./lib/plain-command');
+const { shownPath } = require('./lib/cli-command');
+const { named } = require('./lib/plain-name');
 const { drawnTaskIds, remainingTasks } = require('./lib/remaining');
 const { isClosedStatus, decisionStatus, decisionFacts, decisionFile, decisionFiles, appliedClicks, isApplied, rememberApplied, answeredStatus, answerArgs, isRefusedStatus, plainAnswerArgs } = require('./lib/decisions');
 const { archiveOldChecks, archiveDoneUserActions, compressOldLogs } = require('./lib/archive-state');
@@ -37,6 +39,7 @@ const { liveGateHolders } = require('./lib/gate-lock');
 const { parsePs, classify, PS_COLUMNS } = require('./lib/janitor-rules');
 const { archiveAgents, archivedCount } = require('./lib/archive-agents');
 const { closeEndedAgents, endReasonOf } = require('./lib/ended-agents');
+const { sweepJobs, resultGoesTo } = require('./lib/background-jobs');
 const { refreshActivity, beatOf, closedByMonitor, lastActivityMs } = require('./lib/agent-activity');
 const { pruneBeats } = require('./lib/agent-beat');
 const { pruneAsked } = require('./lib/asked-question');
@@ -930,6 +933,8 @@ const stillWorksAfterMerge = (a, now = Date.now()) => !!a.waitingBackground || n
 // parked for days (waiting on testers) or left after its last agent read as running work. A wait the coordinator said (waitingOn on
 // the task's newest agent row) keeps the row: it is not idle, it waits until that task is Done.
 const PIPE_IDLE_MS = 6 * 60 * 60 * 1000;
+// A job that ended while its result is not known here: who gets it, for the page's own words.
+const unknownResult = (a) => (resultGoesTo(a) ? { noResult: resultGoesTo(a) } : {});
 // What an agent reported about its own progress: a whole number 0-100 and a short line; anything else in the file is left out.
 // expectedMs: the time the coordinator set for this run, whole minutes from 1 to 360 (any other value is dropped).
 // waitingOn: the task the coordinator said this run's task waits on (a TASK-n; anything else, "none" included, is dropped).
@@ -990,7 +995,7 @@ const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees 
   const mainStale = !!(main && main.commit && headShort && String(main.commit).slice(0, 7) !== headShort);
   // progress / step: what the agent itself reported (agent.js --progress, the monitor_progress tool); absent when it reported nothing
   // alsoTasks: the agent's tasks beside the one whose row this is
-  const agentView = (a, rowId) => (a ? { id: a.id, role: a.role, ...(tasksOf(a).some((id) => id !== rowId && TASK_ID.test(id)) ? { alsoTasks: tasksOf(a).filter((id) => id !== rowId && TASK_ID.test(id)) } : {}), ...(a.sideOf ? { sideOf: a.sideOf } : {}), model: a.model || '', ...(jobHost(a, config.remoteHosts) ? { host: jobHost(a, config.remoteHosts) } : {}), note: a.note || '', startedAt: a.startedAt || '', ...(stallOf(a) ? { stall: stallOf(a) } : {}), ...reportedProgress(a) } : null);
+  const agentView = (a, rowId) => (a ? { id: a.id, role: a.role, ...(tasksOf(a).some((id) => id !== rowId && TASK_ID.test(id)) ? { alsoTasks: tasksOf(a).filter((id) => id !== rowId && TASK_ID.test(id)) } : {}), ...(a.sideOf ? { sideOf: a.sideOf } : {}), model: a.model || '', ...(jobHost(a, config.remoteHosts) ? { host: jobHost(a, config.remoteHosts) } : {}), note: a.note || '', startedAt: a.startedAt || '', ...(stallOf(a) ? { stall: stallOf(a) } : {}), ...unknownResult(a), ...reportedProgress(a) } : null);
   const rows = [];
   const unclosed = new Set(); // merged by hand, status not updated, and nothing of it was run through AgentDesk
   for (const id of ids) {
@@ -1140,13 +1145,18 @@ const runEndedAgentsSweep = async () => {
   try { refreshActivity({ stateDir: STATE_DIR }); } catch (e) { console.error('agent activity sweep failed', e && e.message); }
   try {
     const closed = closeEndedAgents({ stateDir: STATE_DIR, awakeSince });
-    if (closed.length) console.error(`${new Date().toISOString()} closed agent rows that ended without a word: ${closed.join(', ')}`);
+    if (closed.length) console.error(`${new Date().toISOString()} closed agent rows that ended without a word: ${closed.map((id) => named(id)).join(', ')}`);
     pruneAsked(STATE_DIR, { root: config.root });
     let rows = null; // null: the file is missing or cannot be read, so nothing is known of any agent
     try { rows = Object.values(readStateJson(path.join(STATE_DIR, 'agents.json'))); } catch { /* the next sweep looks again */ }
     if (rows) pruneBeats(STATE_DIR, (agentId) => rows.some((row) => row && row.agentId === agentId && (row.status === 'working' || (closedByMonitor(row) && sweptAt - Date.parse(row.endedAt) < REOPEN_WITHIN_MS))), { root: config.root });
   } catch (e) { console.error('ended-agents sweep failed', e && e.message); }
   // a replay instance shows another folder and must never post into the real feed
+  // before the silence notices: a job that ended needs none, and neither does one that runs and says nothing
+  if (!process.env.MONITOR_STATE_DIR && !process.env.MONITOR_REPLAY) try {
+    const ended = await sweepJobs(config);
+    if (ended.length) console.error(`${new Date().toISOString()} closed background job rows whose shell has ended: ${ended.map((id) => named(id)).join(', ')}`);
+  } catch (e) { console.error('background jobs sweep failed', e && e.message); }
   if (!process.env.MONITOR_STATE_DIR && !process.env.MONITOR_REPLAY) try {
     const now = Date.now();
     // Done tasks are read here, not taken from the state build: the first sweep after a restart runs before any state exists.
@@ -1178,8 +1188,9 @@ const usagePrices = () => {
 const readUsage = () => {
   if (!config.usage.enabled) return null;
   try {
-    const tooOld = tooOldForTokens(STATE_DIR);
-    return { ...summarizeUsage(usageIndexOf(readJson(path.join(STATE_DIR, USAGE_FILE))), { prices: usagePrices() }), ...(tooOld ? { tooOld } : {}) };
+    const index = usageIndexOf(readJson(path.join(STATE_DIR, USAGE_FILE)));
+    const tooOld = tooOldForTokens(STATE_DIR, index.countedBy);
+    return { ...summarizeUsage(index, { prices: usagePrices() }), ...(tooOld ? { tooOld } : {}) };
   }
   catch (e) { console.error('usage summary failed', e && e.message); return null; }
 };
@@ -1345,6 +1356,7 @@ const collectState = async () => {
       status: taskFinished ? 'done' : silent ? 'silent' : a.status,
       note: a.note || '',
       ...(!taskFinished && stallOf(a) ? { stall: stallOf(a) } : {}),
+      ...unknownResult(a),
       ...reportedProgress(a),
       ...(a.verdict ? { verdict: a.verdict } : {}),
       // the coordinator said its task waits on nothing: the scheduler then leaves the backlog dependencies aside
@@ -2378,7 +2390,7 @@ http.createServer((req, res) => {
   try { Promise.resolve(route(req, res)).catch((e) => { console.error('request failed', e && e.message); if (!res.headersSent) sendJson(res, 500, { error: 'internal error' }); }); }
   catch (e) { console.error('request failed', e && e.message); if (!res.headersSent) sendJson(res, 500, { error: 'internal error' }); }
 }).listen(PORT, '127.0.0.1', () => {
-  console.log(`monitor for ${config.name} on http://127.0.0.1:${PORT} (state: ${STATE_DIR})`);
+  console.log(`monitor for ${named(config.name, 80)} on http://127.0.0.1:${PORT} (state: ${shownPath(STATE_DIR)})`);
   refreshMachine().then(() => rebuild()).then(scheduleSafety).then(sweepCopies).then(sweepWorktrees);
   setInterval(refreshMachine, MACHINE_REFRESH_MS).unref?.();
   ensureWatchers();
