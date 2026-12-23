@@ -24,7 +24,8 @@ test('macOS and Linux run every test file; Windows leaves out the listed ones on
   assert.ok(run.includes('brand-new.test.js'));
 });
 
-// A folder with the script and two test files of its own; the platform is set before the script starts.
+// A folder with the script and two test files of its own; the platform is set before the script starts. Each inner test writes its name
+// when it runs (`ran`): what is printed about a test that is left out differs between Node versions.
 const runScriptAs = (t, platform, args = []) => {
   const root = tmpDir('test-script-');
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -33,33 +34,34 @@ const runScriptAs = (t, platform, args = []) => {
   const write = (name, text) => fs.writeFileSync(path.join(root, name), text);
   write('platform.js', `Object.defineProperty(process, 'platform', { value: '${platform}' });`);
   write('test/windows-skips.json', JSON.stringify({ 'fails.test.js': 'needs ps' }));
-  write('test/fails.test.js', "require('node:test')('this one fails', () => { throw new Error('no'); });");
-  write('test/passes.test.js', "const test = require('node:test'); test('config is ' + process.env.MONITOR_CONFIG, () => {}); test('second', () => {});");
+  write('note.js', "module.exports = (name) => require('fs').appendFileSync(require('path').join(__dirname, 'ran.txt'), name + '\\n');");
+  write('test/fails.test.js', "require('node:test')('this one fails', () => { require('../note')('fails'); throw new Error('no'); });");
+  write('test/passes.test.js', "const test = require('node:test'), note = require('../note'); test('first', () => note('config is ' + process.env.MONITOR_CONFIG)); test('second', () => note('second'));");
   const env = { ...process.env, MONITOR_CONFIG: 'of-the-shell' };
   delete env.NODE_TEST_CONTEXT; // set by the run this test is part of; with it the inner run would report to that one
   const out = spawnSync(process.execPath, ['--require', path.join(root, 'platform.js'), path.join(root, 'scripts', 'test.js'), '--test-reporter=tap', ...args], { cwd: root, env, encoding: 'utf8', timeout: 60000 });
-  return { status: out.status, stdout: out.stdout, stderr: out.stderr };
+  const ran = path.join(root, 'ran.txt');
+  return { status: out.status, stdout: out.stdout, stderr: out.stderr, ran: fs.existsSync(ran) ? fs.readFileSync(ran, 'utf8').trim().split('\n').sort() : [] };
 };
 
+const CONFIG_LINE = 'config is test/fixture-project/.claude/monitor.json';
+
 test('on Windows a listed file is named with its reason and not run', (t) => {
-  const { status, stdout, stderr } = runScriptAs(t, 'win32');
+  const { status, stdout, stderr, ran } = runScriptAs(t, 'win32');
   assert.equal(status, 0, stdout + stderr);
   assert.match(stdout, /^skipped on Windows: fails\.test\.js \(needs ps\)\r?\n1 of 2 test files skipped on Windows, 1 run\r?\n/);
-  assert.match(stdout, /^# tests 2\r?$/m);
-  assert.match(stdout, /ok \d+ - config is test\/fixture-project\/\.claude\/monitor\.json/);
+  assert.deepEqual(ran, [CONFIG_LINE, 'second']);
 });
 
 test('elsewhere the list changes nothing: every file runs, and a failure is the exit code', (t) => {
-  const { status, stdout } = runScriptAs(t, 'linux');
+  const { status, stdout, ran } = runScriptAs(t, 'linux');
   assert.equal(status, 1);
   assert.doesNotMatch(stdout, /skipped on Windows/);
-  assert.match(stdout, /^# tests 3\r?$/m);
-  assert.match(stdout, /^# fail 1\r?$/m);
+  assert.deepEqual(ran, [CONFIG_LINE, 'fails', 'second']);
 });
 
 test('arguments reach node --test', (t) => {
-  const { status, stdout, stderr } = runScriptAs(t, 'linux', ['--test-name-pattern', 'second']);
+  const { status, stdout, stderr, ran } = runScriptAs(t, 'linux', ['--test-name-pattern', 'second']);
   assert.equal(status, 0, stdout + stderr);
-  assert.match(stdout, /ok \d+ - second/);
-  assert.doesNotMatch(stdout, /this one fails|config is/);
+  assert.deepEqual(ran, ['second'], 'the test the pattern names, and no other');
 });
