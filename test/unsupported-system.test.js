@@ -12,7 +12,7 @@ const { PLUGIN_DIR, tmpDir } = require('./helpers');
 const REPO = path.join(__dirname, '..');
 const allHooks = ['hooks.json', 'interrupt.json'].flatMap((name) => Object.entries(JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'hooks', name), 'utf8')).hooks))
   .flatMap(([event, entries]) => entries.flatMap(({ matcher = '', hooks }) => hooks.map((hook) => ({ event, matcher, ...hook }))));
-const nameOf = ({ event, matcher, command }) => `${event} ${matcher || 'all'} ${command.replace(/.*\/hooks\//, '').replace('"', '')}`;
+const nameOf = ({ event, matcher, command }) => `${event} ${matcher || 'all'} ${command.replace(/.*\/hooks\//, '').replace(/"/g, '')}`;
 // The documented rule for a system without Git Bash.
 const BLOCKING_EVENTS = ['PreToolUse', 'PermissionRequest', 'PreSkillShellCommand'];
 const isRefused = ({ event, args, onFailure }, status) => status === 2 || (status !== 0 && BLOCKING_EVENTS.includes(event) && !args && onFailure !== 'continue');

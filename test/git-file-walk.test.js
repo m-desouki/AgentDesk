@@ -47,13 +47,13 @@ for (const [what, make] of Object.entries(PLACES)) {
 
   test(`node, ${what}: the searches end, and find nothing`, (t) => {
     const cwd = place(t, make);
-    const code = `const lib = (name) => require(${JSON.stringify(path.join(MONITOR_DIR, 'lib'))} + '/' + name);
+    const code = `const lib = (name) => require(process.env.LIB_DIR + '/' + name);
       const { findConfigFile, mainCheckoutOf } = lib('config.js');
       lib('checkouts.js').gitFolderOf(process.cwd(), mainCheckoutOf);
       lib('session-binding.js').readBinding('s1', { ...process.env, AGENTDESK_HOME: process.env.OUTSIDE });
       lib('shared-stash.js').stashSharers({ repo: process.cwd() }, 'git stash', process.cwd());
       console.log(JSON.stringify(findConfigFile(process.cwd())));`;
-    const out = ended(spawnSync(process.execPath, ['--max-old-space-size=64', '-e', code], { ...limited, cwd, env: projectEnv(project, { CLAUDE_PROJECT_DIR: cwd, OUTSIDE: removed(t, tmpDir('git-file-home-')) }) }), 'node');
+    const out = ended(spawnSync(process.execPath, ['--max-old-space-size=64', '-e', code], { ...limited, cwd, env: projectEnv(project, { CLAUDE_PROJECT_DIR: cwd, LIB_DIR: path.join(MONITOR_DIR, 'lib'), OUTSIDE: removed(t, tmpDir('git-file-home-')) }) }), 'node');
     assert.deepEqual([out.status, out.stdout], [0, '""\n'], out.stderr);
   });
 }

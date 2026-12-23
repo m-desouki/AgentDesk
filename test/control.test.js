@@ -161,8 +161,8 @@ test('stop kills a server that has no pid file, with its wrapper parent, and wai
   const project = makeProject({ withGit: true, config: { port: await freePort() } });
   const other = makeProject({ withGit: true, config: { port: await freePort() } });
   const wrapperFile = path.join(tmpDir(), 'wrapper-server.js'); // command line names server.js, like `disclaimer -- node monitor/server.js`
-  fs.writeFileSync(wrapperFile, `const { spawn } = require('child_process'); const c = spawn(process.execPath, [${JSON.stringify(path.join(__dirname, '..', 'plugin', 'monitor', 'server.js'))}], { stdio: 'ignore' }); c.on('exit', () => process.exit(0)); setInterval(() => {}, 1000);\n`);
-  const launch = (proj) => spawn(process.execPath, [wrapperFile], { cwd: proj.root, stdio: 'ignore', env: projectEnv(proj) });
+  fs.writeFileSync(wrapperFile, `const { spawn } = require('child_process'); const c = spawn(process.execPath, [process.env.WRAPPED_SERVER], { stdio: 'ignore' }); c.on('exit', () => process.exit(0)); setInterval(() => {}, 1000);\n`);
+  const launch = (proj) => spawn(process.execPath, [wrapperFile], { cwd: proj.root, stdio: 'ignore', env: projectEnv(proj, { WRAPPED_SERVER: path.join(__dirname, '..', 'plugin', 'monitor', 'server.js') }) });
   const wrapper = launch(project);
   const wrapperGone = new Promise((resolve) => wrapper.on('exit', resolve)); // a killed child stays a zombie until reaped, so kill(pid, 0) cannot tell
   const otherWrapper = launch(other);
