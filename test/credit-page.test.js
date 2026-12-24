@@ -8,6 +8,7 @@ const vm = require('node:vm');
 const { waitFor, tmpDir } = require('./helpers');
 const { createConsoleKey } = require('../plugin/monitor/lib/console-key');
 const { makeTools } = require('./support/credit-tools');
+const { forScript } = require('./support/for-script');
 const { SKIP, openPage, CUT_OFF_CREDIT_READS } = require('./support/browser-page');
 const i18n = require('../plugin/monitor/i18n');
 
@@ -243,13 +244,13 @@ test('the finished tasks of the credit are on the page: the row stays when the r
     tools.plan({ typed: KEY, confirm: 'yes' });
     await run(click('#gear')); await run(click('#credit-open')); await run(click('#credit-add')); await eventually("!$('credit-switch').disabled", 'the key'); await run(click('#credit-switch'));
     const row = "document.querySelector('#now .ox-tr[data-item=\"TASK-7\"]')"; const state = `${row}?.querySelector('.cr-fin')?.textContent.trim()`; const mark = `${row}.querySelector('.ox-st').className`;
-    await eventually(`${state} === ${JSON.stringify(`${words.ended} · ${words.waits}`)}`, 'the result, on its row');
+    await eventually(`${state} === ${forScript(`${words.ended} · ${words.waits}`)}`, 'the result, on its row');
     assert.deepEqual([await run(mark), await run("$('gear-credit').querySelectorAll('[data-item], [data-credit-task]').length"), await run(`${row}.querySelectorAll('b').length`)], ['ox-st ok', 0, 0]);
     // somebody closes the task and removes the folder: the row says so and does not go
     const file = path.join(project.root, taskFile(7, 'x')[0]);
     await run("var gone = 0; new MutationObserver(() => { if (!document.querySelector('#now [data-item=\"TASK-7\"]')) gone += 1; }).observe($('now'), { childList: true })");
     fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('status: To Do', 'status: Done'));
-    await eventually(`${state} === ${JSON.stringify(words.ended)}`, 'the end of the wait');
+    await eventually(`${state} === ${forScript(words.ended)}`, 'the end of the wait');
     assert.deepEqual([await run('gone'), await run(mark)], [0, 'ox-st k-info'], 'it was there all the time; a closed task proves no review, and its folder is still there');
     await run("closeDrawer?.()");
     // every end, as the server would say it; no answer replaces them
@@ -268,8 +269,8 @@ test('the finished tasks of the credit are on the page: the row stays when the r
       `halt|${say('credit.endStopped', { why: why.owner })}`, `k-info|${ended}`, `fail|${say('credit.endNotStarted', { why: say('credit.refusals')['no-worktree'] })}`, `k-warn|${say('credit.endUnreviewed')}`, `k-warn|${say('credit.endUnreviewed')}`, `ok|${ended} · ${words.waits}`], 'no green check for what failed, was stopped or was not reviewed; the one on the list above is not here again');
     // the same ends once the task is Done, not Done, or archived: the mark, the words and whether a sign stands beside them
     const drawn2 = (status, change, isOlder) => run(`(() => { const { tasks, archivedTasks } = lastState; const one = { id: 'TASK-7', title: 'x', status: 'Done' };
-      lastState = { ...lastState, tasks: ${JSON.stringify(status)} === 'archived' ? [] : [{ ...one, status: ${JSON.stringify(status)} }], archivedTasks: ${JSON.stringify(status)} === 'archived' ? [one] : [] };
-      const box = document.createElement('div'); box.innerHTML = finishedRow('TASK-7', 'x', more('z', ${JSON.stringify(change)}), ${isOlder}); lastState = { ...lastState, tasks, archivedTasks };
+      lastState = { ...lastState, tasks: ${forScript(status)} === 'archived' ? [] : [{ ...one, status: ${forScript(status)} }], archivedTasks: ${forScript(status)} === 'archived' ? [one] : [] };
+      const box = document.createElement('div'); box.innerHTML = finishedRow('TASK-7', 'x', more('z', ${forScript(change)}), ${isOlder}); lastState = { ...lastState, tasks, archivedTasks };
       const row = box.firstElementChild; return [row.querySelector('.ox-st').className.replace('ox-st ', ''), row.querySelector('.cr-fin > span').textContent.trim(), Boolean(row.querySelector('.cr-fin svg')), row.title]; })()`);
     const reviewed = { verdict: 'changes', reviewedBy: 'sonnet', notReviewed: 'run', isFixUnreviewed: true };
     for (const isOlder of [false, true]) {
@@ -296,7 +297,7 @@ test('the finished tasks of the credit are on the page: the row stays when the r
     assert.equal(names[7].includes(say('credit.took', { time: '' }).trim()), false, 'no duration that is not known');
     assert.ok(names[9].includes(say('credit.noReview').run) && names[10].includes(say('credit.noReview').cap), 'why it was not reviewed');
     assert.equal(await run("[...document.querySelectorAll('#older bdi')].every((name) => name.textContent.length > 10)"), true, 'a title that the record does not have comes from the task');
-    await run(`lastState = { ...lastState, pipeline: { ...lastState.pipeline, loose: [], rows: [{ id: 'TASK-9', title: 'x', state: 'run', step: 0, local: true, since: before(3), agent: { id: 'a', role: 'executor', model: 'opus', startedAt: before(3) }, times: [] }, ...['a', 'c', 'j'].map((id, i) => ({ id: \`TASK-1\${i}\`, title: real.title || ${JSON.stringify(say('credit.olderList').repeat(3))}, state: id === 'c' ? 'fail' : 'wait', step: 1, local: true, since: before(9), credit: ends.find((one) => one.id === id) }))] }, workers: [] }; renderNow(lastState)`);
+    await run(`lastState = { ...lastState, pipeline: { ...lastState.pipeline, loose: [], rows: [{ id: 'TASK-9', title: 'x', state: 'run', step: 0, local: true, since: before(3), agent: { id: 'a', role: 'executor', model: 'opus', startedAt: before(3) }, times: [] }, ...['a', 'c', 'j'].map((id, i) => ({ id: \`TASK-1\${i}\`, title: real.title || ${forScript(say('credit.olderList').repeat(3))}, state: id === 'c' ? 'fail' : 'wait', step: 1, local: true, since: before(9), credit: ends.find((one) => one.id === id) }))] }, workers: [] }; renderNow(lastState)`);
     assert.deepEqual([await run(text('#ops-cnt')), await run("document.querySelectorAll('#now .cr-fin').length"), await run("document.querySelectorAll('#older .ox-tr').length"), await run("document.querySelectorAll('#now .ox-tr')[1].className.includes('ox-ended')")], ['1', 3, 10, true], 'the number is the running work; what is a row is not in the older ones');
     for (const [width, height] of [[1400, 900], [570, 700], [360, 700]]) {
       await size(width, height);
@@ -310,14 +311,14 @@ test('the finished tasks of the credit are on the page: the row stays when the r
     await key('Enter', 13, { text: '\r' });
     await eventually("drawerId === 'TASK-7'", 'the details of the task');
     await run("credit = { ...credit, runs: [real] }; renderCredit()");
-    const drawn = async (change) => { await run(`credit = { ...credit, runs: [{ ...real, verdict: undefined, ...${JSON.stringify(change)} }] }; renderDrawerCredit()`); return run(text('#drawer-credit')); };
+    const drawn = async (change) => { await run(`credit = { ...credit, runs: [{ ...real, verdict: undefined, ...${forScript(change)} }] }; renderDrawerCredit()`); return run(text('#drawer-credit')); };
     const cut = await drawn({ notReviewed: 'run' });
     assert.deepEqual([cut.includes(say('credit.noReviewWhy', { why: '' }).replace(/[\u2068\u2069]/g, '').trim()), cut.includes(say('credit.noReview').run), cut.includes(say('credit.verdicts').unsure)], [true, true, false], 'a review that was cut short is none');
     const half = await drawn({ verdict: 'changes', reviewedBy: 'opus', notReviewed: 'cap', isFixUnreviewed: true });
     for (const words of [say('credit.said', { model: 'Opus', verdict: say('credit.verdicts').changes }), say('credit.noFixReviewWhy', { why: '' }).replace(/[\u2068\u2069]/g, '').trim(), say('credit.noReview').cap]) assert.ok(half.includes(words), words);
     assert.ok((await drawn({ verdict: 'changes', reviewedBy: 'opus', isFixUnreviewed: true, notReviewed: 'unknown' })).includes(say('credit.noFixReview')));
     await run("credit = { ...credit, runs: [{ ...real, worktree: undefined, review: 'removed' }] }; renderDrawerCredit()");
-    assert.equal(await run(`${text('#drawer-credit')}.includes(${JSON.stringify(say('credit.fates').removed)})`), true);
+    assert.equal(await run(`${text('#drawer-credit')}.includes(${forScript(say('credit.fates').removed)})`), true);
     await run("credit = { ...credit, runs: [] }; renderCredit()");
     assert.deepEqual([await run(shown('#older-toggle')), await run(shown('#older'))], [false, false], 'nothing older, no line');
   }

@@ -184,6 +184,7 @@ test('a page poll asks git nothing, and a server that only shows recorded state 
   const { project, env, service, turnOn, until } = newService(t);
   await turnOn(); await until('waits');
   service.close();
+  await service.settled(); // a look that had begun still calls git, which it would find in the PATH set below
   const bin = tmpDir(); const calls = path.join(bin, 'calls');
   fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh\necho "$*" >> '${calls}'\nexit 1\n`, { mode: 0o755 });
   const before = process.env.PATH; t.after(() => { process.env.PATH = before; });

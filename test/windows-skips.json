@@ -23,6 +23,7 @@
   "credit-fate.test.js": "starts stand-ins for programs that have no .exe",
   "credit-leftovers.test.js": "removes folders by their owner, which Windows does not give",
   "credit-page.test.js": "starts the server, which uses ps, and a headless Chrome",
+  "credit-review.test.js": "work on Console credit is not on Windows: needs git projects and file owners",
   "decision-answer.test.js": "uses ps, mkfifo and symlinks",
   "diagnostics.test.js": "uses ps",
   "directory.test.js": "runs git in projects in the temp folder, not tried on Windows",

@@ -40,7 +40,7 @@ const WIDEN = `(() => { const style = document.head.appendChild(document.createE
   style.textContent = '.hc .k { font-size: ' + 1.25 * parseFloat(getComputedStyle(document.querySelector('#hcells .hc .k')).fontSize) + 'px !important; }'; })()`;
 const WIDTHS = [320, 340, 360, 390, 440, 441, 480, 520, 570, 700, 701, 768, 999, 1000, 1400];
 
-test('what the project has spent from its key in all: every month and every run, and since when', () => {
+test('what the project has spent from its key in all: every month and every run, and since when', { skip: process.platform === 'win32' && 'no credit on Windows: its record needs file owners' }, () => {
   const root = tmpDir(); const env = { AGENTDESK_HOME: tmpDir() };
   const file = spend.creditFile(root, env);
   fs.mkdirSync(path.dirname(file), { recursive: true });
