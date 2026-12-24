@@ -5,7 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawn, spawnSync } = require('child_process');
-const { PLUGIN_DIR, makeProject, runScript, projectEnv, readJson, cpuMs } = require('./helpers');
+const { PLUGIN_DIR, makeProject, runScript, projectEnv, readJson, cpuMs, tmpDir } = require('./helpers');
 const { pidSpace } = require('../plugin/monitor/lib/file-lock');
 
 const HOOK = path.join(PLUGIN_DIR, 'hooks', 'record-agent.js');
@@ -442,7 +442,7 @@ test('the row lands in the session\'s project even when the cwd is inside anothe
 });
 
 test('no config: the hook does nothing; a broken event still exits 0', () => {
-  const nowhere = { root: fs.realpathSync(fs.mkdtempSync(path.join(require('os').tmpdir(), 'no-monitor-'))) };
+  const nowhere = { root: tmpDir('no-monitor-') };
   const result = runScript(nowhere, HOOK, [], { input: JSON.stringify(start('agent-x')), env: {} });
   assert.equal(result.status, 0);
   assert.deepEqual(fs.readdirSync(nowhere.root), []);

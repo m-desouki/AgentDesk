@@ -13,6 +13,11 @@ const { readFolderFile } = require('./project-file');
 // starts with one of these words ("accepted", "Rejected", "accepted in chat", "done"); anything else is still open.
 const CLOSED_DECISION = /^\s*(accepted|approved|rejected|declined|superseded|done|closed|resolved|answered|cancelled|canceled|withdrawn)(?![\w-])/i;
 const isClosedStatus = (status) => CLOSED_DECISION.test(String(status || ''));
+// The two statuses that stand for a choice, the words a click writes and their synonyms. choice: 'accepted' or 'rejected' to ask
+// for that one; left out, either counts.
+const CHOICE_WORDS = { accepted: /^\s*(accepted|approved)(?![\w-])/i, rejected: /^\s*(rejected|declined)(?![\w-])/i };
+const isChoiceStatus = (status, choice) => (choice === undefined ? Object.values(CHOICE_WORDS) : Object.hasOwn(CHOICE_WORDS, choice) ? [CHOICE_WORDS[choice]] : [])
+  .some((words) => words.test(String(status || '')));
 
 // The file of each decision in a folder: Map(id in lower case -> file name). Backlog.md 1 names a file "decision-1 - Title.md"; version 2
 // names it "Title.md", so the id inside the file counts, and the name only for a file with no id that can be read.
@@ -139,5 +144,14 @@ const APPLIED_FILE = 'applied-decisions.json';
 const appliedClicks = (stateDir) => { const saved = readStateJsonOr(path.join(stateDir, APPLIED_FILE), null); return saved && typeof saved === 'object' ? saved : {}; };
 const isApplied = (stateDir, request) => appliedClicks(stateDir)[request.target] === request.id;
 const rememberApplied = (stateDir, request) => updateJson(path.join(stateDir, APPLIED_FILE), (applied) => { applied[request.target] = request.id; }, {}, { onCorrupt: 'reset' });
+// Kept beside it, "<decision id> reopened": the applied click after which the file was seen open again. That click closes nothing any
+// more: a status written later, with no new click, is not the owner's choice.
+const reopenedKey = (id) => `${id} reopened`;
+const reopenedClick = (applied, id) => applied[reopenedKey(id)];
+const rememberReopened = (stateDir, request) => {
+  const applied = appliedClicks(stateDir);
+  if (applied[request.target] !== request.id || reopenedClick(applied, request.target) === request.id) return;
+  updateJson(path.join(stateDir, APPLIED_FILE), (saved) => { saved[reopenedKey(request.target)] = request.id; }, {}, { onCorrupt: 'reset' });
+};
 
-module.exports = { CLOSED_DECISION, isClosedStatus, decisionFiles, decisionFile, decisionFacts, decisionStatus, isOfEarlierDecision, appliedClicks, isApplied, rememberApplied, answeredStatus, answerArgs, isRefusedStatus, plainAnswerArgs };
+module.exports = { CLOSED_DECISION, isClosedStatus, isChoiceStatus, decisionFiles, decisionFile, decisionFacts, decisionStatus, isOfEarlierDecision, appliedClicks, isApplied, rememberApplied, reopenedClick, rememberReopened, answeredStatus, answerArgs, isRefusedStatus, plainAnswerArgs };

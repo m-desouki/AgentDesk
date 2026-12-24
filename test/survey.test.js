@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { CLI_FILE, PLUGIN_DIR, git, makeProject, projectEnv, quietPort, runScript, tmpDir, cpuMs } = require('./helpers');
+const { CLI_FILE, PLUGIN_DIR, git, makeProject, projectEnv, quietPort, runScript, tmpDir, cpuMs, readsAttrSource } = require('./helpers');
 
 const HOOK = path.join(PLUGIN_DIR, 'hooks', 'record-agent.js');
 const DAY = 24 * 3600 * 1000;
@@ -217,4 +217,18 @@ test('without git the plan files are read too, not deep inside other folders, an
   // git does not answer for a folder that has a .git: what it ignores is unknown, so nothing is opened
   fs.mkdirSync(path.join(root, '.git'));
   assert.deepEqual(surveyOf(project).plans.list, []);
+});
+
+test('survey: no filter that the files of a credit run choose is started, and a folder that leads elsewhere is not known', (t) => {
+  const project = makeProject({ withGit: true, files: { 'a.txt': 'a\n' } }); const { root } = project; const ran = path.join(root, '..', `${path.basename(root)}-ran`);
+  t.after(() => { fs.rmSync(root, { recursive: true, force: true }); fs.rmSync(ran, { force: true }); });
+  git(root, 'config', 'filter.own.clean', `touch '${ran}'; cat`);
+  const folder = 'worktrees/credit-TASK-9-0a1b2c3d'; git(root, 'worktree', 'add', '-q', folder, '-b', 'credit/task-9-0a1b2c3d', 'main');
+  write(root, `${folder}/a.txt`, 'b\n'); write(root, `${folder}/.gitattributes`, '* filter=own\n');
+  const { worktrees, problems } = surveyOf(project);
+  if (readsAttrSource) assert.deepEqual(worktrees.list[0].uncommitted.names.sort(), ['.gitattributes', 'a.txt']);
+  else assert.deepEqual([worktrees.list[0].uncommitted, problems], [null, [`git status gave no answer in worktree ${folder}`]]);
+  assert.equal(fs.existsSync(ran), false);
+  write(root, `${folder}/.git`, 'gitdir: /somewhere/else\n');
+  assert.deepEqual(surveyOf(project).problems, [`git status gave no answer in worktree ${folder}`]);
 });

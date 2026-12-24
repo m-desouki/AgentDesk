@@ -2,7 +2,7 @@
 
 The monitor counts how many tokens each model used for the project, from the moment agentdesk was activated on it, and keeps counting.
 
-It shows on the page (the "Model usage" panel on the Agents tab, and the Daily and Weekly token cells of the health strip), in `agentdesk usage`, and in the MCP tool `monitor_usage`. All three print the same numbers: per model, input / output / cache write / cache read / total, for today, the last 7 days (today included) and since activation.
+It shows on the page (the "Model usage" panel on the Agents tab, and the **Usage** cell of the health strip), in `agentdesk usage`, and in the MCP tool `monitor_usage`. All three print the same numbers: per model, input / output / cache write / cache read / total, for today, the last 7 days (today included) and since activation.
 
 ## Where the numbers come from
 
@@ -57,7 +57,7 @@ Two options are left from the versions that read transcripts: `--no-scan` change
 
 ## Estimated cost
 
-The page shows tokens only: the Daily and Weekly cells of the health strip show today's and the last 7 days' total tokens (hover for input, output, cache write and cache read), and the Today table shows tokens per model. The estimated cost in US dollars, at Claude API list prices, is printed by `agentdesk usage` and returned by `monitor_usage`, per model and in total.
+On the page, the **Usage** cell of the health strip shows the project's tokens without cache reads since activation and, with a Console key, the dollars spent from that key. The **Model usage** panel shows the tokens per model for today, the last 7 days and since activation. The page puts no price on the tokens of your sessions: their estimated cost in US dollars, at Claude API list prices, is printed by `agentdesk usage` and returned by `monitor_usage`, per model and in total.
 
 **It is an estimate, not a bill.** A Pro or Max subscription is not charged per token. An API account can have discounts, batch pricing, fast mode, data-residency multipliers or a cloud provider's own prices; none of those are known to the monitor.
 

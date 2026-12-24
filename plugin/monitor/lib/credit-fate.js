@@ -1,6 +1,6 @@
 // What became of the work of the ended runs on Console credit (lib/credit-service.js): their folders wait for a review, and then somebody
-// commits the work, merges it and removes the folder, or throws it away. A run commits nothing by itself, so a commit made on its branch
-// is that review's. Only what git can prove is said.
+// merges the work and removes the folder, or throws it away. Our server commits the work of a run that ended well on its branch, and tells the
+// record of it (`tip`); a commit after that one is that review's. Only what git can prove is said.
 //
 // INTERFACE
 //   createFates({ repo, base, now })   base: the main branch; without one nothing can be proven
@@ -15,10 +15,11 @@
 //
 // GIT. Read only, and asynchronous. At most two calls a look; more only for a run whose branch, folder or main moved, and one for each
 // merged folder that is still there. The programs that the project's own settings could name are off: hooks, the file watcher, the check of
-// signatures. A folder whose .git no longer points into this repository is not entered (as in lib/credit-run.js).
+// signatures. A folder whose .git no longer points into this repository is not entered (lib/credit-folder.js), and no submodule is.
 const { execFile } = require('child_process');
 const fs = require('fs');
 const path = require('path');
+const { isLinkedTo } = require('./credit-folder');
 
 const TIMEOUT_MS = 10 * 1000;
 const MAX_FILES = 300; // on one command line
@@ -71,12 +72,8 @@ const createFates = ({ repo, base, now = Date.now }) => {
   const isClean = async ({ worktree, isTampered }, head) => {
     if (isTampered) return false;
     if (!commonDir) { const { code, out } = await git(repo, ['rev-parse', '--git-common-dir']); if (code !== 0) return false; commonDir = path.resolve(repo, out.trim()); }
-    try {
-      const file = path.join(worktree, '.git');
-      const pointer = fs.lstatSync(file).isFile() && /^gitdir: (.+)\n?$/.exec(fs.readFileSync(file, 'utf8'));
-      if (!pointer || path.dirname(fs.realpathSync(pointer[1])) !== path.join(fs.realpathSync(commonDir), 'worktrees')) return false;
-    } catch { return false; }
-    const { code, out } = await git(worktree, ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all', '--ignored=traditional']);
+    if (!isLinkedTo(worktree, commonDir)) return false;
+    const { code, out } = await git(worktree, ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all', '--ignored=traditional', '--ignore-submodules=dirty']);
     const lines = out.split('\0').filter(Boolean);
     return code === 0 && lines.includes(`# branch.oid ${head}`) && lines.every((line) => line.startsWith('# '));
   };

@@ -3,8 +3,8 @@
 const { debuggerOpen } = require('./no-debugger'); // first: this process holds the key for a moment
 const net = require('net');
 
-const WAIT_MS = 6000; // for one answer
-const TRY_MS = 4000; // others can fill the places at the port for a moment: until then it asks again
+const WAIT_MS = 13000; // for one answer: longer than the server takes for its look and for sending (key-channel.js)
+const TRY_MS = 11000; // others can fill the places at the port, each for as long as one look: until then it asks again
 const PAUSE_MS = 250;
 const MAX_ANSWER = 1024;
 

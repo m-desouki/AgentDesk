@@ -16,7 +16,7 @@ const { isRefused, openStateFile, readStateJson, sayRefused } = require('./state
 
 // MONITOR_STATE_DIR / MONITOR_REPLAY: a replay instance on a test port only (see server.js).
 const config = require('./config').loadConfig();
-const { liveGateHolders } = require('./gate-lock');
+const { liveGateHoldersAsync } = require('./gate-lock');
 const STATE_DIR = process.env.MONITOR_STATE_DIR ? path.resolve(process.env.MONITOR_STATE_DIR) : config.stateDir;
 const REPLAY = (() => { try { return process.env.MONITOR_REPLAY ? JSON.parse(process.env.MONITOR_REPLAY) : null; } catch { return null; } })();
 const TEST_DIR = config.gate.testDir;
@@ -155,10 +155,8 @@ let procBusy = false;
 const refreshProcs = () => {
   if (procBusy || Date.now() - procAt < 2500) return;
   procBusy = true;
-  const done = (err, out) => {
-    procBusy = false;
-    procAt = Date.now();
-    if (err || !out) return;
+  const free = () => { procBusy = false; procAt = Date.now(); };
+  const read = async (out) => {
     const procs = new Map();
     for (const line of String(out).split('\n')) {
       const m = line.match(/^\s*(\d+)\s+(\d+)\s+(.*)$/);
@@ -166,7 +164,7 @@ const refreshProcs = () => {
     }
     // Only this project's gates: a test process belongs to a gate when one of its ancestors holds that gate's id lock here.
     let gateIdByPid = new Map();
-    try { gateIdByPid = new Map(liveGateHolders(LOCKS_DIR).filter((holder) => !holder.elsewhere).map((holder) => [holder.pid, holder.id])); } catch { /* unreadable locks: no attribution this round */ }
+    try { gateIdByPid = new Map((await liveGateHoldersAsync(LOCKS_DIR)).filter((holder) => !holder.elsewhere).map((holder) => [holder.pid, holder.id])); } catch { /* unreadable locks: no attribution this round */ }
     const gateOf = (pid) => {
       for (let i = 0, cur = pid, p = procs.get(pid); p && i < 12; i++, cur = p.ppid, p = procs.get(p.ppid)) {
         if (gateIdByPid.has(cur)) return gateIdByPid.get(cur);
@@ -185,6 +183,10 @@ const refreshProcs = () => {
       if (gone.length) procDone[gate] = gone[gone.length - 1];
     }
     procFiles = next;
+  };
+  const done = (err, out) => {
+    if (err || !out) { free(); return; }
+    read(out).catch((e) => console.error('could not read the running test files', e && e.message)).finally(free);
   };
   // where no child process can be started (a sandbox) it throws at once: no running test files this round
   try { listCommands(done); }

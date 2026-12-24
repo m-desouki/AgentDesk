@@ -251,7 +251,7 @@ test('a deployed commit that git does not know is not asked for at every state b
   await readTasks(t, project, env);
   for (const status of ['In Progress', 'Done', 'To Do']) { // each change is a new build
     fs.writeFileSync(path.join(root, fileOf(7)), taskFile(7, status));
-    await waitFor(async () => (await (await fetch(`http://127.0.0.1:${project.port}/api/state`)).json()).tasks.find((task) => task.id === 'TASK-7').status === status, { what: `a build with ${status}`, timeoutMs: 15000 });
+    await waitFor(async () => (await (await fetch(`http://127.0.0.1:${project.port}/api/state`)).json()).tasks.find((task) => task.id === 'TASK-7')?.status === status, { what: `a build with ${status}`, timeoutMs: 15000 });
   }
   const minutes = Math.floor((Date.now() - started) / 60000); // on a machine this slow it may be asked again
   assert.ok(noted().length >= 1 && noted().length <= 1 + minutes, `${noted().length} calls`);

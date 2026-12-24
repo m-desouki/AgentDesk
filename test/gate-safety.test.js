@@ -227,9 +227,8 @@ test('one full gate at a time: a full gate in another checkout of the project wa
 
 // --- node_modules in a fresh worktree ---
 const { ensureNodeModules } = require('../plugin/monitor/lib/gate-preflight');
-const os = require('os');
 const nodeModulesFixture = ({ mainModules = true, deps = true } = {}) => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nm-'));
+  const root = tmpDir('nm-');
   const main = path.join(root, 'app');
   const worktree = path.join(root, 'worktrees', 'TASK-1');
   const pkg = JSON.stringify(deps ? { devDependencies: { x: '1' } } : { scripts: { test: 'true' } });

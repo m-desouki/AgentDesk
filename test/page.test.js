@@ -654,7 +654,18 @@ test('the note field: a one-line textarea and a send button under every open dec
   assert.doesNotMatch(notes.answerBlock('decision-7'), /qa new|pill|data-read-answer/);
   notes.setNotes(new Map([['decision-7', { ...answered, stamp: 'fedcba9876543210' }]]));
   assert.match(notes.answerBlock('decision-7'), /qa new/, 'a corrected answer is new again');
-  // the page's own copy of a note just sent wins until the state has a newer one
+  // a closed card: who closed it and how, and a button that does not read like agreeing
+  const closed = (how) => { notes.setNotes(new Map([['decision-7', { ...answered, stamp: 'aaaaaaaaaaaaaaaa', closed: how }]])); return notes.answerBlock('decision-7', true); };
+  assert.match(closed({ status: 'accepted' }), /<div class="qa-closed">أغلق المنسق هذه البطاقة دون اختيار منك على البطاقة، وحالتها: مقبولة<\/div>.*data-target="decision-7">إخفاء البطاقة</);
+  assert.match(closed({ status: 'rejected' }), /دون اختيار منك على البطاقة، وحالتها: مرفوضة</);
+  assert.match(closed({ status: 'superseded' }), />أغلق المنسق هذه البطاقة، وحالتها: استبدل بها غيرها</);
+  assert.match(closed({ status: 'accepted', mine: { choice: 'accepted', note: '<b>x</b>' } }), />أغلقت البطاقة، وقد اخترت: \u2068&lt;b&gt;x&lt;\/b&gt;\u2069</);
+  assert.match(closed({ status: '<i>' }), /وحالتها: &lt;i&gt;</);
+  // a status that ends in a colon, or names something every object has, is still drawn
+  for (const status of ['accepted:', 'accepted:  ', ':', 'constructor', '__proto__']) assert.match(closed({ status }), /class="qa-closed">/, status);
+  assert.match(closed({ status: 'accepted:' }), /وحالتها: مقبولة</);
+  assert.match(closed({ status: 'constructor' }), /وحالتها: constructor</);
+  assert.match(closed({ status: 'rejected', clicked: true }), />أغلق المنسق هذه البطاقة، وحالتها: مرفوضة</, 'they did choose on the card: not said otherwise');
   notes.sentNotes.set('decision-7', { comment: 'newer', createdAt: '2026-11-20T11:00:00Z' });
   assert.match(notes.answerBlock('decision-7'), />newer<\/q>.*qa-wait/);
 });
@@ -687,6 +698,7 @@ test('live operations: running rows first by start time, then waiting and failed
     { id: 'TASK-4', state: 'fail', since: at(-12) },
     { id: 'TASK-5', state: 'done', since: at(-2) },
     { id: 'TASK-6', state: 'run', since: at(-20) },
+    { id: 'TASK-7', state: 'wait', since: at(-4), credit: {} }, // ended on Console credit: it waits for a review and is no held work
   ];
   const loose = [
     { id: 'side-handed', phase: 'handed', startedAt: at(-50), endedAt: at(-3) },
@@ -699,7 +711,7 @@ test('live operations: running rows first by start time, then waiting and failed
   assert.deepEqual(orderOf(rows, loose, others), [
     'run:TASK-6', 'run:second-agent', 'run:side-run', 'run:TASK-3',
     'held:TASK-4', 'held:TASK-2',
-    'ended:side-report', 'ended:TASK-5', 'ended:side-handed', 'ended:side-failed', 'ended:side-stopped', 'ended:TASK-1',
+    'ended:side-report', 'ended:TASK-5', 'ended:side-handed', 'ended:TASK-7', 'ended:side-failed', 'ended:side-stopped', 'ended:TASK-1',
   ]);
   const kinds = Array.from(orderOps(rows, loose, others, phaseOf), (entry) => entry.kind);
   assert.deepEqual([kinds[0], kinds[1], kinds[2]], ['task', 'agent', 'side']);
@@ -976,19 +988,19 @@ test('the agents cell: the number of working agents, a dash for none, and every 
 
 test('the health strip is patched cell by cell, so an unchanged cell is never recreated (no flicker)', () => {
   const script = scriptOf(html);
-  assert.match(script, /setCells\('hcells', \[agents, \.\.\.\(etaCell \? \[etaCell\] : \[\]\), gate, release, load, cost, week\]\);/);
+  assert.match(script, /setCells\('hcells', \[agents, \.\.\.\(etaCell \? \[etaCell\] : \[\]\), gate, release, load, usage\]\);/);
   assert.doesNotMatch(script, /setHtml\('hcells'/);
   assert.match(script, /if \(prev\[i\] === html\) return;/);
   assert.match(script, /box\.children\[i\]\.replaceWith\(/);
 });
 
-test('seven cells on a narrow page are four and three, and six stay three and three', () => {
+test('five cells on a narrow page are three and two, and six stay three and three', () => {
   const narrow = html.slice(html.indexOf('@media (max-width: 440px) { .hcells'), html.indexOf('.hc.hot {'));
   assert.match(narrow, /\.hcells \{ grid-auto-flow: row; grid-template-columns: repeat\(3, /);
-  const seven = '.hcells:has(.hc:nth-child(7))';
-  assert.ok(narrow.includes(`${seven} { grid-template-columns: repeat(12, `));
-  assert.ok(narrow.includes(`${seven} .hc { grid-column: span 3; }`), 'four of three columns fill the first row');
-  assert.ok(narrow.includes(`${seven} .hc:nth-child(n+5) { grid-column: span 4; }`), 'three of four columns fill the second');
+  const five = '.hcells:has(.hc:nth-child(5)):not(:has(.hc:nth-child(6))):not(:has(.fig-key))';
+  assert.ok(narrow.includes(`${five} { grid-template-columns: repeat(6, `));
+  assert.ok(narrow.includes(`${five} .hc { grid-column: span 2; }`), 'three of two columns fill the first row');
+  assert.ok(narrow.includes(`${five} .hc:nth-child(n+4) { grid-column: span 3; }`), 'two of three columns fill the second');
 });
 
 test('the path of a gate log is whole and reads left to right in both languages', () => {
@@ -1556,17 +1568,17 @@ test('tasks that cannot be read, a backlog elsewhere and a git with no answer ar
   }
 });
 
-test('day and week tiles show tokens without cache reads, the tooltip keeps the full split', () => {
+test('the usage cell counts tokens without cache reads, and says the number, the date and that it is this project', () => {
   const netTokens = vm.runInNewContext(`${between('/* net-tokens:begin */', '/* net-tokens:end */')}; netTokens`);
   const counts = { input: 1000, output: 2000, cacheWrite: 3000, cacheRead: 459000, total: 465000 };
   assert.equal(netTokens(counts), 6000);
   assert.equal(netTokens(undefined), 0);
   for (const lang of ['ar', 'en']) {
-    const tip = i18n.translate(lang, 'ops.tokensTip', { net: '6,000', input: '1,000', output: '2,000', write: '3,000', read: '459,000', total: '465,000' });
-    for (const n of ['6,000', '459,000', '465,000']) assert.ok(tip.includes(n), `${lang} tip has ${n}`);
+    const tip = i18n.translate(lang, 'ops.usageTip', { n: '6,000', date: '19/11/2026' });
+    for (const said of ['6,000', '19/11/2026']) assert.ok(tip.includes(said), `${lang} tip has ${said}`);
   }
-  assert.match(i18n.translate('ar', 'ops.tokensTip', { net: 1 }), /بدون قراءة الكاش/);
-  assert.match(i18n.translate('en', 'ops.tokensTip', { net: 1 }), /without cache reads/);
+  assert.match(i18n.translate('ar', 'ops.usageTip', {}), /هذا المشروع وحده.*بدون قراءة الكاش/);
+  assert.match(i18n.translate('en', 'ops.usageTip', {}), /this project only.*cache reads not counted/);
 });
 
 test('a line cut to one row keeps its text\'s own direction, so the cut falls on its end', () => {
@@ -1929,3 +1941,12 @@ for (const language of ['en', 'ar']) {
     assert.ok(page.looseRow(job('working', { step })).includes(`title="${step}">${step}</span>`), 'the whole text of a running job is in its tooltip');
   });
 }
+
+test('a decision\'s status is shown in words whatever it ends with or names', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'plugin', 'monitor', 'index.html'), 'utf8');
+  const code = html.slice(html.indexOf('const decisionStatusText ='), html.indexOf('let drawerId = null;'));
+  const text = vm.runInNewContext(`${code}; decisionStatusText`, { DECISION_STATUS_AR: i18n.translate('en', 'dstatus') });
+  assert.equal(text('accepted: Blue'), 'Approved: Blue');
+  assert.equal(text('accepted:'), 'Approved');
+  for (const status of [':', 'constructor', '__proto__']) assert.equal(text(status), status);
+});

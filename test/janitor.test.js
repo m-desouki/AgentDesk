@@ -360,6 +360,32 @@ test('worktrees: removed only when merged, clean, idle 2h and nobody works on th
   assert.deepEqual(rules.planWorktrees([wt({}), wt({ name: 'deploy' })], { now: NOW }).map((w) => [w.name, w.action]), [['TASK-9', 'REMOVE'], ['deploy', 'PROTECTED']]);
 });
 
+test('worktrees of runs on Console credit: the same rules, and never while the run has not ended', () => {
+  const name = 'credit-TASK-9-0a1b2c3d';
+  const wt = (o) => ({ name, branch: 'credit/task-9-0a1b2c3d', locked: false, unmergedCount: 0, changedCount: 0, ignoredFiles: [], lastActivityMs: NOW - 3 * 3600000, ...o });
+  const verdict = (o, ctx = {}) => rules.decideWorktree(wt(o), { agents: {}, now: NOW, ...ctx });
+  const row = (status, minAgo = 180) => ({ agents: { 'credit-0a1b2c3d': agent('credit-0a1b2c3d', 'TASK-9', status, '', minAgo) } });
+  // merged and idle
+  assert.deepEqual([verdict({}).action, verdict({}).task], ['REMOVE', 'TASK-9']);
+  assert.equal(verdict({}, row('done')).action, 'REMOVE');
+  assert.equal(verdict({ name: 'credit-TASK-1.2-0a1b2c3d' }).task, 'TASK-1.2');
+  // working, however long its row has been quiet, and a status nobody knows
+  for (const ctx of [row('working', 5), row('working', 30 * 24 * 60), row('paused', 30 * 24 * 60)]) assert.equal(verdict({}, ctx).action, 'KEEP');
+  assert.equal(verdict({}, { agentsUnknown: true }).action, 'KEEP');
+  // a row that is still open, and another worker on the task
+  for (const status of ['failed', 'stopped']) assert.equal(verdict({}, row(status)).action, 'KEEP');
+  assert.equal(verdict({}, { agents: { a: agent('a', 'TASK-9', 'working') } }).action, 'KEEP');
+  assert.equal(verdict({ locked: true }).action, 'PROTECTED');
+  // dirty and unmerged: the reason names that
+  const old = { lastActivityMs: NOW - 30 * 3600000 };
+  assert.deepEqual([verdict({ ...old, changedCount: 2 }).action, verdict({ ...old, changedCount: 2 }).why], ['ASK', '2 uncommitted or untracked files']);
+  assert.deepEqual([verdict({ ...old, unmergedCount: 1 }).action, verdict({ ...old, unmergedCount: 1 }).why], ['ASK', '1 commits not in main']);
+  // names that only look similar
+  for (const other of ['credit-TASK-9', 'credit-TASK-9-0a1b2c3', 'credit-TASK-9-0a1b2c3d4', 'credit-TASK-9-0A1B2C3D', 'credit-TASK-9-0a1b2c3d-fix', 'credit-task-9-0a1b2c3d', 'my-credit-TASK-9-0a1b2c3d']) {
+    assert.deepEqual([rules.worktreeTask(other), verdict({ name: other }).action], ['', 'KEEP'], other);
+  }
+});
+
 test('0.2.1: a service with no task id is asked about, not closed, while any agent is working', () => {
   const dev = () => proc({ command: `node ${WT('fix-login')}/node_modules/next/dist/bin/next dev -p 3005`, cwd: WT('fix-login'), etimeSec: 3600 });
   const busy = only(run([dev()], { agents: { a: agent('exec-fix-1', '', 'working') } }), 'next-dev');
@@ -405,4 +431,95 @@ test('a project without git: the janitor has no worktrees and says nothing about
   }
   fs.mkdirSync(path.join(project.root, '.git'));
   assert.match(runScript(project, 'janitor.js').stdout, /worktrees skipped: git worktree list failed/);
+});
+
+// A trial project with the worktree of an ended run on Console credit: merged, clean, unlocked as the run leaves it, idle for days.
+const creditTrial = ({ ignored = '' } = {}) => {
+  const { git, makeProject, runScript } = require('./helpers');
+  const project = makeProject({ config: { language: 'en' }, withGit: true });
+  const name = 'credit-TASK-9-0a1b2c3d', branch = 'credit/task-9-0a1b2c3d';
+  const worktree = path.join(project.root, 'worktrees', name);
+  git(project.root, 'worktree', 'add', '-q', '--lock', '-b', branch, worktree);
+  git(project.root, 'worktree', 'unlock', worktree);
+  // git dates the first commit now: the same files again, three days ago
+  const then = new Date(Date.now() - 3 * 24 * 3600 * 1000);
+  process.env.GIT_COMMITTER_DATE = then.toISOString();
+  try { git(worktree, 'commit', '-q', '--amend', '--no-edit'); } finally { delete process.env.GIT_COMMITTER_DATE; }
+  git(project.root, 'reset', '-q', '--hard', branch);
+  const gitDir = git(worktree, 'rev-parse', '--absolute-git-dir');
+  const older = new Date(then.getTime() - 3600 * 1000);
+  if (ignored) {
+    fs.appendFileSync(path.join(project.root, '.git', 'info', 'exclude'), `${ignored.split('/')[0]}/\n`);
+    fs.mkdirSync(path.dirname(path.join(worktree, ignored)), { recursive: true });
+    fs.writeFileSync(path.join(worktree, ignored), 'x\n');
+  }
+  // the files first, then the index once more: an index older than its files is written again by the janitor's `git status`
+  for (const file of fs.readdirSync(worktree, { recursive: true })) fs.utimesSync(path.join(worktree, file), older, older);
+  git(worktree, 'status', '--porcelain');
+  for (const file of [worktree, ...['HEAD', 'index', 'logs/HEAD'].map((part) => path.join(gitDir, part))]) fs.utimesSync(file, then, then);
+  fs.mkdirSync(project.stateDir, { recursive: true });
+  const janitor = (agentsJson, env = {}) => {
+    fs.writeFileSync(path.join(project.stateDir, 'agents.json'), agentsJson);
+    const result = runScript(project, 'janitor.js', ['--apply'], { env });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout;
+  };
+  const isThere = () => [fs.existsSync(worktree), git(project.root, 'branch', '--list', branch) !== ''];
+  return { janitor, isThere, name: name.slice(0, 14), project, worktree };
+};
+
+const { readsAttrSource } = require('./helpers'); // an older git: the run's folder is not asked about, so it is kept
+
+test('end to end: the worktree and branch of an ended run on Console credit are removed by git', () => {
+  const { janitor, isThere, name } = creditTrial(); // name: as the table cuts it
+  const then = new Date(Date.now() - 3 * 3600 * 1000).toISOString();
+  const said = janitor(JSON.stringify({ 'credit-0a1b2c3d': { id: 'credit-0a1b2c3d', task: 'TASK-9', status: 'done', startedAt: then, updatedAt: then } }));
+  assert.match(said, new RegExp(readsAttrSource ? `REMOVE +${name}` : `KEEP +${name}.*git could not read its state`));
+  assert.deepEqual(isThere(), [!readsAttrSource, !readsAttrSource], said);
+});
+
+test('end to end: with an agents.json that cannot be read the same worktree is kept', () => {
+  const { janitor, isThere, name } = creditTrial();
+  for (const broken of ['{ broken', '[]', '"x"']) {
+    const said = janitor(broken);
+    assert.match(said, new RegExp(`(KEEP|ASK) +${name}.*agents\\.json could not be read`), broken);
+    assert.deepEqual(isThere(), [true, true], said);
+  }
+});
+
+test('end to end: a credit run whose only output is in an ignored build folder is kept', () => {
+  const { janitor, isThere, name } = creditTrial({ ignored: 'build/result.js' });
+  const said = janitor('{}');
+  assert.match(said, new RegExp(`(KEEP|ASK) +${name}.*${readsAttrSource ? 'ignored files would be lost' : 'git could not read its state'}`));
+  assert.deepEqual(isThere(), [true, true], said);
+});
+
+test('end to end: nothing that the files of a credit run choose is started by the janitor, and a folder that leads elsewhere is kept', () => {
+  const { git, tmpDir } = require('./helpers');
+  const agents = '{}';
+  const filtered = creditTrial(); const ran = path.join(tmpDir(), 'ran');
+  for (const name of ['filter.own.clean', 'core.fsmonitor']) git(filtered.project.root, 'config', name, `touch '${ran}'; cat`);
+  fs.writeFileSync(path.join(filtered.worktree, '.gitattributes'), '* filter=own\n');
+  for (const file of fs.readdirSync(filtered.worktree)) if (file !== '.git') fs.utimesSync(path.join(filtered.worktree, file), new Date(), new Date()); // git reads them again
+  fs.rmSync(ran, { force: true });
+  assert.match(filtered.janitor(agents), new RegExp(`(KEEP|ASK) +${filtered.name}.*${readsAttrSource ? '1 uncommitted or untracked files' : 'git could not read its state'}`));
+  assert.deepEqual([fs.existsSync(ran), filtered.isThere()], [false, [true, true]], 'no filter, no file watcher');
+
+  const moved = creditTrial(); const other = creditTrial(); // a clean, merged folder of another repository
+  fs.copyFileSync(path.join(other.worktree, '.git'), path.join(moved.worktree, '.git'));
+  const then = new Date(Date.now() - 3 * 24 * 3600 * 1000); fs.utimesSync(moved.worktree, then, then);
+  assert.match(moved.janitor(agents), new RegExp(`KEEP +${moved.name}.*git could not read its state`));
+  assert.deepEqual(moved.isThere(), [true, true]);
+});
+
+test('end to end: a git too old to take the attributes from the commit gives no answer about a credit worktree, which is kept; other rows go on', { skip: process.platform === 'win32' }, () => {
+  const { git, tmpDir } = require('./helpers');
+  const { janitor, isThere, name, project } = creditTrial(); const bin = tmpDir();
+  git(project.root, 'worktree', 'add', '-q', '-b', 'TASK-3', path.join(project.root, 'worktrees', 'TASK-3'));
+  const real = require('child_process').execFileSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+  fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh\nfor a in "$@"; do case "$a" in --attr-source*) echo "unknown option: $a" >&2; exit 129;; esac; done\nexec '${real}' "$@"\n`, { mode: 0o755 });
+  const said = janitor('{}', { PATH: `${bin}${path.delimiter}${process.env.PATH}` });
+  assert.match(said, new RegExp(`KEEP +${name}.*git could not read its state`));
+  assert.match(said, /KEEP +TASK-3 .*merged and clean, active in the last 2h/);
+  assert.deepEqual(isThere(), [true, true]);
 });

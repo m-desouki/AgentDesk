@@ -168,6 +168,7 @@ test('toolProblem tells not installed, BusyBox and a sandbox apart', () => {
   assert.match(toolProblem('ps', saying({ error: Object.assign(new Error('x'), { code: 'ENOENT' }) })), /`ps` is not installed .*procps/);
   assert.match(toolProblem('ps', saying({ status: 1, stdout: '', stderr: "ps: unrecognized option: p\nBusyBox v1.36" })), /BusyBox/);
   assert.match(toolProblem('ps', saying({ error: Object.assign(new Error('x'), { code: 'EPERM' }) })), /outside the sandbox/);
+  assert.match(toolProblem('ps', saying({ error: Object.assign(new Error('x'), { code: 'ETIMEDOUT' }), stdout: '' })), /`ps` did not answer within 5 seconds: run this command again/);
   assert.match(toolProblem('lsof', saying({ status: 1, stdout: '', stderr: '' })), /`lsof` is installed but/);
   if (psWorks) assert.equal(toolProblem('ps'), '');
   assert.equal(toolProblem('git'), '');

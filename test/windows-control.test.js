@@ -288,7 +288,7 @@ test('a port that a program holds without an answer is not taken: init says so, 
   const { root, env } = await projectIn('held', port);
   const start = await new Promise((resolve) => { childProcess.execFile(process.execPath, [path.join(MONITOR_DIR, 'control.js'), 'start'], { cwd: root, encoding: 'utf8', env, windowsHide: true }, (error, stdout, stderr) => resolve({ failed: Boolean(error), text: stdout + stderr })); });
   assert.equal(start.failed, true);
-  assert.match(start.text, /port \d+ is already used by/);
+  assert.match(start.text, /port \d+ is (?:held by something that does not answer|already used by)/);
 });
 
 // ---- Files and numbers ----

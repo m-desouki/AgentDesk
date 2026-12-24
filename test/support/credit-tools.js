@@ -38,9 +38,15 @@ const SECRET_TOOL = `const file = path.join(dir, 'item-' + args[args.indexOf('ac
 const ZENITY = `if (args[0] === '--password') return plan.typed === undefined ? finish(1) : finish(0, plan.typed);
   finish(plan.confirm === 'no' ? 1 : 0);`;
 // A claude that does what FAKE_PLAN says and reports it as the real one does. Like that one it gets the key from its apiKeyHelper, and
-// with none it says so in an answer of its own.
+// with none it says so in an answer of its own. A run with a schema is a review: it answers with the next of plan.reviews ('good' where there
+// is none; an object is the whole structured answer, null is none, 'cut' ends at its cap). plan.reviewWrites: a file it writes all the same. plan.answers: the model
+// that answers instead of the one that was asked, all runs or { review, fix, build }. plan.fix 'nothing': a fix that changes nothing.
 const CLAUDE = `const send = (event) => process.stdout.write(JSON.stringify(event) + '\\n');
-  const what = process.env.FAKE_PLAN || 'done'; const { apiKeyHelper } = JSON.parse(args[args.indexOf('--settings') + 1]);
+  const isReview = args.includes('--json-schema'); const isFix = !isReview && input.startsWith('A review asked'); const kind = isReview ? 'review' : isFix ? 'fix' : 'build';
+  const before = read('calls.jsonl').split('\\n').slice(0, -1).filter((line) => line.includes('"me":"claude"')).map((line) => JSON.parse(line));
+  const at = before.filter((call) => call.args.includes('--json-schema') === isReview).length;
+  const what = (plan.runs || {})[kind] || (kind === 'build' ? process.env.FAKE_PLAN || 'done' : 'done');
+  const model = (typeof plan.answers === 'object' ? plan.answers[kind] : plan.answers) || args[args.indexOf('--model') + 1]; const { apiKeyHelper } = JSON.parse(args[args.indexOf('--settings') + 1]);
   send({ type: 'system', subtype: 'init', apiKeySource: what === 'payer' ? 'none' : 'apiKeyHelper' });
   const command = what === 'nochannel' ? apiKeyHelper.replace(/'\\d+'$/, "'1'") : apiKeyHelper;
   const asked = what === 'otherpayer' ? { status: 0, stdout: 'somebody else' } : require('child_process').spawnSync('/bin/sh', ['-c', command], { encoding: 'utf8' });
@@ -50,13 +56,20 @@ const CLAUDE = `const send = (event) => process.stdout.write(JSON.stringify(even
   if (what === 'badkey') { send({ type: 'result', subtype: 'success', is_error: true, api_error_status: 401, result: 'invalid x-api-key: ' + key, total_cost_usd: 0 }); return; }
   if (what === 'orgkey') { send({ type: 'result', subtype: 'success', is_error: true, api_error_status: 400, result: 'API Error: 400 This API key is not scoped to a workspace, so this request must include the anthropic-workspace-id header with the ID of the workspace to use. Add the header, or use an API key that is scoped to a workspace.', total_cost_usd: 0 }); return; }
   if (what === 'nocredit') { send({ type: 'result', subtype: 'success', is_error: true, result: 'Your credit balance is too low', total_cost_usd: 0 }); return; }
-  send({ type: 'assistant', message: { id: 'm1', usage } });
+  send({ type: 'assistant', message: { id: 'm1', model, usage } });
   if (what === 'hang' || what === 'payer') { if (what === 'hang') process.on('SIGINT', () => process.exit(130)); setInterval(() => {}, 1000); return; }
   if (what === 'deaf') { process.on('SIGINT', () => {}); setInterval(() => {}, 1000); return; }
   if (what === 'crash') { process.stderr.write('stack with ' + key); process.exitCode = 1; return; }
+  if (isReview) {
+    if (plan.reviewWrites) fs.writeFileSync(plan.reviewWrites, 'by the review');
+    const planned = (plan.reviews || [])[at - 1]; const verdict = planned === undefined ? 'good' : planned;
+    const isCut = what === 'cap' || verdict === 'cut'; const structured_output = isCut ? null : typeof verdict === 'string' ? { verdict, findings: verdict === 'changes' ? [{ file: 'new file.txt', line: 1, text: 'finding ' + at + ' about ' + key }] : [] } : verdict;
+    send({ type: 'result', subtype: isCut ? 'error_max_budget_usd' : 'success', is_error: isCut, result: 'the verdict is good', ...(structured_output && { structured_output }), total_cost_usd: 0.03 }); return;
+  }
   if (what === 'pointer') fs.writeFileSync('.git', 'gitdir: /somewhere/else');
   if (what.startsWith('file:')) { const file = what.slice(5); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, 'work'); }
-  else if (what !== 'nothing') fs.writeFileSync('new file.txt', 'work');
+  else if (isFix && plan.fix !== 'nothing') fs.writeFileSync('fix ' + at + '.txt', 'fixed');
+  else if (!isFix && what !== 'nothing') fs.writeFileSync('new file.txt', plan.work || 'work');
   send({ type: 'result', subtype: what === 'cap' ? 'error_max_budget_usd' : 'success', is_error: what === 'cap', result: 'Done with ' + key + ' and sk-ant-other-0123456789', total_cost_usd: 0.03 });`;
 
 // { dir, programs, claude, plan(changes), calls(name) }
@@ -71,7 +84,8 @@ const makeTools = (dir) => {
     mac: { security: at('security'), osascript: at('osascript') },
     linux: { 'secret-tool': at('secret-tool'), zenity: at('zenity') },
     plan: (changes) => fs.writeFileSync(at('plan.json'), JSON.stringify(changes)),
-    calls: (name) => { let text = ''; try { text = fs.readFileSync(at('calls.jsonl'), 'utf8'); } catch { /* none yet */ } return text.split('\n').filter(Boolean).map((line) => JSON.parse(line)).filter((call) => !name || call.me === name); },
+    calls: (name) => { let text = ''; try { text = fs.readFileSync(at('calls.jsonl'), 'utf8'); } catch { /* none yet */ } return text.split('\n').slice(0, -1) // the last piece is empty, or a call that another stand-in is still writing
+      .filter(Boolean).map((line) => JSON.parse(line)).filter((call) => !name || call.me === name); },
     items: () => itemFiles().map((file) => fs.readFileSync(file, 'utf8')),
     dropItems: () => { for (const file of itemFiles()) fs.rmSync(file); },
     asked: () => tools.calls().filter(({ me, input }) => me === 'osascript' && !input.includes('with hidden answer') && !input.includes('buttons {"OK"}')).map(({ input }) => /display dialog "((?:\\.|[^"\\])*)"/.exec(input)[1]),

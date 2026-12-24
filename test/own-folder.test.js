@@ -85,7 +85,9 @@ const runShell = (shell, args, project, event, env = {}) => {
   assert.deepEqual([result.status, result.stderr], [0, '']);
   return result.stdout;
 };
-const toolHook = (shell, project, event, env) => runShell(shell, [HOOK, 'start'], project, event, env);
+// The hook's path goes through the environment, so that no path is part of the command. "exec" starts the same shell (the $0 of the
+// command) on the hook, which so has its own path as $0, "start" as $1, and its exit status is the one seen here.
+const toolHook = (shell, project, event, env) => runShell(shell, ['-c', 'exec "$0" "$HOOK_FILE" start', shell], project, event, { ...env, HOOK_FILE: HOOK });
 // The processor time a script took in this shell, with the programs it started, in ms. Not the time on the clock: that one counts
 // the wait for a free processor too, so on a loaded machine it says nothing about the script.
 const cpuOf = (shell, script, project, event) => {

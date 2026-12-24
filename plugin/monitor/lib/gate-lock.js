@@ -11,6 +11,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { inspectPidsAsync } = require('./platform');
 const { sleep, procStart, pidAlive, inspectPids, readHolder, breakStale: breakIfStale, tryCreate, pidSpace, pidIsLocal } = require('./file-lock');
 
 // Resolved on first use, so the pure helpers (and their tests) work without a project config.
@@ -93,7 +94,8 @@ const sameProcess = (holder, info) => {
   return GATE_COMMAND.test(info.command);
 };
 
-const liveGateHolders = (dir = defaultLocksDir(), { alive = pidAlive, inspect = inspectPids } = {}) => {
+// The locks whose pid runs, and those that cannot be judged from here.
+const holderCandidates = (dir, alive) => {
   let names = [];
   try { names = fs.readdirSync(dir); } catch (e) { if (e.code !== 'ENOENT') throw e; }
   const candidates = [];
@@ -106,10 +108,22 @@ const liveGateHolders = (dir = defaultLocksDir(), { alive = pidAlive, inspect = 
     if (!pidIsLocal(holder)) { if (holderAlive(holder)) elsewhere.push({ pid: holder.pid, id: idOf(holder, name), elsewhere: true }); }
     else if (alive(holder.pid)) candidates.push({ holder, name });
   }
-  const info = inspect([...new Set(candidates.map((c) => c.holder.pid))]);
-  return [...candidates
-    .filter(({ holder }) => sameProcess(holder, info.get(holder.pid)))
-    .map(({ holder, name }) => ({ pid: holder.pid, id: idOf(holder, name) })), ...elsewhere];
+  return { candidates: candidates.map(({ holder, name }) => ({ holder, id: idOf(holder, name) })), elsewhere };
+};
+const pidsOf = ({ candidates }) => [...new Set(candidates.map((c) => c.holder.pid))];
+// A pid that `ps` does not show is asked for again: a gate can end while `ps` looks.
+const provenHolders = ({ candidates, elsewhere }, info, alive) => [...candidates
+  .filter(({ holder }) => (info.has(holder.pid) ? sameProcess(holder, info.get(holder.pid)) : alive(holder.pid)))
+  .map(({ holder, id }) => ({ pid: holder.pid, id })), ...elsewhere];
+
+const liveGateHolders = (dir = defaultLocksDir(), { alive = pidAlive, inspect = inspectPids } = {}) => {
+  const found = holderCandidates(dir, alive);
+  return provenHolders(found, inspect(pidsOf(found)), alive);
+};
+// The same without waiting for `ps` in place: for the server, which must go on answering while a `ps` hangs.
+const liveGateHoldersAsync = async (dir = defaultLocksDir(), { alive = pidAlive, inspect = inspectPidsAsync } = {}) => {
+  const found = holderCandidates(dir, alive);
+  return provenHolders(found, await inspect(pidsOf(found)), alive);
 };
 
 // Live holders of the locks whose names start with `prefix` (the browser-<id> share locks). A stale one (dead pid) is left
@@ -125,4 +139,4 @@ const liveHolders = (prefix, { dir = defaultLocksDir(), probes = undefined } = {
     .map(({ name, state }) => ({ name, ...state.holder }));
 };
 
-module.exports = { liveHolders, pidSpace, pidIsLocal, inspectPids, procStart, pidAlive, MAX_UNVERIFIED_HOLD_MS, liveGateHolders, acquire, release, dirLockName, lockFile, holderAlive, readHolder, defaultLocksDir };
+module.exports = { liveHolders, pidSpace, pidIsLocal, inspectPids, procStart, pidAlive, MAX_UNVERIFIED_HOLD_MS, liveGateHolders, liveGateHoldersAsync, acquire, release, dirLockName, lockFile, holderAlive, readHolder, defaultLocksDir };

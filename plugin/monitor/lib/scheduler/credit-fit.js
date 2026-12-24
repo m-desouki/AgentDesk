@@ -4,6 +4,7 @@
 // with any certainty, so the coordinator says it, with the label `credit-ok`. Without the label, and in every other doubt below, the task is
 // left to the subscription.
 const { hasLabel, LABEL } = require('./rules');
+const { modelOfTask } = require('../credit-models');
 const { tasksOf } = require('../agent-tasks');
 const { movesTask } = require('../task-stage');
 const { taskRefOf } = require('../waiting-on');
@@ -15,7 +16,7 @@ const isNamedAfter = (branch, id) => [`task/${id}`, id].some((name) => name.toLo
 const isOnMain = (task, id) => Boolean(task) && task.status === 'Done' && task.merged === true && (!task.branch || isNamedAfter(task.branch, id));
 
 // lines: what can start now (ready.js), in its order. state: /api/state. left: the tasks whose run on credit left work that nobody has taken in.
-// { fit: [ids], unlabelled: how many could start here if they had the label, builds: how many tasks can start at all }
+// { fit: [ids], models: { id: the model its labels ask for }, wrongLabel: [ids with an unknown model label or two: they count as Sonnet], unlabelled: how many could start here if they had the label, builds: how many tasks can start at all }
 const creditTasks = ({ lines, state, left = [] }) => {
   const byId = new Map((state.tasks || []).map((task) => [String(task.id).toUpperCase(), task]));
   const workedOn = new Set([...(state.workers || []), ...(state.archivedWorkers || [])].flatMap((worker) => tasksOf({ task: worker.taskId, alsoTasks: worker.alsoTasks })));
@@ -29,7 +30,8 @@ const creditTasks = ({ lines, state, left = [] }) => {
   const builds = lines.filter((line) => line.action === 'start-build').map((line) => String(line.item).toUpperCase());
   const free = builds.filter(isFree);
   const fit = free.filter((id) => hasLabel(byId.get(id), LABEL.creditOk));
-  return { fit, unlabelled: free.length - fit.length, builds: builds.length };
+  const asks = new Map(fit.map((id) => [id, modelOfTask(byId.get(id))]));
+  return { fit, models: Object.fromEntries([...asks].map(([id, { model }]) => [id, model])), wrongLabel: fit.filter((id) => asks.get(id).problem), unlabelled: free.length - fit.length, builds: builds.length };
 };
 
 // The tasks whose result on credit waits for somebody to look at it. left: the runs that left a worktree (task, at: when the run started).

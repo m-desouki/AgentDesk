@@ -63,18 +63,33 @@ const parseProcesses = (text, self = process.pid) => {
   return found;
 };
 
-const processesNow = () => {
-  try { return parseProcesses(execFileSync(POWERSHELL, LIST_ARGS, { ...optionsNow(), stdio: QUIET })); } catch { return null; }
+const processesNow = (timeout = LIMIT_MS) => {
+  try { return parseProcesses(execFileSync(POWERSHELL, LIST_ARGS, { ...optionsNow(), timeout, stdio: QUIET })); } catch { return null; }
 };
+// done(error, processes), the processes null with an error. Throws at once where no program can be started, as execFile does.
+const processesLater = (done) => {
+  const child = execFile(POWERSHELL, LIST_ARGS, optionsNow(), (error, out) => {
+    const running = error ? null : parseProcesses(out);
+    if (running) done(null, running); else done(error || new Error('the list of processes is not whole'), null);
+  });
+  if (child && child.stdin) child.stdin.end(); // PowerShell can wait for the end of an open input
+  return child;
+};
+// The same for the server, which must go on answering meanwhile: null when nothing is known. It never throws, never rejects and always ends.
+const ANSWER_MS = LIMIT_MS + 1000;
+const processesAnswer = () => new Promise((resolve) => {
+  const limit = setTimeout(resolve, ANSWER_MS, null);
+  const answer = (running) => { clearTimeout(limit); resolve(running); };
+  try { processesLater((_error, running) => answer(running)); } catch { answer(null); }
+});
 
 // '' when it is not known or the process is gone.
 const startOf = (pid) => processesNow()?.get(Number(pid))?.start || '';
 
 // pid -> { start, command } for the pids that run; empty when nothing is known. `unreadable`: it runs, and its command line or its start
 // cannot be read ('').
-const inspectPids = (pids) => {
+const inspected = (running, pids) => {
   const found = new Map();
-  const running = pids.length ? processesNow() : null;
   if (!running) return found;
   for (const pid of pids) {
     const proc = running.get(pid);
@@ -82,6 +97,8 @@ const inspectPids = (pids) => {
   }
   return found;
 };
+const inspectPids = (pids) => inspected(pids.length ? processesNow() : null, pids);
+const inspectPidsAsync = async (pids) => inspected(pids.length ? await processesAnswer() : null, pids);
 
 const parentOf = (pid) => processesNow()?.get(Number(pid))?.parent || 0;
 
@@ -103,18 +120,14 @@ const textOf = (procs, line) => [...procs].map(line).filter(Boolean).map((text) 
 const janitorLine = (now) => (proc) => `${proc.pid} ${proc.parent} ${elapsed(proc.start, now)} 0.0 - ${oneLine(proc.command)}`;
 const janitorText = (running) => textOf(running.values(), janitorLine(Date.now()));
 const allProcesses = () => { const running = processesNow(); return running && janitorText(running); };
-const oneProcess = (pid) => { const running = processesNow(); return running && textOf([running.get(Number(pid))].filter(Boolean), janitorLine(Date.now())); };
+const oneText = (running, pid) => running && textOf([running.get(Number(pid))].filter(Boolean), janitorLine(Date.now()));
+const oneProcess = (pid, timeout) => oneText(processesNow(timeout), pid);
+const oneProcessAsync = async (pid) => oneText(await processesAnswer(), pid) || '';
 
-// done(error, text), the text '' with an error. Throws at once where no program can be started, as execFile does.
-const listLater = (toText, done) => {
-  const child = execFile(POWERSHELL, LIST_ARGS, optionsNow(), (error, out) => {
-    const running = error ? null : parseProcesses(out);
-    if (running) done(null, toText(running)); else done(error || new Error('the list of processes is not whole'), '');
-  });
-  if (child && child.stdin) child.stdin.end(); // PowerShell can wait for the end of an open input
-  return child;
-};
-const allProcessesAsync = (done) => listLater(janitorText, done);
+// done(error, text), the text '' with an error.
+const listLater = (toText, done) => processesLater((error, running) => (error ? done(error, '') : done(null, toText(running))));
+// also when PowerShell cannot be started: the server's state build waits for this answer
+const allProcessesAsync = (done) => { try { return listLater(janitorText, done); } catch (e) { done(e, ''); return null; } };
 const listCommands = (done) => listLater((running) => textOf(running.values(), (proc) => `${proc.pid} ${proc.parent} ${oneLine(proc.command)}`), done);
 // without those whose start is not known: a start is what the readers of this list prove a process by
 const listWithStart = (done) => listLater((running) => textOf(running.values(), (proc) => proc.start && `${proc.pid} ${proc.parent} ${proc.start.padEnd(LSTART_WIDTH)} ${oneLine(proc.command)}`), done);
@@ -180,8 +193,8 @@ const toolProblem = (tool, { run = spawnSync } = {}) => {
 };
 
 module.exports = {
-  toolProblem, processListRefused, stopRefusal, startOf, inspectPids, parentOf, workingDirOf, listenersOn, systemProgram, ageSeconds, LSTART_WIDTH, LOOK_EVERY_MS,
-  PS_COLUMNS, allProcesses, oneProcess, allProcessesAsync, listeningPorts, workingDirsOf,
+  toolProblem, processListRefused, stopRefusal, startOf, inspectPids, inspectPidsAsync, parentOf, workingDirOf, listenersOn, systemProgram, ageSeconds, LSTART_WIDTH, LOOK_EVERY_MS,
+  PS_COLUMNS, allProcesses, oneProcess, oneProcessAsync, allProcessesAsync, listeningPorts, workingDirsOf,
   listWithAge, listStates, listCommands, listWithStart, namedProcesses,
   parseProcesses, parseListeners, // for the tests
 };

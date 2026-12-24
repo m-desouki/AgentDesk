@@ -157,7 +157,7 @@ test('both programs come from that folder, and get neither the modules of PowerS
 });
 
 test('one question is one listing', () => {
-  for (const [name, ...args] of [['startOf', ME], ['inspectPids', [ME, SERVER]], ['parentOf', ME], ['allProcesses'], ['oneProcess', ME], ['namedProcesses'], ['allProcessesAsync', done], ['listCommands', done], ['listWithStart', done], ['listeningPorts'], ['listenersOn', 80]]) {
+  for (const [name, ...args] of [['startOf', ME], ['inspectPids', [ME, SERVER]], ['parentOf', ME], ['allProcesses'], ['oneProcess', ME], ['inspectPidsAsync', [ME, SERVER]], ['oneProcessAsync', ME], ['namedProcesses'], ['allProcessesAsync', done], ['listCommands', done], ['listWithStart', done], ['listeningPorts'], ['listenersOn', 80]]) {
     const { windows, calls } = withPrograms(answering(LIST));
     windows[name](...args);
     assert.equal(calls.length, 1, name);
@@ -196,6 +196,20 @@ test('the lists are read by the readers of the ps lists', async () => {
   ]);
 });
 
+test('what the server asks while it goes on answering: the same answers, and "not known" for any failure, never an error', async () => {
+  const { windows, calls } = withPrograms(answering(LIST));
+  const pids = [SERVER, STRANGER, 4000000000];
+  assert.deepEqual(await windows.inspectPidsAsync(pids), windows.inspectPids(pids));
+  assert.deepEqual(parsePs(await windows.oneProcessAsync(SERVER)).map((proc) => proc.pid), [SERVER]);
+  assert.equal(await windows.oneProcessAsync(4000000000), '');
+  assert.deepEqual([await windows.inspectPidsAsync([]), calls.length], [new Map(), 4], 'no question, no listing');
+  const failing = (_name, _program, _args, _options, callback) => void callback(new Error('timed out'), LIST);
+  for (const answer of [refused, failing, answering('Get-CimInstance : Access denied')]) {
+    const { windows: broken } = withPrograms(answer);
+    assert.deepEqual([await broken.inspectPidsAsync(pids), await broken.oneProcessAsync(SERVER)], [new Map(), '']);
+  }
+});
+
 test('any failure is "not known"', async () => {
   const silent = (name, _program, _args, _options, callback) => (name === 'execFile' ? void callback(null, '') : '');
   const failing = (name, _program, _args, _options, callback) => { if (name === 'execFile') { callback(new Error('timed out'), LIST); return undefined; } return refused(); };
@@ -207,7 +221,10 @@ test('any failure is "not known"', async () => {
       assert.deepEqual([error instanceof Error, text], [true, ''], name);
     }
   }
-  assert.throws(() => withPrograms(refused).windows.allProcessesAsync(done), { code: 'EPERM' }, 'as execFile does');
+  const { windows } = withPrograms(refused);
+  assert.throws(() => windows.listCommands(done), { code: 'EPERM' }, 'as execFile does');
+  const [error, text] = await new Promise((resolve) => { windows.allProcessesAsync((...result) => resolve(result)); });
+  assert.deepEqual([error.code, text], ['EPERM', ''], 'the server waits for this one: it is told, nothing is thrown');
 });
 
 test('why a question has no answer, in words', () => {

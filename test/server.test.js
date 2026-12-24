@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const net = require('net');
 const path = require('path');
-const { git, makeProject, runScript, startScript, readJson, sleep, waitFor, tmpDir, withCardFp, pageCookie } = require('./helpers');
+const { git, makeProject, runScript, startScript, readJson, sleep, waitFor, tmpDir, withCardFp, pageCookie, readsAttrSource } = require('./helpers');
 const { MAX_LINE } = require('../plugin/monitor/lib/safe-write');
 
 const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
@@ -1325,4 +1325,23 @@ test('a card opened again after its click comes back and stays; a click whose wr
     await waitFor(async () => (await action('open-port')).ownerSettled === false, { what: 'the step to come back', timeoutMs: 8000 });
     await clicked({ type: 'user_done', target: 'open-port' });
   });
+});
+
+test('the page starts no filter that the files of a credit run choose when it looks for changes, and asks no git where the folder leads elsewhere', async (t) => {
+  const ran = path.join(tmpDir(), 'ran'); const other = makeProject({ withGit: true });
+  const s = await startServer({}, { beforeStart: ({ root }) => {
+    const folder = (id) => path.join(root, 'worktrees', `credit-TASK-9-${id}`);
+    for (const id of ['0a1b2c3d', '1a1b2c3d']) {
+      git(root, 'worktree', 'add', '-q', '-b', `credit/task-9-${id}`, folder(id));
+      for (const file of fs.readdirSync(folder(id))) if (file !== '.git' && fs.statSync(path.join(folder(id), file)).isFile()) fs.appendFileSync(path.join(folder(id), file), '\n');
+      fs.writeFileSync(path.join(folder(id), '.gitattributes'), '* filter=own\n');
+    }
+    for (const repo of [root, other.root]) git(repo, 'config', 'filter.own.clean', `touch '${ran}'; cat`);
+    git(other.root, 'worktree', 'add', '-q', '-b', 'x', path.join(other.root, 'x')); fs.copyFileSync(path.join(other.root, 'x', '.git'), path.join(folder('1a1b2c3d'), '.git'));
+    fs.rmSync(ran, { force: true });
+  } });
+  t.after(s.stop);
+  const rows = async () => { const { workers, archivedWorkers } = await (await fetch(`${s.base}/api/state`)).json(); return [...workers, ...archivedWorkers].filter((w) => w.name.startsWith('credit/')).map((w) => [w.name, w.changed > 1]).sort(); };
+  await waitFor(async () => (await rows()).length === 2, { what: 'both folders to be looked at', timeoutMs: 15000 });
+  assert.deepEqual([await rows(), fs.existsSync(ran)], [[['credit/task-9-0a1b2c3d', readsAttrSource], ['credit/task-9-1a1b2c3d', false]], false]); // an older git: not known
 });

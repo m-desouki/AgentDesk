@@ -1,14 +1,14 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
+const { tmpDir } = require('./helpers');
 const lock = require('../plugin/monitor/lib/gate-lock');
 
 const space = lock.pidSpace(); // a lock written by a process this one can look at
 
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'gate-lock-'));
+const tmp = () => tmpDir('gate-lock-');
 const DEAD_PID = 2 ** 22 + 12345; // above the macOS pid range: never a live process
 const probes = { alive: (pid) => pid !== DEAD_PID, startOf: () => 'Wed Nov 18 22:00:00 2026' };
 
@@ -74,9 +74,10 @@ test('release leaves a lock that belongs to someone else', () => {
 
 test('dirLockName: one name per real directory', () => {
   const dir = tmp();
-  fs.symlinkSync(dir, `${dir}-link`);
+  const link = path.join(tmp(), 'link');
+  fs.symlinkSync(dir, link);
   assert.equal(lock.dirLockName(dir), lock.dirLockName(`${dir}/`));
-  assert.equal(lock.dirLockName(dir), lock.dirLockName(`${dir}-link`));
+  assert.equal(lock.dirLockName(dir), lock.dirLockName(link));
   assert.notEqual(lock.dirLockName(dir), lock.dirLockName(path.dirname(dir)));
   assert.match(lock.dirLockName(dir), /^dir-[\w.-]+-[0-9a-f]{12}$/);
 });
@@ -132,6 +133,14 @@ test('liveGateHolders ignores a lock whose pid was reused by another process', (
   const live = lock.liveGateHolders(dir, { alive: (pid) => pid !== DEAD_PID, inspect: (pids) => { asked.push(pids); return table; } });
   assert.deepEqual(live.map((h) => h.id).sort(), ['TASK-1', 'TASK-3', 'TASK-5']);
   assert.equal(asked.length, 1, 'one ps call for all pids');
+});
+
+test('liveGateHoldersAsync answers as liveGateHolders does, and a gate that ended while ps looked is not listed', async () => {
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, 'id-TASK-1.lock'), JSON.stringify({ space, pid: 101, task: 'TASK-1' }));
+  assert.deepEqual(await lock.liveGateHoldersAsync(dir, { alive: () => true, inspect: async () => new Map() }), [{ pid: 101, id: 'TASK-1' }]);
+  let isAlive = true;
+  assert.deepEqual(await lock.liveGateHoldersAsync(dir, { alive: () => isAlive, inspect: async () => { isAlive = false; return new Map(); } }), []);
 });
 
 test('liveGateHolders with the real ps: our own start time matches, a wrong one does not', () => {

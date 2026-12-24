@@ -130,6 +130,21 @@ const twoWorktrees = (options) => {
   return project;
 };
 
+test('work on Console credit that stopped by itself is said at the next prompt, each stop once a session', () => {
+  const project = quietProject(); const spend = require('../plugin/monitor/lib/credit-spend');
+  const env = { ...process.env, ...projectEnv(project, {}) }; const root = loadConfig({ cwd: project.root, env: { CLAUDE_PROJECT_DIR: project.root } }).root;
+  const say = (event) => prompt(project, event);
+  assert.equal(say(), '');
+  spend.changeCredit(root, { enabled: true, capUsd: 50 }, env);
+  const fail = (n) => { spend.reserve(root, { id: `r${n}`, task: `TASK-${n}`, model: 'sonnet', reserveUsd: 1.38, agreedUsd: 50 }, env); spend.settle(root, `r${n}`, { spentUsd: 0.1, basis: 'reported', outcome: 'cap' }, env); };
+  fail(1); assert.equal(say(), '');
+  fail(2); assert.match(say(), /credit stopped by itself: two tasks in a row failed\. .*says yes/);
+  assert.equal(say(), '', 'once'); assert.notEqual(say({ session_id: 's2' }), '');
+  spend.changeCredit(root, { stopped: '' }, env); assert.equal(say(), '');
+  fail(3); fail(4); assert.notEqual(say(), '', 'another stop');
+  spend.changeCredit(root, { stopped: 'owner' }, env); assert.equal(say({ session_id: 's3' }), '');
+});
+
 test('git stash with more than one worktree: said once a session, from any of them', () => {
   const project = twoWorktrees();
   assert.match(stash(project, 'git stash'), /^AgentDesk reminder: this repository has 2 worktrees, and they all share one git stash/);

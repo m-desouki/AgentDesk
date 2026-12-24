@@ -25,7 +25,8 @@ const { execFileSync } = require('child_process');
 const { updateJson } = require('./lib/safe-write');
 const { closeRequest, NOTE_TYPE, RequestError, CLOSING_STATUSES, withLeftOverNote, withAnswerNote } = require('./lib/requests');
 const { latestRequests } = require('./lib/open-requests');
-const { isClosedStatus, decisionFacts, isOfEarlierDecision, isApplied, rememberApplied, answeredStatus, answerArgs, isRefusedStatus, plainAnswerArgs } = require('./lib/decisions');
+const { isClosedStatus, decisionFacts, isOfEarlierDecision, isApplied, rememberApplied, answeredStatus, answerArgs, isRefusedStatus, plainAnswerArgs, isChoiceStatus, appliedClicks } = require('./lib/decisions');
+const { clickThatClosed } = require('./lib/note-answers');
 const { cliCommand } = require('./lib/cli-command');
 const { inQuotes, named } = require('./lib/plain-name');
 const { isSystemError, systemErrorText } = require('./lib/file-error');
@@ -178,6 +179,20 @@ const dropDeferral = (id) => {
   if (deferredIds(file).has(id)) updateJson(file, (ids) => ids.filter((other) => other !== id), []);
 };
 
+// After the answer to a note. Asking is not agreeing: a decision that says accepted or rejected with no click of the owner on it is
+// said here, where the coordinator reads it. Only said: the backlog program writes the status, and the owner may have said yes in the chat.
+const unchosenLine = (requestId) => {
+  const rows = savedRequests();
+  const target = String(rows.find((row) => row.id === requestId && row.type === NOTE_TYPE)?.target || '');
+  if (!DECISION_ID.test(target)) return '';
+  const decision = decisionFacts(config.backlogDir, target);
+  if (!decision || !isChoiceStatus(decision.status)) return '';
+  // the newest of each, as the page takes them
+  const newest = (type) => rows.filter((row) => row.target === target && row.type === type).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))[0];
+  if (clickThatClosed(decision, newest('decide'), newest(NOTE_TYPE), appliedClicks(config.stateDir))) return '';
+  return `. WARNING: ${target} is ${inQuotes(decision.status)} and no click of the owner on its card says so. A note is never a yes. If they said yes or no in words in the chat, that is fine; only if they did not, open the card again: backlog decision edit ${target} -s proposed`;
+};
+
 // What to say after opening a card: never a plain "open" for one the page does not show as waiting.
 const openedLine = (plain, kind, id, createdAt) => {
   const hidden = hiddenCard(config, kind, id, createdAt);
@@ -260,7 +275,7 @@ const VERBS = {
     let note;
     try { note = closeRequest(stateFile('requests.jsonl'), { id, status: input.status, message, by }).note; }
     catch (e) { if (e instanceof RequestError) throw new CardInputError(e.message); throw e; }
-    const said = isNote && input.status !== 'picked' ? withAnswerNote(note) : note;
+    const said = isNote && input.status !== 'picked' ? `${withAnswerNote(note)}${unchosenLine(id)}` : note;
     return input.status === 'done' ? withLeftOverNote(`${said}${settleDecisionOf(id)}`) : said;
   },
 };

@@ -9,6 +9,7 @@ const { shownPath } = require('../cli-command');
 const { readyList, compactList } = require('./ready');
 const { append, listEntry } = require('./ready-log');
 const { creditTasks, awaitingReview } = require('./credit-fit');
+const { stopText } = require('../credit-stop');
 const { computeEta } = require('../eta');
 const { movesTask } = require('../task-stage');
 const { readStateJsonOr } = require('../state-file');
@@ -21,18 +22,28 @@ const REFRESH_MS = 60 * 1000; // with no page open the log still follows the lis
 
 // The work on the owner's Console credit, as facts for the coordinator. The words are fixed; the ids and the folder are ours.
 const firstOf = (ids) => `${ids.slice(0, 5).join(', ')}${ids.length > 5 ? ` and ${ids.length - 5} more` : ''}`;
-const creditFacts = ({ isOn, atOnce = 0, running, left, next = [], yours = [], share = null, unlabelled = 0 }) => (isOn || running.length || left.length ? {
+const nameOfModel = (model) => (model ? `${model[0].toUpperCase()}${model.slice(1)}` : 'another model');
+const resultFacts = ({ id, task, worktree, branch, outcome, isCommitted, hasCommits, spentUsd = null, verdict, reviewedBy, findings = 0, notReviewed = '', isFixUnreviewed = false }, reviewsFile) => {
+  const cost = Number.isFinite(spentUsd) ? `, our estimate $${spentUsd.toFixed(2)}` : '';
+  const said = verdict ? `. A second run (${nameOfModel(reviewedBy)}) looked at ${isFixUnreviewed ? 'the work before the last fix' : 'it'}: ${verdict}${findings ? `, ${findings} ${findings === 1 ? 'finding' : 'findings'} in ${shownPath(reviewsFile)} under ${id}` : ''}. That is an opinion and approves nothing${isFixUnreviewed ? '. The fix after it was not reviewed' : ''}` : notReviewed ? '. No second run reviewed it' : '';
+  return `${task}: a run on Console credit ended (${outcome}${cost}); its work waits for your review, ${isCommitted ? 'committed' : hasCommits ? 'partly committed' : 'uncommitted'}, in ${shownPath(worktree)} on branch ${branch}${said}`;
+};
+const creditFacts = ({ isOn, stop = '', isHeld = false, atOnce = 0, running, left, next = [], yours = [], share = null, unlabelled = 0, tooDear = [], wrongLabel = [], reviewsFile = '' }) => (isOn || stop || running.length || left.length ? {
   consoleCredit: [
+    ...(stop ? [stopText(stop)] : []),
     ...running.map(({ task }) => `${task}: a run on the owner's Console credit is on it; start no agent on it`),
+    ...(isHeld ? [`credit work is held until results are reviewed: ${left.length} wait for review (${left.map(({ task }) => task).join(', ')}). A result counts until its worktree is removed (or git shows its work in the main branch), so when its commit was taken over, remove the worktree`] : []),
     ...(share ? [`the owner wants ${share.ofTen} of every 10 tasks started on Console credit and the others on the subscription; of the last ${share.started} started, ${share.credit} were on credit. A task that no line here names is yours as usual`] : []),
     ...(next.length ? [`${firstOf(next)}: labelled credit-ok, the monitor starts them on the owner's Console credit by itself${share ? ' when their turn in the share comes' : ''}${atOnce ? `, at most ${atOnce} at once beside your agents` : ''}; leave them to it`] : []),
     ...(yours.length ? [`${firstOf(yours)}: labelled credit-ok, but the subscription's turn in the share: yours to start`] : []),
     ...(unlabelled ? [`${unlabelled} ready ${unlabelled === 1 ? 'task has' : 'tasks have'} no credit-ok label: add it to those that need only reading and editing files, no command and no test`] : []),
-    ...left.map(({ task, worktree, branch, outcome }) => `${task}: a run on Console credit ended (${outcome}); its work waits for review, uncommitted, in ${shownPath(worktree)} on branch ${branch}`),
+    ...(tooDear.length ? [`${firstOf(tooDear)}: what is left of the owner's limit does not cover the model of the label, so it does not start on the credit. Do not put a weaker label on it for that; yours to start if it should not wait`] : []),
+    ...(wrongLabel.length ? [`${firstOf(wrongLabel)}: an unknown model label, or two of them, so Sonnet would do it. Give one of credit-haiku, credit-opus, credit-fable, or none for Sonnet`] : []),
+    ...left.map((run) => resultFacts(run, reviewsFile)),
   ],
 } : {});
 
-// deps: { stateDir, config (the scheduler block), mainBranch, project, getState, git, listWorktrees, mainMerges, workSettings, beside (the work on Console credit: { isOn, atOnce, running, left, next, yours, share, unlabelled }), writeEnabled, now }
+// deps: { stateDir, config (the scheduler block), mainBranch, project, getState, git, listWorktrees, mainMerges, workSettings, beside (the work on Console credit: { isOn, stop, isHeld, atOnce, running, left, next, yours, share, unlabelled, tooDear, wrongLabel, reviewsFile }), writeEnabled, now }
 const createScheduler = (deps) => {
   const cfg = deps.config;
   const beside = deps.beside || (() => ({ isOn: false, running: [], left: [] }));
@@ -47,8 +58,10 @@ const createScheduler = (deps) => {
   const hasChanges = async (worktree) => {
     const cached = changesCache.get(worktree);
     if (cached && now() - cached.at < CHANGES_TTL_MS) return cached.changed;
-    const base = (await deps.git(worktree, ['merge-base', deps.mainBranch, 'HEAD'])).trim();
-    const changed = !!base && !!((await deps.git(worktree, ['diff', '--name-only', base])).trim() || (await deps.git(worktree, ['ls-files', '--others', '--exclude-standard'])).trim());
+    const isSome = (out) => out === null || out.trim() !== ''; // null: not known (server.js gitIn), so it may hold work
+    const found = await deps.git(worktree, ['merge-base', deps.mainBranch, 'HEAD']);
+    const base = (found || '').trim();
+    const changed = found === null || (!!base && (isSome(await deps.git(worktree, ['diff', '--name-only', base])) || isSome(await deps.git(worktree, ['ls-files', '--others', '--exclude-standard']))));
     changesCache.set(worktree, { at: now(), changed });
     return changed;
   };
@@ -135,4 +148,4 @@ const createScheduler = (deps) => {
   return { current, next, creditTasks: fitForCredit, start, stop };
 };
 
-module.exports = { createScheduler };
+module.exports = { createScheduler, creditFacts };

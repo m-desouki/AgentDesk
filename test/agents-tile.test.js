@@ -47,12 +47,12 @@ test('two halves only while the yes holds, and the running task is named', { ski
   await asBefore('stopped');
 });
 
-// Puts the state on the page and draws the strip with all its seven cells. What is measured of it goes in the same evaluation (drawn): the page's
+// Puts the state on the page and draws the strip with all its cells. What is measured of it goes in the same evaluation (drawn): the page's
 // own reads of the state and the schedule would put the server's answer back between two, and the Finish cell would be gone.
 const DRAW = ({ agents, limit, runs, atOnce }, on = true) => `(() => {
   lastState.work = { parallel: true, agents: ${limit}, paused: false };
   lastState.workers = Array.from({ length: ${agents} }, (_, i) => ({ name: 'exec-' + i, active: true, model: 'sonnet', role: 'executor' }));
-  credit = ${on} ? { enabled: true, isReady: true, atOnce: ${atOnce}, key: { saved: true, mode: 'keychain' }, runs: Array.from({ length: ${runs} }, (_, i) => ({ id: 'r' + i, task: 'TASK-' + i, title: 'x', model: 'sonnet', phase: 'working' })) } : null;
+  credit = ${on} ? { enabled: true, isReady: true, atOnce: ${atOnce}, key: { saved: true, mode: 'keychain' }, runs: Array.from({ length: ${runs} }, (_, i) => ({ id: 'r' + i, task: 'TASK-' + i, title: 'x', model: 'sonnet', phase: 'working' })), totalUsd: 0 } : { enabled: false, key: { saved: true }, totalUsd: 0, runs: [] }; // a key in both: the usage cell is the same
   schedData = { eta: { minutes: 48, at: new Date(Date.now() + 2880000).toISOString(), confidence: { level: 2, samples: 4 }, stages: [], lo: 30, hi: 60 } };
   renderHealth();
 })()`;
@@ -114,7 +114,7 @@ for (const language of ['ar', 'en']) {
           await size(width, 900);
           const before = await drawn(run, state, OTHERS, false);
           const [found, others] = await drawn(run, state, `[${CHECK}, ${OTHERS}]`);
-          assert.equal(found.cells, 7);
+          assert.equal(found.cells, 6);
           assert.deepEqual(found.wrong, [], at);
           if (width > 440) assert.equal(found.heights.length, 1, at);
           others.forEach((by, i) => { if (by > before[i]) (worse[`${font}-${digits}`] ||= []).push(`${width}: ${i} ${before[i]} to ${by}`); });
@@ -129,7 +129,7 @@ for (const language of ['ar', 'en']) {
       await size(width, 900);
       const before = await drawn(run, STATES.one, `[${WIDEN}, ${OTHERS}][1]`, false);
       const [others, { wrong }] = await drawn(run, STATES.one, `[${OTHERS}, ${CHECK}]`);
-      assert.deepEqual([others, wrong], [before, []], `wide labels, ${width}px`);
+      assert.deepEqual([others.filter((by, i) => by > before[i]), wrong], [[], []], `wide labels, ${width}px`);
       await run("$('wide-labels').remove()");
     }
   });

@@ -22,6 +22,7 @@ const toolProblem = (tool, { run = spawnSync } = {}) => {
   const res = run(tool, probe.args(), PROBE_OPTIONS);
   if (res.error && res.error.code === 'ENOENT') return `\`${tool}\` is not installed (on Debian and Ubuntu it is in the package ${probe.package})`;
   if (probe.works(String(res.stdout || ''))) return '';
+  if (res.error && res.error.code === 'ETIMEDOUT') return `\`${tool}\` did not answer within ${PROBE_OPTIONS.timeout / 1000} seconds: run this command again when the computer is less busy`;
   if (/unrecognized option|invalid option|illegal option|BusyBox/i.test(String(res.stderr || ''))) return `the \`${tool}\` installed here does not know the options AgentDesk needs (BusyBox has a reduced one; install the package ${probe.package})`;
   if (tool === 'git') return '`git` is installed but does not run here';
   return `\`${tool}\` is installed but may not look at processes here: a sandbox hides them, so run this command outside the sandbox, and tell the user which command and why`;
@@ -45,18 +46,33 @@ const startOf = (pid) => {
 
 const LSTART_WIDTH = 24; // `Wed Nov 18 22:00:00 2026`
 
-// pid -> { start, command } for the pids ps still knows, in ONE ps call; empty when ps fails. (Windows adds `unreadable`: see there.)
-const inspectPids = (pids) => {
+const inspectArgs = (pids) => ['-ww', '-o', 'pid=,lstart=,command=', '-p', pids.join(',')];
+const inspected = (out) => {
   const found = new Map();
-  if (!pids.length) return found;
-  let out = '';
-  try { out = execFileSync('ps', ['-ww', '-o', 'pid=,lstart=,command=', '-p', pids.join(',')], { encoding: 'utf8', timeout: 5000, stdio: QUIET }); } catch (e) { out = e.stdout ? String(e.stdout) : ''; }
   for (const line of out.split('\n')) {
     const m = /^\s*(\d+)\s(.*)$/.exec(line);
     if (m) found.set(Number(m[1]), { start: m[2].slice(0, LSTART_WIDTH).trim(), command: m[2].slice(LSTART_WIDTH).trim() });
   }
   return found;
 };
+
+// pid -> { start, command } for the pids ps still knows, in ONE ps call; empty when ps fails. (Windows adds `unreadable`: see there.)
+const inspectPids = (pids) => {
+  if (!pids.length) return new Map();
+  let out = '';
+  try { out = execFileSync('ps', inspectArgs(pids), { encoding: 'utf8', timeout: 5000, stdio: QUIET }); } catch (e) { out = e.stdout ? String(e.stdout) : ''; }
+  return inspected(out);
+};
+// What `ps` prints, for the server, which must go on answering while a `ps` hangs: '' when nothing is known. It never throws, never rejects
+// and always ends, also when not even SIGKILL ends that `ps` (it can be stuck inside the system).
+const ANSWER_MS = 6000;
+const psAnswer = (args) => new Promise((resolve) => {
+  const limit = setTimeout(resolve, ANSWER_MS, '');
+  const answer = (text) => { clearTimeout(limit); resolve(text); };
+  try { execFile('ps', args, { encoding: 'utf8', timeout: 5000, killSignal: 'SIGKILL' }, (_error, stdout) => answer(String(stdout || ''))); }
+  catch { answer(''); }
+});
+const inspectPidsAsync = async (pids) => (pids.length ? inspected(await psAnswer(inspectArgs(pids))) : new Map());
 
 // 0 when it cannot be told.
 const parentOf = (pid) => {
@@ -93,18 +109,23 @@ const ageSeconds = (text) => {
 // ---- What the janitor asks ----
 
 // What the program printed, also when it ended with an error; null when it printed nothing then.
-const printed = (tool, args, timeout) => {
-  try { return execFileSync(tool, args, { encoding: 'utf8', timeout, stdio: QUIET, maxBuffer: 32 * MB }); } catch (e) { return e.stdout ? String(e.stdout) : null; }
+const printed = (tool, args, timeout, more = {}) => {
+  try { return execFileSync(tool, args, { encoding: 'utf8', timeout, stdio: QUIET, maxBuffer: 32 * MB, ...more }); } catch (e) { return e.stdout ? String(e.stdout) : null; }
 };
 
 // Lines of these columns, read by parsePs in lib/janitor-rules.js. The owner is the numeric uid: on Linux `ps` cuts a user name longer than
 // 8 characters ("develop+"), so names cannot be compared.
 const PS_COLUMNS = 'pid=,ppid=,etime=,%cpu=,uid=,command=';
 const allProcesses = () => printed('ps', ['-axww', '-o', PS_COLUMNS], 15000);
-const oneProcess = (pid) => printed('ps', ['-ww', '-o', PS_COLUMNS, '-p', String(pid)], 15000);
-// The same lines for the page, cut at the width ps chooses. done(error, text)
+const oneArgs = (pid) => ['-ww', '-o', PS_COLUMNS, '-p', String(pid)];
+const oneProcess = (pid, timeout = 15000) => printed('ps', oneArgs(pid), timeout, { killSignal: 'SIGKILL' });
+const oneProcessAsync = (pid) => psAnswer(oneArgs(pid));
+// The same lines for the page, cut at the width ps chooses. done(error, text), also when `ps` cannot be started: a refused one makes
+// execFile throw at once (a sandbox: EPERM), and the server's state build waits for this answer.
 const LOOK_EVERY_MS = 5000; // how often the server takes this look
-const allProcessesAsync = (done) => execFile('ps', ['-axo', PS_COLUMNS], { timeout: 3000, maxBuffer: 16 * MB }, done);
+const allProcessesAsync = (done) => {
+  try { return execFile('ps', ['-axo', PS_COLUMNS], { timeout: 3000, maxBuffer: 16 * MB }, done); } catch (e) { done(e); return null; }
+};
 
 // lsof -F output: lines "p<pid>" then "n<name>" (and "f<fd>" / "t<type>" lines we ignore)
 const lsofGroups = (text) => {
@@ -164,7 +185,7 @@ const namedProcesses = () => {
 };
 
 module.exports = {
-  toolProblem, processListRefused, stopRefusal, startOf, inspectPids, parentOf, workingDirOf, listenersOn, ageSeconds, LSTART_WIDTH, LOOK_EVERY_MS,
-  PS_COLUMNS, allProcesses, oneProcess, allProcessesAsync, listeningPorts, workingDirsOf,
+  toolProblem, processListRefused, stopRefusal, startOf, inspectPids, inspectPidsAsync, parentOf, workingDirOf, listenersOn, ageSeconds, LSTART_WIDTH, LOOK_EVERY_MS,
+  PS_COLUMNS, allProcesses, oneProcess, oneProcessAsync, allProcessesAsync, listeningPorts, workingDirsOf,
   listWithAge, listStates, listCommands, listWithStart, namedProcesses,
 };
