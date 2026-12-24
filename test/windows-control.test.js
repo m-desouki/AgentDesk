@@ -219,6 +219,7 @@ test('a program that only says it is this project\'s monitor is not stopped, and
   let answer = 404;
   const seen = [];
   const pretender = http.createServer((req, res) => {
+    res.setHeader('Content-Type', 'application/json; charset=utf-8'); // as the real server
     if (req.url === '/api/whoami') { res.end(JSON.stringify({ project: 'temp', root, pid: process.pid })); return; }
     seen.push(req.method);
     res.writeHead(answer); res.end('{}');

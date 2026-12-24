@@ -109,7 +109,7 @@ test('as on Windows: the state folder from "stateDir", a linked worktree and a b
 });
 
 test('as on Windows: a file that cannot be opened reads as empty, not as the file before it', AS_WINDOWS, () => {
-  const { stdout } = spawnSync(bash, ['-c', '. "$1"; value=before; start_of 10 "$1/none"; echo "<$value>"; start_of 6 "$1"; echo "<$value>"', 'bash', path.join(HOOKS, 'windows.sh')], { encoding: 'utf8', input: '' });
+  const { stdout } = spawnSync(bash, ['-c', '. ./windows.sh; value=before; start_of 10 ./windows.sh/none; echo "<$value>"; start_of 6 ./windows.sh; echo "<$value>"'], { cwd: HOOKS, encoding: 'utf8', input: '' });
   assert.equal(stdout, '<>\n<# Read>\n');
 });
 
