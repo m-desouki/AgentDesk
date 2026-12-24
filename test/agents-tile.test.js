@@ -70,6 +70,17 @@ const CHECK = `(() => {
 })()`;
 // How far each of the other cells is cut, values and labels: some are at the tightest widths anyway, and this cell must not add to it.
 const OTHERS = `[...document.querySelectorAll('#hcells .hc:not(:first-child) .v, #hcells .hc:not(:first-child) .kt')].map((el) => Math.max(0, el.scrollWidth - el.clientWidth))`;
+// The labels as a wider Arabic font draws them: scaled until the agents label is WIDE_LABEL px (about 55 px on a Mac; the Linux font of
+// the test machines draws it about 61 px).
+const WIDE_LABEL = 70;
+const WIDEN = `(() => {
+  const label = ${CELL}.querySelector('.kt'), range = document.createRange();
+  range.selectNodeContents(label);
+  const size = parseFloat(getComputedStyle(label).fontSize) * ${WIDE_LABEL} / range.getBoundingClientRect().width;
+  const style = document.head.appendChild(document.createElement('style'));
+  style.id = 'wide-labels';
+  style.textContent = '.hc .k { font-size: ' + size + 'px !important; }';
+})()`;
 const WIDTHS = [320, 340, 360, 440, 441, 480, 520, 570, 700, 701, 768, 999, 1000, 1400];
 const STATES = { one: { agents: 2, limit: 4, runs: 1, atOnce: 3 }, two: { agents: 12, limit: 12, runs: 10, atOnce: 10 } };
 
@@ -96,7 +107,7 @@ for (const language of ['ar', 'en']) {
     const { run, size } = await open(t, language);
     const worse = {};
     for (const font of ['system', 'wider']) {
-      if (font === 'wider') await run("document.head.insertAdjacentHTML('beforeend', '<style>.hc .v .num { font-size: 15px !important; }</style>')");
+      if (font === 'wider') await run("document.head.insertAdjacentHTML('beforeend', '<style id=wide-numbers>.hc .v .num { font-size: 15px !important; }</style>')");
       for (const [digits, state] of Object.entries(STATES)) {
         for (const width of WIDTHS) {
           const at = `${font}, ${digits} digits, ${width}px`;
@@ -114,5 +125,16 @@ for (const language of ['ar', 'en']) {
     }
     t.diagnostic(JSON.stringify(worse));
     assert.deepEqual(worse['system-one'] || [], [], 'one digit: no other cell loses anything');
+    // Where the row is narrowest, a label wider than its column must not widen this cell's column at the cost of the others.
+    await run("$('wide-numbers').remove()");
+    for (const width of [441, 480]) {
+      await size(width, 900);
+      await run(DRAW(STATES.one, false));
+      await run(WIDEN);
+      const before = await run(OTHERS);
+      await run(DRAW(STATES.one));
+      assert.deepEqual([await run(OTHERS), (await run(CHECK)).wrong], [before, []], `wide labels, ${width}px`);
+      await run("$('wide-labels').remove()");
+    }
   });
 }

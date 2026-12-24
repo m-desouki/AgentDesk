@@ -1270,8 +1270,9 @@
   @media (max-width: 480px) { .pausebar .act { min-height: 32px; } }
   .hc .v .of { color: var(--muted); font-size: 12px; font-weight: 400; } .hc .v .of .num { color: inherit; font-size: inherit; font-weight: inherit; }
   /* The agents cell with work on Console credit: two halves, the subscription's and the credit's, each its icon and how many run, over a thin
-     bar of that number out of the most at once. A half at 0 is dimmed. The cell's column is never narrower than what it holds. */
-  .hc:has(.ag) .k svg { display: none; }
+     bar of that number out of the most at once. A half at 0 is dimmed. The cell's column is never narrower than its halves; the label adds nothing
+     to that width, so a wider font (Arabic on Linux) takes no room from the other cells. */
+  .hc:has(.ag) .k { contain: inline-size; } .hc:has(.ag) .k svg { display: none; }
   .hc .v:has(.ag) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 8px; }
   .hc .v .ag { display: grid; grid-template-rows: 15px 3px; row-gap: 2px; }
   .hc .v .ag-n { display: flex; align-items: center; gap: 4px; line-height: 15px; }

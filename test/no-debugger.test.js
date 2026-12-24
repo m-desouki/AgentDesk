@@ -17,6 +17,7 @@ const { waitForKey, waitingMonitors, giveKey } = require('../plugin/monitor/lib/
 const KEY = `sk-ant-api03-${'Fake_Key-0123456789abcdef'.repeat(3)}`;
 const OWN_PORT = '--inspect-port=127.0.0.1:0';
 const isWindows = process.platform === 'win32' && 'there is no such signal on Windows';
+const noStandIns = process.platform === 'win32' && 'starts stand-ins for programs that have no .exe';
 const psWorks = inspectPids([process.pid]).size > 0;
 const homeEnv = () => ({ AGENTDESK_HOME: path.join(tmpDir('no-debugger-'), 'desk') });
 const macKey = (tools, env, root = tmpDir()) => createConsoleKey({ root, env, platform: 'darwin', programs: tools.mac });
@@ -66,10 +67,10 @@ test('what counts as open: a debugger that listens, and an option that writes th
   assert.equal(answer([OWN_PORT]), 'false', 'a port alone opens nothing');
   assert.equal(answer(['--inspect=127.0.0.1:0']), 'true');
   assert.equal(answer([...NO_DEBUGGER], { NODE_OPTIONS: '--inspect=127.0.0.1:0' }), 'true');
-  assert.equal(answer([], { NODE_OPTIONS: '--heapsnapshot-signal=SIGUSR2' }), 'true');
+  if (process.platform !== 'win32') assert.equal(answer([], { NODE_OPTIONS: '--heapsnapshot-signal=SIGUSR2' }), 'true'); // Windows has no such signal
 });
 
-test('while a debugger is open no key is asked for, read, saved or taken from a terminal', async (t) => {
+test('while a debugger is open no key is asked for, read, saved or taken from a terminal', { skip: noStandIns }, async (t) => {
   const tools = makeTools(tmpDir()); const env = homeEnv(); const key = macKey(tools, env);
   await key.save(KEY);
   const wait = (id) => waitForKey({ id, project: 'Shop', usd: '$10', ms: 60000, env });
@@ -86,7 +87,7 @@ test('while a debugger is open no key is asked for, read, saved or taken from a 
   await assert.rejects(giveKey(waitingMonitors(env)[0], KEY), { code: 'debugger' });
 });
 
-test('a debugger that opens while our window waits: the yes comes, the key is not read', async (t) => {
+test('a debugger that opens while our window waits: the yes comes, the key is not read', { skip: noStandIns }, async (t) => {
   const tools = makeTools(tmpDir()); const key = macKey(tools, homeEnv());
   await key.save(KEY);
   tools.plan({ confirmMs: 700 });
@@ -97,7 +98,7 @@ test('a debugger that opens while our window waits: the yes comes, the key is no
   assert.equal(reads(tools), 0);
 });
 
-test('a debugger that opens while the yes holds ends it and the runs, and the next yes says why', async (t) => {
+test('a debugger that opens while the yes holds ends it and the runs, and the next yes says why', { skip: noStandIns }, async (t) => {
   const tools = makeTools(tmpDir()); const env = homeEnv(); const project = makeProject({ withGit: true }); const consoleKey = macKey(tools, env, project.root);
   const service = createCreditService({
     root: project.root, repo: project.root, stateDir: project.stateDir, worktreesDir: path.join(project.root, 'worktrees'), base: 'main', language: 'en', env, consoleKey, claude: tools.claude, extraEnv: { FAKE_PLAN: 'hang' }, lookMs: 100,
