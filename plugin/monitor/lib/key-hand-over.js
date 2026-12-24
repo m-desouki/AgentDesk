@@ -4,7 +4,8 @@
 //   waitForKey({ id, project, usd, ms, take, env })   the server's side -> { key: Promise of { key, since }, or null after cancel(), cancel() }.
 //                                               take(key): makes it this project's and gives since when; when it throws, the terminal
 //                                               hears why and the question goes on waiting.
-//                                               Rejects with KeyError 'no-answer' after `ms`
+//                                               Rejects with KeyError 'no-answer' after `ms`. While a debugger is open here
+//                                               (lib/no-debugger.js) it throws KeyError 'debugger', and a key that comes is not read
 //   waitingMonitors(env)                        who waits now: [{ id, project, usd, socket }]. usd: the limit per month a key says yes to
 //   giveKey(waiting, key)                       the terminal's side: true when that monitor took it. Throws KeyError when it said why not
 //
@@ -17,6 +18,7 @@ const os = require('os');
 const path = require('path');
 const { homeOf, readOwn, writeOwn } = require('./session-binding');
 const { pidAlive } = require('./pid-alive');
+const { debuggerOpen } = require('./no-debugger');
 const { keyProblem, KeyError } = require('./console-key');
 
 const WAIT_ID = /^[0-9a-f]{8}$/;
@@ -40,6 +42,7 @@ const whyOf = (said) => {
   try { const why = JSON.parse(said.slice(4)); return typeof why?.code === 'string' && CODE.test(why.code) ? why : null; } catch { return null; }
 };
 const waitForKey = ({ id, project, usd, ms, take = async () => null, env = process.env }) => {
+  if (debuggerOpen()) throw new KeyError('debugger');
   const temp = [os.tmpdir(), '/tmp'].map((dir) => fs.realpathSync(dir)).find((dir) => dir.length <= MAX_FOLDER) || '/tmp';
   const folder = fs.mkdtempSync(path.join(temp, 'agentdesk-key-')); // mode 0700
   const socket = path.join(folder, 's');
@@ -47,7 +50,9 @@ const waitForKey = ({ id, project, usd, ms, take = async () => null, env = proce
   let settle = null;
   let isOver = false;
   const key = new Promise((resolve, reject) => { settle = { resolve, reject }; });
-  const server = net.createServer(async (connection) => {
+  const server = net.createServer({ pauseOnConnect: true }, async (connection) => {
+    if (debuggerOpen()) { connection.on('error', () => {}).setTimeout(5000, () => connection.destroy()).end('why {"code":"debugger"}\n'); return; }
+    connection.resume();
     const typed = await readLine(connection, 5000);
     if (isOver || keyProblem(typed)) { connection.end('no\n'); return; }
     let since = null;

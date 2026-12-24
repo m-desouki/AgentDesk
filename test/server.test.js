@@ -1089,6 +1089,33 @@ test('issue #3: a finished task that waits on another names it on its row (said 
   assert.deepEqual([after.get('TASK-12').state, after.get('TASK-12').step, after.get('TASK-13').state], ['wait', 1, 'wait']);
 });
 
+test('a working agent on a Done task has finished, unless it started after the task last changed', async (t) => {
+  const minutesAgo = (m) => new Date(Date.now() - m * 60000).toISOString();
+  const closed = minutesAgo(60).slice(0, 16).replace('T', ' '); // as the backlog writes it: UTC, to the minute
+  const taskFile = (n, dates) => `---\nid: TASK-${n}\ntitle: Work ${n}\nstatus: Done\n${dates}labels: []\n---\n\nbody\n`;
+  const run = (id, task, startedAt) => ({ id, role: 'executor', model: 'opus', status: 'working', task, note: id, startedAt, updatedAt: minutesAgo(1) });
+  const s = await startServer({}, {
+    extraFiles: {
+      'backlog/tasks/task-8 - Work-8.md': taskFile(8, `updated_date: '${closed}'\n`),
+      'backlog/tasks/task-9 - Work-9.md': taskFile(9, ''),
+    },
+    beforeStart: (project) => {
+      fs.mkdirSync(project.stateDir, { recursive: true });
+      fs.writeFileSync(path.join(project.stateDir, 'agents.json'), JSON.stringify({
+        'exec-before': run('exec-before', 'TASK-8', minutesAgo(120)),
+        'exec-after': run('exec-after', 'TASK-8', minutesAgo(20)),
+        'exec-undated': run('exec-undated', 'TASK-9', minutesAgo(20)),
+      }));
+    },
+  });
+  t.after(s.stop);
+  const { workers } = await (await fetch(`${s.base}/api/state`)).json();
+  const seen = (id) => { const w = workers.find((row) => row.name === id); return [w.status, w.active, w.autoFinished]; };
+  assert.deepEqual(seen('exec-before'), ['done', false, true]);
+  assert.deepEqual(seen('exec-after'), ['working', true, undefined]);
+  assert.deepEqual(seen('exec-undated'), ['done', false, true]);
+});
+
 test('a failed task gate turns its row red whatever the branch is called: the gate record names the task', async (t) => {
   const task = (n, status) => `---\nid: TASK-${n}\ntitle: Work ${n}\nstatus: ${status}\ncreated_date: '2026-11-19T10:00:00Z'\nlabels: []\n---\n\n## Description\n\nwork\n`;
   const minutesAgo = (m) => new Date(Date.now() - m * 60000).toISOString();

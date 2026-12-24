@@ -9,6 +9,8 @@ const i18n = require('../plugin/monitor/i18n');
 
 const html = fs.readFileSync(path.join(__dirname, '..', 'plugin', 'monitor', 'index.html'), 'utf8');
 const scriptOf = (page) => page.slice(page.indexOf('<script>') + '<script>'.length, page.lastIndexOf('</script>'));
+// the text of a piece of markup: repeated until nothing changes, and a "<" that is never closed goes too, so no tag opener is left
+const stripTags = (markup) => { let text = markup; let before; do { before = text; text = text.replace(/<[^>]*>?/g, ''); } while (text !== before); return text; };
 
 test('the page script parses', () => {
   assert.doesNotThrow(() => new vm.Script(scriptOf(html), { filename: 'index.html' }));
@@ -152,7 +154,7 @@ test('a card that asks for a typed answer is called a question: in the card list
   const script = scriptOf(html);
   const tagging = script.slice(script.indexOf("[['decisions', tx('chip.decision')"), script.indexOf('const anyRow = '));
   for (const [language, question, decision] of [['en', 'Question', 'Decision'], ['ar', 'سؤال', 'قرار']]) {
-    const row = (key, asks) => ({ dataset: { key }, tag: '', querySelector: (selector) => (selector === '.qbox' && asks ? {} : null), insertAdjacentHTML(_at, markup) { this.tag = markup.replace(/<[^>]+>/g, ''); } });
+    const row = (key, asks) => ({ dataset: { key }, tag: '', querySelector: (selector) => (selector === '.qbox' && asks ? {} : null), insertAdjacentHTML(_at, markup) { this.tag = stripTags(markup); } });
     const rows = [row('inbox:user:pick-day', true), row('inbox:decision:decision-1', false)];
     vm.runInNewContext(tagging, { tx: (key) => i18n.translate(language, key), document: { querySelectorAll: (selector) => (selector === '#decisions .row' ? rows : []) } });
     assert.deepEqual(rows.map((r) => r.tag), [question, decision], language);
@@ -931,7 +933,7 @@ test('header and rows as approved: «EN» only, even 8px gaps in row 2, the stag
   assert.equal(i18n.translate('ar', 'ago.s.min', { n: 5 }), 'منذ 5 د');
   assert.equal(i18n.translate('en', 'ago.s.hour', { n: 2 }), '2h ago');
   // the wide window gives the title the room the stage bar had
-  assert.match(html, /grid-template-columns: 14px 70px minmax\(0, 1fr\) 160px 30px 104px;/);
+  assert.match(html, /grid-template-columns: 24px 70px minmax\(48px, 1fr\) minmax\(104px, 160px\) 30px max-content;/);
 });
 
 test('the agents cell: the number of working agents, a dash for none, and every one named in the tooltip and for a screen reader', () => {
@@ -953,7 +955,7 @@ test('the agents cell: the number of working agents, a dash for none, and every 
   assert.match(script, /const thinkingAgents = workingAgents\(s\.workers\)\.length;/, 'the "where" pill counts the same agents as the cell');
   const cell = script.slice(script.indexOf('const working = workingAgents('), script.indexOf('const running = gates?.running'));
   assert.match(cell, /working\.length \? `\$\{num\(working\.length\)\}\$\{limitText \? `<span class=\"of\">\/ \$\{num\(agentLimit\(work\)\)\}<\/span>` : ''\}` : DASH/, 'a number in the style of the other cells, with the limit after it; a dash for zero');
-  assert.match(cell, /\.\.\.named, limitText, tx\('ops\.agentsTip'\)\]\.filter\(Boolean\)\.join\('\\n'\)/, 'the tooltip has one line per agent, and the limit');
+  assert.match(cell, /\.\.\.named, limitText, \.\.\.\(onCredit\?\.lines \|\| \[\]\), tx\('ops\.agentsTip'\)\]\.filter\(Boolean\)\.join\('\\n'\)/, 'the tooltip has one line per agent, the limit, and the credit when it is on');
   assert.match(cell, /\$\{agentsCount\}: \$\{named\.join\(tx\('list\.sep'\)\)\}/, 'the screen-reader label names them too');
   assert.doesNotMatch(html, /\.adots|\.gdot/, 'no row of marks that could be cut');
   assert.ok(html.includes('.mlegend .mdot { -webkit-mask: none; mask: none; width: 10px; height: 3px; border-radius: 2px; }'), 'the legend key is a small dash');
@@ -1276,7 +1278,7 @@ test('ETA cell: «بانتظار Gate» instead of a clock while nothing runs; t
   const base = { idle: false, at: '2026-11-28T22:41:00Z', minutes: 16, lo: 13, hi: 19, overdue: false, chain: 'TASK-755', confidence: { level: 2, samples: 9, progress: null, load: 11.1 }, stages: [{ kind: 'main', minutes: 13 }, { kind: 'deploy', minutes: 3, covers: ['TASK-755', 'TASK-757'] }] };
   const waiting = JSON.parse(etaCellHtml({ ...base, waiting: 'main' }, cell));
   assert.equal(waiting.value, '<span class="eta-wait"><span class="ew-st"><svg data-icon="shieldCheck"></svg></span><span class="ew-hg"><svg data-icon="hourglass"></svg></span></span>', 'icons only, no visible text');
-  assert.equal(waiting.value.replace(/<[^>]*>/g, ''), '', 'no visible wait text');
+  assert.equal(stripTags(waiting.value), '', 'no visible wait text');
   assert.equal(waiting.aria, waiting.tip, 'aria-label equals the tooltip');
   for (const [stage, icon] of [['review', 'eye'], ['gateFast', 'shieldCheck'], ['main', 'shieldCheck'], ['merge', 'merge'], ['deploy', 'rocket']]) {
     assert.ok(JSON.parse(etaCellHtml({ ...base, waiting: stage }, cell)).value.includes(`data-icon="${icon}"`), `${stage} uses ${icon}`);

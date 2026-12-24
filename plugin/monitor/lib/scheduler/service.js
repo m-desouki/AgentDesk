@@ -20,16 +20,19 @@ const CHANGES_TTL_MS = 60 * 1000;
 const REFRESH_MS = 60 * 1000; // with no page open the log still follows the list
 
 // The work on the owner's Console credit, as facts for the coordinator. The words are fixed; the ids and the folder are ours.
-const creditFacts = ({ isOn, running, left, next = [], unlabelled = 0 }) => (isOn || running.length || left.length ? {
+const firstOf = (ids) => `${ids.slice(0, 5).join(', ')}${ids.length > 5 ? ` and ${ids.length - 5} more` : ''}`;
+const creditFacts = ({ isOn, atOnce = 0, running, left, next = [], yours = [], share = null, unlabelled = 0 }) => (isOn || running.length || left.length ? {
   consoleCredit: [
     ...running.map(({ task }) => `${task}: a run on the owner's Console credit is on it; start no agent on it`),
-    ...(next.length ? [`${next.slice(0, 5).join(', ')}${next.length > 5 ? ` and ${next.length - 5} more` : ''}: labelled credit-ok, the monitor starts them on the owner's Console credit by itself; leave them to it`] : []),
+    ...(share ? [`the owner wants ${share.ofTen} of every 10 tasks started on Console credit and the others on the subscription; of the last ${share.started} started, ${share.credit} were on credit. A task that no line here names is yours as usual`] : []),
+    ...(next.length ? [`${firstOf(next)}: labelled credit-ok, the monitor starts them on the owner's Console credit by itself${share ? ' when their turn in the share comes' : ''}${atOnce ? `, at most ${atOnce} at once beside your agents` : ''}; leave them to it`] : []),
+    ...(yours.length ? [`${firstOf(yours)}: labelled credit-ok, but the subscription's turn in the share: yours to start`] : []),
     ...(unlabelled ? [`${unlabelled} ready ${unlabelled === 1 ? 'task has' : 'tasks have'} no credit-ok label: add it to those that need only reading and editing files, no command and no test`] : []),
     ...left.map(({ task, worktree, branch, outcome }) => `${task}: a run on Console credit ended (${outcome}); its work waits for review, uncommitted, in ${shownPath(worktree)} on branch ${branch}`),
   ],
 } : {});
 
-// deps: { stateDir, config (the scheduler block), mainBranch, project, getState, git, listWorktrees, mainMerges, workSettings, beside (the work on Console credit: { isOn, running, left, next, unlabelled }), writeEnabled, now }
+// deps: { stateDir, config (the scheduler block), mainBranch, project, getState, git, listWorktrees, mainMerges, workSettings, beside (the work on Console credit: { isOn, atOnce, running, left, next, yours, share, unlabelled }), writeEnabled, now }
 const createScheduler = (deps) => {
   const cfg = deps.config;
   const beside = deps.beside || (() => ({ isOn: false, running: [], left: [] }));

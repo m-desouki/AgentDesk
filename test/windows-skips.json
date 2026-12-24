@@ -20,6 +20,7 @@
   "console-credit.test.js": "uses sh, ps, python and symlinks",
   "control.test.js": "uses ps, lsof, mkfifo and symlinks",
   "coordinator-reminders.test.js": "uses sh",
+  "credit-fate.test.js": "starts stand-ins for programs that have no .exe",
   "credit-page.test.js": "starts the server, which uses ps, and a headless Chrome",
   "decision-answer.test.js": "uses ps, mkfifo and symlinks",
   "diagnostics.test.js": "uses ps",

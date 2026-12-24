@@ -12,6 +12,8 @@
 //                             leaves nothing, and the older key stays
 //     takeTyped(key)          for 'typed': the key is this project's now, though no store keeps it. Returns since when
 //     isCurrent(since)        does this project still use the key it had since then, saved or typed
+//     isGone()                this project has no key any more, for certain: it was deleted, or was not there when it was to be read.
+//                             false where that cannot be told: a record that is broken, a store that is locked or does not answer
 //     check()                 throws 'key-record' when nobody can tell which project uses which key
 //     remove()                deletes it, after a yes in our window, and frees it for another project. Returns status()
 //     hasWindow()             can this computer show a question of ours
@@ -20,7 +22,7 @@
 //                             the claude process of a run
 //   keyProblem(text)          '' or why this is no usable key: 'empty' | 'subscription' | 'admin' | 'shape'
 //   KeyError                  .code: 'no-key' | 'refused' | 'no-answer' | 'no-window' | 'no-store' | 'not-saved' | 'bad-key' | 'no-project' |
-//                             'busy' | 'key-record' | 'key-used' (.project: the name of the one that uses it) and the codes of keyProblem
+//                             'debugger' (this process can be read through one, lib/no-debugger.js: it takes no key) | 'busy' | 'key-record' | 'key-used' (.project: the name of the one that uses it) and the codes of keyProblem
 //                             behind 'key-'. Its text is made of the code alone, never of what a program printed
 //
 // WHERE THE KEY IS
@@ -42,6 +44,7 @@ const { spawn } = require('child_process');
 const i18n = require('./i18n-safe');
 const { isSystemOff } = require('./find-claude');
 const { accountHome } = require('./session-binding');
+const { debuggerOpen } = require('./no-debugger');
 const { createKeyOwner, KeyError, SLOTS } = require('./key-owners');
 
 const SERVICE = 'AgentDesk Console key';
@@ -107,6 +110,8 @@ const createConsoleKey = ({ root = '', name = '', language = 'en', env = process
   // With a record that cannot be read no key counts as there: what works with one ends. check() says why.
   const heldNow = () => { try { return project && project.held(); } catch { return null; } };
   const check = () => { owner().held(); };
+  const isGone = () => { try { return Boolean(project) && project.held() === null; } catch { return false; } };
+  const refuseDebugger = () => { if (debuggerOpen()) throw new KeyError('debugger'); };
   const status = async () => {
     const now = await mode();
     const held = heldNow();
@@ -138,6 +143,7 @@ const createConsoleKey = ({ root = '', name = '', language = 'en', env = process
   };
 
   const save = async (key) => {
+    refuseDebugger();
     const problem = keyProblem(key);
     if (problem) throw new KeyError(`key-${problem}`);
     const now = await mode();
@@ -184,6 +190,7 @@ const createConsoleKey = ({ root = '', name = '', language = 'en', env = process
   };
   const addFromDialog = async () => {
     if (await mode() === 'typed') throw new KeyError('no-window');
+    refuseDebugger();
     check(); // before anybody looks for a key to paste
     const { code, out } = await askForKey();
     if (code === null) throw new KeyError('no-window');
@@ -215,6 +222,7 @@ const createConsoleKey = ({ root = '', name = '', language = 'en', env = process
   };
 
   const readAfterYes = async (question, yes) => {
+    refuseDebugger();
     check();
     const { saved, since, mode: now } = await status();
     const forget = () => owner().free(since);
@@ -223,6 +231,7 @@ const createConsoleKey = ({ root = '', name = '', language = 'en', env = process
     // this look asks nothing: no question for a key that is gone
     if (now === 'keychain' && (await run('security', ['find-generic-password', ...itemOf(account)])).code === NOT_FOUND) { forget(); throw new KeyError('no-key'); }
     await confirm(question, yes);
+    refuseDebugger(); // the window can stay open for two minutes
     const read = now === 'keychain'
       ? await run('security', ['find-generic-password', ...itemOf(account), '-w'], { timeoutMs: QUESTION_S * 1000 })
       : await run('secret-tool', ['lookup', ...secretOf(account)]);
@@ -234,7 +243,7 @@ const createConsoleKey = ({ root = '', name = '', language = 'en', env = process
     return key;
   };
 
-  return { mode, status, check, isCurrent, takeTyped, addFromDialog, save, remove, hasWindow, confirm, readAfterYes };
+  return { mode, status, check, isGone, isCurrent, takeTyped, addFromDialog, save, remove, hasWindow, confirm, readAfterYes };
 };
 
 module.exports = { createConsoleKey, keyProblem, KeyError, SERVICE };

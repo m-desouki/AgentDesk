@@ -55,6 +55,12 @@ const LOOKED_AT = {
     "'worktree', 'remove', '--', w.dir",
     "'branch', '-d', '--', w.branch",
   ],
+  // a branch is always written after refs/heads/, and the main branch comes after --end-of-options
+  'monitor/lib/credit-fate.js': [
+    "'log', '-g', '-n', '200', '--no-show-signature', '--no-patch', '--format=%H%x1f%gs', `refs/heads/${branch}`, '--'",
+    "'for-each-ref', '--format=%(refname) %(objectname)', '--', ...asked.map(({ branch }) => `refs/heads/${branch}`)",
+    "'rev-parse', '--verify', '--quiet', '--end-of-options', `${base}^{commit}`",
+  ],
   // a commit from git, a folder with a full path, and a branch name built here from TASK-n and hex digits; base is the checked main branch
   'monitor/lib/credit-run.js': [
     "'rev-parse', '--verify', '--end-of-options', `${base || 'HEAD'}^{commit}`",

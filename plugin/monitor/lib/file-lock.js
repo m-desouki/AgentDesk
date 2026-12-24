@@ -43,10 +43,12 @@ const readHolder = (file) => {
   let text;
   try { text = readStateText(file); } catch (e) { if (e.code === 'ENOENT') return { missing: true }; throw e; }
   let ageMs = 0;
-  try { ageMs = Date.now() - fs.statSync(file).mtimeMs; } catch { return { missing: true }; }
-  try { const holder = JSON.parse(text); if (holder && typeof holder === 'object') return { holder, ageMs }; } catch { /* half-written or garbage: handled by age */ }
-  return { unreadable: true, ageMs };
+  let mtimeMs = 0;
+  try { ({ mtimeMs } = fs.statSync(file)); ageMs = Date.now() - mtimeMs; } catch { return { missing: true }; }
+  try { const holder = JSON.parse(text); if (holder && typeof holder === 'object') return { holder, ageMs, mtimeMs }; } catch { /* half-written or garbage: handled by age */ }
+  return { unreadable: true, ageMs, mtimeMs };
 };
+const isSameLock = (one, other) => !one.missing && !other.missing && one.mtimeMs === other.mtimeMs && JSON.stringify(one.holder) === JSON.stringify(other.holder);
 
 // Remove the lock only if isStale(state) still says so when looked at under the break file. Returns true when it was removed.
 const breakStale = (file, isStale) => {
@@ -58,7 +60,12 @@ const breakStale = (file, isStale) => {
     return false;
   }
   try {
-    if (!isStale(readHolder(file))) return false;
+    const state = readHolder(file);
+    if (!isStale(state)) return false;
+    // While its holder was looked for, a writer that was only just ending may have removed its lock, and the next one made its own. That one is
+    // not to be removed: two writers would work at once and one change would be lost, without a word. The same lock again: its holder was gone
+    // before this second look, so only somebody with the break file could remove it now.
+    if (!isSameLock(state, readHolder(file))) return false;
     try { fs.unlinkSync(file); } catch (e) { if (e.code !== 'ENOENT') throw e; }
     return true;
   } finally {
@@ -85,6 +92,10 @@ const tryCreate = (file, body) => {
 const SHORT_STALE_MS = 10000;
 const HELD_ALIVE_MAX_MS = 2 * 60 * 1000;
 const SHORT_WAIT_MS = 3000;
+// A hook lives for one event: what it cannot write is lost, and Claude Code ends it after 10 s. It gives its locks one common end (Date.now()
+// based) in place of the wait for each: longer when many write at once, and early enough to log what was not written.
+let commonEnd = 0;
+const waitForLocksUntil = (end) => { commonEnd = end; };
 
 const shortLockStale = (state, staleMs, alive = pidAlive) => {
   if (state.missing) return false;
@@ -94,14 +105,15 @@ const shortLockStale = (state, staleMs, alive = pidAlive) => {
   return state.ageMs > Math.max(staleMs, HELD_ALIVE_MAX_MS);
 };
 
-const withFileLock = (lockFile, work, { waitMs = SHORT_WAIT_MS, staleMs = SHORT_STALE_MS, what = lockFile, alive = pidAlive } = {}) => {
+const withFileLock = (lockFile, work, { waitMs, staleMs = SHORT_STALE_MS, what = lockFile, alive = pidAlive } = {}) => {
   const mine = { pid: process.pid, space: pidSpace(), at: new Date().toISOString() };
   const body = `${JSON.stringify(mine)}\n`;
-  const deadline = Date.now() + waitMs;
+  const began = Date.now();
+  const deadline = waitMs === undefined && commonEnd ? commonEnd : began + (waitMs ?? SHORT_WAIT_MS);
   const isStale = (state) => shortLockStale(state, staleMs, alive);
   for (let wait = 5; !tryCreate(lockFile, body); wait = Math.min(wait * 2, 100)) {
     if (isStale(readHolder(lockFile)) && breakStale(lockFile, isStale)) continue;
-    if (Date.now() > deadline) throw new Error(`could not lock ${shownPath(what)}`);
+    if (Date.now() > deadline) throw new Error(`could not lock ${shownPath(what)} (waited ${Date.now() - began} ms)`);
     sleep(wait + Math.floor(Math.random() * wait));
   }
   try { return work(); }
@@ -112,4 +124,4 @@ const withFileLock = (lockFile, work, { waitMs = SHORT_WAIT_MS, staleMs = SHORT_
   }
 };
 
-module.exports = { sleep, pidSpace, pidIsLocal, procStart, pidAlive, inspectPids, readHolder, breakStale, tryCreate, withFileLock, shortLockStale, SHORT_STALE_MS, HELD_ALIVE_MAX_MS };
+module.exports = { sleep, pidSpace, pidIsLocal, procStart, pidAlive, inspectPids, readHolder, breakStale, tryCreate, withFileLock, waitForLocksUntil, shortLockStale, SHORT_STALE_MS, HELD_ALIVE_MAX_MS };

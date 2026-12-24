@@ -42,6 +42,7 @@ const { cliCommand, shownPath } = require('../monitor/lib/cli-command');
 const { plainName, oneWord } = require('../monitor/lib/plain-name');
 const { appendStateText, isRefused, onRefused, readStateJson, readStateJsonOr, sayRefused } = require('../monitor/lib/state-file');
 const { updateJson } = require('../monitor/lib/safe-write');
+const { waitForLocksUntil } = require('../monitor/lib/file-lock');
 const { redact } = require('../monitor/lib/redact');
 const { staleServerNote, olderPluginNote } = require('../monitor/lib/server-version');
 const { oldNameNote } = require('../monitor/lib/marketplace-name');
@@ -827,17 +828,23 @@ const writeFailure = (config, eventName, error) => {
   try {
     const logsDir = path.join(config.stateDir, 'logs');
     fs.mkdirSync(logsDir, { recursive: true });
-    appendStateText(path.join(logsDir, 'hooks.log'), `${new Date().toISOString()} ${eventName}: ${error && error.message}\n`);
+    appendStateText(path.join(logsDir, 'hooks.log'), `${new Date().toISOString()} ${eventName}: ${error && error.message}${subject}\n`);
   } catch { /* nowhere left to report; the session must go on */ }
 };
 
+// 7 of the 10 s that hooks.json gives, counted from the start of this process: the rest is for the shell before it and for the log.
+const LOCKS_MS = 7000;
+let subject = ''; // whose event it is: a row that is missing is then found in the log
 const main = async () => {
+  waitForLocksUntil(Date.now() - Math.round(process.uptime() * 1000) + LOCKS_MS);
   let config = null;
   let eventName = '';
   onRefused((error) => writeFailure(config, eventName, error));
   try {
     const event = JSON.parse(readStdin() || '{}');
-    eventName = String(event.hook_event_name || '');
+    // both are printed in the log: only as the plain words that Claude Code uses
+    eventName = /^[A-Za-z]{1,40}$/.test(event.hook_event_name || '') ? String(event.hook_event_name) : 'unknown event';
+    if (/^[\w-]{1,80}$/.test(event.agent_id || '')) subject = ` [agent ${event.agent_id}]`;
     const seen = process.argv[2] === 'seen';
     const handler = seen ? recordSeen : HANDLERS[eventName];
     if (!handler || (seen && !event.agent_id)) return;

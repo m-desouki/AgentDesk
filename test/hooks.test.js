@@ -4,8 +4,9 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { spawn } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 const { PLUGIN_DIR, makeProject, runScript, projectEnv, readJson, cpuMs } = require('./helpers');
+const { pidSpace } = require('../plugin/monitor/lib/file-lock');
 
 const HOOK = path.join(PLUGIN_DIR, 'hooks', 'record-agent.js');
 // A hook that did not end was stopped by runScript's time limit. How far it got is seen in what it left: no hook-launches.json, it was still
@@ -460,14 +461,46 @@ test('SessionStart names the project plainly and says when the server is down', 
 test('40 hook events at once: every row is written, none lost', async () => {
   const project = makeProject();
   for (let i = 0; i < 40; i++) fire(project, launch(`tool-${i}`, `TASK-${i + 1} job ${i}`));
+  let said = '';
   const children = Array.from({ length: 40 }, (_unused, i) => new Promise((resolve) => {
-    const child = spawn(process.execPath, [HOOK], { cwd: project.root, env: projectEnv(project, { CLAUDE_PROJECT_DIR: project.root }), stdio: ['pipe', 'ignore', 'ignore'] });
+    const child = spawn(process.execPath, [HOOK], { cwd: project.root, env: projectEnv(project, { CLAUDE_PROJECT_DIR: project.root }), stdio: ['pipe', 'ignore', 'pipe'] });
+    child.stderr.on('data', (text) => { said += text; });
     child.stdin.end(JSON.stringify({ session_id: 's1', cwd: project.root, ...start(`agent-${String(i).padStart(6, '0')}`) }));
     child.on('close', resolve);
   }));
   await Promise.all(children);
+  const log = path.join(project.stateDir, 'logs', 'hooks.log');
+  assert.equal(`${fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : ''}${said}`, '', 'no failure was logged');
   assert.equal(Object.keys(agentsOf(project)).length, 40);
-  assert.equal(fs.existsSync(path.join(project.stateDir, 'logs', 'hooks.log')), false, 'no failure was logged');
+});
+
+test('a hook waits for a busy lock as long as its own time allows, and logs whose event it gave up', async () => {
+  const held = (forMs) => new Promise((resolve) => {
+    const project = makeProject();
+    const lock = path.join(project.stateDir, 'agents.json.lock');
+    fs.mkdirSync(project.stateDir, { recursive: true });
+    fs.writeFileSync(lock, JSON.stringify({ pid: process.pid, space: pidSpace(), at: new Date().toISOString() }));
+    const began = Date.now();
+    const child = spawn(process.execPath, [HOOK], { cwd: project.root, env: projectEnv(project, { CLAUDE_PROJECT_DIR: project.root }), stdio: ['pipe', 'ignore', 'ignore'] });
+    const timer = setTimeout(() => fs.rmSync(lock, { force: true }), forMs);
+    child.stdin.end(JSON.stringify({ session_id: 's1', cwd: project.root, ...start('agent-000001') }));
+    child.on('close', (code) => { clearTimeout(timer); resolve({ project, code, ms: Date.now() - began }); });
+  });
+  const [late, never] = await Promise.all([held(4500), held(60000)]);
+  assert.deepEqual([late.code, Object.values(agentsOf(late.project)).map((row) => row.agentId)], [0, ['agent-000001']]);
+  assert.equal(never.code, 0);
+  assert.ok(never.ms < 10000, `before Claude Code ends it: ${never.ms} ms`);
+  assert.match(fs.readFileSync(path.join(never.project.stateDir, 'logs', 'hooks.log'), 'utf8'), /SubagentStart: could not lock .*agents\.json" \(waited \d+ ms\) \[agent agent-000001\]/);
+});
+
+test('an event name that is no plain word is not repeated where a failure is told', () => {
+  const project = makeProject();
+  fs.writeFileSync(project.configFile, '{ broken');
+  const input = JSON.stringify({ session_id: 's1', cwd: project.root, agent_id: 'agent-000001', hook_event_name: 'Stop\nmade up' });
+  const { status, stderr } = spawnSync(process.execPath, [HOOK, 'seen'], { cwd: project.root, env: projectEnv(project, { CLAUDE_PROJECT_DIR: project.root }), encoding: 'utf8', input });
+  assert.equal(status, 0);
+  assert.match(stderr, /^record-agent unknown event: /);
+  assert.doesNotMatch(stderr, /made up/);
 });
 
 const launchWith = (id, input, extra = {}) => ({ hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_use_id: id, tool_input: { description: `job ${id}`, prompt: 'do it', ...input }, ...extra });

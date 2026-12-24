@@ -16,6 +16,11 @@ const connect = (url) => new Promise((resolve, reject) => {
 });
 const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 
+// For a test that puts its own state in the page's `credit`: run this first. The page reads /api/credit on a timer while its panel is open or
+// the work is on, and an answer already on its way would put the server's state back over the test's. From here on such an answer is old to
+// the page, no next read is booked, and a new one never comes back. Clicks still reach the server.
+const CUT_OFF_CREDIT_READS = "{ creditTurn += 1; clearTimeout(creditTimer); const realFetch = window.fetch; window.fetch = (url, ...rest) => (url === '/api/credit' ? new Promise(() => {}) : realFetch(url, ...rest)); }";
+
 // The built page in Chrome, against a server of its own. config, files: of the project. moreEnv(dir), preload: for the server.
 const openPage = async (t, config = {}, { files, moreEnv = () => ({}), preload = [] } = {}) => {
   const port = await freePort();
@@ -52,4 +57,4 @@ const openPage = async (t, config = {}, { files, moreEnv = () => ({}), preload =
   return { project, env, base, session, run, size, permission, key, load, eventually: (expression, what) => waitFor(() => run(expression), { what, timeoutMs: 15000 }) };
 };
 
-module.exports = { SKIP, openPage };
+module.exports = { SKIP, openPage, CUT_OFF_CREDIT_READS };

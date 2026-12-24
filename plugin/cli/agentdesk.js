@@ -8,6 +8,7 @@ const path = require('path');
 const { spawn } = require('child_process');
 
 const { cliCommand } = require('../monitor/lib/cli-command');
+const { NO_DEBUGGER } = require('../monitor/lib/no-debugger');
 
 const MONITOR_DIR = path.join(__dirname, '..', 'monitor');
 const COMMANDS = {
@@ -52,7 +53,7 @@ if (!command) {
   process.exit(0);
 }
 
-const child = spawn(process.execPath, [path.join(MONITOR_DIR, command.script), ...(command.prefix || []), ...args], { stdio: 'inherit' });
+const child = spawn(process.execPath, [...NO_DEBUGGER, path.join(MONITOR_DIR, command.script), ...(command.prefix || []), ...args], { stdio: 'inherit' });
 for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(signal, () => { try { child.kill(signal); } catch { /* already gone */ } });
 child.on('error', (e) => { console.error(`agentdesk: could not start ${command.script}: ${e.message}`); process.exit(1); });
 child.on('close', (status, signal) => {

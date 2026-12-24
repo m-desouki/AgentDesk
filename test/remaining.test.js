@@ -356,7 +356,11 @@ test('a task merged by hand is listed as merged, not as not started', () => {
 });
 
 test('the header and the card line agree with their numbers in both languages', () => {
-  const plain = (text) => text.replace(/<[^>]+>/g, '');
+  // Repeated until nothing changes; the "<" of a tag that never closes goes too, and its name stays to fail the comparison.
+  const plain = (text) => {
+    const next = text.replace(/<[^>]+>|<(?=[a-z!?/])/gi, '');
+    return next === text ? text : plain(next);
+  };
   const header = (language, n) => {
     const { els, render } = pageWith(null, language);
     render({ count: n, owner: n, rows: [] });

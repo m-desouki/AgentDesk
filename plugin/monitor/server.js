@@ -1,5 +1,6 @@
 // Local-only coordinator monitor for ONE project (.claude/monitor.json): reads Backlog files + git worktrees. No dependencies.
-require('./lib/server-errors').stampErrors(); // first: every line this process writes starts with its time
+require('./lib/no-debugger'); // first: this process can hold the Console key
+require('./lib/server-errors').stampErrors(); // before the rest: every line this process writes starts with its time
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -41,14 +42,14 @@ const gateResult = require('./lib/gate-result');
 const { liveGateHolders } = require('./lib/gate-lock');
 const { parsePs, classify } = require('./lib/janitor-rules');
 const { allProcessesAsync } = require('./lib/platform');
-const { archiveAgents, archivedCount } = require('./lib/archive-agents');
+const { archiveAgents, archivedCount, recentlyArchived } = require('./lib/archive-agents');
 const { closeEndedAgents, endReasonOf } = require('./lib/ended-agents');
 const { sweepJobs, resultGoesTo } = require('./lib/background-jobs');
 const { refreshActivity, beatOf, closedByMonitor, lastActivityMs } = require('./lib/agent-activity');
 const { pruneBeats } = require('./lib/agent-beat');
 const { pruneAsked } = require('./lib/asked-question');
 const { stallOf, announceStalls, isPresumedGone } = require('./lib/agent-stall');
-const { closeDue } = require('./lib/plan-limit');
+const { closeDue, planLimitFacts, FILE: PLAN_LIMIT_FILE } = require('./lib/plan-limit');
 const { postFeedEntry } = require('./lib/archive-feed');
 const { indexOf: usageIndexOf, INDEX_NAME: USAGE_FILE, startUsage, summarizeUsage, readPrices } = require('./lib/usage');
 const { tooOldForTokens } = require('./lib/claude-code');
@@ -1403,10 +1404,12 @@ const collectState = async () => {
     // Display-only: a "working" agent whose task is Done, or whose task branch was merged into main, has finished (agents.json is untouched).
     // Not a deploy record: a deploy always runs after its task's merge (such a row showed "done" the moment it started). Nor an agent
     // that started after the merge: that is new work which only names the task.
+    // The same holds for one that started after the Done task's last change; with no readable date it counts as finished.
+    const startedAfterDone = Date.parse(a.startedAt || 0) > timeOf(taskRow?.updated_date);
     const mergeDate = mergeDateOf.get(taskId);
     const startedAfterMerge = !!mergeDate && Date.parse(a.startedAt || 0) > Date.parse(mergeDate);
     const taskFinished = a.status === 'working' && TASK_IN.test(taskId) && !/^deploy-/.test(a.id) && a.role !== 'deploy'
-      && (taskRow?.status === 'Done' || (mergeDate !== undefined && !startedAfterMerge && !stillWorksAfterMerge(a) && !alsoTasksOf(a).some((id) => tasks.has(id) && tasks.get(id).status !== 'Done')));
+      && ((taskRow?.status === 'Done' && !startedAfterDone) || (mergeDate !== undefined && !startedAfterMerge && !stillWorksAfterMerge(a) && !alsoTasksOf(a).some((id) => tasks.has(id) && tasks.get(id).status !== 'Done')));
     const silent = !taskFinished && isPresumedGone(a);
     if (taskFinished) finishedAgentIds.add(a.id); else finishedAgentIds.delete(a.id);
     // The agent's own id wins; when its branch task/<id> really holds another backlog task, the title would be wrong, so show only the id.
@@ -2221,12 +2224,15 @@ const handleAction = (req, res) => {
 const credit = createCreditService({
   name: config.name, root: config.root, repo: config.repo, worktreesDir: config.worktreesDir, base: config.mainBranch, language: config.language, isReadOnly: !WRITES_ENABLED,
   stateDir: STATE_DIR, work: workSettings, readTask: (id) => readItemDetails(id), findTasks: (left) => scheduler.creditTasks(left),
+  readWorkers: async () => { const { workers, archivedWorkers } = await freshState(); return [...workers, ...archivedWorkers, ...recentlyArchived()]; },
+  // chooses a moment at most, and is not asked yet (scheduler/credit-share.js)
+  isPlanReached: () => Boolean(planLimitFacts(readStateJsonOr(path.join(STATE_DIR, PLAN_LIMIT_FILE), null))?.now.some((limit) => limit.wholePlan)),
   isAsked: (id) => readRequests().some((request) => request.target === id && ['pending', 'picked'].includes(request.status)),
   post: (line) => postFeedEntry({ id: crypto.randomBytes(6).toString('hex'), at: new Date().toISOString(), ...line }),
 });
 process.on('exit', () => credit.close());
 const handleCredit = (req, res, name) => {
-  if (!name && req.method === 'GET') return credit.state().then((state) => sendJson(res, 200, state));
+  if (!name && req.method === 'GET') return credit.state().then((state) => sendJson(res, 200, state)).catch((e) => { console.error('credit: the state could not be read', (e && e.code) || 'error'); if (!res.headersSent) sendJson(res, 500, { error: 'internal error' }); });
   if (req.method !== 'POST') return sendJson(res, 405, { error: 'POST only' });
   const proofs = { hasCookie: isSecret(cookieOf(req, PAGE_COOKIE), PAGE_SECRET) };
   return withJsonBody(req, res, async (body) => { const [code, answer] = await credit.handle(name, body, proofs); sendJson(res, code, answer); });

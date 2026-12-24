@@ -7,17 +7,22 @@
 //   LIMITS                   { minutes, turns, maxOutput, contextTokens, tools }: the page shows them before the click
 //   reserveFor(model, cap)   the most a run with this cap can cost: claude looks at the cap after each answer, so the last one can pass it
 //   startRun({ claude (its real path, from lib/find-claude.js), key, model, capUsd, prompt, repo, worktreesDir, base, task, id, extraEnv, onEvent }) ->
-//     { pid (undefined until it started), worktree, branch, stop(reason), kill(), done: Promise<result> }     throws RunError
+//     { pid (undefined until it started), worktree, branch, base, stop(reason), kill(), done: Promise<result> }     throws RunError
 //     'no-worktree' before anything is spent
 //   unlockWorktree(repo, dir)  for a run that a server left behind: its worktree is an ordinary one again
-//   result   { outcome, model, spentUsd, basis, reportedUsd, answers, seconds, changed: [file], worktree, branch, base, message }
-//     outcome  'done' | 'cap' | 'turns' | 'timeout' | 'owner' (they stopped it) | 'server' (the monitor stopped) | 'bad-key' | 'no-credit' |
-//              'console-limit' | 'wrong-payer' | 'tampered' | 'off-limits' | 'unwatched' | 'no-start' | 'no-result' | 'error'
+//   result   { outcome, model, spentUsd, basis, reportedUsd, answers, seconds, changed: [file], paths, worktree, branch, base, message }
+//     paths    the files as they are named, for git alone: `changed` is cleaned for the page. null when git was not asked
+//     outcome  'done' | 'cap' | 'turns' | 'timeout' | 'owner' (they stopped it) | 'server' (the monitor stopped) | 'bad-key' | 'org-key' (it is for no single workspace) | 'no-credit' |
+//              'console-limit' | 'wrong-payer' | 'tampered' | 'off-limits' | 'unwatched' |
+//              'no-key-given' (claude could not get the key from us) | 'no-start' | 'no-result' | 'error'
 //     message  claude's last words, or its error: cleaned of the key and of anything shaped like one, at most 2000 characters
 //
 // WHERE THE KEY GOES
-//   Into the environment of that one process and nowhere else: not on a command line, not in a file, not in what comes back. While the
-//   run lasts, another program of the same account can read it there (`ps eww`). claude removes it from what it starts itself.
+//   From this server's memory to that one claude, which asks for it with its apiKeyHelper (lib/key-channel.js) when it gets the task, and
+//   again when Console refuses the key. It is in no environment, on no command line, in no file and not in what comes back. The server
+//   hands it only to a process below the claude it started, as long as the run lasts. A claude that cannot get it ends as 'no-key-given';
+//   there is no second way. It stays in claude's memory. When claude gets an answer without having asked us,
+//   somebody else pays (settings managed by an administrator come before ours), so it is ended.
 //
 // WHAT ENDS IT
 //   Itself, its own cap and turns, a stop, the time limit here, and lib/credit-watch.sh: a small process beside it that ends it when this
@@ -40,6 +45,7 @@ const path = require('path');
 const { spawn, execFileSync } = require('child_process');
 const { LIST_PRICES_PER_MTOK, baseModelId } = require('./prices');
 const { redact } = require('./redact');
+const { openKeyChannel } = require('./key-channel');
 
 const MODELS = { opus: 'claude-opus-5-6', sonnet: 'claude-sonnet-5-6' };
 const RUN_CAPS = [0.5, 1, 2];
@@ -84,6 +90,7 @@ const childEnv = (scratch, extra = {}) => ({
   CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1',
   CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(LIMITS.maxOutput),
   CLAUDE_CODE_MAX_RETRIES: '2',
+  CLAUDE_CODE_API_KEY_HELPER_TTL_MS: String(2 * LIMITS.minutes * 60000), // longer than a run: it asks for the key once
   ...extra,
 });
 const makeScratch = () => {
@@ -100,7 +107,7 @@ const removeScratch = (scratch) => {
 };
 
 // The prompt goes in on stdin: a command line can be read by every user of the machine.
-const claudeArgs = (model, capUsd) => ['-p', '--restricted', '--strict-mcp-config', '--no-session-persistence',
+const claudeArgs = (model, capUsd, keyCommand) => ['-p', '--restricted', '--strict-mcp-config', '--no-session-persistence', '--settings', JSON.stringify({ apiKeyHelper: keyCommand }),
   '--tools', TOOLS.join(','), '--allowedTools', TOOLS.join(','), '--permission-mode', 'dontAsk', '--model', MODELS[model], '--effort', 'medium',
   '--max-turns', String(LIMITS.turns), '--max-budget-usd', String(capUsd), '--output-format', 'stream-json', '--verbose'];
 
@@ -152,7 +159,9 @@ const outcomeOf = ({ stopped, isStarted, result }) => {
   if (result.subtype === 'error_max_turns') return 'turns';
   if (!result.is_error) return 'done';
   const text = String(result.result || '');
+  if (/apiKeyHelper/.test(text)) return 'no-key-given'; // before the status: claude asks Console without a key then, and is refused
   if (result.api_error_status === 401 || /invalid.{0,3}api.key|authentication/i.test(text)) return 'bad-key';
+  if (/not scoped to a workspace/i.test(text)) return 'org-key'; // the API then wants a header that names one, and we send none
   if (/credit balance/i.test(text)) return 'no-credit';
   return /usage limits|spend limit/i.test(text) ? 'console-limit' : 'error';
 };
@@ -192,13 +201,15 @@ const startRun = ({ claude, key, model, capUsd, prompt, repo, worktreesDir, base
   const run = { result: null, stopped: '', seen: new Map(), isStarted: false };
   const started = Date.now();
   let child = null;
+  let channel = null;
   let isOver = false;
   const signal = (name) => { if (child?.pid && !isOver) { try { process.kill(-child.pid, name); } catch { /* already gone */ } } };
   let hardStop = null;
-  const kill = () => { run.stopped = run.stopped || 'error'; signal('SIGKILL'); }; // one that has not started will not start
+  const kill = () => { run.stopped = run.stopped || 'error'; channel?.close(); signal('SIGKILL'); }; // one that has not started will not start
   const stop = (reason) => {
     if (run.stopped) { kill(); return; }
     run.stopped = reason;
+    channel?.close();
     signal('SIGINT'); // claude ends its answer and still reports what it cost
     hardStop = setTimeout(kill, HARD_STOP_MS);
   };
@@ -209,7 +220,9 @@ const startRun = ({ claude, key, model, capUsd, prompt, repo, worktreesDir, base
     try { event = JSON.parse(line); } catch { return; }
     if (!event || typeof event !== 'object') return;
     // anything but the key we handed over would mean that somebody else pays
-    if (event.type === 'system' && event.subtype === 'init' && event.apiKeySource !== 'ANTHROPIC_API_KEY') { stop('wrong-payer'); kill(); }
+    if (event.type === 'system' && event.subtype === 'init' && event.apiKeySource !== 'apiKeyHelper') { stop('wrong-payer'); kill(); }
+    // what claude says itself, such as an error, is no answer of the model
+    if (event.type === 'assistant' && event.message?.model !== '<synthetic>' && !channel.given()) { stop('wrong-payer'); kill(); }
     if (event.type === 'assistant' && event.message?.usage) { run.seen.set(event.message.id, event.message.usage); onEvent({ answers: run.seen.size }); }
     if (event.type === 'result') run.result = event;
   };
@@ -235,6 +248,7 @@ const startRun = ({ claude, key, model, capUsd, prompt, repo, worktreesDir, base
       clearTimeout(hardStop);
       signal('SIGKILL'); // what it may have left behind in its group
       isOver = true;
+      channel?.close();
       watcher.release();
       if (rest) onLine(rest);
       removeScratch(scratch);
@@ -243,23 +257,27 @@ const startRun = ({ claude, key, model, capUsd, prompt, repo, worktreesDir, base
       if (!isTampered) { try { changed = changedFiles(tree.worktree); } catch { isTampered = true; } }
       const isKept = isTampered || leaveWorktree(repo, tree, changed);
       const ended = outcomeOf(run);
-      const isOffLimits = changed.some((file) => OFF_LIMITS.test(file)) && !['bad-key', 'no-credit', 'console-limit', 'wrong-payer'].includes(ended);
+      const isOffLimits = changed.some((file) => OFF_LIMITS.test(file)) && !['bad-key', 'org-key', 'no-credit', 'console-limit', 'wrong-payer'].includes(ended);
       const outcome = isTampered ? 'tampered' : isOffLimits ? 'off-limits' : ended;
       const words = run.result ? run.result.result || (Array.isArray(run.result.errors) ? run.result.errors.join(' ') : '') : outcome === 'no-result' ? complaint : '';
       resolve({
         outcome, model: MODELS[model], ...spentOf(run, model, capUsd), answers: run.seen.size, seconds: Math.round((Date.now() - started) / 1000),
         changed: changed.map((file) => clean(file, key)), worktree: isKept ? tree.worktree : '', branch: isKept ? tree.branch : '', base: tree.commit,
-        message: clean(words, key).trim().slice(0, 2000),
+        message: clean(words, key).trim().slice(0, 2000), paths: isTampered ? null : changed,
       });
     };
     const begin = async () => {
       if (!await watcher.ready || run.stopped) { finish(); return; }
+      channel = await openKeyChannel(key);
+      if (run.stopped) { finish(); return; }
       // a process group of its own, so that a stop also ends what claude started
-      child = spawn(claude, claudeArgs(model, capUsd), { cwd: tree.worktree, env: { ...childEnv(scratch, extraEnv), ANTHROPIC_API_KEY: key }, stdio: ['pipe', 'pipe', 'pipe'], detached: true });
+      child = spawn(claude, claudeArgs(model, capUsd, channel.command), { cwd: tree.worktree, env: childEnv(scratch, extraEnv), stdio: ['pipe', 'pipe', 'pipe'], detached: true });
       child.on('error', finish);
+      child.on('exit', () => channel.close()); // its number may be another program's from here on
       child.on('close', finish);
       listen();
       if (!child.pid) return;
+      channel.allow(child.pid);
       watcher.onGone = () => { stop('unwatched'); kill(); };
       if (!await watcher.watch(child.pid)) { watcher.onGone(); return; }
       if (run.stopped) return;
@@ -268,7 +286,7 @@ const startRun = ({ claude, key, model, capUsd, prompt, repo, worktreesDir, base
     };
     begin().catch(finish);
   });
-  return { get pid() { return child?.pid; }, worktree: tree.worktree, branch: tree.branch, stop, kill, done };
+  return { get pid() { return child?.pid; }, worktree: tree.worktree, branch: tree.branch, base: tree.commit, stop, kill, done };
 };
 
 module.exports = { OFF_LIMITS, MODELS, RUN_CAPS, LIMITS, RunError, reserveFor, worstAnswer, childEnv, claudeArgs, startWatcher, startRun, unlockWorktree };

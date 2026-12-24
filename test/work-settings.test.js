@@ -117,10 +117,26 @@ test('a project cannot bring its own settings: a home inside it does not count',
   assert.ok(!settingsFile(root, { AGENTDESK_HOME: path.join(root, 'desk') }).startsWith(root));
 });
 
+test('7 agents: kept as 7, and written so that 1.5.0, which knows no 7, reads 6 and keeps the pause', () => {
+  const root = tmpDir();
+  const env = { AGENTDESK_HOME: path.join(tmpDir(), 'desk') };
+  const inFile = () => { const { agents, isSeven, paused } = JSON.parse(fs.readFileSync(settingsFile(root, env), 'utf8')); return [agents, isSeven, paused]; };
+  changeWorkSettings(root, { paused: true }, env);
+  const { undo } = changeWorkSettings(root, { agents: 7 }, env);
+  assert.deepEqual([readWorkSettings(root, env).agents, inFile()], [7, [6, true, true]]);
+  changeWorkSettings(root, { parallel: true }, env);
+  assert.equal(readWorkSettings(root, env).agents, 7, 'another change leaves it');
+  assert.equal(changeWorkSettings(root, { agents: 7 }, env).changed, false);
+  undo();
+  assert.deepEqual([readWorkSettings(root, env).agents, readWorkSettings(root, env).parallel], [2, true]);
+  changeWorkSettings(root, { agents: 6 }, env);
+  assert.deepEqual([readWorkSettings(root, env).agents, inFile()], [6, [6, undefined, true]]);
+});
+
 test('only the listed values are a change', () => {
-  assert.deepEqual(['2', '3', '4', '5', '6', '8'].map((target) => changeOf('set_agents', target).agents), [2, 3, 4, 5, 6, 8]);
+  assert.deepEqual(['2', '3', '4', '5', '6', '7', '8'].map((target) => changeOf('set_agents', target).agents), [2, 3, 4, 5, 6, 7, 8]);
   assert.deepEqual([changeOf('set_agents', '2'), changeOf('set_parallel', 'off'), changeOf('set_pause', 'on')], [{ agents: 2 }, { parallel: false }, { paused: true }]);
-  for (const [type, target] of [['set_agents', '1'], ['set_agents', '7'], ['set_agents', '9'], ['set_agents', '02'], ['set_agents', 3], ['set_pause', 'yes'], ['set_parallel', 'constructor'], ['set_x', 'on'], ['constructor', 'on']]) assert.equal(changeOf(type, target), undefined, `${type} ${target}`);
+  for (const [type, target] of [['set_agents', '1'], ['set_agents', '9'], ['set_agents', '02'], ['set_agents', 3], ['set_pause', 'yes'], ['set_parallel', 'constructor'], ['set_x', 'on'], ['constructor', 'on']]) assert.equal(changeOf(type, target), undefined, `${type} ${target}`);
 });
 
 test('what counts: every agent at work, not background jobs, gates or a worktree; and the facts for the coordinator', () => {
@@ -156,7 +172,7 @@ test('the server: takes the listed values only, with the checks of every click, 
   const { env, base, post, get, rows } = await startServer(t);
   assert.deepEqual((await get('/api/state')).work, { ...DEFAULTS, running: 0 });
   for (const headers of [{ Cookie: 'x=1' }, { Origin: 'http://evil.invalid' }, { 'X-AgentDesk': '' }]) assert.equal((await post({ type: 'set_agents', target: '4' }, headers))[0], 403);
-  for (const target of ['1', '7', 'on', '4 ', '__proto__']) assert.deepEqual(await post({ type: 'set_agents', target }), [400, { error: 'invalid setting' }], target);
+  for (const target of ['1', '9', 'on', '4 ', '__proto__']) assert.deepEqual(await post({ type: 'set_agents', target }), [400, { error: 'invalid setting' }], target);
   assert.equal((await post({ type: 'set_agents', target: 4 }))[0], 400);
   assert.deepEqual(await post({ type: 'set_pause', target: 'on', note: 'x' }), [400, { error: 'a setting takes only type and target' }]);
   assert.equal(fs.existsSync(env.AGENTDESK_HOME), false, 'nothing written yet');

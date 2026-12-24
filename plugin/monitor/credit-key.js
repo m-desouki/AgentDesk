@@ -4,21 +4,24 @@
 //            monitor waits for a key and up to what amount per month, and hands it over (lib/key-hand-over.js); it is kept in no file.
 //            Typing it is the yes to that amount. `id` is the one the page shows, needed when more than one waits
 //   status   whether a key is saved for this project, and since when
-//   delete   deletes this project's key, after a yes in a window of the system, and frees it for another project
+//   delete   deletes this project's key, after a yes in a window of the system, frees it for another project, and turns the work on
+//            Console credit off: also when no monitor runs that would do it (lib/credit-service.js)
 // Every project has a key of its own (lib/key-owners.js): the project is the one that owns the working folder.
 // The key is never an argument, and no input but a terminal's is read. What it lets the monitor do is in
 // lib/credit-service.js. Everything it prints is plain ASCII: some terminals show no Arabic.
+const { debuggerOpen } = require('./lib/no-debugger'); // first: this process holds the key for a moment
 const { cliCommand } = require('./lib/cli-command');
 const { loadConfig } = require('./lib/config');
 const { createConsoleKey, keyProblem, KeyError } = require('./lib/console-key');
+const spend = require('./lib/credit-spend');
 const { waitingMonitors, giveKey, WAIT_ID } = require('./lib/key-hand-over');
 
 const say = (text) => process.stdout.write(`${text}\n`);
 const PROBLEMS = {
   empty: 'You pressed Enter but nothing was pasted.',
-  subscription: 'That is a Claude sign-in token, not a Console key.',
+  subscription: 'That is a Claude sign-in token, not a Claude Console key.',
   admin: 'That is an admin key. Use a normal API key.',
-  shape: 'That is not a full Console key. It starts with sk-ant-',
+  shape: 'That is not a full key. A Claude Console key begins with sk-ant-',
 };
 const FAILURES = {
   'no-store': 'The system store did not take the key. Nothing was saved.',
@@ -28,6 +31,7 @@ const FAILURES = {
   'no-project': 'No AgentDesk project can be read in this folder. Go to the folder of the project, then type this command again.',
   'key-record': 'The list of which project uses which key cannot be read. Nothing was changed.\nDelete ~/.agentdesk/credit/key-owners.json, then add the key of each project again.\nThe keys of the other projects stay in the system store until each is saved again or deleted with credit-key delete.',
   busy: 'Another window or terminal is saving a key now. Nothing was changed. Try again in a moment.',
+  debugger: 'A debugger is open on this command or on the monitor, and another program could read the key through it. Nothing was asked or changed.\nOpen another terminal, without NODE_OPTIONS, and type the command again. If it says so again, restart the monitor.',
   refused: 'Cancelled. Nothing was changed.',
   'no-answer': 'Nobody answered the question. Nothing was changed.',
 };
@@ -60,6 +64,7 @@ const handOver = async (waiting, key) => {
 
 const add = async (consoleKey, id) => {
   if (!process.stdin.isTTY || !process.stdout.isTTY) { say('Type this command in a terminal of your own. The key is not read from anywhere else.'); return 2; }
+  if (debuggerOpen()) return fail('debugger');
   const isTyped = await consoleKey.mode() === 'typed';
   if (id && !isTyped) return usage();
   const waiting = isTyped ? chooseWaiting(id) : null;
@@ -67,7 +72,7 @@ const add = async (consoleKey, id) => {
   if (!isTyped) consoleKey.check(); // before the key is asked for
   const keyboard = require('./lib/hidden-input');
   keyboard.open();
-  say('Paste your Console key, then press Enter.\nNothing will show while you paste. That is normal.');
+  say('Paste your Claude Console key, then press Enter.\nNothing will show while you paste. That is normal.');
   const key = await keyboard.askHidden({ question: 'Key: ', problemOf: (text) => PROBLEMS[keyProblem(text)] || '' });
   let status = 1;
   if (key === null) say('Cancelled. Nothing was saved.');
@@ -86,6 +91,11 @@ const add = async (consoleKey, id) => {
 
 // A typed key goes to the monitor that waits for it, from any folder. The rest needs the project.
 const projectHere = () => { try { const { root, name } = loadConfig(); return { root, name }; } catch { return {}; } };
+// The key is gone by then: a record that cannot be changed now counts as off, or the monitor changes it.
+const turnOff = () => {
+  const { root } = projectHere();
+  try { if (root && spend.readCredit(root).enabled) spend.changeCredit(root, { enabled: false, stopped: '' }); } catch { /* see above */ }
+};
 const main = async (args, consoleKey = createConsoleKey({ ...projectHere(), projects: [process.cwd(), process.env.CLAUDE_PROJECT_DIR] })) => {
   const [verb, ...rest] = args;
   const isNamed = verb === 'add' && rest.length === 1 && WAIT_ID.test(rest[0]);
@@ -94,6 +104,7 @@ const main = async (args, consoleKey = createConsoleKey({ ...projectHere(), proj
     if (verb === 'add') return await add(consoleKey, rest[0]);
     consoleKey.check();
     const { saved, since, mode } = verb === 'delete' ? await consoleKey.remove() : await consoleKey.status();
+    if (verb === 'delete') turnOff();
     if (verb === 'delete') say('This project uses no key now. The key it had can be used in another project.');
     else say(saved ? `A Console key for this project is saved on this computer since ${since.slice(0, 10)}.` : mode === 'typed' ? 'No key is saved. This computer has no place to keep one, so it is typed each time the monitor starts.' : 'No Console key is saved for this project.');
     return 0;

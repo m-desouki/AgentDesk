@@ -6,11 +6,12 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('node:vm');
 const { waitFor } = require('./helpers');
-const { SKIP, openPage } = require('./support/browser-page');
-const { readWorkSettings } = require('../plugin/monitor/lib/work-settings');
+const { SKIP, openPage, CUT_OFF_CREDIT_READS } = require('./support/browser-page');
+const { isAtOnce } = require('../plugin/monitor/lib/credit-spend');
+const { readWorkSettings, changeOf } = require('../plugin/monitor/lib/work-settings');
 
 const html = fs.readFileSync(path.join(__dirname, '..', 'plugin', 'monitor', 'index.html'), 'utf8');
-const logic = vm.runInNewContext(`${html.slice(html.indexOf('/* gear-logic:begin */'), html.indexOf('/* gear-logic:end */'))}; ({ gearMark, nextWish, withWishes, isSaved, agentLimit })`);
+const logic = vm.runInNewContext(`${html.slice(html.indexOf('/* gear-logic:begin */'), html.indexOf('/* gear-logic:end */'))}; ({ gearMark, nextWish, withWishes, isSaved, agentLimit, stepIn, AGENT_NUMBERS, AT_ONCE_NUMBERS })`);
 
 test('the mark on the gear: blocked notifications win over a muted sound; notifications simply off have none', () => {
   const mark = (over) => logic.gearMark({ wish: true, permission: 'granted', shown: true, sound: true, ...over });
@@ -26,8 +27,16 @@ test('the notifications switch keeps the wish: a click while the browser blocks 
   assert.equal(logic.nextWish(true, 'default'), true, 'the browser is asked again');
 });
 
-// The row of numbers as the page shows it: the numbers, the chosen one, which can be clicked, whether it is faded, and whether the line about usage shows.
-const NUMBERS = "(() => { const all = [...document.querySelectorAll('[data-agents]')]; const box = document.getElementById('set-agents-box'); return [all.map((b) => b.dataset.agents).join(), all.filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.textContent).join(), all.filter((b) => !b.disabled).length, Number(getComputedStyle(box).opacity) < 1 && box.getClientRects().length === 1, document.getElementById('set-agents-cost').getClientRects().length > 0]; })()";
+// The row of the number as the page shows it: the number, which of its two buttons can be clicked, whether it is faded, and the line under it.
+const NUMBER = "[$('set-agents').textContent, ['set-agents-less', 'set-agents-more'].map((id) => ($(id).disabled ? '-' : 'x')).join(''), Number(getComputedStyle($('set-agents-row')).opacity) < 1, $('set-agents-sub').textContent]";
+const RAISED = 'More agents use up the limit and computer faster.';
+const COUNTS = 'This many agents can work at the same time.';
+
+test('plus and minus go through the numbers the server takes, and stop at both ends', () => {
+  const walk = (numbers, from, by) => { const seen = [from]; for (let next = logic.stepIn(numbers, from, by); next !== seen.at(-1); next = logic.stepIn(numbers, next, by)) seen.push(next); return seen; };
+  assert.deepEqual([walk(logic.AGENT_NUMBERS, 2, 1), walk(logic.AGENT_NUMBERS, 8, -1), walk(logic.AT_ONCE_NUMBERS, 1, 1)], [[2, 3, 4, 5, 6, 7, 8], [8, 7, 6, 5, 4, 3, 2], [1, 2, 3, 4, 5]]);
+  for (let n = 0; n < 12; n++) assert.deepEqual([Boolean(changeOf('set_agents', String(n))), isAtOnce(n)], [logic.AGENT_NUMBERS.includes(n), logic.AT_ONCE_NUMBERS.includes(n)], String(n));
+});
 
 test('a click shows before the server has it, and one task after another counts as a limit of 1', () => {
   const saved = { parallel: true, agents: 3, paused: false };
@@ -37,7 +46,7 @@ test('a click shows before the server has it, and one task after another counts 
   assert.deepEqual([logic.agentLimit(saved), logic.agentLimit({ ...saved, parallel: false })], [3, 1]);
 });
 
-test('the header has the gear and the language only; the report is a row of the menu', () => {
+test('the header has the gear and the language only; the report is in the menu', () => {
   const icons = html.slice(html.indexOf('<span class="rowicons">'), html.indexOf('<div class="hrow meta">'));
   const menu = icons.slice(icons.indexOf('id="gear-menu"'), icons.indexOf('id="langsw"'));
   assert.deepEqual([...icons.matchAll(/class="ibtn"/g)].length, 1);
@@ -73,27 +82,40 @@ test('the menu in a browser: saved by the server, the pause line, the keyboard, 
   await run("document.getElementById('gear').focus()");
   await key('Enter', 13, { text: '\r' });
   assert.deepEqual(await run("[document.activeElement.id, document.getElementById('gear').getAttribute('aria-expanded')]"), ['gear-menu', 'true']);
-  assert.deepEqual(await run(NUMBERS), ['2,3,4,5,6,8', '2', 0, true, false], 'off by default: the number is there, faded, and cannot be clicked');
-  await run("document.querySelector('[data-agents=\"6\"]').click()");
-  assert.deepEqual([await run(NUMBERS), saved().isSet], [['2,3,4,5,6,8', '2', 0, true, false], undefined]);
+  assert.deepEqual(await run(NUMBER), ['2', '--', true, COUNTS], 'off by default: the number is there, faded, and cannot be changed');
+  await run(click('set-agents-more')); await run("$('set-agents').focus()"); await key('ArrowUp', 38);
+  assert.deepEqual([await run(NUMBER), saved().isSet], [['2', '--', true, COUNTS], undefined]);
+  await run("$('set-pause').focus()");
   await key('Tab', 9);
   assert.equal(await run('document.activeElement.id'), 'set-parallel');
   await key(' ', 32, { text: ' ' });
   await waitFor(() => saved().parallel === true, { what: 'the switch to be saved' });
   assert.equal(await run('document.activeElement.id'), 'set-parallel', 'a redraw keeps the focus');
-  assert.deepEqual(await run(NUMBERS), ['2,3,4,5,6,8', '2', 6, false, true]);
-  await run("document.querySelector('[data-agents=\"8\"]').click()");
-  await waitFor(() => saved().agents === 8, { what: 'the largest number' });
-  await run("document.querySelector('[data-agents=\"4\"]').click(); document.querySelector('[data-agents=\"2\"]').click()");
-  await waitFor(() => saved().parallel && saved().agents === 2, { what: 'the newest of two quick clicks' });
-  assert.match(await run(text('set-parallel-sub')), /up to 2 agents/);
+  assert.deepEqual(await run(NUMBER), ['2', '-x', false, COUNTS], 'the end below');
+  await key('Tab', 9);
+  assert.equal(await run('document.activeElement.id'), 'set-agents', 'the number is one stop of the keyboard');
+  for (let i = 0; i < 7; i++) await key('ArrowUp', 38); // one more than there are steps
+  await waitFor(() => saved().agents === 8, { what: 'the newest of quick keys: the largest number' });
+  assert.deepEqual(await run(NUMBER), ['8', 'x-', false, RAISED], 'a larger number: what it costs is said');
+  assert.deepEqual(await run("['valuenow', 'valuemin', 'valuemax', 'disabled'].map((name) => $('set-agents').getAttribute(`aria-${name}`))"), ['8', '2', '8', 'false']);
+  await run(click('set-agents-less'));
+  await waitFor(() => saved().agents === 7, { what: 'one step down' });
+  assert.deepEqual([await run(NUMBER), await run('document.activeElement.id')], [['7', 'xx', false, COUNTS], 'set-agents']);
+  await run(CUT_OFF_CREDIT_READS);
+  for (const [enabled, words] of [[true, 'Subscription agents only, beside credit tasks.'], [false, COUNTS]]) { await run(`credit = { ...credit, enabled: ${enabled}, isReady: ${enabled} }; renderCredit()`); assert.equal(await run(text('set-agents-sub')), words, 'the credit is named only while it is on'); assert.ok(await run("$('set-agents-sub').offsetHeight < 1.5 * parseFloat(getComputedStyle($('set-agents-sub')).lineHeight)"), 'one line'); }
+  await key('ArrowDown', 40); await key('ArrowLeft', 37); await key('ArrowRight', 39);
+  await waitFor(() => saved().agents === 6, { what: 'the arrows' });
+  // what a row does is not on the screen, but in its tooltip and in the description of its control
+  assert.deepEqual(await run("['set-pause', 'set-parallel', 'notify', 'sound'].map((id) => { const line = $(`${id}-sub`); return line.hidden && line.textContent.length > 10 && $(`${id}-row`).title === line.textContent && $(id).getAttribute('aria-describedby') === line.id; })"), [true, true, true, true]);
+  assert.match(await run(text('set-parallel-sub')), /up to 6 agents/);
   await key('Escape', 27);
   assert.deepEqual(await run("[document.activeElement.id, document.getElementById('gear-menu').hidden]"), ['gear', true]);
 
   // the pause: amber line on the page, still healthy, Resume ends it
   await run(`${click('gear')}; ${click('set-pause')}`);
   await waitFor(() => saved().paused === true, { what: 'the pause' });
-  assert.deepEqual(await run("[document.getElementById('pausebar').hidden, document.getElementById('pausebar').innerText.trim().split(/\\s*\\n\\s*/).join('|'), document.getElementById('verdict').textContent, document.getElementById('verdict').dataset.tip, document.getElementById('set-parallel-sub').textContent]"), [false, 'New tasks are paused|Resume', 'Healthy', 'Nothing needs attention', 'Applies again when new tasks resume.']);
+  assert.deepEqual(await run("[document.getElementById('pausebar').hidden, document.getElementById('pausebar').innerText.trim().split(/\\s*\\n\\s*/).join('|'), document.getElementById('verdict').textContent, document.getElementById('verdict').dataset.tip.replace(/\\d\\d:\\d\\d:\\d\\d$/, 'TIME'), document.getElementById('set-parallel-sub').textContent]"), [false, 'New tasks are paused|Resume', 'Healthy', 'Nothing needs attention · Last update from the monitor: TIME', 'Applies again when new tasks resume.']);
+  assert.deepEqual(await run("[$('set-pause-sub').getClientRects().length > 0, $('set-pause-sub').textContent, $('set-pause-row').title]"), [true, 'Paused now. Agents only finish what they started.', ''], 'what the pause does is on the screen while it is on');
   await run("document.body.dispatchEvent(new MouseEvent('click', { bubbles: true }))");
   assert.equal(await run("document.getElementById('gear-menu').hidden"), true, 'a click outside closes the menu');
   await run(click('pause-resume'));
@@ -122,6 +144,7 @@ test('the menu in a browser: saved by the server, the pause line, the keyboard, 
   await run(click('notify'));
   assert.deepEqual(await run(`[localStorage.getItem('monitor-notify'), ${checked('notify')}, document.getElementById('gear-mark').dataset.mark, document.getElementById('gear').title]`), ['on', 'false', 'blocked', 'Settings · the browser blocks notifications · sound is muted']);
   assert.match(await run(text('notify-sub')), /The browser blocks notifications/);
+  assert.equal(await run("$('notify-sub').hidden"), false);
   await permission('granted');
   await eventually(`${checked('notify')} === 'true'`, 'the switch to follow the browser');
   assert.equal(await run("document.getElementById('gear-mark').dataset.mark"), 'muted');
@@ -132,16 +155,25 @@ test('a change that is not saved goes back, says so and can be tried again; "not
   await load();
   assert.equal(await run("document.getElementById('notify-row').hidden"), true);
   fs.mkdirSync(env.AGENTDESK_HOME, { recursive: true }); fs.chmodSync(env.AGENTDESK_HOME, 0o500);
-  await run(`${click('gear')}; ${click('set-parallel')}; document.querySelector('[data-agents="4"]').click(); ${click('set-pause')}`);
-  await eventually("!document.getElementById('fail-work').hidden && !document.getElementById('fail-pause').hidden", 'both lines');
-  assert.deepEqual(await run(`[${checked('set-parallel')}, document.querySelector('[data-agents="2"]').getAttribute('aria-pressed'), document.querySelector('#fail-work span').textContent, ${checked('set-pause')}, document.querySelector('#fail-pause span').textContent, document.getElementById('pausebar').hidden]`), ['false', 'true', 'Not saved; still 2', 'false', 'Not saved; still off', true]);
+  await run(`${click('gear')}; ${click('set-parallel')}; ${click('set-agents-more')}; ${click('set-pause')}`);
+  await eventually("['fail-parallel', 'fail-agents', 'fail-pause'].every((id) => $(id).getClientRects().length > 0)", 'a line in each row');
+  assert.deepEqual(await run(`[${checked('set-parallel')}, ${text('set-agents')}, document.querySelector('#fail-agents span').textContent, document.querySelector('#fail-parallel span').textContent, ${checked('set-pause')}, document.querySelector('#fail-pause span').textContent, document.getElementById('pausebar').hidden]`), ['false', '2', 'Not saved; still 2', 'Not saved; still off', 'false', 'Not saved; still off', true]);
   assert.match(await run(text('toast')), /cannot write/);
   fs.chmodSync(env.AGENTDESK_HOME, 0o700);
-  await run("document.querySelector('[data-retry=\"work\"]').click()");
-  await waitFor(() => readWorkSettings(project.root, env).agents === 4, { what: 'the second try' });
-  await eventually("document.querySelector('#fail-work span').textContent === 'Not saved; still off'", 'the line about the switch');
-  await run("document.querySelector('[data-retry=\"work\"]').click()");
+  await run("document.querySelector('#fail-agents button').click()");
+  await waitFor(() => readWorkSettings(project.root, env).agents === 3, { what: 'the second try' });
+  await run("document.querySelector('#fail-parallel button').click()");
   await waitFor(() => readWorkSettings(project.root, env).parallel, { what: 'the second try of the switch' });
-  await eventually("document.getElementById('fail-work').hidden", 'the line to go');
+  await eventually("$('fail-agents').hidden && $('fail-parallel').hidden", 'the lines to go');
   assert.equal(await run("document.getElementById('fail-pause').hidden"), false, 'the other one stays until it is tried again');
+});
+
+test('the foot of the menu: the report, and the version that runs, hidden while there is none', { skip: SKIP, timeout: 120000 }, async (t) => {
+  const { run, load, eventually } = await openPage(t);
+  await load();
+  await run(click('gear'));
+  await eventually("!$('gear-version').hidden", 'the version');
+  const { version } = require('../plugin/.claude-plugin/plugin.json');
+  assert.deepEqual(await run("[$('gear-main').lastElementChild.contains($('report-open')), $('gear-version').innerText.trim(), $('gear-version').lastElementChild.dir]"), [true, `Version ${version}`, 'ltr']);
+  assert.deepEqual(await run("render({ ...rawState, about: {} }), [$('gear-version').hidden, $('gear-version').getClientRects().length]"), [true, 0]);
 });
