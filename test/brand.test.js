@@ -70,11 +70,11 @@ test('one mark for the state of the page: healthy, the number of alerts, or disc
   assert.deepEqual(healthy[0], { text: 'Healthy', label: 'Healthy · Nothing needs attention', tip: 'Nothing needs attention · Last update from the monitor: 14:48:05', lost: false });
   // the next answer moves the time in the tooltip, and nothing that a screen reader reads out
   assert.deepEqual(healthy[1], { ...healthy[0], tip: healthy[0].tip.replace(':05', ':10') });
-  const alerts = await run(`(() => { lastState.stateWarnings = ['decisions.json']; ${FRESH}; return ${MARK}; })()`);
+  const alerts = await run(`(() => { lastState.stateWarnings = ['decisions.json']; ${at('14, 48, 10')}; ${FRESH}; return ${MARK}; })()`);
   assert.equal(alerts.text, '1 alert');
   assert.match(alerts.tip, / · Last update from the monitor: 14:48:10$/);
   assert.doesNotMatch(alerts.label, /14:48/);
-  const lose = `(() => { lastState.stateWarnings = []; ${FRESH}; Date.now = () => lastOk + 61000; showFreshness(); return ${MARK}; })()`;
+  const lose = `(() => { lastState.stateWarnings = []; ${at('14, 48, 10')}; ${FRESH}; Date.now = () => lastOk + 61000; showFreshness(); return ${MARK}; })()`;
   const lost = await run(lose);
   assert.deepEqual([lost.text, lost.label, lost.lost], ['Disconnected · last update 14:48', 'Disconnected · last update 14:48 · The monitor is not updating', true]);
   await size(479, 700); assert.equal((await run(lose)).text, 'Disconnected · 14:48');

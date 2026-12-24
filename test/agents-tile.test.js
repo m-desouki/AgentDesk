@@ -47,7 +47,8 @@ test('two halves only while the yes holds, and the running task is named', { ski
   await asBefore('stopped');
 });
 
-// Puts the state on the page and draws the strip with all its seven cells.
+// Puts the state on the page and draws the strip with all its seven cells. What is measured of it goes in the same evaluation (drawn): the page's
+// own reads of the state and the schedule would put the server's answer back between two, and the Finish cell would be gone.
 const DRAW = ({ agents, limit, runs, atOnce }, on = true) => `(() => {
   lastState.work = { parallel: true, agents: ${limit}, paused: false };
   lastState.workers = Array.from({ length: ${agents} }, (_, i) => ({ name: 'exec-' + i, active: true, model: 'sonnet', role: 'executor' }));
@@ -55,6 +56,7 @@ const DRAW = ({ agents, limit, runs, atOnce }, on = true) => `(() => {
   schedData = { eta: { minutes: 48, at: new Date(Date.now() + 2880000).toISOString(), confidence: { level: 2, samples: 4 }, stages: [], lo: 30, hi: 60 } };
   renderHealth();
 })()`;
+const drawn = (run, state, then, on) => run(`[${DRAW(state, on)}, ${then}][1]`);
 // What is wrong with the agents cell as drawn.
 const CHECK = `(() => {
   const cell = ${CELL}, value = cell.querySelector('.v'), box = value.getBoundingClientRect(), outer = cell.getBoundingClientRect(), wrong = [];
@@ -86,12 +88,10 @@ const STATES = { one: { agents: 2, limit: 4, runs: 1, atOnce: 3 }, two: { agents
 
 test('the bar is the running ones of the most at once, full beyond it, and a 0 is dimmed; the colors are those of the theme', { skip: SKIP, timeout: 120000 }, async (t) => {
   const { run, session } = await open(t, 'en');
-  await run(DRAW({ agents: 6, limit: 4, runs: 0, atOnce: 3 }));
-  assert.deepEqual(await run(HALVES), [['6', '100%', false], ['0', '0%', true]]);
+  assert.deepEqual(await drawn(run, { agents: 6, limit: 4, runs: 0, atOnce: 3 }, HALVES), [['6', '100%', false], ['0', '0%', true]]);
   for (const value of ['dark', 'light']) {
     await session.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value }] });
-    await run(DRAW(STATES.one));
-    const [used, tokens] = await run(`(() => {
+    const [used, tokens] = await drawn(run, STATES.one, `(() => {
       const probe = document.body.appendChild(document.createElement('i'));
       const token = (name) => { probe.style.color = 'var(' + name + ')'; return getComputedStyle(probe).color; };
       const of = (selector, property) => getComputedStyle(${CELL}.querySelector(selector))[property];
@@ -112,14 +112,12 @@ for (const language of ['ar', 'en']) {
         for (const width of WIDTHS) {
           const at = `${font}, ${digits} digits, ${width}px`;
           await size(width, 900);
-          await run(DRAW(state, false));
-          const before = await run(OTHERS);
-          await run(DRAW(state));
-          const found = await run(CHECK);
+          const before = await drawn(run, state, OTHERS, false);
+          const [found, others] = await drawn(run, state, `[${CHECK}, ${OTHERS}]`);
           assert.equal(found.cells, 7);
           assert.deepEqual(found.wrong, [], at);
           if (width > 440) assert.equal(found.heights.length, 1, at);
-          (await run(OTHERS)).forEach((by, i) => { if (by > before[i]) (worse[`${font}-${digits}`] ||= []).push(`${width}: ${i} ${before[i]} to ${by}`); });
+          others.forEach((by, i) => { if (by > before[i]) (worse[`${font}-${digits}`] ||= []).push(`${width}: ${i} ${before[i]} to ${by}`); });
         }
       }
     }
@@ -129,11 +127,9 @@ for (const language of ['ar', 'en']) {
     await run("$('wide-numbers').remove()");
     for (const width of [441, 480]) {
       await size(width, 900);
-      await run(DRAW(STATES.one, false));
-      await run(WIDEN);
-      const before = await run(OTHERS);
-      await run(DRAW(STATES.one));
-      assert.deepEqual([await run(OTHERS), (await run(CHECK)).wrong], [before, []], `wide labels, ${width}px`);
+      const before = await drawn(run, STATES.one, `[${WIDEN}, ${OTHERS}][1]`, false);
+      const [others, { wrong }] = await drawn(run, STATES.one, `[${OTHERS}, ${CHECK}]`);
+      assert.deepEqual([others, wrong], [before, []], `wide labels, ${width}px`);
       await run("$('wide-labels').remove()");
     }
   });

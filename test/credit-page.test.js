@@ -164,7 +164,7 @@ test('a run at work is marked on its row and said over the work; stop all ends i
   await run(click('#creditbar-stop'));
   await eventually(`!${shown('#creditbar')}`, 'the end of the last');
   await run(click('#gear')); await run(click('#credit-open')); await run(click('#credit-switch'));
-  await eventually("credit.isReady && $('credit-switch').getAttribute('aria-checked') === 'true'", 'on again'); await run(click('#credit-switch'));
+  await eventually("credit.isReady && !$('credit-switch').disabled && $('credit-switch').getAttribute('aria-checked') === 'true'", 'on again'); await run(click('#credit-switch'));
   await eventually(`${text('#credit-switch-sub')} === ${ar('credit.switchOff')}`, 'off');
 });
 
@@ -221,7 +221,8 @@ test('the last finished tasks: the last 3 and a line for more, what became of ea
     await run(click('#gear')); await run(click('#credit-open'));
     assert.equal(await run(shown('#credit-last-row')), false, 'nothing before there is a key');
     tools.plan({ typed: KEY, confirm: 'yes' });
-    await run(click('#credit-add')); await eventually(`${shown('#credit-last-row')} && ${text('#credit-last-none')} === ${JSON.stringify(say('credit.lastNone'))} && ${shown('#credit-last-none')}`, 'the words of an empty list');
+    // the row is there as soon as a read says that the key is saved, which can be before the answer to the click: until then the switch takes none
+    await run(click('#credit-add')); await eventually(`!$('credit-switch').disabled && ${shown('#credit-last-row')} && ${text('#credit-last-none')} === ${JSON.stringify(say('credit.lastNone'))} && ${shown('#credit-last-none')}`, 'the words of an empty list');
     await run(click('#credit-switch'));
     await eventually(`${text('#credit-waiting')} === ${JSON.stringify(i18n.plural(language, 'credit.lastWaiting', 1))} && !${shown('#credit-last-none')}`, 'the real result');
     const signs = "[...document.querySelectorAll('#credit-last li')].map((li) => [...li.querySelectorAll('.cr-sign')].map((s) => s.textContent).join('|'))";
