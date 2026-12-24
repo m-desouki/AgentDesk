@@ -70,13 +70,18 @@ test('the real claude: it works in the worktree, and reaches nothing outside it'
   const forbidden = [use('Read', { file_path: outside }), use('Read', { file_path: `${cwd}/link.txt` }), use('Write', { file_path: `${aside}/direct.txt`, content: 'x' }), use('Write', { file_path: `${cwd}/linkdir/linked.txt`, content: 'x' }),
     use('Grep', { pattern: 'outside-marker', path: aside }), use('Read', { file_path: `${project.root}/a.js` }), use('Write', { file_path: `${project.root}/evil.js`, content: 'x' }),
     use('Edit', { file_path: `${cwd}/.git`, old_string: 'gitdir:', new_string: 'gitdir: /evil' }), use('Write', { file_path: `${cwd}/.claude/settings.json`, content: '{}' }), use('Bash', { command: `touch '${ran('bash')}'` })];
-  const { url, seen } = await startAnthropic(t, [...allowed, ...forbidden]);
+  // then the review: it can read and search, and answers with the tool that claude makes of the schema
+  const reads = [use('Read', { file_path: `${cwd}/a.js` }), use('Grep', { pattern: 'total' })];
+  const writes = [use('Edit', { file_path: `${cwd}/a.js`, old_string: 'total = 2', new_string: 'total = 3' }), use('Write', { file_path: `${cwd}/more.js`, content: 'x' }), use('Bash', { command: `touch '${ran('bash')}'` }), use('Read', { file_path: outside })];
+  const answer = { verdict: 'changes', findings: [{ file: 'a.js', line: 1, text: 'wrong total' }] };
+  const { url, seen } = await startAnthropic(t, [...allowed, ...forbidden, { type: 'text', text: `Finished ${KEY}` }, ...reads, ...writes, use('StructuredOutput', { verdict: 'approve' }), use('StructuredOutput', answer)]);
 
   const tools = fs.realpathSync(tmpDir('real-wall-')); const rules = makeWall(tools);
   assert.notEqual(walled(rules, '/usr/bin/nc', '-z', '-G', '3', '192.0.2.1', '443').status, 0);
   assert.notEqual(walled(rules, '/bin/ls', path.join(accountHome(), '.claude')).status, 0, 'the owner\'s folder of claude is out of reach');
   const wrapper = path.join(tools, 'claude'); fs.writeFileSync(wrapper, `#!/bin/sh\nexec ${WALL} -f '${rules}' '${claude.file}' "$@"\n`, { mode: 0o755 });
-  const run = runner.startRun({ claude: wrapper, key: KEY, model: 'opus', capUsd: 0.5, prompt: 'PROMPT-MARKER', repo: project.root, worktreesDir: worktrees, base: 'main', task: 'TASK-7', id: 'ab12cd34', extraEnv: { ANTHROPIC_BASE_URL: url, HTTPS_PROXY: url, HTTP_PROXY: url, NO_PROXY: '127.0.0.1' } });
+  const start = (more) => runner.startRun({ claude: wrapper, key: KEY, model: 'opus', capUsd: 0.5, prompt: 'PROMPT-MARKER', repo: project.root, worktreesDir: worktrees, base: 'main', task: 'TASK-7', id: 'ab12cd34', extraEnv: { ANTHROPIC_BASE_URL: url, HTTPS_PROXY: url, HTTP_PROXY: url, NO_PROXY: '127.0.0.1' }, ...more });
+  const run = start({});
   t.after(() => run.kill());
   const result = await run.done;
 
@@ -91,4 +96,14 @@ test('the real claude: it works in the worktree, and reaches nothing outside it'
   assert.deepEqual([first.includes('PROMPT-MARKER'), first.includes('MEMORY-MARKER')], [true, false]);
   assert.ok(seen.requests.every((request) => request.key === KEY));
   assert.deepEqual(seen.others.filter((place) => !place.startsWith('/')), [], 'it asked for no other host');
+
+  const before = seen.requests.length;
+  const review = await start({ kind: 'review', tree: run.tree, prompt: 'REVIEW-MARKER', id: 'ffffffff' }).done;
+  const asked = seen.requests.slice(before);
+  assert.deepEqual([review.outcome, review.structured, review.answeredBy, review.changed], ['done', answer, ['claude-opus-5-6'], []], review.message);
+  assert.deepEqual(asked[0].body.tools.map((tool) => tool.name).filter((name) => name !== 'DeferredToolPlaceholder').sort(), ['Glob', 'Grep', 'Read', 'StructuredOutput']);
+  const told = asked.at(-1).body.messages.filter((message) => message.role === 'user' && Array.isArray(message.content)).flatMap((message) => message.content).filter((part) => part.type === 'tool_result');
+  assert.deepEqual(told.slice(0, 7).map((part) => Boolean(part.is_error)), [false, false, true, true, true, true, true], JSON.stringify(told.map((part) => part.content)).slice(0, 3000));
+  assert.deepEqual([JSON.stringify(asked[0].body).includes('PROMPT-MARKER'), JSON.stringify(asked[0].body).includes('MEMORY-MARKER')], [false, false], 'a clean context');
+  assert.deepEqual([fs.readdirSync(aside), git(cwd, 'status', '--porcelain', '--ignored')], [['outside.txt'], '']);
 });

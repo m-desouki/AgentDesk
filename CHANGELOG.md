@@ -2,6 +2,46 @@
 
 All notable changes. Versions follow [semantic versioning](https://semver.org): from 1.0.0 on, the names listed under [Stability](docs/REFERENCE.md#7-stability) change only with a new major version. The 0.2.x releases promised nothing.
 
+## 1.7.0 (2026-12-24)
+
+**Update if you use work on your Claude Console credit.** What a run writes in its folder can no longer make the monitor's own git questions start a program, and the monitor checks more strictly which program asks for the key.
+
+**The limit for work on your credit is now a total, no longer per month.** The number you chose stays, and all that this project has spent on the credit since its first run counts against it. It does not start again with a new month, a restart or another key. If that is already as much as your limit, nothing starts on the credit after the update, and the panel says so: raise the number to go on. It can now go up to $10,000.
+
+**Each task on your credit can now cost more than before:** a second run reviews it, and fixes can follow. It all counts toward that limit. Your yes now covers all four models, and the label of a task chooses among them: the window that asks says so.
+
+The monitor also holds up better when the system's `ps` is slow or refused, and a card that the coordinator closed no longer reads like your own yes.
+
+To update, run `claude plugin marketplace update agentdesk`, then `claude plugin update agentdesk@agentdesk` (`claude plugin list` shows the name you have). Then restart Claude Code and run `/agentdesk:stop` and `/agentdesk:start` in the project's main folder. If you added the optional permission rule for the wait for your clicks, change the version in it.
+
+### Added
+
+- **Big and sensitive tasks on your Console credit.** A label chooses the model: `credit-haiku`, `credit-opus` or `credit-fable`, and Sonnet without one. The one yes covers all four within your limit. A task whose model the rest of the limit does not cover does not start, the panel says so, and it never runs on a weaker model instead.
+- **A second look at every result on your credit.** When a run ends well, the monitor commits its work on the run's own branch, and a second run with a clean context and tools that only read reviews it: good, needs changes with what to fix, or not sure. After "needs changes" a run fixes it and it is reviewed again, at most twice. Sonnet reviews what Haiku and Sonnet did, Opus and Fable their own work. A review that is cut short is no failed task. The answer is an opinion. It merges nothing, and Claude still reviews the work as before. While it works, the task's row names the stage in one word (building, reviewing, fixing), and the coloured mark beside it is the model of the run that is on.
+- A finished task on your credit stays under **Live operations** with a green check like other finished work, its cost and whether it still waits for review, or why it failed or was not reviewed. The green check is for merged work, for work that waits with nothing to change, and for every task that is Done once its result was taken over: it then says only "Finished". "Needs changes" and a missing review have the warning colour while the result waits. **Show earlier finished tasks**, under the rows, opens the older ones; the list of them is no longer in the credit panel.
+
+### Changed
+
+- **The spending limit on your credit is a total.** The panel, the gear's menu, the window that asks for your yes and what Claude is told say so. When it is used up, the panel says that the work stopped and that a higher limit starts it again. The spend limit in Claude Console is a different one: it is per month there.
+- The **Daily** and **Weekly** token cells of the top strip are one cell, **Usage**, with what this project has used in all: the robot with the tokens of your sessions since the monitor was activated here, without cache reads, and, once a Console key is there, an amber key with the dollars spent from it (an estimate). The tooltip has the full numbers and the dates. A click opens the **Model usage** panel, which keeps today and the last 7 days.
+- When 6 results wait for review and work on Console credit therefore starts nothing, the gear's menu, the credit panel and what Claude is told now say so.
+- The credit panel no longer lists the running tasks: they are under **Live operations**, with **Stop all** over them. When something holds the starts (results that wait, a pause, the subscription's turn, a task the rest of the limit does not cover, missing labels), one line under the panel's switch says so.
+- Claude is told to keep suitable tasks ready for your credit before it runs dry, to take each result over and remove its folder at once, and to spread the tasks over different files.
+- When work on your credit stops by itself, Claude is told at your next message and in the monitor's facts: why, and that only you can turn it on again. After a restart of the monitor only the monitor's facts say it.
+- A run on your credit sets more aside than before, for example $1.38 for Sonnet instead of $1.08: a price that Claude Code can pay for its cache, and the price of a model it can go on with by itself, count now. Each answer counts at the price of the model that gave it.
+
+### Fixed
+
+- **Work on your credit and git.** After a run that changed a `.gitattributes`, or that made a git repository inside its folder, the run counts as failed. The monitor, the janitor, the page and the survey of existing work ask git about a run's folder with hooks and such filters off. With a git older than 2.41 they cannot promise that, so there the state of these folders is not known and the janitor keeps them.
+- **The key.** Security, macOS and Linux: the check of which program asks for the key during a run is stricter. 1.6.0 has the weaker check; nobody has shown it misused. On a very busy Mac a run also no longer fails only because that look was slow.
+- **A card the coordinator closed could look like your own yes.** It now says who closed it and whether you chose anything, and its button reads **Hide card**. A decision counts as yours only by your click. Claude is told to answer a note and leave the card open: a note is never a yes. Nothing blocks a change of the status, which the Backlog program writes.
+- **A slow or refused `ps`** (a command sandbox, a locked-down computer). The page gets its data, where every request failed before. A hanging `ps` no longer holds up the server or the hooks, what it does not say is never taken for "ended", and `start`, `stop`, `restart` and `status` say to run the command again and leave alone what they cannot check.
+- **Start and stop.** `start` recognises this project's monitor when it is busy, hung, still starting or on the port from before you changed the settings, and no longer starts a second one beside it. `stop` and `status` find it too.
+- A monitor that stopped or was killed during a run on your credit left an `agentdesk-credit-…` folder in the system's temp folder (no key in it). It is now removed when the monitor stops, or by a later start once it is a day old.
+- The janitor now removes the worktree of a finished run on your credit, when it is merged, clean, idle for 2 hours, not locked, in no use and holds no ignored file. Before, it kept every one of them.
+- The record of spending on your credit no longer grows with every month: the last 24 months are kept one by one, older ones as one sum.
+- A click that no session picked up within `requests.staleAfterHours` (6 by default) now says so, and an old Start click no longer keeps the Start button away from its task.
+
 ## 1.6.0 (2026-12-24)
 
 **Update if you use work on your Claude Console credit.** In 1.5.0 another program running as you could read the API key while that work was on. Two of the ways are closed now, see [Security](SECURITY.md#work-on-console-credit). The panel also gets a choice of where work goes and a list of the last finished tasks, and the header and the gear's menu are simpler.

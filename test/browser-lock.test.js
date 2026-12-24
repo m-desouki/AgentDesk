@@ -4,9 +4,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
-const { git, makeProject, startScript, runScript, readJson, waitFor } = require('./helpers');
+const { git, makeProject, startScript, runScript, readJson, waitFor, tmpDir } = require('./helpers');
 const gateLock = require('../plugin/monitor/lib/gate-lock');
 
 const GATE_ENV = { VERIFY_NO_PREFLIGHT: '1', VERIFY_NO_CAFFEINATE: '1', VERIFY_LOCK_WAIT_S: '30', VERIFY_NO_CACHE: '1' };
@@ -134,7 +133,7 @@ test('MAIN waits for the load BEFORE it takes the full lane: a task gate with br
 });
 
 test('liveHolders: the live locks of one prefix only; a dead holder never counts', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'browser-locks-'));
+  const dir = tmpDir('browser-locks-');
   assert.equal(gateLock.acquire('browser-TASK-1', { dir, info: { task: 'TASK-1' } }).ok, true);
   assert.equal(gateLock.acquire('id-TASK-1', { dir, info: { task: 'TASK-1' } }).ok, true);
   fs.writeFileSync(path.join(dir, 'browser-TASK-9.lock'), `${JSON.stringify({ pid: 2 ** 22 + 12345, space: gateLock.pidSpace(), task: 'TASK-9', at: new Date().toISOString() })}\n`);

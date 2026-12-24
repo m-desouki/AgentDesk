@@ -30,4 +30,4 @@ const areasOf = (task) => [...new Set(labelsOf(task).filter((l) => l.startsWith(
 // Model names from agents.json / usage ("claude-opus-5-5", "opus", "Fable") as one short name.
 const shortModel = (name) => ['haiku', 'sonnet', 'opus', 'fable'].find((m) => String(name || '').toLowerCase().includes(m)) || '';
 
-module.exports = { HEAVY_MODELS, PRIORITIES, DEFAULT_PRIORITY, LABEL, hasLabel, priorityOf, areasOf, shortModel };
+module.exports = { HEAVY_MODELS, PRIORITIES, DEFAULT_PRIORITY, LABEL, labelsOf, hasLabel, priorityOf, areasOf, shortModel };

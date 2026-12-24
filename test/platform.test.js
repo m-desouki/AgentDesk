@@ -29,13 +29,14 @@ const COLUMNS = 'pid=,ppid=,etime=,%cpu=,uid=,command=';
 
 const QUESTIONS = [
   ['processListRefused', [], [['execFileSync', 'ps', ['-p', ME], { timeout: 5000, stdio: 'ignore' }]], false, true],
+  ['oneProcess', [42, 3000], [['execFileSync', 'ps', ['-ww', '-o', COLUMNS, '-p', '42'], { encoding: 'utf8', timeout: 3000, stdio: QUIET, maxBuffer: 32 * MB, killSignal: 'SIGKILL' }]], '', null],
   ['startOf', [42], [['execFileSync', 'ps', ['-o', 'lstart=', '-p', '42'], { encoding: 'utf8', timeout: 5000, stdio: QUIET }]], '', ''],
   ['inspectPids', [[42, 43]], [['execFileSync', 'ps', ['-ww', '-o', 'pid=,lstart=,command=', '-p', '42,43'], { encoding: 'utf8', timeout: 5000, stdio: QUIET }]], new Map(), new Map()],
   ['parentOf', [42], [['execFileSync', 'ps', ['-o', 'ppid=', '-p', '42'], { encoding: 'utf8', timeout: 5000, stdio: QUIET }]], 0, 0],
   ['workingDirOf', [NOBODY], [['execFileSync', 'lsof', ['-a', '-d', 'cwd', '-Fn', '-p', String(NOBODY)], { encoding: 'utf8', timeout: 5000, stdio: QUIET }]], '', ''],
   ['listenersOn', [6400], [['execFileSync', 'lsof', ['-nP', '-iTCP:6400', '-sTCP:LISTEN', '-t'], { encoding: 'utf8', timeout: 5000, stdio: QUIET }]], [], []],
   ['allProcesses', [], [['execFileSync', 'ps', ['-axww', '-o', COLUMNS], { encoding: 'utf8', timeout: 15000, stdio: QUIET, maxBuffer: 32 * MB }]], '', null],
-  ['oneProcess', [42], [['execFileSync', 'ps', ['-ww', '-o', COLUMNS, '-p', '42'], { encoding: 'utf8', timeout: 15000, stdio: QUIET, maxBuffer: 32 * MB }]], '', null],
+  ['oneProcess', [42], [['execFileSync', 'ps', ['-ww', '-o', COLUMNS, '-p', '42'], { encoding: 'utf8', timeout: 15000, stdio: QUIET, maxBuffer: 32 * MB, killSignal: 'SIGKILL' }]], '', null],
   ['listeningPorts', [], [['execFileSync', 'lsof', ['-nP', '-iTCP', '-sTCP:LISTEN', '-Fpn'], { encoding: 'utf8', timeout: 30000, stdio: QUIET, maxBuffer: 32 * MB }]], {}, {}],
   ['workingDirsOf', [[42, 43]], [['execFileSync', 'lsof', ['-a', '-d', 'cwd', '-Fpn', '-p', '42,43'], { encoding: 'utf8', timeout: 30000, stdio: QUIET, maxBuffer: 32 * MB }]], {}, {}],
   ['listWithAge', [], [['execFileSync', 'ps', ['-axww', '-o', 'pid=,ppid=,etime=,command='], { encoding: 'utf8', timeout: 3000, maxBuffer: 32 * MB, stdio: QUIET }]], '', null],
@@ -64,8 +65,29 @@ test('the lists that do not wait: the exact call, the child is returned, and wha
     const { posix, calls } = withPrograms(() => 'the child');
     assert.equal(posix[name](done), 'the child', name);
     assert.deepEqual(calls, [['execFile', 'ps', args, options, done]], name);
-    assert.throws(() => withPrograms(refused).posix[name](done), { code: 'EPERM' }, name);
+    if (name !== 'allProcessesAsync') assert.throws(() => withPrograms(refused).posix[name](done), { code: 'EPERM' }, name);
   }
+});
+
+test('the server\'s own questions never throw: a refused ps is told to the one who asked', async () => {
+  const heard = [];
+  withPrograms(refused).posix.allProcessesAsync((error) => heard.push(error.code));
+  assert.deepEqual(heard, ['EPERM']);
+  assert.deepEqual(await withPrograms(refused).posix.inspectPidsAsync([42]), new Map());
+  const { posix, calls } = withPrograms((_name, _tool, _args, _options, answer) => answer(null, '  42 Wed Nov 18 22:00:00 2026 node x.js\n'));
+  assert.deepEqual(await posix.inspectPidsAsync([42]), new Map([[42, { start: 'Wed Nov 18 22:00:00 2026', command: 'node x.js' }]]));
+  assert.deepEqual(calls.map((call) => call.slice(0, 4)), [['execFile', 'ps', ['-ww', '-o', 'pid=,lstart=,command=', '-p', '42'], { encoding: 'utf8', timeout: 5000, killSignal: 'SIGKILL' }]]);
+  assert.equal(await withPrograms(refused).posix.oneProcessAsync(42), '');
+  const one = withPrograms((_name, _tool, _args, _options, answer) => answer(null, ' 42 1 00:05 0.0 501 node x.js\n'));
+  assert.equal(await one.posix.oneProcessAsync(42), ' 42 1 00:05 0.0 501 node x.js\n');
+  assert.deepEqual(one.calls.map((call) => call.slice(0, 4)), [['execFile', 'ps', ['-ww', '-o', COLUMNS, '-p', '42'], { encoding: 'utf8', timeout: 5000, killSignal: 'SIGKILL' }]]);
+});
+
+test('the server\'s own questions end also when a ps cannot be ended', async () => {
+  const { posix } = withPrograms(() => 'a child that never says it is over');
+  const began = Date.now();
+  assert.deepEqual(await Promise.all([posix.oneProcessAsync(42), posix.inspectPidsAsync([42])]), ['', new Map()]);
+  assert.ok(Date.now() - began < 8000);
 });
 
 test('no pids, no call; every question is in the lists above', () => {
@@ -73,7 +95,7 @@ test('no pids, no call; every question is in the lists above', () => {
   assert.deepEqual([posix.inspectPids([]), posix.workingDirsOf([])], [new Map(), {}]);
   assert.deepEqual(calls, []);
   const functions = Object.keys(posix).filter((name) => typeof posix[name] === 'function');
-  assert.deepEqual(functions.sort(), ['toolProblem', 'ageSeconds', ...QUESTIONS.map(([name]) => name), ...LISTS.map(([name]) => name)].sort());
+  assert.deepEqual(functions.sort(), ['toolProblem', 'ageSeconds', ...new Set(QUESTIONS.map(([name]) => name)), ...LISTS.map(([name]) => name), 'inspectPidsAsync', 'oneProcessAsync'].sort());
 });
 
 test('what ps and lsof print is read as it is, also when they end with an error', () => {

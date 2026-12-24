@@ -4,11 +4,12 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
-const { makeProject, waitFor, tmpDir, git, sleep } = require('./helpers');
+const { makeProject, waitFor, tmpDir, git, sleep, readsAttrSource } = require('./helpers');
 const { makeTools } = require('./support/credit-tools');
 const { createConsoleKey } = require('../plugin/monitor/lib/console-key');
 const { createCreditService } = require('../plugin/monitor/lib/credit-service');
 const { createFates, madeOn } = require('../plugin/monitor/lib/credit-fate');
+const { safeArgs } = require('../plugin/monitor/lib/credit-folder');
 const spend = require('../plugin/monitor/lib/credit-spend');
 
 const KEY = `sk-ant-api03-${'Fake_Key-0123456789abcdef'.repeat(3)}`;
@@ -152,8 +153,8 @@ test('the service: a merged result holds no new run back, says so after a restar
   const [run] = (await service.state()).runs;
   assert.deepEqual([run.files, Date.parse(run.endedAt) >= Date.parse(run.at), (await service.state()).results, service.beside().left.length], [1, true, 1, 1]);
   assert.equal(run.paths, undefined, 'the raw names stay in the server');
-  git(run.worktree, 'add', '-A'); git(run.worktree, 'commit', '-q', '-m', 'The work');
-  await waitFor(() => spend.readCredit(project.root, env).runs[0].tip, { what: 'the noted commit' });
+  git(run.worktree, 'commit', '-q', '--allow-empty', '-m', 'More work'); // on top of ours
+  await waitFor(() => spend.readCredit(project.root, env).runs[0].tip === git(run.worktree, 'rev-parse', 'HEAD').trim(), { what: 'the noted commit' });
   git(project.root, 'merge', '-q', '--no-ff', '-m', 'Merge it', run.branch);
   await until('merged');
   assert.deepEqual([(await service.state()).results, service.beside().left.length, fs.existsSync(run.worktree)], [0, 0, true]);
@@ -197,4 +198,32 @@ test('a page poll asks git nothing, and a server that only shows recorded state 
   await slow.service.settled(); const asked = fs.readFileSync(calls, 'utf8');
   for (let i = 0; i < 20; i += 1) await slow.service.state();
   assert.equal(fs.readFileSync(calls, 'utf8'), asked);
+});
+
+test('git asked about the folder of a run does not go into a repository that lies in the place of a submodule', () => {
+  const { worktree, project } = withResult({ files: [] }); const ran = path.join(tmpDir(), 'ran');
+  git(worktree, 'update-index', '--add', '--cacheinfo', `160000,${git(worktree, 'rev-parse', 'HEAD').trim()},sub`); git(worktree, 'commit', '-q', '-m', 'A submodule');
+  const sub = path.join(worktree, 'sub'); fs.mkdirSync(sub, { recursive: true }); git(sub, 'init', '-q'); fs.writeFileSync(path.join(sub, 'a.txt'), 'a\n'); fs.writeFileSync(path.join(sub, '.gitattributes'), '* filter=own\n');
+  git(sub, 'add', '-A'); git(sub, 'commit', '-q', '-m', 'x'); git(sub, 'config', 'filter.own.clean', `touch '${ran}'; cat`); fs.writeFileSync(path.join(sub, 'a.txt'), 'b\n');
+  const common = path.join(project.root, '.git'); const args = safeArgs(worktree, common, ['status', '--porcelain']);
+  if (readsAttrSource) {
+    git(worktree, ...args); assert.equal(fs.existsSync(ran), false);
+    git(worktree, ...args.filter((arg) => !arg.startsWith('--ignore-submodules'))); assert.equal(fs.existsSync(ran), true, 'the trap is real');
+  } else {
+    assert.throws(() => git(worktree, ...args), /attr-source/, 'an older git gives no answer');
+    assert.equal(fs.existsSync(ran), false);
+  }
+  assert.deepEqual(safeArgs(project.root, common, ['status']), ['status'], 'any other folder is asked as before');
+  assert.deepEqual([safeArgs(worktree, '', ['status']), safeArgs(worktree, sub, ['status'])], [null, null]);
+});
+
+test('a relative gitdir pointer is read against the run\'s folder, as git reads it, not against the folder the server runs in', (t) => {
+  const root = tmpDir(); const app = path.join(root, 'app'); const worktree = path.join(root, 'worktrees', 'credit-TASK-7-ab12cd34');
+  fs.mkdirSync(app); git(app, 'init', '-q', '-b', 'main'); git(app, 'commit', '-q', '--allow-empty', '-m', 'first'); git(app, 'worktree', 'add', '-q', '-b', BRANCH, worktree);
+  const common = path.join(app, '.git'); const point = (to) => fs.writeFileSync(path.join(worktree, '.git'), `gitdir: ${to}\n`);
+  const from = process.cwd(); t.after(() => process.chdir(from)); process.chdir(root);
+  point(`app/.git/worktrees/${path.basename(worktree)}`); // from here it names the real folder; git looks for it inside the run's folder
+  assert.equal(safeArgs(worktree, common, ['status']), null);
+  point(`../../app/.git/worktrees/${path.basename(worktree)}`);
+  assert.notEqual(safeArgs(worktree, common, ['status']), null, 'a relative pointer that git follows to this repository');
 });

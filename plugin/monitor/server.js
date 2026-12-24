@@ -29,7 +29,8 @@ const { shownPath } = require('./lib/cli-command');
 const { named } = require('./lib/plain-name');
 const { drawnTaskIds, remainingTasks } = require('./lib/remaining');
 const { awaitingReview } = require('./lib/scheduler/credit-fit');
-const { isClosedStatus, decisionStatus, decisionFacts, decisionFile, decisionFiles, appliedClicks, isApplied, rememberApplied, answeredStatus, answerArgs, isRefusedStatus, plainAnswerArgs } = require('./lib/decisions');
+const { creditRows } = require('./lib/credit-rows');
+const { isClosedStatus, decisionStatus, decisionFacts, decisionFile, decisionFiles, appliedClicks, isApplied, rememberApplied, rememberReopened, answeredStatus, answerArgs, isRefusedStatus, plainAnswerArgs } = require('./lib/decisions');
 const { archiveOldChecks, archiveDoneUserActions, compressOldLogs } = require('./lib/archive-state');
 const { timeOf } = require('./lib/backlog-time');
 const { loadConfigOrExit, mainCheckoutOf } = require('./lib/config');
@@ -39,7 +40,7 @@ const { createNetProbe, fakeSnapshot } = require('./lib/net-ping');
 const i18n = require('./lib/i18n-safe');
 const gateLive = require('./lib/gate-live');
 const gateResult = require('./lib/gate-result');
-const { liveGateHolders } = require('./lib/gate-lock');
+const { liveGateHoldersAsync } = require('./lib/gate-lock');
 const { parsePs, classify } = require('./lib/janitor-rules');
 const { allProcessesAsync } = require('./lib/platform');
 const { archiveAgents, archivedCount, recentlyArchived } = require('./lib/archive-agents');
@@ -68,11 +69,13 @@ const { createRevertLookup } = require('./lib/revert-lookup');
 const { issuedCopy, loadIssued, pruneIssued, saveLedger } = require('./lib/issued-ledger');
 const { createClientClicks } = require('./lib/client-clicks');
 const { createCreditService } = require('./lib/credit-service');
+const { removeLeftovers } = require('./lib/credit-leftovers');
 const { readProblems, aboutThisInstall } = require('./lib/problem-report');
 const { newerPluginVersion } = require('./lib/server-version');
 const { diagnosticsText } = require('./lib/diagnostics');
 const { finishedSince, SEEN_FILE } = require('./lib/finished-since');
 const { ownCheckouts, gitTrouble, otherBacklog, gitFolderOf } = require('./lib/checkouts');
+const { isCreditFolder, safeArgs } = require('./lib/credit-folder');
 const { settleTask } = require('./lib/task-copies');
 const { blobIdOf, taskIdOfFile, createTaskBases } = require('./lib/task-bases');
 // The node binary for child scripts: process.execPath disappears when Homebrew upgrades Node under a long-running process.
@@ -211,9 +214,10 @@ const countHeavyLocalWork = (psText) => {
   }
   return countByKind;
 };
+// null: the process list cannot be read (`ps` is refused, cannot be started or does not answer). The page says unknown, not "nothing".
 const readHeavyLocalWork = () => new Promise((resolve) => {
   allProcessesAsync((err, out) => {
-    try { resolve(countHeavyLocalWork(String(out || ''))); } catch { resolve({}); }
+    try { resolve(err || !out ? null : countHeavyLocalWork(String(out))); } catch { resolve(null); }
   });
 });
 // This project's running gates: the live holders of the gate id locks in this project's state directory. (The process list is
@@ -221,7 +225,7 @@ const readHeavyLocalWork = () => new Promise((resolve) => {
 const GATE_LOCKS_DIR = path.join(config.stateDir, 'locks');
 const readRunningGateIds = async () => {
   const gates = new Set();
-  try { for (const holder of liveGateHolders(GATE_LOCKS_DIR)) if (/^(TASK-\d+(?:\.\d+)*|MAIN)$/.test(holder.id)) gates.add(holder.id); }
+  try { for (const holder of await liveGateHoldersAsync(GATE_LOCKS_DIR)) if (/^(TASK-\d+(?:\.\d+)*|MAIN)$/.test(holder.id)) gates.add(holder.id); }
   catch (e) { console.error('could not read the gate locks', e && e.message); }
   if (REPLAY && Array.isArray(REPLAY.gates)) REPLAY.gates.forEach((g) => gates.add(String(g)));
   return [...gates];
@@ -331,6 +335,18 @@ const gitPump = () => {
 const gitRun = (cwd, args, { env, input, raw } = {}) => new Promise((resolve) => { gitQueue.push({ cwd, args, env, input, raw, resolve }); gitPump(); });
 const git = async (cwd, args) => (await gitRun(cwd, args)).out;
 const gitOk = async (cwd, args) => (await gitRun(cwd, args)).ok;
+// In a worktree. In that of a run on Console credit git starts nothing that the run's files choose, or is not asked (lib/credit-folder.js).
+let commonDir = '';
+const gitRunIn = async (dir, args) => {
+  if (isCreditFolder(dir) && !commonDir) {
+    const found = await gitRun(PROJECT, ['rev-parse', '--git-common-dir']);
+    if (found.ok) commonDir = path.resolve(PROJECT, found.out);
+  }
+  const safe = safeArgs(dir, commonDir, args);
+  return safe ? gitRun(dir, safe) : { ok: false, out: '' };
+};
+// null: such a folder gave no answer, so nothing is known of it
+const gitIn = async (dir, args) => { const { ok, out } = await gitRunIn(dir, args); return !ok && isCreditFolder(dir) ? null : out; };
 
 // Run fn over items with at most `limit` in flight; one failing item never breaks the rest (its result is `fallback`).
 const mapLimit = async (items, limit, fn, fallback = null) => {
@@ -541,7 +557,7 @@ const worktreeGitDir = async (wtPath) => {
   return dir;
 };
 const scanWorktree = async (w) => {
-  const res = await gitRun(w.path, ['--no-optional-locks', 'status', '--porcelain', '-z']);
+  const res = await gitRunIn(w.path, ['--no-optional-locks', 'status', '--porcelain', '-z']);
   if (!res.ok) return null;
   // -z: "XY path\0"; a rename/copy is followed by its old path. gitRun trims, so the first entry may have lost a leading space.
   const tokens = res.out.split('\0').filter(Boolean);
@@ -649,6 +665,11 @@ const noteApplied = (request) => {
   if (!SETTLE_ENABLED || request.type !== 'decide' || isApplied(STATE_DIR, request)) return;
   try { if (isClosedStatus(decisionStatus(BACKLOG_DIR, request.target))) rememberApplied(STATE_DIR, request); }
   catch (e) { console.error('could not note the applied decision', request.target, e && e.message); }
+};
+// Notes that a decision is open again after this click was applied to it.
+const noteReopened = (request) => {
+  try { rememberReopened(STATE_DIR, request); }
+  catch (e) { console.error('could not note the reopened decision', request.target, e && e.message); }
 };
 // Resolves true when the backlog file now says what the owner chose.
 const settleCard = async (request) => {
@@ -1019,6 +1040,8 @@ const FAILED_RUN_MS = 24 * 3600 * 1000;
 // AgentDesk ran a step of the merge chain in this project, the project set a gate command of its own, or an agent ran on this task. Without any, a task merged by hand would wait here
 // for ever for a MAIN gate that nobody runs: it is on «Remaining» instead, as merged with a status nobody updated.
 const hasChainRecord = ({ checks, deploy, taskAgents }) => config.gate.hasOwnLanes || Object.keys(checks).length > 0 || Boolean(deploy.commit) || taskAgents.length > 0;
+const ROW_RANK = { run: 0, fail: 1, wait: 2, done: 3 };
+const byUrgency = (a, b) => ROW_RANK[a.state] - ROW_RANK[b.state] || b.step - a.step || String(b.lastActivity).localeCompare(String(a.lastActivity));
 const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees = [], mergedOpen = new Map() }) => {
   const now = Date.now();
   const liveGates = new Set((machineCache && machineCache.gateIds) || []);
@@ -1174,8 +1197,7 @@ const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees 
       times: stageTimes({ agents: ags, check, merge, fullGate: merge && main && main.commit && await isAncestor(merge.sha, main.commit) ? main : null, local }),
     });
   }
-  const rank = { run: 0, fail: 1, wait: 2, done: 3 };
-  rows.sort((a, b) => rank[a.state] - rank[b.state] || b.step - a.step || String(b.lastActivity).localeCompare(String(a.lastActivity)));
+  rows.sort(byUrgency);
   // Agents with no backlog task (coordinator side jobs): live ones, plus ones that finished in the last LOOSE_KEEP_MS
   // so the card can show its last steps (report, then handed over) before it leaves. status + endedAt let the page pick the step.
   const endedMs = (a) => Date.parse(a.endedAt || a.updatedAt || 0) || 0;
@@ -1534,6 +1556,7 @@ const collectState = async () => {
   const decisions = (await readMarkdownDir(path.join(BACKLOG_DIR, 'decisions'))).map((d) => {
     const click = decideClicks.get(d.id);
     if (click && isClosedStatus(d.status)) noteApplied(click);
+    else if (click && d.status) noteReopened(click); // no status read: the file may be half written
     const unsettled = !isClosedStatus(d.status) && !(click && isSpentClick(click)) && isAnswered(click) && ['accepted', 'rejected'].includes(click.choice);
     if (unsettled && canSettle(d.id)) settleCard(click);
     const options = decisionOptionLabels(d.id);
@@ -1588,7 +1611,9 @@ const collectState = async () => {
   // as on a pipeline row: no wait on a backlog dependency past the gate, or after a run that was stopped
   const ownWorkDone = (id) => !!gateOf(id) || (stageRuns(agentsByTask.get(id) || [])[0] || {}).status === 'stopped';
   const creditResults = awaitingReview(credit.beside().left, workers);
-  const remaining = remainingTasks({ creditResults, ownerCount: waitingOnOwner.count, shownTaskIds: drawnTaskIds(workers, pipeline.rows), saidByTask, lastRunByTask, tasks: [...tasks.values()].map((t) => ({ ...t, deferred: deferredTaskIds.has(t.id), asked: askedOf(t), mergedUnclosed: unclosed.has(String(t.id).toUpperCase()), checkFailed: gateOf(String(t.id).toUpperCase()) === 'failed', ownWorkDone: ownWorkDone(String(t.id).toUpperCase()) })), decisions, userActions: userActionList, liveTaskIds, pipelineRows: pipeline.rows, requestsByTarget: newestRequest, staleAfterMs });
+  pipeline.rows = creditRows({ rows: pipeline.rows, results: credit.results((id) => tasks.get(id)?.status === 'Done'), tasks, waiting: creditResults }).sort(byUrgency);
+  const isFreeAgain = (row) => Boolean(row.credit) && row.state === 'done'; // its result was dropped: the task is on «Remaining» too
+  const remaining = remainingTasks({ creditResults, ownerCount: waitingOnOwner.count, shownTaskIds: drawnTaskIds(workers, pipeline.rows), saidByTask, lastRunByTask, tasks: [...tasks.values()].map((t) => ({ ...t, deferred: deferredTaskIds.has(t.id), asked: askedOf(t), mergedUnclosed: unclosed.has(String(t.id).toUpperCase()), checkFailed: gateOf(String(t.id).toUpperCase()) === 'failed', ownWorkDone: ownWorkDone(String(t.id).toUpperCase()) })), decisions, userActions: userActionList, liveTaskIds, pipelineRows: pipeline.rows.filter((row) => !isFreeAgain(row)), requestsByTarget: newestRequest, staleAfterMs });
 
   // A click names its card by id; an answered card leaves the lists at once, so its title goes with the click.
   const answeredActions = new Map(readUserActions().map((a) => [a.id, a]));
@@ -1615,7 +1640,7 @@ const collectState = async () => {
     suggestions: suggestionList.map((sg) => ({ ...sg, fp: cardFingerprint('suggestion', sg) })),
     userActions: userActionList.map((a) => ({ ...a, fp: cardFingerprint('user_action', a) })),
     requests: visibleRequests(cardRequests).map((r) => ({ ...r, ...cardWords(r.target) })),
-    notes: latestNotes({ requests: readRequests(), decisions, decideClicks: latestClicks('decide'), read: readStamps(STATE_DIR) }),
+    notes: latestNotes({ requests: readRequests(), decisions, decideClicks: latestClicks('decide'), read: readStamps(STATE_DIR), applied: appliedClicks(STATE_DIR) }),
     staleRequestHours: config.requests.staleAfterHours,
     notifications: config.notifications,
     work: { ...workSettings(), running: countAgents(workers) },
@@ -1775,7 +1800,7 @@ const workSettings = () => {
 // /api/schedule/next (the coordinator), and keeps one small log. A replay or test-state instance computes but never writes.
 const scheduler = createScheduler({
   stateDir: STATE_DIR, config: config.scheduler, mainBranch: MAIN_BRANCH, project: PROJECT,
-  getState: freshState, git, listWorktrees, mainMerges, workSettings, beside: () => credit.beside(),
+  getState: freshState, git: gitIn, listWorktrees, mainMerges, workSettings, beside: () => credit.beside(),
   writeEnabled: WRITES_ENABLED,
 });
 // A build that reflects everything written before this call (an in-flight build may have read the old files).
@@ -2547,6 +2572,8 @@ http.createServer((req, res) => {
   setTimeout(runStateArchive, 60 * 1000).unref?.();
   setInterval(runStateArchive, 6 * 60 * 60 * 1000).unref?.();
   scheduler.start();
+  // the folders of credit runs that a killed server left (not in tests, which run against the machine's own temp folder)
+  if (WRITES_ENABLED && !process.env.AGENTDESK_KEEP_TEMP) setTimeout(() => removeLeftovers().then((n) => n && console.log(`removed ${n} old folders of credit runs from the temp folder`)), 2000).unref?.();
   if (netProbe && !netFake) netProbe.start();
 });
 const shutdown = () => { stopAll(); netProbe && netProbe.stop(); scheduler.stop(); process.exit(0); };

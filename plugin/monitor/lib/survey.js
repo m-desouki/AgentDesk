@@ -14,6 +14,7 @@ const { isPutOnTip, undoneBy } = require('./merge-proof');
 const { redact } = require('./redact');
 const { leadsOutside } = require('./config');
 const { readFolderFile } = require('./project-file');
+const { safeArgs } = require('./credit-folder');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const RECENT_DAYS = 30; // a branch without a commit for longer than this is an old one
@@ -46,6 +47,13 @@ const clip = (text, max = MAX_TEXT) => { const all = [...oneLine(text)]; return 
 const git = (cwd, args, onFail = () => {}) => {
   try { return execFileSync('git', args, { cwd, encoding: 'utf8', timeout: GIT_TIMEOUT_MS, maxBuffer: GIT_MAX_BYTES, stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' } }).trimEnd(); }
   catch { onFail(); return ''; }
+};
+// In a checkout. In the worktree of a run on Console credit git starts nothing that the run's files choose, or is not asked (lib/credit-folder.js).
+const gitIn = (repo, checkout, args, onFail = () => {}) => {
+  const safe = safeArgs(checkout, path.resolve(repo, git(repo, ['rev-parse', '--git-common-dir']) || '.git'), args);
+  if (safe) return git(checkout, safe, onFail);
+  onFail();
+  return '';
 };
 const linesOf = (text) => text.split('\n').filter(Boolean);
 const gitSays = (cwd, args) => { try { execFileSync('git', args, { cwd, timeout: GIT_TIMEOUT_MS, stdio: 'ignore' }); return true; } catch { return false; } };
@@ -129,20 +137,20 @@ const readBranches = (repo, main, { now, tasks, failed }) => {
 
 // ---- checkouts -----------------------------------------------------------------------------------------------------------
 // The one line the setup asks the user to add to .gitignore is not work under way.
-const isOnlyMonitorIgnore = (checkout) => {
-  const changed = linesOf(git(checkout, ['diff', 'HEAD', '--unified=0', '--', '.gitignore'])).filter((line) => /^[+-]/.test(line) && !/^(?:\+\+\+|---) /.test(line));
+const isOnlyMonitorIgnore = (repo, checkout) => {
+  const changed = linesOf(gitIn(repo, checkout, ['diff', 'HEAD', '--unified=0', '--', '.gitignore'])).filter((line) => /^[+-]/.test(line) && !/^(?:\+\+\+|---) /.test(line));
   return changed.length > 0 && changed.every((line) => /^\+\s*(?:\/?\.monitor\/?)?\s*$/.test(line));
 };
 // `status -z`: "XY path", and a rename is followed by its old path.
-const changedFiles = (checkout, label, { skip, failed }) => {
-  const parts = git(checkout, ['status', '--porcelain=v1', '-z', '--untracked-files=all'], () => failed(`git status gave no answer in ${label}`)).split('\0');
+const changedFiles = (checkout, label, { repo, skip, failed }) => {
+  const parts = gitIn(repo, checkout, ['status', '--porcelain=v1', '-z', '--untracked-files=all'], () => failed(`git status gave no answer in ${label}`)).split('\0');
   const files = [];
   for (let i = 0; i < parts.length; i++) {
     if (!parts[i]) continue;
     files.push(parts[i].slice(3));
     if (/^(?:[RC]|.[RC])/.test(parts[i])) i++;
   }
-  return files.filter((file) => !skip(file) && !(file === '.gitignore' && isOnlyMonitorIgnore(checkout)));
+  return files.filter((file) => !skip(file) && !(file === '.gitignore' && isOnlyMonitorIgnore(repo, checkout)));
 };
 const changesOf = (checkout, label, context) => {
   const files = changedFiles(checkout, label, context);
@@ -262,7 +270,7 @@ const survey = (config, { now = Date.now() } = {}) => {
   const tasks = readTasks(config.backlogDir, (text) => problems.push(text));
   // the monitor's own files, the backlog's and the linked worktrees (each looked at by itself) are not uncommitted work
   const ownFolders = [relative(config.backlogDir), relative(config.stateDir), relative(config.archiveDir), ...trees.map((tree) => tree.relative)];
-  const context = { now, tasks, failed: (text) => problems.push(text), skip: (file) => OWN_FILES.has(file) || ownFolders.some((folder) => inside(file, folder)) };
+  const context = { repo, now, tasks, failed: (text) => problems.push(text), skip: (file) => OWN_FILES.has(file) || ownFolders.some((folder) => inside(file, folder)) };
   const branches = readBranches(repo, main, context);
   const open = tasks.filter((task) => task.status !== 'Done');
   return {

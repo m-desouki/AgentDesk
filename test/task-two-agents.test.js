@@ -63,5 +63,6 @@ test('three working agents on one task: the chosen one plus two in `also`', asyn
 test('the page draws a sub-row for each agent in `also`, under the task row', () => {
   const html = fs.readFileSync(path.join(__dirname, '..', 'plugin', 'monitor', 'index.html'), 'utf8');
   assert.match(html, /\(r\.also \|\| \[\]\)\.map\(\(x\) => alsoRow\(r, x\)\)/);
-  assert.match(html, /const alsoRow = \(r, a\) =>[\s\S]*modelDot\(a\.model\)[\s\S]*a\.note[\s\S]*pctCell\(key, p, verb\)[\s\S]*p\.step/);
+  const row = /const alsoRow = \(r, a\) => \{[\s\S]*?\n\};/.exec(html)[0];
+  for (const part of ['modelDot(a.model)', 'a.note', 'pctCell(key, p, verb)', 'p.step']) assert.ok(row.includes(part), part);
 });

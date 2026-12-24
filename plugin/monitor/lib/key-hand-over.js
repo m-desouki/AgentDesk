@@ -6,7 +6,7 @@
 //                                               hears why and the question goes on waiting.
 //                                               Rejects with KeyError 'no-answer' after `ms`. While a debugger is open here
 //                                               (lib/no-debugger.js) it throws KeyError 'debugger', and a key that comes is not read
-//   waitingMonitors(env)                        who waits now: [{ id, project, usd, socket }]. usd: the limit per month a key says yes to
+//   waitingMonitors(env)                        who waits now: [{ id, project, usd, socket }]. usd: the limit in all a key says yes to
 //   giveKey(waiting, key)                       the terminal's side: true when that monitor took it. Throws KeyError when it said why not
 //
 // The key does not go over the monitor's port: whoever listens there while the monitor is off would get it, another user of the machine

@@ -20,6 +20,7 @@ const { execFileSync } = require('child_process');
 const config = require('./lib/config').loadConfigOrExit('janitor');
 const { refusalFromWorktree } = require('./lib/from-worktree');
 const rules = require('./lib/janitor-rules');
+const { safeArgs } = require('./lib/credit-folder');
 const claimsRegistry = require('./lib/janitor-claims');
 const { inspectPids, pidAlive } = require('./lib/file-lock');
 const { redact } = require('./lib/redact');
@@ -163,6 +164,15 @@ const git = (cwd, args) => {
   catch (e) { return { ok: false, out: '', error: String(e.stderr || e.message).trim().split('\n')[0] }; }
 };
 
+// The same for a question about one worktree. In that of a run on Console credit git starts nothing that the run's files choose, and
+// where that cannot be promised it is not asked: the answer is then "not known", and the worktree is kept.
+let commonDir = '';
+const gitAbout = (dir, args, cwd = dir) => {
+  if (!commonDir) commonDir = path.resolve(rules.MAIN_APP, git(rules.MAIN_APP, ['rev-parse', '--git-common-dir']).out.trim() || '.git');
+  const safe = safeArgs(dir, commonDir, args);
+  return safe ? git(cwd, safe) : { ok: false, out: '', error: 'its .git does not lead into this repository' };
+};
+
 // `git worktree list --porcelain`: blank-line separated blocks of "key value" lines
 const parseWorktreeList = (text) => text.split('\n\n').map((block) => {
   const fields = {};
@@ -173,8 +183,8 @@ const parseWorktreeList = (text) => text.split('\n\n').map((block) => {
 const mtimeMs = (file) => { try { return fs.statSync(file).mtimeMs; } catch { return 0; } };
 
 const lastWorktreeActivityMs = (dir, task, checks) => {
-  const gitDir = git(dir, ['rev-parse', '--absolute-git-dir']).out.trim();
-  const commitSec = Number(git(dir, ['log', '-1', '--format=%ct']).out.trim()) || 0;
+  const gitDir = gitAbout(dir, ['rev-parse', '--absolute-git-dir']).out.trim();
+  const commitSec = Number(gitAbout(dir, ['log', '-1', '--format=%ct']).out.trim()) || 0;
   const gitFiles = gitDir ? ['HEAD', 'index', 'logs/HEAD'].map((name) => mtimeMs(path.join(gitDir, name))) : [];
   const gateTimes = Object.values(checks).filter((c) => task && c.task === task).map((c) => Date.parse(c.finishedAt || c.startedAt || 0) || 0);
   return Math.max(mtimeMs(dir), commitSec * 1000, ...gitFiles, ...gateTimes);
@@ -195,11 +205,11 @@ const worktreeInventory = () => {
       const name = path.basename(dir);
       return {
         name, dir, branch: typeof fields.branch === 'string' ? fields.branch.replace('refs/heads/', '') : '', locked: Boolean(fields.locked),
-        unmergedCount: countOf(git(dir, ['rev-list', '--count', `${rules.MAIN_BRANCH}..HEAD`]), (out) => Number(out.trim())),
-        changedCount: countOf(git(dir, ['status', '--porcelain']), (out) => out.split('\n').filter(Boolean).length),
+        unmergedCount: countOf(gitAbout(dir, ['rev-list', '--count', `${rules.MAIN_BRANCH}..HEAD`]), (out) => Number(out.trim())),
+        changedCount: countOf(gitAbout(dir, ['status', '--porcelain']), (out) => out.split('\n').filter(Boolean).length),
         // `git worktree remove` refuses modified and untracked files but deletes ignored ones without a word (.env.local, local reports).
         // (0.2.42) A status that fails is null ("not known"), never [] ("nothing to lose"): its empty output once let a worktree be removed.
-        ignoredFiles: countOf(git(dir, ['status', '--porcelain', '--ignored', '-z']), rules.keepWorthyIgnored),
+        ignoredFiles: countOf(gitAbout(dir, ['status', '--porcelain', '--ignored', '-z']), (out) => rules.keepWorthyIgnored(out, name)),
         lastActivityMs: lastWorktreeActivityMs(dir, rules.worktreeTask(name), checks),
       };
     });
@@ -215,9 +225,10 @@ const makeWorktreePlan = () => {
   const found = worktreeInventory();
   if (!found) return null;
   const { worktrees, danglingLinks } = found;
-  const agents = readJson(path.join(STATE, 'agents.json'), {});
+  const saved = readJson(path.join(STATE, 'agents.json'), null);
+  const agents = saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : null; // null: missing or broken, not "nobody works"
   const gateProcTasks = rules.parsePs(allProcesses() || '').filter((p) => rules.GATE_MENTION.test(p.command)).map((p) => (/\b(TASK-\d+(?:\.\d+)*)\b/.exec(p.command) || [])[1]).filter(Boolean);
-  return { items: rules.planWorktrees(worktrees, { agents, runningGateTasks: [...new Set([...gateProcTasks, ...runningGateTasks()])], boundWork: boundWorkOf(config) }), danglingLinks };
+  return { items: rules.planWorktrees(worktrees, { agents: agents || {}, agentsUnknown: !agents, runningGateTasks: [...new Set([...gateProcTasks, ...runningGateTasks()])], boundWork: boundWorkOf(config) }), danglingLinks };
 };
 
 const printWorktreeTable = ({ items, danglingLinks }) => {
@@ -235,7 +246,7 @@ const postFeed = (line, kind = 'info') => {
 // Returns { how, tip }: tip is the commit the branch pointed at, logged so a removed branch can always be recreated.
 const removeWorktree = (w) => {
   const tip = git(rules.MAIN_APP, ['rev-parse', `refs/heads/${w.branch}`]).out.trim();
-  const removed = git(rules.MAIN_APP, ['worktree', 'remove', '--', w.dir]); // no --force: git refuses if anything is modified or untracked
+  const removed = gitAbout(w.dir, ['worktree', 'remove', '--', w.dir], rules.MAIN_APP); // no --force: git refuses if anything is modified or untracked
   if (!removed.ok) throw new Error(`git worktree remove refused: ${inQuotes(removed.error)}`);
   const branch = git(rules.MAIN_APP, ['branch', '-d', '--', w.branch]); // -d, never -D: git refuses an unmerged branch
   return { tip, how: branch.ok ? 'worktree and branch removed' : `worktree removed, branch kept (${branch.error})` };

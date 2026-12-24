@@ -1,9 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
-const { quietPort } = require('./helpers');
+const { quietPort, tmpDir } = require('./helpers');
 const { spawnSync } = require('child_process');
 const { latestRequests, splitOpenRequests, STALE_HINT } = require('../plugin/monitor/lib/open-requests');
 const { loadConfig, MonitorConfigError } = require('../plugin/monitor/lib/config');
@@ -44,7 +43,7 @@ test('the threshold is configurable', () => {
 });
 
 test('requests.staleAfterHours: default 6, validated', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stale-cfg-'));
+  const dir = tmpDir('stale-cfg-');
   fs.mkdirSync(path.join(dir, '.claude'));
   const write = (extra) => fs.writeFileSync(path.join(dir, '.claude', 'monitor.json'), JSON.stringify({ name: 'p', port: 6477, ...extra }));
   write({});
@@ -56,7 +55,7 @@ test('requests.staleAfterHours: default 6, validated', () => {
 });
 
 test('monitor_status over MCP separates openRequests from staleRequests', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stale-mcp-'));
+  const dir = tmpDir('stale-mcp-');
   fs.mkdirSync(path.join(dir, '.claude'));
   fs.mkdirSync(path.join(dir, '.monitor', 'state'), { recursive: true });
   fs.writeFileSync(path.join(dir, '.claude', 'monitor.json'), JSON.stringify({ name: 'p', port: quietPort() }));

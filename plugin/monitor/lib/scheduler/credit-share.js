@@ -5,7 +5,7 @@
 //          'share'    ofTen of every 10 tasks started. The next one goes to the side that is behind, over the last 9 and itself
 //          'plan'     the subscription first, the credit only while the plan's limit is reached. Not offered and not accepted yet, see below
 //
-// This chooses the side and the moment, and nothing else. The owner's yes and the month's limit alone permit spending: they are checked
+// This chooses the side and the moment, and nothing else. The owner's yes and the limit alone permit spending: they are checked
 // in credit-service.js before every start, whatever this says.
 const { tasksOf } = require('../agent-tasks');
 const { movesTask } = require('../task-stage');

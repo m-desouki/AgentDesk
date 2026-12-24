@@ -52,10 +52,33 @@ test('a failed gate names a number of failed tests only when there is one', () =
 
 test('a restored card does not say "Done"; an answered one does', () => {
   const requestsByTarget = new Map([['a', { type: 'undefer_decision', status: 'done' }], ['b', { type: 'decide', status: 'done' }], ['c', { type: 'undefer_decision', status: 'pending', createdAt: new Date().toISOString() }]]);
-  const reqStatus = vm.runInNewContext(`${between('const reqStatus = (target) => {', '// Typed answers survive')}; reqStatus`, { requestsByTarget, sendErrors: new Map(), REQ_STATUS: { done: 'Done', pending: 'Waiting' }, emojiIcon: String, esc: String, bdi: String, agoI: () => 'now', staleRequestHours: 6, Date, ...words('en') });
+  const reqStatus = vm.runInNewContext(`${between('const pendingMark = ', '// Typed answers survive')}; reqStatus`, { requestsByTarget, sendErrors: new Map(), REQ_STATUS: { done: 'Done', pending: 'Waiting' }, emojiIcon: String, esc: String, bdi: String, agoI: () => 'now', staleRequestHours: 6, Date, ...words('en') });
   assert.equal(reqStatus('a'), '');
   assert.match(reqStatus('b'), /Done/);
   assert.match(reqStatus('c'), /Waiting/);
+});
+
+test('a click older than the limit that no session picked up is marked, in its request line', () => {
+  const ago = (hours) => new Date(Date.now() - hours * 3600 * 1000).toISOString();
+  const requestsByTarget = new Map([['old', { type: 'decide', status: 'pending', createdAt: ago(7) }], ['young', { type: 'decide', status: 'pending', createdAt: ago(5) }], ['picked', { type: 'decide', status: 'picked', createdAt: ago(7) }]]);
+  for (const language of i18n.languages) {
+    const page = { requestsByTarget, sendErrors: new Map(), REQ_STATUS: {}, emojiIcon: String, esc: String, bdi: String, isolated: String, agoI: () => 'now', staleRequestHours: 6, I18N: i18n, Date, ...words(language) };
+    const reqStatus = vm.runInNewContext(`${between('const pendingMark = ', '// Typed answers survive')}; reqStatus`, page);
+    const mark = `<span class="req unpicked" title="${i18n.translate(language, 'req.unpickedTip', { command: '/agentdesk:start' })}">${i18n.translate(language, 'req.unpicked')}</span>`;
+    assert.ok(reqStatus('old').endsWith(mark), language);
+    assert.doesNotMatch(reqStatus('young'), /unpicked|req stale/);
+    assert.ok(!reqStatus('picked').includes(mark) && reqStatus('picked').includes(i18n.translate(language, 'req.stale')), 'a picked one keeps its own words');
+  }
+});
+
+test('an old Start click no longer stands in for its task\u2019s buttons', () => {
+  const ago = (hours) => new Date(Date.now() - hours * 3600 * 1000).toISOString();
+  const rows = ['pending', 'picked'].flatMap((status) => [[`old-${status}`, { type: 'start_task', status, createdAt: ago(7) }], [`young-${status}`, { type: 'start_task', status, createdAt: ago(5) }]]);
+  const openStart = vm.runInNewContext(`${between('/* waiting-split:begin */', '/* waiting-split:end */')}; ${between('const openStart = (id) => {', 'const waitLine = ')}; openStart`, { requestsByTarget: new Map(rows), staleRequestHours: 6, Date });
+  for (const status of ['pending', 'picked']) {
+    assert.equal(openStart(`old-${status}`), null, status);
+    assert.equal(openStart(`young-${status}`)?.status, status);
+  }
 });
 
 test('a suggestion whose task was made after it leaves the list, whichever way the two dates are written', () => {

@@ -41,7 +41,7 @@ then run the two lines it prints. The page file and the dictionary are read on e
 
 ## Tests
 
-`npm test` runs everything in `test/` with Node's own test runner. Add a test with every behaviour change; a bug fix comes with a test that fails without it. Tests use throwaway projects in the temp folder (`test/helpers.js`) and never a real one. On Windows, which is not supported yet, the files in `test/windows-skips.json` are skipped by name; a new test file runs there unless you list it with a reason.
+`npm test` runs everything in `test/` with Node's own test runner. Add a test with every behaviour change; a bug fix comes with a test that fails without it. Tests use throwaway projects in the temp folder (`test/helpers.js`) and never a real one. Make a temp folder with `tmpDir` from there: it is removed when the test process ends. `AGENTDESK_KEEP_TEST_FOLDERS=1 npm test` keeps them, to look into a failure. On Windows, which is not supported yet, the files in `test/windows-skips.json` are skipped by name; a new test file runs there unless you list it with a reason.
 
 ## Pull requests
 

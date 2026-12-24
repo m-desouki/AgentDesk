@@ -18,7 +18,7 @@ const path = require('path');
 const { spawn, execFileSync } = require('child_process');
 const { loadConfig, sayBindingUnknown, MonitorConfigError, CONFIG_RELATIVE_PATH, INIT_LANES, findConfigFile, isTooWideRoot } = require('./lib/config');
 const { configErrorText } = require('./lib/config-broken');
-const { isRootOf } = require('./lib/checkouts');
+const { isRootOf, isSameFolder } = require('./lib/checkouts');
 const { unknownKeys, unknownKeysLine } = require('./lib/config-keys');
 const { ensureLaunchEntry, LAUNCH_RELATIVE_PATH } = require('./lib/launch-config');
 const { isFileError, fileErrorText, isSystemError, systemErrorText } = require('./lib/file-error');
@@ -47,6 +47,7 @@ const EXIT = require('./lib/exit-codes');
 
 const WHOAMI_TIMEOUT_MS = 1500;
 const SERVER_READY_TIMEOUT_MS = 8000;
+const STARTING_UP_MS = 60 * 1000; // a recorded server younger than this may not listen yet
 const LOG_ROTATE_BYTES = 5 * 1024 * 1024; // a daemon log bigger than this is moved to <log>.1 at the next start (one old copy is kept)
 const NESTED_SEARCH_DEPTH = 4;
 const NESTED_SEARCH_MAX_DIRS = 5000;
@@ -90,8 +91,10 @@ const recordState = (record, service, { inspect = inspectPids, cwdOf = workingDi
   if (!record || !Number.isInteger(record.pid) || record.pid <= 0) return 'gone';
   if (record.space && !pidIsLocal(record)) return 'elsewhere';
   if (!pidAlive(record.pid)) return 'gone';
-  const info = inspect([record.pid]).get(record.pid);
-  if (!info) return inspect([process.pid]).size ? 'gone' : 'unknown';
+  // one question for both: a `ps` that hung for the first and answered the second would make a process that runs look gone
+  const seen = inspect([record.pid, process.pid]);
+  const info = seen.get(record.pid);
+  if (!info) return seen.has(process.pid) ? 'gone' : 'unknown';
   if (!info.command.includes(SERVICES[service].script)) return 'gone';
   if (record.procStart) return info.start === record.procStart ? 'running' : 'gone';
   const cwd = cwdOf(record.pid);
@@ -99,23 +102,31 @@ const recordState = (record, service, { inspect = inspectPids, cwdOf = workingDi
   return samePath(cwd, root) ? 'running' : 'gone';
 };
 
-// { record, state }: record is null when there is no pid file.
+// { record, state }: record is null when there is no pid file. 'foreign': the process runs in another folder, so it is not this project's;
+// the record came with a copy of the project folder. It is never signalled, and its record is left.
 const serviceRecord = (config, service) => {
   const record = readPidRecord(config, service);
   const state = recordState(record, service, { root: config.root });
+  if (state === 'running') {
+    const cwd = workingDirOf(record.pid);
+    // a folder that cannot be read could be another project's, whose record came with a copy of the folder: not ours to signal
+    if (!cwd) return { record, state: 'unknown' };
+    if (fs.existsSync(cwd) && !isSameFolder(cwd, config.root)) return { record, state: 'foreign' };
+  }
   return { record, state: state === 'elsewhere' && service === 'janitor' && logQuietMs(config, service) > JANITOR_QUIET_MS ? 'gone' : state };
 };
 const logQuietMs = (config, service) => { try { return Date.now() - fs.statSync(path.join(config.stateDir, 'logs', SERVICES[service].log)).mtimeMs; } catch { return Infinity; } };
 
 // Why a recorded process cannot be judged from here, and what to do about it. Nothing here proves the record stale (a process that
 // is gone is found and replaced without a word), so no line tells anyone to stop a process: the one recorded may well be healthy.
-const whyUnverified = (config, service, state, verb) => {
+const whyUnverified = (config, service, state, verb, record) => {
   if (state === 'elsewhere') return 'was started in another container or sandbox and cannot be reached from here: do this where it was started';
   const tool = toolProblem('ps') || toolProblem('lsof');
-  if (/is not installed|does not know the options/.test(tool)) return `cannot be checked: ${tool}`;
+  if (/is not installed|does not know the options|did not answer/.test(tool)) return `cannot be checked: ${tool}`;
   // `status` is approved ahead in its slash command, so its output never asks Claude to leave the sandbox.
   if (tool && verb === 'status') return `cannot be checked from here, a command sandbox hides it: \`status\` in your own terminal shows it`;
   if (tool) return `cannot be checked from here: run \`${verb}\` again outside the command sandbox`;
+  if (record.procStart && workingDirOf(record.pid)) return `could not be checked, \`ps\` gave no answer about it: run \`${verb}\` again`; // it answers by now
   return `cannot be checked: its working folder cannot be read. Delete ${shownPath(pidFile(config, service))} only if \`ps -p <pid>\` shows that it is not this project's ${service}`;
 };
 
@@ -124,7 +135,8 @@ const rotateLog = (file) => {
 };
 
 // Who answers on the port: { project, root, pid } from a monitor, 'other' for anything else that listens, null when the port is free.
-const askPort = (port) => new Promise((resolve) => {
+// onSilent is called as well for an 'other' that gave no answer at all (too slow, or it dropped the connection): it may be our own.
+const askPort = (port, onSilent = () => {}) => new Promise((resolve) => {
   const request = http.get({ host: '127.0.0.1', port, path: '/api/whoami', timeout: WHOAMI_TIMEOUT_MS, headers: { Host: `127.0.0.1:${port}` } }, (response) => {
     let body = '';
     response.on('data', (chunk) => { body += chunk; });
@@ -133,12 +145,43 @@ const askPort = (port) => new Promise((resolve) => {
       catch { resolve('other'); }
     });
   });
-  request.on('timeout', () => { request.destroy(); resolve('other'); });
-  request.on('error', (e) => resolve(e.code === 'ECONNREFUSED' ? null : 'other'));
+  request.on('timeout', () => { onSilent(); request.destroy(); resolve('other'); });
+  request.on('error', (e) => { if (e.code === 'ECONNRESET') onSilent(); resolve(e.code === 'ECONNREFUSED' ? null : 'other'); });
 });
+
+// { who, isSilent }
+const lookAtPort = async (port) => {
+  let isSilent = false;
+  const who = await askPort(port, () => { isSilent = true; });
+  return { who, isSilent };
+};
+
+// The recorded server, for when nobody answers on the port in the settings: { record, state } as serviceRecord gives it. Where `ps` says
+// nothing, the port it was started on can: this project's own answer there proves it runs ('running'), and a port that does not listen, long
+// after the start, proves that it serves nowhere ('not-serving'; its record stays, for the process may still be there).
+const recordedServer = async (config) => {
+  const { record, state } = serviceRecord(config, 'server');
+  if (state !== 'unknown' || !Number.isInteger(record.port)) return { record, state };
+  const { who, isSilent } = await lookAtPort(record.port);
+  if (who && who !== 'other' && who.pid === record.pid && isRootOf(who.root, config.root)) return { record, state: 'running' };
+  return { record, state: isSilent || isStartingUp(record) ? state : 'not-serving' };
+};
+const isStartingUp = (record) => Math.abs(Date.now() - Date.parse(record.startedAt)) < STARTING_UP_MS;
+const mayServe = ({ state }) => state === 'running' || state === 'unknown';
+
+// For a server that is proven to be this project's ('running') while the port in the settings gives no answer.
+const silentServer = (config, record) => `this project's monitor is there (pid ${record.pid}, ${Number.isInteger(record.port) ? `started on port ${record.port}` : 'the port it was started on is not recorded'}) but does not answer on port ${config.port}`;
+const whatToDo = (config, record, verb) => {
+  if (Number.isInteger(record.port) && record.port !== config.port) return `The port was changed while it ran: set "port" in ${shownPath(config.file)} back to ${record.port}, run \`${cliCommand('stop')}\`, then set the new port and run \`${cliCommand('start')}\``;
+  return `It may be busy or hung: run \`${cliCommand(verb)}\` again in a moment; if it still does not answer, end pid ${record.pid} yourself, then run \`${cliCommand(verb)}\``;
+};
 
 const describeOccupant = (who) => (who === 'other' ? 'another program (or an older monitor)' : `the monitor of project ${inQuotes(who.project, 80)} (${shownPath(who.root)})`);
 
+const writePidRecord = (config, service, pid) => {
+  const procStart = inspectPids([pid]).get(pid)?.start || '';
+  fs.writeFileSync(pidFile(config, service), `${JSON.stringify({ pid, space: pidSpace(), procStart, startedAt: new Date().toISOString(), script: SERVICES[service].script, ...(service === 'server' && { port: config.port }) })}\n`);
+};
 const startDetached = (config, service) => {
   const { script, args, log } = SERVICES[service];
   const logsDir = path.join(config.stateDir, 'logs');
@@ -151,10 +194,7 @@ const startDetached = (config, service) => {
   const child = spawn(process.execPath, [...NO_DEBUGGER, path.join(__dirname, script), ...args], { cwd: config.root, env: withoutSession(), detached: true, stdio: ['ignore', logFd, logFd] });
   fs.closeSync(logFd);
   child.unref();
-  const procStart = inspectPids([child.pid]).get(child.pid)?.start || '';
-  try {
-    fs.writeFileSync(pidFile(config, service), `${JSON.stringify({ pid: child.pid, space: pidSpace(), procStart, startedAt: new Date().toISOString(), script })}\n`);
-  } catch (e) {
+  try { writePidRecord(config, service, child.pid); } catch (e) {
     child.kill(); // a process with no record could not be stopped later
     throw e;
   }
@@ -167,8 +207,33 @@ const oldServerLine = async (config, who) => {
   return staleServerLine(await runningVersion(config.port, config.root, { who, command })) || otherInstallLine(command, cliCommand('restart'));
 };
 
+// Nobody answers on the port. A server that an earlier `start` began a moment ago gets the time to start up; then a recorded one that runs,
+// or may run, means that no other is started. Gives what the port says now.
+const waitForRecorded = async (config, first) => {
+  let port = first;
+  let found = await recordedServer(config);
+  if (mayServe(found) && isStartingUp(found.record) && (found.record.port ?? config.port) === config.port) {
+    const deadline = Date.now() + SERVER_READY_TIMEOUT_MS;
+    while (Date.now() < deadline && pidAlive(found.record.pid)) {
+      await sleep(250);
+      port = await lookAtPort(config.port);
+      if (port.who && !port.isSilent) return port;
+    }
+    found = await recordedServer(config);
+  }
+  const { record, state } = found;
+  if (state === 'running') throw new ControlError(`${silentServer(config, record)}. Nothing was started. ${whatToDo(config, record, 'start')}.`);
+  const why = ['unknown', 'elsewhere'].includes(state) ? ` The recorded pid ${record.pid} ${whyUnverified(config, 'server', state, 'start', record)}.` : '';
+  // a record with no port (1.6.0 and before wrote none) has nothing else to be checked by, so asking again may never help
+  const wayOut = record && !Number.isInteger(record.port) ? ` An older version wrote this record, with no port to check it by. If this stays: when your system's list of processes shows that pid ${record.pid} is not this project's monitor, delete ${shownPath(pidFile(config, 'server'))} and run \`${cliCommand('start')}\` again; when it is, end it first.` : '';
+  if (state === 'unknown' && !port.isSilent) throw new ControlError(`this project's monitor may still run.${why} Nothing was started.${wayOut}`);
+  if (port.isSilent) throw new ControlError(`port ${config.port} is held by something that does not answer, so it is not known whose it is: it may be this project's monitor, busy or hung. Nothing was started.${why} Run \`${cliCommand('start')}\` again in a moment; if it still does not answer, see which program holds the port.`, EXIT.PORT_TAKEN);
+  return port;
+};
+
 const startServer = async (config) => {
-  const who = await askPort(config.port);
+  const seen = await lookAtPort(config.port);
+  const { who } = !seen.who || seen.isSilent ? await waitForRecorded(config, seen) : seen;
   if (who && (who === 'other' || !isRootOf(who.root, config.root))) {
     throw new ControlError(`port ${config.port} is already used by ${describeOccupant(who)}. Each project needs its own port: change "port" in ${shownPath(config.file)}, or stop that program.`, EXIT.PORT_TAKEN);
   }
@@ -182,7 +247,12 @@ const startServer = async (config) => {
     await sleep(250);
     const now = await askPort(config.port);
     if (!now || now === 'other') continue;
-    if (isRootOf(now.root, config.root)) return `server started (pid ${pid})`;
+    if (isRootOf(now.root, config.root)) {
+      if (!now.pid || now.pid === pid || (now.pidSpace && now.pidSpace !== pidSpace())) return `server started (pid ${pid})`;
+      // another `start` at the same moment was first and ours ends by itself: the record names the one that serves
+      writePidRecord(config, 'server', now.pid);
+      return `server already running (pid ${now.pid})`;
+    }
     // another project's server took the port between the look above and ours
     throw new ControlError(`port ${config.port} is already used by ${describeOccupant(now)}. Each project needs its own port: change "port" in ${shownPath(config.file)}, or stop that program.`, EXIT.PORT_TAKEN);
   }
@@ -196,13 +266,13 @@ const startJanitor = (config) => {
   const { record, state } = serviceRecord(config, 'janitor');
   if (!config.janitor.enabled) {
     // one still running was started before the setting changed: it holds the old config, so it is stopped here
-    if (state === 'gone') return `janitor watcher: ${JANITOR_OFF}`;
+    if (state === 'gone' || state === 'foreign') return `janitor watcher: ${JANITOR_OFF}`;
     const { ok, line } = stopJanitor(config);
     if (!ok) process.exitCode = 1;
     return `janitor watcher: ${JANITOR_OFF}\n${line}`;
   }
   if (state === 'running') return `janitor watcher already running (pid ${record.pid})`;
-  if (state === 'unknown' || state === 'elsewhere') return `janitor watcher not started: pid ${record.pid} from an earlier start ${whyUnverified(config, 'janitor', state, 'start')}${NO_JANITOR}`;
+  if (state === 'unknown' || state === 'elsewhere') return `janitor watcher not started: pid ${record.pid} from an earlier start ${whyUnverified(config, 'janitor', state, 'start', record)}${NO_JANITOR}`;
   const psProblem = toolProblem('ps');
   if (psProblem) return `janitor watcher not started: ${psProblem}${NO_JANITOR}`;
   return `janitor watcher started (pid ${startDetached(config, 'janitor')})`;
@@ -257,10 +327,15 @@ const waitPortFree = async (port, ms) => {
 // names server.js and runs in this root. Anything else is never signalled. Then it waits until the port is free.
 // Both stop functions return { ok, line }; ok is false when something of this project was left running.
 const stopServer = async (config) => {
-  const who = await askPort(config.port);
-  if (!who) {
-    if (serviceRecord(config, 'server').state === 'elsewhere') return { ok: true, line: 'server: not running here; it was last started in another container or sandbox: if it still runs, stop it there' };
-    fs.rmSync(pidFile(config, 'server'), { force: true });
+  const { who, isSilent } = await lookAtPort(config.port);
+  if (!who || isSilent) {
+    // no answer proves nothing about the recorded process: it may hang, or run on the port the settings named before
+    const { record, state } = await recordedServer(config);
+    if (state === 'running') return { ok: false, isSilent: true, line: `server: NOT stopped, ${silentServer(config, record)}. Its record is kept. ${whatToDo(config, record, 'stop')}` };
+    if (state === 'unknown') return { ok: false, isSilent: true, line: `server: NOT stopped, port ${config.port} does not answer and the recorded pid ${record.pid} ${whyUnverified(config, 'server', state, 'stop', record)}. Its record is kept` };
+    if (isSilent) return { ok: true, portTaken: true, line: `server: port ${config.port} is held by something that does not answer, so it is not known whose it is; nothing was stopped` };
+    if (state === 'elsewhere') return { ok: true, line: 'server: not running here; it was last started in another container or sandbox: if it still runs, stop it there' };
+    if (state === 'gone') fs.rmSync(pidFile(config, 'server'), { force: true });
     return { ok: true, line: 'server: not running' };
   }
   if (who === 'other' || !isRootOf(who.root, config.root)) return { ok: true, portTaken: true, line: `server: port ${config.port} is used by ${describeOccupant(who)}, not this project; nothing was stopped` };
@@ -285,7 +360,8 @@ const stopServer = async (config) => {
 
 const stopJanitor = (config) => {
   const { record, state } = serviceRecord(config, 'janitor');
-  if (state === 'unknown' || state === 'elsewhere') return { ok: false, line: `janitor: NOT stopped, pid ${record.pid} ${whyUnverified(config, 'janitor', state, 'stop')}` };
+  if (state === 'unknown' || state === 'elsewhere') return { ok: false, line: `janitor: NOT stopped, pid ${record.pid} ${whyUnverified(config, 'janitor', state, 'stop', record)}` };
+  if (state === 'foreign') return { ok: true, line: 'janitor: not running' };
   if (state !== 'running') { fs.rmSync(pidFile(config, 'janitor'), { force: true }); return { ok: true, line: 'janitor: not running' }; }
   // (an unverifiable record returned above: it is never signalled and its pid file is kept)
   process.kill(record.pid, 'SIGTERM');
@@ -302,7 +378,7 @@ const stop = async (config, { saysBound = true, ofRestart = false } = {}) => {
   // (in a restart the start that follows says it)
   if (!server.ok || !janitor.ok) process.exitCode = EXIT.FAILED;
   else if (server.portTaken && !ofRestart) process.exitCode = EXIT.PORT_TAKEN;
-  return { serverStopped: server.ok };
+  return { serverStopped: server.ok, isSilent: server.isSilent };
 };
 
 const STATE_READY_TIMEOUT_MS = 20000;
@@ -327,8 +403,8 @@ const restart = async (config) => {
   const locks = path.join(config.stateDir, 'locks');
   const gates = liveGateHolders(locks);
   if (gates.length) throw new ControlError(`not restarted: a gate is running (${gates.map((gate) => `${oneWord(gate.id, '?')}, pid ${gate.pid}${gate.elsewhere ? ' in another container or sandbox' : ''}`).join('; ')}). Nothing was stopped; restart when it has finished. Its lock is in ${shownPath(locks)}`);
-  const { serverStopped } = await stop(config, { saysBound: false, ofRestart: true }); // the start below says it
-  if (!serverStopped) throw new ControlError('not restarted: the old server is still the one that serves');
+  const { serverStopped, isSilent } = await stop(config, { saysBound: false, ofRestart: true }); // the start below says it
+  if (!serverStopped) throw new ControlError(isSilent ? 'not restarted: the old server was not stopped, and no second one was started' : 'not restarted: the old server is still the one that serves');
   await start(config);
   const deadline = Date.now() + STATE_READY_TIMEOUT_MS;
   while (Date.now() < deadline) { if (await stateAnswers(config.port)) { console.log('server: ready (/api/state 200)'); return; } await sleep(300); }
@@ -348,16 +424,20 @@ const requestLines = (config) => {
 };
 
 const status = async (config) => {
-  const who = await askPort(config.port);
+  const { who, isSilent } = await lookAtPort(config.port);
+  const recorded = !who || isSilent ? await recordedServer(config) : { state: 'gone' };
   const isOurs = Boolean(who) && who !== 'other' && isRootOf(who.root, config.root);
   const old = isOurs ? await oldServerLine(config, who) : '';
-  const serverLine = !who ? 'not running'
+  const serverLine = recorded.state === 'running' ? `${silentServer(config, recorded.record)}. ${whatToDo(config, recorded.record, 'status')}`
+    : recorded.state === 'unknown' ? `port ${config.port} does not answer; the recorded pid ${recorded.record.pid} ${whyUnverified(config, 'server', recorded.state, 'status', recorded.record)}`
+    : !who ? 'not running'
+    : isSilent ? `PORT CONFLICT: ${config.port} is held by something that does not answer, so it is not known whose it is`
     : isOurs ? `running (pid ${who.pid})`
       : `PORT CONFLICT: ${config.port} is used by ${describeOccupant(who)}`;
   const janitor = serviceRecord(config, 'janitor');
   const janitorOn = config.janitor.enabled;
   const janitorLine = janitor.state === 'running' ? `running (pid ${janitor.record.pid})${janitorOn ? '' : `, but janitor.enabled is now false: \`${cliCommand('start')}\` stops it`}`
-    : janitor.state === 'unknown' || janitor.state === 'elsewhere' ? `pid ${janitor.record.pid} ${whyUnverified(config, 'janitor', janitor.state, 'status')}` : janitorOn ? 'not started' : JANITOR_OFF;
+    : janitor.state === 'unknown' || janitor.state === 'elsewhere' ? `pid ${janitor.record.pid} ${whyUnverified(config, 'janitor', janitor.state, 'status', janitor.record)}` : janitorOn ? 'not started' : JANITOR_OFF;
   console.log([
     `project:  ${named(config.name, 80)}`,
     `root:     ${shownPath(config.root)}`,
@@ -374,7 +454,7 @@ const status = async (config) => {
     ...requestLines(config),
   ].join('\n'));
   // a script or the owner can tell from the exit code that the page is not there
-  if (!who) process.exitCode = EXIT.NOT_RUNNING;
+  if (!who || mayServe(recorded)) process.exitCode = EXIT.NOT_RUNNING;
   else if (serverLine.startsWith('PORT CONFLICT')) process.exitCode = EXIT.PORT_TAKEN;
 };
 
@@ -419,7 +499,8 @@ const diagnostics = async (config) => {
   const text = isOurs ? await askDiagnostics(config.port) : '';
   if (text) { console.log(text); return; }
   const portState = !who ? 'free' : isOurs ? 'this project\'s server answers, without diagnostics' : who === 'other' ? 'another program' : 'the monitor of another project';
-  console.log(offlineText({ config, processState: serviceRecord(config, 'server').state, portState, names: projectWords(config) }));
+  const { state } = serviceRecord(config, 'server');
+  console.log(offlineText({ config, processState: state === 'foreign' ? 'gone' : state, portState, names: projectWords(config) }));
 };
 
 // `--flag value` pairs; a word on its own is the port when it is a number, else the name, each of them said once.

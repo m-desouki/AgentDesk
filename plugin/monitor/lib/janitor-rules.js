@@ -25,6 +25,7 @@ const SIM_MAX_SECONDS = 30 * 60; // simulators/emulators older than this need an
 const STALE_AGENT_SECONDS = 6 * 3600; // a "working" agent not updated for this long is treated as abandoned (ASK, never kill)
 const { worksOn } = require('./agent-tasks');
 const SIM_WORDS = require('./i18n-safe').match.simulator; // the word in either language
+const { CREDIT_WORKTREE_NAME } = require('./credit-folder');
 const WORKTREES_DIR = config.worktreesDir;
 // ps and lsof name a folder by its real path, a command line as it was typed: both forms count when a link leads to the project.
 const bothForms = (dir) => [...new Set([dir, realPath(dir)])];
@@ -362,15 +363,29 @@ const WORKTREE_REMOVE_IDLE_SECONDS = 2 * 3600;
 const WORKTREE_ASK_IDLE_SECONDS = 24 * 3600;
 const TASK_IN_WORKTREE_NAME = /^(TASK-\d+(?:\.\d+)*)(?![\w])/;
 
-const worktreeTask = (name) => (TASK_IN_WORKTREE_NAME.exec(name) || [])[1] || '';
+const ENDED_STATUSES = ['done', 'failed', 'stopped'];
+
+const worktreeTask = (name) => (TASK_IN_WORKTREE_NAME.exec(name) || CREDIT_WORKTREE_NAME.exec(name) || [])[1] || '';
+
+// Why the run behind a credit worktree keeps it, '' when it does not (also for any other worktree). The run's row in agents.json is
+// `credit-<id>` (lib/credit-claims.js). A working row counts however old it is, and so does a status nobody knows. A row that failed or
+// stopped is left to the rule for unfinished agents. No row: the run's git lock is what protects a run that is on.
+const creditRunKeeps = (name, agents, agentsUnknown) => {
+  const id = (CREDIT_WORKTREE_NAME.exec(name) || [])[2];
+  if (!id) return '';
+  if (agentsUnknown) return 'agents.json could not be read: its run may still work';
+  const key = `credit-${id}`;
+  if (!Object.hasOwn(agents || {}, key) || ENDED_STATUSES.includes(agents[key]?.status)) return '';
+  return 'its run on Console credit has not ended';
+};
 
 // verdict for one worktree: { action: 'REMOVE'|'KEEP'|'ASK'|'PROTECTED', why, task, idleSec }
 // wt = { name, branch ('' when detached), locked, unmergedCount, changedCount (null = git could not tell), lastActivityMs,
-//        ignoredFiles: ignored paths that are not dependencies or build output (git removes ignored files without a word) }
+//        ignoredFiles: what keepWorthyIgnored names (git removes ignored files without a word) }
 // REMOVE needs everything at once: merged into main, clean, nothing ignored worth keeping, on a branch, no agent or gate on its
 // TASK, idle for 2h.
 // Anything else is never removed; after 24h idle it becomes ASK so the coordinator can decide.
-const decideWorktree = (wt, { agents = {}, runningGateTasks = [], now = Date.now(), boundWork = '' } = {}) => {
+const decideWorktree = (wt, { agents = {}, agentsUnknown = false, runningGateTasks = [], now = Date.now(), boundWork = '' } = {}) => {
   const task = worktreeTask(wt.name);
   const taskAgents = task ? agentRows(agents).filter((a) => worksOn(a, task)) : [];
   const lastAgentMs = Math.max(0, ...taskAgents.map((a) => Date.parse(a.updatedAt || a.startedAt || 0) || 0));
@@ -381,6 +396,8 @@ const decideWorktree = (wt, { agents = {}, runningGateTasks = [], now = Date.now
   if (task && runningGateTasks.includes(task)) return verdict('KEEP', `gate running for ${task}`);
   const { active, open } = agentSets(agents, now);
   if (task && active.some((a) => worksOn(a, task))) return verdict('KEEP', `active agent on ${task}`);
+  const runKeeps = creditRunKeeps(wt.name, agents, agentsUnknown);
+  if (runKeeps) return verdict('KEEP', runKeeps);
   // (0.2.42) ignoredFiles null: `git status --ignored` failed, so what a removal would delete is not known
   if (wt.unmergedCount === null || wt.changedCount === null || wt.ignoredFiles === null) return verdict('KEEP', 'git could not read its state');
 
@@ -403,11 +420,13 @@ const decideWorktree = (wt, { agents = {}, runningGateTasks = [], now = Date.now
 // Ignored paths (`git status --porcelain --ignored`, the "!! path" lines) that are worth a question before a worktree goes:
 // everything except dependencies and build output (janitor.disposableIgnored: a name anywhere in the path). With -z each path ends in a
 // NUL and git writes it as it is, without its own quotes and escapes.
+// The worktree of a run on Console credit is the exception: nobody has looked at what the run made, and an ignored folder may be all of
+// it, so every ignored path there is worth keeping.
 const DISPOSABLE_IGNORED = new Set(config.janitor.disposableIgnored);
-const keepWorthyIgnored = (statusText) => String(statusText || '').split(String(statusText).includes('\0') ? '\0' : '\n')
+const keepWorthyIgnored = (statusText, name = '') => String(statusText || '').split(String(statusText).includes('\0') ? '\0' : '\n')
   .filter((line) => line.startsWith('!! '))
   .map((line) => line.slice(3).replace(/^"|"$/g, ''))
-  .filter((file) => !file.split('/').filter(Boolean).some((part) => DISPOSABLE_IGNORED.has(part)));
+  .filter((file) => CREDIT_WORKTREE_NAME.test(name) || !file.split('/').filter(Boolean).some((part) => DISPOSABLE_IGNORED.has(part)));
 
 const planWorktrees = (worktrees, ctx) => worktrees.map((wt) => ({ ...wt, ...decideWorktree(wt, ctx) }));
 

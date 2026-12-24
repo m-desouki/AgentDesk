@@ -11,8 +11,19 @@ const CLI_FILE = path.join(PLUGIN_DIR, 'cli', 'agentdesk.js');
 // The suite may run inside a Claude Code session, which may even be bound to a monitor: no test follows that, or writes to the account's own folder.
 delete process.env.CLAUDE_CODE_SESSION_ID;
 delete process.env.CLAUDE_PID;
-process.env.AGENTDESK_HOME = path.join(os.tmpdir(), `agentdesk-home-${process.pid}`);
-process.on('exit', () => fs.rmSync(process.env.AGENTDESK_HOME, { recursive: true, force: true }));
+// Inside a folder made here, so it is this process's to remove. Resolved: the code takes a relative path for none, and would use the account's own.
+const homeFolder = fs.mkdtempSync(path.join(path.resolve(os.tmpdir()), 'agentdesk-home-'));
+process.env.AGENTDESK_HOME = path.join(homeFolder, 'desk');
+
+// The folders this process made in the temp folder are removed when it ends: exactly these, never one found by its name. One that
+// cannot be removed (a process a test started still writes there) is left. AGENTDESK_KEEP_TEST_FOLDERS=1 keeps them all.
+const madeFolders = new Set([homeFolder]);
+process.on('exit', () => {
+  if (process.env.AGENTDESK_KEEP_TEST_FOLDERS === '1') return;
+  for (const dir of madeFolders) {
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* left */ }
+  }
+});
 
 // No test reads this machine's git settings: GitHub's runners set `safe.directory = *` (in the system file on Linux, in the
 // account's own file on macOS), and with it git refuses no folder.
@@ -22,6 +33,9 @@ process.env.GIT_CONFIG_GLOBAL = os.devNull;
 // No test reaches the real keychain or opens a window of the system (lib/console-key.js).
 process.env.AGENTDESK_NO_SYSTEM_KEY = '1';
 
+// No test's server removes old folders of credit runs from the machine's temp folder (lib/credit-leftovers.js).
+process.env.AGENTDESK_KEEP_TEMP = '1';
+
 // What a test starts ends with it, also when the run is cut off: support/ends-with-tests.js. The test file itself ends when the run it is part of is gone.
 process.env.TEST_OWNER_PID = String(process.pid);
 process.env.NODE_OPTIONS = [process.env.NODE_OPTIONS, `--require ${JSON.stringify(path.join(__dirname, 'support', 'ends-with-tests.js'))}`].filter(Boolean).join(' ');
@@ -30,13 +44,21 @@ if (process.env.NODE_TEST_CONTEXT) {
   setInterval(() => { if (process.ppid !== run) process.exit(1); }, 2000).unref();
 }
 
-const tmpDir = (prefix = 'agentdesk-') => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
+const tmpDir = (prefix = 'agentdesk-') => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
+  // only a folder directly in the temp folder is one to remove later
+  if (path.dirname(dir) === fs.realpathSync(os.tmpdir())) madeFolders.add(dir);
+  return dir;
+};
 
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid' } }).trim();
 
 // `init` refuses a port that a config beside the folder names, and every test project lies in the temp folder: a test that runs
 // `init` does it in a folder with no neighbours.
 const aloneDir = (prefix) => { const dir = path.join(tmpDir(prefix), 'project'); fs.mkdirSync(dir); return dir; };
+
+// A project's folder lies in a folder of its own: what a test or a script puts beside it (a worktree, a clone) is removed with it.
+const projectDir = () => fs.mkdtempSync(path.join(tmpDir('agentdesk-project-'), 'agentdesk-project-'));
 
 // A port nothing listens on, for a test that needs "no server here" and cannot wait for one. A child looks for it, because listening
 // is asynchronous. Below the range the system hands out by itself, so no other connection takes it later. One per test file.
@@ -51,7 +73,7 @@ const quietPort = () => {
 // A project folder with .claude/monitor.json, in Arabic unless the config says otherwise (many tests read the Arabic lines;
 // `language: undefined` leaves the key out). options.withGit: also make it a git repo with one commit.
 const makeProject = ({ config = {}, withGit = false, files = {}, alone = false } = {}) => {
-  const root = (alone ? aloneDir : tmpDir)('agentdesk-project-');
+  const root = alone ? aloneDir('agentdesk-project-') : projectDir();
   fs.mkdirSync(path.join(root, '.claude'), { recursive: true });
   const raw = { name: 'temp', port: config.port || quietPort(), language: 'ar', ...config };
   fs.writeFileSync(path.join(root, '.claude', 'monitor.json'), `${JSON.stringify(raw, null, 2)}\n`);
@@ -166,4 +188,8 @@ const filterOnlyRoot = (t) => {
   return root;
 };
 
-module.exports = { needsBacklogCli, aloneDir, CLI_FILE, filterOnlyRoot, MONITOR_DIR, PLUGIN_DIR, tmpDir, git, makeProject, makeStartedProject, quietPort, projectEnv, runScript, startScript, readJson, sleep, waitFor, cpuMs, withCardFp, pageCookie };
+// git 2.41 and later can read the attributes from the commit. With an older one the folder of a run on Console credit is not asked about
+// (lib/credit-folder.js): its state is "not known" and it is kept. The tests of that folder check this there instead.
+const readsAttrSource = spawnSync('git', ['--attr-source=HEAD', 'version']).status === 0;
+
+module.exports = { readsAttrSource, needsBacklogCli, aloneDir, CLI_FILE, filterOnlyRoot, MONITOR_DIR, PLUGIN_DIR, tmpDir, git, makeProject, makeStartedProject, quietPort, projectEnv, runScript, startScript, readJson, sleep, waitFor, cpuMs, withCardFp, pageCookie };

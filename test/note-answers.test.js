@@ -35,7 +35,7 @@ test('a note is closed with an answer: refused without one, up to 2000 character
 
   const first = close({ id: NOTE, status: 'done', message: 'I answered in the chat.' });
   assert.equal(first.status, 0, first.stderr);
-  assert.match(first.stdout, /marked done\. This message is what the owner reads on the card\. If it only points to the chat, close the note again with the answer itself\. If any part of it is still to do/);
+  assert.match(first.stdout, /marked done\. This message is what the owner reads on the card\. If it only points to the chat, close the note again with the answer itself\. A note is never a yes: [^.]+\. If any part of it is still to do/);
   assert.match(close({ id: NOTE, status: 'done', message: 'I answered in the chat.' }).stdout, /was already done/);
   assert.equal(linesOf(project).length, 4, 'the same answer again changes nothing');
   assert.deepEqual(linesOf(project).map((row) => row.forCard), [undefined, undefined, undefined, true], 'the mark is on the answer, not on the claim');
@@ -81,6 +81,97 @@ test('which notes the page gets, and when an answer is new', () => {
   assert.equal(list({ open: false, request: note() }).length, 0, 'nor is it kept for a note without an answer');
   assert.equal(list({ open: false, at: now + CLOSED_CARD_MS }).length, 0, 'seven days at most');
   assert.equal(list({ request: { ...answered, decisionDate: '2020-01-01 10:00' }, date: '2099-01-01 10:00' }).length, 0, 'a new decision with a used id has no old note');
+});
+
+test('a closed card says who closed it: the owner by their click, or somebody else with no choice of theirs', () => {
+  const answered = note({ status: 'done', message: 'The first is lighter.', at: minutesAgo(5), forCard: true });
+  const click = { id: CLICK, type: 'decide', target: 'decision-1', choice: 'accepted', note: 'Blue', createdAt: minutesAgo(8), status: 'done' };
+  const closedOf = ({ status = 'accepted', open = false, decide } = {}) => latestNotes({ requests: [answered], decisions: [{ id: 'decision-1', open, status, date: '' }], decideClicks: new Map(decide ? [['decision-1', decide]] : []), read: new Map() })[0].closed;
+  const mine = { choice: 'accepted', note: 'Blue' };
+  assert.equal(closedOf({ open: true, status: 'proposed' }), undefined, 'an open card was not closed');
+  assert.deepEqual(closedOf(), { status: 'accepted' }, 'no click');
+  assert.deepEqual(closedOf({ decide: click }), { status: 'accepted', mine });
+  assert.deepEqual(closedOf({ decide: click, status: 'accepted: Blue' }).mine, mine);
+  assert.deepEqual(closedOf({ decide: click, status: 'proposed' }).mine, mine, 'closed by the click, the file not written yet');
+  assert.deepEqual(closedOf({ decide: click, status: 'rejected' }), { status: 'rejected', clicked: true }, 'another status than the one they chose');
+  assert.deepEqual(closedOf({ decide: click, status: 'superseded' }), { status: 'superseded', clicked: true });
+  assert.deepEqual(closedOf({ decide: { ...click, status: 'superseded' } }), { status: 'accepted' }, 'a replaced click is none');
+});
+
+test('a click from before the note closed nothing: the card was open again when the owner wrote', () => {
+  const answered = note({ status: 'done', message: 'The first is lighter.', at: minutesAgo(5), forCard: true });
+  const old = { id: CLICK, type: 'decide', target: 'decision-1', choice: 'accepted', note: 'Blue', createdAt: minutesAgo(60), status: 'done' };
+  const closed = latestNotes({ requests: [answered], decisions: [{ id: 'decision-1', open: false, status: 'accepted', date: '' }], decideClicks: new Map([['decision-1', old]]), read: new Map() })[0].closed;
+  assert.deepEqual(closed, { status: 'accepted' });
+});
+
+test('a click for the other choice is not shown as theirs, nor as no click at all', () => {
+  const answered = note({ status: 'done', message: 'The first is lighter.', at: minutesAgo(5), forCard: true });
+  const click = { id: CLICK, type: 'decide', target: 'decision-1', choice: 'accepted', note: '', createdAt: minutesAgo(8), status: 'done' };
+  const closed = latestNotes({ requests: [answered], decisions: [{ id: 'decision-1', open: false, status: 'rejected', date: '' }], decideClicks: new Map([['decision-1', click]]), read: new Map() })[0].closed;
+  assert.deepEqual(closed, { status: 'rejected', clicked: true });
+});
+
+test('a choice no click can have is no choice, and nothing throws', () => {
+  const answered = note({ status: 'done', message: 'The first is lighter.', at: minutesAgo(5), forCard: true });
+  for (const choice of ['constructor', 'toString', '__proto__']) {
+    const click = { id: CLICK, type: 'decide', target: 'decision-1', choice, note: '', createdAt: minutesAgo(8), status: 'done' };
+    const closed = latestNotes({ requests: [answered], decisions: [{ id: 'decision-1', open: false, status: 'accepted', date: '' }], decideClicks: new Map([['decision-1', click]]), read: new Map() })[0].closed;
+    assert.deepEqual(closed, { status: 'accepted' }, choice);
+  }
+});
+
+test('a click with no choice is no click: it matches neither status', () => {
+  const answered = note({ status: 'done', message: 'The first is lighter.', at: minutesAgo(5), forCard: true });
+  const click = { id: CLICK, type: 'decide', target: 'decision-1', note: '', createdAt: minutesAgo(8), status: 'done' };
+  for (const status of ['accepted', 'rejected']) {
+    const closed = latestNotes({ requests: [answered], decisions: [{ id: 'decision-1', open: false, status, date: '' }], decideClicks: new Map([['decision-1', click]]), read: new Map() })[0].closed;
+    assert.deepEqual(closed, { status }, status);
+  }
+});
+
+test('after the card was opened again, an earlier click is not the owner\'s choice for a later status; a new click is', () => {
+  const answered = note({ status: 'done', message: 'The first is lighter.', at: minutesAgo(5), forCard: true });
+  const click = { id: CLICK, type: 'decide', target: 'decision-1', choice: 'accepted', note: '', createdAt: minutesAgo(8), status: 'done' };
+  const closedOf = (decide, applied) => latestNotes({ requests: [answered], decisions: [{ id: 'decision-1', open: false, status: 'accepted', date: '' }], decideClicks: new Map([['decision-1', decide]]), read: new Map(), applied })[0].closed;
+  const applied = { 'decision-1': CLICK, 'decision-1 reopened': CLICK };
+  assert.deepEqual(closedOf(click, { 'decision-1': CLICK }), { status: 'accepted', mine: { choice: 'accepted', note: '' } });
+  assert.deepEqual(closedOf(click, applied), { status: 'accepted' });
+  assert.deepEqual(closedOf({ ...click, id: 'cccccccccccccc03', createdAt: minutesAgo(6) }, applied).mine, { choice: 'accepted', note: '' });
+});
+
+test('the server notes that a decision is open again after a click was applied', async (t) => {
+  const click = { id: CLICK, type: 'decide', target: 'decision-1', choice: 'accepted', note: '', createdAt: minutesAgo(8), status: 'done' };
+  const project = projectWith([note(), click], { config: { port: await freePort() }, files: { [decisionPath(1)]: decision(1) } });
+  const file = path.join(project.stateDir, 'applied-decisions.json');
+  fs.writeFileSync(file, JSON.stringify({ 'decision-1': CLICK }));
+  const { state } = await serve(t, project);
+  await state();
+  assert.deepEqual(readJson(file), { 'decision-1': CLICK, 'decision-1 reopened': CLICK });
+});
+
+test('closing a note says so when the decision was set to accepted or rejected with no click of the owner', () => {
+  const click = { id: CLICK, type: 'decide', target: 'decision-1', choice: 'accepted', note: '', createdAt: minutesAgo(8), status: 'done' };
+  const said = (status, rows = []) => {
+    const project = projectWith([note(), ...rows], { files: { [decisionPath(1)]: decision(1, status) } });
+    const closed = closing(project)({ id: NOTE, status: 'done', message: 'The first is lighter.' });
+    assert.equal(closed.status, 0, closed.stderr);
+    assert.match(closed.stdout, /A note is never a yes/);
+    return closed.stdout;
+  };
+  for (const status of ['accepted', 'rejected', 'approved']) assert.match(said(status), new RegExp(`WARNING: decision-1 is "${status}" and no click of the owner on its card says so[\\s\\S]*in the chat, that is fine; only if they did not[\\s\\S]*backlog decision edit decision-1 -s proposed`), status);
+  for (const status of ['proposed', 'superseded']) assert.doesNotMatch(said(status), /WARNING/, status);
+  assert.doesNotMatch(said('accepted', [click]), /WARNING/, 'their click');
+  assert.match(said('accepted', [{ ...click, createdAt: minutesAgo(60) }]), /WARNING/, 'a click from before the note');
+  assert.match(said('rejected', [click]), /WARNING/, 'a click for the other choice');
+  assert.match(said('accepted', [{ ...click, createdAt: minutesAgo(9) }, { ...click, id: 'eeeeeeeeeeeeee05', choice: 'rejected' }]), /WARNING/, 'the newest click counts');
+});
+
+test('what Claude is told: a note is never a yes', () => {
+  const read = (file) => fs.readFileSync(path.join(__dirname, '..', 'plugin', file), 'utf8');
+  for (const file of ['skills/coordinator/SKILL.md', 'hooks/session-guard.js', 'monitor/lib/requests.js']) assert.match(read(file), /a note is never a yes/i, file);
+  // a tool description states facts, without "never" (test/directory.test.js)
+  assert.match(read('mcp/server.js'), /a note is not a yes: it leaves the decision open, and only an option/i);
 });
 
 test('the page gets at most 2000 characters of a note and of its answer', () => {
@@ -144,6 +235,21 @@ test('"Read" is a click with the same proof as the others, names the answer it w
   // a new note takes the place of the answer
   assert.equal((await act({ type: 'note', target: 'decision-1', comment: 'And the third?' }))[0], 200);
   assert.deepEqual([(await noteOf('decision-1')).comment, 'answer' in (await noteOf('decision-1'))], ['And the third?', false]);
+});
+
+test('"Read" only marks the answer as read: no decision changes and no request is written, on an open or a closed card', async (t) => {
+  const project = projectWith([note(), note({ id: CLICK, target: 'decision-2' })], { config: { port: await freePort() } });
+  const { state, post, noteOf } = await serve(t, project);
+  for (const id of [NOTE, CLICK]) assert.equal(closing(project)({ id, status: 'done', message: 'The first is lighter.' }).status, 0);
+  fs.writeFileSync(path.join(project.root, decisionPath(2)), decision(2, 'accepted'));
+  await waitFor(async () => (await state()).decisions.find((d) => d.id === 'decision-2').open === false && Boolean((await noteOf('decision-2'))?.isNew), { what: 'the closed card' });
+  assert.deepEqual((await noteOf('decision-2')).closed, { status: 'accepted' });
+  const files = () => [1, 2].map((n) => fs.readFileSync(path.join(project.root, decisionPath(n)), 'utf8'));
+  const before = [files(), linesOf(project)];
+  for (const target of ['decision-1', 'decision-2']) assert.equal((await post({ type: 'read_answer', target, fp: (await noteOf(target)).stamp }))[0], 200, target);
+  assert.deepEqual([files(), linesOf(project)], before);
+  const decisions = (await state()).decisions;
+  assert.deepEqual(decisions.map((d) => [d.id, d.open, d.status]).sort(), [['decision-1', true, 'proposed'], ['decision-2', false, 'accepted']]);
 });
 
 test('after the update: an old answer is no news, on an open or a closed card, until the coordinator corrects it', async (t) => {
@@ -228,6 +334,12 @@ test('in a browser: the waiting line, the new answer first with a dot, the full 
   await run(`${row(2)}.querySelector('[data-read-answer]').click()`);
   assert.deepEqual(await run(`[!!${row(2)}.querySelector('.qa.new'), ${dot}, ${row(2)}.querySelector('.qa-t').classList.contains('cut')]`), [false, false, true], 'at once, and short again');
   assert.equal(await run(order), orderBefore, 'the card is back in its place');
+  const options = `[...${row(2)}.querySelectorAll('.act[data-type="decide"]')].map((b) => b.textContent + (b.disabled ? ' (off)' : ''))`;
+  assert.deepEqual(await run(options), ['Approve', 'Reject'], 'an open card keeps its options after "Read"');
+  await run("openDrawer('decision-2')");
+  await eventually("!!document.querySelector('#drawer-acts .act[data-type=\"decide\"]') && !!document.querySelector('#drawer-qa .qa')", 'and so do its details');
+  assert.equal(await run("document.querySelectorAll('#drawer-qa .qa-closed').length"), 0);
+  await run('closeDrawer()');
   await waitFor(() => fs.existsSync(path.join(project.stateDir, 'read-answers.json')), { what: 'the server to keep it' });
 
   // corrected, and the card closed before the owner read it
@@ -235,8 +347,16 @@ test('in a browser: the waiting line, the new answer first with a dot, the full 
   await eventually(`!!${row(2)}.querySelector('.qa.new')`, 'the corrected answer');
   assert.equal(await run(`${more}.hidden`), true, 'nothing is cut');
   fs.writeFileSync(path.join(project.root, decisionPath(2)), decision(2, 'superseded'));
-  await eventually(`${row(2)}?.innerText.includes('Card closed')`, 'the closed card');
+  await eventually(`!!${row(2)}?.querySelector('.qa-closed')`, 'the closed card');
+  assert.equal(await run(`${row(2)}.querySelector('.qa-closed').textContent`), 'The coordinator closed this card: replaced');
+  assert.equal(await run(`${row(2)}.querySelector('[data-read-answer]').textContent`), 'Hide card');
   assert.equal(await run(`${row(2)}.querySelectorAll('.act[data-type], textarea').length`), 0, 'nothing to answer on it');
+  fs.writeFileSync(path.join(project.root, decisionPath(2)), decision(2, 'accepted'));
+  await eventually(`${row(2)}?.querySelector('.qa-closed')?.textContent === 'The coordinator closed this card without a choice of yours on the card: accepted'`, 'accepted with no click');
+  await run("openDrawer('decision-2')");
+  await eventually("!!document.querySelector('#drawer-qa .qa-closed') && !!document.querySelector('#drawer-qa [data-read-answer]')", 'the details say it too');
+  assert.deepEqual(await run("[document.querySelector('#drawer-qa [data-read-answer]').textContent, document.querySelectorAll('#drawer-acts .act').length]"), ['Hide card', 0]);
+  await run('closeDrawer()');
   assert.equal(Number(await run("document.getElementById('inbox-badge').textContent")), Number(count) - 1, 'a closed card is not counted');
   await run(`${row(2)}.querySelector('[data-read-answer]').click()`);
   assert.deepEqual(await run(`[${row(2)} === null, ${dot}]`), [true, false], 'gone once read');

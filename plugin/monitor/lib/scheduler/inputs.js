@@ -76,7 +76,8 @@ const buildSnapshot = (state, extra = {}) => {
   const creditResults = extra.creditResults || new Set();
   const tasks = (state.tasks || []).filter((t) => TASK_ID.test(idOf(t)));
   const byId = new Map(tasks.map((t) => [idOf(t), t]));
-  const rows = new Map(((state.pipeline && state.pipeline.rows) || []).map((r) => [r.id, r]));
+  // a result of Console credit that was taken or dropped shows as finished for a while (lib/credit-rows.js); its task may be free again
+  const rows = new Map(((state.pipeline && state.pipeline.rows) || []).filter((r) => !(r.credit && r.state === 'done')).map((r) => [r.id, r]));
   const workers = [...(state.workers || []), ...(state.archivedWorkers || [])].filter((w) => w && !w.fromWorktree);
   const machine = state.machine || {};
   const gatesRunning = [...new Set((machine.gateIds || []).map(String))];

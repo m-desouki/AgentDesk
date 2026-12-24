@@ -72,6 +72,12 @@ test('the list follows the end of a run at once, before the state has it', async
   assert.deepEqual(await list(), [[], ['credit']]);
 });
 
+test('a worktree that git may not be asked about counts as one that holds work', async () => {
+  const state = { tasks: [task(1)], workers: [worker(1, { active: false, status: 'done', startedAt: ago(5 * MIN) })], pipeline: { rows: [] }, machine: { one: 1, cores: 10, gateIds: [] } };
+  const doable = async (git) => names((await createScheduler({ stateDir: tmpDir(), config: loadConfig({ cwd: makeProject({}).root, env: {} }).scheduler, mainBranch: 'main', getState: async () => state, git, listWorktrees: async () => [{ path: '/w/credit-TASK-1-0a1b2c3d', branch: 'TASK-1' }], mainMerges: async () => [], workSettings: () => ({ parallel: false, agents: 2, paused: false }), beside: () => ({ isOn: false, running: [], left: [] }), writeEnabled: false }).current()).idle);
+  assert.deepEqual([await doable(async () => null), await doable(async () => '')], [['TASK-1:start-review'], ['TASK-1:start-build']]);
+});
+
 test('monitor_status says which tasks run on the credit and what waits for review, and counts no agent for them', async () => {
   const state = { tasks: [task(1)], workers: [], pipeline: { rows: [] }, machine: { one: 1, cores: 10, gateIds: [] } };
   const facts = async (beside) => createScheduler({ stateDir: tmpDir(), config: loadConfig({ cwd: makeProject({}).root, env: {} }).scheduler, mainBranch: 'main', getState: async () => state, git: async () => '', listWorktrees: async () => [], mainMerges: async () => [], workSettings: () => ({ parallel: true, agents: 2, paused: true }), beside, writeEnabled: false }).next();
@@ -80,9 +86,14 @@ test('monitor_status says which tasks run on the credit and what waits for revie
   assert.match(said.consoleCredit[0], /^TASK-1: a run .* start no agent on it$/);
   assert.match(said.consoleCredit[1], /^TASK-3: labelled credit-ok, .* leave them to it$/);
   assert.match(said.consoleCredit[2], /^2 ready tasks have no credit-ok label/);
-  assert.match(said.consoleCredit[3], /^TASK-2: .*waits for review, uncommitted, in "\/w\/credit-TASK-2-ab" on branch credit\/task-2-ab$/);
+  assert.match(said.consoleCredit[3], /^TASK-2: .*waits for your review, uncommitted, in "\/w\/credit-TASK-2-ab" on branch credit\/task-2-ab$/);
+  const held = await facts(() => ({ isOn: true, tooDear: ['TASK-6'], wrongLabel: ['TASK-7'], reviewsFile: '/s/credit-reviews.json', running: [], left: [{ id: 'ab', task: 'TASK-2', worktree: '/w/x', branch: 'credit/task-2-ab', outcome: 'done', isCommitted: true, spentUsd: 1.2, verdict: 'changes', reviewedBy: 'opus', findings: 1 }] }));
+  assert.match(held.consoleCredit.join('\n'), /^TASK-6: .*owner's limit does not cover.*\nTASK-7: an unknown model label.*\nTASK-2: .*\(done, our estimate \$1\.20\).*, committed, in .*A second run \(Opus\) looked at it: changes, 1 finding in .*credit-reviews\.json.* under ab\. That is an opinion and approves nothing$/);
   const shared = await facts(() => ({ isOn: true, atOnce: 3, next: ['TASK-3'], yours: ['TASK-4', 'TASK-5'], share: { ofTen: 3, credit: 2, started: 10 }, running: [], left: [] }));
   assert.match(shared.consoleCredit.join('\n'), /^the owner wants 3 of every 10 .* of the last 10 started, 2 were on credit.*\nTASK-3: .* when their turn in the share comes, at most 3 at once beside your agents; leave them to it\nTASK-4, TASK-5: .* yours to start$/);
+  const left = [1, 2, 3, 4, 5, 6].map((n) => ({ task: `TASK-${n}`, worktree: `/w/${n}`, branch: `credit/${n}`, outcome: 'done' }));
+  const full = await facts(() => ({ isOn: true, isHeld: true, running: [], left }));
+  assert.match(full.consoleCredit[0], /^credit work is held until results are reviewed: 6 wait for review \(TASK-1, TASK-2, TASK-3, TASK-4, TASK-5, TASK-6\)\. .*until its worktree is removed.*remove the worktree$/);
   assert.equal('consoleCredit' in await facts(() => ({ isOn: false, running: [], left: [] })), false);
 });
 
