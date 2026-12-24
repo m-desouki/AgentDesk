@@ -5,6 +5,7 @@ const crypto = require('crypto');
 const { withFileLock } = require('./file-lock');
 const { shownPath } = require('./cli-command');
 const { appendStateText, checkWritable, openStateFile, readStateJson, readStateText } = require('./state-file');
+const files = require('./platform/files');
 
 const MAX_LINE = 3800; // keep one append under ~4KB so O_APPEND stays atomic
 
@@ -26,7 +27,7 @@ const writeTextAtomic = (file, text) => {
     fs.writeSync(fd, text);
     fs.fsyncSync(fd);
     fs.closeSync(fd); fd = undefined;
-    fs.renameSync(tmp, file);
+    files.replace(tmp, file);
   } catch (e) {
     if (fd !== undefined) try { fs.closeSync(fd); } catch {}
     try { fs.unlinkSync(tmp); } catch {}

@@ -33,6 +33,9 @@ const processListRefused = () => {
   catch (e) { return e.code === 'EPERM' || e.code === 'EACCES'; }
 };
 
+// Why nothing may be stopped on this system, '' where stopping works. Asked before a signal is sent.
+const stopRefusal = () => '';
+
 // ---- One process, or a few ----
 
 // Its start time as `ps` prints it, or '' when ps is not allowed (sandbox) or the pid is gone.
@@ -42,7 +45,7 @@ const startOf = (pid) => {
 
 const LSTART_WIDTH = 24; // `Wed Nov 18 22:00:00 2026`
 
-// pid -> { start, command } for the pids ps still knows, in ONE ps call; empty when ps fails.
+// pid -> { start, command } for the pids ps still knows, in ONE ps call; empty when ps fails. (Windows adds `unreadable`: see there.)
 const inspectPids = (pids) => {
   const found = new Map();
   if (!pids.length) return found;
@@ -100,6 +103,7 @@ const PS_COLUMNS = 'pid=,ppid=,etime=,%cpu=,uid=,command=';
 const allProcesses = () => printed('ps', ['-axww', '-o', PS_COLUMNS], 15000);
 const oneProcess = (pid) => printed('ps', ['-ww', '-o', PS_COLUMNS, '-p', String(pid)], 15000);
 // The same lines for the page, cut at the width ps chooses. done(error, text)
+const LOOK_EVERY_MS = 5000; // how often the server takes this look
 const allProcessesAsync = (done) => execFile('ps', ['-axo', PS_COLUMNS], { timeout: 3000, maxBuffer: 16 * MB }, done);
 
 // lsof -F output: lines "p<pid>" then "n<name>" (and "f<fd>" / "t<type>" lines we ignore)
@@ -160,7 +164,7 @@ const namedProcesses = () => {
 };
 
 module.exports = {
-  toolProblem, processListRefused, startOf, inspectPids, parentOf, workingDirOf, listenersOn, ageSeconds, LSTART_WIDTH,
+  toolProblem, processListRefused, stopRefusal, startOf, inspectPids, parentOf, workingDirOf, listenersOn, ageSeconds, LSTART_WIDTH, LOOK_EVERY_MS,
   PS_COLUMNS, allProcesses, oneProcess, allProcessesAsync, listeningPorts, workingDirsOf,
   listWithAge, listStates, listCommands, listWithStart, namedProcesses,
 };

@@ -17,7 +17,7 @@ process.on('exit', () => fs.rmSync(process.env.AGENTDESK_HOME, { recursive: true
 // No test reads this machine's git settings: GitHub's runners set `safe.directory = *` (in the system file on Linux, in the
 // account's own file on macOS), and with it git refuses no folder.
 process.env.GIT_CONFIG_NOSYSTEM = '1';
-process.env.GIT_CONFIG_GLOBAL = os.devNull;
+process.env.GIT_CONFIG_GLOBAL = process.platform === 'win32' ? path.join(__dirname, 'support', 'no-such-gitconfig') : os.devNull; // git there does not open the name node has for it
 
 // No test reaches the real keychain or opens a window of the system (lib/console-key.js).
 process.env.AGENTDESK_NO_SYSTEM_KEY = '1';

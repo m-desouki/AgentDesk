@@ -88,6 +88,7 @@ const GATE_COMMAND = /\bverify(?:\.next)?\.js\b/;
 // Same pid, same process? `info` is undefined when ps gave nothing for it.
 const sameProcess = (holder, info) => {
   if (!info) return true;
+  if (info.unreadable && !(holder.procStart && info.start)) return true; // Windows: it runs, and nothing says that it is another one
   if (holder.procStart) return info.start === holder.procStart;
   return GATE_COMMAND.test(info.command);
 };

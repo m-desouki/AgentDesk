@@ -377,7 +377,7 @@ test('hooks.json routes UserPromptSubmit, Stop and background Bash to the guard'
   assert.match(hooks.UserPromptSubmit[0].hooks[0].command, /session-guard\.js/);
   assert.match(hooks.Stop[0].hooks[0].command, /session-guard\.js/);
   const bashPost = hooks.PostToolUse.find((entry) => entry.matcher === 'Bash');
-  assert.match(bashPost.hooks[0].command, /on-bash\.sh" background; exit 0$/);
+  assert.match(bashPost.hooks[0].command, /^set -- background "[^"]*\/on-bash\.sh"/);
   const filter = fs.readFileSync(path.join(PLUGIN_DIR, 'hooks', 'on-bash.sh'), 'utf8');
   assert.match(filter, /background\)\n.*run_in_background.*session-guard\.js/);
 });
@@ -399,9 +399,10 @@ test('the background command of hooks.json, run by a shell, records the job; an 
 test('every command in the hook files names its file under the plugin root and has no other shell in it', () => {
   const hooks = ['hooks.json', 'interrupt.json'].flatMap((name) => Object.values(JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'hooks', name), 'utf8')).hooks));
   for (const { command } of hooks.flat().flatMap((entry) => entry.hooks)) {
-    const m = /^exec (?:node|sh -c '\[ ! -r "\$0" \] \|\| \. "\$0"') "\$\{CLAUDE_PLUGIN_ROOT\}\/(hooks\/[\w-]+\.(?:js|sh))"(?: [a-z]+)?; exit 0$/.exec(command);
+    const m = /^(?:exec node|set -- [a-z]+) "\$\{CLAUDE_PLUGIN_ROOT\}\/(hooks\/[\w-]+\.(?:js|sh))"(?:; eval '\[ ! -r "\$2" \] \|\| \. "\$2"; exit')?; exit 0$/.exec(command);
     assert.ok(m, command);
     assert.equal(command.startsWith('exec node '), m[1].endsWith('.js'), command);
+    assert.equal(command.includes('; eval '), m[1].endsWith('.sh'), command);
     assert.ok(fs.existsSync(path.join(PLUGIN_DIR, m[1])), m[1]);
   }
 });

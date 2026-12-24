@@ -35,6 +35,7 @@ const fs = require('fs');
 const net = require('net');
 const path = require('path');
 const { loadConfigIfPresent, otherMonitors } = require('../monitor/lib/config');
+const { stopRefusal } = require('../monitor/lib/platform');
 const { keepRecords, noteFolder, noteProcess, readBinding } = require('../monitor/lib/session-binding');
 const { isBrokenConfig, brokenConfigText, reportBrokenConfig } = require('../monitor/lib/config-broken');
 const { isTakeoverPending, TAKEOVER_NOTE } = require('../monitor/lib/takeover');
@@ -729,6 +730,7 @@ const sessionContext = (config, serverUp, oldServer = '', left = '') => [
   serverUp ? 'Its port answers, so the server should be running.' : `Its server is NOT running right now (nothing listens on port ${config.port}), so the page does not open; /agentdesk:start starts it.`,
   ...(oldServer ? [oldServer] : []),
   'The plugin records subagents on it by itself.',
+  ...(stopRefusal() ? [`On this system the gate does not start (${stopRefusal()}), so the kill and checkout guards of a running gate are off: they refuse nothing here.`] : []),
   `The owner's clicks on the page reach this session only while a watcher runs in it: \`${cliCommand('watch --once')}\` with Bash run_in_background: true (the Monitor tool would stop it after 30 minutes). It exits after each batch of clicks, which notifies the session, and the next batch needs a new run once the requests are picked. A new session, or one after a compaction, has no watcher yet. The plugin says so at the next prompt or at the end of a turn when no watcher is alive, a click is pending, or a question to the owner has no card.`,
   'A question to the owner goes on a card of the page: monitor_decision_create for a choice, monitor_user_action_open for a step or a typed answer. A click there does not approve a push, a change to anything public or a permanent deletion: those take the owner\'s typed words in the chat, unless CLAUDE.md allows them. The tasks that can start are under `next` in monitor_status.',
   ...[browserPaneNote(config)].filter(Boolean),

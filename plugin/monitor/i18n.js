@@ -83,6 +83,7 @@
     'gear.soundOff': 'مكتوم: لن تسمع التنبيهات',
     'gear.report': 'الإبلاغ عن مشكلة',
     'gear.reportSub': 'أو إرسال اقتراح إلى مشروع AgentDesk',
+    'gear.version': 'الإصدار',
     'gear.kept': 'تعذر الحفظ، وبقي العدد {n}',
     'gear.keptOn': 'تعذر الحفظ، وبقي الخيار مفعلا',
     'gear.keptOff': 'تعذر الحفظ، وبقي الخيار غير مفعل',
@@ -91,6 +92,8 @@
     'credit.title': 'العمل على رصيد Console',
     'credit.back': 'رجوع إلى الإعدادات',
     'credit.lineOff': 'غير مفعل',
+    'credit.lineUnsupported': 'غير متاح على Windows بعد',
+    'credit.unsupported': 'غير متاح على Windows بعد: لا يستطيع AgentDesk إيقاف عمل بدأ هناك، ولا يبدأ عملا مدفوعا لا يستطيع إيقافه.',
     'credit.lineOffKey': 'غير مفعل، والمفتاح محفوظ',
     'credit.lineNoKey': 'مفعل، وينقصه المفتاح',
     'credit.lineRefused': 'رفض Console المفتاح',
@@ -172,6 +175,7 @@
     'credit.runMessage': 'ما قاله Claude',
     'credit.stop': 'إيقاف',
     'credit.refusals': {
+      unsupported: 'غير متاح على Windows بعد',
       unusable: 'تعذرت قراءة سجل الإنفاق', 'no-limit': 'حد الإنفاق 0. اختر حدا أكبر أولا', 'no-key': 'لا مفتاح محفوظ',
       'no-window': 'تعذر فتح نافذة من النظام', 'no-store': 'لم يقبل مخزن المفاتيح في النظام الطلب', 'not-saved': 'لم يحفظ مخزن المفاتيح في النظام المفتاح',
       refused: 'لم توافق في نافذة النظام', 'no-answer': 'لم يصل رد في الوقت', 'bad-key': 'ما في مخزن المفاتيح ليس مفتاح Console',
@@ -586,6 +590,7 @@
     'net.tipOff': 'غير مستخدم الآن: قياس الاتصال بالإنترنت متوقف أو لم يصل رد بعد',
     'net.tipDown': 'لا يوجد اتصال بالإنترنت منذ {time} (لا استجابة من {host})',
     'load.level': { ok: 'الحمل أقل من 10', mid: 'الحمل بين 10 و20', bad: 'الحمل 20 أو أكثر' },
+    'load.unknown': '{name}: غير معروف على هذا النظام · الأنوية {cores}',
     'load.tip': '{name}: {state}. آخر دقيقة {one} · 5 دقائق {five} · 15 دقيقة {fifteen} · الأنوية {cores} · فحوص جارية: {gates}',
 
     // pipeline cards
@@ -863,6 +868,7 @@
     'gear.soundOff': 'Muted: you will not hear alerts',
     'gear.report': 'Report a problem',
     'gear.reportSub': 'Or send a suggestion to the AgentDesk project',
+    'gear.version': 'Version',
     'gear.kept': 'Not saved; still {n}',
     'gear.keptOn': 'Not saved; still on',
     'gear.keptOff': 'Not saved; still off',
@@ -871,6 +877,8 @@
     'credit.title': 'Work on Console credit',
     'credit.back': 'Back to settings',
     'credit.lineOff': 'Off',
+    'credit.lineUnsupported': 'Not available on Windows yet',
+    'credit.unsupported': 'Not available on Windows yet: AgentDesk cannot stop a run there, and starts no paid work that it cannot stop.',
     'credit.lineOffKey': 'Off; the key is saved',
     'credit.lineNoKey': 'On, but the key is missing',
     'credit.lineRefused': 'Console refused the key',
@@ -952,6 +960,7 @@
     'credit.runMessage': 'What Claude said',
     'credit.stop': 'Stop',
     'credit.refusals': {
+      unsupported: 'not available on Windows yet',
       unusable: 'the record of what was spent cannot be read', 'no-limit': 'the spending limit is 0; choose a higher one first', 'no-key': 'no key is saved',
       'no-window': 'a system window could not be opened', 'no-store': 'the system\'s key store did not take the request', 'not-saved': 'the system\'s key store did not save the key',
       refused: 'you did not agree in the system window', 'no-answer': 'no answer came in time', 'bad-key': 'what is in the system\'s key store is no Console key',
@@ -1355,6 +1364,7 @@
     'net.tipOff': 'Not in use: the internet check is off or has no answer yet',
     'net.tipDown': 'No internet connection for {time} (no reply from {host})',
     'load.level': { ok: 'Load under 10', mid: 'Load between 10 and 20', bad: 'Load 20 or more' },
+    'load.unknown': '{name}: not known on this system · cores {cores}',
     'load.tip': '{name}: {state}. Last minute {one} · 5 min {five} · 15 min {fifteen} · cores {cores} · gates running: {gates}',
 
     'pipe.stepsLocal': ['Build', 'Review', 'Done'],

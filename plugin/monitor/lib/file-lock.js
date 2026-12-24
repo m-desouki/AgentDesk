@@ -12,6 +12,7 @@ const crypto = require('crypto');
 const { readStateText } = require('./state-file');
 const { shownPath } = require('./cli-command');
 const { pidAlive } = require('./pid-alive');
+const files = require('./platform/files');
 const { startOf: procStart, inspectPids } = require('./platform');
 
 const BREAK_STALE_MS = 10000;
@@ -41,7 +42,8 @@ const pidIsLocal = (record) => {
 // ageMs is always the age of the file.
 const readHolder = (file) => {
   let text;
-  try { text = readStateText(file); } catch (e) { if (e.code === 'ENOENT') return { missing: true }; throw e; }
+  // isBusy, here and below: on Windows a lock that was just deleted and is still open somewhere
+  try { text = readStateText(file); } catch (e) { if (e.code === 'ENOENT' || files.isBusy(e)) return { missing: true }; throw e; }
   let ageMs = 0;
   try { ageMs = Date.now() - fs.statSync(file).mtimeMs; } catch { return { missing: true }; }
   try { const holder = JSON.parse(text); if (holder && typeof holder === 'object') return { holder, ageMs }; } catch { /* half-written or garbage: handled by age */ }
@@ -53,24 +55,24 @@ const breakStale = (file, isStale) => {
   const guard = `${file}.break`;
   let fd;
   try { fd = fs.openSync(guard, 'wx'); } catch (e) {
-    if (e.code !== 'EEXIST') throw e;
+    if (e.code !== 'EEXIST' && !files.isBusy(e)) throw e;
     try { if (Date.now() - fs.statSync(guard).mtimeMs > BREAK_STALE_MS) fs.unlinkSync(guard); } catch { /* someone else removed it */ }
     return false;
   }
   try {
     if (!isStale(readHolder(file))) return false;
-    try { fs.unlinkSync(file); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+    try { files.remove(file); } catch (e) { if (e.code !== 'ENOENT') throw e; }
     return true;
   } finally {
     fs.closeSync(fd);
-    try { fs.unlinkSync(guard); } catch { /* already gone */ }
+    try { files.remove(guard); } catch { /* already gone */ }
   }
 };
 
 // Create the lock file with its body, or return false when it exists.
 const tryCreate = (file, body) => {
   let fd;
-  try { fd = fs.openSync(file, 'wx'); } catch (e) { if (e.code === 'EEXIST') return false; throw e; }
+  try { fd = fs.openSync(file, 'wx'); } catch (e) { if (e.code === 'EEXIST' || files.isBusy(e)) return false; throw e; }
   try { fs.writeSync(fd, body); } finally { fs.closeSync(fd); }
   return true;
 };
@@ -108,7 +110,7 @@ const withFileLock = (lockFile, work, { waitMs = SHORT_WAIT_MS, staleMs = SHORT_
   finally {
     // only our own lock: after a stale takeover the file belongs to somebody else (in another container perhaps with the same pid)
     const { holder } = readHolder(lockFile);
-    if (holder && holder.pid === mine.pid && holder.space === mine.space && holder.at === mine.at) { try { fs.unlinkSync(lockFile); } catch { /* already gone */ } }
+    if (holder && holder.pid === mine.pid && holder.space === mine.space && holder.at === mine.at) { try { files.remove(lockFile); } catch { /* already gone */ } }
   }
 };
 

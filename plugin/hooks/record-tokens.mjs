@@ -40,7 +40,10 @@ const writeBatch = async ($) => {
   try {
     // not $.process.hookEnv(): it makes a data folder for the plugin, and nothing here needs one
     const env = { CLAUDE_PROJECT_DIR: await $.session.root(), CLAUDE_PLUGIN_ROOT: $.plugin.root };
-    const { exitCode } = await $.process.run(['sh', `${$.plugin.root}/hooks/on-tokens.sh`], { env, stdin: JSON.stringify(batch), timeoutMs: WRITE_TIMEOUT_MS });
+    // Windows: no `sh` on the PATH there, and starting node costs what the shell in front of it would
+    const hooks = `${$.plugin.root}/hooks`;
+    const writer = /^(?:[A-Za-z]:|\\\\)/.test(hooks) ? ['node', `${hooks}/record-tokens.js`] : ['sh', `${hooks}/on-tokens.sh`];
+    const { exitCode } = await $.process.run(writer, { env, stdin: JSON.stringify(batch), timeoutMs: WRITE_TIMEOUT_MS });
     if (exitCode !== 0) throw new Error('not written');
   } catch { waiting = [...batch, ...waiting].slice(-MAX_WAITING); } // tried again with the next ones; the writer knows an id it has counted
 };

@@ -20,7 +20,7 @@ const AT_WORK = [{ phase: 'working' }];
 test('the line in the gear: the most urgent thing first, and nothing before the server has answered', () => {
   const cases = [[null, ''], [state(), 'on'], [state({ enabled: false }), 'offKey'], [state({ enabled: false }, { saved: false }), 'off'], [state({ isReady: false }, { saved: false }), 'noKey'],
     [state({}, { saved: false, mode: 'typed' }), 'on'], [state({ isReady: false }, { refused: true }), 'refused'], [state({ isReady: false }), 'yes'], [state({ capUsd: 0, leftUsd: 0 }), 'zero'], [state({ capUsd: 0, leftUsd: 0, isReady: false }), 'zero'], [state({ claude: false }), 'noClaude'], [state({ claude: null }), 'on'], [state({ leftUsd: 0.5 }), 'cap'],
-    [state({ leftUsd: 0.5, reservedUsd: 1 }), 'on'], [state({ enabled: false, problem: 'x' }), 'broken'], [state({ runs: AT_WORK }), 'running']];
+    [state({ leftUsd: 0.5, reservedUsd: 1 }), 'on'], [state({ enabled: false, problem: 'x' }), 'broken'], [state({ runs: AT_WORK }), 'running'], [state({ enabled: false, problem: 'x', isUnsupported: true }), 'unsupported']];
   for (const [credit, line] of cases) assert.equal(creditLine(credit), line, JSON.stringify(credit));
 });
 
@@ -47,11 +47,11 @@ const click = (selector) => `document.querySelector('${selector}').click()`;
 const text = (selector) => `document.querySelector('${selector}').textContent`;
 const shown = (selector) => `!!document.querySelector('${selector}')?.offsetParent`;
 const taskFile = (n, title) => [`backlog/tasks/task-${n} - Fix.md`, `---\nid: TASK-${n}\ntitle: ${title}\nstatus: To Do\nlabels:\n  - credit-ok\n---\n\n## Description\n\n<!-- SECTION:DESCRIPTION:BEGIN -->\nThe total is wrong.\n<!-- SECTION:DESCRIPTION:END -->\n`];
-const openCredit = async (t, { language = 'en', fakePlan = 'done', tasks = [taskFile(7, 'Fix the total')] } = {}) => {
+const openCredit = async (t, { language = 'en', fakePlan = 'done', isUnsupported = false, tasks = [taskFile(7, 'Fix the total')] } = {}) => {
   let tools;
   const page = await openPage(t, { net: false, language }, {
     files: Object.fromEntries(tasks), preload: ['credit-tools.js'],
-    moreEnv: (dir) => { const at = path.join(dir, 'tools'); fs.mkdirSync(at); tools = makeTools(at); return { CREDIT_TOOLS: JSON.stringify({ platform: 'darwin', programs: tools.mac, claude: tools.claude, fakePlan }) }; },
+    moreEnv: (dir) => { const at = path.join(dir, 'tools'); fs.mkdirSync(at); tools = makeTools(at); return { CREDIT_TOOLS: JSON.stringify({ platform: 'darwin', isUnsupported, programs: tools.mac, claude: tools.claude, fakePlan }) }; },
   });
   await page.load();
   return { ...page, tools };
@@ -99,6 +99,20 @@ test('from the key to the result: the workspace limit is advised first, one yes,
   assert.match(await run(text('#drawer-credit')), /\$0\.03.*new file\.txt/s);
   const page = await run('document.documentElement.outerHTML');
   assert.equal(page.includes(KEY.slice(0, 24)), false, 'no part of the key on the page');
+});
+
+test('where a run could not be stopped the panel says why it is off, and offers nothing', { skip: SKIP, timeout: 120000 }, async (t) => {
+  for (const language of ['en', 'ar']) {
+    const { run, eventually, size } = await openCredit(t, { language, isUnsupported: true });
+    await run(click('#gear'));
+    await eventually(`${shown('#credit-open')} && ${text('#credit-line')} === ${JSON.stringify(i18n.translate(language, 'credit.lineUnsupported'))}`, 'the row in the gear');
+    await run(click('#credit-open'));
+    assert.equal(await run(text('#credit-switch-sub')), i18n.translate(language, 'credit.unsupported'));
+    const offered = await run("[...document.querySelectorAll('#gear-credit button')].filter((b) => b.offsetParent && !b.disabled).map((b) => b.id)");
+    assert.deepEqual(offered, ['credit-back']);
+    await size(360, 500);
+    assert.equal(await run(FITS), true);
+  }
 });
 
 test('a run at work is marked on its row and said over the work; stop all ends it, says why nothing starts, and one click asks again', { skip: SKIP, timeout: 120000 }, async (t) => {

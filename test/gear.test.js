@@ -62,6 +62,17 @@ const click = (id) => `document.getElementById('${id}').click()`;
 const text = (id) => `document.getElementById('${id}').textContent`;
 const checked = (id) => `document.getElementById('${id}').getAttribute('aria-checked')`;
 
+test('the last line of the menu is the version that runs, hidden while there is none', { skip: SKIP, timeout: 120000 }, async (t) => {
+  const { run, load, eventually } = await openPage(t);
+  await load();
+  await run(click('gear'));
+  await eventually("!document.getElementById('gear-version').hidden", 'the version');
+  const { version } = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'plugin', '.claude-plugin', 'plugin.json'), 'utf8'));
+  assert.deepEqual(await run("(() => { const line = document.getElementById('gear-version'); return [document.getElementById('gear-main').lastElementChild === line, line.innerText.trim().split(/\\s+/).join(' '), line.lastElementChild.dir]; })()"), [true, `Version ${version}`, 'ltr']);
+  // in one step, so that no state from the server comes in between
+  assert.equal(await run("(() => { render({ ...rawState, about: {} }); return document.getElementById('gear-version').getClientRects().length; })()"), 0);
+});
+
 test('the menu in a browser: saved by the server, the pause line, the keyboard, a small window, the report and the marks', { skip: SKIP, timeout: 120000 }, async (t) => {
   const { project, env, run, size, permission, key, load, eventually } = await openPage(t);
   const saved = () => readWorkSettings(project.root, env);

@@ -13,7 +13,8 @@ const { taskRefsOf, taskMergeOf, mergedBranchOf } = require('./task-refs');
 const { isPutOnTip, undoneBy } = require('./merge-proof');
 const { redact } = require('./redact');
 const { leadsOutside } = require('./config');
-const { readFolderFile } = require('./project-file');
+const { readFolderFile, plainText } = require('./project-file');
+const { programPath } = require('./program-path');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const RECENT_DAYS = 30; // a branch without a commit for longer than this is an old one
@@ -44,11 +45,11 @@ const clip = (text, max = MAX_TEXT) => { const all = [...oneLine(text)]; return 
 // '' when git fails. onFail: a question whose failure would read as "nothing there" says so in the answer instead.
 // GIT_OPTIONAL_LOCKS=0: `status` must not write the index of a checkout somebody works in.
 const git = (cwd, args, onFail = () => {}) => {
-  try { return execFileSync('git', args, { cwd, encoding: 'utf8', timeout: GIT_TIMEOUT_MS, maxBuffer: GIT_MAX_BYTES, stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' } }).trimEnd(); }
+  try { return execFileSync(programPath('git'), args, { cwd, windowsHide: true, encoding: 'utf8', timeout: GIT_TIMEOUT_MS, maxBuffer: GIT_MAX_BYTES, stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' } }).trimEnd(); }
   catch { onFail(); return ''; }
 };
 const linesOf = (text) => text.split('\n').filter(Boolean);
-const gitSays = (cwd, args) => { try { execFileSync('git', args, { cwd, timeout: GIT_TIMEOUT_MS, stdio: 'ignore' }); return true; } catch { return false; } };
+const gitSays = (cwd, args) => { try { execFileSync(programPath('git'), args, { cwd, windowsHide: true, timeout: GIT_TIMEOUT_MS, stdio: 'ignore' }); return true; } catch { return false; } };
 
 // The configured main branch, or the one the repository really has when that name does not exist in it.
 const mainBranchOf = (repo, configured) => {
@@ -170,7 +171,7 @@ const readWorktrees = (trees, context) => ({
 // ---- plan files ----------------------------------------------------------------------------------------------------------
 const readPlan = (repo, file) => {
   const full = path.join(repo, file);
-  try { return !fs.lstatSync(full).isFile() || leadsOutside(repo, full) ? null : fs.readFileSync(full, 'utf8').slice(0, MAX_PLAN_CHARS); } // never through a link
+  try { return !fs.lstatSync(full).isFile() || leadsOutside(repo, full) ? null : plainText(fs.readFileSync(full, 'utf8')).slice(0, MAX_PLAN_CHARS); } // never through a link
   catch { return null; }
 };
 // The files of a folder without git, a few levels deep. Dot folders, links and a repository of its own inside it are left out.

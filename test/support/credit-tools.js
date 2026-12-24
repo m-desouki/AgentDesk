@@ -83,5 +83,5 @@ if (process.env.CREDIT_TOOLS) {
   keys.createConsoleKey = (options) => makeKey({ ...options, platform: tools.platform, programs: tools.programs });
   const service = require('../../plugin/monitor/lib/credit-service');
   const makeService = service.createCreditService;
-  service.createCreditService = (options) => makeService({ ...options, consoleKey: keys.createConsoleKey(options), claude: tools.claude, extraEnv: { FAKE_PLAN: tools.fakePlan } });
+  service.createCreditService = (options) => makeService({ ...options, consoleKey: keys.createConsoleKey(options), claude: tools.claude, extraEnv: { FAKE_PLAN: tools.fakePlan }, ...(tools.isUnsupported ? { isUnsupported: true } : {}) });
 }

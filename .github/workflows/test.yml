@@ -59,7 +59,7 @@ jobs:
   windows:
     name: windows-latest, Node lts/*
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 30 # one look at the processes takes PowerShell a second
     continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

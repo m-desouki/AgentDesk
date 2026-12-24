@@ -12,6 +12,7 @@ const { cliCommand } = require('./lib/cli-command');
 const { loadConfig } = require('./lib/config');
 const { createConsoleKey, keyProblem, KeyError } = require('./lib/console-key');
 const { waitingMonitors, giveKey, WAIT_ID } = require('./lib/key-hand-over');
+const { stopRefusal } = require('./lib/platform');
 
 const say = (text) => process.stdout.write(`${text}\n`);
 const PROBLEMS = {
@@ -90,6 +91,7 @@ const main = async (args, consoleKey = createConsoleKey({ ...projectHere(), proj
   const [verb, ...rest] = args;
   const isNamed = verb === 'add' && rest.length === 1 && WAIT_ID.test(rest[0]);
   if ((rest.length && !isNamed) || !['add', 'status', 'delete'].includes(verb)) return usage();
+  if (stopRefusal()) { say(`Work on Console credit is off: ${stopRefusal()}, and a run that spends must be one that can be stopped.`); return 1; }
   try {
     if (verb === 'add') return await add(consoleKey, rest[0]);
     consoleKey.check();

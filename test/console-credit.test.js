@@ -281,6 +281,19 @@ const newService = (t, { plan = 'done', keyOf = macKey, tasks = ['TASK-1', 'TASK
 const newOn = async (t, options) => { const made = newService(t, options); await made.consoleKey.save(KEY); await made.call('setting', { enabled: true }); return made; };
 const LONG_ENOUGH = 600; // many looks for a task
 
+test('where a run could not be stopped (Windows) it is off, whatever the record says, and cannot be turned on', async (t) => {
+  const on = await newOn(t, { tasks: [] });
+  assert.equal((await on.service.state()).enabled, true);
+  on.service.close();
+  const { service, call, tools, started } = newService(t, { project: on.project, env: on.env, isUnsupported: true });
+  await sleep(LONG_ENOUGH);
+  const { enabled, isReady, claude, isUnsupported } = await service.state();
+  assert.deepEqual([enabled, isReady, claude, isUnsupported], [false, false, null, true]);
+  for (const [name, body] of [['setting', { enabled: true }], ['setting', { capUsd: 20 }], ['key', { do: 'add' }], ['key', { do: 'delete' }]]) assert.deepEqual(await call(name, body), { code: 409, error: 'unsupported' }, name);
+  assert.deepEqual([(await call('setting', { enabled: false })).code, (await call('stop', {})).code], [200, 200], 'off and stop always work');
+  assert.deepEqual([tools.calls(), started(), service.beside().isOn], [[], [], false], 'no program was started');
+});
+
 test('off by default, and off means that nothing starts', async (t) => {
   const { tools, call, consoleKey, service, started } = newService(t);
   assert.equal((await call('setting', { enabled: true })).error, 'no-key');
@@ -438,7 +451,7 @@ test('the reservation holds before every start: nothing starts once what is left
   assert.deepEqual([state.isReady, state.leftUsd, state.minReserveUsd, started().length], [true, 1.04, 1.08, 2]);
   assert.deepEqual(service.beside().next, [], 'the coordinator is not told to leave these tasks');
   await call('setting', { capUsd: 20 });
-  await waitFor(() => started().length === 3, { what: 'the next task after the limit was raised' });
+  await waitFor(() => started().length >= 3, { what: 'the next task after the limit was raised' }); // the one after it may have started too
 });
 
 test('the owner\'s pause holds the starts and not a run at work; settings that cannot be read count as a pause', async (t) => {

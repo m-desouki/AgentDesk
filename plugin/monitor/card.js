@@ -31,6 +31,7 @@ const { inQuotes, named } = require('./lib/plain-name');
 const { isSystemError, systemErrorText } = require('./lib/file-error');
 const { sessionIdIn } = require('./lib/session-binding');
 const { FINAL_TYPES } = require('./lib/owner-wait');
+const { backlogCommand, backlogHint } = require('./lib/program-path');
 const { hiddenCard, deferredIds, DEFERRED_FILES } = require('./lib/card-visibility');
 const config = require('./lib/config').loadConfigOrExit('card');
 
@@ -82,9 +83,10 @@ const writeDetails = (id, input, { keepTask = false } = {}) => {
 
 // The backlog CLI is the only writer of backlog files.
 const backlog = (args) => {
-  try { return execFileSync('backlog', args, { cwd: config.repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }); }
+  const command = backlogCommand(args);
+  try { return execFileSync(command.program, command.args, { cwd: config.repo, windowsHide: true, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }); }
   catch (e) {
-    if (e.code === 'ENOENT') throw new CardInputError('the `backlog` CLI is not installed; decisions, tasks and suggestions live in the project backlog');
+    if (e.code === 'ENOENT') throw new CardInputError(`the \`backlog\` CLI is not installed; decisions, tasks and suggestions live in the project backlog${backlogHint()}`);
     // the first command of version 2 in a project of version 1 also says what it upgraded, before the error
     const lines = String(e.stderr || e.stdout || e.message).trim().split('\n');
     throw new CardInputError(`backlog ${args.slice(0, 2).join(' ')} failed: ${inQuotes(lines.find((line) => !/^(Upgraded|Updated) Backlog /.test(line)) || lines[0], 300)}`);

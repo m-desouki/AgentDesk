@@ -23,7 +23,8 @@ const rules = require('./lib/janitor-rules');
 const claimsRegistry = require('./lib/janitor-claims');
 const { inspectPids, pidAlive } = require('./lib/file-lock');
 const { redact } = require('./lib/redact');
-const { toolProblem, allProcesses, oneProcess, listeningPorts, workingDirsOf } = require('./lib/platform');
+const { programPath } = require('./lib/program-path');
+const { toolProblem, stopRefusal, allProcesses, oneProcess, listeningPorts, workingDirsOf } = require('./lib/platform');
 const { shownPath, listedPath } = require('./lib/cli-command');
 const { inQuotes, named } = require('./lib/plain-name');
 const { isSystemError, systemErrorText } = require('./lib/file-error');
@@ -50,7 +51,7 @@ const WORKTREES_DIR = rules.WORKTREES_DIR;
 const WORKTREE_ASKS_FILE = path.join(STATE, 'janitor-worktrees.json'); // which ASK worktrees were already reported
 
 const run = (cmd, args, timeout = 15000) => {
-  try { return execFileSync(cmd, args, { encoding: 'utf8', timeout, stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 32 * 1024 * 1024 }); } catch (e) { return e.stdout ? String(e.stdout) : null; }
+  try { return execFileSync(cmd, args, { windowsHide: true, encoding: 'utf8', timeout, stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 32 * 1024 * 1024 }); } catch (e) { return e.stdout ? String(e.stdout) : null; }
 };
 // The message of an error, for a line of the output: one from the system can hold any path, the janitor's own quote what they name.
 const whyOf = (e) => (isSystemError(e) ? systemErrorText(e) : e.message);
@@ -159,7 +160,7 @@ const claim = (id, note) => {
 // ---- Git worktrees ----
 // Unlike run(): the caller needs to know whether git succeeded, and why not (in English, whatever the machine speaks).
 const git = (cwd, args) => {
-  try { return { ok: true, out: execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', timeout: 30000, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, LC_ALL: 'C' } }) }; }
+  try { return { ok: true, out: execFileSync(programPath('git'), ['-C', cwd, ...args], { windowsHide: true, encoding: 'utf8', timeout: 30000, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, LC_ALL: 'C' } }) }; }
   catch (e) { return { ok: false, out: '', error: String(e.stderr || e.message).trim().split('\n')[0] }; }
 };
 
@@ -424,6 +425,7 @@ const main = async () => {
   if (valueOf('--claim') !== null) { console.log(claim(valueOf('--claim'), valueOf('--note') || '')); return undefined; }
   if (valueOf('--unclaim') !== null) { claimsRegistry.unclaim(STATE, valueOf('--unclaim')); console.log(`unclaimed ${valueOf('--unclaim')}`); return undefined; }
   if (doApply && !config.janitor.enabled) { console.log('janitor: off (janitor.enabled is false in monitor.json): nothing was closed or removed'); return undefined; }
+  if (doApply && stopRefusal()) throw new Error(`nothing was closed or removed: ${stopRefusal()}`);
   const refusal = doApply && refusalFromWorktree(config, { what: 'close leftover processes and remove merged worktrees of', args: flags });
   if (refusal) throw new Error(refusal);
   if (!watch) return once(doApply, kinds);

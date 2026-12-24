@@ -34,7 +34,7 @@ const roomOf = ({ load, running, gatesRunning }, { maxHeavy = 3, loadStart = nul
   const limit = loadStart || load.cores || FALLBACK_LOAD_LIMIT;
   return {
     heavy: { running: running.filter((r) => HEAVY_MODELS.has(r.model)).length, limit: maxHeavy },
-    load: { one: load.one, limit, cores: load.cores, high: load.one >= limit },
+    load: { one: load.one, limit, cores: load.cores, high: load.one !== null && load.one >= limit },
     main: { running: gatesRunning.includes('MAIN') },
   };
 };
@@ -89,7 +89,7 @@ const compactList = (list) => {
     ready: capped(list.ready, (line) => `${line.item}: ${stepText(line)}, ${line.priority} priority${line.dependents ? `, ${line.dependents} waiting on it` : ''}`),
     waiting: capped(list.waiting, (line) => `${line.item}: ${stepText(line)} waits on ${holdText(line.hold)}`),
     ...(list.idle.length ? { idleOver6h: capped(list.idle, (line) => `${line.item}: ${stepText(line)}`) } : {}),
-    room: { heavyAgents: `${heavy.running} of ${heavy.limit}`, load: `${load.one} of ${load.limit}${load.high ? ' (high)' : ''}`, mainGate: main.running ? 'running' : 'free' },
+    room: { heavyAgents: `${heavy.running} of ${heavy.limit}`, load: load.one === null ? 'not known on this system' : `${load.one} of ${load.limit}${load.high ? ' (high)' : ''}`, mainGate: main.running ? 'running' : 'free' },
   };
 };
 

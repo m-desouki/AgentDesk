@@ -29,6 +29,7 @@ const path = require('path');
 const { projectIdOf, realPath } = require('./credit-spend');
 const { cutTo } = require('./plain-name');
 const { withFileLock } = require('./file-lock');
+const files = require('./platform/files');
 const { pidAlive } = require('./pid-alive');
 const { homeOf, readOwn, writeOwn } = require('./session-binding');
 
@@ -78,7 +79,10 @@ const createKeyOwner = ({ root, name = '', env = process.env }) => {
   // work(record) changes it and gives back what to answer; `false` writes nothing.
   const change = (work) => {
     const target = file();
-    try { fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 }); } catch { throw new KeyError('not-saved'); }
+    try {
+      if (files.isWindows) files.privateFolder(path.dirname(target)); // the mode says nothing there
+      else fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
+    } catch { throw new KeyError('not-saved'); }
     let isInside = false;
     try {
       return withFileLock(`${target}.lock`, () => {

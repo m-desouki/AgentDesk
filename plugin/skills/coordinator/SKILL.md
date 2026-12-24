@@ -26,6 +26,8 @@ Only when the user asks for this session's work to go to another project's monit
 
 **The command.** The plugin's command is `node "${CLAUDE_PLUGIN_ROOT}/cli/agentdesk.js" <command>`, run from the project. There is no `agentdesk` on the PATH: where a project's own notes say `agentdesk <command>`, run this one with the same arguments.
 
+**Windows** is not supported yet. When `start` printed an `off on Windows` line, what it names does not run: start no gate and no janitor, tell the user that nothing was tested by a gate, and never end a process yourself in their place.
+
 **The sandbox.** Run every command normally first. `start`, `restart`, `stop`, `gate` and `janitor` use `ps`, `lsof` and local ports, which a command sandbox may block. If one is blocked, say in one line what was blocked, then run the same command again outside the sandbox. Claude Code then asks the user (in Manual mode) or decides by the user's permission mode and rules. If it asks, that answer is the approval, so ask no separate question in chat; never widen it to another command, and never work around it. When a command must run outside the sandbox, name that command to the user and say why, also when Claude Code asks nothing. Two commands stay inside: `status` and `watch --once`. When one of them is blocked, tell the user instead. A gate that failed because the sandbox blocked something is not a test result.
 
 ## At session start, and after every compaction

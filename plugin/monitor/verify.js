@@ -63,6 +63,10 @@ const emitDone = (ok) => emitEvent(`GATE-DONE ${ok ? 'passed' : 'failed'} ${((Da
 const GATE_ID = /^[A-Za-z0-9][\w.-]{0,63}$/;
 if (!GATE_ID.test(task)) { console.error(`verify: invalid gate id ${JSON.stringify(task)} (use TASK-n, MAIN, or letters, digits, dot, dash, underscore)`); process.exit(2); }
 
+// a gate that is stopped or runs out of time must take its tests with it
+const { stopRefusal } = require('./lib/platform');
+if (stopRefusal()) { console.error(`gate: not started: ${stopRefusal()}, and a gate must be able to stop its tests`); emitDone(false); process.exit(1); }
+
 const now = () => new Date().toISOString();
 const record = (entry) => updateJson(FILE, (c) => { c[task] = { task, ...entry }; });
 

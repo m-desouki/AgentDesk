@@ -4,19 +4,21 @@
 //   waitForKey({ id, project, usd, ms, take, env })   the server's side -> { key: Promise of { key, since }, or null after cancel(), cancel() }.
 //                                               take(key): makes it this project's and gives since when; when it throws, the terminal
 //                                               hears why and the question goes on waiting.
-//                                               Rejects with KeyError 'no-answer' after `ms`
+//                                               Rejects with KeyError 'no-answer' after `ms`. Throws 'no-window' on Windows
 //   waitingMonitors(env)                        who waits now: [{ id, project, usd, socket }]. usd: the limit per month a key says yes to
 //   giveKey(waiting, key)                       the terminal's side: true when that monitor took it. Throws KeyError when it said why not
 //
 // The key does not go over the monitor's port: whoever listens there while the monitor is off would get it, another user of the machine
 // too. Each question has a socket of its own instead, in a new folder that only this account can open, and a record in <home>/credit/waiting
-// that says what is asked. So a key can only reach the question it was typed for. A program of the same account can still imitate all this.
+// that says what is asked. Not on Windows: a socket has no folder there that could keep others out, so the key is not asked for (find-claude.js
+// finds no program there either). So a key can only reach the question it was typed for. A program of the same account can still imitate all this.
 const fs = require('fs');
 const net = require('net');
 const os = require('os');
 const path = require('path');
 const { homeOf, readOwn, writeOwn } = require('./session-binding');
 const { pidAlive } = require('./pid-alive');
+const files = require('./platform/files');
 const { keyProblem, KeyError } = require('./console-key');
 
 const WAIT_ID = /^[0-9a-f]{8}$/;
@@ -40,6 +42,7 @@ const whyOf = (said) => {
   try { const why = JSON.parse(said.slice(4)); return typeof why?.code === 'string' && CODE.test(why.code) ? why : null; } catch { return null; }
 };
 const waitForKey = ({ id, project, usd, ms, take = async () => null, env = process.env }) => {
+  if (files.isWindows) throw new KeyError('no-window');
   const temp = [os.tmpdir(), '/tmp'].map((dir) => fs.realpathSync(dir)).find((dir) => dir.length <= MAX_FOLDER) || '/tmp';
   const folder = fs.mkdtempSync(path.join(temp, 'agentdesk-key-')); // mode 0700
   const socket = path.join(folder, 's');
@@ -88,7 +91,7 @@ const waitingMonitors = (env = process.env) => {
 
 const isOursAlone = (folder) => { try { const stat = fs.lstatSync(folder); return stat.isDirectory() && stat.uid === process.getuid() && (stat.mode & 0o077) === 0; } catch { return false; } };
 const giveKey = async ({ socket }, key) => {
-  if (typeof socket !== 'string' || !path.isAbsolute(socket) || !isOursAlone(path.dirname(socket))) return false;
+  if (files.isWindows || typeof socket !== 'string' || !path.isAbsolute(socket) || !isOursAlone(path.dirname(socket))) return false;
   const connection = net.connect(socket);
   const answer = readLine(connection, 5000);
   connection.write(`${key}\n`);

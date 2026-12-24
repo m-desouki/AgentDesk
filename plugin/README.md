@@ -102,7 +102,7 @@ If you add your own optional map page, that page can load a map library and tile
 | Program | Why |
 | --- | --- |
 | `node` | The plugin's own scripts: hooks, tools, the page's server, and the janitor, which wakes every 30 seconds while the monitor runs |
-| `ps`, `lsof` | To find this project's processes and ports. `ps` lists **every process on the machine**; the list is used locally |
+| `ps`, `lsof` | To find this project's processes and ports. `ps` lists **every process on the machine**; the list is used locally. On Windows, not supported yet, PowerShell and `netstat` answer instead |
 | `git` | To read status, history and worktrees. The janitor removes this project's idle, clean, fully merged worktrees and their branches, never by force. It also deletes links in the worktrees folder that point nowhere, and runs `git worktree prune`, which clears git's records of worktrees whose folder is gone |
 | Your test command | From `.claude/monitor.json`, when a gate runs |
 | `caffeinate` (macOS), `systemd-inhibit` (Linux, if present) | Keeps the machine awake while a gate runs |

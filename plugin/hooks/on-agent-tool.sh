@@ -1,21 +1,32 @@
 #!/bin/sh
 # Claude Code hook (every tool call: "start" before it, "end" after it or when it failed): the sign of life of a subagent. It appends one
 # short line, the tool's name and the agent's model, to the trail the recorder opened for that agent (lib/agent-beat.js). It runs for
-# every call, so it starts no other program than cat (and head for a large event): a call of the main session ends at the first test, and node starts only when the
-# recorder asked for it (.wake: the next event; .unsure: an event that holds a row key).
+# every call, so it starts no other program than cat (and head for a large event; on Windows neither): a call of the main session ends at the
+# first test, and node starts only when the recorder asked for it (.wake: the next event; .unsure: an event that holds a row key).
 #   on-agent-tool.sh start   PreToolUse
 #   on-agent-tool.sh end     PostToolUse
 #   on-agent-tool.sh fail    PostToolUseFailure
+# read by the shell that Claude Code starts; should that be zsh, a pattern without a file would end the hook without a word
+[ -z "${ZSH_VERSION:-}" ] || emulate sh 2>/dev/null
 LC_ALL=C
 newline='
 '
 # a file that cannot be read or written costs one sign, not a line in the session; what node says still goes there
 exec 3>&2 2>/dev/null
-event=$(cat)
-# what comes before the call's own input: nothing a tool was given or answered is looked at here. Of a large event only its start: a search
-# in megabytes of text takes the shell seconds, and Claude Code puts these fields first
-head=$event
-[ ${#event} -le 65536 ] || head=$(printf '%s' "$event" | head -c 8192)
+# what windows.sh has another answer for: paths, the start of a file, two names of one file, the home folder
+root_of=/; home=$HOME
+slashes() { value=$1; }
+json_path() { value=$1; }
+start_of() { value=$(head -c "$1" "$2"); }
+same_file() { [ "$1" = "$2" ]; }
+# head: what comes before the call's own input: nothing a tool was given or answered is looked at here. Of a large event only its start: a
+# search in megabytes of text takes the shell seconds, and Claude Code puts these fields first
+if [ -d /proc/registry/HKEY_LOCAL_MACHINE ] && [ -r "${CLAUDE_PLUGIN_ROOT}/hooks/windows.sh" ]; then . "${CLAUDE_PLUGIN_ROOT}/hooks/windows.sh"
+else
+  event=$(cat)
+  head=$event
+  [ ${#event} -le 65536 ] || head=$(printf '%s' "$event" | head -c 8192)
+fi
 head=${head%%\"tool_input\"*}
 case "$head" in *'"agent_id":"'*) ;; *) exit 0 ;; esac
 
@@ -48,25 +59,25 @@ try() {
 # As in node, "root" counts in a file named by AGENTDESK_CONFIG alone: a project's own file cannot move its root
 project() {
   try "$1/.monitor/state"
-  config=$(head -c 65536 "$1/.claude/monitor.json")
+  start_of 65536 "$1/.claude/monitor.json"; config=$value
   root=$1; state=.monitor/state
-  case "$config" in *'"stateDir"'*) state=${config#*\"stateDir\"}; state=${state#*\"}; state=${state%%\"*} ;; esac
-  if [ "$1/.claude/monitor.json" = "${AGENTDESK_CONFIG:-$MONITOR_CONFIG}" ]; then
-    case "$config" in *'"root"'*) root=${config#*\"root\"}; root=${root#*\"}; root=${root%%\"*} ;; esac
+  case "$config" in *'"stateDir"'*) state=${config#*\"stateDir\"}; state=${state#*\"}; state=${state%%\"*}; json_path "$state"; state=$value ;; esac
+  if same_file "$1/.claude/monitor.json" "${AGENTDESK_CONFIG:-$MONITOR_CONFIG}"; then
+    case "$config" in *'"root"'*) root=${config#*\"root\"}; root=${root#*\"}; root=${root%%\"*}; json_path "$root"; root=$value ;; esac
   fi
-  case "$state" in /*) try "$state" ;; *) try "$root/$state" ;; esac
+  case "$state" in /*|$root_of*) try "$state" ;; *) try "$root/$state" ;; esac
 }
 
 # the project a folder belongs to, as findConfigFile in lib/config.js looks for it: a linked worktree stands for its main checkout
 look() {
-  dir=$1; jumped=; jumps=0
+  slashes "$1"; dir=$value; jumped=; jumps=0
   while [ -n "$dir" ]; do
     if [ -f "$dir/.git" ] && [ "$dir" != "$jumped" ]; then
-      main=$(head -c 4096 "$dir/.git"); main=${main%%$newline*}
+      start_of 4096 "$dir/.git"; slashes "${value%%$newline*}"; main=$value
       case "$main" in
         "gitdir: "*/.git/worktrees/*)
           main=${main#gitdir: }; main=${main%/.git/worktrees/*}
-          case "$main" in /*) ;; *) main="$dir/$main" ;; esac
+          case "$main" in /*|$root_of*) ;; *) main="$dir/$main" ;; esac
           jumped=$main; dir=$main; jumps=$((jumps + 1))
           # .git files that name each other would lead round for ever: nothing found
           [ "$jumps" -le 4 ] || return 0 ;;
@@ -82,9 +93,10 @@ look "$CLAUDE_PROJECT_DIR"
 
 # a session bound to another project's monitor (lib/session-binding.js), now or when this agent started
 case "$session" in ''|*[!A-Za-z0-9_-]*) exit 0 ;; esac
-binding="${AGENTDESK_HOME:-$HOME/.agentdesk}/sessions/$session.json"
+binding="${AGENTDESK_HOME:-$home/.agentdesk}/sessions/$session.json"
 if [ -f "$binding" ]; then
   while IFS= read -r bound; do
+    json_path "$bound"; bound=$value
     case "$bound" in *'/.claude/monitor.json"'*) bound=${bound%/.claude/monitor.json\"*}; bound=${bound##*\"}; [ -f "$bound/.claude/monitor.json" ] && project "$bound" ;; esac
   done < "$binding"
 fi

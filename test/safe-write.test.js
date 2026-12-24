@@ -132,7 +132,8 @@ test('two processes adding long requests at once leave two whole lines', async (
 const holdFeedLock = (feed, ms = 500) => {
   const { spawn } = require('child_process');
   const lock = `${feed}.lock`;
-  const child = spawn(process.execPath, ['-e', `const fs = require('fs'); fs.writeFileSync(${JSON.stringify(lock)}, JSON.stringify({ pid: process.pid, at: new Date().toISOString() })); setTimeout(() => fs.unlinkSync(${JSON.stringify(lock)}), ${ms});`], { stdio: 'ignore' });
+  const program = `const fs = require('fs'); const lock = process.argv[1]; fs.writeFileSync(lock, JSON.stringify({ pid: process.pid, at: new Date().toISOString() })); setTimeout(() => fs.unlinkSync(lock), Number(process.argv[2]));`;
+  const child = spawn(process.execPath, ['-e', program, lock, String(ms)], { stdio: 'ignore' });
   const deadline = Date.now() + 5000;
   while (!fs.existsSync(lock) && Date.now() < deadline) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
   assert.ok(fs.existsSync(lock), 'the helper holds the lock');

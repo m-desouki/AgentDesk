@@ -9,6 +9,8 @@ const i18n = require('../plugin/monitor/i18n');
 
 const html = fs.readFileSync(path.join(__dirname, '..', 'plugin', 'monitor', 'index.html'), 'utf8');
 const scriptOf = (page) => page.slice(page.indexOf('<script>') + '<script>'.length, page.lastIndexOf('</script>'));
+// the text of a piece of markup: repeated until nothing changes, and a "<" that is never closed goes too, so no tag opener is left
+const stripTags = (markup) => { let text = markup; let before; do { before = text; text = text.replace(/<[^>]*>?/g, ''); } while (text !== before); return text; };
 
 test('the page script parses', () => {
   assert.doesNotThrow(() => new vm.Script(scriptOf(html), { filename: 'index.html' }));
@@ -152,7 +154,7 @@ test('a card that asks for a typed answer is called a question: in the card list
   const script = scriptOf(html);
   const tagging = script.slice(script.indexOf("[['decisions', tx('chip.decision')"), script.indexOf('const anyRow = '));
   for (const [language, question, decision] of [['en', 'Question', 'Decision'], ['ar', 'سؤال', 'قرار']]) {
-    const row = (key, asks) => ({ dataset: { key }, tag: '', querySelector: (selector) => (selector === '.qbox' && asks ? {} : null), insertAdjacentHTML(_at, markup) { this.tag = markup.replace(/<[^>]+>/g, ''); } });
+    const row = (key, asks) => ({ dataset: { key }, tag: '', querySelector: (selector) => (selector === '.qbox' && asks ? {} : null), insertAdjacentHTML(_at, markup) { this.tag = stripTags(markup); } });
     const rows = [row('inbox:user:pick-day', true), row('inbox:decision:decision-1', false)];
     vm.runInNewContext(tagging, { tx: (key) => i18n.translate(language, key), document: { querySelectorAll: (selector) => (selector === '#decisions .row' ? rows : []) } });
     assert.deepEqual(rows.map((r) => r.tag), [question, decision], language);
@@ -1276,7 +1278,7 @@ test('ETA cell: «بانتظار Gate» instead of a clock while nothing runs; t
   const base = { idle: false, at: '2026-11-28T22:41:00Z', minutes: 16, lo: 13, hi: 19, overdue: false, chain: 'TASK-755', confidence: { level: 2, samples: 9, progress: null, load: 11.1 }, stages: [{ kind: 'main', minutes: 13 }, { kind: 'deploy', minutes: 3, covers: ['TASK-755', 'TASK-757'] }] };
   const waiting = JSON.parse(etaCellHtml({ ...base, waiting: 'main' }, cell));
   assert.equal(waiting.value, '<span class="eta-wait"><span class="ew-st"><svg data-icon="shieldCheck"></svg></span><span class="ew-hg"><svg data-icon="hourglass"></svg></span></span>', 'icons only, no visible text');
-  assert.equal(waiting.value.replace(/<[^>]*>/g, ''), '', 'no visible wait text');
+  assert.equal(stripTags(waiting.value), '', 'no visible wait text');
   assert.equal(waiting.aria, waiting.tip, 'aria-label equals the tooltip');
   for (const [stage, icon] of [['review', 'eye'], ['gateFast', 'shieldCheck'], ['main', 'shieldCheck'], ['merge', 'merge'], ['deploy', 'rocket']]) {
     assert.ok(JSON.parse(etaCellHtml({ ...base, waiting: stage }, cell)).value.includes(`data-icon="${icon}"`), `${stage} uses ${icon}`);

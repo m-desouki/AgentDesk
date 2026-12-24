@@ -11,16 +11,16 @@ const gateLock = require('../plugin/monitor/lib/gate-lock');
 
 const commands = [...new Set(['hooks.json', 'interrupt.json'].flatMap((name) => Object.values(JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'hooks', name), 'utf8')).hooks).flat())
   .flatMap((entry) => entry.hooks.map((hook) => hook.command)))];
-const partsOf = (command) => { const [, script, arg = ''] = /^exec .*"[^"]*\/hooks\/([\w.-]+)"(?: (\w+))?; exit 0$/.exec(command); return { script, arg }; };
+const partsOf = (command) => { const [, arg = '', script] = /^(?:exec node|set -- (\w+)) "[^"]*\/hooks\/([\w.-]+)"; (?:eval '[^']*'; )?exit 0$/.exec(command); return { script, arg }; };
 const pathOf = (name) => { try { return execFileSync('sh', ['-c', 'command -v "$1"', 'sh', name], { encoding: 'utf8' }).trim(); } catch { return ''; } };
-const SHELLS = ['bash', 'dash'].map((name) => [name, pathOf(name)]).filter(([, file]) => file);
+const SHELLS = ['bash', 'dash', 'zsh', 'ksh'].map((name) => [name, pathOf(name)]).filter(([, file]) => file);
 const removed = (t, dir) => { t.after(() => fs.rmSync(dir, { recursive: true, force: true })); return dir; };
 // The PATH of a system whose `sh` is this shell.
 const pathWith = (t, shell) => { const dir = removed(t, tmpDir('hook-sh-')); fs.symlinkSync(shell, path.join(dir, 'sh')); return `${dir}:${path.dirname(process.execPath)}:${process.env.PATH}`; };
 // written: Claude Code may put the folder into the text itself instead of leaving the variable to the shell. `eval` reads that text as `-c`
 // would, and the code given to the shell stays constant.
-const run = (shell, command, root, { PATH, written = false, project = { root: '' }, input = '{}' } = {}) => {
-  const { pid, status, signal, stdout, stderr } = spawnSync(shell, ['-c', written ? 'eval "$HOOK_COMMAND"' : command], { cwd: project.root || undefined, encoding: 'utf8', timeout: 30000, input, env: projectEnv(project, { PATH, CLAUDE_PLUGIN_ROOT: root, CLAUDE_PROJECT_DIR: project.root, ...(written && { HOOK_COMMAND: command.replaceAll('${CLAUDE_PLUGIN_ROOT}', () => root) }) }) });
+const run = (shell, command, root, { PATH, written = false, project = { root: '' }, input = '{}', env = {} } = {}) => {
+  const { pid, status, signal, stdout, stderr } = spawnSync(shell, ['-c', written ? 'eval "$HOOK_COMMAND"' : command], { cwd: project.root || undefined, encoding: 'utf8', timeout: 30000, input, env: projectEnv(project, { PATH, CLAUDE_PLUGIN_ROOT: root, CLAUDE_PROJECT_DIR: project.root, ...env, ...(written && { HOOK_COMMAND: command.replaceAll('${CLAUDE_PLUGIN_ROOT}', () => root) }) }) });
   return { pid, status, signal, stdout, stderr };
 };
 
@@ -30,7 +30,7 @@ const fakePlugin = (t, name, end) => {
   fs.mkdirSync(path.join(root, 'hooks'), { recursive: true });
   for (const { script } of commands.map(partsOf)) {
     fs.writeFileSync(path.join(root, 'hooks', script), script.endsWith('.sh')
-      ? `printf '%s|%s|%s|%s' "$$" "$0" "$*" "$(cat)"\necho said >&2\n${end.sh}\n`
+      ? `printf '%s|%s|%s|%s' "$$" "$2" "$1" "$(cat)"\necho said >&2\n${end.sh}\n`
       : `process.stdout.write([process.pid, __filename, process.argv.slice(2).join(' '), require('fs').readFileSync(0, 'utf8')].join('|'));\nconsole.error('said');\n${end.js}\n`);
   }
   return root;
@@ -82,7 +82,7 @@ for (const [name, shell] of SHELLS) {
     for (const lock of ['id-MAIN', gateLock.dirLockName(project.root)]) assert.equal(gateLock.acquire(lock, { dir: path.join(project.stateDir, 'locks'), pid: gate.pid, info: { task: 'MAIN', target: project.root } }).ok, true);
     const input = JSON.stringify({ session_id: 's1', cwd: project.root, hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'pkill node; git pull' } });
     const incomplete = filterOnlyRoot(t);
-    const guards = commands.filter((command) => /on-bash\.sh" (?:kill|checkout); exit 0$/.test(command));
+    const guards = commands.filter((command) => /^set -- (?:kill|checkout) .*\/on-bash\.sh"/.test(command));
     assert.equal(guards.length, 2);
     for (const command of guards) {
       const refused = run(shell, command, incomplete, { PATH, project, input });
@@ -91,5 +91,27 @@ for (const [name, shell] of SHELLS) {
       const gone = run(shell, command, path.join(incomplete, 'gone'), { PATH, project, input });
       assert.deepEqual([gone.status, gone.stdout, gone.stderr], [0, '', '']);
     }
+    // A session in a folder whose project has no locks, bound to this one: zsh ends the script at the pattern that finds no file.
+    const quiet = makeProject();
+    const home = removed(t, tmpDir('hook-home-'));
+    fs.mkdirSync(path.join(home, 'sessions'));
+    fs.writeFileSync(path.join(home, 'sessions', 's1.json'), JSON.stringify({ config: project.configFile }, null, 2));
+    for (const command of guards) {
+      const refused = run(shell, command, incomplete, { PATH, project: quiet, input, env: { AGENTDESK_HOME: home } });
+      assert.equal(refused.status, 2, 'the gate of the bound project');
+      assert.match(refused.stderr, /^Refused by the AgentDesk (?:kill|checkout) guard: it could not check/);
+    }
+  });
+
+  test(`${name}: an agent's call is recorded in the state folder that the config names by its full path`, (t) => {
+    const stateDir = removed(t, tmpDir('hook-state-'));
+    const project = makeProject();
+    fs.writeFileSync(project.configFile, JSON.stringify({ name: 'temp', stateDir }));
+    const log = path.join(stateDir, 'run', 'agents', 'a1.log');
+    fs.mkdirSync(path.dirname(log), { recursive: true });
+    fs.writeFileSync(log, '');
+    const input = JSON.stringify({ session_id: 's1', agent_id: 'a1', model: 'm1', hook_event_name: 'PreToolUse', tool_name: 'Read', tool_input: {} });
+    const { status, stdout, stderr } = run(shell, commands.find((command) => command.startsWith('set -- start ')), PLUGIN_DIR, { PATH: pathWith(t, shell), project, input });
+    assert.deepEqual([status, stdout, stderr, fs.readFileSync(log, 'utf8')], [0, '', '', '+ Read m1\n']);
   });
 }

@@ -1,6 +1,6 @@
 // The Gates table at every width of the window: from 1000 px on the page has two columns, and the table is narrower at 1000 px than at
-// 999. No cell may leave the panel or run into the next one, with the font of this system and with a clearly wider one: the Arabic font
-// of a Linux system draws the same words up to a third wider than a Mac's.
+// 999. On a phone it is narrowest, down to 320 px. No cell may leave the panel or run into the next one, with the font of this system and
+// with a clearly wider one: the Arabic font of a Linux system draws the same words up to a third wider than a Mac's.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -9,7 +9,7 @@ const { SKIP, openPage } = require('./support/browser-page');
 
 const WIDTHS = [];
 for (let width = 480; width <= 1500; width += 20) WIDTHS.push(width);
-WIDTHS.push(481, 899, 999, 1179);
+WIDTHS.push(320, 340, 360, 366, 400, 481, 899, 999, 1179);
 // The cells that are drawn past the edge of the panel, or whose text is wider than their column.
 const CUT = `(() => {
   const panel = document.getElementById('tests-sec').getBoundingClientRect(), found = [], range = document.createRange();
