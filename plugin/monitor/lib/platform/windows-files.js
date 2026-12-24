@@ -39,17 +39,19 @@ const isLinkEntry = (entry, file) => {
 const BUSY = new Set(['EPERM', 'EACCES', 'EBUSY']); // also what a file says that is deleted and still open somewhere
 const isBusy = (error) => BUSY.has(error.code);
 const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+// The limit is a time and a number of tries: on a busy computer one pause of this process can be longer than the time, and it ended before a second try.
 const patiently = (work, limitMs) => {
   const deadline = Date.now() + limitMs;
-  for (let wait = 5; ; wait = Math.min(wait * 2, 50)) {
-    try { return work(); } catch (e) { if (!isBusy(e) || Date.now() + wait > deadline) throw e; }
+  const leastTries = limitMs > OPEN_MS ? 10 : 5; // what fits into the time when nothing pauses is 23 and 5
+  for (let wait = 5, tries = 1; ; wait = Math.min(wait * 2, 50), tries += 1) {
+    try { return work(); } catch (e) { if (!isBusy(e) || (tries >= leastTries && Date.now() + wait > deadline)) throw e; }
     sleep(wait);
   }
 };
-const OPEN_MS = 100; // a file that is really forbidden costs this much each time
+const OPEN_MS = 100; // a file that is really forbidden costs a reader this much each time; whoever writes next asks for more (waitMs)
 const REPLACE_MS = 1000; // below the 3 seconds another writer waits for the lock
 
-const open = (file, flags, mode) => patiently(() => fs.openSync(file, flags, mode), OPEN_MS);
+const open = (file, flags, mode, waitMs = OPEN_MS) => patiently(() => fs.openSync(file, flags, mode), waitMs);
 const replace = (from, to) => patiently(() => fs.renameSync(from, to), REPLACE_MS);
 const remove = (file) => patiently(() => fs.unlinkSync(file), REPLACE_MS);
 
@@ -61,10 +63,10 @@ const linkError = (file) => Object.assign(new Error(`ELOOP: a link, open '${file
 const LOOKS = 3;
 // Opens the file itself, or throws ELOOP. Looked at again after the opening, when a link put there in between would show; only then is it
 // emptied (O_TRUNC). A file that another writer replaced in between is opened again.
-const openNoFollow = (file, flags, mode) => {
+const openNoFollow = (file, flags, mode, waitMs) => {
   for (let look = 1; ; look += 1) {
     if (isLink(lstatOf(file))) throw linkError(file);
-    const fd = open(file, flags & ~fs.constants.O_TRUNC, mode);
+    const fd = open(file, flags & ~fs.constants.O_TRUNC, mode, waitMs);
     try {
       const now = lstatOf(file);
       if (now && !isLink(now) && now.ino === fs.fstatSync(fd, { bigint: true }).ino) {

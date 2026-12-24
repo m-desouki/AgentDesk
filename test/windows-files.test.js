@@ -161,6 +161,35 @@ test('a state file somebody has open is replaced a moment later; one that stays 
   assert.deepEqual(fs.readdirSync(disk.real('C:\\s')).filter((name) => name.endsWith('.tmp')), []);
 });
 
+test('a change is not lost when another program holds the file, or our own lock, for longer than a reader waits', (t) => {
+  const disk = windowsDisk(t);
+  const { updateJson, appendFeedLine } = disk.load('lib/safe-write.js');
+  const file = 'C:\\s\\agents.json';
+  updateJson(file, () => ({ a: 1 }));
+  disk.hold(file, 9);
+  updateJson(file, (data) => { data.b = 2; });
+  assert.deepEqual(JSON.parse(disk.read(file)), { a: 1, b: 2 });
+  // the process is paused for longer than the whole time, twice
+  const { openSync } = disk.fs;
+  let pauses = 0;
+  disk.fs.openSync = (name, ...args) => {
+    if (name !== file || pauses === 2) return openSync(name, ...args);
+    pauses += 1;
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1100);
+    throw Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' });
+  };
+  updateJson(file, (data) => { data.c = 3; });
+  disk.fs.openSync = openSync;
+  assert.deepEqual([pauses, JSON.parse(disk.read(file))], [2, { a: 1, b: 2, c: 3 }]);
+  const feed = 'C:\\s\\feed.jsonl';
+  disk.write(feed, '');
+  disk.hold(feed, 9);
+  appendFeedLine(feed, { text: 'x' });
+  assert.equal(disk.read(feed), '{"text":"x"}\n');
+  updateJson(file, () => { disk.hold(`${file}.lock`, 9); });
+  assert.equal(fs.existsSync(disk.real(`${file}.lock`)), false, 'our own lock does not stay behind');
+});
+
 test('a lock that is being deleted is waited for, not an error', (t) => {
   const disk = windowsDisk(t);
   const { withFileLock } = disk.load('lib/file-lock.js');

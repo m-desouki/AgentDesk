@@ -32,9 +32,10 @@ const checked = (file, stat, maxBytes) => {
   return stat;
 };
 
-const openPlain = (file, flags, { maxBytes = Infinity, mode, noFollow = false } = {}) => {
+// waitMs: on Windows, how long a file that another program holds is tried again. For whoever would lose a change; a reader asks again anyway.
+const openPlain = (file, flags, { maxBytes = Infinity, mode, noFollow = false, waitMs } = {}) => {
   let fd;
-  try { fd = (noFollow ? files.openNoFollow : files.open)(file, flags | NO_WAIT, mode); }
+  try { fd = (noFollow ? files.openNoFollow : files.open)(file, flags | NO_WAIT, mode, waitMs); }
   catch (e) {
     if (e.code === 'ELOOP' && noFollow) throw refusal(file, 'ELOOP', 'is a link');
     throw NOT_A_FILE_CODES.has(e.code) ? notAFile(file) : e;
@@ -44,15 +45,15 @@ const openPlain = (file, flags, { maxBytes = Infinity, mode, noFollow = false } 
 };
 
 // { fd, stat } for a reader of a part of a file; it closes fd. Without maxBytes any size is accepted.
-const openStateFile = (file, { maxBytes } = {}) => openPlain(file, O_RDONLY, { maxBytes });
+const openStateFile = (file, { maxBytes, waitMs } = {}) => openPlain(file, O_RDONLY, { maxBytes, waitMs });
 
 // The whole text. Throws as fs does for a missing or forbidden file, and a refusal (isRefused) for one that is not to be read.
 // Decoded after the read, as the hooks do with their input.
-const readStateText = (file) => {
-  const { fd } = openStateFile(file, { maxBytes: maxBytesOf(file) });
+const readStateText = (file, { waitMs } = {}) => {
+  const { fd } = openStateFile(file, { maxBytes: maxBytesOf(file), waitMs });
   try { const text = fs.readFileSync(fd).toString('utf8'); if (said.size) said.delete(file); return text; } finally { fs.closeSync(fd); }
 };
-const readStateJson = (file) => JSON.parse(readStateText(file));
+const readStateJson = (file, options) => JSON.parse(readStateText(file, options));
 
 // Said once for each refused file while this process runs, and again when it was whole in between: on stderr, or where a hook says (its log).
 const said = new Set();
@@ -69,9 +70,9 @@ const readStateTextOr = orElse(readStateText);
 const writeOpened = ({ fd }, text, sync) => { try { fs.writeFileSync(fd, text); if (sync) fs.fsyncSync(fd); } finally { fs.closeSync(fd); } };
 // To add to a file, never through a link. A .jsonl file already over the limit is not added to: its readers refuse it. A log only grows and is
 // rotated by its writer. The caller closes fd; a process it starts may write to it.
-const openToAppend = (file) => openPlain(file, O_WRONLY | O_APPEND | O_CREAT, { noFollow: true, maxBytes: file.endsWith('.jsonl') ? MAX_LINES_BYTES : Infinity }).fd;
+const openToAppend = (file, { waitMs } = {}) => openPlain(file, O_WRONLY | O_APPEND | O_CREAT, { noFollow: true, waitMs, maxBytes: file.endsWith('.jsonl') ? MAX_LINES_BYTES : Infinity }).fd;
 // sync: on the disk before it returns, for a line that leaves another file next.
-const appendStateText = (file, text, { sync = false } = {}) => writeOpened({ fd: openToAppend(file) }, text, sync);
+const appendStateText = (file, text, { sync = false, waitMs } = {}) => writeOpened({ fd: openToAppend(file, { waitMs }) }, text, sync);
 const isLink = (file) => { try { return fs.lstatSync(file).isSymbolicLink(); } catch { return false; } };
 // An empty file, new or emptied, readable by its owner only. A link in its place is removed: what it leads to is not to be emptied.
 const emptyStateFile = (file) => {

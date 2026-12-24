@@ -31,6 +31,19 @@ test('a live holder is waited for, and an old-style empty lock only goes stale b
   assert.equal(shortLockStale({ holder: { pid: DEAD_PID, space }, ageMs: 5 }, 10000), true);
 });
 
+test('the lock of a writer that ended is not taken over when the next writer made its own meanwhile', () => {
+  const lock = path.join(tmpDir(), 'x.lock');
+  const lockOf = (pid) => JSON.stringify({ pid, space, at: new Date().toISOString() });
+  const next = lockOf(process.pid);
+  fs.writeFileSync(lock, lockOf(DEAD_PID));
+  let looks = 0;
+  // the second look is the one before the lock is removed: just then the ended writer's lock goes and the next one is made
+  const alive = (pid) => { if (pid !== DEAD_PID) return true; if (++looks === 2) { fs.unlinkSync(lock); fs.writeFileSync(lock, next); } return false; };
+  assert.throws(() => withFileLock(lock, () => assert.fail('two writers at once'), { waitMs: 150, alive }), /could not lock/);
+  assert.equal(looks, 2);
+  assert.equal(fs.readFileSync(lock, 'utf8'), next);
+});
+
 test('0.2.1: a lock whose holder is alive is not broken after 10 s, only after HELD_ALIVE_MAX_MS', () => {
   const { HELD_ALIVE_MAX_MS } = require('../plugin/monitor/lib/file-lock');
   const alive = () => true;

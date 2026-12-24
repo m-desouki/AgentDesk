@@ -43,6 +43,7 @@ const { cliCommand, shownPath } = require('../monitor/lib/cli-command');
 const { plainName, oneWord } = require('../monitor/lib/plain-name');
 const { appendStateText, isRefused, onRefused, readStateJson, readStateJsonOr, sayRefused } = require('../monitor/lib/state-file');
 const { updateJson } = require('../monitor/lib/safe-write');
+const { waitForLocksUntil, BUSY_WAIT_MS } = require('../monitor/lib/file-lock');
 const { redact } = require('../monitor/lib/redact');
 const { staleServerNote, olderPluginNote } = require('../monitor/lib/server-version');
 const { oldNameNote } = require('../monitor/lib/marketplace-name');
@@ -334,7 +335,7 @@ const placeOf = (agents, { task, alsoTasks, parent }) => {
   return { task: task || under, ...(alsoTasks.length ? { alsoTasks } : {}), ...(parent ? { parentAgentId: parent } : {}), ...(under ? { sideOf: under } : {}) };
 };
 
-const readAgents = (config) => { try { return readStateJson(agentsFile(config)); } catch (e) { if (e.code === 'ENOENT') return {}; throw e; } };
+const readAgents = (config) => { try { return readStateJson(agentsFile(config), { waitMs: BUSY_WAIT_MS }); } catch (e) { if (e.code === 'ENOENT') return {}; throw e; } };
 
 const findRecordId = (agents, agentId) => Object.keys(agents).find((id) => agents[id] && agents[id].agentId === agentId) || '';
 
@@ -832,17 +833,22 @@ const writeFailure = (config, eventName, error) => {
   try {
     const logsDir = path.join(config.stateDir, 'logs');
     fs.mkdirSync(logsDir, { recursive: true });
-    appendStateText(path.join(logsDir, 'hooks.log'), `${new Date().toISOString()} ${eventName}: ${error && error.message}\n`);
-  } catch { /* nowhere left to report; the session must go on */ }
+    appendStateText(path.join(logsDir, 'hooks.log'), `${new Date().toISOString()} ${eventName}: ${error && error.message}${subject}\n`, { waitMs: BUSY_WAIT_MS });
+  } catch (e) { console.error(`AgentDesk: ${eventName} was not recorded${subject}, and its log cannot be written (${e.code || 'no code'})`); }
 };
 
+// 7 of the 10 s that hooks.json gives, counted from the start of this process: the rest is for the shell before it and for the log.
+const LOCKS_MS = 7000;
+let subject = ''; // whose event it is: a row that is missing is then found in the log
 const main = async () => {
+  waitForLocksUntil(Date.now() - Math.round(process.uptime() * 1000) + LOCKS_MS);
   let config = null;
   let eventName = '';
   onRefused((error) => writeFailure(config, eventName, error));
   try {
     const event = JSON.parse(readStdin() || '{}');
     eventName = String(event.hook_event_name || '');
+    if (/^[\w-]{1,80}$/.test(event.agent_id || '')) subject = ` [agent ${event.agent_id}]`;
     const seen = process.argv[2] === 'seen';
     const handler = seen ? recordSeen : HANDLERS[eventName];
     if (!handler || (seen && !event.agent_id)) return;

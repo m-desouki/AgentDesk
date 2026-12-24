@@ -19,6 +19,7 @@ All notable changes. Versions follow [semantic versioning](https://semver.org): 
 
 ### Fixed
 
+- When many agents start or stop at the same moment, a row could be lost: a hook could take over the lock of a writer that had only just begun, or give up after 3 seconds. It now looks again before it takes a lock over and waits up to 7 seconds, and what it still cannot write is in `hooks.log` with the agent's id. On Windows a file that another program holds for a moment no longer costs a change.
 - The Gates table fits a phone down to 320 px wide. Below 367 px its time column was partly outside the panel.
 
 ## 1.5.0 (2026-12-24)
