@@ -5,14 +5,13 @@
 // A pid counts only together with its start time, so a reused pid is never mistaken for the recorded process.
 //   state/janitor-claims.json: { procs: { "<pid>": { start, kind, how, at } }, sims: { "<udid>": { start, at, by } } }
 const path = require('path');
-const { execFile } = require('child_process');
 const { updateJson } = require('./safe-write');
 const { readStateJsonOr } = require('./state-file');
 const { pidAlive } = require('./file-lock');
+const { listWithStart, LSTART_WIDTH } = require('./platform');
 
 const SIM_CLAIM_KEEP_MS = 7 * 24 * 3600 * 1000;
 const BOOT_SLACK_MS = 60 * 1000;
-const LSTART_WIDTH = 24; // `Wed Nov 18 22:00:00 2026`
 const UDID = /^[0-9A-Fa-f]{8}-(?:[0-9A-Fa-f]{4}-){3}[0-9A-Fa-f]{12}$/;
 
 const claimsFile = (stateDir) => path.join(stateDir, 'janitor-claims.json');
@@ -69,7 +68,7 @@ function isSimClaimed(claims, udid, start) {
 const isProcClaimed = (claims, pid, start) => Boolean(start) && Boolean(claims.procs[pid]) && claims.procs[pid].start === start;
 
 
-// Output of `ps -axww -o pid=,ppid=,lstart=,command=` -> the unscoped-kind processes below rootPid, as [{ pid, start, kind }].
+// The list of listWithStart (lib/platform) -> the unscoped-kind processes below rootPid, as [{ pid, start, kind }].
 const claimableDescendants = (psText, rootPid, { classify, kinds }) => {
   const rows = [];
   for (const line of String(psText).split('\n')) {
@@ -88,7 +87,7 @@ const claimableDescendants = (psText, rootPid, { classify, kinds }) => {
 // left behind, the janitor can prove whose they were. Never throws; a blocked `ps` records nothing.
 const observeTree = (stateDir, rootPid, { classify, kinds }) => new Promise((resolve) => {
   if (!kinds.length) { resolve(0); return; }
-  execFile('ps', ['-axww', '-o', 'pid=,ppid=,lstart=,command='], { timeout: 5000, maxBuffer: 32 * 1024 * 1024 }, (error, out) => {
+  listWithStart((error, out) => {
     try { resolve(error ? 0 : recordProcs(stateDir, claimableDescendants(out, rootPid, { classify, kinds }), 'gate')); } catch { resolve(0); }
   });
 });

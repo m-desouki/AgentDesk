@@ -130,13 +130,14 @@ pipeTest('nothing leaves a live file while one of its archives cannot take it', 
   assert.deepEqual([Object.keys(readJson(actions)), isPipe(day)], [['a'], true]);
 });
 
-const STATE_FILES = ['agents.json', 'agents.json.lock', 'hook-launches.json', 'hook-nudges.json', 'requests.jsonl', 'feed.jsonl', 'details.json', 'user-actions.json', 'deferred-tasks.json', 'owner-seen.json', 'takeover.json', 'run/button-watcher.json', 'run/claude-code.json', 'run/asked/s1.json'];
+const STATE_FILES = ['agents.json', 'agents.json.lock', 'hook-launches.json', 'hook-nudges.json', 'requests.jsonl', 'feed.jsonl', 'details.json', 'user-actions.json', 'deferred-tasks.json', 'owner-seen.json', 'plan-limit.json', 'takeover.json', 'run/button-watcher.json', 'run/claude-code.json', 'run/asked/s1.json'];
 const agent = { agent_id: 'agent-a', agent_type: 'general-purpose' };
 const EVENTS = [
   ['record-agent.js', { hook_event_name: 'SessionStart', source: 'startup' }],
   ['record-agent.js', { hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_use_id: 't1', tool_input: { description: 'TASK-2 sample', prompt: 'x', subagent_type: 'general-purpose' } }],
   ['record-agent.js', { hook_event_name: 'SubagentStart', ...agent }],
   ['record-agent.js', { hook_event_name: 'SubagentStop', ...agent }],
+  ['record-agent.js', { hook_event_name: 'StopFailure', error: 'rate_limit', last_assistant_message: "You've hit your weekly limit · resets Dec 30 at 10am (Africa/Cairo)" }],
   ['record-agent.js', { hook_event_name: 'Interrupt' }],
   ['session-guard.js', { hook_event_name: 'UserPromptSubmit', prompt: 'go on' }],
   ['session-guard.js', { hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command: 'node verify.js MAIN', run_in_background: true }, tool_response: { backgroundTaskId: 'b1' } }],

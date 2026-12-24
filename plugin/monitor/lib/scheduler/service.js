@@ -5,8 +5,10 @@
 const fs = require('fs');
 const path = require('path');
 const { buildSnapshot, durationsOf } = require('./inputs');
+const { shownPath } = require('../cli-command');
 const { readyList, compactList } = require('./ready');
 const { append, listEntry } = require('./ready-log');
+const { creditTasks, awaitingReview } = require('./credit-fit');
 const { computeEta } = require('../eta');
 const { movesTask } = require('../task-stage');
 const { readStateJsonOr } = require('../state-file');
@@ -17,12 +19,24 @@ const CURRENT_TTL_MS = 10 * 1000;
 const CHANGES_TTL_MS = 60 * 1000;
 const REFRESH_MS = 60 * 1000; // with no page open the log still follows the list
 
-// deps: { stateDir, config (the scheduler block), mainBranch, project, getState, git, listWorktrees, mainMerges, workSettings, writeEnabled, now }
+// The work on the owner's Console credit, as facts for the coordinator. The words are fixed; the ids and the folder are ours.
+const creditFacts = ({ isOn, running, left, next = [], unlabelled = 0 }) => (isOn || running.length || left.length ? {
+  consoleCredit: [
+    ...running.map(({ task }) => `${task}: a run on the owner's Console credit is on it; start no agent on it`),
+    ...(next.length ? [`${next.slice(0, 5).join(', ')}${next.length > 5 ? ` and ${next.length - 5} more` : ''}: labelled credit-ok, the monitor starts them on the owner's Console credit by itself; leave them to it`] : []),
+    ...(unlabelled ? [`${unlabelled} ready ${unlabelled === 1 ? 'task has' : 'tasks have'} no credit-ok label: add it to those that need only reading and editing files, no command and no test`] : []),
+    ...left.map(({ task, worktree, branch, outcome }) => `${task}: a run on Console credit ended (${outcome}); its work waits for review, uncommitted, in ${shownPath(worktree)} on branch ${branch}`),
+  ],
+} : {});
+
+// deps: { stateDir, config (the scheduler block), mainBranch, project, getState, git, listWorktrees, mainMerges, workSettings, beside (the work on Console credit: { isOn, running, left, next, unlabelled }), writeEnabled, now }
 const createScheduler = (deps) => {
   const cfg = deps.config;
+  const beside = deps.beside || (() => ({ isOn: false, running: [], left: [] }));
   const now = deps.now || (() => Date.now());
   const stateFile = (name) => readStateJsonOr(path.join(deps.stateDir, name), {});
-  let cache = { at: 0, value: null };
+  let cache = { at: 0, value: null, credit: '' };
+  const creditNow = () => { const { running, left } = beside(); return JSON.stringify([running, left].map((runs) => runs.map((run) => run.task))); };
   let loggedList = '';
   let timer = null;
   const changesCache = new Map(); // worktree path -> { at, changed }
@@ -41,12 +55,13 @@ const createScheduler = (deps) => {
     const rows = new Set(((state.pipeline && state.pipeline.rows) || []).map((r) => r.id));
     const ran = new Set([...(state.workers || []), ...(state.archivedWorkers || [])].filter(movesTask).map((w) => String(w.taskId || '').toUpperCase()));
     const asked = new Set((state.tasks || []).filter((t) => t.status === 'To Do').map((t) => String(t.id).toUpperCase()).filter((id) => ran.has(id) && !rows.has(id)));
-    const changed = new Set();
+    // an ended run on Console credit leaves a worktree only when it changed something
+    const changed = new Set(beside().left.map(({ task }) => task).filter((id) => asked.has(id)));
     if (!asked.size) return changed;
     for (const worktree of await deps.listWorktrees()) {
       const found = String(worktree.branch || '').match(TASK_BRANCH) || path.basename(worktree.path || '').match(TASK_BRANCH);
       const id = found ? found[1].toUpperCase() : '';
-      if (asked.has(id) && await hasChanges(worktree.path)) changed.add(id);
+      if (asked.has(id) && !changed.has(id) && await hasChanges(worktree.path)) changed.add(id);
     }
     return changed;
   };
@@ -60,6 +75,15 @@ const createScheduler = (deps) => {
     try { append(deps.stateDir, { at: list.at, ...entry }); loggedList = signature; } catch (e) { console.error('scheduler: the list was not logged', e && e.message); }
   };
 
+  const snapshotOf = async (state, t, gateRuns) => {
+    const merges = await optional(deps.mainMerges, []);
+    const mergedAt = new Map(merges.filter((m) => m.backlogId).reverse().map((m) => [m.backlogId, m.date])); // newest first: the last one set wins
+    const { running, left } = beside();
+    const isOver = (worker) => worker.credit && worker.active && !running.some((run) => run.task === worker.taskId);
+    const workers = (state.workers || []).map((worker) => (isOver(worker) ? { ...worker, active: false } : worker)); // the state is read a moment later
+    const credit = { onCredit: running.map((run) => run.task), creditResults: awaitingReview(left, [...workers, ...(state.archivedWorkers || [])]) };
+    return buildSnapshot({ ...state, workers }, { ...credit, now: t, checks: stateFile('checks.json'), gateRuns, mergedAt, changed: await optional(() => changedTasks(state), new Set()) });
+  };
   const compute = async () => {
     const state = await deps.getState();
     const t = now();
@@ -67,9 +91,7 @@ const createScheduler = (deps) => {
     const gateRuns = stateFile('gate-runs.json');
     const eta = computeEta({ rows: (state.pipeline && state.pipeline.rows) || [], durations: durationsOf({ timing: state.timing, gateRuns }), timing: state.timing, now: t, load: state.machine, highLoad: cfg.loadStart || undefined });
     if (cfg.mode === 'off') return { at, status: 'off', ready: [], idle: [], waiting: [], eta };
-    const merges = await optional(deps.mainMerges, []);
-    const mergedAt = new Map(merges.filter((m) => m.backlogId).reverse().map((m) => [m.backlogId, m.date])); // newest first: the last one set wins
-    const snapshot = buildSnapshot(state, { now: t, checks: stateFile('checks.json'), gateRuns, mergedAt, changed: await optional(() => changedTasks(state), new Set()) });
+    const snapshot = await snapshotOf(state, t, gateRuns);
     const list = { at, ...readyList(snapshot, cfg), eta };
     const listed = new Set(list.ready.map((line) => line.item));
     logList(list, { openDeps: snapshot.items.filter((i) => i.openDeps.length && listed.has(i.id)).map((i) => i.id), gates: snapshot.gatesRunning });
@@ -77,10 +99,18 @@ const createScheduler = (deps) => {
   };
 
   const current = async ({ fresh = false } = {}) => {
-    if (!fresh && cache.value && now() - cache.at < CURRENT_TTL_MS) return cache.value;
+    const credit = creditNow(); // a run that began or ended changes the list at once
+    if (!fresh && cache.value && cache.credit === credit && now() - cache.at < CURRENT_TTL_MS) return cache.value;
     const value = await compute();
-    cache = { at: now(), value };
+    cache = { at: now(), value, credit };
     return value;
+  };
+
+  // The tasks that may start by themselves on the owner's Console credit (credit-fit.js), also with the list turned off for the page.
+  const fitForCredit = async (left) => {
+    const state = await deps.getState();
+    const { ready, idle } = readyList(await snapshotOf(state, now(), stateFile('gate-runs.json')), cfg);
+    return creditTasks({ lines: [...ready, ...idle], state, left });
   };
 
   // The coordinator's copy (monitor_status asks for it, through monitor/next.js). Every read is logged: ready-stats counts them.
@@ -89,7 +119,7 @@ const createScheduler = (deps) => {
     if (deps.writeEnabled && cfg.mode !== 'off') append(deps.stateDir, { at: new Date(now()).toISOString(), read: true });
     // the owner's settings are said with the list turned off too: they are about starting work, not about the list
     const short = compactList(list);
-    return { ...short, room: { ...workFacts(deps.workSettings(), countAgents((await deps.getState()).workers)), ...short.room } };
+    return { ...short, ...creditFacts(beside()), room: { ...workFacts(deps.workSettings(), countAgents((await deps.getState()).workers)), ...short.room } };
   };
 
   const start = () => {
@@ -99,7 +129,7 @@ const createScheduler = (deps) => {
   };
   const stop = () => clearInterval(timer);
 
-  return { current, next, start, stop };
+  return { current, next, creditTasks: fitForCredit, start, stop };
 };
 
 module.exports = { createScheduler };

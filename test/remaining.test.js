@@ -16,6 +16,12 @@ const base = { now: NOW, staleAfterMs: 6 * HOUR };
 const task = (n, extra = {}) => ({ id: `TASK-${n}`, title: `task ${n}`, status: 'To Do', labels: [], ...extra });
 const reasonOf = (result, id) => result.rows.find((r) => r.id === id);
 
+test('a result on Console credit that nobody has looked at is a group of its own, not a task that has not started', () => {
+  const tasks = [{ id: 'TASK-1', status: 'To Do', labels: ['credit-ok'] }, { id: 'TASK-2', status: 'To Do' }, { id: 'TASK-3', status: 'In Progress' }, { id: 'TASK-4', status: 'To Do', labels: ['later'] }];
+  const { rows } = remainingTasks({ tasks, creditResults: new Set(['TASK-1', 'TASK-3', 'TASK-4']), lastRunByTask: new Map([['TASK-1', 'done']]) });
+  assert.deepEqual(rows.map((row) => [row.id, row.group, row.reason]), [['TASK-1', 'review', 'credit'], ['TASK-3', 'review', 'credit'], ['TASK-2', 'notStarted', 'notStarted'], ['TASK-4', 'deferred', 'deferred']]);
+});
+
 test('Done tasks are left out; every other status is listed', () => {
   const result = remainingTasks({ ...base, tasks: [task(1), task(2, { status: 'In Progress' }), task(3, { status: 'Done' })] });
   assert.deepEqual(result.rows.map((r) => r.id), ['TASK-1', 'TASK-2']);

@@ -45,9 +45,9 @@ test('the live parser counts a Vitest or pytest gate log from its summary, and k
 test('gate.jobCommands: a slow pattern is stopped, counts as no match and is reported; the next one still matches', () => {
   const lib = require('path').join(__dirname, '..', 'plugin', 'monitor', 'lib', 'background-jobs');
   const run = (patterns, command) => {
-    const code = `const [patterns, command] = JSON.parse(process.argv[1]); const failed = []; const from = performance.now();
+    const code = `const [patterns, command] = JSON.parse(process.argv[1]); const failed = []; const from = process.cpuUsage();
       const job = require(${JSON.stringify(lib)}).jobOf(command, 'en', patterns, [], '', (at, why) => failed.push([at, why]));
-      console.log(JSON.stringify({ kind: job && job.kind, failed, ms: performance.now() - from }));`;
+      const { user, system } = process.cpuUsage(from); console.log(JSON.stringify({ kind: job && job.kind, failed, ms: (user + system) / 1000 }));`;
     const child = require('child_process').spawnSync(process.execPath, ['-e', code, JSON.stringify([patterns, command])], { timeout: 15000, killSignal: 'SIGKILL', encoding: 'utf8' });
     assert.equal(child.signal, null, `${patterns[0]} was not stopped`);
     return JSON.parse(child.stdout);

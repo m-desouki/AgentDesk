@@ -19,6 +19,17 @@ process.on('exit', () => fs.rmSync(process.env.AGENTDESK_HOME, { recursive: true
 process.env.GIT_CONFIG_NOSYSTEM = '1';
 process.env.GIT_CONFIG_GLOBAL = os.devNull;
 
+// No test reaches the real keychain or opens a window of the system (lib/console-key.js).
+process.env.AGENTDESK_NO_SYSTEM_KEY = '1';
+
+// What a test starts ends with it, also when the run is cut off: support/ends-with-tests.js. The test file itself ends when the run it is part of is gone.
+process.env.TEST_OWNER_PID = String(process.pid);
+process.env.NODE_OPTIONS = [process.env.NODE_OPTIONS, `--require ${JSON.stringify(path.join(__dirname, 'support', 'ends-with-tests.js'))}`].filter(Boolean).join(' ');
+if (process.env.NODE_TEST_CONTEXT) {
+  const run = process.ppid;
+  setInterval(() => { if (process.ppid !== run) process.exit(1); }, 2000).unref();
+}
+
 const tmpDir = (prefix = 'agentdesk-') => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
 
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid' } }).trim();
@@ -79,7 +90,7 @@ const projectEnv = (project, extra = {}) => {
   delete env.MONITOR_STATE_DIR;
   // a MAIN gate waits up to 10 minutes on a busy machine (verify.js); the tests run on one, so only a test that asks for it waits
   if (env.VERIFY_LOAD_WAIT_S === undefined) env.VERIFY_LOAD_WAIT_S = '0';
-  return { ...env, ...extra };
+  return { ...env, ...extra, ...(extra.NODE_OPTIONS && { NODE_OPTIONS: `${process.env.NODE_OPTIONS} ${extra.NODE_OPTIONS}` }) };
 };
 
 // The tests that need the backlog command are skipped without it. A run that installed it sets REQUIRE_BACKLOG_CLI=1,
@@ -95,8 +106,10 @@ const runScript = (project, script, args = [], { env = {}, cwd = project.root, i
   return { status: res.status, signal: res.signal, stdout: res.stdout || '', stderr: res.stderr || '' };
 };
 
-const startScript = (project, script, args = [], { env = {}, cwd = project.root } = {}) => {
-  const child = spawn(process.execPath, [path.join(MONITOR_DIR, script), ...args], { cwd, env: projectEnv(project, env), stdio: ['ignore', 'pipe', 'pipe'] });
+const startScript = (project, script, args = [], { env = {}, cwd = project.root, input } = {}) => {
+  const file = path.isAbsolute(script) ? script : path.join(MONITOR_DIR, script);
+  const child = spawn(process.execPath, [file, ...args], { cwd, env: projectEnv(project, env), stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'] });
+  if (input !== undefined) child.stdin.end(input);
   let stdout = ''; let stderr = '';
   child.stdout.on('data', (chunk) => { stdout += chunk; });
   child.stderr.on('data', (chunk) => { stderr += chunk; });
@@ -118,6 +131,19 @@ const waitFor = async (check, { timeoutMs = 10000, everyMs = 50, what = 'conditi
   }
 };
 
+// The processor time `work` took, in ms, with the node programs it ran to their end. For a test that says something does not get slow with
+// the size of its input: the time on the clock counts the wait for a free processor too, so on a loaded machine it says nothing about that.
+const cpuMs = (work) => {
+  const notes = path.join(tmpDir('agentdesk-cpu-'), 'notes');
+  process.env.TEST_CPU_FILE = notes;
+  const before = process.cpuUsage();
+  try { work(); } finally { delete process.env.TEST_CPU_FILE; }
+  const { user, system } = process.cpuUsage(before);
+  const children = fs.existsSync(notes) ? fs.readFileSync(notes, 'utf8').trim().split('\n').map(Number) : [];
+  fs.rmSync(path.dirname(notes), { recursive: true, force: true });
+  return children.reduce((sum, time) => sum + time, user + system) / 1000;
+};
+
 // A click on a decision, user-action or suggestion card carries the card's content fingerprint, as the page sends it: taken from
 // /api/state (a card that is not there gets a well-formed one that matches nothing). A body that names `fp` itself is kept as is.
 const CARD_TYPES = /^(decide|note|(un)?defer_decision|user_done|delegate_step|skip_step|(un)?defer_user_action|accept_suggestion|dismiss_suggestion|(un)?defer_suggestion)$/;
@@ -129,7 +155,7 @@ const withCardFp = async (base, body) => {
 };
 
 // The page's click token, as the browser holds it: the HttpOnly cookie the server sets with the page ("name=value").
-const pageCookie = async (base, pathname = '/') => String((await fetch(`${base}${pathname}`, { method: 'HEAD' })).headers.get('set-cookie') || '').split(';')[0];
+const pageCookie = async (base, pathname = '/') => (await fetch(`${base}${pathname}`, { method: 'HEAD' })).headers.getSetCookie().map((cookie) => cookie.split(';')[0]).join('; ');
 
 // A plugin root that holds only the shell filter of the Bash hooks: a call the filter lets through fails loudly, node has nothing to run.
 const filterOnlyRoot = (t) => {
@@ -140,4 +166,4 @@ const filterOnlyRoot = (t) => {
   return root;
 };
 
-module.exports = { needsBacklogCli, aloneDir, CLI_FILE, filterOnlyRoot, MONITOR_DIR, PLUGIN_DIR, tmpDir, git, makeProject, makeStartedProject, quietPort, projectEnv, runScript, startScript, readJson, sleep, waitFor, withCardFp, pageCookie };
+module.exports = { needsBacklogCli, aloneDir, CLI_FILE, filterOnlyRoot, MONITOR_DIR, PLUGIN_DIR, tmpDir, git, makeProject, makeStartedProject, quietPort, projectEnv, runScript, startScript, readJson, sleep, waitFor, cpuMs, withCardFp, pageCookie };

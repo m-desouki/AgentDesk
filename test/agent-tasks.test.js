@@ -6,7 +6,7 @@ const fs = require('fs');
 const net = require('net');
 const path = require('path');
 const { execFileSync } = require('child_process');
-const { PLUGIN_DIR, makeProject, runScript, startScript, waitFor, readJson } = require('./helpers');
+const { PLUGIN_DIR, makeProject, runScript, startScript, waitFor, readJson, cpuMs } = require('./helpers');
 const { alsoTasksIn, tasksOf, namesTask, liveView } = require('../plugin/monitor/lib/agent-tasks');
 
 const HOOK = path.join(PLUGIN_DIR, 'hooks', 'record-agent.js');
@@ -110,9 +110,7 @@ test('a description binds a further task only when it is clearly work', () => {
     'TASK-5 compare docs, rules, and TASK-3 notes': '', 'TASK-1 update + TASK-2 nits': '', 'TASK-1 again TASK-1': '', 'مراجعة TASK-1 بعد TASK-2': '',
   };
   for (const [description, also] of Object.entries(cases)) assert.equal(alsoTasksIn(description).join(' '), also, description);
-  const started = Date.now();
-  alsoTasksIn(`TASK-1 ${' '.repeat(100000)}, and TASK-2 x`); alsoTasksIn('TASK-1, '.repeat(20000));
-  assert.ok(Date.now() - started < 500);
+  assert.ok(cpuMs(() => { alsoTasksIn(`TASK-1 ${' '.repeat(100000)}, and TASK-2 x`); alsoTasksIn('TASK-1, '.repeat(20000)); }) < 500);
 });
 
 test('liveView: a helper leaves the task when its parent ends; an agent whose main task is done stands under the open one', () => {

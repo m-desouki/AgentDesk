@@ -66,12 +66,14 @@ const actionOf = ({ step, state, local, fix }, gates) => {
 };
 
 // state: the monitor's /api/state object. extra: { now, checks, gateRuns, changed (Set of task ids whose worktree has changes),
-// mergedAt (Map of task id -> when it was merged) }.
+// mergedAt (Map of task id -> when it was merged), onCredit, creditResults (Sets of task ids: a run on the owner's Console credit is on it;
+// its result waits for a review) }.
 const buildSnapshot = (state, extra = {}) => {
   const now = Number(extra.now) || Date.now();
   const checks = extra.checks || {};
   const changed = extra.changed || new Set();
   const mergedAt = extra.mergedAt || new Map();
+  const creditResults = extra.creditResults || new Set();
   const tasks = (state.tasks || []).filter((t) => TASK_ID.test(idOf(t)));
   const byId = new Map(tasks.map((t) => [idOf(t), t]));
   const rows = new Map(((state.pipeline && state.pipeline.rows) || []).map((r) => [r.id, r]));
@@ -86,7 +88,7 @@ const buildSnapshot = (state, extra = {}) => {
     const also = (w.alsoTasks || []).map((id) => byId.get(id)).filter(Boolean);
     return { item: task ? idOf(task) : w.name, ...(also.length ? { also: also.map(idOf) } : {}), model: shortModel(w.model), areas: [...new Set([...areasOf(task), ...also.flatMap(areasOf)])] };
   });
-  const busy = new Set([...running.flatMap((r) => [r.item, ...(r.also || [])]), ...gatesRunning]);
+  const busy = new Set([...running.flatMap((r) => [r.item, ...(r.also || [])]), ...gatesRunning, ...(extra.onCredit || [])]);
 
   const dependents = new Map();
   for (const t of tasks) if (t.status !== 'Done') for (const dep of depsOf(t)) if (dep !== idOf(t)) dependents.set(dep, (dependents.get(dep) || 0) + 1);
@@ -109,7 +111,9 @@ const buildSnapshot = (state, extra = {}) => {
     if (task.status === 'Done' || task.mergedUnclosed || busy.has(id) || (row && ['run', 'done'].includes(row.state))) continue;
     const runs = runsOf.get(id) || [];
     const where = stepOf(task, row, runs, changed.has(id));
-    const action = actionOf(where, gates);
+    // the work is there and nobody has looked at it: the review is next, however the run ended
+    const isCreditResult = creditResults.has(id) && where.step <= 1;
+    const action = isCreditResult ? 'start-review' : actionOf(where, gates);
     if (!action) continue;
     const deps = depsOf(task).filter((d) => byId.has(d));
     // The coordinator's "waits on nothing" (lib/waiting-on.js) sets the backlog dependencies aside.
@@ -137,7 +141,8 @@ const buildSnapshot = (state, extra = {}) => {
     const merged = where.step >= 4;
     const hold = startHold(task, holds);
     const waitsOn = row && TASK_ID.test(String(row.waitingOn || '')) ? row.waitingOn : '';
-    if (hold && !(merged && (hold.on || hold.code === 'status')) && !(hold.code === 'mockup' && action !== 'start-build')) item.blocked = hold;
+    if (isCreditResult) item.blocked = { code: 'credit' };
+    else if (hold && !(merged && (hold.on || hold.code === 'status')) && !(hold.code === 'mockup' && action !== 'start-build')) item.blocked = hold;
     else if (waitsOn) item.blocked = { code: 'deps', on: [waitsOn] };
     else if (action === 'start-build' && hasLabel(task, LABEL.needsDecision) && !task.ownerSettled) item.blocked = { code: 'owner' };
     // One failed MAIN gate marks every task its commit covers: one fix is listed, the others wait for it.

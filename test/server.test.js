@@ -32,7 +32,7 @@ const startServer = async (extraConfig = {}, { extraFiles = {}, beforeStart = ()
   await waitFor(async () => { try { return (await fetch(`${base}/api/state`)).ok; } catch { return false; } }, { what: 'the server to answer', timeoutMs: 15000 });
   const origin = `http://localhost:${port}`;
   const cookie = () => pageCookie(base);
-  const token = async () => (await cookie()).split('=')[1];
+  const token = async () => (await cookie()).split(/[=;]/)[1];
   const click = async (body, headers = {}) => fetch(`${base}/api/action`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: origin, 'X-AgentDesk': '1', Cookie: await cookie(), ...headers }, body: JSON.stringify(await withCardFp(base, body)) });
   const requestLines = () => { try { return fs.readFileSync(path.join(project.stateDir, 'requests.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line)); } catch { return []; } };
   const stop = async () => { server.child.kill('SIGTERM'); await server.exited; };
@@ -857,9 +857,10 @@ test('a 2000-character Arabic note reaches requests.jsonl whole, and the watcher
   t.after(s.stop);
   const long = `${'ملاحظة طويلة جدا للمنسق '.repeat(90)}`.slice(0, 1999) + 'ة'; // 2000 units, about 3.7 KB in UTF-8
   assert.equal(long.length, 2000);
+  const before = await (await s.click({ type: 'note', target: 'decision-2', comment: 'before the watcher' })).json();
   const watcher = startScript(s.project, 'watch-buttons.js', [], { env: s.env });
   try {
-    await sleep(300);
+    await waitFor(() => watcher.output().includes(`OPEN ${before.id} `), { what: 'the first look of the watcher', timeoutMs: 15000 }); // a click from now on is NEW
     const decide = await s.click({ type: 'decide', target: 'decision-1', choice: 'accepted', note: 'الخيار الأول', comment: long });
     assert.equal(decide.status, 200);
     const sent = await decide.json();

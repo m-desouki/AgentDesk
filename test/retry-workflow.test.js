@@ -15,6 +15,8 @@ const job = (conclusion, steps) => ({ conclusion, steps: Array.from({ length: st
 const passed = job('success', 8);
 const neverRan = job('cancelled', 0);
 const failed = job('failure', 8);
+const WINDOWS = 'windows-latest, Node lts/*';
+const onWindows = (one) => ({ ...one, name: WINDOWS });
 
 // gh answers the two `api` calls from files, with the script's own filters, and writes down each call and a rerun
 function run(jobs, { apiError = false, rerunError = false, now = { run_attempt: 1, status: 'completed' } } = {}) {
@@ -56,6 +58,20 @@ test('a job that ran and did not succeed means no rerun, also beside one that ne
     assert.equal(out.status, 0, out.stderr);
     assert.equal(out.reruns, '', JSON.stringify(jobs.map((j) => [j.conclusion, j.steps.length])));
   }
+});
+
+test('the optional Windows job is not looked at: red, it does not stop a rerun; alone, it causes none', { skip: noJq }, () => {
+  for (const windows of [failed, neverRan, job(null, 3)].map(onWindows)) {
+    assert.equal(run([passed, neverRan, windows]).reruns, 'run rerun 7 --failed');
+    assert.equal(run([passed, windows]).reruns, '');
+    assert.equal(run([failed, neverRan, windows]).reruns, '');
+  }
+  assert.equal(run([neverRan, { ...failed, name: 'macos-latest, Node lts/*' }]).reruns, '', 'another job that failed still stops it');
+});
+
+test('the name the retry leaves out is the name of the optional job in the Tests workflow', () => {
+  assert.ok(script.includes(`select(.name != "${WINDOWS}")`));
+  assert.match(read('test.yml'), /\n  windows:\n    name: windows-latest, Node lts\/\*\n(?:    .*\n)*?    continue-on-error: true\n/);
 });
 
 test('a run that was rerun or is running again after the wait is left alone', { skip: noJq }, () => {

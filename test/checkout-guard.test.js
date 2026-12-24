@@ -98,7 +98,7 @@ test('gate.checkoutGuard: warn lets the command run with a warning, off does not
 
 test('hooks.json starts the checkout guard only for a Bash command that names one of the moves', async (t) => {
   const hooks = JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'hooks', 'hooks.json'), 'utf8')).hooks;
-  const entry = hooks.PreToolUse.find((hook) => hook.matcher === 'Bash' && /on-bash\.sh" checkout$/.test(hook.hooks[0].command));
+  const entry = hooks.PreToolUse.find((hook) => hook.matcher === 'Bash' && /on-bash\.sh" checkout; exit 0$/.test(hook.hooks[0].command));
   assert.ok(entry, 'PreToolUse has a Bash entry for the checkout guard');
   const project = makeProject({ withGit: true });
   t.after(holdCheckout(project, project.root));

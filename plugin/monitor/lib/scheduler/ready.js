@@ -72,7 +72,7 @@ const readyList = (snapshot, config = {}) => {
 
 // ---- the same list for the coordinator (monitor_status): short, no titles, in English ----
 const STEP_WORD = { 'start-build': 'build', 'start-fix': 'fix', 'start-review': 'review', 'task-gate': 'task gate', merge: 'merge', 'main-gate': 'MAIN gate', deploy: 'deploy' };
-const HOLD_WORD = { owner: 'the owner\'s decision', answered: 'you: the owner answered its decision card, act on the answer', deferred: 'the owner, who set it aside', mockup: 'an approved mockup', held: 'the owner: it is held', noGatePassed: 'no commit has passed the MAIN gate' };
+const HOLD_WORD = { owner: 'the owner\'s decision', answered: 'you: the owner answered its decision card, act on the answer', deferred: 'the owner, who set it aside', mockup: 'an approved mockup', held: 'the owner: it is held', noGatePassed: 'no commit has passed the MAIN gate', credit: 'you: it is a result from the owner\'s Console credit, see consoleCredit' };
 const MAX_LINES = 12;
 
 const stepText = (line) => [

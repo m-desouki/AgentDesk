@@ -55,6 +55,14 @@ const LOOKED_AT = {
     "'worktree', 'remove', '--', w.dir",
     "'branch', '-d', '--', w.branch",
   ],
+  // a commit from git, a folder with a full path, and a branch name built here from TASK-n and hex digits; base is the checked main branch
+  'monitor/lib/credit-run.js': [
+    "'rev-parse', '--verify', '--end-of-options', `${base || 'HEAD'}^{commit}`",
+    "'worktree', 'add', '-q', '--lock', '--reason', 'a task on Console credit runs here', '-b', branch, '--', worktree, commit",
+    "'worktree', 'unlock', '--', worktree",
+    "'worktree', 'remove', '--', tree.worktree",
+    "'branch', '-d', '--', tree.branch",
+  ],
   'monitor/lib/scheduler/service.js': [
     "'merge-base', deps.mainBranch, 'HEAD'",
     "'diff', '--name-only', base",

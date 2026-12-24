@@ -23,7 +23,7 @@ const rules = require('./lib/janitor-rules');
 const claimsRegistry = require('./lib/janitor-claims');
 const { inspectPids, pidAlive } = require('./lib/file-lock');
 const { redact } = require('./lib/redact');
-const { toolProblem } = require('./lib/system-tools');
+const { toolProblem, allProcesses, oneProcess, listeningPorts, workingDirsOf } = require('./lib/platform');
 const { shownPath, listedPath } = require('./lib/cli-command');
 const { inQuotes, named } = require('./lib/plain-name');
 const { isSystemError, systemErrorText } = require('./lib/file-error');
@@ -58,30 +58,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // a refused file ends the round: with no agents or gates in it, their processes and worktrees would look left over
 const readJson = (file, fallback) => { try { return readStateJson(file); } catch (e) { if (isRefused(e)) throw e; return fallback; } };
 
-// lsof -F output: lines "p<pid>" then "n<name>" (and "f<fd>" / "t<type>" lines we ignore)
-const lsofGroups = (text) => {
-  const out = new Map();
-  let pid = 0;
-  for (const line of (text || '').split('\n')) {
-    if (line[0] === 'p') pid = Number(line.slice(1));
-    else if (line[0] === 'n' && pid) out.set(pid, [...(out.get(pid) || []), line.slice(1)]);
-  }
-  return out;
-};
-
-const { PS_COLUMNS } = rules;
-
 // withDevices=false skips simctl/adb (slow, and `adb devices` starts an adb daemon): the pre-gate cleanup never needs them.
 // withPorts=false skips the listening-port scan (the observe pass only needs who started what).
 const inventory = ({ withDevices = true, withPorts = true } = {}) => {
-  const psText = run('ps', ['-axww', '-o', PS_COLUMNS]);
+  const psText = allProcesses();
   if (!psText) throw new Error(toolProblem('ps') || 'ps gave no answer');
   const procs = rules.parsePs(psText);
   const lsofProblem = withPorts ? toolProblem('lsof') : ''; // the observe pass closes nothing
-  const ports = {};
-  for (const [pid, names] of withPorts ? lsofGroups(run('lsof', ['-nP', '-iTCP', '-sTCP:LISTEN', '-Fpn'], 30000)) : []) {
-    ports[pid] = names.map((n) => Number(/:(\d+)$/.exec(n)?.[1])).filter(Boolean);
-  }
+  const ports = withPorts ? listeningPorts() : {};
   // cwd for every candidate and its ancestors (task attribution), only these: lsof on all processes is slow
   const byPid = new Map(procs.map((p) => [p.pid, p]));
   const wanted = new Set();
@@ -91,8 +75,7 @@ const inventory = ({ withDevices = true, withPorts = true } = {}) => {
     wanted.add(p.pid);
     for (const a of rules.ancestorsOf(p.pid, byPid)) wanted.add(a);
   }
-  const cwds = {};
-  if (wanted.size) for (const [pid, names] of lsofGroups(run('lsof', ['-a', '-d', 'cwd', '-Fpn', '-p', [...wanted].join(',')], 30000))) cwds[pid] = names[0];
+  const cwds = workingDirsOf([...wanted]);
   // adb only when an emulator process exists: a bare `adb devices` would leave an adb server running that nobody asked for
   const hasEmulator = withDevices && rules.UNSCOPED_KINDS.includes('emulator') && procs.some((p) => rules.classify(p) === 'emulator');
   const adb = hasEmulator ? (run('adb', ['devices']) || '').split('\n').slice(1).filter((l) => /\tdevice/.test(l)).map((l) => l.split('\t')[0]) : [];
@@ -158,7 +141,7 @@ const observe = () => {
 const usageError = (message) => Object.assign(new Error(message), { exitCode: 2 });
 const claim = (id, note) => {
   if (claimsRegistry.UDID.test(id)) {
-    const booted = rules.UNSCOPED_KINDS.includes('sim') ? bootedSims(rules.parsePs(run('ps', ['-axww', '-o', PS_COLUMNS]) || '')).find((s) => s.udid.toLowerCase() === id.toLowerCase()) : null;
+    const booted = rules.UNSCOPED_KINDS.includes('sim') ? bootedSims(rules.parsePs(allProcesses() || '')).find((s) => s.udid.toLowerCase() === id.toLowerCase()) : null;
     const start = booted && booted.pid ? inspectPids([booted.pid]).get(booted.pid)?.start || '' : '';
     claimsRegistry.claimSim(STATE, booted ? booted.udid : id.toUpperCase(), start, note);
     return `claimed simulator ${id} (${start ? `booted ${start}` : 'not booted yet: the claim covers its next boot'})`;
@@ -233,7 +216,7 @@ const makeWorktreePlan = () => {
   if (!found) return null;
   const { worktrees, danglingLinks } = found;
   const agents = readJson(path.join(STATE, 'agents.json'), {});
-  const gateProcTasks = rules.parsePs(run('ps', ['-axww', '-o', PS_COLUMNS]) || '').filter((p) => rules.GATE_MENTION.test(p.command)).map((p) => (/\b(TASK-\d+(?:\.\d+)*)\b/.exec(p.command) || [])[1]).filter(Boolean);
+  const gateProcTasks = rules.parsePs(allProcesses() || '').filter((p) => rules.GATE_MENTION.test(p.command)).map((p) => (/\b(TASK-\d+(?:\.\d+)*)\b/.exec(p.command) || [])[1]).filter(Boolean);
   return { items: rules.planWorktrees(worktrees, { agents, runningGateTasks: [...new Set([...gateProcTasks, ...runningGateTasks()])], boundWork: boundWorkOf(config) }), danglingLinks };
 };
 
@@ -337,7 +320,7 @@ const printTable = (items) => {
 // The pid still is the process we planned for: same command, and at least as old as it was in the plan.
 // A recycled pid is a brand-new process, so its age is near zero even if the command happens to be identical (two `next-server` rows).
 const samePid = (svc) => {
-  const [now] = rules.parsePs(run('ps', ['-ww', '-o', PS_COLUMNS, '-p', String(svc.pid)]) || '');
+  const [now] = rules.parsePs(oneProcess(svc.pid) || '');
   return Boolean(now) && now.command.trim() === svc.command.trim() && now.etimeSec + 2 >= svc.etimeSec;
 };
 

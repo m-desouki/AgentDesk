@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const { spawnSync } = require('child_process');
-const { makeProject, pageCookie, projectEnv, runScript, startScript, tmpDir, waitFor, withCardFp, needsBacklogCli } = require('./helpers');
+const { makeProject, pageCookie, projectEnv, runScript, startScript, tmpDir, waitFor, withCardFp, needsBacklogCli, cpuMs } = require('./helpers');
 const { answeredStatus, decisionFacts, decisionFiles, isClosedStatus, plainAnswerArgs } = require('../plugin/monitor/lib/decisions');
 const { parseFrontmatter } = require('../plugin/monitor/lib/frontmatter');
 const { cardsOf } = require('../plugin/monitor/lib/question-cards');
@@ -215,10 +215,7 @@ test('Backlog.md 2: a section marker counts only as a whole line of the body', a
 
 test('Backlog.md 2: many markers with no end take no time', () => {
   const argsFor = markerArgs();
-  const startedAt = Date.now();
-  argsFor('Pick', `${BEGIN}`.repeat(30000));
-  argsFor('Pick', `${BEGIN}\n`.repeat(30000));
-  assert.ok(Date.now() - startedAt < 1000);
+  assert.ok(cpuMs(() => { argsFor('Pick', `${BEGIN}`.repeat(30000)); argsFor('Pick', `${BEGIN}\n`.repeat(30000)); }) < 1000);
 });
 
 test('only a plain file of up to 1 MB that is in the folder is read for a decision, and only when it changed', (t) => {

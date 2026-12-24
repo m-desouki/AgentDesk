@@ -23,7 +23,7 @@ const path = require('path');
 const { isRefused, readStateJsonOr, readStateText } = require('./lib/state-file');
 const { execFileSync } = require('child_process');
 const { updateJson } = require('./lib/safe-write');
-const { closeRequest, RequestError, CLOSING_STATUSES, withLeftOverNote } = require('./lib/requests');
+const { closeRequest, NOTE_TYPE, RequestError, CLOSING_STATUSES, withLeftOverNote, withAnswerNote } = require('./lib/requests');
 const { latestRequests } = require('./lib/open-requests');
 const { isClosedStatus, decisionFacts, isOfEarlierDecision, isApplied, rememberApplied, answeredStatus, answerArgs, isRefusedStatus, plainAnswerArgs } = require('./lib/decisions');
 const { cliCommand } = require('./lib/cli-command');
@@ -39,6 +39,7 @@ const USER_ACTION_ID = /^[\w.-]{1,64}$/;
 const REQUEST_ID = /^[0-9a-f]{8,32}$/;
 const DECISION_ID = /^decision-\d{1,6}$/;
 const MAX_MESSAGE = 300;
+const MAX_ANSWER = 2000; // the answer to a note may be as long as the note
 
 class CardInputError extends Error {}
 class CardUsageError extends CardInputError {} // the argument itself is wrong: exit 2, not 1
@@ -248,14 +249,17 @@ const VERBS = {
     if (!REQUEST_ID.test(id)) throw new CardUsageError(`invalid request id ${JSON.stringify(id)}`);
     if (!CLOSING_STATUSES.includes(input.status)) throw new CardUsageError(`"status" must be one of ${CLOSING_STATUSES.join(', ')}`);
     const message = String(input.message || '');
-    if ([...message].length > MAX_MESSAGE) throw new CardUsageError(`"message" is over ${MAX_MESSAGE} characters`);
+    const isNote = savedRequests().some((row) => row.id === id && row.type === NOTE_TYPE);
+    const limit = isNote ? MAX_ANSWER : MAX_MESSAGE;
+    if ([...message].length > limit) throw new CardUsageError(`"message" is over ${limit} characters`);
     // who answers: the session id when the harness gives one, so a second session sees who already picked it
     // CLAUDE_CODE_SESSION_ID is what Claude Code sets; CLAUDE_SESSION_ID, read here before, is kept behind it
     const by = typeof input.by === 'string' && input.by.trim() ? input.by.trim().slice(0, 64) : (sessionIdIn() || String(process.env.CLAUDE_SESSION_ID || '')).slice(0, 64);
     let note;
     try { note = closeRequest(stateFile('requests.jsonl'), { id, status: input.status, message, by }).note; }
     catch (e) { if (e instanceof RequestError) throw new CardInputError(e.message); throw e; }
-    return input.status === 'done' ? withLeftOverNote(`${note}${settleDecisionOf(id)}`) : note;
+    const said = isNote && input.status !== 'picked' ? withAnswerNote(note) : note;
+    return input.status === 'done' ? withLeftOverNote(`${said}${settleDecisionOf(id)}`) : said;
   },
 };
 

@@ -7,7 +7,7 @@ const net = require('net');
 const os = require('os');
 const path = require('path');
 const vm = require('vm');
-const { MONITOR_DIR, makeStartedProject: makeProject, startScript, waitFor } = require('./helpers');
+const { MONITOR_DIR, makeStartedProject: makeProject, startScript, waitFor, cpuMs } = require('./helpers');
 const { readProblems, aboutThisInstall, cleanText, privateWords, parseLine, MAX_MESSAGE } = require('../plugin/monitor/lib/problem-report');
 
 const ROOT_DIR = path.join(__dirname, '..');
@@ -57,12 +57,10 @@ test('a very long line does not hold the server up, and an unchanged log is clea
   const config = { root: project.root, stateDir: project.stateDir, name: 'temp' };
   const at = new Date().toISOString();
   writeLog(project.stateDir, ['token-', 'a.', '/a ', 'a@', '"/', "'~/x' "].map((piece) => `${at} Stop: ${piece.repeat(8000 / piece.length)}`));
-  const started = performance.now();
-  assert.equal(readProblems(config).length, 5);
-  assert.ok(performance.now() - started < 3000, `${Math.round(performance.now() - started)} ms`);
-  const again = performance.now();
-  for (let i = 0; i < 100; i++) readProblems(config);
-  assert.ok(performance.now() - again < 200);
+  const ms = cpuMs(() => assert.equal(readProblems(config).length, 5));
+  assert.ok(ms < 3000, `${ms} ms`);
+  const again = cpuMs(() => { for (let i = 0; i < 100; i++) readProblems(config); });
+  assert.ok(again < 200, `${again} ms`);
 });
 
 test('the inner folder wins wherever the plugin and the state folder are, and a folder that only starts like the project is not it', () => {

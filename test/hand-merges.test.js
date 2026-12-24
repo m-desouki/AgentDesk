@@ -186,7 +186,7 @@ test('a history made of reverts does not hold the server up', () => {
   // in a process of its own, which is ended when it takes too long
   const script = `const { undoneBy } = require(process.argv[1]);
     const sha = (i) => require('crypto').createHash('sha1').update(String(i)).digest('hex');
-    const timed = (log, asked) => { const start = performance.now(); const isUndone = undoneBy(log); const found = asked.filter(isUndone).length; return [found, Math.round(performance.now() - start)]; };
+    const timed = (log, asked) => { const start = process.cpuUsage(); const isUndone = undoneBy(log); const found = asked.filter(isUndone).length; const { user, system } = process.cpuUsage(start); return [found, Math.round((user + system) / 1000)]; };
     const reverts = Array.from({ length: 60000 }, (_, i) => sha('r' + i) + '\\x1fThis reverts commit ' + sha(i) + '.\\n').join('\\x1e');
     const merges = Array.from({ length: 5000 }, (_, i) => sha(i));
     const lines = Array.from({ length: 300000 }, (_, i) => 'This reverts commit ' + sha(i) + '.').join('\\n');

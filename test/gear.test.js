@@ -3,11 +3,10 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
-const net = require('net');
 const path = require('path');
 const vm = require('node:vm');
-const { makeProject, startScript, waitFor, tmpDir } = require('./helpers');
-const { CHROME, startChrome } = require('./support/chrome');
+const { waitFor } = require('./helpers');
+const { SKIP, openPage } = require('./support/browser-page');
 const { readWorkSettings } = require('../plugin/monitor/lib/work-settings');
 
 const html = fs.readFileSync(path.join(__dirname, '..', 'plugin', 'monitor', 'index.html'), 'utf8');
@@ -26,6 +25,9 @@ test('the notifications switch keeps the wish: a click while the browser blocks 
   assert.equal(logic.nextWish(false, 'default'), true);
   assert.equal(logic.nextWish(true, 'default'), true, 'the browser is asked again');
 });
+
+// The row of numbers as the page shows it: the numbers, the chosen one, which can be clicked, whether it is faded, and whether the line about usage shows.
+const NUMBERS = "(() => { const all = [...document.querySelectorAll('[data-agents]')]; const box = document.getElementById('set-agents-box'); return [all.map((b) => b.dataset.agents).join(), all.filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.textContent).join(), all.filter((b) => !b.disabled).length, Number(getComputedStyle(box).opacity) < 1 && box.getClientRects().length === 1, document.getElementById('set-agents-cost').getClientRects().length > 0]; })()";
 
 test('a click shows before the server has it, and one task after another counts as a limit of 1', () => {
   const saved = { parallel: true, agents: 3, paused: false };
@@ -56,49 +58,6 @@ test('the menu closes when the page goes to the background, so it does not hold 
   assert.deepEqual(calls, ['false,true', 'false,false'], 'the focus goes to the gear only when it was in the menu');
 });
 
-const SKIP = (!CHROME && 'no Chrome here') || (typeof WebSocket !== 'function' && 'this Node has no WebSocket (22 and later do)');
-const connect = (url) => new Promise((resolve, reject) => {
-  const ws = new WebSocket(url);
-  let next = 0; const waiting = new Map();
-  ws.onmessage = (event) => { const msg = JSON.parse(event.data); const done = waiting.get(msg.id); if (typeof done === 'function') done(msg); waiting.delete(msg.id); };
-  ws.onerror = reject;
-  ws.onopen = () => resolve({ send: (method, params = {}) => new Promise((done) => { const id = ++next; waiting.set(id, done); ws.send(JSON.stringify({ id, method, params })); }), close: () => ws.close() });
-});
-const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
-
-const openPage = async (t, config = {}) => {
-  const port = await freePort();
-  const project = makeProject({ withGit: true, config: { port, language: 'en', ...config } });
-  const dir = tmpDir('agentdesk-gear-');
-  const env = { AGENTDESK_HOME: path.join(dir, 'desk'), NODE_OPTIONS: `--require ${path.join(__dirname, 'support', 'calm-load.js')}` };
-  const server = startScript(project, 'server.js', [], { env });
-  const profile = path.join(dir, 'profile');
-  const chrome = startChrome(profile);
-  let session;
-  t.after(async () => {
-    session?.close();
-    const exited = new Promise((resolve) => chrome.once('exit', resolve));
-    chrome.kill('SIGKILL'); await exited;
-    server.child.kill('SIGTERM'); await server.exited;
-    try { fs.chmodSync(env.AGENTDESK_HOME, 0o700); } catch { /* not made */ }
-    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-  });
-  const base = `http://127.0.0.1:${port}`;
-  await waitFor(async () => { try { return (await fetch(`${base}/api/state`)).ok; } catch { return false; } }, { what: 'the server', timeoutMs: 20000 });
-  const devtools = await waitFor(() => { try { return fs.readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0].trim() || null; } catch { return null; } }, { what: 'Chrome to start', timeoutMs: 30000 });
-  const target = await waitFor(async () => { try { return (await (await fetch(`http://127.0.0.1:${devtools}/json/list`)).json()).find((x) => x.type === 'page'); } catch { return null; } }, { what: 'a page target' });
-  session = await connect(target.webSocketDebuggerUrl);
-  const run = async (expression) => { const { result } = await session.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }); if (result?.exceptionDetails) throw new Error(`${expression}: ${result.exceptionDetails.exception?.description}`); return result?.result?.value; };
-  const size = (width, height) => session.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
-  const permission = (setting) => session.send('Browser.setPermission', { permission: { name: 'notifications' }, setting, origin: base });
-  const key = async (name, code, extra = {}) => { for (const type of ['keyDown', 'keyUp']) await session.send('Input.dispatchKeyEvent', { type, key: name, code: name, windowsVirtualKeyCode: code, ...extra }); };
-  const load = async () => {
-    await session.send('Page.navigate', { url: base });
-    await waitFor(() => run("typeof lastState !== 'undefined' && !!lastState && !document.getElementById('gear-project').hidden").catch(() => false), { what: 'the page', timeoutMs: 20000 });
-  };
-  await size(570, 900);
-  return { project, env, run, size, permission, key, load, eventually: (expression, what) => waitFor(() => run(expression), { what, timeoutMs: 15000 }) };
-};
 const click = (id) => `document.getElementById('${id}').click()`;
 const text = (id) => `document.getElementById('${id}').textContent`;
 const checked = (id) => `document.getElementById('${id}').getAttribute('aria-checked')`;
@@ -114,12 +73,17 @@ test('the menu in a browser: saved by the server, the pause line, the keyboard, 
   await run("document.getElementById('gear').focus()");
   await key('Enter', 13, { text: '\r' });
   assert.deepEqual(await run("[document.activeElement.id, document.getElementById('gear').getAttribute('aria-expanded')]"), ['gear-menu', 'true']);
+  assert.deepEqual(await run(NUMBERS), ['2,3,4,5,6,8', '2', 0, true, false], 'off by default: the number is there, faded, and cannot be clicked');
+  await run("document.querySelector('[data-agents=\"6\"]').click()");
+  assert.deepEqual([await run(NUMBERS), saved().isSet], [['2,3,4,5,6,8', '2', 0, true, false], undefined]);
   await key('Tab', 9);
   assert.equal(await run('document.activeElement.id'), 'set-parallel');
   await key(' ', 32, { text: ' ' });
-  await waitFor(() => saved().parallel === false, { what: 'the switch to be saved' });
-  assert.deepEqual(await run("[document.getElementById('set-agents-box').hidden, document.activeElement.id]"), [true, 'set-parallel'], 'a redraw keeps the focus');
-  await run(click('set-parallel'));
+  await waitFor(() => saved().parallel === true, { what: 'the switch to be saved' });
+  assert.equal(await run('document.activeElement.id'), 'set-parallel', 'a redraw keeps the focus');
+  assert.deepEqual(await run(NUMBERS), ['2,3,4,5,6,8', '2', 6, false, true]);
+  await run("document.querySelector('[data-agents=\"8\"]').click()");
+  await waitFor(() => saved().agents === 8, { what: 'the largest number' });
   await run("document.querySelector('[data-agents=\"4\"]').click(); document.querySelector('[data-agents=\"2\"]').click()");
   await waitFor(() => saved().parallel && saved().agents === 2, { what: 'the newest of two quick clicks' });
   assert.match(await run(text('set-parallel-sub')), /up to 2 agents/);
@@ -168,13 +132,16 @@ test('a change that is not saved goes back, says so and can be tried again; "not
   await load();
   assert.equal(await run("document.getElementById('notify-row').hidden"), true);
   fs.mkdirSync(env.AGENTDESK_HOME, { recursive: true }); fs.chmodSync(env.AGENTDESK_HOME, 0o500);
-  await run(`${click('gear')}; document.querySelector('[data-agents="4"]').click(); ${click('set-pause')}`);
+  await run(`${click('gear')}; ${click('set-parallel')}; document.querySelector('[data-agents="4"]').click(); ${click('set-pause')}`);
   await eventually("!document.getElementById('fail-work').hidden && !document.getElementById('fail-pause').hidden", 'both lines');
-  assert.deepEqual(await run(`[document.querySelector('[data-agents="3"]').getAttribute('aria-pressed'), document.querySelector('#fail-work span').textContent, ${checked('set-pause')}, document.querySelector('#fail-pause span').textContent, document.getElementById('pausebar').hidden]`), ['true', 'Not saved; still 3', 'false', 'Not saved; still off', true]);
+  assert.deepEqual(await run(`[${checked('set-parallel')}, document.querySelector('[data-agents="2"]').getAttribute('aria-pressed'), document.querySelector('#fail-work span').textContent, ${checked('set-pause')}, document.querySelector('#fail-pause span').textContent, document.getElementById('pausebar').hidden]`), ['false', 'true', 'Not saved; still 2', 'false', 'Not saved; still off', true]);
   assert.match(await run(text('toast')), /cannot write/);
   fs.chmodSync(env.AGENTDESK_HOME, 0o700);
   await run("document.querySelector('[data-retry=\"work\"]').click()");
   await waitFor(() => readWorkSettings(project.root, env).agents === 4, { what: 'the second try' });
+  await eventually("document.querySelector('#fail-work span').textContent === 'Not saved; still off'", 'the line about the switch');
+  await run("document.querySelector('[data-retry=\"work\"]').click()");
+  await waitFor(() => readWorkSettings(project.root, env).parallel, { what: 'the second try of the switch' });
   await eventually("document.getElementById('fail-work').hidden", 'the line to go');
   assert.equal(await run("document.getElementById('fail-pause').hidden"), false, 'the other one stays until it is tried again');
 });

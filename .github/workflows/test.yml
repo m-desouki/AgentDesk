@@ -53,3 +53,20 @@ jobs:
         env:
           # where the command was installed its tests may not be skipped; empty elsewhere
           REQUIRE_BACKLOG_CLI: ${{ matrix.backlog && '1' || '' }}
+
+  # Windows is not supported yet. This job shows how far the tests get there: the files listed in test/windows-skips.json are left out,
+  # and a failure here does not fail the run.
+  windows:
+    name: windows-latest, Node lts/*
+    runs-on: windows-latest
+    timeout-minutes: 15
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 'lts/*'
+          package-manager-cache: false
+      - run: npm test

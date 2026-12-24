@@ -19,6 +19,7 @@ const COMMANDS = {
   init: { script: 'control.js', prefix: ['init'], help: 'create .claude/monitor.json here: init [<name>] [<port>] (or --name, --port) [--language ar|en]; without a name the folder\'s is used, without a port the first free one from 6400' },
   bind: { script: 'bind.js', prefix: ['bind'], help: 'only when the user asks: use another project\'s monitor in THIS Claude Code session: bind <project folder>; without a folder, show which monitor it uses. Writes one small file under ~/.agentdesk (a command sandbox may block it: then it runs outside the sandbox, and the user is told)' },
   unbind: { script: 'bind.js', prefix: ['unbind'], help: 'back to the monitor of the session\'s folder' },
+  'credit-key': { script: 'credit-key.js', help: 'for the owner, in a terminal of their own: the Console key for work on their Console credit: credit-key add|status|delete. add reads it hidden; it is never an argument. Where no key store exists, typing it is the yes to the amount it names' },
   survey: { script: 'survey.js', help: 'what this project already holds (branches, worktrees, uncommitted changes, plan files, backlog), read-only: survey [--json|--done]' },
   serve: { script: 'server.js', help: 'run the server in the foreground' },
   feed: { script: 'feed.js', help: 'post a feed line: feed "<text>" [--kind info|done|warn|need] [--ref TASK-n]' },

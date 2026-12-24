@@ -83,7 +83,7 @@
   .opts { display: flex; flex-wrap: wrap; gap: 8px; flex: 1 1 100%; min-width: 0; align-items: center; }
   .opts .act, .drawer-acts .act.pick { flex: 0 1 auto; max-width: 100%; padding-block: 6px; line-height: 1.4; white-space: normal; overflow-wrap: anywhere; text-align: start; }
   /* The note field of a decision card: always under the options, one line that grows with the text up to 4 lines,
-     and a send button that sends the note alone. The hint shows while there is text; the green line is the last note sent alone. */
+     and a send button that sends the note alone. The hint shows while there is text. */
   .notebar { flex: 1 1 100%; display: flex; align-items: flex-end; gap: 6px; min-width: 0; }
   .nf { flex: 1; min-width: 0; display: flex; align-items: flex-start; gap: 7px; min-height: 32px; padding: 5px 9px; border-radius: 7px; background: var(--panel); box-shadow: inset 0 0 0 1px var(--line-2); cursor: text; transition: box-shadow .15s ease-out; }
   .nf > svg { flex: none; width: 15px; height: 15px; margin-top: 4px; color: var(--faint); transition: color .15s ease-out; }
@@ -101,11 +101,30 @@
   .notebar.has-text .nsend:hover:not(:disabled) { background: color-mix(in srgb, var(--blue) 88%, var(--text)); }
   .nhint { display: none; flex: 1 1 100%; margin-top: -2px; color: var(--muted); font-size: 11.5px; }
   .notebar.has-text + .nhint { display: block; }
-  .nsent { flex: 1 1 100%; display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--green); font-size: 12px; font-weight: 600; }
-  .nsent svg { flex: none; width: 15px; height: 15px; }
-  .nsent q { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-weight: 400; }
-  [dir="rtl"] .nsent q { quotes: '«' '»'; }
-  .nsent .agoc { flex: none; color: var(--faint); font-weight: 400; }
+  /* The last note sent alone and the coordinator's answer to it, between the options and the note field. New: blue until it is read. */
+  .qa { flex: 1 1 100%; min-width: 0; display: grid; gap: 5px; margin-top: 2px; }
+  #drawer-qa .qa { margin-top: 14px; }
+  .qa-q, .qa-wait { display: flex; align-items: flex-start; gap: 7px; min-width: 0; color: var(--muted); font-size: 12.5px; line-height: 1.55; }
+  .qa svg { flex: none; width: 14px; height: 14px; }
+  .qa-q > svg, .qa-wait > svg { margin-top: 3px; color: var(--faint); }
+  .qa-q q { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .row .qa-q q { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+  [dir="rtl"] .qa-q q { quotes: '«' '»'; }
+  .qa .agoc { flex: none; color: var(--faint); font-size: 12px; font-weight: 400; }
+  .qa-a { min-width: 0; border-radius: 8px; padding: 7px 10px 8px; background: var(--sunk); }
+  .qa.new .qa-a { background: var(--blue-bg); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--blue) 45%, transparent); }
+  .qa-h { display: flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 600; color: var(--muted); }
+  .qa.new .qa-h { color: var(--blue); }
+  .qa-h .pill { padding: 0 7px; border-radius: 99px; background: var(--blue); color: var(--on-blue); font-size: 11px; line-height: 17px; }
+  .qa-h .agoc { margin-inline-start: auto; }
+  .qa-t { margin-top: 3px; font-size: 13.5px; line-height: 1.65; color: var(--text); white-space: pre-line; overflow-wrap: anywhere; text-align: start; }
+  .qa-t.cut { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+  .qa.new .qa-t.cut { -webkit-line-clamp: 4; }
+  .qa-f { display: flex; align-items: center; gap: 12px; font-size: 12.5px; }
+  .qa-f > * { margin-top: 5px; }
+  .qa-f .act, #waitbox .qa-f .act { min-height: 26px; padding-inline: 10px; font-size: 12.5px; margin-inline-start: auto; }
+  #inbox-btn { position: relative; }
+  .qa-dot { position: absolute; top: -3px; inset-inline-end: -3px; width: 10px; height: 10px; border-radius: 50%; background: var(--blue); box-shadow: 0 0 0 2px var(--bg); }
   .more-link { background: none; box-shadow: none; padding: 0; border-radius: 3px; color: var(--blue); font-size: inherit; text-decoration: underline; text-underline-offset: 2px; }
   .more-link:hover:not(:disabled) { background: none; text-decoration-thickness: 2px; }
   .more { background: transparent; box-shadow: none; color: var(--muted); min-height: 32px; padding: 0 8px; position: relative; }
@@ -668,6 +687,9 @@
   .stall.warn { color: var(--amber); } .stall.bad { color: var(--red); }
   .ox-wo { display: inline-flex; align-items: center; gap: 4px; margin-inline-end: 8px; padding: 1px 8px; border-radius: 6px; font-size: 12px; font-weight: 500; line-height: 1.5; white-space: nowrap; color: var(--blue); box-shadow: inset 0 0 0 1px currentColor; vertical-align: middle; }
   .ox-wo svg { width: 13px; height: 13px; }
+  .cr-mark { display: inline-flex; direction: ltr; align-items: center; gap: 3px; height: 18px; margin-right: 6px; padding: 0 6px; border-radius: 4px; background: var(--amber-bg); color: var(--amber); font-size: 11px; font-weight: 600; vertical-align: middle; }
+  [dir="rtl"] .cr-mark { margin: 0 0 0 6px; }
+  .cr-mark svg { width: 11px; height: 11px; }
   .ox-also .n { display: none; }
   @media (min-width: 481px) and (max-width: 1179px) { .ox-also .l { display: none; } .ox-also .n { display: inline; } }
   .ox-tr.stalled-bad { box-shadow: inset 0 0 0 1px var(--red); border-radius: var(--r); }
@@ -1049,7 +1071,7 @@
   .stalebar svg { width: 16px; height: 16px; flex: none; }
   .ox-gates .strong { white-space: nowrap; }
   .ox-gates .ox-th, .ox-gates .ox-tr { grid-template-columns: 14px 104px 52px minmax(92px, 1fr) minmax(96px, 1.1fr) 40px; }
-  @media (min-width: 1000px) { .ox-gates .ox-th, .ox-gates .ox-tr { grid-template-columns: 14px 110px 56px 76px minmax(120px, 1fr) minmax(140px, 1.2fr) 60px; } }
+  @media (min-width: 1000px) { .ox-gates .ox-th, .ox-gates .ox-tr { grid-template-columns: 14px 110px 56px 76px minmax(72px, 1fr) minmax(88px, 1.2fr) 60px; } }
   .hc .kt.tw { white-space: normal; line-height: 1.2; text-align: start; }
   .hc { height: auto !important; min-height: 44px; }
   @media (max-width: 480px) {
@@ -1104,19 +1126,74 @@
   #set-pause[aria-checked="true"], #set-pause[aria-checked="true"]:hover:not(:disabled) { background: var(--amber-solid); }
   #set-pause[aria-checked="true"]::before { background: var(--on-amber-solid); }
   .sw.blocked { opacity: .6; }
-  .gm-n { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 4px 0; font-size: 12px; color: var(--muted); }
-  .gm-seg { flex: none; display: inline-flex; padding: 2px; border-radius: 8px; background: var(--sunk); box-shadow: inset 0 0 0 1px var(--line); }
-  .gm-seg button { min-width: 35px; height: 22px; min-height: 0; padding: 0; border-radius: 6px; background: transparent; box-shadow: none; color: var(--muted); font: 600 12px/1 var(--mono); }
+  .gm-n { display: grid; gap: 5px; margin: 5px 0; font-size: 12px; color: var(--muted); }
+  .gm-n.off { opacity: .6; }
+  .gm-seg { display: flex; padding: 2px; border-radius: 8px; background: var(--sunk); box-shadow: inset 0 0 0 1px var(--line); }
+  .gm-seg button { flex: 1; min-width: 0; height: 22px; min-height: 0; padding: 0; border-radius: 6px; background: transparent; box-shadow: none; color: var(--muted); font: 600 12px/1 var(--mono); }
+  .gm-seg button:disabled { opacity: 1; }
   .gm-seg button[aria-pressed="true"] { background: var(--raise); color: var(--text); box-shadow: var(--card); }
   .gm-fail { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 4px; font-size: 12px; color: var(--red); }
   .gm-fail .act { min-height: 24px; padding: 0 9px; font-size: 12px; }
+  #credit-open { border-radius: 0; border-top: 1px solid var(--line); }
+  .gm-s.gm-bad { color: var(--red); }
+  .gm-top { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-bottom: 1px solid var(--line-2); }
+  .gm-top b { font-size: 13.5px; font-weight: 600; }
+  .gm-back { width: 28px; height: 28px; min-height: 0; padding: 0; display: grid; place-items: center; background: transparent; box-shadow: none; color: var(--muted); }
+  .gm-back svg { width: 16px; height: 16px; transform: scaleX(-1); }
+  [dir="ltr"] .gm-back svg { transform: none; }
+  #gear-credit .act { min-height: 26px; padding: 0 10px; font-size: 12px; }
+  #credit-key-row .gm-h { flex-wrap: wrap; }
+  #credit-key-row.two .gm-t { flex-basis: 100%; }
+  #credit-key-row.two .gm-b { display: flex; flex-direction: column; }
+  .gm-usd { flex: none; display: flex; align-items: center; height: 26px; padding: 0 8px; border-radius: 6px; background: var(--sunk); box-shadow: inset 0 0 0 1px var(--line); color: var(--muted); font: 600 13px/1 var(--mono); }
+  .gm-usd input { width: 4ch; height: 100%; padding: 0; border: 0; background: transparent; color: var(--text); font: inherit; text-align: left; }
+  .gm-usd input:focus-visible { outline: none; }
+  .gm-usd:focus-within { box-shadow: 0 0 0 2px var(--blue); }
+  .gm-usd:has([aria-invalid="true"]) { box-shadow: inset 0 0 0 1px var(--red); }
+  #credit-cap-problem:empty { display: none; }
+  /* The thumb is 16px wide, so its middle travels from 8px to 8px before the end: the blue part and the numbers below follow it. */
+  .gm-range { --at: 0; --track: linear-gradient(to left, var(--blue) calc(8px + (100% - 16px) * var(--at)), var(--line-2) 0); appearance: none; -webkit-appearance: none; display: block; width: 100%; height: 22px; margin: 4px 0 0; padding: 0; background: transparent; cursor: pointer; }
+  [dir="ltr"] .gm-range { --track: linear-gradient(to right, var(--blue) calc(8px + (100% - 16px) * var(--at)), var(--line-2) 0); }
+  .gm-range::-webkit-slider-runnable-track { height: 4px; border-radius: 4px; background: var(--track); }
+  .gm-range::-moz-range-track { height: 4px; border-radius: 4px; background: var(--track); }
+  .gm-range::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; margin-top: -6px; border-radius: 50%; background: var(--blue); box-shadow: 0 0 0 2px var(--panel); }
+  .gm-range::-moz-range-thumb { width: 16px; height: 16px; border: 0; border-radius: 50%; background: var(--blue); box-shadow: 0 0 0 2px var(--panel); }
+  .gm-range:disabled { cursor: default; }
+  .gm-ticks { display: flex; justify-content: space-between; margin-bottom: 8px; font: 11px/1.2 var(--mono); color: var(--muted); }
+  .gm-ticks span { width: 16px; display: flex; justify-content: center; }
+  #credit-cap-row.dim { opacity: .55; }
+  .cr-list { margin: 3px 0 0; padding: 0; list-style: none; }
+  .cr-list li { display: flex; align-items: baseline; gap: 7px; padding: 2px 0; font-size: 12px; color: var(--text); }
+  .cr-list li > * { flex: none; }
+  .cr-list .cr-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cr-list .cr-most { color: var(--muted); }
+  .gm-meter { height: 4px; margin: 6px 0 5px; border-radius: 4px; background: var(--sunk); box-shadow: inset 0 0 0 1px var(--line); overflow: hidden; }
+  .gm-meter i { display: block; height: 100%; border-radius: 4px; background: var(--blue); }
+  .gm-meter.full i { background: var(--amber-solid); }
+  .gm-spent { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 8px; font-size: 12px; color: var(--text); font-variant-numeric: tabular-nums; }
+  .gm-note { position: sticky; bottom: 0; margin: 0; padding: 7px 12px; border-top: 1px solid var(--line-2); background: var(--blue-bg); color: var(--blue); font-size: 12px; }
+  .gm-note.bad { background: var(--red-bg); color: var(--red); }
+  /* A run on the Console credit: in the gear's panel, over a task's details, and one line on the Work tab while it lasts. */
+  .cr-run { font-size: 12.5px; line-height: 1.55; }
+  .cr-run + .cr-run { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+  .cr-run p { margin: 2px 0 0; color: var(--muted); text-wrap: pretty; overflow-wrap: anywhere; }
+  .cr-run .cr-head { display: flex; align-items: flex-start; gap: 8px; }
+  .cr-run .cr-head b { flex: 1; min-width: 0; font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
+  .cr-run.warn .cr-head b { color: var(--amber); } .cr-run.good .cr-head b { color: var(--green); }
+  .cr-run .act { min-height: 26px; padding: 0 10px; font-size: 12px; }
+  .cr-code { display: block; margin-top: 6px; padding: 5px 8px; border-radius: 6px; background: var(--sunk); font: 12px/1.5 var(--mono); direction: ltr; text-align: left; overflow-wrap: anywhere; white-space: pre-wrap; }
+  .cr-run details { margin-top: 6px; } .cr-run summary { cursor: pointer; color: var(--blue); font-size: 12px; }
+  .cr-run .cr-text { max-height: 220px; overflow: auto; }
+  .drawer-credit { flex: none; max-height: 50%; overflow: auto; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+  .drawer-credit:empty { display: none; }
+  .pausebar.creditbar { background: var(--blue-bg); color: var(--blue); }
   .gm-go { width: 100%; border-radius: 0 0 12px 12px; background: transparent; box-shadow: none; text-align: start; font: inherit; }
   .gm-go:active:not(:disabled) { transform: none; }
   .gm-go:focus-visible { outline-offset: -2px; }
   .gm-go .gm-t, .gm-go .gm-s { display: block; }
   .gm-go > .chev { color: var(--muted); }
   [dir="ltr"] .gm-go > .chev { transform: scaleX(-1); }
-  @media (max-width: 480px) { .gm-seg button { min-width: 38px; height: 30px; } .gm-fail .act { min-height: 32px; } }
+  @media (max-width: 480px) { .gm-seg button { height: 30px; } .gm-fail .act { min-height: 32px; } }
   /* The pause, said on the Work tab too: over "Ready now", also when nothing is ready. */
   .pausebar { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 3px 10px; border-top: 1px solid var(--line); background: var(--amber-bg); color: var(--amber); font-size: 12.5px; }
   .pausebar svg { width: 14px; height: 14px; }
@@ -1133,7 +1210,7 @@
     <div class="brand"><b id="brand-name"></b><span id="brand-project"></span></div>
     <div class="statusrow" role="status" data-i18n-aria-label="status.aria"><button type="button" class="verdict ok" id="verdict" data-jump="health"></button><span class="live" id="live" role="img" aria-live="off"><i class="ld"></i><span class="ll" data-i18n="live.label"></span><span class="num" id="live-clock"></span></span><span class="spill where" id="sp-where" role="img" data-where="idle"><span class="wseg w-local"><svg viewBox="0 0 24 24" aria-hidden="true"><path id="w-local-path" d="M8.286 7.008c-3.216 0 -4.286 3.23 -4.286 5.92c0 3.229 2.143 8.072 4.286 8.072c1.165 -.05 1.799 -.538 3.214 -.538c1.406 0 1.607 .538 3.214 .538s4.286 -3.229 4.286 -5.381c-.03 -.011 -2.649 -.434 -2.679 -3.23c-.02 -2.335 2.589 -3.179 2.679 -3.228c-1.096 -1.606 -3.162 -2.113 -3.75 -2.153c-1.535 -.12 -3.032 1.077 -3.75 1.077c-.729 0 -2.036 -1.077 -3.214 -1.077z M12 4a2 2 0 0 0 2 -2a2 2 0 0 0 -2 2"/></svg></span><span class="wseg w-model"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg></span><span class="wnet off" id="w-net"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="arc" d="M2 8.82a15 15 0 0 1 20 0"/><path d="M5 12.859a10 10 0 0 1 14 0"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/><path d="M12 20h.01"/></svg></span></span></div>
     <!-- At the end of the row: the gear with its menu of settings and, last (far left in Arabic), the language switch. -->
-    <span class="rowicons"><button id="gear" class="ibtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="gear-menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg><i class="gmark" id="gear-mark" hidden></i></button><div class="gearm" id="gear-menu" role="dialog" tabindex="-1" data-i18n-aria-label="gear" hidden><div id="gear-project"><h3 data-i18n="gear.project"></h3><div class="gm-row" id="set-parallel-row"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10"/><path d="M4 12h16"/><path d="M4 18h8"/></svg><div class="gm-b"><div class="gm-h"><label class="gm-t" for="set-parallel" data-i18n="gear.parallel"></label><button type="button" class="sw" id="set-parallel" role="switch" aria-checked="false" aria-describedby="set-parallel-sub"></button></div><div class="gm-n" id="set-agents-box"><span id="set-agents-label" data-i18n="gear.agents"></span><span class="gm-seg" role="group" aria-labelledby="set-agents-label"><button type="button" data-agents="2" aria-pressed="false">2</button><button type="button" data-agents="3" aria-pressed="false">3</button><button type="button" data-agents="4" aria-pressed="false">4</button></span></div><p class="gm-s" id="set-parallel-sub"></p><p class="gm-s gm-warn" id="gear-problem" data-i18n="gear.problem" hidden></p><div class="gm-fail" id="fail-work" role="alert" hidden><span></span><button type="button" class="act" data-retry="work" data-i18n="gear.retry"></button></div></div></div><div class="gm-row" id="set-pause-row"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/></svg><div class="gm-b"><div class="gm-h"><label class="gm-t" for="set-pause" data-i18n="gear.pause"></label><button type="button" class="sw" id="set-pause" role="switch" aria-checked="false" aria-describedby="set-pause-sub"></button></div><p class="gm-s" id="set-pause-sub"></p><div class="gm-fail" id="fail-pause" role="alert" hidden><span></span><button type="button" class="act" data-retry="pause" data-i18n="gear.retry"></button></div></div></div></div><div class="gm-sec"><h3 data-i18n="gear.browser"></h3><div class="gm-row" hidden id="notify-row"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/></svg><div class="gm-b"><div class="gm-h"><label class="gm-t" for="notify" data-i18n="gear.notify"></label><button type="button" class="sw" id="notify" role="switch" aria-checked="false" aria-describedby="notify-sub"></button></div><p class="gm-s" id="notify-sub"></p></div></div><div class="gm-row" id="sound-row"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/></svg><div class="gm-b"><div class="gm-h"><label class="gm-t" for="sound" data-i18n="gear.sound"></label><button type="button" class="sw" id="sound" role="switch" aria-checked="false" aria-describedby="sound-sub"></button></div><p class="gm-s" id="sound-sub"></p></div></div></div><div class="gm-sec"><button type="button" class="gm-row gm-go" id="report-open" aria-haspopup="dialog" aria-controls="report-drawer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M12 7v4"/><path d="M12 14h.01"/></svg><span class="gm-b"><span class="gm-t" data-i18n="gear.report"></span><span class="gm-s" data-i18n="gear.reportSub"></span></span><svg viewBox="0 0 24 24" class="chev" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button></div></div><span class="langsw" id="langsw" role="group" data-i18n-aria-label="lang.switch"></span></span>
+    <span class="rowicons"><button id="gear" class="ibtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="gear-menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg><i class="gmark" id="gear-mark" hidden></i></button><div class="gearm" id="gear-menu" role="dialog" tabindex="-1" data-i18n-aria-label="gear" hidden><div id="gear-main"><div id="gear-project"><h3 data-i18n="gear.project"></h3><div class="gm-row" id="set-parallel-row"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10"/><path d="M4 12h16"/><path d="M4 18h8"/></svg><div class="gm-b"><div class="gm-h"><label class="gm-t" for="set-parallel" data-i18n="gear.parallel"></label><button type="button" class="sw" id="set-parallel" role="switch" aria-checked="false" aria-describedby="set-parallel-sub"></button></div><div class="gm-n" id="set-agents-box"><span id="set-agents-label" data-i18n="gear.agents"></span><span class="gm-seg" role="group" aria-labelledby="set-agents-label"><button type="button" data-agents="2" aria-pressed="false">2</button><button type="button" data-agents="3" aria-pressed="false">3</button><button type="button" data-agents="4" aria-pressed="false">4</button><button type="button" data-agents="5" aria-pressed="false">5</button><button type="button" data-agents="6" aria-pressed="false">6</button><button type="button" data-agents="8" aria-pressed="false">8</button></span></div><p class="gm-s" id="set-agents-cost" data-i18n="gear.agentsCost" hidden></p><p class="gm-s" id="set-parallel-sub"></p><p class="gm-s gm-warn" id="gear-problem" data-i18n="gear.problem" hidden></p><div class="gm-fail" id="fail-work" role="alert" hidden><span></span><button type="button" class="act" data-retry="work" data-i18n="gear.retry"></button></div></div></div><div class="gm-row" id="set-pause-row"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/></svg><div class="gm-b"><div class="gm-h"><label class="gm-t" for="set-pause" data-i18n="gear.pause"></label><button type="button" class="sw" id="set-pause" role="switch" aria-checked="false" aria-describedby="set-pause-sub"></button></div><p class="gm-s" id="set-pause-sub"></p><div class="gm-fail" id="fail-pause" role="alert" hidden><span></span><button type="button" class="act" data-retry="pause" data-i18n="gear.retry"></button></div></div></div></div><button type="button" class="gm-row gm-go" id="credit-open" aria-controls="gear-credit" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect width="20" height="14" x="2" y="5" rx="2"/><path d="M2 10h20"/></svg><span class="gm-b"><span class="gm-t" data-i18n="credit.title"></span><span class="gm-s" id="credit-line"></span></span><svg viewBox="0 0 24 24" class="chev" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button><div class="gm-sec"><h3 data-i18n="gear.browser"></h3><div class="gm-row" hidden id="notify-row"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/></svg><div class="gm-b"><div class="gm-h"><label class="gm-t" for="notify" data-i18n="gear.notify"></label><button type="button" class="sw" id="notify" role="switch" aria-checked="false" aria-describedby="notify-sub"></button></div><p class="gm-s" id="notify-sub"></p></div></div><div class="gm-row" id="sound-row"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/></svg><div class="gm-b"><div class="gm-h"><label class="gm-t" for="sound" data-i18n="gear.sound"></label><button type="button" class="sw" id="sound" role="switch" aria-checked="false" aria-describedby="sound-sub"></button></div><p class="gm-s" id="sound-sub"></p></div></div></div><div class="gm-sec"><button type="button" class="gm-row gm-go" id="report-open" aria-haspopup="dialog" aria-controls="report-drawer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M12 7v4"/><path d="M12 14h.01"/></svg><span class="gm-b"><span class="gm-t" data-i18n="gear.report"></span><span class="gm-s" data-i18n="gear.reportSub"></span></span><svg viewBox="0 0 24 24" class="chev" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button></div></div><div id="gear-credit" hidden><div class="gm-top"><button type="button" class="gm-back" id="credit-back" data-i18n-aria-label="credit.back"><svg viewBox="0 0 24 24" class="chev" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button><b data-i18n="credit.title"></b></div><div class="gm-row" id="credit-switch-row"><svg viewBox="0 0 24 24" aria-hidden="true"><rect width="20" height="14" x="2" y="5" rx="2"/><path d="M2 10h20"/></svg><div class="gm-b"><div class="gm-h"><label class="gm-t" for="credit-switch" data-i18n="credit.switch"></label><button type="button" class="sw" id="credit-switch" role="switch" aria-checked="false" aria-describedby="credit-switch-sub"></button></div><p class="gm-s" id="credit-switch-sub"></p><p class="gm-s gm-warn" id="credit-no-claude" data-i18n="credit.noClaude" hidden></p></div></div><div class="gm-row" id="credit-key-row"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"/><path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/></svg><div class="gm-b"><div class="gm-h"><span class="gm-t" data-i18n="credit.key"></span><button type="button" class="act" id="credit-add"></button><button type="button" class="act no" id="credit-delete" data-i18n="credit.keyDelete"></button></div><p class="gm-s" id="credit-key-sub"></p><p class="gm-s" id="credit-advice" data-i18n="credit.advice"></p></div></div><div class="gm-row" id="credit-cap-row"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg><div class="gm-b"><div class="gm-h"><span class="gm-t" id="credit-cap-label" data-i18n="credit.cap"></span><button type="button" class="act" id="credit-cap-save" data-i18n="credit.capSave" hidden></button><span class="gm-usd" dir="ltr"><span aria-hidden="true">$</span><input type="text" id="credit-cap-field" inputmode="numeric" maxlength="6" autocomplete="off" spellcheck="false" data-i18n-aria-label="credit.capField" aria-describedby="credit-cap-problem"></span></div><p class="gm-s gm-bad" id="credit-cap-problem" role="status"></p><input type="range" class="gm-range" id="credit-cap-slider" min="0" max="100" step="5" aria-labelledby="credit-cap-label"><div class="gm-ticks" aria-hidden="true"><span>0</span><span>50</span><span>100</span></div><div id="credit-sums"><div class="gm-meter" id="credit-meter"><i></i></div><div class="gm-spent"><span id="credit-spent"></span><span id="credit-left"></span></div><p class="gm-s gm-warn" id="credit-full" hidden></p><p class="gm-s" id="credit-estimate" data-i18n="credit.estimate"></p></div></div></div><div class="gm-row" id="credit-runs-row"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8"/></svg><div class="gm-b"><div class="gm-h"><span class="gm-t" id="credit-runs-title"></span><button type="button" class="act" id="credit-again" data-i18n="credit.again"></button><button type="button" class="act no" id="credit-stop-all"></button></div><ul class="cr-list" id="credit-runs"></ul><p class="gm-s" id="credit-why"></p><p class="gm-s" id="credit-results"></p><div id="credit-command"></div></div></div><p class="gm-note" id="credit-note" role="status" hidden></p></div></div><span class="langsw" id="langsw" role="group" data-i18n-aria-label="lang.switch"></span></span>
   </div>
   <div class="hrow meta">
     <nav class="tabs" id="tabs" data-i18n-aria-label="tabs.aria"><button type="button" data-go="now"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg><span data-i18n="tab.now"></span></button><button type="button" data-go="feed"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11a9 9 0 0 1 9 9"/><path d="M4 4a16 16 0 0 1 16 16"/><circle cx="5" cy="19" r="1"/></svg><span data-i18n="tab.feed"></span></button><button type="button" data-go="team"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></svg><span data-i18n="tab.team"></span></button></nav>
@@ -1148,7 +1225,7 @@
 <main class="page">
   <!-- Work: the health strip with the alerts under it, then the live operations and the gates; deploys, the latest changes and the day beside them on a wide window. -->
   <div class="view" data-view="now">
-    <section class="panel ox health" id="health" tabindex="-1" data-i18n-aria-label="ops.aria"><div class="hcells" id="hcells"></div><div class="alerts" id="alerts" role="list"></div><div class="pausebar" id="pausebar" role="status" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/></svg><span data-i18n="pause.line"></span><button type="button" class="act" id="pause-resume" data-i18n="pause.resume"></button></div><div id="sched" hidden></div></section>
+    <section class="panel ox health" id="health" tabindex="-1" data-i18n-aria-label="ops.aria"><div class="hcells" id="hcells"></div><div class="alerts" id="alerts" role="list"></div><div class="pausebar creditbar" id="creditbar" role="status" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"/><path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/></svg><span id="creditbar-text"></span><button type="button" class="act no" id="creditbar-stop" data-i18n="credit.stopAll"></button></div><div class="pausebar" id="pausebar" role="status" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/></svg><span data-i18n="pause.line"></span><button type="button" class="act" id="pause-resume" data-i18n="pause.resume"></button></div><div id="sched" hidden></div></section>
     <div class="col" id="dc1">
       <section class="panel ox since" id="since-sec" hidden><div class="ph rem-h"><button type="button" class="rem-fold" id="since-toggle" aria-expanded="false" aria-controls="since-list" data-i18n-title="since.toggle"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg><span id="since-title"></span></h2><span class="cnt" id="since-cnt"></span><span class="since-bad" id="since-bad" hidden></span></button><span class="since-at" id="since-at"></span><button type="button" class="since-read" id="since-read" data-i18n="since.read" data-i18n-title="since.readTip"></button><button type="button" class="rem-fold rem-chev-btn" id="since-chev" tabindex="-1" aria-hidden="true"><svg viewBox="0 0 24 24" class="rem-chev"><path d="m6 9 6 6 6-6"/></svg></button></div><div class="list since-list" id="since-list"></div></section>
       <section class="panel ox" id="now-sec" tabindex="-1"><div class="ph"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8"/></svg><span data-i18n="ops.title"></span></h2><span class="cnt" id="ops-cnt"></span><span class="phsub" id="now-sub"></span><span class="mlegend tail" id="model-legend" role="list"></span></div><div class="list" id="now"></div></section>
@@ -1187,6 +1264,7 @@
     <button type="button" class="x" id="drawer-close" data-i18n-aria-label="close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
   </div>
   <div class="drawer-acts" id="drawer-acts"></div>
+  <div class="drawer-credit" id="drawer-credit"></div>
   <div class="drawer-body" id="drawer-body"></div>
 </aside>
 
@@ -1307,6 +1385,7 @@ const ICON = {
   alert: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
   circleStop: '<circle cx="12" cy="12" r="10"/><rect x="9" y="9" width="6" height="6" rx="1"/>',
   clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+  key: '<path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"/><path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/>',
   hourglass: '<path d="M5 22h14"/><path d="M5 2h14"/><path d="M17 22v-4.172a2 2 0 0 0-.586-1.414L12 12l-4.414 4.414A2 2 0 0 0 7 17.828V22"/><path d="M7 2v4.172a2 2 0 0 0 .586 1.414L12 12l4.414-4.414A2 2 0 0 0 17 6.172V2"/>',
   timer: '<line x1="10" x2="14" y1="2" y2="2"/><line x1="12" x2="15" y1="14" y2="11"/><circle cx="12" cy="14" r="8"/>',
   hash: '<line x1="4" x2="20" y1="9" y2="9"/><line x1="4" x2="20" y1="15" y2="15"/><line x1="10" x2="8" y1="3" y2="21"/><line x1="16" x2="14" y1="3" y2="21"/>',
@@ -1469,6 +1548,31 @@ const withWishes = (work, wishes) => {
   return shown;
 };
 const agentLimit = (work) => (work.parallel ? work.agents : 1);
+// Work on Console credit (lib/credit-service.js). What the gear's row says of it, the most urgent first; '' = nothing is known yet.
+const isCreditFull = (credit) => credit.leftUsd + (credit.reservedUsd || 0) < credit.minReserveUsd;
+const creditLine = (credit) => {
+  if (!credit) return '';
+  if (credit.problem) return 'broken';
+  if (credit.runs.some((run) => run.phase !== 'ended')) return 'running';
+  if (!credit.enabled) return credit.key.saved ? 'offKey' : 'off';
+  if (credit.key.refused) return 'refused';
+  if (!credit.key.saved && credit.key.mode !== 'typed') return 'noKey';
+  if (!credit.capUsd) return 'zero';
+  if (!credit.isReady) return 'yes';
+  if (credit.claude === false) return 'noClaude';
+  return isCreditFull(credit) ? 'cap' : 'on';
+};
+// Why no task starts on the credit now, as a key of credit.waits; '' when another line says it already.
+const creditWait = (credit) => {
+  if (credit.waiting) return 'typed';
+  if (!credit.capUsd) return '';
+  if (!credit.isReady) return credit.stopped ? '' : 'yes';
+  if (credit.isPaused) return 'paused';
+  if (credit.results + credit.runs.filter((run) => run.phase !== 'ended').length >= credit.maxResults) return 'review';
+  if (credit.claude === false || isCreditFull(credit)) return '';
+  if (credit.fitting === null) return 'looking';
+  return credit.fitting ? 'soon' : credit.unlabelled ? 'label' : 'none';
+};
 /* gear-logic:end */
 const notifyOn = () => notifyWish && notifyPermission() === 'granted';
 const setSwitch = (id, on) => { $(id).setAttribute('aria-checked', String(on)); $(`${id}-row`).classList.toggle('on', on); };
@@ -1837,6 +1941,7 @@ const NOTE_MAX = 2000; // the server's limit
 const noteDrafts = new Map();
 const noteSending = new Set();
 const sentNotes = new Map(); // target -> { comment, createdAt }: a note this page just sent, shown before the state has it
+let newAnswers = new Set(); // the decisions with an answer the owner has not read
 let notesByTarget = new Map(); // target -> the newest note sent alone (state.notes)
 const lastNote = (target) => {
   const fromState = notesByTarget.get(target);
@@ -1844,9 +1949,21 @@ const lastNote = (target) => {
   if (!local) return fromState || null;
   return fromState && String(fromState.createdAt) >= String(local.createdAt) ? fromState : local;
 };
-const noteSentLine = (target) => {
+const readNow = new Map(); // target -> stamp of an answer read on this page, shown before the state has it
+const openAnswers = new Set(); // stamps of the long answers shown in full
+const isAnswerNew = (n) => Boolean(n && n.isNew) && readNow.get(n.target) !== n.stamp;
+// The last note sent alone and the coordinator's answer to it (state.notes). Both are text from outside this page: escaped, never
+// formatted. In a card a long answer is cut and "Full answer" opens it (fitAnswers shows that button); the details show all of it.
+const answerBlock = (target, inDrawer = false) => {
   const n = lastNote(target);
-  return n && n.comment ? `<div class="nsent">${ico('checkCheck')}<span>${tx('note.sent')}</span><q dir="auto" title="${esc(n.comment)}">${esc(n.comment)}</q>${agoC(n.createdAt)}</div>` : '';
+  if (!n || !n.comment) return '';
+  const question = `<div class="qa-q">${ico('msg')}<q dir="auto">${esc(n.comment)}</q>${agoC(n.createdAt)}</div>`;
+  if (!n.answer) return `<div class="qa">${question}<div class="qa-wait">${ico('clock')}<span>${tx('answer.waiting')}</span></div></div>`;
+  const isNew = isAnswerNew(n), isOpen = openAnswers.has(n.stamp);
+  const more = inDrawer ? '' : `<button type="button" class="more-link" data-answer-more="${esc(n.stamp)}" aria-expanded="${isOpen}"${isOpen ? '' : ' hidden'}>${isOpen ? tx('answer.less') : tx('answer.more')}</button>`;
+  const read = isNew ? `<button type="button" class="act" data-read-answer="${esc(n.stamp)}" data-target="${esc(target)}">${tx('since.read')}</button>` : '';
+  return `<div class="qa${isNew ? ' new' : ''}">${question}<div class="qa-a"><div class="qa-h">${ico('cornerUpLeft')}<span>${tx('answer.by')}</span>${isNew ? `<span class="pill">${tx('answer.new')}</span>` : ''}${agoC(n.answeredAt)}</div>`
+    + `<div class="qa-t${inDrawer || isOpen ? '' : ' cut'}" dir="auto">${esc(n.answer)}</div><div class="qa-f">${more}${read}</div></div></div>`;
 };
 const noteBox = (target) => {
   const draft = noteDrafts.get(target) || '';
@@ -1937,6 +2054,33 @@ document.addEventListener('input', (e) => {
   fitNote(e.target);
   syncNoteBar(e.target);
 });
+// "Full answer" only where the text is really cut; measured, so not while the panel is closed.
+const fitAnswers = () => document.querySelectorAll('.qa-t.cut').forEach((el) => { if (el.clientHeight) el.parentElement.querySelector('[data-answer-more]').hidden = el.scrollHeight <= el.clientHeight + 1; });
+// "Read": a click like the others for the server (token, origin), but it asks nothing of the coordinator. It shows at once and is taken back when it fails.
+const readAnswer = async (target, fp) => {
+  const redraw = () => { if (rawState) render(rawState); };
+  readNow.set(target, fp);
+  openAnswers.delete(fp);
+  redraw();
+  let error = '';
+  try {
+    const res = await postAction({ type: 'read_answer', target, fp });
+    if (!res.ok) error = errText((await res.json().catch(() => ({}))).error, res.status);
+  } catch { error = tx('send.noServer'); }
+  if (error) { if (readNow.get(target) === fp) readNow.delete(target); showToast(tx('send.fail', { error })); redraw(); }
+  tick(true);
+};
+document.addEventListener('click', (e) => {
+  const read = e.target.closest('[data-read-answer]');
+  if (read) { readAnswer(read.dataset.target, read.dataset.readAnswer); return; }
+  const more = e.target.closest('[data-answer-more]');
+  if (!more) return;
+  const isOpen = !openAnswers.has(more.dataset.answerMore);
+  if (isOpen) openAnswers.add(more.dataset.answerMore); else openAnswers.delete(more.dataset.answerMore);
+  more.closest('.qa-a').querySelector('.qa-t').classList.toggle('cut', !isOpen);
+  more.textContent = isOpen ? tx('answer.less') : tx('answer.more');
+  more.setAttribute('aria-expanded', String(isOpen));
+});
 const touchScreen = () => matchMedia('(pointer: coarse)').matches;
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229 || !e.target.matches?.('textarea.dnote') || touchScreen()) return;
@@ -2025,7 +2169,7 @@ const postAction = async (body) => {
     return res;
   } finally { clearTimeout(timer); }
 };
-// A note sent alone: a "note" request. The card stays open and keeps its buttons; only the green "note sent" line is new.
+// A note sent alone: a "note" request. The card stays open and keeps its buttons; the note shows on it, waiting for its answer.
 // Sent from the inbox panel, a note that arrived closes the panel just like an option click does (setDock(null)); a failed one leaves it open with its text.
 const sendNote = async (target, inDock = false) => {
   const comment = String(noteDrafts.get(target) || '').trim();
@@ -2356,6 +2500,7 @@ const drawerButtons = (id) => {
 
 const renderDrawerActions = () => {
   if (!drawerId) return;
+  renderDrawerCredit();
   // An older item that used to have this id (opened from an old news line): read-only.
   if (drawerHistoric) { setHtml('drawer-acts', `<span class="sub">${tx('drawer.historic')}</span>`); return; }
   const html = drawerButtons(drawerId);
@@ -2364,6 +2509,7 @@ const renderDrawerActions = () => {
   const picked = asked && asked.type === 'decide' && asked.note ? `<span class="sub">${esc(tx('decision.picked', { choice: isolated(asked.note) }))}</span>` : '';
   setHtml('drawer-acts', html + picked + (status ? `<span class="sub">${status}</span>` : '') + answerLine(drawerId));
   markDrawerPick();
+  if ($('drawer-qa')) setHtml('drawer-qa', answerBlock(drawerId, true));
 };
 
 const statusAr = (it) => it.kind === 'task' ? (TASK_STATUS_AR[it.status] || it.status || '')
@@ -2375,7 +2521,7 @@ const renderDrawerBody = (it) => {
   const kindAr = it.isQuestion ? tx('chip.question') : tx('kind')[it.kind] || '';
   $('drawer-meta').innerHTML = `${kindAr} · <span class="en">${esc(it.id)}</span> · ${esc(it.historic ? tx('drawer.old') : statusAr(it))}${it.archived ? ` · ${tx('drawer.archived')}` : ''}`;
   $('drawer-title').innerHTML = ownText(it.title || it.id);
-  let html = '';
+  let html = it.kind === 'decision' ? '<div id="drawer-qa"></div>' : ''; // filled by renderDrawerActions, on every new state
   const ex = it.explain;
   if (ex && (ex.summary || ex.options.length || ex.recommendation)) {
     html += `<div class="explain">${section(tx('sec.summary'), ex.summary ? md(ex.summary) : '')}${ex.options.length ? `<h4>${tx('sec.options')}</h4>${ex.options.map((o) => `<div class="opt"><b>${ownText(o.label)}</b>${md(o.effect)}</div>`).join('')}` : ''}${ex.recommendation ? `<div class="rec"><b>${tx('sec.recommend')}</b> ${md(ex.recommendation)}</div>` : ''}</div>`;
@@ -2514,7 +2660,7 @@ document.addEventListener('click', (e) => {
   // "Details and recommendation" in a decision row: a real button for the same thing a click on the row does.
   const more = e.target.closest('[data-open-item]')?.closest('.row[data-item]');
   if (more) { openItemRow(more); return; }
-  if (e.target.closest('button, a, summary, input, textarea, .cmd, .notebar, .nhint, .nsent')) return;
+  if (e.target.closest('button, a, summary, input, textarea, .cmd, .notebar, .nhint, .qa')) return;
   const row = e.target.closest('.row[data-item]');
   if (row) openItemRow(row);
 });
@@ -2797,7 +2943,16 @@ const showToast = (text) => {
   el.textContent = text; el.hidden = false;
   clearTimeout(toastTimer); toastTimer = setTimeout(() => { el.hidden = true; }, 6000);
 };
+// Which tasks are on Console credit, and which results wait: a change of it changes «Ready now», which is asked for less often.
+let creditWork = '';
+const followCreditWork = (s) => {
+  const now = JSON.stringify([(s.workers || []).filter((w) => w.credit && w.active).map((w) => w.taskId), (s.remaining?.rows || []).filter((row) => row.group === 'review').map((row) => row.id)]);
+  if (now === creditWork) return;
+  creditWork = now;
+  loadSched();
+};
 const renderState = (s) => {
+  followCreditWork(s);
   const ae = document.activeElement;
   const keepFocus = ae?.matches?.('textarea.answer, textarea.dnote') ? { cls: ae.classList.contains('dnote') ? 'dnote' : 'answer', target: ae.dataset.target, inDrawer: !!ae.closest('#drawer'), start: ae.selectionStart, end: ae.selectionEnd } : null;
   requestsByTarget = new Map();
@@ -2805,6 +2960,8 @@ const renderState = (s) => {
   for (const r of s.requests || []) if (!requestsByTarget.has(r.target)) requestsByTarget.set(r.target, r);
   clearAnsweredErrors();
   notesByTarget = new Map((s.notes || []).map((n) => [n.target, n]));
+  // an option taken on the card clears the mark too: here before the server has said so
+  newAnswers = new Set([...notesByTarget.keys()].filter((id) => isAnswerNew(lastNote(id)) && !(requestsByTarget.get(id)?.optimistic && requestsByTarget.get(id).type === 'decide')));
   const byStatus = (st) => s.tasks.filter((t) => t.status === st);
   const recent = (a) => a.sort((x, y) => (y.updated_date || y.created_date || '').localeCompare(x.updated_date || x.created_date || ''));
   liveTaskIds = new Set(s.workers.filter((w) => w.active && w.role === 'executor' && w.taskId).flatMap((w) => [w.taskId.toUpperCase(), ...(w.alsoTasks || [])]));
@@ -2918,8 +3075,16 @@ const renderState = (s) => {
     <span class="dot" style="background:var(--red)"></span>
     <div class="grow"><div class="title">${ownText(d.title)}</div><div class="sub"><span class="en">${esc(d.id)}</span> · ${agoI(d.date || d.created_date)}${d.options?.length ? ` · <button type="button" class="more-link" data-open-item>${tx('decision.more')}</button>` : ''}${d.deferred ? ` · ${tx('deferred.m')}` : reqStatus(d.id)}</div></div>
     ${d.deferred ? actButton(tx('btn.restore'), 'undefer_decision', d.id) : (d.options || []).length >= 2 ? `<div class="opts" role="group" aria-label="${tx('decision.optionsAria')}">${decisionButtons(d.id, d.options, d.combinable)}${actButton(tx('btn.defer'), 'defer_decision', d.id)}</div>` : decisionButtons(d.id, d.options, d.combinable) + actButton(tx('btn.defer'), 'defer_decision', d.id)}
-    ${d.deferred ? '' : noteSentLine(d.id) + noteBox(d.id)}
+    ${answerBlock(d.id)}${d.deferred ? '' : noteBox(d.id)}
   </div>`;
+  // closed before its answer was read: no buttons and not counted, gone with "Read"
+  const closedRow = (d) => `<div class="row" data-item="${esc(d.id)}" tabindex="0" data-key="${esc('inbox:closed:' + d.id)}">
+    <span class="dot"></span>
+    <div class="grow"><div class="title">${ownText(d.title)}</div><div class="sub"><span class="en">${esc(d.id)}</span> · ${tx('answer.closed')}</div></div>
+    ${answerBlock(d.id)}
+  </div>`;
+  const isAnswered = (d) => newAnswers.has(d.id);
+  const answeredRows = s.decisions.filter(isAnswered).map((d) => (openDecisions.includes(d) || deferredDecisions.includes(d) ? decisionRow(d) : closedRow(d)));
   // quiet tags on a manual step: its task is finished (a hint for the coordinator: merge, deploy and the live check can still need the owner), or it has been open for 7 days (the coordinator should sweep it); both are hints, the card still shows and counts
   const STEP_OLD_MS = 7 * 24 * 3600 * 1000;
   const stepTags = (u) => `${u.taskDone ? ` · <span class="req stale">${tx('ua.taskDone')}</span>` : ''}${Date.now() - Date.parse(u.createdAt || 0) >= STEP_OLD_MS ? ` · <span class="req stale">${tx('ua.old')}</span>` : ''}`;
@@ -2932,7 +3097,7 @@ const renderState = (s) => {
       ${answerLine(u.id)}${u.isQuestion ? questionBox(u) : ''}</div>
     <div class="acts">${u.isQuestion ? '' : actButton(tx('btn.done'), 'user_done', u.id, null, 'ok')}${stepButtons(u)}${actButton(tx('btn.defer'), 'defer_user_action', u.id)}</div>
   </div>`;
-  const inbox = [...toTriage.map(triageRow), ...openDecisions.map(decisionRow), ...questions.map(userRow)];
+  const inbox = [...answeredRows, ...toTriage.map(triageRow), ...openDecisions.filter((d) => !isAnswered(d)).map(decisionRow), ...questions.map(userRow)];
   const waitingCard = (kind) => (card) => ({ id: card.id, title: String(card.title || card.id), kind, at: card.date || card.created_date || card.createdAt || card.updated_date || '' });
   waitingNow = [...toTriage.map(waitingCard('task')), ...openDecisions.map(waitingCard('decision')), ...userActions.map(waitingCard('step'))];
   if (notifyAllowed !== (s.notifications !== false)) { notifyAllowed = s.notifications !== false; renderBrowserSettings(); }
@@ -2978,7 +3143,7 @@ const renderState = (s) => {
   setHtml('ideas', (suggestions.length ? suggestions.map(suggestionRow).join('') : `<div class="empty">${tx('ideas.empty')}</div>`) + laterHtml);
   // One combined deferred section (deferred decisions + deferred manual steps) at the bottom of the panel; rows carry their own type chip.
   const laterRow = (item, label, cls, restore) => `<div class="row later-row" data-item="${esc(item.id)}" tabindex="0" data-key="${esc('inbox:later:' + item.id)}"><span class="rtag ${cls}">${label}</span><div class="grow title"${lineDir(item.title)}>${esc(item.title)}</div>${actButton(tx('btn.restore'), restore, item.id)}</div>`;
-  const laterRows = [...deferredTasks.map((t) => laterRow(t, tx('chip.task'), 't-task', 'undefer_task')), ...deferredDecisions.map((d) => laterRow(d, tx('chip.decision'), 't-dec', 'undefer_decision')), ...deferredUserActions.map((u) => laterRow(u, tx(u.isQuestion ? 'chip.question' : 'chip.step'), 't-step', 'undefer_user_action'))];
+  const laterRows = [...deferredTasks.map((t) => laterRow(t, tx('chip.task'), 't-task', 'undefer_task')), ...deferredDecisions.filter((d) => !isAnswered(d)).map((d) => laterRow(d, tx('chip.decision'), 't-dec', 'undefer_decision')), ...deferredUserActions.map((u) => laterRow(u, tx(u.isQuestion ? 'chip.question' : 'chip.step'), 't-step', 'undefer_user_action'))];
   // "in progress": the owner already answered these and the coordinator picked the answer up. Shown apart, collapsed, never counted as
   // waiting. Each row keeps its request line (and the "old, check it" tag when it was picked long ago).
   // "waiting for the coordinator": the owner's clicks that arrived and that the coordinator has not closed yet. Built from the requests
@@ -3002,7 +3167,7 @@ const renderState = (s) => {
   for (const [zone, draw] of [['machine', () => renderMachine(s.machine)], ['feed', () => renderFeed(s.feed || [])], ['now', () => renderNow(s)]]) {
     try { draw(); } catch (error) { console.error(`monitor: drawing "${zone}" failed`, error); }
   }
-  renderLayout(s, { decisions: inbox.length, steps: steps.length });
+  renderLayout(s, { decisions: toTriage.length + openDecisions.length + questions.length, steps: steps.length });
 
   // Full text on hover wherever the two-line clamp cuts a secondary line (titles wrap and are never cut).
   document.querySelectorAll('.sub').forEach((el) => { if (!el.closest('#waitbox, #all-tasks, #tests')) el.title = el.textContent.trim(); });
@@ -3027,6 +3192,7 @@ const renderState = (s) => {
     if (ta && !ta.disabled) { ta.focus(); try { ta.setSelectionRange(keepFocus.start, keepFocus.end); } catch {} }
   }
   fitNotes();
+  fitAnswers();
 };
 
 // ---- The operations console (Work tab): a health strip with the alerts under it, then the live operations table, the gates
@@ -3313,7 +3479,7 @@ const alsoRow = (r, a) => {
   const p = source(Date.now());
   return `<div class="row ox-tr ox-sub${stallClass(a)}" data-item="${esc(r.id)}" tabindex="0" data-key="${esc(`also:${r.id}:${a.id}`)}" title="${esc(`${verb} ${r.id}${a.note ? ` · ${a.note}` : ''}`)}">
     ${stIcon('run', WORKER_STATUS.working)}<span class="ox-c-id en"></span>
-    <span class="ox-t"${lineDir(a.note || verb)}>${alsoTasksChip(a)}${esc(a.note || verb)}${stallBadge(a.stall)}</span>
+    <span class="ox-t"${lineDir(a.note || verb)}>${creditMark(a)}${alsoTasksChip(a)}${esc(a.note || verb)}${stallBadge(a.stall)}</span>
     <span class="ox-stage">${pctCell(key, p, verb)}<span class="ox-bars">${barCell(p, 'run')}<span class="sl" dir="auto"${stageTip(a, p.step || verb)}>${esc(p.step || verb)}</span></span></span>
     <span class="ox-who">${modelDot(a.model) || hostDot(a.host) || DASH}</span><span class="ox-end">${elapsedCell(a.startedAt, agentUsual(a, lastState?.timing, gates, a.sideOf ? 'side' : 'task'))}</span>
   </div>`;
@@ -3322,6 +3488,8 @@ const alsoRow = (r, a) => {
 const alsoTasksChip = (a) => (a?.alsoTasks?.length ? `<span class="ox-wo ox-also" role="img" aria-label="${esc(tx('pipe.alsoTasksTip', { ids: a.alsoTasks.join(' + ') }))}" title="${esc(tx('pipe.alsoTasksTip', { ids: a.alsoTasks.join(' + ') }))}"><span class="en l">+ ${esc(a.alsoTasks.join(' + '))}</span><span class="en n">+${a.alsoTasks.length}</span></span>` : '');
 // The task a waiting row waits on, right after its id (so a long title never hides it); the tooltip says it goes back to its step.
 const waitingOnChip = (r) => (rowStatusKind(r) === 'dep' ? `<span class="ox-wo" title="${esc(tx('pipe.waitingOnTip', { id: waitingIds(r) }))}">${ico('hourglass')}${esc(tx('pipe.waitingOn', { id: waitingIds(r) }))}</span>` : '');
+// A run on the owner's Console credit (lib/credit-claims.js), said on its row: it is not an agent of the plan.
+const creditMark = (a) => (a?.credit ? `<span class="cr-mark" role="img" title="${esc(tx('credit.mark'))}" aria-label="${esc(tx('credit.mark'))}">${ico('key')}API</span>` : '');
 const opsRow = (r) => {
   // the last step of a task with no branch is "Done": until it is closed the row says it waits for that
   const labels = !r.local ? STEPS : r.state === 'done' ? STEPS_LOCAL : [...STEPS_LOCAL.slice(0, -1), tx('pipe.localClose')];
@@ -3343,7 +3511,7 @@ const opsRow = (r) => {
   const doing = p.step || (r.aside || st === 'dep' ? pipeWhat(r) : labels[at]);
   return `<div class="row ox-tr${r.state === 'done' ? ' ox-quiet' : ''}${r.state === 'run' ? stallClass(a) : ''}" data-item="${esc(r.id)}" tabindex="0" data-key="${esc(`pipe:${r.id}:${r.step}:${r.state}:${r.waitingOn || ''}`)}" title="${esc(`${r.title}${note ? ` · ${note}` : ''}`)}">
     ${stIcon(st, pipeWhat(r))}<span class="ox-c-id en">${esc(r.id)}</span>
-    <span class="ox-t ids"><span class="ox-id"><span class="en">${esc(r.id)}</span></span>${alsoTasksChip(a)}${waitingOnChip(r)}<bdi${bdiDir(r.title)}>${esc(r.title)}</bdi>${r.state === 'run' && a ? stallBadge(a.stall) : ''}</span>
+    <span class="ox-t ids">${r.state === 'run' ? creditMark(a) : ''}<span class="ox-id"><span class="en">${esc(r.id)}</span></span>${alsoTasksChip(a)}${waitingOnChip(r)}<bdi${bdiDir(r.title)}>${esc(r.title)}</bdi>${r.state === 'run' && a ? stallBadge(a.stall) : ''}</span>
     <span class="ox-stage">${pctCell(key, p, `${cap} · ${pipeWhat(r)}`)}<span class="ox-bars" title="${esc(`${cap} · ${pipeWhat(r)}${r.staleGate ? ` · ${tx('pipe.staleGateTip', r.staleGate)}` : ''}`)}">${segs(stageStates(r, labels.length), cap)}<span class="sl ${r.state}"><span class="sn">${at + 1}/${labels.length}</span> · ${bdi(esc(doing))}</span></span></span>
     <span class="ox-who">${who}</span><span class="ox-end">${time}</span>
   </div>${(r.also || []).map((x) => alsoRow(r, x)).join('')}`;
@@ -3405,7 +3573,7 @@ const agentRow = (w) => {
   const p = source(Date.now());
   return `<div class="${w.taskId ? 'row ' : ''}ox-tr${stallClass(w)}"${w.taskId ? ` data-item="${esc(w.taskId)}" tabindex="0"` : ''} data-key="${esc('who:' + w.name)}" title="${esc(`${verb}${w.taskId ? ` ${w.taskId}` : ''}${w.note ? ` · ${w.note}` : ''}`)}">
     ${stIcon('run', WORKER_STATUS.working)}<span class="ox-c-id en">${esc(w.taskId || '')}</span>
-    <span class="ox-t ids">${w.taskId ? `<span class="ox-id"><span class="en">${esc(w.taskId)}</span></span>` : ''}${alsoTasksChip(w)}<bdi${bdiDir(w.note || w.task?.title || verb)}>${esc(w.note || w.task?.title || verb)}</bdi>${stallBadge(w.stall)}</span>
+    <span class="ox-t ids">${creditMark(w)}${w.taskId ? `<span class="ox-id"><span class="en">${esc(w.taskId)}</span></span>` : ''}${alsoTasksChip(w)}<bdi${bdiDir(w.note || w.task?.title || verb)}>${esc(w.note || w.task?.title || verb)}</bdi>${stallBadge(w.stall)}</span>
     <span class="ox-stage">${pctCell(key, p, verb)}<span class="ox-bars">${barCell(p, 'run')}<span class="sl" dir="auto"${stageTip(w, p.step || verb)}>${esc(p.step || verb)}</span></span></span>
     <span class="ox-who">${modelDot(w.model) || hostDot(w.host) || DASH}</span><span class="ox-end">${elapsedCell(w.startedAt, agentUsual(w, lastState?.timing, gates))}</span>
   </div>`;
@@ -3637,7 +3805,8 @@ const renderHealth = () => {
 
   const cell = (jump, icon, label, value, tip, cls = '', aria = '') => `<button type="button" class="hc${cls ? ` ${cls}` : ''}" data-jump="${jump}" title="${esc(tip)}"${aria ? ` aria-label="${esc(aria)}"` : ''}><span class="k">${ico(icon)}<span class="kt${String(label).length > 9 ? ' tw' : ''}">${label}</span></span><span class="v">${value}</span></button>`;
   // How many agents are working, as a number; the tooltip and the screen-reader label name each one, with its task and model.
-  const working = workingAgents(s.workers);
+  // A run on Console credit is not one of them: it takes no agent's place, and the line over the work counts it.
+  const working = workingAgents(s.workers).filter((w) => !w.credit);
   const agentName = (w) => { const label = agentLabel(w, WHO_VERB, ROLE[w.role] || tx('loose.title')); return w.taskId ? (w.task?.title ? `${label} · ${w.task.title}` : label) : w.note || label; };
   const agentLine = (w) => {
     return MODEL_NAME[w.model] ? `${agentName(w)} · ${MODEL_NAME[w.model]}` : agentName(w);
@@ -3696,8 +3865,8 @@ const renderHealth = () => {
 // ---- Remaining: the server works out each open task's wait reason (lib/remaining.js); the page only draws it. ----
 /* remaining:begin */
 const REM_OPEN_KEY = 'monitor-remaining-open';
-const REM_GROUP_ICON = { owner: 'user', notStarted: 'circleDashed', stalled: 'alert', deferred: 'pause' };
-const REM_GROUP_CLASS = { owner: 'k-owner', notStarted: 'k-idle', stalled: 'k-warn', deferred: 'k-defer' };
+const REM_GROUP_ICON = { owner: 'user', review: 'key', notStarted: 'circleDashed', stalled: 'alert', deferred: 'pause' };
+const REM_GROUP_CLASS = { owner: 'k-owner', review: 'k-agent', notStarted: 'k-idle', stalled: 'k-warn', deferred: 'k-defer' };
 // How many cards name the task and their kinds, in words: "2 cards: a decision and a step".
 const remCards = ({ decision = 0, question = 0, action = 0, approval = 0 }) => {
   const kinds = [decision && txn('remaining.decisions', decision), question && txn('remaining.questions', question), action && txn('remaining.actions', action), approval && txn('remaining.approvals', approval)].filter(Boolean);
@@ -3710,10 +3879,11 @@ const remReason = (row) => {
   return [own, row.checkFailed ? tx('remaining.reason').checkFailed : ''].filter(Boolean).join(' · ');
 };
 const remRow = (row) => {
-  const status = tx('remaining.status')[row.status] || tx('tstatus')[row.status] || row.status;
+  // a result that waits for a review is not "not started", whatever the task's file still says
+  const status = row.group === 'review' ? '' : tx('remaining.status')[row.status] || tx('tstatus')[row.status] || row.status;
   const reason = remReason(row);
   const icon = row.waitingOn && row.group !== 'owner' ? { name: 'hourglass', cls: 'k-agent' } : { name: REM_GROUP_ICON[row.group], cls: REM_GROUP_CLASS[row.group] };
-  return `<div class="row rem-r ${REM_GROUP_CLASS[row.group]}" role="listitem" data-item="${esc(row.id)}" tabindex="0" data-key="${esc('rem:' + row.id + ':' + row.group)}"><span class="rem-ic ${icon.cls}">${ico(icon.name)}</span><div class="rem-b"><div class="rem-1"><span class="num">${esc(row.id)}</span><span class="rem-t"${lineDir(row.title)}><bdi dir="${textDir(row.title)}">${esc(row.title)}</bdi></span></div><div class="rem-2"><span>${esc(status)}</span>${reason ? `<span class="sep" aria-hidden="true"></span><span class="rem-why" title="${esc(reason)}">${esc(reason)}</span>` : ''}</div></div></div>`;
+  return `<div class="row rem-r ${REM_GROUP_CLASS[row.group]}" role="listitem" data-item="${esc(row.id)}" tabindex="0" data-key="${esc('rem:' + row.id + ':' + row.group)}"><span class="rem-ic ${icon.cls}">${ico(icon.name)}</span><div class="rem-b"><div class="rem-1"><span class="num">${esc(row.id)}</span><span class="rem-t"${lineDir(row.title)}><bdi dir="${textDir(row.title)}">${esc(row.title)}</bdi></span></div><div class="rem-2">${status ? `<span>${esc(status)}</span>` : ''}${reason ? `${status ? '<span class="sep" aria-hidden="true"></span>' : ''}<span class="rem-why" title="${esc(reason)}">${esc(reason)}</span>` : ''}</div></div></div>`;
 };
 const remGroups = (rows) => Object.keys(REM_GROUP_ICON).map((group) => {
   const inGroup = rows.filter((row) => row.group === group);
@@ -4085,7 +4255,7 @@ const setDock = (name) => {
     $(btn).classList.toggle('on', key === name);
     $(btn).setAttribute('aria-expanded', String(key === name));
   }
-  if (name) { $(DOCKS[name][1]).scrollTop = 0; fitNotes(); }
+  if (name) { $(DOCKS[name][1]).scrollTop = 0; fitNotes(); fitAnswers(); }
 };
 for (const [key, [btn]] of Object.entries(DOCKS)) $(btn).onclick = () => setDock(dockOpen === key ? null : key);
 document.addEventListener('click', (e) => {
@@ -4117,8 +4287,9 @@ const setGear = (open, refocus = false) => {
   if (open) setDock(null);
   gearOpen = open;
   $('gear-menu').hidden = !open;
+  showCredit(false);
   $('gear').setAttribute('aria-expanded', String(open));
-  if (open) { renderBrowserSettings(); renderWork(); placeGear(); $('gear-menu').scrollTop = 0; $('gear-menu').focus({ preventScroll: true }); } else if (refocus) $('gear').focus();
+  if (open) { renderBrowserSettings(); renderWork(); readCredit(); placeGear(); $('gear-menu').scrollTop = 0; $('gear-menu').focus({ preventScroll: true }); } else if (refocus) $('gear').focus();
 };
 $('gear').onclick = () => setGear(!gearOpen);
 window.addEventListener('resize', placeGear);
@@ -4126,7 +4297,7 @@ window.addEventListener('resize', placeGear);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') setGear(false, $('gear-menu').contains(document.activeElement)); });
 document.addEventListener('click', (e) => { if (gearOpen && document.contains(e.target) && !e.target.closest('#gear, #gear-menu')) setGear(false); });
 $('gear-menu').addEventListener('focusout', (e) => { if (e.relatedTarget && !e.relatedTarget.closest('#gear, #gear-menu')) setGear(false); });
-document.addEventListener('keydown', (e) => { if (gearOpen && e.key === 'Escape') { e.preventDefault(); setGear(false, true); } }, true);
+document.addEventListener('keydown', (e) => { if (gearOpen && e.key === 'Escape') { e.preventDefault(); if (isCreditShown) $('credit-back').click(); else setGear(false, true); } }, true); // from the credit panel it goes one step back
 
 // The settings the server keeps for the project. A click shows at once; the newest click of each kind is the one that is sent last. What
 // could not be saved goes back to the saved value, with a line that says so and a button to try again.
@@ -4153,8 +4324,9 @@ const renderWork = () => {
   $('pausebar').hidden = !work?.paused;
   if (!work) return;
   setSwitch('set-parallel', work.parallel);
-  $('set-agents-box').hidden = !work.parallel;
-  for (const button of document.querySelectorAll('[data-agents]')) button.setAttribute('aria-pressed', String(Number(button.dataset.agents) === work.agents));
+  $('set-agents-box').classList.toggle('off', !work.parallel);
+  $('set-agents-cost').hidden = !work.parallel;
+  for (const button of document.querySelectorAll('[data-agents]')) { button.disabled = !work.parallel; button.setAttribute('aria-pressed', String(Number(button.dataset.agents) === work.agents)); }
   $('set-parallel-sub').textContent = work.paused ? tx('gear.afterPause') : work.parallel ? txn('gear.parallelSub', work.agents) : tx('gear.parallelOff');
   $('gear-problem').hidden = !work.problem;
   setSwitch('set-pause', work.paused);
@@ -4198,6 +4370,211 @@ document.addEventListener('click', (e) => {
   $(type === 'set_pause' ? 'set-pause' : 'set-parallel').focus({ preventScroll: true }); // the line goes with its button
   saveWork(type, workFailed.get(type));
 });
+// ---- Work on Console credit: the panel behind the gear, the line over the work, and a run with its result in the task's details ----
+// The server's side is lib/credit-service.js. Everything here is a request to it: it asks the owner in a window of the system before
+// tasks may start, and it never says anything of the key but whether there is one.
+let credit = null; // the last GET /api/credit
+let creditTimer = 0;
+let isCreditShown = false;
+let isCreditAsking = false; // a window of the system is open for something on the panel
+let creditDraft = null; // the limit in the field while it is not the saved one; a redraw keeps it
+let isDraftJudged = false; // a number that is still being typed is not called wrong
+const isActiveRun = (run) => run.phase !== 'ended';
+const dollars = (usd) => isolated(`$${Number.isInteger(usd) ? usd : usd.toFixed(2)}`);
+const creditWhy = (code, status, project = '') => (code === 'key-used' && project ? tx('credit.keyUsed', { project }) : tx('credit.refusals')[code] || errText(code, status));
+const readCredit = async () => {
+  clearTimeout(creditTimer);
+  try {
+    const res = await fetch('/api/credit', { cache: 'no-store' });
+    if (res.ok) { credit = await res.json(); renderCredit(); }
+  } catch { /* the page says elsewhere that the server is gone; what is shown stays */ }
+  clearTimeout(creditTimer);
+  const isBusy = credit?.runs.some(isActiveRun) || isCreditShown;
+  if (isBusy || credit?.enabled) creditTimer = setTimeout(readCredit, isBusy ? 1500 : credit.isReady ? 5000 : 20000);
+};
+// The answer, or an Error with the owner's words. There is no time limit: some answers wait for a window of the system.
+const askCredit = async (name, body) => {
+  const post = () => fetch(`/api/credit/${name}`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-AgentDesk': '1' }, body: JSON.stringify(body) });
+  let res;
+  try { res = await post(); if (res.status === 403 && await refreshActionToken()) res = await post(); } catch { throw new Error(tx('send.noServer')); }
+  const answer = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(creditWhy(answer.error, res.status, answer.project)), { code: answer.error });
+  return answer;
+};
+
+const showCredit = (shown) => {
+  isCreditShown = shown;
+  creditDraft = null;
+  $('gear-main').hidden = shown;
+  $('gear-credit').hidden = !shown;
+  $('gear-menu').setAttribute('aria-label', shown ? tx('credit.title') : tx('gear'));
+  if (shown) sayCredit('');
+};
+const sayCredit = (words, isBad = false) => { $('credit-note').textContent = words; $('credit-note').hidden = !words; $('credit-note').classList.toggle('bad', isBad); };
+$('credit-open').onclick = () => { showCredit(true); renderCredit(); readCredit(); $('gear-menu').scrollTop = 0; $('credit-back').focus({ preventScroll: true }); };
+$('credit-back').onclick = () => { showCredit(false); placeGear(); $('credit-open').focus(); };
+
+const CREDIT_LINES = {
+  off: () => tx('credit.lineOff'), offKey: () => tx('credit.lineOffKey'), noKey: () => tx('credit.lineNoKey'), refused: () => tx('credit.lineRefused'),
+  noClaude: () => tx('credit.lineNoClaude'), yes: () => (credit.stopped ? tx('credit.stoppedWhy', { why: tx('credit.stops')[credit.stopped] }) : tx('credit.lineYes')), broken: () => tx('credit.lineBroken'), cap: () => tx('credit.lineCap', { cap: dollars(credit.capUsd) }), zero: () => tx('credit.zero'),
+  on: () => tx('credit.lineOn', { spent: dollars(credit.spentUsd), cap: dollars(credit.capUsd) }),
+  running: () => txn('credit.barTasks', credit.runs.filter(isActiveRun).length),
+};
+const runWords = (run) => {
+  if (run.phase === 'working') return ['', tx('credit.runWorking'), tx('credit.runWorkingSub', { n: run.answers, usd: dollars(run.reserveUsd) })];
+  const cost = run.basis === 'reported' ? tx('credit.runCost', { usd: dollars(run.spentUsd) }) : tx('credit.runCostMost', { usd: dollars(run.spentUsd) });
+  if (run.outcome === 'not-started') return ['warn', tx('credit.runNotStarted', { why: creditWhy(run.error) }), tx('credit.runNothingSpent')];
+  if (run.outcome !== 'done') return ['warn', tx('credit.runEarly', { why: tx('credit.outcomes')[run.outcome] || run.outcome }), cost];
+  if (!run.changed) return ['good', tx('credit.runDone'), cost];
+  return ['good', run.changed.length ? tx('credit.runChanged', { n: run.changed.length }) : tx('credit.runUnchanged'), cost];
+};
+const runHtml = (run) => {
+  const [mood, title, sub] = runWords(run);
+  return `<div class="cr-run ${mood}"><div class="cr-head"><b>${esc(title)}</b>${isActiveRun(run) ? `<button type="button" class="act no" data-credit-stop="${esc(run.id)}"${run.isStopping ? ' disabled' : ''}>${run.isStopping ? tx('credit.stopping') : tx('credit.stop')}</button>` : ''}</div><p>${esc(sub)}</p>`
+    + (!isActiveRun(run) && run.worktree ? `<p>${tx('credit.runReview')}</p><code class="cr-code">${esc(run.worktree)}</code>` : '')
+    + (run.changed?.length ? `<details><summary>${tx('credit.runFiles')}</summary><code class="cr-code cr-text">${esc(run.changed.join('\n'))}</code></details>` : '')
+    + (run.message ? `<details><summary>${tx('credit.runMessage')}</summary><div class="cr-text" dir="auto"><p>${esc(run.message).replace(/\n/g, '<br>')}</p></div></details>` : '') + '</div>';
+};
+// The runs that are on, else the last one.
+const shownRuns = (runs) => { const active = runs.filter(isActiveRun); return active.length ? active : runs.slice(0, 1); };
+// 0, or whole dollars from limits.min to limits.max; null for anything else.
+const limitOf = (text, { min, max } = credit.limits) => { const value = /^\d{1,6}$/.test(text) ? Number(text) : NaN; return value === 0 || (value >= min && value <= max) ? value : null; };
+const renderLimit = (hasKey) => {
+  if (creditDraft !== null && creditDraft === String(credit.capUsd)) creditDraft = null;
+  const text = creditDraft ?? String(credit.capUsd);
+  const value = limitOf(text);
+  const [field, slider, save] = [$('credit-cap-field'), $('credit-cap-slider'), $('credit-cap-save')];
+  for (const control of [field, slider, save]) control.disabled = isCreditAsking || !hasKey;
+  if (field.value !== text) field.value = text;
+  if (value !== null) {
+    slider.value = String(value); // above 100 it stands at its end
+    slider.style.setProperty('--at', slider.value / 100);
+    slider.setAttribute('aria-valuetext', `$${value}`);
+  }
+  save.hidden = creditDraft === null;
+  const isWrong = value === null && isDraftJudged;
+  field.setAttribute('aria-invalid', String(isWrong));
+  const words = isWrong ? tx('credit.capWrong', credit.limits) : '';
+  if ($('credit-cap-problem').textContent !== words) $('credit-cap-problem').textContent = words;
+};
+const renderDrawerCredit = () => { const mine = drawerId && !drawerHistoric && credit ? credit.runs.filter((run) => run.task === drawerId) : []; setHtml('drawer-credit', shownRuns(mine).map(runHtml).join('')); };
+const renderCredit = () => {
+  const line = creditLine(credit);
+  $('credit-open').hidden = !line;
+  if (!line) return;
+  const { key, runs, enabled } = credit;
+  const isTyped = key.mode === 'typed';
+  const hasKey = key.saved || isTyped;
+  $('credit-line').textContent = CREDIT_LINES[line]();
+  $('credit-line').classList.toggle('gm-warn', ['noKey', 'cap', 'zero', 'noClaude', 'broken', 'yes'].includes(line));
+  $('credit-line').classList.toggle('gm-bad', line === 'refused');
+  setSwitch('credit-switch', enabled);
+  $('credit-switch').disabled = isCreditAsking || Boolean(credit.problem) || (!enabled && !hasKey);
+  $('credit-switch-sub').textContent = credit.problem ? tx('credit.broken') : enabled ? tx('credit.switchSub') : hasKey ? tx('credit.switchOff') : tx('credit.switchFirst');
+  $('credit-switch-sub').classList.toggle('gm-warn', Boolean(credit.problem));
+  $('credit-no-claude').hidden = credit.claude !== false;
+  $('credit-key-row').classList.toggle('two', key.refused);
+  $('credit-add').hidden = isTyped || (key.saved && !key.refused);
+  $('credit-add').textContent = key.refused ? tx('credit.keyOther') : tx('credit.keyAdd');
+  $('credit-delete').hidden = !key.saved;
+  for (const id of ['credit-add', 'credit-delete', 'credit-again']) $(id).disabled = isCreditAsking;
+  $('credit-key-sub').textContent = isTyped ? tx('credit.keyTyped') : key.refused ? tx('credit.keyRefused') : key.saved ? tx('credit.keySaved', { date: new Date(key.since).toLocaleDateString(tx('locale'), { day: 'numeric', month: 'long' }) }) : tx('credit.keyNone');
+  $('credit-key-sub').classList.toggle('gm-bad', key.refused);
+  $('credit-advice').hidden = key.saved && !key.refused;
+  // The limit is chosen before it is turned on: the question names it.
+  const isFull = isCreditFull(credit);
+  $('credit-cap-row').hidden = Boolean(credit.problem);
+  $('credit-cap-row').classList.toggle('dim', !hasKey);
+  renderLimit(hasKey);
+  $('credit-sums').hidden = !hasKey;
+  if (!credit.problem) {
+    $('credit-meter').classList.toggle('full', isFull && credit.capUsd > 0);
+    $('credit-meter').hidden = !credit.capUsd;
+    $('credit-meter').firstChild.style.width = `${isFull ? 100 : Math.min(100, (100 * credit.spentUsd) / credit.capUsd)}%`;
+    $('credit-spent').textContent = tx('credit.spent', { spent: dollars(credit.spentUsd), cap: dollars(credit.capUsd) });
+    const left = tx('credit.left', { left: dollars(credit.leftUsd) });
+    $('credit-left').textContent = credit.tasksLeft && !isFull ? txn('credit.leftTasks', credit.tasksLeft, { left }) : left;
+    $('credit-full').hidden = !isFull;
+    $('credit-full').textContent = credit.capUsd ? tx('credit.full') : tx('credit.zero');
+    $('credit-estimate').hidden = isFull;
+  }
+  const active = runs.filter(isActiveRun);
+  const wait = creditWait(credit);
+  const isStopping = active.length > 0 && active.every((run) => run.isStopping);
+  $('credit-runs-row').hidden = !active.length && (!hasKey || (!enabled && !credit.waiting && !credit.results));
+  $('credit-runs-title').textContent = active.length ? tx('credit.now') : tx('credit.none');
+  $('credit-again').hidden = !enabled || !credit.capUsd || credit.isReady || Boolean(credit.waiting) || Boolean(active.length);
+  for (const id of ['credit-stop-all', 'creditbar-stop']) { $(id).textContent = isStopping ? tx('credit.stopping') : tx('credit.stopAll'); $(id).disabled = isStopping; }
+  $('credit-stop-all').hidden = !active.length;
+  setHtml('credit-runs', active.map((run) => `<li><bdi class="en">${esc(run.task)}</bdi><span class="cr-name"${bdiDir(run.title)}>${esc(run.title)}</span><span class="cr-most">${esc(tx('credit.upTo', { usd: dollars(run.reserveUsd) }))}</span></li>`).join(''));
+  const why = active.length || (!enabled && !credit.waiting) ? '' : credit.stopped && !credit.waiting ? tx('credit.stoppedWhy', { why: tx('credit.stops')[credit.stopped] }) : wait ? tx('credit.waits')[wait] : '';
+  $('credit-why').textContent = why;
+  $('credit-why').hidden = !why;
+  $('credit-results').textContent = credit.results ? txn('credit.results', credit.results) : '';
+  $('credit-results').hidden = !credit.results;
+  setHtml('credit-command', credit.waiting ? `<code class="cr-code">${esc(credit.waiting.command)}</code><p class="gm-s"><button type="button" class="act copy" data-cmd="${esc(credit.waiting.command)}">${tx('btn.copyCmd')}</button></p>` : '');
+  $('creditbar').hidden = !active.length;
+  if (active.length) $('creditbar-text').textContent = `${txn('credit.barTasks', active.length)}${credit.results ? ` ${txn('credit.results', credit.results)}` : ''}`;
+  renderDrawerActions();
+  placeGear();
+};
+// A change on the panel. Some wait for a yes in a window of the system: the panel says so and takes no other click meanwhile.
+const changeCredit = async (name, body, isAsked) => {
+  if (isCreditAsking) return;
+  const focused = document.activeElement;
+  isCreditAsking = true;
+  sayCredit(isAsked ? tx('credit.windowOpen') : '');
+  renderCredit();
+  let problem = '';
+  try { await askCredit(name, body); if (body.capUsd !== undefined) creditDraft = null; } catch (e) { problem = tx('credit.notDone', { why: e.message }); }
+  isCreditAsking = false;
+  sayCredit(problem, true);
+  await readCredit();
+  if (gearOpen && isCreditShown && document.activeElement === document.body) (focused?.offsetParent && !focused.disabled ? focused : focused?.id === 'credit-cap-save' ? $('credit-cap-field') : $('credit-switch')).focus({ preventScroll: true });
+};
+const hasSystemWindow = () => credit.key.mode !== 'typed';
+$('credit-again').onclick = () => changeCredit('setting', { enabled: true }, hasSystemWindow());
+$('credit-switch').onclick = () => changeCredit('setting', { enabled: !credit.enabled }, !credit.enabled && credit.capUsd > 0 && hasSystemWindow());
+$('credit-add').onclick = () => changeCredit('key', { do: 'add' }, true);
+$('credit-delete').onclick = () => changeCredit('key', { do: 'delete' }, true);
+// The limit is saved by its button or Enter alone, never while it is being chosen: a higher one opens a window of the system.
+const chooseLimit = (text, isJudged) => { creditDraft = text; isDraftJudged = isJudged; renderCredit(); };
+const typedLimit = () => $('credit-cap-field').value.trim().replace(/[\u0660-\u0669\u06f0-\u06f9]/g, (digit) => String(digit.charCodeAt(0) % 16)); // the digits of an Arabic or Persian keyboard
+const judgeLimit = () => { const value = limitOf(typedLimit()); chooseLimit(value === null ? $('credit-cap-field').value : String(value), true); return value; };
+const saveLimit = () => {
+  if (creditDraft === null || isCreditAsking) return;
+  const capUsd = judgeLimit();
+  if (capUsd === null) $('credit-cap-field').focus();
+  else if (capUsd !== credit.capUsd) changeCredit('setting', { capUsd }, credit.isReady && capUsd > credit.capUsd && hasSystemWindow());
+};
+$('credit-cap-slider').oninput = (e) => chooseLimit(e.target.value, true);
+$('credit-cap-field').oninput = () => { const typed = typedLimit(); chooseLimit(limitOf(typed) === null ? $('credit-cap-field').value : typed, false); };
+$('credit-cap-field').onchange = judgeLimit;
+$('credit-cap-field').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); saveLimit(); } };
+$('credit-cap-save').onclick = saveLimit;
+const stopRun = async (id) => {
+  const run = credit?.runs.find((one) => one.id === id);
+  if (!run) return;
+  run.isStopping = true;
+  renderCredit();
+  try { await askCredit('stop', { run: id }); } catch (e) { showToast(tx('credit.notDone', { why: e.message })); }
+  readCredit();
+};
+// Ends every run at once, and nothing starts again before the owner's next yes.
+const stopCredit = async () => {
+  for (const run of credit.runs.filter(isActiveRun)) run.isStopping = true;
+  renderCredit();
+  try { await askCredit('stop', {}); } catch (e) { showToast(tx('credit.notDone', { why: e.message })); }
+  readCredit();
+};
+$('creditbar-stop').onclick = stopCredit;
+$('credit-stop-all').onclick = stopCredit;
+document.addEventListener('click', (e) => {
+  const stop = e.target.closest('[data-credit-stop]');
+  if (stop) stopRun(stop.dataset.creditStop);
+});
+
+readCredit();
 // A health cell, an alert, the verdict or an "All" button: jump to its zone on the Work tab, or to another tab.
 const jumpTo = (id) => {
   const zone = $(id);
@@ -4278,7 +4655,7 @@ const workingAgents = (workers) => (workers || []).filter((worker) => worker.act
 const SCHED_CHIPS = 3; // the line shows this many; the number beside them says how many there are
 const SCHED_FOLD_AFTER = 6; // a longer waiting list keeps the rest under a closed fold
 const SCHED_ACTION_ICON = { 'start-build': 'play', 'start-fix': 'wrench', 'start-review': 'searchCheck', 'task-gate': 'flask', merge: 'merge', 'main-gate': 'shieldCheck', deploy: 'rocket' };
-const SCHED_HOLD_ICON = { deps: 'link', cycle: 'link', mockup: 'hourglass', status: 'pause', area: 'copy', main: 'lock', held: 'hand', owner: 'hand', deferred: 'hand', answered: 'hourglass', noGatePassed: 'hourglass' };
+const SCHED_HOLD_ICON = { deps: 'link', cycle: 'link', mockup: 'hourglass', status: 'pause', area: 'copy', main: 'lock', held: 'hand', owner: 'hand', deferred: 'hand', answered: 'hourglass', credit: 'key', noGatePassed: 'hourglass' };
 
 const schedNum = (value) => String(Math.round(Number(value) * 10) / 10);
 const schedClock = (iso) => { const d = new Date(iso); return isNaN(d) ? '—' : `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
@@ -4317,6 +4694,7 @@ const schedHold = (hold) => {
     case 'owner': return tx('sched.hold.owner');
     case 'deferred': return tx('sched.hold.deferred');
     case 'answered': return tx('sched.hold.answered');
+    case 'credit': return tx('sched.hold.credit');
     default: return tx('sched.hold.noGatePassed');
   }
 };
@@ -4658,6 +5036,8 @@ const renderLayout = (s, c) => {
   badge.classList.toggle('quiet', !waitN);
   ib.classList.toggle('hot', hot);
   ib.title = waitN ? tx('inbox.tip', { n: waitN }) : todoN ? tx('inbox.tipReady', { n: todoN }) : tx('inbox.tipNone');
+  if (newAnswers.size) ib.title += ` · ${tx('inbox.tipAnswer')}`;
+  if (Boolean(ib.querySelector('.qa-dot')) !== newAnswers.size > 0) { if (newAnswers.size) ib.insertAdjacentHTML('beforeend', '<i class="qa-dot"></i>'); else ib.querySelector('.qa-dot').remove(); }
   ib.setAttribute('aria-label', ib.title);
   const ideasN = counts.ideas;
   $('ideas-badge').textContent = ideasN;

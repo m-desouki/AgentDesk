@@ -5,7 +5,7 @@ const fs = require('fs');
 const net = require('net');
 const path = require('path');
 const { execFileSync } = require('child_process');
-const { git, makeProject, runScript, startScript, tmpDir, waitFor } = require('./helpers');
+const { git, makeProject, runScript, startScript, tmpDir, waitFor, cpuMs } = require('./helpers');
 const { ownCheckouts, parseWorktreeList, gitTrouble, otherBacklog, isRootOf } = require('../plugin/monitor/lib/checkouts');
 
 const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
@@ -167,14 +167,15 @@ test('the name of the backlog folder is read fast from a hostile settings file, 
   write(root, 'work/tasks/task-1 - One.md', item('TASK-1', 'One'));
   for (const line of ['work', ' "work" ', "\t'work'\r"]) { write(root, 'backlog.config.yml', `a: b\nbacklog_directory:${line}\n`); assert.equal(look(), path.join(root, 'work'), JSON.stringify(line)); }
   write(root, 'backlog.config.yml', `backlog_directory: x${' '.repeat(500000)}y\n`);
-  const began = Date.now();
-  assert.equal(look(), '');
-  write(root, 'backlog.config.yml', `backlog_directory:${' \t'.repeat(250000)}`);
-  assert.equal(look(), '');
+  const ms = cpuMs(() => {
+    assert.equal(look(), '');
+    write(root, 'backlog.config.yml', `backlog_directory:${' \t'.repeat(250000)}`);
+    assert.equal(look(), '');
+  });
+  assert.ok(ms < 1000, `${ms} ms`);
   fs.rmSync(path.join(root, 'backlog.config.yml'));
   execFileSync('mkfifo', [path.join(root, 'backlog.config.yml')]);
-  assert.equal(look(), '');
-  assert.ok(Date.now() - began < 1000);
+  assert.equal(look(), ''); // a read of it would never come back
   fs.rmSync(root, { recursive: true, force: true });
 });
 

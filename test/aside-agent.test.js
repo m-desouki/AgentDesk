@@ -130,7 +130,7 @@ ${between('const opsRow =', '// Side work (agents')}
 ; ({ opsRow, rowUsual, computeAlerts })`, {
     tx, txn: (key, _n, vars) => tx(key, vars), STEPS: tx('pipe.steps'), STEPS_LOCAL: tx('pipe.stepsLocal'), RUN_TEXT: tx('pipe.run'), WAIT_TEXT: tx('pipe.wait'), FAIL_TEXT: tx('pipe.fail'),
     lastState: null, gates: null, progressSources: new Map(), DASH: '—', esc: text, bdi: text, bdiDir: () => '', ico: () => '', stIcon: () => '', alsoRow: () => '', alsoTasksChip: () => '', waitingOnChip: () => '',
-    stallBadge: () => '', stallClass: () => '', segs: () => '', sinceC: () => '', elapsedCell: (_since, usual) => `usual=${usual.ms}`, modelDot: (model) => `model=${model}`, laneIcon: () => '', pctCell: (_key, p) => `pct=${p.pct};`,
+    creditMark: () => '', stallBadge: () => '', stallClass: () => '', segs: () => '', sinceC: () => '', elapsedCell: (_since, usual) => `usual=${usual.ms}`, modelDot: (model) => `model=${model}`, laneIcon: () => '', pctCell: (_key, p) => `pct=${p.pct};`,
   });
 };
 const caption = (row) => page().opsRow(row).match(/<span class="sn">[^<]*<\/span> · ([^<]*)/)[1];

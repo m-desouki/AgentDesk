@@ -17,7 +17,7 @@ npm test
 claude plugin validate plugin
 ```
 
-Needs Node.js 20 or later and git. There is nothing to install. The tests start real servers on free ports and use `ps` and `git`. If you run them through Claude Code and its sandbox blocks that, run them outside it, for example in your own terminal (in `auto` mode a classifier, not you, may approve such a run for Claude). A few tests need the `backlog` command or a Chrome, and are skipped, with the reason, without it.
+Needs Node.js 20 or later and git. There is nothing to install. The tests start real servers on free ports and use `ps` and `git`. If you run them through Claude Code and its sandbox blocks that, run them outside it, for example in your own terminal (in `auto` mode a classifier, not you, may approve such a run for Claude). A few tests need the `backlog` command, a Chrome or, on macOS, the `claude` program, and are skipped, with the reason, without it. The one that runs `claude` uses a made-up key and a server of its own, behind a wall of the system (`sandbox-exec`) that leaves it no network and no way to your sign-in.
 
 To look at the page while you work:
 
@@ -41,12 +41,12 @@ then run the two lines it prints. The page file and the dictionary are read on e
 
 ## Tests
 
-`npm test` runs everything in `test/` with Node's own test runner. Add a test with every behaviour change; a bug fix comes with a test that fails without it. Tests use throwaway projects in the temp folder (`test/helpers.js`) and never a real one.
+`npm test` runs everything in `test/` with Node's own test runner. Add a test with every behaviour change; a bug fix comes with a test that fails without it. Tests use throwaway projects in the temp folder (`test/helpers.js`) and never a real one. On Windows, which is not supported yet, the files in `test/windows-skips.json` are skipped by name; a new test file runs there unless you list it with a reason.
 
 ## Pull requests
 
 - One change per pull request, with a description of what the owner or the coordinator will see differently.
-- `npm test` and `claude plugin validate plugin` pass. GitHub runs `npm test` on Linux and macOS (`.github/workflows/test.yml`).
+- `npm test` and `claude plugin validate plugin` pass. GitHub runs `npm test` on Linux and macOS (`.github/workflows/test.yml`), and on Windows in a job that may fail.
 - Docs updated when behaviour, a config key, a command or a tool changes: `README.md`, `docs/GUIDE.md`, `docs/REFERENCE.md`, their Arabic versions (`README.ar.md`, `docs/ar/`), and a line in `CHANGELOG.md`. What the plugin does on a user's machine (a hook, a file, a program, a network use) is listed in full in one place, `plugin/README.md`: change it there.
 - Commit messages: a short subject that says what changed for the user, then why.
 

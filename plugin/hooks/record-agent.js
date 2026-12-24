@@ -50,11 +50,13 @@ const { HANDBACK_TOOL, AGENT_TOOLS, addBeat, ask, closeBeat, has, openBeat, read
 const { closedByMonitor, noteSeen, reopened } = require('../monitor/lib/agent-activity');
 const { dropAsked } = require('../monitor/lib/asked-question');
 const { closedRow, markClosed } = require('../monitor/lib/ended-agents');
+const { creditRunOn } = require('../monitor/lib/credit-claims');
 const { closeJobsOfAgent, stoppedFields } = require('../monitor/lib/background-jobs');
 const { noteClaudeCode } = require('../monitor/lib/claude-code');
 const { modelNameOf } = require('../monitor/lib/model-name');
 const { tasksOf, alsoTasksOf, alsoTasksIn, taskGivenIn, rowOfAgent, worksOn } = require('../monitor/lib/agent-tasks');
 const { rowKeyOf, agentKeyOf } = require('../monitor/lib/row-key');
+const { noteFailure, noteTurnEnd } = require('../monitor/lib/plan-limit');
 const WORDS = require('../monitor/lib/i18n-safe').match; // role words, in either language
 
 const MESSAGE_TOOL = 'SendMessage';
@@ -284,6 +286,13 @@ const saveLaunch = (config, event) => {
     launches[event.tool_use_id] = launchOf(config, event, rowKey, keyAtStart);
   });
   return keyAtStart ? '' : rowKey;
+};
+
+// The task of this launch that a run on Console credit works on now, or ''.
+const creditRunFor = (config, event) => {
+  const launch = readLaunches(config)[event.tool_use_id];
+  const run = launch && creditRunOn(readAgents(config), tasksOf(launch));
+  return run ? run.task : '';
 };
 
 // Whether an agent that starts now may come from a launch whose prompt was left as it was. A wrong yes costs one line: the key is the agent's own.
@@ -767,10 +776,17 @@ const HANDLERS = {
     process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: sessionContext(config, serverUp, [oldServer, oldName].filter(Boolean).join(' '), left) } }));
   },
   // (0.2.43) The launch is saved first: the prompt changes only when its row key is on record, and in auto mode it is left alone. No permissionDecision is given,
-  // so the call goes through the session's own permission rules as before; only the input changes.
+  // so the call goes through the session's own permission rules as before; only the input changes. The one exception is a task that a run on the
+  // owner's Console credit has: that launch is refused (lib/credit-claims.js says why the launch is saved before the look).
   PreToolUse: (config, event) => {
     if (!isAgentTool(event) || !event.tool_use_id) return;
     const rowKey = saveLaunch(config, event);
+    const taken = creditRunFor(config, event);
+    if (taken) {
+      dropFailedLaunch(config, event);
+      process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: `AgentDesk: ${taken} runs on the owner's Console credit now, so no agent starts on it. When that run has ended, review its work (monitor_status, consoleCredit). Go on with another task.` } }));
+      return;
+    }
     const input = event.tool_input;
     if (!rowKey || !input || typeof input !== 'object' || typeof input.prompt !== 'string') return;
     process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', updatedInput: withRowKey(input, rowKey) } }));
@@ -790,8 +806,14 @@ const HANDLERS = {
     if (!resume(config, event.agent_id)) recordStart(config, event);
     else if (rowOfAgent(readAgents(config), event.agent_id)?.keyAtStart) startKeyNote(event.agent_id);
   },
-  SubagentStop: (config, event) => { if (event.agent_id && event.agent_type) recordStop(config, event); },
+  SubagentStop: (config, event) => {
+    if (!event.agent_id || !event.agent_type) return;
+    // read before the row is closed: one this stop makes by itself would say that the agent began now. Its own failure must not leave the row open.
+    try { noteTurnEnd(config, { beganAt: rowOfAgent(readAgents(config), event.agent_id)?.startedAt, model: event.model }); } catch (error) { logFailure(config, 'SubagentStop', error); }
+    recordStop(config, event);
+  },
   StopFailure: (config, event) => {
+    try { noteFailure(config, event); } catch (error) { logFailure(config, 'StopFailure', error); }
     if (event.agent_id && event.agent_type) recordFailure(config, event);
     else if (!event.agent_id && event.session_id) dropAsked(config.stateDir, event.session_id); // the main turn is over, with no Stop
   },

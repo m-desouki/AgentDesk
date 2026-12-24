@@ -1,6 +1,16 @@
 #!/bin/sh
 # Claude Code hook (Bash calls): a cheap filter in front of the node hooks. Every Bash call of the session comes through here, so node
 # starts only when the event text holds a word the hook cares about; any other call ends at once, silently.
+# How hooks.json starts its scripts (the same text is read by sh, dash, Git Bash and, on Windows without Git Bash, by PowerShell 5.1):
+#   exec sh -c '[ ! -r "$0" ] || . "$0"' "<script>" <argument>; exit 0
+#   exec node "<script>"; exit 0
+# A shell script that is missing or cannot be read ends with 0: `sh <missing file>` ends with 2 in dash, and 2 refuses the call. That goes
+# for the guards too. Without its script nothing knows whether a gate runs, so the only other choice is to refuse every Bash call, wherever
+# the plugin's folder was removed or this shell cannot see it (the bash of WSL and a Windows path). Node ends with 1 there: a notice, never
+# a refusal. `exec`: no process more, and the script's own exit code; `exit 0` is not reached. PowerShell has no `exec`: it goes on to
+# `exit 0`, so there every hook does nothing, in silence. It cannot read `||` outside of quotes.
+# A guard script with a syntax error does not refuse everywhere: it ends with 1 under an older bash (3.2, the sh of macOS), which lets the
+# call go on, and with 2 under dash and bash 5.
 # It lives in a file, not inline in hooks.json, because a hook command there may only name files under the plugin root.
 #   on-bash.sh kill        PreToolUse   -> guard-kill.js
 #   on-bash.sh checkout    PreToolUse   -> guard-checkout.js

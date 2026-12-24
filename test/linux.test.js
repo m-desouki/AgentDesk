@@ -152,7 +152,7 @@ test('a janitor started in another container: not a second one while its log mov
 test('stop never signals by a pid that belongs to another container', needsPs, async () => {
   const project = makeProject({ config: { port: await freePort() } });
   const { port } = readJson(project.configFile);
-  const server = http.createServer((_req, res) => res.end(JSON.stringify({ project: 'temp', root: project.root, pid: process.pid, pidSpace: 'linux-other' })));
+  const server = http.createServer((_req, res) => { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ project: 'temp', root: project.root, pid: process.pid, pidSpace: 'linux-other' })); });
   await new Promise((resolve) => server.listen(port, '127.0.0.1', resolve));
   try {
     const child = spawn(process.execPath, [path.join(PLUGIN_DIR, 'monitor', 'control.js'), 'stop'], { cwd: project.root, env: { ...process.env, MONITOR_CONFIG: '' }, stdio: ['ignore', 'pipe', 'pipe'] });

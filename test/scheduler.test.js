@@ -10,6 +10,8 @@ const { makeProject, startScript, runScript, projectEnv, waitFor, tmpDir, git } 
 const { readyList, compactList } = require('../plugin/monitor/lib/scheduler/ready');
 const { buildSnapshot, durationsOf } = require('../plugin/monitor/lib/scheduler/inputs');
 const { priorityOf, areasOf } = require('../plugin/monitor/lib/scheduler/rules');
+const { awaitingReview } = require('../plugin/monitor/lib/scheduler/credit-fit');
+const { createScheduler } = require('../plugin/monitor/lib/scheduler/service');
 const { LOG_FILE, append, readLog } = require('../plugin/monitor/lib/scheduler/ready-log');
 const { readyStats } = require('../plugin/monitor/ready-stats');
 const { loadConfig } = require('../plugin/monitor/lib/config');
@@ -28,6 +30,59 @@ const listOf = ({ tasks, rows = [], workers = [], machine = {}, extra = {}, conf
 ), config);
 const names = (lines) => lines.map((line) => `${line.item}:${line.action}`);
 const holdOf = (list, n) => (list.waiting.find((line) => line.item === `TASK-${n}`) || {}).hold;
+
+// ---------- beside the agents: runs on the owner's Console credit ----------
+
+test('a task a run on Console credit is on is not listed, its area is taken, and it is no heavy agent', () => {
+  const tasks = [task(1, { labels: ['area:cart'] }), task(2, { labels: ['area:cart'] }), task(3)];
+  const free = listOf({ tasks });
+  const list = listOf({ tasks, workers: [{ name: 'credit-ab12cd34', role: 'executor', status: 'working', active: true, credit: true, model: 'sonnet', taskId: 'TASK-1' }] });
+  assert.ok(names(free.ready).includes('TASK-1:start-build'));
+  assert.deepEqual(names(list.ready), ['TASK-3:start-build']);
+  assert.deepEqual([holdOf(list, 2).code, holdOf(list, 2).on, holdOf(list, 1), list.room.heavy.running], ['area', ['TASK-1'], undefined, 0]);
+});
+
+test('a result on credit that nobody has looked at is not ready but held, until an agent takes the task over or its worktree is gone', () => {
+  const at = ago(20 * MIN);
+  const left = [{ task: 'TASK-1', at }, { task: 'TASK-2', at: '' }];
+  const run = worker(1, { name: 'credit-ab12cd34', credit: true, active: false, status: 'done', startedAt: at });
+  const reviewer = (extra) => worker(1, { name: 'rev-1', role: 'reviewer', ...extra });
+  assert.deepEqual([...awaitingReview(left, [run])], ['TASK-1', 'TASK-2']);
+  assert.deepEqual([...awaitingReview(left, [run, reviewer({ startedAt: ago(40 * MIN) })])], ['TASK-1', 'TASK-2'], 'an agent from before the run has not seen it');
+  assert.deepEqual([...awaitingReview(left, [run, reviewer({ startedAt: ago(5 * MIN) })])], ['TASK-2']);
+  assert.deepEqual([...awaitingReview([], [run])], []);
+
+  const tasks = [task(1), task(2), task(3), task(4, { dependencies: ['TASK-1'] })];
+  const list = listOf({ tasks, workers: [run], extra: { onCredit: ['TASK-3'], creditResults: new Set(['TASK-1', 'TASK-2']) } });
+  assert.deepEqual([names(list.ready), holdOf(list, 1), holdOf(list, 2), holdOf(list, 3), holdOf(list, 4).code], [[], { code: 'credit' }, { code: 'credit' }, undefined, 'deps']);
+  assert.match(compactList(list).waiting.join('\n'), /TASK-1: review waits on you: it is a result from the owner's Console credit, see consoleCredit/);
+  const reviewed = listOf({ tasks: [task(1)], workers: [run, reviewer({ active: false, status: 'done', startedAt: ago(5 * MIN) })], extra: { changed: new Set(['TASK-1']) } });
+  assert.deepEqual(names(reviewed.ready), ['TASK-1:task-gate'], 'the usual way after the review');
+  assert.deepEqual(names(listOf({ tasks: [task(1)], workers: [run] }).ready), ['TASK-1:start-build'], 'thrown away: ready again');
+});
+
+test('the list follows the end of a run at once, before the state has it', async () => {
+  const at = ago(5 * MIN);
+  const state = { tasks: [task(1)], workers: [worker(1, { credit: true, startedAt: at })], pipeline: { rows: [] }, machine: { one: 1, cores: 10, gateIds: [] } };
+  let now = { isOn: true, running: [{ task: 'TASK-1' }], left: [] };
+  const scheduler = createScheduler({ stateDir: tmpDir(), config: loadConfig({ cwd: makeProject({}).root, env: {} }).scheduler, mainBranch: 'main', getState: async () => state, git: async () => '', listWorktrees: async () => [], mainMerges: async () => [], workSettings: () => ({ parallel: false, agents: 2, paused: false }), beside: () => now, writeEnabled: false });
+  const list = async () => { const { ready, waiting } = await scheduler.current(); return [names(ready), waiting.map((line) => line.hold.code)]; };
+  assert.deepEqual(await list(), [[], []]);
+  now = { isOn: true, running: [], left: [{ task: 'TASK-1', at }] };
+  assert.deepEqual(await list(), [[], ['credit']]);
+});
+
+test('monitor_status says which tasks run on the credit and what waits for review, and counts no agent for them', async () => {
+  const state = { tasks: [task(1)], workers: [], pipeline: { rows: [] }, machine: { one: 1, cores: 10, gateIds: [] } };
+  const facts = async (beside) => createScheduler({ stateDir: tmpDir(), config: loadConfig({ cwd: makeProject({}).root, env: {} }).scheduler, mainBranch: 'main', getState: async () => state, git: async () => '', listWorktrees: async () => [], mainMerges: async () => [], workSettings: () => ({ parallel: true, agents: 2, paused: true }), beside, writeEnabled: false }).next();
+  const said = await facts(() => ({ isOn: true, next: ['TASK-3'], unlabelled: 2, running: [{ task: 'TASK-1' }], left: [{ task: 'TASK-2', worktree: '/w/credit-TASK-2-ab', branch: 'credit/task-2-ab', outcome: 'done' }] }));
+  assert.deepEqual([said.ready, said.room.agents.startsWith('0 of 2'), said.consoleCredit.length], [[], true, 4]);
+  assert.match(said.consoleCredit[0], /^TASK-1: a run .* start no agent on it$/);
+  assert.match(said.consoleCredit[1], /^TASK-3: labelled credit-ok, .* leave them to it$/);
+  assert.match(said.consoleCredit[2], /^2 ready tasks have no credit-ok label/);
+  assert.match(said.consoleCredit[3], /^TASK-2: .*waits for review, uncommitted, in "\/w\/credit-TASK-2-ab" on branch credit\/task-2-ab$/);
+  assert.equal('consoleCredit' in await facts(() => ({ isOn: false, running: [], left: [] })), false);
+});
 
 // ---------- order ----------
 

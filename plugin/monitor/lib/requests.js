@@ -13,6 +13,7 @@ const { latestRequests, isStaleRequest } = require('./open-requests');
 
 const CLOSED_STATUSES = ['done', 'rejected', 'superseded'];
 const CLOSING_STATUSES = ['picked', 'done', 'rejected'];
+const NOTE_TYPE = 'note'; // the owner's typed note sent alone
 const ARCHIVE_CLOSED_AFTER_MS = 14 * 24 * 3600 * 1000;
 
 class RequestError extends Error {}
@@ -27,17 +28,23 @@ const readText = (file) => { try { return readStateText(file); } catch (e) { if 
 //   unknown id            refused (a typo must not create a phantom request)
 //   picked when picked    refused: "picked" is a claim, and a second session must not start the same work
 //   anything when closed  refused, except repeating the same closing status, which is accepted and changes nothing
+//   a note                needs a message when it is closed: the card shows it to the owner as the answer. Closing it again with other
+//                         words corrects the answer. `forCard` says it was written by a version that shows it: only such an answer is
+//                         new to the owner (lib/note-answers.js)
 const closeRequest = (file, { id, status, message = '', by = '' }, now = new Date()) => withRequestsLock(file, () => {
   if (!CLOSING_STATUSES.includes(status)) throw new RequestError(`"status" must be one of ${CLOSING_STATUSES.join(', ')}`);
   const current = latestRequests(readText(file)).find((row) => row.id === id && row.type);
   if (!current) throw new RequestError(`no request ${id}; list the open ones with monitor_status`);
-  if (CLOSED_STATUSES.includes(current.status)) {
+  const isNoteAnswer = current.type === NOTE_TYPE && status !== 'picked';
+  if (isNoteAnswer && !message.trim()) throw new RequestError(`request ${id} is a note of the owner: close it with "message", the answer in your own words. The owner reads it on the card`);
+  const isCorrection = isNoteAnswer && ['done', 'rejected'].includes(current.status) && String(current.message || '').trim() !== message.trim();
+  if (CLOSED_STATUSES.includes(current.status) && !isCorrection) {
     if (current.status === status) return { appended: false, status, note: `request ${id} was already ${status}` };
     throw new RequestError(`request ${id} is already ${current.status}${current.status === 'superseded' ? ' (the owner clicked again; answer the newer request)' : ''}; it cannot become ${status}`);
   }
   if (current.status === 'picked' && status === 'picked') throw new RequestError(`request ${id} was already picked${current.by ? ` by ${named(current.by)}` : ''} at ${named(current.at || '?')}; do not start it again`);
-  appendRequestLine(file, { id, status, at: now.toISOString(), message, ...(by ? { by } : {}) });
-  return { appended: true, status, note: `request ${id} marked ${status}` };
+  appendRequestLine(file, { id, status, at: now.toISOString(), message, ...(by ? { by } : {}), ...(isNoteAnswer ? { forCard: true } : {}) });
+  return { appended: true, status, note: isCorrection ? `the answer to note ${id} was replaced; the owner sees it as new` : `request ${id} marked ${status}` };
 });
 
 // What the coordinator is told after it closes a request as done. An answered card leaves the page, and what it started but
@@ -48,6 +55,8 @@ const withoutEnd = (text) => {
   while (end && /[.\s]/.test(text[end - 1])) end -= 1;
   return text.slice(0, end);
 };
+// After the answer to a note. Whether it really answers cannot be told from here, so it is only said.
+const withAnswerNote = (note) => `${withoutEnd(note)}. This message is what the owner reads on the card. If it only points to the chat, close the note again with the answer itself`;
 const withLeftOverNote = (note) => `${withoutEnd(note)}. If any part of it is still to do, record that part as a task now`;
 
 // For the server, when the owner clicks: add the new request, first closing as superseded any request for the same target
@@ -55,7 +64,6 @@ const withLeftOverNote = (note) => `${withoutEnd(note)}. If any part of it is st
 // returns { busy } then and writes nothing, unless isOutdated(row) says it answered the card before it was opened again.
 // A note (type "note", the owner's text sent alone) is outside all this: it is
 // always added, and an open note neither blocks a click nor is superseded by one.
-const NOTE_TYPE = 'note';
 const addRequest = (file, request, { staleAfterHours, now = Date.now(), isOutdated = () => false } = {}) => withRequestsLock(file, () => {
   if (request.type === NOTE_TYPE) { appendRequestLine(file, request); return { busy: null, superseded: [] }; }
   const open = latestRequests(readText(file)).filter((row) => row.type && row.type !== NOTE_TYPE && row.target === request.target && ['pending', 'picked'].includes(row.status));
@@ -90,4 +98,4 @@ const archiveClosedRequests = (file, archiveDir, now = Date.now()) => withReques
   return { archived: old.length, live: live.length };
 });
 
-module.exports = { RequestError, CLOSED_STATUSES, CLOSING_STATUSES, requestsFile, closeRequest, addRequest, archiveClosedRequests, withLeftOverNote };
+module.exports = { NOTE_TYPE, RequestError, CLOSED_STATUSES, CLOSING_STATUSES, requestsFile, closeRequest, addRequest, archiveClosedRequests, withLeftOverNote, withAnswerNote };

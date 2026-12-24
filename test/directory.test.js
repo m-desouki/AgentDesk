@@ -77,5 +77,5 @@ test('hooks.json holds only events that old versions know, and the manifest name
   const eventsOf = (name) => Object.keys(JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'hooks', name), 'utf8')).hooks);
   assert.deepEqual(eventsOf('hooks.json').filter((event) => !known.includes(event)), []);
   assert.equal(manifest.hooks, './hooks/interrupt.json');
-  assert.deepEqual(eventsOf('interrupt.json'), ['Interrupt']);
+  assert.deepEqual(eventsOf('interrupt.json'), ['Interrupt', 'Notification']);
 });

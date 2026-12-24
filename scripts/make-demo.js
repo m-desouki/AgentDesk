@@ -2,11 +2,13 @@
 // Makes a throwaway demo project ("my-app") with made-up tasks, cards, agents, gates and usage, so the monitor can be looked at
 // (and screenshots taken) without a real project. Nothing here comes from a real project.
 //   node scripts/make-demo.js <folder> [--port 6498] [--language en|ar]
-//   AGENTDESK_CONFIG=<folder>/.claude/monitor.json node plugin/monitor/server.js     # then open http://127.0.0.1:<port>
-// The folder must not exist yet. Delete it when done.
+//   AGENTDESK_HOME=<folder>-desk AGENTDESK_CONFIG=<folder>/.claude/monitor.json node plugin/monitor/server.js     # then open http://127.0.0.1:<port>
+// The folder must not exist yet. Delete it when done, and <folder>-desk beside it: the page's settings (3 agents at once), so that
+// nothing goes to ~/.agentdesk.
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
+const { settingsFile, changeWorkSettings } = require('../plugin/monitor/lib/work-settings');
 
 const args = process.argv.slice(2);
 const flag = (name, fallback) => { const at = args.indexOf(`--${name}`); return at >= 0 ? args[at + 1] : fallback; };
@@ -102,6 +104,11 @@ json(state('details.json'), {
     recommendation: pick('A small SVG helper: the page stays light and we only need two charts.', 'أداة SVG صغيرة: تبقى الصفحة خفيفة ولا نحتاج إلا إلى رسمين.'),
   },
 });
+// A note the owner sent on the first card, and its answer. Without `forCard` the page takes the answer as read: no blue dot.
+write(state('requests.jsonl'), [
+  { id: 'de30000000000001', type: 'note', target: 'decision-7', choice: null, note: '', comment: pick('What is the difference if we add a third chart later?', 'ما الفرق بين الخيارين عند إضافة رسم ثالث لاحقا؟'), createdAt: iso(30 * MIN), status: 'pending' },
+  { id: 'de30000000000001', status: 'done', at: iso(25 * MIN), message: pick('With the small helper a third chart takes about half a day. With the library it takes almost no work.', 'مع الأداة الصغيرة يحتاج الرسم الثالث إلى نحو نصف يوم. ومع المكتبة لا يحتاج إلى عمل يذكر.') },
+].map((row) => JSON.stringify(row)).join('\n') + '\n');
 json(state('user-actions.json'), {
   'renew-api-key': { id: 'renew-api-key', title: pick('Renew the staging API key', 'تجديد مفتاح API لبيئة الاختبار'), detail: pick('The key expires on Friday. Create a new one in the provider dashboard and put it in the staging secrets.', 'تنتهي صلاحية المفتاح يوم الجمعة. أنشئ مفتاحا جديدا من لوحة المزود وضعه في أسرار بيئة الاختبار.'), status: 'open', delegatable: false, risk: pick('Staging stops working on Friday if this is skipped.', 'تتوقف بيئة الاختبار يوم الجمعة إذا تخطيت هذه الخطوة.'), createdAt: iso(90 * MIN) },
   'pick-launch-day': { id: 'pick-launch-day', kind: 'question', title: pick('Which day should the new sign-up flow go live?', 'في أي يوم ينشر مسار التسجيل الجديد؟'), detail: '', status: 'open', createdAt: iso(50 * MIN) },
@@ -123,5 +130,10 @@ json(state('usage.json'), { version: 1, activatedAt: iso(2 * DAY), activatedFrom
   [yesterday]: { 'claude-opus-5-5': counts(1210, 61000, 290000, 6400000, 150), 'claude-sonnet-5-5': counts(3020, 240100, 810000, 19300000, 566), 'claude-fable-5-2': counts(420, 38000, 120000, 2100000, 61) },
 } });
 
+// The page's settings are never read from the project itself. A folder the monitor would not take as its home is left out.
+const desk = `${fs.realpathSync(root)}-desk`;
+const hasDesk = settingsFile(root, { AGENTDESK_HOME: desk }).startsWith(desk + path.sep);
+if (hasDesk) changeWorkSettings(root, { parallel: true, agents: 3 }, { AGENTDESK_HOME: desk });
+
 // No MONITOR_STATE_DIR here: it would make the server a replay instance, which never writes to the backlog.
-console.log(`demo project: ${root}\nstart it:     AGENTDESK_CONFIG=${path.join(root, '.claude', 'monitor.json')} node ${path.join(__dirname, '..', 'plugin', 'monitor', 'server.js')}\nopen:         http://127.0.0.1:${port}`);
+console.log(`demo project: ${root}\nstart it:     ${hasDesk ? `AGENTDESK_HOME=${desk} ` : ''}AGENTDESK_CONFIG=${path.join(root, '.claude', 'monitor.json')} node ${path.join(__dirname, '..', 'plugin', 'monitor', 'server.js')}\nopen:         http://127.0.0.1:${port}`);

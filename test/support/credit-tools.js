@@ -1,0 +1,87 @@
+// Stand-ins for the programs that work on Console credit starts: the system's key store and windows, and claude. No test touches the
+// real ones. Each call is written to calls.jsonl beside them.
+const fs = require('fs');
+const path = require('path');
+
+const program = (body) => `#!${process.execPath}
+const fs = require('fs'); const path = require('path'); const dir = __dirname; const args = process.argv.slice(2); const me = path.basename(__filename);
+const read = (name, or = '') => { try { return fs.readFileSync(path.join(dir, name), 'utf8'); } catch { return or; } };
+const plan = JSON.parse(read('plan.json', '{}'));
+const finish = (code, out = '') => { if (out) process.stdout.write(out + '\\n'); process.exitCode = code; };
+const after = (ms, work) => setTimeout(work, ms || 0);
+let input = ''; process.stdin.on('data', (d) => { input += d; }).on('end', () => {
+  fs.appendFileSync(path.join(dir, 'calls.jsonl'), JSON.stringify({ me, args, input, env: process.env, pid: process.pid }) + '\\n');
+  ${body}
+});
+`;
+// Each account has an item of its own, as in the real stores.
+const SECURITY = `const itemOf = (account) => path.join(dir, 'item-' + account);
+  if (args[0] === '-i') { const m = /^add-generic-password -a (\\S+) -s "AgentDesk Console key" -T "" -w (\\S+)/.exec(input); after(plan.storeMs, () => { if (m && !plan.storeFails) fs.writeFileSync(itemOf(m[1]), m[2]); finish(0); }); return; }
+  const file = itemOf(args[args.indexOf('-a') + 1]);
+  if (!fs.existsSync(file)) return finish(44);
+  if (args[0] === 'delete-generic-password') { fs.rmSync(file); return finish(0); }
+  if (!args.includes('-w')) return finish(0, 'attributes');
+  if (plan.deny) return finish(128);
+  after(plan.readMs, () => finish(0, fs.readFileSync(file, 'utf8')));`;
+// the hidden question is answered with the planned key, the other ones with yes / cancel / nothing
+const OSASCRIPT = `const hidden = input.includes('with hidden answer');
+  if (input.includes('buttons {"OK"}')) return finish(0);
+  if (hidden) return plan.typed === undefined ? finish(1) : finish(0, plan.typed);
+  if (plan.confirm === 'gone') return finish(0, '');
+  after(plan.confirmMs, () => plan.confirm === 'no' ? finish(1) : finish(0, 'yes'));`;
+const SECRET_TOOL = `const file = path.join(dir, 'item-' + args[args.indexOf('account') + 1]);
+  if (plan.noService) { process.stderr.write('no such interface'); return finish(1); }
+  if (args[0] === 'store' && plan.storeFails) return finish(1);
+  if (args[0] === 'store') { fs.writeFileSync(file, input); return finish(0); }
+  if (args[0] === 'clear') { fs.rmSync(file, { force: true }); return finish(0); }
+  return args.includes('account') && fs.existsSync(file) ? finish(0, fs.readFileSync(file, 'utf8')) : finish(1);`;
+const ZENITY = `if (args[0] === '--password') return plan.typed === undefined ? finish(1) : finish(0, plan.typed);
+  finish(plan.confirm === 'no' ? 1 : 0);`;
+// A claude that does what FAKE_PLAN says and reports it as the real one does.
+const CLAUDE = `const send = (event) => process.stdout.write(JSON.stringify(event) + '\\n');
+  const what = process.env.FAKE_PLAN || 'done'; const key = process.env.ANTHROPIC_API_KEY;
+  send({ type: 'system', subtype: 'init', apiKeySource: what === 'payer' ? 'none' : 'ANTHROPIC_API_KEY' });
+  const usage = { input_tokens: 1000, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 1000 };
+  if (what === 'badkey') { send({ type: 'result', subtype: 'success', is_error: true, api_error_status: 401, result: 'invalid x-api-key: ' + key, total_cost_usd: 0 }); return; }
+  if (what === 'nocredit') { send({ type: 'result', subtype: 'success', is_error: true, result: 'Your credit balance is too low', total_cost_usd: 0 }); return; }
+  send({ type: 'assistant', message: { id: 'm1', usage } });
+  if (what === 'hang' || what === 'payer') { if (what === 'hang') process.on('SIGINT', () => process.exit(130)); setInterval(() => {}, 1000); return; }
+  if (what === 'deaf') { process.on('SIGINT', () => {}); setInterval(() => {}, 1000); return; }
+  if (what === 'crash') { process.stderr.write('stack with ' + key); process.exitCode = 1; return; }
+  if (what === 'pointer') fs.writeFileSync('.git', 'gitdir: /somewhere/else');
+  if (what.startsWith('file:')) { const file = what.slice(5); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, 'work'); }
+  else if (what !== 'nothing') fs.writeFileSync('new file.txt', 'work');
+  send({ type: 'result', subtype: what === 'cap' ? 'error_max_budget_usd' : 'success', is_error: what === 'cap', result: 'Done with ' + key + ' and sk-ant-other-0123456789', total_cost_usd: 0.03 });`;
+
+// { dir, programs, claude, plan(changes), calls(name) }
+// `asked()`: the text of each question of ours, without the one for the key.
+const makeTools = (dir) => {
+  const files = { security: SECURITY, osascript: OSASCRIPT, 'secret-tool': SECRET_TOOL, zenity: ZENITY, claude: CLAUDE };
+  for (const [name, body] of Object.entries(files)) fs.writeFileSync(path.join(dir, name), program(body), { mode: 0o755 });
+  const at = (name) => path.join(dir, name);
+  const itemFiles = () => fs.readdirSync(dir).filter((name) => name.startsWith('item-')).map(at);
+  const tools = {
+    dir, claude: at('claude'),
+    mac: { security: at('security'), osascript: at('osascript') },
+    linux: { 'secret-tool': at('secret-tool'), zenity: at('zenity') },
+    plan: (changes) => fs.writeFileSync(at('plan.json'), JSON.stringify(changes)),
+    calls: (name) => { let text = ''; try { text = fs.readFileSync(at('calls.jsonl'), 'utf8'); } catch { /* none yet */ } return text.split('\n').filter(Boolean).map((line) => JSON.parse(line)).filter((call) => !name || call.me === name); },
+    items: () => itemFiles().map((file) => fs.readFileSync(file, 'utf8')),
+    dropItems: () => { for (const file of itemFiles()) fs.rmSync(file); },
+    asked: () => tools.calls().filter(({ me, input }) => me === 'osascript' && !input.includes('with hidden answer') && !input.includes('buttons {"OK"}')).map(({ input }) => /display dialog "((?:\\.|[^"])*)"/.exec(input)[1]),
+  };
+  return tools;
+};
+
+module.exports = { makeTools };
+
+// Preloaded into a server or a command under test (NODE_OPTIONS=--require): it gets the stand-ins of $CREDIT_TOOLS instead of the system's.
+if (process.env.CREDIT_TOOLS) {
+  const tools = JSON.parse(process.env.CREDIT_TOOLS);
+  const keys = require('../../plugin/monitor/lib/console-key');
+  const makeKey = keys.createConsoleKey;
+  keys.createConsoleKey = (options) => makeKey({ ...options, platform: tools.platform, programs: tools.programs });
+  const service = require('../../plugin/monitor/lib/credit-service');
+  const makeService = service.createCreditService;
+  service.createCreditService = (options) => makeService({ ...options, consoleKey: keys.createConsoleKey(options), claude: tools.claude, extraEnv: { FAKE_PLAN: tools.fakePlan } });
+}

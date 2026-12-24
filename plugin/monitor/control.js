@@ -25,6 +25,7 @@ const { isFileError, fileErrorText, isSystemError, systemErrorText } = require('
 const { isBranchName } = require('./lib/branch-name');
 const { inspectPids, pidSpace, pidIsLocal, pidAlive } = require('./lib/file-lock');
 const { toolProblem, gitProblem } = require('./lib/system-tools');
+const { workingDirOf, listenersOn, parentOf, processListRefused } = require('./lib/platform');
 const { offlineText } = require('./lib/diagnostics');
 const { CLI_FILE, cliCommand, shownPath, fitsInRule, allowRules } = require('./lib/cli-command');
 const { withoutSession, bindingUnknown, sessionIdIn, boundSessions } = require('./lib/session-binding');
@@ -82,13 +83,6 @@ const readPidRecord = (config, service) => {
 // A record without a start time (written by an older version, or while ps was blocked) proves less: every project's janitor has
 // the same script name. Then the process must also be running in THIS project's root (start sets cwd = root); when its working
 // directory cannot be read the answer is 'unknown', and nothing is killed on it.
-const workingDirOf = (pid) => {
-  if (process.platform === 'linux') { try { return fs.readlinkSync(`/proc/${pid}/cwd`); } catch { /* not ours to read: lsof says the same */ } }
-  try {
-    const out = execFileSync('lsof', ['-a', '-d', 'cwd', '-Fn', '-p', String(pid)], { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] });
-    return (out.split('\n').find((line) => line.startsWith('n')) || '').slice(1);
-  } catch { return ''; }
-};
 const samePath = (a, b) => { const real = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } }; return real(a) === real(b); };
 
 const recordState = (record, service, { inspect = inspectPids, cwdOf = workingDirOf, root = '' } = {}) => {
@@ -215,12 +209,7 @@ const startJanitor = (config) => {
 
 // A server or janitor started inside a command sandbox inherits it: git and ps fail for as long as they live, and on Linux the port
 // opens in the sandbox's own network, where no browser reaches it. Better to start nothing and say why; the user decides.
-// (A machine with no ps at all is not a sandbox.)
-const sandboxBlocks = () => {
-  if (process.platform === 'linux' && process.env.SANDBOX_RUNTIME) return true;
-  try { execFileSync('ps', ['-p', String(process.pid)], { timeout: 5000, stdio: 'ignore' }); return false; }
-  catch (e) { return e.code === 'EPERM' || e.code === 'EACCES'; }
-};
+const sandboxBlocks = () => (process.platform === 'linux' && Boolean(process.env.SANDBOX_RUNTIME)) || processListRefused();
 const refuseInSandbox = () => {
   if (sandboxBlocks()) throw new ControlError('blocked by the command sandbox: the server and the janitor need ps, lsof, git and a port the browser can reach, for as long as they run. Nothing was started or stopped. Run this command outside the sandbox, and tell the user which command and why.');
 };
@@ -246,16 +235,6 @@ const start = async (config) => {
   if (isTakeoverPending(config)) console.log(TAKEOVER_LINE);
 };
 
-// Processes that listen on the port (lsof), [] when lsof is blocked or nothing listens.
-const listenersOn = (port) => {
-  try {
-    const out = execFileSync('lsof', ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN', '-t'], { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] });
-    return [...new Set(out.split('\n').map((l) => Number(l.trim())).filter((n) => Number.isInteger(n) && n > 0))];
-  } catch { return []; }
-};
-const parentOf = (pid) => {
-  try { return Number(execFileSync('ps', ['-o', 'ppid=', '-p', String(pid)], { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] }).trim()) || 0; } catch { return 0; }
-};
 const isServerProcess = (pid, root, { checkCwd }) => {
   const info = inspectPids([pid]).get(pid);
   if (!info || !info.command.includes(SERVICES.server.script)) return false;

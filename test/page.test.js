@@ -47,8 +47,8 @@ test('the page wires the rule in: the hand badge counts only the waiting part, a
   // every list the badge is built from goes through splitWaiting
   for (const name of ['toTriage', 'openDecisions', 'userActions']) assert.match(script, new RegExp(`waiting: ${name}, inProgress: \\w+ \\} = splitWaiting\\([^\\n]*, requestsByTarget, freshness\\);`), name);
   assert.match(script, /const freshness = \{ now: Date\.now\(\), staleAfterMs: staleRequestHours \* 3600 \* 1000 \};/);
-  assert.match(script, /renderLayout\(s, \{ decisions: inbox\.length, steps: steps\.length \}\)/);
-  assert.match(script, /const inbox = \[\.\.\.toTriage\.map\(triageRow\), \.\.\.openDecisions\.map\(decisionRow\), \.\.\.questions\.map\(userRow\)\];/);
+  assert.match(script, /renderLayout\(s, \{ decisions: toTriage\.length \+ openDecisions\.length \+ questions\.length, steps: steps\.length \}\)/);
+  assert.match(script, /const inbox = \[\.\.\.answeredRows, \.\.\.toTriage\.map\(triageRow\), \.\.\.openDecisions\.filter\(\(d\) => !isAnswered\(d\)\)\.map\(decisionRow\), \.\.\.questions\.map\(userRow\)\];/);
   assert.match(script, /!settledNow\(t, requestsByTarget\.get\(t\.id\), todoFreshness\)/, 'a ready task he started or cancelled leaves the ready list');
   assert.match(html, /<div id="working"><\/div>/);
   assert.match(script, /id="wait-working"[^\n]*tx\('working\.title'/);
@@ -616,7 +616,7 @@ test('duration bars: neutral up to the usual tick, amber for any run longer than
 });
 
 // ---- The note field of a decision card: the owner's text is always drawn as text ----
-const notes = vm.runInNewContext(`${between('/* decision-notes:begin */', '/* decision-notes:end */')}; ({ noteBox, noteSentLine, noteDrafts, sentNotes, setNotes: (m) => { notesByTarget = m; } })`, {
+const notes = vm.runInNewContext(`${between('/* decision-notes:begin */', '/* decision-notes:end */')}; ({ noteBox, answerBlock, readNow, openAnswers, noteDrafts, sentNotes, setNotes: (m) => { notesByTarget = m; } })`, {
   esc: escHtml, ico: (name) => `<svg data-icon="${name}"></svg>`, agoC: () => '<time class="agoc">now</time>', Map, String, Boolean, tx: (key, vars) => i18n.translate('ar', key, vars),
 });
 
@@ -625,7 +625,7 @@ test('the note field: a one-line textarea and a send button under every open dec
   assert.match(empty, /<textarea class="dnote" rows="1" maxlength="2000" dir="auto" data-target="decision-7" placeholder="ملاحظة للمنسق \(اختيارية\)"/);
   assert.match(empty, /class="nsend" data-note-send="decision-7"[^>]* disabled>/, 'nothing to send while the field is empty');
   assert.match(empty, /<div class="nhint">اختر خيارا لإرسالها معه، أو أرسلها وحدها بزر الإرسال<\/div>/);
-  assert.equal(notes.noteSentLine('decision-7'), '', 'no note sent yet: no green line');
+  assert.equal(notes.answerBlock('decision-7'), '', 'no note sent yet: nothing');
 
   const attack = '</textarea><img src=x onerror=alert(1)> "quoted" & <b>bold</b>';
   notes.noteDrafts.set('decision-7', attack);
@@ -637,17 +637,29 @@ test('the note field: a one-line textarea and a send button under every open dec
   assert.doesNotMatch(typed, /data-note-send="decision-7"[^>]* disabled>/, 'text typed: the send button is on');
 
   notes.setNotes(new Map([['decision-7', { target: 'decision-7', comment: attack, createdAt: '2026-11-20T10:00:00Z' }]]));
-  const sent = notes.noteSentLine('decision-7');
+  const sent = notes.answerBlock('decision-7');
   assert.ok(!sent.includes('<img') && !sent.includes('<b>'), sent);
-  assert.match(sent, /^<div class="nsent"><svg data-icon="checkCheck"><\/svg><span>أرسلت الملاحظة<\/span><q dir="auto" title="[^"<>]*">[^<>]*<\/q><time class="agoc">now<\/time><\/div>$/);
+  assert.match(sent, /^<div class="qa"><div class="qa-q"><svg data-icon="msg"><\/svg><q dir="auto">[^<>]*<\/q><time class="agoc">now<\/time><\/div><div class="qa-wait"><svg data-icon="clock"><\/svg><span>وصلت إلى المنسق\. سيظهر رده هنا\.<\/span><\/div><\/div>$/);
+
+  // the coordinator's answer is as foreign to the page as the note
+  const answered = { target: 'decision-7', comment: 'why?', createdAt: '2026-11-20T10:00:00Z', answer: attack, answeredAt: '2026-11-20T10:05:00Z', stamp: '0123456789abcdef', isNew: true };
+  notes.setNotes(new Map([['decision-7', answered]]));
+  const fresh = notes.answerBlock('decision-7');
+  assert.ok(!fresh.includes('<img') && !fresh.includes('<b>'), fresh);
+  assert.match(fresh, /^<div class="qa new">.*<span class="pill">جديد<\/span>.*<div class="qa-t cut" dir="auto">[^<>]*<\/div>.*data-read-answer="0123456789abcdef" data-target="decision-7">قرأته</);
+  assert.match(notes.answerBlock('decision-7', true), /<div class="qa-t" dir="auto">[^<>]*<\/div><div class="qa-f"><button type="button" class="act" data-read/, 'the details show all of it');
+  notes.readNow.set('decision-7', '0123456789abcdef');
+  assert.doesNotMatch(notes.answerBlock('decision-7'), /qa new|pill|data-read-answer/);
+  notes.setNotes(new Map([['decision-7', { ...answered, stamp: 'fedcba9876543210' }]]));
+  assert.match(notes.answerBlock('decision-7'), /qa new/, 'a corrected answer is new again');
   // the page's own copy of a note just sent wins until the state has a newer one
   notes.sentNotes.set('decision-7', { comment: 'newer', createdAt: '2026-11-20T11:00:00Z' });
-  assert.match(notes.noteSentLine('decision-7'), />newer<\/q>/);
+  assert.match(notes.answerBlock('decision-7'), />newer<\/q>.*qa-wait/);
 });
 
 test('the note field is wired: in every open decision row, sent with an option click, sent alone by its button or Enter', () => {
   const script = scriptOf(html);
-  assert.match(script, /\$\{d\.deferred \? '' : noteSentLine\(d\.id\) \+ noteBox\(d\.id\)\}/);
+  assert.match(script, /\$\{answerBlock\(d\.id\)\}\$\{d\.deferred \? '' : noteBox\(d\.id\)\}/);
   assert.match(script, /const comment = type === 'decide' \? noteFor\(btn, target\) : '';/);
   assert.match(script, /const payload = withFp\(\{ type: 'note', target, comment \}\);[\s\S]{0,80}postAction\(withClientId\(payload\)\)/);
   // Enter sends, Shift+Enter is a new line, and on a touch screen Enter is always a new line
@@ -656,7 +668,7 @@ test('the note field is wired: in every open decision row, sent with an option c
   // a note sent alone closes the inbox panel only once it arrived, the way an answered click does
   assert.match(between('const sendNote = async', 'const OPTIMISTIC_TYPES'), /dropDraft\(noteDrafts, target\); if \(inDock\) setDock\(null\); \}/);
   // a click in the note area is not a click on the row (which would open the details)
-  assert.match(script, /e\.target\.closest\('button, a, summary, input, textarea, \.cmd, \.notebar, \.nhint, \.nsent'\)/);
+  assert.match(script, /e\.target\.closest\('button, a, summary, input, textarea, \.cmd, \.notebar, \.nhint, \.qa'\)/);
 });
 
 // ---- The order of the live-operations table: running on top, held next, what ended at the bottom ----
@@ -800,7 +812,7 @@ test('alerts that arrive while the browser still holds the audio are kept as one
 test('a drawing error in one zone does not take the hand count and the alerts down, and a failed refresh is never silent', () => {
   const script = scriptOf(html);
   assert.match(script, /for \(const \[zone, draw\] of \[\['machine', \(\) => renderMachine\(s\.machine\)\], \['feed', \(\) => renderFeed\(s\.feed \|\| \[\]\)\], \['now', \(\) => renderNow\(s\)\]\]\) \{\n    try \{ draw\(\); \} catch \(error\) \{ console\.error\(/);
-  assert.ok(script.indexOf("['now', () => renderNow(s)]") < script.indexOf('renderLayout(s, { decisions: inbox.length, steps: steps.length })'));
+  assert.ok(script.indexOf("['now', () => renderNow(s)]") < script.indexOf('renderLayout(s, { decisions: toTriage.length + openDecisions.length + questions.length, steps: steps.length })'));
   assert.match(script, /\} catch \(error\) \{\n      failures\+\+;\n      console\.warn\('monitor: refresh failed', error\);/);
 });
 
@@ -1381,7 +1393,7 @@ test('a POST with no answer is given up after ACTION_TIMEOUT_MS; it stays sent w
   const h = abortHarness();
   const started = Date.now();
   await h.press();
-  assert.ok(Date.now() - started < 2000, 'the wait ends');
+  assert.ok(Date.now() - started < 10000, 'the wait ends, long before those 15 seconds');
   assert.equal(h.aborted(), 1);
   assert.deepEqual(h.toasts, ['send.checking'], '"no answer yet, checking", not "the server is not answering"');
   assert.deepEqual(h.hands, [0], 'not rolled back at once');
