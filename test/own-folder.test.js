@@ -89,7 +89,8 @@ const toolHook = (shell, project, event, env) => runShell(shell, [HOOK, 'start']
 // The processor time a script took in this shell, with the programs it started, in ms. Not the time on the clock: that one counts
 // the wait for a free processor too, so on a loaded machine it says nothing about the script.
 const cpuOf = (shell, script, project, event) => {
-  const said = runShell(shell, ['-c', `trap times EXIT; ${script}`, HOOK, 'start'], project, event);
+  // the hook's path goes through the environment, so that no path is part of the command; "sh" is $0 and "start" the first argument
+  const said = runShell(shell, ['-c', `trap times EXIT; ${script}`, 'sh', 'start'], project, event, { HOOK_FILE: HOOK });
   const times = [...said.matchAll(/(\d+)m([\d.]+)s/g)];
   assert.equal(times.length, 4, said);
   return times.reduce((sum, [, minutes, seconds]) => sum + (Number(minutes) * 60 + Number(seconds)) * 1000, 0);
@@ -107,7 +108,7 @@ for (const shell of SHELLS) {
     const project = makeProject(); const trail = path.join(project.stateDir, 'run', 'agents', 'a1.log');
     write(trail, ''); write(trail.replace('.log', '.unsure'), '');
     const most = MOST_TIMES * cpuOf(shell, ONE_SEARCH, project, eventOf({ tool_input: { content: '--row '.repeat(BIG / 6) } }));
-    const isQuick = (event, what) => { const took = cpuOf(shell, '. "$0"', project, event); assert.ok(took < most, `${what}: ${took} ms of processor time, at most ${most}`); };
+    const isQuick = (event, what) => { const took = cpuOf(shell, '. "$HOOK_FILE"', project, event); assert.ok(took < most, `${what}: ${took} ms of processor time, at most ${most}`); };
     const quick = (event, lines, what) => { fs.writeFileSync(trail, ''); isQuick(event, what); assert.equal(fs.readFileSync(trail, 'utf8'), '+ Write \n'.repeat(lines), what); };
     quick(eventOf({ tool_input: { content: '--row '.repeat(BIG / 6) } }), 1, 'a large input');
     quick(eventOf({ tool_input: { content: 'x'.repeat(BIG) } }), 1, 'one long word');

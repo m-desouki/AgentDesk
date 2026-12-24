@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { spawn } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 const { PLUGIN_DIR, makeProject, runScript, projectEnv, readJson, cpuMs } = require('./helpers');
 const { pidSpace } = require('../plugin/monitor/lib/file-lock');
 
@@ -491,6 +491,16 @@ test('a hook waits for a busy lock as long as its own time allows, and logs whos
   assert.equal(never.code, 0);
   assert.ok(never.ms < 10000, `before Claude Code ends it: ${never.ms} ms`);
   assert.match(fs.readFileSync(path.join(never.project.stateDir, 'logs', 'hooks.log'), 'utf8'), /SubagentStart: could not lock .*agents\.json" \(waited \d+ ms\) \[agent agent-000001\]/);
+});
+
+test('an event name that is no plain word is not repeated where a failure is told', () => {
+  const project = makeProject();
+  fs.writeFileSync(project.configFile, '{ broken');
+  const input = JSON.stringify({ session_id: 's1', cwd: project.root, agent_id: 'agent-000001', hook_event_name: 'Stop\nmade up' });
+  const { status, stderr } = spawnSync(process.execPath, [HOOK, 'seen'], { cwd: project.root, env: projectEnv(project, { CLAUDE_PROJECT_DIR: project.root }), encoding: 'utf8', input });
+  assert.equal(status, 0);
+  assert.match(stderr, /^record-agent unknown event: /);
+  assert.doesNotMatch(stderr, /made up/);
 });
 
 const launchWith = (id, input, extra = {}) => ({ hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_use_id: id, tool_input: { description: `job ${id}`, prompt: 'do it', ...input }, ...extra });

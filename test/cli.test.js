@@ -105,7 +105,7 @@ test('the CLI runs by its path from any folder of the project, and names that pa
 test('cliCommand: what a hook or a script prints runs as it is, also from a plugin folder with a space, a quote or a dollar in its name', () => {
   const parent = tmpDir();
   const plugin = path.join(parent, 'plug in $HOME "x"');
-  for (const file of ['cli/agentdesk.js', 'monitor/lib/cli-command.js', 'monitor/lib/plain-name.js', 'monitor/lib/node-version.js']) {
+  for (const file of ['cli/agentdesk.js', 'monitor/lib/cli-command.js', 'monitor/lib/plain-name.js', 'monitor/lib/node-version.js', 'monitor/lib/no-debugger.js']) {
     fs.mkdirSync(path.dirname(path.join(plugin, file)), { recursive: true });
     fs.copyFileSync(path.join(PLUGIN_DIR, file), path.join(plugin, file));
   }

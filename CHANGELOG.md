@@ -4,13 +4,8 @@ All notable changes. Versions follow [semantic versioning](https://semver.org): 
 
 ## Unreleased
 
-### Added
-
-- The last line of the gear's menu shows the version that runs.
-
 ### Changed
 
-- The plugin's icon stands at the start of the page's header in place of the word AgentDesk, also in a window 400 to 519 px wide, which showed no name before. A title of your own (`title` in `.claude/monitor.json`) stays in words beside it.
 - Groundwork for Windows, which is still not supported: the monitor can read processes and ports there, with PowerShell and `netstat`. It ends no process on Windows, so the closing janitor, the gate and work on your Console credit refuse there and say so.
 - More groundwork for Windows: under Git Bash the plugin's hooks now find the project by a Windows path (`C:\Users\…`) and start no other program for an ordinary tool call. The kill and checkout guards do nothing there, because no gate can start, and the start of a session says so. On every system a hook's script now runs in the shell that Claude Code started, not in a second one. The worktrees that a brief names are found there too when their paths are written with `\`. Only tried on a stand-in so far, not on a Windows computer.
 - Paths on Windows are compared without regard to letter case or the kind of slash, nothing is written through a link or a junction, a state file that another program has open is replaced a moment later, and the file with the click token, a question kept for the end of a turn, the gear's settings and the record of Console credit are for the user alone. What cannot be proven to be so is not written, and without a proven token file the server takes no clicks. Not tried on Windows yet. Nothing changes on macOS and Linux.
@@ -19,8 +14,50 @@ All notable changes. Versions follow [semantic versioning](https://semver.org): 
 
 ### Fixed
 
-- When many agents start or stop at the same moment, a row could be lost: a hook could take over the lock of a writer that had only just begun, or give up after 3 seconds. It now looks again before it takes a lock over and waits up to 7 seconds, and what it still cannot write is in `hooks.log` with the agent's id. On Windows a file that another program holds for a moment no longer costs a change.
+- On Windows a file that another program holds for a moment no longer costs a change that a hook records.
+
+## 1.6.0 (2026-12-24)
+
+**Update if you use work on your Claude Console credit.** In 1.5.0 another program running as you could read the API key while that work was on. Two of the ways are closed now, see [Security](SECURITY.md#work-on-console-credit). The panel also gets a choice of where work goes and a list of the last finished tasks, and the header and the gear's menu are simpler.
+
+**In a project where you never chose how many tasks run on your credit at once, the number is now 3,** also where parallel work is off. Choose it on the credit panel under **Most tasks at once**.
+
+To update, run `claude plugin marketplace update agentdesk`, then `claude plugin update agentdesk@agentdesk` (`claude plugin list` shows the name you have). Then restart Claude Code and run `/agentdesk:stop` and `/agentdesk:start` in the project's main folder. If you added the optional permission rule for the wait for your clicks, change the version in it.
+
+### Added
+
+- **Where work goes**, in the panel for work on your Console credit: credit first, or a share of 1, 3, 5, 7 or 9 of every 10 tasks started. The next task goes to the side that is behind, and the panel shows how the last 10 really went. The monitor tells Claude which tasks it keeps for the credit, so both sides follow one decision. With no task that fits, no credit left, a limit of 0, or a key that was deleted or refused, the subscription goes on alone. The other way round it does not: when it is the subscription's turn and it starts nothing, as when your plan is at its usage limit, the credit waits too. The panel says so, and credit first lets it go on. The choice never lets more be spent than the limit you agreed to.
+- **Last finished tasks**, in the same panel: the last 3 tasks that ran on your credit, and a line that shows more. Each has its cost, how long it took and what became of its work: waits for review, merged, removed without merging, changed nothing, or failed and why. A click opens the task. "Merged" is said only when git proves it; after a squash or a cherry-pick it says "Review finished". Tasks from before the update show only what is known.
+- The foot of the gear's menu shows the version that runs.
+- **Keep it off**, in the panel for work on your Console credit: where your yes is missing, after a restart for example, one click turns the work off and the panel stops asking for it.
+- **How do I make the key and set a limit?**, beside the key button of the credit panel: three steps with a link to each page of Claude Console. The gear, the panel and the window that asks for the key now say Claude Console, and that only Claude keys work.
+
+### Changed
+
+- While work on your Console credit is on, the **Agents** cell has two halves: the robot with the agents of your subscription and an amber key with the tasks running on the credit. A thin bar under each number shows how much of the most at once is in use, and a half at 0 is dimmed. The tooltip and the screen-reader name say the numbers and the limits in words and name the tasks.
+- Tasks on your Console credit have a number of their own, **Most tasks at once** on the panel: 1 to 5. Parallel work and the number of agents no longer touch it. **In a project where you never chose it the number is 3, also where parallel work is off; there one task ran at a time before.** Nothing starts without your yes, and the month's limit holds as before.
+- The gear's menu is shorter: three groups (work, spending, alerts in this browser) with one line for each row, and plus and minus for the number of agents. The long explanations moved to the tooltips. What holds work up, or could not be saved, still shows in its row.
+- **Most agents at once** goes one by one from 2 to 8; until now 7 was left out. A line under it says what it counts. An older version of the plugin reads a saved 7 as 6.
+- A result on your credit that is merged, with nothing uncommitted or ignored left in its folder, no longer counts toward the 6 that hold back new tasks. Before, it counted until its folder was removed.
+- The switch **Run tasks on my credit** is on only while your yes holds. After a restart of the monitor, a stop or a new key it stayed on although nothing could start. It now shows off, with the reason under it, and turning it on asks for the yes again. This replaces the **Continue** button. If you replace the key while the work was on, the question comes at once.
+- The middle robot of the plugin's icon stands at the start of the page's header, with nothing behind it, in place of the word AgentDesk, also in a window 340 to 519 px wide, which showed no name before. A title of your own (`title` in `.claude/monitor.json`) stays in words beside it.
+- One mark in the header says how the page is. **Live** and its clock are gone. When the page has had no answer for a minute, the mark reads "Disconnected" with the time of the last update; while all is well that time is in its tooltip.
+
+### Security
+
+- While work on Console credit was on, another program running as you could read the API key from the memory of the monitor's server, with no window and no question. 1.5.0 has this. The server and `agentdesk credit-key` can no longer be opened with Node.js's debugger from outside, and while one is open on them they take no key and say why. A program running as you still has other ways to a key, such as the memory of a `claude` at work: [SECURITY.md](SECURITY.md) lists them, and the spend limit of the key's workspace in Console is what holds against it.
+- While a task ran on your Console credit, the key was in the environment of its `claude` process, where other programs of your account could read it. Claude now gets the key from the monitor when it needs it, and it is in no environment, command line or file. If that fails, the task fails and the page says so.
+
+### Fixed
+
+- When many agents start or stop at the same moment, a row could be lost: a hook could take over the lock of a writer that had only just begun, or give up after 3 seconds. It now looks again before it takes a lock over and waits up to 7 seconds, and what it still cannot write is in `hooks.log` with the agent's id.
+- After a new spending limit was saved, the credit panel could show the old one for a moment, when an answer from before the save came late or the next one was slow. The limit itself was saved.
+- A key made for the whole organization, not for one workspace, is refused by Console. The page now says that the key must belong to one workspace; before, it said only that two tasks had failed.
+- Deleting the Console key, on the page or with `agentdesk credit-key delete`, turns the work on your credit off. Until now the switch stayed on without a key. The limit you chose stays, and after a new key you turn the work on yourself. A key that Console refuses, or that cannot be read for a moment, turns nothing off.
+- After you cancelled a question of the credit panel, a click made right away could be lost: the reason was shown before the buttons took clicks again.
 - The Gates table fits a phone down to 320 px wide. Below 367 px its time column was partly outside the panel.
+- The clock of a row under Live operations no longer runs under the model's icon when the time and the usual time both have hours ("1:01:16 / 1:30:00").
+- An agent started after its task was set to Done is shown as working, not as finished.
 
 ## 1.5.0 (2026-12-24)
 

@@ -9,7 +9,7 @@ const { makeTools } = require('./support/credit-tools');
 const { createConsoleKey } = require('../plugin/monitor/lib/console-key');
 const { createKeyOwner, ownersFile } = require('../plugin/monitor/lib/key-owners');
 const { createCreditService } = require('../plugin/monitor/lib/credit-service');
-const { creditFile } = require('../plugin/monitor/lib/credit-spend');
+const { creditFile, readCredit, changeCredit } = require('../plugin/monitor/lib/credit-spend');
 const { waitingMonitors, giveKey } = require('../plugin/monitor/lib/key-hand-over');
 
 const KEY = `sk-ant-api03-${'Fake_Key-0123456789abcdef'.repeat(3)}`;
@@ -185,7 +185,9 @@ test('credit-key: status and delete are about the project of the folder, and a w
   assert.match(run(other, 'delete'), /^0 This project uses no key now/);
   assert.match(run(project, 'status', tmpDir()), /^1 No AgentDesk project can be read in this folder/);
   assert.deepEqual(tools.items(), [KEY]);
+  changeCredit(project.root, { enabled: true, capUsd: 50 }, env);
   assert.match(run(project, 'delete', worktree), /^0 This project uses no key now/);
+  assert.deepEqual([readCredit(project.root, env).enabled, readCredit(project.root, env).capUsd], [false, 50], 'with no monitor running too, the work is off and the limit stays');
   assert.deepEqual(tools.items(), []);
   fs.writeFileSync(ownersFile(project.root, env), '{');
   for (const verb of ['status', 'delete']) assert.match(run(project, verb), /^1 The list of which project uses which key cannot be read/);

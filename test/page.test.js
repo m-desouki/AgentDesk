@@ -933,7 +933,7 @@ test('header and rows as approved: «EN» only, even 8px gaps in row 2, the stag
   assert.equal(i18n.translate('ar', 'ago.s.min', { n: 5 }), 'منذ 5 د');
   assert.equal(i18n.translate('en', 'ago.s.hour', { n: 2 }), '2h ago');
   // the wide window gives the title the room the stage bar had
-  assert.match(html, /grid-template-columns: 14px 70px minmax\(0, 1fr\) 160px 30px 104px;/);
+  assert.match(html, /grid-template-columns: 24px 70px minmax\(48px, 1fr\) minmax\(104px, 160px\) 30px max-content;/);
 });
 
 test('the agents cell: the number of working agents, a dash for none, and every one named in the tooltip and for a screen reader', () => {
@@ -955,7 +955,7 @@ test('the agents cell: the number of working agents, a dash for none, and every 
   assert.match(script, /const thinkingAgents = workingAgents\(s\.workers\)\.length;/, 'the "where" pill counts the same agents as the cell');
   const cell = script.slice(script.indexOf('const working = workingAgents('), script.indexOf('const running = gates?.running'));
   assert.match(cell, /working\.length \? `\$\{num\(working\.length\)\}\$\{limitText \? `<span class=\"of\">\/ \$\{num\(agentLimit\(work\)\)\}<\/span>` : ''\}` : DASH/, 'a number in the style of the other cells, with the limit after it; a dash for zero');
-  assert.match(cell, /\.\.\.named, limitText, tx\('ops\.agentsTip'\)\]\.filter\(Boolean\)\.join\('\\n'\)/, 'the tooltip has one line per agent, and the limit');
+  assert.match(cell, /\.\.\.named, limitText, \.\.\.\(onCredit\?\.lines \|\| \[\]\), tx\('ops\.agentsTip'\)\]\.filter\(Boolean\)\.join\('\\n'\)/, 'the tooltip has one line per agent, the limit, and the credit when it is on');
   assert.match(cell, /\$\{agentsCount\}: \$\{named\.join\(tx\('list\.sep'\)\)\}/, 'the screen-reader label names them too');
   assert.doesNotMatch(html, /\.adots|\.gdot/, 'no row of marks that could be cut');
   assert.ok(html.includes('.mlegend .mdot { -webkit-mask: none; mask: none; width: 10px; height: 3px; border-radius: 2px; }'), 'the legend key is a small dash');

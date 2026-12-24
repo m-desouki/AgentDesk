@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const net = require('net');
+const os = require('os');
 const path = require('path');
 const { spawn, spawnSync } = require('child_process');
 const { makeProject, startScript, runScript, waitFor, tmpDir, pageCookie, git, sleep, projectEnv, MONITOR_DIR, PLUGIN_DIR } = require('./helpers');
@@ -12,6 +13,7 @@ const { makeTools } = require('./support/credit-tools');
 const { createConsoleKey, keyProblem } = require('../plugin/monitor/lib/console-key');
 const spend = require('../plugin/monitor/lib/credit-spend');
 const runner = require('../plugin/monitor/lib/credit-run');
+const { openKeyChannel, ownsConnection } = require('../plugin/monitor/lib/key-channel');
 const { createCreditService } = require('../plugin/monitor/lib/credit-service');
 const claims = require('../plugin/monitor/lib/credit-claims');
 const { creditTasks } = require('../plugin/monitor/lib/scheduler/credit-fit');
@@ -135,17 +137,22 @@ test('the spend record: a task once, two failures in a row or one that would onl
   clear();
   assert.throws(() => spend.reserve(root, take('1', 1), env), { code: 'tried' });
   assert.equal(after('error'), '', 'counted from the last yes');
-  for (const outcome of ['bad-key', 'no-credit', 'console-limit', 'wrong-payer', 'tampered']) { clear(); assert.equal(after(outcome), outcome); }
+  for (const outcome of ['bad-key', 'org-key', 'no-credit', 'console-limit', 'wrong-payer', 'tampered']) { clear(); assert.equal(after(outcome), outcome); }
   const file = spend.creditFile(root, env); const record = JSON.parse(fs.readFileSync(file, 'utf8'));
   const longest = 'TASK-123456.123.1234';
   assert.equal(longest.length, spend.MAX_TASK_ID);
   const run = { ...record.runs[0], id: 'ab12cd34', task: longest, pid: 9999999, reserveUsd: 0.012345, spentUsd: 0.012345, outcome: 'console-limit', basis: 'reported', at: new Date().toISOString() };
+  const known = { endedAt: new Date().toISOString(), files: 1234, base: 'a'.repeat(40), tip: 'b'.repeat(40), fate: 'reviewed' };
   clear();
   fs.writeFileSync(file, JSON.stringify({ ...record, stopped: '', tried: Array(1400).fill('TASK-12345'), runs: Array(100).fill(run) }));
   spend.reserve(root, take('7000', 0.01), env);
   spend.settle(root, '7000', { spentUsd: 0, basis: 'reported', outcome: 'done' }, env);
   assert.equal(spend.readCredit(root, env).problem, undefined);
   assert.throws(() => spend.reserve(root, take('1', 1, { task: `${longest}.1` }), env), TypeError);
+  fs.writeFileSync(file, JSON.stringify({ ...record, stopped: '', tried: Array(1500).fill('TASK-12345'), runs: Array(60).fill({ ...run, ...known }) }));
+  spend.reserve(root, take('7001', 0.01), env);
+  spend.settle(root, '7001', { spentUsd: 0, basis: 'reported', outcome: 'done', files: 1 }, env);
+  assert.deepEqual([spend.readCredit(root, env).problem, spend.readCredit(root, env).runs.length], [undefined, 60], 'also with all that can be known of each run');
 });
 
 test('a record that cannot be used is off, and is not written over', () => {
@@ -160,6 +167,17 @@ test('a record that cannot be used is off, and is not written over', () => {
     assert.throws(() => spend.changeCredit(root, { enabled: true }, env), { code: 'unusable' });
     assert.equal(fs.readFileSync(file, 'utf8'), bad);
   }
+});
+
+test('a record from before the choice of where work goes: the credit first, as it was; another value makes the record unusable', () => {
+  const env = homeEnv(); const root = tmpDir();
+  spend.changeCredit(root, { enabled: true }, env);
+  const file = spend.creditFile(root, env);
+  const { source, ofTen, ...older } = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const read = (record) => { fs.writeFileSync(file, JSON.stringify(record)); const now = spend.readCredit(root, env); return [now.enabled, now.source, now.ofTen, Boolean(now.problem)]; };
+  assert.deepEqual([source, ofTen, read(older)], ['credit', 3, [true, 'credit', 3, false]]);
+  assert.deepEqual(read({ ...older, source: 'share', ofTen: 7 }), [true, 'share', 7, false]);
+  for (const bad of [{ source: 'all' }, { ofTen: 10 }, { ofTen: '3' }]) { assert.equal(read({ ...older, ...bad })[0], false); assert.throws(() => spend.changeCredit(root, bad, env), TypeError); }
 });
 
 test('a record without the count of runs that changed nothing counts from 0', () => {
@@ -196,7 +214,7 @@ const newRun = (t, plan, { before = () => {}, ...extra } = {}) => {
   return { project, tools, run };
 };
 
-test('a run works in a worktree of its own, and the key is in the environment of that one process alone', async (t) => {
+test('a run works in a worktree of its own, and claude gets the key without it being in its environment or on its command line', async (t) => {
   t.after(() => { delete process.env.ANTHROPIC_BASE_URL; delete process.env.GIT_DIR; });
   const { project, tools, run } = newRun(t, 'done', { before: () => { process.env.ANTHROPIC_BASE_URL = 'http://127.0.0.1:1/elsewhere'; process.env.GIT_DIR = '/nowhere'; } });
   const result = await run.done;
@@ -208,26 +226,104 @@ test('a run works in a worktree of its own, and the key is in the environment of
   assertNoKey(JSON.stringify(result), 'the result');
   assert.equal(result.message.includes('sk-ant-other-0'), false, 'nor anything shaped like one');
   const [call] = tools.calls('claude');
-  assert.equal(call.env.ANTHROPIC_API_KEY, KEY);
-  assertNoKey(call.args.join(' '), 'the command line');
+  assertNoKey(JSON.stringify(call), 'the environment or the command line');
   assert.equal(call.input, 'the task');
   const own = Object.keys(call.env).filter((name) => !['__CF_USER_TEXT_ENCODING', 'PWD', 'SHLVL', '_', 'FAKE_PLAN'].includes(name));
-  assert.deepEqual(own.sort(), ['ANTHROPIC_API_KEY', ...Object.keys(runner.childEnv('/x'))].sort(), 'nothing of the server\'s own environment');
+  assert.deepEqual(own.sort(), Object.keys(runner.childEnv('/x')).sort(), 'nothing of the server\'s own environment');
   assert.equal(fs.existsSync(call.env.HOME), false, 'the home of the run is thrown away');
   assert.equal(process.env.ANTHROPIC_API_KEY, undefined);
   assertNoKey(allText(project.root), 'the project');
 });
 
+// Everything `ps` tells of a process group: arguments and environments, as any program of the same account can read them.
+const toldOf = (group) => spawnSync('ps', ['axeww', '-o', 'pgid=,command='], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).stdout.split('\n').filter((line) => Number(line.trim().split(/\s+/)[0]) === group).join('\n');
+const keyCommand = (call) => JSON.parse(call.args[call.args.indexOf('--settings') + 1]).apiKeyHelper;
+// not spawnSync: the server that is asked is in this process
+const askWith = (command) => new Promise((resolve) => { const child = spawn('/bin/sh', ['-c', command]); const said = { out: '', err: '' }; child.stdout.on('data', (d) => { said.out += d; }); child.stderr.on('data', (d) => { said.err += d; }); child.on('close', (code) => resolve([code, said.out, said.err])); });
+const portOf = (call) => Number(/'(\d+)'$/.exec(keyCommand(call))[1]);
+const connects = (port) => new Promise((resolve) => { const c = net.connect(port, '127.0.0.1', () => { c.destroy(); resolve(true); }); c.on('error', () => resolve(false)); });
+test('while a run works the key is in no environment, argument or file of it, another program that asks gets nothing, and after it nobody can ask', async (t) => {
+  const { run, tools, project } = newRun(t, 'hang');
+  const call = await waitFor(() => tools.calls('claude')[0], { what: 'claude' });
+  await sleep(700);
+  const told = toldOf(run.pid);
+  assert.match(told, /apiKeyHelper[\s\S]*CLAUDE_CONFIG_DIR=/, 'ps shows the arguments and the environment');
+  assertNoKey(told, 'what ps tells');
+  assertNoKey(allText(path.dirname(call.env.HOME)) + allText(project.root), 'a file');
+  assert.deepEqual(await askWith(keyCommand(call)), [1, '', 'the monitor gave no key: refused\n'], 'the very command of the run, started by somebody else');
+  assert.equal(await connects(portOf(call)), true);
+  run.stop('owner');
+  assert.equal(await connects(portOf(call)), false, 'a stop ends the way to the key at once');
+  assert.equal((await run.done).outcome, 'owner');
+  assert.equal(fs.existsSync(path.dirname(call.env.HOME)), false);
+});
+
+test('the key goes only to the process of the run and to those below it', async (t) => {
+  const channel = await openKeyChannel(KEY);
+  t.after(() => channel.close());
+  const ask = async () => (await askWith(`${channel.command}; true`))[1].trim();
+  assert.equal(channel.command.includes(KEY), false);
+  assert.deepEqual([await ask(), channel.given()], ['', 0], 'before the run has a process');
+  const other = spawn('/bin/sleep', ['60'], { stdio: 'ignore' });
+  t.after(() => other.kill('SIGKILL'));
+  channel.allow(other.pid);
+  assert.deepEqual([await ask(), channel.given()], ['', 0], 'a neighbour of the run');
+  channel.allow(process.pid);
+  const flood = Array.from({ length: 4 }, () => { const c = net.connect(channel.port, '127.0.0.1'); c.on('error', () => {}); return c; });
+  assert.deepEqual([await ask(), await ask()], [KEY, KEY], 'below it, also through a shell, and again');
+  flood.forEach((c) => c.destroy());
+  channel.close();
+  assert.equal(await connects(channel.port), false);
+  assert.equal(await ask(), '');
+});
+
+// A process with a connection to the port from 127.0.0.1:<from>, as the helper has while the server looks whose it is.
+const holder = (t, port, from) => { const child = spawn(process.execPath, ['-e', `const c = require('net').connect({ host: '127.0.0.1', port: ${port}, localAddress: '127.0.0.1', localPort: ${from} }, () => console.log('on')); c.on('error', () => {}).resume(); setInterval(() => {}, 1000);`], { stdio: ['ignore', 'pipe', 'ignore'] }); t.after(() => child.kill('SIGKILL')); return child; };
+const otherAddress = process.platform === 'linux' ? '127.0.0.2' : Object.values(os.networkInterfaces()).flat().find((a) => a.family === 'IPv4' && !a.internal)?.address;
+const freePort = () => new Promise((resolve) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
+test('a stranger at another address of this computer, with the port number of the helper, is not taken for the helper', { skip: !otherAddress && 'this computer has one address only' }, async (t) => {
+  // the server of the run, with a second way in that says nothing until told: so the helper's connection is there while the stranger asks
+  const quiet = net.createServer(() => {}); t.after(() => quiet.close());
+  await new Promise((resolve) => { quiet.listen(0, '127.0.0.1', resolve); });
+  const { port } = quiet.address(); const from = await freePort();
+  const helper = holder(t, port, from);
+  await new Promise((resolve) => { helper.stdout.once('data', resolve); });
+  const ends = { remoteAddress: '127.0.0.1', remotePort: from, localAddress: '127.0.0.1', localPort: port };
+  assert.equal(await ownsConnection(ends, helper.pid), true, 'the helper itself');
+  for (const other of [{ remoteAddress: otherAddress }, { localAddress: otherAddress }, { remoteAddress: undefined }, { remotePort: from + 1 }]) assert.equal(await ownsConnection({ ...ends, ...other }, helper.pid), false, JSON.stringify(other));
+  // the same against the real port, many times: the helper's connection is open there for the time of one look
+  for (let i = 0; i < 5; i += 1) {
+    const channel = await openKeyChannel(KEY); t.after(() => channel.close());
+    const same = await freePort();
+    const real = holder(t, channel.port, same); channel.allow(real.pid);
+    await new Promise((resolve) => { real.stdout.once('data', resolve); });
+    const got = await new Promise((resolve) => { let text = ''; const c = net.connect({ host: '127.0.0.1', port: channel.port, localAddress: otherAddress, localPort: same }); c.on('data', (d) => { text += d; }).on('error', () => {}).on('close', () => resolve(text)); });
+    assert.equal(got, '', 'the stranger');
+    real.kill('SIGKILL'); channel.close();
+  }
+});
+
+test('who fills the places at the port only delays the run: the helper asks again', async (t) => {
+  const channel = await openKeyChannel(KEY); t.after(() => channel.close());
+  const others = Array.from({ length: 20 }, () => { const c = net.connect(channel.port, '127.0.0.1'); c.on('error', () => {}); return c; });
+  t.after(() => others.forEach((c) => c.destroy()));
+  const helper = spawn('/bin/sh', ['-c', `${channel.command}; true`]); // the others are not below it
+  channel.allow(helper.pid);
+  let got = ''; helper.stdout.on('data', (d) => { got += d; });
+  await new Promise((resolve) => { helper.on('close', resolve); });
+  assert.deepEqual([got.trim(), channel.given()], [KEY, 1]);
+});
+
 test('the limits are on the command line', () => {
-  const args = runner.claudeArgs('sonnet', 1).join(' ');
-  for (const part of ['--restricted', '--strict-mcp-config', '--tools Read,Edit,Write,Glob,Grep --allowedTools Read,Edit,Write,Glob,Grep', '--permission-mode dontAsk', '--model claude-sonnet-5-6', '--max-budget-usd 1 ']) assert.ok(args.includes(part), part);
+  const args = runner.claudeArgs('sonnet', 1, 'ask').join(' ');
+  for (const part of ['--restricted', '--settings {"apiKeyHelper":"ask"}', '--strict-mcp-config', '--tools Read,Edit,Write,Glob,Grep --allowedTools Read,Edit,Write,Glob,Grep', '--permission-mode dontAsk', '--model claude-sonnet-5-6', '--max-budget-usd 1 ']) assert.ok(args.includes(part), part);
   assert.deepEqual([runner.reserveFor('opus', 0.5), runner.reserveFor('sonnet', 0.5)], [1.66, 1.08], 'the cap and one whole answer more');
 });
 
 test('how a run ends: its outcome, what it counts, and what is left behind', async (t) => {
   const nothing = newRun(t, 'nothing'); const empty = await nothing.run.done;
   assert.deepEqual([empty.outcome, empty.worktree, git(nothing.project.root, 'branch', '--list', 'credit/*'), fs.readdirSync(path.join(nothing.project.root, 'worktrees'))], ['done', '', '', []], 'nothing changed, nothing left');
-  for (const [plan, outcome, basis] of [['cap', 'cap', 'reported'], ['badkey', 'bad-key', 'reported'], ['crash', 'no-result', 'highest'], ['payer', 'wrong-payer', 'highest'], ['pointer', 'tampered', 'reported']]) {
+  for (const [plan, outcome, basis] of [['cap', 'cap', 'reported'], ['badkey', 'bad-key', 'reported'], ['crash', 'no-result', 'highest'], ['payer', 'wrong-payer', 'highest'], ['otherpayer', 'wrong-payer', 'highest'], ['nochannel', 'no-key-given', 'reported'], ['pointer', 'tampered', 'reported']]) {
     const result = await newRun(t, plan).run.done;
     assert.deepEqual([result.outcome, result.basis], [outcome, basis], plan);
     assertNoKey(JSON.stringify(result), plan);
@@ -264,11 +360,12 @@ test('a run that changed settings, hooks or a place for keys counts as failed, a
 });
 
 // tasks: what the list would offer, in its order. now.plan is what the next claude does.
-const newService = (t, { plan = 'done', keyOf = macKey, tasks = ['TASK-1', 'TASK-2', 'TASK-3', 'TASK-4'], details = {}, work = {}, project = makeProject({ withGit: true }), env = homeEnv(), ...options } = {}) => {
+const newService = (t, { plan = 'done', keyOf = macKey, tasks = ['TASK-1', 'TASK-2', 'TASK-3', 'TASK-4'], details = {}, workers = [], others = 0, work = {}, atOnce = 1, project = makeProject({ withGit: true }), env = homeEnv(), ...options } = {}) => {
   const tools = makeTools(tmpDir()); const lines = []; const now = { FAKE_PLAN: plan };
+  if (atOnce) spend.changeCredit(project.root, { atOnce }, env);
   const consoleKey = keyOf(tools, env, project.root); const settings = { parallel: false, agents: 2, paused: false, ...work }; const list = [...tasks];
   const service = createCreditService({ root: project.root, repo: project.root, stateDir: project.stateDir, worktreesDir: path.join(project.root, 'worktrees'), base: 'main', language: 'en', env, consoleKey, claude: tools.claude, extraEnv: now, lookMs: 50,
-    work: () => settings, findTasks: async () => ({ fit: [...list], unlabelled: 0 }),
+    work: () => settings, findTasks: async () => ({ fit: [...list], unlabelled: 0, builds: list.length + others }), readWorkers: async () => workers,
     readTask: async (id) => ({ id, title: `Fix ${id}`, description: 'The total is wrong.', acceptanceCriteria: [{ text: 'It adds up' }], status: 'To Do', labels: ['credit-ok'], ...details[id] }), post: (line) => lines.push(line), ...options });
   t.after(() => service.close());
   const call = async (name, body, proof = { hasCookie: true }) => { const [code, answer] = await service.handle(name, body, proof); return { code, ...answer }; };
@@ -402,7 +499,8 @@ test('about how many tasks the rest is enough for: from three known costs on, al
   run(0.3, 'reported', 'done', november);
   assert.equal(left(november), 27, '8.1 left at 0.3 each');
   spend.changeCredit(root, { stopped: '' }, env, december); run(0.4, 'reported', 'done', december);
-  assert.equal(spend.readCredit(root, env, december).runs.length, 1, 'the runs of November are a sum now');
+  const both = spend.readCredit(root, env, december);
+  assert.deepEqual([both.runs.length, both.spentUsd, spend.readCredit(root, env, november).spentUsd], [6, 0.4, 1.9], 'the page still lists the runs of November; each counts in its own month');
   assert.equal(left(december), 29, '9.6 left at 0.325 each');
   spend.changeCredit(root, { capUsd: 0 }, env, december); assert.equal(left(december), 0);
   spend.changeCredit(root, { capUsd: 500 }, env, december);
@@ -410,7 +508,7 @@ test('about how many tasks the rest is enough for: from three known costs on, al
   // a record from before the costs were kept
   const file = spend.creditFile(root, env); const { costs, ...old } = JSON.parse(fs.readFileSync(file, 'utf8'));
   assert.deepEqual(costs, { runs: 4, usd: 1.3 });
-  fs.writeFileSync(file, JSON.stringify(old)); assert.equal(left(december), null);
+  fs.writeFileSync(file, JSON.stringify({ ...old, runs: old.runs.slice(-1) })); assert.equal(left(december), null);
 });
 
 test('the limit: asked again only when it is raised while tasks may start; lowering, and choosing it while nothing may start, ask nothing', async (t) => {
@@ -463,25 +561,170 @@ test('the owner\'s pause holds the starts and not a run at work; settings that c
   assert.deepEqual(started(), []);
   delete settings.problem;
   await working(1);
-  Object.assign(settings, { paused: true, parallel: true });
+  Object.assign(settings, { paused: true });
   now.FAKE_PLAN = 'done';
   await sleep(LONG_ENOUGH);
   assert.deepEqual([(await service.state()).runs.length, (await service.state()).runs[0].phase], [1, 'working']);
 });
 
-test('how many at once: one, or as many as parallel work says, at most 3', async (t) => {
-  for (const [work, count] of [[{ parallel: false, agents: 4 }, 1], [{ parallel: true, agents: 2 }, 2], [{ parallel: true, agents: 4 }, 3]]) {
-    const { service, working } = await newOn(t, { work, plan: 'hang' });
+test('how many at once: the number of its own, 3 when nothing was chosen, whatever parallel work says', async (t) => {
+  for (const [atOnce, work, count] of [[null, { parallel: false, agents: 8 }, 3], [1, { parallel: true, agents: 8 }, 1], [5, { parallel: false }, 5]]) {
+    const { service, working, call, project, env } = await newOn(t, { atOnce, work, plan: 'hang', tasks: Array.from({ length: 7 }, (_, i) => `TASK-${i + 1}`) });
     await working(count);
     await sleep(LONG_ENOUGH);
-    assert.equal((await service.state()).runs.length, count);
+    const state = await service.state();
+    assert.deepEqual([state.runs.length, state.atOnce, service.beside().atOnce], [count, count, count]);
+    // it is changed without a question; a lower one stops nothing, a higher one starts more
+    const chosen = count === 5 ? 1 : count + 1;
+    assert.deepEqual([(await call('setting', { atOnce: chosen })).code, spend.readCredit(project.root, env).atOnce], [200, chosen]);
+    await working(Math.max(count, chosen));
+    await sleep(LONG_ENOUGH);
+    await working(Math.max(count, chosen));
     service.close();
   }
 });
 
+test('how many at once permits no money, no start without a yes and no seventh result', async (t) => {
+  const tasks = Array.from({ length: 9 }, (_, i) => `TASK-${i + 1}`);
+  // $5 covers four times the most a run can cost ($1.08), not five times
+  const poor = newService(t, { atOnce: 5, plan: 'hang', tasks });
+  await poor.consoleKey.save(KEY);
+  await poor.call('setting', { capUsd: 5 });
+  await poor.call('setting', { atOnce: 4 }); await poor.call('setting', { atOnce: 5 });
+  await sleep(LONG_ENOUGH);
+  assert.deepEqual([poor.started(), poor.tools.asked().length, (await poor.service.state()).isReady], [[], 0, false], 'the number alone starts nothing');
+  await poor.call('setting', { enabled: true });
+  await poor.working(4);
+  await sleep(LONG_ENOUGH);
+  const { runs, reservedUsd } = await poor.service.state();
+  assert.deepEqual([runs.length, reservedUsd], [4, 4.32]);
+  poor.service.close();
+  const full = await newOn(t, { atOnce: 5, tasks });
+  await full.ended(6);
+  await sleep(LONG_ENOUGH);
+  assert.deepEqual([full.started().length, (await full.service.state()).results], [6, 6], 'five at once do not pass the 6 results');
+});
+
+test('a number at once that cannot be used is 1, is reported, and stays so until it is chosen again', async (t) => {
+  const broken = (atOnce) => {
+    const project = makeProject({ withGit: true }); const env = homeEnv();
+    spend.changeCredit(project.root, { capUsd: 20 }, env);
+    const file = spend.creditFile(project.root, env);
+    fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), atOnce }));
+    return { project, env };
+  };
+  for (const bad of [0, 6, 2.5, '3', null]) {
+    const { project, env } = broken(bad);
+    const look = () => { const { atOnce, isAtOnceBroken, problem, capUsd } = spend.readCredit(project.root, env); return [atOnce, isAtOnceBroken, problem, capUsd]; };
+    assert.deepEqual(look(), [1, true, undefined, 20], String(bad));
+    spend.changeCredit(project.root, { ofTen: 5 }, env);
+    assert.deepEqual(look(), [1, true, undefined, 20], 'another change does not hide it');
+    spend.changeCredit(project.root, { atOnce: 1 }, env);
+    assert.deepEqual(look(), [1, false, undefined, 20]);
+  }
+  const { call } = newService(t);
+  for (const atOnce of [0, 6, 2.5, '3', null, true]) assert.equal((await call('setting', { atOnce })).code, 400, String(atOnce));
+  const errors = []; t.mock.method(console, 'error', (line) => errors.push(line));
+  const { service, working } = await newOn(t, { ...broken(99), atOnce: null, plan: 'hang' });
+  await working(1); await sleep(LONG_ENOUGH);
+  assert.deepEqual([(await service.state()).runs.length, errors.filter((line) => /number of tasks at once cannot be used/.test(line)).length], [1, 1]);
+});
+
+const agentsOn = (count) => Array.from({ length: count }, (_, i) => ({ name: `a${i}`, role: 'executor', taskId: `TASK-${50 + i}`, startedAt: new Date(Date.now() - (count - i) * 60000).toISOString() }));
+test('a share: the credit starts what it is behind and no more, says which tasks are the coordinator\'s, and goes on when the other side has started', async (t) => {
+  const workers = agentsOn(10);
+  const { service, call, consoleKey, tools, started, ended } = newService(t, { workers, others: 1, tasks: ['TASK-1', 'TASK-2', 'TASK-3', 'TASK-4', 'TASK-5'] });
+  await consoleKey.save(KEY);
+  assert.deepEqual([(await service.state()).source, (await service.state()).sources, (await service.state()).ofTen], ['credit', ['share', 'credit'], 3]);
+  await call('setting', { source: 'share' });
+  const state = await call('setting', { ofTen: 1 });
+  assert.deepEqual([state.code, state.source, state.ofTen, state.lastStarts, tools.asked().length], [200, 'share', 1, { credit: 0, plan: 10 }, 0], 'no window: it permits nothing');
+  await call('setting', { enabled: true });
+  await ended(1);
+  await waitFor(async () => !(await service.state()).isTurn, { what: 'the turn of the subscription' });
+  await sleep(LONG_ENOUGH);
+  assert.deepEqual([started(), (await service.state()).lastStarts], [['TASK-1'], { credit: 1, plan: 9 }]);
+  // the test's list still has TASK-1, which was tried: it is a task like the others now
+  assert.deepEqual([service.beside().next, service.beside().yours, service.beside().share], [[], ['TASK-2', 'TASK-3', 'TASK-4', 'TASK-5'], { ofTen: 1, credit: 1, started: 10 }]);
+  for (let i = 0; i < 9; i += 1) workers.push({ name: `b${i}`, role: 'executor', taskId: `TASK-${80 + i}`, startedAt: new Date(Date.now() + i).toISOString() });
+  await ended(2);
+  await sleep(LONG_ENOUGH);
+  assert.deepEqual(started(), ['TASK-1', 'TASK-2'], 'one of the last ten had left them');
+});
+
+test('a share permits nothing: without the yes, with the pause, over the limit and with too many results nothing starts, and every task is the coordinator\'s', async (t) => {
+  const { service, call, consoleKey, settings, started, env, project } = newService(t, { workers: agentsOn(10), work: { paused: true } });
+  await consoleKey.save(KEY);
+  await call('setting', { source: 'share' }); await call('setting', { ofTen: 9 });
+  await sleep(LONG_ENOUGH);
+  assert.deepEqual([started(), service.beside().next, service.beside().share], [[], [], null], 'no yes');
+  await call('setting', { enabled: true });
+  await sleep(LONG_ENOUGH);
+  assert.deepEqual([started(), service.beside().next], [[], []], 'paused');
+  spend.reserve(project.root, take('99', 9.5, { agreedUsd: 10 }), env);
+  settings.paused = false;
+  await sleep(LONG_ENOUGH);
+  assert.deepEqual([started(), service.beside().next, service.beside().yours], [[], [], []], 'what is left does not cover a run');
+});
+
+test('a limit of 0 or used up, and a key that is deleted or refused, keep no task back for the credit', async (t) => {
+  const ways = {
+    'a limit of 0': ({ call }) => call('setting', { capUsd: 0 }),
+    'used up': ({ project, env }) => spend.reserve(project.root, take('99', 8.5, { agreedUsd: 10 }), env),
+    'deleted on the page': ({ call }) => call('key', { do: 'delete' }),
+    'deleted in a terminal': ({ consoleKey }) => consoleKey.remove(),
+    refused: ({ now }) => { now.FAKE_PLAN = 'badkey'; },
+  };
+  for (const source of ['share', 'credit']) {
+    for (const [what, way] of Object.entries(ways)) {
+      const made = newService(t, { workers: agentsOn(10), others: 9 }); const { service, call, consoleKey } = made;
+      await consoleKey.save(KEY);
+      await call('setting', { source }); await call('setting', { ofTen: 9 });
+      if (what !== 'refused') made.now.FAKE_PLAN = 'hang';
+      await call('setting', { enabled: true });
+      if (what !== 'refused') { await made.working(1); await waitFor(() => service.beside().next.length > 0, { what: `tasks kept for the credit (${what})` }); }
+      await way(made);
+      if (what === 'refused') await waitFor(async () => (await service.state()).key.refused, { what: 'the refusal' });
+      await waitFor(() => !service.beside().next.length, { what: `nothing kept (${source}, ${what})` });
+      await sleep(150);
+      const { next, yours, share } = service.beside();
+      assert.deepEqual([next, yours, share], [[], [], null], `${source}, ${what}`);
+      service.close();
+    }
+  }
+});
+
+test('the plan first is refused and its limit is not asked for until it is trusted; then the limit chooses the moment, and the yes still permits', async (t) => {
+  const never = () => { throw new Error('asked'); };
+  const now = newService(t, { workers: agentsOn(10), isPlanReached: never });
+  await now.consoleKey.save(KEY);
+  assert.deepEqual([(await now.call('setting', { source: 'plan' })).code, (await now.service.state()).source], [400, 'credit']);
+  await now.call('setting', { source: 'share' }); await now.call('setting', { enabled: true });
+  await now.ended(1);
+  // written into the file by hand: the safe side, nothing starts
+  spend.changeCredit(now.project.root, { source: 'plan' }, now.env);
+  const byHand = now.started().length;
+  await sleep(LONG_ENOUGH);
+  assert.ok(now.started().length <= byHand + 1, 'at most the one that was starting');
+  let isReached = false;
+  const later = newService(t, { workers: agentsOn(10), isPlanReached: () => isReached, isPlanLimitTrusted: true, tasks: ['TASK-1'] });
+  await later.consoleKey.save(KEY);
+  assert.deepEqual([(await later.call('setting', { source: 'plan' })).source, (await later.service.state()).sources], ['plan', ['plan', 'share', 'credit']]);
+  isReached = true;
+  await sleep(LONG_ENOUGH);
+  assert.deepEqual(later.started(), [], 'reached, and no yes');
+  isReached = false;
+  await later.call('setting', { enabled: true });
+  await sleep(LONG_ENOUGH);
+  assert.deepEqual([later.started(), (await later.service.state()).isTurn], [[], false], 'a yes, and not reached');
+  isReached = true;
+  await later.ended(1);
+  assert.deepEqual(later.started(), ['TASK-1']);
+});
+
 test('stop all, and turning it off, end every run at once, and nothing starts before the next yes', async (t) => {
   for (const [name, body, stopped] of [['stop', {}, 'owner'], ['setting', { enabled: false }, '']]) {
-    const { tools, call, service, working, started, rows } = await newOn(t, { work: { parallel: true, agents: 2 }, plan: 'hang' });
+    const { tools, call, service, working, started, rows } = await newOn(t, { atOnce: 2, plan: 'hang' });
     await working(2);
     await waitFor(() => started().length === 2, { what: 'two claude' });
     const at = Date.now();
@@ -511,12 +754,13 @@ test('one run can be stopped by itself; the others and the next starts go on', a
 });
 
 test('two failures in a row, a refused key and other ends that would only repeat stop the credit side, with the reason in the updates', async (t) => {
-  for (const [plan, count, reason, words] of [['crash', 2, 'failures', /two tasks in a row failed/], ['badkey', 1, 'bad-key', /Console refused the key/], ['nocredit', 1, 'no-credit', /not enough credit in Console/], ['payer', 1, 'wrong-payer', /did not use your key/], ['pointer', 1, 'tampered', /git link/], ['file:.claude/x', 2, 'failures', /two tasks/]]) {
+  for (const [plan, count, reason, words] of [['crash', 2, 'failures', /two tasks in a row failed/], ['badkey', 1, 'bad-key', /Console refused the key/], ['orgkey', 1, 'org-key', /it must belong to one workspace/], ['nocredit', 1, 'no-credit', /not enough credit in Console/], ['payer', 1, 'wrong-payer', /did not use your key/], ['pointer', 1, 'tampered', /git link/], ['file:.claude/x', 2, 'failures', /two tasks/]]) {
     const { service, started, ended, lines, tools, consoleKey } = await newOn(t, { plan });
     await ended(count);
     await sleep(LONG_ENOUGH);
     const state = await service.state();
-    assert.deepEqual([state.isReady, state.stopped, started().length, state.key.refused], [false, reason, count, plan === 'badkey'], plan);
+    assert.deepEqual([state.isReady, state.stopped, started().length, state.key.refused], [false, reason, count, ['badkey', 'orgkey'].includes(plan)], plan);
+    assert.equal(state.key.isOrgWide, plan === 'orgkey');
     assert.match(lines.at(-1).text, words);
     assertNoKey(JSON.stringify([state, lines]), plan);
     assert.equal(tools.asked().length, 1);
@@ -592,6 +836,22 @@ test('after a restart nothing starts before one new yes; the runs of the old ser
   assert.deepEqual([next.started(), next.tools.asked().length], [['TASK-2', 'TASK-3', 'TASK-4'], 1]);
 });
 
+test('after a restart the work can be kept off: no window, nothing starts, and turning it on later asks as always', async (t) => {
+  const project = makeProject({ withGit: true }); const env = homeEnv();
+  const old = await newOn(t, { project, env, plan: 'hang' });
+  await old.working(1);
+  old.service.close();
+  const next = newService(t, { project, env });
+  await next.consoleKey.save(KEY);
+  assert.deepEqual([(await next.service.state()).enabled, (await next.service.state()).isReady], [true, false], 'the yes is missing');
+  assert.equal((await next.call('setting', { enabled: false })).code, 200);
+  await sleep(LONG_ENOUGH);
+  const state = await next.service.state();
+  assert.deepEqual([state.enabled, state.isReady, state.stopped, state.key.saved, state.capUsd > 0, next.started(), next.tools.asked().length, next.service.beside().isOn], [false, false, '', true, true, [], 0, false]);
+  await next.call('setting', { enabled: true });
+  assert.deepEqual([(await next.service.state()).isReady, next.tools.asked().length], [true, 1]);
+});
+
 test('deleting or replacing the key, on the page or in a terminal, ends the runs at work', async (t) => {
   const changes = {
     'deleted on the page': async ({ call }) => { assert.equal((await call('key', { do: 'delete' })).code, 200); },
@@ -600,7 +860,7 @@ test('deleting or replacing the key, on the page or in a terminal, ends the runs
     'deleted in a terminal': async ({ consoleKey }) => { await consoleKey.remove(); },
   };
   for (const [what, change] of Object.entries(changes)) {
-    const made = await newOn(t, { plan: 'hang', work: { parallel: true } });
+    const made = await newOn(t, { plan: 'hang', atOnce: 2 });
     await made.working(2);
     await waitFor(() => made.started().length === 2, { what: 'two claude' });
     if (what === 'deleted in a terminal') { await made.call('setting', { capUsd: 10 }); }
@@ -731,7 +991,7 @@ test('which tasks fit: labelled, To Do, not begun by anybody, waiting for nobody
   ];
   const state = { tasks, workers: [{ taskId: 'TASK-90', alsoTasks: ['TASK-11'] }], archivedWorkers: [{ taskId: 'TASK-12' }], requests: [{ target: 'TASK-13', status: 'pending' }, { target: 'TASK-1', status: 'done' }] };
   const lines = tasks.map(({ id }) => ({ item: id, action: id === 'TASK-15' ? 'start-review' : 'start-build' }));
-  assert.deepEqual(creditTasks({ lines, state, left: ['TASK-24'] }), { fit: ['TASK-1', 'TASK-7'], unlabelled: 1 });
+  assert.deepEqual(creditTasks({ lines, state, left: ['TASK-24'] }), { fit: ['TASK-1', 'TASK-7'], unlabelled: 1, builds: tasks.length - 1 });
 });
 
 const newTyped = (t, options = {}) => newService(t, { typedKeyMs: 4000, tasks: ['TASK-1'], keyOf: (_tools, home, root) => createConsoleKey({ root, env: home, platform: 'linux', programs: {} }), ...options });
@@ -763,6 +1023,51 @@ test('where nothing can keep the key: typing it in a terminal that names the amo
   assert.deepEqual([waitingMonitors(env), (await service.state()).waiting, (await service.state()).capUsd], [[], null, 50]);
 });
 
+test('without a key the work is off: deleted on the page, in a terminal, gone from the store, or while no server ran; the limit stays, and a new key needs a yes', async (t) => {
+  const ways = {
+    page: async ({ call }) => { assert.equal((await call('key', { do: 'delete' })).code, 200); },
+    terminal: async ({ consoleKey }) => { await consoleKey.remove(); },
+    'gone from the store': async ({ service, tools, consoleKey }) => { await service.handle('stop', {}, { hasCookie: true }); tools.dropItems(); await assert.rejects(consoleKey.readAfterYes('?', 'Yes'), refused('no-key')); },
+  };
+  for (const [what, way] of Object.entries(ways)) {
+    const made = await newOn(t, { tasks: [], atOnce: 2 });
+    await made.call('setting', { capUsd: 5 });
+    await way(made);
+    await waitFor(async () => !(await made.service.state()).enabled, { what: `off (${what})` });
+    const state = await made.service.state();
+    assert.deepEqual([state.isReady, state.stopped, state.capUsd, state.key.saved], [false, '', 5, false], what);
+    assert.equal((await made.call('setting', { enabled: true })).error, 'no-key', what);
+    made.list.push('TASK-1'); await made.consoleKey.save(KEY);
+    await sleep(LONG_ENOUGH);
+    assert.deepEqual([(await made.service.state()).enabled, made.started()], [false, []], `${what}: a new key alone turns nothing on`);
+    await made.call('setting', { enabled: true });
+    assert.equal((await made.ended(1))[0].outcome, 'done');
+    made.service.close();
+  }
+  // deleted by hand in the record of the keys while no server ran: the next server finds it
+  const first = await newOn(t, { tasks: [] }); first.service.close();
+  assert.equal(spend.readCredit(first.project.root, first.env).enabled, true, 'a restart alone turns nothing off');
+  await first.consoleKey.remove();
+  const next = newService(t, { project: first.project, env: first.env, tasks: [] });
+  await waitFor(async () => !(await next.service.state()).enabled, { what: 'off after the restart' });
+});
+
+test('a key that is refused, locked or cannot be told about for now turns nothing off', async (t) => {
+  const { service, consoleKey, tools, env, call } = await newOn(t, { tasks: [] });
+  const file = path.join(env.AGENTDESK_HOME, 'credit', 'key-owners.json'); const owners = fs.readFileSync(file, 'utf8');
+  fs.writeFileSync(file, '{ broken');
+  await sleep(LONG_ENOUGH);
+  assert.deepEqual([consoleKey.isGone(), (await service.state()).enabled], [false, true]);
+  fs.writeFileSync(file, owners); await sleep(LONG_ENOUGH);
+  tools.plan({ deny: true });
+  assert.equal((await call('setting', { enabled: true })).error, 'refused');
+  assert.deepEqual([(await service.state()).enabled, (await service.state()).key.saved], [true, true], 'the keychain said no');
+  const bad = await newOn(t, { plan: 'badkey', tasks: ['TASK-1'] }); await bad.ended(1);
+  await sleep(LONG_ENOUGH);
+  const state = await bad.service.state();
+  assert.deepEqual([state.enabled, state.isReady, state.stopped, state.key.refused], [true, false, 'bad-key', true]);
+});
+
 test('a record of a question whose server is gone, and a socket in a folder that others can open, get no key', async (t) => {
   const env = homeEnv(); const dir = path.join(env.AGENTDESK_HOME, 'credit', 'waiting'); fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const record = { id: 'ab12cd34', project: 'Shop', usd: '$10', socket: '/x', pid: spawnSync('true').pid, until: new Date(Date.now() + 60000).toISOString() };
@@ -786,13 +1091,13 @@ test('a record of a question whose server is gone, and a socket in a folder that
 
 const runHook = (project, name, event) => spawnSync(process.execPath, [path.join(PLUGIN_DIR, 'hooks', name)], { cwd: project.root, env: projectEnv(project, { CLAUDE_PROJECT_DIR: project.root }), input: JSON.stringify({ cwd: project.root, ...event }), encoding: 'utf8' });
 const taskFile = (n, front = '') => [`backlog/tasks/task-${n} - Fix.md`, `---\nid: TASK-${n}\ntitle: Fix it\nstatus: To Do\n${front}---\n\n## Description\n\n<!-- SECTION:DESCRIPTION:BEGIN -->\nThe total is wrong.\n<!-- SECTION:DESCRIPTION:END -->\n`];
-const startCreditServer = async (fakePlan) => {
+const startCreditServer = async (fakePlan, more = {}) => {
   const port = await new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port: free } = s.address(); s.close(() => resolve(free)); }); });
   const project = makeProject({ withGit: true, config: { port, net: false, language: 'en' }, files: Object.fromEntries([taskFile(7, 'labels:\n  - credit-ok\n'), taskFile(8)]) });
   const tools = makeTools(tmpDir()); const env = homeEnv();
   await macKey(tools, env, project.root).save(KEY);
   const base = `http://127.0.0.1:${port}`;
-  const given = { ...env, NODE_OPTIONS: `--require ${path.join(__dirname, 'support', 'credit-tools.js')}`, CREDIT_TOOLS: JSON.stringify({ platform: 'darwin', programs: tools.mac, claude: tools.claude, fakePlan }) };
+  const given = { ...env, NODE_OPTIONS: `--require ${path.join(__dirname, 'support', 'credit-tools.js')}`, CREDIT_TOOLS: JSON.stringify({ platform: 'darwin', programs: tools.mac, claude: tools.claude, fakePlan, ...more }) };
   const start = async () => { const server = startScript(project, 'server.js', [], { env: given }); await waitFor(async () => { try { return (await fetch(`${base}/api/whoami`)).ok; } catch { return false; } }, { what: 'the server' }); return server; };
   const server = await start();
   const cookie = { Cookie: await pageCookie(base) };
@@ -829,13 +1134,25 @@ test('the server: after the yes the labelled task runs by itself; the token of l
   assertNoKey(allText(project.root) + allText(env.AGENTDESK_HOME), 'a file');
 });
 
+test('the server answers also when the state of the credit cannot be read, without the words of the error', async (t) => {
+  const { base, server } = await startCreditServer('done', { stateFails: `it quotes ${KEY}` });
+  t.after(() => server.child.kill('SIGTERM'));
+  const response = await fetch(`${base}/api/credit`, { signal: AbortSignal.timeout(10000) });
+  assert.deepEqual([response.status, await response.json()], [500, { error: 'internal error' }]);
+  server.child.kill('SIGTERM');
+  const { stdout, stderr } = await server.exited;
+  assert.match(stderr, /credit: the state could not be read error/);
+  assertNoKey(stdout + stderr, 'a log');
+});
+
 // Whether a process of this group still runs. One that ended and that nobody collected (a container without an init process) does not.
 const groupRuns = (group) => spawnSync('ps', ['-axo', 'pgid=,stat='], { encoding: 'utf8' }).stdout.split('\n').map((line) => line.trim().split(/\s+/)).some(([id, stat]) => Number(id) === group && !/^[ZX]/.test(stat));
 test('beside the coordinator: no agent starts on the task; a run ends when the monitor is killed, and the next monitor counts it in full, frees its worktree and waits for a yes', async (t) => {
   const { project, tools, base, server, start, cookie, post, state, next } = await startCreditServer('hang');
   t.after(() => server.child.kill('SIGTERM'));
   await post('setting', { enabled: true }, cookie);
-  const [{ pid }] = await waitFor(() => { const calls = tools.calls('claude'); return calls.length && calls; }, { what: 'claude' });
+  const [call] = await waitFor(() => { const calls = tools.calls('claude'); return calls.length && calls; }, { what: 'claude' });
+  const { pid } = call;
   t.after(() => { if (pidAlive(pid)) process.kill(pid, 'SIGKILL'); });
   const listed = async () => { const list = await (await fetch(`${base}/api/schedule`)).json(); return [...list.ready, ...list.waiting].map((line) => line.item); };
   assert.deepEqual(await listed(), ['TASK-8'], 'nobody is offered a task the credit is on');
@@ -851,6 +1168,8 @@ test('beside the coordinator: no agent starts on the task; a run ends when the m
   server.child.kill('SIGKILL');
   await server.exited;
   await waitFor(() => !pidAlive(pid), { what: 'the end of claude', ms: 5000 });
+  assert.equal(await connects(portOf(call)), false, 'the way to the key is gone with the monitor');
+  assertNoKey(JSON.stringify(call), 'what claude was started with');
   assert.match(git(project.root, 'worktree', 'list', '--porcelain'), /locked/);
   const second = await start();
   t.after(() => second.child.kill('SIGTERM'));

@@ -37,12 +37,18 @@ const SECRET_TOOL = `const file = path.join(dir, 'item-' + args[args.indexOf('ac
   return args.includes('account') && fs.existsSync(file) ? finish(0, fs.readFileSync(file, 'utf8')) : finish(1);`;
 const ZENITY = `if (args[0] === '--password') return plan.typed === undefined ? finish(1) : finish(0, plan.typed);
   finish(plan.confirm === 'no' ? 1 : 0);`;
-// A claude that does what FAKE_PLAN says and reports it as the real one does.
+// A claude that does what FAKE_PLAN says and reports it as the real one does. Like that one it gets the key from its apiKeyHelper, and
+// with none it says so in an answer of its own.
 const CLAUDE = `const send = (event) => process.stdout.write(JSON.stringify(event) + '\\n');
-  const what = process.env.FAKE_PLAN || 'done'; const key = process.env.ANTHROPIC_API_KEY;
-  send({ type: 'system', subtype: 'init', apiKeySource: what === 'payer' ? 'none' : 'ANTHROPIC_API_KEY' });
+  const what = process.env.FAKE_PLAN || 'done'; const { apiKeyHelper } = JSON.parse(args[args.indexOf('--settings') + 1]);
+  send({ type: 'system', subtype: 'init', apiKeySource: what === 'payer' ? 'none' : 'apiKeyHelper' });
+  const command = what === 'nochannel' ? apiKeyHelper.replace(/'\\d+'$/, "'1'") : apiKeyHelper;
+  const asked = what === 'otherpayer' ? { status: 0, stdout: 'somebody else' } : require('child_process').spawnSync('/bin/sh', ['-c', command], { encoding: 'utf8' });
+  const key = asked.stdout.trim();
+  if (asked.status !== 0 || !key) { process.stderr.write('apiKeyHelper failed: ' + asked.stderr); send({ type: 'assistant', message: { id: 'e1', model: '<synthetic>', usage: { input_tokens: 0, output_tokens: 0 } } }); send({ type: 'result', subtype: 'success', is_error: true, api_error_status: 401, result: 'Your apiKeyHelper script is failing', total_cost_usd: 0 }); return; }
   const usage = { input_tokens: 1000, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 1000 };
   if (what === 'badkey') { send({ type: 'result', subtype: 'success', is_error: true, api_error_status: 401, result: 'invalid x-api-key: ' + key, total_cost_usd: 0 }); return; }
+  if (what === 'orgkey') { send({ type: 'result', subtype: 'success', is_error: true, api_error_status: 400, result: 'API Error: 400 This API key is not scoped to a workspace, so this request must include the anthropic-workspace-id header with the ID of the workspace to use. Add the header, or use an API key that is scoped to a workspace.', total_cost_usd: 0 }); return; }
   if (what === 'nocredit') { send({ type: 'result', subtype: 'success', is_error: true, result: 'Your credit balance is too low', total_cost_usd: 0 }); return; }
   send({ type: 'assistant', message: { id: 'm1', usage } });
   if (what === 'hang' || what === 'payer') { if (what === 'hang') process.on('SIGINT', () => process.exit(130)); setInterval(() => {}, 1000); return; }
@@ -83,5 +89,8 @@ if (process.env.CREDIT_TOOLS) {
   keys.createConsoleKey = (options) => makeKey({ ...options, platform: tools.platform, programs: tools.programs });
   const service = require('../../plugin/monitor/lib/credit-service');
   const makeService = service.createCreditService;
-  service.createCreditService = (options) => makeService({ ...options, consoleKey: keys.createConsoleKey(options), claude: tools.claude, extraEnv: { FAKE_PLAN: tools.fakePlan }, ...(tools.isUnsupported ? { isUnsupported: true } : {}) });
+  service.createCreditService = (options) => {
+    const made = makeService({ ...options, consoleKey: keys.createConsoleKey(options), claude: tools.claude, extraEnv: { FAKE_PLAN: tools.fakePlan }, ...(tools.isUnsupported ? { isUnsupported: true } : {}) });
+    return tools.stateFails ? { ...made, state: async () => { throw new Error(tools.stateFails); } } : made;
+  };
 }

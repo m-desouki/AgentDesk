@@ -1,5 +1,5 @@
 // How this project's work is started, as the owner set it on the page: parallel work on or off, how many agents at once, and a pause.
-//   <home>/settings/<hash of the project's real path>.json   { project, parallel, agents, paused, at }
+//   <home>/settings/<hash of the project's real path>.json   { project, parallel, agents, paused, at }; 7 agents: agents 6 and isSeven
 // <home> is ~/.agentdesk (lib/session-binding.js), never a place in the project: a file that comes with a cloned repository must not
 // be able to start agents or to pause. A copy of the project in another folder is another project. Nothing is written before the first
 // change. In a pause a task already under way goes on through its review, fixes, gate and merge; only tasks not yet started wait.
@@ -14,7 +14,7 @@ const DEFAULTS = Object.freeze({ parallel: false, agents: 2, paused: false });
 // The clicks that change a setting: their type, and the only targets each one takes.
 const ACTIONS = new Map([
   ['set_parallel', new Map([['on', { parallel: true }], ['off', { parallel: false }]])],
-  ['set_agents', new Map([2, 3, 4, 5, 6, 8].map((agents) => [String(agents), { agents }]))],
+  ['set_agents', new Map([2, 3, 4, 5, 6, 7, 8].map((agents) => [String(agents), { agents }]))],
   ['set_pause', new Map([['on', { paused: true }], ['off', { paused: false }]])],
 ]);
 const isSettingType = (type) => ACTIONS.has(type);
@@ -26,6 +26,9 @@ const settingsFile = (root, env = process.env) => {
   const name = crypto.createHash('sha256').update(realPath(root)).digest('hex').slice(0, 32);
   return path.join(homeOf({ ...env, CLAUDE_PROJECT_DIR: root }), 'settings', `${name}.json`);
 };
+// 1.5.0 and older know no 7: they would drop the whole file, a saved pause too. They read 6 here, and pass over isSeven.
+const toFile = (agents) => (agents === 7 ? { agents: 6, isSeven: true } : { agents });
+const agentsIn = ({ agents, isSeven }) => (agents === 6 && isSeven === true ? 7 : agents);
 const isAllowed = ({ parallel, agents, paused }) => typeof parallel === 'boolean' && changeOf('set_agents', String(agents))?.agents === agents && typeof paused === 'boolean';
 
 // readOwn takes a file it cannot see for no file at all. Here that would drop a saved pause without a word (a sandbox that hides the home).
@@ -45,7 +48,7 @@ const readWorkSettings = (root, env = process.env) => {
     if (!value && isUnseen(file)) throw new Error('it cannot be seen from here');
     if (!value) return { ...DEFAULTS };
     if (value.project !== realPath(root) || !isAllowed(value)) throw new Error('it holds something else than these settings');
-    return { parallel: value.parallel, agents: value.agents, paused: value.paused, isSet: true };
+    return { parallel: value.parallel, agents: agentsIn(value), paused: value.paused, isSet: true };
   } catch (e) { return { ...DEFAULTS, problem: e.message }; }
 };
 
@@ -54,7 +57,7 @@ const changeWorkSettings = (root, change, env = process.env) => {
   const file = settingsFile(root, env);
   refuseUnseen(file);
   const before = readWorkSettings(root, env);
-  const write = ({ parallel, agents, paused }) => writeOwn(file, { project: realPath(root), parallel, agents, paused, at: new Date().toISOString() });
+  const write = ({ parallel, agents, paused }) => writeOwn(file, { project: realPath(root), parallel, ...toFile(agents), paused, at: new Date().toISOString() });
   const after = { ...before, ...change };
   if (!before.problem && Object.keys(DEFAULTS).every((key) => before[key] === after[key])) return { changed: false, undo: () => {} };
   write(after);

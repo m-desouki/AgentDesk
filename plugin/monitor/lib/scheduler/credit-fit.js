@@ -15,7 +15,7 @@ const isNamedAfter = (branch, id) => [`task/${id}`, id].some((name) => name.toLo
 const isOnMain = (task, id) => Boolean(task) && task.status === 'Done' && task.merged === true && (!task.branch || isNamedAfter(task.branch, id));
 
 // lines: what can start now (ready.js), in its order. state: /api/state. left: the tasks whose run on credit left work that nobody has taken in.
-// { fit: [ids], unlabelled: how many could start here if they had the label }
+// { fit: [ids], unlabelled: how many could start here if they had the label, builds: how many tasks can start at all }
 const creditTasks = ({ lines, state, left = [] }) => {
   const byId = new Map((state.tasks || []).map((task) => [String(task.id).toUpperCase(), task]));
   const workedOn = new Set([...(state.workers || []), ...(state.archivedWorkers || [])].flatMap((worker) => tasksOf({ task: worker.taskId, alsoTasks: worker.alsoTasks })));
@@ -26,9 +26,10 @@ const creditTasks = ({ lines, state, left = [] }) => {
     if ([LABEL.hold, LABEL.needsDecision, 'later', 'mockup'].some((label) => hasLabel(task, label))) return false;
     return refsOf(task.dependencies).every((ref) => { const dep = taskRefOf(ref); return dep && !left.includes(dep) && isOnMain(byId.get(dep), dep); });
   };
-  const free = lines.filter((line) => line.action === 'start-build').map((line) => String(line.item).toUpperCase()).filter(isFree);
+  const builds = lines.filter((line) => line.action === 'start-build').map((line) => String(line.item).toUpperCase());
+  const free = builds.filter(isFree);
   const fit = free.filter((id) => hasLabel(byId.get(id), LABEL.creditOk));
-  return { fit, unlabelled: free.length - fit.length };
+  return { fit, unlabelled: free.length - fit.length, builds: builds.length };
 };
 
 // The tasks whose result on credit waits for somebody to look at it. left: the runs that left a worktree (task, at: when the run started).

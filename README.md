@@ -215,9 +215,9 @@ Click or type, and the session receives it and carries on.
 
 All the rules are on the [janitor page](docs/JANITOR.md).
 
-**What it does not do.** It does not start agents, merge or deploy by itself: your Claude session does. One thing is different, and off until you turn it on: [work on your Console credit](docs/GUIDE.md#how-many-agents-at-once-and-a-pause), where the monitor itself starts small tasks, paid with your own API key. After `/agentdesk:start`, or once Claude loads the plugin's coordinator skill, that session starts recorded tasks that nothing blocks without asking each time, which uses tokens. It is told not to start a task that waits for your decision, an idea you only noted (a draft), or the build of a visual change before you approve a picture of it. It takes one task after another unless you turn on parallel work on the page, with 2 to 8 agents at once. There you can also [pause new tasks](docs/GUIDE.md#how-many-agents-at-once-and-a-pause); to decide each start yourself, write in your `CLAUDE.md`: "Do not start recorded tasks until I say so." It also does not record every tool call; for full traces, use an observability tool beside it.
+**What it does not do.** It does not start agents, merge or deploy by itself: your Claude session does. One thing is different, and off until you turn it on: [work on your Console credit](docs/GUIDE.md#how-many-agents-at-once-and-a-pause), where the monitor itself starts small tasks, paid with your own key from Anthropic's Claude Console, the only kind of key it takes. After `/agentdesk:start`, or once Claude loads the plugin's coordinator skill, that session starts recorded tasks that nothing blocks without asking each time, which uses tokens. It is told not to start a task that waits for your decision, an idea you only noted (a draft), or the build of a visual change before you approve a picture of it. It takes one task after another unless you turn on parallel work on the page, with 2 to 8 agents at once. There you can also [pause new tasks](docs/GUIDE.md#how-many-agents-at-once-and-a-pause); to decide each start yourself, write in your `CLAUDE.md`: "Do not start recorded tasks until I say so." It also does not record every tool call; for full traces, use an observability tool beside it.
 
-<img src="docs/images/panel-credit-en.webp" width="480" alt="The Console credit panel, turned on: the key is saved, $0.73 of the $20 limit is spent, two tasks run now and three results wait for review">
+<img src="docs/images/panel-credit-en.webp" width="480" alt="The Claude Console credit panel, turned on: the key is saved, $0.73 of the $20 limit is spent, at most 2 tasks at once, credit first, two tasks run now, and the last finished tasks, three of which wait for review">
 
 ## How it works
 
@@ -244,7 +244,7 @@ Each project has its own port and its own files, so several projects on one mach
 | ❌ claude.ai web chat, cloud sessions | The page must run on the same machine as Claude Code |
 | ❌ Codex, Gemini CLI, Cursor, Copilot | The plugin is built on Claude Code's own hooks and tools |
 
-Any way of running Claude Code works: a subscription or an API key. AgentDesk costs nothing; the agents you run use your plan's limits or your API credit as always. If you turn on [work on your Console credit](docs/GUIDE.md#how-many-agents-at-once-and-a-pause), those tasks are paid from it, up to a limit per month that you choose.
+Any way of running Claude Code works: a subscription or an API key. AgentDesk costs nothing; the agents you run use your plan's limits or your API credit as always. If you turn on [work on your Console credit](docs/GUIDE.md#how-many-agents-at-once-and-a-pause), those tasks are paid from it, up to a limit per month that you choose. If you give it only a share of the tasks, it does not step in when your plan is at its limit: it waits until the subscription starts a task again, or until you choose credit first.
 
 ## Privacy and safety
 

@@ -356,12 +356,14 @@ test('a task merged by hand is listed as merged, not as not started', () => {
 });
 
 test('the header and the card line agree with their numbers in both languages', () => {
-  // Cut at every "<", each piece loses what is up to its ">". No "<" can be left; the name of a tag that never closes stays, to fail the comparison.
-  const plain = (text) => text.split('<').map((piece, i) => (i ? piece.slice(piece.indexOf('>') + 1) : piece)).join('');
+  // Repeated until nothing changes; a tag left open is caught by the assertion in header().
+  const plain = (markup) => { let text = markup; let before; do { before = text; text = text.replace(/<[^>]*>?/g, ''); } while (text !== before); return text; };
   const header = (language, n) => {
     const { els, render } = pageWith(null, language);
     render({ count: n, owner: n, rows: [] });
-    return [plain(els['rem-cnt'].innerHTML), plain(els['rem-wait'].innerHTML)];
+    const shown = [els['rem-cnt'].innerHTML, els['rem-wait'].innerHTML];
+    for (const markup of shown) assert.doesNotMatch(markup, /<[^<>]*(?:<|$)/, 'no tag is left open');
+    return shown.map(plain);
   };
   assert.deepEqual([1, 2, 3, 10, 11].map((n) => header('ar', n)), [
     ['مهمة واحدة', 'بطاقة بانتظارك'], ['مهمتان', 'بطاقتان بانتظارك'], ['3 مهام', '3 بطاقات بانتظارك'], ['10 مهام', '10 بطاقات بانتظارك'], ['11 مهمة', '11 بطاقة بانتظارك'],

@@ -36,6 +36,7 @@ const { refusalFromWorktree } = require('./lib/from-worktree');
 const { plainName, oneWord, named, inQuotes } = require('./lib/plain-name');
 const { field } = require('./lib/watch-verdict');
 const { isOwnFolder } = require('./lib/own-folder');
+const { NO_DEBUGGER } = require('./lib/no-debugger');
 const { liveGateHolders } = require('./lib/gate-lock');
 const { parseFrontmatter } = require('./lib/frontmatter');
 const { readPlainFile } = require('./lib/project-file');
@@ -165,7 +166,7 @@ const startDetached = (config, service) => {
   checkWritable(path.join(logsDir, log), { maxBytes: Infinity });
   const logFd = openToAppend(path.join(logsDir, log));
   // cwd = the project root, so the child (and everything it starts) resolves this project's config and no other
-  const child = spawn(process.execPath, [path.join(__dirname, script), ...args], { cwd: config.root, env: withoutSession(), detached: true, windowsHide: true, stdio: ['ignore', logFd, logFd] });
+  const child = spawn(process.execPath, [...NO_DEBUGGER, path.join(__dirname, script), ...args], { cwd: config.root, env: withoutSession(), detached: true, windowsHide: true, stdio: ['ignore', logFd, logFd] });
   fs.closeSync(logFd);
   child.unref();
   const procStart = inspectPids([child.pid]).get(child.pid)?.start || '';

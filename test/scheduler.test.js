@@ -81,6 +81,8 @@ test('monitor_status says which tasks run on the credit and what waits for revie
   assert.match(said.consoleCredit[1], /^TASK-3: labelled credit-ok, .* leave them to it$/);
   assert.match(said.consoleCredit[2], /^2 ready tasks have no credit-ok label/);
   assert.match(said.consoleCredit[3], /^TASK-2: .*waits for review, uncommitted, in "\/w\/credit-TASK-2-ab" on branch credit\/task-2-ab$/);
+  const shared = await facts(() => ({ isOn: true, atOnce: 3, next: ['TASK-3'], yours: ['TASK-4', 'TASK-5'], share: { ofTen: 3, credit: 2, started: 10 }, running: [], left: [] }));
+  assert.match(shared.consoleCredit.join('\n'), /^the owner wants 3 of every 10 .* of the last 10 started, 2 were on credit.*\nTASK-3: .* when their turn in the share comes, at most 3 at once beside your agents; leave them to it\nTASK-4, TASK-5: .* yours to start$/);
   assert.equal('consoleCredit' in await facts(() => ({ isOn: false, running: [], left: [] })), false);
 });
 

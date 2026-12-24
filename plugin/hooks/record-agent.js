@@ -847,7 +847,8 @@ const main = async () => {
   onRefused((error) => writeFailure(config, eventName, error));
   try {
     const event = JSON.parse(readStdin() || '{}');
-    eventName = String(event.hook_event_name || '');
+    // both are printed in the log: only as the plain words that Claude Code uses
+    eventName = /^[A-Za-z]{1,40}$/.test(event.hook_event_name || '') ? String(event.hook_event_name) : 'unknown event';
     if (/^[\w-]{1,80}$/.test(event.agent_id || '')) subject = ` [agent ${event.agent_id}]`;
     const seen = process.argv[2] === 'seen';
     const handler = seen ? recordSeen : HANDLERS[eventName];

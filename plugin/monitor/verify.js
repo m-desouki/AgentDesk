@@ -411,6 +411,8 @@ const finish = (status, signal) => {
 // npm runs in its own process group, so that when this gate is stopped (`timeout 1800`, Ctrl-C, a kill) the whole test tree goes with
 // it instead of living on as orphans: node --test, next, fixture servers, headless Chrome.
 // A plain command (`npm run verify`) is started directly, exactly as before; one that needs a shell (pipes, &&, quotes) goes through sh.
+// Running it through a shell is intended: it is the project owner's own gate command, from .claude/monitor.json on this computer
+// (or the file AGENTDESK_CONFIG names; `npm run verify` when none is set), never from the page or a request.
 const child = spawn(launch.command, launch.args, spawnOptions);
 let stopSignal = null;
 let done = false;
