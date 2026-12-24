@@ -5,15 +5,14 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const net = require('net');
 const path = require('path');
-const { PLUGIN_DIR, makeStartedProject: makeProject, projectEnv, runScript, startScript, readJson, waitFor } = require('./helpers');
+const { PLUGIN_DIR, makeStartedProject: makeProject, projectEnv, runScript, startScript, readJson, waitFor, cpuMs } = require('./helpers');
 
 const HOOK = path.join(PLUGIN_DIR, 'hooks', 'session-guard.js');
 const fireOne = (project, event, { env = {} } = {}) => {
-  const started = Date.now();
   const result = runScript(project, HOOK, [], { input: JSON.stringify({ session_id: 's1', cwd: project.root, ...event }), env: { CLAUDE_PROJECT_DIR: project.root, ...env } });
   assert.equal(result.status, 0, 'a hook always exits 0');
   const output = result.stdout.trim() ? JSON.parse(result.stdout) : null;
-  return { output, ms: Date.now() - started, stderr: result.stderr };
+  return { output, stderr: result.stderr };
 };
 // turn: what the turn held before this event (turnOf below), sent as its own events first
 const fire = (project, { turn, ...event }, options) => {
@@ -378,7 +377,7 @@ test('hooks.json routes UserPromptSubmit, Stop and background Bash to the guard'
   assert.match(hooks.UserPromptSubmit[0].hooks[0].command, /session-guard\.js/);
   assert.match(hooks.Stop[0].hooks[0].command, /session-guard\.js/);
   const bashPost = hooks.PostToolUse.find((entry) => entry.matcher === 'Bash');
-  assert.match(bashPost.hooks[0].command, /on-bash\.sh" background$/);
+  assert.match(bashPost.hooks[0].command, /on-bash\.sh" background; exit 0$/);
   const filter = fs.readFileSync(path.join(PLUGIN_DIR, 'hooks', 'on-bash.sh'), 'utf8');
   assert.match(filter, /background\)\n.*run_in_background.*session-guard\.js/);
 });
@@ -397,11 +396,12 @@ test('the background command of hooks.json, run by a shell, records the job; an 
   assert.deepEqual([ordinary.status, ordinary.stdout, ordinary.stderr], [0, '', '']);
 });
 
-test('every command in the hook files names its file under the plugin root, with no other shell in it', () => {
+test('every command in the hook files names its file under the plugin root and has no other shell in it', () => {
   const hooks = ['hooks.json', 'interrupt.json'].flatMap((name) => Object.values(JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'hooks', name), 'utf8')).hooks));
   for (const { command } of hooks.flat().flatMap((entry) => entry.hooks)) {
-    const m = /^(?:node|sh) "\$\{CLAUDE_PLUGIN_ROOT\}\/(hooks\/[\w-]+\.(?:js|sh))"(?: [a-z]+)?$/.exec(command);
+    const m = /^exec (?:node|sh -c '\[ ! -r "\$0" \] \|\| \. "\$0"') "\$\{CLAUDE_PLUGIN_ROOT\}\/(hooks\/[\w-]+\.(?:js|sh))"(?: [a-z]+)?; exit 0$/.exec(command);
     assert.ok(m, command);
+    assert.equal(command.startsWith('exec node '), m[1].endsWith('.js'), command);
     assert.ok(fs.existsSync(path.join(PLUGIN_DIR, m[1])), m[1]);
   }
 });
@@ -411,7 +411,8 @@ test('fast: a Stop with pending clicks and no server stays well under a second',
   aliveWatcher(project);
   writeRequests(project, Array.from({ length: 50 }, (_, n) => click(`eeeeeeee${String(n).padStart(2, '0')}`, { target: `decision-${n}` })));
   const file = turnOf(text('Done.'));
-  const { output, ms } = fire(project, { hook_event_name: 'Stop', turn: file });
+  let output;
+  const ms = cpuMs(() => { ({ output } = fire(project, { hook_event_name: 'Stop', turn: file })); });
   assert.equal(output.decision, 'block');
   assert.match(output.reason, /and 40 more/);
   assert.ok(ms < 1000, `took ${ms} ms`);
@@ -758,7 +759,8 @@ test('(0.2.43) a large hooks.log is read from the end only, and stays fast', () 
   fs.mkdirSync(logs, { recursive: true });
   const stamp = new Date().toISOString();
   fs.writeFileSync(path.join(logs, 'hooks.log'), `${stamp} PreToolUse: same failure\n`.repeat(200000));
-  const { output, ms } = fire(project, { hook_event_name: 'UserPromptSubmit' });
+  let output;
+  const ms = cpuMs(() => { ({ output } = fire(project, { hook_event_name: 'UserPromptSubmit' })); });
   const context = contextOf(output);
   assert.match(context, /AgentDesk: \d+ new error lines/);
   assert.ok(Number(/(\d+) new error lines/.exec(context)[1]) < 3000, 'only the last 64 KB were read');
@@ -797,9 +799,8 @@ test('a denial in the same sentence, or waiting for the coordinator, is no ask; 
 });
 
 test('thousands of section titles are read fast', () => {
-  const started = performance.now();
-  assert.equal(stopWith(stepProject(), `${'## Why did it fail?\n\n'.repeat(30000)}All fixed.`), null);
-  assert.ok(performance.now() - started < 3000, 'every title used to be compared with all the lines after it');
+  const ms = cpuMs(() => assert.equal(stopWith(stepProject(), `${'## Why did it fail?\n\n'.repeat(30000)}All fixed.`), null));
+  assert.ok(ms < 3000, 'every title used to be compared with all the lines after it');
 });
 
 test('a card about something else does not cover it; its own card does', () => {
@@ -921,7 +922,7 @@ test('a decision date without a zone is UTC; a date alone falls back to the birt
 test('one very long line of opening quotes does not slow the hook', () => {
   for (const unit of ['«', '\u201c', 'type «', "'a ", '"']) {
     const project = stepProject();
-    const { ms } = fire(project, { hook_event_name: 'Stop', turn: turnOf(text('ok')), last_assistant_message: unit.repeat(Math.ceil(200000 / unit.length)) });
+    const ms = cpuMs(() => fire(project, { hook_event_name: 'Stop', turn: turnOf(text('ok')), last_assistant_message: unit.repeat(Math.ceil(200000 / unit.length)) }));
     assert.ok(ms < 1000, `${unit}: took ${ms} ms`);
   }
 });
@@ -972,9 +973,8 @@ test('a denial cancels only the ask in its own clause', () => {
   for (const line of asks) assert.notEqual(ownerAsksOf(line).length, 0, line);
   for (const line of quiet) assert.deepEqual(ownerAsksOf(line), [], line);
   assert.match(stopWith(stepProject(), asks[0]).reason, /TASK-7 needs your decision/);
-  const started = performance.now();
-  for (const run of ['not , ', 'if you want ', 'needs your decision not need ', 'مش محتاج قرارك ', 'was waiting for your decision ', 'كانت مستنية قرارك ', 'استلم ']) ownerAsksOf(`${run.repeat(400)}\n`.repeat(200));
-  assert.ok(performance.now() - started < 3000, 'long lines stay fast');
+  const ms = cpuMs(() => { for (const run of ['not , ', 'if you want ', 'needs your decision not need ', 'مش محتاج قرارك ', 'was waiting for your decision ', 'كانت مستنية قرارك ', 'استلم ']) ownerAsksOf(`${run.repeat(400)}\n`.repeat(200)); });
+  assert.ok(ms < 3000, 'long lines stay fast');
 });
 
 test('a sentence that explains a feature asks for nothing; the same words asked for do', () => {
@@ -1170,9 +1170,8 @@ test('an ask about an open card named by its title in quotes, whole or up to its
 });
 
 test('long lines beside the way back are read fast', () => {
-  const started = performance.now();
-  stopWith(stepProject(), `${'if you want '.repeat(20000)}/agentdesk:start\n${' '.repeat(200000)}x\n${'. if you want it '.repeat(5000)}`);
-  assert.ok(performance.now() - started < 3000);
+  const ms = cpuMs(() => stopWith(stepProject(), `${'if you want '.repeat(20000)}/agentdesk:start\n${' '.repeat(200000)}x\n${'. if you want it '.repeat(5000)}`));
+  assert.ok(ms < 3000, `took ${ms} ms`);
 });
 
 test('a slow pattern in gate.jobCommands: the hook ends, the job is not a gate, and the next prompt names the setting without quoting the pattern', () => {
@@ -1206,6 +1205,6 @@ test('a review that waits for the owner, and an answer named first, ask for a ca
   for (const line of ['your review arrived', 'the code review is pending', 'TASK-8 is waiting for the review.', 'your approval is no longer required', 'your approval is not required', 'your review page is ready',
     'If your approval is required, the agent opens a card.', 'The page shows when your approval is pending.', 'Your approval is required for every deploy.', 'The agent was waiting for your review and it received it.',
     'موافقتك على الرفع مش مطلوبة', 'موافقتك على الرفع لم تعد مطلوبة', 'موافقتك غير مطلوبة', 'لو موافقتك مطلوبة هيظهر كارت', 'موافقتك مطلوبة لكل رفع', 'your approval is pending no longer', 'your approval is required no more.', 'The card says: your approval is required.', 'الكارت بيقول: موافقتك مطلوبة.', 'الصفحة بتعرض: TASK-7 جاهزة وموافقتك مطلوبة', 'مراجعتك وصلت', 'المراجعة مطلوبة']) assert.deepEqual(waits(line), [], line);
-  const slow = ['your approval ', 'موافقتك على ', 'موافقتك على ا ا ا ', ', your review is '].map((words) => { const from = performance.now(); ownerAsksOf(words.repeat(5000)); return performance.now() - from; });
+  const slow = ['your approval ', 'موافقتك على ', 'موافقتك على ا ا ا ', ', your review is '].map((words) => cpuMs(() => ownerAsksOf(words.repeat(5000))));
   assert.ok(Math.max(...slow) < 1000, 'no pattern gets slow on a long line');
 });

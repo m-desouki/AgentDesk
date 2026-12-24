@@ -9,6 +9,7 @@ const DEFAULT_PRIORITY = 'medium';
 const LABEL = {
   hold: 'hold', // held merge (it would change an earlier owner decision): never listed as ready to merge or deploy
   needsDecision: 'needs-decision', // waits on the owner: nothing starts
+  creditOk: 'credit-ok', // reading and editing files is all it needs: it may run on the owner's Console credit (credit-fit.js)
 };
 
 const labelsOf = (task) => ((task && task.labels) || []).map((label) => String(label).trim().toLowerCase());

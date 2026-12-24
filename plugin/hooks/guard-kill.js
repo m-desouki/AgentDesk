@@ -24,23 +24,6 @@ const logLine = (config, file, line) => {
   } catch { /* nowhere left to report; the session must go on */ }
 };
 
-// [{ pid, ppid, name, command }] from two `ps` calls (an executable path may hold spaces, so name and command cannot share one).
-// Empty when ps is not allowed: the guard then judges by the command text alone.
-const listProcesses = () => {
-  const { execFileSync } = require('child_process');
-  const ps = (format) => { try { return execFileSync('ps', ['-axww', '-o', format], { encoding: 'utf8', timeout: 4000, maxBuffer: 32 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] }); } catch { return ''; } };
-  const procs = new Map();
-  for (const line of ps('pid=,ppid=,comm=').split('\n')) {
-    const m = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line);
-    if (m) procs.set(Number(m[1]), { pid: Number(m[1]), ppid: Number(m[2]), name: m[3].trim().slice(m[3].trim().lastIndexOf('/') + 1), command: m[3].trim() });
-  }
-  for (const line of ps('pid=,command=').split('\n')) {
-    const m = /^\s*(\d+)\s+(.*)$/.exec(line);
-    if (m && procs.has(Number(m[1]))) procs.get(Number(m[1])).command = m[2];
-  }
-  return [...procs.values()];
-};
-
 const main = () => {
   let config = null;
   let warning = '';
@@ -57,7 +40,8 @@ const main = () => {
       if (config.gate.killGuard === 'off') continue;
       const gates = require('../monitor/lib/gate-lock').liveGateHolders(path.join(config.stateDir, 'locks'));
       if (!gates.length) continue; // no gate is running: nothing to guard
-      const reasons = guard.decide(analysis, { procs: listProcesses(), gatePids: gates.filter((gate) => !gate.elsewhere).map((gate) => gate.pid) });
+      // the list is empty when ps is not allowed: the guard then judges by the command text alone
+      const reasons = guard.decide(analysis, { procs: require('../monitor/lib/platform').namedProcesses(), gatePids: gates.filter((gate) => !gate.elsewhere).map((gate) => gate.pid) });
       if (!reasons.length) continue;
       const warnOnly = config.gate.killGuard === 'warn';
       const message = guard.blockMessage(reasons, [...new Set(gates.map((gate) => gate.id))]);

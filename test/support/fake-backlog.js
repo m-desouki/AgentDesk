@@ -14,7 +14,9 @@ if (fs.existsSync(path.join(home, 'fail'))) { console.error('fake backlog: told 
 
 const fileOf = (folder, id) => {
   const dir = path.join(process.cwd(), 'backlog', folder);
-  const name = fs.readdirSync(dir).find((n) => new RegExp(`^id: ${id}$`, 'im').test(fs.readFileSync(path.join(dir, n), 'utf8')));
+  const wanted = `id: ${id}`.toLowerCase();
+  // Lines end where ^ and $ with the m flag see them, so a CR of a CRLF file is not part of the line.
+  const name = fs.readdirSync(dir).find((n) => fs.readFileSync(path.join(dir, n), 'utf8').split(/[\r\n\u2028\u2029]/).some((line) => line.toLowerCase() === wanted));
   if (!name) { console.error(`fake backlog: no ${id}`); process.exit(1); }
   return path.join(dir, name);
 };

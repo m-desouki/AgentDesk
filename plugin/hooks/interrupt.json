@@ -1,8 +1,11 @@
 {
-  "description": "The one event an older Claude Code does not know (Interrupt, from 2.1.335). It has a file of its own, named in plugin.json: in hooks.json it made such a version drop every hook.",
+  "description": "What an older Claude Code does not know: Interrupt, from 2.1.335, in hooks.json made such a version drop every hook. Hence this file of its own, named in plugin.json. The notification that Claude Code goes on after a usage limit is new too.",
   "hooks": {
     "Interrupt": [
-      { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/record-agent.js\"", "timeout": 10 }] }
+      { "hooks": [{ "type": "command", "command": "exec node \"${CLAUDE_PLUGIN_ROOT}/hooks/record-agent.js\"; exit 0", "timeout": 10 }] }
+    ],
+    "Notification": [
+      { "matcher": "quota_auto_resume_fired", "hooks": [{ "type": "command", "command": "exec node \"${CLAUDE_PLUGIN_ROOT}/hooks/session-guard.js\"; exit 0", "timeout": 10 }] }
     ]
   }
 }

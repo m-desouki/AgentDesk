@@ -18,6 +18,7 @@ const fakeServer = async (t, { version, about, state = {}, root: ownRoot, silent
   const server = http.createServer((req, res) => {
     asked.push(req.url);
     if (silent) return;
+    res.setHeader('content-type', 'application/json');
     res.end(JSON.stringify(req.url === '/api/whoami' ? { project: 'temp', root: ownRoot || project.root, pid: process.pid, ...(version ? { version } : {}) } : { ...state, ...(about ? { about } : {}) }));
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));

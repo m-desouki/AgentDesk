@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
-const { makeProject, runScript, readJson } = require('./helpers');
+const { makeProject, runScript, readJson, cpuMs } = require('./helpers');
 const { redact } = require('../plugin/monitor/lib/redact');
 
 const ANTHROPIC = `sk-ant-api03-${'a1B2'.repeat(10)}`;
@@ -56,9 +56,8 @@ test('(0.2.42) in prose a plain value after "name: " stays readable; a value sha
 
 test('masking takes time in proportion to the text: one unbroken run of 400,000 characters is quick', () => {
   const runs = ['a', '-', 'a-', '-a', 'a.', 'secret-', 'token', 'key ', 'a://', 'key="', ' -u ', '/abc', ' '];
-  const started = performance.now();
-  for (const run of runs) for (const prose of [false, true]) redact(run.repeat(Math.floor(400000 / run.length)), { prose });
-  assert.ok(performance.now() - started < 3000, '80,000 characters used to take up to 18 s');
+  const ms = cpuMs(() => { for (const run of runs) for (const prose of [false, true]) redact(run.repeat(Math.floor(400000 / run.length)), { prose }); });
+  assert.ok(ms < 3000, '80,000 characters used to take up to 18 s');
   // the names are still found wherever the word stands in them
   assert.equal(redact('MY-long_token-name=abc --db-password x1 the my-key=v'), 'MY-long_token-name=*** --db-password *** the my-key=***');
   assert.equal(redact('see .https://bob:pw@host and git+ssh://bob:pw@host'), 'see .https://bob:***@host and git+ssh://bob:***@host');

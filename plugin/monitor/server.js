@@ -21,11 +21,13 @@ const { addRequest, closeRequest, archiveClosedRequests } = require('./lib/reque
 const { isStaleRequest } = require('./lib/open-requests');
 const { settledByOwner, suggestionSettled, askedByDecision, ownerWaiting } = require('./lib/owner-wait');
 const { spentCheck, deferredIds } = require('./lib/card-visibility');
+const { latestNotes, markAnswerRead, readStamps } = require('./lib/note-answers');
 const { plainCommand } = require('./lib/plain-command');
 const { isSettingType, changeOf, readWorkSettings, changeWorkSettings, countAgents } = require('./lib/work-settings');
 const { shownPath } = require('./lib/cli-command');
 const { named } = require('./lib/plain-name');
 const { drawnTaskIds, remainingTasks } = require('./lib/remaining');
+const { awaitingReview } = require('./lib/scheduler/credit-fit');
 const { isClosedStatus, decisionStatus, decisionFacts, decisionFile, decisionFiles, appliedClicks, isApplied, rememberApplied, answeredStatus, answerArgs, isRefusedStatus, plainAnswerArgs } = require('./lib/decisions');
 const { archiveOldChecks, archiveDoneUserActions, compressOldLogs } = require('./lib/archive-state');
 const { timeOf } = require('./lib/backlog-time');
@@ -37,7 +39,8 @@ const i18n = require('./lib/i18n-safe');
 const gateLive = require('./lib/gate-live');
 const gateResult = require('./lib/gate-result');
 const { liveGateHolders } = require('./lib/gate-lock');
-const { parsePs, classify, PS_COLUMNS } = require('./lib/janitor-rules');
+const { parsePs, classify } = require('./lib/janitor-rules');
+const { allProcessesAsync } = require('./lib/platform');
 const { archiveAgents, archivedCount } = require('./lib/archive-agents');
 const { closeEndedAgents, endReasonOf } = require('./lib/ended-agents');
 const { sweepJobs, resultGoesTo } = require('./lib/background-jobs');
@@ -45,6 +48,7 @@ const { refreshActivity, beatOf, closedByMonitor, lastActivityMs } = require('./
 const { pruneBeats } = require('./lib/agent-beat');
 const { pruneAsked } = require('./lib/asked-question');
 const { stallOf, announceStalls, isPresumedGone } = require('./lib/agent-stall');
+const { closeDue } = require('./lib/plan-limit');
 const { postFeedEntry } = require('./lib/archive-feed');
 const { indexOf: usageIndexOf, INDEX_NAME: USAGE_FILE, startUsage, summarizeUsage, readPrices } = require('./lib/usage');
 const { tooOldForTokens } = require('./lib/claude-code');
@@ -62,6 +66,7 @@ const { isPutOnTip, undoneBy } = require('./lib/merge-proof');
 const { createRevertLookup } = require('./lib/revert-lookup');
 const { issuedCopy, loadIssued, pruneIssued, saveLedger } = require('./lib/issued-ledger');
 const { createClientClicks } = require('./lib/client-clicks');
+const { createCreditService } = require('./lib/credit-service');
 const { readProblems, aboutThisInstall } = require('./lib/problem-report');
 const { newerPluginVersion } = require('./lib/server-version');
 const { diagnosticsText } = require('./lib/diagnostics');
@@ -108,6 +113,10 @@ const ACTION_TOKEN = crypto.randomBytes(16).toString('hex');
 const TOKEN_FILE = path.join(STATE_DIR, 'action-token');
 const TOKEN_COOKIE = `agentdesk_token_${PORT}`; // a cookie is per host, not per port: two monitors on one machine keep their own
 const TOKEN_COOKIE_HEADER = `${TOKEN_COOKIE}=${ACTION_TOKEN}; Path=/; HttpOnly; SameSite=Strict`;
+// For work on Console credit alone (lib/credit-service.js): given out with the page like the token, and written to no file.
+const PAGE_SECRET = crypto.randomBytes(16).toString('hex');
+const PAGE_COOKIE = `agentdesk_page_${PORT}`;
+const PAGE_COOKIES = [TOKEN_COOKIE_HEADER, `${PAGE_COOKIE}=${PAGE_SECRET}; Path=/; HttpOnly; SameSite=Strict`];
 // created 0600 and chmod-ed again (a file left by an older server may be wider); a replay instance shares the live state folder
 // and must not replace the live server's token
 const writeTokenFile = () => {
@@ -123,14 +132,16 @@ const writeTokenFile = () => {
   } catch (e) { console.error('could not write the action token file', e && e.message); }
 };
 writeTokenFile();
-const sameToken = (sent) => { const given = Buffer.from(String(sent || '')); const real = Buffer.from(ACTION_TOKEN); return given.length === real.length && crypto.timingSafeEqual(given, real); };
-const cookieToken = (req) => {
+const isSecret = (sent, secret) => { const given = Buffer.from(String(sent || '')); const real = Buffer.from(secret); return given.length === real.length && crypto.timingSafeEqual(given, real); };
+const sameToken = (sent) => isSecret(sent, ACTION_TOKEN);
+const cookieOf = (req, name) => {
   for (const part of String(req.headers.cookie || '').split(';')) {
     const at = part.indexOf('=');
-    if (at > 0 && part.slice(0, at).trim() === TOKEN_COOKIE) return part.slice(at + 1).trim();
+    if (at > 0 && part.slice(0, at).trim() === name) return part.slice(at + 1).trim();
   }
   return '';
 };
+const cookieToken = (req) => cookieOf(req, TOKEN_COOKIE);
 const tokenMatches = (req) => sameToken(cookieToken(req)) || sameToken(req.headers['x-monitor-token']);
 const DRAFTS_DIR = path.join(BACKLOG_DIR, 'drafts');
 const PRIORITY_RANK = { high: 0, medium: 1, low: 2 };
@@ -200,7 +211,7 @@ const countHeavyLocalWork = (psText) => {
   return countByKind;
 };
 const readHeavyLocalWork = () => new Promise((resolve) => {
-  execFile('ps', ['-axo', PS_COLUMNS], { timeout: 3000, maxBuffer: 16 * 1024 * 1024 }, (err, out) => {
+  allProcessesAsync((err, out) => {
     try { resolve(countHeavyLocalWork(String(out || ''))); } catch { resolve({}); }
   });
 });
@@ -689,14 +700,6 @@ const isBranchMerged = (branch) => refsCache.merged.has(branch);
 // A task's branch is named `task-12` in one project and `task/TASK-12` in another: accept every spelling.
 const taskBranchNames = (id) => [`task/${id}`, `task/${id.toLowerCase()}`, id.toLowerCase(), id];
 
-// The newest note-only request of each open decision, for the card's "note sent" line. The text is the owner's own, sent as data:
-// the page escapes it like every other string.
-const latestNotes = (all, decisions) => {
-  const open = new Set(decisions.filter((d) => d.open).map((d) => d.id));
-  const byTarget = new Map();
-  for (const r of all) if (r.type === 'note' && open.has(r.target) && !byTarget.has(r.target)) byTarget.set(r.target, { id: r.id, target: r.target, comment: String(r.comment || ''), createdAt: r.createdAt || '', status: r.status || '' });
-  return [...byTarget.values()];
-};
 // Latest request per target, every open (pending/picked) one, plus the most recent closed ones.
 const visibleRequests = (all) => {
   const seen = new Set();
@@ -1048,7 +1051,7 @@ const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees 
   const mainStale = !!(main && main.commit && headShort && String(main.commit).slice(0, 7) !== headShort);
   // progress / step: what the agent itself reported (agent.js --progress, the monitor_progress tool); absent when it reported nothing
   // alsoTasks: the agent's tasks beside the one whose row this is
-  const agentView = (a, rowId) => (a ? { id: a.id, role: a.role, ...(tasksOf(a).some((id) => id !== rowId && TASK_ID.test(id)) ? { alsoTasks: tasksOf(a).filter((id) => id !== rowId && TASK_ID.test(id)) } : {}), ...(a.sideOf ? { sideOf: a.sideOf } : {}), model: a.model || '', ...(jobHost(a, config.remoteHosts) ? { host: jobHost(a, config.remoteHosts) } : {}), note: a.note || '', startedAt: a.startedAt || '', ...(stallOf(a) ? { stall: stallOf(a) } : {}), ...unknownResult(a), ...reportedProgress(a) } : null);
+  const agentView = (a, rowId) => (a ? { id: a.id, role: a.role, ...(a.credit === true ? { credit: true } : {}), ...(tasksOf(a).some((id) => id !== rowId && TASK_ID.test(id)) ? { alsoTasks: tasksOf(a).filter((id) => id !== rowId && TASK_ID.test(id)) } : {}), ...(a.sideOf ? { sideOf: a.sideOf } : {}), model: a.model || '', ...(jobHost(a, config.remoteHosts) ? { host: jobHost(a, config.remoteHosts) } : {}), note: a.note || '', startedAt: a.startedAt || '', ...(stallOf(a) ? { stall: stallOf(a) } : {}), ...unknownResult(a), ...reportedProgress(a) } : null);
   const rows = [];
   const unclosed = new Set(); // merged by hand, status not updated, and nothing of it was run through AgentDesk
   for (const id of ids) {
@@ -1211,6 +1214,7 @@ const runEndedAgentsSweep = async () => {
     const ended = await sweepJobs(config);
     if (ended.length) console.error(`${new Date().toISOString()} closed background job rows whose shell has ended: ${ended.map((id) => named(id)).join(', ')}`);
   } catch (e) { console.error('background jobs sweep failed', e && e.message); }
+  if (!process.env.MONITOR_STATE_DIR && !process.env.MONITOR_REPLAY) try { closeDue(config); } catch (e) { console.error('plan limit check failed', e && e.message); }
   if (!process.env.MONITOR_STATE_DIR && !process.env.MONITOR_REPLAY) try {
     const now = Date.now();
     // Done tasks are read here, not taken from the state build: the first sweep after a restart runs before any state exists.
@@ -1413,6 +1417,7 @@ const collectState = async () => {
       role: a.role,
       model: a.model || '',
       ...(isJob(a) ? { kind: 'job' } : {}),
+      ...(a.credit === true ? { credit: true } : {}), // a run on the owner's Console credit (lib/credit-claims.js)
       ...(jobHost(a, config.remoteHosts) ? { host: jobHost(a, config.remoteHosts) } : {}),
       startedAt: a.startedAt || '',
       status: taskFinished ? 'done' : silent ? 'silent' : a.status,
@@ -1579,7 +1584,8 @@ const collectState = async () => {
   };
   // as on a pipeline row: no wait on a backlog dependency past the gate, or after a run that was stopped
   const ownWorkDone = (id) => !!gateOf(id) || (stageRuns(agentsByTask.get(id) || [])[0] || {}).status === 'stopped';
-  const remaining = remainingTasks({ ownerCount: waitingOnOwner.count, shownTaskIds: drawnTaskIds(workers, pipeline.rows), saidByTask, lastRunByTask, tasks: [...tasks.values()].map((t) => ({ ...t, deferred: deferredTaskIds.has(t.id), asked: askedOf(t), mergedUnclosed: unclosed.has(String(t.id).toUpperCase()), checkFailed: gateOf(String(t.id).toUpperCase()) === 'failed', ownWorkDone: ownWorkDone(String(t.id).toUpperCase()) })), decisions, userActions: userActionList, liveTaskIds, pipelineRows: pipeline.rows, requestsByTarget: newestRequest, staleAfterMs });
+  const creditResults = awaitingReview(credit.beside().left, workers);
+  const remaining = remainingTasks({ creditResults, ownerCount: waitingOnOwner.count, shownTaskIds: drawnTaskIds(workers, pipeline.rows), saidByTask, lastRunByTask, tasks: [...tasks.values()].map((t) => ({ ...t, deferred: deferredTaskIds.has(t.id), asked: askedOf(t), mergedUnclosed: unclosed.has(String(t.id).toUpperCase()), checkFailed: gateOf(String(t.id).toUpperCase()) === 'failed', ownWorkDone: ownWorkDone(String(t.id).toUpperCase()) })), decisions, userActions: userActionList, liveTaskIds, pipelineRows: pipeline.rows, requestsByTarget: newestRequest, staleAfterMs });
 
   // A click names its card by id; an answered card leaves the lists at once, so its title goes with the click.
   const answeredActions = new Map(readUserActions().map((a) => [a.id, a]));
@@ -1606,7 +1612,7 @@ const collectState = async () => {
     suggestions: suggestionList.map((sg) => ({ ...sg, fp: cardFingerprint('suggestion', sg) })),
     userActions: userActionList.map((a) => ({ ...a, fp: cardFingerprint('user_action', a) })),
     requests: visibleRequests(cardRequests).map((r) => ({ ...r, ...cardWords(r.target) })),
-    notes: latestNotes(readRequests(), decisions),
+    notes: latestNotes({ requests: readRequests(), decisions, decideClicks: latestClicks('decide'), read: readStamps(STATE_DIR) }),
     staleRequestHours: config.requests.staleAfterHours,
     notifications: config.notifications,
     work: { ...workSettings(), running: countAgents(workers) },
@@ -1766,7 +1772,7 @@ const workSettings = () => {
 // /api/schedule/next (the coordinator), and keeps one small log. A replay or test-state instance computes but never writes.
 const scheduler = createScheduler({
   stateDir: STATE_DIR, config: config.scheduler, mainBranch: MAIN_BRANCH, project: PROJECT,
-  getState: freshState, git, listWorktrees, mainMerges, workSettings,
+  getState: freshState, git, listWorktrees, mainMerges, workSettings, beside: () => credit.beside(),
   writeEnabled: WRITES_ENABLED,
 });
 // A build that reflects everything written before this call (an in-flight build may have read the old files).
@@ -1814,7 +1820,9 @@ const { read: deferredTasks, set: setTaskDeferred } = deferredList('deferred-tas
 const TASK_DEFER_TYPES = new Set(['defer_task', 'undefer_task']);
 const SELF_APPLIED_TYPES = new Set([...DECISION_DEFER_TYPES, ...USER_ACTION_DEFER_TYPES, ...TASK_DEFER_TYPES]);
 
-const ACTION_TYPES = new Set(['start_task', 'decide', 'note', 'merge_task', 'reject_merge', 'user_done', 'to_decision', 'cancel_task', 'delegate_step', 'skip_step', 'accept_suggestion', 'dismiss_suggestion', 'defer_suggestion', 'undefer_suggestion', 'defer_decision', 'undefer_decision', 'defer_user_action', 'undefer_user_action', 'defer_task', 'undefer_task']);
+// "Read" on the coordinator's answer to a note: applied here and not logged as a request, so it neither reaches the session nor waits for it.
+const READ_ANSWER = 'read_answer';
+const ACTION_TYPES = new Set([READ_ANSWER, 'start_task', 'decide', 'note', 'merge_task', 'reject_merge', 'user_done', 'to_decision', 'cancel_task', 'delegate_step', 'skip_step', 'accept_suggestion', 'dismiss_suggestion', 'defer_suggestion', 'undefer_suggestion', 'defer_decision', 'undefer_decision', 'defer_user_action', 'undefer_user_action', 'defer_task', 'undefer_task']);
 const SUGGESTION_TYPES = new Set(['accept_suggestion', 'dismiss_suggestion', 'defer_suggestion', 'undefer_suggestion']);
 const STEP_TYPES = new Set(['user_done', 'delegate_step', 'skip_step']);
 const TASK_ID = /^TASK-\d{1,6}(?:\.\d+)*$/;
@@ -1853,6 +1861,13 @@ const validateAction = (a, state) => {
     if (Object.keys(a).length > 2) return 'a setting takes only type and target';
     return changeOf(a.type, a.target) ? null : 'invalid setting';
   }
+  if (a.type === READ_ANSWER) {
+    if (Object.keys(a).length !== 3 || typeof a.fp !== 'string' || !CARD_FP.test(a.fp)) return 'read_answer takes type, target and fp';
+    if (!DECISION_ID.test(a.target)) return 'invalid decision id';
+    const note = state.notes.find((n) => n.target === a.target && n.stamp);
+    if (!note) return 'no answer to mark as read';
+    return note.stamp === a.fp ? null : CARD_CHANGED_ERROR; // corrected since the page showed it: the new text is still unread
+  }
   const cardKind = cardKindOf(a.type);
   if (a.fp !== undefined && (!cardKind || typeof a.fp !== 'string' || !CARD_FP.test(a.fp))) return 'invalid fp';
   // a page from before the fingerprint sends none: refused, so the owner reloads instead of clicking text that may have changed
@@ -1876,6 +1891,7 @@ const validateAction = (a, state) => {
   if (['start_task', 'to_decision', 'cancel_task'].includes(a.type)) {
     if (!TASK_ID.test(a.target) || !task) return 'unknown task';
     if (task.status !== 'To Do') return 'task is not To Do';
+    if (a.type === 'start_task' && credit.beside().running.some((run) => run.task === a.target)) return 'task runs on Console credit';
     if (a.type === 'to_decision' && (task.labels || []).includes('needs-decision')) return 'task already needs a decision';
   } else if (TASK_DEFER_TYPES.has(a.type)) {
     if (!TASK_ID.test(a.target) || !task) return 'unknown task';
@@ -2160,7 +2176,8 @@ const handleItem = async (res, rawId, query = '') => {
   sendJson(res, 200, item);
 };
 
-const handleAction = (req, res) => {
+// A JSON body from the page or a local tool: refused unless it comes with our origin and the header no other site can send.
+const withJsonBody = (req, res, use) => {
   if (!ALLOWED_ORIGINS.has(req.headers.origin) || req.headers['x-agentdesk'] !== '1') return sendJson(res, 403, { error: 'forbidden' });
   // the page's cookie comes with the page; after a server restart its old one is refused and the page asks for the page head again
   if (!tokenMatches(req)) return sendJson(res, 403, { error: 'stale token' });
@@ -2180,8 +2197,13 @@ const handleAction = (req, res) => {
   });
   req.on('end', async () => {
     if (aborted) return;
-    let action;
-    try { action = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { return sendJson(res, 400, { error: 'invalid JSON' }); }
+    let body;
+    try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { return sendJson(res, 400, { error: 'invalid JSON' }); }
+    use(body);
+  });
+};
+const handleAction = (req, res) => {
+  withJsonBody(req, res, async (action) => {
     // clientId: the page's own id for one click, sent again when it retries after an answer that never came. A click the server
     // already took is answered with that same request, never a second one (a note or a defer would otherwise be recorded twice).
     const clientId = action && typeof action === 'object' && !Array.isArray(action) ? action.clientId : undefined;
@@ -2193,6 +2215,21 @@ const handleAction = (req, res) => {
     const [code, body] = clientId ? await clientClicks.take(clientId, run) : await run();
     sendJson(res, code, body);
   });
+};
+// Work on the owner's Console credit: the whole interface, and what proves a click there, is in lib/credit-service.js. No line of it
+// goes to requests.jsonl: this server starts the runs, and the coordinator starts none and closes none.
+const credit = createCreditService({
+  name: config.name, root: config.root, repo: config.repo, worktreesDir: config.worktreesDir, base: config.mainBranch, language: config.language, isReadOnly: !WRITES_ENABLED,
+  stateDir: STATE_DIR, work: workSettings, readTask: (id) => readItemDetails(id), findTasks: (left) => scheduler.creditTasks(left),
+  isAsked: (id) => readRequests().some((request) => request.target === id && ['pending', 'picked'].includes(request.status)),
+  post: (line) => postFeedEntry({ id: crypto.randomBytes(6).toString('hex'), at: new Date().toISOString(), ...line }),
+});
+process.on('exit', () => credit.close());
+const handleCredit = (req, res, name) => {
+  if (!name && req.method === 'GET') return credit.state().then((state) => sendJson(res, 200, state));
+  if (req.method !== 'POST') return sendJson(res, 405, { error: 'POST only' });
+  const proofs = { hasCookie: isSecret(cookieOf(req, PAGE_COOKIE), PAGE_SECRET) };
+  return withJsonBody(req, res, async (body) => { const [code, answer] = await credit.handle(name, body, proofs); sendJson(res, code, answer); });
 };
 // The clicks behind the clientIds this server took (lib/client-clicks.js); older ones are found by the clientId on their request line.
 const CLIENT_ID = /^[\w-]{8,64}$/;
@@ -2219,6 +2256,14 @@ const runAction = async (action, clientId) => {
   }
   catch (e) { console.error('action check failed', e && e.message); return [503, { error: 'state not ready' }]; }
   if (error) return [400, { error }];
+  if (action.type === READ_ANSWER) {
+    const requests = readRequests();
+    const note = requests.find((r) => r.type === NOTE_TYPE && r.target === action.target); // the newest one, as in latestNotes
+    try { markAnswerRead(STATE_DIR, { id: note.id, stamp: action.fp }, new Set(requests.map((r) => r.id))); }
+    catch (e) { console.error('could not mark the answer as read', e && e.message); return [500, { error: 'could not record request' }]; }
+    await rebuildFresh();
+    return [200, { type: action.type, target: action.target }];
+  }
   const request = {
     id: crypto.randomBytes(8).toString('hex'),
     type: action.type,
@@ -2227,7 +2272,7 @@ const runAction = async (action, clientId) => {
     note: STEP_TYPES.has(action.type) ? (action.note || '').trim() : action.note || '',
     ...(action.comment !== undefined ? { comment: cleanComment(action.comment).comment } : {}),
     ...(clientId ? { clientId } : {}),
-    ...(action.type === 'decide' ? { decisionDate: decisionFacts(BACKLOG_DIR, action.target)?.date || '' } : {}), // which decision had this id (lib/decisions.js)
+    ...(action.type === 'decide' || action.type === NOTE_TYPE ? { decisionDate: decisionFacts(BACKLOG_DIR, action.target)?.date || '' } : {}), // which decision had this id (lib/decisions.js)
     createdAt: new Date().toISOString(),
     status: SELF_APPLIED_TYPES.has(action.type) || isSettingType(action.type) ? 'done' : 'pending',
   };
@@ -2396,14 +2441,14 @@ function sendMainPage(res, csp) {
   try { page = mainPage(); } catch (e) { console.error('page unavailable', e && e.message); return sendJson(res, 500, { error: 'page unavailable' }); }
   if (!page.html) return sendJson(res, 500, { error: 'page does not compile and there is no good copy yet', detail: pageProblem && pageProblem.message });
   const html = pageProblem ? page.html.replace(/<body[^>]*>/i, (tag) => tag + brokenPageNote()) : page.html;
-  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': csp, 'Set-Cookie': TOKEN_COOKIE_HEADER });
+  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': csp, 'Set-Cookie': PAGE_COOKIES });
   res.end(html);
 }
 
 function sendPage(res, file, csp = '') {
   fs.readFile(file, (err, buf) => {
     if (err) return sendJson(res, 500, { error: 'page unavailable' });
-    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Set-Cookie': TOKEN_COOKIE_HEADER, ...(csp ? { 'Content-Security-Policy': csp } : {}) });
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Set-Cookie': PAGE_COOKIES, ...(csp ? { 'Content-Security-Policy': csp } : {}) });
     let dictionary = '';
     try { dictionary = fs.readFileSync(I18N_FILE, 'utf8'); } catch { return sendJson(res, 500, { error: 'page unavailable' }); }
     res.end(fillPage(buf, dictionary));
@@ -2441,6 +2486,7 @@ const route = (req, res) => {
     if (req.method !== 'POST') return sendJson(res, 405, { error: 'POST only' });
     return handleAction(req, res);
   }
+  if (pathname === '/api/credit' || pathname.startsWith('/api/credit/')) return handleCredit(req, res, pathname.slice('/api/credit/'.length));
   if (req.method !== 'GET' && req.method !== 'HEAD') return sendJson(res, 405, { error: 'method not allowed' });
   if (pathname === '/api/requests/issued') return handleIssued(res, query);
   if (pathname.startsWith('/api/item/')) return handleItem(res, pathname.slice('/api/item/'.length), query).catch(() => sendJson(res, 500, { error: 'internal error' }));

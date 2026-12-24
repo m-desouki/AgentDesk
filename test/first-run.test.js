@@ -6,7 +6,7 @@ const fs = require('fs');
 const net = require('net');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { CLI_FILE, PLUGIN_DIR, aloneDir, git, makeProject, quietPort, runScript } = require('./helpers');
+const { CLI_FILE, PLUGIN_DIR, aloneDir, git, makeProject, quietPort, runScript, cpuMs } = require('./helpers');
 const { parseFrontmatter } = require('../plugin/monitor/lib/frontmatter');
 
 const env = (root, extra = {}) => ({ PATH: process.env.PATH, HOME: path.dirname(root), AGENTDESK_HOME: path.join(path.dirname(root), '.agentdesk'), ...extra });
@@ -102,9 +102,8 @@ test('a janitor that cannot be looked at is not called broken: no line says to s
 test('a quoted value that never closes is read in linear time', () => {
   const folded = (quote, count) => `---\ntitle: ${quote}open\n${'  more words here\n'.repeat(count)}id: TASK-1\n---\n`;
   for (const quote of ['"', "'"]) {
-    const started = Date.now();
-    assert.equal(parseFrontmatter(folded(quote, 100000)).id, 'TASK-1');
-    assert.ok(Date.now() - started < 5000, `${Date.now() - started} ms`); // quadratic took minutes at this size
+    const ms = cpuMs(() => assert.equal(parseFrontmatter(folded(quote, 100000)).id, 'TASK-1'));
+    assert.ok(ms < 5000, `${ms} ms`); // quadratic took minutes at this size
   }
 });
 

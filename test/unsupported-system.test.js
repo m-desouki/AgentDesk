@@ -1,7 +1,8 @@
 // A system the plugin does not support (Windows without Git Bash) must get a plugin that does nothing, not one that stops the session.
-// There a shell-form command hook runs in PowerShell, `sh` is not found, and a PreToolUse hook that fails refuses the call unless it says
-// "onFailure": "continue" (code.claude.com/docs/en/hooks, "Failed hooks on Windows without Git Bash"). A Claude Code older than the field
-// ignores it (tried: 2.1.145, 2.1.286).
+// There a shell-form command hook runs in PowerShell, and a PreToolUse hook that fails refuses the call unless it says "onFailure":
+// "continue" (code.claude.com/docs/en/hooks, "Failed hooks on Windows without Git Bash"); a Claude Code older than the field ignores it
+// (tried: 2.1.145, 2.1.286). Any other exit code than 0 leaves a notice in the session. PowerShell knows no `exec`: it says so on stderr,
+// goes on with the next statement, `exit 0`, and ends with that. No PowerShell was at hand: its rules are written down here, not tried.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -12,25 +13,20 @@ const { PLUGIN_DIR, tmpDir } = require('./helpers');
 const REPO = path.join(__dirname, '..');
 const allHooks = ['hooks.json', 'interrupt.json'].flatMap((name) => Object.entries(JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'hooks', name), 'utf8')).hooks))
   .flatMap(([event, entries]) => entries.flatMap(({ matcher = '', hooks }) => hooks.map((hook) => ({ event, matcher, ...hook }))));
-const nameOf = ({ event, matcher, command }) => `${event} ${matcher || 'all'} ${command.replace(/.*\/hooks\//, '').replace(/"/g, '')}`;
-// The documented rule for a system without Git Bash.
-const BLOCKING_EVENTS = ['PreToolUse', 'PermissionRequest', 'PreSkillShellCommand'];
-const isRefused = ({ event, args, onFailure }, status) => status === 2 || (status !== 0 && BLOCKING_EVENTS.includes(event) && !args && onFailure !== 'continue');
-// Claude Code has neither the Bash tool nor Monitor there, so the hooks for Bash never run.
-const runsThere = ({ matcher }) => matcher !== 'Bash';
+const nameOf = ({ event, matcher, command }) => `${event} ${matcher || 'all'} ${command.replace(/.*\/hooks\//, '').replace(/"|; exit 0$/g, '')}`;
 
-test('without sh, or without node too, no hook refuses a call', (t) => {
+test('in PowerShell, which has no `exec`, every hook does nothing and ends with 0, with node or without it', (t) => {
   const nodeOnly = tmpDir('node-only-');
   const nothing = tmpDir('nothing-');
   t.after(() => [nodeOnly, nothing].forEach((dir) => fs.rmSync(dir, { recursive: true, force: true })));
   fs.symlinkSync(process.execPath, path.join(nodeOnly, 'node'));
-  for (const PATH of [nodeOnly, nothing]) {
-    const run = (hook) => spawnSync('/bin/sh', ['-c', hook.command], { cwd: nothing, encoding: 'utf8', timeout: 30000, input: JSON.stringify({ hook_event_name: hook.event, tool_name: 'Read', tool_input: {}, cwd: nothing }), env: { PATH, HOME: nothing, CLAUDE_PLUGIN_ROOT: PLUGIN_DIR, CLAUDE_PROJECT_DIR: nothing } });
-    for (const hook of allHooks.filter(runsThere)) {
-      const { status, stdout } = run(hook);
-      if (hook.command.startsWith('sh ') || PATH === nothing) assert.equal(status, 127, `${nameOf(hook)}: the stand-in has no such program`);
-      assert.equal(isRefused(hook, status), false, nameOf(hook));
-      assert.equal(stdout, '', nameOf(hook));
+  for (const hook of allHooks) {
+    // What Windows PowerShell 5.1 has to read: outside of single quotes no `||`, `&&`, `[` or other text it would stop at.
+    const seen = hook.command.replace(/'[^']*'/g, 'TEXT');
+    assert.match(seen, /^exec (?:node|sh -c TEXT) "\$\{CLAUDE_PLUGIN_ROOT\}\/hooks\/[\w.-]+"(?: [a-z]+)?; exit 0$/, nameOf(hook));
+    for (const PATH of [nodeOnly, nothing]) {
+      const { status, stdout } = spawnSync('/bin/sh', ['-c', hook.command.replace(/^exec /, 'no-such-command ')], { cwd: nothing, encoding: 'utf8', timeout: 30000, input: '{}', env: { PATH, HOME: nothing, CLAUDE_PLUGIN_ROOT: PLUGIN_DIR, CLAUDE_PROJECT_DIR: nothing } });
+      assert.deepEqual([status, stdout], [0, ''], nameOf(hook));
     }
   }
 });

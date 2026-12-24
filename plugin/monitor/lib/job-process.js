@@ -6,15 +6,12 @@
 //                                     know the shell again, the job counts as ended when `parent`, Claude Code, has no other child from that moment
 // What cannot be told stays unknown, and then nothing is concluded. A quiet job is told from an ended one by its process alone, never by how
 // long it said nothing, and what it prints is not looked at. No dependencies.
-const { execFile, execFileSync } = require('child_process');
 const { pidSpace, pidIsLocal } = require('./file-lock');
+const { ageSeconds, listWithAge, listStates } = require('./platform');
 
-const LOOK_MS = 3000; // for the hook
-const SWEEP_LOOK_MS = 10000;
 const REUSED_AFTER_MS = 2 * 60 * 1000; // a process this much younger than its job is another one with the same number
 const BORN_WITHIN_MS = 60 * 1000; // a job's shell starts before its row is written, at most this long
 const CLOCK_SLACK_MS = 2 * 1000; // ps counts whole seconds
-const MAX_OUTPUT = 32 * 1024 * 1024;
 
 // Claude Code wraps and quotes the command, and ps writes line breaks and letters outside ASCII in its own way (macOS: \012, M-CM-)): what
 // counts is the words of each plain piece, whole ones except where a letter outside ASCII touches them.
@@ -24,11 +21,7 @@ const piecesOf = (command) => [...command.matchAll(/[\x20-\x7e]+/g)].map(({ 0: t
   return wordsOf(text) && `${edge(command[index - 1])}${wordsOf(text)}${edge(command[index + text.length])}`;
 }).filter(Boolean);
 
-// [[days-]hours:]minutes:seconds, the same in every language and time zone
-const elapsedMs = (text) => {
-  const [, days = 0, hours = 0, minutes, seconds] = /^(?:(?:(\d+)-)?(\d+):)?(\d+):(\d+)$/.exec(text) || [];
-  return seconds === undefined ? NaN : (((Number(days) * 24 + Number(hours)) * 60 + Number(minutes)) * 60 + Number(seconds)) * 1000;
-};
+const elapsedMs = (text) => ageSeconds(text) * 1000;
 
 // The shell that runs `command`, among the children of Claude Code: `claude`, or where its number is not known, any program above this one.
 // Only one born in the last minute: an older child, an MCP server say, may hold the words of a short command too.
@@ -51,8 +44,8 @@ const shellIn = (listing, command, { self = process.pid, claude = 0, taken = [] 
 
 // The `shell` of a job that has just started, or null.
 const shellOf = (command, taken) => {
-  let listing;
-  try { listing = execFileSync('ps', ['-axww', '-o', 'pid=,ppid=,etime=,command='], { encoding: 'utf8', timeout: LOOK_MS, maxBuffer: MAX_OUTPUT, stdio: ['ignore', 'pipe', 'ignore'] }); } catch { return null; }
+  const listing = listWithAge();
+  if (listing === null) return null;
   const claude = Number(process.env.CLAUDE_PID);
   const pid = shellIn(listing, command, { claude, taken });
   if (pid) return { pid, space: pidSpace() };
@@ -64,8 +57,8 @@ const shellOf = (command, taken) => {
 const runningNow = async () => {
   let look;
   const listing = await new Promise((resolve) => {
-    // where no child process can be started (a sandbox) execFile throws at once
-    try { look = execFile('ps', ['-ax', '-o', 'pid=,ppid=,stat=,etime='], { timeout: SWEEP_LOOK_MS, maxBuffer: MAX_OUTPUT }, (error, stdout) => resolve(error ? '' : String(stdout))); }
+    // where no child process can be started (a sandbox) it throws at once
+    try { look = listStates((error, stdout) => resolve(error ? '' : String(stdout))); }
     catch { resolve(''); }
   });
   const now = Date.now();

@@ -9,19 +9,14 @@
 const fs = require('fs');
 const os = require('os');
 const crypto = require('crypto');
-const { execFileSync } = require('child_process');
 const { readStateText } = require('./state-file');
 const { shownPath } = require('./cli-command');
 const { pidAlive } = require('./pid-alive');
+const { startOf: procStart, inspectPids } = require('./platform');
 
 const BREAK_STALE_MS = 10000;
 
 const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-
-// Start time of a process as `ps` prints it, or '' when ps is not allowed (sandbox) or the pid is gone.
-const procStart = (pid) => {
-  try { return execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return ''; }
-};
 
 // Which set of process numbers this process lives in. A pid means something only there: in a container, or a Linux sandbox started
 // with its own pid namespace, the pids of everybody else look dead (or belong to other programs). Linux: the pid namespace, plus the
@@ -40,21 +35,6 @@ const pidSpace = () => (ownPidSpace === null ? (ownPidSpace = readPidSpace()) : 
 const pidIsLocal = (record) => {
   if (!record.space) return process.platform !== 'linux';
   return record.space === pidSpace();
-};
-
-const LSTART_WIDTH = 24; // `Wed Nov 18 22:00:00 2026`
-
-// pid -> { start, command } for the pids ps still knows, in ONE ps call; empty when ps fails.
-const inspectPids = (pids) => {
-  const found = new Map();
-  if (!pids.length) return found;
-  let out = '';
-  try { out = execFileSync('ps', ['-ww', '-o', 'pid=,lstart=,command=', '-p', pids.join(',')], { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] }); } catch (e) { out = e.stdout ? String(e.stdout) : ''; }
-  for (const line of out.split('\n')) {
-    const m = /^\s*(\d+)\s(.*)$/.exec(line);
-    if (m) found.set(Number(m[1]), { start: m[2].slice(0, LSTART_WIDTH).trim(), command: m[2].slice(LSTART_WIDTH).trim() });
-  }
-  return found;
 };
 
 // { holder } for a readable lock, { unreadable, ageMs } for an empty or half-written one, { missing } when it is gone.

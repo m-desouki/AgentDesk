@@ -48,7 +48,9 @@ test('the token is in a 0600 file and an HttpOnly SameSite=Strict cookie, never 
   assert.equal(modeOf(s.tokenFile), 0o600);
 
   const page = await fetch(`${s.base}/`);
-  const setCookie = page.headers.get('set-cookie');
+  const [setCookie, creditCookie] = page.headers.getSetCookie();
+  assert.match(creditCookie, new RegExp(`^agentdesk_page_${s.port}=[0-9a-f]{32}; Path=/; HttpOnly; SameSite=Strict$`));
+  assert.equal(creditCookie.includes(token), false, 'the clicks on Console credit have a secret of their own, in no file');
   assert.equal(setCookie, `agentdesk_token_${s.port}=${token}; Path=/; HttpOnly; SameSite=Strict`);
 
   for (const url of ['/api/state', '/api/whoami', '/api/gates', '/api/feed', '/api/schedule']) {

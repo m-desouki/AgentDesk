@@ -22,6 +22,8 @@ const isPlural = (value) => !Array.isArray(value) && typeof value === 'object' &
 
 const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? walk(path.join(dir, entry.name)) : [path.join(dir, entry.name)]));
 const pluginFiles = walk(PLUGIN_DIR).filter((file) => /\.(js|html|md|json)$/.test(file));
+// repeated until nothing changes: one removal can join the text around it into a new match
+const removeAll = (text, pattern) => { const next = text.replace(pattern, ''); return next === text ? text : removeAll(next, pattern); };
 
 test('the two languages have the same keys, and each value has the same shape', () => {
   assert.deepEqual(Object.keys(ar).filter((key) => !(key in en)), [], 'keys only in Arabic');
@@ -99,7 +101,7 @@ test('no owner-facing text outside the dictionary: no Arabic anywhere else in th
 
 test('no owner-facing text outside the dictionary: the page has keys, never words', () => {
   // static markup: no text between tags and no literal title / aria-label / placeholder / alt
-  const markup = html.slice(html.indexOf('<body>'), scriptStart).replace(/<!--[\s\S]*?-->/g, '').replace(/<svg[\s\S]*?<\/svg>/g, '');
+  const markup = removeAll(html.slice(html.indexOf('<body>'), scriptStart), /<!--(?:[\s\S]*?-->)?|<svg[\s\S]*?<\/svg>/g); // an opener that is never closed goes alone, the text after it is still checked
   const textNodes = [...markup.matchAll(/>([^<]+)</g)].map((match) => match[1].trim()).filter((text) => /\p{L}/u.test(text));
   assert.deepEqual(textNodes, [], 'words in the markup');
   assert.deepEqual(markup.match(/\s(?:title|aria-label|placeholder|alt)="[^"]*"/g) || [], [], 'literal attribute text in the markup');

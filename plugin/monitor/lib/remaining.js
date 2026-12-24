@@ -4,6 +4,7 @@
 //   owner       a waiting card names it, or it is a To Do task labelled needs-decision (the owner's approval, unless a decision card
 //               asks it already: `asked`, lib/owner-wait.js askedByDecision); `cards` says how many waiting cards of each kind:
 //               { decision, question, action, approval }; `waitingOn` too when it also depends on an open task
+//   review      a run on the owner's Console credit left work on it that nobody has looked at (`creditResults`, lib/scheduler/credit-fit.js)
 //   notStarted  To Do. `waitingOn` names the open task it depends on, by the rule of lib/waiting-on.js (Done tasks and two tasks that
 //               name each other are no wait; what the coordinator said on the task's newest agent row comes first); reason notStarted
 //               ("no prerequisites") only when no open task is named at all, else dep, or cycle (`cycleWith`: the task that names it back);
@@ -27,7 +28,7 @@ const { settledByOwner } = require('./owner-wait');
 const { tasksOf } = require('./agent-tasks');
 const { taskRefOf, taskRefs, askedTasksOf, waitsOf, waitFieldsOf, saysNone } = require('./waiting-on');
 
-const GROUP_ORDER = ['owner', 'notStarted', 'stalled', 'deferred'];
+const GROUP_ORDER = ['owner', 'review', 'notStarted', 'stalled', 'deferred'];
 
 const idOfNumber = (number) => `TASK-${number.split('.').map(Number).join('.')}`; // TASK-1.2 is a sub-task of TASK-1, a task like any other
 const normalId = (id) => { const m = /^TASK-(\d{1,6}(?:\.\d{1,6})*)$/i.exec(String(id || '').trim()); return m ? idOfNumber(m[1]) : ''; };
@@ -77,11 +78,12 @@ const startReason = (task, { tasksById, saidByTask }) => {
   return back ? { kind: 'idle', reason: 'cycle', cycleWith: back } : { kind: 'idle', reason: 'notStarted' };
 };
 
-const classify = (task, { cardsByTask, awaitsApproval, tasksById, saidByTask }) => {
+const classify = (task, { cardsByTask, awaitsApproval, tasksById, saidByTask, creditResults = new Set() }) => {
   const cards = { ...cardsByTask.get(normalId(task.id)), ...(awaitsApproval(task) ? { approval: 1 } : {}) };
   if (Object.keys(cards).length) return { kind: 'owner', reason: 'owner', cards, ...waitsOfTask(task, { tasksById, saidByTask }) };
   if (shownStatus(task) === 'later') return { kind: 'idle', reason: 'deferred' };
   if (task.mergedUnclosed) return { kind: 'idle', reason: 'merged' };
+  if (creditResults.has(normalId(task.id))) return { kind: 'idle', reason: 'credit' };
   // its decision card is not waiting now: answered, or set aside
   if (needsDecision(task) && task.asked) return { kind: 'idle', reason: task.asked === 'answered' ? 'answered' : 'deferred' };
   if (task.status === 'In Progress') return { kind: 'idle', reason: 'idle', ...waitsOfTask(task, { tasksById, saidByTask }, !!task.ownWorkDone) };
@@ -123,6 +125,7 @@ const RUN_REASON = { done: 'ran', failed: 'runFailed', stopped: 'runStopped' };
 const groupOf = (task, { kind, reason }) => {
   if (kind === 'owner') return 'owner';
   if (reason === 'deferred') return 'deferred';
+  if (reason === 'credit') return 'review';
   return reason === 'merged' || task.status === 'In Progress' || isOwnStatus(task) ? 'stalled' : 'notStarted';
 };
 
@@ -130,9 +133,9 @@ const groupOf = (task, { kind, reason }) => {
 // agent; pipelineRows) is left out. liveTaskIds, the tasks somebody works on (fresh edits in a worktree count), is the hand's rule for
 // approvals and hides nothing: such a task was once in neither list.
 // saidByTask: TASK id -> what the coordinator said the task waits on ('TASK-n' or 'none'); lastRunByTask: TASK id -> how its last run ended.
-const remainingTasks = ({ ownerCount, tasks = [], decisions = [], userActions = [], liveTaskIds = new Set(), shownTaskIds = new Set(), pipelineRows = [], saidByTask = new Map(), lastRunByTask = new Map(), requestsByTarget = new Map(), now = Date.now(), staleAfterMs = Infinity }) => {
+const remainingTasks = ({ ownerCount, tasks = [], decisions = [], userActions = [], liveTaskIds = new Set(), shownTaskIds = new Set(), pipelineRows = [], saidByTask = new Map(), lastRunByTask = new Map(), requestsByTarget = new Map(), creditResults = new Set(), now = Date.now(), staleAfterMs = Infinity }) => {
   const waits = (item) => !item.deferred && !settledByOwner(requestsByTarget.get(item.id), { now, staleAfterMs });
-  const context = waitContext({ tasks, decisions, userActions, liveTaskIds, saidByTask, waits });
+  const context = { ...waitContext({ tasks, decisions, userActions, liveTaskIds, saidByTask, waits }), creditResults };
   const { cardTotal, awaitsApproval } = context;
   const shownId = (id) => normalId(id) || String(id || '');
   const live = new Set([...shownTaskIds, ...pipelineRows.map((row) => row.id)].map(shownId));

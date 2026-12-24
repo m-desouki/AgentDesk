@@ -5,7 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
-const { PLUGIN_DIR, makeProject, runScript, projectEnv, readJson } = require('./helpers');
+const { PLUGIN_DIR, makeProject, runScript, projectEnv, readJson, cpuMs } = require('./helpers');
 
 const HOOK = path.join(PLUGIN_DIR, 'hooks', 'record-agent.js');
 // A hook that did not end was stopped by runScript's time limit. How far it got is seen in what it left: no hook-launches.json, it was still
@@ -285,9 +285,8 @@ test('R9: which task a message gives', () => {
     ['', { type: 'shutdown_request', text: 'TASK-4' }, ''],
   ]) assert.equal(given(summary, message), expected, JSON.stringify([summary, message]));
   assert.equal(taskGivenIn(), '');
-  const began = Date.now();
-  for (const filler of [' ', '"', '`', 'good ', 'TASK-1.1']) given(filler.repeat(200000), `TASK-4${filler.repeat(200000)}`);
-  assert.ok(Date.now() - began < 1000);
+  const ms = cpuMs(() => { for (const filler of [' ', '"', '`', 'good ', 'TASK-1.1']) given(filler.repeat(200000), `TASK-4${filler.repeat(200000)}`); });
+  assert.ok(ms < 1000, `${ms} ms`);
 });
 
 test('R10: a message cannot open a row for a task the backlog does not have; a task it has, open or finished, can', () => {
@@ -762,9 +761,8 @@ test('(0.2.43) each launch gets a row key: the prompt ends with it (every other 
 test('a description or a brief with a very long run of spaces, newlines or letters is recorded quickly, tags and key included', () => {
   const project = makeProject();
   const launch = (id, description, prompt) => {
-    const started = performance.now();
-    fire(project, { hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_use_id: id, tool_input: { description, prompt, subagent_type: 'general-purpose' } });
-    assert.ok(performance.now() - started < 5000, `${id} took too long`);
+    const ms = cpuMs(() => fire(project, { hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_use_id: id, tool_input: { description, prompt, subagent_type: 'general-purpose' } }));
+    assert.ok(ms < 5000, `${id} took too long`);
     return readJson(path.join(project.stateDir, 'hook-launches.json'))[id];
   };
   const runs = { spaces: ' ', newlines: '\n', letters: 'a', dots: '.', dashes: '-a' };

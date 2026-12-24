@@ -125,7 +125,7 @@ const fire = (project, command, { tool = 'Bash' } = {}) => {
 // A stand-in gate: a node process holding the project's MAIN id lock, with one child (its "Chrome").
 const startGate = async (project) => {
   const marker = `gate-child-${process.pid}-${Date.now()}`;
-  const gate = spawn(process.execPath, ['-e', `const c = require('child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', ${JSON.stringify(marker)}], { stdio: 'ignore' }); console.log(c.pid); setInterval(() => {}, 1000);`], { stdio: ['ignore', 'pipe', 'ignore'] });
+  const gate = spawn(process.execPath, ['-e', `const c = require('child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', process.env.GATE_CHILD_MARKER], { stdio: 'ignore' }); console.log(c.pid); setInterval(() => {}, 1000);`], { stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, GATE_CHILD_MARKER: marker } });
   let out = '';
   gate.stdout.on('data', (chunk) => { out += chunk; });
   const childPid = await waitFor(() => Number.parseInt(out, 10) || 0, { what: 'the gate child pid' });

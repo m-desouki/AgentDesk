@@ -9,7 +9,7 @@ const { PLUGIN_DIR, projectEnv, readJson } = require('../helpers');
 // the two files Claude Code merges: the standard one, and the one plugin.json names
 const HOOKS = Object.assign({}, ...['hooks.json', 'interrupt.json'].map((name) => JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'hooks', name), 'utf8')).hooks));
 const commandsFor = (event) => (HOOKS[event.hook_event_name] || [])
-  .filter(({ matcher }) => !matcher || new RegExp(`^(?:${matcher})$`).test(event.tool_name || ''))
+  .filter(({ matcher }) => !matcher || new RegExp(`^(?:${matcher})$`).test(event.tool_name || event.notification_type || ''))
   .flatMap((entry) => entry.hooks.map((hook) => hook.command));
 
 const MAIN_MODEL = 'claude-opus-5-6';
@@ -48,7 +48,8 @@ const session = (project, { id = 's1', older = false, mode = 'default', env = {}
     agentStop: (agent, tasks = []) => send({ ...common, ...turn(modelOf(agent)), ...by(agent), hook_event_name: 'SubagentStop', stop_hook_active: false, agent_transcript_path: '/no/such/file.jsonl', last_assistant_message: 'All done.', ...running(tasks) }),
     stop: (tasks = [], last_assistant_message = 'Done.', extra = {}) => send({ ...common, ...turn(MAIN_MODEL), hook_event_name: 'Stop', stop_hook_active: false, last_assistant_message, ...running(tasks), ...extra }),
     interrupt: () => send({ ...common, ...turn(MAIN_MODEL), hook_event_name: 'Interrupt', source: 'user', reason: 'stop', via: 'client' }),
-    stopFailure: (agent) => send({ ...common, hook_event_name: 'StopFailure', error: 'rate_limit', ...(agent ? { agent_id: agent.id, agent_type: agent.type || 'general-purpose' } : {}) }),
+    notify: (notification_type) => send({ ...common, hook_event_name: 'Notification', message: 'x', notification_type }),
+    stopFailure: (agent, last_assistant_message) => send({ ...common, hook_event_name: 'StopFailure', error: 'rate_limit', ...(last_assistant_message ? { last_assistant_message } : {}), ...(agent ? { agent_id: agent.id, agent_type: agent.type || 'general-purpose' } : {}) }),
     end: (reason = 'other') => send({ ...common, hook_event_name: 'SessionEnd', reason }),
   };
 };

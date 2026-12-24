@@ -109,7 +109,7 @@ pipeTest('a gate runs with a pipe as package.json; a pipe and a test file over 1
   const project = makeProject({ withGit: true, config: { net: false, gate: { testDir: 'test', lanes: { full: { command: 'sh suite.sh 0' } } } }, files: { 'suite.sh': suite, 'test/t.test.js': "test('breaks', () => {});\n", 'test/big.test.js': `test('in the big file', () => {});\n${'/'.repeat(1024 * 1024)}` } });
   pipe(project.root, 'package.json');
   pipe(project.root, 'test/pipe.test.js');
-  const env = { VERIFY_NO_PREFLIGHT: '1' };
+  const env = { VERIFY_NO_PREFLIGHT: '1', NODE_OPTIONS: '' }; // with the --require of helpers.js node itself reads that package.json too
   const passed = run(project, script('verify.js'), ['MAIN'], { env });
   assert.equal(passed.status, 0, passed.stderr + passed.stdout);
   assert.match(passed.stdout, /^GATE-FAIL full t\.test\.js:1 "breaks"$/m);

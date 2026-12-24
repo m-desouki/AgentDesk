@@ -31,10 +31,10 @@ const GATE_RESULTS = ['passed', 'failed', 'running', 'stopped'];
 const STEPS = ['build', 'review', 'gate', 'merge', 'main-gate', 'deploy', 'live-check'];
 const STEPS_LOCAL = ['build', 'review', 'done']; // a task with no branch: nothing to gate, merge or deploy
 const ROW_STATES = ['run', 'wait', 'fail', 'done'];
-const REMAINING_GROUPS = ['owner', 'notStarted', 'stalled', 'deferred'];
+const REMAINING_GROUPS = ['owner', 'review', 'notStarted', 'stalled', 'deferred'];
 // The scheduler's own words: the actions of lib/scheduler/inputs.js, the hold codes of lib/remaining.js startHold and lib/scheduler/ready.js.
 const ACTIONS = ['start-build', 'start-fix', 'start-review', 'task-gate', 'merge', 'main-gate', 'deploy'];
-const HOLDS = ['owner', 'answered', 'deferred', 'deps', 'cycle', 'mockup', 'status', 'held', 'main', 'noGatePassed', 'area'];
+const HOLDS = ['owner', 'answered', 'deferred', 'deps', 'cycle', 'mockup', 'status', 'held', 'main', 'noGatePassed', 'area', 'credit'];
 const HOOKS = ['record-agent', 'record-tokens', 'session-guard', 'guard-kill', 'guard-checkout'];
 const EVENTS = ['SessionStart', 'SessionEnd', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'SubagentStart', 'SubagentStop', 'Stop', 'StopFailure', 'Interrupt', 'Notification'];
 const ENTRYPOINTS = { 'claude-desktop': 'desktop app', cli: 'terminal', 'claude-vscode': 'IDE extension' };

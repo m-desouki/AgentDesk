@@ -5,13 +5,13 @@
 // test; Vitest and pytest by their summary and failure lines (lib/test-summary.js, 0.2.1).
 const fs = require('fs');
 const path = require('path');
-const { execFile } = require('child_process');
 const { StringDecoder } = require('string_decoder');
 const { describeTest } = require('./test-names');
 const gateEstimate = require('./gate-estimate');
 const { readChecks: asRead } = require('./gate-result');
 const { parseRunnerLine } = require('./test-summary');
 const { readSmallFile } = require('./project-file');
+const { listCommands } = require('./platform');
 const { isRefused, openStateFile, readStateJson, sayRefused } = require('./state-file');
 
 // MONITOR_STATE_DIR / MONITOR_REPLAY: a replay instance on a test port only (see server.js).
@@ -186,8 +186,8 @@ const refreshProcs = () => {
     }
     procFiles = next;
   };
-  // where no child process can be started (a sandbox) execFile throws at once: no running test files this round
-  try { execFile('ps', ['-axww', '-o', 'pid=,ppid=,command='], { timeout: 4000, maxBuffer: 16 * 1024 * 1024 }, done); }
+  // where no child process can be started (a sandbox) it throws at once: no running test files this round
+  try { listCommands(done); }
   catch (e) { done(e); }
 };
 

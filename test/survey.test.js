@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { CLI_FILE, PLUGIN_DIR, git, makeProject, projectEnv, quietPort, runScript, tmpDir } = require('./helpers');
+const { CLI_FILE, PLUGIN_DIR, git, makeProject, projectEnv, quietPort, runScript, tmpDir, cpuMs } = require('./helpers');
 
 const HOOK = path.join(PLUGIN_DIR, 'hooks', 'record-agent.js');
 const DAY = 24 * 3600 * 1000;
@@ -184,9 +184,9 @@ test('survey: very long unbroken text in a plan or a task does not slow it, and 
   const project = makeProject({ withGit: true, files: { 'TODO.md': `- [ ] ${long}\n- [ ] ${'b'.repeat(100)} token=${'c1'.repeat(3000)} ${token}\n` } });
   t.after(() => fs.rmSync(project.root, { recursive: true, force: true }));
   write(project.root, 'backlog/tasks/task-1 - long.md', task('TASK-1', long, 'To Do', `${'\n'.repeat(200000)}${'TODO.md: '.repeat(20000)}`));
-  const started = performance.now();
-  const facts = surveyOf(project);
-  assert.ok(performance.now() - started < 8000, 'each of these used to take many seconds');
+  let facts;
+  const ms = cpuMs(() => { facts = surveyOf(project); });
+  assert.ok(ms < 8000, 'each of these used to take many seconds');
   assert.equal(facts.plans.list[0].open, 2);
   assert.match(facts.plans.list[0].points[1].text, /token=\*\*\* ghp_\*\*\*$/);
   assert.doesNotMatch(JSON.stringify(facts), /c1c1|Z9y8/);

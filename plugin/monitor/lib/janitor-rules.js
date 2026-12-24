@@ -4,6 +4,7 @@ const path = require('path');
 const { realPath } = require('./checkouts');
 const { named, escapeRegExp } = require('./plain-name');
 const { listedPath } = require('./cli-command');
+const { PS_COLUMNS, ageSeconds } = require('./platform');
 
 // The only I/O-free input is the project config, read once: the rules below are scoped to this one project.
 const config = require('./config').loadConfig();
@@ -32,16 +33,9 @@ const MAIN_APPS = bothForms(MAIN_APP);
 const TASK_IN_PATH = new RegExp(`(?:${bothForms(WORKTREES_DIR).map(escapeRegExp).join('|')})/(TASK-\\d+(?:\\.\\d+)*)(?:/|$)`);
 const TASK_IN_ARGS = /\b(TASK-\d+(?:\.\d+)*)\b/;
 
-const parseEtime = (text) => {
-  const m = /^(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)$/.exec(String(text).trim());
-  if (!m) return 0;
-  const [, d = 0, h = 0, min, s] = m;
-  return ((Number(d) * 24 + Number(h)) * 60 + Number(min)) * 60 + Number(s);
-};
+const parseEtime = (text) => ageSeconds(text) || 0; // not known: young, never closed for its age
 
-// Output of: ps -axo <PS_COLUMNS>. The owner is the numeric uid: on Linux `ps` cuts a user name longer than 8 characters
-// ("develop+"), so names cannot be compared. uid is null when it is not a number.
-const PS_COLUMNS = 'pid=,ppid=,etime=,%cpu=,uid=,command=';
+// Lines of the columns PS_COLUMNS (lib/platform/posix.js). uid is null when it is not a number.
 const parsePs = (text) => text.split('\n').map((line) => {
   const m = /^\s*(\d+)\s+(\d+)\s+(\S+)\s+([\d.]+)\s+(\S+)\s+(.*)$/.exec(line);
   return m ? { pid: Number(m[1]), ppid: Number(m[2]), etimeSec: parseEtime(m[3]), cpu: Number(m[4]), uid: /^-?\d+$/.test(m[5]) ? Number(m[5]) : null, command: m[6] } : null;

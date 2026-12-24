@@ -17,7 +17,7 @@ npm test
 claude plugin validate plugin
 ```
 
-Needs Node.js 20 or later and git. There is nothing to install. The tests start real servers on free ports and use `ps` and `git`. If you run them through Claude Code and its sandbox blocks that, run them outside it, for example in your own terminal (in `auto` mode a classifier, not you, may approve such a run for Claude). A few tests need the `backlog` command or a Chrome, and are skipped, with the reason, without it.
+Needs Node.js 20 or later and git. There is nothing to install. The tests start real servers on free ports and use `ps` and `git`. If you run them through Claude Code and its sandbox blocks that, run them outside it, for example in your own terminal (in `auto` mode a classifier, not you, may approve such a run for Claude). A few tests need the `backlog` command, a Chrome or, on macOS, the `claude` program, and are skipped, with the reason, without it. The one that runs `claude` uses a made-up key and a server of its own, behind a wall of the system (`sandbox-exec`) that leaves it no network and no way to your sign-in.
 
 To look at the page while you work:
 

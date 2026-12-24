@@ -5,7 +5,10 @@ const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { tmpDir, needsBacklogCli } = require('./helpers');
+const { readWorkSettings } = require('../plugin/monitor/lib/work-settings');
 const { decisionFiles } = require('../plugin/monitor/lib/decisions');
+const { latestRequests } = require('../plugin/monitor/lib/open-requests');
+const { latestNotes } = require('../plugin/monitor/lib/note-answers');
 
 // git may still be writing in the folder just after make-demo's commit: a removal that meets it is tried again
 const remove = (dir) => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
@@ -22,6 +25,20 @@ test('the demo project has an initialised backlog, and its start line is not a r
   const { root, made } = demo(t);
   assert.match(fs.readFileSync(path.join(root, 'backlog', 'config.yml'), 'utf8'), /^project_name: "my-app"$/m);
   assert.doesNotMatch(made.stdout, /MONITOR_STATE_DIR/, 'a replay instance never writes to the backlog');
+});
+
+test('the demo shows an answered note that is already read, on an open card', (t) => {
+  const { root } = demo(t);
+  const requests = latestRequests(fs.readFileSync(path.join(root, '.monitor', 'state', 'requests.jsonl'), 'utf8'));
+  const [shown, ...more] = latestNotes({ requests, decisions: [{ id: 'decision-7', open: true, date: '' }], decideClicks: new Map(), read: new Map() });
+  assert.deepEqual([Boolean(shown.comment && shown.answer), shown.isNew, more.length], [true, false, 0]);
+});
+
+test('the demo allows as many agents as it shows at work, by settings of its own beside the project', (t) => {
+  const { root, made } = demo(t);
+  const home = `${fs.realpathSync(root)}-desk`;
+  assert.ok(made.stdout.includes(`AGENTDESK_HOME=${home} AGENTDESK_CONFIG=`), made.stdout);
+  assert.deepEqual(readWorkSettings(root, { AGENTDESK_HOME: home }), { parallel: true, agents: 3, paused: false, isSet: true });
 });
 
 test('a click on a decision can be written to the demo\'s backlog', needsBacklogCli(), (t) => {

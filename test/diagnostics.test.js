@@ -7,7 +7,7 @@ const net = require('net');
 const path = require('path');
 const vm = require('vm');
 const { spawnSync } = require('child_process');
-const { MONITOR_DIR, PLUGIN_DIR, makeProject, projectEnv, startScript, waitFor, tmpDir, git } = require('./helpers');
+const { MONITOR_DIR, PLUGIN_DIR, makeProject, projectEnv, startScript, waitFor, tmpDir, git, cpuMs } = require('./helpers');
 const { diagnosticsText, offlineText, nextStepOf, ACTIONS, HOLDS, claudeCodeLine, PAGE_LINE, PAGE_ERRORS_LINE } = require('../plugin/monitor/lib/diagnostics');
 const { stampErrors, parseLine, labelOf, isError } = require('../plugin/monitor/lib/server-errors');
 const { strictClean, namesPattern, MAX_MESSAGE } = require('../plugin/monitor/lib/strict-clean');
@@ -172,9 +172,8 @@ test('what helps to find the fault stays: our own file, the kind of error, the c
   ];
   for (const [message, expected] of kept) assert.equal(strictClean(message, namesPattern(NAMES)), expected);
   assert.equal(namesPattern(['', 'abc', 'main', 'TASK-1', null]), null);
-  const started = performance.now();
-  for (const piece of ['a.', 'a/', '"', 'a-', ':', "'x ", '<state>/']) strictClean(piece.repeat(500 / piece.length));
-  assert.ok(performance.now() - started < 500);
+  const ms = cpuMs(() => { for (const piece of ['a.', 'a/', '"', 'a-', ':', "'x ", '<state>/']) strictClean(piece.repeat(500 / piece.length)); });
+  assert.ok(ms < 500, `${ms} ms`);
 });
 
 test('server log: a time on every line, a label from the list, lines that are no error left out', () => {

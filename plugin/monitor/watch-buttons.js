@@ -18,7 +18,7 @@
 // One line per request, every field on that one line:
 //   NEW  <id> <type> <target> <choice> <note as a JSON string>     a click the monitor server recorded
 //        … note: "<typed note>"                                    an option picked with the owner's typed note
-//   NEW  <id> note <decision> "<typed note>"                       a note sent alone: the card stays open; close it like any click
+//   NEW  <id> note <decision> "<typed note>"                       a note sent alone: the card stays open; close it with the answer as message
 //   OPEN <id> …                                                    the same, for requests already waiting when the watcher started
 //   DONE <id> <type> <target>                                      a defer/undefer the server already applied
 //   DONE <id> set_agents 4 (at most 4 agents at once; …)           a setting of the page the server already applied (lib/work-settings.js)

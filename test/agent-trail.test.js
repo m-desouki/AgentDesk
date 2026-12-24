@@ -952,7 +952,7 @@ test('nothing in the plugin reads a transcript', () => {
   assert.deepEqual(using(/transcript_?path/i), []);
   assert.deepEqual(using(/\.meta\.json|agent_transcript|outputFile|backgroundOutputPath/), []);
   // the folder of all sessions
-  assert.deepEqual(using(/defaultProjectsDir|encodeProjectPath|['"`]projects['"`]|CLAUDE_CONFIG_DIR/), []);
+  assert.deepEqual(using(/defaultProjectsDir|encodeProjectPath|['"`]projects['"`]|CLAUDE_CONFIG_DIR/), ['monitor/lib/credit-run.js', 'monitor/lib/find-claude.js'], 'they only give their own claude an empty folder of that name');
 });
 
 test('a session with every kind of event opens no transcript: the folder it names is a trap', () => {

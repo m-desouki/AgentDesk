@@ -177,7 +177,7 @@ From here, work as usual: ask Claude to start agents, and they appear on the pag
 
 ### Cards that wait for you
 
-<img src="docs/images/panel-waiting-en.webp" width="480" alt="The waiting-on-you panel with decisions, a typed answer and a step">
+<img src="docs/images/panel-waiting-en.webp" width="480" alt="The waiting-on-you panel: decisions, one with your note and the coordinator's answer, a question to answer by typing, and a step">
 
 When Claude needs you, a card appears under the hand icon:
 
@@ -215,7 +215,9 @@ Click or type, and the session receives it and carries on.
 
 All the rules are on the [janitor page](docs/JANITOR.md).
 
-**What it does not do.** It does not start agents, merge or deploy by itself: your Claude session does. After `/agentdesk:start`, or once Claude loads the plugin's coordinator skill, that session starts recorded tasks that nothing blocks without asking each time, which uses tokens. It is told not to start a task that waits for your decision, an idea you only noted (a draft), or the build of a visual change before you approve a picture of it. On the page you set how many agents work at once (up to 3 unless you change it), or [pause new tasks](docs/GUIDE.md#how-many-agents-at-once-and-a-pause); to decide each start yourself, write in your `CLAUDE.md`: "Do not start recorded tasks until I say so." It also does not record every tool call; for full traces, use an observability tool beside it.
+**What it does not do.** It does not start agents, merge or deploy by itself: your Claude session does. One thing is different, and off until you turn it on: [work on your Console credit](docs/GUIDE.md#how-many-agents-at-once-and-a-pause), where the monitor itself starts small tasks, paid with your own API key. After `/agentdesk:start`, or once Claude loads the plugin's coordinator skill, that session starts recorded tasks that nothing blocks without asking each time, which uses tokens. It is told not to start a task that waits for your decision, an idea you only noted (a draft), or the build of a visual change before you approve a picture of it. It takes one task after another unless you turn on parallel work on the page, with 2 to 8 agents at once. There you can also [pause new tasks](docs/GUIDE.md#how-many-agents-at-once-and-a-pause); to decide each start yourself, write in your `CLAUDE.md`: "Do not start recorded tasks until I say so." It also does not record every tool call; for full traces, use an observability tool beside it.
+
+<img src="docs/images/panel-credit-en.webp" width="480" alt="The Console credit panel, turned on: the key is saved, $0.73 of the $20 limit is spent, two tasks run now and three results wait for review">
 
 ## How it works
 
@@ -242,14 +244,15 @@ Each project has its own port and its own files, so several projects on one mach
 | ❌ claude.ai web chat, cloud sessions | The page must run on the same machine as Claude Code |
 | ❌ Codex, Gemini CLI, Cursor, Copilot | The plugin is built on Claude Code's own hooks and tools |
 
-Any way of running Claude Code works: a subscription or an API key. AgentDesk costs nothing; the agents you run use your plan's limits or your API credit as always.
+Any way of running Claude Code works: a subscription or an API key. AgentDesk costs nothing; the agents you run use your plan's limits or your API credit as always. If you turn on [work on your Console credit](docs/GUIDE.md#how-many-agents-at-once-and-a-pause), those tasks are paid from it, up to a limit per month that you choose.
 
 ## Privacy and safety
 
-**Your data stays on your machine.** The server listens on `127.0.0.1` only. There is no telemetry and no update check, and the page loads nothing from the network. Two things touch it:
+**Your data stays on your machine.** The server listens on `127.0.0.1` only. There is no telemetry and no update check, and the page loads nothing from the network. Two things touch it, and a third only if you turn it on:
 
 - **The connection icon** sends one `ping` to 1.1.1.1 every 10 seconds. `"net": false` turns it off.
 - **A problem report**, only if you choose to send one. You read and edit the text first, a button opens a filled-in form on GitHub, and it is published only when you press Submit there.
+- **Work on your Console credit**, off until you turn it on. Each task's text and the project files it reads go to Anthropic, and such tasks then start by themselves ([SECURITY.md](SECURITY.md#work-on-console-credit)).
 
 ### What the plugin does in your sessions
 

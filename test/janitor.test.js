@@ -22,6 +22,7 @@ test('parseEtime and parsePs', () => {
   assert.equal(rules.parseEtime('01-02:30:00'), 95400);
   assert.equal(rules.parseEtime('07:04'), 424);
   assert.equal(rules.parseEtime('1:02:03'), 3723);
+  assert.deepEqual(['?', '441077234-00:18:40'].map(rules.parseEtime), [0, 0], 'not known, and born during the look (Linux): young');
   const [p] = rules.parsePs(' 42   1 01:00:00  12.5 1001 node scripts/qa-fixture-server.js 4311');
   assert.deepEqual([p.pid, p.ppid, p.etimeSec, p.cpu, p.uid], [42, 1, 3600, 12.5, 1001]);
 });

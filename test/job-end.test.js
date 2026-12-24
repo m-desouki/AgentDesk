@@ -24,14 +24,14 @@ const configOf = (project) => ({ stateDir: project.stateDir, language: 'en' });
 const edit = (project, change) => { const agents = agentsOf(project); change(agents); fs.writeFileSync(path.join(project.stateDir, 'agents.json'), JSON.stringify(agents)); };
 
 // A job as Claude Code runs it: a shell of its own, a child of this process as the hooks are.
-// The command mentions the tests, so it is recorded, and waits for the file `end`. Its path comes from the environment: in the command, a
+// The command mentions the tests, so it is recorded, and waits for the file `end`, or until this process is gone: a run that is cut off writes no file. The path comes from the environment: in the command, a
 // temp folder named after a task (task-12) would make the job that task's.
 const started = new Set();
 test.after(() => { for (const child of started) child.kill('SIGKILL'); });
 const startJob = async (taskId) => {
   const dir = tmpDir('agentdesk-job-');
   const end = path.join(dir, 'end');
-  const command = `echo "it's npm test ${taskId}" > /dev/null\nwhile [ ! -e "$JOB_END" ]; do sleep 0.1; done # \u0627\u062e\u062a\u0628\u0627\u0631`;
+  const command = `echo "it's npm test ${taskId}" > /dev/null\nwhile [ ! -e "$JOB_END" ] && kill -0 "$TEST_OWNER_PID" 2>/dev/null; do sleep 0.1; done # \u0627\u062e\u062a\u0628\u0627\u0631`;
   const child = spawn('sh', ['-c', `true && eval '${command.replace(/'/g, `'"'"'`)}' < /dev/null && true`], { stdio: 'ignore', env: { ...process.env, JOB_END: end } });
   started.add(child);
   const exited = new Promise((resolve) => child.on('exit', () => { started.delete(child); resolve(); }));
@@ -180,6 +180,7 @@ test('JE11: a short command is not taken for an older child of Claude Code, nor 
   assert.equal(find('ls', '  150   100 00:03 node /opt/tools/mcp/server.js'), 0, 'started a moment ago, and "tools" is not "ls"');
   assert.equal(find('ls', '  150   100 59:58 node /opt/ls/server.js'), 0, 'the word itself, in an older program');
   assert.equal(find('ls', '  350   100 59:58 node /opt/ls/server.js', shell('ls')), 300, 'the shell is still found beside it');
+  assert.equal(find('ls', shell('ls', '441077234-00:18:40')), 300, 'born during the look, as ps on Linux writes it');
   assert.deepEqual(['01:00', '01:01', '1-00:00:02', '-'].map((age) => find('ls', shell('ls', age))), [300, 0, 0, 0]);
   // as ps on macOS writes a line break and letters outside ASCII
   assert.equal(find('sleep 4 # a\nb\u00e9 \u0627npm\tx', shell('sleep 4 # a\\012bM-CM-) M-XM-\'npm\\011x')), 300);

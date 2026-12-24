@@ -35,7 +35,7 @@ test('every command is in exactly one row, in both languages, with the same code
 
 test('without a config each command exits with the code its row gives', () => {
   const args = { feed: ['hi'], agent: ['row-1', 'executor', 'done'], card: ['action-done', '{"id":"x"}'], deploy: ['r', 'abc1234'], 'state-set': ['agents', 'k', '1'], gate: ['MAIN'], watch: ['--once'], bind: ['.'] };
-  for (const name of commands.filter((command) => !['init', 'unbind'].includes(command))) {
+  for (const name of commands.filter((command) => !['init', 'unbind', 'credit-key'].includes(command))) {
     const env = emptyEnv(name === 'bind' ? { CLAUDE_CODE_SESSION_ID: 'exit-codes-test' } : {});
     const { status, stderr } = run(tmpDir(), [name, ...(args[name] || [])], env);
     assert.ok(noConfigCode(name) > 0, `${name}: its row says nothing about a missing config`);

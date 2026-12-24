@@ -2,11 +2,39 @@
 
 All notable changes. Versions follow [semantic versioning](https://semver.org): from 1.0.0 on, the names listed under [Stability](docs/REFERENCE.md#7-stability) change only with a new major version. The 0.2.x releases promised nothing.
 
-## Unreleased
+## 1.5.0 (2026-12-24)
+
+**Update if you want small tasks to run on your own Console credit, or answers to the notes you leave on cards.** Both are on the page. Work on Console credit is off until you turn it on.
+
+**After the update parallel work is off, unless you saved a choice under the gear before.** The coordinator then takes one task after another. To have it as it was, open the gear at the top of the page, turn on **Work in parallel** and choose 3.
+
+To update, run `claude plugin marketplace update agentdesk`, then `claude plugin update agentdesk@agentdesk` (`claude plugin list` shows the name you have). Then restart Claude Code and run `/agentdesk:stop` and `/agentdesk:start` in the project's main folder. Do this before you choose 5, 6 or 8 agents: a server of an earlier version that is still running takes such a choice for a broken file. If you added the optional permission rule for the wait for your clicks, change the version in it.
+
+### Added
+
+- **Work on your Console credit**, in the gear's menu, off by default. The monitor starts small tasks by itself, paid with your Anthropic Console API key instead of your Claude plan. These runs are extra: they take no agent's place.
+  - **One key for each project.** The key is kept in the macOS keychain or a Linux secret service, never in a file of ours; without either you type it in your terminal (`agentdesk credit-key add`). A key that another project on this computer uses is refused, with that project's name. This stops mistakes; it is not a boundary. While a run works, another program of your account can read it. Turn this on only in projects whose tasks you trust. [SECURITY.md](SECURITY.md#work-on-console-credit) says what could be spent, and the [guide](docs/GUIDE.md#how-many-agents-at-once-and-a-pause) has the rest.
+  - **Your yes and the limit.** You choose a limit per month with a slider or by typing it, whole dollars from $5 to $500 ($10 until you change it), and say yes once, in a window of your system that names the amount and the project. After that there is no question for each task. You are asked again when you raise the limit, after the monitor restarted, and after the work was stopped. With a limit of 0 nothing starts. Once three runs have a known cost, the panel says about how many small tasks the rest is enough for. The limit counts our estimate. **Only a spend limit that you set for the key's workspace in Console always holds**, so set one before you add the key: best in a workspace for each project.
+  - **How you see it.** A task that runs on your credit has an amber badge with a key and "API" on its row under Live operations. A line above the work says how many run now and has the **Stop all** button.
+  - **Which tasks.** Only those with the `credit-ok` label, which Claude adds to tasks that need only reading and editing files. Each runs once, with Sonnet, in a git worktree of its own. A run ends once it has cost $0.50; its last answer can take it to $1.08 at most, both by our estimate, and a run starts only when that much is left. One runs at a time, or up to 3 with parallel work on.
+  - **When it stops.** At the limit, after two failures in a row, after three runs in a row that change nothing, and when Console refuses the key or the balance is empty. It waits while 6 results have no review. Pausing new tasks holds it too, **Stop all** ends the runs at once, and a run also ends when the monitor ends.
+  - **What it does not do yet.** It runs no commands and no tests, and uses no model but Sonnet. It does not take over when your plan's limit is reached. It never pushes, merges, deploys or deletes: the changes wait in the worktree for a review.
+- **The coordinator's answer to your note shows on the card**, under the note. Until now an answer to a note you sent alone was saved but never shown. A new answer is marked "New", its card comes first and the hand gets a blue dot, until you press **Read**, take an option or send another note. A card that is closed before you read the answer stays until you do, for 7 days at most. Answers from before the update are not marked new.
+- **Up to 8 agents at once.** Parallel work is now off until you turn it on. With it on you can choose 2, 3, 4, 5, 6 or 8 (before: 2, 3 or 4). More agents use up your plan's limit and the computer faster.
+- **A record of your Claude plan's usage limit.** The updates say when a limit is reached in this project, when it resets, and when it is over, and Claude can read it with `monitor_status` (`planLimit`). It is a record only: nothing starts, stops or waits because of it, and work on Console credit does not look at it. It is read from Claude Code's own message, so an unknown wording is not counted, and only this project's sessions are seen. It was tried with Claude Code 2.1.355 and a stand-in for the API, not with a real limit. What is stored is in the [privacy policy](PRIVACY.md).
+
+### Fixed
+
+- When the plugin's folder was gone or could not be read while a session was open, every tool call could be refused: a shell such as dash (the `sh` of Debian and Ubuntu) ends with the exit code that refuses a call when a hook's script is missing. Such a hook now does nothing. That goes for the two guards of a running gate too, since nothing is left to do the check; a guard whose script is there refuses as before.
+- Linux: a background job whose shell had started in the same moment as the monitor looked could be called ended while it ran, or its shell was not recognised. `ps` can give such a process an age of a million years; it now counts as just started, for the janitor too.
+- Windows is still not supported. Where the plugin is installed there without Git Bash, its hooks are now written to do nothing and stay silent, instead of leaving an error notice at every tool call. This was not tried on such a computer.
+- The Gates table was wider than its panel in a window of 1000 to about 1150 px, so the Time column was cut off. It now fits at every width from 480 px up.
 
 ### Changed
 
-- `npm test` starts on Windows too (`scripts/test.js`). The test files that are not ready there are listed with a reason in `test/windows-skips.json` and skipped by name, and GitHub runs the others in a job that may fail. Not tried on Windows yet, and the plugin itself is still not supported there. All text files keep LF line endings on every system.
+- **Parallel work is off until you turn it on, and the number starts at 2** (before: on, with 3 agents). A project with a saved choice keeps it. While it is off the number stays visible, faded, and cannot be changed.
+- Closing a note (`monitor_request_close`, `card request-close`) as `done` or `rejected` now needs a `message`, the answer itself, up to 2000 characters. Closing it again with another message corrects the answer. Other clicks keep the optional message of up to 300 characters.
+- For people who work on AgentDesk: the questions to the system about processes and ports are in one place now (`plugin/monitor/lib/platform/`), with the same commands as before. `npm test` runs `scripts/test.js`, which leaves out the test files listed in `test/windows-skips.json` when it runs on Windows; GitHub runs the others there in a job that may fail. All text files keep LF line endings.
 
 ## 1.4.1 (2026-12-23)
 

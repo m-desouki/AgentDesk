@@ -1,0 +1,251 @@
+// The coordinator's answer to a note the owner sent alone: closing the note with it, the server's list of notes, "Read", and the
+// card in a real browser (headless Chrome over the DevTools protocol; skipped where no Chrome is installed, and on Node 20).
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const net = require('net');
+const path = require('path');
+const { makeProject, runScript, startScript, waitFor, readJson, withCardFp, pageCookie, tmpDir } = require('./helpers');
+const { CHROME, startChrome } = require('./support/chrome');
+const { latestNotes, CLOSED_CARD_MS } = require('../plugin/monitor/lib/note-answers');
+
+const NOTE = 'aaaaaaaaaaaaaa01', CLICK = 'bbbbbbbbbbbbbb02';
+const minutesAgo = (n) => new Date(Date.now() - n * 60000).toISOString();
+const note = (over = {}) => ({ id: NOTE, type: 'note', target: 'decision-1', choice: null, note: '', comment: 'What is the difference?', createdAt: minutesAgo(10), status: 'pending', ...over });
+const decisionPath = (n) => path.join('backlog', 'decisions', `decision-${n} - Choice.md`);
+const decision = (n, status = 'proposed') => `---\nid: decision-${n}\ntitle: Choice ${n}\ndate: '2026-11-20 10:00'\nstatus: ${status}\n---\n\n## Context\n\nWhich one?\n`;
+const projectWith = (rows, over = {}) => {
+  const project = makeProject({ files: { [decisionPath(1)]: decision(1), [decisionPath(2)]: decision(2) }, ...over });
+  fs.mkdirSync(project.stateDir, { recursive: true });
+  fs.writeFileSync(path.join(project.stateDir, 'requests.jsonl'), rows.map((row) => `${JSON.stringify(row)}\n`).join(''));
+  return project;
+};
+const linesOf = (project) => fs.readFileSync(path.join(project.stateDir, 'requests.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+const closing = (project) => (input) => runScript(project, 'card.js', ['request-close', JSON.stringify(input)]);
+
+test('a note is closed with an answer: refused without one, up to 2000 characters, and a second close corrects it', () => {
+  const project = projectWith([note(), { id: CLICK, type: 'start_task', target: 'TASK-1', note: '', createdAt: minutesAgo(5), status: 'pending' }]);
+  const close = closing(project);
+  assert.equal(close({ id: NOTE, status: 'picked' }).status, 0, 'a claim needs no answer');
+  for (const [status, message] of [['done', undefined], ['done', ' \n '], ['rejected', '']]) {
+    const refused = close({ id: NOTE, status, message });
+    assert.deepEqual([refused.status, /is a note of the owner: close it with "message"/.test(refused.stderr)], [1, true], refused.stderr);
+  }
+  assert.equal(linesOf(project).length, 3, 'a refused close writes nothing');
+
+  const first = close({ id: NOTE, status: 'done', message: 'I answered in the chat.' });
+  assert.equal(first.status, 0, first.stderr);
+  assert.match(first.stdout, /marked done\. This message is what the owner reads on the card\. If it only points to the chat, close the note again with the answer itself\. If any part of it is still to do/);
+  assert.match(close({ id: NOTE, status: 'done', message: 'I answered in the chat.' }).stdout, /was already done/);
+  assert.equal(linesOf(project).length, 4, 'the same answer again changes nothing');
+  assert.deepEqual(linesOf(project).map((row) => row.forCard), [undefined, undefined, undefined, true], 'the mark is on the answer, not on the claim');
+  assert.match(close({ id: NOTE, status: 'done', message: 'x'.repeat(2000) }).stdout, /the answer to note aaaaaaaaaaaaaa01 was replaced; the owner sees it as new/);
+  assert.equal(linesOf(project).at(-1).message.length, 2000);
+  const long = close({ id: NOTE, status: 'done', message: 'x'.repeat(2001) });
+  assert.deepEqual([long.status, /over 2000 characters/.test(long.stderr)], [2, true]);
+  assert.equal(close({ id: NOTE, status: 'picked' }).status, 1, 'an answered note is not claimed again');
+
+  const click = close({ id: CLICK, status: 'done', message: 'x'.repeat(301) });
+  assert.deepEqual([click.status, /over 300 characters/.test(click.stderr)], [2, true], 'any other click keeps the short limit');
+  const plain = close({ id: CLICK, status: 'done' });
+  assert.equal(plain.status, 0, 'and needs no message');
+  assert.doesNotMatch(plain.stdout, /reads on the card/);
+  assert.equal(close({ id: CLICK, status: 'done', message: 'other words' }).status, 0);
+  assert.deepEqual(linesOf(project).filter((row) => row.id === CLICK).map((row) => 'forCard' in row), [false, false], 'only a note is corrected, and only its answer has the mark');
+});
+
+test('which notes the page gets, and when an answer is new', () => {
+  const now = Date.now();
+  const answered = note({ status: 'done', message: 'The first is lighter.', at: minutesAgo(5), forCard: true });
+  const list = ({ request = answered, open = true, decide, read = [], date = '', at = now } = {}) => latestNotes({ requests: [].concat(request), decisions: [{ id: 'decision-1', open, date }], decideClicks: new Map(decide ? [['decision-1', { createdAt: decide }]] : []), read: new Map(read), now: at });
+  const [fresh] = list();
+  assert.deepEqual([fresh.answer, fresh.isNew, fresh.stamp.length], ['The first is lighter.', true, 16]);
+  assert.deepEqual(list({ request: note() }).map((n) => [n.comment, 'answer' in n]), [['What is the difference?', false]], 'waiting');
+  assert.equal('answer' in list({ request: note({ status: 'picked', message: 'on it', at: minutesAgo(1) }) })[0], false, 'a claim is no answer');
+
+  assert.equal(list({ read: [[NOTE, fresh.stamp]] })[0].isNew, false, 'read');
+  assert.equal(list({ request: { ...answered, message: 'Corrected.' }, read: [[NOTE, fresh.stamp]] })[0].isNew, true, 'a corrected answer is new again');
+  assert.equal(list({ decide: minutesAgo(1) })[0].isNew, false, 'an option taken after the answer');
+  assert.equal(list({ decide: minutesAgo(8) })[0].isNew, true, 'an answer that came after the option');
+  assert.equal('answer' in list({ request: [note({ id: 'cccccccccccccc03', createdAt: minutesAgo(1) }), answered] })[0], false, 'a newer note waits for its own answer');
+
+  // written by a version that did not show answers: read where the card is open, and no closed card comes back
+  const { forCard, ...older } = answered;
+  assert.equal(forCard, true);
+  assert.deepEqual(list({ request: older }).map((n) => [n.answer, n.isNew]), [['The first is lighter.', false]]);
+  assert.equal(list({ request: older, open: false }).length, 0);
+
+  assert.equal(list({ open: false }).length, 1, 'a closed card stays until its answer is read');
+  assert.equal(list({ open: false, read: [[NOTE, fresh.stamp]] }).length, 0);
+  assert.equal(list({ open: false, decide: minutesAgo(1) }).length, 0);
+  assert.equal(list({ open: false, request: note() }).length, 0, 'nor is it kept for a note without an answer');
+  assert.equal(list({ open: false, at: now + CLOSED_CARD_MS }).length, 0, 'seven days at most');
+  assert.equal(list({ request: { ...answered, decisionDate: '2020-01-01 10:00' }, date: '2099-01-01 10:00' }).length, 0, 'a new decision with a used id has no old note');
+});
+
+test('the page gets at most 2000 characters of a note and of its answer', () => {
+  const requests = [note({ comment: 'c'.repeat(2001), status: 'done', message: 'a'.repeat(2001), at: minutesAgo(5), forCard: true })];
+  const [shown] = latestNotes({ requests, decisions: [{ id: 'decision-1', open: true, date: '' }], decideClicks: new Map(), read: new Map() });
+  assert.deepEqual([shown.comment, shown.answer], ['c'.repeat(2000), 'a'.repeat(2000)]);
+});
+
+test('a note whose comment or times are not text is shown without them, and the list is still made', () => {
+  for (const comment of [{ toString: 1 }, { a: 1 }, ['x'], 7, null]) {
+    const [shown] = latestNotes({ requests: [note({ comment })], decisions: [{ id: 'decision-1', open: true, date: '' }], decideClicks: new Map(), read: new Map() });
+    assert.equal(shown.comment, '', JSON.stringify(comment));
+  }
+  const broken = { toString: 1 };
+  const requests = [note({ status: 'done', message: 'The first is lighter.', at: broken, createdAt: broken, forCard: true })];
+  const [shown] = latestNotes({ requests, decisions: [{ id: 'decision-1', open: true, date: '' }], decideClicks: new Map([['decision-1', { createdAt: broken }]]), read: new Map() });
+  assert.deepEqual([shown.answer, shown.answeredAt, shown.createdAt], ['The first is lighter.', '', ''], 'nor do times that are not text');
+  const list = (requests) => latestNotes({ requests, decisions: [{ id: 'decision-1', open: true, date: '' }], decideClicks: new Map(), read: new Map() });
+  assert.equal(list([note({ status: broken })])[0].status, '');
+  assert.deepEqual(list([note({ id: broken, comment: 'x' }), note({ comment: 'the one before' })]).map(({ comment }) => comment), ['the one before'], 'a note without an id is none');
+});
+
+const serve = async (t, project) => {
+  const server = startScript(project, 'server.js');
+  t.after(async () => { server.child.kill('SIGTERM'); await server.exited; });
+  const base = `http://127.0.0.1:${readJson(project.configFile).port}`;
+  const state = async () => (await fetch(`${base}/api/state`)).json();
+  await waitFor(async () => { try { return (await fetch(`${base}/api/state`)).ok; } catch { return false; } }, { what: 'the server', timeoutMs: 20000 });
+  const post = async (body, headers = {}) => { const res = await fetch(`${base}/api/action`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: base, 'X-AgentDesk': '1', Cookie: await pageCookie(base), ...headers }, body: JSON.stringify(body) }); return [res.status, await res.json()]; };
+  const noteOf = async (target) => (await state()).notes.find((n) => n.target === target);
+  return { base, state, post, noteOf, act: async (body) => post(await withCardFp(base, body)) };
+};
+const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
+
+test('"Read" is a click with the same proof as the others, names the answer it was pressed on, and is kept by the server', async (t) => {
+  const project = projectWith([note()], { config: { port: await freePort() } });
+  const { state, post, act, noteOf } = await serve(t, project);
+  assert.equal(closing(project)({ id: NOTE, status: 'done', message: 'The first is lighter.' }).status, 0);
+  const shown = await waitFor(async () => { const n = await noteOf('decision-1'); return n?.answer ? n : null; }, { what: 'the answer' });
+  const read = { type: 'read_answer', target: 'decision-1', fp: shown.stamp };
+  const before = linesOf(project).length;
+
+  for (const headers of [{ Cookie: '' }, { 'X-AgentDesk': '' }, { Origin: 'http://example.com' }]) assert.equal((await post(read, headers))[0], 403, JSON.stringify(headers));
+  assert.deepEqual(await post({ ...read, fp: undefined }), [400, { error: 'read_answer takes type, target and fp' }]);
+  assert.deepEqual(await post({ ...read, note: 'x' }), [400, { error: 'read_answer takes type, target and fp' }]);
+  assert.deepEqual(await post({ ...read, target: '../decision-1' }), [400, { error: 'invalid decision id' }]);
+  assert.deepEqual(await post({ ...read, target: 'decision-2' }), [400, { error: 'no answer to mark as read' }]);
+  assert.equal((await noteOf('decision-1')).isNew, true, 'none of them marked it');
+
+  // corrected after the page drew it: the press does not count for the new words
+  assert.equal(closing(project)({ id: NOTE, status: 'done', message: 'The second is lighter.' }).status, 0);
+  const corrected = await waitFor(async () => { const n = await noteOf('decision-1'); return n.stamp !== shown.stamp ? n : null; }, { what: 'the corrected answer' });
+  assert.deepEqual(await post(read), [400, { error: 'card changed' }]);
+  const waiting = (await state()).ownerWaiting.count;
+  assert.equal((await post({ ...read, fp: corrected.stamp }))[0], 200);
+  assert.equal((await post({ ...read, fp: corrected.stamp }))[0], 200, 'pressed twice');
+  assert.deepEqual([(await noteOf('decision-1')).isNew, (await state()).ownerWaiting.count], [false, waiting]);
+  assert.equal(linesOf(project).length, before + 1, 'no request for the session: only the corrected answer was added');
+  assert.deepEqual(readJson(path.join(project.stateDir, 'read-answers.json')), { [NOTE]: corrected.stamp });
+
+  // a new note takes the place of the answer
+  assert.equal((await act({ type: 'note', target: 'decision-1', comment: 'And the third?' }))[0], 200);
+  assert.deepEqual([(await noteOf('decision-1')).comment, 'answer' in (await noteOf('decision-1'))], ['And the third?', false]);
+});
+
+test('after the update: an old answer is no news, on an open or a closed card, until the coordinator corrects it', async (t) => {
+  const old = (id, target) => [note({ id, target }), { id, status: 'done', at: minutesAgo(5), message: 'Answered in the chat.', by: 'session' }];
+  const project = projectWith([...old(NOTE, 'decision-1'), ...old(CLICK, 'decision-2')], { config: { port: await freePort() }, files: { [decisionPath(1)]: decision(1), [decisionPath(2)]: decision(2, 'superseded') } });
+  const { state, noteOf } = await serve(t, project);
+  assert.deepEqual((await state()).notes.map((n) => [n.target, n.answer, n.isNew]), [['decision-1', 'Answered in the chat.', false]]);
+  assert.equal(closing(project)({ id: NOTE, status: 'done', message: 'The first is lighter.' }).status, 0);
+  await waitFor(async () => (await noteOf('decision-1')).isNew, { what: 'the corrected answer to be new' });
+});
+
+const SKIP = (!CHROME && 'no Chrome here') || (typeof WebSocket !== 'function' && 'this Node has no WebSocket (22 and later do)');
+const openPage = async (t, base) => {
+  const dir = tmpDir('agentdesk-answers-'), profile = path.join(dir, 'profile');
+  const chrome = startChrome(profile);
+  let ws;
+  t.after(async () => {
+    ws?.close();
+    const exited = new Promise((resolve) => chrome.once('exit', resolve));
+    chrome.kill('SIGKILL'); await exited;
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+  const devtools = await waitFor(() => { try { return fs.readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0].trim() || null; } catch { return null; } }, { what: 'Chrome to start', timeoutMs: 30000 });
+  const target = await waitFor(async () => { try { return (await (await fetch(`http://127.0.0.1:${devtools}/json/list`)).json()).find((x) => x.type === 'page'); } catch { return null; } }, { what: 'a page target' });
+  ws = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
+  let next = 0; const waiting = new Map();
+  ws.onmessage = (event) => { const msg = JSON.parse(event.data); const done = waiting.get(msg.id); if (typeof done === 'function') done(msg); waiting.delete(msg.id); };
+  const send = (method, params = {}) => new Promise((done) => { const id = ++next; waiting.set(id, done); ws.send(JSON.stringify({ id, method, params })); });
+  const run = async (expression) => { const { result } = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }); if (result?.exceptionDetails) throw new Error(`${expression}: ${result.exceptionDetails.exception?.description}`); return result?.result?.value; };
+  await send('Emulation.setDeviceMetricsOverride', { width: 570, height: 900, deviceScaleFactor: 1, mobile: false });
+  await send('Page.navigate', { url: base });
+  await waitFor(() => run("typeof lastState !== 'undefined' && !!lastState").catch(() => false), { what: 'the page', timeoutMs: 20000 });
+  return { run, eventually: (expression, what) => waitFor(() => run(expression), { what, timeoutMs: 15000 }) };
+};
+
+test('in a browser: the waiting line, the new answer first with a dot, the full text, "Read", and a card closed before it was read', { skip: SKIP, timeout: 120000 }, async (t) => {
+  const project = projectWith([note({ target: 'decision-2' })], { config: { port: await freePort(), language: 'en' } });
+  const { base } = await serve(t, project);
+  const { run, eventually } = await openPage(t, base);
+  const row = (n) => `document.querySelector('#decisions .row[data-item="decision-${n}"]')`;
+  const order = "[...document.querySelectorAll('#decisions .row')].map((r) => r.dataset.item).join()";
+  const dot = "!!document.querySelector('#inbox-btn .qa-dot')";
+  await run("document.getElementById('inbox-btn').click()");
+  assert.match(await run(`${row(2)}.querySelector('.qa').innerText`), /What is the difference\?[\s\S]*The answer will appear here/);
+  assert.equal(await run(dot), false);
+  const count = await run("document.getElementById('inbox-badge').textContent");
+  const orderBefore = await run(order);
+
+  const markup = '<img src=x onerror="window.hacked=1"> **bold** [link](https://example.com)';
+  const long = [markup, ...Array.from({ length: 12 }, (_, i) => `Line ${i + 1} of the answer.`)].join('\n');
+  assert.equal(closing(project)({ id: NOTE, status: 'done', message: long }).status, 0);
+  await eventually(`!!${row(2)}.querySelector('.qa.new')`, 'the new answer');
+  assert.match(await run(order), /^decision-2,/, 'the card with the new answer is the first');
+  assert.equal(await run(dot), true);
+  assert.match(await run("document.getElementById('inbox-btn').title"), /a new answer to your note/);
+  assert.equal(await run("document.getElementById('inbox-badge').textContent"), count, 'an answer is not one more thing that waits');
+  assert.deepEqual(await run(`(() => { const t = ${row(2)}.querySelector('.qa-t'); return [t.textContent.startsWith('<img src=x'), t.children.length, window.hacked === undefined]; })()`), [true, 0, true], 'the answer is text, never markup');
+  assert.equal(await run(`${row(2)}.querySelectorAll('.opts, textarea.dnote, .act[data-type]').length > 0`), true, 'the card keeps its buttons');
+
+  // the full text, and a click in the answer does not open the details
+  const more = `${row(2)}.querySelector('[data-answer-more]')`;
+  const isCut = `(() => { const t = ${row(2)}.querySelector('.qa-t'); return t.scrollHeight > t.clientHeight + 1; })()`;
+  assert.deepEqual(await run(`[${more}.hidden, ${more}.textContent, ${isCut}]`), [false, 'Full answer', true]);
+  await run(`${more}.click()`);
+  assert.deepEqual(await run(`[${more}.textContent, ${isCut}]`), ['Less', false]);
+  await run('render(rawState)');
+  assert.deepEqual(await run(`[${more}.textContent, ${more}.hidden, ${isCut}]`), ['Less', false, false], 'a redraw keeps it open');
+  await run(`${row(2)}.querySelector('.qa-t').click()`);
+  assert.equal(await run("document.getElementById('drawer').classList.contains('open')"), false);
+
+  // the details show all of it, with the same button
+  await run("openDrawer('decision-2')");
+  await eventually("!!document.querySelector('#drawer-qa .qa.new [data-read-answer]')", 'the answer in the details');
+  assert.deepEqual(await run("[document.querySelector('#drawer-qa .qa-t').classList.contains('cut'), document.querySelectorAll('#drawer-qa [data-answer-more], #drawer-qa img').length]"), [false, 0]);
+
+  // a failed "Read" is taken back, the next one is kept over a reload
+  await run("(() => { const real = window.fetch; window.fetch = (url, o) => (String(url).includes('/api/action') ? Promise.reject(new Error('down')) : real(url, o)); window.restoreFetch = () => { window.fetch = real; }; })()");
+  await run("document.querySelector('#drawer-qa [data-read-answer]').click()");
+  await eventually("!!document.getElementById('toast') && !!document.querySelector('#drawer-qa .qa.new')", 'the mark to come back');
+  await run('restoreFetch(); closeDrawer()');
+  await run(`${row(2)}.querySelector('[data-read-answer]').click()`);
+  assert.deepEqual(await run(`[!!${row(2)}.querySelector('.qa.new'), ${dot}, ${row(2)}.querySelector('.qa-t').classList.contains('cut')]`), [false, false, true], 'at once, and short again');
+  assert.equal(await run(order), orderBefore, 'the card is back in its place');
+  await waitFor(() => fs.existsSync(path.join(project.stateDir, 'read-answers.json')), { what: 'the server to keep it' });
+
+  // corrected, and the card closed before the owner read it
+  assert.equal(closing(project)({ id: NOTE, status: 'done', message: 'Short and corrected.' }).status, 0);
+  await eventually(`!!${row(2)}.querySelector('.qa.new')`, 'the corrected answer');
+  assert.equal(await run(`${more}.hidden`), true, 'nothing is cut');
+  fs.writeFileSync(path.join(project.root, decisionPath(2)), decision(2, 'superseded'));
+  await eventually(`${row(2)}?.innerText.includes('Card closed')`, 'the closed card');
+  assert.equal(await run(`${row(2)}.querySelectorAll('.act[data-type], textarea').length`), 0, 'nothing to answer on it');
+  assert.equal(Number(await run("document.getElementById('inbox-badge').textContent")), Number(count) - 1, 'a closed card is not counted');
+  await run(`${row(2)}.querySelector('[data-read-answer]').click()`);
+  assert.deepEqual(await run(`[${row(2)} === null, ${dot}]`), [true, false], 'gone once read');
+  await eventually("!lastState.notes.some((n) => n.target === 'decision-2')", 'the server to let it go');
+
+  // an option taken clears the mark
+  fs.appendFileSync(path.join(project.stateDir, 'requests.jsonl'), `${JSON.stringify(note({ id: 'dddddddddddddd04' }))}\n`);
+  assert.equal(closing(project)({ id: 'dddddddddddddd04', status: 'done', message: 'Either works.' }).status, 0);
+  await eventually(dot, 'the answer on the other card');
+  await run(`optimistic.set('decision-1', { type: 'decide', choice: 'accepted', at: Date.now() }); render(rawState)`);
+  assert.deepEqual(await run(`[${dot}, ${row(1)} === null]`), [false, true]);
+});

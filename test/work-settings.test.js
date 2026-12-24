@@ -14,7 +14,7 @@ const isRoot = Boolean(process.getuid) && process.getuid() === 0;
 test('the defaults, a change, and the same change again; one file per project, by its real path, that only this user can read', (t) => {
   const env = { AGENTDESK_HOME: newHome(t) };
   const [root, other] = [tmpDir(), tmpDir()];
-  assert.deepEqual(readWorkSettings(root, env), { ...DEFAULTS });
+  assert.deepEqual(readWorkSettings(root, env), { parallel: false, agents: 2, paused: false });
   assert.equal(fs.existsSync(env.AGENTDESK_HOME), false, 'reading writes nothing');
   assert.equal(changeWorkSettings(root, { paused: false }, env).changed, false);
   assert.equal(fs.existsSync(env.AGENTDESK_HOME), false, 'nor does a change that changes nothing');
@@ -22,12 +22,21 @@ test('the defaults, a change, and the same change again; one file per project, b
   const pause = changeWorkSettings(root, { paused: true }, env);
   const link = path.join(tmpDir(), 'link');
   fs.symlinkSync(root, link);
-  assert.deepEqual(readWorkSettings(link, env), { parallel: true, agents: 4, paused: true, isSet: true });
+  assert.deepEqual(readWorkSettings(link, env), { parallel: false, agents: 4, paused: true, isSet: true });
   assert.deepEqual(readWorkSettings(other, env), { ...DEFAULTS }, 'another project keeps its own');
   const file = settingsFile(root, env);
   assert.deepEqual([fs.statSync(file).mode & 0o777, fs.statSync(path.dirname(file)).mode & 0o777], [0o600, 0o700]);
   pause.undo();
   assert.equal(readWorkSettings(root, env).paused, false);
+});
+
+test('a choice saved before the defaults changed stays as it is', (t) => {
+  const env = { AGENTDESK_HOME: newHome(t) };
+  const root = tmpDir();
+  const file = settingsFile(root, env);
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(file, JSON.stringify({ project: fs.realpathSync.native(root), parallel: true, agents: 3, paused: false, at: '2026-12-23T10:00:00.000Z' }), { mode: 0o600 });
+  assert.deepEqual(readWorkSettings(root, env), { parallel: true, agents: 3, paused: false, isSet: true });
 });
 
 test('a file that cannot be trusted or read means the defaults, with the reason, and the next change replaces it', (t) => {
@@ -77,7 +86,7 @@ test('a change, and taking one back, are refused while the saved settings cannot
     }
   }
   undo();
-  assert.deepEqual(readWorkSettings(root, env), { parallel: true, agents: 3, paused: true, isSet: true });
+  assert.deepEqual(readWorkSettings(root, env), { parallel: false, agents: 2, paused: true, isSet: true });
 });
 
 test('undo puts back only what the change set: a change made since stays', (t) => {
@@ -87,13 +96,13 @@ test('undo puts back only what the change set: a change made since stays', (t) =
   const agents = changeWorkSettings(root, { agents: 4 }, env); // the first change makes the file
   const pause = changeWorkSettings(root, { paused: true }, env);
   agents.undo();
-  assert.deepEqual(settings(), [true, 3, true], 'the pause stays');
+  assert.deepEqual(settings(), [false, 2, true], 'the pause stays');
   pause.undo();
-  assert.deepEqual(settings(), [true, 3, false]);
-  const first = changeWorkSettings(root, { agents: 2 }, env);
+  assert.deepEqual(settings(), [false, 2, false]);
+  const first = changeWorkSettings(root, { agents: 3 }, env);
   changeWorkSettings(root, { agents: 4 }, env);
   first.undo();
-  assert.deepEqual(settings(), [true, 4, false], 'nor is a newer value of the same setting taken back');
+  assert.deepEqual(settings(), [false, 4, false], 'nor is a newer value of the same setting taken back');
 });
 
 test('undo of the very first change leaves no file', (t) => {
@@ -109,8 +118,9 @@ test('a project cannot bring its own settings: a home inside it does not count',
 });
 
 test('only the listed values are a change', () => {
+  assert.deepEqual(['2', '3', '4', '5', '6', '8'].map((target) => changeOf('set_agents', target).agents), [2, 3, 4, 5, 6, 8]);
   assert.deepEqual([changeOf('set_agents', '2'), changeOf('set_parallel', 'off'), changeOf('set_pause', 'on')], [{ agents: 2 }, { parallel: false }, { paused: true }]);
-  for (const [type, target] of [['set_agents', '1'], ['set_agents', '5'], ['set_agents', '02'], ['set_agents', 3], ['set_pause', 'yes'], ['set_parallel', 'constructor'], ['set_x', 'on'], ['constructor', 'on']]) assert.equal(changeOf(type, target), undefined, `${type} ${target}`);
+  for (const [type, target] of [['set_agents', '1'], ['set_agents', '7'], ['set_agents', '9'], ['set_agents', '02'], ['set_agents', 3], ['set_pause', 'yes'], ['set_parallel', 'constructor'], ['set_x', 'on'], ['constructor', 'on']]) assert.equal(changeOf(type, target), undefined, `${type} ${target}`);
 });
 
 test('what counts: every agent at work, not background jobs, gates or a worktree; and the facts for the coordinator', () => {
@@ -118,9 +128,9 @@ test('what counts: every agent at work, not background jobs, gates or a worktree
   const workers = [at('exec-1'), at('rev-1', { role: 'reviewer' }), at('side', { sideOf: 'exec-1' }), at('job-gate-1', { kind: 'job' }), at('deploy-1'), at('gate-wait'), at('task/TASK-3', { fromWorktree: true }), at('exec-2', { active: false })];
   assert.equal(countAgents(workers), 3);
   assert.equal(countAgents(undefined), 0);
-  assert.deepEqual(workFacts({ ...DEFAULTS }, 1), { agents: '1 of 3 (the default)' });
+  assert.deepEqual(workFacts({ ...DEFAULTS }, 1), { agents: '1 working; parallel work is off, one task after another (the default)' });
   assert.deepEqual(workFacts({ parallel: true, agents: 4, paused: true, isSet: true }, 3), { agents: '3 of 4 (set on the page)', paused: true });
-  assert.match(workFacts({ ...DEFAULTS, parallel: false, isSet: true }, 2).agents, /^2 working; parallel work is off, one task after another/);
+  assert.match(workFacts({ ...DEFAULTS, isSet: true }, 2).agents, /^2 working; parallel work is off, one task after another \(set on the page\)/);
   assert.match(workFacts({ ...DEFAULTS, problem: 'it is a link' }, 0).settings, /could not be used/);
 });
 
@@ -146,11 +156,12 @@ test('the server: takes the listed values only, with the checks of every click, 
   const { env, base, post, get, rows } = await startServer(t);
   assert.deepEqual((await get('/api/state')).work, { ...DEFAULTS, running: 0 });
   for (const headers of [{ Cookie: 'x=1' }, { Origin: 'http://evil.invalid' }, { 'X-AgentDesk': '' }]) assert.equal((await post({ type: 'set_agents', target: '4' }, headers))[0], 403);
-  for (const target of ['1', '5', 'on', '4 ', '__proto__']) assert.deepEqual(await post({ type: 'set_agents', target }), [400, { error: 'invalid setting' }], target);
+  for (const target of ['1', '7', 'on', '4 ', '__proto__']) assert.deepEqual(await post({ type: 'set_agents', target }), [400, { error: 'invalid setting' }], target);
   assert.equal((await post({ type: 'set_agents', target: 4 }))[0], 400);
   assert.deepEqual(await post({ type: 'set_pause', target: 'on', note: 'x' }), [400, { error: 'a setting takes only type and target' }]);
   assert.equal(fs.existsSync(env.AGENTDESK_HOME), false, 'nothing written yet');
 
+  assert.equal((await post({ type: 'set_parallel', target: 'on' }))[0], 200);
   const [status, request] = await post({ type: 'set_agents', target: '4', clientId: 'click-0001' });
   assert.deepEqual([status, request.type, request.target, request.status], [200, 'set_agents', '4', 'done']);
   assert.equal((await post({ type: 'set_agents', target: '4', clientId: 'click-0001' }))[1].id, request.id, 'a retry is the same click');
@@ -159,7 +170,7 @@ test('the server: takes the listed values only, with the checks of every click, 
   const state = await get('/api/state');
   assert.deepEqual(state.work, { parallel: true, agents: 4, paused: true, isSet: true, running: 0 });
   assert.deepEqual(state.requests, [], 'a setting is no card');
-  assert.deepEqual(rows().map((row) => `${row.type} ${row.target} ${row.status}`), ['set_agents 4 done', 'set_pause on done']);
+  assert.deepEqual(rows().map((row) => `${row.type} ${row.target} ${row.status}`), ['set_parallel on done', 'set_agents 4 done', 'set_pause on done']);
   const { room } = await get('/api/schedule/next');
   assert.deepEqual([room.agents, room.paused], ['0 of 4 (set on the page)', true]);
   assert.equal((await fetch(`${base}/api/state`)).ok, true);
@@ -167,8 +178,9 @@ test('the server: takes the listed values only, with the checks of every click, 
 
 test('the facts are there with the list turned off too', async (t) => {
   const { get, post } = await startServer(t, { config: { scheduler: { mode: 'off' } } });
-  await post({ type: 'set_parallel', target: 'off' });
-  assert.match((await get('/api/schedule/next')).room.agents, /parallel work is off/);
+  assert.match((await get('/api/schedule/next')).room.agents, /parallel work is off, one task after another \(the default\)/);
+  await post({ type: 'set_parallel', target: 'on' });
+  assert.equal((await get('/api/schedule/next')).room.agents, '0 of 2 (set on the page)');
 });
 
 test('a folder that cannot be written: a clear error, nothing changed, nothing told to the session', { skip: isRoot && 'root writes everywhere' }, async (t) => {
@@ -188,12 +200,12 @@ test('a click that cannot be recorded is taken back, and the settings saved befo
   const requests = path.join(project.stateDir, 'requests.jsonl');
   fs.rmSync(requests); fs.mkdirSync(requests); // no line can be added to a folder
   assert.deepEqual(await post({ type: 'set_agents', target: '4' }), [500, { error: 'could not record request' }]);
-  assert.deepEqual(readWorkSettings(project.root, env), { parallel: true, agents: 3, paused: true, isSet: true });
+  assert.deepEqual(readWorkSettings(project.root, env), { parallel: false, agents: 2, paused: true, isSet: true });
 });
 
 test('watch --once: a change ends the wait with a plain fact; one between two watchers is printed by the next, an older one is not; a forged one never ends it', async (t) => {
   const { project, env, post } = await startServer(t);
-  await post({ type: 'set_agents', target: '2' }); // before any watcher: monitor_status says it
+  await post({ type: 'set_agents', target: '3' }); // before any watcher: monitor_status says it
   const watch = () => startScript(project, 'watch-buttons.js', ['--once'], { env });
   const first = watch();
   await waitFor(() => fs.existsSync(path.join(project.stateDir, 'run', 'button-watcher.json')), { what: 'the heartbeat' });
@@ -222,7 +234,7 @@ test('watch --once: a change ends the wait with a plain fact; one between two wa
 test('a change makes no session records: those start with the first bind', (t) => {
   const env = { AGENTDESK_HOME: newHome(t) };
   const project = makeProject();
-  changeWorkSettings(project.root, { agents: 2 }, env);
+  changeWorkSettings(project.root, { agents: 3 }, env);
   runScript(project, path.join(PLUGIN_DIR, 'hooks', 'record-agent.js'), [], { env: { ...env, CLAUDE_PROJECT_DIR: project.root, CLAUDE_PID: String(process.pid) }, input: JSON.stringify({ session_id: 's1', cwd: project.root, hook_event_name: 'SessionStart' }) });
   assert.deepEqual(fs.readdirSync(env.AGENTDESK_HOME), ['settings']);
 });

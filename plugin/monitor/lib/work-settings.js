@@ -10,11 +10,11 @@ const path = require('path');
 const { homeOf, readOwn, writeOwn } = require('./session-binding');
 const { isJob } = require('./job-host');
 
-const DEFAULTS = Object.freeze({ parallel: true, agents: 3, paused: false });
+const DEFAULTS = Object.freeze({ parallel: false, agents: 2, paused: false });
 // The clicks that change a setting: their type, and the only targets each one takes.
 const ACTIONS = new Map([
   ['set_parallel', new Map([['on', { parallel: true }], ['off', { parallel: false }]])],
-  ['set_agents', new Map([2, 3, 4].map((agents) => [String(agents), { agents }]))],
+  ['set_agents', new Map([2, 3, 4, 5, 6, 8].map((agents) => [String(agents), { agents }]))],
   ['set_pause', new Map([['on', { paused: true }], ['off', { paused: false }]])],
 ]);
 const isSettingType = (type) => ACTIONS.has(type);
@@ -68,9 +68,10 @@ const changeWorkSettings = (root, change, env = process.env) => {
   return { changed: true, undo };
 };
 
-// The agents that count: every one at work for this project, reviewers and side jobs too. Not background jobs and gates, and not a
+// The agents that count: every one at work for this project, reviewers and side jobs too. Not background jobs and gates, not a run on
+// the owner's Console credit, which has places of its own, and not a
 // worktree that only shows changes (the rule of the page's Agents cell). workers: the state's list.
-const countAgents = (workers) => (workers || []).filter((w) => w && w.active && !w.fromWorktree && !isJob({ kind: w.kind, id: w.name }) && !/-wait$/.test(w.name || '')).length;
+const countAgents = (workers) => (workers || []).filter((w) => w && w.active && !w.fromWorktree && !w.credit && !isJob({ kind: w.kind, id: w.name }) && !/-wait$/.test(w.name || '')).length;
 
 // The same as short facts for the coordinator (monitor_status, next.room).
 const workFacts = (settings, running) => {
