@@ -95,7 +95,7 @@ test('no pids, no call; every question is in the lists above', () => {
   assert.deepEqual([posix.inspectPids([]), posix.workingDirsOf([])], [new Map(), {}]);
   assert.deepEqual(calls, []);
   const functions = Object.keys(posix).filter((name) => typeof posix[name] === 'function');
-  assert.deepEqual(functions.sort(), ['toolProblem', 'ageSeconds', ...new Set(QUESTIONS.map(([name]) => name)), ...LISTS.map(([name]) => name), 'inspectPidsAsync', 'oneProcessAsync'].sort());
+  assert.deepEqual(functions.sort(), ['toolProblem', 'ageSeconds', 'stopRefusal', ...new Set(QUESTIONS.map(([name]) => name)), ...LISTS.map(([name]) => name), 'inspectPidsAsync', 'oneProcessAsync'].sort());
 });
 
 test('what ps and lsof print is read as it is, also when they end with an error', () => {

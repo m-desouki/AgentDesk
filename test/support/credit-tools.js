@@ -104,7 +104,7 @@ if (process.env.CREDIT_TOOLS) {
   const service = require('../../plugin/monitor/lib/credit-service');
   const makeService = service.createCreditService;
   service.createCreditService = (options) => {
-    const made = makeService({ ...options, consoleKey: keys.createConsoleKey(options), claude: tools.claude, extraEnv: { FAKE_PLAN: tools.fakePlan } });
+    const made = makeService({ ...options, consoleKey: keys.createConsoleKey(options), claude: tools.claude, extraEnv: { FAKE_PLAN: tools.fakePlan }, ...(tools.isUnsupported ? { isUnsupported: true } : {}) });
     return tools.stateFails ? { ...made, state: async () => { throw new Error(tools.stateFails); } } : made;
   };
 }

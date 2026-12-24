@@ -39,7 +39,7 @@ const projectConfig = () => {
 
 const runScript = (script, args) => {
   projectConfig(); // fail early, with the config's own message
-  const result = spawnSync(nodeBinary(), [path.join(MONITOR_DIR, script), ...args], { cwd: PROJECT_DIR, encoding: 'utf8', timeout: SCRIPT_TIMEOUT_MS, env: { ...process.env, CLAUDE_CODE_SESSION_ID: sessionOfServer() } });
+  const result = spawnSync(nodeBinary(), [path.join(MONITOR_DIR, script), ...args], { cwd: PROJECT_DIR, windowsHide: true, encoding: 'utf8', timeout: SCRIPT_TIMEOUT_MS, env: { ...process.env, CLAUDE_CODE_SESSION_ID: sessionOfServer() } });
   if (result.error) throw new ToolError(`could not run ${script}: ${result.error.message}`);
   if (result.status !== 0) throw new ToolError((result.stderr || result.stdout || `${script} exited with ${result.status}`).trim());
   return result.stdout.trim();

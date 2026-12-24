@@ -5,13 +5,14 @@ const { spawnSync } = require('child_process');
 const { shownPath } = require('./cli-command');
 const { inQuotes } = require('./plain-name');
 const { toolProblem } = require('./platform');
+const { programPath } = require('./program-path');
 
-const OPTIONS = { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'pipe'] };
+const OPTIONS = { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true };
 
 // '' when `dir` is a git checkout with a commit, else one clause.
 const gitProblem = (dir, { run = spawnSync } = {}) => {
   if (!fs.existsSync(dir)) return `${shownPath(dir)} does not exist`;
-  const ask = (...args) => run('git', args, { ...OPTIONS, cwd: dir, env: { ...process.env, LC_ALL: 'C' } }); // its message is read below: English, whatever the machine speaks
+  const ask = (...args) => run(programPath('git'), args, { ...OPTIONS, cwd: dir, env: { ...process.env, LC_ALL: 'C' } }); // its message is read below: English, whatever the machine speaks
   if (ask('rev-parse', '--verify', '--quiet', 'HEAD').status === 0) return '';
   const missing = toolProblem('git', { run });
   if (missing) return missing;

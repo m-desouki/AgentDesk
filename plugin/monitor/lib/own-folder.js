@@ -11,11 +11,11 @@ const isOwnFolder = (dir, { stateDir, root = stateDir }) => {
   try { return fs.lstatSync(dir).isDirectory() && fs.realpathSync(dir) === path.join(fs.realpathSync(from), path.relative(from, dir)); }
   catch { return false; }
 };
-// The plain files of such a folder whose name fits and that are older than olderThanMs: [{ name, file }]. None when the folder is not ours.
-const oldFilesIn = (dir, where, { fits, olderThanMs, now = Date.now() }) => {
+// The plain files (or, with `folders`, the folders) of such a folder whose name fits and that are older than olderThanMs: [{ name, file }]. None when the folder is not ours.
+const oldFilesIn = (dir, where, { fits, olderThanMs, now = Date.now(), folders = false }) => {
   if (!isOwnFolder(dir, where)) return [];
   return fs.readdirSync(dir).filter((name) => fits.test(name)).map((name) => ({ name, file: path.join(dir, name) })).filter(({ file }) => {
-    try { const stat = fs.lstatSync(file); return stat.isFile() && now - stat.mtimeMs > olderThanMs; } catch { return false; } // gone meanwhile
+    try { const stat = fs.lstatSync(file); return (folders ? stat.isDirectory() : stat.isFile()) && now - stat.mtimeMs > olderThanMs; } catch { return false; } // gone meanwhile
   });
 };
 

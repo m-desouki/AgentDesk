@@ -259,6 +259,12 @@ test('durations: medians from the records once there are 3 samples, the built-in
 
 // ---------- the coordinator's copy ----------
 
+test('a load that is not known (Windows) is said so, and is never high', () => {
+  const list = listOf({ tasks: [], machine: { one: null, cores: 8 } });
+  assert.deepEqual(list.room.load, { one: null, limit: 8, cores: 8, high: false });
+  assert.equal(compactList(list).room.load, 'not known on this system');
+});
+
 test('the compact list: steps, holds and room in short English lines, no titles, long lists capped', () => {
   const list = listOf({
     tasks: [task(1, { status: 'In Progress', priority: 'high' }), task(2, { dependencies: ['TASK-1'] }), task(3, { created_date: ago(9 * HOUR) }), ...Array.from({ length: 15 }, (_t, i) => task(20 + i))],

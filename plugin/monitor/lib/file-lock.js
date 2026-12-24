@@ -12,9 +12,11 @@ const crypto = require('crypto');
 const { readStateText } = require('./state-file');
 const { shownPath } = require('./cli-command');
 const { pidAlive } = require('./pid-alive');
+const files = require('./platform/files');
 const { startOf: procStart, inspectPids } = require('./platform');
 
 const BREAK_STALE_MS = 10000;
+const BUSY_WAIT_MS = 1000; // Windows: how long a file that another program holds is tried again, where a change would be lost otherwise
 
 const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
@@ -37,11 +39,12 @@ const pidIsLocal = (record) => {
   return record.space === pidSpace();
 };
 
-// { holder } for a readable lock, { unreadable, ageMs } for an empty or half-written one, { missing } when it is gone.
-// ageMs is always the age of the file.
-const readHolder = (file) => {
+// { holder } for a readable lock, { unreadable, ageMs } for an empty or half-written one, { missing } when it is gone (busy: or when Windows
+// does not open it now). ageMs is always the age of the file.
+const readHolder = (file, { waitMs } = {}) => {
   let text;
-  try { text = readStateText(file); } catch (e) { if (e.code === 'ENOENT') return { missing: true }; throw e; }
+  // isBusy, here and below: on Windows a lock that was just deleted and is still open somewhere
+  try { text = readStateText(file, { waitMs }); } catch (e) { if (e.code === 'ENOENT') return { missing: true }; if (files.isBusy(e)) return { missing: true, busy: true }; throw e; }
   let ageMs = 0;
   let mtimeMs = 0;
   try { ({ mtimeMs } = fs.statSync(file)); ageMs = Date.now() - mtimeMs; } catch { return { missing: true }; }
@@ -55,7 +58,7 @@ const breakStale = (file, isStale) => {
   const guard = `${file}.break`;
   let fd;
   try { fd = fs.openSync(guard, 'wx'); } catch (e) {
-    if (e.code !== 'EEXIST') throw e;
+    if (e.code !== 'EEXIST' && !files.isBusy(e)) throw e;
     try { if (Date.now() - fs.statSync(guard).mtimeMs > BREAK_STALE_MS) fs.unlinkSync(guard); } catch { /* someone else removed it */ }
     return false;
   }
@@ -66,18 +69,18 @@ const breakStale = (file, isStale) => {
     // not to be removed: two writers would work at once and one change would be lost, without a word. The same lock again: its holder was gone
     // before this second look, so only somebody with the break file could remove it now.
     if (!isSameLock(state, readHolder(file))) return false;
-    try { fs.unlinkSync(file); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+    try { files.remove(file); } catch (e) { if (e.code !== 'ENOENT') throw e; }
     return true;
   } finally {
     fs.closeSync(fd);
-    try { fs.unlinkSync(guard); } catch { /* already gone */ }
+    try { files.remove(guard); } catch { /* already gone */ }
   }
 };
 
 // Create the lock file with its body, or return false when it exists.
 const tryCreate = (file, body) => {
   let fd;
-  try { fd = fs.openSync(file, 'wx'); } catch (e) { if (e.code === 'EEXIST') return false; throw e; }
+  try { fd = fs.openSync(file, 'wx'); } catch (e) { if (e.code === 'EEXIST' || files.isBusy(e)) return false; throw e; }
   try { fs.writeSync(fd, body); } finally { fs.closeSync(fd); }
   return true;
 };
@@ -119,9 +122,10 @@ const withFileLock = (lockFile, work, { waitMs, staleMs = SHORT_STALE_MS, what =
   try { return work(); }
   finally {
     // only our own lock: after a stale takeover the file belongs to somebody else (in another container perhaps with the same pid)
-    const { holder } = readHolder(lockFile);
-    if (holder && holder.pid === mine.pid && holder.space === mine.space && holder.at === mine.at) { try { fs.unlinkSync(lockFile); } catch { /* already gone */ } }
+    // Patient: a lock that stays because it could not be read for a moment keeps every writer out for as long as this process lives.
+    const { holder } = readHolder(lockFile, { waitMs: BUSY_WAIT_MS });
+    if (holder && holder.pid === mine.pid && holder.space === mine.space && holder.at === mine.at) { try { files.remove(lockFile); } catch { /* already gone */ } }
   }
 };
 
-module.exports = { sleep, pidSpace, pidIsLocal, procStart, pidAlive, inspectPids, readHolder, breakStale, tryCreate, withFileLock, waitForLocksUntil, shortLockStale, SHORT_STALE_MS, HELD_ALIVE_MAX_MS };
+module.exports = { sleep, pidSpace, pidIsLocal, procStart, pidAlive, inspectPids, readHolder, breakStale, tryCreate, withFileLock, waitForLocksUntil, shortLockStale, BUSY_WAIT_MS, SHORT_STALE_MS, HELD_ALIVE_MAX_MS };

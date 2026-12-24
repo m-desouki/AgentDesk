@@ -14,6 +14,7 @@ const path = require('path');
 const { readHead } = require('./project-file');
 const { pidAlive } = require('./pid-alive');
 const { realPath, realPlace } = require('./checkouts');
+const files = require('./platform/files');
 
 const SESSION_ID = /^[\w-]{1,128}$/;
 const MAX_EARLIER = 5;
@@ -21,7 +22,7 @@ const DAY_MS = 24 * 3600 * 1000;
 const KEEP_UNUSED_MS = 90 * DAY_MS;
 const MAX_RECORD_BYTES = 64 * 1024;
 
-const isInside = (folder, target) => target === folder || target.startsWith(`${folder}${path.sep}`);
+const isInside = (folder, target) => files.key(target) === files.key(folder) || files.key(target).startsWith(`${files.key(folder)}${path.sep}`);
 const accountHome = () => { try { return os.userInfo().homedir; } catch { return os.homedir(); } };
 // The folders whose content is not the user's word: `dir`, and every repository or monitored project above it (of a linked worktree also
 // the main checkout).
@@ -30,7 +31,7 @@ const projectsAround = (dir) => {
   for (let at = dir; ; at = path.dirname(at)) {
     const git = path.join(at, '.git');
     if (fs.existsSync(git) || fs.existsSync(path.join(at, '.claude', 'monitor.json'))) found.push(at);
-    try { const main = /^gitdir: (.+)[\\/]\.git[\\/]worktrees[\\/]/.exec(readHead(git)); if (main) found.push(realPath(path.resolve(at, main[1]))); } catch { /* a folder, or none */ }
+    try { const main = /^gitdir: (.+)[\\/]\.git[\\/]worktrees[\\/]/.exec(readHead(git)); if (main && !files.leavesComputer(at, path.resolve(at, main[1]))) found.push(realPath(path.resolve(at, main[1]))); } catch { /* a folder, or none */ }
     if (at === path.dirname(at)) return found;
   }
 };
@@ -38,7 +39,7 @@ const homeOf = (env = process.env) => {
   const named = env.AGENTDESK_HOME;
   if (!named) return path.join(accountHome(), '.agentdesk');
   const projects = [env.CLAUDE_PROJECT_DIR, process.cwd()].filter(Boolean).map(realPath).flatMap(projectsAround);
-  const allowed = path.isAbsolute(named) && !projects.some((project) => project !== path.parse(project).root && isInside(project, realPlace(named)));
+  const allowed = path.isAbsolute(named) && !projects.some((project) => files.key(project) !== files.key(path.parse(project).root) && isInside(project, realPlace(named)));
   return allowed ? named : path.join(accountHome(), '.agentdesk');
 };
 const sessionFile = (session, env) => path.join(homeOf(env), 'sessions', `${session}.json`);
@@ -57,11 +58,12 @@ const isHidden = (e, target) => {
 // The JSON of a file of ours, null when there is none, or none that can be seen. Anything else than a plain file only this user can write is refused.
 const readOwn = (file) => {
   let fd;
-  try { fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0) | (fs.constants.O_NONBLOCK || 0)); }
+  try { fd = files.openNoFollow(file, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0)); }
   catch (e) { if (e.code === 'ENOENT' || e.code === 'ENOTDIR' || isHidden(e, file)) return null; throw new BindingError(e.code === 'ELOOP' ? 'it is a link' : `it cannot be read (${e.code})`); }
   try {
     const stat = fs.fstatSync(fd);
-    if (!stat.isFile() || !onlyOurs(stat) || !onlyOurs(fs.statSync(path.dirname(file)))) throw new BindingError('another user could have written it');
+    const isOurs = files.isWindows ? () => files.isPrivate([path.dirname(file), file]) : () => onlyOurs(stat) && onlyOurs(fs.statSync(path.dirname(file)));
+    if (!stat.isFile() || !isOurs()) throw new BindingError('another user could have written it');
     if (stat.size > MAX_RECORD_BYTES) throw new BindingError('it is too large');
     const value = JSON.parse(fs.readFileSync(fd, 'utf8'));
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new BindingError('it is not a JSON object');
@@ -70,6 +72,7 @@ const readOwn = (file) => {
   finally { fs.closeSync(fd); }
 };
 const writeOwn = (file, value) => {
+  if (files.isWindows) { files.privateFolder(path.dirname(file)); files.writePrivate(file, `${JSON.stringify(value, null, 2)}\n`); return; }
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   fs.chmodSync(path.dirname(file), 0o700);
   const temp = `${file}.${process.pid}.tmp`;
@@ -104,7 +107,7 @@ const writeBinding = (session, target, env = process.env, folder = '') => {
   let before = null;
   try { before = readBinding(session, env); } catch { /* replaced */ }
   const config = target ? target.file : '';
-  const earlier = [...new Set([before && before.config, ...(before ? before.earlier : [])])].filter((file) => file && file !== config).slice(0, MAX_EARLIER);
+  const earlier = [...new Set([before && before.config, ...(before ? before.earlier : [])])].filter((file) => file && files.key(file) !== files.key(config)).slice(0, MAX_EARLIER);
   writeOwn(sessionFile(session, env), { session, config, root: target ? target.root : '', name: target ? target.name : '', at: new Date().toISOString(), earlier, folder: (before && before.folder) || folder });
 };
 
@@ -112,7 +115,7 @@ const writeBinding = (session, target, env = process.env, folder = '') => {
 const noteFolder = (session, folder, env = process.env) => {
   try {
     const binding = readBinding(session, env);
-    if (binding && binding.folder !== folder) writeOwn(sessionFile(session, env), { session, ...binding, folder });
+    if (binding && files.key(binding.folder) !== files.key(folder)) writeOwn(sessionFile(session, env), { session, ...binding, folder });
   } catch { /* what `bind` wrote stays */ }
 };
 

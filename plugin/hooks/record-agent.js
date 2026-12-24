@@ -35,6 +35,7 @@ const fs = require('fs');
 const net = require('net');
 const path = require('path');
 const { loadConfigIfPresent, otherMonitors } = require('../monitor/lib/config');
+const { stopRefusal } = require('../monitor/lib/platform');
 const { keepRecords, noteFolder, noteProcess, readBinding } = require('../monitor/lib/session-binding');
 const { isBrokenConfig, brokenConfigText, reportBrokenConfig } = require('../monitor/lib/config-broken');
 const { isTakeoverPending, TAKEOVER_NOTE } = require('../monitor/lib/takeover');
@@ -42,7 +43,7 @@ const { cliCommand, shownPath } = require('../monitor/lib/cli-command');
 const { plainName, oneWord } = require('../monitor/lib/plain-name');
 const { appendStateText, isRefused, onRefused, readStateJson, readStateJsonOr, sayRefused } = require('../monitor/lib/state-file');
 const { updateJson } = require('../monitor/lib/safe-write');
-const { waitForLocksUntil } = require('../monitor/lib/file-lock');
+const { waitForLocksUntil, BUSY_WAIT_MS } = require('../monitor/lib/file-lock');
 const { redact } = require('../monitor/lib/redact');
 const { staleServerNote, olderPluginNote } = require('../monitor/lib/server-version');
 const { oldNameNote } = require('../monitor/lib/marketplace-name');
@@ -153,14 +154,17 @@ const askedModelOf = (input) => (String(input.subagent_type || '') === FORK_TYPE
 // full path, or a file inside it). The folder need not exist yet: a brief often tells the agent to create it. Only folder
 // names are kept. The server uses them to fold such a worktree into its agent's row; without them a worktree whose name
 // holds no task id showed as a second, model-less "working" row next to the agent that was editing it.
-const PATH_IN_TEXT = /(?<![\w.~@+\/-])[\w.~@+\/-]*\/[\w.~@+\/-]+/g;
+// On Windows a path also has \ and a drive, and Git Bash writes C:\x as /c/x.
+const IS_WINDOWS = path.sep === '\\';
+const PATH_IN_TEXT = IS_WINDOWS ? /(?<![\w.~@+\/\\-])(?:[a-z]:)?[\w.~@+\/\\-]*[\/\\][\w.~@+\/\\-]+/gi : /(?<![\w.~@+\/-])[\w.~@+\/-]*\/[\w.~@+\/-]+/g;
+const withDrive = (token) => (IS_WINDOWS ? token.replace(/^\/([a-z])\//i, '$1:/') : token);
 const MAX_WORKTREES = 8;
 const worktreesNamedIn = (config, event, ...texts) => {
   const names = new Set();
   const bases = [...new Set([config.root, config.repo, event.cwd].filter(Boolean))];
   for (const text of texts) {
     for (const found of String(text || '').match(PATH_IN_TEXT) || []) {
-      const token = found.replace(/(?<![.\/])[.\/]+$/, '');
+      const token = withDrive(found.replace(/(?<![.\/])[.\/]+$/, ''));
       for (const base of bases) {
         const inside = path.relative(config.worktreesDir, path.resolve(base, token));
         if (!inside || inside.startsWith('..') || path.isAbsolute(inside)) continue;
@@ -331,7 +335,7 @@ const placeOf = (agents, { task, alsoTasks, parent }) => {
   return { task: task || under, ...(alsoTasks.length ? { alsoTasks } : {}), ...(parent ? { parentAgentId: parent } : {}), ...(under ? { sideOf: under } : {}) };
 };
 
-const readAgents = (config) => { try { return readStateJson(agentsFile(config)); } catch (e) { if (e.code === 'ENOENT') return {}; throw e; } };
+const readAgents = (config) => { try { return readStateJson(agentsFile(config), { waitMs: BUSY_WAIT_MS }); } catch (e) { if (e.code === 'ENOENT') return {}; throw e; } };
 
 const findRecordId = (agents, agentId) => Object.keys(agents).find((id) => agents[id] && agents[id].agentId === agentId) || '';
 
@@ -730,6 +734,7 @@ const sessionContext = (config, serverUp, oldServer = '', left = '') => [
   serverUp ? 'Its port answers, so the server should be running.' : `Its server is NOT running right now (nothing listens on port ${config.port}), so the page does not open; /agentdesk:start starts it.`,
   ...(oldServer ? [oldServer] : []),
   'The plugin records subagents on it by itself.',
+  ...(stopRefusal() ? [`On this system the gate does not start (${stopRefusal()}), so the kill and checkout guards of a running gate are off: they refuse nothing here.`] : []),
   `The owner's clicks on the page reach this session only while a watcher runs in it: \`${cliCommand('watch --once')}\` with Bash run_in_background: true (the Monitor tool would stop it after 30 minutes). It exits after each batch of clicks, which notifies the session, and the next batch needs a new run once the requests are picked. A new session, or one after a compaction, has no watcher yet. The plugin says so at the next prompt or at the end of a turn when no watcher is alive, a click is pending, or a question to the owner has no card.`,
   'A question to the owner goes on a card of the page: monitor_decision_create for a choice, monitor_user_action_open for a step or a typed answer. A click there does not approve a push, a change to anything public or a permanent deletion: those take the owner\'s typed words in the chat, unless CLAUDE.md allows them. The tasks that can start are under `next` in monitor_status.',
   ...[browserPaneNote(config)].filter(Boolean),
@@ -828,8 +833,8 @@ const writeFailure = (config, eventName, error) => {
   try {
     const logsDir = path.join(config.stateDir, 'logs');
     fs.mkdirSync(logsDir, { recursive: true });
-    appendStateText(path.join(logsDir, 'hooks.log'), `${new Date().toISOString()} ${eventName}: ${error && error.message}${subject}\n`);
-  } catch { /* nowhere left to report; the session must go on */ }
+    appendStateText(path.join(logsDir, 'hooks.log'), `${new Date().toISOString()} ${eventName}: ${error && error.message}${subject}\n`, { waitMs: BUSY_WAIT_MS });
+  } catch (e) { console.error(`AgentDesk: ${eventName} was not recorded${subject}, and its log cannot be written (${e.code || 'no code'})`); }
 };
 
 // 7 of the 10 s that hooks.json gives, counted from the start of this process: the rest is for the shell before it and for the log.

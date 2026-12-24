@@ -22,8 +22,8 @@ const setup = async () => {
   const env = { PATH: `${fakeBacklog}${path.delimiter}${process.env.PATH}`, FAKE_BACKLOG_DIR: fakeBacklog };
   const base = `http://127.0.0.1:${port}`;
   let server = null;
-  const start = async () => {
-    server = startScript(project, 'server.js', [], { env });
+  const start = async (extra = {}) => {
+    server = startScript(project, 'server.js', [], { env: { ...env, ...extra } });
     await waitFor(async () => { try { return (await fetch(`${base}/api/state`)).ok; } catch { return false; } }, { what: 'the server to answer', timeoutMs: 15000 });
   };
   const stop = async () => { if (server && server.child.exitCode === null) { server.child.kill('SIGTERM'); await server.exited; } };
@@ -70,6 +70,19 @@ test('a click is taken with the page cookie or with the file token (a local tool
   assert.deepEqual(await s.post(body, { Cookie: `agentdesk_token_${s.port + 1}=${fs.readFileSync(s.tokenFile, 'utf8').trim()}` }), [403, 'stale token'], 'another monitor\'s cookie name');
   assert.deepEqual(await s.post(body, { Cookie: `other=1; ${await pageCookie(s.base)}` }), [200, undefined]);
   assert.deepEqual(await s.post({ type: 'decide', target: 'decision-2', choice: 'rejected' }, { 'X-Monitor-Token': fs.readFileSync(s.tokenFile, 'utf8').trim() }), [200, undefined]);
+});
+
+test('Windows: no click is taken when it is not proven that only this user can read the token file', async (t) => {
+  const s = await setup();
+  t.after(() => s.stop());
+  const NODE_OPTIONS = `--require ${JSON.stringify(path.join(__dirname, 'support', 'token-file-unproven.js'))}`;
+  const body = { type: 'decide', target: 'decision-1', choice: 'accepted' };
+  await s.start({ NODE_OPTIONS });
+  assert.deepEqual(await s.post(body, { Cookie: await pageCookie(s.base) }), [403, 'stale token']);
+  assert.equal(fs.existsSync(s.tokenFile), false);
+  await s.stop();
+  await s.start({ NODE_OPTIONS, AGENTDESK_TEST_PROVEN: '1' });
+  assert.deepEqual(await s.post(body, { Cookie: await pageCookie(s.base) }), [200, undefined]);
 });
 
 test('after a server restart the old cookie is refused, and asking for the page head once brings the new one', async (t) => {

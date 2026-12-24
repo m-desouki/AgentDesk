@@ -2,6 +2,20 @@
 
 All notable changes. Versions follow [semantic versioning](https://semver.org): from 1.0.0 on, the names listed under [Stability](docs/REFERENCE.md#7-stability) change only with a new major version. The 0.2.x releases promised nothing.
 
+## Unreleased
+
+### Changed
+
+- Groundwork for Windows, which is still not supported: the monitor can read processes and ports there, with PowerShell and `netstat`. It ends no process on Windows, so the closing janitor, the gate and work on your Console credit refuse there and say so.
+- More groundwork for Windows: under Git Bash the plugin's hooks now find the project by a Windows path (`C:\Users\…`) and start no other program for an ordinary tool call. The kill and checkout guards do nothing there, because no gate can start, and the start of a session says so. On every system a hook's script now runs in the shell that Claude Code started, not in a second one. The worktrees that a brief names are found there too when their paths are written with `\`. Only tried on a stand-in so far, not on a Windows computer.
+- Paths on Windows are compared without regard to letter case or the kind of slash, nothing is written through a link or a junction, a state file that another program has open is replaced a moment later, and the file with the click token, a question kept for the end of a turn, the gear's settings and the record of Console credit are for the user alone. What cannot be proven to be so is not written, and without a proven token file the server takes no clicks. Not tried on Windows yet. Nothing changes on macOS and Linux.
+- Groundwork for Windows: `stop` and `restart` there ask this project's server to end itself, with the token it wrote at its start, and end no process; a server that does not prove to be this project's is left running, and the command says so. `init` and `start` skip a port that Windows keeps for itself, `start` lists what is off there (the gate and its two guards, the janitor, `bind`, work on Console credit), the machine's load is shown as not known, and `backlog` as npm installs it can be started. Windows is still not supported, and none of this was tried on a Windows computer.
+- Backlog files, `.claude/monitor.json` and `.claude/launch.json` with Windows line ends (CRLF) or a byte order mark are read like any other, on every system.
+
+### Fixed
+
+- On Windows a file that another program holds for a moment no longer costs a change that a hook records.
+
 ## 1.7.0 (2026-12-24)
 
 **Update if you use work on your Claude Console credit.** What a run writes in its folder can no longer make the monitor's own git questions start a program, and the monitor checks more strictly which program asks for the key.

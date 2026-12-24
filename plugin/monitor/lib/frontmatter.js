@@ -1,4 +1,6 @@
 // The front matter of a Backlog.md file (task, draft, decision) as an object: plain values, lists and block texts. No dependencies.
+const { plainText } = require('./project-file');
+
 // A quoted value loses its two quotes and what they escape; one quote inside a plain value (Fix "x") belongs to it.
 const unquote = (v) => {
   if (/^'(?:[^']|'')*'$/.test(v)) return v.slice(1, -1).replace(/''/g, "'");
@@ -39,8 +41,8 @@ const quotedValue = (start, lines, at, indent) => {
   return [start, at];
 };
 
-const parseFrontmatter = (text) => {
-  const match = text.match(/^---\n([\s\S]*?)\n---/);
+const parseFrontmatter = (written) => {
+  const match = plainText(written).match(/^---\n([\s\S]*?)\n---/);
   if (!match) return {};
   const data = {};
   let listKey = null;

@@ -1646,6 +1646,7 @@ const stepIn = (numbers, value, by) => (by > 0 ? numbers.find((n) => n > value) 
 const isCreditFull = (credit) => credit.leftUsd + (credit.reservedUsd || 0) < credit.minReserveUsd;
 const creditLine = (credit) => {
   if (!credit) return '';
+  if (credit.isUnsupported) return 'unsupported';
   if (credit.problem) return 'broken';
   if (credit.runs.some((run) => run.phase !== 'ended')) return 'running';
   if (!credit.enabled) return credit.key.saved ? 'offKey' : 'off';
@@ -4055,7 +4056,7 @@ const renderHealth = () => {
   const oneMinute = Number(m.one) || 0; // the header shows the last minute, the number `uptime` prints first; the tooltip lists all three
   const scale = Math.max(HIGH_LOAD * 1.2, oneMinute * 1.05);
   const loadCls = oneMinute >= VERY_HIGH_LOAD ? 'bad' : oneMinute >= HIGH_LOAD ? 'over' : '';
-  const load = cell('health', 'cpu', OPS.load,
+  const load = m.one === null ? cell('health', 'cpu', OPS.load, DASH, tx('load.unknown', { name: tx('pill.load'), cores: m.cores })) : cell('health', 'cpu', OPS.load,
     // High load is said here, once: the cell turns amber (red when very high) and shows the warning sign; there is no second line for it under the strip.
     loadCls ? `${ico('alert')}${num(oneMinute.toFixed(1), loadCls === 'bad' ? 'bad' : 'warn')}`
       : `${num(oneMinute.toFixed(1))}<span class="ox-meter" aria-hidden="true" style="--at:${((HIGH_LOAD / scale) * 100).toFixed(1)}%"><b style="width:${Math.min(100, (oneMinute / scale) * 100).toFixed(1)}%"></b><u></u></span>`,
@@ -4688,7 +4689,7 @@ $('credit-open').onclick = () => { showCredit(true); renderCredit(); readCredit(
 $('credit-back').onclick = () => { showCredit(false); placeGear(); $('credit-open').focus(); };
 
 const CREDIT_LINES = {
-  off: () => tx('credit.lineOff'), offKey: () => tx('credit.lineOffKey'), noKey: () => tx('credit.lineNoKey'), refused: () => tx('credit.lineRefused'),
+  unsupported: () => tx('credit.lineUnsupported'), off: () => tx('credit.lineOff'), offKey: () => tx('credit.lineOffKey'), noKey: () => tx('credit.lineNoKey'), refused: () => tx('credit.lineRefused'),
   noClaude: () => tx('credit.lineNoClaude'), yes: () => (credit.stopped ? tx('credit.stoppedWhy', { why: tx('credit.stops')[credit.stopped] }) : tx('credit.lineYes')), broken: () => tx('credit.lineBroken'), cap: () => tx('credit.lineCap', { cap: dollars(credit.capUsd) }), zero: () => tx('credit.zero'),
   review: () => txn('credit.held', credit.results),
 };
@@ -4831,6 +4832,11 @@ const renderCredit = () => {
   $('creditbar-stop').textContent = isStopping ? tx('credit.stopping') : tx('credit.stopAll');
   $('creditbar-stop').disabled = isStopping;
   setHtml('credit-command', credit.waiting ? `<code class="cr-code">${esc(credit.waiting.command)}</code><p class="gm-s"><button type="button" class="act copy" data-cmd="${esc(credit.waiting.command)}">${tx('btn.copyCmd')}</button></p>` : '');
+  if (credit.isUnsupported) {
+    $('credit-switch').disabled = true;
+    $('credit-switch-sub').textContent = tx('credit.unsupported');
+    for (const id of ['credit-key-row', 'credit-cap-row', 'credit-sums', 'credit-at-once-row', 'credit-source-row']) $(id).hidden = true;
+  }
   $('creditbar').hidden = !active.length;
   if (active.length) $('creditbar-text').textContent = `${txn('credit.barTasks', active.length)}${credit.results ? ` ${txn('credit.results', credit.results)}` : ''}`;
   renderDrawerActions();
@@ -5101,7 +5107,8 @@ const schedRoomHtml = ({ heavy, load }) => {
   const pips = Array.from({ length: Math.min(12, heavy.limit) }, (_pip, i) => `<i class="${i < heavy.running ? 'on' : ''}"></i>`).join('');
   const limit = load.limit === load.cores ? txn('sched.ui.cores', load.cores) : schedNum(load.limit);
   return `<div class="sd-cons">${cell('weight', tx('sched.ui.heavy'), tx('sched.ui.tipHeavy', { limit: heavy.limit }), heavy.running, heavy.limit, `<span class="pips" aria-hidden="true">${pips}</span>`)}`
-    + `${cell('cpu', tx('sched.ui.load'), tx('sched.ui.tipLoad', { limit: schedNum(load.limit) }), schedNum(load.one), limit, `<span class="sd-m" aria-hidden="true"><b style="width:${Math.min(100, (load.one / load.limit) * 100).toFixed(1)}%"></b></span>`, load.high)}</div>`
+    + (load.one === null ? `${cell('cpu', tx('sched.ui.load'), tx('load.unknown', { name: tx('sched.ui.load'), cores: load.cores }), '—', limit, '')}</div>` : '')
+    + (load.one === null ? '' : `${cell('cpu', tx('sched.ui.load'), tx('sched.ui.tipLoad', { limit: schedNum(load.limit) }), schedNum(load.one), limit, `<span class="sd-m" aria-hidden="true"><b style="width:${Math.min(100, (load.one / load.limit) * 100).toFixed(1)}%"></b></span>`, load.high)}</div>`)
     + (load.high ? `<p class="sd-hot">${esc(schedLoadText(load))}</p>` : '');
 };
 const schedMetaText = (d) => (d.room ? tx('sched.ui.updated', { time: schedClock(d.at), ready: txn('sched.ui.readyN', d.ready.length), waiting: txn('sched.ui.waitingN', d.waiting.length) }) : '');

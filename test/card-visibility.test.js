@@ -78,6 +78,8 @@ test('a new decision that takes the id of an answered one is not called created 
   const bin = path.join(project.root, 'bin');
   fs.mkdirSync(bin);
   fs.writeFileSync(path.join(bin, 'backlog'), '#!/bin/sh\necho "Created decision-1"\n', { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, 'backlog.cmd'), '@node "%~dp0\\cli.js" %*\r\n'); // what Windows takes
+  fs.writeFileSync(path.join(bin, 'cli.js'), 'console.log("Created decision-1");\n');
   const create = () => runScript(project, 'card.js', ['decision', JSON.stringify({ title: 'Which one', summary: 's' })], { env: { PATH: `${bin}${path.delimiter}${process.env.PATH}` } }).stdout.trim();
   assert.equal(create(), 'card: decision decision-1 created with its explanation');
   write('requests.jsonl', click({ type: 'decide', target: 'decision-1', choice: 'accepted' }));

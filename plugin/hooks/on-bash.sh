@@ -2,13 +2,14 @@
 # Claude Code hook (Bash calls): a cheap filter in front of the node hooks. Every Bash call of the session comes through here, so node
 # starts only when the event text holds a word the hook cares about; any other call ends at once, silently.
 # How hooks.json starts its scripts (the same text is read by sh, dash, Git Bash and, on Windows without Git Bash, by PowerShell 5.1):
-#   exec sh -c '[ ! -r "$0" ] || . "$0"' "<script>" <argument>; exit 0
+#   set -- <argument> "<script>"; eval '[ ! -r "$2" ] || . "$2"; exit'; exit 0
 #   exec node "<script>"; exit 0
 # A shell script that is missing or cannot be read ends with 0: `sh <missing file>` ends with 2 in dash, and 2 refuses the call. That goes
 # for the guards too. Without its script nothing knows whether a gate runs, so the only other choice is to refuse every Bash call, wherever
 # the plugin's folder was removed or this shell cannot see it (the bash of WSL and a Windows path). Node ends with 1 there: a notice, never
-# a refusal. `exec`: no process more, and the script's own exit code; `exit 0` is not reached. PowerShell has no `exec`: it goes on to
-# `exit 0`, so there every hook does nothing, in silence. It cannot read `||` outside of quotes.
+# a refusal. The script is read by the shell Claude Code started and node takes its place: no process more (a shell takes 0.2 to 0.4 seconds
+# to start in Git Bash), and the script's own exit code; the last `exit 0` is not reached. PowerShell has no `eval` and no `exec`: it goes on
+# to that `exit 0`, so there every hook does nothing, in silence. Its `set` makes a variable. It cannot read `||` outside of quotes.
 # A guard script with a syntax error does not refuse everywhere: it ends with 1 under an older bash (3.2, the sh of macOS), which lets the
 # call go on, and with 2 under dash and bash 5.
 # It lives in a file, not inline in hooks.json, because a hook command there may only name files under the plugin root.
@@ -17,7 +18,12 @@
 #   on-bash.sh background  PostToolUse  -> session-guard.js
 # A guard that could not run (no node, a file of the plugin missing, node crashed) refuses the command, but only while a gate of this
 # project runs. With no gate there is nothing to guard, and a broken install must not cost the user every kill and git command.
-event=$(cat)
+# read by the shell that Claude Code starts; should that be zsh, a pattern without a file would end the hook without a word
+[ -z "${ZSH_VERSION:-}" ] || emulate sh 2>/dev/null
+# On Windows no gate starts yet (stopRefusal in lib/platform/windows.js), so the guards have nothing to protect: they end here, without
+# node, and the start of a session says so (record-agent.js).
+if [ -d /proc/registry/HKEY_LOCAL_MACHINE ] && [ -r "${CLAUDE_PLUGIN_ROOT}/hooks/windows.sh" ]; then . "${CLAUDE_PLUGIN_ROOT}/hooks/windows.sh"; case "$1" in kill|checkout) exit 0 ;; esac
+else event=$(cat); fi
 newline='
 '
 names_kill() { case "$1" in *kill*|*fuser*) return 0 ;; esac; return 1; }

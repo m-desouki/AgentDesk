@@ -90,6 +90,16 @@ test('every step and every hold has its own words in both languages, and its ico
   for (const name of usedIcons) assert.ok(new RegExp(`\\b${name}: '`).test(icons), `icon ${name}`);
 });
 
+test('a load that is not known (Windows) is a dash, never 0 and never high', () => {
+  const unknown = scheduleOf([item('TASK-1', 'start-build')], { load: { one: null, cores: 8 } });
+  for (const [language, words] of [['ar', 'غير معروف'], ['en', 'not known on this system']]) {
+    const markup = PAGES[language].schedBodyHtml(unknown, NOW);
+    assert.match(textOf(markup), /\|—\|/);
+    assert.ok(markup.includes(words), language);
+    assert.equal(markup.includes('sd-hot'), false);
+  }
+});
+
 test('a high load is a warning on the line and in the room; the list stays, and text is escaped', () => {
   const high = scheduleOf([item('TASK-1', 'start-build', { title: '<b>"x"</b>' })], { load: { one: 12.4, cores: 10 } });
   const line = PAGES.en.schedRowHtml(high, NOW);

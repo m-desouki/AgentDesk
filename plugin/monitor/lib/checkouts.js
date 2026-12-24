@@ -4,6 +4,7 @@
 const fs = require('fs');
 const path = require('path');
 const { readHead } = require('./project-file');
+const files = require('./platform/files');
 
 // The folder's one true path: links followed, and on a disk that ignores letter case, the case it was made with.
 const realPath = (dir) => { try { return fs.realpathSync.native(dir); } catch { return path.resolve(dir); } };
@@ -14,14 +15,14 @@ const isSameFolder = (one, other) => {
 };
 // Whether the root that a server names (/api/whoami) is the root of this config, which may itself be written through a link. The server's
 // word is not followed: a link in it can lead somewhere else than when that server started, and its project would be taken for this one.
-const isRootOf = (answered, root) => typeof answered === 'string' && path.isAbsolute(answered) && [root, realPath(root)].includes(path.resolve(answered));
+const isRootOf = (answered, root) => typeof answered === 'string' && path.isAbsolute(answered) && [root, realPath(root)].some((own) => files.key(own) === files.key(path.resolve(answered)));
 // Where a path really leads once every symlink on the way is followed, for a path that may not exist yet (its missing tail is
 // kept as written). A dangling link counts as the place it names: writing to it would create that place. Walked one step at a
 // time like the system does, because "link/.." is the parent of the link's target, not the folder that holds the link.
 const MAX_LINKS = 40;
-const realTarget = (target) => {
+const followed = (target) => {
   try { return fs.realpathSync(target); } catch { /* missing, dangling or a loop: walked below */ }
-  const steps = (text) => text.split(path.sep).filter((step) => step && step !== '.');
+  const steps = (text) => text.slice(path.parse(text).root.length).split(path.sep).filter((step) => step && step !== '.');
   let real = path.parse(target).root;
   let links = 0;
   const todo = steps(target);
@@ -30,7 +31,7 @@ const realTarget = (target) => {
     if (step === '..') { real = path.dirname(real); continue; }
     const at = path.join(real, step);
     let link = null;
-    try { link = fs.readlinkSync(at); } catch { /* not a link */ }
+    try { link = files.linkTarget(at, fs.readlinkSync(at)); } catch { /* not a link */ }
     if (link === null) { real = at; continue; }
     links += 1;
     if (links > MAX_LINKS) return path.parse(target).root; // a loop leads nowhere: never inside
@@ -41,12 +42,17 @@ const realTarget = (target) => {
 };
 // The same with the case the disk has, as realPath gives it: that of the nearest folder that is there, and the rest as written.
 const realPlace = (target) => {
-  const place = realTarget(target);
+  const place = files.isWindows ? followed(path.resolve(target)) : followed(target); // Windows takes `x\..` away before it looks at the disk
   for (let at = place; ; at = path.dirname(at)) {
     try { return path.join(fs.realpathSync.native(at), path.relative(at, place)); } catch { if (at === path.dirname(at)) return place; }
   }
 };
-const isInside = (folder, target) => target === folder || target.startsWith(folder.endsWith(path.sep) ? folder : `${folder}${path.sep}`);
+// On Windows a folder has more names than its real one: letter case, a short name (LONGNA~1), a drive letter for a share.
+const realTarget = files.isWindows ? realPlace : followed;
+const isInside = (folder, target) => {
+  const [outer, inner] = [folder, target].map(files.key);
+  return inner === outer || inner.startsWith(outer.endsWith(path.sep) ? outer : `${outer}${path.sep}`);
+};
 
 // `git worktree list --porcelain` -> [{ path, branch, head }], the main checkout first, as git names them.
 const COMMIT = /^[0-9a-f]{40,64}$/; // a new repository names zeros, and nothing but a commit id is passed on to git
@@ -66,8 +72,8 @@ const ownCheckouts = (listing, { repo, worktreesDir }) => {
   const holder = trees.filter((tree) => isInside(tree.real, project)).sort((a, b) => b.real.length - a.real.length)[0];
   const inside = holder ? path.relative(holder.real, project) : '';
   const home = realPath(worktreesDir);
-  const linked = trees.filter((tree) => tree !== holder && path.dirname(tree.real) === home);
-  return [{ path: repo, branch: holder ? holder.branch : '', head: holder ? holder.head : '', main: true, inside: '' }, ...linked.map(({ path: dir, branch, head }) => ({ path: dir, branch, head, inside }))];
+  const linked = trees.filter((tree) => tree !== holder && files.key(path.dirname(tree.real)) === files.key(home));
+  return [{ path: repo, branch: holder ? holder.branch : '', head: holder ? holder.head : '', main: true, inside: '' }, ...linked.map(({ path: dir, branch, head }) => ({ path: files.isWindows ? path.resolve(dir) : dir, branch, head, inside }))];
 };
 
 // Why `git worktree list` gave nothing: '' when the folder is simply not in a repository (a normal way to work), else 'missing' (no

@@ -1,5 +1,5 @@
 {
-  "description": "Records subagents and long background jobs into the project's monitor, reminds the coordinator of the owner's pending clicks, a dead button watcher, questions asked without a card, project files it edits itself instead of giving the work to an agent, task statuses that do not match who works on them and git stash with several worktrees, and while a gate runs refuses Bash commands that would kill the gate's processes or move the checkout it tests (git checkout/switch/reset --hard/merge/rebase/pull) (only in projects that have .claude/monitor.json). The module under \"modules\" counts tokens per model there; it takes the numbers, never the text. Each sh command looks first whether its script is there, because sh can end with 2 for a missing file and 2 refuses the call; the exit 0 at the end is reached only in PowerShell, which has no exec, so that the hook does nothing there.",
+  "description": "Records subagents and long background jobs into the project's monitor, reminds the coordinator of the owner's pending clicks, a dead button watcher, questions asked without a card, project files it edits itself instead of giving the work to an agent, task statuses that do not match who works on them and git stash with several worktrees, and while a gate runs refuses Bash commands that would kill the gate's processes or move the checkout it tests (git checkout/switch/reset --hard/merge/rebase/pull) (only in projects that have .claude/monitor.json). The module under \"modules\" counts tokens per model there; it takes the numbers, never the text. Each command that names a shell script looks first whether it is there, because sh can end with 2 for a missing file and 2 refuses the call, and reads it into the shell that Claude Code started, because each shell more costs a fifth of a second on Windows; the exit 0 at the end is reached only in PowerShell, which has neither exec nor eval, so that the hook does nothing there.",
   "modules": ["./record-tokens.mjs"],
   "hooks": {
     "SessionStart": [
@@ -9,21 +9,21 @@
       { "hooks": [{ "type": "command", "command": "exec node \"${CLAUDE_PLUGIN_ROOT}/hooks/session-guard.js\"; exit 0", "timeout": 10 }] }
     ],
     "PreToolUse": [
-      { "hooks": [{ "type": "command", "command": "exec sh -c '[ ! -r \"$0\" ] || . \"$0\"' \"${CLAUDE_PLUGIN_ROOT}/hooks/on-agent-tool.sh\" start; exit 0", "timeout": 10, "onFailure": "continue" }] },
+      { "hooks": [{ "type": "command", "command": "set -- start \"${CLAUDE_PLUGIN_ROOT}/hooks/on-agent-tool.sh\"; eval '[ ! -r \"$2\" ] || . \"$2\"; exit'; exit 0", "timeout": 10, "onFailure": "continue" }] },
       { "matcher": "Agent|Task", "hooks": [{ "type": "command", "command": "exec node \"${CLAUDE_PLUGIN_ROOT}/hooks/record-agent.js\"; exit 0", "timeout": 10, "onFailure": "continue" }] },
-      { "matcher": "Bash", "hooks": [{ "type": "command", "command": "exec sh -c '[ ! -r \"$0\" ] || . \"$0\"' \"${CLAUDE_PLUGIN_ROOT}/hooks/on-bash.sh\" kill; exit 0", "timeout": 10 }] },
-      { "matcher": "Bash", "hooks": [{ "type": "command", "command": "exec sh -c '[ ! -r \"$0\" ] || . \"$0\"' \"${CLAUDE_PLUGIN_ROOT}/hooks/on-bash.sh\" checkout; exit 0", "timeout": 10 }] }
+      { "matcher": "Bash", "hooks": [{ "type": "command", "command": "set -- kill \"${CLAUDE_PLUGIN_ROOT}/hooks/on-bash.sh\"; eval '[ ! -r \"$2\" ] || . \"$2\"; exit'; exit 0", "timeout": 10 }] },
+      { "matcher": "Bash", "hooks": [{ "type": "command", "command": "set -- checkout \"${CLAUDE_PLUGIN_ROOT}/hooks/on-bash.sh\"; eval '[ ! -r \"$2\" ] || . \"$2\"; exit'; exit 0", "timeout": 10 }] }
     ],
     "PostToolUse": [
-      { "hooks": [{ "type": "command", "command": "exec sh -c '[ ! -r \"$0\" ] || . \"$0\"' \"${CLAUDE_PLUGIN_ROOT}/hooks/on-agent-tool.sh\" end; exit 0", "timeout": 10 }] },
+      { "hooks": [{ "type": "command", "command": "set -- end \"${CLAUDE_PLUGIN_ROOT}/hooks/on-agent-tool.sh\"; eval '[ ! -r \"$2\" ] || . \"$2\"; exit'; exit 0", "timeout": 10 }] },
       { "matcher": "AskUserQuestion|mcp__.*__wrap_up", "hooks": [{ "type": "command", "command": "exec node \"${CLAUDE_PLUGIN_ROOT}/hooks/session-guard.js\"; exit 0", "timeout": 10 }] },
       { "matcher": "Agent|Task|SendMessage|TaskStop|SubagentHandback", "hooks": [{ "type": "command", "command": "exec node \"${CLAUDE_PLUGIN_ROOT}/hooks/record-agent.js\"; exit 0", "timeout": 10 }] },
-      { "matcher": "Bash", "hooks": [{ "type": "command", "command": "exec sh -c '[ ! -r \"$0\" ] || . \"$0\"' \"${CLAUDE_PLUGIN_ROOT}/hooks/on-bash.sh\" background; exit 0", "timeout": 10 }] },
-      { "matcher": "Edit|Write|NotebookEdit", "hooks": [{ "type": "command", "command": "exec sh -c '[ ! -r \"$0\" ] || . \"$0\"' \"${CLAUDE_PLUGIN_ROOT}/hooks/on-edit.sh\"; exit 0", "timeout": 10 }] },
+      { "matcher": "Bash", "hooks": [{ "type": "command", "command": "set -- background \"${CLAUDE_PLUGIN_ROOT}/hooks/on-bash.sh\"; eval '[ ! -r \"$2\" ] || . \"$2\"; exit'; exit 0", "timeout": 10 }] },
+      { "matcher": "Edit|Write|NotebookEdit", "hooks": [{ "type": "command", "command": "set -- edit \"${CLAUDE_PLUGIN_ROOT}/hooks/on-edit.sh\"; eval '[ ! -r \"$2\" ] || . \"$2\"; exit'; exit 0", "timeout": 10 }] },
       { "matcher": "Monitor", "hooks": [{ "type": "command", "command": "exec node \"${CLAUDE_PLUGIN_ROOT}/hooks/session-guard.js\"; exit 0", "timeout": 10 }] }
     ],
     "PostToolUseFailure": [
-      { "hooks": [{ "type": "command", "command": "exec sh -c '[ ! -r \"$0\" ] || . \"$0\"' \"${CLAUDE_PLUGIN_ROOT}/hooks/on-agent-tool.sh\" fail; exit 0", "timeout": 10 }] },
+      { "hooks": [{ "type": "command", "command": "set -- fail \"${CLAUDE_PLUGIN_ROOT}/hooks/on-agent-tool.sh\"; eval '[ ! -r \"$2\" ] || . \"$2\"; exit'; exit 0", "timeout": 10 }] },
       { "matcher": "Agent|Task", "hooks": [{ "type": "command", "command": "exec node \"${CLAUDE_PLUGIN_ROOT}/hooks/record-agent.js\"; exit 0", "timeout": 10 }] }
     ],
     "SubagentStart": [
