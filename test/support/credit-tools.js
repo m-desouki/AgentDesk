@@ -68,7 +68,7 @@ const makeTools = (dir) => {
     calls: (name) => { let text = ''; try { text = fs.readFileSync(at('calls.jsonl'), 'utf8'); } catch { /* none yet */ } return text.split('\n').filter(Boolean).map((line) => JSON.parse(line)).filter((call) => !name || call.me === name); },
     items: () => itemFiles().map((file) => fs.readFileSync(file, 'utf8')),
     dropItems: () => { for (const file of itemFiles()) fs.rmSync(file); },
-    asked: () => tools.calls().filter(({ me, input }) => me === 'osascript' && !input.includes('with hidden answer') && !input.includes('buttons {"OK"}')).map(({ input }) => /display dialog "((?:\\.|[^"])*)"/.exec(input)[1]),
+    asked: () => tools.calls().filter(({ me, input }) => me === 'osascript' && !input.includes('with hidden answer') && !input.includes('buttons {"OK"}')).map(({ input }) => /display dialog "((?:\\.|[^"\\])*)"/.exec(input)[1]),
   };
   return tools;
 };
