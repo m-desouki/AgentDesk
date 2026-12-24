@@ -2429,7 +2429,7 @@ const loadSavedPage = () => {
   return saved && typeof saved.html === 'string' ? { key: '', version: String(saved.version || ''), html: saved.html } : null;
 };
 const mainPage = () => {
-  const pageFile = path.join(__dirname, process.env.MONITOR_INDEX || 'index.html');
+  const pageFile = path.resolve(__dirname, process.env.MONITOR_INDEX || 'index.html');
   const stats = [pageFile, I18N_FILE].map((f) => fs.statSync(f));
   const key = stats.map((st) => `${st.mtimeMs}:${st.size}`).join('|');
   if (goodPage && goodPage.key === key) return goodPage;

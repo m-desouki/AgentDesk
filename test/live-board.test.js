@@ -171,5 +171,5 @@ test('watch --once: waits with a live heartbeat (no "watcher NOT running" warnin
   // past the grace after that exit, the guard asks for it again
   const record = readJson(heartbeatFile(project));
   fs.writeFileSync(heartbeatFile(project), JSON.stringify({ ...record, exitedAt: new Date(Date.now() - 3 * 60000).toISOString() }));
-  assert.match(guardSays(project), /NOT running.*cli\/agentdesk\.js" watch --once/s, 'once the grace is over, the guard asks for it again');
+  assert.match(guardSays(project), /NOT running.*cli[\\/]+agentdesk\.js" watch --once/s, 'once the grace is over, the guard asks for it again');
 });

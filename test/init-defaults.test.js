@@ -25,7 +25,8 @@ const listen = async (t, port) => {
 };
 
 test('init with no values takes the folder name and a free port from 6400, and says both', (t) => {
-  const root = folder(t, 'My "quoted" app');
+  // no folder has a quote in its name on Windows
+  const root = folder(t, process.platform === 'win32' ? 'My quoted app' : 'My "quoted" app');
   const out = init(root);
   assert.equal(out.status, 0, out.stderr);
   const { name, port } = config(root);

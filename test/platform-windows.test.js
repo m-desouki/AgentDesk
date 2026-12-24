@@ -110,7 +110,8 @@ test('the programs: full path in the system folder, no shell, no window, a time 
   windows.toolProblem('git', { run: (...args) => { calls.push(['run', ...args]); return { status: 0, stdout: 'git version 2' }; } });
   assert.equal(calls.length, 6);
   for (const [, program, args, options] of calls) {
-    if (program !== 'git') assert.match(program, /^[A-Za-z]:\\.+\\System32\\(?:WindowsPowerShell\\v1\.0\\powershell|netstat)\.exe$/i);
+    if (/(?:^|\\)git(?:\.exe)?$/i.test(program)) assert.equal(path.win32.isAbsolute(program), process.platform === 'win32', 'git by its full path where it is started');
+    else assert.match(program, /^[A-Za-z]:\\.+\\System32\\(?:WindowsPowerShell\\v1\.0\\powershell|netstat)\.exe$/i);
     assert.deepEqual([options.windowsHide, options.shell, options.timeout > 0, Array.isArray(args)], [true, undefined, true, true], program);
   }
   const [, , [...powershellArgs]] = calls[0];

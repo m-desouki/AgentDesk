@@ -153,14 +153,17 @@ const askedModelOf = (input) => (String(input.subagent_type || '') === FORK_TYPE
 // full path, or a file inside it). The folder need not exist yet: a brief often tells the agent to create it. Only folder
 // names are kept. The server uses them to fold such a worktree into its agent's row; without them a worktree whose name
 // holds no task id showed as a second, model-less "working" row next to the agent that was editing it.
-const PATH_IN_TEXT = /(?<![\w.~@+\/-])[\w.~@+\/-]*\/[\w.~@+\/-]+/g;
+// On Windows a path also has \ and a drive, and Git Bash writes C:\x as /c/x.
+const IS_WINDOWS = path.sep === '\\';
+const PATH_IN_TEXT = IS_WINDOWS ? /(?<![\w.~@+\/\\-])(?:[a-z]:)?[\w.~@+\/\\-]*[\/\\][\w.~@+\/\\-]+/gi : /(?<![\w.~@+\/-])[\w.~@+\/-]*\/[\w.~@+\/-]+/g;
+const withDrive = (token) => (IS_WINDOWS ? token.replace(/^\/([a-z])\//i, '$1:/') : token);
 const MAX_WORKTREES = 8;
 const worktreesNamedIn = (config, event, ...texts) => {
   const names = new Set();
   const bases = [...new Set([config.root, config.repo, event.cwd].filter(Boolean))];
   for (const text of texts) {
     for (const found of String(text || '').match(PATH_IN_TEXT) || []) {
-      const token = found.replace(/(?<![.\/])[.\/]+$/, '');
+      const token = withDrive(found.replace(/(?<![.\/])[.\/]+$/, ''));
       for (const base of bases) {
         const inside = path.relative(config.worktreesDir, path.resolve(base, token));
         if (!inside || inside.startsWith('..') || path.isAbsolute(inside)) continue;

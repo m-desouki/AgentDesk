@@ -7,6 +7,7 @@ const { CLI_FILE, makeProject, projectEnv, runScript } = require('./helpers');
 const { spawnSync } = require('child_process');
 const { unknownKeys, unknownKeysLine, KNOWN } = require('../plugin/monitor/lib/config-keys');
 const { loadConfig } = require('../plugin/monitor/lib/config');
+const { cliCommand } = require('../plugin/monitor/lib/cli-command'); // quoted for the shell: a \\ of a Windows path is written twice
 
 test('a key nobody knows is named with the nearest known one, also inside a section', () => {
   const near = (raw) => unknownKeys(raw).map(({ key, near: word }) => [key, word]);
@@ -52,7 +53,7 @@ test('the command line: a version, help that succeeds, and a word it does not kn
   for (const args of [[], ['help'], ['--help'], ['-h']]) { const out = run(...args); assert.equal(out.status, 0); assert.match(out.stdout, /^usage: node /); }
   const typo = run('staus');
   assert.deepEqual([typo.status, typo.stdout], [2, '']);
-  assert.equal(typo.stderr, `agentdesk: unknown command "staus", did you mean "status"?\nnode "${CLI_FILE}" help prints the list\n`);
+  assert.equal(typo.stderr, `agentdesk: unknown command "staus", did you mean "status"?\n${cliCommand('help')} prints the list\n`);
   assert.match(run('toString').stderr, /^agentdesk: unknown command "toString"\n/);
 });
 
@@ -62,8 +63,8 @@ test('a usage line shows the command a user can run, not the script behind it', 
   for (const [command, args] of Object.entries(bad)) {
     const { status, stderr } = spawnSync(process.execPath, [CLI_FILE, command, ...args], { cwd: project.root, encoding: 'utf8', env: projectEnv(project) });
     assert.equal(status, 2, command);
-    assert.ok(stderr.includes(`usage: node "${CLI_FILE}" ${command}`), stderr);
-    assert.doesNotMatch(stderr.replaceAll(CLI_FILE, ''), /\b[\w-]+\.js\b/, command);
+    assert.ok(stderr.includes(`usage: ${cliCommand(command)}`), stderr);
+    assert.doesNotMatch(stderr.replaceAll(cliCommand(), ''), /\b[\w-]+\.js\b/, command);
   }
 });
 

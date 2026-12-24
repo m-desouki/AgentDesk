@@ -9,6 +9,7 @@ const { makeProject, tmpDir } = require('./helpers');
 const rules = require('../plugin/monitor/lib/janitor-rules');
 const claims = require('../plugin/monitor/lib/janitor-claims');
 const { redact } = require('../plugin/monitor/lib/redact');
+const { LSTART_WIDTH } = require('../plugin/monitor/lib/platform');
 
 const ROOT = rules.PROJECT_ROOT;
 const MAIN = rules.MAIN_APP;
@@ -115,12 +116,13 @@ test('H2 registry: a simulator claimed before booting is pinned to the first boo
 });
 
 test('H2 registry: a gate notes the browsers in its own process tree, and nobody else\'s', () => {
+  const row = (pid, ppid, time, command) => `  ${pid}   ${ppid} ${`Thu Nov 19 ${time} 2026`.padEnd(LSTART_WIDTH)} ${command}`; // the start is wider on Windows
   const ps = [
-    '  100     1 Thu Nov 19 10:00:00 2026 node monitor/verify.js MAIN',
-    '  101   100 Thu Nov 19 10:00:01 2026 npm run verify',
-    '  102   101 Thu Nov 19 10:00:02 2026 node --test test/a.test.js',
-    `  103   102 Thu Nov 19 10:00:03 2026 ${HEADLESS}`,
-    `  200     1 Thu Nov 19 09:00:00 2026 ${HEADLESS}`,
+    row(100, 1, '10:00:00', 'node monitor/verify.js MAIN'),
+    row(101, 100, '10:00:01', 'npm run verify'),
+    row(102, 101, '10:00:02', 'node --test test/a.test.js'),
+    row(103, 102, '10:00:03', HEADLESS),
+    row(200, 1, '09:00:00', HEADLESS),
   ].join('\n');
   assert.deepEqual(claims.claimableDescendants(ps, 101, { classify: rules.classify, kinds: ['chrome', 'emulator'] }), [{ pid: 103, start: 'Thu Nov 19 10:00:03 2026', kind: 'chrome' }]);
   assert.deepEqual(claims.claimableDescendants(ps, 101, { classify: rules.classify, kinds: [] }), []);
@@ -154,7 +156,8 @@ test('without janitor.mainCheckoutGateOnly a dev server in the main checkout is 
   assert.deepEqual(actions, { 5301: 'KEEP', 5302: 'KEEP', 5303: 'ASK', 5304: 'KEEP' });
   // with the flag (as the fixture project sets it) the old rule stands: a leftover there is closed at any age
   assert.equal(rules.MAIN_GATE_ONLY, true);
-  assert.equal(run([dev({ pid: 5305, ppid: 1, etimeSec: 5 })], { cwds: { 5305: MAIN } })[0].action, 'CLOSE');
+  // (Windows does not tell in which folder a program runs, so none is known to be the project's there, and none is closed)
+  assert.equal(run([dev({ pid: 5305, ppid: 1, etimeSec: 5 })], { cwds: { 5305: MAIN } })[0].action, process.platform === 'win32' ? 'PROTECTED' : 'CLOSE');
 });
 
 test('fixture and launcher scripts come from the project config', () => {

@@ -23,6 +23,8 @@ const windowsDisk = (t, { at = '' } = {}) => {
   const lists = new Map(); // real path -> { owner, allow: [SID], inherits }
   if (at && fs.existsSync(listFile)) for (const [file, list] of JSON.parse(fs.readFileSync(listFile, 'utf8'))) lists.set(file, list);
   const keepLists = () => { if (at) fs.writeFileSync(listFile, JSON.stringify([...lists])); };
+  const changes = new Map(); // real path -> how often its list was changed: on Windows that moves ctime, whatever system this runs on
+  let changeCount = 0n;
   const programs = [];
   const state = { looksWork: true, icaclsWorks: true };
 
@@ -56,6 +58,7 @@ const windowsDisk = (t, { at = '' } = {}) => {
   };
   const withMode = (read) => (...args) => {
     const stat = read(...args);
+    if (stat && typeof stat.ctimeNs === 'bigint' && typeof args[0] !== 'number') stat.ctimeNs += changes.get(real(args[0])) || 0n;
     if (stat) stat.mode = typeof stat.mode === 'bigint' ? stat.mode | 0o666n : stat.mode | 0o666;
     return stat;
   };
@@ -84,7 +87,7 @@ const windowsDisk = (t, { at = '' } = {}) => {
     const above = path.dirname(file).startsWith(base) && path.dirname(file) !== base ? listOf(path.dirname(file)) : { allow: [ME, EVERYONE] };
     return { owner: ME, allow: above.allow };
   };
-  const setList = (file, list) => { lists.set(file, list); keepLists(); const { mode } = fs.statSync(file); fs.chmodSync(file, mode ^ 0o010); fs.chmodSync(file, mode); };
+  const setList = (file, list) => { lists.set(file, list); keepLists(); changes.set(file, changeCount += 1n); };
   const answers = {
     'whoami.exe': () => `"pc\\someone","${ME}"\r\n`,
     'icacls.exe': ([name, ...args]) => {

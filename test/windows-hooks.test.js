@@ -7,6 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const { pathToFileURL } = require('url');
 const { spawnSync } = require('child_process');
+const { cliCommand } = require('../plugin/monitor/lib/cli-command');
 const { MONITOR_DIR, PLUGIN_DIR, git, makeProject, projectEnv, readJson, tmpDir } = require('./helpers');
 
 const HOOKS = path.join(PLUGIN_DIR, 'hooks');
@@ -134,10 +135,13 @@ test('as on Windows: an agent gets its row, its task, its model and its trail, a
   const state = path.join(project, '.monitor', 'state');
   const rows = () => Object.values(readJson(path.join(state, 'agents.json'), {}) || {}).map(({ agentId, task, model = '', status }) => ({ agentId, task, model, status }));
   const trail = path.join(state, 'run', 'agents', `${ID}.log`);
+  // each way to write a worktree of the project, then a folder of another one
+  const PLACES = 'Work in C:\\work\\project\\worktrees\\one. Edit `worktrees\\two\\README.md`, "c:/Work/Project/worktrees/three" and /c/work/project/worktrees/four/x, not C:\\work\\other\\worktrees\\five or https://example.invalid/worktrees/six.';
   const everything = { all: true, more: { cwd: 'C:\\work\\project\\src\\deep', model: 'claude-sonnet-5-6' } };
-  run('PreToolUse', 'Agent', { ...everything, agent: '', input: { description: 'TASK-1 the total', prompt: 'Go', subagent_type: 'general-purpose' }, more: { ...everything.more, tool_use_id: 'toolu_1' } });
+  run('PreToolUse', 'Agent', { ...everything, agent: '', input: { description: 'TASK-1 the total', prompt: PLACES, subagent_type: 'general-purpose' }, more: { ...everything.more, tool_use_id: 'toolu_1' } });
   run('SubagentStart', '', { ...everything, more: { ...everything.more, agent_type: 'general-purpose' } });
   assert.deepEqual(rows(), [{ agentId: ID, task: 'TASK-1', model: '', status: 'working' }]);
+  assert.deepEqual(Object.values(readJson(path.join(state, 'agents.json')))[0].worktrees, ['one', 'two', 'three', 'four']);
   assert.equal(fs.readFileSync(trail, 'utf8'), '');
   run('PreToolUse', 'Read', everything);
   run('PostToolUse', 'Read', everything);
@@ -213,6 +217,14 @@ test('Git Bash: an agent gets its row and its trail, also from a linked worktree
 test('Git Bash: the start of a session says that the guards are off', ONLY_WINDOWS, (t) => {
   const [{ stdout }] = send(windowsProject(t), { hook_event_name: 'SessionStart', source: 'startup' });
   assert.ok(JSON.parse(stdout).hookSpecificOutput.additionalContext.includes(OFF));
+});
+
+test('the command that the texts name runs as it is copied, in Git Bash and in PowerShell', ONLY_WINDOWS, () => {
+  const { version } = readJson(path.join(PLUGIN_DIR, '.claude-plugin', 'plugin.json'));
+  for (const [program, ...args] of [[gitBash, '-s'], ['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', '-']]) {
+    const { stdout, stderr } = spawnSync(program, args, { encoding: 'utf8', timeout: 60000, windowsHide: true, input: `${cliCommand('--version')}\n` });
+    assert.equal(stdout.trim(), version, `${program}: ${stderr}`);
+  }
 });
 
 test('PowerShell, as without Git Bash: every hook ends with 0 and prints nothing', ONLY_WINDOWS, (t) => {

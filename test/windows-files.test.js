@@ -135,9 +135,9 @@ test('a link put there between the look and the opening is seen before anything 
   const { O_WRONLY, O_CREAT, O_TRUNC } = fs.constants;
   assert.throws(() => openNoFollow('C:\\s\\log.txt', O_WRONLY | O_CREAT | O_TRUNC, 0o600), { code: 'ELOOP' });
   assert.equal(disk.read('D:\\victim.txt'), 'whole');
-  // replaced by a plain file in between, as every atomic write does: opened again
+  // another plain file has the name in between: opened again. The first one is moved away, because Windows does not replace a file that is open.
   let times = 0;
-  disk.fs.openSync = (...args) => { const fd = openSync(...args); if (times++ === 0) { disk.write('C:\\s\\next', 'new'); disk.fs.renameSync('C:\\s\\next', 'C:\\s\\plain.txt'); } return fd; };
+  disk.fs.openSync = (...args) => { const fd = openSync(...args); if (times++ === 0) { disk.fs.renameSync('C:\\s\\plain.txt', 'C:\\s\\before.txt'); disk.write('C:\\s\\plain.txt', 'new'); } return fd; };
   disk.write('C:\\s\\plain.txt', 'old');
   const fd = openNoFollow('C:\\s\\plain.txt', fs.constants.O_RDONLY);
   assert.equal(fs.readFileSync(fd, 'utf8'), 'new');
