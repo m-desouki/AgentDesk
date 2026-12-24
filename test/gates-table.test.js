@@ -1,5 +1,6 @@
 // The Gates table at every width of the window: from 1000 px on the page has two columns, and the table is narrower at 1000 px than at
-// 999. No cell may leave the panel or run into the next one.
+// 999. No cell may leave the panel or run into the next one, with the font of this system and with a clearly wider one: the Arabic font
+// of a Linux system draws the same words up to a third wider than a Mac's.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -20,6 +21,18 @@ const CUT = `(() => {
   }
   return found;
 })()`;
+// The same table in a wider font, equally wide on every system: the header's letters are scaled until its longest label measures WIDE px
+// (about 66 px on a Mac, 80 to 89 px in wide Arabic fonts), the rows' words with them.
+const WIDE = 92;
+const WIDER = `(() => {
+  const label = document.querySelector('.ox-gates .ox-th > :nth-child(5)'), range = document.createRange();
+  range.selectNodeContents(label);
+  const scale = ${WIDE} / range.getBoundingClientRect().width, style = document.createElement('style');
+  const px = (selector) => parseFloat(getComputedStyle(document.querySelector(selector)).fontSize) * scale;
+  style.textContent = '.ox-gates .ox-th { font-size: ' + px('.ox-gates .ox-th') + 'px !important; } .ox-gates .ox-tr .lane { font-size: ' + px('.ox-gates .ox-tr .lane') + 'px !important; }';
+  document.head.append(style);
+  return range.getBoundingClientRect().width;
+})()`;
 
 for (const language of ['en', 'ar']) {
   test(`the Gates table is whole at every width, time column too (${language})`, { skip: SKIP, timeout: 120000 }, async (t) => {
@@ -31,8 +44,15 @@ for (const language of ['en', 'ar']) {
     fs.writeFileSync(path.join(project.stateDir, 'checks.json'), JSON.stringify({ 'TASK-142': { task: 'TASK-142', lane: 'full', result: 'passed', exitCode: 0, commit: 'bc5abe6a', seconds: 1292, startedAt: at(30), finishedAt: at(8), log } }));
     await load();
     await eventually("document.querySelector('.ox-gates .gcounts .p')?.textContent === '2391'", 'the gate with its counts');
-    const cut = {};
-    for (const width of WIDTHS) { await size(width, 900); const cells = await run(CUT); if (cells.length) cut[width] = cells; }
-    assert.deepEqual(cut, {});
+    const cutCells = async () => {
+      const cut = {};
+      for (const width of WIDTHS) { await size(width, 900); const cells = await run(CUT); if (cells.length) cut[width] = cells; }
+      return cut;
+    };
+    assert.deepEqual(await cutCells(), {}, 'the font of this system');
+    await size(1000, 900);
+    const wide = await run(WIDER);
+    assert.ok(Math.abs(wide - WIDE) < 1.5, `the longest label is ${wide} px wide`);
+    assert.deepEqual(await cutCells(), {}, 'a wider font');
   });
 }

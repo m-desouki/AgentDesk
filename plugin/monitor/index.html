@@ -824,7 +824,13 @@
   .ox-end .agoc, .ox-end .num { font-size: 12px; }
 
   /* Gates. */
-  .ox-gates .ox-th, .ox-gates .ox-tr { grid-template-columns: 14px 68px 52px minmax(92px, 1fr) minmax(96px, 1.1fr) 40px; }
+  /* One grid for the whole table, its rows are subgrids: a column is as wide as its widest cell needs, whatever font the system has (Arabic is up to
+     a third wider on Linux than on a Mac). The gate's name gives way first, and is cut with "…".
+     The outer columns include the row's own padding. */
+  .ox-gates { display: grid; column-gap: 10px; grid-template-columns: 24px minmax(76px, 104px) minmax(52px, max-content) minmax(max-content, 1fr) minmax(max-content, 1.1fr) 50px; }
+  .ox-gates .ox-th, .ox-gates .ox-tr { grid-column: 1 / -1; grid-template-columns: subgrid; }
+  .ox-gates .ox-th > :nth-child(5) { min-width: 92px; }
+  .ox-gates .ox-under { contain: inline-size; } /* the long line under a row does not widen the columns */
   .ox-gates .ox-tr { min-height: 28px; }
   .ox-gates .lane .lt { position: static; width: auto; height: auto; margin: 0; clip-path: none; }
   .gcounts { gap: 8px; font-size: 12px; }
@@ -891,7 +897,8 @@
     .ox-pct { font-size: 14px; }
     .ox-c-id, .ox-c-commit { display: block; }
     .ox-ops .ox-id { display: none; }
-    .ox-gates .ox-th, .ox-gates .ox-tr { grid-template-columns: 14px 84px 56px 76px minmax(120px, 1fr) minmax(140px, 1.2fr) 60px; }
+    .ox-gates { grid-template-columns: 24px minmax(76px, 110px) minmax(56px, max-content) 76px minmax(max-content, 1fr) minmax(max-content, 1.2fr) 70px; }
+    .ox-gates .ox-th > :nth-child(5) { min-width: 72px; }
     .hc { padding-inline: 14px; }
   }
 
@@ -927,7 +934,9 @@
     .ox-ops .ox-th, .ox-ops .ox-tr { grid-template-columns: 14px minmax(0, 1fr) 112px 40px 48px; column-gap: 8px; }
     .mlegend { gap: 8px; } .mlegend .mn { display: none; }
     .ox-el .u { display: none; }
-    .ox-gates .ox-th, .ox-gates .ox-tr { grid-template-columns: 14px 64px 26px minmax(80px, 1fr) minmax(40px, .7fr) 38px; column-gap: 8px; }
+    .ox-gates { grid-template-columns: 24px minmax(64px, 96px) minmax(26px, max-content) minmax(max-content, 1fr) minmax(44px, max-content) 50px; }
+    .ox-gates, .ox-gates .ox-th, .ox-gates .ox-tr { column-gap: 8px; }
+    .ox-gates .ox-th > :nth-child(5) { min-width: 70px; }
     .ox-gates .lane .lt, .ox-dur .ox-meter, .ox-gates .ox-th .long { display: none; }
     .ox-gates .ox-th .short { display: inline; }
     .ox-cost .ox-th > :nth-child(4), .ox-cost .ox-tr > :nth-child(4) { display: none; }
@@ -1070,8 +1079,6 @@
   .stalebar[hidden] { display: none; }
   .stalebar svg { width: 16px; height: 16px; flex: none; }
   .ox-gates .strong { white-space: nowrap; }
-  .ox-gates .ox-th, .ox-gates .ox-tr { grid-template-columns: 14px 104px 52px minmax(92px, 1fr) minmax(96px, 1.1fr) 40px; }
-  @media (min-width: 1000px) { .ox-gates .ox-th, .ox-gates .ox-tr { grid-template-columns: 14px 110px 56px 76px minmax(72px, 1fr) minmax(88px, 1.2fr) 60px; } }
   .hc .kt.tw { white-space: normal; line-height: 1.2; text-align: start; }
   .hc { height: auto !important; min-height: 44px; }
   @media (max-width: 480px) {
@@ -1086,7 +1093,6 @@
     .ox-ops .ox-tr > .ox-st { grid-area: st; align-self: start; margin-top: 5px; }
     .ox-ops .ox-tr > .ox-t { grid-area: t; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.45; font-size: 13.5px; }
     .ox-ops .ox-tr > .ox-stage { grid-area: stage; } .ox-ops .ox-tr > .ox-who { grid-area: who; } .ox-ops .ox-tr > .ox-end { grid-area: end; }
-    .ox-gates .ox-th, .ox-gates .ox-tr { grid-template-columns: 14px 96px 26px minmax(70px, 1fr) 44px 40px !important; }
     .ox-gates .ox-under { white-space: normal !important; overflow: visible !important; text-overflow: clip !important; }
     .waitzone .sub { display: block !important; -webkit-line-clamp: unset !important; white-space: normal !important; overflow: visible !important; max-height: none !important; }
     .rem-list .row.rem-r { min-height: 52px; }
