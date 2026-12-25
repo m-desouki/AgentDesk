@@ -303,6 +303,7 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
   const sidesNow = async (record) => lastStarts({ workers: await readWorkers(), runs: record });
   const state = async () => {
     const { runs: record, tried: _tried, ...sums } = spend.readCredit(root, env);
+    const results = waitingRuns().length; // now, together with the sums: a run may end during the waits below
     const earlier = earlierRuns(record);
     const left = new Map(leftRuns().map((run) => [run.id, run]));
     const noted = new Map(record.map((run) => [run.id, run]));
@@ -313,7 +314,7 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
     return {
       ...sums, sources: sourcesOffered(isPlanLimitTrusted), shares: SHARES, lastStarts: countOf(await sidesNow(record)), isTurn: !found || found.due > 0 || !found.fit.length,
       service: serviceNow(), limits: spend.LIMITS, minReserveUsd: found?.least ?? reserveOf('sonnet'), isReady: Boolean(yes) && sums.enabled && !sums.stopped, isPaused: isPaused(),
-      results: waitingRuns().length, maxResults: MAX_RESULTS, fitting: found && yes ? found.fit.length : null, unlabelled: found && yes ? found.unlabelled : 0,
+      results, maxResults: MAX_RESULTS, fitting: found && yes ? found.fit.length : null, unlabelled: found && yes ? found.unlabelled : 0,
       tooDear: yes && found ? found.tooDear.length : 0,
       key: { ...key, refused, isOrgWide: refused && asked.outcome === 'org-key' }, waiting: waiting ? { command: cliCommand(`credit-key add ${waiting.id}`), usd: waiting.capUsd } : null,
       claude: sums.enabled ? hasClaude() : null, runs: shown,
