@@ -42,6 +42,10 @@
 //   note(root, id, { base, tip, fate, files }, env)   what became known of a run later. Writes only what is new
 //   settleLost(root, env, now, isMine)   the reservations no run is behind any more are counted in full, because nobody knows what those runs
 //                            cost: their server is gone, it is this one and isMine(id) says no, or they are older than a run can be
+//   keepOwn(root, onForeign, env)   for the credit host (credit-host.js), the only rightful writer while it lives. From here on this process knows the state
+//                            of the file after each write of its own, and what another program did to it (a touch is enough) makes the record
+//                            unusable here for good and calls onForeign once. Gives check(), for between two reads. The time a file last
+//                            changed cannot be set back by the account, and another file in its place has another number, so nobody can put it back
 //   SpendError               .code: 'off' | 'stopped' | 'tried' | 'cap' | 'ceiling' | 'chain' (it follows no run that it could follow) | 'unusable'
 //
 // Every figure is OUR ESTIMATE (tokens x list price). The bill is in Console, and so is the only limit that Anthropic enforces: the
@@ -123,9 +127,26 @@ const firstOf = ({ since, runs, months }) => (typeof since === 'string' && !Numb
 const isWholeBuild = (run) => kindOf(run) === 'build' && !WAITS.includes(run.outcome);
 const addCosts = (runs, costs = { runs: 0, usd: 0 }) => runs.filter(hasKnownCost).reduce((sum, run) => ({ runs: sum.runs + (isWholeBuild(run) ? 1 : 0), usd: cents(sum.usd + run.spentUsd) }), costs);
 
+let own = null; // { file, mark, isForeign, onForeign }
+const stateOf = ({ dev, ino, ctimeNs, size }) => [dev, ino, ctimeNs, size].join(' ');
+const refuseForeign = () => {
+  let now = 'none';
+  try { now = stateOf(fs.lstatSync(own.file, { bigint: true })); } catch { /* it is gone, or hidden */ }
+  if (now !== own.mark && !own.isForeign) { own.isForeign = true; own.onForeign(); }
+  if (own.isForeign) throw new SpendError('unusable', 'another program changed it');
+};
+// Right after our write: what is there now has to be what we wrote, or somebody was faster.
+const markOwn = (text) => {
+  const fd = fs.openSync(own.file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
+  try { const mark = stateOf(fs.fstatSync(fd, { bigint: true })); own.mark = fs.readFileSync(fd, 'utf8') === text ? mark : 'none of ours'; } finally { fs.closeSync(fd); }
+  refuseForeign();
+};
+const isKeptHere = (file) => own?.file === file && own.mark !== '';
+
 const load = (root, env) => {
   const file = creditFile(root, env);
   const found = readOwn(file);
+  if (isKeptHere(file)) refuseForeign(); // after the read: the same now as after our write, so the same in between
   if (!found) {
     // readOwn takes a file that a sandbox hides for no file; a hidden record must not read as "nothing spent"
     try { fs.lstatSync(file); } catch (e) { if (e.code !== 'ENOENT' && e.code !== 'ENOTDIR') throw new SpendError('unusable', 'it cannot be seen from here'); }
@@ -153,7 +174,8 @@ const store = (root, env, record, now) => {
   const isKept = ([key], index) => index < KEPT_MONTHS || key === month;
   const kept = Object.fromEntries(newestFirst.filter(isKept));
   const older = cents(newestFirst.filter((entry, index) => !isKept(entry, index)).reduce((sum, [, usd]) => sum + usd, record.older));
-  writeOwn(creditFile(root, env), { project: realPath(root), enabled: record.enabled, capUsd: record.capUsd, source: record.source, ofTen: record.ofTen, atOnce: record.isAtOnceBroken ? null : record.atOnce, stopped: record.stopped, failures: record.failures, empties: record.empties, tried: record.tried.slice(-KEPT_TRIED), runs: runs.filter((run, index) => !isOld(run, index)), months: kept, older, costs: record.costs, since: record.since || firstOf({ runs, months: kept }) });
+  const text = writeOwn(creditFile(root, env), { project: realPath(root), enabled: record.enabled, capUsd: record.capUsd, source: record.source, ofTen: record.ofTen, atOnce: record.isAtOnceBroken ? null : record.atOnce, stopped: record.stopped, failures: record.failures, empties: record.empties, tried: record.tried.slice(-KEPT_TRIED), runs: runs.filter((run, index) => !isOld(run, index)), months: kept, older, costs: record.costs, since: record.since || firstOf({ runs, months: kept }) });
+  if (own?.file === creditFile(root, env)) markOwn(text);
 };
 const sumsOf = (record, now) => {
   const month = monthOf(now);
@@ -177,6 +199,12 @@ const change = (root, env, now, work) => {
     const next = work(record);
     if (next) store(root, env, next, now);
   }, { what: file });
+};
+
+const keepOwn = (root, onForeign, env = process.env) => {
+  own = { file: creditFile(root, env), mark: '', isForeign: false, onForeign };
+  try { change(root, env, Date.now(), (record) => record); } catch (e) { own = null; throw e; }
+  return { check: () => { try { refuseForeign(); return true; } catch { return false; } } };
 };
 
 const readCredit = (root, env = process.env, now = Date.now()) => {
@@ -260,4 +288,4 @@ const settleLost = (root, env = process.env, now = Date.now(), isMine = () => fa
   change(root, env, now, (record) => ({ ...record, runs: record.runs.map((run) => (isLost(run) ? { ...run, spentUsd: run.reserveUsd, basis: 'lost', outcome: 'lost' } : run)) }));
 };
 
-module.exports = { DEFAULTS, MAX_FIXES, MAX_AT_ONCE, isAtOnce, LIMITS, isLimit, STOP_REASONS, MAX_TASK_ID, SpendError, projectIdOf, realPath, creditFile, readCredit, changeCredit, reserve, settle, closeTask, note, settleLost };
+module.exports = { DEFAULTS, MAX_FIXES, MAX_AT_ONCE, isAtOnce, LIMITS, isLimit, STOP_REASONS, MAX_TASK_ID, SpendError, projectIdOf, realPath, creditFile, readCredit, changeCredit, reserve, settle, closeTask, note, settleLost, keepOwn };

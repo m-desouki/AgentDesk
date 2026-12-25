@@ -127,10 +127,18 @@ module.exports = { makeTools };
 // Preloaded into a server or a command under test (NODE_OPTIONS=--require): it gets the stand-ins of $CREDIT_TOOLS instead of the system's.
 if (process.env.CREDIT_TOOLS) {
   const tools = JSON.parse(process.env.CREDIT_TOOLS);
-  const keys = require('../../plugin/monitor/lib/console-key');
+  // a test may run a copy of the plugin: then it is that copy's code that gets the stand-ins
+  const beside = require('path').join(require('path').dirname(process.argv[1] || ''), 'lib');
+  const lib = require('fs').existsSync(`${beside}/credit-client.js`) ? beside : require('path').join(__dirname, '../../plugin/monitor/lib');
+  const keys = require(`${lib}/console-key`);
   const makeKey = keys.createConsoleKey;
   keys.createConsoleKey = (options) => makeKey({ ...options, platform: tools.platform, programs: tools.programs });
-  const service = require('../../plugin/monitor/lib/credit-service');
+  // The credit host has an environment built from nothing, so what makes it one of a test is handed on here, by a server that is one already.
+  const client = require(`${lib}/credit-client`);
+  const commandOf = client.hostCommand;
+  const TEST_NAMES = ['NODE_OPTIONS', 'CREDIT_TOOLS', 'TEST_OWNER_PID', 'TEST_CPU_FILE', 'AGENTDESK_GUARD_LOG', 'AGENTDESK_KEEP_TEMP', 'AGENTDESK_NO_SYSTEM_KEY', 'GIT_CONFIG_NOSYSTEM', 'GIT_CONFIG_GLOBAL'];
+  client.hostCommand = (options, env) => { const { args, env: given } = commandOf(options, env); return { args, env: { ...given, ...Object.fromEntries(TEST_NAMES.filter((name) => process.env[name]).map((name) => [name, process.env[name]])) } }; };
+  const service = require(`${lib}/credit-service`);
   const makeService = service.createCreditService;
   service.createCreditService = (options) => {
     const made = makeService({ ...options, consoleKey: keys.createConsoleKey(options), claude: tools.claude, extraEnv: { FAKE_PLAN: tools.fakePlan }, reach: async () => tools.reach || 'yes' }); // no test looks at the real service

@@ -75,6 +75,7 @@ On a scratch project (a new folder, a free port, a Backlog.md backlog), with the
    With the monitor of a real project running, run `node <AgentDesk folder>/scripts/page-truth.js` in that project's folder: it changes nothing and lists where the page contradicts git or the backlog (exit 1; 2 when it could not look).
 
 2. Update the version in `package.json`, `plugin/.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json` (the MCP server reads it from `plugin.json`), and add the section to `CHANGELOG.md`.
+   Does the release mend a security fault in a file that `test/credit-host-files.json` lists? Then set `OLDEST_ACCEPTED` in `plugin/monitor/lib/credit-host-file.js` to its version. A credit host goes on with its old code after an update, and only this ends the older ones.
 3. `npm test`, `claude plugin validate plugin --profile directory --strict`.
 4. If the public repository is published from a clean copy, run `scripts/export-clean.sh` and check its output.
 5. After the push to `main`, wait until the tests pass on GitHub for that commit. They run after the push, so a failure is fixed in a new version, and the failed one is not released.
