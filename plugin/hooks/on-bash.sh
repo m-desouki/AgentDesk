@@ -14,7 +14,8 @@
 # It lives in a file, not inline in hooks.json, because a hook command there may only name files under the plugin root.
 #   on-bash.sh kill        PreToolUse   -> guard-kill.js
 #   on-bash.sh checkout    PreToolUse   -> guard-checkout.js
-#   on-bash.sh background  PostToolUse  -> session-guard.js
+#   on-bash.sh branch      PreToolUse   -> guard-branch.js
+#   on-bash.sh background PostToolUse  -> session-guard.js
 # A guard that could not run (no node, a file of the plugin missing, node crashed) refuses the command, but only while a gate of this
 # project runs. With no gate there is nothing to guard, and a broken install must not cost the user every kill and git command.
 event=$(cat)
@@ -118,6 +119,8 @@ guard() {
 case "$1" in
   kill) ! names_kill "$event" || guard kill guard-kill.js killGuard id names_kill ;;
   checkout) ! names_move "$event" || guard checkout guard-checkout.js checkoutGuard dir names_move ;;
+  # has nothing to do with a running gate, so without node it lets the command through (node's own exit code is never 2)
+  branch) case "$event" in *git*) printf '%s' "$event" | node "${CLAUDE_PLUGIN_ROOT}/hooks/guard-branch.js" ;; esac ;;
   background)
     case "$event" in *run_in_background*|*'"backgroundTaskId":"'*) printf '%s' "$event" | node "${CLAUDE_PLUGIN_ROOT}/hooks/session-guard.js"; exit 0 ;; esac
     # git stash is a reminder for the main session only: a subagent's event has a real "agent_id" field
