@@ -1,9 +1,10 @@
 // What waits on a click from the OWNER, and what no longer does. No dependencies.
 // The owner's click settles its card from the owner's side at once; the coordinator's later reply (picked, done, rejected) only adds status
 // text. The page has the same rule (splitWaiting in index.html); test/owner-wait.test.js keeps the two in step.
-//   FINAL_TYPES  one answer finishes the owner's part for good: a later close (done OR rejected) never brings the card back
+//   FINAL_TYPES  one answer finishes the owner's part for good: a later close (done OR rejected) never brings the card back.
+//                Except a step handed to the coordinator (delegate_step) and rejected: the step is the owner's again.
 //   OPEN_TYPES   settled while the request is open (pending/picked) and not stale; the card then leaves or changes on its own
-//   other types (to_decision, merge_task...) move a card between lists: the owner is still the one to act, so they never settle
+//   other types (to_decision...) move a card between lists: the owner is still the one to act, so they never settle
 const { timeOf } = require('./backlog-time');
 const { askedTasksOf } = require('./waiting-on');
 const FINAL_TYPES = new Set(['decide', 'user_done', 'delegate_step', 'skip_step', 'accept_suggestion', 'dismiss_suggestion']);
@@ -14,7 +15,7 @@ const isOpenFresh = (request, now, staleAfterMs) => ['pending', 'picked'].includ
 
 const settledByOwner = (request, { now = Date.now(), staleAfterMs }) => {
   if (!request) return false;
-  if (FINAL_TYPES.has(request.type) && ['done', 'rejected'].includes(request.status)) return true;
+  if (FINAL_TYPES.has(request.type) && (request.status === 'done' || (request.status === 'rejected' && request.type !== 'delegate_step'))) return true;
   return (FINAL_TYPES.has(request.type) || OPEN_TYPES.has(request.type)) && isOpenFresh(request, now, staleAfterMs);
 };
 

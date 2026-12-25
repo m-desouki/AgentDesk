@@ -226,6 +226,8 @@ test('node starts for the first event of an agent and not for the next ones', ()
   fs.mkdirSync(path.join(root, 'hooks'));
   for (const name of fs.readdirSync(path.join(PLUGIN_DIR, 'hooks')).filter((file) => file.endsWith('.sh'))) fs.copyFileSync(path.join(PLUGIN_DIR, 'hooks', name), path.join(root, 'hooks', name));
   const quiet = session(project, { root });
+  // the filters read the whole event: the name of the temporary folder must not be in it
+  Object.assign(quiet.common, { cwd: '/project', transcript_path: '/project/s1.jsonl' });
   quiet.after(A, 'Bash', { command: 'ls' }); quiet.before(A, 'Bash', { command: 'agentdesk agent --row r-00000000 --progress 2' }); quiet.after(A, 'Grep');
   quiet.before(null, 'Grep'); quiet.after(null, 'Grep');
   assert.equal(fs.readFileSync(trailOf(project, A), 'utf8').trim().split('\n').length, 4);
@@ -453,7 +455,7 @@ test('the hours a machine slept are not the agent\'s silence', () => {
   assert.deepEqual(sweep(project, { awakeSince: wokeAt }), [], 'a minute after waking');
   assert.equal(sweep(project, { awakeSince: wokeAt, now: Date.now() + 60 * 60000 }).length, 1, 'an hour later it is');
   const server = fs.readFileSync(path.join(PLUGIN_DIR, 'monitor', 'server.js'), 'utf8');
-  assert.match(server, /sweptAt - lastSweepAt > 3 \* ENDED_AGENTS_SWEEP_MS\) awakeSince = sweptAt/);
+  assert.match(server, /sweptAt - lastSweepAt > 3 \* ENDED_AGENTS_SWEEP_MS\) awakeSince = wokeAt = sweptAt/);
   assert.match(server, /closeEndedAgents\(\{ stateDir: STATE_DIR, awakeSince \}\)/);
 });
 

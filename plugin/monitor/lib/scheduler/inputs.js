@@ -5,36 +5,12 @@ const { stageFromRuns, saidWaitOf } = require('../task-stage');
 const { waitContext, startHold } = require('../remaining');
 
 const TASK_ID = /^TASK-\d+(?:\.\d+)*$/;
-// Minutes, used until the records give a median (for the expected finish, lib/eta.js).
-const DEFAULT_MINUTES = {
-  'build|haiku': 1.5, 'build|sonnet': 2.8, 'build|opus': 14.7, 'build|fable': 7.9,
-  'review|sonnet': 2.5, 'review|opus': 3.3, 'review|fable': 3.3, 'review|haiku': 1.5,
-  gateFast: 1, gateFull: 9.6, deploy: 3, merge: 0.5,
-};
 // Backlog.md writes "2026-11-20 10:00", in UTC and without saying so; every other record is a full ISO time.
 const BARE_DATE_TIME = /^(\d{4}-\d\d-\d\d)[ T](\d\d:\d\d(?::\d\d)?)$/;
 const ms = (value) => { const text = String(value || '').trim(); const bare = BARE_DATE_TIME.exec(text); return Date.parse(bare ? `${bare[1]}T${bare[2]}Z` : text) || 0; };
 const idOf = (task) => String((task && task.id) || '').toUpperCase();
 // A task's dependencies as a list: a one-value front-matter line is a string.
 const depsOf = (t) => (Array.isArray(t && t.dependencies) ? t.dependencies : String((t && t.dependencies) || '').split(',')).map((d) => String(d).trim().toUpperCase()).filter(Boolean);
-const median = (xs) => { const s = xs.slice().sort((a, b) => a - b); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
-
-// ---- durations (minutes) from the records: medians once there are 3 samples ----
-const durationsOf = ({ timing, gateRuns }) => {
-  const out = { ...DEFAULT_MINUTES };
-  const round1 = (minutes) => Math.round(minutes * 10) / 10;
-  for (const [key, v] of Object.entries((timing && timing.stage) || {})) {
-    const [role, model] = key.split('|');
-    if (!model || !v || !(v.n >= 3) || !(v.ms > 0)) continue;
-    const kind = role === 'reviewer' ? 'review' : role === 'executor' ? 'build' : '';
-    if (kind) out[`${kind}|${shortModel(model) || model}`] = round1(v.ms / 60000);
-  }
-  for (const [lane, key] of [['fast', 'gateFast'], ['full', 'gateFull']]) {
-    const seconds = ((gateRuns && gateRuns[lane]) || []).slice(-20).map((r) => Number(r.seconds)).filter((s) => s > 0);
-    if (seconds.length >= 3) out[key] = round1(median(seconds) / 60);
-  }
-  return out;
-};
 
 // ---- the step a task waits on ----
 // From the pipeline row when there is one (server.js buildPipeline: 0 build, 1 review, 2 task gate, 3 merge, 4 MAIN, 5 deploy);
@@ -138,14 +114,17 @@ const buildSnapshot = (state, extra = {}) => {
     if (action === 'deploy') { deployCovers.push(item); deployCommit = deployCommit || where.commit; continue; }
 
     // What holds it back. Only work that is already merged goes on whatever its dependencies say; a mockup holds the build only. A row the
-    // server marked as waiting on another open task (the hourglass) is held at every step.
+    // server marked as waiting on another open task (the hourglass) is held at every step listed for the task itself; the MAIN gate and
+    // the deploy, taken out above, are never held by it.
     const merged = where.step >= 4;
     const hold = startHold(task, holds);
     const waitsOn = row && TASK_ID.test(String(row.waitingOn || '')) ? row.waitingOn : '';
-    if (isCreditResult) item.blocked = { code: 'credit' };
+    // a result from the credit of a labelled task is not for review yet: it gets the holds of any other task
+    if (isCreditResult && !hasLabel(task, LABEL.needsDecision)) item.blocked = { code: 'credit' };
     else if (hold && !(merged && (hold.on || hold.code === 'status')) && !(hold.code === 'mockup' && action !== 'start-build')) item.blocked = hold;
     else if (waitsOn) item.blocked = { code: 'deps', on: [waitsOn] };
-    else if (action === 'start-build' && hasLabel(task, LABEL.needsDecision) && !task.ownerSettled) item.blocked = { code: 'owner' };
+    // the label holds until it is taken off; the owner's start click frees only the build it asked about
+    else if (hasLabel(task, LABEL.needsDecision) && !(action === 'start-build' && task.ownerSettled)) item.blocked = { code: 'owner' };
     // One failed MAIN gate marks every task its commit covers: one fix is listed, the others wait for it.
     if (item.failedStage === 'main' && !item.blocked) {
       if (mainFix) item.blocked = { code: 'deps', on: [mainFix] };
@@ -168,4 +147,4 @@ const buildSnapshot = (state, extra = {}) => {
   return { now, load: { one: Number(machine.one) || 0, cores: Number(machine.cores) || 0 }, gatesRunning, running, items };
 };
 
-module.exports = { buildSnapshot, durationsOf, DEFAULT_MINUTES };
+module.exports = { buildSnapshot };

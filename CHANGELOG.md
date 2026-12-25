@@ -2,6 +2,57 @@
 
 All notable changes. Versions follow [semantic versioning](https://semver.org): from 1.0.0 on, the names listed under [Stability](docs/REFERENCE.md#7-stability) change only with a new major version. The 0.2.x releases promised nothing.
 
+## 1.8.0 (2026-12-25)
+
+**Update: a lost connection no longer fails your work on Console credit, and the page shows at a glance what runs and what waits.** The top of the page is now one quiet line, a running task has one bar with the time left, and a task that does not run says in a word what it waits for. The limit of agents at once that you set is now enforced, and many faults are fixed, so everyone should update.
+
+To update, run `claude plugin marketplace update agentdesk`, then `claude plugin update agentdesk@agentdesk` (`claude plugin list` shows the name you have). Then restart Claude Code and run `/agentdesk:stop` and `/agentdesk:start` in the project's main folder. If `monitor.json` has a `deploy.backupPattern` without `{stamp}`, correct it or remove the key: it is now a config error. If you added the optional permission rule for the wait for your clicks, change the version in it.
+
+### A new look for Live operations
+
+- **The top of the page is one quiet line.** The six cells (agents, expected finish, gate, deploy, load, usage) and the blue line about work on your credit are gone. **Usage** stays, and beside it, only while a task runs on your credit, **Stop work on credit**. What the other cells said when it mattered is now a line that shows only then: high load, a gate or a deploy that runs, merged work that waits for a deploy, the limit of agents reached or passed, a full gate that was stopped, and work on your credit that stopped by itself, with the reason. The expected finish of everything together is gone, also from `GET /api/schedule`.
+- **A running task has one bar.** The filled part is its progress and a white mark shows where the time stands. The last column says how much time is left, such as "15 min left", or "6 min late" in amber, with the elapsed and the usual time under it.
+- **A task that does not run says in a word what it waits for**, with no bar and no percentage: a review, a fix, you, its gate, the merge, the deploy, and for a task on your Console credit also the service or its turn. New among them is **Ready for release**: the work and its review are good, and only the merge, the full gate or the deploy is left. It shows after a good review, or for a task recorded as finished whose work has not been released yet; hover over the row to see which.
+- **A task on your Console credit has an estimate of its time**, from at least 3 earlier runs on the credit, marked ≈. A time in the task's description, such as `[~30m]`, wins. Without enough runs the page says "no estimate yet".
+
+### A lost connection no longer fails a task on your credit
+
+- **A lost connection or an overloaded service no longer fails a task on Console credit.** The work waits, tries again by itself after growing pauses, and goes on from what the task had changed. Before every start the monitor looks whether there is a connection at all, so an ordinary outage starts no run and costs nothing. Nothing is spent in a pause, a lost connection counts as one whole answer unless it is certain that no request got there, the limit holds, no new yes is asked for, and the page and `monitor_status` say so.
+- The details of a task on Console credit say why it ended with an error: the status and what Claude said, short and without the key. A request that a safety check refused has its own words.
+
+### The limit of agents is held
+
+- The number of agents at once that you set on the page is now enforced: an agent the main session starts over it is refused (with parallel work turned off the limit is 1), and Claude is told who works and what to do. In doubt nothing is refused, and as long as you never set parallel work or the number, there is no limit. If you turned parallel work off before this update with the number at 2, turn it on and off once more, so that the limit of 1 holds.
+
+### Other changes
+
+- **Your changes of the work on Console credit reach Claude's session.** Turning it on or off, another limit, where work goes, how many at once, and a key added or removed each print a line, like the other settings of the page, so Claude looks at once at what now fits. Only the server writes these lines, once your yes went through; they never hold any part of the key.
+- **A `deploy.backupPattern` without `{stamp}` in `monitor.json` is now a config error**, also one that is not a text: nothing runs until you correct it or remove the key. Before, the stamp or the need for a backup was lost without a word. An empty one still means no backup.
+- The suggestions panel shows every draft of the project's backlog, also one without the `suggestion` label, and the coordinator now knows when and how to write an idea.
+- A `language` in `monitor.json` that AgentDesk does not have is now said by `init`, `start` and `status`; the page stays in English, as before.
+- A `true` or `false` written in quotes in `monitor.json` still has no effect, and `init`, `start` and `status` now say so and name the default that is used.
+- **Help** stands beside **Report a problem** at the foot of the gear's menu and opens the window on how to use the page. The window now also names questions and tasks that need a decision.
+- The list of commands (`help`) names every option of `init`, `feed`, `agent` and `janitor`.
+- The coordinator's skill says that evaluations, comparisons and small pictures are an agent's work too.
+
+### Fixed
+
+- A failed full gate stays an alert for as long as the main branch stands at that commit; before, the alert went after a day.
+- A step handed over with **Coordinator does it** comes back with the coordinator's message when the click is closed as rejected, and is closed for good when it is done; a Defer or Restore made while no watcher ran is now printed by the next one; and a click nobody picked up is listed as stale too.
+- **The janitor and your emulators and simulators.** It closes one only when the project lists its kind in `janitor.unscopedKinds`; before, an Android emulator started from the project's folder could be closed without that. One that a working agent's task uses stays open however long it runs, and so does one without a task while any gate runs. When the agent of its task did not finish, the janitor asks.
+- A `full` gate lane in `monitor.json` that gives only its time or its description keeps the built-in command; before, it was refused.
+- **The label `needs-decision` now holds a task that has begun, too.** Its next fix, review or merge, and the review of a result from your credit, wait until the label is taken off, and the task is listed as waiting on you. A task on your credit waits the same way before its review or fix there, and goes on by itself once the label is off. Before, only the start waited. Your click on Start frees the build alone, and merged work still gets its gate and its deploy.
+- Two `start` at the same moment no longer begin two janitors. When a start cannot tell whether another one is at it, it still succeeds and says that the janitor was not started.
+- The reference, the guide, the janitor page and the coordinator skill now agree with the code where they did not (gates, the janitor, Ready now, settings).
+- **Later** on a suggestion, and back, is now applied and answered at once by the monitor; one that cannot be recorded changes nothing. Any other click on a suggestion is listed as waiting for the coordinator until the coordinator closes it.
+- The coordinator now has a rule for what to do when you press **Cancel** on a task or **Dismiss** on a suggestion.
+- A gate refuses an `AGENTDESK_GATE_LOAD_MAX`, `_WAIT_S` or `_POLL_S` that is not a number of 0 or more, instead of using the default without a word; and `init`, `start` and `status` name `requiresScript` and `planCommand` when they stand in the `full` lane, where they have no effect.
+- `usage` says why `usage.pricesFile` could not be read, your own `pricing` now also wins over the file for the dated ids of a model, and the note under the costs names the prices that were used.
+- A monitor you stopped no longer asks Claude for a button watcher.
+- A background job that still gives signs of life is no longer closed 12 hours after its start, one that was closed for silence still takes its result, and the time the machine slept does not count as an agent's silence.
+- After a project folder was moved or renamed while its monitor ran, `start` and `stop` work again; they end only a process proven to be this project's.
+- `init` and the monitor find a Backlog.md folder of another name (`.backlog`, or the one in `backlog.config.yml`) when `backlogDir` is not set, and an entry of your own in `.claude/launch.json` is never replaced.
+
 ## 1.7.0 (2026-12-24)
 
 **Update if you use work on your Claude Console credit.** What a run writes in its folder can no longer make the monitor's own git questions start a program, and the monitor checks more strictly which program asks for the key.
@@ -41,7 +92,6 @@ To update, run `claude plugin marketplace update agentdesk`, then `claude plugin
 - The janitor now removes the worktree of a finished run on your credit, when it is merged, clean, idle for 2 hours, not locked, in no use and holds no ignored file. Before, it kept every one of them.
 - The record of spending on your credit no longer grows with every month: the last 24 months are kept one by one, older ones as one sum.
 - A click that no session picked up within `requests.staleAfterHours` (6 by default) now says so, and an old Start click no longer keeps the Start button away from its task.
-
 ## 1.6.0 (2026-12-24)
 
 **Update if you use work on your Claude Console credit.** In 1.5.0 another program running as you could read the API key while that work was on. Two of the ways are closed now, see [Security](SECURITY.md#work-on-console-credit). The panel also gets a choice of where work goes and a list of the last finished tasks, and the header and the gear's menu are simpler.

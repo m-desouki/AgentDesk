@@ -14,6 +14,7 @@ const { loadConfig, MonitorConfigError } = require('../monitor/lib/config');
 const { configErrorText } = require('../monitor/lib/config-broken');
 const { sessionOfServer } = require('../monitor/lib/session-binding');
 const { latestRequests, splitOpenRequests } = require('../monitor/lib/open-requests');
+const { isBeingWritten } = require('../monitor/lib/requests');
 // The node binary for child scripts: process.execPath disappears when Homebrew upgrades Node under a long-running process.
 const nodeBinary = () => (require('fs').existsSync(process.execPath) ? process.execPath : 'node');
 
@@ -53,7 +54,7 @@ const stateJson = (name, fallback) => {
 const requestLists = () => {
   let text = '';
   try { text = readStateText(path.join(projectConfig().stateDir, 'requests.jsonl')); } catch (e) { if (e.code !== 'ENOENT') throw toolErrorOf(e); }
-  return splitOpenRequests(latestRequests(text), { staleAfterHours: projectConfig().requests.staleAfterHours });
+  return splitOpenRequests(latestRequests(text).filter((row) => !isBeingWritten(row)), { staleAfterHours: projectConfig().requests.staleAfterHours });
 };
 
 // The list «Ready now», from the running server (monitor/next.js). A server that is down never fails the status: it says so.
@@ -125,7 +126,7 @@ const TOOLS = [
     name: 'monitor_status',
     title: 'Monitor status',
     annotations: ADDS, // not READS: asking for the list «Ready now» is noted in ready-log.jsonl, and the old-version note in hook-nudges.json
-    description: 'Shows the state of this project\'s monitor: the project, the page\'s URL, the state folder, the agents at work, the owner\'s open requests (openRequests) and those picked long ago and still open (staleRequests: their work may be finished already). `next` is the list «Ready now»: ready (what can start now, best first), waiting (and on what), idleOver6h, and room (agents, load, MAIN gate); it is a suggestion. In room, `agents` is how many agents work of how many the owner wants at once (background jobs and gates are left out), and `paused: true` means that tasks not yet started wait, while a task under way goes on through its review, fixes, gate and merge; the owner sets both on the page. `planLimit` is there once a usage limit of the plan was met in this project: now (the limits still reached: kind, wholePlan, reachedAt, resetsAt, null when the time was not readable), last (the latest one that is over) and unrecognised (data about the wording of messages it could not read, not a request); it sees this project\'s sessions only, is a record and holds nothing back. Applies when the state of the work or the next task to start is in question. Takes no arguments.',
+    description: 'Shows the state of this project\'s monitor: the project, the page\'s URL, the state folder, the agents at work, the owner\'s open requests (openRequests) and those unanswered for hours (staleRequests: a click nobody picked, or one picked and still open, whose work may be finished already). `next` is the list «Ready now»: ready (what can start now, best first), waiting (and on what), idleOver6h, and room (agents, load, MAIN gate); it is a suggestion. In room, `agents` is how many agents work of how many the owner wants at once (background jobs and gates are left out), and `paused: true` means that tasks not yet started wait, while a task under way goes on through its review, fixes, gate and merge; the owner sets both on the page. `planLimit` is there once a usage limit of the plan was met in this project: now (the limits still reached: kind, wholePlan, reachedAt, resetsAt, null when the time was not readable), last (the latest one that is over) and unrecognised (data about the wording of messages it could not read, not a request); it sees this project\'s sessions only, is a record and holds nothing back. Applies when the state of the work or the next task to start is in question. Takes no arguments.',
     inputSchema: { type: 'object', properties: {} },
     run: () => {
       const config = projectConfig();

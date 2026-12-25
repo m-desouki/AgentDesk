@@ -510,6 +510,43 @@ test('prices: the built-in list prices, model ids with tags and dates, and a mod
   assert.deepEqual([summary.totals.all.costUsd, summary.totals.all.costPartial, summary.pricesCheckedOn], [43.8, true, prices.PRICES_CHECKED_ON]);
 });
 
+test('usage: a price file that cannot be read is said in one line, with why, and the built-in prices are used', () => {
+  for (const [content, why] of [[null, 'there is no file at that path'], ['{ broken', 'it is not valid JSON'], ['[]', 'it does not hold an object of models']]) {
+    const s = setup({ usage: { pricesFile: 'prices.json' } });
+    if (content !== null) fs.writeFileSync(path.join(s.project.root, 'prices.json'), content);
+    s.record([answer('t1:0', s.now - HOUR, { counts: [1234567, 20, 300, 4000] })]);
+    const line = `usage.pricesFile could not be read (${why}), so the built-in prices were used`;
+    const table = runScript(s.project, 'usage.js', []);
+    assert.equal(table.status, 0, table.stderr);
+    assert.ok(table.stdout.split('\n').includes(line), table.stdout);
+    const json = JSON.parse(runScript(s.project, 'usage.js', ['--json']).stdout);
+    assert.deepEqual([json.note, json.totals.all.costUsd], [line, 4.94]);
+  }
+});
+
+test('usage: the cost note names the prices that were really used', () => {
+  const prices = require('../plugin/monitor/lib/prices');
+  const one = { input: 1, output: 1, cacheWrite: 1, cacheRead: 1 };
+  const counts = { ...one, messages: 1 };
+  const noteFor = (models, options) => {
+    const index = { days: { [usage.dayKey(Date.now())]: Object.fromEntries(models.map((model) => [model, counts])) } };
+    return usage.formatUsage(usage.summarizeUsage(index, { prices: prices.resolvePrices(options) })).split('\n').pop();
+  };
+  const options = { pricing: { 'my-model': one }, filePrices: { 'file-model': one } };
+  assert.match(noteFor(['claude-opus-5-5'], options), /^est\. cost: tokens at Claude API list prices \(checked [\d-]+\), an estimate/);
+  assert.match(noteFor(['my-model'], options), /^est\. cost: tokens at the project's own "pricing", an estimate/);
+  assert.match(noteFor(['file-model'], options), /^est\. cost: tokens at the prices in usage\.pricesFile, an estimate/);
+  assert.match(noteFor(['claude-opus-5-5', 'file-model', 'my-model'], options), /^est\. cost: tokens at Claude API list prices \(checked [\d-]+\), the prices in usage\.pricesFile and the project's own "pricing" \(by model\), an estimate/);
+});
+
+test('prices: "pricing" for a base id wins over a dated entry of the price file', () => {
+  const prices = require('../plugin/monitor/lib/prices');
+  const nine = { input: 9, output: 9, cacheWrite: 9, cacheRead: 9 };
+  const table = prices.resolvePrices({ pricing: { 'my-model': { input: 1, output: 1, cacheWrite: 1, cacheRead: 1 } }, filePrices: { 'my-model-20261001': nine, 'other-20261001': nine } });
+  assert.equal(prices.priceFor(table, 'my-model-20261001').input, 1 / 1e6);
+  assert.equal(prices.priceFor(table, 'other-20261001').input, 9, 'a dated entry the project does not price stays');
+});
+
 test('prices: "pricing" in the config replaces or adds a model, false turns the estimate off, a bad entry is refused', () => {
   const prices = require('../plugin/monitor/lib/prices');
   const { loadConfig } = require('../plugin/monitor/lib/config');

@@ -15,9 +15,9 @@ const { isBranchName } = require('./branch-name');
 const { cliCommand, shownPath } = require('./cli-command');
 const { inQuotes } = require('./plain-name');
 const { envValue } = require('./env-names');
-const { unknownKeys } = require('./config-keys');
+const { configNotes } = require('./config-keys');
 const { readHead, readPlainFile } = require('./project-file');
-const { realPath, realTarget, isSameFolder } = require('./checkouts');
+const { realPath, realTarget, isSameFolder, otherBacklog } = require('./checkouts');
 const { BindingError, bindingUnknown, readBinding, sessionIdIn } = require('./session-binding');
 
 const CONFIG_RELATIVE_PATH = path.join('.claude', 'monitor.json');
@@ -127,10 +127,14 @@ const requirePort = (value, file, field = 'port') => {
 
 // Whether somebody set a gate command for this project: one that is neither built in nor written by `init`.
 const hasOwnLanes = (lanes) => Boolean(lanes && typeof lanes === 'object') && Object.entries(lanes)
+  .filter(([, lane]) => lane?.command !== undefined) // a lane without one keeps the built-in command
   .some(([name, lane]) => ![DEFAULT_LANES, INIT_LANES].some((known) => known[name]?.command === String(lane?.command || '').trim()));
 
 const normalizeLanes = (lanes, file) => {
   const source = { ...DEFAULT_LANES, ...(lanes && typeof lanes === 'object' ? lanes : {}) };
+  // a full lane given in part (only usualSeconds, say) keeps what it does not say from the built-in one
+  const { full } = source;
+  if (full && typeof full === 'object' && !Array.isArray(full) && full.command === undefined) source.full = { ...DEFAULT_LANES.full, ...full };
   const unknownLanes = Object.keys(source).filter((name) => !LANE_NAMES.includes(name));
   if (unknownLanes.length) throw new MonitorConfigError(`${file}: gate.lanes may only hold ${LANE_NAMES.join(' and ')} (got ${unknownLanes.join(', ')})`);
   const out = {};
@@ -251,6 +255,14 @@ const jobCommandsOf = (value, file) => {
   });
 };
 
+// deploy.backupPattern: absent or "" means a deploy records no backup. Anything else must hold {stamp}: a pattern that is dropped or
+// never filled in would lose the backup requirement or the stamp without a word.
+const backupPatternOf = (value, file) => {
+  if (value === undefined || value === '') return '';
+  if (typeof value !== 'string' || !value.includes('{stamp}')) throw new MonitorConfigError(`${file}: "deploy.backupPattern" must be a string that holds {stamp}, or left out`);
+  return value;
+};
+
 const gateTimeoutSeconds = (value, file) => {
   if (value === undefined) return DEFAULT_GATE_TIMEOUT_SECONDS;
   if (typeof value !== 'number' || !(value >= 0)) throw new MonitorConfigError(`${file}: "gate.timeoutSeconds" must be a number of seconds (0 = no limit)`);
@@ -301,6 +313,14 @@ const schedulerOf = (value, file) => {
   };
 };
 
+// Without "backlogDir": `backlog`, or the other folder Backlog.md uses in the repo ('.backlog', one named in backlog.config.yml).
+// One that leads out of the project is not taken by itself.
+const defaultBacklog = (root, repo) => {
+  const usual = path.resolve(repo, 'backlog');
+  const other = otherBacklog({ root: repo, repo, backlogDir: usual }, { empty: true });
+  return other && !leadsOutside(root, other) ? other : usual;
+};
+
 const normalize = (raw, file, explicit) => {
   if (typeof raw.name !== 'string' || !raw.name.trim()) throw new MonitorConfigError(`${file}: "name" is required`);
   if (raw.root !== undefined && !explicit) throw new MonitorConfigError(`${file}: "root" is only allowed in a file named by AGENTDESK_CONFIG; a project config's root is its own folder`);
@@ -335,7 +355,7 @@ const normalize = (raw, file, explicit) => {
   return {
     file,
     root,
-    unknownKeys: unknownKeys(raw), // misspelled, most likely: said by init, start and status, never refused
+    notes: () => configNotes(raw), // what in the file has no effect: said by init, start and status, never refused
     name: raw.name.trim(),
     title: typeof raw.title === 'string' && raw.title.trim() ? raw.title.trim().replace(/^(.+) - AgentDesk$/, 'AgentDesk - $1') : `AgentDesk - ${raw.name.trim()}`,
     language: typeof raw.language === 'string' ? raw.language : 'en',
@@ -345,7 +365,7 @@ const normalize = (raw, file, explicit) => {
     notifications: raw.notifications !== false,
     port,
     repo,
-    backlogDir: confined('backlogDir', path.resolve(repo, typeof raw.backlogDir === 'string' && raw.backlogDir ? raw.backlogDir : 'backlog')),
+    backlogDir: confined('backlogDir', typeof raw.backlogDir === 'string' && raw.backlogDir ? path.resolve(repo, raw.backlogDir) : defaultBacklog(root, repo)),
     worktreesDir: confined('worktreesDir', inRoot(raw.worktreesDir, 'worktrees')),
     mainBranch: mainBranchNameOf(raw.mainBranch, file),
     stateDir,
@@ -373,7 +393,7 @@ const normalize = (raw, file, explicit) => {
       // rebase/pull in that checkout, 'warn' lets it run with a warning, 'off' does nothing
       checkoutGuard: killGuardMode(gate.checkoutGuard, file, 'checkoutGuard'),
     },
-    deploy: { backupPattern: typeof raw.deploy?.backupPattern === 'string' ? raw.deploy.backupPattern : '' },
+    deploy: { backupPattern: backupPatternOf(raw.deploy?.backupPattern, file) },
     janitor: {
       enabled: janitorEnabled, // false: nothing is closed or removed, by the watcher, a gate or --apply; the dry run still works
       unscopedKinds,

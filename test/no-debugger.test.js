@@ -101,7 +101,7 @@ test('a debugger that opens while our window waits: the yes comes, the key is no
 test('a debugger that opens while the yes holds ends it and the runs, and the next yes says why', { skip: noStandIns }, async (t) => {
   const tools = makeTools(tmpDir()); const env = homeEnv(); const project = makeProject({ withGit: true }); const consoleKey = macKey(tools, env, project.root);
   const service = createCreditService({
-    root: project.root, repo: project.root, stateDir: project.stateDir, worktreesDir: path.join(project.root, 'worktrees'), base: 'main', language: 'en', env, consoleKey, claude: tools.claude, extraEnv: { FAKE_PLAN: 'hang' }, lookMs: 100,
+    root: project.root, repo: project.root, stateDir: project.stateDir, worktreesDir: path.join(project.root, 'worktrees'), base: 'main', language: 'en', env, consoleKey, claude: tools.claude, extraEnv: { FAKE_PLAN: 'hang' }, lookMs: 100, reach: async () => 'yes',
     work: () => ({ parallel: false, agents: 2, paused: false }), findTasks: async () => ({ fit: ['TASK-1'], unlabelled: 0 }), post: () => {},
     readTask: async (id) => ({ id, title: 'Fix it', description: 'The total is wrong.', status: 'To Do', labels: ['credit-ok'] }),
   });

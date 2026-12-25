@@ -14,11 +14,19 @@ delete process.env.CLAUDE_PID;
 // Inside a folder made here, so it is this process's to remove. Resolved: the code takes a relative path for none, and would use the account's own.
 const homeFolder = fs.mkdtempSync(path.join(path.resolve(os.tmpdir()), 'agentdesk-home-'));
 process.env.AGENTDESK_HOME = path.join(homeFolder, 'desk');
+// A write into the account's own ~/.agentdesk is refused and noted here, and fails the file when it ends (support/real-home-guard.js).
+const guardLog = path.join(homeFolder, 'real-home-writes.log');
+process.env.AGENTDESK_GUARD_LOG = guardLog;
+require('./support/real-home-guard');
 
 // The folders this process made in the temp folder are removed when it ends: exactly these, never one found by its name. One that
 // cannot be removed (a process a test started still writes there) is left. AGENTDESK_KEEP_TEST_FOLDERS=1 keeps them all.
 const madeFolders = new Set([homeFolder]);
 process.on('exit', () => {
+  if (fs.existsSync(guardLog)) {
+    process.stderr.write(fs.readFileSync(guardLog, 'utf8'));
+    process.exitCode = 1;
+  }
   if (process.env.AGENTDESK_KEEP_TEST_FOLDERS === '1') return;
   for (const dir of madeFolders) {
     try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* left */ }
@@ -38,7 +46,7 @@ process.env.AGENTDESK_KEEP_TEMP = '1';
 
 // What a test starts ends with it, also when the run is cut off: support/ends-with-tests.js. The test file itself ends when the run it is part of is gone.
 process.env.TEST_OWNER_PID = String(process.pid);
-process.env.NODE_OPTIONS = [process.env.NODE_OPTIONS, `--require ${JSON.stringify(path.join(__dirname, 'support', 'ends-with-tests.js'))}`].filter(Boolean).join(' ');
+process.env.NODE_OPTIONS = [process.env.NODE_OPTIONS, ...['ends-with-tests.js', 'real-home-guard.js'].map((file) => `--require ${JSON.stringify(path.join(__dirname, 'support', file))}`)].filter(Boolean).join(' ');
 if (process.env.NODE_TEST_CONTEXT) {
   const run = process.ppid;
   setInterval(() => { if (process.ppid !== run) process.exit(1); }, 2000).unref();

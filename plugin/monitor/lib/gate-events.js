@@ -85,6 +85,4 @@ const createLineSplitter = (onLine) => {
   };
 };
 
-const isEventLine = (line) => /^GATE-(?:STEP|FAIL|DONE)\b/.test(line);
-
-module.exports = { createEmitter, createLineSplitter, titleIndex, isEventLine, UNKNOWN_LOCATION };
+module.exports = { createEmitter, createLineSplitter, titleIndex, UNKNOWN_LOCATION };

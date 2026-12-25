@@ -15,8 +15,10 @@ const PROTECTED_PORTS = config.protectedPorts; // this project's monitor, plus w
 // They are only ever closed with PROOF that this project started them: a live ancestor inside the project root, or an entry in
 // the project's claims registry (lib/janitor-claims.js: recorded while the ancestor was still alive, or claimed by hand).
 // A project that lists a kind here lets the registry count for it (and gets simulators looked at); without proof the verdict is
-// UNSURE: reported, never closed. A kind that is not listed is PROTECTED unless a live ancestor is inside the project.
+// UNSURE: reported, never closed. Chrome that is not listed is PROTECTED unless a live ancestor is inside the project; a device kind
+// that is not listed is always PROTECTED, wherever it was started.
 const UNSCOPED_KINDS = config.janitor.unscopedKinds;
+const DEVICE_KINDS = ['sim', 'emulator'];
 // true: only gates run a dev server in the main checkout, so a leftover there is closed whatever its age (janitor.mainCheckoutGateOnly).
 const MAIN_GATE_ONLY = config.janitor.mainCheckoutGateOnly;
 const OPEN_AGENT_MAX_SECONDS = 7 * 24 * 3600; // an unfinished agent row older than this no longer blocks anything
@@ -295,6 +297,7 @@ const decideUnowned = (svc, ctx) => {
   if (svc.ports.some((p) => PROTECTED_PORTS.includes(p))) return { action: 'PROTECTED', why: 'protected port' };
   // an owner that is not known is not us
   if (!Number.isInteger(svc.uid) || svc.uid !== currentUid) return { action: 'PROTECTED', why: 'not owned by current user' };
+  if (DEVICE_KINDS.includes(svc.kind) && !UNSCOPED_KINDS.includes(svc.kind)) return { action: 'PROTECTED', why: 'not listed in janitor.unscopedKinds' };
   if (!inProject(svc)) {
     if (!UNSCOPED_KINDS.includes(svc.kind)) return { action: 'PROTECTED', why: NOT_THIS_PROJECT };
     if (!svc.claimed) return { action: 'UNSURE', why: 'no proof this project started it: left alone' };
@@ -316,17 +319,19 @@ const decideUnowned = (svc, ctx) => {
   if (svc.kind === 'node-test' && svc.ownerPid) return { action: 'KEEP', why: 'has a live parent' };
   if (svc.etimeSec < YOUNG_SECONDS) return { action: 'KEEP', why: 'younger than 10 min' };
   if (svc.task && runningGateTasks.includes(svc.task)) return { action: 'KEEP', why: `gate running for ${svc.task}` };
+  if (svc.task && active.some((a) => worksOn(a, svc.task))) return { action: 'KEEP', why: `active agent on ${svc.task}` };
 
-  if (svc.kind === 'sim' || svc.kind === 'emulator') {
+  // Notes and gates only spare a device here. One that nothing spares is judged below like any other service.
+  if (DEVICE_KINDS.includes(svc.kind)) {
+    // no task id to tie it to: any running gate may be using it
+    if (!svc.task && (runningGateTasks.length || mainGateAgeSec !== null)) return { action: 'KEEP', why: 'no task id, and a gate is running' };
     if (mentionsSim(active) && svc.etimeSec < SIM_MAX_SECONDS) return { action: 'KEEP', why: 'an active agent mentions simulator' };
     if (mentionsSim(active)) return { action: 'ASK', task: active.find((a) => SIM_WORDS.test(a.note || '')).task, why: 'up >30 min while an agent mentions it' };
     const stale = open.find((a) => SIM_WORDS.test(a.note || ''));
     if (stale) return { action: 'ASK', task: stale.task, why: `agent ${named(stale.id)} (${named(stale.status)}) mentions it` };
-    return { action: 'CLOSE', why: 'no active agent mentions simulator/emulator' };
   }
 
   if (svc.task) {
-    if (active.some((a) => worksOn(a, svc.task))) return { action: 'KEEP', why: `active agent on ${svc.task}` };
     const stale = open.find((a) => worksOn(a, svc.task));
     if (stale) return { action: 'ASK', task: svc.task, why: `agent ${named(stale.id)} is ${named(stale.status)}, not done` };
     return { action: 'CLOSE', why: `${svc.task} has no active agent or gate` };
@@ -430,12 +435,4 @@ const keepWorthyIgnored = (statusText, name = '') => String(statusText || '').sp
 
 const planWorktrees = (worktrees, ctx) => worktrees.map((wt) => ({ ...wt, ...decideWorktree(wt, ctx) }));
 
-// For the load logger: a macOS-safe count of agents and gates from a process list (pgrep -fc does not exist on macOS).
-// The shell command equivalent is: pgrep -f 'monitor/verify.js' | wc -l
-const countServices = (procs, { gates = /monitor\/verify(?:\.next)?\.js\s/, agents = /\bclaude\b.*(?:--output-format|--agent|stream-json)/ } = {}) => {
-  const real = procs.filter((p) => !/\b(?:pgrep|grep|ps)\b/.test(p.command.split(/\s+/, 1)[0]) && !/janitor/.test(p.command));
-  const count = (re) => real.filter((p) => re.test(p.command) && !/^(?:\/bin\/)?(?:ba|z)?sh -c\b/.test(p.command)).length;
-  return { agents: count(agents), gates: count(gates) };
-};
-
-module.exports = { SERVICE_KINDS, keepWorthyIgnored, agentRows, MAIN_GATE_ONLY, OPEN_AGENT_MAX_SECONDS, UNSCOPED_KINDS, WORKTREES_DIR, MAIN_BRANCH, PERMANENT_WORKTREES, WORKTREE_REMOVE_IDLE_SECONDS, WORKTREE_ASK_IDLE_SECONDS, worktreeTask, decideWorktree, planWorktrees, CHROME_DRIVER_MAX_SECONDS, GATE_MENTION, PS_COLUMNS, isTerminalShell, ownerOf, inProject, PROJECT_ROOT, MAIN_APP, isMainCheckout, PROTECTED_PORTS, YOUNG_SECONDS, SIM_MAX_SECONDS, STALE_AGENT_SECONDS, parseEtime, parsePs, classify, taskOf, protectedPids, candidates, agentSets, decide, plan, countServices, ancestorsOf, descendantsOf };
+module.exports = { SERVICE_KINDS, keepWorthyIgnored, agentRows, MAIN_GATE_ONLY, OPEN_AGENT_MAX_SECONDS, UNSCOPED_KINDS, WORKTREES_DIR, MAIN_BRANCH, PERMANENT_WORKTREES, WORKTREE_REMOVE_IDLE_SECONDS, WORKTREE_ASK_IDLE_SECONDS, worktreeTask, decideWorktree, planWorktrees, CHROME_DRIVER_MAX_SECONDS, GATE_MENTION, PS_COLUMNS, isTerminalShell, ownerOf, inProject, PROJECT_ROOT, MAIN_APP, isMainCheckout, PROTECTED_PORTS, YOUNG_SECONDS, SIM_MAX_SECONDS, STALE_AGENT_SECONDS, parseEtime, parsePs, classify, taskOf, protectedPids, candidates, agentSets, decide, plan, ancestorsOf, descendantsOf };

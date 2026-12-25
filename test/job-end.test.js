@@ -8,7 +8,7 @@ const path = require('path');
 const { spawn } = require('child_process');
 const { MONITOR_DIR, makeProject, startScript, tmpDir, waitFor } = require('./helpers');
 const { session, shellTask, resultPrompt, agentsOf, rowOf } = require('./support/hook-events');
-const { sweepJobs } = require(path.join(MONITOR_DIR, 'lib', 'background-jobs'));
+const { sweepJobs, settleJobs, STALE_JOB_MS } = require(path.join(MONITOR_DIR, 'lib', 'background-jobs'));
 const { shellIn, lookAtShells, elapsedMs } = require(path.join(MONITOR_DIR, 'lib', 'job-process'));
 const { stallOf, isPresumedGone } = require(path.join(MONITOR_DIR, 'lib', 'agent-stall'));
 const { closeEndedAgents } = require(path.join(MONITOR_DIR, 'lib', 'ended-agents'));
@@ -118,6 +118,23 @@ test('JE5: the session\'s own job has five minutes for its result, and a result 
   assert.deepEqual([row.status, row.step, row.endedAt], ['stopped', 'ended, its result did not arrive', new Date(now).toISOString()]);
   s.prompt(resultPrompt('bmain1', 'completed', 0));
   assert.deepEqual([jobOf(project, 'bmain1').status, jobOf(project, 'bmain1').noResult], ['done', undefined]);
+});
+
+test('a job older than the stale limit stays open while it gives signs of life; one closed for silence still takes its result', () => {
+  const project = makeProject();
+  const s = session(project);
+  s.background(null, 'ssh srv systemd-run z', 'blong1');
+  const now = Date.now();
+  const old = new Date(now - STALE_JOB_MS - 60 * MIN).toISOString();
+  edit(project, (agents) => {
+    for (const row of Object.values(agents)) Object.assign(row, { startedAt: old, updatedAt: old, lastActivity: new Date(now - MIN).toISOString() });
+  });
+  assert.deepEqual(settleJobs(configOf(project), new Map(), now), [], 'it ran a minute ago');
+  assert.equal(jobOf(project, 'blong1').status, 'working');
+  assert.equal(settleJobs(configOf(project), new Map(), now + STALE_JOB_MS).length, 1);
+  assert.deepEqual([jobOf(project, 'blong1').status, jobOf(project, 'blong1').noResult], ['stopped', true]);
+  s.prompt(resultPrompt('blong1', 'completed', 0));
+  assert.deepEqual([jobOf(project, 'blong1').status, jobOf(project, 'blong1').noResult], ['done', undefined]);
 });
 
 test('JE6: a job that failed before the hook looked is closed once Claude Code has no unexplained child from that moment', async () => {

@@ -41,7 +41,27 @@ const ZENITY = `if (args[0] === '--password') return plan.typed === undefined ? 
 // with none it says so in an answer of its own. A run with a schema is a review: it answers with the next of plan.reviews ('good' where there
 // is none; an object is the whole structured answer, null is none, 'cut' ends at its cap). plan.reviewWrites: a file it writes all the same. plan.answers: the model
 // that answers instead of the one that was asked, all runs or { review, fix, build }. plan.fix 'nothing': a fix that changes nothing.
-const CLAUDE = `const send = (event) => process.stdout.write(JSON.stringify(event) + '\\n');
+// plan.service: how the service fails, for every run or only for the kind plan.serviceFor; the fields are those of the real claude 2.1.355. plan.partial: a
+// file that a build or a fix wrote before that. plan.leak: the error quotes the key.
+const BEGUN = { input_tokens: 300, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 1 };
+const FAILURES = {
+  offline: { api_error_status: null, api_error: 'connection_failed', result: 'API Error: Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED)' },
+  // the same in one try, without a retry inside claude; and with the names that its event does not give yet
+  offlineOnce: { api_error_status: null, api_error: 'connection_failed', retries: [], result: "API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)" },
+  offlineNamed: { api_error_status: null, api_error: 'connection_failed', retries: [[null, 'ECONNREFUSED'], [null, 'ENOTFOUND']], result: "API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)" },
+  // cut off in the middle of an answer, and then the service could not be reached; its events name every other kind
+  cutThenOffline: { api_error_status: null, api_error: 'connection_failed', retries: [[null, 'ENOTFOUND']], aborted: true, usage: BEGUN, total_cost_usd: 0.00061, result: "API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)" },
+  resetThenOffline: { api_error_status: null, api_error: 'connection_failed', retries: [[null, 'ECONNRESET'], [null, 'ENOTFOUND']], result: "API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)" },
+  begunThenOverloaded: { api_error_status: 529, api_error_type: 'overloaded_error', usage: BEGUN, result: 'API Error: 529 Overloaded.' },
+  cutThenOverloaded: { api_error_status: 529, api_error_type: 'overloaded_error', retries: [[null, 'unknown'], [529, 'overloaded']], result: 'API Error: 529 Overloaded.' },
+  cut: { api_error_status: null, api_error: 'connection_failed', result: 'API Error: Connection to the API was lost (ECONNRESET). This is usually temporary — try again.' },
+  silent: { api_error_status: null, api_error: 'request_timeout', result: 'Request timed out.' },
+  overloaded: { api_error_status: 529, api_error_type: 'overloaded_error', result: 'API Error: 529 Overloaded. This is a server-side issue, usually temporary — try again in a moment.' },
+  declined: { api_error_status: null, stop_reason: 'refusal', result: "API Error: Sonnet 5.6's safeguards flagged this message" },
+  odd: { api_error_status: 400, api_error_type: 'invalid_request_error', result: 'API Error: 400 something odd' },
+  hanging: { api_error_status: null, hangs: true, result: '' },
+};
+const CLAUDE = `const FAILURES = ${JSON.stringify(FAILURES)}; const send = (event) => process.stdout.write(JSON.stringify(event) + '\\n');
   const isReview = args.includes('--json-schema'); const isFix = !isReview && input.startsWith('A review asked'); const kind = isReview ? 'review' : isFix ? 'fix' : 'build';
   const before = read('calls.jsonl').split('\\n').slice(0, -1).filter((line) => line.includes('"me":"claude"')).map((line) => JSON.parse(line));
   const at = before.filter((call) => call.args.includes('--json-schema') === isReview).length;
@@ -56,6 +76,15 @@ const CLAUDE = `const send = (event) => process.stdout.write(JSON.stringify(even
   if (what === 'badkey') { send({ type: 'result', subtype: 'success', is_error: true, api_error_status: 401, result: 'invalid x-api-key: ' + key, total_cost_usd: 0 }); return; }
   if (what === 'orgkey') { send({ type: 'result', subtype: 'success', is_error: true, api_error_status: 400, result: 'API Error: 400 This API key is not scoped to a workspace, so this request must include the anthropic-workspace-id header with the ID of the workspace to use. Add the header, or use an API key that is scoped to a workspace.', total_cost_usd: 0 }); return; }
   if (what === 'nocredit') { send({ type: 'result', subtype: 'success', is_error: true, result: 'Your credit balance is too low', total_cost_usd: 0 }); return; }
+  const service = plan.service && (!plan.serviceFor || plan.serviceFor === kind) ? FAILURES[plan.service] : null;
+  if (service) {
+    if (plan.partial && !isReview) { send({ type: 'assistant', message: { id: 'm1', model, usage } }); fs.writeFileSync(plan.partial, 'half'); }
+    for (const [error_status, error] of service.retries || [[service.api_error_status, service.api_error_status ? 'overloaded' : 'unknown']]) send({ type: 'system', subtype: 'api_retry', attempt: 1, error_status, error });
+    if (service.aborted) send({ type: 'assistant', message: { id: 'c1', model, usage: service.usage }, aborted: true });
+    if (service.hangs) { process.on('SIGINT', () => process.exit(130)); setInterval(() => {}, 1000); return; }
+    send({ type: 'assistant', message: { id: 'e1', model: '<synthetic>', usage: { input_tokens: 0, output_tokens: 0 } } });
+    send({ type: 'result', subtype: 'success', is_error: true, total_cost_usd: plan.partial ? 0.02 : 0, usage: plan.partial && !isReview ? usage : { ...usage, input_tokens: 0, output_tokens: 0 }, ...service, result: service.result + (plan.leak ? ' ' + key : '') }); return;
+  }
   send({ type: 'assistant', message: { id: 'm1', model, usage } });
   if (what === 'hang' || what === 'payer') { if (what === 'hang') process.on('SIGINT', () => process.exit(130)); setInterval(() => {}, 1000); return; }
   if (what === 'deaf') { process.on('SIGINT', () => {}); setInterval(() => {}, 1000); return; }
@@ -104,7 +133,7 @@ if (process.env.CREDIT_TOOLS) {
   const service = require('../../plugin/monitor/lib/credit-service');
   const makeService = service.createCreditService;
   service.createCreditService = (options) => {
-    const made = makeService({ ...options, consoleKey: keys.createConsoleKey(options), claude: tools.claude, extraEnv: { FAKE_PLAN: tools.fakePlan } });
+    const made = makeService({ ...options, consoleKey: keys.createConsoleKey(options), claude: tools.claude, extraEnv: { FAKE_PLAN: tools.fakePlan }, reach: async () => tools.reach || 'yes' }); // no test looks at the real service
     return tools.stateFails ? { ...made, state: async () => { throw new Error(tools.stateFails); } } : made;
   };
 }

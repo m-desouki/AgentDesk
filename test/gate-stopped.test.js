@@ -3,6 +3,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
+const { spawnSync } = require('child_process');
+const { makeStartedProject: makeProject, projectEnv } = require('./helpers');
 const { isStoppedCheck, readCheck, readChecks } = require('../plugin/monitor/lib/gate-result');
 const { todaySummary } = require('../plugin/monitor/lib/today');
 
@@ -53,7 +55,16 @@ test('server: stopped check waits for a new run in the pipeline and the gate lis
   assert.match(read('lib/gate-live.js'), /c\.result === 'stopped'\) && c\.finishedAt/);
 });
 
-test('a stopped record with failing tests in its log is shown as failed; the top pill is neutral for a stopped gate', () => {
+test('a stopped record with failing tests in its log is shown as failed', () => {
   assert.match(read('lib/gate-live.js'), /c\.result === 'stopped' && st && \(st\.fail > 0/);
-  assert.match(read('index.html'), /last\.result === 'stopped' \? 'halt' : 'fail'/);
+});
+
+test('the last full gate stays in the list, however many task gates ended after it', () => {
+  const project = makeProject();
+  fs.mkdirSync(project.stateDir, { recursive: true });
+  const check = (task, hoursAgo) => ({ task, lane: 'full', commit: 'abc1234', result: 'failed', finishedAt: new Date(Date.now() - hoursAgo * 3600 * 1000).toISOString() });
+  const checks = Object.fromEntries([check('MAIN', 50), ...Array.from({ length: 9 }, (_, i) => check(`TASK-${i + 1}`, i + 1))].map((one) => [one.task, one]));
+  fs.writeFileSync(path.join(project.stateDir, 'checks.json'), JSON.stringify(checks));
+  const res = spawnSync(process.execPath, ['-e', `console.log(JSON.stringify(require(${JSON.stringify(path.join(root, 'lib', 'gate-live.js'))}).snapshot([], 3).recent.map((one) => one.id)))`], { cwd: project.root, env: projectEnv(project), encoding: 'utf8' });
+  assert.deepEqual(JSON.parse(res.stdout), ['TASK-1', 'TASK-2', 'TASK-3', 'MAIN'], res.stderr);
 });

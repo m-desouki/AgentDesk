@@ -8,7 +8,7 @@ const path = require('path');
 const { spawn } = require('child_process');
 const { makeProject, startScript, runScript, projectEnv, waitFor, tmpDir, git } = require('./helpers');
 const { readyList, compactList } = require('../plugin/monitor/lib/scheduler/ready');
-const { buildSnapshot, durationsOf } = require('../plugin/monitor/lib/scheduler/inputs');
+const { buildSnapshot } = require('../plugin/monitor/lib/scheduler/inputs');
 const { priorityOf, areasOf } = require('../plugin/monitor/lib/scheduler/rules');
 const { awaitingReview } = require('../plugin/monitor/lib/scheduler/credit-fit');
 const { createScheduler } = require('../plugin/monitor/lib/scheduler/service');
@@ -230,6 +230,30 @@ test('a card, "later" and an open dependency hold a review or a merge too; the c
   assert.deepEqual(names(listOfState(state({ ownerSettled: true })).ready), ['TASK-4:start-review', 'TASK-1:start-review']);
 });
 
+test('needs-decision holds the build, fix, review and merge of a task until it is taken off', () => {
+  const state = (labels, extra = {}) => ({
+    tasks: [task(1, { labels, ...extra }), ...[2, 3, 4].map((n) => task(n, { status: 'In Progress', labels, ...extra }))],
+    pipeline: { rows: [row(2, 1, 'fail'), row(3, 1), row(4, 3)] },
+  });
+  const held = listOfState(state(['needs-decision']));
+  assert.deepEqual([names(held.ready), [1, 2, 3, 4].map((n) => holdOf(held, n).code)], [[], ['owner', 'owner', 'owner', 'owner']]);
+  assert.deepEqual(names(listOfState(state([])).ready).sort(), ['TASK-1:start-build', 'TASK-2:start-fix', 'TASK-3:start-review', 'TASK-4:merge']);
+  // the owner's click frees the build it asked about, nothing of a begun task
+  assert.deepEqual(names(listOfState(state(['needs-decision'], { ownerSettled: true })).ready), ['TASK-1:start-build']);
+});
+
+test('needs-decision holds the review of a result from the Console credit, with the reason of the label', () => {
+  const tasks = [task(1, { labels: ['needs-decision'] }), task(2, { status: 'In Progress', labels: ['needs-decision'] })];
+  const list = listOf({ tasks, extra: { creditResults: new Set(['TASK-1', 'TASK-2']) } });
+  assert.deepEqual([names(list.ready), holdOf(list, 1).code, holdOf(list, 2).code], [[], 'owner', 'owner']);
+});
+
+test('needs-decision leaves the MAIN gate and the deploy of merged work as they are', () => {
+  const nd = { status: 'In Progress', labels: ['needs-decision'] };
+  const list = listOf({ tasks: [task(1, nd), task(2, nd)], rows: [row(1, 4), row(2, 5)], extra: { checks: { MAIN: { result: 'passed', commit: 'def56789aa' } } } });
+  assert.deepEqual(names(list.ready).sort(), ['DEPLOY:deploy', 'MAIN:main-gate']);
+});
+
 // ---------- load and room ----------
 
 test('load: a warning from the core count that never shortens the list; loadStart moves it; heavy agents are only counted', () => {
@@ -250,11 +274,6 @@ test('labels: priority and area with their defaults', () => {
   assert.deepEqual([{ priority: 'High' }, { labels: ['priority:low'] }, {}, { priority: 'urgent' }].map(priorityOf), ['high', 'low', 'medium', 'medium']);
   assert.deepEqual(areasOf({ labels: ['area:search+admin', 'area:Data', 'x'] }), ['search', 'admin', 'data']);
   assert.deepEqual(areasOf(null), []);
-});
-
-test('durations: medians from the records once there are 3 samples, the built-in numbers before', () => {
-  const d = durationsOf({ timing: { stage: { 'executor|opus': { n: 5, ms: 20 * MIN }, 'reviewer|sonnet': { n: 2, ms: MIN } } }, gateRuns: { full: [{ seconds: 600 }, { seconds: 540 }, { seconds: 660 }] } });
-  assert.deepEqual([d['build|opus'], d['review|sonnet'], d.gateFull, d.gateFast], [20, 2.5, 10, 1]);
 });
 
 // ---------- the coordinator's copy ----------
@@ -371,7 +390,7 @@ test('an old project: its keys and state files change nothing, the files stay as
   const state = { 'sched-learned.json': '{ broken', 'sched-suggestions.jsonl': '{"at":"2020-01-01T00:00:00Z"}\n', 'sched-samples.jsonl': '{"at":"2020-01-01T00:00:00Z"}\n', 'sched-areas.json': '[]', 'sched-snapshots-20200101.jsonl': 'x\n' };
   const { project, base, server } = await startServer(t, { scheduler: { ...OLD_KEYS, mode: 'suggest' }, state });
   const list = await (await fetch(`${base}/api/schedule`)).json();
-  assert.deepEqual([list.status, names(list.ready), names(list.waiting), list.eta.idle], ['ok', ['TASK-1:start-build'], ['TASK-2:start-build'], true]);
+  assert.deepEqual([list.status, names(list.ready), names(list.waiting)], ['ok', ['TASK-1:start-build'], ['TASK-2:start-build']]);
   for (const route of ['compare?days=7', 'learned']) {
     const res = await fetch(`${base}/api/schedule/${route}`);
     assert.deepEqual([res.status, (await res.json()).error], [410, 'removed'], route);
@@ -417,10 +436,10 @@ test('a real card holds its task in the list, the same moment «Remaining» puts
   assert.deepEqual(remaining.rows.map((r) => [r.id, r.reason]), [['TASK-1', 'owner'], ['TASK-2', 'dep']]);
 });
 
-test('mode off: no list and no log, the expected finish is still there', async (t) => {
+test('mode off: no list and no log', async (t) => {
   const { project, base } = await startServer(t, { scheduler: { mode: 'off' } });
   const list = await (await fetch(`${base}/api/schedule`)).json();
-  assert.deepEqual([list.status, list.ready, list.room, list.eta.idle], ['off', [], undefined, true]);
+  assert.deepEqual([list.status, list.ready, list.room], ['off', [], undefined]);
   assert.deepEqual(Object.keys(await (await fetch(`${base}/api/schedule/next`)).json()), ['off', 'room'], 'how many agents may work is said without the list too');
   assert.equal(fs.existsSync(path.join(project.stateDir, LOG_FILE)), false);
 });

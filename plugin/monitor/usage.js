@@ -6,7 +6,7 @@
 //   node monitor/usage.js --no-scan  as without it: nothing is read but the counts
 //   node monitor/usage.js --scan     says what replaced it
 const config = require('./lib/config').loadConfigOrExit('usage');
-const { resetUsage, readIndex, summarizeUsage, formatUsage, lostNote, readPrices, COST_NOTE } = require('./lib/usage');
+const { resetUsage, readIndex, summarizeUsage, formatUsage, lostNote, readPriceFile, COST_NOTE } = require('./lib/usage');
 const { tooOldForTokens } = require('./lib/claude-code');
 const { resolvePrices } = require('./lib/prices');
 const { isRefused } = require('./lib/state-file');
@@ -29,9 +29,10 @@ try {
   const tooOld = old ? `Claude Code ${old.have} does not report its token counts: version ${old.need} or later is needed. The totals so far stay` : '';
   if (has('--scan')) console.log('--scan has nothing to do any more: Claude Code reports the tokens of each answer as it works, and no session transcript is read. Without it, this command prints the counts');
   else {
-    const note = [lostNote(index), tooOld].filter(Boolean).join('. ');
-    const summary = summarizeUsage(index, { prices: resolvePrices({ pricing: config.pricing, filePrices: readPrices(config.usage.pricesFile) }) });
-    console.log(has('--json') ? JSON.stringify({ project: config.name, ...summary, ...(summary.hasCost ? { costNote: COST_NOTE(summary.pricesCheckedOn) } : {}), ...(note ? { note } : {}) }, null, 2) : [formatUsage(summary, config.name), ...(note ? ['', note] : [])].join('\n'));
+    const priceFile = readPriceFile(config.pricing === false ? '' : config.usage.pricesFile);
+    const note = [lostNote(index), tooOld, priceFile.problem].filter(Boolean).join('. ');
+    const summary = summarizeUsage(index, { prices: resolvePrices({ pricing: config.pricing, filePrices: priceFile.prices }) });
+    console.log(has('--json') ? JSON.stringify({ project: config.name, ...summary, ...(summary.hasCost ? { costNote: COST_NOTE(summary.pricesCheckedOn, summary.priceSources) } : {}), ...(note ? { note } : {}) }, null, 2) : [formatUsage(summary, config.name), ...(note ? ['', note] : [])].join('\n'));
   }
 }
 catch (e) { fail(isRefused(e) ? e.message : inQuotes(e.message, 500)); }

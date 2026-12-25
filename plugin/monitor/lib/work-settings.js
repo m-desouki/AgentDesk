@@ -1,9 +1,11 @@
 // How this project's work is started, as the owner set it on the page: parallel work on or off, how many agents at once, and a pause.
-//   <home>/settings/<hash of the project's real path>.json   { project, parallel, agents, paused, at }; 7 agents: agents 6 and isSeven
+//   <home>/settings/<hash of the project's real path>.json   { project, parallel, agents, paused, at }; 7 agents: agents 6 and isSeven;
+//                                        isLimit: true once the owner chose how many agents work at once, by either setting
 // <home> is ~/.agentdesk (lib/session-binding.js), never a place in the project: a file that comes with a cloned repository must not
 // be able to start agents or to pause. A copy of the project in another folder is another project. Nothing is written before the first
 // change. In a pause a task already under way goes on through its review, fixes, gate and merge; only tasks not yet started wait.
-// These are facts for the coordinator (monitor_status); nothing here starts or stops an agent. No dependencies.
+// These are facts for the coordinator (monitor_status); nothing here starts or stops an agent. The limit on agents is applied to a
+// launch by lib/agent-limit.js. No dependencies.
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
@@ -52,21 +54,40 @@ const readWorkSettings = (root, env = process.env) => {
   } catch (e) { return { ...DEFAULTS, problem: e.message }; }
 };
 
+// Whether the saved settings hold the owner's choice of how many agents work at once, and not only a pause. A file of 1.7.0 or older has no
+// isLimit: there only a value that differs from the default shows a choice. False when the file cannot be used.
+const LIMIT_KEYS = ['parallel', 'agents'];
+const hasLimit = (root, env) => {
+  const { isSet, parallel, agents } = readWorkSettings(root, env);
+  if (!isSet) return false;
+  if (parallel || agents !== DEFAULTS.agents) return true;
+  try { return readOwn(settingsFile(root, env))?.isLimit === true; } catch { return false; }
+};
+// How many agents the owner lets work at once, or 0 when they chose nothing. Never throws.
+const agentLimitOf = (root, env = process.env) => {
+  if (!hasLimit(root, env)) return 0;
+  const { parallel, agents } = readWorkSettings(root, env);
+  return parallel ? agents : 1;
+};
+
 // Applies one change. Returns { changed, undo }: undo puts back what this change set and leaves every other setting as it is by then. Throws when the file cannot be written, or hides what it holds; then nothing has changed.
 const changeWorkSettings = (root, change, env = process.env) => {
   const file = settingsFile(root, env);
   refuseUnseen(file);
   const before = readWorkSettings(root, env);
-  const write = ({ parallel, agents, paused }) => writeOwn(file, { project: realPath(root), parallel, ...toFile(agents), paused, at: new Date().toISOString() });
+  const hadLimit = hasLimit(root, env);
+  const setsLimit = LIMIT_KEYS.some((key) => key in change);
+  const write = ({ parallel, agents, paused }, isLimit) => writeOwn(file, { project: realPath(root), parallel, ...toFile(agents), paused, ...(isLimit ? { isLimit } : {}), at: new Date().toISOString() });
   const after = { ...before, ...change };
   if (!before.problem && Object.keys(DEFAULTS).every((key) => before[key] === after[key])) return { changed: false, undo: () => {} };
-  write(after);
+  write(after, hadLimit || setsLimit);
   const undo = () => {
     refuseUnseen(file);
     const { isSet, problem, ...now } = readWorkSettings(root, env);
     const back = { ...now };
+    const isLimit = setsLimit && LIMIT_KEYS.every((key) => now[key] === after[key]) ? hadLimit : hasLimit(root, env);
     for (const key of Object.keys(change)) if (now[key] === after[key]) back[key] = before[key];
-    if (!before.isSet && Object.keys(DEFAULTS).every((key) => back[key] === DEFAULTS[key])) fs.rmSync(file, { force: true }); else write(back);
+    if (!before.isSet && Object.keys(DEFAULTS).every((key) => back[key] === DEFAULTS[key])) fs.rmSync(file, { force: true }); else write(back, isLimit);
   };
   return { changed: true, undo };
 };
@@ -93,4 +114,4 @@ const CHANGE_WORDS = {
 };
 const changeText = (type, target) => (changeOf(type, target) ? CHANGE_WORDS[type]?.[target] || `at most ${target} agents at once` : '');
 
-module.exports = { DEFAULTS, isSettingType, changeOf, settingsFile, readWorkSettings, changeWorkSettings, countAgents, workFacts, changeText };
+module.exports = { DEFAULTS, isSettingType, changeOf, settingsFile, readWorkSettings, changeWorkSettings, agentLimitOf, countAgents, workFacts, changeText };

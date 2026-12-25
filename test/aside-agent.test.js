@@ -7,7 +7,6 @@ const net = require('net');
 const path = require('path');
 const vm = require('vm');
 const { MONITOR_DIR, git, makeProject, startScript, waitFor } = require('./helpers');
-const { computeEta } = require('../plugin/monitor/lib/eta');
 const i18n = require('../plugin/monitor/i18n');
 
 const MIN = 60 * 1000;
@@ -111,13 +110,6 @@ test('a researcher on a task with an unfinished dependency: it runs, and waits o
 const asideRow = { id: 'TASK-7', title: 'Work 7', state: 'run', step: 1, aside: true, local: false, since: iso(20), agent: { id: 'research-a', role: 'researcher', model: 'sonnet', progress: 60, note: 'n', startedAt: iso(20), expectedMs: MIN } };
 const plainRow = { id: 'TASK-7', title: 'Work 7', state: 'wait', step: 1, local: false, since: iso(13 * 60), agent: null };
 
-test('the finish estimate times the task as waiting at its step, not as that step running', () => {
-  const durations = { 'build|sonnet': 3, 'review|sonnet': 3, gateFast: 1, gateFull: 9, merge: 0.5, deploy: 3 };
-  const now = Date.now();
-  assert.deepEqual(computeEta({ rows: [asideRow], durations, now }), computeEta({ rows: [plainRow], durations, now }));
-  assert.deepEqual(computeEta({ rows: [{ ...asideRow, step: 0 }], durations, now }), { idle: true });
-});
-
 // ---- what the page draws ----
 const html = fs.readFileSync(path.join(MONITOR_DIR, 'index.html'), 'utf8');
 const between = (begin, end) => { const from = html.indexOf(begin); const to = html.indexOf(end, from); assert.ok(from > 0 && to > from, `${begin} … ${end} is in the page`); return html.slice(from, to); };
@@ -125,21 +117,23 @@ const page = () => {
   const tx = (key, vars) => i18n.translate('en', key, vars);
   const text = (value) => String(value);
   return vm.runInNewContext(`${between('/* ops-logic:begin */', '/* ops-logic:end */')}
-${between('const waitingIds = (row)', 'const ROLE_ICON')}
-${between('const opsRow =', '// Side work (agents')}
-; ({ opsRow, rowUsual, computeAlerts })`, {
+${between('const waitingIds = (row)', 'const setText = ')}
+${between('const wordText =', '\n')}
+${between('const taskSource =', '// Side work (agents')}
+; ({ opsRow, taskSource, rowUsual, computeAlerts })`, {
     tx, txn: (key, _n, vars) => tx(key, vars), STEPS: tx('pipe.steps'), STEPS_LOCAL: tx('pipe.stepsLocal'), RUN_TEXT: tx('pipe.run'), WAIT_TEXT: tx('pipe.wait'), FAIL_TEXT: tx('pipe.fail'),
-    lastState: null, gates: null, progressSources: new Map(), DASH: '—', esc: text, bdi: text, bdiDir: () => '', ico: () => '', stIcon: () => '', alsoRow: () => '', alsoTasksChip: () => '', waitingOnChip: () => '',
-    creditMark: () => '', stallBadge: () => '', stallClass: () => '', segs: () => '', sinceC: () => '', elapsedCell: (_since, usual) => `usual=${usual.ms}`, modelDot: (model) => `model=${model}`, laneIcon: () => '', pctCell: (_key, p) => `pct=${p.pct};`,
+    lastState: null, gates: null, progressSources: new Map(), DASH: '—', esc: text, bdi: text, bdiDir: () => '', ico: () => '', stIcon: () => '', alsoRow: () => '', alsoTasksChip: () => '',
+    creditMark: () => '', stallBadge: () => '', stallClass: () => '', sinceC: () => '', endCell: () => '', barCell: () => '', wordCell: (word) => `word=${word};`, modelDot: (model) => `model=${model}`, laneIcon: () => '', pctCell: () => '',
   });
 };
-const caption = (row) => page().opsRow(row).match(/<span class="sn">[^<]*<\/span> · ([^<]*)/)[1];
+const caption = (row) => page().opsRow(row).join('').match(/<span class="sn">[^<]*<\/span> · ([^<]*)/)[1];
 
 test('the row shows the researcher\'s own progress, model, clock and step, and says what it does when it reported no step', () => {
-  const drawn = page().opsRow(asideRow);
-  assert.match(drawn, /pct=60;/);
+  const { opsRow, taskSource } = page();
+  const drawn = opsRow(asideRow).join('');
+  const { pct, usual, time } = taskSource(asideRow, 7)(Date.now());
+  assert.deepEqual([pct, usual.ms, time.isLate, time.at], [60, MIN, true, 100]);
   assert.match(drawn, /model=sonnet/);
-  assert.match(drawn, /usual=60000/);
   assert.equal(caption(asideRow), 'Researching');
   assert.equal(caption({ ...asideRow, agent: { ...asideRow.agent, step: 'comparing' } }), 'comparing');
 });
@@ -151,6 +145,7 @@ test('a researcher past its usual time raises no late alert, at any step', () =>
 });
 
 test('a row that waits on another task is not captioned with a step nobody is on', () => {
-  assert.equal(caption({ ...plainRow, waitingOn: 'TASK-9' }), 'Waiting on TASK-9');
-  assert.equal(caption(plainRow), 'Review');
+  const word = (row) => page().opsRow(row).join('').match(/word=([^;]*);/)[1];
+  assert.equal(word({ ...plainRow, waitingOn: 'TASK-9' }), 'Waiting on TASK-9');
+  assert.equal(word(plainRow), 'Waits for review');
 });

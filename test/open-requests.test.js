@@ -18,9 +18,10 @@ test('latest line per id wins and bad lines are skipped', () => {
   assert.equal(rows[0].type, 't');
 });
 
-test('new and recently picked requests stay open; picked 6h or more ago are stale, with age and hint', () => {
+test('new and recently picked requests stay open; picked, or never picked, 6h or more ago are stale, with age and hint', () => {
   const rows = [
-    { id: 'new', type: 't', status: 'pending', createdAt: hoursAgo(30) },
+    { id: 'new', type: 't', status: 'pending', createdAt: hoursAgo(1) },
+    { id: 'unpicked', type: 't', status: 'pending', createdAt: hoursAgo(30) },
     { id: 'fresh', type: 't', status: 'picked', createdAt: hoursAgo(30), at: hoursAgo(5.9) },
     { id: 'edge', type: 't', status: 'picked', createdAt: hoursAgo(7), at: hoursAgo(6) },
     { id: 'old', type: 't', status: 'picked', createdAt: hoursAgo(25), at: hoursAgo(24) },
@@ -28,10 +29,10 @@ test('new and recently picked requests stay open; picked 6h or more ago are stal
   ];
   const { openRequests, staleRequests } = splitOpenRequests(rows, { now: NOW });
   assert.deepEqual(openRequests.map((r) => r.id), ['new', 'fresh']);
-  assert.deepEqual(staleRequests.map((r) => r.id), ['edge', 'old']);
+  assert.deepEqual(staleRequests.map((r) => r.id), ['unpicked', 'edge', 'old']);
   assert.equal(openRequests[1].ageHours, 5.9);
-  assert.equal(staleRequests[1].ageHours, 24);
-  assert.equal(staleRequests[1].hint, STALE_HINT);
+  assert.equal(staleRequests[2].ageHours, 24);
+  assert.equal(staleRequests[2].hint, STALE_HINT);
   assert.match(STALE_HINT, /monitor_request_close/);
   assert.equal(openRequests[0].hint, undefined);
 });
@@ -61,6 +62,7 @@ test('monitor_status over MCP separates openRequests from staleRequests', () => 
   fs.writeFileSync(path.join(dir, '.claude', 'monitor.json'), JSON.stringify({ name: 'p', port: quietPort() }));
   fs.writeFileSync(path.join(dir, '.monitor', 'state', 'requests.jsonl'), `${lines([
     { id: 'n', type: 't', status: 'pending', createdAt: new Date().toISOString() },
+    { id: 'w', type: 't', status: 'pending', writing: true, createdAt: new Date().toISOString() }, // the server still writes this one
     { id: 'o', type: 't', status: 'picked', createdAt: hoursAgo(40), at: hoursAgo(30) },
   ].map((r) => (r.id === 'o' ? { ...r, createdAt: new Date(Date.now() - 40 * 3600e3).toISOString(), at: new Date(Date.now() - 30 * 3600e3).toISOString() } : r)))}\n`);
   const call = { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'monitor_status', arguments: {} } };

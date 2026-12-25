@@ -102,10 +102,34 @@ test('hooks.json starts the checkout guard only for a Bash command that names on
   assert.ok(entry, 'PreToolUse has a Bash entry for the checkout guard');
   const project = makeProject({ withGit: true });
   t.after(holdCheckout(project, project.root));
-  const viaShell = (command, env = {}) => spawnSync('sh', ['-c', entry.hooks[0].command], { cwd: project.root, encoding: 'utf8', timeout: 30000, input: JSON.stringify({ cwd: project.root, hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command } }), env: projectEnv(project, { CLAUDE_PLUGIN_ROOT: PLUGIN_DIR, CLAUDE_PROJECT_DIR: project.root, ...env }) });
+  const viaShell = (command, env = {}, cwd = project.root) => spawnSync('sh', ['-c', entry.hooks[0].command], { cwd: project.root, encoding: 'utf8', timeout: 30000, input: JSON.stringify({ cwd, hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command } }), env: projectEnv(project, { CLAUDE_PLUGIN_ROOT: PLUGIN_DIR, CLAUDE_PROJECT_DIR: project.root, ...env }) });
   const refused = viaShell('git checkout main');
   assert.equal(refused.status, 0, refused.stderr);
   assert.equal(JSON.parse(refused.stdout).hookSpecificOutput.permissionDecision, 'deny');
-  const ordinary = viaShell('npm test', { CLAUDE_PLUGIN_ROOT: filterOnlyRoot(t) });
+  // the filter reads the whole event: the name of the temporary folder must not be in it
+  const ordinary = viaShell('npm test', { CLAUDE_PLUGIN_ROOT: filterOnlyRoot(t) }, '/project');
   assert.deepEqual([ordinary.status, ordinary.stdout, ordinary.stderr], [0, '', '']);
+});
+
+test('a project folder named after the moves and kill: ordinary commands are not refused, warned about or recorded', (t) => {
+  const made = makeProject({ withGit: true });
+  const root = path.join(path.dirname(made.root), 'task-9-merge-rebase-pull-checkout-switch-reset-kill');
+  fs.renameSync(made.root, root);
+  const project = { root, stateDir: path.join(root, '.monitor', 'state') };
+  t.after(holdCheckout(project, root));
+  const hooks = JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'hooks', 'hooks.json'), 'utf8')).hooks;
+  const guards = hooks.PreToolUse.filter((hook) => hook.matcher === 'Bash').map((hook) => hook.hooks[0].command);
+  assert.equal(guards.length, 2, 'the kill guard and the checkout guard');
+  const viaShell = (guard, command) => spawnSync('sh', ['-c', guard], { cwd: root, encoding: 'utf8', timeout: 30000, input: JSON.stringify({ session_id: 's1', cwd: root, hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command } }), env: projectEnv(project, { CLAUDE_PLUGIN_ROOT: PLUGIN_DIR, CLAUDE_PROJECT_DIR: root }) });
+
+  for (const guard of guards) for (const command of ['npm test', 'git status', `ls "${root}"`, `cd "${root}" && git log --oneline`, `git -C "${root}" diff`]) {
+    const { status, stdout, stderr } = viaShell(guard, command);
+    assert.deepEqual([status, stdout, stderr], [0, '', ''], command);
+  }
+  for (const log of ['checkout-guard.log', 'kill-guard.log', 'hooks.log']) assert.equal(fs.existsSync(path.join(project.stateDir, 'logs', log)), false, log);
+
+  // the guard is awake in this folder: a real move is still refused
+  const refused = guards.map((guard) => viaShell(guard, 'git checkout main').stdout).filter(Boolean);
+  assert.equal(refused.length, 1);
+  assert.equal(JSON.parse(refused[0]).hookSpecificOutput.permissionDecision, 'deny');
 });

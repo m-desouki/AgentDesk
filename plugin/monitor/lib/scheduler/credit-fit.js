@@ -9,6 +9,8 @@ const { tasksOf } = require('../agent-tasks');
 const { movesTask } = require('../task-stage');
 const { taskRefOf } = require('../waiting-on');
 
+// A task that waits for the owner, or is put off.
+const isHeld = (task) => [LABEL.hold, LABEL.needsDecision, 'later', 'mockup'].some((label) => hasLabel(task, label));
 const refsOf = (value) => (Array.isArray(value) ? value : String(value || '').split(',')).map((ref) => String(ref).trim()).filter(Boolean);
 const isNamedAfter = (branch, id) => [`task/${id}`, id].some((name) => name.toLowerCase() === String(branch).toLowerCase());
 
@@ -24,7 +26,7 @@ const creditTasks = ({ lines, state, left = [] }) => {
   const isFree = (id) => {
     const task = byId.get(id);
     if (!task || task.status !== 'To Do' || task.deferred || task.asked || workedOn.has(id) || asked.has(id)) return false;
-    if ([LABEL.hold, LABEL.needsDecision, 'later', 'mockup'].some((label) => hasLabel(task, label))) return false;
+    if (isHeld(task)) return false;
     return refsOf(task.dependencies).every((ref) => { const dep = taskRefOf(ref); return dep && !left.includes(dep) && isOnMain(byId.get(dep), dep); });
   };
   const builds = lines.filter((line) => line.action === 'start-build').map((line) => String(line.item).toUpperCase());
@@ -42,4 +44,4 @@ const awaitingReview = (left, workers) => {
   return new Set(left.filter((run) => !isTakenOver(run)).map((run) => run.task));
 };
 
-module.exports = { creditTasks, awaitingReview };
+module.exports = { creditTasks, awaitingReview, isHeld };

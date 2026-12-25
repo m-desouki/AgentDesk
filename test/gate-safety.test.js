@@ -202,6 +202,17 @@ test('a MAIN gate on a busy machine waits for the load, then runs anyway and say
   assert.match(logOf(project, 'MAIN'), /^load wait: .*ran anyway after 1s/m);
 });
 
+test('a bad load setting ends the gate with exit code 2 and a message', () => {
+  const project = makeProject({ withGit: true, config: { gate: { lanes: { full: { command: 'node gate.js' } } } }, files: { 'gate.js': 'process.exit(0);\n' } });
+  for (const name of ['VERIFY_LOAD_MAX', 'VERIFY_LOAD_WAIT_S', 'VERIFY_LOAD_POLL_S']) {
+    for (const value of ['soon', '-1']) {
+      const result = runScript(project, 'verify.js', ['MAIN'], { env: { ...GATE_ENV, [name]: value } });
+      assert.equal(result.status, 2, `${name}=${value}: ${result.stderr}${result.stdout}`);
+      assert.match(result.stderr, new RegExp(`${name.replace('VERIFY_', '')} must be `));
+    }
+  }
+});
+
 test('a task gate does not wait for the load', () => {
   const project = makeProject({ withGit: true, config: { gate: { lanes: { full: { command: 'node gate.js' } } } }, files: { 'gate.js': 'process.exit(0);\n' } });
   const result = runScript(project, 'verify.js', ['TASK-7'], { env: { ...GATE_ENV, VERIFY_LOAD_MAX: '0.0001', VERIFY_LOAD_WAIT_S: '30' } });

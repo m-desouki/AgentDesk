@@ -17,12 +17,13 @@ class CorruptStateError extends Error {
 }
 
 // temp file in the same dir + fsync + rename over the target, so a reader never sees a half-written file
-const writeTextAtomic = (file, text) => {
+// mode: of a file that is not for every account of the machine; without one, the system's default.
+const writeTextAtomic = (file, text, mode = 0o666) => {
   checkWritable(file); // a pipe, a folder or a file too large to read is not replaced: nobody knows what it held
   const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
   let fd;
   try {
-    fd = fs.openSync(tmp, 'w');
+    fd = fs.openSync(tmp, 'w', mode);
     fs.writeSync(fd, text);
     fs.fsyncSync(fd);
     fs.closeSync(fd); fd = undefined;
@@ -34,7 +35,7 @@ const writeTextAtomic = (file, text) => {
   }
 };
 
-const writeJsonAtomic = (file, data) => writeTextAtomic(file, `${JSON.stringify(data, null, 2)}\n`);
+const writeJsonAtomic = (file, data, mode) => writeTextAtomic(file, `${JSON.stringify(data, null, 2)}\n`, mode);
 
 // One JSON line per call. A line over MAX_LINE bytes is shortened so a lock-free O_APPEND stays one small write: "text"/"note"/
 // "detail" first, then the longest string, and the line says so ("truncated": true) - never silently. Nothing reads that flag yet
@@ -128,14 +129,14 @@ const readCurrent = (file, fallback, onCorrupt) => {
 
 // read-modify-write under a lock file. mutate(current) may mutate in place or return a new value.
 // options.onCorrupt: 'throw' (default) or 'reset' (for caches and scratch files that may start again from the fallback).
-const updateJson = (file, mutate, fallback = {}, { onCorrupt = 'throw', waitMs } = {}) => {
+const updateJson = (file, mutate, fallback = {}, { onCorrupt = 'throw', waitMs, mode } = {}) => {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   return withFileLock(`${file}.lock`, () => {
     const { value: cur, existed } = readCurrent(file, fallback, onCorrupt);
     const out = mutate(cur);
     const next = out === undefined ? cur : out;
     if (existed) keepPrevious(file);
-    writeJsonAtomic(file, next);
+    writeJsonAtomic(file, next, mode);
     return next;
   }, { what: file, waitMs });
 };

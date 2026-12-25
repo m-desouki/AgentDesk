@@ -2,12 +2,16 @@
 // page, the list "Ready now" and monitor_status see it like any other work on the task.
 //
 // INTERFACE
-//   takeTask(stateDir, { id, task, model, title })   true when the task is this run's now
+//   takeTask(stateDir, { id, task, model, title, expectedMs })   true when the task is this run's now. expectedMs: the time its description gives it, or 0
 //   dropTask(stateDir, id)                           it did not start after all: the row goes
 //   endTask(stateDir, id, status, { model, step })   'done' | 'failed' | 'stopped'; the row names the model that did the work again
-//   touchTask(stateDir, id)                          it still works, said every minute: a row that is quiet for long holds nothing
+//   touchTask(stateDir, id, isWaiting)               it still works, said every minute: a row that is quiet for long holds nothing. isWaiting: between two
+//                                                    runs, for as long as that takes, so the longest time of a run does not end it
 //   closeLost(stateDir, isMine) -> Promise           the rows no run is behind: their server is gone, or it is this one and isMine(id) says no
-//   stepTask(stateDir, id, { model, step })          the next run on the same task has begun: a review, or a fix after one
+//   stepTask(stateDir, id, { model, step, kind, isFree })   the next run on the same task has begun: a review, or a fix after one (kind; step is its
+//                                                    word). Or it waits: kind 'wait', 'owner' or 'turn' (a place), and isFree when nothing of it was done yet. Then the row
+//                                                    goes with its server, for any row of an ended worker keeps the task from beginning by itself
+//                                                    (scheduler/credit-fit.js)
 //   isPastLife(at, now, lifeMs)                      a run that began then is over, whatever a file says
 //   creditRunOn(agents, tasks)                       the row of a run that is on one of these tasks now, or null (hooks/record-agent.js)
 //
@@ -37,12 +41,12 @@ const isServerThere = (row, askedAt, line) => {
   const [pid, , age] = String(line || '').trim().split(/\s+/);
   const seconds = Number(pid) === row.serverPid ? ageSeconds(age) : NaN;
   // `ps` says nothing (refused, or it hangs): an unknown is no reason to take the task from a run that can still be on
-  if (Number.isNaN(seconds)) return !isPastLife(row.stepAt || row.startedAt, askedAt);
+  if (Number.isNaN(seconds)) return !isPastLife(row.waitedAt || row.stepAt || row.startedAt, askedAt);
   return askedAt - seconds * 1000 <= Date.parse(row.startedAt) + START_SLACK_MS;
 };
 // Does this row still hold its task? A row that is touched does. A quiet one can belong to a computer that slept, whose run goes on: only
 // then the system is asked. Nothing holds a task for more than a day.
-const isTouched = (row, now) => isWithin(row.updatedAt, QUIET_MS, now) && !isPastLife(row.stepAt || row.startedAt, now);
+const isTouched = (row, now) => isWithin(row.updatedAt, QUIET_MS, now) && !isPastLife(row.waitedAt || row.stepAt || row.startedAt, now);
 const canBeThere = (row, now) => isWithin(row.startedAt, NEVER_MS, now) && Number.isInteger(row.serverPid) && pidAlive(row.serverPid);
 // For the hook alone. Claude Code ends it after 10 seconds, and a hook that was ended refuses no launch: so all its questions to `ps` share
 // one short time, and each server is asked about once. What there was no time for is unknown.
@@ -75,13 +79,13 @@ const changeRow = (stateDir, id, change) => updateJson(agentsFile(stateDir), (ag
 const isLaunching = (stateDir, task, now) => Object.values(readStateJsonOr(path.join(stateDir, 'hook-launches.json'), {}))
   .some((launch) => launch && !launch.claimedBy && now - Date.parse(launch.at) <= LAUNCH_COUNTS_MS && tasksOf(launch).includes(task));
 
-const takeTask = (stateDir, { id, task, model, title = '' }) => {
+const takeTask = (stateDir, { id, task, model, title = '', expectedMs = 0 }) => {
   const now = Date.now();
   let isTaken = false;
   updateJson(agentsFile(stateDir), (agents) => {
     if (Object.values(agents).some((row) => isAt(row, task, mayHold))) return;
     const at = new Date(now).toISOString();
-    agents[rowIdOf(id)] = { id: rowIdOf(id), role: 'executor', status: 'working', task, model, note: String(title).slice(0, 160), credit: true, serverPid: process.pid, startedAt: at, updatedAt: at };
+    agents[rowIdOf(id)] = { id: rowIdOf(id), role: 'executor', status: 'working', task, model, note: String(title).slice(0, 160), ...(expectedMs ? { expectedMs } : {}), credit: true, stepKind: 'build', serverPid: process.pid, startedAt: at, updatedAt: at };
     isTaken = true;
   });
   if (!isTaken) return false;
@@ -91,8 +95,8 @@ const takeTask = (stateDir, { id, task, model, title = '' }) => {
 };
 const dropTask = (stateDir, id) => updateJson(agentsFile(stateDir), (agents) => { delete agents[rowIdOf(id)]; });
 const endTask = (stateDir, id, status, row = {}) => changeRow(stateDir, id, { ...row, status, endedBy: 'credit', endedAt: new Date().toISOString() });
-const stepTask = (stateDir, id, { model, step }) => changeRow(stateDir, id, { model, step, stepAt: new Date().toISOString() });
-const touchTask = (stateDir, id) => changeRow(stateDir, id, {});
+const stepTask = (stateDir, id, { model, step, kind, isFree = false }) => changeRow(stateDir, id, { model, step, stepKind: kind, isFree: isFree || undefined, waitedAt: undefined, stepAt: new Date().toISOString() });
+const touchTask = (stateDir, id, isWaiting = false) => changeRow(stateDir, id, isWaiting ? { waitedAt: new Date().toISOString() } : {});
 
 // `ps` is asked first, without waiting in place and without the lock. Then the rows are read again, for they may have changed meanwhile;
 // a quiet one whose server was not asked about stays until the next look.
@@ -111,7 +115,7 @@ const closeLost = async (stateDir, isMine = () => false) => {
   const isLost = (row) => isAtWork(row) && !hasRun(row);
   if (!rowsAtWork().some(isLost)) return;
   const at = new Date().toISOString();
-  updateJson(agentsFile(stateDir), (agents) => { for (const [id, row] of Object.entries(agents)) if (isLost(row)) agents[id] = { ...row, status: 'stopped', endedBy: 'credit', endedAt: at, updatedAt: at }; });
+  updateJson(agentsFile(stateDir), (agents) => { for (const [id, row] of Object.entries(agents)) if (isLost(row)) { if (row.isFree === true) delete agents[id]; else agents[id] = { ...row, status: 'stopped', endedBy: 'credit', endedAt: at, updatedAt: at }; } });
 };
 
 module.exports = { takeTask, dropTask, endTask, stepTask, touchTask, closeLost, creditRunOn, isPastLife, lifeOf, RUN_LIVES_MS };

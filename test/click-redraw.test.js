@@ -9,7 +9,7 @@ const { tmpDir, waitFor } = require('./helpers');
 const { CHROME, startChrome } = require('./support/chrome');
 
 const html = fs.readFileSync(path.join(__dirname, '..', 'plugin', 'monitor', 'index.html'), 'utf8');
-const setHtmlCode = html.slice(html.indexOf('const drawnHtml = new Map();'), html.indexOf('// The health strip is patched cell by cell'));
+const setHtmlCode = html.slice(html.indexOf('const drawnHtml = new Map();'), html.indexOf('// The table of live operations is patched row by row'));
 
 const cdp = (url) => new Promise((resolve, reject) => {
   const ws = new WebSocket(url);

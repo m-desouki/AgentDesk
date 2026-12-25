@@ -5,7 +5,7 @@
 //     results  of lib/credit-service.js results(), the oldest first. waiting: the task ids whose result still waits (scheduler/credit-fit.js awaitingReview)
 //     A result that waits is a row at the review step; one of a run that did not end well is a failed row. Taken or dropped, it is a finished row
 //     for a while, like every finished task. Its `credit` is what the page says of it, the same names as in runs of /api/credit, and spentUsd is
-//     null when nobody knows it.
+//     null when nobody knows it. `ready`: the second model found it good, and nobody touched it afterwards: only taking it over and the release are left.
 //     A task that is further on, or that an agent works on, keeps the row it has. Where it has none the result keeps its own: ended work never
 //     leaves the list because the task got another status or left the backlog.
 const REVIEW_STEP = 1;
@@ -17,14 +17,16 @@ const emptyRow = (task, run) => ({
   startedAt: run.at || '', lastActivity: '', commit: '', branch: '', times: Array(LOCAL_STEPS).fill(null),
 });
 
+const isReady = (run) => run.outcome === 'done' && run.verdict === 'good' && !run.notReviewed && !run.isFixUnreviewed;
 const rowFor = (run, task, row, waiting) => {
   if (row && row.state !== 'done' && (row.state === 'run' || row.step > REVIEW_STEP)) return row;
   const credit = viewOf(run);
   const isGood = ['done', 'unknown'].includes(run.outcome);
   const at = run.closedAt || run.endedAt || run.at || '';
-  const own = { ...(row || emptyRow(task, run)), agent: null, since: at, lastActivity: at, credit };
+  const { ready, unreviewed, ...before } = row || emptyRow(task, run); // ready was said of the work before this run
+  const own = { ...before, agent: null, since: at, lastActivity: at, credit };
   const finished = { ...own, step: LOCAL_STEPS - 1, state: 'done', local: true };
-  if (!run.closedAt) return row && !waiting.has(run.task) ? row : { ...own, step: isGood ? REVIEW_STEP : 0, state: isGood ? 'wait' : 'fail' };
+  if (!run.closedAt) return row && !waiting.has(run.task) ? row : { ...own, step: isGood ? REVIEW_STEP : 0, state: isGood ? 'wait' : 'fail', ...(isReady(run) ? { ready: true } : {}) };
   if (row?.state === 'done') return { ...row, credit };
   if (isGood || run.wasWaiting) return row && task.status === 'In Progress' ? row : finished;
   if (row) return row.state === 'fail' ? { ...row, credit } : row;

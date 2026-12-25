@@ -68,6 +68,19 @@ test('an emulator outside the project is UNSURE; a kind the project does not lis
   assert.equal(run([fixture], { cwds: { [fixture.pid]: '/Users/dev/other' } })[0].action, 'PROTECTED');
 });
 
+test('a device kind the project does not list is never closed, even when it was started inside the project or claimed', () => {
+  const verdicts = (unscopedKinds) => {
+    const own = rulesFor(makeProject({ config: { name: 'devices', port: 6596, janitor: { unscopedKinds } } }).configFile);
+    const emulator = proc({ pid: 5400, command: '/sdk/emulator/qemu/darwin-aarch64/qemu-system-aarch64 -avd Pixel_8', cwd: own.PROJECT_ROOT });
+    const sims = [{ udid: 'AAAA', name: 'iPhone 17', etimeSec: 6 * 3600, cpu: 1 }];
+    const claimed = { pids: new Set([5400]), udids: new Set(['AAAA']) };
+    return own.plan({ procs: [emulator], cwds: {}, ports: {}, agents: {}, sims, claims: claimed, selfPid: 1, currentUid: 501, now: NOW }).map((i) => [i.kind, i.action]);
+  };
+  assert.deepEqual(verdicts([]), [['emulator', 'PROTECTED'], ['sim', 'PROTECTED']]);
+  assert.deepEqual(verdicts(['sim']), [['emulator', 'PROTECTED'], ['sim', 'CLOSE']]);
+  assert.deepEqual(verdicts(['emulator']), [['emulator', 'CLOSE'], ['sim', 'PROTECTED']]);
+});
+
 test('H2 registry: a pid counts only with its start time; a simulator claim covers one boot', () => {
   const stateDir = tmpDir();
   const alive = { alive: () => true };
