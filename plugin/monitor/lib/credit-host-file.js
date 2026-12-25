@@ -9,7 +9,8 @@
 //   hostThere(root, env)      the file's content while its host is there, else null. A file that cannot be used counts as none: its host sees
 //                             that itself within a second, and ends
 //   hostWords(root, env)      one line for `status`, `start` and the start of a session: that it runs, since when and what ends it. '' when there is none
-//   takeHostFile(root, facts, env)   for the host -> null when another one is there, or { isMine(), say(changes), stillHere(), drop() }
+//   takeHostFile(root, facts, env)   for the host -> null when another one is there, or { isMine(), say(changes), stillHere(), drop() }. isMine: the
+//                             file is the one it wrote, as it wrote it: also moved away and back, or written again with the same words, it is not
 //   touchRecord(root, env)    ends a host nobody can talk to: it alone may change the record (lib/credit-spend.js keepOwn), so a touch is enough
 //   endLeftHost(root, { ms, env })   the same until it is gone -> true, or false when it is still there after `ms`
 //   isAccepted({ format, version })   may a server of this version work with that host
@@ -66,14 +67,29 @@ const takeHostFile = (root, { version, since }, env = process.env) => {
   const file = hostFile(root, env);
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   let mine = { format: FORMAT, root: realPath(root), pid: process.pid, space: pidSpace(), procStart: inspectPids([process.pid]).get(process.pid)?.start || '', version, since };
-  const isMine = () => { try { return JSON.stringify(readOwn(file)) === JSON.stringify(mine); } catch { return false; } };
+  // As the record is marked (lib/credit-spend.js keepOwn): the same words are not enough, for a file moved away from a look and back keeps them.
+  // A move, a copy back or a write of another changes the number or the time of change, which nobody can set back
+  let mark = '';
+  let written = '';
+  const stateNow = () => { try { const { dev, ino, ctimeNs } = fs.lstatSync(file, { bigint: true }); return [dev, ino, ctimeNs].join(' '); } catch { return 'none'; } };
+  const markOwn = (text) => {
+    written = text;
+    let fd;
+    try {
+      fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
+      const { dev, ino, ctimeNs } = fs.fstatSync(fd, { bigint: true });
+      mark = fs.readFileSync(fd, 'utf8') === text ? [dev, ino, ctimeNs].join(' ') : 'none of ours';
+    } catch { mark = 'none of ours'; } finally { if (fd !== undefined) fs.closeSync(fd); }
+  };
+  const isMine = () => { try { return JSON.stringify(readOwn(file)) === JSON.stringify(mine) && stateNow() === mark; } catch { return false; } };
   const locked = (work) => withFileLock(`${file}.lock`, work, { what: file });
-  const isTaken = locked(() => { if (hostThere(root, env)) return false; writeOwn(file, mine); return true; });
+  const isTaken = locked(() => { if (hostThere(root, env)) return false; markOwn(writeOwn(file, mine)); return true; });
   if (!isTaken) return null;
   return {
     isMine,
-    say: (changes) => locked(() => { if (!isMine()) return; mine = Object.fromEntries(Object.entries({ ...mine, ...changes }).filter(([, value]) => value !== undefined)); writeOwn(file, mine); }),
-    stillHere: () => { try { fs.utimesSync(file, new Date(), new Date()); } catch { /* isMine says so */ } },
+    say: (changes) => locked(() => { if (!isMine()) return; mine = Object.fromEntries(Object.entries({ ...mine, ...changes }).filter(([, value]) => value !== undefined)); markOwn(writeOwn(file, mine)); }),
+    // the touch changes the time of change too: marked again, if it was still ours just before
+    stillHere: () => locked(() => { if (!isMine()) return; try { fs.utimesSync(file, new Date(), new Date()); markOwn(written); } catch { /* isMine says so */ } }),
     drop: () => { if (isMine()) fs.rmSync(file, { force: true }); },
   };
 };

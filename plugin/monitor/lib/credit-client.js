@@ -13,7 +13,8 @@
 //
 // WHERE IT STANDS
 //   'looking'   not known yet: the record is only read
-//   'none'      no host: settings and lists as in a server without a yes. Turning the work on, or adding a key in a window, starts one first
+//   'none'      no host: settings and lists as in a server without a yes. Turning the work on, or adding a key in a window, starts one first.
+//               The record is touched as it comes here: a host that hid its file from the look still ends
 //   'host'      connected
 //   'left'      a host is there and cannot be talked to: its format or version is not accepted, or somebody else took its door. The record is touched
 //               until it is gone (lib/credit-host-file.js); until then no other is started, and nothing can be turned on
@@ -26,9 +27,10 @@ const net = require('net');
 const path = require('path');
 const { spawn } = require('child_process');
 const service = require('./credit-service');
-const { hostThere, endLeftHost, isAccepted } = require('./credit-host-file');
+const { hostThere, endLeftHost, isAccepted, touchRecord, TOUCH_EVERY_MS } = require('./credit-host-file');
 const { openWire, isFromHost, isPlain, MAX_FROM_HOST } = require('./credit-wire');
 const { listResults } = require('./credit-results');
+const { fromHost } = require('./credit-from-host');
 const { realPath } = require('./credit-spend');
 const { networkEnv, isSystemOff } = require('./find-claude');
 const { NO_DEBUGGER } = require('./no-debugger');
@@ -38,6 +40,7 @@ const START_MS = 20 * 1000;
 const HELLO_MS = 5 * 1000;
 const FIND_MS = 3 * 1000;
 const AGAIN_MS = 100;
+const TOUCHES = 3; // one could fall together with a write of the host's own (lib/credit-host-file.js endLeftHost)
 const MAX_BODY = 2000; // of a request handed on; the largest real one has some forty characters
 const GOES_ON = ['HOME', 'USER', 'LOGNAME', 'TMPDIR', 'TZ', 'AGENTDESK_HOME', 'DBUS_SESSION_BUS_ADDRESS', 'XDG_RUNTIME_DIR', 'DISPLAY', 'WAYLAND_DISPLAY', 'XAUTHORITY'];
 
@@ -64,7 +67,8 @@ const hostCommand = ({ root, repo }, env = process.env) => {
 const isOursAlone = (folder) => { try { const stat = fs.lstatSync(folder); return stat.isDirectory() && stat.uid === process.getuid() && (stat.mode & 0o077) === 0; } catch { return false; } };
 
 // -> Promise of { hello, view(), ask(call, body), look(), end(), close() }, or an Error with a code. onGone: it was there and is not any more.
-const meetHost = (stream, { root, ms, onChange, onGone }) => new Promise((resolve, reject) => {
+// clean: lib/credit-from-host.js. What the host says reaches nobody else before it
+const meetHost = (stream, { root, ms, onChange, onGone, clean }) => new Promise((resolve, reject) => {
   const asked = new Map();
   let hello = null;
   let view = null;
@@ -75,7 +79,7 @@ const meetHost = (stream, { root, ms, onChange, onGone }) => new Promise((resolv
   const timer = setTimeout(() => refuse('no-host'), ms);
   const host = {
     get hello() { return hello; }, view: () => view,
-    ask: (call, body) => new Promise((settle) => { count += 1; asked.set(count, settle); wire.say({ id: count, call, body }); }),
+    ask: (call, body) => new Promise((settle) => { count += 1; asked.set(count, ([status, value]) => settle([status, clean.reply(call, value)])); wire.say({ id: count, call, body }); }),
     look: () => wire.say({ look: true }), end: () => wire.say({ end: true }), close: () => wire.close(),
   };
   const onMessage = (message) => {
@@ -86,7 +90,7 @@ const meetHost = (stream, { root, ms, onChange, onGone }) => new Promise((resolv
       wire.say({ end: true });
       refuse('host-left');
     } else if (message.view) {
-      view = message.view;
+      view = clean.view(message.view);
       if (hello && !isMet) { isMet = true; clearTimeout(timer); resolve(host); }
     } else if (message.reply) { asked.get(message.reply)?.([message.status, message.value]); asked.delete(message.reply); }
     else if (message.change && isMet) onChange(message.change);
@@ -112,8 +116,18 @@ const createCredit = ({ version, ...options }) => {
   let whenGone = () => {};
   const onGone = () => { host = null; if (!isClosed) ready = find(); whenGone(); };
   const endOld = () => new Promise((resolve) => { whenGone = resolve; host.end(); });
-  const meet = (stream, ms) => meetHost(stream, { root, ms, onChange: options.onChange || (() => {}), onGone });
+  const clean = fromHost({ worktreesDir: options.worktreesDir, reviewsFile: path.join(options.stateDir, service.REVIEWS_FILE) });
+  const meet = (stream, ms) => meetHost(stream, { root, ms, onChange: options.onChange || (() => {}), onGone, clean });
 
+  // A host whose file was hidden from the look ends at a touch of the record, and with no host nobody minds one. Not once a host is started here: the
+  // record is its own then. One that was hidden ends all the same, at the first write of the new one
+  const touchHidden = async () => {
+    for (let i = 0; i < TOUCHES; i += 1) {
+      if (isClosed || where !== 'none' || starting) return;
+      touchRecord(root, env);
+      await sleep(TOUCH_EVERY_MS);
+    }
+  };
   // The host that is there, or none; one that nobody can talk to is ended first.
   const find = async () => {
     if (where !== 'looking') stand('looking', true);
@@ -121,7 +135,7 @@ const createCredit = ({ version, ...options }) => {
     for (;;) {
       const there = hostThere(root, env);
       if (isClosed) return;
-      if (!there) { stand('none', false); return; }
+      if (!there) { stand('none', false); touchHidden(); return; }
       if (typeof there.socket === 'string' && path.isAbsolute(there.socket) && isOursAlone(path.dirname(there.socket))) {
         try { toHost(await meet(net.connect(there.socket), HELLO_MS)); return; } catch { break; }
       }

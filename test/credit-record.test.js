@@ -41,6 +41,19 @@ for (const [name, change] of [
   });
 }
 
+// Where the time of change is counted in ticks of some milliseconds (Linux before 6.13), a write in place of the same size in the same tick as the
+// host's own keeps device, number, time and size: here the look at the file is made to say so.
+test('F4: other words of the same size, where the time of change says nothing: known at the next read, and nothing of them is used', () => {
+  const [said, capUsd, problem, refusal] = keep(`${KEEP} const before = fs.lstatSync(file, { bigint: true }); const real = fs.lstatSync;
+    fs.lstatSync = (name, options) => (name === file ? before : real(name, options));
+    const text = fs.readFileSync(file, 'utf8'); const changed = text.replace('"capUsd": 20', '"capUsd": 99'); if (changed === text || changed.length !== text.length) throw new Error('no change');
+    const fd = fs.openSync(file, 'r+'); fs.writeSync(fd, changed, 0); fs.closeSync(fd);
+    const now = spend.readCredit(root); let refusal = '';
+    try { spend.reserve(root, { id: 'a', task: 'TASK-9', model: 'sonnet', reserveUsd: 1, agreedUsd: 20 }); } catch (e) { refusal = e.code; }
+    out([said, now.capUsd, Boolean(now.problem), refusal]);`);
+  assert.deepEqual([said, capUsd === 99, problem, refusal], [1, false, true, 'unusable']);
+});
+
 test('without a host nothing of this counts: a record changed by hand is read as it is', () => {
   assert.deepEqual(keep("spend.changeCredit(root, { capUsd: 20 }); fs.utimesSync(file, new Date(), new Date()); const now = spend.readCredit(root); out([now.capUsd, now.problem || '']);"), [20, '']);
 });

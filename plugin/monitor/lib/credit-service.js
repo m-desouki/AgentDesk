@@ -935,4 +935,4 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
   return { state, beside, parts, results, handle, look, close, settled: async () => { await looking; await looksAtFates; await Promise.all([...runs.values()].map((run) => run.finished)); } };
 };
 
-module.exports = { createCreditService, promptOf, CreditError, MAX_RESULTS };
+module.exports = { createCreditService, promptOf, CreditError, MAX_RESULTS, REVIEWS_FILE };

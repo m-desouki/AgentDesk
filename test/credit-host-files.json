@@ -26,6 +26,7 @@
   "monitor/lib/credit-client.js",
   "monitor/lib/credit-fate.js",
   "monitor/lib/credit-folder.js",
+  "monitor/lib/credit-from-host.js",
   "monitor/lib/credit-host-file.js",
   "monitor/lib/credit-leftovers.js",
   "monitor/lib/credit-models.js",

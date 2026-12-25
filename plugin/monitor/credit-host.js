@@ -5,7 +5,9 @@
 // pipe of a server it ends.
 //
 // WHAT ENDS IT, with every run at work
-//   - the server is gone and had not said that it restarts: a stop, a crash, a kill. After such a word the next server has 60 seconds to come;
+//   - the server is gone and had not said, just before, that it restarts: a stop, a crash, a kill. Only a server that goes within PLANNED_MS
+//     of that word (control.js stops it right after) leaves the door open, and the next server then has 60 seconds to come. So a program that
+//     announces again and again with the token of local tools does not make every later crash or kill a planned restart;
 //   - another program changed the project's credit record, or the host's file (lib/credit-spend.js keepOwn, lib/credit-host-file.js). So the owner's
 //     stop reaches it also where the server cannot talk to it, and nobody can take that back;
 //   - a message that is none (lib/credit-wire.js), { "end": true }, a signal, an error that nobody expected;
@@ -14,8 +16,9 @@
 //
 // THE DOOR
 //   Only after the restart was announced AND the pipe of the old server has closed: a socket in a new folder of this account alone, named in the host's
-//   file, for the first who comes. Then it is gone. Who only announces changes nothing: the word is dropped after 60 seconds. They are
-//   counted by both clocks, for one of them can stand still while the computer sleeps.
+//   file, for the first who comes. Then it is gone. Who only announces changes nothing: the word counts for the end of the pipe for PLANNED_MS,
+//   and for the door for 60 seconds. They are counted by both clocks, for one of them can stand still while the computer sleeps. Every word is a
+//   line in the server's log.
 //
 // WHAT IT LOADS
 //   Everything at its start: after an update its folder may be gone. The project it reads with the server's own code (lib/reader-mode.js).
@@ -39,6 +42,7 @@ require('./lib/node-version'); require('./lib/config-broken'); require('./lib/i1
 
 const PIPE = 3;
 const DOOR_MS = 60 * 1000;
+const PLANNED_MS = 10 * 1000; // control.js: the stop of the server, after the word, takes some 5 seconds at most and 8 with a kill
 const LOOK_MS = 1000;
 const SERVER_GRACE_MS = 10 * 1000; // control.js writes run/server.json just after it started the server
 const SERVER_ASK_MS = 30 * 1000; // `ps` for the start of the server's process; its number is looked at every second
@@ -78,7 +82,8 @@ const main = () => {
   let peer = null;
   let atDoor = null; // { since, askedAt, misses }: the server came by the door
   let announced = null; // { wall, steady }
-  const isLate = () => Math.max(Date.now() - announced.wall, performance.now() - announced.steady) > DOOR_MS;
+  const sinceAnnounced = () => Math.max(Date.now() - announced.wall, performance.now() - announced.steady);
+  const isLate = () => sinceAnnounced() > DOOR_MS;
   const say = (message) => peer?.say(message);
 
   const changes = []; // made while no server was there
@@ -101,6 +106,7 @@ const main = () => {
     if (call === 'restart') {
       const isKept = credit.beside().isOn;
       if (isKept) announced = { wall: Date.now(), steady: performance.now() };
+      console.log(`credit host: a restart of the monitor was announced${isKept ? `; the yes waits for the next server if this one ends within ${PLANNED_MS / 1000} seconds` : ', and there is no yes to keep'}`);
       return [200, { isKept }];
     }
     if (call !== 'state') return credit.handle(call, body, { hasCookie: true }); // the server has looked for it: lib/credit-wire.js
@@ -116,7 +122,7 @@ const main = () => {
     const wire = openWire(stream, { isGood: isForHost, maxLine: MAX_TO_HOST, onMessage: hear, onGone: (why) => {
       peer = null;
       if (why !== 'closed') { end('a message that is none'); return; }
-      if (!announced || isLate()) { end('the monitor is gone'); return; }
+      if (!announced || sinceAnnounced() > PLANNED_MS) { end('the monitor is gone'); return; }
       openDoor();
     } });
     peer = wire;

