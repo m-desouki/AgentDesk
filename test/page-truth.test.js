@@ -67,13 +67,11 @@ test('1: shown as deployed, branch not in main', (t) => {
   found(run(root, answer({ tasks: [{ id: 'TASK-1', status: 'Done', deployState: 'deployed' }] })), /^1: TASK-1 .*task-1-work/);
 });
 
-test('1: a Done row shown as ready is not shown as deployed', (t) => {
+test('1: a Done row at the live step counts as shown deployed', (t) => {
   const root = project(t);
   taskFile(root, 'TASK-1', 'Done', [true]);
-  const row = { id: 'TASK-1', status: 'Done', step: 6, state: 'done', local: false, branch: 'task-1-work', ready: true, unreviewed: 'branch' };
-  const result = run(root, answer({ pipeline: { rows: [row] } }));
-  assert.strictEqual(result.stdout, '', result.stderr);
-  assert.strictEqual(result.status, 0);
+  const row = { id: 'TASK-1', status: 'Done', step: 6, state: 'done', local: false, branch: 'task-1-work' };
+  found(run(root, answer({ pipeline: { rows: [row] } })), /^1: TASK-1 .*task-1-work/);
 });
 
 test('2: shown as not started, but work is recorded',(t) => {

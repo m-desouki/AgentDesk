@@ -109,7 +109,7 @@ const compare = ({ state, tasks, git, mainBranch }) => {
   if (answerTasks || pipeline) {
     const shown = new Map();
     for (const t of answerTasks || []) if (t.deployState === 'deployed') shown.set(idOf(t.id), t.branch);
-    for (const row of pipeline || []) if (row.step === 6 && !row.local && !row.ready) shown.set(idOf(row.id), row.branch || shown.get(idOf(row.id)));
+    for (const row of pipeline || []) if (row.step === 6 && !row.local) shown.set(idOf(row.id), row.branch || shown.get(idOf(row.id)));
     const branches = git('for-each-ref', '--format=%(refname:short)', 'refs/heads').split('\n').filter(Boolean);
     const inMain = new Set(git('for-each-ref', `--merged=refs/heads/${mainBranch}`, '--format=%(refname:short)', 'refs/heads').split('\n'));
     for (const [id, branch] of shown) {
@@ -139,7 +139,7 @@ const compare = ({ state, tasks, git, mainBranch }) => {
       const left = remaining.find((r) => idOf(r.id) === id);
       const row = pipeline.find((r) => idOf(r.id) === id);
       const silent = row
-        ? row.state === 'wait' && row.step === 0 && !['waitingOn', 'stopped', 'asks', 'fix', 'staleGate'].some((key) => row[key])
+        ? row.state === 'wait' && row.step === 0 && !['waitingOn', 'stopped', 'fix', 'staleGate'].some((key) => row[key])
         : !left || (left.reason === 'idle' && !left.waitingOn && !left.checkFailed);
       if (silent) say(3, `${id} is In Progress with no running agent, and the page shows no reason`);
     }
