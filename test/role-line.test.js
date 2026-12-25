@@ -179,3 +179,11 @@ test('after a command that succeeded the hook\'s folder is the one its cd led to
   bash(root, 'cd src && echo x > d'); // the folder was not kept
   assert.deepEqual(roleLineOf(config).list.map((row) => row.file).reverse(), ['src/a', 'b', 'c', 'src/d']);
 });
+
+test('a cd target with a trailing slash does not double the path', () => {
+  const { root, config } = started();
+  const src = path.join(root, 'src');
+  fs.mkdirSync(src, { recursive: true });
+  bash(root, 'cd src/ && echo x > a', { cwd: src });
+  assert.deepEqual(roleLineOf(config).list.map((row) => row.file), ['src/a']);
+});

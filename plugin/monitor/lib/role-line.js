@@ -167,8 +167,10 @@ const startOf = (cwd, final, moved) => {
   if (!cwd || !moved || final === '.') return cwd || null;
   if (final === null) return null;
   if (path.isAbsolute(final)) return real(final) === real(cwd) ? null : cwd;
-  if (final === '..' || final.startsWith(`..${path.sep}`)) return null;
-  return cwd.endsWith(`${path.sep}${final}`) ? cwd.slice(0, -final.length - 1) || path.sep : cwd;
+  const target = final.replace(new RegExp(`\\${path.sep}+$`), ''); // `cd src/` is the folder `src`
+  if (target === '.') return cwd;
+  if (target === '..' || target.startsWith(`..${path.sep}`)) return null;
+  return cwd.endsWith(`${path.sep}${target}`) ? cwd.slice(0, -target.length - 1) || path.sep : cwd;
 };
 
 // The files a command writes, as absolute paths. A `cd` earlier in the line is followed, up to the end of its subshell; after one that
