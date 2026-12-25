@@ -42,6 +42,19 @@ const startServer = async (extraConfig = {}, { extraFiles = {}, beforeStart = ()
   return { project, port, base, origin, token, cookie, click, requestLines, stop, server, env, backlogCalls, failBacklog };
 };
 
+test('the server: with statusFromEvents false the page gets no status notes', async (t) => {
+  const task = ['---', 'id: TASK-9', "title: 'Export the report'", 'status: To Do', "created_date: '2026-12-19 13:48'", '---', ''].join('\n');
+  for (const statusFromEvents of [true, false]) {
+    const s = await startServer({ statusFromEvents }, { extraFiles: { 'backlog/tasks/task-9 - Export.md': task }, beforeStart: (project) => {
+      fs.mkdirSync(project.stateDir, { recursive: true });
+      fs.writeFileSync(path.join(project.stateDir, 'task-status.json'), JSON.stringify({ 'TASK-9': { set: 'In Progress', created: '2026-12-19 13:48' } }));
+    } });
+    t.after(s.stop);
+    const { tasks } = await (await fetch(`${s.base}/api/state`)).json();
+    assert.deepEqual(tasks.find((row) => row.id === 'TASK-9').statusNote, statusFromEvents ? { byHand: 'To Do' } : undefined);
+  }
+});
+
 test('the server: browser defences, the per-start token, stale requests, verification, the map page', async (t) => {
   const s = await startServer();
   t.after(s.stop);

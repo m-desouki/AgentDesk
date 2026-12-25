@@ -4,12 +4,12 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
-const { PLUGIN_DIR, makeProject, runScript, readJson } = require('./helpers');
+const { PLUGIN_DIR, makeProject, runScript, readJson, tmpDir } = require('./helpers');
 
 const LIB = path.join(PLUGIN_DIR, 'monitor', 'lib');
 const HOOK = path.join(PLUGIN_DIR, 'hooks', 'record-agent.js');
 const events = require(path.join(LIB, 'task-status-events'));
-const { builderTaskOf, withStatus, statusOf, busyBacklogPids, tryMove, moveOnLaunch, retryPending, statusNotesOf, readLedger, taskFileOf } = events;
+const { builderTaskOf, withStatus, statusOf, busyBacklogPids, tryMove, moveOnLaunch, retryPending, statusNotesOf, readLedger, taskFileOf, backlogWriting } = events;
 const { ageSeconds } = require(path.join(LIB, 'platform'));
 
 const taskText = (status, { id = 'TASK-9', updated = "'2026-12-19T13:58:00Z'", eol = '\n' } = {}) => [
@@ -168,4 +168,60 @@ test('the recorder moves the task when a builder starts, and not for a reviewer 
   const off = project('To Do', { statusFromEvents: false });
   launch(off, 'TASK-9 build the export', 'agent-b00002');
   assert.equal(statusIn(off), 'To Do');
+});
+
+test('a PostToolUse that comes before SubagentStart (a background launch) moves the task too', () => {
+  const p = project('To Do');
+  const input = { description: 'TASK-9 build the export', subagent_type: 'general-purpose', prompt: 'work' };
+  fire(p, { hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_use_id: 'l-1', tool_input: input });
+  fire(p, { hook_event_name: 'PostToolUse', tool_name: 'Agent', tool_use_id: 'l-1', tool_input: input, tool_response: { agentId: 'agent-b00003', status: 'async_launched' } });
+  assert.equal(statusIn(p), 'To Do', 'no row yet');
+  fire(p, { hook_event_name: 'SubagentStart', agent_id: 'agent-b00003', agent_type: 'general-purpose' });
+  assert.equal(statusIn(p), 'In Progress', hookLog(p));
+  assert.equal(hookLog(p), '');
+});
+
+test('a board whose statuses have no In Progress is left alone', () => {
+  for (const [name, list] of [['backlog/config.yml', 'statuses: ["To Do", "Doing", "Done"]'], ['backlog/config.yml', 'statuses:\n- To Do\n- Doing\n- Done'], ['backlog.config.yml', "statuses: ['To Do', 'Doing', 'Done']"]]) {
+    const p = project('To Do', {}, { [name]: `project_name: x\r\n${list}\n` });
+    assert.equal(moveOnLaunch(configOf(p), builder(), { writing: idle }), 'no status In Progress', list);
+    assert.equal(statusIn(p), 'To Do');
+    assert.deepEqual(readLedger(p.stateDir), {});
+  }
+  const has = project('To Do', {}, { 'backlog/config.yml': 'statuses: ["To Do", "In Progress", "Done"]\n' });
+  assert.equal(moveOnLaunch(configOf(has), builder(), { writing: idle }), 'moved');
+});
+
+test("a new task with an archived task's id moves, and gets none of its notes", () => {
+  const p = project('To Do');
+  const config = configOf(p);
+  const reused = taskText('To Do').replace('2026-12-19T13:48:00Z', '2026-12-22T09:00:00Z');
+  assert.equal(moveOnLaunch(config, builder(), { writing: idle }), 'moved');
+  assert.equal(readLedger(p.stateDir)['TASK-9'].created, '2026-12-19T13:48:00Z');
+  const note = (created) => Object.fromEntries(statusNotesOf(readLedger(p.stateDir), () => 'To Do', () => [], () => created));
+  assert.deepEqual(note('2026-12-19T13:48:00Z'), { 'TASK-9': { byHand: 'To Do' } });
+  assert.deepEqual(note('2026-12-22T09:00:00Z'), {}, 'the new task');
+  // the first task is archived (no file): what was done for it is kept
+  fs.rmSync(path.join(p.root, FILE));
+  assert.equal(tryMove(config, 'TASK-9', { writing: idle }), 'moved before');
+  fs.writeFileSync(path.join(p.root, FILE), reused);
+  assert.equal(moveOnLaunch(config, builder({ agentId: 'agent-b2' }), { writing: idle }), 'moved');
+  assert.equal(statusIn(p), 'In Progress');
+  assert.equal(readLedger(p.stateDir)['TASK-9'].created, '2026-12-22T09:00:00Z');
+  // a move put off for the earlier task is not made for the new one
+  const waiting = project('To Do');
+  assert.equal(moveOnLaunch(configOf(waiting), builder(), { writing: () => true }), 'pending');
+  fs.writeFileSync(path.join(waiting.root, FILE), reused);
+  assert.deepEqual(retryPending(configOf(waiting), { writing: idle }), [['TASK-9', 'another task']]);
+  assert.equal(statusIn(waiting), 'To Do');
+});
+
+test('a project named through a symlink: a backlog command running in it is seen', (t) => {
+  const p = project('To Do');
+  const link = path.join(tmpDir('agentdesk-link-'), 'link');
+  try { fs.symlinkSync(p.root, link, 'junction'); } catch { return t.skip('no symlinks here'); }
+  const platform = { listWithAge: () => '  999999     1      00:02 backlog task edit 9', ageSeconds, workingDirOf: () => p.root };
+  assert.equal(backlogWriting(link, platform), true);
+  assert.equal(backlogWriting(p.root, platform), true);
+  assert.equal(backlogWriting(link, { ...platform, workingDirOf: () => path.dirname(p.root) }), false, 'one that runs elsewhere');
 });

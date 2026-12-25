@@ -17,6 +17,7 @@ const path = require('path');
 const { updateJson, writeTextAtomic } = require('./safe-write');
 const { readStateJsonOr } = require('./state-file');
 const { readFolderFile } = require('./project-file');
+const { parseFrontmatter } = require('./frontmatter');
 const { isJob } = require('./job-host');
 
 const LEDGER = 'task-status.json';
@@ -82,6 +83,25 @@ const withStatus = (text, status, now = Date.now()) => {
   return `${text.slice(0, start)}${front}${text.slice(start + head[1].length)}`;
 };
 
+const createdOf = (text) => {
+  const head = HEAD.exec(String(text));
+  const found = head && /^created_date:[ \t]*(.*)$/m.exec(head[1]);
+  return found ? unquote(found[1]) : '';
+};
+
+// Does the board have this status? A project without a config file, or without a list in it, has Backlog.md's own statuses.
+const hasStatus = (config, status) => {
+  for (const [dir, name] of [[config.backlogDir, 'config.yml'], [config.repo, 'backlog.config.yml']]) {
+    let text = null;
+    try { text = readFolderFile(dir, name); } catch { /* not there */ }
+    if (text === null) continue;
+    const lines = text.replace(/\r\n/g, '\n').replace(/^- /gm, '  - ');
+    const { statuses } = parseFrontmatter(`---\n${lines}\n---`);
+    if (Array.isArray(statuses)) return statuses.includes(status);
+  }
+  return true;
+};
+
 // ---- The backlog CLI at work ----
 // `pid ppid elapsed command` lines (lib/platform listWithAge) -> the pids of backlog commands started less than BUSY_S ago. Pure.
 const BACKLOG_COMMAND = /^(?:\S*\/)?backlog(?:\.exe)?(?:\s|$)|^(?:\S*\/)?(?:node|bun|deno)\s+\S*(?:\/backlog(?:\.exe)?|\/backlog\.md\/\S*)(?:\s|$)/i;
@@ -97,33 +117,41 @@ const isInside = (dir, root) => { const rel = path.relative(root, dir); return r
 const backlogWriting = (repo, platform = require('./platform')) => {
   const text = platform.listWithAge();
   if (text === null) return true;
+  // a process's folder comes back with its links followed: the project's is compared the same way
+  let root = repo;
+  try { root = fs.realpathSync(repo); } catch { /* compared as written */ }
   return busyBacklogPids(text, platform.ageSeconds).filter((pid) => pid !== process.pid).some((pid) => {
     const dir = platform.workingDirOf(pid);
-    return !dir || isInside(dir, repo);
+    return !dir || isInside(dir, root);
   });
 };
 
 // ---- The move ----
 // One try for this task, under the ledger's lock. Returns what happened: 'moved', 'pending', or why nothing was done.
-const tryMove = (config, id, { agentId = '', now = Date.now(), writing = backlogWriting } = {}) => {
+const tryMove = (config, id, { agentId = '', now = Date.now(), writing = backlogWriting, retry = false } = {}) => {
   let outcome = 'none';
   updateJson(ledgerFile(config.stateDir), (ledger) => {
     const entry = ledger[id];
-    if (entry && entry.set) { outcome = 'moved before'; return; } // never twice: a status set by hand since then stays
     const drop = () => { delete ledger[id]; };
     const file = taskFileOf(config.backlogDir, id);
+    const text = file ? readFolderFile(path.dirname(file), path.basename(file)) : null;
+    const created = text === null ? '' : createdOf(text);
+    // never twice: a status set by hand since then stays. An archived task's id is given out again: its creation date tells the two apart.
+    if (entry?.set && (text === null || entry.created === created)) { outcome = 'moved before'; return; }
     if (!file) { outcome = 'no file'; drop(); return; }
-    const text = readFolderFile(path.dirname(file), path.basename(file));
+    // a move put off for an earlier task of this id is not this one's
+    if (retry && entry?.created !== created) { outcome = 'another task'; drop(); return; }
     const status = text === null ? '' : statusOf(text);
     if (status !== FROM) { outcome = status ? `status ${status}` : 'unreadable'; drop(); return; }
-    const putOff = (why) => { outcome = 'pending'; ledger[id] = { pending: true, why, since: entry?.since || new Date(now).toISOString(), ...(agentId || entry?.agentId ? { agentId: agentId || entry.agentId } : {}) }; };
+    if (!hasStatus(config, TO)) { outcome = `no status ${TO}`; drop(); return; }
+    const putOff = (why) => { outcome = 'pending'; ledger[id] = { pending: true, why, created, since: entry?.since || new Date(now).toISOString(), ...(agentId || entry?.agentId ? { agentId: agentId || entry.agentId } : {}) }; };
     if (writing(config.repo)) { putOff('backlog'); return; }
     const next = withStatus(text, TO, now);
     if (next === null) { outcome = 'unreadable'; drop(); return; }
     // read again just before the file is replaced: a writer that came in between keeps its change, and the move waits
     if (readFolderFile(path.dirname(file), path.basename(file)) !== text) { putOff('changed'); return; }
     writeTextAtomic(file, next, fs.statSync(file).mode & 0o777);
-    ledger[id] = { set: TO, from: FROM, at: new Date(now).toISOString(), ...(agentId ? { agentId } : {}) };
+    ledger[id] = { set: TO, from: FROM, created, at: new Date(now).toISOString(), ...(agentId ? { agentId } : {}) };
     outcome = 'moved';
   }, {}, { onCorrupt: 'reset' });
   return outcome;
@@ -137,7 +165,11 @@ const moveOnLaunch = (config, row, options = {}) => {
   const id = builderTaskOf(row);
   if (!id) return 'not a builder';
   const entry = readLedger(config.stateDir)[id];
-  if (entry && entry.set) return 'moved before'; // the common case needs no lock
+  if (entry && entry.set) { // the common case needs no lock
+    const file = taskFileOf(config.backlogDir, id);
+    const text = file ? readFolderFile(path.dirname(file), path.basename(file)) : null;
+    if (text === null || createdOf(text) === entry.created) return 'moved before';
+  }
   return tryMove(config, id, { ...options, agentId: row.agentId || '' });
 };
 
@@ -150,18 +182,18 @@ const retryPending = (config, options = {}) => {
   if (!waiting.length) return [];
   const stale = waiting.filter((id) => !(now - Date.parse(ledger[id].since) <= PENDING_MS));
   if (stale.length) updateJson(ledgerFile(config.stateDir), (current) => { for (const id of stale) if (current[id] && current[id].pending) delete current[id]; }, {}, { onCorrupt: 'reset' });
-  return waiting.filter((id) => !stale.includes(id)).map((id) => [id, tryMove(config, id, { ...options, now, agentId: ledger[id].agentId || '' })]);
+  return waiting.filter((id) => !stale.includes(id)).map((id) => [id, tryMove(config, id, { ...options, now, agentId: ledger[id].agentId || '', retry: true })]);
 };
 
 // ---- For the page ----
 // Map(TASK-n -> note) for the tasks this monitor moved. ledger: readLedger(); statusOf(id): the status the page shows; runsOf(id): the
-// task's rows. A note is { byHand: status } when the status now differs from the one written (Done aside: that is the coordinator's
+// task's rows; createdOf(id): the task's creation date, so that a later task with an archived one's id gets no note of it. A note is { byHand: status } when the status now differs from the one written (Done aside: that is the coordinator's
 // step), or { finished: true } while it is still In Progress, no builder works on it any more and the last one ended done: the work is
 // finished and was not handed over yet. Pure.
-const statusNotesOf = (ledger, statusOf, runsOf) => {
+const statusNotesOf = (ledger, statusOf, runsOf, createdOf = () => '') => {
   const notes = new Map();
   for (const [id, entry] of Object.entries(ledger || {})) {
-    if (!entry || entry.set !== TO) continue;
+    if (!entry || entry.set !== TO || (entry.created || '') !== createdOf(id)) continue;
     const status = statusOf(id);
     if (!status || status === DONE) continue;
     if (status !== TO) { notes.set(id, { byHand: status }); continue; }

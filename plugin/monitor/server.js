@@ -1624,7 +1624,8 @@ const collectState = async () => {
   // To Do / In Progress tasks whose merge is already on main: the page warns that the backlog status was not updated.
   const mergedOpen = mergedButOpen([...tasks.values()], merges);
   // Tasks the recorder moved to In Progress (lib/task-status-events.js): a status set by hand since then, or a build finished and not handed over.
-  const statusNotes = statusNotesOf(readJson(path.join(STATE_DIR, TASK_STATUS_LEDGER)), (id) => tasks.get(id)?.status || '', (id) => agentsByTask.get(id) || []);
+  const statusNotes = config.statusFromEvents === false ? new Map()
+    : statusNotesOf(readJson(path.join(STATE_DIR, TASK_STATUS_LEDGER)), (id) => tasks.get(id)?.status || '', (id) => agentsByTask.get(id) || [], (id) => tasks.get(id)?.created_date || '');
   const suggestionList = notYetStarted(readSuggestions(), [...tasks.values()]).map((sg) => ({ ...sg, deferred: ideasBeingWritten.get(sg.id) ?? sg.deferred, ownerSettled: suggestionSettled(sg, newestRequest.get(sg.id), { staleAfterMs }) }));
   // The tasks a decision card already asks about (lib/owner-wait.js). The hand, «Remaining», «Ready now» and the page all read `asked`.
   // Not one the owner has started by a click: that click is the answer.

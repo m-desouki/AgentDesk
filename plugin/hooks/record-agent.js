@@ -394,6 +394,8 @@ const recordStart = (config, event, claimOptions) => {
     agents[id] = { id, role, status: 'working', ...placeOf(agents, known), note: description, ...(model ? { model } : {}), ...(worktrees.length ? { worktrees } : {}), ...(expectedMs ? { expectedMs } : {}), ...(rowKey ? { rowKey } : {}), ...(keyAtStart ? { keyAtStart } : {}), startedAt: now, updatedAt: now, agentId: event.agent_id, agentType: event.agent_type, session: event.session_id || '', recordedBy: 'hook' };
   });
   if (keyAtStart) startKeyNote(event.agent_id);
+  // PostToolUse came first (a background launch): the launch is used up here, so the task is moved here
+  if (known.certain) moveTaskOf(config, event.agent_id);
   // PostToolUse may have confirmed another launch for this agent while this start was guessing
   applyConfirmedLaunch(config, event.agent_id);
 };
