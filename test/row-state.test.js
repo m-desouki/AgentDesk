@@ -65,7 +65,7 @@ test('the time in a description: whole minutes from 1 to 360, taken out of the t
   assert.deepEqual([60000, 360 * MIN, 0, 61000, 361 * MIN, '60000'].map(isExpectedMs), [true, true, false, false, false, false]);
 });
 
-test('the server: ready, waiting for the owner, and Done with its branch still outside main', async (t) => {
+test('the server: ready, waiting for the owner, and Done with its branch still outside main', { skip: process.platform === 'win32' && 'runs git in a project in the temp folder and starts the server, which uses ps' }, async (t) => {
   const port = await freePort();
   const task = (n, status) => [`backlog/tasks/task-${n} - Work-${n}.md`, `---\nid: TASK-${n}\ntitle: Work ${n}\nstatus: ${status}\ncreated_date: '2026-11-19T10:00:00Z'\nlabels: []\ndependencies: []\n---\n\n## Description\n\nwork\n`];
   const project = makeProject({ withGit: true, config: { port, language: 'en' }, files: Object.fromEntries([task(1, 'In Progress'), task(2, 'In Progress'), task(3, 'In Progress'), task(4, 'Done'), task(5, 'Done'), task(6, 'Done')]) });

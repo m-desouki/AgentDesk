@@ -603,10 +603,12 @@
   .m { color: var(--muted); } .warn { color: var(--amber); } .bad { color: var(--red); } .strong { color: var(--text); font-weight: 600; }
 
   /* What this project has used, in one quiet line, and beside it the stop while work runs on Console credit. */
-  .q-line { display: flex; align-items: center; gap: 9px; min-height: 30px; padding: 0 10px; font-size: 12px; color: var(--muted); white-space: nowrap; }
+  .q-line { display: flex; align-items: center; gap: 6px; min-height: 30px; padding: 0 10px; font-size: 12px; color: var(--muted); white-space: nowrap; }
   .q-use { display: flex; align-items: center; gap: 9px; min-width: 0; min-height: 24px; padding: 0; border-radius: 4px; background: none; box-shadow: none; color: inherit; font: inherit; transition: none; }
   .q-use:hover:not(:disabled) { background: none; color: var(--text); } .q-use:active:not(:disabled) { transform: none; }
-  .q-line .fig { display: inline-flex; align-items: center; gap: 4px; } .q-line .fig svg { width: 13px; height: 13px; color: var(--blue); } .q-line .fig-key svg { color: var(--amber); }
+  /* Too narrow for a wide font: the word gives way, never a figure or the stop. */
+  .q-use > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .q-line .fig { display: inline-flex; flex: none; align-items: center; gap: 4px; } .q-line .fig svg { width: 13px; height: 13px; color: var(--blue); } .q-line .fig-key svg { color: var(--amber); }
   .q-line .num { color: var(--text); font-size: 12.5px; font-weight: 600; direction: ltr; unicode-bidi: isolate; }
   .q-line .act { margin-inline-start: auto; min-height: 24px; padding: 0 9px; font-size: 11.5px; }
   .al:focus-visible, .ox-tr:focus-visible { outline-offset: -2px; }

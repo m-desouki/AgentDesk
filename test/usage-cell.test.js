@@ -36,6 +36,10 @@ const CHECK = (isRunning) => `(() => {
   if (!${LINE}.querySelector('.fig-key').getClientRects().length) wrong.push('no dollars');
   return wrong;
 })()`;
+// The words a quarter larger, for a system whose font is wider than this one's (Tahoma draws the Arabic stop button that much wider than a
+// Mac's own font). The figures keep their size: fixed-width fonts are alike.
+const WIDEN = `(() => { const style = document.head.appendChild(document.createElement('style')); style.id = 'wide-words';
+  style.textContent = ['.q-line', '.q-line .act'].map((name) => name + ' { font-size: ' + 1.25 * parseFloat(getComputedStyle(document.querySelector(name)).fontSize) + 'px !important; }').join(' '); })()`;
 const WIDTHS = [320, 340, 360, 390, 440, 441, 480, 570, 610, 640, 1000, 1400];
 
 test('what the project has spent from its key in all: every month and every run, and since when', { skip: process.platform === 'win32' && 'no credit on Windows: its record needs file owners' }, () => {
@@ -57,8 +61,9 @@ test('what the project has spent from its key in all: every month and every run,
 
 for (const language of ['ar', 'en']) {
   test(`the line of what was used: its figures, their words, every width, the stop beside it, and the panel (${language})`, { skip: SKIP, timeout: 120000 }, async (t) => {
-    const { run, size, load } = await openPage(t, { language });
+    const { run, size, load, eventually } = await openPage(t, { language });
     await load();
+    await eventually('!!credit', 'the first answer about the credit, which the drawings build on');
     const words = i18n.translate(language, 'ops');
     assert.equal(words.usage, { ar: 'الاستهلاك', en: 'Usage' }[language]);
     const tx = (name, vars) => i18n.translate(language, name, vars);
@@ -74,12 +79,16 @@ for (const language of ['ar', 'en']) {
     assert.match(tip, { ar: /هذا المشروع/, en: /this project/i }[language], 'whose numbers they are');
     assert.equal(spoken, `${words.usage}: ${lines.join(' · ')}`);
     assert.deepEqual(await run('[shortUsd(99.99), shortUsd(123.45), shortUsd(1234)]'), ['$99.99', '$123', '$1.2K']);
-    for (const isRunning of [false, true]) {
-      for (const width of WIDTHS) {
-        await size(width, 900);
-        assert.deepEqual(await drawn(run, { n: 987654321, usd: 99.99, isRunning }, CHECK(isRunning)), [], `${isRunning ? 'running' : 'quiet'}, ${width}px`);
+    for (const font of ['system', 'wide']) {
+      if (font === 'wide') await run(WIDEN);
+      for (const isRunning of [false, true]) {
+        for (const width of WIDTHS) {
+          await size(width, 900);
+          assert.deepEqual(await drawn(run, { n: 987654321, usd: 99.99, isRunning }, CHECK(isRunning)), [], `${font} font, ${isRunning ? 'running' : 'quiet'}, ${width}px`);
+        }
       }
     }
+    await run("document.getElementById('wide-words').remove()");
     assert.equal(await run("document.getElementById('credit-stop-all').textContent"), tx('credit.stopAll'));
     await size(570, 900);
     const [, opened] = await drawn(run, { n: 5, usd: 0.96 }, `[${LINE}.click(), [document.body.dataset.tab, document.getElementById('usage-sec').classList.contains('collapsed'), !!document.querySelector('.usage-table'), document.querySelectorAll('[data-usage-period]').length]]`);
