@@ -46,6 +46,7 @@ const { waitForLocksUntil } = require('../monitor/lib/file-lock');
 const { redact } = require('../monitor/lib/redact');
 const { staleServerNote, olderPluginNote } = require('../monitor/lib/server-version');
 const { roleText, isCoordinatorSession } = require('../monitor/lib/coordinator-role');
+const { noteHandedOut } = require('../monitor/lib/role-line');
 const { oldNameNote } = require('../monitor/lib/marketplace-name');
 const { findLaunchEntry } = require('../monitor/lib/launch-config');
 const { HANDBACK_TOOL, AGENT_TOOLS, addBeat, ask, closeBeat, has, openBeat, readBeat, runningTasks, unask } = require('../monitor/lib/agent-beat');
@@ -810,6 +811,8 @@ const HANDLERS = {
       process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: `AgentDesk: ${taken} runs on the owner's Console credit now, so no agent starts on it. When that run has ended, review its work (monitor_status, consoleCredit). Go on with another task.` } }));
       return;
     }
+    // its own failure must not take the row key from the agent's prompt
+    try { noteHandedOut(config, event); } catch (error) { logFailure(config, 'PreToolUse', error); }
     const input = event.tool_input;
     if (!rowKey || !input || typeof input !== 'object' || typeof input.prompt !== 'string') return;
     process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', updatedInput: withRowKey(input, rowKey) } }));

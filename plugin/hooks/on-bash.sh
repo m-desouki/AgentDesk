@@ -120,6 +120,7 @@ case "$1" in
   checkout) ! names_move "$event" || guard checkout guard-checkout.js checkoutGuard dir names_move ;;
   background)
     case "$event" in *run_in_background*|*'"backgroundTaskId":"'*) printf '%s' "$event" | node "${CLAUDE_PLUGIN_ROOT}/hooks/session-guard.js"; exit 0 ;; esac
-    # git stash is a reminder for the main session only: a subagent's event has a real "agent_id" field
-    case "$event" in *'"agent_id":"'*) ;; *git*stash*) printf '%s' "$event" | node "${CLAUDE_PLUGIN_ROOT}/hooks/session-guard.js" ;; esac ;;
+    # git stash is a reminder, and what the main session writes is counted on the role line (lib/role-line.js): the main session only,
+    # a subagent's event has a real "agent_id" field
+    case "$event" in *'"agent_id":"'*) ;; *git*stash*|*'>'*|*'tee '*|*'sed '*|*'cp '*|*'mv '*) printf '%s' "$event" | node "${CLAUDE_PLUGIN_ROOT}/hooks/session-guard.js" ;; esac ;;
 esac

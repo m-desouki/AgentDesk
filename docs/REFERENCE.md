@@ -104,6 +104,7 @@ The list [Ready now](GUIDE.md#ready-now). A number outside its range, or not a n
 | `dispatchReminder` | boolean or object | `true` | `false` | The reminder to a main session that edits project files itself instead of giving the work to an agent, at most once per 30 minutes a session. `false` or `{ "enabled": false }` turns it off |
 | `coordinatorReminders` | boolean or object | `true` | `false` | The reminders to the main session about a task status that does not match who works on it, `git stash` in a repository with several worktrees, and new errors in `logs/hooks.log`. Each is said once and blocks nothing. `false` or `{ "enabled": false }` turns them all off |
 | `editGuard` | boolean or object | `true` | `false` | Refuses the coordinator session's own `Edit`, `Write` and `NotebookEdit` calls, so that the work goes to an agent with a TASK id. The coordinator session: the main session of a project whose monitor was started, in the project's own folder; not a linked worktree, not before the first start, not with `AGENTDESK_SESSION_GUARD=0` ([guide](GUIDE.md)). It refuses only these three tools: Bash, MCP tools and other tools that write are not stopped, so it is a reminder, not a security border. An agent's edits, the session's Claude memory folder (`~/.claude/projects/<project>/memory/`) and plan files (`~/.claude/plans/`) are not refused. `false` or `{ "enabled": false }` turns it off; the five role lines the session is given stay |
+| `roleLine` | boolean or object | `true` | `false` | The coordinator's role line on the Work tab (see [The role line](#the-role-line)). `false` or `{ "enabled": false }` turns it off and nothing is counted |
 | `usage.enabled` | boolean | `true` | `false` | Count tokens per model |
 | `usage.pricesFile` | path | none | `"prices.json"` | A local price file in LiteLLM's format, for a cost estimate ([USAGE.md](USAGE.md)) |
 | `pricing` | `false`, or an object | `{}` (the built-in list prices) | `{ "claude-opus-5-5": { "input": 4, "output": 20, "cacheWrite": 5, "cacheRead": 0.2 } }` | Prices for the cost estimate, in US dollars per million tokens, per model id. An entry replaces the built-in price of that model or adds a model; all four numbers are required. `false` turns the estimate off. Wins over `usage.pricesFile`, for the dated ids of the model too |
@@ -112,6 +113,10 @@ The list [Ready now](GUIDE.md#ready-now). A number outside its range, or not a n
 | `pages.map` | path | none | `"map.html"` | An optional extra page of your own, served at `/map` ([example](../examples/demo/map.html)) |
 
 One more key, `root`, is accepted only in a file named by `AGENTDESK_CONFIG`: it sets the project root when the config file lives elsewhere (tests, replay instances).
+
+### The role line
+
+One row on the Work tab, above «Ready now»: how many agents the coordinator session handed work to and what it did itself, since the monitor's start. It counts the session that was heard from last. Handed out: its `Agent` launches. Did itself: its `Edit`, `Write` and `NotebookEdit` calls, refused ones marked, and `Bash` commands that write files (`>`, `>>`, `tee`, `sed -i`, `cp` or `mv` into the project). The reading of `Bash` is conservative: a script or another program that writes is not seen, and neither is a target named by a variable. Devices, temporary folders outside the project, the session's memory folder and plan files are not counted. Agents never count. When the session did something itself the row turns red and «Show» lists time, tool and file. `"roleLine": false` turns it off.
 
 ## 2. Commands
 

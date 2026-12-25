@@ -228,7 +228,7 @@ const mainBranchNameOf = (value, file) => {
   return value;
 };
 
-// dispatchReminder, coordinatorReminders, editGuard: true, false, or { enabled }.
+// dispatchReminder, coordinatorReminders, editGuard, roleLine: true, false, or { enabled }.
 const switchOf = (value, file, key) => {
   const enabled = value && typeof value === 'object' && !Array.isArray(value) ? value.enabled : value;
   if (value === null || (enabled !== undefined && typeof enabled !== 'boolean')) throw new MonitorConfigError(`${file}: "${key}" must be true, false or { "enabled": true or false }`);
@@ -419,6 +419,8 @@ const normalize = (raw, file, explicit) => {
     coordinatorReminders: switchOf(raw.coordinatorReminders, file, 'coordinatorReminders'),
     // the main session's edits refused, except its memory folder and plan files (lib/coordinator-role.js); false, or { "enabled": false }, turns it off
     editGuard: switchOf(raw.editGuard, file, 'editGuard'),
+    // the role line on the Work tab (lib/role-line.js); false, or { "enabled": false }, turns it off
+    roleLine: switchOf(raw.roleLine, file, 'roleLine'),
     // the header's internet-connection icon (a ping to 1.1.1.1 every 10 s, lib/net-ping.js); false, or { "enabled": false }, turns it off
     net: { enabled: raw.net !== false && raw.net?.enabled !== false },
     usage: {

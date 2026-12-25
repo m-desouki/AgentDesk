@@ -15,7 +15,7 @@ const KNOWN = {
   requests: { staleAfterHours: 1 },
   ownerSteps: { enabled: 1, verbs: 1, skipVerbs: 1 },
   closingCheck: { enabled: 1, verbs: 1, skipVerbs: 1 },
-  dispatchReminder: SWITCH, coordinatorReminders: SWITCH, editGuard: SWITCH, net: SWITCH,
+  dispatchReminder: SWITCH, coordinatorReminders: SWITCH, editGuard: SWITCH, roleLine: SWITCH, net: SWITCH,
   usage: { enabled: 1, pricesFile: 1 },
   scheduler: { mode: 1, maxHeavy: 1, loadStart: 1 },
   pages: { map: 1 },
