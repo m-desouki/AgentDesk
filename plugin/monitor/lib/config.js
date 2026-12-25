@@ -363,6 +363,8 @@ const normalize = (raw, file, explicit) => {
     openInBrowser: raw.openInBrowser !== false,
     // false: the page offers no desktop notifications (the bell is not shown)
     notifications: raw.notifications !== false,
+    // false: a builder's confirmed launch no longer moves its task from To Do to In Progress (lib/task-status-events.js)
+    statusFromEvents: raw.statusFromEvents !== false,
     port,
     repo,
     backlogDir: confined('backlogDir', typeof raw.backlogDir === 'string' && raw.backlogDir ? path.resolve(repo, raw.backlogDir) : defaultBacklog(root, repo)),

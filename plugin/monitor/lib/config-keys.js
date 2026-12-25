@@ -8,7 +8,7 @@ const SWITCH = { enabled: 1 };
 // 1: a value, looked at no further (its own check is in lib/config.js, or its keys are the user's: "pricing" holds model names).
 const KNOWN = {
   name: 1, title: 1, port: 1, language: 1, root: 1, repo: 1, backlogDir: 1, worktreesDir: 1, mainBranch: 1, stateDir: 1, archiveDir: 1,
-  openInBrowser: 1, notifications: 1, remoteHosts: 1, protectedPorts: 1, permanentWorktrees: 1, pricing: 1,
+  openInBrowser: 1, notifications: 1, statusFromEvents: 1, remoteHosts: 1, protectedPorts: 1, permanentWorktrees: 1, pricing: 1,
   gate: { lanes: { fast: LANE, full: LANE }, testDir: 1, testNames: 1, timeoutSeconds: 1, streamEvents: 1, jobCommands: 1, killGuard: 1, checkoutGuard: 1 },
   deploy: { backupPattern: 1 },
   janitor: { enabled: 1, unscopedKinds: 1, mainCheckoutGateOnly: 1, fixtureScripts: 1, nextLauncherScripts: 1, plumbingScripts: 1, disposableIgnored: 1 },
@@ -51,7 +51,7 @@ const unknownLanguageLine = (language, languages) => {
 
 // Switches where only a real true or false counts: written in quotes, the default stays (so that an update stops nobody's monitor),
 // and `init`, `start` and `status` say so. [key, default]; "net" may itself be the switch.
-const SWITCHES = [['openInBrowser', true], ['notifications', true], ['usage.enabled', true], ['net', true], ['net.enabled', true], ['janitor.mainCheckoutGateOnly', false]];
+const SWITCHES = [['openInBrowser', true], ['notifications', true], ['statusFromEvents', true],['usage.enabled', true], ['net', true], ['net.enabled', true], ['janitor.mainCheckoutGateOnly', false]];
 const quotedBooleans = (raw) => SWITCHES.flatMap(([key, fallback]) => {
   const value = key.split('.').reduce((at, name) => (isObject(at) ? at[name] : undefined), raw);
   return value === 'true' || value === 'false' ? [{ key, value, fallback }] : [];

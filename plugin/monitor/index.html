@@ -1869,6 +1869,16 @@ const mergedOpenTag = (t) => {
   const tip = tx('tasks.mergedOpenTip', { commit: t.mergedOnMain.commit, when: ago(t.mergedOnMain.date), status: tx('tstatus')[t.status] || t.status });
   return `<span class="tag" style="border-color:var(--amber);color:var(--amber)" title="${esc(tip)}" aria-label="${esc(tip)}">${tx('tasks.mergedOpen')}</span>`;
 };
+// A task the recorder moved to In Progress (server: lib/task-status-events.js): its status set by hand since then, or its build finished
+// and not handed over. A note only: the status itself is left as it is.
+const statusNoteTag = (t) => {
+  const note = t.statusNote;
+  if (!note || (!note.byHand && !note.finished)) return '';
+  const [label, tip, color] = note.byHand
+    ? [tx('tasks.statusByHand'), tx('tasks.statusByHandTip', { status: tx('tstatus')[note.byHand] || note.byHand }), 'var(--amber)']
+    : [tx('tasks.finishedOpen'), tx('tasks.finishedOpenTip'), 'var(--blue)'];
+  return `<span class="tag" style="border-color:${color};color:${color}" title="${esc(tip)}" aria-label="${esc(tip)}">${label}</span>`;
+};
 const DEPLOY_CHIP = { pending: [tx('deploy.chip').pending, 'var(--amber)'], deployed: [tx('deploy.chip').deployed, 'var(--green)'] };
 const mergeChip = (t) => {
   if (t.status !== 'Done') return '';
@@ -2397,7 +2407,7 @@ const waitLine = (r) => {
 const taskRow = (t, color, action = '', extra = '') => {
   const pct = t.acTotal ? Math.round((t.acDone / t.acTotal) * 100) : 0;
   const waiting = openStart(t.id);
-  return `<div class="row" data-item="${esc(t.id)}" tabindex="0" data-key="${esc(t.id + t.status + (t.check?.result || '') + (t.mergedOnMain ? ':mergedOpen' : ''))}">
+  return `<div class="row" data-item="${esc(t.id)}" tabindex="0" data-key="${esc(t.id + t.status + (t.check?.result || '') + (t.mergedOnMain ? ':mergedOpen' : '') + (t.statusNote ? `:${t.statusNote.byHand || 'finished'}` : ''))}">
     <span class="dot" style="background:${color}"></span>
     <div class="grow">
       <div class="title">${ownText(t.title)}</div>
@@ -2405,6 +2415,7 @@ const taskRow = (t, color, action = '', extra = '') => {
       ${extra}${t.acTotal ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ''}
     </div>
     ${mergedOpenTag(t)}
+    ${statusNoteTag(t)}
     ${checkTag(t.check, t)}
     ${action}
   </div>`;
@@ -3179,6 +3190,7 @@ const renderState = (s) => {
     <div class="grow"><div class="all-title"><span class="en">${esc(t.id)}</span> — ${ownText(t.title)}</div>
       <div class="sub">${ago(t.updated_date || t.created_date)}${t.merged === true ? ` · ${tx('tasks.merged')}` : t.merged === false ? ` · ${tx('tasks.notMerged')}` : ''}</div></div>
     ${mergedOpenTag(t)}
+    ${statusNoteTag(t)}
     ${checkTag(t.check, t)}
   </div>`, tx('tasks.empty'));
 
