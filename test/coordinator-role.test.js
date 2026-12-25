@@ -1,13 +1,14 @@
 // The coordinator's role (lib/coordinator-role.js): five lines at every prompt, at every session start and in the summary of a compaction,
-// and the main session's own edits refused (PreToolUse of Edit, Write and NotebookEdit through on-edit.sh and session-guard.js),
-// each run through the command in hooks.json, as the harness does.
+// and the coordinator session's own edits refused (PreToolUse of Edit, Write and NotebookEdit through on-edit.sh and session-guard.js),
+// each run through the command in hooks.json, as the harness does. The coordinator session: the main session of a project whose monitor
+// was started, in the project's own checkout; never a linked worktree, another repository, a folder outside, or a monitor not started.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { PLUGIN_DIR, makeProject, makeStartedProject, projectEnv, readJson, tmpDir } = require('./helpers');
-const { ROLE_LINES, roleText, REFUSAL, projectSlugOf } = require('../plugin/monitor/lib/coordinator-role');
+const { PLUGIN_DIR, git, makeProject, makeStartedProject, projectEnv, readJson, tmpDir } = require('./helpers');
+const { ROLE_LINES, roleText, REFUSAL, projectSlugOf, openFolders } = require('../plugin/monitor/lib/coordinator-role');
 const { loadConfig } = require('../plugin/monitor/lib/config');
 
 const { hooks } = readJson(path.join(PLUGIN_DIR, 'hooks', 'hooks.json'));
@@ -22,10 +23,11 @@ const claudeHome = (t) => {
   return { home, claudeDir: path.join(home, '.claude') };
 };
 const run = (project, command, event, { env = {} } = {}) => {
+  const cwd = event.cwd || project.root;
   const result = spawnSync('sh', ['-c', command], {
-    cwd: project.root, encoding: 'utf8', timeout: 30000,
-    input: JSON.stringify({ session_id: 's1', cwd: project.root, ...event }),
-    env: projectEnv(project, { CLAUDE_PLUGIN_ROOT: PLUGIN_DIR, CLAUDE_PROJECT_DIR: project.root, ...env }),
+    cwd, encoding: 'utf8', timeout: 30000,
+    input: JSON.stringify({ session_id: 's1', cwd, ...event }),
+    env: projectEnv(project, { CLAUDE_PLUGIN_ROOT: PLUGIN_DIR, CLAUDE_PROJECT_DIR: cwd, AGENTDESK_SESSION_GUARD: '', ...env }),
   });
   assert.deepEqual([result.status, result.stderr], [0, '']);
   return result.stdout;
@@ -49,26 +51,65 @@ test('five role lines, in English, kept in one place', () => {
   ROLE_LINES.forEach((line, at) => assert.ok(text.includes(`${at + 1}. ${line}`), line));
 });
 
-test('at every owner prompt, also before the monitor was started and with nothing else to say', (t) => {
+// A project with a git repository, started, and a linked worktree of it inside its folder (as a worker's checkout would be).
+const withWorktree = (t, options = {}) => {
+  const project = makeStartedProject({ withGit: true, ...options });
+  const worktree = path.join(project.root, 'worktrees', 'task-1');
+  git(project.root, 'worktree', 'add', '-q', '-b', 'task-1', worktree);
+  t.after(() => { try { git(project.root, 'worktree', 'remove', '--force', worktree); } catch { /* the folder goes with the project */ } });
+  return { project, worktree };
+};
+
+test('at every owner prompt of the coordinator session, with nothing else to say', (t) => {
   const { home, claudeDir } = claudeHome(t);
   const env = { HOME: home, CLAUDE_CONFIG_DIR: claudeDir };
-  for (const project of [makeProject(), makeStartedProject()]) {
-    const said = contextOf(run(project, commandOf('UserPromptSubmit', undefined), { hook_event_name: 'UserPromptSubmit', prompt: 'hello' }, { env }), 'UserPromptSubmit');
-    assert.ok(said.startsWith(roleText()), said);
+  const prompt = (project, event = {}, more = {}) => run(project, commandOf('UserPromptSubmit', undefined), { hook_event_name: 'UserPromptSubmit', prompt: 'hello', ...event }, { env: { ...env, ...more } });
+  const project = makeStartedProject();
+  assert.ok(contextOf(prompt(project), 'UserPromptSubmit').startsWith(roleText()));
+  fs.mkdirSync(path.join(project.root, 'src'), { recursive: true });
+  assert.ok(contextOf(prompt(project, { cwd: path.join(project.root, 'src') }), 'UserPromptSubmit').startsWith(roleText()), 'a subfolder of the checkout');
+  assert.equal(prompt(project, { agent_id: 'a1' }), '', 'only the main session coordinates');
+  assert.equal(prompt(makeProject()), '', 'a monitor that was never started: no coordinator yet');
+  assert.equal(prompt(project, {}, { AGENTDESK_SESSION_GUARD: '0' }), '', 'AGENTDESK_SESSION_GUARD=0');
+});
+
+test('no role lines and no refusal for a session in a linked worktree, another repository or a folder outside the project', (t) => {
+  const { home, claudeDir } = claudeHome(t);
+  const env = { HOME: home, CLAUDE_CONFIG_DIR: claudeDir };
+  const { project, worktree } = withWorktree(t);
+  const nested = path.join(project.root, 'vendor', 'lib');
+  fs.mkdirSync(nested, { recursive: true });
+  git(nested, 'init', '-q');
+  const outside = tmpDir('role-outside-');
+  t.after(() => fs.rmSync(outside, { recursive: true, force: true }));
+  for (const cwd of [worktree, path.join(worktree, 'src'), nested]) {
+    fs.mkdirSync(cwd, { recursive: true });
+    for (const name of ['UserPromptSubmit', 'SessionStart']) {
+      const stdout = run(project, commandOf(name, undefined), { hook_event_name: name, prompt: 'hello', source: 'startup', cwd }, { env });
+      assert.ok(!stdout.includes(roleText()), `${name} in ${cwd}`);
+    }
+    assert.equal(run(project, commandOf('PreCompact', undefined), { hook_event_name: 'PreCompact', trigger: 'auto', cwd }, { env }), '', cwd);
+    for (const tool of ['Edit', 'Write', 'NotebookEdit']) assert.equal(edit(project, path.join(cwd, 'a.js'), { tool, event: { cwd }, env }), '', `${tool} in ${cwd}`);
   }
-  const subagent = run(makeStartedProject(), commandOf('UserPromptSubmit', undefined), { hook_event_name: 'UserPromptSubmit', prompt: 'hello', agent_id: 'a1' }, { env });
-  assert.equal(subagent, '', 'only the main session coordinates');
+  // a session whose folder is outside, with the project's folder as CLAUDE_PROJECT_DIR (the config is found through it)
+  assert.equal(edit(project, path.join(outside, 'a.js'), { event: { cwd: outside }, env: { ...env, CLAUDE_PROJECT_DIR: project.root } }), '', 'a folder outside the project');
+  // the main checkout itself stays the coordinator's
+  assert.equal(edit(project, path.join(project.root, 'a.js'), { env }), REFUSAL);
 });
 
 test('at every session start, also after a compaction, a resume or /clear, before the session note', (t) => {
   const { home, claudeDir } = claudeHome(t);
+  const env = { HOME: home, CLAUDE_CONFIG_DIR: claudeDir };
   const project = makeStartedProject();
   assert.equal(hooks.SessionStart[0].matcher, undefined, 'every source of SessionStart');
   for (const source of ['startup', 'resume', 'compact', 'clear']) {
-    const said = contextOf(run(project, commandOf('SessionStart', undefined), { hook_event_name: 'SessionStart', source }, { env: { HOME: home, CLAUDE_CONFIG_DIR: claudeDir } }), 'SessionStart');
+    const said = contextOf(run(project, commandOf('SessionStart', undefined), { hook_event_name: 'SessionStart', source }, { env }), 'SessionStart');
     assert.ok(said.startsWith(`${roleText()}\n\n`), source);
     assert.match(said, /This project has a coordinator monitor/, source);
   }
+  const before = contextOf(run(makeProject(), commandOf('SessionStart', undefined), { hook_event_name: 'SessionStart', source: 'startup' }, { env }), 'SessionStart');
+  assert.ok(!before.includes(roleText()), 'a monitor not started: the session note alone');
+  assert.match(before, /This project has a coordinator monitor/);
 });
 
 test('PreCompact asks the summary to keep the five lines word for word', (t) => {
@@ -83,6 +124,7 @@ test('PreCompact asks the summary to keep the five lines word for word', (t) => 
   const elsewhere = tmpDir('role-elsewhere-');
   t.after(() => fs.rmSync(elsewhere, { recursive: true, force: true }));
   assert.equal(run({ root: elsewhere }, commandOf('PreCompact', undefined), { hook_event_name: 'PreCompact', trigger: 'auto', cwd: elsewhere }, { env: { HOME: home, CLAUDE_CONFIG_DIR: claudeDir } }), '', 'not a project with a monitor');
+  assert.equal(run(makeProject(), commandOf('PreCompact', undefined), { hook_event_name: 'PreCompact', trigger: 'auto' }, { env: { HOME: home, CLAUDE_CONFIG_DIR: claudeDir } }), '', 'a monitor not started');
 });
 
 // ---- the edits of the main session ---------------------------------------------------------------------------------------
@@ -96,17 +138,20 @@ const edit = (project, file, { tool = 'Edit', event = {}, env = {} } = {}) => {
   return output.hookSpecificOutput.permissionDecisionReason;
 };
 
-test('the main session is refused with each of the three tools, with a reason that says the border is deliberate', (t) => {
+test('the coordinator session is refused with each of the three tools, with a reason that says the border is deliberate', (t) => {
   const { home, claudeDir } = claudeHome(t);
   const env = { HOME: home, CLAUDE_CONFIG_DIR: claudeDir };
-  for (const project of [makeProject(), makeStartedProject()]) {
-    for (const tool of ['Edit', 'Write', 'NotebookEdit']) {
-      const said = edit(project, path.join(project.root, 'src', 'app.js'), { tool, env });
-      assert.equal(said, REFUSAL, tool);
-      assert.match(said, /deliberate/);
-      assert.match(said, /agent whose description starts with a TASK id/);
-    }
+  const started = makeStartedProject();
+  for (const tool of ['Edit', 'Write', 'NotebookEdit']) {
+    const said = edit(started, path.join(started.root, 'src', 'app.js'), { tool, env });
+    assert.equal(said, REFUSAL, tool);
+    assert.match(said, /deliberate/);
+    assert.match(said, /agent whose description starts with a TASK id/);
+    assert.match(said, /If this file is not project work, tell the owner instead of retrying/);
   }
+  const unstarted = makeProject();
+  assert.equal(edit(unstarted, path.join(unstarted.root, 'src', 'app.js'), { env }), '', 'a monitor never started (only /agentdesk:init): no border');
+  assert.equal(edit(started, path.join(started.root, 'src', 'app.js'), { env: { ...env, AGENTDESK_SESSION_GUARD: '0' } }), '', 'AGENTDESK_SESSION_GUARD=0');
   const project = makeStartedProject();
   for (const file of [path.join(project.root, 'CLAUDE.md'), path.join(project.root, '.claude', 'monitor.json'), path.join(home, 'elsewhere.txt'), path.join(claudeDir, 'settings.json')]) {
     assert.equal(edit(project, file, { env }), REFUSAL, file);
@@ -131,10 +176,10 @@ test('the session\'s Claude memory folder and the plan files stay open', (t) => 
   const elsewhere = path.join(claudeDir, 'projects', 'some-other-name');
   fs.mkdirSync(path.join(elsewhere, 'memory'), { recursive: true });
   assert.equal(edit(project, path.join(elsewhere, 'memory', 'MEMORY.md'), { env }), REFUSAL, 'another project\'s memory');
-  const worktree = path.join(project.root, 'wt');
-  fs.mkdirSync(worktree, { recursive: true });
-  const fromWorktree = path.join(claudeDir, 'projects', projectSlugOf(worktree), 'memory', 'MEMORY.md');
-  assert.equal(edit(project, fromWorktree, { event: { cwd: worktree }, env }), '', 'the working folder\'s memory, too');
+  const sub = path.join(project.root, 'wt');
+  fs.mkdirSync(sub, { recursive: true });
+  const fromSub = path.join(claudeDir, 'projects', projectSlugOf(sub), 'memory', 'MEMORY.md');
+  assert.equal(edit(project, fromSub, { event: { cwd: sub }, env }), '', 'the working folder\'s memory, too');
   assert.equal(edit(project, path.join(projectFolder, 's1.jsonl'), { env }), REFUSAL, 'the session\'s own file is no memory');
   assert.equal(edit(project, path.join(claudeDir, 'plans', 'a-plan.md'), { tool: 'Write', env }), '', 'a plan file');
   assert.equal(edit(project, path.join(claudeDir, 'plans-x', 'a-plan.md'), { tool: 'Write', env }), REFUSAL, 'only inside the folder');
@@ -142,6 +187,36 @@ test('the session\'s Claude memory folder and the plan files stay open', (t) => 
   // without CLAUDE_CONFIG_DIR, the folder in the home folder
   const homeMemory = path.join(home, '.claude', 'projects', projectSlugOf(project.root), 'memory', 'MEMORY.md');
   assert.equal(edit(project, homeMemory, { env: { HOME: home, CLAUDE_CONFIG_DIR: '' } }), '');
+});
+
+test('a session started in a subfolder, or through a link, finds the memory folder Claude Code names after the project\'s root', (t) => {
+  const { home, claudeDir } = claudeHome(t);
+  const env = { HOME: home, CLAUDE_CONFIG_DIR: claudeDir };
+  const project = makeStartedProject();
+  const src = path.join(project.root, 'src', 'deep');
+  fs.mkdirSync(src, { recursive: true });
+  const rootMemory = path.join(claudeDir, 'projects', projectSlugOf(project.root), 'memory', 'MEMORY.md');
+  assert.equal(edit(project, rootMemory, { tool: 'Write', event: { cwd: src }, env }), '', 'from a subfolder');
+  assert.equal(edit(project, path.join(src, 'a.js'), { event: { cwd: src }, env }), REFUSAL, 'the subfolder itself is the project');
+  // the project reached through a link: the folder named as written and the real one are both open
+  const links = tmpDir('role-link-');
+  t.after(() => fs.rmSync(links, { recursive: true, force: true }));
+  const link = path.join(links, 'proj');
+  fs.symlinkSync(project.root, link);
+  const linkedSrc = path.join(link, 'src', 'deep');
+  for (const named of [link, project.root]) {
+    const memory = path.join(claudeDir, 'projects', projectSlugOf(named), 'memory', 'MEMORY.md');
+    assert.equal(edit(project, memory, { tool: 'Write', event: { cwd: linkedSrc }, env }), '', named);
+  }
+});
+
+test('from a linked worktree, the memory folder of the main checkout is among the open folders', (t) => {
+  const { home, claudeDir } = claudeHome(t);
+  const { project, worktree } = withWorktree(t);
+  const config = loadConfig({ cwd: worktree, env: { CLAUDE_PROJECT_DIR: worktree } });
+  assert.equal(fs.realpathSync(config.root), fs.realpathSync(project.root), 'the worktree finds the main checkout\'s monitor');
+  const open = openFolders(config, { cwd: worktree }, { CLAUDE_CONFIG_DIR: claudeDir, CLAUDE_PROJECT_DIR: worktree, HOME: home });
+  assert.ok(open.includes(path.join(fs.realpathSync(home), '.claude', 'projects', projectSlugOf(project.root), 'memory')), open.join('\n'));
 });
 
 test('"editGuard": false or { "enabled": false } lets the edit through; on by default; a wrong value is an error', (t) => {

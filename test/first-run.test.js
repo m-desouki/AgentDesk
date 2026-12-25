@@ -6,7 +6,7 @@ const fs = require('fs');
 const net = require('net');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { withoutRole, CLI_FILE, PLUGIN_DIR, aloneDir, git, makeProject, quietPort, runScript, cpuMs } = require('./helpers');
+const { CLI_FILE, PLUGIN_DIR, aloneDir, git, makeProject, quietPort, runScript, cpuMs } = require('./helpers');
 const { parseFrontmatter } = require('../plugin/monitor/lib/frontmatter');
 
 const env = (root, extra = {}) => ({ PATH: process.env.PATH, HOME: path.dirname(root), AGENTDESK_HOME: path.join(path.dirname(root), '.agentdesk'), ...extra });
@@ -79,7 +79,7 @@ test('before the monitor was ever started the session guard says nothing; after 
   const fire = (event) => runScript(project, path.join(PLUGIN_DIR, 'hooks', 'session-guard.js'), [], { input: JSON.stringify({ session_id: 's1', cwd: project.root, ...event }), env: { CLAUDE_PROJECT_DIR: project.root } }).stdout.trim();
   const stop = { hook_event_name: 'Stop', last_assistant_message: 'Do you want the lanes changed?' };
   assert.equal(fire(stop), '');
-  assert.equal(withoutRole(JSON.parse(fire({ hook_event_name: 'UserPromptSubmit', prompt: 'hello' })).hookSpecificOutput.additionalContext), '', 'only the role lines, which come always (test/coordinator-role.test.js)');
+  assert.equal(fire({ hook_event_name: 'UserPromptSubmit', prompt: 'hello' }), '');
   fs.mkdirSync(project.stateDir, { recursive: true });
   fs.writeFileSync(path.join(project.stateDir, 'action-token'), 'x\n');
   assert.match(fire(stop), /"decision":"block"/);
