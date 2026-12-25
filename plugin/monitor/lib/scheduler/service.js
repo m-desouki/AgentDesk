@@ -1,16 +1,15 @@
-// The scheduler inside the monitor server: reads the inputs, works out the list "Ready now" (ready.js) and the expected finish
-// (lib/eta.js), and answers GET /api/schedule and /api/schedule/next. It never starts, merges or deploys anything.
+// The scheduler inside the monitor server: reads the inputs, works out the list "Ready now" (ready.js),
+// and answers GET /api/schedule and /api/schedule/next. It never starts, merges or deploys anything.
 // It writes one file, ready-log.jsonl (ready-log.js). The sched-* files of older versions are not read; old-files.js
 // deletes them a month after their last change.
 const fs = require('fs');
 const path = require('path');
-const { buildSnapshot, durationsOf } = require('./inputs');
+const { buildSnapshot } = require('./inputs');
 const { shownPath } = require('../cli-command');
 const { readyList, compactList } = require('./ready');
 const { append, listEntry } = require('./ready-log');
 const { creditTasks, awaitingReview } = require('./credit-fit');
 const { stopText } = require('../credit-stop');
-const { computeEta } = require('../eta');
 const { movesTask } = require('../task-stage');
 const { readStateJsonOr } = require('../state-file');
 const { countAgents, workFacts } = require('../work-settings');
@@ -23,15 +22,17 @@ const REFRESH_MS = 60 * 1000; // with no page open the log still follows the lis
 // The work on the owner's Console credit, as facts for the coordinator. The words are fixed; the ids and the folder are ours.
 const firstOf = (ids) => `${ids.slice(0, 5).join(', ')}${ids.length > 5 ? ` and ${ids.length - 5} more` : ''}`;
 const nameOfModel = (model) => (model ? `${model[0].toUpperCase()}${model.slice(1)}` : 'another model');
-const resultFacts = ({ id, task, worktree, branch, outcome, isCommitted, hasCommits, spentUsd = null, verdict, reviewedBy, findings = 0, notReviewed = '', isFixUnreviewed = false }, reviewsFile) => {
+const resultFacts = ({ id, task, worktree, branch, outcome, status, isCommitted, hasCommits, spentUsd = null, verdict, reviewedBy, findings = 0, notReviewed = '', isFixUnreviewed = false }, reviewsFile) => {
   const cost = Number.isFinite(spentUsd) ? `, our estimate $${spentUsd.toFixed(2)}` : '';
   const said = verdict ? `. A second run (${nameOfModel(reviewedBy)}) looked at ${isFixUnreviewed ? 'the work before the last fix' : 'it'}: ${verdict}${findings ? `, ${findings} ${findings === 1 ? 'finding' : 'findings'} in ${shownPath(reviewsFile)} under ${id}` : ''}. That is an opinion and approves nothing${isFixUnreviewed ? '. The fix after it was not reviewed' : ''}` : notReviewed ? '. No second run reviewed it' : '';
-  return `${task}: a run on Console credit ended (${outcome}${cost}); its work waits for your review, ${isCommitted ? 'committed' : hasCommits ? 'partly committed' : 'uncommitted'}, in ${shownPath(worktree)} on branch ${branch}${said}`;
+  return `${task}: a run on Console credit ended (${outcome}${status ? ` ${status}` : ''}${cost}); its work waits for your review, ${isCommitted ? 'committed' : hasCommits ? 'partly committed' : 'uncommitted'}, in ${shownPath(worktree)} on branch ${branch}${said}`;
 };
-const creditFacts = ({ isOn, stop = '', isHeld = false, atOnce = 0, running, left, next = [], yours = [], share = null, unlabelled = 0, tooDear = [], wrongLabel = [], reviewsFile = '' }) => (isOn || stop || running.length || left.length ? {
+const serviceFacts = ({ kind, until, waiting }) => `${kind === 'overloaded' ? 'Claude\'s service is overloaded' : 'the connection to Claude\'s service failed'}, so work on Console credit waits and tries again by itself, next at ${until}${waiting.length ? ` (${firstOf(waiting)}: cut off, no failed ${waiting.length === 1 ? 'task' : 'tasks'})` : ''}. Nothing is spent meanwhile and no new yes is needed: leave it alone, and do not ask the owner`;
+const creditFacts = ({ isOn, stop = '', service = null, isHeld = false, atOnce = 0, running, left, next = [], yours = [], share = null, unlabelled = 0, tooDear = [], wrongLabel = [], reviewsFile = '' }) => (isOn || stop || running.length || left.length ? {
   consoleCredit: [
     ...(stop ? [stopText(stop)] : []),
-    ...running.map(({ task }) => `${task}: a run on the owner's Console credit is on it; start no agent on it`),
+    ...(service ? [serviceFacts(service)] : []),
+    ...running.map(({ task, isHeld: isLabelled }) => (isLabelled ? `${task}: its work on Console credit waits because a label holds the task (needs-decision, hold, later or mockup); once the label is off it goes on by itself. Start no agent on it` : `${task}: a run on the owner's Console credit is on it; start no agent on it`)),
     ...(isHeld ? [`credit work is held until results are reviewed: ${left.length} wait for review (${left.map(({ task }) => task).join(', ')}). A result counts until its worktree is removed (or git shows its work in the main branch), so when its commit was taken over, remove the worktree`] : []),
     ...(share ? [`the owner wants ${share.ofTen} of every 10 tasks started on Console credit and the others on the subscription; of the last ${share.started} started, ${share.credit} were on credit. A task that no line here names is yours as usual`] : []),
     ...(next.length ? [`${firstOf(next)}: labelled credit-ok, the monitor starts them on the owner's Console credit by itself${share ? ' when their turn in the share comes' : ''}${atOnce ? `, at most ${atOnce} at once beside your agents` : ''}; leave them to it`] : []),
@@ -43,7 +44,7 @@ const creditFacts = ({ isOn, stop = '', isHeld = false, atOnce = 0, running, lef
   ],
 } : {});
 
-// deps: { stateDir, config (the scheduler block), mainBranch, project, getState, git, listWorktrees, mainMerges, workSettings, beside (the work on Console credit: { isOn, stop, isHeld, atOnce, running, left, next, yours, share, unlabelled, tooDear, wrongLabel, reviewsFile }), writeEnabled, now }
+// deps: { stateDir, config (the scheduler block), mainBranch, project, getState, git, listWorktrees, mainMerges, workSettings, beside (the work on Console credit: { isOn, stop, service, isHeld, atOnce, running, left, next, yours, share, unlabelled, tooDear, wrongLabel, reviewsFile }), writeEnabled, now }
 const createScheduler = (deps) => {
   const cfg = deps.config;
   const beside = deps.beside || (() => ({ isOn: false, running: [], left: [] }));
@@ -105,10 +106,9 @@ const createScheduler = (deps) => {
     const t = now();
     const at = new Date(t).toISOString();
     const gateRuns = stateFile('gate-runs.json');
-    const eta = computeEta({ rows: (state.pipeline && state.pipeline.rows) || [], durations: durationsOf({ timing: state.timing, gateRuns }), timing: state.timing, now: t, load: state.machine, highLoad: cfg.loadStart || undefined });
-    if (cfg.mode === 'off') return { at, status: 'off', ready: [], idle: [], waiting: [], eta };
+    if (cfg.mode === 'off') return { at, status: 'off', ready: [], idle: [], waiting: [] };
     const snapshot = await snapshotOf(state, t, gateRuns);
-    const list = { at, ...readyList(snapshot, cfg), eta };
+    const list = { at, ...readyList(snapshot, cfg) };
     const listed = new Set(list.ready.map((line) => line.item));
     logList(list, { openDeps: snapshot.items.filter((i) => i.openDeps.length && listed.has(i.id)).map((i) => i.id), gates: snapshot.gatesRunning });
     return list;

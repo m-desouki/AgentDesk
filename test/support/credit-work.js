@@ -27,7 +27,7 @@ const newService = (t, { plan = 'done', keyOf = macKey, tasks = ['TASK-1', 'TASK
   const tools = makeTools(tmpDir()); const lines = []; const now = { FAKE_PLAN: plan };
   if (atOnce) spend.changeCredit(project.root, { atOnce }, env);
   const consoleKey = keyOf(tools, env, project.root); const settings = { parallel: false, agents: 2, paused: false, ...work }; const list = [...tasks];
-  const service = createCreditService({ root: project.root, repo: project.root, stateDir: project.stateDir, worktreesDir: path.join(project.root, 'worktrees'), base: 'main', language: 'en', env, consoleKey, claude: tools.claude, extraEnv: now, lookMs: 50,
+  const service = createCreditService({ root: project.root, repo: project.root, stateDir: project.stateDir, worktreesDir: path.join(project.root, 'worktrees'), base: 'main', language: 'en', env, consoleKey, claude: tools.claude, extraEnv: now, lookMs: 50, reach: async () => 'yes',
     work: () => settings, findTasks: async () => ({ fit: [...list], unlabelled: 0, builds: list.length + others }), readWorkers: async () => workers,
     readTask: async (id) => ({ id, title: `Fix ${id}`, description: 'The total is wrong.', acceptanceCriteria: [{ text: 'It adds up' }], status: 'To Do', labels: ['credit-ok'], ...details[id] }), post: (line) => lines.push(line), ...options });
   t.after(() => service.close());

@@ -282,7 +282,7 @@ const snapshot = (liveIds = [], limit = RECENT_SHOWN) => {
   else if (running.length) refreshProcs();
   else { procFiles = {}; procDone = {}; }
   const recent = all.filter((c) => (c.result === 'passed' || c.result === 'failed' || c.result === 'stopped') && c.finishedAt)
-    .sort((a, b) => String(b.finishedAt).localeCompare(String(a.finishedAt))).slice(0, limit)
+    .sort((a, b) => String(b.finishedAt).localeCompare(String(a.finishedAt))).filter((c, i) => i < limit || c.task === 'MAIN') // the last full gate stays, however many task gates ran since
     .map((c) => {
       const own = path.join(LOGS_DIR, `${c.task}.log`);
       let st = null;

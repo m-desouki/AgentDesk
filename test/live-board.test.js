@@ -74,7 +74,7 @@ test('the board: a merged task still "To Do" is flagged, and a status edit shows
   });
 
   await t.test('watch --once: a line the server did not write is printed but never ends the wait; a real click does', async () => {
-    appendRequest(project, pendingClick('f0f0f0f0f0f0f0f0', { type: 'merge_task', target: 'TASK-9' }));
+    appendRequest(project, pendingClick('f0f0f0f0f0f0f0f0', { type: 'cancel_task', target: 'TASK-9' }));
     const watcher = startScript(project, 'watch-buttons.js', ['--once']);
     try {
       await waitFor(() => /^UNVERIFIED f0f0f0f0f0f0f0f0/m.test(watcher.output()), { what: 'the UNVERIFIED line' });
@@ -171,5 +171,6 @@ test('watch --once: waits with a live heartbeat (no "watcher NOT running" warnin
   // past the grace after that exit, the guard asks for it again
   const record = readJson(heartbeatFile(project));
   fs.writeFileSync(heartbeatFile(project), JSON.stringify({ ...record, exitedAt: new Date(Date.now() - 3 * 60000).toISOString() }));
+  fs.writeFileSync(path.join(project.stateDir, 'run', 'server.json'), '{"pid":1}\n'); // left by a server that crashed
   assert.match(guardSays(project), /NOT running.*cli\/agentdesk\.js" watch --once/s, 'once the grace is over, the guard asks for it again');
 });

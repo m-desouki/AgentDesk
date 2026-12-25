@@ -92,4 +92,4 @@ const liveView = (agents, { isDone = () => false, isGone } = {}) => Object.fromE
   return [key, { ...row, task: open[0], alsoTasks: tasksOf(row).filter((id) => id !== open[0]) }];
 }));
 
-module.exports = { tasksOf, alsoTasksOf, worksOn, namesTask, alsoTasksIn, taskGivenIn, rowOfAgent, liveView };
+module.exports = { TASK_ID, tasksOf, alsoTasksOf, worksOn, namesTask, alsoTasksIn, taskGivenIn, rowOfAgent, liveView };

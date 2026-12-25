@@ -43,7 +43,7 @@ test('launch.json: an entry named "monitor" that runs a command is never replace
   writeLaunch(second, { version: '0.0.1', configurations: taken });
   const result = ensureLaunchEntry({ root: second, port: 6400 });
   assert.equal(result.name, '');
-  assert.match(result.skipped, /their own commands/);
+  assert.match(result.skipped, /of your own/);
   assert.deepEqual(readLaunch(second).configurations, taken);
   assert.equal(findLaunchEntry({ root: second, port: 6400 }), '');
 });
@@ -51,10 +51,27 @@ test('launch.json: an entry named "monitor" that runs a command is never replace
 test('launch.json: our own entry follows a changed port; an entry for the same url under another name is reused', () => {
   const root = tmpDir();
   ensureLaunchEntry({ root, port: 6400 });
-  assert.deepEqual([ensureLaunchEntry({ root, port: 6410 }).name, readLaunch(root).configurations], ['monitor', [{ name: 'monitor', url: 'http://127.0.0.1:6410', port: 6410 }]]);
+  assert.deepEqual([ensureLaunchEntry({ root, port: 6410, usedPort: 6400 }).name, readLaunch(root).configurations], ['monitor', [{ name: 'monitor', url: 'http://127.0.0.1:6410', port: 6410 }]]);
   const named = tmpDir();
   writeLaunch(named, { version: '0.0.1', configurations: [{ name: 'desk', url: 'http://127.0.0.1:6400', port: 6400 }] });
   assert.deepEqual([ensureLaunchEntry({ root: named, port: 6400 }).name, ensureLaunchEntry({ root: named, port: 6400 }).changed, readLaunch(named).configurations.length], ['desk', false, 1]);
+});
+
+test('launch.json: an entry named "monitor" without a command that this did not write is left as it is', () => {
+  for (const own of [
+    { name: 'monitor', url: 'https://status.example.com', port: 443 },
+    { name: 'monitor', url: 'http://localhost:3000/grafana', port: 3000 },
+    { name: 'monitor', url: 'http://localhost:3000' },
+    { name: 'monitor', url: 'http://localhost:3000', port: 3000 },
+    { name: 'monitor', url: 'http://127.0.0.1:3000', port: 3000 }, // looks like ours, on a port this monitor never had
+    { name: 'monitor', url: 'http://127.0.0.1:3000', port: 3000, autoPort: true },
+    { name: 'monitor', port: 3000 },
+  ]) {
+    const root = tmpDir();
+    writeLaunch(root, { version: '0.0.1', configurations: [own] });
+    assert.equal(ensureLaunchEntry({ root, port: 6400, usedPort: 6390 }).name, 'agentdesk', JSON.stringify(own));
+    assert.deepEqual(readLaunch(root).configurations, [own, { name: 'agentdesk', url: 'http://127.0.0.1:6400', port: 6400 }]);
+  }
 });
 
 test('launch.json: the url is 127.0.0.1 (localhost can resolve to ::1), and our older localhost entry is moved to it', () => {

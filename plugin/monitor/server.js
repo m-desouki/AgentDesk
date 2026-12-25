@@ -16,18 +16,20 @@ const { jobHost, isJob } = require('./lib/job-host');
 const { waitsOf, waitFieldsOf, taskRefOf, taskRefs, saysNone } = require('./lib/waiting-on');
 const { watchTree } = require('./lib/watch-tree');
 const { pidSpace } = require('./lib/file-lock');
-const { movesTask, stageRuns, stageFromRuns, saidWaitOf } = require('./lib/task-stage');
+const { movesTask, stageRuns, stageFromRuns, saidWaitOf, isReviewedWell, isReadyForRelease } = require('./lib/task-stage');
 const { tasksOf, alsoTasksOf, namesTask, liveView } = require('./lib/agent-tasks');
-const { addRequest, closeRequest, archiveClosedRequests } = require('./lib/requests');
+const { addRequest, closeRequest, endWrite, archiveClosedRequests } = require('./lib/requests');
 const { isStaleRequest } = require('./lib/open-requests');
 const { settledByOwner, suggestionSettled, askedByDecision, ownerWaiting } = require('./lib/owner-wait');
-const { spentCheck, deferredIds } = require('./lib/card-visibility');
+const { spentCheck, deferredIds, closeHandledSteps } = require('./lib/card-visibility');
 const { latestNotes, markAnswerRead, readStamps } = require('./lib/note-answers');
 const { plainCommand } = require('./lib/plain-command');
 const { isSettingType, changeOf, readWorkSettings, changeWorkSettings, countAgents } = require('./lib/work-settings');
+const { isCreditChange } = require('./lib/credit-changes');
 const { shownPath } = require('./lib/cli-command');
 const { named } = require('./lib/plain-name');
-const { drawnTaskIds, remainingTasks } = require('./lib/remaining');
+const { isExpectedMs } = require('./lib/expected-time');
+const { drawnTaskIds, remainingTasks, startHold, waitContext } = require('./lib/remaining');
 const { awaitingReview } = require('./lib/scheduler/credit-fit');
 const { creditRows } = require('./lib/credit-rows');
 const { isClosedStatus, decisionStatus, decisionFacts, decisionFile, decisionFiles, appliedClicks, isApplied, rememberApplied, rememberReopened, answeredStatus, answerArgs, isRefusedStatus, plainAnswerArgs } = require('./lib/decisions');
@@ -154,7 +156,7 @@ const PRIORITY_RANK = { high: 0, medium: 1, low: 2 };
 // not parse, or cannot be read (EACCES...), is never shown as empty (an empty agents.json once hid every working agent): the last value
 // this server read from it is used; only when there is none (right after a start) its last good copy, <file>.prev (kept by
 // lib/safe-write.js), which can be older than what this server already saw; else {}. Each such file is listed in state.stateWarnings,
-// which the page shows as an alert of the health strip, until the file reads and parses again.
+// which the page shows as an alert, until the file reads and parses again.
 const lastGoodJson = new Map(); // file -> the last value that parsed
 const brokenJson = new Map(); // file -> { name, from: 'memory' | 'prev' | 'none' }
 const fallbackJson = (file, why) => {
@@ -455,7 +457,7 @@ const sweepCopies = async () => {
 
 const descriptionOf = (text) => between(stripFrontmatter(text), '<!-- SECTION:DESCRIPTION:BEGIN -->', '<!-- SECTION:DESCRIPTION:END -->') || '';
 
-// Suggestions are Backlog drafts labelled "suggestion": high → medium → low priority, newest first within a priority.
+// Suggestions are the project's Backlog drafts, whatever their labels: high → medium → low priority, newest first within a priority.
 const readSuggestions = () => {
   let names = [];
   try { names = fs.readdirSync(DRAFTS_DIR).filter((f) => f.endsWith('.md')); }
@@ -470,7 +472,7 @@ const readSuggestions = () => {
     try { text = readFolderFile(DRAFTS_DIR, name); } catch (e) { if (!isGone(e)) unread.push(name); continue; }
     if (text === null) { unread.push(name); continue; }
     const meta = parseFrontmatter(text);
-    if (!meta.id || !(meta.labels || []).includes('suggestion')) continue;
+    if (!meta.id) continue;
     const description = descriptionOf(text);
     const firstLine = (description.split('\n').filter((l) => !/^\s*#/.test(l)).map((l) => l.replace(/^[>*\-\s]+/, '').trim()).find(Boolean) || '');
     out.push({
@@ -478,7 +480,7 @@ const readSuggestions = () => {
       title: String(meta.title || ''),
       priority: String(meta.priority || '').toLowerCase(),
       labels: meta.labels || [],
-      deferred: (meta.labels || []).includes('later'),
+      deferred: (meta.labels || []).includes(LATER),
       created_date: String(meta.created_date || ''),
       updated_date: String(meta.updated_date || meta.created_date || ''),
       summary: firstLine.length > 160 ? `${firstLine.slice(0, 159)}…` : firstLine,
@@ -628,6 +630,7 @@ const readRequests = () => {
 // The owner's click settles its card (docs/KNOWN-ISSUES.md, 8). A "decide" click sets the decision's status to the choice and a
 // "to_decision" click labels the task, here, through the backlog CLI (the only writer of backlog files), so the card moves at
 // once instead of waiting for the coordinator to remember. The request stays pending: the coordinator still acts on the answer.
+// «Later» on an idea and back are applied the same way, and are done with that (writeIdea).
 // Safety nets, for a CLI that is missing or fails:
 //   - a decision whose latest "decide" request is done, or still open and fresh, is shown as closed whatever its file says;
 //   - the write is tried again on later state builds (a few times, a minute apart) until the file agrees.
@@ -637,6 +640,7 @@ const SETTLE_RETRY_MS = 60 * 1000;
 const SETTLE_MAX_TRIES = 5;
 const BACKLOG_TIMEOUT_MS = 20 * 1000;
 const NEEDS_DECISION = 'needs-decision';
+const LATER = 'later';
 // A replay instance shows recorded state: it never writes to the backlog.
 const SETTLE_ENABLED = !process.env.MONITOR_STATE_DIR && !process.env.MONITOR_REPLAY;
 const runBacklog = (args, isExpected = () => false) => new Promise((resolve) => {
@@ -652,6 +656,16 @@ const writeAnswer = async (request) => {
   return ok || (isRefused(why) && (await runBacklog(plainAnswerArgs(BACKLOG_DIR, request.target, status))).ok);
 };
 const settleWrite = async (request) => (request.type === 'decide' ? writeAnswer(request) : (await runBacklog(['task', 'edit', request.target, '--add-label', NEEDS_DECISION])).ok);
+// «Later» on an idea, and back, is nothing but the label on its draft. True only when the file then says so: the draft may have
+// been archived meanwhile, and a Backlog.md without this command may end without an error and without a write.
+const applyIdeaLater = async (target, later) => {
+  if (!SETTLE_ENABLED) return false;
+  const { ok } = await runBacklog(['draft', 'edit', target, later ? '--add-label' : '--remove-label', LATER]);
+  const written = ok && readSuggestions().some((idea) => idea.id === target && idea.deferred === later);
+  if (ok && !written) console.error(`backlog draft edit ${target} ended without an error, and the draft does not show the change`);
+  return written;
+};
+const ideasBeingWritten = new Map(); // id -> Later or back: the state shows it at once, and another click on the idea waits
 const settling = new Set();
 const settleTries = new Map(); // target -> { count, nextAt }, only while the backlog write keeps failing
 const canSettle = (target) => {
@@ -935,7 +949,7 @@ const readToday = async ({ agents, checks, tasks, decisions, usage, decideClicks
 
 // Timing data for the working-now panel: median durations of finished workers (by role+model) and of gate runs,
 // the same medians split by kind of work (byKind: "role|model|task" for agents bound to a TASK-n, "role|model|side" for the rest: the
-// page's usual time compares a run only with runs of its own kind; stage keeps role|model for the stage weights and the ETA),
+// page's usual time compares a run only with runs of its own kind; stage keeps role|model for the stage weights),
 // plus which tasks have a gate (verify.js) running right now. Cached briefly; the log scan is the only real cost.
 const GATE_LIVE_MS = 2 * 60 * 1000;
 const MIN_TIMING_SAMPLES = 3; // the same rule as the gate estimate (lib/gate-estimate.js MIN_SAMPLES)
@@ -949,6 +963,7 @@ const readTiming = (agents) => {
     // endedAt, not updatedAt: a note added to a finished row moves updatedAt and stretched its run in every median (0.2.41).
     const ms = new Date(a.endedAt || a.updatedAt) - new Date(a.startedAt);
     if (!(ms >= 10000 && ms <= 6 * 3600 * 1000)) continue;
+    if (a.credit === true) continue; // a task on Console credit is several short runs: they have their own times (lib/credit-times.js)
     // A background job is not a model agent: it never joins a role and model median. Finished deploys give the deploy job its own usual time.
     if (a.kind === 'job' || a.jobKind || /^(job-|deploy-)/.test(a.id || '')) {
       if (a.jobKind === 'deploy' || /^deploy-/.test(a.id || '')) (jobBuckets.deploy = jobBuckets.deploy || []).push(ms);
@@ -990,7 +1005,7 @@ const readTiming = (agents) => {
     else if (closing) gateDurations.push(Number(closing[1]) * 1000);
     else if (Date.now() - x.mtime < GATE_LIVE_MS) gateRunning[x.f.replace(/\.log$/i, '').toUpperCase()] = new Date(x.birth && x.mtime - x.birth < 20 * 60 * 1000 ? x.birth : x.mtime).toISOString();
   });
-  const value = { stage, byKind, job, gate: { n: gateDurations.length, ms: gateDurations.length >= MIN_TIMING_SAMPLES ? Math.round(median(gateDurations)) : 0 }, gateRunning };
+  const value = { stage, byKind, job, credit: credit.times(), gate: { n: gateDurations.length, ms: gateDurations.length >= MIN_TIMING_SAMPLES ? Math.round(median(gateDurations)) : 0 }, gateRunning };
   timingCache = { at: Date.now(), value };
   return value;
 };
@@ -1019,9 +1034,11 @@ const unknownResult = (a) => (resultGoesTo(a) ? { noResult: resultGoesTo(a) } : 
 const reportedProgress = (a) => ({
   ...(typeof a.waitingOn === 'string' && /^TASK-\d+(?:\.\d+)*$/i.test(a.waitingOn.trim()) ? { waitingOn: a.waitingOn.trim().toUpperCase() } : {}),
   ...(Number.isInteger(a.progress) && a.progress >= 0 && a.progress <= 100 ? { progress: a.progress } : {}),
-  ...(Number.isInteger(a.expectedMs) && a.expectedMs >= 60000 && a.expectedMs <= 360 * 60000 && a.expectedMs % 60000 === 0 ? { expectedMs: a.expectedMs } : {}),
+  ...(isExpectedMs(a.expectedMs) ? { expectedMs: a.expectedMs } : {}),
   ...(typeof a.step === 'string' && a.step.trim() ? { step: a.step.trim().slice(0, 80) } : {}),
 });
+// A run on the owner's Console credit (lib/credit-claims.js): which of the task's runs is on (build, review, fix) and since when.
+const creditStep = (a) => (a.credit === true ? { credit: true, stepKind: a.stepKind || 'build', stepAt: a.stepAt || a.startedAt || '' } : {});
 // A finished side-work agent stays on its card for 3 minutes: the report step for the first minute, then handed over.
 const LOOSE_KEEP_MS = 3 * 60 * 1000;
 const LOOSE_REPORT_MS = 60 * 1000;
@@ -1075,7 +1092,7 @@ const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees 
   const mainStale = !!(main && main.commit && headShort && String(main.commit).slice(0, 7) !== headShort);
   // progress / step: what the agent itself reported (agent.js --progress, the monitor_progress tool); absent when it reported nothing
   // alsoTasks: the agent's tasks beside the one whose row this is
-  const agentView = (a, rowId) => (a ? { id: a.id, role: a.role, ...(a.credit === true ? { credit: true } : {}), ...(tasksOf(a).some((id) => id !== rowId && TASK_ID.test(id)) ? { alsoTasks: tasksOf(a).filter((id) => id !== rowId && TASK_ID.test(id)) } : {}), ...(a.sideOf ? { sideOf: a.sideOf } : {}), model: a.model || '', ...(jobHost(a, config.remoteHosts) ? { host: jobHost(a, config.remoteHosts) } : {}), note: a.note || '', startedAt: a.startedAt || '', ...(stallOf(a) ? { stall: stallOf(a) } : {}), ...unknownResult(a), ...reportedProgress(a) } : null);
+  const agentView = (a, rowId) => (a ? { id: a.id, role: a.role, ...creditStep(a), ...(tasksOf(a).some((id) => id !== rowId && TASK_ID.test(id)) ? { alsoTasks: tasksOf(a).filter((id) => id !== rowId && TASK_ID.test(id)) } : {}), ...(a.sideOf ? { sideOf: a.sideOf } : {}), model: a.model || '', ...(jobHost(a, config.remoteHosts) ? { host: jobHost(a, config.remoteHosts) } : {}), note: a.note || '', startedAt: a.startedAt || '', ...(stallOf(a) ? { stall: stallOf(a) } : {}), ...unknownResult(a), ...reportedProgress(a) } : null);
   const rows = [];
   const unclosed = new Set(); // merged by hand, status not updated, and nothing of it was run through AgentDesk
   for (const id of ids) {
@@ -1174,7 +1191,10 @@ const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees 
     // every other agent working on the task right now (a reviewer beside the executor): the row shows the chosen one in its cells and
     // these as sub-rows, so no working agent is counted in the header but missing from the table
     const also = state === 'done' ? [] : ags.filter((a) => fresh(a) && a !== agent && !(agent && a.id === agent.id)).sort((a, b) => String(a.startedAt).localeCompare(String(b.startedAt))).map((a) => agentView(a, id));
-    rows.push({
+    const mainTip = refsCache.tips.get(MAIN_BRANCH) || '';
+    // of a Done task: its branch is not in main yet, its merge is not deployed, or the last full gate does not hold it
+    const hasWayLeft = async () => (merge ? !deployed && (pendingShas.has(merge.sha.slice(0, 7)) || (!!(main && main.commit) && !(await isAncestor(merge.sha, main.commit)))) : !!tip && !!mainTip && !(await isAncestor(tip, mainTip)));
+    const row = {
       id, title: String(t.title || ''), status: t.status || '', step, state, lane, gate, local,
       ...(aside ? { aside } : {}),
       agent: agentView(agent, id), ...(also.length ? { also } : {}), lastNote: newestRow ? newestRow.note || '' : '', since: since || '',
@@ -1195,7 +1215,10 @@ const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees 
       ...(staleGate ? { staleGate } : {}),
       // how long each finished step took, from the records; null where there is none (lib/stage-times.js)
       times: stageTimes({ agents: ags, check, merge, fullGate: merge && main && main.commit && await isAncestor(merge.sha, main.commit) ? main : null, local }),
-    });
+    };
+    const isReady = isReadyForRelease({ row, runs: work, hasWayLeft: state === 'done' && await hasWayLeft() });
+    // Done with no good review on record: the page claims none, and says where the work is instead
+    rows.push(isReady ? { ...row, ready: true, ...(isReviewedWell(work) ? {} : { unreviewed: merge ? 'merged' : 'branch' }) } : row);
   }
   rows.sort(byUrgency);
   // Agents with no backlog task (coordinator side jobs): live ones, plus ones that finished in the last LOOSE_KEEP_MS
@@ -1218,9 +1241,10 @@ const REOPEN_WITHIN_MS = 24 * 60 * 60 * 1000; // how long an agent the monitor c
 let lastSweepAt = 0;
 // The machine may have slept, and every agent on it: before this server started, or before a sweep that comes minutes late.
 let awakeSince = Date.now();
+let wokeAt = 0; // the second of the two only, for the silence notices: a start of the server is no sleep, and what was silent before it still is
 const runEndedAgentsSweep = async () => {
   const sweptAt = Date.now();
-  if (lastSweepAt && sweptAt - lastSweepAt > 3 * ENDED_AGENTS_SWEEP_MS) awakeSince = sweptAt;
+  if (lastSweepAt && sweptAt - lastSweepAt > 3 * ENDED_AGENTS_SWEEP_MS) awakeSince = wokeAt = sweptAt;
   lastSweepAt = sweptAt;
   try { refreshActivity({ stateDir: STATE_DIR }); } catch (e) { console.error('agent activity sweep failed', e && e.message); }
   try {
@@ -1242,7 +1266,7 @@ const runEndedAgentsSweep = async () => {
     const now = Date.now();
     // Done tasks are read here, not taken from the state build: the first sweep after a restart runs before any state exists.
     const doneTaskIds = new Set((await readMarkdownDir(path.join(BACKLOG_DIR, 'tasks'))).filter((t) => t.id && t.status === 'Done').map((t) => String(t.id).toUpperCase()));
-    announceStalls({ file: path.join(STATE_DIR, 'agents.json'), post: postFeedEntry, now,
+    announceStalls({ file: path.join(STATE_DIR, 'agents.json'), post: postFeedEntry, now, awakeSince: wokeAt,
       skip: (agent) => finishedAgentIds.has(agent.id) || (tasksOf(agent).length > 0 && tasksOf(agent).every((id) => doneTaskIds.has(id))) || !!endReasonOf(agent, beatOf(STATE_DIR, agent), now, awakeSince),
       describe: ({ id, stall, agent }) => i18n.translate(config.language, 'server.stall.notice', { id, ref: agent.task || '', min: stall.quietMin }) });
   } catch (e) { console.error('stall notice failed', e && e.message); }
@@ -1281,6 +1305,7 @@ const readUsage = () => {
 const runStateArchive = () => {
   if (process.env.MONITOR_STATE_DIR || process.env.MONITOR_REPLAY) return;
   const step = (name, work) => { try { const n = work(); if (n) console.log(`archive: ${name} ${n}`); } catch (e) { console.error(`archive ${name} failed`, e && e.message); } };
+  step('handed-over steps closed', () => closeHandledSteps(STATE_DIR)); // before their clicks leave the file
   step('closed requests', () => {
     const { archived } = archiveClosedRequests(REQUESTS_FILE, config.archiveDir);
     // the ids of the archived lines leave the issued ledger too (a click is added to it and to the file in one synchronous step)
@@ -1442,7 +1467,7 @@ const collectState = async () => {
       role: a.role,
       model: a.model || '',
       ...(isJob(a) ? { kind: 'job' } : {}),
-      ...(a.credit === true ? { credit: true } : {}), // a run on the owner's Console credit (lib/credit-claims.js)
+      ...creditStep(a),
       ...(jobHost(a, config.remoteHosts) ? { host: jobHost(a, config.remoteHosts) } : {}),
       startedAt: a.startedAt || '',
       status: taskFinished ? 'done' : silent ? 'silent' : a.status,
@@ -1579,7 +1604,7 @@ const collectState = async () => {
   // What waits on the owner's click, worked out here too (state.ownerWaiting): that click settles a card at once, whatever the coordinator does.
   const newestRequest = new Map();
   const isSpentNow = spentClickCheck(); // again: clicks can have come in since the decisions were read
-  const cardRequests = readRequests().filter((r) => r.type !== NOTE_TYPE && !isSettingType(r.type) && !isSpentNow(r));
+  const cardRequests = readRequests().filter((r) => r.type !== NOTE_TYPE && !isSettingType(r.type) && !isCreditChange(r.type) && !isSpentNow(r));
   for (const r of cardRequests) if (!newestRequest.has(r.target)) newestRequest.set(r.target, r);
   const staleAfterMs = config.requests.staleAfterHours * 3600 * 1000;
   const archivedTaskIds = new Set(archivedTasks.map((t) => String(t.id).toUpperCase()));
@@ -1589,7 +1614,7 @@ const collectState = async () => {
   const liveTaskIds = new Set(workers.filter((w) => w.active && w.role === 'executor' && w.taskId).flatMap((w) => tasksOf({ task: w.taskId, alsoTasks: w.alsoTasks })));
   // To Do / In Progress tasks whose merge is already on main: the page warns that the backlog status was not updated.
   const mergedOpen = mergedButOpen([...tasks.values()], merges);
-  const suggestionList = notYetStarted(readSuggestions(), [...tasks.values()]).map((sg) => ({ ...sg, ownerSettled: suggestionSettled(sg, newestRequest.get(sg.id), { staleAfterMs }) }));
+  const suggestionList = notYetStarted(readSuggestions(), [...tasks.values()]).map((sg) => ({ ...sg, deferred: ideasBeingWritten.get(sg.id) ?? sg.deferred, ownerSettled: suggestionSettled(sg, newestRequest.get(sg.id), { staleAfterMs }) }));
   // The tasks a decision card already asks about (lib/owner-wait.js). The hand, «Remaining», «Ready now» and the page all read `asked`.
   // Not one the owner has started by a click: that click is the answer.
   const askedTasks = askedByDecision({ decisions, requestsByTarget: newestRequest, staleAfterMs });
@@ -1612,6 +1637,10 @@ const collectState = async () => {
   const ownWorkDone = (id) => !!gateOf(id) || (stageRuns(agentsByTask.get(id) || [])[0] || {}).status === 'stopped';
   const creditResults = awaitingReview(credit.beside().left, workers);
   pipeline.rows = creditRows({ rows: pipeline.rows, results: credit.results((id) => tasks.get(id)?.status === 'Done'), tasks, waiting: creditResults }).sort(byUrgency);
+  // a waiting row that a card on the owner names, by the rule of «Remaining»
+  const cards = waitContext({ tasks: [...tasks.values()], decisions, userActions: userActionList, saidByTask, waits: (card) => !card.deferred && !settledByOwner(newestRequest.get(card.id), { staleAfterMs }) });
+  const isAsked = (row) => row.state === 'wait' && tasks.has(row.id) && startHold({ ...tasks.get(row.id), deferred: deferredTaskIds.has(row.id), asked: askedOf(tasks.get(row.id)) }, cards)?.code === 'owner';
+  pipeline.rows = pipeline.rows.map((row) => (isAsked(row) ? { ...row, asks: true } : row));
   const isFreeAgain = (row) => Boolean(row.credit) && row.state === 'done'; // its result was dropped: the task is on «Remaining» too
   const remaining = remainingTasks({ creditResults, ownerCount: waitingOnOwner.count, shownTaskIds: drawnTaskIds(workers, pipeline.rows), saidByTask, lastRunByTask, tasks: [...tasks.values()].map((t) => ({ ...t, deferred: deferredTaskIds.has(t.id), asked: askedOf(t), mergedUnclosed: unclosed.has(String(t.id).toUpperCase()), checkFailed: gateOf(String(t.id).toUpperCase()) === 'failed', ownWorkDone: ownWorkDone(String(t.id).toUpperCase()) })), decisions, userActions: userActionList, liveTaskIds, pipelineRows: pipeline.rows.filter((row) => !isFreeAgain(row)), requestsByTarget: newestRequest, staleAfterMs });
 
@@ -1639,7 +1668,7 @@ const collectState = async () => {
     decisions: decisions.map((d) => ({ ...d, fp: cardFingerprint('decision', d), ownerSettled: settledByOwner(newestRequest.get(d.id), { staleAfterMs }) })),
     suggestions: suggestionList.map((sg) => ({ ...sg, fp: cardFingerprint('suggestion', sg) })),
     userActions: userActionList.map((a) => ({ ...a, fp: cardFingerprint('user_action', a) })),
-    requests: visibleRequests(cardRequests).map((r) => ({ ...r, ...cardWords(r.target) })),
+    requests: visibleRequests(cardRequests).map((r) => ({ ...r, ...(r.writing ? { writing: ideasBeingWritten.has(r.target) } : {}), ...cardWords(r.target) })),
     notes: latestNotes({ requests: readRequests(), decisions, decideClicks: latestClicks('decide'), read: readStamps(STATE_DIR), applied: appliedClicks(STATE_DIR) }),
     staleRequestHours: config.requests.staleAfterHours,
     notifications: config.notifications,
@@ -1846,11 +1875,12 @@ const { read: deferredUserActions, set: setUserActionDeferred } = deferredList('
 const USER_ACTION_DEFER_TYPES = new Set(['defer_user_action', 'undefer_user_action']);
 const { read: deferredTasks, set: setTaskDeferred } = deferredList('deferred-tasks.json');
 const TASK_DEFER_TYPES = new Set(['defer_task', 'undefer_task']);
+const IDEA_DEFER_TYPES = new Set(['defer_suggestion', 'undefer_suggestion']); // written to the draft, so not always applied
 const SELF_APPLIED_TYPES = new Set([...DECISION_DEFER_TYPES, ...USER_ACTION_DEFER_TYPES, ...TASK_DEFER_TYPES]);
 
 // "Read" on the coordinator's answer to a note: applied here and not logged as a request, so it neither reaches the session nor waits for it.
 const READ_ANSWER = 'read_answer';
-const ACTION_TYPES = new Set([READ_ANSWER, 'start_task', 'decide', 'note', 'merge_task', 'reject_merge', 'user_done', 'to_decision', 'cancel_task', 'delegate_step', 'skip_step', 'accept_suggestion', 'dismiss_suggestion', 'defer_suggestion', 'undefer_suggestion', 'defer_decision', 'undefer_decision', 'defer_user_action', 'undefer_user_action', 'defer_task', 'undefer_task']);
+const ACTION_TYPES = new Set([READ_ANSWER, 'start_task', 'decide', 'note', 'user_done', 'to_decision', 'cancel_task', 'delegate_step', 'skip_step', 'accept_suggestion', 'dismiss_suggestion', 'defer_suggestion', 'undefer_suggestion', 'defer_decision', 'undefer_decision', 'defer_user_action', 'undefer_user_action', 'defer_task', 'undefer_task']);
 const SUGGESTION_TYPES = new Set(['accept_suggestion', 'dismiss_suggestion', 'defer_suggestion', 'undefer_suggestion']);
 const STEP_TYPES = new Set(['user_done', 'delegate_step', 'skip_step']);
 const TASK_ID = /^TASK-\d{1,6}(?:\.\d+)*$/;
@@ -1926,15 +1956,13 @@ const validateAction = (a, state) => {
     if (task.status !== 'To Do') return 'task is not To Do';
     if (a.type === 'defer_task' && deferredTasks().has(a.target)) return 'task is already deferred';
     if (a.type === 'undefer_task' && !deferredTasks().has(a.target)) return 'task is not deferred';
-  } else if (a.type === 'merge_task' || a.type === 'reject_merge') {
-    if (!TASK_ID.test(a.target) || !task) return 'unknown task';
-    if (task.status !== 'Done') return 'task is not Done';
-    if (task.check?.result !== 'passed') return 'task check has not passed';
-    if (task.merged) return 'task is already merged';
   } else if (SUGGESTION_TYPES.has(a.type)) {
     const suggestion = DRAFT_ID.test(a.target) && state.suggestions.find((s) => s.id === a.target);
     if (!suggestion) return 'unknown suggestion';
     if (cardFingerprint('suggestion', suggestion) !== a.fp) return CARD_CHANGED_ERROR;
+    if (a.type === 'defer_suggestion' && suggestion.deferred) return 'suggestion is already deferred';
+    if (a.type === 'undefer_suggestion' && !suggestion.deferred) return 'suggestion is not deferred';
+    if (ideasBeingWritten.has(a.target)) return BUSY_ERROR;
   } else if (DECISION_DEFER_TYPES.has(a.type)) {
     if (!DECISION_ID.test(a.target)) return 'invalid decision id';
     const decision = state.decisions.find((d) => d.id === a.target);
@@ -2244,8 +2272,16 @@ const handleAction = (req, res) => {
     sendJson(res, code, body);
   });
 };
-// Work on the owner's Console credit: the whole interface, and what proves a click there, is in lib/credit-service.js. No line of it
-// goes to requests.jsonl: this server starts the runs, and the coordinator starts none and closes none.
+// Work on the owner's Console credit: the whole interface, and what proves a click there, is in lib/credit-service.js. This server starts
+// the runs, and the coordinator starts none and closes none. A changed setting of it is told like the page's others: a line in requests.jsonl
+// that is done already, vouched for like a click. No click can ask for one: validateAction knows none of these types.
+const tellCreditChange = (change) => {
+  const request = { id: crypto.randomBytes(8).toString('hex'), ...change, createdAt: new Date().toISOString(), status: 'done' };
+  fs.mkdirSync(STATE_DIR, { recursive: true });
+  issuedRequests.set(request.id, issuedCopy(request));
+  persistIssued();
+  addRequest(REQUESTS_FILE, request, { staleAfterHours: config.requests.staleAfterHours });
+};
 const credit = createCreditService({
   name: config.name, root: config.root, repo: config.repo, worktreesDir: config.worktreesDir, base: config.mainBranch, language: config.language, isReadOnly: !WRITES_ENABLED,
   stateDir: STATE_DIR, work: workSettings, readTask: (id) => readItemDetails(id), findTasks: (left) => scheduler.creditTasks(left),
@@ -2254,6 +2290,7 @@ const credit = createCreditService({
   isPlanReached: () => Boolean(planLimitFacts(readStateJsonOr(path.join(STATE_DIR, PLAN_LIMIT_FILE), null))?.now.some((limit) => limit.wholePlan)),
   isAsked: (id) => readRequests().some((request) => request.target === id && ['pending', 'picked'].includes(request.status)),
   post: (line) => postFeedEntry({ id: crypto.randomBytes(6).toString('hex'), at: new Date().toISOString(), ...line }),
+  onChange: tellCreditChange,
 });
 process.on('exit', () => credit.close());
 const handleCredit = (req, res, name) => {
@@ -2278,6 +2315,17 @@ const applySetting = (action) => {
 const settingFailure = (e) => (['EPERM', 'EACCES', 'EROFS'].includes(e && e.code)
   ? { code: e.code, hint: 'The monitor server may not read or write ~/.agentdesk. It was probably started inside the command sandbox: stop it, then start it outside the sandbox.' }
   : { hint: 'The file under ~/.agentdesk could not be written. The server log says why.' });
+// «Later» on an idea, after its request is on file (marked `writing`) and the click is answered. A write that fails leaves the request
+// pending: the idea goes back to where its draft says, and the click waits for the coordinator.
+const writeIdea = async (request) => {
+  let written = false;
+  try { written = await applyIdeaLater(request.target, request.type === 'defer_suggestion'); }
+  catch (e) { console.error('could not write Later on the idea', request.target, e && e.message); }
+  try { endWrite(REQUESTS_FILE, request.id, written); }
+  catch (e) { console.error('could not record the end of the write', request.target, e && e.message); }
+  ideasBeingWritten.delete(request.target);
+  await rebuildFresh();
+};
 const runAction = async (action, clientId) => {
   let error;
   try {
@@ -2306,6 +2354,7 @@ const runAction = async (action, clientId) => {
     ...(action.type === 'decide' || action.type === NOTE_TYPE ? { decisionDate: decisionFacts(BACKLOG_DIR, action.target)?.date || '' } : {}), // which decision had this id (lib/decisions.js)
     createdAt: new Date().toISOString(),
     status: SELF_APPLIED_TYPES.has(action.type) || isSettingType(action.type) ? 'done' : 'pending',
+    ...(IDEA_DEFER_TYPES.has(action.type) ? { writing: true } : {}), // the watcher passes over it until the draft is written
   };
   let setting = null;
   if (isSettingType(action.type)) {
@@ -2314,6 +2363,7 @@ const runAction = async (action, clientId) => {
     if (!setting.changed) return [200, { ...request, unchanged: true }]; // clicked in a page that was behind: nothing to tell the session
   }
   // Defer/undefer is applied here, so nothing is left for the coordinator; the row is logged as done and the watcher still prints it.
+  // An idea's is written to its draft after the request is recorded, so a click that could not be recorded changes nothing.
   // decide / to_decision are settled here too (the backlog write), but stay pending: the coordinator acts on the answer.
   const settlesCard = action.type === 'decide' || action.type === 'to_decision';
   let settled = null;
@@ -2328,6 +2378,10 @@ const runAction = async (action, clientId) => {
     if (DECISION_DEFER_TYPES.has(action.type)) setDecisionDeferred(action.target, action.type === 'defer_decision');
     else if (USER_ACTION_DEFER_TYPES.has(action.type)) setUserActionDeferred(action.target, action.type === 'defer_user_action');
     else if (TASK_DEFER_TYPES.has(action.type)) setTaskDeferred(action.target, action.type === 'defer_task');
+    else if (IDEA_DEFER_TYPES.has(action.type)) {
+      ideasBeingWritten.set(action.target, action.type === 'defer_suggestion'); // in the same tick as the check above
+      writeIdea(request).catch((e) => console.error('could not write Later on the idea', action.target, e && e.message));
+    }
     // started in this same tick (no await since the request was written), so a state build cannot start a second write
     if (settlesCard) settled = settleCard(request);
   } catch (e) {
@@ -2544,7 +2598,7 @@ const route = (req, res) => {
     return scheduler.next().then((list) => sendJson(res, 200, list), (e) => { console.error('schedule for the coordinator failed', e && e.message); sendJson(res, 500, { error: 'schedule unavailable' }); });
   }
   // Removed with the learning and the comparison: a page or client of an older version gets a plain answer, not a failure.
-  if (REMOVED_ENDPOINTS.has(pathname)) return sendJson(res, 410, { error: 'removed', message: 'This endpoint was removed. GET /api/schedule gives what can start now, what waits, and the expected finish.' });
+  if (REMOVED_ENDPOINTS.has(pathname)) return sendJson(res, 410, { error: 'removed', message: 'This endpoint was removed. GET /api/schedule gives what can start now and what waits.' });
   if (pathname === '/api/state') {
     const since = new URLSearchParams(query).get('since') || '';
     return backlogChangedSinceSnapshot()
@@ -2569,6 +2623,8 @@ http.createServer((req, res) => {
   setInterval(runEndedAgentsSweep, ENDED_AGENTS_SWEEP_MS).unref?.();
   setInterval(runAgentsArchive, 6 * 60 * 60 * 1000).unref?.();
   beginUsage();
+  // once now too, for steps whose handover was closed before the card said so
+  if (!process.env.MONITOR_STATE_DIR && !process.env.MONITOR_REPLAY) try { closeHandledSteps(STATE_DIR); } catch (e) { console.error('could not close handed-over steps', e && e.message); }
   setTimeout(runStateArchive, 60 * 1000).unref?.();
   setInterval(runStateArchive, 6 * 60 * 60 * 1000).unref?.();
   scheduler.start();

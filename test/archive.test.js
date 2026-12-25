@@ -119,7 +119,7 @@ test('agents: a day archive that does not parse is moved aside, not overwritten'
 
 test('requests: the issued ledger drops the ids whose lines went to the archive', () => {
   const { pruneIssued } = require('../plugin/monitor/lib/issued-ledger');
-  const issued = new Map([['old', { type: 'decide' }], ['live', { type: 'merge_task' }]]);
+  const issued = new Map([['old', { type: 'decide' }], ['live', { type: 'start_task' }]]);
   assert.equal(pruneIssued(issued, [{ id: 'live' }, { id: 'live', status: 'done' }]), 1);
   assert.deepEqual([...issued.keys()], ['live']);
   assert.equal(pruneIssued(issued, [{ id: 'live' }]), 0);

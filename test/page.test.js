@@ -337,61 +337,75 @@ test('the filled button is the one option the recommendation names; none or seve
   assert.match(script, /if \(recommendations\.has\(d\.id\) \|\| \(d\.options \|\| \[\]\)\.length < 2\) continue;/);
 });
 
-// ---- The operations console: the stage bar, usual times and the alerts are plain rules, run here without a browser ----
-const opsLogic = vm.runInNewContext(`${between('/* ops-logic:begin */', '/* ops-logic:end */')}; ({ stageStates, usualMsOf, agentUsualMs, agentUsual, rowUsual, usualTip, paceOf, computeAlerts, verdictOf })`);
+// ---- The operations console: the words of the rows, usual times and the alerts are plain rules, run here without a browser ----
+const opsLogic = vm.runInNewContext(`${between('/* ops-logic:begin */', '/* ops-logic:end */')}; ({ usualMsOf, agentUsualMs, agentUsual, rowUsual, usualTip, timeOf, rowStatusKind, rowWord, computeAlerts, verdictOf })`);
 const plain = (value) => JSON.parse(JSON.stringify(value)); // the results come from another realm (vm)
 const MIN = 60 * 1000;
-// stage: the role|model medians (stage weights, ETA); byKind: the same split into task and side work (the usual time of a run, issue #2)
+// stage: the role|model medians (stage weights); byKind: the same split into task and side work (the usual time of a run, issue #2)
 const timing = {
   stage: { 'executor|fable': { n: 9, ms: 5 * MIN }, 'reviewer|sonnet': { n: 4, ms: 3 * MIN } },
   byKind: { 'executor|fable|task': { n: 6, ms: 5 * MIN }, 'executor|fable|side': { n: 3, ms: 5 * MIN }, 'reviewer|sonnet|task': { n: 4, ms: 3 * MIN } },
 };
 const lanes = { fast: { usualMs: 52000 }, full: { usualMs: 468000 } };
 
-test('stage bar: steps before the current one are done, the current one carries the row\'s state, a finished task is all done', () => {
-  const { stageStates } = opsLogic;
-  assert.deepEqual(plain(stageStates({ step: 2, state: 'run' }, 7)), ['done', 'done', 'run', 'todo', 'todo', 'todo', 'todo']);
-  assert.deepEqual(plain(stageStates({ step: 3, state: 'wait' }, 7)), ['done', 'done', 'done', 'wait', 'todo', 'todo', 'todo']);
-  assert.deepEqual(plain(stageStates({ step: 4, state: 'fail' }, 7)), ['done', 'done', 'done', 'done', 'fail', 'todo', 'todo']);
-  assert.deepEqual(plain(stageStates({ step: 0, state: 'run' }, 3)), ['run', 'todo', 'todo']);
-  assert.deepEqual(plain(stageStates({ step: 6, state: 'done' }, 7)), Array(7).fill('done'));
+test('the time of a running step: what is left or how late it is, in minutes, and where the mark of the bar stands', () => {
+  const { timeOf } = opsLogic;
+  assert.deepEqual(plain(timeOf(30 * MIN, 45 * MIN)), { isLate: false, minutes: 15, at: (30 / 45) * 100 });
+  assert.deepEqual(plain(timeOf(51 * MIN, 45 * MIN)), { isLate: true, minutes: 6, at: 100 }, 'the mark never leaves the bar');
+  assert.deepEqual([timeOf(0, 45 * MIN).at, timeOf(45 * MIN, 45 * MIN).isLate, timeOf(45 * MIN + 1, 45 * MIN).isLate], [0, false, true]);
+  assert.deepEqual([timeOf(44.9 * MIN, 45 * MIN).minutes, timeOf(45.1 * MIN, 45 * MIN).minutes], [1, 1], 'never "0 min left" or "0 min late"');
+  assert.deepEqual([timeOf(MIN, 0), timeOf(NaN, MIN), timeOf(MIN, undefined)], [null, null, null], 'no usual time or no start: nothing is said');
+});
+
+test('a row that does not run has one word, and each state its own', () => {
+  const { rowWord } = opsLogic;
+  const wait = (step, extra = {}) => ({ id: 'TASK-1', step, state: 'wait', ...extra });
+  const wordsOf = (rows) => rows.map((row) => Object.values(rowWord(row)).join(':'));
+  assert.deepEqual(wordsOf([wait(0), wait(1), wait(2), wait(3), wait(4), wait(5), wait(6)]), ['nobody:wait', 'review:wait', 'gate:wait', 'merge:wait', 'main:wait', 'deploy:wait', 'live:wait']);
+  assert.deepEqual(wordsOf([wait(0, { fix: true }), wait(1, { stopped: true }), wait(4, { staleGate: { commit: 'a', head: 'b' } }), wait(1, { waitingOn: 'TASK-9' })]), ['fix:wait', 'stopped:done', 'main:wait', 'dep:wait']);
+  assert.deepEqual(wordsOf([wait(3, { ready: true }), { step: 6, state: 'done', ready: true }, { step: 6, state: 'done' }, { step: 4, state: 'fail' }]), ['ready:ok', 'ready:ok', 'done:done', 'failed:bad']);
+  assert.deepEqual(wordsOf([wait(2, { local: true })]), ['review:wait'], 'a review with no verdict on record proves nothing');
+  assert.deepEqual(wordsOf([wait(3, { ready: true, asks: true }), wait(1, { waitingOn: 'TASK-9', asks: true })]), ['answer:wait', 'answer:wait'], 'a card on the owner comes first');
+  assert.deepEqual(wordsOf([{ step: 0, state: 'run', agent: { credit: true, stepKind: 'wait' } }]), ['held:wait'], 'a run on credit between two tries');
+  for (const language of i18n.languages) {
+    const said = i18n.translate(language, 'ops.words');
+    for (const word of ['done', 'ready', 'review', 'fix', 'answer', 'gate', 'merge', 'main', 'deploy', 'live', 'nobody', 'held', 'stopped', 'failed']) assert.ok(said[word], `${language} ${word}`);
+  }
 });
 
 // Issue #3: a task whose own work is done and that waits on another task shows an hourglass that names that task, never the pause icon.
 const pageLine = (name) => { const script = scriptOf(html); const at = script.indexOf(`\nconst ${name} = `); assert.ok(at > 0, `${name} is in the page`); return script.slice(at + 1, script.indexOf('\n', at + 1)); };
 const rowLook = (language = 'ar') => vm.runInNewContext(`${between('/* ops-logic:begin */', '/* ops-logic:end */')}
-${['ST_ICON', 'stIcon', 'waitingIds', 'pipeWhat', 'waitingOnChip'].map(pageLine).join('\n')}
-; ({ rowStatusKind, stIcon, pipeWhat, waitingOnChip })`, {
+${['ST_ICON', 'stIcon', 'waitingIds', 'READY_TEXT', 'readyWhy', 'pipeWhat', 'wordText'].map(pageLine).join('\n')}
+; ({ rowStatusKind, stIcon, pipeWhat, saysOf: (row) => wordText(row, rowWord(row).word) })`, {
   esc: escHtml, ico: (name) => `<svg data-icon="${name}"></svg>`, tx: (key, vars) => i18n.translate(language, key, vars),
   txn: (key, n, vars) => i18n.plural(language, key, n, vars), RUN_TEXT: i18n.translate(language, 'pipe.run'), FAIL_TEXT: i18n.translate(language, 'pipe.fail'), WAIT_TEXT: i18n.translate(language, 'pipe.wait'),
 });
 
 test('issue #3: a finished task waiting on another one shows an hourglass naming it; only a really paused or stopped one keeps the pause icon', () => {
-  const { rowStatusKind, stIcon, pipeWhat, waitingOnChip } = rowLook('ar');
+  const { rowStatusKind, stIcon, pipeWhat, saysOf } = rowLook('ar');
   const waiting = { id: 'TASK-12', step: 1, state: 'wait', waitingOn: 'TASK-9' };
   assert.equal(rowStatusKind(waiting), 'dep');
   const icon = stIcon(rowStatusKind(waiting), pipeWhat(waiting));
   assert.match(icon, /data-icon="hourglass"/);
   assert.doesNotMatch(icon, /data-icon="pause"/, 'a finished-but-waiting task never shows the pause icon');
-  assert.match(icon, /aria-label="[^"]*TASK-9"/, 'the icon\'s accessible name says which task it waits on');
-  assert.equal(pipeWhat(waiting), i18n.translate('ar', 'pipe.waitingOn', { id: 'TASK-9' }));
-  assert.match(waitingOnChip(waiting), /TASK-9/, 'the row names the awaited task beside its title');
-  assert.match(waitingOnChip(waiting), /data-icon="hourglass"/);
-  assert.equal(rowLook('en').pipeWhat(waiting), 'Waiting on TASK-9');
-  assert.equal(rowLook('en').pipeWhat({ ...waiting, waitingMore: 3 }), 'Waiting on TASK-9 and 3 more');
-  assert.match(rowLook('en').waitingOnChip({ ...waiting, waitingMore: 1 }), />Waiting on TASK-9 and 1 more<\/span>$/);
+  assert.match(icon, /aria-label="[^"]*TASK-9[^"]*"/, 'the icon\'s accessible name says which task it waits on');
+  assert.equal(pipeWhat(waiting), i18n.translate('ar', 'pipe.waitingOnTip', { id: 'TASK-9' }));
+  assert.equal(saysOf(waiting), 'تنتظر TASK-9', 'the row names the awaited task in its word');
+  assert.equal(rowLook('en').saysOf(waiting), 'Waiting on TASK-9');
+  assert.equal(rowLook('en').saysOf({ ...waiting, waitingMore: 3 }), 'Waiting on TASK-9 and 3 more');
   // the awaited task is done: the server drops waitingOn and the row is back to its own step (here: waiting for review)
   const released = { id: 'TASK-12', step: 1, state: 'wait' };
   assert.equal(rowStatusKind(released), 'review', 'back to its own step: waiting for its review (0.2.41), not paused');
-  assert.equal(waitingOnChip(released), '');
+  assert.equal(saysOf(released), 'تنتظر المراجعة');
   assert.equal(pipeWhat(released), i18n.translate('ar', 'pipe.wait')[1]);
   assert.equal(rowStatusKind({ ...waiting, state: 'run' }), 'run', 'an agent on it again: running, whatever waitingOn said');
   assert.equal(rowStatusKind({ ...waiting, state: 'done' }), 'ok');
   assert.equal(rowStatusKind({ ...waiting, state: 'fail' }), 'fail');
-  // a stale gate wins outright: its text, no hourglass, no chip
+  // a stale gate wins outright: its text, no hourglass
   const stale = { ...waiting, step: 4, staleGate: { commit: 'abc12345', head: 'def67890', at: '' } };
   assert.equal(rowStatusKind(stale), 'wait');
-  assert.equal(waitingOnChip(stale), '');
+  assert.equal(saysOf(stale), 'تنتظر الفحص الكامل');
   assert.equal(pipeWhat(stale), i18n.translate('ar', 'pipe.staleGate'));
   // a stopped task (the server gives it no waitingOn) keeps the pause icon
   const stopped = { id: 'TASK-13', step: 0, state: 'wait', stopped: true };
@@ -400,17 +414,8 @@ test('issue #3: a finished task waiting on another one shows an hourglass naming
   assert.equal(rowStatusKind({ ...released, waitingOn: 'nonsense' }), 'review', 'only a TASK-n counts');
   const script = scriptOf(html);
   assert.match(script, /const st = rowStatusKind\(r\);/, 'the task row takes its icon from the one rule');
-  assert.match(script, /\$\{waitingOnChip\(r\)\}<bdi\$\{bdiDir\(r\.title\)\}>\$\{esc\(r\.title\)\}<\/bdi>/);
   assert.match(script, /:\$\{r\.waitingOn \|\| ''\}`\)\}"/, 'the row is redrawn when what it waits on changes');
-  assert.match(script, /const waiting = open\.filter\(\(r\) => rowStatusKind\(r\) === 'wait'\)\.length;/, 'the header\'s pause count leaves out the rows that wait on a task');
-});
-
-test('a task with no branch whose review passed says it waits to be closed, not that it is done', () => {
-  const script = scriptOf(html);
-  const labels = script.match(/const opsRow = \(r\) => \{\n(?:  \/\/[^\n]*\n)*  const labels = ([^\n]+);\n/)[1];
-  const nameOf = (language, row) => vm.runInNewContext(`(${labels})[2]`, { r: row, STEPS: i18n.translate(language, 'pipe.steps'), STEPS_LOCAL: i18n.translate(language, 'pipe.stepsLocal'), tx: (key) => i18n.translate(language, key) });
-  assert.deepEqual(['en', 'ar'].map((language) => nameOf(language, { local: true, step: 2, state: 'wait' })), ['To be closed', 'بانتظار الإغلاق']);
-  assert.deepEqual([nameOf('en', { local: true, step: 2, state: 'done' }), nameOf('en', { step: 2, state: 'wait' })], ['Done', 'Task gate']);
+  assert.match(script, /const waiting = open\.filter\(\(r\) => \['wait', 'ask'\]\.includes\(rowStatusKind\(r\)\)\)\.length;/, 'the header\'s pause count leaves out the rows that wait on a task');
 });
 
 test('owner or agent text and page text on one line: each keeps its own direction', () => {
@@ -435,17 +440,19 @@ test('0.2.41: a row done with its step says what it waits for; the pause icon is
   assert.equal(icon({ id: 'TASK-1', step: 1, state: 'wait' }), 'eye', 'build done, waiting for review');
   assert.equal(icon({ id: 'TASK-1', step: 2, state: 'wait' }), 'clock', 'review done, waiting for the gate');
   assert.equal(icon({ id: 'TASK-1', step: 5, state: 'wait' }), 'clock');
-  assert.equal(icon({ id: 'TASK-1', step: 2, state: 'wait', local: true }), 'checkCheck', 'a local task waiting only to be closed');
+  assert.equal(icon({ id: 'TASK-1', step: 2, state: 'wait', local: true }), 'eye', 'a local task whose review left no verdict');
+  assert.equal(icon({ id: 'TASK-1', step: 2, state: 'wait', local: true, ready: true }), 'circleCheck', 'reviewed well: ready for the release');
+  assert.equal(icon({ id: 'TASK-1', step: 1, state: 'wait', asks: true }), 'user', 'a card about it waits for the owner');
   assert.equal(pipeWhat({ id: 'TASK-1', step: 2, state: 'wait', local: true }), i18n.translate('ar', 'pipe.localWait'));
   assert.equal(icon({ id: 'TASK-1', step: 0, state: 'wait' }), 'pause', 'not started: nobody on it');
   assert.equal(icon({ id: 'TASK-1', step: 1, state: 'wait', stopped: true }), 'pause', 'stopped');
   assert.equal(icon({ id: 'TASK-1', step: 3, state: 'wait', staleGate: { commit: 'a', head: 'b' } }), 'pause', 'stale gate');
   const script = scriptOf(html);
-  assert.match(script, /const ahead = open\.filter\(\(r\) => \['review', 'next', 'closing'\]\.includes\(rowStatusKind\(r\)\)\)\.length;/, 'the header counts them apart from the paused rows');
+  assert.match(script, /const ahead = open\.filter\(\(r\) => \['review', 'next', 'ready'\]\.includes\(rowStatusKind\(r\)\)\)\.length;/, 'the header counts them apart from the paused rows');
 });
 
 test('usual time: build and review from the agents\' record, the two gates from their lane, nothing where no record exists', () => {
-  const { usualMsOf, agentUsualMs, paceOf } = opsLogic;
+  const { usualMsOf, agentUsualMs } = opsLogic;
   assert.equal(usualMsOf({ step: 0, state: 'run', agent: { role: 'executor', model: 'fable' } }, timing, lanes), 5 * MIN);
   assert.equal(usualMsOf({ step: 1, state: 'run', agent: { role: 'reviewer', model: 'sonnet' } }, timing, lanes), 3 * MIN);
   assert.equal(usualMsOf({ step: 0, state: 'run', agent: { role: 'executor', model: 'opus' } }, timing, lanes), 0, 'no finished run with this role and model');
@@ -463,7 +470,6 @@ test('usual time: build and review from the agents\' record, the two gates from 
   assert.equal(agentUsualMs({ role: 'executor', model: 'haiku' }, thin), 0);
   assert.equal(agentUsualMs({ role: 'executor', model: 'haiku' }, { byKind: { 'executor|haiku|side': { n: 3, ms: 38000 } } }), 38000);
   assert.equal(agentUsualMs({ role: 'executor', model: 'haiku' }, { stage: { 'executor|haiku': { n: 9, ms: 38000 } } }), 0, 'issue #2: the mixed role and model median is never a fallback');
-  assert.deepEqual([[4 * MIN, 5 * MIN], [8 * MIN, 5 * MIN], [11 * MIN, 5 * MIN], [11 * MIN, 0]].map(([elapsed, usual]) => paceOf(elapsed, usual)), ['ok', 'over', 'late', 'none']);
 });
 
 test('alerts: failed steps and gates, a failed side job, high load, a clock past twice its usual time; never a card that waits on the owner', () => {
@@ -500,12 +506,16 @@ test('alerts: failed steps and gates, a failed side job, high load, a clock past
   const moved = { now: NOW, gatesRecent: [{ id: 'MAIN', result: 'failed', commit: '9e8d7c6b', finishedAt: at(60), fail: 3 }] };
   assert.deepEqual(kinds(computeAlerts({ ...moved, mainHead: '3c4d5e6f' })), []);
   assert.deepEqual(kinds(computeAlerts({ ...moved, mainHead: '9e8d7c6b' })), ['bad:gateFailed:MAIN']);
+  // and while main has not moved it stays one, however long ago; without the commit to compare, and for a task's gate, a day is the limit
+  const old = (change) => computeAlerts({ now: NOW, mainHead: '9e8d7c6', gatesRecent: [{ id: 'MAIN', result: 'failed', commit: '9e8d7c6b', finishedAt: at(72 * 60), fail: 3, ...change }] });
+  assert.deepEqual([{}, { commit: '' }, { id: 'TASK-7' }].map((change) => kinds(old(change))), [['bad:gateFailed:MAIN'], [], []]);
+  // work on credit that stopped by itself needs the owner: it counts, unlike the owner's own stop
+  assert.deepEqual(['cap', 'owner', ''].map((creditStop) => [kinds(computeAlerts({ ...calm, creditStop })), verdictOf(computeAlerts({ ...calm, creditStop }))]), [[['warn:creditStopped:'], 'warn'], [[], 'ok'], [[], 'ok']]);
 
   const script = scriptOf(html);
   // the strip is fed from the state and the gates the page already holds, and a waiting card is only the hand icon's count
-  assert.match(script, /alertsNow = computeAlerts\(\{ rows, loose, gatesRecent: gates\?\.recent \|\| \[\], machine: s\.machine \|\| \{\}, timing: s\.timing, lanes: gates\?\.lanes, now, lost: document\.body\.classList\.contains\('lost'\), mainHead: s\.deploy\?\.mainHead \|\| '', stateWarnings: s\.stateWarnings \|\| \[\], problems: problemsNow\(\) \}\);/);
+  assert.match(script, /alertsNow = computeAlerts\(\{ rows, loose, gatesRecent: gates\?\.recent \|\| \[\], machine: s\.machine \|\| \{\}, timing: s\.timing, lanes: gates\?\.lanes, now, lost: document\.body\.classList\.contains\('lost'\), mainHead: s\.deploy\?\.mainHead \|\| '', stateWarnings: s\.stateWarnings \|\| \[\], problems: problemsNow\(\), creditStop: creditStopNow\(\) \}\);/);
   assert.equal(/waitingNow/.test(between('/* ops-logic:begin */', '/* ops-logic:end */')), false);
-  assert.match(script, /: ''\);\n  tickClocks\(\);/, 'with no alert the strip shows nothing under the cells: the verdict pill says it');
   assert.match(html, /<section class="panel waitzone dock" id="inbox-sec" role="dialog"/);
   assert.equal(/id="(decisions|ideas)"/.test(html.slice(html.indexOf('<main'), html.indexOf('</main>'))), false, 'decisions and suggestions open only from the header icons');
 });
@@ -534,7 +544,6 @@ test('task progress: finished stages plus the running stage against its usual ti
   const lastStage = taskProgress({ step: 6, state: 'wait', times: [1, 1, 1, 1, 1, 1] }, 7, timing, lanes, NOW);
   assert.ok(lastStage.pct <= 95);
   assert.equal(taskProgress({ step: 6, state: 'run', agent: { role: 'executor', model: 'fable', progress: 100 }, since: since(1) }, 7, timing, lanes, NOW).pct, 95, 'held at the cap until the task is really done');
-  assert.deepEqual(plain(taskProgress({ step: 6, state: 'done' }, 7, timing, lanes, NOW)), { pct: 100, estimated: false, over: false, stage: 7, total: 7, step: '' });
   // a stage with no record of its usual time adds nothing while it runs: the number is the finished stages, still an estimate
   assert.equal(taskProgress({ step: 3, state: 'run', since: since(4), times: [300000, 180000, 52000] }, 7, timing, lanes, NOW).pct, 45);
   // what the agent reported wins over the clock, and is not marked as an estimate
@@ -569,30 +578,23 @@ test('side work progress: the report, else the clock against agents of the same 
   assert.deepEqual(plain(agentProgress(agent, 'run', timing, NOW)), silent);
   assert.deepEqual(plain(agentProgress({ ...agent, startedAt: started(12) }, 'run', timing, NOW)), silent, 'past the usual time too: no ≈95%');
   assert.deepEqual(plain(agentProgress({ ...agent, model: 'opus' }, 'run', timing, NOW)), silent, 'no history either');
-  // a background job never reports: its clock against the usual time stays its progress, and a moving bar with no history
+  // a background job never reports: its clock against the usual time stays its progress, and no number with no history
   const job = { ...agent, id: 'job-gate-main-x1', kind: 'job', jobKind: 'gate-main' };
   const gateInfo = { lanes, running: [] };
   assert.deepEqual(plain(agentProgress(job, 'run', timing, NOW, gateInfo)), { pct: 26, estimated: true, over: false, step: '' }, 'a main gate: 2 of the 7.8 usual minutes of the full lane, never the executor median');
   assert.deepEqual(plain(agentProgress({ ...job, startedAt: started(12) }, 'run', timing, NOW, gateInfo)), { pct: 95, estimated: true, over: true, step: '' }, 'past the usual time: 95%, amber, never more');
-  assert.deepEqual(plain(agentProgress(job, 'run', timing, NOW)), { pct: null, estimated: true, over: false, step: '' }, 'no lane data: a moving bar, no number');
+  assert.deepEqual(plain(agentProgress(job, 'run', timing, NOW)), { pct: null, estimated: true, over: false, step: '' }, 'no lane data: no number');
   assert.equal(agentProgress({ ...agent, id: undefined, name: 'deploy-ab12' }, 'run', timing, NOW).silent, undefined, 'a deploy is a background job too');
   assert.deepEqual(plain(agentProgress({ ...agent, model: 'opus', progress: 30, step: 'reading the code' }, 'run', timing, NOW)), { pct: 30, estimated: false, over: false, step: 'reading the code' });
   assert.deepEqual(plain(agentProgress({ ...agent, startedAt: started(12), progress: 60 }, 'run', timing, NOW)), { pct: 60, estimated: false, over: true, step: '' }, 'a report is shown as it is, with the amber state when the clock is late');
-  assert.deepEqual([agentProgress(agent, 'report', timing, NOW).pct, agentProgress(agent, 'handed', timing, NOW).pct], [98, 100]);
-  assert.equal(agentProgress(agent, 'report', timing, NOW).estimated, false);
-  for (const phase of ['failed', 'stopped']) assert.deepEqual(plain(agentProgress({ ...agent, progress: 70 }, phase, timing, NOW)), { pct: null, estimated: false, over: false, step: '' }, phase);
+  for (const phase of ['failed', 'stopped', 'report', 'handed']) assert.deepEqual(plain(agentProgress({ ...agent, progress: 70 }, phase, timing, NOW)), { pct: null, estimated: false, over: false, step: '' }, phase);
 
   const script = scriptOf(html);
-  // an estimate carries the mark, a row with no basis gets the moving bar, and the 1s timer moves the numbers
-  assert.match(script, /const pctText = \(p\) => \(p\.silent \? OPS\.noReport : p\.pct === null \? '' : `\$\{p\.estimated \? '≈' : ''\}\$\{p\.pct\}%`\);/);
-  assert.equal(i18n.strings.ar.ops.noReport, 'بلا تقرير بعد');
-  assert.match(script, /const barWidth = \(p\) => \(p\.silent \? 0 :/, 'a silent agent has an empty bar');
-  assert.match(script, /\$\{p\.silent \? ' silent' : ''\}/);
-  assert.match(html, /\.ox-pct\.silent \{ color: var\(--faint\); font-family: var\(--font\); font-size: 11px; font-weight: 500; \}/, '«لا تقرير» in a faint, light line');
-  assert.match(script, /el\.classList\.toggle\('silent', !!p\.silent\);/, 'the 1s timer switches it when the first report comes');
-  assert.match(script, /p\.pct === null && p\.estimated \? ' ind' : ''/);
+  // an estimate carries the mark, a row with no basis a dash and the hatched bar, and the 1s timer moves the numbers
+  assert.match(script, /const pctText = \(p\) => \(p\.pct === null \? '—' : `\$\{p\.estimated \? '≈' : ''\}\$\{p\.pct\}%`\);/);
+  assert.match(script, /bar\.classList\.toggle\('unknown', p\.pct === null && !p\.time\);/);
   assert.match(script, /  paintProgress\(\);\n/);
-  assert.match(script, /tx\('pipe\.cap', \{ n: at \+ 1, total: labels\.length, name: labels\[at\] \}\)/, 'the tooltip says "stage n of 7"');
+  assert.match(script, /tx\('pipe\.cap', \{ n: at \+ 1, total, name \}\)/, 'the tooltip says "stage n of 7"');
 });
 
 test('the recent-agents list reads the archived agents too, newest first, and leaves out what the operations table shows', () => {
@@ -698,7 +700,10 @@ test('live operations: running rows first by start time, then waiting and failed
     { id: 'TASK-4', state: 'fail', since: at(-12) },
     { id: 'TASK-5', state: 'done', since: at(-2) },
     { id: 'TASK-6', state: 'run', since: at(-20) },
-    { id: 'TASK-7', state: 'wait', since: at(-4), credit: {} }, // ended on Console credit: it waits for a review and is no held work
+    { id: 'TASK-7', state: 'wait', since: at(-4), credit: {} }, // ended on Console credit and waits for a review: open work
+    { id: 'TASK-8', state: 'fail', since: at(-31), credit: {} }, // a run on credit that failed is over
+    { id: 'TASK-9', state: 'done', since: at(-60), ready: true }, // finished, and its release is still to come
+    { id: 'TASK-10', state: 'wait', status: 'Done', since: at(-61), credit: {} }, // nobody waits for the result of a task that is Done
   ];
   const loose = [
     { id: 'side-handed', phase: 'handed', startedAt: at(-50), endedAt: at(-3) },
@@ -710,8 +715,8 @@ test('live operations: running rows first by start time, then waiting and failed
   const others = [{ name: 'second-agent', startedAt: at(-15) }];
   assert.deepEqual(orderOf(rows, loose, others), [
     'run:TASK-6', 'run:second-agent', 'run:side-run', 'run:TASK-3',
-    'held:TASK-4', 'held:TASK-2',
-    'ended:side-report', 'ended:TASK-5', 'ended:side-handed', 'ended:TASK-7', 'ended:side-failed', 'ended:side-stopped', 'ended:TASK-1',
+    'held:TASK-9', 'held:TASK-4', 'held:TASK-2', 'held:TASK-7',
+    'ended:side-report', 'ended:TASK-5', 'ended:side-handed', 'ended:side-failed', 'ended:side-stopped', 'ended:TASK-1', 'ended:TASK-8', 'ended:TASK-10',
   ]);
   const kinds = Array.from(orderOps(rows, loose, others, phaseOf), (entry) => entry.kind);
   assert.deepEqual([kinds[0], kinds[1], kinds[2]], ['task', 'agent', 'side']);
@@ -728,7 +733,7 @@ test('live operations: a row with no usable time keeps its place after the dated
 test('the page draws the table in that order and marks the first ended row only when rows sit above it', () => {
   const script = scriptOf(html);
   assert.match(script, /const ordered = orderOps\(rows, loose, others, loosePhase\);/);
-  assert.match(script, /i === firstEnded && i > 0 \? rowHtml\.replace\('ox-tr', 'ox-tr ox-ended'\) : rowHtml/);
+  assert.match(script, /i === firstEnded && i > 0 \? \[drawn\[0\]\.replace\('ox-tr', 'ox-tr ox-ended'\), \.\.\.drawn\.slice\(1\)\] : drawn/);
   assert.match(html, /\.ox-tr\.ox-ended \{ border-top-color: var\(--line-2\); \}/);
 });
 
@@ -839,7 +844,7 @@ test('title lines follow the page\'s direction: a leading TASK-n no longer turns
 });
 
 // ---- the pane layout ----
-const pane = vm.runInNewContext(`${between('/* pane-logic:begin */', '/* pane-logic:end */')}; ({ gatePct, stripAlerts, plainFeedText, busyTaskIds, shownTaskStatus, workWord, agentLabel, tokenShares, workingAgents, GATE_PCT_CAP })`);
+const pane = vm.runInNewContext(`${between('/* pane-logic:begin */', '/* pane-logic:end */')}; ({ gatePct, stripAlerts, stripNotes, plainFeedText, busyTaskIds, shownTaskStatus, workWord, agentLabel, tokenShares, workingAgents, GATE_PCT_CAP })`);
 
 test('a running gate has one number, and it is never 100% before the gate ends', () => {
   const started = new Date(NOW - 6 * 60000).toISOString();
@@ -858,18 +863,27 @@ test('a running gate has one number, and it is never 100% before the gate ends',
   assert.match(running, /\$\{pct === null \? ico\('play'\) : num\(`\$\{pct\}%`\)\}/);
 });
 
-test('high load is said once: its cell turns amber or red, and the strip under the cells has no line for it', () => {
+test('high load is an alert line like the others: no cell says it any more', () => {
   const alerts = [{ level: 'bad', kind: 'gateFailed', id: 'MAIN' }, { level: 'warn', kind: 'load', load: 14.1 }, { level: 'warn', kind: 'late', id: 'TASK-1' }];
-  assert.deepEqual(Array.from(pane.stripAlerts(alerts), (alert) => alert.kind), ['gateFailed', 'late']);
-  assert.equal(opsLogic.verdictOf(alerts.filter((alert) => alert.kind === 'load')), 'warn', 'the verdict in the header still counts it');
+  assert.deepEqual(Array.from(pane.stripAlerts(alerts), (alert) => alert.kind), ['gateFailed', 'load', 'late']);
+  assert.equal(opsLogic.verdictOf(alerts.filter((alert) => alert.kind === 'load')), 'warn', 'the verdict in the header counts it');
+});
+
+test('what goes on beside the tasks has a line only while it is so, and none of these is a fault', () => {
+  const notes = (facts) => plain(pane.stripNotes(facts));
+  const said = (facts) => notes(facts).map((note) => `${note.level}:${note.kind}:${note.go}`);
+  assert.deepEqual(said({}), []);
+  assert.deepEqual(said({ gates: [], toDeploy: 0, agents: 2, limit: 3 }), [], 'a quiet page has no line');
+  assert.deepEqual(notes({ gates: ['MAIN', 'TASK-4'], gatePct: 40 }), [{ level: 'info', kind: 'gateOn', ids: ['MAIN', 'TASK-4'], pct: 40, go: 'tests-sec' }]);
+  assert.deepEqual(said({ toDeploy: 3 }), ['info:toDeploy:shipped-sec']);
+  assert.deepEqual(said({ toDeploy: 3, isDeploying: true }), ['info:deployOn:shipped-sec'], 'the deploy that runs takes them along');
+  assert.deepEqual([said({ agents: 3, limit: 3 }), said({ agents: 4, limit: 3 })], [['info:agentsFull:now-sec'], ['warn:agentsOver:now-sec']]);
+  assert.deepEqual([said({ agents: 1, limit: 1 }), said({ agents: 5, limit: 0 })], [[], []], 'one at a time is the normal state there, and no limit is known in the second');
+  assert.deepEqual([said({ isMainStopped: true }), said({ isMainStopped: true, gates: ['MAIN'] })], [['info:mainStopped:tests-sec'], ['info:gateOn:tests-sec']], 'a full gate that was stopped, until it runs again');
   const script = scriptOf(html);
-  assert.match(script, /const stripNow = stripAlerts\(alertsNow\);\n  setHtml\('alerts', stripNow\.length \? stripNow\.map/);
-  assert.match(script, /loadCls === 'bad' \? 'bad' : loadCls \? 'hot' : ''\);/);
-  assert.match(html, /\.hc\.hot \{ background: var\(--amber-bg\); \}/);
-  // the gate cell shows its state icon only; the gate ids are in its tooltip, and its clock is in the gates table
-  assert.match(script, /const gateVal = gateState === 'run' \? `<span class="ox-st wait">\$\{ico\('play'\)\}<\/span>`/);
-  assert.match(script, /tx\('gate\.tipOn', \{ ids: running\.map\(\(g\) => g\.id\)/);
-  assert.match(html, /\.hc \.v \.gid \{ display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; direction: ltr; \}/);
+  assert.match(script, /setHtml\('alerts', \[\.\.\.stripAlerts\(alertsNow\), \.\.\.notes\]\.map\(alertLineHtml\)\.join\(''\)\)/);
+  assert.match(script, /txn\('verdict\.alerts', alertsNow\.length\)/, 'the header counts the alerts alone');
+  assert.match(script, /if \(to === 'credit'\) \{ setGear\(true\); \$\('credit-open'\)\.click\(\); return; \}/, 'the line of the stopped credit opens its panel');
 });
 
 test('feed lines: the emoji a line starts with is dropped (the kind icon says it), the task id has its own column, and every clock is 24h', () => {
@@ -916,7 +930,7 @@ test('agents are named in words, running ones show a percentage and a bar, and t
   const script = scriptOf(html);
   assert.doesNotMatch(script, / · <span class="en">\$\{esc\(w\.name\)\}<\/span>/, 'the raw id is no longer a line of the row');
   assert.match(script, /<span class="wname" title="\$\{esc\(w\.name\)\}">/, 'it stays as the tooltip');
-  assert.match(script, /return `<span class="wk-prog">\$\{pctCell\(key, p, WORKER_STATUS\.working\)\}\$\{barCell\(p, 'run'\)\}<\/span>`;/);
+  assert.match(script, /return `<span class="wk-prog">\$\{pctCell\(key, WORKER_STATUS\.working\)\}\$\{barCell\(WORKER_STATUS\.working, w\.credit\)\}<\/span>`;/);
   assert.match(script, /querySelectorAll\('#now \[data-prog\], #workers \[data-prog\]'\)/, 'the 1s timer moves them too');
   assert.match(script, /pops\.archive = \(\) => `<h2>\$\{tx\('archive'\)\} · \$\{tx\('workers\.title'\)\}<\/h2>`/, 'the archive says it is the archive');
   assert.match(script, /const FOLDS_CLOSED_AT_FIRST = \['usage'\];/, '«اكتملت مؤخرا» opens at first, so the tab has no empty half');
@@ -938,9 +952,9 @@ test('header and rows as approved: «EN» only, even 8px gaps in row 2, the stag
   assert.match(html, /\.rowicons \.langsw button\.on \{ display: none; \}/, 'at every width the switch shows the other language only');
   assert.match(html, /\.rowicons \.langsw \.l-long \{ display: none; \} \.rowicons \.langsw \.l-short \{ display: inline; \}/);
   assert.match(html, /\.topbar \.hrow\.meta \{ gap: 8px; \}/);
-  assert.match(html, /\.ox-el \.u, \.ox-dash \{ color: var\(--muted\); \}/, 'the usual time and the dash pass 4.5:1 in dark');
+  assert.match(html, /\.ox-dash \{ color: var\(--muted\); \}/, 'the dash passes 4.5:1 in dark');
   const script = scriptOf(html);
-  assert.match(script, /<span class="sn">\$\{at \+ 1\}\/\$\{labels\.length\}<\/span> · \$\{bdi\(esc\(doing\)\)\}/);
+  assert.match(script, /<span class="sn">\$\{at \+ 1\}\/\$\{total\}<\/span> · \$\{bdi\(esc\(doing\)\)\}/);
   assert.match(script, /r\.since \? sinceC\(r\.since\) : ''/);
   assert.equal(i18n.translate('ar', 'ago.s.min', { n: 5 }), 'منذ 5 د');
   assert.equal(i18n.translate('en', 'ago.s.hour', { n: 2 }), '2h ago');
@@ -964,43 +978,21 @@ test('the agents cell: the number of working agents, a dash for none, and every 
   assert.equal(pane.workingAgents([gateJob]).length, 0, 'a gate job alone: zero, so the cell shows a dash and the cloud is not in use');
   assert.equal(pane.workingAgents([{ name: 'job-gate-main-abc', active: true }, { name: 'linked', kind: 'job', active: true }, { name: 'release-wait', active: true }]).length, 0);
   const script = scriptOf(html);
-  assert.match(script, /const thinkingAgents = workingAgents\(s\.workers\)\.length;/, 'the "where" pill counts the same agents as the cell');
-  const cell = script.slice(script.indexOf('const working = workingAgents('), script.indexOf('const running = gates?.running'));
-  assert.match(cell, /working\.length \? `\$\{num\(working\.length\)\}\$\{limitText \? `<span class=\"of\">\/ \$\{num\(agentLimit\(work\)\)\}<\/span>` : ''\}` : DASH/, 'a number in the style of the other cells, with the limit after it; a dash for zero');
-  assert.match(cell, /\.\.\.named, limitText, \.\.\.\(onCredit\?\.lines \|\| \[\]\), tx\('ops\.agentsTip'\)\]\.filter\(Boolean\)\.join\('\\n'\)/, 'the tooltip has one line per agent, the limit, and the credit when it is on');
-  assert.match(cell, /\$\{agentsCount\}: \$\{named\.join\(tx\('list\.sep'\)\)\}/, 'the screen-reader label names them too');
+  assert.match(script, /const thinkingAgents = workingAgents\(s\.workers\)\.length;/, 'the "where" pill counts the same agents as the line of the limit');
+  assert.match(script, /agents: workingAgents\(s\.workers\)\.filter\(\(w\) => !w\.credit\)\.length, limit: work \? agentLimit\(work\) : 0/, 'the runs on credit have a limit of their own');
   assert.doesNotMatch(html, /\.adots|\.gdot/, 'no row of marks that could be cut');
   assert.ok(html.includes('.mlegend .mdot { -webkit-mask: none; mask: none; width: 10px; height: 3px; border-radius: 2px; }'), 'the legend key is a small dash');
   assert.match(html, /\.mdot \{ -webkit-mask: url\([^}]*border-radius: 0; \}/, 'the model mark is the filled cloud');
   const key = new Function(`${html.match(/const modelKey = [^\n]*/)[0]}; return modelKey;`)();
   assert.deepEqual(['claude-sonnet-5-5', 'Sonnet', 'opus[1m]', 'claude-haiku-5-5-20261001', 'fable', 'inherit', '', undefined].map(key), ['sonnet', 'sonnet', 'opus', 'haiku', 'fable', '', '', '']);
-  // stats strip: label and value both start on the cell's start edge (right in RTL); the number is isolated LTR inside, never the box
-  assert.ok(html.includes('.hc { display: grid;') && html.includes('text-align: start;'));
-  assert.ok(html.includes('.hc .v { justify-content: flex-start; text-align: start; } .hc .v .num, .hc .v .en, .hc .v .gid { direction: ltr; unicode-bidi: isolate; text-align: start; }'));
-  assert.doesNotMatch(html, /\.hc \.v \{[^}]*(justify-content: flex-end|direction: ltr)/);
-  assert.ok(html.includes('.hc .v { font-variant-numeric: tabular-nums; }'));
-  assert.equal(i18n.plural('ar', 'ops.agentsWorking', 2), 'مساعدان يعملان');
-  assert.equal(i18n.plural('ar', 'ops.agentsWorking', 1), 'مساعد واحد يعمل');
-  assert.equal(i18n.plural('ar', 'ops.agentsWorking', 5), '5 مساعدين يعملون');
-  assert.equal(i18n.plural('en', 'ops.agentsWorking', 2), '2 agents working');
-  assert.equal(i18n.translate('ar', 'ops.noneWorking'), 'لا مساعد يعمل');
 });
 
-test('the health strip is patched cell by cell, so an unchanged cell is never recreated (no flicker)', () => {
+test('the rows are patched one by one, and the line of what was used only when it changes (no flicker, no lost focus)', () => {
   const script = scriptOf(html);
-  assert.match(script, /setCells\('hcells', \[agents, \.\.\.\(etaCell \? \[etaCell\] : \[\]\), gate, release, load, usage\]\);/);
-  assert.doesNotMatch(script, /setHtml\('hcells'/);
+  assert.match(script, /keepingFocus\(\$\('now'\), \(\) => setRows\('now', /);
   assert.match(script, /if \(prev\[i\] === html\) return;/);
   assert.match(script, /box\.children\[i\]\.replaceWith\(/);
-});
-
-test('five cells on a narrow page are three and two, and six stay three and three', () => {
-  const narrow = html.slice(html.indexOf('@media (max-width: 440px) { .hcells'), html.indexOf('.hc.hot {'));
-  assert.match(narrow, /\.hcells \{ grid-auto-flow: row; grid-template-columns: repeat\(3, /);
-  const five = '.hcells:has(.hc:nth-child(5)):not(:has(.hc:nth-child(6))):not(:has(.fig-key))';
-  assert.ok(narrow.includes(`${five} { grid-template-columns: repeat(6, `));
-  assert.ok(narrow.includes(`${five} .hc { grid-column: span 2; }`), 'three of two columns fill the first row');
-  assert.ok(narrow.includes(`${five} .hc:nth-child(n+4) { grid-column: span 3; }`), 'two of three columns fill the second');
+  assert.match(script, /setHtml\('usage-line', /);
 });
 
 test('the path of a gate log is whole and reads left to right in both languages', () => {
@@ -1078,7 +1070,7 @@ test('a click on a card sends back the content fingerprint the server gave that 
   assert.deepEqual(Array.from(h.posts, (p) => `${p.target}:${p.fp}`), ['decision-1:0123456789abcdef', 'step-a:aaaaaaaaaaaaaaaa', 'DRAFT-1:bbbbbbbbbbbbbbbb']);
   // the note sent alone carries it too, and the server's two refusals have words of their own in both languages
   assert.match(between('const sendNote = async', 'const OPTIMISTIC_TYPES'), /const payload = withFp\(\{ type: 'note', target, comment \}\);/);
-  for (const language of ['ar', 'en']) for (const key of ['card changed', 'reload the page', 'pick one option']) assert.ok(i18n.strings[language].errors[key], `${language} ${key}`);
+  for (const language of i18n.languages) for (const key of ['card changed', 'reload the page', 'pick one option']) assert.ok(i18n.strings[language].errors[key], `${language} ${key}`);
 });
 
 test('the click token travels only as the page cookie; after a server restart one HEAD of the page brings the new one', async () => {
@@ -1145,7 +1137,7 @@ const clockHarness = ({ loose, domOrder, renderNowKeepsDom }) => {
   const ctx = {
     Date, Number, document: { body: { classList: { contains: () => false } }, querySelectorAll: (sel) => (sel === '#now [data-loose-phase]' ? rows : []) },
     fmtClock: String, paintProgress() {}, bulletFill: () => ({ fill: 0, over: false, beyond: 0 }),
-    lastState: { pipeline: { loose, rows: [] } }, loosePhase: (a) => a.phase, gates: null, alertsNow: [], computeAlerts: () => [], renderHealth() {},
+    lastState: { pipeline: { loose, rows: [] } }, loosePhase: (a) => a.phase, gates: null, alertsNow: [], computeAlerts: () => [], creditStopNow: () => '', renderHealth() {},
     problemsNow: () => [],
     renderNow: () => { calls++; depth++; maxDepth = Math.max(maxDepth, depth); if (!renderNowKeepsDom) rows.length = 0; ctx.tickClocks(); depth--; }, // the real renderNow ends with tickClocks()
   };
@@ -1169,9 +1161,9 @@ test('tickClocks: a real difference redraws once and never recurses, even when t
   assert.equal(h.stats().calls, 2, 'one redraw per tick, not a chain');
 });
 
-test('the count of merged-but-not-deployed commits lives only in the deploy cell, not also in a header chip', () => {
+test('the count of merged-but-not-deployed commits lives only in its alert line, not also in a header chip', () => {
   assert.ok(!html.includes('id="pending-box"') && !html.includes('pending-count') && !html.includes('pending-chip'), 'no second pending counter in the header');
-  assert.match(html, /const release = cell\('shipped-sec', 'rocket'[\s\S]*?pend\.length/, 'the deploy cell shows the pending count');
+  assert.match(html, /toDeploy: \(s\.deploy\?\.pending \|\| \[\]\)\.length/, 'the line has the count');
 });
 
 test('header row 2 order (DOM): list, archive, search, ideas — so search sits between ideas and archive', () => {
@@ -1246,7 +1238,7 @@ test('the fold button keeps focus across a table re-draw, and choices of gates t
   assert.deepEqual([...items.keys()], ['gate-fails:A:1', 'other']);
 });
 
-// ---- Visual details: tabs, the over-time line, the ETA cell, the Agents tab ----
+// ---- Visual details: tabs, the over-time line, the Agents tab ----
 test('tabs: the three names show from 400px; under it the inactive tabs keep their icon only', () => {
   const css = html.slice(html.indexOf('<style'), html.indexOf('</style>'));
   const block = (query) => { const at = css.indexOf(`@media (${query}) {`); assert.ok(at > 0, query); let depth = 0; for (let i = css.indexOf('{', at); i < css.length; i += 1) { if (css[i] === '{') depth += 1; if (css[i] === '}' && --depth === 0) return css.slice(at, i + 1); } return ''; };
@@ -1259,9 +1251,9 @@ test('top area: side agents raise no over-time banner, the tasks over time are O
   const late = (id, ratio) => ({ level: 'warn', kind: 'late', id, name: id, ratio, go: 'now-sec' });
   const alerts = [{ level: 'bad', kind: 'gateFailed', id: 'MAIN' }, { level: 'warn', kind: 'load', load: 11.1 }, late('TASK-755', 2.4), late('TASK-757', 2.4), late('TASK-759', 9.9)];
   const strip = pane.stripAlerts(alerts);
-  assert.deepEqual(Array.from(strip, (alert) => alert.kind), ['gateFailed', 'lateSum'], 'load stays in its cell, the late tasks are one line in place of the first');
-  assert.deepEqual(plain(strip[1].items), [{ id: 'TASK-755', name: 'TASK-755', ratio: 2.4 }, { id: 'TASK-757', name: 'TASK-757', ratio: 2.4 }, { id: 'TASK-759', name: 'TASK-759', ratio: 9.9 }]);
-  assert.equal(strip[1].go, 'now-sec');
+  assert.deepEqual(Array.from(strip, (alert) => alert.kind), ['gateFailed', 'load', 'lateSum'], 'the late tasks are one line in place of the first');
+  assert.deepEqual(plain(strip[2].items), [{ id: 'TASK-755', name: 'TASK-755', ratio: 2.4 }, { id: 'TASK-757', name: 'TASK-757', ratio: 2.4 }, { id: 'TASK-759', name: 'TASK-759', ratio: 9.9 }]);
+  assert.equal(strip[2].go, 'now-sec');
   assert.deepEqual(Array.from(pane.stripAlerts([late('TASK-1', 3)]), (alert) => alert.kind), ['late'], 'one task alone keeps its own line');
   assert.equal(opsLogic.verdictOf(alerts), 'bad');
 
@@ -1270,45 +1262,14 @@ test('top area: side agents raise no over-time banner, the tasks over time are O
   assert.deepEqual(side, [], 'a two-hour side review is not "late" against a two-minute median');
 
   const render = vm.runInNewContext(`${html.slice(html.indexOf('const ALERT_ICON = '), html.indexOf('const VERDICT_ICON = '))}; alertLineHtml`, {
-    esc: escHtml, ico: (name) => `<svg data-icon="${name}"></svg>`, OPS: { view: 'عرض' }, alertText: () => 'x', tx: (key, vars) => i18n.translate('ar', key, vars),
+    esc: escHtml, ico: (name) => `<svg data-icon="${name}"></svg>`, OPS: { view: 'عرض' }, alertText: () => 'x', lastState: null, tx: (key, vars) => i18n.translate('ar', key, vars),
   });
-  const line = render(strip[1]);
+  const line = render(strip[2]);
   assert.equal(line, '<button type="button" class="al sum" role="listitem" data-jump="now-sec" data-key="alert:lateSum" title="تجاوز المدة: TASK-755 ×2.4 · TASK-757 ×2.4 · TASK-759 ×9.9"><svg data-icon="timer"></svg><span class="t" dir="auto">تجاوز المدة: <span class="en">TASK-755</span> <b class="num">×2.4</b> · <span class="en">TASK-757</span> <b class="num">×2.4</b> · <span class="en">TASK-759</span> <b class="num">×9.9</b></span></button>');
   assert.match(render({ level: 'bad', kind: 'gateFailed', id: 'MAIN', go: 'tests-sec' }), /^<button type="button" class="al bad" role="listitem" data-jump="tests-sec"/, 'the other lines are drawn as before');
   assert.match(html, /\.al\.sum \{ color: var\(--muted\); \} \.al\.sum > svg \{ color: var\(--muted\); \}/, 'no amber on the one line');
-  assert.match(scriptOf(html), /setHtml\('alerts', stripNow\.length \? stripNow\.map\(alertLineHtml\)\.join\(''\)/);
 });
 const computeAlertsOf = (args) => Array.from(opsLogic.computeAlerts(args), (alert) => alert.kind);
-
-test('ETA cell: «بانتظار Gate» instead of a clock while nothing runs; the clock otherwise', () => {
-  const block = html.slice(html.indexOf('const ETA_CONF = '), html.indexOf('const renderHealth = '));
-  const etaCellHtml = vm.runInNewContext(`${block}; etaCellHtml`, {
-    tx: (key, vars) => i18n.translate('ar', key, vars), txn: (key, n, vars) => i18n.plural('ar', key, n, vars), ico: (name) => `<svg data-icon="${name}"></svg>`, esc: escHtml, num: (v, c = '') => `<span class="num${c ? ` ${c}` : ''}">${v}</span>`, clock24: () => '22:41', MODEL_NAME: {},
-    ETA_TX: { ...i18n.translate('ar', 'eta'), conf: i18n.translate('ar', 'eta.conf') },
-  });
-  const cell = (jump, icon, label, value, tip, cls, aria) => JSON.stringify({ jump, icon, label, value, tip, cls, aria });
-  const base = { idle: false, at: '2026-11-28T22:41:00Z', minutes: 16, lo: 13, hi: 19, overdue: false, chain: 'TASK-755', confidence: { level: 2, samples: 9, progress: null, load: 11.1 }, stages: [{ kind: 'main', minutes: 13 }, { kind: 'deploy', minutes: 3, covers: ['TASK-755', 'TASK-757'] }] };
-  const waiting = JSON.parse(etaCellHtml({ ...base, waiting: 'main' }, cell));
-  assert.equal(waiting.value, '<span class="eta-wait"><span class="ew-st"><svg data-icon="shieldCheck"></svg></span><span class="ew-hg"><svg data-icon="hourglass"></svg></span></span>', 'icons only, no visible text');
-  assert.equal(stripTags(waiting.value), '', 'no visible wait text');
-  assert.equal(waiting.aria, waiting.tip, 'aria-label equals the tooltip');
-  for (const [stage, icon] of [['review', 'eye'], ['gateFast', 'shieldCheck'], ['main', 'shieldCheck'], ['merge', 'merge'], ['deploy', 'rocket']]) {
-    assert.ok(JSON.parse(etaCellHtml({ ...base, waiting: stage }, cell)).value.includes(`data-icon="${icon}"`), `${stage} uses ${icon}`);
-  }
-  assert.equal(waiting.label, 'الانتهاء');
-  assert.ok(waiting.tip.startsWith(i18n.translate('ar', 'eta.waitTip', { what: 'بانتظار الفحص' })), 'the tooltip says why there is no clock');
-  assert.equal(/22:41/.test(waiting.value), false);
-  assert.equal(JSON.parse(etaCellHtml({ ...base, waiting: 'merge' }, cell)).tip.includes('الدمج'), true, 'the Arabic stage name is in the tooltip');
-  const running = JSON.parse(etaCellHtml({ ...base, waiting: '' }, cell));
-  assert.equal(running.value, '<span class="num approx">≈ 16 د</span>', 'minutes only while the next step runs, never hh:mm');
-  assert.equal(JSON.parse(etaCellHtml({ ...base, minutes: 95, waiting: '' }, cell)).value, '<span class="num approx">≈ 95 د</span>', 'over an hour stays in minutes');
-  assert.equal(/22:41/.test(running.value), false);
-  assert.equal(etaCellHtml({ idle: true }, cell), '');
-  assert.match(html, /\.hc \.v \.eta-wait \{ display: inline-flex;[^}]*white-space: nowrap;/);
-  assert.match(html, /\.eta-wait \.ew-st svg \{ width: 17px; height: 17px;/);
-  assert.match(html, /\.eta-wait \.ew-hg \{ color: var\(--amber\);/);
-  assert.match(html, /\.eta-wait \.ew-hg svg \{ width: 13px; height: 13px;/);
-});
 
 test('Agents tab: «اكتملت مؤخرا» opens at first, and line icons replace the emoji of the tab', () => {
   const { emojiIcon } = vm.runInNewContext(`${between('/* emoji-icon:begin */', '/* emoji-icon:end */')}; ({ emojiIcon })`, { esc: escHtml, ico: (name) => `<svg data-icon="${name}"></svg>`, String });
@@ -1363,7 +1324,7 @@ test('the lists with buttons are redrawn only when their markup changed, so a pr
   let writes = 0;
   const rows = [];
   const box = { get firstChild() { return rows[0] || null; }, set innerHTML(value) { writes++; rows.length = 0; rows.push({ html: value }); } };
-  const { setHtml } = vm.runInNewContext(`const $ = () => box; ${html.slice(html.indexOf('const drawnHtml = new Map();'), html.indexOf('// The health strip is patched cell by cell'))}; ({ setHtml })`, { box });
+  const { setHtml } = vm.runInNewContext(`const $ = () => box; ${html.slice(html.indexOf('const drawnHtml = new Map();'), html.indexOf('// The table of live operations is patched row by row'))}; ({ setHtml })`, { box });
   setHtml('steps', '<div class="row">a</div>');
   const pressed = box.firstChild;
   setHtml('steps', '<div class="row">a</div>'); // the 5 s redraw during the press
@@ -1551,7 +1512,7 @@ test('drafts are pruned against the open cards, expire after a day, and a reused
   assert.equal(draftsHarness(old, null).hasDrafts(), false);
 });
 
-test('a state file that does not parse is an alert of the health strip, worded in the page\'s language', () => {
+test('a state file that does not parse is an alert line, worded in the page\'s language', () => {
   const { computeAlerts, verdictOf } = opsLogic;
   const alerts = computeAlerts({ now: NOW, stateWarnings: [{ kind: 'stateFile', name: 'agents.json', from: 'prev' }, { kind: 'stateFile', name: 'checks.json', from: 'none' }] });
   assert.deepEqual(Array.from(alerts, (a) => `${a.level}:${a.kind}:${a.id}`), ['bad:stateFile:checks.json', 'warn:stateFile:agents.json']);
@@ -1560,20 +1521,20 @@ test('a state file that does not parse is an alert of the health strip, worded i
   assert.match(scriptOf(html), /alert\.kind === 'stateFile' \? \(alert\.from === 'none' \? tx\('alert\.stateFileEmpty'/);
 });
 
-test('tasks that cannot be read, a backlog elsewhere and a git with no answer are alerts of the health strip', () => {
+test('tasks that cannot be read, a backlog elsewhere and a git with no answer are alert lines', () => {
   const alerts = opsLogic.computeAlerts({ now: NOW, stateWarnings: [{ kind: 'git', name: 'owner' }, { kind: 'backlogRead', name: 'backlog/tasks', files: 0 }, { kind: 'backlogElsewhere', name: '.backlog', expected: 'backlog' }] });
   assert.deepEqual(Array.from(alerts, (a) => `${a.level}:${a.kind}`), ['bad:backlogRead', 'bad:backlogElsewhere', 'warn:git']);
   for (const key of ['alert.backlogFolder', 'alert.backlogFiles', 'alert.backlogElsewhere', 'alert.git.missing', 'alert.git.owner', 'alert.git.failed']) {
-    for (const language of ['ar', 'en']) assert.notEqual(i18n.translate(language, key, { name: 'x', n: 2, expected: 'y' }), key);
+    for (const language of i18n.languages) assert.notEqual(i18n.translate(language, key, { name: 'x', n: 2, expected: 'y' }), key);
   }
 });
 
-test('the usage cell counts tokens without cache reads, and says the number, the date and that it is this project', () => {
+test('the usage line counts tokens without cache reads, and says the number, the date and that it is this project', () => {
   const netTokens = vm.runInNewContext(`${between('/* net-tokens:begin */', '/* net-tokens:end */')}; netTokens`);
   const counts = { input: 1000, output: 2000, cacheWrite: 3000, cacheRead: 459000, total: 465000 };
   assert.equal(netTokens(counts), 6000);
   assert.equal(netTokens(undefined), 0);
-  for (const lang of ['ar', 'en']) {
+  for (const lang of i18n.languages) {
     const tip = i18n.translate(lang, 'ops.usageTip', { n: '6,000', date: '19/11/2026' });
     for (const said of ['6,000', '19/11/2026']) assert.ok(tip.includes(said), `${lang} tip has ${said}`);
   }
@@ -1624,17 +1585,16 @@ test('a job row with no model shows where it runs (this machine by its platform,
   }
 });
 
-test('an unchanged poll redraws the load cell in the health strip', () => {
-  // The unchanged-poll path stores the new machine block and calls renderMachine only, so renderMachine must redraw the load cell itself.
-  // (Static check: the page tick needs a browser; renderHealth reads the stored state and patches cell by cell, so a 5 s call is cheap.)
+test('an unchanged poll redraws the top of the page', () => {
+  // The unchanged-poll path stores the new machine block and calls renderMachine only, so renderMachine must redraw the line of a high load itself.
+  // (Static check: the page tick needs a browser; renderHealth reads the stored state and writes only what changed, so a 5 s call is cheap.)
   const body = between('const renderMachine = (m) => {', '\n};');
   assert.match(body, /renderHealth\(\);/);
   assert.match(scriptOf(html), /else renderMachine\(body\.machine\);/);
 });
 
-test('the header load cell shows the 1-minute average, not the 5-minute one', () => {
-  assert.match(scriptOf(html), /const oneMinute = Number\(m\.one\) \|\| 0;/);
-  assert.doesNotMatch(scriptOf(html), /const oneMinute = Number\(m\.five\)/);
+test('the line of a high load names the three averages in its tooltip', () => {
+  assert.match(scriptOf(html), /tx\('load\.tip', \{ one: m\.one, five: m\.five, fifteen: m\.fifteen, cores: m\.cores,/);
   assert.match(i18n.translate('ar', 'load.tip'), /آخر دقيقة \{one\}.*5 دقائق \{five\}/);
 });
 
@@ -1748,9 +1708,9 @@ test('usual time: the clock\'s tooltip says where the time comes from, in both l
   assert.ok(ar.includes(i18n.strings.ar['usual.kind.task']) && ar.includes('منفذ') && ar.includes('7'), ar);
   assert.ok(usualTip(agentUsual({ role: 'executor', model: 'opus', expectedMs: 60 * MIN }, {}), say('ar'), clock).includes(i18n.strings.ar['usual.set']));
   for (const key of ['usual.set', 'usual.setHistory', 'usual.history', 'usual.kind.task', 'usual.kind.side']) assert.ok(i18n.strings.ar[key] && i18n.strings.en[key], key);
-  // the clock cell takes the resolver's answer: its number for the amber state, its source for the tooltip
+  // the time cell takes the resolver's answer
   const script = scriptOf(html);
-  assert.match(script, /const elapsedCell = \(since, usual = NO_USUAL\) => `<span class="ox-el" data-usual="\$\{usual\.ms \|\| 0\}" data-usual-src="\$\{usual\.source \|\| 'none'\}" title="\$\{esc\(`\$\{tx\('pipe\.stepTime'\)\} · \$\{usualTip\(usual, tx, fmtClock\)\}`\)\}"/);
+  assert.match(script, /const tip = `\$\{tx\('pipe\.stepTime'\)\} · \$\{usualTip\(p\.usual, tx, fmtClock\)\}`;/);
   assert.doesNotMatch(script, /stageUsualMs/, 'one resolver: the old role and model lookup is gone');
 });
 
@@ -1851,7 +1811,7 @@ test('(0.2.42) the kind filter filters first, then takes the page; nothing of th
 });
 
 test('the page speaks to the owner as "you": no text of the page calls them the owner', () => {
-  for (const language of ['en', 'ar']) {
+  for (const language of i18n.languages) {
     const texts = Object.entries(i18n.strings[language]).filter(([key]) => key.startsWith('sched.'));
     for (const [key, value] of texts) assert.doesNotMatch(JSON.stringify(value), /\bowner\b|المالك/i, `${language} ${key}`);
   }
@@ -1876,7 +1836,7 @@ test('a title in Agents keeps its words whole at 390 px, and the person tile sho
 });
 
 test('an agent on several tasks: the row names them, and in a narrow one-line row shows only their count', () => {
-  const src = html.slice(html.indexOf('const alsoTasksChip'), html.indexOf('// The task a waiting row waits on'));
+  const src = html.slice(html.indexOf('const alsoTasksChip'), html.indexOf('// A run on the owner\'s Console credit'));
   const chip = vm.runInNewContext(`${src}; alsoTasksChip`, { esc: String, tx: (key, vars) => i18n.translate('en', key, vars) });
   assert.equal(chip(undefined), '');
   assert.equal(chip({ alsoTasks: [] }), '');
@@ -1905,7 +1865,7 @@ for (const language of ['en', 'ar']) {
       tx: (key, vars) => i18n.translate(language, key, vars), esc: String, bdi: String, ownText: String, ico: (name) => `[${name}]`,
       iconTag: (icon, color, label) => `<tag ${icon} ${color} ${label}>`, drawn, setHtml: (id, text) => { drawn[id] = text; }, $: () => ({}), AGENTS_HEAD: [], WIDE_WALL: () => true, RECENT_AGENTS: 8, RECENT_AGENTS_WALL: 30, OPS: {}, 
       num: String, bdiDir: () => '', textDir: () => '', fmtClock: () => '1:00', clock24: () => '', titleOf: () => '', deployNote: String, agentLabel: () => '', gateTitle: String,
-      stIcon: (kind, label) => `<icon ${kind} ${label}>`, barCell: (p, seg) => `<bar ${seg}>`, pctCell: () => '', elapsedCell: () => '', agoC: () => '', ago: () => '',
+      stIcon: (kind, label) => `<icon ${kind} ${label}>`, barCell: () => '<bar>', endCell: () => '', wordCell: (word, mood, tip) => `<word ${mood} ${tip}>${word}`, pctCell: () => '', agoC: () => '', ago: () => '',
       agentProgress: (a, phase) => ({ step: phase === 'run' ? a.step : '' }), agentUsual: () => null, stallClass: () => '', stallBadge: () => '', lineDir: () => '', modelDot: () => '', hostDot: () => '', modelBadge: () => '',
       workerProgress: () => '', agentName: () => '', workerTask: () => '', DASH: '', ROLE: {}, ROLE_ICON: {}, ROLE_COLOR: {}, WHO_VERB: {}, workWord: pane.workWord, roleName: () => '', progressSources: new Map(), lastState: null, gates: null,
       clockOf: () => '', document: {}, Date, Object,
@@ -1914,8 +1874,8 @@ for (const language of ['en', 'ar']) {
     for (const whose of ['agent', 'session']) {
       const ended = job('stopped', { noResult: whose });
       const row = page.looseRow(ended);
-      assert.ok(row.includes(`<icon k-info ${words[whose]}>`) && row.includes('<bar ended>') && row.includes(`title="${words[whose]}">${words[whose]}</span>`), row);
-      assert.ok(!/fail|<icon stop|done/.test(row), row);
+      assert.ok(row.includes(`<icon k-info ${words[whose]}>`) && row.includes(`<word done ${words[whose]}>${i18n.translate(language, 'loose.noResult')}`), row);
+      assert.ok(!/fail|<icon stop|word bad/.test(row), row);
       const worker = page.workerRow(ended);
       assert.ok(worker.includes(`<tag info var(--muted) ${words[whose]}>`) && worker.includes(` · <bdi>${words[whose]}</bdi></div>`) && !/--red|--green/.test(worker), worker);
       // the lists it moves to later: Recent agents, Deploys, the archive, Finished since your last message
@@ -1928,7 +1888,7 @@ for (const language of ['en', 'ar']) {
     }
     for (const [status, icon] of [['stopped', 'stop'], ['failed', 'fail']]) {
       const row = page.looseRow(job(status));
-      assert.ok(row.includes(`<icon ${icon} ${i18n.translate(language, 'loose.what')[status]}>`) && row.includes('<bar fail>'), row);
+      assert.ok(row.includes(`<icon ${icon} ${i18n.translate(language, 'loose.what')[status]}>`) && row.includes(`<word ${status === 'failed' ? 'bad' : 'done'} `) && !row.includes('<bar'), row);
       const word = i18n.translate(language, 'wstatus')[status];
       const tag = `<tag ${status === 'failed' ? 'x' : 'circleStop'} var(--red) ${word}>`;
       assert.ok(page.workerRow(job(status)).includes(tag) && page.archiveRow(job(status)).includes(tag));

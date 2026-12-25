@@ -25,18 +25,68 @@ const pluginFiles = walk(PLUGIN_DIR).filter((file) => /\.(js|html|md|json)$/.tes
 // repeated until nothing changes: one removal can join the text around it into a new match
 const removeAll = (text, pattern) => { const next = text.replace(pattern, ''); return next === text ? text : removeAll(next, pattern); };
 
-test('the two languages have the same keys, and each value has the same shape', () => {
-  assert.deepEqual(Object.keys(ar).filter((key) => !(key in en)), [], 'keys only in Arabic');
-  assert.deepEqual(Object.keys(en).filter((key) => !(key in ar)), [], 'keys only in English');
-  for (const key of Object.keys(ar)) {
-    assert.equal(typeof ar[key], typeof en[key], key);
-    assert.equal(Array.isArray(ar[key]), Array.isArray(en[key]), key);
-    if (Array.isArray(ar[key])) assert.equal(ar[key].length, en[key].length, `${key}: same number of items`);
-    else if (isPlural(ar[key]) || isPlural(en[key])) assert.ok(isPlural(ar[key]) && isPlural(en[key]), `${key}: a plural set in both`);
-    else if (typeof ar[key] === 'object') assert.deepEqual(Object.keys(ar[key]).sort(), Object.keys(en[key]).sort(), `${key}: same entries`);
-    // the same {slots} on both sides, so a caller's values land in both languages
-    const slots = (value) => [...new Set(leaves(value).flatMap((text) => text.match(/\{\w+\}/g) || []))].sort();
-    if (!isPlural(ar[key])) assert.deepEqual(slots(ar[key]), slots(en[key]), `${key}: same slots`);
+test('every language has the same keys as the default one, and each value has the same shape', () => {
+  assert.deepEqual(Object.keys(i18n.strings).sort(), [...i18n.languages].sort(), 'a dictionary for each language');
+  const base = i18n.strings[i18n.DEFAULT_LANGUAGE];
+  for (const language of i18n.languages) {
+    const other = i18n.strings[language];
+    assert.deepEqual(Object.keys(other).filter((key) => !(key in base)), [], `keys only in ${language}`);
+    assert.deepEqual(Object.keys(base).filter((key) => !(key in other)), [], `keys missing in ${language}`);
+    for (const key of Object.keys(other)) {
+      const where = `${language} ${key}`;
+      assert.equal(typeof other[key], typeof base[key], where);
+      assert.equal(Array.isArray(other[key]), Array.isArray(base[key]), where);
+      if (Array.isArray(other[key])) assert.equal(other[key].length, base[key].length, `${where}: same number of items`);
+      else if (isPlural(other[key]) || isPlural(base[key])) assert.ok(isPlural(other[key]) && isPlural(base[key]), `${where}: a plural set in both`);
+      else if (typeof other[key] === 'object') assert.deepEqual(Object.keys(other[key]).sort(), Object.keys(base[key]).sort(), `${where}: same entries`);
+      // the same {slots} on both sides, so a caller's values land in every language
+      const slots = (value) => [...new Set(leaves(value).flatMap((text) => text.match(/\{\w+\}/g) || []))].sort();
+      if (!isPlural(other[key])) assert.deepEqual(slots(other[key]), slots(base[key]), `${where}: same slots`);
+    }
+  }
+});
+
+// The text goes into the page's markup and attributes. A key that needs one of these characters is listed here with the reason.
+const NEEDS_MARKUP = {}; // 'key': 'reason'; no key needs one today
+const allStrings = (value) => (typeof value === 'string' ? [value] : Object.values(value).flatMap(allStrings));
+
+test('no value of the dictionary holds <, >, & or a double quote', () => {
+  const found = new Set();
+  for (const language of i18n.languages) {
+    for (const [key, value] of Object.entries(i18n.strings[language])) {
+      if (allStrings(value).some((text) => /[<>&"]/.test(text))) found.add(key);
+    }
+  }
+  assert.deepEqual([...found].sort(), Object.keys(NEEDS_MARKUP).sort());
+});
+
+const CATEGORIES = ['zero', 'one', 'two', 'few', 'many', 'other'];
+// every plural set at any depth, as [name, set]
+const pluralSets = (value, name) => {
+  if (typeof value === 'string' || Array.isArray(value)) return [];
+  const entries = Object.entries(value);
+  if (entries.every(([category, text]) => CATEGORIES.includes(category) && typeof text === 'string')) return [[name, value]];
+  return entries.flatMap(([entry, inner]) => pluralSets(inner, `${name}.${entry}`));
+};
+// Gaps known today: these sets have no `zero` form, so a count of 0 takes `other`. Take a key off when its text is written.
+const NO_ZERO_YET = {
+  ar: [
+    'more', 'notify.waitingMany', 'gear.parallelSub', 'credit.leftTasks', 'credit.held', 'credit.tooDear',
+    'alert.toDeploy', 'stale.sec', 'stale.min', 'stale.hour', 'verdict.alerts',
+    'remaining.count', 'remaining.waiting', 'remaining.cards', 'remaining.decisions', 'remaining.questions',
+    'remaining.actions', 'remaining.approvals', 'remaining.waitingTip', 'ago.min', 'ago.hour', 'ago.day', 'ago.c.day', 'steps.count',
+    'worker.changed', 'where.agents', 'net.minutes', 'net.hours', 'pipe.waitingIds', 'fails.count', 'usual.runs', 'usual.runsTip',
+    'server.janitor.removed', 'sched.dependents', 'sched.ui.idleN', 'sched.ui.cores',
+  ],
+};
+
+test('every plural set has each category its language uses', () => {
+  for (const language of i18n.languages) {
+    const categories = new Intl.PluralRules(language).resolvedOptions().pluralCategories;
+    const sets = Object.entries(i18n.strings[language]).flatMap(([key, value]) => pluralSets(value, key));
+    const missing = sets.flatMap(([name, set]) => categories.filter((category) => !(category in set)).map((category) => `${name}: ${category}`));
+    const known = (NO_ZERO_YET[language] || []).map((name) => `${name}: zero`);
+    assert.deepEqual(missing.sort(), known.sort(), language);
   }
 });
 
@@ -72,7 +122,9 @@ test('translate and plural: slots, fallbacks, Arabic plural forms', () => {
   const forms = ar['ago.min'];
   assert.deepEqual([1, 2, 5, 11, 100].map((n) => i18n.plural('ar', 'ago.min', n)), [forms.one, forms.two, forms.few.replace('{n}', '5'), forms.many.replace('{n}', '11'), forms.other.replace('{n}', '100')]);
   assert.deepEqual([i18n.normalize('AR-eg'), i18n.normalize('en_US'), i18n.normalize(undefined), i18n.normalize('de')], ['ar', 'en', 'en', 'en']);
-  assert.deepEqual(i18n.direction, { ar: 'rtl', en: 'ltr' });
+  assert.deepEqual(Object.keys(i18n.direction).sort(), [...i18n.languages].sort(), 'a direction for each language');
+  for (const language of i18n.languages) assert.ok(['rtl', 'ltr'].includes(i18n.direction[language]), language);
+  assert.deepEqual([i18n.direction.ar, i18n.direction.en], ['rtl', 'ltr']);
 });
 
 test('every key the page and the scripts use is in the dictionary, and every key in the dictionary is used', () => {
@@ -170,12 +222,12 @@ test('Arabic plurals say the number once and agree with it', () => {
   assert.match(p('server.janitor.removed', 11, { list: 'x' }), /أزال 11 نسخة عمل/);
   assert.equal(p('more', 1), 'واختبار آخر');
   assert.equal(p('more', 4), 'و4 اختبارات أخرى');
-  assert.match(p('eta.aria', 3, { clock: '07:38', conf: 'عالية' }), /^≈ 3 دقائق/);
-  assert.match(p('eta.aria', 11, { clock: '07:38', conf: 'عالية' }), /^≈ 11 دقيقة/);
+  assert.equal(p('alert.toDeploy', 2), 'مهمتان مدمجتان تنتظران النشر');
+  assert.equal(p('alert.toDeploy', 3), '3 مهام مدمجة تنتظر النشر');
+  assert.equal(p('alert.toDeploy', 11), '11 مهمة مدمجة تنتظر النشر');
   assert.equal(p('notify.waitingMany', 2, { title: 't' }), 'بطاقتان جديدتان، أولاهما: t');
   assert.equal(p('usual.runs', 20), '(آخر 20 فحصا)');
   assert.equal(p('usual.runs', 5), '(آخر 5 فحوص)');
-  assert.equal(p('ops.agentsWorking', 2), 'مساعدان يعملان');
   assert.match(p('remaining.waitingTip', 3), /^بانتظارك: 3 بنود/);
   assert.equal(p('stale.sec', 45), '45 ثانية');
 });

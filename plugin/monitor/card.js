@@ -32,7 +32,7 @@ const { inQuotes, named } = require('./lib/plain-name');
 const { isSystemError, systemErrorText } = require('./lib/file-error');
 const { sessionIdIn } = require('./lib/session-binding');
 const { FINAL_TYPES } = require('./lib/owner-wait');
-const { hiddenCard, deferredIds, DEFERRED_FILES } = require('./lib/card-visibility');
+const { hiddenCard, deferredIds, DEFERRED_FILES, closeHandledSteps } = require('./lib/card-visibility');
 const config = require('./lib/config').loadConfigOrExit('card');
 
 const ITEM_ID = /^(TASK-\d{1,6}(?:\.\d+)*|DRAFT-\d{1,6}|decision-\d{1,6}|[\w.-]{1,64})$/;
@@ -273,8 +273,11 @@ const VERBS = {
     let note;
     try { note = closeRequest(stateFile('requests.jsonl'), { id, status: input.status, message, by }).note; }
     catch (e) { if (e instanceof RequestError) throw new CardInputError(e.message); throw e; }
+    // the close is on file: what goes wrong with the step's own card is a note, never a failure of the close
+    let stepNote = '';
+    if (input.status === 'done') try { closeHandledSteps(config.stateDir); } catch (e) { stepNote = `. NOTE: the card of a handed-over step could not be closed (${inQuotes(e.message, 200)}); the monitor tries again by itself`; }
     const said = isNote && input.status !== 'picked' ? `${withAnswerNote(note)}${unchosenLine(id)}` : note;
-    return input.status === 'done' ? withLeftOverNote(`${said}${settleDecisionOf(id)}`) : said;
+    return input.status === 'done' ? withLeftOverNote(`${said}${stepNote}${settleDecisionOf(id)}`) : said;
   },
 };
 

@@ -1,6 +1,6 @@
 // Splits the owner's open button requests into fresh ones and stale ones. No dependencies.
-// A request left "picked" long after the coordinator started on it is usually finished work nobody closed; reporting it
-// to the owner as pending is wrong, so it is listed apart, with its age and a reminder to check first.
+// A request left unanswered that long (picked and never closed is usually finished work; pending, one nobody picked) is wrong to report
+// to the owner as pending, so it is listed apart, with its age and a reminder to check first.
 const HOUR_MS = 3600 * 1000;
 const DEFAULT_STALE_AFTER_HOURS = 6;
 const STALE_HINT = 'check whether this is already done before reporting it; close it with monitor_request_close';
@@ -38,7 +38,7 @@ const splitOpenRequests = (rows, { now = Date.now(), staleAfterHours = DEFAULT_S
     if (!row.type || !['pending', 'picked'].includes(row.status)) continue;
     const age = ageHours(row, now);
     const entry = { ...row, ageHours: age };
-    if (row.status === 'picked' && age !== null && age >= staleAfterHours) staleRequests.push({ ...entry, hint: STALE_HINT });
+    if (isStaleRequest(row, now, staleAfterHours)) staleRequests.push({ ...entry, hint: STALE_HINT });
     else openRequests.push(entry);
   }
   return { openRequests, staleRequests };

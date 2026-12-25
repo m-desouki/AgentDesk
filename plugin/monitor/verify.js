@@ -153,6 +153,15 @@ const lockDeadline = Date.now() + waitSeconds * 1000;
 // counted from process start did not allow (healthy gates failed "not run: ... browser lock").
 const browserWaitSeconds = Number(envValue('AGENTDESK_GATE_BROWSER_WAIT_S') ?? 2700);
 if (!Number.isFinite(browserWaitSeconds) || browserWaitSeconds < 0) { console.error(`${envName('AGENTDESK_GATE_BROWSER_WAIT_S')} must be a number of seconds, not ${named(envValue('AGENTDESK_GATE_BROWSER_WAIT_S'))}`); process.exit(2); }
+// The load settings only matter to a MAIN gate, but a bad value is refused by every gate, like the waits above.
+const setting = (name, fallback, what = 'a number of seconds') => {
+  const value = Number(envValue(name) ?? fallback);
+  if (!Number.isFinite(value) || value < 0) { console.error(`${envName(name)} must be ${what}, not ${named(envValue(name))}`); process.exit(2); }
+  return value;
+};
+const loadMax = setting('AGENTDESK_GATE_LOAD_MAX', 10, 'a load average of 0 or more');
+const loadWaitSeconds = setting('AGENTDESK_GATE_LOAD_WAIT_S', 600);
+const loadPollSeconds = setting('AGENTDESK_GATE_LOAD_POLL_S', 30);
 const LOCK_BUDGET = { deadline: lockDeadline, setting: 'AGENTDESK_GATE_LOCK_WAIT_S' };
 const browserBudget = () => ({ deadline: Date.now() + browserWaitSeconds * 1000, setting: 'AGENTDESK_GATE_BROWSER_WAIT_S' });
 const msLeft = (budget) => Math.max(0, budget.deadline - Date.now());
@@ -239,15 +248,12 @@ const keepAwakeLine = gateSafety.keepAwake(process.pid);
 // (600) seconds, then it runs anyway. The id and checkout locks are already held, so a merge during the wait is still seen by the read below.
 const loadWaitLine = (() => {
   if (task !== 'MAIN') return '';
-  const setting = (name, fallback) => { const value = Number(envValue(name) ?? fallback); return Number.isFinite(value) && value >= 0 ? value : fallback; };
-  const max = setting('AGENTDESK_GATE_LOAD_MAX', 10);
-  const waitS = setting('AGENTDESK_GATE_LOAD_WAIT_S', 600);
   const result = gateSafety.waitForLoad({
-    max, waitMs: waitS * 1000, pollMs: setting('AGENTDESK_GATE_LOAD_POLL_S', 30) * 1000, sleep: require('./lib/file-lock').sleep,
-    onWait: (load) => { emitEvent('GATE-STEP waiting-for-load'); console.log(`${task}: waiting, load average ${load.toFixed(1)} is above ${max} (checking every ${setting('AGENTDESK_GATE_LOAD_POLL_S', 30)}s, at most ${waitS}s)`); },
+    max: loadMax, waitMs: loadWaitSeconds * 1000, pollMs: loadPollSeconds * 1000, sleep: require('./lib/file-lock').sleep,
+    onWait: (load) => { emitEvent('GATE-STEP waiting-for-load'); console.log(`${task}: waiting, load average ${load.toFixed(1)} is above ${loadMax} (checking every ${loadPollSeconds}s, at most ${loadWaitSeconds}s)`); },
   });
   const seconds = Math.round(result.waitedMs / 1000);
-  if (result.gaveUp) return `load wait: load average ${result.load.toFixed(1)} still above ${max}, ran anyway after ${seconds}s`;
+  if (result.gaveUp) return `load wait: load average ${result.load.toFixed(1)} still above ${loadMax}, ran anyway after ${seconds}s`;
   return result.waited ? `load wait: waited ${seconds}s for the load average to fall to ${result.load.toFixed(1)}` : '';
 })();
 

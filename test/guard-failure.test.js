@@ -30,9 +30,9 @@ const startGate = (t, project) => {
   t.after(stop);
   return { stop, dir };
 };
-const fire = (shell, project, guard, command, { env = {}, cwd = project.root, plugin = PLUGIN_DIR, session = 's1', PATH } = {}) => {
+const fire = (shell, project, guard, command, { env = {}, cwd = project.root, plugin = PLUGIN_DIR, session = 's1', PATH, eventCwd = cwd } = {}) => {
   const shellPath = execFileSync('sh', ['-c', `command -v ${shell}`], { encoding: 'utf8' }).trim();
-  const input = JSON.stringify({ session_id: session, cwd, hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command } });
+  const input = JSON.stringify({ session_id: session, cwd: eventCwd, hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command } });
   const { status, stdout, stderr } = spawnSync(shellPath, [path.join(plugin, 'hooks', 'on-bash.sh'), guard], { cwd, encoding: 'utf8', timeout: 30000, input, env: projectEnv(project, { CLAUDE_PROJECT_DIR: project.root, CLAUDE_PLUGIN_ROOT: plugin, ...(PATH ? { PATH } : {}), ...env }) });
   return { status, stdout, stderr };
 };
@@ -59,7 +59,8 @@ for (const shell of SHELLS) for (const [guard, command, setting] of GUARDS) {
     for (const [how, why] of failures) isRefusal(fire(shell, project, guard, command, how), guard, why);
 
     // while the gate runs, everything that is no failed guard stays as it was
-    assert.deepEqual(fire(shell, project, guard, 'npm test', incomplete), { status: 0, stdout: '', stderr: '' }, 'no trigger word');
+    // the filter reads the whole event: the name of the temporary folder must not be in it
+    assert.deepEqual(fire(shell, project, guard, 'npm test', { ...incomplete, eventCwd: '/project' }), { status: 0, stdout: '', stderr: '' }, 'no trigger word');
     const named = path.join(project.root, 'skills-merge');
     fs.mkdirSync(named);
     assert.equal(fire(shell, project, guard, 'npm test', { ...incomplete, cwd: named }).status, 1, 'the word is only in the folder name');

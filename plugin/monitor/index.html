@@ -6,7 +6,7 @@
 <title>{{MONITOR_TITLE}}</title>
 <link rel="icon" href="data:,">
 <style>
-  /* The operations console: a health strip with its alerts on top, then dense tables (live operations, gates, deploys, changes, the day).
+  /* The operations console: one quiet line and the alerts on top, then dense tables (live operations, gates, deploys, changes, the day).
      What waits on the owner and the suggestions open as panels from their icons in the header; the amber "waiting on you"
      panel is the only loud surface, everything else is a quiet instrument panel.
      Surfaces, borders and text are the Claude desktop app's own warm neutrals (near-black greys in dark, cream paper in light),
@@ -492,7 +492,7 @@
     .l-short { display: inline; }
     .langsw .l-long { display: inline; } .langsw .l-short { display: none; }
   }
-  /* The owner's side pane and phones: finger-sized buttons, the stage bar keeps only its caption, the strip folds to 2 x 2. */
+  /* The owner's side pane and phones: finger-sized buttons, one column. */
   @media (max-width: 699px) {
     .brand b { display: none; }
     .langsw button.on { display: none; }
@@ -549,7 +549,7 @@
     .dot.run, .ibtn.pulse, .flash { animation: none; }
   }
 
-  /* ---------- The operations console: dense rows, thin panel headers, one health strip. Colours are the tokens above. ---------- */
+  /* ---------- The operations console: dense rows, thin panel headers. Colours are the tokens above. ---------- */
   body { font: 13px/1.45 var(--font); }
   .top-in, .page { padding-inline: 8px; }
   .page { padding-block: 8px 24px; }
@@ -572,7 +572,7 @@
   .meta { gap: 2px; }
   .meta > .arch > summary.btn, .meta > .ibtn { height: 26px; min-width: 28px; padding: 0 7px; border-radius: 6px; background: transparent; box-shadow: none; font-size: 12px; }
   .meta .num, .meta .ibadge { font-size: 12px; }
-  /* The verdict: one word for the whole strip (healthy, n alerts, disconnected); the alerts are its tooltip. Without an answer for a minute it also says when the last one came. */
+  /* The verdict: one word for the whole page (healthy, n alerts, disconnected); the alerts are its tooltip. Without an answer for a minute it also says when the last one came. */
   .verdict { --vb: var(--green-bg); display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px; border-radius: 12px; background: var(--vb); box-shadow: none; color: var(--green); font-size: 12px; font-weight: 600; }
   .verdict:hover:not(:disabled) { background: var(--vb); box-shadow: inset 0 0 0 1px currentColor; }
   .verdict svg { width: 13px; height: 13px; stroke-width: 2.4; }
@@ -602,30 +602,16 @@
   [dir="ltr"] .chev { transform: scaleX(-1); }
   .m { color: var(--muted); } .warn { color: var(--amber); } .bad { color: var(--red); } .strong { color: var(--text); font-weight: 600; }
 
-  /* The health strip. */
-  .hcells { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
-  .hc { display: grid; grid-template-rows: 14px 20px; align-content: center; gap: 3px; min-width: 0; padding: 7px 10px; border-radius: 0; border-inline-start: 1px solid var(--line); background: transparent; box-shadow: none; font-size: 13px; text-align: start; white-space: nowrap; transition: none; }
-  .hc:first-child { border-inline-start-color: transparent; } /* keeps the 1px the other cells' divider takes, so every label and value starts on the same edge */
-  .hc .v { justify-content: flex-start; text-align: start; } .hc .v .num, .hc .v .en, .hc .v .gid { direction: ltr; unicode-bidi: isolate; text-align: start; }
-  .hc:hover:not(:disabled) { background: var(--hover); }
-  .hc:active:not(:disabled) { transform: none; }
-  .hc:focus-visible, .al:focus-visible, .ox-tr:focus-visible { outline-offset: -2px; }
-  .hc svg { width: 13px; height: 13px; }
-  .hc .k { display: flex; align-items: center; gap: 5px; min-width: 0; color: var(--muted); font-size: 12px; font-weight: 400; line-height: 14px; }
-  .hc .k svg { flex: none; width: 13px; height: 13px; color: var(--faint); }
-  .hc .kt { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-  .hc .v { display: flex; align-items: center; gap: 5px; min-width: 0; height: 20px; overflow: hidden; font-weight: 600; line-height: 20px; }
-  .hc .v { font-variant-numeric: tabular-nums; }
-  .hc .v .num, .hc .v .en { font-size: 13px; font-weight: 600; color: var(--text); }
-  .hc .v .gid { display: inline-flex; gap: 5px; align-items: center; }
-  /* "≈ 44 min" and "≈31%" read in the page's direction, the sign first */
-  .hc .v .num.approx, .ox-pct.num { direction: inherit; }
-  .hc .v .num.warn { color: var(--amber); } .hc .v .num.bad { color: var(--red); } .hc .v .num.m, .hc .v .m { color: var(--muted); font-weight: 400; font-size: 11.5px; }
-  .hc .v .short { display: none; }
-  .hc .v .dv, .hc .v .num.dv { font-size: 12px; font-weight: 600; line-height: 20px; } .hc .v .dv.ok { color: var(--green); } .hc .v .dv.wait, .hc .v .num.dv.wait { color: var(--amber); }
-  .hc .v .dv.spin { display: inline-grid; animation: dvspin 1.2s linear infinite; } @keyframes dvspin { to { transform: rotate(360deg); } }
-  @media (prefers-reduced-motion: reduce) { .hc .v .dv.spin { animation: none; } }
-  @media (max-width: 700px) { .hc .v .gpct { display: none; } }
+  /* What this project has used, in one quiet line, and beside it the stop while work runs on Console credit. */
+  .q-line { display: flex; align-items: center; gap: 6px; min-height: 30px; padding: 0 10px; font-size: 12px; color: var(--muted); white-space: nowrap; }
+  .q-use { display: flex; align-items: center; gap: 9px; min-width: 0; min-height: 24px; padding: 0; border-radius: 4px; background: none; box-shadow: none; color: inherit; font: inherit; transition: none; }
+  .q-use:hover:not(:disabled) { background: none; color: var(--text); } .q-use:active:not(:disabled) { transform: none; }
+  /* Too narrow for a wide font: the word gives way, never a figure or the stop. */
+  .q-use > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .q-line .fig { display: inline-flex; flex: none; align-items: center; gap: 4px; } .q-line .fig svg { width: 13px; height: 13px; color: var(--blue); } .q-line .fig-key svg { color: var(--amber); }
+  .q-line .num { color: var(--text); font-size: 12.5px; font-weight: 600; direction: ltr; unicode-bidi: isolate; }
+  .q-line .act { margin-inline-start: auto; min-height: 24px; padding: 0 9px; font-size: 11.5px; }
+  .al:focus-visible, .ox-tr:focus-visible { outline-offset: -2px; }
   .ox-meter { position: relative; display: block; flex: 1; min-width: 24px; height: 4px; border-radius: 2px; background: var(--line-2); }
   .ox-meter b { position: absolute; inset-block: 0; inset-inline-start: 0; max-width: 100%; border-radius: 2px; background: var(--muted); }
   .ox-meter b.over { background: var(--amber); } .ox-meter b.run { background: var(--blue); } .ox-meter b.bad { background: var(--red); }
@@ -637,7 +623,7 @@
   .al.warn { --ab: var(--amber-bg); } .al.bad { --ab: var(--red-bg); }
   .al svg { width: 14px; height: 14px; }
   .al.warn > svg { color: var(--amber); } .al.bad > svg { color: var(--red); } .al.ok > svg { color: var(--green); }
-  .al.ok { color: var(--muted); }
+  .al.ok, .al.info { color: var(--muted); } .al.info > svg { color: var(--blue); }
   .al .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .al .go { display: inline-flex; align-items: center; gap: 3px; color: var(--muted); font-size: 11px; }
   .al .go svg { width: 12px; height: 12px; }
@@ -686,8 +672,7 @@
   .ox-also .n { display: none; }
   @media (min-width: 481px) and (max-width: 1179px) { .ox-also .l { display: none; } .ox-also .n { display: inline; } }
   .ox-tr.stalled-bad { box-shadow: inset 0 0 0 1px var(--red); border-radius: var(--r); }
-  .ox-tr.stalled-warn .ox-bar b, .ox-tr.stalled-warn .ox-segs i.run { background: var(--amber); }
-  .ox-tr.stalled-bad .ox-bar b, .ox-tr.stalled-bad .ox-segs i.run { background: var(--red); }
+  .ox-tr.stalled-warn .nb-bar i { background: var(--amber); } .ox-tr.stalled-bad .nb-bar i { background: var(--red); }
   .eic { display: inline-flex; align-items: center; vertical-align: -2px; margin-inline-end: 4px; }
   .eic svg { width: 13px; height: 13px; }
   .eic.ok { color: var(--green); } .eic.bad { color: var(--red); } .eic.wait { color: var(--amber); } .eic.run { color: var(--blue); } .eic.muted { color: var(--muted); } .eic.cur { color: inherit; }
@@ -695,10 +680,6 @@
   .eic:only-child { margin-inline-end: 0; }
   .fi .eic svg { width: 12px; height: 12px; }
   .x .eic svg { width: 14px; height: 14px; }
-  .hc .v .eta-wait { display: inline-flex; align-items: center; gap: 5px; color: var(--text); white-space: nowrap; }
-  .hc .v .eta-wait .ew-st svg { width: 17px; height: 17px; display: block; }
-  .hc .v .eta-wait .ew-hg { color: var(--amber); display: inline-flex; }
-  .hc .v .eta-wait .ew-hg svg { width: 13px; height: 13px; display: block; }
   /* The one over-time line: calm, no amber; the task ids and their multiples carry it. */
   .al.sum { color: var(--muted); } .al.sum > svg { color: var(--muted); }
   .al.sum .en { color: var(--text); } .al.sum b { color: var(--text); font-weight: 700; }
@@ -726,7 +707,7 @@
   .ox-dash { color: var(--faint); }
   .ox-st { display: inline-grid; place-items: center; width: 14px; height: 14px; }
   .ox-st svg { width: 13px; height: 13px; stroke-width: 2.4; }
-  .ox-st.ok, .ox-st.send, .ox-st.handed, .ox-st.k-done { color: var(--green); } .ox-st.fail, .ox-st.stop { color: var(--red); } .ox-st.wait, .ox-st.k-warn, .ox-st.k-need { color: var(--amber); } .ox-st.dep, .ox-st.review, .ox-st.next { color: var(--blue); } .ox-st.closing { color: var(--green); } .ox-st.k-info, .ox-st.halt { color: var(--faint); }
+  .ox-st.ok, .ox-st.send, .ox-st.handed, .ox-st.k-done { color: var(--green); } .ox-st.fail, .ox-st.stop { color: var(--red); } .ox-st.wait, .ox-st.k-warn, .ox-st.k-need { color: var(--amber); } .ox-st.dep, .ox-st.review, .ox-st.next, .ox-st.ask { color: var(--blue); } .ox-st.ready { color: var(--green); } .ox-st.k-info, .ox-st.halt { color: var(--faint); }
   .ox-tr .mbadge { height: 18px; padding: 0 6px; border-radius: 4px; font-size: 11px; }
   .ox-tr .lane, .ox .lane { height: 18px; padding: 0 5px; gap: 3px; border-radius: 4px; font-size: 10.5px; }
   .ox .lane svg { width: 10px; height: 10px; }
@@ -790,7 +771,7 @@
   @media (prefers-reduced-motion: reduce) { .rem-chev { transition: none; } }
 
   /* Live operations. */
-  /* One grid for all rows: the time column grows for every row with the longest clock ("1:01:16 / 1:30:00"), and the title gives the room,
+  /* One grid for all rows: the time column is as wide as its longest line, and the title gives the room,
      down to 48 px; then the bar does. The first and the last column hold the row's padding of 10 px too. */
   .ox-ops { display: grid; column-gap: 10px; grid-template-columns: 24px minmax(48px, 1fr) minmax(104px, 146px) 34px max-content; }
   .ox-ops .ox-th > .ox-end { min-width: 92px; }
@@ -798,27 +779,30 @@
   .ox-c-id, .ox-c-commit { display: none; }
   /* The model column: every icon (model dot, lane badge, rocket) and its header sit on the cell's centre axis. */
   .ox-who { display: flex; align-items: center; justify-content: center; }
-  /* Progress: the number first (tabular, large enough to read across the pane), then the stage bar and the stage's name. */
+  /* A running row: the percentage, then one bar (filled: the percentage; the mark: where the time stands, elapsed of usual) over the step.
+     Hatched: nothing is known to estimate from. The last column: how much time is left, and under it the clock and the usual time. */
   .ox-stage { display: grid; grid-template-columns: 42px minmax(0, 1fr); align-items: center; column-gap: 6px; }
+  .ox-pct.num { direction: inherit; } /* "≈31%" reads in the page's direction, the sign first */
   .ox-pct { font-size: 13px; font-weight: 700; color: var(--text); text-align: end; white-space: nowrap; }
-  .ox-pct.over { color: var(--amber); }
-  .ox-quiet .ox-pct { color: var(--muted); font-weight: 500; }
-  .ox-pct.silent { color: var(--faint); font-family: var(--font); font-size: 11px; font-weight: 500; }
-  .ox-bars { display: grid; gap: 3px; min-width: 0; }
-  .ox-bar { position: relative; display: block; height: 5px; border-radius: 2.5px; background: var(--line-2); overflow: hidden; }
-  .ox-bar b { position: absolute; inset-block: 0; inset-inline-start: 0; max-width: 100%; border-radius: 2.5px; background: var(--blue); transition: width 1s linear; }
-  .ox-bar.over b { background: var(--amber); } .ox-bar.done b { background: var(--green); } .ox-bar.fail b { background: var(--red); } .ox-bar.ended b { background: var(--gray); }
-  .ox-bar.ind b { animation: slide 1.6s ease-in-out infinite alternate; }
-  @keyframes slide { from { inset-inline-start: 0; } to { inset-inline-start: 65%; } }
-  .ox-segs { display: flex; gap: 2px; height: 5px; }
-  .ox-segs i { flex: 1; border-radius: 1.5px; background: var(--line-2); }
-  .ox-segs i.done { background: var(--green); } .ox-segs i.run { background: var(--blue); } .ox-segs i.wait { background: var(--amber); } .ox-segs i.fail { background: var(--red); }
-  .ox-stage .sl { overflow: hidden; color: var(--muted); font-size: 10.5px; line-height: 12px; text-overflow: ellipsis; white-space: nowrap; }
-  /* Work that ended on Console credit: how it ended over the columns of the bar and the model, its cost in the last one. */
-  .cr-fin { grid-column: 3 / 5; display: grid; font-size: 12px; line-height: 1.5; }
-  .cr-fin > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .cr-fin .good { color: var(--green); } .cr-fin .waits { color: var(--blue); } .cr-fin .bad { color: var(--red); } .cr-fin .warn { color: var(--amber); } .cr-fin .said { color: var(--muted); font-size: 11px; }
-  .cr-fin svg { width: 12px; height: 12px; margin-inline-start: 4px; vertical-align: -2px; color: var(--amber); }
+  .ox-pct.none { color: var(--muted); }
+  .ox-bars { display: grid; gap: 4px; min-width: 0; }
+  .nb-bar { position: relative; display: block; height: 8px; border-radius: 4px; background: var(--line-2); }
+  .nb-bar i { display: block; height: 100%; max-width: 100%; border-radius: 4px; background: var(--blue); transition: width 1s linear; }
+  .nb-bar.key i { background: var(--amber); }
+  .nb-bar u { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-inline-start: -1px; border-radius: 1px; background: var(--text); box-shadow: 0 0 0 1.5px var(--panel); }
+  .nb-bar.unknown { background: repeating-linear-gradient(135deg, var(--line-2) 0 4px, transparent 4px 8px); }
+  .nb-bar.late u { background: var(--amber); }
+  .ox-tr.is-run { padding-block: 4px; }
+  .nb-end { display: grid; justify-items: end; row-gap: 1px; white-space: nowrap; }
+  .nb-end b { font-size: 12.5px; font-weight: 600; line-height: 15px; color: var(--text); } .nb-end b .num { font-size: 13px; }
+  .nb-end small { font-family: var(--mono); font-size: 10.5px; line-height: 12px; color: var(--muted); direction: ltr; unicode-bidi: isolate; }
+  .nb-end.late b { color: var(--amber); } .nb-end.unknown b { color: var(--muted); font-weight: 400; }
+  /* A row that does not run: one word over the columns of the bar and the model, and in the list of older work a second line. */
+  .nb-w { grid-column: span 2; display: grid; font-size: 12.5px; line-height: 1.5; }
+  .nb-w > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .nb-w.wait { color: var(--amber); } .nb-w.ok { color: var(--green); } .nb-w.done { color: var(--muted); } .nb-w.bad { color: var(--red); }
+  .nb-w .said { color: var(--muted); font-size: 11px; }
+  .ox-stage .sl { overflow: hidden; color: var(--muted); font-size: 10.5px; line-height: 13px; text-overflow: ellipsis; white-space: nowrap; }
   .ox-ops .ox-end.usd { font-size: 12px; font-variant-numeric: tabular-nums; }
   .cr-older { all: unset; box-sizing: border-box; display: block; width: 100%; min-height: 30px; padding: 6px 10px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); cursor: pointer; }
   .cr-older:hover { background: var(--hover); color: var(--text); }
@@ -826,10 +810,6 @@
   #older { border-top: 1px solid var(--line); }
   #older .ox-tr { min-height: 40px; padding-block: 3px; }
   #older .ox-tr:first-child { border-top: 0; }
-  .ox-stage .sl.wait { color: var(--amber); } .ox-stage .sl.fail { color: var(--red); }
-  .ox-el { display: inline-flex; align-items: baseline; gap: 4px; direction: ltr; font-size: 12px; white-space: nowrap; }
-  .ox-el .u { color: var(--faint); font-size: 11px; }
-  .ox-el.over .tk, .ox-el.over .u { color: var(--amber); }
   .ox-end .agoc, .ox-end .num { font-size: 12px; }
 
   /* Gates. */
@@ -860,7 +840,7 @@
   .ox-dep .ox-tr:first-child { border-top: 0; }
   .ox-badge { display: inline-flex; align-items: center; gap: 4px; height: 18px; padding: 0 6px; border-radius: 4px; background: var(--raise); color: var(--muted); font-size: 10.5px; font-weight: 600; white-space: nowrap; }
   .ox-badge svg, .ox > .ph .ox-badge svg { width: 10px; height: 10px; }
-  .ox-badge.green { background: var(--green-bg); color: var(--green); } .ox-badge.amber { background: var(--amber-bg); color: var(--amber); }
+  .ox-badge.amber { background: var(--amber-bg); color: var(--amber); }
   .ox-badge .num { color: inherit; }
   .ox-feed .ox-tr { grid-template-columns: 40px 14px minmax(0, 1fr); min-height: 28px; cursor: pointer; }
   .ox-feed .ox-tr:first-child { border-top: 0; }
@@ -870,12 +850,6 @@
   .ox .today-cell { min-height: 20px; padding: 0; background: none; border-radius: 0; }
   .ox .today-cell b { gap: 5px; font: 500 12px/1.4 var(--mono); }
   .ox .today-cell b svg { width: 13px; height: 13px; }
-  .ox-cost { border-top: 1px solid var(--line); }
-  .ox-cost .ox-th, .ox-cost .ox-tr { grid-template-columns: 62px minmax(40px, 1fr) 58px 44px 62px; }
-  .ox-cost .ox-tr { min-height: 26px; }
-  .ox-cost .tot { font-weight: 600; background: color-mix(in srgb, var(--panel) 55%, var(--bg)); }
-  .ox-share { display: flex; align-items: center; }
-  .ox-share i { display: block; min-width: 2px; height: 6px; border-radius: 3px; background: var(--um, var(--gray)); }
   .ox-agents .ox-th, .ox-agents .ox-tr { grid-template-columns: 14px minmax(0, 1fr) 92px 64px 56px 44px; }
 
   /* The Feed tab's kind filter, and the two other tabs in the same density. */
@@ -907,7 +881,6 @@
     .ox-ops .ox-id { display: none; }
     .ox-gates { grid-template-columns: 24px minmax(76px, 110px) minmax(56px, max-content) 76px minmax(max-content, 1fr) minmax(max-content, 1.2fr) 70px; }
     .ox-gates .ox-th > :nth-child(5) { min-width: 72px; }
-    .hc { padding-inline: 14px; }
   }
 
   /* The ops wall: on a desktop window the page is exactly the window tall. The columns split the height, the list panels (gates, deploys,
@@ -932,23 +905,13 @@
   @media (min-width: 520px) and (max-width: 699px) { .brand b { display: inline; } }
   @media (max-width: 519px) { .brand img { width: 24px; height: 28px; margin-block: 0; } }
   @media (max-width: 339px) { .brand { display: none; } } /* the row needs the room for "Disconnected" */
-  @media (max-width: 700px) { .hc { padding-inline: 6px; } .hc[data-jump="shipped-sec"] { padding-inline-end: 0; } /* "Deployed" needs the room */ .hc .v, .hc .v .gid, .hc .k { gap: 3px; } .hc .v .num, .hc .v .en { font-size: 12px; } }
   @media (max-width: 480px) {
-    .hc { padding-inline: 6px; gap: 2px; }
-    .hc .k { gap: 3px; font-size: 11px; }
-    .hc .k svg { width: 11px; height: 11px; }
-    .hc .v { gap: 3px; }
-    .hc .v .num, .hc .v .en { font-size: 12px; }
-    .hc .v .long { display: none; } .hc .v .short { display: inline; }
     .mlegend { gap: 8px; } .mlegend .mn { display: none; }
-    .ox-el .u { display: none; }
     .ox-gates { grid-template-columns: 24px minmax(64px, 96px) minmax(26px, max-content) minmax(max-content, 1fr) minmax(44px, max-content) 50px; }
     .ox-gates, .ox-gates .ox-th, .ox-gates .ox-tr { column-gap: 8px; }
     .ox-gates .ox-th > :nth-child(5) { min-width: 70px; }
     .ox-gates .lane .lt, .ox-dur .ox-meter, .ox-gates .ox-th .long { display: none; }
     .ox-gates .ox-th .short { display: inline; }
-    .ox-cost .ox-th > :nth-child(4), .ox-cost .ox-tr > :nth-child(4) { display: none; }
-    .ox-cost .ox-th, .ox-cost .ox-tr { grid-template-columns: 62px minmax(30px, 1fr) 58px 62px; }
   }
   /* The narrowest phones, down to 320 px: smaller gaps, and the gate's name takes what the other columns leave (58 px is TASK-000). In a wide font
      the heading of the counts goes on a second line. */
@@ -959,23 +922,10 @@
     .ox-gates .ox-th { height: auto; min-height: 22px; line-height: 1.25; }
     .ox-gates .ox-th > :nth-child(5) { min-width: 0; white-space: normal; }
   }
-  @media (max-width: 440px) { .hcells { grid-auto-flow: row; grid-template-columns: repeat(3, minmax(0, 1fr)); } .hc:nth-child(n+4) { border-top: 1px solid var(--line); } .hc:nth-child(4) { border-inline-start: 0; }
-    /* five cells (without "Ends"): three and two, so the second row is filled */
-    .hcells:has(.hc:nth-child(5)):not(:has(.hc:nth-child(6))):not(:has(.fig-key)) { grid-template-columns: repeat(6, minmax(0, 1fr)); }
-    .hcells:has(.hc:nth-child(5)):not(:has(.hc:nth-child(6))):not(:has(.fig-key)) .hc { grid-column: span 2; } .hcells:has(.hc:nth-child(5)):not(:has(.hc:nth-child(6))):not(:has(.fig-key)) .hc:nth-child(n+4) { grid-column: span 3; }
-  }
-  @media (prefers-reduced-motion: reduce) { .ox-bar.ind b { animation: none; } .ox-bar b { transition: none; } }
+  @media (prefers-reduced-motion: reduce) { .nb-bar i { transition: none; } }
   /* ---- the pane layout ----
-     The load cell carries its own warning (no second strip for it); the gate cell names the gate and never cuts its id; the day is one line;
-     the feed lines are laid out by column (clock, kind, text, task id); the header's row 2 keeps even 8px gaps. */
-  .hc.hot { background: var(--amber-bg); } .hc.hot .v .num, .hc.hot .v > svg { color: var(--amber); }
-  .hc.bad { background: var(--red-bg); } .hc.bad .v .num, .hc.bad .v > svg { color: var(--red); }
-  /* The ETA cell: minutes and the clock time of the expected finish, and three bars for how far to trust it (amber = medium, green = high, red = low). */
-  /* The ETA bar under the cells: remaining time and the clock time, how far to trust it (amber = medium, green = high, red = low), and the critical path as one segmented line. */
-  .hc .v .gid { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; direction: ltr; }
-  /* Narrow pane: the agents and ETA cells drop their icon, so the label keeps its whole word. */
-  @media (max-width: 700px) { .hc[data-jump="now-sec"] .k svg { display: none; } .hc[data-jump="now-sec"] .kt { overflow: visible; text-overflow: clip; } }
-  .ox-el .u, .ox-dash { color: var(--muted); }
+     The day is one line; the feed lines are laid out by column (clock, kind, text, task id); the header's row 2 keeps even 8px gaps. */
+  .ox-dash { color: var(--muted); }
   .topbar .hrow.meta { gap: 8px; }
   .rowicons .langsw button { color: var(--text); }
   .rowicons .langsw button.on { display: none; }
@@ -1000,12 +950,11 @@
   .tshare .tbar i { display: block; height: 100%; min-width: 2px; background: var(--um, var(--gray)); }
   .tshare .ttop { flex: none; color: var(--muted); font-size: 11px; }
   .wk-prog { flex: none; display: inline-flex; align-items: center; gap: 6px; margin-inline-start: auto; }
-  .wk-prog .ox-pct { font-size: 12px; } .wk-prog .ox-bar { width: 64px; }
+  .wk-prog .ox-pct { font-size: 12px; } .wk-prog .nb-bar { width: 64px; } .wk-prog .ox-pct.over { color: var(--amber); }
   .wk .sub .wname { color: var(--muted); }
   @media (min-width: 1000px) {
     .ox-ops { grid-template-columns: 24px 70px minmax(48px, 1fr) minmax(104px, 160px) 30px max-content; }
     .ox-ops .ox-th > .ox-end { min-width: 104px; }
-    .cr-fin { grid-column: 4 / 6; }
   }
   @media (max-width: 480px) {
     .tshare .ttop { display: none; }
@@ -1087,8 +1036,6 @@
   .rem-ic.k-warn { background: var(--amber-bg); color: var(--amber); }
   .rem-ic.k-defer { background: var(--sunk); color: var(--muted); }
   .rem-note { flex: 1; color: var(--faint); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .stale-g { opacity: .5; filter: grayscale(1); }
-  .stale-g .v, .stale-g.hc .v { color: var(--faint) !important; }
   .stale-tag { display: inline-flex; align-items: center; gap: 3px; margin-inline-start: 4px; padding: 0 6px; border-radius: 8px; background: var(--sunk); color: var(--muted); font-size: 11px; line-height: 18px; filter: none; }
   .stale-tag svg { width: 11px; height: 11px; }
   body.stale-sched .gcounts, body.stale-sched .ox-dur { opacity: .5; filter: grayscale(1); }
@@ -1096,13 +1043,9 @@
   .stalebar[hidden] { display: none; }
   .stalebar svg { width: 16px; height: 16px; flex: none; }
   .ox-gates .strong { white-space: nowrap; }
-  .hc .kt.tw { white-space: normal; line-height: 1.2; text-align: start; }
-  .hc { height: auto !important; min-height: 44px; }
   @media (max-width: 480px) {
     .ibtn, .tabs button, .langsw button, .arch > summary.btn, .rem-fold, .act { min-height: 32px; }
     .ibtn, .arch > summary.btn, .langsw button { min-width: 32px; }
-    .hc { min-height: 48px; }
-    .hc .k { font-size: 12px; }
     .ox-stage .sl { font-size: 11.5px; line-height: 14px; }
     .ox-th, .ox-tr .lane, .ox .lane, .ox-badge, .sd-sec > h4 .cnt { font-size: 11px; }
     .ox-ops { display: block; }
@@ -1111,7 +1054,7 @@
     .ox-ops .ox-tr > .ox-st { grid-area: st; align-self: start; margin-top: 5px; }
     .ox-ops .ox-tr > .ox-t { grid-area: t; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.45; font-size: 13.5px; }
     .cr-older { min-height: 40px; font-size: 13px; }
-    .ox-ops .ox-tr > .cr-fin { grid-row: 2; grid-column: 2 / 4; }
+    .ox-ops .ox-tr > .nb-w { grid-row: 2; grid-column: 2 / 4; }
     .ox-ops .ox-tr > .ox-stage { grid-area: stage; } .ox-ops .ox-tr > .ox-who { grid-area: who; } .ox-ops .ox-tr > .ox-end { grid-area: end; }
     .ox-gates .ox-under { white-space: normal !important; overflow: visible !important; text-overflow: clip !important; }
     .waitzone .sub { display: block !important; -webkit-line-clamp: unset !important; white-space: normal !important; overflow: visible !important; max-height: none !important; }
@@ -1175,7 +1118,9 @@
   #credit-open .gm-h { flex-wrap: wrap; gap: 0 8px; }
   #credit-line { flex: none; max-width: 100%; margin: 0; font-size: 12.5px; }
   #credit-line:is(.gm-warn, .gm-bad) { flex-basis: 100%; font-size: 12px; }
-  .gm-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 6px 2px; font-size: 12px; color: var(--muted); }
+  /* the two links sit together, the version at the far end; what does not fit wraps, with a row gap that keeps the links' hit areas apart */
+  .gm-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; padding: 8px 6px 2px; font-size: 12px; color: var(--muted); }
+  #gear-version { margin-inline-start: auto; }
   :is(.gm-foot, .cr-ask) > button { position: relative; flex: none; min-height: 0; padding: 0; background: transparent; box-shadow: none; color: var(--blue); font: inherit; font-size: 12px; }
   :is(.gm-foot, .cr-ask) > button::after { content: ''; position: absolute; inset: -8px; }
   :is(.gm-foot, .cr-ask) > button:hover:not(:disabled) { background: transparent; text-decoration: underline; }
@@ -1247,7 +1192,6 @@
   .cr-run .cr-text { max-height: 220px; overflow: auto; }
   .drawer-credit { flex: none; max-height: 50%; overflow: auto; padding: 10px 16px; border-bottom: 1px solid var(--line); }
   .drawer-credit:empty { display: none; }
-  .pausebar.creditbar { background: var(--blue-bg); color: var(--blue); }
   .gm-go { width: 100%; border-radius: 0; background: transparent; box-shadow: none; text-align: start; font: inherit; }
   .gm-go:active:not(:disabled) { transform: none; }
   .gm-go:focus-visible { outline-offset: -2px; }
@@ -1261,36 +1205,6 @@
   .pausebar > span { flex: 1; min-width: 0; }
   .pausebar .act { min-height: 24px; padding: 0 10px; font-size: 12px; }
   @media (max-width: 480px) { .pausebar .act { min-height: 32px; } }
-  /* The project's usage cell: the robot with the subscription's tokens and, where a Console key was used or is there, the amber key with
-     its dollars. With both it is two columns wide: the room of the two cells it took the place of, so no other cell gives any up. */
-  .hc:has(.fig) .k svg { display: none; } .hc:has(.fig-key) { grid-column: span 2; }
-  .hc .v:has(.fig) { gap: 10px; } .hc .v .fig { display: flex; flex: none; align-items: center; gap: 4px; }
-  .hc .v .fig svg { flex: none; color: var(--blue); } .hc .v .fig-key svg { color: var(--amber); }
-  @media (max-width: 700px) { .hc .v:has(.fig) { gap: 6px; } .hc .v .fig { gap: 2px; } }
-  @media (max-width: 480px) { .hc:has(.fig-key) { padding-inline: 4px; } .hc .v:has(.fig) { gap: 3px; } .hc .v .fig { gap: 1px; } .hc .v .fig svg { width: 10px; height: 10px; } }
-  /* Narrow page with both figures: three cells and then the rest, the usage cell the widest of its row. */
-  @media (max-width: 440px) {
-    .hcells:has(.fig-key) { grid-template-columns: repeat(12, minmax(0, 1fr)); }
-    .hcells:has(.fig-key) .hc { grid-column: span 4; }
-    .hcells:has(.fig-key):has(.hc:nth-child(5)) .hc:nth-child(n+4) { grid-column: span 6; }
-    .hcells:has(.fig-key):has(.hc:nth-child(6)) .hc:nth-child(4), .hcells:has(.fig-key):has(.hc:nth-child(6)) .hc:nth-child(5) { grid-column: span 3; }
-  }
-  .hc .v .of { color: var(--muted); font-size: 12px; font-weight: 400; } .hc .v .of .num { color: inherit; font-size: inherit; font-weight: inherit; }
-  /* The agents cell with work on Console credit: two halves, the subscription's and the credit's, each its icon and how many run, over a thin
-     bar of that number out of the most at once. A half at 0 is dimmed. The cell's column is never narrower than its halves; the label adds nothing
-     to that width, so a wider font (Arabic on Linux) takes no room from the other cells. */
-  .hc:has(.ag) .k { contain: inline-size; } .hc:has(.ag) .k svg { display: none; }
-  .hc .v:has(.ag) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 8px; }
-  .hc .v .ag { display: grid; grid-template-rows: 15px 3px; row-gap: 2px; }
-  .hc .v .ag-n { display: flex; align-items: center; gap: 4px; line-height: 15px; }
-  .hc .v .ag-n svg { flex: none; color: var(--blue); }
-  .hc .v .ag-bar { overflow: hidden; border-radius: 3px; background: var(--line-2); }
-  .hc .v .ag-bar i { display: block; height: 100%; border-radius: inherit; background: var(--blue); }
-  .hc .v .ag-credit .ag-n svg { color: var(--amber); } .hc .v .ag-credit .ag-bar i { background: var(--amber); }
-  .hc .v .ag.zero .ag-n svg { color: var(--faint); } .hc .v .ag.zero .ag-n .num { color: var(--muted); }
-  @media (min-width: 441px) { .hcells:has(.ag) { grid-template-columns: minmax(max-content, 1fr); } }
-  @media (max-width: 700px) { .hc .v:has(.ag) { column-gap: 5px; } .hc .v .ag-n { gap: 2px; } }
-  @media (max-width: 480px) { .hc .v:has(.ag) { column-gap: 4px; } .hc .v .ag-n { gap: 1px; } .hc .v .ag-n svg { width: 10px; height: 10px; } }
 </style>
 </head>
 <body>
@@ -1300,7 +1214,7 @@
     <div class="brand"><!-- the middle robot of plugin/.claude-plugin/icon.png, cut out of it (422 x 500 px from 301, 240), at 81 x 96 px for 27 x 32 px on a 3x screen --><img src="data:image/webp;base64,UklGRtgQAABXRUJQVlA4WAoAAAAQAAAAUAAAXwAAQUxQSOwEAAABoHZr2xnJ3tCdqbY1tm3btm3btm3b9jTGPh7btj1VfaqS+0N39CYRMQEw3yttvlJVG7bp2rZh1VL50nrD4qH1ph97R+3vjs+oH2aZ1D1if9DYH3G90ljAUW2Pk2Y699ZwiOXo+ICJyk9jpndrVb9yiTzZ8pSoXL9Vt2nRT2Um+qiLQxyp7AUmdB1pFwFVyUuCanjbOBcTXiovCRK2TSbJh/1TAvDL2Wb2hv2nLz96/ejK6f0b57TN5QcgRd8HJCnvCBci3RWSvNHOFwhoHveJ+j8faRkI+La5RpLXMwhQ4BnJR829gCyD3tLod0OyAl5NHpB8Uci0al/IbyMD4NX3rkwz5Xv9veE/7Cv5raZJZX+TB1ICZS7T/KvlJaTYSzormpLpI3nYD5HrPRTRszEKvjHk56xmrCH/CUHxhxT1cSkE/0muN2Ma7yRH/l8U93chJL3FWSYk2Vk6A4JvU+R7oUhfepfDuC79AKyj2JskoFdPw0Iu+gMVPILJVQDfC2FGDZsEeF+m6Nd8gHGjDAp5lh7oRfH7AWmehxkS/O+P1PB9YYHXfkjx/b8wI2pSyYqWtGJbZJRZz4gZfOWFPy1xAY5nnGvEPzyISI8l5OTYy4sGRMTz9Z8HaM3YP1/RHaWvMS3sIcnmeqK2xVsp0fgdUZr8/6UdXvDX0p/2OEDLVZu4qiFcsQk5XK0w7bKYWi3bqKfW2jbaq3W2jW5qHWyjs1oj22iqVto2yqulsI3UatJTm3gmqWGhTSyCxuwuW3Bm04Lebhv4vwe0l1ilWExZXQy6u38mf1nkB8nFMDKw1rilby3xcen4zSxgSMLVltgAx+mTkmElLVEOfV1FYHiSvy1wwVHVORQmZv0i3Nfs1X8ul8xAM7dgcoeuzqUOmNvGJdbvS/+PSAKza/0QiucrQsBMseJ8XVdegpBS85dCvJ5Q1hfihk/5aNqnaZEQPHz4K1Nej4qABQNKdH1m0IvuJQNhwTTtN1/9ohikfL22pWNaSbC80QrNVuLyiyAVmrBnx4g8QPV4ihhfC8g9fPueiYUkw3KelEnSU9HrMcV85lPWTZLyyVwG1f3GxE8tcwsiLzjGxL/VM6RsPMWXqR5f3gCfe7T2A199zWj1lvqiLRery/uj5T5560ntsZwntZ5stH4OPU1toKUOn1s2cNdPW1faYS9NIa9s4U2olgm0xykaUv3QtK2yWyC56hZNP9OqraTmzjkpct4OmrhO7ZymDxHVhKoV/l7T3yojFC3uJsgnVCE0cWvhmERKu6n1lIRQRSAlEtJxTe6yAKTT1CyPlfBCoLeQRsqaeFYCsni0UemGowKdRBeZ2j1ZgM7U+yPLAoGWZP5BvZ2A6boYPUmgqQeoexYwXh8VgRTqnww0M8DaLYEULltxpQKw1Va2A0DGLzbyJVMCNHAZNLmY2zBPyYkGuRog8TKPjPlUeO3GTVu27dy5e+/+g9Ex0Qf379uzc+e2LZs2riv60ZgnZaEeMvW7EVwB41fQyO/TQqE5ou95p5Lg3jMNi0yYr+HF3QSK849+EdAfWPQ4yUPFFPLSefLPog4THEXPkX9fIJVSe0meKhYIgx3ryPvez8hDOd5zOsydyg+59pEvvG+TG71gfI6vjEV9p9INUdV8TfKtGoXOirMBovk1J8xMXzcQSJ9bgphS7vRAQN300AlWUDggxgsAAFAzAJ0BKlEAYAA+PRiJQyIhoRh7zaQgA8S1AEJvrc+y82OzP5HgrjQ9qv6r7jPnV6GPFI86/1RfQB8CP17/ZX3mfQ9/h/UA/m39R6x39kPYA/ZT02v23+DX9tf2X+AT9c//XnC38Y/DP9APKb/KeEP4t8y/iPyp5J3Qfml/KPwJ+i8tv9l4o++/+s/rHsBfh/84/0X5c8NDMz6hHtP9Y/zH9p/dLzr9VbwF/uvcA/Vr/VcdP5F7Af85/xn+z9mL+j/8H3ae4z85/yX/T/xnwFfyv+o/8n/Bdqn0Q/2Tae/gKobtcH7neKUCCnGWtBY339Hp0/oov7nYy8CgkgaARchmmoi0bjfoc1/mMXi+qSx/k74JiRVfz5bidQ8uAnmxFJ2MHDPTyX/Wleup9kjYS2GMV9+52P55Us6CiBVZvuBDwBgA7K0UtGFkjLBoZp6SVYzvHVjbHRJaz+XodccahGQWsQlXC7/FjAtd00H8uEAlmL1TYZxiMXH0fX08DtPr2LrSOE0hgZaTTXQIHg/3oNyXb4PDCrocw3wN6FyZR7POiJNAAP7Ws1B5l2OBDK7faAyEw3csQenG4o+xOiY/dxcrxmJ9VpHF0Bll/npFeFbFBLL8Eiaqu+6la+o6PhA5Bqy9VJfUx9XoZjphlzjkbGISNMsa9NfIpHdc/MqRTclein5Q59XKuzcMr/0IkY/QnmczKvhKmU/TRZJ4rHc6nTrHAbTrAzbANQdKSRoNsGn/W8xiEqWpEklMur+tUU6mpL9V8FnDiq+t9ppNCGTWFWvHV9j5BsahsLwyScVn4bu0w2QLAztBOXft+49cnlV5wAhgJUI0IFQNfFeny3r6UlQIHZh3/B/gR7kVmKd9xuhPqHwz7llulUFf9IvQqwxij3XynLu6F2zuRRfY9YGAtU4awnfM1/Kzhsed/hgiJlktm2Mm3jlK2UB7stfZVtL+0x5xh17HDnCiua6KrKbe3RD+Q7v2kC0CKMQQ+n2olQ2vXjvv2PEOwIHfeYV44HcxFmfWpv8lFTStTftnR+VCkYAiL6uQBIX+heF3eo8hl9EzvE2QywYWVAavrtz1X6Y/vJUDJ8+7fbYVDNVumqBfcRDhq9WxQthCoThvWdqYkpUH8RdnNfW+ZvqBt/17zJOXeg7H9qb50ub2s44Z9sugo5iQVueCdA62HrrJtX9Xryg8GIb7f//CSqqE3O92kkd87hM8an5s/s4/DdR4+DLtPg+q8F0txCWyJFQU1N4kyd9s3XaCAgNYKSfAPMFKGpo/ykU3ToFLNdPus49tP/8zemM+lvfNvsDSCPgF4B1OqaFA8260fyfIATBSfeCi64ZnsnVeVrs2Bgk2JuV0sCVPLMONawryHLmZNFf+r/NwzLqVidj71PcBBFUXtwaivVZMZUSa76MDeAxKGagnfkhitBAogrDlMSTNMWdl53CqpOQn6NgFWJitE0aHvyFtd8526p7hK/L8sRpy/zxCOsKMy5Z7lekIJBk7/LFdeWGFkW29PR/9CKbLF9PKXxP+mHiCT02tguDQ2dwM6cnMEAqWnQHCmyhCHQdVy4d8/956TOKaAM2aLKMgeC5efHDVmNI0A/2EN6XOQ6g7jURwXgjmp7Vi3xOG5t7pRp+TGnLj3HLV6yDp20s67J6/W0vPsYdbAU+e1CMzkeLt8zENQeqmjlcakKYtHfDKeWBMdOqgK09XNUbgV0VpJotmzGNSfHu5ybri132lkzo86/C2AIAuzew+y7+Iq+/AyFuatJaQnRMHR7FE/8ImwE5lHef0tD3ieVjTMaRO/JRpB+9A8Rlf5UfaBXWkYRf6bIsYXakOVpOoTCw0xfhwSufGpY/+XJra0JnK21lNuYijJPCUbbvxl97p5UXaIus3w4XuTT5KAgBZGU17rMp3rH1vMpM6+AuezOyP3lAh/WuI9Rra/le8hrbZzBB42T1Z3+J31s7uOowKT3xzSz2VoBydbNpfdSqTmurzOLHtZwvScq+iqTnGX4F/iXj+TIg71IpexzG8Ew9DdJs+AiMgJN8mzvG6QY3SRs9Ju82LD+m6QnsHLGJ0mN3y4dcKWmnpePdaKX/II/hoPYABKAMmGUtSJzBXkfcIC0NQ4PAZlNG0lr2YQBAGrw2eAbvhUYUL5XAjZQHPXiWdscnEcspSyJrF92K+1OecIrzTPvGP5Tk3pjvN4Ia1eVljnXRV5I/P56ik9rFEzXAzyWUVX8d9dpnaCjHFnsvpeS8ZrYK+yg8hYtMV9cAyteMJAAOGquZym7st/qrv262y5oxVGnU2tOXPEtS674D2JPJ5yi4XQKzXsNgXwn3LPZT1nKGnHOHzGY4FjZ4/+xWLmsefMZYfGTmC430RRDTdTfvZgKFZ466KfdYC8z37DfXtELMwOnm+vwFnpC9teebvd1op3YNtIhrw2IHEZHRWTA9vzb2YjT4CwszVZ1U+/SgWnwXE1t1gF7Kkd+KKlOlxwYQ11pbIqQhgR63n9+Vl9schVQEKmfXV7uwWe6YPqIDoWTSU5YR54O5OSkjyHL/i3lYOCIaJRaUlfJTbmIXMCShSYTR4foyCMP2+T5lNlW0ILXSsjj1eZbKjLRxnECpSAMJeSKNmy8Ya2OA0ZpXwgqpLYA0RRvDAoUPhFRQ3BPxSl/8MuJ3hNbSjEuZlJLqcOa390b4D8fpPOO2r58Qv7v/GD8O3pL5SAqim4nhUIHUq6AJVio74AT+GHYPDD0v/8Nzh5cERbCQ00pXi9PvUKV25euJDWgC0719mM0ExdfVjpdYncrWKo6gp9FK+oJX3D7tgzV7kqxc0fKkmosVd9BxiZnWKmFJB7iKsfiIoiyOjQ7XRxZDo3OYi1KEYgvQLkWltjfeLOw2FQZ1zqpyk4I8fmgKZHBRRRPgCH3jOF9018Dl+JpwIEoWAO2RUe96lYT5hYVj5EvMR+eYue9v3ZKd7CZcvZOoNApQwaq3lBXZhnfpQxjuBKVlh5+5uNOuUkMfw7bhiy0RhmxX8pylh6nanXOFy0/nb/UVA0CHqP727H34OB8kaW9RLhY/T+MBdZJMxzfBGk0RZcNLN5ijomiv+//V+ucPMNriO7wI78ZUqllRfjzH7oVl+LzcLt+dQ8ZjGTcWR6NWCd7F8NjKbuJClZErWN5jfsUh9eFMiAd2ORgI0Zz0d6ONmKF+UltBDFoT2/9O8oQQ7Yj3oLR87NgAdPBr5yKyNVRh1aXGhExXF7mxQ0q9+NDfHvcuD3A4APu52qC6CMkkVuSrkW4qhFc9aaHkOXgbx0rftH+qzZ5cDHIQ7/0uN5rE/ZicqJfIQbya/wypzVXgF4fDMWME1GWjnZzvkOu6qEY298uWtttFC9XN8sZwAAdIxyM+S1/rtMtvrjb9/wjvIerIhyY3H0WB9d/mwW1VTp2rNMXoZrrJxgloAuhONKJgLV3x1xvF7ClkvsrE1uNgtvCmC8M5xxYn/QzBcNDtHLYdYWQ7L9Hr2kGIS9p+jbApAe6kEzAGpz3td2ZlttGhdZgjf62v8dZ9nFzWhxCxfPoyCWM2gO6x169n2KVq1CG+ZRnkLVp9ujJOBissACt/pVwOS9KuOxsP12GXS0wGPPrF5htnU81tGNUD6oLSLE3ubGeF/6cDadX2cufJicFbEzygCFVDTWH42KBu1iyJQ9gv/V7Jl+THjY4ntyiSzR+T739cOt2FQe8C8wRbL+4JGGWDzqk3WaSuFbksvherxtHDoyQQCfcxsBgkpPoAXQycelapoPzAdEd41UwW1fp+HVF35R/4O+1yu8OUze19LYgF7vh/yX0KMv/0PbPV+vy+ekzKAKz+pTB58nkkxkZsdkR3/xZcVpZF3erkw+fJAIRfCclJ12uY85xTXIvTEDq3dCdpwuG9PwpMkQvXy/GDLsncncZRNk0yqLmG4uSnN1MVSFoVNfmyQ6fjV9YNhmEFVmWWQmrr0VWhIm8T1SS970L8UzsHqcUvewNNgN7sTtWu9/Y0Y68p7fsg+6yUx9bPcb/jN7tCRY17SgAAA" width="27" height="32" id="brand-icon"><b id="brand-name"></b><span id="brand-project"></span></div>
     <div class="statusrow" role="status" data-i18n-aria-label="status.aria"><button type="button" class="verdict ok" id="verdict" data-jump="health"></button><span class="spill where" id="sp-where" role="img" data-where="idle"><span class="wseg w-local"><svg viewBox="0 0 24 24" aria-hidden="true"><path id="w-local-path" d="M8.286 7.008c-3.216 0 -4.286 3.23 -4.286 5.92c0 3.229 2.143 8.072 4.286 8.072c1.165 -.05 1.799 -.538 3.214 -.538c1.406 0 1.607 .538 3.214 .538s4.286 -3.229 4.286 -5.381c-.03 -.011 -2.649 -.434 -2.679 -3.23c-.02 -2.335 2.589 -3.179 2.679 -3.228c-1.096 -1.606 -3.162 -2.113 -3.75 -2.153c-1.535 -.12 -3.032 1.077 -3.75 1.077c-.729 0 -2.036 -1.077 -3.214 -1.077z M12 4a2 2 0 0 0 2 -2a2 2 0 0 0 -2 2"/></svg></span><span class="wseg w-model"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg></span><span class="wnet off" id="w-net"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="arc" d="M2 8.82a15 15 0 0 1 20 0"/><path d="M5 12.859a10 10 0 0 1 14 0"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/><path d="M12 20h.01"/></svg></span></span></div>
     <!-- At the end of the row: the gear with its menu of settings and, last (far left in Arabic), the language switch. -->
-    <span class="rowicons"><button id="gear" class="ibtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="gear-menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg><i class="gmark" id="gear-mark" hidden></i></button><div class="gearm" id="gear-menu" role="dialog" tabindex="-1" data-i18n-aria-label="gear" hidden><div id="gear-main"><div id="gear-project"><h3 data-i18n="gear.work"></h3><div class="gm-box"><div class="gm-row" id="set-pause-row"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/></svg><div class="gm-b"><div class="gm-h"><label class="gm-t" for="set-pause" data-i18n="gear.pause"></label><button type="button" class="sw" id="set-pause" role="switch" aria-checked="false" aria-describedby="set-pause-sub"></button></div><p class="gm-s" id="set-pause-sub" hidden></p><div class="gm-fail" id="fail-pause" role="alert" hidden><span></span><button type="button" class="act" data-retry data-i18n="gear.retry"></button></div></div></div><div class="gm-row" id="set-parallel-row"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10"/><path d="M4 12h16"/><path d="M4 18h8"/></svg><div class="gm-b"><div class="gm-h"><label class="gm-t" for="set-parallel" data-i18n="gear.parallel"></label><button type="button" class="sw" id="set-parallel" role="switch" aria-checked="false" aria-describedby="set-parallel-sub"></button></div><p class="gm-s" id="set-parallel-sub" hidden></p><p class="gm-s gm-warn" id="gear-problem" data-i18n="gear.problem" hidden></p><div class="gm-fail" id="fail-parallel" role="alert" hidden><span></span><button type="button" class="act" data-retry data-i18n="gear.retry"></button></div></div></div><div class="gm-row" id="set-agents-row"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg><div class="gm-b"><div class="gm-h"><span class="gm-t" id="set-agents-label" data-i18n="gear.agents"></span><span class="gm-step" role="group" aria-labelledby="set-agents-label" dir="ltr"><button type="button" id="set-agents-less" tabindex="-1" data-i18n-aria-label="gear.fewer">−</button><span id="set-agents" role="spinbutton" tabindex="0" aria-labelledby="set-agents-label" aria-describedby="set-agents-sub"></span><button type="button" id="set-agents-more" tabindex="-1" data-i18n-aria-label="gear.more">+</button></span></div><p class="gm-s" id="set-agents-sub" hidden></p><div class="gm-fail" id="fail-agents" role="alert" hidden><span></span><button type="button" class="act" data-retry data-i18n="gear.retry"></button></div></div></div></div></div><div id="gear-spend" hidden><h3 data-i18n="gear.spend"></h3><div class="gm-box"><button type="button" class="gm-row gm-go" id="credit-open" aria-controls="gear-credit"><svg viewBox="0 0 24 24" aria-hidden="true"><rect width="20" height="14" x="2" y="5" rx="2"/><path d="M2 10h20"/></svg><span class="gm-b gm-h"><span class="gm-t" data-i18n="gear.credit"></span><span class="gm-s" id="credit-line"></span></span><svg viewBox="0 0 24 24" class="chev" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button></div></div><h3 data-i18n="gear.browser"></h3><div class="gm-box"><div class="gm-row" hidden id="notify-row"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/></svg><div class="gm-b"><div class="gm-h"><label class="gm-t" for="notify" data-i18n="gear.notify"></label><button type="button" class="sw" id="notify" role="switch" aria-checked="false" aria-describedby="notify-sub"></button></div><p class="gm-s" id="notify-sub" hidden></p></div></div><div class="gm-row" id="sound-row"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/></svg><div class="gm-b"><div class="gm-h"><label class="gm-t" for="sound" data-i18n="gear.sound"></label><button type="button" class="sw" id="sound" role="switch" aria-checked="false" aria-describedby="sound-sub"></button></div><p class="gm-s" id="sound-sub" hidden></p></div></div></div><div class="gm-foot"><button type="button" id="report-open" aria-haspopup="dialog" aria-controls="report-drawer" data-i18n="gear.report" data-i18n-title="gear.reportSub"></button><span id="gear-version" hidden><span data-i18n="gear.version"></span> <bdi dir="ltr"></bdi></span></div></div><div id="gear-credit" hidden><div class="gm-top"><button type="button" class="gm-back" id="credit-back" data-i18n-aria-label="credit.back"><svg viewBox="0 0 24 24" class="chev" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button><b data-i18n="credit.title"></b></div><div class="gm-row" id="credit-switch-row"><svg viewBox="0 0 24 24" aria-hidden="true"><rect width="20" height="14" x="2" y="5" rx="2"/><path d="M2 10h20"/></svg><div class="gm-b"><div class="gm-h"><label class="gm-t" for="credit-switch" data-i18n="credit.switch"></label><button type="button" class="sw" id="credit-switch" role="switch" aria-checked="false" aria-describedby="credit-switch-sub"></button></div><div class="cr-ask"><p class="gm-s" id="credit-switch-sub"></p><button type="button" id="credit-keep-off" data-i18n="credit.keepOff" hidden></button></div><div id="credit-command"></div><p class="gm-s gm-warn" id="credit-no-claude" data-i18n="credit.noClaude" hidden></p></div></div><div class="gm-row" id="credit-key-row"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"/><path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/></svg><div class="gm-b"><div class="gm-h"><span class="gm-t" data-i18n="credit.key"></span><button type="button" class="act" id="credit-add"></button><button type="button" class="act no" id="credit-delete" data-i18n="credit.keyDelete"></button></div><p class="gm-s" id="credit-key-sub"></p><p class="gm-s" id="credit-only" data-i18n="credit.keyOnly"></p><div id="credit-howto"><button type="button" id="credit-help" aria-expanded="false" aria-controls="credit-steps"><span data-i18n="credit.help"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button><div id="credit-steps" hidden></div></div></div></div><div class="gm-row" id="credit-cap-row"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg><div class="gm-b"><div class="gm-h"><span class="gm-t" id="credit-cap-label" data-i18n="credit.cap"></span><button type="button" class="act" id="credit-cap-save" data-i18n="credit.capSave" hidden></button><span class="gm-usd" dir="ltr"><span aria-hidden="true">$</span><input type="text" id="credit-cap-field" inputmode="numeric" maxlength="6" autocomplete="off" spellcheck="false" data-i18n-aria-label="credit.capField" aria-describedby="credit-cap-problem"></span></div><p class="gm-s gm-bad" id="credit-cap-problem" role="status"></p><input type="range" class="gm-range" id="credit-cap-slider" min="0" max="100" step="5" aria-labelledby="credit-cap-label"><div class="gm-ticks" aria-hidden="true"><span>0</span><span>50</span><span>100</span></div><div id="credit-sums"><div class="gm-meter" id="credit-meter"><i></i></div><div class="gm-spent"><span id="credit-spent"></span><span id="credit-left"></span></div><p class="gm-s gm-warn" id="credit-full" hidden></p><p class="gm-s" id="credit-estimate" data-i18n="credit.estimate"></p></div></div></div><div class="gm-row" id="credit-at-once-row"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="m2 12 8.58 3.91a2 2 0 0 0 1.66 0L21 12"/><path d="m2 17 8.58 3.91a2 2 0 0 0 1.66 0L21 17"/></svg><div class="gm-b"><div class="gm-h"><span class="gm-t" id="credit-at-once-label" data-i18n="credit.atOnce"></span><span class="gm-step" role="group" aria-labelledby="credit-at-once-label" dir="ltr"><button type="button" id="credit-at-once-less" tabindex="-1" data-i18n-aria-label="gear.fewer">−</button><span id="credit-at-once" role="spinbutton" tabindex="0" aria-labelledby="credit-at-once-label" aria-describedby="credit-at-once-sub"></span><button type="button" id="credit-at-once-more" tabindex="-1" data-i18n-aria-label="gear.more">+</button></span></div><p class="gm-s" id="credit-at-once-sub"></p></div></div><div class="gm-row" id="credit-source-row"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 3h5v5"/><path d="M8 3H3v5"/><path d="M12 22v-8.3a4 4 0 0 0-1.172-2.872L3 3"/><path d="m15 9 6-6"/></svg><div class="gm-b"><span class="gm-t" id="credit-source-label" data-i18n="credit.source"></span><span class="gm-seg" role="group" aria-labelledby="credit-source-label"><button type="button" data-credit-source="plan" data-i18n="credit.sourcePlan" hidden aria-pressed="false"></button><button type="button" data-credit-source="share" data-i18n="credit.sourceShare" aria-pressed="false"></button><button type="button" data-credit-source="credit" data-i18n="credit.sourceCredit" aria-pressed="false"></button></span><div id="credit-share"><div class="gm-n" id="credit-share-label" data-i18n="credit.ofTen"></div><span class="gm-seg" role="group" aria-labelledby="credit-share-label"><button type="button" data-credit-share="1" aria-pressed="false">1</button><button type="button" data-credit-share="3" aria-pressed="false">3</button><button type="button" data-credit-share="5" aria-pressed="false">5</button><button type="button" data-credit-share="7" aria-pressed="false">7</button><button type="button" data-credit-share="9" aria-pressed="false">9</button></span><div class="cr-two" id="credit-sides" aria-hidden="true"><i></i><i></i></div><div class="gm-spent"><span id="credit-side-plan"></span><span id="credit-side-credit"></span></div></div><p class="gm-s" id="credit-source-sub"></p></div></div><p class="gm-note" id="credit-note" role="status" hidden></p></div></div><span class="langsw" id="langsw" role="group" data-i18n-aria-label="lang.switch"></span></span>
+    <span class="rowicons"><button id="gear" class="ibtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="gear-menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg><i class="gmark" id="gear-mark" hidden></i></button><div class="gearm" id="gear-menu" role="dialog" tabindex="-1" data-i18n-aria-label="gear" hidden><div id="gear-main"><div id="gear-project"><h3 data-i18n="gear.work"></h3><div class="gm-box"><div class="gm-row" id="set-pause-row"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/></svg><div class="gm-b"><div class="gm-h"><label class="gm-t" for="set-pause" data-i18n="gear.pause"></label><button type="button" class="sw" id="set-pause" role="switch" aria-checked="false" aria-describedby="set-pause-sub"></button></div><p class="gm-s" id="set-pause-sub" hidden></p><div class="gm-fail" id="fail-pause" role="alert" hidden><span></span><button type="button" class="act" data-retry data-i18n="gear.retry"></button></div></div></div><div class="gm-row" id="set-parallel-row"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10"/><path d="M4 12h16"/><path d="M4 18h8"/></svg><div class="gm-b"><div class="gm-h"><label class="gm-t" for="set-parallel" data-i18n="gear.parallel"></label><button type="button" class="sw" id="set-parallel" role="switch" aria-checked="false" aria-describedby="set-parallel-sub"></button></div><p class="gm-s" id="set-parallel-sub" hidden></p><p class="gm-s gm-warn" id="gear-problem" data-i18n="gear.problem" hidden></p><div class="gm-fail" id="fail-parallel" role="alert" hidden><span></span><button type="button" class="act" data-retry data-i18n="gear.retry"></button></div></div></div><div class="gm-row" id="set-agents-row"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg><div class="gm-b"><div class="gm-h"><span class="gm-t" id="set-agents-label" data-i18n="gear.agents"></span><span class="gm-step" role="group" aria-labelledby="set-agents-label" dir="ltr"><button type="button" id="set-agents-less" tabindex="-1" data-i18n-aria-label="gear.fewer">−</button><span id="set-agents" role="spinbutton" tabindex="0" aria-labelledby="set-agents-label" aria-describedby="set-agents-sub"></span><button type="button" id="set-agents-more" tabindex="-1" data-i18n-aria-label="gear.more">+</button></span></div><p class="gm-s" id="set-agents-sub" hidden></p><div class="gm-fail" id="fail-agents" role="alert" hidden><span></span><button type="button" class="act" data-retry data-i18n="gear.retry"></button></div></div></div></div></div><div id="gear-spend" hidden><h3 data-i18n="gear.spend"></h3><div class="gm-box"><button type="button" class="gm-row gm-go" id="credit-open" aria-controls="gear-credit"><svg viewBox="0 0 24 24" aria-hidden="true"><rect width="20" height="14" x="2" y="5" rx="2"/><path d="M2 10h20"/></svg><span class="gm-b gm-h"><span class="gm-t" data-i18n="gear.credit"></span><span class="gm-s" id="credit-line"></span></span><svg viewBox="0 0 24 24" class="chev" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button></div></div><h3 data-i18n="gear.browser"></h3><div class="gm-box"><div class="gm-row" hidden id="notify-row"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/></svg><div class="gm-b"><div class="gm-h"><label class="gm-t" for="notify" data-i18n="gear.notify"></label><button type="button" class="sw" id="notify" role="switch" aria-checked="false" aria-describedby="notify-sub"></button></div><p class="gm-s" id="notify-sub" hidden></p></div></div><div class="gm-row" id="sound-row"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/></svg><div class="gm-b"><div class="gm-h"><label class="gm-t" for="sound" data-i18n="gear.sound"></label><button type="button" class="sw" id="sound" role="switch" aria-checked="false" aria-describedby="sound-sub"></button></div><p class="gm-s" id="sound-sub" hidden></p></div></div></div><div class="gm-foot"><button type="button" id="report-open" aria-haspopup="dialog" aria-controls="report-drawer" data-i18n="gear.report" data-i18n-title="gear.reportSub"></button><button type="button" id="help-open" aria-haspopup="dialog" aria-controls="help" data-i18n="help.open"></button><span id="gear-version" hidden><span data-i18n="gear.version"></span> <bdi dir="ltr"></bdi></span></div></div><div id="gear-credit" hidden><div class="gm-top"><button type="button" class="gm-back" id="credit-back" data-i18n-aria-label="credit.back"><svg viewBox="0 0 24 24" class="chev" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button><b data-i18n="credit.title"></b></div><div class="gm-row" id="credit-switch-row"><svg viewBox="0 0 24 24" aria-hidden="true"><rect width="20" height="14" x="2" y="5" rx="2"/><path d="M2 10h20"/></svg><div class="gm-b"><div class="gm-h"><label class="gm-t" for="credit-switch" data-i18n="credit.switch"></label><button type="button" class="sw" id="credit-switch" role="switch" aria-checked="false" aria-describedby="credit-switch-sub"></button></div><div class="cr-ask"><p class="gm-s" id="credit-switch-sub"></p><button type="button" id="credit-keep-off" data-i18n="credit.keepOff" hidden></button></div><div id="credit-command"></div><p class="gm-s gm-warn" id="credit-no-claude" data-i18n="credit.noClaude" hidden></p></div></div><div class="gm-row" id="credit-key-row"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"/><path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/></svg><div class="gm-b"><div class="gm-h"><span class="gm-t" data-i18n="credit.key"></span><button type="button" class="act" id="credit-add"></button><button type="button" class="act no" id="credit-delete" data-i18n="credit.keyDelete"></button></div><p class="gm-s" id="credit-key-sub"></p><p class="gm-s" id="credit-only" data-i18n="credit.keyOnly"></p><div id="credit-howto"><button type="button" id="credit-help" aria-expanded="false" aria-controls="credit-steps"><span data-i18n="credit.help"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button><div id="credit-steps" hidden></div></div></div></div><div class="gm-row" id="credit-cap-row"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg><div class="gm-b"><div class="gm-h"><span class="gm-t" id="credit-cap-label" data-i18n="credit.cap"></span><button type="button" class="act" id="credit-cap-save" data-i18n="credit.capSave" hidden></button><span class="gm-usd" dir="ltr"><span aria-hidden="true">$</span><input type="text" id="credit-cap-field" inputmode="numeric" maxlength="6" autocomplete="off" spellcheck="false" data-i18n-aria-label="credit.capField" aria-describedby="credit-cap-problem"></span></div><p class="gm-s gm-bad" id="credit-cap-problem" role="status"></p><input type="range" class="gm-range" id="credit-cap-slider" min="0" max="100" step="5" aria-labelledby="credit-cap-label"><div class="gm-ticks" aria-hidden="true"><span>0</span><span>50</span><span>100</span></div><div id="credit-sums"><div class="gm-meter" id="credit-meter"><i></i></div><div class="gm-spent"><span id="credit-spent"></span><span id="credit-left"></span></div><p class="gm-s gm-warn" id="credit-full" hidden></p><p class="gm-s" id="credit-estimate" data-i18n="credit.estimate"></p></div></div></div><div class="gm-row" id="credit-at-once-row"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="m2 12 8.58 3.91a2 2 0 0 0 1.66 0L21 12"/><path d="m2 17 8.58 3.91a2 2 0 0 0 1.66 0L21 17"/></svg><div class="gm-b"><div class="gm-h"><span class="gm-t" id="credit-at-once-label" data-i18n="credit.atOnce"></span><span class="gm-step" role="group" aria-labelledby="credit-at-once-label" dir="ltr"><button type="button" id="credit-at-once-less" tabindex="-1" data-i18n-aria-label="gear.fewer">−</button><span id="credit-at-once" role="spinbutton" tabindex="0" aria-labelledby="credit-at-once-label" aria-describedby="credit-at-once-sub"></span><button type="button" id="credit-at-once-more" tabindex="-1" data-i18n-aria-label="gear.more">+</button></span></div><p class="gm-s" id="credit-at-once-sub"></p></div></div><div class="gm-row" id="credit-source-row"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 3h5v5"/><path d="M8 3H3v5"/><path d="M12 22v-8.3a4 4 0 0 0-1.172-2.872L3 3"/><path d="m15 9 6-6"/></svg><div class="gm-b"><span class="gm-t" id="credit-source-label" data-i18n="credit.source"></span><span class="gm-seg" role="group" aria-labelledby="credit-source-label"><button type="button" data-credit-source="plan" data-i18n="credit.sourcePlan" hidden aria-pressed="false"></button><button type="button" data-credit-source="share" data-i18n="credit.sourceShare" aria-pressed="false"></button><button type="button" data-credit-source="credit" data-i18n="credit.sourceCredit" aria-pressed="false"></button></span><div id="credit-share"><div class="gm-n" id="credit-share-label" data-i18n="credit.ofTen"></div><span class="gm-seg" role="group" aria-labelledby="credit-share-label"><button type="button" data-credit-share="1" aria-pressed="false">1</button><button type="button" data-credit-share="3" aria-pressed="false">3</button><button type="button" data-credit-share="5" aria-pressed="false">5</button><button type="button" data-credit-share="7" aria-pressed="false">7</button><button type="button" data-credit-share="9" aria-pressed="false">9</button></span><div class="cr-two" id="credit-sides" aria-hidden="true"><i></i><i></i></div><div class="gm-spent"><span id="credit-side-plan"></span><span id="credit-side-credit"></span></div></div><p class="gm-s" id="credit-source-sub"></p></div></div><p class="gm-note" id="credit-note" role="status" hidden></p></div></div><span class="langsw" id="langsw" role="group" data-i18n-aria-label="lang.switch"></span></span>
   </div>
   <div class="hrow meta">
     <nav class="tabs" id="tabs" data-i18n-aria-label="tabs.aria"><button type="button" data-go="now"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg><span data-i18n="tab.now"></span></button><button type="button" data-go="feed"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11a9 9 0 0 1 9 9"/><path d="M4 4a16 16 0 0 1 16 16"/><circle cx="5" cy="19" r="1"/></svg><span data-i18n="tab.feed"></span></button><button type="button" data-go="team"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></svg><span data-i18n="tab.team"></span></button></nav>
@@ -1313,9 +1227,9 @@
 <div class="stalebar" id="stalebar" role="status" hidden></div>
 
 <main class="page">
-  <!-- Work: the health strip with the alerts under it, then the live operations and the gates; deploys, the latest changes and the day beside them on a wide window. -->
+  <!-- Work: what was used, the alerts, then the live operations and the gates; deploys, the latest changes and the day beside them on a wide window. -->
   <div class="view" data-view="now">
-    <section class="panel ox health" id="health" tabindex="-1" data-i18n-aria-label="ops.aria"><div class="hcells" id="hcells"></div><div class="alerts" id="alerts" role="list"></div><div class="pausebar creditbar" id="creditbar" role="status" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"/><path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/></svg><span id="creditbar-text"></span><button type="button" class="act no" id="creditbar-stop" data-i18n="credit.stopAll"></button></div><div class="pausebar" id="pausebar" role="status" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/></svg><span data-i18n="pause.line"></span><button type="button" class="act" id="pause-resume" data-i18n="pause.resume"></button></div><div id="sched" hidden></div></section>
+    <section class="panel ox health" id="health" tabindex="-1" data-i18n-aria-label="ops.aria"><div class="q-line"><button type="button" class="q-use" id="usage-line" data-jump="usage-sec"></button><button type="button" class="act no" id="credit-stop-all" hidden></button></div><div class="alerts" id="alerts" role="list"></div><div class="pausebar" id="pausebar" role="status" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/></svg><span data-i18n="pause.line"></span><button type="button" class="act" id="pause-resume" data-i18n="pause.resume"></button></div><div id="sched" hidden></div></section>
     <div class="col" id="dc1">
       <section class="panel ox since" id="since-sec" hidden><div class="ph rem-h"><button type="button" class="rem-fold" id="since-toggle" aria-expanded="false" aria-controls="since-list" data-i18n-title="since.toggle"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg><span id="since-title"></span></h2><span class="cnt" id="since-cnt"></span><span class="since-bad" id="since-bad" hidden></span></button><span class="since-at" id="since-at"></span><button type="button" class="since-read" id="since-read" data-i18n="since.read" data-i18n-title="since.readTip"></button><button type="button" class="rem-fold rem-chev-btn" id="since-chev" tabindex="-1" aria-hidden="true"><svg viewBox="0 0 24 24" class="rem-chev"><path d="m6 9 6 6 6-6"/></svg></button></div><div class="list since-list" id="since-list"></div></section>
       <section class="panel ox" id="now-sec" tabindex="-1"><div class="ph"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8"/></svg><span data-i18n="ops.title"></span></h2><span class="cnt" id="ops-cnt"></span><span class="phsub" id="now-sub"></span><span class="mlegend tail" id="model-legend" role="list"></span></div><div class="list"><div id="now"></div><button type="button" class="cr-older" id="older-toggle" aria-expanded="false" aria-controls="older" hidden></button><div id="older" hidden></div></div></section>
@@ -1663,6 +1577,7 @@ const isCreditOn = (credit) => credit.enabled && credit.isReady && !credit.probl
 const creditWait = (credit) => {
   if (credit.waiting) return 'typed';
   if (!credit.capUsd || !credit.isReady) return '';
+  if (credit.service) return credit.service.kind; // the service does not answer: it tries again by itself
   if (credit.isPaused) return 'paused';
   if (credit.results + credit.runs.filter((run) => run.phase !== 'ended').length >= credit.maxResults) return 'review';
   if (credit.claude === false || isCreditFull(credit)) return '';
@@ -1948,7 +1863,8 @@ const isBusy = (target) => {
 
 // "waiting on you" is only what waits on a click from the OWNER. The moment the owner clicks, their part of the card is done: it leaves the
 // waiting list and the hand badge, and is listed under "waiting for the coordinator" while the coordinator has not closed the request.
-//   decide / user_done / delegate_step / skip_step: settled for good (a later done or rejected from the coordinator never brings the card back)
+//   decide / user_done / delegate_step / skip_step: settled for good (a later done or rejected from the coordinator never brings the card back;
+//   but a delegate_step the coordinator rejected is the owner's step again)
 //   start_task / cancel_task: settled while the request is open (pending or picked) and fresh
 // A request left open longer than staleAfterMs was probably forgotten: its card comes back (with its "old, check it" tag).
 // to_decision and the like only move a card between lists, so they never settle one.
@@ -1959,7 +1875,7 @@ const OWNER_OPEN_TYPES = ['start_task', 'cancel_task'];
 const openFreshRequest = (request, now, staleAfterMs) => ['pending', 'picked'].includes(request.status) && !(now - Date.parse(request.updatedAt || request.createdAt || 0) >= staleAfterMs);
 const settledByOwner = (request, { now, staleAfterMs }) => {
   if (!request) return false;
-  if (OWNER_FINAL_TYPES.includes(request.type) && ['done', 'rejected'].includes(request.status)) return true;
+  if (OWNER_FINAL_TYPES.includes(request.type) && (request.status === 'done' || (request.status === 'rejected' && request.type !== 'delegate_step'))) return true;
   return (OWNER_FINAL_TYPES.includes(request.type) || OWNER_OPEN_TYPES.includes(request.type)) && openFreshRequest(request, now, staleAfterMs);
 };
 // A suggestion is settled by the owner's accept / dismiss click. Draft ids are reused after archiving: a request older than the draft belongs to an earlier one.
@@ -1990,7 +1906,8 @@ const reqStatus = (target) => {
   if (sendErrors.has(target)) return ` · <span class="req err">${esc(sendErrors.get(target))}</span>`;
   const r = requestsByTarget.get(target);
   // A restored card is waiting again: the finished restore click is no "Done" on it.
-  if (!r || (r.status === 'done' && String(r.type).startsWith('undefer_'))) return '';
+  // A «Later» still being written on its draft is nobody's to wait for.
+  if (!r || r.writing || (r.status === 'done' && String(r.type).startsWith('undefer_'))) return '';
   const msg = r.message ? ` — ${bdi(esc(r.message))}` : '';
   // Open requests show their age, so one the coordinator never picked up is visible.
   const age = ['pending', 'picked'].includes(r.status) ? ` ${agoI(r.updatedAt || r.createdAt)}` : '';
@@ -2336,7 +2253,7 @@ const cardFp = (target) => {
   return '';
 };
 const withFp = (body) => { const fp = cardFp(body.target); return fp ? { ...body, fp } : body; };
-const OPTIMISTIC_TYPES = new Set(['decide', 'user_done', 'delegate_step', 'skip_step', 'start_task', 'cancel_task', 'accept_suggestion', 'dismiss_suggestion', ...Object.keys({ defer_decision: 1, defer_user_action: 1, defer_task: 1 })]);
+const OPTIMISTIC_TYPES = new Set(['decide', 'user_done', 'delegate_step', 'skip_step', 'start_task', 'cancel_task', 'accept_suggestion', 'dismiss_suggestion', ...Object.keys({ defer_decision: 1, defer_user_action: 1, defer_task: 1, defer_suggestion: 1 })]);
 const sendAction = async (btn) => {
   const { type, target, choice } = btn.dataset;
   if (isBusy(target)) return;
@@ -2433,18 +2350,26 @@ let lastState = null;
 // details did not open. The rows are written only when their HTML really changed.
 const drawnHtml = new Map();
 const setHtml = (id, html) => { if (drawnHtml.get(id) === html && $(id).firstChild) return; drawnHtml.set(id, html); $(id).innerHTML = html; };
-// The health strip is patched cell by cell: a cell whose markup did not change is left alone (an idle agents dot is never recreated, so it cannot flicker).
-const drawnCells = new Map();
-const setCells = (id, cells) => {
+// The table of live operations is patched row by row: a row whose markup did not change is left alone, so its dot and its bar do not start again.
+const drawnRows = new Map();
+const setRows = (id, rows) => {
   const box = $(id);
-  const prev = drawnCells.get(id);
-  if (!prev || prev.length !== cells.length || box.children.length !== cells.length) { drawnCells.set(id, cells.slice()); box.innerHTML = cells.join(''); return; }
-  cells.forEach((html, i) => {
+  const prev = drawnRows.get(id);
+  drawnRows.set(id, rows.slice());
+  if (!prev || prev.length !== rows.length || box.children.length !== rows.length) { box.innerHTML = rows.join(''); return; }
+  rows.forEach((html, i) => {
     if (prev[i] === html) return;
     const tpl = document.createElement('template'); tpl.innerHTML = html;
     box.children[i].replaceWith(tpl.content.firstElementChild);
   });
-  drawnCells.set(id, cells.slice());
+};
+// A redraw takes the element away that has the focus: the one with the same key, or on the same task, gets it back.
+const keepingFocus = (box, draw) => {
+  const { key = '', item = '' } = box.contains(document.activeElement) ? document.activeElement.dataset : {};
+  draw();
+  if (!(key || item) || box.contains(document.activeElement)) return;
+  const same = box.querySelector(`[data-key="${CSS.escape(key)}"]`) || (item && box.querySelector(`[data-item="${CSS.escape(item)}"]`));
+  same?.focus({ preventScroll: true });
 };
 // The three top-bar lists (hundreds of rows) are built only while they are open.
 const pops = {};
@@ -2776,6 +2701,7 @@ const closeHelp = () => {
 };
 $('now').addEventListener('click', (e) => { if (e.target.closest('.help-link')) openHelp(); });
 $('help-close').onclick = closeHelp;
+$('help-open').onclick = () => { setGear(false, true); openHelp(); }; // the focus comes back to the gear when the help closes
 $('help').addEventListener('click', (e) => { if (e.target === $('help')) closeHelp(); });
 
 document.addEventListener('keydown', (e) => {
@@ -2895,7 +2821,7 @@ document.addEventListener('mouseover', (e) => { const el = tipTarget(e); if (el)
 document.addEventListener('focusin', (e) => { const el = tipTarget(e); if (el) showTip(el); else hideTip(); });
 document.addEventListener('click', (e) => { const el = e.target.closest?.('.topbar .wnet, .topbar .spill'); if (el) showTip(el); else hideTip(); });
 document.addEventListener('scroll', hideTip, true);
-// The header keeps one chip (where the work runs); the gate and load readings live in the health strip.
+// The header keeps one chip (where the work runs); a gate that runs and a high load are alert lines.
 const updateGatePill = () => updateWherePill();
 // The "where" chip: is the work running on this machine, on the model's servers, on both, or nowhere. The icons stay; the one in use is lit.
 // The OS logo on the "this machine" half of the chip, by the server's process.platform (machine.platform).
@@ -2976,7 +2902,7 @@ const renderMachine = (m) => {
   if (!m) return;
   updateWherePill();
   updateNetChip();
-  renderHealth(); // the load cell lives in the health strip; an unchanged poll only brings a new machine block
+  renderHealth(); // a high load is an alert line; an unchanged poll only brings a new machine block
 };
 
 // ---- The recommended option ----
@@ -3025,7 +2951,7 @@ const loadRecommendations = (decisions) => {
 // taken back (sendAction); one the server has recorded replaces its stand-in.
 const optimistic = new Map(); // target -> { type, choice, at }
 let rawState = null;
-const OPTIMISTIC_DEFER = { defer_decision: 'decisions', defer_user_action: 'userActions', defer_task: 'tasks' };
+const OPTIMISTIC_DEFER = { defer_decision: 'decisions', defer_user_action: 'userActions', defer_task: 'tasks', defer_suggestion: 'suggestions' };
 const withOptimistic = (s) => {
   if (!s || !optimistic.size) return s;
   const requests = [...(s.requests || [])];
@@ -3136,10 +3062,8 @@ const renderState = (s) => {
   const workerProgress = (w) => {
     if (!w.active) return '';
     const key = `team:${w.name}`;
-    const source = (now) => agentProgress(w, 'run', lastState?.timing, now, gates);
-    teamSources.set(key, source);
-    const p = source(Date.now());
-    return `<span class="wk-prog">${pctCell(key, p, WORKER_STATUS.working)}${barCell(p, 'run')}</span>`;
+    teamSources.set(key, (now) => agentProgress(w, 'run', lastState?.timing, now, gates));
+    return `<span class="wk-prog">${pctCell(key, WORKER_STATUS.working)}${barCell(WORKER_STATUS.working, w.credit)}</span>`;
   };
   const workerRow = (w) => `<div class="row wk${!w.active && ['silent', 'idle'].includes(w.status) ? ' stale' : ''}" data-key="${esc(w.name + w.status)}">
     <span class="dot" style="background:${w.active ? 'var(--green)' : w.status === 'failed' ? 'var(--red)' : w.status === 'silent' ? 'var(--amber)' : 'var(--gray)'}"></span>
@@ -3280,15 +3204,16 @@ const renderState = (s) => {
   // waiting. Each row keeps its request line (and the "old, check it" tag when it was picked long ago).
   // "waiting for the coordinator": the owner's clicks that arrived and that the coordinator has not closed yet. Built from the requests
   // (a decision the server already closed is not in the lists), never counted in the hand icon.
-  const cardOf = (id) => s.decisions.find((d) => d.id === id) || allUserActions.find((u) => u.id === id) || s.tasks.find((t) => t.id === id) || null;
-  const coordKinds = { decide: [tx('chip.decision'), 't-dec'], user_done: [tx('chip.step'), 't-step'], delegate_step: [tx('chip.step'), 't-step'], skip_step: [tx('chip.step'), 't-step'], start_task: [tx('chip.task'), 't-task'], cancel_task: [tx('chip.task'), 't-task'] };
+  const cardOf = (id) => s.decisions.find((d) => d.id === id) || allUserActions.find((u) => u.id === id) || s.tasks.find((t) => t.id === id) || allSuggestions.find((x) => x.id === id) || null;
+  const idea = [tx('chip.suggestion'), ''];
+  const coordKinds = { decide: [tx('chip.decision'), 't-dec'], user_done: [tx('chip.step'), 't-step'], delegate_step: [tx('chip.step'), 't-step'], skip_step: [tx('chip.step'), 't-step'], start_task: [tx('chip.task'), 't-task'], cancel_task: [tx('chip.task'), 't-task'], accept_suggestion: idea, dismiss_suggestion: idea, defer_suggestion: idea, undefer_suggestion: idea };
   const coordRow = (r) => {
     const card = cardOf(r.target);
     const [label, cls] = (card || r).isQuestion ? [tx('chip.question'), 't-step'] : coordKinds[r.type];
     return `<div class="row" data-item="${esc(r.target)}" tabindex="0" data-key="${esc('inbox:coord:' + r.target)}"><span class="rtag ${cls}">${label}</span><span class="dot" style="background:var(--amber)"></span><div class="grow"><div class="title">${ownText(card?.title || r.title || r.target)}</div><div class="sub"><span class="en">${esc(r.target)}</span>${reqStatus(r.target)}</div></div></div>`;
   };
   const coordRequests = [...requestsByTarget.values()].filter((r) => coordKinds[r.type] && openFreshRequest(r, freshness.now, freshness.staleAfterMs));
-  const workingRows = coordRequests.map(coordRow);
+  const workingRows = coordRequests.filter((r) => !r.writing).map(coordRow);
   setHtml('working', workingRows.length ? `<details class="sugg" id="wait-working"${waitWorkingOpen ? ' open' : ''}><summary>${tx('working.title', { n: workingRows.length })} <span class="sub">${tx('working.hint')}</span></summary>${workingRows.join('')}</details>` : '');
   setHtml('later', laterRows.length ? `<details class="sugg" id="wait-later"${waitLaterOpen ? ' open' : ''}><summary>${tx('later.title', { n: laterRows.length })}</summary>${laterRows.join('')}</details>` : '');
   setHtml('decisions', inbox.length ? inbox.join('') : `<div class="empty">${tx('inbox.empty')}</div>`);
@@ -3327,7 +3252,7 @@ const renderState = (s) => {
   fitAnswers();
 };
 
-// ---- The operations console (Work tab): a health strip with the alerts under it, then the live operations table, the gates
+// ---- The operations console (Work tab): what was used and the alerts, then the live operations table, the gates
 // table, the deploys, the latest changes and the day. Every number comes from /api/state and /api/gates; nothing is estimated. ----
 const STEPS_LOCAL = tx('pipe.stepsLocal');
 const STEPS = tx('pipe.steps');
@@ -3335,38 +3260,51 @@ const RUN_TEXT = tx('pipe.run');
 const WAIT_TEXT = tx('pipe.wait');
 const FAIL_TEXT = tx('pipe.fail');
 const OPS = tx('ops');
-const ETA_TX = { ...tx('eta'), conf: tx('eta.conf') };
 const fmtClock = (ms) => {
   if (!Number.isFinite(ms)) return '—';
   const t = Math.max(0, Math.floor(ms / 1000));
   const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), sec = t % 60;
   return h ? `${h}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}` : `${m}:${String(sec).padStart(2, '0')}`;
 };
-// The rules behind the console, free of page state so test/page.test.js can run them: which segment of the stage bar is in which
-// state, the usual time of the step a row is in, when a clock is over its usual time, and which alerts the strip shows.
+// The rules behind the console, free of page state so test/page.test.js can run them: the state of a
+// row, the usual time of the step it is in, when a clock is over its usual time, and which alerts are shown.
 /* ops-logic:begin */
-const OVER_USUAL = 1.5; // the clock turns amber past this multiple of the usual time
-const LATE_USUAL = 2; // and the row becomes an alert past this one
+const LATE_USUAL = 2; // the row becomes an alert past this multiple of the usual time
 const HIGH_LOAD = 10; // 5-minute load average: amber from here
 const VERY_HIGH_LOAD = 20; // red from here
-const FAILED_GATE_WINDOW_MS = 24 * 3600 * 1000; // a gate that failed longer ago than this is history, not an alert
-// One state per step of a row's stage bar: the steps before the current one are done, the current one has the row's state.
-// The status of a task row, one rule from the server's row: a finished one is ok; a waiting one whose own work is done and that waits on
-// another open task (row.waitingOn, set by the server: lib/waiting-on.js) is 'dep', an hourglass that names that task; every other wait
-// keeps the pause icon; run and fail as they are. When the awaited task is Done the server drops waitingOn and the row is itself again.
-// A waiting row says what it waits for (0.2.41): another task (dep, hourglass), its review (review, eye), its next pipeline step
-// (next, clock), or only to be closed (closing, double check). The pause icon is kept for a row nobody works on: stopped, a stale gate,
-// or a task that has not started.
+const FAILED_GATE_WINDOW_MS = 24 * 3600 * 1000; // a gate that failed longer ago than this is history, not an alert (the full gate on the commit main still stands at has no such limit)
+// The status of a task row, one rule from the server's row. A finished one is ok; run and fail as they are. A waiting one says what it waits
+// for: another open task (dep; row.waitingOn, set by the server: lib/waiting-on.js, and dropped when that task is Done), an answer of the
+// owner (ask), its review (review), the next step of the chain (next). `ready`: only joining, the full gate or the release is left
+// (lib/task-stage.js isReadyForRelease). A local task whose review ended without a verdict still waits for one. The pause icon (wait) is
+// kept for a row nobody works on: stopped, a stale gate, a fix to be done, a task that has not started, a run on credit that waits.
+// A task on Console credit between two runs: nothing runs until the service answers again, the owner has decided, or a place is free. Its word
+// in tx('ops.words') by the kind of its step.
+const HELD_WORD = { wait: 'held', owner: 'answer', turn: 'turn' };
+const heldWord = (agent) => (agent?.credit && HELD_WORD[agent.stepKind]) || '';
+const isHeldRun = (agent) => Boolean(heldWord(agent));
 const rowStatusKind = (row) => {
-  if (row.state === 'done') return 'ok';
+  if (row.state === 'done') return row.ready ? 'ready' : 'ok';
+  if (row.state === 'run') return isHeldRun(row.agent) ? 'wait' : 'run';
   if (row.state !== 'wait') return row.state;
+  if (row.asks) return 'ask';
   if (row.staleGate) return 'wait';
   if (/^TASK-\d+(?:\.\d+)*$/.test(row.waitingOn || '')) return 'dep';
   if (row.stopped || !(row.step >= 1)) return 'wait';
-  if (row.local && row.step === 2) return 'closing';
-  return row.step === 1 ? 'review' : 'next';
+  if (row.ready) return 'ready';
+  return row.step === 1 || row.local ? 'review' : 'next';
 };
-const stageStates = (row, count) => Array.from({ length: count }, (_step, i) => (row.state === 'done' || i < row.step ? 'done' : i === row.step ? row.state : 'todo'));
+// The one word of a row that does not run (tx('ops.words')), by the same rule: { word, mood }. dep and fail name the task and the step instead.
+const NEXT_WORD = { 2: 'gate', 3: 'merge', 4: 'main', 5: 'deploy', 6: 'live' };
+const WORD_OF = { ok: ['done', 'done'], ready: ['ready', 'ok'], ask: ['answer', 'wait'], review: ['review', 'wait'], dep: ['dep', 'wait'], fail: ['failed', 'bad'] };
+const rowWord = (row) => {
+  const kind = rowStatusKind(row);
+  if (WORD_OF[kind]) { const [word, mood] = WORD_OF[kind]; return { word, mood }; }
+  if (kind === 'next') return { word: NEXT_WORD[row.step], mood: 'wait' };
+  if (row.state === 'run') return { word: heldWord(row.agent), mood: 'wait' };
+  if (row.staleGate) return { word: 'main', mood: 'wait' };
+  return row.stopped ? { word: 'stopped', mood: 'done' } : row.fix ? { word: 'fix', mood: 'wait' } : { word: 'nobody', mood: 'wait' };
+};
 // The usual time of the running step, only where a record says it: build and review from the median run of finished agents with the
 // same role and model (state.timing), the two gates from their lane's usual time (/api/gates). Merge, deploy and the live check have none.
 // A usual time needs MIN_USUAL_RUNS finished runs: a median of one quick run flagged every later run as late (0.2.1).
@@ -3391,12 +3329,21 @@ const jobUsualMs = (agent, timing, gateInfo) => {
 //      MIN_USUAL_RUNS runs (state.timing.byKind) → 'history';
 //   3. else nothing: the clock runs alone, never amber, never an alert. The mixed role and model median is never a fallback.
 // Background jobs keep their own rule (jobUsualMs, 0.2.35) → 'job'; the gates of a task row their lane → 'lane'.
+// A run on Console credit has the times of the runs before it on the credit (state.timing.credit, lib/credit-times.js), never those of an
+// agent: of the same model and kind of run (build, review, fix) → 'credit', else of all of them → 'creditAll'. The time that the task's
+// description gives it is for the build.
 const MAX_EXPECTED_MIN = 360, MINUTE_MS = 60000; // a set time is whole minutes, 1 to 360 (server.js and agent.js check the same)
 const isExpectedMs = (ms) => Number.isInteger(ms) && ms >= MINUTE_MS && ms <= MAX_EXPECTED_MIN * MINUTE_MS && ms % MINUTE_MS === 0;
 const workKindOf = (agent) => (!agent?.sideOf && /^TASK-\d+(?:\.\d+)*$/i.test(String(agent?.taskId || (typeof agent?.task === 'string' ? agent.task : agent?.task?.id) || '').trim()) ? 'task' : 'side');
 const NO_USUAL = { ms: 0, source: 'none' };
+const creditUsual = ({ model, stepKind = 'build', expectedMs }, timing) => {
+  if (stepKind === 'build' && isExpectedMs(expectedMs)) return { ms: expectedMs, source: 'set' };
+  const own = timing?.credit?.byKind?.[`${model}|${stepKind}`], all = timing?.credit?.all;
+  return own ? { ...own, source: 'credit' } : all ? { ...all, source: 'creditAll' } : NO_USUAL;
+};
 const resolveUsual = (agent, timing, { kind, gateInfo } = {}) => {
   if (!agent) return NO_USUAL;
+  if (agent.credit) return creditUsual(agent, timing);
   if (isJobAgent(agent)) { const ms = jobUsualMs(agent, timing, gateInfo); return ms > 0 ? { ms, source: 'job' } : NO_USUAL; }
   const work = kind || workKindOf(agent);
   const record = timing?.byKind?.[`${agent.role}|${agent.model || ''}|${work}`];
@@ -3423,14 +3370,22 @@ const usualTip = (usual, text, clock) => {
   if (!(usual?.ms > 0)) return text('ops').noUsual;
   const head = text('pipe.usual', { time: clock(usual.ms) });
   if (usual.source === 'set') return `${head} · ${usual.historyMs > 0 ? text('usual.setHistory', { time: clock(usual.historyMs) }) : text('usual.set')}`;
+  if (usual.source === 'credit') return `${head} · ${text('usual.credit', { n: usual.n })}`;
+  if (usual.source === 'creditAll') return `${head} · ${text('usual.creditAll', { n: usual.n })}`;
   if (usual.source !== 'history') return head;
   const kind = usual.kind === 'task' ? text('usual.kind.task') : text('usual.kind.side');
   return `${head} · ${text('usual.history', { n: usual.n, model: usual.model || '—', role: text('role')?.[usual.role] || usual.role, kind })}`;
 };
-// 'none' without a usual time (nothing to compare with), then 'ok', 'over' (amber clock) and 'late' (an alert).
-const paceOf = (elapsedMs, usualMs) => (!(usualMs > 0) ? 'none' : elapsedMs > usualMs * LATE_USUAL ? 'late' : elapsedMs > usualMs * OVER_USUAL ? 'over' : 'ok');
+// Where the time of a running step stands: { isLate, minutes, at }. minutes: left, or past the usual time; at: elapsed of usual in percent,
+// where the mark of the bar is. null without a usual time.
+const timeOf = (elapsedMs, usualMs) => {
+  if (!(usualMs > 0) || !(elapsedMs >= 0)) return null;
+  return { isLate: elapsedMs > usualMs, minutes: Math.max(1, Math.round(Math.abs(usualMs - elapsedMs) / MINUTE_MS)), at: Math.min(100, (elapsedMs / usualMs) * 100) };
+};
+// The full gate ran on the commit main stands at: what it found is still so, however long ago.
+const isOnMainHead = (gate, mainHead) => Boolean(mainHead && gate?.commit) && String(gate.commit).slice(0, 7) === String(mainHead).slice(0, 7);
 // The alerts, worst first. A card waiting on the owner is not one of them: that is the hand icon's count.
-const computeAlerts = ({ rows = [], loose = [], gatesRecent = [], machine = {}, timing, lanes, now, lost = false, mainHead = '', stateWarnings = [], problems = [] }) => {
+const computeAlerts = ({ rows = [], loose = [], gatesRecent = [], machine = {}, timing, lanes, now, lost = false, mainHead = '', stateWarnings = [], problems = [], creditStop = '' }) => {
   const alerts = [];
   if (lost) alerts.push({ level: 'bad', kind: 'lost' });
   // a state file of the server that does not parse (state.stateWarnings): shown from its last good copy, or empty when there is none
@@ -3453,27 +3408,29 @@ const computeAlerts = ({ rows = [], loose = [], gatesRecent = [], machine = {}, 
   const latest = new Map();
   for (const gate of gatesRecent) if (!latest.has(gate.id)) latest.set(gate.id, gate);
   for (const gate of latest.values()) {
-    if (gate.result !== 'failed' || now - Date.parse(gate.finishedAt || 0) > FAILED_GATE_WINDOW_MS) continue;
+    if (gate.result !== 'failed') continue;
+    const isCurrentMain = gate.id === 'MAIN' && isOnMainHead(gate, mainHead);
+    if (!isCurrentMain && now - Date.parse(gate.finishedAt || 0) > FAILED_GATE_WINDOW_MS) continue;
     if (failedRows.some((row) => row.gate === gate.id || row.id === gate.id)) continue; // already said by its task's row
-    if (gate.id === 'MAIN' && mainHead && gate.commit && String(gate.commit).slice(0, 7) !== String(mainHead).slice(0, 7)) continue; // main moved on: the rows say it must run again
+    if (gate.id === 'MAIN' && mainHead && gate.commit && !isCurrentMain) continue; // main moved on: the rows say it must run again
     alerts.push({ level: 'bad', kind: 'gateFailed', id: gate.id, count: gate.summary?.fail ?? gate.fail ?? 0, go: 'tests-sec' });
   }
   for (const agent of loose) if (agent.status === 'failed' && now - Date.parse(agent.endedAt || 0) < (agent.keepMs || 180000)) alerts.push({ level: 'bad', kind: 'sideFailed', id: agent.id, name: agent.note || agent.id, role: isJobAgent(agent) ? 'job' : agent.role || '', go: 'now-sec' });
   const five = Number(machine.five) || 0;
   if (five >= HIGH_LOAD) alerts.push({ level: five >= VERY_HIGH_LOAD ? 'bad' : 'warn', kind: 'load', load: five });
+  if (creditStop && creditStop !== 'owner') alerts.push({ level: 'warn', kind: 'creditStopped', why: creditStop, go: 'credit' }); // the owner knows about the own stop
   for (const row of rows) {
-    if (row.state !== 'run' || !row.since || row.aside) continue; // a long search is not a fault
+    if (row.state !== 'run' || !row.since || row.aside || row.agent?.credit) continue; // a long search is not a fault, and the usual time of a run on credit is a rough one
     const usual = rowUsual(row, timing, lanes).ms, elapsed = now - Date.parse(row.since);
-    if (paceOf(elapsed, usual) === 'late') alerts.push({ level: 'warn', kind: 'late', id: row.id, name: row.id, ratio: elapsed / usual, go: 'now-sec' });
+    if (usual > 0 && elapsed > usual * LATE_USUAL) alerts.push({ level: 'warn', kind: 'late', id: row.id, name: row.id, ratio: elapsed / usual, go: 'now-sec' });
   }
   // Side agents (no task) raise no over-time alert: their "usual" is the per-kind side median (from 3 runs) or a set time, and a long
-  // review or search is not a fault. Their amber clock in the operations table stays.
+  // review or search is not a fault. Their amber "late" in the operations table stays.
   return [...alerts.filter((alert) => alert.level === 'bad'), ...alerts.filter((alert) => alert.level !== 'bad')];
 };
 // ---- Progress: one number per row, and never a made-up one. ----
 const PROGRESS_CAP = 95; // an estimate stops here until the work really ends, also when the clock is past the usual time
 const DEFAULT_STAGE_MS = 60 * 1000; // a stage with no record (merge, deploy, the live check) counts as a short one
-const REPORT_PHASE_PCT = 98; // side work that finished and is handing over its report
 const reportedPct = (agent) => (Number.isInteger(agent?.progress) && agent.progress >= 0 && agent.progress <= 100 ? agent.progress : null);
 // The usual run of a role over every model on record (weighted by how many runs each has): the weight of a build or a review that is not running.
 const roleUsualMs = (timing, role) => {
@@ -3499,7 +3456,6 @@ const stageWeights = (row, count, timing, lanes) => Array.from({ length: count }
 // estimate), else its clock against the usual time, held at PROGRESS_CAP. { pct, estimated, over, stage, total, step }.
 const taskProgress = (row, count, timing, lanes, now) => {
   const stage = Math.min(row.step, count - 1);
-  if (row.state === 'done') return { pct: 100, estimated: false, over: false, stage: count, total: count, step: '' };
   const weights = stageWeights(row, count, timing, lanes);
   const total = weights.reduce((sum, weight) => sum + weight, 0) || 1;
   const done = weights.slice(0, stage).reduce((sum, weight) => sum + weight, 0);
@@ -3512,35 +3468,40 @@ const taskProgress = (row, count, timing, lanes, now) => {
   }
   return { pct: Math.min(PROGRESS_CAP, Math.round(((done + share * weights[stage]) / total) * 100)), estimated, over, stage: stage + 1, total: count, step: (row.state === 'run' && row.agent?.step) || '' };
 };
-// Side work has no stages: what the agent reported, else (silent: true) "no report" and an empty bar; then its last phases
-// (handing over the report, handed over). A background job (gate, deploy) never reports: its clock against the usual run (held at
-// PROGRESS_CAP), or a moving bar with no history. A failed or stopped agent has no number either.
+// Side work has no stages: what the agent reported, else (silent: true) no number. A background job (gate, deploy) never reports: its clock against the usual run (held at
+// PROGRESS_CAP), or no number with no history. One that ended has none either.
 const isBackgroundJob = (agent) => /^(job-|deploy-)/.test(agent.id || agent.name || '');
+// A run on Console credit reports nothing: its clock against the usual time is all there is, always an estimate. stage: of build, review, done.
+const CREDIT_STAGES = 3;
+const creditStage = (agent) => (agent.stepKind === 'review' ? 2 : 1);
+const startOf = (agent) => (agent.credit && agent.stepAt) || agent.startedAt;
+const clockShare = (elapsed, usual) => Math.min(PROGRESS_CAP, Math.round((elapsed / usual) * 100));
 const agentProgress = (agent, phase, timing, now, gateInfo, kind) => {
   const step = agent.step || '';
-  if (phase === 'handed') return { pct: 100, estimated: false, over: false, step: '' };
-  if (phase === 'report') return { pct: REPORT_PHASE_PCT, estimated: false, over: false, step: '' };
   if (phase !== 'run') return { pct: null, estimated: false, over: false, step: '' };
-  const usual = agentUsual(agent, timing, gateInfo, kind).ms, elapsed = now - Date.parse(agent.startedAt);
+  const usual = agentUsual(agent, timing, gateInfo, kind).ms, elapsed = now - Date.parse(startOf(agent));
   const over = usual > 0 && elapsed > usual;
   const reported = reportedPct(agent);
   if (reported !== null) return { pct: reported, estimated: false, over, step };
   // A model agent that reported nothing is "no report", not a number from its clock that sat at ≈95%. A background
   // job (a gate, a deploy) never reports: its clock against the usual time stays its progress.
-  if (!isBackgroundJob(agent)) return { pct: null, estimated: false, silent: true, over: false, step };
+  if (!agent.credit && !isBackgroundJob(agent)) return { pct: null, estimated: false, silent: true, over: false, step };
   if (!(usual > 0) || !(elapsed >= 0)) return { pct: null, estimated: true, over: false, step };
-  return { pct: Math.min(PROGRESS_CAP, Math.round((elapsed / usual) * 100)), estimated: true, over, step };
+  return { pct: clockShare(elapsed, usual), estimated: true, over, step };
 };
 const verdictOf = (alerts) => (alerts.some((alert) => alert.kind === 'lost') ? 'lost' : alerts.some((alert) => alert.level === 'bad') ? 'bad' : alerts.length ? 'warn' : 'ok');
 /* ops-logic:end */
 // The order of the live-operations table: what runs now on top (oldest start first), then what is held (a waiting or failed
-// stage, still open), then what ended (side work that finished, failed or stopped, and finished tasks), the latest end first.
+// stage, still open, or ready for the release), then what ended (side work that finished, failed or stopped, a run on credit that failed, and
+// finished tasks), the latest end first.
 // Rows with no usable time keep their place among themselves, after the dated ones. Returns [{ kind, item, tier }].
 /* ops-order:begin */
+// Open work that nobody does right now. A run on credit that failed is no task to go on with, and a result of a task that is Done waits for nobody.
+const isStillOpen = (row) => Boolean(row.ready) || (row.credit ? row.state === 'wait' && row.status !== 'Done' : row.state === 'wait' || row.state === 'fail');
 const OPS_TIERS = ['run', 'held', 'ended'];
 const orderOps = (rows, loose, others, phaseOf) => {
   const entries = [
-    ...rows.map((row) => ({ kind: 'task', item: row, tier: row.state === 'run' ? 'run' : row.state === 'done' || row.credit ? 'ended' : 'held', at: Date.parse(row.since) })),
+    ...rows.map((row) => ({ kind: 'task', item: row, tier: row.state === 'run' ? 'run' : isStillOpen(row) ? 'held' : 'ended', at: Date.parse(row.since) })),
     ...loose.map((agent) => { const isRunning = phaseOf(agent) === 'run'; return { kind: 'side', item: agent, tier: isRunning ? 'run' : 'ended', at: Date.parse(isRunning ? agent.startedAt : agent.endedAt) }; }),
     ...others.map((worker) => ({ kind: 'agent', item: worker, tier: 'run', at: Date.parse(worker.startedAt) })),
   ];
@@ -3567,68 +3528,95 @@ const DASH = '<span class="ox-dash">—</span>';
 // The slot of a row with no model (a background job): the icon of where it runs, from the row's host ('local' = this machine, by its platform; 'server' = Linux). A row with no host keeps the dash.
 const hostDot = (host) => { const os = host === 'server' ? 'linux' : host === 'local' ? pickWhereOs(lastState?.machine?.platform) : ''; if (!os) return ''; const tip = esc(host === 'server' ? tx('host.server') : tx('host.local', { machine: describeMachine(lastState?.machine?.platform) })); return `<span class="hdot" data-host="${host}" role="img" title="${tip}" aria-label="${tip}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${WHERE_OS_ICONS[os]}"/></svg></span>`; };
 // A row's status: a pulsing dot while it runs, else an icon; the word is the title and the accessible name.
-const ST_ICON = { ok: 'check', fail: 'x', wait: 'pause', dep: 'hourglass', review: 'eye', next: 'clock', closing: 'checkCheck', stop: 'circleStop', halt: 'circleStop', send: 'send', handed: 'checkCheck', 'k-info': 'info', 'k-warn': 'alert' };
+const ST_ICON = { ok: 'check', fail: 'x', wait: 'pause', dep: 'hourglass', review: 'eye', next: 'clock', ready: 'circleCheck', ask: 'user', stop: 'circleStop', halt: 'circleStop', send: 'send', handed: 'checkCheck', 'k-info': 'info', 'k-warn': 'alert' };
 const stIcon = (kind, label) => `<span class="ox-st ${kind}" role="img" aria-label="${esc(label)}" title="${esc(label)}">${kind === 'run' ? '<span class="dot run"></span>' : ico(ST_ICON[kind])}</span>`;
 // The icon of an agent's or a job's row in the lists of the Work tab.
 const agentStIcon = (w, kind) => (isResultUnknown(w) ? stIcon('k-info', NO_RESULT[w.noResult]) : stIcon(kind, WORKER_STATUS[w.status] || w.status));
-// A running clock against its usual time ("4:10 / 7:48"); tickClocks moves the text and turns it amber past OVER_USUAL.
-const elapsedCell = (since, usual = NO_USUAL) => `<span class="ox-el" data-usual="${usual.ms || 0}" data-usual-src="${usual.source || 'none'}" title="${esc(`${tx('pipe.stepTime')} · ${usualTip(usual, tx, fmtClock)}`)}"><span class="num tk" data-since="${esc(since)}"></span>${usual.ms ? `<span class="num u">/ ${fmtClock(usual.ms)}</span>` : ''}</span>`;
 // The task a row waits on, with how many others: "TASK-31 and 3 more".
 const waitingIds = (row) => (row.waitingMore ? txn('pipe.waitingIds', row.waitingMore, { id: row.waitingOn }) : row.waitingOn);
-const pipeWhat = (r) => r.staleGate && r.state === 'wait' ? tx('pipe.staleGate') : rowStatusKind(r) === 'dep' ? tx('pipe.waitingOn', { id: waitingIds(r) }) : r.state === 'done' ? (r.local ? tx('pipe.done') : tx('pipe.live')) : r.local && r.state === 'wait' && r.step === 2 ? tx('pipe.localWait') : r.state === 'run' ? (r.aside ? tx('who.verb')[r.agent.role] : RUN_TEXT[r.step]) : r.state === 'fail' ? FAIL_TEXT[r.step] : WAIT_TEXT[r.step];
+// Why a task is ready for the release: its review, or for a Done task with no review on record where its work is.
+const READY_TEXT = { branch: tx('pipe.readyBranch'), merged: tx('pipe.readyMerged') };
+const readyWhy = ({ unreviewed }) => READY_TEXT[unreviewed] || tx('pipe.ready');
+const pipeWhat = (r) => r.staleGate && r.state === 'wait' ? tx('pipe.staleGate') : rowStatusKind(r) === 'dep' ? tx('pipe.waitingOnTip', { id: waitingIds(r) }) : r.asks && r.state === 'wait' ? tx('pipe.asks') : r.ready ? readyWhy(r) : r.state === 'done' ? (r.local ? tx('pipe.done') : tx('pipe.live')) : r.local && r.state === 'wait' && r.step === 2 ? tx('pipe.localWait') : isHeldRun(r.agent) ? tx('ops.words').held : r.state === 'run' ? (r.aside ? tx('who.verb')[r.agent.role] : RUN_TEXT[r.step]) : r.state === 'fail' ? FAIL_TEXT[r.step] : WAIT_TEXT[r.step];
 const ROLE_ICON = { planner: 'clipboard', executor: 'hammer', reviewer: 'eye' };
-// The progress of a row: the number ("≈" in front of an estimate), and for side work one bar (a moving one when there is no basis).
-// progressSources keeps how to work each row's number out again, so the 1s timer moves it without a redraw.
+// A running row: the number ("≈" in front of an estimate), the bar with the mark of the time, and in the last column the time left. The
+// markup holds no figure that moves: paintProgress writes them all, at once after a redraw and then every second, so a row is drawn again
+// only when its step or its words change. progressSources keeps how to work a row's figures out: (now) -> { pct, estimated, over, step, time,
+// usual, since, isApprox }.
 const progressSources = new Map();
 const teamSources = new Map(); // the running agents of the Agents tab (drawn before the Work tab clears its own)
-const pctText = (p) => (p.silent ? OPS.noReport : p.pct === null ? '' : `${p.estimated ? '≈' : ''}${p.pct}%`);
-const pctTip = (p, head) => [head, p.silent ? OPS.noReportTip : p.pct === null ? (p.estimated ? OPS.noBasis : '') : `${OPS.progress} ${pctText(p)} · ${p.estimated ? OPS.estimated : OPS.reported}`, p.over ? OPS.overUsual : '', p.step].filter(Boolean).join(' · ');
-const pctCell = (key, p, head) => `<span class="ox-pct num${p.over ? ' over' : ''}${p.pct === null ? ' none' : ''}${p.silent ? ' silent' : ''}" data-prog="${esc(key)}" data-head="${esc(head)}" title="${esc(pctTip(p, head))}">${pctText(p)}</span>`;
-const barWidth = (p) => (p.silent ? 0 : p.pct === null ? (p.estimated ? 35 : 100) : Math.max(3, p.pct));
-const barCell = (p, seg) => `<span class="ox-bar ${seg}${p.over ? ' over' : ''}${p.pct === null && p.estimated ? ' ind' : ''}" aria-hidden="true"><b style="width:${barWidth(p)}%"></b></span>`;
+const withTime = (p, since, usual, now, isApprox = false) => ({ ...p, since, usual, isApprox, time: timeOf(now - Date.parse(since), usual.ms) });
+const pctText = (p) => (p.pct === null ? '—' : `${p.estimated ? '≈' : ''}${p.pct}%`);
+const pctTip = (p, head) => [head, p.silent ? OPS.noReportTip : p.pct === null ? OPS.noBasis : `${OPS.progress} ${pctText(p)} · ${p.estimated ? OPS.estimated : OPS.reported}`, p.over ? OPS.overUsual : '', p.step].filter(Boolean).join(' · ');
+const pctCell = (key, head) => `<span class="ox-pct num" data-prog="${esc(key)}" data-head="${esc(head)}"></span>`;
+const barCell = (head, isCredit = false) => `<span class="nb-bar${isCredit ? ' key' : ''}" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-label="${esc(head)}"><i></i><u hidden></u></span>`;
+const endCell = () => '<span class="ox-end nb-end"><b></b><small></small></span>';
+// "15 min left", "6 min late", or that there is nothing to estimate from.
+const timeWords = ({ time, isApprox }, say = (n) => n) => {
+  if (!time) return OPS.noEstimate;
+  const n = say(time.minutes);
+  return time.isLate ? tx('ops.late', { n }) : isApprox ? tx('ops.leftAbout', { n }) : tx('ops.left', { n });
+};
+const setText = (el, text) => { if (el.textContent !== text) el.textContent = text; };
+const paintBar = (bar, p) => {
+  bar.classList.toggle('late', Boolean(p.time?.isLate));
+  bar.classList.toggle('unknown', p.pct === null && !p.time);
+  bar.firstChild.style.width = `${p.pct ?? 0}%`;
+  bar.lastChild.hidden = !p.time;
+  if (p.time) bar.lastChild.style.insetInlineStart = `${p.time.at.toFixed(1)}%`;
+  if (p.pct === null) bar.removeAttribute('aria-valuenow'); else bar.setAttribute('aria-valuenow', String(p.pct));
+  // no ticking clock in it: a screen reader would keep talking
+  const said = [p.pct === null ? '' : pctText(p), p.usual || p.pct === null ? timeWords(p) : '', p.usual?.ms ? tx('pipe.usual', { time: fmtClock(p.usual.ms) }) : ''].filter(Boolean).join(' · ');
+  if (bar.getAttribute('aria-valuetext') !== said) bar.setAttribute('aria-valuetext', said);
+};
+const paintEnd = (end, p, now) => {
+  end.classList.toggle('late', Boolean(p.time?.isLate));
+  end.classList.toggle('unknown', !p.time);
+  const words = timeWords(p, (n) => num(n));
+  if (end.dataset.words !== words) { end.dataset.words = words; end.firstChild.innerHTML = words; }
+  setText(end.lastChild, `${fmtClock(now - Date.parse(p.since))}${p.usual.ms ? ` / ${fmtClock(p.usual.ms)}` : ''}`);
+  const tip = `${tx('pipe.stepTime')} · ${usualTip(p.usual, tx, fmtClock)}`;
+  if (end.title !== tip) end.title = tip;
+};
 const paintProgress = () => {
   const now = Date.now();
   document.querySelectorAll('#now [data-prog], #workers [data-prog]').forEach((el) => {
     const p = (progressSources.get(el.dataset.prog) || teamSources.get(el.dataset.prog))?.(now);
     if (!p) return;
-    const text = pctText(p);
-    if (el.textContent !== text) el.textContent = text;
+    setText(el, pctText(p));
     el.classList.toggle('over', p.over);
-    el.classList.toggle('silent', !!p.silent);
-    el.title = pctTip(p, el.dataset.head);
-    const bar = el.parentElement.querySelector('.ox-bar');
-    if (bar && (p.pct !== null || p.silent)) { bar.classList.toggle('over', p.over); bar.firstChild.style.width = `${barWidth(p)}%`; }
+    el.classList.toggle('none', p.pct === null);
+    const tip = pctTip(p, el.dataset.head);
+    if (el.title !== tip) el.title = tip;
+    paintBar(el.parentElement.querySelector('.nb-bar'), p);
+    const end = el.closest('.ox-tr')?.querySelector('.nb-end');
+    if (end) paintEnd(end, p, now);
   });
 };
-const segs = (states, label) => `<span class="ox-segs" role="img" aria-label="${esc(label)}">${states.map((st) => `<i class="${st}"></i>`).join('')}</span>`;
-// A task moving through its stages: status, id and title, the stage bar with the stage's name, who works on it, its clock.
+// A row that does not run: its word, and what it means on hover.
+const wordCell = (text, mood, tip, second = '') => `<span class="nb-w ${mood}"${tip ? ` title="${esc(tip)}"` : ''}><span>${esc(text)}</span>${second ? `<span class="said">${esc(second)}</span>` : ''}</span>`;
+const wordText = (r, word) => (word === 'dep' ? tx('pipe.waitingOn', { id: waitingIds(r) }) : word === 'failed' && r.step !== undefined ? FAIL_TEXT[r.step] : tx('ops.words')[word]);
 // Another agent working on the same task (a reviewer beside the executor): a sub-row under the task's row with its own model, note, progress and clock.
 const alsoRow = (r, a) => {
   const verb = workWord(a, WHO_VERB, a.role || '');
   const key = `also:${r.id}:${a.id}`;
-  const source = (now) => agentProgress(a, 'run', lastState?.timing, now, gates, a.sideOf ? 'side' : 'task');
-  progressSources.set(key, source);
-  const p = source(Date.now());
-  return `<div class="row ox-tr ox-sub${stallClass(a)}" data-item="${esc(r.id)}" tabindex="0" data-key="${esc(`also:${r.id}:${a.id}`)}" title="${esc(`${verb} ${r.id}${a.note ? ` · ${a.note}` : ''}`)}">
+  const kind = a.sideOf ? 'side' : 'task';
+  progressSources.set(key, (now) => withTime(agentProgress(a, 'run', lastState?.timing, now, gates, kind), startOf(a), agentUsual(a, lastState?.timing, gates, kind), now, Boolean(a.credit)));
+  return `<div class="row ox-tr is-run ox-sub${stallClass(a)}" data-item="${esc(r.id)}" tabindex="0" data-key="${esc(`also:${r.id}:${a.id}`)}" title="${esc(`${verb} ${r.id}${a.note ? ` · ${a.note}` : ''}`)}">
     ${stIcon('run', WORKER_STATUS.working)}<span class="ox-c-id en"></span>
     <span class="ox-t"${lineDir(a.note || verb)}>${creditMark(a)}${alsoTasksChip(a)}${esc(a.note || verb)}${stallBadge(a.stall)}</span>
-    <span class="ox-stage">${pctCell(key, p, verb)}<span class="ox-bars">${barCell(p, 'run')}<span class="sl" dir="auto"${stageTip(a, p.step || verb)}>${esc(p.step || verb)}</span></span></span>
-    <span class="ox-who">${modelDot(a.model) || hostDot(a.host) || DASH}</span><span class="ox-end">${elapsedCell(a.startedAt, agentUsual(a, lastState?.timing, gates, a.sideOf ? 'side' : 'task'))}</span>
+    <span class="ox-stage">${pctCell(key, verb)}<span class="ox-bars">${barCell(verb, a.credit)}<span class="sl" dir="auto"${stageTip(a, a.step || verb)}>${esc(a.step || verb)}</span></span></span>
+    <span class="ox-who">${modelDot(a.model) || hostDot(a.host) || DASH}</span>${endCell()}
   </div>`;
 };
 // The other tasks the row's agent works on, beside its main one: they have no row of their own while it runs. In a narrow one-line row it is a count, so the title keeps its place; the tooltip names them.
 const alsoTasksChip = (a) => (a?.alsoTasks?.length ? `<span class="ox-wo ox-also" role="img" aria-label="${esc(tx('pipe.alsoTasksTip', { ids: a.alsoTasks.join(' + ') }))}" title="${esc(tx('pipe.alsoTasksTip', { ids: a.alsoTasks.join(' + ') }))}"><span class="en l">+ ${esc(a.alsoTasks.join(' + '))}</span><span class="en n">+${a.alsoTasks.length}</span></span>` : '');
-// The task a waiting row waits on, right after its id (so a long title never hides it); the tooltip says it goes back to its step.
-const waitingOnChip = (r) => (rowStatusKind(r) === 'dep' ? `<span class="ox-wo" title="${esc(tx('pipe.waitingOnTip', { id: waitingIds(r) }))}">${ico('hourglass')}${esc(tx('pipe.waitingOn', { id: waitingIds(r) }))}</span>` : '');
 // A run on the owner's Console credit (lib/credit-claims.js), said on its row: it is not an agent of the plan.
 const creditMark = (a, words = tx('credit.mark')) => (a?.credit ? `<span class="cr-mark" role="img" title="${esc(words)}" aria-label="${esc(words)}">${ico('key')}API</span>` : '');
-// The work of a run on Console credit that has ended (row.credit, from the server; the older ones from /api/credit): that it ended, and
-// whether it still waits for the coordinator's review. The green check is for work that is merged, and for work that waits with nothing the
-// second model wants changed; what that model said is an opinion and approves nothing. A folder that is gone proves no review. Once the backlog
-// says that the task is Done and nothing is left to take over, it is a finished task like every other: the check, and no sign of what a review
-// said, which the tooltip and the details keep. The check claims no review.
-const CREDIT_VERDICT_ICON = { changes: 'alert', unsure: 'info' };
-const FROM_OUTSIDE = ['owner', 'server', 'lost']; // somebody or something stopped it: that is no failure of the work
+// The work of a run on Console credit that has ended (row.credit, from the server; the older ones from /api/credit): one word, like every
+// other row, and the rest on hover: whether it was merged, why it failed, and what the second model said, which is an opinion and approves
+// nothing. A folder that is gone proves no review. Once the backlog says that the task is Done and nothing is left to take over, it is finished.
+const FROM_OUTSIDE = ['owner', 'server', 'lost', 'network', 'overloaded']; // somebody or something stopped it: that is no failure of the work
 const verdictWords = ({ verdict, reviewedBy }) => (verdict ? tx('credit.said', { model: MODEL_NAME[modelKey(reviewedBy)] || '', verdict: tx('credit.verdicts')[verdict] }) : '');
 // Also what no review looked at: all of the work, or the fix after the last one. A review that was cut short is none.
 const noReviewWords = ({ isFixUnreviewed, notReviewed }) => {
@@ -3638,21 +3626,24 @@ const noReviewWords = ({ isFixUnreviewed, notReviewed }) => {
   return why ? tx('credit.noReviewWhy', { why }) : tx('credit.noReviewYet');
 };
 const isTaskDone = (id) => (lastState?.tasks || []).some((task) => task.id === id && task.status === 'Done');
-const finishWords = (run, isDone) => {
-  if (run.outcome === 'not-started') return { icon: 'fail', words: [['bad', tx('credit.endNotStarted', { why: creditWhy(run.error) })]] };
+// { icon, word, mood, long }: long says more than the word where there is more to say.
+const finishWords = (run, isDone, { ready, asks, unreviewed } = {}) => {
+  if (run.outcome === 'not-started') return { icon: 'fail', word: 'failed', mood: 'bad', long: tx('credit.endNotStarted', { why: creditWhy(run.error) }) };
   if (!['done', 'unknown'].includes(run.outcome)) {
-    const why = tx('credit.outcomes')[run.outcome] || run.outcome;
-    return FROM_OUTSIDE.includes(run.outcome) ? { icon: 'halt', words: [['', tx('credit.endStopped', { why })]] } : { icon: 'fail', words: [['bad', tx('credit.endFailed', { why })]] };
+    const why = endWhy(run);
+    return FROM_OUTSIDE.includes(run.outcome) ? { icon: 'halt', word: 'stopped', mood: 'done', long: tx('credit.endStopped', { why }) } : { icon: 'fail', word: 'failed', mood: 'bad', long: tx('credit.endFailed', { why }) };
   }
-  const isWaiting = run.review === 'waits';
-  if (isWaiting && (run.notReviewed || run.isFixUnreviewed)) return { icon: 'k-warn', words: [['warn', tx('credit.endUnreviewed')]] };
-  if (isDone && run.review) return { icon: 'ok', words: [['good', tx('credit.review').ended]] };
-  if (run.outcome === 'unknown') return { icon: 'k-info', words: [['', tx('credit.review').ended], ...(isWaiting ? [['waits', tx('credit.review').waits]] : [])] }; // the record does not have it any more
-  if (run.review === 'merged') return { icon: 'ok', words: [['good', tx('credit.endMerged')]] };
-  if (['removed', 'reviewed'].includes(run.review)) return { icon: 'k-info', words: [['', tx('credit.endRemoved')]] };
-  if (!isWaiting) return { icon: 'k-info', words: [['', tx('credit.review').ended], ...(run.review ? [['', tx('credit.review')[run.review]]] : [])] };
-  const [icon, mood] = run.verdict === 'changes' ? ['k-warn', 'warn'] : ['ok', 'good'];
-  return { icon, words: [[mood, tx('credit.review').ended], ['waits', tx('credit.review').waits]] };
+  if (ready && isDone) return { icon: 'ready', word: 'ready', mood: 'ok', long: readyWhy({ unreviewed: run.verdict === 'good' && !run.isFixUnreviewed ? '' : unreviewed }) };
+  if (run.review === 'waits') {
+    if (asks) return { icon: 'ask', word: 'answer', mood: 'wait', long: tx('pipe.asks') };
+    if (ready) return { icon: 'ready', word: 'ready', mood: 'ok', long: tx('credit.ready') };
+    if (run.notReviewed || run.isFixUnreviewed) return { icon: 'k-warn', word: 'review', mood: 'wait', long: tx('credit.endUnreviewed') };
+    return run.verdict === 'changes' ? { icon: 'k-warn', word: 'fix', mood: 'wait' } : { icon: 'review', word: 'review', mood: 'wait' };
+  }
+  // the folder is gone, nothing proves a merge and the task is not Done: the work may be lost, so it is not called finished
+  if (['removed', 'reviewed'].includes(run.review) && !isDone) return { icon: 'k-info', word: 'removed', mood: 'done', long: '' };
+  const isOver = run.review === 'merged' || (isDone && Boolean(run.review));
+  return { icon: isOver ? 'ok' : 'k-info', word: 'done', mood: 'done', long: run.review === 'merged' ? tx('credit.endMerged') : '' };
 };
 const tookWords = (run) => {
   const seconds = Math.max(0, Math.round((whenMs(run.endedAt) - whenMs(run.at)) / 1000));
@@ -3662,20 +3653,20 @@ const tookWords = (run) => {
 const runModel = (run) => (run.answeredBy ? tx('credit.askedFor', { model: MODEL_NAME[modelKey(run.model)], by: run.answeredBy }) : MODEL_NAME[modelKey(run.model)] || '');
 const plainText = (html) => { const box = document.createElement('template'); box.innerHTML = html; return box.content.textContent.trim(); };
 // One line, and in the list of older ones a second with the verdict and the time. The rest is said on hover and to a screen reader.
-const finishedRow = (task, title, ended, isOlder = false) => {
+const finishedRow = (task, title, ended, { isOlder = false, ...row } = {}) => {
   const isDone = isTaskDone(task);
   const run = isDone && ended.review === 'waits' ? { ...ended, review: undefined } : ended; // nobody waits for it, though its folder is still there
-  const { icon, words } = finishWords(run, isDone);
+  const { icon, word, mood, long } = finishWords(run, isDone, row);
+  const shown = tx('ops.words')[word];
   const said = verdictWords(run);
   const when = plainText(run.endedAt || run.outcome === 'not-started' ? sinceC(run.endedAt || run.at) : run.at ? tx('credit.began', { ago: sinceC(run.at) }) : '');
   const cost = Number.isFinite(run.spentUsd) ? tx('credit.cost', { usd: dollars(run.spentUsd) }) : tx('credit.unknownCost');
-  const isKnown = (isDone ? Boolean(run.review) : ['waits', 'removed'].includes(run.review)) && !words.some(([, text]) => text === tx('credit.review')[run.review]);
-  const facts = [words.map(([, text]) => text).join(' · '), isKnown ? tx('credit.review')[run.review] : '', said, noReviewWords(run), cost, runModel(run), run.endedAt && run.at && run.outcome !== 'not-started' ? tookWords(run) : '', when].filter(Boolean).join(' · ');
+  const isKnown = (isDone ? Boolean(run.review) : ['waits', 'removed'].includes(run.review)) && ![shown, long].includes(tx('credit.review')[run.review]);
+  const facts = [long || shown, isKnown ? tx('credit.review')[run.review] : '', said, noReviewWords(run), cost, runModel(run), run.endedAt && run.at && run.outcome !== 'not-started' ? tookWords(run) : '', when].filter(Boolean).join(' · ');
   const second = isOlder ? [said, when].filter(Boolean).join(' · ') : '';
-  const sign = !isOlder && run.review === 'waits' && icon !== 'k-warn' && CREDIT_VERDICT_ICON[run.verdict] ? ico(CREDIT_VERDICT_ICON[run.verdict]) : '';
   return `<div class="row ox-tr" role="row" data-item="${esc(task)}" tabindex="0" data-key="${esc(`credit:${task}:${run.id || ''}:${run.review || ''}:${isDone}`)}" title="${esc([title, facts].filter(Boolean).join(' · '))}" aria-label="${esc([task, title, facts].filter(Boolean).join(' · '))}">
-    ${stIcon(icon, words[0][1])}<span class="ox-c-id en">${esc(task)}</span><span class="ox-t ids">${creditMark({ credit: true }, tx('credit.markEnded'))}<span class="ox-id"><span class="en">${esc(task)}</span></span><bdi${bdiDir(title)}>${esc(title)}</bdi></span>
-    <span class="cr-fin"><span>${words.map(([kind, text]) => `<span class="${kind}">${esc(text)}</span>`).join(' · ')}${sign}</span>${second ? `<span class="said">${esc(second)}</span>` : ''}</span><span class="ox-end usd">${Number.isFinite(run.spentUsd) ? esc(dollars(run.spentUsd)) : DASH}</span>
+    ${stIcon(icon, long || shown)}<span class="ox-c-id en">${esc(task)}</span><span class="ox-t ids">${creditMark({ credit: true }, tx('credit.markEnded'))}<span class="ox-id"><span class="en">${esc(task)}</span></span><bdi${bdiDir(title)}>${esc(title)}</bdi></span>
+    ${wordCell(shown, mood, '', second)}<span class="ox-end usd">${Number.isFinite(run.spentUsd) ? esc(dollars(run.spentUsd)) : DASH}</span>
   </div>`;
 };
 const isEndedCredit = (r) => Boolean(r.credit) && r.state !== 'run';
@@ -3688,36 +3679,47 @@ const renderOlder = () => {
   $('older-toggle').textContent = isOlderOpen ? tx('credit.olderHide') : tx('credit.older');
   $('older-toggle').setAttribute('aria-expanded', String(isOlderOpen));
   $('older').hidden = !older.length || !isOlderOpen;
-  const focused = $('older').contains(document.activeElement) ? document.activeElement.dataset.key : '';
-  setHtml('older', older.length ? `<div class="ox-ops" role="table" aria-label="${esc(tx('credit.olderList'))}">${older.map((run) => finishedRow(run.task, creditTitle(run), run, true)).join('')}</div>` : '');
-  if (focused) $('older').querySelector(`[data-key="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true }); // the redraw took it away
+  keepingFocus($('older'), () => setHtml('older', older.length ? `<div class="ox-ops" role="table" aria-label="${esc(tx('credit.olderList'))}">${older.map((run) => finishedRow(run.task, creditTitle(run), run, { isOlder: true })).join('')}</div>` : ''));
 };
 $('older-toggle').onclick = () => { isOlderOpen = !isOlderOpen; renderOlder(); if (isOlderOpen) $('older').scrollIntoView({ block: 'nearest' }); };
+// A task: status, id and title; while it runs its bar with the step, who works on it and the time; else the word for where it stands.
+const taskSource = (r, count) => (now) => {
+  const a = r.agent, timing = lastState?.timing;
+  // an `aside` agent's number is its own, as on a sub-row: it is no share of the step. So is that of a run on credit
+  const p = r.aside || a?.credit ? agentProgress(a, 'run', timing, now, gates, 'task') : taskProgress(r, count, timing, gates?.lanes, now);
+  const usual = rowUsual(r, timing, gates?.lanes);
+  // no report and no usual time: the finished steps alone would only look like a number for this one
+  return withTime(p.estimated && !usual.ms ? { ...p, pct: null } : p, a?.credit ? startOf(a) : r.since, usual, now, Boolean(a?.credit));
+};
 const opsRow = (r) => {
-  // the last step of a task with no branch is "Done": until it is closed the row says it waits for that
-  const labels = !r.local ? STEPS : r.state === 'done' ? STEPS_LOCAL : [...STEPS_LOCAL.slice(0, -1), tx('pipe.localClose')];
-  const at = Math.min(r.step, labels.length - 1);
+  const labels = r.local ? STEPS_LOCAL : STEPS;
   const a = r.agent;
-  const usual = rowUsual(r, lastState?.timing, gates?.lanes);
-  const who = r.state === 'run' && a ? (/^deploy-/.test(a.id) ? `<span class="lane">${ico('rocket')}</span>` : modelDot(a.model) || DASH)
-    : r.state === 'run' && r.gate ? laneIcon(r.lane === 'full' ? 'full' : 'fast') : DASH;
-  const time = r.state === 'run' && r.since ? elapsedCell(r.since, usual) : r.since ? sinceC(r.since) : '';
-  const note = (r.state === 'run' && a ? a.note : r.lastNote) || '';
   const st = rowStatusKind(r);
+  const isRun = st === 'run';
+  const at = isRun && a?.credit ? creditStage(a) - 1 : Math.min(r.step, labels.length - 1);
+  const total = isRun && a?.credit ? CREDIT_STAGES : labels.length;
+  const name = (isRun && a?.credit && a.step) || labels[at];
+  const note = (r.state === 'run' && a ? a.note : r.lastNote) || '';
+  const what = pipeWhat(r);
+  const head = `<div class="row ox-tr${st === 'ok' ? ' ox-quiet' : ''}${isRun ? ` is-run${stallClass(a)}` : ''}" data-item="${esc(r.id)}" tabindex="0" data-key="${esc(`pipe:${r.id}:${r.step}:${r.state}:${r.waitingOn || ''}`)}" title="${esc(`${r.title}${note ? ` · ${note}` : ''}`)}">
+    ${stIcon(st, what)}<span class="ox-c-id en">${esc(r.id)}</span>
+    <span class="ox-t ids">${r.state === 'run' ? creditMark(a) : ''}<span class="ox-id"><span class="en">${esc(r.id)}</span></span>${alsoTasksChip(a)}<bdi${bdiDir(r.title)}>${esc(r.title)}</bdi>${isRun && a ? stallBadge(a.stall) : ''}</span>`;
+  const also = (r.also || []).map((x) => alsoRow(r, x));
+  if (!isRun) {
+    const { word, mood } = rowWord(r);
+    return [`${head}
+    ${wordCell(wordText(r, word), mood, `${what}${r.staleGate ? ` · ${tx('pipe.staleGateTip', r.staleGate)}` : ''}`)}<span class="ox-end">${r.since ? sinceC(r.since) : ''}</span>
+  </div>`, ...also];
+  }
+  const who = a ? (/^deploy-/.test(a.id) ? `<span class="lane">${ico('rocket')}</span>` : modelDot(a.model) || DASH) : r.gate ? laneIcon(r.lane === 'full' ? 'full' : 'fast') : DASH;
   const key = `task:${r.id}`;
-  // an `aside` agent's number is its own, as on a sub-row: it is no share of the step
-  const source = (now) => (r.aside ? agentProgress(a, 'run', lastState?.timing, now, gates, 'task') : taskProgress(r, labels.length, lastState?.timing, gates?.lanes, now));
-  progressSources.set(key, source);
-  const p = source(Date.now());
-  const cap = tx('pipe.cap', { n: at + 1, total: labels.length, name: labels[at] });
-  // under the bar: who works beside the step, or what a waiting row waits on, never the name of a step nobody is doing
-  const doing = p.step || (r.aside || st === 'dep' ? pipeWhat(r) : labels[at]);
-  return `<div class="row ox-tr${r.state === 'done' ? ' ox-quiet' : ''}${r.state === 'run' ? stallClass(a) : ''}" data-item="${esc(r.id)}" tabindex="0" data-key="${esc(`pipe:${r.id}:${r.step}:${r.state}:${r.waitingOn || ''}`)}" title="${esc(`${r.title}${note ? ` · ${note}` : ''}`)}">
-    ${stIcon(st, pipeWhat(r))}<span class="ox-c-id en">${esc(r.id)}</span>
-    <span class="ox-t ids">${r.state === 'run' ? creditMark(a) : ''}<span class="ox-id"><span class="en">${esc(r.id)}</span></span>${alsoTasksChip(a)}${waitingOnChip(r)}<bdi${bdiDir(r.title)}>${esc(r.title)}</bdi>${r.state === 'run' && a ? stallBadge(a.stall) : ''}</span>
-    <span class="ox-stage">${pctCell(key, p, `${cap} · ${pipeWhat(r)}`)}<span class="ox-bars" title="${esc(`${cap} · ${pipeWhat(r)}${r.staleGate ? ` · ${tx('pipe.staleGateTip', r.staleGate)}` : ''}`)}">${segs(stageStates(r, labels.length), cap)}<span class="sl ${r.state}"><span class="sn">${at + 1}/${labels.length}</span> · ${bdi(esc(doing))}</span></span></span>
-    <span class="ox-who">${who}</span><span class="ox-end">${time}</span>
-  </div>${(r.also || []).map((x) => alsoRow(r, x)).join('')}`;
+  const cap = `${tx('pipe.cap', { n: at + 1, total, name })} · ${what}`;
+  progressSources.set(key, taskSource(r, labels.length));
+  const doing = (!a?.credit && a?.step) || (r.aside ? what : name);
+  return [`${head}
+    <span class="ox-stage">${pctCell(key, cap)}<span class="ox-bars" title="${esc(cap)}">${barCell(cap, a?.credit)}<span class="sl"><span class="sn">${at + 1}/${total}</span> · ${bdi(esc(doing))}</span></span></span>
+    <span class="ox-who">${who}</span>${endCell()}
+  </div>`, ...also];
 };
 // Side work (agents with no TASK-N): a live agent shows its clock against the usual time of its role and model. A finished one stays
 // for a few minutes (the server keeps it): handing over its report (already a check), then handed over, then the row leaves. A failed or
@@ -3736,26 +3738,27 @@ const shownLoose = (s) => (s?.pipeline?.loose || []).filter((a) => loosePhase(a)
 // One clock on the whole page: 24 hours, Western digits.
 const clock24 = (iso) => { const d = new Date(iso); return isNaN(d) ? '' : clockOf(d); };
 const LOOSE_TEXT = tx('loose.what');
-const LOOSE_LOOK = { run: ['run', 'run'], report: ['send', 'done'], handed: ['handed', 'done'], failed: ['fail', 'fail'], stopped: ['stop', 'fail'], ended: ['k-info', 'ended'] };
-// The text under a bar is often cut: that of a background job, running or ended by itself, is whole in its tooltip.
+const LOOSE_LOOK = { run: ['run'], report: ['send', 'done'], handed: ['handed', 'done'], failed: ['fail', 'bad'], stopped: ['stop', 'done'], ended: ['k-info', 'done'] };
+// The text under a bar is often cut: that of a background job is whole in its tooltip.
 const stageTip = (a, text) => (isBackgroundJob(a) ? ` title="${esc(text)}"` : '');
 const looseRow = (a) => {
   const phase = loosePhase(a);
-  const [icon, seg] = LOOSE_LOOK[phase];
-  const word = workWord(a, WHO_VERB, ROLE[a.role] || a.role || '');
-  const role = word === tx('loose.title') ? '' : word; // the row says that already
-  const time = phase === 'run' ? elapsedCell(a.startedAt, agentUsual(a, lastState?.timing, gates, 'side')) : agoC(a.endedAt);
+  const [icon, mood] = LOOSE_LOOK[phase];
+  const verb = workWord(a, WHO_VERB, ROLE[a.role] || a.role || '');
+  const role = verb === tx('loose.title') ? '' : verb; // the row says that already
   const key = `side:${a.id}`;
-  const source = (now) => agentProgress(a, loosePhase(a, now), lastState?.timing, now, gates, 'side');
-  progressSources.set(key, source);
-  const p = source(Date.now());
   const phaseText = phase === 'ended' ? NO_RESULT[a.noResult] : LOOSE_TEXT[phase];
-  const what = phase === 'run' ? `${tx('loose.title')}${role ? ` · ${role}` : ''}` : phase === 'report' ? tx('loose.handing') : phaseText;
-  return `<div class="ox-tr${phase === 'handed' ? ' ox-quiet' : ''}${phase === 'run' ? stallClass(a) : ''}" data-loose-phase="${phase}" data-key="${esc('loose:' + a.id)}" title="${esc(`${a.note || a.id}${clock24(a.startedAt) ? ` · ${tx('loose.started', { time: clock24(a.startedAt) })}` : ''}`)}">
+  const what = `${tx('loose.title')}${role ? ` · ${role}` : ''}`;
+  const doing = a.step || what;
+  if (phase === 'run') progressSources.set(key, (now) => withTime(agentProgress(a, loosePhase(a, now), lastState?.timing, now, gates, 'side'), a.startedAt, agentUsual(a, lastState?.timing, gates, 'side'), now));
+  const word = phase === 'handed' ? tx('ops.words').done : phase === 'report' ? tx('loose.handing') : phase === 'ended' ? tx('loose.noResult') : phaseText;
+  const rest = phase !== 'run' ? `${wordCell(word, mood, phaseText)}<span class="ox-end">${agoC(a.endedAt)}</span>`
+    : `<span class="ox-stage">${pctCell(key, `${what} · ${phaseText}`)}<span class="ox-bars">${barCell(what)}<span class="sl" dir="auto"${stageTip(a, doing)}>${esc(doing)}</span></span></span>
+    <span class="ox-who">${modelDot(a.model) || hostDot(a.host) || DASH}</span>${endCell()}`;
+  return `<div class="ox-tr${phase === 'handed' ? ' ox-quiet' : ''}${phase === 'run' ? ` is-run${stallClass(a)}` : ''}" data-loose-phase="${phase}" data-key="${esc('loose:' + a.id)}" title="${esc(`${a.note || a.id}${clock24(a.startedAt) ? ` · ${tx('loose.started', { time: clock24(a.startedAt) })}` : ''}`)}">
     ${stIcon(icon, phaseText)}<span class="ox-c-id en">${a.ref ? esc(a.ref) : ''}</span>
     <span class="ox-t"${lineDir(a.note || '')}>${a.note ? esc(a.note) : `<span class="en">${esc(a.id)}</span>`}${phase === 'run' ? stallBadge(a.stall) : ''}</span>
-    <span class="ox-stage">${pctCell(key, p, phase === 'ended' ? what : `${what} · ${phaseText}`)}<span class="ox-bars">${barCell(p, seg)}<span class="sl ${seg === 'fail' ? 'fail' : ''}" dir="auto"${['run', 'ended'].includes(phase) ? stageTip(a, p.step || what) : ''}>${esc(p.step || what)}</span></span></span>
-    <span class="ox-who">${modelDot(a.model) || hostDot(a.host) || DASH}</span><span class="ox-end">${time}</span>
+    ${rest}
   </div>`;
 };
 // A live agent that is neither side work nor the agent of a task row above (for example a second agent on the same task).
@@ -3774,14 +3777,16 @@ const agentRow = (w) => {
   const verb = stage || workWord(w, WHO_VERB, w.role);
   const words = w.credit && MODEL_NAME[modelKey(w.model)] ? `${verb} · ${MODEL_NAME[modelKey(w.model)]}` : verb;
   const key = `agent:${w.name}`;
-  const source = (now) => { const p = agentProgress(w, 'run', lastState?.timing, now, gates); return stage ? { ...p, step: '' } : p; };
-  progressSources.set(key, source);
-  const p = source(Date.now());
-  return `<div class="${w.taskId ? 'row ' : ''}ox-tr${stallClass(w)}"${w.taskId ? ` data-item="${esc(w.taskId)}" tabindex="0"` : ''} data-key="${esc('who:' + w.name)}" title="${esc(`${verb}${w.taskId ? ` ${w.taskId}` : ''}${w.note ? ` · ${w.note}` : ''}`)}">
-    ${stIcon('run', WORKER_STATUS.working)}<span class="ox-c-id en">${esc(w.taskId || '')}</span>
+  const isHeld = isHeldRun(w);
+  if (!isHeld) progressSources.set(key, (now) => withTime(agentProgress(w, 'run', lastState?.timing, now, gates), startOf(w), agentUsual(w, lastState?.timing, gates), now, Boolean(w.credit)));
+  const doing = w.credit ? verb : w.step || verb;
+  const rest = isHeld ? `${wordCell(tx('ops.words')[heldWord(w)], 'wait', words)}<span class="ox-end">${sinceC(startOf(w))}</span>`
+    : `<span class="ox-stage">${pctCell(key, words)}<span class="ox-bars">${barCell(words, w.credit)}<span class="sl"${w.credit ? ` title="${esc(words)}"` : ` dir="auto"${stageTip(w, doing)}`}>${w.credit ? `<span class="sn">${creditStage(w)}/${CREDIT_STAGES}</span> · ${bdi(esc(doing))}` : esc(doing)}</span></span></span>
+    <span class="ox-who">${modelDot(w.model) || hostDot(w.host) || DASH}</span>${endCell()}`;
+  return `<div class="${w.taskId ? 'row ' : ''}ox-tr${isHeld ? '' : ' is-run'}${stallClass(w)}"${w.taskId ? ` data-item="${esc(w.taskId)}" tabindex="0"` : ''} data-key="${esc('who:' + w.name)}" title="${esc(`${verb}${w.taskId ? ` ${w.taskId}` : ''}${w.note ? ` · ${w.note}` : ''}`)}">
+    ${stIcon(isHeld ? 'wait' : 'run', isHeld ? tx('ops.words')[heldWord(w)] : WORKER_STATUS.working)}<span class="ox-c-id en">${esc(w.taskId || '')}</span>
     <span class="ox-t ids">${creditMark(w)}${w.taskId ? `<span class="ox-id"><span class="en">${esc(w.taskId)}</span></span>` : ''}${alsoTasksChip(w)}<bdi${bdiDir(w.note || w.task?.title || verb)}>${esc(w.note || w.task?.title || verb)}</bdi>${stallBadge(w.stall)}</span>
-    <span class="ox-stage">${pctCell(key, p, words)}<span class="ox-bars">${barCell(p, 'run')}<span class="sl" dir="auto"${w.credit ? ` title="${esc(words)}"` : stageTip(w, p.step || verb)}>${esc(p.step || verb)}</span></span></span>
-    <span class="ox-who">${modelDot(w.model) || hostDot(w.host) || DASH}</span><span class="ox-end">${elapsedCell(w.startedAt, agentUsual(w, lastState?.timing, gates))}</span>
+    ${rest}
   </div>`;
 };
 const OPS_HEAD = tx('ops.th');
@@ -3817,7 +3822,7 @@ const todayCardHtml = (today, text, count) => {
     agents: '<path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/>',
   };
   const cell = (kind, value, label, cls = '', title = '') => `<div class="today-cell ${cls}" title="${title ? `${label}: ${title}` : label}"><b><svg viewBox="0 0 24 24" aria-hidden="true">${TODAY_ICON[kind]}</svg>${value}</b><span class="sr">${label}</span></div>`;
-  // The tokens are in the health strip and the table under this card; what was deployed is in the Deploys panel.
+  // The tokens are in the line at the top and the table of the Agents tab; what was deployed is in the Deploys panel.
   return cell('passed', today.gatesPassed, text('today.gatesPassed'), today.gatesPassed ? 'good' : '')
     + cell('failed', today.gatesFailed, text('today.gatesFailed'), today.gatesFailed ? 'bad' : '')
     + cell('decisions', today.decisionsClosed, text('today.decisions'))
@@ -3925,8 +3930,10 @@ const REPORT_QUIET_KEY = 'monitor-report-quiet';
 const reportQuiet = () => { try { const saved = JSON.parse(store.get(REPORT_QUIET_KEY)); return saved && typeof saved === 'object' ? saved : {}; } catch { return {}; } };
 const problemsNow = () => openProblems(lastState?.problems, reportQuiet(), Date.now());
 
-// ---- The health strip: six cells (agents, gate, release, load, tokens today, tokens this week) and the alerts under them; the verdict pill in the header says the same in one word. ----
+// ---- The top of the Work tab: what the project has used, the stop of the work on credit, and the alerts; the verdict pill in the header counts what is wrong in one word. ----
 let alertsNow = [];
+// Why the work on credit stopped while it is switched on, where the page has words for it.
+const creditStopNow = () => (credit && !isCreditOn(credit) && credit.enabled && !credit.problem && tx('credit.stops')[credit.stopped] ? credit.stopped : '');
 const problemWords = (alert) => tx('report.sources')[alert.source] || tx('report.sources').other;
 // What failed, by the kind of work of the agent: "Review failed", "Research failed".
 const failedWork = (role) => (tx('since.words')[role] || tx('since.words').other).failed;
@@ -3940,58 +3947,29 @@ const alertText = (alert) => alert.kind === 'lost' ? tx('lost')
   : alert.kind === 'git' ? (alert.name === 'missing' ? tx('alert.git.missing') : alert.name === 'owner' ? tx('alert.git.owner') : tx('alert.git.failed'))
   : alert.kind === 'stateFile' ? (alert.from === 'none' ? tx('alert.stateFileEmpty', { name: alert.name }) : tx('alert.stateFile', { name: alert.name }))
   : alert.kind === 'problem' ? `${tx('report.alert')} · ${problemWords(alert)}`
+  : alert.kind === 'gateOn' ? tx('alert.gateOn', { ids: alert.ids.join(tx('list.sep')), pct: alert.pct === null ? '' : ` · ${alert.pct}%` })
+  : alert.kind === 'mainStopped' ? tx('alert.mainStopped')
+  : alert.kind === 'deployOn' ? tx('alert.deployOn')
+  : alert.kind === 'toDeploy' ? txn('alert.toDeploy', alert.count)
+  : alert.kind === 'agentsFull' ? tx('alert.agentsFull', { n: alert.count, limit: alert.limit })
+  : alert.kind === 'agentsOver' ? tx('alert.agentsOver', { n: alert.count, limit: alert.limit })
+  : alert.kind === 'creditStopped' ? tx('credit.stoppedWhy', { why: tx('credit.stops')[alert.why] })
   : tx('alert.late', { name: isolated(alert.name), ratio: alert.ratio.toFixed(1) });
-const ALERT_ICON = { lost: 'alert', problem: 'alert', stateFile: 'alert', backlogRead: 'alert', backlogElsewhere: 'alert', git: 'alert', stepFailed: 'x', gateFailed: 'flask', sideFailed: 'x', load: 'cpu', late: 'timer', lateSum: 'timer' };
+const ALERT_ICON = { lost: 'alert', problem: 'alert', stateFile: 'alert', backlogRead: 'alert', backlogElsewhere: 'alert', git: 'alert', stepFailed: 'x', gateFailed: 'flask', sideFailed: 'x', load: 'cpu', late: 'timer', lateSum: 'timer', gateOn: 'flask', mainStopped: 'flask', deployOn: 'rocket', toDeploy: 'rocket', agentsFull: 'bot', agentsOver: 'bot', creditStopped: 'key' };
 // The one over-time line: the label, then each task with its multiple in bold.
 const lateSumHtml = (alert) => `${esc(tx('alert.lateSum'))} ${alert.items.map((item) => `<span class="en">${esc(item.name)}</span> <b class="num">×${item.ratio.toFixed(1)}</b>`).join(' · ')}`;
 const lateSumText = (alert) => `${tx('alert.lateSum')} ${alert.items.map((item) => `${item.name} ×${item.ratio.toFixed(1)}`).join(' · ')}`;
 const problemLineHtml = (alert) => `<div class="al warn prob" role="listitem" data-key="alert:problem">${ico(ALERT_ICON.problem)}<span class="t"><b>${esc(tx('report.alert'))}</b><small>${esc(problemWords(alert))} · ${esc(ago(alert.at))}</small></span><button type="button" class="act recd" data-problem-act="review">${esc(tx('report.review'))}</button><button type="button" class="act" data-problem-act="ignore">${esc(tx('report.ignore'))}</button></div>`;
+// What a line leaves out: all of the load's figures, and the tasks that wait for a deploy.
+const alertTip = (alert) => {
+  const { machine: m = {}, deploy = {} } = lastState || {};
+  if (alert.kind === 'load') return tx('load.tip', { one: m.one, five: m.five, fifteen: m.fifteen, cores: m.cores, gates: (m.gateIds || []).join(tx('list.sep')) || tx('empty.none') });
+  return alert.kind === 'toDeploy' ? [tx('pending.sumTip', { head: deploy.mainHead || '?', commit: deploy.commit || '?' }), ...deploy.pending.map((t) => [t.id, t.title].filter(Boolean).join(' · '))].join('\n') : '';
+};
 const alertLineHtml = (alert) => alert.kind === 'problem' ? problemLineHtml(alert) : alert.kind === 'lateSum'
   ? `<button type="button" class="al sum" role="listitem" data-jump="${alert.go}" data-key="alert:lateSum" title="${esc(lateSumText(alert))}">${ico(ALERT_ICON.lateSum)}<span class="t" dir="auto">${lateSumHtml(alert)}</span></button>`
-  : `<button type="button" class="al ${alert.level}" role="listitem"${alert.go ? ` data-jump="${alert.go}"` : ' disabled'} data-key="${esc(`alert:${alert.kind}:${alert.id || ''}`)}">${ico(ALERT_ICON[alert.kind])}<span class="t">${esc(alertText(alert))}</span>${alert.go ? `<span class="go">${OPS.view}${ico('chev')}</span>` : ''}</button>`;
+  : `<button type="button" class="al ${alert.level}" role="listitem"${alert.go ? ` data-jump="${alert.go}"` : ' disabled'} data-key="${esc(`alert:${alert.kind}:${alert.id || ''}`)}"${alertTip(alert) ? ` title="${esc(alertTip(alert))}"` : ''}>${ico(ALERT_ICON[alert.kind])}<span class="t">${esc(alertText(alert))}</span>${alert.go ? `<span class="go">${OPS.view}${ico('chev')}</span>` : ''}</button>`;
 const VERDICT_ICON = { ok: 'circleCheck', warn: 'alert', bad: 'x', lost: 'alert' };
-// The ETA cell. eta = the server's answer (minutes, lo, hi, at, overdue, confidence, stages); no answer yet or nothing running shows a dash.
-const ETA_CONF = ['lo', 'mid', 'hi'];
-const etaTip = (eta) => {
-  const e = ETA_TX;
-  const mins = (value) => (value >= 10 ? String(Math.round(value)) : value.toFixed(1).replace(/\.0$/, ''));
-  const first = (kind) => eta.stages.find((st) => st.kind === kind);
-  const lines = [e.head];
-  const build = first('build'); const review = first('review');
-  if (build) lines.push(tx('eta.build', { id: eta.chain, model: MODEL_NAME[build.model] || build.model, m: mins(build.minutes) }) + (build.over ? ` — ${e.over}` : ''));
-  if (review) lines.push(tx('eta.review', { m: mins(review.minutes) }) + (review.over ? ` — ${e.over}` : ''));
-  const quick = eta.stages.filter((st) => st.kind === 'gateFast' || st.kind === 'merge');
-  if (quick.length) lines.push(tx('eta.quick', { m: mins(quick.reduce((sum, st) => sum + st.minutes, 0)) }));
-  const main = first('main'); const deploy = first('deploy');
-  if (main) lines.push(tx('eta.main', { m: mins(main.minutes) }));
-  if (deploy) lines.push(tx('eta.deploy', { m: mins(deploy.minutes) }) + ((deploy.covers || []).length > 1 ? ` (${tx('eta.covers', { ids: deploy.covers.join(tx('list.sep')) })})` : ''));
-  const c = eta.confidence;
-  const why = [tx('eta.runs', { n: c.samples }), c.progress != null ? tx('eta.progress', { p: c.progress }) : '', c.load != null && c.load >= 8.5 ? tx('eta.load', { l: c.load.toFixed(1) }) : ''].filter(Boolean).join(tx('list.sep'));
-  lines.push(`${e.confLabel}: ${e.conf[c.level - 1]} (${why})`);
-  lines.push(tx('eta.range', { lo: mins(eta.lo), hi: mins(eta.hi) }));
-  return lines.join('\n');
-};
-// The expected finish of everything that runs now (the server's lib/eta.js, in GET /api/schedule): one more cell of the strip, right after the agents cell. Empty when nothing runs.
-const ETA_WAIT_KEY = { review: 'review', gateFast: 'gate', main: 'gate', merge: 'merge', deploy: 'deploy', build: 'review' };
-const ETA_WAIT_ICON = { review: 'eye', gate: 'shieldCheck', merge: 'merge', deploy: 'rocket' };
-const etaCellHtml = (eta, cell, stale = false) => {
-  if (!eta || eta.idle) return '';
-  const staleTag = stale ? `<span class="stale-tag" title="${esc(tx('stale.tip'))}">${ico('clock')}${esc(tx('stale.tag'))}</span>` : '';
-  const mark = (html) => (stale ? html.replace(/^<button type="button" class="hc/, '<button type="button" class="hc stale-g').replace(/<\/button>$/, `${staleTag}</button>`) : html);
-  if (eta.waiting) {
-    // Nothing runs: no clock for work nobody started. The clock comes back with the next step.
-    const words = tx('eta.wait');
-    const what = words[ETA_WAIT_KEY[eta.waiting] || 'gate'];
-    const tip = `${tx('eta.waitTip', { what: `${words.word} ${what}` })}\n\n${etaTip(eta)}`;
-    const stageIcon = ETA_WAIT_ICON[ETA_WAIT_KEY[eta.waiting] || 'gate'];
-    return mark(cell('now-sec', 'timer', tx('eta.cell'), `<span class="eta-wait"><span class="ew-st">${ico(stageIcon)}</span><span class="ew-hg">${ico('hourglass')}</span></span>`, tip, '', tip));
-  }
-  const mins = Math.max(1, Math.round(eta.minutes));
-  const level = Math.min(3, Math.max(1, eta.confidence.level));
-  const clock = clock24(eta.at);
-  const aria = `${ETA_TX.label}: ${txn('eta.aria', mins, { clock, conf: ETA_TX.conf[level - 1] })}${eta.overdue ? ` — ${ETA_TX.over}` : ''}`;
-  return mark(cell('now-sec', 'timer', tx('eta.cell'), num(tx('eta.cellValue', { m: mins }), eta.overdue ? 'approx warn' : 'approx'), etaTip(eta), eta.overdue ? 'hot' : '', aria));
-};
 const renderHealth = () => {
   const s = lastState;
   if (!s) return;
@@ -3999,7 +3977,7 @@ const renderHealth = () => {
   const now = Date.now();
   const rows = (s.pipeline?.rows || []).filter((r) => r.state !== 'done');
   const loose = s.pipeline?.loose || [];
-  alertsNow = computeAlerts({ rows, loose, gatesRecent: gates?.recent || [], machine: s.machine || {}, timing: s.timing, lanes: gates?.lanes, now, lost: document.body.classList.contains('lost'), mainHead: s.deploy?.mainHead || '', stateWarnings: s.stateWarnings || [], problems: problemsNow() });
+  alertsNow = computeAlerts({ rows, loose, gatesRecent: gates?.recent || [], machine: s.machine || {}, timing: s.timing, lanes: gates?.lanes, now, lost: document.body.classList.contains('lost'), mainHead: s.deploy?.mainHead || '', stateWarnings: s.stateWarnings || [], problems: problemsNow(), creditStop: creditStopNow() });
   const verdict = verdictOf(alertsNow);
   const v = $('verdict');
   v.className = `verdict ${verdict}`;
@@ -4012,89 +3990,31 @@ const renderHealth = () => {
   // without the time while all is well: it moves with every poll, and a screen reader would keep talking
   v.setAttribute('aria-label', `${[word, lastUpdate, verdictTip].filter(Boolean).join(' · ')}`);
 
-  const cell = (jump, icon, label, value, tip, cls = '', aria = '') => `<button type="button" class="hc${cls ? ` ${cls}` : ''}" data-jump="${jump}" title="${esc(tip)}"${aria ? ` aria-label="${esc(aria)}"` : ''}><span class="k">${ico(icon)}<span class="kt${String(label).length > 9 ? ' tw' : ''}">${label}</span></span><span class="v">${value}</span></button>`;
-  // How many agents are working, as a number; the tooltip and the screen-reader label name each one, with its task and model.
-  // A run on Console credit is not one of them: it takes no agent's place, and the line over the work counts it.
-  const working = workingAgents(s.workers).filter((w) => !w.credit);
-  const agentName = (w) => { const label = agentLabel(w, WHO_VERB, ROLE[w.role] || tx('loose.title')); return w.taskId ? (w.task?.title ? `${label} · ${w.task.title}` : label) : w.note || label; };
-  const agentLine = (w) => {
-    return MODEL_NAME[w.model] ? `${agentName(w)} · ${MODEL_NAME[w.model]}` : agentName(w);
-  };
-  const named = working.map(agentLine);
-  const agentsCount = working.length ? txn('ops.agentsWorking', working.length) : tx('ops.noneWorking');
-  const work = shownWork();
-  const limitText = !work ? '' : work.parallel ? txn('gear.limit', work.agents) : tx('gear.limitOne');
-  const plan = working.length ? `${num(working.length)}${limitText ? `<span class="of">/ ${num(agentLimit(work))}</span>` : ''}` : DASH;
-  // While work on Console credit is on (the owner's yes holds), the cell is two halves: the agents of the subscription and the tasks running
-  // on the credit, from the same answer as the credit panel and the line over the work.
-  const onCredit = credit && isCreditOn(credit) ? creditAgents(credit) : null;
-  const agents = cell('now-sec', 'bot', OPS.agents, onCredit ? agentHalf('', 'bot', working.length, work ? agentLimit(work) : working.length) + onCredit.half : plan,
-    [onCredit ? (working.length ? agentsCount : tx('ops.planNone')) : (working.length && describeModelWork(s)) || agentsCount, ...named, limitText, ...(onCredit?.lines || []), tx('ops.agentsTip')].filter(Boolean).join('\n'), '',
-    [working.length ? `${agentsCount}: ${named.join(tx('list.sep'))}` : onCredit ? tx('ops.planNone') : agentsCount, limitText, ...(onCredit?.spoken || [])].filter(Boolean).join(' · '));
-  const running = gates?.running || [];
-  const recent = gates?.recent || [];
-  // One state, not a history: running (amber, with its percentage), else how the last finished gate ended.
-  const last = recent[0];
-  const topPct = running.length ? gatePct(running[0], Date.now()) : null;
-  const gateState = running.length ? 'run' : last ? (last.result === 'passed' ? 'ok' : last.result === 'stopped' ? 'halt' : 'fail') : 'none';
-  const gateVal = gateState === 'run' ? `<span class="ox-st wait">${ico('play')}</span>`
-    : gateState === 'none' ? DASH
-    : `<span class="ox-st ${gateState}">${ico(gateState === 'ok' ? 'check' : gateState === 'halt' ? 'circleStop' : 'x')}</span>`;
-  const gateTip = gateState === 'run' ? tx('gate.tipOn', { ids: running.map((g) => g.id).join(tx('list.sep')), pct: topPct === null ? '' : ` — ${topPct}%` })
-    : gateState === 'none' ? tx('gate.tipNone') : (gateState === 'ok' ? tx('gate.tipPassed', { id: last.id, ago: ago(last.finishedAt) }) : gateState === 'halt' ? `${tx('recent.stopped')} · ${last.id}` : tx('gate.tipFailed', { id: last.id, ago: ago(last.finishedAt) }));
-  const gate = cell('tests-sec', 'flask', OPS.gate, gateVal, gateTip, '', gateTip);
-  const dep = s.deploy || {};
-  const pend = dep.pending || [];
-  const deploying = (s.workers || []).some((w) => /^deploy-/.test(w.name || '') && w.status === 'working');
-  const relState = deploying ? 'deploying' : pend.length ? 'toDeploy' : 'deployed';
-  const relTip = dep.commit ? (pend.length ? [tx('pending.sumTip', { head: dep.mainHead || '?', commit: dep.commit || '?' }), ...pend.map((t) => [t.id, t.title].filter(Boolean).join(' — '))].join('\n') : OPS.sync) : noDeployText(s);
-  const release = cell('shipped-sec', 'rocket', dep.commit || deploying ? OPS[relState] : OPS.releaseCell,
-    deploying ? `<span class="dv wait spin">${ico('loader')}</span>` : dep.commit ? (pend.length ? num(pend.length, 'dv wait') : `<span class="dv ok">${ico('check')}</span>`) : DASH,
-    relTip);
-  const m = s.machine || {};
-  const oneMinute = Number(m.one) || 0; // the header shows the last minute, the number `uptime` prints first; the tooltip lists all three
-  const scale = Math.max(HIGH_LOAD * 1.2, oneMinute * 1.05);
-  const loadCls = oneMinute >= VERY_HIGH_LOAD ? 'bad' : oneMinute >= HIGH_LOAD ? 'over' : '';
-  const load = cell('health', 'cpu', OPS.load,
-    // High load is said here, once: the cell turns amber (red when very high) and shows the warning sign; there is no second line for it under the strip.
-    loadCls ? `${ico('alert')}${num(oneMinute.toFixed(1), loadCls === 'bad' ? 'bad' : 'warn')}`
-      : `${num(oneMinute.toFixed(1))}<span class="ox-meter" aria-hidden="true" style="--at:${((HIGH_LOAD / scale) * 100).toFixed(1)}%"><b style="width:${Math.min(100, (oneMinute / scale) * 100).toFixed(1)}%"></b><u></u></span>`,
-    tx('load.tip', { name: tx('pill.load'), state: tx('load.level')[oneMinute >= VERY_HIGH_LOAD ? 'bad' : oneMinute >= HIGH_LOAD ? 'mid' : 'ok'], one: m.one, five: m.five, fifteen: m.fifteen, cores: m.cores, gates: (m.gateIds || []).join(tx('list.sep')) || tx('empty.none') }), loadCls === 'bad' ? 'bad' : loadCls ? 'hot' : '');
   // What this project has used, in all: the tokens of its Claude Code sessions without cache reads, since the monitor was activated here,
   // and the dollars of its runs on a Console key (from the same answer as the credit panel). A run on the key is a claude of its own with
-  // a settings folder of its own, without this plugin, so its tokens are not in the first number. The panel the cell opens has the days.
+  // a settings folder of its own, without this plugin, so its tokens are not in the first number. The panel the line opens has the days.
   const used = netTokens(s.usage?.totals?.all);
   const spent = credit && (credit.spentUsd > 0 || credit.key?.saved || isCreditOn(credit)) ? { usd: credit.spentUsd, since: credit.since } : null;
   const keyLine = () => (spent.usd > 0 ? tx('ops.usageKeyTip', { usd: isolated(`$${spent.usd.toFixed(2)}`), date: isolated(dayOf(spent.since)) }) : spent.usd === 0 ? tx('ops.usageKeyNone') : tx('credit.broken'));
   const usageLines = [used ? tx('ops.usageTip', { n: exactTokens(used), date: isolated(dayOf(s.usage.activatedAt)) }) : tx('ops.tokensNone'), ...(spent ? [keyLine()] : [])];
   const figure = (cls, icon, value) => `<span class="fig${cls}">${ico(icon)}${value}</span>`;
-  const usage = cell('usage-sec', 'hash', OPS.usage,
-    figure('', 'bot', used ? num(compactTokens(used)) : DASH) + (spent ? figure(' fig-key', 'key', typeof spent.usd === 'number' ? num(shortUsd(spent.usd)) : DASH) : ''),
-    usageLines.join('\n'), '', `${OPS.usage}: ${usageLines.join(' · ')}`);
-  const etaCell = etaCellHtml(schedData?.eta, cell, staleSched() || document.body.classList.contains('lost'));
-  setCells('hcells', [agents, ...(etaCell ? [etaCell] : []), gate, release, load, usage]);
-  const stripNow = stripAlerts(alertsNow);
-  setHtml('alerts', stripNow.length ? stripNow.map(alertLineHtml).join('')
-    : '');
+  const usage = $('usage-line');
+  setHtml('usage-line', `<span>${OPS.usage}</span>${figure('', 'bot', used ? num(compactTokens(used)) : DASH)}${spent ? figure(' fig-key', 'key', typeof spent.usd === 'number' ? num(shortUsd(spent.usd)) : DASH) : ''}`);
+  usage.title = usageLines.join('\n');
+  usage.setAttribute('aria-label', `${OPS.usage}: ${usageLines.join(' · ')}`);
+  const running = gates?.running || [];
+  const work = shownWork();
+  const lastMain = (gates?.recent || []).find((gate) => gate.id === 'MAIN');
+  const notes = stripNotes({
+    gates: running.map((gate) => gate.id), gatePct: running.length ? gatePct(running[0], now) : null, isDeploying: (s.workers || []).some((w) => /^deploy-/.test(w.name || '') && w.status === 'working'),
+    toDeploy: (s.deploy?.pending || []).length, agents: workingAgents(s.workers).filter((w) => !w.credit).length, limit: work ? agentLimit(work) : 0,
+    isMainStopped: lastMain?.result === 'stopped' && isOnMainHead(lastMain, s.deploy?.mainHead),
+  });
+  keepingFocus($('alerts'), () => setHtml('alerts', [...stripAlerts(alertsNow), ...notes].map(alertLineHtml).join('')));
   tickClocks();
 };
 
-// One half of the agents cell: the icon, how many run, and under them that number out of the most at once (more than that: a full bar).
-const agentHalf = (cls, icon, running, most) => `<span class="ag${cls}${running ? '' : ' zero'}"><span class="ag-n">${ico(icon)}${num(running)}</span><span class="ag-bar"><i style="width:${Math.min(100, Math.round((100 * running) / (most || 1)))}%"></i></span></span>`;
-// The credit's side: its half of the cell, and its words for the tooltip and for a screen reader.
-const creditAgents = ({ runs, atOnce }) => {
-  const active = runs.filter(isActiveRun);
-  const count = active.length ? txn('ops.creditWorking', active.length) : tx('ops.creditNone');
-  const named = active.map((run) => [run.task, creditTitle(run), MODEL_NAME[run.model]].filter(Boolean).join(' · '));
-  const limit = txn('ops.creditLimit', atOnce);
-  return {
-    half: agentHalf(' ag-credit', 'key', active.length, atOnce),
-    lines: [count, ...named, limit],
-    spoken: [active.length ? `${count}: ${named.join(tx('list.sep'))}` : count, limit],
-  };
-};
-
-// Dollars in the little room of a cell: cents under $100, whole dollars under $1,000, then as the tokens.
+// Dollars in little room: cents under $100, whole dollars under $1,000, then as the tokens.
 const shortUsd = (usd) => (usd >= 1000 ? `$${compactTokens(usd)}` : usd >= 100 ? `$${Math.floor(usd)}` : `$${usd.toFixed(2)}`);
 
 // ---- Live operations: one table, in the order of orderOps: running, then held, then what ended (under a slightly stronger line). ----
@@ -4221,20 +4141,26 @@ const renderNow = (s) => {
   const loose = shownLoose(s);
   const others = otherLiveAgents(s);
   const liveCount = liveLoose(s).length;
-  const open = rows.filter((r) => r.state !== 'done');
+  const open = rows.filter((r) => r.state !== 'done' || r.ready);
   const running = open.filter((r) => r.state === 'run').length + liveCount + others.length;
   const onTask = open.filter((r) => rowStatusKind(r) === 'dep').length;
-  const waiting = open.filter((r) => rowStatusKind(r) === 'wait').length;
-  const ahead = open.filter((r) => ['review', 'next', 'closing'].includes(rowStatusKind(r))).length; // done with its step, waiting for the next
+  const waiting = open.filter((r) => ['wait', 'ask'].includes(rowStatusKind(r))).length;
+  const ahead = open.filter((r) => ['review', 'next', 'ready'].includes(rowStatusKind(r))).length; // done with its step, waiting for the next
   const failed = open.filter((r) => r.state === 'fail').length + loose.filter((a) => loosePhase(a) === 'failed').length;
-  $('ops-cnt').textContent = open.filter((r) => !isEndedCredit(r)).length + liveCount + others.length;
+  $('ops-cnt').textContent = open.filter((r) => r.state === 'run' || isStillOpen(r)).length + liveCount + others.length;
   progressSources.clear();
-  const OPS_ROW = { task: (r) => (isEndedCredit(r) ? finishedRow(r.id, r.title, r.credit) : opsRow(r)), side: looseRow, agent: agentRow };
+  const OPS_ROW = { task: (r) => (isEndedCredit(r) ? finishedRow(r.id, r.title, r.credit, { ready: r.ready, asks: r.asks, unreviewed: r.unreviewed }) : opsRow(r)), side: looseRow, agent: agentRow };
   const ordered = orderOps(rows, loose, others, loosePhase);
   const firstEnded = ordered.findIndex((entry) => entry.tier === 'ended');
-  const body = ordered.map((entry, i) => { const rowHtml = OPS_ROW[entry.kind](entry.item); return i === firstEnded && i > 0 ? rowHtml.replace('ox-tr', 'ox-tr ox-ended') : rowHtml; });
-  $('now').innerHTML = body.length ? `<div class="ox-ops" role="table"><div class="ox-th" role="row"><span></span><span class="ox-c-id">${OPS.id}</span>${OPS_HEAD.map((label, i) => `<span${i === 3 ? ' class="ox-end"' : i === 2 ? ' class="ox-who"' : ''}>${label}</span>`).join('')}</div>${body.join('')}</div>`
-    : `<div class="empty pipeline-idle">${ico('pause')}<span>${PIPELINE_IDLE_TEXT}</span></div>`;
+  const body = ordered.flatMap((entry, i) => {
+    const drawn = [OPS_ROW[entry.kind](entry.item)].flat();
+    return i === firstEnded && i > 0 ? [drawn[0].replace('ox-tr', 'ox-tr ox-ended'), ...drawn.slice(1)] : drawn;
+  });
+  const head = `<div class="ox-th" role="row"><span></span><span class="ox-c-id">${OPS.id}</span>${OPS_HEAD.map((label, i) => `<span${i === 3 ? ' class="ox-end"' : i === 2 ? ' class="ox-who"' : ''}>${label}</span>`).join('')}</div>`;
+  $('now').className = body.length ? 'ox-ops' : '';
+  if (body.length) $('now').setAttribute('role', 'table'); else $('now').removeAttribute('role');
+  keepingFocus($('now'), () => setRows('now', body.length ? [head, ...body] : [`<div class="empty pipeline-idle">${ico('pause')}<span>${PIPELINE_IDLE_TEXT}</span></div>`]));
+  paintProgress();
   renderOlder();
   const sub = $('now-sub');
   sub.title = [tx('now.sub', { run: running, wait: waiting, fail: failed }), onTask ? tx('now.subDep', { n: onTask }) : '', ahead ? tx('now.subNext', { n: ahead }) : ''].filter(Boolean).join(' · ');
@@ -4439,7 +4365,7 @@ const pollGates = async () => {
 };
 pollGates();
 
-// One 1s text-only timer for every running clock, the clocks' amber state and the running gates' bars.
+// One 1s timer for every running clock, the bars and times of the running rows and the running gates' bars.
 // renderNow calls tickClocks, and tickClocks may call renderNow: the flag stops that from recursing (it once looped until the
 // stack overflowed, every second, which froze the page and swallowed clicks).
 let redrawingNow = false;
@@ -4450,11 +4376,7 @@ const tickClocks = () => {
   const frozen = document.body.classList.contains('lost') ? null : (typeof staleSched === 'function' && staleSched()) ? '#tests ' : '';
   const live = (el) => frozen === '' || (frozen !== null && !el.closest('#tests'));
   document.querySelectorAll('.tk[data-since]').forEach((el) => { if (live(el)) el.textContent = fmtClock(now - Date.parse(el.dataset.since)); });
-  document.querySelectorAll('.ox-el[data-usual]').forEach((el) => {
-    const usual = Number(el.dataset.usual) || 0, since = el.querySelector('.tk')?.dataset.since;
-    el.classList.toggle('over', usual > 0 && now - Date.parse(since) > usual);
-  });
-  paintProgress();
+  if (frozen !== null) paintProgress();
   document.querySelectorAll('.ox-meter[data-since]').forEach((el) => {
     if (!live(el)) return;
     const ms = now - Date.parse(el.dataset.since), usual = Number(el.dataset.usual) || 1;
@@ -4472,8 +4394,8 @@ const tickClocks = () => {
     const want = (lastState.pipeline?.loose || []).map((a) => `loose:${a.id}:${loosePhase(a, now)}`).filter((k) => !k.endsWith(':gone')).sort().join();
     const have = [...document.querySelectorAll('#now [data-loose-phase]')].map((el) => `${el.dataset.key}:${el.dataset.loosePhase}`).sort().join();
     if (want !== have) { redrawingNow = true; try { renderNow(lastState); } finally { redrawingNow = false; } return; }
-    // A clock that crossed twice its usual time is a new alert: the strip is worked out again when the count would change.
-    const late = computeAlerts({ rows: (lastState.pipeline?.rows || []).filter((r) => r.state !== 'done'), loose: lastState.pipeline?.loose || [], gatesRecent: gates?.recent || [], machine: lastState.machine || {}, timing: lastState.timing, lanes: gates?.lanes, now, lost: document.body.classList.contains('lost'), mainHead: lastState.deploy?.mainHead || '', stateWarnings: lastState.stateWarnings || [], problems: problemsNow() });
+    // A clock that crossed twice its usual time is a new alert: the lines are worked out again when the count would change.
+    const late = computeAlerts({ rows: (lastState.pipeline?.rows || []).filter((r) => r.state !== 'done'), loose: lastState.pipeline?.loose || [], gatesRecent: gates?.recent || [], machine: lastState.machine || {}, timing: lastState.timing, lanes: gates?.lanes, now, lost: document.body.classList.contains('lost'), mainHead: lastState.deploy?.mainHead || '', stateWarnings: lastState.stateWarnings || [], problems: problemsNow(), creditStop: creditStopNow() });
     if (late.length !== alertsNow.length) renderHealth();
   }
 };
@@ -4616,7 +4538,7 @@ const changeAgents = (by) => {
   saveWork('set_agents', String(next));
 };
 onStep('set-agents', changeAgents);
-$('pause-resume').onclick = () => { $('health').focus({ preventScroll: true }); saveWork('set_pause', 'off'); }; // the line and its button go: the keyboard stays at the strip
+$('pause-resume').onclick = () => { $('health').focus({ preventScroll: true }); saveWork('set_pause', 'off'); }; // the line and its button go: the keyboard stays at the top
 document.addEventListener('click', (e) => {
   const line = e.target.closest('[data-retry]')?.parentElement;
   if (!line) return;
@@ -4624,7 +4546,7 @@ document.addEventListener('click', (e) => {
   $(type.replace('_', '-')).focus({ preventScroll: true }); // the line goes with its button
   saveWork(type, workFailed.get(type));
 });
-// ---- Work on Console credit: the panel behind the gear, the line over the work, and a run with its result in the task's details ----
+// ---- Work on Console credit: the panel behind the gear, the stop at the top, and a run with its result in the task's details ----
 // The server's side is lib/credit-service.js. Everything here is a request to it: it asks the owner in a window of the system before
 // tasks may start, and it never says anything of the key but whether there is one.
 let credit = null; // the last GET /api/credit
@@ -4692,11 +4614,13 @@ const CREDIT_LINES = {
   noClaude: () => tx('credit.lineNoClaude'), yes: () => (credit.stopped ? tx('credit.stoppedWhy', { why: tx('credit.stops')[credit.stopped] }) : tx('credit.lineYes')), broken: () => tx('credit.lineBroken'), cap: () => tx('credit.lineCap', { cap: dollars(credit.capUsd) }), zero: () => tx('credit.zero'),
   review: () => txn('credit.held', credit.results),
 };
+const endWhy = (run) => `${tx('credit.outcomes')[run.outcome] || run.outcome}${run.status ? ` (${run.status})` : ''}`;
 const runWords = (run) => {
+  if (run.waits) return ['', tx('credit.runWaits', { why: tx('credit.holds')[run.waits.kind] || tx('credit.outcomes')[run.waits.kind] }), `${run.waits.until ? `${tryWords(run.waits.until)} ` : ''}${tx('credit.runWaitsSub', { usd: dollars(run.spentUsd) })}`];
   if (run.phase === 'working') return ['', tx('credit.runWorking'), tx('credit.runWorkingSub', { n: run.answers, usd: dollars(run.reserveUsd) })];
   const cost = run.basis === 'reported' ? tx('credit.runCost', { usd: dollars(run.spentUsd) }) : tx('credit.runCostMost', { usd: dollars(run.spentUsd) });
   if (run.outcome === 'not-started') return ['warn', tx('credit.runNotStarted', { why: creditWhy(run.error) }), tx('credit.runNothingSpent')];
-  if (run.outcome !== 'done') return ['warn', tx('credit.runEarly', { why: tx('credit.outcomes')[run.outcome] || run.outcome }), cost];
+  if (run.outcome !== 'done') return ['warn', tx('credit.runEarly', { why: endWhy(run) }), cost];
   if (run.files === undefined) return ['good', tx('credit.runDone'), cost]; // a run from before this was noted
   return ['good', run.files ? tx('credit.runChanged', { n: run.files }) : tx('credit.runUnchanged'), cost];
 };
@@ -4708,7 +4632,7 @@ const runHtml = (run) => {
     + (run.findings?.length ? `<details><summary>${tx('credit.findings')}</summary><ul class="cr-text" dir="auto">${run.findings.map(({ file, line, text }) => `<li>${file ? `<code class="en">${esc(line ? `${file}:${line}` : file)}</code> ` : ''}${esc(text)}</li>`).join('')}</ul></details>` : '')
     + (run.review === 'waits' ? `<p>${tx('credit.runReview')}</p><code class="cr-code">${esc(run.worktree)}</code>` : '')
     + (run.changed?.length ? `<details><summary>${tx('credit.runFiles')}</summary><code class="cr-code cr-text">${esc(run.changed.join('\n'))}</code></details>` : '')
-    + (run.message ? `<details><summary>${tx('credit.runMessage')}</summary><div class="cr-text" dir="auto"><p>${esc(run.message).replace(/\n/g, '<br>')}</p></div></details>` : '') + '</div>';
+    + (run.message || run.reason ? `<details><summary>${tx('credit.runMessage')}</summary><div class="cr-text" dir="auto"><p>${esc(run.message || run.reason).replace(/\n/g, '<br>')}</p></div></details>` : '') + '</div>';
 };
 const creditTitle = (run) => run.title || [...(lastState?.tasks || []), ...(lastState?.archivedTasks || [])].find((task) => task.id === run.task)?.title || '';
 // Under the choice of where work goes: what it does. For a share the real count, never the chosen one.
@@ -4762,10 +4686,12 @@ const renderLimit = (hasKey) => {
   if ($('credit-cap-problem').textContent !== words) $('credit-cap-problem').textContent = words;
 };
 const renderDrawerCredit = () => { const mine = drawerId && !drawerHistoric && credit ? credit.runs.filter((run) => run.task === drawerId) : []; setHtml('drawer-credit', shownRuns(mine).map(runHtml).join('')); };
-const WAIT_WORDS = { review: () => `${txn('credit.held', credit.results)}. ${tx('credit.heldMore')}`, tooDear: () => txn('credit.tooDear', credit.tooDear) };
+const tryWords = (until) => (Date.parse(until) > Date.now() ? tx('credit.tryAt', { time: clock24(until) }) : tx('credit.tryNow'));
+const serviceWords = () => `${tx('credit.waits')[credit.service.kind]} ${tryWords(credit.service.until)}`;
+const WAIT_WORDS = { network: serviceWords, overloaded: serviceWords, review: () => `${txn('credit.held', credit.results)}. ${tx('credit.heldMore')}`, tooDear: () => txn('credit.tooDear', credit.tooDear) };
 const waitWords = () => {
   const wait = creditWait(credit);
-  if (!wait || (credit.runs.some(isActiveRun) && !['typed', 'tooDear'].includes(wait))) return ''; // work goes on: only what is waiting for the owner is said
+  if (!wait || (credit.runs.some(isActiveRun) && !['typed', 'tooDear', 'network', 'overloaded'].includes(wait))) return ''; // work goes on: only what waits for the owner or for the service is said
   return WAIT_WORDS[wait] ? WAIT_WORDS[wait]() : tx('credit.waits')[wait];
 };
 const renderCredit = () => {
@@ -4828,11 +4754,10 @@ const renderCredit = () => {
   renderCreditSource(hasKey);
   const active = runs.filter(isActiveRun);
   const isStopping = active.length > 0 && active.every((run) => run.isStopping);
-  $('creditbar-stop').textContent = isStopping ? tx('credit.stopping') : tx('credit.stopAll');
-  $('creditbar-stop').disabled = isStopping;
+  $('credit-stop-all').hidden = !active.length;
+  $('credit-stop-all').disabled = isStopping;
+  $('credit-stop-all').textContent = isStopping ? tx('credit.stopping') : tx('credit.stopAll');
   setHtml('credit-command', credit.waiting ? `<code class="cr-code">${esc(credit.waiting.command)}</code><p class="gm-s"><button type="button" class="act copy" data-cmd="${esc(credit.waiting.command)}">${tx('btn.copyCmd')}</button></p>` : '');
-  $('creditbar').hidden = !active.length;
-  if (active.length) $('creditbar-text').textContent = `${txn('credit.barTasks', active.length)}${credit.results ? ` ${txn('credit.results', credit.results)}` : ''}`;
   renderDrawerActions();
   if (shownWork()) sayAgents(shownWork());
   placeGear();
@@ -4920,7 +4845,7 @@ const stopCredit = async () => {
   try { await askCredit('stop', {}); } catch (e) { showToast(tx('credit.notDone', { why: e.message })); }
   readCredit();
 };
-$('creditbar-stop').onclick = stopCredit;
+$('credit-stop-all').onclick = stopCredit;
 document.addEventListener('click', (e) => {
   const source = e.target.closest('[data-credit-source]')?.dataset.creditSource;
   if (source) { if (source !== credit.source) changeCredit('setting', { source }, false); return; }
@@ -4931,7 +4856,7 @@ document.addEventListener('click', (e) => {
 });
 
 readCredit();
-// A health cell, an alert, the verdict or an "All" button: jump to its zone on the Work tab, or to another tab.
+// The line of what was used, an alert, the verdict or an "All" button: jump to its zone on the Work tab, to another tab, or to the credit panel.
 const jumpTo = (id) => {
   const zone = $(id);
   if (!zone || zone.hidden) return;
@@ -4942,6 +4867,7 @@ document.addEventListener('click', (e) => {
   const to = e.target.closest('[data-jump]')?.dataset.jump;
   if (!to) return;
   if (to.startsWith('tab:')) { setTab(to.slice(4)); scrollTo({ top: 0 }); return; }
+  if (to === 'credit') { setGear(true); $('credit-open').click(); return; }
   if (to === 'usage-sec') { // on the Agents tab, folded until it is wanted
     setTab('team');
     $(to).classList.remove('collapsed');
@@ -4954,17 +4880,16 @@ document.addEventListener('click', (e) => {
 // Small rules of the pane, kept free of page state so test/page.test.js can run them.
 //   gatePct: ONE number for a running gate. The share of the tests that ran and the share of its usual time, whichever is behind;
 //            never above GATE_PCT_CAP while it runs, so the row cannot say 100% before the gate ends. null = nothing to base it on.
-//   stripAlerts: the alerts shown as lines under the health strip. High load is not one of them: its own cell turns amber or red.
-//     Tasks over their usual time are one line ("Over time: TASK-1 ×2.4 · TASK-2 ×3.1").
+//   stripAlerts: the alerts as the lines show them. Tasks over their usual time are one line ("Over time: TASK-1 ×2.4 · TASK-2 ×3.1").
 //   plainFeedText: a feed line without the emoji it starts with (the row's kind icon says it once).
 //   busyTaskIds: tasks that are moving through the stages (past the first one, or running): they are not "ready to start".
 //   shownTaskStatus: the status word of a task in the lists; a "To Do" task that is moving shows as in progress.
 //   workWord: the kind of work of a row in a word. A background job is recorded as an executor and builds nothing: a gate, a deploy, else side work.
 //   agentLabel: a readable name for an agent ("Building TASK-12"); its technical id stays in the tooltip.
 //   tokenShares: each model family's share of today's tokens, for the one bar of the day line.
-//   workingAgents: the agents working now; the agents cell shows how many and names each, the "where" pill counts the same ones.
+//   workingAgents: the agents working now; the line of a reached limit and the "where" pill count them.
 //   runsOnModel: a row that is a model at work, so an agent. Not one: a background job (a gate, a deploy, a long command or a
-//     wait; gates and deploys have their own cells) and fresh edits in a worktree no recorded agent owns. They keep their rows.
+//     wait; gates and deploys have their own lines) and fresh edits in a worktree no recorded agent owns. They keep their rows.
 /* pane-logic:begin */
 const GATE_PCT_CAP = 99;
 const gatePct = (gate, now) => {
@@ -4978,13 +4903,25 @@ const gatePct = (gate, now) => {
 };
 // The tasks that are over their time share ONE line, in the place of the first of them; the header still counts each.
 const stripAlerts = (alerts) => {
-  const shown = alerts.filter((alert) => alert.kind !== 'load');
-  const late = shown.filter((alert) => alert.kind === 'late');
-  if (late.length < 2) return shown;
-  const at = shown.indexOf(late[0]);
-  const rest = shown.filter((alert) => alert.kind !== 'late');
+  const late = alerts.filter((alert) => alert.kind === 'late');
+  if (late.length < 2) return alerts;
+  const at = alerts.indexOf(late[0]);
+  const rest = alerts.filter((alert) => alert.kind !== 'late');
   rest.splice(at, 0, { level: 'warn', kind: 'lateSum', items: late.map((alert) => ({ id: alert.id, name: alert.name, ratio: alert.ratio })), go: 'now-sec' });
   return rest;
+};
+// Lines for what is going on and no fault, so the header's count leaves them out: a gate or a deploy that runs, merged work that waits for a
+// deploy, the limit of agents reached or passed, a full gate that was stopped on the commit main stands at. limit: 0 when it is not
+// known. With a limit of one, one agent at work is the normal state and says nothing.
+const stripNotes = ({ gates = [], gatePct: pct = null, isDeploying = false, toDeploy = 0, agents = 0, limit = 0, isMainStopped = false }) => {
+  const notes = [];
+  if (gates.length) notes.push({ level: 'info', kind: 'gateOn', ids: gates, pct, go: 'tests-sec' });
+  if (isMainStopped && !gates.includes('MAIN')) notes.push({ level: 'info', kind: 'mainStopped', go: 'tests-sec' });
+  if (isDeploying) notes.push({ level: 'info', kind: 'deployOn', go: 'shipped-sec' });
+  else if (toDeploy) notes.push({ level: 'info', kind: 'toDeploy', count: toDeploy, go: 'shipped-sec' });
+  if (limit > 0 && agents > limit) notes.push({ level: 'warn', kind: 'agentsOver', count: agents, limit, go: 'now-sec' });
+  else if (limit > 1 && agents === limit) notes.push({ level: 'info', kind: 'agentsFull', count: agents, limit, go: 'now-sec' });
+  return notes;
 };
 // The feed line's reference chip: a task or card id as it is; the scheduler's own lines say the scheduler's name, not the raw word.
 const feedRefLabel = (ref) => (ref === 'scheduler' ? tx('sched.ui.name') : String(ref || ''));

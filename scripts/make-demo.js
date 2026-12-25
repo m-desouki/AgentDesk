@@ -46,6 +46,9 @@ task(41, pick('Search: filter results by category', 'البحث: تصفية ال
 task(42, pick('Settings page: dark mode switch', 'صفحة الإعدادات: مفتاح الوضع الداكن'), 'In Progress', { ago: 35 * MIN, done: 3, open: 0 });
 task(43, pick('Export orders as CSV', 'تصدير الطلبات بصيغة CSV'), 'To Do', { ago: 2 * HOUR, open: 3 });
 task(44, pick('Upgrade the payment library', 'ترقية مكتبة الدفع'), 'To Do', { ago: 3 * HOUR, labels: ['needs-decision'], open: 2 });
+task(45, pick('Order emails: add the delivery date', 'رسائل الطلبات: إضافة موعد التسليم'), 'In Progress', { ago: 50 * MIN, done: 3 });
+task(46, pick('Cart: keep items after sign-in', 'السلة: الاحتفاظ بالعناصر بعد تسجيل الدخول'), 'In Progress', { ago: 70 * MIN, done: 4 });
+task(47, pick('Invoices: download as PDF', 'الفواتير: التنزيل بصيغة PDF'), 'In Progress', { ago: 80 * MIN, done: 1, open: 2 });
 task(40, pick('Sign-in form: clearer error messages', 'نموذج تسجيل الدخول: رسائل خطأ أوضح'), 'Done', { ago: 3 * HOUR, done: 4 });
 task(39, pick('Home page: faster first load', 'الصفحة الرئيسية: تحميل أول أسرع'), 'Done', { ago: 5 * HOUR, done: 3 });
 task(38, pick('Profile: upload a photo', 'الملف الشخصي: رفع صورة'), 'Done', { ago: 26 * HOUR, done: 2 });
@@ -67,12 +70,17 @@ const head = execFileSync('git', ['rev-parse', '--short=8', 'HEAD'], { cwd: root
 
 // ---- the state folder ----
 const state = (name) => path.join('.monitor', 'state', name);
-const agent = (id, role, status, taskId, note, model, startedAgo, updatedAgo) => ({ id, role, status, task: taskId, note, model, startedAt: iso(startedAgo), updatedAt: iso(updatedAgo) });
+const agent = (id, role, status, taskId, note, model, startedAgo, updatedAgo, more = {}) => ({ id, role, status, task: taskId, note, model, startedAt: iso(startedAgo), updatedAt: iso(updatedAgo), ...more });
 json(state('agents.json'), Object.fromEntries([
-  agent('exec-task-41-a1b2c3', 'executor', 'working', 'TASK-41', pick('Wiring the category filter into the query', 'ربط تصفية الأقسام بالاستعلام'), 'sonnet', 18 * MIN, 1 * MIN),
+  agent('exec-task-41-a1b2c3', 'executor', 'working', 'TASK-41', pick('Wiring the category filter into the query', 'ربط تصفية الأقسام بالاستعلام'), 'sonnet', 18 * MIN, 1 * MIN, { expectedMs: 45 * MIN }),
   { ...agent('exec-task-42-0a1b2c', 'executor', 'done', 'TASK-42', pick('Dark mode switch with tests', 'مفتاح الوضع الداكن مع الاختبارات'), 'sonnet', 34 * MIN, 8 * MIN), endedAt: iso(8 * MIN) },
-  agent('review-task-42-d4e5f6', 'reviewer', 'working', 'TASK-42', pick('Reviewing the settings page change', 'مراجعة تعديل صفحة الإعدادات'), 'opus', 6 * MIN, 2 * MIN),
-  agent('exec-general-9f8e7d', 'executor', 'working', '', pick('Looking for unused dependencies', 'البحث عن اعتماديات غير مستخدمة'), 'haiku', 4 * MIN, 1 * MIN),
+  agent('review-task-42-d4e5f6', 'reviewer', 'working', 'TASK-42', pick('Reviewing the settings page change', 'مراجعة تعديل صفحة الإعدادات'), 'opus', 6 * MIN, 2 * MIN, { expectedMs: 10 * MIN, progress: 70 }),
+  agent('exec-general-9f8e7d', 'executor', 'working', '', pick('Looking for unused dependencies', 'البحث عن اعتماديات غير مستخدمة'), 'haiku', 4 * MIN, 1 * MIN, { expectedMs: 8 * MIN }),
+  // tasks that do not run: built and waiting for its review, reviewed with its gate passed, held by another task
+  { ...agent('exec-task-45-5a6b7c', 'executor', 'done', 'TASK-45', pick('Delivery date in the order email', 'موعد التسليم في رسالة الطلب'), 'sonnet', 55 * MIN, 12 * MIN), endedAt: iso(12 * MIN) },
+  { ...agent('exec-task-46-8d9e0f', 'executor', 'done', 'TASK-46', pick('Cart kept through sign-in, with tests', 'السلة تبقى بعد تسجيل الدخول مع الاختبارات'), 'sonnet', 75 * MIN, 45 * MIN), endedAt: iso(45 * MIN) },
+  { ...agent('review-task-46-1f2e3d', 'reviewer', 'done', 'TASK-46', pick('Approved', 'تمت الموافقة'), 'opus', 40 * MIN, 30 * MIN), endedAt: iso(30 * MIN), verdict: 'pass' },
+  { ...agent('exec-task-47-4c5b6a', 'executor', 'stopped', 'TASK-47', pick('Waits for the order export', 'ينتظر تصدير الطلبات'), 'sonnet', 80 * MIN, 60 * MIN), endedAt: iso(60 * MIN), waitingOn: 'TASK-43' },
   agent('exec-task-40-112233', 'executor', 'done', 'TASK-40', pick('Clearer sign-in errors, with tests', 'رسائل خطأ أوضح في تسجيل الدخول مع الاختبارات'), 'sonnet', 4 * HOUR, 3 * HOUR),
   agent('review-task-40-445566', 'reviewer', 'done', 'TASK-40', pick('Approved, one small note fixed', 'تمت الموافقة بعد إصلاح ملاحظة صغيرة'), 'fable', 200 * MIN, 190 * MIN),
   agent('exec-task-39-778899', 'executor', 'done', 'TASK-39', pick('Lazy-loads the hero image', 'تحميل مؤجل لصورة الواجهة'), 'sonnet', 6 * HOUR, 5 * HOUR),
@@ -117,6 +125,7 @@ const check = (id, lane, result, seconds, ago, counts) => ({ task: id, lane, res
 json(state('checks.json'), {
   MAIN: check('MAIN', 'full', 'passed', 292, 200 * MIN),
   'TASK-42': check('TASK-42', 'fast', 'passed', 38, 9 * MIN),
+  'TASK-46': check('TASK-46', 'fast', 'passed', 36, 25 * MIN),
   'TASK-40': check('TASK-40', 'fast', 'passed', 41, 215 * MIN),
   'TASK-39': check('TASK-39', 'fast', 'passed', 44, 5 * HOUR),
 });

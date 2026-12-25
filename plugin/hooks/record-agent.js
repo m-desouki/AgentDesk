@@ -52,11 +52,13 @@ const { closedByMonitor, noteSeen, reopened } = require('../monitor/lib/agent-ac
 const { dropAsked } = require('../monitor/lib/asked-question');
 const { closedRow, markClosed } = require('../monitor/lib/ended-agents');
 const { creditRunOn } = require('../monitor/lib/credit-claims');
+const { limitRefusal, briefOf, isAhead } = require('../monitor/lib/agent-limit');
 const { closeJobsOfAgent, stoppedFields } = require('../monitor/lib/background-jobs');
 const { noteClaudeCode } = require('../monitor/lib/claude-code');
 const { modelNameOf } = require('../monitor/lib/model-name');
 const { tasksOf, alsoTasksOf, alsoTasksIn, taskGivenIn, rowOfAgent, worksOn } = require('../monitor/lib/agent-tasks');
 const { rowKeyOf, agentKeyOf } = require('../monitor/lib/row-key');
+const { expectedTagOf, isExpectedMs } = require('../monitor/lib/expected-time');
 const { noteFailure, noteTurnEnd } = require('../monitor/lib/plan-limit');
 const WORDS = require('../monitor/lib/i18n-safe').match; // role words, in either language
 
@@ -191,22 +193,9 @@ const recordIdOf = (role, task, agentType, agentId, agents = {}) => {
 };
 
 const launchesFile = (config) => path.join(config.stateDir, 'hook-launches.json');
-// scratch data (launches waiting for their agent): a broken file simply starts again
-const updateLaunches = (config, mutate) => updateJson(launchesFile(config), mutate, {}, { onCorrupt: 'reset' });
+// scratch data (launches waiting for their agent): a broken file simply starts again. Only its owner can read it.
+const updateLaunches = (config, mutate) => updateJson(launchesFile(config), mutate, {}, { onCorrupt: 'reset', mode: 0o600 });
 const agentsFile = (config) => path.join(config.stateDir, 'agents.json');
-
-// The expected time the coordinator gives a run in its description: "TASK-9 [~60m] merge the branches". Whole minutes, 1 to 360.
-// A tag it can read is taken out of the note and kept as expectedMs; a malformed one ("[~0m]", "[~2h]") is ignored and stays in the note.
-const EXPECTED_TAG = /(?<!\s)\s*\[~(\d+)\s*m\]/i;
-const MAX_EXPECTED_MIN = 360;
-const isExpectedMs = (ms) => Number.isInteger(ms) && ms >= 60000 && ms <= MAX_EXPECTED_MIN * 60000 && ms % 60000 === 0;
-const expectedTagOf = (description) => {
-  const text = String(description || '');
-  const found = text.match(EXPECTED_TAG);
-  const minutes = found ? Number(found[1]) : 0;
-  if (!(Number.isInteger(minutes) && minutes >= 1 && minutes <= MAX_EXPECTED_MIN)) return { description: text, expectedMs: 0 };
-  return { description: text.replace(EXPECTED_TAG, ' ').replace(/\s+/g, ' ').trim(), expectedMs: minutes * 60000 };
-};
 
 // (0.2.43) The row key: a short, stable name for one launch, made from its tool_use_id at PreToolUse and kept on the agent's row
 // (rowKey). The agent is told it in one line added to the end of its prompt, and gives it back with its progress
@@ -267,33 +256,46 @@ const launchOf = (config, event, rowKey, keyAtStart = false) => {
     model: askedModelOf(input),
     ...(input.run_in_background === true ? { background: true } : {}),
     rowKey,
+    brief: briefOf(input),
     ...(keyAtStart ? { keyAtStart } : {}),
     at: new Date().toISOString(),
     claimedBy: '',
   };
 };
 
-// Returns the row key to put in the prompt; '' when the prompt stays as it is.
+// Why the owner's limit on agents refuses this launch, or ''. A record that cannot be read refuses nothing.
+const overLimit = (config, event, launches) => {
+  try { return limitRefusal({ config, event, launches, agents: readAgents(config) }); }
+  catch (error) { logFailure(config, 'PreToolUse', error); return ''; }
+};
+
+// Returns { rowKey, refusal }. rowKey: the key to put in the prompt, '' when the prompt stays as it is. A launch over the limit is
+// not saved. The look and the save are under one lock, so of two launches made at once the second sees the first.
 const saveLaunch = (config, event) => {
   const now = Date.now();
+  const isOver = ({ at, claimedBy }) => isAhead(Date.parse(at), now) || !(now - Date.parse(at) <= (claimedBy ? LAUNCH_KEEP_MS : LAUNCH_WAIT_MS)); // a date that cannot be read is over too
   let rowKey = '';
   let keyAtStart = false;
+  let refusal = '';
   updateLaunches(config, (launches) => {
-    for (const [id, launch] of Object.entries(launches)) if (!launch || now - Date.parse(launch.at) > (launch.claimedBy ? LAUNCH_KEEP_MS : LAUNCH_WAIT_MS)) delete launches[id];
+    for (const [id, launch] of Object.entries(launches)) if (!launch || isOver(launch)) delete launches[id];
+    refusal = overLimit(config, event, launches);
+    if (refusal) return;
     rowKey = launchKeyOf(config, launches, event);
     // a prompt that holds a key already: this launch's own needs no change, and another agent's (a copied brief) is replaced in any mode
     const held = rowKeyIn(event.tool_input && event.tool_input.prompt);
     keyAtStart = event.permission_mode === 'auto' && (!held || held === rowKey);
     launches[event.tool_use_id] = launchOf(config, event, rowKey, keyAtStart);
   });
-  return keyAtStart ? '' : rowKey;
+  return { rowKey: keyAtStart ? '' : rowKey, refusal };
 };
 
 // The task of this launch that a run on Console credit works on now, or ''.
 const creditRunFor = (config, event) => {
   const launch = readLaunches(config)[event.tool_use_id];
-  const run = launch && creditRunOn(readAgents(config), tasksOf(launch));
-  return run ? run.task : '';
+  const tasks = launch ? tasksOf(launch) : [];
+  const run = creditRunOn(readAgents(config), tasks);
+  return run ? tasksOf(run).find((task) => tasks.includes(task)) : ''; // the launch's own id: the row's text is not printed
 };
 
 // Whether an agent that starts now may come from a launch whose prompt was left as it was. A wrong yes costs one line: the key is the agent's own.
@@ -777,11 +779,16 @@ const HANDLERS = {
     process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: sessionContext(config, serverUp, [oldServer, oldName].filter(Boolean).join(' '), left) } }));
   },
   // (0.2.43) The launch is saved first: the prompt changes only when its row key is on record, and in auto mode it is left alone. No permissionDecision is given,
-  // so the call goes through the session's own permission rules as before; only the input changes. The one exception is a task that a run on the
-  // owner's Console credit has: that launch is refused (lib/credit-claims.js says why the launch is saved before the look).
+  // so the call goes through the session's own permission rules as before; only the input changes. The two exceptions, where the
+  // launch is refused: one over the owner's limit on agents at once (lib/agent-limit.js), and a task that a run on the owner's Console credit
+  // has (lib/credit-claims.js says why the launch is saved before the look).
   PreToolUse: (config, event) => {
     if (!isAgentTool(event) || !event.tool_use_id) return;
-    const rowKey = saveLaunch(config, event);
+    const { rowKey, refusal } = saveLaunch(config, event);
+    if (refusal) {
+      process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: refusal } }));
+      return;
+    }
     const taken = creditRunFor(config, event);
     if (taken) {
       dropFailedLaunch(config, event);

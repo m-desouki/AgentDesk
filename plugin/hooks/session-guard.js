@@ -5,7 +5,8 @@
 //
 //   UserPromptSubmit  adds to the coordinator's context: the owner's clicks still pending in requests.jsonl, and a warning
 //                     when no button watcher is alive (no heartbeat from the CLI's `watch`, streaming or --once, for 2 minutes,
-//                     and no normal --once exit in the last 2 minutes; at most once per 30 minutes a session), and
+//                     and no normal --once exit in the last 2 minutes; at most once per 30 minutes a session; not for a monitor
+//                     that was stopped: no <state>/run/server.json and nothing listens), and
 //                     (0.2.43) one line when <state>/logs/hooks.log has error lines this session was not told yet: how many,
 //                     and the newest, masked and cut short (lib/hooks-log-health.js; each kind of error once, only new bytes are read).
 //                     Two reminders about task statuses, once per task: To Do while an agent builds it, and In Progress with nobody on it
@@ -62,9 +63,10 @@ const { isBrokenConfig, brokenConfigText, reportBrokenConfig } = require('../mon
 const { cliCommand, shownPath } = require('../monitor/lib/cli-command');
 const { updateJson } = require('../monitor/lib/safe-write');
 const { ageHours } = require('../monitor/lib/open-requests');
+const { isBeingWritten } = require('../monitor/lib/requests');
 const { verdictLine } = require('../monitor/lib/watch-verdict');
 const { askIssued } = require('../monitor/lib/issued-check');
-const { watcherStatus, watcherMissing } = require('../monitor/lib/watcher-heartbeat');
+const { watcherStatus, watcherMissing, lastSeenAt } = require('../monitor/lib/watcher-heartbeat');
 const { sameQuestion, cardCovers, askCovered, cardMadeSince } = require('../monitor/lib/question-cards');
 const { recordJob, settleJobs, noteGoneJobs, taskIdOf, workingJobs } = require('../monitor/lib/background-jobs');
 const { taskNotifications } = require('../monitor/lib/task-notes');
@@ -75,6 +77,7 @@ const { redact } = require('../monitor/lib/redact');
 const { quotable } = require('../monitor/lib/plain-name');
 const { readCredit } = require('../monitor/lib/credit-spend');
 const { stopOf, stopText, stopKey } = require('../monitor/lib/credit-stop');
+const { isCreditChange, creditChangeText, foldChanges } = require('../monitor/lib/credit-changes');
 const { ownerStepLineOf } = require('../monitor/lib/owner-steps');
 const { ownerAsksOf, unrecordedWorkOf, titleAsksOwner, askedInside } = require('../monitor/lib/owner-asks');
 const { EDIT_TOOLS, directEditOf } = require('../monitor/lib/direct-edit');
@@ -98,7 +101,7 @@ const readStdin = () => { try { return fs.readFileSync(0).toString('utf8'); } ca
 // ---- the owner's pending clicks ------------------------------------------------------------------------------------------
 // Latest line per id, merged, with the watcher's rule: a request only moves pending -> picked -> closed, so a later
 // "pending" line for an answered id is flagged (reopened) and shown as UNVERIFIED.
-const pendingRequests = (config) => {
+const latestRequests = (config) => {
   const text = readStateTextOr(path.join(config.stateDir, 'requests.jsonl'), '');
   const byId = new Map();
   for (const line of text.split('\n')) {
@@ -110,8 +113,9 @@ const pendingRequests = (config) => {
     const answered = before.answered || (before.status !== undefined && before.status !== 'pending');
     byId.set(row.id, { ...before, ...row, answered, reopened: before.reopened || (answered && row.status === 'pending') });
   }
-  return [...byId.values()].filter((row) => row.type && row.status === 'pending');
+  return [...byId.values()].filter((row) => row.type);
 };
+const pendingRequests = (config) => latestRequests(config).filter((row) => row.status === 'pending' && !isBeingWritten(row)); // one the server still writes is nobody's to act on yet
 
 // One line per pending click, in the watcher's format (the server's copy when it can vouch for the id).
 const describePending = async (config, rows) => {
@@ -152,6 +156,9 @@ const serverListening = (port) => new Promise((resolve) => {
   socket.once('connect', () => answer(true));
   socket.once('error', () => answer(false));
 });
+
+// `stop` removes the server's record and a crash leaves it: no record and no listener is a monitor nobody expects to run.
+const monitorExpected = async (config) => fs.existsSync(path.join(config.stateDir, 'run', 'server.json')) || serverListening(config.port);
 
 // ---- questions without a card --------------------------------------------------------------------------------------------
 const ASK_TOOL = /^AskUserQuestion$/;
@@ -211,7 +218,7 @@ const laterText = (line) => `Your message leaves work for later ("${quotable(lin
 // Said once under whatever blocked: the owner has already read the answer.
 const NO_REPEAT = 'Do not repeat your whole answer after this: one line is enough.';
 
-const dispatchText = (file) => `You edited a project file yourself (${shownPath(file)}). In a project with an AgentDesk monitor the main session coordinates: give code, tests, docs, investigations and mockups to a subagent whose description starts with TASK-n. Only subagents are recorded, so while you do the work the monitor looks idle. Nothing is blocked; if the owner or the project's CLAUDE.md wants this done here, go on.`;
+const dispatchText = (file) => `You edited a project file yourself (${shownPath(file)}). In a project with an AgentDesk monitor the main session coordinates: give code, tests, docs, investigations, mockups, evaluations, comparisons and small pictures to a subagent whose description starts with TASK-n. Only subagents are recorded, so while you do the work the monitor looks idle. Nothing is blocked; if the owner or the project's CLAUDE.md wants this done here, go on.`;
 
 // ---- loop guard: what was already said -----------------------------------------------------------------------------------
 const nudgesFile = (config) => path.join(config.stateDir, 'hook-nudges.json');
@@ -323,6 +330,23 @@ const creditStopNote = (config, sessionId) => {
   return `AgentDesk: ${stopText(reason)}.`;
 };
 
+// The owner's changes of the credit's settings that no watcher printed: once a session, and only what the server says it wrote itself.
+const CHANGES_WITHIN_MS = 24 * 60 * 60 * 1000; // where no watcher ever ran
+const MAX_CHANGES_ASKED = 100;
+const creditChangesNote = async (config, sessionId, watcher) => {
+  if (!watcherMissing(watcher)) return '';
+  const toldMs = Date.parse(readStateJsonOr(nudgesFile(config), {}).sessions?.[sessionId]?.creditChanges || '') || 0;
+  const since = Math.max(lastSeenAt(config.stateDir) ?? Date.now() - CHANGES_WITHIN_MS, toldMs);
+  const rows = latestRequests(config).filter((row) => isCreditChange(row.type) && row.status === 'done' && !row.reopened && Date.parse(row.createdAt) > since).slice(-MAX_CHANGES_ASKED);
+  if (!rows.length) return '';
+  const check = await askIssued(config.port, rows.map((row) => row.id).filter((id) => /^[0-9a-f]{8,32}$/.test(id)), SERVER_CHECK_MS);
+  if (check.unreachable) return ''; // the next prompt asks again
+  const issued = rows.filter((row) => verdictLine('DONE', row, check).startsWith('DONE ')).map((row) => ({ ...row, ...check.requests[row.id] }));
+  const lines = foldChanges(issued).map(creditChangeText).filter(Boolean);
+  if (!lines.length || !takeSessionNudge(config, sessionId, 'creditChanges', issued.at(-1).createdAt)) return '';
+  return `AgentDesk: the owner changed the settings of Console credit on the page (done already, nothing to close):\n${lines.map((line) => `  ${line}`).join('\n')}`;
+};
+
 const whereOf = (event) => ({ cwd: event.cwd || process.cwd(), env: process.env, forHook: true, session: event.session_id });
 const othersOf = (config, event) => otherMonitors(config, whereOf(event));
 
@@ -362,11 +386,13 @@ const onUserPromptSubmit = async (config, event) => {
   const pending = pendingRequests(config);
   if (pending.length) parts.push(pendingText(await describePending(config, pending), pending.length));
   const watcher = watcherStatus(config.stateDir);
-  if (watcherMissing(watcher) && !NO_WATCHER_NEEDED.test(command) && takeTimedNudge(config, event.session_id || 'session', 'watcherPromptAt')) parts.push(watcherText(watcher));
+  if (watcherMissing(watcher) && !NO_WATCHER_NEEDED.test(command) && await monitorExpected(config) && takeTimedNudge(config, event.session_id || 'session', 'watcherPromptAt')) parts.push(watcherText(watcher));
   // Its own failure must not take the reminders with it.
   try { const older = await olderPluginNote(config, event.session_id || 'session'); if (older) parts.push(older); } catch (error) { logFailure(config, 'UserPromptSubmit', error); }
   // Its own failure must not take the reminders with it.
   try { const stop = creditStopNote(config, sessionId); if (stop) parts.push(stop); } catch (error) { logFailure(config, 'UserPromptSubmit', error); }
+  // Its own failure must not take the reminders with it.
+  try { const changes = await creditChangesNote(config, sessionId, watcher); if (changes) parts.push(changes); } catch (error) { logFailure(config, 'UserPromptSubmit', error); }
   if (config.coordinatorReminders.enabled) {
     const hookErrors = newHookErrors(config, event.session_id || 'session', { nudgesFile: nudgesFile(config) });
     if (hookErrors.count) parts.push(hookErrorsText(config, hookErrors));

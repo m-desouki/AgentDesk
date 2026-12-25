@@ -85,6 +85,29 @@ test('claimed simulators: need an active agent that mentions them, 30 min cap', 
   assert.equal(run([], { sims: sim(3600), agents: stopped })[0].action, 'ASK');
 });
 
+const emulator = (o = {}) => proc({ command: '/sdk/emulator/qemu/darwin-aarch64/qemu-system-aarch64 -avd Pixel_8', ...o });
+
+test('an emulator in the worktree of a task: kept for its working agent or gate whatever the notes say, a leftover without them', () => {
+  const verdict = (o) => run([emulator({ cwd: WT('TASK-5') })], o)[0].action;
+  const working = agent('a', 'TASK-5', 'working', 'fixing the login page');
+  assert.equal(verdict({ agents: { a: working } }), 'KEEP', 'the note does not mention it');
+  assert.equal(verdict({ agents: { a: { ...working, task: 'TASK-9', alsoTasks: ['TASK-5'] } } }), 'KEEP', 'a further task of the agent');
+  assert.equal(verdict({ agents: { a: working, b: agent('b', 'TASK-9', 'working', 'emulator test') } }), 'KEEP', 'a note of another agent does not turn it into a question');
+  assert.equal(verdict({ gateTasks: ['TASK-5'] }), 'KEEP');
+  assert.equal(verdict({ agents: { a: { ...working, status: 'failed' } } }), 'ASK', 'its agent did not finish');
+  assert.equal(verdict({ agents: { a: agent('a', 'TASK-5', 'working', '', 7 * 60) } }), 'ASK', 'its agent has been silent for hours');
+  assert.equal(verdict({ agents: { a: { ...working, status: 'done' } } }), 'CLOSE');
+  assert.equal(verdict({ agents: { a: { ...working, task: 'TASK-9' } }, gateTasks: ['TASK-9'] }), 'CLOSE', 'work on another task');
+});
+
+test('a claimed device with no task id: never closed while any agent works or any gate runs', () => {
+  const verdict = (o, procs = []) => run(procs, { sims: [{ udid: 'U-1', name: 'iPhone', etimeSec: 3600, cpu: 1 }], claims: { udids: new Set(['U-1']) }, ...o }).find((i) => i.kind === 'sim').action;
+  assert.equal(verdict({ agents: { a: agent('a', 'TASK-5', 'working', 'fixing the login page') } }), 'ASK');
+  assert.equal(verdict({ gateTasks: ['TASK-5'] }), 'KEEP');
+  assert.equal(verdict({}, [proc({ command: 'node monitor/verify.js MAIN my-app' })]), 'KEEP');
+  assert.equal(verdict({ agents: { a: agent('a', 'TASK-5', 'done') } }), 'CLOSE');
+});
+
 test('protected: the project ports, monitor server, load logger, other users', () => {
   const server = proc({ command: 'node monitor/server.js', cwd: ROOT });
   const board = proc({ command: 'backlog browser --no-open --port 6420' });
@@ -136,17 +159,6 @@ test('chrome inherits the task of its worktree ancestor; orphan node --test clos
 test('a service from outside the project is not touched', () => {
   const p = proc({ command: 'node /Users/dev/other/scripts/qa-fixture-server.js 4311' });
   assert.equal(run([p], { cwds: { [p.pid]: '/Users/dev/other' } })[0].action, 'PROTECTED');
-});
-
-test('countServices counts gates without counting pgrep/grep/shell wrappers', () => {
-  const procs = [
-    proc({ command: 'node ../../monitor/verify.js TASK-1 /x' }),
-    proc({ command: 'node ../../monitor/verify.js TASK-2 /x' }),
-    proc({ command: '/bin/zsh -c node monitor/verify.js TASK-3' }),
-    proc({ command: 'grep monitor/verify.js x' }),
-    proc({ command: 'pgrep -f monitor/verify.js ' }),
-  ];
-  assert.equal(rules.countServices(procs).gates, 2);
 });
 
 const MAIN = rules.MAIN_APP;

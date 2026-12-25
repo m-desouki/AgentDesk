@@ -1,5 +1,6 @@
 // The stall signal for a silent agent. Time since the agent's last activity is an absolute clock reading
-// (now minus lastActivity or the row's updatedAt), so a sleeping machine cannot pause it.
+// (now minus lastActivity or the row's updatedAt). The feed notice counts it from the machine's last wake (awakeSince) at the
+// earliest: the time it slept is not the agent's silence.
 //   quiet for half the timeout  -> 'warn' (amber badge: a long silence)
 //   quiet for the whole timeout -> 'bad'  (red badge, and one feed notice)
 // An agent inside a long tool call (`inTool`: a test run or a build writes nothing until it answers) is never flagged;
@@ -13,11 +14,11 @@ const { readStateJsonOr } = require('./state-file');
 const MINUTE_MS = 60 * 1000;
 const STALL_TIMEOUT_MS = Math.max(1, Number(process.env.AGENTDESK_STALL_MIN) || 30) * MINUTE_MS;
 
-const stallOf = (agent, now = Date.now(), timeoutMs = STALL_TIMEOUT_MS) => {
+const stallOf = (agent, now = Date.now(), timeoutMs = STALL_TIMEOUT_MS, awakeSince = 0) => {
   if (!agent || agent.status !== 'working' || agent.inTool || givesNoSign(agent)) return null;
   const lastAt = lastActivityMs(agent);
   if (!lastAt) return null;
-  const quietMs = Math.max(0, now - lastAt);
+  const quietMs = Math.max(0, now - Math.max(lastAt, awakeSince));
   const level = quietMs >= timeoutMs ? 'bad' : quietMs >= timeoutMs / 2 ? 'warn' : null;
   if (!level) return null;
   return { level, quietMin: Math.floor(quietMs / MINUTE_MS), limitMin: Math.round(timeoutMs / MINUTE_MS) };
@@ -31,9 +32,9 @@ const isPresumedGone = (agent, now = Date.now()) => isSilent(agent, now) && (Boo
 const spellOf = (agent) => new Date(lastActivityMs(agent)).toISOString();
 
 // The agents that crossed the timeout and have not been announced for their current spell.
-const stallNoticesDue = (agents, now = Date.now(), timeoutMs = STALL_TIMEOUT_MS, skip = () => false) => Object.entries(agents || {})
-  .filter(([, agent]) => stallOf(agent, now, timeoutMs)?.level === 'bad' && agent.stallNoticeFor !== spellOf(agent) && !skip(agent))
-  .map(([id, agent]) => ({ id, spell: spellOf(agent), agent, stall: stallOf(agent, now, timeoutMs) }));
+const stallNoticesDue = (agents, now = Date.now(), timeoutMs = STALL_TIMEOUT_MS, skip = () => false, awakeSince = 0) => Object.entries(agents || {})
+  .filter(([, agent]) => stallOf(agent, now, timeoutMs, awakeSince)?.level === 'bad' && agent.stallNoticeFor !== spellOf(agent) && !skip(agent))
+  .map(([id, agent]) => ({ id, spell: spellOf(agent), agent, stall: stallOf(agent, now, timeoutMs, awakeSince) }));
 
 // Marks the due agents as announced (under the row lock) and returns the ones this call claimed.
 const claimNotices = (file, due) => {
@@ -52,10 +53,10 @@ const claimNotices = (file, due) => {
 // One feed notice per stall. The claim is written first and the post comes after, one agent at a time: a failed post loses that
 // notice rather than repeating it on every sweep. `describe(notice)` gives the text; `post(entry)` appends it to the feed.
 // `skip(agent)` leaves out rows that need no notice (ended, or their task is finished). Returns the ids announced.
-const announceStalls = ({ file, now = Date.now(), describe, post, skip, timeoutMs = STALL_TIMEOUT_MS }) => {
+const announceStalls = ({ file, now = Date.now(), describe, post, skip, timeoutMs = STALL_TIMEOUT_MS, awakeSince = 0 }) => {
   const agents = readStateJsonOr(file, null);
   if (!agents) return [];
-  const due = stallNoticesDue(agents, now, timeoutMs, skip);
+  const due = stallNoticesDue(agents, now, timeoutMs, skip, awakeSince);
   if (!due.length) return [];
   const announced = [];
   for (const notice of claimNotices(file, due)) {

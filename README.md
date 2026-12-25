@@ -133,7 +133,7 @@ backlog init
 /agentdesk:start
 ```
 
-In the desktop app the page opens beside the chat. In a terminal, open the address it prints (`http://127.0.0.1:6400` with the port above) in any browser. Add `.monitor/` to the project's `.gitignore`.
+In the desktop app the page opens beside the chat. In a terminal, open the address it prints (`http://127.0.0.1:6400` with the port above) in any browser. Add `.monitor/` to the project's `.gitignore`. If the page does not open, run `/agentdesk:status`: it says whether the monitor is running, and where.
 
 **Fewer permission questions (optional).** Claude Code asks before Claude uses the monitor's tools, and each time it waits for your clicks again. `init` prints two rules that end this. Add them yourself to the project's `.claude/settings.local.json`, beside what is there:
 
@@ -162,18 +162,24 @@ From here, work as usual: ask Claude to start agents, and they appear on the pag
 
 ### The whole day on one page
 
-<img src="docs/images/monitor-en.webp" width="860" alt="The monitor in a wide window: health strip, live operations, gates, deploys and recent changes">
+<img src="docs/images/monitor-en.webp" width="860" alt="The monitor in a wide window: usage, live operations, gates, deploys and recent changes">
 
 *In a wide window the page uses two columns: the work, then deploys and news.*
 
 | On the page | What it tells you |
 | --- | --- |
-| **Health strip** | Agents running, expected finish, last gate, release, machine load, what the project has used. Alerts show under it |
+| **The top line** | What the project has used. Under it, only when there is something to say: a failed gate or agent, a run past its usual time, high load, a gate that runs, work that waits for a deploy |
 | **Finished since your last message** | What ended while you were away, the failed ones first |
-| **Live operations** | Each running task: its stage, its progress and its time against the usual time. ≈ marks an estimate |
+| **Live operations** | Each running task: one bar with its progress and where the time stands, its stage, and how much time is left. A task that does not run says in a word what it waits for. ≈ marks an estimate |
 | **Remaining** | Open tasks that are not running, and what each one waits for |
 | **Gates** | Test runs, live and past |
 | **Deploys and recent changes** | The last release and a feed of short updates |
+
+Also on the page:
+
+- Click a task's row for its plan, acceptance criteria, notes and gate result, updated as they change.
+- Search tasks, decisions and suggestions, archived tasks and closed decisions too.
+- The bulb holds ideas that Claude writes down, with **Do it**, **Later** and **Dismiss**. It needs Backlog.md.
 
 ### Cards that wait for you
 
@@ -186,6 +192,8 @@ When Claude needs you, a card appears under the hand icon:
 - **A step** only you can do, such as renewing a key.
 
 Click or type, and the session receives it and carries on.
+
+You need not watch the page: under the gear you can turn on desktop notifications and a sound for a new card or a failed gate.
 
 ### Light or dark, English or Arabic
 

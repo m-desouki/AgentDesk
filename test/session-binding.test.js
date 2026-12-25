@@ -75,7 +75,9 @@ test('two sessions in one folder, one of them bound: each one\'s agents, status 
 test('the watcher note and the end-of-turn check of a bound session are about the monitor it is bound to', (t) => {
   const { folder, target, hook, bind } = setUp(t);
   bind();
-  const promptText = (session) => { const out = hook('session-guard.js', { hook_event_name: 'UserPromptSubmit', prompt: 'hello' }, { session }); return out ? out.hookSpecificOutput.additionalContext : ''; };
+  fs.mkdirSync(path.join(target.stateDir, 'run'), { recursive: true });
+  fs.writeFileSync(path.join(target.stateDir, 'run', 'server.json'), '{"pid":1}\n'); // left by a server that crashed
+  const promptText =(session) => { const out = hook('session-guard.js', { hook_event_name: 'UserPromptSubmit', prompt: 'hello' }, { session }); return out ? out.hookSpecificOutput.additionalContext : ''; };
   assert.match(promptText(BOUND), /watcher is NOT running/);
   assert.ok(fs.existsSync(path.join(target.stateDir, 'owner-seen.json')), 'the visit is noted on the bound monitor');
   assert.ok(!fs.existsSync(path.join(folder.stateDir, 'owner-seen.json')));

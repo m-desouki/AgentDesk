@@ -54,6 +54,17 @@ test('stall: one feed notice per stall, again only after new activity and a new 
   assert.equal(stallNoticesDue(JSON.parse(fs.readFileSync(file, 'utf8')), NOW + 53 * MIN).filter((n) => n.id === 'a1').length, 0);
 });
 
+test('stall: the time the machine slept is not silence, so the notice counts from the wake', () => {
+  const file = path.join(tmpDir('agentdesk-stall-'), 'agents.json');
+  fs.writeFileSync(file, JSON.stringify({ a1: quietFor(90) }));
+  const posted = [];
+  const run = (now) => announceStalls({ file, now, awakeSince: NOW, post: (entry) => posted.push(entry), describe: ({ id, stall }) => `${id} ${stall.quietMin}` });
+  assert.deepEqual(run(NOW + MIN), [], 'just woken');
+  assert.deepEqual(run(NOW + 29 * MIN), []);
+  assert.deepEqual(run(NOW + 30 * MIN), ['a1'], 'still silent for the whole limit after the wake');
+  assert.deepEqual(posted.map((entry) => entry.text), ['a1 30']);
+});
+
 test('stall: a post that fails is not repeated, and rows that need no notice are skipped', () => {
   const dir = tmpDir('agentdesk-stall-');
   const file = path.join(dir, 'agents.json');
@@ -88,7 +99,7 @@ test('stall: a replay instance never posts into a feed that is not its own', () 
 });
 
 test('stall: the strings exist in both languages and the page draws the badge', () => {
-  for (const language of ['ar', 'en']) {
+  for (const language of i18n.languages) {
     for (const key of ['server.stall.notice', 'stall.warn', 'stall.bad', 'stall.tip']) {
       assert.notEqual(i18n.translate(language, key, { id: 'a', ref: 'T', min: 31, left: 9, quiet: 21, limit: 30 }), key, `${language} ${key}`);
     }
@@ -111,7 +122,7 @@ test('icons: all 18 glyphs have a lucide line icon that the page defines', () =>
 });
 
 test('icons: no emoji survive in any i18n string once the page has drawn the icons, and titles keep the words only', () => {
-  for (const language of ['ar', 'en']) {
+  for (const language of i18n.languages) {
     for (const text of stringsOf(i18n.strings[language]).filter((value) => [...GLYPHS].some((glyph) => value.includes(glyph)))) {
       const parts = glyphParts(text);
       assert.equal(parts.filter((part) => typeof part === 'string').some((part) => [...GLYPHS].some((glyph) => part.includes(glyph))), false, `${language}: ${text}`);

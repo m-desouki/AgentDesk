@@ -1,13 +1,14 @@
 // Work on Console credit: whether it is on, the limit in all, and what was spent. One file per project, outside the project like the
 // gear's settings (lib/work-settings.js): <home>/credit/<sha256 of the project's real path>.json
 //   { project, enabled, capUsd, source, ofTen, atOnce, stopped, failures, empties, tried: ["TASK-7"], runs: [{ id, task, model, at, pid, reserveUsd, spentUsd, basis, outcome,
-//       endedAt, files, base, tip, fate, kind, round, of, verdict, why, answeredBy }], months: { "2026-12": 1.84 },
+//       endedAt, files, base, tip, fate, kind, round, of, verdict, why, answeredBy, status }], months: { "2026-12": 1.84 },
 //     older,                  the months before the newest KEPT_MONTHS, as one sum. The sums by month only keep the file small: no limit looks at a month
 //     costs: { runs, usd },   the runs of every month whose cost claude reported
 //     since }                  when the first run was recorded: with months and runs it gives what the project has spent in all
 //   One entry is one run, with its own reservation and cost. kind: 'build' (left out in records from 1.6.0 and before), 'review' or 'fix'; round: 0,
 //   then 1 and 2 for the fixes and the reviews after them; of: the build that a review or a fix belongs to. answeredBy: the models that
-//   answered, when another than `model` was among them
+//   answered, when another than `model` was among them. status: the HTTP status of an error; its words are in the state folder (lib/credit-service.js)
+//   A run that the service cut off (lib/credit-wait.js WAITS) is followed by another of the same kind and round: so a 'build' can have `of` too
 //   endedAt, files (how many it changed), base (the commit it began from), tip and fate (lib/credit-fate.js) are there only when they are
 //   known: runs from before 1.6 have none of them. One that is not what it should be is left out when the file is read; it never makes the
 //   record unusable, and no sum looks at it
@@ -27,7 +28,7 @@
 //   reserve(root, { id, task, model, reserveUsd, agreedUsd, capUsd, ceilingUsd, kind, round, of, taskUsd }, env)   takes the most that a run can cost out of what is left, BEFORE it starts,
 //                            and marks the task as tried: each task runs once by itself. agreedUsd: the limit the owner said yes to; a
 //                            higher one in the file counts for nothing. A review or a fix (of: the id of the build) is taken only right after
-//                            the run it follows, for the same task, at most MAX_FIXES fixes, and while what the task has cost (the record's sum
+//                            the run it follows, for the same task, at most MAX_FIXES fixes, at most MAX_WAITS tries again after the service cut a run off, and while what the task has cost (the record's sum
 //                            or taskUsd, the higher) and this run's capUsd fit under ceilingUsd
 //   settle(root, id, { spentUsd, basis, outcome, isEmpty, files, verdict, why, answeredBy, more, isRed }, env)  puts what it did cost in the place of the reservation. Two failures in a
 //                            row, three runs in a row that changed nothing (isEmpty), or one end that the next run would only repeat
@@ -35,7 +36,10 @@
 //                            good end does not start the count of failures again yet. isRed: the last review still asks for changes, a failure.
 //                            A review that came to no answer (its cap, the time, an error, one that cannot be read) leaves that count as it was. It ends
 //                            its task, and every task runs once, so such reviews spend no more than the limit either
-//   note(root, id, { base, tip, fate }, env)   what became known of a run later. Writes only what is new
+//                            A run that the service cut off (WAITS) is no failure and leaves every count as it was. isFreed: it did nothing, so
+//                            its task may begin anew, also after a restart: the mark that it was tried goes
+//   closeTask(root, task, env)   the task is not to begin again by itself after all
+//   note(root, id, { base, tip, fate, files }, env)   what became known of a run later. Writes only what is new
 //   settleLost(root, env, now, isMine)   the reservations no run is behind any more are counted in full, because nobody knows what those runs
 //                            cost: their server is gone, it is this one and isMine(id) says no, or they are older than a run can be
 //   SpendError               .code: 'off' | 'stopped' | 'tried' | 'cap' | 'ceiling' | 'chain' (it follows no run that it could follow) | 'unusable'
@@ -54,6 +58,7 @@ const { isPastLife } = require('./credit-claims');
 const { withFileLock } = require('./file-lock');
 const { SOURCES, SHARES } = require('./scheduler/credit-share');
 const { VERDICTS } = require('./credit-review');
+const { WAITS, MAX_WAITS } = require('./credit-wait');
 const { homeOf, readOwn, writeOwn } = require('./session-binding');
 
 const LIMITS = Object.freeze({ min: 5, max: 10000 });
@@ -80,7 +85,7 @@ const STOPS_AT_ONCE = ['bad-key', 'org-key', 'no-credit', 'console-limit', 'wron
 const STOP_REASONS = ['', 'owner', 'failures', 'empty', ...STOPS_AT_ONCE];
 const FATES = ['merged', 'removed', 'reviewed'];
 const COMMIT = /^[0-9a-f]{40,64}$/;
-const SAYS_NOTHING = ['owner', 'server', 'lost']; // ended from outside: no failure of the run, and no success either
+const SAYS_NOTHING = ['owner', 'server', 'lost', ...WAITS]; // ended from outside: no failure of the run, and no success either
 
 class SpendError extends Error {
   constructor(code, detail = '') { super(`credit: ${code}${detail ? ` (${detail})` : ''}`); this.code = code; }
@@ -105,6 +110,7 @@ const isKnown = {
   of: (value) => typeof value === 'string' && value !== '' && value.length <= MAX_TASK_ID,
   verdict: (value) => VERDICTS.includes(value),
   why: (value) => ['said', 'run', 'unreadable', 'model'].includes(value),
+  status: (value) => Number.isInteger(value) && value >= 100 && value <= 599,
   answeredBy: (value) => Array.isArray(value) && value.length <= 4 && value.every((id) => typeof id === 'string' && /^[\w.[\]-]{1,80}$/.test(id)),
 };
 const kindOf = (run) => run.kind || 'build';
@@ -113,8 +119,9 @@ const hasKnownCost = ({ basis, spentUsd }) => basis === 'reported' && spentUsd >
 // A record from before `since` was written: its oldest run, else the first day of its oldest month.
 const firstOf = ({ since, runs, months }) => (typeof since === 'string' && !Number.isNaN(Date.parse(since)) ? since
   : [...runs.map((run) => run.at), ...Object.keys(months).map((month) => `${month}-01T00:00:00.000Z`)].sort()[0] || '');
-// What a task costs: its reviews and fixes add to the cost of its build.
-const addCosts = (runs, costs = { runs: 0, usd: 0 }) => runs.filter(hasKnownCost).reduce((sum, run) => ({ runs: sum.runs + (kindOf(run) === 'build' ? 1 : 0), usd: cents(sum.usd + run.spentUsd) }), costs);
+// What a task costs: its reviews and fixes, and the tries that the service cut off, add to the cost of its build.
+const isWholeBuild = (run) => kindOf(run) === 'build' && !WAITS.includes(run.outcome);
+const addCosts = (runs, costs = { runs: 0, usd: 0 }) => runs.filter(hasKnownCost).reduce((sum, run) => ({ runs: sum.runs + (isWholeBuild(run) ? 1 : 0), usd: cents(sum.usd + run.spentUsd) }), costs);
 
 const load = (root, env) => {
   const file = creditFile(root, env);
@@ -191,13 +198,17 @@ const changeCredit = (root, setting, env = process.env, now = Date.now()) => {
 // A forged record or a restart must not start rounds without end: only the run that comes next after the last one is taken.
 const isNext = (runs, { task, kind, round }) => {
   const last = runs.at(-1);
-  if (!last || kindOf(runs[0]) !== 'build' || runs.some((run) => run.task !== task) || last.spentUsd === null || last.outcome !== 'done') return false;
+  if (!last || kindOf(runs[0]) !== 'build' || runs[0].of || runs.some((run) => run.task !== task) || last.spentUsd === null) return false;
   const at = last.round || 0;
+  const cutOff = runs.filter((run) => WAITS.includes(run.outcome)).length;
+  if (WAITS.includes(last.outcome)) return kind === kindOf(last) && round === at && cutOff <= MAX_WAITS;
+  if (last.outcome !== 'done' || kind === 'build') return false;
   return kind === 'review' ? kindOf(last) !== 'review' && round === at : kindOf(last) === 'review' && last.verdict === 'changes' && round === at + 1 && round <= MAX_FIXES;
 };
+const withTask = (tried, task) => (tried.includes(task) ? tried : [...tried, task]);
 const reserve = (root, { id, task, model, reserveUsd, agreedUsd, capUsd = 0, ceilingUsd = Infinity, kind = 'build', round = 0, of = '', taskUsd = 0 }, env = process.env, now = Date.now()) => {
   if (!isAmount(reserveUsd) || reserveUsd === 0 || !isAmount(agreedUsd)) throw new TypeError('a reservation needs an amount');
-  if (!KINDS.includes(kind) || (kind === 'build') !== !of) throw new TypeError('a reservation needs its kind');
+  if (!KINDS.includes(kind) || (kind !== 'build' && !of)) throw new TypeError('a reservation needs its kind');
   if (typeof task !== 'string' || !task || task.length > MAX_TASK_ID) throw new TypeError('a reservation needs a task');
   change(root, env, now, (record) => {
     if (!record.enabled) throw new SpendError('off');
@@ -206,17 +217,18 @@ const reserve = (root, { id, task, model, reserveUsd, agreedUsd, capUsd = 0, cei
     if (of ? !isNext(before, { task, kind, round }) : record.tried.includes(task)) throw new SpendError(of ? 'chain' : 'tried');
     if (cents(Math.max(taskUsd, before.reduce((sum, run) => sum + run.spentUsd, 0)) + capUsd) > ceilingUsd) throw new SpendError('ceiling');
     if (sumsOf({ ...record, capUsd: Math.min(record.capUsd, agreedUsd) }, now).leftUsd < reserveUsd) throw new SpendError('cap');
-    return { ...record, tried: of ? record.tried : [...record.tried, task], runs: [...record.runs, { id, task, model, at: new Date(now).toISOString(), pid: process.pid, reserveUsd: cents(reserveUsd), spentUsd: null, basis: '', outcome: '', kind, ...(of && { round, of }) }] };
+    return { ...record, tried: withTask(record.tried, task), runs: [...record.runs, { id, task, model, at: new Date(now).toISOString(), pid: process.pid, reserveUsd: cents(reserveUsd), spentUsd: null, basis: '', outcome: '', kind, ...(of && { round, of }) }] };
   });
 };
 
-const settle = (root, id, { spentUsd, basis, outcome, isEmpty = false, files = null, verdict = '', why = '', answeredBy = [], more = false, isRed = false }, env = process.env, now = Date.now()) => {
+const settle = (root, id, { spentUsd, basis, outcome, isEmpty = false, files = null, verdict = '', why = '', answeredBy = [], status = null, more = false, isRed = false, isFreed = false }, env = process.env, now = Date.now()) => {
   if (!isAmount(spentUsd)) throw new TypeError('a run needs what it cost');
   let isNew = '';
   change(root, env, now, (record) => {
     const isOpen = record.runs.some((run) => run.id === id && run.spentUsd === null);
     if (!isOpen) return null;
-    const kind = kindOf(record.runs.find((run) => run.id === id));
+    const { task, ...ended } = record.runs.find((run) => run.id === id);
+    const kind = kindOf(ended);
     // a review that did not come to an answer says nothing of the work
     const isUnfinishedReview = kind === 'review' && (outcome !== 'done' || why === 'unreadable');
     const saysNothing = SAYS_NOTHING.includes(outcome) || isUnfinishedReview;
@@ -226,14 +238,16 @@ const settle = (root, id, { spentUsd, basis, outcome, isEmpty = false, files = n
     const empties = outcome === 'done' && isEmpty ? record.empties + 1 : saysNothing || !isBuild ? record.empties : 0;
     const reason = STOPS_AT_ONCE.includes(outcome) ? outcome : failures >= MAX_FAILURES ? 'failures' : empties >= MAX_EMPTIES ? 'empty' : '';
     if (reason && !record.stopped) isNew = reason;
-    return { ...record, failures, empties, stopped: record.stopped || reason, costs: addCosts([{ basis, spentUsd: cents(spentUsd), kind: isBuild ? 'build' : 'review' }], record.costs), runs: record.runs.map((run) => (run.id === id ? { ...run, spentUsd: cents(spentUsd), basis, outcome, endedAt: new Date(now).toISOString(), ...(files === null ? {} : { files }), ...(verdict && { verdict }), ...(why && { why }), ...(answeredBy.length && { answeredBy }) } : run)) };
+    return { ...record, failures, empties, stopped: record.stopped || reason, tried: isFreed && WAITS.includes(outcome) ? record.tried.filter((one) => one !== task) : record.tried, costs: addCosts([{ basis, spentUsd: cents(spentUsd), kind, outcome }], record.costs), runs: record.runs.map((run) => (run.id === id ? { ...run, spentUsd: cents(spentUsd), basis, outcome, endedAt: new Date(now).toISOString(), ...(files === null ? {} : { files }), ...(verdict && { verdict }), ...(why && { why }), ...(answeredBy.length && { answeredBy }), ...(status !== null && { status }) } : run)) };
   });
   return isNew;
 };
 
+const closeTask = (root, task, env = process.env, now = Date.now()) => change(root, env, now, (record) => (record.tried.includes(task) ? null : { ...record, tried: withTask(record.tried, task) }));
+
 const note = (root, id, facts, env = process.env, now = Date.now()) => {
   const names = Object.keys(facts);
-  if (!names.length || !names.every((name) => ['base', 'tip', 'fate'].includes(name) && isKnown[name](facts[name]))) throw new TypeError('not a fact of a run');
+  if (!names.length || !names.every((name) => ['base', 'tip', 'fate', 'files'].includes(name) && isKnown[name](facts[name]))) throw new TypeError('not a fact of a run');
   const isNews = (run) => run.id === id && names.some((name) => run[name] !== facts[name]);
   if (!readCredit(root, env, now).runs.some(isNews)) return;
   change(root, env, now, (record) => (record.runs.some(isNews) ? { ...record, runs: record.runs.map((run) => (run.id === id ? { ...run, ...facts } : run)) } : null));
@@ -246,4 +260,4 @@ const settleLost = (root, env = process.env, now = Date.now(), isMine = () => fa
   change(root, env, now, (record) => ({ ...record, runs: record.runs.map((run) => (isLost(run) ? { ...run, spentUsd: run.reserveUsd, basis: 'lost', outcome: 'lost' } : run)) }));
 };
 
-module.exports = { DEFAULTS, MAX_FIXES, MAX_AT_ONCE, isAtOnce, LIMITS, isLimit, STOP_REASONS, MAX_TASK_ID, SpendError, projectIdOf, realPath, creditFile, readCredit, changeCredit, reserve, settle, note, settleLost };
+module.exports = { DEFAULTS, MAX_FIXES, MAX_AT_ONCE, isAtOnce, LIMITS, isLimit, STOP_REASONS, MAX_TASK_ID, SpendError, projectIdOf, realPath, creditFile, readCredit, changeCredit, reserve, settle, closeTask, note, settleLost };

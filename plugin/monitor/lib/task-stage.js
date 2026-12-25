@@ -60,4 +60,17 @@ const stageFromRuns = (runs) => {
   return { run, step, state: run.status === 'failed' ? 'fail' : 'wait', since: endOf(run), rereview: done && own === 0 && isFixAfterReview(sorted), fix };
 };
 
-module.exports = { movesTask, stageRuns, stageFromRuns, saidWaitOf };
+// Is only the way out left: joining the work, the full gate, the deploy? Only what is on record counts, and a review without a verdict proves
+// nothing: such a task waits for its review, or for the step it stands at.
+//   row         { step, state, local, stopped, staleGate } as the page gets it; runs: the task's agents
+//   hasWayLeft  for a task that is Done: its merge, the full gate or its deploy is known to be missing. Done is enough there: whether a
+//               review is on record as well is said apart (isReviewedWell)
+const isReviewedWell = (runs) => { const [last] = stageRuns(runs); return Boolean(last) && last.role === 'reviewer' && last.status === 'done' && last.verdict === 'pass'; };
+const LIVE_CHECK_STEP = 6;
+const isReadyForRelease = ({ row, runs = [], hasWayLeft = false }) => {
+  if (row.state === 'done') return hasWayLeft;
+  if (row.state !== 'wait' || row.stopped || row.staleGate || row.step >= LIVE_CHECK_STEP) return false;
+  return row.step >= (row.local ? 2 : 3) && isReviewedWell(runs);
+};
+
+module.exports = { movesTask, stageRuns, stageFromRuns, saidWaitOf, isReviewedWell, isReadyForRelease };

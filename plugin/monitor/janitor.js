@@ -13,6 +13,7 @@
 //   node monitor/janitor.js --unclaim <pid|udid>
 // A headless Chrome, an emulator or a simulator is only closed with proof that this project started it (a live ancestor inside the
 // project, or an entry in state/janitor-claims.json, see lib/janitor-claims.js). Without proof it is UNSURE: printed, never closed.
+// An emulator or a simulator is never closed at all unless the project lists its kind in janitor.unscopedKinds.
 const fs = require('fs');
 const path = require('path');
 const { isRefused, readStateJson } = require('./lib/state-file');

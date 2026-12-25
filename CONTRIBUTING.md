@@ -17,7 +17,7 @@ npm test
 claude plugin validate plugin
 ```
 
-Needs Node.js 20 or later and git. There is nothing to install. The tests start real servers on free ports and use `ps` and `git`. If you run them through Claude Code and its sandbox blocks that, run them outside it, for example in your own terminal (in `auto` mode a classifier, not you, may approve such a run for Claude). A few tests need the `backlog` command, a Chrome or, on macOS, the `claude` program, and are skipped, with the reason, without it. The one that runs `claude` uses a made-up key and a server of its own, behind a wall of the system (`sandbox-exec`) that leaves it no network and no way to your sign-in.
+Needs Node.js 20 or later and git, and Claude Code for `claude plugin validate`. There is nothing to install. The tests start real servers on free ports and use `ps` and `git`. If you run them through Claude Code and its sandbox blocks that, run them outside it, for example in your own terminal (in `auto` mode a classifier, not you, may approve such a run for Claude). A few tests need the `backlog` command, a Chrome or, on macOS, the `claude` program, and are skipped, with the reason, without it. The one that runs `claude` uses a made-up key and a server of its own, behind a wall of the system (`sandbox-exec`) that leaves it no network and no way to your sign-in.
 
 To look at the page while you work:
 
@@ -25,7 +25,7 @@ To look at the page while you work:
 node scripts/make-demo.js /tmp/agentdesk-demo --language en
 ```
 
-then run the two lines it prints. The page file and the dictionary are read on every request, so a reload shows your change. The server and its libraries are loaded once: restart it after changing them.
+The folder must be new. Then run the command after `start it:` and open the address after `open:`. The page file and the dictionary are read on every request, so a reload shows your change. The server and its libraries are loaded once: restart it after changing them.
 
 ## Rules of the code
 
@@ -44,6 +44,8 @@ then run the two lines it prints. The page file and the dictionary are read on e
 `npm test` runs everything in `test/` with Node's own test runner. Add a test with every behaviour change; a bug fix comes with a test that fails without it. Tests use throwaway projects in the temp folder (`test/helpers.js`) and never a real one. Make a temp folder with `tmpDir` from there: it is removed when the test process ends. `AGENTDESK_KEEP_TEST_FOLDERS=1 npm test` keeps them, to look into a failure. On Windows, which is not supported yet, the files in `test/windows-skips.json` are skipped by name; a new test file runs there unless you list it with a reason.
 
 ## Pull requests
+
+Fork the repository and make a branch for your change. Open the pull request against `main`.
 
 - One change per pull request, with a description of what the owner or the coordinator will see differently.
 - `npm test` and `claude plugin validate plugin` pass. GitHub runs `npm test` on Linux and macOS (`.github/workflows/test.yml`), and on Windows in a job that may fail.

@@ -23,7 +23,7 @@ Plain files in the project's `.monitor` folder: a short description of each agen
 ## What leaves your machine
 
 - One `ping` to 1.1.1.1 every 10 seconds while the monitor runs. It carries no project data, and `"net": false` in `.claude/monitor.json` turns it off.
-- Work on your Console credit, only while you have it turned on: the monitor then starts tasks with the `credit-ok` label by itself, without asking for each. The text of each and the project files it reads go to Anthropic, under your Console account's terms.
+- Work on your Console credit, only while you have it turned on: the monitor then starts tasks with the `credit-ok` label by itself, without asking for each. The text of each and the project files it reads go to Anthropic, under your Console account's terms. Before each start the monitor opens one connection to Anthropic's service, through your proxy if you have one, to see whether it can be reached. It carries no key, no request and no project data; a proxy, when one is set, gets the host name and its own sign-in, as it does from claude itself. To an `http:` proxy that sign-in travels unencrypted, also as it does from claude itself.
 - A problem report, only when you choose to send one. You read and edit the text first. The button opens a filled-in form on github.com, so the text reaches GitHub at that moment; it is published when you press Submit there. The optional diagnostics are not in that link; they leave the page only when you copy them. GitHub's own privacy terms apply to what you send.
 
 Nothing is sold or shared.

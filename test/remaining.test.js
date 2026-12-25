@@ -92,6 +92,15 @@ test('needs-decision waits for his approval only on the hand\'s terms: not defer
   assert.equal(result.owner, 1);
 });
 
+test('a begun task labelled needs-decision waits for the owner, and the hand does not count it', () => {
+  const nd = { status: 'In Progress', labels: ['needs-decision'] };
+  const requestsByTarget = new Map([['TASK-71', { type: 'cancel_task', status: 'pending', createdAt: new Date(NOW - HOUR).toISOString() }]]);
+  const result = remainingTasks({ ...base, tasks: [task(70, nd), task(71, nd), task(72, { ...nd, deferred: true }), task(73, { ...nd, asked: 'answered' }), task(74, { ...nd, mergedUnclosed: true })], requestsByTarget });
+  assert.deepEqual(['TASK-70', 'TASK-71', 'TASK-72', 'TASK-73', 'TASK-74'].map((id) => reasonOf(result, id).reason), ['owner', 'owner', 'deferred', 'answered', 'merged']);
+  assert.deepEqual(reasonOf(result, 'TASK-70').cards, { approval: 1 });
+  assert.equal(result.owner, 0);
+});
+
 test('a live agent, then the pipeline step, then a mockup label, then not started', () => {
   const result = remainingTasks({
     ...base,
@@ -465,7 +474,7 @@ test('a failed schedule refresh greys the figures after one missed poll, announc
   ev('paintStale()');
   assert.equal(bar.hidden, true);
   assert.equal(classes.has('stale-sched'), false);
-  assert.ok(health >= 2, 'the health strip is redrawn when it turns stale and when it clears');
+  assert.ok(health >= 2, 'the top of the page is redrawn when it turns stale and when it clears');
 });
 
 test('a failed check is said beside the wait or the missing mockup, in both languages', () => {

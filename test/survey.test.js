@@ -219,6 +219,18 @@ test('without git the plan files are read too, not deep inside other folders, an
   assert.deepEqual(surveyOf(project).plans.list, []);
 });
 
+test('survey: a backlog in .backlog or in a folder named in backlog.config.yml is found, with tasks or without', (t) => {
+  for (const [folder, settings] of [['.backlog', ''], ['work/items', 'backlog_directory: "work/items"\n']]) {
+    const project = makeProject({ alone: true, files: settings ? { 'backlog.config.yml': settings } : {} });
+    const { root } = project;
+    t.after(() => fs.rmSync(path.dirname(root), { recursive: true, force: true }));
+    fs.mkdirSync(path.join(root, folder, 'tasks'), { recursive: true });
+    assert.equal(surveyOf(project).backlog.present, true, folder);
+    write(root, `${folder}/tasks/task-1 - One.md`, task('TASK-1', 'One', 'To Do'));
+    assert.deepEqual(surveyOf(project).backlog.open.map((open) => open.id), ['TASK-1'], folder);
+  }
+});
+
 test('survey: no filter that the files of a credit run choose is started, and a folder that leads elsewhere is not known', (t) => {
   const project = makeProject({ withGit: true, files: { 'a.txt': 'a\n' } }); const { root } = project; const ran = path.join(root, '..', `${path.basename(root)}-ran`);
   t.after(() => { fs.rmSync(root, { recursive: true, force: true }); fs.rmSync(ran, { force: true }); });

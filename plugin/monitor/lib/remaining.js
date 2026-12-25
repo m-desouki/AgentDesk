@@ -1,8 +1,9 @@
 // «Remaining»: the open tasks (any status but Done) that «Live operations» does not already show, grouped by why they wait.
 // A task with a pipeline row or a live agent is a row of «Live operations» and is not listed here, even when a card names it.
 // Each row carries a `group`, in this order:
-//   owner       a waiting card names it, or it is a To Do task labelled needs-decision (the owner's approval, unless a decision card
-//               asks it already: `asked`, lib/owner-wait.js askedByDecision); `cards` says how many waiting cards of each kind:
+//   owner       a waiting card names it, or it is a task labelled needs-decision (the owner's approval, unless a decision card
+//               asks it already: `asked`, lib/owner-wait.js askedByDecision; a begun one has no start card, so the hand does not count
+//               it); `cards` says how many waiting cards of each kind:
 //               { decision, question, action, approval }; `waitingOn` too when it also depends on an open task
 //   review      a run on the owner's Console credit left work on it that nobody has looked at (`creditResults`, lib/scheduler/credit-fit.js)
 //   notStarted  To Do. `waitingOn` names the open task it depends on, by the rule of lib/waiting-on.js (Done tasks and two tasks that
@@ -65,7 +66,10 @@ const needsMockup = ({ labels = [] }) => labels.includes('mockup') || (labels.in
 // A status of the project's own (Blocked, Review…). The monitor does not know what it means, only that it is not "to do".
 const isOwnStatus = (task) => Boolean(task.status) && !['To Do', 'In Progress', 'Done'].includes(task.status);
 
-const needsDecision = (task) => task.status === 'To Do' && (task.labels || []).includes('needs-decision');
+const needsDecision = (task) => task.status !== 'Done' && (task.labels || []).includes('needs-decision');
+// A begun task with the label waits for the owner until it is taken off, whatever was clicked. It has no start card, so the hand does not
+// count it. Merged work goes on.
+const heldBegun = (task) => needsDecision(task) && task.status !== 'To Do' && !task.asked && !task.deferred && !task.mergedUnclosed;
 
 // What a To Do task waits for before it can start.
 const startReason = (task, { tasksById, saidByTask }) => {
@@ -79,8 +83,8 @@ const startReason = (task, { tasksById, saidByTask }) => {
 };
 
 const classify = (task, { cardsByTask, awaitsApproval, tasksById, saidByTask, creditResults = new Set() }) => {
-  const cards = { ...cardsByTask.get(normalId(task.id)), ...(awaitsApproval(task) ? { approval: 1 } : {}) };
-  if (Object.keys(cards).length) return { kind: 'owner', reason: 'owner', cards, ...waitsOfTask(task, { tasksById, saidByTask }) };
+  const cards = { ...cardsByTask.get(normalId(task.id)), ...(awaitsApproval(task) || heldBegun(task) ? { approval: 1 } : {}) };
+  if (Object.keys(cards).length) return { kind: 'owner', reason: 'owner', cards, ...waitsOfTask(task, { tasksById, saidByTask }, task.status === 'In Progress' && !!task.ownWorkDone) };
   if (shownStatus(task) === 'later') return { kind: 'idle', reason: 'deferred' };
   if (task.mergedUnclosed) return { kind: 'idle', reason: 'merged' };
   if (creditResults.has(normalId(task.id))) return { kind: 'idle', reason: 'credit' };
@@ -101,7 +105,7 @@ const waitContext = ({ tasks, decisions = [], userActions = [], liveTaskIds = ne
     cardsByTask: byTask,
     cardTotal: total,
     // the hand's triage rule: a To Do task labelled needs-decision, no live agent on it, not deferred and not settled by the owner's click
-    awaitsApproval: (task) => needsDecision(task) && !task.asked && !liveTaskIds.has(task.id) && waits(task),
+    awaitsApproval: (task) => task.status === 'To Do' && needsDecision(task) && !task.asked && !liveTaskIds.has(task.id) && waits(task),
     tasksById: new Map(tasks.filter(Boolean).map((t) => [taskRefOf(t.id), t])),
     saidByTask,
   };

@@ -35,6 +35,11 @@ const aliveWatcher = (project) => {
 };
 
 // A turn: the owner's prompt a minute ago, then what Claude did and said.
+// The record `start` writes and `stop` removes: with nothing listening, it is what a crashed server leaves.
+const serverRecord = (project) => {
+  fs.mkdirSync(path.join(project.stateDir, 'run'), { recursive: true });
+  fs.writeFileSync(path.join(project.stateDir, 'run', 'server.json'), JSON.stringify({ pid: 1 }));
+};
 const turnOf = (...blocks) => ({ blocks, startedMs: Date.now() - 60000 });
 // Its start as the prompt's own hook notes it, without the other notes that hook makes.
 const setTurnStart = (project, startedMs) => {
@@ -75,6 +80,7 @@ test('a session that opens on a running monitor, with no /agentdesk:start: the n
     assert.match(said, /clicks on the page reach this session only while a watcher runs in it: `node "[^"]+" watch --once` with Bash run_in_background: true/);
     assert.match(said, /A question to the owner goes on a card of the page/);
   } finally { server.close(); }
+  serverRecord(project);
   assert.match(contextOf(fire(project, { hook_event_name: 'UserPromptSubmit', prompt: 'hello' }).output), /button watcher is NOT running.*Re-arm it now: run `node "[^"]+" watch --once`/s);
   aliveWatcher(project);
   const { output } = fire(project, { hook_event_name: 'Stop', last_assistant_message: 'Should the export keep the old column names?' });
@@ -84,6 +90,7 @@ test('a session that opens on a running monitor, with no /agentdesk:start: the n
 
 test('UserPromptSubmit lists pending clicks (not picked or closed ones) and says when no watcher is alive', () => {
   const project = makeProject();
+  serverRecord(project);
   writeRequests(project, [click('aaaaaaaa01'), click('bbbbbbbb02', { target: 'decision-8' }), { id: 'bbbbbbbb02', status: 'picked', at: new Date().toISOString() }, click('cccccccc03', { type: 'note', target: 'decision-9', comment: 'ملاحظة' })]);
   const { output } = fire(project, { hook_event_name: 'UserPromptSubmit' });
   const context = contextOf(output);
@@ -93,6 +100,14 @@ test('UserPromptSubmit lists pending clicks (not picked or closed ones) and says
   assert.doesNotMatch(context, /bbbbbbbb02/, 'a picked request is not pending');
   assert.match(context, /unchecked/, 'no server: the line says it could not be checked');
   assert.match(context, /button watcher is NOT running/);
+});
+
+test('a click the server still writes is not pending yet; a mark dated in the future, or left behind, counts for nothing', () => {
+  const project = makeProject();
+  const at = (seconds) => new Date(Date.now() + seconds * 1000).toISOString();
+  writeRequests(project, [click('aaaaaaaa01', { writing: true, createdAt: at(-1) }), click('bbbbbbbb02', { writing: true, createdAt: at(3600) }), click('cccccccc03', { writing: true, createdAt: at(-120) })]);
+  const context = contextOf(fire(project, { hook_event_name: 'UserPromptSubmit' }).output);
+  assert.deepEqual(['aaaaaaaa01', 'bbbbbbbb02', 'cccccccc03'].map((id) => context.includes(id)), [false, true, true]);
 });
 
 test('nothing pending and a live watcher: UserPromptSubmit says nothing; AGENTDESK_SESSION_GUARD=0 silences it', () => {
@@ -105,7 +120,7 @@ test('nothing pending and a live watcher: UserPromptSubmit says nothing; AGENTDE
 
 test('a stale heartbeat counts as no watcher', () => {
   const project = makeProject();
-  fs.mkdirSync(path.join(project.stateDir, 'run'), { recursive: true });
+  serverRecord(project);
   fs.writeFileSync(path.join(project.stateDir, 'run', 'button-watcher.json'), JSON.stringify({ pid: 1, at: new Date(Date.now() - 10 * 60000).toISOString() }));
   assert.match(contextOf(fire(project, { hook_event_name: 'UserPromptSubmit' }).output), /last heartbeat 10 min ago/);
 });
@@ -220,6 +235,7 @@ test('a question an open card already asks is not flagged; a closed card does no
 
 test('the watcher warning: none for 2 minutes after a normal --once exit, then once per 30 minutes on the prompt path (0.2.1)', () => {
   const project = makeProject();
+  serverRecord(project);
   const record = (exitedMinutesAgo) => {
     fs.mkdirSync(path.join(project.stateDir, 'run'), { recursive: true });
     fs.writeFileSync(path.join(project.stateDir, 'run', 'button-watcher.json'), JSON.stringify({ pid: 1, at: new Date(Date.now() - (exitedMinutesAgo + 0.2) * 60000).toISOString(), exitedAt: new Date(Date.now() - exitedMinutesAgo * 60000).toISOString() }));
@@ -272,6 +288,28 @@ test('Stop asks to re-arm a dead watcher only while the server runs, at most onc
   } finally { await new Promise((resolve) => server.close(resolve)); }
   const noServer = makeProject({ config: { port: await freePort() } });
   assert.equal(fire(noServer, { hook_event_name: 'Stop' }).output, null, 'no server: nothing to watch');
+});
+
+test('a stopped monitor asks for no watcher; a crashed one and a running one do, unless a watcher runs', async () => {
+  const prompt = { hook_event_name: 'UserPromptSubmit', prompt: 'hello' };
+  const stopped = makeProject({ config: { port: await freePort() } });
+  assert.equal(fire(stopped, prompt).output, null, 'stopped: no prompt asks');
+  assert.equal(fire(stopped, { hook_event_name: 'Stop' }).output, null, 'stopped: the end of a turn does not either');
+  serverRecord(stopped);
+  assert.match(contextOf(fire(stopped, prompt).output), /NOT running/, 'crashed, and the silence before did not use up the reminder');
+
+  const server = net.createServer((socket) => socket.destroy());
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const { port } = server.address();
+    // no record: a server started by hand still counts while it listens
+    assert.match(contextOf(fire(makeProject({ config: { port } }), prompt).output), /NOT running/);
+    const watched = makeProject({ config: { port } });
+    serverRecord(watched);
+    aliveWatcher(watched);
+    assert.equal(fire(watched, prompt).output, null);
+    assert.equal(fire(watched, { hook_event_name: 'Stop' }).output, null);
+  } finally { server.close(); }
 });
 
 const bash = (command, response = { backgroundTaskId: 'bg12345' }, background = true) => ({ hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_use_id: 'tool-bg', tool_input: { command, run_in_background: background, description: 'x' }, tool_response: response });

@@ -64,5 +64,5 @@ test('the page draws a sub-row for each agent in `also`, under the task row', ()
   const html = fs.readFileSync(path.join(__dirname, '..', 'plugin', 'monitor', 'index.html'), 'utf8');
   assert.match(html, /\(r\.also \|\| \[\]\)\.map\(\(x\) => alsoRow\(r, x\)\)/);
   const row = /const alsoRow = \(r, a\) => \{[\s\S]*?\n\};/.exec(html)[0];
-  for (const part of ['modelDot(a.model)', 'a.note', 'pctCell(key, p, verb)', 'p.step']) assert.ok(row.includes(part), part);
+  for (const part of ['modelDot(a.model)', 'a.note', 'pctCell(key, verb)', 'barCell(verb, a.credit)', 'a.step']) assert.ok(row.includes(part), part);
 });

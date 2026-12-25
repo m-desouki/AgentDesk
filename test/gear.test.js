@@ -177,3 +177,27 @@ test('the foot of the menu: the report, and the version that runs, hidden while 
   assert.deepEqual(await run("[$('gear-main').lastElementChild.contains($('report-open')), $('gear-version').innerText.trim(), $('gear-version').lastElementChild.dir]"), [true, `Version ${version}`, 'ltr']);
   assert.deepEqual(await run("render({ ...rawState, about: {} }), [$('gear-version').hidden, $('gear-version').getClientRects().length]"), [true, 0]);
 });
+
+for (const [language, words] of [['ar', 'شرح الصفحة'], ['en', 'Help']]) {
+  test(`the help link at the foot of the menu (${language}): the foot fits, the menu closes, Escape and the X give the focus back to the gear`, { skip: SKIP, timeout: 120000 }, async (t) => {
+    const { run, size, key, load, eventually } = await openPage(t, { language });
+    await load();
+    const state = "[$('gear-menu').hidden, $('help').classList.contains('open'), document.activeElement.id]";
+    for (const width of [390, 570]) {
+      await size(width, 800);
+      await run(click('gear'));
+      await eventually("!$('gear-version').hidden", 'the version');
+      // one line: the middles of the three are level; nothing sticks out of the menu
+      assert.deepEqual(await run("(() => { const all = ['report-open', 'help-open', 'gear-version'].map((id) => $(id).getBoundingClientRect()), middle = (r) => (r.top + r.bottom) / 2; return [all.every((r) => Math.abs(middle(r) - middle(all[0])) < 3), $('gear-menu').scrollWidth <= $('gear-menu').clientWidth]; })()"), [true, true], `${width}`);
+      await run(click('gear'));
+    }
+    await run(click('gear'));
+    assert.deepEqual(await run("[$('help-open').textContent, getComputedStyle($('help-open')).color === getComputedStyle($('report-open')).color, getComputedStyle($('help-open')).fontSize === getComputedStyle($('report-open')).fontSize]"), [words, true, true]);
+    await run(click('help-open'));
+    assert.deepEqual(await run(state), [true, true, 'help-close']);
+    await key('Escape', 27);
+    assert.deepEqual(await run(state), [true, false, 'gear']);
+    await run(`${click('gear')}; ${click('help-open')}; ${click('help-close')}`);
+    assert.deepEqual(await run(state), [true, false, 'gear']);
+  });
+}

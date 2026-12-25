@@ -75,6 +75,14 @@ const addRequest = (file, request, { staleAfterHours, now = Date.now(), isOutdat
   return { busy: null, superseded: open.map((row) => row.id) };
 });
 
+// A «Later» on an idea is on file before the server writes it on the draft, marked `writing`: until the write ends it is nobody's
+// to act on. A mark older than any write (its server did not live to end it), or dated in the
+// future, counts for nothing.
+const WRITE_MAX_MS = 30 * 1000;
+const isBeingWritten = (row, now = Date.now()) => row.writing === true && Math.abs(now - Date.parse(row.createdAt || '')) < WRITE_MAX_MS;
+// The write ended: the request is done when the draft shows the change, and stays for the coordinator when it does not.
+const endWrite = (file, id, written, now = new Date()) => withRequestsLock(file, () => appendRequestLine(file, { id, writing: false, at: now.toISOString(), ...(written ? { status: 'done' } : {}) }));
+
 // Moves every line of requests closed more than 14 days ago into <archiveDir>/requests-<YYYY-MM>.jsonl (the month the request
 // was closed). Open requests and recent ones stay. Nothing is deleted.
 const archiveClosedRequests = (file, archiveDir, now = Date.now()) => withRequestsLock(file, () => {
@@ -98,4 +106,4 @@ const archiveClosedRequests = (file, archiveDir, now = Date.now()) => withReques
   return { archived: old.length, live: live.length };
 });
 
-module.exports = { NOTE_TYPE, RequestError, CLOSED_STATUSES, CLOSING_STATUSES, requestsFile, closeRequest, addRequest, archiveClosedRequests, withLeftOverNote, withAnswerNote };
+module.exports = { NOTE_TYPE, RequestError, CLOSED_STATUSES, CLOSING_STATUSES, requestsFile, closeRequest, addRequest, isBeingWritten, endWrite, archiveClosedRequests, withLeftOverNote, withAnswerNote };

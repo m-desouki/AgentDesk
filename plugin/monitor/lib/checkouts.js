@@ -83,12 +83,15 @@ const firstText = (file) => { try { return readHead(file); } catch { return ''; 
 
 // Another backlog folder of this project that holds tasks, for a configured one that does not exist; '' when there is none.
 const BACKLOG_SETTINGS = 'backlog.config.yml'; // Backlog.md writes it in the project's root when the folder has another name
-const otherBacklog = ({ root, repo, backlogDir }) => {
+// empty: without one that holds tasks, a backlog that has none yet counts too (a fresh `backlog init`).
+const otherBacklog = ({ root, repo, backlogDir }, { empty = false } = {}) => {
   if (fs.existsSync(backlogDir)) return '';
   const named = (dir) => ((/^backlog_directory:[ \t]*(\S[^\n]*)$/m.exec(firstText(path.join(dir, BACKLOG_SETTINGS))) || [])[1] || '').trim().replace(/^['"]|['"]$/g, '');
   const hasTasks = (dir) => { try { return fs.readdirSync(path.join(dir, 'tasks')).some((name) => name.endsWith('.md')); } catch { return false; } };
   const places = [...new Set([repo, root])].flatMap((dir) => [named(dir), 'backlog', '.backlog'].filter(Boolean).map((name) => path.resolve(dir, name)));
-  return places.find((dir) => isInside(root, dir) && hasTasks(dir)) || '';
+  const isBacklog = (dir) => ['tasks', 'config.yml'].some((name) => fs.existsSync(path.join(dir, name)));
+  const within = places.filter((dir) => isInside(root, dir));
+  return within.find(hasTasks) || (empty && within.find(isBacklog)) || '';
 };
 
 // The .git folder that holds the project's branches, found from the project's folder upwards; its own `.git` when there is none yet

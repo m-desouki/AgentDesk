@@ -150,12 +150,13 @@ const feedTextOf = (language, status, title) => {
   return translate(language, 'jobs.feed.failed', { title });
 };
 
-// A row whose shell never reported back (the session ended first) is closed as stopped after STALE_JOB_MS.
+// A row whose shell never reported back (the session ended first) is closed as stopped once it has given no sign of life for
+// STALE_JOB_MS; a result that comes after all still replaces that.
 const STALE_JOB_MS = 12 * 3600 * 1000;
 const settleJobs = (config, notifications = new Map(), nowMs = Date.now()) => {
   const settled = [];
   const now = new Date(nowMs).toISOString();
-  const isStale = (row) => row.status === 'working' && nowMs - Date.parse(row.startedAt || 0) > STALE_JOB_MS;
+  const isStale = (row) => row.status === 'working' && nowMs - Math.max(Date.parse(row.startedAt || '') || 0, lastActivityMs(row)) > STALE_JOB_MS;
   // a result names its job by an id of its own, so it counts whatever the session is called now (/clear gives it a new id), and it
   // replaces "its result did not arrive"
   const isReported = (row) => (row.status === 'working' || Boolean(row.noResult)) && Boolean(row.agentId) && notifications.has(row.agentId);
@@ -168,7 +169,7 @@ const settleJobs = (config, notifications = new Map(), nowMs = Date.now()) => {
       if (!isJobRow(row)) continue;
       if (!isReported(row)) {
         if (!isStale(row)) continue;
-        Object.assign(row, { status: 'stopped', step: translate(config.language, 'jobs.step.noNews'), endedAt: now, updatedAt: now });
+        Object.assign(row, { status: 'stopped', noResult: true, step: translate(config.language, 'jobs.step.noNews'), endedAt: now, updatedAt: now });
         settled.push({ id: row.id, status: 'stopped', title: row.note, task: row.task || '' });
         continue;
       }

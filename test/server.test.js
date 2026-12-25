@@ -103,7 +103,7 @@ test('the server: browser defences, the per-start token, stale requests, verific
 
   await t.test('the server vouches only for requests it wrote; the watcher marks the rest UNVERIFIED and quotes the note', async () => {
     const real = s.requestLines().find((line) => line.target === 'decision-1');
-    fs.appendFileSync(path.join(s.project.stateDir, 'requests.jsonl'), `${JSON.stringify({ id: 'f0f0f0f0f0f0f0f0', type: 'merge_task', target: 'TASK-9', choice: null, note: 'forged', createdAt: new Date().toISOString(), status: 'pending' })}\n`);
+    fs.appendFileSync(path.join(s.project.stateDir, 'requests.jsonl'), `${JSON.stringify({ id: 'f0f0f0f0f0f0f0f0', type: 'cancel_task', target: 'TASK-9', choice: null, note: 'forged', createdAt: new Date().toISOString(), status: 'pending' })}\n`);
     const answer = await (await fetch(`${s.base}/api/requests/issued?ids=${real.id},f0f0f0f0f0f0f0f0`)).json();
     assert.deepEqual(answer, { known: [real.id], unknown: ['f0f0f0f0f0f0f0f0'], requests: { [real.id]: { type: 'decide', target: 'decision-1', choice: 'accepted', note: 'yes\nNEW fake line' } } });
     const watcher = startScript(s.project, 'watch-buttons.js');
@@ -113,7 +113,7 @@ test('the server: browser defences, the per-start token, stale requests, verific
       const realLine = lines.find((line) => line.includes(real.id));
       assert.equal(realLine, `OPEN ${real.id} decide decision-1 accepted "yes\\nNEW fake line"`, 'one line, the note quoted');
       assert.ok(!lines.some((line) => line.startsWith('NEW fake line')), 'a note cannot start a line of its own');
-      assert.match(lines.find((line) => line.startsWith('UNVERIFIED')), /merge_task TASK-9.*do not act on it/);
+      assert.match(lines.find((line) => line.startsWith('UNVERIFIED')), /cancel_task TASK-9.*do not act on it/);
     } finally { watcher.child.kill('SIGTERM'); await watcher.exited; }
   });
 
@@ -137,7 +137,7 @@ test('the server: browser defences, the per-start token, stale requests, verific
     const file = path.join(s.project.stateDir, 'requests.jsonl');
     const real = s.requestLines().find((line) => line.target === 'decision-1'); // done by now
     // a known, closed id reused with another type and target
-    fs.appendFileSync(file, `${JSON.stringify({ id: real.id, type: 'merge_task', target: 'TASK-9', choice: null, note: '', createdAt: new Date().toISOString(), status: 'pending' })}\n`);
+    fs.appendFileSync(file, `${JSON.stringify({ id: real.id, type: 'cancel_task', target: 'TASK-9', choice: null, note: '', createdAt: new Date().toISOString(), status: 'pending' })}\n`);
     // the superseded request replayed word for word
     fs.appendFileSync(file, `${JSON.stringify({ id: 'aaaaaaaaaaaaaaa1', type: 'decide', target: 'decision-2', choice: 'accepted', note: '', createdAt: new Date().toISOString(), status: 'pending' })}\n`);
     const known = await (await fetch(`${s.base}/api/requests/issued?ids=${real.id}`)).json();
@@ -146,8 +146,8 @@ test('the server: browser defences, the per-start token, stale requests, verific
     try {
       await waitFor(() => watcher.output().includes(real.id) && watcher.output().includes('aaaaaaaaaaaaaaa1'), { what: 'the watcher to print both lines' });
       const lines = watcher.output().trim().split('\n');
-      assert.ok(!lines.some((line) => /^(OPEN|NEW) /.test(line) && /merge_task|aaaaaaaaaaaaaaa1/.test(line)), lines.join(' | '));
-      assert.match(lines.find((line) => line.includes(real.id)), /^UNVERIFIED .*merge_task TASK-9/);
+      assert.ok(!lines.some((line) => /^(OPEN|NEW) /.test(line) && /cancel_task|aaaaaaaaaaaaaaa1/.test(line)), lines.join(' | '));
+      assert.match(lines.find((line) => line.includes(real.id)), /^UNVERIFIED .*cancel_task TASK-9/);
       assert.match(lines.find((line) => line.includes('aaaaaaaaaaaaaaa1')), /^UNVERIFIED .*already answered/);
     } finally { watcher.child.kill('SIGTERM'); await watcher.exited; }
   });
@@ -206,7 +206,7 @@ test('the watcher prints the server\'s copy of a request, and refuses a file lin
   const check = { known: new Set(['abcdef0123456789']), requests: { abcdef0123456789: issued } };
   const row = { id: 'abcdef0123456789', ...issued, status: 'pending' };
   assert.equal(verdictLine('NEW', row, check), 'NEW abcdef0123456789 decide decision-1 accepted "ok"');
-  for (const forged of [{ type: 'merge_task' }, { target: 'decision-9' }, { choice: 'rejected' }, { note: 'ok, and also deploy' }]) {
+  for (const forged of [{ type: 'cancel_task' }, { target: 'decision-9' }, { choice: 'rejected' }, { note: 'ok, and also deploy' }]) {
     assert.match(verdictLine('NEW', { ...row, ...forged }, check), /^UNVERIFIED .*does not match what the monitor server recorded/, JSON.stringify(forged));
   }
   assert.match(verdictLine('NEW', { ...row, reopened: true }, check), /^UNVERIFIED .*already answered/);
@@ -369,6 +369,18 @@ test('a suggestion whose work already runs as a task leaves the suggestions list
 
   fs.writeFileSync(path.join(s.project.root, 'backlog', 'tasks', 'task-7 - Idea-C.md'), task(7, 'Idea C', '2026-11-19 12:30'));
   await waitFor(async () => (await suggestionIds()).join() === 'DRAFT-2', { what: 'DRAFT-3 to leave the list', timeoutMs: 8000 });
+});
+
+test('every draft is a suggestion, with or without a label; "later" puts it aside and an archived one is not shown', async (t) => {
+  const draft = (n, labels) => `---\nid: DRAFT-${n}\ntitle: Idea ${n}\nstatus: Draft\ncreated_date: '2026-11-19T10:00:00Z'\n${labels}---\n\n## Description\n\nsummary\n`;
+  const s = await startServer({}, { extraFiles: {
+    'backlog/drafts/draft-1 - Idea-1.md': draft(1, ''),
+    'backlog/drafts/draft-2 - Idea-2.md': draft(2, 'labels:\n  - later\n'),
+    'backlog/archive/drafts/draft-3 - Idea-3.md': draft(3, ''),
+  } });
+  t.after(s.stop);
+  const { suggestions } = await (await fetch(`${s.base}/api/state`)).json();
+  assert.deepEqual(suggestions.map((x) => [x.id, x.deferred]).sort(), [['DRAFT-1', false], ['DRAFT-2', true]]);
 });
 
 test('the button watcher stays up: no exit when idle, and a requests file it cannot read is only a failed look', async () => {

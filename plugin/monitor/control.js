@@ -19,11 +19,11 @@ const { spawn, execFileSync } = require('child_process');
 const { loadConfig, sayBindingUnknown, MonitorConfigError, CONFIG_RELATIVE_PATH, INIT_LANES, findConfigFile, isTooWideRoot } = require('./lib/config');
 const { configErrorText } = require('./lib/config-broken');
 const { isRootOf, isSameFolder } = require('./lib/checkouts');
-const { unknownKeys, unknownKeysLine } = require('./lib/config-keys');
-const { ensureLaunchEntry, LAUNCH_RELATIVE_PATH } = require('./lib/launch-config');
+const { configNotes } = require('./lib/config-keys');
+const { ensureLaunchEntry, monitorUrl, LAUNCH_RELATIVE_PATH } = require('./lib/launch-config');
 const { isFileError, fileErrorText, isSystemError, systemErrorText } = require('./lib/file-error');
 const { isBranchName } = require('./lib/branch-name');
-const { inspectPids, pidSpace, pidIsLocal, pidAlive } = require('./lib/file-lock');
+const { inspectPids, pidSpace, pidIsLocal, pidAlive, withFileLock } = require('./lib/file-lock');
 const { toolProblem, gitProblem } = require('./lib/system-tools');
 const { workingDirOf, listenersOn, parentOf, processListRefused } = require('./lib/platform');
 const { offlineText } = require('./lib/diagnostics');
@@ -178,6 +178,33 @@ const whatToDo = (config, record, verb) => {
 
 const describeOccupant = (who) => (who === 'other' ? 'another program (or an older monitor)' : `the monitor of project ${inQuotes(who.project, 80)} (${shownPath(who.root)})`);
 
+// Not there at all, or holding nothing but the state folder: a server that still runs makes that one again after its project was
+// moved. A folder that merely cannot be looked at counts as there.
+const isGone = (config, dir) => {
+  const [state] = path.relative(config.root, config.stateDir).split(path.sep);
+  try { return fs.readdirSync(dir).every((name) => name === state); } catch (e) { return e.code === 'ENOENT' || e.code === 'ENOTDIR'; }
+};
+const isElsewhere = (who) => Boolean(who.pidSpace) && who.pidSpace !== pidSpace();
+// Whether the server that answers is this project's own, left naming the path the project folder had before it was moved or
+// renamed: the record (which moved with the folder) names its pid, process start and port, that path is gone, and the process
+// runs in this folder. Without the last, a copy of the folder would take a moved original's server for its own.
+const isMovedServer = (config, who) => {
+  if (who === 'other' || isElsewhere(who) || !path.isAbsolute(who.root) || !isGone(config, who.root)) return false;
+  const { record, state } = serviceRecord(config, 'server');
+  if (state !== 'running' || !record.procStart || record.pid !== who.pid || record.port !== config.port) return false;
+  const cwd = workingDirOf(record.pid);
+  return Boolean(cwd) && isSameFolder(cwd, config.root);
+};
+// For a server of another root that may still be this project's: its old path is gone, or this folder's record names it.
+// '' for any other, else what the user can do.
+const maybeOwn = (config, who) => {
+  // a pid from another container or sandbox names some other process here
+  if (who === 'other' || !(who.pid > 0) || isElsewhere(who)) return '';
+  if (isGone(config, who.root)) return ` The project is not at that path any more, but it is not proven that pid ${who.pid} is this project's monitor from before a move: if it is, end pid ${who.pid} yourself, then run \`${cliCommand('start')}\``;
+  if (readPidRecord(config, 'server')?.pid !== who.pid) return '';
+  return ` This folder's record names that server too (pid ${who.pid}), as in a copy of a project folder: run \`stop\` in the folder it names`;
+};
+
 const writePidRecord = (config, service, pid) => {
   const procStart = inspectPids([pid]).get(pid)?.start || '';
   fs.writeFileSync(pidFile(config, service), `${JSON.stringify({ pid, space: pidSpace(), procStart, startedAt: new Date().toISOString(), script: SERVICES[service].script, ...(service === 'server' && { port: config.port }) })}\n`);
@@ -233,9 +260,18 @@ const waitForRecorded = async (config, first) => {
 
 const startServer = async (config) => {
   const seen = await lookAtPort(config.port);
-  const { who } = !seen.who || seen.isSilent ? await waitForRecorded(config, seen) : seen;
+  let { who } = !seen.who || seen.isSilent ? await waitForRecorded(config, seen) : seen;
+  // this project's server and janitor from before a move still hold the old paths: both are ended, and new ones start
+  const replaced = [];
+  if (who && isMovedServer(config, who)) {
+    const server = await stopServer(config);
+    if (!server.ok) throw new ControlError(server.line);
+    replaced.push(server.line, stopJanitor(config).line);
+    who = null;
+  }
   if (who && (who === 'other' || !isRootOf(who.root, config.root))) {
-    throw new ControlError(`port ${config.port} is already used by ${describeOccupant(who)}. Each project needs its own port: change "port" in ${shownPath(config.file)}, or stop that program.`, EXIT.PORT_TAKEN);
+    const own = maybeOwn(config, who);
+    throw new ControlError(`port ${config.port} is already used by ${describeOccupant(who)}. Each project needs its own port: change "port" in ${shownPath(config.file)}, or stop that program.${own}`, EXIT.PORT_TAKEN);
   }
   if (who) {
     const old = await oldServerLine(config, who);
@@ -248,10 +284,10 @@ const startServer = async (config) => {
     const now = await askPort(config.port);
     if (!now || now === 'other') continue;
     if (isRootOf(now.root, config.root)) {
-      if (!now.pid || now.pid === pid || (now.pidSpace && now.pidSpace !== pidSpace())) return `server started (pid ${pid})`;
+      if (!now.pid || now.pid === pid || (now.pidSpace && now.pidSpace !== pidSpace())) return [...replaced, `server started (pid ${pid})`].join('\n');
       // another `start` at the same moment was first and ours ends by itself: the record names the one that serves
       writePidRecord(config, 'server', now.pid);
-      return `server already running (pid ${now.pid})`;
+      return [...replaced, `server already running (pid ${now.pid})`].join('\n');
     }
     // another project's server took the port between the look above and ours
     throw new ControlError(`port ${config.port} is already used by ${describeOccupant(now)}. Each project needs its own port: change "port" in ${shownPath(config.file)}, or stop that program.`, EXIT.PORT_TAKEN);
@@ -262,8 +298,17 @@ const startServer = async (config) => {
 const JANITOR_OFF = 'off (janitor.enabled is false in monitor.json)';
 // `start` still succeeds then, so the line says what is missing.
 const NO_JANITOR = '\nwarning: the monitor runs WITHOUT its janitor: nothing closes leftover processes or merged worktrees';
+// The line for a janitor that is there, or may be; '' when one can be started.
+const janitorThere = (config, { record, state }) => {
+  if (state === 'running') return `janitor watcher already running (pid ${record.pid})`;
+  if (state === 'unknown' || state === 'elsewhere') return `janitor watcher not started: pid ${record.pid} from an earlier start ${whyUnverified(config, 'janitor', state, 'start', record)}${NO_JANITOR}`;
+  return '';
+};
+// Longer than the lock's own default: under it `ps` looks at processes, which can take seconds on a busy machine.
+const JANITOR_LOCK_WAIT_MS = 20000;
 const startJanitor = (config) => {
-  const { record, state } = serviceRecord(config, 'janitor');
+  const found = serviceRecord(config, 'janitor');
+  const { state } = found;
   if (!config.janitor.enabled) {
     // one still running was started before the setting changed: it holds the old config, so it is stopped here
     if (state === 'gone' || state === 'foreign') return `janitor watcher: ${JANITOR_OFF}`;
@@ -271,11 +316,22 @@ const startJanitor = (config) => {
     if (!ok) process.exitCode = 1;
     return `janitor watcher: ${JANITOR_OFF}\n${line}`;
   }
-  if (state === 'running') return `janitor watcher already running (pid ${record.pid})`;
-  if (state === 'unknown' || state === 'elsewhere') return `janitor watcher not started: pid ${record.pid} from an earlier start ${whyUnverified(config, 'janitor', state, 'start', record)}${NO_JANITOR}`;
+  const there = janitorThere(config, found);
+  if (there) return there;
   const psProblem = toolProblem('ps');
   if (psProblem) return `janitor watcher not started: ${psProblem}${NO_JANITOR}`;
-  return `janitor watcher started (pid ${startDetached(config, 'janitor')})`;
+  fs.mkdirSync(runDir(config), { recursive: true });
+  // looked at again under the lock: another `start` may have begun one since the look above
+  let isMine = false;
+  try {
+    return withFileLock(`${pidFile(config, 'janitor')}.lock`, () => {
+      isMine = true;
+      return janitorThere(config, serviceRecord(config, 'janitor')) || `janitor watcher started (pid ${startDetached(config, 'janitor')})`;
+    }, { waitMs: JANITOR_LOCK_WAIT_MS });
+  } catch (e) {
+    if (isMine) throw e;
+    return `janitor watcher not started: ${e.message}. Another start may be at work: run \`${cliCommand('status')}\`, and start again if there is no janitor${NO_JANITOR}`;
+  }
 };
 
 // A server or janitor started inside a command sandbox inherits it: git and ps fail for as long as they live, and on Linux the port
@@ -291,17 +347,19 @@ const gitNote = (dir) => { const why = gitProblem(dir); return why ? `note: ${wh
 // Why this command acts on another project than the folder's; nothing for a session that is not bound.
 const boundLines = (config) => (bindingUnknown(sessionIdIn()) ? [`session:  ${bindingUnknown(sessionIdIn())}`] : config.bound ? [`session:  bound to this monitor since ${named(config.bound.at)}, with \`bind\`, instead of the monitor of the session's folder (\`${cliCommand('unbind')}\` undoes it)`] : []);
 
-const start = async (config) => {
+const usedPortOf = (config) => readPidRecord(config, 'server')?.port;
+const start = async (config, { usedPort: knownPort } = {}) => {
   refuseInSandbox();
+  const usedPort = knownPort ?? usedPortOf(config); // before the new server writes its own
   console.log([`project ${named(config.name, 80)} (${shownPath(config.root)})`, ...boundLines(config)].join('\n'));
   console.log(await startServer(config));
   console.log(startJanitor(config));
   console.log(`monitor: http://127.0.0.1:${config.port}`);
-  const browserLine = launchLine(config);
+  const browserLine = launchLine(config, usedPort);
   if (browserLine) console.log(browserLine);
   const noGit = gitNote(config.repo);
   if (noGit) console.log(noGit);
-  if (config.unknownKeys.length) console.log(unknownKeysLine(config.unknownKeys));
+  for (const note of config.notes()) console.log(note);
   console.log(`button watcher: run \`${cliCommand('watch --once')}\` with Bash run_in_background (it must print into this session); run it again after each batch`);
   if (isTakeoverPending(config)) console.log(TAKEOVER_LINE);
 };
@@ -338,7 +396,12 @@ const stopServer = async (config) => {
     if (state === 'gone') fs.rmSync(pidFile(config, 'server'), { force: true });
     return { ok: true, line: 'server: not running' };
   }
-  if (who === 'other' || !isRootOf(who.root, config.root)) return { ok: true, portTaken: true, line: `server: port ${config.port} is used by ${describeOccupant(who)}, not this project; nothing was stopped` };
+  if (who === 'other' || (!isRootOf(who.root, config.root) && !isMovedServer(config, who))) {
+    const own = maybeOwn(config, who);
+    // a server this folder's record names, whose path is gone, is probably ours and still runs: that is no success
+    const ok = !(own && isGone(config, who.root) && readPidRecord(config, 'server')?.pid === who.pid);
+    return { ok, portTaken: true, line: `server: port ${config.port} is used by ${describeOccupant(who)}, not this project; nothing was stopped${own && `.${own}`}` };
+  }
   if (who.pidSpace && who.pidSpace !== pidSpace()) return { ok: false, line: `server: NOT stopped, it still answers on port ${config.port}: it runs in another container or sandbox (pid ${who.pid} there), so stop it where it was started` };
   const targets = new Set();
   if (Number.isInteger(who.pid) && who.pid > 0 && isServerProcess(who.pid, config.root, { checkCwd: false })) targets.add(who.pid);
@@ -403,9 +466,10 @@ const restart = async (config) => {
   const locks = path.join(config.stateDir, 'locks');
   const gates = liveGateHolders(locks);
   if (gates.length) throw new ControlError(`not restarted: a gate is running (${gates.map((gate) => `${oneWord(gate.id, '?')}, pid ${gate.pid}${gate.elsewhere ? ' in another container or sandbox' : ''}`).join('; ')}). Nothing was stopped; restart when it has finished. Its lock is in ${shownPath(locks)}`);
+  const usedPort = usedPortOf(config); // the stop deletes the record
   const { serverStopped, isSilent } = await stop(config, { saysBound: false, ofRestart: true }); // the start below says it
   if (!serverStopped) throw new ControlError(isSilent ? 'not restarted: the old server was not stopped, and no second one was started' : 'not restarted: the old server is still the one that serves');
-  await start(config);
+  await start(config, { usedPort });
   const deadline = Date.now() + STATE_READY_TIMEOUT_MS;
   while (Date.now() < deadline) { if (await stateAnswers(config.port)) { console.log('server: ready (/api/state 200)'); return; } await sleep(300); }
   throw new ControlError(`the server restarted but /api/state did not answer 200 within ${STATE_READY_TIMEOUT_MS / 1000}s; see ${shownPath(path.join(config.stateDir, 'logs', SERVICES.server.log))}`);
@@ -443,7 +507,7 @@ const status = async (config) => {
     `root:     ${shownPath(config.root)}`,
     ...boundLines(config),
     `config:   ${shownPath(config.file)}`,
-    ...(config.unknownKeys.length ? [unknownKeysLine(config.unknownKeys)] : []),
+    ...config.notes(),
     `state:    ${shownPath(config.stateDir)}`,
     `url:      http://127.0.0.1:${config.port}`,
     `server:   ${serverLine}`,
@@ -585,11 +649,11 @@ const suggestPort = async (port, taken) => {
 };
 
 // The desktop app's browser pane opens pages listed in .claude/launch.json: keep an entry for the monitor there (config openInBrowser).
-const launchLine = (config) => {
+const launchLine = (config, usedPort) => {
   if (!config.openInBrowser) return '';
-  const launch = ensureLaunchEntry(config);
+  const launch = ensureLaunchEntry({ root: config.root, port: config.port, usedPort });
   if (launch.blocked) return `browser pane: not added, ${launch.skipped}; the command sandbox protects this file. The next \`start\` that can write it adds it (/agentdesk:start can, once it runs outside the sandbox); the page opens at its address without it.`;
-  if (!launch.name) return `browser pane: no entry added (${launch.skipped})`;
+  if (!launch.name) return `browser pane: no entry added (${launch.skipped}); open ${monitorUrl(config.port)} in a browser`;
   return `browser pane: ${launch.changed ? 'added' : 'has'} the ${inQuotes(launch.name, 80)} entry in ${LAUNCH_RELATIVE_PATH} (Claude desktop app: open it beside the chat)`;
 };
 
@@ -617,9 +681,9 @@ const permissionLines = (cliFile = CLI_FILE) => [
   ...(fitsInRule(cliFile) ? [] : [`no rule for the wait for your clicks: the path of this plugin has a "*" or a parenthesis, and a rule with it could allow other commands too (${cliFile}). Claude Code goes on asking about it.`]),
 ].join('\n');
 
-// The line about misspelled keys for a config that is there already; one that cannot be read is `start`'s to refuse.
-const misspelledIn = (file) => {
-  try { const line = unknownKeysLine(unknownKeys(JSON.parse(readPlainFile(file)))); return line && `\n${line}`; } catch { return ''; }
+// The notes about a config that is there already; one that cannot be read is `start`'s to refuse.
+const notesIn = (file) => {
+  try { return configNotes(JSON.parse(readPlainFile(file))).map((line) => `\n${line}`).join(''); } catch { return ''; }
 };
 
 // What `init` chose itself, and how to change it; '' when both were given.
@@ -666,7 +730,7 @@ const init = async (argv) => {
   if (flags.name === '' || (!chosen.port && !Number.isInteger(Number(flags.port)))) throw new ControlError(`usage: ${cliCommand('init [--name <name>] [--port <port>] [--repo <dir>] [--title "<title>"] [--language ar|en]')}`, EXIT.USAGE);
   if (flags.language !== undefined && !['ar', 'en'].includes(flags.language)) throw new ControlError('--language must be ar or en', EXIT.USAGE);
   const file = path.join(process.cwd(), CONFIG_RELATIVE_PATH);
-  if (fs.existsSync(file)) throw new ControlError(`this project is set up already (${shownPath(file)}). Run /agentdesk:start in a session, or ${cliCommand('start')}. To change the port or the name, edit that file.${misspelledIn(file)}`);
+  if (fs.existsSync(file)) throw new ControlError(`this project is set up already (${shownPath(file)}). Run /agentdesk:start in a session, or ${cliCommand('start')}. To change the port or the name, edit that file.${notesIn(file)}`);
   if (isTooWideRoot(path.resolve(process.cwd()))) throw new ControlError('a monitor project cannot be the home folder, a folder around it or the disk root: every folder and process below would belong to it. Run init inside the project folder.');
   const parentConfig = findConfigFile(process.cwd());
   if (parentConfig) throw new ControlError(`this folder already belongs to the monitor project at ${shownPath(parentConfig)}; a project inside a project would share its agents`);

@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const net = require('net');
 const path = require('path');
+const { spawnSync } = require('child_process');
 const { makeProject, startScript, runScript, waitFor, tmpDir, pageCookie, readJson, sleep, PLUGIN_DIR } = require('./helpers');
 const { DEFAULTS, changeOf, settingsFile, readWorkSettings, changeWorkSettings, countAgents, workFacts } = require('../plugin/monitor/lib/work-settings');
 
@@ -247,6 +248,27 @@ test('watch --once: a change ends the wait with a plain fact; one between two wa
   await third.exited;
 });
 
+test('watch --once: a defer made between two watchers is printed with the next batch and does not end the wait', async (t) => {
+  const { project, env, post } = await startServer(t);
+  const requests = path.join(project.stateDir, 'requests.jsonl');
+  const add = (id, type, createdAt) => fs.appendFileSync(requests, `${JSON.stringify({ id, type, target: 'TASK-1', status: 'done', createdAt })}\n`);
+  add('1111111111111111', 'defer_task', new Date(Date.now() - 60000).toISOString()); // before any watcher
+  const watch = () => startScript(project, 'watch-buttons.js', ['--once'], { env });
+  const first = watch();
+  await waitFor(() => fs.existsSync(path.join(project.stateDir, 'run', 'button-watcher.json')), { what: 'the heartbeat' });
+  await sleep(300);
+  await post({ type: 'set_pause', target: 'on' });
+  assert.doesNotMatch((await first.exited).stdout, /1111111111111111/);
+  await sleep(20);
+  add('2222222222222222', 'undefer_task', new Date().toISOString());
+  const second = watch();
+  await waitFor(() => /^DONE 2222222222222222 undefer_task TASK-1$/m.test(second.output()), { what: 'the restore made in between' });
+  await sleep(2500);
+  assert.equal(second.child.exitCode, null, 'it does not end the wait');
+  await post({ type: 'set_pause', target: 'off' });
+  assert.doesNotMatch((await second.exited).stdout, /1111111111111111/);
+});
+
 test('a change makes no session records: those start with the first bind', (t) => {
   const env = { AGENTDESK_HOME: newHome(t) };
   const project = makeProject();
@@ -263,4 +285,16 @@ test('the skill, start and the tool say the same: a limit and a pause for tasks 
   assert.match(skill, /A free place is no approval/);
   assert.match(read('commands/start.md'), /`agents` and `paused` under `next\.room`/);
   assert.match(read('mcp/server.js'), /tasks not yet started wait, while a task under way goes on through its review, fixes, gate and merge/);
+});
+
+test('a test file that writes into the account\'s own folder fails, also when the error is swallowed', () => {
+  const own = path.join(tmpDir('agentdesk-own-'), '.agentdesk'); // stands for ~/.agentdesk
+  const file = path.join(tmpDir(), 'careless.js');
+  fs.writeFileSync(file, `require(${JSON.stringify(path.join(__dirname, 'helpers'))});
+try { require('fs').mkdirSync(${JSON.stringify(path.join(own, 'settings'))}, { recursive: true }); } catch { /* as code that only logs it */ }
+`);
+  const run = spawnSync(process.execPath, [file], { encoding: 'utf8', env: { ...process.env, AGENTDESK_GUARDED_FOLDER: own }, timeout: 30000 });
+  assert.equal(run.status, 1);
+  assert.match(run.stderr, /a test without a home of its own: mkdirSync on /);
+  assert.equal(fs.existsSync(own), false);
 });

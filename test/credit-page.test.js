@@ -14,6 +14,7 @@ const i18n = require('../plugin/monitor/i18n');
 
 const html = fs.readFileSync(path.join(__dirname, '..', 'plugin', 'monitor', 'index.html'), 'utf8');
 const { creditLine, creditWait } = vm.runInNewContext(`${html.slice(html.indexOf('/* gear-logic:begin */'), html.indexOf('/* gear-logic:end */'))}; ({ creditLine, creditWait })`);
+const { WAITS } = require('../plugin/monitor/lib/credit-wait');
 const KEY = `sk-ant-api03-${'Fake_Key-0123456789abcdef'.repeat(3)}`;
 const state = (over = {}, key = {}) => ({ enabled: true, isReady: true, isPaused: false, stopped: '', waiting: null, results: 0, maxResults: 6, fitting: 0, isTurn: true, source: 'credit', unlabelled: 0, capUsd: 10, leftUsd: 5, reservedUsd: 0, minReserveUsd: 1.08, claude: true, runs: [], ...over, key: { saved: true, mode: 'keychain', refused: false, ...key } });
 const AT_WORK = [{ phase: 'working' }];
@@ -26,11 +27,11 @@ test('the line in the gear: the most urgent thing first, and nothing before the 
 });
 
 test('why nothing starts now: one reason, with its words in both languages', () => {
-  const cases = [[state({ waiting: { command: 'x' }, isReady: false }), 'typed'], [state({ isReady: false }), ''], [state({ isReady: false, stopped: 'owner' }), ''], [state({ capUsd: 0, leftUsd: 0, isPaused: true }), ''], [state({ isPaused: true }), 'paused'], [state({ results: 6 }), 'review'], [state({ results: 5, runs: AT_WORK }), 'review'],
+  const cases = [[state({ waiting: { command: 'x' }, isReady: false }), 'typed'], [state({ isReady: false }), ''], [state({ isReady: false, stopped: 'owner' }), ''], [state({ capUsd: 0, leftUsd: 0, isPaused: true }), ''], [state({ isPaused: true }), 'paused'], [state({ service: { kind: 'network', until: '' }, isPaused: true }), 'network'], [state({ service: { kind: 'overloaded', until: '' }, runs: AT_WORK }), 'overloaded'], [state({ service: { kind: 'network', until: '' }, isReady: false }), ''], [state({ results: 6 }), 'review'], [state({ results: 5, runs: AT_WORK }), 'review'],
     [state({ leftUsd: 0.5 }), ''], [state({ claude: false }), ''], [state({ fitting: null }), ''], [state({ fitting: 1 }), ''], [state({ fitting: 1, tooDear: 1, unlabelled: 2 }), 'tooDear'], [state({ fitting: 1, isTurn: false, source: 'share' }), 'share'], [state({ fitting: 1, isTurn: false, source: 'plan' }), 'plan'], [state({ unlabelled: 2 }), 'label'], [state({ tooDear: 1, unlabelled: 2 }), 'tooDear'], [state(), '']];
   for (const [credit, why] of cases) assert.equal(creditWait(credit), why, JSON.stringify(credit));
   const { STOP_REASONS } = require('../plugin/monitor/lib/credit-spend');
-  for (const language of ['ar', 'en']) {
+  for (const language of i18n.languages) {
     for (const [, why] of cases) if (why && !['review', 'tooDear'].includes(why)) assert.ok(i18n.translate(language, 'credit.waits')[why], why);
     for (const reason of STOP_REASONS) if (reason) assert.ok(i18n.translate(language, 'credit.stops')[reason], reason);
   }
@@ -43,7 +44,7 @@ test('every code the server can answer with, and every end of a run, has its wor
   const codes = ['credit-service.js', 'console-key.js', 'key-owners.js', 'key-hand-over.js', 'credit-run.js', 'credit-spend.js'].flatMap((file) => [...lib(file).matchAll(/new (?:CreditError|KeyError|RunError|SpendError)\('([\w-]+)'/g)].map((match) => match[1]));
   const words = i18n.translate('en', 'credit.refusals');
   assert.deepEqual([...new Set(codes)].filter((code) => !words[code]), []);
-  for (const outcome of ['server', 'lost', 'owner', 'cap', 'off-limits']) assert.ok(i18n.translate('en', 'credit.outcomes')[outcome], outcome);
+  for (const language of ['ar', 'en']) for (const outcome of ['server', 'lost', 'owner', 'cap', 'off-limits', 'declined', 'error', ...WAITS]) assert.ok(i18n.translate(language, 'credit.outcomes')[outcome], outcome);
 });
 
 const click = (selector) => `document.querySelector('${selector}').click()`;
@@ -61,6 +62,34 @@ const openCredit = async (t, { language = 'en', fakePlan = 'done', tasks = [task
 };
 const type = (value) => `(() => { const field = $('credit-cap-field'); field.focus(); field.value = '${value}'; field.dispatchEvent(new Event('input')); })()`;
 const FITS = "(() => { placeGear(); const menu = $('gear-menu'), box = menu.getBoundingClientRect(); return menu.scrollWidth <= menu.clientWidth && box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight; })()";
+
+test('the service does not answer: one line says so and when it tries again, on the task too, in both languages', { skip: SKIP, timeout: 120000 }, async (t) => {
+  for (const language of ['en', 'ar']) {
+    const { run, eventually, size, tools } = await openCredit(t, { language });
+    const say = (name, vars) => i18n.translate(language, name, vars);
+    tools.plan({ typed: KEY, confirm: 'yes', service: 'overloaded' });
+    await size(570, 900);
+    await run(click('#gear')); await run(click('#credit-open'));
+    await run(click('#credit-add'));
+    await eventually("!$('credit-switch').disabled", 'the saved key');
+    await run(click('#credit-switch'));
+    await eventually("credit.service && credit.runs.some((one) => one.waits)", 'the pause');
+    const at = await run('clock24(credit.service.until)');
+    await eventually(`${text('#credit-switch-sub')} === ${JSON.stringify(`${say('credit.waits').overloaded} ${say('credit.tryAt', { time: at })}`)}`, 'the line under the switch');
+    assert.deepEqual([await run("$('credit-switch').getAttribute('aria-checked')"), await run('credit.reservedUsd'), await run(FITS)], ['true', 0, true]);
+    await run('drawerId = "TASK-7"; renderDrawerCredit(); drawerId = null');
+    const drawn = await run("$('drawer-credit').textContent");
+    assert.ok(drawn.includes(say('credit.runWaits', { why: say('credit.outcomes').overloaded })) && drawn.includes('529 Overloaded'), drawn);
+    const cell = "document.querySelector('#now .ox-tr[data-item=\"TASK-7\"] .nb-w')";
+    await eventually(`${cell}?.textContent.trim() === ${JSON.stringify(say('ops.words').held)}`, 'the row says that it waits for the service');
+    assert.equal(await run("Boolean(document.querySelector('#now .ox-tr[data-item=\"TASK-7\"] .nb-bar'))"), false, 'and has no bar');
+    // the same row between two runs for another reason, as a row of the table and as one of an agent
+    const wordsOf = (stepKind) => run(`(() => { const words = (html) => { const box = document.createElement('div'); box.innerHTML = html; return box.querySelector('.nb-w').textContent.trim(); };
+      const agent = { ...lastState.workers.find((one) => one.credit), stepKind: ${JSON.stringify(stepKind)} };
+      return [words(agentRow(agent)), words(opsRow({ id: 'TASK-7', title: 'x', state: 'run', step: 1, local: true, since: agent.startedAt, agent, times: [] })[0])]; })()`);
+    for (const [kind, word] of [['wait', 'held'], ['owner', 'answer'], ['turn', 'turn']]) assert.deepEqual(await wordsOf(kind), [say('ops.words')[word], say('ops.words')[word]], kind);
+  }
+});
 
 test('from the key to the result: one yes, and the task runs by itself', { skip: SKIP, timeout: 120000 }, async (t) => {
   const { run, eventually, key, size, tools, env } = await openCredit(t);
@@ -96,9 +125,9 @@ test('from the key to the result: one yes, and the task runs by itself', { skip:
   for (const [width, height] of [[570, 600], [360, 500]]) { await size(width, height); assert.equal(await run(FITS), true, `${width}: the panel fits`); }
   await size(570, 900);
   const row = "document.querySelector('.ox-tr[data-item=\"TASK-7\"]')";
-  await eventually(`${row}?.querySelector('.cr-fin')?.textContent.trim() === 'Finished · Waits for review' && !!${row}.querySelector('.ox-st.ok') && ${row}.querySelector('.ox-end').textContent.includes('$0.06') && !!${row}.querySelector('.cr-mark')`, 'the result among the live work');
+  await eventually(`${row}?.querySelector('.nb-w')?.textContent.trim() === 'Ready for release' && !!${row}.querySelector('.ox-st.ready') && ${row}.querySelector('.ox-end').textContent.includes('$0.06') && !!${row}.querySelector('.cr-mark')`, 'the result among the live work');
   assert.match(await run(`${row}.title`), /Sonnet: good/);
-  assert.deepEqual([await run(text('#ops-cnt')), await run(shown('#older-toggle'))], ['0', false], 'only work that runs or waits for its next step is counted');
+  assert.deepEqual([await run(text('#ops-cnt')), await run(shown('#older-toggle'))], ['1', false], 'work that runs or waits for its next step is counted');
   await eventually("!document.querySelector('.sg-chip')", 'nothing is offered as ready');
   await run(click('#gear')); await run("openDrawer('TASK-7')");
   await eventually(`${text('#drawer-credit')}.includes('Finished on your credit. Files changed: 1')`, 'the result in the task');
@@ -160,14 +189,14 @@ test('where work goes: chosen after the key, with the real count; the plan first
   assert.equal(await run(`${text('#credit-source-sub')} === ${JSON.stringify(`${i18n.translate('ar', 'credit.lastTen', { plan: 7, credit: 3 })} ${i18n.translate('ar', 'credit.otherGoesOn')}`)} && ${shown('[data-credit-source="plan"]')}`), true, 'as it will be');
 });
 
-test('a run at work is marked on its row and said over the work; stop all ends it, says why nothing starts, and one click asks again', { skip: SKIP, timeout: 120000 }, async (t) => {
+test('a run at work is marked on its row, and the stop stands over the work; stop all ends it, says why nothing starts, and one click asks again', { skip: SKIP, timeout: 120000 }, async (t) => {
   const { run, eventually, tools } = await openCredit(t, { language: 'ar', fakePlan: 'hang', tasks: [taskFile(7, 'اجعل <b>المجموع</b> صحيحا'), taskFile(8, 'وحد الرسائل'), taskFile(9, 'x'), taskFile(10, 'y')] });
   const ar = (name, vars) => JSON.stringify(i18n.translate('ar', name, vars));
   tools.plan({ typed: KEY, confirm: 'yes' });
   await run(click('#gear')); await run(click('#credit-open'));
   await run(click('#credit-add')); await eventually("!$('credit-switch').disabled", 'the key');
   await run(click('#credit-switch'));
-  await eventually(`${shown('#creditbar')} && ${text('#creditbar-text')} === ${JSON.stringify(i18n.plural('ar', 'credit.barTasks', 3))}`, 'the line over the work');
+  await eventually(`${shown('#credit-stop-all')} && ${text('#credit-stop-all')} === ${ar('credit.stopAll')}`, 'the stop over the work');
   await eventually("document.querySelectorAll('.ox-ops .cr-mark').length === 3", 'the marks on their rows: as many at once as chosen, 3 at first');
   assert.equal(await run("$('gear-credit').textContent.includes('TASK-')"), false, 'the running tasks are on the page alone');
   assert.deepEqual(await run("(() => { const mark = document.querySelector('.ox-ops .cr-mark'), icon = mark.querySelector('svg').getBoundingClientRect(), box = mark.getBoundingClientRect(); return [mark.textContent, mark.title, mark.getAttribute('aria-label'), icon.left - box.left < box.right - icon.right]; })()"),
@@ -175,16 +204,16 @@ test('a run at work is marked on its row and said over the work; stop all ends i
   assert.deepEqual(await run('Object.values({ ...REM_GROUP_ICON, ...SCHED_HOLD_ICON }).filter((name) => !ICON[name])'), [], 'every icon the lists name is there');
   assert.deepEqual(await run('[REM_GROUP_ICON.review, SCHED_HOLD_ICON.credit]'), ['key', 'key'], 'one sign for work on the credit');
   await waitFor(() => tools.calls('claude').length === 3, { what: 'the three programs to start' });
-  await run(click('#gear')); await run(click('#creditbar-stop'));
+  await run(click('#gear')); await run(click('#credit-stop-all'));
   const stoppedWords = `${i18n.translate('ar', 'credit.stoppedWhy', { why: i18n.translate('ar', 'credit.stops').owner })} ${i18n.translate('ar', 'credit.switchYes')}`;
-  await eventually(`!${shown('#creditbar')} && ${text('#credit-switch-sub')} === ${JSON.stringify(stoppedWords)}`, 'the end, and why');
+  await eventually(`!${shown('#credit-stop-all')} && ${text('#credit-switch-sub')} === ${JSON.stringify(stoppedWords)}`, 'the end, and why');
   assert.deepEqual([tools.calls('claude').length, await run("$('credit-switch').getAttribute('aria-checked') + $('credit-switch').disabled")], [3, 'falsefalse'], 'the switch does not look on');
   await run(click('#credit-switch'));
-  await eventually(shown('#creditbar'), 'the next task after the new yes');
+  await eventually(shown('#credit-stop-all'), 'the next task after the new yes');
   assert.equal(tools.asked().length, 2);
   await run(click('#gear'));
-  await run(click('#creditbar-stop'));
-  await eventually(`!${shown('#creditbar')}`, 'the end of the last');
+  await run(click('#credit-stop-all'));
+  await eventually(`!${shown('#credit-stop-all')}`, 'the end of the last');
   await run(click('#gear')); await run(click('#credit-open')); await run(click('#credit-switch'));
   await eventually("credit.isReady && !$('credit-switch').disabled && $('credit-switch').getAttribute('aria-checked') === 'true'", 'on again'); await run(click('#credit-switch'));
   await eventually(`${text('#credit-switch-sub')} === ${ar('credit.switchOff')}`, 'off');
@@ -240,54 +269,61 @@ test('the limit: a slider and a number that are one value; it is saved by its bu
 test('the finished tasks of the credit are on the page: the row stays when the result is taken, and one line opens the older ones', { skip: SKIP, timeout: 120000 }, async (t) => {
   for (const language of ['ar', 'en']) {
     const { run, eventually, size, key, tools, project } = await openCredit(t, { language, tasks: [taskFile(7, language === 'ar' ? 'صفحة <b>الطلبات</b>: تذكر آخر تصفية اختارها القارئ في كل مرة' : 'Orders page: <b>remember</b> the last filter the reader chose')] });
-    const say = (name, vars) => i18n.translate(language, name, vars); const words = say('credit.review'); const why = say('credit.outcomes');
+    const say = (name, vars) => i18n.translate(language, name, vars); const words = say('credit.review'); const why = say('credit.outcomes'); const one = say('ops.words');
     tools.plan({ typed: KEY, confirm: 'yes' });
     await run(click('#gear')); await run(click('#credit-open')); await run(click('#credit-add')); await eventually("!$('credit-switch').disabled", 'the key'); await run(click('#credit-switch'));
-    const row = "document.querySelector('#now .ox-tr[data-item=\"TASK-7\"]')"; const state = `${row}?.querySelector('.cr-fin')?.textContent.trim()`; const mark = `${row}.querySelector('.ox-st').className`;
-    await eventually(`${state} === ${forScript(`${words.ended} · ${words.waits}`)}`, 'the result, on its row');
-    assert.deepEqual([await run(mark), await run("$('gear-credit').querySelectorAll('[data-item], [data-credit-task]').length"), await run(`${row}.querySelectorAll('b').length`)], ['ox-st ok', 0, 0]);
+    const row = "document.querySelector('#now .ox-tr[data-item=\"TASK-7\"]')"; const state = `${row}?.querySelector('.nb-w')?.textContent.trim()`; const mark = `${row}.querySelector('.ox-st').className`;
+    await eventually(`${state} === ${forScript(one.ready)}`, 'the result, on its row');
+    assert.deepEqual([await run(mark), await run("$('gear-credit').querySelectorAll('[data-item], [data-credit-task]').length"), await run(`${row}.querySelectorAll('b').length`)], ['ox-st ready', 0, 0]);
     // somebody closes the task and removes the folder: the row says so and does not go
     const file = path.join(project.root, taskFile(7, 'x')[0]);
     await run("var gone = 0; new MutationObserver(() => { if (!document.querySelector('#now [data-item=\"TASK-7\"]')) gone += 1; }).observe($('now'), { childList: true })");
     fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('status: To Do', 'status: Done'));
-    await eventually(`${state} === ${forScript(words.ended)}`, 'the end of the wait');
+    await eventually(`${state} === ${forScript(one.done)}`, 'the end of the wait');
     assert.deepEqual([await run('gone'), await run(mark)], [0, 'ox-st k-info'], 'it was there all the time; a closed task proves no review, and its folder is still there');
     await run("closeDrawer?.()");
-    // every end, as the server would say it; no answer replaces them
-    await run(`{ const realFetch = window.fetch; window.fetch = (url, ...rest) => (String(url).startsWith('/api/') ? new Promise(() => {}) : realFetch(url, ...rest)); clearTimeout(creditTimer); setGear(false); }
+    // every end, as the server would say it; no answer replaces them, also none to a request that is on its way already
+    await run(`(async () => { while (inFlight) await new Promise((resolve) => setTimeout(resolve, 10));
+      const realFetch = window.fetch; window.fetch = (url, ...rest) => (String(url).startsWith('/api/') ? new Promise(() => {}) : realFetch(url, ...rest)); creditTurn += 1; clearTimeout(creditTimer); setGear(false); })()`);
+    await run(`
       var before = (minutes) => new Date(Date.now() - minutes * 60000).toISOString(); var real = credit.runs[0];
       var more = (id, change) => ({ ...real, id, at: before(10), endedAt: before(9.3), title: '', review: undefined, files: undefined, worktree: undefined, branch: undefined, verdict: undefined, reviewedBy: undefined, ...change });
       var ends = [more('a', { review: 'waits', verdict: 'changes', reviewedBy: 'opus' }), more('b', { review: 'merged' }), more('c', { outcome: 'off-limits', review: 'waits' }), more('d', { review: 'unchanged' }), more('e', { review: 'removed' }), more('f', { review: 'reviewed' }),
         more('g', { outcome: 'owner' }), more('h', { endedAt: undefined }), more('i', { outcome: 'not-started', error: 'no-worktree', spentUsd: 0 }), more('j', { review: 'waits', notReviewed: 'run' }), more('k', { review: 'waits', verdict: 'changes', reviewedBy: 'opus', isFixUnreviewed: true, notReviewed: 'cap' }), more('l', { review: 'waits', verdict: 'good', reviewedBy: 'opus' })];
       lastState = { ...lastState, tasks: lastState.tasks.map((task) => ({ ...task, status: 'To Do' })) }; credit = { ...credit, runs: [real, ...ends] }; renderCredit()`);
-    assert.deepEqual([await run(shown('#older-toggle')), await run(text('#older-toggle')), await run(shown('#older'))], [true, say('credit.older'), false]);
+    assert.deepEqual(await run(`[${shown('#older-toggle')}, ${text('#older-toggle')}, ${shown('#older')}]`), [true, say('credit.older'), false]);
     await run("$('older-toggle').focus()"); await key('Enter', 13, { text: '\r' });
-    assert.deepEqual([await run(text('#older-toggle')), await run("$('older-toggle').getAttribute('aria-expanded')"), await run(shown('#older')), await run('document.activeElement.id')], [say('credit.olderHide'), 'true', true, 'older-toggle']);
-    const ended = words.ended;
-    assert.deepEqual(await run("[...document.querySelectorAll('#older .ox-tr')].map((one) => [one.querySelector('.ox-st').className.replace('ox-st ', ''), one.querySelector('.cr-fin > span').textContent.trim()].join('|'))"), [
-      `k-warn|${ended} · ${words.waits}`, `ok|${say('credit.endMerged')}`, `fail|${say('credit.endFailed', { why: why['off-limits'] })}`, `k-info|${ended} · ${words.unchanged}`, `k-info|${say('credit.endRemoved')}`, `k-info|${say('credit.endRemoved')}`,
-      `halt|${say('credit.endStopped', { why: why.owner })}`, `k-info|${ended}`, `fail|${say('credit.endNotStarted', { why: say('credit.refusals')['no-worktree'] })}`, `k-warn|${say('credit.endUnreviewed')}`, `k-warn|${say('credit.endUnreviewed')}`, `ok|${ended} · ${words.waits}`], 'no green check for what failed, was stopped or was not reviewed; the one on the list above is not here again');
-    // the same ends once the task is Done, not Done, or archived: the mark, the words and whether a sign stands beside them
-    const drawn2 = (status, change, isOlder) => run(`(() => { const { tasks, archivedTasks } = lastState; const one = { id: 'TASK-7', title: 'x', status: 'Done' };
+    assert.deepEqual(await run(`[${text('#older-toggle')}, $('older-toggle').getAttribute('aria-expanded'), ${shown('#older')}, document.activeElement.id]`), [say('credit.olderHide'), 'true', true, 'older-toggle']);
+    assert.deepEqual(await run("[...document.querySelectorAll('#older .ox-tr')].map((one) => [one.querySelector('.ox-st').className.replace('ox-st ', ''), one.querySelector('.nb-w > span').textContent.trim()].join('|'))"), [
+      `k-warn|${one.fix}`, `ok|${one.done}`, `fail|${one.failed}`, `k-info|${one.done}`, `k-info|${one.removed}`, `k-info|${one.removed}`,
+      `halt|${one.stopped}`, `k-info|${one.done}`, `fail|${one.failed}`, `k-warn|${one.review}`, `k-warn|${one.review}`, `review|${one.review}`], 'no green check for what failed, was stopped or was not reviewed; the one on the list above is not here again');
+    // the same ends once the task is Done, not Done, or archived: the mark, the word and what the tooltip says
+    const drawn2 = (status, change, isOlder, more = {}) => run(`(() => { const { tasks, archivedTasks } = lastState; const one = { id: 'TASK-7', title: 'x', status: 'Done' };
       lastState = { ...lastState, tasks: ${forScript(status)} === 'archived' ? [] : [{ ...one, status: ${forScript(status)} }], archivedTasks: ${forScript(status)} === 'archived' ? [one] : [] };
-      const box = document.createElement('div'); box.innerHTML = finishedRow('TASK-7', 'x', more('z', ${forScript(change)}), ${isOlder}); lastState = { ...lastState, tasks, archivedTasks };
-      const row = box.firstElementChild; return [row.querySelector('.ox-st').className.replace('ox-st ', ''), row.querySelector('.cr-fin > span').textContent.trim(), Boolean(row.querySelector('.cr-fin svg')), row.title]; })()`);
+      const box = document.createElement('div'); box.innerHTML = finishedRow('TASK-7', 'x', more('z', ${forScript(change)}), ${JSON.stringify({ isOlder, ...more })}); lastState = { ...lastState, tasks, archivedTasks };
+      const row = box.firstElementChild; return [row.querySelector('.ox-st').className.replace('ox-st ', ''), row.querySelector('.nb-w > span').textContent.trim(), row.title]; })()`);
     const reviewed = { verdict: 'changes', reviewedBy: 'sonnet', notReviewed: 'run', isFixUnreviewed: true };
     for (const isOlder of [false, true]) {
       for (const [review, said] of [['merged', words.merged], ['removed', words.removed], ['reviewed', words.reviewed], ['unchanged', words.unchanged]]) {
         for (const more of [{}, reviewed, { verdict: 'unsure', reviewedBy: 'sonnet' }]) {
-          const [icon, line, isSigned, tip] = await drawn2('Done', { review, ...more }, isOlder);
-          assert.deepEqual([icon, line, isSigned, tip.includes(said)], ['ok', ended, false, true], `${review}: finished, and no more`);
+          const [icon, line, tip] = await drawn2('Done', { review, ...more }, isOlder);
+          assert.deepEqual([icon, line, tip.includes(said)], ['ok', one.done, true], `${review}: finished, and no more`);
           if (more.verdict) assert.ok(tip.includes(say('credit.said', { model: 'Sonnet', verdict: say('credit.verdicts')[more.verdict] })), tip);
         }
       }
-      const looks = async (status, change) => (await drawn2(status, change, isOlder)).slice(0, 3);
-      assert.deepEqual(await looks('Done', { review: 'waits', ...reviewed }), ['k-info', ended, false], 'its folder is still there, and nobody waits for it');
+      const looks = async (status, change) => (await drawn2(status, change, isOlder)).slice(0, 2);
+      assert.deepEqual(await looks('Done', { review: 'waits', ...reviewed }), ['k-info', one.done], 'its folder is still there, and nobody waits for it');
       for (const status of ['To Do', 'In Progress', 'archived']) {
-        assert.deepEqual(await looks(status, { review: 'reviewed', ...reviewed }), ['k-info', say('credit.endRemoved'), false], status);
-        assert.deepEqual(await looks(status, { review: 'merged' }), ['ok', say('credit.endMerged'), false], status);
-        assert.deepEqual(await looks(status, { review: 'waits', ...reviewed }), ['k-warn', say('credit.endUnreviewed'), false], status);
-        assert.deepEqual(await looks(status, { review: 'waits', verdict: 'unsure' }), ['ok', `${ended} · ${words.waits}`, !isOlder], status);
+        assert.deepEqual(await looks(status, { review: 'reviewed', ...reviewed }), ['k-info', one.removed], status);
+        assert.deepEqual(await looks(status, { review: 'merged' }), ['ok', one.done], status);
+        assert.deepEqual(await looks(status, { review: 'waits', ...reviewed }), ['k-warn', one.review], status);
+        assert.deepEqual(await looks(status, { review: 'waits', verdict: 'unsure' }), ['review', one.review], status);
+        assert.deepEqual((await drawn2(status, { review: 'waits', verdict: 'good' }, isOlder, { ready: true })).slice(0, 2), ['ready', one.ready], status);
+        assert.deepEqual((await drawn2(status, { review: 'waits', verdict: 'good' }, isOlder, { ready: true, asks: true })).slice(0, 2), ['ask', one.answer], status);
+      }
+      for (const [change, unreviewed, said] of [[{}, 'branch', 'pipe.readyBranch'], [{}, 'merged', 'pipe.readyMerged'], [{ verdict: 'good' }, 'branch', 'pipe.ready']]) {
+        const [icon, , tip] = await drawn2('Done', { review: 'waits', ...change }, isOlder, { ready: true, unreviewed });
+        assert.deepEqual([icon, tip.includes(say(said))], ['ready', true], `${said}: ${tip}`);
       }
       assert.equal((await looks('Done', { review: 'removed', outcome: 'cap' }))[0], 'fail', 'work that failed did not finish');
     }
@@ -298,12 +334,12 @@ test('the finished tasks of the credit are on the page: the row stays when the r
     assert.ok(names[9].includes(say('credit.noReview').run) && names[10].includes(say('credit.noReview').cap), 'why it was not reviewed');
     assert.equal(await run("[...document.querySelectorAll('#older bdi')].every((name) => name.textContent.length > 10)"), true, 'a title that the record does not have comes from the task');
     await run(`lastState = { ...lastState, pipeline: { ...lastState.pipeline, loose: [], rows: [{ id: 'TASK-9', title: 'x', state: 'run', step: 0, local: true, since: before(3), agent: { id: 'a', role: 'executor', model: 'opus', startedAt: before(3) }, times: [] }, ...['a', 'c', 'j'].map((id, i) => ({ id: \`TASK-1\${i}\`, title: real.title || ${forScript(say('credit.olderList').repeat(3))}, state: id === 'c' ? 'fail' : 'wait', step: 1, local: true, since: before(9), credit: ends.find((one) => one.id === id) }))] }, workers: [] }; renderNow(lastState)`);
-    assert.deepEqual([await run(text('#ops-cnt')), await run("document.querySelectorAll('#now .cr-fin').length"), await run("document.querySelectorAll('#older .ox-tr').length"), await run("document.querySelectorAll('#now .ox-tr')[1].className.includes('ox-ended')")], ['1', 3, 10, true], 'the number is the running work; what is a row is not in the older ones');
+    assert.deepEqual([await run(text('#ops-cnt')), await run("document.querySelectorAll('#now .nb-w').length"), await run("document.querySelectorAll('#older .ox-tr').length"), await run("document.querySelectorAll('#now .ox-tr')[3].className.includes('ox-ended')")], ['3', 3, 10, true], 'the number is the running and the waiting work; what is a row is not in the older ones');
     for (const [width, height] of [[1400, 900], [570, 700], [360, 700]]) {
       await size(width, height);
       assert.equal(await run("document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('#now .ox-tr, #older .ox-tr')].every((one) => one.scrollWidth <= one.clientWidth + 1)"), true, `${language} ${width}: nothing sticks out`);
-      if (width > 1000) assert.equal(await run("[...document.querySelectorAll('#now .cr-fin, #older .cr-fin')].every((one) => one.previousElementSibling.offsetWidth > 100 && one.offsetWidth > 100)"), true, 'the title and the words each have a column of their own');
-      assert.equal(await run("[...document.querySelectorAll('#now .ok ~ .cr-fin > span, #now .k-warn ~ .cr-fin > span, #older .ok ~ .cr-fin > span:first-child, #older .k-warn ~ .cr-fin > span:first-child, #older .k-info ~ .cr-fin > span:first-child, #now .k-info ~ .cr-fin > span')].every((one) => one.scrollWidth <= one.clientWidth + 1)"), true, `${language} ${width}: no words of a result are cut`);
+      if (width > 1000) assert.equal(await run("[...document.querySelectorAll('#now .nb-w, #older .nb-w')].every((one) => one.previousElementSibling.offsetWidth > 100 && one.offsetWidth > 100)"), true, 'the title and the words each have a column of their own');
+      assert.equal(await run("[...document.querySelectorAll('#now .ok ~ .nb-w > span, #now .k-warn ~ .nb-w > span, #older .ok ~ .nb-w > span:first-child, #older .k-warn ~ .nb-w > span:first-child, #older .k-info ~ .nb-w > span:first-child, #now .k-info ~ .nb-w > span')].every((one) => one.scrollWidth <= one.clientWidth + 1)"), true, `${language} ${width}: no words of a result are cut`);
     }
     await size(570, 900);
     await run("document.querySelector('#older .ox-tr:nth-child(2)').focus(); credit = { ...credit, runs: credit.runs.map((one) => ({ ...one, spentUsd: 0.2 })) }; renderCredit()");
@@ -328,13 +364,13 @@ test('a running task names its stage in one word, and its mark is the model of t
   for (const [language, build, review, fix] of [['ar', 'بناء', 'مراجعة', 'تصحيح'], ['en', 'Building', 'Reviewing', 'Fixing']]) {
     const row = "document.querySelector('#now .ox-tr[data-item=\"TASK-7\"]')";
     const said = `[${row}?.querySelector('.sl')?.textContent, ${row}?.querySelector('.ox-who .mdot')?.getAttribute('aria-label'), ${row}?.querySelector('.sl')?.title, ${row}?.title.split(' ')[0]].join('|')`;
-    for (const [plan, [stage, model]] of [[{ runs: { build: 'hang' } }, [build, 'Haiku']], [{ runs: { review: 'hang' } }, [review, 'Sonnet']], [{ reviews: ['changes'], runs: { fix: 'hang' } }, [fix, 'Haiku']]]) {
+    for (const [plan, [stage, model, at]] of [[{ runs: { build: 'hang' } }, [build, 'Haiku', '1/3']], [{ runs: { review: 'hang' } }, [review, 'Sonnet', '2/3']], [{ reviews: ['changes'], runs: { fix: 'hang' } }, [fix, 'Haiku', '1/3']]]) {
       const [name, text] = taskFile(7, 'Fix the total'); // Haiku does it and Sonnet reviews it
       const { run, eventually, tools } = await openCredit(t, { language, tasks: [[name, text.replace('  - credit-ok\n', '  - credit-ok\n  - credit-haiku\n')]] });
       tools.plan({ typed: KEY, confirm: 'yes', ...plan });
       await run(click('#gear')); await run(click('#credit-open')); await run(click('#credit-add')); await eventually("!$('credit-switch').disabled", 'the key');
       await run(click('#credit-switch'));
-      await eventually(`${said} === '${stage}|${model}|${stage} · ${model}|${stage}'`, `${stage}, ${model}`);
+      await eventually(`${said} === '${at} · ${stage}|${model}|${stage} · ${model}|${stage}'`, `${stage}, ${model}`);
     }
   }
 });
