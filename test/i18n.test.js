@@ -72,7 +72,7 @@ const pluralSets = (value, name) => {
 const NO_ZERO_YET = {
   ar: [
     'more', 'notify.waitingMany', 'gear.parallelSub', 'gear.limit', 'credit.leftTasks', 'credit.held', 'credit.tooDear',
-    'credit.results', 'credit.barTasks', 'stale.sec', 'stale.min', 'stale.hour', 'verdict.alerts', 'eta.aria', 'ops.creditWorking',
+    'credit.results', 'credit.barTasks', 'stale.sec', 'stale.min', 'stale.hour', 'verdict.alerts', 'ops.creditWorking',
     'ops.creditLimit', 'remaining.count', 'remaining.waiting', 'remaining.cards', 'remaining.decisions', 'remaining.questions',
     'remaining.actions', 'remaining.approvals', 'remaining.waitingTip', 'ago.min', 'ago.hour', 'ago.day', 'ago.c.day', 'steps.count',
     'worker.changed', 'where.agents', 'net.minutes', 'net.hours', 'pipe.waitingIds', 'fails.count', 'usual.runs', 'usual.runsTip',
@@ -222,8 +222,6 @@ test('Arabic plurals say the number once and agree with it', () => {
   assert.match(p('server.janitor.removed', 11, { list: 'x' }), /أزال 11 نسخة عمل/);
   assert.equal(p('more', 1), 'واختبار آخر');
   assert.equal(p('more', 4), 'و4 اختبارات أخرى');
-  assert.match(p('eta.aria', 3, { clock: '07:38', conf: 'عالية' }), /^≈ 3 دقائق/);
-  assert.match(p('eta.aria', 11, { clock: '07:38', conf: 'عالية' }), /^≈ 11 دقيقة/);
   assert.equal(p('notify.waitingMany', 2, { title: 't' }), 'بطاقتان جديدتان، أولاهما: t');
   assert.equal(p('usual.runs', 20), '(آخر 20 فحصا)');
   assert.equal(p('usual.runs', 5), '(آخر 5 فحوص)');

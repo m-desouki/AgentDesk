@@ -619,7 +619,7 @@
   .hc .v .num, .hc .v .en { font-size: 13px; font-weight: 600; color: var(--text); }
   .hc .v .gid { display: inline-flex; gap: 5px; align-items: center; }
   /* "≈ 44 min" and "≈31%" read in the page's direction, the sign first */
-  .hc .v .num.approx, .ox-pct.num { direction: inherit; }
+  .ox-pct.num { direction: inherit; }
   .hc .v .num.warn { color: var(--amber); } .hc .v .num.bad { color: var(--red); } .hc .v .num.m, .hc .v .m { color: var(--muted); font-weight: 400; font-size: 11.5px; }
   .hc .v .short { display: none; }
   .hc .v .dv, .hc .v .num.dv { font-size: 12px; font-weight: 600; line-height: 20px; } .hc .v .dv.ok { color: var(--green); } .hc .v .dv.wait, .hc .v .num.dv.wait { color: var(--amber); }
@@ -695,10 +695,6 @@
   .eic:only-child { margin-inline-end: 0; }
   .fi .eic svg { width: 12px; height: 12px; }
   .x .eic svg { width: 14px; height: 14px; }
-  .hc .v .eta-wait { display: inline-flex; align-items: center; gap: 5px; color: var(--text); white-space: nowrap; }
-  .hc .v .eta-wait .ew-st svg { width: 17px; height: 17px; display: block; }
-  .hc .v .eta-wait .ew-hg { color: var(--amber); display: inline-flex; }
-  .hc .v .eta-wait .ew-hg svg { width: 13px; height: 13px; display: block; }
   /* The one over-time line: calm, no amber; the task ids and their multiples carry it. */
   .al.sum { color: var(--muted); } .al.sum > svg { color: var(--muted); }
   .al.sum .en { color: var(--text); } .al.sum b { color: var(--text); font-weight: 700; }
@@ -952,9 +948,9 @@
     .ox-gates .ox-th > :nth-child(5) { min-width: 0; white-space: normal; }
   }
   @media (max-width: 440px) { .hcells { grid-auto-flow: row; grid-template-columns: repeat(3, minmax(0, 1fr)); } .hc:nth-child(n+4) { border-top: 1px solid var(--line); } .hc:nth-child(4) { border-inline-start: 0; }
-    /* five cells (without "Ends"): three and two, so the second row is filled */
-    .hcells:has(.hc:nth-child(5)):not(:has(.hc:nth-child(6))):not(:has(.fig-key)) { grid-template-columns: repeat(6, minmax(0, 1fr)); }
-    .hcells:has(.hc:nth-child(5)):not(:has(.hc:nth-child(6))):not(:has(.fig-key)) .hc { grid-column: span 2; } .hcells:has(.hc:nth-child(5)):not(:has(.hc:nth-child(6))):not(:has(.fig-key)) .hc:nth-child(n+4) { grid-column: span 3; }
+    /* five cells: three and two, so the second row is filled */
+    .hcells:has(.hc:nth-child(5)):not(:has(.fig-key)) { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+    .hcells:has(.hc:nth-child(5)):not(:has(.fig-key)) .hc { grid-column: span 2; } .hcells:has(.hc:nth-child(5)):not(:has(.fig-key)) .hc:nth-child(n+4) { grid-column: span 3; }
   }
   @media (prefers-reduced-motion: reduce) { .ox-bar.ind b { animation: none; } .ox-bar b { transition: none; } }
   /* ---- the pane layout ----
@@ -962,10 +958,8 @@
      the feed lines are laid out by column (clock, kind, text, task id); the header's row 2 keeps even 8px gaps. */
   .hc.hot { background: var(--amber-bg); } .hc.hot .v .num, .hc.hot .v > svg { color: var(--amber); }
   .hc.bad { background: var(--red-bg); } .hc.bad .v .num, .hc.bad .v > svg { color: var(--red); }
-  /* The ETA cell: minutes and the clock time of the expected finish, and three bars for how far to trust it (amber = medium, green = high, red = low). */
-  /* The ETA bar under the cells: remaining time and the clock time, how far to trust it (amber = medium, green = high, red = low), and the critical path as one segmented line. */
   .hc .v .gid { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; direction: ltr; }
-  /* Narrow pane: the agents and ETA cells drop their icon, so the label keeps its whole word. */
+  /* Narrow pane: the agents cell drops its icon, so the label keeps its whole word. */
   @media (max-width: 700px) { .hc[data-jump="now-sec"] .k svg { display: none; } .hc[data-jump="now-sec"] .kt { overflow: visible; text-overflow: clip; } }
   .ox-el .u, .ox-dash { color: var(--muted); }
   .topbar .hrow.meta { gap: 8px; }
@@ -1079,10 +1073,6 @@
   .rem-ic.k-warn { background: var(--amber-bg); color: var(--amber); }
   .rem-ic.k-defer { background: var(--sunk); color: var(--muted); }
   .rem-note { flex: 1; color: var(--faint); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .stale-g { opacity: .5; filter: grayscale(1); }
-  .stale-g .v, .stale-g.hc .v { color: var(--faint) !important; }
-  .stale-tag { display: inline-flex; align-items: center; gap: 3px; margin-inline-start: 4px; padding: 0 6px; border-radius: 8px; background: var(--sunk); color: var(--muted); font-size: 11px; line-height: 18px; filter: none; }
-  .stale-tag svg { width: 11px; height: 11px; }
   body.stale-sched .gcounts, body.stale-sched .ox-dur { opacity: .5; filter: grayscale(1); }
   .stalebar { display: flex; align-items: center; gap: 8px; margin: 8px 16px; padding: 8px 12px; border-radius: 8px; background: var(--sunk); box-shadow: inset 0 0 0 1px var(--line-2); color: var(--muted); font-size: 13px; line-height: 1.5; }
   .stalebar[hidden] { display: none; }
@@ -1267,7 +1257,6 @@
     .hcells:has(.fig-key) { grid-template-columns: repeat(12, minmax(0, 1fr)); }
     .hcells:has(.fig-key) .hc { grid-column: span 4; }
     .hcells:has(.fig-key):has(.hc:nth-child(5)) .hc:nth-child(n+4) { grid-column: span 6; }
-    .hcells:has(.fig-key):has(.hc:nth-child(6)) .hc:nth-child(4), .hcells:has(.fig-key):has(.hc:nth-child(6)) .hc:nth-child(5) { grid-column: span 3; }
   }
   .hc .v .of { color: var(--muted); font-size: 12px; font-weight: 400; } .hc .v .of .num { color: inherit; font-size: inherit; font-weight: inherit; }
   /* The agents cell with work on Console credit: two halves, the subscription's and the credit's, each its icon and how many run, over a thin
@@ -3342,7 +3331,6 @@ const RUN_TEXT = tx('pipe.run');
 const WAIT_TEXT = tx('pipe.wait');
 const FAIL_TEXT = tx('pipe.fail');
 const OPS = tx('ops');
-const ETA_TX = { ...tx('eta'), conf: tx('eta.conf') };
 const fmtClock = (ms) => {
   if (!Number.isFinite(ms)) return '—';
   const t = Math.max(0, Math.floor(ms / 1000));
@@ -3969,48 +3957,6 @@ const alertLineHtml = (alert) => alert.kind === 'problem' ? problemLineHtml(aler
   ? `<button type="button" class="al sum" role="listitem" data-jump="${alert.go}" data-key="alert:lateSum" title="${esc(lateSumText(alert))}">${ico(ALERT_ICON.lateSum)}<span class="t" dir="auto">${lateSumHtml(alert)}</span></button>`
   : `<button type="button" class="al ${alert.level}" role="listitem"${alert.go ? ` data-jump="${alert.go}"` : ' disabled'} data-key="${esc(`alert:${alert.kind}:${alert.id || ''}`)}">${ico(ALERT_ICON[alert.kind])}<span class="t">${esc(alertText(alert))}</span>${alert.go ? `<span class="go">${OPS.view}${ico('chev')}</span>` : ''}</button>`;
 const VERDICT_ICON = { ok: 'circleCheck', warn: 'alert', bad: 'x', lost: 'alert' };
-// The ETA cell. eta = the server's answer (minutes, lo, hi, at, overdue, confidence, stages); no answer yet or nothing running shows a dash.
-const ETA_CONF = ['lo', 'mid', 'hi'];
-const etaTip = (eta) => {
-  const e = ETA_TX;
-  const mins = (value) => (value >= 10 ? String(Math.round(value)) : value.toFixed(1).replace(/\.0$/, ''));
-  const first = (kind) => eta.stages.find((st) => st.kind === kind);
-  const lines = [e.head];
-  const build = first('build'); const review = first('review');
-  if (build) lines.push(tx('eta.build', { id: eta.chain, model: MODEL_NAME[build.model] || build.model, m: mins(build.minutes) }) + (build.over ? ` — ${e.over}` : ''));
-  if (review) lines.push(tx('eta.review', { m: mins(review.minutes) }) + (review.over ? ` — ${e.over}` : ''));
-  const quick = eta.stages.filter((st) => st.kind === 'gateFast' || st.kind === 'merge');
-  if (quick.length) lines.push(tx('eta.quick', { m: mins(quick.reduce((sum, st) => sum + st.minutes, 0)) }));
-  const main = first('main'); const deploy = first('deploy');
-  if (main) lines.push(tx('eta.main', { m: mins(main.minutes) }));
-  if (deploy) lines.push(tx('eta.deploy', { m: mins(deploy.minutes) }) + ((deploy.covers || []).length > 1 ? ` (${tx('eta.covers', { ids: deploy.covers.join(tx('list.sep')) })})` : ''));
-  const c = eta.confidence;
-  const why = [tx('eta.runs', { n: c.samples }), c.progress != null ? tx('eta.progress', { p: c.progress }) : '', c.load != null && c.load >= 8.5 ? tx('eta.load', { l: c.load.toFixed(1) }) : ''].filter(Boolean).join(tx('list.sep'));
-  lines.push(`${e.confLabel}: ${e.conf[c.level - 1]} (${why})`);
-  lines.push(tx('eta.range', { lo: mins(eta.lo), hi: mins(eta.hi) }));
-  return lines.join('\n');
-};
-// The expected finish of everything that runs now (the server's lib/eta.js, in GET /api/schedule): one more cell of the strip, right after the agents cell. Empty when nothing runs.
-const ETA_WAIT_KEY = { review: 'review', gateFast: 'gate', main: 'gate', merge: 'merge', deploy: 'deploy', build: 'review' };
-const ETA_WAIT_ICON = { review: 'eye', gate: 'shieldCheck', merge: 'merge', deploy: 'rocket' };
-const etaCellHtml = (eta, cell, stale = false) => {
-  if (!eta || eta.idle) return '';
-  const staleTag = stale ? `<span class="stale-tag" title="${esc(tx('stale.tip'))}">${ico('clock')}${esc(tx('stale.tag'))}</span>` : '';
-  const mark = (html) => (stale ? html.replace(/^<button type="button" class="hc/, '<button type="button" class="hc stale-g').replace(/<\/button>$/, `${staleTag}</button>`) : html);
-  if (eta.waiting) {
-    // Nothing runs: no clock for work nobody started. The clock comes back with the next step.
-    const words = tx('eta.wait');
-    const what = words[ETA_WAIT_KEY[eta.waiting] || 'gate'];
-    const tip = `${tx('eta.waitTip', { what: `${words.word} ${what}` })}\n\n${etaTip(eta)}`;
-    const stageIcon = ETA_WAIT_ICON[ETA_WAIT_KEY[eta.waiting] || 'gate'];
-    return mark(cell('now-sec', 'timer', tx('eta.cell'), `<span class="eta-wait"><span class="ew-st">${ico(stageIcon)}</span><span class="ew-hg">${ico('hourglass')}</span></span>`, tip, '', tip));
-  }
-  const mins = Math.max(1, Math.round(eta.minutes));
-  const level = Math.min(3, Math.max(1, eta.confidence.level));
-  const clock = clock24(eta.at);
-  const aria = `${ETA_TX.label}: ${txn('eta.aria', mins, { clock, conf: ETA_TX.conf[level - 1] })}${eta.overdue ? ` — ${ETA_TX.over}` : ''}`;
-  return mark(cell('now-sec', 'timer', tx('eta.cell'), num(tx('eta.cellValue', { m: mins }), eta.overdue ? 'approx warn' : 'approx'), etaTip(eta), eta.overdue ? 'hot' : '', aria));
-};
 const renderHealth = () => {
   const s = lastState;
   if (!s) return;
@@ -4090,8 +4036,7 @@ const renderHealth = () => {
   const usage = cell('usage-sec', 'hash', OPS.usage,
     figure('', 'bot', used ? num(compactTokens(used)) : DASH) + (spent ? figure(' fig-key', 'key', typeof spent.usd === 'number' ? num(shortUsd(spent.usd)) : DASH) : ''),
     usageLines.join('\n'), '', `${OPS.usage}: ${usageLines.join(' · ')}`);
-  const etaCell = etaCellHtml(schedData?.eta, cell, staleSched() || document.body.classList.contains('lost'));
-  setCells('hcells', [agents, ...(etaCell ? [etaCell] : []), gate, release, load, usage]);
+  setCells('hcells', [agents, gate, release, load, usage]);
   const stripNow = stripAlerts(alertsNow);
   keepingFocus($('alerts'), () => setHtml('alerts', stripNow.map(alertLineHtml).join('')));
   tickClocks();

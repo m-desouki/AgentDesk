@@ -993,16 +993,16 @@ test('the agents cell: the number of working agents, a dash for none, and every 
 
 test('the health strip is patched cell by cell, so an unchanged cell is never recreated (no flicker)', () => {
   const script = scriptOf(html);
-  assert.match(script, /setCells\('hcells', \[agents, \.\.\.\(etaCell \? \[etaCell\] : \[\]\), gate, release, load, usage\]\);/);
+  assert.match(script, /setCells\('hcells', \[agents, gate, release, load, usage\]\);/);
   assert.doesNotMatch(script, /setHtml\('hcells'/);
   assert.match(script, /if \(prev\[i\] === html\) return;/);
   assert.match(script, /box\.children\[i\]\.replaceWith\(/);
 });
 
-test('five cells on a narrow page are three and two, and six stay three and three', () => {
+test('the five cells on a narrow page are three and two', () => {
   const narrow = html.slice(html.indexOf('@media (max-width: 440px) { .hcells'), html.indexOf('.hc.hot {'));
   assert.match(narrow, /\.hcells \{ grid-auto-flow: row; grid-template-columns: repeat\(3, /);
-  const five = '.hcells:has(.hc:nth-child(5)):not(:has(.hc:nth-child(6))):not(:has(.fig-key))';
+  const five = '.hcells:has(.hc:nth-child(5)):not(:has(.fig-key))';
   assert.ok(narrow.includes(`${five} { grid-template-columns: repeat(6, `));
   assert.ok(narrow.includes(`${five} .hc { grid-column: span 2; }`), 'three of two columns fill the first row');
   assert.ok(narrow.includes(`${five} .hc:nth-child(n+4) { grid-column: span 3; }`), 'two of three columns fill the second');
@@ -1251,7 +1251,7 @@ test('the fold button keeps focus across a table re-draw, and choices of gates t
   assert.deepEqual([...items.keys()], ['gate-fails:A:1', 'other']);
 });
 
-// ---- Visual details: tabs, the over-time line, the ETA cell, the Agents tab ----
+// ---- Visual details: tabs, the over-time line, the Agents tab ----
 test('tabs: the three names show from 400px; under it the inactive tabs keep their icon only', () => {
   const css = html.slice(html.indexOf('<style'), html.indexOf('</style>'));
   const block = (query) => { const at = css.indexOf(`@media (${query}) {`); assert.ok(at > 0, query); let depth = 0; for (let i = css.indexOf('{', at); i < css.length; i += 1) { if (css[i] === '{') depth += 1; if (css[i] === '}' && --depth === 0) return css.slice(at, i + 1); } return ''; };
@@ -1284,36 +1284,6 @@ test('top area: side agents raise no over-time banner, the tasks over time are O
   assert.match(scriptOf(html), /keepingFocus\(\$\('alerts'\), \(\) => setHtml\('alerts', stripNow\.map\(alertLineHtml\)\.join\(''\)\)\);/);
 });
 const computeAlertsOf = (args) => Array.from(opsLogic.computeAlerts(args), (alert) => alert.kind);
-
-test('ETA cell: «بانتظار Gate» instead of a clock while nothing runs; the clock otherwise', () => {
-  const block = html.slice(html.indexOf('const ETA_CONF = '), html.indexOf('const renderHealth = '));
-  const etaCellHtml = vm.runInNewContext(`${block}; etaCellHtml`, {
-    tx: (key, vars) => i18n.translate('ar', key, vars), txn: (key, n, vars) => i18n.plural('ar', key, n, vars), ico: (name) => `<svg data-icon="${name}"></svg>`, esc: escHtml, num: (v, c = '') => `<span class="num${c ? ` ${c}` : ''}">${v}</span>`, clock24: () => '22:41', MODEL_NAME: {},
-    ETA_TX: { ...i18n.translate('ar', 'eta'), conf: i18n.translate('ar', 'eta.conf') },
-  });
-  const cell = (jump, icon, label, value, tip, cls, aria) => JSON.stringify({ jump, icon, label, value, tip, cls, aria });
-  const base = { idle: false, at: '2026-11-28T22:41:00Z', minutes: 16, lo: 13, hi: 19, overdue: false, chain: 'TASK-755', confidence: { level: 2, samples: 9, progress: null, load: 11.1 }, stages: [{ kind: 'main', minutes: 13 }, { kind: 'deploy', minutes: 3, covers: ['TASK-755', 'TASK-757'] }] };
-  const waiting = JSON.parse(etaCellHtml({ ...base, waiting: 'main' }, cell));
-  assert.equal(waiting.value, '<span class="eta-wait"><span class="ew-st"><svg data-icon="shieldCheck"></svg></span><span class="ew-hg"><svg data-icon="hourglass"></svg></span></span>', 'icons only, no visible text');
-  assert.equal(stripTags(waiting.value), '', 'no visible wait text');
-  assert.equal(waiting.aria, waiting.tip, 'aria-label equals the tooltip');
-  for (const [stage, icon] of [['review', 'eye'], ['gateFast', 'shieldCheck'], ['main', 'shieldCheck'], ['merge', 'merge'], ['deploy', 'rocket']]) {
-    assert.ok(JSON.parse(etaCellHtml({ ...base, waiting: stage }, cell)).value.includes(`data-icon="${icon}"`), `${stage} uses ${icon}`);
-  }
-  assert.equal(waiting.label, 'الانتهاء');
-  assert.ok(waiting.tip.startsWith(i18n.translate('ar', 'eta.waitTip', { what: 'بانتظار الفحص' })), 'the tooltip says why there is no clock');
-  assert.equal(/22:41/.test(waiting.value), false);
-  assert.equal(JSON.parse(etaCellHtml({ ...base, waiting: 'merge' }, cell)).tip.includes('الدمج'), true, 'the Arabic stage name is in the tooltip');
-  const running = JSON.parse(etaCellHtml({ ...base, waiting: '' }, cell));
-  assert.equal(running.value, '<span class="num approx">≈ 16 د</span>', 'minutes only while the next step runs, never hh:mm');
-  assert.equal(JSON.parse(etaCellHtml({ ...base, minutes: 95, waiting: '' }, cell)).value, '<span class="num approx">≈ 95 د</span>', 'over an hour stays in minutes');
-  assert.equal(/22:41/.test(running.value), false);
-  assert.equal(etaCellHtml({ idle: true }, cell), '');
-  assert.match(html, /\.hc \.v \.eta-wait \{ display: inline-flex;[^}]*white-space: nowrap;/);
-  assert.match(html, /\.eta-wait \.ew-st svg \{ width: 17px; height: 17px;/);
-  assert.match(html, /\.eta-wait \.ew-hg \{ color: var\(--amber\);/);
-  assert.match(html, /\.eta-wait \.ew-hg svg \{ width: 13px; height: 13px;/);
-});
 
 test('Agents tab: «اكتملت مؤخرا» opens at first, and line icons replace the emoji of the tab', () => {
   const { emojiIcon } = vm.runInNewContext(`${between('/* emoji-icon:begin */', '/* emoji-icon:end */')}; ({ emojiIcon })`, { esc: escHtml, ico: (name) => `<svg data-icon="${name}"></svg>`, String });

@@ -12,10 +12,9 @@ const { tmpDir } = require('./helpers');
 const CELL = `document.querySelector('#hcells .hc[data-jump="usage-sec"]')`;
 const counts = (n) => ({ input: n, output: 2 * n, cacheWrite: 3 * n, cacheRead: 100 * n, total: 106 * n, messages: 1 });
 // n: the tokens (null: no usage file); usd: what the key has spent (undefined: no key and nothing spent); halves: work on credit is on.
-const DRAW = ({ n, usd, ends = false, halves = false }) => `(() => {
+const DRAW = ({ n, usd, halves = false }) => `(() => {
   lastState.usage = ${n === null ? 'null' : `{ activatedAt: new Date(2026, 10, 19, 12).toISOString(), models: [{ model: 'claude-sonnet-5', today: ${JSON.stringify(counts(1))}, week: ${JSON.stringify(counts(2))}, all: ${JSON.stringify(counts(n || 0))} }], totals: { today: ${JSON.stringify(counts(1))}, week: ${JSON.stringify(counts(2))}, all: ${JSON.stringify(counts(n || 0))} } }`};
   credit = ${usd === undefined && !halves ? 'null' : `{ enabled: ${halves}, isReady: ${halves}, atOnce: 3, key: { saved: ${usd !== undefined}, mode: 'keychain' }, runs: [], spentUsd: ${usd ?? 0}, since: new Date(2026, 11, 3, 12).toISOString() }`};
-  schedData = ${ends ? "{ eta: { minutes: 48, at: new Date(Date.now() + 2880000).toISOString(), confidence: { level: 2, samples: 4 }, stages: [], lo: 30, hi: 60 } }" : 'null'};
   renderHealth(); renderUsage();
 })()`;
 const FIGURES = `[...${CELL}.querySelectorAll('.fig')].map((f) => [f.classList.contains('fig-key') ? 'key' : 'bot', f.querySelector('.num, .ox-dash').textContent])`;
@@ -79,20 +78,18 @@ for (const language of ['ar', 'en']) {
     assert.deepEqual(await run('[shortUsd(99.99), shortUsd(123.45), shortUsd(1234)]'), ['$99.99', '$123', '$1.2K']);
     for (const font of ['system', 'wide']) {
       for (const halves of [false, true]) {
-        for (const ends of [false, true]) {
-          for (const width of WIDTHS) {
-            const at = `${font} labels, halves ${halves}, ends ${ends}, ${width}px`;
-            await size(width, 900);
-            // without the key first: the key may cut no other cell any further
-            const before = await drawn(run, { n: 987654321, ends, halves }, `[${font === 'wide' ? WIDEN : 0}, ${OTHERS}][1]`);
-            const [found, others, narrowest, strip] = await drawn(run, { n: 987654321, usd: 99.99, ends, halves }, `[${CHECK}, ${OTHERS}, ${NARROWEST}, ${STRIP}]`);
-            assert.deepEqual([found.cells, found.cut, found.out, found.holes], [ends ? 6 : 5, [], 0, 0], at);
-            // In one row the others keep at least the column they had beside the two token cells this one replaced: a seventh of the strip,
-            // a sixth with nothing running. Below that the rows are laid out anew, and nothing there may be cut that was not.
-            if (width > 440) assert.ok(narrowest >= strip / (ends ? 7 : 6) - 1, at);
-            else if (font === 'system') assert.deepEqual(others.filter((by, i) => by > before[i]), [], `${at}: ${before} then ${others}`);
-            if (font === 'wide') await run("$('wide-labels').remove()");
-          }
+        for (const width of WIDTHS) {
+          const at = `${font} labels, halves ${halves}, ${width}px`;
+          await size(width, 900);
+          // without the key first: the key may cut no other cell any further
+          const before = await drawn(run, { n: 987654321, halves }, `[${font === 'wide' ? WIDEN : 0}, ${OTHERS}][1]`);
+          const [found, others, narrowest, strip] = await drawn(run, { n: 987654321, usd: 99.99, halves }, `[${CHECK}, ${OTHERS}, ${NARROWEST}, ${STRIP}]`);
+          assert.deepEqual([found.cells, found.cut, found.out, found.holes], [5, [], 0, 0], at);
+          // In one row the others keep at least the column they had beside the two token cells this one replaced: a sixth of the strip.
+          // Below that the rows are laid out anew, and nothing there may be cut that was not.
+          if (width > 440) assert.ok(narrowest >= strip / 6 - 1, at);
+          else if (font === 'system') assert.deepEqual(others.filter((by, i) => by > before[i]), [], `${at}: ${before} then ${others}`);
+          if (font === 'wide') await run("$('wide-labels').remove()");
         }
       }
     }
