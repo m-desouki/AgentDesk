@@ -8,7 +8,7 @@ const path = require('path');
 const { spawn } = require('child_process');
 const { makeProject, startScript, runScript, projectEnv, waitFor, tmpDir, git } = require('./helpers');
 const { readyList, compactList } = require('../plugin/monitor/lib/scheduler/ready');
-const { buildSnapshot } = require('../plugin/monitor/lib/scheduler/inputs');
+const { buildSnapshot, durationsOf } = require('../plugin/monitor/lib/scheduler/inputs');
 const { priorityOf, areasOf } = require('../plugin/monitor/lib/scheduler/rules');
 const { awaitingReview } = require('../plugin/monitor/lib/scheduler/credit-fit');
 const { createScheduler } = require('../plugin/monitor/lib/scheduler/service');
@@ -30,6 +30,50 @@ const listOf = ({ tasks, rows = [], workers = [], machine = {}, extra = {}, conf
 ), config);
 const names = (lines) => lines.map((line) => `${line.item}:${line.action}`);
 const holdOf = (list, n) => (list.waiting.find((line) => line.item === `TASK-${n}`) || {}).hold;
+
+// ---------- the expected finish counts only the stages the project has ----------
+
+// A scheduler over one project: its monitor.json and the records in its state folder.
+const etaProject = ({ config = {}, records = {}, rows = [row(1, 2)], gateIds = [] } = {}) => {
+  const loaded = loadConfig({ cwd: makeProject({ config }).root, env: {} });
+  const stateDir = tmpDir();
+  const record = (name, value) => fs.writeFileSync(path.join(stateDir, name), JSON.stringify(value));
+  for (const [name, value] of Object.entries(records)) record(name, value);
+  const state = { tasks: [task(1)], workers: [], pipeline: { rows }, machine: { one: 1, cores: 10, gateIds } };
+  const scheduler = createScheduler({ stateDir, config: loaded.scheduler, gate: loaded.gate, deploy: loaded.deploy, mainBranch: 'main', getState: async () => state, git: async () => '', listWorktrees: async () => [], mainMerges: async () => [], workSettings: () => ({ parallel: false, agents: 2, paused: false }), writeEnabled: false });
+  const eta = async () => (await scheduler.current({ fresh: true })).eta;
+  const kinds = async () => ((await eta()).stages || []).map((stage) => stage.kind);
+  return { eta, kinds, record };
+};
+const DEPLOYED = { deployedAt: ago(HOUR), commit: 'abc1234', history: [] };
+
+test('expected finish: a project with neither a gate nor a deploy counts the merge only', async () => {
+  const project = etaProject({ records: { 'deploy.json': { history: [] }, 'checks.json': {} } });
+  assert.deepEqual(await project.kinds(), ['merge']);
+  assert.equal((await project.eta()).minutes, 0.5);
+  assert.deepEqual(await etaProject({ rows: [row(1, 4)] }).eta(), { idle: true }, 'merged: nothing is left to time');
+});
+
+test('expected finish: a gate only, set up or on record or running, and no deploy', async () => {
+  const gated = ['gateFast', 'merge', 'main'];
+  assert.deepEqual(await etaProject({ config: { gate: { lanes: { full: { command: 'make check' } } } } }).kinds(), gated);
+  assert.deepEqual(await etaProject({ records: { 'gate-runs.json': GATED } }).kinds(), gated);
+  assert.deepEqual(await etaProject({ records: { 'checks.json': { 'TASK-9': { result: 'passed' } } } }).kinds(), gated);
+  assert.deepEqual(await etaProject({ gateIds: ['TASK-9'] }).kinds(), gated);
+});
+
+test('expected finish: a gate and a deploy, set up or on record', async () => {
+  const all = ['gateFast', 'merge', 'main', 'deploy'];
+  assert.deepEqual(await etaProject({ records: { 'gate-runs.json': GATED, 'deploy.json': DEPLOYED } }).kinds(), all);
+  assert.deepEqual(await etaProject({ records: { 'gate-runs.json': GATED }, config: { deploy: { backupPattern: 'backup-{stamp}' } } }).kinds(), all);
+});
+
+test('expected finish: the deploy counts once the first one is recorded', async () => {
+  const project = etaProject({ records: { 'deploy.json': { history: [] } } });
+  assert.deepEqual(await project.kinds(), ['merge']);
+  project.record('deploy.json', DEPLOYED);
+  assert.deepEqual(await project.kinds(), ['merge', 'deploy']);
+});
 
 // ---------- beside the agents: runs on the owner's Console credit ----------
 
@@ -276,6 +320,11 @@ test('labels: priority and area with their defaults', () => {
   assert.deepEqual(areasOf(null), []);
 });
 
+test('durations: medians from the records once there are 3 samples, the built-in numbers before', () => {
+  const d = durationsOf({ timing: { stage: { 'executor|opus': { n: 5, ms: 20 * MIN }, 'reviewer|sonnet': { n: 2, ms: MIN } } }, gateRuns: { full: [{ seconds: 600 }, { seconds: 540 }, { seconds: 660 }] } });
+  assert.deepEqual([d['build|opus'], d['review|sonnet'], d.gateFull, d.gateFast], [20, 2.5, 10, 1]);
+});
+
 // ---------- the coordinator's copy ----------
 
 test('the compact list: steps, holds and room in short English lines, no titles, long lists capped', () => {
@@ -390,7 +439,7 @@ test('an old project: its keys and state files change nothing, the files stay as
   const state = { 'sched-learned.json': '{ broken', 'sched-suggestions.jsonl': '{"at":"2020-01-01T00:00:00Z"}\n', 'sched-samples.jsonl': '{"at":"2020-01-01T00:00:00Z"}\n', 'sched-areas.json': '[]', 'sched-snapshots-20200101.jsonl': 'x\n' };
   const { project, base, server } = await startServer(t, { scheduler: { ...OLD_KEYS, mode: 'suggest' }, state });
   const list = await (await fetch(`${base}/api/schedule`)).json();
-  assert.deepEqual([list.status, names(list.ready), names(list.waiting)], ['ok', ['TASK-1:start-build'], ['TASK-2:start-build']]);
+  assert.deepEqual([list.status, names(list.ready), names(list.waiting), list.eta.idle], ['ok', ['TASK-1:start-build'], ['TASK-2:start-build'], true]);
   for (const route of ['compare?days=7', 'learned']) {
     const res = await fetch(`${base}/api/schedule/${route}`);
     assert.deepEqual([res.status, (await res.json()).error], [410, 'removed'], route);
@@ -436,10 +485,10 @@ test('a real card holds its task in the list, the same moment «Remaining» puts
   assert.deepEqual(remaining.rows.map((r) => [r.id, r.reason]), [['TASK-1', 'owner'], ['TASK-2', 'dep']]);
 });
 
-test('mode off: no list and no log', async (t) => {
+test('mode off: no list and no log, the expected finish is still there', async (t) => {
   const { project, base } = await startServer(t, { scheduler: { mode: 'off' } });
   const list = await (await fetch(`${base}/api/schedule`)).json();
-  assert.deepEqual([list.status, list.ready, list.room], ['off', [], undefined]);
+  assert.deepEqual([list.status, list.ready, list.room, list.eta.idle], ['off', [], undefined, true]);
   assert.deepEqual(Object.keys(await (await fetch(`${base}/api/schedule/next`)).json()), ['off', 'room'], 'how many agents may work is said without the list too');
   assert.equal(fs.existsSync(path.join(project.stateDir, LOG_FILE)), false);
 });

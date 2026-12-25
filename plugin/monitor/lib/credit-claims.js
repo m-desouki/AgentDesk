@@ -11,7 +11,7 @@
 //   stepTask(stateDir, id, { model, step, kind, isFree })   the next run on the same task has begun: a review, or a fix after one (kind; step is its
 //                                                    word). Or it waits: kind 'wait', 'owner' or 'turn' (a place), and isFree when nothing of it was done yet. Then the row
 //                                                    goes with its server, for any row of an ended worker keeps the task from beginning by itself
-//                                                    (scheduler/credit-fit.js)
+//                                                    (scheduler/credit-fit.js). A row that waited keeps hasWaited: its time is no usual time
 //   isPastLife(at, now, lifeMs)                      a run that began then is over, whatever a file says
 //   creditRunOn(agents, tasks)                       the row of a run that is on one of these tasks now, or null (hooks/record-agent.js)
 //
@@ -95,7 +95,8 @@ const takeTask = (stateDir, { id, task, model, title = '', expectedMs = 0 }) => 
 };
 const dropTask = (stateDir, id) => updateJson(agentsFile(stateDir), (agents) => { delete agents[rowIdOf(id)]; });
 const endTask = (stateDir, id, status, row = {}) => changeRow(stateDir, id, { ...row, status, endedBy: 'credit', endedAt: new Date().toISOString() });
-const stepTask = (stateDir, id, { model, step, kind, isFree = false }) => changeRow(stateDir, id, { model, step, stepKind: kind, isFree: isFree || undefined, waitedAt: undefined, stepAt: new Date().toISOString() });
+const HOLDS = ['wait', 'owner', 'turn'];
+const stepTask = (stateDir, id, { model, step, kind, isFree = false }) => changeRow(stateDir, id, { model, step, stepKind: kind, ...(HOLDS.includes(kind) ? { hasWaited: true } : {}), isFree: isFree || undefined, waitedAt: undefined, stepAt: new Date().toISOString() });
 const touchTask = (stateDir, id, isWaiting = false) => changeRow(stateDir, id, isWaiting ? { waitedAt: new Date().toISOString() } : {});
 
 // `ps` is asked first, without waiting in place and without the lock. Then the rows are read again, for they may have changed meanwhile;

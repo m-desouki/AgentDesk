@@ -16,7 +16,7 @@ const { jobHost, isJob } = require('./lib/job-host');
 const { waitsOf, waitFieldsOf, taskRefOf, taskRefs, saysNone } = require('./lib/waiting-on');
 const { watchTree } = require('./lib/watch-tree');
 const { pidSpace } = require('./lib/file-lock');
-const { movesTask, stageRuns, stageFromRuns, saidWaitOf, isReviewedWell, isReadyForRelease } = require('./lib/task-stage');
+const { movesTask, stageRuns, stageFromRuns, saidWaitOf } = require('./lib/task-stage');
 const { tasksOf, alsoTasksOf, namesTask, liveView } = require('./lib/agent-tasks');
 const { addRequest, closeRequest, endWrite, archiveClosedRequests } = require('./lib/requests');
 const { isStaleRequest } = require('./lib/open-requests');
@@ -29,7 +29,7 @@ const { isCreditChange } = require('./lib/credit-changes');
 const { shownPath } = require('./lib/cli-command');
 const { named } = require('./lib/plain-name');
 const { isExpectedMs } = require('./lib/expected-time');
-const { drawnTaskIds, remainingTasks, startHold, waitContext } = require('./lib/remaining');
+const { drawnTaskIds, remainingTasks } = require('./lib/remaining');
 const { awaitingReview } = require('./lib/scheduler/credit-fit');
 const { creditRows } = require('./lib/credit-rows');
 const { isClosedStatus, decisionStatus, decisionFacts, decisionFile, decisionFiles, appliedClicks, isApplied, rememberApplied, rememberReopened, answeredStatus, answerArgs, isRefusedStatus, plainAnswerArgs } = require('./lib/decisions');
@@ -949,7 +949,7 @@ const readToday = async ({ agents, checks, tasks, decisions, usage, decideClicks
 
 // Timing data for the working-now panel: median durations of finished workers (by role+model) and of gate runs,
 // the same medians split by kind of work (byKind: "role|model|task" for agents bound to a TASK-n, "role|model|side" for the rest: the
-// page's usual time compares a run only with runs of its own kind; stage keeps role|model for the stage weights),
+// page's usual time compares a run only with runs of its own kind; stage keeps role|model for the stage weights and the ETA),
 // plus which tasks have a gate (verify.js) running right now. Cached briefly; the log scan is the only real cost.
 const GATE_LIVE_MS = 2 * 60 * 1000;
 const MIN_TIMING_SAMPLES = 3; // the same rule as the gate estimate (lib/gate-estimate.js MIN_SAMPLES)
@@ -963,7 +963,7 @@ const readTiming = (agents) => {
     // endedAt, not updatedAt: a note added to a finished row moves updatedAt and stretched its run in every median (0.2.41).
     const ms = new Date(a.endedAt || a.updatedAt) - new Date(a.startedAt);
     if (!(ms >= 10000 && ms <= 6 * 3600 * 1000)) continue;
-    if (a.credit === true) continue; // a task on Console credit is several short runs: they have their own times (lib/credit-times.js)
+    if (a.hasWaited === true) continue; // a task on Console credit that waited in between: its time holds the pause
     // A background job is not a model agent: it never joins a role and model median. Finished deploys give the deploy job its own usual time.
     if (a.kind === 'job' || a.jobKind || /^(job-|deploy-)/.test(a.id || '')) {
       if (a.jobKind === 'deploy' || /^deploy-/.test(a.id || '')) (jobBuckets.deploy = jobBuckets.deploy || []).push(ms);
@@ -1005,7 +1005,7 @@ const readTiming = (agents) => {
     else if (closing) gateDurations.push(Number(closing[1]) * 1000);
     else if (Date.now() - x.mtime < GATE_LIVE_MS) gateRunning[x.f.replace(/\.log$/i, '').toUpperCase()] = new Date(x.birth && x.mtime - x.birth < 20 * 60 * 1000 ? x.birth : x.mtime).toISOString();
   });
-  const value = { stage, byKind, job, credit: credit.times(), gate: { n: gateDurations.length, ms: gateDurations.length >= MIN_TIMING_SAMPLES ? Math.round(median(gateDurations)) : 0 }, gateRunning };
+  const value = { stage, byKind, job, gate: { n: gateDurations.length, ms: gateDurations.length >= MIN_TIMING_SAMPLES ? Math.round(median(gateDurations)) : 0 }, gateRunning };
   timingCache = { at: Date.now(), value };
   return value;
 };
@@ -1038,7 +1038,7 @@ const reportedProgress = (a) => ({
   ...(typeof a.step === 'string' && a.step.trim() ? { step: a.step.trim().slice(0, 80) } : {}),
 });
 // A run on the owner's Console credit (lib/credit-claims.js): which of the task's runs is on (build, review, fix) and since when.
-const creditStep = (a) => (a.credit === true ? { credit: true, stepKind: a.stepKind || 'build', stepAt: a.stepAt || a.startedAt || '' } : {});
+const creditStep = (a) => (a.credit === true ? { credit: true, stepKind: a.stepKind || 'build', stepAt: a.stepAt || a.startedAt || '', ...(a.hasWaited === true ? { hasWaited: true } : {}) } : {});
 // A finished side-work agent stays on its card for 3 minutes: the report step for the first minute, then handed over.
 const LOOSE_KEEP_MS = 3 * 60 * 1000;
 const LOOSE_REPORT_MS = 60 * 1000;
@@ -1191,10 +1191,7 @@ const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees 
     // every other agent working on the task right now (a reviewer beside the executor): the row shows the chosen one in its cells and
     // these as sub-rows, so no working agent is counted in the header but missing from the table
     const also = state === 'done' ? [] : ags.filter((a) => fresh(a) && a !== agent && !(agent && a.id === agent.id)).sort((a, b) => String(a.startedAt).localeCompare(String(b.startedAt))).map((a) => agentView(a, id));
-    const mainTip = refsCache.tips.get(MAIN_BRANCH) || '';
-    // of a Done task: its branch is not in main yet, its merge is not deployed, or the last full gate does not hold it
-    const hasWayLeft = async () => (merge ? !deployed && (pendingShas.has(merge.sha.slice(0, 7)) || (!!(main && main.commit) && !(await isAncestor(merge.sha, main.commit)))) : !!tip && !!mainTip && !(await isAncestor(tip, mainTip)));
-    const row = {
+    rows.push({
       id, title: String(t.title || ''), status: t.status || '', step, state, lane, gate, local,
       ...(aside ? { aside } : {}),
       agent: agentView(agent, id), ...(also.length ? { also } : {}), lastNote: newestRow ? newestRow.note || '' : '', since: since || '',
@@ -1215,10 +1212,7 @@ const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees 
       ...(staleGate ? { staleGate } : {}),
       // how long each finished step took, from the records; null where there is none (lib/stage-times.js)
       times: stageTimes({ agents: ags, check, merge, fullGate: merge && main && main.commit && await isAncestor(merge.sha, main.commit) ? main : null, local }),
-    };
-    const isReady = isReadyForRelease({ row, runs: work, hasWayLeft: state === 'done' && await hasWayLeft() });
-    // Done with no good review on record: the page claims none, and says where the work is instead
-    rows.push(isReady ? { ...row, ready: true, ...(isReviewedWell(work) ? {} : { unreviewed: merge ? 'merged' : 'branch' }) } : row);
+    });
   }
   rows.sort(byUrgency);
   // Agents with no backlog task (coordinator side jobs): live ones, plus ones that finished in the last LOOSE_KEEP_MS
@@ -1637,10 +1631,6 @@ const collectState = async () => {
   const ownWorkDone = (id) => !!gateOf(id) || (stageRuns(agentsByTask.get(id) || [])[0] || {}).status === 'stopped';
   const creditResults = awaitingReview(credit.beside().left, workers);
   pipeline.rows = creditRows({ rows: pipeline.rows, results: credit.results((id) => tasks.get(id)?.status === 'Done'), tasks, waiting: creditResults }).sort(byUrgency);
-  // a waiting row that a card on the owner names, by the rule of «Remaining»
-  const cards = waitContext({ tasks: [...tasks.values()], decisions, userActions: userActionList, saidByTask, waits: (card) => !card.deferred && !settledByOwner(newestRequest.get(card.id), { staleAfterMs }) });
-  const isAsked = (row) => row.state === 'wait' && tasks.has(row.id) && startHold({ ...tasks.get(row.id), deferred: deferredTaskIds.has(row.id), asked: askedOf(tasks.get(row.id)) }, cards)?.code === 'owner';
-  pipeline.rows = pipeline.rows.map((row) => (isAsked(row) ? { ...row, asks: true } : row));
   const isFreeAgain = (row) => Boolean(row.credit) && row.state === 'done'; // its result was dropped: the task is on «Remaining» too
   const remaining = remainingTasks({ creditResults, ownerCount: waitingOnOwner.count, shownTaskIds: drawnTaskIds(workers, pipeline.rows), saidByTask, lastRunByTask, tasks: [...tasks.values()].map((t) => ({ ...t, deferred: deferredTaskIds.has(t.id), asked: askedOf(t), mergedUnclosed: unclosed.has(String(t.id).toUpperCase()), checkFailed: gateOf(String(t.id).toUpperCase()) === 'failed', ownWorkDone: ownWorkDone(String(t.id).toUpperCase()) })), decisions, userActions: userActionList, liveTaskIds, pipelineRows: pipeline.rows.filter((row) => !isFreeAgain(row)), requestsByTarget: newestRequest, staleAfterMs });
 
@@ -1828,7 +1818,7 @@ const workSettings = () => {
 // The scheduler (lib/scheduler): the list «Ready now». It starts nothing; it answers GET /api/schedule (the page) and
 // /api/schedule/next (the coordinator), and keeps one small log. A replay or test-state instance computes but never writes.
 const scheduler = createScheduler({
-  stateDir: STATE_DIR, config: config.scheduler, mainBranch: MAIN_BRANCH, project: PROJECT,
+  stateDir: STATE_DIR, config: config.scheduler, gate: config.gate, deploy: config.deploy, mainBranch: MAIN_BRANCH, project: PROJECT,
   getState: freshState, git: gitIn, listWorktrees, mainMerges, workSettings, beside: () => credit.beside(),
   writeEnabled: WRITES_ENABLED,
 });
@@ -2598,7 +2588,7 @@ const route = (req, res) => {
     return scheduler.next().then((list) => sendJson(res, 200, list), (e) => { console.error('schedule for the coordinator failed', e && e.message); sendJson(res, 500, { error: 'schedule unavailable' }); });
   }
   // Removed with the learning and the comparison: a page or client of an older version gets a plain answer, not a failure.
-  if (REMOVED_ENDPOINTS.has(pathname)) return sendJson(res, 410, { error: 'removed', message: 'This endpoint was removed. GET /api/schedule gives what can start now and what waits.' });
+  if (REMOVED_ENDPOINTS.has(pathname)) return sendJson(res, 410, { error: 'removed', message: 'This endpoint was removed. GET /api/schedule gives what can start now, what waits, and the expected finish.' });
   if (pathname === '/api/state') {
     const since = new URLSearchParams(query).get('since') || '';
     return backlogChangedSinceSnapshot()

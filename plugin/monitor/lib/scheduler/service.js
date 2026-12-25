@@ -1,15 +1,17 @@
-// The scheduler inside the monitor server: reads the inputs, works out the list "Ready now" (ready.js),
-// and answers GET /api/schedule and /api/schedule/next. It never starts, merges or deploys anything.
+// The scheduler inside the monitor server: reads the inputs, works out the list "Ready now" (ready.js) and the expected finish
+// (lib/eta.js), and answers GET /api/schedule and /api/schedule/next. It never starts, merges or deploys anything.
 // It writes one file, ready-log.jsonl (ready-log.js). The sched-* files of older versions are not read; old-files.js
 // deletes them a month after their last change.
 const fs = require('fs');
 const path = require('path');
-const { buildSnapshot } = require('./inputs');
+const { buildSnapshot, durationsOf, stagesOf } = require('./inputs');
+const { deployRecords } = require('../today');
 const { shownPath } = require('../cli-command');
 const { readyList, compactList } = require('./ready');
 const { append, listEntry } = require('./ready-log');
 const { creditTasks, awaitingReview } = require('./credit-fit');
 const { stopText } = require('../credit-stop');
+const { computeEta } = require('../eta');
 const { movesTask } = require('../task-stage');
 const { readStateJsonOr } = require('../state-file');
 const { countAgents, workFacts } = require('../work-settings');
@@ -44,7 +46,7 @@ const creditFacts = ({ isOn, stop = '', service = null, isHeld = false, atOnce =
   ],
 } : {});
 
-// deps: { stateDir, config (the scheduler block), mainBranch, project, getState, git, listWorktrees, mainMerges, workSettings, beside (the work on Console credit: { isOn, stop, service, isHeld, atOnce, running, left, next, yours, share, unlabelled, tooDear, wrongLabel, reviewsFile }), writeEnabled, now }
+// deps: { stateDir, config (the scheduler block), gate and deploy (the config's blocks), mainBranch, project, getState, git, listWorktrees, mainMerges, workSettings, beside (the work on Console credit: { isOn, stop, service, isHeld, atOnce, running, left, next, yours, share, unlabelled, tooDear, wrongLabel, reviewsFile }), writeEnabled, now }
 const createScheduler = (deps) => {
   const cfg = deps.config;
   const beside = deps.beside || (() => ({ isOn: false, running: [], left: [] }));
@@ -106,9 +108,11 @@ const createScheduler = (deps) => {
     const t = now();
     const at = new Date(t).toISOString();
     const gateRuns = stateFile('gate-runs.json');
-    if (cfg.mode === 'off') return { at, status: 'off', ready: [], idle: [], waiting: [] };
+    const has = stagesOf({ gate: deps.gate, deploy: deps.deploy, gatesRunning: (state.machine && state.machine.gateIds) || [], checks: stateFile('checks.json'), gateRuns, deploys: deployRecords(stateFile('deploy.json')) });
+    const eta = computeEta({ rows: (state.pipeline && state.pipeline.rows) || [], durations: durationsOf({ timing: state.timing, gateRuns, has }), timing: state.timing, now: t, load: state.machine, highLoad: cfg.loadStart || undefined });
+    if (cfg.mode === 'off') return { at, status: 'off', ready: [], idle: [], waiting: [], eta };
     const snapshot = await snapshotOf(state, t, gateRuns);
-    const list = { at, ...readyList(snapshot, cfg) };
+    const list = { at, ...readyList(snapshot, cfg), eta };
     const listed = new Set(list.ready.map((line) => line.item));
     logList(list, { openDeps: snapshot.items.filter((i) => i.openDeps.length && listed.has(i.id)).map((i) => i.id), gates: snapshot.gatesRunning });
     return list;

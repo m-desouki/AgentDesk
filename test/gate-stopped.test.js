@@ -55,8 +55,9 @@ test('server: stopped check waits for a new run in the pipeline and the gate lis
   assert.match(read('lib/gate-live.js'), /c\.result === 'stopped'\) && c\.finishedAt/);
 });
 
-test('a stopped record with failing tests in its log is shown as failed', () => {
+test('a stopped record with failing tests in its log is shown as failed; the top pill is neutral for a stopped gate', () => {
   assert.match(read('lib/gate-live.js'), /c\.result === 'stopped' && st && \(st\.fail > 0/);
+  assert.match(read('index.html'), /last\.result === 'stopped' \? 'halt' : 'fail'/);
 });
 
 test('the last full gate stays in the list, however many task gates ended after it', { skip: process.platform === 'win32' && 'runs a script in a project in the temp folder, not tried on Windows' }, () => {

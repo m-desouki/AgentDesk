@@ -116,7 +116,6 @@ const { WAITS, MAX_WAITS, MAX_LOOKS, pauseMs, reasonOf } = require('./credit-wai
 const { updateJson } = require('./safe-write');
 const { readStateJsonOr } = require('./state-file');
 const { createFates } = require('./credit-fate');
-const { creditTimes } = require('./credit-times');
 const { expectedTagOf } = require('./expected-time');
 const { CREDIT_WORKTREE_NAME: WORKTREE } = require('./credit-folder');
 const { hasLabel, LABEL } = require('./scheduler/rules');
@@ -932,8 +931,7 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
     }).filter((run) => now() - Date.parse(run.closedAt) < (run.outcome === 'done' || run.wasWaiting ? CLOSED_SHOWN_MS : FAILED_SHOWN_MS));
     return [...left, ...over].sort((a, b) => a.at.localeCompare(b.at));
   };
-  const times = () => creditTimes(spend.readCredit(root, env).runs);
-  return { state, beside, results, times, handle, look, close, settled: async () => { await looking; await looksAtFates; await Promise.all([...runs.values()].map((run) => run.finished)); } };
+  return { state, beside, results, handle, look, close, settled: async () => { await looking; await looksAtFates; await Promise.all([...runs.values()].map((run) => run.finished)); } };
 };
 
 module.exports = { createCreditService, promptOf, CreditError, MAX_RESULTS };
