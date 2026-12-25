@@ -20,6 +20,7 @@ const LABELS = [
     'could not save the issued-requests ledger', 'page guard: could not save the last good page', 'page unavailable', 'gates failed',
     'schedule failed', 'schedule for the coordinator failed', 'backlog freshness check failed', 'diagnostics failed',
     'request failed', 'unhandled', 'monitor server stopped by an uncaught error', 'state file', 'feed: archive skipped',
+    'could not remove the ended waits',
     'scheduler: git read failed', 'scheduler: the list was not logged', 'scheduler refresh failed',
   ].map((label) => [new RegExp(`^${escapeRegExp(label)}(?![\\w-])`), label]),
   [/^page guard: index\.html or i18n\.js does not compile/, 'page does not compile'],

@@ -25,6 +25,7 @@ const COMMANDS = {
   serve: { script: 'server.js', help: 'run the server in the foreground' },
   feed: { script: 'feed.js', help: 'post a feed line: feed "<text>" [--kind info|done|warn|need] [--ref TASK-n] [--truncate]; feed --tail [n] prints the latest entries' },
   agent: { script: 'agent.js', help: 'record an agent by hand: agent <id> <role> <status> [TASK-n] ["note"] [--model m]; or report on a row: agent <id>|--row <key>|--task TASK-n|--agent <agentId>|--match "words" [--progress 0-100] [--step "now doing"] [--expect 1-360] [--waiting-on TASK-n|none] [--add-task TASK-n] [--verdict pass|changes]' },
+  wait: { script: 'wait.js', help: 'record why a task waits: wait TASK-9 --on task:TASK-8|release|checks|review|time:<ISO>|other --why "text"; wait TASK-9 --clear ends it' },
   card: { script: 'card.js', help: 'decision / user-action cards and request closing: card <verb> \'<json>\'' },
   deploy: { script: 'record-deploy.js', help: 'record a deploy: deploy <release> <commit> [backupStamp]' },
   'state-set': { script: 'state-set.js', help: 'locked edit of a state file' },

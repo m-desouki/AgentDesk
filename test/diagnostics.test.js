@@ -163,6 +163,7 @@ test('nothing private survives from hook errors and server errors', () => {
 test('what helps to find the fault stays: our own file, the kind of error, the code around it', () => {
   const kept = [
     ["EACCES: permission denied, open '<state>/agents.json'", 'EACCES: permission denied, open <state>/agents.json'],
+    ["open '<state>/task-waits.json'", 'open <state>/task-waits.json'],
     ["rename '<state>/agents.json.12.tmp' -> '<state>/agents.json'", 'rename <state>/agents.json -> <state>/agents.json'],
     ["Cannot find module '<plugin>/hooks/x.js'", 'Cannot find module <plugin>/hooks/x.js'],
     ["open '<state>/logs/TASK-1-lane.log'", 'open <state>/<path>'],

@@ -72,6 +72,7 @@ On a scratch project (a new folder, a free port, a Backlog.md backlog), with the
 ## Releasing (maintainers)
 
 1. The checks by hand above.
+   With the monitor of a real project running, run `node <AgentDesk folder>/scripts/page-truth.js` in that project's folder: it changes nothing and lists where the page contradicts git or the backlog (exit 1; 2 when it could not look).
 
 2. Update the version in `package.json`, `plugin/.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json` (the MCP server reads it from `plugin.json`), and add the section to `CHANGELOG.md`.
 3. `npm test`, `claude plugin validate plugin --profile directory --strict`.
