@@ -173,7 +173,10 @@ const createCredit = ({ version, ...options }) => {
         await ready;
         return ['debugger', 'unusable', 'host-left'].includes(e.code) ? e.code : 'no-host';
       }
-    })().finally(() => { starting = null; });
+    })().finally(() => {
+      starting = null;
+      if (!isClosed && where === 'none') touchHidden(); // the one that find() began above ended at once: the start was still counted
+    });
     return starting;
   };
 

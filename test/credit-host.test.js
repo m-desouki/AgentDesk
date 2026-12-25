@@ -270,6 +270,21 @@ test('R2: a server that finds no host goes on touching the record, seldom: a hos
   await waitFor(() => said.includes('touched'), { what: 'a later touch of the record', timeoutMs: hosts.SELDOM_TOUCH_MS[1] + 3000 });
 });
 
+test('R2: after a start that fails, a server with no host goes on touching the record', async (t) => {
+  const it = await setUp(t);
+  assert.equal((await it.state()).isReady, false);
+  // a folder where the host's file goes: the new host cannot take its place and ends, and no host is there afterwards
+  const inTheWay = hosts.hostFile(it.root, it.home);
+  fs.mkdirSync(inTheWay, { recursive: true, mode: 0o700 });
+  assert.deepEqual(await it.post('setting', { enabled: true }), { code: 409, error: 'no-host' });
+  const hidden = spawn(process.execPath, ['-e', `const spend = require(${JSON.stringify(path.join(MONITOR_DIR, 'lib', 'credit-spend.js'))});
+    const own = spend.keepOwn(${JSON.stringify(it.root)}, () => { console.log('touched'); process.exit(0); }); console.log('kept'); setInterval(() => own.check(), 20);`], { env: { ...process.env, ...it.home }, stdio: ['ignore', 'pipe', 'ignore'] });
+  t.after(() => hidden.kill('SIGKILL'));
+  let said = ''; hidden.stdout.on('data', (chunk) => { said += chunk; });
+  await waitFor(() => said.includes('kept'), { what: 'the hidden host' });
+  await waitFor(() => said.includes('touched'), { what: 'a touch of the record', timeoutMs: hosts.SELDOM_TOUCH_MS[1] + 3000 });
+});
+
 test('R2: the host looks, and a server with no host touches, at irregular moments within their bounds', () => {
   for (const [after, [least, most]] of [[hosts.lookAfter, hosts.LOOK_MS], [hosts.seldomAfter, hosts.SELDOM_TOUCH_MS]]) {
     const seen = Array.from({ length: 200 }, after);
