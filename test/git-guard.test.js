@@ -49,10 +49,13 @@ test('a commit with a pass line is allowed, also after a failed check; deleting 
   const out = move(project, 'main');
   assert.equal(out.status, 0, out.stderr);
   assert.equal(tip(project, 'main'), project.commit);
-  const gone = spawnSync('git', ['update-ref', '-d', 'refs/heads/main'], { cwd: project.root, encoding: 'utf8', env: projectEnv(project), timeout: 30000 });
-  assert.notEqual(gone.status, 0);
-  assert.match(gone.stderr, /cannot be deleted or renamed/);
-  assert.equal(tip(project, 'main'), project.commit);
+  // Without the old value git gives the hook zeroes for both sides; with it, only the new side is zeroes.
+  for (const old of [[], [project.commit]]) {
+    const gone = spawnSync('git', ['update-ref', '-d', 'refs/heads/main', ...old], { cwd: project.root, encoding: 'utf8', env: projectEnv(project), timeout: 30000 });
+    assert.notEqual(gone.status, 0);
+    assert.match(gone.stderr, /cannot be deleted or renamed/);
+    assert.equal(tip(project, 'main'), project.commit);
+  }
 });
 
 test('a broken ledger refuses, even when another line of it is a pass', () => {

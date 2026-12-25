@@ -36,8 +36,10 @@ const passedCommits = (file) => {
 
 try {
   // each line: <old> <new> <ref>. Only branches can be protected, so an error below never holds up a fetch or a detached HEAD.
+  // <new> is all zeroes for a deletion, and <old> is too when the caller named no old value: equal, but not a line without a change.
+  const isZero = (id) => /^0+$/.test(id);
   const moves = fs.readFileSync(0, "utf8").split("\n").filter(Boolean).map((line) => line.split(" "))
-    .filter(([from, to, ref]) => plain(ref).startsWith(BRANCHES) && from !== to);
+    .filter(([from, to, ref]) => plain(ref).startsWith(BRANCHES) && (from !== to || isZero(to)));
   if (moves.length) {
     const file = process.argv[1];
     if (!file) throw new Error("this copy names no config file; run guard install");
@@ -49,7 +51,7 @@ try {
       const ledger = path.resolve(root, raw.stateDir || path.join(".monitor", "state"), "gate-ledger.jsonl");
       const passed = passedCommits(ledger);
       for (const [, to, ref] of checked) {
-        if (/^0+$/.test(to)) refuse(`${ref} is protected and cannot be deleted or renamed`);
+        if (isZero(to)) refuse(`${ref} is protected and cannot be deleted or renamed`);
         if (!passed.has(to)) refuse(`${ref} is protected, and ${ledger} has no passed check of ${to}`);
       }
     }
