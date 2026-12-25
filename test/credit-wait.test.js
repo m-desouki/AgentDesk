@@ -382,7 +382,7 @@ test('a label put on while the build runs stops nothing, holds the review and th
     const held = await heldAt(made, 'TASK-1');
     const record = recordOf(made); const calls = claudes(made);
     assert.deepEqual([record.reservedUsd, record.runs.at(-1).outcome, held.phase, held.outcome], [0, 'done', 'working', 'done'], 'the run at work ended well');
-    assert.deepEqual([fs.existsSync(held.worktree), made.rows().at(-1).step, made.rows().at(-1).stepKind, made.rows().at(-1).status], [true, 'Waits for you', 'owner', 'working']);
+    assert.deepEqual([fs.existsSync(held.worktree), made.rows().at(-1).step, made.rows().at(-1).stepKind, made.rows().at(-1).status, made.rows().at(-1).hasWaited], [true, 'Waits for you', 'owner', 'working', true]);
     assert.match(creditFacts(made.service.beside()).consoleCredit.join('\n'), /TASK-1: its work on Console credit waits because a label holds the task/);
     // one task at once, and still another one is done meanwhile
     made.list.splice(0, 1, 'TASK-2');
