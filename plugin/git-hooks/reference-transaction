@@ -1,0 +1,58 @@
+#!/bin/sh
+# agentdesk-git-guard
+# Refuses to move a protected branch to a commit that has no line with result "pass" in <state>/gate-ledger.jsonl.
+# `agentdesk guard install` copies this file into the hooks folder and fills in CONFIG_FILE. Line 2 marks it as ours.
+# Git asks at "prepared", the last moment a non-zero exit still stops the change; the other calls are only news.
+[ "$1" = prepared ] || exit 0
+CONFIG_FILE=''
+command -v node >/dev/null 2>&1 || { echo 'agentdesk guard: refused: node is not on the PATH, so nothing can be checked' >&2; exit 1; }
+# Given with -e: a file without an extension would be read as an ES module in a project whose package.json says "type": "module".
+# The script stands in single quotes, so it must not hold one.
+exec node --input-type=commonjs -e '
+const fs = require("fs");
+const path = require("path");
+const BRANCHES = "refs/heads/";
+const refuse = (why) => { console.error(`agentdesk guard: refused: ${why}`); process.exit(1); };
+// Lower case: where file names ignore case, refs/heads/MAIN is the same file as refs/heads/main.
+const plain = (ref) => ref.toLowerCase();
+
+const protectedRefs = (raw) => {
+  const names = raw.protectedBranches === undefined ? ["main"] : raw.protectedBranches;
+  if (!Array.isArray(names) || names.some((name) => typeof name !== "string" || !name.trim())) throw new Error("\"protectedBranches\" in monitor.json must be a list of branch names");
+  return new Set(names.map((name) => plain(BRANCHES + name.trim())));
+};
+
+const passedCommits = (file) => {
+  const passed = new Set();
+  fs.readFileSync(file, "utf8").split("\n").forEach((line, at) => {
+    if (!line.trim()) return;
+    let entry = null;
+    try { entry = JSON.parse(line); } catch { /* refused below */ }
+    if (!entry || typeof entry !== "object") throw new Error(`line ${at + 1} of ${file} cannot be read`);
+    if (entry.result === "pass") passed.add(entry.commit);
+  });
+  return passed;
+};
+
+try {
+  // each line: <old> <new> <ref>. Only branches can be protected, so an error below never holds up a fetch or a detached HEAD.
+  const moves = fs.readFileSync(0, "utf8").split("\n").filter(Boolean).map((line) => line.split(" "))
+    .filter(([from, to, ref]) => plain(ref).startsWith(BRANCHES) && from !== to);
+  if (moves.length) {
+    const file = process.argv[1];
+    if (!file) throw new Error("this copy names no config file; run guard install");
+    const raw = JSON.parse(fs.readFileSync(file, "utf8").replace(/^\uFEFF/, ""));
+    const guarded = protectedRefs(raw);
+    const checked = moves.filter(([, , ref]) => guarded.has(plain(ref)));
+    if (checked.length) {
+      const root = raw.root ? path.resolve(raw.root) : path.dirname(path.dirname(file));
+      const ledger = path.resolve(root, raw.stateDir || path.join(".monitor", "state"), "gate-ledger.jsonl");
+      const passed = passedCommits(ledger);
+      for (const [, to, ref] of checked) {
+        if (/^0+$/.test(to)) refuse(`${ref} is protected and cannot be deleted or renamed`);
+        if (!passed.has(to)) refuse(`${ref} is protected, and ${ledger} has no passed check of ${to}`);
+      }
+    }
+  }
+} catch (e) { refuse(e.message); }
+' "$CONFIG_FILE"

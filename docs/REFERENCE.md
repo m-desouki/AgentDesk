@@ -156,6 +156,8 @@ The command is a script inside the plugin: `node "<plugin folder>/cli/agentdesk.
 | `help` | Lists the commands | `agentdesk help` |
 | `--version` | Prints the plugin's version | `agentdesk --version` |
 
+**The git guard.** `agentdesk guard install`, run in the project's main folder, puts a `reference-transaction` hook into the repository's hooks folder (Git 2.28 or newer; an older one never runs it). The hook refuses to move a protected branch to a commit for which `gate-ledger.jsonl` in the state folder has no line with `"result": "pass"`; one such line is enough. It also refuses to delete or rename the branch, and to move it when the ledger is missing or a line of it cannot be read. When the config file cannot be read it refuses every change of a branch, because it cannot tell which are protected. The protected branches are the list `protectedBranches` in `.claude/monitor.json`, `["main"]` when it is not set, whatever `mainBranch` says; `[]` protects none. The hook remembers where the config file is: run the command again after moving the project or updating the plugin. A hook AgentDesk did not write is never replaced, and a hooks folder outside the repository is refused. With a relative `core.hooksPath`, git looks for the hook in each worktree's own folder, so worktrees without it are not guarded. Exit codes: 0 installed or updated, 1 refused or failed, 2 wrong arguments or no config.
+
 ### Exit codes
 
 A number means the same in every command.
