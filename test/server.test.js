@@ -11,6 +11,9 @@ const freePort = () => new Promise((resolve) => { const s = net.createServer(); 
 const HOUR = 3600 * 1000;
 
 const decisionFile = (n) => `---\nid: decision-${n}\ntitle: Pick one ${n}\ndate: '2026-11-19'\nstatus: proposed\n---\n\nbody\n`;
+// A decision as the state has it. A file is written in two steps, emptied and filled: a state built between them, which is served for up
+// to a second, has no card for it. So this waits until the card is there.
+const cardIn = (url, id) => waitFor(async () => (await (await fetch(url)).json()).decisions.find((d) => d.id === id), { what: `${id} in the state` });
 const startServer = async (extraConfig = {}, { extraFiles = {}, beforeStart = () => {} } = {}) => {
   const port = await freePort();
   const project = makeProject({ withGit: true, config: { port, pages: { map: 'map.html' }, ...extraConfig }, files: {
@@ -220,7 +223,7 @@ test('a decision closed through the backlog CLI leaves the open list at once, wh
   const fileOf = (project, n) => path.join(project.root, 'backlog', 'decisions', `decision-${n} - Pick-one-${n}.md`);
   const s = await startServer({}, { beforeStart: (project) => fs.utimesSync(fileOf(project, 1), WHOLE_SECOND, WHOLE_SECOND) });
   t.after(s.stop);
-  const decision = async (n) => (await (await fetch(`${s.base}/api/state`)).json()).decisions.find((d) => d.id === `decision-${n}`);
+  const decision = (n) => cardIn(`${s.base}/api/state`, `decision-${n}`);
   assert.equal((await decision(1)).open, true);
 
   await t.test('same size and same mtime ("proposed" -> "accepted" is the same length): still re-read', async () => {
@@ -256,7 +259,7 @@ test('the owner\'s click settles its card: the decision closes at once, and a re
   });
   t.after(s.stop);
   const state = async () => (await fetch(`${s.base}/api/state`)).json();
-  const decision = async (n) => (await state()).decisions.find((d) => d.id === `decision-${n}`);
+  const decision = (n) => cardIn(`${s.base}/api/state`, `decision-${n}`);
   const statusInFile = (n) => (/^status: (.*)$/m.exec(fs.readFileSync(path.join(s.project.root, 'backlog', 'decisions', `decision-${n} - Pick-one-${n}.md`), 'utf8')) || [])[1] || ''; // '' while the file is being written again
   const close = (input) => runScript(s.project, 'card.js', ['request-close', JSON.stringify(input)], { env: s.env });
 
@@ -1243,7 +1246,7 @@ test('a card opened again after its click comes back and stays; a click whose wr
   let server = s.server;
   t.after(async () => { server.child.kill('SIGTERM'); await server.exited; });
   const state = async () => (await fetch(`${s.base}/api/state`)).json();
-  const decision = async (n) => (await state()).decisions.find((d) => d.id === `decision-${n}`);
+  const decision = (n) => cardIn(`${s.base}/api/state`, `decision-${n}`);
   const action = async (id) => (await state()).userActions.find((a) => a.id === id);
   const fileOf = (n) => path.join(s.project.root, 'backlog', 'decisions', `decision-${n} - Pick-one-${n}.md`);
   const statusInFile = (n) => (/^status: (.*)$/m.exec(fs.readFileSync(fileOf(n), 'utf8')) || [])[1] || ''; // '' while the file is being written again

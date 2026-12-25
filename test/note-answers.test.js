@@ -242,7 +242,7 @@ test('"Read" only marks the answer as read: no decision changes and no request i
   const { state, post, noteOf } = await serve(t, project);
   for (const id of [NOTE, CLICK]) assert.equal(closing(project)({ id, status: 'done', message: 'The first is lighter.' }).status, 0);
   fs.writeFileSync(path.join(project.root, decisionPath(2)), decision(2, 'accepted'));
-  await waitFor(async () => (await state()).decisions.find((d) => d.id === 'decision-2').open === false && Boolean((await noteOf('decision-2'))?.isNew), { what: 'the closed card' });
+  await waitFor(async () => (await state()).decisions.find((d) => d.id === 'decision-2')?.open === false && Boolean((await noteOf('decision-2'))?.isNew), { what: 'the closed card' });
   assert.deepEqual((await noteOf('decision-2')).closed, { status: 'accepted' });
   const files = () => [1, 2].map((n) => fs.readFileSync(path.join(project.root, decisionPath(n)), 'utf8'));
   const before = [files(), linesOf(project)];
