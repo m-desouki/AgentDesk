@@ -92,6 +92,7 @@ agent → reviewer → task gate → merge → MAIN gate → deploy.
 - One `monitor_feed` line per step the owner wants (dispatched, reviewed, gate, merged, deployed, blocked): kind `info`, `done`, `warn` or `need`, with `ref`, short, in the project language.
 - Before asking the owner to try something, an agent tries it.
 - A choice: `monitor_decision_create` with summary, options and effects, recommendation, `task` (or `"none"`); `combinable` only if all may be taken. A manual step: `monitor_user_action_open`; a typed answer: the same with `question: true`.
+- Never offer on a card to start a task that waits on one an agent is working on: record the wait and say so (the card is refused; `startsNothing: true` when no option starts work).
 - One matter per card, plain words: what happened, what each option changes, what disappears, your recommendation; different-looking options each get a picture. An optional offer is a card titled optional.
 - After a click, do the work; do not ask again in chat unless it needs typed words. To ask again, open a new card.
 - Ideas: `backlog draft create "…" -d "…" -l suggestion`, at most three open, never a dismissed one; start through `monitor_suggestion_start` after acceptance.
