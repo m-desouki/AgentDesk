@@ -42,6 +42,37 @@ const startServer = async (extraConfig = {}, { extraFiles = {}, beforeStart = ()
   return { project, port, base, origin, token, cookie, click, requestLines, stop, server, env, backlogCalls, failBacklog };
 };
 
+test('the server: with statusFromEvents false the page gets no status notes', async (t) => {
+  const task = ['---', 'id: TASK-9', "title: 'Export the report'", 'status: To Do', "created_date: '2026-12-19 13:48'", '---', ''].join('\n');
+  for (const statusFromEvents of [true, false]) {
+    const s = await startServer({ statusFromEvents }, { extraFiles: { 'backlog/tasks/task-9 - Export.md': task }, beforeStart: (project) => {
+      fs.mkdirSync(project.stateDir, { recursive: true });
+      fs.writeFileSync(path.join(project.stateDir, 'task-status.json'), JSON.stringify({ 'TASK-9': { set: 'In Progress', created: '2026-12-19 13:48' } }));
+    } });
+    t.after(s.stop);
+    const { tasks } = await (await fetch(`${s.base}/api/state`)).json();
+    assert.deepEqual(tasks.find((row) => row.id === 'TASK-9').statusNote, statusFromEvents ? { byHand: 'To Do' } : undefined);
+  }
+});
+
+test('the server: "roleLine" switched off hides the row without a restart', async (t) => {
+  const s = await startServer({}, { beforeStart: (project) => {
+    fs.mkdirSync(project.stateDir, { recursive: true });
+    fs.writeFileSync(path.join(project.stateDir, 'action-token'), 't\n');
+  } });
+  t.after(s.stop);
+  const epoch = Math.round(fs.statSync(path.join(s.project.stateDir, 'action-token')).mtimeMs);
+  fs.writeFileSync(path.join(s.project.stateDir, 'role-line.json'), JSON.stringify({ epoch, current: 's1', sessions: { s1: { handed: 1, own: 0, list: [] } } }));
+  const roleLine = async () => (await (await fetch(`${s.base}/api/state`)).json()).roleLine;
+  await waitFor(async () => (await roleLine()) !== null, { what: 'the role line' });
+  const file = path.join(s.project.root, '.claude', 'monitor.json');
+  const written = JSON.parse(fs.readFileSync(file, 'utf8'));
+  fs.writeFileSync(file, JSON.stringify({ ...written, roleLine: false }));
+  await waitFor(async () => (await roleLine()) === null, { what: 'the row to go', timeoutMs: 15000 });
+  fs.writeFileSync(file, JSON.stringify(written));
+  await waitFor(async () => (await roleLine()) !== null, { what: 'the row to come back', timeoutMs: 15000 });
+});
+
 test('the server: browser defences, the per-start token, stale requests, verification, the map page', async (t) => {
   const s = await startServer();
   t.after(s.stop);

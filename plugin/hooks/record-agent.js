@@ -47,6 +47,7 @@ const { redact } = require('../monitor/lib/redact');
 const { staleServerNote, olderPluginNote } = require('../monitor/lib/server-version');
 const { roleText, isCoordinatorSession } = require('../monitor/lib/coordinator-role');
 const { hostWords } = require('../monitor/lib/credit-host-file');
+const { noteHandedOut } = require('../monitor/lib/role-line');
 const { oldNameNote } = require('../monitor/lib/marketplace-name');
 const { findLaunchEntry } = require('../monitor/lib/launch-config');
 const { HANDBACK_TOOL, AGENT_TOOLS, addBeat, ask, closeBeat, has, openBeat, readBeat, runningTasks, unask } = require('../monitor/lib/agent-beat');
@@ -62,6 +63,7 @@ const { tasksOf, alsoTasksOf, alsoTasksIn, taskGivenIn, rowOfAgent, worksOn } = 
 const { rowKeyOf, agentKeyOf } = require('../monitor/lib/row-key');
 const { expectedTagOf, isExpectedMs } = require('../monitor/lib/expected-time');
 const { noteFailure, noteTurnEnd } = require('../monitor/lib/plan-limit');
+const { moveOnLaunch, retryPending } = require('../monitor/lib/task-status-events');
 const WORDS = require('../monitor/lib/i18n-safe').match; // role words, in either language
 
 const MESSAGE_TOOL = 'SendMessage';
@@ -394,6 +396,8 @@ const recordStart = (config, event, claimOptions) => {
     agents[id] = { id, role, status: 'working', ...placeOf(agents, known), note: description, ...(model ? { model } : {}), ...(worktrees.length ? { worktrees } : {}), ...(expectedMs ? { expectedMs } : {}), ...(rowKey ? { rowKey } : {}), ...(keyAtStart ? { keyAtStart } : {}), startedAt: now, updatedAt: now, agentId: event.agent_id, agentType: event.agent_type, session: event.session_id || '', recordedBy: 'hook' };
   });
   if (keyAtStart) startKeyNote(event.agent_id);
+  // PostToolUse came first (a background launch): the launch is used up here, so the task is moved here
+  if (known.certain) moveTaskOf(config, event.agent_id);
   // PostToolUse may have confirmed another launch for this agent while this start was guessing
   applyConfirmedLaunch(config, event.agent_id);
 };
@@ -542,7 +546,18 @@ const applyConfirmedLaunch = (config, agentId) => {
   });
   if (hasRow && launch) unask(config.stateDir, agentId, 'unsure');
   if (hasRow && launch) updateLaunches(config, (launches) => { for (const [key, entry] of Object.entries(launches)) if (entry.confirmed && !entry.settled && entry.claimedBy === agentId) delete launches[key]; });
+  if (hasRow && launch) moveTaskOf(config, agentId);
   return hasRow;
+};
+
+// A builder's confirmed launch moves its task from To Do to In Progress (lib/task-status-events.js). Its own failure is logged, and the
+// row stays as it is.
+const moveTaskOf = (config, agentId) => {
+  try { moveOnLaunch(config, rowOfAgent(readAgents(config), agentId)); } catch (error) { logFailure(config, 'task status', error); }
+};
+// A move that waited for the backlog CLI is tried again at a later event.
+const retryTaskMoves = (config) => {
+  try { retryPending(config); } catch (error) { logFailure(config, 'task status', error); }
 };
 
 // A row that started with no certain launch (several fitted, or one was taken as the only one that did) gets the right one from the agent's
@@ -805,7 +820,13 @@ const HANDLERS = {
     process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', updatedInput: withRowKey(input, rowKey) } }));
   },
   PostToolUse: (config, event) => {
-    if (isAgentTool(event) && event.tool_use_id) confirmLaunch(config, event);
+    if (isAgentTool(event) && event.tool_use_id) {
+      confirmLaunch(config, event);
+      retryTaskMoves(config);
+      // Counted as handed out here, not at PreToolUse: a launch that was refused or that failed never gets this far. A background
+      // launch does at once, a foreground one when its agent ends.
+      try { noteHandedOut(config, event); } catch (error) { logFailure(config, 'PostToolUse', error); }
+    }
     else if (event.tool_name === MESSAGE_TOOL) recordResume(config, event);
     else if (event.tool_name === STOP_TOOL) recordTaskStop(config, event);
     else if (event.tool_name === HANDBACK_TOOL) recordHandback(config, event);
@@ -824,6 +845,7 @@ const HANDLERS = {
     // read before the row is closed: one this stop makes by itself would say that the agent began now. Its own failure must not leave the row open.
     try { noteTurnEnd(config, { beganAt: rowOfAgent(readAgents(config), event.agent_id)?.startedAt, model: event.model }); } catch (error) { logFailure(config, 'SubagentStop', error); }
     recordStop(config, event);
+    retryTaskMoves(config);
   },
   StopFailure: (config, event) => {
     try { noteFailure(config, event); } catch (error) { logFailure(config, 'StopFailure', error); }

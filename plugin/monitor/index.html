@@ -1002,6 +1002,18 @@
   #sched .sg:hover { background: color-mix(in srgb, var(--blue) 9%, transparent); }
   #sched .sg:active { transform: none; background: color-mix(in srgb, var(--blue) 13%, transparent); }
   #sched .sg:focus-visible { outline-offset: -2px; }
+  /* The coordinator's role line: one thin row over «Ready now»; red once the session did work itself. */
+  .rl { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; min-height: 30px; padding: 4px 10px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
+  .rl svg { width: 14px; height: 14px; flex: none; }
+  .rl .num { color: var(--text); }
+  .rl.bad { color: var(--red); font-weight: 600; background: color-mix(in srgb, var(--red) 7%, transparent); }
+  .rl.bad .num { color: var(--red); }
+  .rl-show { padding: 0; border: 0; background: none; box-shadow: none; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }
+  .rl-list { margin: 0; padding: 2px 10px 6px; list-style: none; max-height: 168px; overflow-y: auto; font-size: 11.5px; }
+  .rl-list li { display: flex; align-items: baseline; gap: 8px; min-height: 20px; }
+  .rl-list .rl-file { min-width: 0; overflow-wrap: anywhere; color: var(--text); }
+  .rl-list .rl-mark { flex: none; color: var(--amber); }
+  .rl-list .rl-more { color: var(--muted); }
   .sg svg { width: 14px; height: 14px; }
   .sg-h { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; white-space: nowrap; }
   .sg-h svg { color: var(--blue); }
@@ -1298,7 +1310,7 @@
 <main class="page">
   <!-- Work: the health strip with the alerts under it, then the live operations and the gates; deploys, the latest changes and the day beside them on a wide window. -->
   <div class="view" data-view="now">
-    <section class="panel ox health" id="health" tabindex="-1" data-i18n-aria-label="ops.aria"><div class="hcells" id="hcells"></div><div class="alerts" id="alerts" role="list"></div><div class="pausebar creditbar" id="creditbar" role="status" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"/><path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/></svg><span id="creditbar-text"></span><button type="button" class="act no" id="creditbar-stop" data-i18n="credit.stopAll"></button></div><div class="pausebar" id="pausebar" role="status" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/></svg><span data-i18n="pause.line"></span><button type="button" class="act" id="pause-resume" data-i18n="pause.resume"></button></div><div id="sched" hidden></div></section>
+    <section class="panel ox health" id="health" tabindex="-1" data-i18n-aria-label="ops.aria"><div class="hcells" id="hcells"></div><div class="alerts" id="alerts" role="list"></div><div class="pausebar creditbar" id="creditbar" role="status" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"/><path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/></svg><span id="creditbar-text"></span><button type="button" class="act no" id="creditbar-stop" data-i18n="credit.stopAll"></button></div><div class="pausebar" id="pausebar" role="status" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/></svg><span data-i18n="pause.line"></span><button type="button" class="act" id="pause-resume" data-i18n="pause.resume"></button></div><div id="roleline" hidden></div><div id="sched" hidden></div></section>
     <div class="col" id="dc1">
       <section class="panel ox since" id="since-sec" hidden><div class="ph rem-h"><button type="button" class="rem-fold" id="since-toggle" aria-expanded="false" aria-controls="since-list" data-i18n-title="since.toggle"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg><span id="since-title"></span></h2><span class="cnt" id="since-cnt"></span><span class="since-bad" id="since-bad" hidden></span></button><span class="since-at" id="since-at"></span><button type="button" class="since-read" id="since-read" data-i18n="since.read" data-i18n-title="since.readTip"></button><button type="button" class="rem-fold rem-chev-btn" id="since-chev" tabindex="-1" aria-hidden="true"><svg viewBox="0 0 24 24" class="rem-chev"><path d="m6 9 6 6 6-6"/></svg></button></div><div class="list since-list" id="since-list"></div></section>
       <section class="panel ox" id="now-sec" tabindex="-1"><div class="ph"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8"/></svg><span data-i18n="ops.title"></span></h2><span class="cnt" id="ops-cnt"></span><span class="phsub" id="now-sub"></span><span class="mlegend tail" id="model-legend" role="list"></span></div><div class="list"><div id="now"></div><button type="button" class="cr-older" id="older-toggle" aria-expanded="false" aria-controls="older" hidden></button><div id="older" hidden></div></div></section>
@@ -1869,6 +1881,16 @@ const mergedOpenTag = (t) => {
   const tip = tx('tasks.mergedOpenTip', { commit: t.mergedOnMain.commit, when: ago(t.mergedOnMain.date), status: tx('tstatus')[t.status] || t.status });
   return `<span class="tag" style="border-color:var(--amber);color:var(--amber)" title="${esc(tip)}" aria-label="${esc(tip)}">${tx('tasks.mergedOpen')}</span>`;
 };
+// A task the recorder moved to In Progress (server: lib/task-status-events.js): its status set by hand since then, or its build finished
+// and not handed over. A note only: the status itself is left as it is.
+const statusNoteTag = (t) => {
+  const note = t.statusNote;
+  if (!note || (!note.byHand && !note.finished)) return '';
+  const [label, tip, color] = note.byHand
+    ? [tx('tasks.statusByHand'), tx('tasks.statusByHandTip', { status: tx('tstatus')[note.byHand] || note.byHand }), 'var(--amber)']
+    : [tx('tasks.finishedOpen'), tx('tasks.finishedOpenTip'), 'var(--blue)'];
+  return `<span class="tag" style="border-color:${color};color:${color}" title="${esc(tip)}" aria-label="${esc(tip)}">${label}</span>`;
+};
 const DEPLOY_CHIP = { pending: [tx('deploy.chip').pending, 'var(--amber)'], deployed: [tx('deploy.chip').deployed, 'var(--green)'] };
 const mergeChip = (t) => {
   if (t.status !== 'Done') return '';
@@ -2397,7 +2419,7 @@ const waitLine = (r) => {
 const taskRow = (t, color, action = '', extra = '') => {
   const pct = t.acTotal ? Math.round((t.acDone / t.acTotal) * 100) : 0;
   const waiting = openStart(t.id);
-  return `<div class="row" data-item="${esc(t.id)}" tabindex="0" data-key="${esc(t.id + t.status + (t.check?.result || '') + (t.mergedOnMain ? ':mergedOpen' : ''))}">
+  return `<div class="row" data-item="${esc(t.id)}" tabindex="0" data-key="${esc(t.id + t.status + (t.check?.result || '') + (t.mergedOnMain ? ':mergedOpen' : '') + (t.statusNote ? `:${t.statusNote.byHand || 'finished'}` : ''))}">
     <span class="dot" style="background:${color}"></span>
     <div class="grow">
       <div class="title">${ownText(t.title)}</div>
@@ -2405,6 +2427,7 @@ const taskRow = (t, color, action = '', extra = '') => {
       ${extra}${t.acTotal ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ''}
     </div>
     ${mergedOpenTag(t)}
+    ${statusNoteTag(t)}
     ${checkTag(t.check, t)}
     ${action}
   </div>`;
@@ -3078,8 +3101,34 @@ const followCreditWork = (s) => {
   creditWork = now;
   loadSched();
 };
+// The coordinator's role line: the counts of the current coordinator session (lib/role-line.js); the list opens in place.
+let roleLine = null;
+let roleOpen = false;
+let rolePainted = '';
+const roleRowHtml = (row) => `<li>${num(schedClock(row.at))}<span class="en">${esc(row.tool)}</span><bdi class="rl-file en" dir="ltr">${esc(row.file)}</bdi>${row.refused ? `<span class="rl-mark">${esc(tx('role.refused'))}</span>` : ''}</li>`;
+const roleLineHtml = (line) => {
+  const own = line.own > 0;
+  const words = esc(tx('role.line', { handed: '{handed}', own: '{own}' })).replace('{handed}', num(Number(line.handed))).replace('{own}', num(Number(line.own)));
+  const show = own ? `<span aria-hidden="true">·</span><button type="button" class="rl-show" id="rl-show" aria-expanded="${roleOpen}">${esc(roleOpen ? tx('role.hide') : tx('role.show'))}</button>` : '';
+  const older = line.own - line.list.length;
+  const list = own && roleOpen ? `<ul class="rl-list">${line.list.map(roleRowHtml).join('')}${older > 0 ? `<li class="rl-more">${esc(tx('role.older', { n: older }))}</li>` : ''}</ul>` : '';
+  return `<div class="rl${own ? ' bad' : ''}">${ico('user')}<span>${words}</span>${show}</div>${list}`;
+};
+const renderRoleLine = (line) => {
+  roleLine = line || null;
+  const box = $('roleline');
+  const html = roleLine ? roleLineHtml(roleLine) : '';
+  box.hidden = !html;
+  if (html === rolePainted) return;
+  const focused = document.activeElement?.id === 'rl-show';
+  box.innerHTML = rolePainted = html;
+  if (focused) $('rl-show')?.focus();
+};
+$('roleline').addEventListener('click', (e) => { if (e.target.closest('#rl-show')) { roleOpen = !roleOpen; renderRoleLine(roleLine); } });
+
 const renderState = (s) => {
   followCreditWork(s);
+  renderRoleLine(s.roleLine);
   const ae = document.activeElement;
   const keepFocus = ae?.matches?.('textarea.answer, textarea.dnote') ? { cls: ae.classList.contains('dnote') ? 'dnote' : 'answer', target: ae.dataset.target, inDrawer: !!ae.closest('#drawer'), start: ae.selectionStart, end: ae.selectionEnd } : null;
   requestsByTarget = new Map();
@@ -3179,6 +3228,7 @@ const renderState = (s) => {
     <div class="grow"><div class="all-title"><span class="en">${esc(t.id)}</span> — ${ownText(t.title)}</div>
       <div class="sub">${ago(t.updated_date || t.created_date)}${t.merged === true ? ` · ${tx('tasks.merged')}` : t.merged === false ? ` · ${tx('tasks.notMerged')}` : ''}</div></div>
     ${mergedOpenTag(t)}
+    ${statusNoteTag(t)}
     ${checkTag(t.check, t)}
   </div>`, tx('tasks.empty'));
 
