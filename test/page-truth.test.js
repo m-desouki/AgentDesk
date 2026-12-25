@@ -17,6 +17,7 @@ const project = (t) => {
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const git = (...args) => execFileSync('git', ['-C', root, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false', ...args], { stdio: 'pipe' });
   write(path.join(root, '.claude', 'monitor.json'), JSON.stringify({ name: 'example', port: 1 }));
+  fs.mkdirSync(path.join(root, 'backlog', 'tasks'), { recursive: true });
   git('init', '-q');
   git('symbolic-ref', 'HEAD', 'refs/heads/main');
   git('commit', '-q', '--allow-empty', '-m', 'start');

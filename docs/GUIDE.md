@@ -930,6 +930,7 @@ Default: `<project>/.monitor/state`. Everything is JSON or JSON lines. Files tha
 | `requests.jsonl` | The server (clicks), `card request-close` | One line per click and one per status change: id, type, target, choice, note, status, message |
 | `owner-seen.json` | Hooks | The time of the owner's last message, without its text |
 | `plan-limit.json` | Hooks, the server | The last time each usage limit of the Claude plan was reached here: kind, when, the reset time, when it was over and how that was known. Also the shape of up to 5 messages that could not be read, only common words of such messages, the rest as `?` and `#` |
+| `task-waits.json` | `agentdesk wait`, `monitor_task_wait`, the server (ended waits) | Why a task waits, one wait for each task: on what, the reason (secrets masked, at most 200 characters), when it was set, the task's status then, the awaited task or moment, and for a release the version tags there were |
 | `takeover.json` | `agentdesk init`, `agentdesk survey --done` | Whether the work the project had before the setup still has to be recorded (`pending`) or is (`done`). Not there in a project that started empty |
 | `user-actions.json` | `card action-open` / `action-done` | Step and question cards: id, title, detail, command, risk, status (`open`, `done`, `skipped`), `closedBy` (`owner` when your click closed it), times |
 | `read-answers.json` | The server | Which answers to your notes you marked as read: the note's id and a fingerprint of the answer |

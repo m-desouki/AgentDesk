@@ -41,7 +41,8 @@ const run = () => {
   }
   if (on === undefined) throw new WaitError('say what it waits on with --on, or end the wait with --clear');
   const wait = { ...parseOn(on, id), why: parseWhy(why) };
-  const statusOf = (task) => statusInFolder(path.join(config.backlogDir, 'tasks'), task);
+  const statusOf = (task) => statusInFolder(path.join(config.backlogDir, 'tasks'), task)
+    || (['completed', path.join('archive', 'tasks')].some((folder) => statusInFolder(path.join(config.backlogDir, folder), task)) ? 'Done' : '');
   const status = statusOf(id);
   for (const [task, itsStatus] of [[id, status], ...(wait.target ? [[wait.target, statusOf(wait.target)]] : [])]) if (itsStatus === 'Done') fail(`${task} is Done, so there is nothing to wait for: nothing was written`, 1);
   setWait(config.stateDir, id, { ...wait, status, ...(wait.on === 'release' ? { tags: releaseTags() } : {}) });

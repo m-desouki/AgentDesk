@@ -104,6 +104,12 @@ test('a refused input writes nothing, from the command and from the tool', () =>
   assert.equal(fs.existsSync(fileOf(project)), false);
 });
 
+test('a task that was put away counts as Done for the command, as it does for the page', () => {
+  const project = projectOf({ files: { ...FILES, 'backlog/completed/task-5 - E.md': taskFile(5, 'Done'), 'backlog/archive/tasks/task-6 - F.md': taskFile(6, 'To Do') } });
+  for (const args of [['TASK-5', '--on', 'checks'], ['TASK-9', '--on', 'task:TASK-5'], ['TASK-9', '--on', 'task:TASK-6']]) assert.equal(wait(project, ...args, '--why', 'x').status, 1, args.join(' '));
+  assert.equal(fs.existsSync(fileOf(project)), false);
+});
+
 test('the tool records and clears a wait', () => {
   const project = projectOf();
   assert.equal(callTool(project, { task: 'TASK-9', on: 'task:TASK-8', why: '--needs its table' }).isError, undefined);
