@@ -72,6 +72,14 @@ const LOOKED_AT = {
     "'worktree', 'remove', '--', tree.worktree",
     "'branch', '-d', '--', tree.branch",
   ],
+  // refs/heads/ before a checked branch name or the word HEAD, commits from rev-parse, a full path made here, and a message after its -m
+  'monitor/lib/merge-guarded.js': [
+    "'rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`",
+    "'worktree', 'remove', '--force', '--force', '--', dir",
+    "'worktree', 'add', '-q', '--lock', '--reason', 'a merge is tested here', '--detach', '--', dir, base",
+    "'merge', '-q', '--no-ff', '--no-edit', '-m', message, tip",
+    "'merge', '-q', '--ff-only', commit",
+  ],
   'monitor/lib/scheduler/service.js': [
     "'merge-base', deps.mainBranch, 'HEAD'",
     "'diff', '--name-only', base",
