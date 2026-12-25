@@ -15,6 +15,7 @@ const hosts = require('../plugin/monitor/lib/credit-host-file');
 const { isForHost, isFromHost, MAX_TO_HOST } = require('../plugin/monitor/lib/credit-wire');
 const { hostCommand } = require('../plugin/monitor/lib/credit-client');
 const { NO_DEBUGGER } = require('../plugin/monitor/lib/no-debugger');
+const { pidSpace } = require('../plugin/monitor/lib/file-lock');
 
 const assertNoKey = (text, where) => { for (let i = 0; i + 12 <= KEY.length; i += 4) assert.equal(String(text).includes(KEY.slice(i, i + 12)), false, `the key is in ${where}`); };
 const allText = (dir) => fs.readdirSync(dir, { withFileTypes: true, recursive: true }).filter((e) => e.isFile()).map((e) => fs.readFileSync(path.join(e.parentPath || e.path, e.name), 'latin1')).join('\n');
@@ -185,7 +186,7 @@ test('while an old host cannot be reached and does not end, nothing can be turne
   const other = spawn('/bin/sleep', ['60'], { stdio: 'ignore' });
   t.after(() => other.kill('SIGKILL'));
   spend.changeCredit(it.root, { capUsd: 20 }, it.home);
-  fs.writeFileSync(hosts.hostFile(it.root, it.home), JSON.stringify({ format: 1, root: it.root, pid: other.pid, space: process.platform === 'linux' ? undefined : process.platform, procStart: '', version: '1.8.0', since: new Date().toISOString() }), { mode: 0o600 });
+  fs.writeFileSync(hosts.hostFile(it.root, it.home), JSON.stringify({ format: 1, root: it.root, pid: other.pid, space: pidSpace(), procStart: '', version: '1.8.0', since: new Date().toISOString() }), { mode: 0o600 });
   await it.start();
   const before = fs.statSync(spend.creditFile(it.root, it.home)).ctimeMs;
   assert.deepEqual([await it.post('setting', { enabled: true }), asks(it)], [{ code: 409, error: 'host-left' }, 0]);
@@ -391,7 +392,7 @@ test('a format that is not known, or a host from before a mended fault, is ended
   t.after(() => other.kill('SIGKILL'));
   await new Promise((resolve) => { other.stdout.once('data', resolve); });
   fs.mkdirSync(path.dirname(hosts.hostFile(it.root, it.home)), { recursive: true, mode: 0o700 });
-  fs.writeFileSync(hosts.hostFile(it.root, it.home), JSON.stringify({ format: 2, root: it.root, pid: other.pid, space: require('../plugin/monitor/lib/file-lock').pidSpace(), procStart: '', socket }), { mode: 0o600 });
+  fs.writeFileSync(hosts.hostFile(it.root, it.home), JSON.stringify({ format: 2, root: it.root, pid: other.pid, space: pidSpace(), procStart: '', socket }), { mode: 0o600 });
   await it.start();
   assert.equal((await it.state()).isReady, false);
   await waitFor(() => fs.existsSync(path.join(folder, 'told')), { what: 'the word to end' });
