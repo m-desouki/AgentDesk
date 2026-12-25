@@ -4,7 +4,7 @@
 //   { epoch, current: <session id>, sessions: { <id>: { at, handed, own, list: [{ at, tool, file, refused }] } } }
 // epoch: the time of the action token the server writes at each start; counts of an earlier start are dropped.
 // What Bash writes is read from the command's words, conservatively: > and >> (a here-document to a file too), tee, sed -i, and
-// cp or mv into the project. A target that cannot be read (a variable), a device or a temporary folder outside the project is not counted.
+// cp or mv into the project. sed -i counts its glob as written, and under xargs or find -exec counts even with no file named. A target that cannot be read (a variable), a device or a temporary folder outside the project is not counted.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -25,7 +25,18 @@ const fileOf = (stateDir) => path.join(stateDir, 'role-line.json');
 const epochOf = (stateDir) => { try { return Math.round(fs.statSync(path.join(stateDir, 'action-token')).mtimeMs); } catch { return 0; } };
 
 // ---- what a Bash command writes -------------------------------------------------------------------------------------------
+// The index of the last ")" of the $(( … )) that starts at i; -1 when it is not arithmetic.
+const arithmeticEnd = (src, i) => {
+  let depth = 0;
+  for (let at = i + 1; at < src.length; at += 1) {
+    if (src[at] === '(') depth += 1;
+    else if (src[at] === ')') { depth -= 1; if (!depth) return src[at - 1] === ')' ? at : -1; }
+  }
+  return -1;
+};
+
 // Shell text -> simple commands, each { words, writes }: writes are the targets of > and >>. Quoted text is never an operator.
+// { paren: '(' or ')' } between them marks where a subshell starts and ends.
 const commandsOf = (text) => {
   const src = stripHeredocs(text);
   const commands = [];
@@ -47,6 +58,11 @@ const commandsOf = (text) => {
     if (ch === '\\' && i + 1 < src.length) { if (src[i + 1] !== '\n') cur = (cur ?? '') + src[i + 1]; i += 1; continue; }
     if (quote === '"') { if (ch === '"') quote = ''; else cur += ch; continue; }
     if (ch === "'" || ch === '"') { quote = ch; cur = cur ?? ''; continue; }
+    // $(( a >> b )) is arithmetic: it stays part of its word, and the "$" leaves that word unreadable
+    if (src.startsWith('$((', i)) {
+      const end = arithmeticEnd(src, i);
+      if (end !== -1) { cur = `${cur ?? ''}$`; i = end; continue; }
+    }
     // (( a > b )) and [[ a > b ]] compare
     if (cur === null && (src.startsWith('((', i) || src.startsWith('[[ ', i))) {
       const end = src.indexOf(ch === '(' ? '))' : ']]', i + 2);
@@ -54,7 +70,11 @@ const commandsOf = (text) => {
     }
     if (ch === ' ' || ch === '\t') { endWord(); continue; }
     if (ch === '&' && src[i + 1] === '>') continue; // &> writes a file: the > says so
-    if ('\n;|&()`'.includes(ch)) { endCommand(); continue; }
+    if ('\n;|&()`'.includes(ch)) {
+      endCommand();
+      if (ch === '(' || ch === ')') commands.push({ paren: ch });
+      continue;
+    }
     if (ch === '#' && cur === null) { while (i < src.length && src[i] !== '\n') i += 1; i -= 1; continue; }
     if (ch === '<') {
       endWord();
@@ -80,7 +100,7 @@ const commandsOf = (text) => {
 
 const baseName = (word) => word.slice(word.lastIndexOf('/') + 1);
 const teeTargets = (args) => args.filter((arg) => !arg.startsWith('-'));
-// sed -i: every file after the script. `-i ''` (macOS) passes an empty suffix.
+// sed -i: every file after the script; null without -i. `-i ''` (macOS) passes an empty suffix.
 const sedTargets = (args) => {
   let inPlace = false;
   let scripted = false;
@@ -91,7 +111,30 @@ const sedTargets = (args) => {
     if (arg === '-e' || arg === '-f') { scripted = true; i += 1; continue; }
     if (!arg.startsWith('-') || arg === '-') rest.push(arg);
   }
-  return inPlace ? rest.slice(scripted ? 0 : 1) : [];
+  return inPlace ? rest.slice(scripted ? 0 : 1) : null;
+};
+const isSed = (tool) => tool === 'sed' || tool === 'gsed';
+// The files a sed -i may change. Fed by xargs or find -exec they are not in the command: "*" stands for them, under find's start folder.
+const sedWritesOf = (tool, args, viaXargs) => {
+  if (isSed(tool)) {
+    const files = sedTargets(args);
+    if (!files) return [];
+    if (!viaXargs) return files;
+    return files.length ? files.map((file) => (file === '{}' ? '*' : file)) : ['*'];
+  }
+  if (tool !== 'find') return [];
+  const from = args.length && !/^[-(!]/.test(args[0]) ? args[0] : '.';
+  const found = [];
+  for (let i = 0; i < args.length; i += 1) {
+    if (!/^-(?:exec|execdir|ok|okdir)$/.test(args[i])) continue;
+    let end = i + 1;
+    while (end < args.length && args[end] !== ';' && args[end] !== '+') end += 1;
+    const { argv } = unwrap(args.slice(i + 1, end));
+    const files = argv.length && isSed(baseName(argv[0])) ? sedTargets(argv.slice(1)) : null;
+    if (files) found.push(...(files.length ? files : ['{}']).map((file) => (file === '{}' ? path.join(from, '*') : file)));
+    i = end;
+  }
+  return found;
 };
 // cp and mv: the destination.
 const copyTarget = (args) => {
@@ -107,35 +150,66 @@ const real = (target) => {
   const parent = path.dirname(target);
   return parent === target ? target : path.join(real(parent), path.basename(target));
 };
-// '' for a word that names no file this can judge.
-const resolved = (word, cwd, env) => {
-  const home = env.HOME || os.homedir();
-  const named = word === '~' || word.startsWith('~/') ? `${home}${word.slice(1)}` : word;
-  if (!named || /[$*?]/.test(named) || (!path.isAbsolute(named) && !cwd)) return '';
-  return real(path.resolve(cwd || '/', named));
+const expandHome = (word, env) => (word === '~' || word.startsWith('~/') ? `${env.HOME || os.homedir()}${word.slice(1)}` : word);
+// A word under a folder: absolute, or relative to the folder the command started in. null: it names nothing this can judge.
+// glob: "*" and "?" are kept as they are written.
+const placed = (word, dir, env, glob = false) => {
+  const named = expandHome(word, env);
+  if (!named || (glob ? /\$/ : /[$*?]/).test(named)) return null;
+  if (path.isAbsolute(named)) return path.resolve(named);
+  return dir === null ? null : path.join(dir, named);
 };
 const tempFolders = (env) => ['/tmp', '/var/folders', os.tmpdir(), env.TMPDIR].filter(Boolean).map((dir) => real(path.resolve(dir)));
 
-// The files a command writes, as absolute paths. A `cd` earlier in the line is followed; after one that cannot be read, relative names are left out.
-const bashWritesOf = (command, { cwd, root, env = process.env }) => {
+// Where the command started, from the folder the hook names. moved: the shell has run the command and kept the folder it ended in, so
+// after a relative `cd` the hook's folder is that one, not the start. null: it cannot be told.
+const startOf = (cwd, final, moved) => {
+  if (!cwd || !moved || final === '.') return cwd || null;
+  if (final === null) return null;
+  if (path.isAbsolute(final)) return real(final) === real(cwd) ? null : cwd;
+  if (final === '..' || final.startsWith(`..${path.sep}`)) return null;
+  return cwd.endsWith(`${path.sep}${final}`) ? cwd.slice(0, -final.length - 1) || path.sep : cwd;
+};
+
+// The files a command writes, as absolute paths. A `cd` earlier in the line is followed, up to the end of its subshell; after one that
+// cannot be read, relative names are left out.
+const bashWritesOf = (command, { cwd, root, env = process.env, moved = false }) => {
   const project = real(root);
   const temps = tempFolders(env);
   const counts = (file) => file && !isInside('/dev', file) && (isInside(project, file) || !temps.some((dir) => isInside(dir, file)));
   const found = [];
-  let here = cwd;
-  for (const { words, writes } of commandsOf(String(command).slice(0, MAX_COMMAND))) {
-    const { argv } = unwrap(words);
+  const outer = []; // the folders to come back to at ")"
+  let here = '.';
+  const add = (word, { glob = false, inProject = false } = {}) => found.push({ word: placed(word, '.', env, glob) && expandHome(word, env), dir: here, inProject });
+  for (const { paren, words, writes } of commandsOf(String(command).slice(0, MAX_COMMAND))) {
+    if (paren === '(') outer.push(here);
+    else if (paren === ')') { if (outer.length) here = outer.pop(); }
+    if (paren) continue;
+    const { argv, viaXargs } = unwrap(words);
     const tool = argv.length ? baseName(argv[0]) : '';
     const args = argv.slice(1);
-    for (const word of writes) found.push(resolved(word, here, env));
-    if (tool === 'tee') for (const word of teeTargets(args)) found.push(resolved(word, here, env));
-    if (tool === 'sed' || tool === 'gsed') for (const word of sedTargets(args)) found.push(resolved(word, here, env));
-    if (tool === 'cp' || tool === 'mv') {
-      for (const word of copyTarget(args)) { const file = resolved(word, here, env); if (file && isInside(project, file)) found.push(file); }
-    }
-    if (tool === 'cd') here = args.length === 1 ? resolved(args[0], here, env) || null : null;
+    for (const word of writes) add(word);
+    if (tool === 'tee') for (const word of teeTargets(args)) add(word);
+    for (const word of sedWritesOf(tool, args, viaXargs)) add(word, { glob: true });
+    if (tool === 'cp' || tool === 'mv') for (const word of copyTarget(args)) add(word, { inProject: true });
+    if (tool === 'cd') here = args.length === 1 ? placed(args[0], here, env) : null;
   }
-  return [...new Set(found.filter(counts))];
+  const start = startOf(cwd, here, moved);
+  const fileOfWrite = ({ word, dir, inProject }) => {
+    if (!word) return '';
+    let base = '';
+    if (!path.isAbsolute(word)) {
+      if (dir === null) return '';
+      // what is written where the command ended is in the hook's folder, whatever the start was
+      if (path.isAbsolute(dir)) base = dir;
+      else if (moved && start === null && dir === here) base = cwd;
+      else if (start) base = path.resolve(start, dir);
+      if (!base) return '';
+    }
+    const file = real(path.resolve(base || path.sep, word));
+    return inProject && !isInside(project, file) ? '' : file;
+  };
+  return [...new Set(found.map(fileOfWrite).filter(counts))];
 };
 
 // ---- recording ------------------------------------------------------------------------------------------------------------
@@ -172,7 +246,11 @@ const noteOwnWork = (config, event, { refused = false, env = process.env } = {})
   const named = input.file_path || input.notebook_path;
   let files;
   if (isEdit) files = typeof named === 'string' && named ? [real(path.resolve(cwd, named))] : [];
-  else files = typeof input.command === 'string' ? bashWritesOf(input.command, { cwd, root: config.root, env }) : [];
+  else {
+    // Claude Code keeps the folder of a command that succeeded in the foreground, so PostToolUse names the folder after its `cd`
+    const moved = event.hook_event_name === 'PostToolUse' && !input.run_in_background;
+    files = typeof input.command === 'string' ? bashWritesOf(input.command, { cwd, root: config.root, env, moved }) : [];
+  }
   const own = openFolders(config, event, env);
   files = files.filter((file) => !own.some((folder) => isInside(folder, file)));
   if (!files.length) return;

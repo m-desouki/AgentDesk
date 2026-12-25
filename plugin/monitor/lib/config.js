@@ -450,6 +450,9 @@ const loadConfig = (options = {}) => {
   return config;
 };
 
+// One on/off key as the file says it now, for what the running server follows without a restart.
+const readSwitch = (file, key) => switchOf(readRawConfig(file)[key], file, key);
+
 const loadConfigFile = (file) => normalize(readRawConfig(file), file, false); // another project's, named by its file
 
 // For hooks: null when the project simply has no monitor (they must then do nothing). A broken config still throws.
@@ -500,4 +503,4 @@ const loadConfigOrExit = (scriptName) => {
   }
 };
 
-module.exports = { loadConfig, loadConfigFile, loadConfigIfPresent, otherMonitors, guardedMonitors, bindingHint, sayBindingUnknown, loadConfigOrExit, findConfigFile, mainCheckoutOf, isTooWideRoot, leadsOutside, MonitorConfigError, CONFIG_RELATIVE_PATH, INIT_LANES };
+module.exports = { loadConfig, locateConfigFile, readSwitch, loadConfigFile, loadConfigIfPresent, otherMonitors, guardedMonitors, bindingHint, sayBindingUnknown, loadConfigOrExit, findConfigFile, mainCheckoutOf, isTooWideRoot, leadsOutside, MonitorConfigError, CONFIG_RELATIVE_PATH, INIT_LANES };

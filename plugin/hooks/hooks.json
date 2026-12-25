@@ -25,6 +25,7 @@
     ],
     "PostToolUseFailure": [
       { "hooks": [{ "type": "command", "command": "exec sh -c '[ ! -r \"$0\" ] || . \"$0\"' \"${CLAUDE_PLUGIN_ROOT}/hooks/on-agent-tool.sh\" fail; exit 0", "timeout": 10 }] },
+      { "matcher": "Bash", "hooks": [{ "type": "command", "command": "exec sh -c '[ ! -r \"$0\" ] || . \"$0\"' \"${CLAUDE_PLUGIN_ROOT}/hooks/on-bash.sh\" background; exit 0", "timeout": 10 }] },
       { "matcher": "Agent|Task", "hooks": [{ "type": "command", "command": "exec node \"${CLAUDE_PLUGIN_ROOT}/hooks/record-agent.js\"; exit 0", "timeout": 10 }] }
     ],
     "SubagentStart": [

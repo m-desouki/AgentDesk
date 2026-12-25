@@ -46,6 +46,7 @@
 //                     One started by a subagent is noted in that agent's trail too, whatever it is (lib/agent-beat.js).
 //   PostToolUse(AskUserQuestion, wrap_up) the question asked, kept until the end of the turn for the check above (lib/asked-question.js).
 //   SessionEnd        drops such a question, and marks the agents that were still at work as ended (lib/ended-agents.js).
+//   PostToolUseFailure(Bash) what the failed command wrote is counted on the role line (lib/role-line.js), nothing more.
 //   PostToolUse(Bash) a `git stash` by the main session in a repository with more than one worktree: a reminder that they share it, once a
 //                     session (lib/shared-stash.js).
 //                     "coordinatorReminders": false turns off this one, the task statuses and the hooks.log line.
@@ -499,7 +500,10 @@ const onPreToolUse = (config, event) => {
 // What PreCompact prints is added to the instructions of the summary.
 const onPreCompact = (config, event) => { if (isCoordinatorSession(config, event)) process.stdout.write(compactInstructions()); };
 
-const HANDLERS = { PreToolUse: onPreToolUse, PreCompact: onPreCompact, Notification: onNotification, UserPromptSubmit: onUserPromptSubmit, Stop: onStop, PostToolUse: onPostToolUse, SessionEnd: onSessionEnd };
+// A command that failed may have written before it did: counted on the role line, and nothing else.
+const onPostToolUseFailure = (config, event) => { if (event.tool_name === 'Bash') roleNote(config, 'PostToolUseFailure', () => noteOwnWork(config, event)); };
+
+const HANDLERS = { PostToolUseFailure: onPostToolUseFailure, PreToolUse: onPreToolUse, PreCompact: onPreCompact, Notification: onNotification, UserPromptSubmit: onUserPromptSubmit, Stop: onStop, PostToolUse: onPostToolUse, SessionEnd: onSessionEnd };
 
 // A refused state file is written once per run, however many steps met it.
 const logFailure = (config, eventName, error) => (isRefused(error) ? sayRefused(error) : writeFailure(config, eventName, error));

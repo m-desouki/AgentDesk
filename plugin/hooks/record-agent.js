@@ -811,14 +811,18 @@ const HANDLERS = {
       process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: `AgentDesk: ${taken} runs on the owner's Console credit now, so no agent starts on it. When that run has ended, review its work (monitor_status, consoleCredit). Go on with another task.` } }));
       return;
     }
-    // its own failure must not take the row key from the agent's prompt
-    try { noteHandedOut(config, event); } catch (error) { logFailure(config, 'PreToolUse', error); }
     const input = event.tool_input;
     if (!rowKey || !input || typeof input !== 'object' || typeof input.prompt !== 'string') return;
     process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', updatedInput: withRowKey(input, rowKey) } }));
   },
   PostToolUse: (config, event) => {
-    if (isAgentTool(event) && event.tool_use_id) { confirmLaunch(config, event); retryTaskMoves(config); }
+    if (isAgentTool(event) && event.tool_use_id) {
+      confirmLaunch(config, event);
+      retryTaskMoves(config);
+      // Counted as handed out here, not at PreToolUse: a launch that was refused or that failed never gets this far. A background
+      // launch does at once, a foreground one when its agent ends.
+      try { noteHandedOut(config, event); } catch (error) { logFailure(config, 'PostToolUse', error); }
+    }
     else if (event.tool_name === MESSAGE_TOOL) recordResume(config, event);
     else if (event.tool_name === STOP_TOOL) recordTaskStop(config, event);
     else if (event.tool_name === HANDBACK_TOOL) recordHandback(config, event);

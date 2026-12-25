@@ -24,7 +24,25 @@ const hook = (name, root, event, env = {}) => {
 };
 const edit = (root, file, more = {}) => hook('session-guard.js', root, { hook_event_name: 'PreToolUse', tool_name: 'Write', tool_input: { file_path: file, content: 'x' }, ...more });
 const bash = (root, command, more = {}) => hook('session-guard.js', root, { hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command }, tool_response: {}, ...more });
-const launch = (root, more = {}) => hook('record-agent.js', root, { hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_use_id: `u${Math.random().toString(36).slice(2)}`, tool_input: { description: 'TASK-1 build', prompt: 'do it' }, ...more });
+const agentCall = (root, eventName, id, more = {}) => hook('record-agent.js', root, { hook_event_name: eventName, tool_name: 'Agent', tool_use_id: id, tool_input: { description: 'TASK-1 build', prompt: 'do it' }, ...more });
+const launch = (root, more = {}) => {
+  const id = `u${Math.random().toString(36).slice(2)}`;
+  agentCall(root, 'PreToolUse', id, more);
+  agentCall(root, 'PostToolUse', id, { tool_response: { agentId: `a-${id}`, status: 'async_launched' }, ...more });
+};
+// A Bash call as hooks.json routes it: through on-bash.sh to the guard.
+const routed = (root, eventName, command, more = {}) => {
+  const { hooks } = JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'hooks', 'hooks.json'), 'utf8'));
+  for (const entry of (hooks[eventName] || []).filter((one) => one.matcher === 'Bash')) {
+    for (const { command: line } of entry.hooks) {
+      const result = spawnSync('sh', ['-c', line], {
+        input: JSON.stringify({ session_id: 's1', cwd: root, hook_event_name: eventName, tool_name: 'Bash', tool_input: { command }, ...more }),
+        encoding: 'utf8', timeout: 30000, env: { ...process.env, CLAUDE_PROJECT_DIR: root, CLAUDE_PLUGIN_ROOT: PLUGIN_DIR },
+      });
+      assert.equal(result.status, 0, result.stderr);
+    }
+  }
+};
 
 test('handed out and did itself are counted; a refused edit is marked', () => {
   const { root, config } = started();
@@ -116,4 +134,48 @@ test('the Bash filter starts node for a command that writes', { skip: process.pl
   });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(roleLineOf(config).own, 1);
+});
+
+test('a command that failed still counts what it wrote', { skip: process.platform === 'win32' }, () => {
+  const { root, config } = started();
+  routed(root, 'PostToolUseFailure', 'echo x > a && npm test', { error: 'Exit code 1' });
+  assert.deepEqual(roleLineOf(config).list.map((row) => row.file), ['a']);
+});
+
+test('a launch is handed out once it went through: a refused or failed one is not', () => {
+  const { root, config } = started();
+  agentCall(root, 'PreToolUse', 'refused');
+  agentCall(root, 'PreToolUse', 'failed');
+  agentCall(root, 'PostToolUseFailure', 'failed', { error: 'boom' });
+  assert.equal(roleLineOf(config), null);
+  launch(root);
+  assert.equal(roleLineOf(config).handed, 1);
+});
+
+test('sed -i on a glob, under xargs and under find -exec; arithmetic; subshells', () => {
+  const root = path.resolve('/srv/project');
+  const env = { HOME: '/srv/home', TMPDIR: '/srv/scratch' };
+  const writes = (command) => bashWritesOf(command, { cwd: root, root, env }).map((file) => path.relative(root, file).split(path.sep).join('/'));
+  for (const [command, files] of [
+    ["sed -i 's/a/b/' src/*.js", ['src/*.js']],
+    ["git ls-files | xargs sed -i 's/a/b/'", ['*']],
+    ["git ls-files -z | xargs -0 -I{} sed -i 's/a/b/' {}", ['*']],
+    ["find src -name '*.js' -exec sed -i 's/a/b/' {} +", ['src/*']],
+    ["find . -type f -exec sed -i '' -e 's/a/b/' {} \\;", ['*']],
+    ['(cd /tmp && ls); echo x > a', ['a']],
+    ['(cd src && echo x > a); echo x > b', ['src/a', 'b']],
+    ['echo $(( (n+1) >> 2 )) > a', ['a']],
+  ]) assert.deepEqual(writes(command), files, command);
+  for (const command of ['echo $((5>3))', 'x=$((n>>1))', 'echo "$((5>3))"', "find . -name '*.js' -exec grep -l x {} +", 'ls | xargs sed -n 1p']) assert.deepEqual(writes(command), [], command);
+});
+
+test('after a command that succeeded the hook\'s folder is the one its cd led to', () => {
+  const { root, config } = started();
+  fs.mkdirSync(path.join(root, 'src', 'deep'), { recursive: true });
+  const src = path.join(root, 'src');
+  bash(root, 'cd src && echo x > a', { cwd: src });
+  bash(root, 'echo x > b && cd src', { cwd: src });
+  bash(root, 'cd .. && echo x > c', { cwd: root });
+  bash(root, 'cd src && echo x > d'); // the folder was not kept
+  assert.deepEqual(roleLineOf(config).list.map((row) => row.file).reverse(), ['src/a', 'b', 'c', 'src/d']);
 });
