@@ -35,6 +35,7 @@ A complete example is in [`examples/demo/monitor.json`](../examples/demo/monitor
 | `backlogDir` | path, relative to `repo` | `"backlog"` | `"docs/backlog"` | The Backlog.md folder. Not set, and with no `backlog` folder, `.backlog` or the folder named in `backlog.config.yml` is used when it is there |
 | `worktreesDir` | path | `"worktrees"` | `"wt"` | Where task worktrees live. A folder named `TASK-12` there belongs to that task |
 | `mainBranch` | string | `"main"` | `"trunk"` | The branch merges land on |
+| `protectedBranches` | list of branch names | `["main"]` | `["main", "release"]` | The branches `agentdesk merge TASK-n <branch>` may move, and only to a merge commit that passed the full gate. The main checkout must be on one of them. It does not follow `mainBranch`. With an empty list or another value `merge` refuses |
 | `stateDir` | path | `".monitor/state"` | `"monitor/state"` | The state folder ([guide, section 10](GUIDE.md#10-the-state-folder-file-by-file)) |
 | `archiveDir` | path | `archive` beside the state folder (`.monitor/archive`) | `"monitor/archive"` | Where old feed entries, requests and records are moved |
 | `protectedPorts` | list of ports 1024-65535 | `[]` | `[6420]` | Extra ports the janitor never touches, for example a Backlog.md board. The project's own port is always protected. Another value in the list is a config error |
@@ -172,6 +173,7 @@ A number means the same in every command.
 | `credit-key` | the key was saved, handed over or deleted, or its status printed | cancelled, not saved, nothing waits for a key, or more than one project does | wrong arguments, or not a terminal | | |
 | `serve` | stopped by `SIGTERM` or `SIGINT` | stopped by an error | no config | another program holds the port | |
 | `gate` | passed | failed, or not run | wrong arguments, a time limit or lock wait that is not a number of seconds, or no config | | |
+| `merge` | the protected branch moved to the merge commit that passed the gate | not merged: the gate failed or gave no result, a HEAD or the branch moved during it, a conflict, nothing to merge, or the main checkout is not on a protected branch | wrong arguments, a `protectedBranches` that is not a list of branch names, or no config | | |
 | `watch`, `survey`, `feed`, `card`, `agent`, `wait`, `deploy`, `state-set`, `usage`, `janitor`, `ready-stats` | done (`watch --once`: a batch was printed) | the action could not be done or was refused | wrong arguments, or no config | | |
 
 "No config" means there is no `.claude/monitor.json` for the folder, it cannot be used, or the session's binding cannot be followed. `agent --task` that fits several working rows also exits 2. A word that is not a command exits 2, Node older than 20 exits 1. `start`, `stop`, `restart`, `status`, `diagnostics`, `serve`, `watch` and `janitor` ignore an extra word they do not read. A command stopped by a signal (`gate`, `watch` without `--once`, `janitor --watch`) ends by that signal.
