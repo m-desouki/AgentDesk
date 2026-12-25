@@ -218,6 +218,66 @@ test('F1: a server that finds no host touches the record before it says so: a ho
   await waitFor(() => said.includes('touched'), { what: 'a touch of the record', timeoutMs: 5000 });
 });
 
+test('R2: a stranger at the door who moves the folder of the host\'s file and the record away while a server looks, and back, ends the host all the same', async (t) => {
+  const it = await setUp(t, { fakePlan: 'hang' });
+  const { pid } = await it.turnOn();
+  const [call] = await calls(it);
+  assert.deepEqual(await it.post('restart', {}, it.token()), { code: 200, isKept: true });
+  it.server.child.kill('SIGTERM');
+  await it.server.exited;
+  const stranger = await comeIn(await doorOf(it));
+  t.after(() => stranger.close());
+  await waitFor(() => stranger.heard.some((message) => message.hello) && !it.host()?.socket, { what: 'its first word' });
+  // a move of the folder changes none of the marks of the files in it. The host's own look, at a moment nobody knows, or a later touch of the
+  // server that found no host, ends it
+  const folder = path.dirname(hosts.hostFile(it.root, it.home));
+  const words = fs.readFileSync(hosts.hostFile(it.root, it.home), 'utf8');
+  fs.renameSync(folder, `${folder}.away`);
+  t.after(() => { if (fs.existsSync(`${folder}.away`)) { fs.rmSync(folder, { recursive: true, force: true }); fs.renameSync(`${folder}.away`, folder); } });
+  await it.start();
+  assert.equal((await it.state()).isReady, false);
+  fs.rmSync(folder, { recursive: true, force: true }); // what the server may have made meanwhile
+  fs.renameSync(`${folder}.away`, folder);
+  assert.equal(fs.readFileSync(hosts.hostFile(it.root, it.home), 'utf8'), words);
+  await it.gone(pid, 'the end of the host', 8000);
+  await it.gone(call.pid, 'the end of claude');
+  assert.deepEqual([(await it.state()).isReady, it.host()], [false, null]);
+});
+
+test('R2: a server that finds no host goes on touching the record, seldom: a host whose folder was away for its first touches ends once it is back', async (t) => {
+  const it = await setUp(t);
+  it.server.child.kill('SIGTERM'); await it.server.exited;
+  spend.changeCredit(it.root, { capUsd: 20 }, it.home);
+  // a host whose file nobody finds: it keeps the record as a host does. It looks only once its folder is back, and then says whether the move alone
+  // changed anything (it does not), and later when another program changed the record
+  const hidden = spawn(process.execPath, ['-e', `const spend = require(${JSON.stringify(path.join(MONITOR_DIR, 'lib', 'credit-spend.js'))});
+    const own = spend.keepOwn(${JSON.stringify(it.root)}, () => { console.log('touched'); process.exit(0); }); console.log('kept');
+    process.stdin.once('data', () => { if (own.check()) console.log('same'); setInterval(() => own.check(), 20); });`], { env: { ...process.env, ...it.home }, stdio: ['pipe', 'pipe', 'ignore'] });
+  t.after(() => hidden.kill('SIGKILL'));
+  let said = ''; hidden.stdout.on('data', (chunk) => { said += chunk; });
+  await waitFor(() => said.includes('kept'), { what: 'the hidden host' });
+  const folder = path.dirname(spend.creditFile(it.root, it.home));
+  fs.renameSync(folder, `${folder}.away`);
+  t.after(() => { if (fs.existsSync(`${folder}.away`)) { fs.rmSync(folder, { recursive: true, force: true }); fs.renameSync(`${folder}.away`, folder); } });
+  await it.start();
+  assert.equal((await it.state()).isReady, false);
+  await sleep(3 * hosts.TOUCH_EVERY_MS + 500); // its first touches found nothing
+  fs.rmSync(folder, { recursive: true, force: true });
+  fs.renameSync(`${folder}.away`, folder);
+  hidden.stdin.write('go\n');
+  await waitFor(() => said.includes('same'), { what: 'the record as it was', timeoutMs: 2000 });
+  assert.equal(said.includes('touched'), false);
+  await waitFor(() => said.includes('touched'), { what: 'a later touch of the record', timeoutMs: hosts.SELDOM_TOUCH_MS[1] + 3000 });
+});
+
+test('R2: the host looks, and a server with no host touches, at irregular moments within their bounds', () => {
+  for (const [after, [least, most]] of [[hosts.lookAfter, hosts.LOOK_MS], [hosts.seldomAfter, hosts.SELDOM_TOUCH_MS]]) {
+    const seen = Array.from({ length: 200 }, after);
+    assert.ok(seen.every((ms) => Number.isInteger(ms) && ms >= least && ms <= most), JSON.stringify(seen));
+    assert.ok(new Set(seen).size > 50, 'irregular');
+  }
+});
+
 test('F2: an announced restart counts only for a server that ends soon after it: a kill later on ends the host, and the word is in the log', async (t) => {
   const it = await setUp(t, { fakePlan: 'hang' });
   const { pid } = await it.turnOn();

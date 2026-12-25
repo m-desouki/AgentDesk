@@ -31,7 +31,7 @@ const { format } = require('util');
 const { loadConfig } = require('./lib/config');
 const { createCreditService } = require('./lib/credit-service');
 const spend = require('./lib/credit-spend');
-const { FORMAT, takeHostFile } = require('./lib/credit-host-file');
+const { FORMAT, takeHostFile, lookAfter } = require('./lib/credit-host-file');
 const { openWire, isForHost, MAX_TO_HOST } = require('./lib/credit-wire');
 const { inspectPids, pidAlive } = require('./lib/file-lock');
 const { appendStateText, readStateJson } = require('./lib/state-file');
@@ -43,9 +43,9 @@ require('./lib/node-version'); require('./lib/config-broken'); require('./lib/i1
 const PIPE = 3;
 const DOOR_MS = 60 * 1000;
 const PLANNED_MS = 10 * 1000; // control.js: the stop of the server, after the word, takes some 5 seconds at most and 8 with a kill
-const LOOK_MS = 1000;
 const SERVER_GRACE_MS = 10 * 1000; // control.js writes run/server.json just after it started the server
-const SERVER_ASK_MS = 30 * 1000; // `ps` for the start of the server's process; its number is looked at every second
+const SERVER_ASK_MS = 30 * 1000; // `ps` for the start of the server's process; its number is looked at with every look
+const SERVER_MISSED_MS = 3000; // that long, and four looks in a row, without the server
 const STILL_HERE_MS = 30 * 1000;
 const MAX_FOLDER = 70; // the path of a socket may have about 100 characters
 
@@ -80,7 +80,7 @@ const main = () => {
   try { record = spend.keepOwn(root, () => setImmediate(end, 'another program changed the record')); } catch { held.drop(); fail('unusable'); return; }
 
   let peer = null;
-  let atDoor = null; // { since, askedAt, misses }: the server came by the door
+  let atDoor = null; // { since, askedAt, misses, missedSince }: the server came by the door
   let announced = null; // { wall, steady }
   const sinceAnnounced = () => Math.max(Date.now() - announced.wall, performance.now() - announced.steady);
   const isLate = () => sinceAnnounced() > DOOR_MS;
@@ -141,7 +141,7 @@ const main = () => {
       announced = null;
       closeDoor();
       held.say({ socket: undefined });
-      atDoor = { since: performance.now(), askedAt: -Infinity, misses: 0 };
+      atDoor = { since: performance.now(), askedAt: -Infinity, misses: 0, missedSince: 0 };
       meet(stream);
     });
     door = { server, folder };
@@ -161,17 +161,21 @@ const main = () => {
     return true;
   };
   let saidAt = performance.now();
-  setInterval(() => {
+  const look = () => {
     if (!record.check()) return; // it ends
     if (!held.isMine()) { end('its file is not its own any more'); return; }
     if (performance.now() - saidAt > STILL_HERE_MS) { saidAt = performance.now(); held.stillHere(); }
     if (announced && isLate()) { if (peer) announced = null; else { end('no monitor came back'); return; } }
     if (atDoor && performance.now() - atDoor.since > SERVER_GRACE_MS) {
-      atDoor.misses = isServerThere() ? 0 : atDoor.misses + 1;
-      if (atDoor.misses > 3) { end('the monitor is gone, and something else holds the connection'); return; }
+      if (isServerThere()) atDoor.misses = 0;
+      else if ((atDoor.misses += 1) === 1) atDoor.missedSince = performance.now();
+      if (atDoor.misses > 3 && performance.now() - atDoor.missedSince >= SERVER_MISSED_MS) { end('the monitor is gone, and something else holds the connection'); return; }
     }
     showView();
-  }, LOOK_MS);
+  };
+  // At irregular moments (lib/credit-host-file.js lookAfter): a folder moved away and back between two looks keeps every mark
+  const lookLater = () => { setTimeout(() => { try { look(); } finally { lookLater(); } }, lookAfter()); };
+  lookLater();
   meet(pipe);
 };
 

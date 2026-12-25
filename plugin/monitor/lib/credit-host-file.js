@@ -7,13 +7,15 @@
 //   FORMAT, OLDEST_ACCEPTED   see below
 //   hostFile(root, env)
 //   hostThere(root, env)      the file's content while its host is there, else null. A file that cannot be used counts as none: its host sees
-//                             that itself within a second, and ends
+//                             that itself within a second (lookAfter), and ends
 //   hostWords(root, env)      one line for `status`, `start` and the start of a session: that it runs, since when and what ends it. '' when there is none
 //   takeHostFile(root, facts, env)   for the host -> null when another one is there, or { isMine(), say(changes), stillHere(), drop() }. isMine: the
 //                             file is the one it wrote, as it wrote it: also moved away and back, or written again with the same words, it is not
 //   touchRecord(root, env)    ends a host nobody can talk to: it alone may change the record (lib/credit-spend.js keepOwn), so a touch is enough
 //   endLeftHost(root, { ms, env })   the same until it is gone -> true, or false when it is still there after `ms`
 //   isAccepted({ format, version })   may a server of this version work with that host
+//   lookAfter()               ms until the host's next look at its file and the record: at an irregular moment, so that nobody can count on a gap
+//   seldomAfter()             ms until the next touch of a server that found no host (lib/credit-client.js): seldom, and at an irregular moment too
 //
 // FORMAT 1 IS FOR EVER, in these parts: this file with `pid`, `space`, `procStart` and `socket`; the message { "end": true }; and that any change of the
 // record by another program ends the host. So every later version can end every earlier host. A format that is not known is ended like that.
@@ -22,6 +24,7 @@ const path = require('path');
 const { cliCommand } = require('./cli-command');
 const { creditFile, realPath } = require('./credit-spend');
 const { inspectPids, pidAlive, pidIsLocal, pidSpace, withFileLock } = require('./file-lock');
+const { randomInt } = require('crypto');
 const { readOwn, writeOwn } = require('./session-binding');
 
 const FORMAT = 1;
@@ -31,6 +34,13 @@ const OLDEST_ACCEPTED = '1.8.0';
 const TOUCH_EVERY_MS = 250;
 const SELDOM_MS = 5000; // a host that does not end by it: a file that names some other program
 const QUIET_MS = 5 * 60 * 1000; // a host in another container, whose number says nothing here, says every half minute that it is there
+// A move of the folder that holds the file and the record, or of the home folder, changes none of their marks. Back before the next look, they are
+// as the host left them; so the moment of that look is not to be known, nor that of a touch by a server that found no host.
+const LOOK_MS = [200, 1000];
+const SELDOM_TOUCH_MS = [1000, 4000];
+const between = ([least, most]) => randomInt(least, most + 1);
+const lookAfter = () => between(LOOK_MS);
+const seldomAfter = () => between(SELDOM_TOUCH_MS);
 
 const hostFile = (root, env = process.env) => creditFile(root, env).replace(/\.json$/, '.host');
 const partsOf = (version) => (/^\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(String(version)) ? String(version).split('.').map(Number) : null);
@@ -106,4 +116,4 @@ const endLeftHost = async (root, { ms, env = process.env }) => {
   return true;
 };
 
-module.exports = { FORMAT, OLDEST_ACCEPTED, TOUCH_EVERY_MS, hostFile, hostThere, hostWords, takeHostFile, touchRecord, endLeftHost, isAccepted };
+module.exports = { FORMAT, OLDEST_ACCEPTED, TOUCH_EVERY_MS, LOOK_MS, SELDOM_TOUCH_MS, lookAfter, seldomAfter, hostFile, hostThere, hostWords, takeHostFile, touchRecord, endLeftHost, isAccepted };

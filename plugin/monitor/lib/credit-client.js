@@ -14,7 +14,8 @@
 // WHERE IT STANDS
 //   'looking'   not known yet: the record is only read
 //   'none'      no host: settings and lists as in a server without a yes. Turning the work on, or adding a key in a window, starts one first.
-//               The record is touched as it comes here: a host that hid its file from the look still ends
+//               The record is touched as it comes here, and then seldom, at irregular moments, for as long as it stays here: a host that hid its
+//               file, or the folder of it, from the look still ends once it is back
 //   'host'      connected
 //   'left'      a host is there and cannot be talked to: its format or version is not accepted, or somebody else took its door. The record is touched
 //               until it is gone (lib/credit-host-file.js); until then no other is started, and nothing can be turned on
@@ -27,7 +28,7 @@ const net = require('net');
 const path = require('path');
 const { spawn } = require('child_process');
 const service = require('./credit-service');
-const { hostThere, endLeftHost, isAccepted, touchRecord, TOUCH_EVERY_MS } = require('./credit-host-file');
+const { hostThere, endLeftHost, isAccepted, touchRecord, seldomAfter, TOUCH_EVERY_MS } = require('./credit-host-file');
 const { openWire, isFromHost, isPlain, MAX_FROM_HOST } = require('./credit-wire');
 const { listResults } = require('./credit-results');
 const { fromHost } = require('./credit-from-host');
@@ -45,6 +46,7 @@ const MAX_BODY = 2000; // of a request handed on; the largest real one has some 
 const GOES_ON = ['HOME', 'USER', 'LOGNAME', 'TMPDIR', 'TZ', 'AGENTDESK_HOME', 'DBUS_SESSION_BUS_ADDRESS', 'XDG_RUNTIME_DIR', 'DISPLAY', 'WAYLAND_DISPLAY', 'XAUTHORITY'];
 
 const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+const sleepAside = (ms) => new Promise((resolve) => { setTimeout(resolve, ms).unref(); }); // keeps no process alive
 
 // { args, env } for /bin/sh. PATH: only for git, as in this server; only folders by their full path. The programs that see the key are not looked for there.
 const hostCommand = ({ root, repo }, env = process.env) => {
@@ -119,13 +121,17 @@ const createCredit = ({ version, ...options }) => {
   const clean = fromHost({ worktreesDir: options.worktreesDir, reviewsFile: path.join(options.stateDir, service.REVIEWS_FILE) });
   const meet = (stream, ms) => meetHost(stream, { root, ms, onChange: options.onChange || (() => {}), onGone, clean });
 
-  // A host whose file was hidden from the look ends at a touch of the record, and with no host nobody minds one. Not once a host is started here: the
-  // record is its own then. One that was hidden ends all the same, at the first write of the new one
+  // A host whose file was hidden from the look ends at a touch of the record, and with no host nobody minds one. A move of the folder that holds both
+  // hides the record from the touch too, so the touches go on, seldom and at irregular moments, for as long as this stays at 'none'. Not once a host is
+  // started here: the record is its own then. One that was hidden ends all the same, at the first write of the new one
+  let touching = 0;
   const touchHidden = async () => {
-    for (let i = 0; i < TOUCHES; i += 1) {
-      if (isClosed || where !== 'none' || starting) return;
+    touching += 1;
+    const mine = touching;
+    for (let i = 0; ; i += 1) {
+      if (isClosed || where !== 'none' || starting || mine !== touching) return;
       touchRecord(root, env);
-      await sleep(TOUCH_EVERY_MS);
+      await sleepAside(i < TOUCHES - 1 ? TOUCH_EVERY_MS : seldomAfter());
     }
   };
   // The host that is there, or none; one that nobody can talk to is ended first.
@@ -143,7 +149,7 @@ const createCredit = ({ version, ...options }) => {
       await sleep(AGAIN_MS);
     }
     where = 'left';
-    endLeftHost(root, { ms: Infinity, env }).then(() => { if (!isClosed && where === 'left') stand('none', false); }).catch((e) => console.error('credit: the host of an earlier monitor could not be ended', (e && e.code) || 'error'));
+    endLeftHost(root, { ms: Infinity, env }).then(() => { if (!isClosed && where === 'left') { stand('none', false); touchHidden(); } }).catch((e) => console.error('credit: the host of an earlier monitor could not be ended', (e && e.code) || 'error'));
   };
   let begun = null;
   let ready = new Promise((resolve) => { begun = resolve; }).then(() => find());
