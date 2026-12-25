@@ -240,7 +240,7 @@ const TOOLS = [
     title: 'Ask the owner to decide',
     annotations: ADDS,
     description: 'Creates a decision card on the monitor page (a Backlog.md decision) with its explanation and options. Applies to a choice the owner has to make, and the card stays open until they make it (a note or a question of theirs is not a choice); a step to do by hand, or a question with a typed answer, is a step card (monitor_user_action_open).',
-    inputSchema: { type: 'object', properties: { title: text('The question, in the project language'), ...explanationProperties }, required: ['title', 'summary'] },
+    inputSchema: { type: 'object', properties: { title: text('The question, in the project language'), ...explanationProperties, startsNothing: { type: 'boolean', description: 'true when no option of the card starts work on a task it names. Without it the card is refused while such a task depends or waits on one an agent is working on' } }, required: ['title', 'summary'] },
     run: (input) => runScript('card.js', ['decision', JSON.stringify(input)]),
   },
   {

@@ -39,7 +39,7 @@ const TOOLS = {
   monitor_progress: 'row id agentId task match progress step expectedMinutes waitingOn',
   monitor_task_wait: 'task on why clear',
   monitor_review_verdict: 'row id agentId task match verdict',
-  monitor_decision_create: 'title summary options combinable recommend task',
+  monitor_decision_create: 'title summary options combinable recommend task startsNothing',
   monitor_card_details: 'id title summary options combinable recommend task',
   monitor_suggestion_start: 'id title',
   monitor_user_action_open: 'id title detail command risk question delegatable task',

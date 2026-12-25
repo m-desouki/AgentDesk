@@ -145,7 +145,11 @@ test('the server gives the live waits, drops one that ended, and answers with a 
   await waitFor(async () => { const state = await read(); return state && !Object.keys(state.taskWaits).length; }, { what: 'both waits to end', timeoutMs: 45000 });
   await waitFor(() => !Object.keys(readJson(fileOf(project), { unread: 1 })).length, { what: 'the ended waits to leave the file' });
 
+  // the server writes the ended waits back from its last good value: let that value hold a live wait only, or it restores the broken file
+  assert.equal(wait(project, 'TASK-9', '--on', 'other', '--why', 'still waits').status, 0);
+  await waitFor(async () => (await read())?.taskWaits['TASK-9'], { what: 'the server to read the new wait', timeoutMs: 45000 });
+
   fs.writeFileSync(fileOf(project), '{ broken');
   const broken = await waitFor(async () => { const state = await read(); return state?.stateWarnings.some((one) => one.name === 'task-waits.json') ? state : null; }, { what: 'the warning', timeoutMs: 45000 });
-  assert.deepEqual(broken.taskWaits, {});
+  assert.deepEqual(Object.keys(broken.taskWaits), ['TASK-9']);
 });
