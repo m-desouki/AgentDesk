@@ -80,6 +80,7 @@ const { ownCheckouts, gitTrouble, otherBacklog, gitFolderOf } = require('./lib/c
 const { isCreditFolder, safeArgs } = require('./lib/credit-folder');
 const { settleTask } = require('./lib/task-copies');
 const { blobIdOf, taskIdOfFile, createTaskBases } = require('./lib/task-bases');
+const { FILE: TASK_WAITS_FILE, waitsIn, splitWaits, forgetEnded, releaseTagArgs, tagsOf } = require('./lib/task-waits');
 // The node binary for child scripts: process.execPath disappears when Homebrew upgrades Node under a long-running process.
 const nodeBinary = () => (require('fs').existsSync(process.execPath) ? process.execPath : 'node');
 
@@ -1399,16 +1400,29 @@ const readTasks = async (worktrees) => {
   // a task that is still on the board is not listed here again; the two versions write dates differently, so times are compared, not text
   const archivedTasks = [...away].filter(([id]) => !tasks.has(id)).sort(([, a], [, b]) => stampOf(b) - stampOf(a))
     .map(([id, row]) => ({ id, title: row.title || '', updated_date: row.updated_date || row.created_date || '' }));
-  return { tasks, archivedTasks };
+  return { tasks, archivedTasks, ownStatus: new Map([...own].map(([id, row]) => [id, String(row.status || '')])) };
+};
+// The waits that still hold (lib/task-waits.js). A task that was put away counts as Done; a background job is no agent on its task.
+const liveTaskWaits = async (waits, { tasks, archivedTasks, ownStatus, agents }) => {
+  const tags = Object.values(waits).some((wait) => wait.on === 'release') ? await gitRun(PROJECT, releaseTagArgs(MAIN_BRANCH)) : null;
+  const putAway = new Set(archivedTasks.map((task) => task.id));
+  const { live, ended } = splitWaits(waits, {
+    now: Date.now(), agents: Object.values(agents).filter((a) => a && typeof a === 'object' && !isJob(a)), tags: tags?.ok ? tagsOf(tags.out) : null,
+    statusOf: (id) => tasks.get(id)?.status || (putAway.has(id) ? 'Done' : ''), ownStatusOf: (id) => ownStatus.get(id) || '',
+  });
+  if (ended.length && SETTLE_ENABLED) try { forgetEnded(STATE_DIR, ended); } catch (e) { console.error('could not remove the ended waits', e && e.message); }
+  return live;
 };
 const collectState = async () => {
+  const waits = waitsIn(readJson(path.join(STATE_DIR, TASK_WAITS_FILE))); // first: what is read after it is never older than a wait
   const worktrees = await listWorktrees();
   const [main] = worktrees;
   await branchRefs();
 
-  const { tasks, archivedTasks } = await readTasks(worktrees);
+  const { tasks, archivedTasks, ownStatus } = await readTasks(worktrees);
 
   const agents = liveView(readJson(path.join(STATE_DIR, 'agents.json')), { isDone: (id) => tasks.get(id)?.status === 'Done', isGone: (a) => isPresumedGone(a) });
+  const taskWaits = await liveTaskWaits(waits, { tasks, archivedTasks, ownStatus, agents });
   for (const id of finishedAgentIds) if (!agents[id]) finishedAgentIds.delete(id); // archived: forget it
   const checks = gateResult.readChecks(readJson(path.join(STATE_DIR, 'checks.json')));
   const taskById = (id) => (id && tasks.get(id.toUpperCase())) || null;
@@ -1662,6 +1676,7 @@ const collectState = async () => {
     // (before 0.2.1 `branch` was that checkout, so a merged task showed "main")
     tasks: [...tasks.values()].map((t) => ({ ...t, ownerSettled: settledByOwner(newestRequest.get(t.id), { staleAfterMs }), branch: taskBranchOf({ id: String(t.id).toUpperCase(), names: taskBranchNames(String(t.id).toUpperCase()), task: t, tips: refsCache.tips, agents: agentsByTask.get(String(t.id).toUpperCase()) || [], worktrees, mainBranch: MAIN_BRANCH }), checkout: t.branch, deferred: deferredTaskIds.has(t.id), check: checks[t.id] || null, merged: t.status === 'Done' ? isMerged(t.id) : false, deployState: deploy.states[t.id] || '', ...(mergedOpen.has(t.id) ? { mergedOnMain: mergedOpen.get(t.id) } : {}), ...(askedOf(t) ? { asked: askedOf(t) } : {}), ...(unclosed.has(t.id) ? { mergedUnclosed: true } : {}) })),
     archivedTasks,
+    taskWaits, // TASK-n -> { on, target, why, at, until }
     deploy,
     // ownerSettled on each decision, task, step and suggestion: the owner's click settled it, worked out from every request (the page gets
     // only the newest closed ones in "requests", too few to tell)
@@ -1782,7 +1797,7 @@ const kick = () => { clearTimeout(watchTimer); watchTimer = setTimeout(() => { r
 // fs.watch wrapper (lib/watch-tree.js for the recursive ones: Linux needs a watch per folder), one live watcher per key,
 // closed and re-armed on error (never leaks handles); ensureWatchers() re-arms missing ones (e.g. a dir created later).
 const gitDir = () => gitFolderOf(PROJECT, mainCheckoutOf); // asked each time: `git init` may come after the start
-const STATE_RE = /(^|[\\/])(agents|checks|deploy|details|user-actions|usage|owner-seen)\.json$|(requests|feed)\.jsonl$/;
+const STATE_RE = /(^|[\\/])(agents|checks|deploy|details|user-actions|usage|owner-seen|task-waits)\.json$|(requests|feed)\.jsonl$/;
 const BACKLOG_RE = /\.md$/;
 const GIT_ROOT_RE = /^(HEAD|packed-refs)$/;
 const GIT_WT_RE = /(^|[\\/])HEAD$/;

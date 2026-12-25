@@ -27,7 +27,7 @@ const CONFIG_KEYS = words(`name title port language root repo backlogDir worktre
   gate.testDir gate.testNames gate.timeoutSeconds gate.streamEvents gate.jobCommands gate.killGuard gate.checkoutGuard
   gate.lanes.fast.command gate.lanes.full.command gate.lanes.full.usualSeconds gate.lanes.full.explain gate.lanes.full.requiresScript gate.lanes.full.planCommand
   janitor.enabled janitor.unscopedKinds janitor.mainCheckoutGateOnly janitor.fixtureScripts janitor.nextLauncherScripts janitor.plumbingScripts janitor.disposableIgnored`);
-const COMMANDS = words('init start stop restart status diagnostics bind unbind survey watch feed agent card deploy usage janitor gate');
+const COMMANDS = words('init start stop restart status diagnostics bind unbind survey watch feed agent wait card deploy usage janitor gate');
 const CARD_VERBS = words('decision details suggestion-start action-open action-done request-close');
 const SLASH_COMMANDS = words('init start status stop');
 const TOOLS = {
@@ -37,6 +37,7 @@ const TOOLS = {
   monitor_feed: 'text kind ref truncate',
   monitor_agent: 'id agentId role status task note model expectedMinutes waitingOn addTask',
   monitor_progress: 'row id agentId task match progress step expectedMinutes waitingOn',
+  monitor_task_wait: 'task on why clear',
   monitor_review_verdict: 'row id agentId task match verdict',
   monitor_decision_create: 'title summary options combinable recommend task',
   monitor_card_details: 'id title summary options combinable recommend task',
