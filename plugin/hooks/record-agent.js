@@ -45,6 +45,7 @@ const { updateJson } = require('../monitor/lib/safe-write');
 const { waitForLocksUntil } = require('../monitor/lib/file-lock');
 const { redact } = require('../monitor/lib/redact');
 const { staleServerNote, olderPluginNote } = require('../monitor/lib/server-version');
+const { hostWords } = require('../monitor/lib/credit-host-file');
 const { oldNameNote } = require('../monitor/lib/marketplace-name');
 const { findLaunchEntry } = require('../monitor/lib/launch-config');
 const { HANDBACK_TOOL, AGENT_TOOLS, addBeat, ask, closeBeat, has, openBeat, readBeat, runningTasks, unask } = require('../monitor/lib/agent-beat');
@@ -776,7 +777,10 @@ const HANDLERS = {
     try { if (serverUp) oldServer = await staleServerNote(config, event.session_id || 'session') || await olderPluginNote(config, event.session_id || 'session'); } catch (error) { logFailure(config, 'SessionStart', error); }
     let oldName = '';
     try { oldName = oldNameNote(config); } catch (error) { logFailure(config, 'SessionStart', error); }
-    process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: sessionContext(config, serverUp, [oldServer, oldName].filter(Boolean).join(' '), left) } }));
+    let host = '';
+    try { host = hostWords(config.root); } catch (error) { logFailure(config, 'SessionStart', error); }
+    if (host) host = `A credit host is ${host}${serverUp ? '' : '. No monitor is there, so nobody sees its work on the page'}.`;
+    process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: sessionContext(config, serverUp, [oldServer, oldName, host].filter(Boolean).join(' '), left) } }));
   },
   // (0.2.43) The launch is saved first: the prompt changes only when its row key is on record, and in auto mode it is left alone. No permissionDecision is given,
   // so the call goes through the session's own permission rules as before; only the input changes. The two exceptions, where the

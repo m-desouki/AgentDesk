@@ -9,7 +9,8 @@
 //       since, month: "2026-12", monthUsd,        spentUsd is everything since the first run, at `since`, and the limit is a total: no month and no
 //                                                 restart gives room again. monthUsd, the part of this month, is only to be shown
 //       tasksLeft: number|null,                   how many tasks the rest is about enough for; null: fewer than three costs are known
-//       isReady,                                  the owner said yes since this server started, and nothing stopped it: tasks may start
+//       isReady,                                  the owner's yes holds, and nothing stopped it: tasks may start
+//       hostVersion?,                             the work on the credit still runs with this version, another than the monitor's (credit-client.js)
 //       stopped,                                  why it was stopped: '' | 'owner' | 'failures' (two in a row) | 'empty' (three in a row that changed nothing) | 'bad-key' | 'org-key' | 'no-credit' |
 //                                                 'console-limit' | 'wrong-payer' | 'tampered'
 //       tooDear,                                  tasks whose model sets more aside than is left of the limit: they do not start, and on no weaker model
@@ -40,7 +41,7 @@
 //     merged) | 'reviewed' (its folder is gone, and more cannot be proven) | 'unchanged' (there was none); left out when nothing is known.
 //     git is asked for it on a timer, never by this request (lib/credit-fate.js)
 //   POST /api/credit/setting { enabled: true }    the one yes: a window of the system names the amount in all and the project, and answers
-//                                                 when it is closed (2 minutes). Again after a restart or a stop
+//                                                 when it is closed (2 minutes). Again after a stop, a crash or a restart of the computer
 //                            { enabled: false }   ends the runs too
 //                            { capUsd: 0 | 5..10000 }   whole dollars; asks in a window when it is raised while tasks may start  -> GET /api/credit
 //                                                 0: nothing starts, and turning this on is refused with 'no-limit'
@@ -51,12 +52,13 @@
 //                                                 Console refuses, or that cannot be read for now, does not
 //   POST /api/credit/stop    {}  ends every run and starts no other until the next yes; { run } ends that one    -> { stopping: true }
 //   Codes: 'unusable' 'no-limit' 'no-key' 'no-window' 'no-store' 'not-saved' 'refused' 'no-answer' 'bad-key' 'key-empty' 'key-subscription' 'key-admin'
-//   'key-shape' 'key-used' (with { project }: the name of the one that uses it) 'key-record' 'busy' 'debugger' 'no-worktree' 'unknown-run' 'asking' (another question is open) 'invalid' 'read-only'
+//   'key-shape' 'key-used' (with { project }: the name of the one that uses it) 'key-record' 'busy' 'debugger' 'no-worktree' 'unknown-run' 'no-host' 'host-left' (lib/credit-client.js) 'asking' (another question is open) 'invalid' 'read-only'
 //
 // WHAT PROVES THE YES
 //   1. Only a yes in our window of the system lets anything start, and lets more be spent. It names the amount, "in all, until you raise it", the four models and the project.
 //      Where no window can be shown the key is not stored either, and the key itself, typed in a terminal that names the same, is the yes.
-//   2. The yes and the key are in the memory of this server alone: read once, gone with a restart, a stop, turning it off, a failure that
+//   2. The yes and the key are in the memory of one process alone, the credit host (credit-host.js), which a planned restart of the monitor leaves
+//      alone; on Windows it is the server. Read once, gone with the end of that process, a stop, turning it off, a failure that
 //      stops it, and a key that was added or deleted. The amount is kept with them: a higher one in the file counts for nothing.
 //   3. The clicks come with a cookie of their own (PAGE_SECRET in server.js) that is given out with the page and is in no file. The token
 //      that local tools read from <state>/action-token is refused here. No command and no tool can say yes.
@@ -117,6 +119,7 @@ const { updateJson } = require('./safe-write');
 const { readStateJsonOr } = require('./state-file');
 const { createFates } = require('./credit-fate');
 const { creditTimes } = require('./credit-times');
+const { listResults } = require('./credit-results');
 const { expectedTagOf } = require('./expected-time');
 const { CREDIT_WORKTREE_NAME: WORKTREE } = require('./credit-folder');
 const { hasLabel, LABEL } = require('./scheduler/rules');
@@ -137,8 +140,6 @@ const NAP_MS = 1000;
 const TOUCH_MS = 60 * 1000;
 const MAX_RESULTS = 6;
 const SHOWN_RUNS = 20;
-const CLOSED_SHOWN_MS = 30 * 60 * 1000; // as every finished task under Live operations, and every failed one
-const FAILED_SHOWN_MS = 24 * 60 * 60 * 1000;
 // Something is wrong that the other runs share: they end too.
 const REFUSED = ['bad-key', 'org-key'];
 const ENDS_ALL = [...REFUSED, 'wrong-payer', 'tampered'];
@@ -151,8 +152,10 @@ class CreditError extends Error {
 // the plan's usage limit reached; not asked before isPlanLimitTrusted. isAsked(id): is a click of the owner on it open. work(): the owner's settings for starting work
 // (lib/work-settings.js). post({ kind, ref, text }): a line in the updates. isReadOnly: a server that only shows recorded state. claude,
 // onChange: a change of these settings that holds, for the coordinator's session (lib/credit-changes.js).
+// onMove: something that beside() or parts() tells may be another now. isWithoutYes: the monitor's server, which leaves the yes and the key to
+// the credit host (lib/credit-client.js): whatever is asked, no yes is taken here.
 // extraEnv, consoleKey, typedKeyMs, lookMs, pauseOf, reach: for the tests.
-const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, base = '', language, readTask, findTasks, readWorkers = async () => [], isPlanReached = () => false, isPlanLimitTrusted = IS_PLAN_LIMIT_TRUSTED, isAsked = () => false, work, post, onChange = () => {}, isReadOnly = false, env = process.env, consoleKey = createConsoleKey({ root, name, language, env }), claude, extraEnv = {}, typedKeyMs = TYPED_KEY_MS, lookMs = LOOK_FOR_TASKS_MS, pauseOf = pauseMs, reach = lookAtService, now = Date.now }) => {
+const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, base = '', language, readTask, findTasks, readWorkers = async () => [], isPlanReached = () => false, isPlanLimitTrusted = IS_PLAN_LIMIT_TRUSTED, isAsked = () => false, work, post, onChange = () => {}, onMove = () => {}, isWithoutYes = false, isReadOnly = false, env = process.env, consoleKey = createConsoleKey({ root, name, language, env }), claude, extraEnv = {}, typedKeyMs = TYPED_KEY_MS, lookMs = LOOK_FOR_TASKS_MS, pauseOf = pauseMs, reach = lookAtService, now = Date.now }) => {
   const runs = new Map(); // id of the build -> { shown, process, finished, ... }: a task with all its runs
   const projects = [root, repo];
   let yes = null; // { key, since, capUsd }: what the owner said yes to, and the key that was read with it
@@ -354,6 +357,7 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
     turn += 1;
     const agreed = yes;
     yes = null;
+    onMove();
     dropQuestion();
     if (!agreed) return;
     try {
@@ -373,6 +377,7 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
     hold = null; // the owner wants it now
     missed = 0;
     if (wasAtWork) tellLimit(before.capUsd, capUsd); else tellChange('set_credit', 'on', capUsd, leftNow());
+    onMove();
     look();
   };
   // The yes from a terminal comes minutes later or never, so the page's request is answered before it.
@@ -390,6 +395,7 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
   const projectName = nameInWindow(name, path.basename(root));
   // What the window names is what the yes holds for: this amount, and all four models.
   const askForYes = async (capUsd) => {
+    if (isWithoutYes) throw new CreditError('no-host', 409);
     if (await consoleKey.mode() === 'typed') { askInTerminal(capUsd); return; }
     const asked = turn;
     const question = i18n.translate(language, 'credit.window.turnOn', { usd: `$${capUsd}`, project: projectName });
@@ -558,6 +564,7 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
   // The task is over here: its row closes, and one line says how it went, and one that the work on the credit stopped with it.
   const endTask = (run) => {
     const { shown } = run;
+    onMove();
     delete run.keyUsed;
     run.process = null;
     for (const name of ['step', 'stepModel', 'waits']) delete shown[name];
@@ -636,6 +643,7 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
     spend.reserve(root, { id, task: shown.task, model: by, reserveUsd, agreedUsd: yes.capUsd, capUsd, ceilingUsd: MODELS[model].ceilingUsd, taskUsd: shown.spentUsd, kind, round, of: isFirst ? '' : shown.id }, env);
     delete shown.waits;
     run.isFreed = false;
+    onMove();
     if (hold) hold.probe = shown.id;
     Object.assign(run, { step: { id, kind, round, model: by }, keySince: yes.since, keyUsed: yes.key, stepAt: new Date(now()).toISOString(), touchedAt: now() });
     Object.assign(shown, { step: kind, stepModel: by, round, reserveUsd });
@@ -809,6 +817,7 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
     let isStarted = false;
     try { isStarted = launch(run, { kind: 'build', round: 0 }, prompt, file, null); } catch (e) { freeProbe(id); claims.dropTask(stateDir, id); throw e; }
     runs.set(id, run);
+    onMove();
     for (const [old, other] of runs) if (runs.size > SHOWN_RUNS && !isActive(other)) runs.delete(old);
     if (!isStarted) { endTask(run); return; }
     run.finished = followRun(run).catch((e) => { console.error('credit: a task was not finished', (e && e.code) || 'error'); freeProbe(id); if (isActive(run) && !run.isCut) { run.process?.kill(); endTask(run); } });
@@ -910,30 +919,21 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
       left, reviewsFile: path.join(stateDir, REVIEWS_FILE),
     };
   };
-  // The results for the page's list of live work (lib/credit-rows.js), the oldest first: those that wait (closedAt ''), and for a while the
-  // others. isClosed(task): the task is Done, so nobody waits for its result, also while its folder is there. wasWaiting: it was taken or dropped
-  // since this server began. review: as in state()
-  const closed = new Map(); // id -> when we saw that it waits no more, '' while it waits
-  const results = (isClosed = () => false) => {
+  // What the results for the page's list of live work are worked out from (lib/credit-results.js), whoever does that.
+  const parts = () => {
     const { runs: record, tried } = spend.readCredit(root, env);
     // the service cut it off before it did anything, and its task may begin again: that is no ended work
     const isFreed = (run) => WAITS.includes(run.outcome) && run.files === 0 && !tried.includes(run.task);
     const noted = new Map(record.map((run) => [run.id, run]));
-    const folders = new Map(waitingRuns().map((run) => [run.id, run]));
-    // one that was over before this server first saw it was not closed just now
-    for (const run of folders.values()) if (!closed.has(run.id)) closed.set(run.id, isClosed(run.task) ? run.endedAt || run.at || new Date(0).toISOString() : '');
-    const left = [...folders.values()].filter(({ task }) => !isClosed(task)).map((run) => ({ ...run, review: 'waits', closedAt: '' }));
-    for (const { id } of left) closed.set(id, '');
-    const ended = [...earlierRuns(record), ...[...runs.values()].filter((run) => !isActive(run)).map((run) => run.shown)].filter((run) => run.outcome !== 'not-started' && !left.some(({ id }) => id === run.id) && !isFreed(run));
-    const over = ended.map((run) => {
-      const wasWaiting = closed.has(run.id);
-      if (closed.get(run.id) === '') closed.set(run.id, new Date(now()).toISOString());
-      return { ...run, wasWaiting, review: merged.has(run.id) ? 'merged' : folders.has(run.id) ? undefined : reviewOf(run, noted.get(run.id)), closedAt: closed.get(run.id) || run.endedAt || run.at };
-    }).filter((run) => now() - Date.parse(run.closedAt) < (run.outcome === 'done' || run.wasWaiting ? CLOSED_SHOWN_MS : FAILED_SHOWN_MS));
-    return [...left, ...over].sort((a, b) => a.at.localeCompare(b.at));
+    const folders = waitingRuns();
+    const isThere = (id) => folders.some((run) => run.id === id);
+    const ended = [...earlierRuns(record), ...[...runs.values()].filter((run) => !isActive(run)).map((run) => run.shown)].filter((run) => run.outcome !== 'not-started' && !isFreed(run));
+    return { folders, ended: ended.map((run) => ({ ...run, review: merged.has(run.id) ? 'merged' : isThere(run.id) ? undefined : reviewOf(run, noted.get(run.id)) })) };
   };
+  const closed = new Map();
+  const results = (isClosed) => listResults(parts(), { closed, isClosed, now: now() });
   const times = () => creditTimes(spend.readCredit(root, env).runs);
-  return { state, beside, results, times, handle, look, close, settled: async () => { await looking; await looksAtFates; await Promise.all([...runs.values()].map((run) => run.finished)); } };
+  return { state, beside, parts, results, times, handle, look, close, settled: async () => { await looking; await looksAtFates; await Promise.all([...runs.values()].map((run) => run.finished)); } };
 };
 
 module.exports = { createCreditService, promptOf, CreditError, MAX_RESULTS };

@@ -17,6 +17,7 @@ const runner = require('../plugin/monitor/lib/credit-run');
 const { MODELS, reserveFor } = require('../plugin/monitor/lib/credit-models');
 const { openKeyChannel, ownsConnection } = require('../plugin/monitor/lib/key-channel');
 const claims = require('../plugin/monitor/lib/credit-claims');
+const { hostThere } = require('../plugin/monitor/lib/credit-host-file');
 const { removeLeftovers } = require('../plugin/monitor/lib/credit-leftovers');
 const { creditTasks } = require('../plugin/monitor/lib/scheduler/credit-fit');
 const { waitForKey, waitingMonitors, giveKey } = require('../plugin/monitor/lib/key-hand-over');
@@ -1307,7 +1308,7 @@ test('the server answers also when the state of the credit cannot be read, witho
 
 // Whether a process of this group still runs. One that ended and that nobody collected (a container without an init process) does not.
 const groupRuns = (group) => spawnSync('ps', ['-axo', 'pgid=,stat='], { encoding: 'utf8' }).stdout.split('\n').map((line) => line.trim().split(/\s+/)).some(([id, stat]) => Number(id) === group && !/^[ZX]/.test(stat));
-test('beside the coordinator: no agent starts on the task; a run ends when the monitor is killed, and the next monitor counts it in full, frees its worktree and waits for a yes', async (t) => {
+test('beside the coordinator: no agent starts on the task; a run ends when the monitor and the credit host are killed, and the next monitor counts it in full, frees its worktree and waits for a yes', async (t) => {
   const { project, tools, env, temp, base, server, start, cookie, post, state, next } = await startCreditServer('hang');
   t.after(() => server.child.kill('SIGTERM'));
   await post('setting', { enabled: true }, cookie);
@@ -1325,6 +1326,8 @@ test('beside the coordinator: no agent starts on the task; a run ends when the m
   for (const [description, id] of [['TASK-7 build it', 'toolu_1'], ['TASK-9 and TASK-7 fix both', 'toolu_2']]) { const denied = launch(description, id); assert.deepEqual([denied.permissionDecision, /TASK-7 runs on the owner's Console credit/.test(denied.permissionDecisionReason)], ['deny', true], description); }
   assert.equal(launch('TASK-8 build it', 'toolu_3').permissionDecision, undefined);
   assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(path.join(project.stateDir, 'hook-launches.json'), 'utf8'))), ['toolu_3'], 'a refused launch holds nothing');
+  // both at once, as when the computer loses its power; a host whose monitor alone is killed closes its runs itself (credit-host.test.js)
+  process.kill(hostThere(project.root, env).pid, 'SIGKILL');
   server.child.kill('SIGKILL');
   await server.exited;
   await waitFor(() => !pidAlive(pid), { what: 'the end of claude', ms: 5000 });
@@ -1412,7 +1415,8 @@ test('credit-key add in a real terminal: nothing pasted is ever shown, a second 
 
 test('no tool and no command starts a run or says yes; credit-key takes no key as an argument and reads none that is piped in', () => {
   const sources = fs.readdirSync(path.join(PLUGIN_DIR), { recursive: true }).filter((file) => /\.m?js$/.test(file)).map((file) => [file, fs.readFileSync(path.join(PLUGIN_DIR, file), 'utf8')]);
-  assert.deepEqual(sources.filter(([, text]) => /require\('[^']*credit-(?:service|run)'\)/.test(text)).map(([file]) => path.basename(file)).sort(), ['credit-service.js', 'server.js']);
+  assert.deepEqual(sources.filter(([, text]) => /require\('[^']*credit-(?:service|run)'\)/.test(text)).map(([file]) => path.basename(file)).sort(), ['credit-client.js', 'credit-host.js', 'credit-service.js']);
+  assert.deepEqual(sources.filter(([, text]) => /require\('[^']*credit-client'\)|credit-host\.js'/.test(text)).map(([file]) => path.basename(file)).sort(), ['credit-client.js', 'server.js']);
   const project = makeProject();
   for (const args of [['add', KEY], [KEY], [`--key=${KEY}`], []]) { const { status, stdout, stderr } = runScript(project, 'credit-key.js', args); assert.equal(status, 2); assertNoKey(stdout + stderr, 'the output'); }
   const piped = runScript(project, 'credit-key.js', ['add'], { input: `${KEY}\n` });

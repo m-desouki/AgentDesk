@@ -376,7 +376,7 @@ test('a running task names its stage in one word, and its mark is the model of t
 });
 
 test('the switch is on only while the yes holds: off and faded without a key, and another key leads to the question at once', { skip: SKIP, timeout: 120000 }, async (t) => {
-  const { run, eventually, tools } = await openCredit(t, { tasks: [] });
+  const { run, eventually, tools, size } = await openCredit(t, { tasks: [] });
   const sub = text('#credit-switch-sub'); const look = "[$('credit-switch').getAttribute('aria-checked'), $('credit-switch').disabled].join()";
   tools.plan({ typed: KEY, confirm: 'yes' });
   await run(click('#gear')); await run(click('#credit-open')); await run(type('50'));
@@ -398,6 +398,10 @@ test('the switch is on only while the yes holds: off and faded without a key, an
   await run("isRefused = false; $('credit-add').click()");
   await eventually(`credit.isReady && ${look} === 'true,false'`, 'the yes in the same flow');
   assert.deepEqual([tools.asked().length, /up to \$50 in all until/.test(tools.asked().at(-1))], [asked + 2, true]);
+  // after an update the work goes on in the host of the version before it (lib/credit-client.js hostVersion)
+  await run("var plain = window.fetch; window.fetch = async (...all) => { const res = await plain(...all); return all[0] === '/api/credit' ? new Response(JSON.stringify({ ...await res.json(), hostVersion: '1.2.3' })) : res; }; readCredit()");
+  await eventually(`${sub}.endsWith(' The credit part runs version 1.2.3 until you turn it off and on.')`, 'the version');
+  for (const width of [360, 570]) { await size(width, 900); assert.equal(await run(FITS), true, `${width} px`); }
 });
 
 test('once the panel says why something was not done, the next click counts, however slow the server answers', { skip: SKIP, timeout: 120000 }, async (t) => {

@@ -58,7 +58,7 @@ const chooseWaiting = (id) => {
 };
 const handOver = async (waiting, key) => {
   if (!await giveKey(waiting, key)) return fail('gone');
-  say('The key was handed over. It is not saved: after a restart you type it again.');
+  say('The key was handed over. It is not saved: after a stop, a crash or a restart of the computer you type it again.');
   return 0;
 };
 
@@ -106,7 +106,7 @@ const main = async (args, consoleKey = createConsoleKey({ ...projectHere(), proj
     const { saved, since, mode } = verb === 'delete' ? await consoleKey.remove() : await consoleKey.status();
     if (verb === 'delete') turnOff();
     if (verb === 'delete') say('This project uses no key now. The key it had can be used in another project.');
-    else say(saved ? `A Console key for this project is saved on this computer since ${since.slice(0, 10)}.` : mode === 'typed' ? 'No key is saved. This computer has no place to keep one, so it is typed each time the monitor starts.' : 'No Console key is saved for this project.');
+    else say(saved ? `A Console key for this project is saved on this computer since ${since.slice(0, 10)}.` : mode === 'typed' ? 'No key is saved. This computer has no place to keep one, so it is typed when the work on the credit is turned on.' : 'No Console key is saved for this project.');
     return 0;
   } catch (e) { return failed(e); }
 };
