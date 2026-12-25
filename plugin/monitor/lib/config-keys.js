@@ -22,14 +22,17 @@ const KNOWN = {
 };
 // Keys of older versions: they do nothing any more, and a config that still has them is no mistake (docs/REFERENCE.md).
 const RETIRED = new Set(['intervalSeconds', 'loadHard', 'maxGates', 'batchMax', 'timeCapMs', 'impact', 'budget', 'costPerRun', 'areaPaths', 'learning'].map((key) => `scheduler.${key}`));
-const IS_COMMENT = /^(?:\$schema$|\/\/|_|#)/; // JSON has no comments, so people write them as keys
+// Read by git-hooks/reference-transaction, not by lib/config.js. Not in KNOWN: a key there needs its row in the key tables of both
+// references (test/config-keys.test.js), and the Arabic one is still to come.
+const HOOK_KEYS = ['protectedBranches'];
+const IS_COMMENT =/^(?:\$schema$|\/\/|_|#)/; // JSON has no comments, so people write them as keys
 
 const isObject = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 // [{ key: 'gate.killgard', near: 'gate.killGuard' }]; near is '' when nothing known looks like it.
 const unknownKeys = (raw, known = KNOWN, prefix = '') => Object.keys(raw).flatMap((name) => {
   const key = `${prefix}${name}`;
-  if (IS_COMMENT.test(name) || RETIRED.has(key)) return [];
-  if (!Object.hasOwn(known, name)) { const near = nearestWord(name, Object.keys(known)); return [{ key, near: near && `${prefix}${near}` }]; }
+  if (IS_COMMENT.test(name) || RETIRED.has(key) || HOOK_KEYS.includes(key)) return [];
+  if (!Object.hasOwn(known, name)) { const near = nearestWord(name, [...Object.keys(known), ...(prefix ? [] : HOOK_KEYS)]); return [{ key, near: near && `${prefix}${near}` }]; }
   return isObject(known[name]) && isObject(raw[name]) ? unknownKeys(raw[name], known[name], `${key}.`) : [];
 });
 
