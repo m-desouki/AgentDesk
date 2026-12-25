@@ -4,9 +4,10 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
+const inspector = require('inspector');
 const vm = require('node:vm');
 const { waitFor } = require('./helpers');
-const { newOn } = require('./support/credit-work');
+const { KEY, newOn, newService } = require('./support/credit-work');
 const { SKIP, openPage } = require('./support/browser-page');
 const spend = require('../plugin/monitor/lib/credit-spend');
 const { creditRows } = require('../plugin/monitor/lib/credit-rows');
@@ -68,6 +69,84 @@ test('a run that the refused key stopped beside it is recorded as such, not as t
   const [row] = creditRows({ rows: [], results: [of(made.service.results(), 'TASK-1')], tasks: new Map(), waiting: new Set() });
   assert.deepEqual([row.credit.endedBy, row.credit.basis === 'reported'], ['bad-key', false]);
 });
+
+// The alerts of the page for what the service says now.
+const alertsOf = async (made) => {
+  await made.service.settled();
+  const { stopped, key } = await made.service.state();
+  const rows = creditRows({ rows: [], results: made.service.results(), tasks: new Map(), waiting: new Set() });
+  return said(rows, { now: Date.now(), creditStop: stopped, keyAccepted: key.saved && !key.refused });
+};
+
+test('a key that is refused during the review is what the task ends with, and it has its alert', async (t) => {
+  const made = await newOn(t, { tasks: [] });
+  made.tools.plan({ runs: { review: 'badkey' } });
+  made.now.FAKE_PLAN = 'file:work.txt';
+  made.list.push('TASK-1');
+  const [run] = await made.ended(1);
+  assert.deepEqual([run.outcome, run.notReviewed], ['bad-key', 'run']);
+  assert.equal((await made.service.state()).key.refused, true);
+  assert.deepEqual(await alertsOf(made), [['bad', 'key', 'Console refused the key · TASK-1 · The work stopped: Console refused the key']]);
+  const [result] = made.service.results();
+  assert.deepEqual([result.outcome, result.isCommitted], ['bad-key', true], 'the work itself is all committed');
+  const later = newService(t, { project: made.project, env: made.env, tasks: [] });
+  const [after] = (await later.service.state()).runs;
+  assert.deepEqual([after.outcome, after.notReviewed], ['bad-key', 'run'], 'it holds after a restart');
+});
+
+test('the line that the work stopped gives way only to an alert that says it', () => {
+  assert.deepEqual(said([], { creditStop: 'bad-key', keyAccepted: true }).map(([, kind]) => kind), ['creditStopped']);
+  assert.deepEqual(said([NO_KEY], { creditStop: 'bad-key' }).map(([, kind]) => kind), ['key']);
+});
+
+test('a task the key stopped keeps what stopped it while its folder waits for review', async (t) => {
+  const made = await newOn(t, { plan: 'hang', tasks: ['TASK-1'], atOnce: 2, work: { parallel: true, agents: 3 } });
+  await made.working(1);
+  made.now.FAKE_PLAN = 'badkey';
+  made.list.push('TASK-2');
+  const runs = await made.ended(2);
+  await made.service.settled();
+  const one = runs.find((run) => run.task === 'TASK-1');
+  fs.mkdirSync(path.join(made.project.root, 'worktrees', `credit-TASK-1-${one.id}`), { recursive: true });
+  const result = made.service.results().find((run) => run.task === 'TASK-1');
+  assert.deepEqual([result.review, result.endedBy, result.basis], ['waits', 'bad-key', 'highest']);
+  const [[, kind, text]] = await alertsOf(made);
+  assert.equal(kind, 'key');
+  assert.match(text, /TASK-1 · Stopped because the key was refused; its cost is not proven/);
+});
+
+test('only an answered and counted request that ended after the refusal takes the key back', async (t) => {
+  const made = newService(t, { tasks: [] });
+  await made.consoleKey.save(KEY);
+  const { project, env } = made;
+  spend.changeCredit(project.root, { enabled: true }, env);
+  const from = Date.now() + 1000;
+  // id, outcome, basis, spentUsd, ended
+  const ends = [['bbbbbb01', 'done', 'reported', 1, 10], ['bbbbbb02', 'bad-key', 'reported', 0, 20], ['bbbbbb03', 'network', 'reported', 0, 30], ['bbbbbb04', 'overloaded', 'reported', 0, 31],
+    ['bbbbbb05', 'lost', 'lost', 1, 32], ['bbbbbb06', 'owner', 'highest', 1, 33], ['bbbbbb07', 'done', 'reported', 1, 40]];
+  ends.forEach(([id], i) => spend.reserve(project.root, { id, task: `TASK-${i + 1}`, model: 'sonnet', reserveUsd: 1, agreedUsd: 10 }, env, from + i));
+  const settle = ([id, outcome, basis, spentUsd, at]) => spend.settle(project.root, id, { outcome, basis, spentUsd }, env, from + at * 1000);
+  ends.slice(0, -1).forEach(settle);
+  assert.equal((await made.service.state()).key.refused, true);
+  settle(ends.at(-1));
+  assert.equal((await made.service.state()).key.refused, false);
+});
+
+const stops = {
+  'a key that was changed': ['key-changed', 'Stopped because the key was changed', (made) => made.consoleKey.save(KEY)],
+  'a debugger that was opened': ['debugger', 'Stopped because a debugger was open', (made, t) => { inspector.open(0, '127.0.0.1'); t.after(() => inspector.close()); }],
+};
+for (const [what, [outcome, words, act]] of Object.entries(stops)) {
+  test(`a run stopped for ${what} says so in a yellow line, and is no stop of the owner`, async (t) => {
+    const made = await newOn(t, { plan: 'hang', tasks: ['TASK-1'] });
+    await made.working(1);
+    await act(made, t);
+    const [run] = await made.ended(1);
+    assert.equal(run.outcome, outcome);
+    assert.deepEqual(await alertsOf(made), [['warn', 'run', `TASK-1 · ${words}`]]);
+    assert.equal(JSON.parse(fs.readFileSync(spend.creditFile(made.project.root, made.env), 'utf8')).failures, 0, 'no failure of the work');
+  });
+}
 
 const taskFile = (n) => [`backlog/tasks/task-${n} - Fix.md`, `---\nid: TASK-${n}\ntitle: Fix ${n}\nstatus: To Do\nlabels: []\n---\n`];
 const lines = "[...document.querySelectorAll('#alerts .al')].map((line) => line.textContent)";

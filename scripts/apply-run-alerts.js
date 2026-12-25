@@ -18,6 +18,7 @@ swap(`// The alerts, worst first. A card waiting on the owner is not one of them
 const creditRunOf = (row) => (row.credit && !row.gate && (!row.agent || row.agent.credit) ? row.credit : null);
 const KEY_REFUSALS = ['bad-key', 'org-key'];
 const CUT_SHORT = ['cap', 'turns', 'timeout', 'server', 'lost']; // stopped at a limit or with the monitor: the work did not fail
+const OWN_STOPS = ['debugger', 'key-changed']; // the monitor stopped it to keep the key safe: the work did not fail either
 // What the alert of such a run says, from how it really ended; null: no alert, the owner asked for the stop.
 //   endedBy: it ended neither by itself nor by the owner, but with what stopped the work for every task
 const creditFailure = (run) => {
@@ -25,7 +26,7 @@ const creditFailure = (run) => {
   if (KEY_REFUSALS.includes(why)) return { kind: 'key', level: 'bad', why, isStopped: Boolean(run.endedBy), didWork: run.spentUsd > 0, isUnproven: run.basis !== 'reported' };
   if (run.outcome === 'owner' && !why) return null;
   const isWaiting = run.review === 'waits' && CUT_SHORT.includes(run.outcome);
-  return { kind: 'run', level: isWaiting ? 'warn' : 'bad', outcome: run.outcome, why, isWaiting, status: run.status || 0 };
+  return { kind: 'run', level: isWaiting || (OWN_STOPS.includes(run.outcome) && !why) ? 'warn' : 'bad', outcome: run.outcome, why, isWaiting, status: run.status || 0 };
 };
 // The alerts, worst first. A card waiting on the owner is not one of them: that is the hand icon's count.
 `);
@@ -72,7 +73,7 @@ swap(`  for (const agent of loose) if (agent.status === 'failed' && now - Date.p
     if (!hidden.includes(mark)) alerts.push({ level: 'bad', kind: 'sideFailed', id: agent.id, name: agent.note || agent.id, role: isJobAgent(agent) ? 'job' : agent.role || '', marks: [mark], go: 'now-sec' });
   }
 `);
-swap(`  if (creditStop && creditStop !== 'owner') alerts.push`, `  const isSaidByKey = KEY_REFUSALS.includes(creditStop) && (keyAccepted || isKeyRefusalSaid); // one alert about the key, or none
+swap(`  if (creditStop && creditStop !== 'owner') alerts.push`, `  const isSaidByKey = KEY_REFUSALS.includes(creditStop) && isKeyRefusalSaid; // the alert of the tasks it stopped says it
   if (creditStop && creditStop !== 'owner' && !isSaidByKey) alerts.push`);
 
 // ---- the words and the line ----
@@ -132,6 +133,9 @@ const ARGS = 'creditStop: creditStopNow() });';
 const parts = html.split(ARGS);
 if (parts.length !== 3) throw new Error('the two calls of computeAlerts were not found');
 html = parts.join('creditStop: creditStopNow(), keyAccepted: keyAcceptedNow(), hidden: alertsHidden });');
+
+// ---- a stop of the monitor's own is no failure of the work ----
+swap(`const FROM_OUTSIDE = ['owner', 'server', 'lost', 'network', 'overloaded'];`, `const FROM_OUTSIDE = ['owner', 'server', 'lost', 'network', 'overloaded', 'debugger', 'key-changed'];`);
 
 // ---- the look ----
 swap(`  .al .go svg { width: 12px; height: 12px; }

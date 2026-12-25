@@ -141,6 +141,12 @@ const FAILED_SHOWN_MS = 24 * 60 * 60 * 1000;
 // Something is wrong that the other runs share: they end too.
 const REFUSED = ['bad-key', 'org-key'];
 const ENDS_ALL = [...REFUSED, 'wrong-payer', 'tampered'];
+// Stops of ours that the owner did not ask for: the run ends with them as its outcome, not with 'owner'.
+const OWN_STOPS = ['debugger', 'key-changed'];
+// What the task ends with also when it was the review that ended so.
+const ENDS_REVIEW = ['tampered', ...REFUSED, ...OWN_STOPS];
+// The work was done and committed, and only the review did not get through.
+const isAllCommitted = (outcome, notReviewed) => outcome === 'done' || (Boolean(notReviewed) && ENDS_REVIEW.includes(outcome));
 class CreditError extends Error {
   constructor(code, status = 400) { super(`credit: ${code}`); this.code = code; this.status = status; }
 }
@@ -240,7 +246,7 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
     const last = writes.findLast((run) => run.outcome !== 'not-started') || writes.at(-1);
     const review = more.findLast(isSaid);
     const { id, task, model, at, reserveUsd, files, endedBy } = first;
-    const outcome = all.at(-1).outcome === 'tampered' ? 'tampered' : last.outcome;
+    const outcome = ENDS_REVIEW.includes(all.at(-1).outcome) ? all.at(-1).outcome : last.outcome;
     const { status } = all.at(-1);
     const reason = notedReason(id, all.at(-1).outcome);
     const basis = all.find((run) => run.basis !== 'reported')?.basis || first.basis;
@@ -263,8 +269,8 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
     return names.flatMap((folder) => {
       const [, task, id] = WORKTREE.exec(folder) || [];
       if (!id || (runs.has(id) && isActive(runs.get(id)))) return [];
-      const { outcome = 'unknown', at = '', endedAt = '', spentUsd = null, model = '', verdict = '', reviewedBy = '', findings = [], tip = '', notReviewed = '', isFixUnreviewed = false, status } = known.get(id) || {};
-      return [{ task, worktree: path.join(worktreesDir, folder), branch: branchOf({ id, task }), id, outcome, status, at, endedAt, spentUsd, model, verdict, reviewedBy, findings: findings.length, notReviewed, isFixUnreviewed, isCommitted: Boolean(tip) && outcome === 'done', hasCommits: Boolean(tip) }];
+      const { outcome = 'unknown', at = '', endedAt = '', spentUsd = null, model = '', verdict = '', reviewedBy = '', findings = [], tip = '', notReviewed = '', isFixUnreviewed = false, status, endedBy, basis = '' } = known.get(id) || {};
+      return [{ task, worktree: path.join(worktreesDir, folder), branch: branchOf({ id, task }), id, outcome, status, ...(endedBy && { endedBy }), basis, at, endedAt, spentUsd, model, verdict, reviewedBy, findings: findings.length, notReviewed, isFixUnreviewed, isCommitted: Boolean(tip) && isAllCommitted(outcome, notReviewed), hasCommits: Boolean(tip) }];
     }).sort((a, b) => a.at.localeCompare(b.at));
   };
   // What became of their work. merged: in the main branch while the folder is still there. It is asked again at every look, because
@@ -296,6 +302,14 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
   };
   const isPaused = () => { const { paused, problem } = work(); return Boolean(paused || problem); };
 
+  // The last run that Console refused the key of, while no later one has shown that the key is taken: only a request that was answered and
+  // counted shows that. A run that got no connection, was lost or ended before the refusal says nothing of it.
+  const lastRefusal = (record) => {
+    const ended = record.filter((run) => run.endedAt);
+    const last = ended.filter((run) => REFUSED.includes(run.outcome)).sort((a, b) => a.endedAt.localeCompare(b.endedAt)).at(-1);
+    const isProof = (run) => run.basis === 'reported' && run.spentUsd > 0 && ![...REFUSED, 'wrong-payer'].includes(run.outcome);
+    return last && !ended.some((run) => isProof(run) && Date.parse(run.endedAt) > Date.parse(last.endedAt)) ? last : undefined;
+  };
   const sidesNow = async (record) => lastStarts({ workers: await readWorkers(), runs: record });
   const state = async () => {
     const { runs: record, tried: _tried, ...sums } = spend.readCredit(root, env);
@@ -304,9 +318,8 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
     const noted = new Map(record.map((run) => [run.id, run]));
     const shown = [...earlier, ...[...runs.values()].map((run) => run.shown)].reverse().slice(0, SHOWN_RUNS).map((run) => withReview(run, left, noted.get(run.id)));
     const key = await consoleKey.status();
-    // a run that was stopped from outside says nothing of the key
-    const asked = shown.find((run) => run.phase === 'ended' && !['not-started', 'owner', 'server'].includes(run.outcome));
-    const refused = key.saved && REFUSED.includes(asked?.outcome) && !(Date.parse(key.since) > Date.parse(asked.at));
+    const asked = lastRefusal(record);
+    const refused = key.saved && Boolean(asked) && !(Date.parse(key.since) > Date.parse(asked.at));
     return {
       ...sums, sources: sourcesOffered(isPlanLimitTrusted), shares: SHARES, lastStarts: countOf(await sidesNow(record)), isTurn: !found || found.due > 0 || !found.fit.length,
       service: serviceNow(), limits: spend.LIMITS, minReserveUsd: found?.least ?? reserveOf('sonnet'), isReady: Boolean(yes) && sums.enabled && !sums.stopped, isPaused: isPaused(),
@@ -363,7 +376,12 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
   };
   // Between two runs on a task there is no process to stop: then the next one does not start.
   const stopRun = (run, reason) => { run.isStopped = true; run.process?.stop(reason); run.wake?.(); };
-  const endRuns = () => { for (const run of active()) stopRun(run, 'owner'); };
+  // ownStop: why, when it was not the owner who asked. A run that is stopped already keeps what stopped it.
+  const stopFor = (run, ownStop) => {
+    if (ownStop && !run.isStopped) run.ownStop = ownStop;
+    stopRun(run, 'owner');
+  };
+  const endRuns = (ownStop) => { for (const run of active()) stopFor(run, ownStop); };
   // What stopped the work for every task ends the other runs too. The owner did not stop those: the record says what did.
   const endOthers = (from, why) => {
     for (const run of active()) {
@@ -467,7 +485,7 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
     if (body.do !== 'add' && body.do !== 'delete') throw new CreditError('invalid');
     const answer = await oneAtATime(() => (body.do === 'add' ? consoleKey.addFromDialog() : consoleKey.remove()));
     forget();
-    endRuns(); // they work with the key that was here before
+    endRuns('key-changed'); // they work with the key that was here before
     if (body.do === 'delete') turnOff();
     await tellKey();
     return { key: answer };
@@ -501,12 +519,13 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
       shown.isFixUnreviewed ? i18n.translate(language, 'credit.feed.fixNotReviewed') : shown.notReviewed && i18n.translate(language, 'credit.feed.notReviewed')];
     say({ kind: shown.outcome === 'done' ? 'done' : 'warn', ref: shown.task, text: [text, ...said].filter(Boolean).join(' ') });
   };
-  const FROM_OUTSIDE = ['owner', 'server', 'not-started'];
-  const ROW_STATUS = { done: 'done', owner: 'stopped', server: 'stopped' };
+  const FROM_OUTSIDE = ['owner', 'server', 'not-started', ...OWN_STOPS];
+  const ROW_STATUS = { done: 'done', owner: 'stopped', server: 'stopped', debugger: 'stopped', 'key-changed': 'stopped' };
   // One of the runs on a task has ended: its cost, and what the record knows of it. Gives the run that follows, or null.
   const settleStep = (run, result) => {
     const { shown, step, keyUsed } = run;
-    const { paths = null, structured, answeredBy = [], tip = '', changed = [], outcome, spentUsd, basis, seconds: _seconds, message = '', status = null, reason = '', ...facts } = result;
+    const { paths = null, structured, answeredBy = [], tip = '', changed = [], outcome: ended, spentUsd, basis, seconds: _seconds, message = '', status = null, reason = '', ...facts } = result;
+    const outcome = ended === 'owner' && run.ownStop ? run.ownStop : ended;
     const isReview = step.kind === 'review';
     const judged = isReview ? verdictOf({ outcome, structured, answeredBy }, step.model, (text) => runner.cleaned(text, keyUsed)) : null;
     run.process = null;
@@ -522,7 +541,7 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
     if (judged && judged.why !== 'run') {
       Object.assign(shown, { ...judged, reviewedBy: step.model, round: step.round });
       for (const name of ['notReviewed', 'isFixUnreviewed']) delete shown[name];
-    } else if (judged) Object.assign(shown, outcome === 'tampered' ? { outcome } : { notReviewed: 'run' }); // it was cut short and said nothing
+    } else if (judged) Object.assign(shown, { ...(outcome !== 'tampered' && { notReviewed: 'run' }), ...(ENDS_REVIEW.includes(outcome) && { outcome }) }); // it was cut short and said nothing
     else {
       const other = otherModel(answeredBy, step.model);
       run.paths = paths && [...new Set([...(run.paths || []), ...paths])];
@@ -604,13 +623,13 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
   const isAnswering = () => !hold || (now() >= hold.until && !hold.probe && !waitingForService().length);
   const hasRoom = () => isOpen() && isAnswering() && active().filter((run) => run.parked !== 'owner').length < atOnce();
   const watchKey = async () => {
-    if (!isReadOnly && consoleKey.isGone() && spend.readCredit(root, env).enabled) { forget(); endRuns(); turnOff(); return; }
+    if (!isReadOnly && consoleKey.isGone() && spend.readCredit(root, env).enabled) { forget(); endRuns('key-changed'); turnOff(); return; }
     const agreed = yes;
     // our memory can be read now: the key goes, and the next yes says why
-    if ((agreed || active().length) && debuggerOpen()) { forget(); endRuns(); return; }
-    if (agreed && !await consoleKey.isCurrent(agreed.since) && yes === agreed) { forget(); endRuns(); return; }
+    if ((agreed || active().length) && debuggerOpen()) { forget(); endRuns('debugger'); return; }
+    if (agreed && !await consoleKey.isCurrent(agreed.since) && yes === agreed) { forget(); endRuns('key-changed'); return; }
     // another key was typed for a higher limit: that yes holds, and what works with the key before it ends
-    for (const run of active()) if (!await consoleKey.isCurrent(run.keySince)) stopRun(run, 'owner');
+    for (const run of active()) if (!await consoleKey.isCurrent(run.keySince)) stopFor(run, 'key-changed');
   };
   const isTooLong = new Set();
   const choiceNow = () => { const { source, ofTen } = spend.readCredit(root, env); return `${source} ${ofTen}`; };
@@ -795,7 +814,7 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
       const why = next ? await goOn(run, next) : '';
       if (run.isCut) return;
       if (next && !why) continue;
-      if (why && next.isAgain && run.isStopped) run.shown.outcome = 'owner';
+      if (why && next.isAgain && run.isStopped) run.shown.outcome = run.ownStop || 'owner';
       if (['ceiling', 'error'].includes(why)) run.isDropped = true; // to begin anew would only cost the same again
       if (why && next.kind === 'review') run.shown.notReviewed = next.isAgain && why === 'stopped' ? 'run' : why;
       break;

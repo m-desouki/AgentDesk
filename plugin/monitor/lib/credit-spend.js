@@ -85,7 +85,7 @@ const STOPS_AT_ONCE = ['bad-key', 'org-key', 'no-credit', 'console-limit', 'wron
 const STOP_REASONS = ['', 'owner', 'failures', 'empty', ...STOPS_AT_ONCE];
 const FATES = ['merged', 'removed', 'reviewed'];
 const COMMIT = /^[0-9a-f]{40,64}$/;
-const SAYS_NOTHING = ['owner', 'server', 'lost', ...WAITS]; // ended from outside: no failure of the run, and no success either
+const SAYS_NOTHING = ['owner', 'server', 'lost', 'debugger', 'key-changed', ...WAITS]; // ended from outside: no failure of the run, and no success either
 
 class SpendError extends Error {
   constructor(code, detail = '') { super(`credit: ${code}${detail ? ` (${detail})` : ''}`); this.code = code; }

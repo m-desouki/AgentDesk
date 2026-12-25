@@ -1019,7 +1019,7 @@ test('deleting or replacing the key, on the page or in a terminal, ends the runs
     await change(made);
     await made.ended(2);
     const state = await made.service.state();
-    assert.deepEqual([state.isReady, state.runs.map((run) => run.outcome), made.started().length], [false, ['owner', 'owner'], 2], what);
+    assert.deepEqual([state.isReady, state.runs.map((run) => run.outcome), made.started().length], [false, ['key-changed', 'key-changed'], 2], what);
     for (const { pid } of made.tools.calls('claude')) assert.throws(() => process.kill(pid, 0), what);
     made.service.close();
   }
@@ -1282,7 +1282,7 @@ test('the server: after the yes the labelled task runs by itself; the token of l
   const page = async () => (await fetch(`${base}/api/state`)).json();
   const [row] = await waitFor(async () => { const { rows } = (await page()).pipeline; return rows.some(({ credit }) => credit) && rows; }, { what: 'the result among the live work' });
   const { id, at, endedAt, ...facts } = row.credit;
-  assert.deepEqual([row.id, row.state, row.step, Boolean(id && at && endedAt), facts], ['TASK-7', 'wait', 1, true, { spentUsd: 0.06, model: 'sonnet', verdict: 'good', reviewedBy: 'sonnet', outcome: 'done', review: 'waits' }]);
+  assert.deepEqual([row.id, row.state, row.step, Boolean(id && at && endedAt), facts], ['TASK-7', 'wait', 1, true, { spentUsd: 0.06, model: 'sonnet', verdict: 'good', reviewedBy: 'sonnet', basis: 'reported', outcome: 'done', review: 'waits' }]);
   assert.deepEqual((await page()).remaining.rows.map(({ id }) => id), ['TASK-8'], 'said once');
   // the coordinator is done with it: a finished row, and the task, which is still To Do, is open again
   git(project.root, 'worktree', 'remove', '--force', ended.runs[0].worktree);
