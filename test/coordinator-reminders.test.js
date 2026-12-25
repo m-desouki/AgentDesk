@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { PLUGIN_DIR, filterOnlyRoot, git, makeStartedProject: makeProject, projectEnv, readJson, tmpDir } = require('./helpers');
+const { withoutRole, PLUGIN_DIR, filterOnlyRoot, git, makeStartedProject: makeProject, projectEnv, readJson, tmpDir } = require('./helpers');
 const { loadConfig } = require('../plugin/monitor/lib/config');
 
 const { hooks } = readJson(path.join(PLUGIN_DIR, 'hooks', 'hooks.json'));
@@ -27,7 +27,7 @@ const run = (project, command, event, { root = PLUGIN_DIR, env = {} } = {}) => {
   const output = JSON.parse(result.stdout);
   assert.deepEqual(Object.keys(output), ['hookSpecificOutput'], 'a reminder only: nothing is refused');
   assert.deepEqual(Object.keys(output.hookSpecificOutput).sort(), ['additionalContext', 'hookEventName']);
-  return output.hookSpecificOutput.additionalContext;
+  return withoutRole(output.hookSpecificOutput.additionalContext);
 };
 const prompt = (project, event = {}, options) => run(project, PROMPT, { hook_event_name: 'UserPromptSubmit', prompt: 'go on', ...event }, options);
 

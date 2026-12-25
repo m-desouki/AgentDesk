@@ -14,6 +14,10 @@
 //                     Work on the owner's Console credit that stopped by itself, with the reason: each stop once a session (lib/credit-stop.js).
 //                     It also writes the time of the owner's message, never the text (lib/finished-since.js), and when this turn started.
 //                     A prompt that Claude Code sends itself, with the result of a background task, closes that job's row.
+//                     Before all of it, always, the coordinator's five role lines (lib/coordinator-role.js), also before the monitor was started.
+//   PreCompact        prints the same five lines as instructions to the summary, so that the session after a compaction keeps them.
+//   PreToolUse        of Edit, Write or NotebookEdit by the main session (through on-edit.sh): refused, except in the session's Claude
+//                     memory folder and the plan files; the work goes to an agent with a TASK id. Off with "editGuard": false.
 //   Notification      Claude Code went on by itself after the plan's limit was reset: the limit is over (lib/plan-limit.js; Stop says it too)
 //   Stop              blocks the end of the turn, once per thing, when
 //                       - a click is still pending (each request id blocks once, ever); a click younger than
@@ -87,6 +91,7 @@ const { stashSharers, stashText } = require('../monitor/lib/shared-stash');
 const { noteResumed, noteTurnEnd } = require('../monitor/lib/plan-limit');
 const { noteOwnerMessage } = require('../monitor/lib/finished-since');
 const { olderPluginNote } = require('../monitor/lib/server-version');
+const { roleText, compactInstructions, editRefusalOf } = require('../monitor/lib/coordinator-role');
 
 const SERVER_CHECK_MS = 250;
 const MAX_LISTED = 10;
@@ -381,8 +386,8 @@ const onUserPromptSubmit = async (config, event) => {
   try { updateTurn(config, sessionId, { at: new Date().toISOString(), ...(NO_WATCHER_NEEDED.test(command) ? { quiet: true } : {}) }); } catch (error) { logFailure(config, 'UserPromptSubmit', error); }
   // Its own failure must not take the reminders below with it.
   try { noteOwnerMessage(config, event.prompt); } catch (error) { logFailure(config, 'UserPromptSubmit', error); }
-  if (!guardOn(config)) return;
-  const parts = [];
+  const parts = [roleText()];
+  if (!guardOn(config)) { say({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: parts.join('\n\n') } }); return; }
   const pending = pendingRequests(config);
   if (pending.length) parts.push(pendingText(await describePending(config, pending), pending.length));
   const watcher = watcherStatus(config.stateDir);
@@ -399,7 +404,7 @@ const onUserPromptSubmit = async (config, event) => {
     // Its own failure must not take the reminders above with it.
     try { parts.push(...statusTexts(config, event.session_id || 'session')); } catch (error) { logFailure(config, 'UserPromptSubmit', error); }
   }
-  if (parts.length) say({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: parts.join('\n\n') } });
+  say({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: parts.join('\n\n') } });
 };
 
 const onStop = async (config, event) => {
@@ -477,7 +482,16 @@ const onSessionEnd = (config, event) => {
 // Claude Code went on by itself after the plan's limit was reset (lib/plan-limit.js).
 const onNotification = (config, event) => { if (event.notification_type === 'quota_auto_resume_fired') noteResumed(config); };
 
-const HANDLERS = { Notification: onNotification, UserPromptSubmit: onUserPromptSubmit, Stop: onStop, PostToolUse: onPostToolUse, SessionEnd: onSessionEnd };
+// The main session's own edits: refused, with the reason (lib/coordinator-role.js).
+const onPreToolUse = (config, event) => {
+  const refusal = editRefusalOf(config, event);
+  if (refusal) say({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: refusal } });
+};
+
+// What PreCompact prints is added to the instructions of the summary.
+const onPreCompact = () => { process.stdout.write(compactInstructions()); };
+
+const HANDLERS = { PreToolUse: onPreToolUse, PreCompact: onPreCompact, Notification: onNotification, UserPromptSubmit: onUserPromptSubmit, Stop: onStop, PostToolUse: onPostToolUse, SessionEnd: onSessionEnd };
 
 // A refused state file is written once per run, however many steps met it.
 const logFailure = (config, eventName, error) => (isRefused(error) ? sayRefused(error) : writeFailure(config, eventName, error));

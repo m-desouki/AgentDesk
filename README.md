@@ -229,7 +229,7 @@ All the rules are on the [janitor page](docs/JANITOR.md).
 
 ## How it works
 
-**You talk to one Claude Code session, the coordinator. It only coordinates; agents do the work.** It starts an agent for each job, runs the gates, merges, and keeps the page up to date. When it edits project files itself, the plugin reminds it to use an agent. Your `CLAUDE.md` can say otherwise.
+**You talk to one Claude Code session, the coordinator. It only coordinates; agents do the work.** It starts an agent for each job, runs the gates, merges, and keeps the page up to date. The plugin gives it five lines on its role at every prompt and session start, and refuses its own file edits: the work goes to an agent with a TASK id. Its Claude memory folder and plan files stay open; `"editGuard": false` in `.claude/monitor.json` turns the refusal off ([settings](docs/REFERENCE.md)).
 
 <img src="docs/images/how-it-works-en.webp" width="860" alt="You talk to the Claude Code session, the coordinator. It starts agents, which hooks record on the AgentDesk page, and sends updates and cards there. Your clicks go back to the session.">
 

@@ -5,13 +5,13 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const net = require('net');
 const path = require('path');
-const { PLUGIN_DIR, makeStartedProject: makeProject, projectEnv, runScript, startScript, readJson, waitFor, cpuMs } = require('./helpers');
+const { outputWithoutRole, PLUGIN_DIR, makeStartedProject: makeProject, projectEnv, runScript, startScript, readJson, waitFor, cpuMs } = require('./helpers');
 
 const HOOK = path.join(PLUGIN_DIR, 'hooks', 'session-guard.js');
 const fireOne = (project, event, { env = {} } = {}) => {
   const result = runScript(project, HOOK, [], { input: JSON.stringify({ session_id: 's1', cwd: project.root, ...event }), env: { CLAUDE_PROJECT_DIR: project.root, ...env } });
   assert.equal(result.status, 0, 'a hook always exits 0');
-  const output = result.stdout.trim() ? JSON.parse(result.stdout) : null;
+  const output = result.stdout.trim() ? outputWithoutRole(JSON.parse(result.stdout)) : null; // the role lines: test/coordinator-role.test.js
   return { output, stderr: result.stderr };
 };
 // turn: what the turn held before this event (turnOf below), sent as its own events first
