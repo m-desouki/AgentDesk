@@ -178,6 +178,7 @@ From here, work as usual: ask Claude to start agents, and they appear on the pag
 Also on the page:
 
 - Click a task's row for its plan, acceptance criteria, notes and gate result, updated as they change.
+- A task labelled `bug` shows a bug icon on its row, so a bug is told from other work at a glance.
 - Search tasks, decisions and suggestions, archived tasks and closed decisions too.
 - The bulb holds ideas that Claude writes down, with **Do it**, **Later** and **Dismiss**. It needs Backlog.md.
 

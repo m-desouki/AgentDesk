@@ -160,7 +160,7 @@ test('a card that asks for a typed answer is called a question: in the card list
     assert.deepEqual(rows.map((r) => r.tag), [question, decision], language);
     assert.equal(i18n.plural(language, 'remaining.questions', 1).includes(language === 'en' ? 'question' : 'سؤال'), true);
   }
-  assert.match(script, /const kindAr = it\.isQuestion \? tx\('chip\.question'\) : tx\('kind'\)\[it\.kind\] \|\| '';/);
+  assert.match(script, /const kindAr = it\.isQuestion \? tx\('chip\.question'\) : it\.kind === 'task' && hasBugLabel\(it\) \? tx\('bug\.word'\) : tx\('kind'\)\[it\.kind\] \|\| '';/);
   assert.match(script, /laterRow\(u, tx\(u\.isQuestion \? 'chip\.question' : 'chip\.step'\), 't-step', 'undefer_user_action'\)/);
 });
 
@@ -1880,7 +1880,7 @@ for (const language of ['en', 'ar']) {
       tx: (key, vars) => i18n.translate(language, key, vars), esc: String, bdi: String, ownText: String, ico: (name) => `[${name}]`,
       iconTag: (icon, color, label) => `<tag ${icon} ${color} ${label}>`, drawn, setHtml: (id, text) => { drawn[id] = text; }, $: () => ({}), AGENTS_HEAD: [], WIDE_WALL: () => true, RECENT_AGENTS: 8, RECENT_AGENTS_WALL: 30, OPS: {}, 
       num: String, bdiDir: () => '', textDir: () => '', fmtClock: () => '1:00', clock24: () => '', titleOf: () => '', deployNote: String, agentLabel: () => '', gateTitle: String,
-      stIcon: (kind, label) => `<icon ${kind} ${label}>`, barCell: (p, seg) => `<bar ${seg}>`, pctCell: () => '', elapsedCell: () => '', agoC: () => '', ago: () => '',
+      stIcon: (kind, label) => `<icon ${kind} ${label}>`, taskSign: (kind, label) => `<icon ${kind} ${label}>`, bugBefore: () => '', idCell: () => '', barCell: (p, seg) => `<bar ${seg}>`, pctCell: () => '', elapsedCell: () => '', agoC: () => '', ago: () => '',
       agentProgress: (a, phase) => ({ step: phase === 'run' ? a.step : '' }), agentUsual: () => null, stallClass: () => '', stallBadge: () => '', lineDir: () => '', modelDot: () => '', hostDot: () => '', modelBadge: () => '',
       workerProgress: () => '', agentName: () => '', workerTask: () => '', DASH: '', ROLE: {}, ROLE_ICON: {}, ROLE_COLOR: {}, WHO_VERB: {}, workWord: pane.workWord, roleName: () => '', progressSources: new Map(), lastState: null, gates: null,
       clockOf: () => '', document: {}, Date, Object,
