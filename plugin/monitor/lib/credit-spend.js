@@ -39,7 +39,7 @@
 //                            A run that the service cut off (WAITS) is no failure and leaves every count as it was. isFreed: it did nothing, so
 //                            its task may begin anew, also after a restart: the mark that it was tried goes
 //   closeTask(root, task, env)   the task is not to begin again by itself after all
-//   note(root, id, { base, tip, fate, files }, env)   what became known of a run later. Writes only what is new
+//   note(root, id, { base, tip, fate, files, endedBy }, env)   what became known of a run later. Writes only what is new
 //   settleLost(root, env, now, isMine)   the reservations no run is behind any more are counted in full, because nobody knows what those runs
 //                            cost: their server is gone, it is this one and isMine(id) says no, or they are older than a run can be
 //   SpendError               .code: 'off' | 'stopped' | 'tried' | 'cap' | 'ceiling' | 'chain' (it follows no run that it could follow) | 'unusable'
@@ -105,6 +105,7 @@ const isKnown = {
   base: (value) => typeof value === 'string' && COMMIT.test(value),
   tip: (value) => typeof value === 'string' && COMMIT.test(value),
   fate: (value) => FATES.includes(value),
+  endedBy: (value) => STOPS_AT_ONCE.includes(value),
   kind: (value) => KINDS.includes(value),
   round: (value) => Number.isInteger(value) && value >= 0 && value <= MAX_FIXES,
   of: (value) => typeof value === 'string' && value !== '' && value.length <= MAX_TASK_ID,
@@ -247,7 +248,7 @@ const closeTask = (root, task, env = process.env, now = Date.now()) => change(ro
 
 const note = (root, id, facts, env = process.env, now = Date.now()) => {
   const names = Object.keys(facts);
-  if (!names.length || !names.every((name) => ['base', 'tip', 'fate', 'files'].includes(name) && isKnown[name](facts[name]))) throw new TypeError('not a fact of a run');
+  if (!names.length || !names.every((name) => ['base', 'tip', 'fate', 'files', 'endedBy'].includes(name) && isKnown[name](facts[name]))) throw new TypeError('not a fact of a run');
   const isNews = (run) => run.id === id && names.some((name) => run[name] !== facts[name]);
   if (!readCredit(root, env, now).runs.some(isNews)) return;
   change(root, env, now, (record) => (record.runs.some(isNews) ? { ...record, runs: record.runs.map((run) => (run.id === id ? { ...run, ...facts } : run)) } : null));

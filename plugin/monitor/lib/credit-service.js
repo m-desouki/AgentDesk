@@ -239,12 +239,12 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
     const writes = all.filter((run) => run.kind !== 'review');
     const last = writes.findLast((run) => run.outcome !== 'not-started') || writes.at(-1);
     const review = more.findLast(isSaid);
-    const { id, task, model, at, reserveUsd, files } = first;
+    const { id, task, model, at, reserveUsd, files, endedBy } = first;
     const outcome = all.at(-1).outcome === 'tampered' ? 'tampered' : last.outcome;
     const { status } = all.at(-1);
     const reason = notedReason(id, all.at(-1).outcome);
     const basis = all.find((run) => run.basis !== 'reported')?.basis || first.basis;
-    return { id, task: String(task), model, reserveUsd, phase: 'ended', at, outcome, spentUsd: all.reduce((sum, run) => sum + run.spentUsd, 0), basis, endedAt: all.at(-1).endedAt, files, tip: first.tip, ...(status && { status }), ...(reason && { reason }),
+    return { id, task: String(task), model, reserveUsd, phase: 'ended', at, outcome, spentUsd: all.reduce((sum, run) => sum + run.spentUsd, 0), basis, endedAt: all.at(-1).endedAt, files, tip: first.tip, ...(status && { status }), ...(reason && { reason }), ...(endedBy && { endedBy }),
       ...(Object.hasOwn(MODELS, model) && otherModel(writes.flatMap((run) => run.answeredBy || []), model) && { answeredBy: otherModel(writes.flatMap((run) => run.answeredBy || []), model) }),
       ...(review && { verdict: review.verdict, why: review.why, reviewedBy: review.model, round: review.round, findings: notedFindings(id, review) }), ...reviewGap(all) };
   };
@@ -304,7 +304,8 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
     const noted = new Map(record.map((run) => [run.id, run]));
     const shown = [...earlier, ...[...runs.values()].map((run) => run.shown)].reverse().slice(0, SHOWN_RUNS).map((run) => withReview(run, left, noted.get(run.id)));
     const key = await consoleKey.status();
-    const asked = shown.find((run) => run.phase === 'ended' && run.outcome !== 'not-started');
+    // a run that was stopped from outside says nothing of the key
+    const asked = shown.find((run) => run.phase === 'ended' && !['not-started', 'owner', 'server'].includes(run.outcome));
     const refused = key.saved && REFUSED.includes(asked?.outcome) && !(Date.parse(key.since) > Date.parse(asked.at));
     return {
       ...sums, sources: sourcesOffered(isPlanLimitTrusted), shares: SHARES, lastStarts: countOf(await sidesNow(record)), isTurn: !found || found.due > 0 || !found.fit.length,
@@ -363,6 +364,14 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
   // Between two runs on a task there is no process to stop: then the next one does not start.
   const stopRun = (run, reason) => { run.isStopped = true; run.process?.stop(reason); run.wake?.(); };
   const endRuns = () => { for (const run of active()) stopRun(run, 'owner'); };
+  // What stopped the work for every task ends the other runs too. The owner did not stop those: the record says what did.
+  const endOthers = (from, why) => {
+    for (const run of active()) {
+      if (run === from || run.isStopped) continue;
+      run.endedBy = why;
+      stopRun(run, 'owner');
+    }
+  };
 
   const accept = (capUsd, key, since) => {
     const before = spend.readCredit(root, env);
@@ -539,7 +548,7 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
     delete run.keyUsed; // nothing of this run needs it any more, and the list keeps the run
     if (stopped) {
       forget();
-      if (ENDS_ALL.includes(stopped)) endRuns();
+      if (ENDS_ALL.includes(stopped)) endOthers(run, stopped);
       run.stopped = stopped;
     }
     return next;
@@ -561,6 +570,10 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
     run.process = null;
     for (const name of ['step', 'stepModel', 'waits']) delete shown[name];
     Object.assign(shown, { phase: 'ended', endedAt: new Date(now()).toISOString() });
+    if (run.endedBy && shown.outcome === 'owner') {
+      shown.endedBy = run.endedBy;
+      try { spend.note(root, shown.id, { endedBy: run.endedBy }, env); } catch (e) { console.error('credit: why a run was stopped could not be noted', e.code || 'error'); }
+    }
     // It waited and had done nothing: no row and no line, and the task may begin anew once work may start here again.
     if (run.isFreed && !run.isDropped) {
       try { claims.dropTask(stateDir, shown.id); } catch (e) { console.error('credit: the row of a run could not be removed', e.code || 'error'); }

@@ -10,7 +10,7 @@
 //     leaves the list because the task got another status or left the backlog.
 const REVIEW_STEP = 1;
 const LOCAL_STEPS = 3;
-const SAID = ['id', 'at', 'endedAt', 'outcome', 'review', 'answeredBy', 'verdict', 'reviewedBy', 'notReviewed', 'isFixUnreviewed'];
+const SAID = ['id', 'at', 'endedAt', 'outcome', 'review', 'answeredBy', 'verdict', 'reviewedBy', 'notReviewed', 'isFixUnreviewed', 'basis', 'status', 'endedBy'];
 const viewOf = (run) => ({ ...Object.fromEntries(SAID.filter((name) => run[name]).map((name) => [name, run[name]])), model: run.model || '', spentUsd: Number.isFinite(run.spentUsd) ? run.spentUsd : null });
 const emptyRow = (task, run) => ({
   id: run.task, title: String(task.title || run.title || ''), status: task.status || '', step: 0, state: 'wait', lane: '', gate: '', local: true, agent: null, lastNote: '', since: '',
