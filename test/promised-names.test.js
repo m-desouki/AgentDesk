@@ -22,7 +22,7 @@ const missingFrom = (have, promised) => promised.filter((name) => !have.includes
 
 const CONFIG_KEYS = words(`name title port language root repo backlogDir worktreesDir mainBranch stateDir archiveDir openInBrowser notifications
   remoteHosts protectedPorts permanentWorktrees pricing pages.map net.enabled usage.enabled usage.pricesFile requests.staleAfterHours
-  deploy.backupPattern dispatchReminder.enabled coordinatorReminders.enabled ownerSteps.enabled ownerSteps.verbs ownerSteps.skipVerbs closingCheck.enabled closingCheck.verbs closingCheck.skipVerbs
+  deploy.backupPattern dispatchReminder.enabled coordinatorReminders.enabled editGuard.enabled ownerSteps.enabled ownerSteps.verbs ownerSteps.skipVerbs closingCheck.enabled closingCheck.verbs closingCheck.skipVerbs
   scheduler.mode scheduler.maxHeavy scheduler.loadStart
   gate.testDir gate.testNames gate.timeoutSeconds gate.streamEvents gate.jobCommands gate.killGuard gate.checkoutGuard
   gate.lanes.fast.command gate.lanes.full.command gate.lanes.full.usualSeconds gate.lanes.full.explain gate.lanes.full.requiresScript gate.lanes.full.planCommand
