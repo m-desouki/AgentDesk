@@ -230,7 +230,7 @@ const laterText = (line) => `Your message leaves work for later ("${quotable(lin
 // Said once under whatever blocked: the owner has already read the answer.
 const NO_REPEAT = 'Do not repeat your whole answer after this: one line is enough.';
 
-const dispatchText = (file) => `You edited a project file yourself (${shownPath(file)}). In a project with an AgentDesk monitor the main session coordinates: give code, tests, docs, investigations, mockups, evaluations, comparisons and small pictures to a subagent whose description starts with TASK-n. Only subagents are recorded, so while you do the work the monitor looks idle. Nothing was blocked because the edit border is off in this project; if the owner wants this done here, go on.`;
+const dispatchText = (file) => `You edited a project file yourself (${shownPath(file)}). In a project with an AgentDesk monitor the main session coordinates: give code, tests, docs, investigations, mockups, evaluations, comparisons and small pictures to a subagent whose description starts with TASK-n. Only subagents are recorded, so while you do the work the monitor looks idle. Nothing was blocked here (the edit border is off, or this session is not the coordinator); if the owner wants this done here, go on.`;
 
 // ---- loop guard: what was already said -----------------------------------------------------------------------------------
 const nudgesFile = (config) => path.join(config.stateDir, 'hook-nudges.json');

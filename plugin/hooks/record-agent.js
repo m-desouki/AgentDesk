@@ -767,7 +767,7 @@ const sessionContext = (config, serverUp, oldServer = '', left = '', withRole = 
   ...(isTakeoverPending(config) ? [TAKEOVER_NOTE] : []),
   `The AgentDesk command is \`${cliCommand('<command>')}\`, run from ${config.bound ? 'any folder in this session' : 'the project'}; there is no \`agentdesk\` on the PATH, so \`agentdesk <command>\` in this project's notes means that one.`,
   'How to coordinate work with the monitor is in the agentdesk:coordinator skill; /agentdesk:start starts the monitor and follows it. The project\'s CLAUDE.md wins over both, except on what needs the owner\'s typed words.',
-].join('\n');
+].join(' ');
 
 // Where an event is recorded. An agent or a launch this session started before it was bound to another monitor, or before that was undone,
 // has its row on the monitor of that time: its end must close that row, not make a second one here.
@@ -796,10 +796,10 @@ const trailMonitor = (config, event, options) => [config, ...otherMonitors(confi
 const isAgentTool = (event) => AGENT_TOOLS.includes(event.tool_name);
 
 // A launch by the coordinator session with no TASK id in its description, or no model: said, never refused (the skill, "Agents" and
-// "Models"). Off with "coordinatorReminders": false.
+// "Models"). Off with "coordinatorReminders": false. Not in auto mode, where the hook leaves its answer to a launch empty (see withRowKey).
 const launchNote = (config, event) => {
   const input = event.tool_input;
-  if (event.agent_id || !input || typeof input !== 'object' || !config.coordinatorReminders.enabled || !isCoordinatorSession(config, event)) return '';
+  if (event.agent_id || event.permission_mode === 'auto' || !input || typeof input !== 'object' || !config.coordinatorReminders.enabled || !isCoordinatorSession(config, event)) return '';
   const notes = [];
   if (!refIn(input.description)) notes.push('AgentDesk: this launch names no TASK id, so its row is linked to no task. Start the description with the id, or create the task first.');
   if (String(input.subagent_type || '') !== FORK_TYPE && !input.model) notes.push('AgentDesk: this launch passes no model. Pass `model` on every launch, chosen by the kind of task (the coordinator skill, "Models").');
