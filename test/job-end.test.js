@@ -13,10 +13,10 @@ const { shellIn, lookAtShells, elapsedMs } = require(path.join(MONITOR_DIR, 'lib
 const { stallOf, isPresumedGone } = require(path.join(MONITOR_DIR, 'lib', 'agent-stall'));
 const { closeEndedAgents } = require(path.join(MONITOR_DIR, 'lib', 'ended-agents'));
 const { pidSpace } = require(path.join(MONITOR_DIR, 'lib', 'file-lock'));
-const { listWithAge } = require(path.join(MONITOR_DIR, 'lib', 'platform'));
+const { processListRefused } = require(path.join(MONITOR_DIR, 'lib', 'platform'));
 
 // A command sandbox may refuse `ps`, and without it no job is ever seen to end: those tests cannot say anything there.
-const NEEDS_PS = { skip: listWithAge() === null && '`ps` is refused here (a command sandbox?): run outside it' };
+const NEEDS_PS = { skip: processListRefused() && '`ps` is refused here (a command sandbox?): run outside it' };
 const MIN = 60 * 1000;
 const AGENT = { id: 'abc123def456' };
 const OTHER = { id: 'fff123def456' };
