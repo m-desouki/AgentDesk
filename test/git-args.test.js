@@ -80,6 +80,13 @@ const LOOKED_AT = {
     "'merge', '-q', '--no-ff', '--no-edit', '-m', message, tip",
     "'merge', '-q', '--ff-only', commit",
   ],
+  // branch names checked with lib/branch-name.js only after refs/heads/ or in a message after its -m; commits from rev-parse; paths made here
+  'monitor/lib/merge-batch.js': [
+    "'merge', '-q', '--no-ff', '--no-edit', '-m', message, tip",
+    "'reset', '-q', '--hard', before",
+    "'worktree', 'add', '-q', '--lock', '--reason', reason, '--detach', '--', dir, commit",
+    "'merge', '-q', '--ff-only', commit",
+  ],
   'monitor/lib/scheduler/service.js': [
     "'merge-base', deps.mainBranch, 'HEAD'",
     "'diff', '--name-only', base",
