@@ -11,6 +11,7 @@ const models = require('../plugin/monitor/lib/credit-models');
 const review = require('../plugin/monitor/lib/credit-review');
 const spend = require('../plugin/monitor/lib/credit-spend');
 const runner = require('../plugin/monitor/lib/credit-run');
+const { prefixOf } = require('../plugin/monitor/lib/credit-leftovers');
 const { creditRows } = require('../plugin/monitor/lib/credit-rows');
 const { creditFacts } = require('../plugin/monitor/lib/scheduler/service');
 
@@ -588,9 +589,10 @@ test('a server that stops in the middle of a run takes the run\'s temporary fold
   const { TMPDIR } = process.env; const tmp = tmpDir(); process.env.TMPDIR = tmp;
   const folders = () => fs.readdirSync(tmp).filter((name) => name.startsWith('agentdesk-credit-'));
   try {
-    const { service, tools } = await newOn(t, { plan: 'deaf', tasks: ['TASK-1'] });
+    const { service, tools, project } = await newOn(t, { plan: 'deaf', tasks: ['TASK-1'] });
     await waitFor(async () => (await service.state()).runs.some((run) => run.answers > 0), { what: 'a run at work' });
     assert.deepEqual([folders().length, callsOf(tools).length], [1, 1]);
+    assert.ok(folders()[0].startsWith(prefixOf(project.stateDir)), 'named for the server\'s state folder');
     fs.writeFileSync(path.join(tmp, folders()[0], 'config', '.claude.json'), '{}');
     service.close();
     assert.deepEqual(folders(), [], 'at once: the server calls this while it exits, and nothing runs after that');
