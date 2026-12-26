@@ -130,3 +130,24 @@ test('asked: the idle reminder does not say the same task again', () => {
   const project = check({}, true);
   assert.ok(readJson(path.join(project.stateDir, 'hook-nudges.json')).statuses['idle:TASK-12']);
 });
+
+test('the agent continued on another task: the hand-back asked about is not asked about again', () => {
+  const project = check({}, true);
+  writeTask(project.root, 'TASK-13', 'In Progress');
+  // as hooks/record-agent.js startOther leaves them: the finished row loses the agent's id, the new run has it
+  const { agentId, ...ended } = readJson(path.join(project.stateDir, 'agents.json'))['exec-1'];
+  withAgents(project, { ...ended, continuedAs: 'exec-2' }, row('TASK-13', { id: 'exec-2', agentId, resumes: 1, startedAt: ago(4 * MINUTE), endedAt: ago(2 * MINUTE) }));
+  const said = stop(project);
+  assert.match(said, /TASK-13/);
+  assert.doesNotMatch(said, /TASK-12/);
+  assert.equal(stop(project), '');
+});
+
+test('silent while a background shell of the session runs, recorded or not; the button watcher does not count', () => {
+  const shell = (command) => ({ id: 'b1', type: 'shell', status: 'running', description: 'x', command });
+  const project = check({ event: { background_tasks: [shell('gh run watch 123 --exit-status')] } });
+  assert.match(stop(project), ASKED, 'asked once the shell is over');
+  check({ event: { background_tasks: [shell('node "/p/plugin/cli/agentdesk.js" watch --once')] } }, true);
+  check({ event: { background_tasks: [shell('node "/p/plugin/cli/agentdesk.js" watch --once'), shell('sleep 600')] } });
+  check({ event: { background_tasks: [{ ...shell('sleep 1'), status: 'completed' }] } }, true);
+});

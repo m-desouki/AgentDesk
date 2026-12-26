@@ -116,6 +116,7 @@ const newerInWorktree = (config, task) => {
 // The hand-backs that may be asked about: for each task the newest run on it, when that is a builder of this session which ended
 // done, and whose result the coordinator has had: the turn began after it, or the launch's own call returned it (`returned`).
 // A review, research or plan leaves the status as it was. Nothing while any agent or job of the session works.
+// The key is the run's start: the agent's id moves to a new row when it is continued on another task, and a late stop moves endedAt.
 const handbacksOf = (rows, sessionId, turnAt, now) => {
   if (!turnAt || rows.some((row) => row.status === 'working' && row.session === sessionId)) return [];
   const newest = new Map();
@@ -127,7 +128,7 @@ const handbacksOf = (rows, sessionId, turnAt, now) => {
     const endedAt = Date.parse(row.endedAt || '') || 0;
     return row.status === 'done' && row.recordedBy === 'hook' && row.session === sessionId && (row.role || 'executor') === 'executor'
       && endedAt && now - endedAt < IDLE_MS && (row.returned || endedAt < turnAt);
-  }).map(([id, row]) => ({ id, key: `${row.agentId}:${row.resumes || 0}:${id}`, endedAt: Date.parse(row.endedAt) }));
+  }).map(([id, row]) => ({ id, key: `${row.startedAt}:${id}`, endedAt: Date.parse(row.endedAt) }));
 };
 
 // [{ id, status, key }]: the handed-back tasks whose status nothing explains. asked: the keys already asked about.

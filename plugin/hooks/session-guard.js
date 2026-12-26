@@ -188,6 +188,10 @@ const statusTexts = (config, sessionId) => {
   return [...(behind.length ? [behindText(behind)] : []), ...(idle.length ? [idleText(idle)] : [])];
 };
 
+// A background shell the session still waits on (`gh run watch`), recorded as a job or not. The button watcher always runs: not one.
+const BUTTON_WATCHER = /agentdesk(?:\.js)?["']?\s+watch(?![\w-])|watch-buttons\.js/;
+const stillWaits = (event) => (runningTasks(event) || []).some((task) => !BUTTON_WATCHER.test(String(task.command || '')));
+
 // The question after hand-backs (lib/status-reminder.js): each hand-back once. A task asked about here is not said again as idle.
 const handbackAsk = (config, sessionId, turnAt) => {
   const stale = staleHandbacks(config, sessionId, { turnAt: Date.parse(turnAt || '') || 0, asked: readStateJsonOr(nudgesFile(config), {}).handbacks });
@@ -391,7 +395,7 @@ const onStop = async (config, event) => {
   if (config.ownerSteps.enabled) wanted.asks = asks.filter((ask) => ![...unanswered, step].some((line) => line.includes(ask.text)) && !askCovered(dirs, ask, { ...about, notOwn }));
   let stale = '';
   // Its own failure must not take the reminders below with it.
-  try { if (config.coordinatorReminders.enabled && !turn.quiet) stale = handbackAsk(config, sessionId, turn.at); } catch (error) { logFailure(config, 'Stop', error); }
+  try { if (config.coordinatorReminders.enabled && !turn.quiet && !stillWaits(event)) stale = handbackAsk(config, sessionId, turn.at); } catch (error) { logFailure(config, 'Stop', error); }
   if (!stale && !wanted.requests.length && !wanted.watcher && !wanted.questions.length && !wanted.step && !wanted.asks.length && !wanted.later) return;
   const given = takeNudges(config, event.session_id || 'session', wanted);
   const reasons = [];
