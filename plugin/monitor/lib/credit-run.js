@@ -3,7 +3,8 @@
 //
 // INTERFACE
 //   startRun({ claude (its real path, from lib/find-claude.js), key, model (a name in lib/credit-models.js, which also has its turns, minutes and
-//              effort), capUsd, prompt, repo, worktreesDir, base, task, id, extraEnv, onEvent, kind, tree }) ->
+//              effort), capUsd, prompt, repo, worktreesDir, base, task, id, extraEnv, onEvent, kind, tree, stateDir }) ->
+//     stateDir  the server's state folder: the run's throwaway folder is named for it, so only that server removes it later
 //     { pid (undefined until it started), worktree, branch, base, tree, stop(reason), kill(), leave(), done: Promise<result> }     throws RunError
 //     'no-worktree' or 'not-clean' before anything is spent
 //     kind     'build' (a new worktree), 'fix' or 'review': these two go on in the `tree` of a run before, which must stand at its last commit
@@ -57,7 +58,7 @@ const { MODELS, MAX_OUTPUT, costOf, worstAnswer, reserveFor } = require('./credi
 const { SCHEMA } = require('./credit-review');
 const { redact } = require('./redact');
 const { openKeyChannel } = require('./key-channel');
-const { PREFIX, STAND_INS, standIn } = require('./credit-leftovers');
+const { prefixOf, STAND_INS, standIn } = require('./credit-leftovers');
 const { WAITS, serviceEnd, mayHideAnswer, reasonOf } = require('./credit-wait');
 
 const TOOLS = ['Read', 'Edit', 'Write', 'Glob', 'Grep'];
@@ -98,8 +99,8 @@ const childEnv = (scratch, extra = {}, minutes = 60) => ({
   CLAUDE_CODE_API_KEY_HELPER_TTL_MS: String(2 * minutes * 60000), // longer than a run: it asks for the key once
   ...extra,
 });
-const makeScratch = () => {
-  const scratch = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), PREFIX));
+const makeScratch = (stateDir) => {
+  const scratch = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), prefixOf(stateDir)));
   for (const name of ['bin', 'home', 'config', 'tmp']) fs.mkdirSync(path.join(scratch, name), { mode: 0o700 });
   // claude looks for a saved sign-in by these names. With a home of its own it must find none, and open no window of the system
   for (const [name, code] of STAND_INS) fs.writeFileSync(path.join(scratch, 'bin', name), standIn(code), { mode: 0o700 });
@@ -271,7 +272,7 @@ const startWatcher = (seconds) => {
   });
 };
 
-const startRun = ({ claude, key, model, capUsd, prompt, repo, worktreesDir, base, task, id, extraEnv, onEvent = () => {}, kind = 'build', tree: before = null }) => {
+const startRun = ({ claude, key, model, capUsd, prompt, repo, worktreesDir, base, task, id, extraEnv, onEvent = () => {}, kind = 'build', tree: before = null, stateDir }) => {
   if (before && !isAtTip(before)) throw new RunError('not-clean');
   const isReview = kind === 'review';
   const { minutes } = MODELS[model];
@@ -280,7 +281,7 @@ const startRun = ({ claude, key, model, capUsd, prompt, repo, worktreesDir, base
   let scratch = '';
   let watcher;
   try {
-    scratch = makeScratch();
+    scratch = makeScratch(stateDir);
     watcher = startWatcher(minutes * 60 + WATCH_EXTRA_S);
   } catch (e) { // a worktree that stays locked is never cleaned
     removeScratch(scratch);
