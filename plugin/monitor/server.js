@@ -2177,7 +2177,7 @@ const readTaskDetails = async (id) => {
     ...(updated ? { updated_date: updated } : {}),
     archived, description, plan, finalSummary, notes, ...lists,
     check: check && {
-      result: check.result || '', commit: check.commit || '', exitCode: check.exitCode ?? null, finishedAt: check.finishedAt || '',
+      result: check.result || '', ...(check.interrupted ? { interrupted: true } : {}), commit: check.commit || '', exitCode: check.exitCode ?? null, finishedAt: check.finishedAt || '',
       ...['passed', 'failed', 'skipped', 'total'].reduce((o, k) => (typeof check[k] === 'number' ? { ...o, [k]: check[k] } : o), {}),
       log: typeof check.log === 'string' && path.resolve(check.log).startsWith(STATE_DIR + path.sep) ? check.log : '',
     },
