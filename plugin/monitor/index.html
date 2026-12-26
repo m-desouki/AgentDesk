@@ -631,16 +631,15 @@
   .hc .v { font-variant-numeric: tabular-nums; }
   .hc .v .num, .hc .v .en { font-size: 15px; font-weight: 600; color: var(--text); }
   .hc .v .gid { display: inline-flex; gap: 5px; align-items: center; }
-  /* One scale for the cards at every width: Arabic words 13px (the page's task titles), values 15px, percentages 12px.
-     The gate's id and the usage figures are the two long values of the row: 12px in the page's own face (the mono one is wider and looks
-     heavier), so they do not outweigh the short counts. */
-  .hc[data-jump="tests-sec"] .v .num, .hc[data-jump="usage-sec"] .v .num { font-family: var(--font); font-size: 12px; }
+  /* One scale for the cards at every width: Arabic words 13px (the page's task titles), numbers and percentages 12px.
+     Every card's number is 12px in the page's own face (the mono one is wider and looks heavier), so no card outweighs another. */
+  .hc[data-jump="now-sec"] .v .num, .hc[data-jump="tests-sec"] .v .num, .hc[data-jump="health"] .v .num, .hc[data-jump="usage-sec"] .v .num { font-family: var(--font); font-size: 12px; }
   /* "≈ 44 min" and "≈31%" read in the page's direction, the sign first */
   .ox-pct.num { direction: inherit; }
   .hc .v .num.warn { color: var(--amber); } .hc .v .num.bad { color: var(--red); } .hc .v .num.m, .hc .v .m { color: var(--muted); font-weight: 400; font-size: 13px; }
   .hc .v .pct { color: var(--muted); font-family: var(--mono); font-size: 12px; font-weight: 400; direction: ltr; unicode-bidi: isolate; }
   .hc .v .short { display: none; }
-  .hc .v .dv, .hc .v .num.dv { font-size: 15px; font-weight: 600; line-height: 24px; } .hc .v .dv svg { width: 16px; height: 16px; } .hc .v .dv.ok { color: var(--green); } .hc .v .dv.wait, .hc .v .num.dv.wait { color: var(--amber); }
+  .hc .v .dv { font-size: 15px; font-weight: 600; line-height: 24px; } .hc .v .num.dv { font-family: var(--font); font-size: 12px; font-weight: 600; line-height: 24px; } .hc .v .dv svg { width: 16px; height: 16px; } .hc .v .dv.ok { color: var(--green); } .hc .v .dv.wait, .hc .v .num.dv.wait { color: var(--amber); }
   .hc .v .dv.spin { display: inline-grid; animation: dvspin 1.2s linear infinite; } @keyframes dvspin { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) { .hc .v .dv.spin { animation: none; } }
   .ox-meter { position: relative; display: block; flex: 1; min-width: 24px; height: 4px; border-radius: 2px; background: var(--line-2); }
