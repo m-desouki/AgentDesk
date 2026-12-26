@@ -104,6 +104,7 @@
   .nhint { display: none; flex: 1 1 100%; margin-top: -2px; color: var(--muted); font-size: 11.5px; }
   .notebar.has-text + .nhint { display: block; }
   /* The last note sent alone and the coordinator's answer to it, between the options and the note field. New: blue until it is read. */
+  .row.with-coord .title { color: var(--muted); }
   .qa { flex: 1 1 100%; min-width: 0; display: grid; gap: 5px; margin-top: 2px; }
   #drawer-qa .qa { margin-top: 14px; }
   .qa-closed { color: var(--text); font-size: 12.5px; font-weight: 600; line-height: 1.55; }
@@ -1648,7 +1649,7 @@ const withWishes = (work, wishes) => {
 };
 const agentLimit = (work) => (work.parallel ? work.agents : 1);
 // The numbers the server takes, and the one a step up (1) or down (-1); the same number at either end.
-const AGENT_NUMBERS = [2, 3, 4, 5, 6, 7, 8];
+const AGENT_NUMBERS = [2, 3, 4, 5, 6, 7, 8, 9, 10];
 const AT_ONCE_NUMBERS = [1, 2, 3, 4, 5];
 const stepIn = (numbers, value, by) => (by > 0 ? numbers.find((n) => n > value) : numbers.findLast((n) => n < value)) ?? value;
 // Work on Console credit (lib/credit-service.js). What the gear's row says of it, the most urgent first; '' = nothing is known yet.
@@ -3180,6 +3181,7 @@ const renderState = (s) => {
   const allOpenDecisions = s.decisions.filter((d) => d.open !== false); // the server decides what is closed (decision.open)
   const { waiting: openDecisions, inProgress: decisionsInProgress } = splitWaiting(allOpenDecisions.filter((d) => !d.deferred), requestsByTarget, freshness);
   const deferredDecisions = allOpenDecisions.filter((d) => d.deferred);
+  const askingDecisions = openDecisions.filter((d) => !d.withCoordinator); // the rest wait on the coordinator: shown muted, never counted
   const allUserActions = s.userActions || [];
   const { waiting: userActions, inProgress: userActionsInProgress } = splitWaiting(allUserActions.filter((u) => !u.deferred), requestsByTarget, freshness);
   const deferredUserActions = allUserActions.filter((u) => u.deferred);
@@ -3270,8 +3272,8 @@ const renderState = (s) => {
     <div class="grow"><div class="title">${tx('triage.title', { id: `<span class="en">${esc(t.id)}</span>`, title: ownText(t.title) })}</div><div class="sub">${tx('triage.sub')} · ${agoI(t.updated_date || t.created_date)}${openStart(t.id) ? '' : t.deferred ? ` · ${tx('deferred.f')}` : reqStatus(t.id)}</div>${openStart(t.id) ? waitLine(openStart(t.id)) : ''}</div>
     ${openStart(t.id) ? '' : t.deferred ? actButton(tx('btn.restore'), 'undefer_task', t.id) : actButton(tx('btn.start'), 'start_task', t.id, null, 'ok') + actButton(tx('btn.defer'), 'defer_task', t.id) + actButton(tx('btn.cancel'), 'cancel_task', t.id, null, 'no')}
   </div>`;
-  const decisionRow = (d) => `<div class="row" data-item="${esc(d.id)}" tabindex="0" data-key="${esc('inbox:decision:' + d.id)}">
-    <span class="dot" style="background:var(--red)"></span>
+  const decisionRow = (d) => `<div class="row${d.withCoordinator ? ' with-coord' : ''}" data-item="${esc(d.id)}" tabindex="0" data-key="${esc('inbox:decision:' + d.id)}">${d.withCoordinator ? `<span class="rtag">${tx('decision.withCoordinator')}</span>` : ''}
+    <span class="dot"${d.withCoordinator ? '' : ' style="background:var(--red)"'}></span>
     <div class="grow"><div class="title">${ownText(d.title)}</div><div class="sub"><span class="en">${esc(d.id)}</span> · ${agoI(d.date || d.created_date)}${d.options?.length ? ` · <button type="button" class="more-link" data-open-item>${tx('decision.more')}</button>` : ''}${d.deferred ? ` · ${tx('deferred.m')}` : reqStatus(d.id)}</div></div>
     ${d.deferred ? actButton(tx('btn.restore'), 'undefer_decision', d.id) : (d.options || []).length >= 2 ? `<div class="opts" role="group" aria-label="${tx('decision.optionsAria')}">${decisionButtons(d.id, d.options, d.combinable)}${actButton(tx('btn.defer'), 'defer_decision', d.id)}</div>` : decisionButtons(d.id, d.options, d.combinable) + actButton(tx('btn.defer'), 'defer_decision', d.id)}
     ${answerBlock(d.id)}${d.deferred ? '' : noteBox(d.id)}
@@ -3296,9 +3298,9 @@ const renderState = (s) => {
       ${answerLine(u.id)}${u.isQuestion ? questionBox(u) : ''}</div>
     <div class="acts">${u.isQuestion ? '' : actButton(tx('btn.done'), 'user_done', u.id, null, 'ok')}${stepButtons(u)}${actButton(tx('btn.defer'), 'defer_user_action', u.id)}</div>
   </div>`;
-  const inbox = [...answeredRows, ...toTriage.map(triageRow), ...openDecisions.filter((d) => !isAnswered(d)).map(decisionRow), ...questions.map(userRow)];
+  const inbox = [...answeredRows, ...toTriage.map(triageRow), ...askingDecisions.filter((d) => !isAnswered(d)).map(decisionRow), ...questions.map(userRow), ...openDecisions.filter((d) => d.withCoordinator && !isAnswered(d)).map(decisionRow)];
   const waitingCard = (kind) => (card) => ({ id: card.id, title: String(card.title || card.id), kind, at: card.date || card.created_date || card.createdAt || card.updated_date || '' });
-  waitingNow = [...toTriage.map(waitingCard('task')), ...openDecisions.map(waitingCard('decision')), ...userActions.map(waitingCard('step'))];
+  waitingNow = [...toTriage.map(waitingCard('task')), ...askingDecisions.map(waitingCard('decision')), ...userActions.map(waitingCard('step'))];
   if (notifyAllowed !== (s.notifications !== false)) { notifyAllowed = s.notifications !== false; renderBrowserSettings(); }
 
   // Manual steps: compact rows (title + one-line detail; click for the full text), grouped by a shared «Prefix:».
@@ -3368,7 +3370,7 @@ const renderState = (s) => {
   for (const [zone, draw] of [['machine', () => renderMachine(s.machine)], ['feed', () => renderFeed(s.feed || [])], ['now', () => renderNow(s)]]) {
     try { draw(); } catch (error) { console.error(`monitor: drawing "${zone}" failed`, error); }
   }
-  renderLayout(s, { decisions: toTriage.length + openDecisions.length + questions.length, steps: steps.length });
+  renderLayout(s, { decisions: toTriage.length + askingDecisions.length + questions.length, steps: steps.length });
 
   // Full text on hover wherever the two-line clamp cuts a secondary line (titles wrap and are never cut).
   document.querySelectorAll('.sub').forEach((el) => { if (!el.closest('#waitbox, #all-tasks, #tests')) el.title = el.textContent.trim(); });
@@ -5122,6 +5124,7 @@ const schedHold = (hold) => {
     case 'owner': return tx('sched.hold.owner');
     case 'deferred': return tx('sched.hold.deferred');
     case 'answered': return tx('sched.hold.answered');
+    case 'coordinator': return tx('sched.hold.coordinator');
     case 'credit': return tx('sched.hold.credit');
     default: return tx('sched.hold.noGatePassed');
   }
