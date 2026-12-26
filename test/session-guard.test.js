@@ -6,6 +6,7 @@ const fs = require('fs');
 const net = require('net');
 const path = require('path');
 const { outputWithoutRole, PLUGIN_DIR, makeStartedProject: makeProject, projectEnv, runScript, startScript, readJson, waitFor, cpuMs } = require('./helpers');
+const { cliCommand } = require('../plugin/monitor/lib/cli-command');
 
 const HOOK = path.join(PLUGIN_DIR, 'hooks', 'session-guard.js');
 const fireOne = (project, event, { env = {} } = {}) => {
@@ -918,6 +919,15 @@ test('work left for later must name its task or draft', () => {
   for (const line of ['The next step is the weekly report (TASK-4).', 'The next step is ABC-12.', 'The next step is the report, see #12.', 'الخطوة الجاية هي التقرير، وهي DRAFT-2.', 'The gate closes what is left running.', 'The row shows the suggested next step.']) assert.equal(stopWith(stepProject(), `Merged.\n${line}`), null, line);
 });
 
+test('work left for later: without a cap the reminder names the backlog command, with one the command of the plugin, by its path', () => {
+  const said = (config) => stopWith(stepProject(config), 'Merged.\nThe next step is the weekly report.').reason;
+  const capped = cliCommand('task new "title" -d "description"');
+  assert.match(said(), /record it now \(backlog task create, or/);
+  assert.doesNotMatch(said(), /task new/);
+  assert.ok(said({ taskCap: { open: 3 } }).includes(`record it now (${capped}, or`));
+  assert.doesNotMatch(said({ taskCap: { open: 3 } }), /backlog task create/);
+});
+
 test('a sentence that says nothing is left, or how the code behaves, leaves nothing for later', () => {
   const quiet = [
     'All tests pass. Next steps are optional.', 'What is left to do is nothing.', 'We postponed nothing.', 'The item is left in the queue for later processing by the worker.',
@@ -1263,4 +1273,143 @@ test('a review that waits for the owner, and an answer named first, ask for a ca
     'موافقتك على الرفع مش مطلوبة', 'موافقتك على الرفع لم تعد مطلوبة', 'موافقتك غير مطلوبة', 'لو موافقتك مطلوبة هيظهر كارت', 'موافقتك مطلوبة لكل رفع', 'your approval is pending no longer', 'your approval is required no more.', 'The card says: your approval is required.', 'الكارت بيقول: موافقتك مطلوبة.', 'الصفحة بتعرض: TASK-7 جاهزة وموافقتك مطلوبة', 'مراجعتك وصلت', 'المراجعة مطلوبة']) assert.deepEqual(waits(line), [], line);
   const slow = ['your approval ', 'موافقتك على ', 'موافقتك على ا ا ا ', ', your review is '].map((words) => cpuMs(() => ownerAsksOf(words.repeat(5000))));
   assert.ok(Math.max(...slow) < 1000, 'no pattern gets slow on a long line');
+});
+
+test('(TASK-460) one line read as a question and as an ask is one thing: the one new card covers it', () => {
+  for (const line of ['- Do you want me to delete the old logs?', 'Should I deploy now? I am waiting for your approval.']) {
+    const project = stepProject();
+    writeActions(project, { one: { id: 'one', title: 'Release step', status: 'open', createdAt: minutesAgo(0) } });
+    assert.equal(stopWith(project, line), null, line);
+  }
+});
+
+test('(TASK-460) a card made by another session or by an agent in the same turn does not count against the one own card', () => {
+  const made = (project, id, extra) => fire(project, { hook_event_name: 'PostToolUse', tool_name: 'mcp__plugin_agentdesk_monitor__monitor_user_action_open', tool_input: { id }, tool_response: {}, ...extra });
+  for (const other of [{ session_id: 's2' }, { agent_id: 'a1' }]) {
+    const project = stepProject();
+    writeActions(project, {
+      one: { id: 'one', title: 'Release step', status: 'open', createdAt: minutesAgo(0) },
+      two: { id: 'two', title: 'Move the server to another port', status: 'open', createdAt: minutesAgo(0) },
+    });
+    made(project, 'one');
+    made(project, 'two', other);
+    assert.equal(stopWith(project, 'Which colour do you want for the header?'), null, JSON.stringify(other));
+  }
+  const both = stepProject();
+  writeActions(both, {
+    one: { id: 'one', title: 'Release step', status: 'open', createdAt: minutesAgo(0) },
+    two: { id: 'two', title: 'Move the server to another port', status: 'open', createdAt: minutesAgo(0) },
+  });
+  made(both, 'one');
+  made(both, 'two');
+  assert.equal(stopWith(both, 'Which colour do you want for the header?')?.decision, 'block', 'two own cards');
+});
+
+test('(TASK-460) a decision made by an agent is read from the tool answer', () => {
+  const project = stepProject({});
+  const dir = path.join(project.root, 'backlog', 'decisions');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'decision-8 - Port.md'), `---\nid: decision-8\ntitle: Move the server to another port\ndate: '${new Date().toISOString().slice(0, 16).replace('T', ' ')}'\nstatus: proposed\n---\n`);
+  writeActions(project, { one: { id: 'one', title: 'Release step', status: 'open', createdAt: minutesAgo(0) } });
+  fire(project, { hook_event_name: 'PostToolUse', tool_name: 'mcp__plugin_agentdesk_monitor__monitor_decision_create', tool_input: { title: 'Move the server to another port' }, tool_response: [{ type: 'text', text: 'card: decision decision-8 created with its explanation' }], agent_id: 'a1' });
+  assert.equal(stopWith(project, 'Which colour do you want for the header?'), null);
+});
+
+test('(TASK-460) the message asks one thing and the wrap-up box another: each needs its card', () => {
+  const turn = () => turnOf(toolUse('mcp__ccd_turn__wrap_up', { recap: 'r', ask: 'Publish the release notes' }), text('Which colour do you want for the header?'));
+  const colour = { id: 'colour', title: 'Which colour do you want for the header?', status: 'open', createdAt: minutesAgo(0) };
+  const one = stepProject();
+  writeActions(one, { colour });
+  const said = fire(one, { hook_event_name: 'Stop', turn: turn() }).output;
+  assert.equal(said?.decision, 'block');
+  assert.match(said.reason, /wrap-up ask: Publish the release notes/);
+  assert.doesNotMatch(said.reason, /asks the owner a question \("Which colour/);
+  const none = fire(stepProject(), { hook_event_name: 'Stop', turn: turn() }).output;
+  assert.match(none.reason, /Which colour do you want for the header\?/);
+  assert.match(none.reason, /wrap-up ask: Publish the release notes/);
+  const two = stepProject();
+  writeActions(two, { colour, notes: { id: 'notes', title: 'Publish the release notes', status: 'open', createdAt: minutesAgo(0) } });
+  assert.equal(fire(two, { hook_event_name: 'Stop', turn: turn() }).output, null);
+});
+
+test('(TASK-460) a failure of the agent-result reminder is logged and costs no other reminder', () => {
+  const project = stepProject();
+  writeRequests(project, [click('abcd1234')]);
+  const preload = path.join(project.root, 'fail-handback.js');
+  const notes = JSON.stringify(path.join(PLUGIN_DIR, 'monitor', 'lib', 'task-notes'));
+  fs.writeFileSync(preload, `const notes = require(${notes});\nconst read = notes.taskNotifications;\nnotes.taskNotifications = (text) => { if (new Error().stack.includes('agentResultIn')) throw new Error('boom'); return read(text); };\n`);
+  fs.mkdirSync(path.join(project.stateDir, 'logs'), { recursive: true });
+  const { output } = fire(project, { hook_event_name: 'UserPromptSubmit', prompt: 'hello' }, { env: { NODE_OPTIONS: `--require ${JSON.stringify(preload)}` } });
+  assert.match(contextOf(output), /still pending/);
+  assert.match(fs.readFileSync(path.join(project.stateDir, 'logs', 'hooks.log'), 'utf8'), /session-guard UserPromptSubmit: boom/);
+});
+
+const boxTurn = (message, ask) => turnOf(toolUse('mcp__ccd_turn__wrap_up', { recap: 'r', ask }), text(message));
+const stopBoxed = (title, message, ask) => {
+  const project = stepProject();
+  writeActions(project, { one: { id: 'one', title, status: 'open', createdAt: minutesAgo(0) } });
+  return fire(project, { hook_event_name: 'Stop', turn: boxTurn(message, ask) }).output;
+};
+
+test('(TASK-460) a wrap-up box that rewords the question of the message needs no second card, in English and Arabic', () => {
+  for (const [title, message, ask] of [
+    ['Publish the release', 'Should I publish the release now?', 'Approve publishing the release'],
+    ['Old logs', 'Do you want me to delete the old logs?', 'Delete logs?'],
+    ['Header colour', 'Which colour do you want for the header?', 'Pick the header color'],
+    ['Database migration', 'Shall I run the migration tonight?', 'Run migrations'],
+    ['نشر الإصدار', 'هل أنشر الإصدار الجديد دلوقتي؟', 'موافقتك على إصدار النسخة'],
+    ['السجلات القديمة', 'تحب أمسح السجلات القديمة؟', 'مسح السجلات'],
+    ['لون العنوان', 'أي لون تريد للعنوان؟', 'اختيار اللون'],
+  ]) assert.equal(stopBoxed(title, message, ask), null, ask);
+});
+
+test('(TASK-460) a wrap-up box about another matter still needs its own card', () => {
+  for (const [title, message, ask] of [
+    ['Header colour', 'Which colour do you want for the header?', 'Should I delete the old logs now?'],
+    ['لون العنوان', 'أي لون تريد للعنوان؟', 'هل أمسح السجلات القديمة؟'],
+  ]) assert.match(stopBoxed(title, message, ask)?.reason || '', /wrap-up ask: /, ask);
+});
+
+test('(TASK-460) a question and an ask about another matter in one line are two things: one unrelated card silences neither', () => {
+  for (const line of [
+    'Which colour do you want for the footer? The library needs your decision.',
+    'The plan is waiting for your approval. Do you want me to delete the logs?',
+    'تحب أمسح السجلات؟ مستني قرارك في المكتبة.',
+  ]) {
+    const project = stepProject();
+    writeActions(project, { one: { id: 'one', title: 'Release step', status: 'open', createdAt: minutesAgo(0) } });
+    assert.equal(stopWith(project, line)?.decision, 'block', line);
+  }
+});
+
+test('(TASK-460) a card made only by an agent does not cover, a question or an ask', () => {
+  for (const line of ['Which colour do you want for the header?', "If you'd like, I can tidy the logs."]) {
+    const project = stepProject();
+    writeActions(project, { one: { id: 'one', title: 'Release step', status: 'open', createdAt: minutesAgo(0) } });
+    fire(project, { hook_event_name: 'PostToolUse', tool_name: 'mcp__plugin_agentdesk_monitor__monitor_user_action_open', tool_input: { id: 'one' }, tool_response: {}, agent_id: 'a1' });
+    assert.equal(stopWith(project, line)?.decision, 'block', line);
+  }
+});
+
+test('(TASK-460) a wait for the answer beside a question is the same matter, also as a noun of its verb or with what it waits for', () => {
+  for (const [title, line] of [
+    ['نشر الإصدار الجديد', 'تحب أنشر دلوقتي؟ مستني موافقتك على النشر.'],
+    ['نشر الإصدار الجديد', 'أنشر الإصدار دلوقتي؟ مستني ردك عشان أرفعه.'],
+    ['نشر الإصدار الجديد', 'أنشر الإصدار؟ مستني ردك بنعم أو لأ.'],
+    ['نشر الإصدار الجديد', 'أنشر الإصدار؟ مستني ردك قبل ما أبدأ الرفع.'],
+    ['دمج حارس الفروع', 'الدمج مستني موافقتك. أدمج دلوقتي؟'],
+    ['دمج حارس الفروع', 'تحب أدمج الفرع؟ مستني موافقتك على الدمج.'],
+  ]) {
+    const project = stepProject();
+    writeActions(project, { one: { id: 'one', title, status: 'open', createdAt: minutesAgo(0) } });
+    assert.equal(stopWith(project, line), null, line);
+  }
+});
+
+test('(TASK-460) an agent\'s card covers the lone question only when it shares a word with it; a box sharing only «new» is another matter', () => {
+  const project = stepProject();
+  writeActions(project, { one: { id: 'one', title: 'نقل الخادم إلى منفذ آخر', status: 'open', createdAt: minutesAgo(0) } });
+  fire(project, { hook_event_name: 'PostToolUse', tool_name: 'mcp__plugin_agentdesk_monitor__monitor_user_action_open', tool_input: { id: 'one' }, tool_response: {}, agent_id: 'a1' });
+  assert.equal(stopWith(project, 'تحب أغير المنفذ؟'), null);
+  assert.match(stopBoxed('نشر الإصدار الجديد', 'أنشر الإصدار الجديد؟', 'أحذف الفرع الجديد؟')?.reason || '', /wrap-up ask: /);
 });
