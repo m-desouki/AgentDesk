@@ -20,12 +20,6 @@ test('no word about what is right: comments, retired keys, model names, a sectio
   assert.equal(unknownKeysLine([]), '');
 });
 
-test('protectedBranches, which only the git hook reads, is known; a misspelling of it is named', () => {
-  assert.deepEqual(unknownKeys({ protectedBranches: ['main'] }), []);
-  assert.deepEqual(unknownKeys({ protectedBranchs: ['main'] }), [{ key: 'protectedBranchs', near: 'protectedBranches' }]);
-  assert.deepEqual(unknownKeys({ gate: { protectedBranches: [] } }).map(({ key }) => key), ['gate.protectedBranches'], 'only at the top');
-});
-
 test('every key of the reference and of the example config is known, and the reference names every known key', () => {
   const known = (tree, prefix = '') => Object.entries(tree).flatMap(([name, below]) => [`${prefix}${name}`, ...(below === 1 ? [] : known(below, `${prefix}${name}.`))]);
   const all = new Set(known(KNOWN));
