@@ -15,7 +15,7 @@ const { trackerIdsOf } = require('./tracker-ids');
 const { readFolderFile } = require('./project-file');
 const { escapeRegExp } = require('./plain-name');
 const { MAX_CHARS: MAX_ASK_CHARS } = require('./owner-asks');
-const { ASKED_ON, ANSWER_WORDS, WAITS_ON_YOU, STOP_WORDS, ASKING_WORDS } = require('./owner-steps-data');
+const { ASKED_ON, ANSWER_WORDS, WAITS_ON_YOU, STOP_WORDS, ASKING_WORDS, PURPOSE_CLAUSE } = require('./owner-steps-data');
 
 const MIN_SHARED_WORDS = 2;
 const MIN_SHARED_SHARE = 0.6;
@@ -30,15 +30,24 @@ const wordsOf = (text) => new Set((String(text || '').toLowerCase()
   .replace(/[\u064B-\u0652\u0640]/g, '').replace(/[\u0623\u0625\u0622]/g, '\u0627').replace(/\u0649/g, '\u064A').replace(/\u0629/g, '\u0647')
   .match(/[\p{L}\p{N}]{2,}/gu) || []));
 
-// The words that say what a text is about: no stop words, no Arabic article (also after و ف ب ك ل), no English plural "s".
+// The words that say what a text is about: no stop words, no Arabic article (also after a joined preposition), no English plural "s".
 const stemOf = (word) => word.replace(/^(?:[\u0648\u0641\u0628\u0643]?\u0627\u0644|\u0644\u0644)(?=.{2})/, '').replace(/^([a-z]{3,})s$/, '$1');
 const stemsOf = (text) => [...wordsOf(text)].map(stemOf);
 const NO_SUBJECT = new Set(stemsOf(STOP_WORDS));
 const NO_MATTER = new Set([...NO_SUBJECT, ...stemsOf(ASKING_WORDS)]); // nor the words of asking itself ("your approval")
-const meaningOf = (text) => stemsOf(text).filter((word) => !NO_SUBJECT.has(word));
-const sharesWord = (one, other) => { const words = new Set(meaningOf(other)); return meaningOf(one).some((word) => words.has(word)); };
-// An ask beside a question in one line is about another matter when it names a subject of its own that the question does not.
-const otherMatter = (ask, question) => stemsOf(ask).some((word) => !NO_MATTER.has(word)) && !sharesWord(ask, question);
+// The forms a word is matched by, so that an Arabic verb meets its noun: also without the letter that opens a present tense verb
+// (alef, noon, yeh, teh) and without an attached pronoun, three letters at least.
+const VERB_PREFIX = /^[\u0627\u0646\u064A\u062A](?=[\u0621-\u064A]{3})/;
+const PRONOUN = /(?<=^[\u0621-\u064A]{3,})(?:\u0647\u0627|\u0647\u0645|\u0647)$/;
+const formsOf = (word) => [word, word.replace(PRONOUN, '')].flatMap((form) => [form, form.replace(VERB_PREFIX, '')]);
+const meaningOf = (words, skip) => words.filter((word) => !skip.has(word)).flatMap(formsOf);
+const sharesWord = (one, other) => { const words = new Set(meaningOf(stemsOf(other), NO_SUBJECT)); return meaningOf(stemsOf(one), NO_SUBJECT).some((word) => words.has(word)); };
+// An ask beside a question in one line is about another matter only when it names a subject of its own that the question does not.
+// What it says it waits for ("so that I ...", "before I ...") is no subject.
+const otherMatter = (ask, question) => {
+  const subject = String(ask).split(PURPOSE_CLAUSE)[0];
+  return stemsOf(subject).some((word) => !NO_MATTER.has(word)) && !sharesWord(subject, question);
+};
 
 // The same folding as a whole string, spaces collapsed: for "is this phrase in that text".
 const foldText = (text) => String(text || '').toLowerCase()

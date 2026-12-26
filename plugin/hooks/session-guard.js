@@ -374,6 +374,11 @@ const noteCardMaker = (config, event) => {
 // The cards made by another session or by an agent only: none of them is this turn's own.
 const othersCards = (config, sessionId) => new Set(Object.entries(readStateJsonOr(nudgesFile(config), {}).cards || {})
   .filter(([, record]) => !record.by.includes(sessionId)).map(([id]) => id));
+// The new cards that may stand for the one thing of this turn: its own, or, when it made none, another's that shares a word with it.
+const standingCards = (cards, notOwn, things) => {
+  const own = cards.filter((card) => !notOwn.has(card.id));
+  return own.length ? own : cards.filter((card) => sharesWord(things, card.title));
+};
 // The host's box often rewords the question of the message. With one new card of its own, the box is a second question only when
 // it shares no meaningful word with that question or with the card's title.
 const withoutReworded = (questions, card) => {
@@ -488,8 +493,10 @@ const onStop = async (config, event) => {
   // otherwise the card must cover the line itself: a card about Y does not silence a question about X.
   const rawStep = config.ownerSteps.enabled ? ownerStepLineOf(lastText, config.ownerSteps) : '';
   const notOwn = othersCards(config, sessionId);
-  const own = newCardIds(dirs, about.sinceMs).filter((id) => !notOwn.has(id));
-  const questions = withoutReworded(found, own.length === 1 ? cardsOf(dirs, about.sinceMs).find((card) => card.id === own[0]) : null);
+  const newIds = newCardIds(dirs, about.sinceMs);
+  const newCards = cardsOf(dirs, about.sinceMs).filter((card) => newIds.includes(card.id));
+  const own = standingCards(newCards, notOwn, [...found.map((question) => question.text), rawStep, ...asks.map((ask) => ask.text)].join('\n'));
+  const questions = withoutReworded(found, own.length === 1 ? own[0] : null);
   const lone = own.length === 1 && thingCount(questions.map((question) => question.line), rawStep, config.ownerSteps.enabled ? asks.map((ask) => ask.text) : []) === 1;
   const covers = (line) => lone || cardCovers(dirs, line, about);
   const unanswered = questions.filter((question) => !covers(question.text)).map((question) => question.line);

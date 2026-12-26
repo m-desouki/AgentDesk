@@ -1380,3 +1380,26 @@ test('(TASK-460) a card made only by an agent does not cover, a question or an a
     assert.equal(stopWith(project, line)?.decision, 'block', line);
   }
 });
+
+test('(TASK-460) a wait for the answer beside a question is the same matter, also as a noun of its verb or with what it waits for', () => {
+  for (const [title, line] of [
+    ['نشر الإصدار الجديد', 'تحب أنشر دلوقتي؟ مستني موافقتك على النشر.'],
+    ['نشر الإصدار الجديد', 'أنشر الإصدار دلوقتي؟ مستني ردك عشان أرفعه.'],
+    ['نشر الإصدار الجديد', 'أنشر الإصدار؟ مستني ردك بنعم أو لأ.'],
+    ['نشر الإصدار الجديد', 'أنشر الإصدار؟ مستني ردك قبل ما أبدأ الرفع.'],
+    ['دمج حارس الفروع', 'الدمج مستني موافقتك. أدمج دلوقتي؟'],
+    ['دمج حارس الفروع', 'تحب أدمج الفرع؟ مستني موافقتك على الدمج.'],
+  ]) {
+    const project = stepProject();
+    writeActions(project, { one: { id: 'one', title, status: 'open', createdAt: minutesAgo(0) } });
+    assert.equal(stopWith(project, line), null, line);
+  }
+});
+
+test('(TASK-460) an agent\'s card covers the lone question only when it shares a word with it; a box sharing only «new» is another matter', () => {
+  const project = stepProject();
+  writeActions(project, { one: { id: 'one', title: 'نقل الخادم إلى منفذ آخر', status: 'open', createdAt: minutesAgo(0) } });
+  fire(project, { hook_event_name: 'PostToolUse', tool_name: 'mcp__plugin_agentdesk_monitor__monitor_user_action_open', tool_input: { id: 'one' }, tool_response: {}, agent_id: 'a1' });
+  assert.equal(stopWith(project, 'تحب أغير المنفذ؟'), null);
+  assert.match(stopBoxed('نشر الإصدار الجديد', 'أنشر الإصدار الجديد؟', 'أحذف الفرع الجديد؟')?.reason || '', /wrap-up ask: /);
+});
