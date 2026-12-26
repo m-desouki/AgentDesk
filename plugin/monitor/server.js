@@ -2714,8 +2714,8 @@ const serve = () => http.createServer((req, res) => {
   setTimeout(runStateArchive, 60 * 1000).unref?.();
   setInterval(runStateArchive, 6 * 60 * 60 * 1000).unref?.();
   scheduler.start();
-  // the folders of credit runs that a killed server left (not in tests, which run against the machine's own temp folder)
-  if (WRITES_ENABLED && !process.env.AGENTDESK_KEEP_TEMP) setTimeout(() => removeLeftovers().then((n) => n && console.log(`removed ${n} old folders of credit runs from the temp folder`)), 2000).unref?.();
+  // the folders of credit runs that a killed server of this state folder left (not in tests, which run against the machine's own temp folder)
+  if (WRITES_ENABLED && !process.env.AGENTDESK_KEEP_TEMP) setTimeout(() => removeLeftovers({ stateDir: STATE_DIR }).then((n) => n && console.log(`removed ${n} old folders of credit runs from the temp folder`)), 2000).unref?.();
   if (netProbe && !netFake) netProbe.start();
 });
 const ownProcess = () => {

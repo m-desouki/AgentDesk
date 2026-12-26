@@ -8,6 +8,8 @@
 // (default 1800, 0 = none). So no `timeout 600 npm test` is needed around it, and the wait for the lock never kills a run. A gate
 // gives its lane AGENTDESK_TEST_TIMEOUT_S=0: a run under a gate has the gate's limit instead. AGENTDESK_TEST_LOCK=off skips the locks,
 // says so, and keeps the limit.
+// With no file named it first looks for the owner's words in the lines added since main (scripts/owner-text-check.js): the gate
+// runs `npm test` before a merge. A run of named files leaves it out: it is a quick run while working, and the gate still looks.
 // On Windows the suite leaves out the files listed in test/windows-skips.json, each printed with its reason; a named file runs.
 // The machine load (TASK-498): `node --test` gets --test-concurrency=<half the cores> unless the caller passed one. A run of named files
 // takes the light lock (scripts/test-lock.js: at most two of this project at once, none while the load is above 3 x the cores) instead
@@ -110,6 +112,11 @@ const main = () => {
     console.error(`no such test file: ${missing.join(', ')} (paths are from ${ROOT}; a value of an option not known here is written --name=value). Nothing was run.`);
     process.exitCode = 1;
     return;
+  }
+  // not there in the copy the tests of this script run
+  if (!named.length && fs.existsSync(path.join(__dirname, 'owner-text-check.js'))) {
+    const found = require('./owner-text-check').main([ROOT]);
+    if (found) { process.exitCode = found; return; }
   }
   const run = named.length ? named : suiteFiles();
   // with no file named, `node --test` would look for tests by itself and run the skipped ones too

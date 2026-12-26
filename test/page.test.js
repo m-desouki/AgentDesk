@@ -954,7 +954,7 @@ test('the day is one line: the small numbers and one bar of each model\'s share 
   assert.match(html, /#today-sec, \.view\[data-view="now"\] \.col > #today-sec \{ display: flex; flex-direction: row;/);
 });
 
-test('header and rows as approved: «EN» only, even 8px gaps in row 2, the stage number beside its name, "since" on held rows', () => {
+test('header and rows as approved: «EN» only, even 8px gaps in the header row, the stage number beside its name, "since" on held rows', () => {
   assert.match(html, /\.rowicons \.langsw button\.on \{ display: none; \}/, 'at every width the switch shows the other language only');
   assert.match(html, /\.rowicons \.langsw \.l-long \{ display: none; \} \.rowicons \.langsw \.l-short \{ display: inline; \}/);
   assert.match(html, /\.topbar \.hrow\.meta \{ gap: 8px; \}/);
@@ -1268,11 +1268,12 @@ test('the fold button keeps focus across a table re-draw, and choices of gates t
 });
 
 // ---- Visual details: tabs, the over-time line, the Agents tab ----
-test('tabs: the three names show from 400px; under it the inactive tabs keep their icon only', () => {
+test('tabs: in the header the three names show from 760px; under it the inactive tabs keep their icon only', () => {
   const css = html.slice(html.indexOf('<style'), html.indexOf('</style>'));
   const block = (query) => { const at = css.indexOf(`@media (${query}) {`); assert.ok(at > 0, query); let depth = 0; for (let i = css.indexOf('{', at); i < css.length; i += 1) { if (css[i] === '{') depth += 1; if (css[i] === '}' && --depth === 0) return css.slice(at, i + 1); } return ''; };
   assert.match(block('max-width: 399px'), /\.tabs button:not\(\.on\) > span \{ display: none; \}/);
-  assert.equal(css.split('.tabs button:not(.on) > span { display: none; }').length, 2, 'the rule is in one place only, no longer at 480px');
+  assert.match(block('max-width: 759px'), /\.hrow\.one \.tabs button:not\(\.on\) > span \{ display: none; \}/, 'the one-row header needs the room sooner');
+  assert.equal(css.split('.tabs button:not(.on) > span { display: none; }').length, 3, 'these two places only, not at 480px');
   assert.match(css, /#all-tasks-box \.num, #archive-box \.num \{ display: none; \}/, 'the rest of the narrow layout is unchanged');
 });
 
