@@ -1075,7 +1075,7 @@ const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees 
   const gateRunning = (c) => !!c && c.result === 'running' && (liveGates.has(c.task) || now - Date.parse(c.startedAt || c.queuedAt || 0) < 20000);
   // a gate waiting for the machine lock (phase 'queued', no startedAt yet) is no run: its row waits, with the wait's clock
   const gateQueued = (c) => gateRunning(c) && c.phase === 'queued';
-  const fresh = (a) => a.status === 'working' && !isPresumedGone(a, now);
+  const fresh = (a) => a.status === 'working' && !isPresumedGone(a, now, agents);
   const list = Object.values(agents).filter((a) => a && typeof a === 'object' && typeof a.id === 'string');
   const byTask = new Map();
   for (const a of list) {
@@ -1431,7 +1431,8 @@ const collectState = async () => {
 
   const { tasks, archivedTasks, ownStatus } = await readTasks(worktrees);
 
-  const agents = liveView(readJson(path.join(STATE_DIR, 'agents.json')), { isDone: (id) => tasks.get(id)?.status === 'Done', isGone: (a) => isPresumedGone(a) });
+  const recordedRows = readJson(path.join(STATE_DIR, 'agents.json'));
+  const agents = liveView(recordedRows, { isDone: (id) => tasks.get(id)?.status === 'Done', isGone: (a) => isPresumedGone(a, Date.now(), recordedRows) });
   const taskWaits = await liveTaskWaits(waits, { tasks, archivedTasks, ownStatus, agents });
   for (const id of finishedAgentIds) if (!agents[id]) finishedAgentIds.delete(id); // archived: forget it
   const checks = gateResult.readChecks(readJson(path.join(STATE_DIR, 'checks.json')));
@@ -1481,7 +1482,7 @@ const collectState = async () => {
     const startedAfterMerge = !!mergeDate && Date.parse(a.startedAt || 0) > Date.parse(mergeDate);
     const taskFinished = a.status === 'working' && TASK_IN.test(taskId) && !/^deploy-/.test(a.id) && a.role !== 'deploy'
       && ((taskRow?.status === 'Done' && !startedAfterDone) || (mergeDate !== undefined && !startedAfterMerge && !stillWorksAfterMerge(a) && !alsoTasksOf(a).some((id) => tasks.has(id) && tasks.get(id).status !== 'Done')));
-    const silent = !taskFinished && isPresumedGone(a);
+    const silent = !taskFinished && isPresumedGone(a, Date.now(), agents);
     if (taskFinished) finishedAgentIds.add(a.id); else finishedAgentIds.delete(a.id);
     // The agent's own id wins; when its branch task/<id> really holds another backlog task, the title would be wrong, so show only the id.
     const held = TASK_IN.test(taskId) && branchFor.has(taskId) ? heldOf(branchFor.get(taskId)) : '';
