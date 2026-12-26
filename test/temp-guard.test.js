@@ -1,6 +1,7 @@
 // TASK-472: a command that runs a script sitting directly in a shared temp folder is warned about, never refused.
 const test = require('node:test');
 const assert = require('node:assert');
+const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { sharedScripts } = require('../plugin/monitor/lib/temp-guard');
@@ -46,4 +47,21 @@ test('through on-bash.sh: a warning with no decision; silent without such a scri
   assert.equal(out.permissionDecision, undefined);
   const read = run('cat /tmp/fix.py');
   assert.deepEqual([read.status, read.stdout], [0, '']);
+});
+
+// In Code Mode a hook that runs out of time refuses the call, so this one ends by itself, allowing it.
+test('a check that does not end is cut off and the call goes on; a doubling TMPDIR stays small', () => {
+  const began = Date.now();
+  assert.deepEqual(found(`${'export TMPDIR=$TMPDIR$TMPDIR; '.repeat(200)}python3 fix.py`), []);
+  assert.ok(Date.now() - began < 2000, `took ${Date.now() - began} ms`);
+  const stuck = `require(${JSON.stringify(path.join(PLUGIN_DIR, 'monitor', 'lib', 'temp-guard'))}).sharedScripts = () => { for (;;); };`;
+  const project = makeProject();
+  const preload = path.join(project.root, 'stuck.js');
+  fs.writeFileSync(preload, stuck);
+  const result = spawnSync(process.execPath, ['-r', preload, path.join(PLUGIN_DIR, 'hooks', 'guard-temp.js')], {
+    cwd: project.root, encoding: 'utf8', timeout: 8000,
+    input: JSON.stringify({ cwd: project.root, hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'python3 /tmp/fix.py' } }),
+    env: projectEnv(project, { CLAUDE_PROJECT_DIR: project.root }),
+  });
+  assert.deepEqual([result.status, result.stdout], [0, '']);
 });

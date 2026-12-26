@@ -6,6 +6,7 @@ const { commandsOf } = require('./role-line');
 const { unwrap } = require('./kill-guard');
 
 const MAX_COMMAND = 8192; // commandsOf is slow on a long run of "$((": 64 KB of it took 7.5 s
+const MAX_FOLDER = 4096; // TMPDIR=$TMPDIR$TMPDIR doubles it each time: 24 of them took 9 s
 const INTERPRETERS = /^(?:node|python(?:\d(?:\.\d+)?)?|bash|sh|zsh|dash|ruby|perl|php|deno|bun|source|\.)$/;
 const PROGRAM_READERS = /^(?:g?sed|[gmn]?awk)$/; // run a script named with -f
 const INLINE = /^(?:-[a-z]*[ce]|-m|--eval|--print|-p)$/; // the program is in the command or a module: no script file is named
@@ -47,7 +48,7 @@ const sharedScripts = (command, { cwd = '', env = process.env } = {}) => {
     return here === null ? null : path.posix.join(here, named);
   };
   // The same for a folder, whose last part must be readable too.
-  const folderOf = (word) => { const at = placed(word); return at && !at.includes('$') ? at.replace(/(?!^)\/+$/, '') : null; };
+  const folderOf = (word) => { const at = placed(word); return at && at.length <= MAX_FOLDER && !at.includes('$') ? at.replace(/(?!^)\/+$/, '') : null; };
   const found = [];
   for (const { paren, words } of commandsOf(String(command).slice(0, MAX_COMMAND))) {
     if (paren === '(') outer.push([here, tmpdir]);
