@@ -1413,3 +1413,48 @@ test('(TASK-460) an agent\'s card covers the lone question only when it shares a
   assert.equal(stopWith(project, 'تحب أغير المنفذ؟'), null);
   assert.match(stopBoxed('نشر الإصدار الجديد', 'أنشر الإصدار الجديد؟', 'أحذف الفرع الجديد؟')?.reason || '', /wrap-up ask: /);
 });
+
+// TASK-484: words alone cannot tell a second matter from the asked one said in other words (a synonym, "merging" for merge,
+// "the above"), so these stay silent. A rule that catches added matters has to keep every one of them passing.
+test('(TASK-484) an added wait about the matter already asked stays silent', () => {
+  const PUBLISH_AR = 'نشر الإصدار الجديد';
+  const PUBLISH_EN = 'Publish the release';
+  const ASK_AR = 'تحب أنشر الإصدار الجديد؟ ';
+  const ASK_EN = 'Should I publish the release? ';
+  for (const [title, line] of [
+    [PUBLISH_AR, ASK_AR + 'وكمان الفحص نجح.'], // a01
+    [PUBLISH_AR, ASK_AR + 'برضه المراجع وافق.'], // a02
+    [PUBLISH_AR, ASK_AR + 'كمان المراجع وافق، ومستني قرارك.'], // a03
+    [PUBLISH_AR, ASK_AR + 'وكمان الفحص نجح ومستني قرارك في الإطلاق.'], // a04
+    [PUBLISH_AR, ASK_AR + 'برضه المراجع وافق، فمستني قرارك في الخيارين.'], // a05
+    [PUBLISH_AR, ASK_AR + 'وكمان محتاج رأيك في الاختيارات اللي فوق.'], // a06
+    [PUBLISH_AR, ASK_AR + 'وكمان مستني رأيك في اللي فوق.'], // a07
+    [PUBLISH_AR, ASK_AR + 'الفحص نجح كمان، ومستني موافقتك على العملية.'], // a08
+    [PUBLISH_AR, ASK_AR + 'وأيضاً أنتظر، وبانتظار قرارك بخصوص الأمر المذكور.'], // a09
+    [PUBLISH_AR, ASK_AR + 'وكذلك نجحت الاختبارات، وبانتظار موافقتك على الإطلاق.'], // a10
+    [PUBLISH_AR, ASK_AR + 'المراجع برضه شايف إنه جاهز، ومستني ردك على السؤال.'], // a11
+    [PUBLISH_AR, ASK_AR + 'وكمان محتاج قرارك في الطريقة.'], // a12
+    [PUBLISH_AR, ASK_AR + 'ده كمان مستني قرارك في ساعة النشر.'], // a13
+    [PUBLISH_AR, ASK_AR + 'وكمان محتاج رأيك في العرض.'], // a14
+    ['دمج الفرع', 'أدمج الفرع؟ وكمان الفحص نجح ومستني موافقتك على الدمج.'], // a15
+    ['حذف السجلات القديمة', 'أمسح السجلات القديمة؟ وكمان محتاج قرارك في المسح.'], // a16
+    [PUBLISH_AR, ASK_AR + 'والنسخة برضه جاهزة، مستني قرارك في النسخة.'], // a17
+    [PUBLISH_EN, 'Also, the gate passed. ' + ASK_EN], // e01
+    [PUBLISH_EN, ASK_EN + 'Also, the reviewer approved.'], // e02
+    [PUBLISH_EN, ASK_EN + 'The reviewer also approved, and I am waiting for your decision on publishing.'], // e03
+    [PUBLISH_EN, ASK_EN + 'Also waiting for your decision on the above.'], // e04
+    [PUBLISH_EN, ASK_EN + 'The gate passed as well, so I need your call on shipping it.'], // e05
+    [PUBLISH_EN, ASK_EN + 'I also need your input on how to proceed.'], // e06
+    [PUBLISH_EN, ASK_EN + 'I also need your decision on whether to go ahead.'], // e07
+    [PUBLISH_EN, ASK_EN + 'Separately, the gate passed, so I am waiting for your approval for the deploy.'], // e08
+    [PUBLISH_EN, ASK_EN + 'I also need your thoughts on the two choices.'], // e09
+    ['Merge the branch', 'Merge the branch? Also, I need your approval for merging.'], // e10
+    [PUBLISH_EN, ASK_EN + 'Also waiting for your decision on which to pick.'], // e11
+    [PUBLISH_EN, ASK_EN + 'Also, I need your view on the above plan.'], // e12
+  ]) {
+    const project = stepProject();
+    writeActions(project, { one: { id: 'one', title, status: 'open', createdAt: minutesAgo(0) } });
+    fire(project, { hook_event_name: 'PostToolUse', tool_name: 'mcp__plugin_agentdesk_monitor__monitor_user_action_open', tool_input: { id: 'one' }, tool_response: {} });
+    assert.equal(stopWith(project, line), null, line);
+  }
+});
