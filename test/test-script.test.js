@@ -37,7 +37,7 @@ const runScriptAs = (t, platform, args = []) => {
   write('note.js', "module.exports = (name) => require('fs').appendFileSync(require('path').join(__dirname, 'ran.txt'), name + '\\n');");
   write('test/fails.test.js', "require('node:test')('this one fails', () => { require('../note')('fails'); throw new Error('no'); });");
   write('test/passes.test.js', "const test = require('node:test'), note = require('../note'); test('first', () => note('config is ' + process.env.MONITOR_CONFIG)); test('second', () => note('second'));");
-  const env = { ...process.env, MONITOR_CONFIG: 'of-the-shell' };
+  const env = { ...process.env, MONITOR_CONFIG: 'of-the-shell', AGENTDESK_TEST_LOCK: 'off' }; // the lock has its own tests (test-lock.test.js)
   delete env.NODE_TEST_CONTEXT; // set by the run this test is part of; with it the inner run would report to that one
   const out = spawnSync(process.execPath, ['--require', path.join(root, 'platform.js'), path.join(root, 'scripts', 'test.js'), '--test-reporter=tap', ...args], { cwd: root, env, encoding: 'utf8', timeout: 60000 });
   const ran = path.join(root, 'ran.txt');
