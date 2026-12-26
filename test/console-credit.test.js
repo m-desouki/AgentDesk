@@ -1354,7 +1354,9 @@ test('the server: after the yes the labelled task runs by itself; the token of l
   assert.deepEqual((await page()).remaining.rows.map(({ id }) => id), ['TASK-8'], 'said once');
   // the coordinator is done with it: a finished row, and the task, which is still To Do, is open again
   git(project.root, 'worktree', 'remove', '--force', ended.runs[0].worktree);
-  const done = await waitFor(async () => { const now = await page(); return now.pipeline.rows.some(({ id, state: how }) => id === 'TASK-7' && how === 'done') && now; }, { what: 'the finished row' });
+  // The server may not watch .git/worktrees yet (the folder came after its start), and its sweep of the worktrees may have seen this one
+  // already: then only a later sweep (15 s) or the safety rebuild (30 s) shows the removal, so the wait is longer than both.
+  const done = await waitFor(async () => { const now = await page(); return now.pipeline.rows.some(({ id, state: how }) => id === 'TASK-7' && how === 'done') && now; }, { what: 'the finished row', timeoutMs: 45000 });
   assert.deepEqual(done.remaining.rows.map(({ id }) => id).sort(), ['TASK-7', 'TASK-8']);
   server.child.kill('SIGTERM');
   const { stdout, stderr } = await server.exited;
