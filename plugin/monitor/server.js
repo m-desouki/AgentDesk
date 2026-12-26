@@ -1871,7 +1871,7 @@ const workSettings = () => {
 // /api/schedule/next (the coordinator), and keeps one small log. A replay or test-state instance computes but never writes.
 const scheduler = createScheduler({
   stateDir: STATE_DIR, config: config.scheduler, gate: config.gate, deploy: config.deploy, mainBranch: MAIN_BRANCH, project: PROJECT,
-  getState: freshState, git: gitIn, listWorktrees, mainMerges, workSettings, beside: () => credit.beside(),
+  getState: freshState, git: gitIn, gitRun: gitRunIn, listWorktrees, mainMerges, workSettings, beside: () => credit.beside(),
   writeEnabled: WRITES_ENABLED,
 });
 // A build that reflects everything written before this call (an in-flight build may have read the old files).
@@ -2177,7 +2177,7 @@ const readTaskDetails = async (id) => {
     ...(updated ? { updated_date: updated } : {}),
     archived, description, plan, finalSummary, notes, ...lists,
     check: check && {
-      result: check.result || '', commit: check.commit || '', exitCode: check.exitCode ?? null, finishedAt: check.finishedAt || '',
+      result: check.result || '', ...(check.interrupted ? { interrupted: true } : {}), commit: check.commit || '', exitCode: check.exitCode ?? null, finishedAt: check.finishedAt || '',
       ...['passed', 'failed', 'skipped', 'total'].reduce((o, k) => (typeof check[k] === 'number' ? { ...o, [k]: check[k] } : o), {}),
       log: typeof check.log === 'string' && path.resolve(check.log).startsWith(STATE_DIR + path.sep) ? check.log : '',
     },

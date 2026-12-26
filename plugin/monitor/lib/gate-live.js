@@ -299,8 +299,8 @@ const snapshot = (liveIds = [], limit = RECENT_SHOWN) => {
         try { const s = fs.statSync(own); st = tailLog(c.task, `done:${c.finishedAt}:${s.size}`); } catch {}
       }
       // a signal that arrived after real test failures never hides them: the gate stays failed
-      const result = c.result === 'stopped' && st && (st.fail > 0 || (st.summary && st.summary.fail > 0)) ? 'failed' : c.result;
-      return { id: c.task, lane: LANES[c.lane] ? c.lane : 'full', result, commit: c.commit || '', finishedAt: c.finishedAt, seconds: typeof c.seconds === 'number' ? c.seconds : null, cached: !!c.cached, cachedFrom: c.cachedFrom || '', exitCode: c.exitCode ?? null, ...shape(st) };
+      const result = c.result === 'stopped' && st && (st.fail > 0 || (st.summary && st.summary.fail > 0)) && !c.interrupted ? 'failed' : c.result;
+      return { id: c.task, lane: LANES[c.lane] ? c.lane : 'full', result, commit: c.commit || '', finishedAt: c.finishedAt, seconds: typeof c.seconds === 'number' ? c.seconds : null, cached: !!c.cached, cachedFrom: c.cachedFrom || '', exitCode: c.exitCode ?? null, ...(c.interrupted ? { interrupted: true } : {}), ...shape(st) };
     });
   // Parser states of gates that left both lists are dropped.
   const shown = new Set([...running, ...recent].map((g) => g.id));

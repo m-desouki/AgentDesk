@@ -1002,10 +1002,12 @@ test('the health strip is patched cell by cell, so an unchanged cell is never re
   assert.match(script, /box\.children\[i\]\.replaceWith\(/);
 });
 
-test('the five cards: one row on a wide page, three and two below it, two by two with the usage card whole on a phone', () => {
+test('the five cards: one row wherever they fit, by the width of the strip, two by two with the usage card whole below that', () => {
   assert.ok(html.includes('.hcells { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); grid-auto-rows: 1fr; gap: 8px; }'));
-  assert.ok(html.includes('@media (max-width: 1199px) { .hcells { grid-template-columns: repeat(6, minmax(0, 1fr)); } .hc { grid-column: span 2; } .hc:nth-child(n+4) { grid-column: span 3; } }'));
-  const phone = html.slice(html.indexOf('@media (max-width: 599px) {\n    .hcells'), html.indexOf('.hc.hot {'));
+  assert.doesNotMatch(html, /repeat\(6, minmax\(0, 1fr\)\); \} \.hc/, 'no three and two');
+  assert.ok(html.includes('.panel.health { container: health / inline-size; }'));
+  assert.ok(html.includes('@container health (min-width: 544px) and (max-width: 1161.98px) {'), 'the square beside the name');
+  const phone = html.slice(html.indexOf('@container health (max-width: 543.98px) {'), html.indexOf('</style>\n</head>'));
   assert.match(phone, /\.hcells \{ grid-template-columns: repeat\(2, /);
   assert.ok(phone.includes('.hc:nth-child(5) { grid-column: span 2; }'));
 });
