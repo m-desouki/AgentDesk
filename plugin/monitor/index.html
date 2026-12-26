@@ -1915,6 +1915,7 @@ const statusNoteTag = (t) => {
   return `<span class="tag" style="border-color:${color};color:${color}" title="${esc(tip)}" aria-label="${esc(tip)}">${label}</span>`;
 };
 const DEPLOY_CHIP = { pending: [tx('deploy.chip').pending, 'var(--amber)'], deployed: [tx('deploy.chip').deployed, 'var(--green)'] };
+const haltedText = (gate) => (gate?.interrupted ? tx('recent.slept') : tx('recent.stopped'));
 const mergeChip = (t) => {
   if (t.status !== 'Done') return '';
   if (t.merged !== false) {
@@ -1922,7 +1923,7 @@ const mergeChip = (t) => {
     return d ? iconTag(t.deployState === 'deployed' ? 'rocket' : 'package', d[1], d[0]) : '';
   }
   const r = t.check?.result;
-  const [label, color] = r === 'passed' ? [tx('merge.auto'), 'var(--amber)'] : r === 'failed' ? [tx('check').failed, 'var(--red)'] : r === 'stopped' ? [tx('recent.stopped'), 'var(--gray)'] : [tx('merge.waitCheck'), 'var(--line)'];
+  const [label, color] = r === 'passed' ? [tx('merge.auto'), 'var(--amber)'] : r === 'failed' ? [tx('check').failed, 'var(--red)'] : r === 'stopped' ? [haltedText(t.check), 'var(--gray)'] : [tx('merge.waitCheck'), 'var(--line)'];
   return `<span class="tag" style="border-color:${color}">${emojiIcon(label)}</span>`;
 };
 
@@ -4227,7 +4228,7 @@ const renderHealth = () => {
   const gateVal = gateState === 'none' ? DASH : `<span class="num gid">${esc(gateId)}</span>${topPct === null ? '' : `<span class="pct">${topPct}%</span>`}`;
   const gateWord = { run: OPS.gateRun, ok: OPS.gateOk, fail: OPS.gateFail, halt: OPS.gateHalt }[gateState];
   const gateTip = gateState === 'run' ? tx('gate.tipOn', { ids: running.map((g) => g.id).join(tx('list.sep')), pct: topPct === null ? '' : ` — ${topPct}%` })
-    : gateState === 'none' ? tx('gate.tipNone') : (gateState === 'ok' ? tx('gate.tipPassed', { id: last.id, ago: ago(last.finishedAt) }) : gateState === 'halt' ? `${tx('recent.stopped')} · ${last.id}` : tx('gate.tipFailed', { id: last.id, ago: ago(last.finishedAt) }));
+    : gateState === 'none' ? tx('gate.tipNone') : (gateState === 'ok' ? tx('gate.tipPassed', { id: last.id, ago: ago(last.finishedAt) }) : gateState === 'halt' ? `${haltedText(last)} · ${last.id}` : tx('gate.tipFailed', { id: last.id, ago: ago(last.finishedAt) }));
   const gate = cell('tests-sec', 'flask', gateWord ? `${OPS.gate} · ${gateWord}` : OPS.gate, gateVal, gateTip, '', gateTip, { run: 'run', ok: 'ok', fail: 'bad' }[gateState] || 'off');
   const dep = s.deploy || {};
   const pend = dep.pending || [];
@@ -4610,8 +4611,8 @@ const recentGate = (g) => {
   const lane = gates?.lanes?.[g.lane];
   const usual = lane?.usualMs || 0;
   const time = ms ? `<span class="ox-dur"${usual ? ` title="${esc(`${tx('meter.usual', { usual: fmtClock(usual) })} ${usualNote(lane)}`.trim())}"` : ''}>${num(fmtClock(ms), usual && ms > usual ? 'warn' : '')}${bullet(ms, usual, '')}</span>` : DASH;
-  const label = (ok ? tx('recent.ok') : halted ? tx('recent.stopped') : tx('recent.bad')).replace(/^[\u2713\u2715]\s*/, '');
-  return `<div class="ox-tr" role="row" data-key="${esc(`gate-done:${g.id}:${g.finishedAt}`)}">${stIcon(ok ? 'ok' : halted ? 'halt' : 'fail', label)}<span class="en">${esc(g.id)}</span><span>${laneChip(g.lane)}</span><span class="ox-c-commit en">${esc(g.commit || '')}</span>${counts}${time}<span class="ox-end m" title="${esc(ago(g.finishedAt))}">${Date.now() - new Date(g.finishedAt) < 86400000 ? num(clock24(g.finishedAt)) : agoC(g.finishedAt)}</span>${ok || halted || !(g.failures || []).length ? '' : `<span class="ox-under">${failsBlock(g.failures, sm?.fail, failsKey(g), failsStale(g))}</span>`}</div>`;
+  const label = (ok ? tx('recent.ok') : halted ? haltedText(g) : tx('recent.bad')).replace(/^[\u2713\u2715]\s*/, '');
+  return `<div class="ox-tr" role="row" data-key="${esc(`gate-done:${g.id}:${g.finishedAt}`)}">${stIcon(ok ? 'ok' : halted ? 'halt' : 'fail', label)}<span class="en">${esc(g.id)}</span><span>${laneChip(g.lane)}</span><span class="ox-c-commit en">${esc(g.commit || '')}</span>${counts}${time}<span class="ox-end m" title="${esc(ago(g.finishedAt))}">${Date.now() - new Date(g.finishedAt) < 86400000 ? num(clock24(g.finishedAt)) : agoC(g.finishedAt)}</span>${g.interrupted ? `<span class="ox-under m" dir="auto">${esc(label)}</span>` : ''}${ok || halted || !(g.failures || []).length ? '' : `<span class="ox-under">${failsBlock(g.failures, sm?.fail, failsKey(g), failsStale(g))}</span>`}</div>`;
 };
 // The table shows the last few runs; the rest open with the button in the panel's header.
 const RECENT_GATES_NARROW = 6, RECENT_GATES_WALL = 24;

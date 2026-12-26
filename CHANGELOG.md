@@ -4,6 +4,7 @@ All notable changes. Versions follow [semantic versioning](https://semver.org): 
 
 ## Unreleased
 
+- **A gate that the computer slept through is no longer a code failure.** A closed lid on battery sleeps a Mac whatever `caffeinate` says. A gate that does not pass after such a sleep now ends as "interrupted: the Mac slept" (exit 5, `GATE-DONE interrupted`, a neutral row on the page, a feed line). On battery the gate log warns at the start.
 - **An optional cap on open tasks.** With `taskCap.open` set, `agentdesk task new "title" -d "…"` creates a backlog task only while fewer tasks than that are open, and a hook refuses a direct `backlog task create` from the coordinator session and from agents. There is no cap by default. `taskCap.running` is stored, not enforced. `agentdesk status` and the page show the last commit that passed the full gate and the number of open tasks.
 - The coordinator skill now says that a task is one deliverable, with build, review, fixes, gate and merge as steps in it, instead of separate tasks for each. Small findings outside the work go into one leftovers task per area.
 - **Up to 10 agents at once.** The number on the page now goes from 2 to 10 (it stopped at 8). The default and the usual number of Opus and Fable agents do not change. An older version that reads a saved 9 or 10 reads 8 and keeps the rest, a pause too.

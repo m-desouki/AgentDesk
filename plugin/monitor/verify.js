@@ -1,6 +1,7 @@
 // Automatic acceptance check: runs the project's gate command (gate.lanes in .claude/monitor.json) and records the result for a task.
 // Usage: node monitor/verify.js <TASK-ID|MAIN> [checkoutPath]   (default checkout: the project's main repo)
 // Exit code matches the check, so a task is only "done" when this passes.
+// 5: the machine slept while the tests ran and the gate did not pass. That is no verdict on the code: run it again.
 // Results are cached by git tree hash (HEAD^{tree}). A clean worktree whose tree already passed
 // is recorded as passed without re-running (e.g. main right after a merge whose tree was gated on the branch).
 // Only passes are cached; a dirty worktree (tracked changes or untracked files) always runs and never writes the cache.
@@ -70,7 +71,8 @@ const streamEvents = eventsOnly || (config.gate.streamEvents && !flags.includes(
 if (eventsOnly) console.log = (...args) => console.error(...args);
 const scriptStart = Date.now();
 const emitEvent = (line) => { if (streamEvents) process.stdout.write(`${line}\n`); };
-const emitDone = (ok) => emitEvent(`GATE-DONE ${ok ? 'passed' : 'failed'} ${((Date.now() - scriptStart) / 1000).toFixed(1)}`);
+const { INTERRUPTED: EXIT_INTERRUPTED } = require('./lib/exit-codes');
+const emitDone = (ok, word = ok ? 'passed' : 'failed') => emitEvent(`GATE-DONE ${word} ${((Date.now() - scriptStart) / 1000).toFixed(1)}`);
 // The id names the log file and the lock file, so it must be a plain name: no path parts, no leading dot.
 const GATE_ID = /^[A-Za-z0-9][\w.-]{0,63}$/;
 if (!GATE_ID.test(task)) { console.error(`verify: invalid gate id ${JSON.stringify(task)} (use TASK-n, MAIN, or letters, digits, dot, dash, underscore)`); process.exit(2); }
@@ -462,6 +464,7 @@ if (!modules.ok) {
 // dirty: the checkout had uncommitted or untracked files, so the tests covered more than `commit`. The record says so.
 const dirtyFlag = (dirty) => (dirty ? { dirty: true } : {});
 const fellBack = lane !== requestedLane; // a branch without the fast script ran the full lane: an older suite, not a sample
+const batteryLine = gateSafety.batteryWarning();
 const expected = estimateFor(lane);
 const expectedLine = `expected about ${expected.seconds}s (${expected.source === 'runs' ? `median of the last ${expected.samples} passed ${lane} runs` : `usualSeconds from the config: fewer than ${gateEstimate.MIN_SAMPLES} passed ${lane} runs recorded`})`;
 // startedAt is the real start of the run, so the janitor and the page judge a running gate by it; the machine wait is in queuedAt
@@ -470,6 +473,7 @@ for (const line of machineLines) console.log(`${task}: ${line}`);
 console.log(`${task}: ${laneLine}`);
 console.log(`${task}: ${expectedLine}`);
 console.log(`${task}: ${preflightLine}`);
+if (batteryLine) console.log(`${task}: ${batteryLine}`);
 if (loadWaitLine) console.log(`${task}: ${loadWaitLine}`);
 if (modules.line) console.log(`${task}: ${modules.line}`);
 emitEvent(`GATE-STEP started ${lane} lane`);
@@ -498,7 +502,7 @@ const machineEnv = machine ? { ...machine.laneEnv, AGENTDESK_TEST_TIMEOUT_S: '0'
 // a test that runs AgentDesk itself must find its own project, not the monitor this session is bound to
 const baseEnv = config.bound ? require('./lib/session-binding').withoutSession() : process.env;
 const spawnOptions = { cwd: target, ...(config.bound || Object.keys(machineEnv).length ? { env: { ...baseEnv, ...machineEnv } } : {}), stdio: ['ignore', logFd, logFd], detached: true };
-fs.writeSync(logFd, `${laneLine}\n${preflightLine}\n${[browserPlanLine, keepAwakeLine, ...machineLines, launch.line, shellLine, loadWaitLine, modules.line].filter(Boolean).map((line) => `${line}\n`).join('')}`);
+fs.writeSync(logFd, `${laneLine}\n${preflightLine}\n${[browserPlanLine, keepAwakeLine, batteryLine, ...machineLines, launch.line, shellLine, loadWaitLine, modules.line].filter(Boolean).map((line) => `${line}\n`).join('')}`);
 
 let timedOut = false;
 
@@ -540,6 +544,7 @@ const sampleSeconds = (seconds) => Math.max(MIN_SAMPLE_SECONDS, Number(seconds))
 const testLockWaitSeconds = () => testLockLines(logHead(log)).reduce((sum, line) => sum + Number(line[1] || 0), 0);
 
 const finish = (status, signal) => {
+  sleep.sample(); // the tests may end right after a wake, before the next tick
   if (stopSignal) reapGroup(); // before the record and the locks: the next gate must not start into a port the old tree still holds
   if (logWatch) { clearInterval(logWatch); for (let before = -1; before !== logOffset;) { before = logOffset; readNewLog(); } splitter.flush(); }
   const seconds = ((Date.now() - started) / 1000).toFixed(1);
@@ -547,17 +552,23 @@ const finish = (status, signal) => {
   const after = readCheckout();
   const moved = status === 0 && !signal ? movedDuringRun(after) : '';
   if (moved) fs.writeSync(logFd, `not recorded as passed: ${moved}\n`);
+  // a gate that someone stopped stays "stopped", and one that passed despite a sleep stays a pass
+  const interrupted = (status !== 0 || Boolean(signal)) && !moved && !(signal && !timedOut) && sleep.sleptMs() > 0;
+  const sleptSeconds = Math.round(sleep.sleptMs() / 1000);
+  const sleptNote = `interrupted: the Mac slept (about ${sleptSeconds}s) during the gate; not a verdict on the code, run it again`;
+  if (interrupted) fs.writeSync(logFd, `${sleptNote}\n`);
   fs.closeSync(logFd);
   const waitedSeconds = testLockWaitSeconds();
   const ranSeconds = Math.max(0, Number(seconds) - waitedSeconds).toFixed(1);
   const ok = status === 0 && !signal && !moved;
-  const note = timedOut ? `stopped: ran longer than ${timeoutSeconds}s (gate.timeoutSeconds / AGENTDESK_GATE_TIMEOUT_S)` : signal ? `stopped by ${signal}` : moved;
+  const note = interrupted ? sleptNote : timedOut ? `stopped: ran longer than ${timeoutSeconds}s (gate.timeoutSeconds / AGENTDESK_GATE_TIMEOUT_S)` : signal ? `stopped by ${signal}` : moved;
   // a pass is only reusable when the tree was committed and untouched from the first line to the last
   const cached = ok && tested.cacheable && after.clean;
   const dirty = !tested.clean || !after.clean;
   const finishedAt = now();
-  const stopped = !ok && !moved && (!timedOut && !!signal); // a time-limit failure stays failed; a gate someone stopped is not a failed gate
-  record({ result: ok ? 'passed' : stopped ? 'stopped' : 'failed', exitCode: moved ? 1 : status, commit, tree, lane, ...dirtyFlag(dirty), seconds: Number(ranSeconds), ...(waitedSeconds ? { waitedSeconds } : {}), ...(machineWaitedMs > 0 ? { machineWaitedSeconds: Number((machineWaitedMs / 1000).toFixed(1)) } : {}), ...(machineRecord ? { machine: machineRecord } : {}), finishedAt, log, ...(note ? { note } : {}) });
+  const stopped = !ok && !moved && (!timedOut && !!signal) || interrupted; // a time-limit failure stays failed; a gate someone stopped, or one the machine slept through, is not a failed gate
+  const verdict = ok ? 'passed' : interrupted ? 'interrupted' : stopped ? 'stopped' : 'failed';
+  record({ result: ok ? 'passed' : stopped ? 'stopped' : 'failed', ...(interrupted ? { interrupted: 'sleep', sleptSeconds } : {}), exitCode: interrupted ? EXIT_INTERRUPTED : moved ? 1 : status, commit, tree, lane, ...dirtyFlag(dirty), seconds: Number(ranSeconds), ...(waitedSeconds ? { waitedSeconds } : {}), ...(machineWaitedMs > 0 ? { machineWaitedSeconds: Number((machineWaitedMs / 1000).toFixed(1)) } : {}), ...(machineRecord ? { machine: machineRecord } : {}), finishedAt, log, ...(note ? { note } : {}) });
   // every pass that really ran is a sample for the lane's usual time (lib/gate-estimate.js), clean checkout or not;
   // `at` is the record's finishedAt, so the same run is never counted twice
   if (ok && !fellBack) {
@@ -571,13 +582,14 @@ const finish = (status, signal) => {
     }, {}, { onCorrupt: 'reset' }); }
     catch (e) { if (!isRefused(e)) throw e; sayRefused(e); } // the pass is recorded; only its reuse is lost
   }
-  console.log(`${task}: ${ok ? 'passed' : stopped ? 'stopped' : 'failed'} (${commit ? `commit ${commit}${dirty ? ' + uncommitted changes' : ''}` : 'no commit'}, ${lane} lane, ${ranSeconds}s${waitedSeconds ? ` after ${waitedSeconds}s of waiting for another test run` : ''})${note ? ` ${note};` : ''} log: ${shownPath(log)}`);
+  console.log(`${task}: ${verdict} (${commit ? `commit ${commit}${dirty ? ' + uncommitted changes' : ''}` : 'no commit'}, ${lane} lane, ${ranSeconds}s${waitedSeconds ? ` after ${waitedSeconds}s of waiting for another test run` : ''})${note ? ` ${note};` : ''} log: ${shownPath(log)}`);
   releaseLocks();
-  try { backgroundJobs.closeGateJobs(config, task, ok); } catch { /* the page row is a convenience: a gate never fails over it */ }
-  emitDone(ok);
+  try { backgroundJobs.closeGateJobs(config, task, ok, Date.now(), interrupted); } catch { /* the page row is a convenience: a gate never fails over it */ }
+  if (interrupted) feedMachine('warn', translate(config.language, 'gate.feed.slept', { id: task }));
+  emitDone(ok, verdict === 'stopped' ? 'failed' : verdict);
   // stopped by a signal: die by the same signal, as before, so `timeout` and shells see what they always saw
   if (signal && !timedOut) { process.removeAllListeners(signal); process.kill(process.pid, signal); return; }
-  process.exit(ok ? 0 : 1);
+  process.exit(ok ? 0 : interrupted ? EXIT_INTERRUPTED : 1);
 };
 
 // npm runs in its own process group, so that when this gate is stopped (`timeout 1800`, Ctrl-C, a kill) the whole test tree goes with
@@ -585,6 +597,9 @@ const finish = (status, signal) => {
 // A plain command (`npm run verify`) is started directly, exactly as before; one that needs a shell (pipes, &&, quotes) goes through sh.
 // Running it through a shell is intended: it is the project owner's own gate command, from .claude/monitor.json on this computer
 // (or the file AGENTDESK_CONFIG names; `npm run verify` when none is set), never from the page or a request.
+const sleep = gateSafety.sleepWatch();
+const sleepTimer = setInterval(sleep.sample, gateSafety.SLEEP_SAMPLE_MS);
+sleepTimer.unref();
 const child = spawn(launch.command, launch.args, spawnOptions);
 // the holder file now names the test group (a gate killed outright leaves it running: the next holder waits for it) and the real start,
 // from which the cap a waiter judges this gate by is counted
