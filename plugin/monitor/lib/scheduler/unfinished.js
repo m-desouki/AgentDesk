@@ -5,6 +5,7 @@
 // it cannot be read.
 const path = require('path');
 const { tasksOf, namesTask } = require('../agent-tasks');
+const { isBranchName } = require('../branch-name');
 
 const ENDED = ['stopped', 'failed'];
 const isEnded = (worker) => ENDED.includes(worker.status);
@@ -29,7 +30,8 @@ const unfinishedTasks = async ({ workers, records = {}, ids, git, root, mainBran
 
   const seen = new Map();
   const once = (key, look) => { if (!seen.has(key)) seen.set(key, look()); return seen.get(key); };
-  const isMerged = async (dir, ref) => { const count = await git(dir, ['rev-list', '--count', `${mainBranch}..${ref}`]); return count.ok && count.out.trim() === '0'; };
+  // a main branch that is no branch name never reaches git (it could be read as an option): nothing is then proven to be on it
+  const isMerged = async (dir, ref) => { if (!isBranchName(mainBranch)) return false; const count = await git(dir, ['rev-list', '--count', `${mainBranch}..${ref}`]); return count.ok && count.out.trim() === '0'; };
   const isClean = async (dir) => { const status = await git(dir, ['status', '--porcelain']); return status.ok && !status.out.trim() && isMerged(dir, 'HEAD'); };
 
   for (const worker of ended) {

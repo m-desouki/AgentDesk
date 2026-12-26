@@ -1211,6 +1211,9 @@ test('a stopped or failed agent holds its tasks while its work is not on main, a
     const lines = ids.map((item) => ({ item, action: 'start-build' }));
     assert.deepEqual(creditTasks({ lines, state: { tasks, workers }, unfinished }).fit, ['TASK-3', 'TASK-4', 'TASK-8'], status);
     assert.deepEqual([...await find(async () => ({ ok: false, out: '' }))].sort(), ['TASK-1', 'TASK-2', 'TASK-3', 'TASK-4', 'TASK-5', 'TASK-6', 'TASK-7'], 'git cannot be read');
+    const asked = [];
+    const option = await unfinishedTasks({ workers, records, ids: new Set(ids), git: (dir, args) => { asked.push(...args); return run(dir, args); }, root, mainBranch: '--output=x' });
+    assert.deepEqual([option.has('TASK-3'), asked.some((arg) => arg.startsWith('--output'))], [true, false], 'a main branch that reads as an option');
   }
 });
 
