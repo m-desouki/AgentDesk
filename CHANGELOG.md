@@ -4,7 +4,7 @@ All notable changes. Versions follow [semantic versioning](https://semver.org): 
 
 ## Unreleased
 
-- The coordinator skill now says that a small finding tied to the work is fixed on the same task's branch before the merge and gets no new task; only a finding outside the work, or a big one, gets its own.
+- The coordinator skill now says that a task is one deliverable, with build, review, fixes, gate and merge as steps in it, instead of separate tasks for each. Small findings outside the work go into one leftovers task per area.
 - **No file can allow a push, anything public, a permanent deletion or spending any more.** Up to 1.8.0 the coordinator skill, `/agentdesk:start` and the session-start note let the project's `CLAUDE.md` allow them without your typed words. An agent or a run on your Console credit can edit `CLAUDE.md`, so they now always wait for your typed words in the chat. `CLAUDE.md` can still add to what needs them.
 - The list of what needs your typed words is the same everywhere (a push, anything public, a permanent deletion, spending and anything else that cannot be undone): the role lines, the session-start note, `/agentdesk:start` and the skill.
 - **The coordinator looks at every result before you get it.** When an agent's result comes back, the plugin reminds the coordinator session to open what it names and give its own view beside the agent's. The role lines no longer contradict each other: a full review goes to an agent, the look at a result is the coordinator's. `"coordinatorReminders": false` turns the reminder off.
