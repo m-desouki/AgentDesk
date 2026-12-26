@@ -331,6 +331,9 @@ test('a holder that cannot write its holder file gives its runs AGENTDESK_MACHIN
 
 test('ensureFile makes both levels and their holder files; a holder in a folder it cannot write still names itself in place', { skip: !POSIX || ROOT_USER }, () => {
   const ctx = setup();
+  const notYet = ml.ensureFile(ctx.env);
+  assert.deepEqual([notYet.ok, fs.existsSync(ctx.home)], [false, false], 'no AgentDesk folder of its own: the monitor\'s start writes nothing there');
+  fs.mkdirSync(ctx.home, { mode: 0o700 });
   assert.equal(ml.ensureFile(ctx.env).ok, true);
   for (const level of [0, 1]) {
     assert.ok(fs.statSync(ml.lockPath(ctx.locks, level)).isFile(), `level ${level} lock file`);
@@ -351,6 +354,7 @@ test('ensureFile makes both levels and their holder files; a holder in a folder 
 
 test('the file lock in a folder it cannot write runs at once and says so, instead of waiting for nobody', { skip: !POSIX || ROOT_USER }, () => {
   const ctx = setup();
+  fs.mkdirSync(ctx.home, { mode: 0o700 });
   ml.ensureFile(ctx.env);
   fs.chmodSync(ctx.locks, 0o500);
   try {

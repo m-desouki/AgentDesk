@@ -2661,6 +2661,7 @@ const serve = () => http.createServer((req, res) => {
   credit.begin();
   // the machine lock's file (lib/machine-lock.js), made here, outside any command sandbox: a gate in a sandbox can take the lock on a
   // file that exists, but cannot create it. Only made, never locked: a probe would take the lock for a moment and make a gate's poll miss.
+  // Only in an AgentDesk folder that is there already: the start writes no ~/.agentdesk of its own.
   require('./lib/machine-lock').ensureFile();
   refreshMachine().then(() => rebuild()).then(scheduleSafety).then(sweepCopies).then(sweepWorktrees);
   setInterval(refreshMachine, MACHINE_REFRESH_MS).unref?.();

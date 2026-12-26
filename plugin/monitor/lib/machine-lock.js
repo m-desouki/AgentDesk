@@ -91,9 +91,12 @@ const makeInfoFile = (dir, level) => {
 // Made by any AgentDesk process that can write there (the monitor server at start): a command sandbox can take the lock on a file
 // that exists, but cannot create it. Both levels, and their holder files, so a sandboxed run that gave up on the first level can
 // still take the second, and its holder can be named. Returns the first level's result. Never throws.
+// Only inside an AgentDesk folder that is already there: starting the monitor makes no ~/.agentdesk of its own (nothing else written
+// there yet stays so); the first heavy run outside a sandbox makes it.
 const ensureFile = (env = process.env) => {
   try {
     const dir = locksDir(env);
+    if (!fs.existsSync(path.dirname(dir))) return { ok: false, missing: true, why: 'the AgentDesk folder is not there yet' };
     const first = prepare(dir, lockPath(dir, 0));
     if (!first.ok) return first;
     prepare(dir, lockPath(dir, 1));
