@@ -336,9 +336,11 @@ test('in a browser: the waiting line, the new answer first with a dot, the full 
   await eventually(`!!document.getElementById('toast') && !!${row(2)}.querySelector('.qa.new')`, 'the mark to come back in the list');
   assert.equal(await run(listOpen), true, 'a failed "Read" leaves the list open');
   await run('restoreFetch()');
-  await run(`${row(2)}.querySelector('[data-read-answer]').click()`);
+  // as from the keyboard: the focus is on the button that goes away
+  await run(`(() => { const b = ${row(2)}.querySelector('[data-read-answer]'); b.focus(); b.click(); })()`);
   assert.deepEqual(await run(`[!!${row(2)}.querySelector('.qa.new'), ${dot}, ${row(2)}.querySelector('.qa-t').classList.contains('cut')]`), [false, false, true], 'at once, and short again');
   await eventually(`!(${listOpen})`, '"Read" to close the list');
+  assert.equal(await run('document.activeElement.id'), 'inbox-btn', 'the focus is on the hand button');
   assert.equal(await run(order), orderBefore, 'the card is back in its place');
   const options = `[...${row(2)}.querySelectorAll('.act[data-type="decide"]')].map((b) => b.textContent + (b.disabled ? ' (off)' : ''))`;
   assert.deepEqual(await run(options), ['Approve', 'Reject'], 'an open card keeps its options after "Read"');

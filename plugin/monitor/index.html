@@ -2221,7 +2221,11 @@ const readAnswer = async (target, fp, inList) => {
     if (!res.ok) error = errText((await res.json().catch(() => ({}))).error, res.status);
   } catch { error = tx('send.noServer'); }
   if (error) { if (readNow.get(target) === fp) readNow.delete(target); showToast(tx('send.fail', { error })); redraw(); }
-  else if (inList && dockOpen === 'inbox') setDock(null);
+  else if (inList && dockOpen === 'inbox') {
+    const here = document.activeElement === document.body || $('inbox-sec').contains(document.activeElement);
+    setDock(null);
+    if (here) $('inbox-btn').focus();
+  }
   tick(true);
 };
 document.addEventListener('click', (e) => {
