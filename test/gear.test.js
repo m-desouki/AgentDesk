@@ -72,7 +72,8 @@ const text = (id) => `document.getElementById('${id}').textContent`;
 const checked = (id) => `document.getElementById('${id}').getAttribute('aria-checked')`;
 
 test('the menu in a browser: saved by the server, the pause line, the keyboard, a small window, the report and the marks', { skip: SKIP, timeout: 120000 }, async (t) => {
-  if (process.platform !== 'darwin') return t.skip('text widths depend on macOS fonts');
+  const checksWidths = process.platform === 'darwin'; // the fonts of macOS
+  if (!checksWidths) t.diagnostic('text widths depend on macOS fonts');
   const { project, env, run, size, permission, key, load, eventually } = await openPage(t);
   const saved = () => readWorkSettings(project.root, env);
   await permission('denied');
@@ -103,7 +104,7 @@ test('the menu in a browser: saved by the server, the pause line, the keyboard, 
   await waitFor(() => saved().agents === 9, { what: 'one step down' });
   assert.deepEqual([await run(NUMBER), await run('document.activeElement.id')], [['9', 'xx', false, COUNTS], 'set-agents']);
   await run(CUT_OFF_CREDIT_READS);
-  for (const [enabled, words] of [[true, 'Subscription agents only, beside credit tasks.'], [false, COUNTS]]) { await run(`credit = { ...credit, enabled: ${enabled}, isReady: ${enabled} }; renderCredit()`); assert.equal(await run(text('set-agents-sub')), words, 'the credit is named only while it is on'); assert.ok(await run("$('set-agents-sub').offsetHeight < 1.5 * parseFloat(getComputedStyle($('set-agents-sub')).lineHeight)"), 'one line'); }
+  for (const [enabled, words] of [[true, 'Subscription agents only, beside credit tasks.'], [false, COUNTS]]) { await run(`credit = { ...credit, enabled: ${enabled}, isReady: ${enabled} }; renderCredit()`); assert.equal(await run(text('set-agents-sub')), words, 'the credit is named only while it is on'); if (checksWidths) assert.ok(await run("$('set-agents-sub').offsetHeight < 1.5 * parseFloat(getComputedStyle($('set-agents-sub')).lineHeight)"), 'one line'); }
   await key('ArrowDown', 40); await key('ArrowLeft', 37); await key('ArrowRight', 39);
   await waitFor(() => saved().agents === 8, { what: 'the arrows' });
   // what a row does is not on the screen, but in its tooltip and in the description of its control
