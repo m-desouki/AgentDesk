@@ -228,3 +228,30 @@ test('npm test: under a gate it does not wait for the gate; beside a gate it wai
   fs.writeFileSync(path.join(root, 'go'), '');
   await waitFor(() => { const free = ml.take({ kind: 'test', budgetMs: 0, secondLevel: false }); free.release(); return free.state === 'held'; }, { timeoutMs: 30000, what: 'the lock to come free when the tests end' });
 });
+
+// ---- TASK-453: the review of the machine lock
+test('AGENTDESK_MACHINE_LOCK=off on a gate is recorded, so the page and the feed say it runs without the lock', SLOW, async () => {
+  const y = project('proj-y');
+  go(y.root);
+  const off = await gate(y, 'MAIN', { AGENTDESK_MACHINE_LOCK: 'off' }).exited;
+  assert.equal(off.status, 0, off.stdout + off.stderr);
+  assert.deepEqual(checksOf(y).MAIN.machine, { state: 'off' });
+  const feed = fs.readFileSync(path.join(y.stateDir, 'feed.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+  const said = feed.find((line) => /AGENTDESK_MACHINE_LOCK=off/.test(line.text));
+  assert.ok(said, JSON.stringify(feed));
+  assert.equal(said.kind, 'warn');
+  assert.match(said.text, /^MAIN يعمل دون قفل الجهاز/);
+});
+
+test('the lane of a gate gets the token and AGENTDESK_TEST_TIMEOUT_S=0, never AGENTDESK_TEST_LOCK=off: its npm test still takes the old lock', SLOW, async () => {
+  const x = project('proj-x', { full: { command: 'node env.js' } });
+  fs.writeFileSync(path.join(x.root, 'env.js'), "require('fs').writeFileSync('.monitor-env.json', JSON.stringify({ token: process.env.AGENTDESK_MACHINE_LOCK_TOKEN || '', testLock: process.env.AGENTDESK_TEST_LOCK || '', timeout: process.env.AGENTDESK_TEST_TIMEOUT_S }));\n");
+  git(x.root, 'add', 'env.js');
+  git(x.root, 'commit', '-q', '-m', 'env');
+  const done = await gate(x, 'MAIN', { AGENTDESK_TEST_LOCK: 'on' }).exited;
+  assert.equal(done.status, 0, done.stdout + done.stderr);
+  const seen = JSON.parse(fs.readFileSync(path.join(x.root, '.monitor-env.json'), 'utf8'));
+  assert.match(seen.token, /^[0-9a-f]{24}$/);
+  assert.equal(seen.testLock, 'on', 'the gate does not turn the test lock off');
+  assert.equal(seen.timeout, '0', 'the lane has the gate\'s limit');
+});

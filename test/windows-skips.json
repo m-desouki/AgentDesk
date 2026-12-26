@@ -80,6 +80,7 @@
   "open-tasks-once.test.js": "uses ps",
   "own-folder.test.js": "uses sh and symlinks",
   "page-says.test.js": "sets the time zone with TZ, not tried on Windows",
+  "pipeline-queued.test.js": "starts the server, which uses ps",
   "plan-limit.test.js": "writes state files under the file lock, not tried on Windows",
   "problem-report.test.js": "uses ps",
   "progress.test.js": "writes state files under the file lock, not tried on Windows",

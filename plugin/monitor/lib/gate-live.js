@@ -261,7 +261,7 @@ const shape = (st, justDone = '') => {
 const plain = (value) => (typeof value === 'string' ? value.slice(0, 200) : '');
 const holderOf = (holder) => (holder && typeof holder === 'object' ? { project: plain(holder.project), task: plain(holder.task), lane: plain(holder.lane), since: plain(holder.since), leftSeconds: Number.isFinite(holder.leftSeconds) ? holder.leftSeconds : null, heldSeconds: Number.isFinite(holder.heldSeconds) ? holder.heldSeconds : null } : null);
 const waitOf = (wait) => (wait && typeof wait === 'object' ? { layer: wait.layer === 'local' ? 'local' : 'machine', holder: holderOf(wait.holder) } : { layer: 'machine', holder: null });
-const machineOf = (machine) => (machine && (machine.state === 'gave-up' || machine.state === 'none') ? { state: machine.state, missing: Boolean(machine.missing), holder: holderOf(machine.holder) } : null);
+const machineOf = (machine) => (machine && ['gave-up', 'none', 'off'].includes(machine.state) ? { state: machine.state, missing: Boolean(machine.missing), holder: holderOf(machine.holder) } : null);
 
 // liveIds: gate ids with a verify.js process right now (from pgrep). A "running" record with no process and older
 // than 20s is a gate that was killed; it is not shown as running.

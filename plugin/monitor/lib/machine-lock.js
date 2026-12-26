@@ -23,7 +23,9 @@
 // time among themselves), and then runs, saying so. AGENTDESK_MACHINE_LOCK=off skips the lock.
 //
 // Re-entry: the holder gives its lane AGENTDESK_MACHINE_LOCK_TOKEN; a nested run whose token is the one in a holder file whose pid
-// is alive skips the wait. A token alone is not trusted.
+// is alive skips the wait. A token alone is not trusted, so a holder that could not write its holder file (a sandbox) gives its lane
+// AGENTDESK_MACHINE_LOCK=off instead: a nested run would otherwise wait for the run it is part of.
+// A folder the file lock cannot be made in (a sandbox) holds nobody: the run starts at once and says so.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -80,10 +82,24 @@ const prepare = (dir, file) => {
   return { ok: true };
 };
 
+// An empty holder file, made when it is missing, so a holder that may write a file but not make one (some sandboxes) can still say
+// who holds the lock. Never through a link.
+const makeInfoFile = (dir, level) => {
+  try { fs.closeSync(fs.openSync(infoPath(dir, level), fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | (fs.constants.O_NOFOLLOW || 0), 0o600)); } catch { /* there already, or not ours to make */ }
+};
+
 // Made by any AgentDesk process that can write there (the monitor server at start): a command sandbox can take the lock on a file
-// that exists, but cannot create it. Never throws.
+// that exists, but cannot create it. Both levels, and their holder files, so a sandboxed run that gave up on the first level can
+// still take the second, and its holder can be named. Returns the first level's result. Never throws.
 const ensureFile = (env = process.env) => {
-  try { const dir = locksDir(env); return prepare(dir, lockPath(dir)); } catch (e) { return { ok: false, why: e.message }; }
+  try {
+    const dir = locksDir(env);
+    const first = prepare(dir, lockPath(dir, 0));
+    if (!first.ok) return first;
+    prepare(dir, lockPath(dir, 1));
+    for (let level = 0; level < LEVELS; level += 1) makeInfoFile(dir, level);
+    return first;
+  } catch (e) { return { ok: false, why: e.message }; }
 };
 
 const readInfo = (dir, level = 0) => {
@@ -97,11 +113,28 @@ const readInfo = (dir, level = 0) => {
 };
 // A holder file is believed while its pid runs; otherwise the holder is unknown.
 const trusted = (info, alive = pidAlive) => (info && Number.isInteger(info.pid) && info.pid > 0 && alive(info.pid) ? info : null);
+// In place, when no new file can be made beside it (a sandbox that lets a file be written but not created): only a plain file of
+// this user, never through a link. A reader may see it half written for a moment: then the holder is unknown for that moment.
+const writeInPlace = (file, text) => {
+  let fd;
+  try {
+    fd = fs.openSync(file, fs.constants.O_WRONLY | (fs.constants.O_NOFOLLOW || 0));
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile() || !ownUid(stat)) return false;
+    fs.ftruncateSync(fd, 0);
+    fs.writeSync(fd, text, 0);
+    return true;
+  } catch { return false; } finally { if (fd !== undefined) try { fs.closeSync(fd); } catch { /* closed */ } }
+};
 const writeInfo = (dir, level, value) => {
   const file = infoPath(dir, level);
   const temp = `${file}.${process.pid}.tmp`;
-  try { fs.writeFileSync(temp, `${JSON.stringify(value)}\n`, { mode: 0o600 }); fs.renameSync(temp, file); return true; }
-  catch { try { fs.rmSync(temp, { force: true }); } catch { /* nothing to remove */ } return false; } // a sandbox: others see "holder unknown"
+  const text = `${JSON.stringify(value)}\n`;
+  try { fs.writeFileSync(temp, text, { mode: 0o600 }); fs.renameSync(temp, file); return true; }
+  catch {
+    try { fs.rmSync(temp, { force: true }); } catch { /* nothing to remove */ }
+    return writeInPlace(file, text); // false: a sandbox, others see "holder unknown"
+  }
 };
 
 const startedAt = (info) => Date.parse(info.runAt || info.at || '');
@@ -119,6 +152,11 @@ const holderView = (info, now = Date.now()) => {
   };
 };
 const describeHolder = (view) => (view ? `${view.project || '?'} (${view.task || view.kind || '?'})${view.since ? ` since ${view.since}` : ''}` : 'holder unknown');
+
+// homeOf refuses an AGENTDESK_HOME that is relative or inside the project or the current folder, without a word: the account's home
+// is used. The line that says so, or ''.
+const homeNote = (env = process.env) => (env.AGENTDESK_HOME && path.resolve(env.AGENTDESK_HOME) !== path.resolve(homeOf(env))
+  ? 'machine lock: AGENTDESK_HOME is not used (not an absolute path, or inside the project or the current folder): the lock is the one in ~/.agentdesk' : '');
 
 // ---- mechanisms: attempt() -> 'held' | 'busy' | 'fallback'; release(); giveUp()
 const kernelMech = (name, file, { exlockFlag, selfTested }) => {
@@ -208,7 +246,8 @@ const fileMech = (dir, level, info) => {
     fd: null,
     why: '',
     attempt() {
-      try { held = gateLock.acquire(name, { dir, info, waitMs: 0, probes }).ok; } catch { held = false; }
+      // a folder this run cannot write (a sandbox): nobody holds anything there for us to wait for, so the run starts at once
+      try { held = gateLock.acquire(name, { dir, info, waitMs: 0, probes }).ok; } catch (e) { held = false; this.why = `the file lock cannot be made (${e.code || e.message})`; return 'unusable'; }
       return held ? 'held' : 'busy';
     },
     release() { if (held) { try { gateLock.release(name, { dir }); } catch { /* taken over */ } held = false; } },
@@ -256,6 +295,7 @@ const takeLevel = (level, o) => {
   for (;;) {
     const got = mech.attempt();
     if (got === 'held') break;
+    if (got === 'unusable') return { state: 'none', why: mech.why, waitedMs: o.now() - started, notes, level };
     if (got === 'fallback') {
       notes.push(`machine lock: ${mech.why}, so the file lock is used`);
       mech = makeMech('file', { dir: o.dir, level, file, info: fileInfo });
@@ -284,7 +324,13 @@ const takeLevel = (level, o) => {
   const previous = readInfo(o.dir, level);
   const at = new Date(o.now()).toISOString();
   const own = { v: 1, mech: mech.name, pid: process.pid, token: o.token, project: o.info.project || '', task: o.info.task || '', lane: o.info.lane || '', kind: o.kind, at, expectedSeconds: Number(o.info.expectedSeconds) || 0, maxSeconds: Number(o.info.maxSeconds) || (o.kind === 'test' ? TEST_MAX_S : 0) };
-  const wrote = writeInfo(o.dir, level, own);
+  // A live holder of the other mechanism (AGENTDESK_MACHINE_LOCK_MECH=file beside a kernel holder, or the other way round) does not
+  // keep this run out, but its holder file stays its own: the waiters and the page still name it, and its runs still re-enter.
+  const other = trusted(previous, o.alive);
+  const foreign = Boolean(other && other.pid !== process.pid && other.mech && other.mech !== mech.name);
+  if (foreign) notes.push(`machine lock: ${describeHolder(holderView(other, o.now()))} holds the ${other.mech} lock and this run the ${mech.name} lock: they do not keep each other out, and its holder file is left as it is`);
+  const wrote = !foreign && writeInfo(o.dir, level, own);
+  if (!foreign && !wrote) notes.push('machine lock: the holder file cannot be written here (a sandbox?): others see "holder unknown", and the runs inside this one take no machine lock');
   const orphanLine = previous && Object.keys(previous).length && previous.token !== o.token
     ? orphanWait(previous, { now: o.now, sleep: o.sleep, say: o.say, waitMs: o.orphanWaitMs, alive: o.alive }) : '';
   return { state: 'held', mech, level, own, wrote, waitedMs: o.now() - started, waited: told !== null, notes, orphanLine };
@@ -300,9 +346,10 @@ const take = ({
   sleep = sleepMs, now = Date.now, exlockFlag, alive = pidAlive, orphanWaitMs = ORPHAN_WAIT_MS, secondLevel = true,
 } = {}) => {
   const quiet = { release() {}, update() {}, fd: null, token: '', laneEnv: {}, waitedMs: 0, lines: [] };
-  if (env.AGENTDESK_MACHINE_LOCK === 'off') return { ...quiet, state: 'off', laneEnv: { AGENTDESK_MACHINE_LOCK: 'off' }, lines: ['machine lock: skipped (AGENTDESK_MACHINE_LOCK=off)'] };
+  if (env.AGENTDESK_MACHINE_LOCK === 'off') return { ...quiet, state: 'off', laneEnv: { AGENTDESK_MACHINE_LOCK: 'off' }, lines: ['machine lock: skipped (AGENTDESK_MACHINE_LOCK=off): this run does not wait for other heavy runs on this computer, and they do not wait for it'] };
   let dir;
   try { dir = locksDir(env); } catch (e) { return { ...quiet, state: 'none', why: e.message, lines: [`machine lock: not taken (${e.message}); this run and others do not wait for each other`] }; }
+  const told = [homeNote(env)].filter(Boolean);
   const given = env.AGENTDESK_MACHINE_LOCK_TOKEN;
   if (given) {
     for (let level = 0; level < LEVELS; level += 1) {
@@ -311,17 +358,22 @@ const take = ({
     }
   }
   const prepared = prepare(dir, lockPath(dir, 0));
-  if (!prepared.ok) return { ...quiet, state: 'none', why: prepared.why, missing: Boolean(prepared.missing), laneEnv: { AGENTDESK_MACHINE_LOCK: 'off' }, lines: [`machine lock: not taken, ${prepared.why}; this run and others do not wait for each other`] };
+  if (!prepared.ok) return { ...quiet, state: 'none', why: prepared.why, missing: Boolean(prepared.missing), laneEnv: { AGENTDESK_MACHINE_LOCK: 'off' }, lines: [...told, `machine lock: not taken, ${prepared.why}; this run and others do not wait for each other`] };
+  const mechName = chooseMech(platform, env);
+  if (env.AGENTDESK_MACHINE_LOCK_MECH === 'file' && platform === 'darwin') told.push('machine lock: AGENTDESK_MACHINE_LOCK_MECH=file: this run takes the file lock, which does not keep out the runs that take the system lock');
   const waitS = Number(env.AGENTDESK_GATE_MACHINE_WAIT_S ?? DEFAULT_WAIT_S);
   const options = {
     dir, kind, info, onWait, say, sleep, now, exlockFlag, alive, orphanWaitMs, pollMs,
     budgetMs: budgetMs ?? (Number.isFinite(waitS) && waitS >= 0 ? waitS * 1000 : DEFAULT_WAIT_S * 1000),
     token: crypto.randomBytes(12).toString('hex'),
-    mechName: chooseMech(platform, env),
+    mechName,
   };
-  const lines = [];
+  const lines = [...told];
   const first = takeLevel(0, options);
   lines.push(...first.notes);
+  if (first.state === 'none') {
+    return { ...quiet, state: 'none', why: first.why, missing: false, waitedMs: first.waitedMs, laneEnv: { AGENTDESK_MACHINE_LOCK: 'off' }, lines: [...lines, `machine lock: not taken, ${first.why}; this run starts at once, and this run and others do not wait for each other`] };
+  }
   let got = first;
   let gaveUp = null;
   if (first.state === 'gave-up') {
@@ -329,12 +381,14 @@ const take = ({
     const why = first.reason === 'past-cap' ? 'its holder is past its own time limit' : `waited ${Math.round(first.waitedMs / 1000)}s`;
     lines.push(`machine lock: gave up waiting for ${describeHolder(first.holder)} (${why})`);
     got = null;
-    if (secondLevel && prepare(dir, lockPath(dir, 1)).ok) {
+    const secondReady = secondLevel ? prepare(dir, lockPath(dir, 1)) : { ok: false, why: 'the second-level lock is not tried' };
+    if (secondReady.ok) {
       const second = takeLevel(1, options);
       lines.push(...second.notes);
       if (second.state === 'held') got = second;
+      else if (second.state === 'none') lines.push(`machine lock: the second-level lock cannot be used either (${second.why}), this run starts without any`);
       else lines.push(`machine lock: gave up on the second-level lock too (${describeHolder(second.holder)}), this run starts without any`);
-    }
+    } else lines.push(`machine lock: ${secondReady.why}, so this run starts without any machine lock`);
   }
   if (got && got.orphanLine) lines.push(got.orphanLine);
   if (got && !gaveUp && got.waited) lines.push(`machine lock: taken after ${Math.round(got.waitedMs / 1000)}s of waiting (${got.mech.name})`);
@@ -363,11 +417,13 @@ const take = ({
     waitedMs,
     waited: Boolean(gaveUp) || Boolean(got && got.waited),
     gaveUp: gaveUp ? { reason: gaveUp.reason, holder: gaveUp.holder } : null,
-    laneEnv: got ? { AGENTDESK_MACHINE_LOCK_TOKEN: options.token } : { AGENTDESK_MACHINE_LOCK: 'off' },
+    // a token only where a nested run can check it against the holder file; otherwise it would wait for the run it is part of
+    laneEnv: got && got.wrote ? { AGENTDESK_MACHINE_LOCK_TOKEN: options.token } : { AGENTDESK_MACHINE_LOCK: 'off' },
+    wrote: Boolean(got && got.wrote),
     lines,
     release,
     update,
   };
 };
 
-module.exports = { take, ensureFile, locksDir, lockPath, infoPath, readInfo, holderView, describeHolder, chooseMech, orphanWait, prepare, pastCap, TEST_MAX_S, DEFAULT_WAIT_S, POLL_MS, O_EXLOCK_DARWIN, UV_FS_O_EXLOCK_WIN };
+module.exports = { take, ensureFile, homeNote, locksDir, lockPath, infoPath, readInfo, holderView, describeHolder, chooseMech, orphanWait, prepare, pastCap, TEST_MAX_S, DEFAULT_WAIT_S, POLL_MS, O_EXLOCK_DARWIN, UV_FS_O_EXLOCK_WIN };

@@ -1,9 +1,12 @@
 // One heavy test run at a time on this computer (`npm test`, so agents and gates): two or three suites at once made timing tests fail.
 // The lock is the machine lock of plugin/monitor/lib/machine-lock.js, the same one every full gate of every project takes, so a gate
-// and a direct `npm test` never run side by side. A gate gives its lane AGENTDESK_TEST_LOCK=off: the run it holds the lock for does
-// not wait for it.
-// For one release the old lock file ~/.agentdesk/test-suite.lock is taken as well, after the machine lock: branches cut earlier know
-// only that one. It is made and judged like a gate lock (plugin/monitor/lib/gate-lock.js), and handed to `node --test`.
+// and a direct `npm test` never run side by side. A gate gives its lane AGENTDESK_MACHINE_LOCK_TOKEN: an `npm test` inside it re-enters
+// the machine lock by that token and does not wait for its own gate.
+// For one release the old lock file ~/.agentdesk/test-suite.lock is taken as well, after the machine lock, also under a gate: branches
+// cut earlier know only that one, so an `npm test` of such a branch waits for the tests of a full gate too. It is made and judged like a
+// gate lock (plugin/monitor/lib/gate-lock.js), and handed to `node --test`.
+// The holder file says when the tests started (runAt) and how long they may run (maxSeconds: the run's own limit plus a margin), so a
+// waiter judges the holder by the same limit the run has (AGENTDESK_TEST_TIMEOUT_S, which may be more than the default or 0).
 // The gate reads the lines printed here (lib/gate-events.js, verify.js): their beginning is fixed.
 // AGENTDESK_TEST_LOCK=off skips both; AGENTDESK_TEST_LOCK_DIR keeps the old lock in another folder, for the tests of the lock itself.
 const fs = require('fs');
@@ -64,17 +67,25 @@ const takeSuiteLock = ({ worktree, dir = lockDir(), sayEveryMs = SAY_EVERY_MS, s
 };
 
 const minutes = (ms) => Math.round(ms / 60000);
+const MARGIN_S = 300;
+const NO_LIMIT_CAP_S = 4 * 3600; // a run with no limit of its own: as a gate with none
+// How long a waiter lets the tests run from runAt before it takes the holder for hung.
+const runCapSeconds = (limitSeconds) => (limitSeconds > 0 ? limitSeconds + MARGIN_S : NO_LIMIT_CAP_S);
 const whoHolds = (view) => (view ? `${view.project || '?'} (${view.task || view.kind || '?'}${view.lane ? `, ${view.lane} lane` : ''}), since ${view.since || '?'}` : 'holder unknown');
 
 // The machine lock, then the old one. Returns { release, handTo(pid), fd, machine }: fd is the system lock's descriptor where it may
-// go to `node --test` (macOS: tested there that the test files' processes do not get it), null elsewhere.
-const takeTestLocks = ({ worktree, say = console.log, env = process.env, sayEveryMs = SAY_EVERY_MS }) => {
+// go to `node --test` (macOS: tested there that the test files' processes do not get it), null elsewhere. limitSeconds: the run's own
+// time limit (0 = none). handTo(pid) is called when the tests start: the holder file then says runAt and the cap from there.
+const takeTestLocks = ({ worktree, say = console.log, env = process.env, sayEveryMs = SAY_EVERY_MS, limitSeconds = machineLock.TEST_MAX_S }) => {
   const started = Date.now();
   let lastSaid = started;
   let told = false;
+  const waitS = Number(env.AGENTDESK_GATE_MACHINE_WAIT_S ?? machineLock.DEFAULT_WAIT_S);
+  const oldLockS = Number.isFinite(waitS) && waitS >= 0 ? waitS : machineLock.DEFAULT_WAIT_S;
   const machine = machineLock.take({
     kind: 'test',
-    info: { project: path.basename(worktree), task: 'npm test', worktree, maxSeconds: machineLock.TEST_MAX_S },
+    // until the tests start, counted from taking the lock: the wait for the old lock may come first
+    info: { project: path.basename(worktree), task: 'npm test', worktree, maxSeconds: oldLockS + runCapSeconds(limitSeconds) },
     env,
     onWait: (view) => { told = true; lastSaid = Date.now(); say(`test lock: waiting for another heavy test run on this computer: ${whoHolds(view)}`); },
     sleep: (ms) => {
@@ -86,15 +97,16 @@ const takeTestLocks = ({ worktree, say = console.log, env = process.env, sayEver
   const seconds = Math.round(machine.waitedMs / 1000);
   if (machine.gaveUp) say(`test lock: gave up after ${seconds}s of waiting, the tests run anyway`);
   else if (told) say(`test lock: taken after ${seconds}s of waiting, the tests start`);
-  const budgetLeft = Math.max(0, Number(env.AGENTDESK_GATE_MACHINE_WAIT_S ?? machineLock.DEFAULT_WAIT_S) * 1000 - machine.waitedMs);
+  const budgetLeft = Math.max(0, oldLockS * 1000 - machine.waitedMs);
   const old = takeSuiteLock({ worktree, dir: lockDir(env), say, budgetMs: budgetLeft, sayEveryMs });
   const fd = process.platform === 'darwin' && machine.mech === 'darwin' ? machine.fd : null;
   return {
     fd,
     machine,
-    handTo: (pid) => { old.handTo(pid); if (fd !== null) machine.update({ pid }); }, // the holder file names whoever holds the descriptor now
+    // the holder file names whoever holds the descriptor now, and the start of the tests
+    handTo: (pid) => { old.handTo(pid); machine.update({ ...(fd !== null ? { pid } : {}), runAt: new Date().toISOString(), maxSeconds: runCapSeconds(limitSeconds) }); },
     release: () => { old(); machine.release(); },
   };
 };
 
-module.exports = { takeSuiteLock, takeTestLocks, lockDir, NAME };
+module.exports = { takeSuiteLock, takeTestLocks, lockDir, runCapSeconds, NAME };

@@ -3669,7 +3669,7 @@ const idCell = (id, pre) => (pre ? `<span class="ox-c-id">${pre}<span class="en"
 /* bug-mark:end */
 // The task a row waits on, with how many others: "TASK-31 and 3 more".
 const waitingIds = (row) => (row.waitingMore ? txn('pipe.waitingIds', row.waitingMore, { id: row.waitingOn }) : row.waitingOn);
-const pipeWhat = (r) => r.staleGate && r.state === 'wait' ? tx('pipe.staleGate') : rowStatusKind(r) === 'dep' ? tx('pipe.waitingOn', { id: waitingIds(r) }) : r.state === 'done' ? (r.local ? tx('pipe.done') : tx('pipe.live')) : r.local && r.state === 'wait' && r.step === 2 ? tx('pipe.localWait') : r.state === 'run' ? (r.aside ? tx('who.verb')[r.agent.role] : RUN_TEXT[r.step]) : r.state === 'fail' ? FAIL_TEXT[r.step] : WAIT_TEXT[r.step];
+const pipeWhat = (r) => r.queued && r.state === 'wait' ? tx('pipe.queued') : r.staleGate && r.state === 'wait' ? tx('pipe.staleGate') : rowStatusKind(r) === 'dep' ? tx('pipe.waitingOn', { id: waitingIds(r) }) : r.state === 'done' ? (r.local ? tx('pipe.done') : tx('pipe.live')) : r.local && r.state === 'wait' && r.step === 2 ? tx('pipe.localWait') : r.state === 'run' ? (r.aside ? tx('who.verb')[r.agent.role] : RUN_TEXT[r.step]) : r.state === 'fail' ? FAIL_TEXT[r.step] : WAIT_TEXT[r.step];
 const ROLE_ICON = { planner: 'clipboard', executor: 'hammer', reviewer: 'eye' };
 // The progress of a row: the number ("≈" in front of an estimate), and for side work one bar (a moving one when there is no basis).
 // progressSources keeps how to work each row's number out again, so the 1s timer moves it without a redraw.
@@ -4443,6 +4443,7 @@ const machineWaitText = (g, { tx, txn, clock }) => {
   }
   const machine = g.machine;
   if (!machine) return null;
+  if (machine.state === 'off') return { cls: 'warn', text: tx('mwait.off') };
   if (machine.state === 'none') return { cls: 'warn', text: machine.missing ? tx('mwait.none') : tx('mwait.noneOther') };
   const h = machine.holder;
   if (!h) return { cls: 'warn', text: tx('mwait.gaveUpUnknown') };

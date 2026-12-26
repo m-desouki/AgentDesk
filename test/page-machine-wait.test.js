@@ -42,3 +42,10 @@ test('a waiting gate has no late clock: its row has no meter against the usual t
   const running = html.slice(html.indexOf('const runningGate = '), html.indexOf('const GATE_HEAD'));
   assert.match(running, /if \(g\.phase === 'queued'\) return queuedGate\(g\);/);
 });
+
+test('a gate that runs with the machine lock switched off says so in amber, in Arabic and in English (TASK-453)', () => {
+  const off = { machine: { state: 'off', holder: null } };
+  assert.deepEqual({ ...machineWaitText(off, helpers('ar')) }, { cls: 'warn', text: 'يعمل دون قفل الجهاز: أوقفه AGENTDESK_MACHINE_LOCK=off لهذا التشغيل' });
+  assert.equal(machineWaitText(off, helpers('en')).text, 'Running without the machine lock: AGENTDESK_MACHINE_LOCK=off turned it off for this run');
+  assert.match(fs.readFileSync(path.join(__dirname, '..', 'plugin', 'monitor', 'lib', 'gate-live.js'), 'utf8'), /\['gave-up', 'none', 'off'\]\.includes\(machine\.state\)/, 'the gate list passes it on');
+});

@@ -98,7 +98,7 @@ const bootedSims = (procs) => {
 
 const runningGateTasks = () => {
   const checks = readJson(path.join(STATE, 'checks.json'), {});
-  return Object.values(checks).filter((c) => c.result === 'running' && (Date.now() - Date.parse(c.startedAt || 0)) / 1000 < GATE_MAX_SECONDS).map((c) => c.task);
+  return rules.runningGates(checks, { maxSeconds: GATE_MAX_SECONDS, machineWaitSeconds: Number(process.env.AGENTDESK_GATE_MACHINE_WAIT_S || 3600) });
 };
 
 // Proof of origin for the unscoped kinds. Looks at the candidates as they are now:

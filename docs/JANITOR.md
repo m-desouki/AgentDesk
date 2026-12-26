@@ -4,7 +4,7 @@
 
 > `monitor/…` below is `plugin/monitor/…` in this repository, `state/` is the project's `stateDir`, and `agentdesk <command>` is the [shell function from the guide](GUIDE.md#step-3-optional-the-command-in-your-own-terminal). Ports, the main checkout, the main branch, the worktrees folder, the permanent worktrees and the script names it recognises come from the project's `.claude/monitor.json`. Examples use sample values (monitor on 6400, a backlog board on 6420, `scripts/qa-fixture-server.js`).
 >
-> Scope: the janitor only acts on processes that started inside the project root and on worktrees under the project's `worktreesDir`. A headless Chrome on a temp profile, an emulator or a simulator is closed only with proof that this project started it, and the last two only when the project also lists their kind (see "Proof of origin"). Running gates of the project are read from the process list and `checks.json`.
+> Scope: the janitor only acts on processes that started inside the project root and on worktrees under the project's `worktreesDir`. A headless Chrome on a temp profile, an emulator or a simulator is closed only with proof that this project started it, and the last two only when the project also lists their kind (see "Proof of origin"). Running gates of the project are read from the process list and `checks.json` (a gate that waits for the machine lock has no `startedAt` yet and counts from its `queuedAt`).
 
 
 Finds services we started and closes the ones whose work is finished, so leftovers (a booted iOS Simulator, a QA fixture server, headless Chrome...) stop eating CPU and timing out gates.

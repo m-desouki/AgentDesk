@@ -3,8 +3,9 @@
 // One heavy run at a time on this computer: a second one, or one beside a full gate of any project, waits (scripts/test-lock.js).
 // `node --test <files>` takes no lock.
 // The run has its own time limit, counted from the start of the tests, not from the wait before them: AGENTDESK_TEST_TIMEOUT_S
-// (default 1800, 0 = none). So no `timeout 600 npm test` is needed around it, and the wait for the lock never kills a run. A run
-// under a gate (AGENTDESK_TEST_LOCK=off) has the gate's limit instead.
+// (default 1800, 0 = none). So no `timeout 600 npm test` is needed around it, and the wait for the lock never kills a run. A gate
+// gives its lane AGENTDESK_TEST_TIMEOUT_S=0: a run under a gate has the gate's limit instead. AGENTDESK_TEST_LOCK=off skips the locks,
+// says so, and keeps the limit.
 // On Windows the files listed in test/windows-skips.json are left out, each printed with its reason. Elsewhere every file runs.
 const fs = require('fs');
 const path = require('path');
@@ -34,7 +35,9 @@ const main = () => {
 
   // loaded only when a lock is wanted: the tests of this script run a copy of it that has no plugin folder
   const locked = process.env.AGENTDESK_TEST_LOCK !== 'off';
-  const locks = locked ? require('./test-lock').takeTestLocks({ worktree: ROOT }) : null;
+  if (!locked) console.log('test lock: skipped (AGENTDESK_TEST_LOCK=off): this run does not wait for other heavy runs on this computer, and they do not wait for it');
+  const limit = timeLimitSeconds(process.env);
+  const locks = locked ? require('./test-lock').takeTestLocks({ worktree: ROOT, limitSeconds: limit }) : null;
   const release = () => locks?.release();
   // macOS: the system lock's descriptor goes to `node --test` as its fd 3, so a wrapper killed outright (SIGKILL) leaves the lock with
   // the tests. The processes of the test files do not get it (node passes on only the descriptors it is told to).
@@ -51,7 +54,6 @@ const main = () => {
   const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'];
   let stopped = null;
   for (const signal of signals) process.on(signal, () => { stopped = signal; child.kill(signal === 'SIGHUP' ? 'SIGTERM' : signal); });
-  const limit = locked ? timeLimitSeconds(process.env) : 0;
   let timedOut = false;
   if (limit > 0) {
     setTimeout(() => {

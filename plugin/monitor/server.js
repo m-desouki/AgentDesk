@@ -1071,6 +1071,8 @@ const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees 
   const now = Date.now();
   const liveGates = new Set((machineCache && machineCache.gateIds) || []);
   const gateRunning = (c) => !!c && c.result === 'running' && (liveGates.has(c.task) || now - Date.parse(c.startedAt || c.queuedAt || 0) < 20000);
+  // a gate waiting for the machine lock (phase 'queued', no startedAt yet) is no run: its row waits, with the wait's clock
+  const gateQueued = (c) => gateRunning(c) && c.phase === 'queued';
   const fresh = (a) => a.status === 'working' && !isPresumedGone(a, now);
   const list = Object.values(agents).filter((a) => a && typeof a === 'object' && typeof a.id === 'string');
   const byTask = new Map();
@@ -1137,7 +1139,9 @@ const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees 
     const lastAt = last ? Date.parse(last.updatedAt || 0) || 0 : 0;
     const checkAt = check ? Date.parse(check.finishedAt || 0) || 0 : 0;
     let step = 0, state = 'wait', agent = null, since = '', lane = '', gate = '', staleGate = null;
-    if (gateRunning(check)) { step = 2; state = 'run'; since = check.startedAt || check.queuedAt; lane = check.lane || 'fast'; gate = id; }
+    let queued = false;
+    if (gateQueued(check)) { step = 2; state = 'wait'; since = check.queuedAt || ''; lane = check.lane || 'fast'; gate = id; queued = true; }
+    else if (gateRunning(check)) { step = 2; state = 'run'; since = check.startedAt; lane = check.lane || 'fast'; gate = id; }
     // The merge chain wins: once the task's branch is in main, an executor still working on it (finishing its report,
     // or waiting on its own background job) must not pull the row back to "building 18%, late" beside the MAIN gate. It is only
     // attached to the row (below) so the row still names who works.
@@ -1150,7 +1154,8 @@ const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees 
     } else if (merge) {
       const covers = !!(main && main.commit) && await isAncestor(merge.sha, main.commit);
       if (dep) { step = 5; state = 'run'; agent = dep; since = dep.startedAt; }
-      else if (covers && gateRunning(main)) { step = 4; state = 'run'; since = main.startedAt || main.queuedAt; lane = main.lane || 'full'; gate = 'MAIN'; }
+      else if (covers && gateQueued(main)) { step = 4; state = 'wait'; since = main.queuedAt || ''; lane = main.lane || 'full'; gate = 'MAIN'; queued = true; }
+      else if (covers && gateRunning(main)) { step = 4; state = 'run'; since = main.startedAt; lane = main.lane || 'full'; gate = 'MAIN'; }
       else if (covers && main.result === 'passed') { step = 5; state = 'wait'; since = main.finishedAt || ''; }
       else if (covers && main.result === 'failed' && !mainStale) { step = 4; state = 'fail'; since = main.finishedAt || ''; gate = 'MAIN'; }
       else if (covers && main.result === 'failed') { step = 4; state = 'wait'; since = main.finishedAt || ''; staleGate = { commit: String(main.commit).slice(0, 8), head: headShort, at: main.finishedAt || '' }; }
@@ -1178,7 +1183,7 @@ const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees 
     // it reports no progress, and a gate or a deploy already shows through its own record. With several, one that still reports
     // beats a silent one, then the latest started.
     let aside = false;
-    if (t.status !== 'Done' && state === 'wait' && !merge && !agent && step < 3) {
+    if (t.status !== 'Done' && state === 'wait' && !queued && !merge && !agent && step < 3) {
       const helpers = live.filter((a) => ['planner', 'researcher'].includes(a.role) && !a.sideOf && !isJob(a))
         .sort((a, b) => Number(!!stallOf(a)) - Number(!!stallOf(b)) || String(b.startedAt).localeCompare(String(a.startedAt)));
       if (helpers.length) { aside = true; state = 'run'; agent = helpers[0]; since = agent.startedAt || ''; }
@@ -1202,6 +1207,7 @@ const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees 
     rows.push({
       id, title: String(t.title || ''), status: t.status || '', step, state, lane, gate, local,
       ...(aside ? { aside } : {}),
+      ...(queued && state === 'wait' ? { queued: true } : {}),
       agent: agentView(agent, id), ...(also.length ? { also } : {}), lastNote: newestRow ? newestRow.note || '' : '', since: since || '',
       startedAt: starts.length ? new Date(Math.min(...starts)).toISOString() : '',
       lastActivity: lastActivity ? new Date(lastActivity).toISOString() : '',

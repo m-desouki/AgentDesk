@@ -435,4 +435,12 @@ const keepWorthyIgnored = (statusText, name = '') => String(statusText || '').sp
 
 const planWorktrees = (worktrees, ctx) => worktrees.map((wt) => ({ ...wt, ...decideWorktree(wt, ctx) }));
 
-module.exports = { SERVICE_KINDS, keepWorthyIgnored, agentRows, MAIN_GATE_ONLY, OPEN_AGENT_MAX_SECONDS, UNSCOPED_KINDS, WORKTREES_DIR, MAIN_BRANCH, PERMANENT_WORKTREES, WORKTREE_REMOVE_IDLE_SECONDS, WORKTREE_ASK_IDLE_SECONDS, worktreeTask, decideWorktree, planWorktrees, CHROME_DRIVER_MAX_SECONDS, GATE_MENTION, PS_COLUMNS, isTerminalShell, ownerOf, inProject, PROJECT_ROOT, MAIN_APP, isMainCheckout, PROTECTED_PORTS, YOUNG_SECONDS, SIM_MAX_SECONDS, STALE_AGENT_SECONDS, parseEtime, parsePs, classify, taskOf, protectedPids, candidates, agentSets, decide, plan, ancestorsOf, descendantsOf };
+// The ids of the gates that run now, by checks.json. A gate waiting for the machine lock (phase 'queued') has no startedAt yet, only
+// queuedAt: it counts from there, with the longest machine wait (two levels of the lock and the orphan wait) on top of its run.
+const runningGates = (checks, { now = Date.now(), maxSeconds, machineWaitSeconds = 3600 } = {}) => Object.values(checks || {}).filter((c) => {
+  if (!c || c.result !== 'running') return false;
+  if (c.startedAt) return (now - Date.parse(c.startedAt)) / 1000 < maxSeconds;
+  return c.phase === 'queued' && (now - Date.parse(c.queuedAt || 0)) / 1000 < maxSeconds + 2 * machineWaitSeconds + 300;
+}).map((c) => c.task);
+
+module.exports = { runningGates, SERVICE_KINDS, keepWorthyIgnored, agentRows, MAIN_GATE_ONLY, OPEN_AGENT_MAX_SECONDS, UNSCOPED_KINDS, WORKTREES_DIR, MAIN_BRANCH, PERMANENT_WORKTREES, WORKTREE_REMOVE_IDLE_SECONDS, WORKTREE_ASK_IDLE_SECONDS, worktreeTask, decideWorktree, planWorktrees, CHROME_DRIVER_MAX_SECONDS, GATE_MENTION, PS_COLUMNS, isTerminalShell, ownerOf, inProject, PROJECT_ROOT, MAIN_APP, isMainCheckout, PROTECTED_PORTS, YOUNG_SECONDS, SIM_MAX_SECONDS, STALE_AGENT_SECONDS, parseEtime, parsePs, classify, taskOf, protectedPids, candidates, agentSets, decide, plan, ancestorsOf, descendantsOf };

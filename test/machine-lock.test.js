@@ -313,3 +313,101 @@ test('platform: macOS uses the system lock; Linux and Windows stay on the file l
   assert.equal(ml.UV_FS_O_EXLOCK_WIN, 0x10000000, 'libuv include/uv/win.h');
   assert.equal(ml.O_EXLOCK_DARWIN, 0x20);
 });
+
+// ---- TASK-453: the review of the machine lock
+const ROOT_USER = process.getuid?.() === 0;
+
+test('a holder that cannot write its holder file gives its runs AGENTDESK_MACHINE_LOCK=off, not a token they cannot check, and says so', { skip: !POSIX }, () => {
+  const ctx = setup();
+  fs.mkdirSync(path.join(ml.infoPath(ctx.locks), 'in-the-way'), { recursive: true }); // neither a rename nor a write in place can land
+  const got = takeHere(ctx);
+  try {
+    assert.equal(got.state, 'held');
+    assert.equal(got.wrote, false);
+    assert.deepEqual(got.laneEnv, { AGENTDESK_MACHINE_LOCK: 'off' });
+    assert.match(got.lines.join('\n'), /the holder file cannot be written here \(a sandbox\?\): others see "holder unknown", and the runs inside this one take no machine lock/);
+  } finally { got.release(); }
+});
+
+test('ensureFile makes both levels and their holder files; a holder in a folder it cannot write still names itself in place', { skip: !POSIX || ROOT_USER }, () => {
+  const ctx = setup();
+  assert.equal(ml.ensureFile(ctx.env).ok, true);
+  for (const level of [0, 1]) {
+    assert.ok(fs.statSync(ml.lockPath(ctx.locks, level)).isFile(), `level ${level} lock file`);
+    assert.deepEqual(fs.readFileSync(ml.infoPath(ctx.locks, level), 'utf8'), '', `level ${level} holder file, empty`);
+  }
+  if (!MAC) return; // the file lock must make a file in the folder (see the next test)
+  fs.chmodSync(ctx.locks, 0o500);
+  let got;
+  try {
+    got = takeHere(ctx, { info: { project: 'sandboxed', task: 'MAIN' } });
+    assert.equal(got.state, 'held');
+    assert.equal(got.wrote, true, 'written in place');
+    assert.equal(ml.readInfo(ctx.locks).project, 'sandboxed');
+    assert.deepEqual(got.laneEnv, { AGENTDESK_MACHINE_LOCK_TOKEN: got.token });
+  } finally { got?.release(); fs.chmodSync(ctx.locks, 0o700); }
+  assert.deepEqual(ml.readInfo(ctx.locks), {}, 'cleared on release');
+});
+
+test('the file lock in a folder it cannot write runs at once and says so, instead of waiting for nobody', { skip: !POSIX || ROOT_USER }, () => {
+  const ctx = setup();
+  ml.ensureFile(ctx.env);
+  fs.chmodSync(ctx.locks, 0o500);
+  try {
+    const at = Date.now();
+    const got = takeHere(ctx, { budgetMs: 30000, env: { AGENTDESK_MACHINE_LOCK_MECH: 'file' } });
+    assert.ok(Date.now() - at < 2000, `at once, not after the budget (${Date.now() - at} ms)`);
+    assert.equal(got.state, 'none');
+    assert.deepEqual(got.laneEnv, { AGENTDESK_MACHINE_LOCK: 'off' });
+    assert.match(got.lines.join('\n'), /not taken, the file lock cannot be made \((EACCES|EPERM)\); this run starts at once/);
+  } finally { fs.chmodSync(ctx.locks, 0o700); }
+});
+
+test('a run that gave up and cannot take the second level says that it runs without any lock', { ...SLOW, skip: !POSIX }, async () => {
+  const ctx = setup();
+  const hung = holder(ctx, { INFO: JSON.stringify({ project: 'hung', task: 'MAIN', maxSeconds: 1 }) });
+  await hung.result();
+  await pause(1200);
+  fs.writeFileSync(path.join(ctx.dir, 'elsewhere'), '');
+  fs.symlinkSync(path.join(ctx.dir, 'elsewhere'), ml.lockPath(ctx.locks, 1));
+  const got = takeHere(ctx, { budgetMs: 30000 });
+  assert.equal(got.state, 'gave-up');
+  assert.deepEqual(got.laneEnv, { AGENTDESK_MACHINE_LOCK: 'off' });
+  assert.match(got.lines.join('\n'), /the lock file is a link, so this run starts without any machine lock/);
+  go(ctx);
+  await hung.exited;
+});
+
+test('AGENTDESK_MACHINE_LOCK_MECH=file beside a holder of the system lock warns and leaves that holder\'s file as it is', { ...SLOW, skip: !MAC }, async () => {
+  const ctx = setup();
+  const first = holder(ctx, { INFO: JSON.stringify({ project: 'kernel-holder', task: 'MAIN' }) });
+  const one = await first.result();
+  assert.equal(one.mech, 'darwin');
+  const got = takeHere(ctx, { env: { AGENTDESK_MACHINE_LOCK_MECH: 'file' } });
+  try {
+    assert.equal(got.state, 'held');
+    assert.equal(got.mech, 'file');
+    const said = got.lines.join('\n');
+    assert.match(said, /AGENTDESK_MACHINE_LOCK_MECH=file: this run takes the file lock, which does not keep out the runs that take the system lock/);
+    assert.match(said, /kernel-holder \(MAIN\).* holds the darwin lock and this run the file lock: they do not keep each other out, and its holder file is left as it is/);
+    const info = ml.readInfo(ctx.locks);
+    assert.equal(info.token, one.token, 'the holder file still names the holder');
+    assert.equal(info.pid, one.pid);
+    assert.deepEqual(got.laneEnv, { AGENTDESK_MACHINE_LOCK: 'off' });
+  } finally { got.release(); }
+  assert.equal(ml.readInfo(ctx.locks).token, one.token, 'the release leaves it too');
+  go(ctx);
+  await first.exited;
+});
+
+test('an AGENTDESK_HOME that homeOf refuses is said, not silently replaced by the account\'s home', () => {
+  const said = /AGENTDESK_HOME is not used \(not an absolute path, or inside the project or the current folder\): the lock is the one in ~\/\.agentdesk/;
+  assert.match(ml.homeNote({ AGENTDESK_HOME: 'relative/home' }), said);
+  assert.match(ml.homeNote({ AGENTDESK_HOME: path.join(process.cwd(), 'inside') }), said);
+  assert.equal(ml.homeNote({ AGENTDESK_HOME: setup().home }), '');
+  assert.equal(ml.homeNote({}), '');
+  const ctx = setup();
+  const got = takeHere(ctx);
+  got.release();
+  assert.ok(!got.lines.some((line) => said.test(line)), 'a home outside the project says nothing');
+});

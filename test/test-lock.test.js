@@ -218,3 +218,55 @@ for (const lock of ['lane-full', 'browser-TASK-9']) {
     assert.equal(run.status, 0, run.stdout + run.stderr);
   });
 }
+
+// ---- TASK-453: the review of the machine lock
+const ml = require('../plugin/monitor/lib/machine-lock');
+
+test('under a gate (a token of a live holder) npm test re-enters the machine lock and still takes the old lock, which older branches know', SLOW, async (t) => {
+  const gateHolds = ml.take({ kind: 'gate', info: { project: 'the-gate', task: 'MAIN' }, budgetMs: 5000, pollMs: 100 });
+  t.after(() => gateHolds.release());
+  assert.equal(gateHolds.state, 'held', gateHolds.lines.join('\n'));
+  const dir = lockDirOf();
+  const root = suite(t);
+  const run = start(t, root, dir, { AGENTDESK_MACHINE_LOCK_TOKEN: gateHolds.token });
+  await ran(root);
+  await handedOver(dir, run.child);
+  assert.equal(readJson(lockPath(dir)).worktree, fs.realpathSync(root), 'the old lock is held by this run');
+  // an `npm test` of a branch cut before the machine lock takes only the old lock: it waits
+  const older = suite(t);
+  const said = [];
+  require('../scripts/test-lock').takeSuiteLock({ worktree: older, dir, budgetMs: 500, sayEveryMs: 100, say: (line) => said.push(line) });
+  assert.match(said.join('\n'), /test lock: waiting for another full test run: pid \d+ in .*gave up after \d+s of waiting for the old lock/s, 'an older npm test waits for the tests of the gate');
+  assert.equal(readJson(lockPath(dir)).worktree, fs.realpathSync(root), 'still held by the run under the gate');
+  go(root);
+  const { status, output } = await run.ended;
+  assert.equal(status, 0, output);
+  assert.match(output, /test lock: held by the run this one is part of \(pid \d+\)/);
+  assert.doesNotMatch(output, /test lock: waiting/);
+});
+
+test('the holder file of npm test says when its tests started and its own limit plus a margin, not a fixed 1800 s from the take', SLOW, async (t) => {
+  for (const [limit, cap] of [['2400', 2700], ['0', 4 * 3600]]) {
+    const dir = lockDirOf();
+    const root = suite(t);
+    const before = Date.now();
+    const run = start(t, root, dir, { AGENTDESK_TEST_TIMEOUT_S: limit });
+    await ran(root);
+    await waitFor(() => ml.readInfo(ml.locksDir())?.runAt, { what: 'the holder file to say when the tests started' });
+    const info = ml.readInfo(ml.locksDir());
+    assert.equal(info.kind, 'test');
+    assert.equal(info.maxSeconds, cap, `AGENTDESK_TEST_TIMEOUT_S=${limit}`);
+    assert.ok(Date.parse(info.runAt) >= Date.parse(info.at) && Date.parse(info.runAt) >= before - 1000);
+    go(root);
+    assert.equal((await run.ended).status, 0, run.output());
+  }
+  assert.equal(require('../scripts/test-lock').runCapSeconds(1800), 2100);
+});
+
+test('AGENTDESK_TEST_LOCK=off says that it skips the locks, and keeps the time limit', SLOW, async (t) => {
+  const root = suite(t);
+  const { status, output } = await start(t, root, lockDirOf(), { AGENTDESK_TEST_LOCK: 'off', AGENTDESK_TEST_TIMEOUT_S: '2' }).ended;
+  assert.match(output, /^test lock: skipped \(AGENTDESK_TEST_LOCK=off\): this run does not wait for other heavy runs on this computer, and they do not wait for it$/m);
+  assert.match(output, /test run: stopped after 2s \(AGENTDESK_TEST_TIMEOUT_S\)/);
+  assert.equal(status, 1, output);
+});

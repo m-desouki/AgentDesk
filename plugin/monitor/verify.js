@@ -24,7 +24,8 @@
 // its descriptor never goes to a child. The wait never fails the gate: after AGENTDESK_GATE_MACHINE_WAIT_S (3600) or when the holder
 // is past its own cap, the gate runs anyway and says so. While it waits the record says phase 'queued' (no startedAt yet), and
 // state/locks/id-<ID>.queued tells the gates behind it with the same id or checkout that this wait does not count against theirs.
-// The lane gets AGENTDESK_MACHINE_LOCK_TOKEN and AGENTDESK_TEST_LOCK=off, so a gate or `npm test` inside it does not wait for this one.
+// The lane gets AGENTDESK_MACHINE_LOCK_TOKEN, so a gate or `npm test` inside it re-enters the lock and does not wait for this one;
+// an `npm test` inside it still takes the old test-suite.lock, which the `npm test` of a branch cut earlier knows.
 // Up to two lanes (gate.lanes in the config). A TASK-n gate runs the lane named by gate.taskLane, the fast one when the
 // project has it; MAIN (and any other id) runs the full lane. AGENTDESK_GATE_LANE=full|fast overrides. A branch without the fast
 // lane's npm script runs full. The cache is keyed by lane:
@@ -364,6 +365,10 @@ const takeMachine = (lane) => {
     machineRecord = { state: 'gave-up', reason: got.gaveUp.reason, holder: view ? { project: view.project, task: view.task, lane: view.lane, since: view.since, heldSeconds: view.heldSeconds } : null };
     if (view) feedMachine('warn', translate(config.language, 'mwait.feed.gaveUp', { id: task, project: view.project || '?', task: view.task || view.kind || '?', held: minutesText(view.heldSeconds || 0) }));
     else feedMachine('warn', translate(config.language, 'mwait.feed.gaveUpUnknown', { id: task }));
+  } else if (got.state === 'off') {
+    // switched off for this run: the page and the feed say so, not only the log
+    machineRecord = { state: 'off' };
+    feedMachine('warn', translate(config.language, 'mwait.feed.off', { id: task }));
   } else if (got.state === 'none') {
     machineRecord = { state: 'none', missing: Boolean(got.missing) };
     feedMachine('warn', got.missing ? translate(config.language, 'mwait.feed.none', { id: task }) : translate(config.language, 'mwait.feed.noneOther', { id: task }));
@@ -481,10 +486,13 @@ const launch = !needsShell ? gateSafety.backgroundPriority(laneExecutable, laneA
   : BASH ? gateSafety.backgroundPriority(BASH, ['-o', 'pipefail', '-c', laneCommand]) : gateSafety.backgroundPriority('sh', ['-c', laneCommand]);
 emptyStateFile(log);
 const logFd = openToAppend(log);
-// The lane of a gate that holds the machine lock (or gave up on it, or runs inside a run that holds it) gets the token, and
-// AGENTDESK_TEST_LOCK=off: a gate or `npm test` inside it is part of this run and must not wait for it. The lock's descriptor is
-// never in this stdio (nor in any other child's): a dev server the lane leaves behind must not keep the lock.
-const machineEnv = machine && ['held', 'gave-up', 'reentered'].includes(machine.state) ? { ...machine.laneEnv, AGENTDESK_TEST_LOCK: 'off' } : machine ? machine.laneEnv : {};
+// The lane of a gate that holds the machine lock (or runs inside a run that holds it) gets the token: a gate or `npm test` inside it
+// is part of this run and re-enters the lock by it (machine.laneEnv is AGENTDESK_MACHINE_LOCK=off where there is no lock to re-enter).
+// No AGENTDESK_TEST_LOCK=off: an `npm test` inside the lane still takes the old test-suite.lock, so the `npm test` of a branch cut
+// before the machine lock, which knows only that one, does not run beside this gate's tests. AGENTDESK_TEST_TIMEOUT_S=0: the lane has
+// this gate's limit, not the one of `npm test`. The lock's descriptor is never in this stdio (nor in any other child's): a dev server
+// the lane leaves behind must not keep the lock.
+const machineEnv = { ...(machine ? machine.laneEnv : {}), AGENTDESK_TEST_TIMEOUT_S: '0' };
 // a test that runs AgentDesk itself must find its own project, not the monitor this session is bound to
 const baseEnv = config.bound ? require('./lib/session-binding').withoutSession() : process.env;
 const spawnOptions = { cwd: target, ...(config.bound || Object.keys(machineEnv).length ? { env: { ...baseEnv, ...machineEnv } } : {}), stdio: ['ignore', logFd, logFd], detached: true };
