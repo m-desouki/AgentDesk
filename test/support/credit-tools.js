@@ -42,7 +42,7 @@ const ZENITY = `if (args[0] === '--password') return plan.typed === undefined ? 
 // is none; an object is the whole structured answer, null is none, 'cut' ends at its cap). plan.reviewWrites: a file it writes all the same. plan.answers: the model
 // that answers instead of the one that was asked, all runs or { review, fix, build }. plan.fix 'nothing': a fix that changes nothing.
 // plan.service: how the service fails, for every run or only for the kind plan.serviceFor; the fields are those of the real claude 2.1.355. plan.partial: a
-// file that a build or a fix wrote before that. plan.leak: the error quotes the key.
+// file that a build or a fix wrote before that. plan.serviceTimes: only so many runs end so, the later ones work. plan.leak: the error quotes the key.
 const BEGUN = { input_tokens: 300, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 1 };
 const FAILURES = {
   offline: { api_error_status: null, api_error: 'connection_failed', result: 'API Error: Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED)' },
@@ -60,6 +60,8 @@ const FAILURES = {
   declined: { api_error_status: null, stop_reason: 'refusal', result: "API Error: Sonnet 5.6's safeguards flagged this message" },
   odd: { api_error_status: 400, api_error_type: 'invalid_request_error', result: 'API Error: 400 something odd' },
   hanging: { api_error_status: null, hangs: true, result: '' },
+  // as the real claude 2.1.358 ends after its own tries to go on: it counts the cut answers in its sum
+  tooLong: { api_error_status: null, api_error: 'max_output_tokens', stop_reason: 'stop_sequence', retries: [], total_cost_usd: 0.32, result: "API Error: Claude's response exceeded the 16000 output token maximum. To configure this behavior, set the CLAUDE_CODE_MAX_OUTPUT_TOKENS environment variable." },
 };
 const CLAUDE = `const FAILURES = ${JSON.stringify(FAILURES)}; const send = (event) => process.stdout.write(JSON.stringify(event) + '\\n');
   const isReview = args.includes('--json-schema'); const isFix = !isReview && input.startsWith('A review asked'); const kind = isReview ? 'review' : isFix ? 'fix' : 'build';
@@ -76,7 +78,8 @@ const CLAUDE = `const FAILURES = ${JSON.stringify(FAILURES)}; const send = (even
   if (what === 'badkey') { send({ type: 'result', subtype: 'success', is_error: true, api_error_status: 401, result: 'invalid x-api-key: ' + key, total_cost_usd: 0 }); return; }
   if (what === 'orgkey') { send({ type: 'result', subtype: 'success', is_error: true, api_error_status: 400, result: 'API Error: 400 This API key is not scoped to a workspace, so this request must include the anthropic-workspace-id header with the ID of the workspace to use. Add the header, or use an API key that is scoped to a workspace.', total_cost_usd: 0 }); return; }
   if (what === 'nocredit') { send({ type: 'result', subtype: 'success', is_error: true, result: 'Your credit balance is too low', total_cost_usd: 0 }); return; }
-  const service = plan.service && (!plan.serviceFor || plan.serviceFor === kind) ? FAILURES[plan.service] : null;
+  const isOver = plan.serviceTimes && before.filter((call) => call.args.includes('--json-schema') === isReview).length > plan.serviceTimes;
+  const service = plan.service && !isOver && (!plan.serviceFor || plan.serviceFor === kind) ? FAILURES[plan.service] : null;
   if (service) {
     if (plan.partial && !isReview) { send({ type: 'assistant', message: { id: 'm1', model, usage } }); fs.writeFileSync(plan.partial, 'half'); }
     for (const [error_status, error] of service.retries || [[service.api_error_status, service.api_error_status ? 'overloaded' : 'unknown']]) send({ type: 'system', subtype: 'api_retry', attempt: 1, error_status, error });

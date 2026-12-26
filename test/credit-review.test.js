@@ -27,7 +27,7 @@ test('the model comes from the labels alone; an unknown label or two of them is 
 
 test('who reviews whom, and what is set aside for each run', () => {
   const sums = Object.keys(MODELS).map((model) => { const by = models.reviewerOf(model); return [model, models.reserveFor(model, models.writerOf(model).capUsd), by.model, models.reserveFor(by.model, by.capUsd)]; });
-  assert.deepEqual(sums, [['haiku', 0.47, 'sonnet', 1.38], ['sonnet', 1.38, 'sonnet', 1.38], ['opus', 4.2, 'opus', 3.2], ['fable', 8.4, 'fable', 6.4]]);
+  assert.deepEqual(sums, [['haiku', 0.49, 'sonnet', 1.46], ['sonnet', 1.46, 'sonnet', 1.46], ['opus', 4.4, 'opus', 3.4], ['fable', 8.8, 'fable', 6.8]]);
   assert.deepEqual(Object.values(MODELS).map(({ ceilingUsd }) => ceilingUsd), [2, 3, 6, 12]);
   // what a review can read and say for its cap: the same for every pair, so that none is cut short where another is not
   const answers = Object.keys(MODELS).map((model) => { const by = models.reviewerOf(model); return Math.round(by.capUsd / models.costOf(MODELS[by.model].id, { cache_creation_input_tokens: 1000, cache_read_input_tokens: 4000, output_tokens: 1000 }, by.model)); });
@@ -227,7 +227,7 @@ test('a review that came to no answer leaves the count of failures as it was; a 
   const { root } = makeProject(); const env = { AGENTDESK_HOME: tmpDir('credit-home') };
   spend.changeCredit(root, { enabled: true, capUsd: 100 }, env);
   let n = 0;
-  const run = (kind, end, of = '', round = 0) => { n += 1; const id = `r${n}`; spend.reserve(root, { id, task: of ? spend.readCredit(root, env).runs.find((one) => one.id === of).task : `TASK-${n}`, model: 'sonnet', reserveUsd: 1.38, agreedUsd: 100, kind, round, of }, env); spend.settle(root, id, { spentUsd: 0.1, basis: 'reported', outcome: 'done', ...end }, env); return id; };
+  const run = (kind, end, of = '', round = 0) => { n += 1; const id = `r${n}`; spend.reserve(root, { id, task: of ? spend.readCredit(root, env).runs.find((one) => one.id === of).task : `TASK-${n}`, model: 'sonnet', reserveUsd: 1.46, agreedUsd: 100, kind, round, of }, env); spend.settle(root, id, { spentUsd: 0.1, basis: 'reported', outcome: 'done', ...end }, env); return id; };
   const failures = () => JSON.parse(fs.readFileSync(spend.creditFile(root, env), 'utf8')).failures;
   const cuts = [{ outcome: 'cap', why: 'run' }, { outcome: 'timeout', why: 'run' }, { outcome: 'error', why: 'run' }, { outcome: 'not-started' }, { verdict: 'unsure', why: 'unreadable' }];
   for (const end of cuts) run('review', end, run('build', { more: true }));
@@ -261,7 +261,7 @@ test('reviews that are cut short stop no work, and cannot spend without end', as
   spend.changeCredit(all.project.root, { enabled: true, capUsd: 5 }, all.env);
   spend.reserve(all.project.root, { id: 'z', task: 'TASK-90', model: 'sonnet', reserveUsd: 3.5, agreedUsd: 5 }, all.env); spend.settle(all.project.root, 'z', { spentUsd: 3.5, basis: 'reported', outcome: 'done' }, all.env);
   all.tools.plan({ reviews: Array(60).fill('cut') }); await all.call('setting', { enabled: true });
-  await waitFor(async () => { const now = await all.service.state(); return now.leftUsd < 1.38 && !now.reservedUsd; }, { what: 'the end of the limit', timeoutMs: 60000 }); await sleep(LONG_ENOUGH);
+  await waitFor(async () => { const now = await all.service.state(); return now.leftUsd < 1.46 && !now.reservedUsd; }, { what: 'the end of the limit', timeoutMs: 60000 }); await sleep(LONG_ENOUGH);
   const end = await all.service.state(); const calls = callsOf(all.tools);
   assert.deepEqual([end.stopped, end.spentUsd <= 5, calls.length <= 2 * new Set(all.started()).size, new Set(all.started()).size === all.started().length], ['', true, true, true], calls.join());
 });
@@ -269,7 +269,7 @@ test('reviews that are cut short stop no work, and cannot spend without end', as
 test('Claude is told when the work stopped by itself, why, and that only the owner can go on', async (t) => {
   const { stopOf, stopText } = require('../plugin/monitor/lib/credit-stop');
   const record = { enabled: true, stopped: '', leftUsd: 5, reservedUsd: 0, capUsd: 5, runs: [] };
-  assert.deepEqual([record, { ...record, stopped: 'owner' }, { ...record, enabled: false, stopped: 'failures' }, { ...record, stopped: 'failures' }, { ...record, leftUsd: 0.2 }, { ...record, leftUsd: 0.2, reservedUsd: 1.38 }].map((one) => stopOf(one)), ['', '', '', 'failures', 'limit', '']);
+  assert.deepEqual([record, { ...record, stopped: 'owner' }, { ...record, enabled: false, stopped: 'failures' }, { ...record, stopped: 'failures' }, { ...record, leftUsd: 0.2 }, { ...record, leftUsd: 0.2, reservedUsd: 1.46 }].map((one) => stopOf(one)), ['', '', '', 'failures', 'limit', '']);
   assert.equal(stopOf(record, { isAgreed: false }), 'restart');
   for (const reason of spend.STOP_REASONS.filter((one) => one && one !== 'owner')) assert.match(stopText(reason), /stopped by itself: .{10,}says yes in the window/, reason);
   const { tools, consoleKey, call, ended, service } = newService(t, { tasks: ['TASK-1', 'TASK-2', 'TASK-3'] });
@@ -337,7 +337,7 @@ test('what is left of the limit must cover the model of the task, and every revi
   await consoleKey.save(KEY); await call('setting', { capUsd: 5 });
   tools.plan({ runs: { build: 'done' } });
   await call('setting', { enabled: true });
-  const [run] = await ended(1); // $4.20 set aside of $5; then $3.20 of $4.97 for the review
+  const [run] = await ended(1); // $4.40 set aside of $5; then $3.40 of $4.97 for the review
   assert.deepEqual([run.verdict, run.spentUsd], ['good', 0.06]);
   const poor = newService(t, { details, findTasks });
   await poor.consoleKey.save(KEY); // first, as above
@@ -347,11 +347,11 @@ test('what is left of the limit must cover the model of the task, and every revi
   await waitFor(async () => (await poor.service.state()).tooDear === 1, { what: 'the page to say so' }); await sleep(LONG_ENOUGH);
   assert.deepEqual([poor.started(), poor.service.beside().tooDear, poor.service.beside().next], [[], ['TASK-1'], []]);
   assert.deepEqual([started(), (await service.state()).tooDear], [['TASK-1'], 0]);
-  // enough for the work of Sonnet ($1.38), not for the review after it ($1.38)
+  // enough for the work of Sonnet ($1.46), not for the review after it ($1.46)
   const some = newService(t, { tasks: ['TASK-2'] });
   await some.consoleKey.save(KEY); // first, as above
   spend.changeCredit(some.project.root, { enabled: true, capUsd: 5 }, some.env);
-  spend.reserve(some.project.root, { id: 'z', task: 'TASK-90', model: 'sonnet', reserveUsd: 3.6, agreedUsd: 5 }, some.env); spend.settle(some.project.root, 'z', { spentUsd: 3.6, basis: 'reported', outcome: 'done' }, some.env);
+  spend.reserve(some.project.root, { id: 'z', task: 'TASK-90', model: 'sonnet', reserveUsd: 3.52, agreedUsd: 5 }, some.env); spend.settle(some.project.root, 'z', { spentUsd: 3.52, basis: 'reported', outcome: 'done' }, some.env);
   await some.call('setting', { enabled: true });
   const [alone] = (await some.ended(2)).filter(({ task }) => task === 'TASK-2');
   assert.deepEqual([alone.outcome, alone.notReviewed, alone.verdict, alone.review, (await some.service.state()).reservedUsd], ['done', 'cap', undefined, 'waits', 0]);
@@ -369,7 +369,7 @@ test('a stop, another key or the end of the yes during a run ends the whole task
   assert.equal((await off.service.state()).reservedUsd, 0);
   const gone = await begin(); gone.service.close();
   const { runs, reservedUsd } = spend.readCredit(gone.project.root, gone.env);
-  assert.deepEqual([runs.length, reservedUsd, runs[1].outcome, runs[1].spentUsd], [2, 0, 'server', 1.38]);
+  assert.deepEqual([runs.length, reservedUsd, runs[1].outcome, runs[1].spentUsd], [2, 0, 'server', 1.46]);
   const next = newService(t, { project: gone.project, env: gone.env, tasks: ['TASK-1'] });
   assert.deepEqual((await next.service.state()).runs.map((run) => [run.outcome, run.verdict, run.notReviewed]), [['done', undefined, 'run']], 'also from the record');
   await next.consoleKey.save(KEY); await next.call('setting', { enabled: true }); await sleep(LONG_ENOUGH);
@@ -475,7 +475,7 @@ test('a fix that no review looked at is said beside the verdict before it, also 
   const { service, project, tools, consoleKey, call, ended, env, lines } = newService(t, { tasks: ['TASK-1'] });
   await consoleKey.save(KEY); // first, as above
   spend.changeCredit(project.root, { enabled: true, capUsd: 5 }, env);
-  spend.reserve(project.root, { id: 'z', task: 'TASK-90', model: 'sonnet', reserveUsd: 3.55, agreedUsd: 5 }, env); spend.settle(project.root, 'z', { spentUsd: 3.55, basis: 'reported', outcome: 'done' }, env);
+  spend.reserve(project.root, { id: 'z', task: 'TASK-90', model: 'sonnet', reserveUsd: 3.47, agreedUsd: 5 }, env); spend.settle(project.root, 'z', { spentUsd: 3.47, basis: 'reported', outcome: 'done' }, env);
   tools.plan({ reviews: ['changes', 'good'] }); await call('setting', { enabled: true });
   const run = (await ended(2)).find(({ task }) => task === 'TASK-1');
   assert.deepEqual([callsOf(tools).length, run.verdict, run.isFixUnreviewed, run.notReviewed], [3, 'changes', true, 'cap']);
@@ -544,7 +544,7 @@ test('a run that cannot get its temporary folder leaves no locked worktree', asy
 });
 
 test('what one task can come to at most: the guard, and the last answer of a run that still fitted', () => {
-  assert.deepEqual(['haiku', 'sonnet', 'opus', 'fable'].map(models.mostOf), [2.88, 3.88, 8.2, 16.4]);
+  assert.deepEqual(['haiku', 'sonnet', 'opus', 'fable'].map(models.mostOf), [2.96, 3.96, 8.4, 16.8]);
   const security = fs.readFileSync(path.join(__dirname, '..', 'SECURITY.md'), 'utf8');
   for (const model of Object.keys(MODELS)) assert.ok(security.includes(`$${models.mostOf(model).toFixed(2)}`), model);
 });

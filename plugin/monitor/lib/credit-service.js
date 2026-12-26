@@ -95,6 +95,10 @@
 //   The look may only delay. Where it is unclear the run starts. After MAX_LOOKS times without a connection one start goes all the same, for a firewall
 //   may stop this program and not claude. If that one gets an answer the look is wrong here, and holds nothing back until it finds a connection itself.
 //
+// WHAT FOLLOWS A RUN THAT ENDED BECAUSE AN ANSWER WAS TOO LONG ('too-long', lib/credit-run.js)
+//   The same run again, once for a task, at once and with all the checks above: it goes on from what the last one wrote, and is told why that
+//   one stopped. Its cost counts in full. The first is no failure; a second ends the task as one.
+//
 // A LABEL THAT HOLDS THE TASK
 //   A review, a fix or a run that goes on from work already done does not start while needs-decision, hold, later or mockup is on the task
 //   (scheduler/credit-fit.js isHeld). The task waits as long as that takes, with its work, without a run, a reservation or a place among the tasks at
@@ -115,7 +119,7 @@ const spend = require('./credit-spend');
 const { stopOf } = require('./credit-stop');
 const runner = require('./credit-run');
 const { MODELS, modelOfTask, writerOf, reviewerOf, reserveFor, LEAST_USD, isAsked: isFromAsked, nameOf } = require('./credit-models');
-const { MAX_PROMPT, MAX_DIFF, promptOf, reviewPromptOf, fixPromptOf, resumePromptOf, findingsOf, verdictOf } = require('./credit-review');
+const { MAX_PROMPT, MAX_DIFF, promptOf, reviewPromptOf, fixPromptOf, resumePromptOf, afterTooLong, findingsOf, verdictOf } = require('./credit-review');
 const { lookAtService } = require('./credit-reach');
 const { WAITS, MAX_WAITS, MAX_LOOKS, pauseMs, reasonOf } = require('./credit-wait');
 const { updateJson } = require('./safe-write');
@@ -570,7 +574,10 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
     // The service cut it off: the same run comes again, unless what it changed could not be committed and so nothing can go on from it.
     const isCutOff = WAITS.includes(outcome) && (isReview || !changed.length || Boolean(tip));
     const mayWait = isCutOff && run.waits < MAX_WAITS;
-    if (isCutOff && tip) run.hasPart = true;
+    // One more run after an answer that was too long, under the same condition; `wasTooLong`: there is no third.
+    const mayRedo = outcome === 'too-long' && !run.wasTooLong && !run.isStopped && (isReview || !changed.length || Boolean(tip));
+    if (outcome === 'too-long') run.wasTooLong = true;
+    if ((isCutOff || mayRedo) && tip) run.hasPart = true;
     if (WAITS.includes(outcome)) holdStarts(run, outcome); else if (hold?.probe === shown.id) hold = FROM_OUTSIDE.includes(outcome) ? { ...hold, probe: '' } : null;
     run.isFreed = mayWait && step.kind === 'build' && !run.tree?.tip;
     Object.assign(shown, { spentUsd: shown.spentUsd + spentUsd, basis: shown.basis === 'reported' || !shown.basis ? basis : shown.basis });
@@ -585,7 +592,7 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
       Object.assign(shown, { ...facts, outcome, message, changed: [...new Set([...(shown.changed || []), ...changed])], model: run.model, ...(other && { answeredBy: other }), ...(run.paths && { files: run.paths.length }), ...(tip && { tip }), ...(step.kind === 'fix' && paths?.length !== 0 && { isFixUnreviewed: true }) });
     }
     const mayFix = isReview && judged.verdict === 'changes' && step.round < spend.MAX_FIXES;
-    const next = mayWait ? { kind: step.kind, round: step.round, isAgain: true } : !isReview && outcome === 'done' && (tip || run.hasPart) ? { kind: 'review', round: step.round } : mayFix ? { kind: 'fix', round: step.round + 1 } : null;
+    const next = mayWait ? { kind: step.kind, round: step.round, isAgain: true } : mayRedo ? { kind: step.kind, round: step.round, isTooLong: true } : !isReview && outcome === 'done' && (tip || run.hasPart) ? { kind: 'review', round: step.round } : mayFix ? { kind: 'fix', round: step.round + 1 } : null;
     const others = answeredBy.filter((id) => !isFromAsked(id, step.model)).slice(0, 4);
     const isRed = !next && outcome === 'done' && shown.verdict === 'changes';
     // done, with changes, and no commit of them: nothing goes on from it, so no review comes
@@ -736,19 +743,20 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
     return true;
   };
   // What the next run is told, or why there is none: { prompt, tree } or { why }.
-  const nextPrompt = async (run, { kind }) => {
+  const nextPrompt = async (run, { kind, isTooLong = false }) => {
+    const told = (prompt) => (isTooLong ? afterTooLong(prompt) : prompt);
     if (kind === 'build' && !run.tree?.tip) { // it begins anew, maybe hours later: the task as it is now
       const details = await readTask(run.shown.task);
       if (!mayStart(details) || modelOfTask(details).model !== run.model) return { why: 'changed' };
-      const prompt = promptOf(details);
+      const prompt = told(promptOf(details));
       run.details = details;
       return prompt.length > MAX_PROMPT ? { why: 'too-large' } : { prompt, tree: null };
     }
     let diff = '';
     try { diff = runner.diffOf(run.tree); } catch { return { why: 'error' }; }
-    if (kind === 'build') return { prompt: resumePromptOf(run.details, diff.length > MAX_DIFF ? '' : diff), tree: run.tree };
+    if (kind === 'build') return { prompt: resumePromptOf(run.details, diff.length > MAX_DIFF ? '' : diff, isTooLong), tree: run.tree };
     if (diff.length > MAX_DIFF) return { why: 'too-large' };
-    return { prompt: kind === 'review' ? reviewPromptOf(run.details, diff) : fixPromptOf(run.details, diff, run.shown.findings), tree: run.tree };
+    return { prompt: told(kind === 'review' ? reviewPromptOf(run.details, diff) : fixPromptOf(run.details, diff, run.shown.findings)), tree: run.tree };
   };
   // The review or the fix that comes next, or a run again that the service cut off. Gives why it does not start, or ''.
   const startNext = async (run, next) => {
@@ -858,7 +866,7 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
       const why = next ? await goOn(run, next) : '';
       if (run.isCut) return;
       if (next && !why) continue;
-      if (why && next.isAgain && run.isStopped) run.shown.outcome = run.ownStop || 'owner';
+      if (why && (next.isAgain || next.isTooLong) && run.isStopped) run.shown.outcome = run.ownStop || 'owner';
       if (['ceiling', 'error'].includes(why)) run.isDropped = true; // to begin anew would only cost the same again
       if (why && next.kind === 'review') run.shown.notReviewed = next.isAgain && why === 'stopped' ? 'run' : why;
       break;

@@ -23,7 +23,9 @@ const { LIST_PRICES_PER_MTOK, baseModelId } = require('./prices');
 const { labelsOf, LABEL } = require('./scheduler/rules');
 
 const CONTEXT_TOKENS = 200000; // CLAUDE_CODE_DISABLE_1M_CONTEXT in lib/credit-run.js
-const MAX_OUTPUT = 8000;
+// The most tokens one answer may hold, thinking included. An answer that reaches it is cut off: claude asks the model to go on, a few times,
+// and then ends the run (lib/credit-run.js 'too-long'). A reservation counts on one whole answer of this length past the cap.
+const MAX_OUTPUT = 16000;
 const DEFAULT = 'sonnet';
 const MODELS = Object.freeze({
   haiku: { id: 'claude-haiku-5-5', ceilingUsd: 2, capUsd: 0.25, turns: 60, minutes: 30, effort: 'medium', mayAnswer: [] },
