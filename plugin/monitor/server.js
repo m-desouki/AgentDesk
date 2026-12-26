@@ -21,9 +21,9 @@ const { movesTask, stageRuns, stageFromRuns, saidWaitOf } = require('./lib/task-
 const { tasksOf, alsoTasksOf, namesTask, liveView } = require('./lib/agent-tasks');
 const { addRequest, closeRequest, endWrite, archiveClosedRequests } = require('./lib/requests');
 const { isStaleRequest } = require('./lib/open-requests');
-const { settledByOwner, suggestionSettled, askedByDecision, ownerWaiting } = require('./lib/owner-wait');
+const { settledByOwner, suggestionSettled, askedByDecision, isWithCoordinator, ownerWaiting } = require('./lib/owner-wait');
 const { spentCheck, deferredIds, closeHandledSteps } = require('./lib/card-visibility');
-const { latestNotes, markAnswerRead, readStamps } = require('./lib/note-answers');
+const { latestNotes, isOfThisDecision, markAnswerRead, readStamps } = require('./lib/note-answers');
 const { plainCommand } = require('./lib/plain-command');
 const { isSettingType, changeOf, readWorkSettings, changeWorkSettings, countAgents } = require('./lib/work-settings');
 const { isCreditChange } = require('./lib/credit-changes');
@@ -1619,6 +1619,13 @@ const collectState = async () => {
   const cardRequests = readRequests().filter((r) => r.type !== NOTE_TYPE && !isSettingType(r.type) && !isCreditChange(r.type) && !isSpentNow(r));
   for (const r of cardRequests) if (!newestRequest.has(r.target)) newestRequest.set(r.target, r);
   const staleAfterMs = config.requests.staleAfterHours * 3600 * 1000;
+  // decisions that wait on the coordinator after the owner's note (lib/owner-wait.js)
+  const newestNote = new Map();
+  for (const r of readRequests()) if (r.type === NOTE_TYPE && !newestNote.has(r.target)) newestNote.set(r.target, r);
+  for (const d of decisions) {
+    const note = newestNote.get(d.id);
+    if (note && isOfThisDecision(note, d) && isWithCoordinator({ decision: d, note, clickedAt: newestRequest.get(d.id)?.createdAt, fp: cardFingerprint('decision', d), decisions, staleAfterMs })) d.withCoordinator = true;
+  }
   const archivedTaskIds = new Set(archivedTasks.map((t) => String(t.id).toUpperCase()));
   // a card about a task that is Done or archived is flagged (a hint for the coordinator); it still shows and counts, Done comes before merge, deploy and the live check
   const taskFinished = (a) => !!a.task && (tasks.get(a.task)?.status === 'Done' || (!tasks.has(a.task) && archivedTaskIds.has(a.task)));
@@ -2378,6 +2385,7 @@ const runAction = async (action, clientId) => {
     ...(action.comment !== undefined ? { comment: cleanComment(action.comment).comment } : {}),
     ...(clientId ? { clientId } : {}),
     ...(action.type === 'decide' || action.type === NOTE_TYPE ? { decisionDate: decisionFacts(BACKLOG_DIR, action.target)?.date || '' } : {}), // which decision had this id (lib/decisions.js)
+    ...(action.type === NOTE_TYPE ? { cardFp: action.fp } : {}), // what the card said when the note was sent (lib/owner-wait.js)
     createdAt: new Date().toISOString(),
     status: SELF_APPLIED_TYPES.has(action.type) || isSettingType(action.type) ? 'done' : 'pending',
     ...(IDEA_DEFER_TYPES.has(action.type) ? { writing: true } : {}), // the watcher passes over it until the draft is written

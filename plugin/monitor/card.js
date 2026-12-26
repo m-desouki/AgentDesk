@@ -221,7 +221,7 @@ const FIELDS = {
   'suggestion-start': ['id', 'title'],
   'action-open': ['id', 'title', 'detail', 'command', 'risk', 'question', 'delegatable', 'task'],
   'action-done': ['id'],
-  'request-close': ['id', 'status', 'message', 'by'],
+  'request-close': ['id', 'status', 'message', 'by', 'asks'],
 };
 const OPTION_FIELDS = ['label', 'effect'];
 const refuseUnknown = (input, known, where) => {
@@ -279,6 +279,7 @@ const VERBS = {
     if (!REQUEST_ID.test(id)) throw new CardUsageError(`invalid request id ${JSON.stringify(id)}`);
     if (!CLOSING_STATUSES.includes(input.status)) throw new CardUsageError(`"status" must be one of ${CLOSING_STATUSES.join(', ')}`);
     const message = String(input.message || '');
+    if (input.asks !== undefined && typeof input.asks !== 'boolean') throw new CardUsageError('"asks" must be true or false');
     const isNote = savedRequests().some((row) => row.id === id && row.type === NOTE_TYPE);
     const limit = isNote ? MAX_ANSWER : MAX_MESSAGE;
     if ([...message].length > limit) throw new CardUsageError(`"message" is over ${limit} characters`);
@@ -286,7 +287,7 @@ const VERBS = {
     // CLAUDE_CODE_SESSION_ID is what Claude Code sets; CLAUDE_SESSION_ID, read here before, is kept behind it
     const by = typeof input.by === 'string' && input.by.trim() ? input.by.trim().slice(0, 64) : (sessionIdIn() || String(process.env.CLAUDE_SESSION_ID || '')).slice(0, 64);
     let note;
-    try { note = closeRequest(stateFile('requests.jsonl'), { id, status: input.status, message, by }).note; }
+    try { note = closeRequest(stateFile('requests.jsonl'), { id, status: input.status, message, by, asks: input.asks === true }).note; }
     catch (e) { if (e instanceof RequestError) throw new CardInputError(e.message); throw e; }
     // the close is on file: what goes wrong with the step's own card is a note, never a failure of the close
     let stepNote = '';

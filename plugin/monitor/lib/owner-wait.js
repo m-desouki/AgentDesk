@@ -5,6 +5,7 @@
 //                Except a step handed to the coordinator (delegate_step) and rejected: the step is the owner's again.
 //   OPEN_TYPES   settled while the request is open (pending/picked) and not stale; the card then leaves or changes on its own
 //   other types (to_decision...) move a card between lists: the owner is still the one to act, so they never settle
+//   a note settles nothing by itself, but a note the coordinator closed leaves its card with the coordinator (isWithCoordinator)
 const { timeOf } = require('./backlog-time');
 const { askedTasksOf } = require('./waiting-on');
 const FINAL_TYPES = new Set(['decide', 'user_done', 'delegate_step', 'skip_step', 'accept_suggestion', 'dismiss_suggestion']);
@@ -19,6 +20,22 @@ const settledByOwner = (request, { now = Date.now(), staleAfterMs }) => {
   return (FINAL_TYPES.has(request.type) || OPEN_TYPES.has(request.type)) && isOpenFresh(request, now, staleAfterMs);
 };
 
+// An open decision whose newest request is a note that the coordinator closed (done, or picked and not stale) waits on the coordinator,
+// not on the owner: the hand does not count it. No card has to be replaced for that. It is the owner's again when something newer asks
+// them: the note was closed as a question (asks) or rejected, the card says something else than when the note was sent (cardFp; a note
+// from before it has none), or a newer open decision asks about the same task.
+//   note: the newest note on this decision; clickedAt: createdAt of the newest click on it, when there is one; fp: the card's now
+const decisionNumber = (decision) => Number(/\d+$/.exec(decision.id)?.[0]);
+const asksSameTask = (card, other) => askedTasksOf(card).some((id) => askedTasksOf(other).includes(id));
+const isWithCoordinator = ({ decision, note, clickedAt, fp, decisions, now = Date.now(), staleAfterMs }) => {
+  if (decision.open === false || !note || Date.parse(clickedAt || '') > Date.parse(note.createdAt || '')) return false;
+  const closed = note.status === 'done' ? note.asks !== true : note.status === 'picked' && isOpenFresh({ ...note, updatedAt: note.at }, now, staleAfterMs);
+  if (!closed || (note.cardFp && note.cardFp !== fp)) return false;
+  const sentMinute = Math.floor(Date.parse(note.createdAt || '') / 60000) * 60000; // a decision's date is cut to the minute
+  return !decisions.some((other) => other.open !== false && decisionNumber(other) > decisionNumber(decision)
+    && timeOf(other.date) >= sentMinute && asksSameTask(decision, other));
+};
+
 // A click answers the card as it was when it was clicked. A step opened again (card.js action-open) gets a new createdAt, so a
 // click made before that time settles nothing. A time that cannot be read is no reopening.
 const clickedBefore = (request, openedAt) => Date.parse(request.createdAt || '') < (typeof openedAt === 'number' ? openedAt : Date.parse(openedAt || ''));
@@ -26,6 +43,7 @@ const clickedBefore = (request, openedAt) => Date.parse(request.createdAt || '')
 // A To Do task labelled needs-decision has a start card of its own ("Start TASK-6?"), but not while a decision card asks the same thing.
 // Returns Map(TASK id -> why it has none), which the server puts on the task as `asked`:
 //   'open'      an open decision asks about the task (askedTasksOf, lib/waiting-on.js; a deferred one too: the owner set it aside)
+//   'coordinator' every such decision waits on the coordinator after the owner's note (isWithCoordinator)
 //   'answered'  the owner answered it, and the coordinator has not closed that click yet: it acts on the answer. When the click is closed,
 //               or gets stale, and the task still has the label, its start card comes back: the task is never left without a reason.
 const askedByDecision = ({ decisions = [], requestsByTarget = new Map(), now = Date.now(), staleAfterMs }) => {
@@ -34,7 +52,8 @@ const askedByDecision = ({ decisions = [], requestsByTarget = new Map(), now = D
     const click = requestsByTarget.get(decision.id);
     const answered = Boolean(click) && click.type === 'decide' && isOpenFresh(click, now, staleAfterMs);
     if (decision.open === false && !answered) continue;
-    for (const id of askedTasksOf(decision)) if (asked.get(id) !== 'open') asked.set(id, answered ? 'answered' : 'open');
+    const state = answered ? 'answered' : decision.withCoordinator ? 'coordinator' : 'open';
+    for (const id of askedTasksOf(decision)) if (asked.get(id) !== 'open') asked.set(id, state);
   }
   return asked;
 };
@@ -45,7 +64,7 @@ const askedByDecision = ({ decisions = [], requestsByTarget = new Map(), now = D
 //   ids, ideaIds = the cards behind count and ideas
 // A task's `asked` (askedByDecision below) takes its start card away: one question, one card.
 const ownerWaiting = ({ tasks = [], decisions = [], userActions = [], suggestions = [], liveTaskIds = new Set(), requestsByTarget, now = Date.now(), staleAfterMs }) => {
-  const waits = (item) => !item.deferred && !settledByOwner(requestsByTarget.get(item.id), { now, staleAfterMs });
+  const waits = (item) => !item.deferred && !item.withCoordinator && !settledByOwner(requestsByTarget.get(item.id), { now, staleAfterMs });
   const needsDecision = (task) => task.status === 'To Do' && !liveTaskIds.has(task.id) && !task.asked && (task.labels || []).includes('needs-decision');
   const waitingDecisions = decisions.filter((d) => d.open !== false && waits(d));
   const waitingSteps = userActions.filter(waits); // taskDone is only a hint for the coordinator: the card still counts
@@ -70,4 +89,4 @@ const suggestionSettled = (suggestion, request, { now = Date.now(), staleAfterMs
   return Number.isNaN(draftedAt) || Number.isNaN(clickedAt) || clickedAt >= draftedAt;
 };
 
-module.exports = { FINAL_TYPES, OPEN_TYPES, settledByOwner, clickedBefore, suggestionSettled, askedByDecision, ownerWaiting };
+module.exports = { FINAL_TYPES, OPEN_TYPES, settledByOwner, clickedBefore, suggestionSettled, askedByDecision, isWithCoordinator, ownerWaiting };
