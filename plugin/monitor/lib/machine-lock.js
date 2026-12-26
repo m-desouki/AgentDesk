@@ -203,13 +203,13 @@ const kernelMech = (name, file, { exlockFlag, selfTested }) => {
 // Linux: the helper holds the lock; it ends when our end of its stdin closes, so a killed waiter or holder frees it.
 const flockMech = (file) => {
   let child = null;
-  let out = '';
+  let out = ''; // in a folder of this run's own (mode 0700), not loose in the shared temp folder
   let held = false;
   let why = '';
   const stop = () => {
     if (child && child.pid) { try { process.kill(child.pid, 'SIGKILL'); } catch { /* gone */ } }
     child = null;
-    if (out) { try { fs.rmSync(out, { force: true }); } catch { /* left in the temp folder */ } out = ''; }
+    if (out) { try { fs.rmSync(path.dirname(out), { recursive: true, force: true }); } catch { /* left in the temp folder */ } out = ''; }
   };
   return {
     name: 'flock',
@@ -217,8 +217,8 @@ const flockMech = (file) => {
     get why() { return why; },
     attempt() {
       if (!child) {
-        out = path.join(os.tmpdir(), `agentdesk-flock-${process.pid}-${crypto.randomBytes(4).toString('hex')}.out`);
-        const outFd = fs.openSync(out, 'w', 0o600);
+        out = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'agentdesk-flock-')), 'out');
+        const outFd = fs.openSync(out, 'wx', 0o600);
         child = require('child_process').spawn('flock', ['-x', file, 'sh', '-c', 'echo held; exec cat'], { stdio: ['pipe', outFd, 'ignore'] });
         fs.closeSync(outFd);
         child.on('error', () => {});
