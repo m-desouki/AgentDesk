@@ -73,7 +73,7 @@ test('the service does not answer: one line says so and when it tries again, on 
     await run(click('#credit-add'));
     await eventually("!$('credit-switch').disabled", 'the saved key');
     await run(click('#credit-switch'));
-    // and nothing set aside, waited for: state() (lib/credit-service.js) reads the sum, awaits, and then gives the runs as they are by then, so one answer can say that it waits and still hold 1.38
+    // one answer agrees with itself (test/credit-snapshot.test.js): what waits has nothing set aside
     await eventually("credit.service && credit.runs.some((one) => one.waits) && credit.reservedUsd === 0", 'the pause, with nothing set aside');
     const at = await run('clock24(credit.service.until)');
     await eventually(`${text('#credit-switch-sub')} === ${JSON.stringify(`${say('credit.waits').overloaded} ${say('credit.tryAt', { time: at })}`)}`, 'the line under the switch');

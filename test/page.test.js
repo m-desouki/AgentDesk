@@ -49,8 +49,8 @@ test('the page wires the rule in: the hand badge counts only the waiting part, a
   // every list the badge is built from goes through splitWaiting
   for (const name of ['toTriage', 'openDecisions', 'userActions']) assert.match(script, new RegExp(`waiting: ${name}, inProgress: \\w+ \\} = splitWaiting\\([^\\n]*, requestsByTarget, freshness\\);`), name);
   assert.match(script, /const freshness = \{ now: Date\.now\(\), staleAfterMs: staleRequestHours \* 3600 \* 1000 \};/);
-  assert.match(script, /renderLayout\(s, \{ decisions: toTriage\.length \+ openDecisions\.length \+ questions\.length, steps: steps\.length \}\)/);
-  assert.match(script, /const inbox = \[\.\.\.answeredRows, \.\.\.toTriage\.map\(triageRow\), \.\.\.openDecisions\.filter\(\(d\) => !isAnswered\(d\)\)\.map\(decisionRow\), \.\.\.questions\.map\(userRow\)\];/);
+  assert.match(script, /renderLayout\(s, \{ decisions: toTriage\.length \+ askingDecisions\.length \+ questions\.length, steps: steps\.length \}\)/);
+  assert.match(script, /const inbox = \[\.\.\.answeredRows, \.\.\.toTriage\.map\(triageRow\), \.\.\.askingDecisions\.filter\(\(d\) => !isAnswered\(d\)\)\.map\(decisionRow\), \.\.\.questions\.map\(userRow\), \.\.\.openDecisions\.filter\(\(d\) => d\.withCoordinator && !isAnswered\(d\)\)\.map\(decisionRow\)\];/);
   assert.match(script, /!settledNow\(t, requestsByTarget\.get\(t\.id\), todoFreshness\)/, 'a ready task he started or cancelled leaves the ready list');
   assert.match(html, /<div id="working"><\/div>/);
   assert.match(script, /id="wait-working"[^\n]*tx\('working\.title'/);
@@ -686,7 +686,7 @@ test('the note field is wired: in every open decision row, sent with an option c
   // a note sent alone closes the inbox panel only once it arrived, the way an answered click does
   assert.match(between('const sendNote = async', 'const OPTIMISTIC_TYPES'), /dropDraft\(noteDrafts, target\); if \(inDock\) setDock\(null\); \}/);
   // a click in the note area is not a click on the row (which would open the details)
-  assert.match(script, /e\.target\.closest\('button, a, summary, input, textarea, \.cmd, \.notebar, \.nhint, \.qa'\)/);
+  assert.match(script, /e\.target\.closest\('button, a, summary, input, textarea, \.cmd, \.phrase, \.notebar, \.nhint, \.qa'\)/);
 });
 
 // ---- The order of the live-operations table: running on top, held next, what ended at the bottom ----
@@ -831,7 +831,7 @@ test('alerts that arrive while the browser still holds the audio are kept as one
 test('a drawing error in one zone does not take the hand count and the alerts down, and a failed refresh is never silent', () => {
   const script = scriptOf(html);
   assert.match(script, /for \(const \[zone, draw\] of \[\['machine', \(\) => renderMachine\(s\.machine\)\], \['feed', \(\) => renderFeed\(s\.feed \|\| \[\]\)\], \['now', \(\) => renderNow\(s\)\]\]\) \{\n    try \{ draw\(\); \} catch \(error\) \{ console\.error\(/);
-  assert.ok(script.indexOf("['now', () => renderNow(s)]") < script.indexOf('renderLayout(s, { decisions: toTriage.length + openDecisions.length + questions.length, steps: steps.length })'));
+  assert.ok(script.indexOf("['now', () => renderNow(s)]") < script.indexOf('renderLayout(s, { decisions: toTriage.length + askingDecisions.length + questions.length, steps: steps.length })'));
   assert.match(script, /\} catch \(error\) \{\n      failures\+\+;\n      console\.warn\('monitor: refresh failed', error\);/);
 });
 

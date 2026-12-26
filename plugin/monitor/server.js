@@ -21,9 +21,9 @@ const { movesTask, stageRuns, stageFromRuns, saidWaitOf } = require('./lib/task-
 const { tasksOf, alsoTasksOf, namesTask, liveView } = require('./lib/agent-tasks');
 const { addRequest, closeRequest, endWrite, archiveClosedRequests } = require('./lib/requests');
 const { isStaleRequest } = require('./lib/open-requests');
-const { settledByOwner, suggestionSettled, askedByDecision, ownerWaiting } = require('./lib/owner-wait');
+const { settledByOwner, suggestionSettled, askedByDecision, isWithCoordinator, ownerWaiting } = require('./lib/owner-wait');
 const { spentCheck, deferredIds, closeHandledSteps } = require('./lib/card-visibility');
-const { latestNotes, markAnswerRead, readStamps } = require('./lib/note-answers');
+const { latestNotes, isOfThisDecision, markAnswerRead, readStamps } = require('./lib/note-answers');
 const { plainCommand } = require('./lib/plain-command');
 const { isSettingType, changeOf, readWorkSettings, changeWorkSettings, countAgents } = require('./lib/work-settings');
 const { isCreditChange } = require('./lib/credit-changes');
@@ -203,6 +203,9 @@ const stateWarnings = () => [
 // A user action is a question (needs a typed answer) when its title ends with a question mark or kind is "question".
 const isQuestionItem = (a) => a.kind === 'question' || i18n.match.questionEnd.test(String(a.title || ''));
 
+// The words the owner has to type in the chat (card.js keeps them to one line). Such a card has no reply box and no hand-over: neither is the owner's yes.
+const phraseOf = (a) => (typeof a.phrase === 'string' ? plainCommand(a.phrase).replace(/\n/g, ' ') : '');
+
 // Manual steps the coordinator asks the user to do; keyed by id.
 
 // Machine load for the header: 1/5/15-minute load average, core count and running gates (verify.js processes).
@@ -246,7 +249,7 @@ const readMachineLoad = async () => {
 
 const readUserActions = () => Object.values(readJson(USER_ACTIONS_FILE))
   .filter((a) => a && typeof a === 'object' && typeof a.id === 'string')
-  .map((a) => ({ id: a.id, title: String(a.title || ''), detail: String(a.detail || ''), command: plainCommand(a.command), risk: a.risk ? String(a.risk) : '', isQuestion: isQuestionItem(a), delegatable: a.delegatable !== false, status: a.status === 'done' ? 'done' : a.status === 'skipped' ? 'skipped' : 'open', createdAt: String(a.createdAt || ''), ...(/^TASK-\d{1,6}(?:\.\d+)*$/i.test(a.task || '') ? { task: String(a.task).toUpperCase() } : {}) }));
+  .map((a) => ({ id: a.id, title: String(a.title || ''), detail: String(a.detail || ''), command: plainCommand(a.command), ...(phraseOf(a) ? { phrase: phraseOf(a) } : {}), risk: a.risk ? String(a.risk) : '', isQuestion: !phraseOf(a) && isQuestionItem(a), delegatable: a.delegatable !== false, status: a.status === 'done' ? 'done' : a.status === 'skipped' ? 'skipped' : 'open', createdAt: String(a.createdAt || ''), ...(/^TASK-\d{1,6}(?:\.\d+)*$/i.test(a.task || '') ? { task: String(a.task).toUpperCase() } : {}) }));
 
 // News feed: feed.jsonl is append-only (written by monitor/feed.js). The state carries the newest FEED_LIMIT entries
 // (newest first); older ones are served on demand by /api/feed (the Older button).
@@ -1305,8 +1308,9 @@ const runStateArchive = () => {
   if (process.env.MONITOR_STATE_DIR || process.env.MONITOR_REPLAY) return;
   const step = (name, work) => { try { const n = work(); if (n) console.log(`archive: ${name} ${n}`); } catch (e) { console.error(`archive ${name} failed`, e && e.message); } };
   step('handed-over steps closed', () => closeHandledSteps(STATE_DIR)); // before their clicks leave the file
+  const isOpenDecision = (id) => { const facts = decisionFacts(BACKLOG_DIR, id); return Boolean(facts) && !isClosedStatus(facts.status); };
   step('closed requests', () => {
-    const { archived } = archiveClosedRequests(REQUESTS_FILE, config.archiveDir);
+    const { archived } = archiveClosedRequests(REQUESTS_FILE, config.archiveDir, Date.now(), { isOpenDecision });
     // the ids of the archived lines leave the issued ledger too (a click is added to it and to the file in one synchronous step)
     // the ids are pruned only from a file that could be read: an empty answer from a failed open would forget every open click
     let readable = true; try { fs.accessSync(REQUESTS_FILE, fs.constants.R_OK); } catch { readable = false; }
@@ -1619,6 +1623,13 @@ const collectState = async () => {
   const cardRequests = readRequests().filter((r) => r.type !== NOTE_TYPE && !isSettingType(r.type) && !isCreditChange(r.type) && !isSpentNow(r));
   for (const r of cardRequests) if (!newestRequest.has(r.target)) newestRequest.set(r.target, r);
   const staleAfterMs = config.requests.staleAfterHours * 3600 * 1000;
+  // decisions that wait on the coordinator after the owner's note (lib/owner-wait.js)
+  const newestNote = new Map();
+  for (const r of readRequests()) if (r.type === NOTE_TYPE && !newestNote.has(r.target)) newestNote.set(r.target, r);
+  for (const d of decisions) {
+    const note = newestNote.get(d.id);
+    if (note && isOfThisDecision(note, d) && isWithCoordinator({ decision: d, note, clickedAt: newestRequest.get(d.id)?.createdAt, fp: cardFingerprint('decision', d), staleAfterMs })) d.withCoordinator = true;
+  }
   const archivedTaskIds = new Set(archivedTasks.map((t) => String(t.id).toUpperCase()));
   // a card about a task that is Done or archived is flagged (a hint for the coordinator); it still shows and counts, Done comes before merge, deploy and the live check
   const taskFinished = (a) => !!a.task && (tasks.get(a.task)?.status === 'Done' || (!tasks.has(a.task) && archivedTaskIds.has(a.task)));
@@ -2007,7 +2018,7 @@ const validateAction = (a, state) => {
     const step = readUserActions().find((u) => u.id === a.target);
     if (!step) return 'unknown user action';
     if (step.status !== 'open') return 'user action is not open';
-    if (a.type === 'delegate_step' && !step.delegatable) return 'this step cannot be delegated';
+    if (a.type === 'delegate_step' && (!step.delegatable || step.phrase)) return 'this step cannot be delegated';
     if (a.type === 'user_done' && step.isQuestion && !(a.note || '').trim()) return 'an answer is required for this question';
     if (cardFingerprint('user_action', step) !== a.fp) return CARD_CHANGED_ERROR;
   } else {
@@ -2067,7 +2078,7 @@ const cardFingerprint = (kind, card) => {
   const extra = readDetails()[card.id];
   const own = extra && typeof extra === 'object' && !Array.isArray(extra) && (kind !== 'suggestion' || explainBelongsTo(extra, { ...card, kind })) ? extra : {};
   const options = Array.isArray(own.options) ? own.options.filter((o) => o && typeof o === 'object').map((o) => [String(o.label || ''), String(o.effect || '')]) : [];
-  const summary = kind === 'user_action' ? [card.detail || '', card.command || '', card.risk || ''] : [card.summary || ''];
+  const summary = kind === 'user_action' ? [card.detail || '', card.command || '', card.risk || '', ...(card.phrase ? [card.phrase] : [])] : [card.summary || ''];
   const text = JSON.stringify([kind, card.id, String(card.title || ''), summary, typeof own.summary === 'string' ? own.summary : '', options, ...(own.combinable === true ? ['combinable'] : [])]);
   return crypto.createHash('sha256').update(text).digest('hex').slice(0, 16);
 };
@@ -2378,6 +2389,7 @@ const runAction = async (action, clientId) => {
     ...(action.comment !== undefined ? { comment: cleanComment(action.comment).comment } : {}),
     ...(clientId ? { clientId } : {}),
     ...(action.type === 'decide' || action.type === NOTE_TYPE ? { decisionDate: decisionFacts(BACKLOG_DIR, action.target)?.date || '' } : {}), // which decision had this id (lib/decisions.js)
+    ...(action.type === NOTE_TYPE ? { cardFp: action.fp } : {}), // what the card said when the note was sent (lib/owner-wait.js)
     createdAt: new Date().toISOString(),
     status: SELF_APPLIED_TYPES.has(action.type) || isSettingType(action.type) ? 'done' : 'pending',
     ...(IDEA_DEFER_TYPES.has(action.type) ? { writing: true } : {}), // the watcher passes over it until the draft is written

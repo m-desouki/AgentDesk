@@ -92,7 +92,7 @@ const userActionCards = (stateDir, details, sinceMs) => {
     .map(([key, action]) => {
       const open = action.status !== 'done' && action.status !== 'skipped';
       const id = String(action.id || key);
-      return { id, title: String(action.title || ''), text: [action.title, action.detail, action.command, detailsTextOf(details, id)].filter(Boolean).join('\n'),
+      return { id, title: String(action.title || ''), text: [action.title, action.detail, action.command, action.phrase, detailsTextOf(details, id)].filter(Boolean).join('\n'),
         atMs: Date.parse(action.updatedAt || action.createdAt || '') || 0, madeMs: Date.parse(action.createdAt || '') || 0, open, closedAt: Date.parse(action.doneAt || action.skippedAt || '') || 0 };
     })
     .filter((card) => card.open || (sinceMs && card.closedAt >= sinceMs));
@@ -179,5 +179,7 @@ const askCovered = (dirs, ask, { message = '', sinceMs = 0, nowMs = Date.now() }
 };
 const madeInTurn = (cards, sinceMs) => Boolean(sinceMs) && cards.some((card) => card.madeMs >= sinceMs);
 const cardMadeSince = (dirs, sinceMs) => madeInTurn(cardsOf(dirs, sinceMs), sinceMs);
+// How many cards were made since the turn began: one new card covers the turn's one question, not a second one.
+const cardsMadeSince = (dirs, sinceMs) => (sinceMs ? cardsOf(dirs, sinceMs).filter((card) => card.madeMs >= sinceMs).length : 0);
 
-module.exports = { cardsOf, wordsOf, sameQuestion, openCardAsks, cardCovers, askCovered, cardMadeSince, quotedPhrasesOf };
+module.exports = { cardsOf, wordsOf, sameQuestion, openCardAsks, cardCovers, askCovered, cardMadeSince, cardsMadeSince, quotedPhrasesOf };
