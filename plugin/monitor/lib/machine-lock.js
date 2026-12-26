@@ -1,0 +1,373 @@
+// The machine lock: one heavy test run at a time on this computer, of ANY project (a full gate, AgentDesk's own `npm test`), on top
+// of each project's own gate locks (lib/gate-lock.js). Two or three full suites at once load the machine until tests with time limits fail.
+//
+// The lock is the operating system's, on one file that is never deleted, renamed or rewritten: <home>/locks/heavy.klock (home: homeOf(),
+// so ~/.agentdesk of the account, or AGENTDESK_HOME in the tests). The holder keeps the file open with an exclusive lock; when it ends,
+// however it ends, the system lets go. So there is no heartbeat, no start-time compare and no breaking of stale locks.
+//   macOS    in this process: open(O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_EXLOCK (0x20)), tried every 2 s. Tested.
+//   Linux    a helper child `flock -x <file> sh -c 'echo held; exec cat'`: it holds the lock until our end of its stdin closes. Not
+//            tested yet, so off unless AGENTDESK_MACHINE_LOCK_MECH=kernel; until then Linux uses the fallback.
+//   Windows  in this process: open(O_RDWR | UV_FS_O_EXLOCK (0x10000000)), share mode 0, so a second open fails with EBUSY. The
+//            constant is libuv's (include/uv/win.h; src/win/fs.c sets share = 0; src/win/error.c maps a sharing violation to
+//            UV_EBUSY). Not tested on Windows yet, so off unless AGENTDESK_MACHINE_LOCK_MECH=kernel.
+//   fallback the file lock of lib/gate-lock.js ('heavy' in the same folder), judged by pid and start time.
+// A self-test on first use: right after taking the lock, a second open in this process must fail. If it does not, the flag did
+// nothing (another system, a network home): the fallback is used. A kernel holder and a fallback holder do not keep each other out.
+//
+// <home>/locks/heavy.holder.json says who holds it, for the page and the log only: { v, mech, pid, token, project, task, lane, kind,
+// at, runAt?, expectedSeconds, maxSeconds, pgid? }. Exclusion never depends on it. Written only by the holder, {} on a clean release.
+//
+// Waiting never fails a run: after AGENTDESK_GATE_MACHINE_WAIT_S (3600) seconds of waiting, counted as the sum of poll steps of at
+// most twice the poll interval (a closed lid uses none of it), or at once when the holder is past its own cap (runAt or at, plus
+// maxSeconds), the waiter gives up, takes the second-level lock heavy-2.klock the same way (so runs that gave up still go one at a
+// time among themselves), and then runs, saying so. AGENTDESK_MACHINE_LOCK=off skips the lock.
+//
+// Re-entry: the holder gives its lane AGENTDESK_MACHINE_LOCK_TOKEN; a nested run whose token is the one in a holder file whose pid
+// is alive skips the wait. A token alone is not trusted.
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const crypto = require('crypto');
+const { homeOf } = require('./session-binding');
+const { pidAlive } = require('./pid-alive');
+
+const O_EXLOCK_DARWIN = 0x20;
+const UV_FS_O_EXLOCK_WIN = 0x10000000;
+const POLL_MS = 2000;
+const DEFAULT_WAIT_S = 3600;
+const TEST_MAX_S = 1800;
+const ORPHAN_WAIT_MS = 120000;
+const LEVELS = 2;
+const MAX_INFO_BYTES = 64 * 1024;
+const NOT_WRITABLE = ['EACCES', 'EPERM', 'EROFS'];
+const NO_KERNEL = ['ENOTSUP', 'EINVAL', 'EOPNOTSUPP', 'ENOSYS'];
+const BUSY = ['EAGAIN', 'EWOULDBLOCK', 'EBUSY'];
+
+const sleepMs = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Math.max(1, ms));
+
+const locksDir = (env = process.env) => path.join(homeOf(env), 'locks');
+const baseName = (level) => (level ? `heavy-${level + 1}` : 'heavy');
+const lockPath = (dir, level = 0) => path.join(dir, `${baseName(level)}.klock`);
+const infoPath = (dir, level = 0) => path.join(dir, `${baseName(level)}.holder.json`);
+
+// The kernel mechanism for this system, or 'file'. Linux and Windows stay on the file lock until a manual run on them proved theirs.
+const chooseMech = (platform = process.platform, env = process.env) => {
+  const asked = env.AGENTDESK_MACHINE_LOCK_MECH;
+  if (asked === 'file') return 'file';
+  if (platform === 'darwin') return 'darwin';
+  if (asked === 'kernel' && platform === 'linux') return 'flock';
+  if (asked === 'kernel' && platform === 'win32') return 'win32';
+  return 'file';
+};
+
+const ownUid = (stat) => !process.getuid || stat.uid === process.getuid();
+const onlyOurs = (stat) => ownUid(stat) && (process.platform === 'win32' || (stat.mode & 0o022) === 0);
+
+// The folder and the empty lock file, made when they can be. { ok } or { ok: false, why, missing }.
+const prepare = (dir, file) => {
+  try { fs.mkdirSync(dir, { recursive: true, mode: 0o700 }); } catch (e) { if (!NOT_WRITABLE.includes(e.code) && e.code !== 'EEXIST') return { ok: false, why: `the lock folder cannot be made (${e.code})` }; }
+  let folder;
+  try { folder = fs.lstatSync(dir); } catch { return { ok: false, missing: true, why: 'the lock file is missing and cannot be created' }; }
+  if (!folder.isDirectory()) return { ok: false, why: 'the lock folder is not a folder' };
+  if (!onlyOurs(folder)) return { ok: false, why: 'the lock folder could be written by another user' };
+  try { if (!onlyOurs(fs.statSync(path.dirname(dir)))) return { ok: false, why: 'the folder above the locks could be written by another user' }; } catch { /* nothing above to judge */ }
+  try { fs.closeSync(fs.openSync(file, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | (fs.constants.O_NOFOLLOW || 0), 0o600)); }
+  catch (e) { if (e.code !== 'EEXIST' && !NOT_WRITABLE.includes(e.code)) return { ok: false, why: `the lock file cannot be created (${e.code})` }; }
+  let stat;
+  try { stat = fs.lstatSync(file); } catch { return { ok: false, missing: true, why: 'the lock file is missing and cannot be created' }; }
+  if (stat.isSymbolicLink()) return { ok: false, why: 'the lock file is a link' };
+  if (!stat.isFile() || !ownUid(stat)) return { ok: false, why: 'the lock file is not a plain file of this user' };
+  return { ok: true };
+};
+
+// Made by any AgentDesk process that can write there (the monitor server at start): a command sandbox can take the lock on a file
+// that exists, but cannot create it. Never throws.
+const ensureFile = (env = process.env) => {
+  try { const dir = locksDir(env); return prepare(dir, lockPath(dir)); } catch (e) { return { ok: false, why: e.message }; }
+};
+
+const readInfo = (dir, level = 0) => {
+  const file = infoPath(dir, level);
+  try {
+    const stat = fs.lstatSync(file);
+    if (!stat.isFile() || stat.size > MAX_INFO_BYTES) return null;
+    const value = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
+  } catch { return null; }
+};
+// A holder file is believed while its pid runs; otherwise the holder is unknown.
+const trusted = (info, alive = pidAlive) => (info && Number.isInteger(info.pid) && info.pid > 0 && alive(info.pid) ? info : null);
+const writeInfo = (dir, level, value) => {
+  const file = infoPath(dir, level);
+  const temp = `${file}.${process.pid}.tmp`;
+  try { fs.writeFileSync(temp, `${JSON.stringify(value)}\n`, { mode: 0o600 }); fs.renameSync(temp, file); return true; }
+  catch { try { fs.rmSync(temp, { force: true }); } catch { /* nothing to remove */ } return false; } // a sandbox: others see "holder unknown"
+};
+
+const startedAt = (info) => Date.parse(info.runAt || info.at || '');
+const pastCap = (info, now) => Number(info.maxSeconds) > 0 && Number.isFinite(startedAt(info)) && now > startedAt(info) + Number(info.maxSeconds) * 1000;
+// What a waiter shows about a holder: never a path.
+const holderView = (info, now = Date.now()) => {
+  if (!info) return null;
+  const since = startedAt(info);
+  const expected = Number(info.expectedSeconds);
+  return {
+    project: String(info.project || ''), task: String(info.task || ''), lane: String(info.lane || ''), kind: String(info.kind || ''),
+    since: info.at || '',
+    heldSeconds: Number.isFinite(Date.parse(info.at || '')) ? Math.max(0, Math.round((now - Date.parse(info.at)) / 1000)) : null,
+    leftSeconds: expected > 0 && Number.isFinite(since) ? Math.max(0, Math.round(expected - (now - since) / 1000)) : null,
+  };
+};
+const describeHolder = (view) => (view ? `${view.project || '?'} (${view.task || view.kind || '?'})${view.since ? ` since ${view.since}` : ''}` : 'holder unknown');
+
+// ---- mechanisms: attempt() -> 'held' | 'busy' | 'fallback'; release(); giveUp()
+const kernelMech = (name, file, { exlockFlag, selfTested }) => {
+  const flags = name === 'darwin'
+    ? fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0) | (fs.constants.O_NOFOLLOW || 0) | (exlockFlag ?? O_EXLOCK_DARWIN)
+    : fs.constants.O_RDWR | (exlockFlag ?? UV_FS_O_EXLOCK_WIN);
+  let fd = null;
+  let why = '';
+  const open = () => {
+    try { return { fd: fs.openSync(file, flags) }; } catch (e) { return { code: e.code }; }
+  };
+  const sameFile = (handle) => {
+    try { const held = fs.fstatSync(handle); const named = fs.statSync(file); return held.ino === named.ino && held.dev === named.dev; } catch { return false; }
+  };
+  return {
+    name,
+    get fd() { return fd; },
+    get why() { return why; },
+    attempt() {
+      for (let tries = 0; tries < 3; tries += 1) {
+        const got = open();
+        if (got.code && BUSY.includes(got.code)) return 'busy';
+        if (got.code) { why = NO_KERNEL.includes(got.code) ? `the system lock is not supported here (${got.code})` : `the lock file cannot be opened (${got.code})`; return 'fallback'; }
+        // somebody deleted and made the file again: the lock on the old one keeps nobody out
+        if (!sameFile(got.fd)) { fs.closeSync(got.fd); continue; }
+        if (!selfTested.done) {
+          const second = open();
+          if (second.fd !== undefined) { fs.closeSync(second.fd); fs.closeSync(got.fd); why = 'the system lock did not keep a second open out (self-test)'; return 'fallback'; }
+          selfTested.done = true;
+        }
+        fd = got.fd;
+        return 'held';
+      }
+      return 'busy';
+    },
+    release() { if (fd !== null) { try { fs.closeSync(fd); } catch { /* closed */ } fd = null; } },
+    giveUp() {},
+  };
+};
+
+// Linux: the helper holds the lock; it ends when our end of its stdin closes, so a killed waiter or holder frees it.
+const flockMech = (file) => {
+  let child = null;
+  let out = '';
+  let held = false;
+  let why = '';
+  const stop = () => {
+    if (child && child.pid) { try { process.kill(child.pid, 'SIGKILL'); } catch { /* gone */ } }
+    child = null;
+    if (out) { try { fs.rmSync(out, { force: true }); } catch { /* left in the temp folder */ } out = ''; }
+  };
+  return {
+    name: 'flock',
+    fd: null,
+    get why() { return why; },
+    attempt() {
+      if (!child) {
+        out = path.join(os.tmpdir(), `agentdesk-flock-${process.pid}-${crypto.randomBytes(4).toString('hex')}.out`);
+        const outFd = fs.openSync(out, 'w', 0o600);
+        child = require('child_process').spawn('flock', ['-x', file, 'sh', '-c', 'echo held; exec cat'], { stdio: ['pipe', outFd, 'ignore'] });
+        fs.closeSync(outFd);
+        child.on('error', () => {});
+        if (!child.pid) { why = 'flock is not installed'; stop(); return 'fallback'; }
+        child.stdin.on('error', () => {});
+        child.unref();
+        child.stdin.unref?.();
+      }
+      try { held = fs.readFileSync(out, 'utf8').includes('held'); } catch { held = false; }
+      if (held) return 'held';
+      if (!pidAlive(child.pid)) { why = 'flock ended without the lock'; stop(); return 'fallback'; }
+      return 'busy';
+    },
+    release: stop,
+    giveUp: stop,
+  };
+};
+
+// The file lock of lib/gate-lock.js, judged by pid and start time, read in one language and time zone.
+const fileMech = (dir, level, info) => {
+  const gateLock = require('./gate-lock');
+  const platform = require('./platform');
+  const probes = { startOf: (pid) => platform.startOf(pid, { env: { ...process.env, LC_ALL: 'C', TZ: 'UTC0' } }) };
+  const name = baseName(level);
+  let held = false;
+  return {
+    name: 'file',
+    fd: null,
+    why: '',
+    attempt() {
+      try { held = gateLock.acquire(name, { dir, info, waitMs: 0, probes }).ok; } catch { held = false; }
+      return held ? 'held' : 'busy';
+    },
+    release() { if (held) { try { gateLock.release(name, { dir }); } catch { /* taken over */ } held = false; } },
+    giveUp() {},
+  };
+};
+
+const makeMech = (name, { dir, level, file, info, exlockFlag, selfTested }) => {
+  if (name === 'darwin' || name === 'win32') return kernelMech(name, file, { exlockFlag, selfTested });
+  if (name === 'flock') return flockMech(file);
+  return fileMech(dir, level, info);
+};
+
+// A gate killed outright frees the lock while its detached test group may still run. The first holder after it waits up to
+// 120 s for that group, holding the lock, and says so. Unreadable info, a group we may not signal, or one past its cap: skipped.
+const orphanWait = (previous, { now, sleep, say, waitMs = ORPHAN_WAIT_MS, kill = process.kill.bind(process), alive = pidAlive }) => {
+  if (!previous || !Number.isInteger(previous.pgid) || previous.pgid <= 1) return '';
+  if (Number.isInteger(previous.pid) && previous.pid !== process.pid && alive(previous.pid)) return '';
+  if (pastCap(previous, now())) return '';
+  const groupAlive = () => { try { kill(-previous.pgid, 0); return true; } catch { return false; } };
+  if (!groupAlive()) return '';
+  const who = `${previous.project || '?'} (${previous.task || previous.kind || '?'})`;
+  say(`machine lock: the test group ${previous.pgid} of ${who} still runs after its gate ended: waiting up to ${Math.round(waitMs / 1000)}s for it`);
+  const started = now();
+  while (groupAlive() && now() - started < waitMs) sleep(Math.min(1000, waitMs));
+  const seconds = Math.round((now() - started) / 1000);
+  return groupAlive()
+    ? `machine lock: the test group ${previous.pgid} of ${who} still runs after ${seconds}s, this run starts anyway`
+    : `machine lock: waited ${seconds}s for the test group ${previous.pgid} of ${who} to end`;
+};
+
+const selfTests = {};
+
+// One level of the lock: wait, then hold it or give up. Returns { state: 'held' | 'gave-up', ... }.
+const takeLevel = (level, o) => {
+  const file = lockPath(o.dir, level);
+  const selfTested = (selfTests[`${o.mechName}:${file}`] = selfTests[`${o.mechName}:${file}`] || { done: false });
+  const fileInfo = { kind: o.kind, project: o.info.project || '', task: o.info.task || '', worktree: o.info.worktree || '' };
+  let mech = makeMech(o.mechName, { dir: o.dir, level, file, info: fileInfo, exlockFlag: o.exlockFlag, selfTested });
+  const notes = [];
+  const started = o.now();
+  let used = 0;
+  let last = started;
+  let told = null;
+  for (;;) {
+    const got = mech.attempt();
+    if (got === 'held') break;
+    if (got === 'fallback') {
+      notes.push(`machine lock: ${mech.why}, so the file lock is used`);
+      mech = makeMech('file', { dir: o.dir, level, file, info: fileInfo });
+      continue;
+    }
+    const holder = trusted(readInfo(o.dir, level), o.alive);
+    const key = holder ? `${holder.pid}:${holder.token}` : '';
+    if (told === null || key !== told) {
+      told = key;
+      if (holder && holder.mech && holder.mech !== mech.name) notes.push(`machine lock: the holder uses the ${holder.mech} lock and this run the ${mech.name} lock: they do not keep each other out`);
+      o.onWait(holderView(holder, o.now()), { level });
+    }
+    if (holder && pastCap(holder, o.now())) {
+      mech.giveUp();
+      return { state: 'gave-up', reason: 'past-cap', holder: holderView(holder, o.now()), waitedMs: o.now() - started, notes, level };
+    }
+    const at = o.now();
+    used += Math.min(at - last, 2 * o.pollMs);
+    last = at;
+    if (used >= o.budgetMs) {
+      mech.giveUp();
+      return { state: 'gave-up', reason: 'budget', holder: holderView(holder, o.now()), waitedMs: o.now() - started, notes, level };
+    }
+    o.sleep(Math.min(o.pollMs, Math.max(1, o.budgetMs - used)));
+  }
+  const previous = readInfo(o.dir, level);
+  const at = new Date(o.now()).toISOString();
+  const own = { v: 1, mech: mech.name, pid: process.pid, token: o.token, project: o.info.project || '', task: o.info.task || '', lane: o.info.lane || '', kind: o.kind, at, expectedSeconds: Number(o.info.expectedSeconds) || 0, maxSeconds: Number(o.info.maxSeconds) || (o.kind === 'test' ? TEST_MAX_S : 0) };
+  const wrote = writeInfo(o.dir, level, own);
+  const orphanLine = previous && Object.keys(previous).length && previous.token !== o.token
+    ? orphanWait(previous, { now: o.now, sleep: o.sleep, say: o.say, waitMs: o.orphanWaitMs, alive: o.alive }) : '';
+  return { state: 'held', mech, level, own, wrote, waitedMs: o.now() - started, waited: told !== null, notes, orphanLine };
+};
+
+// Takes the machine lock for a heavy run. kind: 'gate' | 'test'. info: { project, task, lane, worktree, expectedSeconds, maxSeconds }.
+// onWait(holderView | null) when the wait starts and whenever the holder changes. Returns a handle:
+//   state  'held' (this run holds the lock, or the second-level one after giving up on the first), 'reentered' (the run this one is
+//          part of holds it), 'gave-up' (runs without it), 'off' (AGENTDESK_MACHINE_LOCK=off), 'none' (no lock possible here)
+//   lines  what to put in the log; laneEnv: what the run's own children get; release(); update(fields) rewrites the holder file.
+const take = ({
+  kind = 'gate', info = {}, env = process.env, platform = process.platform, budgetMs, pollMs = POLL_MS, onWait = () => {}, say = () => {},
+  sleep = sleepMs, now = Date.now, exlockFlag, alive = pidAlive, orphanWaitMs = ORPHAN_WAIT_MS, secondLevel = true,
+} = {}) => {
+  const quiet = { release() {}, update() {}, fd: null, token: '', laneEnv: {}, waitedMs: 0, lines: [] };
+  if (env.AGENTDESK_MACHINE_LOCK === 'off') return { ...quiet, state: 'off', laneEnv: { AGENTDESK_MACHINE_LOCK: 'off' }, lines: ['machine lock: skipped (AGENTDESK_MACHINE_LOCK=off)'] };
+  let dir;
+  try { dir = locksDir(env); } catch (e) { return { ...quiet, state: 'none', why: e.message, lines: [`machine lock: not taken (${e.message}); this run and others do not wait for each other`] }; }
+  const given = env.AGENTDESK_MACHINE_LOCK_TOKEN;
+  if (given) {
+    for (let level = 0; level < LEVELS; level += 1) {
+      const holder = readInfo(dir, level);
+      if (holder && holder.token === given && trusted(holder, alive)) return { ...quiet, state: 'reentered', token: given, laneEnv: { AGENTDESK_MACHINE_LOCK_TOKEN: given }, lines: [`machine lock: held by the run this one is part of (pid ${holder.pid})`] };
+    }
+  }
+  const prepared = prepare(dir, lockPath(dir, 0));
+  if (!prepared.ok) return { ...quiet, state: 'none', why: prepared.why, missing: Boolean(prepared.missing), laneEnv: { AGENTDESK_MACHINE_LOCK: 'off' }, lines: [`machine lock: not taken, ${prepared.why}; this run and others do not wait for each other`] };
+  const waitS = Number(env.AGENTDESK_GATE_MACHINE_WAIT_S ?? DEFAULT_WAIT_S);
+  const options = {
+    dir, kind, info, onWait, say, sleep, now, exlockFlag, alive, orphanWaitMs, pollMs,
+    budgetMs: budgetMs ?? (Number.isFinite(waitS) && waitS >= 0 ? waitS * 1000 : DEFAULT_WAIT_S * 1000),
+    token: crypto.randomBytes(12).toString('hex'),
+    mechName: chooseMech(platform, env),
+  };
+  const lines = [];
+  const first = takeLevel(0, options);
+  lines.push(...first.notes);
+  let got = first;
+  let gaveUp = null;
+  if (first.state === 'gave-up') {
+    gaveUp = first;
+    const why = first.reason === 'past-cap' ? 'its holder is past its own time limit' : `waited ${Math.round(first.waitedMs / 1000)}s`;
+    lines.push(`machine lock: gave up waiting for ${describeHolder(first.holder)} (${why})`);
+    got = null;
+    if (secondLevel && prepare(dir, lockPath(dir, 1)).ok) {
+      const second = takeLevel(1, options);
+      lines.push(...second.notes);
+      if (second.state === 'held') got = second;
+      else lines.push(`machine lock: gave up on the second-level lock too (${describeHolder(second.holder)}), this run starts without any`);
+    }
+  }
+  if (got && got.orphanLine) lines.push(got.orphanLine);
+  if (got && !gaveUp && got.waited) lines.push(`machine lock: taken after ${Math.round(got.waitedMs / 1000)}s of waiting (${got.mech.name})`);
+  else if (got && !gaveUp) lines.push(`machine lock: taken (${got.mech.name})`);
+  else if (got) lines.push(`machine lock: runs that gave up go one at a time: second-level lock taken (${got.mech.name})`);
+  let released = false;
+  const release = () => {
+    if (released || !got) return;
+    released = true;
+    const current = readInfo(dir, got.level);
+    if (got.wrote && current && current.token === options.token) writeInfo(dir, got.level, {});
+    got.mech.release();
+  };
+  const update = (fields) => {
+    if (released || !got || !got.wrote) return;
+    Object.assign(got.own, fields);
+    writeInfo(dir, got.level, got.own);
+  };
+  const waitedMs = (gaveUp ? gaveUp.waitedMs : 0) + (got ? got.waitedMs : 0);
+  return {
+    state: got && !gaveUp ? 'held' : 'gave-up',
+    mech: got ? got.mech.name : '',
+    level: got ? got.level : -1,
+    get fd() { return got ? got.mech.fd : null; },
+    token: options.token,
+    waitedMs,
+    waited: Boolean(gaveUp) || Boolean(got && got.waited),
+    gaveUp: gaveUp ? { reason: gaveUp.reason, holder: gaveUp.holder } : null,
+    laneEnv: got ? { AGENTDESK_MACHINE_LOCK_TOKEN: options.token } : { AGENTDESK_MACHINE_LOCK: 'off' },
+    lines,
+    release,
+    update,
+  };
+};
+
+module.exports = { take, ensureFile, locksDir, lockPath, infoPath, readInfo, holderView, describeHolder, chooseMech, orphanWait, prepare, pastCap, TEST_MAX_S, DEFAULT_WAIT_S, POLL_MS, O_EXLOCK_DARWIN, UV_FS_O_EXLOCK_WIN };
