@@ -36,6 +36,7 @@ const { openWire, isForHost, MAX_TO_HOST } = require('./lib/credit-wire');
 const { inspectPids, pidAlive } = require('./lib/file-lock');
 const { appendStateText, readStateJson } = require('./lib/state-file');
 const { aboutThisInstall } = require('./lib/problem-report');
+const { stampErrors } = require('./lib/server-errors');
 const reader = require('./lib/reader-mode');
 // what these load only when they need it
 require('./lib/node-version'); require('./lib/config-broken'); require('./lib/i18n-safe'); require('./lib/cli-command');
@@ -58,10 +59,13 @@ const main = () => {
   const log = path.join(config.stateDir, 'logs', 'server.log');
   for (const method of ['log', 'warn', 'error']) console[method] = (...args) => { try { appendStateText(log, `${format(...args)}\n`); } catch { /* there is no place to say it */ } };
 
+  stampErrors(); // also the lines before require('./server'): the diagnostics read only lines with a time
   if (debuggerOpen()) { fail('debugger'); return; }
   const version = aboutThisInstall().version;
   const since = new Date().toISOString();
-  const held = takeHostFile(root, { version, since });
+  let held;
+  // the handlers below are not there yet, and no output of this process is read: an error here would leave no word. The code alone, as below
+  try { held = takeHostFile(root, { version, since }); } catch (e) { console.error('credit host: its file could not be written', (e && e.code) || 'error'); fail('no-host'); return; }
   if (!held) { fail('host-left'); return; }
 
   let credit = null;
