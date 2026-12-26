@@ -328,6 +328,18 @@
   .mlegend .mdot { -webkit-mask: none; mask: none; width: 10px; height: 3px; border-radius: 2px; } /* the colour key is a small dash, not a cloud */
   .mlegend span { display: inline-flex; align-items: center; gap: 5px; direction: ltr; unicode-bidi: isolate; }
   .lane.only { padding: 0 4px; } .lane.only svg { width: 14px; height: 14px; }
+  /* The key of the row icons (TASK-505): its own line under the counts and the model key, in the model key's look (size, colour, spacing).
+     The icons keep their colours from the rows. The items are atoms of one balanced text block, so a wrapped line never holds one item. */
+  .ox > .ph:has(> .ilegend) { flex-wrap: wrap; height: auto; min-height: 28px; row-gap: 0; }
+  .ox > .ph:has(> .ilegend) > h2 { min-height: 28px; }
+  .ilegend { order: 9; flex: 1 0 100%; display: block; margin: 0; padding: 1px 0 3px; border-top: 1px dashed var(--line); font-size: 12px; line-height: 21px; color: var(--muted); white-space: normal; text-wrap: balance; }
+  .ilegend > span { display: inline-flex; align-items: center; gap: 5px; margin-inline-end: 10px; white-space: nowrap; vertical-align: middle; }
+  .ilegend .ox-st, .ilegend .hdot { width: 13px; height: 13px; } .ilegend .ox-st svg, .ilegend .hdot svg { width: 12px; height: 12px; }
+  .ilegend .ox-st.is-bug svg { width: 15px; height: 15px; margin: -1px; } .ilegend .il-bug { color: var(--text); }
+  .ilegend .lane.only { height: 18px; padding: 0 3px; } .ilegend .lane.only svg { width: 12px; height: 12px; }
+  .ilegend .ox-dash { display: inline-grid; place-items: center; width: 13px; }
+  .ilegend .il-sep { display: inline-block; width: 1px; height: 12px; margin-inline-end: 10px; background: var(--line); vertical-align: middle; }
+  @media (max-width: 480px) { .ilegend .mn { display: none; } .ilegend > span { margin-inline-end: 8px; } }
   .lane { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px; border-radius: 6px; font-size: 12px; font-weight: 600; background: var(--sunk); color: var(--muted); white-space: nowrap; flex: none; }
   .lane svg { width: 13px; height: 13px; stroke-width: 2; }
   .lane.full { background: var(--blue-bg); color: var(--blue); }
@@ -1389,7 +1401,7 @@
     <section class="panel ox health" id="health" tabindex="-1" data-i18n-aria-label="ops.aria"><div class="hcells" id="hcells"></div><div class="hrest"><div class="alerts" id="alerts" role="list"></div><div class="pausebar creditbar" id="creditbar" role="status" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"/><path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/></svg><span id="creditbar-text"></span><button type="button" class="act no" id="creditbar-stop" data-i18n="credit.stopAll"></button></div><div class="pausebar" id="pausebar" role="status" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/></svg><span data-i18n="pause.line"></span><button type="button" class="act" id="pause-resume" data-i18n="pause.resume"></button></div><div id="roleline" hidden></div><div id="phase0line" hidden></div><div id="sched" hidden></div></div></section>
     <div class="col" id="dc1">
       <section class="panel ox since" id="since-sec" hidden><div class="ph rem-h"><button type="button" class="rem-fold" id="since-toggle" aria-expanded="false" aria-controls="since-list" data-i18n-title="since.toggle"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg><span id="since-title"></span></h2><span class="cnt" id="since-cnt"></span><span class="since-bad" id="since-bad" hidden></span></button><span class="since-at" id="since-at"></span><button type="button" class="since-read" id="since-read" data-i18n="since.read" data-i18n-title="since.readTip"></button><button type="button" class="rem-fold rem-chev-btn" id="since-chev" tabindex="-1" aria-hidden="true"><svg viewBox="0 0 24 24" class="rem-chev"><path d="m6 9 6 6 6-6"/></svg></button></div><div class="list since-list" id="since-list"></div></section>
-      <section class="panel ox" id="now-sec" tabindex="-1"><div class="ph"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8"/></svg><span data-i18n="ops.title"></span></h2><span class="cnt" id="ops-cnt"></span><span class="phsub" id="now-sub"></span><span class="mlegend tail" id="model-legend" role="list"></span></div><div class="list"><div id="now"></div><button type="button" class="cr-older" id="older-toggle" aria-expanded="false" aria-controls="older" hidden></button><div id="older" hidden></div></div></section>
+      <section class="panel ox" id="now-sec" tabindex="-1"><div class="ph"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8"/></svg><span data-i18n="ops.title"></span></h2><span class="cnt" id="ops-cnt"></span><span class="phsub" id="now-sub"></span><span class="ilegend" id="icon-legend" role="list"></span><span class="mlegend tail" id="model-legend" role="list"></span></div><div class="list"><div id="now"></div><button type="button" class="cr-older" id="older-toggle" aria-expanded="false" aria-controls="older" hidden></button><div id="older" hidden></div></div></section>
       <section class="panel ox rem" id="remaining-sec" hidden><div class="ph rem-h"><button type="button" class="rem-fold" id="rem-toggle" aria-expanded="true" aria-controls="rem-list" data-i18n-title="remaining.toggle"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/><path d="M13 6h8"/><path d="M13 12h8"/><path d="M13 18h8"/></svg><span data-i18n="remaining.title"></span></h2><span class="cnt" id="rem-cnt"></span></button><span class="rem-note" data-i18n="remaining.note"></span><button type="button" class="rem-wait" id="rem-wait" hidden></button><button type="button" class="rem-fold rem-chev-btn" id="rem-chev" tabindex="-1" aria-hidden="true"><svg viewBox="0 0 24 24" class="rem-chev"><path d="m6 9 6 6 6-6"/></svg></button></div><div class="list rem-list" id="rem-list"></div></section>
       <section class="panel ox" id="tests-sec" tabindex="-1" hidden><div class="ph"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2v6a2 2 0 0 0 .245.96l5.51 10.08A2 2 0 0 1 18 22H6a2 2 0 0 1-1.755-2.96l5.51-10.08A2 2 0 0 0 10 8V2"/><path d="M6.453 15h11.094"/><path d="M8.5 2h7"/></svg><span id="gates-title"></span></h2><span class="cnt" id="gates-cnt"></span><span class="phsub tail" id="gates-sub"></span><button type="button" class="more" id="gates-more" hidden></button></div><div class="list" id="tests"></div></section>
       <section class="panel ox wide-only" id="recent-sec"><div class="ph"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></svg><span data-i18n="ops.recentAgents"></span></h2><span class="cnt" id="recent-cnt"></span><button type="button" class="more tail" data-jump="tab:team"><span data-i18n="feed.all"></span><svg viewBox="0 0 24 24" class="chev" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button></div><div class="list" id="recent"></div></section>
@@ -3794,6 +3806,8 @@ const stallBadge = (stall) => {
 const stallClass = (agent) => (agent?.stall ? ` stalled-${agent.stall.level}` : '');
 const num = (value, cls = '') => `<span class="num${cls ? ` ${cls}` : ''}">${value}</span>`;
 const DASH = '<span class="ox-dash">—</span>';
+// The "who" place of a running deploy's row.
+const DEPLOY_WHO = () => `<span class="lane">${ico('rocket')}</span>`;
 // The slot of a row with no model (a background job): the icon of where it runs, from the row's host ('local' = this machine, by its platform; 'server' = Linux). A row with no host keeps the dash.
 const hostDot = (host) => { const os = host === 'server' ? 'linux' : host === 'local' ? pickWhereOs(lastState?.machine?.platform) : ''; if (!os) return ''; const tip = esc(host === 'server' ? tx('host.server') : tx('host.local', { machine: describeMachine(lastState?.machine?.platform) })); return `<span class="hdot" data-host="${host}" role="img" title="${tip}" aria-label="${tip}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${WHERE_OS_ICONS[os]}"/></svg></span>`; };
 // A row's status: a pulsing dot while it runs, else an icon; the word is the title and the accessible name.
@@ -3950,7 +3964,7 @@ const opsRow = (r) => {
   const at = Math.min(r.step, labels.length - 1);
   const a = r.agent;
   const usual = rowUsual(r, lastState?.timing, gates?.lanes);
-  const who = r.state === 'run' && a ? (/^deploy-/.test(a.id) ? `<span class="lane">${ico('rocket')}</span>` : modelDot(a.model) || DASH)
+  const who = r.state === 'run' && a ? (/^deploy-/.test(a.id) ? DEPLOY_WHO() : modelDot(a.model) || DASH)
     : r.state === 'run' && r.gate ? laneIcon(r.lane === 'full' ? 'full' : 'fast') : DASH;
   const time = r.state === 'run' && r.since ? elapsedCell(r.since, usual) : r.since ? sinceC(r.since) : '';
   const note = (r.state === 'run' && a ? a.note : r.lastNote) || '';
@@ -4514,6 +4528,7 @@ const renderNow = (s) => {
   sub.setAttribute('aria-label', sub.title);
   sub.setAttribute('role', 'img');
   sub.innerHTML = `${ahead ? `<span class="dep">${ico('clock')}${num(ahead)}</span>` : ''}${onTask ? `<span class="dep">${ico('hourglass')}${num(onTask)}</span>` : ''}<span class="${waiting ? 'wait' : 'off'}">${ico('pause')}${num(waiting)}</span><span class="${failed ? 'bad' : 'off'}">${ico('x')}${num(failed)}</span>`;
+  paintIconLegend();
   hasPipelineWork = body.length > 0;
   syncIdleLines();
   renderRecentAgents(s);
@@ -4575,6 +4590,36 @@ const laneIcon = (lane) => {
 };
 $('model-legend').innerHTML = Object.entries(MODEL_NAME).map(([m, n]) => `<span role="listitem" title="${n}" aria-label="${n}"><i class="mdot m-${m}" aria-hidden="true"></i><span class="mn">${n}</span></span>`).join('');
 $('model-legend').title = tx('legend.title');
+/* icon-legend:begin */
+// The key of the row icons of the operations list, drawn by the same code as the rows, so it follows them. First the sign at a row's start:
+// one entry per icon of ST_ICON (two kinds that share one, closing and handed, stop and halt, are one entry, drawn as the first), the
+// pulsing dot of a running row, and the bug (taskSign). Then the "who" place: a model's cloud is the model key's, beside it; a gate's lane
+// (LANE_ICON), a deploy, a background job's machine (hostDot: this one and the server), and the dash of a row with no known model.
+const ICON_LEGEND_SIGNS = ['run', 'next', 'review', 'dep', 'closing', 'wait', 'ok', 'fail', 'stop', 'send', 'k-info', 'k-warn'];
+const iconLegendItems = () => [
+  ...ICON_LEGEND_SIGNS.slice(0, 1).map((kind) => [kind, stIcon(kind, '')]),
+  ['bug', `<span class="ox-st is-bug il-bug">${ico('bug')}</span>`],
+  ...ICON_LEGEND_SIGNS.slice(1).map((kind) => [kind, stIcon(kind, '')]),
+  ['|'],
+  ...Object.keys(LANE_ICON).sort((a, b) => (a === 'full' ? -1 : b === 'full' ? 1 : 0)).map((lane) => [lane, laneIcon(lane)]),
+  ['deploy', DEPLOY_WHO()], ['host', [...new Set([hostDot('local'), hostDot('server')].filter(Boolean))].join('')], ['none', DASH],
+];
+let iconLegendHtml = '';
+const paintIconLegend = () => {
+  const words = tx('ilegend.word'), tips = tx('ilegend.tip');
+  const html = iconLegendItems().map(([key, icon]) => {
+    if (key === '|') return '<i class="il-sep" aria-hidden="true"></i>';
+    const tip = tips[key] || (LANE_ICON[key] ? tx('lane.tip')[key] : '');
+    // the drawn icon keeps no name of its own: the item says it once, its word, and a plain sentence in its title where one helps
+    const drawn = icon.replace(/ (title|aria-label)="[^"]*"/g, '').replace(/ role="img"/, ' aria-hidden="true"');
+    return `<span role="listitem" data-legend="${key}"${tip ? ` title="${esc(tip)}"` : ''}>${drawn}<span class="mn">${esc(words[key])}</span></span>`;
+  }).join('');
+  if (html === iconLegendHtml) return;
+  iconLegendHtml = html;
+  $('icon-legend').innerHTML = html;
+};
+$('icon-legend').setAttribute('aria-label', tx('ilegend.title'));
+/* icon-legend:end */
 const gateTitle = (id) => {
   if (id === 'MAIN') return tx('gate.titleMain');
   const t = (lastState?.tasks || []).find((x) => x.id === id);
