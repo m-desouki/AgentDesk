@@ -215,6 +215,26 @@ for (const [name, change, next] of [
   });
 }
 
+test('a salt edited while the task is being read, after the yes was checked, starts no run', { skip: SKIP }, async (t) => {
+  let edit = null;
+  let edited = false;
+  const readTask = async (id) => {
+    if (edit) { edit(); edit = null; edited = true; } // inside the start: the yes was checked before this read
+    return { id, title: `Fix ${id}`, description: 'The total is wrong.', acceptanceCriteria: [{ text: 'It adds up' }], status: 'To Do', labels: ['credit-ok'] };
+  };
+  const { project: { root }, env, consoleKey, call, service, list, started } = newService(t, { tasks: [], readTask });
+  await consoleKey.save(KEY_A);
+  spend.changeCredit(root, { capUsd: 45 }, env);
+  assert.equal((await call('setting', { enabled: true })).code, 200);
+  edit = () => editNote(root, env, (owners) => { owners.salt = 'cd'.repeat(32); });
+  list.push('TASK-1');
+  service.look();
+  await waitFor(() => edited, { what: 'the task to be read' });
+  await waitFor(async () => !(await service.state()).isReady, { what: 'the yes to end' });
+  await service.settled();
+  assert.deepEqual([started(), spend.readCredit(root, env).runs], [[], []]);
+});
+
 for (const [name, spoil, code] of [['names another key', (root, env) => editPrint(root, env, 'ab'.repeat(32)), 'key-changed'], ['cannot be read', (root, env) => fs.writeFileSync(ownersOf(root, env), 'not json'), 'key-record']]) {
   test(`a key typed in a terminal and a note that ${name}: the page is told why nothing started`, { skip: SKIP }, async (t) => {
     const { env, call, service, started } = newService(t, { typedKeyMs: 4000, tasks: ['TASK-1'], keyOf: (_tools, home, root) => {

@@ -829,6 +829,8 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
     const { model } = modelOfTask(details);
     const file = await lookForClaude();
     if (!file || !await canReach()) return;
+    // the note of the keys may have been edited during the waits above
+    if (!await holds(yes)) return;
     // no await from here on: what is checked now still holds when claude starts
     if (!hasRoom() || isAsked(task) || choiceNow() !== choice || spend.readCredit(root, env).leftUsd < reserveOf(model)) return;
     const id = crypto.randomBytes(4).toString('hex');
