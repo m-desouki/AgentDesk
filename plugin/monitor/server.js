@@ -68,6 +68,7 @@ const { removeOldFiles } = require('./lib/scheduler/old-files');
 const { mergedButOpen } = require('./lib/forgotten-status');
 const { parseFrontmatter } = require('./lib/frontmatter');
 const { isReadableFile, isInFolder, readFolderFile, readHead } = require('./lib/project-file');
+const { shownPictures } = require('./lib/card-pictures');
 const { isRefused, maxBytesOf, openStateFile, readStateJson, readStateJsonOr, readStateText, sayRefused } = require('./lib/state-file');
 const { taskRefsOf, mergedBranchOf, taskBranchOf, taskMergeOf, claimMerges } = require('./lib/task-refs');
 const { isPutOnTip, undoneBy } = require('./lib/merge-proof');
@@ -1632,7 +1633,7 @@ const collectState = async () => {
     if (unsettled && canSettle(d.id)) settleCard(click);
     const options = decisionOptionLabels(d.id);
     const about = decisionAbout(d.id);
-    return { ...(about ? { about } : {}), id: d.id, title: d.title, status: d.status || '', date: d.date || d.created_date || '', open: !isClosedStatus(d.status) && !unsettled, ...(unsettled ? { answer: click.choice } : {}), deferred: deferredDecisionIds.has(d.id), ...(options.length ? { options } : {}), ...(options.length >= 2 && isCombinable(d.id) ? { combinable: true } : {}) };
+    return { ...(about ? { about } : {}), id: d.id, title: d.title, status: d.status || '', date: d.date || d.created_date || '', open: !isClosedStatus(d.status) && !unsettled, ...(unsettled ? { answer: click.choice } : {}), deferred: deferredDecisionIds.has(d.id), ...(options.length ? { options } : {}), ...(options.length >= 2 && isCombinable(d.id) ? { combinable: true } : {}), ...picturesOf(d.id) };
   });
   // A task sent to the decisions list whose label is still missing: only while its request is open (a closed one may be old
   // history, and the label can have been removed on purpose since).
@@ -1663,7 +1664,7 @@ const collectState = async () => {
   const archivedTaskIds = new Set(archivedTasks.map((t) => String(t.id).toUpperCase()));
   // a card about a task that is Done or archived is flagged (a hint for the coordinator); it still shows and counts, Done comes before merge, deploy and the live check
   const taskFinished = (a) => !!a.task && (tasks.get(a.task)?.status === 'Done' || (!tasks.has(a.task) && archivedTaskIds.has(a.task)));
-  const userActionList = readUserActions().filter((a) => a.status === 'open').map((a) => ({ ...a, deferred: deferredUserActionIds.has(a.id), ownerSettled: settledByOwner(newestRequest.get(a.id), { staleAfterMs }), ...(taskFinished(a) ? { taskDone: true } : {}) })).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const userActionList = readUserActions().filter((a) => a.status === 'open').map((a) => ({ ...a, deferred: deferredUserActionIds.has(a.id), ownerSettled: settledByOwner(newestRequest.get(a.id), { staleAfterMs }), ...(taskFinished(a) ? { taskDone: true } : {}), ...picturesOf(a.id) })).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   const liveTaskIds = new Set(workers.filter((w) => w.active && w.role === 'executor' && w.taskId).flatMap((w) => tasksOf({ task: w.taskId, alsoTasks: w.alsoTasks })));
   // To Do / In Progress tasks whose merge is already on main: the page warns that the backlog status was not updated.
   const mergedOpen = mergedButOpen([...tasks.values()], merges);
@@ -2094,6 +2095,11 @@ const decisionOptionLabels = (id) => {
   const labels = extra.options.map((o) => (o && typeof o === 'object' ? String(o.label || '').trim() : '')).filter((label) => label && label.length <= OPTION_LABEL_MAX);
   return [...new Set(labels)];
 };
+// The pictures a card names, each with its absolute path: the page copies the command that opens it.
+const picturesOf = (id) => {
+  const pictures = shownPictures(config, readDetails()[id]?.pictures);
+  return pictures.length ? { pictures } : {};
+};
 // The tasks a decision's card says it asks about (card.js "task"): [] for "none", undefined when the card says nothing.
 const decisionAbout = (id) => {
   const said = readDetails()[id]?.task;
@@ -2110,7 +2116,7 @@ const cardFingerprint = (kind, card) => {
   const own = extra && typeof extra === 'object' && !Array.isArray(extra) && (kind !== 'suggestion' || explainBelongsTo(extra, { ...card, kind })) ? extra : {};
   const options = Array.isArray(own.options) ? own.options.filter((o) => o && typeof o === 'object').map((o) => [String(o.label || ''), String(o.effect || '')]) : [];
   const summary = kind === 'user_action' ? [card.detail || '', card.command || '', card.risk || '', ...(card.phrase ? [card.phrase] : [])] : [card.summary || ''];
-  const text = JSON.stringify([kind, card.id, String(card.title || ''), summary, typeof own.summary === 'string' ? own.summary : '', options, ...(own.combinable === true ? ['combinable'] : [])]);
+  const text = JSON.stringify([kind, card.id, String(card.title || ''), summary, typeof own.summary === 'string' ? own.summary : '', options, ...(own.combinable === true ? ['combinable'] : []), ...(Array.isArray(own.pictures) && own.pictures.length ? [['pictures', ...own.pictures]] : [])]);
   return crypto.createHash('sha256').update(text).digest('hex').slice(0, 16);
 };
 const ensureDetailsFile = () => {
