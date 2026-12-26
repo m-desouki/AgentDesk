@@ -97,7 +97,7 @@ const { olderPluginNote } = require('../monitor/lib/server-version');
 const { roleText, compactInstructions, editRefusalOf, isCoordinatorSession, HANDBACK_REMINDER } = require('../monitor/lib/coordinator-role');
 const { noteSession, noteOwnWork } = require('../monitor/lib/role-line');
 const { SERVER_CHECK_MS, NO_WATCHER_NEEDED, latestRequests, pendingRequests, describePending, leftToWatcher, pendingText, watcherText, serverListening, monitorExpected } = require('../monitor/lib/pending-clicks');
-const { turnFacts, askedText, thingCount, questionText, stepText, asksText, laterText } = require('../monitor/lib/turn-analysis');
+const { turnFacts, askedText, thingCount, asideMatterOf, questionText, stepText, asksText, laterText } = require('../monitor/lib/turn-analysis');
 
 const NUDGE_EVERY_MS = 30 * 60 * 1000;
 const KEEP_NUDGES_MS = 14 * 24 * 3600 * 1000;
@@ -365,7 +365,12 @@ const onStop = async (config, event) => {
   const step = stepLine && !covers(stepLine) ? stepLine : '';
   const wanted = { requests: pending.map((row) => row.id), watcher: watcherWanted, questions: unanswered, step, asks: [], later: '' };
   if (config.ownerSteps.enabled) wanted.later = unrecordedWorkOf(lastText);
-  if (config.ownerSteps.enabled) wanted.asks = asks.filter((ask) => ![...unanswered, step].some((line) => line.includes(ask.text)) && !askCovered(dirs, ask, { ...about, notOwn }));
+  // An ask about a matter of its own, beside a question: one new card does not show it, only a card that names it does.
+  const shows = (ask) => {
+    const matter = own.length < 2 ? asideMatterOf(lastText, ask) : '';
+    return matter ? cardsOf(dirs, about.sinceMs).some((card) => sharesWord(matter, `${card.title}\n${card.text}`)) : askCovered(dirs, ask, { ...about, notOwn });
+  };
+  if (config.ownerSteps.enabled) wanted.asks = asks.filter((ask) => ![...unanswered, step].some((line) => line.includes(ask.text)) && !shows(ask));
   if (!wanted.requests.length && !wanted.watcher && !wanted.questions.length && !wanted.step && !wanted.asks.length && !wanted.later) return;
   const given = takeNudges(config, event.session_id || 'session', wanted);
   const reasons = [];

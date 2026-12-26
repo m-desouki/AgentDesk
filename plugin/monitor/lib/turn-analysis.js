@@ -2,7 +2,7 @@
 // and asks of a turn, how many things they are, and what the guard says about each. Pure: no files, no cards (lib/question-cards.js
 // says what a card covers).
 const { cliCommand } = require('./cli-command');
-const { sameQuestion, otherMatter } = require('./question-cards');
+const { sameQuestion, otherMatter, sharesWord } = require('./question-cards');
 const { quotable } = require('./plain-name');
 const { ownerAsksOf, titleAsksOwner, askedInside } = require('./owner-asks');
 
@@ -60,10 +60,32 @@ const LIST_MARK = /^\s*(?:[-*+•]|\p{Nd}+[.)])\s+/u; // the reminder puts its o
 const bare = (line) => line.replace(LIST_MARK, '').replace(/\s+/g, ' ').trim();
 const oneLine = (one, other) => one.includes(other) || other.includes(one);
 const questionSentencesOf = (line) => line.split(/(?<=[.!?\u061F])\s+/).filter((sentence) => /[?\u061F][\s*_)\]"'\u00BB\u201D]*$/.test(sentence)).join(' ');
+const fold = (text) => String(text).toLowerCase().replace(/[\u064B-\u0652\u0640]/g, '').replace(/[\u0623\u0625\u0622]/g, '\u0627').replace(/\u0649/g, '\u064A').replace(/\u0629/g, '\u0647');
+// "The design is done and waits for your approval. Shall I start?": a bare go-ahead names no matter of its own, so an approval with
+// no subject after it ("your approval", not "your approval on X") is the same thing.
+const BARE_APPROVAL = /(?:موافقتك|your (?:approval|ok))[\s.!]*$/u;
+const BARE_GO_AHEAD = /^\s*(?:(?:تحب )?(?:ا|ن)(?:بدا|كمل|نفذ|مشي)(?: في)?(?: (?:ال)?(?:تنفيذ|شغل)| فيه| فيها)?|(?:shall|should) (?:i|we) (?:start|begin|proceed|continue|go ahead)(?: implementing| the implementation| with (?:it|the implementation))?)\s*[?\u061F]\s*$/u;
 const besideQuestion = (ask, question) => {
   if (!question.includes(ask)) return false;
   const others = questionSentencesOf(question.replace(ask, ' '));
-  return Boolean(others) && otherMatter(ask, others);
+  if (!others || (BARE_APPROVAL.test(fold(ask)) && BARE_GO_AHEAD.test(fold(others)))) return false;
+  return otherMatter(ask, others);
+};
+
+// An ask that stands beside a question and names a matter of its own, which a card about the question cannot show: "… and I also
+// need your decision on the library", or a decision waited for before something is deleted. Only these two plain shapes: anything
+// less clear stays with the rules of lib/question-cards.js. Returns the words that name the matter, '' when there is none.
+const NO_MATTER_NAMED = '(?!(?:ال)?(?:كارت|بطاقه|مونيتور|لوحه|موضوع|امر|نقطه|تفاصيل|ده|دا|دي|كده)(?!\\p{L})|(?:the )?(?:card|monitor|this|that|it)\\b)';
+const ADDED_MATTER = new RegExp(`^[\\s*_-]*(?:و|كمان |برضه |برضو |ايضا |and |also )[^.]*?(?:رايك|قرارك|اختيارك|موافقتك|your (?:decision|opinion|approval|choice)) (?:في|بخصوص|on|about) ${NO_MATTER_NAMED}([^.?\\u061F]+)`, 'u');
+const BEFORE_A_LOSS = /(?:قبل(?: ما)?|before(?: i)?) (?:امسح|احذف|delet(?:e|ing)|drop(?:ping)?|wip(?:e|ing)|eras(?:e|ing)) ([^.?\u061F]+)/u;
+const CLEARS = /مسح|حذف|شيل|نضف|تنضيف|delet|remov|clean|clear|drop|wip|eras|purg/u;
+const asideMatterOf = (message, ask) => {
+  const line = String(message).split('\n').find((candidate) => candidate.includes(ask.text));
+  const others = line ? questionSentencesOf(line.replace(ask.text, ' ')) : '';
+  if (!others) return '';
+  const own = fold(ask.text);
+  const matter = (ADDED_MATTER.exec(own) || [])[1] || (!CLEARS.test(fold(others)) && (BEFORE_A_LOSS.exec(own) || [])[1]) || '';
+  return matter && !sharesWord(matter, others) ? matter : '';
 };
 const thingCount = (questions, step, asks) => {
   const lines = [...questions, step].filter(Boolean).map(bare);
@@ -77,4 +99,4 @@ const asksText = (asks) => `Your message leaves something with the owner that no
 // Where a cap on open tasks is set, a task is made through the plugin (hooks/guard-task.js refuses the other way).
 const laterText = (line, capped) => `Your message leaves work for later ("${quotable(line)}") but names no task. What stays only in the chat is forgotten: record it now (${capped ? cliCommand('task new "title" -d "description"') : 'backlog task create'}, or backlog draft create for an idea), or find the task that already holds it, then end the turn and name its id. If nothing is left to do, just end the turn, with nothing added to the message.`;
 
-module.exports = { questionLineOf, turnFacts, askedText, thingCount, questionText, stepText, asksText, laterText };
+module.exports = { questionLineOf, turnFacts, askedText, thingCount, asideMatterOf, questionText, stepText, asksText, laterText };

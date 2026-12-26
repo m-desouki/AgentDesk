@@ -2,7 +2,7 @@
 // many things they are. The whole hook around it is tested in session-guard.test.js.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { questionLineOf, turnFacts, askedText, thingCount, questionText, stepText, asksText, laterText } = require('../plugin/monitor/lib/turn-analysis');
+const { questionLineOf, turnFacts, askedText, thingCount, questionText, stepText, asksText, laterText, asideMatterOf } = require('../plugin/monitor/lib/turn-analysis');
 
 test('the question line: the first line that ends in a question mark, Latin or Arabic, under its markdown', () => {
   assert.equal(questionLineOf('Done.\nWhich colour?\nMore?'), 'Which colour?');
@@ -49,4 +49,19 @@ test('the reminder texts name what was found', () => {
   assert.match(asksText([{ text: '- TASK-7 needs your decision' }]), /\n- TASK-7 needs your decision\n/);
   assert.match(laterText('the next step is docs', false), /backlog task create/);
   assert.match(laterText('the next step is docs', true), /task new/);
+});
+
+test('an approval with no subject beside a bare go-ahead is one thing, a named matter is its own', () => {
+  const count = (text) => { const facts = turnFacts({ last_assistant_message: text }, {}); return thingCount(facts.questions.map((q) => q.line), '', facts.asks.map((a) => a.text)); };
+  assert.equal(count('التصميم خلص ومستني موافقتك. تحب أبدأ التنفيذ؟'), 1);
+  assert.equal(count('The design is done and waits for your approval. Shall I start implementing?'), 1);
+  assert.equal(count('مستني قرارك في المكتبة. تحب أبدأ التنفيذ؟'), 2);
+});
+
+test('the matter an ask beside a question names for itself', () => {
+  const matter = (text) => { const { asks } = turnFacts({ last_assistant_message: text }, {}); return asks.map((ask) => asideMatterOf(text, ask)).join('|'); };
+  assert.notEqual(matter('تحب أمسح الفروع القديمة؟ ومستني رأيك في لون الزرار.'), '');
+  assert.notEqual(matter('أوقف المهام الجديدة؟ وكمان محتاج قرارك في المكتبة.'), '');
+  assert.notEqual(matter('تحب أنشر الإصدار؟ مستني قرارك قبل ما أمسح قاعدة البيانات.'), '');
+  for (const same of ['تحب أنشر الإصدار؟ ومستني رأيك في النشر.', 'تحب أدمجه؟ ومستني قرارك في الكارت.', 'تحب أنضف المجلد؟ مستني قرارك قبل ما أمسح الملفات.', 'أنشر الإصدار؟ مستني ردك قبل ما أبدأ الرفع.', 'الدمج مستني موافقتك.']) assert.equal(matter(same), '', same);
 });
