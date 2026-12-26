@@ -1043,7 +1043,7 @@ const reportedProgress = (a) => ({
   ...(typeof a.step === 'string' && a.step.trim() ? { step: a.step.trim().slice(0, 80) } : {}),
 });
 // A run on the owner's Console credit (lib/credit-claims.js): which of the task's runs is on (build, review, fix) and since when.
-const creditStep = (a) => (a.credit === true ? { credit: true, stepKind: a.stepKind || 'build', stepAt: a.stepAt || a.startedAt || '', ...(a.hasWaited === true ? { hasWaited: true } : {}) } : {});
+const creditStep = (a) => (a.credit === true ? { credit: true, stepKind: a.stepKind || 'build', stepAt: a.stepAt || a.startedAt || '', ...(a.hasWaited === true ? { hasWaited: true } : {}), ...(typeof a.notStarted === 'string' ? { notStarted: a.notStarted } : {}) } : {});
 // A finished side-work agent stays on its card for 3 minutes: the report step for the first minute, then handed over.
 const LOOSE_KEEP_MS = 3 * 60 * 1000;
 const LOOSE_REPORT_MS = 60 * 1000;

@@ -9,15 +9,16 @@ const vm = require('node:vm');
 const { waitFor } = require('./helpers');
 const { KEY, newOn, newService } = require('./support/credit-work');
 const { SKIP, openPage } = require('./support/browser-page');
+const claims = require('../plugin/monitor/lib/credit-claims');
 const spend = require('../plugin/monitor/lib/credit-spend');
 const { creditRows } = require('../plugin/monitor/lib/credit-rows');
 const i18n = require('../plugin/monitor/i18n');
 
 const html = fs.readFileSync(path.join(__dirname, '..', 'plugin', 'monitor', 'index.html'), 'utf8');
 const between = (from, to) => html.slice(html.indexOf(from), html.indexOf(to));
-const { computeAlerts } = vm.runInNewContext(`${between('/* ops-logic:begin */', '/* ops-logic:end */')}; ({ computeAlerts })`);
+const { computeAlerts, verdictOf } = vm.runInNewContext(`${between('/* ops-logic:begin */', '/* ops-logic:end */')}; ({ computeAlerts, verdictOf })`);
 const alertText = vm.runInNewContext(`${between('const failedWork = (role) =>', 'const ALERT_ICON')}; alertText`,
-  { tx: (name, vars) => i18n.translate('en', name, vars), FAIL_TEXT: {}, WORKER_STATUS: { failed: 'Failed' }, isolated: String, problemWords: String });
+  { tx: (name, vars) => i18n.translate('en', name, vars), FAIL_TEXT: {}, WORKER_STATUS: { failed: 'Failed' }, isolated: String, problemWords: String, creditWhy: (code) => i18n.translate('en', 'credit.refusals')[code] });
 
 const NOW = Date.parse('2026-01-02T12:00:00Z');
 const failed = (id, credit, more = {}) => ({ id, step: 0, state: 'fail', gate: '', agent: null, since: '2026-01-02T11:00:00Z', credit: { id: `run-${id}`, endedAt: '2026-01-02T11:00:00Z', basis: 'reported', spentUsd: 1, ...credit }, ...more });
@@ -28,13 +29,32 @@ const STOPPED_BY_KEY = failed('TASK-14', { outcome: 'owner', endedBy: 'bad-key',
 
 test('each end of a run has its own words and colour; a stop the owner asked for has no alert', () => {
   assert.deepEqual(said([CAP]), [['warn', 'run', 'TASK-12 · Stopped at its cost cap; its unfinished work waits for review']]);
-  assert.deepEqual(said([failed('TASK-12', { outcome: 'cap', review: 'unchanged' })]), [['bad', 'run', 'TASK-12 · Stopped at its cost cap']]);
+  for (const [outcome, words] of Object.entries({ cap: 'at its cost cap', turns: 'at the limit of steps', timeout: 'at the time limit', server: 'when the monitor closed', lost: 'when the monitor closed' })) {
+    assert.deepEqual(said([failed('TASK-12', { outcome, review: 'unchanged' })]), [['warn', 'run', `TASK-12 · Stopped ${words}`]], `${outcome}: a stop is not red`);
+  }
   assert.deepEqual(said([failed('TASK-12', { outcome: 'no-result', review: 'waits' })]), [['bad', 'run', 'TASK-12 · Claude ended without a result']]);
   assert.deepEqual(said([failed('TASK-12', { outcome: 'error', status: 400 })]), [['bad', 'run', 'TASK-12 · an error from Claude (400)']]);
   assert.deepEqual(said([failed('TASK-12', { outcome: 'owner', endedBy: 'tampered' })]), [['bad', 'run', 'TASK-12 · The work stopped: a task changed the git link of its folder']]);
   assert.deepEqual(said([failed('TASK-12', { outcome: 'owner', review: 'waits' })]), []);
   // a newer failure of a subscription agent, or of a gate, is not the run's
   assert.deepEqual(said([failed('TASK-12', { outcome: 'owner' }, { agent: { role: 'reviewer' } })]), [['bad', 'stepFailed', 'TASK-12 · Review failed']]);
+});
+
+test('a passing trouble of the service is neutral, below what needs the owner, and alone leaves the header neutral', () => {
+  const network = failed('TASK-12', { outcome: 'network', spentUsd: 0 }), busy = failed('TASK-13', { outcome: 'overloaded', review: 'waits' });
+  assert.deepEqual(said([network, busy]), [['info', 'run', "TASK-12 · the connection to Claude's service failed"], ['info', 'run', "TASK-13 · Claude's service is overloaded"]]);
+  assert.equal(verdictOf(computeAlerts({ rows: [network, busy], now: NOW })), 'info');
+  assert.deepEqual(said([network, failed('TASK-14', { outcome: 'no-credit' }), failed('TASK-15', { outcome: 'cap' })]).map(([level]) => level), ['bad', 'warn', 'info']);
+});
+
+test('a run that never began says so and why, not that a build failed', () => {
+  const row = failed('TASK-12', null, { credit: null, agent: { id: 'credit-aaaaaa12', credit: true, role: 'executor', notStarted: 'no-worktree' } });
+  const words = `TASK-12 · The work did not start: ${i18n.translate('en', 'credit.refusals')['no-worktree']}`;
+  assert.deepEqual(said([row]), [['bad', 'run', words]]);
+  // an older run of the task keeps its own result: the alert is about the one that never began
+  assert.deepEqual(said([{ ...row, credit: { id: 'old', outcome: 'cap', review: 'waits' } }]), [['bad', 'run', words]]);
+  const [alert] = computeAlerts({ rows: [row], now: NOW });
+  assert.deepEqual(said([row], { hidden: Array.from(alert.marks) }), []);
 });
 
 test('a refused key is one red alert with the tasks it stopped, gone once the key is accepted', () => {
@@ -152,7 +172,7 @@ const taskFile = (n) => [`backlog/tasks/task-${n} - Fix.md`, `---\nid: TASK-${n}
 const lines = "[...document.querySelectorAll('#alerts .al')].map((line) => line.textContent)";
 
 test('in the browser: × is a button of its own, and what it hid stays hidden after a reload', { skip: SKIP, timeout: 120000 }, async (t) => {
-  const page = await openPage(t, {}, { files: Object.fromEntries([12, 13, 14].map(taskFile)) });
+  const page = await openPage(t, {}, { files: Object.fromEntries([12, 13, 14, 15].map(taskFile)) });
   const { project, env, run, load, eventually } = page;
   spend.changeCredit(project.root, { enabled: true }, env);
   const ends = [['aaaaaa12', 'TASK-12', 'cap', 'reported', 2], ['aaaaaa13', 'TASK-13', 'bad-key', 'reported', 0], ['aaaaaa14', 'TASK-14', 'owner', 'highest', 1]];
@@ -160,21 +180,26 @@ test('in the browser: × is a button of its own, and what it hid stays hidden af
   for (const [id, , outcome, basis, spentUsd] of ends) spend.settle(project.root, id, { outcome, basis, spentUsd, files: outcome === 'cap' ? 1 : 0 }, env);
   spend.note(project.root, 'aaaaaa14', { endedBy: 'bad-key' }, env);
   fs.mkdirSync(path.join(project.root, 'worktrees', 'credit-TASK-12-aaaaaa12'), { recursive: true });
+  claims.takeTask(project.stateDir, { id: 'aaaaaa15', task: 'TASK-15', model: 'sonnet' });
+  claims.endTask(project.stateDir, 'aaaaaa15', 'failed', { notStarted: 'no-worktree' });
   // the server sees no change of the record by itself: a task file written again makes it read everything anew
-  for (const [name, text] of [12, 13, 14].map(taskFile)) fs.writeFileSync(path.join(project.root, name), `${text}\n`);
+  for (const [name, text] of [12, 13, 14, 15].map(taskFile)) fs.writeFileSync(path.join(project.root, name), `${text}\n`);
   await load();
   // the server may have read the record while it was still being written: the page is waited for until it says all of it
   await eventually(`/TASK-13[\\s\\S]*TASK-14[\\s\\S]*waits for review/.test(${lines}.join(' '))`, 'the two alerts');
-  assert.equal((await run(lines)).length, 2);
-  const [key, cap] = await run(lines);
+  await eventually(`/did not start: a folder/.test(${lines}.join(' '))`, 'the run that never began');
+  assert.equal((await run(lines)).length, 3);
+  const [never, key, cap] = await run(lines);
+  assert.match(never, /TASK-15 · The work did not start: a folder for the task could not be made/);
   assert.match(key, /Console refused the key.*TASK-13.*TASK-14/s);
   assert.match(cap, /TASK-12 · Stopped at its cost cap; its unfinished work waits for review/);
-  assert.deepEqual(await run("[...document.querySelectorAll('#alerts .al')].map((line) => [line.classList.contains('bad'), line.classList.contains('warn'), line.lastElementChild.matches('button.al-x[aria-label]')])"), [[true, false, true], [false, true, true]]);
+  assert.deepEqual(await run("[...document.querySelectorAll('#alerts .al')].map((line) => [line.classList.contains('bad'), line.classList.contains('warn'), line.lastElementChild.matches('button.al-x[aria-label]')])"), [[true, false, true], [true, false, true], [false, true, true]]);
   await run("document.querySelector('#alerts .al.warn .al-x').click()");
-  assert.equal((await run(lines)).length, 1);
+  assert.equal((await run(lines)).length, 2);
   await load();
-  await waitFor(async () => (await run(lines)).length === 1, { what: 'one alert after the reload' });
-  assert.match((await run(lines))[0], /Console refused the key/);
+  await waitFor(async () => (await run(lines)).length === 2, { what: 'two alerts after the reload' });
+  assert.match((await run(lines)).join(' '), /did not start: a folder[\s\S]*Console refused the key/);
+  await run("document.querySelector('#alerts .al-x').click()");
   await run("document.querySelector('#alerts .al-x').click()");
   await load();
   assert.deepEqual(await run(lines), []);

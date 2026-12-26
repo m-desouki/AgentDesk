@@ -931,7 +931,7 @@ test('a run that cannot start at all is a failure too, costs nothing and frees t
   await ended(2);
   const state = await service.state();
   assert.deepEqual([state.stopped, state.spentUsd, state.reservedUsd, state.runs.map((run) => [run.outcome, run.error])], ['failures', 0, 0, [['not-started', 'no-worktree'], ['not-started', 'no-worktree']]]);
-  assert.deepEqual(rows().map((row) => row.status), ['failed', 'failed']);
+  assert.deepEqual(rows().map((row) => [row.status, row.notStarted]), [['failed', 'no-worktree'], ['failed', 'no-worktree']], 'the row says why, also after a restart');
 });
 
 test('no more than 6 results wait for a review, runs at work counted and results of earlier months too', async (t) => {

@@ -623,7 +623,8 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
       return;
     }
     if (run.isFreed) { try { spend.closeTask(root, shown.task, env); } catch (e) { console.error('credit: a task could not be marked as tried', e.code || 'error'); } }
-    try { claims.endTask(stateDir, shown.id, ROW_STATUS[shown.outcome] || 'failed', { model: run.model, step: '' }); } catch (e) { console.error('credit: the row of a run could not be closed', e.code || 'error'); }
+    const notStarted = shown.outcome === 'not-started' ? shown.error : undefined;
+    try { claims.endTask(stateDir, shown.id, ROW_STATUS[shown.outcome] || 'failed', { model: run.model, step: '', notStarted }); } catch (e) { console.error('credit: the row of a run could not be closed', e.code || 'error'); }
     if (!run.isCut && shown.outcome !== 'not-started') tell(shown);
     if (run.stopped) say({ kind: 'warn', ref: '', text: i18n.translate(language, 'credit.feed.stopped', { why: i18n.translate(language, 'credit.stops')[run.stopped] || run.stopped }) });
   };

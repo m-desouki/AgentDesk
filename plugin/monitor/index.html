@@ -576,7 +576,7 @@
   .verdict { --vb: var(--green-bg); display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px; border-radius: 12px; background: var(--vb); box-shadow: none; color: var(--green); font-size: 12px; font-weight: 600; }
   .verdict:hover:not(:disabled) { background: var(--vb); box-shadow: inset 0 0 0 1px currentColor; }
   .verdict svg { width: 13px; height: 13px; stroke-width: 2.4; }
-  .verdict.warn { --vb: var(--amber-bg); color: var(--amber); } .verdict.bad { --vb: var(--red-bg); color: var(--red); } .verdict.lost { --vb: var(--sunk); color: var(--muted); }
+  .verdict.warn { --vb: var(--amber-bg); color: var(--amber); } .verdict.bad { --vb: var(--red-bg); color: var(--red); } .verdict.lost, .verdict.info { --vb: var(--sunk); color: var(--muted); }
   .verdict > span { white-space: nowrap; }
   .verdict .v-short { display: none; }
   @media (max-width: 479px) { .verdict .v-long { display: none; } .verdict .v-short { display: inline; } } /* the time without its words */
@@ -634,7 +634,7 @@
   .alerts .al { --ab: transparent; display: flex; align-items: center; gap: 8px; width: 100%; min-height: 28px; padding: 3px 10px; border-radius: 0; border-top: 1px solid var(--line); background: var(--ab); box-shadow: none; font-size: 12.5px; text-align: start; opacity: 1; }
   .alerts .al:hover:not(:disabled) { background: var(--ab); }
   .alerts .al:active:not(:disabled) { transform: none; }
-  .al.warn { --ab: var(--amber-bg); } .al.bad { --ab: var(--red-bg); }
+  .al.warn { --ab: var(--amber-bg); } .al.bad { --ab: var(--red-bg); } .al.info { --ab: var(--sunk); }
   .al svg { width: 14px; height: 14px; }
   .al.warn > svg { color: var(--amber); } .al.bad > svg { color: var(--red); } .al.ok > svg { color: var(--green); }
   .al.ok { color: var(--muted); }
@@ -648,7 +648,7 @@
   .al .ln svg, .al .ln .noico { flex: none; width: 14px; height: 14px; margin-top: 3px; }
   .al.runal .t { white-space: normal; }
   .alerts .al-x { flex: none; display: grid; place-items: center; width: 28px; height: 28px; min-height: 28px; padding: 0; border: 1px solid var(--line-2); border-radius: 7px; background: transparent; box-shadow: none; color: inherit; }
-  .al.bad.runal { color: var(--red); } .al.warn.runal { color: var(--amber); }
+  .al.bad.runal { color: var(--red); } .al.warn.runal { color: var(--amber); } .al.info.runal { color: var(--muted); }
   /* A line icon in place of a leading emoji, sized to the text it starts. */
   /* The stall badge on a silent agent's row: amber past half the limit, red past it. */
   /* ---------- A report about AgentDesk itself: the alert line with its two buttons, and the drawer. ---------- */
@@ -3497,10 +3497,18 @@ const paceOf = (elapsedMs, usualMs) => (!(usualMs > 0) ? 'none' : elapsedMs > us
 // The full gate ran on the commit main stands at: what it found is still so, however long ago.
 const isOnMainHead = (gate, mainHead) => Boolean(mainHead && gate?.commit) && String(gate.commit).slice(0, 7) === String(mainHead).slice(0, 7);
 // The run on Console credit a failed row stands for; null when something else failed it (a gate, or a subscription agent).
-const creditRunOf = (row) => (row.credit && !row.gate && (!row.agent || row.agent.credit) ? row.credit : null);
+const creditRunOf = (row) => {
+  if (row.gate || (row.agent && !row.agent.credit)) return null;
+  // A run that never began is in no list of results: its row alone says why. An older result of the task is not about it.
+  const why = row.agent?.notStarted;
+  return why ? { id: row.agent.id, outcome: 'not-started', error: why, spentUsd: 0 } : row.credit || null;
+};
 const KEY_REFUSALS = ['bad-key', 'org-key'];
 const CUT_SHORT = ['cap', 'turns', 'timeout', 'server', 'lost']; // stopped at a limit or with the monitor: the work did not fail
 const OWN_STOPS = ['debugger', 'key-changed']; // the monitor stopped it to keep the key safe: the work did not fail either
+const PASSING = ['network', 'overloaded']; // the service, for a while: nothing to mend
+// Red: a real failure that needs the owner. Amber: stopped, or work that waits. Neutral: a passing trouble of the service.
+const runLevel = (outcome) => (PASSING.includes(outcome) ? 'info' : CUT_SHORT.includes(outcome) || OWN_STOPS.includes(outcome) ? 'warn' : 'bad');
 // What the alert of such a run says, from how it really ended; null: no alert, the owner asked for the stop.
 //   endedBy: it ended neither by itself nor by the owner, but with what stopped the work for every task
 const creditFailure = (run) => {
@@ -3508,7 +3516,7 @@ const creditFailure = (run) => {
   if (KEY_REFUSALS.includes(why)) return { kind: 'key', level: 'bad', why, isStopped: Boolean(run.endedBy), didWork: run.spentUsd > 0, isUnproven: run.basis !== 'reported' };
   if (run.outcome === 'owner' && !why) return null;
   const isWaiting = run.review === 'waits' && CUT_SHORT.includes(run.outcome);
-  return { kind: 'run', level: isWaiting || (OWN_STOPS.includes(run.outcome) && !why) ? 'warn' : 'bad', outcome: run.outcome, why, isWaiting, status: run.status || 0 };
+  return { kind: 'run', level: why ? 'bad' : runLevel(run.outcome), outcome: run.outcome, why, isWaiting, status: run.status || 0, error: run.error || '' };
 };
 // The alerts, worst first. A card waiting on the owner is not one of them: that is the hand icon's count.
 const computeAlerts = ({ rows = [], loose = [], gatesRecent = [], machine = {}, timing, lanes, now, lost = false, mainHead = '', stateWarnings = [], problems = [], creditStop = '', keyAccepted = false, hidden = [] }) => {
@@ -3575,7 +3583,7 @@ const computeAlerts = ({ rows = [], loose = [], gatesRecent = [], machine = {}, 
   }
   // Side agents (no task) raise no over-time alert: their "usual" is the per-kind side median (from 3 runs) or a set time, and a long
   // review or search is not a fault. Their amber clock in the operations table stays.
-  return [...alerts.filter((alert) => alert.level === 'bad'), ...alerts.filter((alert) => alert.level !== 'bad')];
+  return ['bad', 'warn', 'info'].flatMap((level) => alerts.filter((alert) => alert.level === level));
 };
 // ---- Progress: one number per row, and never a made-up one. ----
 const PROGRESS_CAP = 95; // an estimate stops here until the work really ends, also when the clock is past the usual time
@@ -3638,7 +3646,7 @@ const agentProgress = (agent, phase, timing, now, gateInfo, kind) => {
   if (!(usual > 0) || !(elapsed >= 0)) return { pct: null, estimated: true, over: false, step };
   return { pct: Math.min(PROGRESS_CAP, Math.round((elapsed / usual) * 100)), estimated: true, over, step };
 };
-const verdictOf = (alerts) => (alerts.some((alert) => alert.kind === 'lost') ? 'lost' : alerts.some((alert) => alert.level === 'bad') ? 'bad' : alerts.length ? 'warn' : 'ok');
+const verdictOf = (alerts) => (alerts.some((alert) => alert.kind === 'lost') ? 'lost' : alerts.some((alert) => alert.level === 'bad') ? 'bad' : alerts.some((alert) => alert.level === 'warn') ? 'warn' : alerts.length ? 'info' : 'ok');
 /* ops-logic:end */
 // The order of the live-operations table: what runs now on top (oldest start first), then what is held (a waiting or failed
 // stage, still open), then what ended (side work that finished, failed or stopped, and finished tasks), the latest end first.
@@ -4078,6 +4086,7 @@ const failedWork = (role) => (tx('since.words')[role] || tx('since.words').other
 // An ended run on Console credit, after the task's id.
 const endedRunWords = (alert) => {
   if (alert.why) return tx('alert.run.ended', { why: tx('credit.stops')[alert.why] || alert.why });
+  if (alert.outcome === 'not-started') return tx('alert.run.notStarted', { why: creditWhy(alert.error) });
   const halted = tx('alert.run.halted')[alert.outcome];
   if (alert.isWaiting) return tx('alert.run.waits', { why: halted });
   return `${halted || tx('credit.outcomes')[alert.outcome] || WORKER_STATUS.failed}${alert.status ? ` (${alert.status})` : ''}`;
@@ -4113,13 +4122,13 @@ const runLineHtml = (alert) => {
   const line = (icon, words) => `<span class="ln">${icon ? ico(icon) : '<i class="noico"></i>'}<span>${words}</span></span>`;
   const body = alert.kind === 'key'
     ? line('', `<b>${esc(tx('credit.stops')[alert.why])}</b>`) + alert.items.map((item, i) => line(i ? '' : ALERT_ICON.key, esc(`${item.id} · ${keyWords(item)}`))).join('')
-    : line(alert.isWaiting ? 'clock' : ALERT_ICON[alert.kind], esc(alertText(alert)));
+    : line(alert.level === 'info' ? 'info' : alert.isWaiting ? 'clock' : ALERT_ICON[alert.kind], esc(alertText(alert)));
   return `<div class="al ${alert.level} runal" role="listitem" data-key="${esc(key)}"><button type="button" class="al-go" data-jump="${alert.go}" data-key="${esc(`${key}:go`)}"><span class="t">${body}</span><span class="go">${OPS.view}${ico('chev')}</span></button><button type="button" class="al-x" data-hide-alert="${esc(JSON.stringify(alert.marks))}" data-key="${esc(`${key}:x`)}" title="${esc(tx('alert.hide'))}" aria-label="${esc(tx('alert.hide'))}">${ico('x')}</button></div>`;
 };
 const alertLineHtml = (alert) => alert.kind === 'problem' ? problemLineHtml(alert) : alert.marks ? runLineHtml(alert) : alert.kind === 'lateSum'
   ? `<button type="button" class="al sum" role="listitem" data-jump="${alert.go}" data-key="alert:lateSum" title="${esc(lateSumText(alert))}">${ico(ALERT_ICON.lateSum)}<span class="t" dir="auto">${lateSumHtml(alert)}</span></button>`
   : `<button type="button" class="al ${alert.level}" role="listitem"${alert.go ? ` data-jump="${alert.go}"` : ' disabled'} data-key="${esc(`alert:${alert.kind}:${alert.id || ''}`)}">${ico(ALERT_ICON[alert.kind])}<span class="t">${esc(alertText(alert))}</span>${alert.go ? `<span class="go">${OPS.view}${ico('chev')}</span>` : ''}</button>`;
-const VERDICT_ICON = { ok: 'circleCheck', warn: 'alert', bad: 'x', lost: 'alert' };
+const VERDICT_ICON = { ok: 'circleCheck', info: 'info', warn: 'alert', bad: 'x', lost: 'alert' };
 const renderHealth = () => {
   const s = lastState;
   if (!s) return;
