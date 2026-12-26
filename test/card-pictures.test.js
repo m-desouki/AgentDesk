@@ -9,7 +9,7 @@ const vm = require('vm');
 const { spawnSync } = require('child_process');
 const { MONITOR_DIR, PLUGIN_DIR, makeProject, projectEnv, readJson, runScript, startScript, waitFor, tmpDir } = require('./helpers');
 
-const { shownPictures } = require('../plugin/monitor/lib/card-pictures');
+const { checkPictures, shownPictures } = require('../plugin/monitor/lib/card-pictures');
 
 const docs = 'backlog/docs';
 const projectOf = (config = {}) => {
@@ -149,4 +149,25 @@ test('a task or a draft refuses pictures instead of keeping ones no page shows',
     assert.match(out.stderr, /"pictures"/);
     assert.equal(detailsOf(project, id), undefined);
   }
+});
+
+test('a path a shell could read as a command is refused at create, by the CLI and the tools, and never shown', () => {
+  const project = projectOf();
+  const config = { root: project.root, backlogDir: path.join(project.root, 'backlog') };
+  const signs = [...'$`%&"\'\u201c\u201d\u201e\u2018\u2019\u201a\u201b!^;|<>()', '\n', '\u0085'];
+  for (const sign of signs) {
+    const name = shot(`x${sign}y.png`);
+    // Windows takes no such name for a file; the path is refused there all the same
+    try { fs.writeFileSync(path.join(project.root, name), 'x'); } catch { /* not a name here */ }
+    assert.match(checkPictures(config, [name]).error, /"pictures".*character/, JSON.stringify(sign));
+    assert.deepEqual(shownPictures(config, [name]), [], JSON.stringify(sign));
+  }
+  const out = save(project, { pictures: [shot('x&y.png')] });
+  assert.equal(out.status, 2, out.stdout);
+  assert.match(out.stderr, /rename the file/);
+  assert.equal(detailsOf(project, 'decision-1'), undefined);
+  // a clean name that links to such a file
+  try { fs.symlinkSync(path.join(project.root, shot('x&y.png')), path.join(project.root, shot('clean.png'))); } catch { return; }
+  assert.ok(checkPictures(config, [shot('clean.png')]).error);
+  assert.deepEqual(shownPictures(config, [shot('clean.png')]), []);
 });

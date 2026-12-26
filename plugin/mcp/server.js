@@ -113,7 +113,7 @@ const explanationProperties = {
   recommend: text('The recommended choice and why'),
   task: text('Decisions only: the TASK-n the question is about (several with commas), or "none". A task its title only mentions then keeps its own start card'),
   removes: { type: 'array', description: 'Each thing the owner has today and loses with this choice, as a short text in the project language (one line, up to 100 characters). The card then begins with "This removes: ..."', items: { type: 'string' } },
-  pictures: { type: 'array', description: 'Pictures the owner should look at before answering: paths relative to the project root of image files under backlog/docs, at most 6; for decision and step cards (a task or draft refuses it). The page shows no picture; each gets a button that copies the command that opens it', items: { type: 'string' } },
+  pictures: { type: 'array', description: 'Pictures the owner should look at before answering: paths relative to the project root of image files under backlog/docs, at most 6, with none of $ ` % & " \' ! ^ ; | < > ( ) or curly quotes in the path; for decision and step cards (a task or draft refuses it). The page shows no picture; each gets a button that copies the command that opens it', items: { type: 'string' } },
 };
 
 // What each tool does to its surroundings, in the words of the MCP specification. destructiveHint is false only for a tool that just
