@@ -873,7 +873,8 @@ test('high load is said once: its cell turns amber or red, and the strip under t
   assert.match(html, /\.hc\.hot \{ box-shadow: [^}]*var\(--amber\)/, 'a frame, no fill');
   assert.match(html, /\.hc\.bad \{ box-shadow: [^}]*var\(--red\)/);
   assert.doesNotMatch(html, /\.hc\.(hot|bad) \{[^}]*background/);
-  assert.match(script, /loadCls === 'bad' \? OPS\.veryHigh : OPS\.high/, 'and the word beside the number');
+  assert.doesNotMatch(script, /OPS\.(veryHigh|high)\b/, 'no word beside the number');
+  assert.match(script, /<b\$\{loadCls \? ` class="\$\{loadCls\}"` : ''\}/, 'the bar stays at every level, in the level\'s colour');
   // the gate card names the gate with its percentage, and its state in the label; every running id is in its tooltip
   assert.match(script, /const gateWord = \{ run: OPS\.gateRun, ok: OPS\.gateOk, fail: OPS\.gateFail, halt: OPS\.gateHalt \}\[gateState\];/);
   assert.match(script, /tx\('gate\.tipOn', \{ ids: running\.map\(\(g\) => g\.id\)/);
