@@ -73,7 +73,7 @@
 // WHAT HOLDS BEFORE EVERY START
 //   On, said yes to, not stopped, not paused; the credit's turn, when the owner chose a share (scheduler/credit-share.js); claude is
 //   there; the task is ready and labelled (scheduler/credit-fit.js) and was never tried
-//   here; at most as many runs at once as the owner chose (atOnce, 1 to 5); no more than MAX_RESULTS results without a review, the runs at work
+//   here (or its one try was refused the key, and another key was saved or the key has been taken since); at most as many runs at once as the owner chose (atOnce, 1 to 5); no more than MAX_RESULTS results without a review, the runs at work
 //   counted; the claim on the task, under a lock; and the most the run can cost reserved out of what is left.
 //   The model comes from the task's labels alone (lib/credit-models.js), and what it may cost from the table there.
 //
@@ -316,6 +316,16 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
     const last = ended.filter((run) => REFUSED.includes(run.outcome)).sort((a, b) => a.endedAt.localeCompare(b.endedAt)).at(-1);
     const isProof = (run) => run.basis === 'reported' && run.spentUsd > 0 && ![...REFUSED, 'wrong-payer'].includes(run.outcome);
     return last && !ended.some((run) => isProof(run) && Date.parse(run.endedAt) > Date.parse(last.endedAt)) ? last : undefined;
+  };
+  // A task whose build Console refused the key of did nothing: it may begin once more when another key was saved since, or a later run has
+  // shown that the key is taken (lastRefusal). Never for the same refused key, so it cannot go round.
+  const reopenRefused = () => {
+    const { runs: record, tried } = spend.readCredit(root, env);
+    const isAccepted = (run) => new Date(yes.since).getTime() > Date.parse(run.endedAt) || !lastRefusal(record);
+    for (const task of tried) {
+      const last = record.filter((run) => run.task === task).at(-1);
+      if (last && !last.of && REFUSED.includes(last.outcome) && last.spentUsd === 0 && !last.files && isAccepted(last)) spend.reopenTask(root, task, env);
+    }
   };
   const sidesNow = async (record) => lastStarts({ workers: await readWorkers(), runs: record });
   const state = async () => {
@@ -897,6 +907,7 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
     const next = await findTasks(leftRuns().map(({ task }) => task));
     if (!yes) return;
     const choice = choiceNow();
+    reopenRefused();
     found = await shared(affordable(next));
     for (const task of found.credit.slice(0, found.due)) {
       if (!hasRoom()) return;
