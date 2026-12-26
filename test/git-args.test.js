@@ -84,6 +84,10 @@ const LOOKED_AT = {
     "'merge-base', deps.mainBranch, 'HEAD'",
     "'diff', '--name-only', base",
   ],
+  // the checked main branch before "..", then refs/heads/<branch> or the word HEAD
+  'monitor/lib/scheduler/unfinished.js': [
+    "'rev-list', '--count', `${mainBranch}..${ref}`",
+  ],
   'monitor/lib/survey.js': [
     "'rev-parse', '--verify', '--quiet', `${name}^{commit}`",
     "'diff', '--name-only', '-z', `${main}...${tip}`",

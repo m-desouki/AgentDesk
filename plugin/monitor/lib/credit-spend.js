@@ -46,6 +46,7 @@
 //                            its task, and every task runs once, so such reviews spend no more than the limit either
 //                            A run that the service cut off (WAITS) is no failure and leaves every count as it was. isFreed: it did nothing, so
 //                            its task may begin anew, also after a restart: the mark that it was tried goes
+//   reopenTask(root, task, env)  it may begin by itself once more: its only try met a key that Console refused
 //   closeTask(root, task, env)   the task is not to begin again by itself after all
 //   note(root, id, { base, tip, fate, files, endedBy }, env)   what became known of a run later. Writes only what is new
 //   settleLost(root, env, now, isMine)   the reservations no run is behind any more are counted in full, because nobody knows what those runs
@@ -333,6 +334,9 @@ const settle = (root, id, { spentUsd, basis, outcome, isEmpty = false, files = n
   return isNew;
 };
 
+// The mark that the task was tried goes: it may begin by itself once more.
+const reopenTask = (root, task, env = process.env, now = Date.now()) => change(root, env, now, (record) => (record.tried.includes(task) ? { ...record, tried: record.tried.filter((one) => one !== task) } : null));
+
 const closeTask = (root, task, env = process.env, now = Date.now()) => change(root, env, now, (record) => (record.tried.includes(task) ? null : { ...record, tried: withTask(record.tried, task) }));
 
 const note = (root, id, facts, env = process.env, now = Date.now()) => {
@@ -350,4 +354,4 @@ const settleLost = (root, env = process.env, now = Date.now(), isMine = () => fa
   change(root, env, now, (record) => ({ ...record, runs: record.runs.map((run) => (isLost(run) ? { ...run, spentUsd: run.reserveUsd, basis: 'lost', outcome: 'lost' } : run)) }));
 };
 
-module.exports = { keyNow, tagOf, DEFAULTS, MAX_FIXES, MAX_AT_ONCE, isAtOnce, LIMITS, isLimit, STOP_REASONS, MAX_TASK_ID, SpendError, projectIdOf, realPath, creditFile, readCredit, changeCredit, reserve, settle, closeTask, note, settleLost, keepOwn };
+module.exports = { keyNow, tagOf, DEFAULTS, MAX_FIXES, MAX_AT_ONCE, isAtOnce, LIMITS, isLimit, STOP_REASONS, MAX_TASK_ID, SpendError, projectIdOf, realPath, creditFile, readCredit, changeCredit, reserve, settle, closeTask, reopenTask, note, settleLost, keepOwn };
