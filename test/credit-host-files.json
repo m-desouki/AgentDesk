@@ -80,6 +80,7 @@
   "monitor/lib/open-requests.js",
   "monitor/lib/own-folder.js",
   "monitor/lib/owner-wait.js",
+  "monitor/lib/phase0-status.js",
   "monitor/lib/pid-alive.js",
   "monitor/lib/plain-command.js",
   "monitor/lib/plain-name.js",

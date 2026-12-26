@@ -313,6 +313,19 @@ const schedulerOf = (value, file) => {
   };
 };
 
+// How many tasks may be open (lib/task-new.js) and running at once. A wrong value stops: a cap that falls back in silence is no cap.
+const taskCapOf = (value, file) => {
+  const cap = { open: 12, running: 3 };
+  if (value === undefined) return cap;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new MonitorConfigError(`${file}: "taskCap" must be an object like { "open": 12, "running": 3 }`);
+  for (const key of Object.keys(cap)) {
+    if (value[key] === undefined) continue;
+    if (!Number.isInteger(value[key]) || value[key] < 1 || value[key] > 1000) throw new MonitorConfigError(`${file}: "taskCap.${key}" must be a whole number from 1 to 1000`);
+    cap[key] = value[key];
+  }
+  return cap;
+};
+
 // Without "backlogDir": `backlog`, or the other folder Backlog.md uses in the repo ('.backlog', one named in backlog.config.yml).
 // One that leads out of the project is not taken by itself.
 const defaultBacklog = (root, repo) => {
@@ -433,6 +446,7 @@ const normalize = (raw, file, explicit) => {
     // million tokens ({ "model-id": { input, output, cacheWrite, cacheRead } }); see lib/prices.js for the built-in table
     pricing: pricingOf(raw.pricing, file),
     scheduler: schedulerOf(raw.scheduler, file),
+    taskCap: taskCapOf(raw.taskCap, file),
     pages: { map: typeof raw.pages?.map === 'string' && raw.pages.map ? confined('pages.map', path.resolve(root, raw.pages.map)) : '' },
   };
 };

@@ -890,7 +890,7 @@ test('a "* " or numbered item is read like a "- " item, both ways', () => {
     assert.equal(stopWith(stepProject(), `All good.\n${line}`)?.decision, 'block', line);
   }
   for (const line of ['* Next steps: the chart.', '2. Remaining: the chart.']) {
-    assert.match(stopWith(stepProject(), `Merged.\n${line}`)?.reason || '', /backlog task create/, line);
+    assert.match(stopWith(stepProject(), `Merged.\n${line}`)?.reason || '', /agentdesk task new/, line);
   }
   const quiet = [
     '* Your choice of colour is now saved in settings.', '2. Your decision was applied.', '* Nothing is needed from you.', '2. Next steps: none.',
@@ -913,7 +913,7 @@ test('work left for later must name its task or draft', () => {
   for (const line of ['The next step is the weekly report.', 'What is left before the report is the chart.', 'I left the migration for later.', 'Remaining: the chart.', 'الخطوة الجاية هي تجهيز التقرير.', 'اللي فاضل قبل التقرير هو الرسم.', 'The next step is a UTF-8 and SHA-256 check.']) {
     const blocked = stopWith(stepProject(), `Merged.\n${line}`);
     assert.equal(blocked && blocked.decision, 'block', line);
-    assert.match(blocked.reason, /backlog task create/);
+    assert.match(blocked.reason, /agentdesk task new/);
   }
   for (const line of ['The next step is the weekly report (TASK-4).', 'The next step is ABC-12.', 'The next step is the report, see #12.', 'الخطوة الجاية هي التقرير، وهي DRAFT-2.', 'The gate closes what is left running.', 'The row shows the suggested next step.']) assert.equal(stopWith(stepProject(), `Merged.\n${line}`), null, line);
 });

@@ -4,6 +4,7 @@ All notable changes. Versions follow [semantic versioning](https://semver.org): 
 
 ## Unreleased
 
+- **Open tasks have a cap.** `agentdesk task new "title" -d "…"` creates a backlog task only while fewer than `taskCap.open` (12) are open. A hook refuses a direct `backlog task create` from the coordinator session and from agents. `agentdesk status` and the page show the last commit that passed the full gate and the number of open tasks.
 - **No file can allow a push, anything public, a permanent deletion or spending any more.** Up to 1.8.0 the coordinator skill, `/agentdesk:start` and the session-start note let the project's `CLAUDE.md` allow them without your typed words. An agent or a run on your Console credit can edit `CLAUDE.md`, so they now always wait for your typed words in the chat. `CLAUDE.md` can still add to what needs them.
 - The list of what needs your typed words is the same everywhere (a push, anything public, a permanent deletion, spending and anything else that cannot be undone): the role lines, the session-start note, `/agentdesk:start` and the skill.
 - **The coordinator looks at every result before you get it.** When an agent's result comes back, the plugin reminds the coordinator session to open what it names and give its own view beside the agent's. The role lines no longer contradict each other: a full review goes to an agent, the look at a result is the coordinator's. `"coordinatorReminders": false` turns the reminder off.

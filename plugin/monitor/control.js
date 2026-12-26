@@ -38,6 +38,7 @@ const { NO_DEBUGGER } = require('./lib/no-debugger');
 const { liveGateHolders } = require('./lib/gate-lock');
 const { parseFrontmatter } = require('./lib/frontmatter');
 const { readPlainFile } = require('./lib/project-file');
+const { phase0Line } = require('./lib/phase0-status');
 const { checkWritable, isRefused, readStateJson, readStateText, openToAppend } = require('./lib/state-file');
 const { survey, countsOf, hasHistory } = require('./lib/survey');
 const { isTakeoverPending, setTakeover, TAKEOVER_LINE } = require('./lib/takeover');
@@ -545,6 +546,7 @@ const status = async (config) => {
     ...(hostWords(config.root) ? [`credit:   ${hostWords(config.root)}`] : []),
     `command:  ${cliCommand('<command>')}`,
     ...oldNameLines(),
+    phase0Line(config),
     ...requestLines(config),
   ].join('\n'));
   // a script or the owner can tell from the exit code that the page is not there

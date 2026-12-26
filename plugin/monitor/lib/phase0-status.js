@@ -1,0 +1,51 @@
+// What the owner sees of the two checks no work may skip: the last commit that passed the full gate (the ledger lib/merge-guarded.js
+// writes), and how many tasks are open under the cap ("taskCap" in .claude/monitor.json). The page (server.js), `agentdesk status`
+// (control.js) and `agentdesk task new` (lib/task-new.js) count here, so they never show two numbers.
+// An open task: one in the main checkout's tasks folder whose status is not Done.
+const fs = require('fs');
+const path = require('path');
+const { parseFrontmatter } = require('./frontmatter');
+const { translate } = require('./i18n-safe');
+const { readFolderFile } = require('./project-file');
+const { readStateTextOr } = require('./state-file');
+
+const GATE_LEDGER = 'gate-ledger.jsonl'; // the name in lib/merge-guarded.js; test/phase0.test.js compares them
+const COMMIT = /^[0-9a-f]{7,64}$/;
+
+// { commit, at } of the newest line that says pass, or null. A line that is broken or half written is passed over.
+const lastPassOf = (stateDir) => {
+  const lines = readStateTextOr(path.join(stateDir, GATE_LEDGER), '').split('\n');
+  for (let at = lines.length - 1; at >= 0; at--) {
+    let entry = null;
+    try { entry = JSON.parse(lines[at]); } catch { continue; }
+    if (entry && entry.result === 'pass' && COMMIT.test(entry.commit) && !Number.isNaN(Date.parse(entry.at))) return { commit: entry.commit, at: entry.at };
+  }
+  return null;
+};
+
+const openIn = (tasks) => tasks.filter((task) => task.id && task.status !== 'Done').length;
+const readTasks = (dir) => {
+  let names = [];
+  try { names = fs.readdirSync(dir).filter((name) => name.endsWith('.md')); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+  return names.map((name) => {
+    // a task file that cannot be read counts as open: the cap must not grow because of it
+    try { return parseFrontmatter((readFolderFile(dir, name) ?? '').replace(/\r\n/g, '\n')); } catch (e) { return e.code === 'ENOENT' ? {} : { id: name }; }
+  });
+};
+const openTaskCount = (config) => openIn(readTasks(path.join(config.backlogDir, 'tasks')));
+
+// For the page. tasks: the rows of the main checkout's tasks folder, when the caller has read them already.
+const phase0Of = (config, tasks) => ({ gate: lastPassOf(config.stateDir), open: tasks ? openIn(tasks) : openTaskCount(config), cap: config.taskCap.open });
+
+const two = (number) => String(number).padStart(2, '0');
+const localTime = (iso) => { const d = new Date(iso); return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`; };
+
+// For a terminal, in the project's language as on the page.
+const phase0Line = (config) => {
+  const { gate, open, cap } = phase0Of(config);
+  const { language } = config;
+  const said = gate ? translate(language, 'phase0.gate', { commit: gate.commit.slice(0, 12), time: localTime(gate.at) }) : translate(language, 'phase0.noGate');
+  return `${said} · ${translate(language, 'phase0.tasks', { n: open, cap })}`;
+};
+
+module.exports = { GATE_LEDGER, lastPassOf, openTaskCount, phase0Of, phase0Line };
