@@ -60,7 +60,20 @@ const gateStub = (project, bad = []) => {
 
 test('TASK-n:branch pairs are read; anything else is not', () => {
   assert.deepEqual(pairOf('task-4:feature/x'), { task: 'TASK-4', branch: 'feature/x' });
-  for (const arg of ['TASK-4', ':x', 'TASK-4:', 'foo:bar', 'TASK-4:a..b']) assert.equal(pairOf(arg), null, arg);
+  for (const arg of ['TASK-4', ':x', 'TASK-4:', 'foo:bar', 'TASK-4:a..b', 'TASK-4:-x', 'TASK-4:--upload-pack=touch x']) assert.equal(pairOf(arg), null, arg);
+});
+
+test('a branch git could read as an option is refused before any git call, on the command line and when called directly', async () => {
+  const project = setUp();
+  for (const branch of ['-x', '--upload-pack=touch pwned']) {
+    const calls = [];
+    await assert.rejects(mergeBatch({ config: project.config, pairs: [{ task: 'TASK-1', branch }], runGate: async () => { calls.push(1); return 'pass'; } }), /not a TASK-n and a git branch name/);
+    assert.equal(calls.length, 0);
+    const out = spawnSync(process.execPath, [CLI_FILE, 'merge', 'TASK-1:task-1', `TASK-2:${branch}`], { cwd: project.root, encoding: 'utf8', env: projectEnv(project), timeout: 30000 });
+    assert.equal(out.status, 2, out.stderr);
+    assert.match(out.stderr, /usage: /);
+  }
+  assert.deepEqual([project.head(), project.worktrees(), fs.existsSync(path.join(project.root, 'pwned'))], [project.base, 1, false]);
 });
 
 test('all pass: one gate on the last merge, main moves there, one merge commit per task, every task gets a record', async () => {

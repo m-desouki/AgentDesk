@@ -38,6 +38,9 @@ const pairOf = (arg) => {
 const checkBatch = ({ config, pairs }) => {
   if (!pairs.length) throw new MergeRefused('no TASK-n:<branch> given', { usage: true });
   const seen = new Set();
+  // a name that git could take for an option ("-x", "--upload-pack=…") never reaches a git call
+  const bad = pairs.find(({ task, branch }) => !TASK_ID.test(task || '') || !isBranchName(branch));
+  if (bad) throw new MergeRefused(`not a TASK-n and a git branch name: ${inQuotes(`${bad.task}:${bad.branch}`)}`, { usage: true });
   for (const { task } of pairs) {
     if (seen.has(task)) throw new MergeRefused(`${task} is named twice`, { usage: true });
     seen.add(task);
@@ -58,7 +61,9 @@ const buildChain = (dir, pairs, repo) => {
   const steps = [], left = [];
   for (const { task, branch } of pairs) {
     const before = commitOf(dir, 'HEAD');
-    try { git(dir, ['merge', '-q', '--no-ff', '--no-edit', '-m', `Merge ${task}: branch ${branch}`, commitOf(repo, `refs/heads/${branch}`)]); }
+    const tip = commitOf(repo, `refs/heads/${branch}`);
+    const message = `Merge ${task}: branch ${branch}`;
+    try { git(dir, ['merge', '-q', '--no-ff', '--no-edit', '-m', message, tip]); }
     catch (error) {
       try { git(dir, ['merge', '--abort']); } catch { git(dir, ['reset', '-q', '--hard', before]); }
       left.push({ task, branch, why: `conflict: ${whyOf(error)}` });
