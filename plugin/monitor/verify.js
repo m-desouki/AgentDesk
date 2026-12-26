@@ -17,6 +17,14 @@
 // record and log alone. A lock whose process is gone is taken over.
 // A lane command that waits for another full test run (lines 'test lock: ...') is not running tests yet: that time counts neither
 // against this gate's time limit nor against the lock waits of the gates behind it, up to as long again as the time limit.
+// The machine lock (lib/machine-lock.js): one heavy run of any project at a time on this computer. A lane with machineLock (default:
+// full yes, fast no) takes it after the id and checkout locks, then waits for the load, then takes `lane-full`:
+//   id-<ID> -> dir-<checkout> -> MACHINE -> load wait -> lane-full -> browser-share drain -> spawn; released in reverse.
+// Nobody waits for the machine while holding `lane-full` or a browser share, so there is no cycle. This process holds the lock itself;
+// its descriptor never goes to a child. The wait never fails the gate: after AGENTDESK_GATE_MACHINE_WAIT_S (3600) or when the holder
+// is past its own cap, the gate runs anyway and says so. While it waits the record says phase 'queued' (no startedAt yet), and
+// state/locks/id-<ID>.queued tells the gates behind it with the same id or checkout that this wait does not count against theirs.
+// The lane gets AGENTDESK_MACHINE_LOCK_TOKEN and AGENTDESK_TEST_LOCK=off, so a gate or `npm test` inside it does not wait for this one.
 // Up to two lanes (gate.lanes in the config). A TASK-n gate runs the lane named by gate.taskLane, the fast one when the
 // project has it; MAIN (and any other id) runs the full lane. AGENTDESK_GATE_LANE=full|fast overrides. A branch without the fast
 // lane's npm script runs full. The cache is keyed by lane:
@@ -27,6 +35,7 @@ const path = require('path');
 const { updateJson } = require('./lib/safe-write');
 const { spawn, spawnSync, execFileSync } = require('child_process');
 const gateLock = require('./lib/gate-lock');
+const machineLock = require('./lib/machine-lock');
 const gateEstimate = require('./lib/gate-estimate');
 const gateEvents = require('./lib/gate-events');
 const { envValue, envName } = require('./lib/env-names');
@@ -116,7 +125,12 @@ const readCheckout = () => {
 };
 
 const held = [];
-const releaseLocks = () => { for (const name of held.splice(0).reverse()) { try { gateLock.release(name); } catch { /* a leftover lock of a dead pid is taken over by the next gate */ } } };
+// The machine lock sits in `held` under this name, so the order of release stays the reverse of the order of taking.
+const MACHINE = 'machine';
+let machine = null;
+const releaseOne = (name) => { if (name === MACHINE) machine?.release(); else gateLock.release(name); };
+const releaseLocks = () => { for (const name of held.splice(0).reverse()) { try { releaseOne(name); } catch { /* a leftover lock of a dead pid is taken over by the next gate */ } } };
+const releaseHeld = (name) => { const at = held.lastIndexOf(name); if (at >= 0) { held.splice(at, 1); try { releaseOne(name); } catch { /* taken over */ } } };
 process.on('exit', releaseLocks);
 const ID_LOCK = `id-${task}`;
 const FULL_LANE_LOCK = 'lane-full';
@@ -164,9 +178,14 @@ const setting = (name, fallback, what = 'a number of seconds') => {
 const loadMax = setting('AGENTDESK_GATE_LOAD_MAX', 10, 'a load average of 0 or more');
 const loadWaitSeconds = setting('AGENTDESK_GATE_LOAD_WAIT_S', 600);
 const loadPollSeconds = setting('AGENTDESK_GATE_LOAD_POLL_S', 30);
+const machineWaitSeconds = setting('AGENTDESK_GATE_MACHINE_WAIT_S', machineLock.DEFAULT_WAIT_S);
 // What a lane command says about a wait for another full test run (AgentDesk's own scripts/test-lock.js), near the top of its log.
 const TEST_LOCK_WAITING = /^test lock: waiting /m;
-const TEST_LOCK_WAITED = /^test lock: taken after (\d+)s/m;
+const TEST_LOCK_WAITED = /^test lock: (?:taken|gave up) after (\d+)s/m;
+// A gate of this project that waits for the machine lock holds its id and checkout locks meanwhile, but runs nothing: this file says so,
+// for the gates behind it (their wait does not count) and for the checkout guard.
+const queuedMark = (id) => path.join(gateLock.defaultLocksDir(), `id-${id}.queued`);
+const isQueued = (id) => GATE_ID.test(String(id)) && fs.existsSync(queuedMark(id));
 const logHead = (file) => {
   let fd;
   try {
@@ -179,9 +198,18 @@ const logHead = (file) => {
 const waitsForTestLock = (file) => { const head = logHead(file); return TEST_LOCK_WAITING.test(head) && !TEST_LOCK_WAITED.test(head); };
 // Bounded, so a test run that hangs cannot keep gates waiting for ever.
 const maxUncountedMs = (timeoutSeconds || Infinity) * 1000;
-const budgetUntil = (deadline, setting) => ({ deadline, setting, uncountedMs: maxUncountedMs });
-// How much of the last `ms` behind this holder does not count, because its gate waits for the test lock. Moves the budget's end by it.
+// The machine wait of the gate ahead is not counted, up to as long as it can last (two levels of the machine lock and the orphan wait).
+const maxQueuedMs = (2 * machineWaitSeconds + 300) * 1000;
+const budgetUntil = (deadline, setting) => ({ deadline, setting, uncountedMs: maxUncountedMs, queuedMs: maxQueuedMs });
+// How much of the last `ms` behind this holder does not count, because its gate waits for the test lock or for the machine lock.
+// Moves the budget's end by it.
 const uncounted = (budget) => (holder, ms) => {
+  if (isQueued(holder.task)) {
+    const free = Math.min(ms, budget.queuedMs);
+    budget.queuedMs -= free;
+    budget.deadline += free;
+    return free;
+  }
   if (!GATE_ID.test(String(holder.task)) || !waitsForTestLock(path.join(LOGS, `${holder.task}.log`))) return 0;
   const free = Math.min(ms, budget.uncountedMs);
   budget.uncountedMs -= free;
@@ -212,6 +240,8 @@ const notRunAfterWait = (what, holder, waitedMs, budget = LOCK_BUDGET) => {
   process.exit(1);
 };
 takeLock(ID_LOCK, `the same id ${task}`);
+// a mark left by a gate with this id that was killed while it waited: the id is ours now
+try { fs.rmSync(queuedMark(task), { force: true }); } catch { /* a sandbox: the mark of a dead gate only frees time */ }
 takeLock(gateLock.dirLockName(target), `the same checkout ${shownPath(target)}`);
 // One full gate at a time in this project: two full suites at once each take far longer than one after the other and
 // their slow tests fail on time limits. Taken last, so the order id, checkout, full lane never changes.
@@ -254,13 +284,15 @@ const takeBrowserShare = () => {
   if (!share.ok) return notRunAfterWait('the browser lock', share.holder, share.waitedMs, budget);
   held.push(`${BROWSER_SHARE}${task}`);
 };
-const waitForBrowserShares = (budget) => {
+// True when no task gate holds a browser share. With softMs it gives up after that long and returns false instead of failing the gate.
+const waitForBrowserShares = (budget, softMs = Infinity) => {
   const started = Date.now();
   let toldFor = '';
   let looked = started;
   for (;;) {
     const running = gateLock.liveHolders(BROWSER_SHARE).filter((holder) => holder.pid !== process.pid || !gateLock.pidIsLocal(holder));
-    if (!running.length) return;
+    if (!running.length) return true;
+    if (Date.now() - started >= softMs) return false;
     const names = running.map((holder) => oneWord(holder.task, '?')).join(', ');
     if (names !== toldFor) { toldFor = names; tellBrowserWait(`${names} with browser files`); }
     // one share that waits for the test lock is enough: its gate cannot end before that wait does
@@ -275,11 +307,89 @@ const waitForBrowserShares = (budget) => {
 // Keep the machine awake while this process lives: one that sleeps mid-gate fails it. The helper ends by itself when the gate exits.
 const keepAwakeLine = gateSafety.keepAwake(process.pid);
 
-// A MAIN gate waits while the machine is busy (at load 40 the MAIN gate took twice as long and slow tests timed out):
-// every AGENTDESK_GATE_LOAD_POLL_S (30) seconds while the 1-minute load average is above AGENTDESK_GATE_LOAD_MAX (10), for at most AGENTDESK_GATE_LOAD_WAIT_S
-// (600) seconds, then it runs anyway. The id and checkout locks are already held, so a merge during the wait is still seen by the read below.
+// Expected duration: the median of this lane's last passed runs (lib/gate-estimate.js); the configured usualSeconds until there are enough.
+const estimateFor = (lane) => {
+  const usualSeconds = config.gate.lanes[lane].usualSeconds;
+  try {
+    const checks = readStateJsonOr(FILE, {});
+    return gateEstimate.estimate(lane, { usualSeconds, history: gateEstimate.readRuns(STATE), checks, isFallbackRun: gateEstimate.fallbackRunTest(config.gate.taskLane) });
+  } catch { return { seconds: usualSeconds, source: 'config', samples: 0 }; }
+};
+
+// ---- The machine lock (see the top of this file and lib/machine-lock.js).
+// The cap a waiter judges this holder by: the gate's own limit plus a margin once the tests run (runAt); before that, the waits a
+// holder may still have to do (load, full lane, browser shares, pre-flight) on top, so a healthy holder is never taken for a hung one.
+const runCapSeconds = timeoutSeconds > 0 ? timeoutSeconds + 300 : 14400;
+const preRunCapSeconds = runCapSeconds + loadWaitSeconds + 2 * browserWaitSeconds + 300;
+const machineLines = [];
+let machineWaitedMs = 0;
+let machineRecord = null; // what the running record says about a gate that runs without the machine lock
+let queuedAt = '';
+const clockOf = (iso) => { const at = new Date(iso); return Number.isNaN(at.getTime()) ? '' : `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`; };
+const minutesText = (seconds) => require('./lib/i18n-safe').plural(config.language, 'mwait.minutes', Math.round(seconds / 60));
+const feedMachine = (kind, key, vars = {}) => {
+  try {
+    const { translate } = require('./lib/i18n-safe');
+    require('./lib/safe-write').appendFeedLine(path.join(STATE, 'feed.jsonl'), { id: require('crypto').randomBytes(6).toString('hex'), at: now(), kind, ref: task, text: translate(config.language, key, { id: task, ...vars }) });
+  } catch { /* the feed is best effort */ }
+};
+const markQueued = (on) => { try { if (on) fs.writeFileSync(queuedMark(task), `${process.pid}\n`); else fs.rmSync(queuedMark(task), { force: true }); } catch { /* a sandbox: the gates behind only lose the free time */ } };
+process.on('exit', () => { if (queuedAt) markQueued(false); });
+const holderLine = (view) => (view ? `${view.project || '?'} (${view.task || view.kind || '?'}${view.lane ? `, ${view.lane} lane` : ''}) runs since ${view.since || '?'}${view.leftSeconds !== null ? `, about ${view.leftSeconds}s left` : ''}` : 'another heavy run is under way (holder unknown)');
+const recordQueued = (wait) => {
+  const seen = readCheckout();
+  record({ result: 'running', phase: 'queued', queuedAt, commit: seen.commit, tree: seen.tree, lane: seen.lane, ...(seen.clean ? {} : { dirty: true }), wait });
+};
+const takeMachine = (lane) => {
+  let lastKey = null;
+  const got = machineLock.take({
+    kind: 'gate',
+    info: { project: config.name, task, lane, expectedSeconds: estimateFor(lane).seconds, maxSeconds: preRunCapSeconds },
+    onWait: (view, { level }) => {
+      if (!queuedAt) { queuedAt = now(); markQueued(true); emitEvent('GATE-STEP waiting-for-machine-lock'); }
+      const key = view ? `${view.project}|${view.task}|${view.since}` : '';
+      if (key === lastKey) return;
+      lastKey = key;
+      console.log(`${task}: waiting for the machine: ${holderLine(view)}${level ? ' (second-level lock: runs that gave up go one at a time)' : ''}`);
+      recordQueued({ layer: 'machine', holder: view ? { project: view.project, task: view.task, lane: view.lane, since: view.since, leftSeconds: view.leftSeconds } : null });
+      if (view) feedMachine('info', 'mwait.feed.waiting', { project: view.project || '?', task: view.task || view.kind || '?', since: clockOf(view.since) });
+      else feedMachine('info', 'mwait.feed.waitingUnknown');
+    },
+  });
+  if (queuedAt) markQueued(false);
+  if (got.waited) machineWaitedMs += got.waitedMs;
+  machineLines.push(...got.lines);
+  if (got.gaveUp) {
+    const view = got.gaveUp.holder;
+    machineRecord = { state: 'gave-up', reason: got.gaveUp.reason, holder: view ? { project: view.project, task: view.task, lane: view.lane, since: view.since, heldSeconds: view.heldSeconds } : null };
+    if (view) feedMachine('warn', 'mwait.feed.gaveUp', { project: view.project || '?', task: view.task || view.kind || '?', held: minutesText(view.heldSeconds || 0) });
+    else feedMachine('warn', 'mwait.feed.gaveUpUnknown');
+  } else if (got.state === 'none') {
+    machineRecord = { state: 'none', missing: Boolean(got.missing) };
+    feedMachine('warn', got.missing ? 'mwait.feed.none' : 'mwait.feed.noneOther');
+  } else if (got.state === 'held' && got.waited) feedMachine('info', 'mwait.feed.taken', { waited: minutesText(got.waitedMs / 1000) });
+  // after the wait the gate may still wait in this project (load, full lane): the page says that, not "waiting for the machine"
+  if (queuedAt) recordQueued({ layer: 'local' });
+  held.push(MACHINE);
+  return got;
+};
+
+const laneBefore = readCheckout().lane;
+const laneSettings = config.gate.lanes[laneBefore] || {};
+const wantsMachine = laneSettings.machineLock === true;
+if (!wantsMachine) machineLines.push(`machine lock: not taken (gate.lanes.${laneBefore}.machineLock is off)`);
+// Idle hold: a full gate first waits, without any lane lock, until this project's task gates have left their browser files, so it
+// does not sit on the machine lock while they finish.
+if (wantsMachine && laneBefore === 'full') waitForBrowserShares(browserBudget());
+if (wantsMachine) machine = takeMachine(laneBefore);
+
+// The gate waits while the machine is busy (at load 40 the MAIN gate took twice as long and slow tests timed out): every lane that
+// takes the machine lock, and MAIN in any case. This covers what the lock cannot see: an older plugin, a test group left by a gate that
+// was killed outright, an agent's build. Every AGENTDESK_GATE_LOAD_POLL_S (30) seconds while the 1-minute load average is above
+// AGENTDESK_GATE_LOAD_MAX (10), for at most AGENTDESK_GATE_LOAD_WAIT_S (600) seconds, then it runs anyway. The id and checkout locks are
+// already held, so a merge during the wait is still seen by the read below.
 const loadWaitLine = (() => {
-  if (task !== 'MAIN') return '';
+  if (task !== 'MAIN' && !wantsMachine) return '';
   const result = gateSafety.waitForLoad({
     max: loadMax, waitMs: loadWaitSeconds * 1000, pollMs: loadPollSeconds * 1000, sleep: require('./lib/file-lock').sleep,
     onWait: (load) => { emitEvent('GATE-STEP waiting-for-load'); console.log(`${task}: waiting, load average ${load.toFixed(1)} is above ${loadMax} (checking every ${loadPollSeconds}s, at most ${loadWaitSeconds}s)`); },
@@ -295,8 +405,20 @@ const browserPlanLine = (() => {
   const locked = readCheckout();
   const plan = browserPlan(locked);
   if (plan.line) console.log(`${task}: ${plan.line}`);
-  if (locked.lane === 'full') { const budget = browserBudget(); takeLock(FULL_LANE_LOCK, 'the full lane (one full gate at a time)', budget); waitForBrowserShares(budget); }
-  else if (plan.browser) takeBrowserShare();
+  if (locked.lane === 'full') {
+    const budget = browserBudget();
+    takeLock(FULL_LANE_LOCK, 'the full lane (one full gate at a time)', budget);
+    // a task gate with browser files that started after the idle hold: not worth the machine lock sitting idle for long
+    if (!waitForBrowserShares(budget, machine && machine.state === 'held' ? 10000 : Infinity)) {
+      console.log(`${task}: task gates still run browser files after 10s: the machine lock goes back until they end`);
+      releaseHeld(FULL_LANE_LOCK);
+      releaseHeld(MACHINE);
+      waitForBrowserShares(budget);
+      machine = takeMachine(locked.lane);
+      takeLock(FULL_LANE_LOCK, 'the full lane (one full gate at a time)', budget);
+      waitForBrowserShares(budget);
+    }
+  } else if (plan.browser) takeBrowserShare();
   return plan.line;
 })();
 
@@ -332,17 +454,12 @@ if (!modules.ok) {
 
 // dirty: the checkout had uncommitted or untracked files, so the tests covered more than `commit`. The record says so.
 const dirtyFlag = (dirty) => (dirty ? { dirty: true } : {});
-// Expected duration: the median of this lane's last passed runs (lib/gate-estimate.js); the configured usualSeconds until there are enough.
 const fellBack = lane !== requestedLane; // a branch without the fast script ran the full lane: an older suite, not a sample
-const expected = (() => {
-  const usualSeconds = config.gate.lanes[lane].usualSeconds;
-  try {
-    const checks = readStateJsonOr(FILE, {});
-    return gateEstimate.estimate(lane, { usualSeconds, history: gateEstimate.readRuns(STATE), checks, isFallbackRun: gateEstimate.fallbackRunTest(config.gate.taskLane) });
-  } catch { return { seconds: usualSeconds, source: 'config', samples: 0 }; }
-})();
+const expected = estimateFor(lane);
 const expectedLine = `expected about ${expected.seconds}s (${expected.source === 'runs' ? `median of the last ${expected.samples} passed ${lane} runs` : `usualSeconds from the config: fewer than ${gateEstimate.MIN_SAMPLES} passed ${lane} runs recorded`})`;
-record({ result: 'running', commit, tree, lane, ...dirtyFlag(!tested.clean), startedAt: now() });
+// startedAt is the real start of the run, so the janitor and the page judge a running gate by it; the machine wait is in queuedAt
+record({ result: 'running', commit, tree, lane, ...dirtyFlag(!tested.clean), startedAt: now(), ...(queuedAt ? { queuedAt } : {}), ...(machineRecord ? { machine: machineRecord } : {}) });
+for (const line of machineLines) console.log(`${task}: ${line}`);
 console.log(`${task}: ${laneLine}`);
 console.log(`${task}: ${expectedLine}`);
 console.log(`${task}: ${preflightLine}`);
@@ -364,9 +481,14 @@ const launch = !needsShell ? gateSafety.backgroundPriority(laneExecutable, laneA
   : BASH ? gateSafety.backgroundPriority(BASH, ['-o', 'pipefail', '-c', laneCommand]) : gateSafety.backgroundPriority('sh', ['-c', laneCommand]);
 emptyStateFile(log);
 const logFd = openToAppend(log);
+// The lane of a gate that holds the machine lock (or gave up on it, or runs inside a run that holds it) gets the token, and
+// AGENTDESK_TEST_LOCK=off: a gate or `npm test` inside it is part of this run and must not wait for it. The lock's descriptor is
+// never in this stdio (nor in any other child's): a dev server the lane leaves behind must not keep the lock.
+const machineEnv = machine && ['held', 'gave-up', 'reentered'].includes(machine.state) ? { ...machine.laneEnv, AGENTDESK_TEST_LOCK: 'off' } : machine ? machine.laneEnv : {};
 // a test that runs AgentDesk itself must find its own project, not the monitor this session is bound to
-const spawnOptions = { cwd: target, ...(config.bound ? { env: require('./lib/session-binding').withoutSession() } : {}), stdio: ['ignore', logFd, logFd], detached: true };
-fs.writeSync(logFd, `${laneLine}\n${preflightLine}\n${[browserPlanLine, keepAwakeLine, launch.line, shellLine, loadWaitLine, modules.line].filter(Boolean).map((line) => `${line}\n`).join('')}`);
+const baseEnv = config.bound ? require('./lib/session-binding').withoutSession() : process.env;
+const spawnOptions = { cwd: target, ...(config.bound || Object.keys(machineEnv).length ? { env: { ...baseEnv, ...machineEnv } } : {}), stdio: ['ignore', logFd, logFd], detached: true };
+fs.writeSync(logFd, `${laneLine}\n${preflightLine}\n${[browserPlanLine, keepAwakeLine, ...machineLines, launch.line, shellLine, loadWaitLine, modules.line].filter(Boolean).map((line) => `${line}\n`).join('')}`);
 
 let timedOut = false;
 
@@ -425,7 +547,7 @@ const finish = (status, signal) => {
   const dirty = !tested.clean || !after.clean;
   const finishedAt = now();
   const stopped = !ok && !moved && (!timedOut && !!signal); // a time-limit failure stays failed; a gate someone stopped is not a failed gate
-  record({ result: ok ? 'passed' : stopped ? 'stopped' : 'failed', exitCode: moved ? 1 : status, commit, tree, lane, ...dirtyFlag(dirty), seconds: Number(ranSeconds), ...(waitedSeconds ? { waitedSeconds } : {}), finishedAt, log, ...(note ? { note } : {}) });
+  record({ result: ok ? 'passed' : stopped ? 'stopped' : 'failed', exitCode: moved ? 1 : status, commit, tree, lane, ...dirtyFlag(dirty), seconds: Number(ranSeconds), ...(waitedSeconds ? { waitedSeconds } : {}), ...(machineWaitedMs > 0 ? { machineWaitedSeconds: Number((machineWaitedMs / 1000).toFixed(1)) } : {}), ...(machineRecord ? { machine: machineRecord } : {}), finishedAt, log, ...(note ? { note } : {}) });
   // every pass that really ran is a sample for the lane's usual time (lib/gate-estimate.js), clean checkout or not;
   // `at` is the record's finishedAt, so the same run is never counted twice
   if (ok && !fellBack) {
@@ -454,6 +576,9 @@ const finish = (status, signal) => {
 // Running it through a shell is intended: it is the project owner's own gate command, from .claude/monitor.json on this computer
 // (or the file AGENTDESK_CONFIG names; `npm run verify` when none is set), never from the page or a request.
 const child = spawn(launch.command, launch.args, spawnOptions);
+// the holder file now names the test group (a gate killed outright leaves it running: the next holder waits for it) and the real start,
+// from which the cap a waiter judges this gate by is counted
+if (child.pid) machine?.update({ pgid: child.pid, runAt: now(), maxSeconds: runCapSeconds });
 let stopSignal = null;
 let done = false;
 const killTree = (signal) => { try { process.kill(-child.pid, signal); } catch { /* group already gone */ } };

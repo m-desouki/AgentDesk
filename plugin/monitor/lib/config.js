@@ -150,6 +150,8 @@ const normalizeLanes = (lanes, file) => {
       // A command run in the checkout before the lane that prints {"browserFiles": [...]}; a non-empty list (or a plan that
       // cannot be read) makes the gate take the project's browser lock. Without it a non-full lane never takes that lock.
       planCommand: typeof lane.planCommand === 'string' ? lane.planCommand.trim() : '',
+      // Takes the machine lock (lib/machine-lock.js): one heavy run of any project at a time on this computer. Default: full yes, fast no.
+      machineLock: typeof lane.machineLock === 'boolean' ? lane.machineLock : name === 'full',
     };
   }
   return out;

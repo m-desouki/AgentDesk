@@ -1067,7 +1067,7 @@ const byUrgency = (a, b) => ROW_RANK[a.state] - ROW_RANK[b.state] || b.step - a.
 const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees = [], mergedOpen = new Map() }) => {
   const now = Date.now();
   const liveGates = new Set((machineCache && machineCache.gateIds) || []);
-  const gateRunning = (c) => !!c && c.result === 'running' && (liveGates.has(c.task) || now - Date.parse(c.startedAt || 0) < 20000);
+  const gateRunning = (c) => !!c && c.result === 'running' && (liveGates.has(c.task) || now - Date.parse(c.startedAt || c.queuedAt || 0) < 20000);
   const fresh = (a) => a.status === 'working' && !isPresumedGone(a, now);
   const list = Object.values(agents).filter((a) => a && typeof a === 'object' && typeof a.id === 'string');
   const byTask = new Map();
@@ -1134,7 +1134,7 @@ const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees 
     const lastAt = last ? Date.parse(last.updatedAt || 0) || 0 : 0;
     const checkAt = check ? Date.parse(check.finishedAt || 0) || 0 : 0;
     let step = 0, state = 'wait', agent = null, since = '', lane = '', gate = '', staleGate = null;
-    if (gateRunning(check)) { step = 2; state = 'run'; since = check.startedAt; lane = check.lane || 'fast'; gate = id; }
+    if (gateRunning(check)) { step = 2; state = 'run'; since = check.startedAt || check.queuedAt; lane = check.lane || 'fast'; gate = id; }
     // The merge chain wins: once the task's branch is in main, an executor still working on it (finishing its report,
     // or waiting on its own background job) must not pull the row back to "building 18%, late" beside the MAIN gate. It is only
     // attached to the row (below) so the row still names who works.
@@ -1147,7 +1147,7 @@ const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees 
     } else if (merge) {
       const covers = !!(main && main.commit) && await isAncestor(merge.sha, main.commit);
       if (dep) { step = 5; state = 'run'; agent = dep; since = dep.startedAt; }
-      else if (covers && gateRunning(main)) { step = 4; state = 'run'; since = main.startedAt; lane = main.lane || 'full'; gate = 'MAIN'; }
+      else if (covers && gateRunning(main)) { step = 4; state = 'run'; since = main.startedAt || main.queuedAt; lane = main.lane || 'full'; gate = 'MAIN'; }
       else if (covers && main.result === 'passed') { step = 5; state = 'wait'; since = main.finishedAt || ''; }
       else if (covers && main.result === 'failed' && !mainStale) { step = 4; state = 'fail'; since = main.finishedAt || ''; gate = 'MAIN'; }
       else if (covers && main.result === 'failed') { step = 4; state = 'wait'; since = main.finishedAt || ''; staleGate = { commit: String(main.commit).slice(0, 8), head: headShort, at: main.finishedAt || '' }; }
@@ -2641,6 +2641,9 @@ const serve = () => http.createServer((req, res) => {
 }).listen(PORT, '127.0.0.1', () => {
   console.log(`monitor for ${named(config.name, 80)} on http://127.0.0.1:${PORT} (state: ${shownPath(STATE_DIR)})`);
   credit.begin();
+  // the machine lock's file (lib/machine-lock.js), made here, outside any command sandbox: a gate in a sandbox can take the lock on a
+  // file that exists, but cannot create it. Only made, never locked: a probe would take the lock for a moment and make a gate's poll miss.
+  require('./lib/machine-lock').ensureFile();
   refreshMachine().then(() => rebuild()).then(scheduleSafety).then(sweepCopies).then(sweepWorktrees);
   setInterval(refreshMachine, MACHINE_REFRESH_MS).unref?.();
   ensureWatchers();
