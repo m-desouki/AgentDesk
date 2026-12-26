@@ -5,6 +5,7 @@ const { cliCommand } = require('./cli-command');
 const { sameQuestion, otherMatter, sharesWord } = require('./question-cards');
 const { quotable } = require('./plain-name');
 const { ownerAsksOf, titleAsksOwner, askedInside } = require('./owner-asks');
+const { BARE_APPROVAL, BARE_GO_AHEAD, ADDED_MATTER, BEFORE_A_LOSS, CLEARS } = require('./owner-steps-data');
 
 // The first line of the text that asks something: it ends in ? or the Arabic question mark once markdown, quotes and brackets are stripped,
 // or a sentence inside it asks the owner for permission or a choice (askedInside, lib/owner-asks.js).
@@ -61,10 +62,6 @@ const bare = (line) => line.replace(LIST_MARK, '').replace(/\s+/g, ' ').trim();
 const oneLine = (one, other) => one.includes(other) || other.includes(one);
 const questionSentencesOf = (line) => line.split(/(?<=[.!?\u061F])\s+/).filter((sentence) => /[?\u061F][\s*_)\]"'\u00BB\u201D]*$/.test(sentence)).join(' ');
 const fold = (text) => String(text).toLowerCase().replace(/[\u064B-\u0652\u0640]/g, '').replace(/[\u0623\u0625\u0622]/g, '\u0627').replace(/\u0649/g, '\u064A').replace(/\u0629/g, '\u0647');
-// "The design is done and waits for your approval. Shall I start?": a bare go-ahead names no matter of its own, so an approval with
-// no subject after it ("your approval", not "your approval on X") is the same thing.
-const BARE_APPROVAL = /(?:موافقتك|your (?:approval|ok))[\s.!]*$/u;
-const BARE_GO_AHEAD = /^\s*(?:(?:تحب )?(?:ا|ن)(?:بدا|كمل|نفذ|مشي)(?: في)?(?: (?:ال)?(?:تنفيذ|شغل)| فيه| فيها)?|(?:shall|should) (?:i|we) (?:start|begin|proceed|continue|go ahead)(?: implementing| the implementation| with (?:it|the implementation))?)\s*[?\u061F]\s*$/u;
 const besideQuestion = (ask, question) => {
   if (!question.includes(ask)) return false;
   const others = questionSentencesOf(question.replace(ask, ' '));
@@ -75,10 +72,6 @@ const besideQuestion = (ask, question) => {
 // An ask that stands beside a question and names a matter of its own, which a card about the question cannot show: "… and I also
 // need your decision on the library", or a decision waited for before something is deleted. Only these two plain shapes: anything
 // less clear stays with the rules of lib/question-cards.js. Returns the words that name the matter, '' when there is none.
-const NO_MATTER_NAMED = '(?!(?:ال)?(?:كارت|بطاقه|مونيتور|لوحه|موضوع|امر|نقطه|تفاصيل|ده|دا|دي|كده)(?!\\p{L})|(?:the )?(?:card|monitor|this|that|it)\\b)';
-const ADDED_MATTER = new RegExp(`^[\\s*_-]*(?:و|كمان |برضه |برضو |ايضا |and |also )[^.]*?(?:رايك|قرارك|اختيارك|موافقتك|your (?:decision|opinion|approval|choice)) (?:في|بخصوص|on|about) ${NO_MATTER_NAMED}([^.?\\u061F]+)`, 'u');
-const BEFORE_A_LOSS = /(?:قبل(?: ما)?|before(?: i)?) (?:امسح|احذف|delet(?:e|ing)|drop(?:ping)?|wip(?:e|ing)|eras(?:e|ing)) ([^.?\u061F]+)/u;
-const CLEARS = /مسح|حذف|شيل|نضف|تنضيف|delet|remov|clean|clear|drop|wip|eras|purg/u;
 const asideMatterOf = (message, ask) => {
   const line = String(message).split('\n').find((candidate) => candidate.includes(ask.text));
   const others = line ? questionSentencesOf(line.replace(ask.text, ' ')) : '';
