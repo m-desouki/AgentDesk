@@ -239,8 +239,17 @@ const TOOLS = [
     name: 'monitor_decision_create',
     title: 'Ask the owner to decide',
     annotations: ADDS,
-    description: 'Creates a decision card on the monitor page (a Backlog.md decision) with its explanation and options. Applies to a choice the owner has to make, and the card stays open until they make it (a note or a question of theirs is not a choice); a step to do by hand, or a question with a typed answer, is a step card (monitor_user_action_open).',
-    inputSchema: { type: 'object', properties: { title: text('The question, in the project language'), ...explanationProperties, startsNothing: { type: 'boolean', description: 'true when no option of the card starts work on a task it names. Without it the card is refused while such a task depends or waits on one an agent is working on' } }, required: ['title', 'summary'] },
+    description: 'Creates a decision card on the monitor page (a Backlog.md decision) with its explanation and options. Applies to a choice the owner has to make, and the card stays open until they make it (a note or a question of theirs is not a choice); a step to do by hand, or a question with a typed answer, is a step card (monitor_user_action_open). `removes` is required whenever anything the owner can see or use goes away with the choice: an acceptance covers only what the title and that line say. A rejection stops the matter: another card for the same task is refused until the owner asks for it again in words (`ownerAsked`).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        title: text('The question, in the project language'), ...explanationProperties,
+        startsNothing: { type: 'boolean', description: 'true when no option of the card starts work on a task it names. Without it the card is refused while such a task depends or waits on one an agent is working on' },
+        ownerAsked: text('Only after the owner rejected a card for the same task: their own words that asked for this one, 3 to 300 characters. Never your own reason'),
+        removes: { type: 'array', description: 'Each thing the owner has today and loses with this choice, as a short text in the project language (one line, up to 100 characters). The card then begins with "This removes: ..."', items: { type: 'string' } },
+      },
+      required: ['title', 'summary'],
+    },
     run: (input) => runScript('card.js', ['decision', JSON.stringify(input)]),
   },
   {

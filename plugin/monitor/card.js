@@ -7,6 +7,9 @@
 //        Refused when a task it asks about depends or waits on one an agent is working on (lib/start-overlap.js);
 //        "startsNothing": true when no option starts work on it
 //        "combinable": true only when the owner may take all the options together: the card then has an "All" button
+//        Refused when the owner rejected a card about the same task (lib/rejected-card.js); "ownerAsked": "<the owner's words>" when
+//        they asked for it again
+//        "removes": ["…"] what the owner has today and loses with this choice: the card's text begins with it (lib/card-removes.js)
 //   card.js details      '{"id":"decision-12","summary":"…","options":[…],"recommend":"…"}'
 //        (re)writes the explanation of an existing decision / task / draft; a DRAFT-n also needs "title" (draft ids are reused)
 //   card.js suggestion-start '{"id":"DRAFT-3","title":"…"}'
@@ -38,6 +41,8 @@ const { FINAL_TYPES } = require('./lib/owner-wait');
 const { hiddenCard, deferredIds, DEFERRED_FILES, closeHandledSteps } = require('./lib/card-visibility');
 const { startOverlap } = require('./lib/start-overlap');
 const { taskRefs } = require('./lib/waiting-on');
+const { rejectedCard } = require('./lib/rejected-card');
+const { withRemoves } = require('./lib/card-removes');
 const config = require('./lib/config').loadConfigOrExit('card');
 
 const ITEM_ID = /^(TASK-\d{1,6}(?:\.\d+)*|DRAFT-\d{1,6}|decision-\d{1,6}|[\w.-]{1,64})$/;
@@ -57,6 +62,21 @@ const requireText = (input, field) => {
 };
 
 const TASK_LIST = /^(?:none|TASK-\d{1,6}(?:\.\d+)*(?:\s*[,\u060C]\s*TASK-\d{1,6}(?:\.\d+)*)*)$/i;
+// The owner's words that asked for a card after a rejection.
+const OWNER_ASKED = { min: 3, max: 300 };
+const ownerAskedOf = ({ ownerAsked }) => {
+  if (ownerAsked === undefined || ownerAsked === null) return '';
+  const words = typeof ownerAsked === 'string' ? ownerAsked.trim() : '';
+  if ([...words].length < OWNER_ASKED.min || [...words].length > OWNER_ASKED.max) throw new CardUsageError(`"ownerAsked" must be the owner's words, ${OWNER_ASKED.min} to ${OWNER_ASKED.max} characters`);
+  return words;
+};
+const REMOVES = { items: 20, length: 100 };
+const removesOf = ({ removes }) => {
+  if (removes === undefined || removes === null) return [];
+  const isShortLine = (item) => typeof item === 'string' && item.trim() && !/[\r\n]/.test(item.trim()) && [...item.trim()].length <= REMOVES.length;
+  if (!Array.isArray(removes) || !removes.length || removes.length > REMOVES.items || !removes.every(isShortLine)) throw new CardUsageError(`"removes" must be a list of 1 to ${REMOVES.items} short texts, each one line of at most ${REMOVES.length} characters`);
+  return removes.map((item) => item.trim());
+};
 const explanationOf = (input) => {
   const options = input.options === undefined ? [] : input.options;
   if (!Array.isArray(options) || options.some((o) => !o || typeof o.label !== 'string')) throw new CardUsageError('"options" must be a list of { label, effect }');
@@ -64,14 +84,16 @@ const explanationOf = (input) => {
   if (input.combinable !== undefined && input.combinable !== null && typeof input.combinable !== 'boolean') throw new CardUsageError('"combinable" must be true or false');
   const task = input.task === undefined || input.task === null ? '' : String(input.task).trim();
   if (task && !TASK_LIST.test(task)) throw new CardUsageError('"task" must be TASK-n, several of them with commas, or "none"');
-  return {
+  const ownerAsked = ownerAskedOf(input);
+  return withRemoves({
     ...(task ? { task: task.toUpperCase() } : {}),
+    ...(ownerAsked ? { ownerAsked } : {}),
     summary: requireText(input, 'summary'),
     options: options.map((o) => ({ label: o.label, effect: String(o.effect || '') })),
     ...(input.combinable === true ? { combinable: true } : {}),
     recommendation: typeof input.recommend === 'string' ? input.recommend : String(input.recommendation || ''),
     ...(typeof input.title === 'string' && input.title.trim() ? { title: input.title.trim() } : {}),
-  };
+  }, removesOf(input), config.language);
 };
 
 const writeDetails = (id, input, { keepTask = false } = {}) => {
@@ -80,10 +102,21 @@ const writeDetails = (id, input, { keepTask = false } = {}) => {
   const isDecision = DECISION_ID.test(id);
   if (input.task && !isDecision) throw new CardUsageError('"task" says what a decision is about; it goes on a decision only');
   updateJson(stateFile('details.json'), (details) => {
-    // a decision's explanation written again keeps what it is about; a new decision starts clean, even on a reused id
-    const task = isDecision && keepTask ? details[id]?.task : undefined;
-    details[id] = { ...(task ? { task } : {}), ...explanationOf(input) };
+    // a decision's explanation written again keeps what it is about, what it removes and the words that asked for it; a new decision
+    // starts clean, even on a reused id
+    const { task, removes, ownerAsked } = (isDecision && keepTask && details[id]) || {};
+    details[id] = { ...(task ? { task } : {}), ...explanationOf({ ...(removes ? { removes } : {}), ...(ownerAsked ? { ownerAsked } : {}), ...input }) };
   });
+};
+
+// The owner said no to a card about this task: the matter is stopped until they ask for it again in words.
+const refuseRejected = (input, title) => {
+  if (ownerAskedOf(input)) return;
+  const task = String(input.task ?? '').trim();
+  const found = rejectedCard(config, taskRefs(task || title), savedRequests());
+  if (!found) return;
+  const when = found.at ? `on ${found.at}` : `(no click on file says when; it was asked on ${found.date || 'an unknown date'})`;
+  throw new CardInputError(`${found.id} ${inQuotes(found.title)} about ${found.task} was rejected by the owner ${when}. The matter is stopped: do not ask again. Only if the owner asked for it again in words, send those words as ownerAsked.`);
 };
 
 // A card must not offer to start a task that is behind a running one. Which tasks a card asks about: its "task", else those its
@@ -217,7 +250,7 @@ const openedLine = (plain, kind, id, createdAt) => {
 
 // The fields each verb reads. Any other name is refused: a misspelled "options" used to make a card with no choices, without a word.
 const FIELDS = {
-  decision: ['title', 'summary', 'options', 'combinable', 'recommend', 'recommendation', 'task', 'startsNothing'],
+  decision: ['title', 'summary', 'options', 'combinable', 'recommend', 'recommendation', 'task', 'startsNothing', 'ownerAsked', 'removes'],
   details: ['id', 'title', 'summary', 'options', 'combinable', 'recommend', 'recommendation', 'task'],
   'suggestion-start': ['id', 'title'],
   'action-open': ['id', 'title', 'detail', 'command', 'phrase', 'risk', 'question', 'delegatable', 'task'],
@@ -250,6 +283,7 @@ const VERBS = {
   decision: (input) => {
     const title = requireText(input, 'title');
     explanationOf(input); // reject a bad explanation before the backlog file exists
+    refuseRejected(input, title);
     refuseOverlap(input, title);
     const id = createBacklogDecision(title);
     writeDetails(id, { ...input, title: undefined });
