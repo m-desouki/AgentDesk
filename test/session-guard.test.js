@@ -1413,3 +1413,48 @@ test('(TASK-460) an agent\'s card covers the lone question only when it shares a
   assert.equal(stopWith(project, 'تحب أغير المنفذ؟'), null);
   assert.match(stopBoxed('نشر الإصدار الجديد', 'أنشر الإصدار الجديد؟', 'أحذف الفرع الجديد؟')?.reason || '', /wrap-up ask: /);
 });
+
+// A matter the message itself adds to its question ("وكمان …", "Also …") is not covered by the question's card.
+const addedMatter = (titles, line) => {
+  const project = stepProject();
+  writeActions(project, Object.fromEntries(titles.map((title, at) => [`c${at}`, { id: `c${at}`, title, status: 'open', createdAt: minutesAgo(0) }])));
+  return stopWith(project, line);
+};
+const STOP_CARD = 'إيقاف المهام الجديدة';
+const PUBLISH_CARD = 'Publish the release';
+
+test('(TASK-484) an added one-word matter needs its own card, in Egyptian, formal Arabic and English', () => {
+  for (const [title, line] of [
+    [STOP_CARD, 'أوقف المهام الجديدة؟ وكمان محتاج قرارك في المكتبة.'],
+    [STOP_CARD, 'تحب أوقف المهام الجديدة؟ وكمان محتاج قرارك في المكتبة.'],
+    [STOP_CARD, 'أوقف المهام الجديدة؟ ومحتاج كمان رأيك في المكتبة.'],
+    [STOP_CARD, 'هل أوقف المهام الجديدة؟ وأيضاً بانتظار رأيك في المكتبة.'],
+    [STOP_CARD, 'أوقف المهام الجديدة؟\nوكمان محتاج قرارك في المكتبة.'],
+    [STOP_CARD, 'أوقف المهام الجديدة؟ وكمان محتاج رأيك في لون الزرار.'],
+    [PUBLISH_CARD, 'Should I publish the release? Also, I need your decision on the database.'],
+  ]) {
+    assert.match(addedMatter([title], line)?.reason || '', /- .*(المكتبة|لون الزرار|database)/, line);
+  }
+});
+
+test('(TASK-484) an added wait that names no new matter stays silent', () => {
+  for (const [title, line] of [
+    [STOP_CARD, 'أوقف المهام الجديدة؟ وكمان محتاج قرارك في التوقيت.'],
+    [STOP_CARD, 'أوقف المهام الجديدة؟ وكمان محتاج رأيك في الموضوع ده.'],
+    [STOP_CARD, 'أوقف المهام الجديدة؟ وكمان محتاج قرارك في النقطة دي.'],
+    [STOP_CARD, 'أوقف المهام الجديدة؟ وكمان محتاج قرارك في المهام.'],
+    [STOP_CARD, 'أوقف المهام الجديدة؟ وكمان محتاج قرارك في أقرب وقت.'],
+    [STOP_CARD, 'أوقف المهام الجديدة؟ ومستني قرارك في المكتبة.'], // nothing says it is added: main's verdict stays
+    [PUBLISH_CARD, 'Should I publish the release? Also waiting for your decision on the timing.'],
+    [PUBLISH_CARD, 'Should I publish the release? Also waiting for your decision on these options.'],
+    [PUBLISH_CARD, 'Should I publish the release? I also need your approval for the release.'],
+  ]) {
+    assert.equal(addedMatter([title], line), null, line);
+  }
+});
+
+test('(TASK-484) an added matter that a card holds, or that the message says is on a card, stays silent', () => {
+  assert.equal(addedMatter([STOP_CARD, 'اختيار المكتبة'], 'أوقف المهام الجديدة؟ وكمان محتاج قرارك في المكتبة.'), null);
+  assert.equal(addedMatter([PUBLISH_CARD, 'Pick the database'], 'Should I publish the release? Also, I need your decision on the database.'), null);
+  assert.equal(addedMatter([STOP_CARD], 'أوقف المهام الجديدة؟ وكمان محتاج قرارك في المكتبة، وده في الكارت.'), null);
+});

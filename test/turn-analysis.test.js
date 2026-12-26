@@ -2,7 +2,7 @@
 // many things they are. The whole hook around it is tested in session-guard.test.js.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { questionLineOf, turnFacts, askedText, thingCount, questionText, stepText, asksText, laterText } = require('../plugin/monitor/lib/turn-analysis');
+const { questionLineOf, turnFacts, askedText, thingCount, questionText, stepText, asksText, laterText, addedMatterOf } = require('../plugin/monitor/lib/turn-analysis');
 
 test('the question line: the first line that ends in a question mark, Latin or Arabic, under its markdown', () => {
   assert.equal(questionLineOf('Done.\nWhich colour?\nMore?'), 'Which colour?');
@@ -56,4 +56,10 @@ test('an approval with no subject beside a bare go-ahead is one thing, a named m
   assert.equal(count('التصميم خلص ومستني موافقتك. تحب أبدأ التنفيذ؟'), 1);
   assert.equal(count('The design is done and waits for your approval. Shall I start implementing?'), 1);
   assert.equal(count('مستني قرارك في المكتبة. تحب أبدأ التنفيذ؟'), 2);
+});
+
+test('(TASK-484) the matter an ask adds: named after "also", nothing where it points back or names no thing', () => {
+  assert.equal(addedMatterOf('وكمان محتاج قرارك في المكتبة.'), 'المكتبه');
+  assert.equal(addedMatterOf('Also, I need your decision on the database.'), 'database');
+  for (const ask of ['ومستني قرارك في المكتبة.', 'وكمان محتاج قرارك في ده.', 'وكمان محتاج قرارك في الباقي.', 'وكمان محتاج رأيك في نشره.', 'Also waiting for your decision on both.']) assert.equal(addedMatterOf(ask), '', ask);
 });
