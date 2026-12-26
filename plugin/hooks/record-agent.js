@@ -279,7 +279,8 @@ const overLimit = (config, event, launches) => {
 const behindRunning = (config, event, launches) => {
   try {
     const launch = describeLaunch(launchOf(config, event, ''), event.tool_input?.subagent_type);
-    return overlapRefusal({ config, event, launch, launches, agents: readAgents(config) });
+    const onRecord = Object.fromEntries(Object.entries(launches).map(([id, one]) => [id, { ...one, role: describeLaunch(one, one.agentType).role }]));
+    return overlapRefusal({ config, event, launch, launches: onRecord, agents: readAgents(config) });
   } catch (error) { logFailure(config, 'PreToolUse', error); return ''; }
 };
 

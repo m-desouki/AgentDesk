@@ -24,9 +24,10 @@ const plainRow = (row) => ({ ...row, task: plainId(row.task) || row.task, alsoTa
 const plainWaits = (waits) => Object.fromEntries(Object.entries(waits).map(([id, wait]) => [plainId(id), { ...wait, target: plainId(wait.target) || null }]));
 
 // tasks: Map TASK id -> { status, dependencies } of the main checkout; agents: agents.json; waits: task-waits.json.
-// The id of the running task, or null: also for a task that is unknown, Done, or has an agent of its own.
+// { running, chain, how }, or null: chain is the ids from the asked task to the running one, how the kinds of its first link ('wait',
+// 'said', 'dependency'). Null also for a task that is unknown, Done, or has an agent of its own.
 // counts: which working rows are agents at work. isOwn: which of those on the asked task itself make it one that has its agent.
-const runningTaskBehind = (asked, { tasks, agents = {}, waits = {}, now = Date.now(), counts = () => true, isOwn = () => true }) => {
+const pathBehind = (asked, { tasks, agents = {}, waits = {}, now = Date.now(), counts = () => true, isOwn = () => true }) => {
   const id = plainId(asked);
   const rows = Object.values(agents || {}).filter((row) => row && typeof row === 'object').map(plainRow);
   const statusOf = (task) => String(tasks.get(task)?.status || '');
@@ -38,21 +39,24 @@ const runningTaskBehind = (asked, { tasks, agents = {}, waits = {}, now = Date.n
   // a background job is no agent on its task, so it does not end a wait (the page reads it the same way)
   const agentRows = rows.filter((row) => !isJob(row));
   const { live } = splitWaits(plainWaits(waitsIn(waits)), { now, agents: agentRows, statusOf, ownStatusOf: statusOf, tags: null });
-  const waitsOn = (task) => {
+  const linksOf = (task) => {
     const said = saidWaitOf(rows.filter((row) => tasksOf(row).includes(task)));
     const dependencies = saysNone(said) ? [] : [].concat(tasks.get(task).dependencies || []).map(plainId);
-    return [live[task]?.target, plainId(said), ...dependencies].filter((other) => other && isOpen(other));
+    return [['wait', live[task]?.target], ['said', plainId(said)], ...dependencies.map((other) => ['dependency', other])]
+      .filter(([, other]) => other && isOpen(other));
   };
-  const seen = new Set([id]);
+  const chains = new Map([[id, [id]]]);
   const queue = [id];
   for (const task of queue) {
-    for (const other of waitsOn(task)) {
-      if (running.has(other)) return other;
-      if (!seen.has(other)) { seen.add(other); queue.push(other); }
+    for (const [, other] of linksOf(task)) {
+      const chain = [...chains.get(task), other];
+      if (running.has(other)) return { running: other, chain, how: linksOf(id).filter(([, next]) => next === chain[1]).map(([kind]) => kind) };
+      if (!chains.has(other)) { chains.set(other, chain); queue.push(other); }
     }
   }
   return null;
 };
+const runningTaskBehind = (asked, state) => pathBehind(asked, state)?.running || null;
 
 // The tasks of the main checkout; of two files of one task the one written last counts.
 const readTasks = (tasksDir) => {
@@ -77,40 +81,55 @@ const readRecord = (config) => ({
 
 const firstBehind = (ids, state) => {
   for (const task of ids) {
-    const running = runningTaskBehind(task, state);
-    if (running) return { task, running };
+    const behind = pathBehind(task, state);
+    if (behind) return { task, ...behind };
   }
   return null;
 };
 
 // The first of these tasks that is behind a running one, as { task, running }, or null.
-const startOverlap = (config, ids) => (ids.length
-  ? firstBehind(ids, { ...readRecord(config), agents: readStateJsonOr(path.join(config.stateDir, 'agents.json'), {}) })
-  : null);
+const startOverlap = (config, ids) => {
+  if (!ids.length) return null;
+  const found = firstBehind(ids, { ...readRecord(config), agents: readStateJsonOr(path.join(config.stateDir, 'agents.json'), {}) });
+  return found && { task: found.task, running: found.running };
+};
+
+// How the coordinator takes one kind of link from `task` to `next` off the record.
+const UNLINK = {
+  wait: (task) => `clear its recorded wait (monitor_task_wait with task ${task} and clear)`,
+  said: (task) => `record that it waits on nothing (monitor_progress with task ${task} and waitingOn "none", or agentdesk agent --task ${task} --waiting-on none)`,
+  dependency: (task, next) => `remove ${next} from the dependencies of ${task} in the backlog`,
+};
 
 // Why this launch must not start, or ''. Only an executor (a build or a fix) is refused: a review, research or plan run passes.
-// launch: { role, task, alsoTasks }; agents: agents.json; launches: the launches on record.
+// launch: { role, task, alsoTasks }; agents: agents.json; launches: the launches on record, each with its role.
 // As with the owner's limit, a doubt lets the launch through, so a row with no sign of life blocks nothing. A launch made a moment
 // before (two in one answer) counts as at work. A reviewer or researcher on the asked task does not make it one that has its agent.
+// The text names the link of the asked task itself, the one to take off, and the whole chain when there are tasks in between.
 // Only task ids and an id of one word are printed, never a text of the record.
 const overlapRefusal = ({ config, event, launch, agents, launches, now = Date.now() }) => {
   const ids = launch.role === 'executor' ? tasksOf(launch).map(plainId).filter(Boolean) : [];
   if (!ids.length) return '';
   const starting = startingLaunches(launches, agents, event, now)
-    .map((one, n) => ({ id: `starting-${n}`, task: one.task, alsoTasks: one.alsoTasks, status: 'working', startedAt: one.at, starting: true }));
+    .map((one, n) => ({ id: `starting-${n}`, task: one.task, alsoTasks: one.alsoTasks, role: one.role, status: 'working', startedAt: one.at, starting: true }));
   const atWork = new Map([
     ...Object.values(agents).map((row) => workingRowOf(config, row, event.session_id, now)).filter(Boolean),
     ...starting,
   ].map((row) => [row.id, row]));
+  // a row the monitor closed and its trail shows at work again counts, so the rows are read as workingRowOf gives them
+  const rows = Object.fromEntries(Object.entries(agents).map(([key, row]) => [key, atWork.get(row?.id) || row]));
   const found = firstBehind(ids, {
-    ...readRecord(config), now, agents: { ...agents, ...Object.fromEntries(starting.map((row) => [row.id, row])) },
+    ...readRecord(config), now, agents: { ...rows, ...Object.fromEntries(starting.map((row) => [row.id, row])) },
     counts: (row) => atWork.has(row.id),
     isOwn: (row) => !row.starting && (!row.role || row.role === 'executor'),
   });
   if (!found) return '';
   const row = [...atWork.values()].find((one) => !isJob(one) && tasksOf(plainRow(one)).includes(found.running));
   const who = !row || row.starting ? 'an agent that is starting now' : row.agentId ? idOf('agent', row.agentId) : idOf('row', row.id);
-  return `AgentDesk: ${found.task} depends or waits on ${found.running}, which ${who} is working on. Do not start a build or fix on ${found.task} now: wait until ${found.running} has no agent at work, then start this one. Only when the owner says in their own words to start it now: first take the link off the record (the task's dependency, or its recorded wait with monitor_task_wait clear), then start it.`;
+  const [task, next] = found.chain;
+  const through = found.chain.length > 2 ? ` (through ${found.chain.join(' -> ')})` : '';
+  const unlink = found.how.map((kind) => UNLINK[kind](task, next)).join(', and ');
+  return `AgentDesk: ${found.task} depends or waits on ${found.running}${through}, which ${who} is working on. Do not start a build or fix on ${found.task} now: wait until ${found.running} has no agent at work, then start this one. Only when the owner says in their own words to start it now: first take the link of ${task} to ${next} off the record: ${unlink}. Then start it.`;
 };
 
 module.exports = { runningTaskBehind, startOverlap, overlapRefusal };

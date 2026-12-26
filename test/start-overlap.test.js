@@ -6,6 +6,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
+const { openBeat, addBeat } = require('../plugin/monitor/lib/agent-beat');
 const { PLUGIN_DIR, makeProject, needsBacklogCli, projectEnv, readJson, runScript, tmpDir } = require('./helpers');
 
 const taskFile = (n, status = 'To Do', dependencies = []) => `---\nid: TASK-${n}\ntitle: Task ${n}\nstatus: ${status}\ndependencies: [${dependencies.join(', ')}]\ncreated_date: '2026-11-01 10:00'\n---\n`;
@@ -91,6 +92,13 @@ test('nothing running, or nothing that holds: no task', () => {
   assert.equal(behindOf('TASK-2', [[1], [2]], [agentOf('TASK-1'), later], { 'TASK-2': waitOn('TASK-1') }), null);
 });
 
+test('a review, research or plan run on the task leaves its recorded wait, a build ends it', () => {
+  const after = (role) => agentOf('TASK-2', { id: 'later', role, status: 'done', startedAt: '2030-01-01T12:00:00Z' });
+  const ask = (role) => behindOf('TASK-2', [[1], [2]], [agentOf('TASK-1'), after(role)], { 'TASK-2': waitOn('TASK-1') });
+  for (const role of ['reviewer', 'researcher', 'planner']) assert.equal(ask(role), 'TASK-1', role);
+  assert.equal(ask('executor'), null);
+});
+
 test('an unknown task is behind nothing', () => {
   assert.equal(behindOf('TASK-99', PAIR, [agentOf('TASK-1')], { 'TASK-99': waitOn('TASK-1') }), null);
   assert.equal(behindOf('TASK-2', [[2, 'To Do', ['TASK-99']]], [agentOf('TASK-99')]), null);
@@ -147,7 +155,8 @@ const refusalOf = ({ agents = [atWork('TASK-1')], launch = {}, launches = {}, li
 };
 
 test('an executor behind a running task is refused: the text names the task, the agent and how to go on', () => {
-  assert.match(refusalOf(), /TASK-2 depends or waits on TASK-1, which agent a-TASK-1 is working on\..*wait until TASK-1 has no agent at work.*owner says in their own words.*monitor_task_wait clear/);
+  assert.match(refusalOf(), /TASK-2 depends or waits on TASK-1, which agent a-TASK-1 is working on\..*wait until TASK-1 has no agent at work.*owner says in their own words.*link of TASK-2 to TASK-1 off the record: remove TASK-1 from the dependencies of TASK-2/);
+  assert.doesNotMatch(refusalOf(), /through|monitor_task_wait|waiting-on/);
   assert.match(refusalOf({ list: [[1], [2]], waits: { 'TASK-2': { ...waitOn('TASK-1'), at: nowIso() } } }), /TASK-2 depends or waits on TASK-1/);
   assert.match(refusalOf({ launch: { task: 'TASK-3', alsoTasks: ['TASK-2'] } }), /TASK-2 depends or waits on TASK-1/);
   assert.match(refusalOf({ agents: [atWork('TASK-1', { role: 'reviewer' })] }), /TASK-2 depends/, 'any working agent on the awaited task');
@@ -215,4 +224,45 @@ test('the hook: a record that cannot be read refuses nothing', () => {
   const project = hookProject();
   fs.writeFileSync(path.join(project.stateDir, 'agents.json'), '{ broken');
   assert.doesNotMatch(launchHook(project, 'toolu_one', 'TASK-2 build'), /deny/);
+});
+
+test('the hook: a wait with no dependency holds, also with a review on the task that ran or starts in the same answer', () => {
+  const project = projectOf({ list: [[1, 'In Progress'], [2]], waits: { 'TASK-2': { ...waitOn('TASK-1'), at: nowIso(120000) } } });
+  writeAgents(project, atWork('TASK-1'), atWork('TASK-2', { role: 'reviewer', status: 'done' }));
+  assert.match(launchHook(project, 'toolu_done', 'TASK-2 build'), /"permissionDecision":"deny".*monitor_task_wait with task TASK-2 and clear/);
+  writeAgents(project, atWork('TASK-1'));
+  for (const [n, [description, type]] of [['TASK-2 review the diff'], ['TASK-2 work', 'Plan']].entries()) assert.doesNotMatch(launchHook(project, `toolu_${n}`, description, type), /deny/);
+  assert.match(launchHook(project, 'toolu_build', 'TASK-2 build'), /deny/);
+});
+
+test('the hook: what the coordinator said holds, and recording waiting-on none lifts it', () => {
+  const project = projectOf({ list: [[1, 'In Progress'], [2]] });
+  writeAgents(project, atWork('TASK-1'), atWork('TASK-2', { status: 'done', waitingOn: 'TASK-1' }));
+  assert.match(launchHook(project, 'toolu_one', 'TASK-2 build'), /deny.*monitor_progress with task TASK-2 and waitingOn \\"none\\".*--task TASK-2 --waiting-on none/);
+  const said = runScript(project, 'agent.js', ['--task', 'TASK-2', '--waiting-on', 'none']);
+  assert.equal(said.status, 0, said.stderr);
+  assert.doesNotMatch(launchHook(project, 'toolu_two', 'TASK-2 build'), /deny/);
+});
+
+test('the hook: through a chain the text names the direct link of the task', () => {
+  const project = projectOf({ list: [[1, 'In Progress'], [2, 'To Do', ['TASK-1']], [3, 'To Do', ['TASK-2']]] });
+  writeAgents(project, atWork('TASK-1'));
+  assert.match(launchHook(project, 'toolu_one', 'TASK-3 build'), /TASK-3 depends or waits on TASK-1 \(through TASK-3 -> TASK-2 -> TASK-1\).*link of TASK-3 to TASK-2 off the record: remove TASK-2 from the dependencies of TASK-3/);
+});
+
+test('the hook: a further task of the launch is checked too', () => {
+  const project = projectOf({ list: [[1, 'In Progress'], [2, 'To Do', ['TASK-1']], [3]] });
+  writeAgents(project, atWork('TASK-1'));
+  assert.match(launchHook(project, 'toolu_one', 'TASK-3 and TASK-2 build'), /"permissionDecision":"deny".*TASK-2 depends or waits on TASK-1/);
+});
+
+test('an agent the monitor closed and its trail shows at work again is at work', () => {
+  const project = projectOf({ list: [[1, 'In Progress'], [2, 'To Do', ['TASK-1']]] });
+  const config = { root: project.root, stateDir: project.stateDir, backlogDir: path.join(project.root, 'backlog') };
+  const row = atWork('TASK-1', { status: 'failed', endedBy: 'monitor-sweep', endedAt: nowIso(30000) });
+  const ask = () => overlapRefusal({ config, event: { session_id: 's', tool_use_id: 'new' }, launch: { role: 'executor', task: 'TASK-2' }, agents: byId([row]), launches: {} });
+  assert.equal(ask(), '');
+  openBeat(project.stateDir, row.agentId);
+  for (const line of ['x', '+ Read']) addBeat(project.stateDir, row.agentId, line);
+  assert.match(ask(), /which agent a-TASK-1 is working on/);
 });

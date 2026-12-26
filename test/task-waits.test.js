@@ -25,13 +25,17 @@ const callTool = (project, input) => {
   return JSON.parse(out.stdout).result;
 };
 
-test('every kind ends when an agent starts on the task, its status changes, or it is Done', () => {
+test('every kind ends when a build or fix starts on the task, its status changes, or it is Done', () => {
   const kinds = [waitOf(), waitOf({ on: 'checks' }), waitOf({ on: 'review' }), waitOf({ on: 'task', target: 'TASK-8' }), waitOf({ on: 'release', tags: [] }), waitOf({ on: 'time', until: at(60) })];
   const agent = (startedAt, task = 'TASK-9') => ({ id: 'a', task, startedAt });
   for (const one of kinds) {
     assert.equal(isLive(one), true, one.on);
     assert.equal(isLive(one, { board: { 'TASK-9': 'To Do' }, own: { 'TASK-9': 'To Do' }, agents: [agent(at(-1)), agent(at(1), 'TASK-90')] }), true, `${one.on}: no evidence`);
     assert.equal(isLive(one, { agents: [agent(at(1))] }), false, `${one.on}: an agent started after it`);
+    assert.equal(isLive(one, { agents: [{ ...agent(at(1)), role: 'executor' }] }), false, `${one.on}: a build started after it`);
+    for (const more of [{ role: 'reviewer' }, { role: 'researcher' }, { role: 'planner' }, { role: 'executor', sideOf: 'TASK-9' }]) {
+      assert.equal(isLive(one, { agents: [{ ...agent(at(1)), ...more }] }), true, `${one.on}: ${JSON.stringify(more)} leaves it`);
+    }
     assert.equal(isLive(one, { own: { 'TASK-9': 'In Progress' } }), false, `${one.on}: the status changed`);
     assert.equal(isLive(one, { board: { 'TASK-9': 'Done' } }), false, `${one.on}: Done`);
   }
