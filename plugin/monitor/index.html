@@ -731,7 +731,7 @@
   .ox-tr, .row.ox-tr { min-height: 30px; padding: 0 10px; border-top: 1px solid var(--line); border-radius: 0; font-size: 13px; }
   .ox-th + .ox-tr { border-top: 0; }
   .ox-tr.ox-sub { border-top-style: dashed; min-height: 26px; font-size: 12.5px; }
-  .ox-tr.ox-sub .ox-t { padding-inline-start: 14px; color: var(--muted); }
+  .ox-tr.ox-sub .ox-t { color: var(--muted); }
   .ox-tr.ox-ended { border-top-color: var(--line-2); }
   .ox-tr:hover, .row.ox-tr[data-item]:hover { background: var(--hover); }
   .ox-tr > *, .ox-th > * { min-width: 0; }
@@ -821,6 +821,34 @@
   .ox-ops { display: grid; column-gap: 10px; grid-template-columns: 24px minmax(48px, 1fr) minmax(104px, 146px) 34px max-content; }
   .ox-ops .ox-th > .ox-end { min-width: 92px; }
   .ox-ops .ox-th, .ox-ops .ox-tr { grid-column: 1 / -1; grid-template-columns: subgrid; }
+  /* Every row's id and title start on the same two lines, whatever a row lacks or carries. In the one-line row the id has a column of its own
+     at every width, as wide as the longest id; the marks stand after the title, and a bug before the id hangs in the gap. */
+  @media (min-width: 481px) {
+    .ox-ops .ox-c-id { display: block; position: relative; white-space: nowrap; }
+    .ox-ops .ox-c-id > .bug-pre { position: absolute; inset-inline-end: 100%; margin: 0; }
+    .ox-ops .ox-c-id > .bug-pre svg { width: 10px; height: 10px; vertical-align: top; }
+    .ox-ops .ox-id, .ox-ops .ox-t > .bug-pre { display: none; }
+    .ox-ops .ox-t.ids > .ox-wo, .ox-ops .ox-t.ids > .cr-mark { order: 1; }
+    .ox-ops .ox-t.ids > .ox-wo { margin-inline: 8px 0; }
+    .ox-ops .ox-t.ids > .cr-mark { margin: 0 0 0 6px; }
+    [dir="rtl"] .ox-ops .ox-t.ids > .cr-mark { margin: 0 6px 0 0; }
+    .ox-ops .cr-fin { grid-column: 4 / 6; }
+  }
+  @media (min-width: 481px) and (max-width: 999px) {
+    .ox-ops { grid-template-columns: 24px max-content minmax(48px, 1fr) minmax(104px, 146px) 34px max-content; }
+    .ox-ops .ox-th > .ox-c-id { display: none; }
+    .ox-ops .ox-th > .ox-c-id + span { grid-column: span 2; }
+  }
+  /* On a phone the id stands in the title's text: its slot holds the longest id of the table (--idn, in characters) and is kept on a row
+     without one; the marks go to the end of the first line, so that a title of two lines cannot hide them and they push nothing. */
+  @media (max-width: 480px) {
+    .ox-ops .ox-id { display: inline-block; min-width: calc(var(--idn, 8) * 1ch); font: 12px var(--mono); white-space: nowrap; }
+    .ox-ops .ox-t > .bug-pre, .ox-ops .ox-t > .ox-wo, .ox-ops .ox-t > .cr-mark { float: inline-end; margin-block: 1px 0; margin-inline: 6px 0; }
+    .ox-ops .ox-t > .cr-mark { margin: 1px 0 0 6px; }
+    [dir="rtl"] .ox-ops .ox-t > .cr-mark { margin: 1px 6px 0 0; }
+    /* the further tasks as a count, as in the one-line row: their ids would leave the title no room beside the id */
+    .ox-ops .ox-also .l { display: none; } .ox-ops .ox-also .n { display: inline; }
+  }
   .ox-c-id, .ox-c-commit { display: none; }
   /* The model column: every icon (model dot, lane badge, rocket) and its header sit on the cell's centre axis. */
   .ox-who { display: flex; align-items: center; justify-content: center; }
@@ -924,7 +952,6 @@
     .ox-stage { grid-template-columns: 48px minmax(0, 1fr); }
     .ox-pct { font-size: 14px; }
     .ox-c-id, .ox-c-commit { display: block; }
-    .ox-ops .ox-id { display: none; }
     .ox-gates { grid-template-columns: 24px minmax(76px, 110px) minmax(56px, max-content) 76px minmax(max-content, 1fr) minmax(max-content, 1.2fr) 70px; }
     .ox-gates .ox-th > :nth-child(5) { min-width: 72px; }
   }
@@ -1004,9 +1031,8 @@
   .wk-prog .ox-pct { font-size: 12px; } .wk-prog .ox-bar { width: 64px; }
   .wk .sub .wname { color: var(--muted); }
   @media (min-width: 1000px) {
-    .ox-ops { grid-template-columns: 24px 70px minmax(48px, 1fr) minmax(104px, 160px) 30px max-content; }
+    .ox-ops { grid-template-columns: 24px minmax(70px, max-content) minmax(48px, 1fr) minmax(104px, 160px) 30px max-content; }
     .ox-ops .ox-th > .ox-end { min-width: 104px; }
-    .cr-fin { grid-column: 4 / 6; }
   }
   @media (max-width: 480px) {
     .tshare .ttop { display: none; }
@@ -3798,9 +3824,11 @@ const alsoRow = (r, a) => {
   const source = (now) => agentProgress(a, 'run', lastState?.timing, now, gates, a.sideOf ? 'side' : 'task');
   progressSources.set(key, source);
   const p = source(Date.now());
+  // the task's id stands where every row has it; an id the note opens with is not said twice
+  const said = (a.note || '').replace(new RegExp(`^${r.id}(?![\\w.])[\\s:·—–-]*`, 'i'), '') || verb;
   return `<div class="row ox-tr ox-sub${stallClass(a)}" data-item="${esc(r.id)}" tabindex="0" data-key="${esc(`also:${r.id}:${a.id}`)}" title="${esc(`${verb} ${r.id}${a.note ? ` · ${a.note}` : ''}`)}">
-    ${stIcon('run', WORKER_STATUS.working)}<span class="ox-c-id en"></span>
-    <span class="ox-t"${lineDir(a.note || verb)}>${creditMark(a)}${alsoTasksChip(a)}${esc(a.note || verb)}${stallBadge(a.stall)}</span>
+    ${stIcon('run', WORKER_STATUS.working)}${idCell(r.id, '')}
+    <span class="ox-t ids">${creditMark(a)}<span class="ox-id"><span class="en">${esc(r.id)}</span></span>${alsoTasksChip(a)}<bdi${bdiDir(said)}>${esc(said)}</bdi>${stallBadge(a.stall)}</span>
     <span class="ox-stage">${pctCell(key, p, verb)}<span class="ox-bars">${barCell(p, 'run')}<span class="sl" dir="auto"${stageTip(a, p.step || verb)}>${esc(p.step || verb)}</span></span></span>
     <span class="ox-who">${modelDot(a.model) || hostDot(a.host) || DASH}</span><span class="ox-end">${elapsedCell(a.startedAt, agentUsual(a, lastState?.timing, gates, a.sideOf ? 'side' : 'task'))}</span>
   </div>`;
@@ -3882,7 +3910,7 @@ const renderOlder = () => {
   $('older-toggle').setAttribute('aria-expanded', String(isOlderOpen));
   $('older').hidden = !older.length || !isOlderOpen;
   const focused = $('older').contains(document.activeElement) ? document.activeElement.dataset.key : '';
-  setHtml('older', older.length ? `<div class="ox-ops" role="table" aria-label="${esc(tx('credit.olderList'))}">${older.map((run) => finishedRow(run.task, creditTitle(run), run, true)).join('')}</div>` : '');
+  setHtml('older', older.length ? `<div class="ox-ops" style="--idn:${idChars(older.map((run) => run.task))}" role="table" aria-label="${esc(tx('credit.olderList'))}">${older.map((run) => finishedRow(run.task, creditTitle(run), run, true)).join('')}</div>` : '');
   if (focused) $('older').querySelector(`[data-key="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true }); // the redraw took it away
 };
 $('older-toggle').onclick = () => { isOlderOpen = !isOlderOpen; renderOlder(); if (isOlderOpen) $('older').scrollIntoView({ block: 'nearest' }); };
@@ -3909,7 +3937,7 @@ const opsRow = (r) => {
   const doing = p.step || (r.aside || st === 'dep' ? pipeWhat(r) : labels[at]);
   return `<div class="row ox-tr${r.state === 'done' ? ' ox-quiet' : ''}${r.state === 'run' ? stallClass(a) : ''}" data-item="${esc(r.id)}" tabindex="0" data-key="${esc(`pipe:${r.id}:${r.step}:${r.state}:${r.waitingOn || ''}`)}" title="${esc(`${r.title}${note ? ` · ${note}` : ''}`)}">
     ${taskSign(st, isHeldRun(a) ? a.step : pipeWhat(r), r.id, asksOwner)}${idCell(r.id, pre)}
-    <span class="ox-t ids">${r.state === 'run' ? creditMark(a) : ''}<span class="ox-id">${pre}<span class="en">${esc(r.id)}</span></span>${alsoTasksChip(a)}${waitingOnChip(r)}<bdi${bdiDir(r.title)}>${esc(r.title)}</bdi>${r.state === 'run' && a ? stallBadge(a.stall) : ''}</span>
+    <span class="ox-t ids">${r.state === 'run' ? creditMark(a) : ''}${pre}<span class="ox-id"><span class="en">${esc(r.id)}</span></span>${alsoTasksChip(a)}${waitingOnChip(r)}<bdi${bdiDir(r.title)}>${esc(r.title)}</bdi>${r.state === 'run' && a ? stallBadge(a.stall) : ''}</span>
     <span class="ox-stage">${pctCell(key, p, `${cap} · ${pipeWhat(r)}`)}<span class="ox-bars" title="${esc(`${cap} · ${pipeWhat(r)}${r.staleGate ? ` · ${tx('pipe.staleGateTip', r.staleGate)}` : ''}`)}">${segs(stageStates(r, labels.length), cap)}<span class="sl ${r.state}"><span class="sn">${at + 1}/${labels.length}</span> · ${bdi(esc(doing))}</span></span></span>
     <span class="ox-who">${who}</span><span class="ox-end">${time}</span>
   </div>${(r.also || []).map((x) => alsoRow(r, x)).join('')}`;
@@ -3934,6 +3962,10 @@ const LOOSE_TEXT = tx('loose.what');
 const LOOSE_LOOK = { run: ['run', 'run'], report: ['send', 'done'], handed: ['handed', 'done'], failed: ['fail', 'fail'], stopped: ['stop', 'fail'], ended: ['k-info', 'ended'] };
 // The text under a bar is often cut: that of a background job, running or ended by itself, is whole in its tooltip.
 const stageTip = (a, text) => (isBackgroundJob(a) ? ` title="${esc(text)}"` : '');
+// The empty place of the id, for a row of the table that has none (seen on a phone only).
+const NO_ID = '<span class="ox-id" aria-hidden="true"></span>';
+// The longest id among a table's rows, in characters: the width of that place.
+const idChars = (ids) => Math.max(8, ...ids.map((id) => String(id || '').length));
 const looseRow = (a) => {
   const phase = loosePhase(a);
   const [icon, seg] = LOOSE_LOOK[phase];
@@ -3948,7 +3980,7 @@ const looseRow = (a) => {
   const what = phase === 'run' ? `${tx('loose.title')}${role ? ` · ${role}` : ''}` : phase === 'report' ? tx('loose.handing') : phaseText;
   return `<div class="ox-tr${phase === 'handed' ? ' ox-quiet' : ''}${phase === 'run' ? stallClass(a) : ''}" data-loose-phase="${phase}" data-key="${esc('loose:' + a.id)}" title="${esc(`${a.note || a.id}${clock24(a.startedAt) ? ` · ${tx('loose.started', { time: clock24(a.startedAt) })}` : ''}`)}">
     ${stIcon(icon, phaseText)}<span class="ox-c-id en">${a.ref ? esc(a.ref) : ''}</span>
-    <span class="ox-t"${lineDir(a.note || '')}>${a.note ? esc(a.note) : `<span class="en">${esc(a.id)}</span>`}${phase === 'run' ? stallBadge(a.stall) : ''}</span>
+    <span class="ox-t"${lineDir(a.note || '')}>${NO_ID}${a.note ? esc(a.note) : `<span class="en">${esc(a.id)}</span>`}${phase === 'run' ? stallBadge(a.stall) : ''}</span>
     <span class="ox-stage">${pctCell(key, p, phase === 'ended' ? what : `${what} · ${phaseText}`)}<span class="ox-bars">${barCell(p, seg)}<span class="sl ${seg === 'fail' ? 'fail' : ''}" dir="auto"${['run', 'ended'].includes(phase) ? stageTip(a, p.step || what) : ''}>${esc(p.step || what)}</span></span></span>
     <span class="ox-who">${modelDot(a.model) || hostDot(a.host) || DASH}</span><span class="ox-end">${time}</span>
   </div>`;
@@ -3976,7 +4008,7 @@ const agentRow = (w) => {
   const pre = w.taskId ? bugBefore(w.taskId, asksOwner) : '';
   return `<div class="${w.taskId ? 'row ' : ''}ox-tr${stallClass(w)}"${w.taskId ? ` data-item="${esc(w.taskId)}" tabindex="0"` : ''} data-key="${esc('who:' + w.name)}" title="${esc(`${verb}${w.taskId ? ` ${w.taskId}` : ''}${w.note ? ` · ${w.note}` : ''}`)}">
     ${taskSign(isHeldRun(w) ? 'wait' : 'run', isHeldRun(w) ? verb : WORKER_STATUS.working, w.taskId || '', asksOwner)}${idCell(w.taskId || '', pre)}
-    <span class="ox-t ids">${creditMark(w)}${w.taskId ? `<span class="ox-id">${pre}<span class="en">${esc(w.taskId)}</span></span>` : ''}${alsoTasksChip(w)}<bdi${bdiDir(w.note || w.task?.title || verb)}>${esc(w.note || w.task?.title || verb)}</bdi>${stallBadge(w.stall)}</span>
+    <span class="ox-t ids">${creditMark(w)}${w.taskId ? `${pre}<span class="ox-id"><span class="en">${esc(w.taskId)}</span></span>` : NO_ID}${alsoTasksChip(w)}<bdi${bdiDir(w.note || w.task?.title || verb)}>${esc(w.note || w.task?.title || verb)}</bdi>${stallBadge(w.stall)}</span>
     <span class="ox-stage">${pctCell(key, p, words)}<span class="ox-bars">${barCell(p, 'run')}<span class="sl" dir="auto"${w.credit ? ` title="${esc(words)}"` : stageTip(w, p.step || verb)}>${esc(p.step || verb)}</span></span></span>
     <span class="ox-who">${modelDot(w.model) || hostDot(w.host) || DASH}</span><span class="ox-end">${elapsedCell(w.startedAt, agentUsual(w, lastState?.timing, gates))}</span>
   </div>`;
@@ -4444,7 +4476,7 @@ const renderNow = (s) => {
   const ordered = orderOps(rows, loose, others, loosePhase);
   const firstEnded = ordered.findIndex((entry) => entry.tier === 'ended');
   const body = ordered.map((entry, i) => { const rowHtml = OPS_ROW[entry.kind](entry.item); return i === firstEnded && i > 0 ? rowHtml.replace('ox-tr', 'ox-tr ox-ended') : rowHtml; });
-  keepingFocus($('now'), () => { $('now').innerHTML = body.length ? `<div class="ox-ops" role="table"><div class="ox-th" role="row"><span></span><span class="ox-c-id">${OPS.id}</span>${OPS_HEAD.map((label, i) => `<span${i === 3 ? ' class="ox-end"' : i === 2 ? ' class="ox-who"' : ''}>${label}</span>`).join('')}</div>${body.join('')}</div>`
+  keepingFocus($('now'), () => { $('now').innerHTML = body.length ? `<div class="ox-ops" role="table" style="--idn:${idChars([...rows.map((r) => r.id), ...others.map((w) => w.taskId)])}"><div class="ox-th" role="row"><span></span><span class="ox-c-id">${OPS.id}</span>${OPS_HEAD.map((label, i) => `<span${i === 3 ? ' class="ox-end"' : i === 2 ? ' class="ox-who"' : ''}>${label}</span>`).join('')}</div>${body.join('')}</div>`
     : `<div class="empty pipeline-idle">${ico('pause')}<span>${PIPELINE_IDLE_TEXT}</span></div>`; });
   renderOlder();
   const sub = $('now-sub');
