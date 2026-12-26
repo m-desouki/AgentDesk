@@ -560,7 +560,7 @@ test('off by default, and off means that nothing starts', async (t) => {
   assert.deepEqual([(await service.state()).enabled, started(), tools.calls('claude').length], [false, [], 0]);
 });
 
-test('one yes that names the amount in all; then the ready tasks run one after another, each once, and the key is read once', async (t) => {
+test('one yes that names the amount for this key; then the ready tasks run one after another, each once, and the key is read once', async (t) => {
   const { tools, service, started, ended, lines, project, env, rows, list } = await newOn(t, { name: 'Shop', tasks: ['TASK-1', 'TASK-2'] });
   await ended(2);
   await sleep(LONG_ENOUGH);

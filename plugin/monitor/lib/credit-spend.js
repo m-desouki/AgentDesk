@@ -1,4 +1,4 @@
-// Work on Console credit: whether it is on, the limit in all, and what was spent. One file per project, outside the project like the
+// Work on Console credit: whether it is on, the limit for each key, and what was spent. One file per project, outside the project like the
 // gear's settings (lib/work-settings.js): <home>/credit/<sha256 of the project's real path>.json
 //   { project, enabled, capUsd, source, ofTen, atOnce, stopped, failures, empties, tried: ["TASK-7"], runs: [{ id, task, model, at, pid, reserveUsd, spentUsd, basis, outcome,
 //       endedAt, files, base, tip, fate, kind, round, of, verdict, why, answeredBy, status, key }], months: { "2026-12": 1.84 },
@@ -30,9 +30,11 @@
 //                            tasks leftUsd is about enough for, from the average of the known costs; null with fewer than MIN_COSTS
 //   changeCredit(root, { enabled, capUsd, source, ofTen, atOnce, stopped }, env)   applies any of them together and returns readCredit(). stopped: why nothing
 //                            starts although it is on ('' = nothing holds it); clearing it also forgets the failures counted so far
-//   reserve(root, { id, task, model, reserveUsd, agreedUsd, capUsd, ceilingUsd, kind, round, of, taskUsd }, env)   takes the most that a run can cost out of what is left, BEFORE it starts,
+//   reserve(root, { id, task, model, reserveUsd, agreedUsd, key, capUsd, ceilingUsd, kind, round, of, taskUsd }, env)   takes the most that a run can cost out of what is left, BEFORE it starts,
 //                            and marks the task as tried: each task runs once by itself. agreedUsd: the limit the owner said yes to; a
-//                            higher one in the file counts for nothing. A review or a fix (of: the id of the build) is taken only right after
+//                            higher one in the file counts for nothing. key: { tag, since } of the key the owner said yes with, or null
+//                            for none (lib/credit-service.js works it out from the key itself when the yes is given): the run is counted
+//                            and tagged with it, and refused with 'key' where keyNow() says another. Left out, keyNow() is used. A review or a fix (of: the id of the build) is taken only right after
 //                            the run it follows, for the same task, at most MAX_FIXES fixes, at most MAX_WAITS tries again after the service cut a run off, and while what the task has cost (the record's sum
 //                            or taskUsd, the higher) and this run's capUsd fit under ceilingUsd
 //   settle(root, id, { spentUsd, basis, outcome, isEmpty, files, verdict, why, answeredBy, more, isRed }, env)  puts what it did cost in the place of the reservation. Two failures in a
@@ -54,7 +56,9 @@
 //                            Where that time is coarse, a write in place in the same tick as ours keeps it: so what a read finds is also compared
 //                            with the words this process wrote
 //   keyNow(root, env)        { tag, since } of the key the project uses now, or null (see THE LIMIT below)
-//   SpendError               .code: 'off' | 'stopped' | 'tried' | 'cap' | 'ceiling' | 'chain' (it follows no run that it could follow) | 'unusable'
+//   tagOf(print)             the tag of a fingerprint, as keyNow gives it. lib/key-owners.js countTag() gives the one of a key that is in memory
+//   SpendError               .code: 'off' | 'stopped' | 'tried' | 'cap' | 'ceiling' | 'chain' (it follows no run that it could follow) | 'unusable' |
+//                            'key' (the note of the keys names another key than the one the owner said yes with)
 //
 // Every figure is OUR ESTIMATE (tokens x list price). The bill is in Console, and so is the only limit that Anthropic enforces: the
 // spend limit of the workspace the key belongs to. This file stops mistakes, not a program of this account that sets out to change it.
@@ -63,6 +67,11 @@
 // what earlier keys spent stays in the record (allUsd, the runs) but no longer counts. The same key deleted and added again is told apart by
 // its tag, so its count goes on where it was. Neither the date, a restart nor a setting gives room: only a higher limit or another key.
 // Where the project has no key, or the note of it cannot be read, everything counts, as before keys were told apart.
+// The note of the keys is no boundary: a program of this account can change it. So the tag that a run counts with is not read from it but worked
+// out from the key itself when the owner says yes (lib/credit-service.js), and a note that names another key ends that yes. Deleting the note
+// makes a new salt, and so a new tag for the same key: a fresh count, but only after a new yes, which names the amount.
+// At most KEPT_KEYS keys keep a sum of their folded runs: one that comes back after more than that many others starts with what is still in
+// the list of runs alone.
 // A run from before runs had a tag counts for the current key when it began after that key was added (keyNow().since); the sums of months
 // from before then count for no key.
 // A record from 1.6.0, where the number was meant for a month, is read as it is, with the same number as a total.
@@ -282,11 +291,14 @@ const isNext = (runs, { task, kind, round }) => {
   return kind === 'review' ? kindOf(last) !== 'review' && round === at : kindOf(last) === 'review' && last.verdict === 'changes' && round === at + 1 && round <= MAX_FIXES;
 };
 const withTask = (tried, task) => (tried.includes(task) ? tried : [...tried, task]);
-const reserve = (root, { id, task, model, reserveUsd, agreedUsd, capUsd = 0, ceilingUsd = Infinity, kind = 'build', round = 0, of = '', taskUsd = 0 }, env = process.env, now = Date.now()) => {
+const sameTag = (a, b) => (a?.tag ?? null) === (b?.tag ?? null);
+const reserve = (root, { id, task, model, reserveUsd, agreedUsd, key: agreedKey, capUsd = 0, ceilingUsd = Infinity, kind = 'build', round = 0, of = '', taskUsd = 0 }, env = process.env, now = Date.now()) => {
   if (!isAmount(reserveUsd) || reserveUsd === 0 || !isAmount(agreedUsd)) throw new TypeError('a reservation needs an amount');
   if (!KINDS.includes(kind) || (kind !== 'build' && !of)) throw new TypeError('a reservation needs its kind');
   if (typeof task !== 'string' || !task || task.length > MAX_TASK_ID) throw new TypeError('a reservation needs a task');
-  change(root, env, now, (record, key) => {
+  change(root, env, now, (record, keyHere) => {
+    if (agreedKey !== undefined && !sameTag(agreedKey, keyHere)) throw new SpendError('key');
+    const key = agreedKey === undefined ? keyHere : agreedKey;
     if (!record.enabled) throw new SpendError('off');
     if (record.stopped) throw new SpendError('stopped');
     const before = of ? record.runs.filter((run) => run.id === of || run.of === of) : [];
@@ -336,4 +348,4 @@ const settleLost = (root, env = process.env, now = Date.now(), isMine = () => fa
   change(root, env, now, (record) => ({ ...record, runs: record.runs.map((run) => (isLost(run) ? { ...run, spentUsd: run.reserveUsd, basis: 'lost', outcome: 'lost' } : run)) }));
 };
 
-module.exports = { keyNow, DEFAULTS, MAX_FIXES, MAX_AT_ONCE, isAtOnce, LIMITS, isLimit, STOP_REASONS, MAX_TASK_ID, SpendError, projectIdOf, realPath, creditFile, readCredit, changeCredit, reserve, settle, closeTask, note, settleLost, keepOwn };
+module.exports = { keyNow, tagOf, DEFAULTS, MAX_FIXES, MAX_AT_ONCE, isAtOnce, LIMITS, isLimit, STOP_REASONS, MAX_TASK_ID, SpendError, projectIdOf, realPath, creditFile, readCredit, changeCredit, reserve, settle, closeTask, note, settleLost, keepOwn };

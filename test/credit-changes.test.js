@@ -14,7 +14,7 @@ const { KEY, homeEnv, newService } = require('./support/credit-work');
 const text = (type, target, choice = null, note = '') => creditChangeText({ type, target, choice, note });
 
 test('each change in words; a value that is none of ours gives none', () => {
-  assert.match(text('set_credit', 'on', '40', '31.5'), /^the owner said yes: work on Console credit is on, up to \$40 in all, \$31\.5 left; look at next and the credit now, and start what fits$/);
+  assert.match(text('set_credit', 'on', '40', '31.5'), /^the owner said yes: work on Console credit is on, up to \$40 for this key, \$31\.5 left; look at next and the credit now, and start what fits$/);
   assert.match(text('set_credit_limit', '40', '20', '31.5'), /went from \$20 to \$40, \$31\.5 left; look at next .*also what waited because the money left did not cover it$/);
   assert.equal(text('set_credit_limit', '20', '40', '3'), 'the spending limit of Console credit went from $40 to $20, $3 left');
   assert.equal(text('set_credit_share', '7'), 'with shared work, 7 of 10 tasks go to Console credit');

@@ -18,6 +18,8 @@
 //     giveBack(token)     it was not saved after all
 //     takeTyped(key)      since. For a key that no store keeps
 //     free(since)         this project uses no key, or not that one any more
+//     countTag(key)       the tag that the limit counts this key's runs with (lib/credit-spend.js tagOf), worked out from the key and the salt.
+//                         Unlike the print in the file, a program that does not have the key cannot choose it
 //
 // A project whose folder is gone holds no key: its note and its item go when another project has saved that key. If the folder comes back (a disk
 // that was not connected), that project has no key any more and has to add one, so still no two share it.
@@ -26,7 +28,7 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
-const { projectIdOf, realPath } = require('./credit-spend');
+const { projectIdOf, realPath, tagOf } = require('./credit-spend');
 const { cutTo } = require('./plain-name');
 const { withFileLock } = require('./file-lock');
 const { pidAlive } = require('./pid-alive');
@@ -142,6 +144,7 @@ const createKeyOwner = ({ root, name = '', env = process.env }) => {
       put(record, { held: { print, since, mode: 'typed' } });
       return since;
     }),
+    countTag: (key) => tagOf(printOf(load(file()), key)),
     free: (since) => {
       const entry = load(file()).projects[id];
       if (!entry) return; // nothing is written for a project that never had a key

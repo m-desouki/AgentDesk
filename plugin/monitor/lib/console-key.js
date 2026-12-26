@@ -12,6 +12,7 @@
 //                             leaves nothing, and the older key stays
 //     takeTyped(key)          for 'typed': the key is this project's now, though no store keeps it. Returns since when
 //     isCurrent(since)        does this project still use the key it had since then, saved or typed
+//     countTag(key)           the tag the limit counts this key with (lib/key-owners.js countTag), or null where the note cannot be read
 //     isGone()                this project has no key any more, for certain: it was deleted, or was not there when it was to be read.
 //                             false where that cannot be told: a record that is broken, a store that is locked or does not answer
 //     check()                 throws 'key-record' when nobody can tell which project uses which key
@@ -120,6 +121,7 @@ const createConsoleKey = ({ root = '', name = '', language = 'en', env = process
   };
   const isCurrent = async (since) => { const [now, held] = [await mode(), heldNow()]; return Boolean(held) && held.mode === now && held.since === since; };
   const takeTyped = async (key) => owner().takeTyped(key);
+  const countTag = (key) => { try { return project ? project.countTag(key) : null; } catch { return null; } };
 
   const itemOf = (account) => ['-a', account, '-s', SERVICE];
   const secretOf = (account) => ['service', SERVICE, 'account', account];
@@ -243,7 +245,7 @@ const createConsoleKey = ({ root = '', name = '', language = 'en', env = process
     return key;
   };
 
-  return { mode, status, check, isGone, isCurrent, takeTyped, addFromDialog, save, remove, hasWindow, confirm, readAfterYes };
+  return { mode, status, check, isGone, isCurrent, takeTyped, countTag, addFromDialog, save, remove, hasWindow, confirm, readAfterYes };
 };
 
 module.exports = { createConsoleKey, keyProblem, KeyError, SERVICE };

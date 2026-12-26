@@ -6,7 +6,8 @@ const fs = require('fs');
 const path = require('path');
 const { tmpDir } = require('./helpers');
 const { makeTools } = require('./support/credit-tools');
-const { homeEnv, macKey } = require('./support/credit-work');
+const { homeEnv, macKey, newService } = require('./support/credit-work');
+const { waitFor } = require('./helpers');
 const spend = require('../plugin/monitor/lib/credit-spend');
 const { createKeyOwner } = require('../plugin/monitor/lib/key-owners');
 
@@ -128,4 +129,62 @@ test('no part of a key is in the record, the note of the keys, the state or any 
   const prints = Object.values(owners.projects).map((entry) => entry.held.print);
   const record = fs.readFileSync(spend.creditFile(root, env), 'utf8');
   for (const print of prints) assert.equal(record.includes(print.slice(0, 32)), false, 'the fingerprint is in the record');
+});
+
+const ownersOf = (root, env) => path.join(path.dirname(spend.creditFile(root, env)), 'key-owners.json');
+const editPrint = (root, env, print) => {
+  const file = ownersOf(root, env);
+  const owners = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const entry = owners.projects[spend.projectIdOf(root)];
+  const before = entry.held.print;
+  entry.held.print = print; // since, mode and slot stay: the key still looks like the one of the yes
+  fs.writeFileSync(file, JSON.stringify(owners), { mode: 0o600 });
+  return before;
+};
+
+test('another program that edits only the fingerprint in the note of the keys ends the yes and does not start the count again', { skip: SKIP }, async (t) => {
+  const made = newService(t, { tasks: ['TASK-1', 'TASK-2'] });
+  const { project: { root }, env, consoleKey, call, service, started } = made;
+  await consoleKey.save(KEY_A); // first: without a key the service turns the work off
+  spend.changeCredit(root, { enabled: true, capUsd: 45 }, env); // on, but without a yes nothing starts
+  spent(root, env, '1', 44); // this key used up its limit: no run fits in what is left
+  assert.equal((await call('setting', { enabled: true })).code, 200);
+  assert.equal((await service.state()).isReady, true);
+  const right = editPrint(root, env, 'ab'.repeat(32));
+  assert.equal(sums(root, env).spentUsd, 0, 'what the note says now would be a fresh count');
+  await waitFor(async () => !(await service.state()).isReady, { what: 'the yes to end' });
+  await new Promise((resolve) => { setTimeout(resolve, 300); });
+  assert.deepEqual(started(), [], 'nothing started on the count of another key');
+  assert.equal(spend.readCredit(root, env).runs.length, 1);
+  // a new yes is not given either while the note names another key than the one that is read
+  const again = await call('setting', { enabled: true });
+  assert.deepEqual([again.code, again.error], [409, 'key-record']);
+  assert.equal((await service.state()).isReady, false);
+  // and the tag of the key is worked out from the key, so a run reserved with the yes counts what that key spent
+  const tag = createKeyOwner({ root, env }).countTag(KEY_A);
+  assert.throws(() => spend.reserve(root, { ...take('2', 1.38), key: { tag, since: new Date().toISOString() } }, env), { code: 'key' });
+  editPrint(root, env, right);
+  assert.equal(spend.keyNow(root, env).tag, tag);
+  assert.equal(sums(root, env).spentUsd, 44, 'the right note: the count is where it was');
+  assert.throws(() => spend.reserve(root, { ...take('2', 1.38), key: spend.keyNow(root, env) }, env), { code: 'cap' });
+});
+
+test('a run is tagged with the key of the yes: another key saved just before the reservation refuses it rather than count it elsewhere', { skip: SKIP }, async () => {
+  const env = homeEnv(); const root = tmpDir(); const tools = makeTools(tmpDir()); const key = macKey(tools, env, root);
+  spend.changeCredit(root, { enabled: true, capUsd: 45 }, env);
+  await key.save(KEY_A);
+  const ofYes = spend.keyNow(root, env);
+  assert.equal(key.countTag(KEY_A), ofYes.tag, 'the tag of the key in memory is the one the note gives');
+  assert.notEqual(key.countTag(KEY_B), ofYes.tag);
+  spent(root, env, '1', 40);
+  await key.save(KEY_B); // between the look at the key and the reservation
+  assert.throws(() => spend.reserve(root, { ...take('2', 1.38), key: ofYes }, env), { code: 'key' });
+  assert.equal(spend.readCredit(root, env).runs.length, 1, 'nothing was reserved');
+  spend.reserve(root, { ...take('2', 1.38), key: spend.keyNow(root, env) }, env);
+  assert.equal(spend.readCredit(root, env).runs.at(-1).key, key.countTag(KEY_B));
+  // without a key nothing is told apart: a yes without a tag reserves only while the note names none
+  await key.remove();
+  assert.equal(spend.keyNow(root, env), null);
+  spend.reserve(root, { ...take('3', 1.38), key: null }, env);
+  assert.equal(spend.readCredit(root, env).runs.at(-1).key, undefined);
 });
