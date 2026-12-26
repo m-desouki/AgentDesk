@@ -69,17 +69,6 @@ const besideQuestion = (ask, question) => {
   return otherMatter(ask, others);
 };
 
-// An ask that stands beside a question and names a matter of its own, which a card about the question cannot show: "… and I also
-// need your decision on the library", or a decision waited for before something is deleted. Only these two plain shapes: anything
-// less clear stays with the rules of lib/question-cards.js. Returns the words that name the matter, '' when there is none.
-const asideMatterOf = (message, ask) => {
-  const line = String(message).split('\n').find((candidate) => candidate.includes(ask.text));
-  const others = line ? questionSentencesOf(line.replace(ask.text, ' ')) : '';
-  if (!others) return '';
-  const own = fold(ask.text);
-  const matter = (ADDED_MATTER.exec(own) || [])[1] || (!CLEARS.test(fold(others)) && (BEFORE_A_LOSS.exec(own) || [])[1]) || '';
-  return matter && !sharesWord(matter, others) ? matter : '';
-};
 const thingCount = (questions, step, asks) => {
   const lines = [...questions, step].filter(Boolean).map(bare);
   const apart = asks.map(bare).filter((ask) => lines.some((line) => besideQuestion(ask, line)));
@@ -92,4 +81,21 @@ const asksText = (asks) => `Your message leaves something with the owner that no
 // Where a cap on open tasks is set, a task is made through the plugin (hooks/guard-task.js refuses the other way).
 const laterText = (line, capped) => `Your message leaves work for later ("${quotable(line)}") but names no task. What stays only in the chat is forgotten: record it now (${capped ? cliCommand('task new "title" -d "description"') : 'backlog task create'}, or backlog draft create for an idea), or find the task that already holds it, then end the turn and name its id. If nothing is left to do, just end the turn, with nothing added to the message.`;
 
-module.exports = { questionLineOf, turnFacts, askedText, thingCount, asideMatterOf, questionText, stepText, asksText, laterText };
+// Whether an ask beside a question names a matter of its own that no card shows: its words are in neither the question nor any
+// card. A decision waited for before a removal is one only when neither the question nor any card names a removal at all.
+// null: not one of these two shapes, so the rules of lib/question-cards.js decide.
+const hiddenMatter = (message, ask, cards) => {
+  const line = String(message).split('\n').find((candidate) => candidate.includes(ask.text));
+  const others = line ? questionSentencesOf(line.replace(ask.text, ' ')) : '';
+  if (!others) return null;
+  const own = fold(ask.text);
+  const added = (ADDED_MATTER.exec(own) || [])[1];
+  const loss = (BEFORE_A_LOSS.exec(own) || [])[1];
+  const matter = added || loss;
+  if (!matter) return null;
+  const texts = cards.map((card) => `${card.title}\n${card.text}`);
+  if (!added && [others, ...texts].some((text) => CLEARS.test(fold(text)))) return null;
+  return [others, ...texts].every((text) => !sharesWord(matter, text));
+};
+
+module.exports = { questionLineOf, turnFacts, askedText, thingCount, questionText, stepText, asksText, laterText, hiddenMatter };

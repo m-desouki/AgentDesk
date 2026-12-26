@@ -246,9 +246,15 @@ const PURPOSE_CLAUSE = /(?:^|\s)(?:so|before|after|until|once|when|عشان|عل
 // no subject after it ("your approval", not "your approval on X") is the same thing.
 const BARE_APPROVAL = /(?:موافقتك|your (?:approval|ok))[\s.!]*$/u;
 const BARE_GO_AHEAD = /^\s*(?:(?:تحب )?(?:ا|ن)(?:بدا|كمل|نفذ|مشي)(?: في)?(?: (?:ال)?(?:تنفيذ|شغل)| فيه| فيها)?|(?:shall|should) (?:i|we) (?:start|begin|proceed|continue|go ahead)(?: implementing| the implementation| with (?:it|the implementation))?)\s*[?\u061F]\s*$/u;
-const NO_MATTER_NAMED = '(?!(?:ال)?(?:كارت|بطاقه|مونيتور|لوحه|موضوع|امر|نقطه|تفاصيل|ده|دا|دي|كده)(?!\\p{L})|(?:the )?(?:card|monitor|this|that|it)\\b)';
-const ADDED_MATTER = new RegExp(`^[\\s*_-]*(?:و|كمان |برضه |برضو |ايضا |and |also )[^.]*?(?:رايك|قرارك|اختيارك|موافقتك|your (?:decision|opinion|approval|choice)) (?:في|بخصوص|on|about) ${NO_MATTER_NAMED}([^.?\\u061F]+)`, 'u');
-const BEFORE_A_LOSS = /(?:قبل(?: ما)?|before(?: i)?) (?:امسح|احذف|delet(?:e|ing)|drop(?:ping)?|wip(?:e|ing)|eras(?:e|ing)) ([^.?\u061F]+)/u;
-const CLEARS = /مسح|حذف|شيل|نضف|تنضيف|delet|remov|clean|clear|drop|wip|eras|purg/u;
 
-module.exports = { BARE_APPROVAL, BARE_GO_AHEAD, ADDED_MATTER, BEFORE_A_LOSS, CLEARS, PURPOSE_CLAUSE, STOP_WORDS, ASKING_WORDS, NOUN_VERBS, NEWS_VERBS, REFLEXIVE_ORDERS, NEW_SUBJECT, DUE_TO, LATER, DENIED, CLAUSE_MARK, PART_MARK, LEFT_FOR_LATER, ASKS_THE_OWNER, WAITS_FOR_ANSWER, ANSWERED_AT_ONCE, CHOICE_TITLE, TELLS_OF_THE_PAST, NARRATED, EXPLAINED, WAITS, OWED_HEAD, OFFERS, COORDINATOR_WAITS, RECEIVED, IN_DOUBT, ASKED_ON, ANSWER_WORDS, WAITS_ON_YOU, HOW_TO_VERBS, TYPE_PHRASE, STEP_VERBS, LEAD_IN_WORDS, LEAD_IN_PHRASES, CONDITION_WORDS, SUGGESTION_WORDS, OWN_ACTION_WORDS, FIRST_PERSON_WORDS, SKIP_PHRASES, STATUS_WORDS, STATUS_SECOND_WORDS, NARRATION_CUES, RAW_NARRATION_CUE, DETERMINERS, SHELL_TAGS, NO_STEP_MARKER, WAY_BACK, NONE_WAITS, SIGN_OFF };
+// A second ask beside a question that names a matter of its own (lib/turn-analysis.js), kept narrow on purpose: a false hold costs
+// more than a miss. The matter is two words, "the colour of the button", and ends the sentence: one word ("the timing", "the
+// rest") or a pointing phrase is too often about the question itself.
+const NOT_A_MATTER = '(?!(?:نفس|كل|باقي|بقيه|اقرب|اول|اخر|احد|اي|معظم|اغلب|موضوع|امر|نقطه|تفاصيل|حكايه|مساله|كارت|بطاقه) )';
+const TWO_WORDS = `${NOT_A_MATTER}((?!ال)\\p{L}{2,} ال(?!موضوع|امر|نقطه|كارت|بطاقه|جاي)\\p{L}{2,})[\\s.!]*$`;
+const ADDED_MATTER = new RegExp(`^[\\s*_-]*(?:و|كمان |برضه |برضو )[^.]{0,30}?(?:رايك|قرارك|اختيارك) في ${TWO_WORDS}`, 'u');
+// "… your decision before I delete the database": the decision stands right before the removal.
+const BEFORE_A_LOSS = new RegExp(`(?:رايك|قرارك|موافقتك|ردك) قبل ما (?:امسح|احذف|اشيل) ${TWO_WORDS}`, 'u');
+const CLEARS = /مسح|حذف|شيل|نضف|نظف|تنضيف|تنظيف|ازاله|delet|remov|clean|clear|drop|wip|eras|purg/u;
+
+module.exports = { ADDED_MATTER, BEFORE_A_LOSS, CLEARS, BARE_APPROVAL, BARE_GO_AHEAD, PURPOSE_CLAUSE, STOP_WORDS, ASKING_WORDS, NOUN_VERBS, NEWS_VERBS, REFLEXIVE_ORDERS, NEW_SUBJECT, DUE_TO, LATER, DENIED, CLAUSE_MARK, PART_MARK, LEFT_FOR_LATER, ASKS_THE_OWNER, WAITS_FOR_ANSWER, ANSWERED_AT_ONCE, CHOICE_TITLE, TELLS_OF_THE_PAST, NARRATED, EXPLAINED, WAITS, OWED_HEAD, OFFERS, COORDINATOR_WAITS, RECEIVED, IN_DOUBT, ASKED_ON, ANSWER_WORDS, WAITS_ON_YOU, HOW_TO_VERBS, TYPE_PHRASE, STEP_VERBS, LEAD_IN_WORDS, LEAD_IN_PHRASES, CONDITION_WORDS, SUGGESTION_WORDS, OWN_ACTION_WORDS, FIRST_PERSON_WORDS, SKIP_PHRASES, STATUS_WORDS, STATUS_SECOND_WORDS, NARRATION_CUES, RAW_NARRATION_CUE, DETERMINERS, SHELL_TAGS, NO_STEP_MARKER, WAY_BACK, NONE_WAITS, SIGN_OFF };
