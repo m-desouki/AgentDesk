@@ -674,7 +674,9 @@ const closeFinishedClicks = (tasks) => {
     const statuses = new Map([...tasks.values()].map((t) => [String(t.id).toUpperCase(), t.status]));
     for (const { request, taskIds } of finishedClicks({ backlogDir: BACKLOG_DIR, clicks: [...latestClicks('decide').values()], statuses })) {
       const message = i18n.translate(config.language, 'server.request.tasksDone', { ids: taskIds.join(', ') });
-      closeRequest(REQUESTS_FILE, { id: request.id, status: 'done', message, by: 'monitor' });
+      // one by one: a click the coordinator closed meanwhile (rejected) is refused, and the others still close
+      try { closeRequest(REQUESTS_FILE, { id: request.id, status: 'done', message, by: 'monitor' }); }
+      catch (e) { console.error('could not close a finished click', request.target, e && e.message); }
     }
   } catch (e) { console.error('could not close a finished click', e && e.message); }
 };

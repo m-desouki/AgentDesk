@@ -1,8 +1,7 @@
 // The owner's picked "accepted" click on a decision whose resulting tasks are all Done is finished work: the monitor closes it
-// (TASK-274), so it does not sit as picked for days. Only on proof, never on likeness of words. A resulting task is one that
-//   - was made after the click and names the decision's id in its title, description, labels or references, or
-//   - is named by id in the decision's title, "Decision" or "Consequences", and was made or changed after the click.
-// There has to be at least one, and every task linked to the decision in either direction (with its sub-tasks) has to be Done.
+// (TASK-274), so it does not sit as picked for days. Only on proof. A resulting task is one made after the click that was marked as
+// such: the label "decision-N", or a line "Decision: decision-N" of its own in the description. There has to be at least one, and all of
+// them Done. Any other mention, either way, proves nothing, and keeps the click open while that task is not Done.
 const fs = require('fs');
 const path = require('path');
 const { parseFrontmatter, fieldOf } = require('./frontmatter');
@@ -37,6 +36,7 @@ const readTask = (dir, name) => {
     const task = {
       id: fieldOf(front, 'id').toUpperCase(), status: fieldOf(front, 'status'), created: timeOf(fieldOf(front, 'created_date')), updated: timeOf(fieldOf(front, 'updated_date')),
       said: [fieldOf(front, 'title'), sectionOf(text, 'Description'), ...lists].join('\n'), text,
+      labels: [front.labels].flat().filter(Boolean).map((label) => String(label).toLowerCase()), description: sectionOf(text, 'Description'),
     };
     cache.set(file, { stamp, task });
     return task;
@@ -56,9 +56,12 @@ const allTasks = (backlogDir, statuses) => {
     }
   }
   // a task only a branch has is known by its status alone: enough to keep its parent's click open
-  for (const [id, status] of statuses) tasks.set(id, { said: '', text: '', created: NaN, updated: NaN, ...tasks.get(id), id, status });
+  for (const [id, status] of statuses) tasks.set(id, { said: '', text: '', labels: [], description: '', created: NaN, ...tasks.get(id), id, status });
   return tasks;
 };
+
+const isMarked = (task, id) => task.labels.includes(id.toLowerCase())
+  || new RegExp(`^[ \\t]*Decision:[ \\t]*${id.replace(/[^\w-]/g, '')}[ \\t]*$`, 'im').test(task.description);
 
 // The ids of the tasks that finished what the click asked for, or [] when that is not proven.
 const resultsOf = ({ click, decisionText, tasks }) => {
@@ -66,13 +69,13 @@ const resultsOf = ({ click, decisionText, tasks }) => {
   if (Number.isNaN(clickedAt)) return [];
   const named = new Set(taskIdsIn([fieldOf(parseFrontmatter(decisionText), 'title'), sectionOf(decisionText, 'Decision'), sectionOf(decisionText, 'Consequences')].join('\n')));
   const all = [...tasks.values()];
-  const made = all.filter((task) => task.created >= clickedAt && names(task.said, click.target)).map((task) => task.id);
-  const proof = new Set([...made, ...[...named].filter((id) => { const task = tasks.get(id); return task && (task.created >= clickedAt || task.updated >= clickedAt); })]);
-  if (!proof.size) return [];
-  const linked = new Set([...named, ...all.filter((task) => names(task.said, click.target) || (task.created >= clickedAt && names(task.text, click.target))).map((task) => task.id)]);
+  const proof = all.filter((task) => task.created >= clickedAt && isMarked(task, click.target)).map((task) => task.id);
+  if (!proof.length) return [];
+  const mentions = (task) => names(task.said, click.target) || (task.created >= clickedAt && names(task.text, click.target));
+  const linked = new Set([...proof, ...named, ...all.filter(mentions).map((task) => task.id)]);
   for (const id of tasks.keys()) if ([...linked].some((parent) => id.startsWith(`${parent}.`))) linked.add(id);
   if ([...linked].some((id) => tasks.get(id)?.status !== 'Done')) return [];
-  return [...proof].sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
+  return proof.sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
 };
 
 // clicks: the newest "decide" request of each decision. Returns [{ request, taskIds }] for the ones to close.

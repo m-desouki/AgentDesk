@@ -10,22 +10,18 @@ const CLICKED = '2026-01-02T10:00:30.000Z';
 const AFTER = '2026-01-02T10:05:00Z';
 const BEFORE = '2026-01-01T09:00:00Z';
 const decision = ({ status = "'accepted: Go'", decided = '', consequences = '', context = '' } = {}) => `---\nid: decision-15\ntitle: Start?\ndate: '2026-01-01T10:00:00Z'\nstatus: ${status}\n---\n## Context\n\n${context}\n\n## Decision\n\n${decided}\n\n## Consequences\n\n${consequences}\n`;
-const task = (id, { status = 'Done', created = AFTER, updated = created, title = 'T', description = '', notes = '' } = {}) => `---\nid: ${id}\ntitle: '${title}'\nstatus: ${status}\ncreated_date: '${created}'\nupdated_date: '${updated}'\n---\n\n## Description\n\n<!-- SECTION:DESCRIPTION:BEGIN -->\n${description}\n<!-- SECTION:DESCRIPTION:END -->\n\n## Implementation Notes\n\n${notes}\n`;
+const task = (id, { status = 'Done', created = AFTER, updated = created, title = 'T', description = '', notes = '', label = '' } = {}) => `---\nid: ${id}\ntitle: '${title}'\nstatus: ${status}\n${label ? `labels:\n  - ${label}\n` : ''}created_date: '${created}'\nupdated_date: '${updated}'\n---\n\n## Description\n\n<!-- SECTION:DESCRIPTION:BEGIN -->\n${description}\n<!-- SECTION:DESCRIPTION:END -->\n\n## Implementation Notes\n\n${notes}\n`;
 const request = (more = {}) => ({ id: 'aaaaaaaaaaaaaaaa', type: 'decide', target: 'decision-15', choice: 'accepted', note: 'Go', decisionDate: '2026-01-01T10:00:00Z', createdAt: CLICKED, status: 'picked', ...more });
 const files = (tasks, decisionText = decision()) => Object.fromEntries([['backlog/decisions/decision-15 - Start.md', decisionText], ...tasks.map((text, i) => [`backlog/tasks/task-${i} - t.md`, text])]);
 const closed = (tasks, { decisionText, click = request(), statuses = new Map(), extra = {} } = {}) => {
   const project = makeProject({ files: { ...files(tasks, decisionText), ...extra } });
   return finishedClicks({ backlogDir: path.join(project.root, 'backlog'), clicks: [click], statuses }).flatMap((each) => each.taskIds);
 };
-const OWN = { description: 'Phase 0 (owner approved decision-15).' };
+const OWN = { label: 'decision-15' };
+const LINE = { description: 'Phase 0.\nDecision: decision-15' };
 
-test('closes: tasks made after the click name the decision and are all Done', () => {
-  assert.deepEqual(closed([task('TASK-10', OWN), task('TASK-2', { title: 'decision-15: part two' })]), ['TASK-2', 'TASK-10']);
-});
-
-test('closes: the decision names its tasks, finished after the click', () => {
-  const made = task('TASK-7', { created: BEFORE, updated: AFTER });
-  assert.deepEqual(closed([made], { decisionText: decision({ consequences: 'TASK-7 is built.' }) }), ['TASK-7']);
+test('closes: tasks made after the click, labelled with the decision or saying it on their own line, all Done', () => {
+  assert.deepEqual(closed([task('TASK-10', OWN), task('TASK-2', LINE)]), ['TASK-2', 'TASK-10']);
 });
 
 test('closes: a finished task moved to completed/ counts', () => {
@@ -34,12 +30,21 @@ test('closes: a finished task moved to completed/ counts', () => {
 
 test('stays open: one linked task or sub-task is not Done', () => {
   const open = { status: 'In Progress' };
-  assert.deepEqual(closed([task('TASK-10', OWN), task('TASK-11', { ...OWN, ...open })]), []);
+  assert.deepEqual(closed([task('TASK-10', OWN), task('TASK-11', { ...LINE, ...open })]), []);
   assert.deepEqual(closed([task('TASK-10', OWN), task('TASK-10.1', open)]), []);
   assert.deepEqual(closed([task('TASK-10', OWN), task('TASK-11', { ...open, notes: 'left from decision-15' })]), [], 'named in the notes of a new task');
   assert.deepEqual(closed([task('TASK-10', OWN), task('TASK-3', { ...open, created: BEFORE, description: 'waits for decision-15' })]), []);
   assert.deepEqual(closed([task('TASK-10', OWN)], { decisionText: decision({ decided: 'also TASK-99' }) }), [], 'a named task that is not there');
   assert.deepEqual(closed([task('TASK-10', OWN)], { statuses: new Map([['TASK-10', 'In Progress']]) }), [], 'a branch says otherwise');
+});
+
+test('stays open: a mention or a named id proves nothing', () => {
+  assert.deepEqual(closed([task('TASK-358', { title: 'build what decision-15 asked' })]), [], 'only the title names it');
+  assert.deepEqual(closed([task('TASK-486', { description: 'Bug: seen while doing decision-15.' })]), [], 'a bug report citing it in passing');
+  assert.deepEqual(closed([task('TASK-91', { description: 'Study for decision-15.' })], { decisionText: decision({ decided: 'See TASK-91.' }) }), [], 'a study the decision names');
+  assert.deepEqual(closed([task('TASK-7', { created: BEFORE, updated: AFTER })], { decisionText: decision({ consequences: 'TASK-7 is built.' }) }), []);
+  assert.deepEqual(closed([task('TASK-10', { description: 'the line "Decision: decision-15" goes here' })]), [], 'not a line of its own');
+  assert.deepEqual(closed([task('TASK-10', { label: 'decision-156' })]), [], 'another label');
 });
 
 test('stays open: no link, or a link only by words or by a guess', () => {
