@@ -2163,6 +2163,13 @@ const taskDocOf = (text) => {
     lists: { acceptanceCriteria: parseChecklist(between(body, '<!-- AC:BEGIN -->', '<!-- AC:END -->')), definitionOfDone: parseDod(body) },
   };
 };
+// The tasks merges are claimed against (claimMerges), as the task list has them: the last state's rows, with this task as it reads now.
+const tasksForClaims = (id, created, meta) => {
+  const self = { ...meta, id, ...(created ? { created_date: created } : {}), ...taskRefsOf('', meta) };
+  const listed = (snapshot?.state?.tasks || []).filter((t) => String(t.id).toUpperCase() !== String(id).toUpperCase());
+  const row = (snapshot?.state?.tasks || []).find((t) => String(t.id).toUpperCase() === String(id).toUpperCase());
+  return [...listed, row ? { ...row, ...self, refCommit: self.refCommit || row.refCommit || '' } : self];
+};
 // Same rule as the task list (readTasks): main's file with what the worktrees' branches changed in it; the archive last.
 const readTaskDetails = async (id) => {
   await branchRefs();
@@ -2195,7 +2202,7 @@ const readTaskDetails = async (id) => {
       ...['passed', 'failed', 'skipped', 'total'].reduce((o, k) => (typeof check[k] === 'number' ? { ...o, [k]: check[k] } : o), {}),
       log: typeof check.log === 'string' && path.resolve(check.log).startsWith(STATE_DIR + path.sep) ? check.log : '',
     },
-    merged: meta.status === 'Done' ? isMerged(id, claimMerges(await mainMerges(), [])) : false,
+    merged: meta.status === 'Done' ? isMerged(id, claimMerges(await mainMerges(), tasksForClaims(id, created, meta))) : false,
   };
 };
 

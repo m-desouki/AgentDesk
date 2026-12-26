@@ -25,7 +25,7 @@ const repo = () => {
   commit('readme');
   return { dir, git, commit, run };
 };
-const read = (r, extra = {}) => createShipped({ run: r.run, ...extra }).read();
+const read = (r, extra = {}) => createShipped({ run: r.run, waitMs: 60000, ...extra }).read();
 
 test('a release made as one squashed commit on a straight main: the branches it joined are in main', async () => {
   const r = repo();
@@ -93,15 +93,19 @@ test('an empty branch proves nothing, though its tip is a commit of main', async
   assert.equal(shipped.tasks.has('TASK-11'), false, 'an empty branch is no branch of the task');
 });
 
-test('an empty branch cut from an unreleased branch is never out of main', async () => {
+test('a branch put on work that is not in main proves nothing, and is never out of main', async () => {
   const r = repo();
   r.git('checkout', '-q', '-b', 'next');
   r.commit('unreleased');
   r.git('branch', 'credit/task-15-ab12cd34');
+  r.git('checkout', '-q', '--detach');
+  r.commit('detached work');
+  r.git('branch', 'task-21');
   r.git('checkout', '-q', 'main');
   const shipped = await read(r);
-  assert.equal(shipped.branches.get('credit/task-15-ab12cd34'), 'empty');
-  assert.equal(shipped.tasks.has('TASK-15'), false);
+  assert.equal(shipped.branches.get('credit/task-15-ab12cd34'), '');
+  assert.equal(shipped.tasks.get('TASK-15'), '', 'not "merged", as a task without a branch would read');
+  assert.equal(shipped.tasks.get('TASK-21'), '');
 });
 
 test('a task taken up again: a newer unmerged branch of its own wins over the merged one', async () => {
@@ -200,7 +204,10 @@ test('kept until a branch or tag moves; a failing or slow git keeps the old answ
     return r.run(args);
   };
   const shipped = createShipped({ run, waitMs: 100 });
-  const first = await shipped.read();
+  const settled = async (done) => { for (let i = 0; i < 200 && !done(); i++) await new Promise((resolve) => setTimeout(resolve, 50)); };
+  await shipped.read();
+  await settled(() => shipped.last().key); // a loaded machine can take longer than waitMs for the first answer
+  const first = shipped.last();
   assert.equal(first.tasks.get('TASK-7'), 'in');
   const asked = calls.length;
   assert.equal(await shipped.read(), first, 'nothing moved: the same answer');
@@ -212,7 +219,7 @@ test('kept until a branch or tag moves; a failing or slow git keeps the old answ
   assert.equal(await shipped.read(), first, 'git failed: the old answer');
   mode = 'slow';
   assert.equal(await shipped.read(), first, 'git is slow: the old answer at once');
-  await new Promise((resolve) => setTimeout(resolve, 2500));
+  await settled(() => shipped.last() !== first);
   assert.notEqual(shipped.last(), first, 'the slow answer lands later');
   assert.equal(shipped.last().tasks.get('TASK-7'), 'in');
 });
@@ -222,7 +229,7 @@ test('the server: a Done task shipped in a squashed release reads as merged, an 
   const { git, makeStartedProject, startScript, waitFor } = require('./helpers');
   const port = await new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port: p } = s.address(); s.close(() => resolve(p)); }); });
   const taskFile = (n) => `---\nid: TASK-${n}\ntitle: Task ${n}\nstatus: Done\nlabels: []\ncreated_date: '2026-11-01T00:00:00Z'\nupdated_date: '2026-11-01T00:00:00Z'\n---\n`;
-  const project = makeStartedProject({ withGit: true, config: { port }, files: { 'backlog/tasks/task-9 - A.md': taskFile(9), 'backlog/tasks/task-10 - B.md': taskFile(10), 'backlog/tasks/task-11 - C.md': taskFile(11) } });
+  const project = makeStartedProject({ withGit: true, config: { port }, files: { 'backlog/tasks/task-9 - A.md': taskFile(9), 'backlog/tasks/task-10 - B.md': taskFile(10), 'backlog/tasks/task-11 - C.md': taskFile(11), 'backlog/tasks/task-12 - D.md': taskFile(12).replace(/created_date: '[^']*'/, "created_date: '2099-01-01T00:00:00Z'") } });
   const work = (file) => { fs.writeFileSync(path.join(project.root, file), 'x\n'); git(project.root, 'add', '-A'); git(project.root, 'commit', '-q', '-m', file); };
   git(project.root, 'checkout', '-q', '-b', 'task-10');
   work('ten.txt');
@@ -234,6 +241,13 @@ test('the server: a Done task shipped in a squashed release reads as merged, an 
   work('eleven.txt');
   git(project.root, 'checkout', '-q', 'main');
   git(project.root, 'merge', '-q', '--no-ff', '-m', 'Merge TASK-11', 'other-name');
+  git(project.root, 'checkout', '-q', '-b', 'task-12');
+  work('twelve-old.txt');
+  git(project.root, 'checkout', '-q', 'main');
+  git(project.root, 'checkout', '-q', '-b', 'twelve-elsewhere');
+  work('twelve.txt');
+  git(project.root, 'checkout', '-q', 'main');
+  git(project.root, 'merge', '-q', '--no-ff', '-m', 'Merge TASK-12', 'twelve-elsewhere');
   git(project.root, 'checkout', '-q', '-b', 'next');
   git(project.root, 'checkout', '-q', '-b', 'task-9-words');
   work('nine.txt');
@@ -252,5 +266,8 @@ test('the server: a Done task shipped in a squashed release reads as merged, an 
   assert.equal(merged('TASK-9'), true, 'shipped in the squashed release');
   assert.equal(merged('TASK-10'), null, 'not proven and older than main: nothing is said, never "not merged"');
   assert.equal(merged('TASK-11'), true, 'its branch proves nothing, but a merge on main names it');
+  assert.equal(merged('TASK-12'), null, 'a merge older than the task holds nothing of it');
+  const details = await (await fetch(`${base}/api/item/TASK-12`)).json();
+  assert.equal((details.item || details).merged, null, 'the details say what the list says');
   assert.deepEqual(state.releases.map((r) => r.name), ['v1.0.0']);
 });

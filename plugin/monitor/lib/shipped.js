@@ -30,7 +30,7 @@ const refsOf = (out) => out.split('\n').filter(Boolean).map((line) => {
 // One word a task from what its branches say. branches: name -> 'in' | 'out' | '' | 'empty'; times: name -> the time (seconds) of
 // the work that says it (an 'in' branch's tip, an 'out' branch's newest own commit). 'out' wins when its work is newer than every
 // branch in main (the task was taken up again), else 'in' when one branch is in main, else ''. An empty branch (only put on its
-// tip) is no branch of the task: a task with nothing else is left out, as one without a branch.
+// tip, and that tip is in main) is no branch of the task: a task with nothing else is left out, as one without a branch.
 const tasksOf = (branches, times = new Map()) => {
   const byTask = new Map(); // id -> { inAt, outAt } (-1: none)
   for (const [name, state] of branches) {
@@ -105,10 +105,11 @@ const createShipped = ({ run, main = 'main', waitMs = 5000 }) => {
     for (const head of heads) {
       if (head.name === main || !taskIdOfBranch(head.name)) continue;
       const verdict = await verdictOf(head.name, head.sha);
+      const shippedTip = inMain.has(head.ref) || joined.has(head.ref);
       let state = '';
       if (verdict === 'put') {
-        state = 'empty';
-      } else if (inMain.has(head.ref) || joined.has(head.ref)) {
+        state = shippedTip ? 'empty' : ''; // put on work that is not in main (wip, a detached commit): nothing is proven
+      } else if (shippedTip) {
         const madeHere = verdict === 'made' || !mainLine.has(head.sha);
         if (madeHere) { state = 'in'; times.set(head.name, head.time); }
       } else if (head.time > newest) {
