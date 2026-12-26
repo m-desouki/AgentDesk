@@ -3,10 +3,10 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
-const { execFileSync, spawnSync } = require('child_process');
+const { spawnSync } = require('child_process');
 const { CLI_FILE, PLUGIN_DIR, git, makeProject, projectEnv, tmpDir } = require('./helpers');
 const { loadConfig } = require('../plugin/monitor/lib/config');
-const { mergeGuarded, protectedBranchesOf } = require('../plugin/monitor/lib/merge-guarded');
+const { guardLedgerOf, mergeGuarded, protectedBranchesOf } = require('../plugin/monitor/lib/merge-guarded');
 const { staleHookWarning } = require('../plugin/monitor/lib/guard-install');
 
 const guard = (project, ...args) => spawnSync(process.execPath, [CLI_FILE, 'guard', ...args], { cwd: project.root, encoding: 'utf8', env: projectEnv(project), timeout: 30000 });
@@ -25,9 +25,10 @@ const guarded = (config = {}) => {
 };
 const move = (project, branch, commit = project.commit) => spawnSync('git', ['update-ref', `refs/heads/${branch}`, commit], { cwd: project.root, encoding: 'utf8', env: projectEnv(project), timeout: 30000 });
 const tip = (project, branch) => git(project.root, 'rev-parse', branch);
+const guardLedger = (project) => path.join(project.root, '.git', 'agentdesk', 'gate-ledger.jsonl');
 const writeLedger = (project, ...lines) => {
-  fs.mkdirSync(project.stateDir, { recursive: true });
-  fs.writeFileSync(path.join(project.stateDir, 'gate-ledger.jsonl'), lines.map((line) => `${typeof line === 'string' ? line : JSON.stringify(line)}\n`).join(''));
+  fs.mkdirSync(path.dirname(guardLedger(project)), { recursive: true });
+  fs.writeFileSync(guardLedger(project), lines.map((line) => `${typeof line === 'string' ? line : JSON.stringify(line)}\n`).join(''));
 };
 const entry = (commit, result) => ({ commit, tree: 'a'.repeat(40), task: 'TASK-1', result, at: '2026-01-01T00:00:00.000Z' });
 const assertRefused = (project, why) => {
@@ -129,15 +130,16 @@ test('a commit that takes main out of protectedBranches cannot land on main: not
   assert.equal(move(other, 'main').status, 0);
 });
 
-test('a config that names another ledger does not let an ungated move pass, until guard install runs again', () => {
+test('a ledger in the state folder is never read, whatever stateDir says', () => {
   const project = guarded();
-  const elsewhere = path.join(project.root, 'other-state');
-  fs.mkdirSync(elsewhere);
-  fs.writeFileSync(path.join(elsewhere, 'gate-ledger.jsonl'), `${JSON.stringify(entry(project.commit, 'pass'))}\n`);
+  for (const dir of [project.stateDir, path.join(project.root, 'other-state')]) {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'gate-ledger.jsonl'), `${JSON.stringify(entry(project.commit, 'pass'))}\n`);
+  }
   const raw = JSON.parse(fs.readFileSync(project.configFile, 'utf8'));
   fs.writeFileSync(project.configFile, JSON.stringify({ ...raw, stateDir: 'other-state' }));
-  assertRefused(project, /the config now names the ledger .*other-state.*gate-ledger\.jsonl, but the hook was installed with .*run guard install again/);
-  assert.equal(guard(project, 'install').status, 0);
+  assertRefused(project, /agentdesk guard: refused: .*\.git\/agentdesk\/gate-ledger\.jsonl/);
+  writeLedger(project, entry(project.commit, 'pass'));
   const out = move(project, 'main');
   assert.equal(out.status, 0, out.stderr);
 });
@@ -166,93 +168,52 @@ test('the hook protects the same names merge does', () => {
   }
 });
 
-test('a project config may not set "root" or point "stateDir" outside, as in loadConfig; one named by AGENTDESK_CONFIG may', () => {
-  const outside = tmpDir();
-  fs.writeFileSync(path.join(outside, 'gate-ledger.jsonl'), '');
-  const cases = [
-    [{ root: outside }, /"root" is only allowed in a file named by AGENTDESK_CONFIG/],
-    [{ stateDir: outside }, /"stateDir" points outside the project root/],
-    [{ stateDir: 'link' }, /"stateDir" .* leads outside the project root through a symlink/],
-  ];
-  for (const [change, why] of cases) {
-    const project = guarded();
-    fs.symlinkSync(outside, path.join(project.root, 'link'));
-    const raw = JSON.parse(fs.readFileSync(project.configFile, 'utf8'));
-    fs.writeFileSync(project.configFile, JSON.stringify({ ...raw, ...change }));
-    fs.writeFileSync(path.join(outside, 'gate-ledger.jsonl'), `${JSON.stringify(entry(project.commit, 'pass'))}\n`);
-    assertRefused(project, why);
-    assert.throws(() => loadConfig({ cwd: project.root, env: {} }), why);
-  }
+// git writes the files of a commit before it moves the branch, and replaces the ignored ledger of the state folder with the copy the
+// commit holds; the guard reads the one in the git folder, which no commit can hold.
+test('a commit that brings a ledger with a pass line of its parent does not let the parent pass: not after git reset, not from a worktree', () => {
   const project = guarded();
-  const raw = JSON.parse(fs.readFileSync(project.configFile, 'utf8'));
-  fs.writeFileSync(project.configFile, JSON.stringify({ ...raw, stateDir: outside }));
-  fs.writeFileSync(path.join(outside, 'gate-ledger.jsonl'), `${JSON.stringify(entry(project.commit, 'pass'))}\n`);
-  const installed = spawnSync(process.execPath, [CLI_FILE, 'guard', 'install'], { cwd: project.root, encoding: 'utf8', env: { ...projectEnv(project), AGENTDESK_CONFIG: project.configFile }, timeout: 30000 });
-  assert.equal(installed.status, 0, installed.stderr);
-  const out = move(project, 'main');
-  assert.equal(out.status, 0, out.stderr);
-});
-
-test('a ledger that is a symlink is refused', () => {
-  const project = guarded();
-  writeLedger(project, entry(project.commit, 'pass'));
-  const ledger = path.join(project.stateDir, 'gate-ledger.jsonl');
-  fs.renameSync(ledger, `${ledger}.real`);
-  fs.symlinkSync(`${ledger}.real`, ledger);
-  assertRefused(project, /is a symlink in the place of a file/);
-});
-
-// git writes the files of a commit before it moves the branch, and replaces the ignored ledger with the copy the commit holds.
-test('a commit or an index that holds the ledger is refused: the copy git wrote cannot let the next move pass', () => {
-  const project = guarded();
-  const ledger = path.join(project.stateDir, 'gate-ledger.jsonl');
-  writeLedger(project, entry(project.commit, 'pass'));
-  gitRun(project, 'add', '-f', ledger);
+  const stateLedger = path.join(project.stateDir, 'gate-ledger.jsonl');
+  fs.mkdirSync(project.stateDir, { recursive: true });
+  fs.writeFileSync(stateLedger, `${JSON.stringify(entry(project.commit, 'pass'))}\n`);
+  gitRun(project, 'add', '-f', stateLedger);
   assert.equal(gitRun(project, 'commit', '-q', '-m', 'ledger').status, 0);
   const holder = tip(project, 'work');
   git(project.root, 'checkout', '-q', 'main');
   writeLedger(project, entry(project.first, 'pass'));
   const first = gitRun(project, 'merge', '--ff-only', holder);
   assert.notEqual(first.status, 0);
-  assert.match(first.stderr, new RegExp(`commit ${holder} holds .*gate-ledger\\.jsonl`));
-  assert.match(fs.readFileSync(ledger, 'utf8'), new RegExp(project.commit), 'git wrote the copy of the commit over the ledger');
+  assert.match(first.stderr, new RegExp(`has no passed check of ${holder}`));
+  assert.match(fs.readFileSync(stateLedger, 'utf8'), new RegExp(project.commit), 'git wrote the copy of the commit into the state folder');
+  gitRun(project, 'reset', '-q');
   const second = gitRun(project, 'merge', '--ff-only', project.commit);
-  assert.notEqual(second.status, 0, 'the copy names the parent, but the index still holds it');
-  assert.match(second.stderr, /the index of .* holds .*gate-ledger\.jsonl/);
+  assert.notEqual(second.status, 0);
+  assert.match(second.stderr, new RegExp(`has no passed check of ${project.commit}`));
   assert.equal(tip(project, 'main'), project.first);
-
-  // in another letter case, or a link in the place of a folder above it: the same file where names ignore case, or one git follows
-  const other = guarded();
-  for (const [mode, name] of [['100644', '.Monitor/State/gate-ledger.jsonl'], ['120000', '.monitor']]) {
-    const blob = git(other.root, 'hash-object', '-w', '--stdin');
-    const index = path.join(other.root, '.git', 'scratch-index');
-    const env = { ...process.env, GIT_INDEX_FILE: index, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid' };
-    const run = (...args) => execFileSync('git', args, { cwd: other.root, env, encoding: 'utf8' }).trim();
-    run('read-tree', other.first);
-    run('update-index', '--add', '--cacheinfo', `${mode},${blob},${name}`);
-    const commit = run('commit-tree', run('write-tree'), '-p', other.first, '-m', name);
-    fs.rmSync(index);
-    writeLedger(other, entry(commit, 'pass'));
-    const out = move(other, 'main', commit);
-    assert.notEqual(out.status, 0, name);
-    assert.match(out.stderr, /holds .*gate-ledger\.jsonl, or a file in the place of a folder above it/, name);
-    assert.equal(tip(other, 'main'), other.first);
-  }
+  // the same from another work tree on the main folder's git folder
+  const empty = tmpDir('task-459-');
+  const other = (...args) => spawnSync('git', [`--git-dir=${path.join(project.root, '.git')}`, `--work-tree=${empty}`, ...args], { cwd: empty, encoding: 'utf8', env: projectEnv(project), timeout: 30000 });
+  other('rm', '-q', '--cached', '--ignore-unmatch', '.monitor/state/gate-ledger.jsonl');
+  const moved = other('update-ref', 'refs/heads/main', project.commit);
+  assert.notEqual(moved.status, 0);
+  assert.match(moved.stderr, /has no passed check/);
+  assert.equal(tip(project, 'main'), project.first);
 });
 
 // A hook from before the list and the ledger of the install were written into it still lets a commit unprotect its branch.
-test('start and merge warn about our hook from an older version, and never refuse because of it', () => {
+test('start and merge warn about our hook from another version, and never refuse because of it', () => {
   const project = guarded();
   const config = loadConfig({ cwd: project.root, env: {} });
   assert.equal(staleHookWarning(config), '');
   const current = fs.readFileSync(hookOf(project), 'utf8');
-  const older = current.split('\n').filter((line, at) => at !== 2 && !/^(INSTALLED|LEDGER)=/.test(line)).join('\n');
+  const older = current.split('\n').filter((line, at) => at !== 5 && !/^INSTALLED=/.test(line)).join('\n');
   fs.writeFileSync(hookOf(project), older, { mode: 0o755 });
-  assert.match(staleHookWarning(config), /reference-transaction was written by an older version of AgentDesk.*guard install. again/);
+  assert.match(staleHookWarning(config), /reference-transaction was written by a different version of AgentDesk.*guard install. again/);
   const merged = spawnSync(process.execPath, [CLI_FILE, 'merge', 'TASK-7', 'no-such-branch'], { cwd: project.root, encoding: 'utf8', env: projectEnv(project), timeout: 30000 });
-  assert.match(merged.stderr, /^agentdesk guard: warning: .*older version/m);
+  assert.match(merged.stderr, /^agentdesk guard: warning: .*different version/m);
   assert.match(merged.stderr, /^merge: /m, 'merge goes on');
   assert.match(fs.readFileSync(path.join(PLUGIN_DIR, 'monitor', 'control.js'), 'utf8'), /staleHookWarning\(config\)/, 'start says it too');
+  fs.writeFileSync(hookOf(project), current.replace(/^# agentdesk-git-guard-version \d+$/m, '# agentdesk-git-guard-version 99'));
+  assert.match(staleHookWarning(config), /different version/, 'a newer hook too');
   fs.writeFileSync(hookOf(project), '#!/bin/sh\n# mine\nexit 0\n');
   assert.equal(staleHookWarning(config), '', 'a hook of someone else is not ours to name');
   fs.rmSync(hookOf(project));
@@ -326,6 +287,8 @@ test('agentdesk merge moves the guarded branch: it writes the pass line before g
   const { outcome, commit, line } = await mergeGuarded({ config, task: 'TASK-7', branch: 'work', runGate: async () => 'pass' });
   assert.equal(outcome, 'merged', line);
   assert.equal(tip(project, 'main'), commit);
+  assert.equal(fs.realpathSync(guardLedgerOf(project.root)), fs.realpathSync(guardLedger(project)));
+  assert.match(fs.readFileSync(guardLedger(project), 'utf8'), new RegExp(`"commit":"${commit}".*"result":"pass"`));
 });
 
 // The limits docs/REFERENCE.md names. When one of them fails, git has started to ask the hook: change that text.

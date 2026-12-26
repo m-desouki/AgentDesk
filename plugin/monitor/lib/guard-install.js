@@ -5,7 +5,7 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 const { protectedBranchesIn } = require('./branch-name');
 const { cliCommand } = require('./cli-command');
-const { loadConfig, locateConfigFile } = require('./config');
+const { loadConfig } = require('./config');
 const { isInside, realTarget } = require('./path-rules');
 const { readPlainFile } = require('./project-file');
 
@@ -18,19 +18,16 @@ const casePattern = (ref) => [...ref].map((sign) => {
   return /[0-9]|[^\x00-\x7f]/.test(sign) ? sign : `\\${sign}`;
 }).join('');
 
-const hookText = ({ file, explicit, branches, ledger }) => {
+const hookText = ({ file, branches }) => {
   const patterns = branches.map((name) => casePattern(`refs/heads/${name}`)).join('|');
   // the module text stands inside the single quotes of the hook's node script
   const moduleText = (name) => fs.readFileSync(path.join(__dirname, `${name}.js`), 'utf8').replaceAll("'", "'\\''");
   const filled = [
     [/^CONFIG_FILE=''$/m, `CONFIG_FILE=${inQuotes(file)}`],
-    [/^EXPLICIT=''$/m, `EXPLICIT=${inQuotes(explicit ? '1' : '')}`],
     [/^NODE=''$/m, `NODE=${inQuotes(process.execPath)}`],
     [/^INSTALLED=''$/m, `INSTALLED=${inQuotes(JSON.stringify(branches))}`],
-    [/^LEDGER=''$/m, `LEDGER=${inQuotes(ledger)}`],
     [/^listed\(\) \{ return 1; \}$/m, `listed() { case $1 in ${patterns}) return 0 ;; esac; return 1; }`],
     [/^ *\/\/ @branch-name$/m, moduleText('branch-name')],
-    [/^ *\/\/ @path-rules$/m, moduleText('path-rules')],
   ];
   // a function, so that no "$" in a value is read as a pattern of replace
   return filled.reduce((text, [mark, value]) => text.replace(mark, () => value), fs.readFileSync(SOURCE, 'utf8'));
@@ -38,16 +35,17 @@ const hookText = ({ file, explicit, branches, ledger }) => {
 
 const MARK = '# agentdesk-git-guard';
 const isOurHook = (text) => text.split('\n')[1] === MARK;
-const VERSION_LINE = fs.readFileSync(SOURCE, 'utf8').split('\n')[2];
+const versionLine = (text) => text.split('\n')[5]; // the line "# agentdesk-git-guard-version n"
 
 // One line for `start` and `merge` when the repository holds our hook from an older version, which may lack a check this one has
-// (before the list of the install was written into it, a commit could take its branch out of protectedBranches). Never a refusal.
+// (before the list of the install was written into it, a commit could take its branch out of protectedBranches), or from a newer one.
+// Never a refusal.
 const staleHookWarning = (config) => {
   try {
     const hooks = path.resolve(config.repo, execFileSync('git', ['-C', config.repo, 'rev-parse', '--git-path', 'hooks'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim());
     const text = fs.readFileSync(path.join(hooks, 'reference-transaction'), 'utf8');
-    if (!isOurHook(text) || text.split('\n')[2] === VERSION_LINE) return '';
-    return `agentdesk guard: warning: ${path.join(hooks, 'reference-transaction')} was written by an older version of AgentDesk and lacks its newer checks; run \`${cliCommand('guard install')}\` again in the project's main folder`;
+    if (!isOurHook(text) || versionLine(text) === versionLine(fs.readFileSync(SOURCE, 'utf8'))) return '';
+    return `agentdesk guard: warning: ${path.join(hooks, 'reference-transaction')} was written by a different version of AgentDesk than this one, and may lack its checks; run \`${cliCommand('guard install')}\` again in the project's main folder`;
   } catch { return ''; } // no repository, or no hook
 };
 
@@ -75,7 +73,7 @@ const main = () => {
     const branches = protectedBranchesIn(JSON.parse(readPlainFile(config.file).replace(/^\uFEFF/, '')));
     const fresh = `${target}.new-${process.pid}`; // written beside it and renamed: git never runs half a hook
     fs.mkdirSync(hooks, { recursive: true });
-    fs.writeFileSync(fresh, hookText({ file: config.file, explicit: locateConfigFile().explicit, branches, ledger: path.join(config.stateDir, 'gate-ledger.jsonl') }), { mode: 0o755 });
+    fs.writeFileSync(fresh, hookText({ file: config.file, branches }), { mode: 0o755 });
     fs.chmodSync(fresh, 0o755);
     fs.renameSync(fresh, target);
     console.log(`${isOurs ? 'updated' : 'installed'}: ${target}`);

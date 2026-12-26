@@ -1,7 +1,8 @@
 // `merge TASK-n <branch>`: moves a protected branch only to a merge commit that passed the full gate.
 //   1. the merge is built in a temporary worktree, so the main checkout and its branch are untouched while the tests run
 //   2. the gate (verify.js, full lane) runs on that commit
-//   3. its result is one line in <state>/gate-ledger.jsonl: { commit, tree, task, result: 'pass' | 'fail', at }
+//   3. its result is one line in <state>/gate-ledger.jsonl: { commit, tree, task, result: 'pass' | 'fail', at }, and the same line in
+//      <git common dir>/agentdesk/gate-ledger.jsonl, the one the git guard reads (no checkout writes there)
 //   4. on a pass the protected branch moves to that very commit, with `git merge --ff-only`
 // The branch that moves is the one the main checkout is on; it must be in "protectedBranches" of .claude/monitor.json (default ["main"]).
 // When a HEAD or the protected branch moved during the gate, nobody knows what the result stands for: no line, no move.
@@ -108,13 +109,18 @@ const mergeGuarded = async ({ config, task: givenTask, branch, runGate = runFull
     const result = await runGate({ config, task, dir, commit });
     if (positions(repo, dir, target) !== before) return { outcome: 'moved', commit, line: `a HEAD or ${target} moved during the gate: nothing recorded, ${target} not moved by this command; run it again` };
     if (!['pass', 'fail'].includes(result)) return { outcome: 'not-run', commit, line: `the gate gave no result: nothing recorded, ${target} not moved` };
-    appendLine(path.join(config.stateDir, LEDGER), { commit, tree, task, result, at: new Date().toISOString() });
+    const entry = { commit, tree, task, result, at: new Date().toISOString() };
+    appendLine(path.join(config.stateDir, LEDGER), entry);
+    appendLine(guardLedgerOf(repo), entry);
     if (result === 'fail') return { outcome: 'failed', commit, line: `the gate failed on ${short}: ${target} not moved` };
     try { git(repo, ['merge', '-q', '--ff-only', commit]); }
     catch (error) { return { outcome: 'not-moved', commit, line: `the gate passed on ${short}, but git did not move ${target}: ${whyOf(error)}` }; }
     return { outcome: 'merged', commit, line: `${target} is now at ${short}, which passed the full gate` };
   } finally { removeWorktree(repo, parent, dir); }
 };
+
+// The ledger the git guard reads: in the git folder, where git never writes the files of a commit.
+const guardLedgerOf = (repo) => path.join(path.resolve(repo, git(repo, ['rev-parse', '--git-common-dir'])), 'agentdesk', LEDGER);
 
 // Exit codes: 0 merged, 1 not merged, 2 wrong arguments or config.
 const main = async () => {
@@ -135,5 +141,5 @@ const main = async () => {
   }
 };
 
-module.exports = { LEDGER, mergeGuarded, protectedBranchesOf };
+module.exports = { LEDGER, guardLedgerOf, mergeGuarded, protectedBranchesOf };
 if (require.main === module) main();

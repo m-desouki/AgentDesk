@@ -1,20 +1,17 @@
 #!/bin/sh
 # agentdesk-git-guard
-# Refuses to move a protected branch to a commit that has no line with result "pass" in <state>/gate-ledger.jsonl.
+# Refuses to move a protected branch to a commit that has no line with result "pass" in <git common dir>/agentdesk/gate-ledger.jsonl.
 # `agentdesk guard install` copies this file into the hooks folder, fills in the empty values below and puts the rules it shares with
-# the plugin where the @ lines are. Line 2 marks it as ours; agentdesk start and merge warn when line 3 is not the one of their version.
-# agentdesk-git-guard-version 2
+# the plugin where the @ lines are. Line 2 marks it as ours; agentdesk start and merge warn when line 6 differs from theirs.
+# agentdesk-git-guard-version 3
 # Git asks at "prepared", the last moment a non-zero exit still stops the change; the other calls are only news.
 [ "$1" = prepared ] || exit 0
 CONFIG_FILE=''
-# 1 when the config file was named by AGENTDESK_CONFIG: only such a file may point outside its project
-EXPLICIT=''
 NODE=''
-# The protected branches (a JSON list) and the ledger as they were at install. The hook never protects fewer branches than this list,
+# The protected branches (a JSON list) as they were at install. The hook never protects fewer branches than this list,
 # whatever the config says now: git merge writes the files of the commit before it moves the branch, so a commit that edits the config
 # would otherwise unprotect the branch it lands on. To protect fewer, run guard install again.
 INSTALLED=''
-LEDGER=''
 PLACES='/opt/homebrew/bin/node /usr/local/bin/node'
 # Whether the ref was protected when the hook was installed; asked only when there is no node to read the config with. The shell
 # folds only ASCII letters, so any branch with a sign outside ASCII is refused: it may be a case variant of a listed name (K, the
@@ -67,27 +64,12 @@ const branchRules = (() => {
   // @branch-name
   return module.exports;
 })();
-const pathRules = (() => {
-  const module = {};
-  // @path-rules
-  return module.exports;
-})();
 // The list of the config, which must be usable, joined to the list of the install: the hook never protects less than at install.
 const protectedRefs = (raw, installed) => new Set([...branchRules.protectedBranchesIn(raw), ...installed].map((name) => plain(BRANCHES + name)));
 
-// The ledger of the state folder, by the rules loadConfig holds a config to.
-const ledgerOf = (raw, file, explicit) => {
-  if (raw.root !== undefined && !explicit) throw new Error(pathRules.ROOT_ONLY_EXPLICIT);
-  const root = raw.root ? path.resolve(raw.root) : path.dirname(path.dirname(file));
-  const stateDir = path.resolve(root, typeof raw.stateDir === "string" && raw.stateDir ? raw.stateDir : path.join(".monitor", "state"));
-  const ledger = path.join(stateDir, "gate-ledger.jsonl");
-  if (!explicit) {
-    const problem = pathRules.confinedProblem(root, "stateDir", stateDir);
-    if (problem) throw new Error(problem);
-    if (fs.lstatSync(ledger, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error(`${ledger} is a symlink in the place of a file the monitor writes`);
-  }
-  return ledger;
-};
+// The ledger is in the git folder, which no checkout writes: git replaces an ignored file of the working tree with the copy a commit
+// holds, so a ledger there would read whatever lines a merged commit brought. `agentdesk merge` writes it beside the one in the state folder.
+const LEDGER = path.join("agentdesk", "gate-ledger.jsonl");
 
 const passedCommits = (file) => {
   const passed = new Set();
@@ -101,26 +83,9 @@ const passedCommits = (file) => {
   return passed;
 };
 
-const git = (...words) => execFileSync("git", words, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+const git = (...words) => execFileSync("git", words, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 64 * 1024 * 1024 }).trim();
 const orEmpty = (read) => { try { return read(); } catch { return ""; } };
 const isZero = (id) => /^0+$/.test(id);
-
-// git writes the files of a commit before it moves the branch, and replaces an ignored file: a commit that holds the ledger, or a
-// file or link in the place of a folder above it, puts its own lines there, and they stay (in the index too) for the next move.
-const trackedLedger = (ledger, commits) => {
-  const [first, second] = git("worktree", "list", "--porcelain").split("\n");
-  if (second === "bare") return "";
-  const top = fs.realpathSync.native(first.slice("worktree ".length));
-  const rel = path.relative(top, path.join(fs.realpathSync.native(path.dirname(ledger)), path.basename(ledger)));
-  if (rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return "";
-  const target = plain(rel.split(path.sep).join("/"));
-  const holds = (names) => names.split("\0").some((name) => name && (target === plain(name) || target.startsWith(`${plain(name)}/`)));
-  for (const to of commits) if (!isZero(to) && holds(git("ls-tree", "-r", "-z", "--name-only", to))) return `commit ${to}`;
-  const env = { ...process.env };
-  for (const name of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"]) delete env[name];
-  const index = execFileSync("git", ["-C", top, "ls-files", "-z"], { encoding: "utf8", env, stdio: ["ignore", "pipe", "ignore"] });
-  return holds(index) ? `the index of ${top}` : "";
-};
 
 // git pack-refs, which git gc runs, moves no branch but opens transactions that look like a change: it writes the value a branch
 // already has into packed-refs (old is zeroes), and then removes the loose file (new is zeroes). That second one differs from a
@@ -140,19 +105,14 @@ try {
   if (moves.length) {
     const file = process.argv[1];
     if (!file) throw new Error("this copy names no config file; run guard install");
-    const installed = orEmpty(() => JSON.parse(process.argv[4]));
-    const installedLedger = process.argv[5];
-    if (!Array.isArray(installed) || !installed.length || !installedLedger) throw new Error("this copy holds no list of protected branches or ledger from the install; run guard install");
+    const installed = orEmpty(() => JSON.parse(process.argv[3]));
+    if (!Array.isArray(installed) || !installed.length) throw new Error("this copy holds no list of protected branches from the install; run guard install");
     const raw = JSON.parse(fs.readFileSync(file, "utf8").replace(/^\uFEFF/, ""));
     const guarded = protectedRefs(raw, installed);
     const checked = moves.filter(([from, to, ref]) => guarded.has(plain(ref)) && !isPacking(from, to, ref));
     if (checked.length) {
-      const ledger = ledgerOf(raw, file, process.argv[3] === "1");
-      // A config that now names another ledger could point at one that holds any line; the move waits for a new guard install.
-      if (ledger !== installedLedger) throw new Error(`the config now names the ledger ${ledger}, but the hook was installed with ${installedLedger}; run guard install again`);
+      const ledger = path.join(path.resolve(git("rev-parse", "--git-common-dir")), LEDGER);
       const passed = passedCommits(ledger);
-      const holder = trackedLedger(ledger, checked.map(([, to]) => to));
-      if (holder) refuse(`${holder} holds ${ledger}, or a file in the place of a folder above it, so git may have written that copy over the real one: check the file, then take it out of git (git rm --cached)`);
       for (const [, to, ref] of checked) {
         if (isZero(to)) refuse(`${ref} is protected and cannot be deleted or renamed. After git branch -M onto it, the other branch may be gone: git fsck --lost-found finds its commits`);
         if (!passed.has(to)) refuse(`${ref} is protected, and ${ledger} has no passed check of ${to}. agentdesk merge TASK-n <branch> moves it after the gate`);
@@ -160,4 +120,4 @@ try {
     }
   }
 } catch (e) { refuse(`${e.message}; ${WAY_OUT}`); }
-' "$CONFIG_FILE" "$0" "$EXPLICIT" "$INSTALLED" "$LEDGER"
+' "$CONFIG_FILE" "$0" "$INSTALLED"
