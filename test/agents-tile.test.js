@@ -160,6 +160,7 @@ for (const language of ['ar', 'en']) {
 
 // Five cards in one row from the narrowest width they fit in, never three and two; below it two, two and one.
 test('the strip is one row or the phone layout, and no card is cut in either', { skip: SKIP, timeout: 120000 }, async (t) => {
+  if (process.platform !== 'darwin') return t.skip('text widths depend on macOS fonts');
   for (const language of ['ar', 'en']) {
     const { run, size } = await open(t, language);
     for (const width of [360, 559, 560, 570, 643, 768, 1000, 1178, 1280]) {

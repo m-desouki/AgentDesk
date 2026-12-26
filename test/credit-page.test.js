@@ -456,6 +456,7 @@ test('how many tasks at once on the credit: plus and minus, quick clicks count, 
 });
 
 test('how to make the key: closed at first, three steps with fixed links, gone once a key is saved', { skip: SKIP, timeout: 120000 }, async (t) => {
+  if (process.platform !== 'darwin') return t.skip('text widths depend on macOS fonts');
   const PAGES = ['https://platform.claude.com/settings/workspaces', 'https://platform.claude.com/spending/spend-limits', 'https://platform.claude.com/keys/api-keys'];
   for (const language of ['ar', 'en']) {
     const { run, eventually, tools, size, key } = await openCredit(t, { language, tasks: [] });

@@ -39,6 +39,7 @@ test('the key has a short word and a title for each entry, in both languages', (
 
 for (const language of ['ar', 'en']) {
   test(`the key stands under the counts of the operations list, one item per entry, and no wrapped line holds one item (${language})`, { skip: SKIP, timeout: 120000 }, async (t) => {
+    if (process.platform !== 'darwin') return t.skip('text widths depend on macOS fonts');
     const opened = await openPage(t, { language });
     await opened.load();
     const { run, size } = opened;

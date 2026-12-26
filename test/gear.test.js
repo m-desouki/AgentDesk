@@ -72,6 +72,7 @@ const text = (id) => `document.getElementById('${id}').textContent`;
 const checked = (id) => `document.getElementById('${id}').getAttribute('aria-checked')`;
 
 test('the menu in a browser: saved by the server, the pause line, the keyboard, a small window, the report and the marks', { skip: SKIP, timeout: 120000 }, async (t) => {
+  if (process.platform !== 'darwin') return t.skip('text widths depend on macOS fonts');
   const { project, env, run, size, permission, key, load, eventually } = await openPage(t);
   const saved = () => readWorkSettings(project.root, env);
   await permission('denied');
