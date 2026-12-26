@@ -5,7 +5,7 @@ const { cliCommand } = require('./cli-command');
 const { sameQuestion, otherMatter } = require('./question-cards');
 const { quotable } = require('./plain-name');
 const { ownerAsksOf, titleAsksOwner, askedInside } = require('./owner-asks');
-const { BARE_APPROVAL, BARE_GO_AHEAD, ADDED, ADDED_MATTER, MATTER_END, POINTS_BACK, NO_THING, NAMED_AR } = require('./owner-steps-data');
+const { BARE_APPROVAL, BARE_GO_AHEAD } = require('./owner-steps-data');
 
 // The first line of the text that asks something: it ends in ? or the Arabic question mark once markdown, quotes and brackets are stripped,
 // or a sentence inside it asks the owner for permission or a choice (askedInside, lib/owner-asks.js).
@@ -69,18 +69,6 @@ const besideQuestion = (ask, question) => {
   return otherMatter(ask, others);
 };
 
-// The thing an ask says it adds to what was asked before it ("Also, I need your decision on the database", or the same in Arabic):
-// its words, folded; '' when nothing says it is added, or what follows names no thing of its own (it points back with "this" or
-// "these", or says when, how much is left, "the rest").
-const addedMatterOf = (ask) => {
-  const text = fold(ask).replace(/\s+/g, ' ');
-  const found = ADDED.test(text) && ADDED_MATTER.exec(text);
-  if (!found) return '';
-  const matter = found[1].split(MATTER_END)[0].trim().split(' ').slice(0, 3).join(' ');
-  if (POINTS_BACK.test(matter) || NO_THING.test(matter) || (/^[\u0621-\u064A]/.test(matter) && !NAMED_AR.test(matter))) return '';
-  return matter.replace(/^the /, '');
-};
-
 const thingCount = (questions, step, asks) => {
   const lines = [...questions, step].filter(Boolean).map(bare);
   const apart = asks.map(bare).filter((ask) => lines.some((line) => besideQuestion(ask, line)));
@@ -93,4 +81,4 @@ const asksText = (asks) => `Your message leaves something with the owner that no
 // Where a cap on open tasks is set, a task is made through the plugin (hooks/guard-task.js refuses the other way).
 const laterText = (line, capped) => `Your message leaves work for later ("${quotable(line)}") but names no task. What stays only in the chat is forgotten: record it now (${capped ? cliCommand('task new "title" -d "description"') : 'backlog task create'}, or backlog draft create for an idea), or find the task that already holds it, then end the turn and name its id. If nothing is left to do, just end the turn, with nothing added to the message.`;
 
-module.exports = { questionLineOf, turnFacts, askedText, thingCount, questionText, stepText, asksText, laterText, addedMatterOf, questionSentencesOf };
+module.exports = { questionLineOf, turnFacts, askedText, thingCount, questionText, stepText, asksText, laterText };

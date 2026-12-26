@@ -1,7 +1,9 @@
-// The throwaway folder of a run on Console credit (lib/credit-run.js: agentdesk-credit-XXXXXX in the system's temp folder) stays behind when its
-// server is killed. It holds no key. A server removes the old ones at its start, and only what it is sure of: exactly that name, a real folder
+// The throwaway folder of a run on Console credit (lib/credit-run.js: agentdesk-credit-<owner>-XXXXXX in the system's temp folder) stays behind when
+// its server is killed. It holds no key. <owner> stands for the server's state folder: the temp folder is shared, and a demo or test server must not
+// remove another's. A server removes its own old ones at its start, and only what it is sure of: exactly that name, a real folder
 // of this user's that only they can write to, untouched for a day, with nothing in it but what credit-run.js puts there. A folder that a run wrote into stays. Nothing is
 // deleted by walking a tree: each known file is unlinked and each folder removed only when empty, so a surprise stops the removal.
+const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -9,7 +11,6 @@ const { homeOf, readOwn } = require('./session-binding');
 const { pidAlive } = require('./pid-alive');
 
 const PREFIX = 'agentdesk-credit-';
-const NAME = /^agentdesk-credit-[A-Za-z0-9]{6}$/; // what mkdtemp makes of the prefix
 // claude looks for a saved sign-in by these names: each stands in as a program that finds none. [name, exit code]
 const STAND_INS = [['security', 44], ['osascript', 1], ['secret-tool', 1]];
 const standIn = (code) => `#!/bin/sh\nexit ${code}\n`;
@@ -18,6 +19,15 @@ const FOLDERS = ['bin', ...EMPTY_FOLDERS];
 const OLD_MS = 24 * 60 * 60 * 1000;
 const A_RUN_IS_OVER_MS = 7 * OLD_MS; // far past the longest run: an open record that old says nothing, its pid is another program's now
 const AT_EACH_START = 20;
+
+// What mkdtemp makes the folder's name of. A state folder reached through a link is the same owner. With no state folder the name says no owner,
+// and nothing removes it.
+const prefixOf = (stateDir) => {
+  if (!stateDir) return PREFIX;
+  let real = path.resolve(stateDir);
+  try { real = fs.realpathSync(real); } catch { /* not made yet: the path as it is */ }
+  return `${PREFIX}${crypto.createHash('sha256').update(real).digest('hex').slice(0, 12)}-`;
+};
 
 // Is a run on, in any project of this user? Each server writes the run into its project's record before it makes the folder. true also when the
 // records cannot be read: then nothing is known.
@@ -57,12 +67,13 @@ const removalOf = (folder, { uid, now }) => {
   return [...files, ...folders, [fs.rmdirSync, folder]];
 };
 
-// Removes up to `limit` of them and gives their number. It waits between two folders, so the server goes on answering. It never rejects.
-const removeLeftovers = async ({ tmp = os.tmpdir(), env = process.env, now = Date.now(), uid = process.getuid?.(), limit = AT_EACH_START } = {}) => {
+// Removes up to `limit` of the folders of this state folder's server and gives their number. Those of another, or of no owner, stay. It waits between two folders, so the server goes on answering. It never rejects.
+const removeLeftovers = async ({ stateDir, tmp = os.tmpdir(), env = process.env, now = Date.now(), uid = process.getuid?.(), limit = AT_EACH_START } = {}) => {
   let removed = 0;
   try {
-    if (uid === undefined) return 0; // no owner to compare with (Windows)
-    const names = (await fs.promises.readdir(tmp)).filter((name) => NAME.test(name));
+    if (uid === undefined || !stateDir) return 0; // no owner to compare with (Windows), or no folders of its own
+    const prefix = prefixOf(stateDir);
+    const names = (await fs.promises.readdir(tmp)).filter((name) => name.startsWith(prefix) && /^[A-Za-z0-9]{6}$/.test(name.slice(prefix.length))); // what mkdtemp adds
     if (!names.length || mayBeRunning(env, now)) return 0;
     for (const name of names) {
       if (removed >= limit) break;
@@ -78,4 +89,4 @@ const removeLeftovers = async ({ tmp = os.tmpdir(), env = process.env, now = Dat
   return removed;
 };
 
-module.exports = { PREFIX, STAND_INS, standIn, removeLeftovers };
+module.exports = { prefixOf, STAND_INS, standIn, removeLeftovers };

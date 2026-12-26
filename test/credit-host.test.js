@@ -88,7 +88,7 @@ test('a planned restart, twice in a row: no question, the key is read once, the 
     assert.equal(status, 0, stdout + stderr);
     assert.match(stdout, /credit host: told of the restart/);
     const now = await it.state();
-    assert.deepEqual([now.isReady, now.enabled, now.runs[0].phase, now.reservedUsd, it.host().pid, it.host().socket], [true, true, 'working', 1.38, host.pid, undefined]);
+    assert.deepEqual([now.isReady, now.enabled, now.runs[0].phase, now.reservedUsd, it.host().pid, it.host().socket], [true, true, 'working', 1.46, host.pid, undefined]);
   }
   assert.notEqual(it.serverPid(), before);
   assert.deepEqual([asks(it), reads(), pidAlive(pid)], [1, 1, true]);
@@ -97,7 +97,7 @@ test('a planned restart, twice in a row: no question, the key is read once, the 
   await it.post('stop', { run: id });
   await ended(it);
   const { spentUsd, reservedUsd, runs } = it.record();
-  assert.deepEqual([runs.length, runs[0].outcome, reservedUsd, spentUsd > 0 && spentUsd < 1.38], [1, 'owner', 0, true]);
+  assert.deepEqual([runs.length, runs[0].outcome, reservedUsd, spentUsd > 0 && spentUsd < 1.46], [1, 'owner', 0, true]);
   // a task that is labelled only now, read from the disk by the host itself
   fs.writeFileSync(path.join(it.root, taskFile(8)[0]), taskFile(8, LABELLED)[1]);
   assert.match((await calls(it, 2))[1].input, /TASK-8/);
@@ -151,7 +151,7 @@ test('killed, or stopped without a word before: the host ends with its run, and 
     assert.deepEqual([(await it.state()).isReady, (await it.state()).reservedUsd], [false, 0], signal);
   }
   const { runs: [run] } = it.record();
-  assert.deepEqual([run.outcome, run.basis, run.spentUsd], ['server', 'lost', 1.38], 'counted in full, once');
+  assert.deepEqual([run.outcome, run.basis, run.spentUsd], ['server', 'lost', 1.46], 'counted in full, once');
 });
 
 test('P1: a stranger who takes the door and writes the owner\'s stop back keeps nothing alive: the host ends with its run, and no second one starts before', async (t) => {

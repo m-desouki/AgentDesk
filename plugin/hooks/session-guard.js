@@ -75,7 +75,7 @@ const { updateJson } = require('../monitor/lib/safe-write');
 const { verdictLine } = require('../monitor/lib/watch-verdict');
 const { askIssued } = require('../monitor/lib/issued-check');
 const { watcherStatus, watcherMissing, lastSeenAt } = require('../monitor/lib/watcher-heartbeat');
-const { cardCovers, askCovered, cardsOf, newCardIds, matterCovered, sharesWord } = require('../monitor/lib/question-cards');
+const { cardCovers, askCovered, cardsOf, newCardIds, sharesWord } = require('../monitor/lib/question-cards');
 const { recordJob, settleJobs, noteGoneJobs, taskIdOf, workingJobs } = require('../monitor/lib/background-jobs');
 const { taskNotifications } = require('../monitor/lib/task-notes');
 const { addBeat, has, runningTasks } = require('../monitor/lib/agent-beat');
@@ -97,7 +97,7 @@ const { olderPluginNote } = require('../monitor/lib/server-version');
 const { roleText, compactInstructions, editRefusalOf, isCoordinatorSession, HANDBACK_REMINDER } = require('../monitor/lib/coordinator-role');
 const { noteSession, noteOwnWork } = require('../monitor/lib/role-line');
 const { SERVER_CHECK_MS, NO_WATCHER_NEEDED, latestRequests, pendingRequests, describePending, leftToWatcher, pendingText, watcherText, serverListening, monitorExpected } = require('../monitor/lib/pending-clicks');
-const { turnFacts, askedText, thingCount, questionText, stepText, asksText, laterText, addedMatterOf, questionSentencesOf } = require('../monitor/lib/turn-analysis');
+const { turnFacts, askedText, thingCount, questionText, stepText, asksText, laterText } = require('../monitor/lib/turn-analysis');
 
 const NUDGE_EVERY_MS = 30 * 60 * 1000;
 const KEEP_NUDGES_MS = 14 * 24 * 3600 * 1000;
@@ -365,14 +365,7 @@ const onStop = async (config, event) => {
   const step = stepLine && !covers(stepLine) ? stepLine : '';
   const wanted = { requests: pending.map((row) => row.id), watcher: watcherWanted, questions: unanswered, step, asks: [], later: '' };
   if (config.ownerSteps.enabled) wanted.later = unrecordedWorkOf(lastText);
-  // A matter the message adds beside its question ("Also …") is not covered by the question's card. With two new cards of its
-  // own, the turn made one for each.
-  const addsMatter = (ask) => {
-    const asked = questionSentencesOf(lastText.replace(ask.text, ' '));
-    const matter = own.length < 2 && asked ? addedMatterOf(ask.text) : '';
-    return Boolean(matter) && !sharesWord(matter, asked) && !matterCovered(dirs, matter, ask.text, about.sinceMs);
-  };
-  if (config.ownerSteps.enabled) wanted.asks = asks.filter((ask) => ![...unanswered, step].some((line) => line.includes(ask.text)) && (addsMatter(ask) || !askCovered(dirs, ask, { ...about, notOwn })));
+  if (config.ownerSteps.enabled) wanted.asks = asks.filter((ask) => ![...unanswered, step].some((line) => line.includes(ask.text)) && !askCovered(dirs, ask, { ...about, notOwn }));
   if (!wanted.requests.length && !wanted.watcher && !wanted.questions.length && !wanted.step && !wanted.asks.length && !wanted.later) return;
   const given = takeNudges(config, event.session_id || 'session', wanted);
   const reasons = [];

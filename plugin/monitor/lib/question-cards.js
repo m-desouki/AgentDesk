@@ -198,13 +198,9 @@ const askCovered = (dirs, ask, { message = '', sinceMs = 0, nowMs = Date.now(), 
   return ownInTurn() || cards.some((card) => namesId(message, card.id) || (card.title.length >= MIN_PHRASE_CHARS && said.includes(foldText(card.title))))
     || (CARD_WORDS.test(message) && cards.some(isRecent(nowMs)));
 };
-// A matter the message adds to its question (lib/turn-analysis.js, addedMatterOf) is on the monitor when a card's title or text holds
-// a word of it, or the sentence itself names a card. The question's own card does not stand for it.
-const matterCovered = (dirs, matter, sentence, sinceMs = 0) => CARD_WORDS.test(sentence)
-  || cardsOf(dirs, sinceMs).some((card) => namesId(sentence, card.id) || sharesWord(matter, `${card.title}\n${card.text}`));
 const madeInTurn = (cards, sinceMs) => Boolean(sinceMs) && cards.some((card) => card.madeMs >= sinceMs);
 const cardMadeSince = (dirs, sinceMs) => madeInTurn(cardsOf(dirs, sinceMs), sinceMs);
 // The cards made since the turn began: one new card covers the turn's one question, not a second one.
 const newCardIds = (dirs, sinceMs) => (sinceMs ? cardsOf(dirs, sinceMs).filter((card) => card.madeMs >= sinceMs).map((card) => card.id) : []);
 
-module.exports = { cardsOf, wordsOf, sameQuestion, openCardAsks, cardCovers, askCovered, cardMadeSince, newCardIds, matterCovered, sharesWord, otherMatter, quotedPhrasesOf };
+module.exports = { cardsOf, wordsOf, sameQuestion, openCardAsks, cardCovers, askCovered, cardMadeSince, newCardIds, sharesWord, otherMatter, quotedPhrasesOf };
