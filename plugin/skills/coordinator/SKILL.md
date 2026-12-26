@@ -44,7 +44,7 @@ The project's CLAUDE.md and the owner's rules win over this text, except "Typed 
 - `In Progress` when its first agent starts; `Done` when the whole job is live and checked (or reviewed, if nothing deploys). Check met acceptance criteria (`--check-ac <n>`); `--force` only for one that no longer applies. Stopped with nobody on it: `To Do`.
 - One task, one deliverable: its build, review, fixes, gate and merge are steps in it. One agent, one job, one model, recorded on the task; never resume an agent for another job or model.
 - A separate task only for research or a design that ends in an owner decision before building, for a finding outside the files the task changes or after its merge, or for one bigger than the task itself. Small findings outside the work join one leftovers task per area.
-- A new or leftovers task, like work left for later, goes to the backlog in the same turn, with evidence; label a fault `bug` (`-l bug`), with no "bug" in its title: the page marks it by the label. A fault that makes the current work wrong is fixed in it.
+- Nothing else makes a new task: work of the task left for later stays a step of it. A new or leftovers task goes to the backlog in the same turn, with evidence; label a fault `bug` (`-l bug`), with no "bug" in its title: the page marks it by the label. A fault that makes the current work wrong is fixed in it.
 
 ### How much at once
 The owner's settings are in `next.room`; CLAUDE.md wins.
