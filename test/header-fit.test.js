@@ -59,3 +59,15 @@ test('in two lines the keyboard reaches line 1 first, in one row the order of th
   assert.equal(await run('document.activeElement.id'), 'gear', 'the focus moves with the group');
   assert.equal(await inOrder(900), 1);
 });
+
+// The page's own error listener puts what it hears into the problem report, so a resize must raise nothing.
+test('a window resize raises no page error', { skip: SKIP, timeout: 120000 }, async (t) => {
+  const { run, size, load } = await openPage(t);
+  await load();
+  await run("window.heard = []; addEventListener('error', (event) => heard.push(event.message))");
+  for (const width of [900, 643, 560, 375, 643, 1280, 320, 900]) {
+    await size(width, 700);
+    await run('new Promise((resolve) => setTimeout(resolve, 200))');
+  }
+  assert.deepEqual(await run('heard'), []);
+});

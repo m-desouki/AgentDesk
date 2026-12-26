@@ -5897,7 +5897,8 @@ document.addEventListener('click', (e) => { document.querySelectorAll('.arch[ope
     changes.takeRecords(); // fitHeader's and placeGroup's own changes
     document.documentElement.style.setProperty('--hdr-h', `${Math.round(head.getBoundingClientRect().height)}px`);
   };
-  new ResizeObserver(measure).observe(head);
+  // In the next frame: a height changed inside the observer's own callback is reported as a page error ("ResizeObserver loop").
+  new ResizeObserver(() => requestAnimationFrame(measure)).observe(head);
   // A new alert text, count or open tab changes what fits without changing the header's size.
   const changes = new MutationObserver(measure);
   changes.observe(row, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class', 'hidden'] });
