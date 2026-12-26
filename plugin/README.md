@@ -54,7 +54,7 @@ In a project without `.claude/monitor.json` the hooks do nothing (the token coun
 | --- | --- |
 | A session starts | Adds a note to the session: the page's address, whether its server is up, that agents are recorded by themselves, how your clicks reach the session, that questions to you go on cards, what a click does not approve, where the ready tasks are listed, how to run the plugin's command, where the procedure is and, once each, that the plugin was installed under its marketplace's old name and that work the project already had is not recorded yet |
 | You send a message | Saves the time of the message, never its text. Adds a reminder when a click of yours is unanswered, nothing is listening for clicks, a hook failed, or a task's status does not match who works on it (To Do while an agent builds it, In Progress with nobody on it for 12 hours). It reads the backlog's task files for that |
-| An agent is about to start | Records the launch and **adds one line to the end of the agent's prompt**, `AgentDesk row key: r-…`, so its progress reaches the right row. In auto mode the prompt is not changed: the agent gets the line when it starts. Makes no permission decision |
+| An agent is about to start | Records the launch and **adds one line to the end of the agent's prompt**, `AgentDesk row key: r-…`, so its progress reaches the right row; the same line tells it to keep temp files in a folder of its own. In auto mode the prompt is not changed: the agent gets the line when it starts. Makes no permission decision |
 | An agent starts, stops, is resumed or fails | Updates its row on the page |
 | A turn ends because a usage limit of your Claude plan is reached, and when work goes on after it | Notes which limit, the time, the reset time and when it was over, with one line in the updates each time. A record only: it starts and stops nothing, and work on your Console credit does not look at it |
 | You interrupt Claude | Closes the rows of the agents that were running in the foreground of that session. A row comes back if its agent goes on |
@@ -62,6 +62,7 @@ In a project without `.claude/monitor.json` the hooks do nothing (the token coun
 | A long background command starts (tests, a deploy) | Adds a row for it |
 | The main session edits a project file itself | Reminds it, at most once in 30 minutes, to give the work to an agent. Never blocks. `"dispatchReminder": false` turns it off |
 | The main session runs `git stash` and the repository has more than one worktree | Reminds it, once a session, that they all share one stash. Never blocks |
+| A Bash command runs a script that sits directly in a shared temp folder (`$TMPDIR`, `/tmp`) | Warns that the file may be another session's. Never blocks |
 | A Bash command runs **while a test gate is running** | **Refuses it** if it would kill the gate's processes or switch the checkout under test. `gate.killGuard` and `gate.checkoutGuard` change this to a warning or turn it off |
 | Claude ends its turn | **Can keep Claude going**, once per item, when a click is unanswered, nothing is listening for clicks, or a question, a manual step or leftover work in the last message has no card or task |
 

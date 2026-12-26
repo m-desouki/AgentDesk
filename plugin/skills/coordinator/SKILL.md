@@ -69,7 +69,7 @@ The owner's settings are in `next.room`; CLAUDE.md wins.
 - Every brief holds:
   - goal, the owner's words, limits, when done;
   - progress at milestones with `monitor_progress` and the appended row key;
-  - own temp folder named after the task, absolute paths;
+  - own temp folder named after the task, written as a full path; never `$TMPDIR` or `/tmp` itself (outside the sandbox every session shares them), and no file found there is ever run;
   - WIP commits, never `git stash` (you neither);
   - stop only processes you started, by pid, never by name or pattern; close every server and browser you started;
   - the full test suite once, at the end, not in a loop, and say in progress when it runs;
