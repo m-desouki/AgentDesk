@@ -8,6 +8,7 @@ const { modelOfTask } = require('../credit-models');
 const { tasksOf } = require('../agent-tasks');
 const { movesTask } = require('../task-stage');
 const { taskRefOf } = require('../waiting-on');
+const { isEnded } = require('./unfinished');
 
 // A task that waits for the owner, or is put off.
 const isHeld = (task) => [LABEL.hold, LABEL.needsDecision, 'later', 'mockup'].some((label) => hasLabel(task, label));
@@ -18,12 +19,13 @@ const isNamedAfter = (branch, id) => [`task/${id}`, id].some((name) => name.toLo
 const isOnMain = (task, id) => Boolean(task) && task.status === 'Done' && task.merged === true && (!task.branch || isNamedAfter(task.branch, id));
 
 // lines: what can start now (ready.js), in its order. state: /api/state. left: the tasks whose run on credit left work that nobody has taken in.
+// unfinished: the tasks a stopped or failed agent still holds (unfinished.js); left out, nothing is known and every such record holds.
 // { fit: [ids], models: { id: the model its labels ask for }, wrongLabel: [ids with an unknown model label or two: they count as Sonnet], unlabelled: how many could start here if they had the label, builds: how many tasks can start at all }
-const creditTasks = ({ lines, state, left = [] }) => {
+const creditTasks = ({ lines, state, left = [], unfinished = null }) => {
   const byId = new Map((state.tasks || []).map((task) => [String(task.id).toUpperCase(), task]));
-  // An agent that was stopped or failed is on nothing: its record must not keep the task from the credit.
-  const holding = [...(state.workers || []), ...(state.archivedWorkers || [])].filter((worker) => !['stopped', 'failed'].includes(worker.status));
-  const workedOn = new Set(holding.flatMap((worker) => tasksOf({ task: worker.taskId, alsoTasks: worker.alsoTasks })));
+  // An agent that was stopped or failed keeps its tasks from the credit only while it may have left unfinished work: the credit never builds over that.
+  const holding = [...(state.workers || []), ...(state.archivedWorkers || [])].filter((worker) => !unfinished || !isEnded(worker));
+  const workedOn = new Set([...holding.flatMap((worker) => tasksOf({ task: worker.taskId, alsoTasks: worker.alsoTasks })), ...(unfinished || [])]);
   const asked = new Set((state.requests || []).filter((request) => ['pending', 'picked'].includes(request.status)).map((request) => String(request.target).toUpperCase()));
   const isFree = (id) => {
     const task = byId.get(id);
