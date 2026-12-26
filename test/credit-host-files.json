@@ -12,6 +12,7 @@
   "monitor/lib/background-jobs.js",
   "monitor/lib/backlog-time.js",
   "monitor/lib/branch-name.js",
+  "monitor/lib/card-pictures.js",
   "monitor/lib/card-visibility.js",
   "monitor/lib/checkouts.js",
   "monitor/lib/claude-code.js",
