@@ -83,3 +83,30 @@ test('a named file that is not there stops the run, also beside one that is', (t
     assert.deepEqual(ran, [], args.join(' '));
   }
 });
+
+// ---- the machine load (TASK-498) ----
+const { withConcurrency, loadBusy } = require('../scripts/test');
+
+test('node --test gets half the cores unless the caller chose', () => {
+  assert.deepEqual(withConcurrency([], 10), ['--test-concurrency=5']);
+  assert.deepEqual(withConcurrency(['--test-reporter=tap'], 1), ['--test-concurrency=1', '--test-reporter=tap']);
+  assert.deepEqual(withConcurrency(['--test-concurrency', '2'], 10), ['--test-concurrency', '2']);
+  assert.deepEqual(withConcurrency(['--test-concurrency=8'], 10), ['--test-concurrency=8']);
+});
+
+test('the suite passes --test-concurrency to node --test', (t) => {
+  const { status, stdout, stderr } = runScriptAs(t, 'linux', ['test/passes.test.js']);
+  assert.equal(status, 0, stdout + stderr); // node refuses an option it does not know: the run itself is the check
+});
+
+test('who waits: named runs above 3n, every run while the load guard holds the project, nothing inside a gate', (t) => {
+  const stateDir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'busy-'));
+  t.after(() => fs.rmSync(stateDir, { recursive: true, force: true }));
+  const ask = (options) => loadBusy({ stateDir, env: {}, cores: 8, load: () => 25, ...options })();
+  assert.match(ask({ named: true }), /^the load to fall \(25\.0, above 24, 3 x the cores\)$/);
+  assert.equal(ask({ named: true, load: () => 24 }), '', 'at 3n it may start');
+  assert.equal(ask({ named: false }), '', 'a full run has the machine lock and the gate\'s rules');
+  fs.writeFileSync(path.join(stateDir, 'load-guard.json'), JSON.stringify({ active: true, step: 1, updatedAt: new Date().toISOString() }));
+  assert.match(ask({ named: false, load: () => 1 }), /danger level/);
+  assert.equal(ask({ named: true, env: { AGENTDESK_MACHINE_LOCK_TOKEN: 'x' } }), '', 'inside a gate\'s lane: the gate waited already');
+});
