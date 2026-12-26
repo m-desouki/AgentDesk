@@ -1,4 +1,4 @@
-// One full test run at a time on this computer (scripts/test-lock.js, taken by scripts/test.js), and the gate that sees it wait.
+// One full test run at a time on this computer (scripts/test-lock.js, taken by scripts/test.js), and the gates that see it wait.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -23,6 +23,7 @@ const suite = (t) => {
   fs.writeFileSync(path.join(root, 'test', 'wait.test.js'), `
     const fs = require('fs');
     require('node:test')('stays until told', async () => {
+      fs.writeFileSync('pid', String(process.pid));
       fs.writeFileSync('ran', process.env.AGENTDESK_TEST_LOCK || '');
       while (!fs.existsSync('go')) { process.kill(${process.pid}, 0); await new Promise((done) => setTimeout(done, 20)); }
     });`);
@@ -45,14 +46,17 @@ const start = (t, root, dir, extra = {}) => {
 };
 const ran = (root) => waitFor(() => fs.existsSync(path.join(root, 'ran')), { timeoutMs: 30000, what: 'the inner test to run' });
 const go = (root) => fs.writeFileSync(path.join(root, 'go'), '');
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+// the lock names the `node --test` process, once the script has handed it over
+const handedOver = (dir, script) => waitFor(() => readJson(lockPath(dir)).pid !== script.pid, { what: 'the lock to go to node --test' });
 
 test('a second full run waits, says once who holds the lock, and starts when it is released', SLOW, async (t) => {
   const dir = lockDirOf();
   const [first, second] = [suite(t), suite(t)];
   const one = start(t, first, dir);
   await ran(first);
+  await handedOver(dir, one.child);
   const held = readJson(lockPath(dir));
-  assert.equal(held.pid, one.child.pid);
   assert.equal(held.worktree, fs.realpathSync(first));
   assert.ok(Date.parse(held.at));
   const two = start(t, second, dir);
@@ -65,7 +69,7 @@ test('a second full run waits, says once who holds the lock, and starts when it 
   const { status, output } = await two.ended;
   assert.equal(status, 0, output);
   assert.equal(output.match(/test lock: waiting .*/g).length, 1, output);
-  assert.ok(output.includes(`pid ${one.child.pid} in ${fs.realpathSync(first)}, since ${held.at}`), output);
+  assert.ok(output.includes(`pid ${held.pid} in ${fs.realpathSync(first)}, since ${held.at}`), output);
   assert.match(output, /test lock: taken after \d+s of waiting/);
   assert.equal(fs.existsSync(lockPath(dir)), false, 'released');
 });
@@ -85,16 +89,52 @@ test('a lock whose process is gone, or whose pid now belongs to another process,
   }
 });
 
-for (const signal of ['SIGINT', 'SIGTERM']) {
-  test(`${signal} releases the lock`, SLOW, async (t) => {
+test('a holder and a waiter with another time zone and language do not both hold the lock', SLOW, async (t) => {
+  const dir = lockDirOf();
+  const [first, second] = [suite(t), suite(t)];
+  const one = start(t, first, dir, { TZ: 'Asia/Tokyo', LANG: 'de_DE.UTF-8', LC_ALL: '' });
+  await ran(first);
+  await handedOver(dir, one.child);
+  const two = start(t, second, dir, { TZ: 'America/New_York', LANG: 'en_US.UTF-8', LC_ALL: '' });
+  await waitFor(() => two.output().includes('test lock: waiting') || fs.existsSync(path.join(second, 'ran')), { timeoutMs: 30000, what: 'the second run to wait' });
+  assert.equal(fs.existsSync(path.join(second, 'ran')), false, two.output());
+  go(first);
+  go(second);
+  assert.equal((await two.ended).status, 0, two.output());
+});
+
+test('a killed script leaves the lock with its tests until they end', SLOW, async (t) => {
+  const dir = lockDirOf();
+  const [first, second] = [suite(t), suite(t)];
+  const one = start(t, first, dir);
+  await ran(first);
+  await handedOver(dir, one.child);
+  const tests = readJson(lockPath(dir)).pid;
+  const killed = new Promise((resolve) => one.child.on('exit', resolve));
+  one.child.kill('SIGKILL');
+  await killed;
+  const two = start(t, second, dir);
+  await waitFor(() => two.output().includes('test lock: waiting'), { timeoutMs: 30000, what: 'the second run to say it waits' });
+  assert.ok(alive(tests));
+  assert.equal(fs.existsSync(path.join(second, 'ran')), false);
+  go(first);
+  go(second);
+  assert.equal((await two.ended).status, 0, two.output());
+  assert.equal(alive(tests), false);
+});
+
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+  test(`${signal} ends the tests and releases the lock`, SLOW, async (t) => {
     const dir = lockDirOf();
     const root = suite(t);
     const run = start(t, root, dir);
     await ran(root);
     assert.ok(fs.existsSync(lockPath(dir)));
+    const inner = Number(fs.readFileSync(path.join(root, 'pid'), 'utf8'));
     run.child.kill(signal);
     await run.ended;
     assert.equal(fs.existsSync(lockPath(dir)), false, run.output());
+    await waitFor(() => !alive(inner), { what: 'the test file process to end' });
   });
 }
 
@@ -145,3 +185,35 @@ test('the time a gate waited for another test run is not part of its recorded ti
   assert.equal(check.waitedSeconds, 500);
   assert.equal(check.seconds, 0, 'a gate shorter than the wait it reports is not negative');
 });
+
+// A gate whose lane prints `waiting`, stays `ms` and, when `taken`, says that its tests start.
+const waitingLane = (ms, taken) => `console.log('test lock: waiting for another full test run: pid 1 in /x, since now');
+setTimeout(() => ${taken ? "console.log('test lock: taken after 2s of waiting, the tests start')" : '0'}, ${ms});`;
+const gateProject = (lane) => makeProject({ withGit: true, config: { gate: { lanes: { full: { command: 'node lane.js' } } } }, files: { 'lane.js': lane } });
+const NO_PREFLIGHT = { AGENTDESK_GATE_NO_PREFLIGHT: '1' };
+
+test('the wait for the test lock does not count against the time limit of a gate, up to as long again', SLOW, () => {
+  const env = { ...NO_PREFLIGHT, AGENTDESK_GATE_TIMEOUT_S: '3' };
+  const waited = runScript(gateProject(waitingLane(4000, true)), 'verify.js', ['MAIN'], { env });
+  assert.equal(waited.status, 0, waited.stdout + waited.stderr);
+  const project = gateProject(waitingLane(30000, false));
+  const hung = runScript(project, 'verify.js', ['MAIN'], { env });
+  assert.equal(hung.status, 1, hung.stdout + hung.stderr);
+  assert.match(readJson(path.join(project.root, '.monitor', 'state', 'checks.json')).MAIN.note, /^stopped: ran longer than 3s/);
+});
+
+for (const lock of ['lane-full', 'browser-TASK-9']) {
+  test(`a gate behind ${lock} does not count the time its holder waits for the test lock`, SLOW, (t) => {
+    const project = gateProject('');
+    const state = path.join(project.root, '.monitor', 'state');
+    for (const dir of ['locks', 'logs']) fs.mkdirSync(path.join(state, dir), { recursive: true });
+    fs.writeFileSync(path.join(state, 'logs', 'TASK-9.log'), 'test lock: waiting for another full test run: pid 1 in /x, since now\n');
+    const file = path.join(state, 'locks', `${lock}.lock`);
+    // the holder is a shell that removes its lock itself, later than the waiter's own limit
+    const holder = spawn('sh', ['-c', `sleep 4; rm "${file}"; sleep 30`], { stdio: 'ignore' });
+    t.after(() => holder.kill());
+    fs.writeFileSync(file, JSON.stringify({ pid: holder.pid, space: gateLock.pidSpace(), at: new Date().toISOString(), task: 'TASK-9' }));
+    const run = runScript(project, 'verify.js', ['MAIN'], { env: { ...NO_PREFLIGHT, AGENTDESK_GATE_BROWSER_WAIT_S: '1' } });
+    assert.equal(run.status, 0, run.stdout + run.stderr);
+  });
+}
