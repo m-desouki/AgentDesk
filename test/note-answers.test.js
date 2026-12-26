@@ -169,7 +169,7 @@ test('closing a note says so when the decision was set to accepted or rejected w
 
 test('what Claude is told: a note is never a yes', () => {
   const read = (file) => fs.readFileSync(path.join(__dirname, '..', 'plugin', file), 'utf8');
-  for (const file of ['skills/coordinator/SKILL.md', 'hooks/session-guard.js', 'monitor/lib/requests.js']) assert.match(read(file), /a note is never a yes/i, file);
+  for (const file of ['skills/coordinator/SKILL.md', 'monitor/lib/pending-clicks.js', 'monitor/lib/requests.js']) assert.match(read(file), /a note is never a yes/i, file);
   // a tool description states facts, without "never" (test/directory.test.js)
   assert.match(read('mcp/server.js'), /a note is not a yes: it leaves the decision open, and only an option/i);
 });

@@ -112,6 +112,8 @@ const explanationProperties = {
   combinable: { type: 'boolean', description: 'true only when the owner may take all the options together (several fixes, say): the card then gets an "All" button. Leave it out when one option excludes another (this or that, delete or keep)' },
   recommend: text('The recommended choice and why'),
   task: text('Decisions only: the TASK-n the question is about (several with commas), or "none". A task its title only mentions then keeps its own start card'),
+  removes: { type: 'array', description: 'Each thing the owner has today and loses with this choice, as a short text in the project language (one line, up to 100 characters). The card then begins with "This removes: ..."', items: { type: 'string' } },
+  pictures: { type: 'array', description: 'Pictures the owner should look at before answering: paths relative to the project root of image files under backlog/docs, at most 6, with none of $ ` % & " \' ! ^ ; | < > ( ) or curly quotes in the path; for decision and step cards (a task or draft refuses it). The page shows no picture; each gets a button that copies the command that opens it', items: { type: 'string' } },
 };
 
 // What each tool does to its surroundings, in the words of the MCP specification. destructiveHint is false only for a tool that just
@@ -239,15 +241,23 @@ const TOOLS = [
     name: 'monitor_decision_create',
     title: 'Ask the owner to decide',
     annotations: ADDS,
-    description: 'Creates a decision card on the monitor page (a Backlog.md decision) with its explanation and options. Applies to a choice the owner has to make, and the card stays open until they make it (a note or a question of theirs is not a choice); a step to do by hand, or a question with a typed answer, is a step card (monitor_user_action_open).',
-    inputSchema: { type: 'object', properties: { title: text('The question, in the project language'), ...explanationProperties, startsNothing: { type: 'boolean', description: 'true when no option of the card starts work on a task it names. Without it the card is refused while such a task depends or waits on one an agent is working on' } }, required: ['title', 'summary'] },
+    description: 'Creates a decision card on the monitor page (a Backlog.md decision) with its explanation and options. Applies to a choice the owner has to make, and the card stays open until they make it (a note or a question of theirs is not a choice); a step to do by hand, or a question with a typed answer, is a step card (monitor_user_action_open). `removes` is required whenever anything the owner can see or use goes away with the choice: an acceptance covers only what the title and that line say. A rejection (not a postponement) stops the matter until the owner accepts a card for the task afterwards: another card for the same task is refused until the owner asks for it again in words (`ownerAsked`).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        title: text('The question, in the project language'), ...explanationProperties,
+        startsNothing: { type: 'boolean', description: 'true when no option of the card starts work on a task it names. Without it the card is refused while such a task depends or waits on one an agent is working on' },
+        ownerAsked: text('Only after the owner rejected a card for the same task: their own words that asked for this one, 3 to 300 characters. Never your own reason'),
+      },
+      required: ['title', 'summary'],
+    },
     run: (input) => runScript('card.js', ['decision', JSON.stringify(input)]),
   },
   {
     name: 'monitor_card_details',
     title: 'Write a card explanation',
     annotations: { ...CHANGES, idempotentHint: true },
-    description: 'Writes or replaces the explanation shown when the owner opens a decision, task or suggestion draft. A DRAFT-n also needs the draft\'s exact title.',
+    description: 'Writes or replaces the explanation shown when the owner opens a decision, task or suggestion draft. `removes` and `pictures` left out keep the list the card has; [] takes it off. A DRAFT-n also needs the draft\'s exact title.',
     inputSchema: { type: 'object', properties: { id: text('decision-n, TASK-n or DRAFT-n'), title: text('Exact draft title (DRAFT-n only)'), ...explanationProperties }, required: ['id', 'summary'] },
     run: (input) => runScript('card.js', ['details', JSON.stringify(input)]),
   },
@@ -266,7 +276,7 @@ const TOOLS = [
     description: 'Opens a step card on the monitor page. Applies to a step only the owner can do by hand, or a question that needs a typed answer; a choice is a decision card (monitor_decision_create).',
     inputSchema: {
       type: 'object',
-      properties: { id: text('Short id: letters, digits, dots, dashes'), title: text('What to do'), detail: text('Steps, in the project language'), command: text('A shell command to copy, if any'), phrase: text('The exact words the owner must type in the chat, one line, up to 200 characters; the card shows them with a Copy button. Do not repeat them in detail'), risk: text('What can go wrong, if anything'), question: { type: 'boolean', description: 'true when the owner must type an answer' }, delegatable: { type: 'boolean', description: 'false when the coordinator can never do it instead' }, task: text('The TASK-n this step blocks, if any (the Remaining list shows the task as waiting on the owner)') },
+      properties: { id: text('Short id: letters, digits, dots, dashes'), title: text('What to do'), detail: text('Steps, in the project language'), command: text('A shell command to copy, if any'), phrase: text('The exact words the owner must type in the chat, one line, up to 200 characters; the card shows them with a Copy button. Do not repeat them in detail'), risk: text('What can go wrong, if anything'), question: { type: 'boolean', description: 'true when the owner must type an answer' }, delegatable: { type: 'boolean', description: 'false when the coordinator can never do it instead' }, task: text('The TASK-n this step blocks, if any (the Remaining list shows the task as waiting on the owner)'), pictures: explanationProperties.pictures },
       required: ['id', 'title'],
     },
     run: (input) => runScript('card.js', ['action-open', JSON.stringify(input)]),
