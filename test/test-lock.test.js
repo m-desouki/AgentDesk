@@ -1,4 +1,5 @@
-// One full test run at a time on this computer (scripts/test-lock.js, taken by scripts/test.js), and the gates that see it wait.
+// One heavy test run at a time on this computer (scripts/test-lock.js, taken by scripts/test.js: the machine lock, then for one release
+// the old test-suite.lock), and the gates that see it wait. The machine lock lives in this file's own AGENTDESK_HOME.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -69,7 +70,7 @@ test('a second full run waits, says once who holds the lock, and starts when it 
   const { status, output } = await two.ended;
   assert.equal(status, 0, output);
   assert.equal(output.match(/test lock: waiting .*/g).length, 1, output);
-  assert.ok(output.includes(`pid ${held.pid} in ${fs.realpathSync(first)}, since ${held.at}`), output);
+  assert.match(output, new RegExp(`test lock: waiting for another heavy test run on this computer: ${path.basename(first)} \\(npm test\\), since `), output);
   assert.match(output, /test lock: taken after \d+s of waiting/);
   assert.equal(fs.existsSync(lockPath(dir)), false, 'released');
 });

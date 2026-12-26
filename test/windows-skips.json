@@ -67,6 +67,7 @@
   "launch-config.test.js": "runs git in projects in the temp folder, not tried on Windows",
   "linux.test.js": "uses sh, ps and lsof",
   "live-board.test.js": "uses ps",
+  "machine-lock.test.js": "the machine lock stays on the file lock on Windows until one manual run there proves the system lock (UV_FS_O_EXLOCK); the tests use signals and process groups",
   "make-demo.test.js": "runs git in projects in the temp folder, not tried on Windows",
   "marketplace-name.test.js": "uses ps and lsof",
   "merge-guarded.test.js": "runs git in projects in the temp folder, not tried on Windows",
@@ -108,6 +109,7 @@
   "unsupported-system.test.js": "uses sh and symlinks",
   "usage.test.js": "uses sh and ps",
   "user-action-cards.test.js": "uses ps",
+  "verify-machine-lock.test.js": "uses process groups and signals; the machine lock is not tried on Windows yet",
   "verify.test.js": "uses sh and ps",
   "work-settings.test.js": "uses ps and symlinks"
 }
