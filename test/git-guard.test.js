@@ -5,6 +5,8 @@ const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { CLI_FILE, git, makeProject, projectEnv } = require('./helpers');
+const { loadConfig } = require('../plugin/monitor/lib/config');
+const { mergeGuarded } = require('../plugin/monitor/lib/merge-guarded');
 
 const guard = (project, ...args) => spawnSync(process.execPath, [CLI_FILE, 'guard', ...args], { cwd: project.root, encoding: 'utf8', env: projectEnv(project), timeout: 30000 });
 const hookOf = (project) => path.join(project.root, '.git', 'hooks', 'reference-transaction');
@@ -99,6 +101,30 @@ test('without node on the PATH the hook still works; without any node only a cha
   fs.writeFileSync(hookOf(project), fs.readFileSync(hookOf(project), 'utf8').replace(/^NODE=.*$/m, "NODE='/no/such/node'"), { mode: 0o755 });
   for (const ref of ['refs/tags/t', 'refs/remotes/o/main']) assert.equal(run('update-ref', ref, project.first).status, 0, ref);
   assert.match(run('update-ref', 'refs/heads/other', project.first).stderr, /refused: no node.*delete .*reference-transaction/);
+});
+
+test('agentdesk merge moves the guarded branch: it writes the pass line before git moves it', async () => {
+  const project = guarded();
+  git(project.root, 'config', 'user.name', 't');
+  git(project.root, 'config', 'user.email', 't@example.invalid');
+  git(project.root, 'checkout', '-q', 'main');
+  const config = loadConfig({ cwd: project.root, env: {} });
+  const { outcome, commit, line } = await mergeGuarded({ config, task: 'TASK-7', branch: 'work', runGate: async () => 'pass' });
+  assert.equal(outcome, 'merged', line);
+  assert.equal(tip(project, 'main'), commit);
+});
+
+// The limits docs/REFERENCE.md names. When one of them fails, git has started to ask the hook: change that text.
+test('what the hook cannot stop: a forced copy onto the branch; a refused forced rename loses the other branch', () => {
+  const project = guarded();
+  writeLedger(project);
+  git(project.root, 'branch', 'spare', 'work');
+  git(project.root, 'branch', '-C', 'work', 'main');
+  assert.equal(tip(project, 'main'), project.commit, 'git copies a branch without a reference transaction');
+  const out = spawnSync('git', ['branch', '-M', 'spare', 'main'], { cwd: project.root, encoding: 'utf8', env: projectEnv(project), timeout: 30000 });
+  assert.notEqual(out.status, 0);
+  assert.match(out.stderr, /git fsck --lost-found/);
+  assert.equal(git(project.root, 'for-each-ref', 'refs/heads/spare'), '');
 });
 
 test('guard install: a hook of someone else is left alone, our own is updated, other words exit 2', () => {

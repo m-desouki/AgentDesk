@@ -26,7 +26,7 @@ const path = require("path");
 const { execFileSync } = require("child_process");
 const BRANCHES = "refs/heads/";
 const refuse = (why) => { console.error(`agentdesk guard: refused: ${why}`); process.exit(1); };
-const WAY_OUT = `to take the guard away, delete ${process.argv[2]}`;
+const WAY_OUT = `to take the guard away, delete ${path.resolve(process.argv[2])}`;
 // Lower case: where file names ignore case, refs/heads/MAIN is the same file as refs/heads/main.
 const plain = (ref) => ref.toLowerCase();
 
