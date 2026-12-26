@@ -26,7 +26,7 @@ The project's CLAUDE.md and the owner's rules win over this text; the owner's ne
 ## Typed words
 - These need the owner's own words in chat, unless the project's CLAUDE.md allows them: a push, publishing or changing anything public (a setting, a release, an issue), a permanent deletion, spending, anything else that cannot be undone, and whatever CLAUDE.md adds.
 - A click or a note is not enough: any program running as the same user on this machine can produce one (README, "Limits").
-- Open one user action that holds the exact phrase to type, and in chat only point to it. The words cover that one action, not the next one.
+- Open one user action with the exact phrase to type in its `phrase` field (not repeated in `detail`), and in chat only point to it. The words cover that one action, not the next one.
 
 ## Session start, and after every compaction
 - `monitor_status`: right project and URL; server down: `/agentdesk:start`. Existing work unrecorded: "Taking over existing work" first.
