@@ -2,6 +2,16 @@
 
 All notable changes. Versions follow [semantic versioning](https://semver.org): from 1.0.0 on, the names listed under [Stability](docs/REFERENCE.md#7-stability) change only with a new major version. The 0.2.x releases promised nothing.
 
+## Unreleased
+
+- **No file can allow a push, anything public, a permanent deletion or spending any more.** Up to 1.8.0 the coordinator skill, `/agentdesk:start` and the session-start note let the project's `CLAUDE.md` allow them without your typed words. An agent or a run on your Console credit can edit `CLAUDE.md`, so they now always wait for your typed words in the chat. `CLAUDE.md` can still add to what needs them.
+- The list of what needs your typed words is the same everywhere (a push, anything public, a permanent deletion, spending and anything else that cannot be undone): the role lines, the session-start note, `/agentdesk:start` and the skill.
+- **The coordinator looks at every result before you get it.** When an agent's result comes back, the plugin reminds the coordinator session to open what it names and give its own view beside the agent's. The role lines no longer contradict each other: a full review goes to an agent, the look at a result is the coordinator's. `"coordinatorReminders": false` turns the reminder off.
+- **A question in the desktop app's wrap-up box needs a card too**, as the skill always said; from 0.2.1 the end-of-turn check let it pass. A card made in the turn about another matter no longer silences a question.
+- A launch by the coordinator session with no TASK id or no model gets one line saying so; nothing is refused.
+- New rules in the skill: a gate waits while the load is high or an agent runs a full test suite, a gate that failed on a time limit under load is rerun once before it counts, and before saying two tasks can run together the coordinator compares the files their branches change (`git diff --name-only`). `/agentdesk:start` now points to the skill instead of repeating its rules in other words.
+- The idle-task reminder no longer offers to set a task back to To Do; only the owner does that.
+
 ## 1.8.0 (2026-12-25)
 
 **Update: a lost connection no longer fails your work on Console credit, and the page shows at a glance what runs and what waits.** The top of the page is now one quiet line, a running task has one bar with the time left, and a task that does not run says in a word what it waits for. The limit of agents at once that you set is now enforced, and many faults are fixed, so everyone should update.

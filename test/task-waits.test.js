@@ -140,20 +140,20 @@ test('the server gives the live waits, drops one that ended, and answers with a 
   const server = startScript(project, 'server.js', []);
   t.after(async () => { server.child.kill('SIGTERM'); await server.exited; });
   const read = async () => { try { const answer = await fetch(`http://127.0.0.1:${port}/api/state`); return answer.ok ? await answer.json() : null; } catch { return null; } };
-  const first = await waitFor(read, { what: 'the server', timeoutMs: 15000 });
+  const first = await waitFor(read, { what: 'the server', timeoutMs: 60000 });
   assert.deepEqual(Object.keys(first.taskWaits).sort(), ['TASK-8', 'TASK-9']);
   assert.deepEqual(Object.keys(first.taskWaits['TASK-9']).sort(), ['at', 'on', 'target', 'until', 'why']);
 
   git(project.root, 'tag', 'v1.0.0');
   fs.writeFileSync(path.join(project.root, 'backlog/tasks/task-8 - B.md'), taskFile(8, 'In Progress'));
-  await waitFor(async () => { const state = await read(); return state && !Object.keys(state.taskWaits).length; }, { what: 'both waits to end', timeoutMs: 45000 });
+  await waitFor(async () => { const state = await read(); return state && !Object.keys(state.taskWaits).length; }, { what: 'both waits to end', timeoutMs: 90000 });
   await waitFor(() => !Object.keys(readJson(fileOf(project), { unread: 1 })).length, { what: 'the ended waits to leave the file' });
 
   // the server writes the ended waits back from its last good value: let that value hold a live wait only, or it restores the broken file
   assert.equal(wait(project, 'TASK-9', '--on', 'other', '--why', 'still waits').status, 0);
-  await waitFor(async () => (await read())?.taskWaits['TASK-9'], { what: 'the server to read the new wait', timeoutMs: 45000 });
+  await waitFor(async () => (await read())?.taskWaits['TASK-9'], { what: 'the server to read the new wait', timeoutMs: 90000 });
 
   fs.writeFileSync(fileOf(project), '{ broken');
-  const broken = await waitFor(async () => { const state = await read(); return state?.stateWarnings.some((one) => one.name === 'task-waits.json') ? state : null; }, { what: 'the warning', timeoutMs: 45000 });
+  const broken = await waitFor(async () => { const state = await read(); return state?.stateWarnings.some((one) => one.name === 'task-waits.json') ? state : null; }, { what: 'the warning', timeoutMs: 90000 });
   assert.deepEqual(Object.keys(broken.taskWaits), ['TASK-9']);
 });

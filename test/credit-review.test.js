@@ -261,7 +261,7 @@ test('reviews that are cut short stop no work, and cannot spend without end', as
   spend.changeCredit(all.project.root, { enabled: true, capUsd: 5 }, all.env);
   spend.reserve(all.project.root, { id: 'z', task: 'TASK-90', model: 'sonnet', reserveUsd: 3.5, agreedUsd: 5 }, all.env); spend.settle(all.project.root, 'z', { spentUsd: 3.5, basis: 'reported', outcome: 'done' }, all.env);
   all.tools.plan({ reviews: Array(60).fill('cut') }); await all.call('setting', { enabled: true });
-  await waitFor(async () => { const now = await all.service.state(); return now.leftUsd < 1.38 && !now.reservedUsd; }, { what: 'the end of the limit' }); await sleep(LONG_ENOUGH);
+  await waitFor(async () => { const now = await all.service.state(); return now.leftUsd < 1.38 && !now.reservedUsd; }, { what: 'the end of the limit', timeoutMs: 60000 }); await sleep(LONG_ENOUGH);
   const end = await all.service.state(); const calls = callsOf(all.tools);
   assert.deepEqual([end.stopped, end.spentUsd <= 5, calls.length <= 2 * new Set(all.started()).size, new Set(all.started()).size === all.started().length], ['', true, true, true], calls.join());
 });

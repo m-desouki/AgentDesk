@@ -81,13 +81,16 @@ const CLAUDE = `const FAILURES = ${JSON.stringify(FAILURES)}; const send = (even
     if (plan.partial && !isReview) { send({ type: 'assistant', message: { id: 'm1', model, usage } }); fs.writeFileSync(plan.partial, 'half'); }
     for (const [error_status, error] of service.retries || [[service.api_error_status, service.api_error_status ? 'overloaded' : 'unknown']]) send({ type: 'system', subtype: 'api_retry', attempt: 1, error_status, error });
     if (service.aborted) send({ type: 'assistant', message: { id: 'c1', model, usage: service.usage }, aborted: true });
-    if (service.hangs) { process.on('SIGINT', () => process.exit(130)); setInterval(() => {}, 1000); return; }
+    // an event of claude's own (no answer, no tokens): once the run has heard it, it has heard the retries before it
+    if (service.hangs) { process.on('SIGINT', () => process.exit(130)); send({ type: 'assistant', message: { id: 'r1', model: '<synthetic>', usage: { input_tokens: 0, output_tokens: 0 } } }); setInterval(() => {}, 1000); return; }
     send({ type: 'assistant', message: { id: 'e1', model: '<synthetic>', usage: { input_tokens: 0, output_tokens: 0 } } });
     send({ type: 'result', subtype: 'success', is_error: true, total_cost_usd: plan.partial ? 0.02 : 0, usage: plan.partial && !isReview ? usage : { ...usage, input_tokens: 0, output_tokens: 0 }, ...service, result: service.result + (plan.leak ? ' ' + key : '') }); return;
   }
+  // listening, or deaf, before the answer is out: a test stops the run as soon as the run has heard it
+  if (what === 'hang') process.on('SIGINT', () => process.exit(130));
+  if (what === 'deaf') process.on('SIGINT', () => {});
   send({ type: 'assistant', message: { id: 'm1', model, usage } });
-  if (what === 'hang' || what === 'payer') { if (what === 'hang') process.on('SIGINT', () => process.exit(130)); setInterval(() => {}, 1000); return; }
-  if (what === 'deaf') { process.on('SIGINT', () => {}); setInterval(() => {}, 1000); return; }
+  if (what === 'hang' || what === 'payer' || what === 'deaf') { setInterval(() => {}, 1000); return; }
   if (what === 'crash') { process.stderr.write('stack with ' + key); process.exitCode = 1; return; }
   if (isReview) {
     if (plan.reviewWrites) fs.writeFileSync(plan.reviewWrites, 'by the review');
