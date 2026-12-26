@@ -29,7 +29,7 @@ const FAILURES = {
   'not-waiting': 'Nothing is waiting for a key.\nThis computer has no place to keep the key, so it is typed each time the monitor starts.\nTurn the work on, on the page, then type this command again.',
   gone: 'That project does not wait any more. The key was not used.',
   'no-project': 'No AgentDesk project can be read in this folder. Go to the folder of the project, then type this command again.',
-  'key-record': 'The list of which project uses which key cannot be read. Nothing was changed.\nDelete ~/.agentdesk/credit/key-owners.json, then add the key of each project again.\nThe keys of the other projects stay in the system store until each is saved again or deleted with credit-key delete.',
+  'key-record': 'The list of which project uses which key cannot be read. Nothing was changed.\nDelete ~/.agentdesk/credit/key-owners.json, then add the key of each project again.\nDeleting it makes a new random value: once a key is added again and you say yes, what was spent with it before no longer counts, in this project and in the others.\nThe keys of the other projects stay in the system store until each is saved again or deleted with credit-key delete.',
   busy: 'Another window or terminal is saving a key now. Nothing was changed. Try again in a moment.',
   debugger: 'A debugger is open on this command or on the monitor, and another program could read the key through it. Nothing was asked or changed.\nOpen another terminal, without NODE_OPTIONS, and type the command again. If it says so again, restart the monitor.',
   refused: 'Cancelled. Nothing was changed.',

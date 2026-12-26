@@ -615,8 +615,9 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
   const isAnswering = () => !hold || (now() >= hold.until && !hold.probe && !waitingForService().length);
   const hasRoom = () => isOpen() && isAnswering() && active().filter((run) => run.parked !== 'owner').length < atOnce();
   // Does the note of the keys still name the key of the yes? Edited by hand, it does not: then the yes ends, and only a new one names the amount.
+  // A changed salt leaves the print, so the tag is also worked out again from the key of the yes.
   const isSameTag = (tag) => (spend.keyNow(root, env)?.tag ?? null) === tag;
-  const holds = async (agreed) => Boolean(agreed) && await consoleKey.isCurrent(agreed.since) && isSameTag(agreed.tag);
+  const holds = async (agreed) => Boolean(agreed) && await consoleKey.isCurrent(agreed.since) && isSameTag(agreed.tag) && consoleKey.countTag(agreed.key) === agreed.tag;
   const keyOfYes = () => (yes.tag ? { tag: yes.tag, since: new Date(yes.since).toISOString() } : null);
   const watchKey = async () => {
     if (!isReadOnly && consoleKey.isGone() && spend.readCredit(root, env).enabled) { forget(); endRuns(); turnOff(); return; }
@@ -828,6 +829,8 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
     const { model } = modelOfTask(details);
     const file = await lookForClaude();
     if (!file || !await canReach()) return;
+    // the note of the keys may have been edited during the waits above
+    if (!await holds(yes)) return;
     // no await from here on: what is checked now still holds when claude starts
     if (!hasRoom() || isAsked(task) || choiceNow() !== choice || spend.readCredit(root, env).leftUsd < reserveOf(model)) return;
     const id = crypto.randomBytes(4).toString('hex');

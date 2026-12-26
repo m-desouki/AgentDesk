@@ -515,8 +515,9 @@ test('how a run ends: its outcome, what it counts, and what is left behind', asy
 
 test('a stop ends the process, also one that does not listen, and counts one whole answer more', async (t) => {
   for (const plan of ['hang', 'deaf']) {
-    const { run, tools } = newRun(t, plan);
-    await waitFor(() => tools.calls('claude').length === 1, { what: 'claude' }); await sleep(700); // its pid is there before it has read the task
+    let isAnswered = false; // claude has its key, listens (or is deaf) and its answer has arrived
+    const { run } = newRun(t, plan, { onEvent: () => { isAnswered = true; } });
+    await waitFor(() => isAnswered, { what: 'an answer of claude', timeoutMs: 60000 });
     run.stop('owner');
     if (plan === 'deaf') run.stop('owner');
     const result = await run.done;
