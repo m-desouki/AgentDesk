@@ -26,6 +26,12 @@ test('a folder of its own, inline code and mere reading are not named', () => {
   ]) assert.deepEqual(found(command), [], command);
 });
 
+test('a huge command returns fast and silent: only its start is read', () => {
+  const began = Date.now();
+  assert.deepEqual(found(`${'$(('.repeat(30000)}; python3 /tmp/x.py`), []);
+  assert.ok(Date.now() - began < 2000, `took ${Date.now() - began} ms`);
+});
+
 test('through on-bash.sh: a warning with no decision; silent without such a script', { skip: process.platform === 'win32' }, () => {
   const project = makeProject();
   const run = (command) => spawnSync('sh', [path.join(PLUGIN_DIR, 'hooks', 'on-bash.sh'), 'temp'], {

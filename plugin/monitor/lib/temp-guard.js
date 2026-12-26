@@ -5,7 +5,7 @@ const path = require('path');
 const { commandsOf } = require('./role-line');
 const { unwrap } = require('./kill-guard');
 
-const MAX_COMMAND = 65536;
+const MAX_COMMAND = 8192; // commandsOf is slow on a long run of "$((": 64 KB of it took 7.5 s
 const INTERPRETERS = /^(?:node|python(?:\d(?:\.\d+)?)?|bash|sh|zsh|dash|ruby|perl|php|deno|bun|source|\.)$/;
 const PROGRAM_READERS = /^(?:g?sed|[gmn]?awk)$/; // run a script named with -f
 const INLINE = /^(?:-[a-z]*[ce]|-m|--eval|--print|-p)$/; // the program is in the command or a module: no script file is named
