@@ -230,7 +230,7 @@ All the rules are on the [janitor page](docs/JANITOR.md).
 
 ## How it works
 
-**You talk to one Claude Code session, the coordinator. It only coordinates; agents do the work.** It starts an agent for each job, runs the gates, merges, and keeps the page up to date. Once the monitor runs, the plugin gives it five lines on its role at every prompt and session start, and refuses its own file edits (`Edit`, `Write`, `NotebookEdit`; Bash is not stopped): the work goes to an agent with a TASK id. Sessions in a linked worktree are left alone. Its Claude memory folder and plan files stay open; `"editGuard": false` in `.claude/monitor.json` turns the refusal off ([settings](docs/REFERENCE.md)).
+**You talk to one Claude Code session, the coordinator. It only coordinates; agents do the work.** It starts an agent for each job, runs the gates, merges, and keeps the page up to date. Once the monitor runs, the plugin gives it a few lines on its role at every prompt and session start, and refuses its own file edits (`Edit`, `Write`, `NotebookEdit`; Bash is not stopped): the work goes to an agent with a TASK id. Sessions in a linked worktree are left alone. Its Claude memory folder and plan files stay open; `"editGuard": false` in `.claude/monitor.json` turns the refusal off ([settings](docs/REFERENCE.md)).
 
 <img src="docs/images/how-it-works-en.webp" width="860" alt="You talk to the Claude Code session, the coordinator. It starts agents, which hooks record on the AgentDesk page, and sends updates and cards there. Your clicks go back to the session.">
 
@@ -238,7 +238,7 @@ All the rules are on the [janitor page](docs/JANITOR.md).
 
 - **One config file**, `.claude/monitor.json`, turns AgentDesk on for a project. Without it the plugin does nothing there.
 - **Hooks** record the agents and tell the session that it is the coordinator.
-- **A skill** gives the session its working rules. Rules in your own `CLAUDE.md` come first.
+- **A skill** gives the session its working rules. Rules in your own `CLAUDE.md` come first, except that no file can allow a push, anything public, a permanent deletion or spending without your typed words in the chat.
 - **A watcher** in the session waits for your clicks and prints them there.
 
 Each project has its own port and its own files, so several projects on one machine never mix. More in the [guide](docs/GUIDE.md#1-the-idea-in-five-lines).
