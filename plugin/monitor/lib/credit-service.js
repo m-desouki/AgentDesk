@@ -725,7 +725,7 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
     const answered = shown.answers;
     const onEvent = ({ answers }) => { shown.answers = answered + answers; if (!answers || hold?.probe !== shown.id) return; isLookWrong = isLookWrong || isTriedAnyway; hold = null; };
     try {
-      run.process = runner.startRun({ claude: file, key: yes.key, model: by, capUsd, prompt, repo, worktreesDir, base, task: shown.task, id: tree ? id : shown.id, extraEnv: runEnv(), onEvent, kind, tree });
+      run.process = runner.startRun({ claude: file, key: yes.key, model: by, capUsd, prompt, repo, worktreesDir, base, task: shown.task, id: tree ? id : shown.id, extraEnv: runEnv(), onEvent, kind, tree, stateDir });
     } catch (e) {
       const isKnown = e instanceof runner.RunError;
       if (!isKnown) console.error('credit: a run could not start', (e && e.code) || 'error'); // the code alone: a message could quote anything

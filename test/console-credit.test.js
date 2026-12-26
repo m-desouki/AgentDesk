@@ -1415,7 +1415,7 @@ test('beside the coordinator: no agent starts on the task; a run ends when the m
   // the folder of the run that was cut is what a later server removes, once it is a day old (lib/credit-leftovers.js)
   const left = () => fs.readdirSync(temp).filter((name) => name.startsWith('agentdesk-credit-')).length;
   assert.equal(left(), 1, 'the killed monitor left its folder');
-  assert.deepEqual([await removeLeftovers({ tmp: temp, env, now: Date.now() + 2 * 24 * 60 * 60 * 1000 }), left()], [process.getuid ? 1 : 0, process.getuid ? 0 : 1], 'a folder as a run really leaves it is known');
+  assert.deepEqual([await removeLeftovers({ stateDir: project.stateDir, tmp: temp, env, now: Date.now() + 2 * 24 * 60 * 60 * 1000 }), left()], [process.getuid ? 1 : 0, process.getuid ? 0 : 1], 'a folder as a run really leaves it is known');
 });
 
 test('the watcher ends the run when its time is up, and only then; a run whose watcher is ended is stopped', async (t) => {

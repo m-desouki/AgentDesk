@@ -65,3 +65,21 @@ test('arguments reach node --test', (t) => {
   assert.equal(status, 0, stdout + stderr);
   assert.deepEqual(ran, ['second'], 'the test the pattern names, and no other');
 });
+
+test('named files run alone, with the options and the config of the suite; a listed one runs on Windows too', (t) => {
+  const one = runScriptAs(t, 'linux', ['test/passes.test.js']);
+  assert.equal(one.status, 0, one.stdout + one.stderr);
+  assert.deepEqual(one.ran, [CONFIG_LINE, 'second'], 'the file that fails was not named');
+  const listed = runScriptAs(t, 'win32', ['--test-name-pattern', 'fails', 'test/fails.test.js']);
+  assert.equal(listed.status, 1, listed.stdout + listed.stderr);
+  assert.deepEqual(listed.ran, ['fails']);
+});
+
+test('a named file that is not there stops the run, also beside one that is', (t) => {
+  for (const args of [['test/absent.test.js'], ['test/passes.test.js', 'test/absent.test.js'], ['test/passes.test'], ['test']]) {
+    const { status, stderr, ran } = runScriptAs(t, 'linux', args);
+    assert.equal(status, 1, args.join(' '));
+    assert.match(stderr, new RegExp(`no such test file: ${args.at(-1).replaceAll('.', '\\.')} `));
+    assert.deepEqual(ran, [], args.join(' '));
+  }
+});
