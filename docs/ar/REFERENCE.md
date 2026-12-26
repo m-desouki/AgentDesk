@@ -216,7 +216,8 @@
 | السكربت | ما يفعله |
 | --- | --- |
 | `node scripts/make-demo.js <new folder> [--port n] [--language en\|ar]` | يبني مشروعا مصطنعا لمشاهدة الصفحة به |
-| `scripts/export-clean.sh [target] [ref]` | ينسخ الملفات المتتبعة إلى مجلد جديد فيه commit واحد ومؤلف محايد، ويتحقق من خلو النسخة مما لا يجوز نشره |
+| `scripts/export-clean.sh [target] [ref]` | ينسخ الملفات المتتبعة إلى مجلد جديد فيه commit واحد ومؤلف محايد، ويتحقق من خلو النسخة مما لا يجوز نشره، ومنه كلام المالك |
+| `node scripts/owner-text-check.js [tree] [--project <folder>]` | يفشل إذا وُجدت ملاحظة أو تعليق كتبه المالك على المونيتور (20 حرفًا فأكثر، وأكثر من كلمة) بنصه في ملف متتبع؛ ولا يهم اختلاف الأسطر أو المسافات. يطبع <code dir="ltr">file:line</code> ورقم الطلب، ولا يطبع النص أبدًا. يقرأ <code dir="ltr">requests.jsonl</code> وأرشيفه من النسخة الرئيسية، وينجح حيث لا توجد (CI أو جهاز آخر). يشغله <code dir="ltr">npm test</code> (أي بوابة هذا المستودع) و<code dir="ltr">export-clean.sh</code> |
 | `node scripts/release-notes.js <version>` | يطبع قسم إصدار واحد من CHANGELOG، ليكون ملاحظات إصداره على GitHub |
 | `node scripts/test.js [options]` (`npm test`) | يشغل ملفات الاختبار بالأمر `node --test`، ويترك على Windows الملفات المذكورة في `test/windows-skips.json`. ولا يعمل على الجهاز إلا تشغيل واحد من هذا النوع في كل مرة: انظر أدناه |
 
