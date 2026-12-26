@@ -207,15 +207,19 @@ test('no false alarms: statements, questions inside code or quotes, a URL query;
   assert.equal(blocked.decision, 'block');
 });
 
-test('an AskUserQuestion call counts as a question; a wrap_up ask (the host app\'s own question box) does not, nor the same question in the text (0.2.1)', () => {
+test('an AskUserQuestion call and a wrap_up ask (the host app\'s own question box) both count as a question; the same question in the text is one question', () => {
   const project = makeProject();
   aliveWatcher(project);
   const asked = turnOf(toolUse('AskUserQuestion', { questions: [{ question: 'Which colour?' }] }), text('Done.'));
   assert.equal(fire(project, { hook_event_name: 'Stop', turn: asked }).output.decision, 'block');
   const wrapUp = turnOf(toolUse('mcp__ccd_turn__wrap_up', { recap: 'r', ask: 'Deploy now' }), text('Done.'));
-  assert.equal(fire(project, { hook_event_name: 'Stop', turn: wrapUp }).output, null);
+  const said = fire(project, { hook_event_name: 'Stop', turn: wrapUp }).output;
+  assert.equal(said.decision, 'block');
+  assert.match(said.reason, /wrap-up ask: Deploy now/);
   const repeated = turnOf(toolUse('mcp__ccd_turn__wrap_up', { recap: 'r', ask: 'Should I deploy the fix now?' }), text('All set.\nShould I deploy the fix now?'));
-  assert.equal(fire(project, { hook_event_name: 'Stop', turn: repeated }).output, null);
+  const once = fire(project, { hook_event_name: 'Stop', turn: repeated }).output;
+  assert.equal(once.decision, 'block');
+  assert.equal(once.reason.split('Should I deploy the fix now?').length, 2, 'named once');
 });
 
 test('a question an open card already asks is not flagged; a closed card does not count (0.2.1)', () => {
@@ -849,6 +853,20 @@ test('a card about something else does not cover it; its own card does', () => {
   assert.equal(stopWith(project, 'TASK-7 still needs your decision.'), null);
   writeActions(project, { offer: { id: 'offer', title: 'Optional: tidy the logs', status: 'open', createdAt: minutesAgo(0) } });
   assert.equal(stopWith(project, "If you'd like, I can tidy the logs."), null);
+});
+
+test('a card made in this turn covers a question only when it is the one new card and the question the one thing asked', () => {
+  const lone = stepProject();
+  writeActions(lone, { one: { id: 'one', title: 'Header colour', status: 'open', createdAt: minutesAgo(0) } });
+  assert.equal(stopWith(lone, 'Which colour do you want for the header?'), null, 'one question, one new card');
+  const two = stepProject();
+  writeActions(two, {
+    logs: { id: 'logs', title: 'Optional: tidy the logs', status: 'open', createdAt: minutesAgo(0) },
+    port: { id: 'port', title: 'Move the server to another port', status: 'open', createdAt: minutesAgo(0) },
+  });
+  const said = stopWith(two, 'Which colour do you want for the header?');
+  assert.equal(said?.decision, 'block', 'two new cards about other matters do not silence it');
+  assert.match(said.reason, /If an open card already asks it, name that card in one line\. If it is not a question to the owner, end the turn\./);
 });
 
 test('several asks are listed in one block, once', () => {

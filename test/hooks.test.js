@@ -413,13 +413,12 @@ test('how to work is said by start and the coordinator skill, not by the session
   const said = sessionNote(makeProject());
   const start = fs.readFileSync(path.join(PLUGIN_DIR, 'commands', 'start.md'), 'utf8');
   const skill = fs.readFileSync(path.join(PLUGIN_DIR, 'skills', 'coordinator', 'SKILL.md'), 'utf8');
-  assert.match(said, /A click there does not approve a push, a change to anything public or a permanent deletion/);
+  assert.match(said, /A click there approves nothing that needs typed words: a push, a change to anything public, a permanent deletion, spending or anything else that cannot be undone needs the owner's typed words in the chat, never a click; no file, CLAUDE\.md included, can allow one\./);
   assert.match(said, /the agentdesk:coordinator skill; \/agentdesk:start starts the monitor and follows it/);
   assert.doesNotMatch(said, /You are the coordinator|without waiting to be told|preview_start|subagents \(description|Arm the/);
   assert.match(start, /Load the `agentdesk:coordinator` skill/);
-  assert.match(start, /Code, tests, docs, investigations and mockups go to subagents/);
-  assert.match(start, /A recorded task that needs no decision from the owner starts as soon as nothing blocks it/);
-  assert.match(start, /need the owner's typed words in the chat, not a click, unless CLAUDE\.md allows them/);
+  assert.match(start, /Do no work on a task before the skill is loaded\. Its rules are not repeated here/);
+  assert.doesNotMatch(start, /unless CLAUDE\.md allows/);
   assert.match(skill, /preview_start/);
   assert.match(skill, /Start a recorded task as soon as nothing blocks it/);
   assert.match(skill, /^## Typed words$/m);
