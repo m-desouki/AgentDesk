@@ -2296,6 +2296,22 @@ const noteFor = (btn, target) => {
 
 // The card shows a command on one line: a mark stands where each line of it ends.
 const shownCommand = (command) => command.replace(/\n/g, ' \u23ce ');
+/* pictures:begin */
+// The pictures a card names: one row each, the file name and a button that copies the command that opens it. No picture is
+// shown or loaded. macOS has `open`; elsewhere the path alone is copied, quoted so that pasting it into a shell runs nothing.
+const openCommand = (path, platform) => {
+  // Windows: double quotes hold in cmd and PowerShell, except that PowerShell still reads $ and ` inside them
+  if (platform === 'win32') return /[$`]/.test(path) ? `'${path.replace(/'/g, "''")}'` : `"${path}"`;
+  const single = `'${path.replace(/'/g, `'\\''`)}'`;
+  if (platform !== 'darwin') return single;
+  // in double quotes these still mean something to the shell: such a path goes in single quotes
+  return /["$`\\!]/.test(path) ? `open ${single}` : `open "${path}"`;
+};
+const pictureRows = (pictures, platform) => (pictures || []).map(({ name, path }) => {
+  const command = esc(openCommand(path, platform));
+  return `<div class="cmd"><code title="${command}">${esc(name)}</code><button type="button" class="act copy" data-cmd="${command}">${platform === 'darwin' ? tx('btn.copyOpen') : tx('btn.copyPath')}</button></div>`;
+}).join('');
+/* pictures:end */
 // Each press restarts its own hold: an earlier press's timer must not restore the label early.
 const copyTimers = new WeakMap();
 document.addEventListener('click', async (e) => {
@@ -3331,7 +3347,7 @@ const renderState = (s) => {
   </div>`;
   const decisionRow = (d) => `<div class="row${d.withCoordinator ? ' with-coord' : ''}" data-item="${esc(d.id)}" tabindex="0" data-key="${esc('inbox:decision:' + d.id)}">${d.withCoordinator ? `<span class="rtag">${tx('decision.withCoordinator')}</span>` : ''}
     <span class="dot"${d.withCoordinator ? '' : ' style="background:var(--red)"'}></span>
-    <div class="grow"><div class="title">${ownText(d.title)}</div><div class="sub"><span class="en">${esc(d.id)}</span> · ${agoI(d.date || d.created_date)}${d.options?.length ? ` · <button type="button" class="more-link" data-open-item>${tx('decision.more')}</button>` : ''}${d.deferred ? ` · ${tx('deferred.m')}` : reqStatus(d.id)}</div></div>
+    <div class="grow"><div class="title">${ownText(d.title)}</div><div class="sub"><span class="en">${esc(d.id)}</span> · ${agoI(d.date || d.created_date)}${d.options?.length ? ` · <button type="button" class="more-link" data-open-item>${tx('decision.more')}</button>` : ''}${d.deferred ? ` · ${tx('deferred.m')}` : reqStatus(d.id)}</div>${pictureRows(d.pictures, s.machine?.platform)}</div>
     ${d.deferred ? actButton(tx('btn.restore'), 'undefer_decision', d.id) : (d.options || []).length >= 2 ? `<div class="opts" role="group" aria-label="${tx('decision.optionsAria')}">${decisionButtons(d.id, d.options, d.combinable)}${actButton(tx('btn.defer'), 'defer_decision', d.id)}</div>` : decisionButtons(d.id, d.options, d.combinable) + actButton(tx('btn.defer'), 'defer_decision', d.id)}
     ${answerBlock(d.id)}${d.deferred ? '' : noteBox(d.id)}
   </div>`;
@@ -3350,6 +3366,7 @@ const renderState = (s) => {
     <span class="dot" style="background:var(--amber)"></span>
     <div class="grow"><div class="title" title="${esc(u.detail)}">${ownText(u.title)}</div>
       ${u.command ? `<div class="cmd"><code title="${esc(u.command)}">${esc(shownCommand(u.command))}</code><button type="button" class="act copy" data-cmd="${esc(u.command)}">${tx('btn.copy')}</button></div>` : ''}
+      ${pictureRows(u.pictures, s.machine?.platform)}
       ${u.detail && !u.isQuestion ? `<div class="sub"><b>${tx('ua.required')}</b></div>` : ''}
       <div class="sub"${lineDir(u.detail || '')}>${u.detail ? `${bdi(esc(u.detail))} · ` : ''}${agoI(u.createdAt)}${stepTags(u)}${reqStatus(u.id)}</div>
       ${answerLine(u.id)}${u.isQuestion ? questionBox(u) : ''}</div>
@@ -3367,6 +3384,7 @@ const renderState = (s) => {
     <div class="grow"><div class="title">${ownText(shortTitle || u.title)}</div>
       <div class="sub"${lineDir(u.detail || '')}>${u.detail ? `${bdi(esc(u.detail))} · ` : ''}${agoI(u.createdAt)}${stepTags(u)}${reqStatus(u.id)}</div>
       ${u.command ? `<div class="cmd"><code title="${esc(u.command)}">${esc(shownCommand(u.command))}</code><button type="button" class="act copy" data-cmd="${esc(u.command)}">${tx('btn.copy')}</button></div>` : ''}
+      ${pictureRows(u.pictures, s.machine?.platform)}
       ${phraseBox(u)}</div>
     <div class="acts">${actButton(tx('btn.done'), 'user_done', u.id, null, 'ok')}${u.delegatable === false ? '' : delegateButton(u)}${actButton(tx('btn.skip'), 'skip_step', u.id, null, 'no')}${actButton(tx('btn.defer'), 'defer_user_action', u.id)}</div>
   </div>`;
