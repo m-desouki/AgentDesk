@@ -19,6 +19,7 @@ const path = require('path');
 const { spawn, execFileSync } = require('child_process');
 const { loadConfig, sayBindingUnknown, MonitorConfigError, CONFIG_RELATIVE_PATH, INIT_LANES, findConfigFile, isTooWideRoot } = require('./lib/config');
 const { configErrorText } = require('./lib/config-broken');
+const { staleHookWarning } = require('./lib/guard-install');
 const { isRootOf, isSameFolder } = require('./lib/checkouts');
 const { configNotes } = require('./lib/config-keys');
 const { ensureLaunchEntry, monitorUrl, LAUNCH_RELATIVE_PATH } = require('./lib/launch-config');
@@ -357,6 +358,8 @@ const start = async (config, { usedPort: knownPort } = {}) => {
   console.log([`project ${named(config.name, 80)} (${shownPath(config.root)})`, ...boundLines(config)].join('\n'));
   console.log(await startServer(config));
   console.log(startJanitor(config));
+  const staleGuard = staleHookWarning(config);
+  if (staleGuard) console.error(staleGuard);
   if (hostWords(config.root)) console.log(`credit host: ${hostWords(config.root)}`);
   console.log(`monitor: http://127.0.0.1:${config.port}`);
   const browserLine = launchLine(config, usedPort);
