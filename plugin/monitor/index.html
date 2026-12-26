@@ -731,7 +731,16 @@
   .ox-tr, .row.ox-tr { min-height: 30px; padding: 0 10px; border-top: 1px solid var(--line); border-radius: 0; font-size: 13px; }
   .ox-th + .ox-tr { border-top: 0; }
   .ox-tr.ox-sub { border-top-style: dashed; min-height: 26px; font-size: 12.5px; }
-  .ox-tr.ox-sub .ox-t { padding-inline-start: 14px; color: var(--muted); }
+  .ox-tr.ox-sub .ox-t { color: var(--muted); }
+  /* Every row's id and title start on the same two lines: the id has a fixed track (TASK-999) and, in the one-line row, the marks stand
+     after the title. On a phone the title takes two lines, so there they stay before it and a long title cannot hide them. */
+  .ox-ops .ox-id { display: inline-block; min-width: 8ch; font: 12px var(--mono); }
+  @media (min-width: 481px) {
+    .ox-ops .ox-t.ids > .ox-wo, .ox-ops .ox-t.ids > .cr-mark { order: 1; }
+    .ox-ops .ox-t.ids > .ox-wo { margin-inline: 8px 0; }
+    .ox-ops .ox-t.ids > .cr-mark { margin: 0 0 0 6px; }
+    [dir="rtl"] .ox-ops .ox-t.ids > .cr-mark { margin: 0 6px 0 0; }
+  }
   .ox-tr.ox-ended { border-top-color: var(--line-2); }
   .ox-tr:hover, .row.ox-tr[data-item]:hover { background: var(--hover); }
   .ox-tr > *, .ox-th > * { min-width: 0; }
@@ -3780,9 +3789,11 @@ const alsoRow = (r, a) => {
   const source = (now) => agentProgress(a, 'run', lastState?.timing, now, gates, a.sideOf ? 'side' : 'task');
   progressSources.set(key, source);
   const p = source(Date.now());
+  // the task's id stands where every row has it; an id the note opens with is not said twice
+  const said = (a.note || '').replace(new RegExp(`^${r.id}(?![\\w.])[\\s:·—–-]*`, 'i'), '') || verb;
   return `<div class="row ox-tr ox-sub${stallClass(a)}" data-item="${esc(r.id)}" tabindex="0" data-key="${esc(`also:${r.id}:${a.id}`)}" title="${esc(`${verb} ${r.id}${a.note ? ` · ${a.note}` : ''}`)}">
-    ${stIcon('run', WORKER_STATUS.working)}<span class="ox-c-id en"></span>
-    <span class="ox-t"${lineDir(a.note || verb)}>${creditMark(a)}${alsoTasksChip(a)}${esc(a.note || verb)}${stallBadge(a.stall)}</span>
+    ${stIcon('run', WORKER_STATUS.working)}${idCell(r.id, '')}
+    <span class="ox-t ids">${creditMark(a)}<span class="ox-id"><span class="en">${esc(r.id)}</span></span>${alsoTasksChip(a)}<bdi${bdiDir(said)}>${esc(said)}</bdi>${stallBadge(a.stall)}</span>
     <span class="ox-stage">${pctCell(key, p, verb)}<span class="ox-bars">${barCell(p, 'run')}<span class="sl" dir="auto"${stageTip(a, p.step || verb)}>${esc(p.step || verb)}</span></span></span>
     <span class="ox-who">${modelDot(a.model) || hostDot(a.host) || DASH}</span><span class="ox-end">${elapsedCell(a.startedAt, agentUsual(a, lastState?.timing, gates, a.sideOf ? 'side' : 'task'))}</span>
   </div>`;
