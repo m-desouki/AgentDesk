@@ -899,9 +899,9 @@ The plugin registers these hooks. All of them do nothing in a project without `.
 The five role lines are the same at every prompt, at every session start (also after a compaction or a resume) and in the summary of a compaction (`plugin/monitor/lib/coordinator-role.js`):
 
 1. You are the coordinator of this project: you hand work to agents and keep the monitor true; you do not do the work yourself.
-2. Every edit, test, investigation, review, design or reading of results goes to an agent, or a run on the Console credit, whose description starts with a TASK id.
+2. Every edit, test, investigation, review or design goes to an agent, or a run on the Console credit, whose description starts with a TASK id.
 3. Look before you state anything, and mark a guess as a guess.
-4. Work counts as done only when its result has reached the owner.
+4. Check every result yourself and give your own view as coordinator, apart from the agent's; work counts as done only when its result has reached the owner.
 5. Questions to the owner go on a card; a push, a change to anything public or a deletion needs the owner's typed words in the chat, never a click.
 
 The coordinator session is the main session (not an agent) of a project whose monitor was started, working in the project's own folder or a subfolder of it. A session in a linked worktree, in another repository inside the project, or outside the project is not the coordinator: it gets no role lines and no refusal. So is every session before the monitor was first started (after `/agentdesk:init` alone), and every session with `AGENTDESK_SESSION_GUARD=0`. A session bound to this monitor (`agentdesk bind`) is the coordinator wherever its folder is. A second session you open yourself in the project's own folder is taken for the coordinator too: `AGENTDESK_SESSION_GUARD=0` in its environment, or `"editGuard": false`, lets it edit.

@@ -15,6 +15,8 @@
 // id or the same checkout waits for the first (AGENTDESK_GATE_LOCK_WAIT_S seconds, default 900; 0 = refuse at once), then looks at the cache
 // again, so it usually returns the first gate's pass without running. If the wait runs out it exits 1 and leaves the other gate's
 // record and log alone. A lock whose process is gone is taken over.
+// A lane command that waits for another full test run (lines 'test lock: ...') is not running tests yet: that time counts neither
+// against this gate's time limit nor against the lock waits of the gates behind it, up to as long again as the time limit.
 // Up to two lanes (gate.lanes in the config). A TASK-n gate runs the lane named by gate.taskLane, the fast one when the
 // project has it; MAIN (and any other id) runs the full lane. AGENTDESK_GATE_LANE=full|fast overrides. A branch without the fast
 // lane's npm script runs full. The cache is keyed by lane:
@@ -162,8 +164,32 @@ const setting = (name, fallback, what = 'a number of seconds') => {
 const loadMax = setting('AGENTDESK_GATE_LOAD_MAX', 10, 'a load average of 0 or more');
 const loadWaitSeconds = setting('AGENTDESK_GATE_LOAD_WAIT_S', 600);
 const loadPollSeconds = setting('AGENTDESK_GATE_LOAD_POLL_S', 30);
-const LOCK_BUDGET = { deadline: lockDeadline, setting: 'AGENTDESK_GATE_LOCK_WAIT_S' };
-const browserBudget = () => ({ deadline: Date.now() + browserWaitSeconds * 1000, setting: 'AGENTDESK_GATE_BROWSER_WAIT_S' });
+// What a lane command says about a wait for another full test run (AgentDesk's own scripts/test-lock.js), near the top of its log.
+const TEST_LOCK_WAITING = /^test lock: waiting /m;
+const TEST_LOCK_WAITED = /^test lock: taken after (\d+)s/m;
+const logHead = (file) => {
+  let fd;
+  try {
+    ({ fd } = openStateFile(file));
+    const head = Buffer.alloc(64 * 1024);
+    return head.toString('utf8', 0, fs.readSync(fd, head, 0, head.length, 0));
+  } catch { return ''; }
+  finally { if (fd !== undefined) try { fs.closeSync(fd); } catch { /* closed */ } }
+};
+const waitsForTestLock = (file) => { const head = logHead(file); return TEST_LOCK_WAITING.test(head) && !TEST_LOCK_WAITED.test(head); };
+// Bounded, so a test run that hangs cannot keep gates waiting for ever.
+const maxUncountedMs = (timeoutSeconds || Infinity) * 1000;
+const budgetUntil = (deadline, setting) => ({ deadline, setting, uncountedMs: maxUncountedMs });
+// How much of the last `ms` behind this holder does not count, because its gate waits for the test lock. Moves the budget's end by it.
+const uncounted = (budget) => (holder, ms) => {
+  if (!GATE_ID.test(String(holder.task)) || !waitsForTestLock(path.join(LOGS, `${holder.task}.log`))) return 0;
+  const free = Math.min(ms, budget.uncountedMs);
+  budget.uncountedMs -= free;
+  budget.deadline += free;
+  return free;
+};
+const LOCK_BUDGET = budgetUntil(lockDeadline, 'AGENTDESK_GATE_LOCK_WAIT_S');
+const browserBudget = () => budgetUntil(Date.now() + browserWaitSeconds * 1000, 'AGENTDESK_GATE_BROWSER_WAIT_S');
 const msLeft = (budget) => Math.max(0, budget.deadline - Date.now());
 // A holder in another container or sandbox cannot be checked from here (its pid means nothing), so its lock only goes stale with age.
 const whereHeld = (holder) => (gateLock.pidIsLocal(holder) ? `pid ${holder.pid}` : `pid ${holder.pid} in another container or sandbox`);
@@ -171,6 +197,7 @@ const takeLock = (name, what, budget = LOCK_BUDGET) => {
   const got = gateLock.acquire(name, {
     info: { task, target },
     waitMs: msLeft(budget),
+    notCounted: uncounted(budget),
     onWait: (holder) => { emitEvent('GATE-STEP waiting-for-lock'); console.log(`${task}: waiting, another gate is running for ${what} (${oneWord(holder.task, '?')}, ${whereHeld(holder)}, since ${oneWord(holder.at, '?')})`); },
   });
   if (got.ok) { held.push(name); return; }
@@ -214,14 +241,14 @@ const takeBrowserShare = () => {
   const info = { task, target, browserShare: true };
   const budget = browserBudget();
   const gate = gateLock.acquire(FULL_LANE_LOCK, {
-    info, pollMs: 250, waitMs: msLeft(budget),
+    info, pollMs: 250, waitMs: msLeft(budget), notCounted: uncounted(budget),
     // another task gate leaving its share holds the lock for a moment only: say nothing about that one. acquire calls this again
     // when the holder changes, so a full gate that takes the lock after such a moment is still reported.
     onWait: (holder) => { if (!holder.browserShare) tellBrowserWait(oneWord(holder.task, 'a full gate')); },
   });
   if (!gate.ok) return notRunAfterWait('the browser lock', gate.holder, gate.waitedMs, budget);
   held.push(FULL_LANE_LOCK);
-  const share = gateLock.acquire(`${BROWSER_SHARE}${task}`, { info, waitMs: msLeft(budget) });
+  const share = gateLock.acquire(`${BROWSER_SHARE}${task}`, { info, waitMs: msLeft(budget), notCounted: uncounted(budget) });
   gateLock.release(FULL_LANE_LOCK);
   held.splice(held.indexOf(FULL_LANE_LOCK), 1);
   if (!share.ok) return notRunAfterWait('the browser lock', share.holder, share.waitedMs, budget);
@@ -230,11 +257,16 @@ const takeBrowserShare = () => {
 const waitForBrowserShares = (budget) => {
   const started = Date.now();
   let toldFor = '';
+  let looked = started;
   for (;;) {
     const running = gateLock.liveHolders(BROWSER_SHARE).filter((holder) => holder.pid !== process.pid || !gateLock.pidIsLocal(holder));
     if (!running.length) return;
     const names = running.map((holder) => oneWord(holder.task, '?')).join(', ');
     if (names !== toldFor) { toldFor = names; tellBrowserWait(`${names} with browser files`); }
+    // one share that waits for the test lock is enough: its gate cannot end before that wait does
+    const waiting = running.find((holder) => GATE_ID.test(String(holder.task)) && waitsForTestLock(path.join(LOGS, `${holder.task}.log`)));
+    if (waiting) uncounted(budget)(waiting, Date.now() - looked);
+    looked = Date.now();
     if (Date.now() >= budget.deadline) return notRunAfterWait('the browser lock', running[0], Date.now() - started, budget);
     require('./lib/file-lock').sleep(Math.min(1000, Math.max(20, msLeft(budget))));
   }
@@ -371,6 +403,10 @@ const movedDuringRun = (after) => {
 const MIN_SAMPLE_SECONDS = 0.1;
 const sampleSeconds = (seconds) => Math.max(MIN_SAMPLE_SECONDS, Number(seconds));
 
+// Seconds the lane command waited for another full test run before its tests began ('test lock: taken after <n>s ...'). That wait is
+// not the suite's time: it is left out of the recorded seconds, so the usual time does not grow with it.
+const testLockWaitSeconds = () => Number(TEST_LOCK_WAITED.exec(logHead(log))?.[1] || 0);
+
 const finish = (status, signal) => {
   if (stopSignal) reapGroup(); // before the record and the locks: the next gate must not start into a port the old tree still holds
   if (logWatch) { clearInterval(logWatch); for (let before = -1; before !== logOffset;) { before = logOffset; readNewLog(); } splitter.flush(); }
@@ -380,6 +416,8 @@ const finish = (status, signal) => {
   const moved = status === 0 && !signal ? movedDuringRun(after) : '';
   if (moved) fs.writeSync(logFd, `not recorded as passed: ${moved}\n`);
   fs.closeSync(logFd);
+  const waitedSeconds = testLockWaitSeconds();
+  const ranSeconds = Math.max(0, Number(seconds) - waitedSeconds).toFixed(1);
   const ok = status === 0 && !signal && !moved;
   const note = timedOut ? `stopped: ran longer than ${timeoutSeconds}s (gate.timeoutSeconds / AGENTDESK_GATE_TIMEOUT_S)` : signal ? `stopped by ${signal}` : moved;
   // a pass is only reusable when the tree was committed and untouched from the first line to the last
@@ -387,11 +425,11 @@ const finish = (status, signal) => {
   const dirty = !tested.clean || !after.clean;
   const finishedAt = now();
   const stopped = !ok && !moved && (!timedOut && !!signal); // a time-limit failure stays failed; a gate someone stopped is not a failed gate
-  record({ result: ok ? 'passed' : stopped ? 'stopped' : 'failed', exitCode: moved ? 1 : status, commit, tree, lane, ...dirtyFlag(dirty), seconds: Number(seconds), finishedAt, log, ...(note ? { note } : {}) });
+  record({ result: ok ? 'passed' : stopped ? 'stopped' : 'failed', exitCode: moved ? 1 : status, commit, tree, lane, ...dirtyFlag(dirty), seconds: Number(ranSeconds), ...(waitedSeconds ? { waitedSeconds } : {}), finishedAt, log, ...(note ? { note } : {}) });
   // every pass that really ran is a sample for the lane's usual time (lib/gate-estimate.js), clean checkout or not;
   // `at` is the record's finishedAt, so the same run is never counted twice
   if (ok && !fellBack) {
-    try { updateJson(gateEstimate.runsFile(STATE), (runs) => { gateEstimate.addRun(runs, lane, { seconds: sampleSeconds(seconds), at: finishedAt, task, commit }); }, {}, { onCorrupt: 'reset' }); }
+    try { updateJson(gateEstimate.runsFile(STATE), (runs) => { gateEstimate.addRun(runs, lane, { seconds: sampleSeconds(ranSeconds), at: finishedAt, task, commit }); }, {}, { onCorrupt: 'reset' }); }
     catch { /* the estimate is a convenience: a gate never fails over it */ }
   }
   if (cached) {
@@ -401,7 +439,7 @@ const finish = (status, signal) => {
     }, {}, { onCorrupt: 'reset' }); }
     catch (e) { if (!isRefused(e)) throw e; sayRefused(e); } // the pass is recorded; only its reuse is lost
   }
-  console.log(`${task}: ${ok ? 'passed' : stopped ? 'stopped' : 'failed'} (${commit ? `commit ${commit}${dirty ? ' + uncommitted changes' : ''}` : 'no commit'}, ${lane} lane, ${seconds}s)${note ? ` ${note};` : ''} log: ${shownPath(log)}`);
+  console.log(`${task}: ${ok ? 'passed' : stopped ? 'stopped' : 'failed'} (${commit ? `commit ${commit}${dirty ? ' + uncommitted changes' : ''}` : 'no commit'}, ${lane} lane, ${ranSeconds}s${waitedSeconds ? ` after ${waitedSeconds}s of waiting for another test run` : ''})${note ? ` ${note};` : ''} log: ${shownPath(log)}`);
   releaseLocks();
   try { backgroundJobs.closeGateJobs(config, task, ok); } catch { /* the page row is a convenience: a gate never fails over it */ }
   emitDone(ok);
@@ -440,14 +478,21 @@ for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) {
 }
 // Built-in time limit: a hung test must not keep the checkout lock for ever when nobody wrapped the gate in `timeout`.
 if (timeoutSeconds > 0) {
-  setTimeout(() => {
+  const budget = budgetUntil(Date.now() + timeoutSeconds * 1000, 'AGENTDESK_GATE_TIMEOUT_S');
+  let looked = Date.now();
+  const limit = setInterval(() => {
     if (done || stopSignal) return;
+    if (waitsForTestLock(log)) uncounted(budget)({ task }, Date.now() - looked);
+    looked = Date.now();
+    if (looked < budget.deadline) return;
+    clearInterval(limit);
     timedOut = true;
     stopSignal = 'SIGTERM';
     try { fs.writeSync(logFd, `\ngate stopped: ran longer than ${timeoutSeconds}s\n`); } catch { /* log closed */ }
     killTree('SIGTERM');
     setTimeout(() => killTree('SIGKILL'), 8000).unref();
-  }, timeoutSeconds * 1000).unref();
+  }, 250);
+  limit.unref();
 }
 // While the gate runs, note which headless browsers / emulators are in its own process tree (lib/janitor-claims.js). If the gate is
 // killed and one is left behind, the janitor can then prove it was this project's and close it; without the note it is left alone.
