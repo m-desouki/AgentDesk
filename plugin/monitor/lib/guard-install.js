@@ -18,7 +18,7 @@ const casePattern = (ref) => [...ref].map((sign) => {
   return /[0-9]|[^\x00-\x7f]/.test(sign) ? sign : `\\${sign}`;
 }).join('');
 
-const hookText = ({ file, explicit, branches }) => {
+const hookText = ({ file, explicit, branches, ledger }) => {
   const patterns = branches.map((name) => casePattern(`refs/heads/${name}`)).join('|');
   // the module text stands inside the single quotes of the hook's node script
   const moduleText = (name) => fs.readFileSync(path.join(__dirname, `${name}.js`), 'utf8').replaceAll("'", "'\\''");
@@ -26,6 +26,8 @@ const hookText = ({ file, explicit, branches }) => {
     [/^CONFIG_FILE=''$/m, `CONFIG_FILE=${inQuotes(file)}`],
     [/^EXPLICIT=''$/m, `EXPLICIT=${inQuotes(explicit ? '1' : '')}`],
     [/^NODE=''$/m, `NODE=${inQuotes(process.execPath)}`],
+    [/^INSTALLED=''$/m, `INSTALLED=${inQuotes(JSON.stringify(branches))}`],
+    [/^LEDGER=''$/m, `LEDGER=${inQuotes(ledger)}`],
     [/^listed\(\) \{ return 1; \}$/m, `listed() { case $1 in ${patterns}) return 0 ;; esac; return 1; }`],
     [/^ *\/\/ @branch-name$/m, moduleText('branch-name')],
     [/^ *\/\/ @path-rules$/m, moduleText('path-rules')],
@@ -58,7 +60,7 @@ const main = () => {
     const branches = protectedBranchesIn(JSON.parse(readPlainFile(config.file).replace(/^\uFEFF/, '')));
     const fresh = `${target}.new-${process.pid}`; // written beside it and renamed: git never runs half a hook
     fs.mkdirSync(hooks, { recursive: true });
-    fs.writeFileSync(fresh, hookText({ file: config.file, explicit: locateConfigFile().explicit, branches }), { mode: 0o755 });
+    fs.writeFileSync(fresh, hookText({ file: config.file, explicit: locateConfigFile().explicit, branches, ledger: path.join(config.stateDir, 'gate-ledger.jsonl') }), { mode: 0o755 });
     fs.chmodSync(fresh, 0o755);
     fs.renameSync(fresh, target);
     console.log(`${isOurs ? 'updated' : 'installed'}: ${target}`);

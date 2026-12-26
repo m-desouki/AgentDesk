@@ -91,6 +91,56 @@ test('protectedBranches names the branches; a config that cannot be used refuses
   assert.notEqual(move(project, 'other').status, 0);
 });
 
+// git merge and git commit write the files before the ref moves, so the hook sees the config of the commit it is asked about.
+const gitRun = (project, ...args) => spawnSync('git', args, { cwd: project.root, encoding: 'utf8', timeout: 30000,
+  env: { ...projectEnv(project), GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid' } });
+const unprotectMain = (project) => {
+  const raw = JSON.parse(fs.readFileSync(project.configFile, 'utf8'));
+  fs.writeFileSync(project.configFile, JSON.stringify({ ...raw, protectedBranches: ['release'] }));
+};
+
+test('a commit that takes main out of protectedBranches cannot land on main: not by a fast-forward, not by a commit on main', () => {
+  const project = guarded();
+  writeLedger(project, entry(project.first, 'pass'));
+  unprotectMain(project);
+  assert.equal(gitRun(project, 'commit', '-q', '-am', 'unprotect').status, 0, 'work is not protected');
+  const edit = tip(project, 'work');
+  git(project.root, 'checkout', '-q', 'main');
+  const merged = gitRun(project, 'merge', '--ff-only', 'work');
+  assert.notEqual(merged.status, 0);
+  assert.match(merged.stderr, /refs\/heads\/main is protected, and .* has no passed check/);
+  assert.equal(tip(project, 'main'), project.first);
+  // the working tree now holds the edited config, and main stays protected
+  assert.match(fs.readFileSync(project.configFile, 'utf8'), /release/);
+  assert.notEqual(move(project, 'main', edit).status, 0);
+  assert.notEqual(move(project, 'release').status, 0, 'the branches of the config are protected too');
+
+  const other = guarded();
+  writeLedger(other, entry(other.first, 'pass'));
+  git(other.root, 'checkout', '-q', 'main');
+  unprotectMain(other);
+  const committed = gitRun(other, 'commit', '-q', '-am', 'unprotect');
+  assert.notEqual(committed.status, 0);
+  assert.match(committed.stderr, /refs\/heads\/main is protected/);
+  assert.equal(tip(other, 'main'), other.first);
+  // guard install again is the way to protect fewer branches
+  assert.equal(guard(other, 'install').status, 0);
+  assert.equal(move(other, 'main').status, 0);
+});
+
+test('a config that names another ledger does not let an ungated move pass, until guard install runs again', () => {
+  const project = guarded();
+  const elsewhere = path.join(project.root, 'other-state');
+  fs.mkdirSync(elsewhere);
+  fs.writeFileSync(path.join(elsewhere, 'gate-ledger.jsonl'), `${JSON.stringify(entry(project.commit, 'pass'))}\n`);
+  const raw = JSON.parse(fs.readFileSync(project.configFile, 'utf8'));
+  fs.writeFileSync(project.configFile, JSON.stringify({ ...raw, stateDir: 'other-state' }));
+  assertRefused(project, /the config now names the ledger .*other-state.*gate-ledger\.jsonl, but the hook was installed with .*run guard install again/);
+  assert.equal(guard(project, 'install').status, 0);
+  const out = move(project, 'main');
+  assert.equal(out.status, 0, out.stderr);
+});
+
 // The hook and `agentdesk merge` read the list with one parse.
 test('a list that is not usable is refused by the hook, by merge and by guard install, never read as "protect nothing"', async () => {
   for (const names of [[], ['refs/heads/main'], ['heads/main'], ['main '], [' main'], [''], [7], 'main', null]) {
@@ -180,6 +230,10 @@ test('without any node only the branches listed at install are refused, and the 
     assert.match(run('update-ref', ref, project.commit).stderr, /is protected and no node was found.*guard install again.*delete .*reference-transaction/, ref);
   }
   assert.equal(tip(project, 'main'), project.first);
+  // the shell cannot fold letters outside ASCII (\u212A is the Kelvin sign, k where file names ignore case): such a name is refused
+  for (const ref of ['refs/heads/mai\u00f1', 'refs/heads/\u212Aept']) {
+    assert.match(run('update-ref', ref, project.first).stderr, /has a sign outside ASCII.*guard install again/, ref);
+  }
   for (const ref of ['refs/heads/other', 'refs/heads/mains', 'refs/tags/t', 'refs/remotes/o/main']) {
     const out = run('update-ref', ref, project.first);
     assert.equal(out.status, 0, `${ref}: ${out.stderr}`);

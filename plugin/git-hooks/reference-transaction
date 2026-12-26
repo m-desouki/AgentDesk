@@ -9,8 +9,15 @@ CONFIG_FILE=''
 # 1 when the config file was named by AGENTDESK_CONFIG: only such a file may point outside its project
 EXPLICIT=''
 NODE=''
+# The protected branches (a JSON list) and the ledger as they were at install. The hook never protects fewer branches than this list,
+# whatever the config says now: git merge writes the files of the commit before it moves the branch, so a commit that edits the config
+# would otherwise unprotect the branch it lands on. To protect fewer, run guard install again.
+INSTALLED=''
+LEDGER=''
 PLACES='/opt/homebrew/bin/node /usr/local/bin/node'
-# Whether the ref was protected when the hook was installed; asked only when there is no node to read the config with.
+# Whether the ref was protected when the hook was installed; asked only when there is no node to read the config with. The shell
+# folds only ASCII letters, so any branch with a sign outside ASCII is refused: it may be a case variant of a listed name (K, the
+# Kelvin sign, is k where file names ignore case) that the pattern cannot match.
 listed() { return 1; }
 # each line: <old> <new> <ref>. Only branches can be protected: without one, nothing else is needed, and a program that runs git
 # with a short PATH can still fetch, tag and stash. Read with the shell alone, so that no missing program leaves the list empty.
@@ -33,7 +40,9 @@ if ! [ -x "$NODE" ]; then
     echo "agentdesk guard: refused: no node, and $CONFIG_FILE is gone or was changed after the install, so the protected branches are not known; $fix" >&2
     exit 1
   fi
+  LC_ALL=C; export LC_ALL # byte ranges below
   printf %s "$branches" | while read -r from to ref; do
+    case $ref in *[!!-~]*) echo "agentdesk guard: refused: $ref has a sign outside ASCII, which cannot be compared with the protected branches without node; $fix" >&2; exit 1 ;; esac
     if listed "$ref"; then echo "agentdesk guard: refused: $ref is protected and no node was found to check it; $fix" >&2; exit 1; fi
   done
   exit
@@ -47,8 +56,9 @@ const { execFileSync } = require("child_process");
 const BRANCHES = "refs/heads/";
 const refuse = (why) => { console.error(`agentdesk guard: refused: ${why}`); process.exit(1); };
 const WAY_OUT = `to take the guard away, delete ${path.resolve(process.argv[2])}`;
-// Lower case: where file names ignore case, refs/heads/MAIN is the same file as refs/heads/main.
-const plain = (ref) => ref.toLowerCase();
+// One form for names that may be the same file: where file names ignore case and Unicode normalization (APFS), refs/heads/MAIN and
+// refs/heads/main are one file, and so are the two ways to write é. Upper then lower case also folds signs such as ſ (long s) to s.
+const plain = (ref) => ref.normalize("NFKC").toUpperCase().toLowerCase();
 
 // The rules of the plugin, as `guard install` found them.
 const branchRules = (() => {
@@ -61,7 +71,8 @@ const pathRules = (() => {
   // @path-rules
   return module.exports;
 })();
-const protectedRefs = (raw) => new Set(branchRules.protectedBranchesIn(raw).map((name) => plain(BRANCHES + name)));
+// The list of the config, which must be usable, joined to the list of the install: the hook never protects less than at install.
+const protectedRefs = (raw, installed) => new Set([...branchRules.protectedBranchesIn(raw), ...installed].map((name) => plain(BRANCHES + name)));
 
 // The ledger of the state folder, by the rules loadConfig holds a config to.
 const ledgerOf = (raw, file, explicit) => {
@@ -111,11 +122,16 @@ try {
   if (moves.length) {
     const file = process.argv[1];
     if (!file) throw new Error("this copy names no config file; run guard install");
+    const installed = orEmpty(() => JSON.parse(process.argv[4]));
+    const installedLedger = process.argv[5];
+    if (!Array.isArray(installed) || !installed.length || !installedLedger) throw new Error("this copy holds no list of protected branches or ledger from the install; run guard install");
     const raw = JSON.parse(fs.readFileSync(file, "utf8").replace(/^\uFEFF/, ""));
-    const guarded = protectedRefs(raw);
+    const guarded = protectedRefs(raw, installed);
     const checked = moves.filter(([from, to, ref]) => guarded.has(plain(ref)) && !isPacking(from, to, ref));
     if (checked.length) {
       const ledger = ledgerOf(raw, file, process.argv[3] === "1");
+      // A config that now names another ledger could point at one that holds any line; the move waits for a new guard install.
+      if (ledger !== installedLedger) throw new Error(`the config now names the ledger ${ledger}, but the hook was installed with ${installedLedger}; run guard install again`);
       const passed = passedCommits(ledger);
       for (const [, to, ref] of checked) {
         if (isZero(to)) refuse(`${ref} is protected and cannot be deleted or renamed. After git branch -M onto it, the other branch may be gone: git fsck --lost-found finds its commits`);
@@ -124,4 +140,4 @@ try {
     }
   }
 } catch (e) { refuse(`${e.message}; ${WAY_OUT}`); }
-' "$CONFIG_FILE" "$0" "$EXPLICIT"
+' "$CONFIG_FILE" "$0" "$EXPLICIT" "$INSTALLED" "$LEDGER"
