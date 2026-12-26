@@ -10,8 +10,9 @@
 //        Refused when the owner rejected a card about the same task (lib/rejected-card.js); "ownerAsked": "<the owner's words>" when
 //        they asked for it again
 //        "removes": ["…"] what the owner has today and loses with this choice: the card's text begins with it (lib/card-removes.js)
+//        "pictures": ["backlog/docs/…/x.png"] the card gets a button per file that copies the command that opens it (lib/card-pictures.js)
 //   card.js details      '{"id":"decision-12","summary":"…","options":[…],"recommend":"…"}'
-//        (re)writes the explanation of an existing decision / task / draft; "removes" replaces the list, [] takes it off; a DRAFT-n also needs "title" (draft ids are reused)
+//        (re)writes the explanation of an existing decision / task / draft; "removes" and "pictures" replace their list, [] takes it off; a DRAFT-n also needs "title" (draft ids are reused)
 //   card.js suggestion-start '{"id":"DRAFT-3","title":"…"}'
 //        work starts on a suggestion: the draft becomes a task (backlog draft promote), so it leaves the suggestions list;
 //        prints the new task id. "title" is optional: when given it must be the draft's title (draft ids are reused)
@@ -43,6 +44,7 @@ const { startOverlap } = require('./lib/start-overlap');
 const { taskRefs } = require('./lib/waiting-on');
 const { rejectedCard } = require('./lib/rejected-card');
 const { withRemoves, withoutRemoves } = require('./lib/card-removes');
+const { checkPictures } = require('./lib/card-pictures');
 const config = require('./lib/config').loadConfigOrExit('card');
 
 const ITEM_ID = /^(TASK-\d{1,6}(?:\.\d+)*|DRAFT-\d{1,6}|decision-\d{1,6}|[\w.-]{1,64})$/;
@@ -77,7 +79,15 @@ const removesOf = ({ removes }) => {
   if (!Array.isArray(removes) || !removes.length || removes.length > REMOVES.items || !removes.every(isShortLine)) throw new CardUsageError(`"removes" must be a list of 1 to ${REMOVES.items} short texts, each one line of at most ${REMOVES.length} characters`);
   return removes.map((item) => item.trim());
 };
-const explanationOf = (input) => {
+const picturesOf = ({ pictures }) => {
+  if (pictures === undefined || pictures === null) return [];
+  const checked = checkPictures(config, pictures);
+  if (checked.error) throw new CardUsageError(checked.error);
+  return checked.pictures;
+};
+// keptPictures: the list a card already has, checked when it was given (a file removed since must not block a rewrite).
+const explanationOf = (input, keptPictures) => {
+  const pictures = keptPictures || picturesOf(input);
   const options = input.options === undefined ? [] : input.options;
   if (!Array.isArray(options) || options.some((o) => !o || typeof o.label !== 'string')) throw new CardUsageError('"options" must be a list of { label, effect }');
   for (const option of options) refuseUnknown(option, OPTION_FIELDS, 'an option');
@@ -91,6 +101,7 @@ const explanationOf = (input) => {
     summary: requireText(input, 'summary'),
     options: options.map((o) => ({ label: o.label, effect: String(o.effect || '') })),
     ...(input.combinable === true ? { combinable: true } : {}),
+    ...(pictures.length ? { pictures } : {}),
     recommendation: typeof input.recommend === 'string' ? input.recommend : String(input.recommendation || ''),
     ...(typeof input.title === 'string' && input.title.trim() ? { title: input.title.trim() } : {}),
   }, removesOf(input), config.language);
@@ -105,11 +116,13 @@ const writeDetails = (id, input, { keepTask = false } = {}) => {
     // a decision's explanation written again keeps what it is about, what it removes and the words that asked for it; a new decision
     // starts clean, even on a reused id
     const { task, removes, ownerAsked } = (isDecision && keepTask && details[id]) || {};
+    // "pictures" left out keeps the list of any card; [] takes it off
+    const keptPictures = keepTask && (input.pictures === undefined || input.pictures === null) ? details[id]?.pictures : undefined;
     // "removes" left out keeps the list; another list replaces it, and [] takes it off
     const isNewList = Array.isArray(input.removes);
     const said = isNewList ? withoutRemoves(input, removes, config.language) : { ...(removes ? { removes } : {}), ...input };
     if (isNewList && !input.removes.length) delete said.removes;
-    details[id] = { ...(task ? { task } : {}), ...explanationOf({ ...(ownerAsked ? { ownerAsked } : {}), ...said }) };
+    details[id] = { ...(task ? { task } : {}), ...explanationOf({ ...(ownerAsked ? { ownerAsked } : {}), ...said }, keptPictures) };
   });
 };
 
@@ -254,8 +267,8 @@ const openedLine = (plain, kind, id, createdAt) => {
 
 // The fields each verb reads. Any other name is refused: a misspelled "options" used to make a card with no choices, without a word.
 const FIELDS = {
-  decision: ['title', 'summary', 'options', 'combinable', 'recommend', 'recommendation', 'task', 'startsNothing', 'ownerAsked', 'removes'],
-  details: ['id', 'title', 'summary', 'options', 'combinable', 'recommend', 'recommendation', 'task', 'removes'],
+  decision: ['title', 'summary', 'options', 'combinable', 'recommend', 'recommendation', 'task', 'startsNothing', 'ownerAsked', 'removes', 'pictures'],
+  details: ['id', 'title', 'summary', 'options', 'combinable', 'recommend', 'recommendation', 'task', 'removes', 'pictures'],
   'suggestion-start': ['id', 'title'],
   'action-open': ['id', 'title', 'detail', 'command', 'phrase', 'risk', 'question', 'delegatable', 'task'],
   'action-done': ['id'],

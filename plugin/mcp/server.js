@@ -113,6 +113,7 @@ const explanationProperties = {
   recommend: text('The recommended choice and why'),
   task: text('Decisions only: the TASK-n the question is about (several with commas), or "none". A task its title only mentions then keeps its own start card'),
   removes: { type: 'array', description: 'Each thing the owner has today and loses with this choice, as a short text in the project language (one line, up to 100 characters). The card then begins with "This removes: ..."', items: { type: 'string' } },
+  pictures: { type: 'array', description: 'Pictures the owner should look at before answering: paths relative to the project root of image files under backlog/docs, at most 6. The page shows no picture; each gets a button that copies the command that opens it', items: { type: 'string' } },
 };
 
 // What each tool does to its surroundings, in the words of the MCP specification. destructiveHint is false only for a tool that just
@@ -256,7 +257,7 @@ const TOOLS = [
     name: 'monitor_card_details',
     title: 'Write a card explanation',
     annotations: { ...CHANGES, idempotentHint: true },
-    description: 'Writes or replaces the explanation shown when the owner opens a decision, task or suggestion draft. `removes` left out keeps the list the card has; [] takes it off. A DRAFT-n also needs the draft\'s exact title.',
+    description: 'Writes or replaces the explanation shown when the owner opens a decision, task or suggestion draft. `removes` and `pictures` left out keep the list the card has; [] takes it off. A DRAFT-n also needs the draft\'s exact title.',
     inputSchema: { type: 'object', properties: { id: text('decision-n, TASK-n or DRAFT-n'), title: text('Exact draft title (DRAFT-n only)'), ...explanationProperties }, required: ['id', 'summary'] },
     run: (input) => runScript('card.js', ['details', JSON.stringify(input)]),
   },
