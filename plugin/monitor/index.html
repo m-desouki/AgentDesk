@@ -2255,13 +2255,16 @@ const noteFor = (btn, target) => {
 
 // The card shows a command on one line: a mark stands where each line of it ends.
 const shownCommand = (command) => command.replace(/\n/g, ' \u23ce ');
+// Each press restarts its own hold: an earlier press's timer must not restore the label early.
+const copyTimers = new WeakMap();
 document.addEventListener('click', async (e) => {
   const b = e.target.closest('.copy');
   if (!b) return;
+  clearTimeout(copyTimers.get(b));
   b.dataset.label = b.dataset.label || b.innerHTML;
   try { await navigator.clipboard.writeText(b.dataset.cmd); b.textContent = tx('copy.done'); }
   catch { b.textContent = tx('copy.fail'); }
-  setTimeout(() => { b.innerHTML = b.dataset.label; }, Number(b.dataset.hold) || 1500);
+  copyTimers.set(b, setTimeout(() => { b.innerHTML = b.dataset.label; }, Number(b.dataset.hold) || 1500));
 });
 
 const askReason = ({ title, message, value = '' }) => new Promise((resolve) => {
@@ -3306,7 +3309,7 @@ const renderState = (s) => {
       <div class="sub"${lineDir(u.detail || '')}>${u.detail ? `${bdi(esc(u.detail))} · ` : ''}${agoI(u.createdAt)}${stepTags(u)}${reqStatus(u.id)}</div>
       ${u.command ? `<div class="cmd"><code title="${esc(u.command)}">${esc(shownCommand(u.command))}</code><button type="button" class="act copy" data-cmd="${esc(u.command)}">${tx('btn.copy')}</button></div>` : ''}
       ${phraseBox(u)}</div>
-    <div class="acts">${actButton(tx('btn.done'), 'user_done', u.id, null, 'ok')}${u.delegatable === false || u.phrase ? '' : actButton(tx('btn.delegate'), 'delegate_step', u.id)}${actButton(tx('btn.skip'), 'skip_step', u.id, null, 'no')}${actButton(tx('btn.defer'), 'defer_user_action', u.id)}</div>
+    <div class="acts">${actButton(tx('btn.done'), 'user_done', u.id, null, 'ok')}${u.delegatable === false ? '' : delegateButton(u)}${actButton(tx('btn.skip'), 'skip_step', u.id, null, 'no')}${actButton(tx('btn.defer'), 'defer_user_action', u.id)}</div>
   </div>`;
   const laterStepRow = (u) => `<div class="row step" data-item="${esc(u.id)}" tabindex="0" data-key="${esc('inbox:user:' + u.id)}">
     <span class="dot" style="background:var(--amber)"></span>
