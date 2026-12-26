@@ -13,7 +13,7 @@ const HOUR = 3600 * 1000;
 const NOW = Date.parse('2026-11-20T12:00:00Z');
 const card = (n, over = {}) => ({ id: `decision-${n}`, title: `Mockup for TASK-1 (${n})`, open: true, date: '2026-11-20 10:00', ...over });
 const note = (over = {}) => ({ id: 'n', type: 'note', target: 'decision-1', createdAt: '2026-11-20T11:00:00Z', at: '2026-11-20T11:05:00Z', status: 'done', cardFp: 'aaaa', ...over });
-const held = (over = {}) => isWithCoordinator({ decision: card(1), note: note(), fp: 'aaaa', decisions: [card(1)], now: NOW, staleAfterMs: 6 * HOUR, ...over });
+const held = (over = {}) => isWithCoordinator({ decision: card(1), note: note(), fp: 'aaaa', now: NOW, staleAfterMs: 6 * HOUR, ...over });
 
 test('when a card waits on the coordinator, and when it is the owner\'s again', () => {
   assert.equal(held(), true, 'closed as done');
@@ -28,11 +28,6 @@ test('when a card waits on the coordinator, and when it is the owner\'s again', 
   assert.equal(held({ decision: card(1, { open: false }) }), false);
   assert.equal(held({ clickedAt: '2026-11-20T11:30:00Z' }), false, 'a click newer than the note');
   assert.equal(held({ clickedAt: '2026-11-20T10:30:00Z' }), true, 'an older one');
-  const newer = (over) => held({ decisions: [card(1), card(2, { date: '2026-11-20 11:00', ...over })] });
-  assert.equal(newer(), false, 'a newer card on the same task, opened in the minute of the note');
-  assert.equal(newer({ title: 'About TASK-2' }), true, 'another task');
-  assert.equal(newer({ date: '2026-11-20 10:30' }), true, 'opened before the note');
-  assert.equal(newer({ open: false }), true, 'closed again');
 });
 
 test('such a card is not counted, and its task says why', () => {
@@ -40,7 +35,9 @@ test('such a card is not counted, and its task says why', () => {
   const counts = ownerWaiting({ decisions, requestsByTarget: new Map(), staleAfterMs: HOUR });
   assert.deepEqual([counts.count, counts.ids], [0, []]);
   assert.equal(askedByDecision({ decisions, staleAfterMs: HOUR }).get('TASK-1'), 'coordinator');
-  assert.equal(askedByDecision({ decisions: [...decisions, card(2)], staleAfterMs: HOUR }).get('TASK-1'), 'open', 'another card still asks');
+  const both = [...decisions, card(2)];
+  assert.deepEqual(ownerWaiting({ decisions: both, requestsByTarget: new Map(), staleAfterMs: HOUR }).ids, ['decision-2'], 'a newer card on the same task: only it counts');
+  assert.equal(askedByDecision({ decisions: both, staleAfterMs: HOUR }).get('TASK-1'), 'open', 'another card still asks');
 });
 
 const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });

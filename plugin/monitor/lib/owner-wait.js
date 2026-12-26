@@ -22,18 +22,13 @@ const settledByOwner = (request, { now = Date.now(), staleAfterMs }) => {
 
 // An open decision whose newest request is a note that the coordinator closed (done, or picked and not stale) waits on the coordinator,
 // not on the owner: the hand does not count it. No card has to be replaced for that. It is the owner's again when something newer asks
-// them: the note was closed as a question (asks) or rejected, the card says something else than when the note was sent (cardFp; a note
-// from before it has none), or a newer open decision asks about the same task.
+// them: the note was closed as a question (asks) or rejected, or the card says something else than when the note was sent (cardFp; a
+// note from before it has none). A newer decision on the same task is counted by itself and brings this one back no more.
 //   note: the newest note on this decision; clickedAt: createdAt of the newest click on it, when there is one; fp: the card's now
-const decisionNumber = (decision) => Number(/\d+$/.exec(decision.id)?.[0]);
-const asksSameTask = (card, other) => askedTasksOf(card).some((id) => askedTasksOf(other).includes(id));
-const isWithCoordinator = ({ decision, note, clickedAt, fp, decisions, now = Date.now(), staleAfterMs }) => {
+const isWithCoordinator = ({ decision, note, clickedAt, fp, now = Date.now(), staleAfterMs }) => {
   if (decision.open === false || !note || Date.parse(clickedAt || '') > Date.parse(note.createdAt || '')) return false;
   const closed = note.status === 'done' ? note.asks !== true : note.status === 'picked' && isOpenFresh({ ...note, updatedAt: note.at }, now, staleAfterMs);
-  if (!closed || (note.cardFp && note.cardFp !== fp)) return false;
-  const sentMinute = Math.floor(Date.parse(note.createdAt || '') / 60000) * 60000; // a decision's date is cut to the minute
-  return !decisions.some((other) => other.open !== false && decisionNumber(other) > decisionNumber(decision)
-    && timeOf(other.date) >= sentMinute && asksSameTask(decision, other));
+  return closed && !(note.cardFp && note.cardFp !== fp);
 };
 
 // A click answers the card as it was when it was clicked. A step opened again (card.js action-open) gets a new createdAt, so a
