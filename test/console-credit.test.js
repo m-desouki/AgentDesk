@@ -1149,6 +1149,44 @@ test('which tasks fit: labelled, To Do, not begun by anybody, waiting for nobody
   assert.deepEqual(creditTasks({ lines, state, left: ['TASK-24'] }), { fit: ['TASK-1', 'TASK-7'], models: { 'TASK-1': 'sonnet', 'TASK-7': 'sonnet' }, wrongLabel: [], unlabelled: 1, builds: tasks.length - 1 });
 });
 
+test('which tasks fit: an agent that was stopped or failed holds no task, and a failed build may start again', () => {
+  const statuses = ['stopped', 'failed', 'done', 'working', 'silent', 'idle'];
+  const tasks = statuses.flatMap((status, i) => [{ id: `TASK-${i}`, status: 'To Do', labels: ['credit-ok'] }, { id: `TASK-${i}.1`, status: 'To Do', labels: ['credit-ok'] }]);
+  const agents = (suffix) => statuses.map((status, i) => ({ taskId: `TASK-${i}${suffix}`, status }));
+  const lines = tasks.map(({ id }) => ({ item: id, action: 'start-build' }));
+  assert.deepEqual(creditTasks({ lines, state: { tasks, workers: agents(''), archivedWorkers: agents('.1') } }).fit, ['TASK-0', 'TASK-0.1', 'TASK-1', 'TASK-1.1']);
+  const both = [{ taskId: 'TASK-0', status: 'stopped' }, { taskId: 'TASK-0', status: 'working' }];
+  assert.deepEqual(creditTasks({ lines, state: { tasks, workers: both } }).fit.includes('TASK-0'), false, 'another agent is still on it');
+  const fixes = [{ item: 'TASK-0', action: 'start-fix', failedStage: 'build' }, { item: 'TASK-1', action: 'start-fix', failedStage: 'review' }, { item: 'TASK-2', action: 'start-fix', failedStage: 'gate' }];
+  assert.deepEqual(creditTasks({ lines: fixes, state: { tasks } }).fit, ['TASK-0']);
+});
+
+for (const plan of ['badkey', 'orgkey']) {
+  test(`a task whose try was refused the key (${plan}) starts again after another key was saved, not on the same one`, async (t) => {
+    const { service, call, consoleKey, now, started, ended } = await newOn(t, { plan, tasks: ['TASK-1'] });
+    await ended(1);
+    now.FAKE_PLAN = 'nothing';
+    await call('setting', { enabled: true });
+    await sleep(LONG_ENOUGH);
+    assert.deepEqual(started(), ['TASK-1'], 'the key is the one that was refused');
+    await consoleKey.save(KEY);
+    await call('setting', { enabled: true });
+    await ended(2);
+    await sleep(LONG_ENOUGH);
+    assert.deepEqual([started(), (await service.state()).runs.map((run) => run.outcome).at(0)], [['TASK-1', 'TASK-1'], 'done']);
+  });
+}
+
+test('a task whose try was refused the key starts again once a later run has shown that the key is taken', async (t) => {
+  const { service, call, now, started, ended } = await newOn(t, { plan: 'badkey', tasks: ['TASK-1', 'TASK-2'] });
+  await ended(1);
+  now.FAKE_PLAN = 'done';
+  await call('setting', { enabled: true });
+  await waitFor(() => started().length === 3, { what: 'the refused task again', timeoutMs: 60000 });
+  assert.deepEqual(started(), ['TASK-1', 'TASK-2', 'TASK-1']);
+  await waitFor(async () => (await service.state()).runs.every((run) => run.phase === 'ended'), { what: 'the last run', timeoutMs: 60000 });
+});
+
 const newTyped = (t, options = {}) => newService(t, { typedKeyMs: 4000, tasks: ['TASK-1'], keyOf: (_tools, home, root) => createConsoleKey({ root, env: home, platform: 'linux', programs: {} }), ...options });
 test('where nothing can keep the key: typing it in a terminal that names the amount is the yes, for this server alone', async (t) => {
   const { env, call, service, started, ended } = newTyped(t, { name: 'Shop' });
