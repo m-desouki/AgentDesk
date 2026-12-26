@@ -3726,7 +3726,7 @@ const idCell = (id, pre) => (pre ? `<span class="ox-c-id">${pre}<span class="en"
 /* bug-mark:end */
 // The task a row waits on, with how many others: "TASK-31 and 3 more".
 const waitingIds = (row) => (row.waitingMore ? txn('pipe.waitingIds', row.waitingMore, { id: row.waitingOn }) : row.waitingOn);
-const pipeWhat = (r) => r.staleGate && r.state === 'wait' ? tx('pipe.staleGate') : rowStatusKind(r) === 'dep' ? tx('pipe.waitingOn', { id: waitingIds(r) }) : r.state === 'done' ? (r.local ? tx('pipe.done') : tx('pipe.live')) : r.local && r.state === 'wait' && r.step === 2 ? tx('pipe.localWait') : r.state === 'run' ? (r.aside ? tx('who.verb')[r.agent.role] : RUN_TEXT[r.step]) : r.state === 'fail' ? FAIL_TEXT[r.step] : WAIT_TEXT[r.step];
+const pipeWhat = (r) => r.queued && r.state === 'wait' ? tx('pipe.queued') : r.staleGate && r.state === 'wait' ? tx('pipe.staleGate') : rowStatusKind(r) === 'dep' ? tx('pipe.waitingOn', { id: waitingIds(r) }) : r.state === 'done' ? (r.local ? tx('pipe.done') : tx('pipe.live')) : r.local && r.state === 'wait' && r.step === 2 ? tx('pipe.localWait') : r.state === 'run' ? (r.aside ? tx('who.verb')[r.agent.role] : RUN_TEXT[r.step]) : r.state === 'fail' ? FAIL_TEXT[r.step] : WAIT_TEXT[r.step];
 const ROLE_ICON = { planner: 'clipboard', executor: 'hammer', reviewer: 'eye' };
 // The progress of a row: the number ("≈" in front of an estimate), and for side work one bar (a moving one when there is no basis).
 // progressSources keeps how to work each row's number out again, so the 1s timer moves it without a redraw.
@@ -4536,15 +4536,45 @@ const bullet = (ms, usual, cls, live = '') => {
 const COUNT_WORD = [tx('cnt.pass'), tx('cnt.fail'), tx('cnt.skip')].map((word) => word.replace(/^\S+\s*/, ''));
 const gateCounts = (pass, fail, skipped) => `<span class="gcounts"><span class="num p" title="${COUNT_WORD[0]}">${pass}</span><span class="num f${fail ? ' hot' : ''}" title="${COUNT_WORD[1]}">${fail}</span><span class="num k" title="${COUNT_WORD[2]}">${skipped}</span></span>`;
 const GATE_STEPS = tx('gate.steps');
+// The machine lock (lib/machine-lock.js) on a gate row: what a waiting gate waits for, and the warning of one that runs without it.
+// Pure, so test/page-machine-wait.test.js runs it with the dictionary. clock: an ISO time as HH:MM.
+/* machine-wait:begin */
+const machineWaitText = (g, { tx, txn, clock }) => {
+  const minutes = (seconds) => txn('mwait.minutes', Math.round(Math.max(0, seconds) / 60));
+  if (g.phase === 'queued') {
+    const wait = g.wait || { layer: 'machine', holder: null };
+    if (wait.layer === 'local') return { cls: 'm', text: tx('mwait.local') };
+    const h = wait.holder;
+    if (!h) return { cls: 'm', text: tx('mwait.unknown') };
+    const known = tx('mwait.known', { project: h.project || '?', task: h.task || '?', since: clock(h.since) || '?' });
+    return { cls: 'm', text: `${known}${h.leftSeconds === null || h.leftSeconds === undefined ? '' : tx('mwait.left', { left: minutes(h.leftSeconds) })}` };
+  }
+  const machine = g.machine;
+  if (!machine) return null;
+  if (machine.state === 'off') return { cls: 'warn', text: tx('mwait.off') };
+  if (machine.state === 'none') return { cls: 'warn', text: machine.missing ? tx('mwait.none') : tx('mwait.noneOther') };
+  const h = machine.holder;
+  if (!h) return { cls: 'warn', text: tx('mwait.gaveUpUnknown') };
+  return { cls: 'warn', text: tx('mwait.gaveUp', { project: h.project || '?', task: h.task || '?', held: minutes(h.heldSeconds || 0) }) };
+};
+/* machine-wait:end */
+const machineWaitLine = (g) => machineWaitText(g, { tx, txn, clock: clock24 });
+// A gate that waits for the machine lock: no clock against the usual time (it has not started), only how long it has waited.
+const queuedGate = (g) => {
+  const said = machineWaitLine(g);
+  return `<div class="ox-tr" role="row" data-key="${esc('gate:' + g.id)}" title="${esc(`${gateTitle(g.id)} · ${said.text}`)}">${stIcon('wait', said.text)}<span class="en strong">${esc(g.id)}</span><span>${laneChip(g.lane)}</span><span class="ox-c-commit en">${esc(g.commit || '')}</span>${DASH}<span class="ox-dur"><span class="num tk" data-since="${esc(g.queuedAt)}"></span></span><span class="ox-end m">${ico('pause')}</span><span class="ox-under m" dir="auto">${esc(said.text)}</span></div>`;
+};
 // A running gate: its clock against the usual time, the counts so far, how far the tests are; under it, the file being tested now.
 const runningGate = (g) => {
+  if (g.phase === 'queued') return queuedGate(g);
+  const machineSaid = machineWaitLine(g);
   const done = (g.pass || 0) + (g.fail || 0) + (g.skipped || 0);
   const pct = gatePct(g, Date.now()); // the row's one number: never 100% while it runs (see gatePct)
   const files = g.fileLabels || [];
   const step = g.streaming && !g.lint && !done ? 1 : 2; // the stages the gate log shows: start, lint, tests, result
   const what = `${GATE_STEPS[step]} · ${step === 1 ? tx('gate.whatLint') : g.streaming && pct !== null ? tx('gate.whatTests', { pct }) : tx('gate.whatRun')}`;
   const nowLine = files.length ? `${tx('gate.nowRunning')}: ${files[0].label}${files.length > 1 ? ` ${txn('more', files.length - 1)}` : ''}` : g.streaming ? '' : tx('gate.oldRun');
-  return `<div class="ox-tr run" role="row" data-key="${esc('gate:' + g.id)}" title="${esc(`${gateTitle(g.id)} · ${what}`)}">${stIcon('run', what)}<span class="en strong">${esc(g.id)}</span><span>${laneChip(g.lane)}</span><span class="ox-c-commit en">${esc(g.commit || '')}</span>${g.streaming ? gateCounts(g.pass || 0, g.fail || 0, g.skipped || 0) : DASH}<span class="ox-dur" title="${esc(`${tx('gate.since')} · ${tx('meter.usual', { usual: fmtClock(g.usualMs) })} ${usualNote(g)} ${usualTitle(g)}`.trim())}"><span class="num tk" data-since="${esc(g.startedAt)}"></span>${bullet(Date.now() - Date.parse(g.startedAt), g.usualMs, 'run', ` data-since="${esc(g.startedAt)}" data-usual="${g.usualMs || 0}"`)}</span><span class="ox-end run"${pct === null ? '' : ` title="${esc(`${OPS.progress} ≈${pct}%`)}"`}>${pct === null ? ico('play') : num(`${pct}%`)}</span>${nowLine ? `<span class="ox-under m" dir="auto">${esc(nowLine)}</span>` : ''}${g.fail ? `<span class="ox-under">${failsBlock(g.failures, g.fail)}</span>` : ''}</div>`;
+  return `<div class="ox-tr run" role="row" data-key="${esc('gate:' + g.id)}" title="${esc(`${gateTitle(g.id)} · ${what}`)}">${stIcon('run', what)}<span class="en strong">${esc(g.id)}</span><span>${laneChip(g.lane)}</span><span class="ox-c-commit en">${esc(g.commit || '')}</span>${g.streaming ? gateCounts(g.pass || 0, g.fail || 0, g.skipped || 0) : DASH}<span class="ox-dur" title="${esc(`${tx('gate.since')} · ${tx('meter.usual', { usual: fmtClock(g.usualMs) })} ${usualNote(g)} ${usualTitle(g)}`.trim())}"><span class="num tk" data-since="${esc(g.startedAt)}"></span>${bullet(Date.now() - Date.parse(g.startedAt), g.usualMs, 'run', ` data-since="${esc(g.startedAt)}" data-usual="${g.usualMs || 0}"`)}</span><span class="ox-end run"${pct === null ? '' : ` title="${esc(`${OPS.progress} ≈${pct}%`)}"`}>${pct === null ? ico('play') : num(`${pct}%`)}</span>${machineSaid ? `<span class="ox-under ${machineSaid.cls}" dir="auto">${esc(machineSaid.text)}</span>` : ''}${nowLine ? `<span class="ox-under m" dir="auto">${esc(nowLine)}</span>` : ''}${g.fail ? `<span class="ox-under">${failsBlock(g.failures, g.fail)}</span>` : ''}</div>`;
 };
 const GATE_HEAD = tx('gates.th');
 // A finished gate: result, id, lane, commit (wide window), the three counts, its time against the lane's usual time, when it ended.
