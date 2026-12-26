@@ -89,6 +89,18 @@ test('protectedBranches names the branches; a config that cannot be used refuses
   assert.notEqual(move(project, 'other').status, 0);
 });
 
+test('without node on the PATH the hook still works; without any node only a change of a branch is refused', () => {
+  const project = guarded();
+  writeLedger(project, entry(project.commit, 'pass'));
+  const bare = path.join(project.root, 'bare-path');
+  fs.mkdirSync(bare);
+  const run = (...args) => spawnSync(spawnSync('which', ['git'], { encoding: 'utf8' }).stdout.trim(), args, { cwd: project.root, encoding: 'utf8', env: { ...projectEnv(project), PATH: bare }, timeout: 30000 });
+  assert.equal(run('update-ref', 'refs/heads/main', project.commit).status, 0, 'the node that installed the hook is used');
+  fs.writeFileSync(hookOf(project), fs.readFileSync(hookOf(project), 'utf8').replace(/^NODE=.*$/m, "NODE='/no/such/node'"), { mode: 0o755 });
+  for (const ref of ['refs/tags/t', 'refs/remotes/o/main']) assert.equal(run('update-ref', ref, project.first).status, 0, ref);
+  assert.match(run('update-ref', 'refs/heads/other', project.first).stderr, /refused: no node.*delete .*reference-transaction/);
+});
+
 test('guard install: a hook of someone else is left alone, our own is updated, other words exit 2', () => {
   const project = makeProject({ withGit: true });
   const foreign = '#!/bin/sh\n# mine\nexit 0\n';

@@ -65,10 +65,10 @@ const installGuard = () => {
     const isOurs = found?.isFile() && fs.readFileSync(target, 'utf8').split('\n')[1] === '# agentdesk-git-guard';
     if (found && !isOurs) stop(1, `${target} is a hook AgentDesk did not write. Nothing was changed`);
     const source = fs.readFileSync(path.join(__dirname, '..', 'git-hooks', 'reference-transaction'), 'utf8');
-    const quoted = `'${config.file.replaceAll("'", "'\\''")}'`;
+    const inQuotes = (text) => `'${text.replaceAll("'", "'\\''")}'`; // for sh
     const fresh = `${target}.new-${process.pid}`; // written beside it and renamed: git never runs half a hook
     fs.mkdirSync(hooks, { recursive: true });
-    fs.writeFileSync(fresh, source.replace(/^CONFIG_FILE=''$/m, () => `CONFIG_FILE=${quoted}`), { mode: 0o755 });
+    fs.writeFileSync(fresh, source.replace(/^CONFIG_FILE=''$/m, () => `CONFIG_FILE=${inQuotes(config.file)}`).replace(/^NODE=''$/m, () => `NODE=${inQuotes(process.execPath)}`), { mode: 0o755 });
     fs.chmodSync(fresh, 0o755);
     fs.renameSync(fresh, target);
     console.log(`${isOurs ? 'updated' : 'installed'}: ${target}`);

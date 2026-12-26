@@ -5,15 +5,28 @@
 # Git asks at "prepared", the last moment a non-zero exit still stops the change; the other calls are only news.
 [ "$1" = prepared ] || exit 0
 CONFIG_FILE=''
-command -v node >/dev/null 2>&1 || { echo 'agentdesk guard: refused: node is not on the PATH, so nothing can be checked' >&2; exit 1; }
+NODE=''
+# each line: <old> <new> <ref>. Only branches can be protected: without one, nothing else is needed, and a program that runs git
+# with a short PATH can still fetch, tag and stash. Read with the shell alone, so that no missing program leaves the list empty.
+branches=''
+while read -r from to ref; do
+  case $ref in
+    [Rr][Ee][Ff][Ss]/[Hh][Ee][Aa][Dd][Ss]/*) branches="$branches$from $to $ref
+" ;;
+  esac
+done
+[ -n "$branches" ] || exit 0
+# The node that installed the hook, and the one on the PATH once that one is gone.
+[ -x "$NODE" ] || NODE=$(command -v node) || { echo "agentdesk guard: refused: no node, so nothing can be checked; run guard install again, or delete $0 to take the guard away" >&2; exit 1; }
 # Given with -e: a file without an extension would be read as an ES module in a project whose package.json says "type": "module".
 # The script stands in single quotes, so it must not hold one.
-exec node --input-type=commonjs -e '
+printf %s "$branches" | "$NODE" --input-type=commonjs -e '
 const fs = require("fs");
 const path = require("path");
 const { execFileSync } = require("child_process");
 const BRANCHES = "refs/heads/";
 const refuse = (why) => { console.error(`agentdesk guard: refused: ${why}`); process.exit(1); };
+const WAY_OUT = `to take the guard away, delete ${process.argv[2]}`;
 // Lower case: where file names ignore case, refs/heads/MAIN is the same file as refs/heads/main.
 const plain = (ref) => ref.toLowerCase();
 
@@ -51,10 +64,9 @@ const isPacking = (from, to, ref) => {
 };
 
 try {
-  // each line: <old> <new> <ref>. Only branches can be protected, so an error below never holds up a fetch or a detached HEAD.
   // <new> is all zeroes for a deletion, and <old> is too when the caller named no old value: equal, but not a line without a change.
   const moves = fs.readFileSync(0, "utf8").split("\n").filter(Boolean).map((line) => line.split(" "))
-    .filter(([from, to, ref]) => plain(ref).startsWith(BRANCHES) && (from !== to || isZero(to)));
+    .filter(([from, to]) => from !== to || isZero(to));
   if (moves.length) {
     const file = process.argv[1];
     if (!file) throw new Error("this copy names no config file; run guard install");
@@ -66,10 +78,10 @@ try {
       const ledger = path.resolve(root, raw.stateDir || path.join(".monitor", "state"), "gate-ledger.jsonl");
       const passed = passedCommits(ledger);
       for (const [, to, ref] of checked) {
-        if (isZero(to)) refuse(`${ref} is protected and cannot be deleted or renamed`);
-        if (!passed.has(to)) refuse(`${ref} is protected, and ${ledger} has no passed check of ${to}`);
+        if (isZero(to)) refuse(`${ref} is protected and cannot be deleted or renamed. After git branch -M onto it, the other branch may be gone: git fsck --lost-found finds its commits`);
+        if (!passed.has(to)) refuse(`${ref} is protected, and ${ledger} has no passed check of ${to}. agentdesk merge TASK-n <branch> moves it after the gate`);
       }
     }
   }
-} catch (e) { refuse(e.message); }
-' "$CONFIG_FILE"
+} catch (e) { refuse(`${e.message}; ${WAY_OUT}`); }
+' "$CONFIG_FILE" "$0"
