@@ -103,3 +103,9 @@ test('the page says where the usual time comes from', () => {
   assert.match(html, /usualNote\(g\)/);
   assert.match(html, /g\.usualSource === 'runs'/);
 });
+
+test('a copy of a batch gate\'s record (batchGate) is no sample: the run is counted once, under the task that ran it', () => {
+  const run = { lane: 'full', result: 'passed', seconds: 400, finishedAt: '2026-12-01T00:00:00.000Z' };
+  const checks = { 'TASK-3': { ...run, task: 'TASK-3' }, 'TASK-1': { ...run, task: 'TASK-1', batchGate: 'TASK-3' }, 'TASK-2': { ...run, task: 'TASK-2', batchGate: 'TASK-3' } };
+  assert.deepEqual(samplesOf('full', { checks }).map((s) => s.task), ['TASK-3']);
+});
