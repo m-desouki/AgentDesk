@@ -61,6 +61,27 @@ test('no claude on PATH: one line says so and the tests run', (t) => {
   assert.ok(testsRan);
 });
 
+test('a claude that outlives the time limit is killed and fails, also one that ignores or traps TERM', (t) => {
+  for (const trap of ["trap '' TERM", "trap 'exit 0' TERM"]) {
+    const root = project(t, `${trap}\nwhile :; do :; done`);
+    const script = `process.exit(require('./scripts/plugin-validate').main(process.cwd(), process.env, 1000))`;
+    const out = spawnSync(process.execPath, ['-e', script], { cwd: root, env: { ...process.env, PATH: path.join(root, 'bin') }, encoding: 'utf8', timeout: 20000, killSignal: 'SIGKILL' });
+    assert.equal(out.status, 1, trap + out.stdout + out.stderr);
+    assert.match(out.stderr, /failed \(no answer after 1s, stopped\)/);
+    assert.doesNotMatch(out.stdout, /passed/);
+  }
+});
+
+test('a claude on PATH that cannot be started fails: it is not a missing one', (t) => {
+  const root = project(t, 'exit 0');
+  fs.writeFileSync(path.join(root, 'bin', 'claude'), '#!/no/such/shell\n');
+  const { status, text, testsRan } = npmTest(root);
+  assert.equal(status, 1, text);
+  assert.match(text, /claude plugin validate plugin: failed \(.*ENOENT/);
+  assert.doesNotMatch(text, /not on PATH/);
+  assert.ok(!testsRan);
+});
+
 test('a run of named files leaves validate out', (t) => {
   const { status, text } = npmTest(project(t, 'exit 3'), ['test/one.test.js']);
   assert.equal(status, 0, text);
