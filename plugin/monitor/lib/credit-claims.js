@@ -4,7 +4,8 @@
 // INTERFACE
 //   takeTask(stateDir, { id, task, model, title, expectedMs })   true when the task is this run's now. expectedMs: the time its description gives it, or 0
 //   dropTask(stateDir, id)                           it did not start after all: the row goes
-//   endTask(stateDir, id, status, { model, step })   'done' | 'failed' | 'stopped'; the row names the model that did the work again
+//   endTask(stateDir, id, status, { model, step, notStarted })  'done' | 'failed' | 'stopped'; the row names the model that did the work again.
+//                                                    notStarted: why the run never began, a code of credit.refusals
 //   touchTask(stateDir, id, isWaiting)               it still works, said every minute: a row that is quiet for long holds nothing. isWaiting: between two
 //                                                    runs, for as long as that takes, so the longest time of a run does not end it
 //   closeLost(stateDir, isMine) -> Promise           the rows no run is behind: their server is gone, or it is this one and isMine(id) says no
