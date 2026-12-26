@@ -59,6 +59,8 @@ test('the typed-words rule names the same five things in the role line, the sess
   assert.ok(skill.includes(TYPED_WORDS), 'the skill holds the same words');
   assert.ok(start.toLowerCase().includes(TYPED_WORDS.toLowerCase()), 'start holds the same words');
   assert.ok(read('hooks/record-agent.js').includes('${TYPED_WORDS}'), 'the session note uses the constant');
+  // The English guide quotes the role lines; docs/ar/GUIDE.md holds a translation, which cannot be compared.
+  assert.ok(read('../docs/GUIDE.md').includes(TYPED_WORDS), 'the guide holds the same words');
   for (const [name, text] of [['skill', skill], ['start', start], ['session note', read('hooks/record-agent.js')]]) {
     assert.doesNotMatch(text, /unless (?:the project's )?CLAUDE\.md allows/, name);
   }

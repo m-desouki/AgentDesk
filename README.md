@@ -238,7 +238,7 @@ All the rules are on the [janitor page](docs/JANITOR.md).
 
 - **One config file**, `.claude/monitor.json`, turns AgentDesk on for a project. Without it the plugin does nothing there.
 - **Hooks** record the agents and tell the session that it is the coordinator.
-- **A skill** gives the session its working rules. Rules in your own `CLAUDE.md` come first, except that no file can allow a push, anything public, a permanent deletion or spending without your typed words in the chat.
+- **A skill** gives the session its working rules. Rules in your own `CLAUDE.md` come first, except that no file can allow a push, anything public, a permanent deletion, spending or anything else that cannot be undone without your typed words in the chat.
 - **A watcher** in the session waits for your clicks and prints them there.
 
 Each project has its own port and its own files, so several projects on one machine never mix. More in the [guide](docs/GUIDE.md#1-the-idea-in-five-lines).
