@@ -105,9 +105,35 @@ const rememberCard = (stateDir, entry) => {
 };
 const forgetCard = (stateDir, task) => { try { fs.rmSync(cardFile(stateDir, task), { force: true }); } catch { /* gone */ } };
 
-// Cards whose gate is gone (killed while it waited): closed as superseded, with a feed line. alive(pid, start) says whether that
-// process still runs; only: one gate id (the next run of that gate), or every card (the server).
-const sweepOrphans = ({ stateDir, alive, supersede, feed = () => {}, translate = (_language, key) => key, language = 'en', only = '' }) => {
+// Is decision `card` really the open load card of gate `task`, made after that gate started? A file in run/load-cards/ is only a claim
+// (anything that writes the state folder can write one), so the decision itself must say so: its own title is this code's title for
+// that gate id, its explanation (details.json) offers exactly this code's two options, it is still open, and the backlog dated it no
+// earlier than the minute the gate started. Anything else is never closed: only the file goes.
+const titlePattern = (template, task) => new RegExp(`^${template.split(/(\{\w+\})/).map((part) => (part === '{id}' ? task.replace(/[.]/g, '\\.') : /^\{\w+\}$/.test(part) ? '.+' : part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))).join('')}$`);
+const isLoadCard = ({ backlogDir, stateDir, card, task, gateStart, translate, language }) => {
+  const decisions = require('./decisions');
+  const name = decisions.decisionFile(backlogDir, card);
+  if (!name) return false;
+  const text = require('./project-file').readFolderFile(path.join(backlogDir, 'decisions'), name);
+  if (text === null) return false;
+  const { parseFrontmatter, fieldOf } = require('./frontmatter');
+  const front = parseFrontmatter(text);
+  if (decisions.isClosedStatus(fieldOf(front, 'status'))) return false;
+  const title = String(fieldOf(front, 'title') || '').trim();
+  if (!titlePattern(translate(language, 'lcard.title'), task).test(title)) return false;
+  let details = null;
+  try { details = JSON.parse(fs.readFileSync(path.join(stateDir, 'details.json'), 'utf8'))[card]; } catch { return false; }
+  const labels = (details && Array.isArray(details.options) ? details.options : []).map((option) => String(option?.label || ''));
+  if (labels.length !== 2 || labels[0] !== translate(language, 'lcard.start') || labels[1] !== translate(language, 'lcard.wait')) return false;
+  const made = require('./backlog-time').timeOf(fieldOf(front, 'date'));
+  const started = Date.parse(String(gateStart || ''));
+  return Number.isFinite(made) && Number.isFinite(started) && made >= Math.floor(started / 60000) * 60000;
+};
+
+// Cards whose gate is gone (killed while it waited): closed as superseded, with a feed line, once the decision proves it is that gate's
+// load card (isLoadCard: proven(card, task, start)); otherwise only the file goes. alive(pid, start) says whether that process still runs;
+// only: one gate id (the next run of that gate), or every card (the server).
+const sweepOrphans = ({ stateDir, alive, supersede, proven = () => false, feed = () => {}, translate = (_language, key) => key, language = 'en', only = '' }) => {
   let names = [];
   try { names = fs.readdirSync(cardsDir(stateDir)).filter((name) => name.endsWith('.json')); } catch { return []; }
   const swept = [];
@@ -118,7 +144,9 @@ const sweepOrphans = ({ stateDir, alive, supersede, feed = () => {}, translate =
     try { entry = JSON.parse(fs.readFileSync(path.join(cardsDir(stateDir), name), 'utf8')); } catch { entry = null; }
     const card = entry && /^decision-\d+$/.test(String(entry.card)) ? entry.card : '';
     if (card && entry.task === task && Number.isInteger(entry.pid) && entry.pid > 1 && alive(entry.pid, entry.start)) continue;
-    if (card) {
+    let real = false;
+    try { real = Boolean(card) && proven(card, task, entry.start); } catch { real = false; }
+    if (real) {
       try { supersede(card); } catch { /* the card stays; its click then changes nothing */ }
       feed('info', translate(language, 'lguard.feed.cardOrphan', { id: task, card }));
       swept.push(card);
@@ -163,4 +191,4 @@ const systemCard = ({ config, task, translate, minutesText }) => {
   };
 };
 
-module.exports = { createLoadCard, answerFrom, optionOf, systemCard, sweepOrphans, rememberCard, forgetCard, cardFile, askIssuedSync, CARD_AFTER_MS };
+module.exports = { isLoadCard, titlePattern, createLoadCard, answerFrom, optionOf, systemCard, sweepOrphans, rememberCard, forgetCard, cardFile, askIssuedSync, CARD_AFTER_MS };

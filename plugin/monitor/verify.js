@@ -407,7 +407,8 @@ const loadWaitLine = (() => {
   const cardTools = loadCard.systemCard({ config, task, translate, minutesText });
   // a card an earlier run of this gate left open (it was killed while it waited) is closed first
   const sameProcess = (pid, start) => { try { process.kill(pid, 0); } catch (e) { if (e.code !== 'EPERM') return false; } return Boolean(start) && gateLock.procStart(pid) === start; };
-  loadCard.sweepOrphans({ stateDir: STATE, alive: sameProcess, supersede: cardTools.supersede, feed: feedMachine, translate, language: config.language, only: task });
+  const proven = (card, id, start) => loadCard.isLoadCard({ backlogDir: config.backlogDir, stateDir: STATE, card, task: id, gateStart: start, translate, language: config.language });
+  loadCard.sweepOrphans({ stateDir: STATE, alive: sameProcess, supersede: cardTools.supersede, proven, feed: feedMachine, translate, language: config.language, only: task });
   const card = loadCard.createLoadCard({
     ...cardTools, task, language: config.language, translate, feed: feedMachine,
     remember: (id) => loadCard.rememberCard(STATE, { card: id, task, pid: process.pid, start: gateLock.procStart(process.pid) }),

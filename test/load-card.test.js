@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { createLoadCard, answerFrom, optionOf, sweepOrphans, rememberCard, cardFile, CARD_AFTER_MS } = require('../plugin/monitor/lib/load-card');
+const { createLoadCard, answerFrom, optionOf, sweepOrphans, rememberCard, cardFile, isLoadCard, CARD_AFTER_MS } = require('../plugin/monitor/lib/load-card');
 const testRuns = require('../plugin/monitor/lib/test-runs');
 const { loadBusy, projectGates } = require('../scripts/test');
 const i18n = require('../plugin/monitor/i18n');
@@ -115,7 +115,7 @@ test('a gate killed while its card is open: the card is closed as superseded by 
   rememberCard(dir, { card: 'decision-41', task: 'MAIN', pid: 4343, start: 'Tue' });
   const closed = [];
   const feed = [];
-  const sweep = (alive, only = '') => sweepOrphans({ stateDir: dir, alive, supersede: (id) => closed.push(id), feed: (kind, text) => feed.push(text), only });
+  const sweep = (alive, only = '') => sweepOrphans({ stateDir: dir, alive, supersede: (id) => closed.push(id), proven: () => true, feed: (kind, text) => feed.push(text), only });
   assert.deepEqual(sweep(() => true), [], 'both gates still run');
   assert.deepEqual(sweep((pid, start) => !(pid === 4242 && start === 'Mon'), 'MAIN'), [], 'only that gate id');
   assert.deepEqual(sweep((pid, start) => !(pid === 4242 && start === 'Mon')), ['decision-40']);
@@ -130,13 +130,61 @@ test('a gate killed while its card is open: the card is closed as superseded by 
 test('named runs yield to a gate that runs its tests, never to one that only waits for the load', (t) => {
   const dir = tempDir(t);
   assert.deepEqual(projectGates(dir), [], 'a gate in the load wait has no test-group record yet');
-  testRuns.register(dir, { kind: 'gate', task: 'TASK-9', owner: process.pid, ownerStart: 'x', root: 99999, rootStart: 'x' });
+  const { startOf } = require('../plugin/monitor/lib/platform');
+  testRuns.register(dir, { kind: 'gate', task: 'TASK-9', owner: process.pid, ownerStart: startOf(process.pid), root: 99999, rootStart: 'x' });
+  testRuns.register(dir, { kind: 'gate', task: 'TASK-6', owner: process.pid, ownerStart: 'Mon Jan  1 00:00:00 2001', root: 99997, rootStart: 'x' }); // a live pid, another start
   testRuns.register(dir, { kind: 'gate', task: 'TASK-8', owner: 2147483646, ownerStart: 'x', root: 99998, rootStart: 'x' });
-  assert.deepEqual(projectGates(dir), ['TASK-9'], 'a dead owner is no running gate');
+  assert.deepEqual(projectGates(dir), ['TASK-9'], 'a dead owner, or a live pid of another start, is no running gate');
   assert.equal(loadBusy({ stateDir: dir, env: {}, cores: 8, load: () => 1, named: true })(), "this project's gate to finish (TASK-9)");
 });
 
 test('the card says that the danger level still holds a TASK gate after «start now»', () => {
   assert.match(i18n.translate('ar', 'lcard.summary', { id: 'TASK-7', waited: 'x', load: 1, limit: 10 }), /مستوى الخطر يبقى فحص المهمة \(TASK\) محجوزا/);
   assert.match(i18n.translate('en', 'lcard.summary', { id: 'TASK-7', waited: 'x', load: 1, limit: 10 }), /in danger, a TASK gate stays held/);
+});
+
+// a project with a backlog folder: decision-N files the way the backlog CLI writes them, and details.json as card.js writes it
+const backlogWith = (t, decisions) => {
+  const root = tempDir(t);
+  const backlogDir = path.join(root, 'backlog');
+  const stateDir = path.join(root, 'state');
+  fs.mkdirSync(path.join(backlogDir, 'decisions'), { recursive: true });
+  fs.mkdirSync(stateDir, { recursive: true });
+  const details = {};
+  for (const d of decisions) {
+    fs.writeFileSync(path.join(backlogDir, 'decisions', `${d.id} - x.md`), `---\nid: ${d.id}\ntitle: ${JSON.stringify(d.title)}\ndate: '${d.date}'\nstatus: ${d.status || 'proposed'}\n---\n`);
+    if (d.options) details[d.id] = { summary: 's', options: d.options.map((label) => ({ label, effect: '' })) };
+  }
+  fs.writeFileSync(path.join(stateDir, 'details.json'), JSON.stringify(details));
+  return { backlogDir, stateDir };
+};
+const tr = i18n.translate;
+const loadTitle = (id) => tr('ar', 'lcard.title', { id, waited: '31 دقيقة' });
+const OPTIONS = [tr('ar', 'lcard.start'), tr('ar', 'lcard.wait')];
+
+test('a forged load-card file never closes the owner\'s card: {card: decision-218, task: TASK-1, pid: 2} only loses its file', (t) => {
+  const { backlogDir, stateDir } = backlogWith(t, [{ id: 'decision-218', title: 'Gate start line', date: '2026-12-26 09:00', options: ['A', 'B'] }]);
+  rememberCard(stateDir, { card: 'decision-218', task: 'TASK-1', pid: 2 });
+  const closed = [];
+  const proven = (card, task, start) => isLoadCard({ backlogDir, stateDir, card, task, gateStart: start, translate: tr, language: 'ar' });
+  assert.deepEqual(sweepOrphans({ stateDir, alive: () => false, supersede: (id) => closed.push(id), proven }), []);
+  assert.deepEqual(closed, []);
+  assert.equal(fs.existsSync(cardFile(stateDir, 'TASK-1')), false, 'the claim is dropped');
+});
+
+test('a load card is closed only when the decision proves it: this code\'s title for that gate, its two options, open, made after the gate started', (t) => {
+  const start = 'Sat Dec 26 10:00:00 2026';
+  const { backlogDir, stateDir } = backlogWith(t, [
+    { id: 'decision-50', title: loadTitle('TASK-1'), date: '2026-12-26 10:31', options: OPTIONS },
+    { id: 'decision-51', title: loadTitle('TASK-2'), date: '2026-12-26 10:31', options: OPTIONS }, // another gate's card
+    { id: 'decision-52', title: loadTitle('TASK-1'), date: '2026-12-26 10:31', options: ['A', 'B'] }, // other options
+    { id: 'decision-53', title: loadTitle('TASK-1'), date: '2026-12-26 10:31', options: OPTIONS, status: 'accepted' }, // answered
+    { id: 'decision-54', title: loadTitle('TASK-1'), date: '2026-12-25 08:00', options: OPTIONS }, // made before the gate started
+  ]);
+  const proven = (card) => isLoadCard({ backlogDir, stateDir, card, task: 'TASK-1', gateStart: start, translate: tr, language: 'ar' });
+  assert.deepEqual(['decision-50', 'decision-51', 'decision-52', 'decision-53', 'decision-54', 'decision-99'].map(proven), [true, false, false, false, false, false]);
+  rememberCard(stateDir, { card: 'decision-50', task: 'TASK-1', pid: 2, start });
+  const closed = [];
+  sweepOrphans({ stateDir, alive: () => false, supersede: (id) => closed.push(id), proven: (card, task, gateStart) => isLoadCard({ backlogDir, stateDir, card, task, gateStart, translate: tr, language: 'ar' }) });
+  assert.deepEqual(closed, ['decision-50']);
 });

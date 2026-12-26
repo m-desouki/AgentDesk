@@ -261,7 +261,7 @@ const loadGuardOf = () => {
   const { startOf } = require('./lib/platform');
   const sameProcess = (pid, start) => { try { process.kill(pid, 0); } catch (e) { if (e.code !== 'EPERM') return false; } return Boolean(start) && startOf(pid) === start; };
   setInterval(() => {
-    try { require('./lib/load-card').sweepOrphans({ stateDir: STATE_DIR, alive: sameProcess, supersede: (card) => { runBacklog(['decision', 'edit', card, '-s', 'superseded']); }, feed, translate: i18n.translate, language: config.language }); }
+    try { require('./lib/load-card').sweepOrphans({ stateDir: STATE_DIR, alive: sameProcess, supersede: (card) => { runBacklog(['decision', 'edit', card, '-s', 'superseded']); }, proven: (card, task, start) => require('./lib/load-card').isLoadCard({ backlogDir: BACKLOG_DIR, stateDir: STATE_DIR, card, task, gateStart: start, translate: i18n.translate, language: config.language }), feed, translate: i18n.translate, language: config.language }); }
     catch (e) { console.error('load cards: sweep failed', e && e.message); }
   }, 60 * 1000).unref();
   return loadGuard;

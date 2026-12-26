@@ -63,12 +63,13 @@ const projectStateDir = () => {
 // the load guard judges the gate's tree, never this run on its own (a MAIN gate is never touched, nor anything under it).
 const inGate = (env = process.env) => Boolean(env.AGENTDESK_GATE_RUN || env.AGENTDESK_MACHINE_LOCK_TOKEN);
 
-// The gates of this project whose tests run now (their test-group records, with a live owner), [] when none or not known. A gate that
+// The gates of this project whose tests run now (their test-group records, with a live owner of the recorded start time), [] when none or not known. A gate that
 // only waits for the load is not one: a run of named files never queues behind a wait that may last half an hour.
 const projectGates = (stateDir) => {
   if (!stateDir) return [];
   const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
-  try { return require('../plugin/monitor/lib/test-runs').list(stateDir).filter((run) => run.kind === 'gate' && Number.isInteger(run.owner) && run.owner > 1 && alive(run.owner)).map((run) => String(run.task)); } catch { return []; }
+  const { startOf } = require('../plugin/monitor/lib/platform');
+  try { return require('../plugin/monitor/lib/test-runs').list(stateDir).filter((run) => run.kind === 'gate' && Number.isInteger(run.owner) && run.owner > 1 && alive(run.owner) && Boolean(run.ownerStart) && startOf(run.owner) === run.ownerStart).map((run) => String(run.task)); } catch { return []; }
 };
 
 // Why no run may start now, '' when it may. A run of named files also yields to this project's running gates and to a load above 3n.
