@@ -474,6 +474,8 @@ test('how to make the key: closed at first, three steps with fixed links, gone o
     tools.plan({ typed: KEY, confirm: 'yes' }); await run(click('#credit-add')); await eventually('credit.key.saved', 'the key');
     assert.deepEqual([await run(shown('#credit-help')), await run(shown('#credit-only'))], [false, false]);
     await run(CUT_OFF_CREDIT_READS);
+    await run("credit = { ...credit, typedError: 'key-changed' }; renderCredit()");
+    assert.equal(await run(text('#credit-switch-sub')), say('credit.notDone').replace('{why}', say('credit.refusals')['key-changed']), 'why a typed key turned nothing on');
     await run("credit = { ...credit, key: { ...credit.key, refused: true, isOrgWide: true } }; renderCredit()");
     assert.deepEqual([await run(shown('#credit-help')), await run(text('#credit-key-sub'))], [true, say('credit.keyOrg')], 'another key is needed: the steps are there again');
   }

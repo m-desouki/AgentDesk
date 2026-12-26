@@ -4805,8 +4805,9 @@ const renderCredit = () => {
   setSwitch('credit-switch', isOn);
   $('credit-switch').disabled = isCreditAsking || Boolean(credit.problem) || (!isOn && !hasKey);
   const why = credit.problem ? '' : waitWords();
-  $('credit-switch-sub').textContent = credit.problem ? tx('credit.broken') : why || (isOn ? [tx('credit.switchSub'), credit.hostVersion && tx('credit.hostVersion', { v: credit.hostVersion })].filter(Boolean).join(' ') : !hasKey ? tx('credit.switchFirst') : !needsYes ? tx('credit.switchOff') : `${credit.stopped ? `${tx('credit.stoppedWhy', { why: tx('credit.stops')[credit.stopped] })} ` : ''}${tx('credit.switchYes')}`);
-  $('credit-switch-sub').classList.toggle('gm-warn', Boolean(credit.problem) || needsYes || (Boolean(why) && !credit.waiting));
+  const typedWhy = credit.typedError && !credit.waiting && !credit.problem ? tx('credit.notDone', { why: creditWhy(credit.typedError, 409) }) : '';
+  $('credit-switch-sub').textContent = credit.problem ? tx('credit.broken') : typedWhy || why || (isOn ? [tx('credit.switchSub'), credit.hostVersion && tx('credit.hostVersion', { v: credit.hostVersion })].filter(Boolean).join(' ') : !hasKey ? tx('credit.switchFirst') : !needsYes ? tx('credit.switchOff') : `${credit.stopped ? `${tx('credit.stoppedWhy', { why: tx('credit.stops')[credit.stopped] })} ` : ''}${tx('credit.switchYes')}`);
+  $('credit-switch-sub').classList.toggle('gm-warn', Boolean(credit.problem) || needsYes || Boolean(typedWhy) || (Boolean(why) && !credit.waiting));
   $('credit-keep-off').hidden = !needsYes;
   $('credit-keep-off').disabled = isCreditAsking;
   $('credit-no-claude').hidden = credit.claude !== false;

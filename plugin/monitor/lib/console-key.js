@@ -23,7 +23,7 @@
 //                             the claude process of a run
 //   keyProblem(text)          '' or why this is no usable key: 'empty' | 'subscription' | 'admin' | 'shape'
 //   KeyError                  .code: 'no-key' | 'refused' | 'no-answer' | 'no-window' | 'no-store' | 'not-saved' | 'bad-key' | 'no-project' |
-//                             'debugger' (this process can be read through one, lib/no-debugger.js: it takes no key) | 'busy' | 'key-record' | 'key-used' (.project: the name of the one that uses it) and the codes of keyProblem
+//                             'debugger' (this process can be read through one, lib/no-debugger.js: it takes no key) | 'busy' | 'key-record' | 'key-changed' (lib/credit-service.js) | 'key-used' (.project: the name of the one that uses it) and the codes of keyProblem
 //                             behind 'key-'. Its text is made of the code alone, never of what a program printed
 //
 // WHERE THE KEY IS

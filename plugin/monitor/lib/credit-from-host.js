@@ -62,7 +62,7 @@ const fromHost = ({ worktreesDir, reviewsFile }) => {
     tooDear: number, source: word, sources: listOf(word, 10), ofTen: number, shares: listOf(number, 10), atOnce: number, isAtOnceBroken: bool,
     lastStarts: (value) => isPlain(value) && number(value.credit) && number(value.plan), isTurn: bool,
     service: orNull((value) => isPlain(value) && word(value.kind) && time(value.until)), isPaused: bool, minReserveUsd: number, results: number,
-    maxResults: number, fitting: orNull(number), unlabelled: number, claude: orNull(bool),
+    maxResults: number, fitting: orNull(number), unlabelled: number, claude: orNull(bool), typedError: word,
   };
   const state = (value) => ({ ...pick(value, STATE), key: key(value.key), waiting: waiting(value.waiting), runs: runs(value.runs, 50) });
   const error = (value) => ({ error: word(value.error) ? value.error : 'error', ...(text(200)(value.project) && { project: value.project }) });

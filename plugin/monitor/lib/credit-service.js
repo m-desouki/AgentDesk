@@ -45,6 +45,7 @@
 //   POST /api/credit/setting { enabled: true }    the one yes: a window of the system names the amount for this key and the project, and answers
 //                                                 when it is closed (2 minutes). Again after a stop, a crash or a restart of the computer
 //                            { enabled: false }   ends the runs too
+//     typedError: the code of the refusal that met a key typed in a terminal, until the next question or change; else ''
 //                            { capUsd: 0 | 5..10000 }   whole dollars; asks in a window when it is raised while tasks may start  -> GET /api/credit
 //                                                 0: nothing starts, and turning this on is refused with 'no-limit'
 //                            { source: 'share'|'credit' } or { ofTen: 1|3|5|7|9 }   asks nothing: neither lets anything be spent that the yes does not
@@ -54,7 +55,7 @@
 //                                                 Console refuses, or that cannot be read for now, does not
 //   POST /api/credit/stop    {}  ends every run and starts no other until the next yes; { run } ends that one    -> { stopping: true }
 //   Codes: 'unusable' 'no-limit' 'no-key' 'no-window' 'no-store' 'not-saved' 'refused' 'no-answer' 'bad-key' 'key-empty' 'key-subscription' 'key-admin'
-//   'key-shape' 'key-used' (with { project }: the name of the one that uses it) 'key-record' 'busy' 'debugger' 'no-worktree' 'unknown-run' 'no-host' 'host-left' (lib/credit-client.js) 'asking' (another question is open) 'invalid' 'read-only'
+//   'key-shape' 'key-used' (with { project }: the name of the one that uses it) 'key-record' (the note of the keys cannot be read) 'key-changed' (it no longer matches the key) 'busy' 'debugger' 'no-worktree' 'unknown-run' 'no-host' 'host-left' (lib/credit-client.js) 'asking' (another question is open) 'invalid' 'read-only'
 //
 // WHAT PROVES THE YES
 //   1. Only a yes in our window of the system lets anything start, and lets more be spent. It names the amount, "with this key until you raise it", the four models and the project.
@@ -161,6 +162,7 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
   const projects = [root, repo];
   let yes = null; // { key, since, capUsd, tag }: what the owner said yes to, the key that was read with it, and the tag its runs count with
   let waiting = null; // { id, capUsd, cancel }: the question that a terminal answers
+  let typedError = ''; // why the key typed in a terminal did not turn the work on (a code), for the page
   let turn = 0; // goes up with every stop: an answer to a question from before it starts nothing
   let isClosed = false;
   let hold = null; // { kind, until, count, probe }: the service does not answer. probe: the id of the task that tries it now, '' for none
@@ -318,6 +320,7 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
       results, maxResults: MAX_RESULTS, fitting: found && yes ? found.fit.length : null, unlabelled: found && yes ? found.unlabelled : 0,
       tooDear: yes && found ? found.tooDear.length : 0,
       key: { ...key, refused, isOrgWide: refused && asked.outcome === 'org-key' }, waiting: waiting ? { command: cliCommand(`credit-key add ${waiting.id}`), usd: waiting.capUsd } : null,
+      typedError,
       claude: sums.enabled ? hasClaude() : null, runs: shown,
     };
   };
@@ -374,7 +377,8 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
   // The tag is worked out from the key, not read from the note of the keys: a program that changed only the note would else choose the count.
   const accept = (capUsd, key, since) => {
     const tag = consoleKey.countTag(key);
-    if (!isSameTag(tag)) throw new KeyError('key-record'); // the note names another key than the one that was read
+    if (tag === null) throw new KeyError('key-record'); // the note cannot be read
+    if (!isSameTag(tag)) throw new KeyError('key-changed'); // the note names another key than the one that was read
     const before = spend.readCredit(root, env);
     const wasAtWork = isAtWork(before);
     spend.changeCredit(root, { enabled: true, capUsd, stopped: '' }, env);
@@ -382,12 +386,14 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
     hold = null; // the owner wants it now
     missed = 0;
     if (wasAtWork) tellLimit(before.capUsd, capUsd); else tellChange('set_credit', 'on', capUsd, leftNow());
+    typedError = '';
     onMove();
     look();
   };
   // The yes from a terminal comes minutes later or never, so the page's request is answered before it.
   const askInTerminal = (capUsd) => {
     dropQuestion();
+    typedError = '';
     const asked = turn;
     const id = crypto.randomBytes(4).toString('hex');
     const { key, cancel } = waitForKey({ id, project: projectName, usd: `$${capUsd}`, ms: typedKeyMs, take: consoleKey.takeTyped, env });
@@ -395,7 +401,10 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
     const isStill = () => waiting?.id === id;
     key.then((typed) => {
       if (typed && isStill() && turn === asked && !isClosed) { waiting = null; accept(capUsd, typed.key, typed.since); }
-    }).catch((e) => { if (!(e instanceof KeyError)) console.error('credit: the typed key could not be used', (e && e.code) || 'error'); }).finally(() => { if (isStill()) waiting = null; });
+    }).catch((e) => {
+      // the terminal has had its yes already, so the page says why nothing started
+      if (e instanceof KeyError) typedError = e.code; else console.error('credit: the typed key could not be used', (e && e.code) || 'error');
+    }).finally(() => { if (isStill()) waiting = null; });
   };
   const projectName = nameInWindow(name, path.basename(root));
   // What the window names is what the yes holds for: this amount, and all four models.
@@ -428,6 +437,7 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
     if (!isValid) throw new CreditError('invalid');
     if (body.enabled === false) {
       const wasOn = spend.readCredit(root, env).enabled;
+      typedError = '';
       forget();
       endRuns(); // before the record: they end also when it cannot be written
       spend.changeCredit(root, { enabled: false, stopped: '' }, env);
@@ -469,6 +479,7 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
     only(body, ['do']);
     if (body.do !== 'add' && body.do !== 'delete') throw new CreditError('invalid');
     const answer = await oneAtATime(() => (body.do === 'add' ? consoleKey.addFromDialog() : consoleKey.remove()));
+    typedError = '';
     forget();
     endRuns(); // they work with the key that was here before
     if (body.do === 'delete') turnOff();

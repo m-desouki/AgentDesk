@@ -7,7 +7,8 @@
 //     keys: { "<tag>": { usd, since, last } },   the runs of each key that are no longer in the list, as one sum a key: since and last are
 //                             the first and the last of them. At most KEPT_KEYS keys, the current one always among them
 //     since }                  when the first run was recorded: with months and runs it gives what the project has spent in all
-//   key: the tag of the key the run was reserved with (keyNow below). The tag is a hash of the fingerprint that lib/key-owners.js keeps,
+//   key: the tag of the key the run was reserved with: that of the yes, which lib/credit-service.js works out from the key itself
+//   (lib/key-owners.js countTag); only a reservation that is given none takes keyNow below. The tag is a hash of the fingerprint that lib/key-owners.js keeps,
 //   which is itself an HMAC with a salt of this computer: no part of the key is in this file, and the key cannot be worked out from it
 //   One entry is one run, with its own reservation and cost. kind: 'build' (left out in records from 1.6.0 and before), 'review' or 'fix'; round: 0,
 //   then 1 and 2 for the fixes and the reviews after them; of: the build that a review or a fix belongs to. answeredBy: the models that

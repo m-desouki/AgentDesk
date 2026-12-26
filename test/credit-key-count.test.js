@@ -9,6 +9,8 @@ const { makeTools } = require('./support/credit-tools');
 const { homeEnv, macKey, newService } = require('./support/credit-work');
 const { waitFor } = require('./helpers');
 const spend = require('../plugin/monitor/lib/credit-spend');
+const { createConsoleKey } = require('../plugin/monitor/lib/console-key');
+const { waitingMonitors, giveKey } = require('../plugin/monitor/lib/key-hand-over');
 const { createKeyOwner } = require('../plugin/monitor/lib/key-owners');
 
 const SKIP = process.platform === 'win32' && 'no credit on Windows: its record needs file owners';
@@ -158,7 +160,7 @@ test('another program that edits only the fingerprint in the note of the keys en
   assert.equal(spend.readCredit(root, env).runs.length, 1);
   // a new yes is not given either while the note names another key than the one that is read
   const again = await call('setting', { enabled: true });
-  assert.deepEqual([again.code, again.error], [409, 'key-record']);
+  assert.deepEqual([again.code, again.error], [409, 'key-changed']);
   assert.equal((await service.state()).isReady, false);
   // and the tag of the key is worked out from the key, so a run reserved with the yes counts what that key spent
   const tag = createKeyOwner({ root, env }).countTag(KEY_A);
@@ -168,6 +170,59 @@ test('another program that edits only the fingerprint in the note of the keys en
   assert.equal(sums(root, env).spentUsd, 44, 'the right note: the count is where it was');
   assert.throws(() => spend.reserve(root, { ...take('2', 1.38), key: spend.keyNow(root, env) }, env), { code: 'cap' });
 });
+
+test('an edited print refuses the yes with its own code, and deleting and adding the key again keeps the count', { skip: SKIP }, async (t) => {
+  const { project: { root }, env, consoleKey, tools, call, service, started } = newService(t, { tasks: ['TASK-1'] });
+  await consoleKey.save(KEY_A);
+  spend.changeCredit(root, { enabled: true, capUsd: 45 }, env);
+  spent(root, env, '1', 44);
+  editPrint(root, env, 'ab'.repeat(32));
+  const refusal = await call('setting', { enabled: true });
+  assert.deepEqual([refusal.code, refusal.error], [409, 'key-changed']);
+  tools.plan({ confirm: 'yes', typed: KEY_A }); // the windows of the remedy
+  assert.equal((await call('key', { do: 'delete' })).code, 200);
+  assert.equal((await call('key', { do: 'add' })).code, 200);
+  assert.equal((await call('setting', { enabled: true })).code, 200);
+  assert.equal((await service.state()).isReady, true);
+  assert.equal(sums(root, env).spentUsd, 44, 'the count stayed');
+  assert.deepEqual(started(), []);
+});
+
+test('an edited salt leaves a yes that holds; an edited since ends it, and after a new salt the next yes is refused', { skip: SKIP }, async (t) => {
+  const { project: { root }, env, consoleKey, call, service } = newService(t, { tasks: [] });
+  await consoleKey.save(KEY_A);
+  spend.changeCredit(root, { capUsd: 45 }, env);
+  assert.equal((await call('setting', { enabled: true })).code, 200);
+  const edit = (change) => {
+    const owners = JSON.parse(fs.readFileSync(ownersOf(root, env), 'utf8'));
+    change(owners, owners.projects[spend.projectIdOf(root)].held);
+    fs.writeFileSync(ownersOf(root, env), JSON.stringify(owners), { mode: 0o600 });
+  };
+  edit((owners) => { owners.salt = 'cd'.repeat(32); });
+  await new Promise((resolve) => { setTimeout(resolve, 300); });
+  assert.equal((await service.state()).isReady, true);
+  edit((owners, held) => { held.since = new Date(Date.parse(held.since) + 1000).toISOString(); });
+  await waitFor(async () => !(await service.state()).isReady, { what: 'the yes to end' });
+  const again = await call('setting', { enabled: true });
+  assert.deepEqual([again.code, again.error], [409, 'key-changed']);
+});
+
+for (const [name, spoil, code] of [['names another key', (root, env) => editPrint(root, env, 'ab'.repeat(32)), 'key-changed'], ['cannot be read', (root, env) => fs.writeFileSync(ownersOf(root, env), 'not json'), 'key-record']]) {
+  test(`a key typed in a terminal and a note that ${name}: the page is told why nothing started`, { skip: SKIP }, async (t) => {
+    const { env, call, service, started } = newService(t, { typedKeyMs: 4000, tasks: ['TASK-1'], keyOf: (_tools, home, root) => {
+      const key = createConsoleKey({ root, env: home, platform: 'linux', programs: {} });
+      // another program writes between the key being taken and the yes
+      return { ...key, takeTyped: async (typed) => { const since = await key.takeTyped(typed); spoil(root, home); return since; } };
+    } });
+    await call('setting', { enabled: true });
+    const [waiting] = await waitFor(() => { const all = waitingMonitors(env); return all.length && all; }, { what: 'the question' });
+    assert.equal(await giveKey(waiting, KEY_A), true);
+    await waitFor(async () => (await service.state()).typedError === code, { what: code });
+    assert.deepEqual([(await service.state()).isReady, started()], [false, []]);
+    await call('setting', { enabled: false });
+    assert.equal((await service.state()).typedError, '');
+  });
+}
 
 test('a run is tagged with the key of the yes: another key saved just before the reservation refuses it rather than count it elsewhere', { skip: SKIP }, async () => {
   const env = homeEnv(); const root = tmpDir(); const tools = makeTools(tmpDir()); const key = macKey(tools, env, root);
