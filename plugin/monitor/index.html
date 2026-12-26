@@ -1305,7 +1305,7 @@
     .hc .v { flex-wrap: wrap; gap: 0 5px; height: auto; min-height: 24px; }
     .hc .v .pair { column-gap: 6px; } .hc .v .ag-n, .hc .v .fig { gap: 2px; }
   }
-  /* The header is one row: logo, alerts, tabs, tools, and at the end a compact group (where chip, gear, language). The order on screen is the order of the markup, except below 520px. */
+  /* The header is one row: logo, alerts, tabs, tools, and at the end a compact group (where chip, gear, language). The order on screen is the order of the markup; in two lines fitHeader moves the group up to line 1. */
   .topbar .hrow.one { gap: 8px; min-height: 40px; padding-block: 4px; }
   .hrow.one .statusrow { flex: none; }
   .hrow.one .tabs { margin-inline-start: 6px; }
@@ -1320,9 +1320,19 @@
     .hrow.one .tabs button:not(.on) { padding-inline: 7px; }
     .hrow.one .tabs { margin-inline-start: 0; }
   }
-  /* The header stays on one row while its controls fit (the alert text and the counts change its width): when they do not, fitHeader closes the gaps,
-     and then gives the tabs and tools a second line of their own (the compact group stays on line 1 at the end). Below 520px it is always two lines. */
+  /* The header stays on one row while its controls fit (the alert text, the counts and the open tab change its width). When they do not, fitHeader takes
+     one step after another: closer gaps, less padding, the open tab as its icon (its name stays in the tooltip and for screen readers), and only then
+     a second line for the tabs and tools, with the compact group on line 1 at the end. Below 520px it is always two lines. */
+  .hrow.one:not(.wrap) > .hsep:not(.sm) { order: 1; } .hrow.one:not(.wrap) > .lgroup { order: 2; } /* the same layout wherever the group sits in the markup while fitHeader tries the steps */
+  .hrow.one > .ibtn { flex: none; } /* a button that shrinks would hide from fitHeader that the row is too full */
   .topbar .hrow.one.tight { gap: 4px; }
+  .topbar .hrow.one.snug { gap: 2px; }
+  .hrow.one.snug > .arch > summary.btn, .hrow.one.snug > .ibtn { min-width: 26px; padding-inline: 3px; }
+  .hrow.one.snug .tabs button { padding-inline: 6px; }
+  .hrow.one.snug > .hsep:not(.sm) { margin-inline: 1px; }
+  .hrow.one.snug .spill.where { padding-inline: 3px; }
+  .hrow.one.icons .tabs button > span, .hrow.one.icons .verdict .v-long { display: none; }
+  .hrow.one.icons .verdict .v-short { display: inline; }
   .hrow.one.wrap { flex-wrap: wrap; }
   .hrow.one.wrap .lgroup { margin-inline-start: auto; }
   .hrow.one.wrap .tabs { order: 3; }
@@ -5861,18 +5871,35 @@ document.addEventListener('click', (e) => { document.querySelectorAll('.arch[ope
 {
   const head = document.querySelector('.topbar');
   const row = head.querySelector('.hrow');
-  // The first of these that leaves no control past the edge: one row, one row with close gaps, two lines.
+  const status = row.querySelector('.statusrow'), group = row.querySelector('.lgroup');
+  const ONE_ROW = [[], ['tight'], ['tight', 'snug'], ['tight', 'snug', 'icons']], TWO_LINES = [['wrap'], ['wrap', 'tight'], ['wrap', 'tight', 'snug'], ['wrap', 'tight', 'snug', 'icons']];
+  // Fits: no control past the edge and, in two lines, none pushed on to a third (the hand is last, so it still ends where the tabs are).
+  const middle = (el) => el.offsetTop + el.offsetHeight / 2;
+  const fits = () => row.scrollWidth <= row.clientWidth && (!row.classList.contains('wrap') || Math.abs(middle(row.querySelector('#inbox-btn')) - middle(row.querySelector('.tabs'))) < 8);
+  // The first of these that fits.
   const fitHeader = () => {
-    for (const fit of innerWidth < 520 ? [['wrap']] : [[], ['tight'], ['wrap'], ['wrap', 'tight']]) {
-      row.classList.remove('tight', 'wrap');
+    for (const fit of innerWidth < 520 ? TWO_LINES : [...ONE_ROW, ...TWO_LINES]) {
+      row.classList.remove('tight', 'snug', 'icons', 'wrap');
       row.classList.add(...fit);
-      if (row.scrollWidth <= row.clientWidth) return;
+      if (fits()) return;
     }
   };
-  const measure = () => { fitHeader(); document.documentElement.style.setProperty('--hdr-h', `${Math.round(head.getBoundingClientRect().height)}px`); };
+  // In two lines the group is read on line 1, so the keyboard must reach it there too: it moves up beside the alerts, and back.
+  const placeGroup = () => {
+    const wrapped = row.classList.contains('wrap');
+    if (wrapped === (status.nextElementSibling === group)) return;
+    const held = group.contains(document.activeElement) ? document.activeElement : null;
+    if (wrapped) status.after(group); else row.append(group);
+    held?.focus({ preventScroll: true });
+  };
+  const measure = () => {
+    fitHeader(); placeGroup();
+    changes.takeRecords(); // fitHeader's and placeGroup's own changes
+    document.documentElement.style.setProperty('--hdr-h', `${Math.round(head.getBoundingClientRect().height)}px`);
+  };
   new ResizeObserver(measure).observe(head);
-  // A new alert text or count changes what fits without changing the header's size. takeRecords drops fitHeader's own class changes.
-  const changes = new MutationObserver(() => { measure(); changes.takeRecords(); });
+  // A new alert text, count or open tab changes what fits without changing the header's size.
+  const changes = new MutationObserver(measure);
   changes.observe(row, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class', 'hidden'] });
   measure();
 }
