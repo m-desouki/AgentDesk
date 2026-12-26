@@ -10,6 +10,7 @@ const path = require('path');
 const { idOf, startingLaunches, workingRowOf } = require('./agent-limit');
 const { liveView, tasksOf } = require('./agent-tasks');
 const { timeOf } = require('./backlog-time');
+const { cliCommand } = require('./cli-command');
 const { parseFrontmatter } = require('./frontmatter');
 const { isJob } = require('./job-host');
 const { readFolderFile } = require('./project-file');
@@ -97,7 +98,7 @@ const startOverlap = (config, ids) => {
 // How the coordinator takes one kind of link from `task` to `next` off the record.
 const UNLINK = {
   wait: (task) => `clear its recorded wait (monitor_task_wait with task ${task} and clear)`,
-  said: (task) => `record that it waits on nothing (monitor_progress with task ${task} and waitingOn "none", or agentdesk agent --task ${task} --waiting-on none)`,
+  said: (task) => `record that it waits on nothing (monitor_progress with task ${task} and waitingOn "none", or ${cliCommand(`agent --task ${task} --waiting-on none`)})`,
   dependency: (task, next) => `remove ${next} from the dependencies of ${task} in the backlog`,
 };
 
