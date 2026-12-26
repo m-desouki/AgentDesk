@@ -11,16 +11,22 @@ const NOTE = 'please move the blue button under the table';
 const COMMENT = 'اجعل الزر الأزرق تحت الجدول من فضلك';
 const ARCHIVED = 'an older remark that was archived last month';
 
-const setUp = (t, { rows, archived, files }) => {
+const setUp = (t, { rows, archived, files, base }) => {
   const root = tmpDir('owner-text-');
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const write = (name, text) => { fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true }); fs.writeFileSync(path.join(root, name), text); };
-  execFileSync('git', ['init', '-q', root]);
-  for (const [name, text] of Object.entries(files)) write(name, text);
-  execFileSync('git', ['-C', root, 'add', '-A']);
+  const git = (...args) => execFileSync('git', ['-C', root, '-c', 'user.name=x', '-c', 'user.email=x@example.com', '-c', 'commit.gpgsign=false', ...args]);
+  const add = (entries) => { for (const [name, text] of Object.entries(entries)) write(name, text); git('add', '-A'); };
+  // `base` is what main already holds; `files` are added on a branch beside it
+  execFileSync('git', ['init', '-q', '-b', 'main', root]);
+  add(base || {});
+  git('commit', '-q', '--allow-empty', '-m', 'base');
+  git('checkout', '-q', '-b', 'task');
+  add(files);
   if (rows) write('.monitor/state/requests.jsonl', `${rows.map((row) => JSON.stringify(row)).join('\n')}\nhalf a li`);
   if (archived) write('.monitor/archive/requests-2026-11.jsonl', `${archived.map((row) => JSON.stringify(row)).join('\n')}\n`);
-  return () => spawnSync(process.execPath, [SCRIPT, root, '--project', root], { encoding: 'utf8', timeout: 60000 });
+  const run = (...args) => spawnSync(process.execPath, [SCRIPT, root, '--project', root, ...args], { encoding: 'utf8', timeout: 60000 });
+  return Object.assign(run, { root, write, git });
 };
 
 test('a note, a comment and an archived note are found, by file, line and request id, never by their text', (t) => {
@@ -47,11 +53,79 @@ test('short texts, single words, the coordinator\'s message, changed words and u
   });
   const out = run();
   assert.equal(out.status, 0, out.stdout + out.stderr);
-  assert.match(out.stdout, /clean \(1 owner texts\)/);
+  assert.match(out.stdout, /clean \(1 owner texts, the lines added since main\)/);
 });
 
 test('with no monitor state it says that it skipped, and passes', (t) => {
   const out = setUp(t, { files: { 'one.md': `${NOTE}\n` } })();
   assert.equal(out.status, 0, out.stdout + out.stderr);
   assert.match(out.stdout, /skipped/);
+});
+
+test('text that main already holds does not fail; an added line does, and --all finds both', (t) => {
+  const run = setUp(t, {
+    rows: [{ id: 'aaa', note: NOTE }],
+    base: { 'ui with space.md': `${NOTE}\nsecond\n` },
+    files: { 'ui with space.md': `${NOTE}\nsecond, edited\n` },
+  });
+  assert.equal(run().status, 0, run().stderr);
+  run.write('new.js', `${NOTE}\n`);
+  run.git('add', '-A'); // staged, not committed
+  const added = run();
+  assert.equal(added.status, 1);
+  assert.match(added.stderr, /new\.js:1 {2}request aaa/);
+  assert.doesNotMatch(added.stderr, /ui with space/);
+  assert.match(run('--all').stderr, /ui with space\.md:1 {2}request aaa/);
+});
+
+test('one added line of a wrapped text is enough', (t) => {
+  const run = setUp(t, {
+    rows: [{ id: 'aaa', note: NOTE }],
+    base: { 'a.md': 'please move the blue button\n' },
+    files: { 'a.md': 'please move the blue button\nunder the table\n' },
+  });
+  assert.match(run().stderr, /a\.md:1 {2}request aaa/);
+});
+
+test('comment markers, vowel marks and tatweel do not hide a text', (t) => {
+  const run = setUp(t, {
+    rows: [{ id: 'aaa', note: NOTE }, { id: 'bbb', comment: COMMENT }],
+    files: {
+      'a.js': '// please move the blue\n//   button under the table\n',
+      'b.sh': '# please move the blue button\n# under the table\n',
+      'c.css': '/*\n * please move the blue button\n * under the table\n */\n',
+      'd.md': `${COMMENT.replace('الزر', 'الزِّرّ').replace('الجدول', 'الجـــدول')}\n`,
+    },
+  });
+  const out = run();
+  for (const place of ['a.js:1  request aaa', 'b.sh:1  request aaa', 'c.css:2  request aaa', 'd.md:1  request bbb']) assert.ok(out.stderr.includes(place), `${place} in ${out.stderr}`);
+});
+
+test('without a main branch it skips; --all still looks', (t) => {
+  const run = setUp(t, { rows: [{ id: 'aaa', note: NOTE }], files: { 'a.md': `${NOTE}\n` } });
+  run.git('branch', '-q', '-D', 'main');
+  const out = run();
+  assert.equal(out.status, 0, out.stderr);
+  assert.match(out.stdout, /skipped, no merge base with main/);
+  assert.equal(run('--all').status, 1);
+});
+
+test('outside a git checkout (a source zip) it skips with one line and passes, with no --project either', (t) => {
+  const root = tmpDir('owner-text-zip-');
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(root, 'scripts'));
+  const copy = path.join(root, 'scripts', 'owner-text-check.js');
+  fs.copyFileSync(SCRIPT, copy);
+  const out = spawnSync(process.execPath, [copy, root], { encoding: 'utf8', timeout: 60000 });
+  assert.equal(out.status, 0, out.stderr);
+  assert.equal(out.stdout, 'owner-text-check: skipped, not a git checkout\n');
+  assert.equal(out.stderr, '');
+});
+
+test('a state file that cannot be read is reported, not taken for no requests', (t) => {
+  const run = setUp(t, { files: { 'a.md': 'x\n' } });
+  fs.mkdirSync(path.join(run.root, '.monitor', 'state', 'requests.jsonl'), { recursive: true }); // reading a folder fails on every system
+  const out = run();
+  assert.equal(out.status, 2, out.stdout);
+  assert.match(out.stderr, /could not look \(EISDIR/);
 });

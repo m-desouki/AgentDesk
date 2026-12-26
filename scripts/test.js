@@ -6,7 +6,7 @@
 // (default 1800, 0 = none). So no `timeout 600 npm test` is needed around it, and the wait for the lock never kills a run. A gate
 // gives its lane AGENTDESK_TEST_TIMEOUT_S=0: a run under a gate has the gate's limit instead. AGENTDESK_TEST_LOCK=off skips the locks,
 // says so, and keeps the limit.
-// First it looks for the owner's words in the tracked files (scripts/owner-text-check.js): the gate runs this, so they cannot be merged.
+// First it looks for the owner's words in the lines added since main (scripts/owner-text-check.js): the gate runs this before a merge.
 // On Windows the files listed in test/windows-skips.json are left out, each printed with its reason. Elsewhere every file runs.
 const fs = require('fs');
 const path = require('path');
