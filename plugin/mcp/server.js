@@ -240,7 +240,7 @@ const TOOLS = [
     name: 'monitor_decision_create',
     title: 'Ask the owner to decide',
     annotations: ADDS,
-    description: 'Creates a decision card on the monitor page (a Backlog.md decision) with its explanation and options. Applies to a choice the owner has to make, and the card stays open until they make it (a note or a question of theirs is not a choice); a step to do by hand, or a question with a typed answer, is a step card (monitor_user_action_open). `removes` is required whenever anything the owner can see or use goes away with the choice: an acceptance covers only what the title and that line say. A rejection (not a postponement) stops the matter until a later card for the task is accepted: another card for the same task is refused until the owner asks for it again in words (`ownerAsked`).',
+    description: 'Creates a decision card on the monitor page (a Backlog.md decision) with its explanation and options. Applies to a choice the owner has to make, and the card stays open until they make it (a note or a question of theirs is not a choice); a step to do by hand, or a question with a typed answer, is a step card (monitor_user_action_open). `removes` is required whenever anything the owner can see or use goes away with the choice: an acceptance covers only what the title and that line say. A rejection (not a postponement) stops the matter until the owner accepts a card for the task afterwards: another card for the same task is refused until the owner asks for it again in words (`ownerAsked`).',
     inputSchema: {
       type: 'object',
       properties: {

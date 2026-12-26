@@ -1,6 +1,7 @@
 // A rejection by the owner stops the matter: card.js refuses another decision card for the same task until the owner asks for it in
 // words (ownerAsked). Only a decision whose status says rejected holds; a superseded one holds nothing. A postponement is no
-// rejection, though the page sends it as one, and a later accepted card on the task lifts the rejection.
+// rejection, though the page sends it as one, and an accepted card on the task lifts the rejection when it
+// carries ownerAsked and is the newer card, or was accepted by a click after the rejecting one.
 const path = require('path');
 const { decisionFiles, isChoiceStatus, isOfEarlierDecision, markedDecision } = require('./decisions');
 const WORDS = require('./i18n-safe').match;
@@ -18,10 +19,11 @@ const prunedDetails = (config) => {
   return entries;
 };
 
-// The click that rejected this decision, if it is on file (none: rejected in the chat, or the click is archived).
-const rejectingClick = (requests, id, date) => requests
-  .filter((row) => row.type === 'decide' && row.target === id && row.choice === 'rejected' && row.status !== 'superseded' && !isOfEarlierDecision(row, date))
+// The click that answered this decision with that choice, if it is on file (none: answered in the chat, or the click is archived).
+const answeringClick = (requests, id, date, choice) => requests
+  .filter((row) => row.type === 'decide' && row.target === id && row.choice === choice && row.status !== 'superseded' && !isOfEarlierDecision(row, date))
   .sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || ''))).pop();
+const timeOfClick = (click) => String(click?.createdAt || '');
 
 // The option the owner took when they rejected: in the status ("rejected: Later"), else on the click, else, for Backlog.md 2
 // (which keeps no words in the status), the last line of the "Decision" section when it is one of the card's own labels.
@@ -33,7 +35,7 @@ const takenOption = ({ status, text }, click, details) => {
 };
 
 // The newest rejected decision still holding one of these tasks: { id, title, task, date, at }, or null. requests: the newest line
-// of each request. Newest first: an accepted card frees its tasks from every earlier rejection.
+// of each request. Cards are taken by number, but two can be open at once, so "later" is told by the clicks.
 const rejectedCard = (config, tasks, requests) => {
   if (!tasks.length) return null;
   const dir = path.join(config.backlogDir, 'decisions');
@@ -47,16 +49,21 @@ const rejectedCard = (config, tasks, requests) => {
   if (!cards.some((card) => isChoiceStatus(card.status, 'rejected'))) return null;
   const details = { ...prunedDetails(config), ...readStateJsonOr(path.join(config.stateDir, 'details.json'), {}) };
   cards.sort((a, b) => b.id.localeCompare(a.id, 'en', { numeric: true }));
-  let held = tasks;
-  for (const { id, status, text, title, date } of cards) {
-    const said = details[id]?.task;
-    const about = askedTasksOf({ title, about: said ? taskRefs(said) : undefined });
-    const task = about.find((each) => held.includes(each));
-    if (!task) continue;
-    if (isChoiceStatus(status, 'accepted')) { held = held.filter((each) => !about.includes(each)); continue; }
-    const click = rejectingClick(requests, id, date);
-    if (WORDS.postponeOption.test(takenOption({ status, text }, click, details[id]))) continue;
-    return { id, title, date, task, at: String(click?.createdAt || '') };
+  const aboutOf = ({ id, title }) => askedTasksOf({ title, about: details[id]?.task ? taskRefs(details[id].task) : undefined });
+  const accepted = cards.filter((card) => isChoiceStatus(card.status, 'accepted')).map((card) => ({
+    about: aboutOf(card),
+    ownerAsked: Boolean(details[card.id]?.ownerAsked),
+    id: card.id,
+    at: timeOfClick(answeringClick(requests, card.id, card.date, 'accepted')),
+  }));
+  for (const card of cards.filter((each) => isChoiceStatus(each.status, 'rejected'))) {
+    const { id, status, text, title, date } = card;
+    const click = answeringClick(requests, id, date, 'rejected');
+    const at = timeOfClick(click);
+    const lifts = (yes) => (yes.ownerAsked && yes.id.localeCompare(id, 'en', { numeric: true }) > 0) || Boolean(at && yes.at > at);
+    const task = aboutOf(card).find((each) => tasks.includes(each) && !accepted.some((yes) => yes.about.includes(each) && lifts(yes)));
+    if (!task || WORDS.postponeOption.test(takenOption({ status, text }, click, details[id]))) continue;
+    return { id, title, date, task, at };
   }
   return null;
 };

@@ -99,12 +99,24 @@ test('an option that says no still holds, and a postponement hides no earlier re
   }
 });
 
-test('a later accepted card on the task lifts the rejection, for that task only', needsBacklogCli(), () => {
+const yes = (n, at) => ({ id: `bbbbbbb${n}`, type: 'decide', target: `decision-${n}`, choice: 'accepted', status: 'done', createdAt: at });
+const askedFor = (task) => ({ ...about(task), ownerAsked: 'Show me another one' });
+
+test('an accepted card asked for by the owner, or accepted after the rejecting click, lifts the rejection for its tasks only', needsBacklogCli(), () => {
   const no = [1, 'rejected', about('TASK-9')];
-  created(card(projectOf([no, [2, 'accepted', about('TASK-9')]]), ask));
-  for (const cards of [[no, [2, 'accepted', about('TASK-8')]], [[1, 'accepted', about('TASK-9')], [2, 'rejected', about('TASK-9')]]]) {
+  created(card(projectOf([no, [2, 'accepted', askedFor('TASK-9')]]), ask));
+  created(card(projectOf([no, [2, 'accepted', about('TASK-9')]], { requests: [click(), yes(2, '2026-11-03T08:00:00.000Z')] }), ask));
+  const both = projectOf([[1, 'rejected', about('TASK-8')], no.with(0, 2), [3, 'accepted', askedFor('TASK-8, TASK-9')]]);
+  created(card(both, { ...ask, task: 'TASK-8, TASK-9' }));
+  for (const cards of [[no, [2, 'accepted', askedFor('TASK-8')]], [no, [2, 'accepted', about('TASK-9')]], [[1, 'accepted', askedFor('TASK-9')], [2, 'rejected', about('TASK-9')]]]) {
     assert.equal(card(projectOf(cards), ask).status, 1);
   }
+});
+
+test('two open cards: accepting the newer and then rejecting the older stops the matter', () => {
+  const requests = [yes(2, '2026-11-02T08:00:00.000Z'), click()];
+  const project = projectOf([[1, 'rejected', about('TASK-9')], [2, 'accepted', about('TASK-9')]], { requests });
+  assert.match(card(project, ask).stderr, /decision-1 /);
 });
 
 // ---- what disappears is said ----
