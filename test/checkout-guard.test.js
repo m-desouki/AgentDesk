@@ -30,6 +30,16 @@ test('gitMoves: commands that do not move HEAD or the files are not moves', () =
     assert.deepEqual(subcommands(command), [], command);
 });
 
+test('gitMoves: git commands in $(...) and backticks are read, in the folder the cd before them leads to; quoted text and comments are not', () => {
+  assert.deepEqual(subcommands('echo $(git checkout main)'), ['checkout /repo']);
+  assert.deepEqual(subcommands('x="$(git -C ../wt reset --hard)"'), ['reset /wt']);
+  assert.deepEqual(subcommands('echo `git merge x`'), ['merge /repo']);
+  assert.deepEqual(subcommands('cd /other && echo "on $(git rebase main)"'), ['rebase /other']);
+  assert.deepEqual(subcommands('echo $(echo $(git pull))'), ['pull /repo']);
+  for (const command of ["echo '$(git checkout main)'", "echo '`git merge x`'", '# $(git checkout main)\ngit status', 'echo \\$(git checkout main)', 'echo $(git status)'])
+    assert.deepEqual(subcommands(command), [], command);
+});
+
 test('the refusal names the gate, the checkout and what to do instead', () => {
   const message = blockMessage({ subcommand: 'checkout', dir: '/repo' }, { task: 'MAIN', pid: 42, at: '2026-11-29T07:55:00Z', target: '/repo' });
   assert.match(message, /checkout guard/);

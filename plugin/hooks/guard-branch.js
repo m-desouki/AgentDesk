@@ -2,10 +2,17 @@
 // Claude Code hook (PreToolUse, Bash): refuse git commands that merge into, push, reset, rebase or update-ref a protected branch, and any
 // git command that skips the git hooks with --no-verify. The way onto a protected branch is `agentdesk merge TASK-n`.
 //
-// Setting: protectedBranches in .claude/monitor.json, a list of names; ["main"] when it is absent or cannot be read. A folder that belongs to
-// no project with a .claude/monitor.json is left alone, as with the other guards. AGENTDESK_GUARDED_MERGE=1 in the environment of the hook
-// lets everything through; written in front of a command it does nothing, because the hook never gets that environment.
-// It reads the text of the command, so it guards against mistakes; it is not a security boundary. A failure in here lets the command through.
+// Setting: protectedBranches in .claude/monitor.json, a list of branch names; ["main"] when it is absent or the file cannot be read. An
+// empty list or another value is refused as `agentdesk merge` refuses it (lib/merge-guarded.js): then every git command that may change a
+// branch is refused, with the reason. A folder that belongs to no project with a .claude/monitor.json is left alone, as with the other guards.
+// `-c core.hooksPath=...` and `--config-env core.hooksPath=...` skip the git hooks as --no-verify does, and are refused the same way.
+// The folder: `git -C`, and a `cd` earlier in the command, are followed. A folder only the shell knows (`cd "$D"`) has an unknown branch:
+// there merge, pull, reset and rebase are refused only when the command also names a protected branch; push and update-ref read their
+// target. Commands in `$(...)` and backticks are read too.
+// Not covered here: `git branch -f`, `checkout -B`, `fetch origin main:main` and commits made on a protected branch. They move it only in
+// the local copy, and are left to a git hook of the repository (reference-transaction), which sees every move of a branch inside git.
+// It reads the text of the command, so it guards against mistakes; it is not a security boundary. A failure in here lets the command through
+// (exit 0, nothing written), and a command that is not git is never refused.
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
@@ -13,13 +20,15 @@ const { execFileSync } = require('child_process');
 const DEFAULT_BRANCHES = ['main'];
 
 // The shared shell reader drops quotes, so a space inside them would split a word: "-m 'no --no-verify here'" would look like the option.
-// Such spaces become GAP until the words are read. Comments, heredoc bodies (from the last << of a line) and the text of `sh -c "..."` stay.
+// Such spaces become GAP until the words are read. Comments, heredoc bodies (from the last << of a line), the text of `sh -c "..."` and a
+// command substitution inside double quotes ("$(git push)") stay, so that their words are read.
 const GAP = '\u0001';
 const QUOTED = /(?<=^|\s)#[^\n]*|\\[\s\S]|"(?:\\[\s\S]|[^"\\])*"|'[^']*'|(?<!<)(<<-?\s*(?:'([^'\n]+)'|"([^"\n]+)"|\\?([\w.-]+)(?![\w.-])))(?![^\n]*<<-?\s*['"\\\w])([^\n]*)((?:\n[^\n]*)*?\n\t*\2\3\4(?=\n|$))/g;
 const SHELL_TEXT = /(?:^|[\s/])(?:sh|bash|zsh|dash)\s+-\w*c\w*\s+$/;
 const keepWords = (command) => command.replace(QUOTED, (found, heredoc, single, double, plain, rest, body, at) => {
   if (heredoc) return heredoc + keepWords(rest) + body;
-  return /^["']/.test(found) && !SHELL_TEXT.test(command.slice(Math.max(0, at - 40), at)) ? found.replace(/\s/g, GAP) : found;
+  if (!/^["']/.test(found) || SHELL_TEXT.test(command.slice(Math.max(0, at - 40), at))) return found;
+  return found[0] === "'" ? found.replace(/\s/g, GAP) : found.replace(/(\$\([^)]*\)?|`[^`]*`?)|\s/g, (space, substitution) => substitution || GAP);
 });
 const ungap = (text) => text.replaceAll(GAP, ' ');
 
@@ -42,19 +51,26 @@ const currentBranch = (dir) => {
   catch { return ''; } // no branch checked out, or not a git folder
 };
 
-// The protected branches of the project a folder belongs to, or null when it belongs to none.
+// The protected branches of the project a folder belongs to, null when it belongs to none, or { invalid: true } for a value that
+// `agentdesk merge` refuses too (lib/merge-guarded.js protectedBranchesOf): an empty list, or anything but a list of branch names.
 const protectedBranches = (dir) => {
   const file = require('../monitor/lib/config').findConfigFile(dir);
   if (!file) return null;
-  try {
-    const names = JSON.parse(fs.readFileSync(file, 'utf8')).protectedBranches;
-    if (Array.isArray(names) && names.every((name) => typeof name === 'string' && name.trim())) return names.map((name) => name.trim());
-  } catch { /* unreadable: the default */ }
-  return DEFAULT_BRANCHES;
+  let value;
+  try { value = JSON.parse(fs.readFileSync(file, 'utf8')).protectedBranches; } catch { return DEFAULT_BRANCHES; } // unreadable: the default
+  if (value === undefined) return DEFAULT_BRANCHES;
+  return Array.isArray(value) && value.length && value.every(require('../monitor/lib/branch-name').isBranchName) ? value : { invalid: true };
 };
+
+// For a folder only the shell knows: the protected branch that the command names anywhere (main, origin/main, HEAD:main, main~1), or ''.
+const namedIn = (command, branches) => branches.find((branch) => command.split(/[\s'"`;&|()<>=]+/).some((word) => {
+  const name = shortName(word.replace(/^.*:/, '').replace(/[~^].*$/, ''));
+  return name === branch || name.endsWith(`/${branch}`);
+})) || '';
 
 const shortName = (ref) => ref.replace(/^\+/, '').replace(/^(?:refs\/)?heads\//, '');
 const ENDS_ONLY = new Set(['--abort', '--quit']); // gives a merge or rebase up; the branch stays where it was
+const MAY_CHANGE = new Set(['push', 'merge', 'pull', 'rebase', 'update-ref']);
 
 // The protected branch that a push would write, or ''.
 const pushed = (args, branches, current) => {
@@ -101,7 +117,15 @@ const changed = ({ subcommand, args, dir, command }, branches, current) => {
   return '';
 };
 
-const skipsHooks = ({ subcommand, args }) => {
+// Whether this git command may change some branch: for a protectedBranches value that cannot be used.
+const mayChange = ({ subcommand, args, dir }) => (subcommand === 'reset' ? resetMoves(args, dir) : MAY_CHANGE.has(subcommand) && !args.some((word) => ENDS_ONLY.has(word)));
+
+// --no-verify (commit -n), or git told to look for its hooks elsewhere: `git -c core.hooksPath=... ` or `--config-env core.hooksPath=...`.
+const HOOKS_PATH = /^core\.hookspath(?:=|$)/i;
+const setsHooksPath = (gitOptions) => gitOptions.some((word, at) => (['-c', '--config-env'].includes(gitOptions[at - 1]) && HOOKS_PATH.test(word))
+  || (word.startsWith('--config-env=') && HOOKS_PATH.test(word.slice('--config-env='.length))));
+const skipsHooks = ({ subcommand, args, gitOptions }) => {
+  if (setsHooksPath(gitOptions)) return true;
   const options = args.includes('--') ? args.slice(0, args.indexOf('--')) : args;
   return options.includes('--no-verify') || (subcommand === 'commit' && options.some((word) => /^-[aeqsv]*n/.test(word))); // commit -n is the same
 };
@@ -123,10 +147,15 @@ const refusal = (command, cwd) => {
     // a folder that is not there (yet), as after `cd "$DIR"`: the project is that of the session
     const branches = protectedBranches(fs.existsSync(dir) ? dir : cwd);
     if (!branches) continue;
-    const git = { subcommand: argumentsOf([call.subcommand])[0], args: argumentsOf(call.rest), dir, command };
+    const git = { subcommand: argumentsOf([call.subcommand])[0], args: argumentsOf(call.rest), gitOptions: argumentsOf(call.options || []), dir, command };
     const instead = 'Use agentdesk merge TASK-n.';
-    if (skipsHooks(git)) return `Refused by the AgentDesk branch guard: \`git ${git.subcommand}\` with --no-verify skips the checks of this project. ${instead}`;
-    if (!branchOf.has(dir)) branchOf.set(dir, currentBranch(dir));
+    if (skipsHooks(git)) return `Refused by the AgentDesk branch guard: \`git ${git.subcommand}\` with --no-verify (or another core.hooksPath) skips the checks of this project. ${instead}`;
+    if (branches.invalid) {
+      if (mayChange(git)) return `Refused by the AgentDesk branch guard: "protectedBranches" in .claude/monitor.json must be a list of names of git branches, so \`git ${git.subcommand}\` may change a protected branch. Fix the setting, then use agentdesk merge TASK-n.`;
+      continue;
+    }
+    // `cd "$D"`: the shell's folder is not known here, nor its branch
+    if (!branchOf.has(dir)) branchOf.set(dir, /[$`]/.test(dir) ? namedIn(command, branches) : currentBranch(dir));
     const branch = changed(git, branches, branchOf.get(dir));
     if (branch) return `Refused by the AgentDesk branch guard: \`git ${git.subcommand}\` would change the protected branch ${branch}. ${instead}`;
     branchOf.set(dir, branchAfter(git, branches, branchOf.get(dir)));
@@ -136,8 +165,7 @@ const refusal = (command, cwd) => {
 
 const main = () => {
   try {
-    if (process.env.AGENTDESK_GUARDED_MERGE === '1') return;
-    const event = JSON.parse(fs.readFileSync(0, 'utf8') || '{}');
+    const event = JSON.parse(fs.readFileSync(0).toString('utf8') || '{}'); // decoded after the read: a decoding read can hang on a large event
     if (event.hook_event_name !== 'PreToolUse' || event.tool_name !== 'Bash') return;
     const command = event.tool_input && event.tool_input.command;
     const reason = typeof command === 'string' ? refusal(command, event.cwd || process.cwd()) : '';

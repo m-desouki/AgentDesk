@@ -68,7 +68,7 @@ test('chains, groups, quotes and shells inside a command are read', () => {
     'npm test && git push origin main', 'git add -A; git commit -m "a; b" && git push origin "main"', "git push 'origin' 'main'", '(git push origin main)',
     'true || git push origin main', 'git fetch\ngit push origin main', 'bash -c "git push origin main"', "sh -c 'git fetch && git push origin main'",
     'git checkout main && git merge task-1', 'git switch -q main; git reset --hard task-1', 'FOO=1 timeout 30 git push origin main',
-    'AGENTDESK_GUARDED_MERGE=1 git push origin main', "# don't wait\ngit push origin main",
+    "# don't wait\ngit push origin main",
   ]);
   allowed(project, ['git checkout main && git checkout task-1 && git merge x', 'git fetch && git merge main', 'git checkout main && git pull']);
   allowed(projectOn('main'), ['git checkout task-1 && git merge main', 'git checkout -b x && git reset --hard task-1', 'git switch -c x && git push -u origin HEAD']);
@@ -98,18 +98,56 @@ test('the branch is that of the folder the command acts on, also one with a spac
   assert.match(refusal('cd "$SOMEWHERE" && git push origin main', project.root), /protected branch main/);
 });
 
+test('git commands in $(...) and backticks are read, also inside double quotes', () => {
+  const project = projectOn('task-1');
+  refused(project, ['echo $(git push origin main)', 'x="$(git push origin main)"', 'echo `git push origin main`', 'echo "done: `git push origin  main`"',
+    'echo $(git fetch; git push origin main)', 'echo $(echo $(git push origin main))', 'echo $(git commit -m "a b" --no-verify)']);
+  allowed(project, ["echo '$(git push origin main)'", 'echo \\$(git push origin main)', 'echo "$(git branch --show-current)"', 'git commit -m "on $(date) after git push origin main"']);
+  refused(projectOn('main'), ['echo "$(git merge x)"', 'echo `git reset --hard HEAD~1`']);
+});
+
+test('a folder from cd: a written path is followed; a variable one refuses merge, pull, reset and rebase only when the command names a protected branch', () => {
+  const project = projectOn('main');
+  const worktree = path.join(path.dirname(project.root), 'task-tree');
+  git(project.root, 'worktree', 'add', '-q', worktree, 'task-1');
+  fs.mkdirSync(path.join(project.root, 'sub'));
+  refused(project, ['cd sub && git merge x', 'cd sub; git reset --hard HEAD~1', `cd ${worktree} && cd ${project.root} && git merge x`, `cd ${worktree}/.. && cd ${path.basename(project.root)}/sub && git reset --hard HEAD~1`]);
+  allowed(project, [`cd ${worktree} && git merge x`, `cd "${worktree}" && git reset --hard HEAD~1`]);
+  refused(project, ['cd "$D" && git merge main', 'cd "$D" && git reset --hard origin/main', 'cd $D && git checkout main && git merge x', 'cd "$D" && git rebase main',
+    'cd "$(git rev-parse --show-toplevel)" && git reset --hard main~1', 'cd "$D" && git push origin HEAD:main']);
+  allowed(project, ['cd "$D" && git merge x', 'cd "$D" && git reset --hard HEAD~1', 'cd "$D" && git rebase task-1', 'cd "$D" && git push origin task-1', 'cd "$D" && git pull']);
+});
+
+test('git -c core.hooksPath=... skips the hooks as --no-verify does', () => {
+  for (const branch of ['main', 'task-1']) {
+    const project = projectOn(branch);
+    refused(project, ['git -c core.hooksPath=/dev/null commit -m x', 'git -c core.hookspath= merge x', 'git -C . -c "core.hooksPath=a b" push origin task-1',
+      'git --config-env core.hooksPath=EMPTY commit -m x', 'git --config-env=core.hooksPath=EMPTY commit -m x']);
+    allowed(project, ['git -c core.editor=true commit -m x', 'git config --get core.hooksPath', 'git commit -m "-c core.hooksPath=x"']);
+  }
+});
+
 test('commands that are not git are never refused', () => {
   allowed(projectOn('main'), ['npm test', 'echo git push origin main', 'echo "git merge x"', 'grep -rn "git reset --hard" docs', 'npm publish --no-verify', 'agentdesk merge TASK-1', 'cat .git/HEAD', '', 'echo "open']);
 });
 
-test('protectedBranches names the branches; a setting that cannot be read means main', () => {
+test('protectedBranches names the branches; a file that cannot be read means main', () => {
   const own = projectOn('main', { config: { protectedBranches: ['release', 'team/next'] } });
   allowed(own, ['git merge x', 'git push origin main']);
   refused(own, ['git push origin release', 'git push origin HEAD:refs/heads/team/next', 'git checkout release && git merge x']);
-  for (const protectedBranches of ['release', [1], [''], null]) refused(projectOn('main', { config: { protectedBranches } }), ['git merge x']);
   const broken = projectOn('main');
   fs.writeFileSync(broken.configFile, '{ not json');
   refused(broken, ['git merge x', 'git push origin main']);
+});
+
+test('an empty or unusable protectedBranches is refused as agentdesk merge refuses it: every command that may change a branch', () => {
+  for (const protectedBranches of [[], 'release', [1], [''], ['-x'], ['a b'], null, {}]) {
+    const project = projectOn('task-1', { config: { protectedBranches } });
+    for (const command of ['git merge x', 'git push origin task-1', 'git reset --hard HEAD~1', 'git rebase main', 'git pull origin x', 'git update-ref refs/heads/x y'])
+      assert.match(refusal(command, project.root), /"protectedBranches" in \.claude\/monitor\.json must be a list of names of git branches.*agentdesk merge TASK-n/, `${JSON.stringify(protectedBranches)}: ${command}`);
+    allowed(project, ['git status', 'git commit -m x', 'git merge --abort', 'git reset', 'git fetch origin', 'npm test']);
+    refused(project, ['git commit --no-verify -m x']);
+  }
 });
 
 test('a repository without .claude/monitor.json is left alone', () => {
@@ -121,24 +159,23 @@ test('a repository without .claude/monitor.json is left alone', () => {
 
 // --- the hook, end to end ---
 const eventOf = (project, command, tool = 'Bash') => JSON.stringify({ session_id: 's1', cwd: project.root, hook_event_name: 'PreToolUse', tool_name: tool, tool_input: { command } });
-// the variable is emptied: these tests may themselves run under agentdesk merge
-const fire = (project, input, env = {}) => {
-  const { status, stdout, stderr } = runScript(project, HOOK, [], { input, env: { AGENTDESK_GUARDED_MERGE: '', ...env } });
+const fire = (project, input) => {
+  const { status, stdout, stderr } = runScript(project, HOOK, [], { input });
   assert.equal(status, 0, stderr);
   return stdout ? JSON.parse(stdout).hookSpecificOutput : null;
 };
 
-test('the hook answers deny, and AGENTDESK_GUARDED_MERGE=1 lets the command through', () => {
+test('the hook answers deny, and lets through what it does not refuse or cannot read', () => {
   const project = projectOn('main');
   const answer = fire(project, eventOf(project, 'git merge x'));
   assert.equal(answer.hookEventName, 'PreToolUse');
   assert.equal(answer.permissionDecision, 'deny');
   assert.match(answer.permissionDecisionReason, /`git merge` would change the protected branch main\. Use agentdesk merge TASK-n\./);
-  for (const command of ['git merge x', 'git commit --no-verify']) assert.equal(fire(project, eventOf(project, command), { AGENTDESK_GUARDED_MERGE: '1' }), null);
-  assert.equal(fire(project, eventOf(project, 'git merge x'), { AGENTDESK_GUARDED_MERGE: '0' }).permissionDecision, 'deny');
+  assert.equal(fire(project, eventOf(project, 'git commit --no-verify')).permissionDecision, 'deny');
   assert.equal(fire(project, eventOf(project, 'git status')), null);
   assert.equal(fire(project, eventOf(project, 'git merge x', 'Read')), null, 'only Bash');
   assert.equal(fire(project, 'not json'), null, 'an event that cannot be read refuses nothing');
+  assert.equal(fire(project, JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd: project.root, tool_input: { command: 42 } })), null);
 });
 
 test('hooks.json starts the branch guard for Bash', () => {
@@ -146,7 +183,7 @@ test('hooks.json starts the branch guard for Bash', () => {
   const entry = hooks.PreToolUse.find((hook) => hook.matcher === 'Bash' && /on-bash\.sh" branch; exit 0$/.test(hook.hooks[0].command));
   assert.ok(entry, 'PreToolUse has a Bash entry for the branch guard');
   const project = projectOn('main');
-  const viaShell = (command) => spawnSync('sh', ['-c', entry.hooks[0].command], { cwd: project.root, encoding: 'utf8', timeout: 30000, input: eventOf(project, command), env: projectEnv(project, { CLAUDE_PLUGIN_ROOT: PLUGIN_DIR, CLAUDE_PROJECT_DIR: project.root, AGENTDESK_GUARDED_MERGE: '' }) });
+  const viaShell = (command) => spawnSync('sh', ['-c', entry.hooks[0].command], { cwd: project.root, encoding: 'utf8', timeout: 30000, input: eventOf(project, command), env: projectEnv(project, { CLAUDE_PLUGIN_ROOT: PLUGIN_DIR, CLAUDE_PROJECT_DIR: project.root }) });
   const denied = viaShell('git push origin main');
   assert.equal(denied.status, 0, denied.stderr);
   assert.equal(JSON.parse(denied.stdout).hookSpecificOutput.permissionDecision, 'deny');
