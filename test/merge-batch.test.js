@@ -1,0 +1,252 @@
+// `merge TASK-a:branch-a TASK-b:branch-b ...` (lib/merge-batch.js): one full gate for several merges, bisect on a fail, a conflict left
+// out, the git guard satisfied; and the single form `merge TASK-n <branch>` as it was.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
+const { spawnSync } = require('child_process');
+const { CLI_FILE, git, makeProject, projectEnv } = require('./helpers');
+const { loadConfig } = require('../plugin/monitor/lib/config');
+const { LEDGER, guardLedgerOf } = require('../plugin/monitor/lib/merge-guarded');
+const { mergeBatch, pairOf } = require('../plugin/monitor/lib/merge-batch');
+
+// main, and one branch per task, each adding the file <task>.txt (or `files[task]`). bad: tasks whose file makes the stub gate fail.
+const setUp = ({ tasks = ['TASK-1', 'TASK-2', 'TASK-3'], files = {}, config: extra = {}, guard = false } = {}) => {
+  const project = makeProject({ withGit: true, config: { language: 'en', ...extra }, files: guard ? { 'package.json': '{"type":"module"}\n' } : {} });
+  const { root } = project;
+  git(root, 'config', 'user.name', 't');
+  git(root, 'config', 'user.email', 't@example.invalid');
+  const commitFile = (name, text) => { fs.writeFileSync(path.join(root, name), text); git(root, 'add', '--', name); git(root, 'commit', '-q', '-m', name); };
+  for (const task of tasks) {
+    git(root, 'checkout', '-q', '-b', task.toLowerCase(), 'main');
+    commitFile(files[task] || `${task}.txt`, `${task}\n`);
+  }
+  git(root, 'checkout', '-q', 'main');
+  commitFile('main.txt', 'from main\n');
+  if (guard) {
+    const out = spawnSync(process.execPath, [CLI_FILE, 'guard', 'install'], { cwd: root, encoding: 'utf8', env: projectEnv(project), timeout: 30000 });
+    assert.equal(out.status, 0, out.stderr);
+  }
+  const ledgerAt = (file) => { try { return fs.readFileSync(file, 'utf8').trimEnd().split('\n').map((line) => JSON.parse(line)); } catch (e) { if (e.code === 'ENOENT') return []; throw e; } };
+  const config = loadConfig({ cwd: root, env: {} });
+  return {
+    ...project, config, base: git(root, 'rev-parse', 'main'),
+    head: () => git(root, 'rev-parse', 'refs/heads/main'),
+    pairs: (list = tasks) => list.map((task) => ({ task, branch: task.toLowerCase() })),
+    ledger: () => ledgerAt(path.join(project.stateDir, LEDGER)),
+    guardLedger: () => ledgerAt(guardLedgerOf(root)),
+    checks: () => JSON.parse(fs.readFileSync(path.join(project.stateDir, 'checks.json'), 'utf8')),
+    subjects: (from) => git(root, 'log', '--first-parent', '--format=%s', `${from}..main`).split('\n').filter(Boolean).reverse(),
+    worktrees: () => git(root, 'worktree', 'list', '--porcelain').split('\n').filter((line) => line.startsWith('worktree ')).length,
+  };
+};
+
+// A gate stub that fails when the checkout holds a file of a `bad` task, and writes the checks.json record verify.js would.
+const gateStub = (project, bad = []) => {
+  const calls = [];
+  const run = async ({ task, dir, commit, batch }) => {
+    const files = fs.readdirSync(dir);
+    calls.push({ task, batch, head: git(dir, 'rev-parse', 'HEAD'), commit });
+    const result = bad.some((one) => files.includes(`${one}.txt`)) ? 'fail' : 'pass';
+    const file = path.join(project.stateDir, 'checks.json');
+    fs.mkdirSync(project.stateDir, { recursive: true });
+    const checks = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
+    checks[task] = { task, result: result === 'pass' ? 'passed' : 'failed', commit, lane: 'full', batch, finishedAt: new Date().toISOString() };
+    fs.writeFileSync(file, JSON.stringify(checks));
+    return result;
+  };
+  return { calls, run };
+};
+
+test('TASK-n:branch pairs are read; anything else is not', () => {
+  assert.deepEqual(pairOf('task-4:feature/x'), { task: 'TASK-4', branch: 'feature/x' });
+  for (const arg of ['TASK-4', ':x', 'TASK-4:', 'foo:bar', 'TASK-4:a..b', 'TASK-4:-x', 'TASK-4:--upload-pack=touch x']) assert.equal(pairOf(arg), null, arg);
+});
+
+test('a branch git could read as an option is refused before any git call, on the command line and when called directly', async () => {
+  const project = setUp();
+  for (const branch of ['-x', '--upload-pack=touch pwned']) {
+    const calls = [];
+    await assert.rejects(mergeBatch({ config: project.config, pairs: [{ task: 'TASK-1', branch }], runGate: async () => { calls.push(1); return 'pass'; } }), /not a TASK-n and a git branch name/);
+    assert.equal(calls.length, 0);
+    const out = spawnSync(process.execPath, [CLI_FILE, 'merge', 'TASK-1:task-1', `TASK-2:${branch}`], { cwd: project.root, encoding: 'utf8', env: projectEnv(project), timeout: 30000 });
+    assert.equal(out.status, 2, out.stderr);
+    assert.match(out.stderr, /usage: /);
+  }
+  assert.deepEqual([project.head(), project.worktrees(), fs.existsSync(path.join(project.root, 'pwned'))], [project.base, 1, false]);
+});
+
+test('all pass: one gate on the last merge, main moves there, one merge commit per task, every task gets a record', async () => {
+  const project = setUp();
+  const gate = gateStub(project);
+  const result = await mergeBatch({ config: project.config, pairs: project.pairs(), runGate: gate.run });
+  assert.equal(result.outcome, 'merged', result.lines.join('\n'));
+  assert.deepEqual([result.merged, result.failed, result.gates], [['TASK-1', 'TASK-2', 'TASK-3'], [], 1]);
+  assert.deepEqual(gate.calls.map(({ task, batch }) => [task, batch]), [['TASK-3', ['TASK-1', 'TASK-2', 'TASK-3']]]);
+  assert.equal(project.head(), gate.calls[0].commit);
+  assert.equal(gate.calls[0].head, gate.calls[0].commit, 'the gate ran on the commit main moved to');
+  assert.deepEqual(project.subjects(project.base), ['Merge TASK-1: branch task-1', 'Merge TASK-2: branch task-2', 'Merge TASK-3: branch task-3']);
+  for (const ledger of [project.ledger(), project.guardLedger()]) {
+    assert.deepEqual(ledger.map(({ commit, task, result: r, batch }) => [commit, task, r, batch]), [[project.head(), 'TASK-3', 'pass', ['TASK-1', 'TASK-2', 'TASK-3']]]);
+  }
+  const checks = project.checks();
+  for (const task of ['TASK-1', 'TASK-2', 'TASK-3']) assert.deepEqual([checks[task].result, checks[task].commit, checks[task].task], ['passed', project.head(), task], task);
+  assert.equal(checks['TASK-1'].batchGate, 'TASK-3');
+  assert.equal(project.worktrees(), 1, 'the temporary worktree is gone');
+});
+
+test('one fails: bisect finds it, main moves to the longest passing prefix, the tasks after it go again on the new main', async () => {
+  const project = setUp({ tasks: ['TASK-1', 'TASK-2', 'TASK-3', 'TASK-4'] });
+  const gate = gateStub(project, ['TASK-3']);
+  const result = await mergeBatch({ config: project.config, pairs: project.pairs(), runGate: gate.run });
+  assert.equal(result.outcome, 'partly', result.lines.join('\n'));
+  assert.deepEqual([result.merged, result.failed], [['TASK-1', 'TASK-2', 'TASK-4'], ['TASK-3']]);
+  // 4 tasks fail -> the first 2 pass -> the first 3 fail: TASK-3. Then TASK-4 alone on main.
+  assert.deepEqual(gate.calls.map(({ batch }) => batch.join(' ')), ['TASK-1 TASK-2 TASK-3 TASK-4', 'TASK-1 TASK-2', 'TASK-1 TASK-2 TASK-3', 'TASK-4']);
+  assert.deepEqual(project.subjects(project.base), ['Merge TASK-1: branch task-1', 'Merge TASK-2: branch task-2', 'Merge TASK-4: branch task-4']);
+  assert.equal(fs.existsSync(path.join(project.root, 'TASK-3.txt')), false);
+  // main only ever stood on commits with a pass line (its reflog, newest first, down to where it was)
+  const passed = new Set(project.guardLedger().filter(({ result: r }) => r === 'pass').map(({ commit }) => commit));
+  const stood = git(project.root, 'reflog', 'show', '--format=%H', 'refs/heads/main').split('\n');
+  const moves = stood.slice(0, stood.indexOf(project.base));
+  assert.equal(moves.length, 2);
+  for (const commit of moves) assert.ok(passed.has(commit), commit);
+  const checks = project.checks();
+  assert.deepEqual(['TASK-1', 'TASK-2', 'TASK-3', 'TASK-4'].map((task) => checks[task].result), ['passed', 'passed', 'failed', 'passed']);
+  assert.equal(project.worktrees(), 1);
+});
+
+test('the first task fails: main does not move for it, the rest go again', async () => {
+  const project = setUp();
+  const gate = gateStub(project, ['TASK-1']);
+  const result = await mergeBatch({ config: project.config, pairs: project.pairs(), runGate: gate.run });
+  assert.deepEqual([result.merged, result.failed], [['TASK-2', 'TASK-3'], ['TASK-1']]);
+  assert.deepEqual(project.subjects(project.base), ['Merge TASK-2: branch task-2', 'Merge TASK-3: branch task-3']);
+});
+
+test('a conflict leaves that task out and names it; the others go in', async () => {
+  const project = setUp({ files: { 'TASK-2': 'main.txt' } });
+  const gate = gateStub(project);
+  const result = await mergeBatch({ config: project.config, pairs: project.pairs(), runGate: gate.run });
+  assert.equal(result.outcome, 'partly');
+  assert.deepEqual([result.merged, result.left.map(({ task }) => task), result.gates], [['TASK-1', 'TASK-3'], ['TASK-2'], 1]);
+  assert.match(result.left[0].why, /^conflict: /);
+  assert.ok(result.lines.some((line) => /^TASK-2 left out: conflict/.test(line)));
+  assert.deepEqual(project.subjects(project.base), ['Merge TASK-1: branch task-1', 'Merge TASK-3: branch task-3']);
+  assert.equal(fs.readFileSync(path.join(project.root, 'main.txt'), 'utf8'), 'from main\n');
+});
+
+test('a gate without a result stops it all: nothing recorded, main where it was', async () => {
+  const project = setUp();
+  const result = await mergeBatch({ config: project.config, pairs: project.pairs(), runGate: async () => 'none' });
+  assert.equal(result.outcome, 'not-run');
+  assert.deepEqual([project.head(), project.ledger(), project.worktrees()], [project.base, [], 1]);
+});
+
+test('refused before anything is built: a task twice, a protected branch, a missing branch', async () => {
+  const project = setUp();
+  const cases = [
+    [[{ task: 'TASK-1', branch: 'task-1' }, { task: 'TASK-1', branch: 'task-2' }], /named twice/],
+    [[{ task: 'TASK-1', branch: 'main' }], /itself a protected branch/],
+    [[{ task: 'TASK-1', branch: 'gone' }], /no commit on the branch gone/],
+  ];
+  for (const [pairs, message] of cases) await assert.rejects(mergeBatch({ config: project.config, pairs, runGate: async () => 'pass' }), message);
+  assert.deepEqual([project.head(), project.worktrees()], [project.base, 1]);
+});
+
+test('the git guard accepts every move of the batch, also after a bisect', async () => {
+  const project = setUp({ guard: true, tasks: ['TASK-1', 'TASK-2', 'TASK-3'] });
+  const result = await mergeBatch({ config: project.config, pairs: project.pairs(), runGate: gateStub(project, ['TASK-2']).run });
+  assert.deepEqual([result.outcome, result.merged, result.failed], ['partly', ['TASK-1', 'TASK-3'], ['TASK-2']], result.lines.join('\n'));
+  assert.deepEqual(project.subjects(project.base), ['Merge TASK-1: branch task-1', 'Merge TASK-3: branch task-3']);
+  // and it still refuses a commit that no gate passed
+  const out = spawnSync('git', ['update-ref', 'refs/heads/main', git(project.root, 'rev-parse', 'task-2')], { cwd: project.root, encoding: 'utf8', env: projectEnv(project), timeout: 30000 });
+  assert.notEqual(out.status, 0);
+  assert.match(out.stderr, /has no passed check/);
+});
+
+// The whole command, with the real gate (verify.js) and a gate command from the config's full lane: it fails when bad.txt is there.
+const GATE = "process.exit(require('fs').existsSync('bad.txt') ? 1 : 0)\n";
+const cli = (project, ...args) => spawnSync(process.execPath, [CLI_FILE, 'merge', ...args], {
+  cwd: project.root, encoding: 'utf8', timeout: 120000,
+  env: projectEnv(project, { AGENTDESK_GATE_NO_PREFLIGHT: '1', AGENTDESK_GATE_NO_CAFFEINATE: '1', AGENTDESK_MACHINE_LOCK: 'off', AGENTDESK_GATE_LOCK_WAIT_S: '0' }),
+});
+const realProject = (files) => {
+  const project = setUp({ tasks: Object.keys(files), files, config: { gate: { lanes: { full: { command: 'node gate.js' } } } } });
+  fs.writeFileSync(path.join(project.root, 'gate.js'), GATE);
+  git(project.root, 'add', 'gate.js');
+  git(project.root, 'commit', '-q', '-m', 'gate');
+  return { ...project, base: project.head() };
+};
+
+test('the command with the real gate: a batch with a failing task, and the single form', () => {
+  const project = realProject({ 'TASK-1': 'one.txt', 'TASK-2': 'bad.txt', 'TASK-3': 'three.txt' });
+  const out = cli(project, 'TASK-1:task-1', 'TASK-2:task-2', 'TASK-3:task-3');
+  assert.equal(out.status, 1, out.stderr);
+  assert.match(out.stderr, /merge: TASK-2 fails the gate on top of TASK-1: not merged/);
+  assert.match(out.stderr, /merge: 4 gate run\(s\); merged: TASK-1, TASK-3; failing: TASK-2; left out: none/);
+  assert.deepEqual(project.subjects(project.base), ['Merge TASK-1: branch task-1', 'Merge TASK-3: branch task-3']);
+  const checks = project.checks();
+  assert.deepEqual(['TASK-1', 'TASK-2', 'TASK-3'].map((task) => checks[task].result), ['passed', 'failed', 'passed']);
+  assert.deepEqual(checks['TASK-2'].batch, ['TASK-1', 'TASK-2']);
+  assert.match(fs.readFileSync(checks['TASK-2'].log, 'utf8'), /batch: one gate for the merges of TASK-1, TASK-2/);
+
+  git(project.root, 'checkout', '-q', '-b', 'task-9', 'main');
+  fs.writeFileSync(path.join(project.root, 'nine.txt'), '9\n');
+  git(project.root, 'add', 'nine.txt');
+  git(project.root, 'commit', '-q', '-m', 'nine');
+  git(project.root, 'checkout', '-q', 'main');
+  const before = project.head();
+  const single = cli(project, 'TASK-9', 'task-9');
+  assert.equal(single.status, 0, single.stderr);
+  assert.match(single.stdout, /merge: main is now at [0-9a-f]{12}, which passed the full gate/);
+  assert.deepEqual(project.subjects(before), ['Merge TASK-9: branch task-9']);
+  assert.equal(project.checks()['TASK-9'].batch, undefined, 'the single form names no batch');
+  const usage = cli(project, 'TASK-9');
+  assert.equal(usage.status, 2);
+  assert.match(usage.stderr, /usage: .*merge TASK-n <branch>/);
+});
+
+test('each gate runs in a clean worktree of its own: what a gate\'s tests leave behind never reaches the next', async () => {
+  const project = setUp({ tasks: ['TASK-1', 'TASK-2', 'TASK-3', 'TASK-4'] });
+  const seen = [];
+  const runGate = async ({ dir }) => {
+    seen.push(git(dir, 'status', '--porcelain', '--untracked-files=all', '--ignored'));
+    fs.writeFileSync(path.join(dir, 'leftover.txt'), 'from a test\n');
+    fs.appendFileSync(path.join(dir, 'main.txt'), 'edited by a test\n');
+    fs.writeFileSync(path.join(dir, 'TASK-4.txt'), 'edited by a test\n'); // in the way of a checkout of an earlier merge
+    return seen.length === 1 ? 'fail' : 'pass';
+  };
+  const result = await mergeBatch({ config: project.config, pairs: project.pairs(), runGate });
+  assert.ok(seen.length > 1);
+  assert.deepEqual(seen, seen.map(() => ''), 'every gate saw a clean checkout');
+  assert.equal(result.failed.length, 1, result.lines.join('\n'));
+  assert.equal(project.worktrees(), 1);
+});
+
+test('a gate whose record says the checkout was not clean writes no line and moves nothing', async () => {
+  const project = setUp();
+  const runGate = async ({ task, commit }) => {
+    fs.mkdirSync(project.stateDir, { recursive: true });
+    fs.writeFileSync(path.join(project.stateDir, 'checks.json'), JSON.stringify({ [task]: { task, result: 'passed', commit, dirty: true } }));
+    return 'pass';
+  };
+  const result = await mergeBatch({ config: project.config, pairs: project.pairs(), runGate });
+  assert.equal(result.outcome, 'not-run');
+  assert.match(result.lines.join('\n'), /not clean: nothing recorded/);
+  assert.deepEqual([project.head(), project.ledger(), result.pending], [project.base, [], ['TASK-1', 'TASK-2', 'TASK-3']]);
+});
+
+test('a task the bisect did not blame loses the failed record of the whole batch; a stop lists the tasks not tried', async () => {
+  const project = setUp();
+  const stub = gateStub(project, ['TASK-2']);
+  // the 4th gate (TASK-3 again, on the new main) gives no result
+  const runGate = async (given) => (stub.calls.length === 3 ? 'none' : stub.run(given));
+  const result = await mergeBatch({ config: project.config, pairs: project.pairs(), runGate });
+  assert.equal(result.outcome, 'not-run', result.lines.join('\n'));
+  assert.deepEqual([result.merged, result.failed, result.pending], [['TASK-1'], ['TASK-2'], ['TASK-3']]);
+  assert.match(result.lines.at(-1), /^not tried: TASK-3$/);
+  const checks = project.checks();
+  assert.equal(checks['TASK-3'], undefined, 'TASK-3 was in the failing batch, but not to blame');
+  assert.equal(checks['TASK-2'].result, 'failed');
+});

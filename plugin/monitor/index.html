@@ -2803,7 +2803,7 @@ const renderDrawerBody = (it) => {
     html += section(tx('sec.final'), it.finalSummary ? md(it.finalSummary) : '');
     const c = it.check;
     const counts = c ? ['total', 'passed', 'failed', 'skipped'].filter((k) => typeof c[k] === 'number').map((k) => `${tx('sec.counts')[k]} ${c[k]}`).join(' · ') : '';
-    html += `<h4>${tx('sec.gate')}</h4><div class="kv">${checkTag(c)}${c?.commit ? `<span class="tag">commit <span class="en">${esc(c.commit)}</span></span>` : ''}${c?.finishedAt ? `<span class="sub">${ago(c.finishedAt)}</span>` : ''}</div>`
+    html += `<h4>${tx('sec.gate')}</h4><div class="kv">${checkTag(c)}${c?.commit ? `<span class="tag">commit <span class="en">${esc(c.commit)}</span></span>` : ''}${c?.batch?.length ? `<span class="tag">${tx('sec.batch')} <span class="en">${esc(c.batch.join(', '))}</span></span>` : ''}${c?.finishedAt ? `<span class="sub">${ago(c.finishedAt)}</span>` : ''}</div>`
       + (counts ? `<div class="sub" style="margin-top:4px">${counts}</div>` : '')
       + (c?.log ? `<div class="sub log-path">${tx('sec.log')} <bdi class="en" dir="ltr">${esc(c.log)}</bdi></div>` : '');
     const dep = (lastState?.tasks || []).find((x) => x.id === it.id)?.deployState;
