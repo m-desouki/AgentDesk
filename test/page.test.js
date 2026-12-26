@@ -654,7 +654,7 @@ test('the note field: a one-line textarea and a send button under every open dec
   const fresh = notes.answerBlock('decision-7');
   assert.ok(!fresh.includes('<img') && !fresh.includes('<b>'), fresh);
   assert.match(fresh, /^<div class="qa new">.*<span class="pill">جديد<\/span>.*<div class="qa-t cut" dir="auto">[^<>]*<\/div>.*data-read-answer="0123456789abcdef" data-target="decision-7">قرأته</);
-  assert.match(notes.answerBlock('decision-7', true), /<div class="qa-t" dir="auto">[^<>]*<\/div><div class="qa-f"><button type="button" class="act" data-read/, 'the details show all of it');
+  assert.match(notes.answerBlock('decision-7', true), /<div class="qa-t" dir="auto">[^<>]*<\/div><div class="qa-f"><button type="button" class="act" data-close-list data-read/, 'the details show all of it');
   notes.readNow.set('decision-7', '0123456789abcdef');
   assert.doesNotMatch(notes.answerBlock('decision-7'), /qa new|pill|data-read-answer/);
   notes.setNotes(new Map([['decision-7', { ...answered, stamp: 'fedcba9876543210' }]]));

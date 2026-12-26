@@ -2124,7 +2124,7 @@ const answerBlock = (target, inDrawer = false) => {
   if (!n.answer) return `<div class="qa">${question}<div class="qa-wait">${ico('clock')}<span>${tx('answer.waiting')}</span></div></div>`;
   const isNew = isAnswerNew(n), isOpen = openAnswers.has(n.stamp);
   const more = inDrawer ? '' : `<button type="button" class="more-link" data-answer-more="${esc(n.stamp)}" aria-expanded="${isOpen}"${isOpen ? '' : ' hidden'}>${isOpen ? tx('answer.less') : tx('answer.more')}</button>`;
-  const read = isNew ? `<button type="button" class="act" data-read-answer="${esc(n.stamp)}" data-target="${esc(target)}">${n.closed ? tx('answer.hide') : tx('since.read')}</button>` : '';
+  const read = isNew ? `<button type="button" class="act"${n.closed ? '' : ' data-close-list'} data-read-answer="${esc(n.stamp)}" data-target="${esc(target)}">${n.closed ? tx('answer.hide') : tx('since.read')}</button>` : '';
   // in a card the sentence is its second line (closedRow); the details have no such line
   const closed = inDrawer && n.closed ? `<div class="qa-closed">${esc(closedText(n.closed))}</div>` : '';
   return `<div class="qa${isNew ? ' new' : ''}">${closed}${question}<div class="qa-a"><div class="qa-h">${ico('cornerUpLeft')}<span>${tx('answer.by')}</span>${isNew ? `<span class="pill">${tx('answer.new')}</span>` : ''}${agoC(n.answeredAt)}</div>`
@@ -2222,7 +2222,8 @@ document.addEventListener('input', (e) => {
 // "Full answer" only where the text is really cut; measured, so not while the panel is closed.
 const fitAnswers = () => document.querySelectorAll('.qa-t.cut').forEach((el) => { if (el.clientHeight) el.parentElement.querySelector('[data-answer-more]').hidden = el.scrollHeight <= el.clientHeight + 1; });
 // "Read": a click like the others for the server (token, origin), but it asks nothing of the coordinator. It shows at once and is taken back when it fails.
-const readAnswer = async (target, fp) => {
+// From the inbox list, a "Read" that arrived also closes the list, as an option click does.
+const readAnswer = async (target, fp, inList) => {
   const redraw = () => { if (rawState) render(rawState); };
   readNow.set(target, fp);
   openAnswers.delete(fp);
@@ -2233,11 +2234,16 @@ const readAnswer = async (target, fp) => {
     if (!res.ok) error = errText((await res.json().catch(() => ({}))).error, res.status);
   } catch { error = tx('send.noServer'); }
   if (error) { if (readNow.get(target) === fp) readNow.delete(target); showToast(tx('send.fail', { error })); redraw(); }
+  else if (inList && dockOpen === 'inbox') {
+    const here = document.activeElement === document.body || $('inbox-sec').contains(document.activeElement);
+    setDock(null);
+    if (here) $('inbox-btn').focus();
+  }
   tick(true);
 };
 document.addEventListener('click', (e) => {
   const read = e.target.closest('[data-read-answer]');
-  if (read) { readAnswer(read.dataset.target, read.dataset.readAnswer); return; }
+  if (read) { readAnswer(read.dataset.target, read.dataset.readAnswer, read.matches('#inbox-sec [data-close-list]')); return; }
   const more = e.target.closest('[data-answer-more]');
   if (!more) return;
   const isOpen = !openAnswers.has(more.dataset.answerMore);
