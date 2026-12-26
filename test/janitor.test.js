@@ -445,11 +445,15 @@ test('a project without git: the janitor has no worktrees and says nothing about
   assert.match(runScript(project, 'janitor.js').stdout, /worktrees skipped: git worktree list failed/);
 });
 
+// The janitor keeps the worktree of a task that any `verify.js` on the whole machine names, another project's or another test's too:
+// these trials use task numbers that are this process's own.
+const OWN_TASK = `TASK-9${process.pid}`, OTHER_TASK = `TASK-3${process.pid}`;
+
 // A trial project with the worktree of an ended run on Console credit: merged, clean, unlocked as the run leaves it, idle for days.
 const creditTrial = ({ ignored = '' } = {}) => {
   const { git, makeProject, runScript } = require('./helpers');
   const project = makeProject({ config: { language: 'en' }, withGit: true });
-  const name = 'credit-TASK-9-0a1b2c3d', branch = 'credit/task-9-0a1b2c3d';
+  const name = `credit-${OWN_TASK}-0a1b2c3d`, branch = `credit/${OWN_TASK.toLowerCase()}-0a1b2c3d`;
   const worktree = path.join(project.root, 'worktrees', name);
   git(project.root, 'worktree', 'add', '-q', '--lock', '-b', branch, worktree);
   git(project.root, 'worktree', 'unlock', worktree);
@@ -485,7 +489,7 @@ const { readsAttrSource } = require('./helpers'); // an older git: the run's fol
 test('end to end: the worktree and branch of an ended run on Console credit are removed by git', () => {
   const { janitor, isThere, name } = creditTrial(); // name: as the table cuts it
   const then = new Date(Date.now() - 3 * 3600 * 1000).toISOString();
-  const said = janitor(JSON.stringify({ 'credit-0a1b2c3d': { id: 'credit-0a1b2c3d', task: 'TASK-9', status: 'done', startedAt: then, updatedAt: then } }));
+  const said = janitor(JSON.stringify({ 'credit-0a1b2c3d': { id: 'credit-0a1b2c3d', task: OWN_TASK, status: 'done', startedAt: then, updatedAt: then } }));
   assert.match(said, new RegExp(readsAttrSource ? `REMOVE +${name}` : `KEEP +${name}.*git could not read its state`));
   assert.deepEqual(isThere(), [!readsAttrSource, !readsAttrSource], said);
 });
@@ -527,12 +531,12 @@ test('end to end: nothing that the files of a credit run choose is started by th
 test('end to end: a git too old to take the attributes from the commit gives no answer about a credit worktree, which is kept; other rows go on', { skip: process.platform === 'win32' }, () => {
   const { git, tmpDir } = require('./helpers');
   const { janitor, isThere, name, project } = creditTrial(); const bin = tmpDir();
-  git(project.root, 'worktree', 'add', '-q', '-b', 'TASK-3', path.join(project.root, 'worktrees', 'TASK-3'));
+  git(project.root, 'worktree', 'add', '-q', '-b', OTHER_TASK, path.join(project.root, 'worktrees', OTHER_TASK));
   const real = require('child_process').execFileSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
   fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh\nfor a in "$@"; do case "$a" in --attr-source*) echo "unknown option: $a" >&2; exit 129;; esac; done\nexec '${real}' "$@"\n`, { mode: 0o755 });
   const said = janitor('{}', { PATH: `${bin}${path.delimiter}${process.env.PATH}` });
   assert.match(said, new RegExp(`KEEP +${name}.*git could not read its state`));
-  assert.match(said, /KEEP +TASK-3 .*merged and clean, active in the last 2h/);
+  assert.match(said, new RegExp(`KEEP +${OTHER_TASK} .*merged and clean, active in the last 2h`));
   assert.deepEqual(isThere(), [true, true]);
 });
 
