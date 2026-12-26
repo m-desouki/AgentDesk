@@ -11,6 +11,7 @@ All notable changes. Versions follow [semantic versioning](https://semver.org): 
 - A launch by the coordinator session with no TASK id or no model gets one line saying so; nothing is refused.
 - New rules in the skill: a gate waits while the load is high or an agent runs a full test suite, a gate that failed on a time limit under load is rerun once before it counts, and before saying two tasks can run together the coordinator compares the files their branches change (`git diff --name-only`). `/agentdesk:start` now points to the skill instead of repeating its rules in other words.
 - The idle-task reminder no longer offers to set a task back to To Do; only the owner does that.
+- **If you installed the git guard, run `agentdesk guard install` again in the project's main folder.** A hook from an earlier version keeps running its old script: before the list of protected branches was written into it, a commit could take its branch out of `protectedBranches`, and it does not yet refuse a commit or an index that holds the ledger (git writes that copy over the real one, which let a second merge pass). `agentdesk start` and `agentdesk merge` now warn when the hook is ours but older; they never refuse because of it.
 
 ## 1.8.0 (2026-12-25)
 

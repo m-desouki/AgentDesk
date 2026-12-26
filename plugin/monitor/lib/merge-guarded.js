@@ -11,6 +11,7 @@ const path = require('path');
 const { spawn, execFileSync } = require('child_process');
 const { isBranchName, protectedBranchesIn } = require('./branch-name');
 const { cliCommand, shownPath } = require('./cli-command');
+const { staleHookWarning } = require('./guard-install');
 const { NO_DEBUGGER } = require('./no-debugger');
 const { inQuotes } = require('./plain-name');
 const { readPlainFile } = require('./project-file');
@@ -121,6 +122,8 @@ const main = async () => {
   const args = process.argv.slice(2);
   if (args.length !== 2 || !TASK_ID.test(args[0]) || !isBranchName(args[1])) { console.error(`usage: ${cliCommand('merge TASK-n <branch>')}`); process.exit(2); }
   const config = require('./config').loadConfigOrExit('merge');
+  const stale = staleHookWarning(config);
+  if (stale) console.error(stale);
   try {
     const { outcome, line } = await mergeGuarded({ config, task: args[0], branch: args[1] });
     (outcome === 'merged' ? console.log : console.error)(`merge: ${line}`);

@@ -36,6 +36,21 @@ const hookText = ({ file, explicit, branches, ledger }) => {
   return filled.reduce((text, [mark, value]) => text.replace(mark, () => value), fs.readFileSync(SOURCE, 'utf8'));
 };
 
+const MARK = '# agentdesk-git-guard';
+const isOurHook = (text) => text.split('\n')[1] === MARK;
+const VERSION_LINE = fs.readFileSync(SOURCE, 'utf8').split('\n')[2];
+
+// One line for `start` and `merge` when the repository holds our hook from an older version, which may lack a check this one has
+// (before the list of the install was written into it, a commit could take its branch out of protectedBranches). Never a refusal.
+const staleHookWarning = (config) => {
+  try {
+    const hooks = path.resolve(config.repo, execFileSync('git', ['-C', config.repo, 'rev-parse', '--git-path', 'hooks'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim());
+    const text = fs.readFileSync(path.join(hooks, 'reference-transaction'), 'utf8');
+    if (!isOurHook(text) || text.split('\n')[2] === VERSION_LINE) return '';
+    return `agentdesk guard: warning: ${path.join(hooks, 'reference-transaction')} was written by an older version of AgentDesk and lacks its newer checks; run \`${cliCommand('guard install')}\` again in the project's main folder`;
+  } catch { return ''; } // no repository, or no hook
+};
+
 const main = () => {
   const args = process.argv.slice(2);
   const stop = (status, text) => { console.error(`agentdesk guard: ${text}`); process.exit(status); };
@@ -55,7 +70,7 @@ const main = () => {
     }
     const target = path.join(hooks, 'reference-transaction');
     const found = fs.lstatSync(target, { throwIfNoEntry: false });
-    const isOurs = found?.isFile() && fs.readFileSync(target, 'utf8').split('\n')[1] === '# agentdesk-git-guard';
+    const isOurs = found?.isFile() && isOurHook(fs.readFileSync(target, 'utf8'));
     if (found && !isOurs) stop(1, `${target} is a hook AgentDesk did not write. Nothing was changed`);
     const branches = protectedBranchesIn(JSON.parse(readPlainFile(config.file).replace(/^\uFEFF/, '')));
     const fresh = `${target}.new-${process.pid}`; // written beside it and renamed: git never runs half a hook
@@ -67,4 +82,5 @@ const main = () => {
   } catch (e) { stop(1, `not installed: ${e.message}`); }
 };
 
+module.exports = { staleHookWarning };
 if (require.main === module) main();

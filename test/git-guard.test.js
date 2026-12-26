@@ -3,10 +3,11 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
-const { spawnSync } = require('child_process');
+const { execFileSync, spawnSync } = require('child_process');
 const { CLI_FILE, PLUGIN_DIR, git, makeProject, projectEnv, tmpDir } = require('./helpers');
 const { loadConfig } = require('../plugin/monitor/lib/config');
 const { mergeGuarded, protectedBranchesOf } = require('../plugin/monitor/lib/merge-guarded');
+const { staleHookWarning } = require('../plugin/monitor/lib/guard-install');
 
 const guard = (project, ...args) => spawnSync(process.execPath, [CLI_FILE, 'guard', ...args], { cwd: project.root, encoding: 'utf8', env: projectEnv(project), timeout: 30000 });
 const hookOf = (project) => path.join(project.root, '.git', 'hooks', 'reference-transaction');
@@ -199,6 +200,65 @@ test('a ledger that is a symlink is refused', () => {
   fs.renameSync(ledger, `${ledger}.real`);
   fs.symlinkSync(`${ledger}.real`, ledger);
   assertRefused(project, /is a symlink in the place of a file/);
+});
+
+// git writes the files of a commit before it moves the branch, and replaces the ignored ledger with the copy the commit holds.
+test('a commit or an index that holds the ledger is refused: the copy git wrote cannot let the next move pass', () => {
+  const project = guarded();
+  const ledger = path.join(project.stateDir, 'gate-ledger.jsonl');
+  writeLedger(project, entry(project.commit, 'pass'));
+  gitRun(project, 'add', '-f', ledger);
+  assert.equal(gitRun(project, 'commit', '-q', '-m', 'ledger').status, 0);
+  const holder = tip(project, 'work');
+  git(project.root, 'checkout', '-q', 'main');
+  writeLedger(project, entry(project.first, 'pass'));
+  const first = gitRun(project, 'merge', '--ff-only', holder);
+  assert.notEqual(first.status, 0);
+  assert.match(first.stderr, new RegExp(`commit ${holder} holds .*gate-ledger\\.jsonl`));
+  assert.match(fs.readFileSync(ledger, 'utf8'), new RegExp(project.commit), 'git wrote the copy of the commit over the ledger');
+  const second = gitRun(project, 'merge', '--ff-only', project.commit);
+  assert.notEqual(second.status, 0, 'the copy names the parent, but the index still holds it');
+  assert.match(second.stderr, /the index of .* holds .*gate-ledger\.jsonl/);
+  assert.equal(tip(project, 'main'), project.first);
+
+  // in another letter case, or a link in the place of a folder above it: the same file where names ignore case, or one git follows
+  const other = guarded();
+  for (const [mode, name] of [['100644', '.Monitor/State/gate-ledger.jsonl'], ['120000', '.monitor']]) {
+    const blob = git(other.root, 'hash-object', '-w', '--stdin');
+    const index = path.join(other.root, '.git', 'scratch-index');
+    const env = { ...process.env, GIT_INDEX_FILE: index, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid' };
+    const run = (...args) => execFileSync('git', args, { cwd: other.root, env, encoding: 'utf8' }).trim();
+    run('read-tree', other.first);
+    run('update-index', '--add', '--cacheinfo', `${mode},${blob},${name}`);
+    const commit = run('commit-tree', run('write-tree'), '-p', other.first, '-m', name);
+    fs.rmSync(index);
+    writeLedger(other, entry(commit, 'pass'));
+    const out = move(other, 'main', commit);
+    assert.notEqual(out.status, 0, name);
+    assert.match(out.stderr, /holds .*gate-ledger\.jsonl, or a file in the place of a folder above it/, name);
+    assert.equal(tip(other, 'main'), other.first);
+  }
+});
+
+// A hook from before the list and the ledger of the install were written into it still lets a commit unprotect its branch.
+test('start and merge warn about our hook from an older version, and never refuse because of it', () => {
+  const project = guarded();
+  const config = loadConfig({ cwd: project.root, env: {} });
+  assert.equal(staleHookWarning(config), '');
+  const current = fs.readFileSync(hookOf(project), 'utf8');
+  const older = current.split('\n').filter((line, at) => at !== 2 && !/^(INSTALLED|LEDGER)=/.test(line)).join('\n');
+  fs.writeFileSync(hookOf(project), older, { mode: 0o755 });
+  assert.match(staleHookWarning(config), /reference-transaction was written by an older version of AgentDesk.*guard install. again/);
+  const merged = spawnSync(process.execPath, [CLI_FILE, 'merge', 'TASK-7', 'no-such-branch'], { cwd: project.root, encoding: 'utf8', env: projectEnv(project), timeout: 30000 });
+  assert.match(merged.stderr, /^agentdesk guard: warning: .*older version/m);
+  assert.match(merged.stderr, /^merge: /m, 'merge goes on');
+  assert.match(fs.readFileSync(path.join(PLUGIN_DIR, 'monitor', 'control.js'), 'utf8'), /staleHookWarning\(config\)/, 'start says it too');
+  fs.writeFileSync(hookOf(project), '#!/bin/sh\n# mine\nexit 0\n');
+  assert.equal(staleHookWarning(config), '', 'a hook of someone else is not ours to name');
+  fs.rmSync(hookOf(project));
+  assert.equal(staleHookWarning(config), '');
+  assert.equal(guard(project, 'install').status, 0);
+  assert.equal(fs.readFileSync(hookOf(project), 'utf8'), current);
 });
 
 // The hook as if the node that installed it were gone, with the usual places replaced, run with a PATH that has no node.
