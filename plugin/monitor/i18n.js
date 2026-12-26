@@ -1812,8 +1812,10 @@
 
   // Not shown to anyone: patterns that recognise words in text the coordinator or an agent wrote (in either language).
   const match = {
-    // a decision option that means "no / not now" is sent as rejected
-    rejectOption: /^(لا\b|لأ|رفض|ارفض|أج\u0651?ل|اج\u0651?ل|تأجيل|لاحق[\u064B]?ا|اتركه|سيبه|ليس الآن|مش دلوقتي|no\b|not now|reject|decline|defer|postpone|later\b|leave it)/i,
+    // a decision option that means "no / not now" is sent as rejected. \b only knows Latin letters: the Arabic «لا» and
+    // «لأ» end where no letter, mark or digit follows, so «لا، اتركه» is a no while «لازم» and «لأن» are not; tashkeel and tatweel inside the word are skipped. «لا مانع», «لا بأس» and
+    // «لا مشكلة» mean yes
+    rejectOption: /^((?!ل[\u064B-\u0652\u0640]*[اأ][\u064B-\u0652\u0640]*\s+(?:مانع|ب[أا]س|مشكل[ةه]))ل[\u064B-\u0652\u0640]*[اأ][\u064B-\u0652\u0640]*(?![\p{L}\p{M}\p{N}])|رفض|ارفض|أج\u0651?ل|اج\u0651?ل|تأجيل|لاحق[\u064B]?ا|اتركه|سيبه|ليس الآن|مش دلوقتي|no\b|not now|reject|decline|defer|postpone|later\b|leave it)/iu,
     // of those, the ones that only put the choice off: no rejection (lib/rejected-card.js)
     postponeOption: /^(أج\u0651?ل|اج\u0651?ل|تأجيل|لاحق[\u064B]?ا|ليس الآن|مش دلوقتي|not now|defer|postpone|later\b)/i,
     // "recorded - will start after X": the first word is dropped from a start request's answer
