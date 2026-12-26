@@ -17,6 +17,7 @@ const runner = require('../plugin/monitor/lib/credit-run');
 const { MODELS, reserveFor } = require('../plugin/monitor/lib/credit-models');
 const { openKeyChannel, ownsConnection } = require('../plugin/monitor/lib/key-channel');
 const claims = require('../plugin/monitor/lib/credit-claims');
+const { hostThere } = require('../plugin/monitor/lib/credit-host-file');
 const { removeLeftovers } = require('../plugin/monitor/lib/credit-leftovers');
 const { creditTasks } = require('../plugin/monitor/lib/scheduler/credit-fit');
 const { waitForKey, waitingMonitors, giveKey } = require('../plugin/monitor/lib/key-hand-over');
@@ -514,8 +515,9 @@ test('how a run ends: its outcome, what it counts, and what is left behind', asy
 
 test('a stop ends the process, also one that does not listen, and counts one whole answer more', async (t) => {
   for (const plan of ['hang', 'deaf']) {
-    const { run, tools } = newRun(t, plan);
-    await waitFor(() => tools.calls('claude').length === 1, { what: 'claude' }); await sleep(700); // its pid is there before it has read the task
+    let isAnswered = false; // claude has its key, listens (or is deaf) and its answer has arrived
+    const { run } = newRun(t, plan, { onEvent: () => { isAnswered = true; } });
+    await waitFor(() => isAnswered, { what: 'an answer of claude', timeoutMs: 60000 });
     run.stop('owner');
     if (plan === 'deaf') run.stop('owner');
     const result = await run.done;
@@ -559,12 +561,12 @@ test('off by default, and off means that nothing starts', async (t) => {
   assert.deepEqual([(await service.state()).enabled, started(), tools.calls('claude').length], [false, [], 0]);
 });
 
-test('one yes that names the amount in all; then the ready tasks run one after another, each once, and the key is read once', async (t) => {
+test('one yes that names the amount for this key; then the ready tasks run one after another, each once, and the key is read once', async (t) => {
   const { tools, service, started, ended, lines, project, env, rows, list } = await newOn(t, { name: 'Shop', tasks: ['TASK-1', 'TASK-2'] });
   await ended(2);
   await sleep(LONG_ENOUGH);
   assert.deepEqual(started(), ['TASK-1', 'TASK-2']);
-  assert.deepEqual(tools.asked(), ['Let tasks of this project run on your Console credit by themselves, up to $10 in all until you raise it? The label of a task chooses its model: Haiku, Sonnet, Opus or Fable. You are not asked for each task. Project: Shop']);
+  assert.deepEqual(tools.asked(), ['Let tasks of this project run on your Console credit by themselves, up to $10 with this key until you raise it? The label of a task chooses its model: Haiku, Sonnet, Opus or Fable. You are not asked for each task. Project: Shop']);
   assert.equal(tools.calls('security').filter(({ args }) => args.includes('-w')).length, 1);
   const state = await service.state();
   assert.deepEqual([state.isReady, state.spentUsd, state.reservedUsd, state.results, state.fitting, state.runs.map((run) => [run.task, run.model, run.outcome, run.title])],
@@ -609,7 +611,7 @@ test('a limit of 0: nothing starts, runs at work finish, results stay, and going
   await call('setting', { capUsd: 0 });
   tools.plan({ confirm: 'no' });
   assert.equal((await call('setting', { capUsd: 10000 })).error, 'refused');
-  assert.match(tools.asked().at(-1), /from \$0 to \$10000 in all\?/);
+  assert.match(tools.asked().at(-1), /from \$0 to \$10000 for this key\?/);
   tools.plan({});
   assert.equal((await call('setting', { capUsd: 10000 })).capUsd, 10000);
 });
@@ -626,7 +628,7 @@ test('a higher limit chosen while something holds the starts never raises the ye
   await sleep(LONG_ENOUGH);
   assert.deepEqual([(await service.state()).isReady, started(), tools.asked().length], [false, [], 1]);
   await call('setting', { enabled: true });
-  assert.match(tools.asked().at(-1), /up to \$10000 in all until/);
+  assert.match(tools.asked().at(-1), /up to \$10000 with this key until/);
 });
 
 test('a run at work goes on to its end when the limit is set to 0', async (t) => {
@@ -668,7 +670,7 @@ test('the limit: asked again only when it is raised while tasks may start; lower
   await call('setting', { capUsd: 50 });
   assert.deepEqual(await now(), [50, false, 0]);
   await call('setting', { enabled: true });
-  assert.match(tools.asked()[0], /up to \$50 in all until/);
+  assert.match(tools.asked()[0], /up to \$50 with this key until/);
   tools.plan({ confirm: 'no' });
   assert.equal((await call('setting', { capUsd: 100 })).error, 'refused');
   assert.deepEqual(await now(), [50, true, 2]);
@@ -677,7 +679,7 @@ test('the limit: asked again only when it is raised while tasks may start; lower
   tools.plan({ confirmMs: 500 });
   const [raised, second, third] = await Promise.all([call('setting', { capUsd: 50 }), sleep(150).then(() => call('key', { do: 'delete' })), sleep(150).then(() => call('setting', { capUsd: 100 }))]);
   assert.deepEqual([raised.capUsd, second.error, third.error], [50, 'asking', 'asking'], 'one window at a time, and no other change behind it');
-  assert.equal(tools.asked().at(-1), 'Raise the limit for work on your Console credit from $20 to $50 in all? The label of a task chooses its model: Haiku, Sonnet, Opus or Fable. You are not asked for each task. Project: Shop');
+  assert.equal(tools.asked().at(-1), 'Raise the limit for work on your Console credit from $20 to $50 for this key? The label of a task chooses its model: Haiku, Sonnet, Opus or Fable. You are not asked for each task. Project: Shop');
   // a higher limit that somebody wrote into the file is not what the owner said yes to
   spend.changeCredit(project.root, { capUsd: 100 }, env);
   await waitFor(async () => !(await service.state()).isReady, { what: 'the end of the yes' });
@@ -685,10 +687,11 @@ test('the limit: asked again only when it is raised while tasks may start; lower
 
 test('the reservation holds before every start: nothing starts once what is left does not cover a whole run', async (t) => {
   const made = newService(t); const { project, env, consoleKey, call, service, started, ended } = made;
+  await consoleKey.save(KEY); // first: what was spent before a key was added is not that key's (lib/credit-spend.js)
   spend.changeCredit(project.root, { enabled: true }, env);
   spend.reserve(project.root, take('90', 7.5), env); spend.settle(project.root, '90', { spentUsd: 7.5, basis: 'reported', outcome: 'done' }, env);
   made.now.FAKE_PLAN = 'cap'; // counts $0.03, reserves $1.38
-  await consoleKey.save(KEY); await call('setting', { enabled: true });
+  await call('setting', { enabled: true });
   await ended(3); // the first is the one above
   assert.equal((await service.state()).stopped, 'failures');
   spend.changeCredit(project.root, { enabled: true, stopped: '' }, env);
@@ -1039,7 +1042,7 @@ test('a limit that somebody raised in the file is not asked for in the next wind
     await waitFor(async () => !(await service.state()).isReady, { what: 'the end of the yes' });
     assert.equal((await service.state()).capUsd, 10, how);
     await call('setting', { enabled: true });
-    assert.match(tools.asked().at(-1), /up to \$10 in all until/);
+    assert.match(tools.asked().at(-1), /up to \$10 with this key until/);
   }
 });
 
@@ -1307,7 +1310,7 @@ test('the server answers also when the state of the credit cannot be read, witho
 
 // Whether a process of this group still runs. One that ended and that nobody collected (a container without an init process) does not.
 const groupRuns = (group) => spawnSync('ps', ['-axo', 'pgid=,stat='], { encoding: 'utf8' }).stdout.split('\n').map((line) => line.trim().split(/\s+/)).some(([id, stat]) => Number(id) === group && !/^[ZX]/.test(stat));
-test('beside the coordinator: no agent starts on the task; a run ends when the monitor is killed, and the next monitor counts it in full, frees its worktree and waits for a yes', async (t) => {
+test('beside the coordinator: no agent starts on the task; a run ends when the monitor and the credit host are killed, and the next monitor counts it in full, frees its worktree and waits for a yes', async (t) => {
   const { project, tools, env, temp, base, server, start, cookie, post, state, next } = await startCreditServer('hang');
   t.after(() => server.child.kill('SIGTERM'));
   await post('setting', { enabled: true }, cookie);
@@ -1325,6 +1328,8 @@ test('beside the coordinator: no agent starts on the task; a run ends when the m
   for (const [description, id] of [['TASK-7 build it', 'toolu_1'], ['TASK-9 and TASK-7 fix both', 'toolu_2']]) { const denied = launch(description, id); assert.deepEqual([denied.permissionDecision, /TASK-7 runs on the owner's Console credit/.test(denied.permissionDecisionReason)], ['deny', true], description); }
   assert.equal(launch('TASK-8 build it', 'toolu_3').permissionDecision, undefined);
   assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(path.join(project.stateDir, 'hook-launches.json'), 'utf8'))), ['toolu_3'], 'a refused launch holds nothing');
+  // both at once, as when the computer loses its power; a host whose monitor alone is killed closes its runs itself (credit-host.test.js)
+  process.kill(hostThere(project.root, env).pid, 'SIGKILL');
   server.child.kill('SIGKILL');
   await server.exited;
   await waitFor(() => !pidAlive(pid), { what: 'the end of claude', ms: 5000 });
@@ -1406,13 +1411,14 @@ test('credit-key add in a real terminal: nothing pasted is ever shown, a second 
   const handed = await type([['Key: ', `${KEY}\r`]], 'linux', {}, ['bbbbbbbb']);
   assert.deepEqual([handed.status, waitingMonitors(env).map(({ id }) => id), heard], [0, ['aaaaaaaa'], '']);
   assert.equal((await mine.key).key, KEY);
-  assert.match(handed.stdout, /runs tasks by itself, with no question for each:\s+project Shop2J, up to \$20 in all until you raise it/);
+  assert.match(handed.stdout, /runs tasks by itself, with no question for each:\s+project Shop2J, up to \$20 with this key until you raise it/);
   forged.cancel(); assert.equal(await forged.key, null);
 });
 
 test('no tool and no command starts a run or says yes; credit-key takes no key as an argument and reads none that is piped in', () => {
   const sources = fs.readdirSync(path.join(PLUGIN_DIR), { recursive: true }).filter((file) => /\.m?js$/.test(file)).map((file) => [file, fs.readFileSync(path.join(PLUGIN_DIR, file), 'utf8')]);
-  assert.deepEqual(sources.filter(([, text]) => /require\('[^']*credit-(?:service|run)'\)/.test(text)).map(([file]) => path.basename(file)).sort(), ['credit-service.js', 'server.js']);
+  assert.deepEqual(sources.filter(([, text]) => /require\('[^']*credit-(?:service|run)'\)/.test(text)).map(([file]) => path.basename(file)).sort(), ['credit-client.js', 'credit-host.js', 'credit-service.js']);
+  assert.deepEqual(sources.filter(([, text]) => /require\('[^']*credit-client'\)|credit-host\.js'/.test(text)).map(([file]) => path.basename(file)).sort(), ['credit-client.js', 'server.js']);
   const project = makeProject();
   for (const args of [['add', KEY], [KEY], [`--key=${KEY}`], []]) { const { status, stdout, stderr } = runScript(project, 'credit-key.js', args); assert.equal(status, 2); assertNoKey(stdout + stderr, 'the output'); }
   const piped = runScript(project, 'credit-key.js', ['add'], { input: `${KEY}\n` });

@@ -46,6 +46,7 @@
 //                     One started by a subagent is noted in that agent's trail too, whatever it is (lib/agent-beat.js).
 //   PostToolUse(AskUserQuestion, wrap_up) the question asked, kept until the end of the turn for the check above (lib/asked-question.js).
 //   SessionEnd        drops such a question, and marks the agents that were still at work as ended (lib/ended-agents.js).
+//   PostToolUseFailure(Bash) what the failed command wrote is counted on the role line (lib/role-line.js), nothing more.
 //   PostToolUse(Bash) a `git stash` by the main session in a repository with more than one worktree: a reminder that they share it, once a
 //                     session (lib/shared-stash.js).
 //                     "coordinatorReminders": false turns off this one, the task statuses and the hooks.log line.
@@ -93,6 +94,7 @@ const { noteResumed, noteTurnEnd } = require('../monitor/lib/plan-limit');
 const { noteOwnerMessage } = require('../monitor/lib/finished-since');
 const { olderPluginNote } = require('../monitor/lib/server-version');
 const { roleText, compactInstructions, editRefusalOf, isCoordinatorSession } = require('../monitor/lib/coordinator-role');
+const { noteSession, noteOwnWork } = require('../monitor/lib/role-line');
 
 const SERVER_CHECK_MS = 250;
 const MAX_LISTED = 10;
@@ -387,6 +389,7 @@ const onUserPromptSubmit = async (config, event) => {
   try { updateTurn(config, sessionId, { at: new Date().toISOString(), ...(NO_WATCHER_NEEDED.test(command) ? { quiet: true } : {}) }); } catch (error) { logFailure(config, 'UserPromptSubmit', error); }
   // Its own failure must not take the reminders below with it.
   try { noteOwnerMessage(config, event.prompt); } catch (error) { logFailure(config, 'UserPromptSubmit', error); }
+  roleNote(config, 'UserPromptSubmit', () => noteSession(config, event));
   const parts = isCoordinatorSession(config, event) ? [roleText()] : [];
   if (!guardOn(config)) return;
   const pending = pendingRequests(config);
@@ -462,6 +465,7 @@ const stashReminder = (config, event) => {
 };
 
 const onPostToolUse = (config, event) => {
+  if (event.tool_name === 'Bash') roleNote(config, 'PostToolUse', () => noteOwnWork(config, event));
   if (EDIT_TOOLS.includes(event.tool_name)) { onEdit(config, event); return; }
   if (ASK_TOOL.test(event.tool_name) || WRAP_UP_TOOL.test(event.tool_name)) { if (!event.agent_id && guardOn(config)) keepAsked(config, event); return; }
   if (event.tool_name !== 'Bash' && event.tool_name !== 'Monitor') return;
@@ -483,16 +487,23 @@ const onSessionEnd = (config, event) => {
 // Claude Code went on by itself after the plan's limit was reset (lib/plan-limit.js).
 const onNotification = (config, event) => { if (event.notification_type === 'quota_auto_resume_fired') noteResumed(config); };
 
+// The role line's counts (lib/role-line.js). Its own failure never costs the rest of the hook.
+const roleNote = (config, eventName, note) => { try { note(); } catch (error) { logFailure(config, eventName, error); } };
+
 // The main session's own edits: refused, with the reason (lib/coordinator-role.js).
 const onPreToolUse = (config, event) => {
   const refusal = editRefusalOf(config, event);
   if (refusal) say({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: refusal } });
+  roleNote(config, 'PreToolUse', () => noteOwnWork(config, event, { refused: Boolean(refusal) }));
 };
 
 // What PreCompact prints is added to the instructions of the summary.
 const onPreCompact = (config, event) => { if (isCoordinatorSession(config, event)) process.stdout.write(compactInstructions()); };
 
-const HANDLERS = { PreToolUse: onPreToolUse, PreCompact: onPreCompact, Notification: onNotification, UserPromptSubmit: onUserPromptSubmit, Stop: onStop, PostToolUse: onPostToolUse, SessionEnd: onSessionEnd };
+// A command that failed may have written before it did: counted on the role line, and nothing else.
+const onPostToolUseFailure = (config, event) => { if (event.tool_name === 'Bash') roleNote(config, 'PostToolUseFailure', () => noteOwnWork(config, event)); };
+
+const HANDLERS = { PostToolUseFailure: onPostToolUseFailure, PreToolUse: onPreToolUse, PreCompact: onPreCompact, Notification: onNotification, UserPromptSubmit: onUserPromptSubmit, Stop: onStop, PostToolUse: onPostToolUse, SessionEnd: onSessionEnd };
 
 // A refused state file is written once per run, however many steps met it.
 const logFailure = (config, eventName, error) => (isRefused(error) ? sayRefused(error) : writeFailure(config, eventName, error));

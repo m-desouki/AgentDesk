@@ -4,6 +4,8 @@
 //        creates a backlog decision (the "waiting on you" list) and fills its explanation; prints the new id.
 //        "task": "TASK-12" (or "TASK-12, TASK-13", or "none") says which tasks the question is about. Without it every task
 //        the title names counts, and a task labelled needs-decision that is only mentioned has no start card of its own.
+//        Refused when a task it asks about depends or waits on one an agent is working on (lib/start-overlap.js);
+//        "startsNothing": true when no option starts work on it
 //        "combinable": true only when the owner may take all the options together: the card then has an "All" button
 //   card.js details      '{"id":"decision-12","summary":"…","options":[…],"recommend":"…"}'
 //        (re)writes the explanation of an existing decision / task / draft; a DRAFT-n also needs "title" (draft ids are reused)
@@ -33,6 +35,8 @@ const { isSystemError, systemErrorText } = require('./lib/file-error');
 const { sessionIdIn } = require('./lib/session-binding');
 const { FINAL_TYPES } = require('./lib/owner-wait');
 const { hiddenCard, deferredIds, DEFERRED_FILES, closeHandledSteps } = require('./lib/card-visibility');
+const { startOverlap } = require('./lib/start-overlap');
+const { taskRefs } = require('./lib/waiting-on');
 const config = require('./lib/config').loadConfigOrExit('card');
 
 const ITEM_ID = /^(TASK-\d{1,6}(?:\.\d+)*|DRAFT-\d{1,6}|decision-\d{1,6}|[\w.-]{1,64})$/;
@@ -79,6 +83,16 @@ const writeDetails = (id, input, { keepTask = false } = {}) => {
     const task = isDecision && keepTask ? details[id]?.task : undefined;
     details[id] = { ...(task ? { task } : {}), ...explanationOf(input) };
   });
+};
+
+// A card must not offer to start a task that is behind a running one. Which tasks a card asks about: its "task", else those its
+// title names (the rule of askedTasksOf, lib/waiting-on.js).
+const refuseOverlap = (input, title) => {
+  if (input.startsNothing !== undefined && input.startsNothing !== null && typeof input.startsNothing !== 'boolean') throw new CardUsageError('"startsNothing" must be true or false');
+  if (input.startsNothing === true) return;
+  const task = String(input.task ?? '').trim();
+  const found = startOverlap(config, taskRefs(task || title));
+  if (found) throw new CardInputError(`${found.task} waits on ${found.running}, which an agent is working on. Do not offer to start it: record the wait and tell the owner. If no option of this card starts work on it, send startsNothing: true.`);
 };
 
 // The backlog CLI is the only writer of backlog files.
@@ -202,7 +216,7 @@ const openedLine = (plain, kind, id, createdAt) => {
 
 // The fields each verb reads. Any other name is refused: a misspelled "options" used to make a card with no choices, without a word.
 const FIELDS = {
-  decision: ['title', 'summary', 'options', 'combinable', 'recommend', 'recommendation', 'task'],
+  decision: ['title', 'summary', 'options', 'combinable', 'recommend', 'recommendation', 'task', 'startsNothing'],
   details: ['id', 'title', 'summary', 'options', 'combinable', 'recommend', 'recommendation', 'task'],
   'suggestion-start': ['id', 'title'],
   'action-open': ['id', 'title', 'detail', 'command', 'risk', 'question', 'delegatable', 'task'],
@@ -224,6 +238,7 @@ const VERBS = {
   decision: (input) => {
     const title = requireText(input, 'title');
     explanationOf(input); // reject a bad explanation before the backlog file exists
+    refuseOverlap(input, title);
     const id = createBacklogDecision(title);
     writeDetails(id, { ...input, title: undefined });
     return openedLine(`decision ${id} created with its explanation`, 'decision', id);

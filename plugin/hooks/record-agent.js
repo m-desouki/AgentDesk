@@ -46,6 +46,8 @@ const { waitForLocksUntil } = require('../monitor/lib/file-lock');
 const { redact } = require('../monitor/lib/redact');
 const { staleServerNote, olderPluginNote } = require('../monitor/lib/server-version');
 const { roleText, isCoordinatorSession } = require('../monitor/lib/coordinator-role');
+const { hostWords } = require('../monitor/lib/credit-host-file');
+const { noteHandedOut } = require('../monitor/lib/role-line');
 const { oldNameNote } = require('../monitor/lib/marketplace-name');
 const { findLaunchEntry } = require('../monitor/lib/launch-config');
 const { HANDBACK_TOOL, AGENT_TOOLS, addBeat, ask, closeBeat, has, openBeat, readBeat, runningTasks, unask } = require('../monitor/lib/agent-beat');
@@ -54,6 +56,7 @@ const { dropAsked } = require('../monitor/lib/asked-question');
 const { closedRow, markClosed } = require('../monitor/lib/ended-agents');
 const { creditRunOn } = require('../monitor/lib/credit-claims');
 const { limitRefusal, briefOf, isAhead } = require('../monitor/lib/agent-limit');
+const { overlapRefusal } = require('../monitor/lib/start-overlap');
 const { closeJobsOfAgent, stoppedFields } = require('../monitor/lib/background-jobs');
 const { noteClaudeCode } = require('../monitor/lib/claude-code');
 const { modelNameOf } = require('../monitor/lib/model-name');
@@ -271,7 +274,17 @@ const overLimit = (config, event, launches) => {
   catch (error) { logFailure(config, 'PreToolUse', error); return ''; }
 };
 
-// Returns { rowKey, refusal }. rowKey: the key to put in the prompt, '' when the prompt stays as it is. A launch over the limit is
+// Why this launch must not start because its task is behind a running one (lib/start-overlap.js), or ''. A record that cannot be
+// read refuses nothing.
+const behindRunning = (config, event, launches) => {
+  try {
+    const launch = describeLaunch(launchOf(config, event, ''), event.tool_input?.subagent_type);
+    const onRecord = Object.fromEntries(Object.entries(launches).map(([id, one]) => [id, { ...one, role: describeLaunch(one, one.agentType).role }]));
+    return overlapRefusal({ config, event, launch, launches: onRecord, agents: readAgents(config) });
+  } catch (error) { logFailure(config, 'PreToolUse', error); return ''; }
+};
+
+// Returns { rowKey, refusal }. rowKey: the key to put in the prompt, '' when the prompt stays as it is. A refused launch is
 // not saved. The look and the save are under one lock, so of two launches made at once the second sees the first.
 const saveLaunch = (config, event) => {
   const now = Date.now();
@@ -281,7 +294,7 @@ const saveLaunch = (config, event) => {
   let refusal = '';
   updateLaunches(config, (launches) => {
     for (const [id, launch] of Object.entries(launches)) if (!launch || isOver(launch)) delete launches[id];
-    refusal = overLimit(config, event, launches);
+    refusal = behindRunning(config, event, launches) || overLimit(config, event, launches);
     if (refusal) return;
     rowKey = launchKeyOf(config, launches, event);
     // a prompt that holds a key already: this launch's own needs no change, and another agent's (a copied brief) is replaced in any mode
@@ -791,11 +804,14 @@ const HANDLERS = {
     try { if (serverUp) oldServer = await staleServerNote(config, event.session_id || 'session') || await olderPluginNote(config, event.session_id || 'session'); } catch (error) { logFailure(config, 'SessionStart', error); }
     let oldName = '';
     try { oldName = oldNameNote(config); } catch (error) { logFailure(config, 'SessionStart', error); }
-    process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: `${isCoordinatorSession(config, event) ? `${roleText()}\n\n` : ''}${sessionContext(config, serverUp, [oldServer, oldName].filter(Boolean).join(' '), left)}` } }));
+    let host = '';
+    try { host = hostWords(config.root); } catch (error) { logFailure(config, 'SessionStart', error); }
+    if (host) host = `A credit host is ${host}${serverUp ? '' : '. No monitor is there, so nobody sees its work on the page'}.`;
+    process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: `${isCoordinatorSession(config, event) ? `${roleText()}\n\n` : ''}${sessionContext(config, serverUp, [oldServer, oldName, host].filter(Boolean).join(' '), left)}` } }));
   },
   // (0.2.43) The launch is saved first: the prompt changes only when its row key is on record, and in auto mode it is left alone. No permissionDecision is given,
-  // so the call goes through the session's own permission rules as before; only the input changes. The two exceptions, where the
-  // launch is refused: one over the owner's limit on agents at once (lib/agent-limit.js), and a task that a run on the owner's Console credit
+  // so the call goes through the session's own permission rules as before; only the input changes. The three exceptions, where the
+  // launch is refused: an executor on a task behind a running one (lib/start-overlap.js), one over the owner's limit on agents at once (lib/agent-limit.js), and a task that a run on the owner's Console credit
   // has (lib/credit-claims.js says why the launch is saved before the look).
   PreToolUse: (config, event) => {
     if (!isAgentTool(event) || !event.tool_use_id) return;
@@ -815,7 +831,13 @@ const HANDLERS = {
     process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', updatedInput: withRowKey(input, rowKey) } }));
   },
   PostToolUse: (config, event) => {
-    if (isAgentTool(event) && event.tool_use_id) { confirmLaunch(config, event); retryTaskMoves(config); }
+    if (isAgentTool(event) && event.tool_use_id) {
+      confirmLaunch(config, event);
+      retryTaskMoves(config);
+      // Counted as handed out here, not at PreToolUse: a launch that was refused or that failed never gets this far. A background
+      // launch does at once, a foreground one when its agent ends.
+      try { noteHandedOut(config, event); } catch (error) { logFailure(config, 'PostToolUse', error); }
+    }
     else if (event.tool_name === MESSAGE_TOOL) recordResume(config, event);
     else if (event.tool_name === STOP_TOOL) recordTaskStop(config, event);
     else if (event.tool_name === HANDBACK_TOOL) recordHandback(config, event);

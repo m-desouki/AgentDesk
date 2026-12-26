@@ -109,6 +109,10 @@ const ownsConnection = async (ends, root, signal) => {
   try { return process.platform === 'linux' ? ownsInProc(ports, root) : await ownsInLsof(ports, root, signal); } catch { return false; }
 };
 
+// The helper goes along as words and not as a file: read here, once, for the credit host starts runs also after an update removed this folder.
+const sourceOf = (name) => fs.readFileSync(path.join(__dirname, name), 'utf8');
+const ASK = sourceOf('key-ask.js').replace("require('./no-debugger')", () => `((module) => { ${sourceOf('no-debugger.js')}\nreturn module.exports; })({ exports: {} })`)
+  .split('\n').filter((line) => line && !line.startsWith('//')).join('\n');
 const quoted = (text) => `'${String(text).replaceAll("'", `'\\''`)}'`; // claude gives the command to /bin/sh
 
 const openKeyChannel = (key) => new Promise((resolve, reject) => {
@@ -135,7 +139,7 @@ const openKeyChannel = (key) => new Promise((resolve, reject) => {
     const { port } = server.address();
     resolve({
       port,
-      command: [process.execPath, ...NO_DEBUGGER, path.join(__dirname, 'key-ask.js'), port].map(quoted).join(' '),
+      command: [process.execPath, ...NO_DEBUGGER, '-e', ASK, port].map(quoted).join(' '),
       allow: (pid) => { root = pid; },
       given: () => count,
       close: () => { isClosed = true; server.close(); for (const connection of open) connection.destroy(); },

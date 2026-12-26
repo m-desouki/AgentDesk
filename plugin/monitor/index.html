@@ -731,6 +731,11 @@
   .ox-st { display: inline-grid; place-items: center; width: 14px; height: 14px; }
   .ox-st svg { width: 13px; height: 13px; stroke-width: 2.4; }
   .ox-st.ok, .ox-st.send, .ox-st.handed, .ox-st.k-done { color: var(--green); } .ox-st.fail, .ox-st.stop { color: var(--red); } .ox-st.wait, .ox-st.k-warn, .ox-st.k-need { color: var(--amber); } .ox-st.dep, .ox-st.review, .ox-st.next { color: var(--blue); } .ox-st.closing { color: var(--green); } .ox-st.k-info, .ox-st.halt { color: var(--faint); }
+  /* A bug (the backlog label): the bug stands where the sign stood, in its colour and no taller; before the number where the sign stays. */
+  .bug-body { fill: currentColor; }
+  .ox-st.is-bug svg { width: 17px; height: 17px; margin: -2px; stroke-width: 1.9; } .ox-st.run.is-bug { color: var(--green); }
+  .bug-pre { display: inline-block; margin-inline-end: 5px; color: var(--text); line-height: 0; vertical-align: middle; }
+  .bug-pre svg { width: 15px; height: 15px; }
   .ox-tr .mbadge { height: 18px; padding: 0 6px; border-radius: 4px; font-size: 11px; }
   .ox-tr .lane, .ox .lane { height: 18px; padding: 0 5px; gap: 3px; border-radius: 4px; font-size: 10.5px; }
   .ox .lane svg { width: 10px; height: 10px; }
@@ -1010,6 +1015,18 @@
   #sched .sg:hover { background: color-mix(in srgb, var(--blue) 9%, transparent); }
   #sched .sg:active { transform: none; background: color-mix(in srgb, var(--blue) 13%, transparent); }
   #sched .sg:focus-visible { outline-offset: -2px; }
+  /* The coordinator's role line: one thin row over «Ready now»; red once the session did work itself. */
+  .rl { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; min-height: 30px; padding: 4px 10px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
+  .rl svg { width: 14px; height: 14px; flex: none; }
+  .rl .num { color: var(--text); }
+  .rl.bad { color: var(--red); font-weight: 600; background: color-mix(in srgb, var(--red) 7%, transparent); }
+  .rl.bad .num { color: var(--red); }
+  .rl-show { padding: 0; border: 0; background: none; box-shadow: none; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }
+  .rl-list { margin: 0; padding: 2px 10px 6px; list-style: none; max-height: 168px; overflow-y: auto; font-size: 11.5px; }
+  .rl-list li { display: flex; align-items: baseline; gap: 8px; min-height: 20px; }
+  .rl-list .rl-file { min-width: 0; overflow-wrap: anywhere; color: var(--text); }
+  .rl-list .rl-mark { flex: none; color: var(--amber); }
+  .rl-list .rl-more { color: var(--muted); }
   .sg svg { width: 14px; height: 14px; }
   .sg-h { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; white-space: nowrap; }
   .sg-h svg { color: var(--blue); }
@@ -1080,6 +1097,8 @@
   @media (prefers-color-scheme: light) { .rem-ic.k-owner { background: var(--amber-soft); } } /* its row has the usual amber tint */
   .rem-ic.k-warn { background: var(--amber-bg); color: var(--amber); }
   .rem-ic.k-defer { background: var(--sunk); color: var(--muted); }
+  .rem-ic.is-bug svg { width: 17px; height: 17px; }
+  .rem-ic.is-bug.k-idle, .rem-ic.is-bug.k-defer { color: var(--text); } /* grey says nothing: the bug is drawn to be seen */
   .rem-note { flex: 1; color: var(--faint); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   body.stale-sched .gcounts, body.stale-sched .ox-dur { opacity: .5; filter: grayscale(1); }
   .stalebar { display: flex; align-items: center; gap: 8px; margin: 8px 16px; padding: 8px 12px; border-radius: 8px; background: var(--sunk); box-shadow: inset 0 0 0 1px var(--line-2); color: var(--muted); font-size: 13px; line-height: 1.5; }
@@ -1306,7 +1325,7 @@
 <main class="page">
   <!-- Work: the health strip with the alerts under it, then the live operations and the gates; deploys, the latest changes and the day beside them on a wide window. -->
   <div class="view" data-view="now">
-    <section class="panel ox health" id="health" tabindex="-1" data-i18n-aria-label="ops.aria"><div class="hcells" id="hcells"></div><div class="alerts" id="alerts" role="list"></div><div class="pausebar creditbar" id="creditbar" role="status" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"/><path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/></svg><span id="creditbar-text"></span><button type="button" class="act no" id="creditbar-stop" data-i18n="credit.stopAll"></button></div><div class="pausebar" id="pausebar" role="status" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/></svg><span data-i18n="pause.line"></span><button type="button" class="act" id="pause-resume" data-i18n="pause.resume"></button></div><div id="sched" hidden></div></section>
+    <section class="panel ox health" id="health" tabindex="-1" data-i18n-aria-label="ops.aria"><div class="hcells" id="hcells"></div><div class="alerts" id="alerts" role="list"></div><div class="pausebar creditbar" id="creditbar" role="status" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"/><path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/></svg><span id="creditbar-text"></span><button type="button" class="act no" id="creditbar-stop" data-i18n="credit.stopAll"></button></div><div class="pausebar" id="pausebar" role="status" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/></svg><span data-i18n="pause.line"></span><button type="button" class="act" id="pause-resume" data-i18n="pause.resume"></button></div><div id="roleline" hidden></div><div id="sched" hidden></div></section>
     <div class="col" id="dc1">
       <section class="panel ox since" id="since-sec" hidden><div class="ph rem-h"><button type="button" class="rem-fold" id="since-toggle" aria-expanded="false" aria-controls="since-list" data-i18n-title="since.toggle"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg><span id="since-title"></span></h2><span class="cnt" id="since-cnt"></span><span class="since-bad" id="since-bad" hidden></span></button><span class="since-at" id="since-at"></span><button type="button" class="since-read" id="since-read" data-i18n="since.read" data-i18n-title="since.readTip"></button><button type="button" class="rem-fold rem-chev-btn" id="since-chev" tabindex="-1" aria-hidden="true"><svg viewBox="0 0 24 24" class="rem-chev"><path d="m6 9 6 6 6-6"/></svg></button></div><div class="list since-list" id="since-list"></div></section>
       <section class="panel ox" id="now-sec" tabindex="-1"><div class="ph"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8"/></svg><span data-i18n="ops.title"></span></h2><span class="cnt" id="ops-cnt"></span><span class="phsub" id="now-sub"></span><span class="mlegend tail" id="model-legend" role="list"></span></div><div class="list"><div id="now"></div><button type="button" class="cr-older" id="older-toggle" aria-expanded="false" aria-controls="older" hidden></button><div id="older" hidden></div></div></section>
@@ -1441,6 +1460,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<
 // Icons (Lucide, ISC licence: the same set and stroke as the inline icons in the markup above). Where a word is replaced by an icon, the
 // word stays as the element's title and aria-label. The svg itself is decorative.
 const ICON = {
+  bug: '<path class="bug-body" d="M8 9h8a1.5 1.5 0 0 1 1.5 1.5V14a5.5 5.5 0 0 1-11 0v-3.5A1.5 1.5 0 0 1 8 9z"/><path d="M9 6.2a3 3 0 0 1 6 0"/><path d="m7.2 2.2 1.9 1.9M16.8 2.2l-1.9 1.9"/><path d="M6.5 13.5H2M22 13.5h-4.5M6.7 10 3.2 7.5M17.3 10l3.5-2.5M7.6 17.5 4 20.5M16.4 17.5l3.6 3"/>',
   lightbulb: '<path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/>',
   eraser: '<path d="M21 21H8a2 2 0 0 1-1.42-.587l-3.994-3.999a2 2 0 0 1 0-2.828l10-10a2 2 0 0 1 2.829 0l5.999 6a2 2 0 0 1 0 2.828L12.834 21"/><path d="m5.082 11.09 8.828 8.828"/>',
   square: '<rect width="18" height="18" x="3" y="3" rx="2"/>',
@@ -2663,7 +2683,7 @@ const statusAr = (it) => it.kind === 'task' ? (TASK_STATUS_AR[it.status] || it.s
   : it.status === 'done' || it.status === 'skipped' ? tx('status.actionDone') : tx('inbox');
 
 const renderDrawerBody = (it) => {
-  const kindAr = it.isQuestion ? tx('chip.question') : tx('kind')[it.kind] || '';
+  const kindAr = it.isQuestion ? tx('chip.question') : it.kind === 'task' && hasBugLabel(it) ? tx('bug.word') : tx('kind')[it.kind] || '';
   $('drawer-meta').innerHTML = `${kindAr} · <span class="en">${esc(it.id)}</span> · ${esc(it.historic ? tx('drawer.old') : statusAr(it))}${it.archived ? ` · ${tx('drawer.archived')}` : ''}`;
   $('drawer-title').innerHTML = ownText(it.title || it.id);
   let html = it.kind === 'decision' ? '<div id="drawer-qa"></div>' : ''; // filled by renderDrawerActions, on every new state
@@ -3097,8 +3117,34 @@ const followCreditWork = (s) => {
   creditWork = now;
   loadSched();
 };
+// The coordinator's role line: the counts of the current coordinator session (lib/role-line.js); the list opens in place.
+let roleLine = null;
+let roleOpen = false;
+let rolePainted = '';
+const roleRowHtml = (row) => `<li>${num(schedClock(row.at))}<span class="en">${esc(row.tool)}</span><bdi class="rl-file en" dir="ltr">${esc(row.file)}</bdi>${row.refused ? `<span class="rl-mark">${esc(tx('role.refused'))}</span>` : ''}</li>`;
+const roleLineHtml = (line) => {
+  const own = line.own > 0;
+  const words = esc(tx('role.line', { handed: '{handed}', own: '{own}' })).replace('{handed}', num(Number(line.handed))).replace('{own}', num(Number(line.own)));
+  const show = own ? `<span aria-hidden="true">·</span><button type="button" class="rl-show" id="rl-show" aria-expanded="${roleOpen}">${esc(roleOpen ? tx('role.hide') : tx('role.show'))}</button>` : '';
+  const older = line.own - line.list.length;
+  const list = own && roleOpen ? `<ul class="rl-list">${line.list.map(roleRowHtml).join('')}${older > 0 ? `<li class="rl-more">${esc(tx('role.older', { n: older }))}</li>` : ''}</ul>` : '';
+  return `<div class="rl${own ? ' bad' : ''}">${ico('user')}<span>${words}</span>${show}</div>${list}`;
+};
+const renderRoleLine = (line) => {
+  roleLine = line || null;
+  const box = $('roleline');
+  const html = roleLine ? roleLineHtml(roleLine) : '';
+  box.hidden = !html;
+  if (html === rolePainted) return;
+  const focused = document.activeElement?.id === 'rl-show';
+  box.innerHTML = rolePainted = html;
+  if (focused) $('rl-show')?.focus();
+};
+$('roleline').addEventListener('click', (e) => { if (e.target.closest('#rl-show')) { roleOpen = !roleOpen; renderRoleLine(roleLine); } });
+
 const renderState = (s) => {
   followCreditWork(s);
+  renderRoleLine(s.roleLine);
   const ae = document.activeElement;
   const keepFocus = ae?.matches?.('textarea.answer, textarea.dnote') ? { cls: ae.classList.contains('dnote') ? 'dnote' : 'answer', target: ae.dataset.target, inDrawer: !!ae.closest('#drawer'), start: ae.selectionStart, end: ae.selectionEnd } : null;
   requestsByTarget = new Map();
@@ -3634,6 +3680,21 @@ const stIcon = (kind, label) => `<span class="ox-st ${kind}" role="img" aria-lab
 const agentStIcon = (w, kind) => (isResultUnknown(w) ? stIcon('k-info', NO_RESULT[w.noResult]) : stIcon(kind, WORKER_STATUS[w.status] || w.status));
 // A running clock against its usual time ("4:10 / 7:48"); tickClocks moves the text and turns it amber past OVER_USUAL.
 const elapsedCell = (since, usual = NO_USUAL) => `<span class="ox-el" data-usual="${usual.ms || 0}" data-usual-src="${usual.source || 'none'}" title="${esc(`${tx('pipe.stepTime')} · ${usualTip(usual, tx, fmtClock)}`)}"><span class="num tk" data-since="${esc(since)}"></span>${usual.ms ? `<span class="num u">/ ${fmtClock(usual.ms)}</span>` : ''}</span>`;
+/* bug-mark:begin */
+// A task is a bug only when its backlog task (a put-away one too) carries the label `bug`; its title is never read for it.
+const hasBugLabel = (task) => (task?.labels || []).includes('bug');
+const isBug = (id) => [...(lastState?.tasks || []), ...(lastState?.archivedTasks || [])].some((task) => String(task.id).toUpperCase() === String(id).toUpperCase() && hasBugLabel(task));
+// The sign at the start of a task's row. On a bug's row the bug stands there, in the sign's colour, and its words say both things.
+// A sign that asks for the owner's answer stays (asks): the bug then goes before the number (bugBefore).
+const taskSign = (kind, label, id, asks = false) => {
+  if (asks || !isBug(id)) return stIcon(kind, label);
+  const words = esc(tx('bug.sign', { state: label }));
+  return `<span class="ox-st ${kind} is-bug" role="img" aria-label="${words}" title="${words}">${ico('bug')}</span>`;
+};
+const bugBefore = (id, asks) => (asks && isBug(id) ? `<span class="bug-pre" role="img" aria-label="${esc(tx('bug.word'))}" title="${esc(tx('bug.word'))}">${ico('bug')}</span>` : '');
+// The number's own column of a wide page. With the bug in it the digits keep their own direction, so the bug stays in front of them.
+const idCell = (id, pre) => (pre ? `<span class="ox-c-id">${pre}<span class="en">${esc(id)}</span></span>` : `<span class="ox-c-id en">${esc(id)}</span>`);
+/* bug-mark:end */
 // The task a row waits on, with how many others: "TASK-31 and 3 more".
 const waitingIds = (row) => (row.waitingMore ? txn('pipe.waitingIds', row.waitingMore, { id: row.waitingOn }) : row.waitingOn);
 const pipeWhat = (r) => r.staleGate && r.state === 'wait' ? tx('pipe.staleGate') : rowStatusKind(r) === 'dep' ? tx('pipe.waitingOn', { id: waitingIds(r) }) : r.state === 'done' ? (r.local ? tx('pipe.done') : tx('pipe.live')) : r.local && r.state === 'wait' && r.step === 2 ? tx('pipe.localWait') : r.state === 'run' ? (r.aside ? tx('who.verb')[r.agent.role] : RUN_TEXT[r.step]) : r.state === 'fail' ? FAIL_TEXT[r.step] : WAIT_TEXT[r.step];
@@ -3734,8 +3795,9 @@ const finishedRow = (task, title, ended, isOlder = false) => {
   const facts = [words.map(([, text]) => text).join(' · '), isKnown ? tx('credit.review')[run.review] : '', said, noReviewWords(run), cost, runModel(run), run.endedAt && run.at && run.outcome !== 'not-started' ? tookWords(run) : '', when].filter(Boolean).join(' · ');
   const second = isOlder ? [said, when].filter(Boolean).join(' · ') : '';
   const sign = !isOlder && run.review === 'waits' && icon !== 'k-warn' && CREDIT_VERDICT_ICON[run.verdict] ? ico(CREDIT_VERDICT_ICON[run.verdict]) : '';
-  return `<div class="row ox-tr" role="row" data-item="${esc(task)}" tabindex="0" data-key="${esc(`credit:${task}:${run.id || ''}:${run.review || ''}:${isDone}`)}" title="${esc([title, facts].filter(Boolean).join(' · '))}" aria-label="${esc([task, title, facts].filter(Boolean).join(' · '))}">
-    ${stIcon(icon, words[0][1])}<span class="ox-c-id en">${esc(task)}</span><span class="ox-t ids">${creditMark({ credit: true }, tx('credit.markEnded'))}<span class="ox-id"><span class="en">${esc(task)}</span></span><bdi${bdiDir(title)}>${esc(title)}</bdi></span>
+  const bug = isBug(task) ? tx('bug.word') : ''; // no finished run asks for an answer, so the bug is its sign
+  return `<div class="row ox-tr" role="row" data-item="${esc(task)}" tabindex="0" data-key="${esc(`credit:${task}:${run.id || ''}:${run.review || ''}:${isDone}`)}" title="${esc([bug, title, facts].filter(Boolean).join(' · '))}" aria-label="${esc([task, bug, title, facts].filter(Boolean).join(' · '))}">
+    ${taskSign(icon, words[0][1], task)}<span class="ox-c-id en">${esc(task)}</span><span class="ox-t ids">${creditMark({ credit: true }, tx('credit.markEnded'))}<span class="ox-id"><span class="en">${esc(task)}</span></span><bdi${bdiDir(title)}>${esc(title)}</bdi></span>
     <span class="cr-fin"><span>${words.map(([kind, text]) => `<span class="${kind}">${esc(text)}</span>`).join(' · ')}${sign}</span>${second ? `<span class="said">${esc(second)}</span>` : ''}</span><span class="ox-end usd">${Number.isFinite(run.spentUsd) ? esc(dollars(run.spentUsd)) : DASH}</span>
   </div>`;
 };
@@ -3765,6 +3827,8 @@ const opsRow = (r) => {
   const time = r.state === 'run' && r.since ? elapsedCell(r.since, usual) : r.since ? sinceC(r.since) : '';
   const note = (r.state === 'run' && a ? a.note : r.lastNote) || '';
   const st = rowStatusKind(r);
+  const asksOwner = r.state === 'run' && Boolean(a?.credit) && a.stepKind === 'owner';
+  const pre = bugBefore(r.id, asksOwner);
   const key = `task:${r.id}`;
   // an `aside` agent's number is its own, as on a sub-row: it is no share of the step
   const source = (now) => (r.aside ? agentProgress(a, 'run', lastState?.timing, now, gates, 'task') : taskProgress(r, labels.length, lastState?.timing, gates?.lanes, now));
@@ -3774,8 +3838,8 @@ const opsRow = (r) => {
   // under the bar: who works beside the step, or what a waiting row waits on, never the name of a step nobody is doing
   const doing = p.step || (r.aside || st === 'dep' ? pipeWhat(r) : labels[at]);
   return `<div class="row ox-tr${r.state === 'done' ? ' ox-quiet' : ''}${r.state === 'run' ? stallClass(a) : ''}" data-item="${esc(r.id)}" tabindex="0" data-key="${esc(`pipe:${r.id}:${r.step}:${r.state}:${r.waitingOn || ''}`)}" title="${esc(`${r.title}${note ? ` · ${note}` : ''}`)}">
-    ${stIcon(st, isHeldRun(a) ? a.step : pipeWhat(r))}<span class="ox-c-id en">${esc(r.id)}</span>
-    <span class="ox-t ids">${r.state === 'run' ? creditMark(a) : ''}<span class="ox-id"><span class="en">${esc(r.id)}</span></span>${alsoTasksChip(a)}${waitingOnChip(r)}<bdi${bdiDir(r.title)}>${esc(r.title)}</bdi>${r.state === 'run' && a ? stallBadge(a.stall) : ''}</span>
+    ${taskSign(st, isHeldRun(a) ? a.step : pipeWhat(r), r.id, asksOwner)}${idCell(r.id, pre)}
+    <span class="ox-t ids">${r.state === 'run' ? creditMark(a) : ''}<span class="ox-id">${pre}<span class="en">${esc(r.id)}</span></span>${alsoTasksChip(a)}${waitingOnChip(r)}<bdi${bdiDir(r.title)}>${esc(r.title)}</bdi>${r.state === 'run' && a ? stallBadge(a.stall) : ''}</span>
     <span class="ox-stage">${pctCell(key, p, `${cap} · ${pipeWhat(r)}`)}<span class="ox-bars" title="${esc(`${cap} · ${pipeWhat(r)}${r.staleGate ? ` · ${tx('pipe.staleGateTip', r.staleGate)}` : ''}`)}">${segs(stageStates(r, labels.length), cap)}<span class="sl ${r.state}"><span class="sn">${at + 1}/${labels.length}</span> · ${bdi(esc(doing))}</span></span></span>
     <span class="ox-who">${who}</span><span class="ox-end">${time}</span>
   </div>${(r.also || []).map((x) => alsoRow(r, x)).join('')}`;
@@ -3838,9 +3902,11 @@ const agentRow = (w) => {
   const source = (now) => { const p = agentProgress(w, 'run', lastState?.timing, now, gates); return stage ? { ...p, step: '' } : p; };
   progressSources.set(key, source);
   const p = source(Date.now());
+  const asksOwner = Boolean(w.credit) && w.stepKind === 'owner';
+  const pre = w.taskId ? bugBefore(w.taskId, asksOwner) : '';
   return `<div class="${w.taskId ? 'row ' : ''}ox-tr${stallClass(w)}"${w.taskId ? ` data-item="${esc(w.taskId)}" tabindex="0"` : ''} data-key="${esc('who:' + w.name)}" title="${esc(`${verb}${w.taskId ? ` ${w.taskId}` : ''}${w.note ? ` · ${w.note}` : ''}`)}">
-    ${isHeldRun(w) ? stIcon('wait', verb) : stIcon('run', WORKER_STATUS.working)}<span class="ox-c-id en">${esc(w.taskId || '')}</span>
-    <span class="ox-t ids">${creditMark(w)}${w.taskId ? `<span class="ox-id"><span class="en">${esc(w.taskId)}</span></span>` : ''}${alsoTasksChip(w)}<bdi${bdiDir(w.note || w.task?.title || verb)}>${esc(w.note || w.task?.title || verb)}</bdi>${stallBadge(w.stall)}</span>
+    ${taskSign(isHeldRun(w) ? 'wait' : 'run', isHeldRun(w) ? verb : WORKER_STATUS.working, w.taskId || '', asksOwner)}${idCell(w.taskId || '', pre)}
+    <span class="ox-t ids">${creditMark(w)}${w.taskId ? `<span class="ox-id">${pre}<span class="en">${esc(w.taskId)}</span></span>` : ''}${alsoTasksChip(w)}<bdi${bdiDir(w.note || w.task?.title || verb)}>${esc(w.note || w.task?.title || verb)}</bdi>${stallBadge(w.stall)}</span>
     <span class="ox-stage">${pctCell(key, p, words)}<span class="ox-bars">${barCell(p, 'run')}<span class="sl" dir="auto"${w.credit ? ` title="${esc(words)}"` : stageTip(w, p.step || verb)}>${esc(p.step || verb)}</span></span></span>
     <span class="ox-who">${modelDot(w.model) || hostDot(w.host) || DASH}</span><span class="ox-end">${elapsedCell(w.startedAt, agentUsual(w, lastState?.timing, gates))}</span>
   </div>`;
@@ -4179,7 +4245,11 @@ const remRow = (row) => {
   const status = row.group === 'review' ? '' : tx('remaining.status')[row.status] || tx('tstatus')[row.status] || row.status;
   const reason = remReason(row);
   const icon = row.waitingOn && row.group !== 'owner' ? { name: 'hourglass', cls: 'k-agent' } : { name: REM_GROUP_ICON[row.group], cls: REM_GROUP_CLASS[row.group] };
-  return `<div class="row rem-r ${REM_GROUP_CLASS[row.group]}" role="listitem" data-item="${esc(row.id)}" tabindex="0" data-key="${esc('rem:' + row.id + ':' + row.group)}"><span class="rem-ic ${icon.cls}">${ico(icon.name)}</span><div class="rem-b"><div class="rem-1"><span class="num">${esc(row.id)}</span><span class="rem-t"${lineDir(row.title)}><bdi dir="${textDir(row.title)}">${esc(row.title)}</bdi></span></div><div class="rem-2">${status ? `<span>${esc(status)}</span>` : ''}${reason ? `${status ? '<span class="sep" aria-hidden="true"></span>' : ''}<span class="rem-why" title="${esc(reason)}">${esc(reason)}</span>` : ''}</div></div></div>`;
+  // the owner's group asks for an answer: its sign stays and the bug goes before the number; elsewhere the bug is the tile's sign
+  const tile = isBug(row.id) && row.group !== 'owner'
+    ? `<span class="rem-ic is-bug ${icon.cls}" role="img" aria-label="${esc(tx('bug.word'))}" title="${esc(tx('bug.word'))}">${ico('bug')}</span>`
+    : `<span class="rem-ic ${icon.cls}">${ico(icon.name)}</span>`;
+  return `<div class="row rem-r ${REM_GROUP_CLASS[row.group]}" role="listitem" data-item="${esc(row.id)}" tabindex="0" data-key="${esc('rem:' + row.id + ':' + row.group)}">${tile}<div class="rem-b"><div class="rem-1">${bugBefore(row.id, row.group === 'owner')}<span class="num">${esc(row.id)}</span><span class="rem-t"${lineDir(row.title)}><bdi dir="${textDir(row.title)}">${esc(row.title)}</bdi></span></div><div class="rem-2">${status ? `<span>${esc(status)}</span>` : ''}${reason ? `${status ? '<span class="sep" aria-hidden="true"></span>' : ''}<span class="rem-why" title="${esc(reason)}">${esc(reason)}</span>` : ''}</div></div></div>`;
 };
 const remGroups = (rows) => Object.keys(REM_GROUP_ICON).map((group) => {
   const inGroup = rows.filter((row) => row.group === group);
@@ -4852,8 +4922,9 @@ const renderCredit = () => {
   setSwitch('credit-switch', isOn);
   $('credit-switch').disabled = isCreditAsking || Boolean(credit.problem) || (!isOn && !hasKey);
   const why = credit.problem ? '' : waitWords();
-  $('credit-switch-sub').textContent = credit.problem ? tx('credit.broken') : why || (isOn ? tx('credit.switchSub') : !hasKey ? tx('credit.switchFirst') : !needsYes ? tx('credit.switchOff') : `${credit.stopped ? `${tx('credit.stoppedWhy', { why: tx('credit.stops')[credit.stopped] })} ` : ''}${tx('credit.switchYes')}`);
-  $('credit-switch-sub').classList.toggle('gm-warn', Boolean(credit.problem) || needsYes || (Boolean(why) && !credit.waiting));
+  const typedWhy = credit.typedError && !credit.waiting && !credit.problem ? tx('credit.notDone', { why: creditWhy(credit.typedError, 409) }) : '';
+  $('credit-switch-sub').textContent = credit.problem ? tx('credit.broken') : typedWhy || why || (isOn ? [tx('credit.switchSub'), credit.hostVersion && tx('credit.hostVersion', { v: credit.hostVersion })].filter(Boolean).join(' ') : !hasKey ? tx('credit.switchFirst') : !needsYes ? tx('credit.switchOff') : `${credit.stopped ? `${tx('credit.stoppedWhy', { why: tx('credit.stops')[credit.stopped] })} ` : ''}${tx('credit.switchYes')}`);
+  $('credit-switch-sub').classList.toggle('gm-warn', Boolean(credit.problem) || needsYes || Boolean(typedWhy) || (Boolean(why) && !credit.waiting));
   $('credit-keep-off').hidden = !needsYes;
   $('credit-keep-off').disabled = isCreditAsking;
   $('credit-no-claude').hidden = credit.claude !== false;

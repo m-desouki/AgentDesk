@@ -16,7 +16,7 @@
 //
 // All dollars are OUR ESTIMATE: tokens x list price (lib/prices.js).
 //   ceilingUsd  what one task may cost with its reviews and fixes. A run starts only when the cost so far and the run's own cap fit under it, so
-//               the last answer of the last run can pass it a little. The limit in all sets the whole reservation aside and is not passed
+//               the last answer of the last run can pass it a little. The limit of the key sets the whole reservation aside and is not passed
 //   mayAnswer   claude goes on with another model when a safety check flags a request (code.claude.com, model-config, "Automatic model
 //               fallback"). Such an answer can cost more than one of the model that was asked for, so the reservation counts on the dearest
 const { LIST_PRICES_PER_MTOK, baseModelId } = require('./prices');

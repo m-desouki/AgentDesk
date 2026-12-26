@@ -73,7 +73,8 @@ test('the service does not answer: one line says so and when it tries again, on 
     await run(click('#credit-add'));
     await eventually("!$('credit-switch').disabled", 'the saved key');
     await run(click('#credit-switch'));
-    await eventually("credit.service && credit.runs.some((one) => one.waits)", 'the pause');
+    // and nothing set aside, waited for: state() (lib/credit-service.js) reads the sum, awaits, and then gives the runs as they are by then, so one answer can say that it waits and still hold 1.38
+    await eventually("credit.service && credit.runs.some((one) => one.waits) && credit.reservedUsd === 0", 'the pause, with nothing set aside');
     const at = await run('clock24(credit.service.until)');
     await eventually(`${text('#credit-switch-sub')} === ${JSON.stringify(`${say('credit.waits').overloaded} ${say('credit.tryAt', { time: at })}`)}`, 'the line under the switch');
     assert.deepEqual([await run("$('credit-switch').getAttribute('aria-checked')"), await run('credit.reservedUsd'), await run(FITS)], ['true', 0, true]);
@@ -120,8 +121,8 @@ test('from the key to the result: one yes, and the task runs by itself', { skip:
   await run(click('#credit-switch'));
   await eventually(`credit.results === 1 && ${text('#credit-switch-sub')} === 'Tasks start by themselves up to the spending limit, with no question for each.'`, 'the result, and no word where simply no task fits');
   assert.equal(await run("document.querySelector('#gear-credit').textContent.includes('TASK-7')"), false, 'the finished tasks are on the page, not in the panel');
-  assert.match(tools.asked().at(-1), /up to \$50 in all until you raise it\? .*Haiku, Sonnet, Opus or Fable/);
-  assert.deepEqual([tools.calls('claude').length, await run(text('#credit-spent'))], [2, '\u2068$0.06\u2069 of \u2068$50\u2069 spent']);
+  assert.match(tools.asked().at(-1), /up to \$50 with this key until you raise it\? .*Haiku, Sonnet, Opus or Fable/);
+  assert.deepEqual([tools.calls('claude').length, await run(text('#credit-spent'))], [2, '\u2068$0.06\u2069 of \u2068$50\u2069 spent with this key']);
   for (const [width, height] of [[570, 600], [360, 500]]) { await size(width, height); assert.equal(await run(FITS), true, `${width}: the panel fits`); }
   await size(570, 900);
   const row = "document.querySelector('.ox-tr[data-item=\"TASK-7\"]')";
@@ -371,7 +372,7 @@ test('a running task names its stage in one word, and its mark is the model of t
 });
 
 test('the switch is on only while the yes holds: off and faded without a key, and another key leads to the question at once', { skip: SKIP, timeout: 120000 }, async (t) => {
-  const { run, eventually, tools } = await openCredit(t, { tasks: [] });
+  const { run, eventually, tools, size } = await openCredit(t, { tasks: [] });
   const sub = text('#credit-switch-sub'); const look = "[$('credit-switch').getAttribute('aria-checked'), $('credit-switch').disabled].join()";
   tools.plan({ typed: KEY, confirm: 'yes' });
   await run(click('#gear')); await run(click('#credit-open')); await run(type('50'));
@@ -392,7 +393,11 @@ test('the switch is on only while the yes holds: off and faded without a key, an
   tools.plan({ typed: KEY.replace('Fake', 'Next'), confirm: 'yes' });
   await run("isRefused = false; $('credit-add').click()");
   await eventually(`credit.isReady && ${look} === 'true,false'`, 'the yes in the same flow');
-  assert.deepEqual([tools.asked().length, /up to \$50 in all until/.test(tools.asked().at(-1))], [asked + 2, true]);
+  assert.deepEqual([tools.asked().length, /up to \$50 with this key until/.test(tools.asked().at(-1))], [asked + 2, true]);
+  // after an update the work goes on in the host of the version before it (lib/credit-client.js hostVersion)
+  await run("var plain = window.fetch; window.fetch = async (...all) => { const res = await plain(...all); return all[0] === '/api/credit' ? new Response(JSON.stringify({ ...await res.json(), hostVersion: '1.2.3' })) : res; }; readCredit()");
+  await eventually(`${sub}.endsWith(' The credit part runs version 1.2.3 until you turn it off and on.')`, 'the version');
+  for (const width of [360, 570]) { await size(width, 900); assert.equal(await run(FITS), true, `${width} px`); }
 });
 
 test('once the panel says why something was not done, the next click counts, however slow the server answers', { skip: SKIP, timeout: 120000 }, async (t) => {
@@ -470,6 +475,8 @@ test('how to make the key: closed at first, three steps with fixed links, gone o
     tools.plan({ typed: KEY, confirm: 'yes' }); await run(click('#credit-add')); await eventually('credit.key.saved', 'the key');
     assert.deepEqual([await run(shown('#credit-help')), await run(shown('#credit-only'))], [false, false]);
     await run(CUT_OFF_CREDIT_READS);
+    await run("credit = { ...credit, typedError: 'key-changed' }; renderCredit()");
+    assert.equal(await run(text('#credit-switch-sub')), say('credit.notDone').replace('{why}', say('credit.refusals')['key-changed']), 'why a typed key turned nothing on');
     await run("credit = { ...credit, key: { ...credit.key, refused: true, isOrgWide: true } }; renderCredit()");
     assert.deepEqual([await run(shown('#credit-help')), await run(text('#credit-key-sub'))], [true, say('credit.keyOrg')], 'another key is needed: the steps are there again');
   }

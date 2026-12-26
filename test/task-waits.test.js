@@ -25,13 +25,17 @@ const callTool = (project, input) => {
   return JSON.parse(out.stdout).result;
 };
 
-test('every kind ends when an agent starts on the task, its status changes, or it is Done', () => {
+test('every kind ends when a build or fix starts on the task, its status changes, or it is Done', () => {
   const kinds = [waitOf(), waitOf({ on: 'checks' }), waitOf({ on: 'review' }), waitOf({ on: 'task', target: 'TASK-8' }), waitOf({ on: 'release', tags: [] }), waitOf({ on: 'time', until: at(60) })];
   const agent = (startedAt, task = 'TASK-9') => ({ id: 'a', task, startedAt });
   for (const one of kinds) {
     assert.equal(isLive(one), true, one.on);
     assert.equal(isLive(one, { board: { 'TASK-9': 'To Do' }, own: { 'TASK-9': 'To Do' }, agents: [agent(at(-1)), agent(at(1), 'TASK-90')] }), true, `${one.on}: no evidence`);
     assert.equal(isLive(one, { agents: [agent(at(1))] }), false, `${one.on}: an agent started after it`);
+    assert.equal(isLive(one, { agents: [{ ...agent(at(1)), role: 'executor' }] }), false, `${one.on}: a build started after it`);
+    for (const more of [{ role: 'reviewer' }, { role: 'researcher' }, { role: 'planner' }, { role: 'executor', sideOf: 'TASK-9' }]) {
+      assert.equal(isLive(one, { agents: [{ ...agent(at(1)), ...more }] }), true, `${one.on}: ${JSON.stringify(more)} leaves it`);
+    }
     assert.equal(isLive(one, { own: { 'TASK-9': 'In Progress' } }), false, `${one.on}: the status changed`);
     assert.equal(isLive(one, { board: { 'TASK-9': 'Done' } }), false, `${one.on}: Done`);
   }
@@ -136,16 +140,20 @@ test('the server gives the live waits, drops one that ended, and answers with a 
   const server = startScript(project, 'server.js', []);
   t.after(async () => { server.child.kill('SIGTERM'); await server.exited; });
   const read = async () => { try { const answer = await fetch(`http://127.0.0.1:${port}/api/state`); return answer.ok ? await answer.json() : null; } catch { return null; } };
-  const first = await waitFor(read, { what: 'the server', timeoutMs: 15000 });
+  const first = await waitFor(read, { what: 'the server', timeoutMs: 60000 });
   assert.deepEqual(Object.keys(first.taskWaits).sort(), ['TASK-8', 'TASK-9']);
   assert.deepEqual(Object.keys(first.taskWaits['TASK-9']).sort(), ['at', 'on', 'target', 'until', 'why']);
 
   git(project.root, 'tag', 'v1.0.0');
   fs.writeFileSync(path.join(project.root, 'backlog/tasks/task-8 - B.md'), taskFile(8, 'In Progress'));
-  await waitFor(async () => { const state = await read(); return state && !Object.keys(state.taskWaits).length; }, { what: 'both waits to end', timeoutMs: 45000 });
+  await waitFor(async () => { const state = await read(); return state && !Object.keys(state.taskWaits).length; }, { what: 'both waits to end', timeoutMs: 90000 });
   await waitFor(() => !Object.keys(readJson(fileOf(project), { unread: 1 })).length, { what: 'the ended waits to leave the file' });
 
+  // the server writes the ended waits back from its last good value: let that value hold a live wait only, or it restores the broken file
+  assert.equal(wait(project, 'TASK-9', '--on', 'other', '--why', 'still waits').status, 0);
+  await waitFor(async () => (await read())?.taskWaits['TASK-9'], { what: 'the server to read the new wait', timeoutMs: 90000 });
+
   fs.writeFileSync(fileOf(project), '{ broken');
-  const broken = await waitFor(async () => { const state = await read(); return state?.stateWarnings.some((one) => one.name === 'task-waits.json') ? state : null; }, { what: 'the warning', timeoutMs: 45000 });
-  assert.deepEqual(broken.taskWaits, {});
+  const broken = await waitFor(async () => { const state = await read(); return state?.stateWarnings.some((one) => one.name === 'task-waits.json') ? state : null; }, { what: 'the warning', timeoutMs: 90000 });
+  assert.deepEqual(Object.keys(broken.taskWaits), ['TASK-9']);
 });

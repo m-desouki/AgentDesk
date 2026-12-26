@@ -243,6 +243,8 @@ const pageWith = (stored, language = 'ar') => {
     setHtml: (id, value) => { els[id].innerHTML = value; },
     lineDir: () => '',
     textDir: () => 'auto',
+    isBug: () => false,
+    bugBefore: () => '',
   };
   vm.runInNewContext(`${html.match(/\nconst waitingIds = [^\n]+/)[0]}\n${between('/* remaining:begin */', '/* remaining:end */')}`, ctx);
   return { els, saved, ctx, render: (r) => vm.runInNewContext('renderRemaining(r)', Object.assign(ctx, { r })) };

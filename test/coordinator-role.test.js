@@ -43,9 +43,9 @@ test('five role lines, in English, kept in one place', () => {
   assert.equal(ROLE_LINES.length, 5);
   for (const line of ROLE_LINES) assert.match(line, /^[\x20-\x7e]+$/, line);
   assert.match(ROLE_LINES[0], /coordinator.*hand work to agents.*keep the monitor true.*do not do the work/);
-  assert.match(ROLE_LINES[1], /edit, test, investigation, review, design or reading of results goes to an agent.*TASK id/);
+  assert.match(ROLE_LINES[1], /edit, test, investigation, review or design goes to an agent.*TASK id/);
   assert.match(ROLE_LINES[2], /Look before you state anything.*guess as a guess/);
-  assert.match(ROLE_LINES[3], /done only when its result has reached the owner/);
+  assert.match(ROLE_LINES[3], /Check every result yourself.*own view as coordinator.*done only when its result has reached the owner/);
   assert.match(ROLE_LINES[4], /card.*push.*public.*deletion.*typed words.*never a click/);
   const text = roleText();
   ROLE_LINES.forEach((line, at) => assert.ok(text.includes(`${at + 1}. ${line}`), line));

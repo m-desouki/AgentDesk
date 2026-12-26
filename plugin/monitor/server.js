@@ -8,6 +8,7 @@ const { execFile } = require('child_process');
 const crypto = require('crypto');
 const { pruneDetails, finishedCards, openCards, restoreDetails } = require('./lib/retention');
 const { wireState, acceptsGzip, createGzipCache } = require('./lib/state-wire');
+const { roleLineOf } = require('./lib/role-line');
 const vm = require('vm');
 const os = require('os');
 const { StringDecoder } = require('string_decoder');
@@ -35,8 +36,9 @@ const { creditRows } = require('./lib/credit-rows');
 const { isClosedStatus, decisionStatus, decisionFacts, decisionFile, decisionFiles, appliedClicks, isApplied, rememberApplied, rememberReopened, answeredStatus, answerArgs, isRefusedStatus, plainAnswerArgs } = require('./lib/decisions');
 const { archiveOldChecks, archiveDoneUserActions, compressOldLogs } = require('./lib/archive-state');
 const { timeOf } = require('./lib/backlog-time');
-const { loadConfigOrExit, mainCheckoutOf } = require('./lib/config');
+const { loadConfigOrExit, locateConfigFile, readSwitch, mainCheckoutOf } = require('./lib/config');
 const config = loadConfigOrExit('monitor server');
+const CONFIG_FILE = locateConfigFile().file; // located before the session's id is dropped, as loadConfigOrExit did
 delete process.env.CLAUDE_CODE_SESSION_ID; // `serve` run in a session: what this server starts belongs to its own project, wherever that session is bound later
 const { createNetProbe, fakeSnapshot } = require('./lib/net-ping');
 const i18n = require('./lib/i18n-safe');
@@ -70,7 +72,8 @@ const { isPutOnTip, undoneBy } = require('./lib/merge-proof');
 const { createRevertLookup } = require('./lib/revert-lookup');
 const { issuedCopy, loadIssued, pruneIssued, saveLedger } = require('./lib/issued-ledger');
 const { createClientClicks } = require('./lib/client-clicks');
-const { createCreditService } = require('./lib/credit-service');
+const { createCredit } = require('./lib/credit-client');
+const reader = require('./lib/reader-mode');
 const { removeLeftovers } = require('./lib/credit-leftovers');
 const { readProblems, aboutThisInstall } = require('./lib/problem-report');
 const { newerPluginVersion } = require('./lib/server-version');
@@ -128,7 +131,7 @@ const PAGE_COOKIES = [TOKEN_COOKIE_HEADER, `${PAGE_COOKIE}=${PAGE_SECRET}; Path=
 // created 0600 and chmod-ed again (a file left by an older server may be wider); a replay instance shares the live state folder
 // and must not replace the live server's token
 const writeTokenFile = () => {
-  if (REPLAY) return;
+  if (REPLAY || reader.isReader) return;
   try {
     fs.mkdirSync(STATE_DIR, { recursive: true });
     const temp = `${TOKEN_FILE}.${process.pid}.tmp`;
@@ -644,7 +647,7 @@ const BACKLOG_TIMEOUT_MS = 20 * 1000;
 const NEEDS_DECISION = 'needs-decision';
 const LATER = 'later';
 // A replay instance shows recorded state: it never writes to the backlog.
-const SETTLE_ENABLED = !process.env.MONITOR_STATE_DIR && !process.env.MONITOR_REPLAY;
+const SETTLE_ENABLED = !process.env.MONITOR_STATE_DIR && !process.env.MONITOR_REPLAY && !reader.isReader;
 const runBacklog = (args, isExpected = () => false) => new Promise((resolve) => {
   const failed = (why) => { if (!isExpected(why)) console.error(`backlog ${args.slice(0, 3).join(' ')} failed: ${String(why).trim().split('\n')[0]}`); resolve({ ok: false, why }); };
   // where no child process can be started (a sandbox) execFile throws at once
@@ -1394,7 +1397,7 @@ const readTasks = async (worktrees) => {
   }
   // a task that is still on the board is not listed here again; the two versions write dates differently, so times are compared, not text
   const archivedTasks = [...away].filter(([id]) => !tasks.has(id)).sort(([, a], [, b]) => stampOf(b) - stampOf(a))
-    .map(([id, row]) => ({ id, title: row.title || '', updated_date: row.updated_date || row.created_date || '' }));
+    .map(([id, row]) => ({ id, title: row.title || '', updated_date: row.updated_date || row.created_date || '', labels: row.labels || [] }));
   return { tasks, archivedTasks, ownStatus: new Map([...own].map(([id, row]) => [id, String(row.status || '')])) };
 };
 // The waits that still hold (lib/task-waits.js). A task that was put away counts as Done; a background job is no agent on its task.
@@ -1682,6 +1685,7 @@ const collectState = async () => {
     staleRequestHours: config.requests.staleAfterHours,
     notifications: config.notifications,
     work: { ...workSettings(), running: countAgents(workers) },
+    roleLine: roleLineOf({ ...config, roleLine: roleLineSwitch(), stateDir: STATE_DIR }),
     workers,
     timing: readTiming(agents),
     pipeline,
@@ -1791,12 +1795,13 @@ const kick = () => { clearTimeout(watchTimer); watchTimer = setTimeout(() => { r
 // fs.watch wrapper (lib/watch-tree.js for the recursive ones: Linux needs a watch per folder), one live watcher per key,
 // closed and re-armed on error (never leaks handles); ensureWatchers() re-arms missing ones (e.g. a dir created later).
 const gitDir = () => gitFolderOf(PROJECT, mainCheckoutOf); // asked each time: `git init` may come after the start
-const STATE_RE = /(^|[\\/])(agents|checks|deploy|details|user-actions|usage|owner-seen|task-waits)\.json$|(requests|feed)\.jsonl$/;
+const STATE_RE = /(^|[\\/])(agents|checks|deploy|details|user-actions|usage|owner-seen|task-waits|role-line)\.json$|(requests|feed)\.jsonl$/;
 const BACKLOG_RE = /\.md$/;
 const GIT_ROOT_RE = /^(HEAD|packed-refs)$/;
 const GIT_WT_RE = /(^|[\\/])HEAD$/;
 const WATCH_SPECS = [
   { key: 'state', dir: STATE_DIR, recursive: false, re: STATE_RE }, // the state files sit directly in the folder; logs/ and reports/ below it are not watched
+  { key: 'config', dir: path.dirname(CONFIG_FILE), recursive: false, re: new RegExp(`^${path.basename(CONFIG_FILE).replace(/\./g, '\\.')}$`) },
   { key: 'backlog', dir: BACKLOG_DIR, recursive: true, re: BACKLOG_RE },
   { key: 'git-root', dir: gitDir, recursive: false, re: GIT_ROOT_RE }, // dir, not file: git replaces HEAD/packed-refs via rename
   { key: 'git-heads', dir: () => path.join(gitDir(), 'refs', 'heads'), recursive: true, re: /./ },
@@ -1823,11 +1828,20 @@ const armWatcher = (spec) => {
 };
 const ensureWatchers = () => WATCH_SPECS.forEach(armWatcher);
 const stopAll = () => { watchers.forEach((_w, k) => closeWatcher(k)); rearmTimers.forEach((t) => clearTimeout(t)); };
-const freshState = async () => { if (!snapshot) await rebuild(); currentJson(); return snapshot ? snapshot.state : collectState(); };
+// Nothing tells a reader of a change (it has no watchers), so it looks again when what it knows is a few seconds old.
+const READER_AGE_MS = 3000;
+const readAgain = async () => { await refreshMachine(); await rebuild(); };
+const freshState = async () => { if (reader.isReader && !(snapshot && Date.now() - snapshot.at < READER_AGE_MS)) await readAgain(); if (!snapshot) await rebuild(); currentJson(); return snapshot ? snapshot.state : collectState(); };
 // A replay or test-state instance shows recorded state: it computes but never writes outside it.
-const WRITES_ENABLED = !process.env.MONITOR_STATE_DIR && !process.env.MONITOR_REPLAY;
+const WRITES_ENABLED = !process.env.MONITOR_STATE_DIR && !process.env.MONITOR_REPLAY && !reader.isReader;
 // What the owner set on the page for starting work. A file that cannot be used is logged once, and the defaults hold.
 let settingsProblem = '';
+// "roleLine" is read as the file says it now; a file that cannot be read just then leaves the last answer.
+let roleLineSwitched = config.roleLine;
+const roleLineSwitch = () => {
+  try { roleLineSwitched = readSwitch(CONFIG_FILE, 'roleLine'); } catch { /* half written: the next look reads it */ }
+  return roleLineSwitched;
+};
 const workSettings = () => {
   const { problem = '', ...settings } = readWorkSettings(config.root);
   if (problem && problem !== settingsProblem) console.error(`the page's settings cannot be used (${problem}); the defaults hold`);
@@ -2291,7 +2305,8 @@ const tellCreditChange = (change) => {
   persistIssued();
   addRequest(REQUESTS_FILE, request, { staleAfterHours: config.requests.staleAfterHours });
 };
-const credit = createCreditService({
+const credit = (reader.makeCredit || createCredit)({
+  version: ABOUT.version,
   name: config.name, root: config.root, repo: config.repo, worktreesDir: config.worktreesDir, base: config.mainBranch, language: config.language, isReadOnly: !WRITES_ENABLED,
   stateDir: STATE_DIR, work: workSettings, readTask: (id) => readItemDetails(id), findTasks: (left) => scheduler.creditTasks(left),
   readWorkers: async () => { const { workers, archivedWorkers } = await freshState(); return [...workers, ...archivedWorkers, ...recentlyArchived()]; },
@@ -2301,10 +2316,12 @@ const credit = createCreditService({
   post: (line) => postFeedEntry({ id: crypto.randomBytes(6).toString('hex'), at: new Date().toISOString(), ...line }),
   onChange: tellCreditChange,
 });
-process.on('exit', () => credit.close());
+if (!reader.isReader) process.on('exit', () => credit.close());
 const handleCredit = (req, res, name) => {
   if (!name && req.method === 'GET') return credit.state().then((state) => sendJson(res, 200, state)).catch((e) => { console.error('credit: the state could not be read', (e && e.code) || 'error'); if (!res.headersSent) sendJson(res, 500, { error: 'internal error' }); });
   if (req.method !== 'POST') return sendJson(res, 405, { error: 'POST only' });
+  // from control.js, with the token of local tools: it permits nothing by itself (credit-host.js THE DOOR)
+  if (name === 'restart') return withJsonBody(req, res, async () => sendJson(res, 200, await credit.announce()));
   const proofs = { hasCookie: isSecret(cookieOf(req, PAGE_COOKIE), PAGE_SECRET) };
   return withJsonBody(req, res, async (body) => { const [code, answer] = await credit.handle(name, body, proofs); sendJson(res, code, answer); });
 };
@@ -2408,8 +2425,7 @@ const runAction = async (action, clientId) => {
   return [200, request];
 };
 
-ensureDetailsFile();
-ensureDeployFile();
+if (!reader.isReader) { ensureDetailsFile(); ensureDeployFile(); }
 
 // Which request ids this server stands behind: the ones it wrote itself since it started, plus the ones already in the file
 // when it started. The button watcher asks (/api/requests/issued) before it shows a click to the coordinator: a line that some
@@ -2421,9 +2437,9 @@ ensureDeployFile();
 // was down is not adopted. The first start without a ledger adopts the file as before.
 const issuedStart = loadIssued(STATE_DIR, readJsonl(REQUESTS_FILE, (r) => (r && typeof r === 'object' && typeof r.id === 'string' ? r : null)), { isUnread: brokenJson.has(REQUESTS_FILE) });
 const issuedRequests = issuedStart.issued;
-if (issuedStart.unvouched.length) console.error(`${new Date().toISOString()} ${issuedStart.unvouched.length} request line(s) in requests.jsonl were not written by this server (not in its ledger): the watcher shows them as UNVERIFIED (${issuedStart.unvouched.slice(0, 5).join(', ')})`);
+if (issuedStart.unvouched.length && !reader.isReader) console.error(`${new Date().toISOString()} ${issuedStart.unvouched.length} request line(s) in requests.jsonl were not written by this server (not in its ledger): the watcher shows them as UNVERIFIED (${issuedStart.unvouched.slice(0, 5).join(', ')})`);
 const persistIssued = () => { try { saveLedger(STATE_DIR, issuedRequests); } catch (e) { console.error('could not save the issued-requests ledger', e && e.message); } };
-if (!brokenJson.has(REQUESTS_FILE)) persistIssued();
+if (!brokenJson.has(REQUESTS_FILE) && !reader.isReader) persistIssued();
 const handleIssued = (res, query) => {
   const ids = (new URLSearchParams(query).get('ids') || '').split(',').filter((id) => /^[0-9a-f]{8,32}$/.test(id)).slice(0, 200);
   const known = ids.filter((id) => issuedRequests.has(id));
@@ -2619,11 +2635,12 @@ const route = (req, res) => {
   return sendMainPage(res, PAGE_CSP); // MONITOR_INDEX: preview another page file on a test port
 };
 
-http.createServer((req, res) => {
+const serve = () => http.createServer((req, res) => {
   try { Promise.resolve(route(req, res)).catch((e) => { console.error('request failed', e && e.message); if (!res.headersSent) sendJson(res, 500, { error: 'internal error' }); }); }
   catch (e) { console.error('request failed', e && e.message); if (!res.headersSent) sendJson(res, 500, { error: 'internal error' }); }
 }).listen(PORT, '127.0.0.1', () => {
   console.log(`monitor for ${named(config.name, 80)} on http://127.0.0.1:${PORT} (state: ${shownPath(STATE_DIR)})`);
+  credit.begin();
   refreshMachine().then(() => rebuild()).then(scheduleSafety).then(sweepCopies).then(sweepWorktrees);
   setInterval(refreshMachine, MACHINE_REFRESH_MS).unref?.();
   ensureWatchers();
@@ -2641,12 +2658,16 @@ http.createServer((req, res) => {
   if (WRITES_ENABLED && !process.env.AGENTDESK_KEEP_TEMP) setTimeout(() => removeLeftovers().then((n) => n && console.log(`removed ${n} old folders of credit runs from the temp folder`)), 2000).unref?.();
   if (netProbe && !netFake) netProbe.start();
 });
-const shutdown = () => { stopAll(); netProbe && netProbe.stop(); scheduler.stop(); process.exit(0); };
-process.on('SIGTERM', shutdown);
-process.on('SIGINT', shutdown);
-process.on('unhandledRejection', (e) => console.error('unhandled', e && e.message));
-// Nothing restarts this server: at least leave a dated line saying why it ended (the SessionStart hook tells the coordinator it is down).
-process.on('uncaughtException', (e) => {
-  console.error(`${new Date().toISOString()} monitor server stopped by an uncaught error: ${(e && e.stack) || e}`);
-  process.exit(e && e.code === 'EADDRINUSE' && e.syscall === 'listen' ? 3 : 1); // 3: another program holds the port
-});
+const ownProcess = () => {
+  const shutdown = () => { stopAll(); netProbe && netProbe.stop(); scheduler.stop(); process.exit(0); };
+  process.on('SIGTERM', shutdown);
+  process.on('SIGINT', shutdown);
+  process.on('unhandledRejection', (e) => console.error('unhandled', e && e.message));
+  // Nothing restarts this server: at least leave a dated line saying why it ended (the SessionStart hook tells the coordinator it is down).
+  process.on('uncaughtException', (e) => {
+    console.error(`${new Date().toISOString()} monitor server stopped by an uncaught error: ${(e && e.stack) || e}`);
+    process.exit(e && e.code === 'EADDRINUSE' && e.syscall === 'listen' ? 3 : 1); // 3: another program holds the port
+  });
+};
+// The credit host only reads with this file (lib/reader-mode.js); what it needs it got from makeCredit above.
+if (!reader.isReader) { serve(); ownProcess(); }

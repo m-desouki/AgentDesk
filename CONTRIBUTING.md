@@ -41,7 +41,7 @@ The folder must be new. Then run the command after `start it:` and open the addr
 
 ## Tests
 
-`npm test` runs everything in `test/` with Node's own test runner. Add a test with every behaviour change; a bug fix comes with a test that fails without it. Tests use throwaway projects in the temp folder (`test/helpers.js`) and never a real one. Make a temp folder with `tmpDir` from there: it is removed when the test process ends. `AGENTDESK_KEEP_TEST_FOLDERS=1 npm test` keeps them, to look into a failure. On Windows, which is not supported yet, the files in `test/windows-skips.json` are skipped by name; a new test file runs there unless you list it with a reason.
+`npm test` runs everything in `test/` with Node's own test runner. Add a test with every behaviour change; a bug fix comes with a test that fails without it. Tests use throwaway projects in the temp folder (`test/helpers.js`) and never a real one. Make a temp folder with `tmpDir` from there: it is removed when the test process ends. `AGENTDESK_KEEP_TEST_FOLDERS=1 npm test` keeps them, to look into a failure. Only one `npm test` runs at a time on a computer: a second one says who holds the lock and waits; a run of named files (`node --test`) does not ([reference](docs/REFERENCE.md)). A time limit around the command (`timeout 600 npm test`) counts that wait, so leave room for another whole run, also in what you tell an agent to run. On Windows, which is not supported yet, the files in `test/windows-skips.json` are skipped by name; a new test file runs there unless you list it with a reason.
 
 ## Pull requests
 
@@ -75,6 +75,7 @@ On a scratch project (a new folder, a free port, a Backlog.md backlog), with the
    With the monitor of a real project running, run `node <AgentDesk folder>/scripts/page-truth.js` in that project's folder: it changes nothing and lists where the page contradicts git or the backlog (exit 1; 2 when it could not look).
 
 2. Update the version in `package.json`, `plugin/.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json` (the MCP server reads it from `plugin.json`), and add the section to `CHANGELOG.md`.
+   Does the release mend a security fault in a file that `test/credit-host-files.json` lists? Then set `OLDEST_ACCEPTED` in `plugin/monitor/lib/credit-host-file.js` to its version. A credit host goes on with its old code after an update, and only this ends the older ones.
 3. `npm test`, `claude plugin validate plugin --profile directory --strict`.
 4. If the public repository is published from a clean copy, run `scripts/export-clean.sh` and check its output.
 5. After the push to `main`, wait until the tests pass on GitHub for that commit. They run after the push, so a failure is fixed in a new version, and the failed one is not released.

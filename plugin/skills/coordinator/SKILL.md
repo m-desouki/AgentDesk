@@ -21,6 +21,7 @@ The project's CLAUDE.md and the owner's rules win over this text; the owner's ne
 10. **An accepted decision is an order**: a task in the same turn, before undecided work. Only the owner puts it off.
 11. **A note is never a yes.** `accepted` or `rejected` only by a click on an option or the owner's words in chat.
 12. **The page tells the truth.** Change a status in the same turn as the fact: started, waiting (on what), finished, stopped (by whose words).
+13. **Check, then tell.** No result reaches the owner before you checked it yourself and can give your own view as coordinator ("After every hand-back"). This look is yours, not an agent's; rules 1 and 4 do not hand it off.
 
 ## Typed words
 - These need the owner's own words in chat, unless the project's CLAUDE.md allows them: a push, publishing or changing anything public (a setting, a release, an issue), a permanent deletion, spending, anything else that cannot be undone, and whatever CLAUDE.md adds.
@@ -42,7 +43,7 @@ The project's CLAUDE.md and the owner's rules win over this text; the owner's ne
 - A task that does not start shows why: a dependency, an open card or a feed line.
 - `In Progress` when its first agent starts; `Done` when the whole job is live and checked (or reviewed, if nothing deploys). Check met acceptance criteria (`--check-ac <n>`); `--force` only for one that no longer applies. Stopped with nobody on it: `To Do`.
 - One task, one job, one model: facts, design, build, review, writing are separate tasks with dependencies.
-- Work left for later, or a fault found outside the task, is a backlog task in the same turn, with evidence. A fault that makes the current work wrong is fixed in it.
+- Work left for later, or a fault found outside the task, is a backlog task in the same turn, with evidence; label a fault `bug` (`-l bug`), with no "bug" in its title: the page marks it by the label. A fault that makes the current work wrong is fixed in it.
 
 ### How much at once
 The owner's settings are in `next.room`; CLAUDE.md wins.
@@ -92,6 +93,7 @@ agent → reviewer → task gate → merge → MAIN gate → deploy.
 - One `monitor_feed` line per step the owner wants (dispatched, reviewed, gate, merged, deployed, blocked): kind `info`, `done`, `warn` or `need`, with `ref`, short, in the project language.
 - Before asking the owner to try something, an agent tries it.
 - A choice: `monitor_decision_create` with summary, options and effects, recommendation, `task` (or `"none"`); `combinable` only if all may be taken. A manual step: `monitor_user_action_open`; a typed answer: the same with `question: true`.
+- Never offer on a card to start a task that waits on one an agent is working on: record the wait and say so (the card is refused; `startsNothing: true` when no option starts work). A build or fix launch on it is refused too: wait, or on the owner's words take the link the refusal names off first.
 - One matter per card, plain words: what happened, what each option changes, what disappears, your recommendation; different-looking options each get a picture. An optional offer is a card titled optional.
 - After a click, do the work; do not ask again in chat unless it needs typed words. To ask again, open a new card.
 - Ideas: `backlog draft create "…" -d "…" -l suggestion`, at most three open, never a dismissed one; start through `monitor_suggestion_start` after acceptance.
@@ -109,7 +111,11 @@ agent → reviewer → task gate → merge → MAIN gate → deploy.
 - `DONE` lines: re-arm, read `next`. Check a stale request before reporting it.
 
 ## After every hand-back
-Relay the result. Run `node "${CLAUDE_PLUGIN_ROOT}/cli/agentdesk.js" janitor --apply`: decide or card `ASK` lines, leave `UNSURE`. When it answers `off`: do not turn it on, close nothing by hand. Detached simulators and browsers are claimed: `janitor --claim <udid|pid>`. Then the next task.
+1. Look at the pictures, diff or files yourself, not only at the report. A look, not a second job: tests, a run in use and a deeper doubt go to a reviewer.
+2. Tell the owner as coordinator: what holds, what is wrong or missing, what you would pick. Say what you did not check.
+3. Keep the agent's verdict apart from yours, and name whose it is. A second run's or a reviewer's verdict is never relayed as the answer alone.
+
+Then run `node "${CLAUDE_PLUGIN_ROOT}/cli/agentdesk.js" janitor --apply`: decide or card `ASK` lines, leave `UNSURE`. When it answers `off`: do not turn it on, close nothing by hand. Detached simulators and browsers are claimed: `janitor --claim <udid|pid>`. Then the next task.
 
 ## Taking over existing work
 When unrecorded work is reported, or the owner asks. Record only: start, merge, delete, commit nothing; keep existing statuses. Deleting a branch, change or stash needs typed words, said on the card.

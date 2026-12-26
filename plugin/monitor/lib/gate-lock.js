@@ -51,12 +51,15 @@ const dirLockName = (target) => {
 // Take the lock, waiting up to waitMs for a live holder. Returns { ok: true, file, waitedMs } or { ok: false, holder, waitedMs }.
 // onWait(holder) is called the first time a live holder is seen, and again each time the holder changes (another pid or task took
 // the lock while we waited), so a waiter can say who it is waiting for now.
-const acquire = (name, { dir = defaultLocksDir(), info = {}, waitMs = 0, pollMs = 1000, onWait = () => {}, pid = process.pid, probes = undefined } = {}) => {
+// notCounted(holder, ms) is asked how much of the last ms, spent behind this holder, is not part of waitMs.
+const acquire = (name, { dir = defaultLocksDir(), info = {}, waitMs = 0, pollMs = 1000, onWait = () => {}, notCounted = () => 0, pid = process.pid, probes = undefined } = {}) => {
   const file = lockFile(name, dir);
   fs.mkdirSync(dir, { recursive: true });
   const body = `${JSON.stringify({ pid, space: pidSpace(), procStart: (probes?.startOf || procStart)(pid), at: new Date().toISOString(), ...info })}\n`;
   const started = Date.now();
   let toldFor = '';
+  let limitMs = waitMs;
+  let looked = started;
   for (;;) {
     if (tryCreate(file, body)) return { ok: true, file, waitedMs: Date.now() - started };
     const state = readHolder(file);
@@ -64,8 +67,10 @@ const acquire = (name, { dir = defaultLocksDir(), info = {}, waitMs = 0, pollMs 
     if (isStale(state, probes)) { breakStale(file, probes); sleep(20); continue; }
     const holderKey = state.holder ? `${state.holder.pid}:${state.holder.procStart || ''}:${state.holder.task || ''}:${state.holder.at || ''}` : '';
     if (holderKey && holderKey !== toldFor) { toldFor = holderKey; onWait(state.holder); }
-    if (Date.now() - started >= waitMs) return { ok: false, holder: state.holder || null, waitedMs: Date.now() - started };
-    sleep(Math.min(pollMs, Math.max(20, waitMs - (Date.now() - started))));
+    if (state.holder) limitMs += notCounted(state.holder, Date.now() - looked);
+    looked = Date.now();
+    if (Date.now() - started >= limitMs) return { ok: false, holder: state.holder || null, waitedMs: Date.now() - started };
+    sleep(Math.min(pollMs, Math.max(20, limitMs - (Date.now() - started))));
   }
 };
 
