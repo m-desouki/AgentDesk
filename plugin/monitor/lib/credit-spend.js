@@ -29,7 +29,7 @@
 //                            allUsd: everything ever spent here, with every key, to be shown. monthUsd: this month's part of allUsd, to be
 //                            shown, never to decide. tasksLeft: how many
 //                            tasks leftUsd is about enough for, from the average of the known costs; null with fewer than MIN_COSTS
-//   changeCredit(root, { enabled, capUsd, source, ofTen, atOnce, stopped }, env)   applies any of them together and returns readCredit(). stopped: why nothing
+//   changeCredit(root, { enabled, capUsd, source, ofTen, atOnce, stopped, yesAt }, env)   applies any of them together and returns readCredit(). stopped: why nothing
 //                            starts although it is on ('' = nothing holds it); clearing it also forgets the failures counted so far
 //   reserve(root, { id, task, model, reserveUsd, agreedUsd, key, capUsd, ceilingUsd, kind, round, of, taskUsd }, env)   takes the most that a run can cost out of what is left, BEFORE it starts,
 //                            and marks the task as tried: each task runs once by itself. agreedUsd: the limit the owner said yes to; a
@@ -201,6 +201,7 @@ const load = (root, env) => {
   const isGood = value.project === realPath(root) && typeof value.enabled === 'boolean' && isLimit(value.capUsd) && SOURCES.includes(value.source) && SHARES.includes(value.ofTen)
     && STOP_REASONS.includes(value.stopped) && Number.isInteger(value.failures) && value.failures >= 0 && Number.isInteger(value.empties) && value.empties >= 0 && Array.isArray(value.tried) && value.tried.every((task) => typeof task === 'string')
     && Array.isArray(value.runs) && value.runs.every(isRun) && value.months && typeof value.months === 'object' && Object.values(value.months).every(isAmount) && isAmount(value.older) && isKeySums(value.keys)
+    && (value.yesAt === undefined || typeof value.yesAt === 'string')
     && (value.costs === undefined || (value.costs && Number.isInteger(value.costs.runs) && value.costs.runs >= 0 && isAmount(value.costs.usd)));
   if (!isGood) throw new SpendError('unusable', 'it holds something else than this record');
   // One that cannot be used is the careful 1, and stays noted as such until the owner chooses again: null in the file.
@@ -227,7 +228,7 @@ const store = (root, env, record, now, key = keyNow(root, env)) => {
   const isKept = ([key], index) => index < KEPT_MONTHS || key === month;
   const kept = Object.fromEntries(newestFirst.filter(isKept));
   const older = cents(newestFirst.filter((entry, index) => !isKept(entry, index)).reduce((sum, [, usd]) => sum + usd, record.older));
-  const text = writeOwn(creditFile(root, env), { project: realPath(root), enabled: record.enabled, capUsd: record.capUsd, source: record.source, ofTen: record.ofTen, atOnce: record.isAtOnceBroken ? null : record.atOnce, stopped: record.stopped, failures: record.failures, empties: record.empties, tried: record.tried.slice(-KEPT_TRIED), runs: runs.filter((run, index) => !isOld(run, index)), months: kept, older, keys: keptKeys, costs: record.costs, since: record.since || firstOf({ runs, months: kept }) });
+  const text = writeOwn(creditFile(root, env), { project: realPath(root), enabled: record.enabled, capUsd: record.capUsd, source: record.source, ofTen: record.ofTen, atOnce: record.isAtOnceBroken ? null : record.atOnce, stopped: record.stopped, failures: record.failures, empties: record.empties, ...(record.yesAt && { yesAt: record.yesAt }), tried: record.tried.slice(-KEPT_TRIED), runs: runs.filter((run, index) => !isOld(run, index)), months: kept, older, keys: keptKeys, costs: record.costs, since: record.since || firstOf({ runs, months: kept }) });
   if (own?.file === creditFile(root, env)) markOwn(text);
 };
 const sumsOf = (record, now, key) => {
@@ -270,12 +271,12 @@ const keepOwn = (root, onForeign, env = process.env) => {
 const readCredit = (root, env = process.env, now = Date.now()) => {
   try {
     const record = load(root, env);
-    return { enabled: record.enabled, capUsd: record.capUsd, source: record.source, ofTen: record.ofTen, atOnce: record.atOnce, isAtOnceBroken: Boolean(record.isAtOnceBroken), stopped: record.stopped, tried: record.tried, ...sumsOf(record, now, keyNow(root, env)), runs: record.runs };
+    return { enabled: record.enabled, capUsd: record.capUsd, source: record.source, ofTen: record.ofTen, atOnce: record.atOnce, isAtOnceBroken: Boolean(record.isAtOnceBroken), stopped: record.stopped, yesAt: record.yesAt || '', tried: record.tried, ...sumsOf(record, now, keyNow(root, env)), runs: record.runs };
   } catch (e) { return { ...DEFAULTS, tried: [], month: monthOf(now), monthUsd: null, spentUsd: null, allUsd: null, reservedUsd: null, leftUsd: 0, tasksLeft: null, since: '', runs: [], problem: e.message }; }
 };
 
 const changeCredit = (root, setting, env = process.env, now = Date.now()) => {
-  const ALLOWED = { enabled: (value) => typeof value === 'boolean', capUsd: isLimit, source: (value) => SOURCES.includes(value), ofTen: (value) => SHARES.includes(value), atOnce: isAtOnce, stopped: (value) => STOP_REASONS.includes(value) };
+  const ALLOWED = { enabled: (value) => typeof value === 'boolean', capUsd: isLimit, source: (value) => SOURCES.includes(value), ofTen: (value) => SHARES.includes(value), atOnce: isAtOnce, stopped: (value) => STOP_REASONS.includes(value), yesAt: (value) => typeof value === 'string' };
   const names = Object.keys(setting);
   if (!names.length || !names.every((name) => Object.hasOwn(ALLOWED, name) && ALLOWED[name](setting[name]))) throw new TypeError('not a setting of the credit');
   const isFresh = setting.stopped === '';

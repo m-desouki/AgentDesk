@@ -1495,3 +1495,37 @@ test('no tool and no command starts a run or says yes; credit-key takes no key a
   assert.deepEqual([piped.status, /in a terminal of your own/.test(piped.stdout)], [2, true]);
   assert.match(runScript(project, 'credit-key.js', ['status']).stdout, /^No key is saved/);
 });
+
+test('a yes that a stop of the monitor took is told (lostAt), until the owner does something about it', async (t) => {
+  const first = await newOn(t, { tasks: [] });
+  assert.equal((await first.service.state()).lostAt, '', 'nothing is lost while the yes holds');
+  const again = () => newService(t, { tasks: [], project: first.project, env: first.env, keyOf: () => first.consoleKey });
+  first.service.close(); // the monitor stops, and with it the yes
+  const second = again();
+  const lost = await second.service.state();
+  assert.deepEqual([lost.enabled, lost.isReady, lost.stopped], [true, false, '']);
+  assert.ok(Date.parse(lost.lostAt), 'the stop is told, with the yes it took');
+  second.service.close();
+  let next = again();
+  assert.equal((await next.service.state()).lostAt, lost.lostAt, 'also after the next start, as the same one');
+  for (const [name, body] of [['setting', { enabled: false }], ['stop', {}], ['key', { do: 'delete' }]]) {
+    await first.consoleKey.save(KEY);
+    assert.equal((await next.call('setting', { enabled: true })).code, 200, name);
+    next.service.close();
+    next = again();
+    assert.ok((await next.service.state()).lostAt, name);
+    assert.equal((await next.call(name, body)).code, 200, name);
+    assert.equal((await next.service.state()).lostAt, '', name);
+  }
+});
+
+test('turned off or stopped by the owner, or never turned on: no stop of the monitor is told', async (t) => {
+  assert.equal((await newService(t, { tasks: [] }).service.state()).lostAt, '');
+  for (const [name, body] of [['setting', { enabled: false }], ['stop', {}]]) {
+    const first = await newOn(t, { tasks: [] });
+    await first.call(name, body);
+    first.service.close();
+    const next = newService(t, { tasks: [], project: first.project, env: first.env, keyOf: () => first.consoleKey });
+    assert.equal((await next.service.state()).lostAt, '', name);
+  }
+});

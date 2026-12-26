@@ -217,3 +217,27 @@ test('in the browser: × is a button of its own, and what it hid stays hidden af
   await load();
   assert.deepEqual(await run(lines), []);
 });
+
+test('a yes on Console credit that a stop took: one amber line that × hides for good', () => {
+  const at = '2026-12-26T10:00:00.000Z';
+  const [alert] = computeAlerts({ rows: [], now: NOW, creditLostAt: at });
+  assert.deepEqual([alert.level, alert.kind, alert.go], ['warn', 'creditLost', 'credit']);
+  assert.deepEqual(said([], { creditLostAt: at, hidden: Array.from(alert.marks) }), []);
+  assert.equal(said([], { creditLostAt: '2026-12-26T12:00:00.000Z', hidden: Array.from(alert.marks) }).length, 1, 'the next stop is told again');
+  assert.deepEqual(said([], { creditLostAt: '' }), []);
+});
+
+test('in the browser: the lost yes is said in both languages, another tab follows ×, and the owner\'s own stop is not amber', { skip: SKIP, timeout: 120000 }, async (t) => {
+  for (const language of ['ar', 'en']) {
+    const { project, env, run, load, eventually } = await openPage(t, { language });
+    const at = '2026-12-26T10:00:00.000Z';
+    spend.changeCredit(project.root, { enabled: true, yesAt: at }, env);
+    await load();
+    await eventually(`${lines}.some((line) => line.includes(${JSON.stringify(i18n.translate(language, 'alert.creditLost'))}))`, 'the alert');
+    assert.equal(await run("document.querySelectorAll('#alerts .al.warn button.al-x').length"), 1);
+    // the × of another tab: it writes the store, and this tab hears of it
+    await run(`(() => { store.set(HIDDEN_ALERTS_KEY, JSON.stringify(['creditLost:${at}'])); dispatchEvent(new StorageEvent('storage', { key: HIDDEN_ALERTS_KEY })); })()`);
+    assert.deepEqual(await run(lines), []);
+    assert.deepEqual(await run("[{ outcome: 'owner' }, { outcome: 'owner', endedBy: 'bad-key' }, { outcome: 'cap' }].map((one) => runWords({ phase: 'ended', basis: 'reported', spentUsd: 1, ...one })[0])"), ['', 'warn', 'warn']);
+  }
+});

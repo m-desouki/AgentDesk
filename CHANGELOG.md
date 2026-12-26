@@ -4,6 +4,7 @@ All notable changes. Versions follow [semantic versioning](https://semver.org): 
 
 ## Unreleased
 
+- **The page says so when a stop took your yes for work on Console credit.** After the monitor was stopped, or the computer restarted, one line on the main view says that the work is off and how to turn it on again; × hides it. There is none when you turned it off or never turned it on. A hidden alert now disappears in your other open tabs too, and a run that you stopped yourself is no longer amber in the panel.
 - **A gate that the computer slept through is no longer a code failure.** A closed lid on battery sleeps a Mac whatever `caffeinate` says. A gate that does not pass after such a sleep now ends as "interrupted: the Mac slept" (exit 5, `GATE-DONE interrupted`, a neutral row on the page, a feed line). On battery the gate log warns at the start.
 - **An optional cap on open tasks.** With `taskCap.open` set, `agentdesk task new "title" -d "…"` creates a backlog task only while fewer tasks than that are open, and a hook refuses a direct `backlog task create` from the coordinator session and from agents. There is no cap by default. `taskCap.running` is stored, not enforced. `agentdesk status` and the page show the last commit that passed the full gate and the number of open tasks.
 - The coordinator skill now says that a task is one deliverable, with build, review, fixes, gate and merge as steps in it, instead of separate tasks for each. Small findings outside the work go into one leftovers task per area.
