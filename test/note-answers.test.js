@@ -330,9 +330,15 @@ test('in a browser: the waiting line, the new answer first with a dot, the full 
   await run("(() => { const real = window.fetch; window.fetch = (url, o) => (String(url).includes('/api/action') ? Promise.reject(new Error('down')) : real(url, o)); window.restoreFetch = () => { window.fetch = real; }; })()");
   await run("document.querySelector('#drawer-qa [data-read-answer]').click()");
   await eventually("!!document.getElementById('toast') && !!document.querySelector('#drawer-qa .qa.new')", 'the mark to come back');
-  await run('restoreFetch(); closeDrawer()');
+  const listOpen = "!document.getElementById('inbox-sec').hidden";
+  await run("closeDrawer(); setDock('inbox'); document.getElementById('toast').remove()");
+  await run(`${row(2)}.querySelector('[data-read-answer]').click()`);
+  await eventually(`!!document.getElementById('toast') && !!${row(2)}.querySelector('.qa.new')`, 'the mark to come back in the list');
+  assert.equal(await run(listOpen), true, 'a failed "Read" leaves the list open');
+  await run('restoreFetch()');
   await run(`${row(2)}.querySelector('[data-read-answer]').click()`);
   assert.deepEqual(await run(`[!!${row(2)}.querySelector('.qa.new'), ${dot}, ${row(2)}.querySelector('.qa-t').classList.contains('cut')]`), [false, false, true], 'at once, and short again');
+  await eventually(`!(${listOpen})`, '"Read" to close the list');
   assert.equal(await run(order), orderBefore, 'the card is back in its place');
   const options = `[...${row(2)}.querySelectorAll('.act[data-type="decide"]')].map((b) => b.textContent + (b.disabled ? ' (off)' : ''))`;
   assert.deepEqual(await run(options), ['Approve', 'Reject'], 'an open card keeps its options after "Read"');
@@ -358,9 +364,10 @@ test('in a browser: the waiting line, the new answer first with a dot, the full 
   assert.deepEqual(await run("[document.querySelector('#drawer-qa [data-read-answer]').textContent, document.querySelectorAll('#drawer-acts .act').length]"), ['Hide card', 0]);
   await run('closeDrawer()');
   assert.equal(Number(await run("document.getElementById('inbox-badge').textContent")), Number(count) - 1, 'a closed card is not counted');
-  await run(`${row(2)}.querySelector('[data-read-answer]').click()`);
+  await run(`setDock('inbox'); ${row(2)}.querySelector('[data-read-answer]').click()`);
   assert.deepEqual(await run(`[${row(2)} === null, ${dot}]`), [true, false], 'gone once read');
   await eventually("!lastState.notes.some((n) => n.target === 'decision-2')", 'the server to let it go');
+  assert.equal(await run(listOpen), true, '"Hide card" leaves the list open');
 
   // an option taken clears the mark
   fs.appendFileSync(path.join(project.stateDir, 'requests.jsonl'), `${JSON.stringify(note({ id: 'dddddddddddddd04' }))}\n`);
