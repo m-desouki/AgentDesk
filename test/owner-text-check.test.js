@@ -129,3 +129,22 @@ test('a state file that cannot be read is reported, not taken for no requests', 
   assert.equal(out.status, 2, out.stdout);
   assert.match(out.stderr, /could not look \(EISDIR/);
 });
+
+test('`npm test` stops on what the check finds; a run of named files leaves the check out', (t) => {
+  const root = tmpDir('owner-text-npm-');
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  for (const dir of ['scripts', 'test']) fs.mkdirSync(path.join(root, dir));
+  fs.copyFileSync(path.join(__dirname, '..', 'scripts', 'test.js'), path.join(root, 'scripts', 'test.js'));
+  fs.writeFileSync(path.join(root, 'scripts', 'owner-text-check.js'), "exports.main = () => { console.log('looked'); return 1; };");
+  fs.writeFileSync(path.join(root, 'test', 'windows-skips.json'), '{}');
+  fs.writeFileSync(path.join(root, 'test', 'one.test.js'), "require('node:test')('one', () => {});");
+  const env = { ...process.env, AGENTDESK_TEST_LOCK: 'off' };
+  delete env.NODE_TEST_CONTEXT; // set by the run this test is part of
+  const run = (...args) => spawnSync(process.execPath, [path.join(root, 'scripts', 'test.js'), ...args], { env, encoding: 'utf8', timeout: 60000 });
+  const whole = run();
+  assert.equal(whole.status, 1, whole.stdout + whole.stderr);
+  assert.equal(whole.stdout, 'looked\n', 'no test ran after it');
+  const named = run('test/one.test.js');
+  assert.equal(named.status, 0, named.stdout + named.stderr);
+  assert.doesNotMatch(named.stdout, /looked/);
+});
