@@ -45,7 +45,7 @@ const { updateJson } = require('../monitor/lib/safe-write');
 const { waitForLocksUntil } = require('../monitor/lib/file-lock');
 const { redact } = require('../monitor/lib/redact');
 const { staleServerNote, olderPluginNote } = require('../monitor/lib/server-version');
-const { roleText, isCoordinatorSession } = require('../monitor/lib/coordinator-role');
+const { roleText, isCoordinatorSession, TYPED_WORDS, HANDBACK_REMINDER } = require('../monitor/lib/coordinator-role');
 const { hostWords } = require('../monitor/lib/credit-host-file');
 const { noteHandedOut } = require('../monitor/lib/role-line');
 const { oldNameNote } = require('../monitor/lib/marketplace-name');
@@ -754,18 +754,19 @@ const leftBinding = (event) => {
   } catch { return ''; }
 };
 
-const sessionContext = (config, serverUp, oldServer = '', left = '') => [
+const sessionContext = (config, serverUp, oldServer = '', left = '', withRole = false) => [
   config.bound ? boundNote(config) : `This project has a coordinator monitor: "${plainName(config.name)}" on http://127.0.0.1:${config.port} (state: ${shownPath(config.stateDir)}).`,
   ...(left ? [left] : []),
   serverUp ? 'Its port answers, so the server should be running.' : `Its server is NOT running right now (nothing listens on port ${config.port}), so the page does not open; /agentdesk:start starts it.`,
   ...(oldServer ? [oldServer] : []),
   'The plugin records subagents on it by itself.',
   `The owner's clicks on the page reach this session only while a watcher runs in it: \`${cliCommand('watch --once')}\` with Bash run_in_background: true (the Monitor tool would stop it after 30 minutes). It exits after each batch of clicks, which notifies the session, and the next batch needs a new run once the requests are picked. A new session, or one after a compaction, has no watcher yet. The plugin says so at the next prompt or at the end of a turn when no watcher is alive, a click is pending, or a question to the owner has no card.`,
-  'A question to the owner goes on a card of the page: monitor_decision_create for a choice, monitor_user_action_open for a step or a typed answer. A click there does not approve a push, a change to anything public or a permanent deletion: those take the owner\'s typed words in the chat, unless CLAUDE.md allows them. The tasks that can start are under `next` in monitor_status.',
+  // The typed-words rule is said once: in the fifth role line when the role lines come with this note, else here in the same words.
+  `A question to the owner goes on a card of the page: monitor_decision_create for a choice, monitor_user_action_open for a step or a typed answer.${withRole ? '' : ` A click there approves nothing that needs typed words: ${TYPED_WORDS}.`} The tasks that can start are under \`next\` in monitor_status.`,
   ...[browserPaneNote(config)].filter(Boolean),
   ...(isTakeoverPending(config) ? [TAKEOVER_NOTE] : []),
   `The AgentDesk command is \`${cliCommand('<command>')}\`, run from ${config.bound ? 'any folder in this session' : 'the project'}; there is no \`agentdesk\` on the PATH, so \`agentdesk <command>\` in this project's notes means that one.`,
-  'How to coordinate work with the monitor is in the agentdesk:coordinator skill; /agentdesk:start starts the monitor and follows it. The project\'s CLAUDE.md wins over both.',
+  'How to coordinate work with the monitor is in the agentdesk:coordinator skill; /agentdesk:start starts the monitor and follows it. The project\'s CLAUDE.md wins over both, except on what needs the owner\'s typed words.',
 ].join(' ');
 
 // Where an event is recorded. An agent or a launch this session started before it was bound to another monitor, or before that was undone,
@@ -794,6 +795,24 @@ const trailMonitor = (config, event, options) => [config, ...otherMonitors(confi
 
 const isAgentTool = (event) => AGENT_TOOLS.includes(event.tool_name);
 
+// A launch by the coordinator session with no TASK id in its description, or no model: said, never refused (the skill, "Agents" and
+// "Models"). Off with "coordinatorReminders": false. Not in auto mode, where the hook leaves its answer to a launch empty (see withRowKey).
+const launchNote = (config, event) => {
+  const input = event.tool_input;
+  if (event.agent_id || event.permission_mode === 'auto' || !input || typeof input !== 'object' || !config.coordinatorReminders.enabled || !isCoordinatorSession(config, event)) return '';
+  const notes = [];
+  if (!refIn(input.description)) notes.push('AgentDesk: this launch names no TASK id, so its row is linked to no task. Start the description with the id, or create the task first.');
+  if (String(input.subagent_type || '') !== FORK_TYPE && !input.model) notes.push('AgentDesk: this launch passes no model. Pass `model` on every launch, chosen by the kind of task (the coordinator skill, "Models").');
+  return notes.join('\n');
+};
+
+const handbackReminder = (config, event) => {
+  const response = event.tool_response;
+  if (event.agent_id || !response || typeof response !== 'object' || response.status !== 'completed') return;
+  if (!config.coordinatorReminders.enabled || !isCoordinatorSession(config, event)) return;
+  process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: HANDBACK_REMINDER } }));
+};
+
 const HANDLERS = {
   SessionStart: async (config, event, left) => {
     if (event.agent_id) return; // only the main session coordinates
@@ -807,7 +826,8 @@ const HANDLERS = {
     let host = '';
     try { host = hostWords(config.root); } catch (error) { logFailure(config, 'SessionStart', error); }
     if (host) host = `A credit host is ${host}${serverUp ? '' : '. No monitor is there, so nobody sees its work on the page'}.`;
-    process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: `${isCoordinatorSession(config, event) ? `${roleText()}\n\n` : ''}${sessionContext(config, serverUp, [oldServer, oldName, host].filter(Boolean).join(' '), left)}` } }));
+    const withRole = isCoordinatorSession(config, event);
+    process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: `${withRole ? `${roleText()}\n\n` : ''}${sessionContext(config, serverUp, [oldServer, oldName, host].filter(Boolean).join(' '), left, withRole)}` } }));
   },
   // (0.2.43) The launch is saved first: the prompt changes only when its row key is on record, and in auto mode it is left alone. No permissionDecision is given,
   // so the call goes through the session's own permission rules as before; only the input changes. The three exceptions, where the
@@ -827,8 +847,11 @@ const HANDLERS = {
       return;
     }
     const input = event.tool_input;
-    if (!rowKey || !input || typeof input !== 'object' || typeof input.prompt !== 'string') return;
-    process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', updatedInput: withRowKey(input, rowKey) } }));
+    let note = '';
+    try { note = launchNote(config, event); } catch (error) { logFailure(config, 'PreToolUse', error); }
+    const changed = rowKey && input && typeof input === 'object' && typeof input.prompt === 'string';
+    if (!changed && !note) return;
+    process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', ...(changed ? { updatedInput: withRowKey(input, rowKey) } : {}), ...(note ? { additionalContext: note } : {}) } }));
   },
   PostToolUse: (config, event) => {
     if (isAgentTool(event) && event.tool_use_id) {
@@ -837,6 +860,9 @@ const HANDLERS = {
       // Counted as handed out here, not at PreToolUse: a launch that was refused or that failed never gets this far. A background
       // launch does at once, a foreground one when its agent ends.
       try { noteHandedOut(config, event); } catch (error) { logFailure(config, 'PostToolUse', error); }
+      // A foreground agent's result is in this answer: the coordinator looks at it before the owner gets it (rule 13 of the skill).
+      // A background one's comes with a later prompt (hooks/session-guard.js).
+      try { handbackReminder(config, event); } catch (error) { logFailure(config, 'PostToolUse', error); }
     }
     else if (event.tool_name === MESSAGE_TOOL) recordResume(config, event);
     else if (event.tool_name === STOP_TOOL) recordTaskStop(config, event);

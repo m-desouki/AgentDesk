@@ -20,7 +20,7 @@ A local tool for one user on one machine. It is not a security boundary and does
 - **A malicious project.** The gate runs the test command from the project's config, like `npm test` would. The optional `/map` page is a file of the project served by the monitor itself, so a hostile one could post clicks.
 - **Prompt injection through project content.** Task titles, feed lines and agent notes are shown on the page (escaped) and can be read by the session.
 
-So keep anything irreversible or costly behind your own typed words in the chat, and say so in the project's `CLAUDE.md`. A click is a convenience, not consent for such actions.
+So keep anything irreversible or costly behind your own typed words in the chat. The coordinator skill already asks for them for a push, anything public, a permanent deletion, spending and anything else that cannot be undone, and no file can lift that: `CLAUDE.md` can add to the list, never take from it, since an agent can edit it. A click is a convenience, not consent for such actions.
 
 ## What is stored and sent
 
