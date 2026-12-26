@@ -63,9 +63,9 @@ In a project without `.claude/monitor.json` the hooks do nothing (the token coun
 | The main session edits a project file itself | Reminds it, at most once in 30 minutes, to give the work to an agent. Never blocks. `"dispatchReminder": false` turns it off |
 | The main session runs `git stash` and the repository has more than one worktree | Reminds it, once a session, that they all share one stash. Never blocks |
 | A Bash command runs **while a test gate is running** | **Refuses it** if it would kill the gate's processes or switch the checkout under test. `gate.killGuard` and `gate.checkoutGuard` change this to a warning or turn it off |
-| Claude ends its turn | **Can keep Claude going**, once per item, when a click is unanswered, nothing is listening for clicks, or a question, a manual step or leftover work in the last message has no card or task |
+| Claude ends its turn | **Can keep Claude going**, once per item, when a click is unanswered, nothing is listening for clicks, or a question, a manual step or leftover work in the last message has no card or task. Asks once, after a building agent handed back, to set its task right when nothing was recorded since |
 
-`"coordinatorReminders": false` in `.claude/monitor.json` turns off the reminders about failed hooks, task statuses and `git stash`. `AGENTDESK_SESSION_GUARD=0` in the environment turns off all the reminders and the end-of-turn hold. The hooks never approve a command and never change Claude's settings or permissions.
+`"coordinatorReminders": false` in `.claude/monitor.json` turns off the reminders about failed hooks, task statuses (the question after a hand-back too) and `git stash`. `AGENTDESK_SESSION_GUARD=0` in the environment turns off all the reminders and the end-of-turn hold. The hooks never approve a command and never change Claude's settings or permissions.
 
 ### Token counts
 

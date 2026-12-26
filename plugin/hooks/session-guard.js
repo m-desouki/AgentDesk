@@ -43,6 +43,9 @@
 //                     - the last message leaves something with the owner in a statement: it waits on them ("TASK-7 needs your decision") or
 //                       is offered ("if you'd like …"), and no card covers that one (lib/owner-asks.js, askCovered; each once, 0.2.51).
 //                       Off with "ownerSteps": false, and silenced by the no-step marker.
+//                     - an agent handed back, its task is still To Do or In Progress, and nothing was recorded since (no newer status, wait,
+//                       card, dependency or live agent): one message for all such tasks, each hand-back once (lib/status-reminder.js
+//                       staleHandbacks). Off with "coordinatorReminders": false.
 //                     - the last message leaves work for later ("the next step is …") and names no tracked item such as TASK-12 or #12 (each once, 0.2.51).
 //                     Never when stop_hook_active is set (the turn already continues because of a Stop hook).
 //   PostToolUse(Bash, Monitor) a background shell (or a Monitor command, 0.2.2) running a long job (deploy, verify.js MAIN, bulk-approve, systemd-run) becomes a
@@ -89,7 +92,7 @@ const { ownerStepLineOf } = require('../monitor/lib/owner-steps');
 const { unrecordedWorkOf } = require('../monitor/lib/owner-asks');
 const { EDIT_TOOLS, directEditOf } = require('../monitor/lib/direct-edit');
 const { newHookErrors, hookErrorsText } = require('../monitor/lib/hooks-log-health');
-const { statusMismatches, behindText, idleText } = require('../monitor/lib/status-reminder');
+const { statusMismatches, staleHandbacks, handbackText, behindText, idleText } = require('../monitor/lib/status-reminder');
 const { stashSharers, stashText } = require('../monitor/lib/shared-stash');
 const { noteResumed, noteTurnEnd } = require('../monitor/lib/plan-limit');
 const { noteOwnerMessage } = require('../monitor/lib/finished-since');
@@ -183,6 +186,26 @@ const takeStatusNudges = (config, { behind, idle, tasks }) => {
 const statusTexts = (config, sessionId) => {
   const { behind, idle } = takeStatusNudges(config, statusMismatches(config, sessionId));
   return [...(behind.length ? [behindText(behind)] : []), ...(idle.length ? [idleText(idle)] : [])];
+};
+
+// The question after hand-backs (lib/status-reminder.js): each hand-back once. A task asked about here is not said again as idle.
+const handbackAsk = (config, sessionId, turnAt) => {
+  const stale = staleHandbacks(config, sessionId, { turnAt: Date.parse(turnAt || '') || 0, asked: readStateJsonOr(nudgesFile(config), {}).handbacks });
+  if (!stale.length) return '';
+  const given = [];
+  updateJson(nudgesFile(config), (nudges) => {
+    const nowMs = Date.now();
+    const at = new Date(nowMs).toISOString();
+    nudges.handbacks = nudges.handbacks || {};
+    for (const [key, saidAt] of Object.entries(nudges.handbacks)) if (nowMs - Date.parse(saidAt) > KEEP_NUDGES_MS) delete nudges.handbacks[key];
+    for (const one of stale) {
+      if (nudges.handbacks[one.key]) continue;
+      nudges.handbacks[one.key] = at;
+      if (one.status === 'In Progress') nudges.statuses = { ...nudges.statuses, [`idle:${one.id}`]: at };
+      given.push(one);
+    }
+  }, {}, { onCorrupt: 'reset' });
+  return given.length ? handbackText(given, cliCommand('wait TASK-n --on task:TASK-m|release|checks|review|time:<ISO>|other --why "..."')) : '';
 };
 
 // The current turn of a session, in its record: { at: when its prompt came, quiet: only /agentdesk:status or stop }. The prompt opens it.
@@ -366,7 +389,10 @@ const onStop = async (config, event) => {
   const wanted = { requests: pending.map((row) => row.id), watcher: watcherWanted, questions: unanswered, step, asks: [], later: '' };
   if (config.ownerSteps.enabled) wanted.later = unrecordedWorkOf(lastText);
   if (config.ownerSteps.enabled) wanted.asks = asks.filter((ask) => ![...unanswered, step].some((line) => line.includes(ask.text)) && !askCovered(dirs, ask, { ...about, notOwn }));
-  if (!wanted.requests.length && !wanted.watcher && !wanted.questions.length && !wanted.step && !wanted.asks.length && !wanted.later) return;
+  let stale = '';
+  // Its own failure must not take the reminders below with it.
+  try { if (config.coordinatorReminders.enabled && !turn.quiet) stale = handbackAsk(config, sessionId, turn.at); } catch (error) { logFailure(config, 'Stop', error); }
+  if (!stale && !wanted.requests.length && !wanted.watcher && !wanted.questions.length && !wanted.step && !wanted.asks.length && !wanted.later) return;
   const given = takeNudges(config, event.session_id || 'session', wanted);
   const reasons = [];
   if (given.requests.length) {
@@ -378,6 +404,7 @@ const onStop = async (config, event) => {
   if (given.step) reasons.push(stepText(wanted.step));
   if (given.asks.length) reasons.push(asksText(given.asks));
   if (given.later) reasons.push(laterText(wanted.later, config.taskCap.open !== null));
+  if (stale) reasons.push(stale);
   if (reasons.length) say({ decision: 'block', reason: [...reasons, NO_REPEAT].join('\n\n') });
 };
 

@@ -259,7 +259,7 @@ const resume = (config, agentId, { given = null, isAnswer = false } = {}) => {
     openBeat(config.stateDir, agentId);
     if (isOther(agents[id])) { startOther(agents, agents[id], given, agentId, now); return; }
     const { beforeResume: _before, ...past } = agents[id];
-    const { endedAt: _endedAt, endedBy: _endedBy, endReason: _endReason, lastActivity: _lastActivity, inTool: _inTool, expectedMs: _expectedMs, waitingOn: _waitingOn, waitingAt: _waitingAt, progress: _progress, step: _step, progressAt: _progressAt, ...kept } = past;
+    const { endedAt: _endedAt, endedBy: _endedBy, endReason: _endReason, lastActivity: _lastActivity, inTool: _inTool, expectedMs: _expectedMs, waitingOn: _waitingOn, waitingAt: _waitingAt, returned: _returned, progress: _progress, step: _step, progressAt: _progressAt, ...kept } = past;
     agents[id] = { ...kept, status: 'working', startedAt: now, updatedAt: now, resumedAt: now, resumes: (Number(kept.resumes) || 0) + 1, ...(isAnswer ? {} : { beforeResume: past }) };
   });
   return known;
@@ -377,9 +377,14 @@ const confirmLaunch = (config, event) => {
   if (hasRow && event.tool_response.status === 'completed') {
     if (rowOfAgent(readAgents(config), agentId)?.waitingBackground) closeAnswered(config, agentId);
     else finish(config, agentId, 'done');
+    markReturned(config, agentId); // the session has the result in this turn
   }
   // Closed on an interrupt while this answer was on its way: it runs in the background.
   if (hasRow && event.tool_response.status === 'async_launched') reopen(config, agentId);
+};
+
+const markReturned = (config, agentId) => {
+  updateJson(agentsFile(config), (agents) => { const id = findRecordId(agents, agentId); if (id) agents[id].returned = true; });
 };
 
 const closeAnswered = (config, agentId) => {
