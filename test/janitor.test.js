@@ -535,3 +535,17 @@ test('end to end: a git too old to take the attributes from the commit gives no 
   assert.match(said, /KEEP +TASK-3 .*merged and clean, active in the last 2h/);
   assert.deepEqual(isThere(), [true, true]);
 });
+
+test('running gates: a gate waiting for the machine lock (no startedAt yet) counts from its queuedAt (TASK-453)', () => {
+  const max = 35 * 60;
+  const checks = {
+    'TASK-1': { task: 'TASK-1', result: 'running', startedAt: iso(10) },
+    'TASK-2': { task: 'TASK-2', result: 'running', phase: 'queued', queuedAt: iso(50) },
+    'TASK-3': { task: 'TASK-3', result: 'running', startedAt: iso(40) },
+    'TASK-4': { task: 'TASK-4', result: 'running', phase: 'queued', queuedAt: iso(60 * 24) },
+    'TASK-5': { task: 'TASK-5', result: 'passed', startedAt: iso(1) },
+    'TASK-6': { task: 'TASK-6', result: 'running' },
+  };
+  assert.deepEqual(rules.runningGates(checks, { now: NOW, maxSeconds: max, machineWaitSeconds: 3600 }), ['TASK-1', 'TASK-2']);
+  assert.deepEqual(rules.runningGates(null, { now: NOW, maxSeconds: max }), []);
+});

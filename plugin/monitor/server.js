@@ -9,6 +9,7 @@ const crypto = require('crypto');
 const { pruneDetails, finishedCards, openCards, restoreDetails } = require('./lib/retention');
 const { wireState, acceptsGzip, createGzipCache } = require('./lib/state-wire');
 const { roleLineOf } = require('./lib/role-line');
+const { phase0Of } = require('./lib/phase0-status');
 const vm = require('vm');
 const os = require('os');
 const { StringDecoder } = require('string_decoder');
@@ -1070,7 +1071,9 @@ const byUrgency = (a, b) => ROW_RANK[a.state] - ROW_RANK[b.state] || b.step - a.
 const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees = [], mergedOpen = new Map() }) => {
   const now = Date.now();
   const liveGates = new Set((machineCache && machineCache.gateIds) || []);
-  const gateRunning = (c) => !!c && c.result === 'running' && (liveGates.has(c.task) || now - Date.parse(c.startedAt || 0) < 20000);
+  const gateRunning = (c) => !!c && c.result === 'running' && (liveGates.has(c.task) || now - Date.parse(c.startedAt || c.queuedAt || 0) < 20000);
+  // a gate waiting for the machine lock (phase 'queued', no startedAt yet) is no run: its row waits, with the wait's clock
+  const gateQueued = (c) => gateRunning(c) && c.phase === 'queued';
   const fresh = (a) => a.status === 'working' && !isPresumedGone(a, now);
   const list = Object.values(agents).filter((a) => a && typeof a === 'object' && typeof a.id === 'string');
   const byTask = new Map();
@@ -1137,7 +1140,9 @@ const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees 
     const lastAt = last ? Date.parse(last.updatedAt || 0) || 0 : 0;
     const checkAt = check ? Date.parse(check.finishedAt || 0) || 0 : 0;
     let step = 0, state = 'wait', agent = null, since = '', lane = '', gate = '', staleGate = null;
-    if (gateRunning(check)) { step = 2; state = 'run'; since = check.startedAt; lane = check.lane || 'fast'; gate = id; }
+    let queued = false;
+    if (gateQueued(check)) { step = 2; state = 'wait'; since = check.queuedAt || ''; lane = check.lane || 'fast'; gate = id; queued = true; }
+    else if (gateRunning(check)) { step = 2; state = 'run'; since = check.startedAt; lane = check.lane || 'fast'; gate = id; }
     // The merge chain wins: once the task's branch is in main, an executor still working on it (finishing its report,
     // or waiting on its own background job) must not pull the row back to "building 18%, late" beside the MAIN gate. It is only
     // attached to the row (below) so the row still names who works.
@@ -1150,6 +1155,7 @@ const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees 
     } else if (merge) {
       const covers = !!(main && main.commit) && await isAncestor(merge.sha, main.commit);
       if (dep) { step = 5; state = 'run'; agent = dep; since = dep.startedAt; }
+      else if (covers && gateQueued(main)) { step = 4; state = 'wait'; since = main.queuedAt || ''; lane = main.lane || 'full'; gate = 'MAIN'; queued = true; }
       else if (covers && gateRunning(main)) { step = 4; state = 'run'; since = main.startedAt; lane = main.lane || 'full'; gate = 'MAIN'; }
       else if (covers && main.result === 'passed') { step = 5; state = 'wait'; since = main.finishedAt || ''; }
       else if (covers && main.result === 'failed' && !mainStale) { step = 4; state = 'fail'; since = main.finishedAt || ''; gate = 'MAIN'; }
@@ -1178,7 +1184,7 @@ const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees 
     // it reports no progress, and a gate or a deploy already shows through its own record. With several, one that still reports
     // beats a silent one, then the latest started.
     let aside = false;
-    if (t.status !== 'Done' && state === 'wait' && !merge && !agent && step < 3) {
+    if (t.status !== 'Done' && state === 'wait' && !queued && !merge && !agent && step < 3) {
       const helpers = live.filter((a) => ['planner', 'researcher'].includes(a.role) && !a.sideOf && !isJob(a))
         .sort((a, b) => Number(!!stallOf(a)) - Number(!!stallOf(b)) || String(b.startedAt).localeCompare(String(a.startedAt)));
       if (helpers.length) { aside = true; state = 'run'; agent = helpers[0]; since = agent.startedAt || ''; }
@@ -1202,6 +1208,7 @@ const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees 
     rows.push({
       id, title: String(t.title || ''), status: t.status || '', step, state, lane, gate, local,
       ...(aside ? { aside } : {}),
+      ...(queued && state === 'wait' ? { queued: true } : {}),
       agent: agentView(agent, id), ...(also.length ? { also } : {}), lastNote: newestRow ? newestRow.note || '' : '', since: since || '',
       startedAt: starts.length ? new Date(Math.min(...starts)).toISOString() : '',
       lastActivity: lastActivity ? new Date(lastActivity).toISOString() : '',
@@ -1697,6 +1704,7 @@ const collectState = async () => {
     notifications: config.notifications,
     work: { ...workSettings(), running: countAgents(workers) },
     roleLine: roleLineOf({ ...config, roleLine: roleLineSwitch(), stateDir: STATE_DIR }),
+    phase0: phase0Of({ ...config, stateDir: STATE_DIR }, await readMarkdownDir(path.join(BACKLOG_DIR, 'tasks'))),
     workers,
     timing: readTiming(agents),
     pipeline,
@@ -1806,7 +1814,7 @@ const kick = () => { clearTimeout(watchTimer); watchTimer = setTimeout(() => { r
 // fs.watch wrapper (lib/watch-tree.js for the recursive ones: Linux needs a watch per folder), one live watcher per key,
 // closed and re-armed on error (never leaks handles); ensureWatchers() re-arms missing ones (e.g. a dir created later).
 const gitDir = () => gitFolderOf(PROJECT, mainCheckoutOf); // asked each time: `git init` may come after the start
-const STATE_RE = /(^|[\\/])(agents|checks|deploy|details|user-actions|usage|owner-seen|task-waits|role-line)\.json$|(requests|feed)\.jsonl$/;
+const STATE_RE = /(^|[\\/])(agents|checks|deploy|details|user-actions|usage|owner-seen|task-waits|role-line)\.json$|(requests|feed|gate-ledger)\.jsonl$/;
 const BACKLOG_RE = /\.md$/;
 const GIT_ROOT_RE = /^(HEAD|packed-refs)$/;
 const GIT_WT_RE = /(^|[\\/])HEAD$/;
@@ -2653,6 +2661,10 @@ const serve = () => http.createServer((req, res) => {
 }).listen(PORT, '127.0.0.1', () => {
   console.log(`monitor for ${named(config.name, 80)} on http://127.0.0.1:${PORT} (state: ${shownPath(STATE_DIR)})`);
   credit.begin();
+  // the machine lock's file (lib/machine-lock.js), made here, outside any command sandbox: a gate in a sandbox can take the lock on a
+  // file that exists, but cannot create it. Only made, never locked: a probe would take the lock for a moment and make a gate's poll miss.
+  // Only in an AgentDesk folder that is there already: the start writes no ~/.agentdesk of its own.
+  require('./lib/machine-lock').ensureFile();
   refreshMachine().then(() => rebuild()).then(scheduleSafety).then(sweepCopies).then(sweepWorktrees);
   setInterval(refreshMachine, MACHINE_REFRESH_MS).unref?.();
   ensureWatchers();

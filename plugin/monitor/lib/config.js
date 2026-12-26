@@ -151,6 +151,8 @@ const normalizeLanes = (lanes, file) => {
       // A command run in the checkout before the lane that prints {"browserFiles": [...]}; a non-empty list (or a plan that
       // cannot be read) makes the gate take the project's browser lock. Without it a non-full lane never takes that lock.
       planCommand: typeof lane.planCommand === 'string' ? lane.planCommand.trim() : '',
+      // Takes the machine lock (lib/machine-lock.js): one heavy run of any project at a time on this computer. Default: full yes, fast no.
+      machineLock: typeof lane.machineLock === 'boolean' ? lane.machineLock : name === 'full',
     };
   }
   return out;
@@ -310,6 +312,20 @@ const schedulerOf = (value, file) => {
   };
 };
 
+// How many tasks may be open (lib/task-new.js) and running at once. No "open" is no cap (null), the default. A wrong value stops: a
+// cap that falls back in silence is no cap.
+const taskCapOf = (value, file) => {
+  const cap = { open: null, running: 3 };
+  if (value === undefined) return cap;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new MonitorConfigError(`${file}: "taskCap" must be an object like { "open": 12, "running": 3 }`);
+  for (const key of Object.keys(cap)) {
+    if (value[key] === undefined) continue;
+    if (!Number.isInteger(value[key]) || value[key] < 1 || value[key] > 1000) throw new MonitorConfigError(`${file}: "taskCap.${key}" must be a whole number from 1 to 1000`);
+    cap[key] = value[key];
+  }
+  return cap;
+};
+
 // Without "backlogDir": `backlog`, or the other folder Backlog.md uses in the repo ('.backlog', one named in backlog.config.yml).
 // One that leads out of the project is not taken by itself.
 const defaultBacklog = (root, repo) => {
@@ -429,6 +445,7 @@ const normalize = (raw, file, explicit) => {
     // million tokens ({ "model-id": { input, output, cacheWrite, cacheRead } }); see lib/prices.js for the built-in table
     pricing: pricingOf(raw.pricing, file),
     scheduler: schedulerOf(raw.scheduler, file),
+    taskCap: taskCapOf(raw.taskCap, file),
     pages: { map: typeof raw.pages?.map === 'string' && raw.pages.map ? confined('pages.map', path.resolve(root, raw.pages.map)) : '' },
   };
 };

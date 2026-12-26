@@ -38,7 +38,7 @@ test('only the two hooks that record have "onFailure"; the guards do not', () =>
     ['PreToolUse all on-agent-tool.sh start', 'continue'],
     ['PreToolUse Agent|Task record-agent.js', 'continue'],
   ]);
-  assert.deepEqual(allHooks.filter(({ event, matcher }) => event === 'PreToolUse' && matcher === 'Bash').map(nameOf), ['PreToolUse Bash on-bash.sh kill', 'PreToolUse Bash on-bash.sh checkout']);
+  assert.deepEqual(allHooks.filter(({ event, matcher }) => event === 'PreToolUse' && matcher === 'Bash').map(nameOf), ['PreToolUse Bash on-bash.sh kill', 'PreToolUse Bash on-bash.sh checkout', 'PreToolUse Bash on-bash.sh task']);
 });
 
 // A copy of the files alone (an export) has no list and no attributes to ask git for.

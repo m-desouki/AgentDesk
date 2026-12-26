@@ -143,7 +143,8 @@ test('a project folder named after the moves and kill: ordinary commands are not
   t.after(holdCheckout(project, root));
   const hooks = JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'hooks', 'hooks.json'), 'utf8')).hooks;
   const guards = hooks.PreToolUse.filter((hook) => hook.matcher === 'Bash').map((hook) => hook.hooks[0].command);
-  assert.equal(guards.length, 3, 'the kill guard, the checkout guard and the branch guard');
+  // the fourth refuses a direct `backlog task create` where a cap is set; in such a folder it too must stay silent
+  assert.equal(guards.length, 4, 'the kill guard, the checkout guard, the branch guard and the task guard');
   const viaShell = (guard, command) => spawnSync('sh', ['-c', guard], { cwd: root, encoding: 'utf8', timeout: 30000, input: JSON.stringify({ session_id: 's1', cwd: root, hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command } }), env: projectEnv(project, { CLAUDE_PLUGIN_ROOT: PLUGIN_DIR, CLAUDE_PROJECT_DIR: root }) });
 
   for (const guard of guards) for (const command of ['npm test', 'git status', `ls "${root}"`, `cd "${root}" && git log --oneline`, `git -C "${root}" diff`]) {

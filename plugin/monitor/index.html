@@ -609,30 +609,37 @@
   [dir="ltr"] .chev { transform: scaleX(-1); }
   .m { color: var(--muted); } .warn { color: var(--amber); } .bad { color: var(--red); } .strong { color: var(--text); font-weight: 600; }
 
-  /* The health strip. */
-  .hcells { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
-  .hc { display: grid; grid-template-rows: 14px 20px; align-content: center; gap: 3px; min-width: 0; padding: 7px 10px; border-radius: 0; border-inline-start: 1px solid var(--line); background: transparent; box-shadow: none; font-size: 13px; text-align: start; white-space: nowrap; transition: none; }
-  .hc:first-child { border-inline-start-color: transparent; } /* keeps the 1px the other cells' divider takes, so every label and value starts on the same edge */
+  /* The health strip: five cards apart, each a colored state square, then the name over the value. The alerts and lines under them keep
+     the panel the whole strip had. */
+  .panel.health { background: transparent; box-shadow: none; overflow: visible; }
+  .hrest { margin-top: 8px; overflow: hidden; border-radius: var(--r); background: var(--panel); box-shadow: var(--card); }
+  .hrest:not(:has(> :not([hidden], :empty))) { display: none; }
+  .hcells { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); grid-auto-rows: 1fr; gap: 8px; }
+  .hc { display: grid; grid-template-columns: 32px minmax(0, 1fr); align-items: center; column-gap: 10px; min-width: 0; min-height: 60px; padding: 9px 12px; border: 0; border-radius: var(--r); background: var(--panel); box-shadow: var(--card); font-size: 13px; text-align: start; white-space: nowrap; transition: none; }
+  .hc .bdg { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 8px; background: var(--raise); color: var(--muted); }
+  .hc .bdg.run { background: var(--blue-bg); color: var(--blue); } .hc .bdg.ok { background: var(--green-bg); color: var(--green); } .hc .bdg.wait { background: var(--amber-bg); color: var(--amber); }
+  .hc .bdg.bad { background: var(--red-bg); color: var(--red); } .hc .bdg.off { color: var(--faint); }
+  .hc .bd { display: grid; align-content: center; gap: 2px; min-width: 0; }
   .hc .v { justify-content: flex-start; text-align: start; } .hc .v .num, .hc .v .en, .hc .v .gid { direction: ltr; unicode-bidi: isolate; text-align: start; }
-  .hc:hover:not(:disabled) { background: var(--hover); }
+  .hc:hover:not(:disabled) { background: var(--raise); } .hc:hover:not(:disabled) .bdg { box-shadow: inset 0 0 0 1px var(--line); }
   .hc:active:not(:disabled) { transform: none; }
-  .hc:focus-visible, .al:focus-visible, .ox-tr:focus-visible { outline-offset: -2px; }
-  .hc svg { width: 13px; height: 13px; }
-  .hc .k { display: flex; align-items: center; gap: 5px; min-width: 0; color: var(--muted); font-size: 12px; font-weight: 400; line-height: 14px; }
-  .hc .k svg { flex: none; width: 13px; height: 13px; color: var(--faint); }
-  .hc .kt { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-  .hc .v { display: flex; align-items: center; gap: 5px; min-width: 0; height: 20px; overflow: hidden; font-weight: 600; line-height: 20px; }
+  .al:focus-visible, .ox-tr:focus-visible { outline-offset: -2px; }
+  .hc svg { width: 13px; height: 13px; } .hc .bdg svg { width: 16px; height: 16px; }
+  .hc .k { display: block; min-width: 0; color: var(--muted); font-size: 12px; font-weight: 400; line-height: 17px; }
+  .hc .kt { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .hc .v { display: flex; align-items: center; gap: 8px; min-width: 0; height: 24px; overflow: hidden; font-weight: 600; line-height: 24px; }
   .hc .v { font-variant-numeric: tabular-nums; }
-  .hc .v .num, .hc .v .en { font-size: 13px; font-weight: 600; color: var(--text); }
+  .hc .v .num, .hc .v .en { font-size: 16px; font-weight: 600; color: var(--text); }
   .hc .v .gid { display: inline-flex; gap: 5px; align-items: center; }
   /* "≈ 44 min" and "≈31%" read in the page's direction, the sign first */
   .ox-pct.num { direction: inherit; }
-  .hc .v .num.warn { color: var(--amber); } .hc .v .num.bad { color: var(--red); } .hc .v .num.m, .hc .v .m { color: var(--muted); font-weight: 400; font-size: 11.5px; }
+  .hc .v .num.warn { color: var(--amber); } .hc .v .num.bad { color: var(--red); } .hc .v .num.m, .hc .v .m { color: var(--muted); font-weight: 400; font-size: 13px; }
+  .hc .v .pct, .hc .v .of { color: var(--muted); font-family: var(--mono); font-size: 12.5px; font-weight: 400; direction: ltr; unicode-bidi: isolate; }
+  .hc .v .chip { flex: none; padding: 0 6px; border-radius: 4px; background: var(--red-bg); color: var(--red); font-size: 11.5px; font-weight: 500; line-height: 18px; }
   .hc .v .short { display: none; }
-  .hc .v .dv, .hc .v .num.dv { font-size: 12px; font-weight: 600; line-height: 20px; } .hc .v .dv.ok { color: var(--green); } .hc .v .dv.wait, .hc .v .num.dv.wait { color: var(--amber); }
+  .hc .v .dv, .hc .v .num.dv { font-size: 16px; font-weight: 600; line-height: 24px; } .hc .v .dv svg { width: 16px; height: 16px; } .hc .v .dv.ok { color: var(--green); } .hc .v .dv.wait, .hc .v .num.dv.wait { color: var(--amber); }
   .hc .v .dv.spin { display: inline-grid; animation: dvspin 1.2s linear infinite; } @keyframes dvspin { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) { .hc .v .dv.spin { animation: none; } }
-  @media (max-width: 700px) { .hc .v .gpct { display: none; } }
   .ox-meter { position: relative; display: block; flex: 1; min-width: 24px; height: 4px; border-radius: 2px; background: var(--line-2); }
   .ox-meter b { position: absolute; inset-block: 0; inset-inline-start: 0; max-width: 100%; border-radius: 2px; background: var(--muted); }
   .ox-meter b.over { background: var(--amber); } .ox-meter b.run { background: var(--blue); } .ox-meter b.bad { background: var(--red); }
@@ -917,7 +924,6 @@
     .ox-ops .ox-id { display: none; }
     .ox-gates { grid-template-columns: 24px minmax(76px, 110px) minmax(56px, max-content) 76px minmax(max-content, 1fr) minmax(max-content, 1.2fr) 70px; }
     .ox-gates .ox-th > :nth-child(5) { min-width: 72px; }
-    .hc { padding-inline: 14px; }
   }
 
   /* The ops wall: on a desktop window the page is exactly the window tall. The columns split the height, the list panels (gates, deploys,
@@ -942,14 +948,7 @@
   @media (min-width: 520px) and (max-width: 699px) { .brand b { display: inline; } }
   @media (max-width: 519px) { .brand img { width: 24px; height: 28px; margin-block: 0; } }
   @media (max-width: 339px) { .brand { display: none; } } /* the row needs the room for "Disconnected" */
-  @media (max-width: 700px) { .hc { padding-inline: 6px; } .hc[data-jump="shipped-sec"] { padding-inline-end: 0; } /* "Deployed" needs the room */ .hc .v, .hc .v .gid, .hc .k { gap: 3px; } .hc .v .num, .hc .v .en { font-size: 12px; } }
   @media (max-width: 480px) {
-    .hc { padding-inline: 6px; gap: 2px; }
-    .hc .k { gap: 3px; font-size: 11px; }
-    .hc .k svg { width: 11px; height: 11px; }
-    .hc .v { gap: 3px; }
-    .hc .v .num, .hc .v .en { font-size: 12px; }
-    .hc .v .long { display: none; } .hc .v .short { display: inline; }
     .mlegend { gap: 8px; } .mlegend .mn { display: none; }
     .ox-el .u { display: none; }
     .ox-gates { grid-template-columns: 24px minmax(64px, 96px) minmax(26px, max-content) minmax(max-content, 1fr) minmax(44px, max-content) 50px; }
@@ -967,20 +966,23 @@
     .ox-gates .ox-th { height: auto; min-height: 22px; line-height: 1.25; }
     .ox-gates .ox-th > :nth-child(5) { min-width: 0; white-space: normal; }
   }
-  @media (max-width: 440px) { .hcells { grid-auto-flow: row; grid-template-columns: repeat(3, minmax(0, 1fr)); } .hc:nth-child(n+4) { border-top: 1px solid var(--line); } .hc:nth-child(4) { border-inline-start: 0; }
-    /* five cells: three and two, so the second row is filled */
-    .hcells:has(.hc:nth-child(5)):not(:has(.fig-key)) { grid-template-columns: repeat(6, minmax(0, 1fr)); }
-    .hcells:has(.hc:nth-child(5)):not(:has(.fig-key)) .hc { grid-column: span 2; } .hcells:has(.hc:nth-child(5)):not(:has(.fig-key)) .hc:nth-child(n+4) { grid-column: span 3; }
+  /* Under 1200 px three cards and two; under 600 two and two, and the usage card the whole width. */
+  @media (max-width: 1199px) { .hcells { grid-template-columns: repeat(6, minmax(0, 1fr)); } .hc { grid-column: span 2; } .hc:nth-child(n+4) { grid-column: span 3; } }
+  @media (max-width: 599px) {
+    .hcells { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+    .hc, .hc:nth-child(n+4) { grid-column: auto; grid-template-columns: 28px minmax(0, 1fr); column-gap: 8px; min-height: 54px; padding: 7px 9px; }
+    .hc:nth-child(5) { grid-column: span 2; }
+    .hc .bdg { width: 28px; height: 28px; }
+    .hc .v { gap: 5px; } .hc .v .num, .hc .v .en { font-size: 14px; } .hc .v .pct, .hc .v .of { font-size: 11.5px; }
+    .hc .v .chip { display: none; }
   }
   @media (prefers-reduced-motion: reduce) { .ox-bar.ind b { animation: none; } .ox-bar b { transition: none; } }
   /* ---- the pane layout ----
      The load cell carries its own warning (no second strip for it); the gate cell names the gate and never cuts its id; the day is one line;
      the feed lines are laid out by column (clock, kind, text, task id); the header's row 2 keeps even 8px gaps. */
-  .hc.hot { background: var(--amber-bg); } .hc.hot .v .num, .hc.hot .v > svg { color: var(--amber); }
-  .hc.bad { background: var(--red-bg); } .hc.bad .v .num, .hc.bad .v > svg { color: var(--red); }
+  .hc.hot { box-shadow: 0 0 0 1px color-mix(in srgb, var(--amber) 55%, transparent); } .hc.hot .v .num { color: var(--amber); } .hc.hot .v .chip { background: var(--amber-bg); color: var(--amber); }
+  .hc.bad { box-shadow: 0 0 0 1px color-mix(in srgb, var(--red) 55%, transparent); } .hc.bad .v .num { color: var(--red); }
   .hc .v .gid { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; direction: ltr; }
-  /* Narrow pane: the agents cell drops its icon, so the label keeps its whole word. */
-  @media (max-width: 700px) { .hc[data-jump="now-sec"] .k svg { display: none; } .hc[data-jump="now-sec"] .kt { overflow: visible; text-overflow: clip; } }
   .ox-el .u, .ox-dash { color: var(--muted); }
   .topbar .hrow.meta { gap: 8px; }
   .rowicons .langsw button { color: var(--text); }
@@ -1112,13 +1114,10 @@
   .stalebar[hidden] { display: none; }
   .stalebar svg { width: 16px; height: 16px; flex: none; }
   .ox-gates .strong { white-space: nowrap; }
-  .hc .kt.tw { white-space: normal; line-height: 1.2; text-align: start; }
-  .hc { height: auto !important; min-height: 44px; }
+  .hc { height: auto !important; }
   @media (max-width: 480px) {
     .ibtn, .tabs button, .langsw button, .arch > summary.btn, .rem-fold, .act { min-height: 32px; }
     .ibtn, .arch > summary.btn, .langsw button { min-width: 32px; }
-    .hc { min-height: 48px; }
-    .hc .k { font-size: 12px; }
     .ox-stage .sl { font-size: 11.5px; line-height: 14px; }
     .ox-th, .ox-tr .lane, .ox .lane, .ox-badge, .sd-sec > h4 .cnt { font-size: 11px; }
     .ox-ops { display: block; }
@@ -1279,35 +1278,23 @@
   .pausebar > span { flex: 1; min-width: 0; }
   .pausebar .act { min-height: 24px; padding: 0 10px; font-size: 12px; }
   @media (max-width: 480px) { .pausebar .act { min-height: 32px; } }
-  /* The project's usage cell: the robot with the subscription's tokens and, where a Console key was used or is there, the amber key with
-     its dollars. With both it is two columns wide: the room of the two cells it took the place of, so no other cell gives any up. */
-  .hc:has(.fig) .k svg { display: none; } .hc:has(.fig-key) { grid-column: span 2; }
-  .hc .v:has(.fig) { gap: 10px; } .hc .v .fig { display: flex; flex: none; align-items: center; gap: 4px; }
+  /* Two equal halves in a card: the subscription's and the Console credit's. Alone, one takes the whole width. */
+  /* Where the two do not fit side by side (two digits on a narrow phone), the second goes under the first: nothing is cut. */
+  .hc .v:has(.pair) { height: auto; min-height: 24px; }
+  .hc .v .pair { display: flex; flex-wrap: wrap; gap: 4px 10px; width: 100%; }
+  .hc .v .pair > * { flex: 1 1 0; min-width: max-content; }
+  .hc .v .fig { display: flex; align-items: center; gap: 4px; }
   .hc .v .fig svg { flex: none; color: var(--blue); } .hc .v .fig-key svg { color: var(--amber); }
-  @media (max-width: 700px) { .hc .v:has(.fig) { gap: 6px; } .hc .v .fig { gap: 2px; } }
-  @media (max-width: 480px) { .hc:has(.fig-key) { padding-inline: 4px; } .hc .v:has(.fig) { gap: 3px; } .hc .v .fig { gap: 1px; } .hc .v .fig svg { width: 10px; height: 10px; } }
-  /* Narrow page with both figures: three cells and then the rest, the usage cell the widest of its row. */
-  @media (max-width: 440px) {
-    .hcells:has(.fig-key) { grid-template-columns: repeat(12, minmax(0, 1fr)); }
-    .hcells:has(.fig-key) .hc { grid-column: span 4; }
-    .hcells:has(.fig-key):has(.hc:nth-child(5)) .hc:nth-child(n+4) { grid-column: span 6; }
-  }
-  .hc .v .of { color: var(--muted); font-size: 12px; font-weight: 400; } .hc .v .of .num { color: inherit; font-size: inherit; font-weight: inherit; }
-  /* The agents cell with work on Console credit: two halves, the subscription's and the credit's, each its icon and how many run, over a thin
-     bar of that number out of the most at once. A half at 0 is dimmed. The cell's column is never narrower than its halves; the label adds nothing
-     to that width, so a wider font (Arabic on Linux) takes no room from the other cells. */
-  .hc:has(.ag) .k { contain: inline-size; } .hc:has(.ag) .k svg { display: none; }
-  .hc .v:has(.ag) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 8px; }
-  .hc .v .ag { display: grid; grid-template-rows: 15px 3px; row-gap: 2px; }
-  .hc .v .ag-n { display: flex; align-items: center; gap: 4px; line-height: 15px; }
+  /* One half of the agents card: its icon and how many run out of the most at once, over a thin bar of the same. A half at 0 is dimmed. */
+  .hc .v .ag { display: grid; grid-template-rows: 18px 3px; row-gap: 3px; }
+  .hc .v .ag-n { display: flex; align-items: center; gap: 4px; line-height: 18px; }
   .hc .v .ag-n svg { flex: none; color: var(--blue); }
+  .hc .v .fr { display: inline-flex; align-items: baseline; gap: 4px; direction: ltr; unicode-bidi: isolate; }
   .hc .v .ag-bar { overflow: hidden; border-radius: 3px; background: var(--line-2); }
   .hc .v .ag-bar i { display: block; height: 100%; border-radius: inherit; background: var(--blue); }
   .hc .v .ag-credit .ag-n svg { color: var(--amber); } .hc .v .ag-credit .ag-bar i { background: var(--amber); }
   .hc .v .ag.zero .ag-n svg { color: var(--faint); } .hc .v .ag.zero .ag-n .num { color: var(--muted); }
-  @media (min-width: 441px) { .hcells:has(.ag) { grid-template-columns: minmax(max-content, 1fr); } }
-  @media (max-width: 700px) { .hc .v:has(.ag) { column-gap: 5px; } .hc .v .ag-n { gap: 2px; } }
-  @media (max-width: 480px) { .hc .v:has(.ag) { column-gap: 4px; } .hc .v .ag-n { gap: 1px; } .hc .v .ag-n svg { width: 10px; height: 10px; } }
+  @media (max-width: 599px) { .hc .v .pair { column-gap: 6px; } .hc .v .fr { gap: 2px; } .hc .v .ag-n, .hc .v .fig { gap: 2px; } .hc .v .ag-n svg, .hc .v .fig svg { width: 11px; height: 11px; } }
 </style>
 </head>
 <body>
@@ -1332,7 +1319,7 @@
 <main class="page">
   <!-- Work: the health strip with the alerts under it, then the live operations and the gates; deploys, the latest changes and the day beside them on a wide window. -->
   <div class="view" data-view="now">
-    <section class="panel ox health" id="health" tabindex="-1" data-i18n-aria-label="ops.aria"><div class="hcells" id="hcells"></div><div class="alerts" id="alerts" role="list"></div><div class="pausebar creditbar" id="creditbar" role="status" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"/><path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/></svg><span id="creditbar-text"></span><button type="button" class="act no" id="creditbar-stop" data-i18n="credit.stopAll"></button></div><div class="pausebar" id="pausebar" role="status" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/></svg><span data-i18n="pause.line"></span><button type="button" class="act" id="pause-resume" data-i18n="pause.resume"></button></div><div id="roleline" hidden></div><div id="sched" hidden></div></section>
+    <section class="panel ox health" id="health" tabindex="-1" data-i18n-aria-label="ops.aria"><div class="hcells" id="hcells"></div><div class="hrest"><div class="alerts" id="alerts" role="list"></div><div class="pausebar creditbar" id="creditbar" role="status" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"/><path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/></svg><span id="creditbar-text"></span><button type="button" class="act no" id="creditbar-stop" data-i18n="credit.stopAll"></button></div><div class="pausebar" id="pausebar" role="status" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/></svg><span data-i18n="pause.line"></span><button type="button" class="act" id="pause-resume" data-i18n="pause.resume"></button></div><div id="roleline" hidden></div><div id="phase0line" hidden></div><div id="sched" hidden></div></div></section>
     <div class="col" id="dc1">
       <section class="panel ox since" id="since-sec" hidden><div class="ph rem-h"><button type="button" class="rem-fold" id="since-toggle" aria-expanded="false" aria-controls="since-list" data-i18n-title="since.toggle"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg><span id="since-title"></span></h2><span class="cnt" id="since-cnt"></span><span class="since-bad" id="since-bad" hidden></span></button><span class="since-at" id="since-at"></span><button type="button" class="since-read" id="since-read" data-i18n="since.read" data-i18n-title="since.readTip"></button><button type="button" class="rem-fold rem-chev-btn" id="since-chev" tabindex="-1" aria-hidden="true"><svg viewBox="0 0 24 24" class="rem-chev"><path d="m6 9 6 6 6-6"/></svg></button></div><div class="list since-list" id="since-list"></div></section>
       <section class="panel ox" id="now-sec" tabindex="-1"><div class="ph"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8"/></svg><span data-i18n="ops.title"></span></h2><span class="cnt" id="ops-cnt"></span><span class="phsub" id="now-sub"></span><span class="mlegend tail" id="model-legend" role="list"></span></div><div class="list"><div id="now"></div><button type="button" class="cr-older" id="older-toggle" aria-expanded="false" aria-controls="older" hidden></button><div id="older" hidden></div></div></section>
@@ -3157,9 +3144,26 @@ const renderRoleLine = (line) => {
 };
 $('roleline').addEventListener('click', (e) => { if (e.target.closest('#rl-show')) { roleOpen = !roleOpen; renderRoleLine(roleLine); } });
 
+// The last commit that passed the full gate, and the open tasks, with the cap when one is set (lib/phase0-status.js).
+let phase0Painted = '';
+const phase0Time = (iso) => { const d = new Date(iso); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${clockOf(d)}`; };
+const phase0Html = ({ gate, open, cap }) => {
+  const ltr = (text) => `<bdi class="en" dir="ltr">${esc(text)}</bdi>`;
+  const said = gate ? esc(tx('phase0.gate', { commit: '{commit}', time: '{time}' })).replace('{commit}', ltr(gate.commit.slice(0, 12))).replace('{time}', ltr(phase0Time(gate.at))) : esc(tx('phase0.noGate'));
+  const counted = cap == null ? esc(tx('phase0.tasksNoCap', { n: '{n}' })) : esc(tx('phase0.tasks', { n: '{n}', cap: '{cap}' })).replace('{cap}', num(Number(cap)));
+  const tasks = counted.replace('{n}', num(Number(open)));
+  return `<div class="rl">${ico('flask')}<span>${said}</span><span aria-hidden="true">·</span><span>${tasks}</span></div>`;
+};
+const renderPhase0 = (line) => {
+  const html = line ? phase0Html(line) : '';
+  $('phase0line').hidden = !html;
+  if (html !== phase0Painted) $('phase0line').innerHTML = phase0Painted = html;
+};
+
 const renderState = (s) => {
   followCreditWork(s);
   renderRoleLine(s.roleLine);
+  renderPhase0(s.phase0);
   const ae = document.activeElement;
   const keepFocus = ae?.matches?.('textarea.answer, textarea.dnote') ? { cls: ae.classList.contains('dnote') ? 'dnote' : 'answer', target: ae.dataset.target, inDrawer: !!ae.closest('#drawer'), start: ae.selectionStart, end: ae.selectionEnd } : null;
   requestsByTarget = new Map();
@@ -3722,7 +3726,7 @@ const idCell = (id, pre) => (pre ? `<span class="ox-c-id">${pre}<span class="en"
 /* bug-mark:end */
 // The task a row waits on, with how many others: "TASK-31 and 3 more".
 const waitingIds = (row) => (row.waitingMore ? txn('pipe.waitingIds', row.waitingMore, { id: row.waitingOn }) : row.waitingOn);
-const pipeWhat = (r) => r.staleGate && r.state === 'wait' ? tx('pipe.staleGate') : rowStatusKind(r) === 'dep' ? tx('pipe.waitingOn', { id: waitingIds(r) }) : r.state === 'done' ? (r.local ? tx('pipe.done') : tx('pipe.live')) : r.local && r.state === 'wait' && r.step === 2 ? tx('pipe.localWait') : r.state === 'run' ? (r.aside ? tx('who.verb')[r.agent.role] : RUN_TEXT[r.step]) : r.state === 'fail' ? FAIL_TEXT[r.step] : WAIT_TEXT[r.step];
+const pipeWhat = (r) => r.queued && r.state === 'wait' ? tx('pipe.queued') : r.staleGate && r.state === 'wait' ? tx('pipe.staleGate') : rowStatusKind(r) === 'dep' ? tx('pipe.waitingOn', { id: waitingIds(r) }) : r.state === 'done' ? (r.local ? tx('pipe.done') : tx('pipe.live')) : r.local && r.state === 'wait' && r.step === 2 ? tx('pipe.localWait') : r.state === 'run' ? (r.aside ? tx('who.verb')[r.agent.role] : RUN_TEXT[r.step]) : r.state === 'fail' ? FAIL_TEXT[r.step] : WAIT_TEXT[r.step];
 const ROLE_ICON = { planner: 'clipboard', executor: 'hammer', reviewer: 'eye' };
 // The progress of a row: the number ("≈" in front of an estimate), and for side work one bar (a moving one when there is no basis).
 // progressSources keeps how to work each row's number out again, so the 1s timer moves it without a redraw.
@@ -4170,7 +4174,8 @@ const renderHealth = () => {
   // without the time while all is well: it moves with every poll, and a screen reader would keep talking
   v.setAttribute('aria-label', `${[word, lastUpdate, verdictTip].filter(Boolean).join(' · ')}`);
 
-  const cell = (jump, icon, label, value, tip, cls = '', aria = '') => `<button type="button" class="hc${cls ? ` ${cls}` : ''}" data-jump="${jump}" title="${esc(tip)}"${aria ? ` aria-label="${esc(aria)}"` : ''}><span class="k">${ico(icon)}<span class="kt${String(label).length > 9 ? ' tw' : ''}">${label}</span></span><span class="v">${value}</span></button>`;
+  // state colors the square with the card's icon: run, ok, wait, bad, off; none is the plain one.
+  const cell = (jump, icon, label, value, tip, cls = '', aria = '', state = '') => `<button type="button" class="hc${cls ? ` ${cls}` : ''}" data-jump="${jump}" title="${esc(tip)}"${aria ? ` aria-label="${esc(aria)}"` : ''}><span class="bdg${state ? ` ${state}` : ''}">${ico(icon)}</span><span class="bd"><span class="k"><span class="kt">${label}</span></span><span class="v">${value}</span></span></button>`;
   // How many agents are working, as a number; the tooltip and the screen-reader label name each one, with its task and model.
   // A run on Console credit is not one of them: it takes no agent's place, and the line over the work counts it.
   const working = workingAgents(s.workers).filter((w) => !w.credit);
@@ -4182,42 +4187,45 @@ const renderHealth = () => {
   const agentsCount = working.length ? txn('ops.agentsWorking', working.length) : tx('ops.noneWorking');
   const work = shownWork();
   const limitText = !work ? '' : work.parallel ? txn('gear.limit', work.agents) : tx('gear.limitOne');
-  const plan = working.length ? `${num(working.length)}${limitText ? `<span class="of">/ ${num(agentLimit(work))}</span>` : ''}` : DASH;
+  const most = work ? agentLimit(work) : 0;
+  const plan = working.length ? `<span class="pair">${agentHalf('', 'bot', working.length, most)}</span>` : DASH;
   // While work on Console credit is on (the owner's yes holds), the cell is two halves: the agents of the subscription and the tasks running
   // on the credit, from the same answer as the credit panel and the line over the work.
   const onCredit = credit && isCreditOn(credit) ? creditAgents(credit) : null;
-  const agents = cell('now-sec', 'bot', OPS.agents, onCredit ? agentHalf('', 'bot', working.length, work ? agentLimit(work) : working.length) + onCredit.half : plan,
-    [onCredit ? (working.length ? agentsCount : tx('ops.planNone')) : (working.length && describeModelWork(s)) || agentsCount, ...named, limitText, ...(onCredit?.lines || []), tx('ops.agentsTip')].filter(Boolean).join('\n'), '',
-    [working.length ? `${agentsCount}: ${named.join(tx('list.sep'))}` : onCredit ? tx('ops.planNone') : agentsCount, limitText, ...(onCredit?.spoken || [])].filter(Boolean).join(' · '));
+  // With a Console key saved the card keeps its shape while nothing can run on it: the key's half stays, dimmed, and says that it is off.
+  const keyOff = !onCredit && credit?.key?.saved ? tx('ops.creditIsOff') : '';
+  const agents = cell('now-sec', 'bot', OPS.agents, onCredit || keyOff ? `<span class="pair">${agentHalf('', 'bot', working.length, most)}${onCredit ? onCredit.half : creditOffHalf()}</span>` : plan,
+    [onCredit ? (working.length ? agentsCount : tx('ops.planNone')) : (working.length && describeModelWork(s)) || agentsCount, ...named, limitText, ...(onCredit?.lines || []), keyOff, tx('ops.agentsTip')].filter(Boolean).join('\n'), '',
+    [working.length ? `${agentsCount}: ${named.join(tx('list.sep'))}` : onCredit ? tx('ops.planNone') : agentsCount, limitText, ...(onCredit?.spoken || []), keyOff].filter(Boolean).join(' · '), working.length || onCredit?.running ? 'run' : 'off');
   const running = gates?.running || [];
   const recent = gates?.recent || [];
   // One state, not a history: running (amber, with its percentage), else how the last finished gate ended.
   const last = recent[0];
   const topPct = running.length ? gatePct(running[0], Date.now()) : null;
   const gateState = running.length ? 'run' : last ? (last.result === 'passed' ? 'ok' : last.result === 'stopped' ? 'halt' : 'fail') : 'none';
-  const gateVal = gateState === 'run' ? `<span class="ox-st wait">${ico('play')}</span>`
-    : gateState === 'none' ? DASH
-    : `<span class="ox-st ${gateState}">${ico(gateState === 'ok' ? 'check' : gateState === 'halt' ? 'circleStop' : 'x')}</span>`;
+  const gateId = running.length ? running[0].id : last?.id;
+  const gateVal = gateState === 'none' ? DASH : `<span class="num gid">${esc(gateId)}</span>${topPct === null ? '' : `<span class="pct">${topPct}%</span>`}`;
+  const gateWord = { run: OPS.gateRun, ok: OPS.gateOk, fail: OPS.gateFail, halt: OPS.gateHalt }[gateState];
   const gateTip = gateState === 'run' ? tx('gate.tipOn', { ids: running.map((g) => g.id).join(tx('list.sep')), pct: topPct === null ? '' : ` — ${topPct}%` })
     : gateState === 'none' ? tx('gate.tipNone') : (gateState === 'ok' ? tx('gate.tipPassed', { id: last.id, ago: ago(last.finishedAt) }) : gateState === 'halt' ? `${tx('recent.stopped')} · ${last.id}` : tx('gate.tipFailed', { id: last.id, ago: ago(last.finishedAt) }));
-  const gate = cell('tests-sec', 'flask', OPS.gate, gateVal, gateTip, '', gateTip);
+  const gate = cell('tests-sec', 'flask', gateWord ? `${OPS.gate} · ${gateWord}` : OPS.gate, gateVal, gateTip, '', gateTip, { run: 'run', ok: 'ok', fail: 'bad' }[gateState] || 'off');
   const dep = s.deploy || {};
   const pend = dep.pending || [];
   const deploying = (s.workers || []).some((w) => /^deploy-/.test(w.name || '') && w.status === 'working');
   const relState = deploying ? 'deploying' : pend.length ? 'toDeploy' : 'deployed';
   const relTip = dep.commit ? (pend.length ? [tx('pending.sumTip', { head: dep.mainHead || '?', commit: dep.commit || '?' }), ...pend.map((t) => [t.id, t.title].filter(Boolean).join(' — '))].join('\n') : OPS.sync) : noDeployText(s);
   const release = cell('shipped-sec', 'rocket', dep.commit || deploying ? OPS[relState] : OPS.releaseCell,
-    deploying ? `<span class="dv wait spin">${ico('loader')}</span>` : dep.commit ? (pend.length ? num(pend.length, 'dv wait') : `<span class="dv ok">${ico('check')}</span>`) : DASH,
-    relTip);
+    deploying ? `<span class="dv wait spin">${ico('loader')}</span>` : dep.commit ? (pend.length ? num(pend.length, 'dv wait') : `<span class="dv ok">${ico('check')}</span>`) : `<span class="m">${OPS.notDeployed}</span>`,
+    relTip, '', '', deploying ? 'run' : !dep.commit ? 'off' : pend.length ? 'wait' : 'ok');
   const m = s.machine || {};
   const oneMinute = Number(m.one) || 0; // the header shows the last minute, the number `uptime` prints first; the tooltip lists all three
   const scale = Math.max(HIGH_LOAD * 1.2, oneMinute * 1.05);
   const loadCls = oneMinute >= VERY_HIGH_LOAD ? 'bad' : oneMinute >= HIGH_LOAD ? 'over' : '';
-  const load = cell('health', 'cpu', OPS.load,
-    // High load is said here, once: the cell turns amber (red when very high) and shows the warning sign; there is no second line for it under the strip.
-    loadCls ? `${ico('alert')}${num(oneMinute.toFixed(1), loadCls === 'bad' ? 'bad' : 'warn')}`
+  const load = cell('health', loadCls ? 'alert' : 'cpu', OPS.load,
+    // High load is said here, once: the card's frame and square turn amber (red when very high) with the word beside the number; there is no second line for it under the strip.
+    loadCls ? `${num(oneMinute.toFixed(1), loadCls === 'bad' ? 'bad' : 'warn')}<span class="chip">${loadCls === 'bad' ? OPS.veryHigh : OPS.high}</span>`
       : `${num(oneMinute.toFixed(1))}<span class="ox-meter" aria-hidden="true" style="--at:${((HIGH_LOAD / scale) * 100).toFixed(1)}%"><b style="width:${Math.min(100, (oneMinute / scale) * 100).toFixed(1)}%"></b><u></u></span>`,
-    tx('load.tip', { name: tx('pill.load'), state: tx('load.level')[oneMinute >= VERY_HIGH_LOAD ? 'bad' : oneMinute >= HIGH_LOAD ? 'mid' : 'ok'], one: m.one, five: m.five, fifteen: m.fifteen, cores: m.cores, gates: (m.gateIds || []).join(tx('list.sep')) || tx('empty.none') }), loadCls === 'bad' ? 'bad' : loadCls ? 'hot' : '');
+    tx('load.tip', { name: tx('pill.load'), state: tx('load.level')[oneMinute >= VERY_HIGH_LOAD ? 'bad' : oneMinute >= HIGH_LOAD ? 'mid' : 'ok'], one: m.one, five: m.five, fifteen: m.fifteen, cores: m.cores, gates: (m.gateIds || []).join(tx('list.sep')) || tx('empty.none') }), loadCls === 'bad' ? 'bad' : loadCls ? 'hot' : '', '', loadCls === 'bad' ? 'bad' : loadCls ? 'wait' : '');
   // What this project has used, in all: the tokens of its Claude Code sessions without cache reads, since the monitor was activated here,
   // and the dollars of its runs on a Console key (from the same answer as the credit panel). A run on the key is a claude of its own with
   // a settings folder of its own, without this plugin, so its tokens are not in the first number. The panel the cell opens has the days.
@@ -4227,7 +4235,7 @@ const renderHealth = () => {
   const usageLines = [used ? tx('ops.usageTip', { n: exactTokens(used), date: isolated(dayOf(s.usage.activatedAt)) }) : tx('ops.tokensNone'), ...(spent ? [keyLine()] : [])];
   const figure = (cls, icon, value) => `<span class="fig${cls}">${ico(icon)}${value}</span>`;
   const usage = cell('usage-sec', 'hash', OPS.usage,
-    figure('', 'bot', used ? num(compactTokens(used)) : DASH) + (spent ? figure(' fig-key', 'key', typeof spent.usd === 'number' ? num(shortUsd(spent.usd)) : DASH) : ''),
+    `<span class="pair">${figure('', 'bot', used ? num(compactTokens(used)) : DASH)}${spent ? figure(' fig-key', 'key', typeof spent.usd === 'number' ? num(shortUsd(spent.usd)) : DASH) : ''}</span>`,
     usageLines.join('\n'), '', `${OPS.usage}: ${usageLines.join(' · ')}`);
   setCells('hcells', [agents, gate, release, load, usage]);
   const stripNow = stripAlerts(alertsNow);
@@ -4235,8 +4243,9 @@ const renderHealth = () => {
   tickClocks();
 };
 
-// One half of the agents cell: the icon, how many run, and under them that number out of the most at once (more than that: a full bar).
-const agentHalf = (cls, icon, running, most) => `<span class="ag${cls}${running ? '' : ' zero'}"><span class="ag-n">${ico(icon)}${num(running)}</span><span class="ag-bar"><i style="width:${Math.min(100, Math.round((100 * running) / (most || 1)))}%"></i></span></span>`;
+// One half of the agents cell: the icon, how many run out of the most at once, and a bar of the same (more than that: a full bar).
+const agentHalf = (cls, icon, running, most) => `<span class="ag${cls}${running ? '' : ' zero'}"><span class="ag-n">${ico(icon)}<span class="fr">${num(running)}${most ? `<span class="of">/ ${most}</span>` : ''}</span></span><span class="ag-bar"><i style="width:${Math.min(100, Math.round((100 * running) / (most || running || 1)))}%"></i></span></span>`;
+const creditOffHalf = () => `<span class="ag ag-credit zero off"><span class="ag-n">${ico('key')}<span class="m">${OPS.creditOff}</span></span><span class="ag-bar"><i style="width:0%"></i></span></span>`;
 // The credit's side: its half of the cell, and its words for the tooltip and for a screen reader.
 const creditAgents = ({ runs, atOnce }) => {
   const active = runs.filter((run) => isActiveRun(run) && !run.waits); // one that waits runs nothing
@@ -4245,6 +4254,7 @@ const creditAgents = ({ runs, atOnce }) => {
   const limit = txn('ops.creditLimit', atOnce);
   return {
     half: agentHalf(' ag-credit', 'key', active.length, atOnce),
+    running: active.length,
     lines: [count, ...named, limit],
     spoken: [active.length ? `${count}: ${named.join(tx('list.sep'))}` : count, limit],
   };
@@ -4526,15 +4536,45 @@ const bullet = (ms, usual, cls, live = '') => {
 const COUNT_WORD = [tx('cnt.pass'), tx('cnt.fail'), tx('cnt.skip')].map((word) => word.replace(/^\S+\s*/, ''));
 const gateCounts = (pass, fail, skipped) => `<span class="gcounts"><span class="num p" title="${COUNT_WORD[0]}">${pass}</span><span class="num f${fail ? ' hot' : ''}" title="${COUNT_WORD[1]}">${fail}</span><span class="num k" title="${COUNT_WORD[2]}">${skipped}</span></span>`;
 const GATE_STEPS = tx('gate.steps');
+// The machine lock (lib/machine-lock.js) on a gate row: what a waiting gate waits for, and the warning of one that runs without it.
+// Pure, so test/page-machine-wait.test.js runs it with the dictionary. clock: an ISO time as HH:MM.
+/* machine-wait:begin */
+const machineWaitText = (g, { tx, txn, clock }) => {
+  const minutes = (seconds) => txn('mwait.minutes', Math.round(Math.max(0, seconds) / 60));
+  if (g.phase === 'queued') {
+    const wait = g.wait || { layer: 'machine', holder: null };
+    if (wait.layer === 'local') return { cls: 'm', text: tx('mwait.local') };
+    const h = wait.holder;
+    if (!h) return { cls: 'm', text: tx('mwait.unknown') };
+    const known = tx('mwait.known', { project: h.project || '?', task: h.task || '?', since: clock(h.since) || '?' });
+    return { cls: 'm', text: `${known}${h.leftSeconds === null || h.leftSeconds === undefined ? '' : tx('mwait.left', { left: minutes(h.leftSeconds) })}` };
+  }
+  const machine = g.machine;
+  if (!machine) return null;
+  if (machine.state === 'off') return { cls: 'warn', text: tx('mwait.off') };
+  if (machine.state === 'none') return { cls: 'warn', text: machine.missing ? tx('mwait.none') : tx('mwait.noneOther') };
+  const h = machine.holder;
+  if (!h) return { cls: 'warn', text: tx('mwait.gaveUpUnknown') };
+  return { cls: 'warn', text: tx('mwait.gaveUp', { project: h.project || '?', task: h.task || '?', held: minutes(h.heldSeconds || 0) }) };
+};
+/* machine-wait:end */
+const machineWaitLine = (g) => machineWaitText(g, { tx, txn, clock: clock24 });
+// A gate that waits for the machine lock: no clock against the usual time (it has not started), only how long it has waited.
+const queuedGate = (g) => {
+  const said = machineWaitLine(g);
+  return `<div class="ox-tr" role="row" data-key="${esc('gate:' + g.id)}" title="${esc(`${gateTitle(g.id)} · ${said.text}`)}">${stIcon('wait', said.text)}<span class="en strong">${esc(g.id)}</span><span>${laneChip(g.lane)}</span><span class="ox-c-commit en">${esc(g.commit || '')}</span>${DASH}<span class="ox-dur"><span class="num tk" data-since="${esc(g.queuedAt)}"></span></span><span class="ox-end m">${ico('pause')}</span><span class="ox-under m" dir="auto">${esc(said.text)}</span></div>`;
+};
 // A running gate: its clock against the usual time, the counts so far, how far the tests are; under it, the file being tested now.
 const runningGate = (g) => {
+  if (g.phase === 'queued') return queuedGate(g);
+  const machineSaid = machineWaitLine(g);
   const done = (g.pass || 0) + (g.fail || 0) + (g.skipped || 0);
   const pct = gatePct(g, Date.now()); // the row's one number: never 100% while it runs (see gatePct)
   const files = g.fileLabels || [];
   const step = g.streaming && !g.lint && !done ? 1 : 2; // the stages the gate log shows: start, lint, tests, result
   const what = `${GATE_STEPS[step]} · ${step === 1 ? tx('gate.whatLint') : g.streaming && pct !== null ? tx('gate.whatTests', { pct }) : tx('gate.whatRun')}`;
   const nowLine = files.length ? `${tx('gate.nowRunning')}: ${files[0].label}${files.length > 1 ? ` ${txn('more', files.length - 1)}` : ''}` : g.streaming ? '' : tx('gate.oldRun');
-  return `<div class="ox-tr run" role="row" data-key="${esc('gate:' + g.id)}" title="${esc(`${gateTitle(g.id)} · ${what}`)}">${stIcon('run', what)}<span class="en strong">${esc(g.id)}</span><span>${laneChip(g.lane)}</span><span class="ox-c-commit en">${esc(g.commit || '')}</span>${g.streaming ? gateCounts(g.pass || 0, g.fail || 0, g.skipped || 0) : DASH}<span class="ox-dur" title="${esc(`${tx('gate.since')} · ${tx('meter.usual', { usual: fmtClock(g.usualMs) })} ${usualNote(g)} ${usualTitle(g)}`.trim())}"><span class="num tk" data-since="${esc(g.startedAt)}"></span>${bullet(Date.now() - Date.parse(g.startedAt), g.usualMs, 'run', ` data-since="${esc(g.startedAt)}" data-usual="${g.usualMs || 0}"`)}</span><span class="ox-end run"${pct === null ? '' : ` title="${esc(`${OPS.progress} ≈${pct}%`)}"`}>${pct === null ? ico('play') : num(`${pct}%`)}</span>${nowLine ? `<span class="ox-under m" dir="auto">${esc(nowLine)}</span>` : ''}${g.fail ? `<span class="ox-under">${failsBlock(g.failures, g.fail)}</span>` : ''}</div>`;
+  return `<div class="ox-tr run" role="row" data-key="${esc('gate:' + g.id)}" title="${esc(`${gateTitle(g.id)} · ${what}`)}">${stIcon('run', what)}<span class="en strong">${esc(g.id)}</span><span>${laneChip(g.lane)}</span><span class="ox-c-commit en">${esc(g.commit || '')}</span>${g.streaming ? gateCounts(g.pass || 0, g.fail || 0, g.skipped || 0) : DASH}<span class="ox-dur" title="${esc(`${tx('gate.since')} · ${tx('meter.usual', { usual: fmtClock(g.usualMs) })} ${usualNote(g)} ${usualTitle(g)}`.trim())}"><span class="num tk" data-since="${esc(g.startedAt)}"></span>${bullet(Date.now() - Date.parse(g.startedAt), g.usualMs, 'run', ` data-since="${esc(g.startedAt)}" data-usual="${g.usualMs || 0}"`)}</span><span class="ox-end run"${pct === null ? '' : ` title="${esc(`${OPS.progress} ≈${pct}%`)}"`}>${pct === null ? ico('play') : num(`${pct}%`)}</span>${machineSaid ? `<span class="ox-under ${machineSaid.cls}" dir="auto">${esc(machineSaid.text)}</span>` : ''}${nowLine ? `<span class="ox-under m" dir="auto">${esc(nowLine)}</span>` : ''}${g.fail ? `<span class="ox-under">${failsBlock(g.failures, g.fail)}</span>` : ''}</div>`;
 };
 const GATE_HEAD = tx('gates.th');
 // A finished gate: result, id, lane, commit (wide window), the three counts, its time against the lane's usual time, when it ended.

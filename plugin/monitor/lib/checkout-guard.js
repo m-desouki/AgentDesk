@@ -147,9 +147,13 @@ const gitMoves = (command, cwd) => gitCalls(command, cwd).filter(movesHead).map(
 
 // The holder comes from a lock file in the state folder: only a word, a quoted path and a real time are taken from it.
 const sinceOf = (at) => { const ms = typeof at === 'string' ? Date.parse(at) : NaN; return Number.isNaN(ms) ? '' : `, since ${new Date(ms).toISOString()}`; };
-const blockMessage = (move, holder) => [
-  `Blocked by the AgentDesk checkout guard: gate ${oneWord(holder.task, '?')} is running in ${shownPath(holder.target || move.dir)} (pid ${Number(holder.pid)}${sinceOf(holder.at)}).`,
-  `\`git ${move.subcommand}\` there would change the code under test while the tests run, and the gate would fail or cover the wrong commit.`,
+// queued: the gate holds the checkout but waits for the machine lock (lib/machine-lock.js): it is queued, not running yet. The checkout
+// stays held all the same: the gate reads the commit after its locks, and the code it then tests must be the code it was asked for.
+const blockMessage = (move, holder, { queued = false } = {}) => [
+  queued
+    ? `Blocked by the AgentDesk checkout guard: gate ${oneWord(holder.task, '?')} holds ${shownPath(holder.target || move.dir)} (pid ${Number(holder.pid)}${sinceOf(holder.at)}): it is queued for the machine lock, not running yet.`
+    : `Blocked by the AgentDesk checkout guard: gate ${oneWord(holder.task, '?')} is running in ${shownPath(holder.target || move.dir)} (pid ${Number(holder.pid)}${sinceOf(holder.at)}).`,
+  `\`git ${move.subcommand}\` there would change the code ${queued ? 'the gate is about to test' : 'under test while the tests run'}, and the gate would fail or cover the wrong commit.`,
   'Wait until the gate ends (GATE-DONE), or read other commits without moving HEAD: `git show <rev>:<file>`, `git diff <a> <b>`, `git log <rev>`, or use a separate worktree.',
 ].join(' ');
 
