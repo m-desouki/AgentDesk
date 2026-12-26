@@ -241,4 +241,10 @@ const ASKING_WORDS = 'wait waiting awaiting need needs needed approval approve d
 // Where an ask goes on to say what it waits for.
 const PURPOSE_CLAUSE = /(?:^|\s)(?:so|before|after|until|once|when|عشان|علشان|قبل|بعد|لما|حتى|حتي)(?=\s|$)/i;
 
-module.exports = { PURPOSE_CLAUSE, STOP_WORDS, ASKING_WORDS, NOUN_VERBS, NEWS_VERBS, REFLEXIVE_ORDERS, NEW_SUBJECT, DUE_TO, LATER, DENIED, CLAUSE_MARK, PART_MARK, LEFT_FOR_LATER, ASKS_THE_OWNER, WAITS_FOR_ANSWER, ANSWERED_AT_ONCE, CHOICE_TITLE, TELLS_OF_THE_PAST, NARRATED, EXPLAINED, WAITS, OWED_HEAD, OFFERS, COORDINATOR_WAITS, RECEIVED, IN_DOUBT, ASKED_ON, ANSWER_WORDS, WAITS_ON_YOU, HOW_TO_VERBS, TYPE_PHRASE, STEP_VERBS, LEAD_IN_WORDS, LEAD_IN_PHRASES, CONDITION_WORDS, SUGGESTION_WORDS, OWN_ACTION_WORDS, FIRST_PERSON_WORDS, SKIP_PHRASES, STATUS_WORDS, STATUS_SECOND_WORDS, NARRATION_CUES, RAW_NARRATION_CUE, DETERMINERS, SHELL_TAGS, NO_STEP_MARKER, WAY_BACK, NONE_WAITS, SIGN_OFF };
+// Two asks in one message (lib/turn-analysis.js), matched on folded text.
+// "The design is done and waits for your approval. Shall I start?": a bare go-ahead names no matter of its own, so an approval with
+// no subject after it ("your approval", not "your approval on X") is the same thing.
+const BARE_APPROVAL = /(?:موافقتك|your (?:approval|ok))[\s.!]*$/u;
+const BARE_GO_AHEAD = /^\s*(?:(?:تحب )?(?:ا|ن)(?:بدا|كمل|نفذ|مشي)(?: في)?(?: (?:ال)?(?:تنفيذ|شغل)| فيه| فيها)?|(?:shall|should) (?:i|we) (?:start|begin|proceed|continue|go ahead)(?: implementing| the implementation| with (?:it|the implementation))?)\s*[?\u061F]\s*$/u;
+
+module.exports = { BARE_APPROVAL, BARE_GO_AHEAD, PURPOSE_CLAUSE, STOP_WORDS, ASKING_WORDS, NOUN_VERBS, NEWS_VERBS, REFLEXIVE_ORDERS, NEW_SUBJECT, DUE_TO, LATER, DENIED, CLAUSE_MARK, PART_MARK, LEFT_FOR_LATER, ASKS_THE_OWNER, WAITS_FOR_ANSWER, ANSWERED_AT_ONCE, CHOICE_TITLE, TELLS_OF_THE_PAST, NARRATED, EXPLAINED, WAITS, OWED_HEAD, OFFERS, COORDINATOR_WAITS, RECEIVED, IN_DOUBT, ASKED_ON, ANSWER_WORDS, WAITS_ON_YOU, HOW_TO_VERBS, TYPE_PHRASE, STEP_VERBS, LEAD_IN_WORDS, LEAD_IN_PHRASES, CONDITION_WORDS, SUGGESTION_WORDS, OWN_ACTION_WORDS, FIRST_PERSON_WORDS, SKIP_PHRASES, STATUS_WORDS, STATUS_SECOND_WORDS, NARRATION_CUES, RAW_NARRATION_CUE, DETERMINERS, SHELL_TAGS, NO_STEP_MARKER, WAY_BACK, NONE_WAITS, SIGN_OFF };
