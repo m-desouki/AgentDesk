@@ -631,12 +631,14 @@
   .hc .v { font-variant-numeric: tabular-nums; }
   .hc .v .num, .hc .v .en { font-size: 15px; font-weight: 600; color: var(--text); }
   .hc .v .gid { display: inline-flex; gap: 5px; align-items: center; }
-  /* One scale for the cards at every width: Arabic words 13px (the page's task titles), values 15px, percentages 12px, the chip 11px. */
+  /* One scale for the cards at every width: Arabic words 13px (the page's task titles), values 15px, percentages 12px.
+     The gate's id and the usage figures are the two long values of the row: 12px in the page's own face (the mono one is wider and looks
+     heavier), so they do not outweigh the short counts. */
+  .hc[data-jump="tests-sec"] .v .num, .hc[data-jump="usage-sec"] .v .num { font-family: var(--font); font-size: 12px; }
   /* "≈ 44 min" and "≈31%" read in the page's direction, the sign first */
   .ox-pct.num { direction: inherit; }
   .hc .v .num.warn { color: var(--amber); } .hc .v .num.bad { color: var(--red); } .hc .v .num.m, .hc .v .m { color: var(--muted); font-weight: 400; font-size: 13px; }
   .hc .v .pct { color: var(--muted); font-family: var(--mono); font-size: 12px; font-weight: 400; direction: ltr; unicode-bidi: isolate; }
-  .hc .v .chip { flex: none; padding: 0 6px; border-radius: 4px; background: var(--red-bg); color: var(--red); font-size: 11px; font-weight: 500; line-height: 18px; }
   .hc .v .short { display: none; }
   .hc .v .dv, .hc .v .num.dv { font-size: 15px; font-weight: 600; line-height: 24px; } .hc .v .dv svg { width: 16px; height: 16px; } .hc .v .dv.ok { color: var(--green); } .hc .v .dv.wait, .hc .v .num.dv.wait { color: var(--amber); }
   .hc .v .dv.spin { display: inline-grid; animation: dvspin 1.2s linear infinite; } @keyframes dvspin { to { transform: rotate(360deg); } }
@@ -971,7 +973,7 @@
   /* ---- the pane layout ----
      The load cell carries its own warning (no second strip for it); the gate cell names the gate and never cuts its id; the day is one line;
      the feed lines are laid out by column (clock, kind, text, task id); the header's row 2 keeps even 8px gaps. */
-  .hc.hot { box-shadow: 0 0 0 1px color-mix(in srgb, var(--amber) 55%, transparent); } .hc.hot .v .num { color: var(--amber); } .hc.hot .v .chip { background: var(--amber-bg); color: var(--amber); }
+  .hc.hot { box-shadow: 0 0 0 1px color-mix(in srgb, var(--amber) 55%, transparent); } .hc.hot .v .num { color: var(--amber); }
   .hc.bad { box-shadow: 0 0 0 1px color-mix(in srgb, var(--red) 55%, transparent); } .hc.bad .v .num { color: var(--red); }
   .hc .v .gid { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; direction: ltr; }
   .ox-el .u, .ox-dash { color: var(--muted); }
@@ -1297,7 +1299,6 @@
     .hc .k { align-self: center; } .hc .kt { white-space: normal; }
     .hc .v { grid-column: 1 / -1; flex-wrap: wrap; gap: 2px 5px; height: auto; min-height: 24px; }
     .hc .v .pair { gap: 2px 6px; } .hc .v .ag-n, .hc .v .fig { gap: 2px; }
-    .hc .v .chip { padding: 0 4px; }
   }
   @container health (max-width: 543.98px) {
     .hcells { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
@@ -1305,7 +1306,6 @@
     .hc:nth-child(5) { grid-column: span 2; }
     .hc .bdg { width: 28px; height: 28px; }
     .hc .v { flex-wrap: wrap; gap: 0 5px; height: auto; min-height: 24px; }
-    .hc .v .chip { display: none; }
     .hc .v .pair { column-gap: 6px; } .hc .v .ag-n, .hc .v .fig { gap: 2px; }
   }
 </style>
@@ -4243,9 +4243,9 @@ const renderHealth = () => {
   const scale = Math.max(HIGH_LOAD * 1.2, oneMinute * 1.05);
   const loadCls = oneMinute >= VERY_HIGH_LOAD ? 'bad' : oneMinute >= HIGH_LOAD ? 'over' : '';
   const load = cell('health', loadCls ? 'alert' : 'cpu', OPS.load,
-    // High load is said here, once: the card's frame and square turn amber (red when very high) with the word beside the number; there is no second line for it under the strip.
-    loadCls ? `${num(oneMinute.toFixed(1), loadCls === 'bad' ? 'bad' : 'warn')}<span class="chip">${loadCls === 'bad' ? OPS.veryHigh : OPS.high}</span>`
-      : `${num(oneMinute.toFixed(1))}<span class="ox-meter" aria-hidden="true" style="--at:${((HIGH_LOAD / scale) * 100).toFixed(1)}%"><b style="width:${Math.min(100, (oneMinute / scale) * 100).toFixed(1)}%"></b><u></u></span>`,
+    // High load is said here, once, by colour: the card's frame, square, number and bar turn amber (red when very high). No word beside the
+    // number and no second line under the strip; the tooltip names the level.
+    `${num(oneMinute.toFixed(1), loadCls === 'bad' ? 'bad' : loadCls ? 'warn' : '')}<span class="ox-meter" aria-hidden="true" style="--at:${((HIGH_LOAD / scale) * 100).toFixed(1)}%"><b${loadCls ? ` class="${loadCls}"` : ''} style="width:${Math.min(100, (oneMinute / scale) * 100).toFixed(1)}%"></b><u></u></span>`,
     tx('load.tip', { name: tx('pill.load'), state: tx('load.level')[oneMinute >= VERY_HIGH_LOAD ? 'bad' : oneMinute >= HIGH_LOAD ? 'mid' : 'ok'], one: m.one, five: m.five, fifteen: m.fifteen, cores: m.cores, gates: (m.gateIds || []).join(tx('list.sep')) || tx('empty.none') }), loadCls === 'bad' ? 'bad' : loadCls ? 'hot' : '', '', loadCls === 'bad' ? 'bad' : loadCls ? 'wait' : '');
   // What this project has used, in all: the tokens of its Claude Code sessions without cache reads, since the monitor was activated here,
   // and the dollars of its runs on a Console key (from the same answer as the credit panel). A run on the key is a claude of its own with

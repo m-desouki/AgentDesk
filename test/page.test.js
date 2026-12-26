@@ -125,6 +125,16 @@ test('decision buttons: no options or one option keeps Approve / Reject; an opti
   assert.match(markup, /data-note="&lt;b&gt;&quot;x&quot;&lt;\/b&gt; &amp; y"/);
 });
 
+test('«لا» and «لأ» mean no when the word ends there, never as the first letters of another word', () => {
+  const choices = (labels) => labels.map((label) => `${label}=${buttonsOf(decisionButtons('decision-6', [label, 'تاني']))[0].choice}`);
+  const no = ['لا', 'لا، اتركه', 'لا.', 'لا اتركه', 'لا: نكمل', ' لا ', 'لا؟', 'لأ', 'لأ، بعدين', 'لاحقًا', 'لاحقا', 'no', 'No, keep it', 'not now',
+    'لاَ', 'لَا', 'لـا', 'لأَ', 'لأً', 'لأـ', 'لَا، اتركه'];
+  assert.deepEqual(choices(no), no.map((label) => `${label}=rejected`));
+  const yes = ['لازم', 'لايق', 'لأن الوقت مناسب', 'لأول مرة', 'now', 'notify me', 'November',
+    'لا مانع', 'لا بأس', 'لا باس، نفّذ', 'لا مشكلة', 'لَا مانع', 'لأَن الوقت مناسب', 'لَازم'];
+  assert.deepEqual(choices(yes), yes.map((label) => `${label}=accepted`));
+});
+
 test('an option is kept apart with the direction of its own words, on a button and nowhere in the click', () => {
   const markup = decisionButtons('decision-4', ['الإبقاء على «القديم»', 'Keep "old"', '1.4']);
   assert.match(markup, /<bdi dir="rtl">الإبقاء على «القديم»<\/bdi><\/button>/);
@@ -873,7 +883,8 @@ test('high load is said once: its cell turns amber or red, and the strip under t
   assert.match(html, /\.hc\.hot \{ box-shadow: [^}]*var\(--amber\)/, 'a frame, no fill');
   assert.match(html, /\.hc\.bad \{ box-shadow: [^}]*var\(--red\)/);
   assert.doesNotMatch(html, /\.hc\.(hot|bad) \{[^}]*background/);
-  assert.match(script, /loadCls === 'bad' \? OPS\.veryHigh : OPS\.high/, 'and the word beside the number');
+  assert.doesNotMatch(script, /OPS\.(veryHigh|high)\b/, 'no word beside the number');
+  assert.match(script, /<b\$\{loadCls \? ` class="\$\{loadCls\}"` : ''\}/, 'the bar stays at every level, in the level\'s colour');
   // the gate card names the gate with its percentage, and its state in the label; every running id is in its tooltip
   assert.match(script, /const gateWord = \{ run: OPS\.gateRun, ok: OPS\.gateOk, fail: OPS\.gateFail, halt: OPS\.gateHalt \}\[gateState\];/);
   assert.match(script, /tx\('gate\.tipOn', \{ ids: running\.map\(\(g\) => g\.id\)/);

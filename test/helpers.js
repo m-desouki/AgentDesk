@@ -115,6 +115,20 @@ const makeStartedProject = (options) => {
 const running = new Set();
 require('node:test').after(() => { for (const child of running) child.kill('SIGKILL'); });
 
+// wait-for-flag.js, a gate command that stays until `.monitor/go` appears in its checkout. It ends with an error once the test
+// file that wrote it is gone. A test names each checkout it runs it in with endsWithTest: the flag is written there when the test
+// ends, passed or failed, so no gate stays behind. (Killing verify.js with SIGKILL would leave the command running.)
+const FLAG_GATE = `const fs = require('fs'); setInterval(() => { process.kill(${process.pid}, 0); if (fs.existsSync('.monitor/go')) process.exit(0); }, 30);\n`;
+const flagDirs = new Set();
+const endsWithTest = (dir) => { flagDirs.add(dir); return dir; };
+require('node:test').afterEach(() => {
+  for (const dir of flagDirs) {
+    fs.mkdirSync(path.join(dir, '.monitor'), { recursive: true });
+    fs.writeFileSync(path.join(dir, '.monitor', 'go'), '');
+  }
+  flagDirs.clear();
+});
+
 // Environment for a child script: this project only, nothing inherited that could point at another one.
 const projectEnv = (project, extra = {}) => {
   const env = { ...process.env, ...extra };
@@ -220,4 +234,4 @@ const outputWithoutRole = (output) => {
   return rest ? { ...output, hookSpecificOutput: { ...output.hookSpecificOutput, additionalContext: rest } } : null;
 };
 
-module.exports = { withoutRole, outputWithoutRole, readsAttrSource, needsBacklogCli, aloneDir, CLI_FILE, filterOnlyRoot, MONITOR_DIR, PLUGIN_DIR, tmpDir, git, makeProject, makeStartedProject, quietPort, projectEnv, runScript, startScript, readJson, sleep, waitFor, cpuMs, withCardFp, pageCookie };
+module.exports = { FLAG_GATE, endsWithTest, withoutRole, outputWithoutRole, readsAttrSource, needsBacklogCli, aloneDir, CLI_FILE, filterOnlyRoot, MONITOR_DIR, PLUGIN_DIR, tmpDir, git, makeProject, makeStartedProject, quietPort, projectEnv, runScript, startScript, readJson, sleep, waitFor, cpuMs, withCardFp, pageCookie };

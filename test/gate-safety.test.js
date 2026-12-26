@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
-const { git, makeProject, runScript, startScript, readJson, waitFor, tmpDir } = require('./helpers');
+const { git, makeProject, runScript, startScript, readJson, waitFor, tmpDir, FLAG_GATE, endsWithTest } = require('./helpers');
 const { spawn, spawnSync } = require('child_process');
 const safety = require('../plugin/monitor/lib/gate-safety');
 const { pidAlive: alive } = require('../plugin/monitor/lib/pid-alive');
@@ -151,9 +151,9 @@ test('waitForLoad: after the longest wait the gate runs anyway; a wait of 0 neve
 
 // --- verify.js, end to end ---
 const GATE_ENV = { VERIFY_NO_PREFLIGHT: '1' };
-const FLAG_GATE = "const fs = require('fs'); const t = setInterval(() => { if (fs.existsSync('.monitor/go')) { clearInterval(t); process.exit(0); } }, 30);\n";
 const flagProject = () => {
   const project = makeProject({ withGit: true, config: { gate: { lanes: { full: { command: 'node wait-for-flag.js' } } } }, files: { 'wait-for-flag.js': FLAG_GATE } });
+  endsWithTest(project.root);
   return project;
 };
 const checksOf = (project) => readJson(path.join(project.stateDir, 'checks.json'));
@@ -225,6 +225,7 @@ test('one full gate at a time: a full gate in another checkout of the project wa
   const project = flagProject();
   const worktree = path.join(project.root, '..', `${path.basename(project.root)}-wt`);
   git(project.root, 'worktree', 'add', '-q', worktree, '-b', 'task-2');
+  endsWithTest(worktree);
   const first = startScript(project, 'verify.js', ['MAIN'], { env: GATE_ENV });
   await waitFor(() => checksOf(project).MAIN?.result === 'running', { what: 'the first gate to start' });
   const second = startScript(project, 'verify.js', ['TASK-2', worktree], { env: { ...GATE_ENV, VERIFY_LOCK_WAIT_S: '30' } });

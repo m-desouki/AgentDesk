@@ -381,7 +381,7 @@
     'ops.th': ['العملية', 'التقدم · المرحلة', 'النموذج', 'المدة / المعتاد'],
     'bug.word': 'عيب', 'bug.sign': 'عيب · {state}',
     'ops.agentsTh': ['المهمة', 'المرجع', 'النموذج', 'المدة', 'البدء'],
-    'ops': { agents: 'المساعدون', idle: 'لا أحد يعمل', failed: 'فشل', today: 'اليوم', gate: 'الفحص', gates: 'الفحوص', last: 'آخر:', release: 'الإصدار', releaseCell: 'النشر', deployed: 'منشور', toDeploy: 'للنشر', deploying: 'ينشر', sync: 'مطابق للفرع الرئيسي', syncShort: 'مطابق', inSync: 'مطابق للفرع الرئيسي', ahead: 'معلقة', deployedAt: 'نشر', took: 'مدة النشر', load: 'الحمل', high: 'مرتفع', veryHigh: 'مرتفع جدا', gateRun: 'يعمل', gateOk: 'نجح', gateFail: 'فشل', gateHalt: 'توقف', notDeployed: 'لم ينشر', creditOff: 'مقفول', limit: 'الحد 10', usage: 'الاستهلاك', view: 'عرض', id: 'المعرف', noUsual: 'لا مدة معتادة مسجلة', progress: 'التقدم', estimated: 'تقدير من المدة المعتادة', reported: 'أبلغ به المساعد', noBasis: 'لا سجل سابق يبنى عليه تقدير التقدم', overUsual: 'تجاوز المدة المعتادة', noReport: 'بلا تقرير بعد', noReportTip: 'لم يبلغ المساعد بنسبة بعد؛ يظهر الرقم عند أول تقرير فعلي' },
+    'ops': { agents: 'المساعدون', idle: 'لا أحد يعمل', failed: 'فشل', today: 'اليوم', gate: 'الفحص', gates: 'الفحوص', last: 'آخر:', release: 'الإصدار', releaseCell: 'النشر', deployed: 'منشور', toDeploy: 'للنشر', deploying: 'ينشر', sync: 'مطابق للفرع الرئيسي', syncShort: 'مطابق', inSync: 'مطابق للفرع الرئيسي', ahead: 'معلقة', deployedAt: 'نشر', took: 'مدة النشر', load: 'الحمل', gateRun: 'يعمل', gateOk: 'نجح', gateFail: 'فشل', gateHalt: 'توقف', notDeployed: 'لم ينشر', creditOff: 'مقفول', limit: 'الحد 10', usage: 'الاستهلاك', view: 'عرض', id: 'المعرف', noUsual: 'لا مدة معتادة مسجلة', progress: 'التقدم', estimated: 'تقدير من المدة المعتادة', reported: 'أبلغ به المساعد', noBasis: 'لا سجل سابق يبنى عليه تقدير التقدم', overUsual: 'تجاوز المدة المعتادة', noReport: 'بلا تقرير بعد', noReportTip: 'لم يبلغ المساعد بنسبة بعد؛ يظهر الرقم عند أول تقرير فعلي' },
     'feed.all': 'الكل',
     'feed.kinds': 'تصفية الأخبار حسب النوع',
     'today.title': 'اليوم',
@@ -1283,7 +1283,7 @@
     'ops.th': ['Operation', 'Progress · stage', 'Model', 'Elapsed / usual'],
     'bug.word': 'Bug', 'bug.sign': 'Bug · {state}',
     'ops.agentsTh': ['Job', 'Ref', 'Model', 'Took', 'Started'],
-    'ops': { agents: 'Agents', idle: 'None running', failed: 'failed', today: 'today', gate: 'Gate', gates: 'Gates', last: 'Last:', release: 'Release', releaseCell: 'Deploy', deployed: 'Deployed', toDeploy: 'To deploy', deploying: 'Deploying', sync: 'In sync with main', syncShort: 'In sync', inSync: 'in sync with main', ahead: 'pending', deployedAt: 'Deployed', took: 'Deploy took', load: 'Load', high: 'high', veryHigh: 'very high', gateRun: 'running', gateOk: 'passed', gateFail: 'failed', gateHalt: 'stopped', notDeployed: 'Not deployed', creditOff: 'off', limit: 'limit 10', usage: 'Usage', view: 'View', id: 'ID', noUsual: 'No usual time on record', progress: 'Progress', estimated: 'estimated from the usual time', reported: 'reported by the agent', noBasis: 'No history to estimate progress from', overUsual: 'past its usual time', noReport: 'no report', noReportTip: 'The agent has not reported progress yet; the number shows with its first real report' },
+    'ops': { agents: 'Agents', idle: 'None running', failed: 'failed', today: 'today', gate: 'Gate', gates: 'Gates', last: 'Last:', release: 'Release', releaseCell: 'Deploy', deployed: 'Deployed', toDeploy: 'To deploy', deploying: 'Deploying', sync: 'In sync with main', syncShort: 'In sync', inSync: 'in sync with main', ahead: 'pending', deployedAt: 'Deployed', took: 'Deploy took', load: 'Load', gateRun: 'running', gateOk: 'passed', gateFail: 'failed', gateHalt: 'stopped', notDeployed: 'Not deployed', creditOff: 'off', limit: 'limit 10', usage: 'Usage', view: 'View', id: 'ID', noUsual: 'No usual time on record', progress: 'Progress', estimated: 'estimated from the usual time', reported: 'reported by the agent', noBasis: 'No history to estimate progress from', overUsual: 'past its usual time', noReport: 'no report', noReportTip: 'The agent has not reported progress yet; the number shows with its first real report' },
     'feed.all': 'All',
     'feed.kinds': 'Filter the feed by kind',
     'today.title': 'Today',
@@ -1810,8 +1810,10 @@
 
   // Not shown to anyone: patterns that recognise words in text the coordinator or an agent wrote (in either language).
   const match = {
-    // a decision option that means "no / not now" is sent as rejected
-    rejectOption: /^(لا\b|لأ|رفض|ارفض|أج\u0651?ل|اج\u0651?ل|تأجيل|لاحق[\u064B]?ا|اتركه|سيبه|ليس الآن|مش دلوقتي|no\b|not now|reject|decline|defer|postpone|later\b|leave it)/i,
+    // a decision option that means "no / not now" is sent as rejected. \b only knows Latin letters: the Arabic «لا» and
+    // «لأ» end where no letter, mark or digit follows, so «لا، اتركه» is a no while «لازم» and «لأن» are not; tashkeel and tatweel inside the word are skipped. «لا مانع», «لا بأس» and
+    // «لا مشكلة» mean yes
+    rejectOption: /^((?!ل[\u064B-\u0652\u0640]*[اأ][\u064B-\u0652\u0640]*\s+(?:مانع|ب[أا]س|مشكل[ةه]))ل[\u064B-\u0652\u0640]*[اأ][\u064B-\u0652\u0640]*(?![\p{L}\p{M}\p{N}])|رفض|ارفض|أج\u0651?ل|اج\u0651?ل|تأجيل|لاحق[\u064B]?ا|اتركه|سيبه|ليس الآن|مش دلوقتي|no\b|not now|reject|decline|defer|postpone|later\b|leave it)/iu,
     // "recorded - will start after X": the first word is dropped from a start request's answer
     recordedPrefix: /^(اتسجلت|سجلت|تم التسجيل|recorded|noted)\s*[—:-]\s*/i,
     startedPrefix: /^(بدأ|started)/i,
