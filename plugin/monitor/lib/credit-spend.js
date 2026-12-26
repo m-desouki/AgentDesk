@@ -36,7 +36,7 @@
 //                            higher one in the file counts for nothing. key: { tag, since } of the key the owner said yes with, or null
 //                            for none (lib/credit-service.js works it out from the key itself when the yes is given): the run is counted
 //                            and tagged with it, and refused with 'key' where keyNow() says another. Left out, keyNow() is used. A review or a fix (of: the id of the build) is taken only right after
-//                            the run it follows, for the same task, at most MAX_FIXES fixes, at most MAX_WAITS tries again after the service cut a run off, and while what the task has cost (the record's sum
+//                            the run it follows, for the same task, at most MAX_FIXES fixes, at most MAX_WAITS tries again after the service cut a run off, one after an answer was too long, and while what the task has cost (the record's sum
 //                            or taskUsd, the higher) and this run's capUsd fit under ceilingUsd
 //   settle(root, id, { spentUsd, basis, outcome, isEmpty, files, verdict, why, answeredBy, more, isRed, isUnanswered, isBeside }, env)  puts what it did cost in the place of the reservation. Two failures in a
 //                            row, three runs in a row that changed nothing (isEmpty), or one end that the next run would only repeat
@@ -46,6 +46,8 @@
 //                            another run was refused: no failure of its own, and it stops nothing more.
 //                            A review that came to no answer (its cap, the time, an error, one that cannot be read) leaves that count as it was. It ends
 //                            its task, and every task runs once, so such reviews spend no more than the limit either
+//                            A run that ended because an answer was too long ('too-long') is followed once by the same run, and is no
+//                            failure while that one is to follow (more). The second is a failure like any other
 //                            A run that the service cut off (WAITS) is no failure and leaves every count as it was. isFreed: it did nothing, so
 //                            its task may begin anew, also after a restart: the mark that it was tried goes
 //   reopenTask(root, task, env)  it may begin by itself once more: its only try met a key that Console refused
@@ -92,7 +94,7 @@ const { WAITS, MAX_WAITS } = require('./credit-wait');
 const { homeOf, readOwn, writeOwn } = require('./session-binding');
 
 const LIMITS = Object.freeze({ min: 5, max: 10000 });
-// min: one run of Sonnet sets aside $1.38, so a limit of a few dollars would be used up at once. max: the limit is a total that only grows, so
+// min: one run of Sonnet sets aside $1.46, so a limit of a few dollars would be used up at once. max: the limit is a total that only grows, so
 // at its end the work would stop for good: 20 months of the $500 a month that 1.6.0 allowed. The window of the system names the amount, which is
 // what catches a digit too many.
 const isLimit = (value) => value === 0 || (Number.isInteger(value) && value >= LIMITS.min && value <= LIMITS.max);
@@ -169,7 +171,7 @@ const hasKnownCost = ({ basis, spentUsd }) => basis === 'reported' && spentUsd >
 const firstOf = ({ since, runs, months }) => (typeof since === 'string' && !Number.isNaN(Date.parse(since)) ? since
   : [...runs.map((run) => run.at), ...Object.keys(months).map((month) => `${month}-01T00:00:00.000Z`)].sort()[0] || '');
 // What a task costs: its reviews and fixes, and the tries that the service cut off, add to the cost of its build.
-const isWholeBuild = (run) => kindOf(run) === 'build' && !WAITS.includes(run.outcome);
+const isWholeBuild = (run) => kindOf(run) === 'build' && !['too-long', ...WAITS].includes(run.outcome);
 const addCosts = (runs, costs = { runs: 0, usd: 0 }) => runs.filter(hasKnownCost).reduce((sum, run) => ({ runs: sum.runs + (isWholeBuild(run) ? 1 : 0), usd: cents(sum.usd + run.spentUsd) }), costs);
 
 let own = null; // { file, mark, hash, isForeign, onForeign }
@@ -293,6 +295,7 @@ const isNext = (runs, { task, kind, round }) => {
   const at = last.round || 0;
   const cutOff = runs.filter((run) => WAITS.includes(run.outcome)).length;
   if (WAITS.includes(last.outcome)) return kind === kindOf(last) && round === at && cutOff <= MAX_WAITS;
+  if (last.outcome === 'too-long') return kind === kindOf(last) && round === at && runs.filter((run) => run.outcome === 'too-long').length === 1;
   if (last.outcome !== 'done' || kind === 'build') return false;
   return kind === 'review' ? kindOf(last) !== 'review' && round === at : kindOf(last) === 'review' && last.verdict === 'changes' && round === at + 1 && round <= MAX_FIXES;
 };
@@ -325,7 +328,7 @@ const settle = (root, id, { spentUsd, basis, outcome, isEmpty = false, files = n
     const kind = kindOf(ended);
     // a review that did not come to an answer says nothing of the work
     const isUnfinishedReview = kind === 'review' && (outcome !== 'done' || why === 'unreadable');
-    const saysNothing = SAYS_NOTHING.includes(outcome) || isUnfinishedReview || isBeside;
+    const saysNothing = SAYS_NOTHING.includes(outcome) || (outcome === 'too-long' && more) || isUnfinishedReview || isBeside;
     const isFailure = isRed || (outcome !== 'done' && !saysNothing);
     const failures = isFailure ? record.failures + 1 : outcome === 'done' && !more && !saysNothing ? 0 : record.failures;
     const isBuild = kind === 'build';
