@@ -1973,7 +1973,8 @@ const validateAction = (a, state) => {
   if (a.fp !== undefined && (!cardKind || typeof a.fp !== 'string' || !CARD_FP.test(a.fp))) return 'invalid fp';
   // a page from before the fingerprint sends none: refused, so the owner reloads instead of clicking text that may have changed
   if (cardKind && a.fp === undefined) return RELOAD_ERROR;
-  const noteLimit = a.type === 'user_done' ? 1000 : 300;
+  // a click on a card whose options can be combined lists every option taken, so it has room for them
+  const noteLimit = a.type === 'user_done' ? 1000 : a.type === 'decide' && isCombinable(a.target) ? COMBINED_NOTE_MAX : 300;
   if (a.note !== undefined && (typeof a.note !== 'string' || a.note.length > noteLimit)) return `note must be a string up to ${noteLimit} chars`;
   if (a.type !== 'decide' && a.choice !== undefined) return 'choice only allowed for decide';
   if (a.comment !== undefined && a.type !== 'decide' && a.type !== NOTE_TYPE) return 'comment only allowed for decide and note';
@@ -2084,6 +2085,7 @@ const decisionAbout = (id) => {
 };
 // Can the owner take all the options at once? Only when the coordinator said so on the card (details.json, card.js "combinable").
 const isCombinable = (id) => readDetails()[id]?.combinable === true;
+const COMBINED_NOTE_MAX = 4000;
 // The content fingerprint of a card the owner can click: a short sha256 over what the card says, its title, its summary and its
 // options (label and effect, from details.json, and whether they can be combined). /api/state sends it as `fp` on each decision, user action and suggestion, and the
 // page sends it back with the click: a card whose text changed after the page drew it is refused, so a click is never applied to

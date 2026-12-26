@@ -84,6 +84,13 @@
   /* A decision with several options: one button per option, on a line of its own under the title; long labels wrap. */
   .opts { display: flex; flex-wrap: wrap; gap: 8px; flex: 1 1 100%; min-width: 0; align-items: center; }
   .opts .act, .drawer-acts .act.pick { flex: 0 1 auto; max-width: 100%; padding-block: 6px; line-height: 1.4; white-space: normal; overflow-wrap: anywhere; text-align: start; }
+  /* A card whose options can be taken together: each option is a tick box that stays on the card; one button sends the ticked ones. */
+  .act.tick { display: inline-flex; align-items: flex-start; gap: 8px; }
+  .tick .box { flex: none; width: 15px; height: 15px; margin-top: 2px; border-radius: 4px; box-shadow: inset 0 0 0 1.5px var(--faint); display: grid; place-items: center; font-size: 11px; line-height: 1; }
+  .act.tick[aria-checked="true"] { background: color-mix(in srgb, var(--blue) 16%, transparent); box-shadow: inset 0 0 0 1.5px var(--blue); }
+  .tick[aria-checked="true"] .box { background: var(--blue); box-shadow: none; color: var(--panel); font-weight: 800; }
+  .tick[aria-checked="true"] .box::after { content: "\2713"; }
+  .pickbar { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   /* The note field of a decision card: always under the options, one line that grows with the text up to 4 lines,
      and a send button that sends the note alone. The hint shows while there is text. */
   .notebar { flex: 1 1 100%; display: flex; align-items: flex-end; gap: 6px; min-width: 0; }
@@ -2094,28 +2101,36 @@ const answerLine = (target) => {
 };
 
 /* decision-buttons:begin */
-const actButton = (label, type, target, choice, cls = '', isAnswer = false, note = '') =>
-  `<button type="button" class="act ${cls}" data-type="${type}" data-target="${esc(target)}"${isAnswer ? ' data-answer="1"' : ''}${choice ? ` data-choice="${choice}"` : ''}${note ? ` data-note="${esc(note)}"` : ''}${isBusy(target) ? ' disabled' : ''}>${label}</button>`;
+const actButton = (label, type, target, choice, cls = '', isAnswer = false, note = '', attrs = '', off = false) =>
+  `<button type="button" class="act ${cls}" data-type="${type}" data-target="${esc(target)}"${isAnswer ? ' data-answer="1"' : ''}${choice ? ` data-choice="${choice}"` : ''}${note ? ` data-note="${esc(note)}"` : ''}${attrs}${off || isBusy(target) ? ' disabled' : ''}>${label}</button>`;
 // A decision option that means "no / not now" is sent as rejected; any other option as accepted, with the option's label as the note.
 const REJECT_OPTION = I18N.match.rejectOption;
 const optionChoice = (label) => (REJECT_OPTION.test(label.trim()) ? 'rejected' : 'accepted');
 // The answer buttons of an open decision, the same in the "waiting on you" row and in the drawer. A card with 2 or more options
 // (decision.options, the labels from details.json) gets one button per option: "Approve" says nothing when the question is
 // "which one?". "Reject" stays, unless one of the options already means no. Fewer than 2 options: plain Approve / Reject.
-const ALL_NOTE_LIMIT = 300; // the server's limit for the note of a click
+const COMBINED_NOTE_LIMIT = 4000; // the server's limit for the note of a click on a card whose options can be combined
+const ticked = new Map(); // decision -> the labels ticked on its card; kept here, so a redraw draws them again
 const decisionButtons = (id, options, combinable = false) => {
   const labels = (options || []).filter((label) => typeof label === 'string' && label.trim());
   const reject = actButton(tx('btn.reject'), 'decide', id, 'rejected', 'no');
   if (labels.length < 2) return actButton(tx('btn.approve'), 'decide', id, 'accepted', 'ok') + reject;
-  const picks = labels.map((label) => actButton(ownText(label), 'decide', id, optionChoice(label), optionChoice(label) === 'rejected' ? 'no' : 'pick', false, label)).join('');
-  // "All": only on a card whose options can be taken together (decision.combinable, set by the coordinator; the server refuses it
-  // elsewhere). One click that takes every option that is not a "no": the same decide/accepted click, with the labels listed in
-  // the note ("All: a, b, c"), so it settles the card and reaches the coordinator like any other answer. Left out when fewer than
-  // two options can be taken, or when the list would not fit in a note.
+  const hasNo = labels.some((label) => optionChoice(label) === 'rejected');
+  const pick = (label) => actButton(ownText(label), 'decide', id, optionChoice(label), optionChoice(label) === 'rejected' ? 'no' : 'pick', false, label);
   const wanted = labels.filter((label) => optionChoice(label) === 'accepted');
-  const allNote = `${tx('decision.all')}: ${wanted.map((label) => label.trim()).join(tx('list.sep'))}`;
-  const all = combinable && wanted.length >= 2 && allNote.length <= ALL_NOTE_LIMIT ? actButton(tx('decision.all'), 'decide', id, 'accepted', 'pick all', false, allNote) : '';
-  return picks + all + (labels.some((label) => optionChoice(label) === 'rejected') ? '' : reject);
+  if (!combinable || wanted.length < 2) return labels.map(pick).join('') + (hasNo ? '' : reject);
+  // Only on a card whose options can be taken together (decision.combinable, set by the coordinator; the server refuses a list
+  // elsewhere). The options that are not a "no" are tick boxes, and a tick sends nothing. "Send selected" and "All" are each one
+  // decide/accepted click with the labels listed in the note ("Selected: a, b"), so it settles the card like any other answer.
+  const listNote = (heading, list) => `${heading}: ${list.map((label) => label.trim()).join(tx('list.sep'))}`;
+  const on = ticked.get(id);
+  const chosen = wanted.filter((label) => on?.has(label));
+  const boxes = wanted.map((label) => `<button type="button" class="act pick tick" role="checkbox" aria-checked="${chosen.includes(label)}" data-target="${esc(id)}" data-tick="${esc(label)}" data-note="${esc(label)}"${isBusy(id) ? ' disabled' : ''}><span class="box" aria-hidden="true"></span><span>${ownText(label)}</span></button>`).join('');
+  const send = actButton(tx('decision.sendPicked', { n: chosen.length }), 'decide', id, 'accepted', 'ok', false, chosen.length ? listNote(tx('decision.chosen'), chosen) : '', ' data-tick-send', !chosen.length);
+  const allNote = listNote(tx('decision.all'), wanted);
+  const all = allNote.length <= COMBINED_NOTE_LIMIT ? actButton(tx('decision.all'), 'decide', id, 'accepted', 'pick all', false, allNote) : '';
+  const noes = labels.filter((label) => optionChoice(label) === 'rejected').map(pick).join('');
+  return `${boxes}<div class="pickbar">${send}${all}${noes || reject}</div>`;
 };
 /* decision-buttons:end */
 
@@ -2162,8 +2177,13 @@ const openAnswers = new Set(); // stamps of the long answers shown in full
 const isAnswerNew = (n) => Boolean(n && n.isNew) && readNow.get(n.target) !== n.stamp;
 // A card closed before its answer was read says who closed it and how (n.closed), so that putting it away cannot pass for a yes.
 const CLOSED_WORDS = { accepted: 'accepted', approved: 'accepted', rejected: 'rejected', declined: 'rejected', superseded: 'superseded' };
+const choiceWords = (note) => {
+  const text = String(note || '');
+  const prefix = Object.values(I18N.strings).map((words) => `${words['decision.chosen']}: `).find((start) => text.startsWith(start));
+  return prefix ? text.slice(prefix.length) : text;
+};
 const closedText = ({ status, mine, clicked }) => {
-  if (mine) return tx('answer.closedMine', { choice: `\u2068${mine.note || tx(mine.choice === 'rejected' ? 'btn.reject' : 'btn.approve')}\u2069` });
+  if (mine) return tx('answer.closedMine', { choice: `\u2068${choiceWords(mine.note) || tx(mine.choice === 'rejected' ? 'btn.reject' : 'btn.approve')}\u2069` });
   const [, word, taken = ''] = /^([^:]*)(?::\s*(.*))?$/s.exec(String(status || ''));
   const key = word.trim().toLowerCase();
   const known = Object.hasOwn(CLOSED_WORDS, key) ? CLOSED_WORDS[key] : '';
@@ -2498,7 +2518,7 @@ const sendAction = async (btn) => {
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
       takeBack(tx('send.fail', { error: errText(body.error, res.status) }));
-    } else { dropDraft(drafts, target); dropDraft(noteDrafts, target); dropDraft(reasonDrafts, target); if (inDock) setDock(null); }
+    } else { ticked.delete(target); dropDraft(drafts, target); dropDraft(noteDrafts, target); dropDraft(reasonDrafts, target); if (inDock) setDock(null); }
   } catch (error) {
     // No answer in time: the server may have taken it. The click stays shown as sent (no error line) until the next states tell.
     if (isAbort(error)) { unsureClicks.set(target, { at: clickAt, since: Date.now(), kind: 'action', body: payload }); showToast(tx('send.checking')); }
@@ -2548,7 +2568,18 @@ let lastState = null;
 // the rows under the pointer: a press that started on the old row and ended on the new one is not a click on either, so the
 // details did not open. The rows are written only when their HTML really changed.
 const drawnHtml = new Map();
-const setHtml = (id, html) => { if (drawnHtml.get(id) === html && $(id).firstChild) return; drawnHtml.set(id, html); $(id).innerHTML = html; };
+const setHtml = (id, html) => {
+  if (drawnHtml.get(id) === html && $(id).firstChild) return;
+  const box = $(id);
+  drawnHtml.set(id, html);
+  // Every tick redraws its card: the tick box (or its send button) that had the focus gets it back.
+  const held = box.contains?.(document.activeElement) && document.activeElement.matches('[data-tick], [data-tick-send]') ? document.activeElement : null;
+  box.innerHTML = html;
+  if (!held) return;
+  const { target, tick: label } = held.dataset;
+  const which = label === undefined ? '[data-tick-send]' : `[data-tick="${CSS.escape(label)}"]`;
+  box.querySelector(`${which}[data-target="${CSS.escape(target)}"]`)?.focus({ preventScroll: true });
+};
 // The health strip is patched cell by cell: a cell whose markup did not change is left alone (an idle agents dot is never recreated, so it cannot flicker).
 const drawnCells = new Map();
 const setCells = (id, cells) => {
@@ -2762,7 +2793,7 @@ const renderDrawerActions = () => {
   const html = drawerButtons(drawerId);
   const status = reqStatus(drawerId).replace(/^ · /, '');
   const asked = requestsByTarget.get(drawerId);
-  const picked = asked && asked.type === 'decide' && asked.note ? `<span class="sub">${esc(tx('decision.picked', { choice: isolated(asked.note) }))}</span>` : '';
+  const picked = asked && asked.type === 'decide' && asked.note ? `<span class="sub">${esc(tx('decision.picked', { choice: isolated(choiceWords(asked.note)) }))}</span>` : '';
   setHtml('drawer-acts', html + picked + (status ? `<span class="sub">${status}</span>` : '') + answerLine(drawerId));
   markDrawerPick();
   if ($('drawer-qa')) setHtml('drawer-qa', answerBlock(drawerId, true));
@@ -5911,6 +5942,15 @@ window.addEventListener('focus', () => { if (Date.now() - lastOk > POLL_MS) tick
 setInterval(showFreshness, 1000);
 showFreshness();
 tick();
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-tick]');
+  if (!b || b.disabled) return;
+  const { target, tick: label } = b.dataset;
+  const on = ticked.get(target) || new Set();
+  if (!on.delete(label)) on.add(label);
+  ticked.set(target, on);
+  if (rawState) render(rawState);
+});
 document.addEventListener('click', (e) => { const b = e.target.closest('.act[data-type]'); if (b && !b.disabled && !b.classList.contains('copy')) sendAction(b); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') document.querySelectorAll('.arch[open]').forEach((a) => { a.open = false; }); });
 document.addEventListener('click', (e) => { document.querySelectorAll('.arch[open]').forEach((a) => { if (!a.contains(e.target)) a.open = false; }); });

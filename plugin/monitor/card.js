@@ -6,7 +6,7 @@
 //        the title names counts, and a task labelled needs-decision that is only mentioned has no start card of its own.
 //        Refused when a task it asks about depends or waits on one an agent is working on (lib/start-overlap.js);
 //        "startsNothing": true when no option starts work on it
-//        "combinable": true only when the owner may take all the options together: the card then has an "All" button
+//        "combinable": true only when the owner may take all the options together: the card then has a tick box per option and an "All" button
 //        Refused when the owner rejected a card about the same task (lib/rejected-card.js); "ownerAsked": "<the owner's words>" when
 //        they asked for it again
 //        "removes": ["…"] what the owner has today and loses with this choice: the card's text begins with it (lib/card-removes.js)
