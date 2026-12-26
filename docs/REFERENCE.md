@@ -175,7 +175,7 @@ A number means the same in every command.
 | `credit-key` | the key was saved, handed over or deleted, or its status printed | cancelled, not saved, nothing waits for a key, or more than one project does | wrong arguments, or not a terminal | | |
 | `serve` | stopped by `SIGTERM` or `SIGINT` | stopped by an error | no config | another program holds the port | |
 | `gate` | passed | failed, or not run | wrong arguments, a time limit or lock wait that is not a number of seconds, or no config | | |
-| `task new` | the task was created | the cap on open tasks is reached, or the backlog command failed | wrong arguments, or no config | | |
+| `task` | `task new`: the task was created | the cap on open tasks is reached, or the backlog command failed | wrong arguments, or no config | | |
 | `merge` | the protected branch moved to the merge commit that passed the gate | not merged: the gate failed or gave no result, a HEAD or the branch moved during it, a conflict, nothing to merge, or the main checkout is not on a protected branch | wrong arguments, a `protectedBranches` that is not a list of branch names, or no config | | |
 | `watch`, `survey`, `feed`, `card`, `agent`, `wait`, `deploy`, `state-set`, `usage`, `janitor`, `ready-stats` | done (`watch --once`: a batch was printed) | the action could not be done or was refused | wrong arguments, or no config | | |
 

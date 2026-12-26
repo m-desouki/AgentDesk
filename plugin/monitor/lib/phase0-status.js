@@ -1,6 +1,6 @@
 // What the owner sees of the two checks no work may skip: the last commit that passed the full gate (the ledger lib/merge-guarded.js
 // writes), and how many tasks are open, and under which cap when "taskCap.open"
-// in .claude/monitor.json sets one (else cap is null). The page (server.js), `agentdesk status`
+// in .claude/monitor.json sets one (else cap is null). The page (server.js), the status command
 // (control.js) and `agentdesk task new` (lib/task-new.js) count here, so they never show two numbers.
 // An open task: one in the main checkout's tasks folder whose status is not Done.
 const fs = require('fs');
