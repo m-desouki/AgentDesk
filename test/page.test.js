@@ -127,9 +127,11 @@ test('decision buttons: no options or one option keeps Approve / Reject; an opti
 
 test('«لا» and «لأ» mean no when the word ends there, never as the first letters of another word', () => {
   const choices = (labels) => labels.map((label) => `${label}=${buttonsOf(decisionButtons('decision-6', [label, 'تاني']))[0].choice}`);
-  const no = ['لا', 'لا، اتركه', 'لا.', 'لا اتركه', 'لا: نكمل', ' لا ', 'لا؟', 'لأ', 'لأ، بعدين', 'لاحقًا', 'لاحقا', 'no', 'No, keep it', 'not now'];
+  const no = ['لا', 'لا، اتركه', 'لا.', 'لا اتركه', 'لا: نكمل', ' لا ', 'لا؟', 'لأ', 'لأ، بعدين', 'لاحقًا', 'لاحقا', 'no', 'No, keep it', 'not now',
+    'لاَ', 'لَا', 'لـا', 'لأَ', 'لأً', 'لأـ', 'لَا، اتركه'];
   assert.deepEqual(choices(no), no.map((label) => `${label}=rejected`));
-  const yes = ['لازم', 'لايق', 'لأن الوقت مناسب', 'لأول مرة', 'now', 'notify me', 'November'];
+  const yes = ['لازم', 'لايق', 'لأن الوقت مناسب', 'لأول مرة', 'now', 'notify me', 'November',
+    'لا مانع', 'لا بأس', 'لا باس، نفّذ', 'لا مشكلة', 'لَا مانع', 'لأَن الوقت مناسب', 'لَازم'];
   assert.deepEqual(choices(yes), yes.map((label) => `${label}=accepted`));
 });
 
