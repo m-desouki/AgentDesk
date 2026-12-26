@@ -3,7 +3,7 @@
 // step with docs/REFERENCE.md and lib/config.js.
 const { nearestWord } = require('./nearest-word');
 
-const LANE = { command: 1, usualSeconds: 1, explain: 1, requiresScript: 1, planCommand: 1 };
+const LANE = { command: 1, usualSeconds: 1, explain: 1, requiresScript: 1, planCommand: 1, machineLock: 1 };
 const SWITCH = { enabled: 1 };
 // 1: a value, looked at no further (its own check is in lib/config.js, or its keys are the user's: "pricing" holds model names).
 const KNOWN = {

@@ -30,6 +30,30 @@ test('gitMoves: commands that do not move HEAD or the files are not moves', () =
     assert.deepEqual(subcommands(command), [], command);
 });
 
+test('gitMoves: git commands in $(...) and backticks are read, in the folder the cd before them leads to; quoted text and comments are not', () => {
+  assert.deepEqual(subcommands('echo $(git checkout main)'), ['checkout /repo']);
+  assert.deepEqual(subcommands('x="$(git -C ../wt reset --hard)"'), ['reset /wt']);
+  assert.deepEqual(subcommands('echo `git merge x`'), ['merge /repo']);
+  assert.deepEqual(subcommands('cd /other && echo "on $(git rebase main)"'), ['rebase /other']);
+  assert.deepEqual(subcommands('echo $(echo $(git pull))'), ['pull /repo']);
+  for (const command of ["echo '$(git checkout main)'", "echo '`git merge x`'", '# $(git checkout main)\ngit status', 'echo \\$(git checkout main)', 'echo $(git status)'])
+    assert.deepEqual(subcommands(command), [], command);
+});
+
+test('gitMoves: NAME=value earlier in the command, GIT_DIR, --git-dir and --work-tree name the folder; a quoted heredoc is not read', () => {
+  assert.deepEqual(subcommands('W=/wt; git -C $W -c user.name=x merge --no-ff main -m y'), ['merge /wt']);
+  assert.deepEqual(subcommands('export W="/a"; cd "${W}/b" && git checkout main'), ['checkout /a/b']);
+  assert.deepEqual(subcommands('W=/a; W=$W/b; git -C $W reset --hard'), ['reset /a/b']);
+  assert.deepEqual(subcommands('X=$(pwd); git -C $X merge y'), ['merge /repo/$X']);
+  assert.deepEqual(subcommands('git --git-dir=/m/.git merge x'), ['merge /m']);
+  assert.deepEqual(subcommands('git --git-dir /m/.git --work-tree /w checkout x'), ['checkout /w']);
+  assert.deepEqual(subcommands('GIT_DIR=/m/.git git rebase x'), ['rebase /m']);
+  assert.deepEqual(subcommands('export GIT_DIR=/m/.git; git pull'), ['pull /m']);
+  assert.deepEqual(subcommands('GIT_DIR=/m/.git; git pull'), ['pull /repo'], 'not exported: git does not see it');
+  assert.deepEqual(subcommands("cat <<'EOF'\n$(git checkout main)\nEOF\ngit status"), []);
+  assert.deepEqual(subcommands("cat <<EOF\ndon't $(git checkout main)\nEOF"), ['checkout /repo']);
+});
+
 test('the refusal names the gate, the checkout and what to do instead', () => {
   const message = blockMessage({ subcommand: 'checkout', dir: '/repo' }, { task: 'MAIN', pid: 42, at: '2026-11-29T07:55:00Z', target: '/repo' });
   assert.match(message, /checkout guard/);
@@ -119,8 +143,8 @@ test('a project folder named after the moves and kill: ordinary commands are not
   t.after(holdCheckout(project, root));
   const hooks = JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'hooks', 'hooks.json'), 'utf8')).hooks;
   const guards = hooks.PreToolUse.filter((hook) => hook.matcher === 'Bash').map((hook) => hook.hooks[0].command);
-  // the third refuses a direct `backlog task create` where a cap is set; in such a folder it too must stay silent
-  assert.equal(guards.length, 3, 'the kill guard, the checkout guard and the task guard');
+  // the fourth refuses a direct `backlog task create` where a cap is set; in such a folder it too must stay silent
+  assert.equal(guards.length, 4, 'the kill guard, the checkout guard, the branch guard and the task guard');
   const viaShell = (guard, command) => spawnSync('sh', ['-c', guard], { cwd: root, encoding: 'utf8', timeout: 30000, input: JSON.stringify({ session_id: 's1', cwd: root, hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command } }), env: projectEnv(project, { CLAUDE_PLUGIN_ROOT: PLUGIN_DIR, CLAUDE_PROJECT_DIR: root }) });
 
   for (const guard of guards) for (const command of ['npm test', 'git status', `ls "${root}"`, `cd "${root}" && git log --oneline`, `git -C "${root}" diff`]) {

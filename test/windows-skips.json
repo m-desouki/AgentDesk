@@ -69,6 +69,7 @@
   "launch-config.test.js": "runs git in projects in the temp folder, not tried on Windows",
   "linux.test.js": "uses sh, ps and lsof",
   "live-board.test.js": "uses ps",
+  "machine-lock.test.js": "uses signals and process groups; the system lock is not tried on Windows yet",
   "make-demo.test.js": "runs git in projects in the temp folder, not tried on Windows",
   "marketplace-name.test.js": "uses ps and lsof",
   "merge-guarded.test.js": "runs git in projects in the temp folder, not tried on Windows",
@@ -81,6 +82,7 @@
   "open-tasks-once.test.js": "uses ps",
   "own-folder.test.js": "uses sh and symlinks",
   "page-says.test.js": "sets the time zone with TZ, not tried on Windows",
+  "pipeline-queued.test.js": "starts the server, which uses ps",
   "plan-limit.test.js": "writes state files under the file lock, not tried on Windows",
   "problem-report.test.js": "uses ps",
   "progress.test.js": "writes state files under the file lock, not tried on Windows",
@@ -111,6 +113,7 @@
   "unsupported-system.test.js": "uses sh and symlinks",
   "usage.test.js": "uses sh and ps",
   "user-action-cards.test.js": "uses ps",
+  "verify-machine-lock.test.js": "uses process groups and signals; the machine lock is not tried on Windows yet",
   "verify.test.js": "uses sh and ps",
   "work-settings.test.js": "uses ps and symlinks"
 }

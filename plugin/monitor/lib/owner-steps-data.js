@@ -228,4 +228,17 @@ const ANSWERED_AT_ONCE = /^(?:yes|no|نعم|لا|ايوه)\s*(?:[.,:\u060C]|\s[-
 // The phrase the owner is told to type.
 const TYPE_PHRASE = /(?:اكتب|اكتبلي|رد ب|قولي|مستني|type|reply|answer|respond|say)[^«"\u201c]{0,30}[«"\u201c]([^»"\u201d]+)[»"\u201d]/u;
 
-module.exports = { NOUN_VERBS, NEWS_VERBS, REFLEXIVE_ORDERS, NEW_SUBJECT, DUE_TO, LATER, DENIED, CLAUSE_MARK, PART_MARK, LEFT_FOR_LATER, ASKS_THE_OWNER, WAITS_FOR_ANSWER, ANSWERED_AT_ONCE, CHOICE_TITLE, TELLS_OF_THE_PAST, NARRATED, EXPLAINED, WAITS, OWED_HEAD, OFFERS, COORDINATOR_WAITS, RECEIVED, IN_DOUBT, ASKED_ON, ANSWER_WORDS, WAITS_ON_YOU, HOW_TO_VERBS, TYPE_PHRASE, STEP_VERBS, LEAD_IN_WORDS, LEAD_IN_PHRASES, CONDITION_WORDS, SUGGESTION_WORDS, OWN_ACTION_WORDS, FIRST_PERSON_WORDS, SKIP_PHRASES, STATUS_WORDS, STATUS_SECOND_WORDS, NARRATION_CUES, RAW_NARRATION_CUE, DETERMINERS, SHELL_TAGS, NO_STEP_MARKER, WAY_BACK, NONE_WAITS, SIGN_OFF };
+// For telling whether two texts are about one matter (lib/question-cards.js): words that name no subject, and the words of asking.
+const STOP_WORDS = 'a an the to of on in for and or but is am are was be been do does did shall should will would can could may might '
+  + 'i we you he she they me my your our it its this that these those there here now then so with at by from as if yes no ok okay please '
+  + 'want wants like which what who when where why how not all any also new one some up out go '
+  + 'هل ما ماذا ايه اي مين من في على عن الى مع أو أم ولا يا أن إن انا انت هو هي احنا ده دي دا كده هذا هذه ذلك التي الذي اللي لا نعم دلوقتي الآن '
+  + 'جديد جديدة بنعم تحب تحبي عايز عاوز تريد ممكن لو لما بعد قبل كل كمان ايضا برضه بس ثم هنا';
+const ASKING_WORDS = 'wait waiting awaiting need needs needed approval approve decision decide confirm confirmation answer reply input '
+  + 'call choice word say ahead let know ready pending still before proceed continue '
+  + 'مستني منتظر بانتظار انتظار محتاج موافقتك موافقة قرارك قرار ردك رد رأيك تأكيدك تأكيد أمرك كلامك قبلها عشان أكمل';
+
+// Where an ask goes on to say what it waits for.
+const PURPOSE_CLAUSE = /(?:^|\s)(?:so|before|after|until|once|when|عشان|علشان|قبل|بعد|لما|حتى|حتي)(?=\s|$)/i;
+
+module.exports = { PURPOSE_CLAUSE, STOP_WORDS, ASKING_WORDS, NOUN_VERBS, NEWS_VERBS, REFLEXIVE_ORDERS, NEW_SUBJECT, DUE_TO, LATER, DENIED, CLAUSE_MARK, PART_MARK, LEFT_FOR_LATER, ASKS_THE_OWNER, WAITS_FOR_ANSWER, ANSWERED_AT_ONCE, CHOICE_TITLE, TELLS_OF_THE_PAST, NARRATED, EXPLAINED, WAITS, OWED_HEAD, OFFERS, COORDINATOR_WAITS, RECEIVED, IN_DOUBT, ASKED_ON, ANSWER_WORDS, WAITS_ON_YOU, HOW_TO_VERBS, TYPE_PHRASE, STEP_VERBS, LEAD_IN_WORDS, LEAD_IN_PHRASES, CONDITION_WORDS, SUGGESTION_WORDS, OWN_ACTION_WORDS, FIRST_PERSON_WORDS, SKIP_PHRASES, STATUS_WORDS, STATUS_SECOND_WORDS, NARRATION_CUES, RAW_NARRATION_CUE, DETERMINERS, SHELL_TAGS, NO_STEP_MARKER, WAY_BACK, NONE_WAITS, SIGN_OFF };

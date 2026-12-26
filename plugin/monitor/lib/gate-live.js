@@ -257,6 +257,12 @@ const shape = (st, justDone = '') => {
   };
 };
 
+// What a waiting gate's record says about the machine lock, in plain fields only (it is shown on the page).
+const plain = (value) => (typeof value === 'string' ? value.slice(0, 200) : '');
+const holderOf = (holder) => (holder && typeof holder === 'object' ? { project: plain(holder.project), task: plain(holder.task), lane: plain(holder.lane), since: plain(holder.since), leftSeconds: Number.isFinite(holder.leftSeconds) ? holder.leftSeconds : null, heldSeconds: Number.isFinite(holder.heldSeconds) ? holder.heldSeconds : null } : null);
+const waitOf = (wait) => (wait && typeof wait === 'object' ? { layer: wait.layer === 'local' ? 'local' : 'machine', holder: holderOf(wait.holder) } : { layer: 'machine', holder: null });
+const machineOf = (machine) => (machine && ['gave-up', 'none', 'off'].includes(machine.state) ? { state: machine.state, missing: Boolean(machine.missing), holder: holderOf(machine.holder) } : null);
+
 // liveIds: gate ids with a verify.js process right now (from pgrep). A "running" record with no process and older
 // than 20s is a gate that was killed; it is not shown as running.
 const snapshot = (liveIds = [], limit = RECENT_SHOWN) => {
@@ -264,8 +270,9 @@ const snapshot = (liveIds = [], limit = RECENT_SHOWN) => {
   const lanes = laneStats(checks);
   const live = new Set(liveIds);
   const all = Object.values(checks).filter((c) => c && typeof c.task === 'string' && /^(TASK-\d+(?:\.\d+)*|MAIN)$/.test(c.task));
-  const running = all.filter((c) => c.result === 'running' && (live.has(c.task) || Date.now() - Date.parse(c.startedAt || 0) < 20000))
-    .sort((a, b) => String(a.startedAt).localeCompare(String(b.startedAt)))
+  // a gate that waits for the machine lock (phase 'queued') has no startedAt yet: it is listed while its process runs, by queuedAt
+  const running = all.filter((c) => c.result === 'running' && (live.has(c.task) || Date.now() - Date.parse(c.startedAt || c.queuedAt || 0) < 20000))
+    .sort((a, b) => String(a.startedAt || a.queuedAt).localeCompare(String(b.startedAt || b.queuedAt)))
     .map((c) => {
       const startedMs = Date.parse(c.startedAt || 0) || Date.now();
       const lane = LANES[c.lane] ? c.lane : 'full';
@@ -276,7 +283,8 @@ const snapshot = (liveIds = [], limit = RECENT_SHOWN) => {
       const st = streaming ? tailLog(c.task, `run:${c.startedAt}`) : null;
       const files = procFiles[c.task] || [];
       // files: plain names (kept for older pages); fileLabels: the same files with their readable names.
-      return { id: c.task, lane, commit: c.commit || '', startedAt: c.startedAt, usualMs: lanes[lane].usualMs, usualSource: lanes[lane].usualSource, usualSamples: lanes[lane].usualSamples, expectedTests: lanes[lane].tests, streaming, files, fileLabels: files.map(named), ...shape(st, procDone[c.task]) };
+      if (c.phase === 'queued') return { id: c.task, lane, commit: c.commit || '', phase: 'queued', queuedAt: c.queuedAt || '', wait: waitOf(c.wait), usualMs: lanes[lane].usualMs };
+      return { id: c.task, lane, commit: c.commit || '', startedAt: c.startedAt, ...(machineOf(c.machine) ? { machine: machineOf(c.machine) } : {}), usualMs: lanes[lane].usualMs, usualSource: lanes[lane].usualSource, usualSamples: lanes[lane].usualSamples, expectedTests: lanes[lane].tests, streaming, files, fileLabels: files.map(named), ...shape(st, procDone[c.task]) };
     });
   if (REPLAY && REPLAY.files) procFiles = REPLAY.files;
   else if (running.length) refreshProcs();
