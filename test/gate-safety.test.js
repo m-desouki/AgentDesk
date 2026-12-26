@@ -242,7 +242,7 @@ test('a task gate on a lane without the machine lock waits for the load too, and
 
 test('while the load guard holds the project a TASK gate waits, a MAIN gate does not', () => {
   const make = () => makeProject({ withGit: true, config: { gate: { lanes: { full: { command: 'node gate.js', machineLock: false } } } }, files: { 'gate.js': 'process.exit(0);\n' } });
-  const hold = (project) => { fs.mkdirSync(project.stateDir, { recursive: true }); fs.writeFileSync(path.join(project.stateDir, 'load-guard.json'), JSON.stringify({ active: true, step: 1, updatedAt: new Date(Date.now() + 60000).toISOString() })); };
+  const hold = (project) => { fs.mkdirSync(project.stateDir, { recursive: true }); fs.writeFileSync(path.join(project.stateDir, 'load-guard.json'), JSON.stringify({ active: true, step: 1, updatedAt: new Date().toISOString() })); };
   const task = make();
   hold(task);
   const held = runScript(task, 'verify.js', ['TASK-7'], { env: { ...GATE_ENV, VERIFY_LOAD_MAX: '0', VERIFY_LOAD_WAIT_S: '1', VERIFY_LOAD_POLL_S: '0.2' } });
@@ -265,6 +265,48 @@ test('a gate records its test group for the load guard while it runs, and remove
   fs.writeFileSync(path.join(project.root, '.monitor', 'go'), '');
   await gate.exited;
   assert.deepEqual(fs.readdirSync(dir).filter((f) => f.endsWith('.json')), []);
+});
+
+test('a gate waits for the load before it takes the machine lock: a run of another project is never kept off the machine by a waiting gate', async () => {
+  const project = makeProject({ withGit: true, config: { gate: { lanes: { full: { command: 'node gate.js', machineLock: true } } } }, files: { 'gate.js': 'process.exit(0);\n' } });
+  const gate = startScript(project, 'verify.js', ['MAIN'], { env: { ...GATE_ENV, VERIFY_LOAD_MAX: '0.0001', VERIFY_LOAD_WAIT_S: '3', VERIFY_LOAD_POLL_S: '0.2' } });
+  await waitFor(() => checksOf(project).MAIN?.wait?.layer === 'load', { what: 'the gate to wait for the load' });
+  const holderFile = path.join(process.env.AGENTDESK_HOME, 'locks', 'heavy.holder.json');
+  const holder = fs.existsSync(holderFile) ? fs.readFileSync(holderFile, 'utf8') : '';
+  assert.doesNotMatch(holder, new RegExp(path.basename(project.root)), 'the machine lock is not held during the load wait');
+  const result = await gate.exited;
+  assert.equal(result.status, 0, result.stdout);
+});
+
+test('paused time is no part of the recorded seconds; a pause no live monitor stands behind is undone by the gate itself', async () => {
+  const project = flagProject();
+  const gate = startScript(project, 'verify.js', ['TASK-3'], { env: GATE_ENV });
+  const dir = path.join(project.stateDir, 'run', 'tests');
+  await waitFor(() => fs.existsSync(dir) && fs.readdirSync(dir).some((f) => f.endsWith('.json')), { what: 'the record of the test group' });
+  const file = path.join(dir, fs.readdirSync(dir).find((f) => f.endsWith('.json')));
+  // a stale mark first (no guard file): the gate takes it away by itself
+  fs.writeFileSync(`${file}.paused`, 'x');
+  await waitFor(() => !fs.existsSync(`${file}.paused`), { what: 'the gate to drop a mark no monitor stands behind' });
+  assert.match(logOf(project, 'TASK-3'), /load guard: the monitor that paused these tests is gone; they go on/);
+  // then a pause held by a live monitor (fresh guard file), for about 2 s; the tests are not really stopped here: only the count is checked
+  const guard = path.join(project.stateDir, 'load-guard.json');
+  const keepFresh = setInterval(() => fs.writeFileSync(guard, JSON.stringify({ active: true, step: 2, updatedAt: new Date().toISOString() })), 200);
+  fs.writeFileSync(guard, JSON.stringify({ active: true, step: 2, updatedAt: new Date().toISOString() }));
+  fs.writeFileSync(`${file}.paused`, 'x');
+  await new Promise((resolve) => setTimeout(resolve, 2200));
+  fs.rmSync(`${file}.paused`);
+  clearInterval(keepFresh);
+  fs.rmSync(guard);
+  fs.writeFileSync(path.join(project.root, '.monitor', 'go'), '');
+  await gate.exited;
+  const check = checksOf(project)['TASK-3'];
+  assert.ok(check.pausedSeconds >= 1.5, `pausedSeconds ${check.pausedSeconds}`);
+});
+
+test('a test run inside a gate\'s lane is told so (AGENTDESK_GATE_RUN), so it does not record itself apart from the gate', () => {
+  const project = makeProject({ withGit: true, config: { gate: { lanes: { full: { command: 'node gate.js' } } } }, files: { 'gate.js': "require('fs').writeFileSync('seen', process.env.AGENTDESK_GATE_RUN || '');\n" } });
+  assert.equal(runScript(project, 'verify.js', ['TASK-4'], { env: GATE_ENV }).status, 0);
+  assert.equal(fs.readFileSync(path.join(project.root, 'seen'), 'utf8'), 'TASK-4');
 });
 
 test('one full gate at a time: a full gate in another checkout of the project waits for the running one', async () => {

@@ -5,12 +5,15 @@
 //           background priority (macOS `taskpolicy -b -p`, undone with -B; elsewhere nothing changes and the log says so).
 //   step 2, still danger PAUSE_AFTER_MS (2 min) later: the trees are paused (SIGSTOP), and resumed (SIGCONT) on leaving.
 //   step 3, still danger STOP_AFTER_MS (5 min) after entering: the heaviest TASK gate is stopped through verify.js's own SIGTERM path
-//           and put back in the queue: it starts again when the danger ends.
+//           and put back in the queue: it starts again, on its lane, when the danger ends.
 //   leaving danger: everything paused resumes, priorities come back, the stopped gates start again.
-// NEVER touched: a MAIN gate, a merge, a deploy, a credit run, an agent itself, anything outside this project. Only the runs in
-// lib/test-runs.js are candidates; each is proven by its recorded pid AND start time (owner and root, like control.js) and by project
-// ancestry (lib/janitor-rules.js inProject on the root or one of its ancestors). A run that fails a check is left alone.
-// Every step writes one feed line. The process tools come in as `deps`, so the tests drive it with fakes or with their own processes.
+// NEVER touched: a MAIN gate (nor anything in its tree, such as the `npm test` its lane runs), a merge, a deploy, a credit run, an
+// agent itself, anything outside this project. Only the runs in lib/test-runs.js are candidates, and each must prove itself: the
+// recorded pid AND start time of its owner and of its root (like control.js), the root a child of the owner, the owner this project's
+// verify.js (a gate) or scripts/test.js (`npm test`) by its command line and by project ancestry (lib/janitor-rules.js inProject), and
+// its root inside no other gate's tree. Resuming needs less: every pid that was stopped is kept with its start time, so a tree whose
+// owner died meanwhile still gets SIGCONT. The owners also resume their own tree when the guard file goes stale (healIfStale), so a
+// server killed outright leaves nothing stopped for long. Every step writes one feed line. The process tools come in as `deps`.
 const fs = require('fs');
 const path = require('path');
 const { limitsOf, createTracker, levelOf } = require('./load-level');
@@ -20,15 +23,40 @@ const PAUSE_AFTER_MS = 2 * 60 * 1000;
 const STOP_AFTER_MS = 5 * 60 * 1000;
 const STALE_MS = 30 * 1000; // a guard file not refreshed for this long belongs to a server that is gone: it holds nothing
 const TASK_GATE = /^TASK-\d+(?:\.\d+)*$/;
+const LANES = ['full', 'fast'];
+const OWNER_SCRIPT = { gate: /(?:^|[\s/])verify\.js(?:\s|$)/, 'npm-test': /(?:^|[\s/])scripts\/test\.js(?:\s|$)/ };
 
 const guardFile = (stateDir) => path.join(stateDir, 'load-guard.json');
 const readFileState = (stateDir) => { try { return JSON.parse(fs.readFileSync(guardFile(stateDir), 'utf8')) || {}; } catch { return {}; } };
+// fresh: written less than STALE_MS ago, and not in the future (a time ahead of the clock would hold for ever)
+const isFresh = (updatedAt, now) => { const age = now - Date.parse(updatedAt || ''); return age >= 0 && age < STALE_MS; };
 
 // For the readers (the agent hook, verify.js, scripts/test.js): { active, step, since } — active only while a live server keeps it fresh.
 const readGuard = (stateDir, now = Date.now()) => {
   const state = readFileState(stateDir);
-  const fresh = now - Date.parse(state.updatedAt || 0) < STALE_MS;
-  return { active: Boolean(state.active && fresh), step: state.step || 0, since: state.since || '', one: state.one, danger: state.danger };
+  return { active: Boolean(state.active && isFresh(state.updatedAt, now)), step: state.step || 0, since: state.since || '', one: state.one, danger: state.danger };
+};
+
+// For a run's owner: its tree is marked paused but no live server holds it any more (killed outright): resume it now and stop leaving
+// time out of the limit. Returns true when it did.
+const healIfStale = ({ file, stateDir, resume, now = Date.now() }) => {
+  if (!file || !testRuns.isPaused(file) || readGuard(stateDir, now).active) return false;
+  try { resume(); } catch { /* the tree ended meanwhile */ }
+  testRuns.setPaused(file, false);
+  return true;
+};
+
+const validRequeue = (r) => Boolean(r) && TASK_GATE.test(String(r.task)) && typeof r.target === 'string' && (r.target === '' || (path.isAbsolute(r.target) && !/[\0\r\n]/.test(r.target)))
+  && (r.lane === undefined || r.lane === '' || LANES.includes(r.lane));
+const pidPairs = (list) => (Array.isArray(list) ? list.filter((p) => Array.isArray(p) && Number.isInteger(p[0]) && p[0] > 1 && typeof p[1] === 'string' && p[1]) : []);
+const heldOf = (raw) => {
+  const out = {};
+  if (!raw || typeof raw !== 'object') return out;
+  for (const [file, h] of Object.entries(raw)) {
+    if (!h || !Number.isInteger(h.root) || typeof h.rootStart !== 'string') continue;
+    out[file] = { root: h.root, rootStart: h.rootStart, paused: Boolean(h.paused), stopped: pidPairs(h.stopped), lowered: pidPairs(h.lowered) };
+  }
+  return out;
 };
 
 const writeFileState = (stateDir, state) => {
@@ -54,66 +82,105 @@ const treeOf = (root, procs) => {
   }
   return order;
 };
+const realAlive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
 
 const createGuard = ({ stateDir, deps, pauseAfterMs = PAUSE_AFTER_MS, stopAfterMs = STOP_AFTER_MS, tracker = createTracker() }) => {
-  const d = { log: () => {}, feed: () => {}, translate: (_language, key) => key, language: 'en', spawnGate: () => {}, selfPids: new Set([process.pid]), ...deps };
+  const d = { log: () => {}, feed: () => {}, translate: (_language, key) => key, language: 'en', spawnGate: () => {}, alive: realAlive, forget: () => {}, selfPids: new Set([process.pid]), ...deps };
   const saved = readFileState(stateDir);
-  let state = { active: false, step: 0, since: null, paused: [], lowered: [], weights: {}, stopped: [], requeue: Array.isArray(saved.requeue) ? saved.requeue : [] };
-  const applied = new Map(); // file -> Set of pids already given background priority / already stopped in this danger
+  // held: file -> { root, rootStart, paused, stopped: [[pid, start]], lowered: [[pid, start]] }: what this guard did, enough to undo it
+  // without the owner and without the record file
+  let state = { active: false, step: 0, since: null, held: heldOf(saved.held), weights: {}, stopped: [], requeue: Array.isArray(saved.requeue) ? saved.requeue.filter(validRequeue) : [] };
   let toldNoPriority = false;
-  let recovering = Boolean(saved.paused?.length || saved.lowered?.length || state.requeue.length);
+  let recovering = Boolean(Object.keys(state.held).length || state.requeue.length);
 
-  // The run proven to be this project's test tree, or null. Never MAIN, never anything whose pid or start time does not match the record.
-  const verify = (entry, procs) => {
+  // The run proven to be this project's test tree, or null.
+  const verify = (entry, procs, byPid, starts, gateTrees) => {
+    if (!OWNER_SCRIPT[entry.kind]) return null;
     if (entry.kind === 'gate' && !TASK_GATE.test(String(entry.task || ''))) return null;
-    if (entry.kind !== 'gate' && entry.kind !== 'npm-test') return null;
-    const pids = [entry.root, ...(Number.isInteger(entry.owner) ? [entry.owner] : [])];
-    const starts = d.starts(pids);
-    if (!entry.rootStart || starts.get(entry.root) !== entry.rootStart) return null;
-    if (Number.isInteger(entry.owner) && (!entry.ownerStart || starts.get(entry.owner) !== entry.ownerStart)) return null;
-    const byPid = new Map(procs.map((p) => [p.pid, p]));
-    if (!byPid.has(entry.root)) return null;
-    const line = [entry.root, ...ancestorsOf(entry.root, byPid)];
+    if (!Number.isInteger(entry.owner) || entry.owner <= 1 || !entry.ownerStart || !entry.rootStart) return null;
+    if (starts.get(entry.root) !== entry.rootStart || starts.get(entry.owner) !== entry.ownerStart) return null;
+    const root = byPid.get(entry.root);
+    const owner = byPid.get(entry.owner);
+    if (!root || !owner || root.ppid !== entry.owner) return null;
+    if (!OWNER_SCRIPT[entry.kind].test(owner.command)) return null;
+    const line = [entry.owner, ...ancestorsOf(entry.owner, byPid)];
     const ours = line.some((pid) => { const p = byPid.get(pid); return p && (d.inProject({ cwd: '', command: p.command }) || d.inProject({ cwd: d.cwdOf(pid) || '', command: p.command })); });
     if (!ours) return null;
+    // inside another gate's tree (the `npm test` of a MAIN gate's lane, say): that gate decides, and a MAIN gate is never touched
+    if (gateTrees.some((g) => g.file !== entry.file && g.tree.has(entry.root))) return null;
     const tree = treeOf(entry.root, procs).filter((pid) => pid > 1 && !d.selfPids.has(pid));
     const cpu = tree.reduce((sum, pid) => sum + (Number(byPid.get(pid)?.cpu) || 0), 0);
     return { entry, tree, cpu };
   };
-  const targets = (files = null) => {
+  const targets = () => {
+    const records = d.list();
+    // a record whose processes are all gone is dropped (their pids are not even alive: nothing to judge)
+    const live = records.filter((e) => {
+      if (d.alive(e.root) || (Number.isInteger(e.owner) && d.alive(e.owner))) return true;
+      testRuns.unregister(e.file);
+      return false;
+    });
+    if (!live.length) return [];
     const procs = d.processes();
-    return d.list().filter((e) => !files || files.includes(e.file)).map((e) => verify(e, procs)).filter(Boolean);
+    const byPid = new Map(procs.map((p) => [p.pid, p]));
+    const starts = d.starts([...new Set(live.flatMap((e) => [e.root, ...(Number.isInteger(e.owner) ? [e.owner] : [])]))]);
+    const gateTrees = live.filter((e) => e.kind === 'gate' && e.rootStart && starts.get(e.root) === e.rootStart).map((e) => ({ file: e.file, tree: new Set(treeOf(e.root, procs)) }));
+    return live.map((e) => verify(e, procs, byPid, starts, gateTrees)).filter(Boolean);
   };
-  const lower = (t, background) => {
+  const holdOf = (t) => (state.held[t.entry.file] ||= { root: t.entry.root, rootStart: t.entry.rootStart, paused: false, stopped: [], lowered: [] });
+  const startsOf = (pids) => (pids.length ? d.starts(pids) : new Map());
+  const remember = (list, pids) => {
+    const known = new Set(list.map((p) => p[0]));
+    const fresh = pids.filter((pid) => !known.has(pid));
+    const starts = startsOf(fresh);
+    for (const pid of fresh) if (starts.get(pid)) list.push([pid, starts.get(pid)]);
+    return fresh.filter((pid) => starts.get(pid));
+  };
+  // the pids of a list that are still the same processes (same start time)
+  const stillSame = (list) => { const starts = startsOf(list.map((p) => p[0])); return list.filter(([pid, start]) => starts.get(pid) === start).map(([pid]) => pid); };
+
+  const lower = (t) => {
     if (t.entry.background) return; // the gate already runs in the background by its own setting: not ours to change back
-    const done = applied.get(`p:${t.entry.file}`) || new Set();
-    const pids = background ? t.tree.filter((pid) => !done.has(pid)) : t.tree;
+    const h = holdOf(t);
+    const before = h.lowered.length;
+    const pids = remember(h.lowered, t.tree);
     if (!pids.length) return;
-    const answer = d.priority(pids, background);
-    if (!answer.ok) { if (!toldNoPriority) { toldNoPriority = true; d.log(`load guard: priority not changed: ${answer.line}`); } return; }
-    if (background) { pids.forEach((pid) => done.add(pid)); applied.set(`p:${t.entry.file}`, done); } else applied.delete(`p:${t.entry.file}`);
+    const answer = d.priority(pids, true);
+    if (!answer.ok) { h.lowered.length = before; if (!toldNoPriority) { toldNoPriority = true; d.log(`load guard: priority not changed: ${answer.line}`); } }
   };
   const pause = (t) => {
-    const done = applied.get(`s:${t.entry.file}`) || new Set();
-    for (const pid of t.tree) if (!done.has(pid)) { try { d.signal(pid, 'SIGSTOP'); done.add(pid); } catch { /* gone */ } }
-    applied.set(`s:${t.entry.file}`, done);
+    const h = holdOf(t);
+    for (const pid of remember(h.stopped, t.tree)) { try { d.signal(pid, 'SIGSTOP'); } catch { /* gone */ } }
+    h.paused = true;
     testRuns.setPaused(t.entry.file, true);
   };
-  const resume = (t) => {
-    for (const pid of t.tree) { try { d.signal(pid, 'SIGCONT'); } catch { /* gone */ } }
-    applied.delete(`s:${t.entry.file}`);
-    testRuns.setPaused(t.entry.file, false);
+  // SIGCONT to every pid that was stopped and is still the same process: no owner and no record needed.
+  const resumeFile = (file) => {
+    const h = state.held[file];
+    if (!h) return false;
+    const was = h.paused;
+    for (const pid of stillSame(h.stopped)) { try { d.signal(pid, 'SIGCONT'); } catch { /* gone */ } }
+    h.stopped = [];
+    h.paused = false;
+    testRuns.setPaused(file, false);
+    return was;
   };
-  const add = (list, file) => (list.includes(file) ? list : [...list, file]);
+  const lowerBack = (file) => {
+    const h = state.held[file];
+    if (!h || !h.lowered.length) return;
+    const pids = stillSame(h.lowered);
+    if (pids.length) d.priority(pids, false);
+    h.lowered = [];
+  };
 
   const step1 = (one, limits) => {
     const found = targets();
-    for (const t of found) { lower(t, true); state.lowered = add(state.lowered, t.entry.file); }
+    for (const t of found) lower(t);
     d.feed('warn', d.translate(d.language, 'lguard.feed.step1', { load: one.toFixed(1), limit: limits.danger, n: found.length }));
   };
   const step2 = () => {
     const found = targets();
-    for (const t of found) { state.weights[t.entry.file] = t.cpu; pause(t); state.paused = add(state.paused, t.entry.file); }
+    for (const t of found) { state.weights[t.entry.file] = t.cpu; pause(t); }
     d.feed('warn', d.translate(d.language, 'lguard.feed.step2', { n: found.length }));
   };
   const step3 = () => {
@@ -121,50 +188,50 @@ const createGuard = ({ stateDir, deps, pauseAfterMs = PAUSE_AFTER_MS, stopAfterM
     const weight = (t) => state.weights[t.entry.file] ?? t.cpu;
     const heaviest = gates.sort((a, b) => weight(b) - weight(a) || b.tree.length - a.tree.length)[0];
     if (!heaviest) { d.feed('warn', d.translate(d.language, 'lguard.feed.step3none', {})); return; }
-    resume(heaviest); // its tests must be able to end cleanly
-    state.paused = state.paused.filter((f) => f !== heaviest.entry.file);
-    state.stopped = add(state.stopped, heaviest.entry.file); // ending now: never paused again
-    try { d.signal(heaviest.entry.owner, 'SIGTERM'); } catch { /* ended by itself meanwhile */ }
-    if (!state.requeue.some((r) => r.task === heaviest.entry.task)) state.requeue.push({ task: heaviest.entry.task, target: heaviest.entry.target || '' });
-    d.feed('warn', d.translate(d.language, 'lguard.feed.step3', { id: heaviest.entry.task }));
+    const { file, task, target, lane, owner } = heaviest.entry;
+    resumeFile(file); // its tests must be able to end cleanly
+    state.stopped.push(file); // ending now: never paused again
+    try { d.signal(owner, 'SIGTERM'); } catch { /* ended by itself meanwhile */ }
+    const again = { task, target: target || '', ...(LANES.includes(lane) ? { lane } : {}) };
+    if (validRequeue(again) && !state.requeue.some((r) => r.task === task)) state.requeue.push(again);
+    d.feed('warn', d.translate(d.language, 'lguard.feed.step3', { id: task }));
   };
   // While in danger: a run that appeared, or a process a paused tree started, gets the same treatment as the rest.
   const maintain = () => {
     for (const t of targets().filter((x) => !state.stopped.includes(x.entry.file))) {
-      lower(t, true);
-      state.lowered = add(state.lowered, t.entry.file);
-      if (state.step >= 2) { pause(t); state.paused = add(state.paused, t.entry.file); }
+      lower(t);
+      if (state.step >= 2) pause(t);
     }
   };
   // Resumes and restores; returns how many runs it resumed.
   const undo = () => {
-    const files = [...new Set([...state.paused, ...state.lowered, ...(saved.paused || []), ...(saved.lowered || [])])];
-    const found = files.length ? targets(files) : [];
     let resumed = 0;
-    for (const t of found) {
-      if (state.paused.includes(t.entry.file) || (saved.paused || []).includes(t.entry.file)) { resume(t); resumed += 1; }
-      lower(t, false);
+    for (const file of Object.keys(state.held)) {
+      if (resumeFile(file)) resumed += 1;
+      lowerBack(file);
+      testRuns.setPaused(file, false);
     }
-    for (const file of files) testRuns.setPaused(file, false);
-    saved.paused = []; saved.lowered = [];
-    applied.clear();
+    state.held = {};
     return resumed;
   };
   const restartQueued = () => {
-    const ids = state.requeue.map((r) => r.task);
-    for (const r of state.requeue) { try { d.spawnGate(r); } catch (e) { d.log(`load guard: could not start ${r.task} again: ${e && e.message}`); } }
+    const ids = [];
+    for (const r of state.requeue.filter(validRequeue)) {
+      try { d.spawnGate(r); ids.push(r.task); } catch (e) { d.log(`load guard: could not start ${r.task} again: ${e && e.message}`); }
+    }
     state.requeue = [];
     return ids;
   };
   const leave = () => {
     const resumed = undo();
     const ids = restartQueued();
-    state = { ...state, active: false, step: 0, since: null, paused: [], lowered: [], weights: {}, stopped: [] };
+    state = { ...state, active: false, step: 0, since: null, held: {}, weights: {}, stopped: [] };
+    d.forget();
     d.feed('info', ids.length ? d.translate(d.language, 'lguard.feed.leaveGates', { n: resumed, ids: ids.join(', ') }) : d.translate(d.language, 'lguard.feed.leave', { n: resumed }));
   };
 
   let lastOne = 0;
-  const persist = (at, danger) => writeFileState(stateDir, { v: 1, active: state.active, step: state.step, since: state.since ? new Date(state.since).toISOString() : '', updatedAt: new Date(at).toISOString(), one: lastOne, danger, paused: state.paused, lowered: state.lowered, requeue: state.requeue });
+  const persist = (at, danger) => writeFileState(stateDir, { v: 2, active: state.active, step: state.step, since: state.since ? new Date(state.since).toISOString() : '', updatedAt: new Date(at).toISOString(), one: lastOne, danger, held: state.held, requeue: state.requeue });
 
   const tick = ({ one, cores, loadStart = null, at = Date.now() }) => {
     const limits = limitsOf({ cores, loadStart });
@@ -176,6 +243,7 @@ const createGuard = ({ stateDir, deps, pauseAfterMs = PAUSE_AFTER_MS, stopAfterM
       const resumed = undo();
       if (resumed) d.log(`load guard: resumed ${resumed} test run(s) a previous server had paused`);
       if (state.requeue.length && levelOf(load, limits) !== 'danger') restartQueued();
+      persist(at, limits.danger);
     }
     const r = tracker.step({ one: load, at, limits });
     if (r.change === 'enter') { state = { ...state, active: true, step: 1, since: at }; step1(load, limits); }
@@ -191,9 +259,9 @@ const createGuard = ({ stateDir, deps, pauseAfterMs = PAUSE_AFTER_MS, stopAfterM
 
   // The server is stopping: nothing it paused may stay paused. The gates waiting for their restart stay in the file for the next server.
   const release = () => {
-    if (!state.active && !saved.paused?.length) return;
+    if (!state.active && !Object.keys(state.held).length) return;
     undo();
-    state = { ...state, active: false, step: 0, since: null, paused: [], lowered: [] };
+    state = { ...state, active: false, step: 0, since: null, held: {} };
     persist(Date.now(), 0);
   };
 
@@ -215,6 +283,7 @@ const systemDeps = ({ stateDir, root, language = 'en', translate = require('./i1
     starts: (pids) => new Map([...platform.inspectPids(pids)].map(([pid, info]) => [pid, info.start])),
     processes: () => { if (cwds.size > 500) cwds.clear(); return rules.parsePs(platform.allProcesses() || ''); },
     cwdOf: (pid) => { if (!cwds.has(pid)) cwds.set(pid, platform.workingDirOf(pid)); return cwds.get(pid); },
+    forget: () => cwds.clear(),
     inProject: (proc) => rules.inProject(proc) || inWorktrees(proc.cwd),
     signal: (pid, sig) => process.kill(pid, sig),
     priority: (pids, background) => {
@@ -222,10 +291,12 @@ const systemDeps = ({ stateDir, root, language = 'en', translate = require('./i1
       for (const pid of pids) { try { execFileSync(TASKPOLICY, [background ? '-b' : '-B', '-p', String(pid)], { stdio: 'ignore', timeout: 5000 }); } catch { /* gone */ } }
       return { ok: true, line: '' };
     },
-    spawnGate: ({ task, target }) => {
-      const args = [path.join(monitorDir, 'verify.js'), task, ...(target ? [target] : [])];
-      spawn(process.execPath, args, { cwd: root, detached: true, stdio: 'ignore' }).unref();
-      log(`load guard: started ${task} again`);
+    // checked again here: only a TASK id, an absolute folder and a known lane ever reach the command line (no shell)
+    spawnGate: (r) => {
+      if (!validRequeue(r)) throw new Error('not a gate to start again');
+      const args = [path.join(monitorDir, 'verify.js'), r.task, ...(r.target ? [r.target] : [])];
+      spawn(process.execPath, args, { cwd: root, detached: true, stdio: 'ignore', env: { ...process.env, ...(r.lane ? { AGENTDESK_GATE_LANE: r.lane } : {}) } }).unref();
+      log(`load guard: started ${r.task} again${r.lane ? ` (${r.lane} lane)` : ''}`);
     },
     selfPids,
     log,
@@ -235,4 +306,4 @@ const systemDeps = ({ stateDir, root, language = 'en', translate = require('./i1
   };
 };
 
-module.exports = { createGuard, systemDeps, readGuard, guardFile, PAUSE_AFTER_MS, STOP_AFTER_MS, STALE_MS };
+module.exports = { createGuard, systemDeps, readGuard, healIfStale, validRequeue, guardFile, PAUSE_AFTER_MS, STOP_AFTER_MS, STALE_MS };

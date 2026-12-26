@@ -85,7 +85,7 @@ test('a named file that is not there stops the run, also beside one that is', (t
 });
 
 // ---- the machine load (TASK-498) ----
-const { withConcurrency, loadBusy } = require('../scripts/test');
+const { withConcurrency, loadBusy, inGate } = require('../scripts/test');
 
 test('node --test gets half the cores unless the caller chose', () => {
   assert.deepEqual(withConcurrency([], 10), ['--test-concurrency=5']);
@@ -109,4 +109,14 @@ test('who waits: named runs above 3n, every run while the load guard holds the p
   fs.writeFileSync(path.join(stateDir, 'load-guard.json'), JSON.stringify({ active: true, step: 1, updatedAt: new Date().toISOString() }));
   assert.match(ask({ named: false, load: () => 1 }), /danger level/);
   assert.equal(ask({ named: true, env: { AGENTDESK_MACHINE_LOCK_TOKEN: 'x' } }), '', 'inside a gate\'s lane: the gate waited already');
+});
+
+test('a run of named files yields while a gate of this project waits or runs; a run inside a gate never records itself', () => {
+  const ask = (gates) => loadBusy({ stateDir: '', env: {}, cores: 8, load: () => 1, named: true, gates: () => gates })();
+  assert.equal(ask([]), '');
+  assert.equal(ask(['TASK-7', 'MAIN']), "this project's gate to finish (TASK-7, MAIN)");
+  assert.equal(loadBusy({ stateDir: '', env: {}, named: false, gates: () => ['MAIN'] })(), '', 'a full run has the machine lock');
+  assert.equal(inGate({ AGENTDESK_GATE_RUN: 'MAIN' }), true);
+  assert.equal(inGate({ AGENTDESK_MACHINE_LOCK_TOKEN: 't' }), true);
+  assert.equal(inGate({}), false);
 });

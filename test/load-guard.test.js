@@ -7,7 +7,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawn, execFileSync } = require('child_process');
-const { createGuard, readGuard, guardFile, STALE_MS } = require('../plugin/monitor/lib/load-guard');
+const { createGuard, readGuard, healIfStale, validRequeue, guardFile, STALE_MS } = require('../plugin/monitor/lib/load-guard');
 const testRuns = require('../plugin/monitor/lib/test-runs');
 
 const BASE = process.env.AGENTDESK_TEST_TMP || path.join(os.tmpdir(), 'agentdesk-load-guard');
@@ -32,6 +32,7 @@ const fakeMachine = (procs) => {
       feed: (kind, text) => calls.push(`feed ${text}`),
       translate: (_language, key, vars) => `${key} ${JSON.stringify(vars)}`,
       spawnGate: ({ task, target }) => calls.push(`spawn ${task} ${target}`),
+      alive: (pid) => procs.some((p) => p.pid === pid),
       selfPids: new Set([1]),
     }),
   };
@@ -118,16 +119,83 @@ test('a guard file that is not kept fresh holds nothing', () => {
   assert.equal(readGuard(path.join(dir, 'none')).active, false);
 });
 
-test('a new server resumes what a stopped server left paused, and starts its stopped gate once the load is under 3n', () => {
+test('a new server resumes what a stopped server left paused, by the stopped pids alone, and starts its stopped gate once the load is under 3n', () => {
   const dir = tempDir();
-  const m = fakeMachine([{ pid: 900, ppid: 1, cpu: 0, command: 'claude', cwd: PROJECT, start: START }, ...gateTree(100, 101, 'TASK-7')]);
+  // the owner (verify.js, 100) died while its tree was paused: the stopped pids are resumed all the same
+  const m = fakeMachine([{ pid: 900, ppid: 1, cpu: 0, command: 'claude', cwd: PROJECT, start: START }, ...gateTree(100, 101, 'TASK-7').filter((p) => p.pid !== 100)]);
   const file = record(dir, 'gate', 'TASK-7', 100, 101);
   testRuns.setPaused(file, true);
-  fs.writeFileSync(guardFile(dir), JSON.stringify({ active: true, step: 3, paused: [file], lowered: [file], requeue: [{ task: 'TASK-8', target: '/t' }], updatedAt: new Date(0).toISOString() }));
+  const held = { [file]: { root: 101, rootStart: START, paused: true, stopped: [[101, START], [102, START], [555, 'Sat Dec 26 01:00:00 2026']], lowered: [[101, START], [102, START]] } };
+  fs.writeFileSync(guardFile(dir), JSON.stringify({ active: true, step: 3, held, requeue: [{ task: 'TASK-8', target: '/t', lane: 'fast' }, { task: 'MAIN', target: '/t' }, { task: 'TASK-9; rm -rf /', target: '/t' }, { task: 'TASK-10', target: 'relative' }], updatedAt: new Date(0).toISOString() }));
   const guard = createGuard({ stateDir: dir, deps: m.deps(dir) });
   guard.tick({ one: 12, cores: 10, at: 5000 });
-  assert.deepEqual(m.calls.filter((c) => /^(SIGCONT|fg|spawn)/.test(c)), ['SIGCONT 101', 'SIGCONT 102', 'fg 101,102', 'spawn TASK-8 /t']);
+  assert.deepEqual(m.calls.filter((c) => /^(SIGCONT|fg|spawn)/.test(c)), ['SIGCONT 101', 'SIGCONT 102', 'fg 101,102', 'spawn TASK-8 /t'], 'pid 555 is no longer the stopped process; MAIN, a forged id and a relative folder are never started');
   assert.equal(testRuns.isPaused(file), false);
+});
+
+test('the lane of a stopped gate goes with its restart', () => {
+  const dir = tempDir();
+  const m = fakeMachine([{ pid: 900, ppid: 1, cpu: 0, command: 'claude', cwd: PROJECT, start: START }, ...gateTree(100, 101, 'TASK-7')]);
+  testRuns.register(dir, { kind: 'gate', task: 'TASK-7', owner: 100, ownerStart: START, root: 101, rootStart: START, group: true, target: '/w/TASK-7', lane: 'fast' });
+  const spawned = [];
+  const guard = createGuard({ stateDir: dir, deps: { ...m.deps(dir), spawnGate: (r) => spawned.push(r) } });
+  drive(guard, steady(0, 360, 40));
+  drive(guard, steady(365, 490, 5));
+  assert.deepEqual(spawned, [{ task: 'TASK-7', target: '/w/TASK-7', lane: 'fast' }]);
+  assert.equal(validRequeue({ task: 'TASK-7', target: '/w', lane: 'slow' }), false);
+});
+
+test('forged or borrowed records are never acted on: no owner, a root that is not the owner\'s child, an owner that is not verify.js or scripts/test.js', () => {
+  const dir = tempDir();
+  const agent = { pid: 900, ppid: 1, cpu: 0, command: 'claude', cwd: PROJECT, start: START };
+  const merge = { pid: 950, ppid: 900, cpu: 50, command: 'git merge task-7', cwd: PROJECT, start: START };
+  const m = fakeMachine([agent, merge, ...gateTree(100, 101, 'TASK-7')]);
+  testRuns.register(dir, { kind: 'npm-test', task: 'x', root: 950, rootStart: START }); // no owner
+  testRuns.register(dir, { kind: 'npm-test', task: 'x', owner: 900, ownerStart: START, root: 950, rootStart: START }); // owner is the agent
+  testRuns.register(dir, { kind: 'gate', task: 'TASK-7', owner: 900, ownerStart: START, root: 102, rootStart: START }); // 102 is not 900's child
+  testRuns.register(dir, { kind: 'npm-test', task: 'x', owner: 100, ownerStart: START, root: 101, rootStart: START }); // verify.js is no scripts/test.js
+  const guard = createGuard({ stateDir: dir, deps: m.deps(dir) });
+  drive(guard, steady(0, 400, 45));
+  assert.deepEqual(m.calls.filter((c) => /^(SIG|bg|fg)/.test(c)), []);
+});
+
+test('the npm test inside a MAIN gate\'s lane is never lowered nor paused; one inside a TASK gate goes with its gate', () => {
+  const dir = tempDir();
+  const inner = (owner, root) => [{ pid: owner, ppid: 102, cpu: 1, command: 'node scripts/test.js', cwd: `${PROJECT}-wt`, start: START }, { pid: root, ppid: owner, cpu: 40, command: 'node --test', cwd: `${PROJECT}-wt`, start: START }];
+  const m = fakeMachine([{ pid: 900, ppid: 1, cpu: 0, command: 'claude', cwd: PROJECT, start: START }, ...gateTree(100, 101, 'MAIN'), ...inner(103, 104)]);
+  record(dir, 'gate', 'MAIN', 100, 101);
+  testRuns.register(dir, { kind: 'npm-test', task: 'npm test', owner: 103, ownerStart: START, root: 104, rootStart: START });
+  drive(createGuard({ stateDir: dir, deps: m.deps(dir) }), steady(0, 400, 45));
+  assert.deepEqual(m.calls.filter((c) => /^(SIG|bg|fg)/.test(c)), [], 'MAIN and everything under it');
+  const dir2 = tempDir();
+  const m2 = fakeMachine([{ pid: 900, ppid: 1, cpu: 0, command: 'claude', cwd: PROJECT, start: START }, ...gateTree(100, 101, 'TASK-7'), ...inner(103, 104)]);
+  record(dir2, 'gate', 'TASK-7', 100, 101);
+  testRuns.register(dir2, { kind: 'npm-test', task: 'npm test', owner: 103, ownerStart: START, root: 104, rootStart: START });
+  drive(createGuard({ stateDir: dir2, deps: m2.deps(dir2) }), steady(0, 180, 45));
+  assert.deepEqual(m2.calls.filter((c) => c.startsWith('bg')), ['bg 101,102,103,104'], 'once, as part of its gate\'s tree');
+});
+
+test('a guard file written in the future holds nothing', () => {
+  const dir = tempDir();
+  fs.writeFileSync(guardFile(dir), JSON.stringify({ active: true, step: 1, updatedAt: new Date(Date.now() + 60000).toISOString() }));
+  assert.equal(readGuard(dir).active, false);
+});
+
+test('healIfStale: an owner resumes its own tree when no live server holds it any more, and its paused time stops counting', () => {
+  const dir = tempDir();
+  const file = path.join(dir, 'gate-1.json');
+  testRuns.setPaused(file, true);
+  let resumed = 0;
+  fs.writeFileSync(guardFile(dir), JSON.stringify({ active: true, step: 2, updatedAt: new Date().toISOString() }));
+  assert.equal(healIfStale({ file, stateDir: dir, resume: () => { resumed += 1; } }), false, 'a live server holds it');
+  assert.equal(healIfStale({ file, stateDir: dir, resume: () => { resumed += 1; }, now: Date.now() + STALE_MS + 1000 }), true);
+  assert.equal(resumed, 1);
+  assert.equal(testRuns.isPaused(file), false);
+  testRuns.setPaused(file, true);
+  let t = 0;
+  const tick = testRuns.pausedClock(file, () => t, () => false);
+  t = 5000;
+  assert.equal(tick(), 0, 'a mark no live server stands behind is no pause');
 });
 
 test('pausedClock: paused time is reported so a time limit can leave it out', () => {
@@ -154,17 +222,25 @@ const waitUntil = async (check, ms = 5000) => { for (const end = Date.now() + ms
 test('a heavy process group of a throwaway project is paused in danger and resumed when it ends', { skip: process.platform === 'win32' }, async () => {
   const project = tempDir();
   const stateDir = path.join(project, 'state');
-  // a group leader that starts one busy child, like a gate's test group
-  const leader = spawn(process.execPath, ['-e', `require('child_process').spawn(process.execPath, ['-e', 'for(;;){}'], { stdio: 'ignore' }); setInterval(() => {}, 1000)`], { cwd: project, detached: true, stdio: 'ignore' });
+  // an owner named scripts/test.js that starts a group leader with one busy child, like `npm test` and its tests
+  fs.mkdirSync(path.join(project, 'scripts'));
+  fs.writeFileSync(path.join(project, 'scripts', 'test.js'), `const { spawn } = require('child_process');
+    const leader = spawn(process.execPath, ['-e', "require('child_process').spawn(process.execPath, ['-e', 'for(;;){}'], { stdio: 'ignore' }); setInterval(() => {}, 1000)"], { detached: true, stdio: 'ignore' });
+    require('fs').writeFileSync('leader', String(leader.pid));
+    setInterval(() => { try { process.kill(${process.pid}, 0); } catch { process.kill(-leader.pid, 'SIGKILL'); process.exit(); } }, 200);`);
+  const owner = spawn(process.execPath, ['scripts/test.js'], { cwd: project, stdio: 'ignore' });
+  let leader = null;
   const kids = () => psList().filter((p) => p.ppid === leader.pid).map((p) => p.pid);
   try {
+    assert.ok(await waitUntil(() => fs.existsSync(path.join(project, 'leader'))), 'the owner started its tests');
+    leader = { pid: Number(fs.readFileSync(path.join(project, 'leader'), 'utf8')) };
     assert.ok(await waitUntil(() => kids().length === 1), 'the busy child started');
-    const file = testRuns.register(stateDir, { kind: 'npm-test', task: 'npm test', root: leader.pid, rootStart: startOf(leader.pid), group: true });
+    const file = testRuns.register(stateDir, { kind: 'npm-test', task: 'npm test', owner: owner.pid, ownerStart: startOf(owner.pid), root: leader.pid, rootStart: startOf(leader.pid), group: true });
     const deps = {
       list: () => testRuns.list(stateDir),
       starts: (pids) => new Map(pids.map((pid) => [pid, startOf(pid)])),
       processes: psList,
-      cwdOf: (pid) => (pid === leader.pid ? project : ''),
+      cwdOf: (pid) => (pid === owner.pid ? project : ''),
       inProject: (proc) => proc.cwd === project,
       signal: (pid, sig) => process.kill(pid, sig), // only pids of the tree this test started
       priority: () => ({ ok: false, line: 'left alone in this test' }),
@@ -182,7 +258,8 @@ test('a heavy process group of a throwaway project is paused in danger and resum
     assert.ok(await waitUntil(() => !stateOf(leader.pid).startsWith('T') && !stateOf(child).startsWith('T')), `resumed: ${stateOf(leader.pid)} ${stateOf(child)}`);
     assert.equal(testRuns.isPaused(file), false);
   } finally {
-    try { process.kill(-leader.pid, 'SIGCONT'); process.kill(-leader.pid, 'SIGKILL'); } catch { /* gone */ }
+    if (leader) { try { process.kill(-leader.pid, 'SIGCONT'); process.kill(-leader.pid, 'SIGKILL'); } catch { /* gone */ } }
+    owner.kill('SIGKILL');
   }
 });
 

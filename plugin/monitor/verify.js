@@ -19,8 +19,8 @@
 // A lane command that waits for another full test run (lines 'test lock: ...') is not running tests yet: that time counts neither
 // against this gate's time limit nor against the lock waits of the gates behind it, up to as long again as the time limit.
 // The machine lock (lib/machine-lock.js): one heavy run of any project at a time on this computer. A lane with machineLock (default:
-// full yes, fast no) takes it after the id and checkout locks, then waits for the load, then takes `lane-full`:
-//   id-<ID> -> dir-<checkout> -> MACHINE -> load wait -> lane-full -> browser-share drain -> spawn; released in reverse.
+// full yes, fast no) takes it after the id and checkout locks and the load wait, then takes `lane-full`:
+//   id-<ID> -> dir-<checkout> -> load wait -> MACHINE -> lane-full -> browser-share drain -> spawn; released in reverse.
 // Nobody waits for the machine while holding `lane-full` or a browser share, so there is no cycle. This process holds the lock itself;
 // its descriptor never goes to a child. The wait never fails the gate: after AGENTDESK_GATE_MACHINE_WAIT_S (3600) or when the holder
 // is past its own cap, the gate runs anyway and says so. While it waits the record says phase 'queued' (no startedAt yet), and
@@ -178,9 +178,9 @@ const setting = (name, fallback, what = 'a number of seconds') => {
   if (!Number.isFinite(value) || value < 0) { console.error(`${envName(name)} must be ${what}, not ${named(envValue(name))}`); process.exit(2); }
   return value;
 };
-// The load line is the core count (lib/load-level.js, the one definition the page and the guard use; scheduler.loadStart moves it).
-const loadLimits = require('./lib/load-level').limitsOf({ loadStart: config.scheduler?.loadStart || null });
-const loadMax = setting('AGENTDESK_GATE_LOAD_MAX', loadLimits.high, 'a load average of 0 or more');
+// The load line: gate.loadStartPerCore (default 1) x the core count (lib/load-level.js, the one definition the page and the guard use).
+const loadLine = Math.round(config.gate.loadStartPerCore * require('./lib/load-level').coreCount() * 10) / 10;
+const loadMax = setting('AGENTDESK_GATE_LOAD_MAX', loadLine, 'a load average of 0 or more');
 // No limit by default: a gate never starts its tests on a busy machine. A number set here is a limit after which it runs anyway.
 const loadWaitSeconds = envValue('AGENTDESK_GATE_LOAD_WAIT_S') === undefined ? Infinity : setting('AGENTDESK_GATE_LOAD_WAIT_S', 0);
 const LOAD_REMIND_MS = 10 * 60 * 1000; // a waiting gate says so in the feed again every 10 minutes
@@ -391,23 +391,30 @@ const laneBefore = readCheckout().lane;
 const laneSettings = config.gate.lanes[laneBefore] || {};
 const wantsMachine = laneSettings.machineLock === true;
 if (!wantsMachine) machineLines.push(`machine lock: not taken (gate.lanes.${laneBefore}.machineLock is off)`);
-// Idle hold: a full gate first waits, without any lane lock, until this project's task gates have left their browser files, so it
-// does not sit on the machine lock while they finish.
-if (wantsMachine && laneBefore === 'full') waitForBrowserShares(browserBudget());
-if (wantsMachine) machine = takeMachine(laneBefore);
-
 // The gate waits while the machine is busy (at load 40 the MAIN gate took twice as long and slow tests timed out): every gate, task or
 // MAIN, waits while the 1-minute load average is above the core count (AGENTDESK_GATE_LOAD_MAX overrides), checking every
 // AGENTDESK_GATE_LOAD_POLL_S (30) seconds, with no time limit unless AGENTDESK_GATE_LOAD_WAIT_S sets one. A TASK gate also waits while the
 // monitor's load guard holds this project (lib/load-guard.js: the danger level). It keeps its place meanwhile: the id and checkout locks
-// (and the machine lock where the lane takes it) stay held, the record says 'queued' with the reason, the gates behind it do not count
-// the wait, and the feed says why, again every 10 minutes. A merge during the wait is still seen by the read below.
+// stay held, the record says 'queued' with the reason, the gates behind it do not count the wait, and the feed says why, again every
+// 10 minutes. It waits BEFORE the machine lock, so a gate waiting for the load never keeps another project's run off the machine.
+// A merge during the wait is still seen by the read below.
 const loadWaitLine = (() => {
   const guardHolds = () => task !== 'MAIN' && require('./lib/load-guard').readGuard(STATE).active;
   let guardHeld = false;
-  const busy = (load) => { guardHeld = guardHolds(); return (loadMax > 0 && load > loadMax) || guardHeld; };
-  const say = (load) => ({ load: load.toFixed(1), limit: loadMax });
   const startedWait = Date.now();
+  // after 30 minutes over the line, one card asks the owner whether this gate starts now (lib/load-card.js, decision-220)
+  const cardTools = require('./lib/load-card').systemCard({ config, task, translate, minutesText });
+  const card = require('./lib/load-card').createLoadCard({
+    ...cardTools, task, language: config.language, translate, feed: feedMachine,
+    afterMs: Number(envValue('AGENTDESK_GATE_LOAD_CARD_S') ?? 1800) * 1000,
+  });
+  const busy = (load) => {
+    guardHeld = guardHolds();
+    if (guardHeld) return true; // the danger level: the monitor holds every new gate, and no card can start one
+    const over = loadMax > 0 && load > loadMax;
+    return over && !card.poll({ over, waitedMs: Date.now() - startedWait, load, limit: loadMax });
+  };
+  const say = (load) => ({ load: load.toFixed(1), limit: loadMax });
   const result = gateSafety.waitForLoad({
     max: loadMax, busy, waitMs: loadWaitSeconds * 1000, pollMs: loadPollSeconds * 1000, sleep: require('./lib/file-lock').sleep, remindMs: LOAD_REMIND_MS,
     onWait: (load) => {
@@ -415,20 +422,26 @@ const loadWaitLine = (() => {
       console.log(`${task}: waiting, ${guardHeld ? 'the monitor holds new gates while the load is in danger' : `load average ${load.toFixed(1)} is above ${loadMax}`} (checking every ${loadPollSeconds}s${Number.isFinite(loadWaitSeconds) ? `, at most ${loadWaitSeconds}s` : ', until it falls'})`);
       if (!queuedAt) queuedAt = now();
       markQueued(true);
-      recordQueued({ layer: 'load', load: Number(load.toFixed(1)), limit: loadMax, guardHeld });
+      recordQueued({ layer: 'load', load: Number(load.toFixed(1)), limit: loadMax, held: guardHeld });
       feedMachine('info', guardHeld ? translate(config.language, 'lguard.feed.gateHeld', { id: task }) : translate(config.language, 'lguard.feed.gateWait', { id: task, ...say(load) }));
     },
-    onPoll: (load, waitedMs) => {
-      recordQueued({ layer: 'load', load: Number(load.toFixed(1)), limit: loadMax, guardHeld });
-      machine?.update({ maxSeconds: preRunCapSeconds + Math.round(waitedMs / 1000) }); // a gate that waits for the load is not a hung holder
+    onPoll: (load) => {
+      recordQueued({ layer: 'load', load: Number(load.toFixed(1)), limit: loadMax, held: guardHeld });
     },
     onStill: (load, waitedMs) => feedMachine('info', translate(config.language, 'lguard.feed.gateStill', { id: task, ...say(load), minutes: minutesText(waitedMs / 1000) })),
   });
+  card.settle();
   if (queuedAt && result.waited) { markQueued(false); recordQueued({ layer: 'local' }); }
   const seconds = Math.round((Date.now() - startedWait) / 1000);
   if (result.gaveUp) return `load wait: load average ${result.load.toFixed(1)} still above ${loadMax}, ran anyway after ${seconds}s (AGENTDESK_GATE_LOAD_WAIT_S)`;
   return result.waited ? `load wait: waited ${seconds}s for the load average to fall to ${result.load.toFixed(1)}` : '';
 })();
+
+// Idle hold: a full gate first waits, without any lane lock, until this project's task gates have left their browser files, so it
+// does not sit on the machine lock while they finish.
+if (wantsMachine && laneBefore === 'full') waitForBrowserShares(browserBudget());
+if (wantsMachine) machine = takeMachine(laneBefore);
+
 
 // The full lane and the browser lock come AFTER the load wait: a MAIN gate waiting for the load must not hold `lane-full` (task gates
 // with browser files would wait behind its load wait as well as its run).
@@ -523,7 +536,8 @@ const logFd = openToAppend(log);
 const machineEnv = machine ? { ...machine.laneEnv, AGENTDESK_TEST_TIMEOUT_S: '0' } : {};
 // a test that runs AgentDesk itself must find its own project, not the monitor this session is bound to
 const baseEnv = config.bound ? require('./lib/session-binding').withoutSession() : process.env;
-const spawnOptions = { cwd: target, ...(config.bound || Object.keys(machineEnv).length ? { env: { ...baseEnv, ...machineEnv } } : {}), stdio: ['ignore', logFd, logFd], detached: true };
+// AGENTDESK_GATE_RUN: a test run inside this lane is this gate's (scripts/test.js does not record it for the load guard on its own)
+const spawnOptions = { cwd: target, env: { ...baseEnv, ...machineEnv, AGENTDESK_GATE_RUN: task }, stdio: ['ignore', logFd, logFd], detached: true };
 fs.writeSync(logFd, `${laneLine}\n${preflightLine}\n${[browserPlanLine, keepAwakeLine, batteryLine, ...machineLines, launch.line, shellLine, loadWaitLine, modules.line].filter(Boolean).map((line) => `${line}\n`).join('')}`);
 
 let timedOut = false;
@@ -581,7 +595,8 @@ const finish = (status, signal) => {
   if (interrupted) fs.writeSync(logFd, `${sleptNote}\n`);
   fs.closeSync(logFd);
   const waitedSeconds = testLockWaitSeconds();
-  const ranSeconds = Math.max(0, Number(seconds) - waitedSeconds).toFixed(1);
+  const pausedSeconds = Math.round(pausedTotalMs / 100) / 10; // paused by the load guard: no part of the suite's time
+  const ranSeconds = Math.max(0, Number(seconds) - waitedSeconds - pausedSeconds).toFixed(1);
   const ok = status === 0 && !signal && !moved;
   const note = interrupted ? sleptNote : timedOut ? `stopped: ran longer than ${timeoutSeconds}s (gate.timeoutSeconds / AGENTDESK_GATE_TIMEOUT_S)` : signal ? `stopped by ${signal}` : moved;
   // a pass is only reusable when the tree was committed and untouched from the first line to the last
@@ -590,7 +605,7 @@ const finish = (status, signal) => {
   const finishedAt = now();
   const stopped = !ok && !moved && (!timedOut && !!signal) || interrupted; // a time-limit failure stays failed; a gate someone stopped, or one the machine slept through, is not a failed gate
   const verdict = ok ? 'passed' : interrupted ? 'interrupted' : stopped ? 'stopped' : 'failed';
-  record({ result: ok ? 'passed' : stopped ? 'stopped' : 'failed', ...(interrupted ? { interrupted: 'sleep', sleptSeconds } : {}), exitCode: interrupted ? EXIT_INTERRUPTED : moved ? 1 : status, commit, tree, lane, ...dirtyFlag(dirty), seconds: Number(ranSeconds), ...(waitedSeconds ? { waitedSeconds } : {}), ...(machineWaitedMs > 0 ? { machineWaitedSeconds: Number((machineWaitedMs / 1000).toFixed(1)) } : {}), ...(machineRecord ? { machine: machineRecord } : {}), finishedAt, log, ...(note ? { note } : {}) });
+  record({ result: ok ? 'passed' : stopped ? 'stopped' : 'failed', ...(interrupted ? { interrupted: 'sleep', sleptSeconds } : {}), exitCode: interrupted ? EXIT_INTERRUPTED : moved ? 1 : status, commit, tree, lane, ...dirtyFlag(dirty), seconds: Number(ranSeconds), ...(waitedSeconds ? { waitedSeconds } : {}), ...(pausedSeconds ? { pausedSeconds } : {}), ...(machineWaitedMs > 0 ? { machineWaitedSeconds: Number((machineWaitedMs / 1000).toFixed(1)) } : {}), ...(machineRecord ? { machine: machineRecord } : {}), finishedAt, log, ...(note ? { note } : {}) });
   // every pass that really ran is a sample for the lane's usual time (lib/gate-estimate.js), clean checkout or not;
   // `at` is the record's finishedAt, so the same run is never counted twice
   if (ok && !fellBack) {
@@ -629,8 +644,21 @@ if (child.pid) machine?.update({ pgid: child.pid, runAt: now(), maxSeconds: runC
 // The test group on record for the monitor's load guard (lib/test-runs.js): found by this pid and start time, never by name. A MAIN gate
 // is recorded too, and the guard never touches it. While the guard holds the group paused, that time does not count (below).
 const testRuns = require('./lib/test-runs');
-const testRun = child.pid ? testRuns.register(STATE, { kind: 'gate', task, owner: process.pid, ownerStart: gateLock.procStart(process.pid), root: child.pid, rootStart: gateLock.procStart(child.pid), group: true, background: /taskpolicy/.test(launch.line), target }) : '';
+const testRun = child.pid ? testRuns.register(STATE, { kind: 'gate', task, owner: process.pid, ownerStart: gateLock.procStart(process.pid), root: child.pid, rootStart: gateLock.procStart(child.pid), group: true, background: /taskpolicy/.test(launch.line), target, lane }) : '';
 process.on('exit', () => testRuns.unregister(testRun));
+// Paused time, kept apart: it counts neither against the limit nor in the recorded seconds. A mark left by a server that is gone (its
+// guard file stale) is no pause: the gate resumes its own group then and counts on.
+const loadGuard = require('./lib/load-guard');
+let pausedTotalMs = 0;
+const pausedTick = testRuns.pausedClock(testRun, Date.now, () => loadGuard.readGuard(STATE).active);
+const pauseWatch = setInterval(() => {
+  if (done || !child.pid) return;
+  if (loadGuard.healIfStale({ file: testRun, stateDir: STATE, resume: () => process.kill(-child.pid, 'SIGCONT') })) {
+    try { fs.writeSync(logFd, '\nload guard: the monitor that paused these tests is gone; they go on\n'); } catch { /* log closed */ }
+  }
+  pausedTotalMs += pausedTick();
+}, 500);
+pauseWatch.unref();
 let stopSignal = null;
 let done = false;
 const killTree = (signal) => { try { process.kill(-child.pid, signal); } catch { /* group already gone */ } };
@@ -659,10 +687,11 @@ if (timeoutSeconds > 0) {
   let looked = Date.now();
   let testLockFreeMs = 0;
   let shownCap = runCapSeconds;
-  const pausedTick = testRuns.pausedClock(testRun);
+  let pausedSeen = 0;
   const limit = setInterval(() => {
     if (done || stopSignal) return;
-    const pausedMs = pausedTick();
+    const pausedMs = pausedTotalMs - pausedSeen;
+    pausedSeen = pausedTotalMs;
     if (waitsForTestLock(log)) {
       // the wait does not count against this gate's limit, nor against the cap the waiters for the machine judge it by
       testLockFreeMs += uncounted(budget)({ task }, Date.now() - looked);

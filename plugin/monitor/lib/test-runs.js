@@ -47,10 +47,11 @@ const list = (stateDir) => {
   return out;
 };
 
-// Paused time is left out of a time limit: call tick() often; it returns the ms the run was paused since the last call.
-const pausedClock = (file, now = Date.now) => {
+// Paused time is left out of a time limit: call tick() often; it returns the ms the run was paused since the last call. counts() says
+// whether a pause still counts as one (the owner passes "a live server holds it": a mark left by a dead server is no pause).
+const pausedClock = (file, now = Date.now, counts = () => true) => {
   let last = now();
-  return () => { const at = now(); const ms = isPaused(file) ? at - last : 0; last = at; return ms; };
+  return () => { const at = now(); const ms = isPaused(file) && counts() ? at - last : 0; last = at; return ms; };
 };
 
 module.exports = { dirOf, pausedMark, isPaused, register, unregister, setPaused, list, pausedClock };

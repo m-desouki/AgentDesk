@@ -59,13 +59,35 @@ const projectStateDir = () => {
   } catch { return ''; }
 };
 
-// Why no run may start now, '' when it may. Inside a gate's lane (its token) the gate has waited already.
-const loadBusy = ({ stateDir, named, env = process.env, load = () => os.loadavg()[0], cores = coreCount() }) => () => {
-  if (env.AGENTDESK_MACHINE_LOCK_TOKEN) return '';
+// Inside a gate's lane (AGENTDESK_GATE_RUN, or the machine lock's token) the run is part of that gate: the gate has waited already, and
+// the load guard judges the gate's tree, never this run on its own (a MAIN gate is never touched, nor anything under it).
+const inGate = (env = process.env) => Boolean(env.AGENTDESK_GATE_RUN || env.AGENTDESK_MACHINE_LOCK_TOKEN);
+
+// The gates of this project that wait or run now (their id locks), [] when none or not known.
+const projectGates = (stateDir) => {
+  if (!stateDir) return [];
+  try { return require('../plugin/monitor/lib/gate-lock').liveGateHolders(path.join(stateDir, 'locks')).map((holder) => String(holder.id)); } catch { return []; }
+};
+
+// Why no run may start now, '' when it may. A run of named files also yields to this project's gates and to a load above 3n.
+const loadBusy = ({ stateDir, named, env = process.env, load = () => os.loadavg()[0], cores = coreCount(), gates = () => projectGates(stateDir) }) => () => {
+  if (inGate(env)) return '';
   if (stateDir) { try { if (require('../plugin/monitor/lib/load-guard').readGuard(stateDir).active) return 'the load to leave the danger level (the monitor holds new test runs of this project)'; } catch { /* no guard to ask */ } }
   if (!named) return '';
+  const running = gates();
+  if (running.length) return `this project's gate to finish (${running.join(', ')})`;
   const one = load();
   return one > 3 * cores ? `the load to fall (${one.toFixed(1)}, above ${3 * cores}, 3 x the cores)` : '';
+};
+
+// SIGCONT to a tree this script started (the root and everything below it), for a pause no live monitor stands behind any more.
+const resumeTree = (root) => {
+  let lines = [];
+  try { lines = require('child_process').execFileSync('ps', ['-axo', 'pid=,ppid='], { encoding: 'utf8', timeout: 5000 }).split('\n'); } catch { /* only the root then */ }
+  const procs = lines.map((line) => line.trim().split(/\s+/).map(Number)).filter(([pid, ppid]) => pid > 1 && ppid >= 0);
+  const tree = new Set([root]);
+  for (let grew = true; grew;) { grew = false; for (const [pid, ppid] of procs) if (tree.has(ppid) && !tree.has(pid)) { tree.add(pid); grew = true; } }
+  for (const pid of tree) { try { process.kill(pid, 'SIGCONT'); } catch { /* gone */ } }
 };
 
 const suiteFiles = () => {
@@ -96,7 +118,7 @@ const main = () => {
   const limit = timeLimitSeconds(process.env);
   const stateDir = locked ? projectStateDir() : '';
   const busy = loadBusy({ stateDir, named: named.length > 0 });
-  const light = locked && named.length && !process.env.AGENTDESK_MACHINE_LOCK_TOKEN;
+  const light = locked && named.length && !inGate();
   const testLock = locked ? require('./test-lock') : null;
   const lightRelease = light ? testLock.takeLightLock({ dir: stateDir ? path.join(stateDir, 'locks') : testLock.lockDir(), worktree: ROOT, busy }) : null;
   if (locked && !light) testLock.waitWhileBusy({ busy });
@@ -113,7 +135,7 @@ const main = () => {
   });
   // the old lock is the tests', not this script's: killed outright, it leaves them running and still holding it
   if (child.pid) locks?.handTo(child.pid);
-  if (child.pid && stateDir) {
+  if (child.pid && stateDir && !inGate()) {
     try {
       const { startOf } = require('../plugin/monitor/lib/platform');
       testRun = require('../plugin/monitor/lib/test-runs').register(stateDir, { kind: 'npm-test', task: named.length ? 'named tests' : 'npm test', owner: process.pid, ownerStart: startOf(process.pid), root: child.pid, rootStart: startOf(child.pid), group: false });
@@ -125,11 +147,23 @@ const main = () => {
   let stopped = null;
   for (const signal of signals) process.on(signal, () => { stopped = signal; child.kill(signal === 'SIGHUP' ? 'SIGTERM' : signal); });
   let timedOut = false;
+  // Paused by the monitor's load guard: not the run's time. A pause no live monitor stands behind (killed outright) is undone here.
+  let pausedTotal = 0;
+  if (testRun) {
+    const runs = require('../plugin/monitor/lib/test-runs');
+    const guard = require('../plugin/monitor/lib/load-guard');
+    const pausedTick = runs.pausedClock(testRun, Date.now, () => guard.readGuard(stateDir).active);
+    setInterval(() => {
+      if (guard.healIfStale({ file: testRun, stateDir, resume: () => resumeTree(child.pid) })) console.error('test run: the monitor that paused these tests is gone; they go on');
+      pausedTotal += pausedTick();
+    }, 500).unref();
+  }
   if (limit > 0) {
     let deadline = Date.now() + limit * 1000;
-    const pausedMs = testRun ? require('../plugin/monitor/lib/test-runs').pausedClock(testRun) : () => 0;
+    let pausedSeen = 0;
     const timer = setInterval(() => {
-      deadline += pausedMs(); // paused by the monitor's load guard: not the run's time
+      deadline += pausedTotal - pausedSeen;
+      pausedSeen = pausedTotal;
       if (Date.now() < deadline) return;
       clearInterval(timer);
       timedOut = true;
@@ -149,5 +183,5 @@ const main = () => {
   });
 };
 
-module.exports = { selectTests, timeLimitSeconds, withConcurrency, loadBusy };
+module.exports = { selectTests, timeLimitSeconds, withConcurrency, loadBusy, inGate };
 if (require.main === module) main();

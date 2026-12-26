@@ -203,6 +203,14 @@ test('janitor and gate defaults', () => {
   assert.equal(config.gate.timeoutSeconds, 3600);
 });
 
+test('gate.loadStartPerCore: the load line of a gate per core, 1 (the core count) unless set', () => {
+  const per = (gate) => loadConfig({ cwd: makeProject({ config: { gate } }).root, env: NO_ENV }).gate.loadStartPerCore;
+  assert.equal(per({}), 1);
+  assert.equal(per({ loadStartPerCore: 1.5 }), 1.5);
+  assert.equal(per({ loadStartPerCore: '2' }), 2);
+  assert.equal(per({ loadStartPerCore: 0 }), 1, 'out of range: the default');
+});
+
 test('numbers written as strings in the config count as those numbers', () => {
   const project = makeProject({ config: { scheduler: { loadStart: '9.5', maxHeavy: '2' }, requests: { staleAfterHours: '3' } } });
   const config = loadConfig({ cwd: project.root, env: NO_ENV });
