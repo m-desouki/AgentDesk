@@ -1305,8 +1305,9 @@ const runStateArchive = () => {
   if (process.env.MONITOR_STATE_DIR || process.env.MONITOR_REPLAY) return;
   const step = (name, work) => { try { const n = work(); if (n) console.log(`archive: ${name} ${n}`); } catch (e) { console.error(`archive ${name} failed`, e && e.message); } };
   step('handed-over steps closed', () => closeHandledSteps(STATE_DIR)); // before their clicks leave the file
+  const isOpenDecision = (id) => { const facts = decisionFacts(BACKLOG_DIR, id); return Boolean(facts) && !isClosedStatus(facts.status); };
   step('closed requests', () => {
-    const { archived } = archiveClosedRequests(REQUESTS_FILE, config.archiveDir);
+    const { archived } = archiveClosedRequests(REQUESTS_FILE, config.archiveDir, Date.now(), { isOpenDecision });
     // the ids of the archived lines leave the issued ledger too (a click is added to it and to the file in one synchronous step)
     // the ids are pruned only from a file that could be read: an empty answer from a failed open would forget every open click
     let readable = true; try { fs.accessSync(REQUESTS_FILE, fs.constants.R_OK); } catch { readable = false; }

@@ -306,7 +306,7 @@ test('in a browser: the waiting line, the new answer first with a dot, the full 
   assert.match(await run(order), /^decision-2,/, 'the card with the new answer is the first');
   assert.equal(await run(dot), true);
   assert.match(await run("document.getElementById('inbox-btn').title"), /a new answer to your note/);
-  assert.equal(Number(await run("document.getElementById('inbox-badge').textContent")), Number(count) - 1, 'the answered card waits on the coordinator');
+  assert.equal(await run("document.getElementById('inbox-badge').textContent"), count, 'an answer is not one more thing that waits');
   assert.deepEqual(await run(`(() => { const t = ${row(2)}.querySelector('.qa-t'); return [t.textContent.startsWith('<img src=x'), t.children.length, window.hacked === undefined]; })()`), [true, 0, true], 'the answer is text, never markup');
   assert.equal(await run(`${row(2)}.querySelectorAll('.opts, textarea.dnote, .act[data-type]').length > 0`), true, 'the card keeps its buttons');
 

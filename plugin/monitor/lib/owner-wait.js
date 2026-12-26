@@ -23,12 +23,15 @@ const settledByOwner = (request, { now = Date.now(), staleAfterMs }) => {
 // An open decision whose newest request is a note that the coordinator closed (done, or picked and not stale) waits on the coordinator,
 // not on the owner: the hand does not count it. No card has to be replaced for that. It is the owner's again when something newer asks
 // them: the note was closed as a question (asks) or rejected, or the card says something else than when the note was sent (cardFp; a
-// note from before it has none). A newer decision on the same task is counted by itself and brings this one back no more.
+// note from before it has none). Only a note that has both cardFp and, when done, asks counts: one closed before these were written
+// hides nothing. A deferred card is deferred, not with the coordinator.
+// Each card is judged by its own note: two unanswered decisions on one task both count, and an older one is muted only when its own
+// note was closed. A newer card never brings it back.
 //   note: the newest note on this decision; clickedAt: createdAt of the newest click on it, when there is one; fp: the card's now
 const isWithCoordinator = ({ decision, note, clickedAt, fp, now = Date.now(), staleAfterMs }) => {
-  if (decision.open === false || !note || Date.parse(clickedAt || '') > Date.parse(note.createdAt || '')) return false;
-  const closed = note.status === 'done' ? note.asks !== true : note.status === 'picked' && isOpenFresh({ ...note, updatedAt: note.at }, now, staleAfterMs);
-  return closed && !(note.cardFp && note.cardFp !== fp);
+  if (decision.open === false || decision.deferred || !note || Date.parse(clickedAt || '') > Date.parse(note.createdAt || '')) return false;
+  const closed = note.status === 'done' ? note.asks === false : note.status === 'picked' && isOpenFresh({ ...note, updatedAt: note.at }, now, staleAfterMs);
+  return closed && note.cardFp === fp;
 };
 
 // A click answers the card as it was when it was clicked. A step opened again (card.js action-open) gets a new createdAt, so a

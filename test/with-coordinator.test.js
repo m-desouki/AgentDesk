@@ -7,12 +7,13 @@ const net = require('net');
 const path = require('path');
 const { makeProject, runScript, startScript, waitFor, readJson, withCardFp, pageCookie, tmpDir } = require('./helpers');
 const { CHROME, startChrome } = require('./support/chrome');
+const { archiveClosedRequests } = require('../plugin/monitor/lib/requests');
 const { isWithCoordinator, ownerWaiting, askedByDecision } = require('../plugin/monitor/lib/owner-wait');
 
 const HOUR = 3600 * 1000;
 const NOW = Date.parse('2026-11-20T12:00:00Z');
 const card = (n, over = {}) => ({ id: `decision-${n}`, title: `Mockup for TASK-1 (${n})`, open: true, date: '2026-11-20 10:00', ...over });
-const note = (over = {}) => ({ id: 'n', type: 'note', target: 'decision-1', createdAt: '2026-11-20T11:00:00Z', at: '2026-11-20T11:05:00Z', status: 'done', cardFp: 'aaaa', ...over });
+const note = (over = {}) => ({ id: 'n', type: 'note', target: 'decision-1', createdAt: '2026-11-20T11:00:00Z', at: '2026-11-20T11:05:00Z', status: 'done', cardFp: 'aaaa', asks: false, ...over });
 const held = (over = {}) => isWithCoordinator({ decision: card(1), note: note(), fp: 'aaaa', now: NOW, staleAfterMs: 6 * HOUR, ...over });
 
 test('when a card waits on the coordinator, and when it is the owner\'s again', () => {
@@ -23,11 +24,23 @@ test('when a card waits on the coordinator, and when it is the owner\'s again', 
   for (const status of ['pending', 'rejected', 'superseded']) assert.equal(held({ note: note({ status }) }), false, status);
   assert.equal(held({ note: note({ asks: true }) }), false, 'the answer is a question');
   assert.equal(held({ fp: 'bbbb' }), false, 'the card was rewritten after the note');
-  assert.equal(held({ note: note({ cardFp: undefined }) }), true, 'a note from before the fingerprint was kept');
+  assert.equal(held({ note: note({ cardFp: undefined }) }), false, 'a note from before the fingerprint was kept');
+  assert.equal(held({ note: note({ asks: undefined }) }), false, 'closed by a version that wrote no asks');
+  assert.equal(held({ decision: card(1, { deferred: true }) }), false, 'deferred is deferred');
   assert.equal(held({ note: undefined }), false);
   assert.equal(held({ decision: card(1, { open: false }) }), false);
   assert.equal(held({ clickedAt: '2026-11-20T11:30:00Z' }), false, 'a click newer than the note');
   assert.equal(held({ clickedAt: '2026-11-20T10:30:00Z' }), true, 'an older one');
+});
+
+test('the newest note of an open decision is not archived', (t) => {
+  const dir = tmpDir('agentdesk-archive-');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'requests.jsonl');
+  const old = (id, target) => ({ ...note({ id, target, createdAt: '2026-01-01T00:00:00Z', at: '2026-01-02T00:00:00Z' }) });
+  fs.writeFileSync(file, [old('a', 'decision-1'), old('b', 'decision-1'), old('c', 'decision-2')].map((row) => `${JSON.stringify(row)}\n`).join(''));
+  assert.deepEqual(archiveClosedRequests(file, path.join(dir, 'archive'), NOW, { isOpenDecision: (id) => id === 'decision-1' }), { archived: 2, live: 1 });
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).id, 'b');
 });
 
 test('such a card is not counted, and its task says why', () => {
@@ -35,6 +48,7 @@ test('such a card is not counted, and its task says why', () => {
   const counts = ownerWaiting({ decisions, requestsByTarget: new Map(), staleAfterMs: HOUR });
   assert.deepEqual([counts.count, counts.ids], [0, []]);
   assert.equal(askedByDecision({ decisions, staleAfterMs: HOUR }).get('TASK-1'), 'coordinator');
+  assert.equal(ownerWaiting({ decisions: [card(1), card(2)], requestsByTarget: new Map(), staleAfterMs: HOUR }).count, 2, 'two unanswered cards on one task both count');
   const both = [...decisions, card(2)];
   assert.deepEqual(ownerWaiting({ decisions: both, requestsByTarget: new Map(), staleAfterMs: HOUR }).ids, ['decision-2'], 'a newer card on the same task: only it counts');
   assert.equal(askedByDecision({ decisions: both, staleAfterMs: HOUR }).get('TASK-1'), 'open', 'another card still asks');

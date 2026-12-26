@@ -85,10 +85,14 @@ const isBeingWritten = (row, now = Date.now()) => row.writing === true && Math.a
 const endWrite = (file, id, written, now = new Date()) => withRequestsLock(file, () => appendRequestLine(file, { id, writing: false, at: now.toISOString(), ...(written ? { status: 'done' } : {}) }));
 
 // Moves every line of requests closed more than 14 days ago into <archiveDir>/requests-<YYYY-MM>.jsonl (the month the request
-// was closed). Open requests and recent ones stay. Nothing is deleted.
-const archiveClosedRequests = (file, archiveDir, now = Date.now()) => withRequestsLock(file, () => {
+// was closed). Open requests and recent ones stay. Nothing is deleted. The newest note of a decision that is still open stays too:
+// its card shows the answer, and waits on the coordinator because of it (lib/owner-wait.js).
+const archiveClosedRequests = (file, archiveDir, now = Date.now(), { isOpenDecision = () => false } = {}) => withRequestsLock(file, () => {
   const lines = readText(file).split('\n').filter((line) => line.trim());
-  const closedAt = new Map(latestRequests(lines.join('\n')).filter((row) => CLOSED_STATUSES.includes(row.status)).map((row) => [row.id, Date.parse(row.at || row.createdAt || '') || 0]));
+  const rows = latestRequests(lines.join('\n')); // in the order they were added: the last note of a decision is its newest
+  const newestNotes = new Map(rows.filter((row) => row.type === NOTE_TYPE).map((row) => [row.target, row.id]));
+  const kept = new Set([...newestNotes].filter(([target]) => isOpenDecision(target)).map(([, id]) => id));
+  const closedAt = new Map(rows.filter((row) => !kept.has(row.id) && CLOSED_STATUSES.includes(row.status)).map((row) => [row.id, Date.parse(row.at || row.createdAt || '') || 0]));
   const idOf = (line) => { try { return JSON.parse(line).id; } catch { return undefined; } };
   const isOld = (line) => { const at = closedAt.get(idOf(line)); return at !== undefined && now - at > ARCHIVE_CLOSED_AFTER_MS; };
   const old = lines.filter(isOld);
