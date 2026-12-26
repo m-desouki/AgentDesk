@@ -123,3 +123,19 @@ test('the real claude: an answer that is cut off again and again ends the run as
   assert.ok(seen.requests.length > 1, 'claude asked the model to go on before it gave up');
   assert.ok(seen.requests.every((request) => request.body.max_tokens === MAX_OUTPUT && request.key === KEY));
 });
+
+test('the real claude: cut answers that spend the cap of Sonnet end as cap, and what was written is committed', { skip: !hasWall && 'no wall of the system here', timeout: 180000 }, async (t) => {
+  const claude = await findClaude({ isClaude: () => true });
+  if (!claude) { t.skip('no claude on this machine'); return; }
+  const project = makeProject({ withGit: true, files: { 'a.js': 'let total = 1;\n' } });
+  const worktrees = path.join(fs.realpathSync(project.root), 'worktrees');
+  const write = use('Write', { file_path: `${worktrees}/credit-TASK-9-ab12cd34/new.js`, content: 'new\n' });
+  const { url } = await startAnthropic(t, [write, ...Array.from({ length: 20 }, () => ({ type: 'text', text: 'and so on', isCut: true }))]);
+  const tools = fs.realpathSync(tmpDir('real-wall-')); const rules = makeWall(tools);
+  const wrapper = path.join(tools, 'claude'); fs.writeFileSync(wrapper, `#!/bin/sh\nexec ${WALL} -f '${rules}' '${claude.file}' "$@"\n`, { mode: 0o755 });
+  const run = runner.startRun({ claude: wrapper, key: KEY, model: 'sonnet', capUsd: 0.5, prompt: 'PROMPT-MARKER', repo: project.root, worktreesDir: worktrees, base: 'main', task: 'TASK-9', id: 'ab12cd34', extraEnv: { ANTHROPIC_BASE_URL: url, HTTPS_PROXY: url, HTTP_PROXY: url, NO_PROXY: '127.0.0.1' } });
+  t.after(() => run.kill());
+  const result = await run.done;
+  assert.deepEqual([result.outcome, result.changed, Boolean(result.tip)], ['cap', ['new.js'], true], result.message);
+  assert.equal(git(project.root, 'show', `${result.branch}:new.js`), 'new');
+});

@@ -597,7 +597,7 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
     const isRed = !next && outcome === 'done' && shown.verdict === 'changes';
     // done, with changes, and no commit of them: nothing goes on from it, so no review comes
     if (!isReview && !next && outcome === 'done' && changed.length) shown.notReviewed = 'error';
-    if (next && !next.isAgain) run.hasPart = false; // the review looks at all of it
+    if (next && !next.isAgain && !next.isTooLong) run.hasPart = false; // the review looks at all of it
     let stopped = '';
     // A record that cannot be written keeps the whole reservation: too much counted, never too little. And nothing more starts.
     try {

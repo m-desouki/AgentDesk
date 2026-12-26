@@ -60,6 +60,7 @@ const FAILURES = {
   declined: { api_error_status: null, stop_reason: 'refusal', result: "API Error: Sonnet 5.6's safeguards flagged this message" },
   odd: { api_error_status: 400, api_error_type: 'invalid_request_error', result: 'API Error: 400 something odd' },
   hanging: { api_error_status: null, hangs: true, result: '' },
+  cutAtCap: { api_error_status: null, subtype: 'error_max_budget_usd', stop_reason: 'max_tokens', retries: [], total_cost_usd: 0.64, result: '' },
   // as the real claude 2.1.358 ends after its own tries to go on: it counts the cut answers in its sum
   tooLong: { api_error_status: null, api_error: 'max_output_tokens', stop_reason: 'stop_sequence', retries: [], total_cost_usd: 0.32, result: "API Error: Claude's response exceeded the 16000 output token maximum. To configure this behavior, set the CLAUDE_CODE_MAX_OUTPUT_TOKENS environment variable." },
 };
@@ -79,7 +80,8 @@ const CLAUDE = `const FAILURES = ${JSON.stringify(FAILURES)}; const send = (even
   if (what === 'orgkey') { send({ type: 'result', subtype: 'success', is_error: true, api_error_status: 400, result: 'API Error: 400 This API key is not scoped to a workspace, so this request must include the anthropic-workspace-id header with the ID of the workspace to use. Add the header, or use an API key that is scoped to a workspace.', total_cost_usd: 0 }); return; }
   if (what === 'nocredit') { send({ type: 'result', subtype: 'success', is_error: true, result: 'Your credit balance is too low', total_cost_usd: 0 }); return; }
   const isOver = plan.serviceTimes && before.filter((call) => call.args.includes('--json-schema') === isReview).length > plan.serviceTimes;
-  const service = plan.service && !isOver && (!plan.serviceFor || plan.serviceFor === kind) ? FAILURES[plan.service] : null;
+  const next = isOver && plan.then && before.filter((call) => call.args.includes('--json-schema') === isReview).length <= plan.then.serviceTimes ? FAILURES[plan.then.service] : null;
+  const service = plan.service && !isOver && (!plan.serviceFor || plan.serviceFor === kind) ? FAILURES[plan.service] : next;
   if (service) {
     if (plan.partial && !isReview) { send({ type: 'assistant', message: { id: 'm1', model, usage } }); fs.writeFileSync(plan.partial, 'half'); }
     for (const [error_status, error] of service.retries || [[service.api_error_status, service.api_error_status ? 'overloaded' : 'unknown']]) send({ type: 'system', subtype: 'api_retry', attempt: 1, error_status, error });

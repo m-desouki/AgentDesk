@@ -54,6 +54,30 @@ test('once it goes on from what was written, without a pause, is told why, and i
   assert.equal(/API Error/.test(inputs(made).join()), false);
 });
 
+test('a rerun that adds nothing, also one the connection cut first, still has its work reviewed', async (t) => {
+  for (const isCutToo of [false, true]) {
+    const made = await newOn(t, { tasks: [], pauseOf: () => 300 });
+    made.tools.plan({ service: 'tooLong', serviceFor: 'build', serviceTimes: 1, partial: 'half.txt' });
+    made.now.FAKE_PLAN = 'nothing';
+    if (isCutToo) made.tools.plan({ service: 'tooLong', serviceFor: 'build', serviceTimes: 1, partial: 'half.txt', then: { service: 'overloaded', serviceTimes: 2 } });
+    made.list.push('TASK-1');
+    const [run] = await made.ended(1);
+    const { runs } = recordOf(made);
+    assert.deepEqual([run.outcome, run.verdict, run.notReviewed], ['done', 'good', undefined], String(isCutToo));
+    assert.deepEqual(runs.map(({ kind, outcome }) => [kind, outcome]), [['build', 'too-long'], ...(isCutToo ? [['build', 'overloaded']] : []), ['build', 'done'], ['review', 'done']]);
+  }
+});
+
+test('cut answers that spend the cap: the work is committed, and there is no rerun', async (t) => {
+  const made = await newOn(t, { tasks: [] });
+  made.tools.plan({ service: 'cutAtCap', partial: 'half.txt' });
+  made.list.push('TASK-1');
+  const [run] = await made.ended(1);
+  await made.service.settled();
+  assert.deepEqual([run.outcome, recordOf(made).runs.length], ['cap', 1]);
+  assert.equal(git(made.project.root, 'show', `${run.branch}:half.txt`), 'half');
+});
+
 test('with nothing written the task begins once more, and is told why', async (t) => {
   const made = await newOn(t, { tasks: [] });
   made.tools.plan({ service: 'tooLong', serviceFor: 'build', serviceTimes: 1 });
