@@ -113,7 +113,7 @@ const explanationProperties = {
   recommend: text('The recommended choice and why'),
   task: text('Decisions only: the TASK-n the question is about (several with commas), or "none". A task its title only mentions then keeps its own start card'),
   removes: { type: 'array', description: 'Each thing the owner has today and loses with this choice, as a short text in the project language (one line, up to 100 characters). The card then begins with "This removes: ..."', items: { type: 'string' } },
-  pictures: { type: 'array', description: 'Pictures the owner should look at before answering: paths relative to the project root of image files under backlog/docs, at most 6. The page shows no picture; each gets a button that copies the command that opens it', items: { type: 'string' } },
+  pictures: { type: 'array', description: 'Pictures the owner should look at before answering: paths relative to the project root of image files under backlog/docs, at most 6; for decision and step cards (a task or draft refuses it). The page shows no picture; each gets a button that copies the command that opens it', items: { type: 'string' } },
 };
 
 // What each tool does to its surroundings, in the words of the MCP specification. destructiveHint is false only for a tool that just
@@ -276,7 +276,7 @@ const TOOLS = [
     description: 'Opens a step card on the monitor page. Applies to a step only the owner can do by hand, or a question that needs a typed answer; a choice is a decision card (monitor_decision_create).',
     inputSchema: {
       type: 'object',
-      properties: { id: text('Short id: letters, digits, dots, dashes'), title: text('What to do'), detail: text('Steps, in the project language'), command: text('A shell command to copy, if any'), phrase: text('The exact words the owner must type in the chat, one line, up to 200 characters; the card shows them with a Copy button. Do not repeat them in detail'), risk: text('What can go wrong, if anything'), question: { type: 'boolean', description: 'true when the owner must type an answer' }, delegatable: { type: 'boolean', description: 'false when the coordinator can never do it instead' }, task: text('The TASK-n this step blocks, if any (the Remaining list shows the task as waiting on the owner)') },
+      properties: { id: text('Short id: letters, digits, dots, dashes'), title: text('What to do'), detail: text('Steps, in the project language'), command: text('A shell command to copy, if any'), phrase: text('The exact words the owner must type in the chat, one line, up to 200 characters; the card shows them with a Copy button. Do not repeat them in detail'), risk: text('What can go wrong, if anything'), question: { type: 'boolean', description: 'true when the owner must type an answer' }, delegatable: { type: 'boolean', description: 'false when the coordinator can never do it instead' }, task: text('The TASK-n this step blocks, if any (the Remaining list shows the task as waiting on the owner)'), pictures: explanationProperties.pictures },
       required: ['id', 'title'],
     },
     run: (input) => runScript('card.js', ['action-open', JSON.stringify(input)]),

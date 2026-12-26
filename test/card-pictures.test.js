@@ -9,6 +9,8 @@ const vm = require('vm');
 const { spawnSync } = require('child_process');
 const { MONITOR_DIR, PLUGIN_DIR, makeProject, projectEnv, readJson, runScript, startScript, waitFor, tmpDir } = require('./helpers');
 
+const { shownPictures } = require('../plugin/monitor/lib/card-pictures');
+
 const docs = 'backlog/docs';
 const projectOf = (config = {}) => {
   const names = ['a.png', 'b.JPG', ...[1, 2, 3, 4, 5].map((n) => `n${n}.webp`)];
@@ -56,6 +58,9 @@ test('both explanation tools take pictures', () => {
   const saved = call('monitor_card_details', { id: 'decision-1', summary: 's', pictures: [shot('a.png')] });
   assert.ok(!saved.isError, saved.content[0].text);
   assert.deepEqual(detailsOf(project, 'decision-1').pictures, [shot('a.png')]);
+  const step = call('monitor_user_action_open', { id: 'see', title: 'See', pictures: [shot('a.png')] });
+  assert.ok(!step.isError, step.content[0].text);
+  assert.deepEqual(detailsOf(project, 'see').pictures, [shot('a.png')]);
   const refused = call('monitor_decision_create', { title: 'Which?', summary: 's', pictures: ['outside.png'] });
   assert.equal(refused.isError, true);
   assert.match(refused.content[0].text, /"pictures"/);
@@ -83,15 +88,65 @@ test('the page draws one row per picture: the file name and a button that copies
   const code = page.slice(page.indexOf('/* pictures:begin */'), page.indexOf('/* pictures:end */'));
   const { openCommand, pictureRows } = vm.runInNewContext(`${code}; ({ openCommand, pictureRows })`, { esc: (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])), tx: (key) => key });
   assert.equal(openCommand('/p/my docs/a.png', 'darwin'), 'open "/p/my docs/a.png"');
-  assert.equal(openCommand('/p/my docs/a.png', 'linux'), '/p/my docs/a.png');
+  assert.equal(openCommand('/p/my docs/a.png', 'linux'), "'/p/my docs/a.png'");
+  assert.equal(openCommand('C:\\p\\my docs&\\a.png', 'win32'), '"C:\\p\\my docs&\\a.png"');
+  assert.equal(openCommand("C:\\$(x)'s\\a.png", 'win32'), "'C:\\$(x)''s\\a.png'");
   // what a shell would still read inside double quotes comes back as the one word it is
   const hostile = `/p/$(id) \`x\` "y" it's !\\a.png`;
   const echoed = spawnSync('sh', ['-c', `printf %s ${openCommand(hostile, 'darwin').slice('open '.length)}`], { encoding: 'utf8', cwd: tmpDir() });
-  if (!echoed.error) assert.equal(echoed.stdout, hostile);
+  const pasted = spawnSync('sh', ['-c', `printf %s ${openCommand(hostile, 'linux')}`], { encoding: 'utf8', cwd: tmpDir() });
+  if (!echoed.error) assert.deepEqual([echoed.stdout, pasted.stdout], [hostile, hostile]);
   const rows = pictureRows([{ name: 'a.png', path: '/p/a.png' }, { name: 'b.png', path: '/p/b.png' }], 'darwin');
   assert.equal(rows.match(/<div class="cmd">/g).length, 2);
   assert.match(rows, /<code title="open &quot;\/p\/a\.png&quot;">a\.png<\/code><button type="button" class="act copy" data-cmd="open &quot;\/p\/a\.png&quot;">btn\.copyOpen<\/button>/);
-  assert.match(pictureRows([{ name: 'a.png', path: '/p/a.png' }], 'win32'), /data-cmd="\/p\/a\.png">btn\.copyPath</);
+  assert.match(pictureRows([{ name: 'a.png', path: '/p/a.png' }], 'win32'), /data-cmd="&quot;\/p\/a\.png&quot;">btn\.copyPath</);
   assert.equal(pictureRows(undefined, 'darwin'), '');
   assert.ok(!/<img|src=/.test(rows), 'no picture is loaded');
+});
+
+test('a link counts as what it points to: a picture name on a script is refused at create and never shown', () => {
+  const project = projectOf();
+  const at = (name) => path.join(project.root, shot(name));
+  fs.writeFileSync(at('run.command'), 'x');
+  fs.symlinkSync(at('run.command'), at('inner.png'));
+  fs.symlinkSync(at('a.png'), at('alias.png'));
+  const refused = save(project, { pictures: [shot('inner.png')] });
+  assert.equal(refused.status, 2, refused.stdout);
+  assert.equal(save(project, { pictures: [shot('alias.png')] }).status, 0);
+  const config = { root: project.root, backlogDir: path.join(project.root, 'backlog') };
+  const shown = shownPictures(config, [shot('inner.png'), shot('alias.png')]);
+  assert.deepEqual(shown, [{ name: 'alias.png', path: fs.realpathSync(at('a.png')) }]);
+  fs.rmSync(at('alias.png'));
+  fs.symlinkSync(at('run.command'), at('alias.png')); // pointed elsewhere after the card was written
+  assert.deepEqual(shownPictures(config, [shot('alias.png')]), []);
+});
+
+const open = (project, extra = {}) => { const out = card(project, 'action-open', { id: 'see', title: 'See', ...extra }); assert.equal(out.status, 0, out.stderr); };
+
+test('a step card takes pictures at creation; opened anew it has only the ones given with it', () => {
+  const project = projectOf();
+  open(project, { pictures: [shot('a.png')] });
+  assert.deepEqual(detailsOf(project, 'see').pictures, [shot('a.png')]);
+  open(project, { detail: 'more words' }); // still the same open card
+  assert.deepEqual(detailsOf(project, 'see').pictures, [shot('a.png')]);
+  assert.equal(card(project, 'action-done', { id: 'see' }).status, 0);
+  open(project, { title: 'Another matter' });
+  assert.equal(detailsOf(project, 'see'), undefined);
+  assert.equal(card(project, 'details', { id: 'see', summary: 's', pictures: [shot('a.png')] }).status, 0);
+  assert.equal(card(project, 'action-done', { id: 'see' }).status, 0);
+  open(project, { pictures: [shot('b.JPG')] });
+  assert.deepEqual(detailsOf(project, 'see'), { summary: 's', options: [], recommendation: '', pictures: [shot('b.JPG')] });
+  const bad = card(project, 'action-open', { id: 'other', title: 'T', pictures: ['outside.png'] });
+  assert.equal(bad.status, 2, bad.stdout);
+  assert.equal(readJson(path.join(project.stateDir, 'user-actions.json')).other, undefined);
+});
+
+test('a task or a draft refuses pictures instead of keeping ones no page shows', () => {
+  const project = projectOf();
+  for (const id of ['TASK-1', 'DRAFT-2', 'task-3']) {
+    const out = card(project, 'details', { id, title: 'T', summary: 's', pictures: [shot('a.png')] });
+    assert.equal(out.status, 2, `${id}: ${out.stdout}${out.stderr}`);
+    assert.match(out.stderr, /"pictures"/);
+    assert.equal(detailsOf(project, id), undefined);
+  }
 });

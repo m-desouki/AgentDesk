@@ -2,7 +2,7 @@
 // picture: it has one button per file that copies the command that opens it.
 const fs = require('fs');
 const path = require('path');
-const { isInside, leadsOutside } = require('./path-rules');
+const { isInside } = require('./path-rules');
 
 const PICTURES = { items: 6, length: 300 };
 const IMAGE = /\.(png|jpe?g|gif|webp|svg)$/i;
@@ -17,8 +17,14 @@ const locate = (config, said) => {
   return isInside(docsDir(config), full) ? full : '';
 };
 
-const isImageFile = (config, full) => {
-  try { return fs.statSync(full).isFile() && !leadsOutside(docsDir(config), full); } catch { return false; }
+// What opening the file would really open: the end of its links, which has to be an image file under backlog/docs itself
+// ("shot.png" may be a link to a script). '' when it is not, or there is no such file.
+const realImage = (config, full) => {
+  try {
+    const real = fs.realpathSync(full);
+    const isImage = isInside(fs.realpathSync(docsDir(config)), real) && IMAGE.test(real) && !CONTROL.test(real) && fs.statSync(real).isFile();
+    return isImage ? real : '';
+  } catch { return ''; }
 };
 
 // What card.js was given -> { pictures } to store (each once), or { error } for the first thing that is wrong.
@@ -28,16 +34,18 @@ const checkPictures = (config, given) => {
   const pictures = [];
   for (const said of given) {
     const full = locate(config, said);
-    if (!full || !isImageFile(config, full)) return { error: `"pictures": ${JSON.stringify(String(said).slice(0, 100))} is not an existing image file (png, jpg, gif, webp, svg) under ${folder}, written relative to the project root` };
+    if (!full || !realImage(config, full)) return { error: `"pictures": ${JSON.stringify(String(said).slice(0, 100))} is not an existing image file (png, jpg, gif, webp, svg) under ${folder}, written relative to the project root` };
     const stored = path.relative(config.root, full).split(path.sep).join('/');
     if (!pictures.includes(stored)) pictures.push(stored);
   }
   return { pictures };
 };
 
-// The stored list -> [{ name, path }] for the page; details.json is checked again, since it is a file anyone can edit.
+// The stored list -> [{ name, path }] for the page, the path being the real one. Checked again: details.json is a file anyone
+// can edit, and a link may point elsewhere since.
 const shownPictures = (config, stored) => (Array.isArray(stored) ? stored.slice(0, PICTURES.items) : [])
   .map((said) => locate(config, said)).filter(Boolean)
-  .map((full) => ({ name: path.basename(full), path: full }));
+  .map((full) => ({ name: path.basename(full), path: realImage(config, full) }))
+  .filter((picture) => picture.path);
 
 module.exports = { checkPictures, shownPictures };

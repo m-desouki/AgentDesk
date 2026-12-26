@@ -111,6 +111,7 @@ const writeDetails = (id, input, { keepTask = false } = {}) => {
   if (!ITEM_ID.test(id)) throw new CardUsageError(`invalid id ${JSON.stringify(id)}`);
   if (/^DRAFT-/.test(id) && !input.title) throw new CardUsageError('a DRAFT explanation needs "title" (the draft\'s exact title): draft ids are reused');
   const isDecision = DECISION_ID.test(id);
+  if (/^(TASK|DRAFT)-/i.test(id) && input.pictures !== undefined && input.pictures !== null) throw new CardUsageError('"pictures" are shown on decision and step cards only, not on a task or a draft');
   if (input.task && !isDecision) throw new CardUsageError('"task" says what a decision is about; it goes on a decision only');
   updateJson(stateFile('details.json'), (details) => {
     // a decision's explanation written again keeps what it is about, what it removes and the words that asked for it; a new decision
@@ -123,6 +124,20 @@ const writeDetails = (id, input, { keepTask = false } = {}) => {
     const said = isNewList ? withoutRemoves(input, removes, config.language) : { ...(removes ? { removes } : {}), ...input };
     if (isNewList && !input.removes.length) delete said.removes;
     details[id] = { ...(task ? { task } : {}), ...explanationOf({ ...(ownerAsked ? { ownerAsked } : {}), ...said }, keptPictures) };
+  });
+};
+
+// A step card's pictures live in details.json beside the other explanations. A card opened anew (a closed or answered one, or a
+// reused id) is another matter: it has only the pictures given with it.
+const writeStepPictures = (id, pictures, { isAnew }) => {
+  if (pictures === null && !isAnew) return;
+  const file = stateFile('details.json');
+  if (!pictures?.length && !readDetails()[id]?.pictures) return;
+  updateJson(file, (details) => {
+    const { pictures: _old, ...entry } = details[id] || {};
+    if (pictures?.length) details[id] = { ...entry, pictures };
+    else if (Object.keys(entry).length) details[id] = entry;
+    else delete details[id];
   });
 };
 
@@ -270,7 +285,7 @@ const FIELDS = {
   decision: ['title', 'summary', 'options', 'combinable', 'recommend', 'recommendation', 'task', 'startsNothing', 'ownerAsked', 'removes', 'pictures'],
   details: ['id', 'title', 'summary', 'options', 'combinable', 'recommend', 'recommendation', 'task', 'removes', 'pictures'],
   'suggestion-start': ['id', 'title'],
-  'action-open': ['id', 'title', 'detail', 'command', 'phrase', 'risk', 'question', 'delegatable', 'task'],
+  'action-open': ['id', 'title', 'detail', 'command', 'phrase', 'risk', 'question', 'delegatable', 'task', 'pictures'],
   'action-done': ['id'],
   'request-close': ['id', 'status', 'message', 'by', 'asks'],
 };
@@ -316,11 +331,15 @@ const VERBS = {
     if (!USER_ACTION_ID.test(id) || /^(task|decision|draft)-/i.test(id)) throw new CardUsageError(`invalid user-action id ${JSON.stringify(id)}`);
     const title = requireText(input, 'title');
     const phrase = phraseOf(input);
+    // null: not given
+    const pictures = input.pictures === undefined || input.pictures === null ? null : picturesOf(input);
     let createdAt = '';
     let wasOpen = false;
+    let isAnew = false;
     updateJson(stateFile('user-actions.json'), (actions) => {
       createdAt = openedAt(id, actions[id]);
       wasOpen = actions[id]?.status === 'open';
+      isAnew = actions[id]?.createdAt !== createdAt;
       // The page shows a card only when id equals its key, status is "open" and createdAt is set.
       actions[id] = {
         id, title, detail: String(input.detail || ''), command: String(input.command || ''), ...(phrase ? { phrase } : {}), risk: String(input.risk || ''),
@@ -328,6 +347,7 @@ const VERBS = {
         createdAt,
       };
     });
+    writeStepPictures(id, pictures, { isAnew });
     if (!wasOpen) dropDeferral(id);
     return openedLine(`user action ${id} is open`, 'user_action', id, createdAt);
   },

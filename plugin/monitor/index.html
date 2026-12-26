@@ -2273,11 +2273,14 @@ const noteFor = (btn, target) => {
 const shownCommand = (command) => command.replace(/\n/g, ' \u23ce ');
 /* pictures:begin */
 // The pictures a card names: one row each, the file name and a button that copies the command that opens it. No picture is
-// shown or loaded. macOS has `open`; elsewhere the bare path is copied.
+// shown or loaded. macOS has `open`; elsewhere the path alone is copied, quoted so that pasting it into a shell runs nothing.
 const openCommand = (path, platform) => {
-  if (platform !== 'darwin') return path;
+  // Windows: double quotes hold in cmd and PowerShell, except that PowerShell still reads $ and ` inside them
+  if (platform === 'win32') return /[$`]/.test(path) ? `'${path.replace(/'/g, "''")}'` : `"${path}"`;
+  const single = `'${path.replace(/'/g, `'\\''`)}'`;
+  if (platform !== 'darwin') return single;
   // in double quotes these still mean something to the shell: such a path goes in single quotes
-  return /["$`\\!]/.test(path) ? `open '${path.replace(/'/g, `'\\''`)}'` : `open "${path}"`;
+  return /["$`\\!]/.test(path) ? `open ${single}` : `open "${path}"`;
 };
 const pictureRows = (pictures, platform) => (pictures || []).map(({ name, path }) => {
   const command = esc(openCommand(path, platform));
