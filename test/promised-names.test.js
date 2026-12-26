@@ -44,7 +44,7 @@ const TOOLS = {
   monitor_suggestion_start: 'id title',
   monitor_user_action_open: 'id title detail command risk question delegatable task',
   monitor_user_action_done: 'id',
-  monitor_request_close: 'id status message',
+  monitor_request_close: 'id status message asks',
   monitor_record_deploy: 'release commit backupStamp',
 };
 const ENVIRONMENT = words(`AGENTDESK_HOOKS_USE_MONITOR_CONFIG AGENTDESK_HOME AGENTDESK_SESSION_GUARD`);
