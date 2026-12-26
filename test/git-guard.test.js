@@ -58,6 +58,21 @@ test('a commit with a pass line is allowed, also after a failed check; deleting 
   }
 });
 
+test('git pack-refs and git gc work, with no pass line, and the branch stays guarded once it is packed', () => {
+  const project = guarded();
+  const run = (...args) => spawnSync('git', args, { cwd: project.root, encoding: 'utf8', env: projectEnv(project), timeout: 30000 });
+  for (const args of [['pack-refs', '--all'], ['gc', '-q']]) {
+    const out = run(...args);
+    assert.equal(out.status, 0, out.stderr);
+    assert.doesNotMatch(out.stderr, /agentdesk guard/);
+  }
+  assert.equal(fs.existsSync(path.join(project.root, '.git', 'refs', 'heads', 'main')), false, 'main is packed');
+  writeLedger(project, entry(project.first, 'pass'));
+  assertRefused(project, /has no passed check/);
+  for (const old of [[], [project.first]]) assert.match(run('update-ref', '-d', 'refs/heads/main', ...old).stderr, /cannot be deleted or renamed/);
+  assert.equal(tip(project, 'main'), project.first);
+});
+
 test('a broken ledger refuses, even when another line of it is a pass', () => {
   const project = guarded();
   writeLedger(project, entry(project.commit, 'pass'), '{"commit":"');

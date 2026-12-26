@@ -11,6 +11,7 @@ command -v node >/dev/null 2>&1 || { echo 'agentdesk guard: refused: node is not
 exec node --input-type=commonjs -e '
 const fs = require("fs");
 const path = require("path");
+const { execFileSync } = require("child_process");
 const BRANCHES = "refs/heads/";
 const refuse = (why) => { console.error(`agentdesk guard: refused: ${why}`); process.exit(1); };
 // Lower case: where file names ignore case, refs/heads/MAIN is the same file as refs/heads/main.
@@ -34,10 +35,24 @@ const passedCommits = (file) => {
   return passed;
 };
 
+const git = (...words) => execFileSync("git", words, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+const orEmpty = (read) => { try { return read(); } catch { return ""; } };
+const isZero = (id) => /^0+$/.test(id);
+
+// git pack-refs, which git gc runs, moves no branch but opens transactions that look like a change: it writes the value a branch
+// already has into packed-refs (old is zeroes), and then removes the loose file (new is zeroes). That second one differs from a
+// deletion in two ways: packed-refs already holds the old value, and git does not hold packed-refs.lock, as it does to delete.
+const isPacking = (from, to, ref) => {
+  if (!isZero(to)) return orEmpty(() => git("rev-parse", "--verify", "--quiet", ref)) === to;
+  if (isZero(from)) return false;
+  const common = path.resolve(git("rev-parse", "--git-common-dir"));
+  if (fs.existsSync(path.join(common, "packed-refs.lock"))) return false;
+  return orEmpty(() => fs.readFileSync(path.join(common, "packed-refs"), "utf8")).split("\n").includes(`${from} ${ref}`);
+};
+
 try {
   // each line: <old> <new> <ref>. Only branches can be protected, so an error below never holds up a fetch or a detached HEAD.
   // <new> is all zeroes for a deletion, and <old> is too when the caller named no old value: equal, but not a line without a change.
-  const isZero = (id) => /^0+$/.test(id);
   const moves = fs.readFileSync(0, "utf8").split("\n").filter(Boolean).map((line) => line.split(" "))
     .filter(([from, to, ref]) => plain(ref).startsWith(BRANCHES) && (from !== to || isZero(to)));
   if (moves.length) {
@@ -45,7 +60,7 @@ try {
     if (!file) throw new Error("this copy names no config file; run guard install");
     const raw = JSON.parse(fs.readFileSync(file, "utf8").replace(/^\uFEFF/, ""));
     const guarded = protectedRefs(raw);
-    const checked = moves.filter(([, , ref]) => guarded.has(plain(ref)));
+    const checked = moves.filter(([from, to, ref]) => guarded.has(plain(ref)) && !isPacking(from, to, ref));
     if (checked.length) {
       const root = raw.root ? path.resolve(raw.root) : path.dirname(path.dirname(file));
       const ledger = path.resolve(root, raw.stateDir || path.join(".monitor", "state"), "gate-ledger.jsonl");
