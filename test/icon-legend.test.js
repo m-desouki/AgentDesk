@@ -23,7 +23,7 @@ test('every icon of a row sign (ST_ICON) and of a gate lane (LANE_ICON) has an e
   assert.match(page, /\/\^deploy-\/\.test\(a\.id\) \? DEPLOY_WHO\(\)/, 'the deploy of the key is the one of the rows');
 });
 
-test('the key has a short word and a title (or none) for each entry, in both languages', () => {
+test('the key has a short word and a title for each entry, in both languages', () => {
   for (const language of ['ar', 'en']) {
     const words = i18n.translate(language, 'ilegend.word'), tips = i18n.translate(language, 'ilegend.tip');
     assert.deepEqual(Object.keys(words).sort(), [...KEYS].sort(), language);
@@ -31,6 +31,7 @@ test('the key has a short word and a title (or none) for each entry, in both lan
     for (const key of KEYS) {
       assert.ok(words[key] && words[key].split(' ').length <= 2, `${language} ${key}: one or two words`);
       assert.ok(!tips[key].startsWith(words[key]), `${language} ${key}: the title does not say the word again`);
+      assert.ok(tips[key] || LANES.includes(key), `${language} ${key}: a title, so the icon is still told where its word is hidden (narrow page)`);
     }
     assert.ok(i18n.translate(language, 'ilegend.title'));
   }
@@ -49,8 +50,10 @@ for (const language of ['ar', 'en']) {
       assert.equal(item.word, words[item.key]);
       assert.equal(item.named, 0, `${item.key}: the icon says nothing of its own`);
       assert.ok(item.drawn, `${item.key}: drawn`);
+      assert.ok(item.title && item.title !== item.word, `${item.key}: a title of its own`);
     }
     assert.equal(items.find((item) => item.key === 'full').title, i18n.translate(language, 'lane.tip').full);
+    assert.equal(await run("document.querySelectorAll('#icon-legend [data-legend=\"host\"] .hdot').length"), await run("pickWhereOs(lastState?.machine?.platform) === 'linux' ? 1 : 2"), 'a background job of this machine and of the server');
     const below = await run("(() => { const h = document.querySelector('#now-sec > .ph > h2').getBoundingClientRect(), k = document.getElementById('icon-legend').getBoundingClientRect(); return k.top >= h.bottom - 1; })()");
     assert.ok(below, 'on its own line under the title and the counts');
     for (const width of [1280, 1600, 900]) {

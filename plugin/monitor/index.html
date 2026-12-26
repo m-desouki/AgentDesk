@@ -4563,7 +4563,7 @@ $('model-legend').title = tx('legend.title');
 // The key of the row icons of the operations list, drawn by the same code as the rows, so it follows them. First the sign at a row's start:
 // one entry per icon of ST_ICON (two kinds that share one, closing and handed, stop and halt, are one entry, drawn as the first), the
 // pulsing dot of a running row, and the bug (taskSign). Then the "who" place: a model's cloud is the model key's, beside it; a gate's lane
-// (LANE_ICON), a deploy, a background job's machine (hostDot), and the dash of a row nobody works on.
+// (LANE_ICON), a deploy, a background job's machine (hostDot: this one and the server), and the dash of a row with no known model.
 const ICON_LEGEND_SIGNS = ['run', 'next', 'review', 'dep', 'closing', 'wait', 'ok', 'fail', 'stop', 'send', 'k-info', 'k-warn'];
 const iconLegendItems = () => [
   ...ICON_LEGEND_SIGNS.slice(0, 1).map((kind) => [kind, stIcon(kind, '')]),
@@ -4571,7 +4571,7 @@ const iconLegendItems = () => [
   ...ICON_LEGEND_SIGNS.slice(1).map((kind) => [kind, stIcon(kind, '')]),
   ['|'],
   ...Object.keys(LANE_ICON).sort((a, b) => (a === 'full' ? -1 : b === 'full' ? 1 : 0)).map((lane) => [lane, laneIcon(lane)]),
-  ['deploy', DEPLOY_WHO()], ['host', hostDot('local') || hostDot('server')], ['none', DASH],
+  ['deploy', DEPLOY_WHO()], ['host', [...new Set([hostDot('local'), hostDot('server')].filter(Boolean))].join('')], ['none', DASH],
 ];
 let iconLegendHtml = '';
 const paintIconLegend = () => {
