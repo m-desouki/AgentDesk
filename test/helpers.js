@@ -11,6 +11,10 @@ const CLI_FILE = path.join(PLUGIN_DIR, 'cli', 'agentdesk.js');
 // The suite may run inside a Claude Code session, which may even be bound to a monitor: no test follows that, or writes to the account's own folder.
 delete process.env.CLAUDE_CODE_SESSION_ID;
 delete process.env.CLAUDE_PID;
+// A sandboxed `npm test` that could not write its holder file gives its tests AGENTDESK_MACHINE_LOCK=off, and one under a gate a token:
+// the tests of the lock take their own lock in their own home, so neither may reach them (TASK-453).
+delete process.env.AGENTDESK_MACHINE_LOCK;
+delete process.env.AGENTDESK_MACHINE_LOCK_TOKEN;
 // Inside a folder made here, so it is this process's to remove. Resolved: the code takes a relative path for none, and would use the account's own.
 const homeFolder = fs.mkdtempSync(path.join(path.resolve(os.tmpdir()), 'agentdesk-home-'));
 process.env.AGENTDESK_HOME = path.join(homeFolder, 'desk');
@@ -118,6 +122,8 @@ const projectEnv = (project, extra = {}) => {
   delete env.AGENTDESK_CONFIG;
   delete env.CLAUDE_PROJECT_DIR;
   delete env.MONITOR_STATE_DIR;
+  delete env.AGENTDESK_MACHINE_LOCK; // given back below when the test asks for it
+  delete env.AGENTDESK_MACHINE_LOCK_TOKEN;
   // a MAIN gate waits up to 10 minutes on a busy machine (verify.js); the tests run on one, so only a test that asks for it waits
   if (env.VERIFY_LOAD_WAIT_S === undefined) env.VERIFY_LOAD_WAIT_S = '0';
   return { ...env, ...extra, ...(extra.NODE_OPTIONS && { NODE_OPTIONS: `${process.env.NODE_OPTIONS} ${extra.NODE_OPTIONS}` }) };

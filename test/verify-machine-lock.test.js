@@ -244,14 +244,40 @@ test('AGENTDESK_MACHINE_LOCK=off on a gate is recorded, so the page and the feed
 });
 
 test('the lane of a gate gets the token and AGENTDESK_TEST_TIMEOUT_S=0, never AGENTDESK_TEST_LOCK=off: its npm test still takes the old lock', SLOW, async () => {
-  const x = project('proj-x', { full: { command: 'node env.js' } });
+  const x = project('proj-x', { full: { command: 'node env.js' }, fast: { command: 'node env.js' } });
   fs.writeFileSync(path.join(x.root, 'env.js'), "require('fs').writeFileSync('.monitor-env.json', JSON.stringify({ token: process.env.AGENTDESK_MACHINE_LOCK_TOKEN || '', testLock: process.env.AGENTDESK_TEST_LOCK || '', timeout: process.env.AGENTDESK_TEST_TIMEOUT_S }));\n");
   git(x.root, 'add', 'env.js');
   git(x.root, 'commit', '-q', '-m', 'env');
-  const done = await gate(x, 'MAIN', { AGENTDESK_TEST_LOCK: 'on' }).exited;
+  const done = await gate(x, 'MAIN', { AGENTDESK_TEST_LOCK: 'on', AGENTDESK_TEST_TIMEOUT_S: '77' }).exited;
   assert.equal(done.status, 0, done.stdout + done.stderr);
   const seen = JSON.parse(fs.readFileSync(path.join(x.root, '.monitor-env.json'), 'utf8'));
   assert.match(seen.token, /^[0-9a-f]{24}$/);
   assert.equal(seen.testLock, 'on', 'the gate does not turn the test lock off');
   assert.equal(seen.timeout, '0', 'the lane has the gate\'s limit');
+  // a lane that takes no machine lock (fast, by default) keeps the limit of its own npm test
+  const fast = await gate(x, 'TASK-3', { AGENTDESK_TEST_TIMEOUT_S: '77' }).exited;
+  assert.equal(fast.status, 0, fast.stdout + fast.stderr);
+  const fastSeen = JSON.parse(fs.readFileSync(path.join(x.root, '.monitor-env.json'), 'utf8'));
+  assert.equal(fastSeen.token, '');
+  assert.equal(fastSeen.timeout, '77', 'no AGENTDESK_TEST_TIMEOUT_S=0 for a lane without the machine lock');
+});
+
+test('while the lane waits for the old test lock, the cap the machine waiters judge the gate by grows by that wait', SLOW, async () => {
+  const lane = `const fs = require('fs');
+const ml = require(${JSON.stringify(path.join(REPO, 'plugin', 'monitor', 'lib', 'machine-lock.js'))});
+console.log('test lock: waiting for another full test run: pid 1 in /x, since now');
+setTimeout(() => {
+  fs.writeFileSync('.monitor-cap.json', JSON.stringify(ml.readInfo(ml.locksDir())));
+  console.log('test lock: taken after 3s of waiting, the tests start');
+}, 3500);
+`;
+  const x = project('proj-x', { full: { command: 'node lane.js' } });
+  fs.writeFileSync(path.join(x.root, 'lane.js'), lane);
+  git(x.root, 'add', 'lane.js');
+  git(x.root, 'commit', '-q', '-m', 'lane');
+  const done = await gate(x, 'MAIN', { VERIFY_TIMEOUT_S: '60' }).exited;
+  assert.equal(done.status, 0, done.stdout + done.stderr);
+  const info = JSON.parse(fs.readFileSync(path.join(x.root, '.monitor-cap.json'), 'utf8'));
+  assert.ok(info.maxSeconds >= 60 + 300 + 2, `the cap counts the wait: ${info.maxSeconds}`);
+  assert.ok(info.maxSeconds <= 60 + 300 + 6, `and only the wait: ${info.maxSeconds}`);
 });

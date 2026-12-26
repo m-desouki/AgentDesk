@@ -181,8 +181,9 @@ const loadWaitSeconds = setting('AGENTDESK_GATE_LOAD_WAIT_S', 600);
 const loadPollSeconds = setting('AGENTDESK_GATE_LOAD_POLL_S', 30);
 const machineWaitSeconds = setting('AGENTDESK_GATE_MACHINE_WAIT_S', machineLock.DEFAULT_WAIT_S);
 // What a lane command says about a wait for another full test run (AgentDesk's own scripts/test-lock.js), near the top of its log.
-const TEST_LOCK_WAITING = /^test lock: waiting /m;
-const TEST_LOCK_WAITED = /^test lock: (?:taken|gave up) after (\d+)s/m;
+// `npm test` may wait twice (the machine lock, then the old test-suite.lock): every wait line and every end line, in order.
+const TEST_LOCK_LINE = /^test lock: (?:waiting |(?:taken|gave up) after (\d+)s)/gm;
+const testLockLines = (head) => [...head.matchAll(TEST_LOCK_LINE)];
 // A gate of this project that waits for the machine lock holds its id and checkout locks meanwhile, but runs nothing: this file says so,
 // for the gates behind it (their wait does not count) and for the checkout guard.
 const queuedMark = (id) => path.join(gateLock.defaultLocksDir(), `id-${id}.queued`);
@@ -196,7 +197,8 @@ const logHead = (file) => {
   } catch { return ''; }
   finally { if (fd !== undefined) try { fs.closeSync(fd); } catch { /* closed */ } }
 };
-const waitsForTestLock = (file) => { const head = logHead(file); return TEST_LOCK_WAITING.test(head) && !TEST_LOCK_WAITED.test(head); };
+// Waiting now: the last of those lines says it waits (a second wait after the first one ended counts too).
+const waitsForTestLock = (file) => { const lines = testLockLines(logHead(file)); return lines.length > 0 && lines.at(-1)[1] === undefined; };
 // Bounded, so a test run that hangs cannot keep gates waiting for ever.
 const maxUncountedMs = (timeoutSeconds || Infinity) * 1000;
 // The machine wait of the gate ahead is not counted, up to as long as it can last (two levels of the machine lock and the orphan wait).
@@ -489,10 +491,10 @@ const logFd = openToAppend(log);
 // The lane of a gate that holds the machine lock (or runs inside a run that holds it) gets the token: a gate or `npm test` inside it
 // is part of this run and re-enters the lock by it (machine.laneEnv is AGENTDESK_MACHINE_LOCK=off where there is no lock to re-enter).
 // No AGENTDESK_TEST_LOCK=off: an `npm test` inside the lane still takes the old test-suite.lock, so the `npm test` of a branch cut
-// before the machine lock, which knows only that one, does not run beside this gate's tests. AGENTDESK_TEST_TIMEOUT_S=0: the lane has
-// this gate's limit, not the one of `npm test`. The lock's descriptor is never in this stdio (nor in any other child's): a dev server
+// before the machine lock, which knows only that one, does not run beside this gate's tests. AGENTDESK_TEST_TIMEOUT_S=0 (only for a lane that
+// takes the machine lock): the lane has this gate's limit, not the one of `npm test`. The lock's descriptor is never in this stdio (nor in any other child's): a dev server
 // the lane leaves behind must not keep the lock.
-const machineEnv = { ...(machine ? machine.laneEnv : {}), AGENTDESK_TEST_TIMEOUT_S: '0' };
+const machineEnv = machine ? { ...machine.laneEnv, AGENTDESK_TEST_TIMEOUT_S: '0' } : {};
 // a test that runs AgentDesk itself must find its own project, not the monitor this session is bound to
 const baseEnv = config.bound ? require('./lib/session-binding').withoutSession() : process.env;
 const spawnOptions = { cwd: target, ...(config.bound || Object.keys(machineEnv).length ? { env: { ...baseEnv, ...machineEnv } } : {}), stdio: ['ignore', logFd, logFd], detached: true };
@@ -535,7 +537,7 @@ const sampleSeconds = (seconds) => Math.max(MIN_SAMPLE_SECONDS, Number(seconds))
 
 // Seconds the lane command waited for another full test run before its tests began ('test lock: taken after <n>s ...'). That wait is
 // not the suite's time: it is left out of the recorded seconds, so the usual time does not grow with it.
-const testLockWaitSeconds = () => Number(TEST_LOCK_WAITED.exec(logHead(log))?.[1] || 0);
+const testLockWaitSeconds = () => testLockLines(logHead(log)).reduce((sum, line) => sum + Number(line[1] || 0), 0);
 
 const finish = (status, signal) => {
   if (stopSignal) reapGroup(); // before the record and the locks: the next gate must not start into a port the old tree still holds
@@ -613,9 +615,16 @@ for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) {
 if (timeoutSeconds > 0) {
   const budget = budgetUntil(Date.now() + timeoutSeconds * 1000, 'AGENTDESK_GATE_TIMEOUT_S');
   let looked = Date.now();
+  let testLockFreeMs = 0;
+  let shownCap = runCapSeconds;
   const limit = setInterval(() => {
     if (done || stopSignal) return;
-    if (waitsForTestLock(log)) uncounted(budget)({ task }, Date.now() - looked);
+    if (waitsForTestLock(log)) {
+      // the wait does not count against this gate's limit, nor against the cap the waiters for the machine judge it by
+      testLockFreeMs += uncounted(budget)({ task }, Date.now() - looked);
+      const cap = runCapSeconds + Math.round(testLockFreeMs / 1000);
+      if (cap !== shownCap) { shownCap = cap; machine?.update({ maxSeconds: cap }); }
+    }
     looked = Date.now();
     if (looked < budget.deadline) return;
     clearInterval(limit);

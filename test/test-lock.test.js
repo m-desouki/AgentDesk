@@ -270,3 +270,16 @@ test('AGENTDESK_TEST_LOCK=off says that it skips the locks, and keeps the time l
   assert.match(output, /test run: stopped after 2s \(AGENTDESK_TEST_TIMEOUT_S\)/);
   assert.equal(status, 1, output);
 });
+
+test('npm test may wait twice (the machine lock, then the old lock): the gate leaves both waits out, and a second wait counts as waiting', SLOW, () => {
+  const lane = `console.log('test lock: waiting for another heavy test run on this computer: other (npm test), since now');
+console.log('test lock: taken after 300s of waiting, the tests start');
+console.log('test lock: waiting for another full test run: pid 1 in /x, since now');
+setTimeout(() => console.log('test lock: taken after 200s of waiting, the tests start'), 4000);
+`;
+  const project = gateProject(lane);
+  const run = runScript(project, 'verify.js', ['MAIN'], { env: { ...NO_PREFLIGHT, AGENTDESK_GATE_TIMEOUT_S: '3' } });
+  assert.equal(run.status, 0, `the second wait is not counted against the 3 s limit: ${run.stdout}${run.stderr}`);
+  const check = readJson(path.join(project.root, '.monitor', 'state', 'checks.json')).MAIN;
+  assert.equal(check.waitedSeconds, 500, 'both waits');
+});

@@ -411,3 +411,13 @@ test('an AGENTDESK_HOME that homeOf refuses is said, not silently replaced by th
   got.release();
   assert.ok(!got.lines.some((line) => said.test(line)), 'a home outside the project says nothing');
 });
+
+test('the tests of the lock pass when the npm test they run under hands them AGENTDESK_MACHINE_LOCK=off or a token (a sandboxed run)', { ...SLOW, timeout: 120000, skip: !POSIX }, () => {
+  const env = { ...process.env, AGENTDESK_MACHINE_LOCK: 'off', AGENTDESK_MACHINE_LOCK_TOKEN: 'from-the-outer-run' };
+  delete env.NODE_TEST_CONTEXT; // set by the run this test is part of
+  const pattern = '^(token: the right token|a second full run waits|holder file: written after take)';
+  const out = require('child_process').spawnSync(process.execPath, ['--test', '--test-reporter=tap', `--test-name-pattern=${pattern}`, 'test/machine-lock.test.js', 'test/test-lock.test.js'], { cwd: path.join(__dirname, '..'), env, encoding: 'utf8', timeout: 110000 });
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.match(out.stdout, /^# pass 3$/m, out.stdout);
+  assert.match(out.stdout, /^# fail 0$/m);
+});
