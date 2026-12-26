@@ -297,12 +297,12 @@ To let the coordinator call these without a prompt each time, allow them in the 
 
 ## 5. Environment variables
 
-An old name still works. When both are set, the new one wins; a new name set to nothing counts as unset, so the old one is read.
+An old name still works. When both are set, the new one wins, except for the hooks switch in the table, which is on when either name is `1`; a new name set to nothing counts as unset, so the old one is read.
 
 | Variable | Used by | Meaning |
 | --- | --- | --- |
 | `AGENTDESK_CONFIG` (old: `MONITOR_CONFIG`) | commands | Names the config file explicitly instead of searching from the working directory. Only such a file may set `root` or point its folders outside the project. Hooks ignore it |
-| `AGENTDESK_HOOKS_USE_MONITOR_CONFIG=1` (old: `DOCKSTRATOR_HOOKS_USE_MONITOR_CONFIG`) | hooks | Lets hooks obey `AGENTDESK_CONFIG` too (tests) |
+| `AGENTDESK_HOOKS_USE_MONITOR_CONFIG=1` (old: `DOCKSTRATOR_HOOKS_USE_MONITOR_CONFIG`) | hooks | Lets hooks obey `AGENTDESK_CONFIG` too (tests). On when either name is `1`, so `AGENTDESK_HOOKS_USE_MONITOR_CONFIG=0` does not turn off `DOCKSTRATOR_HOOKS_USE_MONITOR_CONFIG=1` |
 | `CLAUDE_PROJECT_DIR` | hooks, MCP server, commands | Set by Claude Code. Hooks and tools find the project from it, unless the session is bound to another monitor |
 | `CLAUDE_CODE_SESSION_ID`, `CLAUDE_PID` | hooks, MCP server, commands | Set by Claude Code. They tell which session this is, for `bind` |
 | `AGENTDESK_HOME` | hooks, MCP server, commands, server | Where bindings and the page's settings are kept, if not `~/.agentdesk`. A full path outside the project and the repository around it; anything else is ignored |
