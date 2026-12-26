@@ -4426,7 +4426,7 @@ const machineWaitText = (g, { tx, txn, clock }) => {
   }
   const machine = g.machine;
   if (!machine) return null;
-  if (machine.state === 'none') return { cls: 'warn', text: tx(machine.missing ? 'mwait.none' : 'mwait.noneOther') };
+  if (machine.state === 'none') return { cls: 'warn', text: machine.missing ? tx('mwait.none') : tx('mwait.noneOther') };
   const h = machine.holder;
   if (!h) return { cls: 'warn', text: tx('mwait.gaveUpUnknown') };
   return { cls: 'warn', text: tx('mwait.gaveUp', { project: h.project || '?', task: h.task || '?', held: minutes(h.heldSeconds || 0) }) };

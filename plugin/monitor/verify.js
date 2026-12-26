@@ -327,11 +327,10 @@ let machineRecord = null; // what the running record says about a gate that runs
 let queuedAt = '';
 const clockOf = (iso) => { const at = new Date(iso); return Number.isNaN(at.getTime()) ? '' : `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`; };
 const minutesText = (seconds) => require('./lib/i18n-safe').plural(config.language, 'mwait.minutes', Math.round(seconds / 60));
-const feedMachine = (kind, key, vars = {}) => {
-  try {
-    const { translate } = require('./lib/i18n-safe');
-    require('./lib/safe-write').appendFeedLine(path.join(STATE, 'feed.jsonl'), { id: require('crypto').randomBytes(6).toString('hex'), at: now(), kind, ref: task, text: translate(config.language, key, { id: task, ...vars }) });
-  } catch { /* the feed is best effort */ }
+const translate = (...args) => require('./lib/i18n-safe').translate(...args);
+const feedMachine = (kind, text) => {
+  try { require('./lib/safe-write').appendFeedLine(path.join(STATE, 'feed.jsonl'), { id: require('crypto').randomBytes(6).toString('hex'), at: now(), kind, ref: task, text }); }
+  catch { /* the feed is best effort */ }
 };
 const markQueued = (on) => { try { if (on) fs.writeFileSync(queuedMark(task), `${process.pid}\n`); else fs.rmSync(queuedMark(task), { force: true }); } catch { /* a sandbox: the gates behind only lose the free time */ } };
 process.on('exit', () => { if (queuedAt) markQueued(false); });
@@ -353,8 +352,8 @@ const takeMachine = (lane) => {
       lastKey = key;
       console.log(`${task}: waiting for the machine: ${holderLine(view)}${level ? ' (second-level lock: runs that gave up go one at a time)' : ''}`);
       recordQueued({ layer: 'machine', holder: view ? { project: view.project, task: view.task, lane: view.lane, since: view.since, leftSeconds: view.leftSeconds } : null });
-      if (view) feedMachine('info', 'mwait.feed.waiting', { project: view.project || '?', task: view.task || view.kind || '?', since: clockOf(view.since) });
-      else feedMachine('info', 'mwait.feed.waitingUnknown');
+      if (view) feedMachine('info', translate(config.language, 'mwait.feed.waiting', { id: task, project: view.project || '?', task: view.task || view.kind || '?', since: clockOf(view.since) }));
+      else feedMachine('info', translate(config.language, 'mwait.feed.waitingUnknown', { id: task }));
     },
   });
   if (queuedAt) markQueued(false);
@@ -363,12 +362,12 @@ const takeMachine = (lane) => {
   if (got.gaveUp) {
     const view = got.gaveUp.holder;
     machineRecord = { state: 'gave-up', reason: got.gaveUp.reason, holder: view ? { project: view.project, task: view.task, lane: view.lane, since: view.since, heldSeconds: view.heldSeconds } : null };
-    if (view) feedMachine('warn', 'mwait.feed.gaveUp', { project: view.project || '?', task: view.task || view.kind || '?', held: minutesText(view.heldSeconds || 0) });
-    else feedMachine('warn', 'mwait.feed.gaveUpUnknown');
+    if (view) feedMachine('warn', translate(config.language, 'mwait.feed.gaveUp', { id: task, project: view.project || '?', task: view.task || view.kind || '?', held: minutesText(view.heldSeconds || 0) }));
+    else feedMachine('warn', translate(config.language, 'mwait.feed.gaveUpUnknown', { id: task }));
   } else if (got.state === 'none') {
     machineRecord = { state: 'none', missing: Boolean(got.missing) };
-    feedMachine('warn', got.missing ? 'mwait.feed.none' : 'mwait.feed.noneOther');
-  } else if (got.state === 'held' && got.waited) feedMachine('info', 'mwait.feed.taken', { waited: minutesText(got.waitedMs / 1000) });
+    feedMachine('warn', got.missing ? translate(config.language, 'mwait.feed.none', { id: task }) : translate(config.language, 'mwait.feed.noneOther', { id: task }));
+  } else if (got.state === 'held' && got.waited) feedMachine('info', translate(config.language, 'mwait.feed.taken', { id: task, waited: minutesText(got.waitedMs / 1000) }));
   // after the wait the gate may still wait in this project (load, full lane): the page says that, not "waiting for the machine"
   if (queuedAt) recordQueued({ layer: 'local' });
   held.push(MACHINE);

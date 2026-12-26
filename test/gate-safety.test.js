@@ -213,8 +213,9 @@ test('a bad load setting ends the gate with exit code 2 and a message', () => {
   }
 });
 
-test('a task gate does not wait for the load', () => {
-  const project = makeProject({ withGit: true, config: { gate: { lanes: { full: { command: 'node gate.js' } } } }, files: { 'gate.js': 'process.exit(0);\n' } });
+// A lane that takes the machine lock waits for the load after it (lib/machine-lock.js); one without it, as before, does not.
+test('a task gate on a lane without the machine lock does not wait for the load', () => {
+  const project = makeProject({ withGit: true, config: { gate: { lanes: { full: { command: 'node gate.js', machineLock: false } } } }, files: { 'gate.js': 'process.exit(0);\n' } });
   const result = runScript(project, 'verify.js', ['TASK-7'], { env: { ...GATE_ENV, VERIFY_LOAD_MAX: '0.0001', VERIFY_LOAD_WAIT_S: '30' } });
   assert.equal(result.status, 0, result.stderr + result.stdout);
   assert.doesNotMatch(result.stdout, /waiting-for-load/);
@@ -227,7 +228,9 @@ test('one full gate at a time: a full gate in another checkout of the project wa
   const first = startScript(project, 'verify.js', ['MAIN'], { env: GATE_ENV });
   await waitFor(() => checksOf(project).MAIN?.result === 'running', { what: 'the first gate to start' });
   const second = startScript(project, 'verify.js', ['TASK-2', worktree], { env: { ...GATE_ENV, VERIFY_LOCK_WAIT_S: '30' } });
-  await waitFor(() => /waiting, another gate is running for the full lane/.test(second.output()), { what: 'the second gate to wait' });
+  // the machine lock comes before the full lane, so the second one waits there first; either way it does not run beside the first
+  await waitFor(() => /waiting, another gate is running for the full lane|waiting for the machine: temp \(MAIN, full lane\)/.test(second.output()), { what: 'the second gate to wait' });
+  assert.equal(checksOf(project)['TASK-2']?.startedAt, undefined, 'it has not started its tests');
   fs.writeFileSync(path.join(project.root, '.monitor', 'go'), '');
   assert.equal((await first.exited).status, 0);
   fs.mkdirSync(path.join(worktree, '.monitor'), { recursive: true });
