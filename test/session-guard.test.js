@@ -1333,3 +1333,50 @@ test('(TASK-460) a failure of the agent-result reminder is logged and costs no o
   assert.match(contextOf(output), /still pending/);
   assert.match(fs.readFileSync(path.join(project.stateDir, 'logs', 'hooks.log'), 'utf8'), /session-guard UserPromptSubmit: boom/);
 });
+
+const boxTurn = (message, ask) => turnOf(toolUse('mcp__ccd_turn__wrap_up', { recap: 'r', ask }), text(message));
+const stopBoxed = (title, message, ask) => {
+  const project = stepProject();
+  writeActions(project, { one: { id: 'one', title, status: 'open', createdAt: minutesAgo(0) } });
+  return fire(project, { hook_event_name: 'Stop', turn: boxTurn(message, ask) }).output;
+};
+
+test('(TASK-460) a wrap-up box that rewords the question of the message needs no second card, in English and Arabic', () => {
+  for (const [title, message, ask] of [
+    ['Publish the release', 'Should I publish the release now?', 'Approve publishing the release'],
+    ['Old logs', 'Do you want me to delete the old logs?', 'Delete logs?'],
+    ['Header colour', 'Which colour do you want for the header?', 'Pick the header color'],
+    ['Database migration', 'Shall I run the migration tonight?', 'Run migrations'],
+    ['نشر الإصدار', 'هل أنشر الإصدار الجديد دلوقتي؟', 'موافقتك على إصدار النسخة'],
+    ['السجلات القديمة', 'تحب أمسح السجلات القديمة؟', 'مسح السجلات'],
+    ['لون العنوان', 'أي لون تريد للعنوان؟', 'اختيار اللون'],
+  ]) assert.equal(stopBoxed(title, message, ask), null, ask);
+});
+
+test('(TASK-460) a wrap-up box about another matter still needs its own card', () => {
+  for (const [title, message, ask] of [
+    ['Header colour', 'Which colour do you want for the header?', 'Should I delete the old logs now?'],
+    ['لون العنوان', 'أي لون تريد للعنوان؟', 'هل أمسح السجلات القديمة؟'],
+  ]) assert.match(stopBoxed(title, message, ask)?.reason || '', /wrap-up ask: /, ask);
+});
+
+test('(TASK-460) a question and an ask about another matter in one line are two things: one unrelated card silences neither', () => {
+  for (const line of [
+    'Which colour do you want for the footer? The library needs your decision.',
+    'The plan is waiting for your approval. Do you want me to delete the logs?',
+    'تحب أمسح السجلات؟ مستني قرارك في المكتبة.',
+  ]) {
+    const project = stepProject();
+    writeActions(project, { one: { id: 'one', title: 'Release step', status: 'open', createdAt: minutesAgo(0) } });
+    assert.equal(stopWith(project, line)?.decision, 'block', line);
+  }
+});
+
+test('(TASK-460) a card made only by an agent does not cover, a question or an ask', () => {
+  for (const line of ['Which colour do you want for the header?', "If you'd like, I can tidy the logs."]) {
+    const project = stepProject();
+    writeActions(project, { one: { id: 'one', title: 'Release step', status: 'open', createdAt: minutesAgo(0) } });
+    fire(project, { hook_event_name: 'PostToolUse', tool_name: 'mcp__plugin_agentdesk_monitor__monitor_user_action_open', tool_input: { id: 'one' }, tool_response: {}, agent_id: 'a1' });
+    assert.equal(stopWith(project, line)?.decision, 'block', line);
+  }
+});

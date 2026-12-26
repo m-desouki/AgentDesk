@@ -78,7 +78,7 @@ const { isBeingWritten } = require('../monitor/lib/requests');
 const { verdictLine } = require('../monitor/lib/watch-verdict');
 const { askIssued } = require('../monitor/lib/issued-check');
 const { watcherStatus, watcherMissing, lastSeenAt } = require('../monitor/lib/watcher-heartbeat');
-const { sameQuestion, cardCovers, askCovered, newCardIds } = require('../monitor/lib/question-cards');
+const { sameQuestion, cardCovers, askCovered, cardsOf, newCardIds, sharesWord, otherMatter } = require('../monitor/lib/question-cards');
 const { recordJob, settleJobs, noteGoneJobs, taskIdOf, workingJobs } = require('../monitor/lib/background-jobs');
 const { taskNotifications } = require('../monitor/lib/task-notes');
 const { addBeat, has, runningTasks } = require('../monitor/lib/agent-beat');
@@ -226,9 +226,23 @@ const stepText = (step) => `Your message asks the owner to do a step by hand (${
 
 const LIST_MARK = /^\s*(?:[-*+•]|\p{Nd}+[.)])\s+/u; // the reminder puts its own
 
-// How many things the message leaves with the owner: one line read two ways (a question, a step, an ask) is one, whole or a sentence of it.
-const thingCount = (lines) => lines.map((line) => line.replace(LIST_MARK, '').replace(/\s+/g, ' ').trim())
-  .reduce((kept, line) => (kept.some((other) => other.includes(line) || line.includes(other)) ? kept : [...kept, line]), []).length;
+// How many things the message leaves with the owner: one line read two ways (a question, a step, an ask) is one, whole or a sentence of
+// it. An ask that stands beside the question in that line and is about another matter counts for itself.
+const bare = (line) => line.replace(LIST_MARK, '').replace(/\s+/g, ' ').trim();
+const oneLine = (one, other) => one.includes(other) || other.includes(one);
+const questionSentencesOf = (line) => line.split(/(?<=[.!?\u061F])\s+/).filter((sentence) => /[?\u061F][\s*_)\]"'\u00BB\u201D]*$/.test(sentence)).join(' ');
+const besideQuestion = (ask, question) => {
+  if (!question.includes(ask)) return false;
+  const others = questionSentencesOf(question.replace(ask, ' '));
+  return Boolean(others) && otherMatter(ask, others);
+};
+const thingCount = (questions, step, asks) => {
+  const lines = [...questions, step].filter(Boolean).map(bare);
+  const apart = asks.map(bare).filter((ask) => lines.some((line) => besideQuestion(ask, line)));
+  const rest = [...lines, ...asks.map(bare).filter((ask) => !apart.includes(ask))]
+    .reduce((kept, line) => (kept.some((other) => oneLine(other, line)) ? kept : [...kept, line]), []);
+  return rest.length + apart.length;
+};
 const asksText = (asks) => `Your message leaves something with the owner that no card shows:\n${asks.map((ask) => `- ${quotable(ask.text.replace(LIST_MARK, ''))}`).join('\n')}\nThe owner follows the monitor, not the chat. For each one: open a card (monitor_decision_create for a choice, also when it is optional; monitor_user_action_open for a step, with the exact words in its phrase field when words must be typed), or name the open card that already covers it. Then end the turn with one line that names the card. If it is not for the owner, just end the turn, with nothing added to the message.`;
 
 const laterText = (line) => `Your message leaves work for later ("${quotable(line)}") but names no task. What stays only in the chat is forgotten: record it now (backlog task create, or backlog draft create for an idea), or find the task that already holds it, then end the turn and name its id. If nothing is left to do, just end the turn, with nothing added to the message.`;
@@ -357,11 +371,14 @@ const noteCardMaker = (config, event) => {
     nudges.cards[id] = { by: [...new Set([...((nudges.cards[id] || {}).by || []), by])], at: new Date(nowMs).toISOString() };
   }, {}, { onCorrupt: 'reset' });
 };
-// The new cards of this turn that count: the session's own where there are any, else all of them.
-const countNewCards = (config, sessionId, ids) => {
-  const makers = readStateJsonOr(nudgesFile(config), {}).cards || {};
-  const own = ids.filter((id) => !makers[id] || makers[id].by.includes(sessionId));
-  return (own.length ? own : ids).length;
+// The cards made by another session or by an agent only: none of them is this turn's own.
+const othersCards = (config, sessionId) => new Set(Object.entries(readStateJsonOr(nudgesFile(config), {}).cards || {})
+  .filter(([, record]) => !record.by.includes(sessionId)).map(([id]) => id));
+// The host's box often rewords the question of the message. With one new card of its own, the box is a second question only when
+// it shares no meaningful word with that question or with the card's title.
+const withoutReworded = (questions, card) => {
+  const [first, box] = questions;
+  return card && box && sharesWord(box.text, `${first.text}\n${card.title}`) ? [first] : questions;
 };
 
 // Work on the owner's Console credit that stopped by itself: each stop once a session.
@@ -463,22 +480,24 @@ const onStop = async (config, event) => {
   const fresh = leftToWatcher(watcher, Date.now());
   const pending = pendingRequests(config).filter((row) => !fresh(row));
   const watcherWanted = watcherMissing(watcher) && !turn.quiet && await serverListening(config.port);
-  const { questions, asks, lastText } = turnFacts(event, turn);
+  const { questions: found, asks, lastText } = turnFacts(event, turn);
   // a card made in an earlier turn, or closed in this one, covers the line too (0.2.36)
   const dirs = { backlogDir: config.backlogDir, stateDir: config.stateDir };
   const about = { message: lastText, sinceMs: Date.parse(turn.at || '') || 0 };
   // A card made in this turn covers a line only when it is the one new card and the message leaves one thing with the owner;
   // otherwise the card must cover the line itself: a card about Y does not silence a question about X.
   const rawStep = config.ownerSteps.enabled ? ownerStepLineOf(lastText, config.ownerSteps) : '';
-  const things = [...questions.map((question) => question.line), rawStep, ...(config.ownerSteps.enabled ? asks.map((ask) => ask.text) : [])].filter(Boolean);
-  const lone = thingCount(things) === 1 && countNewCards(config, sessionId, newCardIds(dirs, about.sinceMs)) === 1;
+  const notOwn = othersCards(config, sessionId);
+  const own = newCardIds(dirs, about.sinceMs).filter((id) => !notOwn.has(id));
+  const questions = withoutReworded(found, own.length === 1 ? cardsOf(dirs, about.sinceMs).find((card) => card.id === own[0]) : null);
+  const lone = own.length === 1 && thingCount(questions.map((question) => question.line), rawStep, config.ownerSteps.enabled ? asks.map((ask) => ask.text) : []) === 1;
   const covers = (line) => lone || cardCovers(dirs, line, about);
   const unanswered = questions.filter((question) => !covers(question.text)).map((question) => question.line);
   const stepLine = unanswered.length ? '' : rawStep;
   const step = stepLine && !covers(stepLine) ? stepLine : '';
   const wanted = { requests: pending.map((row) => row.id), watcher: watcherWanted, questions: unanswered, step, asks: [], later: '' };
   if (config.ownerSteps.enabled) wanted.later = unrecordedWorkOf(lastText);
-  if (config.ownerSteps.enabled) wanted.asks = asks.filter((ask) => ![...unanswered, step].some((line) => line.includes(ask.text)) && !askCovered(dirs, ask, about));
+  if (config.ownerSteps.enabled) wanted.asks = asks.filter((ask) => ![...unanswered, step].some((line) => line.includes(ask.text)) && !askCovered(dirs, ask, { ...about, notOwn }));
   if (!wanted.requests.length && !wanted.watcher && !wanted.questions.length && !wanted.step && !wanted.asks.length && !wanted.later) return;
   const given = takeNudges(config, event.session_id || 'session', wanted);
   const reasons = [];
