@@ -6,6 +6,7 @@ const fs = require('fs');
 const net = require('net');
 const path = require('path');
 const { outputWithoutRole, PLUGIN_DIR, makeStartedProject: makeProject, projectEnv, runScript, startScript, readJson, waitFor, cpuMs } = require('./helpers');
+const { cliCommand } = require('../plugin/monitor/lib/cli-command');
 
 const HOOK = path.join(PLUGIN_DIR, 'hooks', 'session-guard.js');
 const fireOne = (project, event, { env = {} } = {}) => {
@@ -890,7 +891,7 @@ test('a "* " or numbered item is read like a "- " item, both ways', () => {
     assert.equal(stopWith(stepProject(), `All good.\n${line}`)?.decision, 'block', line);
   }
   for (const line of ['* Next steps: the chart.', '2. Remaining: the chart.']) {
-    assert.match(stopWith(stepProject(), `Merged.\n${line}`)?.reason || '', /agentdesk task new/, line);
+    assert.match(stopWith(stepProject(), `Merged.\n${line}`)?.reason || '', /backlog task create/, line);
   }
   const quiet = [
     '* Your choice of colour is now saved in settings.', '2. Your decision was applied.', '* Nothing is needed from you.', '2. Next steps: none.',
@@ -913,9 +914,18 @@ test('work left for later must name its task or draft', () => {
   for (const line of ['The next step is the weekly report.', 'What is left before the report is the chart.', 'I left the migration for later.', 'Remaining: the chart.', 'الخطوة الجاية هي تجهيز التقرير.', 'اللي فاضل قبل التقرير هو الرسم.', 'The next step is a UTF-8 and SHA-256 check.']) {
     const blocked = stopWith(stepProject(), `Merged.\n${line}`);
     assert.equal(blocked && blocked.decision, 'block', line);
-    assert.match(blocked.reason, /agentdesk task new/);
+    assert.match(blocked.reason, /backlog task create/);
   }
   for (const line of ['The next step is the weekly report (TASK-4).', 'The next step is ABC-12.', 'The next step is the report, see #12.', 'الخطوة الجاية هي التقرير، وهي DRAFT-2.', 'The gate closes what is left running.', 'The row shows the suggested next step.']) assert.equal(stopWith(stepProject(), `Merged.\n${line}`), null, line);
+});
+
+test('work left for later: without a cap the reminder names the backlog command, with one the command of the plugin, by its path', () => {
+  const said = (config) => stopWith(stepProject(config), 'Merged.\nThe next step is the weekly report.').reason;
+  const capped = cliCommand('task new "title" -d "description"');
+  assert.match(said(), /record it now \(backlog task create, or/);
+  assert.doesNotMatch(said(), /task new/);
+  assert.ok(said({ taskCap: { open: 3 } }).includes(`record it now (${capped}, or`));
+  assert.doesNotMatch(said({ taskCap: { open: 3 } }), /backlog task create/);
 });
 
 test('a sentence that says nothing is left, or how the code behaves, leaves nothing for later', () => {

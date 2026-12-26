@@ -225,7 +225,8 @@ const stepText = (step) => `Your message asks the owner to do a step by hand (${
 const LIST_MARK = /^\s*(?:[-*+•]|\p{Nd}+[.)])\s+/u; // the reminder puts its own
 const asksText = (asks) => `Your message leaves something with the owner that no card shows:\n${asks.map((ask) => `- ${quotable(ask.text.replace(LIST_MARK, ''))}`).join('\n')}\nThe owner follows the monitor, not the chat. For each one: open a card (monitor_decision_create for a choice, also when it is optional; monitor_user_action_open for a step, with the exact words in its phrase field when words must be typed), or name the open card that already covers it. Then end the turn with one line that names the card. If it is not for the owner, just end the turn, with nothing added to the message.`;
 
-const laterText = (line) => `Your message leaves work for later ("${quotable(line)}") but names no task. What stays only in the chat is forgotten: record it now (agentdesk task new, or backlog draft create for an idea), or find the task that already holds it, then end the turn and name its id. If nothing is left to do, just end the turn, with nothing added to the message.`;
+// Where a cap on open tasks is set, a task is made through the plugin (hooks/guard-task.js refuses the other way).
+const laterText = (line, capped) => `Your message leaves work for later ("${quotable(line)}") but names no task. What stays only in the chat is forgotten: record it now (${capped ? cliCommand('task new "title" -d "description"') : 'backlog task create'}, or backlog draft create for an idea), or find the task that already holds it, then end the turn and name its id. If nothing is left to do, just end the turn, with nothing added to the message.`;
 
 // Said once under whatever blocked: the owner has already read the answer.
 const NO_REPEAT = 'Do not repeat your whole answer after this: one line is enough.';
@@ -459,7 +460,7 @@ const onStop = async (config, event) => {
   if (given.question) reasons.push(questionText(wanted.question));
   if (given.step) reasons.push(stepText(wanted.step));
   if (given.asks.length) reasons.push(asksText(given.asks));
-  if (given.later) reasons.push(laterText(wanted.later));
+  if (given.later) reasons.push(laterText(wanted.later, config.taskCap.open !== null));
   if (reasons.length) say({ decision: 'block', reason: [...reasons, NO_REPEAT].join('\n\n') });
 };
 
