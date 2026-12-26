@@ -42,13 +42,18 @@ const isAhead = (at, now) => at - now > AHEAD_MS;
 const lastSignOf = (row, now) => Math.max(0, ...[row.updatedAt, row.lastActivity].map((at) => Date.parse(at || '')).filter((at) => at && !isAhead(at, now)));
 const isQuiet = (row, session, now) => now - lastSignOf(row, now) > (row.inTool && row.session === session ? UPDATE_QUIET_MS : ACTIVE_QUIET_MS);
 
-const rowsAtWork = (config, agents, session, now) => Object.values(agents).map((stored) => {
+// The stored row with its trail while it shows a sign of an agent at work, or null. Its task's status is not asked here.
+const workingRowOf = (config, stored, session, now) => {
   if (!stored || typeof stored !== 'object' || !stored.id) return null;
   const beat = stored.agentId && !isJob(stored) ? beatOf(config.stateDir, stored) : null;
   const row = withBeat(stored, beat);
   if (row.status !== 'working' || givesNoSign(row) || isQuiet(row, session, now) || endReasonOf(row, beat, now)) return null;
-  if (row.waitingBackground && beat?.reported) return null;
-  const task = String(row.task || '');
+  return row.waitingBackground && beat?.reported ? null : row;
+};
+
+const rowsAtWork = (config, agents, session, now) => Object.values(agents).map((stored) => {
+  const row = workingRowOf(config, stored, session, now);
+  const task = String(row?.task || '');
   return task && isDoneSince(config, task.toUpperCase(), row.startedAt) ? null : row;
 }).filter(Boolean);
 
@@ -109,4 +114,4 @@ const limitRefusal = ({ config, event, agents, launches, env = process.env, now 
   return `AgentDesk: ${running} ${running === 1 ? 'agent works' : 'agents work'} now and ${why}: ${listed(list, '; ')}. Do not start another: wait until one has finished, or end a finished one (TaskStop), then start this one.`;
 };
 
-module.exports = { limitRefusal, briefOf, isAhead, STARTING_MS };
+module.exports = { limitRefusal, briefOf, isAhead, idOf, startingLaunches, workingRowOf, STARTING_MS };

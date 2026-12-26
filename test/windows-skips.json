@@ -69,6 +69,7 @@
   "live-board.test.js": "uses ps",
   "make-demo.test.js": "runs git in projects in the temp folder, not tried on Windows",
   "marketplace-name.test.js": "uses ps and lsof",
+  "merge-guarded.test.js": "runs git in projects in the temp folder, not tried on Windows",
   "merged-task-status.test.js": "uses ps",
   "monitor-fixes.test.js": "uses ps",
   "net-ping.test.js": "uses ps",

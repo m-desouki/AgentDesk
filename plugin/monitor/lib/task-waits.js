@@ -4,8 +4,8 @@
 //   target  the awaited task for "task", else null; until: the moment for "time", else null
 //   status  the task's status in the main checkout when the wait was set; tags: for "release", the release tags there were then.
 //           Both are only evidence for the end of the wait: a file's date changes with any edit, and a tag may carry its commit's date.
-// A wait ends by evidence, worked out when it is read (hasEnded). The server then takes it out of the file, or it would come back once the
-// agent row that ended it is archived.
+// A wait ends by evidence, worked out when it is read (hasEnded). Of the agent runs on the task only a build or a fix started after it is
+// one. The server then takes it out of the file, or it would come back once the row that ended it is archived.
 const fs = require('fs');
 const path = require('path');
 const { tasksOf } = require('./agent-tasks');
@@ -100,13 +100,16 @@ const statusInFolder = (tasksDir, id) => {
 const releaseTagArgs = (mainBranch) => ['for-each-ref', `--merged=${mainBranch}`, '--format=%(refname:short)', 'refs/tags/v*'];
 const tagsOf = (out) => out.split('\n').map((line) => line.trim()).filter(Boolean);
 
+// A review, research or plan run leaves the task waiting, and so does a helper of another run (sideOf). A row with no role is a build.
+const isBuild = (agent) => !agent.sideOf && (!agent.role || agent.role === 'executor');
+
 // facts: { now, agents: rows, statusOf(id): on the board, ownStatusOf(id): in the main checkout, tags: the release tags, null when not known }.
 // What is not known ends nothing.
 const hasEnded = (id, wait, { now, agents, statusOf, ownStatusOf, tags }) => {
   if (statusOf(id) === 'Done') return true;
   const status = ownStatusOf(id);
   if (status && wait.status && status !== wait.status) return true;
-  if (agents.some((agent) => Date.parse(agent.startedAt) > Date.parse(wait.at) && tasksOf(agent).some((task) => task.toUpperCase() === id))) return true;
+  if (agents.some((agent) => isBuild(agent) && Date.parse(agent.startedAt) > Date.parse(wait.at) && tasksOf(agent).some((task) => task.toUpperCase() === id))) return true;
   if (wait.on === 'task') return statusOf(wait.target) === 'Done';
   if (wait.on === 'time') return Date.parse(wait.until) <= now;
   if (wait.on === 'release') return Array.isArray(tags) && Array.isArray(wait.tags) && tags.some((tag) => !wait.tags.includes(tag));
