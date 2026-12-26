@@ -89,7 +89,7 @@ The list [Ready now](GUIDE.md#ready-now). A number outside its range, or not a n
 
 | Key | Type | Default | Range | Meaning |
 | --- | --- | --- | --- | --- |
-| `taskCap.open` | whole number | `12` | 1-1000 | How many tasks may be open (not Done). At the cap `agentdesk task new` refuses |
+| `taskCap.open` | whole number | none (no cap) | 1-1000 | How many tasks may be open (not Done). At the cap `agentdesk task new` refuses, and a hook refuses a direct `backlog task create` from the coordinator session and from agents. Without it there is no limit and nothing is refused |
 | `taskCap.running` | whole number | `3` | 1-1000 | How many tasks may run at once. Only stored for now: nothing enforces it |
 | `scheduler.mode` | `"suggest"`, `"off"` | `"suggest"` | | `off`: no list |
 | `scheduler.loadStart` | number | the machine's core count | 0.5-1000 | The load from which Ready now shows a warning. It never empties the list, and the alert about high load does not follow it (10 and 20) |

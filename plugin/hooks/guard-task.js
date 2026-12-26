@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Claude Code hook (PreToolUse, Bash): refuses a direct `backlog task create` from the coordinator session and from any subagent, and
 // names `agentdesk task new`, which keeps the cap on open tasks. The rule is in monitor/lib/task-create-guard.js.
+// Only where the config sets "taskCap.open": without a cap there is nothing to skip.
 // Only in a project whose monitor was started (the server's action token is there), and not while AGENTDESK_SESSION_GUARD is 0.
 // on-bash.sh starts node only when the event text holds both words. A failure in here is written to <state>/logs/hooks.log and lets the
 // command through.
@@ -32,7 +33,7 @@ const main = () => {
     const { createsTask, refusalText } = require('../monitor/lib/task-create-guard');
     if (!createsTask(command)) return;
     config = require('../monitor/lib/config').loadConfigIfPresent({ cwd: event.cwd || process.cwd(), env: process.env, forHook: true, session: event.session_id });
-    if (!config || !isGuarded(config, event)) return;
+    if (!config || config.taskCap.open === null || !isGuarded(config, event)) return;
     process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: refusalText() } }));
   } catch (error) { logFailure(config, error); }
 };

@@ -31,14 +31,24 @@ const runTask = (project, args) => {
   return { ...out, called: fs.existsSync(calls) ? fs.readFileSync(calls, 'utf8').trimEnd().split('\n') : null };
 };
 
-test('task new: created at 11 open tasks, refused with the count at 12', () => {
-  const below = runTask(makeProject({ files: tasksOf(11) }), ['new', 'A title', '-d', 'why']);
+const CAPPED = { taskCap: { open: 12 } };
+
+test('task new: with a cap of 12, created at 11 open tasks, refused with the count at 12', () => {
+  const below = runTask(makeProject({ config: CAPPED, files: tasksOf(11) }), ['new', 'A title', '-d', 'why']);
   assert.equal(below.status, 0, below.stderr);
   assert.deepEqual(below.called, ['task', 'create', 'A title', '-d', 'why']);
-  const full = runTask(makeProject({ files: tasksOf(12) }), ['new', 'A title']);
+  const full = runTask(makeProject({ config: CAPPED, files: tasksOf(12) }), ['new', 'A title']);
   assert.equal(full.status, 1);
   assert.match(full.stderr, /12 tasks are open and the cap is 12/);
   assert.equal(full.called, null);
+});
+
+test('task new: without a cap in the config, nothing is refused', () => {
+  for (const config of [{}, { taskCap: { running: 2 } }]) {
+    const out = runTask(makeProject({ config, files: tasksOf(40) }), ['new', 'A title']);
+    assert.equal(out.status, 0, out.stderr);
+    assert.deepEqual(out.called, ['task', 'create', 'A title']);
+  }
 });
 
 test('task new: the cap comes from the config; wrong arguments end with 2', () => {
@@ -53,7 +63,8 @@ test('task new: the cap comes from the config; wrong arguments end with 2', () =
 
 test('taskCap: the defaults, one key alone, and what is refused', () => {
   const capOf = (taskCap) => configOf(makeProject({ config: { taskCap } })).taskCap;
-  assert.deepEqual(capOf(undefined), { open: 12, running: 3 });
+  assert.deepEqual(capOf(undefined), { open: null, running: 3 });
+  assert.deepEqual(capOf({ running: 2 }), { open: null, running: 2 });
   assert.deepEqual(capOf({ open: 5 }), { open: 5, running: 3 });
   for (const wrong of [7, null, [], { open: 0 }, { open: '12' }, { running: 1.5 }]) assert.throws(() => capOf(wrong), /"taskCap/, JSON.stringify(wrong));
 });
@@ -72,14 +83,15 @@ test('the hook refuses a direct create from the coordinator session and from a s
     assert.equal(out.status, 0, out.stderr);
     return out.stdout ? JSON.parse(out.stdout).hookSpecificOutput : null;
   };
-  const project = makeStartedProject();
+  const project = makeStartedProject({ config: CAPPED });
   for (const more of [{}, { agent_id: 'a1' }]) {
     const said = fire(project, more);
     assert.equal(said?.permissionDecision, 'deny');
     assert.match(said.permissionDecisionReason, /task new "title"/);
   }
   assert.equal(fire(project, {}, 'backlog task list'), null);
-  assert.equal(fire(makeProject()), null, 'the monitor was never started here');
+  assert.equal(fire(makeProject({ config: CAPPED })), null, 'the monitor was never started here');
+  for (const more of [{}, { agent_id: 'a1' }]) assert.equal(fire(makeStartedProject(), more), null, 'no cap is set');
 });
 
 test('the last pass is read from the ledger: not a failure, not a broken line', () => {
@@ -88,14 +100,14 @@ test('the last pass is read from the ledger: not a failure, not a broken line', 
   assert.equal(lastPassOf(project.stateDir), null);
   const at = '2026-01-02T03:04:05.000Z';
   writeLedger(project, [{ commit: 'b'.repeat(40), result: 'pass', at: '2026-01-01T00:00:00.000Z' }, { commit: PASSED, result: 'pass', at }, { commit: 'c'.repeat(40), result: 'fail', at }, '{"commit":"dd']);
-  assert.deepEqual(phase0Of(configOf(project)), { gate: { commit: PASSED, at }, open: 3, cap: 12 });
+  assert.deepEqual(phase0Of(configOf(project)), { gate: { commit: PASSED, at }, open: 3, cap: null });
 });
 
 test('status prints the line, in both languages, also before the first pass', () => {
-  for (const language of ['ar', 'en']) {
-    const project = makeProject({ config: { language }, files: tasksOf(3) });
+  for (const [language, cap] of [['ar', 12], ['en', 12], ['ar', null], ['en', null]]) {
+    const project = makeProject({ config: cap ? { language, taskCap: { open: cap } } : { language }, files: tasksOf(3) });
     const status = () => runScript(project, 'control.js', ['status']).stdout;
-    const tasks = i18n.translate(language, 'phase0.tasks', { n: 3, cap: 12 });
+    const tasks = i18n.translate(language, cap ? 'phase0.tasks' : 'phase0.tasksNoCap', { n: 3, cap });
     assert.ok(status().includes(`${i18n.translate(language, 'phase0.noGate')} · ${tasks}`));
     writeLedger(project, [{ commit: PASSED, result: 'pass', at: new Date(2026, 0, 2, 3, 4).toISOString() }]);
     assert.ok(status().includes(`${i18n.translate(language, 'phase0.gate', { commit: PASSED.slice(0, 12), time: '2026-01-02 03:04' })} · ${tasks}`));
@@ -122,6 +134,8 @@ test('the page script adds the line once; a second run changes nothing', () => {
   context.draw({ gate: { commit: PASSED, at: new Date(2026, 0, 2, 3, 4).toISOString() }, open: 5, cap: 12 });
   assert.equal(box.hidden, false);
   assert.equal(box.innerHTML.replace(/<[^>]*>/g, ''), `${i18n.translate('en', 'phase0.gate', { commit: PASSED.slice(0, 12), time: '2026-01-02 03:04' })}·${i18n.translate('en', 'phase0.tasks', { n: 5, cap: 12 })}`);
+  context.draw({ gate: null, open: 5, cap: null });
+  assert.equal(box.innerHTML.replace(/<[^>]*>/g, ''), `${i18n.translate('en', 'phase0.noGate')}·${i18n.translate('en', 'phase0.tasksNoCap', { n: 5 })}`);
   context.draw(undefined);
   assert.equal(box.hidden, true);
 });

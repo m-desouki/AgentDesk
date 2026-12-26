@@ -313,9 +313,10 @@ const schedulerOf = (value, file) => {
   };
 };
 
-// How many tasks may be open (lib/task-new.js) and running at once. A wrong value stops: a cap that falls back in silence is no cap.
+// How many tasks may be open (lib/task-new.js) and running at once. No "open" is no cap (null), the default. A wrong value stops: a
+// cap that falls back in silence is no cap.
 const taskCapOf = (value, file) => {
-  const cap = { open: 12, running: 3 };
+  const cap = { open: null, running: 3 };
   if (value === undefined) return cap;
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new MonitorConfigError(`${file}: "taskCap" must be an object like { "open": 12, "running": 3 }`);
   for (const key of Object.keys(cap)) {

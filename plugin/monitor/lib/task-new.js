@@ -1,5 +1,5 @@
-// `task new "title" [options of backlog task create]`: creates a backlog task only while fewer tasks are open than "taskCap.open" in
-// .claude/monitor.json allows. hooks/guard-task.js sends a direct `backlog task create` here.
+// `task new "title" [options of backlog task create]`: creates a backlog task. Where .claude/monitor.json sets "taskCap.open", only while
+// fewer tasks are open than that; then hooks/guard-task.js sends a direct `backlog task create` here.
 // The count and the creation happen under one lock, so two sessions cannot both take the last place.
 const fs = require('fs');
 const path = require('path');
@@ -22,7 +22,7 @@ const main = () => {
   fs.mkdirSync(config.stateDir, { recursive: true });
   process.exitCode = withFileLock(path.join(config.stateDir, 'task-new.lock'), () => {
     const open = openTaskCount(config);
-    if (open >= cap) {
+    if (cap !== null && open >= cap) {
       console.error(`task: refused, ${open} tasks are open and the cap is ${cap} ("taskCap.open" in monitor.json). Finish or close one first; an idea for later goes to a draft: backlog draft create "title"`);
       return 1;
     }
