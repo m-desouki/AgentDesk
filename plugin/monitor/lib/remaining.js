@@ -89,14 +89,14 @@ const classify = (task, { cardsByTask, awaitsApproval, tasksById, saidByTask, cr
   if (task.mergedUnclosed) return { kind: 'idle', reason: 'merged' };
   if (creditResults.has(normalId(task.id))) return { kind: 'idle', reason: 'credit' };
   // its decision card is not waiting now: answered, or set aside
-  if (needsDecision(task) && task.asked) return { kind: 'idle', reason: task.asked === 'answered' ? 'answered' : 'deferred' };
+  if (needsDecision(task) && task.asked) return { kind: 'idle', reason: ['answered', 'coordinator'].includes(task.asked) ? task.asked : 'deferred' };
   if (task.status === 'In Progress') return { kind: 'idle', reason: 'idle', ...waitsOfTask(task, { tasksById, saidByTask }, !!task.ownWorkDone) };
   if (isOwnStatus(task)) return { kind: 'idle', reason: 'idle', ...waitsOfTask(task, { tasksById, saidByTask }) };
   return startReason(task, { tasksById, saidByTask });
 };
 
 // The same rule for the list «Ready now» (lib/scheduler/inputs.js), so the two never disagree: why nothing may start on an open task, or
-// null. { code: 'owner' | 'answered' | 'deferred' | 'merged' | 'deps' | 'cycle' | 'mockup' | 'status', on?, status? }. on: the open tasks it waits for; status: the
+// null. { code: 'owner' | 'answered' | 'coordinator' | 'deferred' | 'merged' | 'deps' | 'cycle' | 'mockup' | 'status', on?, status? }. on: the open tasks it waits for; status: the
 // project's own status that holds it.
 // waits(card): the card still waits on the owner.
 const waitContext = ({ tasks, decisions = [], userActions = [], liveTaskIds = new Set(), saidByTask = new Map(), waits }) => {
@@ -112,7 +112,7 @@ const waitContext = ({ tasks, decisions = [], userActions = [], liveTaskIds = ne
 };
 const startHold = (task, context) => {
   const { reason } = classify(task, context);
-  if (['owner', 'answered', 'deferred', 'merged'].includes(reason)) return { code: reason };
+  if (['owner', 'answered', 'coordinator', 'deferred', 'merged'].includes(reason)) return { code: reason };
   const start = startReason(task, context); // the dependencies hold a task that has begun too
   if (start.reason === 'mockup') return { code: 'mockup' };
   if (start.reason !== 'dep' && start.reason !== 'cycle') return isOwnStatus(task) ? { code: 'status', status: String(task.status) } : null;
@@ -138,7 +138,7 @@ const groupOf = (task, { kind, reason }) => {
 // approvals and hides nothing: such a task was once in neither list.
 // saidByTask: TASK id -> what the coordinator said the task waits on ('TASK-n' or 'none'); lastRunByTask: TASK id -> how its last run ended.
 const remainingTasks = ({ ownerCount, tasks = [], decisions = [], userActions = [], liveTaskIds = new Set(), shownTaskIds = new Set(), pipelineRows = [], saidByTask = new Map(), lastRunByTask = new Map(), requestsByTarget = new Map(), creditResults = new Set(), now = Date.now(), staleAfterMs = Infinity }) => {
-  const waits = (item) => !item.deferred && !settledByOwner(requestsByTarget.get(item.id), { now, staleAfterMs });
+  const waits = (item) => !item.deferred && !item.withCoordinator && !settledByOwner(requestsByTarget.get(item.id), { now, staleAfterMs });
   const context = { ...waitContext({ tasks, decisions, userActions, liveTaskIds, saidByTask, waits }), creditResults };
   const { cardTotal, awaitsApproval } = context;
   const shownId = (id) => normalId(id) || String(id || '');

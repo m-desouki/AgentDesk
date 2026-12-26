@@ -25,6 +25,7 @@ const COMMANDS = {
   serve: { script: 'server.js', help: 'run the server in the foreground' },
   feed: { script: 'feed.js', help: 'post a feed line: feed "<text>" [--kind info|done|warn|need] [--ref TASK-n] [--truncate]; feed --tail [n] prints the latest entries' },
   agent: { script: 'agent.js', help: 'record an agent by hand: agent <id> <role> <status> [TASK-n] ["note"] [--model m]; or report on a row: agent <id>|--row <key>|--task TASK-n|--agent <agentId>|--match "words" [--progress 0-100] [--step "now doing"] [--expect 1-360] [--waiting-on TASK-n|none] [--add-task TASK-n] [--verdict pass|changes]' },
+  task: { script: 'lib/task-new.js', help: 'create a backlog task, only under the cap on open tasks ("taskCap.open"): task new "<title>" [-d "<description>"] [options of backlog task create]' },
   wait: { script: 'wait.js', help: 'record why a task waits: wait TASK-9 --on task:TASK-8|release|checks|review|time:<ISO>|other --why "text"; wait TASK-9 --clear ends it' },
   card: { script: 'card.js', help: 'decision / user-action cards and request closing: card <verb> \'<json>\'' },
   deploy: { script: 'record-deploy.js', help: 'record a deploy: deploy <release> <commit> [backupStamp]' },
@@ -35,6 +36,7 @@ const COMMANDS = {
   'ready-stats': { script: 'ready-stats.js', help: 'is the list «Ready now» useful: three numbers from its log: ready-stats [--days 14] [--json]' },
   gate: { script: 'verify.js', help: 'run the gate: gate <TASK-n|MAIN> [checkout] [--no-stream|--events-only]; it prints GATE-STEP / GATE-FAIL / GATE-DONE lines, and --events-only prints only those (for the Monitor tool)' },
   merge: { script: 'lib/merge-guarded.js', help: 'merge a task\'s branch into the protected branch the main checkout is on, only if the full gate passes on the merge commit: merge TASK-n <branch>' },
+  guard: { script: 'lib/guard-install.js', help: 'put a git hook into the repository that refuses to move a protected branch to a commit without a passed gate: guard install' },
 };
 
 const [name, ...args] = process.argv.slice(2);

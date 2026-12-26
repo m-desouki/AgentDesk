@@ -4,6 +4,7 @@
 const fs = require('fs');
 const path = require('path');
 const { readHead } = require('./project-file');
+const { realTarget, isInside } = require('./path-rules');
 
 // The folder's one true path: links followed, and on a disk that ignores letter case, the case it was made with.
 const realPath = (dir) => { try { return fs.realpathSync.native(dir); } catch { return path.resolve(dir); } };
@@ -15,30 +16,6 @@ const isSameFolder = (one, other) => {
 // Whether the root that a server names (/api/whoami) is the root of this config, which may itself be written through a link. The server's
 // word is not followed: a link in it can lead somewhere else than when that server started, and its project would be taken for this one.
 const isRootOf = (answered, root) => typeof answered === 'string' && path.isAbsolute(answered) && [root, realPath(root)].includes(path.resolve(answered));
-// Where a path really leads once every symlink on the way is followed, for a path that may not exist yet (its missing tail is
-// kept as written). A dangling link counts as the place it names: writing to it would create that place. Walked one step at a
-// time like the system does, because "link/.." is the parent of the link's target, not the folder that holds the link.
-const MAX_LINKS = 40;
-const realTarget = (target) => {
-  try { return fs.realpathSync(target); } catch { /* missing, dangling or a loop: walked below */ }
-  const steps = (text) => text.split(path.sep).filter((step) => step && step !== '.');
-  let real = path.parse(target).root;
-  let links = 0;
-  const todo = steps(target);
-  while (todo.length) {
-    const step = todo.shift();
-    if (step === '..') { real = path.dirname(real); continue; }
-    const at = path.join(real, step);
-    let link = null;
-    try { link = fs.readlinkSync(at); } catch { /* not a link */ }
-    if (link === null) { real = at; continue; }
-    links += 1;
-    if (links > MAX_LINKS) return path.parse(target).root; // a loop leads nowhere: never inside
-    if (path.isAbsolute(link)) real = path.parse(link).root;
-    todo.unshift(...steps(link));
-  }
-  return real;
-};
 // The same with the case the disk has, as realPath gives it: that of the nearest folder that is there, and the rest as written.
 const realPlace = (target) => {
   const place = realTarget(target);
@@ -46,7 +23,6 @@ const realPlace = (target) => {
     try { return path.join(fs.realpathSync.native(at), path.relative(at, place)); } catch { if (at === path.dirname(at)) return place; }
   }
 };
-const isInside = (folder, target) => target === folder || target.startsWith(folder.endsWith(path.sep) ? folder : `${folder}${path.sep}`);
 
 // `git worktree list --porcelain` -> [{ path, branch, head }], the main checkout first, as git names them.
 const COMMIT = /^[0-9a-f]{40,64}$/; // a new repository names zeros, and nothing but a commit id is passed on to git
