@@ -47,7 +47,7 @@ test('a click shows before the server has it, and one task after another counts 
 });
 
 test('the header has the gear and the language only; the report is in the menu', () => {
-  const icons = html.slice(html.indexOf('<span class="rowicons">'), html.indexOf('<div class="hrow meta">'));
+  const icons = html.slice(html.indexOf('<span class="rowicons">'), html.indexOf('</header>'));
   const menu = icons.slice(icons.indexOf('id="gear-menu"'), icons.indexOf('id="langsw"'));
   assert.deepEqual([...icons.matchAll(/class="ibtn"/g)].length, 1);
   for (const id of ['set-parallel', 'set-pause', 'notify', 'sound', 'report-open']) assert.ok(menu.includes(`id="${id}"`), id);
