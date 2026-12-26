@@ -88,6 +88,10 @@ const LOOKED_AT = {
   'monitor/lib/scheduler/unfinished.js': [
     "'rev-list', '--count', `${mainBranch}..${ref}`",
   ],
+  // constants only: the format, "refs/heads/" and "refs/tags/v*"
+  'monitor/lib/shipped.js': [
+    "'for-each-ref', REF_FORMAT, HEADS, `${TAGS}v*`",
+  ],
   'monitor/lib/survey.js': [
     "'rev-parse', '--verify', '--quiet', `${name}^{commit}`",
     "'diff', '--name-only', '-z', `${main}...${tip}`",

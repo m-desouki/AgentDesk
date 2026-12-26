@@ -112,6 +112,7 @@
   "monitor/lib/server-errors.js",
   "monitor/lib/server-version.js",
   "monitor/lib/session-binding.js",
+  "monitor/lib/shipped.js",
   "monitor/lib/stage-times.js",
   "monitor/lib/state-file.js",
   "monitor/lib/state-wire.js",
