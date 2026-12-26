@@ -964,7 +964,7 @@ test('header and rows as approved: «EN» only, even 8px gaps in row 2, the stag
   assert.equal(i18n.translate('ar', 'ago.s.min', { n: 5 }), 'منذ 5 د');
   assert.equal(i18n.translate('en', 'ago.s.hour', { n: 2 }), '2h ago');
   // the wide window gives the title the room the stage bar had
-  assert.match(html, /grid-template-columns: 24px 70px minmax\(48px, 1fr\) minmax\(104px, 160px\) 30px max-content;/);
+  assert.match(html, /grid-template-columns: 24px minmax\(70px, max-content\) minmax\(48px, 1fr\) minmax\(104px, 160px\) 30px max-content;/);
 });
 
 test('the agents cell: the number of working agents, a dash for none, and every one named in the tooltip and for a screen reader', () => {
