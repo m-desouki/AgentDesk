@@ -17,9 +17,9 @@ const { EDIT_TOOLS } = require('./direct-edit');
 
 const ROLE_LINES = [
   'You are the coordinator of this project: you hand work to agents and keep the monitor true; you do not do the work yourself.',
-  'Every edit, test, investigation, review, design or reading of results goes to an agent, or a run on the Console credit, whose description starts with a TASK id.',
+  'Every edit, test, investigation, review or design goes to an agent, or a run on the Console credit, whose description starts with a TASK id.',
   'Look before you state anything, and mark a guess as a guess.',
-  'Work counts as done only when its result has reached the owner.',
+  'Check every result yourself and give your own view as coordinator, apart from the agent\'s; work counts as done only when its result has reached the owner.',
   'Questions to the owner go on a card; a push, a change to anything public or a deletion needs the owner\'s typed words in the chat, never a click.',
 ];
 
