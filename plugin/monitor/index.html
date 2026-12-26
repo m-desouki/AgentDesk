@@ -625,19 +625,20 @@
   .hc:active:not(:disabled) { transform: none; }
   .al:focus-visible, .ox-tr:focus-visible { outline-offset: -2px; }
   .hc svg { width: 13px; height: 13px; } .hc .bdg svg { width: 16px; height: 16px; }
-  .hc .k { display: block; min-width: 0; color: var(--muted); font-size: 12px; font-weight: 400; line-height: 17px; }
+  .hc .k { display: block; min-width: 0; color: var(--muted); font-size: 13px; font-weight: 400; line-height: 17px; }
   .hc .kt { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .hc .v { display: flex; align-items: center; gap: 8px; min-width: 0; height: 24px; overflow: hidden; font-weight: 600; line-height: 24px; }
   .hc .v { font-variant-numeric: tabular-nums; }
-  .hc .v .num, .hc .v .en { font-size: 16px; font-weight: 600; color: var(--text); }
+  .hc .v .num, .hc .v .en { font-size: 15px; font-weight: 600; color: var(--text); }
   .hc .v .gid { display: inline-flex; gap: 5px; align-items: center; }
+  /* One scale for the cards at every width: Arabic words 13px (the page's task titles), values 15px, percentages 12px, the chip 11px. */
   /* "≈ 44 min" and "≈31%" read in the page's direction, the sign first */
   .ox-pct.num { direction: inherit; }
   .hc .v .num.warn { color: var(--amber); } .hc .v .num.bad { color: var(--red); } .hc .v .num.m, .hc .v .m { color: var(--muted); font-weight: 400; font-size: 13px; }
-  .hc .v .pct, .hc .v .of { color: var(--muted); font-family: var(--mono); font-size: 12.5px; font-weight: 400; direction: ltr; unicode-bidi: isolate; }
-  .hc .v .chip { flex: none; padding: 0 6px; border-radius: 4px; background: var(--red-bg); color: var(--red); font-size: 11.5px; font-weight: 500; line-height: 18px; }
+  .hc .v .pct { color: var(--muted); font-family: var(--mono); font-size: 12px; font-weight: 400; direction: ltr; unicode-bidi: isolate; }
+  .hc .v .chip { flex: none; padding: 0 6px; border-radius: 4px; background: var(--red-bg); color: var(--red); font-size: 11px; font-weight: 500; line-height: 18px; }
   .hc .v .short { display: none; }
-  .hc .v .dv, .hc .v .num.dv { font-size: 16px; font-weight: 600; line-height: 24px; } .hc .v .dv svg { width: 16px; height: 16px; } .hc .v .dv.ok { color: var(--green); } .hc .v .dv.wait, .hc .v .num.dv.wait { color: var(--amber); }
+  .hc .v .dv, .hc .v .num.dv { font-size: 15px; font-weight: 600; line-height: 24px; } .hc .v .dv svg { width: 16px; height: 16px; } .hc .v .dv.ok { color: var(--green); } .hc .v .dv.wait, .hc .v .num.dv.wait { color: var(--amber); }
   .hc .v .dv.spin { display: inline-grid; animation: dvspin 1.2s linear infinite; } @keyframes dvspin { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) { .hc .v .dv.spin { animation: none; } }
   .ox-meter { position: relative; display: block; flex: 1; min-width: 24px; height: 4px; border-radius: 2px; background: var(--line-2); }
@@ -966,16 +967,6 @@
     .ox-gates .ox-th { height: auto; min-height: 22px; line-height: 1.25; }
     .ox-gates .ox-th > :nth-child(5) { min-width: 0; white-space: normal; }
   }
-  /* Under 1200 px three cards and two; under 600 two and two, and the usage card the whole width. */
-  @media (max-width: 1199px) { .hcells { grid-template-columns: repeat(6, minmax(0, 1fr)); } .hc { grid-column: span 2; } .hc:nth-child(n+4) { grid-column: span 3; } }
-  @media (max-width: 599px) {
-    .hcells { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
-    .hc, .hc:nth-child(n+4) { grid-column: auto; grid-template-columns: 28px minmax(0, 1fr); column-gap: 8px; min-height: 54px; padding: 7px 9px; }
-    .hc:nth-child(5) { grid-column: span 2; }
-    .hc .bdg { width: 28px; height: 28px; }
-    .hc .v { gap: 5px; } .hc .v .num, .hc .v .en { font-size: 14px; } .hc .v .pct, .hc .v .of { font-size: 11.5px; }
-    .hc .v .chip { display: none; }
-  }
   @media (prefers-reduced-motion: reduce) { .ox-bar.ind b { animation: none; } .ox-bar b { transition: none; } }
   /* ---- the pane layout ----
      The load cell carries its own warning (no second strip for it); the gate cell names the gate and never cuts its id; the day is one line;
@@ -1284,17 +1275,39 @@
   .hc .v .pair { display: flex; flex-wrap: wrap; gap: 4px 10px; width: 100%; }
   .hc .v .pair > * { flex: 1 1 0; min-width: max-content; }
   .hc .v .fig { display: flex; align-items: center; gap: 4px; }
+  .hc .v .ag-n svg, .hc .v .fig svg { width: 12px; height: 12px; }
   .hc .v .fig svg { flex: none; color: var(--blue); } .hc .v .fig-key svg { color: var(--amber); }
-  /* One half of the agents card: its icon and how many run out of the most at once, over a thin bar of the same. A half at 0 is dimmed. */
+  /* One half of the agents card: its icon and how many run, over a thin bar of that out of the most at once. A half at 0 is dimmed. */
   .hc .v .ag { display: grid; grid-template-rows: 18px 3px; row-gap: 3px; }
   .hc .v .ag-n { display: flex; align-items: center; gap: 4px; line-height: 18px; }
   .hc .v .ag-n svg { flex: none; color: var(--blue); }
-  .hc .v .fr { display: inline-flex; align-items: baseline; gap: 4px; direction: ltr; unicode-bidi: isolate; }
   .hc .v .ag-bar { overflow: hidden; border-radius: 3px; background: var(--line-2); }
   .hc .v .ag-bar i { display: block; height: 100%; border-radius: inherit; background: var(--blue); }
   .hc .v .ag-credit .ag-n svg { color: var(--amber); } .hc .v .ag-credit .ag-bar i { background: var(--amber); }
   .hc .v .ag.zero .ag-n svg { color: var(--faint); } .hc .v .ag.zero .ag-n .num { color: var(--muted); }
-  @media (max-width: 599px) { .hc .v .pair { column-gap: 6px; } .hc .v .fr { gap: 2px; } .hc .v .ag-n, .hc .v .fig { gap: 2px; } .hc .v .ag-n svg, .hc .v .fig svg { width: 11px; height: 11px; } }
+  /* One row of five cards wherever their content fits, by the width of the strip itself. Too narrow for the square beside the text,
+     the square moves up beside the name and the value takes the whole card. Narrower than that: two and two, and the usage card whole. */
+  .panel.health { container: health / inline-size; }
+  @container health (min-width: 544px) and (max-width: 1161.98px) {
+    /* the usage card is the wider one, and never narrower than its two figures in one line */
+    .hcells { grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(max-content, 1.4fr); gap: 6px; }
+    .hc { grid-template-columns: 20px minmax(0, 1fr); align-content: start; gap: 4px 5px; padding: 8px 6px; }
+    .hc .bd { display: contents; }
+    .hc .bdg { width: 20px; height: 20px; border-radius: 6px; } .hc .bdg svg { width: 12px; height: 12px; }
+    .hc .k { align-self: center; } .hc .kt { white-space: normal; }
+    .hc .v { grid-column: 1 / -1; flex-wrap: wrap; gap: 2px 5px; height: auto; min-height: 24px; }
+    .hc .v .pair { gap: 2px 6px; } .hc .v .ag-n, .hc .v .fig { gap: 2px; }
+    .hc .v .chip { padding: 0 4px; }
+  }
+  @container health (max-width: 543.98px) {
+    .hcells { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+    .hc { grid-template-columns: 28px minmax(0, 1fr); column-gap: 8px; min-height: 54px; padding: 7px 9px; }
+    .hc:nth-child(5) { grid-column: span 2; }
+    .hc .bdg { width: 28px; height: 28px; }
+    .hc .v { flex-wrap: wrap; gap: 0 5px; height: auto; min-height: 24px; }
+    .hc .v .chip { display: none; }
+    .hc .v .pair { column-gap: 6px; } .hc .v .ag-n, .hc .v .fig { gap: 2px; }
+  }
 </style>
 </head>
 <body>
@@ -4201,9 +4214,10 @@ const renderHealth = () => {
   const onCredit = credit && isCreditOn(credit) ? creditAgents(credit) : null;
   // With a Console key saved the card keeps its shape while nothing can run on it: the key's half stays, dimmed, and says that it is off.
   const keyOff = !onCredit && credit?.key?.saved ? tx('ops.creditIsOff') : '';
+  const outOf = most && (working.length || onCredit || keyOff) ? tx('ops.planOf', { n: working.length, max: most }) : '';
   const agents = cell('now-sec', 'bot', OPS.agents, onCredit || keyOff ? `<span class="pair">${agentHalf('', 'bot', working.length, most)}${onCredit ? onCredit.half : creditOffHalf()}</span>` : plan,
-    [onCredit ? (working.length ? agentsCount : tx('ops.planNone')) : (working.length && describeModelWork(s)) || agentsCount, ...named, limitText, ...(onCredit?.lines || []), keyOff, tx('ops.agentsTip')].filter(Boolean).join('\n'), '',
-    [working.length ? `${agentsCount}: ${named.join(tx('list.sep'))}` : onCredit ? tx('ops.planNone') : agentsCount, limitText, ...(onCredit?.spoken || []), keyOff].filter(Boolean).join(' · '), working.length || onCredit?.running ? 'run' : 'off');
+    [onCredit ? (working.length ? agentsCount : tx('ops.planNone')) : (working.length && describeModelWork(s)) || agentsCount, outOf, ...named, limitText, ...(onCredit?.lines || []), keyOff, tx('ops.agentsTip')].filter(Boolean).join('\n'), '',
+    [working.length ? `${agentsCount}: ${named.join(tx('list.sep'))}` : onCredit ? tx('ops.planNone') : agentsCount, outOf, limitText, ...(onCredit?.spoken || []), keyOff].filter(Boolean).join(' · '), working.length || onCredit?.running ? 'run' : 'off');
   const running = gates?.running || [];
   const recent = gates?.recent || [];
   // One state, not a history: running (amber, with its percentage), else how the last finished gate ended.
@@ -4250,8 +4264,9 @@ const renderHealth = () => {
   tickClocks();
 };
 
-// One half of the agents cell: the icon, how many run out of the most at once, and a bar of the same (more than that: a full bar).
-const agentHalf = (cls, icon, running, most) => `<span class="ag${cls}${running ? '' : ' zero'}"><span class="ag-n">${ico(icon)}<span class="fr">${num(running)}${most ? `<span class="of">/ ${most}</span>` : ''}</span></span><span class="ag-bar"><i style="width:${Math.min(100, Math.round((100 * running) / (most || running || 1)))}%"></i></span></span>`;
+// One half of the agents cell: the icon, how many run, and a bar of that out of the most at once (more than that: a full bar). The most
+// itself is said in the tooltip.
+const agentHalf = (cls, icon, running, most) => `<span class="ag${cls}${running ? '' : ' zero'}"><span class="ag-n">${ico(icon)}${num(running)}</span><span class="ag-bar"><i style="width:${Math.min(100, Math.round((100 * running) / (most || running || 1)))}%"></i></span></span>`;
 const creditOffHalf = () => `<span class="ag ag-credit zero off"><span class="ag-n">${ico('key')}<span class="m">${OPS.creditOff}</span></span><span class="ag-bar"><i style="width:0%"></i></span></span>`;
 // The credit's side: its half of the cell, and its words for the tooltip and for a screen reader.
 const creditAgents = ({ runs, atOnce }) => {
@@ -4259,11 +4274,12 @@ const creditAgents = ({ runs, atOnce }) => {
   const count = active.length ? txn('ops.creditWorking', active.length) : tx('ops.creditNone');
   const named = active.map((run) => [run.task, creditTitle(run), MODEL_NAME[run.model]].filter(Boolean).join(' · '));
   const limit = txn('ops.creditLimit', atOnce);
+  const outOf = tx('ops.creditOf', { n: active.length, max: atOnce });
   return {
     half: agentHalf(' ag-credit', 'key', active.length, atOnce),
     running: active.length,
-    lines: [count, ...named, limit],
-    spoken: [active.length ? `${count}: ${named.join(tx('list.sep'))}` : count, limit],
+    lines: [count, outOf, ...named, limit],
+    spoken: [active.length ? `${count}: ${named.join(tx('list.sep'))}` : count, outOf, limit],
   };
 };
 

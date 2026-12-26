@@ -8,6 +8,7 @@ const { modelOfTask } = require('../credit-models');
 const { tasksOf } = require('../agent-tasks');
 const { movesTask } = require('../task-stage');
 const { taskRefOf } = require('../waiting-on');
+const { isEnded } = require('./unfinished');
 
 // A task that waits for the owner, or is put off.
 const isHeld = (task) => [LABEL.hold, LABEL.needsDecision, 'later', 'mockup'].some((label) => hasLabel(task, label));
@@ -18,10 +19,13 @@ const isNamedAfter = (branch, id) => [`task/${id}`, id].some((name) => name.toLo
 const isOnMain = (task, id) => Boolean(task) && task.status === 'Done' && task.merged === true && (!task.branch || isNamedAfter(task.branch, id));
 
 // lines: what can start now (ready.js), in its order. state: /api/state. left: the tasks whose run on credit left work that nobody has taken in.
+// unfinished: the tasks a stopped or failed agent still holds (unfinished.js); left out, nothing is known and every such record holds.
 // { fit: [ids], models: { id: the model its labels ask for }, wrongLabel: [ids with an unknown model label or two: they count as Sonnet], unlabelled: how many could start here if they had the label, builds: how many tasks can start at all }
-const creditTasks = ({ lines, state, left = [] }) => {
+const creditTasks = ({ lines, state, left = [], unfinished = null }) => {
   const byId = new Map((state.tasks || []).map((task) => [String(task.id).toUpperCase(), task]));
-  const workedOn = new Set([...(state.workers || []), ...(state.archivedWorkers || [])].flatMap((worker) => tasksOf({ task: worker.taskId, alsoTasks: worker.alsoTasks })));
+  // An agent that was stopped or failed keeps its tasks from the credit only while it may have left unfinished work: the credit never builds over that.
+  const holding = [...(state.workers || []), ...(state.archivedWorkers || [])].filter((worker) => !unfinished || !isEnded(worker));
+  const workedOn = new Set([...holding.flatMap((worker) => tasksOf({ task: worker.taskId, alsoTasks: worker.alsoTasks })), ...(unfinished || [])]);
   const asked = new Set((state.requests || []).filter((request) => ['pending', 'picked'].includes(request.status)).map((request) => String(request.target).toUpperCase()));
   const isFree = (id) => {
     const task = byId.get(id);
@@ -29,7 +33,9 @@ const creditTasks = ({ lines, state, left = [] }) => {
     if (isHeld(task)) return false;
     return refsOf(task.dependencies).every((ref) => { const dep = taskRefOf(ref); return dep && !left.includes(dep) && isOnMain(byId.get(dep), dep); });
   };
-  const builds = lines.filter((line) => line.action === 'start-build').map((line) => String(line.item).toUpperCase());
+  // for a day after a failed build the list calls a task that was never moved a fix; it is still to be built
+  const isBuild = (line) => line.action === 'start-build' || (line.action === 'start-fix' && line.failedStage === 'build');
+  const builds = lines.filter(isBuild).map((line) => String(line.item).toUpperCase());
   const free = builds.filter(isFree);
   const fit = free.filter((id) => hasLabel(byId.get(id), LABEL.creditOk));
   const asks = new Map(fit.map((id) => [id, modelOfTask(byId.get(id))]));
