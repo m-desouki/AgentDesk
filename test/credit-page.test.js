@@ -9,7 +9,7 @@ const { waitFor, tmpDir } = require('./helpers');
 const { createConsoleKey } = require('../plugin/monitor/lib/console-key');
 const { makeTools } = require('./support/credit-tools');
 const { forScript } = require('./support/for-script');
-const { SKIP, openPage, CUT_OFF_CREDIT_READS } = require('./support/browser-page');
+const { SKIP, WAIT_MS, openPage, CUT_OFF_CREDIT_READS } = require('./support/browser-page');
 const i18n = require('../plugin/monitor/i18n');
 
 const html = fs.readFileSync(path.join(__dirname, '..', 'plugin', 'monitor', 'index.html'), 'utf8');
@@ -204,7 +204,7 @@ test('a run at work is marked on its row and said over the work; stop all ends i
     ['API', ...Array(2).fill(i18n.translate('ar', 'credit.mark')), true], 'a key, then API, in Arabic too; the words are in the title and the name');
   assert.deepEqual(await run('Object.values({ ...REM_GROUP_ICON, ...SCHED_HOLD_ICON }).filter((name) => !ICON[name])'), [], 'every icon the lists name is there');
   assert.deepEqual(await run('[REM_GROUP_ICON.review, SCHED_HOLD_ICON.credit]'), ['key', 'key'], 'one sign for work on the credit');
-  await waitFor(() => tools.calls('claude').length === 3, { what: 'the three programs to start' });
+  await waitFor(() => tools.calls('claude').length === 3, { what: 'the three programs to start', timeoutMs: WAIT_MS });
   await run(click('#gear')); await run(click('#creditbar-stop'));
   const stoppedWords = `${i18n.translate('ar', 'credit.stoppedWhy', { why: i18n.translate('ar', 'credit.stops').owner })} ${i18n.translate('ar', 'credit.switchYes')}`;
   await eventually(`!${shown('#creditbar')} && ${text('#credit-switch-sub')} === ${JSON.stringify(stoppedWords)}`, 'the end, and why');
