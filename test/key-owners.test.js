@@ -190,7 +190,7 @@ test('credit-key: status and delete are about the project of the folder, and a w
   assert.deepEqual([readCredit(project.root, env).enabled, readCredit(project.root, env).capUsd], [false, 50], 'with no monitor running too, the work is off and the limit stays');
   assert.deepEqual(tools.items(), []);
   fs.writeFileSync(ownersFile(project.root, env), '{');
-  for (const verb of ['status', 'delete']) assert.match(run(project, verb), /^1 The list of which project uses which key cannot be read/);
+  for (const verb of ['status', 'delete']) assert.match(run(project, verb), /^1 The list of which project uses which key cannot be read[\s\S]*what was spent with it before no longer counts, in this project and in the others/);
 });
 
 const hasTerminal = require('child_process').spawnSync('python3', ['-c', 'import pty; pty.openpty()']).status === 0;

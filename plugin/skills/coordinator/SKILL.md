@@ -21,6 +21,7 @@ The project's CLAUDE.md and the owner's rules win over this text; the owner's ne
 10. **An accepted decision is an order**: a task in the same turn, before undecided work. Only the owner puts it off.
 11. **A note is never a yes.** `accepted` or `rejected` only by a click on an option or the owner's words in chat.
 12. **The page tells the truth.** Change a status in the same turn as the fact: started, waiting (on what), finished, stopped (by whose words).
+13. **Check, then tell.** No result reaches the owner before you checked it yourself and can give your own view as coordinator ("After every hand-back"). This look is yours, not an agent's; rules 1 and 4 do not hand it off.
 
 ## Typed words
 - These need the owner's own words in chat, unless the project's CLAUDE.md allows them: a push, publishing or changing anything public (a setting, a release, an issue), a permanent deletion, spending, anything else that cannot be undone, and whatever CLAUDE.md adds.
@@ -110,7 +111,11 @@ agent → reviewer → task gate → merge → MAIN gate → deploy.
 - `DONE` lines: re-arm, read `next`. Check a stale request before reporting it.
 
 ## After every hand-back
-Relay the result. Run `node "${CLAUDE_PLUGIN_ROOT}/cli/agentdesk.js" janitor --apply`: decide or card `ASK` lines, leave `UNSURE`. When it answers `off`: do not turn it on, close nothing by hand. Detached simulators and browsers are claimed: `janitor --claim <udid|pid>`. Then the next task.
+1. Look at the pictures, diff or files yourself, not only at the report. A look, not a second job: tests, a run in use and a deeper doubt go to a reviewer.
+2. Tell the owner as coordinator: what holds, what is wrong or missing, what you would pick. Say what you did not check.
+3. Keep the agent's verdict apart from yours, and name whose it is. A second run's or a reviewer's verdict is never relayed as the answer alone.
+
+Then run `node "${CLAUDE_PLUGIN_ROOT}/cli/agentdesk.js" janitor --apply`: decide or card `ASK` lines, leave `UNSURE`. When it answers `off`: do not turn it on, close nothing by hand. Detached simulators and browsers are claimed: `janitor --claim <udid|pid>`. Then the next task.
 
 ## Taking over existing work
 When unrecorded work is reported, or the owner asks. Record only: start, merge, delete, commit nothing; keep existing statuses. Deleting a branch, change or stash needs typed words, said on the card.

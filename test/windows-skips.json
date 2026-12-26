@@ -104,6 +104,7 @@
   "task-refs.test.js": "sets the time zone with TZ, not tried on Windows",
   "task-stage.test.js": "uses ps",
   "task-two-agents.test.js": "uses ps",
+  "test-lock.test.js": "uses sh, ps and signals",
   "unsupported-system.test.js": "uses sh and symlinks",
   "usage.test.js": "uses sh and ps",
   "user-action-cards.test.js": "uses ps",
