@@ -10,6 +10,7 @@ const { shownPath } = require('../cli-command');
 const { readyList, compactList } = require('./ready');
 const { append, listEntry } = require('./ready-log');
 const { creditTasks, awaitingReview } = require('./credit-fit');
+const { unfinishedTasks } = require('./unfinished');
 const { stopText } = require('../credit-stop');
 const { computeEta } = require('../eta');
 const { movesTask } = require('../task-stage');
@@ -46,7 +47,7 @@ const creditFacts = ({ isOn, stop = '', service = null, isHeld = false, atOnce =
   ],
 } : {});
 
-// deps: { stateDir, config (the scheduler block), gate and deploy (the config's blocks), mainBranch, project, getState, git, listWorktrees, mainMerges, workSettings, beside (the work on Console credit: { isOn, stop, service, isHeld, atOnce, running, left, next, yours, share, unlabelled, tooDear, wrongLabel, reviewsFile }), writeEnabled, now }
+// deps: { stateDir, config (the scheduler block), gate and deploy (the config's blocks), mainBranch, project, getState, git, gitRun (dir, args -> { ok, out }), listWorktrees, mainMerges, workSettings, beside (the work on Console credit: { isOn, stop, service, isHeld, atOnce, running, left, next, yours, share, unlabelled, tooDear, wrongLabel, reviewsFile }), writeEnabled, now }
 const createScheduler = (deps) => {
   const cfg = deps.config;
   const beside = deps.beside || (() => ({ isOn: false, running: [], left: [] }));
@@ -130,7 +131,12 @@ const createScheduler = (deps) => {
   const fitForCredit = async (left) => {
     const state = await deps.getState();
     const { ready, idle } = readyList(await snapshotOf(state, now(), stateFile('gate-runs.json')), cfg);
-    return creditTasks({ lines: [...ready, ...idle], state, left });
+    const lines = [...ready, ...idle];
+    const unfinished = await unfinishedTasks({
+      workers: [...(state.workers || []), ...(state.archivedWorkers || [])], records: stateFile('agents.json'), ids: new Set(lines.map((line) => String(line.item).toUpperCase())),
+      git: deps.gitRun, root: deps.project, mainBranch: deps.mainBranch,
+    });
+    return creditTasks({ lines, state, left, unfinished });
   };
 
   // The coordinator's copy (monitor_status asks for it, through monitor/next.js). Every read is logged: ready-stats counts them.

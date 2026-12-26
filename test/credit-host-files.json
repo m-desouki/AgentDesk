@@ -107,6 +107,7 @@
   "monitor/lib/scheduler/ready.js",
   "monitor/lib/scheduler/rules.js",
   "monitor/lib/scheduler/service.js",
+  "monitor/lib/scheduler/unfinished.js",
   "monitor/lib/server-errors.js",
   "monitor/lib/server-version.js",
   "monitor/lib/session-binding.js",
