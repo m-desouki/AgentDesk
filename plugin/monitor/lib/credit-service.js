@@ -42,10 +42,10 @@
 //     endedAt, files (how many it changed): only when they are known. review: what became of the work: 'waits' | 'merged' | 'removed' (not
 //     merged) | 'reviewed' (its folder is gone, and more cannot be proven) | 'unchanged' (there was none); left out when nothing is known.
 //     git is asked for it on a timer, never by this request (lib/credit-fate.js)
+//     typedError: the code of the refusal that met a key typed in a terminal, until the next question or change; else ''
 //   POST /api/credit/setting { enabled: true }    the one yes: a window of the system names the amount for this key and the project, and answers
 //                                                 when it is closed (2 minutes). Again after a stop, a crash or a restart of the computer
 //                            { enabled: false }   ends the runs too
-//     typedError: the code of the refusal that met a key typed in a terminal, until the next question or change; else ''
 //                            { capUsd: 0 | 5..10000 }   whole dollars; asks in a window when it is raised while tasks may start  -> GET /api/credit
 //                                                 0: nothing starts, and turning this on is refused with 'no-limit'
 //                            { source: 'share'|'credit' } or { ofTen: 1|3|5|7|9 }   asks nothing: neither lets anything be spent that the yes does not
