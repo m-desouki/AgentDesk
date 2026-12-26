@@ -31,19 +31,20 @@ const readText = (file) => { try { return readStateText(file); } catch (e) { if 
 //   a note                needs a message when it is closed: the card shows it to the owner as the answer. Closing it again with other
 //                         words corrects the answer. `forCard` says it was written by a version that shows it: only such an answer is
 //                         new to the owner (lib/note-answers.js)
-const closeRequest = (file, { id, status, message = '', by = '' }, now = new Date()) => withRequestsLock(file, () => {
+//   asks                  on a note's answer: it is a question to the owner, so the card waits on them again (lib/owner-wait.js)
+const closeRequest = (file, { id, status, message = '', by = '', asks = false }, now = new Date()) => withRequestsLock(file, () => {
   if (!CLOSING_STATUSES.includes(status)) throw new RequestError(`"status" must be one of ${CLOSING_STATUSES.join(', ')}`);
   const current = latestRequests(readText(file)).find((row) => row.id === id && row.type);
   if (!current) throw new RequestError(`no request ${id}; list the open ones with monitor_status`);
   const isNoteAnswer = current.type === NOTE_TYPE && status !== 'picked';
   if (isNoteAnswer && !message.trim()) throw new RequestError(`request ${id} is a note of the owner: close it with "message", the answer in your own words. The owner reads it on the card`);
-  const isCorrection = isNoteAnswer && ['done', 'rejected'].includes(current.status) && String(current.message || '').trim() !== message.trim();
+  const isCorrection = isNoteAnswer && ['done', 'rejected'].includes(current.status) && (String(current.message || '').trim() !== message.trim() || (current.asks === true) !== asks);
   if (CLOSED_STATUSES.includes(current.status) && !isCorrection) {
     if (current.status === status) return { appended: false, status, note: `request ${id} was already ${status}` };
     throw new RequestError(`request ${id} is already ${current.status}${current.status === 'superseded' ? ' (the owner clicked again; answer the newer request)' : ''}; it cannot become ${status}`);
   }
   if (current.status === 'picked' && status === 'picked') throw new RequestError(`request ${id} was already picked${current.by ? ` by ${named(current.by)}` : ''} at ${named(current.at || '?')}; do not start it again`);
-  appendRequestLine(file, { id, status, at: now.toISOString(), message, ...(by ? { by } : {}), ...(isNoteAnswer ? { forCard: true } : {}) });
+  appendRequestLine(file, { id, status, at: now.toISOString(), message, ...(by ? { by } : {}), ...(isNoteAnswer ? { forCard: true, asks } : {}) });
   return { appended: true, status, note: isCorrection ? `the answer to note ${id} was replaced; the owner sees it as new` : `request ${id} marked ${status}` };
 });
 
@@ -84,10 +85,14 @@ const isBeingWritten = (row, now = Date.now()) => row.writing === true && Math.a
 const endWrite = (file, id, written, now = new Date()) => withRequestsLock(file, () => appendRequestLine(file, { id, writing: false, at: now.toISOString(), ...(written ? { status: 'done' } : {}) }));
 
 // Moves every line of requests closed more than 14 days ago into <archiveDir>/requests-<YYYY-MM>.jsonl (the month the request
-// was closed). Open requests and recent ones stay. Nothing is deleted.
-const archiveClosedRequests = (file, archiveDir, now = Date.now()) => withRequestsLock(file, () => {
+// was closed). Open requests and recent ones stay. Nothing is deleted. The newest note of a decision that is still open stays too:
+// its card shows the answer, and waits on the coordinator because of it (lib/owner-wait.js).
+const archiveClosedRequests = (file, archiveDir, now = Date.now(), { isOpenDecision = () => false } = {}) => withRequestsLock(file, () => {
   const lines = readText(file).split('\n').filter((line) => line.trim());
-  const closedAt = new Map(latestRequests(lines.join('\n')).filter((row) => CLOSED_STATUSES.includes(row.status)).map((row) => [row.id, Date.parse(row.at || row.createdAt || '') || 0]));
+  const rows = latestRequests(lines.join('\n')); // in the order they were added: the last note of a decision is its newest
+  const newestNotes = new Map(rows.filter((row) => row.type === NOTE_TYPE).map((row) => [row.target, row.id]));
+  const kept = new Set([...newestNotes].filter(([target]) => isOpenDecision(target)).map(([, id]) => id));
+  const closedAt = new Map(rows.filter((row) => !kept.has(row.id) && CLOSED_STATUSES.includes(row.status)).map((row) => [row.id, Date.parse(row.at || row.createdAt || '') || 0]));
   const idOf = (line) => { try { return JSON.parse(line).id; } catch { return undefined; } };
   const isOld = (line) => { const at = closedAt.get(idOf(line)); return at !== undefined && now - at > ARCHIVE_CLOSED_AFTER_MS; };
   const old = lines.filter(isOld);

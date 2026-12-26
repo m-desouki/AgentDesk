@@ -104,6 +104,7 @@
   .nhint { display: none; flex: 1 1 100%; margin-top: -2px; color: var(--muted); font-size: 11.5px; }
   .notebar.has-text + .nhint { display: block; }
   /* The last note sent alone and the coordinator's answer to it, between the options and the note field. New: blue until it is read. */
+  .row.with-coord .title { color: var(--muted); }
   .qa { flex: 1 1 100%; min-width: 0; display: grid; gap: 5px; margin-top: 2px; }
   #drawer-qa .qa { margin-top: 14px; }
   .qa-closed { color: var(--text); font-size: 12.5px; font-weight: 600; line-height: 1.55; }
@@ -239,6 +240,12 @@
   .rtag.t-dec { background: var(--amber-bg); color: var(--amber); } .rtag.t-step { background: var(--amber-bg); color: var(--amber); } .rtag.t-task { background: var(--blue-bg); color: var(--blue); }
   .cmd { display: flex; align-items: center; gap: 6px; margin-top: 4px; min-width: 0; }
   .cmd code { flex: 1; min-width: 0; direction: ltr; unicode-bidi: isolate; text-align: left; font: 12px var(--mono); background: var(--bg); border-radius: 5px; padding: 3px 7px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .phrase { margin-top: 8px; min-width: 0; }
+  .phrase-h { margin-bottom: 4px; font-size: 12.5px; font-weight: 600; color: var(--muted); }
+  .phrase-b { display: flex; align-items: center; gap: 8px; padding: 5px 5px 5px 5px; padding-inline-start: 10px; background: var(--bg); border: 1px solid var(--line-2); border-radius: 8px; }
+  .phrase-t { flex: 1; min-width: 0; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; user-select: text; cursor: text; }
+  .phrase .act { display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: none; min-width: 92px; }
+  .phrase .act svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
   .qbox { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; width: 100%; }
   .qbox textarea, .dlg-box textarea { width: 100%; resize: vertical; background: var(--bg); color: var(--text); border: 1px solid var(--line-2); border-radius: 8px; padding: 6px 8px; font: inherit; font-size: 14px; }
   .qbox textarea:focus, .dlg-box textarea:focus-visible { outline: 2px solid var(--blue); outline-offset: 0; border-color: transparent; }
@@ -1642,7 +1649,7 @@ const withWishes = (work, wishes) => {
 };
 const agentLimit = (work) => (work.parallel ? work.agents : 1);
 // The numbers the server takes, and the one a step up (1) or down (-1); the same number at either end.
-const AGENT_NUMBERS = [2, 3, 4, 5, 6, 7, 8];
+const AGENT_NUMBERS = [2, 3, 4, 5, 6, 7, 8, 9, 10];
 const AT_ONCE_NUMBERS = [1, 2, 3, 4, 5];
 const stepIn = (numbers, value, by) => (by > 0 ? numbers.find((n) => n > value) : numbers.findLast((n) => n < value)) ?? value;
 // Work on Console credit (lib/credit-service.js). What the gear's row says of it, the most urgent first; '' = nothing is known yet.
@@ -2050,9 +2057,13 @@ const decisionButtons = (id, options, combinable = false) => {
 /* decision-buttons:end */
 
 // Extra choices on every manual step: let the coordinator do it, or skip it after a risk warning.
-const stepButtons = (u) => (u.delegatable === false
+// A card with a phrase to type has no hand-over button: only the owner's own words in the chat count.
+const delegateButton = (u) => (u.phrase ? '' : u.delegatable === false
   ? `<span class="deleg-note">${tx('step.mustSelf')}</span>`
-  : actButton(tx('btn.delegate'), 'delegate_step', u.id)) + actButton(tx('btn.skip'), 'skip_step', u.id, null, 'no');
+  : actButton(tx('btn.delegate'), 'delegate_step', u.id));
+// The words to type in the chat, whole and selectable, with a button that copies them alone.
+const phraseBox = (u) => (u.phrase ? `<div class="phrase"><div class="phrase-h">${tx('ua.phrase')}</div><div class="phrase-b"><div class="phrase-t">${ownText(u.phrase)}</div><button type="button" class="act copy" data-cmd="${esc(u.phrase)}" data-hold="2000">${ico('copy')}<span>${tx('btn.copy')}</span></button></div></div>` : '');
+const stepButtons = (u) => delegateButton(u) + actButton(tx('btn.skip'), 'skip_step', u.id, null, 'no');
 
 document.addEventListener('input', (e) => {
   if (!e.target.matches?.('textarea.answer')) return;
@@ -2245,13 +2256,16 @@ const noteFor = (btn, target) => {
 
 // The card shows a command on one line: a mark stands where each line of it ends.
 const shownCommand = (command) => command.replace(/\n/g, ' \u23ce ');
+// Each press restarts its own hold: an earlier press's timer must not restore the label early.
+const copyTimers = new WeakMap();
 document.addEventListener('click', async (e) => {
   const b = e.target.closest('.copy');
   if (!b) return;
-  b.dataset.label = b.dataset.label || b.textContent;
+  clearTimeout(copyTimers.get(b));
+  b.dataset.label = b.dataset.label || b.innerHTML;
   try { await navigator.clipboard.writeText(b.dataset.cmd); b.textContent = tx('copy.done'); }
   catch { b.textContent = tx('copy.fail'); }
-  setTimeout(() => { b.textContent = b.dataset.label; }, 1500);
+  copyTimers.set(b, setTimeout(() => { b.innerHTML = b.dataset.label; }, Number(b.dataset.hold) || 1500));
 });
 
 const askReason = ({ title, message, value = '' }) => new Promise((resolve) => {
@@ -2712,6 +2726,7 @@ const renderDrawerBody = (it) => {
     else if (!ex) html += section(tx('sec.text'), `<div class="empty">${tx('empty.noText')}</div>`);
   } else {
     html += section(tx('sec.details'), it.detail ? `<div class="sub"><b>${tx('ua.required')}</b></div>${md(it.detail)}` : '');
+    html += phraseBox(it);
     if (it.command) html += `<h4>${tx('sec.command')}</h4><div class="md"><pre><code>${esc(it.command)}</code></pre></div>`;
     html += section(tx('sec.requested'), `<div>${ago(it.createdAt)}</div>`);
   }
@@ -2818,7 +2833,7 @@ document.addEventListener('click', (e) => {
   // "Details and recommendation" in a decision row: a real button for the same thing a click on the row does.
   const more = e.target.closest('[data-open-item]')?.closest('.row[data-item]');
   if (more) { openItemRow(more); return; }
-  if (e.target.closest('button, a, summary, input, textarea, .cmd, .notebar, .nhint, .qa')) return;
+  if (e.target.closest('button, a, summary, input, textarea, .cmd, .phrase, .notebar, .nhint, .qa')) return;
   const row = e.target.closest('.row[data-item]');
   if (row) openItemRow(row);
 });
@@ -3166,6 +3181,7 @@ const renderState = (s) => {
   const allOpenDecisions = s.decisions.filter((d) => d.open !== false); // the server decides what is closed (decision.open)
   const { waiting: openDecisions, inProgress: decisionsInProgress } = splitWaiting(allOpenDecisions.filter((d) => !d.deferred), requestsByTarget, freshness);
   const deferredDecisions = allOpenDecisions.filter((d) => d.deferred);
+  const askingDecisions = openDecisions.filter((d) => !d.withCoordinator); // the rest wait on the coordinator: shown muted, never counted
   const allUserActions = s.userActions || [];
   const { waiting: userActions, inProgress: userActionsInProgress } = splitWaiting(allUserActions.filter((u) => !u.deferred), requestsByTarget, freshness);
   const deferredUserActions = allUserActions.filter((u) => u.deferred);
@@ -3256,8 +3272,8 @@ const renderState = (s) => {
     <div class="grow"><div class="title">${tx('triage.title', { id: `<span class="en">${esc(t.id)}</span>`, title: ownText(t.title) })}</div><div class="sub">${tx('triage.sub')} · ${agoI(t.updated_date || t.created_date)}${openStart(t.id) ? '' : t.deferred ? ` · ${tx('deferred.f')}` : reqStatus(t.id)}</div>${openStart(t.id) ? waitLine(openStart(t.id)) : ''}</div>
     ${openStart(t.id) ? '' : t.deferred ? actButton(tx('btn.restore'), 'undefer_task', t.id) : actButton(tx('btn.start'), 'start_task', t.id, null, 'ok') + actButton(tx('btn.defer'), 'defer_task', t.id) + actButton(tx('btn.cancel'), 'cancel_task', t.id, null, 'no')}
   </div>`;
-  const decisionRow = (d) => `<div class="row" data-item="${esc(d.id)}" tabindex="0" data-key="${esc('inbox:decision:' + d.id)}">
-    <span class="dot" style="background:var(--red)"></span>
+  const decisionRow = (d) => `<div class="row${d.withCoordinator ? ' with-coord' : ''}" data-item="${esc(d.id)}" tabindex="0" data-key="${esc('inbox:decision:' + d.id)}">${d.withCoordinator ? `<span class="rtag">${tx('decision.withCoordinator')}</span>` : ''}
+    <span class="dot"${d.withCoordinator ? '' : ' style="background:var(--red)"'}></span>
     <div class="grow"><div class="title">${ownText(d.title)}</div><div class="sub"><span class="en">${esc(d.id)}</span> · ${agoI(d.date || d.created_date)}${d.options?.length ? ` · <button type="button" class="more-link" data-open-item>${tx('decision.more')}</button>` : ''}${d.deferred ? ` · ${tx('deferred.m')}` : reqStatus(d.id)}</div></div>
     ${d.deferred ? actButton(tx('btn.restore'), 'undefer_decision', d.id) : (d.options || []).length >= 2 ? `<div class="opts" role="group" aria-label="${tx('decision.optionsAria')}">${decisionButtons(d.id, d.options, d.combinable)}${actButton(tx('btn.defer'), 'defer_decision', d.id)}</div>` : decisionButtons(d.id, d.options, d.combinable) + actButton(tx('btn.defer'), 'defer_decision', d.id)}
     ${answerBlock(d.id)}${d.deferred ? '' : noteBox(d.id)}
@@ -3282,9 +3298,9 @@ const renderState = (s) => {
       ${answerLine(u.id)}${u.isQuestion ? questionBox(u) : ''}</div>
     <div class="acts">${u.isQuestion ? '' : actButton(tx('btn.done'), 'user_done', u.id, null, 'ok')}${stepButtons(u)}${actButton(tx('btn.defer'), 'defer_user_action', u.id)}</div>
   </div>`;
-  const inbox = [...answeredRows, ...toTriage.map(triageRow), ...openDecisions.filter((d) => !isAnswered(d)).map(decisionRow), ...questions.map(userRow)];
+  const inbox = [...answeredRows, ...toTriage.map(triageRow), ...askingDecisions.filter((d) => !isAnswered(d)).map(decisionRow), ...questions.map(userRow), ...openDecisions.filter((d) => d.withCoordinator && !isAnswered(d)).map(decisionRow)];
   const waitingCard = (kind) => (card) => ({ id: card.id, title: String(card.title || card.id), kind, at: card.date || card.created_date || card.createdAt || card.updated_date || '' });
-  waitingNow = [...toTriage.map(waitingCard('task')), ...openDecisions.map(waitingCard('decision')), ...userActions.map(waitingCard('step'))];
+  waitingNow = [...toTriage.map(waitingCard('task')), ...askingDecisions.map(waitingCard('decision')), ...userActions.map(waitingCard('step'))];
   if (notifyAllowed !== (s.notifications !== false)) { notifyAllowed = s.notifications !== false; renderBrowserSettings(); }
 
   // Manual steps: compact rows (title + one-line detail; click for the full text), grouped by a shared «Prefix:».
@@ -3293,8 +3309,9 @@ const renderState = (s) => {
     <span class="dot" style="background:var(--amber)"></span>
     <div class="grow"><div class="title">${ownText(shortTitle || u.title)}</div>
       <div class="sub"${lineDir(u.detail || '')}>${u.detail ? `${bdi(esc(u.detail))} · ` : ''}${agoI(u.createdAt)}${stepTags(u)}${reqStatus(u.id)}</div>
-      ${u.command ? `<div class="cmd"><code title="${esc(u.command)}">${esc(shownCommand(u.command))}</code><button type="button" class="act copy" data-cmd="${esc(u.command)}">${tx('btn.copy')}</button></div>` : ''}</div>
-    <div class="acts">${actButton(tx('btn.done'), 'user_done', u.id, null, 'ok')}${u.delegatable === false ? '' : actButton(tx('btn.delegate'), 'delegate_step', u.id)}${actButton(tx('btn.skip'), 'skip_step', u.id, null, 'no')}${actButton(tx('btn.defer'), 'defer_user_action', u.id)}</div>
+      ${u.command ? `<div class="cmd"><code title="${esc(u.command)}">${esc(shownCommand(u.command))}</code><button type="button" class="act copy" data-cmd="${esc(u.command)}">${tx('btn.copy')}</button></div>` : ''}
+      ${phraseBox(u)}</div>
+    <div class="acts">${actButton(tx('btn.done'), 'user_done', u.id, null, 'ok')}${u.delegatable === false ? '' : delegateButton(u)}${actButton(tx('btn.skip'), 'skip_step', u.id, null, 'no')}${actButton(tx('btn.defer'), 'defer_user_action', u.id)}</div>
   </div>`;
   const laterStepRow = (u) => `<div class="row step" data-item="${esc(u.id)}" tabindex="0" data-key="${esc('inbox:user:' + u.id)}">
     <span class="dot" style="background:var(--amber)"></span>
@@ -3353,7 +3370,7 @@ const renderState = (s) => {
   for (const [zone, draw] of [['machine', () => renderMachine(s.machine)], ['feed', () => renderFeed(s.feed || [])], ['now', () => renderNow(s)]]) {
     try { draw(); } catch (error) { console.error(`monitor: drawing "${zone}" failed`, error); }
   }
-  renderLayout(s, { decisions: toTriage.length + openDecisions.length + questions.length, steps: steps.length });
+  renderLayout(s, { decisions: toTriage.length + askingDecisions.length + questions.length, steps: steps.length });
 
   // Full text on hover wherever the two-line clamp cuts a secondary line (titles wrap and are never cut).
   document.querySelectorAll('.sub').forEach((el) => { if (!el.closest('#waitbox, #all-tasks, #tests')) el.title = el.textContent.trim(); });
@@ -5107,6 +5124,7 @@ const schedHold = (hold) => {
     case 'owner': return tx('sched.hold.owner');
     case 'deferred': return tx('sched.hold.deferred');
     case 'answered': return tx('sched.hold.answered');
+    case 'coordinator': return tx('sched.hold.coordinator');
     case 'credit': return tx('sched.hold.credit');
     default: return tx('sched.hold.noGatePassed');
   }
