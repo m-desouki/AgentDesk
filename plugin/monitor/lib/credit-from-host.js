@@ -33,7 +33,7 @@ const RUN = {
   id: isRunId, task: isTask, title: text(500), model: word, reserveUsd: number, phase: word, at: time, answers: number, outcome: word, error: word,
   spentUsd: orNull(number), basis: word, changed: listOf(text(1000), 5000), message: text(20000, false), endedAt: time, files: number, review: word,
   step: word, stepModel: word, round: number, verdict: word, why: word, reviewedBy: word, findings: (value) => number(value) || listOf(finding, 50)(value),
-  answeredBy: listOf(word, 4), notReviewed: word, isFixUnreviewed: bool, status: number, reason: text(4000, false), waits, isStopping: bool,
+  answeredBy: listOf(word, 4), endedBy: word, notReviewed: word, isFixUnreviewed: bool, status: number, reason: text(4000, false), waits, isStopping: bool,
   isCommitted: bool, hasCommits: bool, tip: commit, base: commit, kind: word, of: isRunId,
 };
 const pick = (value, shapes) => Object.fromEntries(Object.entries(shapes).filter(([name, isGood]) => Object.hasOwn(value, name) && isGood(value[name])).map(([name]) => [name, value[name]]));

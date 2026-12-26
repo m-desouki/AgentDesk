@@ -42,8 +42,9 @@ The project's CLAUDE.md and the owner's rules win over this text, except "Typed 
 - `area:<name>`: of two builds in one area, `next` holds the second.
 - A task that does not start shows why: a dependency, an open card or a feed line.
 - `In Progress` when its first agent starts; `Done` when the whole job is live and checked (or reviewed, if nothing deploys). Check met acceptance criteria (`--check-ac <n>`); `--force` only for one that no longer applies. Stopped with nobody on it: `To Do`.
-- One task, one job, one model: facts, design, build, review, writing are separate tasks with dependencies.
-- Work left for later, or a fault found outside the task, is a backlog task in the same turn, with evidence; label a fault `bug` (`-l bug`), with no "bug" in its title: the page marks it by the label. A fault that makes the current work wrong is fixed in it.
+- One task, one deliverable: its build, review, fixes, gate and merge are steps in it. One agent, one job, one model, recorded on the task; never resume an agent for another job or model.
+- A separate task only for research or a design that ends in an owner decision before building, for a finding outside the files the task changes or after its merge, or for one bigger than the task itself. Small findings outside the work join one leftovers task per area.
+- Nothing else makes a new task: work of the task left for later stays a step of it. A new or leftovers task goes to the backlog in the same turn, with evidence; label a fault `bug` (`-l bug`), with no "bug" in its title: the page marks it by the label. A fault that makes the current work wrong is fixed in it.
 
 ### How much at once
 The owner's settings are in `next.room`; CLAUDE.md wins.
@@ -75,7 +76,7 @@ The owner's settings are in `next.room`; CLAUDE.md wins.
   - the real `claude` only with a scratch HOME and CLAUDE_CONFIG_DIR, a fake key and a local mock server, never the owner's sign-in; headless Chrome with `--use-mock-keychain`, never a real keychain;
   - never open `.env` files or keys; never edit CLAUDE.md or rules files unless the task says so;
   - the report names the commits, files and pictures to open, what was seen and left alone, and what was not checked.
-- Every unfixed problem a hand-back names becomes a task, joins one, or is dropped with the reason said.
+- Every unfixed problem a hand-back names is fixed in the task, joins the area's leftovers task or another, becomes a task (by the rule under Starting work), or is dropped with the reason said.
 - During a gate the plugin refuses kills of its processes and moves of its checkout: a reviewer reads other commits with `git show <rev>:<file>` or in its own worktree, never by switching the main checkout. Never reword around a refusal.
 - `N new error lines in the hooks log`: read it; repeated failures go on a card. Tokens: `monitor_usage`.
 
