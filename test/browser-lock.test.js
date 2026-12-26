@@ -5,26 +5,29 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
-const { git, makeProject, startScript, runScript, readJson, waitFor, tmpDir } = require('./helpers');
+const { git, makeProject, startScript, runScript, readJson, waitFor, tmpDir, FLAG_GATE, endsWithTest } = require('./helpers');
 const gateLock = require('../plugin/monitor/lib/gate-lock');
 
 const GATE_ENV = { VERIFY_NO_PREFLIGHT: '1', VERIFY_NO_CAFFEINATE: '1', VERIFY_LOCK_WAIT_S: '30', VERIFY_NO_CACHE: '1' };
 // Each gate ends when `.monitor/go` appears in its own checkout. The plan prints .monitor/plan.json (or fails on .monitor/plan-fail).
-const FLAG_GATE = "const fs = require('fs'); const t = setInterval(() => { if (fs.existsSync('.monitor/go')) { clearInterval(t); process.exit(0); } }, 30);\n";
 const PLAN = "const fs = require('fs'); if (fs.existsSync('.monitor/plan-fail')) process.exit(3); let files = []; try { files = JSON.parse(fs.readFileSync('.monitor/plan.json', 'utf8')); } catch {} console.log('a banner line'); console.log(JSON.stringify({ browserFiles: files }));\n";
 
-const browserProject = () => makeProject({
-  withGit: true,
-  config: { gate: { lanes: { full: { command: 'node wait-for-flag.js' }, fast: { command: 'node wait-for-flag.js', planCommand: 'node plan.js' } } } },
-  files: { 'wait-for-flag.js': FLAG_GATE, 'plan.js': PLAN },
-});
+const browserProject = () => {
+  const project = makeProject({
+    withGit: true,
+    config: { gate: { lanes: { full: { command: 'node wait-for-flag.js' }, fast: { command: 'node wait-for-flag.js', planCommand: 'node plan.js' } } } },
+    files: { 'wait-for-flag.js': FLAG_GATE, 'plan.js': PLAN },
+  });
+  endsWithTest(project.root);
+  return project;
+};
 const worktree = (project, name, { plan, planFails = false } = {}) => {
   const dir = path.join(project.root, '..', `${path.basename(project.root)}-${name}`);
   git(project.root, 'worktree', 'add', '-q', dir, '-b', name);
   fs.mkdirSync(path.join(dir, '.monitor'), { recursive: true });
   if (plan) fs.writeFileSync(path.join(dir, '.monitor', 'plan.json'), JSON.stringify(plan));
   if (planFails) fs.writeFileSync(path.join(dir, '.monitor', 'plan-fail'), '');
-  return dir;
+  return endsWithTest(dir);
 };
 const go = (dir) => { fs.mkdirSync(path.join(dir, '.monitor'), { recursive: true }); fs.writeFileSync(path.join(dir, '.monitor', 'go'), ''); };
 const checksOf = (project) => readJson(path.join(project.stateDir, 'checks.json'));
