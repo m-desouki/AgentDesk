@@ -1,7 +1,7 @@
 // Work on Console credit: whether it is on, the limit for each key, and what was spent. One file per project, outside the project like the
 // gear's settings (lib/work-settings.js): <home>/credit/<sha256 of the project's real path>.json
 //   { project, enabled, capUsd, source, ofTen, atOnce, stopped, failures, empties, tried: ["TASK-7"], runs: [{ id, task, model, at, pid, reserveUsd, spentUsd, basis, outcome,
-//       endedAt, files, base, tip, fate, kind, round, of, verdict, why, answeredBy, status, key }], months: { "2026-12": 1.84 },
+//       endedAt, files, base, tip, fate, kind, round, of, verdict, why, answeredBy, status, key, isUnanswered }], months: { "2026-12": 1.84 },
 //     older,                  the months before the newest KEPT_MONTHS, as one sum. The sums by month only keep the file small: no limit looks at a month
 //     costs: { runs, usd },   the runs of every month whose cost claude reported
 //     keys: { "<tag>": { usd, since, last } },   the runs of each key that are no longer in the list, as one sum a key: since and last are
@@ -38,10 +38,12 @@
 //                            and tagged with it, and refused with 'key' where keyNow() says another. Left out, keyNow() is used. A review or a fix (of: the id of the build) is taken only right after
 //                            the run it follows, for the same task, at most MAX_FIXES fixes, at most MAX_WAITS tries again after the service cut a run off, and while what the task has cost (the record's sum
 //                            or taskUsd, the higher) and this run's capUsd fit under ceilingUsd
-//   settle(root, id, { spentUsd, basis, outcome, isEmpty, files, verdict, why, answeredBy, more, isRed }, env)  puts what it did cost in the place of the reservation. Two failures in a
+//   settle(root, id, { spentUsd, basis, outcome, isEmpty, files, verdict, why, answeredBy, more, isRed, isUnanswered, isBeside }, env)  puts what it did cost in the place of the reservation. Two failures in a
 //                            row, three runs in a row that changed nothing (isEmpty), or one end that the next run would only repeat
 //                            (STOPS_AT_ONCE), set `stopped`. Returns that reason when it is new. more: another run on the task is to follow, so a
 //                            good end does not start the count of failures again yet. isRed: the last review still asks for changes, a failure.
+//                            isUnanswered: the key was refused before any answer, so the task may come again. isBeside: ended because the key of
+//                            another run was refused: no failure of its own, and it stops nothing more.
 //                            A review that came to no answer (its cap, the time, an error, one that cannot be read) leaves that count as it was. It ends
 //                            its task, and every task runs once, so such reviews spend no more than the limit either
 //                            A run that the service cut off (WAITS) is no failure and leaves every count as it was. isFreed: it did nothing, so
@@ -147,6 +149,7 @@ const isKnown = {
   base: (value) => typeof value === 'string' && COMMIT.test(value),
   tip: (value) => typeof value === 'string' && COMMIT.test(value),
   fate: (value) => FATES.includes(value),
+  isUnanswered: (value) => value === true, // the key was refused and no answer of the model came
   endedBy: (value) => STOPS_AT_ONCE.includes(value),
   kind: (value) => KINDS.includes(value),
   round: (value) => Number.isInteger(value) && value >= 0 && value <= MAX_FIXES,
@@ -312,7 +315,7 @@ const reserve = (root, { id, task, model, reserveUsd, agreedUsd, key: agreedKey,
   });
 };
 
-const settle = (root, id, { spentUsd, basis, outcome, isEmpty = false, files = null, verdict = '', why = '', answeredBy = [], status = null, more = false, isRed = false, isFreed = false }, env = process.env, now = Date.now()) => {
+const settle = (root, id, { spentUsd, basis, outcome, isEmpty = false, files = null, verdict = '', why = '', answeredBy = [], status = null, more = false, isRed = false, isFreed = false, isUnanswered = false, isBeside = false }, env = process.env, now = Date.now()) => {
   if (!isAmount(spentUsd)) throw new TypeError('a run needs what it cost');
   let isNew = '';
   change(root, env, now, (record) => {
@@ -322,14 +325,15 @@ const settle = (root, id, { spentUsd, basis, outcome, isEmpty = false, files = n
     const kind = kindOf(ended);
     // a review that did not come to an answer says nothing of the work
     const isUnfinishedReview = kind === 'review' && (outcome !== 'done' || why === 'unreadable');
-    const saysNothing = SAYS_NOTHING.includes(outcome) || isUnfinishedReview;
+    const saysNothing = SAYS_NOTHING.includes(outcome) || isUnfinishedReview || isBeside;
     const isFailure = isRed || (outcome !== 'done' && !saysNothing);
     const failures = isFailure ? record.failures + 1 : outcome === 'done' && !more && !saysNothing ? 0 : record.failures;
     const isBuild = kind === 'build';
     const empties = outcome === 'done' && isEmpty ? record.empties + 1 : saysNothing || !isBuild ? record.empties : 0;
-    const reason = STOPS_AT_ONCE.includes(outcome) ? outcome : failures >= MAX_FAILURES ? 'failures' : empties >= MAX_EMPTIES ? 'empty' : '';
+    // a run beside the refused one stops nothing more: the owner may have said yes again, with another key, while it ended
+    const reason = !isBeside && STOPS_AT_ONCE.includes(outcome) ? outcome : failures >= MAX_FAILURES ? 'failures' : empties >= MAX_EMPTIES ? 'empty' : '';
     if (reason && !record.stopped) isNew = reason;
-    return { ...record, failures, empties, stopped: record.stopped || reason, tried: isFreed && WAITS.includes(outcome) ? record.tried.filter((one) => one !== task) : record.tried, costs: addCosts([{ basis, spentUsd: cents(spentUsd), kind, outcome }], record.costs), runs: record.runs.map((run) => (run.id === id ? { ...run, spentUsd: cents(spentUsd), basis, outcome, endedAt: new Date(now).toISOString(), ...(files === null ? {} : { files }), ...(verdict && { verdict }), ...(why && { why }), ...(answeredBy.length && { answeredBy }), ...(status !== null && { status }) } : run)) };
+    return { ...record, failures, empties, stopped: record.stopped || reason, tried: isFreed && WAITS.includes(outcome) ? record.tried.filter((one) => one !== task) : record.tried, costs: addCosts([{ basis, spentUsd: cents(spentUsd), kind, outcome }], record.costs), runs: record.runs.map((run) => (run.id === id ? { ...run, spentUsd: cents(spentUsd), basis, outcome, endedAt: new Date(now).toISOString(), ...(files === null ? {} : { files }), ...(verdict && { verdict }), ...(why && { why }), ...(answeredBy.length && { answeredBy }), ...(status !== null && { status }), ...(isUnanswered && { isUnanswered }) } : run)) };
   });
   return isNew;
 };
