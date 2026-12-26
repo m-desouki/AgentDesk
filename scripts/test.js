@@ -1,6 +1,7 @@
 // Runs the test suite: `npm test`, on every system. cmd.exe knows no `NAME=value command`, and Node 20 does not expand `*.test.js`
-// itself, so both are done here. Arguments that end in .test.js are the files to run, and then no other file runs: node scripts/test.js test/cli.test.js.
-// The others go to `node --test` as options: npm test -- --test-name-pattern "a name".
+// itself, so both are done here. Arguments that are no option and no option's value are the files to run, and then no other file
+// runs: node scripts/test.js test/cli.test.js. One that is not there stops the run. Options go to `node --test`:
+// npm test -- --test-name-pattern "a name".
 // One heavy run at a time on this computer: a second one, or one beside a full gate of any project, waits (scripts/test-lock.js).
 // `node --test <files>` takes no lock.
 // The run has its own time limit, counted from the start of the tests, not from the wait before them: AGENTDESK_TEST_TIMEOUT_S
@@ -20,10 +21,17 @@ const selectTests = (files, windowsSkips, platform) => {
   return { run: files.filter((file) => !isSkipped(file)), skipped: files.filter(isSkipped) };
 };
 
-// paths as `node --test` takes them, from the repository's root
+// the options of node whose value may be the next argument; any other option takes its value as --name=value
+const OPTIONS_WITH_VALUE = new Set(['--test-name-pattern', '--test-skip-pattern', '--test-reporter', '--test-reporter-destination',
+  '--test-concurrency', '--test-timeout', '--test-shard', '--test-coverage-include', '--test-coverage-exclude', '--test-coverage-lines',
+  '--test-coverage-branches', '--test-coverage-functions', '--test-global-setup', '--test-isolation', '--require', '-r', '--import',
+  '--loader', '--conditions', '-C', '--env-file']);
+
 const splitArguments = (args) => {
-  const isTestFile = (arg) => !arg.startsWith('-') && /\.test\.[cm]?js$/.test(arg);
-  return { named: args.filter(isTestFile), options: args.filter((arg) => !isTestFile(arg)) };
+  const named = [];
+  const options = [];
+  args.forEach((arg, index) => (arg.startsWith('-') || OPTIONS_WITH_VALUE.has(args[index - 1]) ? options : named).push(arg));
+  return { named, options };
 };
 
 const timeLimitSeconds = (env) => {
@@ -42,6 +50,13 @@ const suiteFiles = () => {
 
 const main = () => {
   const { named, options } = splitArguments(process.argv.slice(2));
+  // `node --test` drops a file that is not there when another one is, and exits 0
+  const missing = named.filter((file) => !fs.statSync(path.resolve(ROOT, file), { throwIfNoEntry: false })?.isFile());
+  if (missing.length) {
+    console.error(`no such test file: ${missing.join(', ')} (paths are from ${ROOT}; a value of an option not known here is written --name=value). Nothing was run.`);
+    process.exitCode = 1;
+    return;
+  }
   const run = named.length ? named : suiteFiles();
   // with no file named, `node --test` would look for tests by itself and run the skipped ones too
   if (!run.length) { console.error('no test files to run'); process.exitCode = 1; return; }
