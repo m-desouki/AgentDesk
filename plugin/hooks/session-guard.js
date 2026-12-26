@@ -14,6 +14,13 @@
 //                     Work on the owner's Console credit that stopped by itself, with the reason: each stop once a session (lib/credit-stop.js).
 //                     It also writes the time of the owner's message, never the text (lib/finished-since.js), and when this turn started.
 //                     A prompt that Claude Code sends itself, with the result of a background task, closes that job's row.
+//                     Before all of it, in the coordinator session only, its role lines (lib/coordinator-role.js), and when the
+//                     prompt brings a background agent's result, a reminder to look at it before the owner gets it (off with
+//                     "coordinatorReminders": false; a foreground agent's comes from hooks/record-agent.js).
+//   PreCompact        prints the same role lines as instructions to the summary, so that the session after a compaction keeps them.
+//   PreToolUse        of Edit, Write or NotebookEdit by the coordinator session (through on-edit.sh): refused, except in the session's
+//                     Claude memory folder and the plan files; the work goes to an agent with a TASK id. Off with "editGuard": false.
+//                     The coordinator session: a started monitor, the project's own checkout, no agent_id (lib/coordinator-role.js).
 //   Notification      Claude Code went on by itself after the plan's limit was reset: the limit is over (lib/plan-limit.js; Stop says it too)
 //   Stop              blocks the end of the turn, once per thing, when
 //                       - a click is still pending (each request id blocks once, ever); a click younger than
@@ -22,11 +29,13 @@
 //                       - no button watcher is alive while the monitor server runs (at most once per 30 minutes a session; not in a
 //                         turn that is only /agentdesk:status or /agentdesk:stop: the first only reads, the second turns it off);
 //                       - the last message asks the owner a question (a line ending in ? or the Arabic question mark, or an
-//                         AskUserQuestion call) and no decision / user-action card was created in this turn, and no card
+//                         AskUserQuestion call, or an ask in the host app's wrap-up box, mcp__ccd_turn__wrap_up "ask") and no card
 //                         covers it (each question once; lib/question-cards.js cardCovers: same title, a quoted phrase in a
 //                         card, the card's id, or "card" said next to it while an open card is under 12 hours old, 0.2.36).
-//                         A question inside «…», "…", “…" or `…` does not count. A question asked through the host app's wrap-up tool
-//                         (mcp__ccd_turn__wrap_up "ask") is the app's own question box and does not count (0.2.1).
+//                         A card made in this turn covers it only when it is the turn's one new card and the message leaves one
+//                         thing with the owner: a card about another matter does not silence a question.
+//                         A question inside «…», "…", “…" or `…` does not count. (From 0.2.1 the wrap-up box did not count; the skill
+//                         forbids it, and now the check agrees.)
 //                     - the last message tells the owner to do a step by hand (a line starting with an imperative verb such as
 //                       open / click / run / review / type or its Arabic equivalents, or a shell code block; lib/owner-steps.js) and
 //                       no card was made in this turn or covers it (each step once). A message with the no-step marker, or
@@ -41,6 +50,7 @@
 //                     One started by a subagent is noted in that agent's trail too, whatever it is (lib/agent-beat.js).
 //   PostToolUse(AskUserQuestion, wrap_up) the question asked, kept until the end of the turn for the check above (lib/asked-question.js).
 //   SessionEnd        drops such a question, and marks the agents that were still at work as ended (lib/ended-agents.js).
+//   PostToolUseFailure(Bash) what the failed command wrote is counted on the role line (lib/role-line.js), nothing more.
 //   PostToolUse(Bash) a `git stash` by the main session in a repository with more than one worktree: a reminder that they share it, once a
 //                     session (lib/shared-stash.js).
 //                     "coordinatorReminders": false turns off this one, the task statuses and the hooks.log line.
@@ -67,7 +77,7 @@ const { isBeingWritten } = require('../monitor/lib/requests');
 const { verdictLine } = require('../monitor/lib/watch-verdict');
 const { askIssued } = require('../monitor/lib/issued-check');
 const { watcherStatus, watcherMissing, lastSeenAt } = require('../monitor/lib/watcher-heartbeat');
-const { sameQuestion, cardCovers, askCovered, cardMadeSince } = require('../monitor/lib/question-cards');
+const { sameQuestion, cardCovers, askCovered, cardsMadeSince } = require('../monitor/lib/question-cards');
 const { recordJob, settleJobs, noteGoneJobs, taskIdOf, workingJobs } = require('../monitor/lib/background-jobs');
 const { taskNotifications } = require('../monitor/lib/task-notes');
 const { addBeat, has, runningTasks } = require('../monitor/lib/agent-beat');
@@ -87,6 +97,8 @@ const { stashSharers, stashText } = require('../monitor/lib/shared-stash');
 const { noteResumed, noteTurnEnd } = require('../monitor/lib/plan-limit');
 const { noteOwnerMessage } = require('../monitor/lib/finished-since');
 const { olderPluginNote } = require('../monitor/lib/server-version');
+const { roleText, compactInstructions, editRefusalOf, isCoordinatorSession, HANDBACK_REMINDER } = require('../monitor/lib/coordinator-role');
+const { noteSession, noteOwnWork } = require('../monitor/lib/role-line');
 
 const SERVER_CHECK_MS = 250;
 const MAX_LISTED = 10;
@@ -193,32 +205,32 @@ const questionLineOf = (text) => {
 
 // What the current turn shows: the question asked (if any) and the other asks. Whether a card was made is read from the cards
 // themselves (lib/question-cards.js), not from the tool calls: a call can fail, or be about something else (0.2.51).
-// A wrap-up ask is the host app's question box (the owner answers it there): neither it nor the same question repeated in the
-// closing text counts.
+// A wrap-up ask is the host app's question box: a question to the owner like any other, so it needs a card too (rule 7 of the skill).
+// The same question repeated in the closing text is one question, not two.
 const turnFacts = (event, { asked = '', wrapUps = [] }) => {
   const lastText = typeof event.last_assistant_message === 'string' ? event.last_assistant_message : '';
-  const textQuestion = questionLineOf(lastText);
-  const fromText = textQuestion && !wrapUps.some((ask) => sameQuestion(ask, textQuestion)) ? textQuestion : '';
-  const question = fromText || (asked ? `AskUserQuestion: ${asked.slice(0, 120)}` : '');
-  const asks = ownerAsksOf(lastText).filter((ask) => !wrapUps.some((wrapUp) => sameQuestion(wrapUp, ask.text)));
-  return { question, questionText: fromText || asked, asks, lastText };
+  const fromText = questionLineOf(lastText);
+  const wrapUp = wrapUps.length ? String(wrapUps[wrapUps.length - 1]) : '';
+  const question = fromText || (asked ? `AskUserQuestion: ${asked.slice(0, 120)}` : '') || (wrapUp ? `wrap-up ask: ${wrapUp.slice(0, 120)}` : '');
+  const asks = ownerAsksOf(lastText).filter((ask) => fromText || asked || !sameQuestion(wrapUp, ask.text));
+  return { question, questionText: fromText || asked || wrapUp, asks, lastText };
 };
 // AskUserQuestion: { questions: [{ question }] } (or an older { question })
 const askedText = (input) => String(input.question || (Array.isArray(input.questions) && input.questions[0] && input.questions[0].question) || input.ask || '');
 
-const questionText = (question) => `Your message asks the owner a question ("${quotable(question)}") but no decision or user-action card was made in this turn. The owner follows the monitor, not the chat: create the card now (monitor_decision_create for a choice, monitor_user_action_open for a step or a typed answer), then end the turn with one line that names the card, without repeating the question or its options. If the question is not for the owner, or an open card already asks it, just end the turn, with nothing added to the message.`;
+const questionText = (question) => `Your message asks the owner a question ("${quotable(question)}") but no decision or user-action card was made in this turn. The owner follows the monitor, not the chat: create the card now (monitor_decision_create for a choice, monitor_user_action_open for a step or a typed answer), then end the turn with one line that names the card, without repeating the question or its options. If an open card already asks it, name that card in one line. If it is not a question to the owner, end the turn.`;
 
 const stepText = (step) => `Your message asks the owner to do a step by hand (${quotable(step)}) but no user-action card was made in this turn. The owner follows the monitor, not the chat: open one with monitor_user_action_open, then end the turn. If it is not a step for the owner, just end the turn, with nothing added to the message.`;
 
 const LIST_MARK = /^\s*(?:[-*+•]|\p{Nd}+[.)])\s+/u; // the reminder puts its own
-const asksText = (asks) => `Your message leaves something with the owner that no card shows:\n${asks.map((ask) => `- ${quotable(ask.text.replace(LIST_MARK, ''))}`).join('\n')}\nThe owner follows the monitor, not the chat. For each one: open a card (monitor_decision_create for a choice, also when it is optional; monitor_user_action_open for a step, with the exact phrase in it when words must be typed), or name the open card that already covers it. Then end the turn with one line that names the card. If it is not for the owner, just end the turn, with nothing added to the message.`;
+const asksText = (asks) => `Your message leaves something with the owner that no card shows:\n${asks.map((ask) => `- ${quotable(ask.text.replace(LIST_MARK, ''))}`).join('\n')}\nThe owner follows the monitor, not the chat. For each one: open a card (monitor_decision_create for a choice, also when it is optional; monitor_user_action_open for a step, with the exact words in its phrase field when words must be typed), or name the open card that already covers it. Then end the turn with one line that names the card. If it is not for the owner, just end the turn, with nothing added to the message.`;
 
 const laterText = (line) => `Your message leaves work for later ("${quotable(line)}") but names no task. What stays only in the chat is forgotten: record it now (backlog task create, or backlog draft create for an idea), or find the task that already holds it, then end the turn and name its id. If nothing is left to do, just end the turn, with nothing added to the message.`;
 
 // Said once under whatever blocked: the owner has already read the answer.
 const NO_REPEAT = 'Do not repeat your whole answer after this: one line is enough.';
 
-const dispatchText = (file) => `You edited a project file yourself (${shownPath(file)}). In a project with an AgentDesk monitor the main session coordinates: give code, tests, docs, investigations, mockups, evaluations, comparisons and small pictures to a subagent whose description starts with TASK-n. Only subagents are recorded, so while you do the work the monitor looks idle. Nothing is blocked; if the owner or the project's CLAUDE.md wants this done here, go on.`;
+const dispatchText = (file) => `You edited a project file yourself (${shownPath(file)}). In a project with an AgentDesk monitor the main session coordinates: give code, tests, docs, investigations, mockups, evaluations, comparisons and small pictures to a subagent whose description starts with TASK-n. Only subagents are recorded, so while you do the work the monitor looks idle. Nothing was blocked here (the edit border is off, or this session is not the coordinator); if the owner wants this done here, go on.`;
 
 // ---- loop guard: what was already said -----------------------------------------------------------------------------------
 const nudgesFile = (config) => path.join(config.stateDir, 'hook-nudges.json');
@@ -372,6 +384,9 @@ const settleGoneJobs = (config, event) => {
   }
 };
 
+// A prompt that brings a background agent's result: a <task-notification> block with the agent's report in <result> (a shell job's has none).
+const agentResultIn = (prompt) => taskNotifications(prompt).size > 0 && String(prompt || '').includes('<result>');
+
 const onUserPromptSubmit = async (config, event) => {
   const sessionId = event.session_id || 'session';
   const command = String(event.prompt || '').trim().split(/\s/)[0];
@@ -381,8 +396,9 @@ const onUserPromptSubmit = async (config, event) => {
   try { updateTurn(config, sessionId, { at: new Date().toISOString(), ...(NO_WATCHER_NEEDED.test(command) ? { quiet: true } : {}) }); } catch (error) { logFailure(config, 'UserPromptSubmit', error); }
   // Its own failure must not take the reminders below with it.
   try { noteOwnerMessage(config, event.prompt); } catch (error) { logFailure(config, 'UserPromptSubmit', error); }
+  roleNote(config, 'UserPromptSubmit', () => noteSession(config, event));
+  const parts = isCoordinatorSession(config, event) ? [roleText()] : [];
   if (!guardOn(config)) return;
-  const parts = [];
   const pending = pendingRequests(config);
   if (pending.length) parts.push(pendingText(await describePending(config, pending), pending.length));
   const watcher = watcherStatus(config.stateDir);
@@ -394,6 +410,7 @@ const onUserPromptSubmit = async (config, event) => {
   // Its own failure must not take the reminders with it.
   try { const changes = await creditChangesNote(config, sessionId, watcher); if (changes) parts.push(changes); } catch (error) { logFailure(config, 'UserPromptSubmit', error); }
   if (config.coordinatorReminders.enabled) {
+    if (isCoordinatorSession(config, event) && agentResultIn(event.prompt)) parts.push(HANDBACK_REMINDER);
     const hookErrors = newHookErrors(config, event.session_id || 'session', { nudgesFile: nudgesFile(config) });
     if (hookErrors.count) parts.push(hookErrorsText(config, hookErrors));
     // Its own failure must not take the reminders above with it.
@@ -419,9 +436,14 @@ const onStop = async (config, event) => {
   // a card made in an earlier turn, or closed in this one, covers the line too (0.2.36)
   const dirs = { backlogDir: config.backlogDir, stateDir: config.stateDir };
   const about = { message: lastText, sinceMs: Date.parse(turn.at || '') || 0 };
-  const covers = (line) => cardMadeSince(dirs, about.sinceMs) || cardCovers(dirs, line, about);
+  // A card made in this turn covers a line only when it is the one new card and the message leaves one thing with the owner;
+  // otherwise the card must cover the line itself: a card about Y does not silence a question about X.
+  const rawStep = config.ownerSteps.enabled ? ownerStepLineOf(lastText, config.ownerSteps) : '';
+  const things = [question, rawStep, ...(config.ownerSteps.enabled ? asks.map((ask) => ask.text) : [])].filter(Boolean);
+  const lone = new Set(things).size === 1 && cardsMadeSince(dirs, about.sinceMs) === 1;
+  const covers = (line) => lone || cardCovers(dirs, line, about);
   const unanswered = question && !covers(asked || question);
-  const stepLine = !config.ownerSteps.enabled || unanswered ? '' : ownerStepLineOf(lastText, config.ownerSteps);
+  const stepLine = unanswered ? '' : rawStep;
   const step = stepLine && !covers(stepLine) ? stepLine : '';
   const wanted = { requests: pending.map((row) => row.id), watcher: watcherWanted, question: unanswered ? question : '', step, asks: [], later: '' };
   if (config.ownerSteps.enabled) wanted.later = unrecordedWorkOf(lastText);
@@ -456,6 +478,7 @@ const stashReminder = (config, event) => {
 };
 
 const onPostToolUse = (config, event) => {
+  if (event.tool_name === 'Bash') roleNote(config, 'PostToolUse', () => noteOwnWork(config, event));
   if (EDIT_TOOLS.includes(event.tool_name)) { onEdit(config, event); return; }
   if (ASK_TOOL.test(event.tool_name) || WRAP_UP_TOOL.test(event.tool_name)) { if (!event.agent_id && guardOn(config)) keepAsked(config, event); return; }
   if (event.tool_name !== 'Bash' && event.tool_name !== 'Monitor') return;
@@ -477,7 +500,23 @@ const onSessionEnd = (config, event) => {
 // Claude Code went on by itself after the plan's limit was reset (lib/plan-limit.js).
 const onNotification = (config, event) => { if (event.notification_type === 'quota_auto_resume_fired') noteResumed(config); };
 
-const HANDLERS = { Notification: onNotification, UserPromptSubmit: onUserPromptSubmit, Stop: onStop, PostToolUse: onPostToolUse, SessionEnd: onSessionEnd };
+// The role line's counts (lib/role-line.js). Its own failure never costs the rest of the hook.
+const roleNote = (config, eventName, note) => { try { note(); } catch (error) { logFailure(config, eventName, error); } };
+
+// The main session's own edits: refused, with the reason (lib/coordinator-role.js).
+const onPreToolUse = (config, event) => {
+  const refusal = editRefusalOf(config, event);
+  if (refusal) say({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: refusal } });
+  roleNote(config, 'PreToolUse', () => noteOwnWork(config, event, { refused: Boolean(refusal) }));
+};
+
+// What PreCompact prints is added to the instructions of the summary.
+const onPreCompact = (config, event) => { if (isCoordinatorSession(config, event)) process.stdout.write(compactInstructions()); };
+
+// A command that failed may have written before it did: counted on the role line, and nothing else.
+const onPostToolUseFailure = (config, event) => { if (event.tool_name === 'Bash') roleNote(config, 'PostToolUseFailure', () => noteOwnWork(config, event)); };
+
+const HANDLERS = { PostToolUseFailure: onPostToolUseFailure, PreToolUse: onPreToolUse, PreCompact: onPreCompact, Notification: onNotification, UserPromptSubmit: onUserPromptSubmit, Stop: onStop, PostToolUse: onPostToolUse, SessionEnd: onSessionEnd };
 
 // A refused state file is written once per run, however many steps met it.
 const logFailure = (config, eventName, error) => (isRefused(error) ? sayRefused(error) : writeFailure(config, eventName, error));

@@ -954,7 +954,9 @@ test('nothing in the plugin reads a transcript', () => {
   assert.deepEqual(using(/transcript_?path/i), []);
   assert.deepEqual(using(/\.meta\.json|agent_transcript|outputFile|backgroundOutputPath/), []);
   // the folder of all sessions
-  assert.deepEqual(using(/defaultProjectsDir|encodeProjectPath|['"`]projects['"`]|CLAUDE_CONFIG_DIR/), ['monitor/lib/credit-run.js', 'monitor/lib/find-claude.js'], 'they only give their own claude an empty folder of that name');
+  // credit-run and find-claude only give their own claude an empty folder of that name; coordinator-role only compares the path of a file
+  // the main session is about to edit with its memory folder there, and opens nothing in it
+  assert.deepEqual(using(/defaultProjectsDir|encodeProjectPath|['"`]projects['"`]|CLAUDE_CONFIG_DIR/), ['monitor/lib/coordinator-role.js', 'monitor/lib/credit-run.js', 'monitor/lib/find-claude.js'], 'only these name the folder of all sessions');
 });
 
 test('a session with every kind of event opens no transcript: the folder it names is a trap', () => {

@@ -71,9 +71,9 @@ const pluralSets = (value, name) => {
 // Gaps known today: these sets have no `zero` form, so a count of 0 takes `other`. Take a key off when its text is written.
 const NO_ZERO_YET = {
   ar: [
-    'more', 'notify.waitingMany', 'gear.parallelSub', 'credit.leftTasks', 'credit.held', 'credit.tooDear',
-    'alert.toDeploy', 'stale.sec', 'stale.min', 'stale.hour', 'verdict.alerts',
-    'remaining.count', 'remaining.waiting', 'remaining.cards', 'remaining.decisions', 'remaining.questions',
+    'more', 'notify.waitingMany', 'gear.parallelSub', 'gear.limit', 'credit.leftTasks', 'credit.held', 'credit.tooDear',
+    'credit.results', 'credit.barTasks', 'stale.sec', 'stale.min', 'stale.hour', 'verdict.alerts', 'ops.creditWorking',
+    'ops.creditLimit', 'remaining.count', 'remaining.waiting', 'remaining.cards', 'remaining.decisions', 'remaining.questions',
     'remaining.actions', 'remaining.approvals', 'remaining.waitingTip', 'ago.min', 'ago.hour', 'ago.day', 'ago.c.day', 'steps.count',
     'worker.changed', 'where.agents', 'net.minutes', 'net.hours', 'pipe.waitingIds', 'fails.count', 'usual.runs', 'usual.runsTip',
     'server.janitor.removed', 'sched.dependents', 'sched.ui.idleN', 'sched.ui.cores',
@@ -222,12 +222,10 @@ test('Arabic plurals say the number once and agree with it', () => {
   assert.match(p('server.janitor.removed', 11, { list: 'x' }), /أزال 11 نسخة عمل/);
   assert.equal(p('more', 1), 'واختبار آخر');
   assert.equal(p('more', 4), 'و4 اختبارات أخرى');
-  assert.equal(p('alert.toDeploy', 2), 'مهمتان مدمجتان تنتظران النشر');
-  assert.equal(p('alert.toDeploy', 3), '3 مهام مدمجة تنتظر النشر');
-  assert.equal(p('alert.toDeploy', 11), '11 مهمة مدمجة تنتظر النشر');
   assert.equal(p('notify.waitingMany', 2, { title: 't' }), 'بطاقتان جديدتان، أولاهما: t');
   assert.equal(p('usual.runs', 20), '(آخر 20 فحصا)');
   assert.equal(p('usual.runs', 5), '(آخر 5 فحوص)');
+  assert.equal(p('ops.agentsWorking', 2), 'مساعدان يعملان');
   assert.match(p('remaining.waitingTip', 3), /^بانتظارك: 3 بنود/);
   assert.equal(p('stale.sec', 45), '45 ثانية');
 });

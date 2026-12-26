@@ -243,6 +243,8 @@ const pageWith = (stored, language = 'ar') => {
     setHtml: (id, value) => { els[id].innerHTML = value; },
     lineDir: () => '',
     textDir: () => 'auto',
+    isBug: () => false,
+    bugBefore: () => '',
   };
   vm.runInNewContext(`${html.match(/\nconst waitingIds = [^\n]+/)[0]}\n${between('/* remaining:begin */', '/* remaining:end */')}`, ctx);
   return { els, saved, ctx, render: (r) => vm.runInNewContext('renderRemaining(r)', Object.assign(ctx, { r })) };
@@ -474,7 +476,7 @@ test('a failed schedule refresh greys the figures after one missed poll, announc
   ev('paintStale()');
   assert.equal(bar.hidden, true);
   assert.equal(classes.has('stale-sched'), false);
-  assert.ok(health >= 2, 'the top of the page is redrawn when it turns stale and when it clears');
+  assert.ok(health >= 2, 'the health strip is redrawn when it turns stale and when it clears');
 });
 
 test('a failed check is said beside the wait or the missing mockup, in both languages', () => {

@@ -81,13 +81,16 @@ const CLAUDE = `const FAILURES = ${JSON.stringify(FAILURES)}; const send = (even
     if (plan.partial && !isReview) { send({ type: 'assistant', message: { id: 'm1', model, usage } }); fs.writeFileSync(plan.partial, 'half'); }
     for (const [error_status, error] of service.retries || [[service.api_error_status, service.api_error_status ? 'overloaded' : 'unknown']]) send({ type: 'system', subtype: 'api_retry', attempt: 1, error_status, error });
     if (service.aborted) send({ type: 'assistant', message: { id: 'c1', model, usage: service.usage }, aborted: true });
-    if (service.hangs) { process.on('SIGINT', () => process.exit(130)); setInterval(() => {}, 1000); return; }
+    // an event of claude's own (no answer, no tokens): once the run has heard it, it has heard the retries before it
+    if (service.hangs) { process.on('SIGINT', () => process.exit(130)); send({ type: 'assistant', message: { id: 'r1', model: '<synthetic>', usage: { input_tokens: 0, output_tokens: 0 } } }); setInterval(() => {}, 1000); return; }
     send({ type: 'assistant', message: { id: 'e1', model: '<synthetic>', usage: { input_tokens: 0, output_tokens: 0 } } });
     send({ type: 'result', subtype: 'success', is_error: true, total_cost_usd: plan.partial ? 0.02 : 0, usage: plan.partial && !isReview ? usage : { ...usage, input_tokens: 0, output_tokens: 0 }, ...service, result: service.result + (plan.leak ? ' ' + key : '') }); return;
   }
+  // listening, or deaf, before the answer is out: a test stops the run as soon as the run has heard it
+  if (what === 'hang') process.on('SIGINT', () => process.exit(130));
+  if (what === 'deaf') process.on('SIGINT', () => {});
   send({ type: 'assistant', message: { id: 'm1', model, usage } });
-  if (what === 'hang' || what === 'payer') { if (what === 'hang') process.on('SIGINT', () => process.exit(130)); setInterval(() => {}, 1000); return; }
-  if (what === 'deaf') { process.on('SIGINT', () => {}); setInterval(() => {}, 1000); return; }
+  if (what === 'hang' || what === 'payer' || what === 'deaf') { setInterval(() => {}, 1000); return; }
   if (what === 'crash') { process.stderr.write('stack with ' + key); process.exitCode = 1; return; }
   if (isReview) {
     if (plan.reviewWrites) fs.writeFileSync(plan.reviewWrites, 'by the review');
@@ -127,10 +130,18 @@ module.exports = { makeTools };
 // Preloaded into a server or a command under test (NODE_OPTIONS=--require): it gets the stand-ins of $CREDIT_TOOLS instead of the system's.
 if (process.env.CREDIT_TOOLS) {
   const tools = JSON.parse(process.env.CREDIT_TOOLS);
-  const keys = require('../../plugin/monitor/lib/console-key');
+  // a test may run a copy of the plugin: then it is that copy's code that gets the stand-ins
+  const beside = require('path').join(require('path').dirname(process.argv[1] || ''), 'lib');
+  const lib = require('fs').existsSync(`${beside}/credit-client.js`) ? beside : require('path').join(__dirname, '../../plugin/monitor/lib');
+  const keys = require(`${lib}/console-key`);
   const makeKey = keys.createConsoleKey;
   keys.createConsoleKey = (options) => makeKey({ ...options, platform: tools.platform, programs: tools.programs });
-  const service = require('../../plugin/monitor/lib/credit-service');
+  // The credit host has an environment built from nothing, so what makes it one of a test is handed on here, by a server that is one already.
+  const client = require(`${lib}/credit-client`);
+  const commandOf = client.hostCommand;
+  const TEST_NAMES = ['NODE_OPTIONS', 'CREDIT_TOOLS', 'TEST_OWNER_PID', 'TEST_CPU_FILE', 'AGENTDESK_GUARD_LOG', 'AGENTDESK_KEEP_TEMP', 'AGENTDESK_NO_SYSTEM_KEY', 'GIT_CONFIG_NOSYSTEM', 'GIT_CONFIG_GLOBAL'];
+  client.hostCommand = (options, env) => { const { args, env: given } = commandOf(options, env); return { args, env: { ...given, ...Object.fromEntries(TEST_NAMES.filter((name) => process.env[name]).map((name) => [name, process.env[name]])) } }; };
+  const service = require(`${lib}/credit-service`);
   const makeService = service.createCreditService;
   service.createCreditService = (options) => {
     const made = makeService({ ...options, consoleKey: keys.createConsoleKey(options), claude: tools.claude, extraEnv: { FAKE_PLAN: tools.fakePlan }, reach: async () => tools.reach || 'yes' }); // no test looks at the real service

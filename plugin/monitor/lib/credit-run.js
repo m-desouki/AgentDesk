@@ -251,8 +251,10 @@ const spentOf = ({ result, seen, stopped, isStarted, retries, isAborted }, model
 };
 
 // { ready, watch(pid), release(), onGone }. `ready` and `watch` give false when it does not answer.
+// The watcher's words are read here, once: the credit host lives on after an update removed this folder (credit-host.js), and starts runs then too.
+const WATCH = fs.readFileSync(path.join(__dirname, 'credit-watch.sh'), 'utf8').split('\n').filter((line) => line && !line.startsWith('#')).join('\n');
 const startWatcher = (seconds) => {
-  const child = spawn('/bin/sh', [path.join(__dirname, 'credit-watch.sh'), String(seconds)], { cwd: '/', env: { PATH: '/usr/bin:/bin' }, stdio: ['pipe', 'pipe', 'ignore'], detached: true });
+  const child = spawn('/bin/sh', ['-c', WATCH, 'credit-watch.sh', String(seconds)], { cwd: '/', env: { PATH: '/usr/bin:/bin' }, stdio: ['pipe', 'pipe', 'ignore'], detached: true });
   const heard = { text: '', isGone: false, wake: () => {} };
   const watcher = { onGone: () => {} };
   // its timer is a process of its own, and must not outlive it

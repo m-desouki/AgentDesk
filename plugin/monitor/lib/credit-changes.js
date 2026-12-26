@@ -22,7 +22,7 @@ const numberOf = (value) => (/^\d{1,5}(?:\.\d{1,2})?$/.test(String(value ?? ''))
 const isMoney = (value) => numberOf(value) >= 0;
 const LOOK = 'look at next and the credit now, and start what fits';
 const SWITCH = {
-  on: ({ choice, note }) => (isLimit(numberOf(choice)) && isMoney(note) ? `the owner said yes: work on Console credit is on, up to $${choice} in all, $${note} left; ${LOOK}` : ''),
+  on: ({ choice, note }) => (isLimit(numberOf(choice)) && isMoney(note) ? `the owner said yes: work on Console credit is on, up to $${choice} for this key, $${note} left; ${LOOK}` : ''),
   off: () => 'work on Console credit is off',
   stopped: () => 'the owner stopped the work on Console credit; it needs a new yes on the page',
 };

@@ -61,7 +61,7 @@ test('start restarts an old server only when nothing runs, and says so; status o
 
 test('no bin folder (claude.ai and Cowork do not install a plugin that has one), and no text that calls a bare agentdesk', () => {
   assert.equal(fs.existsSync(path.join(PLUGIN_DIR, 'bin')), false);
-  const verbs = Object.keys({ start: 1, stop: 1, restart: 1, status: 1, init: 1, serve: 1, feed: 1, agent: 1, card: 1, deploy: 1, 'state-set': 1, watch: 1, usage: 1, janitor: 1, survey: 1, gate: 1 }).join('|');
+  const verbs = Object.keys({ start: 1, stop: 1, restart: 1, status: 1, init: 1, serve: 1, feed: 1, agent: 1, wait: 1, card: 1, deploy: 1, 'state-set': 1, watch: 1, usage: 1, janitor: 1, survey: 1, gate: 1 }).join('|');
   const bare = new RegExp(`(?<![/\\w:.-])agentdesk (?:${verbs})\\b`);
   const files = fs.readdirSync(PLUGIN_DIR, { recursive: true }).filter((file) => /\.(?:js|md|html|json|sh)$/.test(file));
   assert.ok(files.length > 50);

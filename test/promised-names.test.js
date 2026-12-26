@@ -22,12 +22,12 @@ const missingFrom = (have, promised) => promised.filter((name) => !have.includes
 
 const CONFIG_KEYS = words(`name title port language root repo backlogDir worktreesDir mainBranch stateDir archiveDir openInBrowser notifications
   remoteHosts protectedPorts permanentWorktrees pricing pages.map net.enabled usage.enabled usage.pricesFile requests.staleAfterHours
-  deploy.backupPattern dispatchReminder.enabled coordinatorReminders.enabled ownerSteps.enabled ownerSteps.verbs ownerSteps.skipVerbs closingCheck.enabled closingCheck.verbs closingCheck.skipVerbs
+  deploy.backupPattern dispatchReminder.enabled coordinatorReminders.enabled editGuard.enabled ownerSteps.enabled ownerSteps.verbs ownerSteps.skipVerbs closingCheck.enabled closingCheck.verbs closingCheck.skipVerbs
   scheduler.mode scheduler.maxHeavy scheduler.loadStart
   gate.testDir gate.testNames gate.timeoutSeconds gate.streamEvents gate.jobCommands gate.killGuard gate.checkoutGuard
   gate.lanes.fast.command gate.lanes.full.command gate.lanes.full.usualSeconds gate.lanes.full.explain gate.lanes.full.requiresScript gate.lanes.full.planCommand
   janitor.enabled janitor.unscopedKinds janitor.mainCheckoutGateOnly janitor.fixtureScripts janitor.nextLauncherScripts janitor.plumbingScripts janitor.disposableIgnored`);
-const COMMANDS = words('init start stop restart status diagnostics bind unbind survey watch feed agent card deploy usage janitor gate');
+const COMMANDS = words('init start stop restart status diagnostics bind unbind survey watch feed agent wait card deploy usage janitor gate');
 const CARD_VERBS = words('decision details suggestion-start action-open action-done request-close');
 const SLASH_COMMANDS = words('init start status stop');
 const TOOLS = {
@@ -37,13 +37,14 @@ const TOOLS = {
   monitor_feed: 'text kind ref truncate',
   monitor_agent: 'id agentId role status task note model expectedMinutes waitingOn addTask',
   monitor_progress: 'row id agentId task match progress step expectedMinutes waitingOn',
+  monitor_task_wait: 'task on why clear',
   monitor_review_verdict: 'row id agentId task match verdict',
-  monitor_decision_create: 'title summary options combinable recommend task',
+  monitor_decision_create: 'title summary options combinable recommend task startsNothing',
   monitor_card_details: 'id title summary options combinable recommend task',
   monitor_suggestion_start: 'id title',
   monitor_user_action_open: 'id title detail command risk question delegatable task',
   monitor_user_action_done: 'id',
-  monitor_request_close: 'id status message',
+  monitor_request_close: 'id status message asks',
   monitor_record_deploy: 'release commit backupStamp',
 };
 const ENVIRONMENT = words(`AGENTDESK_HOOKS_USE_MONITOR_CONFIG AGENTDESK_HOME AGENTDESK_SESSION_GUARD`);

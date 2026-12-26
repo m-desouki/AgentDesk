@@ -228,7 +228,7 @@ const mainBranchNameOf = (value, file) => {
   return value;
 };
 
-// dispatchReminder, coordinatorReminders: true, false, or { enabled }.
+// dispatchReminder, coordinatorReminders, editGuard, roleLine: true, false, or { enabled }.
 const switchOf = (value, file, key) => {
   const enabled = value && typeof value === 'object' && !Array.isArray(value) ? value.enabled : value;
   if (value === null || (enabled !== undefined && typeof enabled !== 'boolean')) throw new MonitorConfigError(`${file}: "${key}" must be true, false or { "enabled": true or false }`);
@@ -363,6 +363,8 @@ const normalize = (raw, file, explicit) => {
     openInBrowser: raw.openInBrowser !== false,
     // false: the page offers no desktop notifications (the bell is not shown)
     notifications: raw.notifications !== false,
+    // false: a builder's confirmed launch no longer moves its task from To Do to In Progress (lib/task-status-events.js)
+    statusFromEvents: raw.statusFromEvents !== false,
     port,
     repo,
     backlogDir: confined('backlogDir', typeof raw.backlogDir === 'string' && raw.backlogDir ? path.resolve(repo, raw.backlogDir) : defaultBacklog(root, repo)),
@@ -415,6 +417,10 @@ const normalize = (raw, file, explicit) => {
     dispatchReminder: switchOf(raw.dispatchReminder, file, 'dispatchReminder'),
     // the reminders about task statuses, a shared git stash and new kinds of hook errors (hooks/session-guard.js); false turns them off
     coordinatorReminders: switchOf(raw.coordinatorReminders, file, 'coordinatorReminders'),
+    // the main session's edits refused, except its memory folder and plan files (lib/coordinator-role.js); false, or { "enabled": false }, turns it off
+    editGuard: switchOf(raw.editGuard, file, 'editGuard'),
+    // the role line on the Work tab (lib/role-line.js); false, or { "enabled": false }, turns it off
+    roleLine: switchOf(raw.roleLine, file, 'roleLine'),
     // the header's internet-connection icon (a ping to 1.1.1.1 every 10 s, lib/net-ping.js); false, or { "enabled": false }, turns it off
     net: { enabled: raw.net !== false && raw.net?.enabled !== false },
     usage: {
@@ -443,6 +449,9 @@ const loadConfig = (options = {}) => {
   if (useCache) cached = config;
   return config;
 };
+
+// One on/off key as the file says it now, for what the running server follows without a restart.
+const readSwitch = (file, key) => switchOf(readRawConfig(file)[key], file, key);
 
 const loadConfigFile = (file) => normalize(readRawConfig(file), file, false); // another project's, named by its file
 
@@ -494,4 +503,4 @@ const loadConfigOrExit = (scriptName) => {
   }
 };
 
-module.exports = { loadConfig, loadConfigFile, loadConfigIfPresent, otherMonitors, guardedMonitors, bindingHint, sayBindingUnknown, loadConfigOrExit, findConfigFile, mainCheckoutOf, isTooWideRoot, leadsOutside, MonitorConfigError, CONFIG_RELATIVE_PATH, INIT_LANES };
+module.exports = { loadConfig, locateConfigFile, readSwitch, loadConfigFile, loadConfigIfPresent, otherMonitors, guardedMonitors, bindingHint, sayBindingUnknown, loadConfigOrExit, findConfigFile, mainCheckoutOf, isTooWideRoot, leadsOutside, MonitorConfigError, CONFIG_RELATIVE_PATH, INIT_LANES };

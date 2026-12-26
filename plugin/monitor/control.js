@@ -2,8 +2,9 @@
 // Start / stop / status of ONE project's monitor processes, and `init` for a new project.
 //   control.js start    server (the project's port) + janitor --watch, both detached; safe to run again. With janitor.enabled false:
 //                       the server only, and a janitor that still runs is stopped
-//   control.js stop     stops this project's server (found by its port) and janitor, nothing else
-//   control.js restart  stop + start, then waits for /api/state 200
+//   control.js stop     stops this project's server (found by its port) and janitor, nothing else. The credit host (credit-host.js) ends with the
+//                       server; one that was left without a server is ended too, by a touch of the credit record and never by a signal
+//   control.js restart  stop + start, then waits for /api/state 200. The credit host is told before, and waits for the new server
 //                       stop and restart refuse inside a git worktree, unless --from-worktree is given (lib/from-worktree.js)
 //   control.js status
 //   control.js diagnostics   the text a problem report can carry (lib/diagnostics.js); works when the server is down too
@@ -41,6 +42,7 @@ const { checkWritable, isRefused, readStateJson, readStateText, openToAppend } =
 const { survey, countsOf, hasHistory } = require('./lib/survey');
 const { isTakeoverPending, setTakeover, TAKEOVER_LINE } = require('./lib/takeover');
 const { runningVersion, staleServerLine } = require('./lib/server-version');
+const { hostThere, hostWords, endLeftHost } = require('./lib/credit-host-file');
 const { oldNameLines, otherInstallLine } = require('./lib/marketplace-name');
 const { latestRequests, splitOpenRequests, STALE_HINT } = require('./lib/open-requests');
 const EXIT = require('./lib/exit-codes');
@@ -354,6 +356,7 @@ const start = async (config, { usedPort: knownPort } = {}) => {
   console.log([`project ${named(config.name, 80)} (${shownPath(config.root)})`, ...boundLines(config)].join('\n'));
   console.log(await startServer(config));
   console.log(startJanitor(config));
+  if (hostWords(config.root)) console.log(`credit host: ${hostWords(config.root)}`);
   console.log(`monitor: http://127.0.0.1:${config.port}`);
   const browserLine = launchLine(config, usedPort);
   if (browserLine) console.log(browserLine);
@@ -432,14 +435,38 @@ const stopJanitor = (config) => {
   return { ok: true, line: `janitor: stopped (pid ${record.pid})` };
 };
 
+// It ends by itself with its server. One that does not is told through the record, which works also where nobody can talk to it.
+const HOST_ENDS_MS = 3000;
+const HOST_TOLD_MS = 8000;
+const endHost = async (config) => {
+  const host = hostThere(config.root);
+  if (!host) return { ok: true, line: '' };
+  const until = Date.now() + HOST_ENDS_MS;
+  while (hostThere(config.root) && Date.now() < until) await sleep(100);
+  const ok = await endLeftHost(config.root, { ms: HOST_TOLD_MS });
+  return { ok, line: ok ? 'credit host: ended' : `credit host: NOT ended, pid ${host.pid} still holds its place. If your system's list of processes shows that this pid is credit-host.js, end it yourself. Deleting the Console key ends all work with it too` };
+};
+// Before a restart: the server passes it on, and the host then waits a minute for the next one. An older server knows nothing of it.
+const ANNOUNCE_TIMEOUT_MS = 5000;
+const announceRestart = async (config) => {
+  try {
+    const { who } = await lookAtPort(config.port);
+    if (!who || who === 'other' || !isRootOf(who.root, config.root)) return false;
+    const response = await fetch(`http://127.0.0.1:${config.port}/api/credit/restart`, { method: 'POST', body: '{}', signal: AbortSignal.timeout(ANNOUNCE_TIMEOUT_MS),
+      headers: { 'Content-Type': 'application/json', Origin: `http://127.0.0.1:${config.port}`, 'X-AgentDesk': '1', 'X-Monitor-Token': readStateText(path.join(config.stateDir, 'action-token')).trim() } });
+    return response.ok && (await response.json()).isKept === true;
+  } catch { return false; } // then the owner is asked again, as after a stop
+};
+
 // What could not be stopped makes the command fail: a script (or a person who reads only the exit code) must not take it for stopped.
 const stop = async (config, { saysBound = true, ofRestart = false } = {}) => {
   if (saysBound) for (const line of boundLines(config)) console.log(line);
   const server = await stopServer(config);
   const janitor = stopJanitor(config);
-  for (const { ok, line } of [server, janitor]) (ok ? console.log : console.error)(line);
+  const host = ofRestart || !server.ok ? { ok: true, line: '' } : await endHost(config);
+  for (const { ok, line } of [server, janitor, host]) if (line) (ok ? console.log : console.error)(line);
   // (in a restart the start that follows says it)
-  if (!server.ok || !janitor.ok) process.exitCode = EXIT.FAILED;
+  if (!server.ok || !janitor.ok || !host.ok) process.exitCode = EXIT.FAILED;
   else if (server.portTaken && !ofRestart) process.exitCode = EXIT.PORT_TAKEN;
   return { serverStopped: server.ok, isSilent: server.isSilent };
 };
@@ -467,6 +494,8 @@ const restart = async (config) => {
   const gates = liveGateHolders(locks);
   if (gates.length) throw new ControlError(`not restarted: a gate is running (${gates.map((gate) => `${oneWord(gate.id, '?')}, pid ${gate.pid}${gate.elsewhere ? ' in another container or sandbox' : ''}`).join('; ')}). Nothing was stopped; restart when it has finished. Its lock is in ${shownPath(locks)}`);
   const usedPort = usedPortOf(config); // the stop deletes the record
+  const isKept = await announceRestart(config);
+  if (isKept) console.log('credit host: told of the restart, the yes for work on Console credit stays');
   const { serverStopped, isSilent } = await stop(config, { saysBound: false, ofRestart: true }); // the start below says it
   if (!serverStopped) throw new ControlError(isSilent ? 'not restarted: the old server was not stopped, and no second one was started' : 'not restarted: the old server is still the one that serves');
   await start(config, { usedPort });
@@ -513,6 +542,7 @@ const status = async (config) => {
     `server:   ${serverLine}`,
     ...(old ? [`version:  ${old}`] : []),
     `janitor:  ${janitorLine}`,
+    ...(hostWords(config.root) ? [`credit:   ${hostWords(config.root)}`] : []),
     `command:  ${cliCommand('<command>')}`,
     ...oldNameLines(),
     ...requestLines(config),

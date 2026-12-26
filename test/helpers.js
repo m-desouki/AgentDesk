@@ -200,4 +200,18 @@ const filterOnlyRoot = (t) => {
 // (lib/credit-folder.js): its state is "not known" and it is kept. The tests of that folder check this there instead.
 const readsAttrSource = spawnSync('git', ['--attr-source=HEAD', 'version']).status === 0;
 
-module.exports = { readsAttrSource, needsBacklogCli, aloneDir, CLI_FILE, filterOnlyRoot, MONITOR_DIR, PLUGIN_DIR, tmpDir, git, makeProject, makeStartedProject, quietPort, projectEnv, runScript, startScript, readJson, sleep, waitFor, cpuMs, withCardFp, pageCookie };
+// The coordinator's role lines come first in what a prompt and a session start add (lib/coordinator-role.js). The tests of the other
+// notes read the text without them: '' when nothing else came, and the parsed output null.
+const { roleText } = require('../plugin/monitor/lib/coordinator-role');
+const withoutRole = (text) => {
+  const role = roleText();
+  return typeof text === 'string' && text.startsWith(role) ? text.slice(role.length).replace(/^\n\n/, '') : text;
+};
+const outputWithoutRole = (output) => {
+  const context = output && output.hookSpecificOutput && output.hookSpecificOutput.additionalContext;
+  if (typeof context !== 'string' || !context.startsWith(roleText())) return output;
+  const rest = withoutRole(context);
+  return rest ? { ...output, hookSpecificOutput: { ...output.hookSpecificOutput, additionalContext: rest } } : null;
+};
+
+module.exports = { withoutRole, outputWithoutRole, readsAttrSource, needsBacklogCli, aloneDir, CLI_FILE, filterOnlyRoot, MONITOR_DIR, PLUGIN_DIR, tmpDir, git, makeProject, makeStartedProject, quietPort, projectEnv, runScript, startScript, readJson, sleep, waitFor, cpuMs, withCardFp, pageCookie };
