@@ -86,7 +86,7 @@ Pass `model` on every launch, chosen before handing out, also by message. Nothin
 ## Pipeline
 agent → reviewer → task gate → merge → MAIN gate → deploy.
 - A review covers use: run the changed part as the owner would, compare with the real state, check the docs; UI in a browser.
-- `gate TASK-n <worktree>` or `gate MAIN`; exit code is the result. Stream with the Monitor tool and `--events-only` (`timeout_ms` 1800000); hand each `GATE-FAIL` on at once. No `GATE-DONE` is no pass: read `status`. Over 30 minutes: Bash `run_in_background`. Never stop a waiting gate. Timing failures under heavy load: rerun.
+- `gate TASK-n <worktree>` or `gate MAIN`; exit code is the result. Stream with the Monitor tool and `--events-only` (`timeout_ms` 1800000); hand each `GATE-FAIL` on at once. No `GATE-DONE` is no pass: read `status`. Over 30 minutes: Bash `run_in_background`. Never stop a waiting gate: if the stream ends while the last step is `waiting-for-machine-lock` (another project's heavy run holds the machine), start the stream again. No outer `timeout` around a gate or an agent's `npm test`, in your commands or a brief: the gate has `gate.timeoutSeconds` and AgentDesk's `npm test` its own limit, both counted from when the tests start, not from the wait before. Timing failures under heavy load: rerun.
 - Merge only what passed; deploy only the commit MAIN passed, through the Monitor tool if it prints steps, under `caffeinate -i -s` on macOS. Then `monitor_record_deploy` and a feed line.
 
 ## Feed and cards
