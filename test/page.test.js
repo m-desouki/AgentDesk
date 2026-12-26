@@ -125,6 +125,14 @@ test('decision buttons: no options or one option keeps Approve / Reject; an opti
   assert.match(markup, /data-note="&lt;b&gt;&quot;x&quot;&lt;\/b&gt; &amp; y"/);
 });
 
+test('«لا» and «لأ» mean no when the word ends there, never as the first letters of another word', () => {
+  const choices = (labels) => labels.map((label) => `${label}=${buttonsOf(decisionButtons('decision-6', [label, 'تاني']))[0].choice}`);
+  const no = ['لا', 'لا، اتركه', 'لا.', 'لا اتركه', 'لا: نكمل', ' لا ', 'لا؟', 'لأ', 'لأ، بعدين', 'لاحقًا', 'لاحقا', 'no', 'No, keep it', 'not now'];
+  assert.deepEqual(choices(no), no.map((label) => `${label}=rejected`));
+  const yes = ['لازم', 'لايق', 'لأن الوقت مناسب', 'لأول مرة', 'now', 'notify me', 'November'];
+  assert.deepEqual(choices(yes), yes.map((label) => `${label}=accepted`));
+});
+
 test('an option is kept apart with the direction of its own words, on a button and nowhere in the click', () => {
   const markup = decisionButtons('decision-4', ['الإبقاء على «القديم»', 'Keep "old"', '1.4']);
   assert.match(markup, /<bdi dir="rtl">الإبقاء على «القديم»<\/bdi><\/button>/);

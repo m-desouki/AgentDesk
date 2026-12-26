@@ -1810,8 +1810,9 @@
 
   // Not shown to anyone: patterns that recognise words in text the coordinator or an agent wrote (in either language).
   const match = {
-    // a decision option that means "no / not now" is sent as rejected
-    rejectOption: /^(لا\b|لأ|رفض|ارفض|أج\u0651?ل|اج\u0651?ل|تأجيل|لاحق[\u064B]?ا|اتركه|سيبه|ليس الآن|مش دلوقتي|no\b|not now|reject|decline|defer|postpone|later\b|leave it)/i,
+    // a decision option that means "no / not now" is sent as rejected. \b only knows Latin letters: the Arabic «لا» and
+    // «لأ» end where no letter, mark or digit follows, so «لا، اتركه» is a no while «لازم» and «لأن» are not
+    rejectOption: /^((?:لا|لأ)(?![\p{L}\p{M}\p{N}])|رفض|ارفض|أج\u0651?ل|اج\u0651?ل|تأجيل|لاحق[\u064B]?ا|اتركه|سيبه|ليس الآن|مش دلوقتي|no\b|not now|reject|decline|defer|postpone|later\b|leave it)/iu,
     // "recorded - will start after X": the first word is dropped from a start request's answer
     recordedPrefix: /^(اتسجلت|سجلت|تم التسجيل|recorded|noted)\s*[—:-]\s*/i,
     startedPrefix: /^(بدأ|started)/i,
