@@ -371,6 +371,19 @@ const movedDuringRun = (after) => {
 const MIN_SAMPLE_SECONDS = 0.1;
 const sampleSeconds = (seconds) => Math.max(MIN_SAMPLE_SECONDS, Number(seconds));
 
+// Seconds the lane command waited for another full test run before its tests began ('test lock: taken after <n>s ...', near the top
+// of the log). That wait is not the suite's time: it is left out of the recorded seconds, so the usual time does not grow with it.
+const TEST_LOCK_WAITED = /^test lock: taken after (\d+)s/m;
+const testLockWaitSeconds = () => {
+  let fd;
+  try {
+    ({ fd } = openStateFile(log));
+    const head = Buffer.alloc(64 * 1024);
+    return Number(TEST_LOCK_WAITED.exec(head.toString('utf8', 0, fs.readSync(fd, head, 0, head.length, 0)))?.[1] || 0);
+  } catch { return 0; }
+  finally { if (fd !== undefined) try { fs.closeSync(fd); } catch { /* closed */ } }
+};
+
 const finish = (status, signal) => {
   if (stopSignal) reapGroup(); // before the record and the locks: the next gate must not start into a port the old tree still holds
   if (logWatch) { clearInterval(logWatch); for (let before = -1; before !== logOffset;) { before = logOffset; readNewLog(); } splitter.flush(); }
@@ -380,6 +393,8 @@ const finish = (status, signal) => {
   const moved = status === 0 && !signal ? movedDuringRun(after) : '';
   if (moved) fs.writeSync(logFd, `not recorded as passed: ${moved}\n`);
   fs.closeSync(logFd);
+  const waitedSeconds = testLockWaitSeconds();
+  const ranSeconds = Math.max(0, Number(seconds) - waitedSeconds).toFixed(1);
   const ok = status === 0 && !signal && !moved;
   const note = timedOut ? `stopped: ran longer than ${timeoutSeconds}s (gate.timeoutSeconds / AGENTDESK_GATE_TIMEOUT_S)` : signal ? `stopped by ${signal}` : moved;
   // a pass is only reusable when the tree was committed and untouched from the first line to the last
@@ -387,11 +402,11 @@ const finish = (status, signal) => {
   const dirty = !tested.clean || !after.clean;
   const finishedAt = now();
   const stopped = !ok && !moved && (!timedOut && !!signal); // a time-limit failure stays failed; a gate someone stopped is not a failed gate
-  record({ result: ok ? 'passed' : stopped ? 'stopped' : 'failed', exitCode: moved ? 1 : status, commit, tree, lane, ...dirtyFlag(dirty), seconds: Number(seconds), finishedAt, log, ...(note ? { note } : {}) });
+  record({ result: ok ? 'passed' : stopped ? 'stopped' : 'failed', exitCode: moved ? 1 : status, commit, tree, lane, ...dirtyFlag(dirty), seconds: Number(ranSeconds), ...(waitedSeconds ? { waitedSeconds } : {}), finishedAt, log, ...(note ? { note } : {}) });
   // every pass that really ran is a sample for the lane's usual time (lib/gate-estimate.js), clean checkout or not;
   // `at` is the record's finishedAt, so the same run is never counted twice
   if (ok && !fellBack) {
-    try { updateJson(gateEstimate.runsFile(STATE), (runs) => { gateEstimate.addRun(runs, lane, { seconds: sampleSeconds(seconds), at: finishedAt, task, commit }); }, {}, { onCorrupt: 'reset' }); }
+    try { updateJson(gateEstimate.runsFile(STATE), (runs) => { gateEstimate.addRun(runs, lane, { seconds: sampleSeconds(ranSeconds), at: finishedAt, task, commit }); }, {}, { onCorrupt: 'reset' }); }
     catch { /* the estimate is a convenience: a gate never fails over it */ }
   }
   if (cached) {
@@ -401,7 +416,7 @@ const finish = (status, signal) => {
     }, {}, { onCorrupt: 'reset' }); }
     catch (e) { if (!isRefused(e)) throw e; sayRefused(e); } // the pass is recorded; only its reuse is lost
   }
-  console.log(`${task}: ${ok ? 'passed' : stopped ? 'stopped' : 'failed'} (${commit ? `commit ${commit}${dirty ? ' + uncommitted changes' : ''}` : 'no commit'}, ${lane} lane, ${seconds}s)${note ? ` ${note};` : ''} log: ${shownPath(log)}`);
+  console.log(`${task}: ${ok ? 'passed' : stopped ? 'stopped' : 'failed'} (${commit ? `commit ${commit}${dirty ? ' + uncommitted changes' : ''}` : 'no commit'}, ${lane} lane, ${ranSeconds}s${waitedSeconds ? ` after ${waitedSeconds}s of waiting for another test run` : ''})${note ? ` ${note};` : ''} log: ${shownPath(log)}`);
   releaseLocks();
   try { backgroundJobs.closeGateJobs(config, task, ok); } catch { /* the page row is a convenience: a gate never fails over it */ }
   emitDone(ok);
