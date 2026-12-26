@@ -25,10 +25,10 @@ const read = `[${CELL}.title, ${CELL}.getAttribute('aria-label')]`;
 const CHECK = `(() => {
   const strip = document.getElementById('hcells').getBoundingClientRect(), cell = ${CELL}, outer = cell.getBoundingClientRect();
   const label = cell.querySelector('.kt'), value = cell.querySelector('.v'), cells = [...document.querySelectorAll('#hcells .hc')].map((c) => c.getBoundingClientRect());
-  const rows = new Map(); for (const r of cells) rows.set(Math.round(r.top), (rows.get(Math.round(r.top)) || 0) + r.width);
+  const rows = new Map(); for (const r of cells) { const [left, right] = rows.get(Math.round(r.top)) || [r.left, r.right]; rows.set(Math.round(r.top), [Math.min(left, r.left), Math.max(right, r.right)]); }
   const out = [...value.querySelectorAll('.fig > *')].map((el) => el.getBoundingClientRect()).filter((r) => !r.width || r.left < outer.left || r.right > outer.right).length;
   return { cells: cells.length, cut: [label, value].filter((el) => el.scrollWidth > el.clientWidth).map((el) => el.className), out,
-    holes: [...rows.values()].filter((w) => Math.abs(w - strip.width) > 3).length };
+    holes: [...rows.values()].filter(([left, right]) => Math.abs(right - left - strip.width) > 3).length };
 })()`;
 // How far each of the other cells is cut, values and labels.
 const OTHERS = `[...document.querySelectorAll('#hcells .hc:not([data-jump="usage-sec"]) .v, #hcells .hc:not([data-jump="usage-sec"]) .kt')].map((el) => Math.max(0, el.scrollWidth - el.clientWidth))`;
