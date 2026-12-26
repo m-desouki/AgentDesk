@@ -100,6 +100,7 @@ agent → reviewer → task gate → merge → MAIN gate → deploy.
 - `gate TASK-n <worktree>` or `gate MAIN`; exit code is the result. Stream with the Monitor tool and `--events-only` (`timeout_ms` 1800000); hand each `GATE-FAIL` on at once, except the one below. No `GATE-DONE` is no pass: read `status`. Over 30 minutes: Bash `run_in_background`. Never stop a waiting gate: if the stream ends while the last step is `waiting-for-machine-lock` (another project's heavy run holds the machine), start the stream again. No outer `timeout` around a gate or an agent's `npm test`, in your commands or a brief: the gate has `gate.timeoutSeconds` and AgentDesk's `npm test` its own limit, both counted from when the tests start, not from the wait before.
 - A `GATE-FAIL` on a time limit while the load was high (the gate prints `load wait:`) is no result: rerun once when the load is down, and only then hand the failure on.
 - Exit 5 (`GATE-DONE interrupted`): the computer slept. Rerun the gate; its `GATE-FAIL` lines go to no fixer. A merge whose gate gave no result: run it again.
+- Several reviewed tasks waiting to merge: one `merge TASK-a:<branch-a> TASK-b:<branch-b> …` (one full gate; a fail bisects and names the failing task, a conflict leaves that task out) instead of one merge each.
 - Merge only what passed; deploy only the commit MAIN passed, through the Monitor tool if it prints steps, under `caffeinate -i -s` on macOS. Then `monitor_record_deploy` and a feed line.
 
 ## Feed and cards
