@@ -277,13 +277,13 @@ test('a change makes no session records: those start with the first bind', (t) =
   assert.deepEqual(fs.readdirSync(env.AGENTDESK_HOME), ['settings']);
 });
 
-test('the skill, start and the tool say the same: a limit and a pause for tasks not yet started, and no approval', () => {
+test('the skill and the tool say the same: a limit and a pause for tasks not yet started, and no approval', () => {
   const read = (file) => fs.readFileSync(path.join(PLUGIN_DIR, file), 'utf8');
   const skill = read('skills/coordinator/SKILL.md');
   assert.match(skill, /^### How much at once$/m);
   assert.match(skill, /start no new task until it is gone\. A task already under way goes on through its review, fixes, gate and merge as usual; only tasks not yet started wait/);
   assert.match(skill, /A free place is no approval/);
-  assert.match(read('commands/start.md'), /`agents` and `paused` under `next\.room`/);
+  assert.match(skill, /The owner's settings are in `next\.room`/);
   assert.match(read('mcp/server.js'), /tasks not yet started wait, while a task under way goes on through its review, fixes, gate and merge/);
 });
 

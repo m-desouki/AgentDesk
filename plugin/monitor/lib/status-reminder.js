@@ -94,6 +94,6 @@ const statusMismatches = (config, sessionId, now = Date.now()) => {
 
 const namesOf = (ids) => `${ids.slice(0, MAX_NAMED).join(', ')}${ids.length > MAX_NAMED ? ` and ${ids.length - MAX_NAMED} more` : ''}`;
 const behindText = (ids) => `AgentDesk reminder: ${namesOf(ids)} ${ids.length === 1 ? 'is' : 'are'} still "To Do" in the backlog while an agent works on ${ids.length === 1 ? 'it' : 'them'}. If the work has started, set the status: backlog task edit <n> -s "In Progress". Said once per task.`;
-const idleText = (ids) => `AgentDesk reminder: ${namesOf(ids)} ${ids.length === 1 ? 'is' : 'are'} "In Progress", but nobody has worked on ${ids.length === 1 ? 'it' : 'them'} for over ${IDLE_MS / 3600000} hours and nothing says why. Start the next step, record what it waits for (a dependency, or a card for the owner), or set it back to "To Do", or to "Done" if it is finished. Said once per task.`;
+const idleText = (ids) => `AgentDesk reminder: ${namesOf(ids)} ${ids.length === 1 ? 'is' : 'are'} "In Progress", but nobody has worked on ${ids.length === 1 ? 'it' : 'them'} for over ${IDLE_MS / 3600000} hours and nothing says why. Start the next step, or record what it waits for (a dependency, a wait, or a card for the owner), or set it to "Done" if it is finished. Set it back to "To Do" only when the owner stopped it. Said once per task.`;
 
 module.exports = { statusMismatches, behindText, idleText, BEHIND_MS, IDLE_MS };
