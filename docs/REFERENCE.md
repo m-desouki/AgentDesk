@@ -176,8 +176,9 @@ It guards against mistakes, it is not a lock:
 - git does not ask it on a forced copy onto the branch (`git branch -C <other> main`);
 - a forced rename onto it (`git branch -M <other> main`) is refused, but git has deleted `<other>` by then (`git fsck --lost-found` finds its commits);
 - `git replace <commit of main> <other>` is not covered: the branch does not move, yet git shows and checks out `<other>` in its place;
+- nor is `git tag main <commit>`: the branch does not move, but `main` becomes ambiguous to `git log` and `git rev-parse` (`agentdesk merge` names `refs/heads/main`, so it is not misled);
 - a push into the repository that the hook refuses is not reported as a rejected ref: the pusher sees `send-pack: unexpected disconnect while reading sideband packet`, and may not see the reason;
-- whoever can write in the repository can remove the hook, turn it off (`core.hooksPath`), or add a line to the ledger.
+- whoever can write in the repository can remove the hook, turn it off (`core.hooksPath`), or add a line to the ledger. That includes the tests of the branch under merge: the gate runs them as the same user, so a hostile test could write a pass line.
 
 To take the guard away, delete the `reference-transaction` file from the hooks folder. Exit codes: 0 installed or updated, 1 refused or failed, 2 wrong arguments or no config.
 

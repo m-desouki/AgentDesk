@@ -83,7 +83,7 @@ const passedCommits = (file) => {
   return passed;
 };
 
-const git = (...words) => execFileSync("git", words, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 64 * 1024 * 1024 }).trim();
+const git = (...words) => execFileSync("git", words, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
 const orEmpty = (read) => { try { return read(); } catch { return ""; } };
 const isZero = (id) => /^0+$/.test(id);
 
