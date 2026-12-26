@@ -1636,7 +1636,7 @@ const withWishes = (work, wishes) => {
 };
 const agentLimit = (work) => (work.parallel ? work.agents : 1);
 // The numbers the server takes, and the one a step up (1) or down (-1); the same number at either end.
-const AGENT_NUMBERS = [2, 3, 4, 5, 6, 7, 8];
+const AGENT_NUMBERS = [2, 3, 4, 5, 6, 7, 8, 9, 10];
 const AT_ONCE_NUMBERS = [1, 2, 3, 4, 5];
 const stepIn = (numbers, value, by) => (by > 0 ? numbers.find((n) => n > value) : numbers.findLast((n) => n < value)) ?? value;
 // Work on Console credit (lib/credit-service.js). What the gear's row says of it, the most urgent first; '' = nothing is known yet.

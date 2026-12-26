@@ -1751,7 +1751,7 @@
     // and «الفحص» (the gate) are task subjects, not research, so the bare words only count without the article (ال / لل);
     // «فحص البوابة» is the gate, «البحث عن» is research.
     researcher: /\bresearch|\binvestigat|\bexplor|\baudit|\bmock-?up|البحث عن|(?<!ل)بحث|(?<!ل)فحص(?!\s+البواب)|تشخيص|تصو\u0651?ر|استكشاف/i,
-    // a check, an audit's kin: see checkRoleOf in hooks/record-agent.js
+    // a check, an audit's kin: see checkRoleOf in lib/launch-text.js
     checkVerb: /^(?:(?:check|scan|verify|evaluate|inspect)(?:ing)?(?![\w-])(?!\s+(?:constraints?|marks?|box(?:es)?|buttons?|pages?|screens?|fields?|icons?|forms?|lists?|endpoints?|results?|digits?)\b)|التحقق من|(?:ال)?تدقيق(?![\p{L}]))/iu,
     checkOf: /^((?:[\w.-]+\s+){0,4}?)(?:check|scan|evaluation|inspection|verification)\s+(?:of|before|after|against)\b/i,
     reviewOf: /^((?:[\w.-]+\s+){0,4}?)review\s+(?:of|before|after|against)\b/i,
