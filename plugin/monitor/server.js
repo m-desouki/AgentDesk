@@ -203,6 +203,9 @@ const stateWarnings = () => [
 // A user action is a question (needs a typed answer) when its title ends with a question mark or kind is "question".
 const isQuestionItem = (a) => a.kind === 'question' || i18n.match.questionEnd.test(String(a.title || ''));
 
+// The words the owner has to type in the chat (card.js keeps them to one line). Such a card has no reply box and no hand-over: neither is the owner's yes.
+const phraseOf = (a) => (typeof a.phrase === 'string' ? plainCommand(a.phrase).replace(/\n/g, ' ') : '');
+
 // Manual steps the coordinator asks the user to do; keyed by id.
 
 // Machine load for the header: 1/5/15-minute load average, core count and running gates (verify.js processes).
@@ -246,7 +249,7 @@ const readMachineLoad = async () => {
 
 const readUserActions = () => Object.values(readJson(USER_ACTIONS_FILE))
   .filter((a) => a && typeof a === 'object' && typeof a.id === 'string')
-  .map((a) => ({ id: a.id, title: String(a.title || ''), detail: String(a.detail || ''), command: plainCommand(a.command), risk: a.risk ? String(a.risk) : '', isQuestion: isQuestionItem(a), delegatable: a.delegatable !== false, status: a.status === 'done' ? 'done' : a.status === 'skipped' ? 'skipped' : 'open', createdAt: String(a.createdAt || ''), ...(/^TASK-\d{1,6}(?:\.\d+)*$/i.test(a.task || '') ? { task: String(a.task).toUpperCase() } : {}) }));
+  .map((a) => ({ id: a.id, title: String(a.title || ''), detail: String(a.detail || ''), command: plainCommand(a.command), ...(phraseOf(a) ? { phrase: phraseOf(a) } : {}), risk: a.risk ? String(a.risk) : '', isQuestion: !phraseOf(a) && isQuestionItem(a), delegatable: a.delegatable !== false, status: a.status === 'done' ? 'done' : a.status === 'skipped' ? 'skipped' : 'open', createdAt: String(a.createdAt || ''), ...(/^TASK-\d{1,6}(?:\.\d+)*$/i.test(a.task || '') ? { task: String(a.task).toUpperCase() } : {}) }));
 
 // News feed: feed.jsonl is append-only (written by monitor/feed.js). The state carries the newest FEED_LIMIT entries
 // (newest first); older ones are served on demand by /api/feed (the Older button).
@@ -2015,7 +2018,7 @@ const validateAction = (a, state) => {
     const step = readUserActions().find((u) => u.id === a.target);
     if (!step) return 'unknown user action';
     if (step.status !== 'open') return 'user action is not open';
-    if (a.type === 'delegate_step' && !step.delegatable) return 'this step cannot be delegated';
+    if (a.type === 'delegate_step' && (!step.delegatable || step.phrase)) return 'this step cannot be delegated';
     if (a.type === 'user_done' && step.isQuestion && !(a.note || '').trim()) return 'an answer is required for this question';
     if (cardFingerprint('user_action', step) !== a.fp) return CARD_CHANGED_ERROR;
   } else {
@@ -2075,7 +2078,7 @@ const cardFingerprint = (kind, card) => {
   const extra = readDetails()[card.id];
   const own = extra && typeof extra === 'object' && !Array.isArray(extra) && (kind !== 'suggestion' || explainBelongsTo(extra, { ...card, kind })) ? extra : {};
   const options = Array.isArray(own.options) ? own.options.filter((o) => o && typeof o === 'object').map((o) => [String(o.label || ''), String(o.effect || '')]) : [];
-  const summary = kind === 'user_action' ? [card.detail || '', card.command || '', card.risk || ''] : [card.summary || ''];
+  const summary = kind === 'user_action' ? [card.detail || '', card.command || '', card.risk || '', ...(card.phrase ? [card.phrase] : [])] : [card.summary || ''];
   const text = JSON.stringify([kind, card.id, String(card.title || ''), summary, typeof own.summary === 'string' ? own.summary : '', options, ...(own.combinable === true ? ['combinable'] : [])]);
   return crypto.createHash('sha256').update(text).digest('hex').slice(0, 16);
 };

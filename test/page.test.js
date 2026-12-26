@@ -686,7 +686,7 @@ test('the note field is wired: in every open decision row, sent with an option c
   // a note sent alone closes the inbox panel only once it arrived, the way an answered click does
   assert.match(between('const sendNote = async', 'const OPTIMISTIC_TYPES'), /dropDraft\(noteDrafts, target\); if \(inDock\) setDock\(null\); \}/);
   // a click in the note area is not a click on the row (which would open the details)
-  assert.match(script, /e\.target\.closest\('button, a, summary, input, textarea, \.cmd, \.notebar, \.nhint, \.qa'\)/);
+  assert.match(script, /e\.target\.closest\('button, a, summary, input, textarea, \.cmd, \.phrase, \.notebar, \.nhint, \.qa'\)/);
 });
 
 // ---- The order of the live-operations table: running on top, held next, what ended at the bottom ----
