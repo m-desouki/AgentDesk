@@ -707,10 +707,10 @@
     'lane': { fast: 'سريع', full: 'كامل' },
     'lane.tip': { fast: 'الاختبارات السريعة فقط', full: 'جميع الاختبارات، بما فيها البطيئة' },
     'legend.title': 'مفتاح ألوان النماذج',
-    // TASK-505 mockup: the key of the row icons of the operations list (word = the short label, tip = the hover text)
+    // the key of the row icons of the operations list: the word beside each icon, and the plain sentence of its title ('' = the word says it)
     'ilegend.title': 'مفتاح أيقونات الصفوف',
-    'ilegend.word': { run: 'يعمل', bug: 'عيب', next: 'التالية', review: 'مراجعة', dep: 'تنتظر مهمة', closing: 'للإغلاق', wait: 'متوقفة', ok: 'اكتملت', fail: 'فشلت', full: 'فحص كامل', fast: 'فحص سريع', deploy: 'نشر', host: 'مهمة خلفية', none: 'لا أحد' },
-    'ilegend.tip': { run: 'يعمل الآن', bug: 'مهمة عليها وسم bug؛ تأخذ لون حالتها (أخضر يعمل، أزرق ينتظر)', next: 'أنهت مرحلتها وتنتظر المرحلة التالية', review: 'تنتظر المراجعة', dep: 'تنتظر مهمة أخرى', closing: 'اكتملت وتنتظر الإغلاق', wait: 'متوقفة أو لم تبدأ بعد', ok: 'اكتملت', fail: 'فشلت', full: 'الفحص الكامل: جميع الاختبارات', fast: 'الفحص السريع: الاختبارات السريعة فقط', deploy: 'نشر يعمل', host: 'مهمة خلفية بلا نموذج؛ الأيقونة تقول أين تعمل (هذا الجهاز أو الخادم)', none: 'لا أحد يعمل عليها الآن' },
+    'ilegend.word': { run: 'يعمل', bug: 'عيب', next: 'التالية', review: 'مراجعة', dep: 'تنتظر مهمة', closing: 'للإغلاق', wait: 'متوقفة', ok: 'اكتملت', fail: 'فشلت', stop: 'أوقفت', send: 'يسلم', 'k-info': 'بلا نتيجة', 'k-warn': 'تنبيه', full: 'فحص كامل', fast: 'فحص سريع', deploy: 'نشر', host: 'خلفية', none: 'لا أحد' },
+    'ilegend.tip': { run: '', bug: 'مهمة عليها وسم bug، بلون حالتها', next: 'أنهت مرحلتها وتنتظر التالية', review: 'تنتظر المراجعة', dep: 'تنتظر انتهاء مهمة أخرى', closing: 'اكتملت وتنتظر الإغلاق، أو سلم المساعد تقريره', wait: 'لا أحد يعمل عليها: أوقفت أو لم تبدأ', ok: '', fail: '', stop: 'توقفت قبل أن تنتهي', send: 'المساعد يسلم تقريره الآن', 'k-info': 'انتهت ونتيجتها غير معروفة', 'k-warn': 'انتهت وتحتاج نظرة: لم تراجع أو طلبت تعديلات', full: '', fast: '', deploy: 'يجري النشر الآن', host: 'مهمة بلا نموذج؛ الأيقونة تقول أين تعمل: هذا الجهاز أو الخادم', none: 'لا مساعد ولا فحص يعمل عليها الآن' },
     'gate.titleMain': 'الفحص الكامل على الفرع الرئيسي',
     'gate.titleTask': 'فحص: {title}',
     'gate.titleDefault': 'فحص المهمة',
@@ -1604,10 +1604,10 @@
     'lane': { fast: 'Fast', full: 'Full' },
     'lane.tip': { fast: 'Fast tests only', full: 'All tests, including the slow ones' },
     'legend.title': 'Model colour key',
-    // TASK-505 mockup: the key of the row icons of the operations list (word = the short label, tip = the hover text)
+    // the key of the row icons of the operations list: the word beside each icon, and the plain sentence of its title ('' = the word says it)
     'ilegend.title': 'Row icon key',
-    'ilegend.word': { run: 'Running', bug: 'Bug', next: 'Next', review: 'Review', dep: 'On task', closing: 'To close', wait: 'Stopped', ok: 'Done', fail: 'Failed', full: 'Full gate', fast: 'Fast gate', deploy: 'Deploy', host: 'Background', none: 'Nobody' },
-    'ilegend.tip': { run: 'Running now', bug: 'A task labelled bug; it takes the colour of its state (green running, blue waiting)', next: 'Step done, waiting for the next one', review: 'Waiting for review', dep: 'Waiting on another task', closing: 'Done, waiting to be closed', wait: 'Stopped or not started yet', ok: 'Done', fail: 'Failed', full: 'Full gate: all the tests', fast: 'Fast gate: the fast tests only', deploy: 'A deploy is running', host: 'A background job with no model; the icon says where it runs (this machine or the server)', none: 'Nobody works on it now' },
+    'ilegend.word': { run: 'Running', bug: 'Bug', next: 'Next', review: 'Review', dep: 'On task', closing: 'To close', wait: 'Paused', ok: 'Done', fail: 'Failed', stop: 'Stopped', send: 'Handing over', 'k-info': 'No result', 'k-warn': 'Warning', full: 'Full gate', fast: 'Fast gate', deploy: 'Deploy', host: 'Background', none: 'Nobody' },
+    'ilegend.tip': { run: '', bug: 'A task labelled bug, in the colour of its state', next: 'Its step is done, it waits for the next one', review: 'Waiting for review', dep: 'Waiting for another task to end', closing: 'Done and waiting to be closed, or the agent handed its report', wait: 'Nobody works on it: stopped or not started', ok: '', fail: '', stop: 'Halted before it ended', send: 'The agent is handing its report over', 'k-info': 'Ended, its result is not known', 'k-warn': 'Ended and needs a look: not reviewed, or changes asked', full: '', fast: '', deploy: 'A deploy is running', host: 'A job with no model; the icon says where it runs: this machine or the server', none: 'No agent or gate works on it now' },
     'gate.titleMain': 'Full gate on main',
     'gate.titleTask': 'Gate: {title}',
     'gate.titleDefault': 'Task gate',
