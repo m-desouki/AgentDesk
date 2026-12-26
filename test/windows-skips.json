@@ -74,6 +74,7 @@
   "merge-guarded.test.js": "runs git in projects in the temp folder, not tried on Windows",
   "merged-task-status.test.js": "uses ps",
   "monitor-fixes.test.js": "uses ps",
+  "phase0.test.js": "uses sh",
   "net-ping.test.js": "uses ps",
   "note-answers.test.js": "uses ps",
   "open-requests.test.js": "runs scripts in projects in the temp folder, not tried on Windows",
