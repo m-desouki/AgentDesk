@@ -3,7 +3,8 @@
 //
 // INTERFACE
 //   startRun({ claude (its real path, from lib/find-claude.js), key, model (a name in lib/credit-models.js, which also has its turns, minutes and
-//              effort), capUsd, prompt, repo, worktreesDir, base, task, id, extraEnv, onEvent, kind, tree }) ->
+//              effort), capUsd, prompt, repo, worktreesDir, base, task, id, extraEnv, onEvent, kind, tree, stateDir }) ->
+//     stateDir  the server's state folder: the run's throwaway folder is named for it, so only that server removes it later
 //     { pid (undefined until it started), worktree, branch, base, tree, stop(reason), kill(), leave(), done: Promise<result> }     throws RunError
 //     'no-worktree' or 'not-clean' before anything is spent
 //     kind     'build' (a new worktree), 'fix' or 'review': these two go on in the `tree` of a run before, which must stand at its last commit
@@ -14,7 +15,8 @@
 //   cleaned(text, key)         without the key, anything shaped like one, and control characters
 //   result   { outcome, model, spentUsd, basis, reportedUsd, answers, seconds, changed: [file], paths, worktree, branch, base, message, tip, answeredBy, structured,
 //              status, reason }
-//     tip      the commit that holds the work: made here when the run changed something and ended well, or was cut off by the service, else ''
+//     tip      the commit that holds the work: made here when the run changed something and ended well, was cut off by the service, or ended
+//              as 'too-long', or reached its cap on an answer that was cut off, else ''
 //     status, reason   of an error: the HTTP status, and what claude said of it on one line, cleaned like message and at most 300
 //              characters. Text for people to read: it is in no prompt
 //     answeredBy  the ids of the models that really answered. structured: a review's answer as it came; nothing here looks into it
@@ -23,6 +25,7 @@
 //     outcome  'done' | 'cap' | 'turns' | 'timeout' | 'owner' (they stopped it) | 'server' (the monitor stopped) | 'bad-key' | 'org-key' (it is for no single workspace) | 'no-credit' |
 //              'console-limit' | 'wrong-payer' | 'tampered' (also: a review after which something is changed) | 'off-limits' | 'unwatched' |
 //              'no-key-given' (claude could not get the key from us) | 'no-start' | 'no-result' | 'declined' (a safety check) | 'error' |
+//              'too-long' (an answer passed MAX_OUTPUT and claude gave up: what the run wrote is committed, lib/credit-service.js goes on once) |
 //              'network' | 'overloaded': the service failed and not the work, so it may be tried again (lib/credit-wait.js)
 //     message  claude's last words, or its error: cleaned of the key and of anything shaped like one, at most 2000 characters
 //
@@ -45,7 +48,7 @@
 //   (--bare would do that too, but it takes the tools for searching and creating files away.) So the run cannot start the project's
 //   tests: nobody has run them when it ends.
 //   Its environment and its home folder are made for the run and thrown away; the owner's settings and sign-in are not there. When it ended
-//   well, or the service cut it off, this server commits its work on the run's own branch, hooks off, files that git ignores too, so that nothing
+//   well, the service cut it off, or an answer was too long (also where the cap was reached first), this server commits its work on the run's own branch, hooks off, files that git ignores too, so that nothing
 //   of it is unseen. The work of one that ended otherwise stays uncommitted. Both wait for a review like any agent's. A run that changed nothing leaves no worktree.
 //   'off-limits': it changed settings, hooks, instructions for agents or a place for keys (OFF_LIMITS). None of that has taken effect, but somebody has to see it
 //   before they open the folder, so the run counts as failed.
@@ -57,7 +60,7 @@ const { MODELS, MAX_OUTPUT, costOf, worstAnswer, reserveFor } = require('./credi
 const { SCHEMA } = require('./credit-review');
 const { redact } = require('./redact');
 const { openKeyChannel } = require('./key-channel');
-const { PREFIX, STAND_INS, standIn } = require('./credit-leftovers');
+const { prefixOf, STAND_INS, standIn } = require('./credit-leftovers');
 const { WAITS, serviceEnd, mayHideAnswer, reasonOf } = require('./credit-wait');
 
 const TOOLS = ['Read', 'Edit', 'Write', 'Glob', 'Grep'];
@@ -98,8 +101,8 @@ const childEnv = (scratch, extra = {}, minutes = 60) => ({
   CLAUDE_CODE_API_KEY_HELPER_TTL_MS: String(2 * minutes * 60000), // longer than a run: it asks for the key once
   ...extra,
 });
-const makeScratch = () => {
-  const scratch = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), PREFIX));
+const makeScratch = (stateDir) => {
+  const scratch = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), prefixOf(stateDir)));
   for (const name of ['bin', 'home', 'config', 'tmp']) fs.mkdirSync(path.join(scratch, name), { mode: 0o700 });
   // claude looks for a saved sign-in by these names. With a home of its own it must find none, and open no window of the system
   for (const [name, code] of STAND_INS) fs.writeFileSync(path.join(scratch, 'bin', name), standIn(code), { mode: 0o700 });
@@ -232,6 +235,8 @@ const outcomeOf = ({ stopped, isStarted, result, retry }) => {
   if (/not scoped to a workspace/i.test(text)) return 'org-key'; // the API then wants a header that names one, and we send none
   if (/credit balance/i.test(text)) return 'no-credit';
   if (/usage limits|spend limit/i.test(text)) return 'console-limit';
+  // claude 2.1.358 gives the name; the words are its own about its request
+  if (result.api_error === 'max_output_tokens' || /^API Error: Claude's response exceeded the \d+ output token maximum/.test(text)) return 'too-long';
   return serviceEnd({ status: statusOf(result.api_error_status), code: result.api_error, stop: result.stop_reason, text: wordsOf(result) }) || 'error';
 };
 // claude writes its own words about an error as an answer of the model '<synthetic>'.
@@ -271,7 +276,7 @@ const startWatcher = (seconds) => {
   });
 };
 
-const startRun = ({ claude, key, model, capUsd, prompt, repo, worktreesDir, base, task, id, extraEnv, onEvent = () => {}, kind = 'build', tree: before = null }) => {
+const startRun = ({ claude, key, model, capUsd, prompt, repo, worktreesDir, base, task, id, extraEnv, onEvent = () => {}, kind = 'build', tree: before = null, stateDir }) => {
   if (before && !isAtTip(before)) throw new RunError('not-clean');
   const isReview = kind === 'review';
   const { minutes } = MODELS[model];
@@ -280,7 +285,7 @@ const startRun = ({ claude, key, model, capUsd, prompt, repo, worktreesDir, base
   let scratch = '';
   let watcher;
   try {
-    scratch = makeScratch();
+    scratch = makeScratch(stateDir);
     watcher = startWatcher(minutes * 60 + WATCH_EXTRA_S);
   } catch (e) { // a worktree that stays locked is never cleaned
     removeScratch(scratch);
@@ -359,7 +364,9 @@ const startRun = ({ claude, key, model, capUsd, prompt, repo, worktreesDir, base
       const ended = outcomeOf(run);
       const isOffLimits = changed.some((file) => OFF_LIMITS.test(file)) && !['bad-key', 'org-key', 'no-credit', 'console-limit', 'wrong-payer'].includes(ended);
       const outcome = isTampered ? 'tampered' : isOffLimits ? 'off-limits' : ended;
-      if ((outcome === 'done' || WAITS.includes(outcome)) && !isReview && changed.length) tip = commitWork(tree, changed, task, kind);
+      // cut answers can spend the cap before claude gives up on them: what was paid for is kept all the same
+      const isCutAtCap = outcome === 'cap' && run.result.stop_reason === 'max_tokens';
+      if ((isCutAtCap || ['done', 'too-long', ...WAITS].includes(outcome)) && !isReview && changed.length) tip = commitWork(tree, changed, task, kind);
       if (tip) tree.tip = tip;
       const isKept = isTampered || leaveWorktree(repo, tree, changed);
       const isAnswered = outcome === 'done' && run.result.subtype === 'success';

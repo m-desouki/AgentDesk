@@ -159,7 +159,7 @@ test('the spend record: the month it is now is never folded into the older sum, 
 test('the limit is a total: used up in December it is used up in January, in every other month, and by any clock', () => {
   const env = homeEnv(); const root = tmpDir();
   const december = Date.parse('2026-12-31T23:59:00Z'); const january = Date.parse('2027-01-01T00:01:00Z');
-  const refusedAt = (id, now, usd = 1.38) => assert.throws(() => spend.reserve(root, take(id, usd), env, now), { code: 'cap' }, new Date(now).toISOString());
+  const refusedAt = (id, now, usd = 1.46) => assert.throws(() => spend.reserve(root, take(id, usd), env, now), { code: 'cap' }, new Date(now).toISOString());
   const spent = (id, usd, now) => { spend.reserve(root, take(id, usd), env, now); spend.settle(root, id, { spentUsd: usd, basis: 'reported', outcome: 'done' }, env, now); };
   spend.changeCredit(root, { enabled: true }, env, december);
   spent('1', 6, december);
@@ -171,9 +171,9 @@ test('the limit is a total: used up in December it is used up in January, in eve
   for (const change of [{ enabled: false }, { enabled: true, stopped: '' }, { capUsd: 5 }, { capUsd: 10 }]) { spend.changeCredit(root, change, env, january); assert.ok(spend.readCredit(root, env, january).leftUsd <= 1); }
   refusedAt('3', january);
   spend.changeCredit(root, { capUsd: 20 }, env, january);
-  assert.throws(() => spend.reserve(root, take('3', 1.38, { agreedUsd: 10 }), env, january), { code: 'cap' }, 'not before the yes to it');
-  spent('3', 1.38, january);
-  assert.equal(spend.readCredit(root, env, january).leftUsd, 9.62);
+  assert.throws(() => spend.reserve(root, take('3', 1.46, { agreedUsd: 10 }), env, january), { code: 'cap' }, 'not before the yes to it');
+  spent('3', 1.46, january);
+  assert.equal(spend.readCredit(root, env, january).leftUsd, 9.54);
 });
 
 test('the limit is a total: also after so many runs that they are sums of months, and with a clock that jumps between them', () => {
@@ -196,7 +196,7 @@ test('a record from 1.6.0, whose limit was meant for a month: the same number as
   fs.writeFileSync(file, JSON.stringify(old), { mode: 0o600 });
   const { problem, enabled, capUsd, spentUsd, monthUsd, leftUsd } = spend.readCredit(root, env, january);
   assert.deepEqual([problem, enabled, capUsd, spentUsd, monthUsd, leftUsd], [undefined, true, 20, 19, 0, 1]);
-  assert.throws(() => spend.reserve(root, take('2', 1.38), env, january), { code: 'cap' });
+  assert.throws(() => spend.reserve(root, take('2', 1.46), env, january), { code: 'cap' });
 });
 
 test('the spend record: a task once, two failures in a row or one that would only repeat stop it, and the file stays small enough to read', () => {
@@ -498,7 +498,7 @@ test('who hangs up during the look leaves nothing running, and nothing more is s
 test('the limits are on the command line', () => {
   const args = runner.claudeArgs('sonnet', 1, 'ask').join(' ');
   for (const part of ['--restricted', '--settings {"apiKeyHelper":"ask"}', '--strict-mcp-config', '--tools Read,Edit,Write,Glob,Grep --allowedTools Read,Edit,Write,Glob,Grep', '--permission-mode dontAsk', '--model claude-sonnet-5-6', '--max-budget-usd 1 ']) assert.ok(args.includes(part), part);
-  assert.deepEqual([reserveFor('opus', 0.5), reserveFor('sonnet', 0.5)], [2.7, 1.38], 'the cap and one whole answer more');
+  assert.deepEqual([reserveFor('opus', 0.5), reserveFor('sonnet', 0.5)], [2.9, 1.46], 'the cap and one whole answer more');
 });
 
 test('how a run ends: its outcome, what it counts, and what is left behind', async (t) => {
@@ -522,7 +522,7 @@ test('a stop ends the process, also one that does not listen, and counts one who
     run.stop('owner');
     if (plan === 'deaf') run.stop('owner');
     const result = await run.done;
-    assert.deepEqual([result.outcome, result.basis, result.spentUsd > 2.2 && result.spentUsd <= 2.7], ['owner', 'highest', true], plan);
+    assert.deepEqual([result.outcome, result.basis, result.spentUsd > 2.4 && result.spentUsd <= 2.9], ['owner', 'highest', true], plan);
     assert.throws(() => process.kill(run.pid, 0), plan);
   }
 });
@@ -691,7 +691,7 @@ test('the reservation holds before every start: nothing starts once what is left
   await consoleKey.save(KEY); // first: what was spent before a key was added is not that key's (lib/credit-spend.js)
   spend.changeCredit(project.root, { enabled: true }, env);
   spend.reserve(project.root, take('90', 7.5), env); spend.settle(project.root, '90', { spentUsd: 7.5, basis: 'reported', outcome: 'done' }, env);
-  made.now.FAKE_PLAN = 'cap'; // counts $0.03, reserves $1.38
+  made.now.FAKE_PLAN = 'cap'; // counts $0.03, reserves $1.46
   await call('setting', { enabled: true });
   await ended(3); // the first is the one above
   assert.equal((await service.state()).stopped, 'failures');
@@ -700,7 +700,7 @@ test('the reservation holds before every start: nothing starts once what is left
   await call('setting', { enabled: true });
   await sleep(LONG_ENOUGH);
   const state = await service.state();
-  assert.deepEqual([state.isReady, state.leftUsd, state.minReserveUsd, started().length], [true, 1.04, 1.38, 2]);
+  assert.deepEqual([state.isReady, state.leftUsd, state.minReserveUsd, started().length], [true, 1.04, 1.46, 2]);
   assert.deepEqual(service.beside().next, [], 'the coordinator is not told to leave these tasks');
   await call('setting', { capUsd: 20 });
   await waitFor(() => started().length === 3, { what: 'the next task after the limit was raised' });
@@ -740,7 +740,7 @@ test('how many at once: the number of its own, 3 when nothing was chosen, whatev
 
 test('how many at once permits no money, no start without a yes and no seventh result', async (t) => {
   const tasks = Array.from({ length: 9 }, (_, i) => `TASK-${i + 1}`);
-  // $5 covers three times the most a run can cost ($1.38), not four times
+  // $5 covers three times the most a run can cost ($1.46), not four times
   const poor = newService(t, { atOnce: 5, plan: 'hang', tasks });
   await poor.consoleKey.save(KEY);
   await poor.call('setting', { capUsd: 5 });
@@ -751,7 +751,7 @@ test('how many at once permits no money, no start without a yes and no seventh r
   await poor.working(3);
   await sleep(LONG_ENOUGH);
   const { runs, reservedUsd } = await poor.service.state();
-  assert.deepEqual([runs.length, reservedUsd], [3, 4.14]);
+  assert.deepEqual([runs.length, reservedUsd], [3, 4.38]);
   poor.service.close();
   const full = await newOn(t, { atOnce: 5, tasks });
   await full.ended(6);
@@ -986,7 +986,7 @@ test('after a restart nothing starts before one new yes; the runs of the old ser
   await next.consoleKey.save(KEY);
   await sleep(LONG_ENOUGH);
   const state = await next.service.state();
-  assert.deepEqual([state.enabled, state.isReady, state.stopped, state.spentUsd, state.runs.map((run) => [run.outcome, run.basis]), next.started()], [true, false, '', 1.38, [['server', 'lost']], []]);
+  assert.deepEqual([state.enabled, state.isReady, state.stopped, state.spentUsd, state.runs.map((run) => [run.outcome, run.basis]), next.started()], [true, false, '', 1.46, [['server', 'lost']], []]);
   await next.call('setting', { enabled: true });
   await next.ended(4);
   assert.deepEqual([next.started(), next.tools.asked().length], [['TASK-2', 'TASK-3', 'TASK-4'], 1]);
@@ -1409,13 +1409,13 @@ test('beside the coordinator: no agent starts on the task; a run ends when the m
   const second = await start();
   t.after(() => second.child.kill('SIGTERM'));
   const { runs: [run], isReady, enabled } = await state();
-  assert.deepEqual([run.outcome, run.basis, run.spentUsd, git(project.root, 'worktree', 'list', '--porcelain').includes('locked'), enabled, isReady], ['lost', 'lost', 1.38, false, true, false]);
+  assert.deepEqual([run.outcome, run.basis, run.spentUsd, git(project.root, 'worktree', 'list', '--porcelain').includes('locked'), enabled, isReady], ['lost', 'lost', 1.46, false, true, false]);
   assert.equal(JSON.parse(fs.readFileSync(path.join(project.stateDir, 'agents.json'), 'utf8'))[`credit-${run.id}`].status, 'stopped');
   assert.equal(launch('TASK-7 build it', 'toolu_4').permissionDecision, undefined);
   // the folder of the run that was cut is what a later server removes, once it is a day old (lib/credit-leftovers.js)
   const left = () => fs.readdirSync(temp).filter((name) => name.startsWith('agentdesk-credit-')).length;
   assert.equal(left(), 1, 'the killed monitor left its folder');
-  assert.deepEqual([await removeLeftovers({ tmp: temp, env, now: Date.now() + 2 * 24 * 60 * 60 * 1000 }), left()], [process.getuid ? 1 : 0, process.getuid ? 0 : 1], 'a folder as a run really leaves it is known');
+  assert.deepEqual([await removeLeftovers({ stateDir: project.stateDir, tmp: temp, env, now: Date.now() + 2 * 24 * 60 * 60 * 1000 }), left()], [process.getuid ? 1 : 0, process.getuid ? 0 : 1], 'a folder as a run really leaves it is known');
 });
 
 test('the watcher ends the run when its time is up, and only then; a run whose watcher is ended is stopped', async (t) => {

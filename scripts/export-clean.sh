@@ -12,6 +12,8 @@
 #   - every line of a deny list, if there is one: .export-deny in the repository root (git-ignored), or the file named by
 #     EXPORT_DENY_FILE. One extended regular expression per line, matched without regard to case; # starts a comment.
 #     Put project names, host names, people's names and ports there. The list itself is never copied.
+#   - what the owner typed on the monitor, in every file (scripts/owner-text-check.js --all; skipped where there is no monitor
+#     state). It fails the export like the others: what is published cannot be taken back.
 # It creates no remote and pushes nothing.
 set -euo pipefail
 
@@ -62,6 +64,7 @@ if [ -f "$deny_file" ]; then
 else
   echo "export-clean: no deny list ($deny_file); only the built-in checks ran"
 fi
+node "$repo/scripts/owner-text-check.js" "$target" --all || found=1
 authors="$(git -C "$target" log --format='%an <%ae> / %cn <%ce>' | sort -u)"
 echo "export-clean: $(git -C "$target" rev-list --count HEAD) commit, $(git -C "$target" ls-files | wc -l | tr -d ' ') files, author: $authors"
 if [ "$found" -ne 0 ]; then echo "export-clean: NOT clean. Fix the source tree, delete $target and run again." >&2; exit 2; fi

@@ -2183,7 +2183,8 @@ const readTaskDetails = async (id) => {
     ...(updated ? { updated_date: updated } : {}),
     archived, description, plan, finalSummary, notes, ...lists,
     check: check && {
-      result: check.result || '', ...(check.interrupted ? { interrupted: true } : {}), commit: check.commit || '', exitCode: check.exitCode ?? null, finishedAt: check.finishedAt || '',
+      result: check.result || '', ...(check.interrupted ? { interrupted: true } : {}), commit: check.commit || '',
+      ...(Array.isArray(check.batch) ? { batch: check.batch.filter((one) => typeof one === 'string' && /^TASK-\d+(?:\.\d+)*$/i.test(one)) } : {}), exitCode: check.exitCode ?? null, finishedAt: check.finishedAt || '',
       ...['passed', 'failed', 'skipped', 'total'].reduce((o, k) => (typeof check[k] === 'number' ? { ...o, [k]: check[k] } : o), {}),
       log: typeof check.log === 'string' && path.resolve(check.log).startsWith(STATE_DIR + path.sep) ? check.log : '',
     },
@@ -2684,8 +2685,8 @@ const serve = () => http.createServer((req, res) => {
   setTimeout(runStateArchive, 60 * 1000).unref?.();
   setInterval(runStateArchive, 6 * 60 * 60 * 1000).unref?.();
   scheduler.start();
-  // the folders of credit runs that a killed server left (not in tests, which run against the machine's own temp folder)
-  if (WRITES_ENABLED && !process.env.AGENTDESK_KEEP_TEMP) setTimeout(() => removeLeftovers().then((n) => n && console.log(`removed ${n} old folders of credit runs from the temp folder`)), 2000).unref?.();
+  // the folders of credit runs that a killed server of this state folder left (not in tests, which run against the machine's own temp folder)
+  if (WRITES_ENABLED && !process.env.AGENTDESK_KEEP_TEMP) setTimeout(() => removeLeftovers({ stateDir: STATE_DIR }).then((n) => n && console.log(`removed ${n} old folders of credit runs from the temp folder`)), 2000).unref?.();
   if (netProbe && !netFake) netProbe.start();
 });
 const ownProcess = () => {

@@ -278,4 +278,4 @@ const roleLineOf = (config) => {
   return { handed: Number(session.handed) || 0, own: Number(session.own) || 0, list: (Array.isArray(session.list) ? session.list : []).slice().reverse() };
 };
 
-module.exports = { bashWritesOf, noteSession, noteHandedOut, noteOwnWork, roleLineOf, epochOf, MAX_LIST };
+module.exports = { commandsOf, bashWritesOf, noteSession, noteHandedOut, noteOwnWork, roleLineOf, epochOf, MAX_LIST };

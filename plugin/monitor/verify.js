@@ -77,8 +77,13 @@ const emitDone = (ok, word = ok ? 'passed' : 'failed') => emitEvent(`GATE-DONE $
 const GATE_ID = /^[A-Za-z0-9][\w.-]{0,63}$/;
 if (!GATE_ID.test(task)) { console.error(`verify: invalid gate id ${JSON.stringify(task)} (use TASK-n, MAIN, or letters, digits, dot, dash, underscore)`); process.exit(2); }
 
+// AGENTDESK_GATE_BATCH=TASK-a,TASK-b: `merge TASK-a:<branch> TASK-b:<branch>` (lib/merge-batch.js) runs this one gate for the merges of
+// all these tasks; the record and the log name them.
+const batch = (envValue('AGENTDESK_GATE_BATCH') || '').split(',').filter(Boolean);
+if (batch.some((id) => !/^TASK-\d+(?:\.\d+)*$/i.test(id))) { console.error(`${envName('AGENTDESK_GATE_BATCH')} must be TASK-n ids separated by commas`); process.exit(2); }
+const batchLine = batch.length ? `batch: one gate for the merges of ${batch.join(', ')}` : '';
 const now = () => new Date().toISOString();
-const record = (entry) => updateJson(FILE, (c) => { c[task] = { task, ...entry }; });
+const record = (entry) => updateJson(FILE, (c) => { c[task] = { task, ...entry, ...(batch.length ? { batch } : {}) }; });
 
 fs.mkdirSync(LOGS, { recursive: true });
 const log = path.join(LOGS, `${task}.log`);
@@ -471,6 +476,7 @@ const expectedLine = `expected about ${expected.seconds}s (${expected.source ===
 record({ result: 'running', commit, tree, lane, ...dirtyFlag(!tested.clean), startedAt: now(), ...(queuedAt ? { queuedAt } : {}), ...(machineRecord ? { machine: machineRecord } : {}) });
 for (const line of machineLines) console.log(`${task}: ${line}`);
 console.log(`${task}: ${laneLine}`);
+if (batchLine) console.log(`${task}: ${batchLine}`);
 console.log(`${task}: ${expectedLine}`);
 console.log(`${task}: ${preflightLine}`);
 if (batteryLine) console.log(`${task}: ${batteryLine}`);
@@ -502,7 +508,7 @@ const machineEnv = machine ? { ...machine.laneEnv, AGENTDESK_TEST_TIMEOUT_S: '0'
 // a test that runs AgentDesk itself must find its own project, not the monitor this session is bound to
 const baseEnv = config.bound ? require('./lib/session-binding').withoutSession() : process.env;
 const spawnOptions = { cwd: target, ...(config.bound || Object.keys(machineEnv).length ? { env: { ...baseEnv, ...machineEnv } } : {}), stdio: ['ignore', logFd, logFd], detached: true };
-fs.writeSync(logFd, `${laneLine}\n${preflightLine}\n${[browserPlanLine, keepAwakeLine, batteryLine, ...machineLines, launch.line, shellLine, loadWaitLine, modules.line].filter(Boolean).map((line) => `${line}\n`).join('')}`);
+fs.writeSync(logFd, `${laneLine}\n${preflightLine}\n${[batchLine, browserPlanLine, keepAwakeLine, batteryLine, ...machineLines, launch.line, shellLine, loadWaitLine, modules.line].filter(Boolean).map((line) => `${line}\n`).join('')}`);
 
 let timedOut = false;
 
