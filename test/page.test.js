@@ -482,7 +482,7 @@ test('alerts: failed steps and gates, a failed side job, high load, a clock past
   const kinds = (alerts) => Array.from(alerts, (alert) => `${alert.level}:${alert.kind}:${alert.id || ''}`);
   const calm = { rows: [{ id: 'TASK-1', step: 0, state: 'run', since: at(4), agent: { role: 'executor', model: 'fable' } }, { id: 'TASK-2', step: 3, state: 'wait', since: at(90) }],
     loose: [{ id: 'side-1', role: 'executor', model: 'fable', startedAt: at(6), status: 'working', live: true }],
-    gatesRecent: [{ id: 'MAIN', result: 'passed', finishedAt: at(30) }, { id: 'MAIN', result: 'failed', finishedAt: at(300) }], machine: { five: 2.5 }, timing, lanes, now: NOW };
+    gatesRecent: [{ id: 'MAIN', result: 'passed', finishedAt: at(30) }, { id: 'MAIN', result: 'failed', finishedAt: at(300) }], machine: { one: 2.5, level: 'safe' }, timing, lanes, now: NOW };
   assert.deepEqual(kinds(computeAlerts(calm)), [], 'a waiting step, an older failure of a gate that passed since and a clock within its usual time are no alert');
   assert.equal(verdictOf(computeAlerts(calm)), 'ok');
   assert.deepEqual(kinds(computeAlerts({ now: NOW })), [], 'nothing known is nothing wrong');
@@ -494,14 +494,15 @@ test('alerts: failed steps and gates, a failed side job, high load, a clock past
     rows: [{ id: 'TASK-3', step: 0, state: 'run', since: at(11), agent: { role: 'executor', model: 'fable' } }, { id: 'TASK-4', step: 2, state: 'fail', gate: 'TASK-4', since: at(5) }, { id: 'TASK-5', step: 4, state: 'run', gate: 'MAIN', since: at(9) }],
     loose: [{ id: 'side-2', note: 'docs', role: 'reviewer', model: 'sonnet', startedAt: at(7), status: 'working', live: true }, { id: 'side-3', status: 'failed', live: false, endedAt: at(1), keepMs: 3 * MIN }, { id: 'side-4', status: 'failed', live: false, endedAt: at(10), keepMs: 3 * MIN }, { id: 'side-5', status: 'stopped', live: false, endedAt: at(1) }],
     gatesRecent: [{ id: 'TASK-4', result: 'failed', finishedAt: at(5), fail: 2 }, { id: 'TASK-6', result: 'failed', finishedAt: at(20), summary: { fail: 3 } }, { id: 'TASK-7', result: 'failed', finishedAt: at(26 * 60) }],
-    machine: { five: 11.4 } });
+    machine: { one: 11.4, level: 'high' } });
   assert.deepEqual(kinds(busy), ['bad:stepFailed:TASK-4', 'bad:gateFailed:TASK-6', 'bad:sideFailed:side-3', 'warn:load:', 'warn:late:TASK-3'],
     'red first; the gate of a failed task row is said once; a failure older than a day, a side job that left the page and one the owner stopped are not alerts; the full gate is within its usual time; a side agent past its time (no task) is no alert');
   assert.equal(busy.find((alert) => alert.kind === 'gateFailed').count, 3);
   assert.equal(Math.round(busy.find((alert) => alert.id === 'TASK-3').ratio * 10), 22);
   assert.equal(verdictOf(busy), 'bad');
-  assert.equal(verdictOf(computeAlerts({ ...calm, machine: { five: 10 } })), 'warn');
-  assert.deepEqual(kinds(computeAlerts({ ...calm, machine: { five: 20 } })), ['bad:load:']);
+  assert.equal(verdictOf(computeAlerts({ ...calm, machine: { one: 10, level: 'high' } })), 'warn');
+  assert.deepEqual(kinds(computeAlerts({ ...calm, machine: { one: 31, level: 'danger' } })), ['bad:load:']);
+  assert.deepEqual(kinds(computeAlerts({ ...calm, machine: { one: 40, five: 40, level: 'safe' } })), [], 'the level is the server\'s, never the page\'s own reading of the numbers');
   assert.equal(verdictOf(computeAlerts({ ...calm, lost: true })), 'lost');
   // tasks that failed in the same full gate share one banner (2026-11-28: one MAIN failure showed as two red lines)
   const together = computeAlerts({ now: NOW, rows: [{ id: 'TASK-8', step: 4, state: 'fail', gate: 'MAIN' }, { id: 'TASK-9', step: 4, state: 'fail', gate: 'MAIN' }, { id: 'TASK-10', step: 2, state: 'fail', gate: 'TASK-10' }] });

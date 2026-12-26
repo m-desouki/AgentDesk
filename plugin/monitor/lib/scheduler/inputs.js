@@ -179,7 +179,7 @@ const buildSnapshot = (state, extra = {}) => {
     items.push({ ...shared('DEPLOY', 'deploy', 5, deployCovers), commit: passed || deployCommit, ...(deployCovers.some((c) => c.held) ? { held: true } : {}) });
   }
 
-  return { now, load: { one: Number(machine.one) || 0, cores: Number(machine.cores) || 0 }, gatesRunning, running, items };
+  return { now, load: { one: Number(machine.one) || 0, cores: Number(machine.cores) || 0, ...(machine.level ? { level: machine.level } : {}) }, gatesRunning, running, items };
 };
 
 module.exports = { buildSnapshot, durationsOf, stagesOf, DEFAULT_MINUTES };

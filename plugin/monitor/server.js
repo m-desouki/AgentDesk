@@ -43,6 +43,7 @@ const CONFIG_FILE = locateConfigFile().file; // located before the session's id 
 delete process.env.CLAUDE_CODE_SESSION_ID; // `serve` run in a session: what this server starts belongs to its own project, wherever that session is bound later
 const { createNetProbe, fakeSnapshot } = require('./lib/net-ping');
 const i18n = require('./lib/i18n-safe');
+const loadLevel = require('./lib/load-level');
 const gateLive = require('./lib/gate-live');
 const gateResult = require('./lib/gate-result');
 const { liveGateHoldersAsync } = require('./lib/gate-lock');
@@ -241,11 +242,33 @@ const readRunningGateIds = async () => {
   if (REPLAY && Array.isArray(REPLAY.gates)) REPLAY.gates.forEach((g) => gates.add(String(g)));
   return [...gates];
 };
+// The load level (lib/load-level.js) and the automatic intervention in danger (lib/load-guard.js) ride on this 5-second reading:
+// machine.level, machine.limits and machine.guard are the one definition the page, next.room and the gate read.
+let loadGuard = null;
+const loadGuardOf = () => {
+  if (loadGuard !== null) return loadGuard;
+  const enabled = !process.env.MONITOR_STATE_DIR && !process.env.MONITOR_REPLAY && !reader.isReader && process.env.AGENTDESK_LOAD_GUARD !== 'off';
+  if (!enabled) return (loadGuard = false);
+  const { createGuard, systemDeps } = require('./lib/load-guard');
+  const feed = (kind, text) => {
+    try { require('./lib/safe-write').appendFeedLine(path.join(STATE_DIR, 'feed.jsonl'), { id: crypto.randomBytes(6).toString('hex'), at: new Date().toISOString(), kind, ref: '', text }); }
+    catch (e) { console.error('load guard: feed line not written', e && e.message); }
+  };
+  loadGuard = createGuard({ stateDir: STATE_DIR, deps: systemDeps({ stateDir: STATE_DIR, root: config.root, language: config.language, translate: i18n.translate, feed }) });
+  process.on('exit', () => { try { loadGuard.release(); } catch { /* best effort: the next server resumes them */ } });
+  return loadGuard;
+};
 const readMachineLoad = async () => {
   const [one, five, fifteen] = os.loadavg();
-  const base = { platform: process.platform, one: Math.round(one * 10) / 10, five: Math.round(five * 10) / 10, fifteen: Math.round(fifteen * 10) / 10, cores: os.cpus().length };
+  const cores = loadLevel.coreCount();
+  const base = { platform: process.platform, one: Math.round(one * 10) / 10, five: Math.round(five * 10) / 10, fifteen: Math.round(fifteen * 10) / 10, cores };
   const [gateIds, heavyLocalWork] = await Promise.all([readRunningGateIds(), readHeavyLocalWork()]);
-  return { ...base, gates: gateIds.length, gateIds, heavyLocalWork };
+  const loadStart = config.scheduler?.loadStart || null;
+  let view = null;
+  const guard = loadGuardOf();
+  if (guard) { try { view = guard.tick({ one, cores, loadStart }); } catch (e) { console.error('load guard failed', e && e.message); } }
+  if (!view) { const limits = loadLevel.limitsOf({ cores, loadStart }); view = { level: loadLevel.levelOf(one, limits), limits, guard: { active: false, step: 0, since: '' } }; }
+  return { ...base, level: view.level, limits: { high: view.limits.high, danger: view.limits.danger }, guard: view.guard, gates: gateIds.length, gateIds, heavyLocalWork };
 };
 
 const readUserActions = () => Object.values(readJson(USER_ACTIONS_FILE))

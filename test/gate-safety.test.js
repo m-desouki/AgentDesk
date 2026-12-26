@@ -149,6 +149,21 @@ test('waitForLoad: after the longest wait the gate runs anyway; a wait of 0 neve
   assert.deepEqual([none.waited, none.gaveUp, told], [false, true, false]);
 });
 
+test('waitForLoad with no limit: waits until it is quiet and says so again every remindMs', () => {
+  const c = clock();
+  const loads = Array.from({ length: 45 }, () => 20).concat([5]);
+  const still = [];
+  const result = safety.waitForLoad({ max: 10, waitMs: Infinity, pollMs: 30000, remindMs: 600000, load: () => loads.shift(), onStill: (load, ms) => still.push(ms), ...c });
+  assert.deepEqual(result, { load: 5, waitedMs: 45 * 30000, waited: true, gaveUp: false });
+  assert.deepEqual(still, [600000, 1200000]);
+});
+
+test('waitForLoad: busy() decides when given (the load guard holds a gate whatever the load)', () => {
+  let holds = 3;
+  const result = safety.waitForLoad({ max: 10, waitMs: Infinity, pollMs: 1000, load: () => 1, busy: () => holds-- > 0, ...clock() });
+  assert.deepEqual([result.waited, result.waitedMs], [true, 2000]);
+});
+
 // --- verify.js, end to end ---
 const GATE_ENV = { VERIFY_NO_PREFLIGHT: '1' };
 const flagProject = () => {
@@ -213,12 +228,43 @@ test('a bad load setting ends the gate with exit code 2 and a message', () => {
   }
 });
 
-// A lane that takes the machine lock waits for the load after it (lib/machine-lock.js); one without it, as before, does not.
-test('a task gate on a lane without the machine lock does not wait for the load', () => {
+// Every gate waits for the load (TASK-498): a task gate on a lane without the machine lock too.
+test('a task gate on a lane without the machine lock waits for the load too, and keeps its place meanwhile', () => {
   const project = makeProject({ withGit: true, config: { gate: { lanes: { full: { command: 'node gate.js', machineLock: false } } } }, files: { 'gate.js': 'process.exit(0);\n' } });
-  const result = runScript(project, 'verify.js', ['TASK-7'], { env: { ...GATE_ENV, VERIFY_LOAD_MAX: '0.0001', VERIFY_LOAD_WAIT_S: '30' } });
+  const result = runScript(project, 'verify.js', ['TASK-7'], { env: { ...GATE_ENV, VERIFY_LOAD_MAX: '0.0001', VERIFY_LOAD_WAIT_S: '1', VERIFY_LOAD_POLL_S: '0.2' } });
   assert.equal(result.status, 0, result.stderr + result.stdout);
-  assert.doesNotMatch(result.stdout, /waiting-for-load/);
+  assert.match(result.stdout, /GATE-STEP waiting-for-load/);
+  assert.match(logOf(project, 'TASK-7'), /^load wait: .*ran anyway after 1s/m);
+  const feed = fs.readFileSync(path.join(project.stateDir, 'feed.jsonl'), 'utf8');
+  assert.match(feed, /TASK-7 (waits for the load to fall before its tests start|ينتظر انخفاض الحمل)/, 'the feed says why');
+  assert.equal(fs.existsSync(path.join(project.stateDir, 'locks', 'id-TASK-7.queued')), false, 'the queued mark is gone after the wait');
+});
+
+test('while the load guard holds the project a TASK gate waits, a MAIN gate does not', () => {
+  const make = () => makeProject({ withGit: true, config: { gate: { lanes: { full: { command: 'node gate.js', machineLock: false } } } }, files: { 'gate.js': 'process.exit(0);\n' } });
+  const hold = (project) => { fs.mkdirSync(project.stateDir, { recursive: true }); fs.writeFileSync(path.join(project.stateDir, 'load-guard.json'), JSON.stringify({ active: true, step: 1, updatedAt: new Date(Date.now() + 60000).toISOString() })); };
+  const task = make();
+  hold(task);
+  const held = runScript(task, 'verify.js', ['TASK-7'], { env: { ...GATE_ENV, VERIFY_LOAD_MAX: '0', VERIFY_LOAD_WAIT_S: '1', VERIFY_LOAD_POLL_S: '0.2' } });
+  assert.equal(held.status, 0, held.stderr + held.stdout);
+  assert.match(held.stdout, /TASK-7: waiting, the monitor holds new gates while the load is in danger/);
+  const main = make();
+  hold(main);
+  const free = runScript(main, 'verify.js', ['MAIN'], { env: { ...GATE_ENV, VERIFY_LOAD_MAX: '0', VERIFY_LOAD_WAIT_S: '30' } });
+  assert.equal(free.status, 0, free.stderr + free.stdout);
+  assert.doesNotMatch(free.stdout, /waiting-for-load/);
+});
+
+test('a gate records its test group for the load guard while it runs, and removes it at the end', async () => {
+  const project = flagProject();
+  const gate = startScript(project, 'verify.js', ['TASK-3'], { env: GATE_ENV });
+  const dir = path.join(project.stateDir, 'run', 'tests');
+  await waitFor(() => fs.existsSync(dir) && fs.readdirSync(dir).some((f) => f.endsWith('.json')), { what: 'the record of the test group' });
+  const entry = readJson(path.join(dir, fs.readdirSync(dir).find((f) => f.endsWith('.json'))));
+  assert.deepEqual([entry.kind, entry.task, entry.group, entry.owner > 1, entry.root > 1], ['gate', 'TASK-3', true, true, true]);
+  fs.writeFileSync(path.join(project.root, '.monitor', 'go'), '');
+  await gate.exited;
+  assert.deepEqual(fs.readdirSync(dir).filter((f) => f.endsWith('.json')), []);
 });
 
 test('one full gate at a time: a full gate in another checkout of the project waits for the running one', async () => {
