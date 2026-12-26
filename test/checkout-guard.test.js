@@ -40,6 +40,20 @@ test('gitMoves: git commands in $(...) and backticks are read, in the folder the
     assert.deepEqual(subcommands(command), [], command);
 });
 
+test('gitMoves: NAME=value earlier in the command, GIT_DIR, --git-dir and --work-tree name the folder; a quoted heredoc is not read', () => {
+  assert.deepEqual(subcommands('W=/wt; git -C $W -c user.name=x merge --no-ff main -m y'), ['merge /wt']);
+  assert.deepEqual(subcommands('export W="/a"; cd "${W}/b" && git checkout main'), ['checkout /a/b']);
+  assert.deepEqual(subcommands('W=/a; W=$W/b; git -C $W reset --hard'), ['reset /a/b']);
+  assert.deepEqual(subcommands('X=$(pwd); git -C $X merge y'), ['merge /repo/$X']);
+  assert.deepEqual(subcommands('git --git-dir=/m/.git merge x'), ['merge /m']);
+  assert.deepEqual(subcommands('git --git-dir /m/.git --work-tree /w checkout x'), ['checkout /w']);
+  assert.deepEqual(subcommands('GIT_DIR=/m/.git git rebase x'), ['rebase /m']);
+  assert.deepEqual(subcommands('export GIT_DIR=/m/.git; git pull'), ['pull /m']);
+  assert.deepEqual(subcommands('GIT_DIR=/m/.git; git pull'), ['pull /repo'], 'not exported: git does not see it');
+  assert.deepEqual(subcommands("cat <<'EOF'\n$(git checkout main)\nEOF\ngit status"), []);
+  assert.deepEqual(subcommands("cat <<EOF\ndon't $(git checkout main)\nEOF"), ['checkout /repo']);
+});
+
 test('the refusal names the gate, the checkout and what to do instead', () => {
   const message = blockMessage({ subcommand: 'checkout', dir: '/repo' }, { task: 'MAIN', pid: 42, at: '2026-11-29T07:55:00Z', target: '/repo' });
   assert.match(message, /checkout guard/);

@@ -12,21 +12,35 @@ const { shownPath } = require('./cli-command');
 
 const ALWAYS = new Set(['checkout', 'switch', 'merge', 'rebase', 'pull']);
 const RESET_MOVES = new Set(['--hard', '--merge', '--keep']); // a plain or --soft reset leaves the files alone
-const GIT_OPTIONS_WITH_VALUE = new Set(['-c', '--namespace', '--exec-path', '--config-env']);
+const GIT_OPTIONS_WITH_VALUE = new Set(['-c', '--namespace', '--exec-path', '--config-env', '--git-dir', '--work-tree']);
 
 const expandHome = (dir) => (dir === '~' ? os.homedir() : dir.startsWith('~/') ? path.join(os.homedir(), dir.slice(2)) : dir);
 
-// The git subcommand of `git ...` words, the directory it acts on (from `-C` and `--work-tree`) and the words before the subcommand
-// (options: `-c name=value` and the like), or null.
-const gitCall = (args, cwd) => {
+// A git folder stands for its checkout: `--git-dir=/repo/.git` acts on /repo.
+const checkoutOf = (dir) => (path.basename(dir) === '.git' ? path.dirname(dir) : dir);
+
+// The git subcommand of `git ...` words, the directory it acts on (from GIT_DIR / GIT_WORK_TREE in its environment, `-C`, `--git-dir`
+// and `--work-tree`) and the words before the subcommand (options: `-c name=value` and the like), or null.
+const gitCall = (args, cwd, env = new Map()) => {
   let dir = cwd;
+  const named = { '--git-dir': env.get('GIT_DIR'), '--work-tree': env.get('GIT_WORK_TREE') }; // the options win over the environment
+  const done = (at) => {
+    const tree = named['--work-tree'] !== undefined ? path.resolve(dir, expandHome(named['--work-tree']))
+      : named['--git-dir'] !== undefined ? checkoutOf(path.resolve(dir, expandHome(named['--git-dir']))) : dir; // the files, else the repository
+    return { subcommand: args[at], rest: args.slice(at + 1), dir: tree, options: args.slice(0, at) };
+  };
   for (let at = 0; at < args.length; at += 1) {
     const word = args[at];
-    if (word === '-C') { dir = path.resolve(dir, expandHome(args[at + 1] || '.')); at += 1; continue; }
-    if (word.startsWith('--work-tree=')) { dir = path.resolve(dir, expandHome(word.slice(12))); continue; }
+    const [option, joined] = word.startsWith('--') && word.includes('=') ? [word.slice(0, word.indexOf('=')), word.slice(word.indexOf('=') + 1)] : [word, undefined];
+    if (['-C', '--git-dir', '--work-tree'].includes(option)) {
+      const value = joined !== undefined ? joined : args[at + 1] || '.';
+      if (option === '-C') dir = path.resolve(dir, expandHome(value)); else named[option] = value;
+      if (joined === undefined) at += 1;
+      continue;
+    }
     if (GIT_OPTIONS_WITH_VALUE.has(word)) { at += 1; continue; }
     if (word.startsWith('-')) continue;
-    return { subcommand: word, rest: args.slice(at + 1), dir, options: args.slice(0, at) };
+    return done(at);
   }
   return null;
 };
@@ -35,16 +49,36 @@ const movesHead = ({ subcommand, rest }) => ALWAYS.has(subcommand) || (subcomman
 
 // The text of every command substitution, `$(...)` or `...` in backticks, outside single quotes and comments, with where it starts:
 // [{ at, body }]. Its commands run too, and the reader below sees only the command they are a word of (`echo $(git push)` runs echo).
-const substitutions = (command) => {
+// A heredoc body is read only when its delimiter is not quoted (`<<EOF`: the shell expands it; `<<'EOF'`: plain text), and there quotes
+// are plain characters.
+const HEREDOC_START = /^<<(-?)\s*(?:'([^'\n]+)'|"([^"\n]+)"|\\([\w.-]+)|([\w.-]+))/;
+const substitutions = (command, plain = false) => {
   const text = String(command || '');
   const found = [];
+  const heredocs = []; // waiting for their body, which starts after the next newline
   let quoted = false; // inside double quotes, where a substitution still runs
   for (let i = 0; i < text.length; i += 1) {
     const ch = text[i];
     if (ch === '\\') { i += 1; continue; }
-    if (ch === '"') { quoted = !quoted; continue; }
-    if (!quoted && ch === "'") { const end = text.indexOf("'", i + 1); if (end < 0) break; i = end; continue; }
-    if (!quoted && ch === '#' && (i === 0 || /\s/.test(text[i - 1]))) { const end = text.indexOf('\n', i); if (end < 0) break; i = end; continue; }
+    if (!plain && ch === '"') { quoted = !quoted; continue; }
+    if (!plain && !quoted && ch === "'") { const end = text.indexOf("'", i + 1); if (end < 0) break; i = end; continue; }
+    if (!plain && !quoted && ch === '#' && (i === 0 || /\s/.test(text[i - 1]))) { const end = text.indexOf('\n', i); if (end < 0) break; i = end - 1; continue; }
+    if (!plain && !quoted && ch === '<' && text[i + 1] === '<' && text[i + 2] !== '<') {
+      const heredoc = HEREDOC_START.exec(text.slice(i));
+      if (heredoc) { heredocs.push({ word: heredoc[2] || heredoc[3] || heredoc[4] || heredoc[5], tabs: heredoc[1] === '-', expands: Boolean(heredoc[5]) }); i += heredoc[0].length - 1; continue; }
+    }
+    if (ch === '\n' && heredocs.length && !quoted) {
+      for (const { word, tabs, expands } of heredocs.splice(0)) {
+        const bodyStart = i + 1;
+        for (;;) { // up to the delimiter line
+          const end = text.indexOf('\n', i + 1);
+          const line = text.slice(i + 1, end < 0 ? text.length : end);
+          if ((tabs ? line.replace(/^\t+/, '') : line) === word || end < 0) { if (expands) found.push(...substitutions(text.slice(bodyStart, i + 1), true).map((one) => ({ ...one, at: one.at + bodyStart }))); i = end < 0 ? text.length : end; break; }
+          i = end;
+        }
+      }
+      continue;
+    }
     if (ch === '`') { const end = text.indexOf('`', i + 1); found.push({ at: i, body: text.slice(i + 1, end < 0 ? text.length : end) }); if (end < 0) break; i = end; continue; }
     if (ch === '$' && text[i + 1] === '(') {
       let depth = 0;
@@ -58,30 +92,52 @@ const substitutions = (command) => {
 };
 const MAX_DEPTH = 6;
 
-// The git commands of `command` without its substitutions, and the folder that its `cd`s end in.
+const ASSIGNMENT = /^([A-Za-z_]\w*)=([\s\S]*)$/;
+// $NAME and ${NAME} replaced by a value the command itself gave earlier (`W=/repo; git -C $W ...`); any other stays as written.
+const expand = (word, vars) => word.replace(/\$\{([A-Za-z_]\w*)\}|\$([A-Za-z_]\w*)/g, (found, braced, bare) => (vars.has(braced || bare) ? vars.get(braced || bare) : found));
+
+// The git commands of `command` without its substitutions, and where the shell is after it: { calls, dir, vars, exported }.
+// vars: plain `NAME=value` and `export NAME=value` commands earlier in the same command; a value from a substitution is not known.
 const readChain = (command, start) => {
   const calls = [];
-  let dir = start;
+  let { dir } = start;
+  const vars = new Map(start.vars);
+  const exported = new Set(start.exported);
   for (const segment of simpleCommands(command)) {
-    const [program, ...rest] = programWords(wordsOf(segment));
+    const words = wordsOf(segment);
+    const exporting = words[0] === 'export';
+    const assigned = exporting ? words.slice(1).filter((word) => !word.startsWith('-')) : words;
+    if (assigned.length && assigned.every((word) => ASSIGNMENT.test(word))) {
+      for (const word of assigned) {
+        const [, name, value] = ASSIGNMENT.exec(word);
+        if (/\$\(/.test(value) || value === '') vars.delete(name); else vars.set(name, expand(value, vars)); // `W=`pwd`` arrives as `W=`
+        if (exporting) exported.add(name);
+      }
+      continue;
+    }
+    const programAndArgs = programWords(words);
+    const [program, ...rest] = programAndArgs.map((word) => expand(word, vars));
     if (!program) continue;
+    // `NAME=value git ...`: in git's environment only; GIT_DIR and GIT_WORK_TREE are read, exported ones too
+    const env = new Map([...exported].filter((name) => vars.has(name)).map((name) => [name, vars.get(name)]));
+    for (const word of words.slice(0, words.length - programAndArgs.length)) { const found = ASSIGNMENT.exec(word); if (found) env.set(found[1], expand(found[2], vars)); }
     if (program === 'cd' || program === 'pushd') {
       const to = rest.find((word) => !word.startsWith('-'));
       if (to !== undefined || program === 'cd') dir = path.resolve(dir, expandHome(to === undefined ? '~' : to));
       continue;
     }
     if (path.basename(program) !== 'git') continue;
-    const call = gitCall(rest, dir);
+    const call = gitCall(rest, dir, env);
     if (call) calls.push(call);
   }
-  return { calls, dir };
+  return { calls, dir, vars, exported };
 };
 
 // [{ subcommand, rest, dir, options }] for every git command in `command`; cwd: where the command starts. The commands of a substitution
-// come first and act in the folder that the `cd`s before it lead to.
+// come first and act in the folder (and with the values) that the commands before it lead to.
 const gitCalls = (command, cwd, depth = 0) => {
-  const start = path.resolve(cwd || process.cwd());
-  const inner = depth < MAX_DEPTH ? substitutions(command).flatMap(({ at, body }) => gitCalls(body, readChain(command.slice(0, at), start).dir, depth + 1)) : [];
+  const start = typeof cwd === 'object' && cwd ? cwd : { dir: path.resolve(cwd || process.cwd()), vars: new Map(), exported: new Set() };
+  const inner = depth < MAX_DEPTH ? substitutions(command).flatMap(({ at, body }) => gitCalls(body, readChain(command.slice(0, at), start), depth + 1)) : [];
   return [...inner, ...readChain(command, start).calls];
 };
 // The ones that would move HEAD or rewrite files: [{ subcommand, dir }].

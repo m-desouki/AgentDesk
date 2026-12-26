@@ -5,10 +5,13 @@
 // Setting: protectedBranches in .claude/monitor.json, a list of branch names; ["main"] when it is absent or the file cannot be read. An
 // empty list or another value is refused as `agentdesk merge` refuses it (lib/merge-guarded.js): then every git command that may change a
 // branch is refused, with the reason. A folder that belongs to no project with a .claude/monitor.json is left alone, as with the other guards.
-// `-c core.hooksPath=...` and `--config-env core.hooksPath=...` skip the git hooks as --no-verify does, and are refused the same way.
-// The folder: `git -C`, and a `cd` earlier in the command, are followed. A folder only the shell knows (`cd "$D"`) has an unknown branch:
-// there merge, pull, reset and rebase are refused only when the command also names a protected branch; push and update-ref read their
-// target. Commands in `$(...)` and backticks are read too.
+// Pointing git at other hooks skips them as --no-verify does, and is refused the same way: `-c core.hooksPath=...`, `--config-env`,
+// `git config core.hooksPath ...` and GIT_CONFIG_KEY_n / GIT_CONFIG_PARAMETERS naming core.hooksPath.
+// The folder: `cd`, `git -C`, `--git-dir`, `--work-tree` and GIT_DIR are followed, with `NAME=value` and `export NAME=value` given earlier
+// in the same command (`W=/repo; git -C $W merge x`). A folder only the shell knows (`cd "$D"`) has an unknown branch: there merge, pull,
+// reset and rebase are let through, since the branch they change is that unknown one (a name in the command is where they take from).
+// A push names its target: one only the shell knows (`HEAD:$B`) is refused, except $(git branch --show-current) and the like.
+// Commands in `$(...)`, backticks and unquoted heredocs are read too. Not followed: eval, xargs, aliases, functions, pushd/popd stacks.
 // Not covered here: `git branch -f`, `checkout -B`, `fetch origin main:main` and commits made on a protected branch. They move it only in
 // the local copy, and are left to a git hook of the repository (reference-transaction), which sees every move of a branch inside git.
 // It reads the text of the command, so it guards against mistakes; it is not a security boundary. A failure in here lets the command through
@@ -62,26 +65,24 @@ const protectedBranches = (dir) => {
   return Array.isArray(value) && value.length && value.every(require('../monitor/lib/branch-name').isBranchName) ? value : { invalid: true };
 };
 
-// For a folder only the shell knows: the protected branch that the command names anywhere (main, origin/main, HEAD:main, main~1), or ''.
-const namedIn = (command, branches) => branches.find((branch) => command.split(/[\s'"`;&|()<>=]+/).some((word) => {
-  const name = shortName(word.replace(/^.*:/, '').replace(/[~^].*$/, ''));
-  return name === branch || name.endsWith(`/${branch}`);
-})) || '';
-
 const shortName = (ref) => ref.replace(/^\+/, '').replace(/^(?:refs\/)?heads\//, '');
 const ENDS_ONLY = new Set(['--abort', '--quit']); // gives a merge or rebase up; the branch stays where it was
 const MAY_CHANGE = new Set(['push', 'merge', 'pull', 'rebase', 'update-ref']);
 
 // The protected branch that a push would write, or ''.
-const pushed = (args, branches, current) => {
+const UNKNOWN = Symbol('a target only the shell knows');
+const pushed = (args, branches, current, command) => {
   if (args.some((word) => ['--all', '--branches', '--mirror'].includes(word))) return branches[0] || '';
   const refs = plainWords(args, ['-o', '--push-option', '--repo', '--receive-pack', '--exec']).slice(args.some((word) => /^--repo(?:=|$)/.test(word)) ? 0 : 1);
   if (!refs.length) return !args.includes('--tags') && branches.includes(current) ? current : '';
   for (const ref of refs) {
     const target = shortName(ref.slice(ref.lastIndexOf(':') + 1));
     if (/^\+?:$/.test(ref)) return branches[0] || ''; // every branch both sides have
-    // HEAD, @ and a name only the shell knows, as $(git branch --show-current), stand for the current branch
-    const name = target === 'HEAD' || target === '@' || target.startsWith('$') ? current : target;
+    // HEAD, @ and $(git branch --show-current) or $(git rev-parse --abbrev-ref HEAD) stand for the current branch; another name only the
+    // shell knows could be any branch
+    const ownName = target.startsWith('$(') && /--show-current|--abbrev-ref/.test(command);
+    if (target.includes('$') && !ownName) return UNKNOWN;
+    const name = target === 'HEAD' || target === '@' || ownName ? current : target;
     const hit = branches.find((branch) => branch === name || (name.includes('*') && branch.startsWith(name.split('*')[0])));
     if (hit) return hit;
   }
@@ -99,7 +100,7 @@ const resetMoves = (args, dir) => {
 const changed = ({ subcommand, args, dir, command }, branches, current) => {
   const onCurrent = branches.includes(current) ? current : '';
   const named = (word) => (word && branches.includes(shortName(word)) ? shortName(word) : '');
-  if (subcommand === 'push') return pushed(args, branches, current);
+  if (subcommand === 'push') return pushed(args, branches, current, command);
   if (subcommand === 'reset') return onCurrent && resetMoves(args, dir) ? onCurrent : '';
   if (subcommand === 'merge') return args.some((word) => ENDS_ONLY.has(word)) ? '' : onCurrent;
   if (subcommand === 'pull') return plainWords(args).slice(1).some((ref) => !named(ref)) ? onCurrent : ''; // another branch merged in
@@ -124,8 +125,15 @@ const mayChange = ({ subcommand, args, dir }) => (subcommand === 'reset' ? reset
 const HOOKS_PATH = /^core\.hookspath(?:=|$)/i;
 const setsHooksPath = (gitOptions) => gitOptions.some((word, at) => (['-c', '--config-env'].includes(gitOptions[at - 1]) && HOOKS_PATH.test(word))
   || (word.startsWith('--config-env=') && HOOKS_PATH.test(word.slice('--config-env='.length))));
-const skipsHooks = ({ subcommand, args, gitOptions }) => {
-  if (setsHooksPath(gitOptions)) return true;
+// `git config core.hooksPath x` / `git config set core.hooksPath x`, but not a read (--get, --list, get) or --unset
+const configsHooksPath = (args) => {
+  const words = plainWords(args, ['--file', '-f', '--blob', '--type', '--default', '--comment']);
+  const key = words.findIndex((word) => HOOKS_PATH.test(word) && !word.includes('='));
+  return key >= 0 && words.length > key + 1 && !args.some((word) => /^--(?:get|get-all|get-regexp|list|unset|unset-all|get-urlmatch)$/.test(word)) && !['get', 'unset', 'list'].includes(words[0]);
+};
+const ENV_HOOKS_PATH = /GIT_CONFIG_(?:KEY_\d+|PARAMETERS)=["'\\]*[^\s]*core\.hookspath/i;
+const skipsHooks = ({ subcommand, args, gitOptions, command }) => {
+  if (setsHooksPath(gitOptions) || ENV_HOOKS_PATH.test(command) || (subcommand === 'config' && configsHooksPath(args))) return true;
   const options = args.includes('--') ? args.slice(0, args.indexOf('--')) : args;
   return options.includes('--no-verify') || (subcommand === 'commit' && options.some((word) => /^-[aeqsv]*n/.test(word))); // commit -n is the same
 };
@@ -155,8 +163,9 @@ const refusal = (command, cwd) => {
       continue;
     }
     // `cd "$D"`: the shell's folder is not known here, nor its branch
-    if (!branchOf.has(dir)) branchOf.set(dir, /[$`]/.test(dir) ? namedIn(command, branches) : currentBranch(dir));
+    if (!branchOf.has(dir)) branchOf.set(dir, /[$`]/.test(dir) ? '' : currentBranch(dir));
     const branch = changed(git, branches, branchOf.get(dir));
+    if (branch === UNKNOWN) return `Refused by the AgentDesk branch guard: \`git push\` to a branch only the shell knows (a $ name) could write a protected branch; name the branch in the command. For a protected one, use agentdesk merge TASK-n.`;
     if (branch) return `Refused by the AgentDesk branch guard: \`git ${git.subcommand}\` would change the protected branch ${branch}. ${instead}`;
     branchOf.set(dir, branchAfter(git, branches, branchOf.get(dir)));
   }

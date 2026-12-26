@@ -106,24 +106,45 @@ test('git commands in $(...) and backticks are read, also inside double quotes',
   refused(projectOn('main'), ['echo "$(git merge x)"', 'echo `git reset --hard HEAD~1`']);
 });
 
-test('a folder from cd: a written path is followed; a variable one refuses merge, pull, reset and rebase only when the command names a protected branch', () => {
+test('a folder from cd: a written path is followed; in one only the shell knows merge, pull, reset and rebase go through, a push reads its target', () => {
   const project = projectOn('main');
   const worktree = path.join(path.dirname(project.root), 'task-tree');
   git(project.root, 'worktree', 'add', '-q', worktree, 'task-1');
   fs.mkdirSync(path.join(project.root, 'sub'));
   refused(project, ['cd sub && git merge x', 'cd sub; git reset --hard HEAD~1', `cd ${worktree} && cd ${project.root} && git merge x`, `cd ${worktree}/.. && cd ${path.basename(project.root)}/sub && git reset --hard HEAD~1`]);
   allowed(project, [`cd ${worktree} && git merge x`, `cd "${worktree}" && git reset --hard HEAD~1`]);
-  refused(project, ['cd "$D" && git merge main', 'cd "$D" && git reset --hard origin/main', 'cd $D && git checkout main && git merge x', 'cd "$D" && git rebase main',
-    'cd "$(git rev-parse --show-toplevel)" && git reset --hard main~1', 'cd "$D" && git push origin HEAD:main']);
-  allowed(project, ['cd "$D" && git merge x', 'cd "$D" && git reset --hard HEAD~1', 'cd "$D" && git rebase task-1', 'cd "$D" && git push origin task-1', 'cd "$D" && git pull']);
+  refused(project, ['cd "$D" && git push origin HEAD:main', 'cd "$D" && git push origin main']);
+  allowed(project, ['cd "$D" && git merge main', 'cd "$D" && git merge x', 'cd "$D" && git reset --hard origin/main', 'cd "$D" && git rebase main',
+    'cd "$D" && git push origin task-1', 'cd "$D" && git pull', 'cd "$D" && git push -u origin HEAD', 'git -C "$X" merge main']);
+});
+
+test('NAME=value given earlier in the command names the folder: merging main into a task branch passes, merging into main does not', () => {
+  const project = projectOn('main');
+  const worktree = path.join(path.dirname(project.root), 'task-wt');
+  git(project.root, 'worktree', 'add', '-q', worktree, 'task-1');
+  allowed(project, [
+    `W=${worktree}; git -C $W -c user.name=Dos -c user.email=noreply@agentdesk.invalid merge --no-ff main -m "Merge main into task-1"`,
+    `W=${worktree}; git -C "$W" -c user.name=Dos merge --no-ff main -m "Merge main"`, `export W="${worktree}" && git -C "\${W}" merge main`,
+    `W=${worktree}; cd "$W" && git merge main`, `cd ${worktree} && L=$(pwd) && git -C "$L" merge main`,
+  ]);
+  refused(project, [`W=${project.root}; git -C $W merge task-1`, `W=${project.root}; cd "$W" && git reset --hard HEAD~1`, `M=${project.root} && T=$M; git -C $T merge x`,
+    `git --git-dir=${project.root}/.git merge task-1`, `GIT_DIR=${project.root}/.git git merge task-1`, `export GIT_DIR=${project.root}/.git; git -C ${worktree} reset --hard HEAD~1`]);
+  const dev = projectOn('main');
+  git(dev.root, 'checkout', '-q', '-b', 'dev');
+  allowed(projectOn('main'), [`L=${dev.root}; git -C $L merge --ff-only main`]);
+  refused(projectOn('task-1'), ['B=main; git push origin HEAD:$B', 'git push origin HEAD:$B', 'git push origin "$TARGET"']);
+  allowed(projectOn('task-1'), ['B=task-1; git push origin HEAD:$B', 'git push -u origin "$(git branch --show-current)"', 'git push origin HEAD:$(git rev-parse --abbrev-ref HEAD)']);
 });
 
 test('git -c core.hooksPath=... skips the hooks as --no-verify does', () => {
   for (const branch of ['main', 'task-1']) {
     const project = projectOn(branch);
     refused(project, ['git -c core.hooksPath=/dev/null commit -m x', 'git -c core.hookspath= merge x', 'git -C . -c "core.hooksPath=a b" push origin task-1',
-      'git --config-env core.hooksPath=EMPTY commit -m x', 'git --config-env=core.hooksPath=EMPTY commit -m x']);
-    allowed(project, ['git -c core.editor=true commit -m x', 'git config --get core.hooksPath', 'git commit -m "-c core.hooksPath=x"']);
+      'git --config-env core.hooksPath=EMPTY commit -m x', 'git --config-env=core.hooksPath=EMPTY commit -m x', 'git config core.hooksPath /dev/null', 'git config --local core.hooksPath x',
+      'git config set core.hooksPath x', 'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null git commit -m x',
+      'export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="core.hooksPath" GIT_CONFIG_VALUE_0=x; git commit -m x', "GIT_CONFIG_PARAMETERS=\"'core.hooksPath'='x'\" git commit -m x"]);
+    allowed(project, ['git -c core.editor=true commit -m x', 'git config --get core.hooksPath', 'git config core.hooksPath', 'git config --unset core.hooksPath', 'git config get core.hooksPath',
+      'git commit -m "-c core.hooksPath=x"', 'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.name GIT_CONFIG_VALUE_0=x git commit -m x']);
   }
 });
 
