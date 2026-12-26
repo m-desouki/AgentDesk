@@ -404,22 +404,22 @@ if (wantsMachine) machine = takeMachine(laneBefore);
 // the wait, and the feed says why, again every 10 minutes. A merge during the wait is still seen by the read below.
 const loadWaitLine = (() => {
   const guardHolds = () => task !== 'MAIN' && require('./lib/load-guard').readGuard(STATE).active;
-  let held = false;
-  const busy = (load) => { held = guardHolds(); return (loadMax > 0 && load > loadMax) || held; };
+  let guardHeld = false;
+  const busy = (load) => { guardHeld = guardHolds(); return (loadMax > 0 && load > loadMax) || guardHeld; };
   const say = (load) => ({ load: load.toFixed(1), limit: loadMax });
   const startedWait = Date.now();
   const result = gateSafety.waitForLoad({
     max: loadMax, busy, waitMs: loadWaitSeconds * 1000, pollMs: loadPollSeconds * 1000, sleep: require('./lib/file-lock').sleep, remindMs: LOAD_REMIND_MS,
     onWait: (load) => {
       emitEvent('GATE-STEP waiting-for-load');
-      console.log(`${task}: waiting, ${held ? 'the monitor holds new gates while the load is in danger' : `load average ${load.toFixed(1)} is above ${loadMax}`} (checking every ${loadPollSeconds}s${Number.isFinite(loadWaitSeconds) ? `, at most ${loadWaitSeconds}s` : ', until it falls'})`);
+      console.log(`${task}: waiting, ${guardHeld ? 'the monitor holds new gates while the load is in danger' : `load average ${load.toFixed(1)} is above ${loadMax}`} (checking every ${loadPollSeconds}s${Number.isFinite(loadWaitSeconds) ? `, at most ${loadWaitSeconds}s` : ', until it falls'})`);
       if (!queuedAt) queuedAt = now();
       markQueued(true);
-      recordQueued({ layer: 'load', load: Number(load.toFixed(1)), limit: loadMax, held });
-      feedMachine('info', held ? translate(config.language, 'lguard.feed.gateHeld', { id: task }) : translate(config.language, 'lguard.feed.gateWait', { id: task, ...say(load) }));
+      recordQueued({ layer: 'load', load: Number(load.toFixed(1)), limit: loadMax, guardHeld });
+      feedMachine('info', guardHeld ? translate(config.language, 'lguard.feed.gateHeld', { id: task }) : translate(config.language, 'lguard.feed.gateWait', { id: task, ...say(load) }));
     },
     onPoll: (load, waitedMs) => {
-      recordQueued({ layer: 'load', load: Number(load.toFixed(1)), limit: loadMax, held });
+      recordQueued({ layer: 'load', load: Number(load.toFixed(1)), limit: loadMax, guardHeld });
       machine?.update({ maxSeconds: preRunCapSeconds + Math.round(waitedMs / 1000) }); // a gate that waits for the load is not a hung holder
     },
     onStill: (load, waitedMs) => feedMachine('info', translate(config.language, 'lguard.feed.gateStill', { id: task, ...say(load), minutes: minutesText(waitedMs / 1000) })),
