@@ -90,6 +90,8 @@
   .act.tick[aria-checked="true"] { background: color-mix(in srgb, var(--blue) 16%, transparent); box-shadow: inset 0 0 0 1.5px var(--blue); }
   .tick[aria-checked="true"] .box { background: var(--blue); box-shadow: none; color: var(--panel); font-weight: 800; }
   .tick[aria-checked="true"] .box::after { content: "\2713"; }
+  /* The recommended option is a tag, never a fill: a filled box would look ticked. */
+  .act.tick.rectick::after { content: attr(data-tag); flex: none; align-self: center; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 650; background: var(--amber-solid); color: var(--on-amber-solid); }
   .pickbar { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   /* The note field of a decision card: always under the options, one line that grows with the text up to 4 lines,
      and a send button that sends the note alone. The hint shows while there is text. */
@@ -2256,7 +2258,9 @@ const setDraft = (map, target, value) => {
   saveDrafts();
 };
 const dropDraft = (map, target) => { draftMeta.delete(`${kindOf(map)}:${target}`); if (map.delete(target)) saveDrafts(); };
-const hasDrafts = () => Object.values(DRAFT_MAPS).some((map) => [...map.values()].some((value) => String(value).trim()));
+// Boxes ticked on a card that is still open count too: a reload would lose them.
+const hasDrafts = () => Object.values(DRAFT_MAPS).some((map) => [...map.values()].some((value) => String(value).trim()))
+  || [...ticked].some(([id, on]) => on.size && (lastState?.decisions || []).some((d) => d.id === id && d.open !== false));
 // On every new state: drop the drafts of cards that left, of a newer card under the same id, and the ones older than a day.
 const pruneDrafts = (state, now = Date.now()) => {
   if (!state) return;
@@ -3168,7 +3172,11 @@ const recommendations = new Map(); // decision id -> its recommendation ('' whil
 const markPicks = (box, text) => {
   const picks = [...box.querySelectorAll('.act.pick:not(.all)')];
   const label = recommendedOption(picks.map((b) => b.dataset.note || ''), text);
-  for (const b of picks) b.classList.toggle('recd', !!label && b.dataset.note === label);
+  for (const b of picks) {
+    if (b.dataset.tick === undefined) { b.classList.toggle('recd', !!label && b.dataset.note === label); continue; }
+    b.classList.toggle('rectick', !!label && b.dataset.note === label);
+    b.dataset.tag = tx('decision.suggested');
+  }
 };
 // The open drawer's buttons get the same mark as the card's.
 const markDrawerPick = () => markPicks($('drawer-acts'), recommendations.get(drawerId) || '');

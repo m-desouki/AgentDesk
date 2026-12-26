@@ -54,6 +54,28 @@ test('tick three of eight, redraw, send: one request with exactly those three; a
   assert.equal(answeredStatus({ choice: 'accepted', note: body.note }, { combinable: true, options: options(LABELS) }), 'accepted: One alpha; Two beta; Seven eta');
 });
 
+test('the recommended option of a tick card is tagged, never filled, so it does not look ticked', { skip: SKIP, timeout: 90000 }, async (t) => {
+  const { project, load, run, eventually } = await open(t);
+  writeCards(project, { 'decision-1': { options: options(LABELS), combinable: true, recommendation: 'Take Four delta' }, 'decision-2': { options: options(['Red', 'Blue']), recommendation: 'Red' } });
+  await load();
+  await run("document.getElementById('inbox-btn').click()");
+  const boxes = "document.querySelectorAll('#decisions [data-item=\"decision-1\"] [data-tick]')";
+  await eventually(`${boxes}[3]?.classList.contains('rectick') && !!document.querySelector('#decisions [data-item="decision-2"] .act.recd')`, 'the recommendation marks');
+  assert.equal(await run('hasDrafts()'), false);
+  const look = (i) => run(`(() => { const b = ${boxes}[${i}]; const s = getComputedStyle(b); return [s.backgroundColor, s.color, b.classList.contains('recd'), getComputedStyle(b, '::after').content]; })()`);
+  const same = async (tag) => {
+    const [plain, recommended] = [await look(2), await look(3)];
+    assert.deepEqual(recommended.slice(0, 3), plain.slice(0, 3), 'the box looks like its neighbour');
+    assert.ok([tag, 'attr(data-tag)'].includes(recommended[3]), recommended[3]);
+    assert.equal(await run(`${boxes}[3].dataset.tag`), tag.slice(1, -1));
+  };
+  await same('"Suggested"');
+  await run(`${boxes}[2].click(); ${boxes}[3].click()`);
+  assert.equal(await run('hasDrafts()'), true, 'ticks keep the page from reloading itself');
+  await new Promise((done) => setTimeout(done, 300)); // the colours' transition
+  await same('"Suggested"');
+});
+
 test('the drawer has the same tick boxes', { skip: SKIP, timeout: 90000 }, async (t) => {
   const { load, run, eventually } = await open(t);
   await load();
