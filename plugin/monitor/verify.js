@@ -71,7 +71,7 @@ const streamEvents = eventsOnly || (config.gate.streamEvents && !flags.includes(
 if (eventsOnly) console.log = (...args) => console.error(...args);
 const scriptStart = Date.now();
 const emitEvent = (line) => { if (streamEvents) process.stdout.write(`${line}\n`); };
-const EXIT_INTERRUPTED = 5;
+const { INTERRUPTED: EXIT_INTERRUPTED } = require('./lib/exit-codes');
 const emitDone = (ok, word = ok ? 'passed' : 'failed') => emitEvent(`GATE-DONE ${word} ${((Date.now() - scriptStart) / 1000).toFixed(1)}`);
 // The id names the log file and the lock file, so it must be a plain name: no path parts, no leading dot.
 const GATE_ID = /^[A-Za-z0-9][\w.-]{0,63}$/;
