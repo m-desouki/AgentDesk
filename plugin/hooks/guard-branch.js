@@ -13,11 +13,14 @@ const { execFileSync } = require('child_process');
 const DEFAULT_BRANCHES = ['main'];
 
 // The shared shell reader drops quotes, so a space inside them would split a word: "-m 'no --no-verify here'" would look like the option.
-// Such spaces become GAP until the words are read. Comments and the program text of `sh -c "..."` stay as they are.
+// Such spaces become GAP until the words are read. Comments, heredoc bodies (from the last << of a line) and the text of `sh -c "..."` stay.
 const GAP = '\u0001';
-const QUOTED = /(?<=^|\s)#[^\n]*|\\[\s\S]|"(?:\\[\s\S]|[^"\\])*"|'[^']*'/g;
+const QUOTED = /(?<=^|\s)#[^\n]*|\\[\s\S]|"(?:\\[\s\S]|[^"\\])*"|'[^']*'|(?<!<)(<<-?\s*(?:'([^'\n]+)'|"([^"\n]+)"|\\?([\w.-]+)(?![\w.-])))(?![^\n]*<<-?\s*['"\\\w])([^\n]*)((?:\n[^\n]*)*?\n\t*\2\3\4(?=\n|$))/g;
 const SHELL_TEXT = /(?:^|[\s/])(?:sh|bash|zsh|dash)\s+-\w*c\w*\s+$/;
-const keepWords = (command) => command.replace(QUOTED, (found, at) => (/^["']/.test(found) && !SHELL_TEXT.test(command.slice(Math.max(0, at - 40), at)) ? found.replace(/\s/g, GAP) : found));
+const keepWords = (command) => command.replace(QUOTED, (found, heredoc, single, double, plain, rest, body, at) => {
+  if (heredoc) return heredoc + keepWords(rest) + body;
+  return /^["']/.test(found) && !SHELL_TEXT.test(command.slice(Math.max(0, at - 40), at)) ? found.replace(/\s/g, GAP) : found;
+});
 const ungap = (text) => text.replaceAll(GAP, ' ');
 
 // The words git gets: without redirections and the brackets that close a group.

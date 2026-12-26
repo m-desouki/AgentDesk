@@ -15,7 +15,7 @@
 #   on-bash.sh kill        PreToolUse   -> guard-kill.js
 #   on-bash.sh checkout    PreToolUse   -> guard-checkout.js
 #   on-bash.sh branch      PreToolUse   -> guard-branch.js
-#   on-bash.sh background PostToolUse  -> session-guard.js
+#   on-bash.sh background  PostToolUse  -> session-guard.js
 # A guard that could not run (no node, a file of the plugin missing, node crashed) refuses the command, but only while a gate of this
 # project runs. With no gate there is nothing to guard, and a broken install must not cost the user every kill and git command.
 event=$(cat)

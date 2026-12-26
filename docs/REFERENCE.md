@@ -38,6 +38,7 @@ A complete example is in [`examples/demo/monitor.json`](../examples/demo/monitor
 | `stateDir` | path | `".monitor/state"` | `"monitor/state"` | The state folder ([guide, section 10](GUIDE.md#10-the-state-folder-file-by-file)) |
 | `archiveDir` | path | `archive` beside the state folder (`.monitor/archive`) | `"monitor/archive"` | Where old feed entries, requests and records are moved |
 | `protectedPorts` | list of ports 1024-65535 | `[]` | `[6420]` | Extra ports the janitor never touches, for example a Backlog.md board. The project's own port is always protected. Another value in the list is a config error |
+| `protectedBranches` | list of branch names | `["main"]` | `["main", "release"]` | Branches the branch guard protects at any time: a Bash command of Claude that merges into, pushes, resets, rebases or `update-ref`s one of them is refused, and so is any git command with `--no-verify`. A value that cannot be used counts as the default |
 | `permanentWorktrees` | list of names | `[]` | `["deploy"]` | Worktree folders that are never removed and never listed as agents |
 | `remoteHosts` | list of host names | `[]` | `["app.example.com"]` | A background job whose command mentions one of these hosts is shown with the server (Linux) icon instead of the local one. Deploy rows, `systemd-run` jobs and commands that use `ssh`, `scp`, `sftp` or `rsync` to a remote host are always shown as server jobs |
 

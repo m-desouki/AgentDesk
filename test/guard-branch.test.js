@@ -75,6 +75,19 @@ test('chains, groups, quotes and shells inside a command are read', () => {
   refused(projectOn('main'), ['git checkout .gitignore && git merge x']);
 });
 
+test('an apostrophe in a heredoc body hides no command behind it', () => {
+  const project = projectOn('task-1');
+  const push = "git commit -m 'x' && git push origin main";
+  refused(project, [
+    `cat > f <<'EOF'\ndon't\nEOF\n${push}`, `cat > f <<EOF\ndon't\nEOF\n${push}`, `cat > f <<-"EOF"\n\tdon't\n\tEOF\n${push}`,
+    `cat <<A <<'B'\ndon't\nA\nit's\nB\n${push}`, `cat <<A\ndon't\nA\ncat <<B\nit's\nB\n${push}`, "git commit -F - <<'EOF' && git push origin main\ndon't\nEOF",
+  ]);
+  allowed(project, [
+    "cat > f <<'EOF'\ndon't\ngit push origin main\nEOF\ngit commit -m 'no --no-verify here'",
+    "cat > f <<'EOF' && git commit -m 'no --no-verify here'\ndon't\nEOF",
+  ]);
+});
+
 test('the branch is that of the folder the command acts on, also one with a space in its name', () => {
   const project = projectOn('main');
   const worktree = path.join(path.dirname(project.root), 'a work tree');
