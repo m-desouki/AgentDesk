@@ -100,8 +100,8 @@ test('the card in the page: muted, with the answer and its options, and not coun
   const { base, sendNote, run, counted, writeCard, written } = await serve(t);
   writeCard('Two layouts.');
   await written();
-  const sent = await sendNote('غير مناسب، هات برومبت ابعت لجميناي يعمل التصور');
-  run('request-close', { id: sent.id, status: 'done', message: 'العمل جار على البرومبت.' });
+  const sent = await sendNote('لا يعجبني، اكتب وصفا لأداة رسم تجهز لنا النموذج');
+  run('request-close', { id: sent.id, status: 'done', message: 'العمل جار على الوصف.' });
   await counted(0, 'the muted card');
 
   const dir = tmpDir('agentdesk-chrome-');
@@ -126,7 +126,7 @@ test('the card in the page: muted, with the answer and its options, and not coun
   await send('Page.navigate', { url: base });
   await waitFor(() => run_(`!!document.querySelector('#decisions .row.with-coord')`), { what: 'the muted card', timeoutMs: 20000 });
   const seen = await run_(`(() => { const row = document.querySelector('#decisions .row.with-coord'); return [row.querySelector('.rtag').textContent, row.querySelector('.qa-t').textContent, row.querySelectorAll('[data-type="decide"], .opts button').length > 1, document.getElementById('dec-cnt').textContent]; })()`);
-  assert.deepEqual(seen, ['عند المنسق', 'العمل جار على البرومبت.', true, '0']);
+  assert.deepEqual(seen, ['عند المنسق', 'العمل جار على الوصف.', true, '0']);
   if (process.env.SHOT) {
     await run_(`document.getElementById('inbox-btn').click()`);
     await new Promise((resolve) => setTimeout(resolve, 600));
