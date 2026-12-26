@@ -73,6 +73,7 @@ On a scratch project (a new folder, a free port, a Backlog.md backlog), with the
 
 1. The checks by hand above.
    With the monitor of a real project running, run `node <AgentDesk folder>/scripts/page-truth.js` in that project's folder: it changes nothing and lists where the page contradicts git or the backlog (exit 1; 2 when it could not look).
+   Then compare the page with the published one: `node scripts/compare-page.js` (needs Chrome, Node 22 or later and the release tags: `git fetch --tags`; a few minutes). It shows the newest tag and this checkout the same made-up project at 360, 570 and 1400 px, in Arabic and English, tabs and panels, and lists each part the published page had and this one lacks, with pictures side by side in the folder it names. Anything missing stops the release (exit 1; 2 when it could not look). A removal the owner accepted goes in `.page-removals` (beside this file, not in git), one a line: the part as printed, then ` | ` and the owner's answer (the card's id). It does not see a part whose words or looks changed: look at the pictures too.
 
 2. Update the version in `package.json`, `plugin/.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json` (the MCP server reads it from `plugin.json`), and add the section to `CHANGELOG.md`.
    Does the release mend a security fault in a file that `test/credit-host-files.json` lists? Then set `OLDEST_ACCEPTED` in `plugin/monitor/lib/credit-host-file.js` to its version. A credit host goes on with its old code after an update, and only this ends the older ones.
