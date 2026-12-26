@@ -749,6 +749,8 @@
     'recent.ok': '✓ نجح',
     'recent.bad': '✕ فشل',
     'recent.stopped': 'تم إيقاف الفحص',
+    'recent.slept': 'انقطع الفحص: الجهاز نام',
+    'gate.feed.slept': 'انقطع فحص {id} لأن الجهاز نام. ليس فشلا في الكود، أعد تشغيله',
     'tests.less': 'عرض أقل',
     'tests.all': 'عرض الكل ({n})',
 
@@ -1635,6 +1637,8 @@
     'recent.ok': '✓ Passed',
     'recent.bad': '✕ Failed',
     'recent.stopped': 'Gate stopped',
+    'recent.slept': 'Interrupted: the Mac slept',
+    'gate.feed.slept': '{id} gate interrupted: the Mac slept. Not a code failure, run it again',
     'tests.less': 'Show less',
     'tests.all': 'Show all ({n})',
 

@@ -190,7 +190,8 @@ const settleJobs = (config, notifications = new Map(), nowMs = Date.now()) => {
 
 // The gate says itself that it has finished (verify.js): the row of that gate is closed even when the shell or the Monitor's
 // notification cannot be matched to it (a Monitor task's notifications carry no exit code). Done or failed, like settleJobs.
-const closeGateJobs = (config, gateId, passed, nowMs = Date.now()) => {
+// interrupted: the machine slept during it, so the row ends as stopped, not failed.
+const closeGateJobs = (config, gateId, passed, nowMs = Date.now(), interrupted = false) => {
   const main = String(gateId).toUpperCase() === 'MAIN';
   const ofThisGate = (row) => isJobRow(row) && row.status === 'working' && (main ? row.jobKind === 'gate-main' : row.task === String(gateId).toUpperCase() && /^gate/.test(row.jobKind || ''));
   let current = {};
@@ -198,7 +199,7 @@ const closeGateJobs = (config, gateId, passed, nowMs = Date.now()) => {
   if (!Object.values(current).some(ofThisGate)) return [];
   const closed = [];
   const now = new Date(nowMs).toISOString();
-  const status = passed ? 'done' : 'failed';
+  const status = passed ? 'done' : interrupted ? 'stopped' : 'failed';
   updateJson(agentsFile(config), (agents) => {
     for (const row of Object.values(agents)) {
       if (!ofThisGate(row)) continue;
