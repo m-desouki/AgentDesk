@@ -70,6 +70,7 @@ const { isReadableFile, isInFolder, readFolderFile, readHead } = require('./lib/
 const { isRefused, maxBytesOf, openStateFile, readStateJson, readStateJsonOr, readStateText, sayRefused } = require('./lib/state-file');
 const { taskRefsOf, mergedBranchOf, taskBranchOf, taskMergeOf, claimMerges } = require('./lib/task-refs');
 const { isPutOnTip, undoneBy } = require('./lib/merge-proof');
+const { createShipped } = require('./lib/shipped');
 const { createRevertLookup } = require('./lib/revert-lookup');
 const { issuedCopy, loadIssued, pruneIssued, saveLedger } = require('./lib/issued-ledger');
 const { createClientClicks } = require('./lib/client-clicks');
@@ -727,17 +728,20 @@ const spentClickCheck = () => {
 };
 
 // Branch tips and the set merged into main, read with two git calls and reused for a second (one state build).
-let refsCache = { at: 0, tips: new Map(), merged: new Set() };
+// What git proves has shipped (lib/shipped.js): kept until a branch or tag moves; a slow or failing git keeps the old answer.
+const shipped = createShipped({ run: (args) => gitRun(PROJECT, args), main: MAIN_BRANCH });
+let refsCache = { at: 0, tips: new Map(), merged: new Set(), shipped: shipped.last() };
 // Always `await branchRefs()` once before using the sync helpers below (isBranchMerged / isMerged read the cache).
 const branchRefs = async () => {
   if (Date.now() - refsCache.at < 1000) return refsCache;
-  const [tipsOut, mergedOut] = await Promise.all([
+  const [tipsOut, mergedOut, proof] = await Promise.all([
     git(PROJECT, ['for-each-ref', '--format=%(refname:short) %(objectname)', 'refs/heads']),
     git(PROJECT, ['branch', '--merged', MAIN_BRANCH, '--format=%(refname:short)']),
+    shipped.read(),
   ]);
   const tips = new Map(tipsOut.split('\n').filter(Boolean).map((l) => l.split(' ')));
   const merged = new Set(mergedOut.split('\n').map((l) => l.trim()).filter(Boolean));
-  refsCache = { at: Date.now(), tips, merged };
+  refsCache = { at: Date.now(), tips, merged, shipped: proof };
   return refsCache;
 };
 
@@ -754,9 +758,15 @@ const visibleRequests = (all) => {
   return [...open, ...closed].sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
 };
 
-// A task branch counts as merged when it is an ancestor of main, or when no branch exists.
+// Whether a Done task is in main, as git proves it (lib/shipped.js): true, false only when its branch has work of its own newer than
+// main, null when a branch exists and nothing is proven (the page then says nothing about shipping). No task branch at all: true.
+// Until git gave its first answer, the old rule: the first task branch that exists counts when it is an ancestor of main.
 const isMerged = (id) => {
-  const { tips, merged } = refsCache;
+  const { tips, merged, shipped: proof } = refsCache;
+  if (proof.key) {
+    const said = proof.tasks.get(id);
+    return said === 'in' ? true : said === 'out' ? false : said === '' ? null : true;
+  }
   for (const name of taskBranchNames(id)) {
     if (!tips.has(name)) continue;
     return merged.has(name);
@@ -1693,6 +1703,7 @@ const collectState = async () => {
     archivedTasks,
     taskWaits, // TASK-n -> { on, target, why, at, until }
     deploy,
+    releases: refsCache.shipped.releases, // version tags v* on main, newest first: [{ name, time }] (lib/shipped.js)
     // ownerSettled on each decision, task, step and suggestion: the owner's click settled it, worked out from every request (the page gets
     // only the newest closed ones in "requests", too few to tell)
     decisions: decisions.map((d) => ({ ...d, fp: cardFingerprint('decision', d), ownerSettled: settledByOwner(newestRequest.get(d.id), { staleAfterMs }) })),

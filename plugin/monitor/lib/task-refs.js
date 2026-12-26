@@ -48,6 +48,13 @@ const taskBranchOf = ({ id, names = [], task = {}, tips = new Map(), agents = []
   const own = worktrees.find((wt) => declared.has(baseName(wt.path)) && wt.branch && wt.branch !== 'detached' && wt.branch !== mainBranch);
   return own ? own.branch : '';
 };
+// The task a branch is named for: task-12, task-12-short-words, credit/task-12-short-words, task/TASK-12 and TASK-12 count for
+// TASK-12. The words after the number start with a letter, so task-12-3 is no task. '' when the name names no task.
+const BRANCH_TASK = /^(?:(?:credit\/)?task-(\d+(?:\.\d+)*)(?:-[a-z][\w.-]*)?|(?:task\/)?task-(\d+(?:\.\d+)*))$/i;
+const taskIdOfBranch = (name) => {
+  const found = BRANCH_TASK.exec(String(name || ''));
+  return found ? `TASK-${found[1] || found[2]}` : '';
+};
 const baseName = (dir) => String(dir || '').split(/[\\/]/).filter(Boolean).pop() || '';
 
 // The merge of a task on main, or null. merges = mainMerges() rows ({ sha, tip, subject, backlogId }).
@@ -91,4 +98,4 @@ const claimMerges = (merges, tasks) => {
   });
 };
 
-module.exports = { mergeFitsTask, claimMerges, taskRefsOf, mergedBranchOf, taskBranchOf, taskMergeOf, validBranch, validCommit };
+module.exports = { taskIdOfBranch, mergeFitsTask, claimMerges, taskRefsOf, mergedBranchOf, taskBranchOf, taskMergeOf, validBranch, validCommit };

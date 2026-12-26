@@ -2752,7 +2752,9 @@ const renderDrawerBody = (it) => {
       + (c?.log ? `<div class="sub log-path">${tx('sec.log')} <bdi class="en" dir="ltr">${esc(c.log)}</bdi></div>` : '');
     const dep = (lastState?.tasks || []).find((x) => x.id === it.id)?.deployState;
     const depText = dep === 'deployed' ? tx('md.deployed') : dep === 'pending' ? tx('md.pending') : '';
-    html += `<h4>${tx('sec.mergeDeploy')}</h4><div>${it.status !== 'Done' ? tx('md.notDone') : it.merged ? `${tx('md.merged')}${depText}` : tx('md.notMerged')}</div>`;
+    // merged: true | false | null (nothing proven from git: nothing is said about shipping, only the deploy if known)
+    const mergeText = it.status !== 'Done' ? tx('md.notDone') : it.merged === true ? `${tx('md.merged')}${depText}` : it.merged === false ? tx('md.notMerged') : depText.replace(/^ · /, '');
+    if (mergeText) html += `<h4>${tx('sec.mergeDeploy')}</h4><div>${mergeText}</div>`;
   } else if (it.kind === 'suggestion') {
     html += `<h4>${tx('sec.priority')}</h4><div class="kv">${priorityTag(it.priority)}${it.created_date ? `<span class="sub">${tx('sugg.proposed', { ago: ago(it.created_date) })}</span>` : ''}</div>`;
     html += section(tx('sec.description'), it.description ? md(it.description) : '');
