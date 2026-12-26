@@ -1,11 +1,13 @@
 // A rejection by the owner stops the matter: card.js refuses another decision card for the same task until the owner asks for it in
 // words (ownerAsked). Only a decision whose status says rejected holds; a superseded one holds nothing. A postponement is no
-// rejection, though the page sends it as one, and an accepted card on the task lifts the rejection when it
-// carries ownerAsked and is the newer card, or was accepted by a click after the rejecting one.
+// rejection, though the page sends it as one, and an accepted card on the task lifts the rejection. When
+// both clicks are on file their times decide; else it lifts only when it carries ownerAsked and is the newer card.
+const fs = require('fs');
 const path = require('path');
 const { decisionFiles, isChoiceStatus, isOfEarlierDecision, markedDecision } = require('./decisions');
 const WORDS = require('./i18n-safe').match;
 const { parseFrontmatter, fieldOf } = require('./frontmatter');
+const { latestRequests } = require('./open-requests');
 const { readFolderFile } = require('./project-file');
 const { readStateJsonOr, readStateTextOr } = require('./state-file');
 const { askedTasksOf, taskRefs } = require('./waiting-on');
@@ -17,6 +19,15 @@ const prunedDetails = (config) => {
     try { const row = JSON.parse(line); if (row?.id && row.entry) entries[row.id] = row.entry; } catch { /* an empty or broken line */ }
   }
   return entries;
+};
+
+// The newest line of each request, the closed ones moved to the archive included (lib/requests.js): the live file's lines win.
+const allRequests = (archiveDir, live) => {
+  let names = [];
+  try { names = fs.readdirSync(archiveDir).filter((name) => /^requests-\d{4}-\d{2}\.jsonl$/.test(name)).sort(); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+  if (!names.length) return live;
+  const archived = latestRequests(names.map((name) => readStateTextOr(path.join(archiveDir, name), '')).join('\n'));
+  return [...new Map([...archived, ...live].map((row) => [row.id, row])).values()];
 };
 
 // The click that answered this decision with that choice, if it is on file (none: answered in the chat, or the click is archived).
@@ -48,19 +59,20 @@ const rejectedCard = (config, tasks, requests) => {
   }
   if (!cards.some((card) => isChoiceStatus(card.status, 'rejected'))) return null;
   const details = { ...prunedDetails(config), ...readStateJsonOr(path.join(config.stateDir, 'details.json'), {}) };
+  const clicks = allRequests(config.archiveDir, requests);
   cards.sort((a, b) => b.id.localeCompare(a.id, 'en', { numeric: true }));
   const aboutOf = ({ id, title }) => askedTasksOf({ title, about: details[id]?.task ? taskRefs(details[id].task) : undefined });
   const accepted = cards.filter((card) => isChoiceStatus(card.status, 'accepted')).map((card) => ({
     about: aboutOf(card),
     ownerAsked: Boolean(details[card.id]?.ownerAsked),
     id: card.id,
-    at: timeOfClick(answeringClick(requests, card.id, card.date, 'accepted')),
+    at: timeOfClick(answeringClick(clicks, card.id, card.date, 'accepted')),
   }));
   for (const card of cards.filter((each) => isChoiceStatus(each.status, 'rejected'))) {
     const { id, status, text, title, date } = card;
-    const click = answeringClick(requests, id, date, 'rejected');
+    const click = answeringClick(clicks, id, date, 'rejected');
     const at = timeOfClick(click);
-    const lifts = (yes) => (yes.ownerAsked && yes.id.localeCompare(id, 'en', { numeric: true }) > 0) || Boolean(at && yes.at > at);
+    const lifts = (yes) => (at && yes.at ? yes.at > at : yes.ownerAsked && yes.id.localeCompare(id, 'en', { numeric: true }) > 0);
     const task = aboutOf(card).find((each) => tasks.includes(each) && !accepted.some((yes) => yes.about.includes(each) && lifts(yes)));
     if (!task || WORDS.postponeOption.test(takenOption({ status, text }, click, details[id]))) continue;
     return { id, title, date, task, at };

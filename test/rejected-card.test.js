@@ -119,6 +119,16 @@ test('two open cards: accepting the newer and then rejecting the older stops the
   assert.match(card(project, ask).stderr, /decision-1 /);
 });
 
+test('an ownerAsked card accepted before the older one was rejected does not lift it, with the clicks live or archived', () => {
+  const cards = [[1, 'rejected', about('TASK-9')], [2, 'accepted', askedFor('TASK-9')]];
+  const clicks = [yes(2, '2026-11-02T08:00:00.000Z'), click()];
+  assert.match(card(projectOf(cards, { requests: clicks }), ask).stderr, /decision-1 /);
+  const project = projectOf(cards);
+  fs.mkdirSync(path.join(project.root, '.monitor', 'archive'), { recursive: true });
+  fs.writeFileSync(path.join(project.root, '.monitor', 'archive', 'requests-2026-11.jsonl'), clicks.map((row) => `${JSON.stringify(row)}\n`).join(''));
+  assert.match(card(project, ask).stderr, /decision-1 .*2026-11-02T08:30/);
+});
+
 // ---- what disappears is said ----
 test('removes: a line of its own above the summary and in the recommended option, in the language of the project', needsBacklogCli(), () => {
   for (const [language, line] of [['en', 'This removes: the filter, the export button'], ['ar', 'سيختفي: the filter، the export button']]) {
