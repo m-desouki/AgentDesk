@@ -2,7 +2,7 @@
 // many things they are. The whole hook around it is tested in session-guard.test.js.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { questionLineOf, turnFacts, askedText, thingCount, questionText, stepText, asksText, laterText, hiddenMatter } = require('../plugin/monitor/lib/turn-analysis');
+const { questionLineOf, turnFacts, askedText, thingCount, questionText, stepText, asksText, laterText, unnamedRemoval } = require('../plugin/monitor/lib/turn-analysis');
 
 test('the question line: the first line that ends in a question mark, Latin or Arabic, under its markdown', () => {
   assert.equal(questionLineOf('Done.\nWhich colour?\nMore?'), 'Which colour?');
@@ -58,11 +58,9 @@ test('an approval with no subject beside a bare go-ahead is one thing, a named m
   assert.equal(count('مستني قرارك في المكتبة. تحب أبدأ التنفيذ؟'), 2);
 });
 
-test('a second matter no card shows: two narrow shapes, everything else is left to the card rules', () => {
-  const hidden = (text, title) => { const [ask] = turnFacts({ last_assistant_message: text }, {}).asks; return hiddenMatter(text, ask, [{ title, text: title }]); };
-  assert.equal(hidden('تحب أمسح الفروع القديمة؟ ومستني رأيك في لون الزرار.', 'مسح الفروع القديمة'), true);
-  assert.equal(hidden('تحب أنشر الإصدار؟ مستني قرارك قبل ما أمسح قاعدة البيانات.', 'نشر الإصدار'), true);
-  for (const text of ['تحب أنشر الإصدار؟ ومستني قرارك في التوقيت.', 'تحب أنشر الإصدار؟ ومستني قرارك في الباقي.', 'تحب أنشر الإصدار؟ ومستني رأيك في أقرب وقت.']) assert.equal(hidden(text, 'نشر الإصدار'), null, text);
-  assert.equal(hidden('تحب أنشر الإصدار؟ ومستني رأيك في لون الزرار.', 'اختيار لون الزرار'), false);
-  assert.equal(hidden('نكمل الترحيل؟ مستني قرارك قبل ما أمسح قاعدة البيانات.', 'حذف الداتابيز القديمة'), null);
+test('a decision before a removal that no card names, and nothing else, is not covered by the question card', () => {
+  const removal = (text, title) => { const [ask] = turnFacts({ last_assistant_message: text }, {}).asks; return unnamedRemoval(text, ask, [{ title, text: title }]); };
+  assert.equal(removal('تحب أنشر الإصدار؟ مستني قرارك قبل ما أمسح قاعدة البيانات.', 'نشر الإصدار'), true);
+  assert.equal(removal('نكمل الترحيل؟ مستني قرارك قبل ما أمسح قاعدة البيانات.', 'حذف الداتابيز القديمة'), false);
+  for (const text of ['تحب أنشر الإصدار؟ ومستني رأيك في لون الزرار.', 'تحب أنشر الإصدار؟ ومستني قرارك في توقيت الرفع.']) assert.equal(removal(text, 'نشر الإصدار'), false, text);
 });
