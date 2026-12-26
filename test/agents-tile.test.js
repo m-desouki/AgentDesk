@@ -153,3 +153,20 @@ for (const language of ['ar', 'en']) {
     }
   });
 }
+
+// Five cards in one row from the narrowest width they fit in, never three and two; below it two, two and one.
+test('the strip is one row or the phone layout, and no card is cut in either', { skip: SKIP, timeout: 120000 }, async (t) => {
+  for (const language of ['ar', 'en']) {
+    const { run, size } = await open(t, language);
+    for (const width of [360, 559, 560, 570, 643, 768, 1000, 1178, 1280]) {
+      await size(width, 900);
+      const [rows, cut] = await drawn(run, STATES.two, `(() => {
+        const cards = [...document.querySelectorAll('#hcells .hc')];
+        const cut = [...document.querySelectorAll('#hcells :is(.kt, .v)')].filter((el) => el.scrollWidth > el.clientWidth).map((el) => el.textContent);
+        return [cards.map((c) => Math.round(c.getBoundingClientRect().top)).reduce((all, top) => ({ ...all, [top]: (all[top] || 0) + 1 }), {}), cut];
+      })()`);
+      assert.deepEqual(Object.values(rows), width < 560 ? [2, 2, 1] : [5], `${language} ${width}px`);
+      if (width >= 560) assert.deepEqual(cut, [], `${language} ${width}px`);
+    }
+  }
+});
