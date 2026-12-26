@@ -90,6 +90,8 @@ The list [Ready now](GUIDE.md#ready-now). A number outside its range, or not a n
 
 | Key | Type | Default | Range | Meaning |
 | --- | --- | --- | --- | --- |
+| `taskCap.open` | whole number | none (no cap) | 1-1000 | How many tasks may be open (not Done). At the cap `agentdesk task new` refuses, and a hook refuses a direct `backlog task create` from the coordinator session and from agents. Without it there is no limit and nothing is refused |
+| `taskCap.running` | whole number | `3` | 1-1000 | How many tasks may run at once. Only stored for now: nothing enforces it |
 | `scheduler.mode` | `"suggest"`, `"off"` | `"suggest"` | | `off`: no list |
 | `scheduler.loadStart` | number | the machine's core count | 0.5-1000 | The load from which Ready now shows a warning. It never empties the list, and the alert about high load does not follow it (10 and 20) |
 | `scheduler.maxHeavy` | number | `3` | 0-16 | The usual number of Opus and Fable agents at once, shown as room. It holds nothing back. How many agents of any model may work at once is not set here but [on the page](GUIDE.md#how-many-agents-at-once-and-a-pause) |
@@ -200,6 +202,7 @@ A number means the same in every command.
 | `credit-key` | the key was saved, handed over or deleted, or its status printed | cancelled, not saved, nothing waits for a key, or more than one project does | wrong arguments, or not a terminal | | |
 | `serve` | stopped by `SIGTERM` or `SIGINT` | stopped by an error | no config | another program holds the port | |
 | `gate` | passed | failed, or not run | wrong arguments, a time limit or lock wait that is not a number of seconds, or no config | | |
+| `task` | `task new`: the task was created | the cap on open tasks is reached, or the backlog command failed | wrong arguments, or no config | | |
 | `merge` | the protected branch moved to the merge commit that passed the gate | not merged: the gate failed or gave no result, a HEAD or the branch moved during it, a conflict, nothing to merge, or the main checkout is not on a protected branch | wrong arguments, a `protectedBranches` that is not a list of branch names, or no config | | |
 | `guard` | the hook was installed or updated | refused or failed: a git worktree, a hooks folder in the working tree or outside the repository, a hook AgentDesk did not write, or a `protectedBranches` that cannot be used | wrong arguments, or no config | | |
 | `watch`, `survey`, `feed`, `card`, `agent`, `wait`, `deploy`, `state-set`, `usage`, `janitor`, `ready-stats` | done (`watch --once`: a batch was printed) | the action could not be done or was refused | wrong arguments, or no config | | |

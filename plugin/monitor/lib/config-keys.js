@@ -18,6 +18,7 @@ const KNOWN = {
   dispatchReminder: SWITCH, coordinatorReminders: SWITCH, editGuard: SWITCH, roleLine: SWITCH, net: SWITCH,
   usage: { enabled: 1, pricesFile: 1 },
   scheduler: { mode: 1, maxHeavy: 1, loadStart: 1 },
+  taskCap: { open: 1, running: 1 },
   pages: { map: 1 },
 };
 // Keys of older versions: they do nothing any more, and a config that still has them is no mistake (docs/REFERENCE.md).
