@@ -80,6 +80,33 @@ test('a superseded, accepted or open card holds nothing, nor does a rejection on
   created(card(projectOf([[1, 'rejected', about('TASK-8'), 'Like TASK-9?']]), ask));
 });
 
+const click = (note) => ({ id: 'aaaaaaaa', type: 'decide', target: 'decision-1', choice: 'rejected', note, status: 'done', createdAt: '2026-11-02T08:30:00.000Z' });
+
+test('a postponement, which the page sends as rejected, holds nothing', needsBacklogCli(), () => {
+  for (const label of ['Later', 'Not now', 'Defer it', 'Postpone', 'تأجيل', 'أجّل', 'لاحقا', 'ليس الآن']) {
+    created(card(projectOf([[1, `'rejected: ${label}'`, about('TASK-9')]]), ask));
+  }
+  // a Backlog.md that keeps no words in the status: the click names the option, and later the "Decision" section
+  created(card(projectOf([[1, 'rejected', about('TASK-9')]], { requests: [click('Later')] }), ask));
+  const project = projectOf([[1, 'rejected', { ...about('TASK-9'), options: [{ label: 'Later', effect: '' }] }]]);
+  fs.appendFileSync(path.join(project.root, 'backlog', 'decisions', 'decision-1 - T.md'), '## Decision\n\n<!-- SECTION:DECISION:BEGIN -->\nLater\n<!-- SECTION:DECISION:END -->\n');
+  created(card(project, ask));
+});
+
+test('an option that says no still holds, and a postponement hides no earlier rejection', () => {
+  for (const cards of [[[1, "'rejected: Leave it'", about('TASK-9')]], [[1, 'rejected', about('TASK-9')], [2, "'rejected: Later'", about('TASK-9')]]]) {
+    assert.match(card(projectOf(cards), ask).stderr, /decision-1 /);
+  }
+});
+
+test('a later accepted card on the task lifts the rejection, for that task only', needsBacklogCli(), () => {
+  const no = [1, 'rejected', about('TASK-9')];
+  created(card(projectOf([no, [2, 'accepted', about('TASK-9')]]), ask));
+  for (const cards of [[no, [2, 'accepted', about('TASK-8')]], [[1, 'accepted', about('TASK-9')], [2, 'rejected', about('TASK-9')]]]) {
+    assert.equal(card(projectOf(cards), ask).status, 1);
+  }
+});
+
 // ---- what disappears is said ----
 test('removes: a line of its own above the summary and in the recommended option, in the language of the project', needsBacklogCli(), () => {
   for (const [language, line] of [['en', 'This removes: the filter, the export button'], ['ar', 'سيختفي: the filter، the export button']]) {
@@ -95,6 +122,25 @@ test('removes: a line of its own above the summary and in the recommended option
       assert.equal(detailsOf(project, id).summary, `${line}\n\nOther words.`);
     }
   }
+});
+
+test('card details replaces or takes off the list, and the old line goes with it', needsBacklogCli(), () => {
+  const project = projectOf();
+  const id = created(card(project, { ...ask, removes: ['the filter'] }));
+  const written = detailsOf(project, id);
+  const rewrite = (removes) => {
+    const out = card(project, { id, summary: written.summary, options: written.options, recommend: written.recommendation, removes }, 'details');
+    assert.equal(out.status, 0, out.stderr);
+    return detailsOf(project, id);
+  };
+  const off = rewrite([]);
+  assert.equal(off.summary, 'A new look.');
+  assert.equal(off.options[0].effect, 'The page changes.');
+  assert.equal('removes' in off, false);
+  card(project, { id, summary: written.summary, options: written.options, recommend: written.recommendation, removes: ['the filter'] }, 'details');
+  const other = rewrite(['the button']);
+  assert.equal(other.summary, 'This removes: the button\n\nA new look.');
+  assert.equal(other.options[0].effect, 'This removes: the button\n\nThe page changes.');
 });
 
 test('without removes the text stays as it was written', needsBacklogCli(), () => {

@@ -11,7 +11,7 @@
 //        they asked for it again
 //        "removes": ["…"] what the owner has today and loses with this choice: the card's text begins with it (lib/card-removes.js)
 //   card.js details      '{"id":"decision-12","summary":"…","options":[…],"recommend":"…"}'
-//        (re)writes the explanation of an existing decision / task / draft; a DRAFT-n also needs "title" (draft ids are reused)
+//        (re)writes the explanation of an existing decision / task / draft; "removes" replaces the list, [] takes it off; a DRAFT-n also needs "title" (draft ids are reused)
 //   card.js suggestion-start '{"id":"DRAFT-3","title":"…"}'
 //        work starts on a suggestion: the draft becomes a task (backlog draft promote), so it leaves the suggestions list;
 //        prints the new task id. "title" is optional: when given it must be the draft's title (draft ids are reused)
@@ -42,7 +42,7 @@ const { hiddenCard, deferredIds, DEFERRED_FILES, closeHandledSteps } = require('
 const { startOverlap } = require('./lib/start-overlap');
 const { taskRefs } = require('./lib/waiting-on');
 const { rejectedCard } = require('./lib/rejected-card');
-const { withRemoves } = require('./lib/card-removes');
+const { withRemoves, withoutRemoves } = require('./lib/card-removes');
 const config = require('./lib/config').loadConfigOrExit('card');
 
 const ITEM_ID = /^(TASK-\d{1,6}(?:\.\d+)*|DRAFT-\d{1,6}|decision-\d{1,6}|[\w.-]{1,64})$/;
@@ -105,7 +105,11 @@ const writeDetails = (id, input, { keepTask = false } = {}) => {
     // a decision's explanation written again keeps what it is about, what it removes and the words that asked for it; a new decision
     // starts clean, even on a reused id
     const { task, removes, ownerAsked } = (isDecision && keepTask && details[id]) || {};
-    details[id] = { ...(task ? { task } : {}), ...explanationOf({ ...(removes ? { removes } : {}), ...(ownerAsked ? { ownerAsked } : {}), ...input }) };
+    // "removes" left out keeps the list; another list replaces it, and [] takes it off
+    const isNewList = Array.isArray(input.removes);
+    const said = isNewList ? withoutRemoves(input, removes, config.language) : { ...(removes ? { removes } : {}), ...input };
+    if (isNewList && !input.removes.length) delete said.removes;
+    details[id] = { ...(task ? { task } : {}), ...explanationOf({ ...(ownerAsked ? { ownerAsked } : {}), ...said }) };
   });
 };
 
@@ -251,7 +255,7 @@ const openedLine = (plain, kind, id, createdAt) => {
 // The fields each verb reads. Any other name is refused: a misspelled "options" used to make a card with no choices, without a word.
 const FIELDS = {
   decision: ['title', 'summary', 'options', 'combinable', 'recommend', 'recommendation', 'task', 'startsNothing', 'ownerAsked', 'removes'],
-  details: ['id', 'title', 'summary', 'options', 'combinable', 'recommend', 'recommendation', 'task'],
+  details: ['id', 'title', 'summary', 'options', 'combinable', 'recommend', 'recommendation', 'task', 'removes'],
   'suggestion-start': ['id', 'title'],
   'action-open': ['id', 'title', 'detail', 'command', 'phrase', 'risk', 'question', 'delegatable', 'task'],
   'action-done': ['id'],

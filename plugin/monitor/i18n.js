@@ -1814,6 +1814,8 @@
   const match = {
     // a decision option that means "no / not now" is sent as rejected
     rejectOption: /^(لا\b|لأ|رفض|ارفض|أج\u0651?ل|اج\u0651?ل|تأجيل|لاحق[\u064B]?ا|اتركه|سيبه|ليس الآن|مش دلوقتي|no\b|not now|reject|decline|defer|postpone|later\b|leave it)/i,
+    // of those, the ones that only put the choice off: no rejection (lib/rejected-card.js)
+    postponeOption: /^(أج\u0651?ل|اج\u0651?ل|تأجيل|لاحق[\u064B]?ا|ليس الآن|مش دلوقتي|not now|defer|postpone|later\b)/i,
     // "recorded - will start after X": the first word is dropped from a start request's answer
     recordedPrefix: /^(اتسجلت|سجلت|تم التسجيل|recorded|noted)\s*[—:-]\s*/i,
     startedPrefix: /^(بدأ|started)/i,

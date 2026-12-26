@@ -8,10 +8,21 @@ const recommendedLabel = (labels, recommendation) => {
   return named.length === 1 ? named[0] : '';
 };
 
+const removesLine = (removes, language) => i18n.translate(language, 'card.removes', { list: removes.join(i18n.translate(language, 'list.sep')) });
+
+// The input of a card written again with another list: the old line, copied from the card, leaves its texts.
+const withoutRemoves = (input, removes, language) => {
+  if (!removes?.length) return input;
+  const line = removesLine(removes, language);
+  const bare = (text) => (typeof text === 'string' && text.startsWith(line) ? text.slice(line.length).trim() : text);
+  const options = Array.isArray(input.options) ? input.options.map((option) => (option?.effect ? { ...option, effect: bare(option.effect) } : option)) : input.options;
+  return { ...input, summary: bare(input.summary), options };
+};
+
 // explanation: { summary, options, recommendation }. A text that already starts with the line (copied from the card) keeps one.
 const withRemoves = (explanation, removes, language) => {
   if (!removes?.length) return explanation;
-  const line = i18n.translate(language, 'card.removes', { list: removes.join(i18n.translate(language, 'list.sep')) });
+  const line = removesLine(removes, language);
   const under = (text) => (text.startsWith(line) ? text : [line, text].filter(Boolean).join('\n\n'));
   const label = recommendedLabel(explanation.options.map((option) => option.label), explanation.recommendation);
   return {
@@ -22,4 +33,4 @@ const withRemoves = (explanation, removes, language) => {
   };
 };
 
-module.exports = { withRemoves };
+module.exports = { withRemoves, withoutRemoves };
