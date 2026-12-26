@@ -34,8 +34,9 @@ const LABELS = [
   [/^stall notice for .*? not posted/, 'stall notice not posted'],
   [/^test-names: could not read/, 'test names: could not read'],
 ];
-// "merge: " and "usage: " are what the command in lib/merge-guarded.js prints in a terminal; the server never runs it.
-const NOT_ERRORS = [/^\| /, /^merge: /, /^usage: /, /^credit host: ended \(/, /^monitor for .* on http:/, /^archive: /, /^closed agent rows (?:that ended without a word|whose transcripts ended)/, /^closed background job rows whose shell has ended/, /^\d+ request line\(s\) in requests\.jsonl were not written by this server/];
+// "merge: ", "usage: " and "agentdesk guard: " are what the commands in lib/merge-guarded.js and lib/guard-install.js print in a
+// terminal; the server never runs them.
+const NOT_ERRORS = [/^\| /, /^merge: /, /^usage: /, /^agentdesk guard: /, /^credit host: ended \(/, /^monitor for .* on http:/, /^archive: /, /^closed agent rows (?:that ended without a word|whose transcripts ended)/, /^closed background job rows whose shell has ended/, /^\d+ request line\(s\) in requests\.jsonl were not written by this server/];
 
 const labelOf = (text) => {
   for (const [start, label] of LABELS) {
