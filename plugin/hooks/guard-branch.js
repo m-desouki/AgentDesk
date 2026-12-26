@@ -3,14 +3,16 @@
 // git command that skips the git hooks with --no-verify. The way onto a protected branch is `agentdesk merge TASK-n`.
 //
 // Setting: protectedBranches in .claude/monitor.json, a list of branch names; ["main"] when it is absent or the file cannot be read. An
-// empty list or another value is refused as `agentdesk merge` refuses it (lib/merge-guarded.js): then every git command that may change a
+// empty list or another value is refused as `agentdesk merge` refuses it (lib/branch-name.js protectedBranchesIn): then every git command that may change a
 // branch is refused, with the reason. A folder that belongs to no project with a .claude/monitor.json is left alone, as with the other guards.
 // Pointing git at other hooks skips them as --no-verify does, and is refused the same way: `-c core.hooksPath=...`, `--config-env`,
-// `git config core.hooksPath ...` and GIT_CONFIG_KEY_n / GIT_CONFIG_PARAMETERS naming core.hooksPath.
+// `git config core.hooksPath ...` and GIT_CONFIG_KEY_n / GIT_CONFIG_PARAMETERS naming core.hooksPath in git's environment (in front of
+// git or exported earlier; a message that only mentions them is text).
 // The folder: `cd`, `git -C`, `--git-dir`, `--work-tree` and GIT_DIR are followed, with `NAME=value` and `export NAME=value` given earlier
 // in the same command (`W=/repo; git -C $W merge x`). A folder only the shell knows (`cd "$D"`) has an unknown branch: there merge, pull,
 // reset and rebase are let through, since the branch they change is that unknown one (a name in the command is where they take from).
-// A push names its target: one only the shell knows (`HEAD:$B`) is refused, except $(git branch --show-current) and the like.
+// A push names its target: one only the shell knows (`HEAD:$B`) is refused, except $(git branch --show-current) and the like, also
+// through a variable set from one (`B=$(git branch --show-current); git push origin "$B"`).
 // Commands in `$(...)`, backticks and unquoted heredocs are read too. Not followed: eval, xargs, aliases, functions, pushd/popd stacks.
 // Not covered here: `git branch -f`, `checkout -B`, `fetch origin main:main` and commits made on a protected branch. They move it only in
 // the local copy, and are left to a git hook of the repository (reference-transaction), which sees every move of a branch inside git.
@@ -55,14 +57,15 @@ const currentBranch = (dir) => {
 };
 
 // The protected branches of the project a folder belongs to, null when it belongs to none, or { invalid: true } for a value that
-// `agentdesk merge` refuses too (lib/merge-guarded.js protectedBranchesOf): an empty list, or anything but a list of branch names.
+// `agentdesk merge` and the git guard refuse too (lib/branch-name.js protectedBranchesIn, the same parse): an empty list, a name with
+// refs/ or heads/ in front, or anything but a list of branch names.
 const protectedBranches = (dir) => {
   const file = require('../monitor/lib/config').findConfigFile(dir);
   if (!file) return null;
-  let value;
-  try { value = JSON.parse(fs.readFileSync(file, 'utf8')).protectedBranches; } catch { return DEFAULT_BRANCHES; } // unreadable: the default
-  if (value === undefined) return DEFAULT_BRANCHES;
-  return Array.isArray(value) && value.length && value.every(require('../monitor/lib/branch-name').isBranchName) ? value : { invalid: true };
+  let raw;
+  try { raw = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return DEFAULT_BRANCHES; } // unreadable: the default
+  if (!raw || typeof raw !== 'object') return DEFAULT_BRANCHES;
+  try { return require('../monitor/lib/branch-name').protectedBranchesIn(raw); } catch { return { invalid: true }; }
 };
 
 const shortName = (ref) => ref.replace(/^\+/, '').replace(/^(?:refs\/)?heads\//, '');
@@ -131,9 +134,11 @@ const configsHooksPath = (args) => {
   const key = words.findIndex((word) => HOOKS_PATH.test(word) && !word.includes('='));
   return key >= 0 && words.length > key + 1 && !args.some((word) => /^--(?:get|get-all|get-regexp|list|unset|unset-all|get-urlmatch)$/.test(word)) && !['get', 'unset', 'list'].includes(words[0]);
 };
-const ENV_HOOKS_PATH = /GIT_CONFIG_(?:KEY_\d+|PARAMETERS)=["'\\]*[^\s]*core\.hookspath/i;
-const skipsHooks = ({ subcommand, args, gitOptions, command }) => {
-  if (setsHooksPath(gitOptions) || ENV_HOOKS_PATH.test(command) || (subcommand === 'config' && configsHooksPath(args))) return true;
+// GIT_CONFIG_KEY_n=core.hooksPath or GIT_CONFIG_PARAMETERS naming it, in git's environment: in front of git, or exported earlier
+const envSetsHooksPath = (env) => [...env].some(([name, value]) => (/^GIT_CONFIG_KEY_\d+$/.test(name) && HOOKS_PATH.test(value))
+  || (name === 'GIT_CONFIG_PARAMETERS' && /core\.hookspath/i.test(value)));
+const skipsHooks = ({ subcommand, args, gitOptions, env }) => {
+  if (setsHooksPath(gitOptions) || envSetsHooksPath(env) || (subcommand === 'config' && configsHooksPath(args))) return true;
   const options = args.includes('--') ? args.slice(0, args.indexOf('--')) : args;
   return options.includes('--no-verify') || (subcommand === 'commit' && options.some((word) => /^-[aeqsv]*n/.test(word))); // commit -n is the same
 };
@@ -155,7 +160,7 @@ const refusal = (command, cwd) => {
     // a folder that is not there (yet), as after `cd "$DIR"`: the project is that of the session
     const branches = protectedBranches(fs.existsSync(dir) ? dir : cwd);
     if (!branches) continue;
-    const git = { subcommand: argumentsOf([call.subcommand])[0], args: argumentsOf(call.rest), gitOptions: argumentsOf(call.options || []), dir, command };
+    const git = { subcommand: argumentsOf([call.subcommand])[0], args: argumentsOf(call.rest), gitOptions: argumentsOf(call.options || []), env: new Map([...(call.env || [])].map(([name, value]) => [name, ungap(value)])), dir, command };
     const instead = 'Use agentdesk merge TASK-n.';
     if (skipsHooks(git)) return `Refused by the AgentDesk branch guard: \`git ${git.subcommand}\` with --no-verify (or another core.hooksPath) skips the checks of this project. ${instead}`;
     if (branches.invalid) {

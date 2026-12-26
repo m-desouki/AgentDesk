@@ -133,6 +133,9 @@ test('NAME=value given earlier in the command names the folder: merging main int
   git(dev.root, 'checkout', '-q', '-b', 'dev');
   allowed(projectOn('main'), [`L=${dev.root}; git -C $L merge --ff-only main`]);
   refused(projectOn('task-1'), ['B=main; git push origin HEAD:$B', 'git push origin HEAD:$B', 'git push origin "$TARGET"']);
+  allowed(projectOn('task-1'), ['B=$(git branch --show-current); git push -u origin "$B"', 'B="$(git rev-parse --abbrev-ref HEAD)" && git push origin HEAD:$B',
+    'export B=$(git branch --show-current); git push origin "${B}"']);
+  refused(projectOn('main'), ['B=$(git branch --show-current); git push -u origin "$B"']);
   allowed(projectOn('task-1'), ['B=task-1; git push origin HEAD:$B', 'git push -u origin "$(git branch --show-current)"', 'git push origin HEAD:$(git rev-parse --abbrev-ref HEAD)']);
 });
 
@@ -144,7 +147,9 @@ test('git -c core.hooksPath=... skips the hooks as --no-verify does', () => {
       'git config set core.hooksPath x', 'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null git commit -m x',
       'export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="core.hooksPath" GIT_CONFIG_VALUE_0=x; git commit -m x', "GIT_CONFIG_PARAMETERS=\"'core.hooksPath'='x'\" git commit -m x"]);
     allowed(project, ['git -c core.editor=true commit -m x', 'git config --get core.hooksPath', 'git config core.hooksPath', 'git config --unset core.hooksPath', 'git config get core.hooksPath',
-      'git commit -m "-c core.hooksPath=x"', 'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.name GIT_CONFIG_VALUE_0=x git commit -m x']);
+      'git commit -m "-c core.hooksPath=x"', 'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.name GIT_CONFIG_VALUE_0=x git commit -m x',
+      'git commit -m "never set GIT_CONFIG_KEY_0=core.hooksPath"', "git commit -m 'GIT_CONFIG_PARAMETERS=core.hooksPath is refused'", 'echo GIT_CONFIG_KEY_0=core.hooksPath && git status']);
+    refused(project, ['env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=x git commit -m x']);
   }
 });
 
@@ -162,7 +167,7 @@ test('protectedBranches names the branches; a file that cannot be read means mai
 });
 
 test('an empty or unusable protectedBranches is refused as agentdesk merge refuses it: every command that may change a branch', () => {
-  for (const protectedBranches of [[], 'release', [1], [''], ['-x'], ['a b'], null, {}]) {
+  for (const protectedBranches of [[], 'release', [1], [''], ['-x'], ['a b'], null, {}, ['refs/heads/main'], ['heads/main']]) {
     const project = projectOn('task-1', { config: { protectedBranches } });
     for (const command of ['git merge x', 'git push origin task-1', 'git reset --hard HEAD~1', 'git rebase main', 'git pull origin x', 'git update-ref refs/heads/x y'])
       assert.match(refusal(command, project.root), /"protectedBranches" in \.claude\/monitor\.json must be a list of names of git branches.*agentdesk merge TASK-n/, `${JSON.stringify(protectedBranches)}: ${command}`);

@@ -27,7 +27,7 @@ const gitCall = (args, cwd, env = new Map()) => {
   const done = (at) => {
     const tree = named['--work-tree'] !== undefined ? path.resolve(dir, expandHome(named['--work-tree']))
       : named['--git-dir'] !== undefined ? checkoutOf(path.resolve(dir, expandHome(named['--git-dir']))) : dir; // the files, else the repository
-    return { subcommand: args[at], rest: args.slice(at + 1), dir: tree, options: args.slice(0, at) };
+    return { subcommand: args[at], rest: args.slice(at + 1), dir: tree, options: args.slice(0, at), env };
   };
   for (let at = 0; at < args.length; at += 1) {
     const word = args[at];
@@ -92,6 +92,8 @@ const substitutions = (command, plain = false) => {
 };
 const MAX_DEPTH = 6;
 
+// $(git branch --show-current) and $(git rev-parse --abbrev-ref HEAD) name the current branch: read as HEAD (`B=$(...); git push origin "$B"`).
+const CURRENT_BRANCH = /\$\(\s*git\s+(?:branch\s+--show-current|rev-parse\s+--abbrev-ref\s+HEAD)\s*\)/g;
 const ASSIGNMENT = /^([A-Za-z_]\w*)=([\s\S]*)$/;
 // $NAME and ${NAME} replaced by a value the command itself gave earlier (`W=/repo; git -C $W ...`); any other stays as written.
 const expand = (word, vars) => word.replace(/\$\{([A-Za-z_]\w*)\}|\$([A-Za-z_]\w*)/g, (found, braced, bare) => (vars.has(braced || bare) ? vars.get(braced || bare) : found));
@@ -104,7 +106,7 @@ const readChain = (command, start) => {
   const vars = new Map(start.vars);
   const exported = new Set(start.exported);
   for (const segment of simpleCommands(command)) {
-    const words = wordsOf(segment);
+    const words = wordsOf(segment.replace(CURRENT_BRANCH, 'HEAD'));
     const exporting = words[0] === 'export';
     const assigned = exporting ? words.slice(1).filter((word) => !word.startsWith('-')) : words;
     if (assigned.length && assigned.every((word) => ASSIGNMENT.test(word))) {
@@ -133,7 +135,7 @@ const readChain = (command, start) => {
   return { calls, dir, vars, exported };
 };
 
-// [{ subcommand, rest, dir, options }] for every git command in `command`; cwd: where the command starts. The commands of a substitution
+// [{ subcommand, rest, dir, options, env }] for every git command in `command`; cwd: where the command starts. The commands of a substitution
 // come first and act in the folder (and with the values) that the commands before it lead to.
 const gitCalls = (command, cwd, depth = 0) => {
   const start = typeof cwd === 'object' && cwd ? cwd : { dir: path.resolve(cwd || process.cwd()), vars: new Map(), exported: new Set() };
