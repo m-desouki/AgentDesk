@@ -21,6 +21,7 @@ const { pidSpace } = require('./lib/file-lock');
 const { movesTask, stageRuns, stageFromRuns, saidWaitOf } = require('./lib/task-stage');
 const { tasksOf, alsoTasksOf, namesTask, liveView } = require('./lib/agent-tasks');
 const { addRequest, closeRequest, endWrite, archiveClosedRequests } = require('./lib/requests');
+const { finishedClicks } = require('./lib/finished-clicks');
 const { isStaleRequest } = require('./lib/open-requests');
 const { settledByOwner, suggestionSettled, askedByDecision, isWithCoordinator, ownerWaiting } = require('./lib/owner-wait');
 const { spentCheck, deferredIds, closeHandledSteps } = require('./lib/card-visibility');
@@ -666,6 +667,17 @@ const writeAnswer = async (request) => {
   return ok || (isRefused(why) && (await runBacklog(plainAnswerArgs(BACKLOG_DIR, request.target, status))).ok);
 };
 const settleWrite = async (request) => (request.type === 'decide' ? writeAnswer(request) : (await runBacklog(['task', 'edit', request.target, '--add-label', NEEDS_DECISION])).ok);
+// A picked click on a decision whose resulting tasks are all Done is closed here (lib/finished-clicks.js): its card says which.
+const closeFinishedClicks = (tasks) => {
+  if (!SETTLE_ENABLED) return;
+  try {
+    const statuses = new Map([...tasks.values()].map((t) => [String(t.id).toUpperCase(), t.status]));
+    for (const { request, taskIds } of finishedClicks({ backlogDir: BACKLOG_DIR, clicks: [...latestClicks('decide').values()], statuses })) {
+      const message = i18n.translate(config.language, 'server.request.tasksDone', { ids: taskIds.join(', ') });
+      closeRequest(REQUESTS_FILE, { id: request.id, status: 'done', message, by: 'monitor' });
+    }
+  } catch (e) { console.error('could not close a finished click', e && e.message); }
+};
 // «Later» on an idea, and back, is nothing but the label on its draft. True only when the file then says so: the draft may have
 // been archived meanwhile, and a Backlog.md without this command may end without an error and without a write.
 const applyIdeaLater = async (target, later) => {
@@ -1599,6 +1611,7 @@ const collectState = async () => {
   const archivedWorkers = all.filter(isArchived).sort(byRecent);
 
   const deferredDecisionIds = deferredDecisions();
+  closeFinishedClicks(tasks);
   // A decision the owner answered from the page is closed even while its file still says otherwise (the write is retried).
   const decideClicks = latestClicks('decide');
   const isSpentClick = spentClickCheck();
