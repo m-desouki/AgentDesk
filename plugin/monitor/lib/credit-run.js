@@ -15,7 +15,8 @@
 //   cleaned(text, key)         without the key, anything shaped like one, and control characters
 //   result   { outcome, model, spentUsd, basis, reportedUsd, answers, seconds, changed: [file], paths, worktree, branch, base, message, tip, answeredBy, structured,
 //              status, reason }
-//     tip      the commit that holds the work: made here when the run changed something and ended well, or was cut off by the service, else ''
+//     tip      the commit that holds the work: made here when the run changed something and ended well, was cut off by the service, or ended
+//              as 'too-long', or reached its cap on an answer that was cut off, else ''
 //     status, reason   of an error: the HTTP status, and what claude said of it on one line, cleaned like message and at most 300
 //              characters. Text for people to read: it is in no prompt
 //     answeredBy  the ids of the models that really answered. structured: a review's answer as it came; nothing here looks into it
@@ -24,6 +25,7 @@
 //     outcome  'done' | 'cap' | 'turns' | 'timeout' | 'owner' (they stopped it) | 'server' (the monitor stopped) | 'bad-key' | 'org-key' (it is for no single workspace) | 'no-credit' |
 //              'console-limit' | 'wrong-payer' | 'tampered' (also: a review after which something is changed) | 'off-limits' | 'unwatched' |
 //              'no-key-given' (claude could not get the key from us) | 'no-start' | 'no-result' | 'declined' (a safety check) | 'error' |
+//              'too-long' (an answer passed MAX_OUTPUT and claude gave up: what the run wrote is committed, lib/credit-service.js goes on once) |
 //              'network' | 'overloaded': the service failed and not the work, so it may be tried again (lib/credit-wait.js)
 //     message  claude's last words, or its error: cleaned of the key and of anything shaped like one, at most 2000 characters
 //
@@ -46,7 +48,7 @@
 //   (--bare would do that too, but it takes the tools for searching and creating files away.) So the run cannot start the project's
 //   tests: nobody has run them when it ends.
 //   Its environment and its home folder are made for the run and thrown away; the owner's settings and sign-in are not there. When it ended
-//   well, or the service cut it off, this server commits its work on the run's own branch, hooks off, files that git ignores too, so that nothing
+//   well, the service cut it off, or an answer was too long (also where the cap was reached first), this server commits its work on the run's own branch, hooks off, files that git ignores too, so that nothing
 //   of it is unseen. The work of one that ended otherwise stays uncommitted. Both wait for a review like any agent's. A run that changed nothing leaves no worktree.
 //   'off-limits': it changed settings, hooks, instructions for agents or a place for keys (OFF_LIMITS). None of that has taken effect, but somebody has to see it
 //   before they open the folder, so the run counts as failed.
@@ -233,6 +235,8 @@ const outcomeOf = ({ stopped, isStarted, result, retry }) => {
   if (/not scoped to a workspace/i.test(text)) return 'org-key'; // the API then wants a header that names one, and we send none
   if (/credit balance/i.test(text)) return 'no-credit';
   if (/usage limits|spend limit/i.test(text)) return 'console-limit';
+  // claude 2.1.358 gives the name; the words are its own about its request
+  if (result.api_error === 'max_output_tokens' || /^API Error: Claude's response exceeded the \d+ output token maximum/.test(text)) return 'too-long';
   return serviceEnd({ status: statusOf(result.api_error_status), code: result.api_error, stop: result.stop_reason, text: wordsOf(result) }) || 'error';
 };
 // claude writes its own words about an error as an answer of the model '<synthetic>'.
@@ -360,7 +364,9 @@ const startRun = ({ claude, key, model, capUsd, prompt, repo, worktreesDir, base
       const ended = outcomeOf(run);
       const isOffLimits = changed.some((file) => OFF_LIMITS.test(file)) && !['bad-key', 'org-key', 'no-credit', 'console-limit', 'wrong-payer'].includes(ended);
       const outcome = isTampered ? 'tampered' : isOffLimits ? 'off-limits' : ended;
-      if ((outcome === 'done' || WAITS.includes(outcome)) && !isReview && changed.length) tip = commitWork(tree, changed, task, kind);
+      // cut answers can spend the cap before claude gives up on them: what was paid for is kept all the same
+      const isCutAtCap = outcome === 'cap' && run.result.stop_reason === 'max_tokens';
+      if ((isCutAtCap || ['done', 'too-long', ...WAITS].includes(outcome)) && !isReview && changed.length) tip = commitWork(tree, changed, task, kind);
       if (tip) tree.tip = tip;
       const isKept = isTampered || leaveWorktree(repo, tree, changed);
       const isAnswered = outcome === 'done' && run.result.subtype === 'success';
