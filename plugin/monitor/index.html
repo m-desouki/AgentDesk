@@ -1285,11 +1285,12 @@
   .hc .v .ag-bar i { display: block; height: 100%; border-radius: inherit; background: var(--blue); }
   .hc .v .ag-credit .ag-n svg { color: var(--amber); } .hc .v .ag-credit .ag-bar i { background: var(--amber); }
   .hc .v .ag.zero .ag-n svg { color: var(--faint); } .hc .v .ag.zero .ag-n .num { color: var(--muted); }
-  /* One row of five equal cards wherever their content fits, by the width of the strip itself. Too narrow for the square beside the text,
+  /* One row of five cards wherever their content fits, by the width of the strip itself. Too narrow for the square beside the text,
      the square moves up beside the name and the value takes the whole card. Narrower than that: two and two, and the usage card whole. */
   .panel.health { container: health / inline-size; }
   @container health (min-width: 544px) and (max-width: 1161.98px) {
-    .hcells { gap: 6px; }
+    /* the usage card is the wider one, and never narrower than its two figures in one line */
+    .hcells { grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(max-content, 1.4fr); gap: 6px; }
     .hc { grid-template-columns: 20px minmax(0, 1fr); align-content: start; gap: 4px 5px; padding: 8px 6px; }
     .hc .bd { display: contents; }
     .hc .bdg { width: 20px; height: 20px; border-radius: 6px; } .hc .bdg svg { width: 12px; height: 12px; }

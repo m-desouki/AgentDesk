@@ -171,6 +171,8 @@ test('the strip is one row or the phone layout, and no card is cut in either', {
       })()`);
       assert.deepEqual(Object.values(rows), width < 560 ? [2, 2, 1] : [5], `${language} ${width}px`);
       if (width >= 560) assert.deepEqual(cut, [], `${language} ${width}px`);
+      // the usage card's two figures stay on one line in the one row
+      if (width >= 560) assert.equal(await drawn(run, STATES.two, `new Set([...document.querySelectorAll('#hcells .fig')].map((f) => Math.round(f.getBoundingClientRect().top))).size`), 1, `${language} ${width}px`);
     }
   }
 });
