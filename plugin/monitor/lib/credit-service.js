@@ -305,17 +305,20 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
 
   const sidesNow = async (record) => lastStarts({ workers: await readWorkers(), runs: record });
   const state = async () => {
+    // What has to be awaited comes first. The sums and the runs are read after it, with no await in between, so that one answer agrees with
+    // itself: nothing waits and still holds its reservation. Read before the awaits, they would have to be copied, and would be old by then.
+    const key = await consoleKey.status();
+    const workers = await readWorkers();
     const { runs: record, tried: _tried, ...sums } = spend.readCredit(root, env);
-    const results = waitingRuns().length; // now, together with the sums: a run may end during the waits below
+    const results = waitingRuns().length;
     const earlier = earlierRuns(record);
     const left = new Map(leftRuns().map((run) => [run.id, run]));
     const noted = new Map(record.map((run) => [run.id, run]));
-    const shown = [...earlier, ...[...runs.values()].map((run) => run.shown)].reverse().slice(0, SHOWN_RUNS).map((run) => withReview(run, left, noted.get(run.id)));
-    const key = await consoleKey.status();
+    const shown = [...earlier, ...[...runs.values()].map((run) => run.shown)].reverse().slice(0, SHOWN_RUNS).map((run) => withReview({ ...run }, left, noted.get(run.id))); // a copy: a live run changes on
     const asked = shown.find((run) => run.phase === 'ended' && run.outcome !== 'not-started');
     const refused = key.saved && REFUSED.includes(asked?.outcome) && !(Date.parse(key.since) > Date.parse(asked.at));
     return {
-      ...sums, sources: sourcesOffered(isPlanLimitTrusted), shares: SHARES, lastStarts: countOf(await sidesNow(record)), isTurn: !found || found.due > 0 || !found.fit.length,
+      ...sums, sources: sourcesOffered(isPlanLimitTrusted), shares: SHARES, lastStarts: countOf(lastStarts({ workers, runs: record })), isTurn: !found || found.due > 0 || !found.fit.length,
       service: serviceNow(), limits: spend.LIMITS, minReserveUsd: found?.least ?? reserveOf('sonnet'), isReady: Boolean(yes) && sums.enabled && !sums.stopped, isPaused: isPaused(),
       results, maxResults: MAX_RESULTS, fitting: found && yes ? found.fit.length : null, unlabelled: found && yes ? found.unlabelled : 0,
       tooDear: yes && found ? found.tooDear.length : 0,
