@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The Console key from the owner's own terminal, where the page's window cannot be opened: agentdesk credit-key add [id] | status | delete
 //   add      reads the key hidden and saves it in the system's store. Where there is no such store, it says which project's
-//            monitor waits for a key and up to what amount in all, and hands it over (lib/key-hand-over.js); it is kept in no file.
+//            monitor waits for a key and up to what amount for that key, and hands it over (lib/key-hand-over.js); it is kept in no file.
 //            Typing it is the yes to that amount. `id` is the one the page shows, needed when more than one waits
 //   status   whether a key is saved for this project, and since when
 //   delete   deletes this project's key, after a yes in a window of the system, frees it for another project, and turns the work on
@@ -45,7 +45,7 @@ const usage = () => { say(`usage: ${cliCommand('credit-key add [id]|status|delet
 
 // What a typed key says yes to is shown before the key is asked for: a question the owner did not ask for could be waiting too.
 const plain = (text) => String(text).replace(/[^\w.$-]/g, '').slice(0, 40);
-const nameOf = ({ id, project, usd }) => `project ${plain(project) || plain(id)}, up to ${plain(usd)} in all until you raise it`;
+const nameOf = ({ id, project, usd }) => `project ${plain(project) || plain(id)}, up to ${plain(usd)} with this key until you raise it`;
 const chooseWaiting = (id) => {
   const chosen = waitingMonitors().filter((waiting) => !id || waiting.id === id);
   if (!chosen.length) { fail('not-waiting'); return null; }

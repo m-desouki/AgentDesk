@@ -1,10 +1,14 @@
 // Work on Console credit: whether it is on, the limit in all, and what was spent. One file per project, outside the project like the
 // gear's settings (lib/work-settings.js): <home>/credit/<sha256 of the project's real path>.json
 //   { project, enabled, capUsd, source, ofTen, atOnce, stopped, failures, empties, tried: ["TASK-7"], runs: [{ id, task, model, at, pid, reserveUsd, spentUsd, basis, outcome,
-//       endedAt, files, base, tip, fate, kind, round, of, verdict, why, answeredBy, status }], months: { "2026-12": 1.84 },
+//       endedAt, files, base, tip, fate, kind, round, of, verdict, why, answeredBy, status, key }], months: { "2026-12": 1.84 },
 //     older,                  the months before the newest KEPT_MONTHS, as one sum. The sums by month only keep the file small: no limit looks at a month
 //     costs: { runs, usd },   the runs of every month whose cost claude reported
+//     keys: { "<tag>": { usd, since, last } },   the runs of each key that are no longer in the list, as one sum a key: since and last are
+//                             the first and the last of them. At most KEPT_KEYS keys, the current one always among them
 //     since }                  when the first run was recorded: with months and runs it gives what the project has spent in all
+//   key: the tag of the key the run was reserved with (keyNow below). The tag is a hash of the fingerprint that lib/key-owners.js keeps,
+//   which is itself an HMAC with a salt of this computer: no part of the key is in this file, and the key cannot be worked out from it
 //   One entry is one run, with its own reservation and cost. kind: 'build' (left out in records from 1.6.0 and before), 'review' or 'fix'; round: 0,
 //   then 1 and 2 for the fixes and the reviews after them; of: the build that a review or a fix belongs to. answeredBy: the models that
 //   answered, when another than `model` was among them. status: the HTTP status of an error; its words are in the state folder (lib/credit-service.js)
@@ -14,14 +18,15 @@
 //   record unusable, and no sum looks at it
 //
 // INTERFACE
-//   DEFAULTS, LIMITS         off, $10; the limit counts all that was ever spent here, and never starts again by itself. 0 (nothing starts) or whole dollars from LIMITS.min to LIMITS.max (isLimit)
+//   DEFAULTS, LIMITS         off, $10; the limit counts what was spent here with the project's current key, and never starts again by itself. 0 (nothing starts) or whole dollars from LIMITS.min to LIMITS.max (isLimit)
 //   source, ofTen            where work starts and the share, as scheduler/credit-share.js has them. They permit nothing by themselves
 //   atOnce                   how many runs at once, 1 to MAX_AT_ONCE (isAtOnce), 3 when nothing was chosen. isAtOnceBroken: the saved one cannot be used, so 1.
 //                            It permits no money: every run still reserves the most it can cost
-//   readCredit(root, env)    { enabled, capUsd, source, ofTen, atOnce, isAtOnceBroken, stopped, tried, spentUsd, reservedUsd, leftUsd, tasksLeft, month, monthUsd, since, runs } and `problem` when the file cannot be used.
-//                            It is off then: a record that cannot be read must not let a run pass the cap. Never throws. spentUsd: everything
-//                            since the first run, and reservedUsd every open reservation: both count against the limit. monthUsd: this
-//                            month's part of spentUsd, to be shown, never to decide. tasksLeft: how many
+//   readCredit(root, env)    { enabled, capUsd, source, ofTen, atOnce, isAtOnceBroken, stopped, tried, spentUsd, allUsd, reservedUsd, leftUsd, tasksLeft, month, monthUsd, since, runs } and `problem` when the file cannot be used.
+//                            It is off then: a record that cannot be read must not let a run pass the cap. Never throws. spentUsd: what was
+//                            spent with the current key, since `since`, and reservedUsd every open reservation: both count against the limit.
+//                            allUsd: everything ever spent here, with every key, to be shown. monthUsd: this month's part of allUsd, to be
+//                            shown, never to decide. tasksLeft: how many
 //                            tasks leftUsd is about enough for, from the average of the known costs; null with fewer than MIN_COSTS
 //   changeCredit(root, { enabled, capUsd, source, ofTen, atOnce, stopped }, env)   applies any of them together and returns readCredit(). stopped: why nothing
 //                            starts although it is on ('' = nothing holds it); clearing it also forgets the failures counted so far
@@ -48,12 +53,18 @@
 //                            changed cannot be set back by the account, and another file in its place has another number, so nobody can put it back.
 //                            Where that time is coarse, a write in place in the same tick as ours keeps it: so what a read finds is also compared
 //                            with the words this process wrote
+//   keyNow(root, env)        { tag, since } of the key the project uses now, or null (see THE LIMIT below)
 //   SpendError               .code: 'off' | 'stopped' | 'tried' | 'cap' | 'ceiling' | 'chain' (it follows no run that it could follow) | 'unusable'
 //
 // Every figure is OUR ESTIMATE (tokens x list price). The bill is in Console, and so is the only limit that Anthropic enforces: the
 // spend limit of the workspace the key belongs to. This file stops mistakes, not a program of this account that sets out to change it.
 //   basis: 'reported' (claude's own sum), 'highest' (a run cut short: what arrived and one more answer), 'lost' (the whole reservation)
-// THE LIMIT IS A TOTAL. What counts against it does not depend on the date, a restart, the key or a setting: only a higher limit gives room.
+// THE LIMIT IS A TOTAL FOR EACH KEY. Each Console key belongs to its project and is counted on its own: a new key starts a fresh count, and
+// what earlier keys spent stays in the record (allUsd, the runs) but no longer counts. The same key deleted and added again is told apart by
+// its tag, so its count goes on where it was. Neither the date, a restart nor a setting gives room: only a higher limit or another key.
+// Where the project has no key, or the note of it cannot be read, everything counts, as before keys were told apart.
+// A run from before runs had a tag counts for the current key when it began after that key was added (keyNow().since); the sums of months
+// from before then count for no key.
 // A record from 1.6.0, where the number was meant for a month, is read as it is, with the same number as a total.
 // A month is a calendar month in UTC. A run belongs to the month it started in.
 const crypto = require('crypto');
@@ -80,6 +91,7 @@ const MAX_TASKS_LEFT = 9999;
 const KEPT_MONTHS = 24; // one by one; older ones are folded into `older`, so that the record does not grow with the years
 const KEPT_RUNS = 60; // the file may not pass 64 KB (readOwn); older ended runs of a busy month are kept as a sum
 const SHOWN_RUNS = 20; // of an earlier month: the page still lists them
+const KEPT_KEYS = 24;
 const KEPT_TRIED = 1500;
 const MAX_TASK_ID = 20;
 const MAX_FAILURES = 2;
@@ -91,6 +103,8 @@ const STOPS_AT_ONCE = ['bad-key', 'org-key', 'no-credit', 'console-limit', 'wron
 const STOP_REASONS = ['', 'owner', 'failures', 'empty', ...STOPS_AT_ONCE];
 const FATES = ['merged', 'removed', 'reviewed'];
 const COMMIT = /^[0-9a-f]{40,64}$/;
+const KEY_TAG = /^[0-9a-f]{32}$/;
+const PRINT = /^[0-9a-f]{64}$/;
 const SAYS_NOTHING = ['owner', 'server', 'lost', ...WAITS]; // ended from outside: no failure of the run, and no success either
 
 class SpendError extends Error {
@@ -102,6 +116,17 @@ const realPath = (dir) => { try { return fs.realpathSync.native(dir); } catch { 
 const projectIdOf = (root) => crypto.createHash('sha256').update(realPath(root)).digest('hex').slice(0, 32);
 const creditFile = (root, env = process.env) => path.join(homeOf({ ...env, CLAUDE_PROJECT_DIR: root }), 'credit', `${projectIdOf(root)}.json`);
 const monthOf = (at) => new Date(at).toISOString().slice(0, 7);
+const isTime = (value) => typeof value === 'string' && !Number.isNaN(Date.parse(value));
+// The key this project uses now, as lib/key-owners.js notes it beside this record: { tag, since }, or null when it has none or that cannot be
+// told. Only the fingerprint there is read, and only a hash of it leaves this function: never the key, which this file never sees.
+const tagOf = (print) => crypto.createHash('sha256').update(`agentdesk credit count\n${print}`).digest('hex').slice(0, 32);
+const keyNow = (root, env = process.env) => {
+  try {
+    const found = readOwn(path.join(path.dirname(creditFile(root, env)), 'key-owners.json'));
+    const held = found?.projects?.[projectIdOf(root)]?.held;
+    return held && typeof held.print === 'string' && PRINT.test(held.print) && isTime(held.since) ? { tag: tagOf(held.print), since: new Date(held.since).toISOString() } : null;
+  } catch { return null; }
+};
 const isAmount = (value) => Number.isFinite(value) && value >= 0;
 const cents = (usd) => Math.round(usd * 1e6) / 1e6; // sums of floats, kept to a millionth of a dollar
 const isRun = (run) => Boolean(run) && typeof run === 'object' && typeof run.id === 'string' && !Number.isNaN(Date.parse(run.at)) && isAmount(run.reserveUsd) && (run.spentUsd === null || isAmount(run.spentUsd));
@@ -118,7 +143,10 @@ const isKnown = {
   why: (value) => ['said', 'run', 'unreadable', 'model'].includes(value),
   status: (value) => Number.isInteger(value) && value >= 100 && value <= 599,
   answeredBy: (value) => Array.isArray(value) && value.length <= 4 && value.every((id) => typeof id === 'string' && /^[\w.[\]-]{1,80}$/.test(id)),
+  key: (value) => typeof value === 'string' && KEY_TAG.test(value),
 };
+const isKeySum = (sum) => Boolean(sum) && typeof sum === 'object' && isAmount(sum.usd) && isTime(sum.since) && isTime(sum.last);
+const isKeySums = (keys) => Boolean(keys) && typeof keys === 'object' && !Array.isArray(keys) && Object.entries(keys).every(([tag, sum]) => KEY_TAG.test(tag) && isKeySum(sum));
 const kindOf = (run) => run.kind || 'build';
 const withoutBroken = (run) => Object.fromEntries(Object.entries(run).filter(([name, value]) => !Object.hasOwn(isKnown, name) || isKnown[name](value, run)));
 const hasKnownCost = ({ basis, spentUsd }) => basis === 'reported' && spentUsd > 0; // a run that never reached the model says nothing of what a task costs
@@ -155,43 +183,57 @@ const load = (root, env) => {
   if (!found) {
     // readOwn takes a file that a sandbox hides for no file; a hidden record must not read as "nothing spent"
     try { fs.lstatSync(file); } catch (e) { if (e.code !== 'ENOENT' && e.code !== 'ENOTDIR') throw new SpendError('unusable', 'it cannot be seen from here'); }
-    return { ...DEFAULTS, failures: 0, empties: 0, tried: [], runs: [], months: {}, older: 0, costs: addCosts([]) };
+    return { ...DEFAULTS, failures: 0, empties: 0, tried: [], runs: [], months: {}, older: 0, keys: {}, costs: addCosts([]) };
   }
-  const value = { empties: 0, source: DEFAULTS.source, ofTen: DEFAULTS.ofTen, older: 0, ...found }; // a record from before these were there. A field that is not known here counts for nothing and is not written again
+  const value = { empties: 0, source: DEFAULTS.source, ofTen: DEFAULTS.ofTen, older: 0, keys: {}, ...found }; // a record from before these were there. A field that is not known here counts for nothing and is not written again
   const isGood = value.project === realPath(root) && typeof value.enabled === 'boolean' && isLimit(value.capUsd) && SOURCES.includes(value.source) && SHARES.includes(value.ofTen)
     && STOP_REASONS.includes(value.stopped) && Number.isInteger(value.failures) && value.failures >= 0 && Number.isInteger(value.empties) && value.empties >= 0 && Array.isArray(value.tried) && value.tried.every((task) => typeof task === 'string')
-    && Array.isArray(value.runs) && value.runs.every(isRun) && value.months && typeof value.months === 'object' && Object.values(value.months).every(isAmount) && isAmount(value.older)
+    && Array.isArray(value.runs) && value.runs.every(isRun) && value.months && typeof value.months === 'object' && Object.values(value.months).every(isAmount) && isAmount(value.older) && isKeySums(value.keys)
     && (value.costs === undefined || (value.costs && Number.isInteger(value.costs.runs) && value.costs.runs >= 0 && isAmount(value.costs.usd)));
   if (!isGood) throw new SpendError('unusable', 'it holds something else than this record');
   // One that cannot be used is the careful 1, and stays noted as such until the owner chooses again: null in the file.
   const isAtOnceBroken = found.atOnce !== undefined && !isAtOnce(found.atOnce);
   return { ...value, atOnce: isAtOnceBroken ? 1 : found.atOnce ?? DEFAULTS.atOnce, isAtOnceBroken, runs: value.runs.map(withoutBroken), costs: value.costs || addCosts(value.runs), since: firstOf(value) };
 };
-const store = (root, env, record, now) => {
+const store = (root, env, record, now, key = keyNow(root, env)) => {
   const month = monthOf(now);
   const months = { ...record.months };
+  const keys = { ...record.keys };
   const runs = [...record.runs];
-  // a run counts in one place alone: while it is in the list, or as part of its month's sum
+  // a run counts in one place alone: while it is in the list, or as part of its month's sum, and of its key's sum too
   const isOld = (run, index) => run.spentUsd !== null && index < runs.length - (monthOf(run.at) === month ? KEPT_RUNS : SHOWN_RUNS);
-  for (const run of runs.filter(isOld)) months[monthOf(run.at)] = cents((months[monthOf(run.at)] || 0) + run.spentUsd);
+  for (const run of runs.filter(isOld)) {
+    months[monthOf(run.at)] = cents((months[monthOf(run.at)] || 0) + run.spentUsd);
+    if (!run.key) continue;
+    const sum = keys[run.key];
+    keys[run.key] = { usd: cents((sum?.usd || 0) + run.spentUsd), since: sum && sum.since < run.at ? sum.since : run.at, last: sum && sum.last > run.at ? sum.last : run.at };
+  }
+  // the keys last used longest ago go first, never the current one: its count would start again
+  const keptKeys = Object.fromEntries(Object.entries(keys).sort(([, a], [, b]) => (a.last < b.last ? 1 : -1)).filter(([tag], index) => index < KEPT_KEYS || tag === key?.tag));
   const newestFirst = Object.entries(months).sort(([a], [b]) => (a < b ? 1 : -1));
   // never the month it is now, whatever stands after it (a clock once far ahead): folded, monthUsd would be too low
   const isKept = ([key], index) => index < KEPT_MONTHS || key === month;
   const kept = Object.fromEntries(newestFirst.filter(isKept));
   const older = cents(newestFirst.filter((entry, index) => !isKept(entry, index)).reduce((sum, [, usd]) => sum + usd, record.older));
-  const text = writeOwn(creditFile(root, env), { project: realPath(root), enabled: record.enabled, capUsd: record.capUsd, source: record.source, ofTen: record.ofTen, atOnce: record.isAtOnceBroken ? null : record.atOnce, stopped: record.stopped, failures: record.failures, empties: record.empties, tried: record.tried.slice(-KEPT_TRIED), runs: runs.filter((run, index) => !isOld(run, index)), months: kept, older, costs: record.costs, since: record.since || firstOf({ runs, months: kept }) });
+  const text = writeOwn(creditFile(root, env), { project: realPath(root), enabled: record.enabled, capUsd: record.capUsd, source: record.source, ofTen: record.ofTen, atOnce: record.isAtOnceBroken ? null : record.atOnce, stopped: record.stopped, failures: record.failures, empties: record.empties, tried: record.tried.slice(-KEPT_TRIED), runs: runs.filter((run, index) => !isOld(run, index)), months: kept, older, keys: keptKeys, costs: record.costs, since: record.since || firstOf({ runs, months: kept }) });
   if (own?.file === creditFile(root, env)) markOwn(text);
 };
-const sumsOf = (record, now) => {
+const sumsOf = (record, now, key) => {
   const month = monthOf(now);
   // all that was spent here: the older months, every month's sum and every run still in the list, each run in one of the three
-  const spentUsd = cents([record.older, ...Object.values(record.months), ...record.runs.map((run) => run.spentUsd ?? 0)].reduce((sum, usd) => sum + usd, 0));
+  const allUsd = cents([record.older, ...Object.values(record.months), ...record.runs.map((run) => run.spentUsd ?? 0)].reduce((sum, usd) => sum + usd, 0));
+  // what counts against the limit: the current key's runs, in the list and folded into its sum
+  const counts = (run) => (run.key ? run.key === key.tag : Date.parse(run.at) >= Date.parse(key.since));
+  const counted = key ? record.runs.filter(counts) : [];
+  const folded = key ? record.keys[key.tag] : null;
+  const spentUsd = key ? cents(counted.reduce((sum, run) => sum + (run.spentUsd ?? 0), folded?.usd || 0)) : allUsd;
+  const since = key ? [folded?.since, ...counted.map((run) => run.at)].filter(Boolean).sort()[0] || key.since : record.since || firstOf(record);
   const reservedUsd = cents(record.runs.reduce((sum, run) => sum + (run.spentUsd === null ? run.reserveUsd : 0), 0));
   const leftUsd = Math.max(0, cents(record.capUsd - spentUsd - reservedUsd));
   const { costs } = record;
   const tasks = costs.runs >= MIN_COSTS ? Math.floor(cents((leftUsd * costs.runs) / costs.usd)) : NaN; // costs.usd can be 0 in a file changed by hand
   const monthUsd = cents(record.runs.filter((run) => monthOf(run.at) === month).reduce((sum, run) => sum + (run.spentUsd ?? 0), record.months[month] || 0));
-  return { since: record.since || firstOf(record), month, monthUsd, spentUsd, reservedUsd, leftUsd, tasksLeft: Number.isFinite(tasks) ? Math.min(tasks, MAX_TASKS_LEFT) : null };
+  return { since, month, monthUsd, spentUsd, allUsd, reservedUsd, leftUsd, tasksLeft: Number.isFinite(tasks) ? Math.min(tasks, MAX_TASKS_LEFT) : null };
 };
 
 // Reads, changes and writes under one lock: two runs that start together cannot both take the last dollars.
@@ -201,8 +243,9 @@ const change = (root, env, now, work) => {
   return withFileLock(`${file}.lock`, () => {
     let record;
     try { record = load(root, env); } catch (e) { throw e instanceof SpendError ? e : new SpendError('unusable', e.message); }
-    const next = work(record);
-    if (next) store(root, env, next, now);
+    const key = keyNow(root, env);
+    const next = work(record, key);
+    if (next) store(root, env, next, now, key);
   }, { what: file });
 };
 
@@ -215,8 +258,8 @@ const keepOwn = (root, onForeign, env = process.env) => {
 const readCredit = (root, env = process.env, now = Date.now()) => {
   try {
     const record = load(root, env);
-    return { enabled: record.enabled, capUsd: record.capUsd, source: record.source, ofTen: record.ofTen, atOnce: record.atOnce, isAtOnceBroken: Boolean(record.isAtOnceBroken), stopped: record.stopped, tried: record.tried, ...sumsOf(record, now), runs: record.runs };
-  } catch (e) { return { ...DEFAULTS, tried: [], month: monthOf(now), monthUsd: null, spentUsd: null, reservedUsd: null, leftUsd: 0, tasksLeft: null, since: '', runs: [], problem: e.message }; }
+    return { enabled: record.enabled, capUsd: record.capUsd, source: record.source, ofTen: record.ofTen, atOnce: record.atOnce, isAtOnceBroken: Boolean(record.isAtOnceBroken), stopped: record.stopped, tried: record.tried, ...sumsOf(record, now, keyNow(root, env)), runs: record.runs };
+  } catch (e) { return { ...DEFAULTS, tried: [], month: monthOf(now), monthUsd: null, spentUsd: null, allUsd: null, reservedUsd: null, leftUsd: 0, tasksLeft: null, since: '', runs: [], problem: e.message }; }
 };
 
 const changeCredit = (root, setting, env = process.env, now = Date.now()) => {
@@ -243,14 +286,14 @@ const reserve = (root, { id, task, model, reserveUsd, agreedUsd, capUsd = 0, cei
   if (!isAmount(reserveUsd) || reserveUsd === 0 || !isAmount(agreedUsd)) throw new TypeError('a reservation needs an amount');
   if (!KINDS.includes(kind) || (kind !== 'build' && !of)) throw new TypeError('a reservation needs its kind');
   if (typeof task !== 'string' || !task || task.length > MAX_TASK_ID) throw new TypeError('a reservation needs a task');
-  change(root, env, now, (record) => {
+  change(root, env, now, (record, key) => {
     if (!record.enabled) throw new SpendError('off');
     if (record.stopped) throw new SpendError('stopped');
     const before = of ? record.runs.filter((run) => run.id === of || run.of === of) : [];
     if (of ? !isNext(before, { task, kind, round }) : record.tried.includes(task)) throw new SpendError(of ? 'chain' : 'tried');
     if (cents(Math.max(taskUsd, before.reduce((sum, run) => sum + run.spentUsd, 0)) + capUsd) > ceilingUsd) throw new SpendError('ceiling');
-    if (sumsOf({ ...record, capUsd: Math.min(record.capUsd, agreedUsd) }, now).leftUsd < reserveUsd) throw new SpendError('cap');
-    return { ...record, tried: withTask(record.tried, task), runs: [...record.runs, { id, task, model, at: new Date(now).toISOString(), pid: process.pid, reserveUsd: cents(reserveUsd), spentUsd: null, basis: '', outcome: '', kind, ...(of && { round, of }) }] };
+    if (sumsOf({ ...record, capUsd: Math.min(record.capUsd, agreedUsd) }, now, key).leftUsd < reserveUsd) throw new SpendError('cap');
+    return { ...record, tried: withTask(record.tried, task), runs: [...record.runs, { id, task, model, at: new Date(now).toISOString(), pid: process.pid, reserveUsd: cents(reserveUsd), spentUsd: null, basis: '', outcome: '', kind, ...(of && { round, of }), ...(key && { key: key.tag }) }] };
   });
 };
 
@@ -293,4 +336,4 @@ const settleLost = (root, env = process.env, now = Date.now(), isMine = () => fa
   change(root, env, now, (record) => ({ ...record, runs: record.runs.map((run) => (isLost(run) ? { ...run, spentUsd: run.reserveUsd, basis: 'lost', outcome: 'lost' } : run)) }));
 };
 
-module.exports = { DEFAULTS, MAX_FIXES, MAX_AT_ONCE, isAtOnce, LIMITS, isLimit, STOP_REASONS, MAX_TASK_ID, SpendError, projectIdOf, realPath, creditFile, readCredit, changeCredit, reserve, settle, closeTask, note, settleLost, keepOwn };
+module.exports = { keyNow, DEFAULTS, MAX_FIXES, MAX_AT_ONCE, isAtOnce, LIMITS, isLimit, STOP_REASONS, MAX_TASK_ID, SpendError, projectIdOf, realPath, creditFile, readCredit, changeCredit, reserve, settle, closeTask, note, settleLost, keepOwn };

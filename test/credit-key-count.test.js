@@ -1,0 +1,131 @@
+// The limit of the work on Console credit counts each key on its own (lib/credit-spend.js keyNow): a new key starts a fresh count, the same
+// key added again goes on with its own, and no part of a key is in any file or line this writes. Stand-in programs only, made-up keys.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
+const { tmpDir } = require('./helpers');
+const { makeTools } = require('./support/credit-tools');
+const { homeEnv, macKey } = require('./support/credit-work');
+const spend = require('../plugin/monitor/lib/credit-spend');
+const { createKeyOwner } = require('../plugin/monitor/lib/key-owners');
+
+const SKIP = process.platform === 'win32' && 'no credit on Windows: its record needs file owners';
+const KEY_A = `sk-ant-api03-${'Fake_KeyA-0123456789abcde'.repeat(3)}`;
+const KEY_B = `sk-ant-api03-${'Fake_KeyB-fedcba987654321'.repeat(3)}`;
+const take = (id, reserveUsd) => ({ id, task: `TASK-${id}`, model: 'sonnet', reserveUsd, agreedUsd: 100 });
+const spent = (root, env, id, usd, now = Date.now()) => {
+  spend.reserve(root, take(id, usd), env, now);
+  spend.settle(root, id, { spentUsd: usd, basis: 'reported', outcome: 'done' }, env, now);
+};
+const sums = (root, env, now) => { const { spentUsd, allUsd, leftUsd } = spend.readCredit(root, env, now); return { spentUsd, allUsd, leftUsd }; };
+// No piece of a key of 12 characters or more, so a cut one counts too.
+const assertNoKey = (text, where) => {
+  for (const key of [KEY_A, KEY_B]) for (let i = 0; i + 12 <= key.length; i += 4) assert.equal(text.includes(key.slice(i, i + 12)), false, `a key is in ${where}`);
+  assert.equal(/sk-ant/.test(text), false, `the start of a key is in ${where}`);
+};
+const allText = (dir) => fs.readdirSync(dir, { withFileTypes: true, recursive: true }).filter((e) => e.isFile()).map((e) => fs.readFileSync(path.join(e.parentPath || e.path, e.name), 'utf8')).join('\n');
+
+test('a new key starts a fresh count; what the old key spent stays in the record but no longer counts', { skip: SKIP }, async () => {
+  const env = homeEnv(); const root = tmpDir(); const tools = makeTools(tmpDir()); const key = macKey(tools, env, root);
+  spend.changeCredit(root, { enabled: true, capUsd: 45 }, env);
+  await key.save(KEY_A);
+  spent(root, env, '1', 30); spent(root, env, '2', 14);
+  assert.deepEqual(sums(root, env), { spentUsd: 44, allUsd: 44, leftUsd: 1 });
+  assert.throws(() => spend.reserve(root, take('3', 1.38), env), { code: 'cap' }, 'the first key used up its limit');
+  await new Promise((resolve) => { setTimeout(resolve, 5); });
+  await key.save(KEY_B);
+  assert.deepEqual(sums(root, env), { spentUsd: 0, allUsd: 44, leftUsd: 45 }, 'another key: a fresh count');
+  const { since } = spend.readCredit(root, env);
+  assert.equal(since, (await key.status()).since, 'the count starts when the key was added');
+  spent(root, env, '3', 5);
+  assert.deepEqual(sums(root, env), { spentUsd: 5, allUsd: 49, leftUsd: 40 });
+  const runs = spend.readCredit(root, env).runs;
+  assert.equal(runs.length, 3, 'the old key\'s runs stay in the record');
+  assert.equal(new Set(runs.map((run) => run.key)).size, 2, 'each run carries the tag of its key');
+  // without any key, nothing tells the counts apart: everything counts, as before
+  await key.remove();
+  assert.deepEqual(sums(root, env).spentUsd, 49);
+});
+
+test('the same key deleted and added again goes on with its own count; so does the first key after another one', { skip: SKIP }, async () => {
+  const env = homeEnv(); const root = tmpDir(); const tools = makeTools(tmpDir()); const key = macKey(tools, env, root);
+  spend.changeCredit(root, { enabled: true, capUsd: 45 }, env);
+  await key.save(KEY_A);
+  spent(root, env, '1', 40);
+  await key.remove();
+  await key.save(KEY_A);
+  assert.deepEqual(sums(root, env), { spentUsd: 40, allUsd: 40, leftUsd: 5 }, 'the same key again: no fresh count');
+  assert.throws(() => spend.reserve(root, take('2', 6), env), { code: 'cap' });
+  await key.save(KEY_B);
+  spent(root, env, '2', 3);
+  await key.save(KEY_A);
+  assert.deepEqual(sums(root, env), { spentUsd: 40, allUsd: 43, leftUsd: 5 }, 'back to the first key: its own count, not the other\'s');
+  // a key typed in a terminal, never stored, is told apart the same way
+  createKeyOwner({ root, env }).takeTyped(KEY_B);
+  assert.equal(sums(root, env).spentUsd, 3);
+});
+
+test('the count of a key goes on after its runs are folded into sums, and the current key\'s sum is always kept', { skip: SKIP }, async () => {
+  const env = homeEnv(); const root = tmpDir(); const tools = makeTools(tmpDir()); const key = macKey(tools, env, root);
+  spend.changeCredit(root, { enabled: true, capUsd: 1000 }, env);
+  await key.save(KEY_A);
+  const start = Date.parse('2026-11-02T00:00:00Z');
+  for (let i = 0; i < 30; i += 1) spent(root, env, `a${i}`, 1, start + i * 1000);
+  // a month later: the runs of November beyond SHOWN_RUNS are folded into the sums of their month and of their key
+  const later = Date.parse('2026-12-20T00:00:00Z');
+  spent(root, env, 'b1', 2, later);
+  const stored = JSON.parse(fs.readFileSync(spend.creditFile(root, env), 'utf8'));
+  const [tag] = Object.keys(stored.keys);
+  assert.deepEqual([Object.keys(stored.keys).length, stored.keys[tag].usd, stored.keys[tag].since], [1, 11, new Date(start).toISOString()]);
+  assert.deepEqual(sums(root, env, later), { spentUsd: 32, allUsd: 32, leftUsd: 968 });
+  assert.equal(spend.readCredit(root, env, later).since, new Date(start).toISOString(), 'since the first run of this key, folded or not');
+  await key.save(KEY_B);
+  assert.equal(sums(root, env, later).spentUsd, 0);
+});
+
+test('a run from before runs had a tag counts for the current key only when it began after that key was added', { skip: SKIP }, async () => {
+  const env = homeEnv(); const root = tmpDir(); const tools = makeTools(tmpDir()); const key = macKey(tools, env, root);
+  spend.changeCredit(root, { enabled: true, capUsd: 45 }, env);
+  spent(root, env, '1', 30, Date.parse('2026-12-24T10:00:00Z')); // no key noted: as a record from before this change has it
+  await key.save(KEY_A);
+  const since = Date.parse((await key.status()).since);
+  assert.deepEqual(sums(root, env), { spentUsd: 0, allUsd: 30, leftUsd: 45 }, 'spent before the key was added: not this key\'s');
+  // an untagged run after the key was added, as written by a monitor from before this change that is still running
+  const file = spend.creditFile(root, env);
+  const record = JSON.parse(fs.readFileSync(file, 'utf8'));
+  record.runs.push({ ...record.runs[0], id: '2', task: 'TASK-2', at: new Date(since + 1000).toISOString(), spentUsd: 4 });
+  fs.writeFileSync(file, JSON.stringify(record), { mode: 0o600 });
+  assert.deepEqual(sums(root, env, since + 2000), { spentUsd: 4, allUsd: 34, leftUsd: 41 });
+  // a tag that is not one is dropped when the record is read, and the run is then one without a tag
+  record.runs[1].key = 'sk-not-a-tag'; fs.writeFileSync(file, JSON.stringify(record), { mode: 0o600 });
+  assert.equal(sums(root, env, since + 2000).spentUsd, 4);
+});
+
+test('no part of a key is in the record, the note of the keys, the state or any line printed while the count changes', { skip: SKIP }, async (t) => {
+  const env = homeEnv(); const root = tmpDir(); const tools = makeTools(tmpDir()); const key = macKey(tools, env, root);
+  const printed = [];
+  for (const name of ['log', 'error', 'warn', 'info']) t.mock.method(console, name, (...args) => { printed.push(args.map(String).join(' ')); });
+  const writes = [];
+  for (const stream of [process.stdout, process.stderr]) {
+    const write = stream.write.bind(stream);
+    t.mock.method(stream, 'write', (chunk, ...rest) => { writes.push(String(chunk)); return write(chunk, ...rest); });
+  }
+  spend.changeCredit(root, { enabled: true, capUsd: 45 }, env);
+  await key.save(KEY_A);
+  spent(root, env, '1', 3);
+  await key.remove(); await key.save(KEY_A); await key.save(KEY_B);
+  createKeyOwner({ root, env }).takeTyped(KEY_A);
+  spent(root, env, '2', 2);
+  const answer = JSON.stringify(spend.readCredit(root, env));
+  t.mock.restoreAll();
+  assertNoKey(allText(env.AGENTDESK_HOME), 'our folder');
+  assertNoKey(answer, 'what readCredit answers');
+  assertNoKey(printed.join('\n'), 'a printed line');
+  assertNoKey(writes.join(''), 'stdout or stderr');
+  // the tag is not the fingerprint either: the record holds a hash of it alone
+  const owners = JSON.parse(fs.readFileSync(path.join(path.dirname(spend.creditFile(root, env)), 'key-owners.json'), 'utf8'));
+  const prints = Object.values(owners.projects).map((entry) => entry.held.print);
+  const record = fs.readFileSync(spend.creditFile(root, env), 'utf8');
+  for (const print of prints) assert.equal(record.includes(print.slice(0, 32)), false, 'the fingerprint is in the record');
+});

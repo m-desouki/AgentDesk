@@ -120,8 +120,8 @@ test('from the key to the result: one yes, and the task runs by itself', { skip:
   await run(click('#credit-switch'));
   await eventually(`credit.results === 1 && ${text('#credit-switch-sub')} === 'Tasks start by themselves up to the spending limit, with no question for each.'`, 'the result, and no word where simply no task fits');
   assert.equal(await run("document.querySelector('#gear-credit').textContent.includes('TASK-7')"), false, 'the finished tasks are on the page, not in the panel');
-  assert.match(tools.asked().at(-1), /up to \$50 in all until you raise it\? .*Haiku, Sonnet, Opus or Fable/);
-  assert.deepEqual([tools.calls('claude').length, await run(text('#credit-spent'))], [2, '\u2068$0.06\u2069 of \u2068$50\u2069 spent']);
+  assert.match(tools.asked().at(-1), /up to \$50 with this key until you raise it\? .*Haiku, Sonnet, Opus or Fable/);
+  assert.deepEqual([tools.calls('claude').length, await run(text('#credit-spent'))], [2, '\u2068$0.06\u2069 of \u2068$50\u2069 spent with this key']);
   for (const [width, height] of [[570, 600], [360, 500]]) { await size(width, height); assert.equal(await run(FITS), true, `${width}: the panel fits`); }
   await size(570, 900);
   const row = "document.querySelector('.ox-tr[data-item=\"TASK-7\"]')";
@@ -392,7 +392,7 @@ test('the switch is on only while the yes holds: off and faded without a key, an
   tools.plan({ typed: KEY.replace('Fake', 'Next'), confirm: 'yes' });
   await run("isRefused = false; $('credit-add').click()");
   await eventually(`credit.isReady && ${look} === 'true,false'`, 'the yes in the same flow');
-  assert.deepEqual([tools.asked().length, /up to \$50 in all until/.test(tools.asked().at(-1))], [asked + 2, true]);
+  assert.deepEqual([tools.asked().length, /up to \$50 with this key until/.test(tools.asked().at(-1))], [asked + 2, true]);
   // after an update the work goes on in the host of the version before it (lib/credit-client.js hostVersion)
   await run("var plain = window.fetch; window.fetch = async (...all) => { const res = await plain(...all); return all[0] === '/api/credit' ? new Response(JSON.stringify({ ...await res.json(), hostVersion: '1.2.3' })) : res; }; readCredit()");
   await eventually(`${sub}.endsWith(' The credit part runs version 1.2.3 until you turn it off and on.')`, 'the version');

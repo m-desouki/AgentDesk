@@ -6,8 +6,10 @@
 // HTTP INTERFACE (for the page). Every answer is JSON. A refusal is { error: <code> } with status 400, 403, 404 or 409.
 //   GET  /api/credit
 //     { enabled, capUsd, limits: { min, max }, spentUsd, reservedUsd, leftUsd, problem?,          all dollars, OUR ESTIMATE
-//       since, month: "2026-12", monthUsd,        spentUsd is everything since the first run, at `since`, and the limit is a total: no month and no
-//                                                 restart gives room again. monthUsd, the part of this month, is only to be shown
+//       since, month: "2026-12", monthUsd,        spentUsd is what the project's current key spent, since `since`, and the limit is a total for
+//       allUsd,                                   that key: no month and no restart gives room again, a new key starts a fresh count, and the same
+//                                                 key added again goes on with its own (lib/credit-spend.js). allUsd: everything spent here with
+//                                                 every key; monthUsd, the part of it in this month. Both are only to be shown
 //       tasksLeft: number|null,                   how many tasks the rest is about enough for; null: fewer than three costs are known
 //       isReady,                                  the owner's yes holds, and nothing stopped it: tasks may start
 //       hostVersion?,                             the work on the credit still runs with this version, another than the monitor's (credit-client.js)
