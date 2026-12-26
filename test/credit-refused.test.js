@@ -1,6 +1,7 @@
 // Runs beside the one that Console refused the key of (TASK-287): what they end with, what is counted for them, and when their tasks come again.
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('fs');
 const { waitFor, sleep } = require('./helpers');
 const { KEY, newOn } = require('./support/credit-work');
 const spend = require('../plugin/monitor/lib/credit-spend');
@@ -58,6 +59,25 @@ test('a run beside a refused one that had an answer is ended at once, counts the
   assert.deepEqual([one.outcome, one.basis, one.endedBy, one.spentUsd > 0.5], ['bad-key', 'highest', 'bad-key', true]);
   assert.ok(!line.includes(OWNER), line);
   assert.deepEqual(await again(made, 3), ['TASK-2']);
+});
+
+test('a run beside a refused one that changed its git link still counts as a failed run', async (t) => {
+  const { made, one, record } = await beside(t, 'latetamper');
+  assert.deepEqual([one.outcome, record.outcome], ['tampered', 'tampered']);
+  assert.equal(JSON.parse(fs.readFileSync(spend.creditFile(made.project.root, made.env), 'utf8')).failures, 2);
+});
+
+test('a run beside a refused one that loses the connection while it waits for its refusal ends with the refusal', async (t) => {
+  const { made, one, record, line } = await beside(t, 'latenet');
+  assert.deepEqual([one.outcome, one.endedBy, record.outcome, one.spentUsd > 0.5], ['bad-key', 'bad-key', 'bad-key', true]);
+  assert.ok(line.includes(i18n.translate('en', 'credit.outcomes')['bad-key']), line);
+  assert.equal(made.rows().find((row) => row.task === 'TASK-1').status, 'stopped');
+});
+
+test('a run that waits for the service with money counted has its line when a refused key ends it', async (t) => {
+  const { one, line } = await beside(t, 'netfirst', 'latekey');
+  assert.deepEqual([one.outcome, one.spentUsd > 0.5], ['bad-key', true]);
+  assert.ok(line.includes(i18n.translate('en', 'credit.outcomes')['bad-key']), line);
 });
 
 test('a run that a wrong payer beside it ended is not said to be stopped by the owner', async (t) => {

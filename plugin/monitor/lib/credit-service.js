@@ -575,13 +575,14 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
   const settleStep = (run, result) => {
     const { shown, step, keyUsed } = run;
     const { paths = null, structured, answeredBy = [], tip = '', changed = [], outcome: ended, spentUsd, basis, seconds: _seconds, message = '', status = null, reason = '', ...facts } = result;
-    const outcome = ended === 'owner' && run.ownStop ? run.ownStop : ended;
+    // one that waits to hear its refusal may lose the connection instead: what ended it is still why it was to be stopped
+    const outcome = run.ownStop && (ended === 'owner' || (run.isStopped && WAITS.includes(ended))) ? run.ownStop : ended;
     const isReview = step.kind === 'review';
     const judged = isReview ? verdictOf({ outcome, structured, answeredBy }, step.model, (text) => runner.cleaned(text, keyUsed)) : null;
     run.process = null;
     clearTimeout(run.grace);
     run.grace = null;
-    const isBeside = REFUSED.includes(run.endedBy);
+    const isBeside = REFUSED.includes(run.endedBy) && REFUSED.includes(outcome); // another end of its own is judged like any
     for (const name of ['status', 'reason']) delete shown[name];
     if (outcome !== 'done') Object.assign(shown, status && { status }, reason && { reason });
     // The service cut it off: the same run comes again, unless what it changed could not be committed and so nothing can go on from it.
@@ -647,8 +648,9 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
       shown.endedBy = run.endedBy;
       try { spend.note(root, shown.id, { endedBy: run.endedBy }, env); } catch (e) { console.error('credit: why a run was stopped could not be noted', e.code || 'error'); }
     }
-    // It waited and had done nothing: no row and no line, and the task may begin anew once work may start here again.
+    // It waited and had done nothing: no row, and the task may begin anew once work may start here again. No line either, unless money was counted.
     if (run.isFreed && !run.isDropped) {
+      if (shown.spentUsd && !run.isCut) tell(shown);
       try { claims.dropTask(stateDir, shown.id); } catch (e) { console.error('credit: the row of a run could not be removed', e.code || 'error'); }
       return;
     }
