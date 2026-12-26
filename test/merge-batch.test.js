@@ -193,3 +193,47 @@ test('the command with the real gate: a batch with a failing task, and the singl
   assert.equal(usage.status, 2);
   assert.match(usage.stderr, /usage: .*merge TASK-n <branch>/);
 });
+
+test('each gate runs in a clean worktree of its own: what a gate\'s tests leave behind never reaches the next', async () => {
+  const project = setUp({ tasks: ['TASK-1', 'TASK-2', 'TASK-3', 'TASK-4'] });
+  const seen = [];
+  const runGate = async ({ dir }) => {
+    seen.push(git(dir, 'status', '--porcelain', '--untracked-files=all', '--ignored'));
+    fs.writeFileSync(path.join(dir, 'leftover.txt'), 'from a test\n');
+    fs.appendFileSync(path.join(dir, 'main.txt'), 'edited by a test\n');
+    fs.writeFileSync(path.join(dir, 'TASK-4.txt'), 'edited by a test\n'); // in the way of a checkout of an earlier merge
+    return seen.length === 1 ? 'fail' : 'pass';
+  };
+  const result = await mergeBatch({ config: project.config, pairs: project.pairs(), runGate });
+  assert.ok(seen.length > 1);
+  assert.deepEqual(seen, seen.map(() => ''), 'every gate saw a clean checkout');
+  assert.equal(result.failed.length, 1, result.lines.join('\n'));
+  assert.equal(project.worktrees(), 1);
+});
+
+test('a gate whose record says the checkout was not clean writes no line and moves nothing', async () => {
+  const project = setUp();
+  const runGate = async ({ task, commit }) => {
+    fs.mkdirSync(project.stateDir, { recursive: true });
+    fs.writeFileSync(path.join(project.stateDir, 'checks.json'), JSON.stringify({ [task]: { task, result: 'passed', commit, dirty: true } }));
+    return 'pass';
+  };
+  const result = await mergeBatch({ config: project.config, pairs: project.pairs(), runGate });
+  assert.equal(result.outcome, 'not-run');
+  assert.match(result.lines.join('\n'), /not clean: nothing recorded/);
+  assert.deepEqual([project.head(), project.ledger(), result.pending], [project.base, [], ['TASK-1', 'TASK-2', 'TASK-3']]);
+});
+
+test('a task the bisect did not blame loses the failed record of the whole batch; a stop lists the tasks not tried', async () => {
+  const project = setUp();
+  const stub = gateStub(project, ['TASK-2']);
+  // the 4th gate (TASK-3 again, on the new main) gives no result
+  const runGate = async (given) => (stub.calls.length === 3 ? 'none' : stub.run(given));
+  const result = await mergeBatch({ config: project.config, pairs: project.pairs(), runGate });
+  assert.equal(result.outcome, 'not-run', result.lines.join('\n'));
+  assert.deepEqual([result.merged, result.failed, result.pending], [['TASK-1'], ['TASK-2'], ['TASK-3']]);
+  assert.match(result.lines.at(-1), /^not tried: TASK-3$/);
+  const checks = project.checks();
+  assert.equal(checks['TASK-3'], undefined, 'TASK-3 was in the failing batch, but not to blame');
+  assert.equal(checks['TASK-2'].result, 'failed');
+});

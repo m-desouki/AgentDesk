@@ -11,7 +11,9 @@
 //      that one are tried again as a new batch on the protected branch's new commit (they are not known to be good or bad).
 // Every gate run is one line in both ledgers (as lib/merge-guarded.js writes it, plus "batch"), so the git guard sees a pass for the very
 // commit the branch moves to. When the branch moves, each task in the passing prefix gets the checks.json record of the gate that passed
-// it (a record of a gate that runs for that task right now is left alone). A HEAD or the protected branch that moved during a gate, a
+// it (a record of a gate that runs for that task right now is left alone, and the copies carry "batchGate"). A failed record under the id
+// of a task the bisect did not blame goes back to what it was. Each gate runs in a fresh worktree; a gate whose record says the checkout
+// was not clean writes no line. A HEAD or the protected branch that moved during a gate, a
 // gate without a result, or a move git refused: everything stops there; what already moved stays.
 const fs = require('fs');
 const os = require('os');
@@ -83,72 +85,114 @@ const shareRecord = (config, gated, tasks, commit) => {
   });
 };
 
+// A temporary worktree on `commit` for fn(dir); removed afterwards, whatever fn does. -> fn's result, or { stop } when it cannot be made.
+const inWorktree = async (repo, commit, reason, fn) => {
+  const parent = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'agentdesk-merge-'));
+  const dir = path.join(parent, 'tree');
+  try {
+    try { git(repo, ['worktree', 'add', '-q', '--lock', '--reason', reason, '--detach', '--', dir, commit]); }
+    catch (error) { return { stop: 'not-run', line: `a temporary worktree could not be made: ${whyOf(error)}` }; }
+    return await fn(dir);
+  } finally { removeWorktree(repo, parent, dir); }
+};
+
+const checksFile = (config) => path.join(config.stateDir, 'checks.json');
+const readChecks = (config) => { try { return JSON.parse(fs.readFileSync(checksFile(config), 'utf8')) || {}; } catch { return {}; } };
+
+// A failed record that a gate of this run wrote under the id of a task the bisect did not blame goes back to what was there before.
+const restoreRecords = (config, saved, ids, failedCommits) => {
+  if (!ids.length || !fs.existsSync(checksFile(config))) return;
+  updateJson(checksFile(config), (checks) => {
+    for (const id of ids) {
+      const record = checks[id];
+      if (!record || record.result !== 'failed' || !failedCommits.some((commit) => record.commit && commit.startsWith(record.commit))) continue;
+      if (saved.get(id)) checks[id] = saved.get(id); else delete checks[id];
+    }
+  });
+};
+
 // -> { outcome: 'merged' | 'partly' | 'none' | 'moved' | 'not-run' | 'not-moved', merged: [task], failed: [task], left: [{ task, branch, why }],
-//      gates: n, lines: [text] }. Throws MergeRefused before anything was built. runGate: as in lib/merge-guarded.js (tests pass a stub).
+//      pending: [task] (not tried, after a stop), gates: n, lines: [text] }. Throws MergeRefused before anything was built.
+// runGate: as in lib/merge-guarded.js (tests pass a stub). Each gate runs in a fresh worktree of its own, as in the single form: what
+// one gate's tests leave behind never reaches the next.
 const mergeBatch = async ({ config, pairs, runGate = runFullGate }) => {
   const target = checkBatch({ config, pairs });
   const { repo } = config;
-  const report = { merged: [], failed: [], left: [], gates: 0, lines: [] };
+  const report = { merged: [], failed: [], left: [], pending: [], gates: 0, lines: [] };
+  const saved = new Map(); // gate id -> its checks.json record before this run's first gate with that id
+  let queue = pairs;
   const end = (outcome, line) => {
     if (line) report.lines.push(line);
-    const all = report.failed.length + report.left.length === 0;
+    if (outcome) {
+      const settled = new Set([...report.merged, ...report.failed, ...report.left.map(({ task }) => task)]);
+      report.pending = queue.map(({ task }) => task).filter((task) => !settled.has(task));
+      if (report.pending.length) report.lines.push(`not tried: ${report.pending.join(', ')}`);
+    }
+    const all = report.failed.length + report.left.length + report.pending.length === 0;
     return { ...report, outcome: outcome || (all ? 'merged' : report.merged.length ? 'partly' : 'none') };
   };
-  let queue = pairs;
+
+  // gate on `commit`, the first merges up to `task` -> 'pass' | 'fail', or { stop, line } when nothing can be said
+  const gateOn = (task, commit, batch) => inWorktree(repo, commit, 'a merge of a batch is tested here', async (dir) => {
+    const before = positions(repo, dir, target);
+    if (!saved.has(task)) saved.set(task, readChecks(config)[task] || null);
+    report.gates += 1;
+    const result = await runGate({ config, task, dir, commit, batch });
+    const named = batch.join(', ');
+    if (positions(repo, dir, target) !== before) return { stop: 'moved', line: `a HEAD or ${target} moved during the gate on ${named}: nothing recorded, ${target} not moved by this run; run it again` };
+    if (!['pass', 'fail'].includes(result)) return { stop: 'not-run', line: `the gate on ${named} gave no result: nothing recorded` };
+    const record = readChecks(config)[task];
+    if (record && record.dirty && record.commit && commit.startsWith(record.commit)) return { stop: 'not-run', line: `the gate on ${named} ran on a checkout that was not clean: nothing recorded` };
+    const entry = { commit, tree: git(dir, ['rev-parse', '--verify', 'HEAD^{tree}']), task, result, at: new Date().toISOString(), batch };
+    appendLine(path.join(config.stateDir, LEDGER), entry);
+    appendLine(guardLedgerOf(repo), entry);
+    report.lines.push(`gate ${result === 'pass' ? 'passed' : 'failed'} on ${commit.slice(0, 12)} (${named})`);
+    return result;
+  });
+
   while (queue.length) {
-    const parent = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'agentdesk-merge-'));
-    const dir = path.join(parent, 'tree');
-    try {
-      const base = commitOf(repo, `refs/heads/${target}`);
-      try { git(repo, ['worktree', 'add', '-q', '--lock', '--reason', 'a batch of merges is tested here', '--detach', '--', dir, base]); }
-      catch (error) { return end('not-run', `the temporary worktree could not be made: ${whyOf(error)}`); }
+    const base = commitOf(repo, `refs/heads/${target}`);
+    // the build worktree stays while its gates run: its HEAD keeps the chain of merge commits reachable
+    const round = await inWorktree(repo, base, 'a batch of merges is built here', async (dir) => {
       const { steps, left } = buildChain(dir, queue, repo);
       report.left.push(...left);
       for (const { task, why } of left) report.lines.push(`${task} left out: ${why}`);
-      if (!steps.length) break;
-
-      // gate on the first k merges -> 'pass' | 'fail', or { stop } when nothing can be said
-      const gateOn = async (k) => {
-        const { task, commit } = steps[k - 1];
-        const batch = steps.slice(0, k).map((step) => step.task);
-        git(dir, ['checkout', '-q', '--detach', commit]);
-        const before = positions(repo, dir, target);
-        report.gates += 1;
-        const result = await runGate({ config, task, dir, commit, batch });
-        if (positions(repo, dir, target) !== before) return { stop: 'moved', line: `a HEAD or ${target} moved during the gate on ${batch.join(', ')}: nothing recorded, ${target} not moved by this run; run it again` };
-        if (!['pass', 'fail'].includes(result)) return { stop: 'not-run', line: `the gate on ${batch.join(', ')} gave no result: nothing recorded` };
-        const entry = { commit, tree: git(dir, ['rev-parse', '--verify', 'HEAD^{tree}']), task, result, at: new Date().toISOString(), batch };
-        appendLine(path.join(config.stateDir, LEDGER), entry);
-        appendLine(guardLedgerOf(repo), entry);
-        report.lines.push(`gate ${result === 'pass' ? 'passed' : 'failed'} on ${commit.slice(0, 12)} (${batch.join(', ')})`);
-        return result;
-      };
+      if (!steps.length) return { next: [] };
+      const gateAt = (k) => gateOn(steps[k - 1].task, steps[k - 1].commit, steps.slice(0, k).map((step) => step.task));
 
       let pass = 0, fail = 0; // the longest prefix known to pass, the shortest known to fail (0: none)
-      const first = await gateOn(steps.length);
-      if (first.stop) return end(first.stop, first.line);
-      if (first === 'pass') pass = steps.length; else fail = steps.length;
+      const failedAt = [];
+      const first = await gateAt(steps.length);
+      if (first.stop) return first;
+      if (first === 'pass') pass = steps.length; else { fail = steps.length; failedAt.push(fail); }
       while (fail && fail - pass > 1) {
         const middle = Math.floor((pass + fail) / 2);
-        const result = await gateOn(middle);
-        if (result.stop) return end(result.stop, result.line);
-        if (result === 'pass') pass = middle; else fail = middle;
+        const result = await gateAt(middle);
+        if (result.stop) return result;
+        if (result === 'pass') pass = middle; else { fail = middle; failedAt.push(fail); }
+      }
+      if (fail) {
+        const unblamed = failedAt.filter((k) => k !== fail);
+        restoreRecords(config, saved, unblamed.map((k) => steps[k - 1].task), unblamed.map((k) => steps[k - 1].commit));
       }
       if (pass) {
         const { commit, task } = steps[pass - 1];
         const tasks = steps.slice(0, pass).map((step) => step.task);
         try { git(repo, ['merge', '-q', '--ff-only', commit]); }
-        catch (error) { return end('not-moved', `the gate passed on ${commit.slice(0, 12)}, but git did not move ${target}: ${whyOf(error)}`); }
+        catch (error) { return { stop: 'not-moved', line: `the gate passed on ${commit.slice(0, 12)}, but git did not move ${target}: ${whyOf(error)}` }; }
         shareRecord(config, task, tasks, commit);
         report.merged.push(...tasks);
         report.lines.push(`${target} is now at ${commit.slice(0, 12)}, which passed the full gate: ${tasks.join(', ')}`);
       }
-      if (!fail) break;
+      if (!fail) return { next: [] };
       report.failed.push(steps[fail - 1].task);
       report.lines.push(`${steps[fail - 1].task} fails the gate${pass ? ` on top of ${steps[pass - 1].task}` : ''}: not merged`);
-      queue = steps.slice(fail).map(({ task, branch }) => ({ task, branch }));
-      if (queue.length) report.lines.push(`again, on the new ${target}: ${queue.map(({ task }) => task).join(', ')}`);
-    } finally { removeWorktree(repo, parent, dir); }
+      const next = steps.slice(fail).map(({ task, branch }) => ({ task, branch }));
+      if (next.length) report.lines.push(`again, on the new ${target}: ${next.map(({ task }) => task).join(', ')}`);
+      return { next };
+    });
+    if (round.stop) return end(round.stop, round.line);
+    queue = round.next;
   }
   return end();
 };
@@ -167,7 +211,7 @@ const main = async (args) => {
     const result = await mergeBatch({ config, pairs });
     const say = result.outcome === 'merged' ? console.log : console.error;
     for (const line of result.lines) say(`merge: ${line}`);
-    say(`merge: ${result.gates} gate run(s); merged: ${result.merged.join(', ') || 'none'}; failing: ${result.failed.join(', ') || 'none'}; left out: ${result.left.map(({ task }) => task).join(', ') || 'none'}`);
+    say(`merge: ${result.gates} gate run(s); merged: ${result.merged.join(', ') || 'none'}; failing: ${result.failed.join(', ') || 'none'}; left out: ${result.left.map(({ task }) => task).join(', ') || 'none'}${result.pending.length ? `; not tried: ${result.pending.join(', ')}` : ''}`);
     process.exitCode = result.outcome === 'merged' ? 0 : 1;
   } catch (error) {
     if (!(error instanceof MergeRefused)) throw error;
