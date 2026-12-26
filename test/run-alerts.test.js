@@ -9,6 +9,7 @@ const vm = require('node:vm');
 const { waitFor } = require('./helpers');
 const { KEY, newOn, newService } = require('./support/credit-work');
 const { SKIP, openPage } = require('./support/browser-page');
+const { fromHost } = require('../plugin/monitor/lib/credit-from-host');
 const claims = require('../plugin/monitor/lib/credit-claims');
 const spend = require('../plugin/monitor/lib/credit-spend');
 const { creditRows } = require('../plugin/monitor/lib/credit-rows');
@@ -64,6 +65,16 @@ test('a refused key is one red alert with the tasks it stopped, gone once the ke
     ['warn', 'run', 'TASK-12 · Stopped at its cost cap; its unfinished work waits for review'],
   ]);
   assert.deepEqual(said(rows, { creditStop: 'bad-key', keyAccepted: true }).map(([, kind]) => kind), ['run']);
+});
+
+test('a run that the key stopped keeps that through the credit host, and has its alert', () => {
+  const at = '2026-01-02T11:00:00Z';
+  const ended = { id: 'aaaaaa14', task: 'TASK-14', at, endedAt: at, outcome: 'owner', endedBy: 'bad-key', basis: 'highest', spentUsd: 1 };
+  const clean = fromHost({ worktreesDir: '/wt', reviewsFile: '/state/reviews.json' });
+  const [run] = clean.view({ beside: { left: [] }, parts: { folders: [], ended: [ended] } }).parts.ended;
+  assert.deepEqual([run.endedBy, clean.reply('state', { runs: [ended] }).runs[0].endedBy], ['bad-key', 'bad-key']);
+  const rows = creditRows({ rows: [], results: [run], tasks: new Map(), waiting: new Set() });
+  assert.deepEqual(said(rows, { now: NOW }).map(([level, kind]) => [level, kind]), [['bad', 'key']]);
 });
 
 test('a hidden alert stays hidden, and the next failure of the same task shows', () => {
@@ -194,7 +205,9 @@ test('in the browser: × is a button of its own, and what it hid stays hidden af
   assert.match(key, /Console refused the key.*TASK-13.*TASK-14/s);
   assert.match(cap, /TASK-12 · Stopped at its cost cap; its unfinished work waits for review/);
   assert.deepEqual(await run("[...document.querySelectorAll('#alerts .al')].map((line) => [line.classList.contains('bad'), line.classList.contains('warn'), line.lastElementChild.matches('button.al-x[aria-label]')])"), [[true, false, true], [true, false, true], [false, true, true]]);
+  await run("store.set(HIDDEN_ALERTS_KEY, JSON.stringify(['hidden-in-another-tab']))");
   await run("document.querySelector('#alerts .al.warn .al-x').click()");
+  assert.equal(await run("storedHiddenAlerts().includes('hidden-in-another-tab') && storedHiddenAlerts().length === 2"), true, 'the other tab\'s × is not erased');
   assert.equal((await run(lines)).length, 2);
   await load();
   await waitFor(async () => (await run(lines)).length === 2, { what: 'two alerts after the reload' });

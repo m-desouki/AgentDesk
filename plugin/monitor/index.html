@@ -3775,7 +3775,6 @@ const creditMark = (a, words = tx('credit.mark')) => (a?.credit ? `<span class="
 // says that the task is Done and nothing is left to take over, it is a finished task like every other: the check, and no sign of what a review
 // said, which the tooltip and the details keep. The check claims no review.
 const CREDIT_VERDICT_ICON = { changes: 'alert', unsure: 'info' };
-const FROM_OUTSIDE = ['owner', 'server', 'lost', 'network', 'overloaded', 'debugger', 'key-changed']; // somebody or something stopped it: that is no failure of the work
 const verdictWords = ({ verdict, reviewedBy }) => (verdict ? tx('credit.said', { model: MODEL_NAME[modelKey(reviewedBy)] || '', verdict: tx('credit.verdicts')[verdict] }) : '');
 // Also what no review looked at: all of the work, or the fix after the last one. A review that was cut short is none.
 const noReviewWords = ({ isFixUnreviewed, notReviewed }) => {
@@ -3789,7 +3788,11 @@ const finishWords = (run, isDone) => {
   if (run.outcome === 'not-started') return { icon: 'fail', words: [['bad', tx('credit.endNotStarted', { why: creditWhy(run.error) })]] };
   if (!['done', 'unknown'].includes(run.outcome)) {
     const why = endWhy(run);
-    return FROM_OUTSIDE.includes(run.outcome) ? { icon: 'halt', words: [['', tx('credit.endStopped', { why })]] } : { icon: 'fail', words: [['bad', tx('credit.endFailed', { why })]] };
+    // the colours of the alerts: what stopped all the work is red also where the run itself says 'owner'
+    if (run.endedBy && run.outcome === 'owner') return { icon: 'fail', words: [['bad', tx('credit.endStopped', { why: tx('credit.stops')[run.endedBy] || run.endedBy })]] };
+    const level = run.outcome === 'owner' ? 'info' : runLevel(run.outcome);
+    if (level === 'bad') return { icon: 'fail', words: [['bad', tx('credit.endFailed', { why })]] };
+    return { icon: level === 'warn' ? 'k-warn' : 'halt', words: [[level === 'warn' ? 'warn' : '', tx('credit.endStopped', { why })]] };
   }
   const isWaiting = run.review === 'waits';
   if (isWaiting && (run.notReviewed || run.isFixUnreviewed)) return { icon: 'k-warn', words: [['warn', tx('credit.endUnreviewed')]] };
@@ -4081,10 +4084,11 @@ const problemsNow = () => openProblems(lastState?.problems, reportQuiet(), Date.
 let alertsNow = [];
 const HIDDEN_ALERTS_KEY = 'monitor-alerts-hidden';
 const HIDDEN_ALERTS_KEPT = 200;
-let alertsHidden = [];
-try { alertsHidden = [].concat(JSON.parse(store.get(HIDDEN_ALERTS_KEY) || '[]')); } catch { /* a broken value hides nothing */ }
+const storedHiddenAlerts = () => { try { return [].concat(JSON.parse(store.get(HIDDEN_ALERTS_KEY) || '[]')); } catch { return []; } }; // a broken value hides nothing
+let alertsHidden = storedHiddenAlerts();
 const hideAlert = (marks) => {
-  alertsHidden = [...new Set([...alertsHidden, ...marks])].slice(-HIDDEN_ALERTS_KEPT);
+  // read again: another tab may have hidden some since
+  alertsHidden = [...new Set([...storedHiddenAlerts(), ...alertsHidden, ...marks])].slice(-HIDDEN_ALERTS_KEPT);
   store.set(HIDDEN_ALERTS_KEY, JSON.stringify(alertsHidden));
   renderHealth();
   if (!$('alerts').contains(document.activeElement)) $('health').focus({ preventScroll: true });
