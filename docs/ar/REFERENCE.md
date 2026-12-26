@@ -37,7 +37,7 @@
 | `backlogDir` | مسار نسبي إلى `repo` | `"backlog"` | `"docs/backlog"` | مجلد Backlog.md. إذا لم يضبط ولم يوجد مجلد `backlog` استعمل `.backlog` أو المجلد المذكور في `backlog.config.yml` إن وجد |
 | `worktreesDir` | مسار | `"worktrees"` | `"wt"` | مكان كل worktree للمهام. المجلد المسمى `TASK-12` هناك يخص تلك المهمة |
 | `mainBranch` | نص | `"main"` | `"trunk"` | الفرع الذي تصل إليه عمليات الدمج |
-| `protectedBranches` | قائمة أسماء فروع | `["main"]` | `["main", "release"]` | الفروع التي يجوز للأمر `agentdesk merge TASK-n <branch>` تحريكها، ولا يحركها إلا إلى commit دمج نجح في الفحص الكامل. ويجب أن تكون نسخة العمل الرئيسية على أحدها. ولا تتبع هذه القائمة قيمة `mainBranch`. وإذا كانت فارغة أو كانت قيمة أخرى رفض `merge` العمل |
+| `protectedBranches` | قائمة أسماء فروع | `["main"]` | `["main", "release"]` | الفروع التي يجوز للأمر `agentdesk merge TASK-n <branch>` تحريكها، ولا يحركها إلا إلى commit دمج نجح في الفحص الكامل. ويجب أن تكون نسخة العمل الرئيسية على أحدها. ولا تتبع هذه القائمة قيمة `mainBranch`. وإذا كانت فارغة، أو كُتب اسم فيها مسبوقا بـ `refs/` أو `heads/`، أو كانت قيمة أخرى، رفض العملَ كل من `merge` و[حارس git](#حارس-git) |
 | `stateDir` | مسار | `".monitor/state"` | `"monitor/state"` | مجلد الحالة ([الدليل، القسم 10](GUIDE.md#10-مجلد-الحالة-ملفا-ملفا)) |
 | `archiveDir` | مسار | `archive` بجانب مجلد الحالة (`.monitor/archive`) | `"monitor/archive"` | المكان الذي تنقل إليه الأخبار القديمة والطلبات والسجلات |
 | `protectedPorts` | قائمة منافذ 1024-65535 | `[]` | `[6420]` | منافذ إضافية لا يمسها المنظف أبدا، مثل لوحة Backlog.md. المنفذ الخاص بالمشروع محمي دائما. وأي قيمة أخرى في القائمة خطأ في الإعدادات |
@@ -147,6 +147,7 @@
 | `card action-done '<json>'` | يغلق بطاقة خطوة | `agentdesk card action-done '{"id":"renew-key"}'` |
 | `card request-close '<json>'` | يرد على ضغطة: `picked`، ثم `done` أو `rejected`، مع رسالة قصيرة (حتى 300 حرف). والملاحظة المرسلة وحدها تحتاج إلى `message` عند إغلاقها: هي الرد الذي تعرضه بطاقتها، حتى 2000 حرف، وإغلاقها مرة أخرى برسالة أخرى يصحح الرد. الحقول: `id`، `status`، `message`، `by` (من يرد)، `asks` (`true`: الرد على الملاحظة سؤال لصاحب المشروع) | `agentdesk card request-close '{"id":"9c1d…","status":"done","message":"Started TASK-12"}'` |
 | `gate <TASK-n\|MAIN> [checkout] [--no-stream\|--events-only]` | يشغل الفحص ويسجله. رمز الخروج 0 عند النجاح. يطبع أسطر `GATE-STEP <step>` و`GATE-FAIL <lane> <file>:<line> "<test name>"` و`GATE-DONE passed\|failed <seconds>` (منذ 0.2.2؛ قيمة `<step>` هي `started <lane> lane` أو `cached` أو `waiting-for-lock` أو `waiting-for-machine-lock` (تشغيل ثقيل آخر من أي مشروع يمسك قفل الجهاز) أو `waiting-for-browser-lock` أو `waiting-for-load` أو `waiting-for-test-lock` (أمر الفحص ينتظر تشغيلا كاملا آخر لأمر `npm test` الخاص بمشروع AgentDesk) أو `lint-passed` (بعد سطر `Biome lint … passed`) أو `summary`، والاختبار المجهول مكانه يظهر `unknown:0`). الخيار `--events-only` يطبع هذه فقط على stdout والباقي على stderr لأداة Monitor، و`--no-stream` لا يطبع منها شيئا | `agentdesk gate TASK-12 worktrees/TASK-12` |
+| `guard install` | يضع [حارس git](#حارس-git) في مجلد hooks الخاص بالمستودع، ويُشغَّل في المجلد الرئيسي للمشروع | `agentdesk guard install` |
 | `deploy <release> <commit> [backupStamp]` | يسجل نشرا مكتملا | `agentdesk deploy 2026-11-19-main abc1234` |
 | `janitor [--apply\|--watch] [--from-worktree]` | تشغيل تجريبي افتراضيا. `--apply` يغلق المتروك. `--watch` يكرر كل 5 دقائق. وإذا كانت `janitor.enabled` هي `false` فلا يعمل إلا التشغيل التجريبي. ويرفض `--apply` و`--watch` من داخل مجلد عمل مثل `stop` | `agentdesk janitor --apply` |
 | `janitor --claim <pid\|udid> [--note "who"]`، `janitor --unclaim <pid\|udid>` | يسجل أن هذا المشروع بدأ عملية أو محاكيا، أو يلغي ذلك. ويقصر `--kinds=<list>` التشغيلة على بعض [الأنواع](JANITOR.md) | `agentdesk janitor --claim 43122 --note "TASK-12 browser test"` |
@@ -158,6 +159,31 @@
 | `state-set <file> <key> '<json>'` | [داخلي](#7-الثبات). تعديل محمي بقفل لملف حالة (`agents`، `details`، `user-actions`، `deploy`، `checks`، `gate-cache`). وكذلك `--patch <key.field> '<json>'` و`--delete <key>`. ملاذ أخير: الملفات التي يعدلها [داخلية](#7-الثبات) | `agentdesk state-set user-actions --patch renew-key.title '"Renew the key today"'` |
 | `help` | يسرد الأوامر | `agentdesk help` |
 | `--version` | يطبع رقم إصدار الإضافة | `agentdesk --version` |
+
+#### حارس git
+
+يضع الأمر `agentdesk guard install`، عند تشغيله في المجلد الرئيسي للمشروع، hook من نوع `reference-transaction` في مجلد hooks الخاص بالمستودع (يلزم Git 2.28 أو أحدث، فالأقدم لا يشغّله أبدا). ويرفض هذا الـ hook نقل فرع محمي إلى commit لا يوجد له في `agentdesk/gate-ledger.jsonl` داخل مجلد git الخاص بالمستودع (`.git`) سطر فيه `"result": "pass"`، ويكفي سطر واحد من هذا النوع. ويكتب `agentdesk merge` ذلك السطر هناك، وفي `gate-ledger.jsonl` بمجلد الحالة، قبل أن ينقل الفرع. ولا يقرأ الـ hook أبدا السجل الذي في مجلد الحالة، لأن git يستبدل بالملف المتجاهَل النسخة التي يحملها الـ commit، فقد يأتي commit مدموج بأسطره هو إلى هناك. أما تنفيذ `git commit` أو `merge` أو `pull` أو `reset` يدويا على الفرع فمرفوض، وقد تكون أوامر `merge` و`pull` و`reset` غيّرت الملفات قبل الرفض: راجع `git status`. كما يرفض حذف الفرع أو إعادة تسميته، ونقله إذا كان السجل مفقودا أو تعذرت قراءة سطر منه. ويعمل `git pack-refs` و`git gc` كالمعتاد.
+
+الفروع المحمية هي قائمة `protectedBranches` في `.claude/monitor.json`، وهي `["main"]` إذا لم تُضبط، أيا كانت قيمة `mainBranch`. ويقرأها الـ hook و`merge` بالطريقة نفسها. وإذا تعذر استعمال القائمة (كانت فارغة، أو فيها اسم لا يقبله git اسما لفرع، أو اسم مسبوق بـ `refs/` أو `heads/`) أو تعذرت قراءة ملف الإعدادات، رفض الـ hook كل تغيير في أي فرع، لأنه لا يستطيع معرفة الفروع المحمية.
+
+ولا يحمي الـ hook أبدا فروعا أقل من القائمة التي ثُبّت بها، بل يحمي تلك القائمة والقائمة التي تذكرها الإعدادات الآن معا. ذلك أن `git merge` و`git commit` يكتبان الملفات قبل أن يتحرك الفرع، فلولا ذلك لأزال commit يحذف فرعا من `protectedBranches` الحماية عن الفرع الذي يصل إليه. ولحماية فروع أقل، عدّل القائمة ثم شغّل `guard install` من جديد.
+
+ويحذّر `agentdesk start` و`agentdesk merge` (ثم يكملان) إذا كان الـ hook الموجود في المستودع من AgentDesk لكن من إصدار آخر، والحل تشغيل `guard install` من جديد.
+
+ويحتفظ الـ hook بمكان ملف الإعدادات ومكان node، لذا أعد تشغيل الأمر بعد نقل المشروع أو تحديث الإضافة. وإذا اختفى ذلك الـ node (كأن تزيله ترقية) استعمل الـ hook الموجود في `PATH`، ثم `/opt/homebrew/bin/node` أو `/usr/local/bin/node`. وإذا لم يوجد node إطلاقا رفض تغيير الفروع التي كانت محمية وقت التثبيت، ورفض تغيير أي فرع إذا حُذف ملف الإعدادات أو عُدّل بعد التثبيت، أو إذا كان في اسم الفرع حرف من خارج ASCII (لأن الصدفة لا تقارن حالة الأحرف إلا في ASCII). والحل تثبيت Node.js ثم تشغيل `guard install` من جديد.
+
+ولا يُستبدل أبدا hook لم تكتبه AgentDesk. ويُرفض التثبيت إذا كان مجلد hooks خارج المستودع، وكذلك إذا كان `core.hooksPath` يشير إلى مجلد داخل شجرة العمل (مثل `.githooks` أو `.husky`)، لأن الـ hook يحتوي مسارات خاصة بحاسوبك، وقد يتتبع git ذلك المجلد.
+
+وهو يحمي من الأخطاء وليس قفلا:
+
+- لا يستدعيه git عند النسخ القسري فوق الفرع (`git branch -C <other> main`)؛
+- تُرفض إعادة التسمية القسرية فوقه (`git branch -M <other> main`)، لكن git يكون قد حذف `<other>` حينئذ (ويجد `git fsck --lost-found` ما فيه من commits)؛
+- لا يشمل `git replace <commit of main> <other>`: فالفرع لا يتحرك، لكن git يعرض `<other>` ويستخرج ملفاته بدلا منه؛
+- ولا يشمل `git tag main <commit>`: فالفرع لا يتحرك، لكن الاسم `main` يصير ملتبسا عند `git log` و`git rev-parse` (أما `agentdesk merge` فيسمّي `refs/heads/main`، فلا يُخدع به)؛
+- إذا رفض الـ hook عملية push إلى المستودع فلا تظهر على أنها مرجع مرفوض، بل يرى من قام بها `send-pack: unexpected disconnect while reading sideband packet`، وقد لا يرى السبب؛
+- يستطيع كل من له حق الكتابة في المستودع أن يزيل الـ hook، أو يعطّله (`core.hooksPath`)، أو يضيف سطرا إلى السجل. ويشمل ذلك اختبارات الفرع المراد دمجه: فالفحص يشغّلها بالمستخدم نفسه، فقد يكتب اختبار معادٍ سطر نجاح.
+
+ولإزالة الحارس احذف الملف `reference-transaction` من مجلد hooks. رموز الخروج: 0 ثُبّت أو حُدّث، و1 رُفض أو فشل، و2 معاملات خاطئة أو لا إعدادات.
 
 ### رموز الخروج
 
@@ -177,6 +203,7 @@
 | `serve` | أوقفته `SIGTERM` أو `SIGINT` | أوقفه خطأ | لا إعدادات | برنامج آخر يشغل المنفذ | |
 | `gate` | نجح | فشل، أو لم يشغل | معاملات خاطئة، أو حد زمني أو مدة انتظار قفل ليست عددا من الثواني، أو لا إعدادات | | |
 | `merge` | انتقل الفرع المحمي إلى commit الدمج الذي نجح في الفحص | لم يدمج: فشل الفحص أو لم يعط نتيجة، أو تحرك HEAD أو الفرع أثناءه، أو تعارض، أو لا شيء يدمج، أو نسخة العمل الرئيسية ليست على فرع محمي | معاملات خاطئة، أو `protectedBranches` ليست قائمة أسماء فروع، أو لا إعدادات | | |
+| `guard` | ثُبّت الـ hook أو حُدّث | رُفض أو فشل: المجلد worktree، أو مجلد hooks داخل شجرة العمل أو خارج المستودع، أو يوجد hook لم تكتبه AgentDesk، أو تعذر استعمال `protectedBranches` | معاملات خاطئة، أو لا إعدادات | | |
 | `watch`، `survey`، `feed`، `card`، `agent`، `wait`، `deploy`، `state-set`، `usage`، `janitor`، `ready-stats` | تم (`watch --once`: طبعت دفعة) | تعذر الإجراء أو رفض | معاملات خاطئة، أو لا إعدادات | | |
 
 معنى «لا إعدادات» أن المجلد ليس له `.claude/monitor.json`، أو أن الملف لا يصلح للاستعمال، أو أن ربط الجلسة لا يمكن اتباعه. الكلمة التي ليست أمرا تخرج بالرمز 2، وإصدار Node الأقدم من 20 بالرمز 1. ويتجاهل `start` و`stop` و`restart` و`status` و`diagnostics` و`serve` و`watch` و`janitor` الكلمة الزائدة التي لا يقرؤها. والأمر الذي توقفه إشارة (`gate`، و`watch` من دون `--once`، و`janitor --watch`) ينتهي بتلك الإشارة.

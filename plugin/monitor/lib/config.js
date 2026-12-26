@@ -17,7 +17,8 @@ const { inQuotes } = require('./plain-name');
 const { envValue } = require('./env-names');
 const { configNotes } = require('./config-keys');
 const { readHead, readPlainFile } = require('./project-file');
-const { realPath, realTarget, isSameFolder, otherBacklog } = require('./checkouts');
+const { realPath, isSameFolder, otherBacklog } = require('./checkouts');
+const { isInside, leadsOutside, confinedProblem, ROOT_ONLY_EXPLICIT } = require('./path-rules');
 const { BindingError, bindingUnknown, readBinding, sessionIdIn } = require('./session-binding');
 
 const CONFIG_RELATIVE_PATH = path.join('.claude', 'monitor.json');
@@ -163,10 +164,6 @@ const staleAfterHours = (raw, file) => {
   if (typeof value !== 'number' || !(value > 0)) throw new MonitorConfigError(`${file}: "requests.staleAfterHours" must be a number above 0`);
   return value;
 };
-
-const isInside = (root, target) => target === root || target.startsWith(`${root}${path.sep}`);
-
-const leadsOutside = (root, target) => !isInside(realTarget(root), realTarget(target));
 
 // The first link in a folder the monitor writes to that would carry a write away, or null: one that leads outside the project, or one in the
 // place of a state file that leads to another file of it (a cloned repository may bring run/server.pid -> .git/config). Looked at: the folder
@@ -325,15 +322,14 @@ const defaultBacklog = (root, repo) => {
 
 const normalize = (raw, file, explicit) => {
   if (typeof raw.name !== 'string' || !raw.name.trim()) throw new MonitorConfigError(`${file}: "name" is required`);
-  if (raw.root !== undefined && !explicit) throw new MonitorConfigError(`${file}: "root" is only allowed in a file named by AGENTDESK_CONFIG; a project config's root is its own folder`);
+  if (raw.root !== undefined && !explicit) throw new MonitorConfigError(`${file}: ${ROOT_ONLY_EXPLICIT}`);
   const root = raw.root ? path.resolve(raw.root) : path.dirname(path.dirname(file));
   if (isTooWideRoot(root)) throw new MonitorConfigError(`${file}: the project root would be ${root}; a monitor project cannot be the home folder, a folder around it or the disk root (everything below would belong to it)`);
   // A project file may only point inside its own root: a cloned repo's config must not be able to make the hooks write, or the
   // server read, anywhere else. A file named by AGENTDESK_CONFIG is the user's own choice and is not limited.
   const confined = (field, target) => {
-    if (!explicit && !isInside(root, target)) throw new MonitorConfigError(`${file}: "${field}" points outside the project root (${target}); that is only allowed in a file named by AGENTDESK_CONFIG`);
-    // the written path can be inside while a symlink on the way (one a cloned repository brought along) leads out
-    if (!explicit && leadsOutside(root, target)) throw new MonitorConfigError(`${file}: "${field}" (${target}) leads outside the project root through a symlink; that is only allowed in a file named by AGENTDESK_CONFIG`);
+    const problem = explicit ? '' : confinedProblem(root, field, target);
+    if (problem) throw new MonitorConfigError(`${file}: ${problem}`);
     return target;
   };
   const confinedStore = (field, target) => {

@@ -290,7 +290,7 @@ test('the finished tasks of the credit are on the page: the row stays when the r
       var before = (minutes) => new Date(Date.now() - minutes * 60000).toISOString(); var real = credit.runs[0];
       var more = (id, change) => ({ ...real, id, at: before(10), endedAt: before(9.3), title: '', review: undefined, files: undefined, worktree: undefined, branch: undefined, verdict: undefined, reviewedBy: undefined, ...change });
       var ends = [more('a', { review: 'waits', verdict: 'changes', reviewedBy: 'opus' }), more('b', { review: 'merged' }), more('c', { outcome: 'off-limits', review: 'waits' }), more('d', { review: 'unchanged' }), more('e', { review: 'removed' }), more('f', { review: 'reviewed' }),
-        more('g', { outcome: 'owner' }), more('h', { endedAt: undefined }), more('i', { outcome: 'not-started', error: 'no-worktree', spentUsd: 0 }), more('j', { review: 'waits', notReviewed: 'run' }), more('k', { review: 'waits', verdict: 'changes', reviewedBy: 'opus', isFixUnreviewed: true, notReviewed: 'cap' }), more('l', { review: 'waits', verdict: 'good', reviewedBy: 'opus' })];
+        more('g', { outcome: 'owner' }), more('h', { endedAt: undefined }), more('i', { outcome: 'not-started', error: 'no-worktree', spentUsd: 0 }), more('j', { review: 'waits', notReviewed: 'run' }), more('k', { review: 'waits', verdict: 'changes', reviewedBy: 'opus', isFixUnreviewed: true, notReviewed: 'cap' }), more('l', { review: 'waits', verdict: 'good', reviewedBy: 'opus' }), more('m', { outcome: 'cap' }), more('n', { outcome: 'network' }), more('o', { outcome: 'owner', endedBy: 'tampered' })];
       lastState = { ...lastState, tasks: lastState.tasks.map((task) => ({ ...task, status: 'To Do' })) }; credit = { ...credit, runs: [real, ...ends] }; renderCredit()`);
     assert.deepEqual(await run(`[${shown('#older-toggle')}, ${text('#older-toggle')}, ${shown('#older')}]`), [true, say('credit.older'), false]);
     await run("$('older-toggle').focus()"); await key('Enter', 13, { text: '\r' });
@@ -298,7 +298,8 @@ test('the finished tasks of the credit are on the page: the row stays when the r
     const ended = words.ended;
     assert.deepEqual(await run("[...document.querySelectorAll('#older .ox-tr')].map((one) => [one.querySelector('.ox-st').className.replace('ox-st ', ''), one.querySelector('.cr-fin > span').textContent.trim()].join('|'))"), [
       `k-warn|${ended} · ${words.waits}`, `ok|${say('credit.endMerged')}`, `fail|${say('credit.endFailed', { why: why['off-limits'] })}`, `k-info|${ended} · ${words.unchanged}`, `k-info|${say('credit.endRemoved')}`, `k-info|${say('credit.endRemoved')}`,
-      `halt|${say('credit.endStopped', { why: why.owner })}`, `k-info|${ended}`, `fail|${say('credit.endNotStarted', { why: say('credit.refusals')['no-worktree'] })}`, `k-warn|${say('credit.endUnreviewed')}`, `k-warn|${say('credit.endUnreviewed')}`, `ok|${ended} · ${words.waits}`], 'no green check for what failed, was stopped or was not reviewed; the one on the list above is not here again');
+      `halt|${say('credit.endStopped', { why: why.owner })}`, `k-info|${ended}`, `fail|${say('credit.endNotStarted', { why: say('credit.refusals')['no-worktree'] })}`, `k-warn|${say('credit.endUnreviewed')}`, `k-warn|${say('credit.endUnreviewed')}`, `ok|${ended} · ${words.waits}`,
+      `k-warn|${say('credit.endStopped', { why: why.cap })}`, `halt|${say('credit.endStopped', { why: why.network })}`, `fail|${say('credit.endStopped', { why: say('credit.stops').tampered })}`], 'no green check for what failed, was stopped or was not reviewed; the one on the list above is not here again');
     // the same ends once the task is Done, not Done, or archived: the mark, the words and whether a sign stands beside them
     const drawn2 = (status, change, isOlder) => run(`(() => { const { tasks, archivedTasks } = lastState; const one = { id: 'TASK-7', title: 'x', status: 'Done' };
       lastState = { ...lastState, tasks: ${forScript(status)} === 'archived' ? [] : [{ ...one, status: ${forScript(status)} }], archivedTasks: ${forScript(status)} === 'archived' ? [one] : [] };
@@ -321,7 +322,7 @@ test('the finished tasks of the credit are on the page: the row stays when the r
         assert.deepEqual(await looks(status, { review: 'waits', ...reviewed }), ['k-warn', say('credit.endUnreviewed'), false], status);
         assert.deepEqual(await looks(status, { review: 'waits', verdict: 'unsure' }), ['ok', `${ended} · ${words.waits}`, !isOlder], status);
       }
-      assert.equal((await looks('Done', { review: 'removed', outcome: 'cap' }))[0], 'fail', 'work that failed did not finish');
+      assert.equal((await looks('Done', { review: 'removed', outcome: 'cap' }))[0], 'k-warn', 'work that stopped at its cap did not finish');
     }
     const names = await run("[...document.querySelectorAll('#older .ox-tr')].map((one) => one.getAttribute('aria-label'))"); const took = say('credit.took', { time: say('credit.sec', { n: 42 }) });
     assert.ok(names[0].startsWith('TASK-7 · ') && names[0].includes(say('credit.said', { model: 'Opus', verdict: say('credit.verdicts').changes })) && names[0].includes(`Sonnet · ${took}`), names[0]);
@@ -330,7 +331,7 @@ test('the finished tasks of the credit are on the page: the row stays when the r
     assert.ok(names[9].includes(say('credit.noReview').run) && names[10].includes(say('credit.noReview').cap), 'why it was not reviewed');
     assert.equal(await run("[...document.querySelectorAll('#older bdi')].every((name) => name.textContent.length > 10)"), true, 'a title that the record does not have comes from the task');
     await run(`lastState = { ...lastState, pipeline: { ...lastState.pipeline, loose: [], rows: [{ id: 'TASK-9', title: 'x', state: 'run', step: 0, local: true, since: before(3), agent: { id: 'a', role: 'executor', model: 'opus', startedAt: before(3) }, times: [] }, ...['a', 'c', 'j'].map((id, i) => ({ id: \`TASK-1\${i}\`, title: real.title || ${forScript(say('credit.olderList').repeat(3))}, state: id === 'c' ? 'fail' : 'wait', step: 1, local: true, since: before(9), credit: ends.find((one) => one.id === id) }))] }, workers: [] }; renderNow(lastState)`);
-    assert.deepEqual([await run(text('#ops-cnt')), await run("document.querySelectorAll('#now .cr-fin').length"), await run("document.querySelectorAll('#older .ox-tr').length"), await run("document.querySelectorAll('#now .ox-tr')[1].className.includes('ox-ended')")], ['1', 3, 10, true], 'the number is the running work; what is a row is not in the older ones');
+    assert.deepEqual([await run(text('#ops-cnt')), await run("document.querySelectorAll('#now .cr-fin').length"), await run("document.querySelectorAll('#older .ox-tr').length"), await run("document.querySelectorAll('#now .ox-tr')[1].className.includes('ox-ended')")], ['1', 3, 13, true], 'the number is the running work; what is a row is not in the older ones');
     for (const [width, height] of [[1400, 900], [570, 700], [360, 700]]) {
       await size(width, height);
       assert.equal(await run("document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('#now .ox-tr, #older .ox-tr')].every((one) => one.scrollWidth <= one.clientWidth + 1)"), true, `${language} ${width}: nothing sticks out`);
