@@ -42,6 +42,7 @@
 //                       "ownerSteps": false in .claude/monitor.json, is never flagged (0.2.32).
 //                     - the last message leaves something with the owner in a statement: it waits on them ("TASK-7 needs your decision") or
 //                       is offered ("if you'd like …"), and no card covers that one (lib/owner-asks.js, askCovered; each once, 0.2.51).
+//                       An ask beside a question that names a matter of its own needs a card showing that matter (lib/turn-analysis.js).
 //                       Off with "ownerSteps": false, and silenced by the no-step marker.
 //                     - the last message leaves work for later ("the next step is …") and names no tracked item such as TASK-12 or #12 (each once, 0.2.51).
 //                     Never when stop_hook_active is set (the turn already continues because of a Stop hook).
