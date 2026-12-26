@@ -2,10 +2,10 @@
 // and asks of a turn, how many things they are, and what the guard says about each. Pure: no files, no cards (lib/question-cards.js
 // says what a card covers).
 const { cliCommand } = require('./cli-command');
-const { sameQuestion, otherMatter, sharesWord } = require('./question-cards');
+const { sameQuestion, otherMatter } = require('./question-cards');
 const { quotable } = require('./plain-name');
 const { ownerAsksOf, titleAsksOwner, askedInside } = require('./owner-asks');
-const { BARE_APPROVAL, BARE_GO_AHEAD, BEFORE_A_LOSS, CLEARS } = require('./owner-steps-data');
+const { BARE_APPROVAL, BARE_GO_AHEAD } = require('./owner-steps-data');
 
 // The first line of the text that asks something: it ends in ? or the Arabic question mark once markdown, quotes and brackets are stripped,
 // or a sentence inside it asks the owner for permission or a choice (askedInside, lib/owner-asks.js).
@@ -81,14 +81,4 @@ const asksText = (asks) => `Your message leaves something with the owner that no
 // Where a cap on open tasks is set, a task is made through the plugin (hooks/guard-task.js refuses the other way).
 const laterText = (line, capped) => `Your message leaves work for later ("${quotable(line)}") but names no task. What stays only in the chat is forgotten: record it now (${capped ? cliCommand('task new "title" -d "description"') : 'backlog task create'}, or backlog draft create for an idea), or find the task that already holds it, then end the turn and name its id. If nothing is left to do, just end the turn, with nothing added to the message.`;
 
-// Whether an ask beside a question waits for a decision before a removal that neither the question nor any card names: the turn's
-// one card, made for the question, does not show it. Every other second ask is left to the rules of lib/question-cards.js.
-const unnamedRemoval = (message, ask, cards) => {
-  const line = String(message).split('\n').find((candidate) => candidate.includes(ask.text));
-  const others = line ? questionSentencesOf(line.replace(ask.text, ' ')) : '';
-  const lost = others && (BEFORE_A_LOSS.exec(fold(ask.text)) || [])[1];
-  if (!lost) return false;
-  return [others, ...cards.map((card) => `${card.title}\n${card.text}`)].every((text) => !CLEARS.test(fold(text)) && !sharesWord(lost, text));
-};
-
-module.exports = { questionLineOf, turnFacts, askedText, thingCount, questionText, stepText, asksText, laterText, unnamedRemoval };
+module.exports = { questionLineOf, turnFacts, askedText, thingCount, questionText, stepText, asksText, laterText };

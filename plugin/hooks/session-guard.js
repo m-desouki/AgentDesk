@@ -42,7 +42,6 @@
 //                       "ownerSteps": false in .claude/monitor.json, is never flagged (0.2.32).
 //                     - the last message leaves something with the owner in a statement: it waits on them ("TASK-7 needs your decision") or
 //                       is offered ("if you'd like …"), and no card covers that one (lib/owner-asks.js, askCovered; each once, 0.2.51).
-//                       Beside a question, a decision before a removal that no card names is not covered by one new card (lib/turn-analysis.js).
 //                       Off with "ownerSteps": false, and silenced by the no-step marker.
 //                     - the last message leaves work for later ("the next step is …") and names no tracked item such as TASK-12 or #12 (each once, 0.2.51).
 //                     Never when stop_hook_active is set (the turn already continues because of a Stop hook).
@@ -98,7 +97,7 @@ const { olderPluginNote } = require('../monitor/lib/server-version');
 const { roleText, compactInstructions, editRefusalOf, isCoordinatorSession, HANDBACK_REMINDER } = require('../monitor/lib/coordinator-role');
 const { noteSession, noteOwnWork } = require('../monitor/lib/role-line');
 const { SERVER_CHECK_MS, NO_WATCHER_NEEDED, latestRequests, pendingRequests, describePending, leftToWatcher, pendingText, watcherText, serverListening, monitorExpected } = require('../monitor/lib/pending-clicks');
-const { turnFacts, askedText, thingCount, unnamedRemoval, questionText, stepText, asksText, laterText } = require('../monitor/lib/turn-analysis');
+const { turnFacts, askedText, thingCount, questionText, stepText, asksText, laterText } = require('../monitor/lib/turn-analysis');
 
 const NUDGE_EVERY_MS = 30 * 60 * 1000;
 const KEEP_NUDGES_MS = 14 * 24 * 3600 * 1000;
@@ -366,9 +365,7 @@ const onStop = async (config, event) => {
   const step = stepLine && !covers(stepLine) ? stepLine : '';
   const wanted = { requests: pending.map((row) => row.id), watcher: watcherWanted, questions: unanswered, step, asks: [], later: '' };
   if (config.ownerSteps.enabled) wanted.later = unrecordedWorkOf(lastText);
-  // A decision waited for before a removal that no card names is not covered by the turn's one new card (lib/turn-analysis.js).
-  const hidden = (ask) => own.length < 2 && unnamedRemoval(lastText, ask, cardsOf(dirs, about.sinceMs));
-  if (config.ownerSteps.enabled) wanted.asks = asks.filter((ask) => ![...unanswered, step].some((line) => line.includes(ask.text)) && (hidden(ask) || !askCovered(dirs, ask, { ...about, notOwn })));
+  if (config.ownerSteps.enabled) wanted.asks = asks.filter((ask) => ![...unanswered, step].some((line) => line.includes(ask.text)) && !askCovered(dirs, ask, { ...about, notOwn }));
   if (!wanted.requests.length && !wanted.watcher && !wanted.questions.length && !wanted.step && !wanted.asks.length && !wanted.later) return;
   const given = takeNudges(config, event.session_id || 'session', wanted);
   const reasons = [];
