@@ -6,33 +6,64 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 const { tmpDir } = require('./helpers');
 const { SKIP } = require('./support/browser-page');
-const { missingParts, readAccepted } = require('../scripts/compare-page');
+const { missingParts, changedParts, readAccepted, judge } = require('../scripts/compare-page');
 
 const REPO = path.join(__dirname, '..');
 
-test('a part is missing where it is no longer seen, and an accepted line needs the answer', () => {
-  const published = new Map([['#gate', new Set(['en 570 now', 'ar 570 now'])], ['#load', new Set(['en 570 now'])]]);
-  const candidate = new Map([['#gate', new Set(['en 570 now'])], ['#load', new Set(['en 570 now'])], ['#more', new Set(['en 570 now'])]]);
+const seen = (parts) => new Map(Object.entries(parts).map(([part, places]) => [part, new Map(Object.entries(places))]));
+
+test('a part is missing where it is no longer seen', () => {
+  const published = seen({ '#gate': { 'en 570 now': '', 'ar 570 now': '' }, '#load': { 'en 570 now': '' } });
+  const candidate = seen({ '#gate': { 'en 570 now': '' }, '#load': { 'en 570 now': '' }, '#more': { 'en 570 now': '' } });
   assert.deepEqual(missingParts(published, candidate), [{ part: '#gate', places: ['ar 570 now'] }]);
-  assert.deepEqual([...readAccepted('// removed on purpose\n\n#gate | decision-1\n')], [['#gate', 'decision-1']]);
-  assert.throws(() => readAccepted('#gate\n'), /owner's answer/);
 });
 
-test('a button taken off the page stops the release, and passes once it is accepted', { skip: SKIP, timeout: 240000 }, () => {
+test('an accepted line holds only for the places it names', () => {
+  const missing = [{ part: '#recent', places: ['ar 1400 finished', 'en 1400 finished', 'en 570 now'] }];
+  const open = (list) => judge(missing, readAccepted(list)).open.flatMap((row) => row.places);
+  assert.deepEqual(open('// on purpose\n\n#recent | * 1400 finished | decision-1\n'), ['en 570 now']);
+  assert.deepEqual(open('#recent | ar 1400 finished, en 570 now | decision-1'), ['en 1400 finished']);
+  assert.deepEqual(open('#recent | * | decision-1'), []);
+  assert.deepEqual(judge(missing, readAccepted('#recent | * 360 * | decision-1')).stale.map((entry) => entry.part), ['#recent']);
+  for (const line of ['#recent', '#recent | decision-1', '#recent | 1400 finished | decision-1']) assert.throws(() => readAccepted(line), /owner's answer/, line);
+});
+
+test('words that differ are reported, and clocks, commit names and estimates are not', () => {
+  const published = seen({ '#agents': { 'en 570 now': 'Agents 3 / 3', 'en 360 now': 'Agents 3 / 3' }, '#run': { 'en 570 now': '18:09 / 45:00 ≈39% 41b3a37f' } });
+  const candidate = seen({ '#agents': { 'en 570 now': 'Agents 3', 'en 360 now': 'Agents 3' }, '#run': { 'en 570 now': '18:11 / 45:00 ≈40% 8f1cf589' } });
+  assert.deepEqual(changedParts(published, candidate), [{ part: '#agents', before: 'Agents 3 / 3', after: 'Agents 3', places: ['en 570 now', 'en 360 now'] }]);
+});
+
+test('a button taken off the page stops the release until accepted; changed words are only a warning', { skip: SKIP, timeout: 240000 }, () => {
   const dir = tmpDir('agentdesk-compare-test-');
   const candidate = path.join(dir, 'candidate');
+  const temp = path.join(dir, 'temp');
+  fs.mkdirSync(temp);
   fs.cpSync(path.join(REPO, 'plugin'), path.join(candidate, 'plugin'), { recursive: true });
-  const page = path.join(candidate, 'plugin', 'monitor', 'index.html');
-  fs.writeFileSync(page, fs.readFileSync(page, 'utf8').replace('</style>', '#ideas-btn { display: none !important; }</style>'));
+  const edit = (file, from, to) => {
+    const at = path.join(candidate, 'plugin', 'monitor', file);
+    const text = fs.readFileSync(at, 'utf8');
+    assert.ok(text.includes(from), `${file} has ${from}`);
+    fs.writeFileSync(at, text.replace(from, to));
+  };
+  edit('index.html', '</style>', '#ideas-btn { display: none !important; }</style>');
+  edit('i18n.js', "'Feed'", "'Stream'");
   const list = path.join(dir, 'accepted');
-  const compare = () => spawnSync(process.execPath, [path.join(REPO, 'scripts', 'compare-page.js'), '--published', REPO, '--candidate', candidate, '--widths', '570', '--languages', 'en', '--accept', list, '--out', path.join(dir, 'out')], { encoding: 'utf8', timeout: 110000 });
+  const env = { ...process.env, TMPDIR: temp, TMP: temp, TEMP: temp };
+  delete env.AGENTDESK_KEEP_TEMP;
+  const compare = () => spawnSync(process.execPath, [path.join(REPO, 'scripts', 'compare-page.js'), '--published', REPO, '--candidate', candidate, '--widths', '570', '--languages', 'en', '--accept', list, '--out', path.join(dir, 'out')], { encoding: 'utf8', env, timeout: 110000 });
+  const left = () => fs.readdirSync(temp).filter((name) => name.startsWith('agentdesk-compare-'));
   fs.writeFileSync(list, '');
   const stopped = compare();
   assert.equal(stopped.status, 1, stopped.stdout + stopped.stderr);
   const missing = stopped.stdout.split('\n').filter((line) => line.startsWith('MISSING')).map((line) => line.slice(9).split('  (')[0]);
   assert.ok(missing.includes('#ideas-btn'), stopped.stdout);
+  assert.match(stopped.stdout, /CHANGED .*"Feed" -> "Stream"/);
   assert.ok(fs.existsSync(path.join(dir, 'out', 'en-570-now.png')));
-  fs.writeFileSync(list, missing.map((part) => `${part} | decision-1`).join('\n'));
+  assert.deepEqual(left(), [], 'no temp folder stays');
+  fs.writeFileSync(list, missing.map((part) => `${part} | en 570 * | decision-1`).join('\n'));
   const accepted = compare();
   assert.equal(accepted.status, 0, accepted.stdout + accepted.stderr);
+  assert.match(fs.readFileSync(path.join(dir, 'out', 'report.txt'), 'utf8'), /^accepted #ideas-btn \| en 570 \* \| decision-1$/m);
+  assert.deepEqual(left(), []);
 });

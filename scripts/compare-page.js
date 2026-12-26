@@ -6,7 +6,8 @@
 // the data attributes below, named under the nearest id around it. Exit 0: nothing is missing; 1: something is, and it is not in the
 // accepted list: the release stops; 2: could not look.
 // The accepted list (default: .page-removals in this checkout, else in the main checkout; not in git): one removal a line, the part as
-// printed, then " | " and the owner's answer. A line that starts with // is a comment.
+// printed, then " | ", where it is accepted ("*", or "en 1400 finished" with * for any field), " | " and the owner's answer.
+// A line that starts with // is a comment. Words that differ are listed as warnings and stop nothing.
 'use strict';
 
 const fs = require('fs');
@@ -28,15 +29,44 @@ const VIEWS = [
 ];
 
 // ---- the comparison (no browser) ----
-// found: Map of part -> Set of places it was seen in ("en 570 now"). A second part of one name is "name (2)".
-const missingParts = (published, candidate) => [...published].map(([part, places]) => ({ part, places: [...places].filter((place) => !candidate.get(part)?.has(place)) }))
+// found: Map of part -> Map of the places it was seen in ("en 570 now": language, width, view) -> the words it showed there.
+// A second part of one name is "name (2)".
+const missingParts = (published, candidate) => [...published].map(([part, places]) => ({ part, places: [...places.keys()].filter((place) => !candidate.get(part)?.has(place)) }))
   .filter((row) => row.places.length).sort((a, b) => a.part.localeCompare(b.part));
-const readAccepted = (text) => new Map(text.split('\n').map((line) => line.trim()).filter((line) => line && !line.startsWith('//')).map((line) => {
-  const at = line.lastIndexOf(' | ');
-  const why = at < 0 ? '' : line.slice(at + 3).trim();
-  if (!why) throw new Error(`accepted list: "${line}" has no " | <the owner's answer>"`);
-  return [line.slice(0, at).trim(), why];
-}));
+
+// What a second run changes by itself (clocks, commit names, estimates) is not a change of the page.
+const steady = (text) => text.replace(/\b(?=[a-f]*\d)[0-9a-f]{7,10}\b/g, '#').replace(/\d+(:\d\d)+/g, '0:00').replace(/≈\s*\d+/g, '≈').replace(/\s+/g, '');
+// One row for each part and language whose words differ where both pages show it.
+const changedParts = (published, candidate) => {
+  const rows = new Map();
+  for (const [part, places] of published) {
+    for (const [place, before] of places) {
+      const after = candidate.get(part)?.get(place);
+      if (after === undefined || steady(after) === steady(before)) continue;
+      const key = `${part}\n${place.split(' ')[0]}`;
+      if (!rows.has(key)) rows.set(key, { part, before, after, places: [] });
+      rows.get(key).places.push(place);
+    }
+  }
+  return [...rows.values()].sort((a, b) => a.part.localeCompare(b.part));
+};
+
+// A line: "part | places | the owner's answer". places: "*", or "language width view" with * for any, more than one with commas.
+const readAccepted = (text) => text.split('\n').map((line) => line.trim()).filter((line) => line && !line.startsWith('//')).map((line) => {
+  const fields = line.split(' | ').map((field) => field.trim());
+  const why = fields.length > 2 ? fields.pop() : '';
+  const places = why ? fields.pop() : '';
+  const patterns = places.split(',').map((place) => (place.trim() === '*' ? ['*', '*', '*'] : place.trim().split(/\s+/)));
+  if (!why || patterns.some((pattern) => pattern.length !== 3)) throw new Error(`accepted list: "${line}" is not "part | places | the owner's answer" (places: "*", or "language width view" with * for any, commas between)`);
+  return { part: fields.join(' | '), places, patterns, why };
+});
+const covers = (entry, row, place) => entry.part === row.part && entry.patterns.some((pattern) => place.split(' ').every((value, i) => pattern[i] === '*' || pattern[i] === value));
+// open: missing where no line accepts it. stale: lines that accept nothing that is missing.
+const judge = (missing, accepted) => ({
+  open: missing.map((row) => ({ part: row.part, places: row.places.filter((place) => !accepted.some((entry) => covers(entry, row, place))) })).filter((row) => row.places.length),
+  used: accepted.filter((entry) => missing.some((row) => row.places.some((place) => covers(entry, row, place)))),
+  stale: accepted.filter((entry) => !missing.some((row) => row.places.some((place) => covers(entry, row, place)))),
+});
 
 // ---- the browser ----
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -121,11 +151,22 @@ const COLLECT = `(() => {
   const named = ${JSON.stringify(NAMED)};
   const parts = new Map();
   const seen = new Map();
+  // the words of a part are those no named part inside it holds
+  const holder = '[id],' + named.map((name) => '[' + name + ']').join(',');
+  const words = new Map();
+  const texts = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let node; (node = texts.nextNode());) {
+    const at = node.parentElement;
+    const text = node.data.trim();
+    if (!text || !at.checkVisibility({ visibilityProperty: true, opacityProperty: true })) continue;
+    const owner = at.closest(holder);
+    if (owner) words.set(owner, (words.has(owner) ? words.get(owner) + ' ' : '') + text);
+  }
   // the second part of one name is another part: two cells that lead to one section, say
   const add = (name, el) => {
     const nth = (seen.get(name) || 0) + 1;
     seen.set(name, nth);
-    parts.set(nth > 1 ? name + ' (' + nth + ')' : name, (el.innerText || el.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 40));
+    parts.set(nth > 1 ? name + ' (' + nth + ')' : name, (words.get(el) || '').replace(/\\s+/g, ' '));
   };
   for (const el of document.body.querySelectorAll('*')) {
     const names = named.filter((name) => el.hasAttribute(name)).map((name) => '[' + name + (el.getAttribute(name) ? '=' + el.getAttribute(name) : '') + ']');
@@ -142,7 +183,7 @@ const COLLECT = `(() => {
 
 // Everything one side shows: parts, the places it looked at, and a picture of each.
 const lookAt = async (code, { languages, widths }, work, ends) => {
-  const found = new Map(); const pictures = new Map(); const words = new Map();
+  const found = new Map(); const pictures = new Map();
   const chrome = await openChrome(path.join(work, 'profile'), ends);
   for (const language of languages) {
     const url = await startSide(code, language, path.join(work, language), ends);
@@ -158,15 +199,15 @@ const lookAt = async (code, { languages, widths }, work, ends) => {
         if (!there) continue; // no such button here: what it opens is then missing, and so is the button
         if (view.click.length) await sleep(400);
         for (const [part, text] of await chrome.run(COLLECT)) {
-          if (!found.has(part)) { found.set(part, new Set()); words.set(part, text); }
-          found.get(part).add(place);
+          if (!found.has(part)) found.set(part, new Map());
+          found.get(part).set(place, text);
         }
         pictures.set(place, await chrome.picture());
       }
     }
   }
   if (!found.size) throw new Error(`nothing seen on the page of ${code}`);
-  return { found, pictures, words, chrome };
+  return { found, pictures, chrome };
 };
 
 const sideBySide = async (chrome, work, out, place, names, pictures) => {
@@ -211,7 +252,7 @@ const main = async (argv) => {
   const what = { widths: (options.widths || '360,570,1400').split(',').map(Number), languages: (options.languages || 'ar,en').split(',') };
   const listFile = acceptedFile(options.accept);
   if (options.accept && !fs.existsSync(listFile)) throw new Error(`no such file: ${listFile}`);
-  const accepted = fs.existsSync(listFile) ? readAccepted(fs.readFileSync(listFile, 'utf8')) : new Map();
+  const accepted = fs.existsSync(listFile) ? readAccepted(fs.readFileSync(listFile, 'utf8')) : [];
 
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'agentdesk-compare-'));
   const out = path.resolve(options.out || path.join(work, 'out'));
@@ -227,20 +268,30 @@ const main = async (argv) => {
     const now = await lookAt(candidate, what, path.join(work, 'new'), ends);
     const missing = missingParts(old.found, now.found);
     const added = missingParts(now.found, old.found);
-    const open = missing.filter((row) => !accepted.has(row.part));
+    const changed = changedParts(old.found, now.found);
+    const { open, used, stale } = judge(missing, accepted);
 
     // a picture of the first page at each size, and of the first place of every other view that lost something
     const wanted = new Set(what.languages.flatMap((language) => what.widths.map((width) => `${language} ${width} now`)));
     for (const row of open) wanted.add(row.places.find((place) => old.pictures.has(place)));
     for (const place of wanted) if (old.pictures.has(place)) await sideBySide(now.chrome, work, out, place, [`published ${published.name}`, 'candidate'], [old.pictures.get(place), now.pictures.get(place)]);
 
+    // long words are cut to the stretch where the two part ways
+    const shown = (text, other) => {
+      let same = 0;
+      while (same < text.length && text[same] === other[same]) same += 1;
+      const from = Math.max(0, same - 20);
+      return JSON.stringify(`${from ? '…' : ''}${text.slice(from, from + 60)}${text.length > from + 60 ? '…' : ''}`);
+    };
     const where = (places) => (places.length > 3 ? `${places.slice(0, 3).join('; ')}; and ${places.length - 3} more` : places.join('; '));
     const lines = [
       `published ${published.name} against ${candidate}: ${what.languages.join(', ')} at ${what.widths.join(', ')} px`,
-      `missing: ${open.length}; accepted: ${missing.length - open.length}; new: ${added.length}`,
-      ...open.map((row) => `MISSING  ${row.part}  (${where(row.places)})${old.words.get(row.part) ? `  showed: ${old.words.get(row.part)}` : ''}`),
-      ...missing.filter((row) => accepted.has(row.part)).map((row) => `accepted ${row.part}  (${accepted.get(row.part)})`),
-      ...[...accepted.keys()].filter((part) => !missing.some((row) => row.part === part)).map((part) => `note: accepted but not missing, take it out of the list: ${part}`),
+      `missing: ${open.length}; accepted lines: ${used.length}; changed: ${changed.length}; new: ${added.length}`,
+      ...open.map((row) => { const showed = old.found.get(row.part).get(row.places[0]); return `MISSING  ${row.part}  (${where(row.places)})${showed ? `  showed: ${showed.slice(0, 40)}` : ''}`; }),
+      ...used.map((entry) => `accepted ${entry.part} | ${entry.places} | ${entry.why}`),
+      ...stale.map((entry) => `note: accepts nothing that is missing, take it out of the list: ${entry.part} | ${entry.places}`),
+      ...(changed.length ? ['warnings, words that differ (they do not stop the release):'] : []),
+      ...changed.map((row) => `CHANGED  ${row.part}  (${where(row.places)})  ${shown(row.before, row.after)} -> ${shown(row.after, row.before)}`),
       ...added.map((row) => `new      ${row.part}  (${where(row.places)})`),
       `pictures: ${out}`,
     ];
@@ -251,6 +302,7 @@ const main = async (argv) => {
     await end();
     // what was made here goes; the pictures stay when they are inside
     if (!process.env.AGENTDESK_KEEP_TEMP) for (const name of fs.readdirSync(work)) if (path.join(work, name) !== out) fs.rmSync(path.join(work, name), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    if (!fs.readdirSync(work).length) fs.rmdirSync(work); // --out elsewhere: nothing is left to keep
   }
 };
 
@@ -258,4 +310,4 @@ if (require.main === module) {
   main(process.argv.slice(2)).then((code) => { process.exitCode = code; }, (error) => { console.error(`compare-page: could not look: ${error.message}`); process.exitCode = 2; });
 }
 
-module.exports = { missingParts, readAccepted };
+module.exports = { missingParts, changedParts, readAccepted, judge };
