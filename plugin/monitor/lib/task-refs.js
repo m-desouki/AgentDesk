@@ -49,8 +49,8 @@ const taskBranchOf = ({ id, names = [], task = {}, tips = new Map(), agents = []
   return own ? own.branch : '';
 };
 // The task a branch is named for: task-12, task-12-short-words, credit/task-12-short-words, task/TASK-12 and TASK-12 count for
-// TASK-12. The words after the number start with a letter, so task-12-3 is no task. '' when the name names no task.
-const BRANCH_TASK = /^(?:(?:credit\/)?task-(\d+(?:\.\d+)*)(?:-[a-z][\w.-]*)?|(?:task\/)?task-(\d+(?:\.\d+)*))$/i;
+// TASK-12. The words after the number hold a letter (task-12-2fa counts), so task-12-3 is no task. '' when the name names no task.
+const BRANCH_TASK = /^(?:(?:credit\/)?task-(\d+(?:\.\d+)*)(?:-(?=[\w.-]*[a-z])[\w.-]+)?|(?:task\/)?task-(\d+(?:\.\d+)*))$/i;
 const taskIdOfBranch = (name) => {
   const found = BRANCH_TASK.exec(String(name || ''));
   return found ? `TASK-${found[1] || found[2]}` : '';

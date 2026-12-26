@@ -89,8 +89,73 @@ test('an empty branch proves nothing, though its tip is a commit of main', async
   r.git('branch', 'task-11');
   r.commit('main moves on');
   const shipped = await read(r);
-  assert.equal(shipped.branches.get('task-11'), '');
-  assert.equal(shipped.tasks.get('TASK-11'), '');
+  assert.equal(shipped.branches.get('task-11'), 'empty');
+  assert.equal(shipped.tasks.has('TASK-11'), false, 'an empty branch is no branch of the task');
+});
+
+test('an empty branch cut from an unreleased branch is never out of main', async () => {
+  const r = repo();
+  r.git('checkout', '-q', '-b', 'next');
+  r.commit('unreleased');
+  r.git('branch', 'credit/task-15-ab12cd34');
+  r.git('checkout', '-q', 'main');
+  const shipped = await read(r);
+  assert.equal(shipped.branches.get('credit/task-15-ab12cd34'), 'empty');
+  assert.equal(shipped.tasks.has('TASK-15'), false);
+});
+
+test('a task taken up again: a newer unmerged branch of its own wins over the merged one', async () => {
+  const r = repo();
+  r.git('checkout', '-q', '-b', 'task-16');
+  r.commit('sixteen');
+  r.git('checkout', '-q', 'main');
+  r.git('merge', '-q', '--no-ff', '-m', 'Merge TASK-16', 'task-16');
+  r.git('checkout', '-q', '-b', 'credit/task-16-again');
+  r.commit('sixteen again');
+  r.git('checkout', '-q', 'main');
+  const shipped = await read(r);
+  assert.equal(shipped.branches.get('task-16'), 'in');
+  assert.equal(shipped.branches.get('credit/task-16-again'), 'out');
+  assert.equal(shipped.tasks.get('TASK-16'), 'out');
+});
+
+test('no false proof: work undone by a revert, an empty commit, a tip on main whose reflog says nothing', async () => {
+  const r = repo();
+  r.git('checkout', '-q', '-b', 'task-17');
+  const work = r.commit('seventeen');
+  r.git('revert', '--no-edit', work);
+  r.git('checkout', '-q', 'main');
+  r.git('checkout', '-q', '-b', 'task-18');
+  r.git('commit', '-q', '--allow-empty', '-m', 'nothing');
+  r.git('checkout', '-q', 'main');
+  const onMain = r.commit('on main');
+  r.git('branch', 'task-19', onMain);
+  fs.rmSync(path.join(r.dir, '.git', 'logs', 'refs', 'heads', 'task-19'));
+  r.commit('later');
+  const shipped = await read(r);
+  assert.equal(shipped.tasks.get('TASK-17'), '', 'its tree is that of where it started, which is in its own history');
+  assert.equal(shipped.tasks.get('TASK-18'), '');
+  assert.equal(shipped.tasks.get('TASK-19'), '', 'a commit of main and no reflog: no proof of work of its own');
+});
+
+test('a reflog git cannot read keeps the old answer; releases are sorted by time, not by how their dates are written', async () => {
+  const r = repo();
+  r.git('checkout', '-q', '-b', 'task-20');
+  r.commit('twenty');
+  r.git('checkout', '-q', 'main');
+  r.git('merge', '-q', '--ff-only', 'task-20');
+  const tag = (name, date) => execFileSync('git', ['tag', '-a', '-m', name, name], { cwd: r.dir, env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid', GIT_COMMITTER_DATE: date } });
+  tag('v1.0.0', '2026-03-01T12:00:00+05:00'); // 07:00 UTC
+  tag('v1.0.1', '2026-03-01T09:00:00+00:00'); // later, though its text sorts first
+  let failReflog = true;
+  const shipped = createShipped({ run: (args) => (failReflog && args[0] === 'reflog' ? Promise.resolve({ ok: false, out: '' }) : r.run(args)) });
+  const first = await shipped.read();
+  assert.equal(first.key, '', 'nothing answered yet: no answer is made up');
+  assert.equal(first.tasks.has('TASK-20'), false);
+  failReflog = false;
+  const next = await shipped.read();
+  assert.equal(next.tasks.get('TASK-20'), 'in');
+  assert.deepEqual(next.releases.map((x) => x.name), ['v1.0.1', 'v1.0.0']);
 });
 
 test('work rewritten while it was joined: nothing is proven, and older work is never called out of main', async () => {
@@ -157,11 +222,18 @@ test('the server: a Done task shipped in a squashed release reads as merged, an 
   const { git, makeStartedProject, startScript, waitFor } = require('./helpers');
   const port = await new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port: p } = s.address(); s.close(() => resolve(p)); }); });
   const taskFile = (n) => `---\nid: TASK-${n}\ntitle: Task ${n}\nstatus: Done\nlabels: []\ncreated_date: '2026-11-01T00:00:00Z'\nupdated_date: '2026-11-01T00:00:00Z'\n---\n`;
-  const project = makeStartedProject({ withGit: true, config: { port }, files: { 'backlog/tasks/task-9 - A.md': taskFile(9), 'backlog/tasks/task-10 - B.md': taskFile(10) } });
+  const project = makeStartedProject({ withGit: true, config: { port }, files: { 'backlog/tasks/task-9 - A.md': taskFile(9), 'backlog/tasks/task-10 - B.md': taskFile(10), 'backlog/tasks/task-11 - C.md': taskFile(11) } });
   const work = (file) => { fs.writeFileSync(path.join(project.root, file), 'x\n'); git(project.root, 'add', '-A'); git(project.root, 'commit', '-q', '-m', file); };
   git(project.root, 'checkout', '-q', '-b', 'task-10');
   work('ten.txt');
   git(project.root, 'checkout', '-q', 'main');
+  git(project.root, 'checkout', '-q', '-b', 'task-11');
+  work('eleven-old.txt');
+  git(project.root, 'checkout', '-q', 'main');
+  git(project.root, 'checkout', '-q', '-b', 'other-name');
+  work('eleven.txt');
+  git(project.root, 'checkout', '-q', 'main');
+  git(project.root, 'merge', '-q', '--no-ff', '-m', 'Merge TASK-11', 'other-name');
   git(project.root, 'checkout', '-q', '-b', 'next');
   git(project.root, 'checkout', '-q', '-b', 'task-9-words');
   work('nine.txt');
@@ -179,5 +251,6 @@ test('the server: a Done task shipped in a squashed release reads as merged, an 
   const merged = (id) => state.tasks.find((task) => task.id === id).merged;
   assert.equal(merged('TASK-9'), true, 'shipped in the squashed release');
   assert.equal(merged('TASK-10'), null, 'not proven and older than main: nothing is said, never "not merged"');
+  assert.equal(merged('TASK-11'), true, 'its branch proves nothing, but a merge on main names it');
   assert.deepEqual(state.releases.map((r) => r.name), ['v1.0.0']);
 });

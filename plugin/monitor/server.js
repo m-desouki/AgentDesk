@@ -759,12 +759,15 @@ const visibleRequests = (all) => {
 };
 
 // Whether a Done task is in main, as git proves it (lib/shipped.js): true, false only when its branch has work of its own newer than
-// main, null when a branch exists and nothing is proven (the page then says nothing about shipping). No task branch at all: true.
-// Until git gave its first answer, the old rule: the first task branch that exists counts when it is an ancestor of main.
-const isMerged = (id) => {
+// main, null when a branch exists and nothing is proven (the page then says nothing about shipping). No task branch at all (an empty
+// branch is none): true. Nothing proven from the branches, but a merge on main that names the task and was not reverted: true.
+// merges: mainMerges() rows after claimMerges. Until git gave its first answer, the old rule: the first task branch that exists counts
+// when it is an ancestor of main.
+const isMerged = (id, merges = []) => {
   const { tips, merged, shipped: proof } = refsCache;
   if (proof.key) {
     const said = proof.tasks.get(id);
+    if (said === '' && merges.some((m) => !m.undone && m.backlogId === id)) return true;
     return said === 'in' ? true : said === 'out' ? false : said === '' ? null : true;
   }
   for (const name of taskBranchNames(id)) {
@@ -1699,7 +1702,7 @@ const collectState = async () => {
     // deployState: 'pending' (merged, not live yet) | 'deployed' | '' (not merged, or no code merge to track).
     // branch: the task's own branch (lib/task-refs.js), '' when none is known; checkout: the checkout its file was read from
     // (before 0.2.1 `branch` was that checkout, so a merged task showed "main")
-    tasks: [...tasks.values()].map((t) => ({ ...t, ownerSettled: settledByOwner(newestRequest.get(t.id), { staleAfterMs }), branch: taskBranchOf({ id: String(t.id).toUpperCase(), names: taskBranchNames(String(t.id).toUpperCase()), task: t, tips: refsCache.tips, agents: agentsByTask.get(String(t.id).toUpperCase()) || [], worktrees, mainBranch: MAIN_BRANCH }), checkout: t.branch, deferred: deferredTaskIds.has(t.id), check: checks[t.id] || null, merged: t.status === 'Done' ? isMerged(t.id) : false, deployState: deploy.states[t.id] || '', ...(mergedOpen.has(t.id) ? { mergedOnMain: mergedOpen.get(t.id) } : {}), ...(statusNotes.has(t.id) ? { statusNote: statusNotes.get(t.id) } : {}),...(askedOf(t) ? { asked: askedOf(t) } : {}), ...(unclosed.has(t.id) ? { mergedUnclosed: true } : {}) })),
+    tasks: [...tasks.values()].map((t) => ({ ...t, ownerSettled: settledByOwner(newestRequest.get(t.id), { staleAfterMs }), branch: taskBranchOf({ id: String(t.id).toUpperCase(), names: taskBranchNames(String(t.id).toUpperCase()), task: t, tips: refsCache.tips, agents: agentsByTask.get(String(t.id).toUpperCase()) || [], worktrees, mainBranch: MAIN_BRANCH }), checkout: t.branch, deferred: deferredTaskIds.has(t.id), check: checks[t.id] || null, merged: t.status === 'Done' ? isMerged(t.id, merges) : false, deployState: deploy.states[t.id] || '', ...(mergedOpen.has(t.id) ? { mergedOnMain: mergedOpen.get(t.id) } : {}), ...(statusNotes.has(t.id) ? { statusNote: statusNotes.get(t.id) } : {}),...(askedOf(t) ? { asked: askedOf(t) } : {}), ...(unclosed.has(t.id) ? { mergedUnclosed: true } : {}) })),
     archivedTasks,
     taskWaits, // TASK-n -> { on, target, why, at, until }
     deploy,
@@ -2192,7 +2195,7 @@ const readTaskDetails = async (id) => {
       ...['passed', 'failed', 'skipped', 'total'].reduce((o, k) => (typeof check[k] === 'number' ? { ...o, [k]: check[k] } : o), {}),
       log: typeof check.log === 'string' && path.resolve(check.log).startsWith(STATE_DIR + path.sep) ? check.log : '',
     },
-    merged: meta.status === 'Done' ? isMerged(id) : false,
+    merged: meta.status === 'Done' ? isMerged(id, claimMerges(await mainMerges(), [])) : false,
   };
 };
 

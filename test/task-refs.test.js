@@ -88,5 +88,7 @@ test('the task a branch is named for: task-N, task-N-words, credit/task-N-words,
   const { taskIdOfBranch } = require('../plugin/monitor/lib/task-refs');
   for (const name of ['task-9', 'task-9-short-words', 'credit/task-9-more-words', 'credit/task-9', 'task/TASK-9', 'TASK-9']) assert.equal(taskIdOfBranch(name), 'TASK-9', name);
   assert.equal(taskIdOfBranch('task-1.2'), 'TASK-1.2');
+  assert.equal(taskIdOfBranch('task-9-2fa'), 'TASK-9', 'words may start with a digit when they hold a letter');
+  assert.equal(taskIdOfBranch('credit/task-9-98e47249'), 'TASK-9');
   for (const name of ['task-9-3', 'fix/task-9', 'credit/task/TASK-9', 'task-', 'main', '']) assert.equal(taskIdOfBranch(name), '', name);
 });
