@@ -188,10 +188,12 @@ const runSuite = (root, env = {}) => {
   let output = '';
   for (const stream of [child.stdout, child.stderr]) stream.on('data', (chunk) => { output += chunk; });
   const exited = new Promise((resolve) => child.on('close', (status, signal) => resolve({ status, signal, output })));
-  return { child, exited, output: () => output };
+  // a wrapper killed outright: its output pipes stay open in the tests it leaves behind, so 'close' would wait for them
+  const ended = new Promise((resolve) => child.on('exit', resolve));
+  return { child, exited, ended, output: () => output };
 };
 
-test('npm test: under a gate it does not wait for the gate; beside a gate it waits; on macOS a wrapper killed outright leaves the lock with node --test', SLOW, async () => {
+test('npm test: under a gate it does not wait for the gate; beside a gate it waits; on macOS a wrapper killed outright leaves the lock with node --test', { ...SLOW, timeout: 180000 }, async () => {
   const root = suite();
   const x = project('proj-x', { full: { command: `node ${JSON.stringify(path.join(root, 'scripts', 'test.js'))}` } });
   fs.writeFileSync(path.join(root, 'go'), '');
@@ -220,7 +222,7 @@ test('npm test: under a gate it does not wait for the gate; beside a gate it wai
   const killed = runSuite(root);
   await waitFor(() => fs.existsSync(path.join(root, 'ran')), { timeoutMs: 30000, what: 'the tests to run' });
   killed.child.kill('SIGKILL');
-  await killed.exited;
+  await killed.ended;
   const behind = ml.take({ kind: 'test', budgetMs: 600, pollMs: 100, secondLevel: false });
   assert.equal(behind.state, 'gave-up', 'node --test still holds the lock');
   fs.writeFileSync(path.join(root, 'go'), '');

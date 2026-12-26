@@ -61,7 +61,7 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { retu
 const killAll = (pids) => { for (const pid of pids) { try { process.kill(pid, 'SIGKILL'); } catch { /* gone */ } } };
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // In this process, with a home of its own.
-const takeHere = (ctx, options = {}) => ml.take({ env: { ...process.env, ...ctx.env, ...(options.env || {}) }, pollMs: 100, budgetMs: 2000, ...options });
+const takeHere = (ctx, options = {}) => ml.take({ pollMs: 100, budgetMs: 2000, ...options, env: { ...process.env, ...ctx.env, ...(options.env || {}) } });
 
 for (const [label, mechEnv] of [['system lock', {}], ['fallback file lock', { AGENTDESK_MACHINE_LOCK_MECH: 'file' }]]) {
   test(`${label}: a second run waits and takes the lock when the first ends; after SIGKILL of the first it takes it within one poll`, { ...SLOW, skip: !POSIX }, async () => {

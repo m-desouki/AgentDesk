@@ -345,6 +345,7 @@ const takeMachine = (lane) => {
   const got = machineLock.take({
     kind: 'gate',
     info: { project: config.name, task, lane, expectedSeconds: estimateFor(lane).seconds, maxSeconds: preRunCapSeconds },
+    say: (line) => console.log(`${task}: ${line}`),
     onWait: (view, { level }) => {
       if (!queuedAt) { queuedAt = now(); markQueued(true); emitEvent('GATE-STEP waiting-for-machine-lock'); }
       const key = view ? `${view.project}|${view.task}|${view.since}` : '';
