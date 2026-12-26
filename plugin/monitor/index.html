@@ -982,6 +982,10 @@
     .view[data-view="now"] .col > #shipped-sec { flex: 0 0 auto; max-height: 40%; }
     .view[data-view="now"] .col > #today-sec { flex: 0 0 auto; }
     .view[data-view="now"] .col > .panel > .ph { flex: none; }
+    /* A long "finished since" list can take the whole first column: the list panels under it keep their header (28 px and the ring), and
+       the column scrolls to them. The padding and the margin leave room for the panels' rings inside the scroll box. */
+    .view[data-view="now"] .col > #tests-sec:not([hidden]), .view[data-view="now"] .col > #recent-sec { min-height: 30px; }
+    .view[data-view="now"] [id="dc1"] { overflow-y: auto; margin: -1px; padding: 1px; scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; }
   }
   @media (min-width: 520px) and (max-width: 699px) { .brand b { display: inline; } }
   @media (max-width: 519px) { .brand img { width: 24px; height: 28px; margin-block: 0; } }
