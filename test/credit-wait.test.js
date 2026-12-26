@@ -76,17 +76,20 @@ test('a run: which end it has, what it counts, and its reason without the key, o
 });
 
 test('the time of a run was up while claude still tried to reach the service: that is the service, and one whole answer is counted', async (t) => {
-  const { run, tools } = inPlan({ service: 'hanging' })(t);
-  await waitFor(() => tools.calls('claude').length, { what: 'claude' });
-  await sleep(500); // it has said that it tries again
+  // the stop comes only once the run has heard claude: an event after the retries here, the answer itself in the second case
+  const heard = async (more) => {
+    let isHeard = false;
+    const { run } = inPlan(more.plan || {})(t, { ...more.run, onEvent: () => { isHeard = true; } });
+    await waitFor(() => isHeard, { what: 'claude to be heard', timeoutMs: 60000 });
+    return run;
+  };
+  const run = await heard({ plan: { service: 'hanging' } });
   run.stop('timeout');
   const result = await run.done;
   assert.deepEqual([result.outcome, result.basis, result.spentUsd > 0.5], ['network', 'highest', true]);
-  const slow = inPlan({})(t, { extraEnv: { FAKE_PLAN: 'hang' } });
-  await waitFor(() => slow.tools.calls('claude').length, { what: 'claude' });
-  await sleep(500);
-  slow.run.stop('timeout');
-  assert.equal((await slow.run.done).outcome, 'timeout', 'one that was answered was only slow');
+  const slow = await heard({ run: { extraEnv: { FAKE_PLAN: 'hang' } } });
+  slow.stop('timeout');
+  assert.equal((await slow.done).outcome, 'timeout', 'one that was answered was only slow');
 });
 
 test('what a run had changed when the service cut it off is committed, and the next one can go on from it', async (t) => {

@@ -42,7 +42,8 @@ test('an edit by the main session is reminded, with each of the three tools', ()
     const said = edit(makeProject(), 'src/app.js', { tool });
     assert.match(said, /src\/app\.js/);
     assert.match(said, /subagent whose description starts with TASK-n/);
-    assert.match(said, /CLAUDE\.md/);
+    assert.match(said, /Nothing was blocked here \(the edit border is off, or this session is not the coordinator\); if the owner wants this done here, go on\./);
+    assert.doesNotMatch(said, /CLAUDE\.md/, 'a file does not decide it');
   }
 });
 
