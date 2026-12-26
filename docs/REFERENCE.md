@@ -35,7 +35,7 @@ A complete example is in [`examples/demo/monitor.json`](../examples/demo/monitor
 | `backlogDir` | path, relative to `repo` | `"backlog"` | `"docs/backlog"` | The Backlog.md folder. Not set, and with no `backlog` folder, `.backlog` or the folder named in `backlog.config.yml` is used when it is there |
 | `worktreesDir` | path | `"worktrees"` | `"wt"` | Where task worktrees live. A folder named `TASK-12` there belongs to that task |
 | `mainBranch` | string | `"main"` | `"trunk"` | The branch merges land on |
-| `protectedBranches` | list of branch names | `["main"]` | `["main", "release"]` | The branches `agentdesk merge TASK-n <branch>` may move, and only to a merge commit that passed the full gate. The main checkout must be on one of them. It does not follow `mainBranch`. With an empty list or another value `merge` refuses |
+| `protectedBranches` | list of branch names | `["main"]` | `["main", "release"]` | The branches `agentdesk merge TASK-n <branch>` may move, and only to a merge commit that passed the full gate. The main checkout must be on one of them. It does not follow `mainBranch`. With an empty list, a name written with `refs/` or `heads/` in front, or another value, `merge` and the [git guard](#the-git-guard) refuse |
 | `stateDir` | path | `".monitor/state"` | `"monitor/state"` | The state folder ([guide, section 10](GUIDE.md#10-the-state-folder-file-by-file)) |
 | `archiveDir` | path | `archive` beside the state folder (`.monitor/archive`) | `"monitor/archive"` | Where old feed entries, requests and records are moved |
 | `protectedPorts` | list of ports 1024-65535 | `[]` | `[6420]` | Extra ports the janitor never touches, for example a Backlog.md board. The project's own port is always protected. Another value in the list is a config error |
@@ -144,6 +144,7 @@ The command is a script inside the plugin: `node "<plugin folder>/cli/agentdesk.
 | `card action-done '<json>'` | Closes a step card | `agentdesk card action-done '{"id":"renew-key"}'` |
 | `card request-close '<json>'` | Answers a click: `picked`, then `done` or `rejected`, with a short message (up to 300 characters). A note sent alone needs a `message` when it is closed: the answer, up to 2000 characters, which its card shows; closing it again with another message corrects the answer. Fields: `id`, `status`, `message`, `by` (who answers), `asks` (`true`: the answer to a note is a question to the owner) | `agentdesk card request-close '{"id":"9c1d…","status":"done","message":"Started TASK-12"}'` |
 | `gate <TASK-n\|MAIN> [checkout] [--no-stream\|--events-only]` | Runs the gate and records it. Exit code 0 on a pass. Prints `GATE-STEP <step>`, `GATE-FAIL <lane> <file>:<line> "<test name>"` and `GATE-DONE passed\|failed <seconds>` lines (since 0.2.2; `<step>` is `started <lane> lane`, `cached`, `waiting-for-lock`, `waiting-for-browser-lock`, `waiting-for-load`, `waiting-for-test-lock` (the gate's command waits for another full test run of AgentDesk's own `npm test`), `lint-passed` (after a `Biome lint … passed` line) or `summary`; a test whose place is unknown shows `unknown:0`); `--events-only` prints only those on stdout and the rest on stderr, for the Monitor tool; `--no-stream` prints none | `agentdesk gate TASK-12 worktrees/TASK-12` |
+| `guard install` | Puts the [git guard](#the-git-guard) into the repository's hooks folder; run it in the project's main folder | `agentdesk guard install` |
 | `deploy <release> <commit> [backupStamp]` | Records a finished deploy | `agentdesk deploy 2026-11-19-main abc1234` |
 | `janitor [--apply\|--watch] [--from-worktree]` | Dry run by default; `--apply` closes leftovers; `--watch` repeats every 5 minutes. With `janitor.enabled` `false` only the dry run does anything. `--apply` and `--watch` refuse from a worktree like `stop` | `agentdesk janitor --apply` |
 | `janitor --claim <pid\|udid> [--note "who"]`, `janitor --unclaim <pid\|udid>` | Records that this project started a process or simulator, or takes that back. `--kinds=<list>` limits a run to some [kinds](JANITOR.md) | `agentdesk janitor --claim 43122 --note "TASK-12 browser test"` |
@@ -155,6 +156,31 @@ The command is a script inside the plugin: `node "<plugin folder>/cli/agentdesk.
 | `state-set <file> <key> '<json>'` | [Internal](#7-stability). A locked edit of a state file (`agents`, `details`, `user-actions`, `deploy`, `checks`, `gate-cache`). Also `--patch <key.field> '<json>'` and `--delete <key>`. A last resort: the files it edits are [internal](#7-stability) | `agentdesk state-set user-actions --patch renew-key.title '"Renew the key today"'` |
 | `help` | Lists the commands | `agentdesk help` |
 | `--version` | Prints the plugin's version | `agentdesk --version` |
+
+#### The git guard
+
+`agentdesk guard install`, run in the project's main folder, puts a `reference-transaction` hook into the repository's hooks folder (Git 2.28 or newer; an older one never runs it). The hook refuses to move a protected branch to a commit for which `agentdesk/gate-ledger.jsonl` in the repository's git folder (`.git`) has no line with `"result": "pass"`; one such line is enough. `agentdesk merge` writes that line there, and in `gate-ledger.jsonl` of the state folder, before it moves the branch. The hook never reads the one in the state folder: git replaces an ignored file with the copy a commit holds, so a merged commit could bring its own lines there. A `git commit`, `merge`, `pull` or `reset` on the branch by hand is refused, and `merge`, `pull` and `reset` may have changed the files by then: see `git status`. It also refuses to delete or rename the branch, and to move it when the ledger is missing or a line of it cannot be read. `git pack-refs` and `git gc` work as usual.
+
+The protected branches are the list `protectedBranches` in `.claude/monitor.json`, `["main"]` when it is not set, whatever `mainBranch` says. The hook and `merge` read it the same way. When the list cannot be used (empty, or a name that git would not take for a branch, or one written with `refs/` or `heads/` in front) or the config file cannot be read, the hook refuses every change of a branch, because it cannot tell which are protected.
+
+The hook never protects fewer branches than the list it was installed with: it protects that list and the list the config names now. `git merge` and `git commit` write the files before the branch moves, so a commit that takes a branch out of `protectedBranches` would otherwise unprotect the branch it lands on. To protect fewer branches, edit the list and run `guard install` again.
+
+`agentdesk start` and `agentdesk merge` warn (and go on) when the hook in the repository is ours but from another version of AgentDesk: run `guard install` again.
+
+The hook remembers where the config file and node are: run the command again after moving the project or updating the plugin. When that node is gone (an upgrade removed it), the hook takes the one on the `PATH`, then `/opt/homebrew/bin/node` or `/usr/local/bin/node`. With no node at all it refuses a change of the branches that were protected at install, and of every branch when the config file is gone or was changed since, or when the branch name has a sign outside ASCII (the shell compares letter case only in ASCII); install Node.js and run `guard install` again.
+
+A hook AgentDesk did not write is never replaced. A hooks folder outside the repository is refused, and so is a `core.hooksPath` in the working tree (`.githooks`, `.husky`): the hook holds paths of your computer, and git may track that folder.
+
+It guards against mistakes, it is not a lock:
+
+- git does not ask it on a forced copy onto the branch (`git branch -C <other> main`);
+- a forced rename onto it (`git branch -M <other> main`) is refused, but git has deleted `<other>` by then (`git fsck --lost-found` finds its commits);
+- `git replace <commit of main> <other>` is not covered: the branch does not move, yet git shows and checks out `<other>` in its place;
+- nor is `git tag main <commit>`: the branch does not move, but `main` becomes ambiguous to `git log` and `git rev-parse` (`agentdesk merge` names `refs/heads/main`, so it is not misled);
+- a push into the repository that the hook refuses is not reported as a rejected ref: the pusher sees `send-pack: unexpected disconnect while reading sideband packet`, and may not see the reason;
+- whoever can write in the repository can remove the hook, turn it off (`core.hooksPath`), or add a line to the ledger. That includes the tests of the branch under merge: the gate runs them as the same user, so a hostile test could write a pass line.
+
+To take the guard away, delete the `reference-transaction` file from the hooks folder. Exit codes: 0 installed or updated, 1 refused or failed, 2 wrong arguments or no config.
 
 ### Exit codes
 
@@ -174,6 +200,7 @@ A number means the same in every command.
 | `serve` | stopped by `SIGTERM` or `SIGINT` | stopped by an error | no config | another program holds the port | |
 | `gate` | passed | failed, or not run | wrong arguments, a time limit or lock wait that is not a number of seconds, or no config | | |
 | `merge` | the protected branch moved to the merge commit that passed the gate | not merged: the gate failed or gave no result, a HEAD or the branch moved during it, a conflict, nothing to merge, or the main checkout is not on a protected branch | wrong arguments, a `protectedBranches` that is not a list of branch names, or no config | | |
+| `guard` | the hook was installed or updated | refused or failed: a git worktree, a hooks folder in the working tree or outside the repository, a hook AgentDesk did not write, or a `protectedBranches` that cannot be used | wrong arguments, or no config | | |
 | `watch`, `survey`, `feed`, `card`, `agent`, `wait`, `deploy`, `state-set`, `usage`, `janitor`, `ready-stats` | done (`watch --once`: a batch was printed) | the action could not be done or was refused | wrong arguments, or no config | | |
 
 "No config" means there is no `.claude/monitor.json` for the folder, it cannot be used, or the session's binding cannot be followed. `agent --task` that fits several working rows also exits 2. A word that is not a command exits 2, Node older than 20 exits 1. `start`, `stop`, `restart`, `status`, `diagnostics`, `serve`, `watch` and `janitor` ignore an extra word they do not read. A command stopped by a signal (`gate`, `watch` without `--once`, `janitor --watch`) ends by that signal.
