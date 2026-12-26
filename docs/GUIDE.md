@@ -854,6 +854,8 @@ Every rule is in [JANITOR.md](JANITOR.md).
 
 **Checkout guard.** While a gate holds a checkout, a hook refuses `git checkout`, `switch`, `reset --hard` (also `--merge`, `--keep`), `merge`, `rebase` and `pull` in that checkout or a folder inside it, following `cd` and `git -C` in the same command. Other checkouts and read-only git commands are never refused; the refusal suggests `git show`, `git diff` or a separate worktree. Refusals are logged to `logs/checkout-guard.log`. `gate.checkoutGuard` can be `block` (default), `warn` or `off`. Same limit as the kill guard: it reads command text only.
 
+**Shared temp folders.** A hook warns, and never refuses, when a command runs a script that sits directly in `$TMPDIR`, `/tmp`, `/tmp/claude*` or the macOS per-user temp folder: other sessions write there too. A folder inside one of them is not warned about. It reads command text only. Every agent is also told this rule in its row key line.
+
 **A guard that cannot run** (node is not on the PATH, or a file of the plugin is missing) refuses while a gate runs any command with one of its words in it (`kill`, `fuser`; `checkout`, `switch`, `reset`, `merge`, `rebase`, `pull`), and says why. With no gate running the command goes on. A missing hook script itself (`on-bash.sh`) lets every command through. `warn` and `off` hold here too.
 
 ## 8. Token usage
