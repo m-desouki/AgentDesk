@@ -1,6 +1,7 @@
 // Guards around one gate run (verify.js), each for a failure seen in real use:
 // - keepAwake: the Mac slept mid-gate; `caffeinate -i -s -w <pid>` keeps it awake while the gate's
 //   process lives and ends by itself when it exits, however it exits. On Linux `systemd-inhibit` does the same, where it works.
+// - sleepWatch: caffeinate does not stop a closed lid on battery, so a gate notices a sleep afterwards and does not call its failures the code's.
 // - reflog: a reviewer ran `git checkout` in the main checkout during the MAIN gate. Comparing HEAD at the start and the
 //   end misses a checkout that came back; the HEAD reflog does not.
 // - waitForLoad: on a very busy machine a MAIN gate takes up to twice as long, and slow tests fail on time limits. A MAIN gate waits
@@ -45,6 +46,31 @@ const keepAwake = (pid, { platform = process.platform, env = process.env, spawn 
     child.unref();
     return `keep awake: caffeinate -i -s -w ${pid}`;
   } catch (error) { return `keep awake: could not start caffeinate (${error.message})`; }
+};
+
+// A sleep shows as a gap: the wall clock moved far more between two samples than the sample interval. No monotonic clock beside it:
+// Node's includes the time asleep on the macOS tried (26.x), so the two move together across a sleep there.
+const SLEEP_SAMPLE_MS = 3000;
+const SLEEP_JUMP_MS = 20000;
+const sleepWatch = ({ now = Date.now, sampleMs = SLEEP_SAMPLE_MS, jumpMs = SLEEP_JUMP_MS } = {}) => {
+  let last = now();
+  let slept = 0;
+  const sample = () => {
+    const at = now();
+    const extra = at - last - sampleMs;
+    if (extra > jumpMs) slept += extra;
+    last = at;
+  };
+  return { sample, sleptMs: () => slept };
+};
+
+// '' unless this is a Mac on battery, where keepAwake cannot stop a closed lid from putting it to sleep. Never throws.
+const batteryWarning = ({ platform = process.platform, spawnSync = require('child_process').spawnSync } = {}) => {
+  if (platform !== 'darwin') return '';
+  try {
+    const out = String(spawnSync('pmset', ['-g', 'batt'], { encoding: 'utf8', timeout: 5000 }).stdout || '');
+    return /'Battery Power'/.test(out) ? 'warning: on battery power: closing the lid puts the Mac to sleep and interrupts this gate' : '';
+  } catch { return ''; }
 };
 
 // Run the gate's test commands at background priority so the Mac stays usable while a gate runs. macOS: `taskpolicy -b`
@@ -94,4 +120,4 @@ const waitForLoad = ({ max, waitMs, pollMs, load = () => os.loadavg()[0], sleep,
   return { load: current, waitedMs: now() - started, waited: true, gaveUp: false };
 };
 
-module.exports = { keepAwake, backgroundPriority, readReflog, reflogSince, describeReflog, waitForLoad, REFLOG_DEPTH };
+module.exports = { keepAwake, sleepWatch, SLEEP_SAMPLE_MS, batteryWarning, backgroundPriority, readReflog, reflogSince, describeReflog, waitForLoad, REFLOG_DEPTH };
