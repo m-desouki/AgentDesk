@@ -15,6 +15,9 @@ delete process.env.CLAUDE_PID;
 // the tests of the lock take their own lock in their own home, so neither may reach them (TASK-453).
 delete process.env.AGENTDESK_MACHINE_LOCK;
 delete process.env.AGENTDESK_MACHINE_LOCK_TOKEN;
+// The lane and batch of the gate this suite may run under (`merge` sets both) are not the tests' gates' own: a gate whose plugin
+// still hands them on would make every TASK-n gate of a test run full (TASK-511b).
+for (const name of ['AGENTDESK_GATE_LANE', 'VERIFY_LANE', 'AGENTDESK_GATE_BATCH']) delete process.env[name];
 // Inside a folder made here, so it is this process's to remove. Resolved: the code takes a relative path for none, and would use the account's own.
 const homeFolder = fs.mkdtempSync(path.join(path.resolve(os.tmpdir()), 'agentdesk-home-'));
 process.env.AGENTDESK_HOME = path.join(homeFolder, 'desk');

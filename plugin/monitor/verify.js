@@ -40,7 +40,9 @@ const gateLock = require('./lib/gate-lock');
 const machineLock = require('./lib/machine-lock');
 const gateEstimate = require('./lib/gate-estimate');
 const gateEvents = require('./lib/gate-events');
-const { envValue, envName } = require('./lib/env-names');
+const { envValue, envName, OLD_NAMES } = require('./lib/env-names');
+// set for one gate (by `merge`, or by hand); its lane does not get them (see laneEnv)
+const GATE_CHOICE_NAMES = ['AGENTDESK_GATE_LANE', OLD_NAMES.AGENTDESK_GATE_LANE, 'AGENTDESK_GATE_BATCH'];
 const backgroundJobs = require('./lib/background-jobs');
 const { describePreflight, ensureNodeModules } = require('./lib/gate-preflight');
 const gateSafety = require('./lib/gate-safety');
@@ -507,7 +509,10 @@ const logFd = openToAppend(log);
 const machineEnv = machine ? { ...machine.laneEnv, AGENTDESK_TEST_TIMEOUT_S: '0' } : {};
 // a test that runs AgentDesk itself must find its own project, not the monitor this session is bound to
 const baseEnv = config.bound ? require('./lib/session-binding').withoutSession() : process.env;
-const spawnOptions = { cwd: target, ...(config.bound || Object.keys(machineEnv).length ? { env: { ...baseEnv, ...machineEnv } } : {}), stdio: ['ignore', logFd, logFd], detached: true };
+// The lane and the batch are this gate's own choice, never its lane's: a gate inside the lane (a test that runs one) picks its own.
+// `merge` sets both; left in, the inner TASK-n gates of test/browser-lock.test.js ran full and one waited for ever (TASK-511b).
+const laneEnv = Object.fromEntries(Object.entries({ ...baseEnv, ...machineEnv }).filter(([name]) => !GATE_CHOICE_NAMES.includes(name)));
+const spawnOptions = { cwd: target, env: laneEnv, stdio: ['ignore', logFd, logFd], detached: true };
 fs.writeSync(logFd, `${laneLine}\n${preflightLine}\n${[batchLine, browserPlanLine, keepAwakeLine, batteryLine, ...machineLines, launch.line, shellLine, loadWaitLine, modules.line].filter(Boolean).map((line) => `${line}\n`).join('')}`);
 
 let timedOut = false;
