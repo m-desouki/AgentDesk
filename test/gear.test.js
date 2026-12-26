@@ -34,7 +34,7 @@ const COUNTS = 'This many agents can work at the same time.';
 
 test('plus and minus go through the numbers the server takes, and stop at both ends', () => {
   const walk = (numbers, from, by) => { const seen = [from]; for (let next = logic.stepIn(numbers, from, by); next !== seen.at(-1); next = logic.stepIn(numbers, next, by)) seen.push(next); return seen; };
-  assert.deepEqual([walk(logic.AGENT_NUMBERS, 2, 1), walk(logic.AGENT_NUMBERS, 8, -1), walk(logic.AT_ONCE_NUMBERS, 1, 1)], [[2, 3, 4, 5, 6, 7, 8], [8, 7, 6, 5, 4, 3, 2], [1, 2, 3, 4, 5]]);
+  assert.deepEqual([walk(logic.AGENT_NUMBERS, 2, 1), walk(logic.AGENT_NUMBERS, 10, -1), walk(logic.AT_ONCE_NUMBERS, 1, 1)], [[2, 3, 4, 5, 6, 7, 8, 9, 10], [10, 9, 8, 7, 6, 5, 4, 3, 2], [1, 2, 3, 4, 5]]);
   for (let n = 0; n < 12; n++) assert.deepEqual([Boolean(changeOf('set_agents', String(n))), isAtOnce(n)], [logic.AGENT_NUMBERS.includes(n), logic.AT_ONCE_NUMBERS.includes(n)], String(n));
 });
 
@@ -94,20 +94,20 @@ test('the menu in a browser: saved by the server, the pause line, the keyboard, 
   assert.deepEqual(await run(NUMBER), ['2', '-x', false, COUNTS], 'the end below');
   await key('Tab', 9);
   assert.equal(await run('document.activeElement.id'), 'set-agents', 'the number is one stop of the keyboard');
-  for (let i = 0; i < 7; i++) await key('ArrowUp', 38); // one more than there are steps
-  await waitFor(() => saved().agents === 8, { what: 'the newest of quick keys: the largest number' });
-  assert.deepEqual(await run(NUMBER), ['8', 'x-', false, RAISED], 'a larger number: what it costs is said');
-  assert.deepEqual(await run("['valuenow', 'valuemin', 'valuemax', 'disabled'].map((name) => $('set-agents').getAttribute(`aria-${name}`))"), ['8', '2', '8', 'false']);
+  for (let i = 0; i < 9; i++) await key('ArrowUp', 38); // one more than there are steps
+  await waitFor(() => saved().agents === 10, { what: 'the newest of quick keys: the largest number' });
+  assert.deepEqual(await run(NUMBER), ['10', 'x-', false, RAISED], 'a larger number: what it costs is said');
+  assert.deepEqual(await run("['valuenow', 'valuemin', 'valuemax', 'disabled'].map((name) => $('set-agents').getAttribute(`aria-${name}`))"), ['10', '2', '10', 'false']);
   await run(click('set-agents-less'));
-  await waitFor(() => saved().agents === 7, { what: 'one step down' });
-  assert.deepEqual([await run(NUMBER), await run('document.activeElement.id')], [['7', 'xx', false, COUNTS], 'set-agents']);
+  await waitFor(() => saved().agents === 9, { what: 'one step down' });
+  assert.deepEqual([await run(NUMBER), await run('document.activeElement.id')], [['9', 'xx', false, COUNTS], 'set-agents']);
   await run(CUT_OFF_CREDIT_READS);
   for (const [enabled, words] of [[true, 'Subscription agents only, beside credit tasks.'], [false, COUNTS]]) { await run(`credit = { ...credit, enabled: ${enabled}, isReady: ${enabled} }; renderCredit()`); assert.equal(await run(text('set-agents-sub')), words, 'the credit is named only while it is on'); assert.ok(await run("$('set-agents-sub').offsetHeight < 1.5 * parseFloat(getComputedStyle($('set-agents-sub')).lineHeight)"), 'one line'); }
   await key('ArrowDown', 40); await key('ArrowLeft', 37); await key('ArrowRight', 39);
-  await waitFor(() => saved().agents === 6, { what: 'the arrows' });
+  await waitFor(() => saved().agents === 8, { what: 'the arrows' });
   // what a row does is not on the screen, but in its tooltip and in the description of its control
   assert.deepEqual(await run("['set-pause', 'set-parallel', 'notify', 'sound'].map((id) => { const line = $(`${id}-sub`); return line.hidden && line.textContent.length > 10 && $(`${id}-row`).title === line.textContent && $(id).getAttribute('aria-describedby') === line.id; })"), [true, true, true, true]);
-  assert.match(await run(text('set-parallel-sub')), /up to 6 agents/);
+  assert.match(await run(text('set-parallel-sub')), /up to 8 agents/);
   await key('Escape', 27);
   assert.deepEqual(await run("[document.activeElement.id, document.getElementById('gear-menu').hidden]"), ['gear', true]);
 
