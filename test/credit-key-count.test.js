@@ -188,23 +188,51 @@ test('an edited print refuses the yes with its own code, and deleting and adding
   assert.deepEqual(started(), []);
 });
 
-test('an edited salt leaves a yes that holds; an edited since ends it, and after a new salt the next yes is refused', { skip: SKIP }, async (t) => {
-  const { project: { root }, env, consoleKey, call, service } = newService(t, { tasks: [] });
+const editNote = (root, env, change) => {
+  const owners = JSON.parse(fs.readFileSync(ownersOf(root, env), 'utf8'));
+  change(owners, owners.projects[spend.projectIdOf(root)].held);
+  fs.writeFileSync(ownersOf(root, env), JSON.stringify(owners), { mode: 0o600 });
+};
+// What the next yes answers: a new salt names the key differently, a new `since` it takes.
+for (const [name, change, next] of [
+  ['salt', (owners) => { owners.salt = 'cd'.repeat(32); }, [409, 'key-changed']],
+  ['since', (owners, held) => { held.since = new Date(Date.parse(held.since) + 1000).toISOString(); }, [200, undefined]],
+]) {
+  test(`an edit of only the ${name} in the note of the keys ends the yes and starts nothing`, { skip: SKIP }, async (t) => {
+    const { project: { root }, env, consoleKey, call, service, list, started } = newService(t, { tasks: [] });
+    await consoleKey.save(KEY_A);
+    spend.changeCredit(root, { capUsd: 45 }, env);
+    assert.equal((await call('setting', { enabled: true })).code, 200);
+    await new Promise((resolve) => { setTimeout(resolve, 300); });
+    assert.equal((await service.state()).isReady, true, 'an untouched note leaves the yes');
+    editNote(root, env, change);
+    await waitFor(async () => !(await service.state()).isReady, { what: 'the yes to end' });
+    list.push('TASK-1'); // a task that a yes would start
+    await new Promise((resolve) => { setTimeout(resolve, 300); });
+    assert.deepEqual([started(), spend.readCredit(root, env).runs], [[], []]);
+    const again = await call('setting', { enabled: true });
+    assert.deepEqual([again.code, again.error], next);
+  });
+}
+
+test('a salt edited while the task is being read, after the yes was checked, starts no run', { skip: SKIP }, async (t) => {
+  let edit = null;
+  let edited = false;
+  const readTask = async (id) => {
+    if (edit) { edit(); edit = null; edited = true; } // inside the start: the yes was checked before this read
+    return { id, title: `Fix ${id}`, description: 'The total is wrong.', acceptanceCriteria: [{ text: 'It adds up' }], status: 'To Do', labels: ['credit-ok'] };
+  };
+  const { project: { root }, env, consoleKey, call, service, list, started } = newService(t, { tasks: [], readTask });
   await consoleKey.save(KEY_A);
   spend.changeCredit(root, { capUsd: 45 }, env);
   assert.equal((await call('setting', { enabled: true })).code, 200);
-  const edit = (change) => {
-    const owners = JSON.parse(fs.readFileSync(ownersOf(root, env), 'utf8'));
-    change(owners, owners.projects[spend.projectIdOf(root)].held);
-    fs.writeFileSync(ownersOf(root, env), JSON.stringify(owners), { mode: 0o600 });
-  };
-  edit((owners) => { owners.salt = 'cd'.repeat(32); });
-  await new Promise((resolve) => { setTimeout(resolve, 300); });
-  assert.equal((await service.state()).isReady, true);
-  edit((owners, held) => { held.since = new Date(Date.parse(held.since) + 1000).toISOString(); });
+  edit = () => editNote(root, env, (owners) => { owners.salt = 'cd'.repeat(32); });
+  list.push('TASK-1');
+  service.look();
+  await waitFor(() => edited, { what: 'the task to be read' });
   await waitFor(async () => !(await service.state()).isReady, { what: 'the yes to end' });
-  const again = await call('setting', { enabled: true });
-  assert.deepEqual([again.code, again.error], [409, 'key-changed']);
+  await service.settled();
+  assert.deepEqual([started(), spend.readCredit(root, env).runs], [[], []]);
 });
 
 for (const [name, spoil, code] of [['names another key', (root, env) => editPrint(root, env, 'ab'.repeat(32)), 'key-changed'], ['cannot be read', (root, env) => fs.writeFileSync(ownersOf(root, env), 'not json'), 'key-record']]) {
