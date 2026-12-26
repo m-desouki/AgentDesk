@@ -110,7 +110,7 @@ const buildSnapshot = (state, extra = {}) => {
   const runsOf = new Map();
   for (const w of workers) for (const id of [String(w.taskId || '').toUpperCase(), ...(w.alsoTasks || [])]) runsOf.set(id, [...(runsOf.get(id) || []), w]);
   const saidByTask = new Map([...runsOf].map(([id, runs]) => [id, saidWaitOf(runs)]));
-  const holds = waitContext({ tasks, decisions: state.decisions, userActions: state.userActions, saidByTask, waits: (card) => !card.deferred && !card.ownerSettled });
+  const holds = waitContext({ tasks, decisions: state.decisions, userActions: state.userActions, saidByTask, waits: (card) => !card.deferred && !card.ownerSettled && !card.withCoordinator });
 
   const items = [];
   const mainCovers = [];

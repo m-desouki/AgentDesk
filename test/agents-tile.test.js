@@ -22,19 +22,22 @@ const open = async (t, language) => {
 const click = (selector) => `document.querySelector('${selector}').click()`;
 const CELL = `document.querySelector('#hcells .hc[data-jump="now-sec"]')`;
 // Each half: its number, how full its bar is, and whether it is dimmed.
-const HALVES = `[...${CELL}.querySelectorAll('.ag')].map((half) => [half.querySelector('.num').textContent, half.querySelector('.ag-bar i').style.width, half.classList.contains('zero')])`;
+const HALVES = `[...${CELL}.querySelectorAll('.ag')].map((half) => [half.querySelector('.num, .m').textContent, half.querySelector('.ag-bar i').style.width, half.classList.contains('zero')])`;
 const read = `[${HALVES}, ${CELL}.title, ${CELL}.getAttribute('aria-label')]`;
 
-test('two halves only while the yes holds, and the running task is named', { skip: SKIP, timeout: 120000 }, async (t) => {
+test('two halves while the yes holds, and the running task is named', { skip: SKIP, timeout: 120000 }, async (t) => {
   const { run, eventually, tools } = await open(t, 'ar');
   const ar = (name, vars) => i18n.translate('ar', name, vars);
   const plural = (name, n) => i18n.plural('ar', name, n);
-  const asBefore = async (why) => assert.deepEqual(await run(`[${CELL}.querySelector('.v').textContent, ${CELL}.querySelectorAll('.ag').length, getComputedStyle(${CELL}.querySelector('.k svg')).display]`), ['—', 0, 'none'], why);
+  const asBefore = async (why) => assert.deepEqual(await run(`[${CELL}.querySelector('.v').textContent, ${CELL}.querySelectorAll('.ag').length, ${CELL}.querySelectorAll('.bdg svg').length]`), ['—', 0, 1], why);
   await asBefore('credit off');
   tools.plan({ typed: KEY, confirm: 'yes' });
   await run(click('#gear')); await run(click('#credit-open'));
   await run(click('#credit-add')); await eventually("!$('credit-switch').disabled", 'the key');
-  await asBefore('a key alone is not a yes');
+  const off = () => eventually(`${CELL}.querySelector('.ag.off') && true`, 'the key half, off');
+  const offHalves = [['0', '0%', true], [i18n.translate('ar', 'ops').creditOff, '0%', true]];
+  await off();
+  assert.deepEqual(await run(HALVES), offHalves, 'a key alone is not a yes: its half is there, off');
   await run(click('#credit-switch'));
   await eventually(`${CELL}.querySelectorAll('.ag .num')[1]?.textContent === '1'`, 'the task on the credit');
   const [halves, tip, spoken] = await run(read);
@@ -43,8 +46,8 @@ test('two halves only while the yes holds, and the running task is named', { ski
   for (const said of words) { assert.ok(tip.includes(said), `tooltip: ${said}`); assert.ok(spoken.includes(said), `name: ${said}`); }
   for (const text of [tip, spoken]) assert.match(text, /TASK-7 · Fix the total 7/);
   await run(click('#creditbar-stop'));
-  await eventually(`!${CELL}.querySelector('.ag')`, 'stopped: the yes is gone, and the halves with it');
-  await asBefore('stopped');
+  await off();
+  assert.deepEqual(await run(HALVES), offHalves, 'stopped: the yes is gone, the card keeps its shape');
 });
 
 // Puts the state on the page and draws the strip with all its cells. What is measured of it goes in the same evaluation (drawn): the page's
@@ -98,6 +101,23 @@ test('the bar is the running ones of the most at once, full beyond it, and a 0 i
       probe.remove(); return found;
     })()`);
     assert.deepEqual(used, tokens, value);
+  }
+});
+
+test('the key half: its count while on, the word for off with a saved key, and no half without a key', { skip: SKIP, timeout: 120000 }, async (t) => {
+  for (const language of ['ar', 'en']) {
+    const { run } = await open(t, language);
+    const word = i18n.translate(language, 'ops').creditOff;
+    assert.equal(word, { ar: 'مقفول', en: 'off' }[language]);
+    const state = { agents: 2, limit: 4, runs: 1, atOnce: 3 };
+    assert.deepEqual(await drawn(run, state, HALVES), [['2', '50%', false], ['1', '33%', false]], 'on');
+    const line = i18n.translate(language, 'ops.creditIsOff');
+    for (const [why, patch] of [['not enabled', 'enabled: false'], ['not ready', 'isReady: false'], ['a problem', "problem: 'x'"]]) {
+      const [halves, tip, spoken] = await drawn(run, state, `[(Object.assign(credit, { ${patch} }), renderHealth(), ${HALVES}), ${CELL}.title, ${CELL}.getAttribute('aria-label')]`);
+      assert.deepEqual(halves, [['2', '50%', false], [word, '0%', true]], why);
+      assert.ok(tip.includes(line) && spoken.includes(line), why);
+    }
+    assert.deepEqual(await drawn(run, state, `(credit.key = { saved: false }, renderHealth(), ${HALVES})`, false), [['2', '50%', false]], 'no key');
   }
 });
 

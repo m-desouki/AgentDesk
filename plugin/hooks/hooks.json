@@ -13,11 +13,13 @@
       { "matcher": "Agent|Task", "hooks": [{ "type": "command", "command": "exec node \"${CLAUDE_PLUGIN_ROOT}/hooks/record-agent.js\"; exit 0", "timeout": 10, "onFailure": "continue" }] },
       { "matcher": "Bash", "hooks": [{ "type": "command", "command": "exec sh -c '[ ! -r \"$0\" ] || . \"$0\"' \"${CLAUDE_PLUGIN_ROOT}/hooks/on-bash.sh\" kill; exit 0", "timeout": 10 }] },
       { "matcher": "Bash", "hooks": [{ "type": "command", "command": "exec sh -c '[ ! -r \"$0\" ] || . \"$0\"' \"${CLAUDE_PLUGIN_ROOT}/hooks/on-bash.sh\" checkout; exit 0", "timeout": 10 }] },
+      { "matcher": "Bash", "hooks": [{ "type": "command", "command": "exec sh -c '[ ! -r \"$0\" ] || . \"$0\"' \"${CLAUDE_PLUGIN_ROOT}/hooks/on-bash.sh\" branch; exit 0", "timeout": 10 }] },
+      { "matcher": "Bash", "hooks": [{ "type": "command", "command": "exec sh -c '[ ! -r \"$0\" ] || . \"$0\"' \"${CLAUDE_PLUGIN_ROOT}/hooks/on-bash.sh\" task; exit 0", "timeout": 10 }] },
       { "matcher": "Edit|Write|NotebookEdit", "hooks": [{ "type": "command", "command": "exec sh -c '[ ! -r \"$0\" ] || . \"$0\"' \"${CLAUDE_PLUGIN_ROOT}/hooks/on-edit.sh\"; exit 0", "timeout": 10 }] }
     ],
     "PostToolUse": [
       { "hooks": [{ "type": "command", "command": "exec sh -c '[ ! -r \"$0\" ] || . \"$0\"' \"${CLAUDE_PLUGIN_ROOT}/hooks/on-agent-tool.sh\" end; exit 0", "timeout": 10 }] },
-      { "matcher": "AskUserQuestion|mcp__.*__wrap_up", "hooks": [{ "type": "command", "command": "exec node \"${CLAUDE_PLUGIN_ROOT}/hooks/session-guard.js\"; exit 0", "timeout": 10 }] },
+      { "matcher": "AskUserQuestion|mcp__.*__wrap_up|mcp__.*__monitor_(decision_create|user_action_open)", "hooks": [{ "type": "command", "command": "exec node \"${CLAUDE_PLUGIN_ROOT}/hooks/session-guard.js\"; exit 0", "timeout": 10 }] },
       { "matcher": "Agent|Task|SendMessage|TaskStop|SubagentHandback", "hooks": [{ "type": "command", "command": "exec node \"${CLAUDE_PLUGIN_ROOT}/hooks/record-agent.js\"; exit 0", "timeout": 10 }] },
       { "matcher": "Bash", "hooks": [{ "type": "command", "command": "exec sh -c '[ ! -r \"$0\" ] || . \"$0\"' \"${CLAUDE_PLUGIN_ROOT}/hooks/on-bash.sh\" background; exit 0", "timeout": 10 }] },
       { "matcher": "Edit|Write|NotebookEdit", "hooks": [{ "type": "command", "command": "exec sh -c '[ ! -r \"$0\" ] || . \"$0\"' \"${CLAUDE_PLUGIN_ROOT}/hooks/on-edit.sh\"; exit 0", "timeout": 10 }] },

@@ -4,6 +4,9 @@ All notable changes. Versions follow [semantic versioning](https://semver.org): 
 
 ## Unreleased
 
+- **An optional cap on open tasks.** With `taskCap.open` set, `agentdesk task new "title" -d "…"` creates a backlog task only while fewer tasks than that are open, and a hook refuses a direct `backlog task create` from the coordinator session and from agents. There is no cap by default. `taskCap.running` is stored, not enforced. `agentdesk status` and the page show the last commit that passed the full gate and the number of open tasks.
+- The coordinator skill now says that a task is one deliverable, with build, review, fixes, gate and merge as steps in it, instead of separate tasks for each. Small findings outside the work go into one leftovers task per area.
+- **Up to 10 agents at once.** The number on the page now goes from 2 to 10 (it stopped at 8). The default and the usual number of Opus and Fable agents do not change. An older version that reads a saved 9 or 10 reads 8 and keeps the rest, a pause too.
 - **No file can allow a push, anything public, a permanent deletion or spending any more.** Up to 1.8.0 the coordinator skill, `/agentdesk:start` and the session-start note let the project's `CLAUDE.md` allow them without your typed words. An agent or a run on your Console credit can edit `CLAUDE.md`, so they now always wait for your typed words in the chat. `CLAUDE.md` can still add to what needs them.
 - The list of what needs your typed words is the same everywhere (a push, anything public, a permanent deletion, spending and anything else that cannot be undone): the role lines, the session-start note, `/agentdesk:start` and the skill.
 - **The coordinator looks at every result before you get it.** When an agent's result comes back, the plugin reminds the coordinator session to open what it names and give its own view beside the agent's. The role lines no longer contradict each other: a full review goes to an agent, the look at a result is the coordinator's. `"coordinatorReminders": false` turns the reminder off.
@@ -11,6 +14,7 @@ All notable changes. Versions follow [semantic versioning](https://semver.org): 
 - A launch by the coordinator session with no TASK id or no model gets one line saying so; nothing is refused.
 - New rules in the skill: a gate waits while the load is high or an agent runs a full test suite, a gate that failed on a time limit under load is rerun once before it counts, and before saying two tasks can run together the coordinator compares the files their branches change (`git diff --name-only`). `/agentdesk:start` now points to the skill instead of repeating its rules in other words.
 - The idle-task reminder no longer offers to set a task back to To Do; only the owner does that.
+- **If you installed the git guard, run `agentdesk guard install` again in the project's main folder.** A hook from an earlier version keeps running its old script. The guard now reads its ledger from `.git/agentdesk/gate-ledger.jsonl`, which `agentdesk merge` writes beside the one in the state folder: git replaces an ignored file with the copy a commit holds, so a merged commit could bring a ledger whose pass line let a second merge through. A commit gated before the update has no line there; merge it again with `agentdesk merge`. `agentdesk start` and `agentdesk merge` now warn when the hook is ours but from another version; they never refuse because of it.
 
 ## 1.8.0 (2026-12-25)
 

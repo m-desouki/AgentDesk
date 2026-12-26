@@ -9,6 +9,7 @@ const crypto = require('crypto');
 const { pruneDetails, finishedCards, openCards, restoreDetails } = require('./lib/retention');
 const { wireState, acceptsGzip, createGzipCache } = require('./lib/state-wire');
 const { roleLineOf } = require('./lib/role-line');
+const { phase0Of } = require('./lib/phase0-status');
 const vm = require('vm');
 const os = require('os');
 const { StringDecoder } = require('string_decoder');
@@ -21,9 +22,9 @@ const { movesTask, stageRuns, stageFromRuns, saidWaitOf } = require('./lib/task-
 const { tasksOf, alsoTasksOf, namesTask, liveView } = require('./lib/agent-tasks');
 const { addRequest, closeRequest, endWrite, archiveClosedRequests } = require('./lib/requests');
 const { isStaleRequest } = require('./lib/open-requests');
-const { settledByOwner, suggestionSettled, askedByDecision, ownerWaiting } = require('./lib/owner-wait');
+const { settledByOwner, suggestionSettled, askedByDecision, isWithCoordinator, ownerWaiting } = require('./lib/owner-wait');
 const { spentCheck, deferredIds, closeHandledSteps } = require('./lib/card-visibility');
-const { latestNotes, markAnswerRead, readStamps } = require('./lib/note-answers');
+const { latestNotes, isOfThisDecision, markAnswerRead, readStamps } = require('./lib/note-answers');
 const { plainCommand } = require('./lib/plain-command');
 const { isSettingType, changeOf, readWorkSettings, changeWorkSettings, countAgents } = require('./lib/work-settings');
 const { isCreditChange } = require('./lib/credit-changes');
@@ -1046,7 +1047,7 @@ const reportedProgress = (a) => ({
   ...(typeof a.step === 'string' && a.step.trim() ? { step: a.step.trim().slice(0, 80) } : {}),
 });
 // A run on the owner's Console credit (lib/credit-claims.js): which of the task's runs is on (build, review, fix) and since when.
-const creditStep = (a) => (a.credit === true ? { credit: true, stepKind: a.stepKind || 'build', stepAt: a.stepAt || a.startedAt || '', ...(a.hasWaited === true ? { hasWaited: true } : {}) } : {});
+const creditStep = (a) => (a.credit === true ? { credit: true, stepKind: a.stepKind || 'build', stepAt: a.stepAt || a.startedAt || '', ...(a.hasWaited === true ? { hasWaited: true } : {}), ...(typeof a.notStarted === 'string' ? { notStarted: a.notStarted } : {}) } : {});
 // A finished side-work agent stays on its card for 3 minutes: the report step for the first minute, then handed over.
 const LOOSE_KEEP_MS = 3 * 60 * 1000;
 const LOOSE_REPORT_MS = 60 * 1000;
@@ -1070,7 +1071,9 @@ const byUrgency = (a, b) => ROW_RANK[a.state] - ROW_RANK[b.state] || b.step - a.
 const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees = [], mergedOpen = new Map() }) => {
   const now = Date.now();
   const liveGates = new Set((machineCache && machineCache.gateIds) || []);
-  const gateRunning = (c) => !!c && c.result === 'running' && (liveGates.has(c.task) || now - Date.parse(c.startedAt || 0) < 20000);
+  const gateRunning = (c) => !!c && c.result === 'running' && (liveGates.has(c.task) || now - Date.parse(c.startedAt || c.queuedAt || 0) < 20000);
+  // a gate waiting for the machine lock (phase 'queued', no startedAt yet) is no run: its row waits, with the wait's clock
+  const gateQueued = (c) => gateRunning(c) && c.phase === 'queued';
   const fresh = (a) => a.status === 'working' && !isPresumedGone(a, now);
   const list = Object.values(agents).filter((a) => a && typeof a === 'object' && typeof a.id === 'string');
   const byTask = new Map();
@@ -1137,7 +1140,9 @@ const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees 
     const lastAt = last ? Date.parse(last.updatedAt || 0) || 0 : 0;
     const checkAt = check ? Date.parse(check.finishedAt || 0) || 0 : 0;
     let step = 0, state = 'wait', agent = null, since = '', lane = '', gate = '', staleGate = null;
-    if (gateRunning(check)) { step = 2; state = 'run'; since = check.startedAt; lane = check.lane || 'fast'; gate = id; }
+    let queued = false;
+    if (gateQueued(check)) { step = 2; state = 'wait'; since = check.queuedAt || ''; lane = check.lane || 'fast'; gate = id; queued = true; }
+    else if (gateRunning(check)) { step = 2; state = 'run'; since = check.startedAt; lane = check.lane || 'fast'; gate = id; }
     // The merge chain wins: once the task's branch is in main, an executor still working on it (finishing its report,
     // or waiting on its own background job) must not pull the row back to "building 18%, late" beside the MAIN gate. It is only
     // attached to the row (below) so the row still names who works.
@@ -1150,6 +1155,7 @@ const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees 
     } else if (merge) {
       const covers = !!(main && main.commit) && await isAncestor(merge.sha, main.commit);
       if (dep) { step = 5; state = 'run'; agent = dep; since = dep.startedAt; }
+      else if (covers && gateQueued(main)) { step = 4; state = 'wait'; since = main.queuedAt || ''; lane = main.lane || 'full'; gate = 'MAIN'; queued = true; }
       else if (covers && gateRunning(main)) { step = 4; state = 'run'; since = main.startedAt; lane = main.lane || 'full'; gate = 'MAIN'; }
       else if (covers && main.result === 'passed') { step = 5; state = 'wait'; since = main.finishedAt || ''; }
       else if (covers && main.result === 'failed' && !mainStale) { step = 4; state = 'fail'; since = main.finishedAt || ''; gate = 'MAIN'; }
@@ -1178,7 +1184,7 @@ const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees 
     // it reports no progress, and a gate or a deploy already shows through its own record. With several, one that still reports
     // beats a silent one, then the latest started.
     let aside = false;
-    if (t.status !== 'Done' && state === 'wait' && !merge && !agent && step < 3) {
+    if (t.status !== 'Done' && state === 'wait' && !queued && !merge && !agent && step < 3) {
       const helpers = live.filter((a) => ['planner', 'researcher'].includes(a.role) && !a.sideOf && !isJob(a))
         .sort((a, b) => Number(!!stallOf(a)) - Number(!!stallOf(b)) || String(b.startedAt).localeCompare(String(a.startedAt)));
       if (helpers.length) { aside = true; state = 'run'; agent = helpers[0]; since = agent.startedAt || ''; }
@@ -1202,6 +1208,7 @@ const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees 
     rows.push({
       id, title: String(t.title || ''), status: t.status || '', step, state, lane, gate, local,
       ...(aside ? { aside } : {}),
+      ...(queued && state === 'wait' ? { queued: true } : {}),
       agent: agentView(agent, id), ...(also.length ? { also } : {}), lastNote: newestRow ? newestRow.note || '' : '', since: since || '',
       startedAt: starts.length ? new Date(Math.min(...starts)).toISOString() : '',
       lastActivity: lastActivity ? new Date(lastActivity).toISOString() : '',
@@ -1308,8 +1315,9 @@ const runStateArchive = () => {
   if (process.env.MONITOR_STATE_DIR || process.env.MONITOR_REPLAY) return;
   const step = (name, work) => { try { const n = work(); if (n) console.log(`archive: ${name} ${n}`); } catch (e) { console.error(`archive ${name} failed`, e && e.message); } };
   step('handed-over steps closed', () => closeHandledSteps(STATE_DIR)); // before their clicks leave the file
+  const isOpenDecision = (id) => { const facts = decisionFacts(BACKLOG_DIR, id); return Boolean(facts) && !isClosedStatus(facts.status); };
   step('closed requests', () => {
-    const { archived } = archiveClosedRequests(REQUESTS_FILE, config.archiveDir);
+    const { archived } = archiveClosedRequests(REQUESTS_FILE, config.archiveDir, Date.now(), { isOpenDecision });
     // the ids of the archived lines leave the issued ledger too (a click is added to it and to the file in one synchronous step)
     // the ids are pruned only from a file that could be read: an empty answer from a failed open would forget every open click
     let readable = true; try { fs.accessSync(REQUESTS_FILE, fs.constants.R_OK); } catch { readable = false; }
@@ -1622,6 +1630,13 @@ const collectState = async () => {
   const cardRequests = readRequests().filter((r) => r.type !== NOTE_TYPE && !isSettingType(r.type) && !isCreditChange(r.type) && !isSpentNow(r));
   for (const r of cardRequests) if (!newestRequest.has(r.target)) newestRequest.set(r.target, r);
   const staleAfterMs = config.requests.staleAfterHours * 3600 * 1000;
+  // decisions that wait on the coordinator after the owner's note (lib/owner-wait.js)
+  const newestNote = new Map();
+  for (const r of readRequests()) if (r.type === NOTE_TYPE && !newestNote.has(r.target)) newestNote.set(r.target, r);
+  for (const d of decisions) {
+    const note = newestNote.get(d.id);
+    if (note && isOfThisDecision(note, d) && isWithCoordinator({ decision: d, note, clickedAt: newestRequest.get(d.id)?.createdAt, fp: cardFingerprint('decision', d), staleAfterMs })) d.withCoordinator = true;
+  }
   const archivedTaskIds = new Set(archivedTasks.map((t) => String(t.id).toUpperCase()));
   // a card about a task that is Done or archived is flagged (a hint for the coordinator); it still shows and counts, Done comes before merge, deploy and the live check
   const taskFinished = (a) => !!a.task && (tasks.get(a.task)?.status === 'Done' || (!tasks.has(a.task) && archivedTaskIds.has(a.task)));
@@ -1689,6 +1704,7 @@ const collectState = async () => {
     notifications: config.notifications,
     work: { ...workSettings(), running: countAgents(workers) },
     roleLine: roleLineOf({ ...config, roleLine: roleLineSwitch(), stateDir: STATE_DIR }),
+    phase0: phase0Of({ ...config, stateDir: STATE_DIR }, await readMarkdownDir(path.join(BACKLOG_DIR, 'tasks'))),
     workers,
     timing: readTiming(agents),
     pipeline,
@@ -1798,7 +1814,7 @@ const kick = () => { clearTimeout(watchTimer); watchTimer = setTimeout(() => { r
 // fs.watch wrapper (lib/watch-tree.js for the recursive ones: Linux needs a watch per folder), one live watcher per key,
 // closed and re-armed on error (never leaks handles); ensureWatchers() re-arms missing ones (e.g. a dir created later).
 const gitDir = () => gitFolderOf(PROJECT, mainCheckoutOf); // asked each time: `git init` may come after the start
-const STATE_RE = /(^|[\\/])(agents|checks|deploy|details|user-actions|usage|owner-seen|task-waits|role-line)\.json$|(requests|feed)\.jsonl$/;
+const STATE_RE = /(^|[\\/])(agents|checks|deploy|details|user-actions|usage|owner-seen|task-waits|role-line)\.json$|(requests|feed|gate-ledger)\.jsonl$/;
 const BACKLOG_RE = /\.md$/;
 const GIT_ROOT_RE = /^(HEAD|packed-refs)$/;
 const GIT_WT_RE = /(^|[\\/])HEAD$/;
@@ -2381,6 +2397,7 @@ const runAction = async (action, clientId) => {
     ...(action.comment !== undefined ? { comment: cleanComment(action.comment).comment } : {}),
     ...(clientId ? { clientId } : {}),
     ...(action.type === 'decide' || action.type === NOTE_TYPE ? { decisionDate: decisionFacts(BACKLOG_DIR, action.target)?.date || '' } : {}), // which decision had this id (lib/decisions.js)
+    ...(action.type === NOTE_TYPE ? { cardFp: action.fp } : {}), // what the card said when the note was sent (lib/owner-wait.js)
     createdAt: new Date().toISOString(),
     status: SELF_APPLIED_TYPES.has(action.type) || isSettingType(action.type) ? 'done' : 'pending',
     ...(IDEA_DEFER_TYPES.has(action.type) ? { writing: true } : {}), // the watcher passes over it until the draft is written
@@ -2644,6 +2661,10 @@ const serve = () => http.createServer((req, res) => {
 }).listen(PORT, '127.0.0.1', () => {
   console.log(`monitor for ${named(config.name, 80)} on http://127.0.0.1:${PORT} (state: ${shownPath(STATE_DIR)})`);
   credit.begin();
+  // the machine lock's file (lib/machine-lock.js), made here, outside any command sandbox: a gate in a sandbox can take the lock on a
+  // file that exists, but cannot create it. Only made, never locked: a probe would take the lock for a moment and make a gate's poll miss.
+  // Only in an AgentDesk folder that is there already: the start writes no ~/.agentdesk of its own.
+  require('./lib/machine-lock').ensureFile();
   refreshMachine().then(() => rebuild()).then(scheduleSafety).then(sweepCopies).then(sweepWorktrees);
   setInterval(refreshMachine, MACHINE_REFRESH_MS).unref?.();
   ensureWatchers();

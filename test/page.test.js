@@ -49,8 +49,8 @@ test('the page wires the rule in: the hand badge counts only the waiting part, a
   // every list the badge is built from goes through splitWaiting
   for (const name of ['toTriage', 'openDecisions', 'userActions']) assert.match(script, new RegExp(`waiting: ${name}, inProgress: \\w+ \\} = splitWaiting\\([^\\n]*, requestsByTarget, freshness\\);`), name);
   assert.match(script, /const freshness = \{ now: Date\.now\(\), staleAfterMs: staleRequestHours \* 3600 \* 1000 \};/);
-  assert.match(script, /renderLayout\(s, \{ decisions: toTriage\.length \+ openDecisions\.length \+ questions\.length, steps: steps\.length \}\)/);
-  assert.match(script, /const inbox = \[\.\.\.answeredRows, \.\.\.toTriage\.map\(triageRow\), \.\.\.openDecisions\.filter\(\(d\) => !isAnswered\(d\)\)\.map\(decisionRow\), \.\.\.questions\.map\(userRow\)\];/);
+  assert.match(script, /renderLayout\(s, \{ decisions: toTriage\.length \+ askingDecisions\.length \+ questions\.length, steps: steps\.length \}\)/);
+  assert.match(script, /const inbox = \[\.\.\.answeredRows, \.\.\.toTriage\.map\(triageRow\), \.\.\.askingDecisions\.filter\(\(d\) => !isAnswered\(d\)\)\.map\(decisionRow\), \.\.\.questions\.map\(userRow\), \.\.\.openDecisions\.filter\(\(d\) => d\.withCoordinator && !isAnswered\(d\)\)\.map\(decisionRow\)\];/);
   assert.match(script, /!settledNow\(t, requestsByTarget\.get\(t\.id\), todoFreshness\)/, 'a ready task he started or cancelled leaves the ready list');
   assert.match(html, /<div id="working"><\/div>/);
   assert.match(script, /id="wait-working"[^\n]*tx\('working\.title'/);
@@ -508,7 +508,7 @@ test('alerts: failed steps and gates, a failed side job, high load, a clock past
 
   const script = scriptOf(html);
   // the strip is fed from the state and the gates the page already holds, and a waiting card is only the hand icon's count
-  assert.match(script, /alertsNow = computeAlerts\(\{ rows, loose, gatesRecent: gates\?\.recent \|\| \[\], machine: s\.machine \|\| \{\}, timing: s\.timing, lanes: gates\?\.lanes, now, lost: document\.body\.classList\.contains\('lost'\), mainHead: s\.deploy\?\.mainHead \|\| '', stateWarnings: s\.stateWarnings \|\| \[\], problems: problemsNow\(\), creditStop: creditStopNow\(\) \}\);/);
+  assert.match(script, /alertsNow = computeAlerts\(\{ rows, loose, gatesRecent: gates\?\.recent \|\| \[\], machine: s\.machine \|\| \{\}, timing: s\.timing, lanes: gates\?\.lanes, now, lost: document\.body\.classList\.contains\('lost'\), mainHead: s\.deploy\?\.mainHead \|\| '', stateWarnings: s\.stateWarnings \|\| \[\], problems: problemsNow\(\), creditStop: creditStopNow\(\), keyAccepted: keyAcceptedNow\(\), hidden: alertsHidden \}\);/);
   assert.equal(/waitingNow/.test(between('/* ops-logic:begin */', '/* ops-logic:end */')), false);
   assert.match(script, /stripNow\.map\(alertLineHtml\)\.join\(''\)\)\);\n  tickClocks\(\);/, 'with no alert the strip shows nothing under the cells: the verdict pill says it');
   assert.match(html, /<section class="panel waitzone dock" id="inbox-sec" role="dialog"/);
@@ -654,7 +654,7 @@ test('the note field: a one-line textarea and a send button under every open dec
   const fresh = notes.answerBlock('decision-7');
   assert.ok(!fresh.includes('<img') && !fresh.includes('<b>'), fresh);
   assert.match(fresh, /^<div class="qa new">.*<span class="pill">جديد<\/span>.*<div class="qa-t cut" dir="auto">[^<>]*<\/div>.*data-read-answer="0123456789abcdef" data-target="decision-7">قرأته</);
-  assert.match(notes.answerBlock('decision-7', true), /<div class="qa-t" dir="auto">[^<>]*<\/div><div class="qa-f"><button type="button" class="act" data-read/, 'the details show all of it');
+  assert.match(notes.answerBlock('decision-7', true), /<div class="qa-t" dir="auto">[^<>]*<\/div><div class="qa-f"><button type="button" class="act" data-close-list data-read/, 'the details show all of it');
   notes.readNow.set('decision-7', '0123456789abcdef');
   assert.doesNotMatch(notes.answerBlock('decision-7'), /qa new|pill|data-read-answer/);
   notes.setNotes(new Map([['decision-7', { ...answered, stamp: 'fedcba9876543210' }]]));
@@ -831,7 +831,7 @@ test('alerts that arrive while the browser still holds the audio are kept as one
 test('a drawing error in one zone does not take the hand count and the alerts down, and a failed refresh is never silent', () => {
   const script = scriptOf(html);
   assert.match(script, /for \(const \[zone, draw\] of \[\['machine', \(\) => renderMachine\(s\.machine\)\], \['feed', \(\) => renderFeed\(s\.feed \|\| \[\]\)\], \['now', \(\) => renderNow\(s\)\]\]\) \{\n    try \{ draw\(\); \} catch \(error\) \{ console\.error\(/);
-  assert.ok(script.indexOf("['now', () => renderNow(s)]") < script.indexOf('renderLayout(s, { decisions: toTriage.length + openDecisions.length + questions.length, steps: steps.length })'));
+  assert.ok(script.indexOf("['now', () => renderNow(s)]") < script.indexOf('renderLayout(s, { decisions: toTriage.length + askingDecisions.length + questions.length, steps: steps.length })'));
   assert.match(script, /\} catch \(error\) \{\n      failures\+\+;\n      console\.warn\('monitor: refresh failed', error\);/);
 });
 
@@ -869,10 +869,13 @@ test('high load is said once: its cell turns amber or red, and the strip under t
   assert.equal(opsLogic.verdictOf(alerts.filter((alert) => alert.kind === 'load')), 'warn', 'the verdict in the header still counts it');
   const script = scriptOf(html);
   assert.match(script, /const stripNow = stripAlerts\(alertsNow\);\n  keepingFocus\(\$\('alerts'\), \(\) => setHtml\('alerts', stripNow\.map\(alertLineHtml\)\.join\(''\)\)\);/);
-  assert.match(script, /loadCls === 'bad' \? 'bad' : loadCls \? 'hot' : ''\);/);
-  assert.match(html, /\.hc\.hot \{ background: var\(--amber-bg\); \}/);
-  // the gate cell shows its state icon only; the gate ids are in its tooltip, and its clock is in the gates table
-  assert.match(script, /const gateVal = gateState === 'run' \? `<span class="ox-st wait">\$\{ico\('play'\)\}<\/span>`/);
+  assert.match(script, /loadCls === 'bad' \? 'bad' : loadCls \? 'hot' : '', '', /);
+  assert.match(html, /\.hc\.hot \{ box-shadow: [^}]*var\(--amber\)/, 'a frame, no fill');
+  assert.match(html, /\.hc\.bad \{ box-shadow: [^}]*var\(--red\)/);
+  assert.doesNotMatch(html, /\.hc\.(hot|bad) \{[^}]*background/);
+  assert.match(script, /loadCls === 'bad' \? OPS\.veryHigh : OPS\.high/, 'and the word beside the number');
+  // the gate card names the gate with its percentage, and its state in the label; every running id is in its tooltip
+  assert.match(script, /const gateWord = \{ run: OPS\.gateRun, ok: OPS\.gateOk, fail: OPS\.gateFail, halt: OPS\.gateHalt \}\[gateState\];/);
   assert.match(script, /tx\('gate\.tipOn', \{ ids: running\.map\(\(g\) => g\.id\)/);
   assert.match(html, /\.hc \.v \.gid \{ display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; direction: ltr; \}/);
 });
@@ -971,8 +974,8 @@ test('the agents cell: the number of working agents, a dash for none, and every 
   const script = scriptOf(html);
   assert.match(script, /const thinkingAgents = workingAgents\(s\.workers\)\.length;/, 'the "where" pill counts the same agents as the cell');
   const cell = script.slice(script.indexOf('const working = workingAgents('), script.indexOf('const running = gates?.running'));
-  assert.match(cell, /working\.length \? `\$\{num\(working\.length\)\}\$\{limitText \? `<span class=\"of\">\/ \$\{num\(agentLimit\(work\)\)\}<\/span>` : ''\}` : DASH/, 'a number in the style of the other cells, with the limit after it; a dash for zero');
-  assert.match(cell, /\.\.\.named, limitText, \.\.\.\(onCredit\?\.lines \|\| \[\]\), tx\('ops\.agentsTip'\)\]\.filter\(Boolean\)\.join\('\\n'\)/, 'the tooltip has one line per agent, the limit, and the credit when it is on');
+  assert.match(cell, /const plan = working\.length \? `<span class=\"pair\">\$\{agentHalf\('', 'bot', working\.length, most\)\}<\/span>` : DASH;/, 'the number out of the limit over its bar; a dash for zero');
+  assert.match(cell, /\.\.\.named, limitText, \.\.\.\(onCredit\?\.lines \|\| \[\]\), keyOff, tx\('ops\.agentsTip'\)\]\.filter\(Boolean\)\.join\('\\n'\)/, 'the tooltip has one line per agent, the limit, and the credit when it is on');
   assert.match(cell, /\$\{agentsCount\}: \$\{named\.join\(tx\('list\.sep'\)\)\}/, 'the screen-reader label names them too');
   assert.doesNotMatch(html, /\.adots|\.gdot/, 'no row of marks that could be cut');
   assert.ok(html.includes('.mlegend .mdot { -webkit-mask: none; mask: none; width: 10px; height: 3px; border-radius: 2px; }'), 'the legend key is a small dash');
@@ -999,13 +1002,12 @@ test('the health strip is patched cell by cell, so an unchanged cell is never re
   assert.match(script, /box\.children\[i\]\.replaceWith\(/);
 });
 
-test('the five cells on a narrow page are three and two', () => {
-  const narrow = html.slice(html.indexOf('@media (max-width: 440px) { .hcells'), html.indexOf('.hc.hot {'));
-  assert.match(narrow, /\.hcells \{ grid-auto-flow: row; grid-template-columns: repeat\(3, /);
-  const five = '.hcells:has(.hc:nth-child(5)):not(:has(.fig-key))';
-  assert.ok(narrow.includes(`${five} { grid-template-columns: repeat(6, `));
-  assert.ok(narrow.includes(`${five} .hc { grid-column: span 2; }`), 'three of two columns fill the first row');
-  assert.ok(narrow.includes(`${five} .hc:nth-child(n+4) { grid-column: span 3; }`), 'two of three columns fill the second');
+test('the five cards: one row on a wide page, three and two below it, two by two with the usage card whole on a phone', () => {
+  assert.ok(html.includes('.hcells { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); grid-auto-rows: 1fr; gap: 8px; }'));
+  assert.ok(html.includes('@media (max-width: 1199px) { .hcells { grid-template-columns: repeat(6, minmax(0, 1fr)); } .hc { grid-column: span 2; } .hc:nth-child(n+4) { grid-column: span 3; } }'));
+  const phone = html.slice(html.indexOf('@media (max-width: 599px) {\n    .hcells'), html.indexOf('.hc.hot {'));
+  assert.match(phone, /\.hcells \{ grid-template-columns: repeat\(2, /);
+  assert.ok(phone.includes('.hc:nth-child(5) { grid-column: span 2; }'));
 });
 
 test('the path of a gate log is whole and reads left to right in both languages', () => {
@@ -1150,7 +1152,7 @@ const clockHarness = ({ loose, domOrder, renderNowKeepsDom }) => {
   const ctx = {
     Date, Number, document: { body: { classList: { contains: () => false } }, querySelectorAll: (sel) => (sel === '#now [data-loose-phase]' ? rows : []) },
     fmtClock: String, paintProgress() {}, bulletFill: () => ({ fill: 0, over: false, beyond: 0 }),
-    lastState: { pipeline: { loose, rows: [] } }, loosePhase: (a) => a.phase, gates: null, alertsNow: [], computeAlerts: () => [], creditStopNow: () => '', renderHealth() {},
+    lastState: { pipeline: { loose, rows: [] } }, loosePhase: (a) => a.phase, gates: null, alertsNow: [], computeAlerts: () => [], creditStopNow: () => '', keyAcceptedNow: () => false, alertsHidden: [], renderHealth() {},
     problemsNow: () => [],
     renderNow: () => { calls++; depth++; maxDepth = Math.max(maxDepth, depth); if (!renderNowKeepsDom) rows.length = 0; ctx.tickClocks(); depth--; }, // the real renderNow ends with tickClocks()
   };

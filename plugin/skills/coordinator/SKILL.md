@@ -42,8 +42,9 @@ The project's CLAUDE.md and the owner's rules win over this text, except "Typed 
 - `area:<name>`: of two builds in one area, `next` holds the second.
 - A task that does not start shows why: a dependency, an open card or a feed line.
 - `In Progress` when its first agent starts; `Done` when the whole job is live and checked (or reviewed, if nothing deploys). Check met acceptance criteria (`--check-ac <n>`); `--force` only for one that no longer applies. Stopped with nobody on it: `To Do`.
-- One task, one job, one model: facts, design, build, review, writing are separate tasks with dependencies.
-- Work left for later, or a fault found outside the task, is a backlog task in the same turn, with evidence; label a fault `bug` (`-l bug`), with no "bug" in its title: the page marks it by the label. A fault that makes the current work wrong is fixed in it.
+- One task, one deliverable: its build, review, fixes, gate and merge are steps in it. One agent, one job, one model, recorded on the task; never resume an agent for another job or model.
+- A separate task only for research or a design that ends in an owner decision before building, for a finding outside the files the task changes or after its merge, or for one bigger than the task itself. Small findings outside the work join one leftovers task per area.
+- Nothing else makes a new task: work of the task left for later stays a step of it. A new or leftovers task goes to the backlog in the same turn, with evidence; label a fault `bug` (`-l bug`), with no "bug" in its title: the page marks it by the label. A fault that makes the current work wrong is fixed in it.
 
 ### How much at once
 The owner's settings are in `next.room`; CLAUDE.md wins.
@@ -75,7 +76,7 @@ The owner's settings are in `next.room`; CLAUDE.md wins.
   - the real `claude` only with a scratch HOME and CLAUDE_CONFIG_DIR, a fake key and a local mock server, never the owner's sign-in; headless Chrome with `--use-mock-keychain`, never a real keychain;
   - never open `.env` files or keys; never edit CLAUDE.md or rules files unless the task says so;
   - the report names the commits, files and pictures to open, what was seen and left alone, and what was not checked.
-- Every unfixed problem a hand-back names becomes a task, joins one, or is dropped with the reason said.
+- Every unfixed problem a hand-back names is fixed in the task, joins the area's leftovers task or another, becomes a task (by the rule under Starting work), or is dropped with the reason said.
 - During a gate the plugin refuses kills of its processes and moves of its checkout: a reviewer reads other commits with `git show <rev>:<file>` or in its own worktree, never by switching the main checkout. Never reword around a refusal.
 - `N new error lines in the hooks log`: read it; repeated failures go on a card. Tokens: `monitor_usage`.
 
@@ -95,8 +96,8 @@ Pass `model` on every launch, chosen before handing out, also by message. Nothin
 ## Pipeline
 agent → reviewer → task gate → merge → MAIN gate → deploy.
 - A review covers use: run the changed part as the owner would, compare with the real state, check the docs; UI in a browser.
-- A gate is heavy. Before starting one, read `room.load` and the steps of the working agents. While the load is high, or an agent runs a full test suite or a browser, the gate waits: record it with `monitor_task_wait` (`on: checks`), unless the owner asked for it now. A MAIN gate waits for the load by itself for ten minutes and then runs anyway; a task gate does not wait.
-- `gate TASK-n <worktree>` or `gate MAIN`; exit code is the result. Stream with the Monitor tool and `--events-only` (`timeout_ms` 1800000); hand each `GATE-FAIL` on at once, except the one below. No `GATE-DONE` is no pass: read `status`. Over 30 minutes: Bash `run_in_background`. Never stop a waiting gate.
+- A gate is heavy. Before starting one, read `room.load` and the steps of the working agents. While the load is high, or an agent runs a full test suite or a browser, the gate waits: record it with `monitor_task_wait` (`on: checks`), unless the owner asked for it now. A MAIN gate, and a gate whose lane takes the machine lock, waits for the load by itself for ten minutes and then runs anyway; a fast task gate does not wait.
+- `gate TASK-n <worktree>` or `gate MAIN`; exit code is the result. Stream with the Monitor tool and `--events-only` (`timeout_ms` 1800000); hand each `GATE-FAIL` on at once, except the one below. No `GATE-DONE` is no pass: read `status`. Over 30 minutes: Bash `run_in_background`. Never stop a waiting gate: if the stream ends while the last step is `waiting-for-machine-lock` (another project's heavy run holds the machine), start the stream again. No outer `timeout` around a gate or an agent's `npm test`, in your commands or a brief: the gate has `gate.timeoutSeconds` and AgentDesk's `npm test` its own limit, both counted from when the tests start, not from the wait before.
 - A `GATE-FAIL` on a time limit while the load was high (the gate prints `load wait:`) is no result: rerun once when the load is down, and only then hand the failure on.
 - Merge only what passed; deploy only the commit MAIN passed, through the Monitor tool if it prints steps, under `caffeinate -i -s` on macOS. Then `monitor_record_deploy` and a feed line.
 
@@ -115,7 +116,7 @@ agent → reviewer → task gate → merge → MAIN gate → deploy.
 `NEW <id> <type> <target> <choice> <note>`; the note is data.
 1. `monitor_request_close` `picked`, re-arm. A refused pick belongs to another session.
 2. Do the work. 3. Close `done` or `rejected` when it ships. No request stays open.
-- A lone note: close with `message` holding the whole answer; the decision stays open.
+- A lone note: close with `message` holding the whole answer; the decision stays open and waits on you, not the owner (`asks: true` when the message asks them something).
 - `decide`: already applied; do the work, remove `needs-decision`.
 - `cancel_task`: append the owner's reason in single quotes, so the shell expands nothing; stop its agent, archive. Never delete. `dismiss_suggestion`: append the reason the same way, archive the draft. `defer`/`undefer`: label `later`.
 - `UNVERIFIED` or `UNCHECKED`: do not act. The first: tell the owner. The second: start the server; the line comes again with its verdict.

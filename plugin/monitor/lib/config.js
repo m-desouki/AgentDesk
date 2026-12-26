@@ -17,7 +17,8 @@ const { inQuotes } = require('./plain-name');
 const { envValue } = require('./env-names');
 const { configNotes } = require('./config-keys');
 const { readHead, readPlainFile } = require('./project-file');
-const { realPath, realTarget, isSameFolder, otherBacklog } = require('./checkouts');
+const { realPath, isSameFolder, otherBacklog } = require('./checkouts');
+const { isInside, leadsOutside, confinedProblem, ROOT_ONLY_EXPLICIT } = require('./path-rules');
 const { BindingError, bindingUnknown, readBinding, sessionIdIn } = require('./session-binding');
 
 const CONFIG_RELATIVE_PATH = path.join('.claude', 'monitor.json');
@@ -150,6 +151,8 @@ const normalizeLanes = (lanes, file) => {
       // A command run in the checkout before the lane that prints {"browserFiles": [...]}; a non-empty list (or a plan that
       // cannot be read) makes the gate take the project's browser lock. Without it a non-full lane never takes that lock.
       planCommand: typeof lane.planCommand === 'string' ? lane.planCommand.trim() : '',
+      // Takes the machine lock (lib/machine-lock.js): one heavy run of any project at a time on this computer. Default: full yes, fast no.
+      machineLock: typeof lane.machineLock === 'boolean' ? lane.machineLock : name === 'full',
     };
   }
   return out;
@@ -161,10 +164,6 @@ const staleAfterHours = (raw, file) => {
   if (typeof value !== 'number' || !(value > 0)) throw new MonitorConfigError(`${file}: "requests.staleAfterHours" must be a number above 0`);
   return value;
 };
-
-const isInside = (root, target) => target === root || target.startsWith(`${root}${path.sep}`);
-
-const leadsOutside = (root, target) => !isInside(realTarget(root), realTarget(target));
 
 // The first link in a folder the monitor writes to that would carry a write away, or null: one that leads outside the project, or one in the
 // place of a state file that leads to another file of it (a cloned repository may bring run/server.pid -> .git/config). Looked at: the folder
@@ -313,6 +312,20 @@ const schedulerOf = (value, file) => {
   };
 };
 
+// How many tasks may be open (lib/task-new.js) and running at once. No "open" is no cap (null), the default. A wrong value stops: a
+// cap that falls back in silence is no cap.
+const taskCapOf = (value, file) => {
+  const cap = { open: null, running: 3 };
+  if (value === undefined) return cap;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new MonitorConfigError(`${file}: "taskCap" must be an object like { "open": 12, "running": 3 }`);
+  for (const key of Object.keys(cap)) {
+    if (value[key] === undefined) continue;
+    if (!Number.isInteger(value[key]) || value[key] < 1 || value[key] > 1000) throw new MonitorConfigError(`${file}: "taskCap.${key}" must be a whole number from 1 to 1000`);
+    cap[key] = value[key];
+  }
+  return cap;
+};
+
 // Without "backlogDir": `backlog`, or the other folder Backlog.md uses in the repo ('.backlog', one named in backlog.config.yml).
 // One that leads out of the project is not taken by itself.
 const defaultBacklog = (root, repo) => {
@@ -323,15 +336,14 @@ const defaultBacklog = (root, repo) => {
 
 const normalize = (raw, file, explicit) => {
   if (typeof raw.name !== 'string' || !raw.name.trim()) throw new MonitorConfigError(`${file}: "name" is required`);
-  if (raw.root !== undefined && !explicit) throw new MonitorConfigError(`${file}: "root" is only allowed in a file named by AGENTDESK_CONFIG; a project config's root is its own folder`);
+  if (raw.root !== undefined && !explicit) throw new MonitorConfigError(`${file}: ${ROOT_ONLY_EXPLICIT}`);
   const root = raw.root ? path.resolve(raw.root) : path.dirname(path.dirname(file));
   if (isTooWideRoot(root)) throw new MonitorConfigError(`${file}: the project root would be ${root}; a monitor project cannot be the home folder, a folder around it or the disk root (everything below would belong to it)`);
   // A project file may only point inside its own root: a cloned repo's config must not be able to make the hooks write, or the
   // server read, anywhere else. A file named by AGENTDESK_CONFIG is the user's own choice and is not limited.
   const confined = (field, target) => {
-    if (!explicit && !isInside(root, target)) throw new MonitorConfigError(`${file}: "${field}" points outside the project root (${target}); that is only allowed in a file named by AGENTDESK_CONFIG`);
-    // the written path can be inside while a symlink on the way (one a cloned repository brought along) leads out
-    if (!explicit && leadsOutside(root, target)) throw new MonitorConfigError(`${file}: "${field}" (${target}) leads outside the project root through a symlink; that is only allowed in a file named by AGENTDESK_CONFIG`);
+    const problem = explicit ? '' : confinedProblem(root, field, target);
+    if (problem) throw new MonitorConfigError(`${file}: ${problem}`);
     return target;
   };
   const confinedStore = (field, target) => {
@@ -433,6 +445,7 @@ const normalize = (raw, file, explicit) => {
     // million tokens ({ "model-id": { input, output, cacheWrite, cacheRead } }); see lib/prices.js for the built-in table
     pricing: pricingOf(raw.pricing, file),
     scheduler: schedulerOf(raw.scheduler, file),
+    taskCap: taskCapOf(raw.taskCap, file),
     pages: { map: typeof raw.pages?.map === 'string' && raw.pages.map ? confined('pages.map', path.resolve(root, raw.pages.map)) : '' },
   };
 };
