@@ -1397,7 +1397,7 @@ const readTasks = async (worktrees) => {
   }
   // a task that is still on the board is not listed here again; the two versions write dates differently, so times are compared, not text
   const archivedTasks = [...away].filter(([id]) => !tasks.has(id)).sort(([, a], [, b]) => stampOf(b) - stampOf(a))
-    .map(([id, row]) => ({ id, title: row.title || '', updated_date: row.updated_date || row.created_date || '' }));
+    .map(([id, row]) => ({ id, title: row.title || '', updated_date: row.updated_date || row.created_date || '', labels: row.labels || [] }));
   return { tasks, archivedTasks, ownStatus: new Map([...own].map(([id, row]) => [id, String(row.status || '')])) };
 };
 // The waits that still hold (lib/task-waits.js). A task that was put away counts as Done; a background job is no agent on its task.
