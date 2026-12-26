@@ -35,6 +35,7 @@ const COMMANDS = {
   'ready-stats': { script: 'ready-stats.js', help: 'is the list «Ready now» useful: three numbers from its log: ready-stats [--days 14] [--json]' },
   gate: { script: 'verify.js', help: 'run the gate: gate <TASK-n|MAIN> [checkout] [--no-stream|--events-only]; it prints GATE-STEP / GATE-FAIL / GATE-DONE lines, and --events-only prints only those (for the Monitor tool)' },
   merge: { script: 'lib/merge-guarded.js', help: 'merge a task\'s branch into the protected branch the main checkout is on, only if the full gate passes on the merge commit: merge TASK-n <branch>' },
+  guard: { script: 'lib/guard-install.js', help: 'put a git hook into the repository that refuses to move a protected branch to a commit without a passed gate: guard install' },
 };
 
 const [name, ...args] = process.argv.slice(2);
@@ -43,40 +44,6 @@ if (['--version', '-v', 'version'].includes(name)) {
   console.log(require('../.claude-plugin/plugin.json').version);
   process.exit(0);
 }
-// `guard install` puts git-hooks/reference-transaction into the repository's hooks folder. Not in COMMANDS, so `help` does not list it:
-// a listed command needs its row in the exit code tables of both references (test/exit-codes.test.js), and the Arabic one is still to come.
-const installGuard = () => {
-  const fs = require('fs');
-  const { loadConfig } = require('../monitor/lib/config');
-  const stop = (status, text) => { console.error(`agentdesk guard: ${text}`); process.exit(status); };
-  if (args.length !== 1 || args[0] !== 'install') stop(2, `usage: ${cliCommand('guard install')}`);
-  let config = null;
-  try { config = loadConfig(); } catch (e) { stop(2, e.message); }
-  try {
-    const git = (...words) => path.resolve(config.repo, require('child_process').execFileSync('git', ['-C', config.repo, 'rev-parse', ...words], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim());
-    const shared = git('--git-common-dir');
-    // The hook serves every worktree and names one config file, which must not go away with a worktree.
-    if (git('--git-dir') !== shared) stop(1, `${config.repo} is a git worktree; run this in the main folder. Nothing was changed`);
-    const hooks = git('--git-path', 'hooks');
-    const isIn = (folder) => { const way = path.relative(folder, hooks); return way !== '..' && !way.startsWith(`..${path.sep}`) && !path.isAbsolute(way); };
-    if (![shared, config.repo, fs.realpathSync(config.repo)].some(isIn)) stop(1, `the hooks folder ${hooks} (core.hooksPath) is outside this repository and may serve others. Nothing was changed`);
-    const target = path.join(hooks, 'reference-transaction');
-    const found = fs.lstatSync(target, { throwIfNoEntry: false });
-    const isOurs = found?.isFile() && fs.readFileSync(target, 'utf8').split('\n')[1] === '# agentdesk-git-guard';
-    if (found && !isOurs) stop(1, `${target} is a hook AgentDesk did not write. Nothing was changed`);
-    const source = fs.readFileSync(path.join(__dirname, '..', 'git-hooks', 'reference-transaction'), 'utf8');
-    const inQuotes = (text) => `'${text.replaceAll("'", "'\\''")}'`; // for sh
-    const fresh = `${target}.new-${process.pid}`; // written beside it and renamed: git never runs half a hook
-    fs.mkdirSync(hooks, { recursive: true });
-    fs.writeFileSync(fresh, source.replace(/^CONFIG_FILE=''$/m, () => `CONFIG_FILE=${inQuotes(config.file)}`).replace(/^NODE=''$/m, () => `NODE=${inQuotes(process.execPath)}`), { mode: 0o755 });
-    fs.chmodSync(fresh, 0o755);
-    fs.renameSync(fresh, target);
-    console.log(`${isOurs ? 'updated' : 'installed'}: ${target}`);
-  } catch (e) { stop(1, `not installed: ${e.message}`); }
-  process.exit(0);
-};
-if (name === 'guard') installGuard();
-
 const wantsHelp = !name || ['help', '--help', '-h'].includes(name);
 if (!command && !wantsHelp) {
   const near = require('../monitor/lib/nearest-word').nearestWord(name, Object.keys(COMMANDS));

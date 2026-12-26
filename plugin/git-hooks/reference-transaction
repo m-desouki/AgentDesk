@@ -1,11 +1,17 @@
 #!/bin/sh
 # agentdesk-git-guard
 # Refuses to move a protected branch to a commit that has no line with result "pass" in <state>/gate-ledger.jsonl.
-# `agentdesk guard install` copies this file into the hooks folder and fills in CONFIG_FILE. Line 2 marks it as ours.
+# `agentdesk guard install` copies this file into the hooks folder, fills in the empty values below and puts the rules it shares with
+# the plugin where the @ lines are. Line 2 marks it as ours.
 # Git asks at "prepared", the last moment a non-zero exit still stops the change; the other calls are only news.
 [ "$1" = prepared ] || exit 0
 CONFIG_FILE=''
+# 1 when the config file was named by AGENTDESK_CONFIG: only such a file may point outside its project
+EXPLICIT=''
 NODE=''
+PLACES='/opt/homebrew/bin/node /usr/local/bin/node'
+# Whether the ref was protected when the hook was installed; asked only when there is no node to read the config with.
+listed() { return 1; }
 # each line: <old> <new> <ref>. Only branches can be protected: without one, nothing else is needed, and a program that runs git
 # with a short PATH can still fetch, tag and stash. Read with the shell alone, so that no missing program leaves the list empty.
 branches=''
@@ -16,8 +22,22 @@ while read -r from to ref; do
   esac
 done
 [ -n "$branches" ] || exit 0
-# The node that installed the hook, and the one on the PATH once that one is gone.
-[ -x "$NODE" ] || NODE=$(command -v node) || { echo "agentdesk guard: refused: no node, so nothing can be checked; run guard install again, or delete $0 to take the guard away" >&2; exit 1; }
+# The node that installed the hook, then the one on the PATH, then the usual places.
+if ! [ -x "$NODE" ]; then
+  NODE=$(command -v node) || for place in $PLACES; do [ -x "$place" ] && { NODE=$place; break; }; done
+fi
+if ! [ -x "$NODE" ]; then
+  fix="install Node.js or put it on the PATH, then run agentdesk guard install again; to take the guard away, delete $0"
+  # A config changed since the install may protect more than the list does.
+  if ! [ -r "$CONFIG_FILE" ] || [ "$CONFIG_FILE" -nt "$0" ]; then
+    echo "agentdesk guard: refused: no node, and $CONFIG_FILE is gone or was changed after the install, so the protected branches are not known; $fix" >&2
+    exit 1
+  fi
+  printf %s "$branches" | while read -r from to ref; do
+    if listed "$ref"; then echo "agentdesk guard: refused: $ref is protected and no node was found to check it; $fix" >&2; exit 1; fi
+  done
+  exit
+fi
 # Given with -e: a file without an extension would be read as an ES module in a project whose package.json says "type": "module".
 # The script stands in single quotes, so it must not hold one.
 printf %s "$branches" | "$NODE" --input-type=commonjs -e '
@@ -30,10 +50,31 @@ const WAY_OUT = `to take the guard away, delete ${path.resolve(process.argv[2])}
 // Lower case: where file names ignore case, refs/heads/MAIN is the same file as refs/heads/main.
 const plain = (ref) => ref.toLowerCase();
 
-const protectedRefs = (raw) => {
-  const names = raw.protectedBranches === undefined ? ["main"] : raw.protectedBranches;
-  if (!Array.isArray(names) || names.some((name) => typeof name !== "string" || !name.trim())) throw new Error("\"protectedBranches\" in monitor.json must be a list of branch names");
-  return new Set(names.map((name) => plain(BRANCHES + name.trim())));
+// The rules of the plugin, as `guard install` found them.
+const branchRules = (() => {
+  const module = {};
+  // @branch-name
+  return module.exports;
+})();
+const pathRules = (() => {
+  const module = {};
+  // @path-rules
+  return module.exports;
+})();
+const protectedRefs = (raw) => new Set(branchRules.protectedBranchesIn(raw).map((name) => plain(BRANCHES + name)));
+
+// The ledger of the state folder, by the rules loadConfig holds a config to.
+const ledgerOf = (raw, file, explicit) => {
+  if (raw.root !== undefined && !explicit) throw new Error(pathRules.ROOT_ONLY_EXPLICIT);
+  const root = raw.root ? path.resolve(raw.root) : path.dirname(path.dirname(file));
+  const stateDir = path.resolve(root, typeof raw.stateDir === "string" && raw.stateDir ? raw.stateDir : path.join(".monitor", "state"));
+  const ledger = path.join(stateDir, "gate-ledger.jsonl");
+  if (!explicit) {
+    const problem = pathRules.confinedProblem(root, "stateDir", stateDir);
+    if (problem) throw new Error(problem);
+    if (fs.lstatSync(ledger, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error(`${ledger} is a symlink in the place of a file the monitor writes`);
+  }
+  return ledger;
 };
 
 const passedCommits = (file) => {
@@ -74,8 +115,7 @@ try {
     const guarded = protectedRefs(raw);
     const checked = moves.filter(([from, to, ref]) => guarded.has(plain(ref)) && !isPacking(from, to, ref));
     if (checked.length) {
-      const root = raw.root ? path.resolve(raw.root) : path.dirname(path.dirname(file));
-      const ledger = path.resolve(root, raw.stateDir || path.join(".monitor", "state"), "gate-ledger.jsonl");
+      const ledger = ledgerOf(raw, file, process.argv[3] === "1");
       const passed = passedCommits(ledger);
       for (const [, to, ref] of checked) {
         if (isZero(to)) refuse(`${ref} is protected and cannot be deleted or renamed. After git branch -M onto it, the other branch may be gone: git fsck --lost-found finds its commits`);
@@ -84,4 +124,4 @@ try {
     }
   }
 } catch (e) { refuse(`${e.message}; ${WAY_OUT}`); }
-' "$CONFIG_FILE" "$0"
+' "$CONFIG_FILE" "$0" "$EXPLICIT"

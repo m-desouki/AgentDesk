@@ -4,9 +4,9 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { CLI_FILE, git, makeProject, projectEnv } = require('./helpers');
+const { CLI_FILE, PLUGIN_DIR, git, makeProject, projectEnv, tmpDir } = require('./helpers');
 const { loadConfig } = require('../plugin/monitor/lib/config');
-const { mergeGuarded } = require('../plugin/monitor/lib/merge-guarded');
+const { mergeGuarded, protectedBranchesOf } = require('../plugin/monitor/lib/merge-guarded');
 
 const guard = (project, ...args) => spawnSync(process.execPath, [CLI_FILE, 'guard', ...args], { cwd: project.root, encoding: 'utf8', env: projectEnv(project), timeout: 30000 });
 const hookOf = (project) => path.join(project.root, '.git', 'hooks', 'reference-transaction');
@@ -86,21 +86,121 @@ test('protectedBranches names the branches; a config that cannot be used refuses
   assert.notEqual(move(project, 'release').status, 0);
   assert.equal(move(project, 'main').status, 0);
   fs.writeFileSync(project.configFile, JSON.stringify({ protectedBranches: 'main' }));
-  assert.match(move(project, 'other').stderr, /"protectedBranches" in monitor\.json must be a list/);
+  assert.match(move(project, 'other').stderr, /"protectedBranches" must be a list/);
   fs.writeFileSync(project.configFile, '{');
   assert.notEqual(move(project, 'other').status, 0);
 });
 
-test('without node on the PATH the hook still works; without any node only a change of a branch is refused', () => {
+// The hook and `agentdesk merge` read the list with one parse.
+test('a list that is not usable is refused by the hook, by merge and by guard install, never read as "protect nothing"', async () => {
+  for (const names of [[], ['refs/heads/main'], ['heads/main'], ['main '], [' main'], [''], [7], 'main', null]) {
+    const project = guarded();
+    writeLedger(project, entry(project.commit, 'pass'));
+    const raw = { ...JSON.parse(fs.readFileSync(project.configFile, 'utf8')), protectedBranches: names };
+    fs.writeFileSync(project.configFile, JSON.stringify(raw));
+    const why = /"protectedBranches" must be a list of one or more names of git branches/;
+    for (const branch of ['main', 'other']) assert.match(move(project, branch).stderr, why, JSON.stringify(names));
+    assert.equal(tip(project, 'main'), project.first);
+    assert.throws(() => protectedBranchesOf(loadConfig({ cwd: project.root, env: {} })), why, JSON.stringify(names));
+    const again = guard(project, 'install');
+    assert.equal(again.status, 1);
+    assert.match(again.stderr, why);
+  }
+});
+
+test('the hook protects the same names merge does', () => {
+  for (const names of [undefined, ['main'], ['release', 'main']]) {
+    const project = guarded(names ? { protectedBranches: names } : {});
+    for (const name of protectedBranchesOf(loadConfig({ cwd: project.root, env: {} }))) assert.notEqual(move(project, name).status, 0, name);
+  }
+});
+
+test('a project config may not set "root" or point "stateDir" outside, as in loadConfig; one named by AGENTDESK_CONFIG may', () => {
+  const outside = tmpDir();
+  fs.writeFileSync(path.join(outside, 'gate-ledger.jsonl'), '');
+  const cases = [
+    [{ root: outside }, /"root" is only allowed in a file named by AGENTDESK_CONFIG/],
+    [{ stateDir: outside }, /"stateDir" points outside the project root/],
+    [{ stateDir: 'link' }, /"stateDir" .* leads outside the project root through a symlink/],
+  ];
+  for (const [change, why] of cases) {
+    const project = guarded();
+    fs.symlinkSync(outside, path.join(project.root, 'link'));
+    const raw = JSON.parse(fs.readFileSync(project.configFile, 'utf8'));
+    fs.writeFileSync(project.configFile, JSON.stringify({ ...raw, ...change }));
+    fs.writeFileSync(path.join(outside, 'gate-ledger.jsonl'), `${JSON.stringify(entry(project.commit, 'pass'))}\n`);
+    assertRefused(project, why);
+    assert.throws(() => loadConfig({ cwd: project.root, env: {} }), why);
+  }
+  const project = guarded();
+  const raw = JSON.parse(fs.readFileSync(project.configFile, 'utf8'));
+  fs.writeFileSync(project.configFile, JSON.stringify({ ...raw, stateDir: outside }));
+  fs.writeFileSync(path.join(outside, 'gate-ledger.jsonl'), `${JSON.stringify(entry(project.commit, 'pass'))}\n`);
+  const installed = spawnSync(process.execPath, [CLI_FILE, 'guard', 'install'], { cwd: project.root, encoding: 'utf8', env: { ...projectEnv(project), AGENTDESK_CONFIG: project.configFile }, timeout: 30000 });
+  assert.equal(installed.status, 0, installed.stderr);
+  const out = move(project, 'main');
+  assert.equal(out.status, 0, out.stderr);
+});
+
+test('a ledger that is a symlink is refused', () => {
   const project = guarded();
   writeLedger(project, entry(project.commit, 'pass'));
+  const ledger = path.join(project.stateDir, 'gate-ledger.jsonl');
+  fs.renameSync(ledger, `${ledger}.real`);
+  fs.symlinkSync(`${ledger}.real`, ledger);
+  assertRefused(project, /is a symlink in the place of a file/);
+});
+
+// The hook as if the node that installed it were gone, with the usual places replaced, run with a PATH that has no node.
+const withoutNode = (project, places) => {
   const bare = path.join(project.root, 'bare-path');
-  fs.mkdirSync(bare);
-  const run = (...args) => spawnSync(spawnSync('which', ['git'], { encoding: 'utf8' }).stdout.trim(), args, { cwd: project.root, encoding: 'utf8', env: { ...projectEnv(project), PATH: bare }, timeout: 30000 });
-  assert.equal(run('update-ref', 'refs/heads/main', project.commit).status, 0, 'the node that installed the hook is used');
-  fs.writeFileSync(hookOf(project), fs.readFileSync(hookOf(project), 'utf8').replace(/^NODE=.*$/m, "NODE='/no/such/node'"), { mode: 0o755 });
-  for (const ref of ['refs/tags/t', 'refs/remotes/o/main']) assert.equal(run('update-ref', ref, project.first).status, 0, ref);
-  assert.match(run('update-ref', 'refs/heads/other', project.first).stderr, /refused: no node.*delete .*reference-transaction/);
+  fs.mkdirSync(bare, { recursive: true });
+  const text = fs.readFileSync(hookOf(project), 'utf8').replace(/^NODE=.*$/m, "NODE='/no/such/node'").replace(/^PLACES=.*$/m, () => `PLACES='${places}'`);
+  fs.writeFileSync(hookOf(project), text, { mode: 0o755 });
+  const gitFile = spawnSync('which', ['git'], { encoding: 'utf8' }).stdout.trim();
+  return (...args) => spawnSync(gitFile, args, { cwd: project.root, encoding: 'utf8', env: { ...projectEnv(project), PATH: bare }, timeout: 30000 });
+};
+
+test('node is looked for: the one that installed the hook, then the PATH, then the usual places', () => {
+  const project = guarded();
+  writeLedger(project, entry(project.commit, 'pass'));
+  const run = withoutNode(project, `/no/such/place ${process.execPath}`);
+  const out = run('update-ref', 'refs/heads/main', project.commit);
+  assert.equal(out.status, 0, out.stderr);
+  assert.match(run('update-ref', 'refs/heads/main', project.first).stderr, /has no passed check/);
+  assert.match(fs.readFileSync(path.join(PLUGIN_DIR, 'git-hooks', 'reference-transaction'), 'utf8'), /^PLACES='\/opt\/homebrew\/bin\/node \/usr\/local\/bin\/node'$/m);
+});
+
+test('without any node only the branches listed at install are refused, and the refusal says how to fix it', () => {
+  const project = guarded({ protectedBranches: ['main', 'rel/v1.0(x)'] });
+  writeLedger(project, entry(project.commit, 'pass'));
+  const run = withoutNode(project, '/no/such/place');
+  fs.utimesSync(project.configFile, new Date(0), new Date(0));
+  for (const ref of ['refs/heads/main', 'refs/heads/MAIN', 'refs/heads/rel/v1.0(x)']) {
+    assert.match(run('update-ref', ref, project.commit).stderr, /is protected and no node was found.*guard install again.*delete .*reference-transaction/, ref);
+  }
+  assert.equal(tip(project, 'main'), project.first);
+  for (const ref of ['refs/heads/other', 'refs/heads/mains', 'refs/tags/t', 'refs/remotes/o/main']) {
+    const out = run('update-ref', ref, project.first);
+    assert.equal(out.status, 0, `${ref}: ${out.stderr}`);
+  }
+  // a config changed after the install may protect more than the list
+  const later = new Date(Date.now() + 60000);
+  fs.utimesSync(project.configFile, later, later);
+  assert.match(run('update-ref', 'refs/heads/another', project.first).stderr, /changed after the install.*guard install again/);
+  fs.rmSync(project.configFile);
+  assert.notEqual(run('update-ref', 'refs/heads/another', project.first).status, 0);
+});
+
+test('guard install refuses a hooks folder in the working tree', () => {
+  for (const folder of ['.githooks', '.husky/_']) {
+    const project = makeProject({ withGit: true });
+    git(project.root, 'config', 'core.hooksPath', folder);
+    const out = guard(project, 'install');
+    assert.equal(out.status, 1);
+    assert.match(out.stderr, /is in the working tree: the hook holds paths of this computer, and git may track that folder/);
+    assert.equal(fs.existsSync(path.join(project.root, folder)), false);
+  }
 });
 
 test('agentdesk merge moves the guarded branch: it writes the pass line before git moves it', async () => {

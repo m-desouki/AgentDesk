@@ -9,7 +9,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawn, execFileSync } = require('child_process');
-const { isBranchName } = require('./branch-name');
+const { isBranchName, protectedBranchesIn } = require('./branch-name');
 const { cliCommand, shownPath } = require('./cli-command');
 const { NO_DEBUGGER } = require('./no-debugger');
 const { inQuotes } = require('./plain-name');
@@ -37,10 +37,9 @@ const commitOf = (cwd, ref) => orEmpty(() => git(cwd, ['rev-parse', '--verify', 
 const currentBranch = (cwd) => orEmpty(() => git(cwd, ['symbolic-ref', '--quiet', '--short', 'HEAD']));
 
 const protectedBranchesOf = (config) => {
-  const value = JSON.parse(readPlainFile(config.file)).protectedBranches;
-  if (value === undefined) return ['main'];
-  if (!Array.isArray(value) || !value.length || !value.every(isBranchName)) throw new MergeRefused(`${shownPath(config.file)}: "protectedBranches" must be a list of names of git branches`, { usage: true });
-  return value;
+  const raw = JSON.parse(readPlainFile(config.file));
+  try { return protectedBranchesIn(raw); }
+  catch (error) { throw new MergeRefused(`${shownPath(config.file)}: ${error.message}`, { usage: true }); }
 };
 
 // The gate exits 1 for a failed run and also for one that never ran (a busy lock, no node_modules). Only its record tells them apart, and
