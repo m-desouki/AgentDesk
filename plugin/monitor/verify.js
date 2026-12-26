@@ -403,9 +403,15 @@ const loadWaitLine = (() => {
   let guardHeld = false;
   const startedWait = Date.now();
   // after 30 minutes over the line, one card asks the owner whether this gate starts now (lib/load-card.js, decision-220)
-  const cardTools = require('./lib/load-card').systemCard({ config, task, translate, minutesText });
-  const card = require('./lib/load-card').createLoadCard({
+  const loadCard = require('./lib/load-card');
+  const cardTools = loadCard.systemCard({ config, task, translate, minutesText });
+  // a card an earlier run of this gate left open (it was killed while it waited) is closed first
+  const sameProcess = (pid, start) => { try { process.kill(pid, 0); } catch (e) { if (e.code !== 'EPERM') return false; } return Boolean(start) && gateLock.procStart(pid) === start; };
+  loadCard.sweepOrphans({ stateDir: STATE, alive: sameProcess, supersede: cardTools.supersede, feed: feedMachine, translate, language: config.language, only: task });
+  const card = loadCard.createLoadCard({
     ...cardTools, task, language: config.language, translate, feed: feedMachine,
+    remember: (id) => loadCard.rememberCard(STATE, { card: id, task, pid: process.pid, start: gateLock.procStart(process.pid) }),
+    forget: () => loadCard.forgetCard(STATE, task),
     afterMs: Number(envValue('AGENTDESK_GATE_LOAD_CARD_S') ?? 1800) * 1000,
   });
   const busy = (load) => {

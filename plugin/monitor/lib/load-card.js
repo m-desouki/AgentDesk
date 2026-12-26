@@ -4,35 +4,40 @@
 //   start now  that gate starts at once, this once (the wait ends; nothing else changes)
 //   wait       it keeps waiting, and this gate run gets no second card
 //   the load falls under the line before an answer: the gate starts and the card is closed as superseded, with a feed line.
-// The answer is the owner's click on the card: a `decide` line in state/requests.jsonl (the server writes it) whose note is the option.
+// The answer is the owner's click on the card: a `decide` line in state/requests.jsonl that the running server vouches it wrote
+// (/api/requests/issued, as the button watcher asks), whose note names the option.
 // The state machine takes its tools as arguments, so the tests drive it without a backlog, a server or a clock.
 const fs = require('fs');
 const path = require('path');
 
 const CARD_AFTER_MS = 30 * 60 * 1000;
 
-// createLoadCard({ open, answer, supersede, feed, afterMs }):
+// createLoadCard({ open, answer, supersede, feed, remember, forget, afterMs }):
 //   open({ waitedMs, load, limit }) -> card id ('' when it could not be made: tried once, then never again for this run)
-//   answer(id) -> 'start' | 'wait' | ''      supersede(id)      feed(kind, text), in the language of translate(language, key, vars)
+//   answer(id) -> 'start' | 'wait' | 'unclear' | ''   supersede(id)   feed(kind, text), in the language of translate(language, key, vars)
+//   remember(id) / forget(): the card on disk with this gate's pid and start time, so a gate killed while it waits leaves a card that
+//   the server (or the next run of the same gate) closes (sweepOrphans)
 // poll({ over, waitedMs, load, limit }) -> true when the gate may start now despite the load (the owner said so).
 // over: the load is above the line now. Call settle() when the wait ends for any reason.
-const createLoadCard = ({ open, answer, supersede, feed = () => {}, translate = (_language, key) => key, language = 'en', task = '', afterMs = CARD_AFTER_MS }) => {
+const createLoadCard = ({ open, answer, supersede, feed = () => {}, remember = () => {}, forget = () => {}, translate = (_language, key) => key, language = 'en', task = '', afterMs = CARD_AFTER_MS }) => {
   let id = '';
   let tried = false;
-  let said = ''; // 'start' | 'wait'
+  let said = ''; // 'start' | 'wait' | 'superseded'
+  let unclearSaid = false;
   const poll = ({ over, waitedMs, load, limit }) => {
     if (!over) return false;
     if (said === 'start') return true;
     if (!tried && waitedMs >= afterMs) {
       tried = true;
       try { id = open({ waitedMs, load, limit }) || ''; } catch { id = ''; }
-      if (id) feed('need', translate(language, 'lguard.feed.cardOpen', { id: task, card: id }));
+      if (id) { try { remember(id); } catch { /* only the orphan sweep goes without it */ } feed('need', translate(language, 'lguard.feed.cardOpen', { id: task, card: id })); }
     }
     if (id && !said) {
       let got = '';
       try { got = answer(id); } catch { got = ''; }
-      if (got === 'start') { said = 'start'; feed('info', translate(language, 'lguard.feed.cardStart', { id: task, card: id })); return true; }
-      if (got === 'wait') said = 'wait';
+      if (got === 'start') { said = 'start'; forget(); feed('info', translate(language, 'lguard.feed.cardStart', { id: task, card: id })); return true; }
+      if (got === 'wait') { said = 'wait'; forget(); }
+      if (got === 'unclear' && !unclearSaid) { unclearSaid = true; feed('warn', translate(language, 'lguard.feed.cardUnclear', { id: task, card: id })); }
     }
     return false;
   };
@@ -41,27 +46,96 @@ const createLoadCard = ({ open, answer, supersede, feed = () => {}, translate = 
     if (!id || said) return;
     said = 'superseded';
     try { supersede(id); } catch { /* the card stays; the owner's click on it then changes nothing */ }
+    try { forget(); } catch { /* the sweep finds the card closed */ }
     feed('info', translate(language, 'lguard.feed.cardSuperseded', { id: task, card: id }));
   };
   return { poll, settle, state: () => ({ id, tried, said }) };
 };
 
-// The owner's answer to card `id` from requests.jsonl: the newest `decide` click on it, matched to the labels the card was made with.
-const answerFrom = (requestsFile, id, labels) => {
+// Which option a click took. The page sends the option's label as the note; a reply typed on the card goes in "comment", and a
+// combinable card lists labels with "; ". The label is matched, not the exact note, so words around it do not hide the choice.
+const optionOf = (click, labels) => {
+  const said = String(click.note || '').trim();
+  const parts = said.split(/;\s*/).map((part) => part.trim());
+  const start = parts.includes(labels.start);
+  const wait = parts.includes(labels.wait);
+  if (start && !wait) return 'start';
+  if (wait && !start) return 'wait';
+  if (!said && click.choice === 'rejected') return 'wait';
+  return 'unclear';
+};
+
+// The newest `decide` clicks on card `id` in requests.jsonl (merged per id), newest last. Only candidates: a line in this file is the
+// owner's click only when the running server vouches that it wrote it (vouched below).
+const clicksFrom = (requestsFile, id) => {
   let text = '';
-  try { text = fs.readFileSync(requestsFile, 'utf8'); } catch { return ''; }
+  try { text = fs.readFileSync(requestsFile, 'utf8'); } catch { return []; }
   const merged = new Map();
   for (const line of text.split('\n')) {
     if (!line.trim()) continue;
-    try { const r = JSON.parse(line); if (r && r.id) merged.set(r.id, { ...(merged.get(r.id) || {}), ...r }); } catch { /* half written */ }
+    try { const r = JSON.parse(line); if (r && typeof r.id === 'string') merged.set(r.id, { ...(merged.get(r.id) || {}), ...r }); } catch { /* half written */ }
   }
-  const clicks = [...merged.values()].filter((r) => r.type === 'decide' && r.target === id).sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
-  const last = clicks.at(-1);
-  if (!last) return '';
-  const said = String(last.note || '').trim();
-  if (said === labels.start) return 'start';
-  if (said === labels.wait) return 'wait';
-  return last.choice === 'rejected' ? 'wait' : '';
+  return [...merged.values()].filter((r) => r.type === 'decide' && r.target === id).sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
+};
+
+// The owner's answer: the newest click the server vouches for, read from the server's own copy (lib/issued-ledger.js). ask(ids) ->
+// { known: Set, requests } or { unreachable }: unvouched, or no server to ask, is no answer (the gate keeps waiting, quietly).
+const answerFrom = (requestsFile, id, labels, ask) => {
+  const clicks = clicksFrom(requestsFile, id);
+  if (!clicks.length) return '';
+  const answer = ask(clicks.map((click) => click.id));
+  if (!answer || answer.unreachable || !answer.known) return '';
+  const vouched = clicks.filter((click) => answer.known.has(click.id)).at(-1);
+  if (!vouched) return '';
+  const copy = answer.requests?.[vouched.id];
+  if (!copy || copy.type !== 'decide' || copy.target !== id) return '';
+  return optionOf(copy, labels);
+};
+
+// The cards of gates that wait now: <state>/run/load-cards/<ID>.json = { card, task, pid, start }.
+const cardsDir = (stateDir) => path.join(stateDir, 'run', 'load-cards');
+const GATE_ID = /^(?:MAIN|TASK-\d+(?:\.\d+)*)$/;
+const cardFile = (stateDir, task) => path.join(cardsDir(stateDir), `${task}.json`);
+const rememberCard = (stateDir, entry) => {
+  if (!GATE_ID.test(entry.task)) return;
+  fs.mkdirSync(cardsDir(stateDir), { recursive: true });
+  const file = cardFile(stateDir, entry.task);
+  fs.writeFileSync(`${file}.tmp`, JSON.stringify(entry));
+  fs.renameSync(`${file}.tmp`, file);
+};
+const forgetCard = (stateDir, task) => { try { fs.rmSync(cardFile(stateDir, task), { force: true }); } catch { /* gone */ } };
+
+// Cards whose gate is gone (killed while it waited): closed as superseded, with a feed line. alive(pid, start) says whether that
+// process still runs; only: one gate id (the next run of that gate), or every card (the server).
+const sweepOrphans = ({ stateDir, alive, supersede, feed = () => {}, translate = (_language, key) => key, language = 'en', only = '' }) => {
+  let names = [];
+  try { names = fs.readdirSync(cardsDir(stateDir)).filter((name) => name.endsWith('.json')); } catch { return []; }
+  const swept = [];
+  for (const name of names) {
+    const task = name.slice(0, -'.json'.length);
+    if (!GATE_ID.test(task) || (only && task !== only)) continue;
+    let entry = null;
+    try { entry = JSON.parse(fs.readFileSync(path.join(cardsDir(stateDir), name), 'utf8')); } catch { entry = null; }
+    const card = entry && /^decision-\d+$/.test(String(entry.card)) ? entry.card : '';
+    if (card && entry.task === task && Number.isInteger(entry.pid) && entry.pid > 1 && alive(entry.pid, entry.start)) continue;
+    if (card) {
+      try { supersede(card); } catch { /* the card stays; its click then changes nothing */ }
+      feed('info', translate(language, 'lguard.feed.cardOrphan', { id: task, card }));
+      swept.push(card);
+    }
+    forgetCard(stateDir, task);
+  }
+  return swept;
+};
+
+// /api/requests/issued asked from synchronous code (the gate's load wait sleeps synchronously): a short child process.
+const askIssuedSync = (port) => (ids) => {
+  const { spawnSync } = require('child_process');
+  if (!Number.isInteger(Number(port)) || !ids.every((id) => /^[0-9a-f]{8,32}$/.test(id))) return { unreachable: 'no port or a bad id' };
+  const script = `require(${JSON.stringify(path.join(__dirname, 'issued-check.js'))}).askIssued(${Number(port)}, ${JSON.stringify(ids)}).then((a) => process.stdout.write(JSON.stringify(a.known ? { known: [...a.known], requests: a.requests } : a)))`;
+  const run = spawnSync(process.execPath, ['-e', script], { encoding: 'utf8', timeout: 5000 });
+  try { const answer = JSON.parse(run.stdout); return answer.known ? { known: new Set(answer.known), requests: answer.requests } : { unreachable: answer.unreachable || 'no answer' }; }
+  catch { return { unreachable: 'no answer' }; }
 };
 
 // The real tools, for verify.js. Every text is the project's language, from i18n.js.
@@ -84,9 +158,9 @@ const systemCard = ({ config, task, translate, minutesText }) => {
       const run = spawnSync(process.execPath, [path.join(__dirname, '..', 'card.js'), 'decision', JSON.stringify(card)], { env, encoding: 'utf8', timeout: 60000 });
       return (/decision-\d+/.exec(String(run.stdout || '')) || [])[0] || '';
     },
-    answer: (id) => answerFrom(path.join(config.stateDir, 'requests.jsonl'), id, labels),
+    answer: (id) => answerFrom(path.join(config.stateDir, 'requests.jsonl'), id, labels, askIssuedSync(config.port)),
     supersede: (id) => { spawnSync('backlog', ['decision', 'edit', id, '-s', 'superseded'], { cwd: config.repo, encoding: 'utf8', timeout: 60000, stdio: 'ignore' }); },
   };
 };
 
-module.exports = { createLoadCard, answerFrom, systemCard, CARD_AFTER_MS };
+module.exports = { createLoadCard, answerFrom, optionOf, systemCard, sweepOrphans, rememberCard, forgetCard, cardFile, askIssuedSync, CARD_AFTER_MS };

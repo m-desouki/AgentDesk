@@ -29,6 +29,13 @@ const OWNER_SCRIPT = { gate: /(?:^|[\s/])verify\.js(?:\s|$)/, 'npm-test': /(?:^|
 const guardFile = (stateDir) => path.join(stateDir, 'load-guard.json');
 const readFileState = (stateDir) => { try { return JSON.parse(fs.readFileSync(guardFile(stateDir), 'utf8')) || {}; } catch { return {}; } };
 // fresh: written less than STALE_MS ago, and not in the future (a time ahead of the clock would hold for ever)
+// The gate id a verify.js command line names: the first argument after verify.js.
+const gateIdOf = (command) => {
+  const words = String(command || '').trim().split(/\s+/);
+  const at = words.findIndex((word) => /(?:^|\/)verify\.js$/.test(word));
+  return at >= 0 ? String(words[at + 1] || '') : '';
+};
+
 const isFresh = (updatedAt, now) => { const age = now - Date.parse(updatedAt || ''); return age >= 0 && age < STALE_MS; };
 
 // For the readers (the agent hook, verify.js, scripts/test.js): { active, step, since } — active only while a live server keeps it fresh.
@@ -103,6 +110,8 @@ const createGuard = ({ stateDir, deps, pauseAfterMs = PAUSE_AFTER_MS, stopAfterM
     const owner = byPid.get(entry.owner);
     if (!root || !owner || root.ppid !== entry.owner) return null;
     if (!OWNER_SCRIPT[entry.kind].test(owner.command)) return null;
+    // a gate's owner is `verify.js <ID> ...`: its id must be the record's, so a record rewritten from MAIN to a TASK id is not believed
+    if (entry.kind === 'gate' && gateIdOf(owner.command) !== entry.task) return null;
     const line = [entry.owner, ...ancestorsOf(entry.owner, byPid)];
     const ours = line.some((pid) => { const p = byPid.get(pid); return p && (d.inProject({ cwd: '', command: p.command }) || d.inProject({ cwd: d.cwdOf(pid) || '', command: p.command })); });
     if (!ours) return null;
@@ -306,4 +315,4 @@ const systemDeps = ({ stateDir, root, language = 'en', translate = require('./i1
   };
 };
 
-module.exports = { createGuard, systemDeps, readGuard, healIfStale, validRequeue, guardFile, PAUSE_AFTER_MS, STOP_AFTER_MS, STALE_MS };
+module.exports = { gateIdOf, createGuard, systemDeps, readGuard, healIfStale, validRequeue, guardFile, PAUSE_AFTER_MS, STOP_AFTER_MS, STALE_MS };

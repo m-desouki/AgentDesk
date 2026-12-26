@@ -257,6 +257,13 @@ const loadGuardOf = () => {
   };
   loadGuard = createGuard({ stateDir: STATE_DIR, deps: systemDeps({ stateDir: STATE_DIR, root: config.root, language: config.language, translate: i18n.translate, feed }) });
   process.on('exit', () => { try { loadGuard.release(); } catch { /* best effort: the next server resumes them */ } });
+  // a gate killed while its load card was open leaves the card: closed as superseded once its process is gone (lib/load-card.js)
+  const { startOf } = require('./lib/platform');
+  const sameProcess = (pid, start) => { try { process.kill(pid, 0); } catch (e) { if (e.code !== 'EPERM') return false; } return Boolean(start) && startOf(pid) === start; };
+  setInterval(() => {
+    try { require('./lib/load-card').sweepOrphans({ stateDir: STATE_DIR, alive: sameProcess, supersede: (card) => { runBacklog(['decision', 'edit', card, '-s', 'superseded']); }, feed, translate: i18n.translate, language: config.language }); }
+    catch (e) { console.error('load cards: sweep failed', e && e.message); }
+  }, 60 * 1000).unref();
   return loadGuard;
 };
 const readMachineLoad = async () => {

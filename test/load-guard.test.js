@@ -278,3 +278,19 @@ test('the agent hook refuses a launch while the load guard holds the project, an
   fs.writeFileSync(guardFile(project.stateDir), JSON.stringify({ active: true, step: 1, updatedAt: new Date(Date.now() - 2 * STALE_MS).toISOString() }));
   assert.doesNotMatch(start('toolu_b'), /deny/, 'the file of a server that is gone holds nothing');
 });
+
+test('a gate record whose id is not the one its verify.js names is not believed (MAIN rewritten to a TASK id)', () => {
+  const { gateIdOf } = require('../plugin/monitor/lib/load-guard');
+  assert.equal(gateIdOf('node /x/plugin/monitor/verify.js MAIN /p'), 'MAIN');
+  assert.equal(gateIdOf('/usr/bin/node verify.js TASK-12'), 'TASK-12');
+  assert.equal(gateIdOf('node scripts/test.js'), '');
+});
+
+test('a record rewritten from MAIN to TASK-1 is never lowered or paused', () => {
+  const dir = tempDir();
+  const m = fakeMachine([{ pid: 900, ppid: 1, cpu: 0, command: 'claude', cwd: PROJECT, start: START }, ...gateTree(100, 101, 'MAIN', 90)]);
+  record(dir, 'gate', 'TASK-1', 100, 101); // its owner is `verify.js MAIN`
+  const guard = createGuard({ stateDir: dir, deps: m.deps(dir) });
+  drive(guard, steady(0, 400, 40));
+  assert.equal(m.calls.filter((c) => /^(bg|SIGSTOP|SIGTERM)/.test(c)).length, 0, m.calls.join('\n'));
+});
