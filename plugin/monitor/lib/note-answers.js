@@ -71,4 +71,4 @@ const markAnswerRead = (stateDir, { id, stamp }, knownIds) => updateJson(readFil
   return Object.fromEntries([...kept, [id, stamp]]);
 }, {}, { onCorrupt: 'reset' });
 
-module.exports = { latestNotes, clickThatClosed, markAnswerRead, readStamps, CLOSED_CARD_MS };
+module.exports = { latestNotes, clickThatClosed, isOfThisDecision, markAnswerRead, readStamps, CLOSED_CARD_MS };

@@ -6,7 +6,7 @@ const net = require('net');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { makeProject, startScript, runScript, waitFor, tmpDir, pageCookie, readJson, sleep, PLUGIN_DIR } = require('./helpers');
-const { DEFAULTS, changeOf, settingsFile, readWorkSettings, changeWorkSettings, countAgents, workFacts } = require('../plugin/monitor/lib/work-settings');
+const { DEFAULTS, changeOf, settingsFile, readWorkSettings, changeWorkSettings, agentLimitOf, countAgents, workFacts } = require('../plugin/monitor/lib/work-settings');
 
 const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 const newHome = (t) => { const parent = tmpDir('agentdesk-settings-'); t.after(() => { try { fs.chmodSync(path.join(parent, 'desk'), 0o700); } catch { /* not made */ } fs.rmSync(parent, { recursive: true, force: true }); }); return path.join(parent, 'desk'); };
@@ -134,10 +134,26 @@ test('7 agents: kept as 7, and written so that 1.5.0, which knows no 7, reads 6 
   assert.deepEqual([readWorkSettings(root, env).agents, inFile()], [6, [6, undefined, true]]);
 });
 
+test('9 and 10 agents: kept, and written so that 1.8.0, which stops at 8, reads 8 and keeps the pause', () => {
+  const root = tmpDir();
+  const env = { AGENTDESK_HOME: path.join(tmpDir(), 'desk') };
+  const inFile = () => { const { agents, above, paused } = JSON.parse(fs.readFileSync(settingsFile(root, env), 'utf8')); return [agents, above, paused]; };
+  changeWorkSettings(root, { paused: true }, env);
+  changeWorkSettings(root, { parallel: true }, env);
+  for (const agents of [9, 10]) {
+    changeWorkSettings(root, { agents }, env);
+    assert.deepEqual([readWorkSettings(root, env).agents, inFile(), agentLimitOf(root, env)], [agents, [8, agents, true], agents]);
+    assert.equal(changeWorkSettings(root, { agents }, env).changed, false);
+  }
+  assert.equal(workFacts(readWorkSettings(root, env), 3).agents, '3 of 10 (set on the page)');
+  changeWorkSettings(root, { agents: 8 }, env);
+  assert.deepEqual([readWorkSettings(root, env).agents, inFile()], [8, [8, undefined, true]]);
+});
+
 test('only the listed values are a change', () => {
-  assert.deepEqual(['2', '3', '4', '5', '6', '7', '8'].map((target) => changeOf('set_agents', target).agents), [2, 3, 4, 5, 6, 7, 8]);
+  assert.deepEqual(['2', '3', '4', '5', '6', '7', '8', '9', '10'].map((target) => changeOf('set_agents', target).agents), [2, 3, 4, 5, 6, 7, 8, 9, 10]);
   assert.deepEqual([changeOf('set_agents', '2'), changeOf('set_parallel', 'off'), changeOf('set_pause', 'on')], [{ agents: 2 }, { parallel: false }, { paused: true }]);
-  for (const [type, target] of [['set_agents', '1'], ['set_agents', '9'], ['set_agents', '02'], ['set_agents', 3], ['set_pause', 'yes'], ['set_parallel', 'constructor'], ['set_x', 'on'], ['constructor', 'on']]) assert.equal(changeOf(type, target), undefined, `${type} ${target}`);
+  for (const [type, target] of [['set_agents', '1'], ['set_agents', '11'], ['set_agents', '02'], ['set_agents', 3], ['set_pause', 'yes'], ['set_parallel', 'constructor'], ['set_x', 'on'], ['constructor', 'on']]) assert.equal(changeOf(type, target), undefined, `${type} ${target}`);
 });
 
 test('what counts: every agent at work, not background jobs, gates or a worktree; and the facts for the coordinator', () => {
@@ -173,7 +189,7 @@ test('the server: takes the listed values only, with the checks of every click, 
   const { env, base, post, get, rows } = await startServer(t);
   assert.deepEqual((await get('/api/state')).work, { ...DEFAULTS, running: 0 });
   for (const headers of [{ Cookie: 'x=1' }, { Origin: 'http://evil.invalid' }, { 'X-AgentDesk': '' }]) assert.equal((await post({ type: 'set_agents', target: '4' }, headers))[0], 403);
-  for (const target of ['1', '9', 'on', '4 ', '__proto__']) assert.deepEqual(await post({ type: 'set_agents', target }), [400, { error: 'invalid setting' }], target);
+  for (const target of ['1', '11', 'on', '4 ', '__proto__']) assert.deepEqual(await post({ type: 'set_agents', target }), [400, { error: 'invalid setting' }], target);
   assert.equal((await post({ type: 'set_agents', target: 4 }))[0], 400);
   assert.deepEqual(await post({ type: 'set_pause', target: 'on', note: 'x' }), [400, { error: 'a setting takes only type and target' }]);
   assert.equal(fs.existsSync(env.AGENTDESK_HOME), false, 'nothing written yet');
