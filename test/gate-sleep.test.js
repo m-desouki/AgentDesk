@@ -26,13 +26,15 @@ test('batteryWarning: only a Mac on battery, and a pmset that cannot run says no
 });
 
 // A frozen gate process sees what a sleeping one sees: its wall clock jumps between two samples.
-const FREEZE = "process.kill(process.ppid, 'SIGSTOP'); setTimeout(() => { process.kill(process.ppid, 'SIGCONT'); process.exit(Number(process.argv[2])); }, 25000);\n";
+const FREEZE = "process.kill(process.ppid, 'SIGSTOP'); setTimeout(() => { process.kill(process.ppid, 'SIGCONT'); process.exit(Number(process.argv[2])); }, 6000);\n";
+// A jump of 4 s instead of the real 20 (the unit test above holds that number), so that 6 s of freezing are a sleep.
+const QUICK_WATCH = { MONITOR_SLEEP_SAMPLE_MS: '500', MONITOR_SLEEP_JUMP_MS: '4000' };
 const skip = process.platform === 'win32' && 'needs SIGSTOP';
 
 for (const [exit, expected] of [[1, 'interrupted'], [0, 'passed']]) {
   test(`a gate that slept and whose tests exit ${exit} ends as ${expected}`, { skip }, () => {
     const project = makeProject({ withGit: true, config: { gate: { lanes: { full: { command: `node freeze.js ${exit}` } } } }, files: { 'freeze.js': FREEZE } });
-    const run = runScript(project, 'verify.js', ['MAIN'], { env: { VERIFY_NO_PREFLIGHT: '1' } });
+    const run = runScript(project, 'verify.js', ['MAIN'], { env: { VERIFY_NO_PREFLIGHT: '1', ...QUICK_WATCH } });
     const check = readJson(path.join(project.stateDir, 'checks.json')).MAIN;
     const feed = (() => { try { return fs.readFileSync(path.join(project.stateDir, 'feed.jsonl'), 'utf8'); } catch { return ''; } })();
     assert.match(run.stdout, new RegExp(`GATE-DONE ${expected} `));

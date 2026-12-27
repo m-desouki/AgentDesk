@@ -70,7 +70,9 @@ const CLAUDE = `const FAILURES = ${JSON.stringify(FAILURES)}; const send = (even
   const at = before.filter((call) => call.args.includes('--json-schema') === isReview).length;
   const what = (plan.runs || {})[kind] || (kind === 'build' ? process.env.FAKE_PLAN || 'done' : 'done');
   const model = (typeof plan.answers === 'object' ? plan.answers[kind] : plan.answers) || args[args.indexOf('--model') + 1]; const { apiKeyHelper } = JSON.parse(args[args.indexOf('--settings') + 1]);
-  send({ type: 'system', subtype: 'init', apiKeySource: what === 'payer' ? 'none' : 'apiKeyHelper' });
+  // another payer, and the run ends only when the test makes the file FAKE_RELEASE: a process of its own holds the output open till then
+  if (what === 'heldpayer') require('child_process').spawn(process.execPath, ['-e', "setInterval(() => { if (require('fs').existsSync(process.argv[1])) process.exit(); }, 50); setTimeout(() => process.exit(), 90000);", process.env.FAKE_RELEASE], { detached: true, stdio: ['ignore', 'inherit', 'ignore'] }).unref();
+  send({ type: 'system', subtype: 'init', apiKeySource: what === 'payer' || what === 'heldpayer' ? 'none' : 'apiKeyHelper' });
   const command = what === 'nochannel' ? apiKeyHelper.replace(/'\\d+'$/, "'1'") : apiKeyHelper;
   const asked = what === 'otherpayer' ? { status: 0, stdout: 'somebody else' } : require('child_process').spawnSync('/bin/sh', ['-c', command], { encoding: 'utf8' });
   const key = asked.stdout.trim();

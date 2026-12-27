@@ -3,6 +3,9 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { SKIP, openPage } = require('./support/browser-page');
 
+// fitHeader runs at once on a change of the row (MutationObserver) and in the next frame after a change of width (ResizeObserver, then
+// requestAnimationFrame): three frames see both done, without a fixed wait per width.
+const SETTLED = 'new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve))))';
 const STEPS = ['', 'tight', 'tight snug', 'tight snug icons', 'wrap', 'wrap tight', 'wrap tight snug', 'wrap tight snug icons'];
 // Big counts, an alert chip of the given words and an open tab, all set and read in one go, so that no answer from the server comes in between.
 const fit = (tab, alert) => `(async () => {
@@ -11,7 +14,7 @@ const fit = (tab, alert) => `(async () => {
   document.getElementById('all-tasks-count').textContent = '477';
   document.getElementById('archive-count').textContent = '217';
   mark.querySelector('span').textContent = ${JSON.stringify(alert)};
-  await new Promise((resolve) => setTimeout(resolve, 200));
+  await ${SETTLED};
   const open = document.querySelector('#tabs .on');
   return { high: row.getBoundingClientRect().height, step: [...row.classList].filter((name) => ['tight', 'snug', 'icons', 'wrap'].includes(name)).join(' '), past: row.scrollWidth - row.clientWidth,
     named: !!open.getAttribute('aria-label') && (open.querySelector('span').getClientRects().length > 0 || !!(open.title || open.dataset.tip)) };
@@ -28,7 +31,7 @@ for (const language of ['ar', 'en']) {
       let last = 0;
       for (const width of [1280, 900, 700, 660, 643, 628, 600, 560, 540, 520, 519, 375, 320]) {
         await size(width, 700);
-        await run('new Promise((resolve) => setTimeout(resolve, 100))');
+        await run(SETTLED);
         const { high, step, past, named } = await run(fit(tab, alert));
         const at = `${tab} at ${width}px: ${step}`;
         assert.ok(past <= 0, `${at}, ${past}px past the edge`);

@@ -300,6 +300,8 @@ test('the finished tasks of the credit are on the page: the row stays when the r
       `k-warn|${ended} · ${words.waits}`, `ok|${say('credit.endMerged')}`, `fail|${say('credit.endFailed', { why: why['off-limits'] })}`, `k-info|${ended} · ${words.unchanged}`, `k-info|${say('credit.endRemoved')}`, `k-info|${say('credit.endRemoved')}`,
       `halt|${say('credit.endStopped', { why: why.owner })}`, `k-info|${ended}`, `fail|${say('credit.endNotStarted', { why: say('credit.refusals')['no-worktree'] })}`, `k-warn|${say('credit.endUnreviewed')}`, `k-warn|${say('credit.endUnreviewed')}`, `ok|${ended} · ${words.waits}`,
       `k-warn|${say('credit.endStopped', { why: why.cap })}`, `halt|${say('credit.endStopped', { why: why.network })}`, `fail|${say('credit.endStopped', { why: say('credit.stops').tampered })}`], 'no green check for what failed, was stopped or was not reviewed; the one on the list above is not here again');
+    // a run that another one's end stopped is recorded with that end: its words say what stopped the work, not that this task did it
+    assert.deepEqual(await run("['wrong-payer', 'tampered'].map((why) => endWhy({ outcome: why, endedBy: why }))"), [say('credit.stops')['wrong-payer'], say('credit.stops').tampered]);
     // the same ends once the task is Done, not Done, or archived: the mark, the words and whether a sign stands beside them
     const drawn2 = (status, change, isOlder) => run(`(() => { const { tasks, archivedTasks } = lastState; const one = { id: 'TASK-7', title: 'x', status: 'Done' };
       lastState = { ...lastState, tasks: ${forScript(status)} === 'archived' ? [] : [{ ...one, status: ${forScript(status)} }], archivedTasks: ${forScript(status)} === 'archived' ? [one] : [] };
