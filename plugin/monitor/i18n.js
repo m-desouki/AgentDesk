@@ -1937,11 +1937,14 @@
   // …unless the label then takes it back by ending in «لكن لا» / «بس لا»; anything said after that «لا» is a condition, not a no
   const takenBack = `.*(?<![\\p{L}\\p{M}])(?:(?:و${marks})?${marked('لكن')}|${marked('بس')})${marks}[\\s،,:]+${laa}[\\s.!…]*(?![\\s\\S])`;
 
+  // «اتركها كما في التصميم», «سيبه زي ما هو» and «leave it as is» keep a thing the way it is: a choice, not a refusal
+  const keptAsIs = '(?!ا?\\s+(?:كما|ز[يى]\\s+ما(?:ه[ويى])?)(?![\\p{L}\\p{M}]))';
+
   // Not shown to anyone: patterns that recognise words in text the coordinator or an agent wrote (in either language).
   const match = {
     // a decision option that means "no / not now" is sent as rejected. \b only knows Latin letters: the Arabic «لا» and
     // «لأ» end where no letter, mark or digit follows, so «لا، اتركه» is a no while «لازم» and «لأن» are not
-    rejectOption: new RegExp(`^(?:(?=${yesPhrase}${takenBack})|(?!${yesPhrase})${laa}(?![\\p{L}\\p{M}\\p{N}])|رفض|ارفض|أج\\u0651?ل|اج\\u0651?ل|تأجيل|لاحق[\\u064B]?ا|اتركه|سيبه|ليس الآن|مش دلوقتي|no\\b|not now|reject|decline|defer|postpone|later\\b|leave it)`, 'iu'),
+    rejectOption: new RegExp(`^(?:(?=${yesPhrase}${takenBack})|(?!${yesPhrase})${laa}(?![\\p{L}\\p{M}\\p{N}])|رفض|ارفض|أج\\u0651?ل|اج\\u0651?ل|تأجيل|لاحق[\\u064B]?ا|اتركه${keptAsIs}|سيبه${keptAsIs}|ليس الآن|مش دلوقتي|no\\b|not now|reject|decline|defer|postpone|later\\b|leave it(?!\\s+as\\b))`, 'iu'),
     // of those, the ones that only put the choice off: no rejection (lib/rejected-card.js)
     postponeOption: /^(أج\u0651?ل|اج\u0651?ل|تأجيل|لاحق[\u064B]?ا|ليس الآن|مش دلوقتي|not now|defer|postpone|later\b)/i,
     // "recorded - will start after X": the first word is dropped from a start request's answer

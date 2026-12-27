@@ -1,7 +1,9 @@
 // The coordinator's role line (plugin/monitor/lib/role-line.js): what counts, whose session, what a Bash command writes, the off switch.
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const crypto = require('crypto');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { PLUGIN_DIR, makeProject } = require('./helpers');
@@ -62,6 +64,22 @@ test('an edit the guard lets through counts unmarked', () => {
   const { root, config } = started({ config: { editGuard: false } });
   assert.equal(edit(root, path.join(root, 'a.js')), '');
   assert.equal(roleLineOf(config).list[0].refused, undefined);
+});
+
+test('a write in the session\'s own scratchpad is not counted; a Bash write into the project still is', (t) => {
+  const { root, config } = started();
+  const temp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'role-line-temp-')));
+  t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
+  const id = crypto.randomUUID();
+  const scratchpad = path.join(temp, root.replace(/[^A-Za-z0-9]/g, '-'), id, 'scratchpad');
+  fs.mkdirSync(scratchpad, { recursive: true, mode: 0o700 });
+  const env = { CLAUDE_CODE_TMPDIR: temp };
+  assert.equal(hook('session-guard.js', root, { session_id: id, hook_event_name: 'PreToolUse', tool_name: 'Write', tool_input: { file_path: path.join(scratchpad, 'n.md'), content: 'x' } }, env), '');
+  hook('session-guard.js', root, { session_id: id, hook_event_name: 'PostToolUse', tool_name: 'Write', tool_input: { file_path: path.join(scratchpad, 'n.md'), content: 'x' }, tool_response: {} }, env);
+  hook('session-guard.js', root, { session_id: id, hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command: `echo x > ${scratchpad}/b.txt` }, tool_response: {} }, env);
+  assert.equal(roleLineOf(config), null, 'nothing counted');
+  hook('session-guard.js', root, { session_id: id, hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command: 'echo x > notes.txt' }, tool_response: {} }, env);
+  assert.deepEqual(roleLineOf(config).list.map((row) => [row.tool, row.file]), [['Bash', 'notes.txt']]);
 });
 
 test('only the coordinator session counts: no agent, no worker checkout, not before the first start', () => {
