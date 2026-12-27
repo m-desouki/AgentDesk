@@ -4494,16 +4494,19 @@ const renderHealth = () => {
     [working.length ? `${agentsCount}: ${named.join(tx('list.sep'))}` : onCredit ? tx('ops.planNone') : agentsCount, outOf, limitText, ...(onCredit?.spoken || []), keyOff].filter(Boolean).join(' · '), working.length || onCredit?.running ? 'run' : 'off');
   const running = gates?.running || [];
   const recent = gates?.recent || [];
-  // One state, not a history: running (amber, with its percentage), else how the last finished gate ended.
+  // One state, not a history: running (with its percentage), else waiting for its turn, else how the last finished gate ended.
   const last = recent[0];
-  const topPct = running.length ? gatePct(running[0], Date.now()) : null;
-  const gateState = running.length ? 'run' : last ? (last.result === 'passed' ? 'ok' : last.result === 'stopped' ? 'halt' : 'fail') : 'none';
-  const gateId = running.length ? running[0].id : last?.id;
+  const { active, queued } = splitGates(running);
+  const topPct = active.length ? gatePct(active[0], Date.now()) : null;
+  const gateState = active.length ? 'run' : queued.length ? 'wait' : last ? (last.result === 'passed' ? 'ok' : last.result === 'stopped' ? 'halt' : 'fail') : 'none';
+  const gateId = (active[0] || queued[0] || last)?.id;
   const gateVal = gateState === 'none' ? DASH : `<span class="num gid">${esc(gateId)}</span>${topPct === null ? '' : `<span class="pct">${topPct}%</span><span class="gbar" aria-hidden="true"><i style="width:${topPct}%"></i></span>`}`;
-  const gateWord = { run: OPS.gateRun, ok: OPS.gateOk, fail: OPS.gateFail, halt: OPS.gateHalt }[gateState];
-  const gateTip = gateState === 'run' ? tx('gate.tipOn', { ids: running.map((g) => g.id).join(tx('list.sep')), pct: topPct === null ? '' : ` — ${topPct}%` })
+  const gateWord = { run: OPS.gateRun, wait: OPS.gateWait, ok: OPS.gateOk, fail: OPS.gateFail, halt: OPS.gateHalt }[gateState];
+  const idsOf = (list) => list.map((g) => g.id).join(tx('list.sep'));
+  const liveTip = [active.length ? tx('gate.tipOn', { ids: idsOf(active), pct: topPct === null ? '' : ` — ${topPct}%` }) : '', queued.length ? tx('gate.tipWait', { ids: idsOf(queued) }) : ''].filter(Boolean).join(' · ');
+  const gateTip = liveTip ? liveTip
     : gateState === 'none' ? tx('gate.tipNone') : (gateState === 'ok' ? tx('gate.tipPassed', { id: last.id, ago: ago(last.finishedAt) }) : gateState === 'halt' ? `${haltedText(last)} · ${last.id}` : tx('gate.tipFailed', { id: last.id, ago: ago(last.finishedAt) }));
-  const gate = cell('tests-sec', 'flask', gateWord ? `${OPS.gate}<span class="kst"> · ${gateWord}</span>` : OPS.gate, gateVal, gateTip, '', gateTip, { run: 'run', ok: 'ok', fail: 'bad' }[gateState] || 'off');
+  const gate = cell('tests-sec', 'flask', gateWord ? `${OPS.gate}<span class="kst"> · ${gateWord}</span>` : OPS.gate, gateVal, gateTip, '', gateTip, { run: 'run', wait: 'wait', ok: 'ok', fail: 'bad' }[gateState] || 'off');
   const dep = s.deploy || {};
   const pend = dep.pending || [];
   const deploying = (s.workers || []).some((w) => /^deploy-/.test(w.name || '') && w.status === 'working');
@@ -5516,6 +5519,7 @@ document.addEventListener('click', (e) => {
 // Small rules of the pane, kept free of page state so test/page.test.js can run them.
 //   gatePct: ONE number for a running gate. The share of the tests that ran and the share of its usual time, whichever is behind;
 //            never above GATE_PCT_CAP while it runs, so the row cannot say 100% before the gate ends. null = nothing to base it on.
+//   splitGates: the gate list's live entries apart: the ones that run and the ones that only wait for their turn (phase 'queued').
 //   stripAlerts: the alerts shown as lines under the health strip. High load is not one of them: its own cell turns amber or red.
 //     Tasks over their usual time are one line ("Over time: TASK-1 ×2.4 · TASK-2 ×3.1").
 //   plainFeedText: a feed line without the emoji it starts with (the row's kind icon says it once).
@@ -5538,6 +5542,7 @@ const gatePct = (gate, now) => {
   const share = tests === null ? time : time === null ? tests : Math.min(tests, time);
   return share === null ? null : Math.max(0, Math.min(GATE_PCT_CAP, Math.round(share * 100)));
 };
+const splitGates = (running) => ({ active: running.filter((g) => g.phase !== 'queued'), queued: running.filter((g) => g.phase === 'queued') });
 // The tasks that are over their time share ONE line, in the place of the first of them; the header still counts each.
 const stripAlerts = (alerts) => {
   const shown = alerts.filter((alert) => alert.kind !== 'load');
