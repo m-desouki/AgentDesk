@@ -108,6 +108,16 @@ for (const language of ['ar', 'en']) {
     assert.equal(deferred.drawn, 'bug');
   });
 
+  test(`task rows and All tasks show the bug before the title and the number, and Remaining's sits on the number's line (${language})`, { skip: SKIP, timeout: 120000 }, async (t) => {
+    const { run } = await open(t, language);
+    const marks = (html, inside) => run(`(() => { const box = document.createElement('div'); box.innerHTML = ${html}; return [...box.querySelectorAll('[data-item]')].map((one) => [one.dataset.item, one.querySelector('${inside}').firstElementChild?.className === 'bug-pre']).sort(); })()`);
+    const wanted = [['TASK-1', true], ['TASK-2', false], ['TASK-3', true]];
+    assert.deepEqual(await marks("lastState.tasks.map((task) => taskRow(task, 'var(--gray)')).join('')", '.title'), wanted);
+    assert.deepEqual(await marks("pops['all-tasks']()", '.all-title'), wanted);
+    const off = await run(`(() => { const box = drawnBox(remRow({ id: 'TASK-1', title: 'Work', status: 'To Do', group: 'owner', reason: 'notStarted', cards: { decision: 1 } })); document.getElementById('now').replaceChildren(box); const mid = (el) => { const r = el.getBoundingClientRect(); return r.top + r.height / 2; }; return mid(box.querySelector('.rem-1 > .bug-pre')) - mid(box.querySelector('.rem-1 > .num')); })()`);
+    assert.ok(Math.abs(off) <= 2, `${off}px off the number`);
+  });
+
   test(`the details say the word for a bug, and put-away tasks keep their labels (${language})`, { skip: SKIP, timeout: 120000 }, async (t) => {
     const { run, eventually, base } = await open(t, language);
     const state = await (await fetch(`${base}/api/state`)).json();

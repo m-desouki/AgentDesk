@@ -4,7 +4,9 @@
 // was started, in the project's own checkout; never a linked worktree, another repository, a folder outside, or a monitor not started.
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const crypto = require('crypto');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { PLUGIN_DIR, git, makeProject, makeStartedProject, projectEnv, readJson, tmpDir } = require('./helpers');
@@ -245,6 +247,93 @@ test('the session\'s Claude memory folder and the plan files stay open', (t) => 
   // without CLAUDE_CONFIG_DIR, the folder in the home folder
   const homeMemory = path.join(home, '.claude', 'projects', projectSlugOf(project.root), 'memory', 'MEMORY.md');
   assert.equal(edit(project, homeMemory, { env: { HOME: home, CLAUDE_CONFIG_DIR: '' } }), '');
+});
+
+// A temp folder of the test's own stands for Claude Code's (CLAUDE_CODE_TMPDIR): the real /tmp/claude-<uid> is never written in.
+const sessionTemp = (t, project) => {
+  const temp = tmpDir('role-temp-');
+  t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
+  const id = crypto.randomUUID();
+  const scratchpadOf = (sessionId) => path.join(temp, projectSlugOf(project.root), sessionId, 'scratchpad');
+  const scratchpad = scratchpadOf(id);
+  fs.mkdirSync(scratchpad, { recursive: true, mode: 0o700 });
+  return { temp, id, scratchpad, scratchpadOf };
+};
+
+test('the session\'s own scratchpad folder is open; another session\'s, its parents and a way out through a link or .. are not', (t) => {
+  const { home, claudeDir } = claudeHome(t);
+  const project = makeStartedProject();
+  const { temp, id, scratchpad, scratchpadOf } = sessionTemp(t, project);
+  const env = { HOME: home, CLAUDE_CONFIG_DIR: claudeDir, CLAUDE_CODE_TMPDIR: temp };
+  const as = (file, { tool = 'Write', session = id, more = {} } = {}) => edit(project, file, { tool, event: { session_id: session, ...more }, env });
+  assert.equal(as(path.join(scratchpad, 'notes.txt')), '', 'a new file in it');
+  assert.equal(as(path.join(scratchpad, 'deep', 'er', 'a.md')), '', 'a file in a folder not made yet');
+  fs.writeFileSync(path.join(scratchpad, 'old.txt'), 'x');
+  assert.equal(as(path.join(scratchpad, 'old.txt'), { tool: 'Edit' }), '', 'an Edit of a file there');
+  assert.equal(as(path.join(project.root, 'src', 'app.js')), REFUSAL, 'a project file is still refused');
+  assert.equal(as(path.join(project.root, 'CLAUDE.md')), REFUSAL);
+  const other = scratchpadOf(crypto.randomUUID());
+  fs.mkdirSync(other, { recursive: true, mode: 0o700 });
+  assert.equal(as(path.join(other, 'a.txt')), REFUSAL, 'another session\'s scratchpad');
+  assert.equal(as(path.join(scratchpad, 'a.txt'), { session: crypto.randomUUID() }), REFUSAL, 'seen from another session');
+  assert.equal(as(path.join(scratchpad, 'a.txt'), { session: '' }), REFUSAL, 'no session id: refused');
+  assert.equal(as(path.join(path.dirname(scratchpad), 'a.txt')), REFUSAL, 'the session folder above it');
+  assert.equal(as(path.join(temp, 'a.txt')), REFUSAL, 'the temp folder itself');
+  assert.equal(as(path.join(os.tmpdir(), 'a.txt')), REFUSAL, 'the shared temp folder');
+  assert.equal(as(scratchpad), REFUSAL, 'the folder itself is no file in it');
+  assert.equal(as(path.join(scratchpad, '..', '..', id, 'scratchpad-x', 'a.txt')), REFUSAL, 'out with ..');
+  assert.equal(as(path.join(scratchpad, '..', '..', '..', '..', 'a.txt')), REFUSAL, 'far out with ..');
+  assert.equal(as(path.join(scratchpad, 'sub', '..', 'a.txt')), '', '.. that stays inside');
+  // links inside it that point out: to a file, to a file not there yet, to a folder
+  fs.symlinkSync(path.join(project.root, 'CLAUDE.md'), path.join(scratchpad, 'to-file'));
+  fs.symlinkSync(path.join(project.root, 'not-yet.js'), path.join(scratchpad, 'to-nothing'));
+  fs.symlinkSync(project.root, path.join(scratchpad, 'to-folder'));
+  fs.symlinkSync(path.join(scratchpad, 'loop'), path.join(scratchpad, 'loop'));
+  for (const file of ['to-file', 'to-nothing', path.join('to-folder', 'src', 'app.js'), path.join('to-folder', 'new.js'), path.join('loop', 'a.txt'), 'loop']) {
+    assert.equal(as(path.join(scratchpad, file)), REFUSAL, file);
+  }
+  fs.symlinkSync(path.join(scratchpad, 'old.txt'), path.join(scratchpad, 'to-inside'));
+  assert.equal(as(path.join(scratchpad, 'to-inside')), '', 'a link that stays inside');
+  // an agent is not refused anywhere, as before
+  assert.equal(as(path.join(project.root, 'src', 'app.js'), { more: { agent_id: 'a1' } }), '');
+});
+
+test('a scratchpad that is a link, or that others can write in, is not open', { skip: process.platform === 'win32' }, (t) => {
+  const { home, claudeDir } = claudeHome(t);
+  const project = makeStartedProject();
+  const { temp, scratchpadOf } = sessionTemp(t, project);
+  const env = { HOME: home, CLAUDE_CONFIG_DIR: claudeDir, CLAUDE_CODE_TMPDIR: temp };
+  const linked = crypto.randomUUID();
+  fs.mkdirSync(path.dirname(scratchpadOf(linked)), { recursive: true, mode: 0o700 });
+  fs.symlinkSync(project.root, scratchpadOf(linked));
+  assert.equal(edit(project, path.join(scratchpadOf(linked), 'src', 'app.js'), { tool: 'Write', event: { session_id: linked }, env }), REFUSAL, 'the scratchpad is a link to the project');
+  const linkedSession = crypto.randomUUID();
+  const elsewhere = tmpDir('role-elsewhere-');
+  t.after(() => fs.rmSync(elsewhere, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(elsewhere, 'scratchpad'), { mode: 0o700 });
+  fs.symlinkSync(elsewhere, path.join(temp, projectSlugOf(project.root), linkedSession));
+  assert.equal(edit(project, path.join(scratchpadOf(linkedSession), 'a.txt'), { tool: 'Write', event: { session_id: linkedSession }, env }), REFUSAL, 'the session folder is a link');
+  const shared = crypto.randomUUID();
+  fs.mkdirSync(scratchpadOf(shared), { recursive: true, mode: 0o700 });
+  fs.chmodSync(scratchpadOf(shared), 0o777);
+  assert.equal(edit(project, path.join(scratchpadOf(shared), 'a.txt'), { tool: 'Write', event: { session_id: shared }, env }), REFUSAL, 'others can write in it');
+});
+
+test('the desktop app\'s short scratchpad name is found from the session id; without CLAUDE_CODE_TMPDIR its claude-<uid> folder is not guessed', (t) => {
+  const { home, claudeDir } = claudeHome(t);
+  const project = makeStartedProject();
+  const { temp } = sessionTemp(t, project);
+  const id = crypto.randomUUID();
+  const digits = String(BigInt(`0x${crypto.createHash('sha256').update(id).digest('hex').slice(0, 16)}`) % (10n ** 12n)).padStart(12, '0');
+  const short = path.join(temp, 's', digits, 'scratchpad');
+  fs.mkdirSync(short, { recursive: true, mode: 0o700 });
+  const env = { HOME: home, CLAUDE_CONFIG_DIR: claudeDir, CLAUDE_CODE_TMPDIR: temp };
+  assert.equal(edit(project, path.join(short, 'a.txt'), { tool: 'Write', event: { session_id: id }, env }), '');
+  assert.equal(edit(project, path.join(temp, 's', digits, 'a.txt'), { tool: 'Write', event: { session_id: id }, env }), REFUSAL, 'its parent');
+  assert.equal(edit(project, path.join(short, 'a.txt'), { tool: 'Write', event: { session_id: id }, env: { ...env, CLAUDE_CODE_TMPDIR: '' } }), REFUSAL, 'not the temp folder Claude Code uses');
+  const config = loadConfig({ cwd: project.root, env: { CLAUDE_PROJECT_DIR: project.root } });
+  assert.ok(openFolders(config, { cwd: project.root, session_id: id }, env).includes(short));
+  assert.ok(!openFolders(config, { cwd: project.root }, env).some((folder) => folder.startsWith(temp)), 'no session id, no scratchpad');
 });
 
 test('a session started in a subfolder, or through a link, finds the memory folder Claude Code names after the project\'s root', (t) => {

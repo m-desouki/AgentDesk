@@ -108,7 +108,7 @@ const checkArguments = (tool, input) => {
 };
 const explanationProperties = {
   summary: text('What this is about, for the owner, in the project language'),
-  options: { type: 'array', description: 'The choices', items: { type: 'object', properties: { label: text('The choice'), effect: text('What happens if chosen') }, required: ['label'] } },
+  options: { type: 'array', description: 'The choices', items: { type: 'object', properties: { label: text('The choice'), effect: text('What happens if chosen'), kind: { type: 'string', enum: ['yes', 'no', 'later'], description: 'What choosing it means, set on every option. yes: the owner picks a way to settle it, keeping a thing as it is included; no: only refuses the whole matter (no further card for the task); later: puts it off. Left out, the page guesses from the label' } }, required: ['label'] } },
   combinable: { type: 'boolean', description: 'true only when the owner may take all the options together (several fixes, say): the card then gets an "All" button. Leave it out when one option excludes another (this or that, delete or keep)' },
   recommend: text('The recommended choice and why'),
   task: text('Decisions only: the TASK-n the question is about (several with commas), or "none". A task its title only mentions then keeps its own start card'),
@@ -257,8 +257,8 @@ const TOOLS = [
     name: 'monitor_card_details',
     title: 'Write a card explanation',
     annotations: { ...CHANGES, idempotentHint: true },
-    description: 'Writes or replaces the explanation shown when the owner opens a decision, task or suggestion draft. `removes` and `pictures` left out keep the list the card has; [] takes it off. A DRAFT-n also needs the draft\'s exact title.',
-    inputSchema: { type: 'object', properties: { id: text('decision-n, TASK-n or DRAFT-n'), title: text('Exact draft title (DRAFT-n only)'), ...explanationProperties }, required: ['id', 'summary'] },
+    description: 'Writes or replaces the explanation shown when the owner opens a decision, task or suggestion draft. `removes` and `pictures` left out keep the list the card has; [] takes it off. A DRAFT-n also needs the draft\'s exact title. Another `task` or other `options` on an open decision are refused, as a new card would be, while a task it asks about depends or waits on one an agent is working on, unless the card or this call says `startsNothing`.',
+    inputSchema: { type: 'object', properties: { id: text('decision-n, TASK-n or DRAFT-n'), title: text('Exact draft title (DRAFT-n only)'), ...explanationProperties, startsNothing: { type: 'boolean', description: 'Decisions only: true when no option of the card starts work on a task it names; left out, the card keeps what it said' } }, required: ['id', 'summary'] },
     run: (input) => runScript('card.js', ['details', JSON.stringify(input)]),
   },
   {

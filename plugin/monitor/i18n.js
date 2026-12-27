@@ -475,7 +475,7 @@
 
     // answers of the server to a click (the server answers in English)
     'errors': {
-      forbidden: 'غير مسموح', 'unknown task': 'المهمة غير موجودة', 'task is not To Do': 'المهمة ليست في «لم تبدأ»', 'task runs on Console credit': 'تعمل هذه المهمة الآن على رصيدك في Console',
+      forbidden: 'غير مسموح', 'unknown task': 'المهمة غير موجودة', 'task is not To Do': 'المهمة ليست في «لم تبدأ»', 'task runs on Console credit': 'تعمل هذه المهمة الآن على رصيدك في Console', 'task waits on a task that is being worked on': 'هذه المهمة تنتظر مهمة يجري العمل عليها الآن. اضغط «ابدأ» مرة أخرى بعد أن تنتهي تلك المهمة',
       'task already needs a decision': 'المهمة تحتاج إلى قرار بالفعل', 'task is already deferred': 'المهمة مؤجلة بالفعل', 'task is not deferred': 'المهمة غير مؤجلة',
       'unknown suggestion': 'المقترح غير موجود', 'suggestion is already deferred': 'المقترح مؤجل بالفعل', 'suggestion is not deferred': 'المقترح غير مؤجل', 'invalid decision id': 'رقم القرار غير صحيح', 'unknown decision': 'القرار غير موجود', 'decision is not open': 'القرار مغلق',
       'decision is already deferred': 'القرار مؤجل بالفعل', 'decision is not deferred': 'القرار غير مؤجل', 'invalid user action id': 'رقم الخطوة غير صحيح',
@@ -596,6 +596,8 @@
     'tasks.statusByHand': 'حالة غيرت يدويا',
     'tasks.statusByHandTip': 'نقلت لوحة المتابعة هذه المهمة إلى «In Progress» عند بدء منفذها، وحالتها في Backlog الآن «{status}». لن تغيرها اللوحة مرة أخرى.',
     'tasks.finishedOpen': 'انتهت ولم تسلم بعد',
+    'tasks.resultUndelivered': 'النتيجة لم تصل إليك',
+    'tasks.resultUndeliveredTip': 'سلم مساعد هذه المهمة نتيجته للمنسق ({when})، ولم يذكرها المنسق لك بعد: لا سطر في الأخبار ولا بطاقة ولا رسالة تذكر المهمة. تختفي العلامة حين يذكرها.',
     'tasks.finishedOpenTip': 'انتهى منفذها والمهمة ما زالت «In Progress»: لم تصلك النتيجة بعد. يضع المنسق Done بعد وصولها.',
     'tasks.empty': 'لا توجد مهام',
     'todo.empty': 'لا توجد مهام جاهزة',
@@ -1435,7 +1437,7 @@
     'day.yesterday': 'Yesterday',
 
     'errors': {
-      forbidden: 'Not allowed', 'unknown task': 'Task not found', 'task is not To Do': 'The task is not in «Not started»', 'task runs on Console credit': 'This task is running on your Console credit now',
+      forbidden: 'Not allowed', 'unknown task': 'Task not found', 'task is not To Do': 'The task is not in «Not started»', 'task runs on Console credit': 'This task is running on your Console credit now', 'task waits on a task that is being worked on': 'This task waits on a task that is being worked on now. Press “Start” again once that task has finished',
       'task already needs a decision': 'The task already needs a decision', 'task is already deferred': 'The task is already deferred', 'task is not deferred': 'The task is not deferred',
       'unknown suggestion': 'Suggestion not found', 'suggestion is already deferred': 'The suggestion is already deferred', 'suggestion is not deferred': 'The suggestion is not deferred', 'invalid decision id': 'Invalid decision id', 'unknown decision': 'Decision not found', 'decision is not open': 'The decision is closed',
       'decision is already deferred': 'The decision is already deferred', 'decision is not deferred': 'The decision is not deferred', 'invalid user action id': 'Invalid step id',
@@ -1552,6 +1554,8 @@
     'tasks.statusByHand': 'Status set by hand',
     'tasks.statusByHandTip': 'The monitor moved this task to “In Progress” when its builder started; its Backlog status is now “{status}”. The monitor does not change it again.',
     'tasks.finishedOpen': 'Finished, not handed over yet',
+    'tasks.resultUndelivered': 'Result not delivered to you',
+    'tasks.resultUndeliveredTip': 'This task\'s agent handed its result to the coordinator ({when}), and the coordinator has not told you yet: no feed line, card or message names the task. The mark goes once it does.',
     'tasks.finishedOpenTip': 'Its builder finished, and the task is still “In Progress”: the result has not reached you yet. The coordinator sets Done once it has.',
     'tasks.empty': 'No tasks',
     'todo.empty': 'No tasks ready',
@@ -1941,11 +1945,14 @@
   // …unless the label then takes it back by ending in «لكن لا» / «بس لا»; anything said after that «لا» is a condition, not a no
   const takenBack = `.*(?<![\\p{L}\\p{M}])(?:(?:و${marks})?${marked('لكن')}|${marked('بس')})${marks}[\\s،,:]+${laa}[\\s.!…]*(?![\\s\\S])`;
 
+  // «اتركها كما في التصميم», «سيبه زي ما هو» and «leave it as is» keep a thing the way it is: a choice, not a refusal
+  const keptAsIs = '(?!ا?\\s+(?:كما|ز[يى]\\s+ما(?:ه[ويى])?)(?![\\p{L}\\p{M}]))';
+
   // Not shown to anyone: patterns that recognise words in text the coordinator or an agent wrote (in either language).
   const match = {
     // a decision option that means "no / not now" is sent as rejected. \b only knows Latin letters: the Arabic «لا» and
     // «لأ» end where no letter, mark or digit follows, so «لا، اتركه» is a no while «لازم» and «لأن» are not
-    rejectOption: new RegExp(`^(?:(?=${yesPhrase}${takenBack})|(?!${yesPhrase})${laa}(?![\\p{L}\\p{M}\\p{N}])|رفض|ارفض|أج\\u0651?ل|اج\\u0651?ل|تأجيل|لاحق[\\u064B]?ا|اتركه|سيبه|ليس الآن|مش دلوقتي|no\\b|not now|reject|decline|defer|postpone|later\\b|leave it)`, 'iu'),
+    rejectOption: new RegExp(`^(?:(?=${yesPhrase}${takenBack})|(?!${yesPhrase})${laa}(?![\\p{L}\\p{M}\\p{N}])|رفض|ارفض|أج\\u0651?ل|اج\\u0651?ل|تأجيل|لاحق[\\u064B]?ا|اتركه${keptAsIs}|سيبه${keptAsIs}|ليس الآن|مش دلوقتي|no\\b|not now|reject|decline|defer|postpone|later\\b|leave it(?!\\s+as\\b))`, 'iu'),
     // of those, the ones that only put the choice off: no rejection (lib/rejected-card.js)
     postponeOption: /^(أج\u0651?ل|اج\u0651?ل|تأجيل|لاحق[\u064B]?ا|ليس الآن|مش دلوقتي|not now|defer|postpone|later\b)/i,
     // "recorded - will start after X": the first word is dropped from a start request's answer
