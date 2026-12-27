@@ -15,10 +15,12 @@
 //               answered: the owner answered its decision card and the coordinator has not acted on it yet;
 //               labelled `mockup`, or `visual` without `mockup-ok`: it waits for a mockup. `waitingMore`: how many other open tasks it
 //               depends on
-//   stalled     In Progress, nobody on it, `waitingOn` the open task it waits on (backlog dependencies not once `ownWorkDone`: past
+//   stalled     also a To Do task that was begun and has nobody on it (`begun`; see hasBegun): it keeps the reason notStarted would give it
+//               In Progress, nobody on it, `waitingOn` the open task it waits on (backlog dependencies not once `ownWorkDone`: past
 //               its gate, or its last run stopped, server.js); also a status of the project's own (Blocked, Review): somebody put it there, so it is not "not started"
 //               merged: its merge is on the main branch and nobody updated its status (`mergedUnclosed`, server.js)
-//   deferred    deferred by the owner, or labelled later, or its decision card was deferred
+//   deferred    deferred by the owner, or labelled later, or its decision card was deferred; `byClick`: the owner's own click did it, on the
+//               task or on its decision card (a label alone is no click)
 // `count` is the listed tasks (the sum of the groups). `owner` is the waiting cards, the hand's own number when the server passes it
 // (`ownerCount`, state.ownerWaiting.count): one card can name two tasks, two cards one task, and a card can name none.
 // A card names a task by its TASK-n in the title (decisions, user actions) or by a user action's `task` field. A decision whose card
@@ -82,14 +84,15 @@ const startReason = (task, { tasksById, saidByTask }) => {
   return back ? { kind: 'idle', reason: 'cycle', cycleWith: back } : { kind: 'idle', reason: 'notStarted' };
 };
 
-const classify = (task, { cardsByTask, awaitsApproval, tasksById, saidByTask, creditResults = new Set() }) => {
+const classify = (task, { cardsByTask, awaitsApproval, tasksById, saidByTask, creditResults = new Set(), putOffByCard = new Set() }) => {
   const cards = { ...cardsByTask.get(normalId(task.id)), ...(awaitsApproval(task) || heldBegun(task) ? { approval: 1 } : {}) };
   if (Object.keys(cards).length) return { kind: 'owner', reason: 'owner', cards, ...waitsOfTask(task, { tasksById, saidByTask }, task.status === 'In Progress' && !!task.ownWorkDone) };
-  if (shownStatus(task) === 'later') return { kind: 'idle', reason: 'deferred' };
+  const putOff = (byClick) => ({ kind: 'idle', reason: 'deferred', ...(byClick ? { byClick: true } : {}) });
+  if (shownStatus(task) === 'later') return putOff(task.deferred);
   if (task.mergedUnclosed) return { kind: 'idle', reason: 'merged' };
   if (creditResults.has(normalId(task.id))) return { kind: 'idle', reason: 'credit' };
   // its decision card is not waiting now: answered, or set aside
-  if (needsDecision(task) && task.asked) return { kind: 'idle', reason: ['answered', 'coordinator'].includes(task.asked) ? task.asked : 'deferred' };
+  if (needsDecision(task) && task.asked) return ['answered', 'coordinator'].includes(task.asked) ? { kind: 'idle', reason: task.asked } : putOff(putOffByCard.has(normalId(task.id)));
   if (task.status === 'In Progress') return { kind: 'idle', reason: 'idle', ...waitsOfTask(task, { tasksById, saidByTask }, !!task.ownWorkDone) };
   if (isOwnStatus(task)) return { kind: 'idle', reason: 'idle', ...waitsOfTask(task, { tasksById, saidByTask }) };
   return startReason(task, { tasksById, saidByTask });
@@ -126,20 +129,35 @@ const startHold = (task, context) => {
 };
 
 const RUN_REASON = { done: 'ran', failed: 'runFailed', stopped: 'runStopped' };
-const groupOf = (task, { kind, reason }) => {
+
+// Work on a task that is on record: a run of any kind (deploys, background jobs and helpers aside), a branch of its own, a checked
+// criterion, or a sub-task that is Done.
+const hasBegun = (task, { lastRunByTask, finishedParts }) => {
+  const id = normalId(task.id);
+  return lastRunByTask.has(id) || Boolean(task.ownBranch) || task.acDone > 0 || finishedParts.has(id);
+};
+// Every task id that has a finished part: TASK-1.2.1 is a part of TASK-1.2 and of TASK-1.
+const partsDone = (tasks) => new Set(tasks.filter((t) => t && t.status === 'Done').flatMap((t) => {
+  const numbers = normalId(t.id).slice('TASK-'.length).split('.');
+  return numbers.slice(1).map((_, i) => `TASK-${numbers.slice(0, i + 1).join('.')}`);
+}));
+
+const groupOf = (task, { kind, reason, begun }) => {
   if (kind === 'owner') return 'owner';
   if (reason === 'deferred') return 'deferred';
   if (reason === 'credit') return 'review';
-  return reason === 'merged' || task.status === 'In Progress' || isOwnStatus(task) ? 'stalled' : 'notStarted';
+  return begun || reason === 'merged' || task.status === 'In Progress' || isOwnStatus(task) ? 'stalled' : 'notStarted';
 };
 
 // An open task is in «Live operations» or here, never in neither and never in both: only what is drawn there (shownTaskIds: a live recorded
 // agent; pipelineRows) is left out. liveTaskIds, the tasks somebody works on (fresh edits in a worktree count), is the hand's rule for
 // approvals and hides nothing: such a task was once in neither list.
 // saidByTask: TASK id -> what the coordinator said the task waits on ('TASK-n' or 'none'); lastRunByTask: TASK id -> how its last run ended.
-const remainingTasks = ({ ownerCount, tasks = [], decisions = [], userActions = [], liveTaskIds = new Set(), shownTaskIds = new Set(), pipelineRows = [], saidByTask = new Map(), lastRunByTask = new Map(), requestsByTarget = new Map(), creditResults = new Set(), now = Date.now(), staleAfterMs = Infinity }) => {
+const remainingTasks = ({ ownerCount, tasks = [], decisions = [], userActions = [], liveTaskIds = new Set(), shownTaskIds = new Set(), pipelineRows = [], saidByTask = new Map(), lastRunByTask = new Map(), requestsByTarget = new Map(), creditResults = new Set(), putAway = [], now = Date.now(), staleAfterMs = Infinity }) => {
   const waits = (item) => !item.deferred && !item.withCoordinator && !settledByOwner(requestsByTarget.get(item.id), { now, staleAfterMs });
-  const context = { ...waitContext({ tasks, decisions, userActions, liveTaskIds, saidByTask, waits }), creditResults };
+  const putOffByCard = new Set(decisions.filter((d) => d.deferred && d.open !== false).flatMap(askedTasksOf));
+  const context = { ...waitContext({ tasks, decisions, userActions, liveTaskIds, saidByTask, waits }), creditResults, putOffByCard };
+  const work = { lastRunByTask, finishedParts: partsDone([...tasks, ...putAway]) };
   const { cardTotal, awaitsApproval } = context;
   const shownId = (id) => normalId(id) || String(id || '');
   const live = new Set([...shownTaskIds, ...pipelineRows.map((row) => row.id)].map(shownId));
@@ -153,7 +171,9 @@ const remainingTasks = ({ ownerCount, tasks = [], decisions = [], userActions = 
       const said = failedCheck || ran;
       // a wait or a missing mockup keeps its reason, and the failed check is said beside it: neither hides the other
       const beside = task.status === 'To Do' && task.checkFailed && ['dep', 'mockup', 'cycle'].includes(settled.reason);
-      const why = { ...settled, ...(said ? { reason: said } : {}), ...(beside ? { checkFailed: true } : {}) };
+      // a To Do task that was begun and that nobody is on is not «not started»
+      const begun = shownStatus(task) === 'To Do' && !liveTaskIds.has(task.id) && !['deferred', 'credit'].includes(settled.reason) && hasBegun(task, work);
+      const why = { ...settled, ...(said ? { reason: said } : {}), ...(beside ? { checkFailed: true } : {}), ...(begun ? { begun: true } : {}) };
       return { id: shownId(task.id), title: String(task.title || ''), status: shownStatus(task), ...why, group: groupOf(task, why) };
     })
     .sort((a, b) => GROUP_ORDER.indexOf(a.group) - GROUP_ORDER.indexOf(b.group) || byNumber(a.id, b.id));

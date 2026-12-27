@@ -4510,13 +4510,17 @@ const remCards = ({ decision = 0, question = 0, action = 0, approval = 0 }) => {
 };
 const remReason = (row) => {
   const waits = row.waitingOn ? tx('pipe.waitingOn', { id: waitingIds(row) }) : '';
-  if (row.group === 'owner') return [remCards(row.cards), waits].filter(Boolean).join(' · ');
-  const own = waits || (row.reason === 'cycle' ? (row.cycleWith ? tx('remaining.cycle', { id: row.cycleWith }) : '') : tx('remaining.reason')[row.reason] || '');
+  // one decision card and nothing else: said as what it waits for
+  const cards = row.group === 'owner' && Object.keys(row.cards).join() === 'decision' && row.cards.decision === 1 ? tx('remaining.yourDecision') : '';
+  if (row.group === 'owner') return [cards || remCards(row.cards), waits].filter(Boolean).join(' · ');
+  // begun with no other reason: nobody is on it; deferred by the owner's click: said as theirs
+  const key = row.begun && ['notStarted', 'ran'].includes(row.reason) ? 'unattended' : row.byClick ? 'putOff' : row.reason;
+  const own = waits || (row.reason === 'cycle' ? (row.cycleWith ? tx('remaining.cycle', { id: row.cycleWith }) : '') : tx('remaining.reason')[key] || '');
   return [own, row.checkFailed ? tx('remaining.reason').checkFailed : ''].filter(Boolean).join(' · ');
 };
 const remRow = (row) => {
   // a result that waits for a review is not "not started", whatever the task's file still says
-  const status = row.group === 'review' ? '' : tx('remaining.status')[row.status] || tx('tstatus')[row.status] || row.status;
+  const status = row.group === 'review' ? '' : row.begun ? tx('remaining.begun') : tx('remaining.status')[row.status] || tx('tstatus')[row.status] || row.status;
   const reason = remReason(row);
   const icon = row.waitingOn && row.group !== 'owner' ? { name: 'hourglass', cls: 'k-agent' } : { name: REM_GROUP_ICON[row.group], cls: REM_GROUP_CLASS[row.group] };
   // the owner's group asks for an answer: its sign stays and the bug goes before the number; elsewhere the bug is the tile's sign
@@ -5540,7 +5544,7 @@ const schedLoadText = (load) => tx('sched.ui.loadHigh', { one: schedNum(load.one
 // not loaded yet), the ones «Remaining» gives no reason to wait for.
 const schedStartable = (d, remaining) => new Set(d && d.room
   ? d.ready.filter((line) => line.action === 'start-build').map((line) => line.item)
-  : ((remaining && remaining.rows) || []).filter((row) => row.group === 'notStarted' && row.reason === 'notStarted').map((row) => row.id));
+  : ((remaining && remaining.rows) || []).filter((row) => (row.group === 'notStarted' || (row.group === 'stalled' && row.begun)) && row.reason === 'notStarted').map((row) => row.id));
 
 // The line: what can start (up to three marks, the first one lit) and how many. Empty when there is no open work to show, or the scheduler is off.
 const schedRowHtml = (d, now = Date.now()) => {
