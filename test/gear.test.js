@@ -180,6 +180,18 @@ test('the foot of the menu: the report, and the version that runs, hidden while 
   assert.deepEqual(await run("render({ ...rawState, about: {} }), [$('gear-version').hidden, $('gear-version').getClientRects().length]"), [true, 0]);
 });
 
+test('the two links at the foot of the menu keep their icons when the language changes', { skip: SKIP, timeout: 120000 }, async (t) => {
+  const { run, load, eventually } = await openPage(t);
+  await load();
+  const foot = "['report-open', 'help-open'].map((id) => { const icon = $(id).querySelector('svg').getBoundingClientRect(); return [$(id).textContent, icon.width, icon.height]; })";
+  await run(click('gear'));
+  assert.deepEqual(await run(foot), [['Report a problem', 13, 13], ['Help', 13, 13]]);
+  await run("document.querySelector('#langsw [data-lang=\"ar\"]').click()");
+  await eventually("document.documentElement.lang === 'ar' && typeof lastState !== 'undefined' && !!lastState", 'the page in Arabic');
+  await run(click('gear'));
+  assert.deepEqual(await run(foot), [['الإبلاغ عن مشكلة', 13, 13], ['شرح الصفحة', 13, 13]]);
+});
+
 for (const [language, words] of [['ar', 'شرح الصفحة'], ['en', 'Help']]) {
   test(`the help link at the foot of the menu (${language}): the foot fits, the menu closes, Escape and the X give the focus back to the gear`, { skip: SKIP, timeout: 120000 }, async (t) => {
     const { run, size, key, load, eventually } = await openPage(t, { language });
