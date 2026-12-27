@@ -13,8 +13,11 @@ umask 022
 
 LIB=/usr/local/libexec/agentdesk-gate
 IMAGE=agentdesk-gate:node22
-CPUS=4
-CONCURRENCY=2
+# The gate has all the server's cores: one test file per core. --cpu-shares 512 lets the server's own services go first when both
+# want the CPU. nproc: 6 on the first server (2 files at once took the load to only ~2 of 6).
+CORES=$(nproc)
+CPUS=$CORES
+CONCURRENCY=$CORES
 MEMORY=8g
 TIMEOUT_S=2700
 MAX_BUNDLE=$((256 * 1024 * 1024))
