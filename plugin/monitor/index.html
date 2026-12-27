@@ -1921,6 +1921,11 @@ document.addEventListener('keydown', unlockAudio, true);
 const CHECK_COLOR = { passed: 'var(--green)', failed: 'var(--red)', running: 'var(--amber)' };
 const checkTag = (c, task) => {
   if (!c?.result && task && !task.branch && !task.mergedOnMain && task.merged !== true) return ''; // monitor-only work has no gate: no «not checked yet»
+  // a gate that only waits for its turn records 'running' with phase 'queued' (lib/gate-result.js isQueued): an hourglass, not the flask
+  if (c?.result === 'running' && c.phase === 'queued') {
+    const said = esc(tx('gate.tipWait', { ids: c.task || task?.id || '' }));
+    return `<span class="tag ic" style="border-color:var(--amber);color:var(--amber)" title="${said}${c.commit ? ` · commit ${esc(c.commit)}` : ''}" role="img" aria-label="${said}">${ico('hourglass')}</span>`;
+  }
   const label = tx('check')[c?.result] || tx('check.none');
   const color = CHECK_COLOR[c?.result] || 'var(--line)';
   const title = c?.commit ? ` title="commit ${esc(c.commit)}"` : '';

@@ -4,7 +4,7 @@
 //  - the JSON is gzip-compressed once per distinct body, for clients that accept it.
 const zlib = require('zlib');
 
-const LIST_CHECK_FIELDS = ['result', 'commit'];
+const LIST_CHECK_FIELDS = ['result', 'commit', 'phase'];
 const MIN_GZIP_BYTES = 1024;
 
 const slimCheck = (check) => {

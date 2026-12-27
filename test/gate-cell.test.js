@@ -65,5 +65,8 @@ for (const language of ['ar', 'en']) {
       assert.ok(whereTip.includes(`${job('TASK-49')} (${words.gateWait})`), whereTip);
       assert.ok(whereTip.includes(job('TASK-48')) && !whereTip.includes(`${job('TASK-48')} (`), whereTip);
     }
+    const tagOf = (check) => `(() => { const box = document.createElement('div'); box.innerHTML = checkTag(${JSON.stringify(check)}); const tag = box.firstChild; const drawn = (name) => { const icon = document.createElement('span'); icon.innerHTML = ico(name); return tag.innerHTML === icon.innerHTML; }; return [tag.getAttribute('aria-label'), drawn('hourglass'), drawn('flask')]; })()`;
+    assert.deepEqual(await run(tagOf({ task: 'TASK-49', result: 'running', phase: 'queued' })), [waiting, true, false]);
+    assert.deepEqual((await run(tagOf({ task: 'TASK-48', result: 'running' }))).slice(1), [false, true]);
   });
 }
