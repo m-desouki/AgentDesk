@@ -12,7 +12,12 @@
 // runs `npm test` before a merge. A run of named files leaves it out: it is a quick run while working, and the gate still looks.
 // Then, again only with no file named, `claude plugin validate plugin` where `claude` is on PATH (scripts/plugin-validate.js).
 // On Windows the suite leaves out the files listed in test/windows-skips.json, each printed with its reason; a named file runs.
+// The machine load (TASK-498): `node --test` gets --test-concurrency=<half the cores> unless the caller passed one. A run of named files
+// takes the light lock (scripts/test-lock.js: at most two of this project at once, none while the load is above 3 x the cores) instead
+// of the machine lock; every run waits while the monitor's load guard holds the project (danger), and is on record for it
+// (plugin/monitor/lib/test-runs.js), which may pause it: paused time does not count against the time limit.
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
 
@@ -40,6 +45,55 @@ const splitArguments = (args) => {
 const timeLimitSeconds = (env) => {
   const value = Number(env.AGENTDESK_TEST_TIMEOUT_S ?? DEFAULT_TIMEOUT_S);
   return Number.isFinite(value) && value >= 0 ? value : DEFAULT_TIMEOUT_S;
+};
+
+// lib/load-level.js says the same; a copy of this script without the plugin folder (its own tests) needs it here.
+const coreCount = () => { const n = typeof os.availableParallelism === 'function' ? os.availableParallelism() : os.cpus().length; return Number.isInteger(n) && n > 0 ? n : 1; };
+const withConcurrency = (options, cores = coreCount()) => (options.some((option) => option === '--test-concurrency' || option.startsWith('--test-concurrency='))
+  ? options : [`--test-concurrency=${Math.max(1, Math.floor(cores / 2))}`, ...options]);
+
+// The state folder of the project this checkout belongs to (a worktree finds its main folder), '' when none: found from the folder
+// only, never from the session's binding or CLAUDE_PROJECT_DIR, so a copy of this script never writes into another project.
+const projectStateDir = () => {
+  try {
+    const config = require('../plugin/monitor/lib/config');
+    const file = config.findConfigFile(ROOT);
+    return file ? config.loadConfigFile(file).stateDir : '';
+  } catch { return ''; }
+};
+
+// Inside a gate's lane (AGENTDESK_GATE_RUN, or the machine lock's token) the run is part of that gate: the gate has waited already, and
+// the load guard judges the gate's tree, never this run on its own (a MAIN gate is never touched, nor anything under it).
+const inGate = (env = process.env) => Boolean(env.AGENTDESK_GATE_RUN || env.AGENTDESK_MACHINE_LOCK_TOKEN);
+
+// The gates of this project whose tests run now (their test-group records, with a live owner of the recorded start time), [] when none or not known. A gate that
+// only waits for the load is not one: a run of named files never queues behind a wait that may last half an hour.
+const projectGates = (stateDir) => {
+  if (!stateDir) return [];
+  const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+  const { startOf } = require('../plugin/monitor/lib/platform');
+  try { return require('../plugin/monitor/lib/test-runs').list(stateDir).filter((run) => run.kind === 'gate' && Number.isInteger(run.owner) && run.owner > 1 && alive(run.owner) && Boolean(run.ownerStart) && startOf(run.owner) === run.ownerStart).map((run) => String(run.task)); } catch { return []; }
+};
+
+// Why no run may start now, '' when it may. A run of named files also yields to this project's running gates and to a load above 3n.
+const loadBusy = ({ stateDir, named, env = process.env, load = () => os.loadavg()[0], cores = coreCount(), gates = () => projectGates(stateDir) }) => () => {
+  if (inGate(env)) return '';
+  if (stateDir) { try { if (require('../plugin/monitor/lib/load-guard').readGuard(stateDir).active) return 'the load to leave the danger level (the monitor holds new test runs of this project)'; } catch { /* no guard to ask */ } }
+  if (!named) return '';
+  const running = gates();
+  if (running.length) return `this project's gate to finish (${running.join(', ')})`;
+  const one = load();
+  return one > 3 * cores ? `the load to fall (${one.toFixed(1)}, above ${3 * cores}, 3 x the cores)` : '';
+};
+
+// SIGCONT to a tree this script started (the root and everything below it), for a pause no live monitor stands behind any more.
+const resumeTree = (root) => {
+  let lines = [];
+  try { lines = require('child_process').execFileSync('ps', ['-axo', 'pid=,ppid='], { encoding: 'utf8', timeout: 5000 }).split('\n'); } catch { /* only the root then */ }
+  const procs = lines.map((line) => line.trim().split(/\s+/).map(Number)).filter(([pid, ppid]) => pid > 1 && ppid >= 0);
+  const tree = new Set([root]);
+  for (let grew = true; grew;) { grew = false; for (const [pid, ppid] of procs) if (tree.has(ppid) && !tree.has(pid)) { tree.add(pid); grew = true; } }
+  for (const pid of tree) { try { process.kill(pid, 'SIGCONT'); } catch { /* gone */ } }
 };
 
 const suiteFiles = () => {
@@ -77,31 +131,62 @@ const main = () => {
   const locked = process.env.AGENTDESK_TEST_LOCK !== 'off';
   if (!locked) console.log('test lock: skipped (AGENTDESK_TEST_LOCK=off): this run does not wait for other heavy runs on this computer, and they do not wait for it');
   const limit = timeLimitSeconds(process.env);
-  const locks = locked ? require('./test-lock').takeTestLocks({ worktree: ROOT, limitSeconds: limit }) : null;
-  const release = () => locks?.release();
+  const stateDir = locked ? projectStateDir() : '';
+  const busy = loadBusy({ stateDir, named: named.length > 0 });
+  const light = locked && named.length && !inGate();
+  const testLock = locked ? require('./test-lock') : null;
+  const lightRelease = light ? testLock.takeLightLock({ dir: stateDir ? path.join(stateDir, 'locks') : testLock.lockDir(), worktree: ROOT, busy }) : null;
+  if (locked && !light) testLock.waitWhileBusy({ busy });
+  const locks = locked && !light ? testLock.takeTestLocks({ worktree: ROOT, limitSeconds: limit }) : null;
+  let testRun = '';
+  const release = () => { locks?.release(); lightRelease?.(); if (testRun) require('../plugin/monitor/lib/test-runs').unregister(testRun); };
   // macOS: the system lock's descriptor goes to `node --test` as its fd 3, so a wrapper killed outright (SIGKILL) leaves the lock with
   // the tests. The processes of the test files do not get it (node passes on only the descriptors it is told to).
   const stdio = locks && locks.fd !== null ? ['inherit', 'inherit', 'inherit', locks.fd] : 'inherit';
-  const child = spawn(process.execPath, ['--test', ...options, ...run], {
+  const child = spawn(process.execPath, ['--test', ...withConcurrency(options), ...run], {
     cwd: ROOT, stdio,
     // a test that runs this script is part of this run: it must not wait for the lock its own run holds
     env: { ...process.env, MONITOR_CONFIG: 'test/fixture-project/.claude/monitor.json', AGENTDESK_TEST_LOCK: 'off', ...(locks ? locks.machine.laneEnv : {}) },
   });
   // the old lock is the tests', not this script's: killed outright, it leaves them running and still holding it
   if (child.pid) locks?.handTo(child.pid);
+  if (child.pid && stateDir && !inGate()) {
+    try {
+      const { startOf } = require('../plugin/monitor/lib/platform');
+      testRun = require('../plugin/monitor/lib/test-runs').register(stateDir, { kind: 'npm-test', task: named.length ? 'named tests' : 'npm test', owner: process.pid, ownerStart: startOf(process.pid), root: child.pid, rootStart: startOf(child.pid), group: false });
+    } catch { /* the guard only goes without it */ }
+  }
   // whoever stops this script means the tests, and must not leave them running. SIGHUP goes on as SIGTERM: on SIGHUP `node --test`
   // ends without the processes it started for the test files
   const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'];
   let stopped = null;
   for (const signal of signals) process.on(signal, () => { stopped = signal; child.kill(signal === 'SIGHUP' ? 'SIGTERM' : signal); });
   let timedOut = false;
+  // Paused by the monitor's load guard: not the run's time. A pause no live monitor stands behind (killed outright) is undone here.
+  let pausedTotal = 0;
+  if (testRun) {
+    const runs = require('../plugin/monitor/lib/test-runs');
+    const guard = require('../plugin/monitor/lib/load-guard');
+    const pausedTick = runs.pausedClock(testRun, Date.now, () => guard.readGuard(stateDir).active);
+    setInterval(() => {
+      if (guard.healIfStale({ file: testRun, stateDir, resume: () => resumeTree(child.pid) })) console.error('test run: the monitor that paused these tests is gone; they go on');
+      pausedTotal += pausedTick();
+    }, 500).unref();
+  }
   if (limit > 0) {
-    setTimeout(() => {
+    let deadline = Date.now() + limit * 1000;
+    let pausedSeen = 0;
+    const timer = setInterval(() => {
+      deadline += pausedTotal - pausedSeen;
+      pausedSeen = pausedTotal;
+      if (Date.now() < deadline) return;
+      clearInterval(timer);
       timedOut = true;
       console.error(`test run: stopped after ${limit}s (AGENTDESK_TEST_TIMEOUT_S), counted from the start of the tests`);
       child.kill('SIGTERM');
       setTimeout(() => child.kill('SIGKILL'), 8000).unref();
-    }, limit * 1000).unref();
+    }, Math.min(1000, limit * 1000));
+    timer.unref();
   }
   child.on('error', (error) => { release(); console.error(`the tests could not be started: ${error.message}`); process.exitCode = 1; });
   child.on('exit', (status, signal) => {
@@ -113,5 +198,5 @@ const main = () => {
   });
 };
 
-module.exports = { selectTests, timeLimitSeconds };
+module.exports = { selectTests, timeLimitSeconds, withConcurrency, loadBusy, inGate, projectGates };
 if (require.main === module) main();

@@ -305,11 +305,15 @@ test('load: a warning from the core count that never shortens the list; loadStar
   const heavy = [4, 5, 6, 7].map((n) => worker(n, { model: n % 2 ? 'claude-opus-5-6' : 'claude-fable-5-2' }));
   const list = listOf({ tasks: [...tasks, ...[4, 5, 6, 7].map((n) => task(n, { status: 'In Progress' }))], workers: heavy, machine: { one: 25 } });
   assert.deepEqual(names(list.ready), ['TASK-1:start-build', 'TASK-2:start-build'], 'load 25 of 10 and 4 of 3 heavy agents hold nothing back');
-  assert.deepEqual(list.room, { heavy: { running: 4, limit: 3 }, load: { one: 25, limit: 10, cores: 10, high: true }, main: { running: false } });
+  assert.deepEqual(list.room, { heavy: { running: 4, limit: 3 }, load: { one: 25, limit: 10, danger: 30, cores: 10, level: 'high', high: true }, main: { running: false } });
   const high = (one, config, machine = {}) => { const { load } = listOf({ tasks, machine: { one, ...machine }, config }).room; return [load.limit, load.high]; };
   assert.deepEqual(high(9.9, {}), [10, false]);
   assert.deepEqual(high(5, { loadStart: 4 }), [4, true]);
   assert.deepEqual(high(5, {}, { cores: 0 }), [8, false], 'an unknown core count');
+  const room = (machine) => listOf({ tasks, machine }).room.load;
+  assert.equal(room({ one: 31 }).level, 'danger', 'above 3n from the reading alone');
+  assert.equal(room({ one: 26, level: 'danger' }).level, 'danger', 'the server\'s level (time rule) wins over the reading');
+  assert.equal(room({ one: 7, cores: 8 }).danger, 24);
 });
 
 // ---------- inputs ----------
