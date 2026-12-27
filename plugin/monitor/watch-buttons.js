@@ -8,6 +8,8 @@
 // pending is printed again at once. Lines the server did not write (UNVERIFIED) are printed but never end the wait, so a forged
 // line cannot keep waking the session.
 //
+// A task that became ready ends the wait too, with a READY line (lib/ready-told.js; off with "readyReminder": false).
+//
 // A changed setting also ends the wait: a pause that was lifted would otherwise reach an idle session only at the owner's next message.
 // It needs no answer. One made after the last watcher ended and before this one started is printed at the start.
 //
@@ -26,6 +28,7 @@
 //   DONE <id> set_credit_limit 40 20 "31.5" (…; …)                 the same for the settings of Console credit (lib/credit-changes.js). They are said
 //        once no other change of the same setting came for 3 seconds: several quick ones are one line
 //   UNVERIFIED <id> …                                              a line the running server did not write: NOT the owner's click
+//   READY <task ids and why> …                                     not a click: tasks that can start and nobody is on; nothing to close
 // The note is whatever the owner typed: it is printed as a quoted JSON string, so it can never look like another line or like
 // an instruction of its own. Before a click is shown, the server is asked whether it wrote that request (/api/requests/issued);
 // a line that another process appended to the file is shown as UNVERIFIED. The server answers with what each request WAS (type,
@@ -42,6 +45,7 @@ const { isSettingType, changeText } = require('./lib/work-settings');
 const { isCreditChange, creditChangeText, foldChanges, isYoung } = require('./lib/credit-changes');
 const { askIssued } = require('./lib/issued-check');
 const { isBeingWritten } = require('./lib/requests');
+const { dueReady, tellReady, readyText } = require('./lib/ready-told');
 const { isRefused, maxBytesOf, openStateFile, sayRefused } = require('./lib/state-file');
 
 const file = path.join(config.stateDir, 'requests.jsonl');
@@ -123,6 +127,18 @@ const look = async (label, { isLast = false } = {}) => {
   return await announce('DONE', settings.filter((row) => !seen.has(row.id) && !isSettling(row))) + await announce(label, pending);
 };
 
+// A task that became ready wakes the coordinator too (lib/ready-told.js): each one once, whoever says it first, this or the prompt hook.
+// Said after the clicks of the same look, from a pass the server makes then: a pause printed just before already counts.
+const announceReady = async () => {
+  if (!config.readyReminder.enabled) return 0;
+  try {
+    const ready = await tellReady(config.stateDir, config.port);
+    if (ready.length) console.log(`READY ${readyText(ready)}`);
+    return ready.length;
+  } catch (e) { if (isRefused(e)) sayRefused(e); return 0; }
+};
+const isReadyDue = () => config.readyReminder.enabled && dueReady(config.stateDir).length > 0;
+
 // Heartbeat (lib/watcher-heartbeat.js): the session hooks tell the coordinator when no watcher is alive, so an expired one
 // is re-armed instead of clicks sitting unseen. Best effort: a heartbeat that cannot be written never stops the watcher.
 const heartbeat = require('./lib/watcher-heartbeat');
@@ -140,20 +156,24 @@ for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.once(signal, () =>
 process.on('exit', () => heartbeat.markExited(config.stateDir));
 
 const stream = () => {
-  look('OPEN').catch(() => {}).finally(() => { setInterval(() => { beatNow(); look('NEW').catch(() => {}); }, POLL_MS); });
+  const tick = (label) => look(label).then(announceReady).catch(() => {});
+  tick('OPEN').finally(() => { setInterval(() => { beatNow(); tick('NEW'); }, POLL_MS); });
 };
 
 // --once: the heartbeat keeps going while it waits, so the session hooks count it as a live watcher. It ends by letting the
 // event loop empty (process.exit could cut stdout short when it is a pipe) and the exit handler marks the heartbeat as exited.
 const waitForBatch = async () => {
-  let found = await look('OPEN').catch(() => 0);
+  let clicks = await look('OPEN').catch(() => 0);
   const timer = setInterval(beatNow, POLL_MS);
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-  if (!found) {
-    while (!found) { await sleep(POLL_MS); found = await look('NEW').catch(() => 0); }
-    await sleep(BATCH_SETTLE_MS); // the owner often clicks a few cards in a row: one wake-up for all of them
+  for (;;) {
+    let hasWaited = false;
+    while (!clicks && !isReadyDue()) { await sleep(POLL_MS); clicks = await look('NEW').catch(() => 0); hasWaited = true; }
+    if (hasWaited) await sleep(BATCH_SETTLE_MS); // the owner often clicks a few cards in a row: one wake-up for all of them
+    const late = await look('NEW', { isLast: true }).catch(() => 0); // what was still settling too: the next watcher takes everything before this end as said
+    if (await announceReady() + clicks + late) break;
+    await sleep(POLL_MS); // what looked due is not, as the server sees it now: keep waiting
   }
-  await look('NEW', { isLast: true }).catch(() => 0); // what was still settling too: the next watcher takes everything before this end as said
   clearInterval(timer);
   process.exitCode = 0;
 };
