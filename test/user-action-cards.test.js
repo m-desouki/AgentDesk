@@ -14,19 +14,26 @@ const taskFile = (n, status) => `---\nid: TASK-${n}\ntitle: Work ${n}\nstatus: $
 const DAY = 24 * 3600 * 1000;
 const card = (id, extra = {}) => ({ id, title: `Step ${id}`, detail: 'do it', status: 'open', createdAt: new Date(Date.now() - 60000).toISOString(), ...extra });
 
-const boot = async (t, actions, files = {}) => {
+const boot = async (t, actions, files = {}, requests = []) => {
   const port = await freePort();
   const project = makeProject({ withGit: true, config: { port }, files });
   fs.mkdirSync(project.stateDir, { recursive: true });
   const file = path.join(project.stateDir, 'user-actions.json');
   fs.writeFileSync(file, JSON.stringify(Object.fromEntries(actions.map((a) => [a.id, a]))));
+  if (requests.length) fs.writeFileSync(path.join(project.stateDir, 'requests.jsonl'), requests.map((r) => `${JSON.stringify(r)}\n`).join(''));
   const server = startScript(project, 'server.js', []);
   t.after(async () => { server.child.kill('SIGTERM'); await server.exited; });
   const base = `http://127.0.0.1:${port}`;
   await waitFor(async () => { try { return (await fetch(`${base}/api/state`)).ok; } catch { return false; } }, { what: 'the server to answer', timeoutMs: 15000 });
   const state = async () => (await fetch(`${base}/api/state`)).json();
   const click = async (body) => fetch(`${base}/api/action`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: `http://127.0.0.1:${port}`, 'X-AgentDesk': '1', Cookie: await pageCookie(base) }, body: JSON.stringify(await withCardFp(base, body)) });
-  return { state, click, stored: () => JSON.parse(fs.readFileSync(file, 'utf8')) };
+  const close = (status) => {
+    const lines = fs.readFileSync(path.join(project.stateDir, 'requests.jsonl'), 'utf8').trim().split('\n');
+    const { id } = JSON.parse(lines[lines.length - 1]);
+    const res = runScript(project, 'card.js', ['request-close', JSON.stringify({ id, status, message: 'cannot reach the router' })]);
+    assert.equal(res.status, 0, res.stderr);
+  };
+  return { state, click, close, stored: () => JSON.parse(fs.readFileSync(file, 'utf8')) };
 };
 
 test('«done» closes the card itself at once, and «skip» closes it as skipped', async (t) => {
@@ -51,6 +58,54 @@ test('«delegate» leaves the card open: the coordinator still has to do the ste
   const { click, stored } = await boot(t, [card('step-a')]);
   assert.equal((await click({ type: 'delegate_step', target: 'step-a' })).status, 200);
   assert.equal(stored()['step-a'].status, 'open');
+});
+
+test('a handed-over step the coordinator closes as done is closed itself, so it stays away without the click', async (t) => {
+  const { state, click, close, stored } = await boot(t, [card('step-a')]);
+  await click({ type: 'delegate_step', target: 'step-a' });
+  close('done');
+  assert.equal(stored()['step-a'].status, 'done');
+  assert.equal(stored()['step-a'].closedBy, 'coordinator');
+  await waitFor(async () => (await state()).userActions.length === 0, { what: 'the card to leave' });
+});
+
+test('a click closed as done is closed, whatever happens to the card of its step', () => {
+  const closeWith = (cards) => {
+    const project = makeProject();
+    fs.mkdirSync(project.stateDir, { recursive: true });
+    fs.writeFileSync(path.join(project.stateDir, 'user-actions.json'), cards);
+    const file = path.join(project.stateDir, 'requests.jsonl');
+    fs.writeFileSync(file, `${JSON.stringify({ id: 'aaaaaaaaaaaaaaaa', type: 'delegate_step', target: 'step-a', status: 'picked', createdAt: new Date().toISOString() })}\n`);
+    const { status, stdout, stderr } = runScript(project, 'card.js', ['request-close', JSON.stringify({ id: 'aaaaaaaaaaaaaaaa', status: 'done', message: 'x' })]);
+    return { status, stdout, stderr, last: JSON.parse(fs.readFileSync(file, 'utf8').trim().split('\n').at(-1)).status };
+  };
+  const empty = closeWith('null');
+  assert.deepEqual([empty.status, empty.last, /NOTE/.test(empty.stdout)], [0, 'done', false], empty.stderr);
+  const broken = closeWith('{ "step-a": ');
+  assert.deepEqual([broken.status, broken.last], [0, 'done'], broken.stderr);
+});
+
+test('a handed-over step the coordinator rejects comes back, with its message', async (t) => {
+  const { state, click, close, stored } = await boot(t, [card('step-a')]);
+  await click({ type: 'delegate_step', target: 'step-a' });
+  close('rejected');
+  assert.equal(stored()['step-a'].status, 'open');
+  await waitFor(async () => (await state()).userActions[0].ownerSettled === false, { what: 'the card to come back' });
+  const s = await state();
+  assert.equal(s.ownerWaiting.steps, 1);
+  assert.equal(s.requests.find((r) => r.target === 'step-a').message, 'cannot reach the router');
+  assert.equal((await click({ type: 'delegate_step', target: 'step-a' })).status, 200, 'and it can be handed over again');
+});
+
+test('a step whose handover was closed as done before is closed before that click leaves the file', async (t) => {
+  const old = new Date(Date.now() - 20 * DAY).toISOString();
+  const { state, stored } = await boot(t, [card('step-a', { createdAt: new Date(Date.now() - 30 * DAY).toISOString() }), card('step-b')], {}, [
+    { id: 'aaaaaaaaaaaaaaaa', type: 'delegate_step', target: 'step-a', status: 'done', createdAt: old, at: old },
+    { id: 'bbbbbbbbbbbbbbbb', type: 'delegate_step', target: 'step-b', status: 'done', createdAt: old, at: old }, // step-b was opened again since
+  ]);
+  await waitFor(() => stored()['step-a'].status === 'done', { what: 'the sweep', timeoutMs: 80000 });
+  assert.equal(stored()['step-b'].status, 'open');
+  assert.deepEqual((await state()).userActions.map((u) => u.id), ['step-b']);
 });
 
 test('a card of a Done task, or of an archived one, is flagged taskDone and STILL counted', async (t) => {

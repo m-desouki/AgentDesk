@@ -34,7 +34,7 @@ const COUNTS = 'This many agents can work at the same time.';
 
 test('plus and minus go through the numbers the server takes, and stop at both ends', () => {
   const walk = (numbers, from, by) => { const seen = [from]; for (let next = logic.stepIn(numbers, from, by); next !== seen.at(-1); next = logic.stepIn(numbers, next, by)) seen.push(next); return seen; };
-  assert.deepEqual([walk(logic.AGENT_NUMBERS, 2, 1), walk(logic.AGENT_NUMBERS, 8, -1), walk(logic.AT_ONCE_NUMBERS, 1, 1)], [[2, 3, 4, 5, 6, 7, 8], [8, 7, 6, 5, 4, 3, 2], [1, 2, 3, 4, 5]]);
+  assert.deepEqual([walk(logic.AGENT_NUMBERS, 2, 1), walk(logic.AGENT_NUMBERS, 10, -1), walk(logic.AT_ONCE_NUMBERS, 1, 1)], [[2, 3, 4, 5, 6, 7, 8, 9, 10], [10, 9, 8, 7, 6, 5, 4, 3, 2], [1, 2, 3, 4, 5]]);
   for (let n = 0; n < 12; n++) assert.deepEqual([Boolean(changeOf('set_agents', String(n))), isAtOnce(n)], [logic.AGENT_NUMBERS.includes(n), logic.AT_ONCE_NUMBERS.includes(n)], String(n));
 });
 
@@ -47,7 +47,7 @@ test('a click shows before the server has it, and one task after another counts 
 });
 
 test('the header has the gear and the language only; the report is in the menu', () => {
-  const icons = html.slice(html.indexOf('<span class="rowicons">'), html.indexOf('<div class="hrow meta">'));
+  const icons = html.slice(html.indexOf('<span class="rowicons">'), html.indexOf('</header>'));
   const menu = icons.slice(icons.indexOf('id="gear-menu"'), icons.indexOf('id="langsw"'));
   assert.deepEqual([...icons.matchAll(/class="ibtn"/g)].length, 1);
   for (const id of ['set-parallel', 'set-pause', 'notify', 'sound', 'report-open']) assert.ok(menu.includes(`id="${id}"`), id);
@@ -72,6 +72,8 @@ const text = (id) => `document.getElementById('${id}').textContent`;
 const checked = (id) => `document.getElementById('${id}').getAttribute('aria-checked')`;
 
 test('the menu in a browser: saved by the server, the pause line, the keyboard, a small window, the report and the marks', { skip: SKIP, timeout: 120000 }, async (t) => {
+  const checksWidths = process.platform === 'darwin'; // the fonts of macOS
+  if (!checksWidths) t.diagnostic('text widths depend on macOS fonts');
   const { project, env, run, size, permission, key, load, eventually } = await openPage(t);
   const saved = () => readWorkSettings(project.root, env);
   await permission('denied');
@@ -94,20 +96,20 @@ test('the menu in a browser: saved by the server, the pause line, the keyboard, 
   assert.deepEqual(await run(NUMBER), ['2', '-x', false, COUNTS], 'the end below');
   await key('Tab', 9);
   assert.equal(await run('document.activeElement.id'), 'set-agents', 'the number is one stop of the keyboard');
-  for (let i = 0; i < 7; i++) await key('ArrowUp', 38); // one more than there are steps
-  await waitFor(() => saved().agents === 8, { what: 'the newest of quick keys: the largest number' });
-  assert.deepEqual(await run(NUMBER), ['8', 'x-', false, RAISED], 'a larger number: what it costs is said');
-  assert.deepEqual(await run("['valuenow', 'valuemin', 'valuemax', 'disabled'].map((name) => $('set-agents').getAttribute(`aria-${name}`))"), ['8', '2', '8', 'false']);
+  for (let i = 0; i < 9; i++) await key('ArrowUp', 38); // one more than there are steps
+  await waitFor(() => saved().agents === 10, { what: 'the newest of quick keys: the largest number' });
+  assert.deepEqual(await run(NUMBER), ['10', 'x-', false, RAISED], 'a larger number: what it costs is said');
+  assert.deepEqual(await run("['valuenow', 'valuemin', 'valuemax', 'disabled'].map((name) => $('set-agents').getAttribute(`aria-${name}`))"), ['10', '2', '10', 'false']);
   await run(click('set-agents-less'));
-  await waitFor(() => saved().agents === 7, { what: 'one step down' });
-  assert.deepEqual([await run(NUMBER), await run('document.activeElement.id')], [['7', 'xx', false, COUNTS], 'set-agents']);
+  await waitFor(() => saved().agents === 9, { what: 'one step down' });
+  assert.deepEqual([await run(NUMBER), await run('document.activeElement.id')], [['9', 'xx', false, COUNTS], 'set-agents']);
   await run(CUT_OFF_CREDIT_READS);
-  for (const [enabled, words] of [[true, 'Subscription agents only, beside credit tasks.'], [false, COUNTS]]) { await run(`credit = { ...credit, enabled: ${enabled}, isReady: ${enabled} }; renderCredit()`); assert.equal(await run(text('set-agents-sub')), words, 'the credit is named only while it is on'); assert.ok(await run("$('set-agents-sub').offsetHeight < 1.5 * parseFloat(getComputedStyle($('set-agents-sub')).lineHeight)"), 'one line'); }
+  for (const [enabled, words] of [[true, 'Subscription agents only, beside credit tasks.'], [false, COUNTS]]) { await run(`credit = { ...credit, enabled: ${enabled}, isReady: ${enabled} }; renderCredit()`); assert.equal(await run(text('set-agents-sub')), words, 'the credit is named only while it is on'); if (checksWidths) assert.ok(await run("$('set-agents-sub').offsetHeight < 1.5 * parseFloat(getComputedStyle($('set-agents-sub')).lineHeight)"), 'one line'); }
   await key('ArrowDown', 40); await key('ArrowLeft', 37); await key('ArrowRight', 39);
-  await waitFor(() => saved().agents === 6, { what: 'the arrows' });
+  await waitFor(() => saved().agents === 8, { what: 'the arrows' });
   // what a row does is not on the screen, but in its tooltip and in the description of its control
   assert.deepEqual(await run("['set-pause', 'set-parallel', 'notify', 'sound'].map((id) => { const line = $(`${id}-sub`); return line.hidden && line.textContent.length > 10 && $(`${id}-row`).title === line.textContent && $(id).getAttribute('aria-describedby') === line.id; })"), [true, true, true, true]);
-  assert.match(await run(text('set-parallel-sub')), /up to 6 agents/);
+  assert.match(await run(text('set-parallel-sub')), /up to 8 agents/);
   await key('Escape', 27);
   assert.deepEqual(await run("[document.activeElement.id, document.getElementById('gear-menu').hidden]"), ['gear', true]);
 
@@ -177,3 +179,27 @@ test('the foot of the menu: the report, and the version that runs, hidden while 
   assert.deepEqual(await run("[$('gear-main').lastElementChild.contains($('report-open')), $('gear-version').innerText.trim(), $('gear-version').lastElementChild.dir]"), [true, `Version ${version}`, 'ltr']);
   assert.deepEqual(await run("render({ ...rawState, about: {} }), [$('gear-version').hidden, $('gear-version').getClientRects().length]"), [true, 0]);
 });
+
+for (const [language, words] of [['ar', 'شرح الصفحة'], ['en', 'Help']]) {
+  test(`the help link at the foot of the menu (${language}): the foot fits, the menu closes, Escape and the X give the focus back to the gear`, { skip: SKIP, timeout: 120000 }, async (t) => {
+    const { run, size, key, load, eventually } = await openPage(t, { language });
+    await load();
+    const state = "[$('gear-menu').hidden, $('help').classList.contains('open'), document.activeElement.id]";
+    for (const width of [390, 570]) {
+      await size(width, 800);
+      await run(click('gear'));
+      await eventually("!$('gear-version').hidden", 'the version');
+      // one line: the middles of the three are level; nothing sticks out of the menu
+      assert.deepEqual(await run("(() => { const all = ['report-open', 'help-open', 'gear-version'].map((id) => $(id).getBoundingClientRect()), middle = (r) => (r.top + r.bottom) / 2; return [all.every((r) => Math.abs(middle(r) - middle(all[0])) < 3), $('gear-menu').scrollWidth <= $('gear-menu').clientWidth]; })()"), [true, true], `${width}`);
+      await run(click('gear'));
+    }
+    await run(click('gear'));
+    assert.deepEqual(await run("[$('help-open').textContent, getComputedStyle($('help-open')).color === getComputedStyle($('report-open')).color, getComputedStyle($('help-open')).fontSize === getComputedStyle($('report-open')).fontSize]"), [words, true, true]);
+    await run(click('help-open'));
+    assert.deepEqual(await run(state), [true, true, 'help-close']);
+    await key('Escape', 27);
+    assert.deepEqual(await run(state), [true, false, 'gear']);
+    await run(`${click('gear')}; ${click('help-open')}; ${click('help-close')}`);
+    assert.deepEqual(await run(state), [true, false, 'gear']);
+  });
+}

@@ -137,7 +137,7 @@ test('the record: what is known of a run later is kept, and a broken piece of it
 const newService = (t, { project = makeProject({ withGit: true }), env = homeEnv(), plan = 'done', tasks = ['TASK-1'], ...options } = {}) => {
   const tools = makeTools(tmpDir()); const now = { FAKE_PLAN: plan };
   const consoleKey = createConsoleKey({ root: project.root, env, platform: 'darwin', programs: tools.mac });
-  const service = createCreditService({ root: project.root, repo: project.root, stateDir: project.stateDir, worktreesDir: path.join(project.root, 'worktrees'), base: 'main', language: 'en', env, consoleKey, claude: tools.claude, extraEnv: now, lookMs: 50,
+  const service = createCreditService({ root: project.root, repo: project.root, stateDir: project.stateDir, worktreesDir: path.join(project.root, 'worktrees'), base: 'main', language: 'en', env, consoleKey, claude: tools.claude, extraEnv: now, lookMs: 50, reach: async () => 'yes',
     work: () => ({ parallel: false, agents: 2, paused: false }), findTasks: async () => ({ fit: [...tasks], unlabelled: 0, builds: tasks.length }),
     readTask: async (id) => ({ id, title: `Fix ${id}`, description: 'x', acceptanceCriteria: [], status: 'To Do', labels: ['credit-ok'] }), post: () => {}, ...options });
   t.after(() => service.close());

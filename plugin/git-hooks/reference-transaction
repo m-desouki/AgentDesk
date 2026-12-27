@@ -1,0 +1,123 @@
+#!/bin/sh
+# agentdesk-git-guard
+# Refuses to move a protected branch to a commit that has no line with result "pass" in <git common dir>/agentdesk/gate-ledger.jsonl.
+# `agentdesk guard install` copies this file into the hooks folder, fills in the empty values below and puts the rules it shares with
+# the plugin where the @ lines are. Line 2 marks it as ours; agentdesk start and merge warn when line 6 differs from theirs.
+# agentdesk-git-guard-version 3
+# Git asks at "prepared", the last moment a non-zero exit still stops the change; the other calls are only news.
+[ "$1" = prepared ] || exit 0
+CONFIG_FILE=''
+NODE=''
+# The protected branches (a JSON list) as they were at install. The hook never protects fewer branches than this list,
+# whatever the config says now: git merge writes the files of the commit before it moves the branch, so a commit that edits the config
+# would otherwise unprotect the branch it lands on. To protect fewer, run guard install again.
+INSTALLED=''
+PLACES='/opt/homebrew/bin/node /usr/local/bin/node'
+# Whether the ref was protected when the hook was installed; asked only when there is no node to read the config with. The shell
+# folds only ASCII letters, so any branch with a sign outside ASCII is refused: it may be a case variant of a listed name (K, the
+# Kelvin sign, is k where file names ignore case) that the pattern cannot match.
+listed() { return 1; }
+# each line: <old> <new> <ref>. Only branches can be protected: without one, nothing else is needed, and a program that runs git
+# with a short PATH can still fetch, tag and stash. Read with the shell alone, so that no missing program leaves the list empty.
+branches=''
+while read -r from to ref; do
+  case $ref in
+    [Rr][Ee][Ff][Ss]/[Hh][Ee][Aa][Dd][Ss]/*) branches="$branches$from $to $ref
+" ;;
+  esac
+done
+[ -n "$branches" ] || exit 0
+# The node that installed the hook, then the one on the PATH, then the usual places.
+if ! [ -x "$NODE" ]; then
+  NODE=$(command -v node) || for place in $PLACES; do [ -x "$place" ] && { NODE=$place; break; }; done
+fi
+if ! [ -x "$NODE" ]; then
+  fix="install Node.js or put it on the PATH, then run agentdesk guard install again; to take the guard away, delete $0"
+  # A config changed since the install may protect more than the list does.
+  if ! [ -r "$CONFIG_FILE" ] || [ "$CONFIG_FILE" -nt "$0" ]; then
+    echo "agentdesk guard: refused: no node, and $CONFIG_FILE is gone or was changed after the install, so the protected branches are not known; $fix" >&2
+    exit 1
+  fi
+  LC_ALL=C; export LC_ALL # byte ranges below
+  printf %s "$branches" | while read -r from to ref; do
+    case $ref in *[!!-~]*) echo "agentdesk guard: refused: $ref has a sign outside ASCII, which cannot be compared with the protected branches without node; $fix" >&2; exit 1 ;; esac
+    if listed "$ref"; then echo "agentdesk guard: refused: $ref is protected and no node was found to check it; $fix" >&2; exit 1; fi
+  done
+  exit
+fi
+# Given with -e: a file without an extension would be read as an ES module in a project whose package.json says "type": "module".
+# The script stands in single quotes, so it must not hold one.
+printf %s "$branches" | "$NODE" --input-type=commonjs -e '
+const fs = require("fs");
+const path = require("path");
+const { execFileSync } = require("child_process");
+const BRANCHES = "refs/heads/";
+const refuse = (why) => { console.error(`agentdesk guard: refused: ${why}`); process.exit(1); };
+const WAY_OUT = `to take the guard away, delete ${path.resolve(process.argv[2])}`;
+// One form for names that may be the same file: where file names ignore case and Unicode normalization (APFS), refs/heads/MAIN and
+// refs/heads/main are one file, and so are the two ways to write é. Upper then lower case also folds signs such as ſ (long s) to s.
+const plain = (ref) => ref.normalize("NFKC").toUpperCase().toLowerCase();
+
+// The rules of the plugin, as `guard install` found them.
+const branchRules = (() => {
+  const module = {};
+  // @branch-name
+  return module.exports;
+})();
+// The list of the config, which must be usable, joined to the list of the install: the hook never protects less than at install.
+const protectedRefs = (raw, installed) => new Set([...branchRules.protectedBranchesIn(raw), ...installed].map((name) => plain(BRANCHES + name)));
+
+// The ledger is in the git folder, which no checkout writes: git replaces an ignored file of the working tree with the copy a commit
+// holds, so a ledger there would read whatever lines a merged commit brought. `agentdesk merge` writes it beside the one in the state folder.
+const LEDGER = path.join("agentdesk", "gate-ledger.jsonl");
+
+const passedCommits = (file) => {
+  const passed = new Set();
+  fs.readFileSync(file, "utf8").split("\n").forEach((line, at) => {
+    if (!line.trim()) return;
+    let entry = null;
+    try { entry = JSON.parse(line); } catch { /* refused below */ }
+    if (!entry || typeof entry !== "object") throw new Error(`line ${at + 1} of ${file} cannot be read`);
+    if (entry.result === "pass") passed.add(entry.commit);
+  });
+  return passed;
+};
+
+const git = (...words) => execFileSync("git", words, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+const orEmpty = (read) => { try { return read(); } catch { return ""; } };
+const isZero = (id) => /^0+$/.test(id);
+
+// git pack-refs, which git gc runs, moves no branch but opens transactions that look like a change: it writes the value a branch
+// already has into packed-refs (old is zeroes), and then removes the loose file (new is zeroes). That second one differs from a
+// deletion in two ways: packed-refs already holds the old value, and git does not hold packed-refs.lock, as it does to delete.
+const isPacking = (from, to, ref) => {
+  if (!isZero(to)) return orEmpty(() => git("rev-parse", "--verify", "--quiet", ref)) === to;
+  if (isZero(from)) return false;
+  const common = path.resolve(git("rev-parse", "--git-common-dir"));
+  if (fs.existsSync(path.join(common, "packed-refs.lock"))) return false;
+  return orEmpty(() => fs.readFileSync(path.join(common, "packed-refs"), "utf8")).split("\n").includes(`${from} ${ref}`);
+};
+
+try {
+  // <new> is all zeroes for a deletion, and <old> is too when the caller named no old value: equal, but not a line without a change.
+  const moves = fs.readFileSync(0, "utf8").split("\n").filter(Boolean).map((line) => line.split(" "))
+    .filter(([from, to]) => from !== to || isZero(to));
+  if (moves.length) {
+    const file = process.argv[1];
+    if (!file) throw new Error("this copy names no config file; run guard install");
+    const installed = orEmpty(() => JSON.parse(process.argv[3]));
+    if (!Array.isArray(installed) || !installed.length) throw new Error("this copy holds no list of protected branches from the install; run guard install");
+    const raw = JSON.parse(fs.readFileSync(file, "utf8").replace(/^\uFEFF/, ""));
+    const guarded = protectedRefs(raw, installed);
+    const checked = moves.filter(([from, to, ref]) => guarded.has(plain(ref)) && !isPacking(from, to, ref));
+    if (checked.length) {
+      const ledger = path.join(path.resolve(git("rev-parse", "--git-common-dir")), LEDGER);
+      const passed = passedCommits(ledger);
+      for (const [, to, ref] of checked) {
+        if (isZero(to)) refuse(`${ref} is protected and cannot be deleted or renamed. After git branch -M onto it, the other branch may be gone: git fsck --lost-found finds its commits`);
+        if (!passed.has(to)) refuse(`${ref} is protected, and ${ledger} has no passed check of ${to}. agentdesk merge TASK-n <branch> moves it after the gate`);
+      }
+    }
+  }
+} catch (e) { refuse(`${e.message}; ${WAY_OUT}`); }
+' "$CONFIG_FILE" "$0" "$INSTALLED"

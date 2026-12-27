@@ -20,7 +20,8 @@ const depsOf = (t) => (Array.isArray(t && t.dependencies) ? t.dependencies : Str
 const median = (xs) => { const s = xs.slice().sort((a, b) => a - b); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 
 // ---- durations (minutes) from the records: medians once there are 3 samples ----
-const durationsOf = ({ timing, gateRuns }) => {
+// has: { gate, deploy } (stagesOf); a stage the project does not have gets no minutes, so the expected finish leaves it out.
+const durationsOf = ({ timing, gateRuns, has = { gate: true, deploy: true } }) => {
   const out = { ...DEFAULT_MINUTES };
   const round1 = (minutes) => Math.round(minutes * 10) / 10;
   for (const [key, v] of Object.entries((timing && timing.stage) || {})) {
@@ -33,8 +34,18 @@ const durationsOf = ({ timing, gateRuns }) => {
     const seconds = ((gateRuns && gateRuns[lane]) || []).slice(-20).map((r) => Number(r.seconds)).filter((s) => s > 0);
     if (seconds.length >= 3) out[key] = round1(median(seconds) / 60);
   }
+  if (!has.gate) { delete out.gateFast; delete out.gateFull; }
+  if (!has.deploy) delete out.deploy;
   return out;
 };
+
+const hasGateRecord = ({ gatesRunning, checks, gateRuns }) => gatesRunning.length > 0 || Object.keys(checks).length > 0 || Object.values(gateRuns || {}).some((runs) => Array.isArray(runs) && runs.length > 0);
+
+// Which of these stages the project has: set up in monitor.json (gate, deploy: the config's blocks), or on record.
+const stagesOf = ({ gate, deploy, gatesRunning = [], checks = {}, gateRuns, deploys = [] }) => ({
+  gate: Boolean((gate && (gate.hasOwnLanes || (gate.jobCommands || []).length)) || hasGateRecord({ gatesRunning, checks, gateRuns })),
+  deploy: Boolean((deploy && deploy.backupPattern) || deploys.length),
+});
 
 // ---- the step a task waits on ----
 // From the pipeline row when there is one (server.js buildPipeline: 0 build, 1 review, 2 task gate, 3 merge, 4 MAIN, 5 deploy);
@@ -44,7 +55,7 @@ const durationsOf = ({ timing, gateRuns }) => {
 const stepOf = (task, row, runs, hasChanges) => {
   if (row) return { step: row.step, state: row.state, since: row.since, local: !!row.local, commit: row.commit || '', rereview: !!row.rereview, fix: !!row.fix };
   const check = task.check;
-  if (check && check.result === 'passed' && !task.merged) return { step: 3, state: 'wait', since: check.finishedAt };
+  if (check && check.result === 'passed' && task.merged === false) return { step: 3, state: 'wait', since: check.finishedAt };
   if (check && check.result === 'failed') return { step: 2, state: 'fail', since: check.finishedAt };
   const stage = task.status !== 'To Do' || hasChanges ? stageFromRuns(runs) : null;
   if (stage) return { step: stage.step, state: stage.state, since: stage.since, rereview: stage.rereview, fix: stage.fix };
@@ -81,7 +92,7 @@ const buildSnapshot = (state, extra = {}) => {
   const workers = [...(state.workers || []), ...(state.archivedWorkers || [])].filter((w) => w && !w.fromWorktree);
   const machine = state.machine || {};
   const gatesRunning = [...new Set((machine.gateIds || []).map(String))];
-  const gates = gatesRunning.length > 0 || Object.keys(checks).length > 0 || Object.values(extra.gateRuns || {}).some((runs) => Array.isArray(runs) && runs.length > 0);
+  const gates = hasGateRecord({ gatesRunning, checks, gateRuns: extra.gateRuns });
 
   // Running work: every live recorded agent (side jobs too: they are heavy or not like any other).
   const running = (state.workers || []).filter((w) => w && w.active && !w.fromWorktree).map((w) => {
@@ -99,7 +110,7 @@ const buildSnapshot = (state, extra = {}) => {
   const runsOf = new Map();
   for (const w of workers) for (const id of [String(w.taskId || '').toUpperCase(), ...(w.alsoTasks || [])]) runsOf.set(id, [...(runsOf.get(id) || []), w]);
   const saidByTask = new Map([...runsOf].map(([id, runs]) => [id, saidWaitOf(runs)]));
-  const holds = waitContext({ tasks, decisions: state.decisions, userActions: state.userActions, saidByTask, waits: (card) => !card.deferred && !card.ownerSettled });
+  const holds = waitContext({ tasks, decisions: state.decisions, userActions: state.userActions, saidByTask, waits: (card) => !card.deferred && !card.ownerSettled && !card.withCoordinator });
 
   const items = [];
   const mainCovers = [];
@@ -138,14 +149,17 @@ const buildSnapshot = (state, extra = {}) => {
     if (action === 'deploy') { deployCovers.push(item); deployCommit = deployCommit || where.commit; continue; }
 
     // What holds it back. Only work that is already merged goes on whatever its dependencies say; a mockup holds the build only. A row the
-    // server marked as waiting on another open task (the hourglass) is held at every step.
+    // server marked as waiting on another open task (the hourglass) is held at every step listed for the task itself; the MAIN gate and
+    // the deploy, taken out above, are never held by it.
     const merged = where.step >= 4;
     const hold = startHold(task, holds);
     const waitsOn = row && TASK_ID.test(String(row.waitingOn || '')) ? row.waitingOn : '';
-    if (isCreditResult) item.blocked = { code: 'credit' };
+    // a result from the credit of a labelled task is not for review yet: it gets the holds of any other task
+    if (isCreditResult && !hasLabel(task, LABEL.needsDecision)) item.blocked = { code: 'credit' };
     else if (hold && !(merged && (hold.on || hold.code === 'status')) && !(hold.code === 'mockup' && action !== 'start-build')) item.blocked = hold;
     else if (waitsOn) item.blocked = { code: 'deps', on: [waitsOn] };
-    else if (action === 'start-build' && hasLabel(task, LABEL.needsDecision) && !task.ownerSettled) item.blocked = { code: 'owner' };
+    // the label holds until it is taken off; the owner's start click frees only the build it asked about
+    else if (hasLabel(task, LABEL.needsDecision) && !(action === 'start-build' && task.ownerSettled)) item.blocked = { code: 'owner' };
     // One failed MAIN gate marks every task its commit covers: one fix is listed, the others wait for it.
     if (item.failedStage === 'main' && !item.blocked) {
       if (mainFix) item.blocked = { code: 'deps', on: [mainFix] };
@@ -165,7 +179,7 @@ const buildSnapshot = (state, extra = {}) => {
     items.push({ ...shared('DEPLOY', 'deploy', 5, deployCovers), commit: passed || deployCommit, ...(deployCovers.some((c) => c.held) ? { held: true } : {}) });
   }
 
-  return { now, load: { one: Number(machine.one) || 0, cores: Number(machine.cores) || 0 }, gatesRunning, running, items };
+  return { now, load: { one: Number(machine.one) || 0, cores: Number(machine.cores) || 0, ...(machine.level ? { level: machine.level } : {}) }, gatesRunning, running, items };
 };
 
-module.exports = { buildSnapshot, durationsOf, DEFAULT_MINUTES };
+module.exports = { buildSnapshot, durationsOf, stagesOf, DEFAULT_MINUTES };

@@ -73,3 +73,15 @@ test('the reported progress and step reach the task row, the side-work row and t
   const worker = state.workers.find((w) => w.name === 'exec-rep');
   assert.deepEqual([worker.progress, worker.step], [40, 'writing tests']);
 });
+
+// The time the machine slept is not silence, and a start of the server is no sleep: it was silent before it, and is told at once.
+test('a server started again tells at once of an agent that has been quiet past the limit', async (t) => {
+  const port = await freePort();
+  const project = makeProject({ withGit: true, config: { port, language: 'en' } });
+  fs.mkdirSync(project.stateDir, { recursive: true });
+  fs.writeFileSync(path.join(project.stateDir, 'agents.json'), JSON.stringify({ 'by-hand': agentRow('by-hand', '', 45) }));
+  const server = startScript(project, 'server.js', []);
+  t.after(async () => { server.child.kill('SIGTERM'); await server.exited; });
+  const feed = () => { try { return fs.readFileSync(path.join(project.stateDir, 'feed.jsonl'), 'utf8'); } catch { return ''; } };
+  await waitFor(() => /by-hand/.test(feed()), { what: 'the notice at the first sweep', timeoutMs: 20000 });
+});

@@ -83,3 +83,12 @@ test('a created_date without a zone is UTC, whatever zone the machine is in', ()
   for (const TZ of ['UTC', 'America/New_York', 'Asia/Tokyo'])
     assert.deepEqual(JSON.parse(require('child_process').execFileSync(process.execPath, ['-e', script], { cwd: lib, encoding: 'utf8', env: { ...process.env, TZ } })), [false, true, false, true], TZ);
 });
+
+test('the task a branch is named for: task-N, task-N-words, credit/task-N-words, task/TASK-N and TASK-N', () => {
+  const { taskIdOfBranch } = require('../plugin/monitor/lib/task-refs');
+  for (const name of ['task-9', 'task-9-short-words', 'credit/task-9-more-words', 'credit/task-9', 'task/TASK-9', 'TASK-9']) assert.equal(taskIdOfBranch(name), 'TASK-9', name);
+  assert.equal(taskIdOfBranch('task-1.2'), 'TASK-1.2');
+  assert.equal(taskIdOfBranch('task-9-2fa'), 'TASK-9', 'words may start with a digit when they hold a letter');
+  assert.equal(taskIdOfBranch('credit/task-9-98e47249'), 'TASK-9');
+  for (const name of ['task-9-3', 'fix/task-9', 'credit/task/TASK-9', 'task-', 'main', '']) assert.equal(taskIdOfBranch(name), '', name);
+});

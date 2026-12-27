@@ -179,11 +179,36 @@ test('janitor.enabled: on by default, off only with a real false; anything else 
   for (const wrong of ['false', 0, 'off']) assert.throws(() => load({ enabled: wrong }), /janitor\.enabled must be true or false/);
 });
 
+test('deploy.backupPattern: a string with {stamp}, or none; anything else is an error', () => {
+  const load = (backupPattern) => loadConfig({ cwd: makeProject({ config: { deploy: { backupPattern } } }).root, env: NO_ENV });
+  assert.equal(load(undefined).deploy.backupPattern, '');
+  assert.equal(load('').deploy.backupPattern, '');
+  assert.equal(load('b/{stamp}.gz').deploy.backupPattern, 'b/{stamp}.gz');
+  for (const wrong of ['backup.sql', '{Stamp}', 1, true, null, ['{stamp}']]) assert.throws(() => load(wrong), /"deploy\.backupPattern" must be a string that holds \{stamp\}/);
+});
+
+test('a full lane given without a command keeps the built-in one', () => {
+  const load = (full) => loadConfig({ cwd: makeProject({ config: { gate: { lanes: { full } } } }).root, env: NO_ENV }).gate;
+  const partial = load({ usualSeconds: 90 });
+  assert.deepEqual([partial.lanes.full.command, partial.lanes.full.usualSeconds, partial.hasOwnLanes], ['npm run verify', 90, false]);
+  assert.equal(load({ explain: 'x' }).lanes.full.usualSeconds, 360);
+  assert.equal(load({ command: 'make check' }).hasOwnLanes, true);
+  for (const wrong of [{ command: '' }, { command: 1 }, 'npm test', null]) assert.throws(() => load(wrong), /gate\.lanes\.full\.command must be/);
+});
+
 test('janitor and gate defaults', () => {
   const config = loadConfig({ cwd: makeProject().root, env: NO_ENV });
   assert.equal(config.janitor.mainCheckoutGateOnly, false);
   assert.deepEqual(config.janitor.fixtureScripts, ['scripts/qa-fixture-server.js']);
   assert.equal(config.gate.timeoutSeconds, 3600);
+});
+
+test('gate.loadStartPerCore: the load line of a gate per core, 1 (the core count) unless set', () => {
+  const per = (gate) => loadConfig({ cwd: makeProject({ config: { gate } }).root, env: NO_ENV }).gate.loadStartPerCore;
+  assert.equal(per({}), 1);
+  assert.equal(per({ loadStartPerCore: 1.5 }), 1.5);
+  assert.equal(per({ loadStartPerCore: '2' }), 2);
+  assert.equal(per({ loadStartPerCore: 0 }), 1, 'out of range: the default');
 });
 
 test('numbers written as strings in the config count as those numbers', () => {

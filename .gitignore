@@ -5,3 +5,5 @@ node_modules/
 .DS_Store
 .export-deny
 *-E
+worktrees/
+.page-removals

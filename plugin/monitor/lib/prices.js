@@ -55,16 +55,22 @@ const perToken = (entry) => Object.fromEntries(PRICE_KEYS.map((key) => [key, ent
 // The prices to use for one project, as dollars per token keyed by model id, or null when the estimate is turned off.
 //   pricing      the project's "pricing" (already checked by lib/config.js): false, or { model: { input, output, cacheWrite, cacheRead } } per million tokens
 //   filePrices   what readPrices() got from "usage.pricesFile" (dollars per token), or null
-// Later sources win: the built-in table, then the file, then "pricing".
+// Later sources win: the built-in table, then the file, then "pricing". "pricing" for a base id also covers the dated and
+// tagged ids of that model, so the file's entries for those are left out.
+const SOURCES = new WeakMap(); // price → 'list', 'file' or 'project'
+const sourceOf = (price) => SOURCES.get(price);
 const resolvePrices = ({ pricing = {}, filePrices = null } = {}) => {
   if (pricing === false) return null;
-  const prices = Object.fromEntries(Object.entries(LIST_PRICES_PER_MTOK).map(([model, entry]) => [model, perToken(entry)]));
-  for (const [model, entry] of Object.entries(filePrices || {})) prices[model] = entry;
-  for (const [model, entry] of Object.entries(pricing || {})) if (isPrice(entry)) prices[model] = perToken(entry);
+  const prices = {};
+  const use = (model, price, source) => { SOURCES.set(price, source); prices[model] = price; };
+  const own = Object.fromEntries(Object.entries(pricing || {}).filter(([, entry]) => isPrice(entry)));
+  for (const [model, entry] of Object.entries(LIST_PRICES_PER_MTOK)) use(model, perToken(entry), 'list');
+  for (const [model, entry] of Object.entries(filePrices || {})) if (!own[baseModelId(model)]) use(model, entry, 'file');
+  for (const [model, entry] of Object.entries(own)) use(model, perToken(entry), 'project');
   return prices;
 };
 
 // The price of one model: its exact id first (a project may price a dated snapshot on its own), then its base id.
 const priceFor = (prices, model) => (prices ? prices[model] || prices[baseModelId(model)] || null : null);
 
-module.exports = { PRICES_CHECKED_ON, PRICES_SOURCE, LIST_PRICES_PER_MTOK, PRICE_KEYS, baseModelId, isPrice, resolvePrices, priceFor };
+module.exports = { PRICES_CHECKED_ON, PRICES_SOURCE, LIST_PRICES_PER_MTOK, PRICE_KEYS, baseModelId, isPrice, resolvePrices, priceFor, sourceOf };

@@ -1,23 +1,24 @@
 // The keys .claude/monitor.json may hold, and the ones in a file that AgentDesk does not know. A misspelled key has no effect, and
 // nothing said so: `init`, `start` and `status` now do, in one line. It is never an error. test/config-keys.test.js keeps this list in
-// step with docs/REFERENCE.md and lib/config.js. No dependencies.
+// step with docs/REFERENCE.md and lib/config.js.
 const { nearestWord } = require('./nearest-word');
 
-const LANE = { command: 1, usualSeconds: 1, explain: 1, requiresScript: 1, planCommand: 1 };
+const LANE = { command: 1, usualSeconds: 1, explain: 1, requiresScript: 1, planCommand: 1, machineLock: 1 };
 const SWITCH = { enabled: 1 };
 // 1: a value, looked at no further (its own check is in lib/config.js, or its keys are the user's: "pricing" holds model names).
 const KNOWN = {
   name: 1, title: 1, port: 1, language: 1, root: 1, repo: 1, backlogDir: 1, worktreesDir: 1, mainBranch: 1, stateDir: 1, archiveDir: 1,
-  openInBrowser: 1, notifications: 1, remoteHosts: 1, protectedPorts: 1, permanentWorktrees: 1, pricing: 1,
-  gate: { lanes: { fast: LANE, full: LANE }, testDir: 1, testNames: 1, timeoutSeconds: 1, streamEvents: 1, jobCommands: 1, killGuard: 1, checkoutGuard: 1 },
+  openInBrowser: 1, notifications: 1, statusFromEvents: 1, remoteHosts: 1, protectedPorts: 1, protectedBranches: 1, permanentWorktrees: 1, pricing: 1,
+  gate: { lanes: { fast: LANE, full: LANE }, testDir: 1, testNames: 1, timeoutSeconds: 1, loadStartPerCore: 1, streamEvents: 1, jobCommands: 1, killGuard: 1, checkoutGuard: 1 },
   deploy: { backupPattern: 1 },
-  janitor: { enabled: 1, unscopedKinds: 1, mainCheckoutGateOnly: 1, fixtureScripts: 1, nextLauncherScripts: 1, plumbingScripts: 1, disposableIgnored: 1 },
+  janitor: { enabled: 1, auto: 1, unscopedKinds: 1, mainCheckoutGateOnly: 1, fixtureScripts: 1, nextLauncherScripts: 1, plumbingScripts: 1, disposableIgnored: 1 },
   requests: { staleAfterHours: 1 },
   ownerSteps: { enabled: 1, verbs: 1, skipVerbs: 1 },
   closingCheck: { enabled: 1, verbs: 1, skipVerbs: 1 },
-  dispatchReminder: SWITCH, coordinatorReminders: SWITCH, net: SWITCH,
+  dispatchReminder: SWITCH, coordinatorReminders: SWITCH, editGuard: SWITCH, resultGuard: SWITCH, roleLine: SWITCH, autoGate: SWITCH, net: SWITCH,
   usage: { enabled: 1, pricesFile: 1 },
   scheduler: { mode: 1, maxHeavy: 1, loadStart: 1 },
+  taskCap: { open: 1, running: 1 },
   pages: { map: 1 },
 };
 // Keys of older versions: they do nothing any more, and a config that still has them is no mistake (docs/REFERENCE.md).
@@ -43,4 +44,34 @@ const unknownKeysLine = (found) => {
   return `note: monitor.json has ${found.length === 1 ? 'a key' : 'keys'} AgentDesk does not know, without effect: ${names.join(', ')}${more}`;
 };
 
-module.exports = { unknownKeys, unknownKeysLine, KNOWN };
+// One line for a `language` the dictionary does not have, or ''. 'ar-EG' counts as 'ar', as in i18n.normalize.
+const unknownLanguageLine = (language, languages) => {
+  if (typeof language !== 'string' || languages.includes(language.toLowerCase().split(/[-_]/)[0])) return '';
+  return `note: monitor.json has "language": ${shown(language)}, which AgentDesk does not have (it has ${languages.join(', ')}): the page is in English`;
+};
+
+// Switches where only a real true or false counts: written in quotes, the default stays (so that an update stops nobody's monitor),
+// and `init`, `start` and `status` say so. [key, default]; "net" may itself be the switch.
+const SWITCHES = [['openInBrowser', true], ['notifications', true], ['statusFromEvents', true],['usage.enabled', true], ['net', true], ['net.enabled', true], ['janitor.mainCheckoutGateOnly', false]];
+const quotedBooleans = (raw) => SWITCHES.flatMap(([key, fallback]) => {
+  const value = key.split('.').reduce((at, name) => (isObject(at) ? at[name] : undefined), raw);
+  return value === 'true' || value === 'false' ? [{ key, value, fallback }] : [];
+});
+// One line for a terminal, or ''.
+const quotedBooleansLine = (found) => {
+  if (!found.length) return '';
+  const names = found.map(({ key, value, fallback }) => `${shown(key)}: ${shown(value)} (the default, ${fallback}, is used)`);
+  return `note: monitor.json has true or false written in quotes, without effect: ${names.join(', ')}; write it without the quotes`;
+};
+
+// Keys that are known and accepted, but only do something in the fast lane.
+const idleKeysLine = (raw) => {
+  const full = raw.gate?.lanes?.full;
+  const found = isObject(full) ? ['requiresScript', 'planCommand'].filter((name) => Object.hasOwn(full, name)) : [];
+  return found.length ? `note: monitor.json: ${found.map((name) => `gate.lanes.full.${name}`).join(' and ')} ${found.length === 1 ? 'has' : 'have'} no effect in the full lane` : '';
+};
+// Every note about a config that is used all the same, one line each: what init, start and status print.
+const configNotes = (raw) => [unknownKeysLine(unknownKeys(raw)), quotedBooleansLine(quotedBooleans(raw)),
+  unknownLanguageLine(raw.language, require('./i18n-safe').languages), idleKeysLine(raw)].filter(Boolean); // the dictionary is read only when the notes are asked for
+
+module.exports = { unknownKeys, unknownKeysLine, unknownLanguageLine, quotedBooleans, configNotes, KNOWN };

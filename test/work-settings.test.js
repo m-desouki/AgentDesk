@@ -4,8 +4,9 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const net = require('net');
 const path = require('path');
+const { spawnSync } = require('child_process');
 const { makeProject, startScript, runScript, waitFor, tmpDir, pageCookie, readJson, sleep, PLUGIN_DIR } = require('./helpers');
-const { DEFAULTS, changeOf, settingsFile, readWorkSettings, changeWorkSettings, countAgents, workFacts } = require('../plugin/monitor/lib/work-settings');
+const { DEFAULTS, changeOf, settingsFile, readWorkSettings, changeWorkSettings, agentLimitOf, countAgents, workFacts } = require('../plugin/monitor/lib/work-settings');
 
 const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 const newHome = (t) => { const parent = tmpDir('agentdesk-settings-'); t.after(() => { try { fs.chmodSync(path.join(parent, 'desk'), 0o700); } catch { /* not made */ } fs.rmSync(parent, { recursive: true, force: true }); }); return path.join(parent, 'desk'); };
@@ -133,10 +134,26 @@ test('7 agents: kept as 7, and written so that 1.5.0, which knows no 7, reads 6 
   assert.deepEqual([readWorkSettings(root, env).agents, inFile()], [6, [6, undefined, true]]);
 });
 
+test('9 and 10 agents: kept, and written so that 1.8.0, which stops at 8, reads 8 and keeps the pause', () => {
+  const root = tmpDir();
+  const env = { AGENTDESK_HOME: path.join(tmpDir(), 'desk') };
+  const inFile = () => { const { agents, above, paused } = JSON.parse(fs.readFileSync(settingsFile(root, env), 'utf8')); return [agents, above, paused]; };
+  changeWorkSettings(root, { paused: true }, env);
+  changeWorkSettings(root, { parallel: true }, env);
+  for (const agents of [9, 10]) {
+    changeWorkSettings(root, { agents }, env);
+    assert.deepEqual([readWorkSettings(root, env).agents, inFile(), agentLimitOf(root, env)], [agents, [8, agents, true], agents]);
+    assert.equal(changeWorkSettings(root, { agents }, env).changed, false);
+  }
+  assert.equal(workFacts(readWorkSettings(root, env), 3).agents, '3 of 10 (set on the page)');
+  changeWorkSettings(root, { agents: 8 }, env);
+  assert.deepEqual([readWorkSettings(root, env).agents, inFile()], [8, [8, undefined, true]]);
+});
+
 test('only the listed values are a change', () => {
-  assert.deepEqual(['2', '3', '4', '5', '6', '7', '8'].map((target) => changeOf('set_agents', target).agents), [2, 3, 4, 5, 6, 7, 8]);
+  assert.deepEqual(['2', '3', '4', '5', '6', '7', '8', '9', '10'].map((target) => changeOf('set_agents', target).agents), [2, 3, 4, 5, 6, 7, 8, 9, 10]);
   assert.deepEqual([changeOf('set_agents', '2'), changeOf('set_parallel', 'off'), changeOf('set_pause', 'on')], [{ agents: 2 }, { parallel: false }, { paused: true }]);
-  for (const [type, target] of [['set_agents', '1'], ['set_agents', '9'], ['set_agents', '02'], ['set_agents', 3], ['set_pause', 'yes'], ['set_parallel', 'constructor'], ['set_x', 'on'], ['constructor', 'on']]) assert.equal(changeOf(type, target), undefined, `${type} ${target}`);
+  for (const [type, target] of [['set_agents', '1'], ['set_agents', '11'], ['set_agents', '02'], ['set_agents', 3], ['set_pause', 'yes'], ['set_parallel', 'constructor'], ['set_x', 'on'], ['constructor', 'on']]) assert.equal(changeOf(type, target), undefined, `${type} ${target}`);
 });
 
 test('what counts: every agent at work, not background jobs, gates or a worktree; and the facts for the coordinator', () => {
@@ -172,7 +189,7 @@ test('the server: takes the listed values only, with the checks of every click, 
   const { env, base, post, get, rows } = await startServer(t);
   assert.deepEqual((await get('/api/state')).work, { ...DEFAULTS, running: 0 });
   for (const headers of [{ Cookie: 'x=1' }, { Origin: 'http://evil.invalid' }, { 'X-AgentDesk': '' }]) assert.equal((await post({ type: 'set_agents', target: '4' }, headers))[0], 403);
-  for (const target of ['1', '9', 'on', '4 ', '__proto__']) assert.deepEqual(await post({ type: 'set_agents', target }), [400, { error: 'invalid setting' }], target);
+  for (const target of ['1', '11', 'on', '4 ', '__proto__']) assert.deepEqual(await post({ type: 'set_agents', target }), [400, { error: 'invalid setting' }], target);
   assert.equal((await post({ type: 'set_agents', target: 4 }))[0], 400);
   assert.deepEqual(await post({ type: 'set_pause', target: 'on', note: 'x' }), [400, { error: 'a setting takes only type and target' }]);
   assert.equal(fs.existsSync(env.AGENTDESK_HOME), false, 'nothing written yet');
@@ -219,16 +236,19 @@ test('a click that cannot be recorded is taken back, and the settings saved befo
   assert.deepEqual(readWorkSettings(project.root, env), { parallel: false, agents: 2, paused: true, isSet: true });
 });
 
+// A watcher that looks every 200 ms and gathers a batch for 500 ms, not 2 s and 3 s: the waits below are longer than both.
+const QUICK_WATCH = { MONITOR_WATCH_POLL_MS: '200', MONITOR_WATCH_SETTLE_MS: '500' };
+
 test('watch --once: a change ends the wait with a plain fact; one between two watchers is printed by the next, an older one is not; a forged one never ends it', async (t) => {
   const { project, env, post } = await startServer(t);
   await post({ type: 'set_agents', target: '3' }); // before any watcher: monitor_status says it
-  const watch = () => startScript(project, 'watch-buttons.js', ['--once'], { env });
+  const watch = () => startScript(project, 'watch-buttons.js', ['--once'], { env: { ...env, ...QUICK_WATCH } });
   const first = watch();
   await waitFor(() => fs.existsSync(path.join(project.stateDir, 'run', 'button-watcher.json')), { what: 'the heartbeat' });
   await sleep(300);
   fs.appendFileSync(path.join(project.stateDir, 'requests.jsonl'), `${JSON.stringify({ id: 'f0f0f0f0f0f0f0f0', type: 'set_pause', target: 'on', status: 'done', createdAt: new Date(Date.now() + 1000).toISOString() })}\n`);
   await waitFor(() => /^UNVERIFIED f0f0f0f0f0f0f0f0/m.test(first.output()), { what: 'the forged line' });
-  await sleep(2500);
+  await sleep(700);
   assert.equal(first.child.exitCode, null, 'still waiting');
   await post({ type: 'set_pause', target: 'on' });
   const ended = await first.exited;
@@ -241,10 +261,31 @@ test('watch --once: a change ends the wait with a plain fact; one between two wa
   assert.match(second.stdout, /^DONE [0-9a-f]{16} set_pause off \(the pause is lifted;/m);
   assert.doesNotMatch(second.stdout, /set_pause on|set_agents/);
   const third = watch();
-  await sleep(3000);
+  await sleep(1200);
   assert.deepEqual([third.child.exitCode, third.output()], [null, ''], 'what was told once is not told again');
   third.child.kill('SIGTERM');
   await third.exited;
+});
+
+test('watch --once: a defer made between two watchers is printed with the next batch and does not end the wait', async (t) => {
+  const { project, env, post } = await startServer(t);
+  const requests = path.join(project.stateDir, 'requests.jsonl');
+  const add = (id, type, createdAt) => fs.appendFileSync(requests, `${JSON.stringify({ id, type, target: 'TASK-1', status: 'done', createdAt })}\n`);
+  add('1111111111111111', 'defer_task', new Date(Date.now() - 60000).toISOString()); // before any watcher
+  const watch = () => startScript(project, 'watch-buttons.js', ['--once'], { env: { ...env, ...QUICK_WATCH } });
+  const first = watch();
+  await waitFor(() => fs.existsSync(path.join(project.stateDir, 'run', 'button-watcher.json')), { what: 'the heartbeat' });
+  await sleep(300);
+  await post({ type: 'set_pause', target: 'on' });
+  assert.doesNotMatch((await first.exited).stdout, /1111111111111111/);
+  await sleep(20);
+  add('2222222222222222', 'undefer_task', new Date().toISOString());
+  const second = watch();
+  await waitFor(() => /^DONE 2222222222222222 undefer_task TASK-1$/m.test(second.output()), { what: 'the restore made in between' });
+  await sleep(700);
+  assert.equal(second.child.exitCode, null, 'it does not end the wait');
+  await post({ type: 'set_pause', target: 'off' });
+  assert.doesNotMatch((await second.exited).stdout, /1111111111111111/);
 });
 
 test('a change makes no session records: those start with the first bind', (t) => {
@@ -255,12 +296,24 @@ test('a change makes no session records: those start with the first bind', (t) =
   assert.deepEqual(fs.readdirSync(env.AGENTDESK_HOME), ['settings']);
 });
 
-test('the skill, start and the tool say the same: a limit and a pause for tasks not yet started, and no approval', () => {
+test('the skill and the tool say the same: a limit and a pause for tasks not yet started, and no approval', () => {
   const read = (file) => fs.readFileSync(path.join(PLUGIN_DIR, file), 'utf8');
   const skill = read('skills/coordinator/SKILL.md');
   assert.match(skill, /^### How much at once$/m);
   assert.match(skill, /start no new task until it is gone\. A task already under way goes on through its review, fixes, gate and merge as usual; only tasks not yet started wait/);
   assert.match(skill, /A free place is no approval/);
-  assert.match(read('commands/start.md'), /`agents` and `paused` under `next\.room`/);
+  assert.match(skill, /The owner's settings are in `next\.room`/);
   assert.match(read('mcp/server.js'), /tasks not yet started wait, while a task under way goes on through its review, fixes, gate and merge/);
+});
+
+test('a test file that writes into the account\'s own folder fails, also when the error is swallowed', () => {
+  const own = path.join(tmpDir('agentdesk-own-'), '.agentdesk'); // stands for ~/.agentdesk
+  const file = path.join(tmpDir(), 'careless.js');
+  fs.writeFileSync(file, `require(${JSON.stringify(path.join(__dirname, 'helpers'))});
+try { require('fs').mkdirSync(${JSON.stringify(path.join(own, 'settings'))}, { recursive: true }); } catch { /* as code that only logs it */ }
+`);
+  const run = spawnSync(process.execPath, [file], { encoding: 'utf8', env: { ...process.env, AGENTDESK_GUARDED_FOLDER: own }, timeout: 30000 });
+  assert.equal(run.status, 1);
+  assert.match(run.stderr, /a test without a home of its own: mkdirSync on /);
+  assert.equal(fs.existsSync(own), false);
 });

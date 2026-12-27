@@ -11,14 +11,29 @@ const CLI_FILE = path.join(PLUGIN_DIR, 'cli', 'agentdesk.js');
 // The suite may run inside a Claude Code session, which may even be bound to a monitor: no test follows that, or writes to the account's own folder.
 delete process.env.CLAUDE_CODE_SESSION_ID;
 delete process.env.CLAUDE_PID;
+// A sandboxed `npm test` that could not write its holder file gives its tests AGENTDESK_MACHINE_LOCK=off, and one under a gate a token:
+// the tests of the lock take their own lock in their own home, so neither may reach them (TASK-453).
+delete process.env.AGENTDESK_MACHINE_LOCK;
+delete process.env.AGENTDESK_MACHINE_LOCK_TOKEN;
+// The lane and batch of the gate this suite may run under (`merge` sets both) are not the tests' gates' own: a gate whose plugin
+// still hands them on would make every TASK-n gate of a test run full (TASK-511b).
+for (const name of ['AGENTDESK_GATE_LANE', 'VERIFY_LANE', 'AGENTDESK_GATE_BATCH']) delete process.env[name];
 // Inside a folder made here, so it is this process's to remove. Resolved: the code takes a relative path for none, and would use the account's own.
 const homeFolder = fs.mkdtempSync(path.join(path.resolve(os.tmpdir()), 'agentdesk-home-'));
 process.env.AGENTDESK_HOME = path.join(homeFolder, 'desk');
+// A write into the account's own ~/.agentdesk is refused and noted here, and fails the file when it ends (support/real-home-guard.js).
+const guardLog = path.join(homeFolder, 'real-home-writes.log');
+process.env.AGENTDESK_GUARD_LOG = guardLog;
+require('./support/real-home-guard');
 
 // The folders this process made in the temp folder are removed when it ends: exactly these, never one found by its name. One that
 // cannot be removed (a process a test started still writes there) is left. AGENTDESK_KEEP_TEST_FOLDERS=1 keeps them all.
 const madeFolders = new Set([homeFolder]);
 process.on('exit', () => {
+  if (fs.existsSync(guardLog)) {
+    process.stderr.write(fs.readFileSync(guardLog, 'utf8'));
+    process.exitCode = 1;
+  }
   if (process.env.AGENTDESK_KEEP_TEST_FOLDERS === '1') return;
   for (const dir of madeFolders) {
     try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* left */ }
@@ -36,9 +51,12 @@ process.env.AGENTDESK_NO_SYSTEM_KEY = '1';
 // No test's server removes old folders of credit runs from the machine's temp folder (lib/credit-leftovers.js).
 process.env.AGENTDESK_KEEP_TEMP = '1';
 
+// No test's server starts janitor runs of its own (lib/janitor-runs.js); test/janitor-runs.test.js turns them back on.
+process.env.AGENTDESK_JANITOR_AUTO = 'off';
+
 // What a test starts ends with it, also when the run is cut off: support/ends-with-tests.js. The test file itself ends when the run it is part of is gone.
 process.env.TEST_OWNER_PID = String(process.pid);
-process.env.NODE_OPTIONS = [process.env.NODE_OPTIONS, `--require ${JSON.stringify(path.join(__dirname, 'support', 'ends-with-tests.js'))}`].filter(Boolean).join(' ');
+process.env.NODE_OPTIONS = [process.env.NODE_OPTIONS, ...['ends-with-tests.js', 'real-home-guard.js'].map((file) => `--require ${JSON.stringify(path.join(__dirname, 'support', file))}`)].filter(Boolean).join(' ');
 if (process.env.NODE_TEST_CONTEXT) {
   const run = process.ppid;
   setInterval(() => { if (process.ppid !== run) process.exit(1); }, 2000).unref();
@@ -103,6 +121,20 @@ const makeStartedProject = (options) => {
 const running = new Set();
 require('node:test').after(() => { for (const child of running) child.kill('SIGKILL'); });
 
+// wait-for-flag.js, a gate command that stays until `.monitor/go` appears in its checkout. It ends with an error once the test
+// file that wrote it is gone. A test names each checkout it runs it in with endsWithTest: the flag is written there when the test
+// ends, passed or failed, so no gate stays behind. (Killing verify.js with SIGKILL would leave the command running.)
+const FLAG_GATE = `const fs = require('fs'); setInterval(() => { process.kill(${process.pid}, 0); if (fs.existsSync('.monitor/go')) process.exit(0); }, 30);\n`;
+const flagDirs = new Set();
+const endsWithTest = (dir) => { flagDirs.add(dir); return dir; };
+require('node:test').afterEach(() => {
+  for (const dir of flagDirs) {
+    fs.mkdirSync(path.join(dir, '.monitor'), { recursive: true });
+    fs.writeFileSync(path.join(dir, '.monitor', 'go'), '');
+  }
+  flagDirs.clear();
+});
+
 // Environment for a child script: this project only, nothing inherited that could point at another one.
 const projectEnv = (project, extra = {}) => {
   const env = { ...process.env, ...extra };
@@ -110,6 +142,8 @@ const projectEnv = (project, extra = {}) => {
   delete env.AGENTDESK_CONFIG;
   delete env.CLAUDE_PROJECT_DIR;
   delete env.MONITOR_STATE_DIR;
+  delete env.AGENTDESK_MACHINE_LOCK; // given back below when the test asks for it
+  delete env.AGENTDESK_MACHINE_LOCK_TOKEN;
   // a MAIN gate waits up to 10 minutes on a busy machine (verify.js); the tests run on one, so only a test that asks for it waits
   if (env.VERIFY_LOAD_WAIT_S === undefined) env.VERIFY_LOAD_WAIT_S = '0';
   return { ...env, ...extra, ...(extra.NODE_OPTIONS && { NODE_OPTIONS: `${process.env.NODE_OPTIONS} ${extra.NODE_OPTIONS}` }) };
@@ -143,11 +177,18 @@ const startScript = (project, script, args = [], { env = {}, cwd = project.root,
 
 const readJson = (file, fallback = {}) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; } };
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const waitFor = async (check, { timeoutMs = 10000, everyMs = 50, what = 'condition' } = {}) => {
-  const deadline = Date.now() + timeoutMs;
+// progress(): for work that is many programs one after the other, so that no one number is right for all of it on a loaded machine. The time
+// is then counted from the last change of what it gives, and ten times over is the most in all: work that goes round for ever still fails.
+const waitFor = async (check, { timeoutMs = 10000, everyMs = 50, what = 'condition', progress } = {}) => {
+  const end = Date.now() + timeoutMs * 10;
+  let deadline = Date.now() + timeoutMs; let seen;
   for (;;) {
     const value = await check();
     if (value) return value;
+    if (progress) {
+      const now = progress();
+      if (now !== seen) { seen = now; deadline = Math.min(end, Date.now() + timeoutMs); }
+    }
     if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
     await sleep(everyMs);
   }
@@ -192,4 +233,18 @@ const filterOnlyRoot = (t) => {
 // (lib/credit-folder.js): its state is "not known" and it is kept. The tests of that folder check this there instead.
 const readsAttrSource = spawnSync('git', ['--attr-source=HEAD', 'version']).status === 0;
 
-module.exports = { readsAttrSource, needsBacklogCli, aloneDir, CLI_FILE, filterOnlyRoot, MONITOR_DIR, PLUGIN_DIR, tmpDir, git, makeProject, makeStartedProject, quietPort, projectEnv, runScript, startScript, readJson, sleep, waitFor, cpuMs, withCardFp, pageCookie };
+// The coordinator's role lines come first in what a prompt and a session start add (lib/coordinator-role.js). The tests of the other
+// notes read the text without them: '' when nothing else came, and the parsed output null.
+const { roleText } = require('../plugin/monitor/lib/coordinator-role');
+const withoutRole = (text) => {
+  const role = roleText();
+  return typeof text === 'string' && text.startsWith(role) ? text.slice(role.length).replace(/^\n\n/, '') : text;
+};
+const outputWithoutRole = (output) => {
+  const context = output && output.hookSpecificOutput && output.hookSpecificOutput.additionalContext;
+  if (typeof context !== 'string' || !context.startsWith(roleText())) return output;
+  const rest = withoutRole(context);
+  return rest ? { ...output, hookSpecificOutput: { ...output.hookSpecificOutput, additionalContext: rest } } : null;
+};
+
+module.exports = { FLAG_GATE, endsWithTest, withoutRole, outputWithoutRole, readsAttrSource, needsBacklogCli, aloneDir, CLI_FILE, filterOnlyRoot, MONITOR_DIR, PLUGIN_DIR, tmpDir, git, makeProject, makeStartedProject, quietPort, projectEnv, runScript, startScript, readJson, sleep, waitFor, cpuMs, withCardFp, pageCookie };
