@@ -8,10 +8,10 @@
 // is not a security boundary.
 //
 // What approves it: the session's last prompt was typed by the owner and, in their own words, names the action (a branch, tag or PR
-// name counts only beside such a word). The owner writes short Arabic or English and no magic word is asked for (the words: lib/push-words.js); a negated
-// word does not count. Never the owner's: system reminders, cron and wake-up prompts, agent and other sessions' messages, task
-// notifications, and a pasted block (only what is around it counts). The prompt text itself is never stored: only the kinds and the
-// branch-like words it names, as hashes.
+// name counts only beside such a word, for that action). The owner writes short Arabic or English and no magic word is asked for (the
+// words: lib/push-words.js); in doubt nothing counts. Never the owner's: system reminders, cron and wake-up prompts, agent and other
+// sessions' messages, task notifications (which leave the go-ahead before them), command output and a pasted block (only what is around
+// it counts). The prompt text itself is never stored: only the kinds and the branch-like words it names, as hashes.
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -41,8 +41,11 @@ const markedNotTyped = (event) => {
     || event.host_says_not_typed === true || event.hostSaysNotTyped === true || ['system'].includes(event.prompt_source || event.promptSource);
 };
 
-// The owner's own words: without reminders and pasted blocks.
-const ownWords = (prompt) => String(prompt || '').replace(REMINDERS, ' ').replace(PASTED, ' ');
+// Output of commands the owner ran in the app (! commands, local slash commands), which the prompt carries: not their words.
+const COMMAND_OUTPUT = /<(bash-stdout|bash-stderr|local-command-stdout|local-command-stderr)\b[^>]*>[\s\S]*?<\/\1>/g;
+const AGENT_DONE = /^\s*<task-notification\b/;
+// The owner's own words: without reminders, pasted blocks and command output.
+const ownWords = (prompt) => String(prompt || '').replace(REMINDERS, ' ').replace(PASTED, ' ').replace(COMMAND_OUTPUT, ' ');
 
 // A prompt that a program wrote: claude -p and the Agent SDK set CLAUDE_CODE_ENTRYPOINT to sdk-cli, sdk-ts, sdk-py (the desktop app: claude-desktop).
 const fromProgram = (env) => /^sdk/i.test(String(env.CLAUDE_CODE_ENTRYPOINT || ''));
@@ -64,9 +67,15 @@ const notePrompt = (event, env = process.env, now = Date.now()) => {
   const session = String(event.session_id || '');
   if (!approval.SESSION_ID.test(session)) return null;
   const { owner, kinds, names } = readPrompt(event, env);
+  // An agent that finishes reaches the session as a prompt (<task-notification>): it is nobody's word, and the owner's go-ahead given
+  // before it («انشر», then the build agent hands back, then the push) stays.
+  if (!owner && AGENT_DONE.test(String(event.prompt || '').replace(REMINDERS, ''))) {
+    const before = approval.lastPrompt(homeOf(env), session);
+    if (before && before.owner) return null;
+  }
   const promptId = typeof event.prompt_id === 'string' && event.prompt_id ? event.prompt_id.slice(0, 128) : `p-${now.toString(36)}-${crypto.randomBytes(4).toString('hex')}`;
   // the names as hashes only: the ledger holds no words of the prompt
-  const entry = { session, promptId, at: new Date(now).toISOString(), owner, kinds, nameHashes: names.map(approval.hashName) };
+  const entry = { session, promptId, at: new Date(now).toISOString(), owner, kinds, nameHashes: kinds.flatMap((kind) => names.map((name) => approval.hashName(kind, name))) };
   const file = approval.ledgerFileIn(homeOf(env), session);
   writeOwn(file, entry);
   // the records of sessions without a prompt for 30 days go
