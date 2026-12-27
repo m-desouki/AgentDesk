@@ -10,7 +10,8 @@
 // and from a negation to the end of its clause nothing counts: «لا ترفع task-532», «مش لازم تنشر», «متنشرش», "don't push x", "no need to merge".
 // «ارفع» counts as a push only next to something git has (a branch name, «الفرع», «الكود», github …) or with a pronoun («ارفعه»):
 // «ارفع الحد الأقصى» raises a limit. «طلب الدمج» and "pull/merge request" are a pull request, not a merge. A branch, tag or PR named in an
-// approving clause approves that one; a bare number (#12, 550) only in a clause that names an action too.
+// approving clause (one with an action word that counts) is recorded with it; a name alone approves nothing: «ابنِ TASK-532», «ابدأ 270»
+// and «وصلت لفين في 530» are orders and questions about tasks.
 
 // One form for Arabic letters: no marks or tatweel, one alef, ى as ي; lower case.
 const normalized = (text) => String(text || '').replace(/[\u064B-\u065F\u0670\u0640]/g, '').replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').toLowerCase();
@@ -88,7 +89,8 @@ const approvalIn = (text) => {
     const hasGit = clauseNames.some((name) => !isBareNumber(name)) || plain.some((word) => GIT_WORDS.has(word));
     const approving = actions.filter((action) => !action.needsGit || hasGit);
     for (const action of approving) action.kinds.forEach((kind) => kinds.add(kind));
-    for (const name of clauseNames) if (!isBareNumber(name) || approving.length) names.add(name);
+    // a name alone approves nothing («ابنِ TASK-532», «ابدأ 270»): only beside an approving action word of its clause
+    if (approving.length) clauseNames.forEach((name) => names.add(name));
   }
   return { kinds: [...kinds].sort(), names: [...names].slice(0, 20) };
 };

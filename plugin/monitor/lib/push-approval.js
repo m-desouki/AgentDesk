@@ -7,7 +7,7 @@
 //     owner   the owner typed it (not a reminder, a cron or wake-up prompt, an agent message or a pasted block alone)
 //     kinds   the actions it names in the owner's own words: push, pr, merge, release, publish
 //     nameHashes  hashes of the branch, tag and PR names its approving clauses hold (ci/batch-2026-12-27, task-485-draft, 12), in any
-//             letter case: a push of a branch it names is approved too. The names themselves are not kept.
+//             letter case, each one beside an action word of its clause. The names themselves are not kept.
 //   <home>/settings/<hash of the project path>.json   { pushGuard: "warn" | "block" | "off" }, set on the page (lib/work-settings.js)
 // <home> is ~/.agentdesk: no file of the project can approve a push, and a sandboxed agent cannot write there.
 const fs = require("fs");

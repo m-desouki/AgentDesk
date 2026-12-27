@@ -65,10 +65,12 @@ test('the owner\'s own short phrases approve what they name: no magic word', () 
   for (const [text, kinds, names] of cases) assert.deepEqual(readPrompt({ prompt: text }, {}), { owner: true, kinds, names }, text);
 });
 
-test('phrases that ask for other work name no publishing action', () => {
-  for (const text of ['ابنِ TASK-532', 'ركب الدوكر علي السيرفر', 'وصلت فين ؟', '532\n528 لازال غيثر واضح المطلوب وايه الغرض منهم', 'اافحص المهام الي لم تبدا']) {
-    assert.deepEqual(readPrompt({ prompt: text }).kinds, [], text);
+test('phrases that ask for other work name no publishing action, and a name alone approves nothing', () => {
+  for (const text of ['ابدأ 270', 'وصلت لفين في 530', 'ابنِ TASK-532', 'ركب الدوكر علي السيرفر', 'وصلت فين ؟', '532\n528 لازال غيثر واضح المطلوب وايه الغرض منهم', 'اافحص المهام الي لم تبدا']) {
+    assert.deepEqual(readPrompt({ prompt: text }, {}), { owner: true, kinds: [], names: [] }, text);
   }
+  // still: the owner's real order for a push and a draft PR
+  assert.deepEqual(readPrompt({ prompt: 'انشر ci/batch-2026-12-27 وافتح طلب الدمج المسودة' }, {}), { owner: true, kinds: ['pr', 'publish', 'push', 'release'], names: ['ci/batch-2026-12-27'] });
 });
 
 test('a negated word does not approve: «لا تنشر», «متنشرش», "don\'t push"', () => {
@@ -124,13 +126,16 @@ test('block: a number in a question does not approve merging that PR; in an orde
   quiet(bash(project, 'gh pr merge 12 --squash'), 'merge 12');
 });
 
-test('block: a name approves its branch in any letter case: «ابنِ TASK-532» names branch task-532', () => {
+test('block: a task named without an action word approves no push of its branch: «ابنِ TASK-532», «ابدأ 270», «وصلت لفين في 530»', () => {
   const project = project532();
   setMode(project, 'block');
-  prompt(project, 'شوف TASK-1 كده');
-  quiet(bash(project, 'git push origin task-1'), 'TASK-1 names task-1');
-  prompt(project, 'شوف task-2 كده');
-  assert.ok(bash(project, 'git push origin task-1').denied);
+  for (const [text, branch] of [['ابنِ TASK-532', 'task-532'], ['ابدأ 270', 'task-270'], ['وصلت لفين في 530', 'task-530'], ['شوف ci/batch-2026-12-27 كده', 'ci/batch-2026-12-27']]) {
+    prompt(project, text);
+    assert.ok(bash(project, `git push origin ${branch}`).denied, text);
+    assert.ok(bash(project, 'gh pr merge 530').denied, text);
+  }
+  prompt(project, 'ارفع TASK-1');
+  quiet(bash(project, 'git push origin task-1'), 'an order with the name in any letter case');
 });
 
 test('a prompt that a program wrote (claude -p, the Agent SDK) is not the owner\'s', () => {
@@ -205,13 +210,11 @@ test('block: a push to a feature branch is refused without approval, allowed aft
   assert.match(later.said.permissionDecisionReason, /not typed by the owner/);
 });
 
-test('block: the branch named in the owner\'s words approves its push; another branch is refused; merge and publish need their own word', () => {
+test('block: each action needs its own word: a push word is no merge and no npm publish', () => {
   const project = project532();
   setMode(project, 'block');
-  prompt(project, 'شوف ci/batch-2026-12-27 كده');
-  quiet(bash(project, 'git push origin ci/batch-2026-12-27'), 'named branch');
-  assert.ok(bash(project, 'git push origin other-branch').denied);
   prompt(project, 'ارفع الفرع');
+  quiet(bash(project, 'git push origin ci/batch-2026-12-27'), 'push');
   assert.ok(bash(project, 'gh pr merge 12 --squash').denied, 'a push word is no merge');
   assert.ok(bash(project, 'npm publish').denied, 'a push word is no npm publish');
   prompt(project, 'ادمج #12');

@@ -51,7 +51,7 @@ try {
   const session = process.env.CLAUDE_CODE_SESSION_ID;
   const entry = approval.lastPrompt(home, session);
   if (approval.approves(entry, "push", [...targets])) process.exit(0);
-  const why = !entry ? "no message of the owner is on record for this session" : !entry.owner ? "the last message of this turn was not typed by the owner" : "the owner\u0027s last message does not name a push or these branches";
+  const why = !entry ? "no message of the owner is on record for this session" : !entry.owner ? "the last message of this turn was not typed by the owner" : "the owner\u0027s last message does not name a push";
   const what = `git push to ${remote} (${[...targets].join(", ")})`;
   try {
     let stateDir = ".monitor/state";
@@ -61,7 +61,7 @@ try {
     fs.appendFileSync(path.join(logs, "push-guard.log"), `${new Date().toISOString()} push-guard pre-push ${mode === "block" ? "refused" : "would refuse"}: ${what} | session ${session} | prompt ${entry ? `${entry.promptId} owner=${entry.owner}` : "none"}\n`);
   } catch { /* the log is best effort */ }
   if (mode === "block") {
-    console.error(`agentdesk push guard: refused: ${what}: ${why}. Ask the owner for a typed go-ahead that names the push or the branch.`);
+    console.error(`agentdesk push guard: refused: ${what}: ${why}. Ask the owner for a typed go-ahead that names the push.`);
     process.exit(1);
   }
   console.error(`agentdesk push guard: warning (nothing refused): ${what}: ${why}.`);

@@ -7,8 +7,8 @@
 // a push to a local folder. The words are read as guard-branch.js reads git: the text of the command, so it guards against mistakes; it
 // is not a security boundary.
 //
-// What approves it: the session's last prompt was typed by the owner and, in their own words, names the action or the branch, tag or PR it
-// acts on. The owner writes short Arabic or English and no magic word is asked for (the words: lib/push-words.js); a negated
+// What approves it: the session's last prompt was typed by the owner and, in their own words, names the action (a branch, tag or PR
+// name counts only beside such a word). The owner writes short Arabic or English and no magic word is asked for (the words: lib/push-words.js); a negated
 // word does not count. Never the owner's: system reminders, cron and wake-up prompts, agent and other sessions' messages, task
 // notifications, and a pasted block (only what is around it counts). The prompt text itself is never stored: only the kinds and the
 // branch-like words it names, as hashes.
@@ -157,8 +157,8 @@ const judge = ({ command, cwd, session, root, env = process.env }) => {
 const shortText = (text) => (text.length > 120 ? `${text.slice(0, 117)}...` : text);
 const whyNot = (entry) => (!entry ? 'no message of the owner is on record for this session'
   : !entry.owner ? 'the last message of this turn was not typed by the owner (a reminder, a schedule, an agent or a pasted block)'
-    : 'the owner\'s last message does not name this action or its branch');
-const ASK = `Ask the owner in chat for a typed go-ahead that names the action or the branch (for example ${ASK_EXAMPLE}), then run it again in that turn.`;
+    : 'the owner\'s last message does not name this action');
+const ASK = `Ask the owner in chat for a typed go-ahead that names the action (for example ${ASK_EXAMPLE}), then run it again in that turn.`;
 
 const warnText = ({ missing, entry }) => `Warning from the AgentDesk push guard (warn mode, nothing was refused): ${missing.map((action) => `\`${shortText(action.text)}\``).join(', ')} publishes, and ${whyNot(entry)}. Once blocking is switched on on the page this is refused. ${ASK}`;
 const denyText = ({ missing, entry }) => `Refused by the AgentDesk push guard: ${missing.map((action) => `\`${shortText(action.text)}\``).join(', ')} publishes, and ${whyNot(entry)}. ${ASK} The guard is switched on the page (gear, "Push guard").`;
