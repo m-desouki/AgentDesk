@@ -415,6 +415,46 @@ test('a slow look of a busy Mac still gives the key; a look that failed or timed
   assert.equal(await slow.ownsConnection(ends, pid), false, 'ps');
 });
 
+// What a connection to the port gets before the server closes it
+const answerAt = (port) => new Promise((resolve) => { let text = ''; const c = net.connect(port, '127.0.0.1'); c.on('data', (d) => { text += d; }).on('error', () => {}).on('close', () => resolve(text)); });
+test('a look that runs out of time is made again with more time while the asker waits; a refused or wrong one ends at once, and late ones end too', { skip: process.platform !== 'darwin' && 'lsof is asked on macOS only', timeout: 60000 }, async (t) => {
+  const pid = 4242;
+  let port = 0;
+  let lsofLooks = [];
+  let how = []; // for each lsof: 'late' (execFile killed it when its time was up), 'refused', 'other' (names another process) or 'right'
+  const play = (file, args, options, done) => {
+    if (path.basename(file) === 'ps') { setImmediate(() => done(null, `${pid} 1 Thu Dec 24 10:00:00 2026\n4343 1 Thu Dec 24 10:00:00 2026\n`)); return { kill: () => true }; }
+    const from = /:(\d+)$/.exec(args.find((a) => a.startsWith('-iTCP@')))[1];
+    const now = how[lsofLooks.length] || how.at(-1);
+    lsofLooks.push(options.timeout);
+    const says = (holder) => `p${holder}\nn127.0.0.1:${from}->127.0.0.1:${port}\n`;
+    setTimeout(() => {
+      if (now === 'late') done(Object.assign(new Error('Command failed'), { killed: true, signal: 'SIGKILL', code: null }), says(pid)); // what it wrote before counts for nothing
+      else if (now === 'refused') done(Object.assign(new Error('Command failed'), { killed: false, code: 1 }), says(pid));
+      else done(null, says(now === 'other' ? 4343 : pid));
+    }, 300);
+    return { kill: () => true };
+  };
+  const channel = await channelWith(play).openKeyChannel(KEY); t.after(() => channel.close());
+  port = channel.port; channel.allow(pid);
+  const { LOOK_MS, LOOK_ALL_MS } = require('../plugin/monitor/lib/key-channel');
+  const as = async (looks) => { [how, lsofLooks] = [looks, []]; return answerAt(channel.port); };
+
+  // a busy Mac: two looks ran out of time, the third answers; the helper that asked meanwhile gets the key on the same connection
+  how = ['late', 'late', 'right']; lsofLooks = [];
+  assert.deepEqual([(await askWith(channel.command))[1].trim(), channel.given()], [KEY, 1]);
+  assert.equal(lsofLooks.length, 3);
+  assert.ok(lsofLooks[0] <= LOOK_MS && lsofLooks[1] > LOOK_MS && lsofLooks[2] > lsofLooks[1], `each with more time: ${lsofLooks.join()}`);
+  assert.ok(lsofLooks.every((ms) => ms <= LOOK_ALL_MS), 'all within the bound');
+
+  for (const [looks, count, what] of [[['refused'], 1, 'lsof was refused'], [['other'], 1, 'another process holds it'], [['late', 'refused'], 2, 'late, then refused'], [['late', 'other'], 2, 'late, then another process'], [['late'], 4, 'late each time']]) {
+    assert.equal(await as(looks), '', what);
+    assert.equal(lsofLooks.length, count, `${what}: looks`);
+  }
+  assert.equal(channel.given(), 1);
+  assert.equal(await as(['late', 'right']), `${KEY}\n`, 'late once, then right');
+});
+
 // The process numbers of a system are used again. A stranger holds a connection to the port, and its process has a number that a child of
 // the run had a moment ago. world: what ps would say at each moment, [pid, parent, start]; lsof takes its time, and things change meanwhile.
 test('a stranger that takes over the process number of a child of the run during the look gets no key', { skip: process.platform !== 'darwin' && 'lsof and ps are asked on macOS only' }, async () => {
