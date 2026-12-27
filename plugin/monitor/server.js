@@ -1932,7 +1932,7 @@ let waitingSince = 0; // the first change no rebuild was started for yet
 const kick = () => {
   waitingSince = waitingSince || Date.now();
   clearTimeout(watchTimer);
-  watchTimer = setTimeout(() => { waitingSince = 0; rebuild(); }, Math.min(DEBOUNCE_MS, waitingSince + DEBOUNCE_MAX_MS - Date.now()));
+  watchTimer = setTimeout(() => { waitingSince = 0; rebuild(); }, Math.max(0, Math.min(DEBOUNCE_MS, waitingSince + DEBOUNCE_MAX_MS - Date.now())));
 };
 
 // fs.watch wrapper (lib/watch-tree.js for the recursive ones: Linux needs a watch per folder), one live watcher per key,

@@ -118,26 +118,29 @@ test('our stop for cut tool calls: the sum claude reports counts, with the input
   for (const [cutCalls, spentUsd, basis] of [
     [{ total: 0.33, isNextAsked: false }, 0.33, 'reported'],
     [{ total: 0.33 }, 0.33 + NEXT_USD, 'highest'],
-    // a sum under what the answers cost is not taken: the run counts one whole answer more, as any run that was cut short
-    [{ total: CUT_USD - 0.1 }, CUT_USD - 0.1 + worstAnswer('sonnet'), 'highest'],
+    // a sum under what the answers cost by the list prices: never less than those
+    [{ total: 0.3, isNextAsked: false }, CUT_USD, 'reported'],
+    // a count of tokens that does not hold both answers: the run counts one whole answer more, as any run that was cut short
+    [{ total: 0.33, outputTokens: 16000 }, 0.33 + worstAnswer('sonnet'), 'highest'],
   ]) {
     const { run, tools } = newRun(t, 'done', { model: 'sonnet', capUsd: 2 });
     tools.plan({ cutCalls });
     const result = await run.done;
     assert.deepEqual([result.outcome, result.basis, result.message, result.reason, Boolean(result.tip)], ['too-long', basis, '', undefined, true], JSON.stringify(cutCalls));
-    if (cutCalls.total >= CUT_USD) assert.ok(Math.abs(result.spentUsd - spentUsd) < 1e-9, `${result.spentUsd}, not ${spentUsd}`);
-    assert.ok(result.spentUsd >= cutCalls.total && result.spentUsd >= CUT_USD - 1e-9, String(result.spentUsd));
-    if (cutCalls.total < CUT_USD) assert.ok(result.spentUsd > worstAnswer('sonnet'), String(result.spentUsd));
+    assert.ok(Math.abs(result.spentUsd - spentUsd) < 1e-9, `${result.spentUsd}, not ${spentUsd}`);
   }
 });
 
 test('after our stop for cut tool calls the one rerun also happens where little credit is left', async (t) => {
   const made = await newOn(t, { tasks: [] });
-  spend.changeCredit(made.project.root, { capUsd: 2 }, made.env);
+  // $2 of the smallest limit are left
+  spend.changeCredit(made.project.root, { capUsd: 5 }, made.env);
+  spend.reserve(made.project.root, { id: 'before00', task: 'TASK-99', model: 'sonnet', reserveUsd: 3, agreedUsd: 5 }, made.env);
+  spend.settle(made.project.root, 'before00', { spentUsd: 3, basis: 'reported', outcome: 'done' }, made.env);
   made.tools.plan({ cutCalls: { total: 0.33 } });
   made.list.push('TASK-1');
-  const [run] = await made.ended(1);
-  const { runs } = recordOf(made);
+  const run = (await made.ended(2)).find(({ task }) => task === 'TASK-1'); // the other is the money spent before
+  const runs = recordOf(made).runs.filter(({ id }) => id !== 'before00');
   assert.deepEqual([run.outcome, runs.map(({ kind, outcome }) => `${kind} ${outcome}`)], ['done', ['build too-long', 'build done', 'review done']]);
   assert.ok(runs[0].spentUsd >= 0.33, String(runs[0].spentUsd));
 });
