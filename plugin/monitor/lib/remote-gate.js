@@ -118,7 +118,7 @@ const sshOptions = (settings) => ['-T', '-i', settings.identity, '-o', 'Identiti
 
 // ssh's own words when the server's key is not one it knows, or changed -> what the owner does about it; '' for any other error.
 const hostKeyAdvice = (stderr, settings) => (/Host key verification failed|host key is known|REMOTE HOST IDENTIFICATION HAS CHANGED/i.test(stderr || '')
-  ? `the key of the server ${settings.host} is not in your known_hosts, or it changed, so ssh stopped before sending anything: on the server, read its fingerprint (ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub); then run ssh ${settings.user}@${settings.host} once in a terminal and answer yes only when it shows the same fingerprint`
+  ? `the key of the server ${settings.host} is not in your known_hosts, or it changed, so ssh stopped before sending anything: on the server, read its fingerprint (ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub); then run ssh -i ${settings.identity} ${settings.user}@${settings.host} info once in a terminal and answer yes only when it shows the same fingerprint. An ssh config that sets UserKnownHostsFile /dev/null for this host makes every gate stop here`
   : '');
 
 // The ssh call to the runner; the bundle is its stdin.

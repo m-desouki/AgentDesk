@@ -24,6 +24,7 @@ MAX_BUNDLE=$((256 * 1024 * 1024))
 # what the bundle's commit may unpack to (its checkout), and the run's log: the Mac refuses a log over 256 MB too
 MAX_TREE=$((1024 * 1024 * 1024))
 MAX_LOG=$((256 * 1024 * 1024))
+MAX_ENTRIES=200000 # files in the commit: so many small files would use up the disk's inodes
 KEY="$HOME/.gate/runner_signing_key"
 RUNNER=$(cat "$LIB/runner" 2>/dev/null)
 export XDG_RUNTIME_DIR="/run/user/$(id -u)"
@@ -66,6 +67,11 @@ git init -q "$run/src" && cd "$run/src" || fail "git init"
 git bundle verify -q "$run/in.bundle" >/dev/null 2>&1 || fail "not a complete git bundle"
 git fetch -q --no-tags "$run/in.bundle" "+HEAD:refs/remotes/bundle/head" 2>/dev/null || fail "the bundle could not be read"
 git cat-file -e "$commit^{commit}" 2>/dev/null || fail "the bundle does not hold $commit"
+# the commit's own .gitattributes must not make the checkout bigger than its blobs (ident, working-tree-encoding, eol=crlf, a filter):
+# info/attributes wins over them, and the files are written byte for byte as committed
+mkdir -p .git/info && printf '* -text -ident -filter -working-tree-encoding\n' >.git/info/attributes || fail "no info/attributes"
+entries=$(git ls-tree -r "$commit" | wc -l)
+[ "$entries" -le "$MAX_ENTRIES" ] || fail "the commit has $entries files, more than $MAX_ENTRIES"
 # the objects stay packed until the checkout: what it would write is summed first, and what it wrote is measured after
 unpacked=$(git ls-tree -r -l "$commit" | awk '$4 ~ /^[0-9]+$/ { s += $4 } END { print s + 0 }')
 [ "$unpacked" -le "$MAX_TREE" ] || fail "the commit unpacks to $unpacked bytes, more than $MAX_TREE"

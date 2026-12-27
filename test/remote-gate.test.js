@@ -362,7 +362,7 @@ test('both ssh calls take only a server key already in known_hosts, and an unkno
   assert.equal(source.match(/runProcess\('ssh', \[\s*\.\.\.sshOptions\(settings\)/g).length, 2);
   // ssh's words for an unknown or changed key
   for (const said of ['Host key verification failed.', 'No ED25519 host key is known for gate.example.invalid and you have requested strict checking.', '@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @']) {
-    assert.match(remote.hostKeyAdvice(said, settings), /not in your known_hosts, or it changed.*ssh-keygen -lf .*ssh agentdesk-gate@gate\.example\.invalid once in a terminal/, said);
+    assert.match(remote.hostKeyAdvice(said, settings), /not in your known_hosts, or it changed.*ssh-keygen -lf .*ssh -i \/keys\/id agentdesk-gate@gate\.example\.invalid info once in a terminal.*UserKnownHostsFile \/dev\/null/, said);
   }
   assert.equal(remote.hostKeyAdvice('Connection refused', settings), '');
 });
@@ -386,6 +386,11 @@ test('the server scripts: the run log and the unpacked commit have limits, and r
   const checkout = gate.indexOf('checkout -q -B main "$commit"');
   assert.ok(sum > 0 && sum < checkout, 'what the checkout would write is summed before it');
   assert.ok(gate.indexOf('du -sb --exclude=.git "$run/src"') > checkout, 'and measured after it');
+  const attributes = gate.indexOf("printf '* -text -ident -filter -working-tree-encoding\\n' >.git/info/attributes");
+  assert.ok(attributes > 0 && attributes < sum, 'the commit\'s own attributes are overridden before the sum and the checkout');
+  assert.match(gate, /^MAX_ENTRIES=200000 /m);
+  const entries = gate.indexOf('entries=$(git ls-tree -r "$commit" | wc -l)');
+  assert.ok(entries > 0 && entries < checkout && gate.includes('[ "$entries" -le "$MAX_ENTRIES" ] || fail'), 'the number of files is capped before the checkout');
   const setupText = fs.readFileSync(path.join(folder, 'setup-server.sh'), 'utf8');
   // each root write in /home/agentdesk-gate comes after a refuse_link of its path
   const before = (check, write) => { const at = setupText.indexOf(write); assert.ok(at > 0 && setupText.lastIndexOf(check, at) >= 0 && setupText.lastIndexOf(check, at) < at, `${check} before ${write}`); };
@@ -409,4 +414,30 @@ test('start warns when git does not ignore the state folder, which holds the rem
   const plain = makeProject();
   assert.equal(stateNotIgnored({ repo: plain.root, stateDir: plain.stateDir }), '', 'no repository: git cannot tell');
   assert.match(fs.readFileSync(path.join(__dirname, '..', 'plugin', 'monitor', 'control.js'), 'utf8'), /const notIgnored = stateNotIgnored\(config\);\n\s+if \(notIgnored\) console\.error\(notIgnored\);/);
+});
+
+test('gate.sh\'s info/attributes line makes a checkout as big as its blobs, whatever the commit\'s own .gitattributes say', () => {
+  const gate = fs.readFileSync(path.join(__dirname, '..', 'plugin', 'monitor', 'remote-gate', 'gate.sh'), 'utf8');
+  const line = /^mkdir -p \.git\/info && (printf .*>\.git\/info\/attributes) \|\|/m.exec(gate)[1];
+  const project = makeProject({ withGit: true });
+  const ids = Array.from({ length: 2000 }, () => '$Id$').join('\n');
+  fs.writeFileSync(path.join(project.root, '.gitattributes'), '* ident eol=crlf\n');
+  fs.writeFileSync(path.join(project.root, 'ids.txt'), `${ids}\n`);
+  git(project.root, 'add', '-A');
+  git(project.root, 'commit', '-q', '-m', 'ids');
+  const commit = git(project.root, 'rev-parse', 'HEAD');
+  const rows = git(project.root, 'ls-tree', '-r', '-l', commit).split('\n').map((row) => row.split(/\s+/));
+  const blobs = rows.reduce((sum, row) => sum + Number(row[3]), 0);
+  const checkoutSize = (withLine) => {
+    const dir = path.join(fs.mkdtempSync(path.join(require('os').tmpdir(), 'agentdesk-attr-')), 'src');
+    execFileSync('git', ['init', '-q', dir]);
+    execFileSync('git', ['fetch', '-q', '--no-tags', project.root, `+${commit}:refs/remotes/bundle/head`], { cwd: dir });
+    if (withLine) execFileSync('bash', ['-c', `mkdir -p .git/info && ${line}`], { cwd: dir });
+    execFileSync('git', ['-c', 'advice.detachedHead=false', 'checkout', '-q', '-B', 'main', commit], { cwd: dir });
+    const size = rows.reduce((sum, row) => sum + fs.statSync(path.join(dir, row.slice(4).join(' '))).size, 0);
+    fs.rmSync(path.dirname(dir), { recursive: true, force: true });
+    return size;
+  };
+  assert.ok(checkoutSize(false) > blobs * 5, 'without it, ident and crlf make the checkout many times its blobs');
+  assert.equal(checkoutSize(true), blobs, 'with it, byte for byte');
 });
