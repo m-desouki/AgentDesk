@@ -166,7 +166,7 @@ const setUp = (files, extra = { autoGate: true }) => {
   return { ...project, config, base: git(root, 'rev-parse', 'main') };
 };
 
-const autoGateFor = (project, tasks, { now = () => Date.now() + 10 * 60000, alive = () => false, machine = { gateIds: [], level: 'safe' }, spawnMerge } = {}) => {
+const autoGateFor = (project, tasks, { now = () => Date.now() + 10 * 60000, alive = () => false, machine = { gateIds: [], level: 'safe' }, spawnMerge, remote = false } = {}) => {
   const feed = [];
   const spawned = [];
   // the review began after every commit of the fixture, and its verdict is older than SETTLE_MS for now()
@@ -180,6 +180,7 @@ const autoGateFor = (project, tasks, { now = () => Date.now() + 10 * 60000, aliv
     readAgents: () => tasks.flatMap((id) => [{ ...build(id), startedAt: '2026-01-01T00:00:00Z' }, { ...review(id), startedAt: reviewAt, verdictAt }]),
     readChecks: () => readJson(path.join(project.stateDir, 'checks.json')),
     repo: project.root, git: async (args) => git(project.root, ...args),
+    remoteGate: () => remote,
     protectedBranches: () => ['main'],
     spawnMerge: spawnMerge || ((args, fd) => { spawned.push(args); return spawner(args, fd); }),
     feed: (kind, ref, text) => feed.push({ kind, ref, text }),
@@ -258,6 +259,31 @@ test('off by default and when switched off; an earlier server\'s batch is waited
   const high = autoGateFor(on, ['TASK-1'], { machine: { gateIds: [], level: 'high' } });
   assert.equal(await high.auto.tick(), 'the load is high');
   assert.equal(feed.length + waiting.spawned.length + busy.spawned.length + high.spawned.length, 0);
+});
+
+test('with the remote gate the load level holds nothing; the load guard, a running gate and a merge still do (decision-265)', async () => {
+  const project = setUp({ 'TASK-1': 'one.txt' });
+  const hold = (machine) => autoGateFor(project, ['TASK-1'], { remote: true, machine, spawnMerge: () => { throw new Error('nothing may start'); } }).auto.tick();
+  assert.equal(await hold({ gateIds: [], level: 'danger', guard: { active: true } }), 'the load guard acts');
+  assert.equal(await hold({ gateIds: ['TASK-9'], level: 'high' }), 'a gate runs (TASK-9)');
+  assert.equal(holdOf({ machine: { gateIds: [], level: 'high' }, remote: true, mergeBusy: true }), 'a merge is under way');
+  for (const level of ['high', 'danger', undefined]) assert.equal(holdOf({ machine: { gateIds: [], level }, remote: true }), '', String(level));
+  assert.equal(holdOf({ machine: { gateIds: [], level: 'high' } }), 'the load is high', 'without the remote gate as before');
+  const child = { pid: 424243, on: () => {} };
+  const { auto } = autoGateFor(project, ['TASK-1'], { remote: true, machine: { gateIds: [], level: 'high' }, spawnMerge: () => child });
+  assert.equal(await auto.tick(), 'started');
+});
+
+test('the server reads the remote gate as `merge` does: a real true in gate.remote.enabled, read again each time', () => {
+  const project = makeProject({ config: { language: 'en' } });
+  const deps = serverDeps({ stateDir: project.stateDir, configFile: project.configFile, repo: project.root, language: 'en', translate: (language, key) => key });
+  assert.equal(deps.remoteGate(), false);
+  for (const [gate, remote] of [[{ remote: { enabled: true } }, true], [{ remote: { enabled: 'true' } }, false], [{ remote: { enabled: false } }, false], [{}, false]]) {
+    fs.writeFileSync(project.configFile, JSON.stringify({ name: 'temp', language: 'en', gate }));
+    assert.equal(deps.remoteGate(), remote, JSON.stringify(gate));
+  }
+  fs.writeFileSync(project.configFile, '{ "gate": {');
+  assert.equal(deps.remoteGate(), false);
 });
 
 test('the server\'s switch is the file as it is now: off when unset, broken or false, on for true and { enabled: true }', () => {
