@@ -16,7 +16,7 @@ const WRONG = (scale) => `(() => {
   const textOf = (el) => { range.selectNodeContents(el); return range.getBoundingClientRect(); };
   for (const num of document.querySelectorAll('.ox-ops .ox-el .num')) { num.style.fontSize = ''; num.style.fontSize = parseFloat(getComputedStyle(num).fontSize) * ${scale} + 'px'; }
   rows[0].querySelector('.tk').textContent = '12:34:56'; rows[0].querySelector('.u').textContent = '/ 10:00:00';
-  const panel = document.getElementById('now-sec').getBoundingClientRect(), isPhone = innerWidth <= 480;
+  const panel = document.getElementById('now-sec').getBoundingClientRect(), isPhone = innerWidth <= 560;
   for (const row of rows) {
     const clock = textOf(row.querySelector('.ox-el')), icon = row.querySelector('.ox-who > *').getBoundingClientRect(), name = row.querySelector('.tk').textContent;
     if (clock.left < icon.right && icon.left < clock.right) wrong.push(name + ' is over the icon');
