@@ -57,7 +57,7 @@ const openPage = async (t, config = {}, { files, moreEnv = () => ({}), preload =
     await waitFor(() => run("typeof lastState !== 'undefined' && !!lastState && !document.getElementById('gear-project').hidden").catch(() => false), { what: 'the page', timeoutMs: WAIT_MS });
   };
   await size(570, 900);
-  return { project, env, base, session, run, size, permission, key, load, eventually: (expression, what) => waitFor(() => run(expression), { what, timeoutMs: WAIT_MS }) };
+  return { project, env, base, session, run, size, permission, key, load, eventually: (expression, what) => waitFor(() => run(expression), { what, timeoutMs: WAIT_MS, retryThrows: true }) };
 };
 
 module.exports = { SKIP, WAIT_MS, openPage, CUT_OFF_CREDIT_READS };

@@ -181,17 +181,19 @@ const readJson = (file, fallback = {}) => { try { return JSON.parse(fs.readFileS
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // progress(): for work that is many programs one after the other, so that no one number is right for all of it on a loaded machine. The time
 // is then counted from the last change of what it gives, and ten times over is the most in all: work that goes round for ever still fails.
-const waitFor = async (check, { timeoutMs = 10000, everyMs = 50, what = 'condition', progress } = {}) => {
+// retryThrows: a check that throws counts as "not yet" (a page between two loads has no document); the timeout tells what it threw last.
+const waitFor = async (check, { timeoutMs = 10000, everyMs = 50, what = 'condition', progress, retryThrows = false } = {}) => {
   const end = Date.now() + timeoutMs * 10;
   let deadline = Date.now() + timeoutMs; let seen;
   for (;;) {
-    const value = await check();
+    let value, thrown;
+    try { value = await check(); } catch (error) { if (!retryThrows) throw error; thrown = error; }
     if (value) return value;
     if (progress) {
       const now = progress();
       if (now !== seen) { seen = now; deadline = Math.min(end, Date.now() + timeoutMs); }
     }
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}${thrown ? `: ${thrown.message}` : ''}`);
     await sleep(everyMs);
   }
 };

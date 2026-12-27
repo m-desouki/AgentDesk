@@ -281,7 +281,7 @@ const openPage = async (t, base) => {
   await send('Emulation.setDeviceMetricsOverride', { width: 570, height: 900, deviceScaleFactor: 1, mobile: false });
   await send('Page.navigate', { url: base });
   await waitFor(() => run("typeof lastState !== 'undefined' && !!lastState").catch(() => false), { what: 'the page', timeoutMs: 20000 });
-  return { run, eventually: (expression, what) => waitFor(() => run(expression), { what, timeoutMs: 15000 }) };
+  return { run, eventually: (expression, what) => waitFor(() => run(expression), { what, timeoutMs: 15000, retryThrows: true }) };
 };
 
 test('in a browser: the waiting line, the new answer first with a dot, the full text, "Read", and a card closed before it was read', { skip: SKIP, timeout: 120000 }, async (t) => {
