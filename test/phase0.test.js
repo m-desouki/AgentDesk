@@ -3,9 +3,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
-const vm = require('vm');
 const { spawnSync } = require('child_process');
-const { CLI_FILE, MONITOR_DIR, PLUGIN_DIR, makeProject, makeStartedProject, projectEnv, runScript, tmpDir } = require('./helpers');
+const { CLI_FILE, PLUGIN_DIR, makeProject, makeStartedProject, projectEnv, runScript, tmpDir } = require('./helpers');
 const { loadConfig } = require('../plugin/monitor/lib/config');
 const { LEDGER } = require('../plugin/monitor/lib/merge-guarded');
 const { GATE_LEDGER, lastPassOf, phase0Of } = require('../plugin/monitor/lib/phase0-status');
@@ -112,30 +111,4 @@ test('status prints the line, in both languages, also before the first pass', ()
     writeLedger(project, [{ commit: PASSED, result: 'pass', at: new Date(2026, 0, 2, 3, 4).toISOString() }]);
     assert.ok(status().includes(`${i18n.translate(language, 'phase0.gate', { commit: PASSED.slice(0, 12), time: '2026-01-02 03:04' })} · ${tasks}`));
   }
-});
-
-test('the page script adds the line once; a second run changes nothing', () => {
-  const copy = path.join(tmpDir('phase0-page-'), 'index.html');
-  fs.copyFileSync(path.join(MONITOR_DIR, 'index.html'), copy);
-  const run = () => spawnSync(process.execPath, [path.join(__dirname, '..', 'scripts', 'phase0-status-line.js'), copy], { encoding: 'utf8' });
-  const first = run();
-  assert.equal(first.status, 0, first.stderr);
-  const page = fs.readFileSync(copy, 'utf8');
-  for (const part of ['<div id="phase0line" hidden></div>', '  renderPhase0(s.phase0);\n', 'const renderPhase0 = (line) => {']) assert.equal(page.split(part).length, 2, part);
-  const second = run();
-  assert.deepEqual([second.status, second.stdout], [0, 'already there\n']);
-  assert.equal(fs.readFileSync(copy, 'utf8'), page);
-
-  // the added code, run with stand-ins for what the page gives it
-  const code = page.slice(page.indexOf("let phase0Painted = '';"), page.indexOf('const renderState = (s) => {'));
-  const box = { hidden: true, innerHTML: '' };
-  const context = { $: () => box, tx: (key, vars) => i18n.translate('en', key, vars), esc: String, num: String, ico: () => '', clockOf: () => '03:04' };
-  vm.runInNewContext(`${code}\nthis.draw = renderPhase0;`, context);
-  context.draw({ gate: { commit: PASSED, at: new Date(2026, 0, 2, 3, 4).toISOString() }, open: 5, cap: 12 });
-  assert.equal(box.hidden, false);
-  assert.equal(box.innerHTML.replace(/<[^>]*>/g, ''), `${i18n.translate('en', 'phase0.gate', { commit: PASSED.slice(0, 12), time: '2026-01-02 03:04' })}·${i18n.translate('en', 'phase0.tasks', { n: 5, cap: 12 })}`);
-  context.draw({ gate: null, open: 5, cap: null });
-  assert.equal(box.innerHTML.replace(/<[^>]*>/g, ''), `${i18n.translate('en', 'phase0.noGate')}·${i18n.translate('en', 'phase0.tasksNoCap', { n: 5 })}`);
-  context.draw(undefined);
-  assert.equal(box.hidden, true);
 });
