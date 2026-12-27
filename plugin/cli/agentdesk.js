@@ -35,7 +35,7 @@ const COMMANDS = {
   janitor: { script: 'janitor.js', help: 'close leftover services of this project: janitor [--apply [--kinds=<list>]|--watch]; janitor --claim|--unclaim <pid|udid> [--note "who"] records or takes back that this project started one; closing refuses in a git worktree like stop' },
   'ready-stats': { script: 'ready-stats.js', help: 'is the list «Ready now» useful: three numbers from its log: ready-stats [--days 14] [--json]' },
   gate: { script: 'verify.js', help: 'run the gate: gate <TASK-n|MAIN> [checkout] [--no-stream|--events-only]; it prints GATE-STEP / GATE-FAIL / GATE-DONE lines, and --events-only prints only those (for the Monitor tool)' },
-  merge: { script: 'lib/merge-guarded.js', help: 'merge a task\'s branch into the protected branch the main checkout is on, only if the full gate passes on the merge commit: merge TASK-n <branch>; several in one gate (bisects on a fail): merge TASK-a:<branch-a> TASK-b:<branch-b> ...' },
+  merge: { script: 'lib/merge-guarded.js', help: 'merge a task\'s branch into the protected branch the main checkout is on, only if the full gate passes on the merge commit: merge TASK-n <branch>; several in one gate (bisects on a fail): merge TASK-a:<branch-a> TASK-b:<branch-b> ... [--tip=TASK-a:<sha>]' },
   guard: { script: 'lib/guard-install.js', help: 'put a git hook into the repository that refuses to move a protected branch to a commit without a passed gate: guard install' },
 };
 

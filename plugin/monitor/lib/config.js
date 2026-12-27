@@ -227,11 +227,11 @@ const mainBranchNameOf = (value, file) => {
   return value;
 };
 
-// dispatchReminder, coordinatorReminders, editGuard, resultGuard, roleLine: true, false, or { enabled }.
-const switchOf = (value, file, key) => {
+// dispatchReminder, coordinatorReminders, editGuard, resultGuard, roleLine, autoGate: true, false, or { enabled }. fallback: when it is not set.
+const switchOf = (value, file, key, fallback = true) => {
   const enabled = value && typeof value === 'object' && !Array.isArray(value) ? value.enabled : value;
   if (value === null || (enabled !== undefined && typeof enabled !== 'boolean')) throw new MonitorConfigError(`${file}: "${key}" must be true, false or { "enabled": true or false }`);
-  return { enabled: enabled !== false };
+  return { enabled: enabled === undefined ? fallback : enabled };
 };
 
 const scriptList = (value, fallback, file, field) => {
@@ -440,6 +440,8 @@ const normalize = (raw, file, explicit) => {
     resultGuard: switchOf(raw.resultGuard, file, 'resultGuard'),
     // the role line on the Work tab (lib/role-line.js); false, or { "enabled": false }, turns it off
     roleLine: switchOf(raw.roleLine, file, 'roleLine'),
+    // the server starts the next batch gate by itself (lib/auto-gate.js); off unless true, or { "enabled": true }
+    autoGate: switchOf(raw.autoGate, file, 'autoGate', false),
     // the header's internet-connection icon (a ping to 1.1.1.1 every 10 s, lib/net-ping.js); false, or { "enabled": false }, turns it off
     net: { enabled: raw.net !== false && raw.net?.enabled !== false },
     usage: {
@@ -471,7 +473,7 @@ const loadConfig = (options = {}) => {
 };
 
 // One on/off key as the file says it now, for what the running server follows without a restart.
-const readSwitch = (file, key) => switchOf(readRawConfig(file)[key], file, key);
+const readSwitch = (file, key, fallback = true) => switchOf(readRawConfig(file)[key], file, key, fallback);
 
 const loadConfigFile = (file) => normalize(readRawConfig(file), file, false); // another project's, named by its file
 
