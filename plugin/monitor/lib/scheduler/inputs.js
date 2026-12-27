@@ -95,6 +95,7 @@ const buildSnapshot = (state, extra = {}) => {
   const workers = [...(state.workers || []), ...(state.archivedWorkers || [])].filter((w) => w && !w.fromWorktree);
   const machine = state.machine || {};
   const gatesRunning = [...new Set((machine.gateIds || []).map(String))];
+  const gatesWaiting = (machine.gateWaitIds || []).map(String); // those of them that only wait for their turn: they hold all the same
   const gates = hasGateRecord({ gatesRunning, checks, gateRuns: extra.gateRuns });
 
   // Running work: every live recorded agent (side jobs too: they are heavy or not like any other).
@@ -181,7 +182,7 @@ const buildSnapshot = (state, extra = {}) => {
     items.push({ ...shared('DEPLOY', 'deploy', 5, deployCovers), commit: passed || deployCommit, ...(deployCovers.some((c) => c.held) ? { held: true } : {}) });
   }
 
-  return { now, load: { one: Number(machine.one) || 0, cores: Number(machine.cores) || 0, ...(machine.level ? { level: machine.level } : {}) }, gatesRunning, running, items };
+  return { now, load: { one: Number(machine.one) || 0, cores: Number(machine.cores) || 0, ...(machine.level ? { level: machine.level } : {}) }, gatesRunning, gatesWaiting, running, items };
 };
 
 module.exports = { buildSnapshot, durationsOf, stagesOf, openDepsOf, depsOf, DEFAULT_MINUTES };

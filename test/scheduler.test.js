@@ -205,6 +205,9 @@ test('while the MAIN gate runs, merges and the next MAIN gate wait; builds and r
   assert.deepEqual(names(busy.waiting), ['MAIN:main-gate', 'TASK-1:merge']);
   assert.deepEqual(busy.waiting.map((l) => l.hold.code), ['main', 'main']);
   assert.equal(busy.room.main.running, true);
+  assert.equal(compactList(busy).room.mainGate, 'running');
+  const queued = listOf({ ...input, machine: { gateIds: ['MAIN'], gateWaitIds: ['MAIN'] } });
+  assert.deepEqual([queued.room.main.running, compactList(queued).room.mainGate, names(queued.waiting)], [true, 'waiting for its turn', names(busy.waiting)]);
 });
 
 test('areas come from labels only: a build waits for running work or an earlier ready build of its area, never for an idle one, and a review never does', () => {
