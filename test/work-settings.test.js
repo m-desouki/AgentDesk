@@ -236,16 +236,19 @@ test('a click that cannot be recorded is taken back, and the settings saved befo
   assert.deepEqual(readWorkSettings(project.root, env), { parallel: false, agents: 2, paused: true, isSet: true });
 });
 
+// A watcher that looks every 200 ms and gathers a batch for 500 ms, not 2 s and 3 s: the waits below are longer than both.
+const QUICK_WATCH = { MONITOR_WATCH_POLL_MS: '200', MONITOR_WATCH_SETTLE_MS: '500' };
+
 test('watch --once: a change ends the wait with a plain fact; one between two watchers is printed by the next, an older one is not; a forged one never ends it', async (t) => {
   const { project, env, post } = await startServer(t);
   await post({ type: 'set_agents', target: '3' }); // before any watcher: monitor_status says it
-  const watch = () => startScript(project, 'watch-buttons.js', ['--once'], { env });
+  const watch = () => startScript(project, 'watch-buttons.js', ['--once'], { env: { ...env, ...QUICK_WATCH } });
   const first = watch();
   await waitFor(() => fs.existsSync(path.join(project.stateDir, 'run', 'button-watcher.json')), { what: 'the heartbeat' });
   await sleep(300);
   fs.appendFileSync(path.join(project.stateDir, 'requests.jsonl'), `${JSON.stringify({ id: 'f0f0f0f0f0f0f0f0', type: 'set_pause', target: 'on', status: 'done', createdAt: new Date(Date.now() + 1000).toISOString() })}\n`);
   await waitFor(() => /^UNVERIFIED f0f0f0f0f0f0f0f0/m.test(first.output()), { what: 'the forged line' });
-  await sleep(2500);
+  await sleep(700);
   assert.equal(first.child.exitCode, null, 'still waiting');
   await post({ type: 'set_pause', target: 'on' });
   const ended = await first.exited;
@@ -258,7 +261,7 @@ test('watch --once: a change ends the wait with a plain fact; one between two wa
   assert.match(second.stdout, /^DONE [0-9a-f]{16} set_pause off \(the pause is lifted;/m);
   assert.doesNotMatch(second.stdout, /set_pause on|set_agents/);
   const third = watch();
-  await sleep(3000);
+  await sleep(1200);
   assert.deepEqual([third.child.exitCode, third.output()], [null, ''], 'what was told once is not told again');
   third.child.kill('SIGTERM');
   await third.exited;
@@ -269,7 +272,7 @@ test('watch --once: a defer made between two watchers is printed with the next b
   const requests = path.join(project.stateDir, 'requests.jsonl');
   const add = (id, type, createdAt) => fs.appendFileSync(requests, `${JSON.stringify({ id, type, target: 'TASK-1', status: 'done', createdAt })}\n`);
   add('1111111111111111', 'defer_task', new Date(Date.now() - 60000).toISOString()); // before any watcher
-  const watch = () => startScript(project, 'watch-buttons.js', ['--once'], { env });
+  const watch = () => startScript(project, 'watch-buttons.js', ['--once'], { env: { ...env, ...QUICK_WATCH } });
   const first = watch();
   await waitFor(() => fs.existsSync(path.join(project.stateDir, 'run', 'button-watcher.json')), { what: 'the heartbeat' });
   await sleep(300);
@@ -279,7 +282,7 @@ test('watch --once: a defer made between two watchers is printed with the next b
   add('2222222222222222', 'undefer_task', new Date().toISOString());
   const second = watch();
   await waitFor(() => /^DONE 2222222222222222 undefer_task TASK-1$/m.test(second.output()), { what: 'the restore made in between' });
-  await sleep(2500);
+  await sleep(700);
   assert.equal(second.child.exitCode, null, 'it does not end the wait');
   await post({ type: 'set_pause', target: 'off' });
   assert.doesNotMatch((await second.exited).stdout, /1111111111111111/);

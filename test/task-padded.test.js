@@ -33,7 +33,7 @@ const agent = (project, ...args) => runScript(project, CLI_FILE, ['agent', ...ar
 test('the overlap refusal names tasks as the project stores them', () => {
   const now = new Date().toISOString();
   const project = projectOf({ agents: [row('exec-a', 'TASK-003', { startedAt: now, updatedAt: now })] });
-  assert.deepEqual(startOverlap(configOf(project), ['TASK-4']), { task: 'TASK-004', running: 'TASK-003' });
+  assert.deepEqual(startOverlap(configOf(project), ['TASK-4']), { task: 'TASK-004', running: 'TASK-003', credit: false });
   const text = overlapRefusal({ config: configOf(project), event: { session_id: 's' }, launch: { role: 'executor', task: 'TASK-4' }, agents: rows(project), launches: [] });
   assert.match(text, /TASK-004 depends or waits on TASK-003,/);
   assert.match(text, /remove TASK-003 from the dependencies of TASK-004/);

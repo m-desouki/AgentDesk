@@ -45,11 +45,11 @@ const { isBeingWritten } = require('./lib/requests');
 const { isRefused, maxBytesOf, openStateFile, sayRefused } = require('./lib/state-file');
 
 const file = path.join(config.stateDir, 'requests.jsonl');
-const POLL_MS = 2000;
+const POLL_MS = Number(process.env.MONITOR_WATCH_POLL_MS) || 2000; // the variable: tests
 const CHECK_TIMEOUT_MS = 1500;
 const SELF_APPLIED = /^(un)?defer_(decision|user_action|task|suggestion)$/;
 const ONCE = process.argv.slice(2).includes('--once');
-const BATCH_SETTLE_MS = 3000;
+const BATCH_SETTLE_MS = Number(process.env.MONITOR_WATCH_SETTLE_MS) || 3000; // the variable: tests
 
 // Only the bytes added since the last look are read and parsed. A file that was replaced or shortened (old lines archived)
 // is read again from the start; requests already printed stay printed once (`seen`).

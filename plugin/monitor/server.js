@@ -16,6 +16,7 @@ const { StringDecoder } = require('string_decoder');
 const { writeTextAtomic: writeFileAtomic, updateJson } = require('./lib/safe-write');
 const { jobHost, isJob } = require('./lib/job-host');
 const { waitsOf, waitFieldsOf, taskRefOf, taskRefs, saysNone } = require('./lib/waiting-on');
+const { startOverlap } = require('./lib/start-overlap');
 const { watchTree } = require('./lib/watch-tree');
 const { pidSpace } = require('./lib/file-lock');
 const { movesTask, stageRuns, stageFromRuns, saidWaitOf } = require('./lib/task-stage');
@@ -85,6 +86,7 @@ const { readProblems, aboutThisInstall } = require('./lib/problem-report');
 const { newerPluginVersion } = require('./lib/server-version');
 const { diagnosticsText } = require('./lib/diagnostics');
 const { finishedSince, SEEN_FILE } = require('./lib/finished-since');
+const { undeliveredByTask, sourcesOf: resultSourcesOf } = require('./lib/result-delivery');
 const { ownCheckouts, gitTrouble, otherBacklog, gitFolderOf } = require('./lib/checkouts');
 const { isCreditFolder, safeArgs } = require('./lib/credit-folder');
 const { settleTask } = require('./lib/task-copies');
@@ -1757,6 +1759,11 @@ const collectState = async () => {
   };
   const newerPlugin = newerPluginVersion(STATE_DIR, ABOUT.version);
   const elsewhere = otherBacklog(config);
+  // tasks whose newest agent handed back a result that has not reached the owner (lib/result-delivery.js); the feed and cards are read only when one is open
+  // (keyed by lib/task-id.js keyOf on both sides: TASK-003 and TASK-3 are one task; a Done or archived task is not marked)
+  const closedKeys = new Set([...[...tasks.values()].filter((t) => t.status === 'Done'), ...archivedTasks].map((t) => keyOf(t.id)).filter(Boolean));
+  const undelivered = config.resultGuard?.enabled === false ? new Map()
+    : new Map([...undeliveredByTask(recordedRows, (sinceMs) => resultSourcesOf({ backlogDir: BACKLOG_DIR, stateDir: STATE_DIR }, sinceMs), (id) => closedKeys.has(keyOf(id)))].map(([id, open]) => [keyOf(id), open]));
   return {
     ownerWaiting: waitingOnOwner,
     project: config.name,
@@ -1764,7 +1771,7 @@ const collectState = async () => {
     // deployState: 'pending' (merged, not live yet) | 'deployed' | '' (not merged, or no code merge to track).
     // branch: the task's own branch (lib/task-refs.js), '' when none is known; checkout: the checkout its file was read from
     // (before 0.2.1 `branch` was that checkout, so a merged task showed "main")
-    tasks: [...tasks.values()].map((t) => ({ ...t, ownerSettled: settledByOwner(newestRequest.get(t.id), { staleAfterMs }), branch: taskBranchOf({ id: String(t.id).toUpperCase(), names: taskBranchNames(String(t.id).toUpperCase()), task: t, tips: refsCache.tips, agents: agentsByTask.get(String(t.id).toUpperCase()) || [], worktrees, mainBranch: MAIN_BRANCH }), checkout: t.branch, deferred: deferredTaskIds.has(t.id), check: checks[t.id] || null, merged: t.status === 'Done' ? isMerged(t.id, merges) : false, deployState: deploy.states[t.id] || '', ...(mergedOpen.has(t.id) ? { mergedOnMain: mergedOpen.get(t.id) } : {}), ...(statusNotes.has(t.id) ? { statusNote: statusNotes.get(t.id) } : {}),...(askedOf(t) ? { asked: askedOf(t) } : {}), ...(unclosed.has(t.id) ? { mergedUnclosed: true } : {}) })),
+    tasks: [...tasks.values()].map((t) => ({ ...t, ownerSettled: settledByOwner(newestRequest.get(t.id), { staleAfterMs }), branch: taskBranchOf({ id: String(t.id).toUpperCase(), names: taskBranchNames(String(t.id).toUpperCase()), task: t, tips: refsCache.tips, agents: agentsByTask.get(String(t.id).toUpperCase()) || [], worktrees, mainBranch: MAIN_BRANCH }), checkout: t.branch, deferred: deferredTaskIds.has(t.id), check: checks[t.id] || null, merged: t.status === 'Done' ? isMerged(t.id, merges) : false, deployState: deploy.states[t.id] || '', ...(mergedOpen.has(t.id) ? { mergedOnMain: mergedOpen.get(t.id) } : {}), ...(statusNotes.has(t.id) ? { statusNote: statusNotes.get(t.id) } : {}),...(askedOf(t) ? { asked: askedOf(t) } : {}), ...(unclosed.has(t.id) ? { mergedUnclosed: true } : {}), ...(undelivered.has(keyOf(t.id)) ? { resultUndelivered: undelivered.get(keyOf(t.id)) } : {}) })),
     archivedTasks,
     taskWaits: waitsByStoredId, // TASK-n -> { on, target, why, at, until }
     deploy,
@@ -2071,6 +2078,7 @@ const validateAction = (a, state) => {
     if (!TASK_ID.test(a.target) || !task) return 'unknown task';
     if (task.status !== 'To Do') return 'task is not To Do';
     if (a.type === 'start_task' && credit.beside().running.some((run) => run.task === a.target)) return 'task runs on Console credit';
+    if (a.type === 'start_task' && isBehindRunning(a.target)) return START_BEHIND_ERROR;
     if (a.type === 'to_decision' && (task.labels || []).includes('needs-decision')) return 'task already needs a decision';
   } else if (TASK_DEFER_TYPES.has(a.type)) {
     if (!TASK_ID.test(a.target) || !task) return 'unknown task';
@@ -2124,6 +2132,14 @@ const validateAction = (a, state) => {
   // longer does (the page enables the button again at the same age); the new click closes it as superseded (lib/requests.js).
   if (findBusyRequest(a.target)) return BUSY_ERROR;
   return null;
+};
+
+// A Start click on a task that depends or waits on one an agent (or a run on Console credit) is working on: the launch hook would refuse its
+// build, so the click is refused at once and the page says why (lib/start-overlap.js, the rule of the card and of the hook). Only a row with a
+// sign of an agent at work holds, and a record that cannot be read refuses nothing.
+const START_BEHIND_ERROR = 'task waits on a task that is being worked on';
+const isBehindRunning = (id) => {
+  try { return Boolean(startOverlap({ ...config, stateDir: STATE_DIR, backlogDir: BACKLOG_DIR }, [id])); } catch { return false; }
 };
 
 const DETAILS_FILE = path.join(STATE_DIR, 'details.json');

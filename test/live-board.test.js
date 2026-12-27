@@ -17,6 +17,8 @@ const appendRequest = (project, row) => {
   fs.mkdirSync(project.stateDir, { recursive: true });
   fs.appendFileSync(path.join(project.stateDir, 'requests.jsonl'), `${JSON.stringify(row)}\n`);
 };
+// A watcher that looks every 200 ms and gathers a batch for 500 ms, not 2 s and 3 s: the waits below are longer than both.
+const QUICK_WATCH = { env: { MONITOR_WATCH_POLL_MS: '200', MONITOR_WATCH_SETTLE_MS: '500' } };
 const heartbeatFile = (project) => path.join(project.stateDir, 'run', 'button-watcher.json');
 const guardSays = (project) => {
   const res = runScript(project, path.join(PLUGIN_DIR, 'hooks', 'session-guard.js'), [], { input: JSON.stringify({ session_id: 's1', cwd: project.root, hook_event_name: 'UserPromptSubmit' }), env: { CLAUDE_PROJECT_DIR: project.root } });
@@ -75,10 +77,10 @@ test('the board: a merged task still "To Do" is flagged, and a status edit shows
 
   await t.test('watch --once: a line the server did not write is printed but never ends the wait; a real click does', async () => {
     appendRequest(project, pendingClick('f0f0f0f0f0f0f0f0', { type: 'cancel_task', target: 'TASK-9' }));
-    const watcher = startScript(project, 'watch-buttons.js', ['--once']);
+    const watcher = startScript(project, 'watch-buttons.js', ['--once'], QUICK_WATCH);
     try {
       await waitFor(() => /^UNVERIFIED f0f0f0f0f0f0f0f0/m.test(watcher.output()), { what: 'the UNVERIFIED line' });
-      await sleep(2500);
+      await sleep(700);
       assert.equal(watcher.child.exitCode, null, 'still waiting');
       const res = await fetch(`${base}/api/action`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: `http://127.0.0.1:${port}`, 'X-AgentDesk': '1', Cookie: await pageCookie(base) }, body: JSON.stringify(await withCardFp(base, { type: 'decide', target: 'decision-1', choice: 'accepted' })) });
       assert.equal(res.status, 200);
@@ -130,11 +132,11 @@ test('watch --once with the server down: a pending line is printed once as UNCHE
   const pending = pendingClick('abcdef0123456789');
   const project = makeProject({ config: { port } });
   appendRequest(project, pending);
-  const watcher = startScript(project, 'watch-buttons.js', ['--once']);
+  const watcher = startScript(project, 'watch-buttons.js', ['--once'], QUICK_WATCH);
   let issuer = null;
   try {
     await waitFor(() => /^UNCHECKED abcdef0123456789 decide decision-1 accepted "ok" \(unchecked: /m.test(watcher.output()), { what: 'the UNCHECKED line' });
-    await sleep(4500); // two more looks
+    await sleep(900); // some more looks
     assert.equal(watcher.child.exitCode, null, 'still waiting');
     assert.equal(watcher.output().match(/abcdef0123456789/g).length, 1, 'printed once');
     // the server comes back on the same port and vouches for the line
@@ -153,11 +155,11 @@ test('watch --once with the server down: a pending line is printed once as UNCHE
 test('watch --once: waits with a live heartbeat (no "watcher NOT running" warning), then prints the new click and exits 0', async () => {
   const issuer = await fakeIssuer([]);
   const project = makeProject({ config: { port: issuer.port } });
-  const watcher = startScript(project, 'watch-buttons.js', ['--once']);
+  const watcher = startScript(project, 'watch-buttons.js', ['--once'], QUICK_WATCH);
   try {
     await waitFor(() => fs.existsSync(heartbeatFile(project)), { what: 'the heartbeat' });
     assert.equal(readJson(heartbeatFile(project)).pid, watcher.child.pid);
-    await sleep(3000);
+    await sleep(900);
     assert.equal(watcher.child.exitCode, null, 'nothing pending: still waiting');
     assert.doesNotMatch(guardSays(project), /NOT running/);
     const click = pendingClick('0123456789abcdef');
