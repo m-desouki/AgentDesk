@@ -68,7 +68,7 @@ const notePrompt = (event, env = process.env, now = Date.now()) => {
   if (!approval.SESSION_ID.test(session)) return null;
   const { owner, kinds, names } = readPrompt(event, env);
   // An agent that finishes reaches the session as a prompt (<task-notification>): it is nobody's word, and the owner's go-ahead given
-  // before it («انشر», then the build agent hands back, then the push) stays.
+  // before it (a publish word, then the build agent hands back, then the push) stays.
   if (!owner && AGENT_DONE.test(String(event.prompt || '').replace(REMINDERS, ''))) {
     const before = approval.lastPrompt(homeOf(env), session);
     if (before && before.owner) return null;
