@@ -8,7 +8,7 @@ const vm = require('node:vm');
 const { waitFor } = require('./helpers');
 const { SKIP, openPage, CUT_OFF_CREDIT_READS } = require('./support/browser-page');
 const { isAtOnce } = require('../plugin/monitor/lib/credit-spend');
-const { readWorkSettings, changeOf } = require('../plugin/monitor/lib/work-settings');
+const { readWorkSettings, changeWorkSettings, changeOf } = require('../plugin/monitor/lib/work-settings');
 
 const html = fs.readFileSync(path.join(__dirname, '..', 'plugin', 'monitor', 'index.html'), 'utf8');
 const logic = vm.runInNewContext(`${html.slice(html.indexOf('/* gear-logic:begin */'), html.indexOf('/* gear-logic:end */'))}; ({ gearMark, nextWish, withWishes, isSaved, agentLimit, stepIn, AGENT_NUMBERS, AT_ONCE_NUMBERS })`);
@@ -168,6 +168,44 @@ test('a change that is not saved goes back, says so and can be tried again; "not
   await waitFor(() => readWorkSettings(project.root, env).parallel, { what: 'the second try of the switch' });
   await eventually("$('fail-agents').hidden && $('fail-parallel').hidden", 'the lines to go');
   assert.equal(await run("document.getElementById('fail-pause').hidden"), false, 'the other one stays until it is tried again');
+});
+
+// decision-273: block, set with agentdesk push-guard in the owner's own terminal, is not lowered from the page.
+test('the push guard on block: shown on, the switch disabled, a line with the command; a click from an older page is refused; warn and off as before', { skip: SKIP, timeout: 120000 }, async (t) => {
+  const { project, env, run, load, eventually } = await openPage(t);
+  const saved = () => readWorkSettings(project.root, env).pushGuard;
+  const row = `[${checked('set-push-guard')}, $('set-push-guard').disabled, $('set-push-guard-held').getClientRects().length > 0]`;
+  await load();
+  await run(click('gear'));
+  assert.deepEqual(await run(row), ['true', false, false], 'warn: on, and the switch works');
+  changeWorkSettings(project.root, { pushGuard: 'block' }, env); // what agentdesk push-guard block writes; the page still shows warn
+  await run(click('set-push-guard'));
+  await eventually("$('fail-push-guard').getClientRects().length > 0", 'the line under the row');
+  assert.deepEqual(await run(`[${text('toast')}, document.querySelector('#fail-push-guard span').textContent]`), ['Not saved: The push guard is set to block, which the page cannot lower: run agentdesk push-guard warn (or off) in your own terminal', 'Not saved; still on']);
+  await eventually("$('set-push-guard').disabled", 'the page to show block');
+  assert.deepEqual(await run(row), ['true', true, true]);
+  assert.deepEqual(await run("[$('set-push-guard-held').innerText.trim(), $('set-push-guard-sub').textContent, $('set-push-guard').getAttribute('aria-describedby')]"), ['Block cannot be lowered here, only in your own terminal: agentdesk push-guard warn (or off).','Refuses each push, merge or publish without your typed word in that same message.', 'set-push-guard-sub set-push-guard-held']);
+  await run(click('set-push-guard'));
+  await run("document.querySelector('label[for=\"set-push-guard\"]').click()");
+  assert.equal(saved(), 'block', 'a disabled switch sends nothing');
+
+  await run("document.querySelector('#langsw [data-lang=\"ar\"]').click()");
+  await eventually("document.documentElement.lang === 'ar' && typeof lastState !== 'undefined' && !!lastState", 'the page in Arabic');
+  if (await run("$('gear-menu').hidden")) await run(click('gear'));
+  assert.equal(await run("$('set-push-guard-held').innerText.trim()"), 'وضع المنع لا يخفف من هنا، بل بأمر تكتبه في الطرفية عندك: agentdesk push-guard warn (أو off).');
+  await run("document.querySelector('#langsw [data-lang=\"en\"]').click()");
+  await eventually("document.documentElement.lang === 'en' && typeof lastState !== 'undefined' && !!lastState", 'the page in English');
+
+  changeWorkSettings(project.root, { pushGuard: 'warn' }, env); // agentdesk push-guard warn
+  await run("saveWork('set_parallel', 'on')"); // any saved click builds the state again
+  await eventually("lastState.work.pushGuard === 'warn'", 'the page to see warn');
+  if (await run("$('gear-menu').hidden")) await run(click('gear'));
+  assert.deepEqual(await run(row), ['true', false, false]);
+  await run(click('set-push-guard'));
+  await waitFor(() => saved() === 'off', { what: 'warn -> off from the page' });
+  await eventually(`${checked('set-push-guard')} === 'false'`, 'the switch off');
+  await run(click('set-push-guard'));
+  await waitFor(() => saved() === 'warn', { what: 'off -> warn from the page' });
 });
 
 test('the foot of the menu: the report, and the version that runs, hidden while there is none', { skip: SKIP, timeout: 120000 }, async (t) => {

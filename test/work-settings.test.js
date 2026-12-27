@@ -6,7 +6,8 @@ const net = require('net');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { makeProject, startScript, runScript, waitFor, tmpDir, pageCookie, readJson, sleep, PLUGIN_DIR } = require('./helpers');
-const { DEFAULTS, changeOf, settingsFile, readWorkSettings, changeWorkSettings, agentLimitOf, countAgents, workFacts } = require('../plugin/monitor/lib/work-settings');
+const { pushGuard } = require('../plugin/monitor/push-guard');
+const { DEFAULTS, changeOf, refusalOf, BLOCK_HELD, settingsFile, readWorkSettings, changeWorkSettings, agentLimitOf, countAgents, workFacts } = require('../plugin/monitor/lib/work-settings');
 
 const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 const newHome = (t) => { const parent = tmpDir('agentdesk-settings-'); t.after(() => { try { fs.chmodSync(path.join(parent, 'desk'), 0o700); } catch { /* not made */ } fs.rmSync(parent, { recursive: true, force: true }); }); return path.join(parent, 'desk'); };
@@ -214,6 +215,38 @@ test('the facts are there with the list turned off too', async (t) => {
   assert.match((await get('/api/schedule/next')).room.agents, /parallel work is off, one task after another \(the default\)/);
   await post({ type: 'set_parallel', target: 'on' });
   assert.equal((await get('/api/schedule/next')).room.agents, '0 of 2 (set on the page)');
+});
+
+// decision-273: block is lowered only with agentdesk push-guard in the owner's own terminal, never by a click or the action token.
+test('block holds against the page: warn and off are refused with the command to use, the file is untouched; the command still lowers it', async (t) => {
+  const { project, env, post, get, rows } = await startServer(t);
+  assert.equal(refusalOf('set_push_guard', 'off', { pushGuard: 'warn' }), '');
+  assert.equal(refusalOf('set_pause', 'on', { pushGuard: 'block' }), '');
+  assert.equal(refusalOf('set_push_guard', 'block', { pushGuard: 'block' }), '');
+  assert.equal((await post({ type: 'set_push_guard', target: 'off' }))[0], 200, 'warn -> off from the page, as before');
+  assert.equal((await post({ type: 'set_push_guard', target: 'warn' }))[0], 200, 'and back');
+  changeWorkSettings(project.root, { pushGuard: 'block' }, env); // what agentdesk push-guard block writes
+  const file = settingsFile(project.root, env);
+  const saved = fs.readFileSync(file, 'utf8');
+  const before = rows().length;
+  for (const target of ['off', 'warn']) {
+    assert.deepEqual(await post({ type: 'set_push_guard', target }), [400, { error: BLOCK_HELD }], target);
+    assert.deepEqual(await post({ type: 'set_push_guard', target, clientId: `held-${target}-01` }), [400, { error: BLOCK_HELD }], `${target} with a clientId`);
+  }
+  assert.match(BLOCK_HELD, /agentdesk push-guard warn \(or off\) in your own terminal/);
+  assert.equal(fs.readFileSync(file, 'utf8'), saved, 'the file is not written');
+  assert.equal(rows().length, before, 'nothing told to the session');
+  assert.equal((await get('/api/state')).work.pushGuard, 'block', 'a refused click builds the state again: the page shows block at once');
+  assert.equal((await post({ type: 'set_push_guard', target: 'block' }))[1].unchanged, true, 'block again changes nothing');
+  assert.equal((await post({ type: 'set_pause', target: 'on' }))[0], 200, 'the other settings are still the page\'s');
+  assert.equal(readWorkSettings(project.root, env).pushGuard, 'block', 'and they keep block');
+
+  const terminal = [{ pid: 40, ppid: 30, name: 'node', command: 'node agentdesk.js push-guard warn' }, { pid: 30, ppid: 1, name: 'zsh', command: '-zsh' }, { pid: 1, ppid: 0, name: 'launchd', command: '/sbin/launchd' }];
+  const status = pushGuard({ args: ['warn'], config: { root: project.root, name: 'temp' }, env, isTTY: true, ppid: 40, listProcesses: () => terminal, say: () => {}, warn: () => {} });
+  assert.equal(status, 0, 'the owner\'s command lowers it');
+  assert.equal(readWorkSettings(project.root, env).pushGuard, 'warn');
+  assert.equal((await post({ type: 'set_push_guard', target: 'off' }))[0], 200, 'and below block the page works again');
+  assert.equal(readWorkSettings(project.root, env).pushGuard, 'off');
 });
 
 test('a folder that cannot be written: a clear error, nothing changed, nothing told to the session', { skip: isRoot && 'root writes everywhere' }, async (t) => {

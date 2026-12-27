@@ -30,7 +30,7 @@ const { settledByOwner, suggestionSettled, askedByDecision, isWithCoordinator, o
 const { spentCheck, deferredIds, closeHandledSteps } = require('./lib/card-visibility');
 const { latestNotes, isOfThisDecision, markAnswerRead, readStamps } = require('./lib/note-answers');
 const { plainCommand } = require('./lib/plain-command');
-const { isSettingType, changeOf, readWorkSettings, changeWorkSettings, countAgents } = require('./lib/work-settings');
+const { isSettingType, changeOf, refusalOf, BLOCK_HELD, readWorkSettings, changeWorkSettings, countAgents } = require('./lib/work-settings');
 const { isCreditChange } = require('./lib/credit-changes');
 const { shownPath } = require('./lib/cli-command');
 const { named } = require('./lib/plain-name');
@@ -2154,7 +2154,8 @@ const validateAction = (a, state) => {
   if (typeof a.target !== 'string') return 'target must be a string';
   if (isSettingType(a.type)) {
     if (Object.keys(a).length > 2) return 'a setting takes only type and target';
-    return changeOf(a.type, a.target) ? null : 'invalid setting';
+    if (!changeOf(a.type, a.target)) return 'invalid setting';
+    return refusalOf(a.type, a.target, readWorkSettings(config.root)) || null; // the saved file, not the state: the command may have set block since
   }
   if (a.type === READ_ANSWER) {
     if (Object.keys(a).length !== 3 || typeof a.fp !== 'string' || !CARD_FP.test(a.fp)) return 'read_answer takes type, target and fp';
@@ -2604,6 +2605,7 @@ const runAction = async (action, clientId) => {
     error = validateAction(action, await freshState());
   }
   catch (e) { console.error('action check failed', e && e.message); return [503, { error: 'state not ready' }]; }
+  if (error === BLOCK_HELD) await rebuildFresh().catch(() => {}); // block was set in a terminal since the last state: the next /api/state shows it
   if (error) return [400, { error }];
   if (action.type === READ_ANSWER) {
     const requests = readRequests();
