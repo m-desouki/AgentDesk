@@ -21,11 +21,11 @@
 // «النشرة», «انت تنشر كتير»). A noun counts after «اعمل» («اعمل ريليز», «اعمل بوش»). An English action word counts at the start of its
 // clause or after ok, yes, sure, please, now, then, and, lgtm, go ahead, can/could/would you, let's — and not before a noun or a report
 // ("push notifications", "merge order", "release notes", "push ok"). «انشر», «ارفع», push, publish, upload, ship and release need no
-// object; an object they have must be something git has (a branch or version name, «الفرع», «الكود», «التعديلات», «الشغل», «كله», github,
-// the remote, it): «ارفع الحد الأقصى», «ارفع الملف على جيت», «انشر التقرير», "push the deadline", "release the lock", "push it to 5
-// agents" are not, and «للمراجعة» never. A merge word likewise needs no object, a pronoun alone («ادمجه», "merge it") or a git object (a
-// pull request, #12, task-532, 532, a branch name, «الفرع», main): «ادمج الملفين», «ادمج دول», «ادمجهم مع بعض», "merge the two files",
-// "merge them together" are no git merge, and neither are two names joined by «و», «مع», and, into, with («ادمج 270 و 271», "merge
+// object; an object they have must be something git has (a branch or version name, «الفرع», «الكود», «التعديلات», «الشغل», «كله», «لقطة»,
+// «الريبو», github, the remote, a snapshot, the repo, it): «ارفع الحد الأقصى», «ارفع الملف على جيت», «انشر التقرير», "push the deadline", "release the lock", "push it to 5
+// agents" are not, and «للمراجعة» never. A merge word likewise needs no object, one singular pronoun alone («ادمجه», "merge it") or a git object (a
+// pull request, #12, task-532, 532, a branch name, «الفرع», main): «ادمج الملفين», «ادمج دول», «ادمجهم», "merge the two files",
+// "merge them", and two pronouns ("merge this into that", "merge it with that") are no git merge, and neither are two names joined by «و», «مع», and, into, with («ادمج 270 و 271», "merge
 // TASK-1 into TASK-2"). A pull request («طلب الدمج», PR, «بي ار») is asked for only after
 // «افتح», «اعمل», «ابعت», open, create, make, raise.
 //
@@ -45,10 +45,13 @@ const VERBS = [
   { stem: 'دمج', kinds: ['merge'] },
 ];
 const ENDINGS = '(ه|ها|هم|هوم|وا|ي|يه|يها|لي|هالي|هولي|ولي|هلي|هملي|لنا|هالنا|هملنا)?';
+// The endings that are "it" (one pronoun) and "them" (a plural one): «ادمجه» a merge, «ادمجهم» none.
+const SINGULAR_ENDING = /^(?:ه|ها|يه|يها|هالي|هلي|هالنا)$/;
+const PLURAL_ENDING = /^(?:هم|هوم|هولي|هملي|هملنا)$/;
 const verbOf = (word) => {
   for (const verb of VERBS) {
     const match = new RegExp(`^([ات])${verb.stem}${ENDINGS}$`).exec(word);
-    if (match) return { ...verb, request: match[1] === 'ت' };
+    if (match) return { ...verb, request: match[1] === 'ت', ending: match[2] || '' };
   }
   return /^اصدر(?:ه|ها)?$/.test(word) ? { stem: 'اصدر', kinds: ['release'] } : null;
 };
@@ -93,7 +96,7 @@ const ARABIC_QUESTIONS = new Set(['ليه', 'لماذا', 'لمه', 'ليش', '�
 const ENGLISH_QUESTIONS = new Set(['why', 'who', 'whom', 'whose', 'what', 'what\'s', 'whats', 'when', 'where', 'how', 'which', 'did', 'didn\'t', 'does', 'do', 'is', 'are', 'was', 'were', 'has', 'have', 'hasn\'t', 'haven\'t', 'isn\'t']);
 const POLITE = new Set(['ممكن', 'سمحت', 'فضلك', 'ياريت', 'عايزك', 'عاوزك', 'محتاجك', 'تقدر', 'can', 'could', 'would', 'will', 'please', 'pls']);
 // The objects «انشر» and «ارفع» may have: what git has, all of the work, a version, a place on the remote.
-const OBJECTS = new Set(['فرع', 'الفرع', 'الفروع', 'برانش', 'البرانش', 'الكود', 'التغييرات', 'التعديلات', 'المسوده', 'مسوده', 'الريموت', 'جيت', 'جيتهاب',
+const OBJECTS = new Set(['لقطه', 'اللقطه', 'snapshot', 'ريبو', 'الريبو', 'repo', 'فرع', 'الفرع', 'الفروع', 'برانش', 'البرانش', 'الكود', 'التغييرات', 'التعديلات', 'المسوده', 'مسوده', 'الريموت', 'جيت', 'جيتهاب',
   'github', 'git', 'origin', 'remote', 'branch', 'commits', 'الكوميتات', 'npm', 'main', 'الشغل', 'شغلي', 'كله', 'كلها', 'الكل', 'كل', 'اللي', 'عملته',
   'عملتها', 'تاني', 'كمان', 'نسخه', 'النسخه', 'اصدار', 'الاصدار', 'ريليز', 'version', 'release', 'tag', 'جديده', 'الجديده', 'جديد', 'الجديد',
   'علي', 'في', 'ل', 'الي', 'to', 'it', 'them', 'this', 'that', 'the', 'changes', 'code', 'commit', 'everything', 'all', 'again', 'tags', 'my', 'your', 'our']);
@@ -102,8 +105,11 @@ const RELEASE_WORDS = new Set(['نسخه', 'النسخه', 'اصدار', 'الا
 const FILLER = new Set(['تمام', 'ايوه', 'ايوا', 'اوك', 'اوكي', 'يلا', 'طيب', 'طب', 'ماشي', 'حلو', 'كده', 'خلصنا', 'خلاص', 'دلوقتي', 'دلوقت', 'الان', 'حالا',
   'بقي', 'نعم', 'و', 'شكرا', 'ok', 'okay', 'yes', 'yeah', 'sure', 'now', 'please', 'lgtm', 'and', 'thanks', 'thx']);
 // The objects a merge word may have, besides a pull request, #12, task-532, 532 or a branch name: what else is a git merge.
-const MERGE_OBJECTS = new Set(['الفرع', 'فرع', 'المسوده', 'مسوده', 'draft', 'البرانش', 'برانش', 'branch', 'main', 'origin', 'it', 'this', 'that', 'them', 'the', 'in', 'into', 'to',
+const MERGE_OBJECTS = new Set(['الفرع', 'فرع', 'المسوده', 'مسوده', 'draft', 'البرانش', 'برانش', 'branch', 'main', 'origin', 'it', 'this', 'that', 'the', 'in', 'into', 'to',
   'في', 'علي', 'ل', 'الي']);
+// After a merge word one pronoun is a git object ("merge it", «ادمجه»); a plural one or two are cards made one ("merge them", "merge this into that").
+const PRONOUNS = new Set(['it', 'this', 'that', 'them', 'these', 'those', 'ده', 'دي', 'دول', 'هو', 'هي', 'هم']);
+const PLURAL_PRONOUNS = new Set(['them', 'these', 'those', 'دول', 'هم']);
 // Two names joined by these are two tasks or cards made one («ادمج 270 و 271», "merge TASK-1 into TASK-2").
 const JOINERS = new Set(['و', 'مع', 'and', 'into', 'with']);
 const isForReview = (word) => /^(?:لل|ل)?مراجعه$/.test(word) || word === 'review';
@@ -152,6 +158,8 @@ const clauseKinds = (clause) => {
   const used = new Set(); // the words that are actions or forms of address, not objects
   let needsObject = null; // «انشر», «ارفع»: decided once their objects are known
   const english = []; // [at, kinds] of English action words: decided once the words after them are known
+  const actions = []; // where each action word stands, to tell which words belong to which
+  const merges = []; // [at, pronouns, plural] of each merge word: its verb ending counts as a pronoun
   plain.forEach((word, at) => {
     if (used.has(at)) return;
     const before = plain[at - 1];
@@ -160,11 +168,18 @@ const clauseKinds = (clause) => {
     if (verb) {
       used.add(at);
       if (verb.request && !polite && at !== firstWord && !FILLER.has(before)) return; // «انت تنشر كتير»
+      actions.push(at);
+      if (verb.kinds.includes('merge')) merges.push([at, SINGULAR_ENDING.test(verb.ending) ? 1 : 0, PLURAL_ENDING.test(verb.ending)]);
       if (verb.needsObject) needsObject = verb;
       else verb.kinds.forEach((kind) => kinds.add(kind));
       return;
     }
-    if (MAKE.has(before) && NOUNS.has(word)) { used.add(at); used.add(at - 1); NOUNS.get(word).forEach((kind) => kinds.add(kind)); return; }
+    if (MAKE.has(before) && NOUNS.has(word)) {
+      used.add(at); used.add(at - 1); actions.push(at);
+      if (NOUNS.get(word).includes('merge')) merges.push([at, 0, false]);
+      NOUNS.get(word).forEach((kind) => kinds.add(kind));
+      return;
+    }
     // a pull request, after «افتح», «اعمل», «ابعت», open … (an article between): «افتح طلب الدمج», «افتح بي ار», "open a PR"
     const pair = (word === 'طلب' && /^(?:ال)?دمج$/.test(plain[at + 1] || '')) || (['pull', 'merge'].includes(word) && plain[at + 1] === 'request')
       || (word === 'بي' && plain[at + 1] === 'ار');
@@ -178,7 +193,9 @@ const clauseKinds = (clause) => {
     }
     if (ENGLISH.has(word) && (at === firstWord || ENGLISH_LEAD.has(before) || MAKE.has(before)) && !ENGLISH_NOUN_AFTER.has(plain[at + 1])) {
       used.add(at);
+      actions.push(at);
       english.push([at, ENGLISH.get(word)]);
+      if (word === 'merge') merges.push([at, 0, false]);
     }
   });
   const fits = (word, at) => used.has(at) || FILLER.has(word) || POLITE.has(word) || OBJECTS.has(word) || isGitName(raw[at]) || isVersion(word);
@@ -191,7 +208,13 @@ const clauseKinds = (clause) => {
     const isName = (at) => isGitName(raw[at]) || /^#?\d+$/.test(raw[at]);
     const names = plain.filter((word, at) => isName(at)).length;
     const gitObject = (word, at) => used.has(at) || FILLER.has(word) || POLITE.has(word) || MERGE_OBJECTS.has(word) || isName(at);
-    if (!plain.every(gitObject) || (names >= 2 && plain.some((word) => JOINERS.has(word)))) kinds.delete('merge');
+    // the pronouns after each merge word, up to the next action word: «ادمجه وارفعه», "merge it and push it" have one each
+    const manyPronouns = merges.some(([from, pronouns, plural]) => {
+      const next = actions.find((at) => at > from) ?? plain.length;
+      const after = plain.slice(from + 1, next);
+      return plural || after.some((word) => PLURAL_PRONOUNS.has(word)) || pronouns + after.filter((word) => PRONOUNS.has(word)).length >= 2;
+    });
+    if (!plain.every(gitObject) || manyPronouns || (names >= 2 && plain.some((word) => JOINERS.has(word)))) kinds.delete('merge');
   }
   if (!kinds.size) return null;
   if (kinds.has('push')) {
