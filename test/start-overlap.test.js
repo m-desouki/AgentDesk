@@ -141,7 +141,7 @@ test('a project with padded ids: the card is behind the running task', () => {
   const file = (n, dependencies = []) => [`backlog/tasks/task-${n} - T.md`, taskFile(n, 'To Do', dependencies)];
   const project = projectOf({ list: [], files: Object.fromEntries([file('001'), file('002', ['TASK-001'])]), agents: [agentOf('TASK-001')] });
   const config = { backlogDir: path.join(project.root, 'backlog'), stateDir: project.stateDir };
-  assert.deepEqual(startOverlap(config, ['TASK-2']), { task: 'TASK-2', running: 'TASK-1' });
+  assert.deepEqual(startOverlap(config, ['TASK-2']), { task: 'TASK-002', running: 'TASK-001' });
 });
 
 // ---- the launch hook (overlapRefusal, hooks/record-agent.js) ----

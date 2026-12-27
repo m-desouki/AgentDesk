@@ -119,6 +119,7 @@
   "monitor/lib/strict-clean.js",
   "monitor/lib/task-bases.js",
   "monitor/lib/task-copies.js",
+  "monitor/lib/task-id.js",
   "monitor/lib/task-refs.js",
   "monitor/lib/task-stage.js",
   "monitor/lib/task-status-events.js",

@@ -4,7 +4,7 @@
 // backlog dependencies (set aside when the coordinator said it waits on nothing), what the coordinator said it waits on, and its
 // wait on a task (task-waits.json). Only what is recorded counts: two tasks on the same files with none of these are not seen.
 // A state file that cannot be read gives no answer, so nothing is refused on it.
-// Ids are compared without their leading zeros: with Backlog's zero_padded_ids, TASK-009 and TASK-9 are one task.
+// Ids are compared by number (lib/task-id.js) and printed as the project stores them.
 const fs = require('fs');
 const path = require('path');
 const { idOf, startingLaunches, workingRowOf } = require('./agent-limit');
@@ -16,11 +16,12 @@ const { isJob } = require('./job-host');
 const { readFolderFile } = require('./project-file');
 const { readStateJsonOr } = require('./state-file');
 const { taskIdOfFile } = require('./task-bases');
+const { keyOf } = require('./task-id');
 const { saidWaitOf } = require('./task-stage');
 const { FILE: WAITS_FILE, waitsIn, splitWaits } = require('./task-waits');
-const { taskRefs, taskRefOf, saysNone } = require('./waiting-on');
+const { saysNone } = require('./waiting-on');
 
-const plainId = (ref) => taskRefs(taskRefOf(ref))[0] || '';
+const plainId = keyOf;
 const plainRow = (row) => ({ ...row, task: plainId(row.task) || row.task, alsoTasks: (Array.isArray(row.alsoTasks) ? row.alsoTasks : []).map(plainId) });
 const plainWaits = (waits) => Object.fromEntries(Object.entries(waits).map(([id, wait]) => [plainId(id), { ...wait, target: plainId(wait.target) || null }]));
 
@@ -66,11 +67,12 @@ const readTasks = (tasksDir) => {
   const stampOf = (task) => timeOf(task.updated_date) || timeOf(task.created_date) || 0;
   const tasks = new Map();
   for (const name of names) {
-    const [id] = taskRefs(taskIdOfFile(name));
+    const storedId = taskIdOfFile(name);
+    const id = keyOf(storedId);
     if (!id) continue;
     let task;
     try { task = parseFrontmatter(readFolderFile(tasksDir, name) || ''); } catch { continue; }
-    if (!tasks.has(id) || stampOf(task) > stampOf(tasks.get(id))) tasks.set(id, task);
+    if (!tasks.has(id) || stampOf(task) > stampOf(tasks.get(id))) tasks.set(id, { ...task, storedId });
   }
   return tasks;
 };
@@ -88,11 +90,14 @@ const firstBehind = (ids, state) => {
   return null;
 };
 
+const shownId = (tasks, id) => tasks.get(id)?.storedId || id;
+
 // The first of these tasks that is behind a running one, as { task, running }, or null.
 const startOverlap = (config, ids) => {
   if (!ids.length) return null;
-  const found = firstBehind(ids, { ...readRecord(config), agents: readStateJsonOr(path.join(config.stateDir, 'agents.json'), {}) });
-  return found && { task: found.task, running: found.running };
+  const record = readRecord(config);
+  const found = firstBehind(ids, { ...record, agents: readStateJsonOr(path.join(config.stateDir, 'agents.json'), {}) });
+  return found && { task: shownId(record.tasks, plainId(found.task)), running: shownId(record.tasks, found.running) };
 };
 
 // How the coordinator takes one kind of link from `task` to `next` off the record.
@@ -119,18 +124,21 @@ const overlapRefusal = ({ config, event, launch, agents, launches, now = Date.no
   ].map((row) => [row.id, row]));
   // a row the monitor closed and its trail shows at work again counts, so the rows are read as workingRowOf gives them
   const rows = Object.fromEntries(Object.entries(agents).map(([key, row]) => [key, atWork.get(row?.id) || row]));
+  const record = readRecord(config);
   const found = firstBehind(ids, {
-    ...readRecord(config), now, agents: { ...rows, ...Object.fromEntries(starting.map((row) => [row.id, row])) },
+    ...record, now, agents: { ...rows, ...Object.fromEntries(starting.map((row) => [row.id, row])) },
     counts: (row) => atWork.has(row.id),
     isOwn: (row) => !row.starting && (!row.role || row.role === 'executor'),
   });
   if (!found) return '';
   const row = [...atWork.values()].find((one) => !isJob(one) && tasksOf(plainRow(one)).includes(found.running));
   const who = !row || row.starting ? 'an agent that is starting now' : row.agentId ? idOf('agent', row.agentId) : idOf('row', row.id);
-  const [task, next] = found.chain;
-  const through = found.chain.length > 2 ? ` (through ${found.chain.join(' -> ')})` : '';
+  const chain = found.chain.map((id) => shownId(record.tasks, id));
+  const [task, next] = chain;
+  const [asked, running] = [shownId(record.tasks, found.task), chain[chain.length - 1]];
+  const through = chain.length > 2 ? ` (through ${chain.join(' -> ')})` : '';
   const unlink = found.how.map((kind) => UNLINK[kind](task, next)).join(', and ');
-  return `AgentDesk: ${found.task} depends or waits on ${found.running}${through}, which ${who} is working on. Do not start a build or fix on ${found.task} now: wait until ${found.running} has no agent at work, then start this one. Only when the owner says in their own words to start it now: first take the link of ${task} to ${next} off the record: ${unlink}. Then start it.`;
+  return `AgentDesk: ${asked} depends or waits on ${running}${through}, which ${who} is working on. Do not start a build or fix on ${asked} now: wait until ${running} has no agent at work, then start this one. Only when the owner says in their own words to start it now: first take the link of ${task} to ${next} off the record: ${unlink}. Then start it.`;
 };
 
 module.exports = { runningTaskBehind, startOverlap, overlapRefusal };
