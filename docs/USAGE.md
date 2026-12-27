@@ -2,7 +2,7 @@
 
 The monitor counts how many tokens each model used for the project, from the moment agentdesk was activated on it, and keeps counting.
 
-It shows on the page (the "Model usage" panel on the Agents tab, and the **Usage** cell of the health strip), in `agentdesk usage`, and in the MCP tool `monitor_usage`. All three print the same numbers: per model, input / output / cache write / cache read / total, for today, the last 7 days (today included) and since activation.
+It shows on the page (the "Model usage" panel on the Agents tab, and the **Usage** line at the top of the Work tab), in `agentdesk usage`, and in the MCP tool `monitor_usage`. All three print the same numbers: per model, input / output / cache write / cache read / total, for today, the last 7 days (today included) and since activation.
 
 ## Where the numbers come from
 
@@ -57,7 +57,7 @@ Two options are left from the versions that read transcripts: `--no-scan` change
 
 ## Estimated cost
 
-On the page, the **Usage** cell of the health strip shows the project's tokens without cache reads since activation and, with a Console key, the dollars spent from that key. The **Model usage** panel shows the tokens per model for today, the last 7 days and since activation. The page puts no price on the tokens of your sessions: their estimated cost in US dollars, at Claude API list prices, is printed by `agentdesk usage` and returned by `monitor_usage`, per model and in total.
+On the page, the **Usage** line at the top of the Work tab shows the project's tokens without cache reads since activation and, with a Console key, the dollars spent from that key. The **Model usage** panel shows the tokens per model for today, the last 7 days and since activation. The page puts no price on the tokens of your sessions: their estimated cost in US dollars, at Claude API list prices, is printed by `agentdesk usage` and returned by `monitor_usage`, per model and in total.
 
 **It is an estimate, not a bill.** A Pro or Max subscription is not charged per token. An API account can have discounts, batch pricing, fast mode, data-residency multipliers or a cloud provider's own prices; none of those are known to the monitor.
 
@@ -65,11 +65,13 @@ Where the prices come from:
 
 1. The built-in table, `plugin/monitor/lib/prices.js`: input, output, cache write and cache read per million tokens for each model, copied from [Anthropic's pricing page](https://platform.claude.com/docs/en/about-claude/pricing) on the date written in the file (the page and the commands show that date). Nothing is downloaded; when prices change, edit the table and the date.
 2. `usage.pricesFile`, if set: a local file in the format of LiteLLM's `model_prices_and_context_window.json` (an object keyed by model id, with `input_cost_per_token`, `output_cost_per_token`, `cache_creation_input_token_cost` and `cache_read_input_token_cost` in USD per token; keys may carry an `anthropic/` prefix). Its entries win over the built-in table.
-3. `pricing` in `.claude/monitor.json`: wins over both.
+3. `pricing` in `.claude/monitor.json`: wins over both, for the dated ids of the model too.
    ```json
    "pricing": { "claude-opus-5-5": { "input": 4, "output": 20, "cacheWrite": 5, "cacheRead": 0.2 } }
    ```
    US dollars per million tokens; all four numbers are required. `"pricing": false` turns the estimate off.
+
+The note under the costs names which of the three were used. A `usage.pricesFile` that cannot be read is said there with the reason, and the other prices are used.
 
 Rules:
 

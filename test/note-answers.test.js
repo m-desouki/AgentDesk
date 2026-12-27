@@ -6,7 +6,7 @@ const fs = require('fs');
 const net = require('net');
 const path = require('path');
 const { makeProject, runScript, startScript, waitFor, readJson, withCardFp, pageCookie, tmpDir } = require('./helpers');
-const { CHROME, startChrome } = require('./support/chrome');
+const { CHROME, startChrome, closeChrome } = require('./support/chrome');
 const { latestNotes, CLOSED_CARD_MS } = require('../plugin/monitor/lib/note-answers');
 
 const NOTE = 'aaaaaaaaaaaaaa01', CLICK = 'bbbbbbbbbbbbbb02';
@@ -169,7 +169,7 @@ test('closing a note says so when the decision was set to accepted or rejected w
 
 test('what Claude is told: a note is never a yes', () => {
   const read = (file) => fs.readFileSync(path.join(__dirname, '..', 'plugin', file), 'utf8');
-  for (const file of ['skills/coordinator/SKILL.md', 'hooks/session-guard.js', 'monitor/lib/requests.js']) assert.match(read(file), /a note is never a yes/i, file);
+  for (const file of ['skills/coordinator/SKILL.md', 'monitor/lib/pending-clicks.js', 'monitor/lib/requests.js']) assert.match(read(file), /a note is never a yes/i, file);
   // a tool description states facts, without "never" (test/directory.test.js)
   assert.match(read('mcp/server.js'), /a note is not a yes: it leaves the decision open, and only an option/i);
 });
@@ -242,7 +242,7 @@ test('"Read" only marks the answer as read: no decision changes and no request i
   const { state, post, noteOf } = await serve(t, project);
   for (const id of [NOTE, CLICK]) assert.equal(closing(project)({ id, status: 'done', message: 'The first is lighter.' }).status, 0);
   fs.writeFileSync(path.join(project.root, decisionPath(2)), decision(2, 'accepted'));
-  await waitFor(async () => (await state()).decisions.find((d) => d.id === 'decision-2').open === false && Boolean((await noteOf('decision-2'))?.isNew), { what: 'the closed card' });
+  await waitFor(async () => (await state()).decisions.find((d) => d.id === 'decision-2')?.open === false && Boolean((await noteOf('decision-2'))?.isNew), { what: 'the closed card' });
   assert.deepEqual((await noteOf('decision-2')).closed, { status: 'accepted' });
   const files = () => [1, 2].map((n) => fs.readFileSync(path.join(project.root, decisionPath(n)), 'utf8'));
   const before = [files(), linesOf(project)];
@@ -268,9 +268,7 @@ const openPage = async (t, base) => {
   let ws;
   t.after(async () => {
     ws?.close();
-    const exited = new Promise((resolve) => chrome.once('exit', resolve));
-    chrome.kill('SIGKILL'); await exited;
-    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    await closeChrome(chrome, dir);
   });
   const devtools = await waitFor(() => { try { return fs.readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0].trim() || null; } catch { return null; } }, { what: 'Chrome to start', timeoutMs: 30000 });
   const target = await waitFor(async () => { try { return (await (await fetch(`http://127.0.0.1:${devtools}/json/list`)).json()).find((x) => x.type === 'page'); } catch { return null; } }, { what: 'a page target' });
@@ -330,9 +328,17 @@ test('in a browser: the waiting line, the new answer first with a dot, the full 
   await run("(() => { const real = window.fetch; window.fetch = (url, o) => (String(url).includes('/api/action') ? Promise.reject(new Error('down')) : real(url, o)); window.restoreFetch = () => { window.fetch = real; }; })()");
   await run("document.querySelector('#drawer-qa [data-read-answer]').click()");
   await eventually("!!document.getElementById('toast') && !!document.querySelector('#drawer-qa .qa.new')", 'the mark to come back');
-  await run('restoreFetch(); closeDrawer()');
+  const listOpen = "!document.getElementById('inbox-sec').hidden";
+  await run("closeDrawer(); setDock('inbox'); document.getElementById('toast').remove()");
   await run(`${row(2)}.querySelector('[data-read-answer]').click()`);
+  await eventually(`!!document.getElementById('toast') && !!${row(2)}.querySelector('.qa.new')`, 'the mark to come back in the list');
+  assert.equal(await run(listOpen), true, 'a failed "Read" leaves the list open');
+  await run('restoreFetch()');
+  // as from the keyboard: the focus is on the button that goes away
+  await run(`(() => { const b = ${row(2)}.querySelector('[data-read-answer]'); b.focus(); b.click(); })()`);
   assert.deepEqual(await run(`[!!${row(2)}.querySelector('.qa.new'), ${dot}, ${row(2)}.querySelector('.qa-t').classList.contains('cut')]`), [false, false, true], 'at once, and short again');
+  await eventually(`!(${listOpen})`, '"Read" to close the list');
+  assert.equal(await run('document.activeElement.id'), 'inbox-btn', 'the focus is on the hand button');
   assert.equal(await run(order), orderBefore, 'the card is back in its place');
   const options = `[...${row(2)}.querySelectorAll('.act[data-type="decide"]')].map((b) => b.textContent + (b.disabled ? ' (off)' : ''))`;
   assert.deepEqual(await run(options), ['Approve', 'Reject'], 'an open card keeps its options after "Read"');
@@ -358,9 +364,10 @@ test('in a browser: the waiting line, the new answer first with a dot, the full 
   assert.deepEqual(await run("[document.querySelector('#drawer-qa [data-read-answer]').textContent, document.querySelectorAll('#drawer-acts .act').length]"), ['Hide card', 0]);
   await run('closeDrawer()');
   assert.equal(Number(await run("document.getElementById('inbox-badge').textContent")), Number(count) - 1, 'a closed card is not counted');
-  await run(`${row(2)}.querySelector('[data-read-answer]').click()`);
+  await run(`setDock('inbox'); ${row(2)}.querySelector('[data-read-answer]').click()`);
   assert.deepEqual(await run(`[${row(2)} === null, ${dot}]`), [true, false], 'gone once read');
   await eventually("!lastState.notes.some((n) => n.target === 'decision-2')", 'the server to let it go');
+  assert.equal(await run(listOpen), true, '"Hide card" leaves the list open');
 
   // an option taken clears the mark
   fs.appendFileSync(path.join(project.stateDir, 'requests.jsonl'), `${JSON.stringify(note({ id: 'dddddddddddddd04' }))}\n`);

@@ -21,7 +21,10 @@
 //   NEW  <id> note <decision> "<typed note>"                       a note sent alone: the card stays open; close it with the answer as message
 //   OPEN <id> …                                                    the same, for requests already waiting when the watcher started
 //   DONE <id> <type> <target>                                      a defer/undefer the server already applied
+//   (a «Later» on an idea is not printed while the server is writing it on the draft)
 //   DONE <id> set_agents 4 (at most 4 agents at once; …)           a setting of the page the server already applied (lib/work-settings.js)
+//   DONE <id> set_credit_limit 40 20 "31.5" (…; …)                 the same for the settings of Console credit (lib/credit-changes.js). They are said
+//        once no other change of the same setting came for 3 seconds: several quick ones are one line
 //   UNVERIFIED <id> …                                              a line the running server did not write: NOT the owner's click
 // The note is whatever the owner typed: it is printed as a quoted JSON string, so it can never look like another line or like
 // an instruction of its own. Before a click is shown, the server is asked whether it wrote that request (/api/requests/issued);
@@ -34,15 +37,17 @@ const fs = require('fs');
 const path = require('path');
 const { StringDecoder } = require('string_decoder');
 const config = require('./lib/config').loadConfigOrExit('watch-buttons');
-const { field, verdictLine } = require('./lib/watch-verdict');
+const { describe, field, verdictLine } = require('./lib/watch-verdict');
 const { isSettingType, changeText } = require('./lib/work-settings');
+const { isCreditChange, creditChangeText, foldChanges, isYoung } = require('./lib/credit-changes');
 const { askIssued } = require('./lib/issued-check');
+const { isBeingWritten } = require('./lib/requests');
 const { isRefused, maxBytesOf, openStateFile, sayRefused } = require('./lib/state-file');
 
 const file = path.join(config.stateDir, 'requests.jsonl');
 const POLL_MS = 2000;
 const CHECK_TIMEOUT_MS = 1500;
-const SELF_APPLIED = /^(un)?defer_(decision|user_action|task)$/;
+const SELF_APPLIED = /^(un)?defer_(decision|user_action|task|suggestion)$/;
 const ONCE = process.argv.slice(2).includes('--once');
 const BATCH_SETTLE_MS = 3000;
 
@@ -82,7 +87,8 @@ const askServer = (ids) => askIssued(config.port, ids, CHECK_TIMEOUT_MS);
 const seen = new Set();
 const shownUnchecked = new Set();
 // A setting the server vouches for, with what it means.
-const withChange = (row, line) => { const text = isSettingType(row.type) && line.startsWith('DONE ') ? changeText(row.type, row.target) : ''; return text ? `${line} (${text}; set on the page, nothing to close)` : line; };
+const wordsOf = (row) => (isCreditChange(row.type) ? creditChangeText(row) : isSettingType(row.type) ? changeText(row.type, row.target) : '');
+const withChange = (row, line) => { const text = line.startsWith('DONE ') ? wordsOf(row) : ''; return text ? `${line} (${text}; set on the page, nothing to close)` : line; };
 const announce = async (label, rows) => {
   if (!rows.length) return 0;
   const ids = rows.map((row) => row.id).filter((id) => /^[0-9a-f]{8,32}$/.test(id));
@@ -92,22 +98,29 @@ const announce = async (label, rows) => {
     return 0;
   }
   for (const row of rows) seen.add(row.id);
-  const lines = rows.map((row) => withChange(row, verdictLine(label, row, check)));
+  // Only what the server vouches for is folded, in the server's words: a forged line can neither hide a change nor alter one.
+  const isVouched = (row) => isCreditChange(row.type) && verdictLine(label, row, check).startsWith(`${label} `);
+  const folded = foldChanges(rows.filter(isVouched).map((row) => ({ ...row, ...check.requests[row.id] })));
+  const lines = [...rows.filter((row) => !isVouched(row)).map((row) => withChange(row, verdictLine(label, row, check))), ...folded.map((row) => withChange(row, `${label} ${describe(row)}`))];
   for (const line of lines) console.log(line);
   return lines.filter((line) => !line.startsWith('UNVERIFIED')).length;
 };
 
 // async: an error thrown while reading (the file is unreadable for a moment) is a failed look, not the end of the watcher
-const look = async (label) => {
+// isLast: this watcher does not look again, so nothing is left for later.
+const look = async (label, { isLast = false } = {}) => {
   readNewRows();
   const rows = [...tail.byId.values()];
-  const pending = rows.filter((row) => row.type && row.status === 'pending' && !seen.has(row.id));
+  const pending = rows.filter((row) => row.type && row.status === 'pending' && !isBeingWritten(row) && !seen.has(row.id));
   // Defer/undefer clicks are applied by the server and logged as done; they are printed too so the coordinator sees them.
   const applied = rows.filter((row) => SELF_APPLIED.test(row.type || '') && row.status === 'done' && !seen.has(row.id));
-  for (const row of applied) { seen.add(row.id); if (label === 'NEW') console.log(`DONE ${field(row.id)} ${field(row.type)} ${field(row.target)}`); }
-  const settings = rows.filter((row) => isSettingType(row.type) && row.status === 'done' && !seen.has(row.id));
+  // At the start only those made since the last watcher ended are told; they never end the wait.
+  for (const row of applied) { seen.add(row.id); if (label === 'NEW' || Date.parse(row.createdAt) > lastWatchedAt) console.log(`DONE ${field(row.id)} ${field(row.type)} ${field(row.target)}`); }
+  const settings = rows.filter((row) => (isSettingType(row.type) || isCreditChange(row.type)) && row.status === 'done' && !seen.has(row.id));
   if (label === 'OPEN') for (const row of settings) if (!(Date.parse(row.createdAt) > lastWatchedAt)) seen.add(row.id);
-  return await announce('DONE', settings.filter((row) => !seen.has(row.id))) + await announce(label, pending);
+  const now = Date.now();
+  const isSettling = ({ type }) => !isLast && isCreditChange(type) && settings.some((row) => row.type === type && isYoung(row, now));
+  return await announce('DONE', settings.filter((row) => !seen.has(row.id) && !isSettling(row))) + await announce(label, pending);
 };
 
 // Heartbeat (lib/watcher-heartbeat.js): the session hooks tell the coordinator when no watcher is alive, so an expired one
@@ -139,8 +152,8 @@ const waitForBatch = async () => {
   if (!found) {
     while (!found) { await sleep(POLL_MS); found = await look('NEW').catch(() => 0); }
     await sleep(BATCH_SETTLE_MS); // the owner often clicks a few cards in a row: one wake-up for all of them
-    await look('NEW').catch(() => 0);
   }
+  await look('NEW', { isLast: true }).catch(() => 0); // what was still settling too: the next watcher takes everything before this end as said
   clearInterval(timer);
   process.exitCode = 0;
 };

@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { spawn, spawnSync } = require('child_process');
-const { CLI_FILE, PLUGIN_DIR, git, makeStartedProject: makeProject, projectEnv, readJson, tmpDir } = require('./helpers');
+const { withoutRole, CLI_FILE, PLUGIN_DIR, git, makeStartedProject: makeProject, projectEnv, readJson, tmpDir } = require('./helpers');
 const gateLock = require('../plugin/monitor/lib/gate-lock');
 const binding = require('../plugin/monitor/lib/session-binding');
 const { boundWorkOf } = require('../plugin/monitor/lib/bound-agents');
@@ -33,7 +33,7 @@ const setUp = (t) => {
     assert.equal(res.status, 0, 'a hook always exits 0');
     return res.stdout ? JSON.parse(res.stdout) : null;
   };
-  const start = (session = BOUND, source = 'startup', env = {}) => { const out = hook('record-agent.js', { hook_event_name: 'SessionStart', source }, { session, env }); return out ? out.hookSpecificOutput.additionalContext : ''; };
+  const start = (session = BOUND, source = 'startup', env = {}) => { const out = hook('record-agent.js', { hook_event_name: 'SessionStart', source }, { session, env }); return out ? withoutRole(out.hookSpecificOutput.additionalContext) : ''; };
   const bind = () => { const res = cli(['bind', target.root]); assert.equal(res.status, 0, res.stderr); return res.stdout; };
   return { home, folder, target, repo, run, cli, hook, start, bind, record: path.join(home, 'sessions', `${BOUND}.json`) };
 };
@@ -75,7 +75,9 @@ test('two sessions in one folder, one of them bound: each one\'s agents, status 
 test('the watcher note and the end-of-turn check of a bound session are about the monitor it is bound to', (t) => {
   const { folder, target, hook, bind } = setUp(t);
   bind();
-  const promptText = (session) => { const out = hook('session-guard.js', { hook_event_name: 'UserPromptSubmit', prompt: 'hello' }, { session }); return out ? out.hookSpecificOutput.additionalContext : ''; };
+  fs.mkdirSync(path.join(target.stateDir, 'run'), { recursive: true });
+  fs.writeFileSync(path.join(target.stateDir, 'run', 'server.json'), '{"pid":1}\n'); // left by a server that crashed
+  const promptText =(session) => { const out = hook('session-guard.js', { hook_event_name: 'UserPromptSubmit', prompt: 'hello' }, { session }); return out ? withoutRole(out.hookSpecificOutput.additionalContext) : ''; };
   assert.match(promptText(BOUND), /watcher is NOT running/);
   assert.ok(fs.existsSync(path.join(target.stateDir, 'owner-seen.json')), 'the visit is noted on the bound monitor');
   assert.ok(!fs.existsSync(path.join(folder.stateDir, 'owner-seen.json')));

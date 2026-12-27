@@ -16,14 +16,16 @@
 //
 // All dollars are OUR ESTIMATE: tokens x list price (lib/prices.js).
 //   ceilingUsd  what one task may cost with its reviews and fixes. A run starts only when the cost so far and the run's own cap fit under it, so
-//               the last answer of the last run can pass it a little. The limit in all sets the whole reservation aside and is not passed
+//               the last answer of the last run can pass it a little. The limit of the key sets the whole reservation aside and is not passed
 //   mayAnswer   claude goes on with another model when a safety check flags a request (code.claude.com, model-config, "Automatic model
 //               fallback"). Such an answer can cost more than one of the model that was asked for, so the reservation counts on the dearest
 const { LIST_PRICES_PER_MTOK, baseModelId } = require('./prices');
 const { labelsOf, LABEL } = require('./scheduler/rules');
 
 const CONTEXT_TOKENS = 200000; // CLAUDE_CODE_DISABLE_1M_CONTEXT in lib/credit-run.js
-const MAX_OUTPUT = 8000;
+// The most tokens one answer may hold, thinking included. An answer that reaches it is cut off: claude asks the model to go on, a few times,
+// and then ends the run (lib/credit-run.js 'too-long'). A reservation counts on one whole answer of this length past the cap.
+const MAX_OUTPUT = 16000;
 const DEFAULT = 'sonnet';
 const MODELS = Object.freeze({
   haiku: { id: 'claude-haiku-5-5', ceilingUsd: 2, capUsd: 0.25, turns: 60, minutes: 30, effort: 'medium', mayAnswer: [] },

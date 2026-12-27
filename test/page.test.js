@@ -49,8 +49,8 @@ test('the page wires the rule in: the hand badge counts only the waiting part, a
   // every list the badge is built from goes through splitWaiting
   for (const name of ['toTriage', 'openDecisions', 'userActions']) assert.match(script, new RegExp(`waiting: ${name}, inProgress: \\w+ \\} = splitWaiting\\([^\\n]*, requestsByTarget, freshness\\);`), name);
   assert.match(script, /const freshness = \{ now: Date\.now\(\), staleAfterMs: staleRequestHours \* 3600 \* 1000 \};/);
-  assert.match(script, /renderLayout\(s, \{ decisions: toTriage\.length \+ openDecisions\.length \+ questions\.length, steps: steps\.length \}\)/);
-  assert.match(script, /const inbox = \[\.\.\.answeredRows, \.\.\.toTriage\.map\(triageRow\), \.\.\.openDecisions\.filter\(\(d\) => !isAnswered\(d\)\)\.map\(decisionRow\), \.\.\.questions\.map\(userRow\)\];/);
+  assert.match(script, /renderLayout\(s, \{ decisions: toTriage\.length \+ askingDecisions\.length \+ questions\.length, steps: steps\.length \}\)/);
+  assert.match(script, /const inbox = \[\.\.\.answeredRows, \.\.\.toTriage\.map\(triageRow\), \.\.\.askingDecisions\.filter\(\(d\) => !isAnswered\(d\)\)\.map\(decisionRow\), \.\.\.questions\.map\(userRow\), \.\.\.openDecisions\.filter\(\(d\) => d\.withCoordinator && !isAnswered\(d\)\)\.map\(decisionRow\)\];/);
   assert.match(script, /!settledNow\(t, requestsByTarget\.get\(t\.id\), todoFreshness\)/, 'a ready task he started or cancelled leaves the ready list');
   assert.match(html, /<div id="working"><\/div>/);
   assert.match(script, /id="wait-working"[^\n]*tx\('working\.title'/);
@@ -99,7 +99,7 @@ test('an optimistic click settles the card on the page before the server answers
 });
 
 // ---- A decision with several options: one button per option, in the "waiting on you" row and in the drawer ----
-const buttonsOf = (markup) => [...markup.matchAll(/<button type="button" class="act ([^"]*)" data-type="(\w+)" data-target="([^"]*)"(?: data-choice="(\w+)")?(?: data-note="([^"]*)")?( disabled)?>(?:<bdi dir="\w+">)?([^<]*)(?:<\/bdi>)?<\/button>/g)]
+const buttonsOf = (markup) => [...markup.matchAll(/<button type="button" class="act ([^"]*)" data-type="(\w+)" data-target="([^"]*)"(?: data-choice="(\w+)")?(?: data-note="([^"]*)")?(?: data-tick-send)?( disabled)?>(?:<bdi dir="\w+">)?([^<]*)(?:<\/bdi>)?<\/button>/g)]
   .map(([, cls, type, target, choice, note, , label]) => ({ cls: cls.trim(), type, target, choice: choice || '', note: note || '', label }));
 const escHtml = (text) => String(text).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const decisionButtons = vm.runInNewContext(`${between('/* line-dir:begin */', '/* line-dir:end */')}\n${between('/* decision-buttons:begin */', '/* decision-buttons:end */')}; decisionButtons`, { esc: escHtml, isBusy: () => false, I18N: i18n, tx: (key, vars) => i18n.translate('ar', key, vars) });
@@ -125,6 +125,28 @@ test('decision buttons: no options or one option keeps Approve / Reject; an opti
   assert.match(markup, /data-note="&lt;b&gt;&quot;x&quot;&lt;\/b&gt; &amp; y"/);
 });
 
+test('«لا» and «لأ» mean no when the word ends there, never as the first letters of another word', () => {
+  const choices = (labels) => labels.map((label) => `${label}=${buttonsOf(decisionButtons('decision-6', [label, 'تاني']))[0].choice}`);
+  const no = ['لا', 'لا، اتركه', 'لا.', 'لا اتركه', 'لا: نكمل', ' لا ', 'لا؟', 'لأ', 'لأ، بعدين', 'لاحقًا', 'لاحقا', 'no', 'No, keep it', 'not now',
+    'لاَ', 'لَا', 'لـا', 'لأَ', 'لأً', 'لأـ', 'لَا، اتركه'];
+  assert.deepEqual(choices(no), no.map((label) => `${label}=rejected`));
+  const yes = ['لازم', 'لايق', 'لأن الوقت مناسب', 'لأول مرة', 'now', 'notify me', 'November',
+    'لا مانع', 'لا بأس', 'لا باس، نفّذ', 'لا مشكلة', 'لَا مانع', 'لأَن الوقت مناسب', 'لَازم'];
+  assert.deepEqual(choices(yes), yes.map((label) => `${label}=accepted`));
+});
+
+test('«لا» that starts a yes phrase stays a yes, whatever the tashkeel; it is a no when the label then ends in «لكن لا»', () => {
+  const choices = (labels) => labels.map((label) => `${label}=${buttonsOf(decisionButtons('decision-6', [label, 'تاني']))[0].choice}`);
+  const yes = ['لا مانِع', 'لا مانِعَ من الدمج', 'لا بَأس', 'لا بَأْسَ، نفّذ', 'لا مُشكِلة', 'لا مـانع', 'لا ضرر', 'لا ضَرَرَ من ذلك', 'لا مشاكل', 'لا مَشاكِل، ابدأ',
+    // a condition or a doubt after the yes is not a no
+    'لا مانع لكن لا تنشر', 'لا مانع، بس لا تدمج قبل المراجعة', 'لا مانع لكن لا الآن', 'لا مانع سواء نُشر أو لا', 'لا مانع لكن لا؟', 'لا مانع من «لكن لا» في النص'];
+  assert.deepEqual(choices(yes), yes.map((label) => `${label}=accepted`));
+  const no = ['لا مانع لدي لكن لا', 'لا مانع لدي، ولكن لا.', 'لا بأس بس لأ', 'لا مانِع لكنْ لَا', 'لا ضرر،لكن، لا!',
+    // no yes phrase here: a different word that starts alike
+    'لا ضرورة', 'لا ضرورة لذلك'];
+  assert.deepEqual(choices(no), no.map((label) => `${label}=rejected`));
+});
+
 test('an option is kept apart with the direction of its own words, on a button and nowhere in the click', () => {
   const markup = decisionButtons('decision-4', ['الإبقاء على «القديم»', 'Keep "old"', '1.4']);
   assert.match(markup, /<bdi dir="rtl">الإبقاء على «القديم»<\/bdi><\/button>/);
@@ -133,7 +155,7 @@ test('an option is kept apart with the direction of its own words, on a button a
   assert.match(markup, /data-note="الإبقاء على «القديم»"/);
   const script = scriptOf(html);
   assert.match(script, /<div class="opt"><b>\$\{ownText\(o\.label\)\}<\/b>/);
-  assert.match(script, /tx\('decision\.picked', \{ choice: isolated\(asked\.note\) \}\)/);
+  assert.match(script, /tx\('decision\.picked', \{ choice: isolated\(choiceWords\(asked\.note\)\) \}\)/);
 });
 
 test('a title is printed apart with the direction of its own words, in both page directions', () => {
@@ -160,7 +182,7 @@ test('a card that asks for a typed answer is called a question: in the card list
     assert.deepEqual(rows.map((r) => r.tag), [question, decision], language);
     assert.equal(i18n.plural(language, 'remaining.questions', 1).includes(language === 'en' ? 'question' : 'سؤال'), true);
   }
-  assert.match(script, /const kindAr = it\.isQuestion \? tx\('chip\.question'\) : tx\('kind'\)\[it\.kind\] \|\| '';/);
+  assert.match(script, /const kindAr = it\.isQuestion \? tx\('chip\.question'\) : it\.kind === 'task' && hasBugLabel\(it\) \? tx\('bug\.word'\) : tx\('kind'\)\[it\.kind\] \|\| '';/);
   assert.match(script, /laterRow\(u, tx\(u\.isQuestion \? 'chip\.question' : 'chip\.step'\), 't-step', 'undefer_user_action'\)/);
 });
 
@@ -242,7 +264,7 @@ test('decision buttons: no "All" unless the card says its options can be combine
   const labels = (html) => buttonsOf(html).map((b) => b.cls);
   assert.deepEqual(labels(decisionButtons('decision-5', ['Stripe', 'Adyen'])), ['pick', 'pick', 'no']);
   assert.deepEqual(labels(decisionButtons('decision-5', ['Stripe', 'Adyen'], undefined)), ['pick', 'pick', 'no']);
-  assert.deepEqual(labels(decisionButtons('decision-5', ['Charts', 'Exports'], true)), ['pick', 'pick', 'pick all', 'no']);
+  assert.deepEqual(labels(decisionButtons('decision-5', ['Charts', 'Exports'], true)), ['ok', 'pick all', 'no'], 'the options are tick boxes, listed apart from the buttons that send');
   const script = scriptOf(html);
   // the row (with and without options) and the drawer all pass the card's own flag on
   assert.equal((script.match(/decisionButtons\((?:d\.id|id), d\.options, d\.combinable\)/g) || []).length, 3);
@@ -252,8 +274,8 @@ test('decision buttons: "All" sends one accepted click whose note lists every op
   const tx = (language) => (key, vars) => i18n.translate(language, key, vars);
   const inLanguage = (language) => vm.runInNewContext(`${between('/* line-dir:begin */', '/* line-dir:end */')}\n${between('/* decision-buttons:begin */', '/* decision-buttons:end */')}; decisionButtons`, { esc: escHtml, isBusy: () => false, I18N: i18n, tx: tx(language) });
   const english = buttonsOf(inLanguage('en')('decision-5', ['Charts', ' Exports ', 'Search'], true));
-  assert.deepEqual(english.map((b) => b.label), ['Charts', ' Exports ', 'Search', 'All', 'Reject']);
-  assert.deepEqual([english[3].type, english[3].target, english[3].choice, english[3].note, english[3].cls], ['decide', 'decision-5', 'accepted', 'All: Charts, Exports, Search', 'pick all']);
+  assert.deepEqual(english.map((b) => b.label), ['Send selected (0)', 'All', 'Reject']);
+  assert.deepEqual([english[1].type, english[1].target, english[1].choice, english[1].note, english[1].cls], ['decide', 'decision-5', 'accepted', 'All: Charts, Exports, Search', 'pick all']);
   const arabic = buttonsOf(decisionButtons('decision-5', ['الخيار الأول', 'الخيار الثاني'], true));
   assert.equal(arabic.find((b) => b.cls === 'pick all').note, `${i18n.strings.ar['decision.all']}: الخيار الأول${i18n.strings.ar['list.sep']}الخيار الثاني`);
   // an option that means "no" is not part of "All"; with one real option left there is nothing to combine
@@ -262,7 +284,7 @@ test('decision buttons: "All" sends one accepted click whose note lists every op
   assert.equal(buttonsOf(inLanguage('en')('decision-7', ['Ship it', 'Later'], true)).some((b) => b.cls === 'pick all'), false);
   // no "All" on a plain yes/no card, nor when the list would not fit in a note
   assert.equal(buttonsOf(inLanguage('en')('decision-8', [], true)).some((b) => b.cls === 'pick all'), false);
-  assert.equal(buttonsOf(inLanguage('en')('decision-9', ['a'.repeat(160), 'b'.repeat(160)], true)).some((b) => b.cls === 'pick all'), false);
+  assert.equal(buttonsOf(inLanguage('en')('decision-9', ['a'.repeat(2100), 'b'.repeat(2100)], true)).some((b) => b.cls === 'pick all'), false);
 });
 
 test('desktop notifications: a new waiting card, a failed gate and a finished deploy; nothing on the first look or for old news', () => {
@@ -472,7 +494,7 @@ test('alerts: failed steps and gates, a failed side job, high load, a clock past
   const kinds = (alerts) => Array.from(alerts, (alert) => `${alert.level}:${alert.kind}:${alert.id || ''}`);
   const calm = { rows: [{ id: 'TASK-1', step: 0, state: 'run', since: at(4), agent: { role: 'executor', model: 'fable' } }, { id: 'TASK-2', step: 3, state: 'wait', since: at(90) }],
     loose: [{ id: 'side-1', role: 'executor', model: 'fable', startedAt: at(6), status: 'working', live: true }],
-    gatesRecent: [{ id: 'MAIN', result: 'passed', finishedAt: at(30) }, { id: 'MAIN', result: 'failed', finishedAt: at(300) }], machine: { five: 2.5 }, timing, lanes, now: NOW };
+    gatesRecent: [{ id: 'MAIN', result: 'passed', finishedAt: at(30) }, { id: 'MAIN', result: 'failed', finishedAt: at(300) }], machine: { one: 2.5, level: 'safe' }, timing, lanes, now: NOW };
   assert.deepEqual(kinds(computeAlerts(calm)), [], 'a waiting step, an older failure of a gate that passed since and a clock within its usual time are no alert');
   assert.equal(verdictOf(computeAlerts(calm)), 'ok');
   assert.deepEqual(kinds(computeAlerts({ now: NOW })), [], 'nothing known is nothing wrong');
@@ -484,14 +506,15 @@ test('alerts: failed steps and gates, a failed side job, high load, a clock past
     rows: [{ id: 'TASK-3', step: 0, state: 'run', since: at(11), agent: { role: 'executor', model: 'fable' } }, { id: 'TASK-4', step: 2, state: 'fail', gate: 'TASK-4', since: at(5) }, { id: 'TASK-5', step: 4, state: 'run', gate: 'MAIN', since: at(9) }],
     loose: [{ id: 'side-2', note: 'docs', role: 'reviewer', model: 'sonnet', startedAt: at(7), status: 'working', live: true }, { id: 'side-3', status: 'failed', live: false, endedAt: at(1), keepMs: 3 * MIN }, { id: 'side-4', status: 'failed', live: false, endedAt: at(10), keepMs: 3 * MIN }, { id: 'side-5', status: 'stopped', live: false, endedAt: at(1) }],
     gatesRecent: [{ id: 'TASK-4', result: 'failed', finishedAt: at(5), fail: 2 }, { id: 'TASK-6', result: 'failed', finishedAt: at(20), summary: { fail: 3 } }, { id: 'TASK-7', result: 'failed', finishedAt: at(26 * 60) }],
-    machine: { five: 11.4 } });
+    machine: { one: 11.4, level: 'high' } });
   assert.deepEqual(kinds(busy), ['bad:stepFailed:TASK-4', 'bad:gateFailed:TASK-6', 'bad:sideFailed:side-3', 'warn:load:', 'warn:late:TASK-3'],
     'red first; the gate of a failed task row is said once; a failure older than a day, a side job that left the page and one the owner stopped are not alerts; the full gate is within its usual time; a side agent past its time (no task) is no alert');
   assert.equal(busy.find((alert) => alert.kind === 'gateFailed').count, 3);
   assert.equal(Math.round(busy.find((alert) => alert.id === 'TASK-3').ratio * 10), 22);
   assert.equal(verdictOf(busy), 'bad');
-  assert.equal(verdictOf(computeAlerts({ ...calm, machine: { five: 10 } })), 'warn');
-  assert.deepEqual(kinds(computeAlerts({ ...calm, machine: { five: 20 } })), ['bad:load:']);
+  assert.equal(verdictOf(computeAlerts({ ...calm, machine: { one: 10, level: 'high' } })), 'warn');
+  assert.deepEqual(kinds(computeAlerts({ ...calm, machine: { one: 31, level: 'danger' } })), ['bad:load:']);
+  assert.deepEqual(kinds(computeAlerts({ ...calm, machine: { one: 40, five: 40, level: 'safe' } })), [], 'the level is the server\'s, never the page\'s own reading of the numbers');
   assert.equal(verdictOf(computeAlerts({ ...calm, lost: true })), 'lost');
   // tasks that failed in the same full gate share one banner (2026-11-28: one MAIN failure showed as two red lines)
   const together = computeAlerts({ now: NOW, rows: [{ id: 'TASK-8', step: 4, state: 'fail', gate: 'MAIN' }, { id: 'TASK-9', step: 4, state: 'fail', gate: 'MAIN' }, { id: 'TASK-10', step: 2, state: 'fail', gate: 'TASK-10' }] });
@@ -500,12 +523,20 @@ test('alerts: failed steps and gates, a failed side job, high load, a clock past
   const moved = { now: NOW, gatesRecent: [{ id: 'MAIN', result: 'failed', commit: '9e8d7c6b', finishedAt: at(60), fail: 3 }] };
   assert.deepEqual(kinds(computeAlerts({ ...moved, mainHead: '3c4d5e6f' })), []);
   assert.deepEqual(kinds(computeAlerts({ ...moved, mainHead: '9e8d7c6b' })), ['bad:gateFailed:MAIN']);
+  // and while main has not moved it stays one, however long ago; without the commit to compare, and for a task's gate, a day is the limit
+  const old = (change) => computeAlerts({ now: NOW, mainHead: '9e8d7c6', gatesRecent: [{ id: 'MAIN', result: 'failed', commit: '9e8d7c6b', finishedAt: at(72 * 60), fail: 3, ...change }] });
+  assert.deepEqual([{}, { commit: '' }, { id: 'TASK-7' }].map((change) => kinds(old(change))), [['bad:gateFailed:MAIN'], [], []]);
+  // work on credit that stopped by itself needs the owner: it counts, unlike the owner's own stop
+  assert.deepEqual(['cap', 'owner', ''].map((creditStop) => [kinds(computeAlerts({ ...calm, creditStop })), verdictOf(computeAlerts({ ...calm, creditStop }))]), [[['warn:creditStopped:'], 'warn'], [[], 'ok'], [[], 'ok']]);
 
   const script = scriptOf(html);
   // the strip is fed from the state and the gates the page already holds, and a waiting card is only the hand icon's count
-  assert.match(script, /alertsNow = computeAlerts\(\{ rows, loose, gatesRecent: gates\?\.recent \|\| \[\], machine: s\.machine \|\| \{\}, timing: s\.timing, lanes: gates\?\.lanes, now, lost: document\.body\.classList\.contains\('lost'\), mainHead: s\.deploy\?\.mainHead \|\| '', stateWarnings: s\.stateWarnings \|\| \[\], problems: problemsNow\(\) \}\);/);
+  assert.match(script, /const alertsOf = \(s, now\) => computeAlerts\(\{ rows: \(s\.pipeline\?\.rows \|\| \[\]\)\.filter\(\(r\) => r\.state !== 'done'\), loose: s\.pipeline\?\.loose \|\| \[\], gatesRecent: gates\?\.recent \|\| \[\], machine: s\.machine \|\| \{\}, timing: s\.timing, lanes: gates\?\.lanes, now, lost: document\.body\.classList\.contains\('lost'\), mainHead: s\.deploy\?\.mainHead \|\| '', stateWarnings: s\.stateWarnings \|\| \[\], problems: problemsNow\(\), creditStop: creditStopNow\(\), creditLostAt: creditLostNow\(\), keyAccepted: keyAcceptedNow\(\), hidden: alertsHidden \}\);/);
+  assert.match(script, /alertsNow = alertsOf\(s, now\);/);
+  assert.match(script, /const late = alertsOf\(lastState, now\);/);
+  assert.equal(script.match(/computeAlerts\(\{/g).length, 1, 'one call, so the clock and the strip cannot differ');
   assert.equal(/waitingNow/.test(between('/* ops-logic:begin */', '/* ops-logic:end */')), false);
-  assert.match(script, /: ''\);\n  tickClocks\(\);/, 'with no alert the strip shows nothing under the cells: the verdict pill says it');
+  assert.match(script, /stripNow\.map\(alertLineHtml\)\.join\(''\)\)\);\n  tickClocks\(\);/, 'with no alert the strip shows nothing under the cells: the verdict pill says it');
   assert.match(html, /<section class="panel waitzone dock" id="inbox-sec" role="dialog"/);
   assert.equal(/id="(decisions|ideas)"/.test(html.slice(html.indexOf('<main'), html.indexOf('</main>'))), false, 'decisions and suggestions open only from the header icons');
 });
@@ -619,7 +650,7 @@ test('duration bars: neutral up to the usual tick, amber for any run longer than
 
 // ---- The note field of a decision card: the owner's text is always drawn as text ----
 const notes = vm.runInNewContext(`${between('/* decision-notes:begin */', '/* decision-notes:end */')}; ({ noteBox, answerBlock, readNow, openAnswers, noteDrafts, sentNotes, setNotes: (m) => { notesByTarget = m; } })`, {
-  esc: escHtml, ico: (name) => `<svg data-icon="${name}"></svg>`, agoC: () => '<time class="agoc">now</time>', Map, String, Boolean, tx: (key, vars) => i18n.translate('ar', key, vars),
+  I18N: i18n, esc: escHtml, ico: (name) => `<svg data-icon="${name}"></svg>`, agoC: () => '<time class="agoc">now</time>', Map, String, Boolean, tx: (key, vars) => i18n.translate('ar', key, vars),
 });
 
 test('the note field: a one-line textarea and a send button under every open decision; the typed text is escaped, never markup', () => {
@@ -649,7 +680,7 @@ test('the note field: a one-line textarea and a send button under every open dec
   const fresh = notes.answerBlock('decision-7');
   assert.ok(!fresh.includes('<img') && !fresh.includes('<b>'), fresh);
   assert.match(fresh, /^<div class="qa new">.*<span class="pill">جديد<\/span>.*<div class="qa-t cut" dir="auto">[^<>]*<\/div>.*data-read-answer="0123456789abcdef" data-target="decision-7">قرأته</);
-  assert.match(notes.answerBlock('decision-7', true), /<div class="qa-t" dir="auto">[^<>]*<\/div><div class="qa-f"><button type="button" class="act" data-read/, 'the details show all of it');
+  assert.match(notes.answerBlock('decision-7', true), /<div class="qa-t" dir="auto">[^<>]*<\/div><div class="qa-f"><button type="button" class="act" data-close-list data-read/, 'the details show all of it');
   notes.readNow.set('decision-7', '0123456789abcdef');
   assert.doesNotMatch(notes.answerBlock('decision-7'), /qa new|pill|data-read-answer/);
   notes.setNotes(new Map([['decision-7', { ...answered, stamp: 'fedcba9876543210' }]]));
@@ -681,7 +712,7 @@ test('the note field is wired: in every open decision row, sent with an option c
   // a note sent alone closes the inbox panel only once it arrived, the way an answered click does
   assert.match(between('const sendNote = async', 'const OPTIMISTIC_TYPES'), /dropDraft\(noteDrafts, target\); if \(inDock\) setDock\(null\); \}/);
   // a click in the note area is not a click on the row (which would open the details)
-  assert.match(script, /e\.target\.closest\('button, a, summary, input, textarea, \.cmd, \.notebar, \.nhint, \.qa'\)/);
+  assert.match(script, /e\.target\.closest\('button, a, summary, input, textarea, \.cmd, \.phrase, \.notebar, \.nhint, \.qa'\)/);
 });
 
 // ---- The order of the live-operations table: running on top, held next, what ended at the bottom ----
@@ -826,7 +857,7 @@ test('alerts that arrive while the browser still holds the audio are kept as one
 test('a drawing error in one zone does not take the hand count and the alerts down, and a failed refresh is never silent', () => {
   const script = scriptOf(html);
   assert.match(script, /for \(const \[zone, draw\] of \[\['machine', \(\) => renderMachine\(s\.machine\)\], \['feed', \(\) => renderFeed\(s\.feed \|\| \[\]\)\], \['now', \(\) => renderNow\(s\)\]\]\) \{\n    try \{ draw\(\); \} catch \(error\) \{ console\.error\(/);
-  assert.ok(script.indexOf("['now', () => renderNow(s)]") < script.indexOf('renderLayout(s, { decisions: toTriage.length + openDecisions.length + questions.length, steps: steps.length })'));
+  assert.ok(script.indexOf("['now', () => renderNow(s)]") < script.indexOf('renderLayout(s, { decisions: toTriage.length + askingDecisions.length + questions.length, steps: steps.length })'));
   assert.match(script, /\} catch \(error\) \{\n      failures\+\+;\n      console\.warn\('monitor: refresh failed', error\);/);
 });
 
@@ -863,11 +894,15 @@ test('high load is said once: its cell turns amber or red, and the strip under t
   assert.deepEqual(Array.from(pane.stripAlerts(alerts), (alert) => alert.kind), ['gateFailed', 'late']);
   assert.equal(opsLogic.verdictOf(alerts.filter((alert) => alert.kind === 'load')), 'warn', 'the verdict in the header still counts it');
   const script = scriptOf(html);
-  assert.match(script, /const stripNow = stripAlerts\(alertsNow\);\n  setHtml\('alerts', stripNow\.length \? stripNow\.map/);
-  assert.match(script, /loadCls === 'bad' \? 'bad' : loadCls \? 'hot' : ''\);/);
-  assert.match(html, /\.hc\.hot \{ background: var\(--amber-bg\); \}/);
-  // the gate cell shows its state icon only; the gate ids are in its tooltip, and its clock is in the gates table
-  assert.match(script, /const gateVal = gateState === 'run' \? `<span class="ox-st wait">\$\{ico\('play'\)\}<\/span>`/);
+  assert.match(script, /const stripNow = stripAlerts\(alertsNow\);\n  keepingFocus\(\$\('alerts'\), \(\) => setHtml\('alerts', stripNow\.map\(alertLineHtml\)\.join\(''\)\)\);/);
+  assert.match(script, /loadCls === 'bad' \? 'bad' : loadCls \? 'hot' : '', '', /);
+  assert.match(html, /\.hc\.hot \{ box-shadow: [^}]*var\(--amber\)/, 'a frame, no fill');
+  assert.match(html, /\.hc\.bad \{ box-shadow: [^}]*var\(--red\)/);
+  assert.doesNotMatch(html, /\.hc\.(hot|bad) \{[^}]*background/);
+  assert.doesNotMatch(script, /OPS\.(veryHigh|high)\b/, 'no word beside the number');
+  assert.match(script, /<b\$\{loadCls \? ` class="\$\{loadCls\}"` : ''\}/, 'the bar stays at every level, in the level\'s colour');
+  // the gate card names the gate with its percentage, and its state in the label; every running id is in its tooltip
+  assert.match(script, /const gateWord = \{ run: OPS\.gateRun, ok: OPS\.gateOk, fail: OPS\.gateFail, halt: OPS\.gateHalt \}\[gateState\];/);
   assert.match(script, /tx\('gate\.tipOn', \{ ids: running\.map\(\(g\) => g\.id\)/);
   assert.match(html, /\.hc \.v \.gid \{ display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; direction: ltr; \}/);
 });
@@ -934,7 +969,7 @@ test('the day is one line: the small numbers and one bar of each model\'s share 
   assert.match(html, /#today-sec, \.view\[data-view="now"\] \.col > #today-sec \{ display: flex; flex-direction: row;/);
 });
 
-test('header and rows as approved: «EN» only, even 8px gaps in row 2, the stage number beside its name, "since" on held rows', () => {
+test('header and rows as approved: «EN» only, even 8px gaps in the header row, the stage number beside its name, "since" on held rows', () => {
   assert.match(html, /\.rowicons \.langsw button\.on \{ display: none; \}/, 'at every width the switch shows the other language only');
   assert.match(html, /\.rowicons \.langsw \.l-long \{ display: none; \} \.rowicons \.langsw \.l-short \{ display: inline; \}/);
   assert.match(html, /\.topbar \.hrow\.meta \{ gap: 8px; \}/);
@@ -945,7 +980,7 @@ test('header and rows as approved: «EN» only, even 8px gaps in row 2, the stag
   assert.equal(i18n.translate('ar', 'ago.s.min', { n: 5 }), 'منذ 5 د');
   assert.equal(i18n.translate('en', 'ago.s.hour', { n: 2 }), '2h ago');
   // the wide window gives the title the room the stage bar had
-  assert.match(html, /grid-template-columns: 24px 70px minmax\(48px, 1fr\) minmax\(104px, 160px\) 30px max-content;/);
+  assert.match(html, /grid-template-columns: 24px minmax\(70px, max-content\) minmax\(48px, 1fr\) minmax\(104px, 160px\) 30px max-content;/);
 });
 
 test('the agents cell: the number of working agents, a dash for none, and every one named in the tooltip and for a screen reader', () => {
@@ -966,8 +1001,8 @@ test('the agents cell: the number of working agents, a dash for none, and every 
   const script = scriptOf(html);
   assert.match(script, /const thinkingAgents = workingAgents\(s\.workers\)\.length;/, 'the "where" pill counts the same agents as the cell');
   const cell = script.slice(script.indexOf('const working = workingAgents('), script.indexOf('const running = gates?.running'));
-  assert.match(cell, /working\.length \? `\$\{num\(working\.length\)\}\$\{limitText \? `<span class=\"of\">\/ \$\{num\(agentLimit\(work\)\)\}<\/span>` : ''\}` : DASH/, 'a number in the style of the other cells, with the limit after it; a dash for zero');
-  assert.match(cell, /\.\.\.named, limitText, \.\.\.\(onCredit\?\.lines \|\| \[\]\), tx\('ops\.agentsTip'\)\]\.filter\(Boolean\)\.join\('\\n'\)/, 'the tooltip has one line per agent, the limit, and the credit when it is on');
+  assert.match(cell, /const plan = working\.length \? `<span class=\"pair\">\$\{agentHalf\('', 'bot', working\.length, most\)\}<\/span>` : DASH;/, 'the number out of the limit over its bar; a dash for zero');
+  assert.match(cell, /\.\.\.named, limitText, \.\.\.\(onCredit\?\.lines \|\| \[\]\), keyOff, tx\('ops\.agentsTip'\)\]\.filter\(Boolean\)\.join\('\\n'\)/, 'the tooltip has one line per agent, the limit, and the credit when it is on');
   assert.match(cell, /\$\{agentsCount\}: \$\{named\.join\(tx\('list\.sep'\)\)\}/, 'the screen-reader label names them too');
   assert.doesNotMatch(html, /\.adots|\.gdot/, 'no row of marks that could be cut');
   assert.ok(html.includes('.mlegend .mdot { -webkit-mask: none; mask: none; width: 10px; height: 3px; border-radius: 2px; }'), 'the legend key is a small dash');
@@ -988,19 +1023,20 @@ test('the agents cell: the number of working agents, a dash for none, and every 
 
 test('the health strip is patched cell by cell, so an unchanged cell is never recreated (no flicker)', () => {
   const script = scriptOf(html);
-  assert.match(script, /setCells\('hcells', \[agents, \.\.\.\(etaCell \? \[etaCell\] : \[\]\), gate, release, load, usage\]\);/);
+  assert.match(script, /setCells\('hcells', \[agents, gate, release, load, usage\]\);/);
   assert.doesNotMatch(script, /setHtml\('hcells'/);
   assert.match(script, /if \(prev\[i\] === html\) return;/);
   assert.match(script, /box\.children\[i\]\.replaceWith\(/);
 });
 
-test('five cells on a narrow page are three and two, and six stay three and three', () => {
-  const narrow = html.slice(html.indexOf('@media (max-width: 440px) { .hcells'), html.indexOf('.hc.hot {'));
-  assert.match(narrow, /\.hcells \{ grid-auto-flow: row; grid-template-columns: repeat\(3, /);
-  const five = '.hcells:has(.hc:nth-child(5)):not(:has(.hc:nth-child(6))):not(:has(.fig-key))';
-  assert.ok(narrow.includes(`${five} { grid-template-columns: repeat(6, `));
-  assert.ok(narrow.includes(`${five} .hc { grid-column: span 2; }`), 'three of two columns fill the first row');
-  assert.ok(narrow.includes(`${five} .hc:nth-child(n+4) { grid-column: span 3; }`), 'two of three columns fill the second');
+test('the five cards: one row wherever they fit, by the width of the strip, two by two with the usage card whole below that', () => {
+  assert.ok(html.includes('.hcells { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); grid-auto-rows: 1fr; gap: 8px; }'));
+  assert.doesNotMatch(html, /repeat\(6, minmax\(0, 1fr\)\); \} \.hc/, 'no three and two');
+  assert.ok(html.includes('.panel.health { container: health / inline-size; }'));
+  assert.ok(html.includes('@container health (min-width: 544px) and (max-width: 1161.98px) {'), 'the square beside the name');
+  const phone = html.slice(html.indexOf('@container health (max-width: 543.98px) {'), html.indexOf('</style>\n</head>'));
+  assert.match(phone, /\.hcells \{ grid-template-columns: repeat\(2, /);
+  assert.ok(phone.includes('.hc:nth-child(5) { grid-column: span 2; }'));
 });
 
 test('the path of a gate log is whole and reads left to right in both languages', () => {
@@ -1032,7 +1068,7 @@ const clickHarness = ({ renderThrows = false, postStatus = 200, state }) => {
   const ctx = {
     console: { error() {} }, Date, Math, Set, Map, Array, Object, String, Number, JSON, Promise,
     isBusy: () => false, noteFor: () => '', NOTE_MAX: 2000, showToast: (m) => toasts.push(m), tx: (k) => k, errText: String,
-    drafts: new Map(), noteDrafts: new Map(), reasonDrafts: new Map(), setDraft: (map, k, v) => (String(v || '').trim() ? map.set(k, v) : map.delete(k)), dropDraft: (map, k) => map.delete(k), sending: new Set(), sendErrors: new Map(), drawnHtml: { clear() {} }, tick() {}, setDock() {},
+    drafts: new Map(), ticked: new Map(), noteDrafts: new Map(), reasonDrafts: new Map(), setDraft: (map, k, v) => (String(v || '').trim() ? map.set(k, v) : map.delete(k)), dropDraft: (map, k) => map.delete(k), sending: new Set(), sendErrors: new Map(), drawnHtml: { clear() {} }, tick() {}, setDock() {},
     askReason: async () => 'reason', lastState: state, rawState: state, CSS: { escape: (x) => x },
     document: { querySelectorAll: () => [] },
     postAction: async ({ clientId, ...body }) => { posts.push(body); clientIds.push(clientId); return { ok: postStatus === 200, status: postStatus, json: async () => ({}) }; },
@@ -1078,7 +1114,7 @@ test('a click on a card sends back the content fingerprint the server gave that 
   assert.deepEqual(Array.from(h.posts, (p) => `${p.target}:${p.fp}`), ['decision-1:0123456789abcdef', 'step-a:aaaaaaaaaaaaaaaa', 'DRAFT-1:bbbbbbbbbbbbbbbb']);
   // the note sent alone carries it too, and the server's two refusals have words of their own in both languages
   assert.match(between('const sendNote = async', 'const OPTIMISTIC_TYPES'), /const payload = withFp\(\{ type: 'note', target, comment \}\);/);
-  for (const language of ['ar', 'en']) for (const key of ['card changed', 'reload the page', 'pick one option']) assert.ok(i18n.strings[language].errors[key], `${language} ${key}`);
+  for (const language of i18n.languages) for (const key of ['card changed', 'reload the page', 'pick one option']) assert.ok(i18n.strings[language].errors[key], `${language} ${key}`);
 });
 
 test('the click token travels only as the page cookie; after a server restart one HEAD of the page brings the new one', async () => {
@@ -1145,7 +1181,7 @@ const clockHarness = ({ loose, domOrder, renderNowKeepsDom }) => {
   const ctx = {
     Date, Number, document: { body: { classList: { contains: () => false } }, querySelectorAll: (sel) => (sel === '#now [data-loose-phase]' ? rows : []) },
     fmtClock: String, paintProgress() {}, bulletFill: () => ({ fill: 0, over: false, beyond: 0 }),
-    lastState: { pipeline: { loose, rows: [] } }, loosePhase: (a) => a.phase, gates: null, alertsNow: [], computeAlerts: () => [], renderHealth() {},
+    lastState: { pipeline: { loose, rows: [] } }, loosePhase: (a) => a.phase, gates: null, alertsNow: [], alertsOf: () => [], creditStopNow: () => '', creditLostNow: () => '', keyAcceptedNow: () => false, alertsHidden: [], renderHealth() {},
     problemsNow: () => [],
     renderNow: () => { calls++; depth++; maxDepth = Math.max(maxDepth, depth); if (!renderNowKeepsDom) rows.length = 0; ctx.tickClocks(); depth--; }, // the real renderNow ends with tickClocks()
   };
@@ -1167,6 +1203,24 @@ test('tickClocks: a real difference redraws once and never recurses, even when t
   assert.doesNotThrow(() => { h.tick(); h.tick(); });
   assert.equal(h.stats().maxDepth, 1);
   assert.equal(h.stats().calls, 2, 'one redraw per tick, not a chain');
+});
+
+// The strip is worked out in renderHealth and again by the clock: when the two see different inputs their counts differ, and they call each other for ever.
+test('tickClocks: a yes that a stop took does not set it and renderHealth calling each other', () => {
+  const start = html.indexOf('const alertsOf = ');
+  const shared = start > 0 ? html.slice(start, html.indexOf('const renderHealth = ', start)) : '';
+  const drawn = /\n  alertsNow = (.*);\n/.exec(html.slice(html.indexOf('const renderHealth = ')))[1]; // what renderHealth counts, as the page writes it
+  const code = `let redrawingNow = false;\n${shared}${html.slice(html.indexOf('const tickClocks = () => {'), html.indexOf('setInterval(tickClocks, 1000);'))}
+    const renderHealth = () => { if (++redraws > 3) throw new Error('renderHealth again and again'); const s = lastState, now = Date.now(), rows = [], loose = []; alertsNow = ${drawn}; tickClocks(); };
+    renderHealth();`;
+  const ctx = {
+    document: { body: { classList: { contains: () => false } }, querySelectorAll: () => [] },
+    lastState: { pipeline: { loose: [], rows: [] } }, gates: null, alertsNow: [], alertsHidden: [], redraws: 0, computeAlerts: opsLogic.computeAlerts, fmtClock: String, paintProgress() {}, bulletFill: () => ({ fill: 0, over: false, beyond: 0 }),
+    problemsNow: () => [], creditStopNow: () => '', creditLostNow: () => new Date().toISOString(), keyAcceptedNow: () => false,
+  };
+  vm.runInNewContext(code, ctx);
+  assert.deepEqual(Array.from(ctx.alertsNow, (alert) => alert.kind), ['creditLost']);
+  assert.equal(ctx.redraws, 1);
 });
 
 test('the count of merged-but-not-deployed commits lives only in the deploy cell, not also in a header chip', () => {
@@ -1246,12 +1300,13 @@ test('the fold button keeps focus across a table re-draw, and choices of gates t
   assert.deepEqual([...items.keys()], ['gate-fails:A:1', 'other']);
 });
 
-// ---- Visual details: tabs, the over-time line, the ETA cell, the Agents tab ----
-test('tabs: the three names show from 400px; under it the inactive tabs keep their icon only', () => {
+// ---- Visual details: tabs, the over-time line, the Agents tab ----
+test('tabs: in the header the three names show from 760px; under it the inactive tabs keep their icon only', () => {
   const css = html.slice(html.indexOf('<style'), html.indexOf('</style>'));
   const block = (query) => { const at = css.indexOf(`@media (${query}) {`); assert.ok(at > 0, query); let depth = 0; for (let i = css.indexOf('{', at); i < css.length; i += 1) { if (css[i] === '{') depth += 1; if (css[i] === '}' && --depth === 0) return css.slice(at, i + 1); } return ''; };
   assert.match(block('max-width: 399px'), /\.tabs button:not\(\.on\) > span \{ display: none; \}/);
-  assert.equal(css.split('.tabs button:not(.on) > span { display: none; }').length, 2, 'the rule is in one place only, no longer at 480px');
+  assert.match(block('max-width: 759px'), /\.hrow\.one \.tabs button:not\(\.on\) > span \{ display: none; \}/, 'the one-row header needs the room sooner');
+  assert.equal(css.split('.tabs button:not(.on) > span { display: none; }').length, 3, 'these two places only, not at 480px');
   assert.match(css, /#all-tasks-box \.num, #archive-box \.num \{ display: none; \}/, 'the rest of the narrow layout is unchanged');
 });
 
@@ -1276,39 +1331,9 @@ test('top area: side agents raise no over-time banner, the tasks over time are O
   assert.equal(line, '<button type="button" class="al sum" role="listitem" data-jump="now-sec" data-key="alert:lateSum" title="تجاوز المدة: TASK-755 ×2.4 · TASK-757 ×2.4 · TASK-759 ×9.9"><svg data-icon="timer"></svg><span class="t" dir="auto">تجاوز المدة: <span class="en">TASK-755</span> <b class="num">×2.4</b> · <span class="en">TASK-757</span> <b class="num">×2.4</b> · <span class="en">TASK-759</span> <b class="num">×9.9</b></span></button>');
   assert.match(render({ level: 'bad', kind: 'gateFailed', id: 'MAIN', go: 'tests-sec' }), /^<button type="button" class="al bad" role="listitem" data-jump="tests-sec"/, 'the other lines are drawn as before');
   assert.match(html, /\.al\.sum \{ color: var\(--muted\); \} \.al\.sum > svg \{ color: var\(--muted\); \}/, 'no amber on the one line');
-  assert.match(scriptOf(html), /setHtml\('alerts', stripNow\.length \? stripNow\.map\(alertLineHtml\)\.join\(''\)/);
+  assert.match(scriptOf(html), /keepingFocus\(\$\('alerts'\), \(\) => setHtml\('alerts', stripNow\.map\(alertLineHtml\)\.join\(''\)\)\);/);
 });
 const computeAlertsOf = (args) => Array.from(opsLogic.computeAlerts(args), (alert) => alert.kind);
-
-test('ETA cell: «بانتظار Gate» instead of a clock while nothing runs; the clock otherwise', () => {
-  const block = html.slice(html.indexOf('const ETA_CONF = '), html.indexOf('const renderHealth = '));
-  const etaCellHtml = vm.runInNewContext(`${block}; etaCellHtml`, {
-    tx: (key, vars) => i18n.translate('ar', key, vars), txn: (key, n, vars) => i18n.plural('ar', key, n, vars), ico: (name) => `<svg data-icon="${name}"></svg>`, esc: escHtml, num: (v, c = '') => `<span class="num${c ? ` ${c}` : ''}">${v}</span>`, clock24: () => '22:41', MODEL_NAME: {},
-    ETA_TX: { ...i18n.translate('ar', 'eta'), conf: i18n.translate('ar', 'eta.conf') },
-  });
-  const cell = (jump, icon, label, value, tip, cls, aria) => JSON.stringify({ jump, icon, label, value, tip, cls, aria });
-  const base = { idle: false, at: '2026-11-28T22:41:00Z', minutes: 16, lo: 13, hi: 19, overdue: false, chain: 'TASK-755', confidence: { level: 2, samples: 9, progress: null, load: 11.1 }, stages: [{ kind: 'main', minutes: 13 }, { kind: 'deploy', minutes: 3, covers: ['TASK-755', 'TASK-757'] }] };
-  const waiting = JSON.parse(etaCellHtml({ ...base, waiting: 'main' }, cell));
-  assert.equal(waiting.value, '<span class="eta-wait"><span class="ew-st"><svg data-icon="shieldCheck"></svg></span><span class="ew-hg"><svg data-icon="hourglass"></svg></span></span>', 'icons only, no visible text');
-  assert.equal(stripTags(waiting.value), '', 'no visible wait text');
-  assert.equal(waiting.aria, waiting.tip, 'aria-label equals the tooltip');
-  for (const [stage, icon] of [['review', 'eye'], ['gateFast', 'shieldCheck'], ['main', 'shieldCheck'], ['merge', 'merge'], ['deploy', 'rocket']]) {
-    assert.ok(JSON.parse(etaCellHtml({ ...base, waiting: stage }, cell)).value.includes(`data-icon="${icon}"`), `${stage} uses ${icon}`);
-  }
-  assert.equal(waiting.label, 'الانتهاء');
-  assert.ok(waiting.tip.startsWith(i18n.translate('ar', 'eta.waitTip', { what: 'بانتظار الفحص' })), 'the tooltip says why there is no clock');
-  assert.equal(/22:41/.test(waiting.value), false);
-  assert.equal(JSON.parse(etaCellHtml({ ...base, waiting: 'merge' }, cell)).tip.includes('الدمج'), true, 'the Arabic stage name is in the tooltip');
-  const running = JSON.parse(etaCellHtml({ ...base, waiting: '' }, cell));
-  assert.equal(running.value, '<span class="num approx">≈ 16 د</span>', 'minutes only while the next step runs, never hh:mm');
-  assert.equal(JSON.parse(etaCellHtml({ ...base, minutes: 95, waiting: '' }, cell)).value, '<span class="num approx">≈ 95 د</span>', 'over an hour stays in minutes');
-  assert.equal(/22:41/.test(running.value), false);
-  assert.equal(etaCellHtml({ idle: true }, cell), '');
-  assert.match(html, /\.hc \.v \.eta-wait \{ display: inline-flex;[^}]*white-space: nowrap;/);
-  assert.match(html, /\.eta-wait \.ew-st svg \{ width: 17px; height: 17px;/);
-  assert.match(html, /\.eta-wait \.ew-hg \{ color: var\(--amber\);/);
-  assert.match(html, /\.eta-wait \.ew-hg svg \{ width: 13px; height: 13px;/);
-});
 
 test('Agents tab: «اكتملت مؤخرا» opens at first, and line icons replace the emoji of the tab', () => {
   const { emojiIcon } = vm.runInNewContext(`${between('/* emoji-icon:begin */', '/* emoji-icon:end */')}; ({ emojiIcon })`, { esc: escHtml, ico: (name) => `<svg data-icon="${name}"></svg>`, String });
@@ -1391,7 +1416,7 @@ const abortHarness = () => {
     // the server takes the request and never answers; only the abort ends the wait
     fetch: (_url, { body, signal }) => { sent.push(JSON.parse(body)); return new Promise((_resolve, reject) => signal.addEventListener('abort', () => { aborted++; reject(Object.assign(new Error('aborted'), { name: 'AbortError' })); })); },
     isBusy: () => false, noteFor: () => '', NOTE_MAX: 2000, showToast: (m) => toasts.push(m), tx: (k, v) => (v ? `${k}:${v.error}` : k), errText: String,
-    drafts: new Map(), noteDrafts: new Map(), reasonDrafts: new Map(), setDraft() {}, dropDraft() {}, sending: new Set(), sendErrors: new Map(), drawnHtml: { clear() {} }, tick: () => { ticks++; }, setDock() {},
+    drafts: new Map(), ticked: new Map(), noteDrafts: new Map(), reasonDrafts: new Map(), setDraft() {}, dropDraft() {}, sending: new Set(), sendErrors: new Map(), drawnHtml: { clear() {} }, tick: () => { ticks++; }, setDock() {},
     setSendError: (target, message) => ctx.sendErrors.set(target, message), clearSendError: (target) => ctx.sendErrors.delete(target),
     askReason: async () => 'reason', lastState: state, rawState: state, CSS: { escape: (x) => x }, document: { querySelectorAll: () => [] },
   };
@@ -1498,7 +1523,7 @@ test('refused clicks are told in the page\'s language, also a plain 403, 413 or 
 });
 
 const draftsHarness = (storage, lastState) => vm.runInNewContext(`${between('/* drafts-store:begin */', '/* drafts-store:end */')}; ({ drafts, noteDrafts, reasonDrafts, setDraft, dropDraft, hasDrafts, pruneDrafts, draftMeta })`,
-  { drafts: new Map(), noteDrafts: new Map(), reasonDrafts: new Map(), sessionStorage: storage, lastState, JSON, Array, Object, String, Number, Date });
+  { drafts: new Map(), ticked: new Map(), noteDrafts: new Map(), reasonDrafts: new Map(), sessionStorage: storage, lastState, JSON, Array, Object, String, Number, Date });
 const memoryStorage = () => { const store = new Map(); return { store, getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, v) }; };
 const draftState = (over = {}) => ({ decisions: [{ id: 'decision-1', open: true, date: '2026-11-29' }], userActions: [{ id: 'cf-login', createdAt: '2026-11-29T10:00:00Z' }], tasks: [{ id: 'TASK-5', status: 'To Do', created_date: '2026-11-28' }], suggestions: [], ...over });
 
@@ -1564,7 +1589,7 @@ test('tasks that cannot be read, a backlog elsewhere and a git with no answer ar
   const alerts = opsLogic.computeAlerts({ now: NOW, stateWarnings: [{ kind: 'git', name: 'owner' }, { kind: 'backlogRead', name: 'backlog/tasks', files: 0 }, { kind: 'backlogElsewhere', name: '.backlog', expected: 'backlog' }] });
   assert.deepEqual(Array.from(alerts, (a) => `${a.level}:${a.kind}`), ['bad:backlogRead', 'bad:backlogElsewhere', 'warn:git']);
   for (const key of ['alert.backlogFolder', 'alert.backlogFiles', 'alert.backlogElsewhere', 'alert.git.missing', 'alert.git.owner', 'alert.git.failed']) {
-    for (const language of ['ar', 'en']) assert.notEqual(i18n.translate(language, key, { name: 'x', n: 2, expected: 'y' }), key);
+    for (const language of i18n.languages) assert.notEqual(i18n.translate(language, key, { name: 'x', n: 2, expected: 'y' }), key);
   }
 });
 
@@ -1573,7 +1598,7 @@ test('the usage cell counts tokens without cache reads, and says the number, the
   const counts = { input: 1000, output: 2000, cacheWrite: 3000, cacheRead: 459000, total: 465000 };
   assert.equal(netTokens(counts), 6000);
   assert.equal(netTokens(undefined), 0);
-  for (const lang of ['ar', 'en']) {
+  for (const lang of i18n.languages) {
     const tip = i18n.translate(lang, 'ops.usageTip', { n: '6,000', date: '19/11/2026' });
     for (const said of ['6,000', '19/11/2026']) assert.ok(tip.includes(said), `${lang} tip has ${said}`);
   }
@@ -1851,7 +1876,7 @@ test('(0.2.42) the kind filter filters first, then takes the page; nothing of th
 });
 
 test('the page speaks to the owner as "you": no text of the page calls them the owner', () => {
-  for (const language of ['en', 'ar']) {
+  for (const language of i18n.languages) {
     const texts = Object.entries(i18n.strings[language]).filter(([key]) => key.startsWith('sched.'));
     for (const [key, value] of texts) assert.doesNotMatch(JSON.stringify(value), /\bowner\b|المالك/i, `${language} ${key}`);
   }
@@ -1905,7 +1930,7 @@ for (const language of ['en', 'ar']) {
       tx: (key, vars) => i18n.translate(language, key, vars), esc: String, bdi: String, ownText: String, ico: (name) => `[${name}]`,
       iconTag: (icon, color, label) => `<tag ${icon} ${color} ${label}>`, drawn, setHtml: (id, text) => { drawn[id] = text; }, $: () => ({}), AGENTS_HEAD: [], WIDE_WALL: () => true, RECENT_AGENTS: 8, RECENT_AGENTS_WALL: 30, OPS: {}, 
       num: String, bdiDir: () => '', textDir: () => '', fmtClock: () => '1:00', clock24: () => '', titleOf: () => '', deployNote: String, agentLabel: () => '', gateTitle: String,
-      stIcon: (kind, label) => `<icon ${kind} ${label}>`, barCell: (p, seg) => `<bar ${seg}>`, pctCell: () => '', elapsedCell: () => '', agoC: () => '', ago: () => '',
+      stIcon: (kind, label) => `<icon ${kind} ${label}>`, taskSign: (kind, label) => `<icon ${kind} ${label}>`, bugBefore: () => '', idCell: () => '', barCell: (p, seg) => `<bar ${seg}>`, pctCell: () => '', elapsedCell: () => '', agoC: () => '', ago: () => '',
       agentProgress: (a, phase) => ({ step: phase === 'run' ? a.step : '' }), agentUsual: () => null, stallClass: () => '', stallBadge: () => '', lineDir: () => '', modelDot: () => '', hostDot: () => '', modelBadge: () => '',
       workerProgress: () => '', agentName: () => '', workerTask: () => '', DASH: '', ROLE: {}, ROLE_ICON: {}, ROLE_COLOR: {}, WHO_VERB: {}, workWord: pane.workWord, roleName: () => '', progressSources: new Map(), lastState: null, gates: null,
       clockOf: () => '', document: {}, Date, Object,

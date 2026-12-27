@@ -38,6 +38,9 @@ const ask = async (question) => {
 const open = () => {
   const { stdin, stdout } = process;
   stdout.on('error', () => {}); // a closed terminal
+  // Made now, while the terminal is there: Node asks for it when it lets go of an input that ended, and on macOS opening it for a
+  // terminal that is gone never returns, so no signal handler runs either.
+  process.stderr.on('error', () => {});
   stdin.on('error', interrupt).on('end', interrupt);
   process.on('exit', () => { try { stdin.setRawMode(false); } catch { /* the terminal is gone */ } });
   for (const name of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGQUIT']) process.on(name, interrupt);

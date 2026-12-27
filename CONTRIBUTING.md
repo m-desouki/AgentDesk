@@ -17,7 +17,7 @@ npm test
 claude plugin validate plugin
 ```
 
-Needs Node.js 20 or later and git. There is nothing to install. The tests start real servers on free ports and use `ps` and `git`. If you run them through Claude Code and its sandbox blocks that, run them outside it, for example in your own terminal (in `auto` mode a classifier, not you, may approve such a run for Claude). A few tests need the `backlog` command, a Chrome or, on macOS, the `claude` program, and are skipped, with the reason, without it. The one that runs `claude` uses a made-up key and a server of its own, behind a wall of the system (`sandbox-exec`) that leaves it no network and no way to your sign-in.
+Needs Node.js 20 or later and git, and Claude Code for `claude plugin validate`. There is nothing to install. The tests start real servers on free ports and use `ps` and `git`. If you run them through Claude Code and its sandbox blocks that, run them outside it, for example in your own terminal (in `auto` mode a classifier, not you, may approve such a run for Claude). A few tests need the `backlog` command, a Chrome or, on macOS, the `claude` program, and are skipped, with the reason, without it. The one that runs `claude` uses a made-up key and a server of its own, behind a wall of the system (`sandbox-exec`) that leaves it no network and no way to your sign-in.
 
 To look at the page while you work:
 
@@ -25,7 +25,7 @@ To look at the page while you work:
 node scripts/make-demo.js /tmp/agentdesk-demo --language en
 ```
 
-then run the two lines it prints. The page file and the dictionary are read on every request, so a reload shows your change. The server and its libraries are loaded once: restart it after changing them.
+The folder must be new. Then run the command after `start it:` and open the address after `open:`. The page file and the dictionary are read on every request, so a reload shows your change. The server and its libraries are loaded once: restart it after changing them.
 
 ## Rules of the code
 
@@ -41,12 +41,14 @@ then run the two lines it prints. The page file and the dictionary are read on e
 
 ## Tests
 
-`npm test` runs everything in `test/` with Node's own test runner. Add a test with every behaviour change; a bug fix comes with a test that fails without it. Tests use throwaway projects in the temp folder (`test/helpers.js`) and never a real one. Make a temp folder with `tmpDir` from there: it is removed when the test process ends. `AGENTDESK_KEEP_TEST_FOLDERS=1 npm test` keeps them, to look into a failure. On Windows, which is not supported yet, the files in `test/windows-skips.json` are skipped by name; a new test file runs there unless you list it with a reason.
+`npm test` runs everything in `test/` with Node's own test runner. To run some files only, name them: `node scripts/test.js test/cli.test.js test/config.test.js` (or `npm test -- test/cli.test.js`), with paths from the repository's root. It has the settings, the lock and the time limit of the whole run; `node --test <files>` has none of the three. Before a commit, `npm run guards` (under a minute, no lock) runs the tests that fail when a list was not kept up (credit host files, error labels, git call values, hooks) and says what to add where. Add a test with every behaviour change; a bug fix comes with a test that fails without it. Tests use throwaway projects in the temp folder (`test/helpers.js`) and never a real one. Make a temp folder with `tmpDir` from there: it is removed when the test process ends. `AGENTDESK_KEEP_TEST_FOLDERS=1 npm test` keeps them, to look into a failure. Only one `npm test` runs at a time on a computer: a second one says who holds the lock and waits; a run of named files (`node --test`) does not ([reference](docs/REFERENCE.md)). A time limit around the command (`timeout 600 npm test`) counts that wait, so leave room for another whole run, also in what you tell an agent to run. On Windows, which is not supported yet, the files in `test/windows-skips.json` are skipped by name; a new test file runs there unless you list it with a reason.
 
 ## Pull requests
 
+Fork the repository and make a branch for your change. Open the pull request against `main`.
+
 - One change per pull request, with a description of what the owner or the coordinator will see differently.
-- `npm test` and `claude plugin validate plugin` pass. GitHub runs `npm test` on Linux and macOS (`.github/workflows/test.yml`), and on Windows in a job that may fail.
+- `npm test` and `claude plugin validate plugin` pass (`npm test` with no file named runs the second too, where `claude` is on PATH). GitHub runs `npm test` on Linux and macOS (`.github/workflows/test.yml`), and on Windows in a job that may fail.
 - Docs updated when behaviour, a config key, a command or a tool changes: `README.md`, `docs/GUIDE.md`, `docs/REFERENCE.md`, their Arabic versions (`README.ar.md`, `docs/ar/`), and a line in `CHANGELOG.md`. What the plugin does on a user's machine (a hook, a file, a program, a network use) is listed in full in one place, `plugin/README.md`: change it there.
 - Commit messages: a short subject that says what changed for the user, then why.
 
@@ -70,8 +72,11 @@ On a scratch project (a new folder, a free port, a Backlog.md backlog), with the
 ## Releasing (maintainers)
 
 1. The checks by hand above.
+   With the monitor of a real project running, run `node <AgentDesk folder>/scripts/page-truth.js` in that project's folder: it changes nothing and lists where the page contradicts git or the backlog (exit 1; 2 when it could not look).
+   Then compare the page with the published one: `node scripts/compare-page.js` (needs Chrome, Node 22 or later and the release tags: `git fetch --tags`; a few minutes). It shows the newest tag and this checkout the same made-up project at 360, 570 and 1400 px, in Arabic and English, tabs and panels, and lists each part the published page had and this one lacks, with pictures side by side in the folder it names. Anything missing stops the release (exit 1; 2 when it could not look). A removal the owner accepted goes in `.page-removals` (beside this file, not in git), one a line: `part | places | the owner's answer (the card's id)`, the part as printed, the places `*` or `en 1400 finished` (language, width, view; `*` for any field, commas between). The accepted lines appear in `report.txt`: keep it with the release. Words that differ are listed there as warnings and stop nothing; looks, icons and order are not compared: look at the pictures too.
 
 2. Update the version in `package.json`, `plugin/.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json` (the MCP server reads it from `plugin.json`), and add the section to `CHANGELOG.md`.
+   Does the release mend a security fault in a file that `test/credit-host-files.json` lists? Then set `OLDEST_ACCEPTED` in `plugin/monitor/lib/credit-host-file.js` to its version. A credit host goes on with its old code after an update, and only this ends the older ones.
 3. `npm test`, `claude plugin validate plugin --profile directory --strict`.
 4. If the public repository is published from a clean copy, run `scripts/export-clean.sh` and check its output.
 5. After the push to `main`, wait until the tests pass on GitHub for that commit. They run after the push, so a failure is fixed in a new version, and the failed one is not released.

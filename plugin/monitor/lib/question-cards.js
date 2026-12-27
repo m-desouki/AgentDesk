@@ -15,7 +15,7 @@ const { trackerIdsOf } = require('./tracker-ids');
 const { readFolderFile } = require('./project-file');
 const { escapeRegExp } = require('./plain-name');
 const { MAX_CHARS: MAX_ASK_CHARS } = require('./owner-asks');
-const { ASKED_ON, ANSWER_WORDS, WAITS_ON_YOU } = require('./owner-steps-data');
+const { ASKED_ON, ANSWER_WORDS, WAITS_ON_YOU, STOP_WORDS, ASKING_WORDS, PURPOSE_CLAUSE } = require('./owner-steps-data');
 
 const MIN_SHARED_WORDS = 2;
 const MIN_SHARED_SHARE = 0.6;
@@ -29,6 +29,25 @@ const QUOTED = /«([^«»\n]+)»|“([^“”\n]+)”|"([^"\n]+)"|`([^`\n]+)`/g;
 const wordsOf = (text) => new Set((String(text || '').toLowerCase()
   .replace(/[\u064B-\u0652\u0640]/g, '').replace(/[\u0623\u0625\u0622]/g, '\u0627').replace(/\u0649/g, '\u064A').replace(/\u0629/g, '\u0647')
   .match(/[\p{L}\p{N}]{2,}/gu) || []));
+
+// The words that say what a text is about: no stop words, no Arabic article (also after a joined preposition), no English plural "s".
+const stemOf = (word) => word.replace(/^(?:[\u0648\u0641\u0628\u0643]?\u0627\u0644|\u0644\u0644)(?=.{2})/, '').replace(/^([a-z]{3,})s$/, '$1');
+const stemsOf = (text) => [...wordsOf(text)].map(stemOf);
+const NO_SUBJECT = new Set(stemsOf(STOP_WORDS));
+const NO_MATTER = new Set([...NO_SUBJECT, ...stemsOf(ASKING_WORDS)]); // nor the words of asking itself ("your approval")
+// The forms a word is matched by, so that an Arabic verb meets its noun: also without the letter that opens a present tense verb
+// (alef, noon, yeh, teh) and without an attached pronoun, three letters at least.
+const VERB_PREFIX = /^[\u0627\u0646\u064A\u062A](?=[\u0621-\u064A]{3})/;
+const PRONOUN = /(?<=^[\u0621-\u064A]{3,})(?:\u0647\u0627|\u0647\u0645|\u0647)$/;
+const formsOf = (word) => [word, word.replace(PRONOUN, '')].flatMap((form) => [form, form.replace(VERB_PREFIX, '')]);
+const meaningOf = (words, skip) => words.filter((word) => !skip.has(word)).flatMap(formsOf);
+const sharesWord = (one, other) => { const words = new Set(meaningOf(stemsOf(other), NO_SUBJECT)); return meaningOf(stemsOf(one), NO_SUBJECT).some((word) => words.has(word)); };
+// An ask beside a question in one line is about another matter only when it names a subject of its own that the question does not.
+// What it says it waits for ("so that I ...", "before I ...") is no subject.
+const otherMatter = (ask, question) => {
+  const subject = String(ask).split(PURPOSE_CLAUSE)[0];
+  return stemsOf(subject).some((word) => !NO_MATTER.has(word)) && !sharesWord(subject, question);
+};
 
 // The same folding as a whole string, spaces collapsed: for "is this phrase in that text".
 const foldText = (text) => String(text || '').toLowerCase()
@@ -92,7 +111,7 @@ const userActionCards = (stateDir, details, sinceMs) => {
     .map(([key, action]) => {
       const open = action.status !== 'done' && action.status !== 'skipped';
       const id = String(action.id || key);
-      return { id, title: String(action.title || ''), text: [action.title, action.detail, action.command, detailsTextOf(details, id)].filter(Boolean).join('\n'),
+      return { id, title: String(action.title || ''), text: [action.title, action.detail, action.command, action.phrase, detailsTextOf(details, id)].filter(Boolean).join('\n'),
         atMs: Date.parse(action.updatedAt || action.createdAt || '') || 0, madeMs: Date.parse(action.createdAt || '') || 0, open, closedAt: Date.parse(action.doneAt || action.skippedAt || '') || 0 };
     })
     .filter((card) => card.open || (sinceMs && card.closedAt >= sinceMs));
@@ -164,20 +183,24 @@ const namesTitle = (line, card) => {
 //   3. it names a tracked item (TASK-7): covered when a card's title holds the id. A version or another token with a digit (22.1,
 //      sha256): the same, or when a card was made in this turn;
 //   4. else the message as a whole points to a card: names one, says "card" while a recent one is open, or one was made in this turn.
-const askCovered = (dirs, ask, { message = '', sinceMs = 0, nowMs = Date.now() } = {}) => {
+const askCovered = (dirs, ask, { message = '', sinceMs = 0, nowMs = Date.now(), notOwn = new Set() } = {}) => {
   const cards = cardsOf(dirs, sinceMs);
+  // A card another session or an agent made in this turn does not count as this turn's own.
+  const ownInTurn = () => madeInTurn(cards.filter((card) => !notOwn.has(card.id)), sinceMs);
   if (cards.some((card) => namesId(ask.text, card.id) || (card.title && (sameQuestion(ask.text, card.title) || namesTitle(ask.text, card))))) return true;
   if (ask.phrase && ask.phrase.length >= MIN_PHRASE_CHARS) return cardCovers(dirs, ask.text, { message, sinceMs, nowMs });
   const titleHolds = (tokens) => cards.some((card) => tokens.some((token) => containsToken(card.title.toLowerCase(), token)));
   const ids = trackerIdsOf(ask.text);
   if (ids.length) return titleHolds(ids);
   const versions = versionTokensOf(ask.text);
-  if (versions.length) return madeInTurn(cards, sinceMs) || titleHolds(versions);
+  if (versions.length) return ownInTurn() || titleHolds(versions);
   const said = foldText(message);
-  return madeInTurn(cards, sinceMs) || cards.some((card) => namesId(message, card.id) || (card.title.length >= MIN_PHRASE_CHARS && said.includes(foldText(card.title))))
+  return ownInTurn() || cards.some((card) => namesId(message, card.id) || (card.title.length >= MIN_PHRASE_CHARS && said.includes(foldText(card.title))))
     || (CARD_WORDS.test(message) && cards.some(isRecent(nowMs)));
 };
 const madeInTurn = (cards, sinceMs) => Boolean(sinceMs) && cards.some((card) => card.madeMs >= sinceMs);
 const cardMadeSince = (dirs, sinceMs) => madeInTurn(cardsOf(dirs, sinceMs), sinceMs);
+// The cards made since the turn began: one new card covers the turn's one question, not a second one.
+const newCardIds = (dirs, sinceMs) => (sinceMs ? cardsOf(dirs, sinceMs).filter((card) => card.madeMs >= sinceMs).map((card) => card.id) : []);
 
-module.exports = { cardsOf, wordsOf, sameQuestion, openCardAsks, cardCovers, askCovered, cardMadeSince, quotedPhrasesOf };
+module.exports = { cardsOf, wordsOf, sameQuestion, openCardAsks, cardCovers, askCovered, cardMadeSince, newCardIds, sharesWord, otherMatter, quotedPhrasesOf };

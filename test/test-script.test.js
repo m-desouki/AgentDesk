@@ -37,7 +37,7 @@ const runScriptAs = (t, platform, args = []) => {
   write('note.js', "module.exports = (name) => require('fs').appendFileSync(require('path').join(__dirname, 'ran.txt'), name + '\\n');");
   write('test/fails.test.js', "require('node:test')('this one fails', () => { require('../note')('fails'); throw new Error('no'); });");
   write('test/passes.test.js', "const test = require('node:test'), note = require('../note'); test('first', () => note('config is ' + process.env.MONITOR_CONFIG)); test('second', () => note('second'));");
-  const env = { ...process.env, MONITOR_CONFIG: 'of-the-shell' };
+  const env = { ...process.env, MONITOR_CONFIG: 'of-the-shell', AGENTDESK_TEST_LOCK: 'off' }; // the lock has its own tests (test-lock.test.js)
   delete env.NODE_TEST_CONTEXT; // set by the run this test is part of; with it the inner run would report to that one
   const out = spawnSync(process.execPath, ['--require', path.join(root, 'platform.js'), path.join(root, 'scripts', 'test.js'), '--test-reporter=tap', ...args], { cwd: root, env, encoding: 'utf8', timeout: 60000 });
   const ran = path.join(root, 'ran.txt');
@@ -64,4 +64,59 @@ test('arguments reach node --test', (t) => {
   const { status, stdout, stderr, ran } = runScriptAs(t, 'linux', ['--test-name-pattern', 'second']);
   assert.equal(status, 0, stdout + stderr);
   assert.deepEqual(ran, ['second'], 'the test the pattern names, and no other');
+});
+
+test('named files run alone, with the options and the config of the suite; a listed one runs on Windows too', (t) => {
+  const one = runScriptAs(t, 'linux', ['test/passes.test.js']);
+  assert.equal(one.status, 0, one.stdout + one.stderr);
+  assert.deepEqual(one.ran, [CONFIG_LINE, 'second'], 'the file that fails was not named');
+  const listed = runScriptAs(t, 'win32', ['--test-name-pattern', 'fails', 'test/fails.test.js']);
+  assert.equal(listed.status, 1, listed.stdout + listed.stderr);
+  assert.deepEqual(listed.ran, ['fails']);
+});
+
+test('a named file that is not there stops the run, also beside one that is', (t) => {
+  for (const args of [['test/absent.test.js'], ['test/passes.test.js', 'test/absent.test.js'], ['test/passes.test'], ['test']]) {
+    const { status, stderr, ran } = runScriptAs(t, 'linux', args);
+    assert.equal(status, 1, args.join(' '));
+    assert.match(stderr, new RegExp(`no such test file: ${args.at(-1).replaceAll('.', '\\.')} `));
+    assert.deepEqual(ran, [], args.join(' '));
+  }
+});
+
+// ---- the machine load (TASK-498) ----
+const { withConcurrency, loadBusy, inGate } = require('../scripts/test');
+
+test('node --test gets half the cores unless the caller chose', () => {
+  assert.deepEqual(withConcurrency([], 10), ['--test-concurrency=5']);
+  assert.deepEqual(withConcurrency(['--test-reporter=tap'], 1), ['--test-concurrency=1', '--test-reporter=tap']);
+  assert.deepEqual(withConcurrency(['--test-concurrency', '2'], 10), ['--test-concurrency', '2']);
+  assert.deepEqual(withConcurrency(['--test-concurrency=8'], 10), ['--test-concurrency=8']);
+});
+
+test('the suite passes --test-concurrency to node --test', (t) => {
+  const { status, stdout, stderr } = runScriptAs(t, 'linux', ['test/passes.test.js']);
+  assert.equal(status, 0, stdout + stderr); // node refuses an option it does not know: the run itself is the check
+});
+
+test('who waits: named runs above 3n, every run while the load guard holds the project, nothing inside a gate', (t) => {
+  const stateDir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'busy-'));
+  t.after(() => fs.rmSync(stateDir, { recursive: true, force: true }));
+  const ask = (options) => loadBusy({ stateDir, env: {}, cores: 8, load: () => 25, ...options })();
+  assert.match(ask({ named: true }), /^the load to fall \(25\.0, above 24, 3 x the cores\)$/);
+  assert.equal(ask({ named: true, load: () => 24 }), '', 'at 3n it may start');
+  assert.equal(ask({ named: false }), '', 'a full run has the machine lock and the gate\'s rules');
+  fs.writeFileSync(path.join(stateDir, 'load-guard.json'), JSON.stringify({ active: true, step: 1, updatedAt: new Date().toISOString() }));
+  assert.match(ask({ named: false, load: () => 1 }), /danger level/);
+  assert.equal(ask({ named: true, env: { AGENTDESK_MACHINE_LOCK_TOKEN: 'x' } }), '', 'inside a gate\'s lane: the gate waited already');
+});
+
+test('a run of named files yields while a gate of this project waits or runs; a run inside a gate never records itself', () => {
+  const ask = (gates) => loadBusy({ stateDir: '', env: {}, cores: 8, load: () => 1, named: true, gates: () => gates })();
+  assert.equal(ask([]), '');
+  assert.equal(ask(['TASK-7', 'MAIN']), "this project's gate to finish (TASK-7, MAIN)");
+  assert.equal(loadBusy({ stateDir: '', env: {}, named: false, gates: () => ['MAIN'] })(), '', 'a full run has the machine lock');
+  assert.equal(inGate({ AGENTDESK_GATE_RUN: 'MAIN' }), true);
+  assert.equal(inGate({ AGENTDESK_MACHINE_LOCK_TOKEN: 't' }), true);
+  assert.equal(inGate({}), false);
 });

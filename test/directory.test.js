@@ -66,7 +66,8 @@ test('the listing page is in the plugin folder and links only to full addresses:
 test('the contact address is in the two manifests and on the listing page, and nowhere else', () => {
   const contact = manifest.author.email;
   const tracked = execFileSync('git', ['ls-files', '-co', '--exclude-standard'], { cwd: REPO, encoding: 'utf8' }).split('\n').filter(Boolean);
-  const holders = tracked.filter((file) => fs.existsSync(path.join(REPO, file)) && fs.readFileSync(path.join(REPO, file)).includes(contact));
+  const isRegularFile = (file) => fs.existsSync(path.join(REPO, file)) && fs.statSync(path.join(REPO, file)).isFile();
+  const holders = tracked.filter((file) => isRegularFile(file) && fs.readFileSync(path.join(REPO, file)).includes(contact));
   assert.deepEqual(holders.sort(), ['.claude-plugin/marketplace.json', 'plugin/.claude-plugin/plugin.json', 'plugin/README.md']);
 });
 
@@ -77,5 +78,5 @@ test('hooks.json holds only events that old versions know, and the manifest name
   const eventsOf = (name) => Object.keys(JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'hooks', name), 'utf8')).hooks);
   assert.deepEqual(eventsOf('hooks.json').filter((event) => !known.includes(event)), []);
   assert.equal(manifest.hooks, './hooks/interrupt.json');
-  assert.deepEqual(eventsOf('interrupt.json'), ['Interrupt', 'Notification']);
+  assert.deepEqual(eventsOf('interrupt.json'), ['Interrupt', 'Notification', 'PreCompact']);
 });

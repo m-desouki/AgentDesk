@@ -13,6 +13,7 @@
 //   node monitor/janitor.js --unclaim <pid|udid>
 // A headless Chrome, an emulator or a simulator is only closed with proof that this project started it (a live ancestor inside the
 // project, or an entry in state/janitor-claims.json, see lib/janitor-claims.js). Without proof it is UNSURE: printed, never closed.
+// An emulator or a simulator is never closed at all unless the project lists its kind in janitor.unscopedKinds.
 const fs = require('fs');
 const path = require('path');
 const { isRefused, readStateJson } = require('./lib/state-file');
@@ -97,7 +98,7 @@ const bootedSims = (procs) => {
 
 const runningGateTasks = () => {
   const checks = readJson(path.join(STATE, 'checks.json'), {});
-  return Object.values(checks).filter((c) => c.result === 'running' && (Date.now() - Date.parse(c.startedAt || 0)) / 1000 < GATE_MAX_SECONDS).map((c) => c.task);
+  return rules.runningGates(checks, { maxSeconds: GATE_MAX_SECONDS, machineWaitSeconds: Number(process.env.AGENTDESK_GATE_MACHINE_WAIT_S || 3600) });
 };
 
 // Proof of origin for the unscoped kinds. Looks at the candidates as they are now:

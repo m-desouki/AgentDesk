@@ -72,9 +72,32 @@ const LOOKED_AT = {
     "'worktree', 'remove', '--', tree.worktree",
     "'branch', '-d', '--', tree.branch",
   ],
+  // refs/heads/ before a checked branch name or the word HEAD, commits from rev-parse, a full path made here, and a message after its -m
+  'monitor/lib/merge-guarded.js': [
+    "'rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`",
+    "'worktree', 'remove', '--force', '--force', '--', dir",
+    "'worktree', 'add', '-q', '--lock', '--reason', 'a merge is tested here', '--detach', '--', dir, base",
+    "'merge', '-q', '--no-ff', '--no-edit', '-m', message, tip",
+    "'merge', '-q', '--ff-only', commit",
+  ],
+  // branch names checked with lib/branch-name.js only after refs/heads/ or in a message after its -m; commits from rev-parse; paths made here
+  'monitor/lib/merge-batch.js': [
+    "'merge', '-q', '--no-ff', '--no-edit', '-m', message, tip",
+    "'reset', '-q', '--hard', before",
+    "'worktree', 'add', '-q', '--lock', '--reason', reason, '--detach', '--', dir, commit",
+    "'merge', '-q', '--ff-only', commit",
+  ],
   'monitor/lib/scheduler/service.js': [
     "'merge-base', deps.mainBranch, 'HEAD'",
     "'diff', '--name-only', base",
+  ],
+  // the checked main branch before "..", then refs/heads/<branch> or the word HEAD
+  'monitor/lib/scheduler/unfinished.js': [
+    "'rev-list', '--count', `${mainBranch}..${ref}`",
+  ],
+  // constants only: the format, "refs/heads/" and "refs/tags/v*"
+  'monitor/lib/shipped.js': [
+    "'for-each-ref', REF_FORMAT, HEADS, `${TAGS}v*`",
   ],
   'monitor/lib/survey.js': [
     "'rev-parse', '--verify', '--quiet', `${name}^{commit}`",
@@ -124,6 +147,17 @@ const gitCallValues = () => {
   return found;
 };
 
+// what `values` holds more often than `others`
+const beyond = (values = [], others = []) => {
+  const left = [...others];
+  return values.filter((value) => { const at = left.indexOf(value); if (at < 0) return true; left.splice(at, 1); return false; });
+};
+const editsOfList = (found) => Object.keys({ ...found, ...LOOKED_AT }).flatMap((file) => [
+  ...beyond(found[file], LOOKED_AT[file]).map((list) => `add "${list}" under LOOKED_AT['${file}'] in test/git-args.test.js, once no value in it can start with "-" (lib/branch-name.js)`),
+  ...beyond(LOOKED_AT[file], found[file]).map((list) => `remove "${list}" from LOOKED_AT['${file}'] in test/git-args.test.js (no such call any more)`),
+]);
+
 test('every git or helper call that takes a value is one that was looked at', () => {
-  assert.deepEqual(gitCallValues(), LOOKED_AT, 'a git call takes a new value: see that it cannot start with "-" (lib/branch-name.js), then list it here');
+  const found = gitCallValues();
+  assert.deepEqual(found, LOOKED_AT, editsOfList(found).join('\n') || 'LOOKED_AT in test/git-args.test.js: list the calls of each file in the order the file has them');
 });

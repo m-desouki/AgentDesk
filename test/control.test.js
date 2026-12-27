@@ -255,6 +255,54 @@ test('records that came with a copy of the project folder: the first project\'s 
   assert.deepEqual(records.map(({ pid }) => alive(pid)), [true, true]);
 });
 
+const at = (project, root) => ({ ...project, root, configFile: path.join(root, path.relative(project.root, project.configFile)), stateDir: path.join(root, path.relative(project.root, project.stateDir)) });
+const recordsOf = (project) => ['server', 'janitor'].map((name) => readJson(path.join(project.stateDir, 'run', `${name}.json`)).pid);
+// The janitor has written its first lines: it is past what it does at its start.
+const startAndSettle = async (project) => {
+  runScript(project, 'control.js', ['start']);
+  const log = path.join(project.stateDir, 'logs', 'janitor-watch.log');
+  await waitFor(() => fs.existsSync(log) && fs.statSync(log).size > 0, { what: 'the janitor\'s first line', timeoutMs: 15000 });
+};
+const noMove = (!psWorks && 'ps is blocked here (sandbox)') || (process.platform === 'win32' && 'a folder that processes run in cannot be renamed here');
+
+for (const verb of ['stop', 'start']) {
+  test(`the project folder was renamed while the monitor ran: ${verb} ends the old server and janitor`, { skip: noMove }, async (t) => {
+    const first = makeProject({ withGit: true, config: { port: await freePort(), net: false, openInBrowser: false } });
+    const moved = at(first, `${first.root}-moved`);
+    t.after(() => { runScript(moved, 'control.js', ['stop']); for (const { root } of [first, moved]) fs.rmSync(root, { recursive: true, force: true }); });
+    await startAndSettle(first);
+    const old = recordsOf(first);
+    fs.renameSync(first.root, moved.root);
+    fs.mkdirSync(first.stateDir, { recursive: true }); // as the old server does at its next write
+    const out = runScript(moved, 'control.js', [verb]);
+    assert.equal(out.status, 0, out.stdout + out.stderr);
+    assert.match(out.stdout, /server: stopped[\s\S]*janitor: stopped/);
+    if (verb === 'start') assert.match(out.stdout, /server started[\s\S]*janitor watcher started/);
+    await waitFor(() => !old.some(alive), { what: 'the old processes to end' });
+  });
+}
+
+test('a copy of the project folder never ends the original\'s server, also not after the original was moved', { skip: noMove }, async (t) => {
+  const first = makeProject({ withGit: true, config: { port: await freePort(), net: false, openInBrowser: false } });
+  const [copy, moved] = [at(first, `${first.root}-copy`), at(first, `${first.root}-moved`)];
+  let original = first;
+  t.after(() => { runScript(original, 'control.js', ['stop']); for (const { root } of [copy, moved]) fs.rmSync(root, { recursive: true, force: true }); });
+  await startAndSettle(first);
+  const old = recordsOf(first);
+  fs.cpSync(first.root, copy.root, { recursive: true });
+  const check = () => {
+    for (const verb of ['stop', 'start']) {
+      const out = runScript(copy, 'control.js', [verb]);
+      assert.match(out.stdout + out.stderr, new RegExp(`pid ${old[0]}\\b`), out.stdout + out.stderr);
+      assert.deepEqual(old.map(alive), [true, true], out.stdout);
+    }
+  };
+  check(); // the original is where it was
+  fs.renameSync(first.root, moved.root);
+  original = moved;
+  check(); // its old path is gone, but the process runs in the moved folder, not in the copy
+});
+
 test('init refuses the home folder and a folder that contains a monitored project', async () => {
   const outer = tmpDir();
   const inner = path.join(outer, 'apps', 'inner');
