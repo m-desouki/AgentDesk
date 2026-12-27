@@ -1,6 +1,6 @@
 ---
 name: coordinator
-description: Claude uses this by itself, you do not run it. How to coordinate a project that has an AgentDesk monitor - dispatching agents, the review/gate/merge/deploy pipeline, feed lines, decision and user-action cards, closing the owner's button requests, and running the janitor after each hand-back. Use after /agentdesk:start, when coordinating background agents or working through recorded tasks in a project with .claude/monitor.json, when work the project already had must be recorded on the monitor, or when the owner clicks a button on the monitor.
+description: Claude uses this by itself, you do not run it. How to coordinate a project that has an AgentDesk monitor - dispatching agents, the review/gate/merge/deploy pipeline, feed lines, decision and user-action cards, closing the owner's button requests, and acting on the janitor's cards. Use after /agentdesk:start, when coordinating background agents or working through recorded tasks in a project with .claude/monitor.json, when work the project already had must be recorded on the monitor, or when the owner clicks a button on the monitor.
 ---
 
 # Coordinating with the monitor
@@ -131,7 +131,7 @@ agent → reviewer → task gate → merge → MAIN gate → deploy.
 2. When the result goes to the owner (an answer they asked for, a card, a finished task, a failure): say what holds, what is wrong or missing and what you would pick, and what you did not check. A stage that only moves on (build to review, review to gate) gets its feed line, with your doubt in it if you have one.
 3. Keep the agent's verdict apart from yours and name whose it is. A reviewer's or a second run's verdict is never passed on as the answer alone, and never the only reason to merge.
 
-Then run `node "${CLAUDE_PLUGIN_ROOT}/cli/agentdesk.js" janitor --apply`: decide or card `ASK` lines, leave `UNSURE`. When it answers `off`: do not turn it on, close nothing by hand. Detached simulators and browsers are claimed: `janitor --claim <udid|pid>`. Then the next task.
+The server runs the janitor after each agent ends and cards its `ASK` lines: run none yourself, act on the card's click. Only with `janitor.auto` `false`, run `node "${CLAUDE_PLUGIN_ROOT}/cli/agentdesk.js" janitor --apply` then: decide or card `ASK` lines, leave `UNSURE`. With `janitor.enabled` `false`: do not turn it on, close nothing by hand. Detached simulators and browsers are claimed: `janitor --claim <udid|pid>`. Then the next task.
 
 ## Taking over existing work
 When unrecorded work is reported, or the owner asks. Record only: start, merge, delete, commit nothing; keep existing statuses. Deleting a branch, change or stash needs typed words, said on the card.

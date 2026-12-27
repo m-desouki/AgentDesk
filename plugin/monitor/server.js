@@ -54,6 +54,7 @@ const { allProcessesAsync } = require('./lib/platform');
 const { archiveAgents, archivedCount, recentlyArchived } = require('./lib/archive-agents');
 const { closeEndedAgents, endReasonOf } = require('./lib/ended-agents');
 const { sweepJobs, resultGoesTo } = require('./lib/background-jobs');
+const { createJanitorRuns } = require('./lib/janitor-runs');
 const { refreshActivity, beatOf, closedByMonitor, lastActivityMs } = require('./lib/agent-activity');
 const { pruneBeats } = require('./lib/agent-beat');
 const { pruneAsked } = require('./lib/asked-question');
@@ -1340,6 +1341,9 @@ const runEndedAgentsSweep = async () => {
       describe: ({ id, stall, agent }) => i18n.translate(config.language, 'server.stall.notice', { id, ref: agent.task || '', min: stall.quietMin }) });
   } catch (e) { console.error('stall notice failed', e && e.message); }
 };
+// The janitor's runs from the server (lib/janitor-runs.js). Never for a replay or a reader: they show what others do.
+const janitorRuns = !process.env.MONITOR_STATE_DIR && !process.env.MONITOR_REPLAY && !reader.isReader && process.env.AGENTDESK_JANITOR_AUTO !== 'off'
+  ? createJanitorRuns({ config, stateDir: STATE_DIR, onChange: () => rebuild() }) : null;
 const runAgentsArchive = () => {
   try { archiveAgents(); archivedAgentsCount = archivedCount(); } catch (e) { console.error('agents archive failed', e && e.message); }
 };
@@ -1499,6 +1503,7 @@ const collectState = async () => {
   const storedIds = new Map([...archivedTasks.map((t) => t.id), ...tasks.keys()].filter(keyOf).map((id) => [keyOf(id), id]));
   const storedId = (ref) => storedIds.get(keyOf(ref)) || ref;
   const recordedRows = withStoredIds(readJson(path.join(STATE_DIR, 'agents.json')), storedId);
+  janitorRuns?.see(recordedRows);
   const agents = liveView(recordedRows, { isDone: (id) => tasks.get(id)?.status === 'Done', isGone: (a) => isPresumedGone(a, Date.now(), recordedRows) });
   const waitsByStoredId = Object.fromEntries(Object.entries(await liveTaskWaits(waits, { tasks, archivedTasks, ownStatus, agents, storedId }))
     .map(([id, wait]) => [storedId(id), { ...wait, target: wait.target && storedId(wait.target) }]));
@@ -1789,6 +1794,8 @@ const collectState = async () => {
     finished: finishedSince({ seen: readJson(path.join(STATE_DIR, SEEN_FILE)), agents, checks, deploy: readJson(DEPLOY_FILE) }),
     feed: readFeed(),
     feedTotal,
+    // the janitor's runs from this server: { on, running, last: { at, result, trigger, reason }, lastOkAt, lastAgentEndedAt }
+    janitorRuns: janitorRuns ? janitorRuns.status() : null,
     stateWarnings: [...stateWarnings(), ...(elsewhere ? [{ kind: 'backlogElsewhere', name: shownFolder(elsewhere), expected: shownFolder(BACKLOG_DIR) }] : [])],
     // errors of AgentDesk itself, cleaned for a public report, and the version and system the report names (lib/problem-report.js)
     problems: readProblems({ root: config.root, stateDir: STATE_DIR, name: config.name }),
@@ -2765,6 +2772,7 @@ const serve = () => http.createServer((req, res) => {
   runEndedAgentsSweep();
   setInterval(runEndedAgentsSweep, ENDED_AGENTS_SWEEP_MS).unref?.();
   setInterval(runAgentsArchive, 6 * 60 * 60 * 1000).unref?.();
+  janitorRuns?.start();
   beginUsage();
   // once now too, for steps whose handover was closed before the card said so
   if (!process.env.MONITOR_STATE_DIR && !process.env.MONITOR_REPLAY) try { closeHandledSteps(STATE_DIR); } catch (e) { console.error('could not close handed-over steps', e && e.message); }
