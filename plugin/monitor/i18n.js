@@ -1711,7 +1711,7 @@
     'legend.title': 'Model colour key',
     // the key of the row icons of the operations list: the word beside each icon, and the plain sentence of its title ('' = the word says it)
     'ilegend.title': 'Row icon key',
-    'ilegend.word': { review: 'Review', dep: 'On task', closing: 'To close', stop: 'Stopped', send: 'Handing over', 'k-info': 'No result', full: 'Full', fast: 'Fast', none: 'No model' },
+    'ilegend.word': { review: 'Review', dep: 'Waits', closing: 'Closing', stop: 'Stopped', send: 'Handoff', 'k-info': 'No result', full: 'Full', fast: 'Fast', none: 'None' },
     'ilegend.tip': { review: 'Waiting for review', dep: 'Waiting for another task to end', closing: 'Done and waiting to be closed, or the agent handed its report', stop: 'Halted before it ended', send: 'The agent is handing its report over, or has handed back its result', 'k-info': 'Ended, its result is not known', full: '', fast: '', none: 'Nobody works on it, or the model of who does is not known' },
     'gate.titleMain': 'Full gate on main',
     'gate.titleTask': 'Gate: {title}',

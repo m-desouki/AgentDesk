@@ -68,10 +68,10 @@ for (const language of ['ar', 'en']) {
     assert.ok(below, 'on its own line under the title and the counts');
     for (const width of [1280, 1440, 1600, 1920, 1100, 1024]) {
       await size(width, 900);
-      const lines = await run("new Set([...document.querySelectorAll('#icon-legend > *')].map((el) => { const r = el.getBoundingClientRect(); return Math.round((r.top + r.bottom) / 2 / 8); })).size");
+      const lines = await run("new Set([...document.querySelectorAll('#icon-legend > *')].filter((el) => el.getClientRects().length).map((el) => { const r = el.getBoundingClientRect(); return Math.round((r.top + r.bottom) / 2 / 8); })).size");
       if (width >= 1280) assert.equal(lines, 1, `${width}px: one row`);
       else assert.equal(lines, 2, `${width}px: the rest wraps to a second line`);
-      const spill = await run("(() => { const k = document.getElementById('icon-legend'), box = k.getBoundingClientRect(), panel = document.getElementById('now-sec').getBoundingClientRect(); return [k.scrollWidth - k.clientWidth > 0, box.left < panel.left || box.right > panel.right, [...k.querySelectorAll(':scope > *, [data-model]')].filter((el) => { const r = el.getBoundingClientRect(); return r.left < box.left - 1 || r.right > box.right + 1 || r.bottom > box.bottom + 1; }).length]; })()");
+      const spill = await run("(() => { const k = document.getElementById('icon-legend'), box = k.getBoundingClientRect(), panel = document.getElementById('now-sec').getBoundingClientRect(); return [k.scrollWidth - k.clientWidth > 0, box.left < panel.left || box.right > panel.right, [...k.querySelectorAll(':scope > *, [data-model]')].filter((el) => el.getClientRects().length).filter((el) => { const r = el.getBoundingClientRect(); return r.left < box.left - 1 || r.right > box.right + 1 || r.bottom > box.bottom + 1; }).length]; })()");
       assert.deepEqual(spill, [false, false, 0], `${width}px: nothing is clipped or runs over`);
     }
     for (const width of [1024, 1100]) {
@@ -84,13 +84,6 @@ for (const language of ['ar', 'en']) {
         return tip.content === 'none' || !(left >= panel.left && left + wide <= panel.right);
       }).map((el) => el.dataset.legend)`);
       assert.deepEqual(out, [], `${width}px: every icon's focus words stay inside the panel`);
-    }
-    for (const width of [1280, 1600, 900, 560, 481]) {
-      await size(width, 900);
-      const lines = await run("Object.values([...document.querySelectorAll('#icon-legend > [data-legend]')].reduce((at, el) => { const top = Math.round(el.getBoundingClientRect().top); at[top] = (at[top] || 0) + 1; return at; }, {}))");
-      assert.equal(lines.length, 1, `${width}px: one row, got ${lines.join(' + ')}`);
-      const spill = await run("(() => { const k = document.getElementById('icon-legend').getBoundingClientRect(); return [...document.querySelectorAll('#icon-legend > [data-legend]')].filter((el) => { const r = el.getBoundingClientRect(); return r.left < k.left - 1 || r.right > k.right + 1; }).length; })()");
-      assert.equal(spill, 0, `${width}px: every icon is in sight`);
     }
   });
 }

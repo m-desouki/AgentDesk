@@ -339,9 +339,10 @@
   .ox > .ph:has(> .ilegend) { flex-wrap: wrap; height: auto; min-height: 28px; row-gap: 0; }
   .ox > .ph:has(> .ilegend) > h2 { min-height: 28px; }
   /* each icon with its word; the full sentence shows on hover (title) and on keyboard focus */
-  .ilegend { order: 9; flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; min-width: 0; margin: 0; padding: 1px 0 3px; border-top: 1px dashed var(--line); font-size: 12px; line-height: 21px; color: var(--muted); white-space: nowrap; }
+  .ilegend { order: 9; flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 0 4px; min-width: 0; margin: 0; padding: 1px 0 3px; border-top: 1px dashed var(--line); font-size: 12px; line-height: 21px; color: var(--muted); white-space: nowrap; }
   .ilegend > span { position: relative; display: inline-flex; flex: none; align-items: center; gap: 2px; height: 21px; }
-  .ilegend > .il-models { gap: 6px; }
+  .ilegend > .il-models { gap: 4px; }
+  @media (max-width: 1279px) { .ilegend > .il-sep:has(+ .il-models) { display: none; } } /* the clouds wrap there: no line left dangling */
   .il-models > span { display: inline-flex; align-items: center; gap: 3px; direction: ltr; unicode-bidi: isolate; }
   .ilegend > span:focus-visible::after { content: attr(aria-label); position: absolute; top: 100%; inset-inline-start: 0; z-index: 20; width: max-content; max-width: 260px; padding: 3px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--text); white-space: normal; }
   .ilegend > span.tip-back:focus-visible::after { inset-inline: auto 0; } /* near the row's end the words grow back towards its start */
