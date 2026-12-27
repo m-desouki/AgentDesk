@@ -160,9 +160,69 @@ test('undeliveredByTask: the newest run of each task, read lazily, without deliv
   const none = () => { reads += 1; return {}; };
   assert.deepEqual([...undeliveredByTask({ a: { ...openRow('TASK-7'), result: DELIVERED } }, none)], []);
   assert.equal(reads, 0, 'nothing open: the feed and cards are not read');
-  assert.deepEqual([...undeliveredByTask({ a: openRow('TASK-7') }, none)], [['TASK-7', { agentId: 'a1', at: openRow('TASK-7').resultAt }]]);
+  const one = openRow('TASK-7');
+  assert.deepEqual([...undeliveredByTask({ a: one }, none)], [['TASK-7', { agentId: 'a1', at: one.resultAt }]]);
   const newer = { ...openRow('TASK-7', { id: 'exec-2', agentId: 'a2', startedAt: ago(MINUTE) }), result: undefined };
   assert.deepEqual([...undeliveredByTask({ a: openRow('TASK-7'), b: newer }, none)], [], 'a newer run supersedes it');
   const delivered = () => ({ feed: [{ at: new Date().toISOString(), ref: 'TASK-7', text: 'x' }] });
   assert.deepEqual([...undeliveredByTask({ a: openRow('TASK-7') }, delivered)], []);
+});
+
+// ---- after review: how a task is named, cards closed in the turn, other sessions, Done tasks ----
+const { namedKeys } = require(path.join(PLUGIN_DIR, 'monitor', 'lib', 'result-delivery'));
+const writeTask = (project, id, status, folder = 'tasks') => {
+  const dir = path.join(project.root, 'backlog', folder);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, `${id.toLowerCase()} - Sample.md`), `---\nid: ${id}\ntitle: Sample\nstatus: ${status}\n---\n\ntext\n`);
+};
+
+test('a task is named as TASK-n with any hyphen and padding, as #n, or as n standing alone; numbers inside other things are not', () => {
+  const named = (text) => [...namedKeys(text)];
+  for (const text of ['المهمة 536 جاهزة', '536: built and reviewed', '| 536 | MERGE |', 'see #536', 'task 536 is done', 'TASK-0536 done', 'TASK\u2011536 done', 'TASK\u2010536 done', 'task-536 done']) assert.deepEqual(named(text), ['TASK-536'], text);
+  for (const text of ['0.4.1 released', 'on 2026-12-27', 'at 10:30', 'v536', '5360 lines', '536.5 MB', 'TASK-5360']) assert.equal(named(text).includes('TASK-536'), false, text);
+  assert.deepEqual(named('TASK-12.1 and TASK-003'), ['TASK-12.1', 'TASK-3']);
+  assert.equal(deliveryOf(openRow('TASK-003'), { message: 'TASK-3 is built.' }), 'message', 'padded row, plain message');
+  assert.equal(deliveryOf(openRow('TASK-3'), { message: 'TASK-003 is built.' }), 'message', 'plain row, padded message');
+  assert.equal(deliveryOf(openRow('TASK-536'), { message: '| 536 | MERGE |' }), 'message');
+  assert.equal(deliveryOf(openRow('TASK-7'), { feed: [{ at: openRow('TASK-7').resultAt, ref: 'TASK-007', text: '' }] }), 'feed', 'a line written in the same second');
+});
+
+test('the block says that only the last message is read, and names the task', () => {
+  const project = quietProject();
+  withAgents(project, openRow('TASK-7'));
+  assert.match(stop(project), /name the task \(TASK-7\) in your message, as only the last message of the turn is read/);
+});
+
+test('a card made before the hand-back and closed during the turn delivers it', () => {
+  const project = quietProject();
+  withAgents(project, openRow('TASK-7'));
+  const old = ago(20 * MINUTE);
+  writeState(project, 'user-actions.json', { 'ua-1': { id: 'ua-1', title: 'Try TASK-7 on your phone', status: 'done', createdAt: old, updatedAt: old, doneAt: new Date().toISOString() } });
+  assert.equal(stop(project), '');
+  assert.equal(rows(project)[0].deliveredBy, 'card');
+});
+
+test('a message in another session delivers that session\'s result; asking stays with the row\'s own session', () => {
+  const project = quietProject();
+  withAgents(project, openRow('TASK-7', { session: 's2' }));
+  assert.equal(stop(project), '', 'not asked in s1');
+  assert.equal(rows(project)[0].resultAsks, 0);
+  assert.equal(stop(project, { last_assistant_message: 'المهمة 7 جاهزة' }), '');
+  assert.equal(rows(project)[0].result, DELIVERED);
+});
+
+test('a task that is Done or archived is not asked about, and not marked on the page', () => {
+  const done = quietProject();
+  writeTask(done, 'TASK-7', 'Done');
+  withAgents(done, openRow('TASK-7'));
+  assert.equal(stop(done), '');
+  const archived = quietProject();
+  writeTask(archived, 'TASK-7', 'In Progress', path.join('archive', 'tasks'));
+  withAgents(archived, openRow('TASK-7'));
+  assert.equal(stop(archived), '');
+  const open = quietProject();
+  writeTask(open, 'TASK-7', 'In Progress');
+  withAgents(open, openRow('TASK-7'));
+  assert.match(stop(open), ASKED);
+  assert.deepEqual([...undeliveredByTask({ a: openRow('TASK-7') }, () => ({}), (id) => id === 'TASK-7')], []);
 });

@@ -1999,7 +1999,7 @@ const resultTag = (t) => {
   const open = t?.resultUndelivered;
   if (!open) return '';
   const tip = tx('tasks.resultUndeliveredTip', { when: ago(open.at) });
-  return `<span class="tag result-undelivered" style="border-color:var(--amber);color:var(--amber)" title="${esc(tip)}" aria-label="${esc(tip)}">${tx('tasks.resultUndelivered')}</span>`;
+  return `<span class="tag result-undelivered" style="margin-inline-start:6px;border-color:var(--amber);color:var(--amber)" title="${esc(tip)}" aria-label="${esc(tip)}">${tx('tasks.resultUndelivered')}</span>`;
 };
 const resultTagOf = (id) => resultTag((lastState?.tasks || []).find((t) => t.id === id));
 const DEPLOY_CHIP = { pending: [tx('deploy.chip').pending, 'var(--amber)'], deployed: [tx('deploy.chip').deployed, 'var(--green)'] };
