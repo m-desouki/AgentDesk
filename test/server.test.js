@@ -1391,3 +1391,29 @@ test('the page starts no filter that the files of a credit run choose when it lo
   await waitFor(async () => (await rows()).length === 2, { what: 'both folders to be looked at', timeoutMs: 15000 });
   assert.deepEqual([await rows(), fs.existsSync(ran)], [[['credit/task-9-0a1b2c3d', readsAttrSource], ['credit/task-9-1a1b2c3d', false]], false]); // an older git: not known
 });
+
+test('GET /api/schedule/ready-pass runs one real pass in a few seconds: a call meanwhile gets the last plan', async (t) => {
+  const { lastResult } = require('../plugin/monitor/lib/last-result');
+  let clock = 0;
+  let runs = 0;
+  let fail = false;
+  const pass = lastResult(async () => { runs += 1; if (fail) throw new Error('no'); return { at: runs }; }, { gapMs: 3000, now: () => clock });
+  const [a, b] = await Promise.all([pass(), pass()]);
+  assert.deepEqual([a, b, runs], [{ at: 1 }, { at: 1 }, 1], 'a call while one runs waits for it');
+  clock = 2999;
+  assert.deepEqual([await pass(), runs], [{ at: 1 }, 1], 'within the gap: the last result');
+  clock = 3000;
+  assert.deepEqual([await pass(), runs], [{ at: 2 }, 2], 'after it: a new pass');
+  clock = 9000;
+  fail = true;
+  await assert.rejects(pass(), /no/);
+  fail = false;
+  assert.deepEqual([await pass(), runs], [{ at: 4 }, 4], 'a failed pass is not kept');
+
+  const s = await startServer();
+  t.after(s.stop);
+  const first = await (await fetch(`${s.base}/api/schedule/ready-pass`)).json();
+  const second = await (await fetch(`${s.base}/api/schedule/ready-pass`)).json();
+  assert.ok(first.at, 'the pass names its time');
+  assert.equal(second.at, first.at, 'the second call within the gap gets the same pass');
+});
