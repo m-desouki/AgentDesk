@@ -232,4 +232,4 @@ const dependencyRefusal = ({ config, launch, agents }) => {
   return notes.length ? { refusal: '', note: notes.join('\n') } : none;
 };
 
-module.exports = { runningTaskBehind, startOverlap, overlapRefusal, dependencyRefusal, dependenciesOf, readDependencyRecord };
+module.exports = { runningTaskBehind, startOverlap, overlapRefusal, dependencyRefusal, dependenciesOf, readDependencyRecord, hasBuild, plainId };
