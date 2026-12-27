@@ -68,6 +68,15 @@ const verdictOf = (runs) => {
   return last && last.role === 'reviewer' && last.status === 'done' && hasVerdict(last) ? { verdict: String(last.verdict), at: String(last.verdictAt || '') } : null;
 };
 
+// Why a reviewed task's row or labels keep it from a gate now, '' when nothing does: a gate of it waits for the machine, its last gate
+// was stopped on purpose, it waits on another task, or it is held. pickBatch and the Stop hook's facts (lib/scheduler/service.js stopFacts) share it.
+const gateHoldOf = (row = {}, task) => {
+  if (row.queued) return 'a gate of it waits for the machine';
+  if (row.stopped) return 'its last gate was stopped on purpose';
+  if (row.waitingOn) return `it waits on ${row.waitingOn}`;
+  return hasLabel(task, LABEL.hold) ? 'it is held' : '';
+};
+
 // lines: «Ready now» lines, ready first (each { item, action }); rows: the Work tab's rows; tasks: backlog tasks; agents: agents.json rows;
 // refs: Map branch -> { tip }; moves: Map branch -> { tip, at (ms) }, the branch's last move from its reflog (none: not known, never
 // gated). The branch must not have moved since the first review after its last build began to look: a commit during the review, a
@@ -84,10 +93,8 @@ const pickBatch = ({ lines = [], rows = [], tasks = [], agents = [], refs = new 
     const skip = (why) => { skipped.push({ task, why }); };
     const row = rowOf.get(task);
     if (!row || row.step !== 2 || row.state !== 'wait' || row.local) { skip('its row does not wait for a gate'); continue; }
-    if (row.queued) { skip('a gate of it waits for the machine'); continue; }
-    if (row.stopped) { skip('its last gate was stopped on purpose'); continue; }
-    if (row.waitingOn) { skip(`it waits on ${row.waitingOn}`); continue; }
-    if (hasLabel(taskOf.get(task), LABEL.hold)) { skip('it is held'); continue; }
+    const held = gateHoldOf(row, taskOf.get(task));
+    if (held) { skip(held); continue; }
     const branch = String(row.branch || '');
     if (!branch || protectedBranches.includes(branch)) { skip('no branch of its own'); continue; }
     const ref = refs.get(branch);
@@ -315,4 +322,4 @@ const serverDeps = ({ stateDir, configFile, repo, language, translate, env }) =>
   };
 };
 
-module.exports = { createAutoGate, serverDeps, mergeSpawner, pickBatch, reviewedOf, lastMove, branchesToRead, RETRY_AFTER_MS, holdOf, keyOf, verdictOf, mergeUnderWay, refsOf, resultOf, STATE_FILE, LOG_FILE, SETTLE_MS, MAX_BATCH };
+module.exports = { createAutoGate, serverDeps, mergeSpawner, pickBatch, gateHoldOf, reviewedOf, lastMove, branchesToRead, RETRY_AFTER_MS, holdOf, keyOf, verdictOf, mergeUnderWay, refsOf, resultOf, STATE_FILE, LOG_FILE, SETTLE_MS, MAX_BATCH };
