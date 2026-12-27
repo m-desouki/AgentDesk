@@ -146,6 +146,7 @@ test('a gate still running is named only when the gate is named', () => {
   const facts = { status: 'In Progress', merged: false, gate: 'running' };
   assert.equal(mismatchOf({ state: 'passed', gate: false }, facts), '');
   assert.match(mismatchOf({ state: 'passed', gate: true }, facts), /still running/);
+  assert.match(mismatchOf({ state: 'passed', gate: true }, { ...facts, gateQueued: true }), /gate is still waiting for its turn$/);
   assert.equal(mismatchOf({ state: 'merged' }, null), '', 'a task that is not in the backlog');
 });
 

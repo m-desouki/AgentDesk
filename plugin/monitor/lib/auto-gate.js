@@ -27,6 +27,7 @@ const { stageRuns } = require('./task-stage');
 const { tasksOf } = require('./agent-tasks');
 const { hasLabel, LABEL } = require('./scheduler/rules');
 const { isBranchName } = require('./branch-name');
+const { waitingGates } = require('./gate-result');
 
 const STATE_FILE = 'auto-gate.json';
 const LOG_FILE = path.join('logs', 'auto-gate.log');
@@ -130,7 +131,12 @@ const lastMove = async ({ git, commonDir, branch }) => {
 // on the server, so only the guard (the load in danger) speaks for this computer. A full gate that falls to this computer anyway (a
 // recheck, a distrusted runner) waits for the load itself (verify.js).
 const holdOf = ({ machine = {}, checks = {}, mergeBusy = false, remote = false, now = Date.now(), settleMs = SETTLE_MS }) => {
-  if ((machine.gateIds || []).length) return `a gate runs (${machine.gateIds.join(', ')})`;
+  const gateIds = machine.gateIds || [];
+  if (gateIds.length) {
+    const waiting = waitingGates(gateIds, checks);
+    const running = gateIds.filter((id) => !waiting.includes(id));
+    return [running.length ? `a gate runs (${running.join(', ')})` : '', waiting.length ? `a gate waits for its turn (${waiting.join(', ')})` : ''].filter(Boolean).join(', ');
+  }
   if (mergeBusy) return 'a merge is under way';
   if (machine.guard && machine.guard.active) return 'the load guard acts';
   // no reading yet counts as not safe: a gate missed now starts at the next look, a false start cannot be taken back

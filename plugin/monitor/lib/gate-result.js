@@ -22,4 +22,9 @@ const isLiveRemote = (check) => {
   try { process.kill(check.owner, 0); return true; } catch (error) { return error.code === 'EPERM'; }
 };
 
-module.exports = { isStoppedCheck, readCheck, readChecks, isLiveRemote };
+// A gate that only waits for its turn (verify.js: the machine lock or the load) records 'running' with phase 'queued': it holds its locks
+// but runs nothing yet. waitingGates: those of these live gate ids.
+const isQueued = (check) => !!check && check.result === 'running' && check.phase === 'queued';
+const waitingGates = (ids, checks) => ids.filter((id) => isQueued(checks && checks[id]));
+
+module.exports = { isStoppedCheck, readCheck, readChecks, isLiveRemote, isQueued, waitingGates };

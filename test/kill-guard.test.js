@@ -194,6 +194,17 @@ test('the command in hooks.json: no node process for a Bash call without "kill" 
   assert.deepEqual([ordinary.status, ordinary.stdout, ordinary.stderr], [0, '', '']);
 });
 
+test('a gate that waits for its turn is guarded all the same, and is not called running', async (t) => {
+  const project = makeProject();
+  const gate = await startGate(project);
+  t.after(gate.stop);
+  const said = () => fire(project, 'kill -9 -1').permissionDecisionReason;
+  assert.match(said(), /gate MAIN is running in this project[^]*the running gate included/);
+  fs.writeFileSync(path.join(project.stateDir, 'checks.json'), JSON.stringify({ MAIN: { task: 'MAIN', result: 'running', phase: 'queued' } }));
+  assert.match(said(), /gate MAIN is waiting for its turn in this project[^]*the waiting gate included/);
+  assert.match(guard.blockMessage(['x'], ['TASK-1', 'MAIN'], ['MAIN']), /: gate TASK-1 is running and gate MAIN is waiting for its turn in this project/);
+});
+
 test('gate.killGuard: warn lets the command run with a warning, off does nothing, anything else is a config error', async (t) => {
   const warn = makeProject({ config: { gate: { killGuard: 'warn' } } });
   const warnGate = await startGate(warn);

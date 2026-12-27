@@ -91,6 +91,8 @@ test('free text in a state, a role, a model, a code or an id prints as other, or
   assert.match(text, /^TASK-2 other \| needs none \| page remaining:other \| next other\(held:other\)/m);
   assert.match(text, /^Agents with no task, last 3: other\/other\/done\/\?$/m);
   assert.match(text, /^Load: \? on \? cores, gates running \?$/m);
+  const waits = textOf({ state: { ...board(), machine: { one: 5, cores: 10, gates: 2, gateWaitIds: ['TASK-9'] } }, agents: boardAgents(), plan: PLAN });
+  assert.match(waits, /^Load: 5 on 10 cores, gates running 1, waiting for their turn 1$/m);
 });
 
 test('damaged state: nothing built, wrong shapes, no scheduler answer', () => {
