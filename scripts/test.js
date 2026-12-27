@@ -12,7 +12,9 @@
 // runs `npm test` before a merge. A run of named files leaves it out: it is a quick run while working, and the gate still looks.
 // Then, again only with no file named, `claude plugin validate plugin` where `claude` is on PATH (scripts/plugin-validate.js).
 // On Windows the suite leaves out the files listed in test/windows-skips.json, each printed with its reason; a named file runs.
-// The machine load (TASK-498): `node --test` gets --test-concurrency=<half the cores> unless the caller passed one. A run of named files
+// The machine load (TASK-498): `node --test` gets --test-concurrency=<half the cores> unless the caller passed one. The gate's own full
+// run (no file named) keeps node's own parallelism instead when no other test run or gate is seen as it starts, and the load guard
+// holds nothing (TASK-552); the gate log says which, and why. A run of named files
 // takes the light lock (scripts/test-lock.js: at most two of this project at once, none while the load is above 3 x the cores) instead
 // of the machine lock; every run waits while the monitor's load guard holds the project (danger), and is on record for it
 // (plugin/monitor/lib/test-runs.js), which may pause it: paused time does not count against the time limit.
@@ -49,7 +51,8 @@ const timeLimitSeconds = (env) => {
 
 // lib/load-level.js says the same; a copy of this script without the plugin folder (its own tests) needs it here.
 const coreCount = () => { const n = typeof os.availableParallelism === 'function' ? os.availableParallelism() : os.cpus().length; return Number.isInteger(n) && n > 0 ? n : 1; };
-const withConcurrency = (options, cores = coreCount()) => (options.some((option) => option === '--test-concurrency' || option.startsWith('--test-concurrency='))
+const choseConcurrency = (options) => options.some((option) => option === '--test-concurrency' || option.startsWith('--test-concurrency='));
+const withConcurrency = (options, cores = coreCount(), full = false) => (full || choseConcurrency(options)
   ? options : [`--test-concurrency=${Math.max(1, Math.floor(cores / 2))}`, ...options]);
 
 // The state folder of the project this checkout belongs to (a worktree finds its main folder), '' when none: found from the folder
@@ -75,10 +78,32 @@ const projectGates = (stateDir) => {
   try { return require('../plugin/monitor/lib/test-runs').list(stateDir).filter((run) => run.kind === 'gate' && Number.isInteger(run.owner) && run.owner > 1 && alive(run.owner) && Boolean(run.ownerStart) && startOf(run.owner) === run.ownerStart).map((run) => String(run.task)); } catch { return []; }
 };
 
+const guardHolds = (stateDir) => {
+  if (!stateDir) return false;
+  try { return Boolean(require('../plugin/monitor/lib/load-guard').readGuard(stateDir).active); } catch { return false; /* no guard to ask */ }
+};
+
+// The first `node --test` in a `ps -o pid=,command=` listing of this computer: the runner of a test run. An agent's `node --test <files>`
+// takes no lock and is on no record, so only the list shows it. The processes of the test files have no `--test`.
+const TEST_RUNNER = /^\s*(\d+)\s+(?:\S*\/)?node\s(?:.*\s)?--test(?:\s|$)/;
+const testRunnerIn = (listing) => listing.split('\n').map((line) => TEST_RUNNER.exec(line)?.[1]).find(Boolean) || '';
+const processList = () => require('child_process').execFileSync('ps', ['-axww', '-o', 'pid=,command='], { encoding: 'utf8', timeout: 5000, maxBuffer: 32 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] });
+
+// What else is at work on tests as a gate's full run starts, '' when nothing is. Not known (no `ps`: Windows, a sandbox) counts as something.
+const otherTestWork = ({ stateDir, env = process.env, gates = () => projectGates(stateDir), list = processList }) => {
+  if (guardHolds(stateDir)) return 'the load is at the danger level';
+  const others = gates().filter((task) => task !== env.AGENTDESK_GATE_RUN);
+  if (others.length) return `another gate runs (${others.join(', ')})`;
+  try {
+    const pid = testRunnerIn(list());
+    return pid ? `another test run (pid ${pid})` : '';
+  } catch { return 'the process list cannot be read'; }
+};
+
 // Why no run may start now, '' when it may. A run of named files also yields to this project's running gates and to a load above 3n.
 const loadBusy = ({ stateDir, named, env = process.env, load = () => os.loadavg()[0], cores = coreCount(), gates = () => projectGates(stateDir) }) => () => {
   if (inGate(env)) return '';
-  if (stateDir) { try { if (require('../plugin/monitor/lib/load-guard').readGuard(stateDir).active) return 'the load to leave the danger level (the monitor holds new test runs of this project)'; } catch { /* no guard to ask */ } }
+  if (guardHolds(stateDir)) return 'the load to leave the danger level (the monitor holds new test runs of this project)';
   if (!named) return '';
   const running = gates();
   if (running.length) return `this project's gate to finish (${running.join(', ')})`;
@@ -138,12 +163,19 @@ const main = () => {
   const lightRelease = light ? testLock.takeLightLock({ dir: stateDir ? path.join(stateDir, 'locks') : testLock.lockDir(), worktree: ROOT, busy }) : null;
   if (locked && !light) testLock.waitWhileBusy({ busy });
   const locks = locked && !light ? testLock.takeTestLocks({ worktree: ROOT, limitSeconds: limit }) : null;
+  // decided once, as the tests start: a run of named files that begins later waits for this gate, and the load guard still acts above 3n
+  let full = false;
+  if (!named.length && inGate() && !choseConcurrency(options)) {
+    const other = otherTestWork({ stateDir });
+    full = !other;
+    console.log(`test concurrency: ${full ? 'full (no other test run or gate seen)' : `half the cores: ${other}`}`);
+  }
   let testRun = '';
   const release = () => { locks?.release(); lightRelease?.(); if (testRun) require('../plugin/monitor/lib/test-runs').unregister(testRun); };
   // macOS: the system lock's descriptor goes to `node --test` as its fd 3, so a wrapper killed outright (SIGKILL) leaves the lock with
   // the tests. The processes of the test files do not get it (node passes on only the descriptors it is told to).
   const stdio = locks && locks.fd !== null ? ['inherit', 'inherit', 'inherit', locks.fd] : 'inherit';
-  const child = spawn(process.execPath, ['--test', ...withConcurrency(options), ...run], {
+  const child = spawn(process.execPath, ['--test', ...withConcurrency(options, coreCount(), full), ...run], {
     cwd: ROOT, stdio,
     // a test that runs this script is part of this run: it must not wait for the lock its own run holds
     env: { ...process.env, MONITOR_CONFIG: 'test/fixture-project/.claude/monitor.json', AGENTDESK_TEST_LOCK: 'off', ...(locks ? locks.machine.laneEnv : {}) },
@@ -198,5 +230,5 @@ const main = () => {
   });
 };
 
-module.exports = { selectTests, timeLimitSeconds, withConcurrency, loadBusy, inGate, projectGates };
+module.exports = { selectTests, timeLimitSeconds, withConcurrency, loadBusy, inGate, projectGates, otherTestWork, testRunnerIn };
 if (require.main === module) main();

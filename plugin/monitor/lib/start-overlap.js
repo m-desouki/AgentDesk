@@ -93,12 +93,34 @@ const firstBehind = (ids, state) => {
 
 const shownId = (tasks, id) => tasks.get(id)?.storedId || id;
 
-// The first of these tasks that is behind a running one, as { task, running }, or null.
-const startOverlap = (config, ids) => {
+// The rows of agents.json as the launch hook and the card both read them: atWork, the rows with a sign of an agent at work (workingRowOf,
+// lib/agent-limit.js: a row left "working" after its agent died, or quiet for long, is not at work), and rows, every row with those in
+// their place (a row the monitor closed and its trail shows at work again counts). starting: launches with no row yet, as rows.
+const liveRows = ({ config, agents, session = '', now = Date.now(), starting = [] }) => {
+  const atWork = new Map([
+    ...Object.values(agents || {}).map((row) => workingRowOf(config, row, session, now)).filter(Boolean),
+    ...starting,
+  ].map((row) => [row.id, row]));
+  const rows = Object.fromEntries(Object.entries(agents || {}).map(([key, row]) => [key, atWork.get(row?.id) || row]));
+  return { atWork, rows: { ...rows, ...Object.fromEntries(starting.map((row) => [row.id, row])) } };
+};
+// Only a builder on the asked task makes it one that has its agent: a review, research or plan run there, or a launch not yet started, does not.
+const isOwnBuild = (row) => !row.starting && (!row.role || row.role === 'executor');
+// The row at work on the running task, of an agent, never a background job.
+const rowOn = (atWork, running) => [...atWork.values()].find((one) => !isJob(one) && tasksOf(plainRow(one)).includes(running));
+const isCreditRun = (row) => Boolean(row) && row.credit === true;
+
+// The first of these tasks that is behind a running one, as { task, running, credit }, or null. credit: the run on the running task is
+// one on the owner's Console credit. As in the launch hook, only a row with a sign of an agent at work holds (a doubt refuses nothing).
+// session: the asking session (a quiet row of its own inside a tool call is given longer).
+const startOverlap = (config, ids, { session = '', now = Date.now() } = {}) => {
   if (!ids.length) return null;
   const record = readRecord(config);
-  const found = firstBehind(ids, { ...record, agents: readStateJsonOr(path.join(config.stateDir, 'agents.json'), {}) });
-  return found && { task: shownId(record.tasks, plainId(found.task)), running: shownId(record.tasks, found.running) };
+  const agents = readStateJsonOr(path.join(config.stateDir, 'agents.json'), {});
+  if (!agents || typeof agents !== 'object' || Array.isArray(agents)) return null;
+  const { atWork, rows } = liveRows({ config, agents, session, now });
+  const found = firstBehind(ids, { ...record, now, agents: rows, counts: (row) => atWork.has(row.id), isOwn: isOwnBuild });
+  return found && { task: shownId(record.tasks, plainId(found.task)), running: shownId(record.tasks, found.running), credit: isCreditRun(rowOn(atWork, found.running)) };
 };
 
 // How the coordinator takes one kind of link from `task` to `next` off the record.
@@ -119,21 +141,13 @@ const overlapRefusal = ({ config, event, launch, agents, launches, now = Date.no
   if (!ids.length) return '';
   const starting = startingLaunches(launches, agents, event, now)
     .map((one, n) => ({ id: `starting-${n}`, task: one.task, alsoTasks: one.alsoTasks, role: one.role, status: 'working', startedAt: one.at, starting: true }));
-  const atWork = new Map([
-    ...Object.values(agents).map((row) => workingRowOf(config, row, event.session_id, now)).filter(Boolean),
-    ...starting,
-  ].map((row) => [row.id, row]));
-  // a row the monitor closed and its trail shows at work again counts, so the rows are read as workingRowOf gives them
-  const rows = Object.fromEntries(Object.entries(agents).map(([key, row]) => [key, atWork.get(row?.id) || row]));
+  const { atWork, rows } = liveRows({ config, agents, session: event.session_id, now, starting });
   const record = readRecord(config);
-  const found = firstBehind(ids, {
-    ...record, now, agents: { ...rows, ...Object.fromEntries(starting.map((row) => [row.id, row])) },
-    counts: (row) => atWork.has(row.id),
-    isOwn: (row) => !row.starting && (!row.role || row.role === 'executor'),
-  });
+  const found = firstBehind(ids, { ...record, now, agents: rows, counts: (row) => atWork.has(row.id), isOwn: isOwnBuild });
   if (!found) return '';
-  const row = [...atWork.values()].find((one) => !isJob(one) && tasksOf(plainRow(one)).includes(found.running));
-  const who = !row || row.starting ? 'an agent that is starting now' : row.agentId ? idOf('agent', row.agentId) : idOf('row', row.id);
+  const row = rowOn(atWork, found.running);
+  // a run on Console credit has no agent id and is closed by its own server, never with monitor_agent: it is named as what it is
+  const who = !row || row.starting ? 'an agent that is starting now' : isCreditRun(row) ? "a run on the owner's Console credit" : row.agentId ? idOf('agent', row.agentId) : idOf('row', row.id);
   const chain = found.chain.map((id) => shownId(record.tasks, id));
   const [task, next] = chain;
   const [asked, running] = [shownId(record.tasks, found.task), chain[chain.length - 1]];
