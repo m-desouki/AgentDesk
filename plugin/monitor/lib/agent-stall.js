@@ -26,7 +26,14 @@ const stallOf = (agent, now = Date.now(), timeoutMs = STALL_TIMEOUT_MS, awakeSin
 
 // An agent the monitor treats as gone ("silent", out of the live lists): only one inside a tool call that never answered, or a
 // row recorded by hand with no trail. An agent with a trail that is merely quiet stays working and wears the stall badge instead.
-const isPresumedGone = (agent, now = Date.now()) => isSilent(agent, now) && (Boolean(agent.inTool) || !agent.lastActivity);
+// One that waits for an agent of its own sends nothing either: while such a child (parentAgentId, in `agents`) works and is not gone
+// itself, the call has not died.
+const MAX_DEPTH = 8;
+const isPresumedGone = (agent, now = Date.now(), agents = {}, depth = 0) => {
+  if (!isSilent(agent, now) || (!agent.inTool && agent.lastActivity)) return false;
+  if (!agent.inTool || !agent.agentId || depth >= MAX_DEPTH) return true;
+  return !Object.values(agents).some((child) => child && child.parentAgentId === agent.agentId && child.status === 'working' && !isPresumedGone(child, now, agents, depth + 1));
+};
 
 // The quiet spell an agent is in, named by the time it started from: new activity then another silence is a new spell.
 const spellOf = (agent) => new Date(lastActivityMs(agent)).toISOString();

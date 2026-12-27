@@ -1529,3 +1529,29 @@ test('turned off or stopped by the owner, or never turned on: no stop of the mon
     assert.equal((await next.service.state()).lostAt, '', name);
   }
 });
+
+test('a stopped or failed agent holds its tasks while its own isolation worktree holds work, also new files git is told not to show', async () => {
+  const run = (dir, args) => new Promise((resolve) => { execFile('git', args, { cwd: dir }, (error, out) => resolve({ ok: !error, out: String(out) })); });
+  const { root } = makeProject({ withGit: true, files: { 'a.txt': 'a\n', '.gitignore': 'worktrees/\n.claude/\n' } });
+  git(root, 'config', 'status.showUntrackedFiles', 'no');
+  // as Claude Code makes them: the folder and the branch carry the id of the agent, not the task
+  const add = (folder, branch) => { const dir = path.join(root, folder); git(root, 'worktree', 'add', '-q', dir, '-b', branch, 'main'); return dir; };
+  const isolated = (id) => add(path.join('.claude', 'worktrees', `agent-${id}`), `worktree-agent-${id}`);
+  const newFile = (dir) => { fs.mkdirSync(path.join(dir, 'new', 'deeper'), { recursive: true }); fs.writeFileSync(path.join(dir, 'new', 'deeper', 'file.txt'), 'x\n'); };
+  const edited = isolated('a1111111111111111'); fs.writeFileSync(path.join(edited, 'a.txt'), 'changed\n');
+  const added = isolated('a2222222222222222'); newFile(added);
+  const committed = isolated('a3333333333333333'); newFile(committed); git(committed, 'add', '.'); git(committed, 'commit', '-qm', 'work');
+  git(root, 'worktree', 'remove', committed); // its branch alone
+  isolated('a4444444444444444'); // nothing done in it
+  newFile(add(path.join('worktrees', 'task-5'), 'task-5')); // named after its task, only a new file
+  const workers = [1, 2, 3, 4, 5].map((n) => ({ name: `row-${n}`, taskId: `TASK-${n}`, status: n % 2 ? 'stopped' : 'failed' }));
+  const records = Object.fromEntries([1, 2, 3, 4].map((n) => [`row-${n}`, { agentId: `a${String(n).repeat(16)}` }]));
+  const ids = workers.map((worker) => worker.taskId);
+  const unfinished = await unfinishedTasks({ workers, records, ids: new Set(ids), git: run, root, mainBranch: 'main' });
+  assert.deepEqual([...unfinished].sort(), ['TASK-1', 'TASK-2', 'TASK-3', 'TASK-5']);
+  const tasks = ids.map((id) => ({ id, status: 'To Do', labels: ['credit-ok'] }));
+  const lines = ids.map((item) => ({ item, action: 'start-build' }));
+  assert.deepEqual(creditTasks({ lines, state: { tasks, workers }, unfinished }).fit, ['TASK-4']);
+  assert.equal(fs.readFileSync(path.join(edited, 'a.txt'), 'utf8'), 'changed\n');
+  assert.ok(fs.existsSync(path.join(added, 'new', 'deeper', 'file.txt')));
+});

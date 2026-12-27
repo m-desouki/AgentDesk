@@ -5,7 +5,7 @@
 //   startRun({ claude (its real path, from lib/find-claude.js), key, model (a name in lib/credit-models.js, which also has its turns, minutes and
 //              effort), capUsd, prompt, repo, worktreesDir, base, task, id, extraEnv, onEvent, kind, tree, stateDir }) ->
 //     stateDir  the server's state folder: the run's throwaway folder is named for it, so only that server removes it later
-//     { pid (undefined until it started), worktree, branch, base, tree, stop(reason), kill(), leave(), done: Promise<result> }     throws RunError
+//     { pid (undefined until it started), isSent (claude has the task), worktree, branch, base, tree, stop(reason), kill(), leave(), done: Promise<result> }     throws RunError
 //     'no-worktree' or 'not-clean' before anything is spent
 //     kind     'build' (a new worktree), 'fix' or 'review': these two go on in the `tree` of a run before, which must stand at its last commit
 //              with nothing beside it. A review has no tool that writes, and answers with the schema of lib/credit-review.js
@@ -402,7 +402,7 @@ const startRun = ({ claude, key, model, capUsd, prompt, repo, worktreesDir, base
     };
     begin().catch(finish);
   });
-  return { get pid() { return child?.pid; }, worktree: tree.worktree, branch: tree.branch, base: tree.commit, tree, stop, kill, leave, done };
+  return { get pid() { return child?.pid; }, get isSent() { return run.isStarted; }, worktree: tree.worktree, branch: tree.branch, base: tree.commit, tree, stop, kill, leave, done };
 };
 
 module.exports = { OFF_LIMITS, RunError, cleaned, diffOf, childEnv, claudeArgs, startWatcher, startRun, unlockWorktree };

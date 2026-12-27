@@ -6,7 +6,7 @@ const fs = require('fs');
 const net = require('net');
 const path = require('path');
 const { makeProject, runScript, startScript, waitFor, readJson, tmpDir, pageCookie, withCardFp } = require('./helpers');
-const { CHROME, startChrome } = require('./support/chrome');
+const { CHROME, startChrome, stopChrome } = require('./support/chrome');
 
 const PHRASE = 'موافق على تغيير اسم المجلدات القديمة كلها إلى الاسم الجديد بعد أخذ نسخة احتياطية منها';
 const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
@@ -65,7 +65,7 @@ test('the page shows the phrase whole with Copy, in the row and in the details, 
   const dir = tmpDir('agentdesk-chrome-');
   const profile = path.join(dir, 'profile');
   const chrome = startChrome(profile);
-  t.after(async () => { const exited = new Promise((resolve) => chrome.once('exit', resolve)); chrome.kill('SIGKILL'); await exited; fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
+  t.after(async () => { await stopChrome(chrome); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
   const portFile = path.join(profile, 'DevToolsActivePort');
   const port = await waitFor(() => { try { return fs.readFileSync(portFile, 'utf8').split('\n')[0].trim() || null; } catch { return null; } }, { what: 'Chrome to start', timeoutMs: 30000 });
   const target = await waitFor(async () => { try { return (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find((x) => x.type === 'page'); } catch { return null; } }, { what: 'a page target' });

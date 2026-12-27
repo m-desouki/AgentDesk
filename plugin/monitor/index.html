@@ -982,6 +982,10 @@
     .view[data-view="now"] .col > #shipped-sec { flex: 0 0 auto; max-height: 40%; }
     .view[data-view="now"] .col > #today-sec { flex: 0 0 auto; }
     .view[data-view="now"] .col > .panel > .ph { flex: none; }
+    /* A long "finished since" list can take the whole first column: the list panels under it keep their header (28 px and the ring), and
+       the column scrolls to them. The padding and the margin leave room for the panels' rings inside the scroll box. */
+    .view[data-view="now"] .col > #tests-sec:not([hidden]), .view[data-view="now"] .col > #recent-sec { min-height: 30px; }
+    .view[data-view="now"] [id="dc1"] { overflow-y: auto; margin: -1px; padding: 1px; scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; }
   }
   @media (min-width: 520px) and (max-width: 699px) { .brand b { display: inline; } }
   @media (max-width: 519px) { .brand img { width: 24px; height: 28px; margin-block: 0; } }
@@ -2340,17 +2344,33 @@ const shownCommand = (command) => command.replace(/\n/g, ' \u23ce ');
 /* pictures:begin */
 // The pictures a card names: one row each, the file name and a button that copies the command that opens it. No picture is
 // shown or loaded. macOS has `open`; elsewhere the path alone is copied, quoted so that pasting it into a shell runs nothing.
+// Windows: double quotes hold in cmd and PowerShell both, unless the path has one of these. cmd still reads % (and ! under
+// delayed expansion) inside them, PowerShell $ and ` and takes curly double quotes for straight ones; no quoting holds in both.
+const WINDOWS_UNQUOTABLE = /[%!$`"\u201c\u201d\u201e\u0000-\u001f\u007f-\u009f]/;
+// PowerShell takes ' and the curly single quotes alike as the quote of a literal string; each is doubled inside one.
+const powershellLiteral = (text) => `'${text.replace(/['\u2018\u2019\u201a\u201b]/g, (quote) => quote + quote)}'`;
+const powershellOpen = (path) => `Invoke-Item -LiteralPath ${powershellLiteral(path)}`;
+// The encoded form is only letters, digits, + / = and spaces: nothing in it means anything to cmd or PowerShell.
+const encodedPowershell = (script) => {
+  let utf16le = '';
+  for (let i = 0; i < script.length; i += 1) utf16le += String.fromCharCode(script.charCodeAt(i) & 255, script.charCodeAt(i) >> 8);
+  return `powershell -NoProfile -EncodedCommand ${btoa(utf16le)}`;
+};
 const openCommand = (path, platform) => {
-  // Windows: double quotes hold in cmd and PowerShell, except that PowerShell still reads $ and ` inside them
-  if (platform === 'win32') return /[$`]/.test(path) ? `'${path.replace(/'/g, "''")}'` : `"${path}"`;
+  if (platform === 'win32') return WINDOWS_UNQUOTABLE.test(path) ? encodedPowershell(powershellOpen(path)) : `"${path}"`;
   const single = `'${path.replace(/'/g, `'\\''`)}'`;
   if (platform !== 'darwin') return single;
   // in double quotes these still mean something to the shell: such a path goes in single quotes
   return /["$`\\!]/.test(path) ? `open ${single}` : `open "${path}"`;
 };
+// The command copied opens the file (macOS, or a Windows path that had to be encoded) or is the path alone; the hover text
+// shows an encoded command as the PowerShell it runs.
 const pictureRows = (pictures, platform) => (pictures || []).map(({ name, path }) => {
-  const command = esc(openCommand(path, platform));
-  return `<div class="cmd"><code title="${command}">${esc(name)}</code><button type="button" class="act copy" data-cmd="${command}">${platform === 'darwin' ? tx('btn.copyOpen') : tx('btn.copyPath')}</button></div>`;
+  const raw = openCommand(path, platform);
+  const encoded = raw.startsWith('powershell ');
+  const command = esc(raw);
+  const shown = encoded ? esc(powershellOpen(path)) : command;
+  return `<div class="cmd"><code title="${shown}">${esc(name)}</code><button type="button" class="act copy" data-cmd="${command}">${platform === 'darwin' || encoded ? tx('btn.copyOpen') : tx('btn.copyPath')}</button></div>`;
 }).join('');
 /* pictures:end */
 // Each press restarts its own hold: an earlier press's timer must not restore the label early.
@@ -2808,7 +2828,9 @@ const renderDrawerBody = (it) => {
       + (c?.log ? `<div class="sub log-path">${tx('sec.log')} <bdi class="en" dir="ltr">${esc(c.log)}</bdi></div>` : '');
     const dep = (lastState?.tasks || []).find((x) => x.id === it.id)?.deployState;
     const depText = dep === 'deployed' ? tx('md.deployed') : dep === 'pending' ? tx('md.pending') : '';
-    html += `<h4>${tx('sec.mergeDeploy')}</h4><div>${it.status !== 'Done' ? tx('md.notDone') : it.merged ? `${tx('md.merged')}${depText}` : tx('md.notMerged')}</div>`;
+    // merged: true | false | null (nothing proven from git: nothing is said about shipping, only the deploy if known)
+    const mergeText = it.status !== 'Done' ? tx('md.notDone') : it.merged === true ? `${tx('md.merged')}${depText}` : it.merged === false ? tx('md.notMerged') : depText.replace(/^ · /, '');
+    if (mergeText) html += `<h4>${tx('sec.mergeDeploy')}</h4><div>${mergeText}</div>`;
   } else if (it.kind === 'suggestion') {
     html += `<h4>${tx('sec.priority')}</h4><div class="kv">${priorityTag(it.priority)}${it.created_date ? `<span class="sub">${tx('sugg.proposed', { ago: ago(it.created_date) })}</span>` : ''}</div>`;
     html += section(tx('sec.description'), it.description ? md(it.description) : '');
@@ -3905,8 +3927,8 @@ const finishWords = (run, isDone) => {
   if (run.outcome === 'not-started') return { icon: 'fail', words: [['bad', tx('credit.endNotStarted', { why: creditWhy(run.error) })]] };
   if (!['done', 'unknown'].includes(run.outcome)) {
     const why = endWhy(run);
-    // the colours of the alerts: what stopped all the work is red also where the run itself says 'owner'
-    if (run.endedBy && run.outcome === 'owner') return { icon: 'fail', words: [['bad', tx('credit.endStopped', { why: tx('credit.stops')[run.endedBy] || run.endedBy })]] };
+    // the colours of the alerts: what stopped all the work is red, whatever the run itself ended with
+    if (run.endedBy) return { icon: 'fail', words: [['bad', tx('credit.endStopped', { why: tx('credit.stops')[run.endedBy] || run.endedBy })]] };
     const level = run.outcome === 'owner' ? 'info' : runLevel(run.outcome);
     if (level === 'bad') return { icon: 'fail', words: [['bad', tx('credit.endFailed', { why })]] };
     return { icon: level === 'warn' ? 'k-warn' : 'halt', words: [[level === 'warn' ? 'warn' : '', tx('credit.endStopped', { why })]] };
@@ -5047,7 +5069,7 @@ const CREDIT_LINES = {
   noClaude: () => tx('credit.lineNoClaude'), yes: () => (credit.stopped ? tx('credit.stoppedWhy', { why: tx('credit.stops')[credit.stopped] }) : tx('credit.lineYes')), broken: () => tx('credit.lineBroken'), cap: () => tx('credit.lineCap', { cap: dollars(credit.capUsd) }), zero: () => tx('credit.zero'),
   review: () => txn('credit.held', credit.results),
 };
-const endWhy = (run) => `${tx('credit.outcomes')[run.outcome] || run.outcome}${run.status ? ` (${run.status})` : ''}`;
+const endWhy = (run) => `${(run.outcome === 'owner' && tx('credit.stops')[run.endedBy]) || tx('credit.outcomes')[run.outcome] || run.outcome}${run.status ? ` (${run.status})` : ''}`;
 const runWords = (run) => {
   if (run.waits) return ['', tx('credit.runWaits', { why: tx('credit.holds')[run.waits.kind] || tx('credit.outcomes')[run.waits.kind] }), `${run.waits.until ? `${tryWords(run.waits.until)} ` : ''}${tx('credit.runWaitsSub', { usd: dollars(run.spentUsd) })}`];
   if (run.phase === 'working') return ['', tx('credit.runWorking'), tx('credit.runWorkingSub', { n: run.answers, usd: dollars(run.reserveUsd) })];

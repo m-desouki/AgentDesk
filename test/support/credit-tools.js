@@ -77,6 +77,12 @@ const CLAUDE = `const FAILURES = ${JSON.stringify(FAILURES)}; const send = (even
   if (asked.status !== 0 || !key) { process.stderr.write('apiKeyHelper failed: ' + asked.stderr); send({ type: 'assistant', message: { id: 'e1', model: '<synthetic>', usage: { input_tokens: 0, output_tokens: 0 } } }); send({ type: 'result', subtype: 'success', is_error: true, api_error_status: 401, result: 'Your apiKeyHelper script is failing', total_cost_usd: 0 }); return; }
   const usage = { input_tokens: 1000, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 1000 };
   if (what === 'badkey') { send({ type: 'result', subtype: 'success', is_error: true, api_error_status: 401, result: 'invalid x-api-key: ' + key, total_cost_usd: 0 }); return; }
+  // An end that comes only after a second run has its task: 'latekey' the refusal, 'latetamper' the same after it changed its git link,
+  // 'latenet' and 'netfirst' a lost connection, late and at once. 'mute': this one never hears anything from the service
+  const lost = { ...FAILURES.cut, usage: { input_tokens: 0, output_tokens: 0 } }; const refusal = { api_error_status: 401, result: 'invalid x-api-key' };
+  const late = { latekey: [4000, refusal], latetamper: [4000, refusal], latenet: [4000, lost], netfirst: [0, lost] }[what];
+  if (late) { const wait = setInterval(() => { if (read('calls.jsonl').split('"me":"claude"').length < 3) return; clearInterval(wait); setTimeout(() => { if (what === 'latetamper') fs.writeFileSync('.git', 'gitdir: /somewhere/else'); send({ type: 'result', subtype: 'success', is_error: true, total_cost_usd: 0, ...late[1] }); }, late[0]); }, 100); return; }
+  if (what === 'mute') { process.on('SIGINT', () => process.exit(130)); setInterval(() => {}, 1000); return; }
   if (what === 'orgkey') { send({ type: 'result', subtype: 'success', is_error: true, api_error_status: 400, result: 'API Error: 400 This API key is not scoped to a workspace, so this request must include the anthropic-workspace-id header with the ID of the workspace to use. Add the header, or use an API key that is scoped to a workspace.', total_cost_usd: 0 }); return; }
   if (what === 'nocredit') { send({ type: 'result', subtype: 'success', is_error: true, result: 'Your credit balance is too low', total_cost_usd: 0 }); return; }
   const isOver = plan.serviceTimes && before.filter((call) => call.args.includes('--json-schema') === isReview).length > plan.serviceTimes;

@@ -456,6 +456,8 @@ test('how many tasks at once on the credit: plus and minus, quick clicks count, 
 });
 
 test('how to make the key: closed at first, three steps with fixed links, gone once a key is saved', { skip: SKIP, timeout: 120000 }, async (t) => {
+  const checksWidths = process.platform === 'darwin'; // the fonts of macOS
+  if (!checksWidths) t.diagnostic('text widths depend on macOS fonts');
   const PAGES = ['https://platform.claude.com/settings/workspaces', 'https://platform.claude.com/spending/spend-limits', 'https://platform.claude.com/keys/api-keys'];
   for (const language of ['ar', 'en']) {
     const { run, eventually, tools, size, key } = await openCredit(t, { language, tasks: [] });
@@ -468,7 +470,7 @@ test('how to make the key: closed at first, three steps with fixed links, gone o
     assert.deepEqual(await run("[...document.querySelectorAll('#credit-steps a')].map((a) => [a.href, a.target, a.rel])"), PAGES.map((page) => [page, '_blank', 'noopener noreferrer']));
     assert.deepEqual(await run("[...document.querySelectorAll('#credit-steps bdi')].map((name) => name.textContent)"), ['Create workspace', 'Workspace limits', 'Set limit', 'Monthly spend limit', 'Create key', 'Scope', 'Organization']);
     for (const width of [360, 570]) { await size(width, 900); assert.deepEqual([await run(FITS), await run("[...document.querySelectorAll('#credit-steps bdi')].every((name) => name.getClientRects().length === 1)")], [true, true], `${language} ${width}: inside, each name in one piece`);
-      assert.ok(await run("(() => { const how = document.querySelector('#credit-steps li p'); return how.offsetHeight < 2.5 * parseFloat(getComputedStyle(how).lineHeight); })()"), `${language} ${width}: step 1 takes two lines at most`); }
+      if (checksWidths) assert.ok(await run("(() => { const how = document.querySelector('#credit-steps li p'); return how.offsetHeight < 2.5 * parseFloat(getComputedStyle(how).lineHeight); })()"), `${language} ${width}: step 1 takes two lines at most`); }
     await run(click('#credit-back')); await run(click('#credit-open'));
     assert.equal(await run(help), 'false,false', 'closed again the next time');
     tools.plan({ typed: 'not-a-key' }); await run(click('#credit-add'));

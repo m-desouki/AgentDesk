@@ -93,7 +93,7 @@ test('a run that the refused key stopped beside it is recorded as such, not as t
   made.list.push('TASK-2');
   const runs = await made.ended(2);
   const of = (list, task) => list.find((run) => run.task === task);
-  assert.deepEqual([of(runs, 'TASK-1').outcome, of(runs, 'TASK-1').endedBy, of(runs, 'TASK-2').outcome, of(runs, 'TASK-2').endedBy], ['owner', 'bad-key', 'bad-key', undefined]);
+  assert.deepEqual([of(runs, 'TASK-1').outcome, of(runs, 'TASK-1').endedBy, of(runs, 'TASK-2').outcome, of(runs, 'TASK-2').endedBy], ['bad-key', 'bad-key', 'bad-key', undefined]);
   await made.service.settled();
   assert.equal(of(spend.readCredit(made.project.root, made.env).runs, 'TASK-1').endedBy, 'bad-key', 'it holds after a restart');
   assert.equal((await made.service.state()).key.refused, true, 'the stopped run says nothing of the key');
