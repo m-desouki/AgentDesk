@@ -17,6 +17,7 @@
 #   on-bash.sh branch      PreToolUse   -> guard-branch.js
 #   on-bash.sh task        PreToolUse   -> guard-task.js
 #   on-bash.sh temp        PreToolUse   -> guard-temp.js
+#   on-bash.sh push        PreToolUse   -> guard-push.js
 #   on-bash.sh background  PostToolUse, PostToolUseFailure -> session-guard.js
 # A guard that could not run (no node, a file of the plugin missing, node crashed) refuses the command, but only while a gate of this
 # project runs. With no gate there is nothing to guard, and a broken install must not cost the user every kill and git command.
@@ -128,6 +129,9 @@ case "$1" in
   task) ! names_task "$event" || printf '%s' "$event" | node "${CLAUDE_PLUGIN_ROOT}/hooks/guard-task.js" ;;
   # only warns, so like task it lets the command through when node cannot run it
   temp) case "$event" in *TMPDIR*|*/tmp*|*/var/folders/*) printf '%s' "$event" | node "${CLAUDE_PLUGIN_ROOT}/hooks/guard-temp.js" ;; esac ;;
+  # warns by default (TASK-532); when node cannot run, the command goes on: the shell cannot read the page's setting. In block mode the
+  # node hook refuses a check that fails (fails closed) as long as node itself starts.
+  push) case "$event" in *push*|*publish*|*'gh '*) printf '%s' "$event" | node "${CLAUDE_PLUGIN_ROOT}/hooks/guard-push.js" ;; esac ;;
   background)
     case "$event" in *run_in_background*|*'"backgroundTaskId":"'*) printf '%s' "$event" | node "${CLAUDE_PLUGIN_ROOT}/hooks/session-guard.js"; exit 0 ;; esac
     # git stash is a reminder, and what the main session writes is counted on the role line (lib/role-line.js): the main session only,

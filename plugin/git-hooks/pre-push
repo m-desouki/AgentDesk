@@ -1,0 +1,73 @@
+#!/bin/sh
+# agentdesk-git-guard
+# The push guard's git hook (TASK-532): a push that Claude Code runs (CLAUDE_CODE_SESSION_ID is set) to a remote that is not a folder of
+# this computer needs the owner's own word in that session's last prompt, as hooks/guard-push.js asks before the command. This one also
+# sees a push from a script, an alias or a program that the Bash hook could not read. `agentdesk guard install` copies it beside reference-transaction.
+# agentdesk-git-guard-version 1
+# A push from the owner's own terminal (no CLAUDE_CODE_SESSION_ID) is theirs: nothing is asked. The setting is "Push guard" on the page
+# (~/.agentdesk/settings): warn (the default) only writes a warning; block refuses (exit 1); off does nothing. Without node the setting
+# cannot be read, so the push goes on with a note.
+[ -n "$CLAUDE_CODE_SESSION_ID" ] || exit 0
+# git push --dry-run (-n, -un …) runs this hook too, and publishes nothing: the words of git push itself are read below. A command
+# sandbox may hide that process: with no words this hook never refuses, it only warns.
+PUSH_WORDS=$(ps -o args= -p "$PPID" 2>/dev/null)
+CONFIG_FILE=''
+NODE=''
+PLACES='/opt/homebrew/bin/node /usr/local/bin/node'
+if ! [ -x "$NODE" ]; then
+  NODE=$(command -v node) || for place in $PLACES; do [ -x "$place" ] && { NODE=$place; break; }; done
+fi
+if ! [ -x "$NODE" ]; then
+  echo "agentdesk push guard: no node, so whether the owner approved this push was not checked; install Node.js, then run agentdesk guard install again" >&2
+  exit 0
+fi
+# Given with -e: a file without an extension would be read as an ES module in a project whose package.json says "type": "module".
+"$NODE" --input-type=commonjs -e '
+const fs = require("fs");
+const path = require("path");
+// The ledger and the setting, as `guard install` found them (lib/push-approval.js).
+const approval = (() => {
+  const module = {};
+  // @push-approval
+  return module.exports;
+})();
+const [configFile, remote, url, pushWords] = process.argv.slice(1);
+const ZERO = /^0+$/;
+let mode = "warn";
+try {
+  if (approval.isLocalRemote(url || remote)) process.exit(0);
+  if (/(?:^|\s)(?:--dry-run|-[a-zA-Z]*n[a-zA-Z]*)(?=\s|$)/.test(pushWords || "")) process.exit(0);
+  const root = path.dirname(path.dirname(configFile));
+  const home = approval.homeFor(process.env, root);
+  mode = approval.modeIn(home, root);
+  if (mode === "block" && !String(pushWords || "").trim()) mode = "warn";
+  if (mode === "off") process.exit(0);
+  const targets = new Set();
+  for (const line of fs.readFileSync(0, "utf8").split("\n").filter(Boolean)) {
+    const [localRef, localSha, remoteRef] = line.split(" ");
+    for (const ref of [remoteRef, ZERO.test(localSha || "") ? "" : localRef]) if (ref) targets.add(ref.replace(/^refs\/(?:heads|tags)\//, ""));
+  }
+  if (!targets.size) process.exit(0);
+  const session = process.env.CLAUDE_CODE_SESSION_ID;
+  const entry = approval.lastPrompt(home, session);
+  if (approval.approves(entry, "push")) process.exit(0);
+  const why = !entry ? "no message of the owner is on record for this session" : !entry.owner ? "the last message of this turn was not typed by the owner" : "the owner\u0027s last message does not name a push";
+  const what = `git push to ${remote} (${[...targets].join(", ")})`;
+  try {
+    let stateDir = ".monitor/state";
+    try { const raw = JSON.parse(fs.readFileSync(configFile, "utf8").replace(/^\uFEFF/, "")); if (raw && typeof raw.stateDir === "string") stateDir = raw.stateDir; } catch { /* the default */ }
+    const logs = path.join(path.resolve(root, stateDir), "logs");
+    fs.mkdirSync(logs, { recursive: true });
+    fs.appendFileSync(path.join(logs, "push-guard.log"), `${new Date().toISOString()} push-guard pre-push ${mode === "block" ? "refused" : "would refuse"}: ${what} | session ${session} | prompt ${entry ? `${entry.promptId} owner=${entry.owner}` : "none"}\n`);
+  } catch { /* the log is best effort */ }
+  if (mode === "block") {
+    console.error(`agentdesk push guard: refused: ${what}: ${why}. Ask the owner for a typed go-ahead that names the push.`);
+    process.exit(1);
+  }
+  console.error(`agentdesk push guard: warning (nothing refused): ${what}: ${why}.`);
+} catch (e) {
+  // block fails closed; warn lets it go on
+  console.error(`agentdesk push guard: could not check this push (${e.message})${mode === "block" ? ": refused" : "; it goes on"}`);
+  if (mode === "block") process.exit(1);
+}
+' "$CONFIG_FILE" "$1" "$2" "$PUSH_WORDS"
