@@ -43,8 +43,8 @@ The project's CLAUDE.md and the owner's rules win over this text, except "Typed 
 - A task that does not start shows why: a dependency, an open card or a feed line.
 - `In Progress` when its first agent starts; `Done` when the whole job is live and checked (or reviewed, if nothing deploys). Check met acceptance criteria (`--check-ac <n>`); `--force` only for one that no longer applies. Stopped with nobody on it: `To Do`.
 - One task, one deliverable: its build, review, fixes, gate and merge are steps in it. One agent, one job, one model, recorded on the task; never resume an agent for another job or model.
-- A separate task only for research or a design that ends in an owner decision before building, or for a problem that affects the owner's real use (a wrong result, a false block, lost data, security) and cannot be fixed in the current one: it is outside the files the task changes, found after its merge, or bigger than the task itself. One problem is one task, split only when the parts touch different files and can run in parallel.
-- Nothing else makes a new task. Work of the task left for later stays a step of it; a small side issue in the files it touches is fixed in it, and so is a fault that makes its work wrong; a reviewer's FIX items go back to the same builder (the same job), never into new tasks. Nits and wording are dropped, with the reason said. A new task goes to the backlog in the same turn, with evidence; label a fault `bug` (`-l bug`), with no "bug" in its title: the page marks it by the label.
+- A separate task only for research or a design that ends in an owner decision before building, or for a problem that affects the owner's real use (a wrong result, a false block, lost data, security) and can neither be fixed in the current one (outside the files the task changes, found after its merge, or bigger than the task itself) nor join an open task. One problem is one task, split only when the parts touch different files and can run in parallel.
+- Nothing else makes a new task. Work of the task left for later stays a step of it; a small side issue in the files it touches is fixed in it, and so is a fault that makes its work wrong; a reviewer's FIX items go back to the same builder (the same job), never into new tasks. Any other small fault outside those files joins an open task or is dropped, with the reason said. Nits and wording are dropped, with the reason said. A new task goes to the backlog in the same turn, with evidence; label a fault `bug` (`-l bug`), with no "bug" in its title: the page marks it by the label.
 
 ### How much at once
 The owner's settings are in `next.room`; CLAUDE.md wins.
@@ -81,7 +81,7 @@ The owner's settings are in `next.room`; CLAUDE.md wins.
 - `N new error lines in the hooks log`: read it; repeated failures go on a card. Tokens: `monitor_usage`.
 
 ## Models
-Pass `model` on every launch, chosen before handing out, also by message. Nothing heavier than the table without a reason; for a small follow-up start a lighter agent. Resuming for another task: begin with `TASK-n:`. In doubt: `normal`, first model.
+Pass `model` on every launch, chosen before handing out, also by message. Nothing heavier than the table without a reason; A reviewer's FIX items resume the same builder on its own model; the Fix column, and a lighter agent for a small follow-up, apply only when it cannot be resumed. Resuming for another task: begin with `TASK-n:`. In doubt: `normal`, first model.
 
 | Kind | Build or mockup | Review | Fix |
 | --- | --- | --- | --- |

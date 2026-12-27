@@ -58,7 +58,7 @@ const withoutEnd = (text) => {
 };
 // After the answer to a note. Whether it really answers cannot be told from here, so it is only said.
 const withAnswerNote = (note) => `${withoutEnd(note)}. This message is what the owner reads on the card. If it only points to the chat, close the note again with the answer itself. A note is never a yes: leave the card open until the owner takes an option or says yes in words in the chat`;
-const withLeftOverNote = (note) => `${withoutEnd(note)}. If any part of it is still to do, record that part as a task now`;
+const withLeftOverNote = (note) => `${withoutEnd(note)}. If any part of it is still to do, join that part to an open task, drop it with the reason said, or record it as a task now`;
 
 // For the server, when the owner clicks: add the new request, first closing as superseded any request for the same target
 // that sat pending/picked past staleAfterHours (it would otherwise block the card for good). A fresh one still blocks:
