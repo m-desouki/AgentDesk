@@ -9,7 +9,7 @@
 //   - while one is open, Stop blocks the end of the turn, at most MAX_ASKS times per row (`resultAsks`);
 //   - the page marks the task (server.js resultUndelivered, from undeliveredByTask).
 //   - a task that is Done or archived is neither marked on the page nor asked about any more.
-// A task is named as TASK-n (any hyphen, zero-padded or not, lib/task-id.js keyOf), #n, or n standing alone («المهمة 536 جاهزة», «| 536 |»):
+// A task is named as TASK-n (any hyphen, zero-padded or not, lib/task-id.js keyOf), #n, or n standing alone ("task 536 is ready", "| 536 |"):
 // a false block costs more than a missed one. A feed line the monitor writes by itself (`auto: true`: a gate's result, a background job)
 // does not count: the owner was told nothing.
 // Off with "resultGuard": false in .claude/monitor.json. No report text is kept.
