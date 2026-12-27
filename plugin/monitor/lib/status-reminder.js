@@ -169,4 +169,4 @@ const idleText = (ids) => `AgentDesk reminder: ${namesOf(ids)} ${ids.length === 
 // waitCommand: how to run `wait` here
 const handbackText = (stale, waitCommand) => `AgentDesk: before this turn ends, make the page true. An agent handed back and nothing was recorded since for ${namesOf(stale.map(({ id, status }) => `${id} ("${status}")`))}. For each: start the next step, or record what it waits for (${waitCommand}), or set its status ("Done" if it is finished). If the status is right as it is, leave it. Asked once per hand-back.`;
 
-module.exports = { statusMismatches, staleHandbacks, handbackText, behindText, idleText, BEHIND_MS, IDLE_MS };
+module.exports = { readTasks, statusMismatches, staleHandbacks, handbackText, behindText, idleText, BEHIND_MS, IDLE_MS };
