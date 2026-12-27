@@ -3665,7 +3665,7 @@ const creditFailure = (run) => {
   return { kind: 'run', level: why ? 'bad' : runLevel(run.outcome), outcome: run.outcome, why, isWaiting, status: run.status || 0, error: run.error || '' };
 };
 // The alerts, worst first. A card waiting on the owner is not one of them: that is the hand icon's count.
-const computeAlerts = ({ rows = [], loose = [], gatesRecent = [], machine = {}, timing, lanes, now, lost = false, mainHead = '', stateWarnings = [], problems = [], creditStop = '', keyAccepted = false, hidden = [] }) => {
+const computeAlerts = ({ rows = [], loose = [], gatesRecent = [], machine = {}, timing, lanes, now, lost = false, mainHead = '', stateWarnings = [], problems = [], creditStop = '', creditLostAt = '', keyAccepted = false, hidden = [] }) => {
   const alerts = [];
   if (lost) alerts.push({ level: 'bad', kind: 'lost' });
   // a state file of the server that does not parse (state.stateWarnings): shown from its last good copy, or empty when there is none
@@ -3722,6 +3722,9 @@ const computeAlerts = ({ rows = [], loose = [], gatesRecent = [], machine = {}, 
   if (machine.level === 'high' || machine.level === 'danger') alerts.push({ level: machine.level === 'danger' ? 'bad' : 'warn', kind: 'load', load: Number(machine.one) || 0 });
   const isSaidByKey = KEY_REFUSALS.includes(creditStop) && isKeyRefusalSaid; // the alert of the tasks it stopped says it
   if (creditStop && creditStop !== 'owner' && !isSaidByKey) alerts.push({ level: 'warn', kind: 'creditStopped', why: creditStop, go: 'credit' }); // the owner knows about the own stop
+  // A stop took the owner's yes (never an end that the owner chose): said until × or the owner acts on it.
+  const lostMark = `creditLost:${creditLostAt}`;
+  if (creditLostAt && !hidden.includes(lostMark)) alerts.push({ level: 'warn', kind: 'creditLost', marks: [lostMark], go: 'credit' });
   for (const row of rows) {
     if (row.state !== 'run' || !row.since || row.aside) continue; // a long search is not a fault
     const usual = rowUsual(row, timing, lanes).ms, elapsed = now - Date.parse(row.since);
@@ -4236,6 +4239,9 @@ document.addEventListener('click', (e) => {
 });
 // The key the refused runs asked with is no longer in question: a newer one is saved, or a later run got through.
 const keyAcceptedNow = () => Boolean(credit?.key?.saved) && !credit.key.refused;
+// Another tab hid an alert: this one follows.
+window.addEventListener('storage', (e) => { if (e.key === HIDDEN_ALERTS_KEY) { alertsHidden = storedHiddenAlerts(); renderHealth(); } });
+const creditLostNow = () => (credit && !isCreditOn(credit) && credit.enabled && !credit.problem ? credit.lostAt || '' : '');
 // Why the work on credit stopped while it is switched on, where the page has words for it.
 const creditStopNow = () => (credit && !isCreditOn(credit) && credit.enabled && !credit.problem && tx('credit.stops')[credit.stopped] ? credit.stopped : '');
 const problemWords = (alert) => tx('report.sources')[alert.source] || tx('report.sources').other;
@@ -4267,9 +4273,10 @@ const alertText = (alert) => alert.kind === 'lost' ? tx('lost')
   : alert.kind === 'git' ? (alert.name === 'missing' ? tx('alert.git.missing') : alert.name === 'owner' ? tx('alert.git.owner') : tx('alert.git.failed'))
   : alert.kind === 'stateFile' ? (alert.from === 'none' ? tx('alert.stateFileEmpty', { name: alert.name }) : tx('alert.stateFile', { name: alert.name }))
   : alert.kind === 'problem' ? `${tx('report.alert')} · ${problemWords(alert)}`
+  : alert.kind === 'creditLost' ? tx('alert.creditLost')
   : alert.kind === 'creditStopped' ? tx('credit.stoppedWhy', { why: tx('credit.stops')[alert.why] })
   : tx('alert.late', { name: isolated(alert.name), ratio: alert.ratio.toFixed(1) });
-const ALERT_ICON = { lost: 'alert', problem: 'alert', stateFile: 'alert', backlogRead: 'alert', backlogElsewhere: 'alert', git: 'alert', stepFailed: 'alert', key: 'key', run: 'alert', gateFailed: 'flask', sideFailed: 'alert', load: 'cpu', late: 'timer', lateSum: 'timer', creditStopped: 'key' };
+const ALERT_ICON = { lost: 'alert', problem: 'alert', stateFile: 'alert', backlogRead: 'alert', backlogElsewhere: 'alert', git: 'alert', stepFailed: 'alert', key: 'key', run: 'alert', gateFailed: 'flask', sideFailed: 'alert', load: 'cpu', late: 'timer', lateSum: 'timer', creditStopped: 'key', creditLost: 'key' };
 // The one over-time line: the label, then each task with its multiple in bold.
 const lateSumHtml = (alert) => `${esc(tx('alert.lateSum'))} ${alert.items.map((item) => `<span class="en">${esc(item.name)}</span> <b class="num">×${item.ratio.toFixed(1)}</b>`).join(' · ')}`;
 const lateSumText = (alert) => `${tx('alert.lateSum')} ${alert.items.map((item) => `${item.name} ×${item.ratio.toFixed(1)}`).join(' · ')}`;
@@ -4287,6 +4294,8 @@ const alertLineHtml = (alert) => alert.kind === 'problem' ? problemLineHtml(aler
   ? `<button type="button" class="al sum" role="listitem" data-jump="${alert.go}" data-key="alert:lateSum" title="${esc(lateSumText(alert))}">${ico(ALERT_ICON.lateSum)}<span class="t" dir="auto">${lateSumHtml(alert)}</span></button>`
   : `<button type="button" class="al ${alert.level}" role="listitem"${alert.go ? ` data-jump="${alert.go}"` : ' disabled'} data-key="${esc(`alert:${alert.kind}:${alert.id || ''}`)}">${ico(ALERT_ICON[alert.kind])}<span class="t">${esc(alertText(alert))}</span>${alert.go ? `<span class="go">${OPS.view}${ico('chev')}</span>` : ''}</button>`;
 const VERDICT_ICON = { ok: 'circleCheck', info: 'info', warn: 'alert', bad: 'x', lost: 'alert' };
+// One set of inputs for the strip: renderHealth shows it and the clock counts it again. Two sets that differ make them call each other for ever.
+const alertsOf = (s, now) => computeAlerts({ rows: (s.pipeline?.rows || []).filter((r) => r.state !== 'done'), loose: s.pipeline?.loose || [], gatesRecent: gates?.recent || [], machine: s.machine || {}, timing: s.timing, lanes: gates?.lanes, now, lost: document.body.classList.contains('lost'), mainHead: s.deploy?.mainHead || '', stateWarnings: s.stateWarnings || [], problems: problemsNow(), creditStop: creditStopNow(), creditLostAt: creditLostNow(), keyAccepted: keyAcceptedNow(), hidden: alertsHidden });
 const renderHealth = () => {
   const s = lastState;
   if (!s) return;
@@ -4294,7 +4303,7 @@ const renderHealth = () => {
   const now = Date.now();
   const rows = (s.pipeline?.rows || []).filter((r) => r.state !== 'done');
   const loose = s.pipeline?.loose || [];
-  alertsNow = computeAlerts({ rows, loose, gatesRecent: gates?.recent || [], machine: s.machine || {}, timing: s.timing, lanes: gates?.lanes, now, lost: document.body.classList.contains('lost'), mainHead: s.deploy?.mainHead || '', stateWarnings: s.stateWarnings || [], problems: problemsNow(), creditStop: creditStopNow(), keyAccepted: keyAcceptedNow(), hidden: alertsHidden });
+  alertsNow = alertsOf(s, now);
   const verdict = verdictOf(alertsNow);
   const v = $('verdict');
   v.className = `verdict ${verdict}`;
@@ -4847,7 +4856,7 @@ const tickClocks = () => {
     const have = [...document.querySelectorAll('#now [data-loose-phase]')].map((el) => `${el.dataset.key}:${el.dataset.loosePhase}`).sort().join();
     if (want !== have) { redrawingNow = true; try { renderNow(lastState); } finally { redrawingNow = false; } return; }
     // A clock that crossed twice its usual time is a new alert: the strip is worked out again when the count would change.
-    const late = computeAlerts({ rows: (lastState.pipeline?.rows || []).filter((r) => r.state !== 'done'), loose: lastState.pipeline?.loose || [], gatesRecent: gates?.recent || [], machine: lastState.machine || {}, timing: lastState.timing, lanes: gates?.lanes, now, lost: document.body.classList.contains('lost'), mainHead: lastState.deploy?.mainHead || '', stateWarnings: lastState.stateWarnings || [], problems: problemsNow(), creditStop: creditStopNow(), keyAccepted: keyAcceptedNow(), hidden: alertsHidden });
+    const late = alertsOf(lastState, now);
     if (late.length !== alertsNow.length) renderHealth();
   }
 };
@@ -5072,6 +5081,7 @@ const runWords = (run) => {
   if (run.phase === 'working') return ['', tx('credit.runWorking'), tx('credit.runWorkingSub', { n: run.answers, usd: dollars(run.reserveUsd) })];
   const cost = run.basis === 'reported' ? tx('credit.runCost', { usd: dollars(run.spentUsd) }) : tx('credit.runCostMost', { usd: dollars(run.spentUsd) });
   if (run.outcome === 'not-started') return ['warn', tx('credit.runNotStarted', { why: creditWhy(run.error) }), tx('credit.runNothingSpent')];
+  if (run.outcome === 'owner' && !run.endedBy) return ['', tx('credit.runEarly', { why: endWhy(run) }), cost]; // the owner's own stop is no warning
   if (run.outcome !== 'done') return ['warn', tx('credit.runEarly', { why: endWhy(run) }), cost];
   if (run.files === undefined) return ['good', tx('credit.runDone'), cost]; // a run from before this was noted
   return ['good', run.files ? tx('credit.runChanged', { n: run.files }) : tx('credit.runUnchanged'), cost];

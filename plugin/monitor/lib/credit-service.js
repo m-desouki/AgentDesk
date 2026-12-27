@@ -13,6 +13,8 @@
 //       tasksLeft: number|null,                   how many tasks the rest is about enough for; null: fewer than three costs are known
 //       isReady,                                  the owner's yes holds, and nothing stopped it: tasks may start
 //       hostVersion?,                             the work on the credit still runs with this version, another than the monitor's (credit-client.js)
+//       lostAt,                                   '', or when the yes was given that a stop of the monitor (or of the computer) took: the record still
+//                                                 holds it (yesAt), this process has no yes, and the owner did nothing about it since
 //       stopped,                                  why it was stopped: '' | 'owner' | 'failures' (two in a row) | 'empty' (three in a row that changed nothing) | 'bad-key' | 'org-key' | 'no-credit' |
 //                                                 'console-limit' | 'wrong-payer' | 'tampered'
 //       tooDear,                                  tasks whose model sets more aside than is left of the limit: they do not start, and on no weaker model
@@ -350,6 +352,7 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
     return {
       ...sums, sources: sourcesOffered(isPlanLimitTrusted), shares: SHARES, lastStarts: countOf(lastStarts({ workers, runs: record })), isTurn: !found || found.due > 0 || !found.fit.length,
       service: serviceNow(), limits: spend.LIMITS, minReserveUsd: found?.least ?? reserveOf('sonnet'), isReady: Boolean(yes) && sums.enabled && !sums.stopped, isPaused: isPaused(),
+      lostAt: !yes && !isReadOnly && sums.enabled && !sums.stopped ? sums.yesAt || '' : '',
       results, maxResults: MAX_RESULTS, fitting: found && yes ? found.fit.length : null, unlabelled: found && yes ? found.unlabelled : 0,
       tooDear: yes && found ? found.tooDear.length : 0,
       key: { ...key, refused, isOrgWide: refused && asked.outcome === 'org-key' }, waiting: waiting ? { command: cliCommand(`credit-key add ${waiting.id}`), usd: waiting.capUsd } : null,
@@ -389,6 +392,13 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
     try { return await ask(); } finally { isAsking = false; }
   };
   const dropQuestion = () => { waiting?.cancel(); waiting = null; };
+  // yesAt stays in the record only for a yes that went with its process (close()): lostAt tells the owner of that one alone.
+  const forgetYesAt = () => {
+    try {
+      const { yesAt, problem } = spend.readCredit(root, env);
+      if (yesAt && !problem) spend.changeCredit(root, { yesAt: '' }, env);
+    } catch (e) { console.error('credit: the end of the yes could not be noted', e.code || 'error'); }
+  };
   // Nothing starts from here on, and the key is out of our hands. The runs at work have it still: endRuns().
   // A limit in the file that is higher than the one that was said yes to goes back to that one: else the next window would ask for it.
   const forget = () => {
@@ -398,6 +408,7 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
     onMove();
     dropQuestion();
     if (!agreed) return;
+    if (!isClosed) forgetYesAt();
     try {
       const { capUsd } = spend.readCredit(root, env);
       if (capUsd > agreed.capUsd) spend.changeCredit(root, { capUsd: agreed.capUsd }, env);
@@ -439,7 +450,7 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
     if (!isSameTag(tag)) throw new KeyError('key-changed'); // the note names another key than the one that was read
     const before = spend.readCredit(root, env);
     const wasAtWork = isAtWork(before);
-    spend.changeCredit(root, { enabled: true, capUsd, stopped: '' }, env);
+    spend.changeCredit(root, { enabled: true, capUsd, stopped: '', yesAt: new Date(now()).toISOString() }, env);
     yes = { key, since, capUsd, tag };
     hold = null; // the owner wants it now
     missed = 0;
@@ -498,7 +509,7 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
       typedError = '';
       forget();
       endRuns(); // before the record: they end also when it cannot be written
-      spend.changeCredit(root, { enabled: false, stopped: '' }, env);
+      spend.changeCredit(root, { enabled: false, stopped: '', yesAt: '' }, env);
       if (wasOn) tellChange('set_credit', 'off');
       return state();
     }
@@ -540,6 +551,7 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
     typedError = '';
     forget();
     endRuns('key-changed'); // they work with the key that was here before
+    forgetYesAt();
     if (body.do === 'delete') turnOff();
     await tellKey();
     return { key: answer };
@@ -549,6 +561,7 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
     if (body.run === undefined) {
       forget();
       endRuns();
+      forgetYesAt();
       const { enabled, stopped } = spend.readCredit(root, env);
       if (enabled) spend.changeCredit(root, { stopped: 'owner' }, env);
       if (enabled && stopped !== 'owner') tellChange('set_credit', 'stopped');
