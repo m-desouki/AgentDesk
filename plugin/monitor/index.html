@@ -3906,8 +3906,8 @@ const finishWords = (run, isDone) => {
   if (run.outcome === 'not-started') return { icon: 'fail', words: [['bad', tx('credit.endNotStarted', { why: creditWhy(run.error) })]] };
   if (!['done', 'unknown'].includes(run.outcome)) {
     const why = endWhy(run);
-    // the colours of the alerts: what stopped all the work is red also where the run itself says 'owner'
-    if (run.endedBy && run.outcome === 'owner') return { icon: 'fail', words: [['bad', tx('credit.endStopped', { why: tx('credit.stops')[run.endedBy] || run.endedBy })]] };
+    // the colours of the alerts: what stopped all the work is red, whatever the run itself ended with
+    if (run.endedBy) return { icon: 'fail', words: [['bad', tx('credit.endStopped', { why: tx('credit.stops')[run.endedBy] || run.endedBy })]] };
     const level = run.outcome === 'owner' ? 'info' : runLevel(run.outcome);
     if (level === 'bad') return { icon: 'fail', words: [['bad', tx('credit.endFailed', { why })]] };
     return { icon: level === 'warn' ? 'k-warn' : 'halt', words: [[level === 'warn' ? 'warn' : '', tx('credit.endStopped', { why })]] };
@@ -5044,7 +5044,7 @@ const CREDIT_LINES = {
   noClaude: () => tx('credit.lineNoClaude'), yes: () => (credit.stopped ? tx('credit.stoppedWhy', { why: tx('credit.stops')[credit.stopped] }) : tx('credit.lineYes')), broken: () => tx('credit.lineBroken'), cap: () => tx('credit.lineCap', { cap: dollars(credit.capUsd) }), zero: () => tx('credit.zero'),
   review: () => txn('credit.held', credit.results),
 };
-const endWhy = (run) => `${tx('credit.outcomes')[run.outcome] || run.outcome}${run.status ? ` (${run.status})` : ''}`;
+const endWhy = (run) => `${(run.outcome === 'owner' && tx('credit.stops')[run.endedBy]) || tx('credit.outcomes')[run.outcome] || run.outcome}${run.status ? ` (${run.status})` : ''}`;
 const runWords = (run) => {
   if (run.waits) return ['', tx('credit.runWaits', { why: tx('credit.holds')[run.waits.kind] || tx('credit.outcomes')[run.waits.kind] }), `${run.waits.until ? `${tryWords(run.waits.until)} ` : ''}${tx('credit.runWaitsSub', { usd: dollars(run.spentUsd) })}`];
   if (run.phase === 'working') return ['', tx('credit.runWorking'), tx('credit.runWorkingSub', { n: run.answers, usd: dollars(run.reserveUsd) })];
