@@ -49,7 +49,7 @@ const quiet = (result, command) => assert.equal(result.said, null, `${command}: 
 
 test('the owner\'s own short phrases approve what they name: no magic word', () => {
   const cases = [
-    ['انشر ci/batch-2026-12-27 وافتح طلب الدمج المسودة', ['pr', 'push']],
+    ['انشر ci/nightly-41 وافتح طلب الدمج المسودة', ['pr', 'push']],
     ['ارفع الفرع task-485-draft', ['pr', 'push']],
     ['ادمج TASK-534', ['merge']],
     ['ممكن تنشر task-9؟', ['pr', 'push']],
@@ -69,7 +69,7 @@ test('phrases that ask for other work name no publishing action, and a name alon
     assert.deepEqual(readPrompt({ prompt: text }, {}), { owner: true, kinds: [] }, text);
   }
   // still: the owner's real order for a push and a draft PR
-  assert.deepEqual(readPrompt({ prompt: 'انشر ci/batch-2026-12-27 وافتح طلب الدمج المسودة' }, {}), { owner: true, kinds: ['pr', 'push'] });
+  assert.deepEqual(readPrompt({ prompt: 'انشر ci/nightly-41 وافتح طلب الدمج المسودة' }, {}), { owner: true, kinds: ['pr', 'push'] });
 });
 
 test('a negated word does not approve: «لا تنشر», «متنشرش», "don\'t push"', () => {
@@ -116,7 +116,7 @@ test('questions and the past approve nothing; a polite request does', () => {
 
 // The second to sixth security reviews' messages, word for word (TASK-532, TASK-568), with the kinds each approves.
 const OWNER_GO_AHEADS = [
-  ["انشر ci/batch-2026-12-27 وافتح طلب الدمج المسودة", ["pr","push"]],
+  ["انشر ci/nightly-41 وافتح طلب الدمج المسودة", ["pr","push"]],
   ["أرفع نسخة جديدة على GitHub", ["pr","push","release"]],
   ["ارفع 1.8.0", ["pr","push","release"]],
   ["ادمج #12", ["merge"]],
@@ -174,7 +174,7 @@ const OWNER_GO_AHEADS = [
   ["go ahead and push", ["pr","push"]],
   ["push", ["pr","push"]],
   ["Push it now", ["pr","push"]],
-  ["انشر ci/batch-2026-12-27", ["pr","push"]],
+  ["انشر ci/nightly-41", ["pr","push"]],
   ["ادمج طلب الدمج المسودة 14", ["merge"]],
   ["اعمل ريليز", ["release"]],
   ["انشر النسخة 1.9.0", ["pr","push","release"]],
@@ -568,7 +568,7 @@ test('block: a number in a question does not approve merging that PR; in an orde
 test('block: a task named without an action word approves no push of its branch: «ابنِ TASK-532», «ابدأ 270», «وصلت لفين في 530»', () => {
   const project = project532();
   setMode(project, 'block');
-  for (const [text, branch] of [['ابنِ TASK-532', 'task-532'], ['ابدأ 270', 'task-270'], ['وصلت لفين في 530', 'task-530'], ['شوف ci/batch-2026-12-27 كده', 'ci/batch-2026-12-27']]) {
+  for (const [text, branch] of [['ابنِ TASK-532', 'task-532'], ['ابدأ 270', 'task-270'], ['وصلت لفين في 530', 'task-530'], ['شوف ci/nightly-41 كده', 'ci/nightly-41']]) {
     prompt(project, text);
     assert.ok(bash(project, `git push origin ${branch}`).denied, text);
     assert.ok(bash(project, 'gh pr merge 530').denied, text);
@@ -653,7 +653,7 @@ test('block: each action needs its own word: a push word is no merge and no npm 
   const project = project532();
   setMode(project, 'block');
   prompt(project, 'ارفع الفرع');
-  quiet(bash(project, 'git push origin ci/batch-2026-12-27'), 'push');
+  quiet(bash(project, 'git push origin ci/nightly-41'), 'push');
   assert.ok(bash(project, 'gh pr merge 12 --squash').denied, 'a push word is no merge');
   assert.ok(bash(project, 'npm publish').denied, 'a push word is no npm publish');
   prompt(project, 'ادمج #12');

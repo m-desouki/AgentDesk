@@ -1,7 +1,7 @@
 // The words of the push guard (lib/push-guard.js, TASK-532): which kinds of action an owner's message approves, in Arabic or English.
 // Words the check matches in the owner's text; nothing in here is shown to the owner. No dependencies.
 //
-// No magic word is asked for, so it follows how the owner writes: «انشر ci/batch-2026-12-27 وافتح طلب الدمج المسودة» approves a push and
+// No magic word is asked for, so it follows how the owner writes: «انشر ci/nightly-41 وافتح طلب الدمج المسودة» approves a push and
 // a pull request; «ادمج #12», "LGTM merge it" a merge; «ارفع», «تمام ارفع», «ارفعلي الفرع», «اعمل بوش», "ship it" a push; «ارفع 1.8.0»,
 // «أرفع نسخة جديدة على GitHub» a release too; «انشر 1.9.0 على npm» an npm publish too. «ممكن تنشر task-9؟» and "can you push it?" count.
 // When in doubt it approves nothing: a missed go-ahead costs one question, a wrong one a publish.
@@ -108,7 +108,7 @@ const MERGE_OBJECTS = new Set(['الفرع', 'فرع', 'المسوده', 'مسو
 const JOINERS = new Set(['و', 'مع', 'and', 'into', 'with']);
 const isForReview = (word) => /^(?:لل|ل)?مراجعه$/.test(word) || word === 'review';
 
-// A word only git has: a branch, tag or version (ci/batch-2026-12-27, task-7, 1.8.0, v1.9.0, #12); not 1M or 403.
+// A word only git has: a branch, tag or version (ci/nightly-41, task-7, 1.8.0, v1.9.0, #12); not 1M or 403.
 const isGitName = (word) => (/^[A-Za-z0-9][\w./-]*\w$/.test(word) && /[/.-]/.test(word)) || /^v\d+(?:\.\d+)*$/i.test(word) || /^#\d+$/.test(word);
 const isVersion = (word) => /^v?\d+(?:\.\d+)+$/i.test(word);
 

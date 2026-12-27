@@ -1,13 +1,12 @@
 // The owner-prompt ledger of the push guard (TASK-532), as both of its readers need it: hooks/guard-push.js (PreToolUse, Bash) and the
 // pre-push git hook (git-hooks/pre-push), which carries a copy of this file in its text (`agentdesk guard install`). So: no require but
 // node's own.
-//   <home>/owner-prompts/<session id>.json   { session, promptId, at, owner, kinds, nameHashes }: the LAST prompt of that session, written by
+//   <home>/owner-prompts/<session id>.json   { session, promptId, at, owner, kinds }: the LAST prompt of that session, written by
 //                                            the prompt hook (lib/push-guard.js notePrompt). A turn is the time up to the next prompt,
 //                                            so a cron or wake-up prompt after the owner's replaces it, and nothing it says is the owner's.
 //     owner   the owner typed it (not a reminder, a cron or wake-up prompt, an agent message or a pasted block alone)
-//     kinds   the actions it names in the owner's own words: push, pr, merge, release, publish
-//     nameHashes  hashes of the branch, tag and PR names its approving clauses hold (ci/batch-2026-12-27, task-485-draft, 12), in any
-//             letter case, each one beside an action word of its clause. The names themselves are not kept.
+//     kinds   the kinds of action it asks for in the owner's own words: push, pr, merge, release, publish. Approval is by kind
+//             within the turn, not by name, and no name is kept.
 //   <home>/settings/<hash of the project path>.json   { pushGuard: "warn" | "block" | "off" }, set on the page (lib/work-settings.js)
 // <home> is ~/.agentdesk: no file of the project can approve a push, and a sandboxed agent cannot write there.
 const fs = require("fs");
