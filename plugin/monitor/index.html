@@ -1370,6 +1370,11 @@
     .hc .k { align-self: center; } .hc .kt { white-space: normal; }
     .hc .v { grid-column: 1 / -1; flex-wrap: wrap; gap: 2px 5px; height: auto; min-height: 24px; }
     .hc .v .pair { gap: 2px 6px; } .hc .v .ag-n, .hc .v .fig { gap: 2px; }
+    /* A name whose longest word has no room beside the square goes under it and has the card's width: it is not cut, in any font. Not the
+       usage card: its column is as wide as its content, which a wrapping row would add up in one line. */
+    .hc:not(:last-child) { display: flex; flex-wrap: wrap; align-content: flex-start; }
+    .hc:not(:last-child) .k { flex: 1 1 0; min-width: min-content; }
+    .hc:not(:last-child) .v { flex: 0 0 100%; }
   }
   /* Up to 760 px the gate card is too narrow for the percentage beside the task: the id keeps its line whole, and the percentage is a thin bar
      under it. While the gate runs, the state word goes too (the square and the bar say it); passed, failed and stopped keep their word, for
@@ -5109,6 +5114,7 @@ document.addEventListener('click', (e) => {
 // tasks may start, and it never says anything of the key but whether there is one.
 let credit = null; // the last GET /api/credit
 let creditTimer = 0;
+let creditMisses = 0; // reads that brought nothing while nothing is known yet: asked again, up to 30 times
 let creditTurn = 0; // counts the reads and the changes: an answer to a read that began before the newest of them is old, and is not shown
 let isCreditShown = false;
 let isCreditAsking = false; // a window of the system is open for something on the panel
@@ -5132,6 +5138,8 @@ const readCredit = async () => {
   clearTimeout(creditTimer);
   const isBusy = credit?.runs.some(isActiveRun) || isCreditShown;
   if (isBusy || credit?.enabled) creditTimer = setTimeout(readCredit, isBusy ? 1500 : credit.isReady ? 5000 : 20000);
+  // With no first answer no later read would be set, and a lost yes would never be said.
+  else if (credit === null && (creditMisses += 1) <= 30) creditTimer = setTimeout(readCredit, 2000);
 };
 // The answer, or an Error with the owner's words. There is no time limit: some answers wait for a window of the system.
 const askCredit = async (name, body) => {

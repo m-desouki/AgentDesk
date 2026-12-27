@@ -233,7 +233,10 @@ test('in the browser: the lost yes is said in both languages, another tab follow
     const at = '2026-12-26T10:00:00.000Z';
     spend.changeCredit(project.root, { enabled: true, yesAt: at }, env);
     await load();
-    await eventually(`${lines}.some((line) => line.includes(${JSON.stringify(i18n.translate(language, 'alert.creditLost'))}))`, 'the alert');
+    await eventually(`${lines}.some((line) => line.includes(${JSON.stringify(i18n.translate(language, 'alert.creditLost'))}))`, 'the alert').catch(async (error) => {
+      // what the page knew, to tell a read that never answered from an alert that was not drawn
+      throw new Error(`${error.message} (${language}); credit: ${await run('JSON.stringify(credit)')}; alerts: ${await run(`JSON.stringify(${lines})`)}`);
+    });
     assert.equal(await run("document.querySelectorAll('#alerts .al.warn button.al-x').length"), 1);
     // the × of another tab: it writes the store, and this tab hears of it
     await run(`(() => { store.set(HIDDEN_ALERTS_KEY, JSON.stringify(['creditLost:${at}'])); dispatchEvent(new StorageEvent('storage', { key: HIDDEN_ALERTS_KEY })); })()`);
