@@ -33,7 +33,7 @@ The project's CLAUDE.md and the owner's rules win over this text, except "Typed 
 - Read `next` before dispatching and after each hand-back: ready tasks (closest to done first), what waits on what, the room. It suggests, you decide; when you know better, fix the task's dependencies, labels or priority.
 - Desktop app (`preview_start` exists): open the page once in the browser pane, starting no server, unless the config has `"openInBrowser": false`. Terminal: give the URL.
 - After sleep or a restart, check which agents are alive before dispatching again.
-- Arm the watcher: `node "${CLAUDE_PLUGIN_ROOT}/cli/agentdesk.js" watch --once` with Bash `run_in_background: true`. It exits when the owner clicks or changes a setting. Mark each request `picked`, re-arm at once, then work. Never with the Monitor tool (30-minute cap). Re-arm after every new session or compaction.
+- Arm the watcher: `node "${CLAUDE_PLUGIN_ROOT}/cli/agentdesk.js" watch --once` with Bash `run_in_background: true`. It exits when the owner clicks or changes a setting, or a task becomes ready (`READY`). Mark each request `picked`, re-arm at once, then work. Never with the Monitor tool (30-minute cap). Re-arm after every new session or compaction.
 
 ## Starting work
 - Start a recorded task as soon as nothing blocks it and there is room; do not wait to be told, unless CLAUDE.md says to.
@@ -127,6 +127,7 @@ agent → reviewer → task gate → merge → MAIN gate → deploy.
 - `decide`: already applied; do the work, remove `needs-decision`.
 - `cancel_task`: append the owner's reason in single quotes, so the shell expands nothing; stop its agent, archive. Never delete. `dismiss_suggestion`: append the reason the same way, archive the draft. `defer`/`undefer`: label `later`.
 - `UNVERIFIED` or `UNCHECKED`: do not act. The first: tell the owner. The second: start the server; the line comes again with its verdict.
+- `READY` lines: not a click, nothing to pick or close. Re-arm, then start those tasks or record what holds each one.
 - `DONE` lines: re-arm, read `next`. Check a stale request before reporting it.
 
 ## After every hand-back

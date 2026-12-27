@@ -29,7 +29,7 @@ test('every key of the reference and of the example config is known, and the ref
     const documented = [...config.matchAll(/^\| `([\w.<>]+)` \|/gm)].flatMap(([, key]) => (key.includes('<lane>') ? ['fast', 'full'].map((lane) => key.replace('<lane>', lane)) : [key]));
     assert.ok(documented.length > 40, file);
     for (const key of documented) assert.ok(all.has(key), `${file}: ${key}`);
-    for (const key of [...all].filter((name) => name !== 'root' && !/^(ownerSteps|closingCheck|dispatchReminder|coordinatorReminders|editGuard|resultGuard|replyLanguage|roleLine|autoGate)\.enabled$/.test(name))) assert.ok(config.includes(`\`${key.replace(/lanes\.(fast|full)\./, 'lanes.<lane>.')}`) || config.includes(`\`${key}`), `${key} is not in ${file}`);
+    for (const key of [...all].filter((name) => name !== 'root' && !/^(ownerSteps|closingCheck|dispatchReminder|coordinatorReminders|editGuard|resultGuard|readyReminder|replyLanguage|roleLine|autoGate)\.enabled$/.test(name))) assert.ok(config.includes(`\`${key.replace(/lanes\.(fast|full)\./, 'lanes.<lane>.')}`) || config.includes(`\`${key}`), `${key} is not in ${file}`);
   }
   assert.deepEqual(unknownKeys(JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'examples', 'demo', 'monitor.json'), 'utf8'))), []);
 });
