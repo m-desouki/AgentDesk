@@ -116,6 +116,31 @@ test('one fails: bisect finds it, main moves to the longest passing prefix, the 
   assert.equal(project.worktrees(), 1);
 });
 
+test('each tip is read once: a branch that moves during the bisect is merged as it was, and a given tip that is not the branch\'s is left out', async () => {
+  const project = setUp({ tasks: ['TASK-1', 'TASK-2', 'TASK-3', 'TASK-4'] });
+  const picked = git(project.root, 'rev-parse', 'task-4');
+  // a commit on task-4 made while the first gate runs: the next rounds must still merge the tip picked at the start
+  const late = git(project.root, 'commit-tree', `${picked}^{tree}`, '-p', picked, '-m', 'late');
+  const gate = gateStub(project, ['TASK-3']);
+  const run = async (args) => { if (gate.calls.length === 0) git(project.root, 'update-ref', 'refs/heads/task-4', late); return gate.run(args); };
+  const result = await mergeBatch({ config: project.config, pairs: project.pairs(), runGate: run });
+  assert.deepEqual([result.merged, result.failed], [['TASK-1', 'TASK-2', 'TASK-4'], ['TASK-3']], result.lines.join('\n'));
+  assert.equal(fs.existsSync(path.join(project.root, 'TASK-4.txt')), true);
+  assert.equal(git(project.root, 'rev-parse', 'task-4'), late, 'the branch did move');
+  assert.equal(spawnSync('git', ['merge-base', '--is-ancestor', late, 'main'], { cwd: project.root }).status, 1, 'the commit made during the run is not merged');
+  assert.equal(spawnSync('git', ['merge-base', '--is-ancestor', picked, 'main'], { cwd: project.root }).status, 0);
+
+  const again = setUp({ tasks: ['TASK-1', 'TASK-2'] });
+  const stale = git(again.root, 'rev-parse', 'main');
+  const given = [{ task: 'TASK-1', branch: 'task-1', tip: git(again.root, 'rev-parse', 'task-1') }, { task: 'TASK-2', branch: 'task-2', tip: stale }];
+  const out = await mergeBatch({ config: again.config, pairs: given, runGate: gateStub(again).run });
+  assert.deepEqual([out.merged, out.left.map(({ task }) => task)], [['TASK-1'], ['TASK-2']]);
+  assert.match(out.left[0].why, /^task-2 moved since it was picked/);
+  const cli = spawnSync(process.execPath, [CLI_FILE, 'merge', 'TASK-1:task-1', `--tip=TASK-9:${stale}`], { cwd: again.root, encoding: 'utf8', env: projectEnv(again), timeout: 30000 });
+  assert.equal(cli.status, 2, 'a tip for a task that is not named');
+  assert.equal(spawnSync(process.execPath, [CLI_FILE, 'merge', 'TASK-1:task-1', '--tip=TASK-1:abc'], { cwd: again.root, encoding: 'utf8', env: projectEnv(again), timeout: 30000 }).status, 2, 'not a full sha');
+});
+
 test('the first task fails: main does not move for it, the rest go again', async () => {
   const project = setUp();
   const gate = gateStub(project, ['TASK-1']);
