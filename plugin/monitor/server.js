@@ -1475,7 +1475,7 @@ const readTasks = async (worktrees) => {
   }
   // a task that is still on the board is not listed here again; the two versions write dates differently, so times are compared, not text
   const archivedTasks = [...away].filter(([id]) => !tasks.has(id)).sort(([, a], [, b]) => stampOf(b) - stampOf(a))
-    .map(([id, row]) => ({ id, title: row.title || '', updated_date: row.updated_date || row.created_date || '', labels: row.labels || [] }));
+    .map(([id, row]) => ({ id, title: row.title || '', status: String(row.status || ''), updated_date: row.updated_date || row.created_date || '', labels: row.labels || [] }));
   return { tasks, archivedTasks, ownStatus: new Map([...own].map(([id, row]) => [id, String(row.status || '')])) };
 };
 // agents.json's rows with each task named as the project stores it; the file itself is not changed.
@@ -1749,7 +1749,7 @@ const collectState = async () => {
   pipeline.rows = creditRows({ rows: pipeline.rows, results: credit.results((id) => tasks.get(id)?.status === 'Done'), tasks, waiting: creditResults }).sort(byUrgency);
   const isFreeAgain = (row) => Boolean(row.credit) && row.state === 'done'; // its result was dropped: the task is on «Remaining» too
   const remaining = remainingTasks({ putAway: archivedTasks, creditResults, ownerCount: waitingOnOwner.count, shownTaskIds: drawnTaskIds(workers, pipeline.rows), saidByTask, lastRunByTask, tasks: [...tasks.values()].map((t) => ({ ...t, deferred: deferredTaskIds.has(t.id), asked: askedOf(t), mergedUnclosed: unclosed.has(String(t.id).toUpperCase()), checkFailed: gateOf(String(t.id).toUpperCase()) === 'failed', ownWorkDone: ownWorkDone(String(t.id).toUpperCase()), ownBranch: refsCache.tips.has(branchOfTask(t)) })), decisions, userActions: userActionList, liveTaskIds, pipelineRows: pipeline.rows.filter((row) => !isFreeAgain(row)), requestsByTarget: newestRequest, staleAfterMs });
-  if (config.readyReminder.enabled) remaining.rows = withReadySince(remaining.rows, readyLedger(STATE_DIR));
+  if (config.readyReminder.enabled) remaining.rows = withReadySince(remaining.rows, readyLedger(STATE_DIR), workSettings().paused);
 
   // A click names its card by id; an answered card leaves the lists at once, so its title goes with the click.
   const answeredActions = new Map(readUserActions().map((a) => [a.id, a]));
@@ -2767,6 +2767,10 @@ const route = (req, res) => {
   if (pathname === '/api/schedule') {
     const fresh = new URLSearchParams(query).get('fresh') === '1';
     return scheduler.current({ fresh }).then((plan) => sendJson(res, 200, plan), (e) => { console.error('schedule failed', e && e.message); sendJson(res, 500, { error: 'schedule unavailable' }); });
+  }
+  // a pass now over what the files say now, asked before a ready task is said (lib/ready-told.js)
+  if (pathname === '/api/schedule/ready-pass') {
+    return rebuildFresh().then(() => scheduler.current({ fresh: true })).then((plan) => sendJson(res, 200, { at: plan.at }), (e) => { console.error('schedule failed', e && e.message); sendJson(res, 500, { error: 'schedule unavailable' }); });
   }
   if (pathname === '/api/schedule/next') {
     return scheduler.next().then((list) => sendJson(res, 200, list), (e) => { console.error('schedule for the coordinator failed', e && e.message); sendJson(res, 500, { error: 'schedule unavailable' }); });

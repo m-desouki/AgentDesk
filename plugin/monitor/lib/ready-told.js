@@ -1,8 +1,11 @@
 // What the record of ready tasks (lib/scheduler/ready-watch.js) says to the coordinator and to the page. A task is told once per
 // readiness, by whoever comes first: the button watcher or the prompt hook (<state>/ready-told.json: { "TASK-9": from }).
-//   told at once       a task that became ready by the end of its last dependency or recorded wait
-//   told after IDLE_MS any other ready task, while an agent place has been free for that long
-// Nothing is told while the owner paused the work, or from a record the server has not written for FRESH_MS.
+//   told after GRACE_MS  a task that became ready by the end of its last dependency or recorded wait
+//   told after IDLE_MS   any other ready task
+// Both times count only while an agent place is free, the load is safe and nobody touched the task. Before anything is said, the server
+// is asked for a pass of its own (askPass), so a pause, a hold or a full house of a moment ago counts. Nothing is told while the owner
+// paused the work, or from a record the server has not written for FRESH_MS.
+const http = require('http');
 const path = require('path');
 const { readStateJsonOr } = require('./state-file');
 const { updateJson } = require('./safe-write');
@@ -11,27 +14,47 @@ const { sameTask } = require('./task-id');
 
 const FILE = 'ready-tasks.json';
 const TOLD_FILE = 'ready-told.json';
+const GRACE_MS = 3 * 60 * 1000;
 const IDLE_MS = 30 * 60 * 1000;
+const PASS_MS = 4000;
 const FRESH_MS = 3 * 60 * 1000;
 const MAX_NAMED = 8;
 const TASK_ID = /^TASK-\d+(?:\.\d+)*$/;
 
 const readyLedger = (stateDir) => readStateJsonOr(path.join(stateDir, FILE), {}) || {};
 
-// Rows of «Remaining» with `readySince`, for a task that became ready by the end of a wait and is ready still.
-const withReadySince = (rows, ledger) => rows.map((row) => {
+// Rows of «Remaining» with `readySince`, for a task that became ready by the end of a wait and is ready still. Only a row that says
+// no more than that it was not started: a begun task, or one that says what happened to it, keeps its words. Nothing while paused.
+const withReadySince = (rows, ledger, paused = false) => rows.map((row) => {
   const entry = (ledger.tasks || {})[row.id];
-  return entry && entry.line && entry.since ? { ...row, readySince: entry.from } : row;
+  const isPlain = row.reason === 'notStarted' && !row.begun && !row.waitingOn;
+  return isPlain && !paused && !ledger.paused && entry && entry.line && entry.since ? { ...row, readySince: entry.from } : row;
 });
 
-// [{ id, ended }]: the ready tasks not told yet, marked told. ended: its dependency or wait just ended (else: idle places).
-const takeReady = (stateDir, now = Date.now()) => {
+// The ready tasks that may be told now, as the record stands: [[id, entry]].
+const dueReady = (stateDir, now = Date.now()) => {
   const ledger = readyLedger(stateDir);
   if (ledger.paused || !(now - Date.parse(ledger.at || '') <= FRESH_MS)) return [];
+  const told = readStateJsonOr(path.join(stateDir, TOLD_FILE), {}) || {};
+  return Object.entries(ledger.tasks || {}).filter(([id, entry]) => TASK_ID.test(id) && entry && entry.since && !entry.quiet && told[id] !== entry.from
+    && now - Date.parse(entry.freeSince || '') >= (entry.line ? GRACE_MS : IDLE_MS));
+};
+
+// The server's pass now, from what the files say now. True only when this state folder's record was written by it: a server that is
+// down, or another project's on the port, leaves it as it was.
+const askPass = (stateDir, port) => new Promise((resolve) => {
+  const startedAt = Date.now();
+  const done = () => resolve(Date.parse(readyLedger(stateDir).at || '') >= startedAt);
+  const request = http.get({ host: '127.0.0.1', port, path: '/api/schedule/ready-pass', timeout: PASS_MS }, (response) => { response.resume(); response.on('end', done); });
+  request.on('timeout', () => request.destroy(new Error('timeout')));
+  request.on('error', () => resolve(false));
+});
+
+// [{ id, ended }]: the ready tasks that are due, marked told. ended: its dependency or wait ended (else: ready a long while).
+const takeReady = (stateDir, now = Date.now()) => {
+  const ledger = readyLedger(stateDir);
   const toldFile = path.join(stateDir, TOLD_FILE);
-  const told = readStateJsonOr(toldFile, {}) || {};
-  const due = Object.entries(ledger.tasks || {}).filter(([id, entry]) => TASK_ID.test(id) && entry && entry.since && told[id] !== entry.from
-    && (entry.line || now - Date.parse(entry.freeSince || '') >= IDLE_MS));
+  const due = dueReady(stateDir, now);
   if (!due.length) return [];
   // the record is up to a minute old: a run that began since then has started the task
   const rows = Object.values(readStateJsonOr(path.join(stateDir, 'agents.json'), {}) || {}).filter((row) => row && typeof row === 'object');
@@ -49,6 +72,9 @@ const takeReady = (stateDir, now = Date.now()) => {
   return given;
 };
 
+// takeReady after a fresh pass of the server; the pass is asked for only when something is due.
+const tellReady = async (stateDir, port) => (dueReady(stateDir).length && await askPass(stateDir, port) ? takeReady(stateDir) : []);
+
 const named = (ids) => `${ids.slice(0, MAX_NAMED).join(', ')}${ids.length > MAX_NAMED ? ` and ${ids.length - MAX_NAMED} more` : ''}`;
 const readyText = (tasks) => {
   const ended = tasks.filter((t) => t.ended).map((t) => t.id);
@@ -60,4 +86,4 @@ const readyText = (tasks) => {
   ].join(' ');
 };
 
-module.exports = { FILE, IDLE_MS, FRESH_MS, readyLedger, withReadySince, takeReady, readyText };
+module.exports = { FILE, GRACE_MS, IDLE_MS, readyLedger, withReadySince, dueReady, takeReady, tellReady, readyText };

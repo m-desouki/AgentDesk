@@ -6,11 +6,12 @@ const fs = require('fs');
 const net = require('net');
 const path = require('path');
 const vm = require('vm');
-const { tmpDir, makeProject, makeStartedProject, runScript, startScript, waitFor, PLUGIN_DIR, projectEnv } = require('./helpers');
+const { tmpDir, makeProject, makeStartedProject, startScript, waitFor, PLUGIN_DIR, projectEnv } = require('./helpers');
 const { createScheduler } = require('../plugin/monitor/lib/scheduler/service');
-const { takeReady, readyText, readyLedger, withReadySince, IDLE_MS } = require('../plugin/monitor/lib/ready-told');
+const { takeReady, readyText, readyLedger, withReadySince, tellReady, IDLE_MS, GRACE_MS } = require('../plugin/monitor/lib/ready-told');
 const { loadConfig } = require('../plugin/monitor/lib/config');
 const i18n = require('../plugin/monitor/i18n');
+const { changeWorkSettings } = require('../plugin/monitor/lib/work-settings');
 
 const MIN = 60000;
 const START = Date.parse('2026-11-20T12:00:00Z');
@@ -29,7 +30,9 @@ const world = ({ stateDir = tmpDir(), readyReminder = true, settings = { paralle
   const done = (n) => { state.tasks = state.tasks.map((t) => (t.id === `TASK-${n}` ? { ...t, status: 'Done', updated_date: at(now) } : t)); };
   const change = (n, extra) => { state.tasks = state.tasks.map((t) => (t.id === `TASK-${n}` ? { ...t, ...extra } : t)); };
   const take = (later = 0) => takeReady(stateDir, now + later);
-  return { stateDir, state, pass, done, change, take, clock: () => now };
+  // passes every minute until the grace of a task that became ready is over
+  const settle = async () => { const lines = []; for (let i = 0; i <= GRACE_MS / MIN; i++) lines.push(...await pass()); return lines; };
+  return { stateDir, state, pass, settle, done, change, take, clock: () => now };
 };
 const ids = (list) => list.map((one) => one.id);
 
@@ -48,10 +51,11 @@ test('the last dependency ends: one line, once, and nothing again after a restar
   assert.deepEqual(await restarted.pass(10), []);
 });
 
-test('what was ready before the first pass is not announced', async () => {
+test('what was ready before the first pass is not announced, and never reminded of', async () => {
   const w = world();
   w.done(1);
   assert.deepEqual(await w.pass(), []);
+  for (let i = 0; i < 20; i++) await w.pass(2);
   assert.deepEqual(w.take(), []);
 });
 
@@ -73,14 +77,84 @@ test('what the coordinator said it waits on ends the same way', async () => {
   assert.deepEqual(await w.pass(), ['TASK-2']);
 });
 
-test('a dependency that cannot be read is not an ended one; an archived one is', async () => {
+test('a dependency that cannot be read, or was cancelled, has not ended; an archived Done one has', async () => {
+  for (const [status, expected] of [['To Do', []], ['In Progress', []], ['Done', ['TASK-2']]]) {
+    const w = world();
+    await w.pass();
+    const [first] = w.state.tasks;
+    w.state.tasks = w.state.tasks.slice(1);
+    assert.deepEqual(await w.pass(), []);
+    w.state.archivedTasks = [{ ...first, status }];
+    assert.deepEqual(await w.pass(), expected, status);
+    await w.settle();
+    assert.equal(w.take().length, expected.length, status);
+  }
+  const later = world();
+  later.done(1);
+  await later.pass();
+  later.state.archivedTasks = [task(7, { status: 'To Do' })];
+  later.state.tasks.push(task(3, { dependencies: ['TASK-7'] }));
+  for (let i = 0; i < 20; i++) await later.pass(2);
+  assert.deepEqual(later.take(), [], 'also one cancelled before its dependent was seen');
+});
+
+test('a recorded wait dropped by a move to another status did not end', async () => {
+  for (const [status, expected] of [['To Do', []], ['Blocked', []], ['In Progress', ['TASK-2']]]) {
+    const w = world();
+    const start = status === 'In Progress' ? 'To Do' : 'In Progress';
+    w.change(2, { dependencies: [], status: start });
+    w.state.taskWaits = { 'TASK-2': { on: 'other', target: null } };
+    await w.pass();
+    w.change(2, { status });
+    w.state.taskWaits = {};
+    assert.deepEqual(await w.pass(), expected, status);
+  }
+});
+
+test('a wait on a cancelled task did not end', async () => {
   const w = world();
+  w.change(2, { dependencies: [] });
+  w.state.taskWaits = { 'TASK-2': { on: 'task', target: 'TASK-1' } };
   await w.pass();
-  const [first] = w.state.tasks;
+  w.state.archivedTasks = [{ ...w.state.tasks[0], status: 'To Do' }];
   w.state.tasks = w.state.tasks.slice(1);
+  w.state.taskWaits = {};
   assert.deepEqual(await w.pass(), []);
-  w.state.archivedTasks = [first];
-  assert.deepEqual(await w.pass(), ['TASK-2']);
+});
+
+test('told only after 3 minutes with a free place, a safe load and the task untouched', async () => {
+  const w = world({ settings: { parallel: true, agents: 1, paused: false } });
+  await w.pass();
+  w.done(1);
+  assert.deepEqual(await w.pass(), ['TASK-2'], 'the feed line is at once');
+  assert.deepEqual(w.take(), [], 'not seconds after the wait ended');
+  w.state.workers = [worker(9)];
+  await w.settle();
+  assert.deepEqual(w.take(), [], 'at the agent limit');
+  w.state.workers = [];
+  w.state.machine = { one: 100, cores: 10, gateIds: [], level: 'danger' };
+  await w.settle();
+  assert.deepEqual(w.take(), [], 'under high load');
+  w.state.machine = { one: 1, cores: 10, gateIds: [] };
+  await w.pass();
+  await w.pass(2);
+  w.change(2, { updated_date: at(w.clock()) });
+  await w.pass();
+  assert.deepEqual(w.take(), [], 'touched: the time starts over');
+  await w.settle();
+  assert.deepEqual(ids(w.take()), ['TASK-2']);
+});
+
+test('the 30-minute reminder skips a task whose last run failed or was stopped', async () => {
+  for (const status of ['failed', 'stopped']) {
+    const w = world();
+    w.done(1);
+    await w.pass();
+    w.state.tasks.push(task(3));
+    w.state.workers = [worker(3, { active: false, status })];
+    for (let i = 0; i < 20; i++) await w.pass(2);
+    assert.deepEqual(w.take(), [], status);
+  }
 });
 
 test('a held task gets no line and no reminder; the line comes when the hold ends', async () => {
@@ -130,7 +204,7 @@ test('the coordinator is told once, and not of a task started since the last pas
   const w = world();
   await w.pass();
   w.done(1);
-  await w.pass();
+  await w.settle();
   assert.deepEqual(w.take(), [{ id: 'TASK-2', ended: true }]);
   assert.deepEqual(w.take(), []);
   await w.pass();
@@ -139,6 +213,7 @@ test('the coordinator is told once, and not of a task started since the last pas
   const started = world();
   await started.pass();
   started.done(1);
+  await started.settle();
   await started.pass();
   fs.writeFileSync(path.join(started.stateDir, 'agents.json'), JSON.stringify({ a: { id: 'a', status: 'working', task: 'TASK-2', startedAt: at(started.clock()) } }));
   assert.deepEqual(started.take(), []);
@@ -148,6 +223,7 @@ test('a hold that comes and goes does not make a second line or reminder', async
   const w = world();
   await w.pass();
   w.done(1);
+  await w.settle();
   await w.pass();
   assert.deepEqual(ids(w.take()), ['TASK-2']);
   w.change(2, { labels: ['hold'] });
@@ -161,35 +237,43 @@ test('a new wait and its end are a new readiness', async () => {
   const w = world();
   await w.pass();
   w.done(1);
+  await w.settle();
   await w.pass();
   assert.deepEqual(ids(w.take()), ['TASK-2']);
   w.state.taskWaits = { 'TASK-2': { on: 'checks', target: null } };
   await w.pass();
   w.state.taskWaits = {};
   assert.deepEqual(await w.pass(), ['TASK-2']);
+  await w.settle();
   assert.deepEqual(ids(w.take()), ['TASK-2']);
 });
 
 test('ready beside a free agent place for 30 minutes: told once, with no feed line', async () => {
   const w = world();
   w.done(1);
+  await w.pass();
+  w.state.tasks.push(task(3));
   assert.deepEqual(await w.pass(), []);
   for (let i = 0; i < 14; i++) await w.pass(2);
   assert.deepEqual(w.take(), []);
   await w.pass(2);
-  assert.deepEqual(w.take(), [{ id: 'TASK-2', ended: false }]);
+  assert.deepEqual(w.take(), [{ id: 'TASK-3', ended: false }]);
   assert.deepEqual(w.take(), []);
 });
 
 test('no free place, or a gap in the passes, starts the 30 minutes over', async () => {
   const full = world({ settings: { parallel: false, agents: 3, paused: false } });
   full.done(1);
+  await full.pass();
+  full.state.tasks.push(task(3));
   full.state.workers = [worker(9)];
   for (let i = 0; i < 20; i++) await full.pass(2);
   assert.deepEqual(full.take(), []);
 
   const away = world();
   away.done(1);
+  await away.pass();
+  away.state.tasks.push(task(3));
   await away.pass();
   await away.pass(60);
   assert.deepEqual(away.take(), []);
@@ -199,13 +283,13 @@ test('paused work, a stale record and the switch off say nothing', async () => {
   const paused = world({ settings: { parallel: true, agents: 3, paused: true } });
   await paused.pass();
   paused.done(1);
-  await paused.pass();
+  await paused.settle();
   assert.deepEqual(paused.take(), []);
 
   const stale = world();
   await stale.pass();
   stale.done(1);
-  await stale.pass();
+  await stale.settle();
   assert.deepEqual(stale.take(10 * MIN), []);
 
   const off = world({ readyReminder: false });
@@ -215,45 +299,21 @@ test('paused work, a stale record and the switch off say nothing', async () => {
   assert.deepEqual(readyLedger(off.stateDir), {});
 });
 
-test('«Remaining» gets the moment it became ready, for a task announced only', async () => {
+test('«Remaining» gets the moment it became ready: only where the row says no more than not started, and not while paused', async () => {
   const w = world();
-  w.state.tasks.push(task(3));
   await w.pass();
   w.done(1);
   await w.pass();
-  const rows = withReadySince([{ id: 'TASK-2' }, { id: 'TASK-3' }], readyLedger(w.stateDir));
-  assert.deepEqual(rows, [{ id: 'TASK-2', readySince: at(w.clock()) }, { id: 'TASK-3' }]);
+  const ledger = readyLedger(w.stateDir);
+  const row = (extra) => ({ id: 'TASK-2', reason: 'notStarted', ...extra });
+  assert.deepEqual(withReadySince([row()], ledger), [row({ readySince: at(w.clock()) })]);
+  for (const other of [row({ begun: true }), row({ reason: 'ran' }), row({ reason: 'idle' }), row({ waitingOn: 'TASK-1' })]) assert.deepEqual(withReadySince([other], ledger), [other]);
+  assert.deepEqual(withReadySince([row()], ledger, true), [row()]);
+  assert.deepEqual(withReadySince([row()], { ...ledger, paused: true }), [row()]);
 });
 
 test('the words name the tasks and why', () => {
   assert.match(readyText([{ id: 'TASK-2', ended: true }, { id: 'TASK-3', ended: false }]), /^TASK-2 is ready: the last dependency or wait ended\. TASK-3 has been ready for over 30 minutes/);
-});
-
-// ---- the two channels ----
-const readyProject = (config) => {
-  const project = makeStartedProject({ config });
-  const now = new Date().toISOString();
-  fs.writeFileSync(path.join(project.stateDir, 'ready-tasks.json'), JSON.stringify({ at: now, paused: false, tasks: { 'TASK-2': { from: now, since: now, line: true } } }));
-  return project;
-};
-const prompt = (project) => {
-  const out = require('child_process').execFileSync(process.execPath, [path.join(PLUGIN_DIR, 'hooks', 'session-guard.js')], { cwd: project.root, env: projectEnv(project, { CLAUDE_PROJECT_DIR: project.root }), input: JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: 's1', cwd: project.root, prompt: 'go on' }), encoding: 'utf8' });
-  return out ? JSON.parse(out).hookSpecificOutput.additionalContext : '';
-};
-
-test('the next prompt says it once; the switch turns it off', () => {
-  const project = readyProject();
-  assert.match(prompt(project), /TASK-2 is ready/);
-  assert.doesNotMatch(prompt(project), /TASK-2/);
-  assert.doesNotMatch(prompt(readyProject({ readyReminder: false })), /TASK-2/);
-});
-
-test('the button watcher prints it and ends, and the prompt does not say it again', async () => {
-  const project = readyProject();
-  const watched = runScript(project, 'watch-buttons.js', ['--once']);
-  assert.equal(watched.status, 0);
-  assert.match(watched.stdout, /^READY TASK-2 is ready/m);
-  assert.doesNotMatch(prompt(project), /TASK-2/);
 });
 
 // ---- the server and the page ----
@@ -288,4 +348,62 @@ test('the page says how long it has been ready and not started, in both language
   assert.equal(say('ar', row(2)), 'جاهزة ولم تبدأ منذ دقيقتين');
   assert.equal(say('ar', row(5)), 'جاهزة ولم تبدأ منذ 5 دقائق');
   assert.equal(say('en', row(5, { waitingOn: 'TASK-1' })), i18n.translate('en', 'pipe.waitingOn', { id: 'TASK-1' }), 'a wait that shows again wins');
+});
+
+// ---- the two channels, against a real server ----
+// A record whose grace is over: the pass the server makes before anything is said keeps it, unless something holds the task by now.
+const toldProject = async (t, { config = {}, labels = '' } = {}) => {
+  const port = await freePort();
+  const file = taskFile(2, 'To Do').replace('labels: []', `labels: [${labels}]`);
+  const project = makeProject({ withGit: true, config: { port, scheduler: { loadStart: 1000 }, ...config }, files: { 'backlog/tasks/task-2 - B.md': file } });
+  fs.mkdirSync(project.stateDir, { recursive: true });
+  fs.writeFileSync(path.join(project.stateDir, 'action-token'), 'x\n', { mode: 0o600 });
+  const server = startScript(project, 'server.js');
+  t.after(async () => { server.child.kill('SIGTERM'); await server.exited; });
+  await waitFor(async () => { try { return (await fetch(`http://127.0.0.1:${port}/api/state`)).ok; } catch { return false; } }, { what: 'the server', timeoutMs: 60000 });
+  const seed = () => {
+    const now = new Date().toISOString();
+    const old = new Date(Date.now() - GRACE_MS - MIN).toISOString();
+    fs.writeFileSync(path.join(project.stateDir, 'ready-tasks.json'), JSON.stringify({ at: now, paused: false, tasks: { 'TASK-2': { from: old, since: old, freeSince: old, mark: '', line: true } } }));
+  };
+  return { project, seed };
+};
+const prompt = async (project) => {
+  const hook = startScript(project, path.join(PLUGIN_DIR, 'hooks', 'session-guard.js'), [], { env: { CLAUDE_PROJECT_DIR: project.root }, input: JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: 's1', cwd: project.root, prompt: 'go on' }) });
+  const { stdout } = await hook.exited;
+  return stdout ? JSON.parse(stdout).hookSpecificOutput.additionalContext : '';
+};
+
+test('the next prompt says it once', async (t) => {
+  const { project, seed } = await toldProject(t);
+  seed();
+  assert.match(await prompt(project), /TASK-2 is ready/);
+  assert.doesNotMatch(await prompt(project), /TASK-2/);
+});
+
+test('a hold or a pause put on since the last pass is seen before anything is said', async (t) => {
+  const held = await toldProject(t, { labels: 'hold' });
+  held.seed();
+  assert.doesNotMatch(await prompt(held.project), /TASK-2/);
+
+  const paused = await toldProject(t);
+  changeWorkSettings(paused.project.root, { paused: true }, projectEnv(paused.project));
+  paused.seed();
+  assert.doesNotMatch(await prompt(paused.project), /TASK-2/);
+});
+
+test('the button watcher prints it and ends, and the prompt does not say it again', async (t) => {
+  const { project, seed } = await toldProject(t);
+  seed();
+  const watched = await startScript(project, 'watch-buttons.js', ['--once']).exited;
+  assert.equal(watched.status, 0);
+  assert.match(watched.stdout, /^READY TASK-2 is ready/m);
+  assert.doesNotMatch(await prompt(project), /TASK-2/);
+});
+
+test('with no server to ask, nothing is said', async () => {
+  const project = makeStartedProject();
+  const old = new Date(Date.now() - GRACE_MS - MIN).toISOString();
+  fs.writeFileSync(path.join(project.stateDir, 'ready-tasks.json'), JSON.stringify({ at: new Date().toISOString(), tasks: { 'TASK-2': { from: old, since: old, freeSince: old, line: true } } }));
+  assert.deepEqual(await tellReady(project.stateDir, loadConfig({ cwd: project.root, env: {} }).port), []);
 });

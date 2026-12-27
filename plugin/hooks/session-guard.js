@@ -101,7 +101,7 @@ const { stashSharers, stashText } = require('../monitor/lib/shared-stash');
 const { noteResumed, noteTurnEnd } = require('../monitor/lib/plan-limit');
 const { noteOwnerMessage } = require('../monitor/lib/finished-since');
 const { settleResults, resultText } = require('../monitor/lib/result-delivery');
-const { takeReady, readyText } = require('../monitor/lib/ready-told');
+const { tellReady, readyText } = require('../monitor/lib/ready-told');
 const { olderPluginNote } = require('../monitor/lib/server-version');
 const { roleText, compactInstructions, editRefusalOf, isCoordinatorSession, HANDBACK_REMINDER } = require('../monitor/lib/coordinator-role');
 const { noteSession, noteOwnWork } = require('../monitor/lib/role-line');
@@ -366,7 +366,7 @@ const onUserPromptSubmit = async (config, event) => {
   // Its own failure must not take the reminders with it.
   try { const changes = await creditChangesNote(config, sessionId, watcher); if (changes) parts.push(changes); } catch (error) { logFailure(config, 'UserPromptSubmit', error); }
   // Its own failure must not take the reminders with it.
-  try { if (config.readyReminder.enabled && !NO_WATCHER_NEEDED.test(command) && isCoordinatorSession(config, event)) { const ready = takeReady(config.stateDir); if (ready.length) parts.push(`AgentDesk: ${readyText(ready)} Said once.`); } } catch (error) { logFailure(config, 'UserPromptSubmit', error); }
+  try { if (config.readyReminder.enabled && !NO_WATCHER_NEEDED.test(command) && isCoordinatorSession(config, event)) { const ready = await tellReady(config.stateDir, config.port); if (ready.length) parts.push(`AgentDesk: ${readyText(ready)} Said once.`); } } catch (error) { logFailure(config, 'UserPromptSubmit', error); }
   if (config.coordinatorReminders.enabled) {
     // Its own failure must not take the reminders below with it.
     try { if (isCoordinatorSession(config, event) && agentResultIn(event.prompt)) parts.push(HANDBACK_REMINDER); } catch (error) { logFailure(config, 'UserPromptSubmit', error); }

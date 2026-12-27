@@ -3,16 +3,21 @@
 // It also keeps since when a ready task has had a free agent place, for the reminder about ready work beside idle places.
 //
 // <state>/ready-tasks.json: { at, paused, tasks: { "TASK-9": entry } }, rewritten at each pass.
-//   { on: [ids] }                          it waits (on: the awaited tasks, [] for a wait on something else), or it is free of them
+//   { on: [ids], waited?, waitOn? }        it waits (on: the awaited tasks, [] for a wait on something else), or it is free of them
 //                                          but held: the line comes when the hold ends
-//   { from, since?, freeSince?, line? }    ready since `from`; since: left out while something holds it for a while, so `from` stays the
-//                                          one readiness and nothing is said twice; line: it became ready by the end of a wait
+//   { from, since?, freeSince?, mark?, line?, quiet? }
+//                                          ready since `from`; since: left out while something holds it for a while, so `from` stays the
+//                                          one readiness and nothing is said twice; line: it became ready by the end of a wait;
+//                                          freeSince: untouched beside a free agent place since then (mark: the task's updated_date);
+//                                          quiet: never told (what was ready at the first pass)
 // Nothing is announced that was not seen waiting, so a first start, or a restart, says nothing about what was ready before.
+// waited: the task's status while a recorded wait held it. A wait that goes with a move to another status than In Progress or Done
+// (lib/task-waits.js drops it) did not end: nothing is said of it.
 const fs = require('fs');
 const path = require('path');
 const { updateJson } = require('../safe-write');
 const { openDepsOf, depsOf } = require('./inputs');
-const { waitContext } = require('../remaining');
+const { waitContext, lastRunsOf } = require('../remaining');
 const { taskRefOf } = require('../waiting-on');
 const { saidWaitOf } = require('../task-stage');
 const { sameTask } = require('../task-id');
@@ -48,7 +53,12 @@ const passOf = (before, { state, list, now, hasPlace, paused, monitorStarts = []
   }
   // every open card holds what it names, also one that was set aside or answered
   const { cardsByTask } = waitContext({ tasks, decisions: state.decisions, userActions: state.userActions, waits: () => true });
-  const archived = new Set((state.archivedTasks || []).map(idOf));
+  // put away: only a Done one has ended; a cancelled one (archived in another status) never does
+  const finished = new Set((state.archivedTasks || []).filter((t) => t.status === 'Done').map(idOf));
+  const cancelled = new Set((state.archivedTasks || []).filter((t) => t.status !== 'Done').map(idOf));
+  const lastRuns = [...lastRunsOf([...runs].flatMap(([task, list]) => list.map((w) => ({ ...w, task, alsoTasks: [] }))))];
+  const hasFailed = (id) => lastRuns.some(([key, status]) => (status === 'failed' || status === 'stopped') && sameTask(key, id));
+  const isFirst = !before.tasks;
   const waits = Object.entries(state.taskWaits || {});
   const ready = new Set(startsOf(list.ready));
   const startable = new Set([...ready, ...startsOf(list.idle)]);
@@ -64,24 +74,36 @@ const passOf = (before, { state, list, now, hasPlace, paused, monitorStarts = []
     const was = (before.tasks || {})[id] || {};
     const own = runs.get(id) || [];
     const said = saidWaitOf(own) || '';
-    // a dependency that was awaited and cannot be read now has not ended: only Done or archived ends it
-    const lost = said === 'none' ? [] : (was.on || []).filter((ref) => !byId.has(ref) && !archived.has(ref) && depsOf(task).includes(ref));
     const awaited = taskRefOf(said);
-    const isAwaitedOpen = awaited && awaited !== id && byId.has(awaited) && byId.get(awaited).status !== 'Done';
     const recorded = waits.find(([key]) => sameTask(key, id));
-    const on = [...new Set([...openDepsOf(task, byId, said), ...lost, ...(isAwaitedOpen ? [awaited] : []), ...(recorded && recorded[1].target ? [recorded[1].target] : [])])];
-    if (on.length || recorded) { record.tasks[id] = { on }; continue; }
+    const target = (recorded && recorded[1].target) || '';
+    // an awaited task that is cancelled, or that cannot be read now, has not ended
+    const lost = (said === 'none' ? [] : [...depsOf(task), awaited, was.waitOn])
+      .filter((ref) => ref && ref !== id && !byId.has(ref) && !finished.has(ref) && (cancelled.has(ref) || (was.on || []).includes(ref)));
+    const isAwaitedOpen = awaited && awaited !== id && byId.has(awaited) && byId.get(awaited).status !== 'Done';
+    const on = [...new Set([...openDepsOf(task, byId, said), ...lost, ...(isAwaitedOpen ? [awaited] : []), ...(target && byId.get(target)?.status !== 'Done' && !finished.has(target) ? [target] : [])])];
+    if (on.length || recorded) { record.tasks[id] = { on, ...(recorded ? { waited: task.status, ...(target ? { waitOn: target } : {}) } : {}) }; continue; }
+    const isFree = startable.has(id) && !isHeld(task, cardsByTask);
+    // what is ready at the first pass was not seen waiting: it counts as told
+    if (isFirst) { record.tasks[id] = { from: at, quiet: true, ...(isFree ? { since: at } : {}) }; continue; }
     // somebody is on it, or was since it became ready: it was started
     if (pastStart.has(id) || own.some((w) => w.active || (was.from && Date.parse(w.startedAt) > Date.parse(was.from)))) continue;
-    const isFree = startable.has(id) && !isHeld(task, cardsByTask);
+    const isMoved = was.waited !== undefined && task.status !== was.waited && !['In Progress', 'Done'].includes(task.status);
     let entry = null;
-    if (was.on) {
-      entry = isFree ? { from: at, since: at, line: true } : { on: was.on };
+    if (was.on && isMoved) entry = { from: at, quiet: true, ...(isFree ? { since: at } : {}) };
+    else if (was.on) {
+      entry = isFree ? { from: at, since: at, line: true } : { on: was.on, ...(was.waited !== undefined ? { waited: was.waited } : {}) };
       if (isFree) announced.push(id);
-    } else if (was.from) entry = { from: was.from, ...(was.line ? { line: true } : {}), ...(isFree ? { since: was.since || at } : {}) };
+    } else if (was.from) entry = { from: was.from, ...(was.line ? { line: true } : {}), ...(was.quiet ? { quiet: true } : {}), ...(isFree ? { since: was.since || at } : {}) };
     else if (isFree && ready.has(id)) entry = { from: at, since: at };
     if (!entry) continue;
-    if (isFree && ready.has(id) && hasPlace) entry.freeSince = (!isStale && was.freeSince) || at;
+    // how long it has been left alone beside a free place; a task whose last run failed or was stopped is not asked for again
+    const isListed = entry.line ? startable.has(id) : ready.has(id) && !hasFailed(id);
+    if (entry.from && !entry.quiet && isFree && isListed && hasPlace) {
+      const mark = String(task.updated_date || '');
+      const isUntouched = !isStale && was.freeSince && was.mark === mark;
+      Object.assign(entry, { freeSince: isUntouched ? was.freeSince : at, mark });
+    }
     record.tasks[id] = entry;
   }
   return { record, announced };
