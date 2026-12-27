@@ -194,7 +194,12 @@ const withBacklog = (language) => {
   const project = makeProject({ config: { language }, files: BACKLOG });
   fs.mkdirSync(project.stateDir, { recursive: true });
   const config = configOf(project);
-  const run = (asks, result) => createJanitorRuns({ config, stateDir: project.stateDir, script: asking(asks, result), cardScript: path.join(MONITOR_DIR, 'card.js') }).trigger('timer');
+  // each run is `minutes` after the one before it
+  let clock = Date.parse('2026-12-01T00:00:00.000Z');
+  const run = (asks, result, minutes = 10) => {
+    clock += minutes * 60 * 1000;
+    return createJanitorRuns({ config, stateDir: project.stateDir, script: asking(asks, result), cardScript: path.join(MONITOR_DIR, 'card.js'), now: () => clock }).trigger('timer');
+  };
   const ledger = () => readJson(path.join(project.stateDir, 'janitor-cards.json'));
   const decisions = () => { try { return fs.readdirSync(path.join(project.root, 'backlog', 'decisions')); } catch { return []; } };
   const statusOf = (id) => decisionFacts(config.backlogDir, id).status;
@@ -202,7 +207,7 @@ const withBacklog = (language) => {
 };
 const service = (id, why) => ({ key: `service:next-dev:${id}`, kind: 'service', name: 'next-dev', id: String(id), why });
 
-test('a service ASK is carded on the second good run in a row, a worktree at once; a card is superseded when its ASK goes', needsBacklogCli(), async (t) => {
+test('a service ASK is carded once good runs 10 minutes apart ask about it, a worktree at once; a card is superseded when its ASK goes', needsBacklogCli(), async (t) => {
   quiet(t);
   const { run, ledger, decisions, statusOf } = withBacklog('en');
   const passing = [
@@ -218,7 +223,10 @@ test('a service ASK is carded on the second good run in a row, a worktree at onc
   await run([]);
   await run([passing[0]]);
   assert.deepEqual(decisions(), [], 'gone in between: counted from the start again');
-  await run([passing[0], ask]);
+  await run([passing[0]], 'ok', 0);
+  await run([passing[0]], 'ok', 9);
+  assert.deepEqual(decisions(), [], 'good runs less than 10 minutes apart');
+  await run([passing[0], ask], 'ok', 1);
   assert.equal(decisions().length, 2);
   const ids = [passing[0].key, ask.key].map((key) => ledger().cards[key].card);
   await run([], 'failed');
