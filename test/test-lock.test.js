@@ -283,3 +283,40 @@ setTimeout(() => console.log('test lock: taken after 200s of waiting, the tests 
   const check = readJson(path.join(project.root, '.monitor', 'state', 'checks.json')).MAIN;
   assert.equal(check.waitedSeconds, 500, 'both waits');
 });
+
+// ---- the light lock for runs of named files (TASK-498) ----
+const { takeLightLock, waitWhileBusy } = require('../scripts/test-lock');
+
+test('light lock: two runs of named files at once; a third waits for a place and starts when one ends', () => {
+  const dir = lockDirOf();
+  const said = [];
+  const first = takeLightLock({ dir, say: (line) => said.push(line) });
+  const second = takeLightLock({ dir, say: (line) => said.push(line) });
+  assert.deepEqual(said, [], 'two places: nobody waits');
+  let polls = 0;
+  const third = takeLightLock({ dir, say: (line) => said.push(line), sleep: () => { polls += 1; if (polls === 2) first(); } });
+  assert.equal(polls, 2);
+  assert.match(said[0], /^test lock: waiting for a place: 2 other test runs of this project are running$/);
+  assert.match(said.at(-1), /^test lock: taken after \d+s of waiting, the tests start$/);
+  second(); third();
+  assert.deepEqual(fs.readdirSync(dir).filter((f) => f.endsWith('.lock')), [], 'every place given back');
+});
+
+test('light lock: no run starts while the load is in danger, whatever the places; the wait says why, in a line the gate counts as waiting', () => {
+  const dir = lockDirOf();
+  const said = [];
+  const reasons = ['the load to fall (35.0, above 30, 3 x the cores)', 'the load to fall (35.0, above 30, 3 x the cores)', ''];
+  const release = takeLightLock({ dir, busy: () => reasons.shift(), say: (line) => said.push(line), sleep: () => {} });
+  assert.equal(said.filter((line) => /waiting for the load to fall/.test(line)).length, 1, 'one line for one reason');
+  assert.match(said[0], /^test lock: waiting /, 'the beginning verify.js reads as a wait that does not count');
+  release();
+});
+
+test('waitWhileBusy: a full run waits while the load guard holds the project, and says it again after a while', () => {
+  const said = [];
+  let n = 0;
+  const waited = waitWhileBusy({ busy: () => (n++ < 3 ? 'the load to leave the danger level' : ''), say: (line) => said.push(line), sleep: () => {}, sayEveryMs: 0 });
+  assert.ok(waited >= 0);
+  assert.deepEqual(said.slice(0, 3), Array(3).fill('test lock: waiting for the load to leave the danger level'));
+  assert.match(said.at(-1), /^test lock: taken after/);
+});

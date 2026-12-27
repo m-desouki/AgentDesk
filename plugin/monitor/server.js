@@ -21,6 +21,7 @@ const { pidSpace } = require('./lib/file-lock');
 const { movesTask, stageRuns, stageFromRuns, saidWaitOf } = require('./lib/task-stage');
 const { worksOn, tasksOf, alsoTasksOf, namesTask, liveView } = require('./lib/agent-tasks');
 const { addRequest, closeRequest, endWrite, archiveClosedRequests } = require('./lib/requests');
+const { finishedClicks } = require('./lib/finished-clicks');
 const { isStaleRequest } = require('./lib/open-requests');
 const { settledByOwner, suggestionSettled, askedByDecision, isWithCoordinator, ownerWaiting } = require('./lib/owner-wait');
 const { spentCheck, deferredIds, closeHandledSteps } = require('./lib/card-visibility');
@@ -43,6 +44,7 @@ const CONFIG_FILE = locateConfigFile().file; // located before the session's id 
 delete process.env.CLAUDE_CODE_SESSION_ID; // `serve` run in a session: what this server starts belongs to its own project, wherever that session is bound later
 const { createNetProbe, fakeSnapshot } = require('./lib/net-ping');
 const i18n = require('./lib/i18n-safe');
+const loadLevel = require('./lib/load-level');
 const gateLive = require('./lib/gate-live');
 const gateResult = require('./lib/gate-result');
 const { liveGateHoldersAsync } = require('./lib/gate-lock');
@@ -244,11 +246,40 @@ const readRunningGateIds = async () => {
   if (REPLAY && Array.isArray(REPLAY.gates)) REPLAY.gates.forEach((g) => gates.add(String(g)));
   return [...gates];
 };
+// The load level (lib/load-level.js) and the automatic intervention in danger (lib/load-guard.js) ride on this 5-second reading:
+// machine.level, machine.limits and machine.guard are the one definition the page, next.room and the gate read.
+let loadGuard = null;
+const loadGuardOf = () => {
+  if (loadGuard !== null) return loadGuard;
+  const enabled = !process.env.MONITOR_STATE_DIR && !process.env.MONITOR_REPLAY && !reader.isReader && process.env.AGENTDESK_LOAD_GUARD !== 'off';
+  if (!enabled) return (loadGuard = false);
+  const { createGuard, systemDeps } = require('./lib/load-guard');
+  const feed = (kind, text) => {
+    try { require('./lib/safe-write').appendFeedLine(path.join(STATE_DIR, 'feed.jsonl'), { id: crypto.randomBytes(6).toString('hex'), at: new Date().toISOString(), kind, ref: '', text }); }
+    catch (e) { console.error('load guard: feed line not written', e && e.message); }
+  };
+  loadGuard = createGuard({ stateDir: STATE_DIR, deps: systemDeps({ stateDir: STATE_DIR, root: config.root, language: config.language, translate: i18n.translate, feed }) });
+  process.on('exit', () => { try { loadGuard.release(); } catch { /* best effort: the next server resumes them */ } });
+  // a gate killed while its load card was open leaves the card: closed as superseded once its process is gone (lib/load-card.js)
+  const { startOf } = require('./lib/platform');
+  const sameProcess = (pid, start) => { try { process.kill(pid, 0); } catch (e) { if (e.code !== 'EPERM') return false; } return Boolean(start) && startOf(pid) === start; };
+  setInterval(() => {
+    try { require('./lib/load-card').sweepOrphans({ stateDir: STATE_DIR, alive: sameProcess, supersede: (card) => { runBacklog(['decision', 'edit', card, '-s', 'superseded']); }, proven: (card, task, start) => require('./lib/load-card').isLoadCard({ backlogDir: BACKLOG_DIR, stateDir: STATE_DIR, card, task, gateStart: start, translate: i18n.translate, language: config.language }), feed, translate: i18n.translate, language: config.language }); }
+    catch (e) { console.error('load cards: sweep failed', e && e.message); }
+  }, 60 * 1000).unref();
+  return loadGuard;
+};
 const readMachineLoad = async () => {
   const [one, five, fifteen] = os.loadavg();
-  const base = { platform: process.platform, one: Math.round(one * 10) / 10, five: Math.round(five * 10) / 10, fifteen: Math.round(fifteen * 10) / 10, cores: os.cpus().length };
+  const cores = loadLevel.coreCount();
+  const base = { platform: process.platform, one: Math.round(one * 10) / 10, five: Math.round(five * 10) / 10, fifteen: Math.round(fifteen * 10) / 10, cores };
   const [gateIds, heavyLocalWork] = await Promise.all([readRunningGateIds(), readHeavyLocalWork()]);
-  return { ...base, gates: gateIds.length, gateIds, heavyLocalWork };
+  const loadStart = config.scheduler?.loadStart || null;
+  let view = null;
+  const guard = loadGuardOf();
+  if (guard) { try { view = guard.tick({ one, cores, loadStart }); } catch (e) { console.error('load guard failed', e && e.message); } }
+  if (!view) { const limits = loadLevel.limitsOf({ cores, loadStart }); view = { level: loadLevel.levelOf(one, limits), limits, guard: { active: false, step: 0, since: '' } }; }
+  return { ...base, level: view.level, limits: { high: view.limits.high, danger: view.limits.danger }, guard: view.guard, gates: gateIds.length, gateIds, heavyLocalWork };
 };
 
 const readUserActions = () => Object.values(readJson(USER_ACTIONS_FILE))
@@ -668,6 +699,19 @@ const writeAnswer = async (request) => {
   return ok || (isRefused(why) && (await runBacklog(plainAnswerArgs(BACKLOG_DIR, request.target, status))).ok);
 };
 const settleWrite = async (request) => (request.type === 'decide' ? writeAnswer(request) : (await runBacklog(['task', 'edit', request.target, '--add-label', NEEDS_DECISION])).ok);
+// A picked click on a decision whose resulting tasks are all Done is closed here (lib/finished-clicks.js): its card says which.
+const closeFinishedClicks = (tasks) => {
+  if (!SETTLE_ENABLED) return;
+  try {
+    const statuses = new Map([...tasks.values()].map((t) => [String(t.id).toUpperCase(), t.status]));
+    for (const { request, taskIds } of finishedClicks({ backlogDir: BACKLOG_DIR, clicks: [...latestClicks('decide').values()], statuses })) {
+      const message = i18n.translate(config.language, 'server.request.tasksDone', { ids: taskIds.join(', ') });
+      // one by one: a click the coordinator closed meanwhile (rejected) is refused, and the others still close
+      try { closeRequest(REQUESTS_FILE, { id: request.id, status: 'done', message, by: 'monitor' }); }
+      catch (e) { console.error('could not close a finished click', request.target, e && e.message); }
+    }
+  } catch (e) { console.error('could not close a finished click', e && e.message); }
+};
 // «Later» on an idea, and back, is nothing but the label on its draft. True only when the file then says so: the draft may have
 // been archived meanwhile, and a Backlog.md without this command may end without an error and without a write.
 const applyIdeaLater = async (target, later) => {
@@ -1623,6 +1667,7 @@ const collectState = async () => {
   const archivedWorkers = all.filter(isArchived).sort(byRecent);
 
   const deferredDecisionIds = deferredDecisions();
+  closeFinishedClicks(tasks);
   // A decision the owner answered from the page is closed even while its file still says otherwise (the write is retried).
   const decideClicks = latestClicks('decide');
   const isSpentClick = spentClickCheck();
