@@ -153,6 +153,8 @@ const REFUSAL_GRACE_MS = 30 * 1000;
 // Something is wrong that the other runs share: they end too.
 const REFUSED = ['bad-key', 'org-key'];
 const ENDS_ALL = [...REFUSED, 'wrong-payer', 'tampered'];
+// A run ended with the very thing that ended another one. Either refusal of the key is the same end.
+const isSameEnd = (endedBy, outcome) => outcome === endedBy || (REFUSED.includes(endedBy) && REFUSED.includes(outcome));
 // Stops of ours that the owner did not ask for: the run ends with them as its outcome, not with 'owner'.
 const OWN_STOPS = ['debugger', 'key-changed'];
 // What the task ends with also when it was the review that ended so.
@@ -250,7 +252,7 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
     const last = all.at(-1);
     if (!writes.length || !writes[0].kind) return {}; // a record from before there were reviews
     const why = last.kind !== 'review' ? 'unknown' : last.outcome === 'not-started' ? 'error' : 'run';
-    return { ...(writes.at(-1).outcome === 'done' && last.outcome !== 'tampered' && { notReviewed: why }), ...(all.some(isSaid) && { isFixUnreviewed: true }) };
+    return { ...(writes.at(-1).outcome === 'done' && (last.outcome !== 'tampered' || all[0].endedBy === 'tampered') && { notReviewed: why }), ...(all.some(isSaid) && { isFixUnreviewed: true }) };
   };
   // Which model did the work, when it was not the one that was asked for.
   const otherModel = (answeredBy, model) => nameOf((answeredBy || []).find((id) => !isFromAsked(id, model)) || '');
@@ -307,7 +309,8 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
       const ended = spend.readCredit(root, env).runs.filter((run) => run.spentUsd !== null && run.base && run.files !== 0 && !(runs.has(run.id) && isActive(runs.get(run.id))) && WORKTREE.test(`credit-${run.task}-${run.id}`)).slice(-SHOWN_RUNS);
       // where git was never asked what a run changed, a .gitattributes of its own may be there, and git is not asked now either
       const { runs: record } = spend.readCredit(root, env);
-      const isUnknown = ({ id }) => record.some((run) => (run.id === id || run.of === id) && (run.outcome === 'tampered' || (run.kind !== 'review' && run.outcome !== 'not-started' && run.files === undefined)));
+      // endedBy 'tampered': another run changed its git link, and this one was ended for it. Its own folder was looked at and is whole
+      const isUnknown = ({ id, endedBy }) => record.some((run) => (run.id === id || run.of === id) && ((run.outcome === 'tampered' && endedBy !== 'tampered') || (run.kind !== 'review' && run.outcome !== 'not-started' && run.files === undefined)));
       const found = await fates.look(ended.map((run) => ({ id: run.id, branch: branchOf(run), worktree: worktreeOf(run), base: run.base, tip: run.tip || '', fate: run.fate, files: runs.get(run.id)?.paths || null, isTampered: isUnknown(run) })));
       if (isClosed) return;
       merged = new Set([...found].filter(([, { isMerged }]) => isMerged).map(([id]) => id));
@@ -429,8 +432,8 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
     for (const run of active()) {
       if (run === from || run.isStopped) continue;
       run.endedBy = why;
+      run.ownStop = why;
       if (REFUSED.includes(why)) {
-        run.ownStop = why;
         const working = run.process;
         if (working?.isSent && !run.stepAnswers) {
           run.isStopped = true;
@@ -578,7 +581,7 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
   const say = (line) => { try { post(line); } catch (e) { console.error('credit: the update could not be posted', e.code || 'error'); } };
   const tell = (shown) => {
     const vars = { task: shown.task, usd: dollars(shown.spentUsd) };
-    const why = shown.endedBy && shown.outcome === 'owner' ? i18n.translate(language, 'credit.stops')[shown.endedBy] : i18n.translate(language, 'credit.outcomes')[shown.outcome] || shown.outcome;
+    const why = shown.endedBy ? i18n.translate(language, 'credit.stops')[shown.endedBy] : i18n.translate(language, 'credit.outcomes')[shown.outcome] || shown.outcome;
     const text = shown.outcome === 'done' && shown.changed.length ? i18n.translate(language, 'credit.feed.done', { ...vars, n: shown.changed.length, branch: shown.branch })
       : shown.outcome === 'done' ? i18n.translate(language, 'credit.feed.unchanged', vars)
         : i18n.translate(language, 'credit.feed.ended', { ...vars, why: shown.status ? `${why} (${shown.status})` : why });
@@ -599,7 +602,8 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
     run.process = null;
     clearTimeout(run.grace);
     run.grace = null;
-    const isBeside = REFUSED.includes(run.endedBy) && REFUSED.includes(outcome); // another end of its own is judged like any
+    if (ended === 'tampered') delete run.endedBy; // it changed its git link itself: that is its own end
+    const isBeside = isSameEnd(run.endedBy, outcome); // another end of its own is judged like any
     for (const name of ['status', 'reason']) delete shown[name];
     if (outcome !== 'done') Object.assign(shown, status && { status }, reason && { reason });
     // The service cut it off: the same run comes again, unless what it changed could not be committed and so nothing can go on from it.
@@ -609,13 +613,13 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
     const mayRedo = outcome === 'too-long' && !run.wasTooLong && !run.isStopped && (isReview || !changed.length || Boolean(tip));
     if (outcome === 'too-long') run.wasTooLong = true;
     if ((isCutOff || mayRedo) && tip) run.hasPart = true;
-    if (WAITS.includes(outcome)) holdStarts(run, outcome); else if (hold?.probe === shown.id) hold = FROM_OUTSIDE.includes(outcome) ? { ...hold, probe: '' } : null;
+    if (WAITS.includes(outcome)) holdStarts(run, outcome); else if (hold?.probe === shown.id) hold = FROM_OUTSIDE.includes(outcome) || ended === 'owner' ? { ...hold, probe: '' } : null;
     run.isFreed = mayWait && step.kind === 'build' && !run.tree?.tip;
     Object.assign(shown, { spentUsd: shown.spentUsd + spentUsd, basis: shown.basis === 'reported' || !shown.basis ? basis : shown.basis });
     if (judged && judged.why !== 'run') {
       Object.assign(shown, { ...judged, reviewedBy: step.model, round: step.round });
       for (const name of ['notReviewed', 'isFixUnreviewed']) delete shown[name];
-    } else if (judged) Object.assign(shown, { ...(outcome !== 'tampered' && { notReviewed: 'run' }), ...(ENDS_REVIEW.includes(outcome) && { outcome }) }); // it was cut short and said nothing
+    } else if (judged) Object.assign(shown, { ...((outcome !== 'tampered' || isBeside) && { notReviewed: 'run' }), ...(ENDS_REVIEW.includes(outcome) && { outcome }) }); // it was cut short and said nothing
     else {
       const other = otherModel(answeredBy, step.model);
       run.paths = paths && [...new Set([...(run.paths || []), ...paths])];
@@ -664,7 +668,7 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
     run.process = null;
     for (const name of ['step', 'stepModel', 'waits']) delete shown[name];
     Object.assign(shown, { phase: 'ended', endedAt: new Date(now()).toISOString() });
-    if (run.endedBy && (shown.outcome === 'owner' || REFUSED.includes(shown.outcome))) {
+    if (run.endedBy && isSameEnd(run.endedBy, shown.outcome)) {
       shown.endedBy = run.endedBy;
       try { spend.note(root, shown.id, { endedBy: run.endedBy }, env); } catch (e) { console.error('credit: why a run was stopped could not be noted', e.code || 'error'); }
     }

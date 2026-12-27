@@ -4,6 +4,7 @@ All notable changes. Versions follow [semantic versioning](https://semver.org): 
 
 ## Unreleased
 
+- **A task on Console credit that another one's end stopped is recorded with that reason.** When one run did not use your key, or changed the git link of its folder, the runs beside it were recorded as stopped by you. They now end as `wrong-payer` or `tampered`, say what stopped the work, and count as no failed run; a folder that was not changed that way is still checked for merged work.
 - **More «لا» options are read right.** «لا ضرر», «لا مشاكل» and «لا مانِع» or «لا بَأس» with tashkeel on the second word are a yes, and «لا مانع لدي لكن لا» is a no.
 - **A build no longer starts before the tasks recorded before it are Done.** When a task has `dependencies:` in the backlog that are not Done, the launch hook refuses the start of its build and names them, in the project language, whether an agent works on them or not. A task with none starts as usual. A review, research or plan run is never held, and neither is a fix, merge or gate once a build of the task is on record. A dependency that is archived or has no task file does not hold the start; the launch gets a line naming it.
 - **Zero-padded task ids work.** With Backlog's `zero_padded_ids`, `TASK-3` and `TASK-003` are now the same task for `agentdesk wait`, `agentdesk agent` and the start refusals, which record and print the id as the project stores it. A recorded wait also no longer ends when the task is set In Progress while a review, research or plan run is on it.
