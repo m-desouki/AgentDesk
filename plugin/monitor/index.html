@@ -4574,7 +4574,9 @@ const remReason = (row) => {
   if (row.group === 'owner') return [cards || remCards(row.cards), waits].filter(Boolean).join(' · ');
   // begun with no other reason: nobody is on it; deferred by the owner's click: said as theirs
   const key = row.begun && ['notStarted', 'ran'].includes(row.reason) ? 'unattended' : row.byClick ? 'putOff' : row.reason;
-  const own = waits || (row.reason === 'cycle' ? (row.cycleWith ? tx('remaining.cycle', { id: row.cycleWith }) : '') : tx('remaining.reason')[key] || '');
+  // ready since its last dependency or wait ended, and nobody started it
+  const ready = row.readySince && !waits && txn('remaining.ready', Math.max(1, Math.floor((Date.now() - Date.parse(row.readySince)) / 60000)));
+  const own = ready || waits || (row.reason === 'cycle' ? (row.cycleWith ? tx('remaining.cycle', { id: row.cycleWith }) : '') : tx('remaining.reason')[key] || '');
   return [own, row.checkFailed ? tx('remaining.reason').checkFailed : ''].filter(Boolean).join(' · ');
 };
 const remRow = (row) => {
