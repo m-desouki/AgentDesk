@@ -5197,6 +5197,7 @@ const CREDIT_LINES = {
 };
 const endWhy = (run) => `${tx('credit.stops')[run.endedBy] || tx('credit.outcomes')[run.outcome] || run.outcome}${run.status ? ` (${run.status})` : ''}`;
 const runWords = (run) => {
+  if (run.waits?.kind === 'credit') return ['', tx('credit.runWaits', { why: tx('credit.holdsCredit', { need: dollars(run.waits.needUsd), left: dollars(run.waits.leftUsd) }) }), tx('credit.runWaitsSub', { usd: dollars(run.spentUsd) })];
   if (run.waits) return ['', tx('credit.runWaits', { why: tx('credit.holds')[run.waits.kind] || tx('credit.outcomes')[run.waits.kind] }), `${run.waits.until ? `${tryWords(run.waits.until)} ` : ''}${tx('credit.runWaitsSub', { usd: dollars(run.spentUsd) })}`];
   if (run.phase === 'working') return ['', tx('credit.runWorking'), tx('credit.runWorkingSub', { n: run.answers, usd: dollars(run.reserveUsd) })];
   const cost = run.basis === 'reported' ? tx('credit.runCost', { usd: dollars(run.spentUsd) }) : tx('credit.runCostMost', { usd: dollars(run.spentUsd) });
@@ -5270,7 +5271,7 @@ const renderLimit = (hasKey) => {
 const renderDrawerCredit = () => { const mine = drawerId && !drawerHistoric && credit ? credit.runs.filter((run) => run.task === drawerId) : []; setHtml('drawer-credit', shownRuns(mine).map(runHtml).join('')); };
 const tryWords = (until) => (Date.parse(until) > Date.now() ? tx('credit.tryAt', { time: clock24(until) }) : tx('credit.tryNow'));
 const serviceWords = () => `${tx('credit.waits')[credit.service.kind]} ${tryWords(credit.service.until)}`;
-const WAIT_WORDS = { network: serviceWords, overloaded: serviceWords, review: () => `${txn('credit.held', credit.results)}. ${tx('credit.heldMore')}`, tooDear: () => txn('credit.tooDear', credit.tooDear) };
+const WAIT_WORDS = { network: serviceWords, overloaded: serviceWords, review: () => `${txn('credit.held', credit.results)}. ${tx('credit.heldMore')}`, tooDear: () => [txn('credit.tooDear', credit.tooDear), Number.isFinite(credit.tooDearUsd) && tx('credit.tooDearSums', { need: dollars(credit.tooDearUsd), left: dollars(credit.leftUsd) })].filter(Boolean).join(' ') };
 const waitWords = () => {
   const wait = creditWait(credit);
   if (!wait || (credit.runs.some(isActiveRun) && !['typed', 'tooDear', 'network', 'overloaded'].includes(wait))) return ''; // work goes on: only what waits for the owner or for the service is said
