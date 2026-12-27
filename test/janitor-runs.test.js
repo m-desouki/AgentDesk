@@ -20,7 +20,8 @@ const lines = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').spl
 const runLines = (stateDir) => lines(path.join(stateDir, 'janitor.jsonl')).map((line) => JSON.parse(line)).filter((row) => row.run);
 const configOf = (project) => loadConfig({ cwd: project.root, env: {} });
 const script = (name, text) => { const file = path.join(tmpDir('agentdesk-runs-'), name); fs.writeFileSync(file, text); return file; };
-const report = (value) => `process.stdout.write('janitor-report ' + ${JSON.stringify(JSON.stringify(value))} + '\\n');`;
+// The line travels as base64: no value is spliced into the script's source as text.
+const report = (value) => `process.stdout.write(Buffer.from('${Buffer.from(`janitor-report ${JSON.stringify(value)}\n`).toString('base64')}', 'base64'));`;
 const quiet = (t) => t.mock.method(console, 'error', () => {});
 
 // A project with a dangling symlink in its worktrees folder: the one leftover a round always removes, whatever its age.
