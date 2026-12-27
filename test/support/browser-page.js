@@ -24,6 +24,8 @@ const CUT_OFF_CREDIT_READS = "{ creditTurn += 1; clearTimeout(creditTimer); cons
 // A wait for the page ends the moment what it waits for is there. The most it takes is longer than the server's safety rebuild (30 s,
 // server.js): what a lost file event or a busy machine leaves to that rebuild is still seen.
 const WAIT_MS = 45000;
+// The limit of a whole test, which waits for the page several times: room for some slow waits, so that the one that fails is the one named.
+const TEST_MS = 5 * WAIT_MS;
 
 // The built page in Chrome, against a server of its own. config, files: of the project. moreEnv(dir), preload: for the server.
 const openPage = async (t, config = {}, { files, moreEnv = () => ({}), preload = [] } = {}) => {
@@ -60,4 +62,4 @@ const openPage = async (t, config = {}, { files, moreEnv = () => ({}), preload =
   return { project, env, base, session, run, size, permission, key, load, eventually: (expression, what) => waitFor(() => run(expression), { what, timeoutMs: WAIT_MS, retryThrows: true }) };
 };
 
-module.exports = { SKIP, WAIT_MS, openPage, CUT_OFF_CREDIT_READS };
+module.exports = { SKIP, WAIT_MS, TEST_MS, openPage, CUT_OFF_CREDIT_READS };
