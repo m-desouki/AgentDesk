@@ -98,6 +98,7 @@
   "monitor/lib/redact.js",
   "monitor/lib/remaining.js",
   "monitor/lib/requests.js",
+  "monitor/lib/result-delivery.js",
   "monitor/lib/retention.js",
   "monitor/lib/revert-lookup.js",
   "monitor/lib/role-line.js",
