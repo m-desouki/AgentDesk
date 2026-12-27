@@ -54,6 +54,13 @@
 //                     - the coordinator's last message is not in the monitor's "language": fewer than a fifth (and fewer than 10) of its prose letters, with code, ids,
 //                       paths, quotes and core terms taken out, and at least 30 of them (lib/reply-language.js). Asks for the same answer
 //                       again in that language. Off with "replyLanguage": false; the same switch drops the language line under the role lines.
+//                     - in the coordinator session, work is ready (a reviewed branch for the gate, or a task to start with a free agent place)
+//                       and nothing of this project runs and no wait can still end: names the items, background waits that can never
+//                       end (a pgrep -f loop that matches itself or another waiter) and recorded waits in a cycle, and the one next step
+//                       (lib/idle-stop.js; the facts from the server's /api/schedule/stop-facts, the list «Ready now»). Never when paused,
+//                       load high, no agent place, the plan's limit reached, the message leaves something with the owner or a card was
+//                       made in this turn, a wake-up of the session's own (session_crons), or a fact cannot be read. The same situation at most twice a session. Off with
+//                       "coordinatorReminders": false (TASK-549).
 //                     Never when stop_hook_active is set (the turn already continues because of a Stop hook).
 //   PostToolUse(Bash, Monitor) a background shell (or a Monitor command, 0.2.2) running a long job (deploy, verify.js MAIN, bulk-approve, systemd-run) becomes a
 //                     row on the monitor (lib/background-jobs.js); UserPromptSubmit closes it with the result, Stop when it no longer runs.
@@ -76,6 +83,7 @@
 // exit code is always 0.
 const crypto = require('crypto');
 const fs = require('fs');
+const http = require('http');
 const path = require('path');
 const { appendStateText, isRefused, onRefused, readStateJsonOr, readStateTextOr, sayRefused } = require('../monitor/lib/state-file');
 const { loadConfigIfPresent, otherMonitors } = require('../monitor/lib/config');
@@ -111,6 +119,9 @@ const { roleWithLanguage, compactLanguageNote, isOn: replyLanguageOn, languageOf
 const { noteSession, noteOwnWork } = require('../monitor/lib/role-line');
 const { SERVER_CHECK_MS, NO_WATCHER_NEEDED, latestRequests, pendingRequests, describePending, leftToWatcher, pendingText, watcherText, serverListening, monitorExpected } = require('../monitor/lib/pending-clicks');
 const { turnFacts, askedText, thingCount, questionText, stepText, asksText, laterText } = require('../monitor/lib/turn-analysis');
+const { idleStopOf, idleStopText, patternsIn, keyOf: idleKeyOf, MAX_REFUSALS: MAX_IDLE_REFUSALS } = require('../monitor/lib/idle-stop');
+const { planLimitFacts } = require('../monitor/lib/plan-limit');
+const { isRootOf } = require('../monitor/lib/checkouts');
 
 const NUDGE_EVERY_MS = 30 * 60 * 1000;
 const KEEP_NUDGES_MS = 14 * 24 * 3600 * 1000;
@@ -235,6 +246,62 @@ const resultAsk = (config, sessionId, event, mayAsk) => {
   const message = typeof event.last_assistant_message === 'string' ? event.last_assistant_message : '';
   const asked = settleResults(config, sessionId, { message, ask: mayAsk });
   return asked.length ? resultText(asked) : '';
+};
+
+// Work ready while nothing runs (lib/idle-stop.js, TASK-549): the server's list «Ready now» as fields, from this project's monitor only.
+// Whatever cannot be read (no server, another project's, an old server, a broken file) never blocks.
+const STOP_FACTS_MS = 3000;
+const askStopFacts = (port) => new Promise((resolve) => {
+  const request = http.get({ host: '127.0.0.1', port, path: '/api/schedule/stop-facts', timeout: STOP_FACTS_MS, headers: { Host: `127.0.0.1:${port}` } }, (response) => {
+    let body = '';
+    response.on('data', (chunk) => { body += chunk; });
+    response.on('end', () => { try { resolve(response.statusCode === 200 ? JSON.parse(body) : null); } catch { resolve(null); } });
+  });
+  const deadline = setTimeout(() => { request.destroy(); resolve(null); }, STOP_FACTS_MS); // the socket timeout only measures idle time
+  request.on('close', () => clearTimeout(deadline));
+  request.on('timeout', () => { request.destroy(); resolve(null); });
+  request.on('error', () => resolve(null));
+});
+// A state file that is there but cannot be read: undefined, so that nothing is blocked on a guess.
+const readOrMissing = (file, missing) => (fs.existsSync(file) ? readStateJsonOr(file, undefined) : missing);
+// The same situation (the same items, waits and cycles) is refused at most MAX_IDLE_REFUSALS times a session; another one starts afresh.
+const KEEP_IDLE_KEYS = 30;
+const takeIdleNudge = (config, sessionId, key) => {
+  let given = false;
+  updateJson(nudgesFile(config), (nudges) => {
+    nudges.sessions = nudges.sessions || {};
+    const session = nudges.sessions[sessionId] || { questions: [] };
+    // one count for each situation, so that two that take turns do not start each other afresh; the last KEEP_IDLE_KEYS are kept
+    const counts = session.idleStop && session.idleStop.counts && typeof session.idleStop.counts === 'object' ? { ...session.idleStop.counts } : {};
+    const before = Number(counts[key]) || 0;
+    given = before < MAX_IDLE_REFUSALS;
+    delete counts[key];
+    counts[key] = before + (given ? 1 : 0);
+    const kept = Object.fromEntries(Object.entries(counts).slice(-KEEP_IDLE_KEYS));
+    nudges.sessions[sessionId] = { ...session, idleStop: { counts: kept }, at: new Date().toISOString() };
+  }, {}, { onCorrupt: 'reset' });
+  return given;
+};
+const idleAsk = async (config, event, ownerPending) => {
+  const background = runningTasks(event);
+  if (!background || ownerPending) return ''; // an older Claude Code does not say what still runs
+  // a wake-up the session set itself (ScheduleWakeup, CronCreate, /loop) brings the coordinator back: a wait that can still end
+  if (Array.isArray(event.session_crons) && event.session_crons.length) return '';
+  const running = background.filter((task) => !BUTTON_WATCHER.test(String(task.command || '')));
+  if (running.some((task) => !patternsIn(task.command).length)) return ''; // something runs that is no pgrep wait: no need to ask the server
+  const limits = readOrMissing(path.join(config.stateDir, 'plan-limit.json'), null);
+  if (limits === undefined || ((planLimitFacts(limits) || {}).now || []).length) return '';
+  const rows = readOrMissing(path.join(config.stateDir, 'agents.json'), {});
+  if (!rows || typeof rows !== 'object') return '';
+  const facts = await askStopFacts(config.port);
+  if (!facts || !isRootOf(facts.root, config.root)) return '';
+  const byName = new Map(Object.entries(rows).map(([key, row]) => [String((row && row.id) || key), row || {}]));
+  const result = idleStopOf({
+    facts, background: running,
+    agentIdOf: (name) => (byName.get(String(name)) || {}).agentId || '', jobs: workingJobs(rows), autoGate: Boolean(config.autoGate && config.autoGate.enabled),
+  });
+  if (!result || !takeIdleNudge(config, event.session_id || 'session', idleKeyOf(result))) return '';
+  return idleStopText(result, cliCommand);
 };
 
 // The current turn of a session, in its record: { at: when its prompt came, quiet: only /agentdesk:status or stop }. The prompt opens it.
@@ -475,7 +542,13 @@ const onStop = async (config, event) => {
   let stale = '';
   // Its own failure must not take the reminders below with it.
   try { if (config.coordinatorReminders.enabled && !turn.quiet && !stillWaits(event)) stale = handbackAsk(config, sessionId, turn.at); } catch (error) { logFailure(config, 'Stop', error); }
-  if (!stale && !undelivered && !wrongLanguage && !wanted.requests.length && !wanted.watcher && !wanted.questions.length && !wanted.step && !wanted.asks.length && !wanted.later && !wanted.missing) return;
+  let idle = '';
+  // Its own failure must not take the reminders below with it. A question, a step or an offer to the owner, or a card made in this turn, ends it rightly.
+  try {
+    const ownerPending = found.length > 0 || asks.length > 0 || Boolean(rawStep) || newCards.length > 0 || wanted.requests.length > 0 || Boolean(wanted.missing);
+    if (config.coordinatorReminders.enabled && !turn.quiet && isCoordinatorSession(config, event)) idle = await idleAsk(config, event, ownerPending);
+  } catch (error) { logFailure(config, 'Stop', error); }
+  if (!idle && !stale && !undelivered && !wrongLanguage && !wanted.requests.length && !wanted.watcher && !wanted.questions.length && !wanted.step && !wanted.asks.length && !wanted.later && !wanted.missing) return;
   const given = takeNudges(config, event.session_id || 'session', wanted);
   const reasons = [];
   if (given.requests.length) {
@@ -490,6 +563,7 @@ const onStop = async (config, event) => {
   if (given.missing) reasons.push(mattersText(...wanted.missing.split(':').slice(0, 2).map(Number)));
   if (stale) reasons.push(stale);
   if (undelivered) reasons.push(undelivered);
+  if (idle) reasons.push(idle);
   // The rewrite in the monitor's language takes the place of "do not repeat": it is the one thing to write again.
   if (reasons.length || wrongLanguage) say({ decision: 'block', reason: [...reasons, wrongLanguage || NO_REPEAT].join('\n\n') });
 };

@@ -15,7 +15,8 @@
 //     to `merge` (--tip), which merges those very commits in every round and leaves out a branch that moved meanwhile.
 // And it starts nothing while: a gate of this project runs (its lock), a `merge` builds or tests in a temporary worktree, this server's
 // own batch runs (or an earlier server's, by its pid), the load is not `safe` or the load guard acts (lib/load-guard.js), or the last
-// gate ended less than SETTLE_MS ago.
+// gate ended less than SETTLE_MS ago. With the remote gate (gate.remote.enabled, lib/remote-gate.js) the load level is not looked at:
+// the full suite runs on the server. The load guard still holds a start, for the macOS lane runs here.
 // One try per set of branch tips: the set (task, branch, tip of each) is written down before the start and not started again; only a
 // batch that stopped before it could say (interrupted, moved, no result, refused) gets one more try, RETRY_AFTER_MS after its end. Every start and every end is a feed line.
 // While a batch runs, a tick reads one small file and returns: no git, no process list.
@@ -67,6 +68,15 @@ const verdictOf = (runs) => {
   return last && last.role === 'reviewer' && last.status === 'done' && hasVerdict(last) ? { verdict: String(last.verdict), at: String(last.verdictAt || '') } : null;
 };
 
+// Why a reviewed task's row or labels keep it from a gate now, '' when nothing does: a gate of it waits for the machine, its last gate
+// was stopped on purpose, it waits on another task, or it is held. pickBatch and the Stop hook's facts (lib/scheduler/service.js stopFacts) share it.
+const gateHoldOf = (row = {}, task) => {
+  if (row.queued) return 'a gate of it waits for the machine';
+  if (row.stopped) return 'its last gate was stopped on purpose';
+  if (row.waitingOn) return `it waits on ${row.waitingOn}`;
+  return hasLabel(task, LABEL.hold) ? 'it is held' : '';
+};
+
 // lines: «Ready now» lines, ready first (each { item, action }); rows: the Work tab's rows; tasks: backlog tasks; agents: agents.json rows;
 // refs: Map branch -> { tip }; moves: Map branch -> { tip, at (ms) }, the branch's last move from its reflog (none: not known, never
 // gated). The branch must not have moved since the first review after its last build began to look: a commit during the review, a
@@ -83,10 +93,8 @@ const pickBatch = ({ lines = [], rows = [], tasks = [], agents = [], refs = new 
     const skip = (why) => { skipped.push({ task, why }); };
     const row = rowOf.get(task);
     if (!row || row.step !== 2 || row.state !== 'wait' || row.local) { skip('its row does not wait for a gate'); continue; }
-    if (row.queued) { skip('a gate of it waits for the machine'); continue; }
-    if (row.stopped) { skip('its last gate was stopped on purpose'); continue; }
-    if (row.waitingOn) { skip(`it waits on ${row.waitingOn}`); continue; }
-    if (hasLabel(taskOf.get(task), LABEL.hold)) { skip('it is held'); continue; }
+    const held = gateHoldOf(row, taskOf.get(task));
+    if (held) { skip(held); continue; }
     const branch = String(row.branch || '');
     if (!branch || protectedBranches.includes(branch)) { skip('no branch of its own'); continue; }
     const ref = refs.get(branch);
@@ -118,13 +126,15 @@ const lastMove = async ({ git, commonDir, branch }) => {
   try { return { tip, at: fs.statSync(path.join(commonDir, 'logs', 'refs', 'heads', ...branch.split('/'))).mtimeMs }; } catch { return null; }
 };
 
-// Why nothing may start now, or ''. machine: the server's reading (gateIds, level, guard); checks: checks.json.
-const holdOf = ({ machine = {}, checks = {}, mergeBusy = false, now = Date.now(), settleMs = SETTLE_MS }) => {
+// Why nothing may start now, or ''. machine: the server's reading (gateIds, level, guard); checks: checks.json; remote: the gate runs
+// on the server, so only the guard (the load in danger) speaks for this computer. A full gate that falls to this computer anyway (a
+// recheck, a distrusted runner) waits for the load itself (verify.js).
+const holdOf = ({ machine = {}, checks = {}, mergeBusy = false, remote = false, now = Date.now(), settleMs = SETTLE_MS }) => {
   if ((machine.gateIds || []).length) return `a gate runs (${machine.gateIds.join(', ')})`;
   if (mergeBusy) return 'a merge is under way';
   if (machine.guard && machine.guard.active) return 'the load guard acts';
   // no reading yet counts as not safe: a gate missed now starts at the next look, a false start cannot be taken back
-  if (machine.level !== 'safe') return `the load is ${machine.level || 'not known yet'}`;
+  if (!remote && machine.level !== 'safe') return `the load is ${machine.level || 'not known yet'}`;
   const lastEnd = Math.max(0, ...Object.values(checks).map((check) => ms(check && check.finishedAt)));
   if (now - lastEnd < settleMs) return 'a gate ended a moment ago';
   return '';
@@ -158,6 +168,7 @@ const resultOf = (output, code) => {
 };
 
 // deps: { stateDir, repo, enabled() -> bool, readState() -> { machine, pipeline, tasks }, readLines() -> «Ready now» lines, readAgents() -> rows,
+//   remoteGate() -> the gate `merge` runs is the remote one,
 //   readChecks() -> checks.json, git(args) -> stdout or null, protectedBranches() -> names, spawnMerge(args, logFd) -> child process,
 //   feed(kind, ref, text), translate(language, key, vars) -> text, language, startOf(pid) -> its start time or '',
 //   alive(pid, start) -> the same process still runs, now() -> ms, log(text) }
@@ -233,7 +244,7 @@ const createAutoGate = (deps) => {
     const snapshot = await deps.readState();
     const machine = (snapshot && snapshot.machine) || {};
     const checks = deps.readChecks() || {};
-    const early = holdOf({ machine, checks, now: now() });
+    const early = holdOf({ machine, checks, remote: Boolean(deps.remoteGate && deps.remoteGate()), now: now() });
     if (early) return early;
     const lines = (await deps.readLines()).filter((line) => line && line.action === 'task-gate');
     if (!lines.length) return 'no branch waits for a gate';
@@ -296,6 +307,8 @@ const serverDeps = ({ stateDir, configFile, repo, language, translate, env }) =>
   return {
     stateDir, repo,
     enabled: () => { try { return readSwitch(configFile, 'autoGate', false).enabled; } catch { return false; } }, // half written: off until it reads
+    // as lib/merge-guarded.js gateFor picks the gate: a real true only
+    remoteGate: () => { try { return JSON.parse(readPlainFile(configFile)).gate?.remote?.enabled === true; } catch { return false; } },
     readAgents: () => Object.values(readStateJsonOr(path.join(stateDir, 'agents.json'), {})),
     readChecks: () => readStateJsonOr(path.join(stateDir, 'checks.json'), {}),
     protectedBranches: () => { try { return protectedBranchesIn(JSON.parse(readPlainFile(configFile))); } catch { return ['main']; } },
@@ -309,4 +322,4 @@ const serverDeps = ({ stateDir, configFile, repo, language, translate, env }) =>
   };
 };
 
-module.exports = { createAutoGate, serverDeps, mergeSpawner, pickBatch, reviewedOf, lastMove, branchesToRead, RETRY_AFTER_MS, holdOf, keyOf, verdictOf, mergeUnderWay, refsOf, resultOf, STATE_FILE, LOG_FILE, SETTLE_MS, MAX_BATCH };
+module.exports = { createAutoGate, serverDeps, mergeSpawner, pickBatch, gateHoldOf, reviewedOf, lastMove, branchesToRead, RETRY_AFTER_MS, holdOf, keyOf, verdictOf, mergeUnderWay, refsOf, resultOf, STATE_FILE, LOG_FILE, SETTLE_MS, MAX_BATCH };
