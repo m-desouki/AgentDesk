@@ -259,6 +259,8 @@
 
 جانب الخادم في `plugin/monitor/remote-gate/`: يُشغَّل `setup-server.sh` مرة واحدة بصلاحية root، فينشئ مستخدما `agentdesk-gate` له Docker بلا root وبلا أي شبكة، ومفتاح توقيع المشغّل (يُطبع نصفه العام فقط لملف `allowedSigners`)، وسطرا في `authorized_keys` لا يسمح لمفتاح هذا الجهاز إلا بتشغيل أمر الفحص (`restrict,command=`). ويجرّب `agentdesk remote-gate check` ذلك كله دون دمج.
 
+تُبنى الصورة من تنزيلين مثبَّتين في `remote-gate/Dockerfile`: الصورة الأساسية ببصمتها (`FROM node:22-bookworm-slim@sha256:…`)، وملف Chrome for Testing المضغوط بـ `ARG CHROME_SHA256`، فأي ملف تغيّر يوقف البناء. لتحديث الصورة الأساسية: اقرأ البصمة الحالية للوسم بالأمر `docker buildx imagetools inspect node:22-bookworm-slim` (سطر `Digest:` الخاص بالفهرس، لا بمنصة واحدة) وضعها مكان البصمة في `FROM`؛ الوسم بجانبها يبيّن فقط ما ثُبِّت، وDocker يعتمد البصمة. ولتحديث Chrome غيّر `CHROME_VERSION` و`CHROME_SHA256` معا: لا تنشر Google قيمة sha256، فاحسبها بنفسك بالأمر `curl -fsSL https://storage.googleapis.com/chrome-for-testing-public/<version>/linux64/chrome-linux64.zip | shasum -a 256`. ولا يتغير شيء على الخادم حتى تُبنى الصورة هناك من جديد.
+
 ### رموز الخروج
 
 للرقم معنى واحد في كل الأوامر.

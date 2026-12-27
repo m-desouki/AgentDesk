@@ -400,7 +400,14 @@ test('the server scripts: the run log and the unpacked commit have limits, and r
   assert.match(setupText, /chown -h root:root "\/home\/\$U\/\.ssh\/authorized_keys"/);
   assert.doesNotMatch(setupText, /^chmod 600 /m, 'the signing key\'s mode is set by its own user');
   assert.match(setupText, /as_user chmod 600 "\/home\/\$U\/\.gate\/runner_signing_key"/);
-  assert.match(fs.readFileSync(path.join(folder, 'Dockerfile'), 'utf8'), /npm install -g --ignore-scripts backlog\.md@/);
+  const dockerfile = fs.readFileSync(path.join(folder, 'Dockerfile'), 'utf8');
+  assert.match(dockerfile, /npm install -g --ignore-scripts backlog\.md@/);
+  const froms = dockerfile.match(/^FROM .*$/gm);
+  assert.ok(froms.length > 0 && froms.every((line) => /^FROM \S+@sha256:[0-9a-f]{64}$/.test(line)), 'every base image is pinned by digest');
+  assert.match(dockerfile, /^ARG CHROME_SHA256=[0-9a-f]{64}$/m);
+  const zipCheck = dockerfile.indexOf('echo "${CHROME_SHA256}  /tmp/chrome.zip" | sha256sum -c -');
+  assert.ok(zipCheck > dockerfile.indexOf('curl -fsSL -o /tmp/chrome.zip') && zipCheck < dockerfile.indexOf('unzip -q /tmp/chrome.zip'), 'the Chrome zip is checked between the download and the unpacking');
+  assert.match(dockerfile, /^RUN set -eux;/m, 'a failed check stops the build');
 });
 
 test('start warns when git does not ignore the state folder, which holds the remote gate\'s key', () => {
