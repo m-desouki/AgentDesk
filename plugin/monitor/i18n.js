@@ -1900,12 +1900,20 @@
   // Names of the two languages, each in its own language whatever the page language is.
   const languageNames = { ar: { long: 'عربي', short: 'ع' }, en: { long: 'English', short: 'EN' } };
 
+  // «لا» on a decision option. Tashkeel and tatweel may sit between any two letters.
+  const marks = '[\\u064B-\\u0652\\u0640]*';
+  const marked = (word) => word.match(/\[[^\]]*\]|./gu).join(marks);
+  const laa = `${marked('ل[اأ]')}${marks}`;
+  // «لا مانع», «لا بأس», «لا مشكلة», «لا مشاكل» and «لا ضرر» mean yes…
+  const yesPhrase = `${marked('ل[اأ]')}\\s+(?:${['مانع', 'ب[أا]س', 'مشكل[ةه]', 'مشاكل', 'ضرر'].map(marked).join('|')})`;
+  // …unless the label then takes it back by ending in «لكن لا» / «بس لا»; anything said after that «لا» is a condition, not a no
+  const takenBack = `.*(?<![\\p{L}\\p{M}])(?:(?:و${marks})?${marked('لكن')}|${marked('بس')})${marks}[\\s،,:]+${laa}[\\s.!…]*(?![\\s\\S])`;
+
   // Not shown to anyone: patterns that recognise words in text the coordinator or an agent wrote (in either language).
   const match = {
     // a decision option that means "no / not now" is sent as rejected. \b only knows Latin letters: the Arabic «لا» and
-    // «لأ» end where no letter, mark or digit follows, so «لا، اتركه» is a no while «لازم» and «لأن» are not; tashkeel and tatweel inside the word are skipped. «لا مانع», «لا بأس» and
-    // «لا مشكلة» mean yes
-    rejectOption: /^((?!ل[\u064B-\u0652\u0640]*[اأ][\u064B-\u0652\u0640]*\s+(?:مانع|ب[أا]س|مشكل[ةه]))ل[\u064B-\u0652\u0640]*[اأ][\u064B-\u0652\u0640]*(?![\p{L}\p{M}\p{N}])|رفض|ارفض|أج\u0651?ل|اج\u0651?ل|تأجيل|لاحق[\u064B]?ا|اتركه|سيبه|ليس الآن|مش دلوقتي|no\b|not now|reject|decline|defer|postpone|later\b|leave it)/iu,
+    // «لأ» end where no letter, mark or digit follows, so «لا، اتركه» is a no while «لازم» and «لأن» are not
+    rejectOption: new RegExp(`^(?:(?=${yesPhrase}${takenBack})|(?!${yesPhrase})${laa}(?![\\p{L}\\p{M}\\p{N}])|رفض|ارفض|أج\\u0651?ل|اج\\u0651?ل|تأجيل|لاحق[\\u064B]?ا|اتركه|سيبه|ليس الآن|مش دلوقتي|no\\b|not now|reject|decline|defer|postpone|later\\b|leave it)`, 'iu'),
     // of those, the ones that only put the choice off: no rejection (lib/rejected-card.js)
     postponeOption: /^(أج\u0651?ل|اج\u0651?ل|تأجيل|لاحق[\u064B]?ا|ليس الآن|مش دلوقتي|not now|defer|postpone|later\b)/i,
     // "recorded - will start after X": the first word is dropped from a start request's answer
