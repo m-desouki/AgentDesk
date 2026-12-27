@@ -82,7 +82,7 @@ The owner's settings are in `next.room`; CLAUDE.md wins.
 - `N new error lines in the hooks log`: read it; repeated failures go on a card. Tokens: `monitor_usage`.
 
 ## Models
-Pass `model` on every launch, chosen before handing out, also by message. Nothing heavier than the table without a reason; A reviewer's FIX items resume the same builder on its own model; the Fix column, and a lighter agent for a small follow-up, apply only when it cannot be resumed. Resuming for another task: begin with `TASK-n:`. In doubt: `normal`, first model.
+Pass `model` on every launch, chosen before handing out, also by message. Nothing heavier than the table without a reason; A reviewer's FIX items resume the same builder on its own model; the Fix column, and a lighter agent for a small follow-up, apply only when it cannot be resumed. Resuming for another task: begin with `TASK-n:`. In doubt: `normal`, first model. Create each task with its build model as a label (`-l model-sonnet`, or `model-haiku`, `model-opus`, `model-fable`): the launch hook writes it into a build's call that names none, not in auto mode, so keep passing `model`.
 
 | Kind | Build or mockup | Review | Fix |
 | --- | --- | --- | --- |
