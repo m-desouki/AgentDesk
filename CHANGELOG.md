@@ -4,6 +4,7 @@ All notable changes. Versions follow [semantic versioning](https://semver.org): 
 
 ## Unreleased
 
+- **A decision option now says whether it means yes, no or later.** The coordinator sets `kind` on each option, and the buttons and the refusal of a second card after a rejection follow it instead of guessing from the words. An option without one, on any older card, is read as before.
 - **More «لا» options are read right.** «لا ضرر», «لا مشاكل» and «لا مانِع» or «لا بَأس» with tashkeel on the second word are a yes, and «لا مانع لدي لكن لا» is a no.
 - **A broken `task-waits.json` is no longer written over by the server.** When a recorded wait ended while the file did not read as JSON, for example while someone was editing it, the server replaced the file with its previous copy. It now leaves the file as it is and removes the ended waits once it reads again.
 - **A build no longer starts before the tasks recorded before it are Done.** When a task has `dependencies:` in the backlog that are not Done, the launch hook refuses the start of its build and names them, in the project language, whether an agent works on them or not. A task with none starts as usual. A review, research or plan run is never held, and neither is a fix, merge or gate once a build of the task is on record. A dependency that is archived or has no task file does not hold the start; the launch gets a line naming it.

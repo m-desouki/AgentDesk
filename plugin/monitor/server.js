@@ -15,6 +15,7 @@ const os = require('os');
 const { StringDecoder } = require('string_decoder');
 const { writeTextAtomic: writeFileAtomic, updateJson } = require('./lib/safe-write');
 const { jobHost, isJob } = require('./lib/job-host');
+const { OPTION_KINDS } = require('./lib/option-kind');
 const { waitsOf, waitFieldsOf, taskRefOf, taskRefs, saysNone } = require('./lib/waiting-on');
 const { watchTree } = require('./lib/watch-tree');
 const { pidSpace } = require('./lib/file-lock');
@@ -1679,7 +1680,7 @@ const collectState = async () => {
     if (unsettled && canSettle(d.id)) settleCard(click);
     const options = decisionOptionLabels(d.id);
     const about = decisionAbout(d.id);
-    return { ...(about ? { about } : {}), id: d.id, title: d.title, status: d.status || '', date: d.date || d.created_date || '', open: !isClosedStatus(d.status) && !unsettled, ...(unsettled ? { answer: click.choice } : {}), deferred: deferredDecisionIds.has(d.id), ...(options.length ? { options } : {}), ...(options.length >= 2 && isCombinable(d.id) ? { combinable: true } : {}), ...picturesOf(d.id) };
+    return { ...(about ? { about } : {}), id: d.id, title: d.title, status: d.status || '', date: d.date || d.created_date || '', open: !isClosedStatus(d.status) && !unsettled, ...(unsettled ? { answer: click.choice } : {}), deferred: deferredDecisionIds.has(d.id), ...(options.length ? { options, ...decisionOptionKinds(d.id, options) } : {}), ...(options.length >= 2 && isCombinable(d.id) ? { combinable: true } : {}), ...picturesOf(d.id) };
   });
   // A task sent to the decisions list whose label is still missing: only while its request is open (a closed one may be old
   // history, and the label can have been removed on purpose since).
@@ -2143,6 +2144,12 @@ const decisionOptionLabels = (id) => {
   const labels = extra.options.map((o) => (o && typeof o === 'object' ? String(o.label || '').trim() : '')).filter((label) => label && label.length <= OPTION_LABEL_MAX);
   return [...new Set(labels)];
 };
+// The kinds the card gave its options, by label: a label without one is left out. Of a repeated label the first counts.
+const decisionOptionKinds = (id, labels) => {
+  const options = readDetails()[id]?.options;
+  const found = labels.map((label) => [label, options.find((o) => String(o?.label || '').trim() === label)?.kind]).filter(([, kind]) => OPTION_KINDS.includes(kind));
+  return found.length ? { kinds: Object.fromEntries(found) } : {};
+};
 // The pictures a card names, each with its absolute path: the page copies the command that opens it.
 const picturesOf = (id) => {
   const pictures = shownPictures(config, readDetails()[id]?.pictures);
@@ -2157,13 +2164,13 @@ const decisionAbout = (id) => {
 const isCombinable = (id) => readDetails()[id]?.combinable === true;
 const COMBINED_NOTE_MAX = 4000;
 // The content fingerprint of a card the owner can click: a short sha256 over what the card says, its title, its summary and its
-// options (label and effect, from details.json, and whether they can be combined). /api/state sends it as `fp` on each decision, user action and suggestion, and the
+// options (label, effect and kind, from details.json, and whether they can be combined). /api/state sends it as `fp` on each decision, user action and suggestion, and the
 // page sends it back with the click: a card whose text changed after the page drew it is refused, so a click is never applied to
 // words the owner did not see. kind: 'decision' | 'user_action' | 'suggestion'.
 const cardFingerprint = (kind, card) => {
   const extra = readDetails()[card.id];
   const own = extra && typeof extra === 'object' && !Array.isArray(extra) && (kind !== 'suggestion' || explainBelongsTo(extra, { ...card, kind })) ? extra : {};
-  const options = Array.isArray(own.options) ? own.options.filter((o) => o && typeof o === 'object').map((o) => [String(o.label || ''), String(o.effect || '')]) : [];
+  const options = Array.isArray(own.options) ? own.options.filter((o) => o && typeof o === 'object').map((o) => [String(o.label || ''), String(o.effect || ''), ...(o.kind ? [String(o.kind)] : [])]) : [];
   const summary = kind === 'user_action' ? [card.detail || '', card.command || '', card.risk || '', ...(card.phrase ? [card.phrase] : [])] : [card.summary || ''];
   const text = JSON.stringify([kind, card.id, String(card.title || ''), summary, typeof own.summary === 'string' ? own.summary : '', options, ...(own.combinable === true ? ['combinable'] : []), ...(Array.isArray(own.pictures) && own.pictures.length ? [['pictures', ...own.pictures]] : [])]);
   return crypto.createHash('sha256').update(text).digest('hex').slice(0, 16);

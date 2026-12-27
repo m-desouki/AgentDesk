@@ -81,6 +81,7 @@
   "monitor/lib/node-version.js",
   "monitor/lib/note-answers.js",
   "monitor/lib/open-requests.js",
+  "monitor/lib/option-kind.js",
   "monitor/lib/own-folder.js",
   "monitor/lib/owner-wait.js",
   "monitor/lib/path-rules.js",

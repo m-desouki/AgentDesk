@@ -11,6 +11,7 @@
 //        they asked for it again
 //        "removes": ["…"] what the owner has today and loses with this choice: the card's text begins with it (lib/card-removes.js)
 //        "pictures": ["backlog/docs/…/x.png"] the card gets a button per file that copies the command that opens it (lib/card-pictures.js)
+//        An option may carry "kind": "yes", "no" or "later" (put off: no rejection); without it the label's words are read
 //   card.js details      '{"id":"decision-12","summary":"…","options":[…],"recommend":"…"}'
 //        (re)writes the explanation of an existing decision / task / draft; "removes" and "pictures" replace their list, [] takes it off; a DRAFT-n also needs "title" (draft ids are reused)
 //   card.js suggestion-start '{"id":"DRAFT-3","title":"…"}'
@@ -43,6 +44,7 @@ const { hiddenCard, deferredIds, DEFERRED_FILES, closeHandledSteps } = require('
 const { startOverlap } = require('./lib/start-overlap');
 const { taskRefs } = require('./lib/waiting-on');
 const { rejectedCard } = require('./lib/rejected-card');
+const { OPTION_KINDS } = require('./lib/option-kind');
 const { withRemoves, withoutRemoves } = require('./lib/card-removes');
 const { checkPictures } = require('./lib/card-pictures');
 const config = require('./lib/config').loadConfigOrExit('card');
@@ -72,6 +74,8 @@ const ownerAskedOf = ({ ownerAsked }) => {
   if ([...words].length < OWNER_ASKED.min || [...words].length > OWNER_ASKED.max) throw new CardUsageError(`"ownerAsked" must be the owner's words, ${OWNER_ASKED.min} to ${OWNER_ASKED.max} characters`);
   return words;
 };
+// What choosing an option means (lib/option-kind.js). Left out, null or "": the page reads the label's words.
+const kindOf = (option) => option.kind ?? '';
 const REMOVES = { items: 20, length: 100 };
 const removesOf = ({ removes }) => {
   if (removes === undefined || removes === null) return [];
@@ -91,6 +95,7 @@ const explanationOf = (input, keptPictures) => {
   const options = input.options === undefined ? [] : input.options;
   if (!Array.isArray(options) || options.some((o) => !o || typeof o.label !== 'string')) throw new CardUsageError('"options" must be a list of { label, effect }');
   for (const option of options) refuseUnknown(option, OPTION_FIELDS, 'an option');
+  if (options.some((o) => kindOf(o) !== '' && !OPTION_KINDS.includes(o.kind))) throw new CardUsageError(`an option's "kind" must be ${OPTION_KINDS.join(', ')}, or left out`);
   if (input.combinable !== undefined && input.combinable !== null && typeof input.combinable !== 'boolean') throw new CardUsageError('"combinable" must be true or false');
   const task = input.task === undefined || input.task === null ? '' : String(input.task).trim();
   if (task && !TASK_LIST.test(task)) throw new CardUsageError('"task" must be TASK-n, several of them with commas, or "none"');
@@ -99,7 +104,7 @@ const explanationOf = (input, keptPictures) => {
     ...(task ? { task: task.toUpperCase() } : {}),
     ...(ownerAsked ? { ownerAsked } : {}),
     summary: requireText(input, 'summary'),
-    options: options.map((o) => ({ label: o.label, effect: String(o.effect || '') })),
+    options: options.map((o) => ({ label: o.label, effect: String(o.effect || ''), ...(kindOf(o) ? { kind: o.kind } : {}) })),
     ...(input.combinable === true ? { combinable: true } : {}),
     ...(pictures.length ? { pictures } : {}),
     recommendation: typeof input.recommend === 'string' ? input.recommend : String(input.recommendation || ''),
@@ -289,7 +294,7 @@ const FIELDS = {
   'action-done': ['id'],
   'request-close': ['id', 'status', 'message', 'by', 'asks'],
 };
-const OPTION_FIELDS = ['label', 'effect'];
+const OPTION_FIELDS = ['label', 'effect', 'kind'];
 const refuseUnknown = (input, known, where) => {
   const unknown = Object.keys(input).filter((key) => !known.includes(key));
   if (unknown.length) throw new CardUsageError(`${where} has no field ${unknown.map((key) => JSON.stringify(key.slice(0, 40))).join(', ')}; it has ${known.join(', ')}`);
@@ -297,7 +302,7 @@ const refuseUnknown = (input, known, where) => {
 const usageText = () => [
   `usage: ${cliCommand(`card <${Object.keys(VERBS).join('|')}> '<json>'`)}`,
   ...Object.entries(FIELDS).map(([verb, fields]) => `  ${verb}: ${fields.filter((field) => field !== 'recommendation').join(', ')}`),
-  '  options is a list of { "label": "…", "effect": "…" }',
+  `  options is a list of { "label": "…", "effect": "…", "kind": "${OPTION_KINDS.join('|')}" }`,
 ].join('\n');
 
 // The words the owner has to type in the chat, shown with their own Copy button: one line, as they will be pasted.
