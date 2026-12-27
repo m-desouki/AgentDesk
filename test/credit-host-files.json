@@ -10,6 +10,7 @@
   "monitor/lib/archive-feed.js",
   "monitor/lib/archive-state.js",
   "monitor/lib/asked-question.js",
+  "monitor/lib/auto-gate.js",
   "monitor/lib/background-jobs.js",
   "monitor/lib/backlog-time.js",
   "monitor/lib/branch-name.js",
