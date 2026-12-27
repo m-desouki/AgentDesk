@@ -260,7 +260,12 @@ const shape = (st, justDone = '') => {
 // What a waiting gate's record says about the machine lock, in plain fields only (it is shown on the page).
 const plain = (value) => (typeof value === 'string' ? value.slice(0, 200) : '');
 const holderOf = (holder) => (holder && typeof holder === 'object' ? { project: plain(holder.project), task: plain(holder.task), lane: plain(holder.lane), since: plain(holder.since), leftSeconds: Number.isFinite(holder.leftSeconds) ? holder.leftSeconds : null, heldSeconds: Number.isFinite(holder.heldSeconds) ? holder.heldSeconds : null } : null);
-const waitOf = (wait) => (wait && typeof wait === 'object' ? { layer: wait.layer === 'local' ? 'local' : 'machine', holder: holderOf(wait.holder) } : { layer: 'machine', holder: null });
+const waitOf = (wait) => {
+  if (!wait || typeof wait !== 'object') return { layer: 'machine', holder: null };
+  // waiting for the load to fall (verify.js): the reading and the line, or held by the load guard in danger
+  if (wait.layer === 'load') return { layer: 'load', load: Number.isFinite(wait.load) ? wait.load : null, limit: Number.isFinite(wait.limit) ? wait.limit : null, held: Boolean(wait.held), holder: null };
+  return { layer: wait.layer === 'local' ? 'local' : 'machine', holder: holderOf(wait.holder) };
+};
 const machineOf = (machine) => (machine && ['gave-up', 'none', 'off'].includes(machine.state) ? { state: machine.state, missing: Boolean(machine.missing), holder: holderOf(machine.holder) } : null);
 
 // liveIds: gate ids with a verify.js process right now (from pgrep). A "running" record with no process and older
@@ -308,4 +313,4 @@ const snapshot = (liveIds = [], limit = RECENT_SHOWN) => {
   return { at: new Date().toISOString(), lanes, running, recent };
 };
 
-module.exports = { snapshot, parseLine, newStats, testsInTail, LANES };
+module.exports = { snapshot, parseLine, newStats, testsInTail, waitOf, LANES };

@@ -103,19 +103,25 @@ const describeReflog = (entries, max = 3) => {
   return subjects.length > max ? `${shown}; and ${subjects.length - max} more` : shown;
 };
 
-// Wait while the load is above `max`, checking every pollMs, at most waitMs. onWait(load) is called once, when the wait starts.
-// Returns { load, waitedMs, waited, gaveUp }: gaveUp means the time ran out and the gate runs on a busy machine.
-const waitForLoad = ({ max, waitMs, pollMs, load = () => os.loadavg()[0], sleep, now = Date.now, onWait = () => {} }) => {
+// Wait while the load is above `max` (or while busy(load) says so), checking every pollMs, at most waitMs (Infinity: until it is quiet).
+// onWait(load) is called once, when the wait starts; onStill(load, waitedMs) every remindMs after that, so a long wait is never silent;
+// onPoll(load, waitedMs) after every check. Returns { load, waitedMs, waited, gaveUp }: gaveUp means the time ran out and the gate runs
+// on a busy machine.
+const waitForLoad = ({ max, waitMs, pollMs, load = () => os.loadavg()[0], busy = null, sleep, now = Date.now, onWait = () => {}, onStill = () => {}, onPoll = () => {}, remindMs = Infinity }) => {
   const started = now();
+  const isBusy = busy || ((value) => max > 0 && value > max);
   let current = load();
-  if (!(max > 0) || current <= max) return { load: current, waitedMs: 0, waited: false, gaveUp: false };
+  if (!isBusy(current)) return { load: current, waitedMs: 0, waited: false, gaveUp: false };
   if (!(waitMs > 0)) return { load: current, waitedMs: 0, waited: false, gaveUp: true };
   onWait(current);
-  while (current > max) {
+  let reminded = started;
+  while (isBusy(current)) {
     const left = waitMs - (now() - started);
     if (left <= 0) return { load: current, waitedMs: now() - started, waited: true, gaveUp: true };
     sleep(Math.min(pollMs, left));
     current = load();
+    onPoll(current, now() - started);
+    if (now() - reminded >= remindMs && isBusy(current)) { reminded = now(); onStill(current, now() - started); }
   }
   return { load: current, waitedMs: now() - started, waited: true, gaveUp: false };
 };

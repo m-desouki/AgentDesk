@@ -49,3 +49,12 @@ test('a gate that runs with the machine lock switched off says so in amber, in A
   assert.equal(machineWaitText(off, helpers('en')).text, 'Running without the machine lock: AGENTDESK_MACHINE_LOCK=off turned it off for this run');
   assert.match(fs.readFileSync(path.join(__dirname, '..', 'plugin', 'monitor', 'lib', 'gate-live.js'), 'utf8'), /\['gave-up', 'none', 'off'\]\.includes\(machine\.state\)/, 'the gate list passes it on');
 });
+
+test('a gate that waits for the load says the reading and the line, or that the load guard holds it', () => {
+  const load = { phase: 'queued', wait: { layer: 'load', load: 14.2, limit: 10, held: false } };
+  assert.equal(machineWaitText(load, helpers('ar')).text, 'ينتظر انخفاض الحمل: 14.2 فوق 10 (عدد الأنوية)');
+  assert.equal(machineWaitText(load, helpers('en')).text, 'Waiting for the load to fall: 14.2 is above 10 (the core count)');
+  assert.equal(machineWaitText({ phase: 'queued', wait: { layer: 'load', held: true } }, helpers('en')).text, 'Waiting for the load to leave the danger level');
+  const { waitOf } = require('../plugin/monitor/lib/gate-live');
+  assert.deepEqual(waitOf({ layer: 'load', load: 14.2, limit: 10, held: false, extra: 'x' }), { layer: 'load', load: 14.2, limit: 10, held: false, holder: null });
+});

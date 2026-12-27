@@ -18,7 +18,7 @@ The project's CLAUDE.md and the owner's rules win over this text, except "Typed 
 7. **A question to the owner lives on its card only**, opened in the same turn. In chat one line names the card (`decision-N` and title): no question, options or "reply yes", not in the host's question box either.
 8. **A rejection ends the matter.** Stop work already running on it (the rejection is the owner's order to stop, rule 6), start nothing new on it until the owner asks in words, and say in one line what stays as it is.
 9. **Removing is its own question.** Nothing the owner has (a feature, a file, a task, a setting) is removed unless a card whose title names it was accepted; the yes covers only what the title names.
-10. **An accepted decision is an order**: a task in the same turn, before undecided work. Only the owner puts it off.
+10. **An accepted decision is an order**: a task in the same turn, labelled `decision-N` (every phase task too), before undecided work. Only the owner puts it off.
 11. **A note is never a yes.** `accepted` or `rejected` only by a click on an option or the owner's words in chat.
 12. **The page tells the truth.** Change a status in the same turn as the fact: started, waiting (on what), finished, stopped (by whose words).
 13. **Check, then tell.** No result reaches the owner before you looked at it yourself and can give your own view beside the agent's ("After every hand-back"). This look is yours, not an agent's; rules 1 and 4 do not hand it off. The plugin reminds you when a result comes back.

@@ -4,6 +4,7 @@
 //   target  the awaited task for "task", else null; until: the moment for "time", else null
 //   status  the task's status in the main checkout when the wait was set; tags: for "release", the release tags there were then.
 //           Both are only evidence for the end of the wait: a file's date changes with any edit, and a tag may carry its commit's date.
+// A status set In Progress while a review, research or plan run is on the task is no such evidence: the task still waits.
 // A wait ends by evidence, worked out when it is read (hasEnded). Of the agent runs on the task only a build or a fix started after it is
 // one. The server then takes it out of the file, or it would come back once the row that ended it is archived.
 const fs = require('fs');
@@ -15,6 +16,7 @@ const { readFolderFile } = require('./project-file');
 const { redact } = require('./redact');
 const { updateJson } = require('./safe-write');
 const { taskIdOfFile } = require('./task-bases');
+const { sameTask } = require('./task-id');
 
 const FILE = 'task-waits.json';
 const KINDS = ['task', 'release', 'checks', 'review', 'time', 'other'];
@@ -50,7 +52,7 @@ const parseOn = (value, id, now = Date.now()) => {
   if (on === 'time') return { on, target: null, until: momentOf(rest, now) };
   if (on !== 'task') return colon < 0 ? { on, target: null, until: null } : refuse(`nothing can follow "${on}", got ${shown(text)}`);
   const target = taskIdOf(rest);
-  if (target === id) refuse(`${id} cannot wait on itself`);
+  if (sameTask(target, id)) refuse(`${id} cannot wait on itself`);
   return { on, target, until: null };
 };
 const parseWhy = (value) => {
@@ -73,16 +75,19 @@ const isWait = (id, wait) => TASK_ID.test(id) && isPlain(wait) && KINDS.includes
 const waitsIn = (record) => Object.fromEntries(Object.entries(isPlain(record) ? record : {}).filter(([id, wait]) => isWait(id, wait)));
 const change = (stateDir, work, options) => updateJson(fileOf(stateDir), (stored) => { const waits = isPlain(stored) ? stored : {}; work(waits); return waits; }, {}, options);
 
+// one wait for each task, also when an earlier one was written with another spelling of its number
+const dropTask = (waits, id) => Object.keys(waits).filter((key) => key === id || sameTask(key, id)).map((key) => delete waits[key]).length > 0;
+
 const setWait = (stateDir, id, { on, target, until, why, status = '', tags }, now = Date.now()) => {
   const wait = { on, target, why, at: new Date(now).toISOString(), until, status, ...(tags ? { tags } : {}) };
-  change(stateDir, (waits) => { waits[id] = wait; });
+  change(stateDir, (waits) => { dropTask(waits, id); waits[id] = wait; });
   return wait;
 };
 // true when there was one
 const clearWait = (stateDir, id) => {
   if (!fs.existsSync(fileOf(stateDir))) return false;
   let had = false;
-  change(stateDir, (waits) => { had = Object.hasOwn(waits, id); delete waits[id]; });
+  change(stateDir, (waits) => { had = dropTask(waits, id); });
   return had;
 };
 // ended: [[id, at]]; a wait set anew in between has another time and stays
@@ -92,7 +97,7 @@ const forgetEnded = (stateDir, ended) => change(stateDir, (waits) => { for (cons
 // The status in the task's own file of the main checkout, '' when there is none to read. Of two files the one written last counts.
 const statusInFolder = (tasksDir, id) => {
   let names = [];
-  try { names = fs.readdirSync(tasksDir).filter((name) => name.endsWith('.md') && taskIdOfFile(name).toUpperCase() === id); } catch { /* no backlog */ }
+  try { names = fs.readdirSync(tasksDir).filter((name) => name.endsWith('.md') && sameTask(taskIdOfFile(name), id)); } catch { /* no backlog */ }
   const rows = names.map((name) => { try { return parseFrontmatter(readFolderFile(tasksDir, name) || ''); } catch { return {}; } });
   const stampOf = (row) => timeOf(row.updated_date) || timeOf(row.created_date) || 0;
   return String(rows.sort((a, b) => stampOf(b) - stampOf(a))[0]?.status || '');
@@ -107,9 +112,12 @@ const isBuild = (agent) => !agent.sideOf && (!agent.role || agent.role === 'exec
 // What is not known ends nothing.
 const hasEnded = (id, wait, { now, agents, statusOf, ownStatusOf, tags }) => {
   if (statusOf(id) === 'Done') return true;
+  const runs = agents.filter((agent) => tasksOf(agent).some((task) => sameTask(task, id)));
+  const startedAfter = (agent) => Date.parse(agent.startedAt) > Date.parse(wait.at);
   const status = ownStatusOf(id);
-  if (status && wait.status && status !== wait.status) return true;
-  if (agents.some((agent) => isBuild(agent) && Date.parse(agent.startedAt) > Date.parse(wait.at) && tasksOf(agent).some((task) => task.toUpperCase() === id))) return true;
+  const setForARun = status === 'In Progress' && runs.some((agent) => !isBuild(agent) && (agent.status === 'working' || startedAfter(agent)));
+  if (status && wait.status && status !== wait.status && !setForARun) return true;
+  if (runs.some((agent) => isBuild(agent) && startedAfter(agent))) return true;
   if (wait.on === 'task') return statusOf(wait.target) === 'Done';
   if (wait.on === 'time') return Date.parse(wait.until) <= now;
   if (wait.on === 'release') return Array.isArray(tags) && Array.isArray(wait.tags) && tags.some((tag) => !wait.tags.includes(tag));
