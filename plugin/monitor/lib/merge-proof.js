@@ -13,7 +13,11 @@ const MOVED_UP = /^(merge|pull)\b(.*): Fast-forward$/i;
 // True only when an entry says so. A reflog that is missing, expired or switched off says nothing, nor does a tip that came from the
 // branch of the same name on a remote (a clone): then the merge counts, as it did before there was this check. upstreamOf is asked
 // only for a bare `git pull`.
-const isPutOnTip = ({ reflog, branch, tip, main, upstreamOf = () => '' }) => {
+const isPutOnTip = (facts) => tipVerdictOf(facts) === 'put';
+
+// What the reflog says of the tip: 'put' (only put there, as above), 'made' (a commit, merge or rebase of its own made it there and
+// nothing says otherwise), or '' (it says nothing clear).
+const tipVerdictOf = ({ reflog, branch, tip, main, upstreamOf = () => '' }) => {
   const isMain = (source) => source === main || source.endsWith(`/${main}`);
   const isUnclear = (source) => source === 'FETCH_HEAD' || source.startsWith('@{u') || (source !== branch && source.endsWith(`/${branch}`));
   const actions = String(reflog || '').split('\n').map((line) => line.split('\x1f')).filter(([sha]) => sha === tip).map(([, action = '']) => action);
@@ -30,7 +34,9 @@ const isPutOnTip = ({ reflog, branch, tip, main, upstreamOf = () => '' }) => {
     return source && isMain(source) ? 'put' : 'unclear';
   };
   const verdicts = new Set(actions.map(verdictOf));
-  return verdicts.has('put') && !verdicts.has('made') && !verdicts.has('unclear');
+  if (verdicts.has('unclear')) return '';
+  if (verdicts.has('made')) return 'made';
+  return verdicts.has('put') ? 'put' : '';
 };
 
 // The commits that a revert on main undid. log = the commits of main whose message says so, children before
@@ -60,4 +66,4 @@ const undoneBy = (log) => {
   return isUndone;
 };
 
-module.exports = { isPutOnTip, undoneBy };
+module.exports = { isPutOnTip, tipVerdictOf, undoneBy };
