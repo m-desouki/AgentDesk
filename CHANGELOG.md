@@ -4,6 +4,7 @@ All notable changes. Versions follow [semantic versioning](https://semver.org): 
 
 ## Unreleased
 
+- **The Gate cell at the top no longer calls a waiting gate running.** It names the gate that runs; when every live gate only waits for its turn it says "waiting", and its tooltip lists running and waiting gates apart.
 - **The coordinator gets the record at your every message, and a false state word is stopped once.** Each of your messages brings it the tasks in progress, the agents at work, the last gate and the Console credit. When its closing message says a task is done, merged, passed or running (or the Arabic words) and the record shows otherwise, the turn is refused once with the real value; any doubt is left alone. `"coordinatorReminders": false` turns both off.
 - **On Windows, a path that does not exist yet is no longer refused as outside the project.** The check read the drive letter twice (`C:\C:\…`).
 - **The push guard reads «ادمجهم» as no merge, and «ارفع اللقطة» as a push.** A plural pronoun or two pronouns after a merge word («ادمجهم», "merge them", "merge this into that") approve no merge; one («ادمجه», "merge it") and a bare number ("merge 270") still do. A snapshot or the repo («لقطة», «الريبو», snapshot, repo) is now an object a push word may have: «ارفع لقطة ci/demo-4», «ارفع على الريبو».

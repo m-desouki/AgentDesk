@@ -978,9 +978,10 @@ test('high load is said once: its cell turns amber or red, and the strip under t
   assert.doesNotMatch(html, /\.hc\.(hot|bad) \{[^}]*background/);
   assert.doesNotMatch(script, /OPS\.(veryHigh|high)\b/, 'no word beside the number');
   assert.match(script, /<b\$\{loadCls \? ` class="\$\{loadCls\}"` : ''\}/, 'the bar stays at every level, in the level\'s colour');
-  // the gate card names the gate with its percentage, and its state in the label; every running id is in its tooltip
-  assert.match(script, /const gateWord = \{ run: OPS\.gateRun, ok: OPS\.gateOk, fail: OPS\.gateFail, halt: OPS\.gateHalt \}\[gateState\];/);
-  assert.match(script, /tx\('gate\.tipOn', \{ ids: running\.map\(\(g\) => g\.id\)/);
+  // the gate card names the gate with its percentage, and its state in the label; every running and waiting id is in its tooltip
+  assert.match(script, /const gateWord = \{ run: OPS\.gateRun, wait: OPS\.gateWait, ok: OPS\.gateOk, fail: OPS\.gateFail, halt: OPS\.gateHalt \}\[gateState\];/);
+  assert.match(script, /tx\('gate\.tipOn', \{ ids: idsOf\(active\)/);
+  assert.match(script, /tx\('gate\.tipWait', \{ ids: idsOf\(queued\) \}\)/);
   assert.match(html, /\.hc \.v \.gid \{ display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; direction: ltr; \}/);
 });
 
