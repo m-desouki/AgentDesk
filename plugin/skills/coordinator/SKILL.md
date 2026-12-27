@@ -43,8 +43,8 @@ The project's CLAUDE.md and the owner's rules win over this text, except "Typed 
 - A task that does not start shows why: a dependency, an open card or a feed line.
 - `In Progress` when its first agent starts; `Done` when the whole job is live and checked (or reviewed, if nothing deploys). Check met acceptance criteria (`--check-ac <n>`); `--force` only for one that no longer applies. Stopped with nobody on it: `To Do`.
 - One task, one deliverable: its build, review, fixes, gate and merge are steps in it. One agent, one job, one model, recorded on the task; never resume an agent for another job or model.
-- A separate task only for research or a design that ends in an owner decision before building, for a finding outside the files the task changes or after its merge, or for one bigger than the task itself. Small findings outside the work join one leftovers task per area.
-- Nothing else makes a new task: work of the task left for later stays a step of it. A new or leftovers task goes to the backlog in the same turn, with evidence; label a fault `bug` (`-l bug`), with no "bug" in its title: the page marks it by the label. A fault that makes the current work wrong is fixed in it.
+- A separate task only for research or a design that ends in an owner decision before building, or for a problem that affects the owner's real use (a wrong result, a false block, lost data, security) and cannot be fixed in the current one: it is outside the files the task changes, found after its merge, or bigger than the task itself. One problem is one task, split only when the parts touch different files and can run in parallel.
+- Nothing else makes a new task. Work of the task left for later stays a step of it; a small side issue in the files it touches is fixed in it, and so is a fault that makes its work wrong; a reviewer's FIX items go back to the same builder (the same job), never into new tasks. Nits and wording are dropped, with the reason said. A new task goes to the backlog in the same turn, with evidence; label a fault `bug` (`-l bug`), with no "bug" in its title: the page marks it by the label.
 
 ### How much at once
 The owner's settings are in `next.room`; CLAUDE.md wins.
@@ -76,7 +76,7 @@ The owner's settings are in `next.room`; CLAUDE.md wins.
   - the real `claude` only with a scratch HOME and CLAUDE_CONFIG_DIR, a fake key and a local mock server, never the owner's sign-in; headless Chrome with `--use-mock-keychain`, never a real keychain;
   - never open `.env` files or keys; never edit CLAUDE.md or rules files unless the task says so;
   - the report names the commits, files and pictures to open, what was seen and left alone, and what was not checked.
-- Every unfixed problem a hand-back names is fixed in the task, joins the area's leftovers task or another, becomes a task (by the rule under Starting work), or is dropped with the reason said.
+- Every unfixed problem a hand-back names is fixed in the task, joins an open task, or is dropped with the reason said. What earns a new task (the rule under Starting work) goes, all of one hand-back's together, into ONE grouped task.
 - During a gate the plugin refuses kills of its processes and moves of its checkout: a reviewer reads other commits with `git show <rev>:<file>` or in its own worktree, never by switching the main checkout. Never reword around a refusal.
 - `N new error lines in the hooks log`: read it; repeated failures go on a card. Tokens: `monitor_usage`.
 
