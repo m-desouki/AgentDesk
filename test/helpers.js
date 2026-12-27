@@ -240,10 +240,14 @@ const readsAttrSource = spawnSync('git', ['--attr-source=HEAD', 'version']).stat
 // The coordinator's role lines come first in what a prompt and a session start add (lib/coordinator-role.js). The tests of the other
 // notes read the text without them: '' when nothing else came, and the parsed output null.
 const { roleText } = require('../plugin/monitor/lib/coordinator-role');
-// The role lines, and the reply-language line under them (lib/reply-language.js), when they are there.
+const { SNAPSHOT_HEAD } = require('../plugin/monitor/lib/state-claims');
+// The role lines, and the reply-language line under them (lib/reply-language.js), when they are there; then the record's
+// paragraph, which has its own tests.
 const withoutRole = (text) => {
   const role = roleText();
-  return typeof text === 'string' && text.startsWith(role) ? text.slice(role.length).replace(/^\nAgentDesk reply language:[^\n]*/, '').replace(/^\n\n/, '') : text;
+  if (typeof text !== 'string' || !text.startsWith(role)) return text;
+  const rest = text.slice(role.length).replace(/^\nAgentDesk reply language:[^\n]*/, '').replace(/^\n\n/, '');
+  return rest.startsWith(SNAPSHOT_HEAD) ? rest.replace(/^.*(?:\n\n|$)/, '') : rest;
 };
 const outputWithoutRole = (output) => {
   const context = output && output.hookSpecificOutput && output.hookSpecificOutput.additionalContext;

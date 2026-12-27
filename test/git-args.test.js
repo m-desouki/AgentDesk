@@ -84,6 +84,11 @@ const LOOKED_AT = {
     "'worktree', 'add', '-q', '--detach', '--', dir, commit",
     "'worktree', 'remove', '--force', '--', dir",
   ],
+  // the main branch is the checked one, written after refs/heads/; ref is that or a full refname git listed
+  'monitor/lib/state-claims.js': [
+    "'log', ref, '--format=%s', '-i', '--grep=task', '--max-count=5000'",
+    "'cherry', main, ref",
+  ],
   'monitor/lib/merge-guarded.js': [
     "'rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`",
     "'worktree', 'remove', '--force', '--force', '--', dir",
