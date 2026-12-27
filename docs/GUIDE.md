@@ -27,7 +27,7 @@ Everything about using AgentDesk, in the order you meet it. For the exact list o
 - AgentDesk runs a small **server** on your machine for the project and serves one **page**. You follow the page, not the chat.
 - The plugin's **hooks** record every agent. The coordinator uses the plugin's **MCP tools** to post updates and to ask you things on **cards**.
 - Your clicks on cards are written to a file. A **watcher** inside the session prints them, and the coordinator acts on them.
-- A **janitor** closes what agents leave behind. A **gate** runs the project's tests before anything is merged.
+- A **janitor** closes what agents leave behind. A **gate** runs the project's tests, and the main branch moves only to a merge commit whose full gate passed.
 
 Everything lives in plain files in the project's **state folder**. There is no database and no account.
 
@@ -444,7 +444,7 @@ What the skill already asks of every coordinator, so you need not write it:
 - It keeps each task's status current, and closes a card once its matter is settled, also when you answered in the chat.
 - It has an agent check a thing before asking you to, and writes cards you can answer without asking back.
 - A review also tries the change in use. An answer that corrects an earlier one says so.
-- A push, a change to anything public, a permanent deletion, spending and anything else that cannot be undone wait for your typed words in the chat; a click is not enough. **No file can allow them, `CLAUDE.md` included**: an agent or a run on your Console credit can edit any file of the project, so a line there is no proof that you wrote it. (Up to 1.8.0 the skill let `CLAUDE.md` allow them.)
+- A push, a change to anything public, a permanent deletion, spending and anything else that cannot be undone wait for your typed words in the chat; a click is not enough. **No file can allow them, `CLAUDE.md` included**: an agent or a run on your Console credit can edit any file of the project, so a line there is no proof that you wrote it. (Older versions let `CLAUDE.md` allow them.)
 - Before an agent's result reaches you, the coordinator looks at it itself (the diff, the files or the pictures) and gives its own view beside the agent's, saying whose is whose and what it did not check.
 - Before it says that two tasks can run at the same time, it compares the files they change (`git diff --name-only` of their branches); a gate waits while the machine's load is high or an agent runs a full test suite.
 
@@ -465,14 +465,14 @@ The page is dark or light with no switch, in the Claude app's own warm greys and
 
 ### Header
 
-Row 1 holds the identity and the status. Row 2 holds the tabs (Work, Feed, Agents) and the tools.
+The header is one row: the icon and the project's name, the verdict, the tabs (Work, Feed, Agents), the tools (all tasks, archive, search, suggestions, waiting on you), and at the end one compact group of the where chip, the gear and the language switch. When a narrow window cannot hold it, the gaps close and the inactive tabs keep only their icon.
 
 | Item | What it shows | Where the data comes from | Click |
 | --- | --- | --- | --- |
 | **Title** | The middle robot of the plugin's icon, which stands for `AgentDesk`, and in a window from 900 px the project (the `name` in the config). A `title` of your own stays in words beside the icon. The browser tab shows `AgentDesk - <project>`, with the waiting count in front | `.claude/monitor.json` | |
 | **Verdict** pill | One word for the whole page: healthy, or the number of alerts (green, amber, red). When the monitor has not answered for a minute it is grey and says "Disconnected" with the time of the last update (in a window narrower than 480 px the time alone, under 380 px only in the tooltip). Its tooltip has the alerts and when the monitor last answered | Computed from the state, see [Alerts](#alerts) | Jumps to the top of the page |
-| **Where** chip | Centred in row 1. Three icons that always keep their place: **lit** (blue) when in use, **dim** when not. **Your machine**, shown as the logo of its system (macOS, Linux, Windows): a gate, tests, a dev server, a headless browser, a simulator or high load. **Cloud**: agents are thinking on the model's servers. **Wifi**: the internet connection, lit when it answers in under 150 ms with nothing lost; amber with a faded outer arc when it is slow or losing packets; red and crossed after 3 failed pings in a row; dim when the check is off or has no answer yet. `"net": false` in the config turns the check off | Process list as the janitor classifies it, `agents.json`; the connection part: a `ping` to 1.1.1.1 every 10 seconds | Tooltip says what is in use and what is not, what runs where, and the latency or how long the connection has been down |
-| **Language** switch | Names the other language: one Arabic letter on an English page, `EN` on an Arabic one, where it is the left-most item of row 1. Its tooltip has the full name. The choice is kept in this browser (`localStorage`); the default is `language` in the config | | Reloads the page in that language |
+| **Where** chip | In the group at the end of the row. Three icons that always keep their place: **lit** (blue) when in use, **dim** when not. **Your machine**, shown as the logo of its system (macOS, Linux, Windows): a gate, tests, a dev server, a headless browser, a simulator or high load. **Cloud**: agents are thinking on the model's servers. **Wifi**: the internet connection, lit when it answers in under 150 ms with nothing lost; amber with a faded outer arc when it is slow or losing packets; red and crossed after 3 failed pings in a row; dim when the check is off or has no answer yet. `"net": false` in the config turns the check off | Process list as the janitor classifies it, `agents.json`; the connection part: a `ping` to 1.1.1.1 every 10 seconds | Tooltip says what is in use and what is not, what runs where, and the latency or how long the connection has been down |
+| **Language** switch | Names the other language: one Arabic letter on an English page, `EN` on an Arabic one. It is the last item of the row (the left-most on an Arabic page). Its tooltip has the full name. The choice is kept in this browser (`localStorage`); the default is `language` in the config | | Reloads the page in that language |
 | **Gear** | The settings and the report window, see [The gear](#the-gear). An amber mark on it: the browser blocks the notifications you turned on. A grey mark: the sound is muted. Its tooltip says which | | Opens the menu |
 | **Tabs** | Work, Feed, Agents, at every width. Under 480 px the inactive tabs show only their icon | | Switches the view |
 | **All tasks** | Icon and count of all tasks | Backlog.md task files in the repo and its worktrees | Opens the list; a row opens its details |
@@ -523,6 +523,18 @@ While a task runs on your Console credit, a bar under the cells says how many ru
 
 The page shows tokens, not dollars, except for work on your Console credit. See [section 8](#8-token-usage).
 
+<img src="images/credit-run-en.webp" width="860" alt="Work on Console credit in progress: the bar with Stop all under the cells, and API rows under Live operations">
+
+### The role line and the status line
+
+Two quiet lines sit above «Ready now».
+
+**The role line** says how the coordinator keeps to its role since the monitor started: "Coordinator: handed out 12, edited files itself 0". Handed out counts the agents it started that went through. Edited files itself counts its own `Edit`, `Write` and `NotebookEdit` calls (refused ones marked) and Bash commands that write into the project. When that number is above 0 the line turns red, and **Show** lists the time, the tool and the file of each. Agents never count. `"roleLine": false` turns it off; the exact rules are in the [reference](REFERENCE.md#the-role-line).
+
+<img src="images/role-line-en.webp" width="860" alt="The role line in red with its Show list: time, tool and file of each edit the coordinator made itself">
+
+**The status line** holds the two facts no work may skip: "Last full gate that passed: <commit> at <time>" (or "none yet"), from the ledger that `agentdesk merge` writes, and "Tasks: 14 of 20", the open tasks of the backlog against the cap of `taskCap.open`, or the number alone when no cap is set. `agentdesk status` counts the same way.
+
 ### Alerts
 
 Under the strip, one line per thing that needs attention, each with a **View** button that jumps to its place. With nothing to show there is no line, and the verdict's tooltip says "Nothing needs attention". Alerts are computed on the page from the same state; a card that waits on you is never an alert (it is the hand's count). The kinds:
@@ -549,6 +561,8 @@ After the computer slept, every wait above counts from the wake, not from before
 
 Every line ends with when the problem began, as a clock time and how long ago; a line with no time on record shows when the page first saw it.
 
+<img src="images/health-en.webp" width="860" alt="The alert lines with the server's health list: a stopped watcher, a result not delivered, a late janitor, each with since when">
+
 When only the schedule cannot be refreshed, a bar at the top says since when, and the figures that come from it (the gate figures) turn grey: they are old. After a minute without any answer the icons in the header go grey. The page goes on by itself once the server answers again; no reload is needed.
 
 ### Ready now
@@ -556,6 +570,8 @@ When only the schedule cannot be refreshed, a bar at the top says since when, an
 The last line of the panel at the top says what could start now: up to three marks (a build, a fix, a review, a task gate, a merge, the MAIN gate, a deploy) and how many there are in all. The line is for viewing only: it starts, merges and deploys nothing. When nothing is ready it says so quietly, and it is hidden when there is no open work.
 
 Click it to open one page with three parts:
+
+<img src="images/ready-now-en.webp" width="860" alt="The Ready now page: Can start now, Waiting on other work, and Room">
 
 - **Can start now:** in order, each with its priority, why it is ready and how many tasks wait on it. What is closest to done comes first (a merge before a review, a review before a build; a fix counts as the step that failed; the deploy is last, it is yours to call), then the priority, then the number of tasks waiting on it, and only then who has waited longest. Work that nobody moved for over 6 hours is under a fold.
 - **Waiting on other work:** each task and what holds it: an open dependency, a card or a decision of yours, a mockup that is not approved, a task you set aside or labelled `later`, two tasks that depend on each other, a status of your own such as `Blocked` or `Review`, the running MAIN gate, or work in the same area. The rule is the one **Remaining** uses, so the two agree, and "Tasks ready to start" in the waiting panel counts the builds of this list.
@@ -573,7 +589,7 @@ It reads Backlog.md tasks. The `priority` field (`high`, `medium`, `low`) and th
 
 Once work is merged, its labels, cards and dependencies no longer keep it out of the MAIN gate or the deploy; only `hold` holds the deploy.
 
-The coordinator gets the same list from `monitor_status` and decides what to start. What the list itself does is set by the [`scheduler` keys](REFERENCE.md#scheduler); `"mode": "off"` removes the line. `agentdesk ready-stats` says how well the list matched what really started in the last 14 days.
+When a task becomes ready (its last dependency or recorded wait ended), the feed says «TASK-n is ready» once an agent could start it, the coordinator is told once, and Remaining shows how long it has been ready without a start (`readyReminder`, on by default). The coordinator gets the same list from `monitor_status` and decides what to start. What the list itself does is set by the [`scheduler` keys](REFERENCE.md#scheduler); `"mode": "off"` removes the line. `agentdesk ready-stats` says how well the list matched what really started in the last 14 days.
 
 ### How many agents at once, and a pause
 
@@ -629,6 +645,8 @@ One table with one row per running task and per side agent (an agent with no tas
 - The **usual time** of an agent's run is, in this order: the time the coordinator set for it (`[~60m]` in the Agent description, `agentdesk agent <id>|--task TASK-n --expect 60`, or `expectedMinutes` on `monitor_progress` / `monitor_agent`; whole minutes, 1 to 360; a new run starts without it); else the median of at least 3 finished runs with the same role, model and kind of work (task runs and side runs are counted apart); else none, and the clock runs without colour or alert. The clock's tooltip says which one it is. Gates and deploys keep their lane and deploy medians.
 - **A task that runs on your Console credit** has the "API" badge and reports no percentage. A time in the task's description (`[~60m]`) is its usual time.
 - **A row that does not run** keeps its percentage and bar, and its icon says what kind of wait it is. Under the bar, or in the tooltip, it says what it waits for: the recorded wait ("Waits for the checks", "Waits for the release", "Waits until 18:00", "Waits for the review", "Waiting on TASK-9", or the reason given), "Handed back 4m ago" when a run ended and nothing else is on record, "No agent on it right now", or the next step, such as "Gate passed, waiting for merge". A step that failed is named ("Review failed"). A finished task reads "Done", or "Deployed and verified" when its deploy is on record.
+<img src="images/recorded-wait-en.webp" width="860" alt="Rows that wait: Waits for the checks, Waits until 18:00, and Waiting on TASK-9 with an hourglass">
+
 - A task whose own work is done and that **waits on another task** shows an hourglass and says «Waiting on TASK-9», not the pause icon (which stays for a task that was really stopped). The task it waits on is what the coordinator said (`agent.js --task TASK-12 --waiting-on TASK-9`, or `waitingOn` on `monitor_agent` / `monitor_progress`; `none` says it waits on nothing, a new run starts without it), else, before the task's gate, the first of the backlog task's `dependencies` that is not Done (never one that depends back on this task). Once that task is Done the row goes back to its own step. Until then «Ready now» lists it under «Waiting on other work»: «Waits for TASK-9».
 - **A task that ended on your Console credit** stays here with the "API" badge and its cost, our estimate, its reviews and fixes included. One that ended well has the green check and says "Finished · Waits for review" until Claude has taken its result; an amber sign takes the place of the check when the reviewing model found something to change, and a small sign beside the words says that it was not sure. For 30 minutes after that it says "Finished and merged", with the green check, when git proves that, and "Finished, folder removed" when only the folder is gone, which does not prove a review. Once the task is Done and its result was taken over, it has the green check and says only "Finished", like other finished work: that claims no review, and the tooltip keeps what the review said and what became of the folder. One that did not start, failed or was stopped says why, and one that no second model looked at says "Finished, not reviewed"; none of these has the green check. What the reviewing model said, what became of the work, the model and how long it took are in the tooltip. A click opens the task. Such rows are not counted in the number beside the heading.
 - **Show earlier finished tasks**, under the rows, opens the tasks that ran on your credit before those, up to 20 in all, with the same facts, what the review said and when each ended. The monitor says "Merged" only when a commit made on the run's branch is in the main branch. After a squash or a cherry-pick nothing links the two, so it says "Finished, folder removed" until the task is Done. Tasks that ran before this was recorded show only what is known.
@@ -693,12 +711,18 @@ One folded line above the live operations: how many agents, gates and deploys en
 | Row | Buttons | What a click does |
 | --- | --- | --- |
 | **Task** that needs a decision ("Start TASK-12: …?") | Start, Defer, Cancel | Start asks the coordinator to begin. Cancel asks for a reason and has the task archived, not deleted |
-| **Decision** | Approve, Reject, Defer. A decision with two or more options has one button per option instead of Approve, and a "Details and recommendation" link. An **All** button is there only when the coordinator marked the options as ones you can take together | The choice is sent to the coordinator with the option's label; **All** sends one answer that lists every option that is not a "no". The click also closes the decision |
+| **Decision** | Approve, Reject, Defer. A decision with two or more options has one button per option instead of Approve, and a "Details and recommendation" link. When the coordinator marked the options as ones you can take together, each option that is not a "no" is a tick box instead, with **Send selected (n)** and **All** under them. A card whose choice takes something away starts its summary and recommended option with "This removes: …" | The choice is sent to the coordinator with the option's label. A tick sends nothing; **Send selected** sends the ticked options as one answer, and **All** every option that is not a "no". The click also closes the decision |
 | **Question** | A text box and Send | Your text is sent as the answer |
-| **Step** for you | Done ✓, Coordinator does it, Skip, Defer; Copy next to a command | Done tells the coordinator you did it. "Coordinator does it" hands the step to the coordinator (hidden when the step cannot be handed over). Skip shows the risk and asks for a reason |
+| **Step** for you | Done ✓, Coordinator does it, Skip, Defer; Copy next to a command. A step that needs your own words in the chat shows them whole, with **Copy**, and has no reply box and no hand-over | Done tells the coordinator you did it. "Coordinator does it" hands the step to the coordinator (hidden when the step cannot be handed over, or when it needs your words). Skip shows the risk and asks for a reason |
 | **Ready** task | Start, To decisions, Defer, Cancel | "To decisions" marks the task as needing a decision |
 | **In progress** group | none new | Cards you already answered and the coordinator picked up. Not counted as waiting |
 | **Deferred** group | Restore | Brings the card back |
+
+Any card, a decision or a step, can carry up to six pictures, files under `backlog/docs`. The page does not show them; each has a **Copy open command** button that copies `open "<path>"` (the quoted path alone where there is no macOS), to paste in a terminal.
+
+<img src="images/card-phrase-en.webp" width="480" alt="A step card that shows the exact words to type in the chat, with a Copy button">
+
+<img src="images/card-pictures-en.webp" width="480" alt="A decision with tick boxes, Send selected and All, a This removes line, and Copy open command buttons for its pictures">
 
 After a click the row shows the request's state: waiting for the coordinator → in progress → done or rejected, with the coordinator's message. Defer and Restore are applied by the server at once and need no answer, and so are **Later** on an idea and **Back to suggestions**: the server adds or removes the label `later` on the draft. When Backlog.md is missing or that write fails, the click on an idea waits for the coordinator instead. A request the coordinator picked but never closed for 6 hours (`requests.staleAfterHours`) is tagged "Old, check it". A click no session picked up for that long is tagged "No session picked it up", with a tooltip that says what helps: open the project's Claude session and type `/agentdesk:start`. In both cases the card counts as waiting again, and its buttons (a task's Start too) work again.
 
@@ -747,17 +771,17 @@ The three tabs (Work, Feed, Agents) are there at every width. In a narrow window
 
 ## 4. The life of a task
 
-AgentDesk does not move a task along. The coordinator session moves it: it starts the agents that do the work, runs the gates and merges. AgentDesk works out where the task stands from what it can see, on every refresh:
+AgentDesk does not move a task along by itself. The coordinator session moves it: it starts the agents that do the work and runs `agentdesk merge`. The monitor steps in only where you turned it on: `autoGate` starts the merge of reviewed branches, and work on your Console credit starts tasks. When a builder's launch is confirmed, its task goes from To Do to In Progress in the backlog (`statusFromEvents`, on by default). AgentDesk works out where the task stands from what it can see, on every refresh:
 
 | Step | The page shows it when | Who does it |
 | --- | --- | --- |
 | 1. **Build** | An agent that is not a reviewer has a fresh `working` row for the task | The coordinator starts an agent whose description begins with the task id; the hooks record it |
 | 2. **Review** | A reviewer agent is working on the task; or the builder finished and no reviewer started yet (waiting) | The coordinator starts a reviewer |
 | 3. **Task gate** | `checks.json` has a running gate for the task id; passed or failed after it ends | The coordinator runs `agentdesk gate TASK-n <worktree>` |
-| 4. **Merge** | The task gate passed and the task's branch is not merged yet (waiting) | The coordinator merges into the main branch. AgentDesk sees the merge commit in git |
-| 5. **Full gate** | The branch is merged; the `MAIN` gate covering that merge is running, passed or failed | The coordinator runs `agentdesk gate MAIN` |
+| 4. **Merge** | The task gate passed and the task's branch is not merged yet (waiting) | The coordinator runs `agentdesk merge TASK-n <branch>` (or a batch, or the monitor does with `autoGate`): the merge is built in a temporary worktree and goes on to step 5 before the main branch moves |
+| 5. **Full gate** | The full gate runs on that merge commit; on a pass the main branch moves to it and AgentDesk sees the merge in git. On a fail nothing moves and the task stays at its gate | `agentdesk merge` runs it, on this computer or on the remote runner. `agentdesk gate MAIN` still runs a full gate of the main checkout by hand |
 | 6. **Deploy** | The full gate passed on a commit that contains the merge; an agent whose id starts with `deploy-` shows it as running | The coordinator (or a deploy agent) deploys in the project's own way |
-| 7. **Verified live** | The last deploy record contains the merge. Finished when the task's Backlog status is `Done` or the deploy agent ended | The coordinator calls `monitor_record_deploy` (or `agentdesk deploy <release> <commit>`), checks the live result and sets the task to Done |
+| 7. **Verified live** | The last deploy record contains the merge. Finished when the task's Backlog status is `Done` or the deploy agent ended | The coordinator calls `monitor_record_deploy` (or `agentdesk deploy <release> <commit>`), checks the live result and sets the task to Done. With `deploy.backupPattern` set, every deploy record needs a backup stamp |
 
 Rules worth knowing:
 
@@ -798,7 +822,7 @@ What happens when you click:
 5. The coordinator does the work, then closes it: `monitor_request_close` with `done` or `rejected` and a short message, which the page shows on the row (for a note, the answer on its card).
 6. The card itself closes like this. A **decision** is settled by your click: when you press Approve, Reject or an option, the server sets the decision's Backlog status at once (`accepted` or `rejected`), with the option you took: `status: 'accepted: A small SVG helper'`. (Backlog.md 2 takes no words after the status: there the status is `accepted`, and the option goes into the decision's empty "Decision" section, or below the text it has.) So the answer stays in `backlog/decisions/` when `.monitor` is deleted. The rest of the decision's text is not touched, and your own note is not written there. The card leaves the list right away. If you answer in the chat instead, the coordinator sets it with `backlog decision edit decision-N -s "accepted: <option>"` (Backlog.md 2: `-s accepted --decision "<option>"`). A **step** is closed by your click too: Done or Skip sets the card's status to `done` or `skipped` (with `closedBy: owner`) at once, and the coordinator's `monitor_user_action_done` afterwards leaves a `skipped` card as it is. After "Coordinator does it" the card stays open and waits for the coordinator: a click closed as `done` closes the card (`closedBy: coordinator`), and one closed as `rejected` brings the step back to you with the coordinator's message. A step whose task is Done or archived wears a quiet «Task finished» tag, and one open for 7 days wears «Old — review it»; both are hints for the coordinator, the card still shows and still counts. A **suggestion** leaves the list when `monitor_suggestion_start` turns its draft into a task.
 
-Click types: `start_task`, `to_decision`, `cancel_task`, `defer_task`, `undefer_task`, `decide`, `note`, `defer_decision`, `undefer_decision`, `user_done`, `delegate_step`, `skip_step`, `defer_user_action`, `undefer_user_action`, `accept_suggestion`, `dismiss_suggestion`, `defer_suggestion`, `undefer_suggestion`, `read_answer` (Read on an answer: kept by the server, not logged as a request and not sent to the session), and for the page's settings `set_parallel` (`on`, `off`), `set_agents` (`2`, `3`, `4`, `5`, `6`, `7`, `8`) and `set_pause` (`on`, `off`).
+Click types: `start_task`, `to_decision`, `cancel_task`, `defer_task`, `undefer_task`, `decide`, `note`, `defer_decision`, `undefer_decision`, `user_done`, `delegate_step`, `skip_step`, `defer_user_action`, `undefer_user_action`, `accept_suggestion`, `dismiss_suggestion`, `defer_suggestion`, `undefer_suggestion`, `read_answer` (Read on an answer: kept by the server, not logged as a request and not sent to the session), and for the page's settings `set_parallel` (`on`, `off`), `set_agents` (`2` to `10`) and `set_pause` (`on`, `off`).
 
 Your changes of the work on Console credit reach the session as such lines too: `set_credit` (`on`, `off`, `stopped`), `set_credit_limit` (the new limit, the old one, what is left), `set_credit_source`, `set_credit_share`, `set_credit_at_once` and `set_credit_key` (`added`, `removed`; never any part of the key). Only the server writes them, once your yes went through, so no click or request can ask for one. Several quick changes of one setting are one line. If no watcher ran, your next message brings them.
 
@@ -830,7 +854,35 @@ agentdesk gate MAIN --events-only            # only GATE-STEP / GATE-FAIL / GATE
 - **Live view.** With Node's test runner the page shows tests as they finish. Other runners still get a time bar and the final result.
 - **Before it starts** the gate runs the janitor for leftover dev servers, fixture servers and headless browsers, so a stale server cannot fail the run.
 
+<img src="images/gate-running-en.webp" width="860" alt="A running gate: its steps, the tests that run now, the failed ones grouped by file, and a gate that waits for the machine lock">
+
 The lock rules in full are in [JANITOR.md](JANITOR.md).
+
+### Merging: the main branch moves only on a passed gate
+
+`agentdesk merge TASK-n <branch>` is the way onto the main branch. In a temporary worktree it merges the task's branch into the protected branch's commit, runs the full gate on that merge commit, and moves the branch (the one the main checkout is on, from `protectedBranches`, `["main"]` by default) only when the gate passes. A pass is written to a ledger; the status line shows the last one. A fail leaves the branch where it was, and the task stays at its gate.
+
+- **A batch.** `agentdesk merge TASK-a:<branch-a> TASK-b:<branch-b> …` merges several reviewed branches in that order, one merge commit each, and runs one full gate on the last. On a fail it bisects: it moves the branch to the longest part that passes, reports the first failing task, and tries the tasks after it again as a new batch. A branch that conflicts is left out and named. One failing task among eight costs about five gates instead of eight.
+- **The gate starts by itself.** With `"autoGate": true` the monitor looks every 30 seconds and starts the next batch when no gate runs, the load is safe, and reviewed branches wait: each with a recorded `pass` verdict, unmoved since its review began, and no `hold` label. At most 6 branches go in one batch, and one feed line says the start and one the end. Off by default, because it moves the branch without anybody asking at that moment.
+- **On your own Linux server.** With `gate.remote.enabled` the full gate of each merge runs on a runner you set up with `plugin/monitor/remote-gate/setup-server.sh`: a container without network, a fresh nonce for each run, and a result signed by a key that never leaves the server. This computer checks the signature, the commit, the tree, the nonce and the log before anything is written, then runs a short macOS lane (`gate.remote.macLane`). One gate in ten (`recheckOneIn`) also runs here, and a different result stops trusting the runner. `agentdesk remote-gate check` tries it all without merging.
+- **The branch guard** refuses a Bash command of Claude's that merges into, pushes, resets, rebases or `update-ref`s a protected branch, and any git command with `--no-verify` or other hooks. It is always on, and reads the command text, so it catches mistakes.
+- **The git guard.** `agentdesk guard install`, in the project's main folder, puts a `reference-transaction` hook into the repository. It refuses to move a protected branch to a commit with no passed line in the ledger, whoever runs git. Delete the hook file to take it away. Its limits are in the [reference](REFERENCE.md#the-git-guard).
+
+### The push guard
+
+A Bash hook, for the coordinator session and its agents alike, looks at every `git push` to a remote, `gh pr create`, `gh pr merge`, `gh release create`, `upload`, `edit` or `delete`, and `npm`, `pnpm` or `yarn publish`. It lets one through when your last message in that session asks for that kind of action in your own words: «ارفع» or "push it" a push, «ادمج #12» or "merge it" a merge, «ارفع 1.8.0» a release too. A question, a report of the past, a negation or a deferral approves nothing, and neither does a bare "ok" or «نعم», since the guard cannot see the question it answers. Approval is by kind, within the turn, not by name.
+
+The setting is **Push guard** under the gear, kept with the page's other settings in `~/.agentdesk/settings`:
+
+- **warn**, the default: nothing is refused. Each push that would be refused gives the session a warning, a line in `logs/push-guard.log` and a warning on the feed.
+- **block**: such a push is refused, and so is one the guard could not check, in every permission mode of Claude Code. The switch on the page does not set it: it only turns the guard on (warn) or off, and shows block once block is set on your decision.
+- **off**: nothing is checked.
+
+`agentdesk guard install` also adds a `pre-push` hook with the same check, for a push the Bash hook could not read. A push from your own terminal is never asked. Every rule is in the [reference](REFERENCE.md#the-push-guard).
+
+### A cap on open tasks
+
+With `"taskCap": { "open": 40 }` in `.claude/monitor.json`, `agentdesk task new "title" -d "…"` creates a task only while fewer than 40 are open, and a hook refuses a direct `backlog task create` from the coordinator session and from agents. Without the key there is no cap and nothing is refused. The status line shows the count against the cap.
 
 ## 7. The janitor and the kill guard
 
@@ -842,7 +894,7 @@ agentdesk janitor --apply    # does it, posts to the feed, logs to janitor.jsonl
 agentdesk janitor --claim <pid | simulator udid> [--note "who"]
 ```
 
-`agentdesk start` also runs it as a watcher: a full round every 5 minutes. A gate runs it before the tests, and the coordinator after an agent finishes. To turn all of that off, set `"janitor": { "enabled": false }` in `.claude/monitor.json` and run `/agentdesk:start`; `status` then says `off`, and the dry run still works.
+`agentdesk start` also runs it as a watcher: a full round every 5 minutes. A gate runs it before the tests. The monitor server runs `janitor --apply` itself when an agent ends and every 10 minutes, one run at a time, records each run in `janitor.jsonl`, and turns its `ASK` lines into decision cards; `"janitor": { "auto": false }` stops only those server runs. To turn all of that off, set `"janitor": { "enabled": false }` in `.claude/monitor.json` and run `/agentdesk:start`; `status` then says `off`, and the dry run still works.
 
 - It closes only processes that provably started inside the project (their own working directory or command line, or a live ancestor's), and removes only merged, clean worktrees under `worktreesDir`.
 - Verdicts: `CLOSE`, `KEEP` (young, or its task has a working agent, or a gate is using it), `ASK` (someone typed it in a terminal, or a worktree has unmerged work: the coordinator decides or asks you), `PROTECTED` (the monitor itself, running gates, other projects, emulators you did not list), `UNSURE` (a headless browser, emulator or simulator that nothing ties to this project: never closed).
@@ -895,12 +947,14 @@ The plugin registers these hooks. All of them do nothing in a project without `.
 | `PreToolUse` | `Bash` | The kill guard ([section 7](#7-the-janitor-and-the-kill-guard)). The hook script only starts when the command text contains `kill` or `fuser` |
 | `PreToolUse` | `Bash` | The checkout guard ([section 7](#7-the-janitor-and-the-kill-guard)). The script only starts when the command text contains `checkout`, `switch`, `reset`, `merge`, `rebase` or `pull` |
 | `PreToolUse` | `Bash` | The branch guard: refuses a git command that merges into, pushes, resets, rebases or `update-ref`s a protected branch, and any git command with `--no-verify` or one that points git at other hooks (`core.hooksPath`); the way onto a protected branch is `agentdesk merge TASK-n` (`protectedBranches` in [REFERENCE.md](REFERENCE.md)). It reads command text, so it catches mistakes and is no security border. The script only starts when the command text contains `git` |
+| `PreToolUse` | `Bash` | The task cap: with `taskCap.open` set, refuses a `backlog task create` from the coordinator session or an agent once that many tasks are open; `agentdesk task new` checks the same cap ([A cap on open tasks](#a-cap-on-open-tasks)) |
+| `PreToolUse` | `Bash` | The push guard ([section 6](#the-push-guard)): checks a push, pull request, release or publish against your last message; warns only unless set to block |
 | `PostToolUse` | `TaskStop\|SubagentHandback` | Closes the row of an agent that was stopped or handed its report back |
 | `PostToolUse` | `Bash` (background), `Monitor` | A long background job (a gate, a deploy) gets a row on the page, with the number of its process, or of the Claude Code that started it when the process is not found |
 | `PostToolUse` | `AskUserQuestion`, a `wrap_up` tool | Keeps the question asked, masked and cut to 500 characters, in `run/asked/`, for the check at the end of the turn. Deleted then |
 | `PostToolUse` | `Bash` with `git stash` | Reminds the main session, once a session, that the worktrees of a repository share one stash, when there is more than one. It never blocks, and `list`, `show` and `apply` do not count. Node does not start for an agent's command. `"coordinatorReminders": false` turns it off |
 | `PostToolUse` | `Edit\|Write\|NotebookEdit` | When the main session edits a project file itself, reminds it to give the work to an agent, at most once per 30 minutes a session (the time is kept in `hook-nudges.json`). It never blocks. Not for an agent's edits, files outside the project, the backlog, the monitor's own folders (state, archive, share), `.claude` or a `CLAUDE.md`. Node does not start for an agent's edit. `"dispatchReminder": false` turns it off, and so does `AGENTDESK_SESSION_GUARD=0` |
-| `Stop` | all | Notes which recorded agents and background jobs no longer run, from the list Claude Code sends. A job that no longer runs and whose result has not come a minute later is closed as "its result did not arrive", at the end of the next turn; a result that arrives after that still replaces it. No hook opens a transcript. Holds the turn, once per thing (for the watcher, at most every 30 minutes), when a click is still pending, no watcher is alive, a question or a manual step was asked of you with no card (a question in the desktop app's wrap-up box counts too, and a card made in the turn covers a question only when it is the turn's one new card and the message asks one thing), something waits on you or is offered with no card, or the message leaves work for later and names no task. It also asks, once for each hand-back and in one message, to make the page true: an agent that built something handed back, its task is still `To Do` or `In Progress`, and nothing was recorded since. It stays silent while any agent, job or background shell of the session runs (the button watcher aside), after a review, research or plan, when the task was changed since (or a newer copy in a worktree says another status), and when something explains the status: a recorded wait, an open card that names the task, another open task it waits for, an open sub-task, or a deferred or held task. A result of a background agent is asked about only once the session has had it. `"coordinatorReminders": false` turns this question off. When a TASK agent the main session started hands back, its result is marked "not delivered" (the page marks the task) until a later feed line or card names the task, or the last message of a turn does; while one is open the turn is held, at most twice per hand-back. `"resultGuard": false` turns this off. `AGENTDESK_SESSION_GUARD=0` turns the reminders off. Neither these nor the reminders at a prompt say anything before the monitor was first started in the project. A plan's limit is noted as over when the turn began after it |
+| `Stop` | all | Notes which recorded agents and background jobs no longer run, from the list Claude Code sends. A job that no longer runs and whose result has not come a minute later is closed as "its result did not arrive", at the end of the next turn; a result that arrives after that still replaces it. No hook opens a transcript. Holds the turn, once per thing (for the watcher, at most every 30 minutes), when a click is still pending, no watcher is alive, a question or a manual step was asked of you with no card (a question in the desktop app's wrap-up box counts too, and a card made in the turn covers a question only when it is the turn's one new card and the message asks one thing), something waits on you or is offered with no card, or the message leaves work for later and names no task (`"ownerSteps": false` turns off this check of the closing message; `closingCheck` is another name for it). It also asks, once for each hand-back and in one message, to make the page true: an agent that built something handed back, its task is still `To Do` or `In Progress`, and nothing was recorded since. It stays silent while any agent, job or background shell of the session runs (the button watcher aside), after a review, research or plan, when the task was changed since (or a newer copy in a worktree says another status), and when something explains the status: a recorded wait, an open card that names the task, another open task it waits for, an open sub-task, or a deferred or held task. A result of a background agent is asked about only once the session has had it. `"coordinatorReminders": false` turns this question off. When a TASK agent the main session started hands back, its result is marked "not delivered" (the page marks the task) until a later feed line or card names the task, or the last message of a turn does; while one is open the turn is held, at most twice per hand-back. `"resultGuard": false` turns this off. In the coordinator session it also refuses the end of a turn while work is ready (a reviewed branch for its gate, or a task to start with a free agent place) and nothing of the project runs, at most twice for the same situation, and once when a line of the closing message gives a task a state word (done, merged, passed, running) that the record shows to be false; `"coordinatorReminders": false` turns both off ([reference](REFERENCE.md)). `AGENTDESK_SESSION_GUARD=0` turns the reminders off. Neither these nor the reminders at a prompt say anything before the monitor was first started in the project. A plan's limit is noted as over when the turn began after it |
 
 The role lines are the same at every prompt, at every session start (also after a compaction or a resume) and in the summary of a compaction (`plugin/monitor/lib/coordinator-role.js`):
 
@@ -1053,7 +1107,7 @@ A session uses the monitor of the folder it is open in. When its work belongs to
 - **Hooks miss cancels.** See [section 9](#9-hooks-what-fires-when).
 - **Two lanes.** The page draws a fast and a full lane, no more.
 - **Live test view** reads Node's test runner, Vitest and pytest summaries (0.2.1).
-- **macOS is the development platform.** On Linux the full test suite was run in a Debian 12 container (Node 22), and version 0.2.51 is in daily use on an Ubuntu 24.04 server (Node 20.20.2, Claude Code 2.1.326). Not tried: `systemd-inhibit`, a machine that reaches its inotify limit, a Linux desktop, and other distributions. Windows is not supported.
+- **macOS is the development platform.** On Linux the full test suite runs on Ubuntu in GitHub Actions at every change, beside macOS, and was also run in a Debian 12 container (Node 22). Not tried: `systemd-inhibit`, a machine that reaches its inotify limit, a Linux desktop, and other distributions. Windows is not supported.
 - **A project folder moved or renamed while its monitor ran.** `start` ends the old server and janitor and starts new ones, and `stop` ends them. Both do it only when the process is proven to be this project's; otherwise nothing is ended and the message says what to do.
 - **One project folder in two containers, or in a sandbox with its own process numbers.** Writes and gates wait for each other. What was started on one side cannot be checked or stopped from the other: run `stop` where `start` ran. A gate that was killed on the other side holds its lock for 3 hours; the message says which folder to delete it from.
 - **Backlog.md is the only task source.**
@@ -1107,7 +1161,7 @@ Problems met in real use, with their fixes, are in [KNOWN-ISSUES.md](KNOWN-ISSUE
 | Term | Meaning |
 | --- | --- |
 | **Owner** | You: the person who decides and follows the page |
-| **Coordinator** | The main Claude Code session. It starts agents, runs gates, merges, deploys, and talks to you |
+| **Coordinator** | The main Claude Code session. It starts agents, runs `agentdesk merge`, deploys, and talks to you. It does not edit project files itself |
 | **Agent** | A subagent started by the coordinator: a builder (executor), reviewer or planner |
 | **Monitor** | The local server and its page for one project |
 | **Feed** | The list of short updates on the page |
@@ -1119,11 +1173,14 @@ Problems met in real use, with their fixes, are in [KNOWN-ISSUES.md](KNOWN-ISSUE
 | **Watcher** | `agentdesk watch`: prints requests into the session |
 | **Gate** | A run of the project's tests whose result is recorded for an id (`TASK-n`, `MAIN`) |
 | **Lane** | Which test command a gate runs: fast (task branches) or full |
-| **Task gate / full gate** | The gate of one task's branch; the gate of the main branch |
-| **Pipeline** | Build → review → task gate → merge → full gate → deploy → verified live |
+| **Task gate / full gate** | The gate of one task's branch; the gate that `agentdesk merge` runs on a merge commit before the main branch moves (or `agentdesk gate MAIN` on the main checkout) |
+| **Gated merge** | `agentdesk merge`: the main branch moves only to a merge commit whose full gate passed; several branches can share one gate |
+| **Role line** | The line on the Work tab that counts the agents the coordinator handed work to and the files it edited itself |
+| **Pipeline** | Build → review → task gate → merge with the full gate → deploy → verified live |
 | **Worktree** | A git worktree for one task, under `worktreesDir` |
 | **Janitor** | The cleaner for leftover processes and merged worktrees |
 | **Claim** | A record that this project started a process or simulator, so the janitor may close it later |
 | **Kill guard** | The hook that refuses commands that would kill a running gate's processes |
+| **Branch guard, git guard** | The Bash hook, and the optional git hook, that keep the protected branches for `agentdesk merge` |
 | **State folder** | The folder with all of AgentDesk's files for one project (`.monitor/state`) |
 | **Side work** | An agent that works without a task |
