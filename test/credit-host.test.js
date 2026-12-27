@@ -195,8 +195,8 @@ test('F1: a stranger at the door who moves the host\'s file away and back, betwe
   const file = hosts.hostFile(it.root, it.home);
   const words = fs.readFileSync(file, 'utf8');
   fs.renameSync(file, `${file}.away`);
+  assert.equal(fs.readFileSync(`${file}.away`, 'utf8'), words);
   fs.renameSync(`${file}.away`, file);
-  assert.equal(fs.readFileSync(file, 'utf8'), words);
   await it.gone(pid, 'the end of the host', 4000);
   await it.gone(call.pid, 'the end of claude');
   await it.start();
@@ -236,9 +236,10 @@ test('R2: a stranger at the door who moves the folder of the host\'s file and th
   t.after(() => { if (fs.existsSync(`${folder}.away`)) { fs.rmSync(folder, { recursive: true, force: true }); fs.renameSync(`${folder}.away`, folder); } });
   await it.start();
   assert.equal((await it.state()).isReady, false);
+  // read where it is now: once it is back the host may see it at once, end, and take its file with it
+  assert.equal(fs.readFileSync(path.join(`${folder}.away`, path.basename(hosts.hostFile(it.root, it.home))), 'utf8'), words);
   fs.rmSync(folder, { recursive: true, force: true }); // what the server may have made meanwhile
   fs.renameSync(`${folder}.away`, folder);
-  assert.equal(fs.readFileSync(hosts.hostFile(it.root, it.home), 'utf8'), words);
   await it.gone(pid, 'the end of the host', 8000);
   await it.gone(call.pid, 'the end of claude');
   assert.deepEqual([(await it.state()).isReady, it.host()], [false, null]);
