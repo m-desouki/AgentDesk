@@ -38,6 +38,7 @@ const { isOwnFolder } = require('./lib/own-folder');
 const { NO_DEBUGGER } = require('./lib/no-debugger');
 const { liveGateHolders } = require('./lib/gate-lock');
 const { parseFrontmatter } = require('./lib/frontmatter');
+const { stateNotIgnored } = require('./lib/state-ignored');
 const { readPlainFile } = require('./lib/project-file');
 const { phase0Line } = require('./lib/phase0-status');
 const { checkWritable, isRefused, readStateJson, readStateText, openToAppend } = require('./lib/state-file');
@@ -360,6 +361,8 @@ const start = async (config, { usedPort: knownPort } = {}) => {
   console.log(startJanitor(config));
   const staleGuard = staleHookWarning(config);
   if (staleGuard) console.error(staleGuard);
+  const notIgnored = stateNotIgnored(config);
+  if (notIgnored) console.error(notIgnored);
   if (hostWords(config.root)) console.log(`credit host: ${hostWords(config.root)}`);
   console.log(`monitor: http://127.0.0.1:${config.port}`);
   const browserLine = launchLine(config, usedPort);

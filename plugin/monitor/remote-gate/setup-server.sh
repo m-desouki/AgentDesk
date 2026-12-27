@@ -23,9 +23,13 @@ RUNNER=${2:?the runner name}
 [[ "$RUNNER" =~ ^[A-Za-z0-9@._-]+$ ]] || { echo "bad runner name" >&2; exit 2; }
 [ "$(id -u)" = 0 ] || { echo "run as root" >&2; exit 2; }
 
+# Root never writes through a symbolic link in the gate user's home: that user could point one at any file of the server.
+refuse_link() { local p; for p; do [ ! -L "$p" ] || { echo "$p is a symbolic link: refused (remove it and run this again)" >&2; exit 1; }; done; }
+
 id "$U" >/dev/null 2>&1 || useradd -m -s /bin/bash -c "AgentDesk remote gate" "$U"
 UID_N=$(id -u "$U")
 grep -q "^$U:" /etc/subuid && grep -q "^$U:" /etc/subgid || { echo "no subuid/subgid range for $U" >&2; exit 1; }
+refuse_link "/home/$U"
 chmod 700 "/home/$U"
 
 # the cpu controller for this user's manager only (RHEL 9 delegates only pids and memory)
@@ -60,16 +64,18 @@ if [ "$want" != "$have" ]; then docker save "$IMAGE" | as_user env DOCKER_HOST="
 # the runner's signing key: made here, never leaves this server
 as_user mkdir -p -m 700 "/home/$U/.gate"
 [ -f "/home/$U/.gate/runner_signing_key" ] || as_user ssh-keygen -q -t ed25519 -N '' -C "$RUNNER" -f "/home/$U/.gate/runner_signing_key"
-chmod 600 "/home/$U/.gate/runner_signing_key"
+as_user chmod 600 "/home/$U/.gate/runner_signing_key"
 
 install -d -o root -g root -m 755 "$LIB"
 install -o root -g root -m 755 "$HERE/gate.sh" "$LIB/gate"
 install -o root -g root -m 644 "$HERE/summarize.js" "$LIB/summarize.js"
 printf '%s\n' "$RUNNER" > "$LIB/runner" && chmod 644 "$LIB/runner"
 
+refuse_link "/home/$U" "/home/$U/.ssh"
 install -d -o root -g root -m 755 "/home/$U/.ssh"
+refuse_link "/home/$U/.ssh" "/home/$U/.ssh/authorized_keys"
 printf 'restrict,command="%s" %s\n' "$LIB/gate" "$CLIENT_KEY" > "/home/$U/.ssh/authorized_keys"
-chown root:root "/home/$U/.ssh/authorized_keys" && chmod 644 "/home/$U/.ssh/authorized_keys"
+chown -h root:root "/home/$U/.ssh/authorized_keys" && chmod 644 "/home/$U/.ssh/authorized_keys"
 
 echo "runner public key (for allowed_signers):"
 printf '%s namespaces="agentdesk-gate" %s\n' "$RUNNER" "$(cut -d' ' -f1,2 "/home/$U/.gate/runner_signing_key.pub")"
