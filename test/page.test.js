@@ -135,6 +135,18 @@ test('«لا» and «لأ» mean no when the word ends there, never as the first
   assert.deepEqual(choices(yes), yes.map((label) => `${label}=accepted`));
 });
 
+test('«لا» that starts a yes phrase stays a yes, whatever the tashkeel; it is a no when the label then ends in «لكن لا»', () => {
+  const choices = (labels) => labels.map((label) => `${label}=${buttonsOf(decisionButtons('decision-6', [label, 'تاني']))[0].choice}`);
+  const yes = ['لا مانِع', 'لا مانِعَ من الدمج', 'لا بَأس', 'لا بَأْسَ، نفّذ', 'لا مُشكِلة', 'لا مـانع', 'لا ضرر', 'لا ضَرَرَ من ذلك', 'لا مشاكل', 'لا مَشاكِل، ابدأ',
+    // a condition or a doubt after the yes is not a no
+    'لا مانع لكن لا تنشر', 'لا مانع، بس لا تدمج قبل المراجعة', 'لا مانع لكن لا الآن', 'لا مانع سواء نُشر أو لا', 'لا مانع لكن لا؟', 'لا مانع من «لكن لا» في النص'];
+  assert.deepEqual(choices(yes), yes.map((label) => `${label}=accepted`));
+  const no = ['لا مانع لدي لكن لا', 'لا مانع لدي، ولكن لا.', 'لا بأس بس لأ', 'لا مانِع لكنْ لَا', 'لا ضرر،لكن، لا!',
+    // no yes phrase here: a different word that starts alike
+    'لا ضرورة', 'لا ضرورة لذلك'];
+  assert.deepEqual(choices(no), no.map((label) => `${label}=rejected`));
+});
+
 test('an option is kept apart with the direction of its own words, on a button and nowhere in the click', () => {
   const markup = decisionButtons('decision-4', ['الإبقاء على «القديم»', 'Keep "old"', '1.4']);
   assert.match(markup, /<bdi dir="rtl">الإبقاء على «القديم»<\/bdi><\/button>/);
