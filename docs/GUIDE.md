@@ -639,7 +639,7 @@ One table with one row per running task and per side agent (an agent with no tas
 - **Show earlier finished tasks**, under the rows, opens the tasks that ran on your credit before those, up to 20 in all, with the same facts, what the review said and when each ended. The monitor says "Merged" only when a commit made on the run's branch is in the main branch. After a squash or a cherry-pick nothing links the two, so it says "Folder removed" until the task is Done. Tasks that ran before this was recorded show only what is known.
 - **A bug** (a task with the Backlog label `bug`; the title is never read for it) shows a bug icon where the status sign stands, in the same colour, and in Remaining in place of the sign in its tile. A row that waits for your answer keeps its sign, with the bug before the number. The task's details say "Bug".
 - A finished pipeline leaves the table after 30 minutes.
-- Beside the heading, a colour legend names the model colours (Haiku, Sonnet, Opus, Fable). Each row has a dot of its model's colour in the model column.
+- Under the heading, one key row puts a word beside each row icon that does not speak for itself (review, waits on a task, to close, stopped, handing over, no result, full and fast gate, no model), then the four model clouds with their names (Haiku, Sonnet, Opus, Fable). Hover over an icon, or reach it with the keyboard, for the full sentence. On a window narrower than 1280px the rest wraps to a second line. Each row has a cloud of its model's colour in the model column.
 
 ### Remaining
 

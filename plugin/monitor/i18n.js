@@ -750,8 +750,8 @@
     'legend.title': 'مفتاح ألوان النماذج',
     // the key of the row icons of the operations list: the word beside each icon, and the plain sentence of its title ('' = the word says it)
     'ilegend.title': 'مفتاح أيقونات الصفوف',
-    'ilegend.word': { run: 'يعمل', bug: 'عيب', next: 'تنتظر خطوة', review: 'مراجعة', dep: 'تنتظر مهمة', closing: 'للإغلاق', wait: 'متوقفة', ok: 'اكتملت', fail: 'فشلت', stop: 'أوقفت', send: 'يسلم', 'k-info': 'بلا نتيجة', 'k-warn': 'تنبيه', full: 'فحص كامل', fast: 'فحص سريع', deploy: 'نشر', host: 'خلفية', none: 'بلا نموذج' },
-    'ilegend.tip': { run: 'مساعد أو فحص يعمل عليها الآن', bug: 'مهمة عليها وسم bug، بلون حالتها', next: 'أنهت مرحلتها وتنتظر التالية، أو سجل ما تنتظره', review: 'تنتظر المراجعة', dep: 'تنتظر انتهاء مهمة أخرى', closing: 'اكتملت وتنتظر الإغلاق، أو سلم المساعد تقريره', wait: 'لا شيء يعمل عليها الآن: أوقفت، أو لم تبدأ، أو تنتظر رد الخدمة أو قرارك أو مكانا شاغرا', ok: 'انتهت بنجاح', fail: 'انتهت بفشل', stop: 'توقفت قبل أن تنتهي', send: 'المساعد يسلم تقريره الآن، أو سلم نتيجته', 'k-info': 'انتهت ونتيجتها غير معروفة', 'k-warn': 'انتهت وتحتاج نظرة: لم تراجع أو طلبت تعديلات', full: '', fast: '', deploy: 'يجري النشر الآن', host: 'مهمة بلا نموذج؛ الأيقونة تقول أين تعمل: هذا الجهاز أو الخادم (Linux)', none: 'لا أحد يعمل عليها، أو نموذج من يعمل غير معروف' },
+    'ilegend.word': { review: 'مراجعة', dep: 'تنتظر مهمة', closing: 'للإغلاق', stop: 'أوقفت', send: 'يسلم', 'k-info': 'بلا نتيجة', full: 'كامل', fast: 'سريع', none: 'بلا نموذج' },
+    'ilegend.tip': { review: 'تنتظر المراجعة', dep: 'تنتظر انتهاء مهمة أخرى', closing: 'اكتملت وتنتظر الإغلاق، أو سلم المساعد تقريره', stop: 'توقفت قبل أن تنتهي', send: 'المساعد يسلم تقريره الآن، أو سلم نتيجته', 'k-info': 'انتهت ونتيجتها غير معروفة', full: '', fast: '', none: 'لا أحد يعمل عليها، أو نموذج من يعمل غير معروف' },
     'gate.titleMain': 'الفحص الكامل على الفرع الرئيسي',
     'gate.titleTask': 'فحص: {title}',
     'gate.titleDefault': 'فحص المهمة',
@@ -1711,8 +1711,8 @@
     'legend.title': 'Model colour key',
     // the key of the row icons of the operations list: the word beside each icon, and the plain sentence of its title ('' = the word says it)
     'ilegend.title': 'Row icon key',
-    'ilegend.word': { run: 'Running', bug: 'Bug', next: 'Next step', review: 'Review', dep: 'On task', closing: 'To close', wait: 'Paused', ok: 'Done', fail: 'Failed', stop: 'Stopped', send: 'Handing over', 'k-info': 'No result', 'k-warn': 'Warning', full: 'Full gate', fast: 'Fast gate', deploy: 'Deploy', host: 'Background', none: 'No model' },
-    'ilegend.tip': { run: 'An agent or a gate is on it now', bug: 'A task labelled bug, in the colour of its state', next: 'Its step is done and it waits for the next one, or what it waits for is recorded', review: 'Waiting for review', dep: 'Waiting for another task to end', closing: 'Done and waiting to be closed, or the agent handed its report', wait: 'Nothing runs on it now: stopped, not started, or waiting for the service, your decision or a free place', ok: 'Ended well', fail: 'Ended in failure', stop: 'Halted before it ended', send: 'The agent is handing its report over, or has handed back its result', 'k-info': 'Ended, its result is not known', 'k-warn': 'Ended and needs a look: not reviewed, or changes asked', full: '', fast: '', deploy: 'A deploy is running', host: 'A job with no model; the icon says where it runs: this machine or the server (Linux)', none: 'Nobody works on it, or the model of who does is not known' },
+    'ilegend.word': { review: 'Review', dep: 'On task', closing: 'To close', stop: 'Stopped', send: 'Handing over', 'k-info': 'No result', full: 'Full', fast: 'Fast', none: 'No model' },
+    'ilegend.tip': { review: 'Waiting for review', dep: 'Waiting for another task to end', closing: 'Done and waiting to be closed, or the agent handed its report', stop: 'Halted before it ended', send: 'The agent is handing its report over, or has handed back its result', 'k-info': 'Ended, its result is not known', full: '', fast: '', none: 'Nobody works on it, or the model of who does is not known' },
     'gate.titleMain': 'Full gate on main',
     'gate.titleTask': 'Gate: {title}',
     'gate.titleDefault': 'Task gate',

@@ -1082,7 +1082,7 @@ test('the agents cell: the number of working agents, a dash for none, and every 
   assert.match(cell, /\.\.\.named, limitText, \.\.\.\(onCredit\?\.lines \|\| \[\]\), keyOff, tx\('ops\.agentsTip'\)\]\.filter\(Boolean\)\.join\('\\n'\)/, 'the tooltip has one line per agent, the limit, and the credit when it is on');
   assert.match(cell, /\$\{agentsCount\}: \$\{named\.join\(tx\('list\.sep'\)\)\}/, 'the screen-reader label names them too');
   assert.doesNotMatch(html, /\.adots|\.gdot/, 'no row of marks that could be cut');
-  assert.ok(html.includes('.mlegend .mdot { -webkit-mask: none; mask: none; width: 10px; height: 3px; border-radius: 2px; }'), 'the legend key is a small dash');
+  assert.doesNotMatch(html, /mlegend|model-legend/, 'the model key is in the icon key row, not in the heading line');
   assert.match(html, /\.mdot \{ -webkit-mask: url\([^}]*border-radius: 0; \}/, 'the model mark is the filled cloud');
   const key = new Function(`${html.match(/const modelKey = [^\n]*/)[0]}; return modelKey;`)();
   assert.deepEqual(['claude-sonnet-5-5', 'Sonnet', 'opus[1m]', 'claude-haiku-5-5-20261001', 'fable', 'inherit', '', undefined].map(key), ['sonnet', 'sonnet', 'opus', 'haiku', 'fable', '', '', '']);
