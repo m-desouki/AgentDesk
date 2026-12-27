@@ -22,6 +22,7 @@ const LABELS = [
     'request failed', 'unhandled', 'monitor server stopped by an uncaught error', 'state file', 'feed: archive skipped',
     'could not remove the ended waits',
     'scheduler: git read failed', 'scheduler: the list was not logged', 'scheduler refresh failed',
+    'janitor run failed', 'janitor card failed',
     'load guard: feed line not written', 'load guard failed', 'load cards: sweep failed',
   ].map((label) => [new RegExp(`^${escapeRegExp(label)}(?![\\w-])`), label]),
   [/^page guard: index\.html or i18n\.js does not compile/, 'page does not compile'],
