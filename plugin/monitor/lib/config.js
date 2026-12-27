@@ -227,7 +227,7 @@ const mainBranchNameOf = (value, file) => {
   return value;
 };
 
-// dispatchReminder, coordinatorReminders, editGuard, resultGuard, roleLine, autoGate: true, false, or { enabled }. fallback: when it is not set.
+// dispatchReminder, coordinatorReminders, editGuard, resultGuard, readyReminder, roleLine, autoGate: true, false, or { enabled }. fallback: when it is not set.
 const switchOf = (value, file, key, fallback = true) => {
   const enabled = value && typeof value === 'object' && !Array.isArray(value) ? value.enabled : value;
   if (value === null || (enabled !== undefined && typeof enabled !== 'boolean')) throw new MonitorConfigError(`${file}: "${key}" must be true, false or { "enabled": true or false }`);
@@ -474,6 +474,8 @@ const normalize = (raw, file, explicit) => {
     editGuard: switchOf(raw.editGuard, file, 'editGuard'),
     // a TASK agent's result marked "not delivered" until the owner hears of it, and Stop's question about it (lib/result-delivery.js); false, or { "enabled": false }, turns it off
     resultGuard: switchOf(raw.resultGuard, file, 'resultGuard'),
+    // «TASK-n is ready»: the feed line, the coordinator's reminder and the page's age (lib/scheduler/ready-watch.js)
+    readyReminder: switchOf(raw.readyReminder, file, 'readyReminder'),
     // the role line on the Work tab (lib/role-line.js); false, or { "enabled": false }, turns it off
     roleLine: switchOf(raw.roleLine, file, 'roleLine'),
     // the server starts the next batch gate by itself (lib/auto-gate.js); off unless true, or { "enabled": true }
