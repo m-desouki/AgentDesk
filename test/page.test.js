@@ -895,7 +895,7 @@ test('high load is said once: its cell turns amber or red, and the strip under t
   assert.equal(opsLogic.verdictOf(alerts.filter((alert) => alert.kind === 'load')), 'warn', 'the verdict in the header still counts it');
   const script = scriptOf(html);
   assert.match(script, /const stripNow = stripAlerts\(alertsNow\);\n  keepingFocus\(\$\('alerts'\), \(\) => setHtml\('alerts', stripNow\.map\(alertLineHtml\)\.join\(''\)\)\);/);
-  assert.match(script, /loadCls === 'bad' \? 'bad' : loadCls \? 'hot' : '', '', /);
+  assert.match(script, /loadCls === 'bad' \? 'bad' : loadCls \? 'hot' : '', `\$\{OPS\.load\} \$\{oneMinute\.toFixed\(1\)\} · \$\{loadState\}`, /, 'the screen-reader name says the level');
   assert.match(html, /\.hc\.hot \{ box-shadow: [^}]*var\(--amber\)/, 'a frame, no fill');
   assert.match(html, /\.hc\.bad \{ box-shadow: [^}]*var\(--red\)/);
   assert.doesNotMatch(html, /\.hc\.(hot|bad) \{[^}]*background/);
@@ -1908,7 +1908,7 @@ test('an agent on several tasks: the row names them, and in a narrow one-line ro
   const out = chip({ alsoTasks: ['TASK-43', 'TASK-44'] });
   assert.match(out, /aria-label="The same agent also works on TASK-43 \+ TASK-44"/);
   assert.match(out, /class="en l">\+ TASK-43 \+ TASK-44<.*class="en n">\+2</);
-  assert.match(html, /\(min-width: 481px\) and \(max-width: 1179px\) \{ \.ox-also \.l \{ display: none; \} \.ox-also \.n \{ display: inline; \} \}/);
+  assert.match(html, /\(min-width: 561px\) and \(max-width: 1179px\) \{ \.ox-also \.l \{ display: none; \} \.ox-also \.n \{ display: inline; \} \}/);
 });
 
 // ---- A background job that ended by itself with its result unknown: neutral, with its own words; stopped and failed stay red ----
