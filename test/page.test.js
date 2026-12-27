@@ -147,6 +147,33 @@ test('«لا» that starts a yes phrase stays a yes, whatever the tashkeel; it i
   assert.deepEqual(choices(no), no.map((label) => `${label}=rejected`));
 });
 
+test('the kind the card gave an option wins over its words; an option without one is read from its label as before', () => {
+  const choiceOf = (label, kinds) => buttonsOf(decisionButtons('decision-7', [label, 'تاني'], false, kinds))[0].choice;
+  // the misreadings of TASK-487 and its review
+  const misread = ['لا ضرر من التأجيل', 'لا ضرر، لا تنفذ', 'لا مشاكل لكن أجّل', 'لا مانع عندي من الرفض', 'لا بأس لكن لا تنفذ'];
+  for (const label of misread) {
+    assert.equal(choiceOf(label), 'accepted', `${label}: the text alone`);
+    for (const kind of ['no', 'later']) assert.equal(choiceOf(label, { [label]: kind }), 'rejected', `${label}: ${kind}`);
+  }
+  const keep = 'لا مانع من حذف كلمة لكن لا';
+  assert.equal(choiceOf(keep), 'rejected');
+  assert.equal(choiceOf(keep, { [keep]: 'yes' }), 'accepted');
+  // a kind of another label, and a label that is a property of every object, say nothing
+  for (const label of ['لا', 'constructor', 'Keep']) assert.equal(choiceOf(label, { other: 'yes' }), choiceOf(label), label);
+  // the kinds decide the classes, the second Reject and the tick boxes too
+  const buttons = (kinds, combinable) => buttonsOf(decisionButtons('decision-8', ['Wait for it', 'Go', 'Go too'], combinable, kinds));
+  assert.deepEqual(buttons({ 'Wait for it': 'later' }).map((b) => `${b.choice}:${b.cls}`), ['rejected:no', 'accepted:pick', 'accepted:pick'], 'no second Reject');
+  assert.deepEqual(buttons({ 'Wait for it': 'later' }, true).map((b) => b.cls), ['ok', 'pick all', 'no']);
+});
+
+test('an older card\'s option to keep a thing as it is does not read as a refusal; a bare «اتركه» still does', () => {
+  const choices = (labels) => labels.map((label) => `${label}=${buttonsOf(decisionButtons('decision-6', [label, 'تاني']))[0].choice}`);
+  const yes = ['اتركها كما في التصميم', 'اتركه كما هو', 'اتركها كما هي', 'سيبه زي ما هو', 'سيبها كما هي', 'اتركها زى ما هى', 'سيبه زى ما هو', 'سيبه زي ماهو', 'Leave it as is', 'leave it as in the picture'];
+  assert.deepEqual(choices(yes), yes.map((label) => `${label}=accepted`));
+  const no = ['اتركه', 'اتركها', 'سيبه', 'اتركها كمان شوية', 'اتركه، كما قلت', 'لا، اتركه كما هو', 'leave it', 'Leave it for now', 'leave it aside'];
+  assert.deepEqual(choices(no), no.map((label) => `${label}=rejected`));
+});
+
 test('an option is kept apart with the direction of its own words, on a button and nowhere in the click', () => {
   const markup = decisionButtons('decision-4', ['الإبقاء على «القديم»', 'Keep "old"', '1.4']);
   assert.match(markup, /<bdi dir="rtl">الإبقاء على «القديم»<\/bdi><\/button>/);
@@ -189,9 +216,9 @@ test('a card that asks for a typed answer is called a question: in the card list
 test('the page wires the option buttons into the inbox row and the drawer, keeps Defer, and opens the details from the row', () => {
   const script = scriptOf(html);
   // the row: a wrapping group of option buttons under the title when there are 2+, the plain pair otherwise; Defer in both
-  assert.match(script, /\(d\.options \|\| \[\]\)\.length >= 2 \? `<div class="opts" role="group" aria-label="\$\{tx\('decision\.optionsAria'\)\}">\$\{decisionButtons\(d\.id, d\.options, d\.combinable\)\}\$\{actButton\(tx\('btn\.defer'\), 'defer_decision', d\.id\)\}<\/div>` : decisionButtons\(d\.id, d\.options, d\.combinable\) \+ actButton\(tx\('btn\.defer'\), 'defer_decision', d\.id\)/);
+  assert.match(script, /\(d\.options \|\| \[\]\)\.length >= 2 \? `<div class="opts" role="group" aria-label="\$\{tx\('decision\.optionsAria'\)\}">\$\{decisionButtons\(d\.id, d\.options, d\.combinable, d\.kinds\)\}\$\{actButton\(tx\('btn\.defer'\), 'defer_decision', d\.id\)\}<\/div>` : decisionButtons\(d\.id, d\.options, d\.combinable, d\.kinds\) \+ actButton\(tx\('btn\.defer'\), 'defer_decision', d\.id\)/);
   // the drawer draws the same buttons from the same state
-  assert.match(script, /return decisionButtons\(id, d\.options, d\.combinable\) \+ actButton\(tx\('btn\.defer'\), 'defer_decision', id\);/);
+  assert.match(script, /return decisionButtons\(id, d\.options, d\.combinable, d\.kinds\) \+ actButton\(tx\('btn\.defer'\), 'defer_decision', id\);/);
   // a visible way into the details, and the click on it reaches openItemRow although it is a button
   assert.match(script, /class="more-link" data-open-item>\$\{tx\('decision\.more'\)\}<\/button>/);
   assert.match(script, /const more = e\.target\.closest\('\[data-open-item\]'\)\?\.closest\('\.row\[data-item\]'\);\n  if \(more\) \{ openItemRow\(more\); return; \}/);
@@ -267,7 +294,7 @@ test('decision buttons: no "All" unless the card says its options can be combine
   assert.deepEqual(labels(decisionButtons('decision-5', ['Charts', 'Exports'], true)), ['ok', 'pick all', 'no'], 'the options are tick boxes, listed apart from the buttons that send');
   const script = scriptOf(html);
   // the row (with and without options) and the drawer all pass the card's own flag on
-  assert.equal((script.match(/decisionButtons\((?:d\.id|id), d\.options, d\.combinable\)/g) || []).length, 3);
+  assert.equal((script.match(/decisionButtons\((?:d\.id|id), d\.options, d\.combinable, d\.kinds\)/g) || []).length, 3);
 });
 
 test('decision buttons: "All" sends one accepted click whose note lists every option that is not a no', () => {
