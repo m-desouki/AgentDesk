@@ -99,7 +99,7 @@ test('an optimistic click settles the card on the page before the server answers
 });
 
 // ---- A decision with several options: one button per option, in the "waiting on you" row and in the drawer ----
-const buttonsOf = (markup) => [...markup.matchAll(/<button type="button" class="act ([^"]*)" data-type="(\w+)" data-target="([^"]*)"(?: data-choice="(\w+)")?(?: data-note="([^"]*)")?( disabled)?>(?:<bdi dir="\w+">)?([^<]*)(?:<\/bdi>)?<\/button>/g)]
+const buttonsOf = (markup) => [...markup.matchAll(/<button type="button" class="act ([^"]*)" data-type="(\w+)" data-target="([^"]*)"(?: data-choice="(\w+)")?(?: data-note="([^"]*)")?(?: data-tick-send)?( disabled)?>(?:<bdi dir="\w+">)?([^<]*)(?:<\/bdi>)?<\/button>/g)]
   .map(([, cls, type, target, choice, note, , label]) => ({ cls: cls.trim(), type, target, choice: choice || '', note: note || '', label }));
 const escHtml = (text) => String(text).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const decisionButtons = vm.runInNewContext(`${between('/* line-dir:begin */', '/* line-dir:end */')}\n${between('/* decision-buttons:begin */', '/* decision-buttons:end */')}; decisionButtons`, { esc: escHtml, isBusy: () => false, I18N: i18n, tx: (key, vars) => i18n.translate('ar', key, vars) });
@@ -143,7 +143,7 @@ test('an option is kept apart with the direction of its own words, on a button a
   assert.match(markup, /data-note="الإبقاء على «القديم»"/);
   const script = scriptOf(html);
   assert.match(script, /<div class="opt"><b>\$\{ownText\(o\.label\)\}<\/b>/);
-  assert.match(script, /tx\('decision\.picked', \{ choice: isolated\(asked\.note\) \}\)/);
+  assert.match(script, /tx\('decision\.picked', \{ choice: isolated\(choiceWords\(asked\.note\)\) \}\)/);
 });
 
 test('a title is printed apart with the direction of its own words, in both page directions', () => {
@@ -252,7 +252,7 @@ test('decision buttons: no "All" unless the card says its options can be combine
   const labels = (html) => buttonsOf(html).map((b) => b.cls);
   assert.deepEqual(labels(decisionButtons('decision-5', ['Stripe', 'Adyen'])), ['pick', 'pick', 'no']);
   assert.deepEqual(labels(decisionButtons('decision-5', ['Stripe', 'Adyen'], undefined)), ['pick', 'pick', 'no']);
-  assert.deepEqual(labels(decisionButtons('decision-5', ['Charts', 'Exports'], true)), ['pick', 'pick', 'pick all', 'no']);
+  assert.deepEqual(labels(decisionButtons('decision-5', ['Charts', 'Exports'], true)), ['ok', 'pick all', 'no'], 'the options are tick boxes, listed apart from the buttons that send');
   const script = scriptOf(html);
   // the row (with and without options) and the drawer all pass the card's own flag on
   assert.equal((script.match(/decisionButtons\((?:d\.id|id), d\.options, d\.combinable\)/g) || []).length, 3);
@@ -262,8 +262,8 @@ test('decision buttons: "All" sends one accepted click whose note lists every op
   const tx = (language) => (key, vars) => i18n.translate(language, key, vars);
   const inLanguage = (language) => vm.runInNewContext(`${between('/* line-dir:begin */', '/* line-dir:end */')}\n${between('/* decision-buttons:begin */', '/* decision-buttons:end */')}; decisionButtons`, { esc: escHtml, isBusy: () => false, I18N: i18n, tx: tx(language) });
   const english = buttonsOf(inLanguage('en')('decision-5', ['Charts', ' Exports ', 'Search'], true));
-  assert.deepEqual(english.map((b) => b.label), ['Charts', ' Exports ', 'Search', 'All', 'Reject']);
-  assert.deepEqual([english[3].type, english[3].target, english[3].choice, english[3].note, english[3].cls], ['decide', 'decision-5', 'accepted', 'All: Charts, Exports, Search', 'pick all']);
+  assert.deepEqual(english.map((b) => b.label), ['Send selected (0)', 'All', 'Reject']);
+  assert.deepEqual([english[1].type, english[1].target, english[1].choice, english[1].note, english[1].cls], ['decide', 'decision-5', 'accepted', 'All: Charts, Exports, Search', 'pick all']);
   const arabic = buttonsOf(decisionButtons('decision-5', ['الخيار الأول', 'الخيار الثاني'], true));
   assert.equal(arabic.find((b) => b.cls === 'pick all').note, `${i18n.strings.ar['decision.all']}: الخيار الأول${i18n.strings.ar['list.sep']}الخيار الثاني`);
   // an option that means "no" is not part of "All"; with one real option left there is nothing to combine
@@ -272,7 +272,7 @@ test('decision buttons: "All" sends one accepted click whose note lists every op
   assert.equal(buttonsOf(inLanguage('en')('decision-7', ['Ship it', 'Later'], true)).some((b) => b.cls === 'pick all'), false);
   // no "All" on a plain yes/no card, nor when the list would not fit in a note
   assert.equal(buttonsOf(inLanguage('en')('decision-8', [], true)).some((b) => b.cls === 'pick all'), false);
-  assert.equal(buttonsOf(inLanguage('en')('decision-9', ['a'.repeat(160), 'b'.repeat(160)], true)).some((b) => b.cls === 'pick all'), false);
+  assert.equal(buttonsOf(inLanguage('en')('decision-9', ['a'.repeat(2100), 'b'.repeat(2100)], true)).some((b) => b.cls === 'pick all'), false);
 });
 
 test('desktop notifications: a new waiting card, a failed gate and a finished deploy; nothing on the first look or for old news', () => {
@@ -638,7 +638,7 @@ test('duration bars: neutral up to the usual tick, amber for any run longer than
 
 // ---- The note field of a decision card: the owner's text is always drawn as text ----
 const notes = vm.runInNewContext(`${between('/* decision-notes:begin */', '/* decision-notes:end */')}; ({ noteBox, answerBlock, readNow, openAnswers, noteDrafts, sentNotes, setNotes: (m) => { notesByTarget = m; } })`, {
-  esc: escHtml, ico: (name) => `<svg data-icon="${name}"></svg>`, agoC: () => '<time class="agoc">now</time>', Map, String, Boolean, tx: (key, vars) => i18n.translate('ar', key, vars),
+  I18N: i18n, esc: escHtml, ico: (name) => `<svg data-icon="${name}"></svg>`, agoC: () => '<time class="agoc">now</time>', Map, String, Boolean, tx: (key, vars) => i18n.translate('ar', key, vars),
 });
 
 test('the note field: a one-line textarea and a send button under every open decision; the typed text is escaped, never markup', () => {
@@ -1056,7 +1056,7 @@ const clickHarness = ({ renderThrows = false, postStatus = 200, state }) => {
   const ctx = {
     console: { error() {} }, Date, Math, Set, Map, Array, Object, String, Number, JSON, Promise,
     isBusy: () => false, noteFor: () => '', NOTE_MAX: 2000, showToast: (m) => toasts.push(m), tx: (k) => k, errText: String,
-    drafts: new Map(), noteDrafts: new Map(), reasonDrafts: new Map(), setDraft: (map, k, v) => (String(v || '').trim() ? map.set(k, v) : map.delete(k)), dropDraft: (map, k) => map.delete(k), sending: new Set(), sendErrors: new Map(), drawnHtml: { clear() {} }, tick() {}, setDock() {},
+    drafts: new Map(), ticked: new Map(), noteDrafts: new Map(), reasonDrafts: new Map(), setDraft: (map, k, v) => (String(v || '').trim() ? map.set(k, v) : map.delete(k)), dropDraft: (map, k) => map.delete(k), sending: new Set(), sendErrors: new Map(), drawnHtml: { clear() {} }, tick() {}, setDock() {},
     askReason: async () => 'reason', lastState: state, rawState: state, CSS: { escape: (x) => x },
     document: { querySelectorAll: () => [] },
     postAction: async ({ clientId, ...body }) => { posts.push(body); clientIds.push(clientId); return { ok: postStatus === 200, status: postStatus, json: async () => ({}) }; },
@@ -1404,7 +1404,7 @@ const abortHarness = () => {
     // the server takes the request and never answers; only the abort ends the wait
     fetch: (_url, { body, signal }) => { sent.push(JSON.parse(body)); return new Promise((_resolve, reject) => signal.addEventListener('abort', () => { aborted++; reject(Object.assign(new Error('aborted'), { name: 'AbortError' })); })); },
     isBusy: () => false, noteFor: () => '', NOTE_MAX: 2000, showToast: (m) => toasts.push(m), tx: (k, v) => (v ? `${k}:${v.error}` : k), errText: String,
-    drafts: new Map(), noteDrafts: new Map(), reasonDrafts: new Map(), setDraft() {}, dropDraft() {}, sending: new Set(), sendErrors: new Map(), drawnHtml: { clear() {} }, tick: () => { ticks++; }, setDock() {},
+    drafts: new Map(), ticked: new Map(), noteDrafts: new Map(), reasonDrafts: new Map(), setDraft() {}, dropDraft() {}, sending: new Set(), sendErrors: new Map(), drawnHtml: { clear() {} }, tick: () => { ticks++; }, setDock() {},
     setSendError: (target, message) => ctx.sendErrors.set(target, message), clearSendError: (target) => ctx.sendErrors.delete(target),
     askReason: async () => 'reason', lastState: state, rawState: state, CSS: { escape: (x) => x }, document: { querySelectorAll: () => [] },
   };
@@ -1511,7 +1511,7 @@ test('refused clicks are told in the page\'s language, also a plain 403, 413 or 
 });
 
 const draftsHarness = (storage, lastState) => vm.runInNewContext(`${between('/* drafts-store:begin */', '/* drafts-store:end */')}; ({ drafts, noteDrafts, reasonDrafts, setDraft, dropDraft, hasDrafts, pruneDrafts, draftMeta })`,
-  { drafts: new Map(), noteDrafts: new Map(), reasonDrafts: new Map(), sessionStorage: storage, lastState, JSON, Array, Object, String, Number, Date });
+  { drafts: new Map(), ticked: new Map(), noteDrafts: new Map(), reasonDrafts: new Map(), sessionStorage: storage, lastState, JSON, Array, Object, String, Number, Date });
 const memoryStorage = () => { const store = new Map(); return { store, getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, v) }; };
 const draftState = (over = {}) => ({ decisions: [{ id: 'decision-1', open: true, date: '2026-11-29' }], userActions: [{ id: 'cf-login', createdAt: '2026-11-29T10:00:00Z' }], tasks: [{ id: 'TASK-5', status: 'To Do', created_date: '2026-11-28' }], suggestions: [], ...over });
 
