@@ -4294,6 +4294,8 @@ const alertLineHtml = (alert) => alert.kind === 'problem' ? problemLineHtml(aler
   ? `<button type="button" class="al sum" role="listitem" data-jump="${alert.go}" data-key="alert:lateSum" title="${esc(lateSumText(alert))}">${ico(ALERT_ICON.lateSum)}<span class="t" dir="auto">${lateSumHtml(alert)}</span></button>`
   : `<button type="button" class="al ${alert.level}" role="listitem"${alert.go ? ` data-jump="${alert.go}"` : ' disabled'} data-key="${esc(`alert:${alert.kind}:${alert.id || ''}`)}">${ico(ALERT_ICON[alert.kind])}<span class="t">${esc(alertText(alert))}</span>${alert.go ? `<span class="go">${OPS.view}${ico('chev')}</span>` : ''}</button>`;
 const VERDICT_ICON = { ok: 'circleCheck', info: 'info', warn: 'alert', bad: 'x', lost: 'alert' };
+// One set of inputs for the strip: renderHealth shows it and the clock counts it again. Two sets that differ make them call each other for ever.
+const alertsOf = (s, now) => computeAlerts({ rows: (s.pipeline?.rows || []).filter((r) => r.state !== 'done'), loose: s.pipeline?.loose || [], gatesRecent: gates?.recent || [], machine: s.machine || {}, timing: s.timing, lanes: gates?.lanes, now, lost: document.body.classList.contains('lost'), mainHead: s.deploy?.mainHead || '', stateWarnings: s.stateWarnings || [], problems: problemsNow(), creditStop: creditStopNow(), creditLostAt: creditLostNow(), keyAccepted: keyAcceptedNow(), hidden: alertsHidden });
 const renderHealth = () => {
   const s = lastState;
   if (!s) return;
@@ -4301,7 +4303,7 @@ const renderHealth = () => {
   const now = Date.now();
   const rows = (s.pipeline?.rows || []).filter((r) => r.state !== 'done');
   const loose = s.pipeline?.loose || [];
-  alertsNow = computeAlerts({ rows, loose, gatesRecent: gates?.recent || [], machine: s.machine || {}, timing: s.timing, lanes: gates?.lanes, now, lost: document.body.classList.contains('lost'), mainHead: s.deploy?.mainHead || '', stateWarnings: s.stateWarnings || [], problems: problemsNow(), creditStop: creditStopNow(), creditLostAt: creditLostNow(), keyAccepted: keyAcceptedNow(), hidden: alertsHidden });
+  alertsNow = alertsOf(s, now);
   const verdict = verdictOf(alertsNow);
   const v = $('verdict');
   v.className = `verdict ${verdict}`;
@@ -4854,7 +4856,7 @@ const tickClocks = () => {
     const have = [...document.querySelectorAll('#now [data-loose-phase]')].map((el) => `${el.dataset.key}:${el.dataset.loosePhase}`).sort().join();
     if (want !== have) { redrawingNow = true; try { renderNow(lastState); } finally { redrawingNow = false; } return; }
     // A clock that crossed twice its usual time is a new alert: the strip is worked out again when the count would change.
-    const late = computeAlerts({ rows: (lastState.pipeline?.rows || []).filter((r) => r.state !== 'done'), loose: lastState.pipeline?.loose || [], gatesRecent: gates?.recent || [], machine: lastState.machine || {}, timing: lastState.timing, lanes: gates?.lanes, now, lost: document.body.classList.contains('lost'), mainHead: lastState.deploy?.mainHead || '', stateWarnings: lastState.stateWarnings || [], problems: problemsNow(), creditStop: creditStopNow(), keyAccepted: keyAcceptedNow(), hidden: alertsHidden });
+    const late = alertsOf(lastState, now);
     if (late.length !== alertsNow.length) renderHealth();
   }
 };

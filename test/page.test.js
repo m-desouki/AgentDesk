@@ -519,7 +519,10 @@ test('alerts: failed steps and gates, a failed side job, high load, a clock past
 
   const script = scriptOf(html);
   // the strip is fed from the state and the gates the page already holds, and a waiting card is only the hand icon's count
-  assert.match(script, /alertsNow = computeAlerts\(\{ rows, loose, gatesRecent: gates\?\.recent \|\| \[\], machine: s\.machine \|\| \{\}, timing: s\.timing, lanes: gates\?\.lanes, now, lost: document\.body\.classList\.contains\('lost'\), mainHead: s\.deploy\?\.mainHead \|\| '', stateWarnings: s\.stateWarnings \|\| \[\], problems: problemsNow\(\), creditStop: creditStopNow\(\), creditLostAt: creditLostNow\(\), keyAccepted: keyAcceptedNow\(\), hidden: alertsHidden \}\);/);
+  assert.match(script, /const alertsOf = \(s, now\) => computeAlerts\(\{ rows: \(s\.pipeline\?\.rows \|\| \[\]\)\.filter\(\(r\) => r\.state !== 'done'\), loose: s\.pipeline\?\.loose \|\| \[\], gatesRecent: gates\?\.recent \|\| \[\], machine: s\.machine \|\| \{\}, timing: s\.timing, lanes: gates\?\.lanes, now, lost: document\.body\.classList\.contains\('lost'\), mainHead: s\.deploy\?\.mainHead \|\| '', stateWarnings: s\.stateWarnings \|\| \[\], problems: problemsNow\(\), creditStop: creditStopNow\(\), creditLostAt: creditLostNow\(\), keyAccepted: keyAcceptedNow\(\), hidden: alertsHidden \}\);/);
+  assert.match(script, /alertsNow = alertsOf\(s, now\);/);
+  assert.match(script, /const late = alertsOf\(lastState, now\);/);
+  assert.equal(script.match(/computeAlerts\(\{/g).length, 1, 'one call, so the clock and the strip cannot differ');
   assert.equal(/waitingNow/.test(between('/* ops-logic:begin */', '/* ops-logic:end */')), false);
   assert.match(script, /stripNow\.map\(alertLineHtml\)\.join\(''\)\)\);\n  tickClocks\(\);/, 'with no alert the strip shows nothing under the cells: the verdict pill says it');
   assert.match(html, /<section class="panel waitzone dock" id="inbox-sec" role="dialog"/);
@@ -1166,7 +1169,7 @@ const clockHarness = ({ loose, domOrder, renderNowKeepsDom }) => {
   const ctx = {
     Date, Number, document: { body: { classList: { contains: () => false } }, querySelectorAll: (sel) => (sel === '#now [data-loose-phase]' ? rows : []) },
     fmtClock: String, paintProgress() {}, bulletFill: () => ({ fill: 0, over: false, beyond: 0 }),
-    lastState: { pipeline: { loose, rows: [] } }, loosePhase: (a) => a.phase, gates: null, alertsNow: [], computeAlerts: () => [], creditStopNow: () => '', creditLostNow: () => '', keyAcceptedNow: () => false, alertsHidden: [], renderHealth() {},
+    lastState: { pipeline: { loose, rows: [] } }, loosePhase: (a) => a.phase, gates: null, alertsNow: [], alertsOf: () => [], creditStopNow: () => '', creditLostNow: () => '', keyAcceptedNow: () => false, alertsHidden: [], renderHealth() {},
     problemsNow: () => [],
     renderNow: () => { calls++; depth++; maxDepth = Math.max(maxDepth, depth); if (!renderNowKeepsDom) rows.length = 0; ctx.tickClocks(); depth--; }, // the real renderNow ends with tickClocks()
   };
@@ -1188,6 +1191,24 @@ test('tickClocks: a real difference redraws once and never recurses, even when t
   assert.doesNotThrow(() => { h.tick(); h.tick(); });
   assert.equal(h.stats().maxDepth, 1);
   assert.equal(h.stats().calls, 2, 'one redraw per tick, not a chain');
+});
+
+// The strip is worked out in renderHealth and again by the clock: when the two see different inputs their counts differ, and they call each other for ever.
+test('tickClocks: a yes that a stop took does not set it and renderHealth calling each other', () => {
+  const start = html.indexOf('const alertsOf = ');
+  const shared = start > 0 ? html.slice(start, html.indexOf('const renderHealth = ', start)) : '';
+  const drawn = /\n  alertsNow = (.*);\n/.exec(html.slice(html.indexOf('const renderHealth = ')))[1]; // what renderHealth counts, as the page writes it
+  const code = `let redrawingNow = false;\n${shared}${html.slice(html.indexOf('const tickClocks = () => {'), html.indexOf('setInterval(tickClocks, 1000);'))}
+    const renderHealth = () => { if (++redraws > 3) throw new Error('renderHealth again and again'); const s = lastState, now = Date.now(), rows = [], loose = []; alertsNow = ${drawn}; tickClocks(); };
+    renderHealth();`;
+  const ctx = {
+    document: { body: { classList: { contains: () => false } }, querySelectorAll: () => [] },
+    lastState: { pipeline: { loose: [], rows: [] } }, gates: null, alertsNow: [], alertsHidden: [], redraws: 0, computeAlerts: opsLogic.computeAlerts, fmtClock: String, paintProgress() {}, bulletFill: () => ({ fill: 0, over: false, beyond: 0 }),
+    problemsNow: () => [], creditStopNow: () => '', creditLostNow: () => new Date().toISOString(), keyAcceptedNow: () => false,
+  };
+  vm.runInNewContext(code, ctx);
+  assert.deepEqual(Array.from(ctx.alertsNow, (alert) => alert.kind), ['creditLost']);
+  assert.equal(ctx.redraws, 1);
 });
 
 test('the count of merged-but-not-deployed commits lives only in the deploy cell, not also in a header chip', () => {
