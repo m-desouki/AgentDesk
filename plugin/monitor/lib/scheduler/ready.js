@@ -83,7 +83,7 @@ const stepText = (line) => [
   STEP_WORD[line.action] || line.action,
   line.rereview ? '(again, after the fix)' : line.failedStage ? `(after the ${line.failedStage})` : line.noGate ? '(no gate recorded in this project)' : '',
 ].filter(Boolean).join(' ');
-const holdText = (hold) => (hold.code === 'area' ? `${hold.on[0]} (same area: ${hold.area})` : hold.code === 'main' ? 'the running MAIN gate' : hold.code === 'status' ? `a change of its status (${hold.status})` : hold.code === 'cycle' ? `${hold.on.join(', ')} (they depend on each other)` : hold.on ? hold.on.join(', ') : HOLD_WORD[hold.code] || hold.code);
+const holdText = (hold) => (hold.code === 'area' ? `${hold.on[0]} (same area: ${hold.area})` : hold.code === 'main' ? 'the MAIN gate' : hold.code === 'status' ? `a change of its status (${hold.status})` : hold.code === 'cycle' ? `${hold.on.join(', ')} (they depend on each other)` : hold.on ? hold.on.join(', ') : HOLD_WORD[hold.code] || hold.code);
 const capped = (lines, toText) => [...lines.slice(0, MAX_LINES).map(toText), ...(lines.length > MAX_LINES ? [`+${lines.length - MAX_LINES} more`] : [])];
 
 const compactList = (list) => {
