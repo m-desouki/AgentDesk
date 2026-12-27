@@ -248,6 +248,7 @@ const TOOLS = [
         title: text('The question, in the project language'), ...explanationProperties,
         startsNothing: { type: 'boolean', description: 'true when no option of the card starts work on a task it names. Without it the card is refused while such a task depends or waits on one an agent is working on' },
         ownerAsked: text('Only after the owner rejected a card for the same task: their own words that asked for this one, 3 to 300 characters. Never your own reason'),
+        matters: { type: 'integer', minimum: 1, maximum: 20, description: 'How many separate things your final message of this turn leaves with the owner, this card included; each needs its own card (or an open card named by id). Left out, nothing is checked' },
       },
       required: ['title', 'summary'],
     },
@@ -276,7 +277,7 @@ const TOOLS = [
     description: 'Opens a step card on the monitor page. Applies to a step only the owner can do by hand, or a question that needs a typed answer; a choice is a decision card (monitor_decision_create).',
     inputSchema: {
       type: 'object',
-      properties: { id: text('Short id: letters, digits, dots, dashes'), title: text('What to do'), detail: text('Steps, in the project language'), command: text('A shell command to copy, if any'), phrase: text('The exact words the owner must type in the chat, one line, up to 200 characters; the card shows them with a Copy button. Do not repeat them in detail'), risk: text('What can go wrong, if anything'), question: { type: 'boolean', description: 'true when the owner must type an answer' }, delegatable: { type: 'boolean', description: 'false when the coordinator can never do it instead' }, task: text('The TASK-n this step blocks, if any (the Remaining list shows the task as waiting on the owner)'), pictures: explanationProperties.pictures },
+      properties: { id: text('Short id: letters, digits, dots, dashes'), title: text('What to do'), detail: text('Steps, in the project language'), command: text('A shell command to copy, if any'), phrase: text('The exact words the owner must type in the chat, one line, up to 200 characters; the card shows them with a Copy button. Do not repeat them in detail'), risk: text('What can go wrong, if anything'), question: { type: 'boolean', description: 'true when the owner must type an answer' }, delegatable: { type: 'boolean', description: 'false when the coordinator can never do it instead' }, task: text('The TASK-n this step blocks, if any (the Remaining list shows the task as waiting on the owner)'), pictures: explanationProperties.pictures, matters: { type: 'integer', minimum: 1, maximum: 20, description: 'How many separate things your final message of this turn leaves with the owner, this card included; each needs its own card (or an open card named by id). Left out, nothing is checked' } },
       required: ['id', 'title'],
     },
     run: (input) => runScript('card.js', ['action-open', JSON.stringify(input)]),
