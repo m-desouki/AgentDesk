@@ -109,4 +109,43 @@ const takeTestLocks = ({ worktree, say = console.log, env = process.env, sayEver
   };
 };
 
-module.exports = { takeSuiteLock, takeTestLocks, lockDir, runCapSeconds, NAME };
+// ---- The light lock (TASK-498): a run of named files (`node scripts/test.js test/a.test.js`) takes one of LIGHT_SLOTS places of this
+// project instead of the machine lock, so at most two run at once, and none starts while the load is in danger. Same file locks as the
+// old lock (judged by pid and start time), in the project's state folder (<stateDir>/locks), else in the old lock's folder.
+const LIGHT_SLOTS = 2;
+const lightName = (n) => `light-test-${n}`;
+const sleepMs = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Math.max(1, ms));
+
+// Waits while busy() gives a reason ('' when free); says each new reason, and the same one again every sayEveryMs. Returns the ms waited.
+const waitWhileBusy = ({ busy, say = console.log, pollMs = 2000, sayEveryMs = SAY_EVERY_MS, sleep = sleepMs }) => {
+  const started = Date.now();
+  let told = '';
+  let saidAt = 0;
+  for (let why = busy(); why; why = busy()) {
+    if (why !== told || Date.now() - saidAt >= sayEveryMs) { say(`test lock: waiting for ${why}`); told = why; saidAt = Date.now(); }
+    sleep(pollMs);
+  }
+  if (told) say(`test lock: taken after ${Math.round((Date.now() - started) / 1000)}s of waiting, the tests start`);
+  return Date.now() - started;
+};
+
+// Returns release(). busy(): why no run may start now ('' when it may), asked before each try.
+const takeLightLock = ({ dir, worktree = '', slots = LIGHT_SLOTS, busy = () => '', say = console.log, pollMs = 2000, sayEveryMs = SAY_EVERY_MS, sleep = sleepMs }) => {
+  try { fs.mkdirSync(dir, { recursive: true, mode: 0o700 }); }
+  catch (e) { if (!NOT_WRITABLE.includes(e.code)) throw e; say(`test lock: ${dir} cannot be written (${e.code}), so this run does not wait for the others`); return () => {}; }
+  let taken = 0;
+  const tryTake = () => {
+    for (let n = 1; n <= slots && !taken; n += 1) if (gateLock.acquire(lightName(n), { dir, info: { worktree, kind: 'light' }, waitMs: 0, probes: PROBES }).ok) taken = n;
+    return taken;
+  };
+  try {
+    waitWhileBusy({ busy: () => busy() || (tryTake() ? '' : `a place: ${slots} other test runs of this project are running`), say, pollMs, sayEveryMs, sleep });
+  } catch (e) {
+    if (!NOT_WRITABLE.includes(e.code)) throw e;
+    say(`test lock: ${dir} cannot be written (${e.code}), so this run does not wait for the others`);
+    return () => {};
+  }
+  return () => { gateLock.release(lightName(taken), { dir }); };
+};
+
+module.exports = { takeSuiteLock, takeTestLocks, takeLightLock, waitWhileBusy, lightName, LIGHT_SLOTS, lockDir, runCapSeconds, NAME };

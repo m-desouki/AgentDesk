@@ -3072,7 +3072,6 @@ const WHERE_OS_ICONS = {
 const WHERE_OS_NAMES = { darwin: 'macOS', linux: 'Linux', win32: 'Windows' };
 const pickWhereOs = (platform) => Object.hasOwn(WHERE_OS_ICONS, platform) ? platform : 'darwin';
 /* where-icon:end */
-const HIGH_LOAD_AVERAGE = 10;
 const HEAVY_LOCAL_KIND_AR = tx('where.kind');
 const describeMachine = (platform) => WHERE_OS_NAMES[platform] ? tx('where.machineOs', { os: WHERE_OS_NAMES[platform] }) : tx('where.machine');
 const describeLocalWork = (s) => {
@@ -3081,7 +3080,7 @@ const describeLocalWork = (s) => {
   const gateIds = runningGates.length ? runningGates.map((g) => g.id) : (m.gateIds || []);
   const jobs = [...gateIds.map((id) => tx('where.gate', { id })), ...Object.keys(m.heavyLocalWork || {}).filter((kind) => HEAVY_LOCAL_KIND_AR[kind]).map((kind) => HEAVY_LOCAL_KIND_AR[kind])];
   if (jobs.length) return tx('where.local', { machine: describeMachine(m.platform), jobs: jobs.join(' + ') });
-  return Number(m.five) >= HIGH_LOAD_AVERAGE ? tx('where.highLoad', { load: m.five }) : '';
+  return m.level === 'high' || m.level === 'danger' ? tx('where.highLoad', { load: m.one }) : ''; // the server's level (lib/load-level.js)
 };
 const describeModelWork = (s) => {
   const thinkingAgents = workingAgents(s.workers).length;
@@ -3557,8 +3556,6 @@ const fmtClock = (ms) => {
 /* ops-logic:begin */
 const OVER_USUAL = 1.5; // the clock turns amber past this multiple of the usual time
 const LATE_USUAL = 2; // and the row becomes an alert past this one
-const HIGH_LOAD = 10; // 5-minute load average: amber from here
-const VERY_HIGH_LOAD = 20; // red from here
 const FAILED_GATE_WINDOW_MS = 24 * 3600 * 1000; // a gate that failed longer ago than this is history, not an alert (the full gate on the commit main still stands at has no such limit)
 // One state per step of a row's stage bar: the steps before the current one are done, the current one has the row's state.
 // The status of a task row, one rule from the server's row: a finished one is ok; a waiting one whose own work is done and that waits on
@@ -3721,8 +3718,8 @@ const computeAlerts = ({ rows = [], loose = [], gatesRecent = [], machine = {}, 
     const mark = `side:${agent.id}:${agent.endedAt || ''}`;
     if (!hidden.includes(mark)) alerts.push({ level: 'bad', kind: 'sideFailed', id: agent.id, name: agent.note || agent.id, role: isJobAgent(agent) ? 'job' : agent.role || '', marks: [mark], go: 'now-sec' });
   }
-  const five = Number(machine.five) || 0;
-  if (five >= HIGH_LOAD) alerts.push({ level: five >= VERY_HIGH_LOAD ? 'bad' : 'warn', kind: 'load', load: five });
+  // the load level is the server's (lib/load-level.js, from the core count, with the danger state's time rule): high amber, danger red
+  if (machine.level === 'high' || machine.level === 'danger') alerts.push({ level: machine.level === 'danger' ? 'bad' : 'warn', kind: 'load', load: Number(machine.one) || 0 });
   const isSaidByKey = KEY_REFUSALS.includes(creditStop) && isKeyRefusalSaid; // the alert of the tasks it stopped says it
   if (creditStop && creditStop !== 'owner' && !isSaidByKey) alerts.push({ level: 'warn', kind: 'creditStopped', why: creditStop, go: 'credit' }); // the owner knows about the own stop
   for (const row of rows) {
@@ -4356,13 +4353,19 @@ const renderHealth = () => {
     relTip, '', '', deploying ? 'run' : !dep.commit ? 'off' : pend.length ? 'wait' : 'ok');
   const m = s.machine || {};
   const oneMinute = Number(m.one) || 0; // the header shows the last minute, the number `uptime` prints first; the tooltip lists all three
-  const scale = Math.max(HIGH_LOAD * 1.2, oneMinute * 1.05);
-  const loadCls = oneMinute >= VERY_HIGH_LOAD ? 'bad' : oneMinute >= HIGH_LOAD ? 'over' : '';
+  // the level and its lines are the server's (lib/load-level.js): high from the core count n, danger above 3n
+  const loadLimits = m.limits || {};
+  const highAt = Number(loadLimits.high) || Number(m.cores) || 10;
+  const dangerAt = Number(loadLimits.danger) || highAt * 3;
+  const loadLevel = ['high', 'danger'].includes(m.level) ? m.level : 'safe';
+  const scale = Math.max(highAt * 1.2, oneMinute * 1.05);
+  const loadCls = loadLevel === 'danger' ? 'bad' : loadLevel === 'high' ? 'over' : '';
+  const guardNote = m.guard && m.guard.active ? ` · ${tx('load.guardOn', { step: m.guard.step, since: isolated(String(new Date(m.guard.since).toTimeString()).slice(0, 5)) })}` : '';
   const load = cell('health', loadCls ? 'alert' : 'cpu', OPS.load,
     // High load is said here, once, by colour: the card's frame, square, number and bar turn amber (red when very high). No word beside the
     // number and no second line under the strip; the tooltip names the level.
-    `${num(oneMinute.toFixed(1), loadCls === 'bad' ? 'bad' : loadCls ? 'warn' : '')}<span class="ox-meter" aria-hidden="true" style="--at:${((HIGH_LOAD / scale) * 100).toFixed(1)}%"><b${loadCls ? ` class="${loadCls}"` : ''} style="width:${Math.min(100, (oneMinute / scale) * 100).toFixed(1)}%"></b><u></u></span>`,
-    tx('load.tip', { name: tx('pill.load'), state: tx('load.level')[oneMinute >= VERY_HIGH_LOAD ? 'bad' : oneMinute >= HIGH_LOAD ? 'mid' : 'ok'], one: m.one, five: m.five, fifteen: m.fifteen, cores: m.cores, gates: (m.gateIds || []).join(tx('list.sep')) || tx('empty.none') }), loadCls === 'bad' ? 'bad' : loadCls ? 'hot' : '', '', loadCls === 'bad' ? 'bad' : loadCls ? 'wait' : '');
+    `${num(oneMinute.toFixed(1), loadCls === 'bad' ? 'bad' : loadCls ? 'warn' : '')}<span class="ox-meter" aria-hidden="true" style="--at:${((highAt / scale) * 100).toFixed(1)}%"><b${loadCls ? ` class="${loadCls}"` : ''} style="width:${Math.min(100, (oneMinute / scale) * 100).toFixed(1)}%"></b><u></u></span>`,
+    tx('load.tip', { name: tx('pill.load'), state: { safe: tx('load.safe', { high: highAt }), high: tx('load.high', { high: highAt, danger: dangerAt }), danger: tx('load.danger', { danger: dangerAt }) }[loadLevel] + guardNote, one: m.one, five: m.five, fifteen: m.fifteen, cores: m.cores, gates: (m.gateIds || []).join(tx('list.sep')) || tx('empty.none') }), loadCls === 'bad' ? 'bad' : loadCls ? 'hot' : '', '', loadCls === 'bad' ? 'bad' : loadCls ? 'wait' : '');
   // What this project has used, in all: the tokens of its Claude Code sessions without cache reads, since the monitor was activated here,
   // and the dollars of its runs on a Console key (from the same answer as the credit panel). A run on the key is a claude of its own with
   // a settings folder of its own, without this plugin, so its tokens are not in the first number. The panel the cell opens has the days.
@@ -4714,6 +4717,7 @@ const machineWaitText = (g, { tx, txn, clock }) => {
   if (g.phase === 'queued') {
     const wait = g.wait || { layer: 'machine', holder: null };
     if (wait.layer === 'local') return { cls: 'm', text: tx('mwait.local') };
+    if (wait.layer === 'load') return { cls: 'm', text: wait.held ? tx('mwait.held') : tx('mwait.load', { load: wait.load ?? '?', limit: wait.limit ?? '?' }) };
     const h = wait.holder;
     if (!h) return { cls: 'm', text: tx('mwait.unknown') };
     const known = tx('mwait.known', { project: h.project || '?', task: h.task || '?', since: clock(h.since) || '?' });

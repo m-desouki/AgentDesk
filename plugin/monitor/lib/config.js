@@ -397,6 +397,8 @@ const normalize = (raw, file, explicit) => {
       testNamesFile: typeof gate.testNames === 'string' && gate.testNames ? confined('gate.testNames', path.resolve(root, gate.testNames)) : '',
       // verify.js stops a gate that runs longer than this (a hung test would otherwise keep the checkout lock for ever); 0 = no limit
       timeoutSeconds: gateTimeoutSeconds(gate.timeoutSeconds, file),
+      // a gate starts its tests only while the 1-minute load is at most this many times the core count (verify.js); 1 = the core count
+      loadStartPerCore: numberIn(gate.loadStartPerCore, 0.1, 100, 1),
       // 0.2.2: the gate prints GATE-STEP / GATE-FAIL / GATE-DONE event lines (lib/gate-events.js); false = only with --events-only
       streamEvents: streamEventsOf(gate.streamEvents, file),
       jobCommands: jobCommandsOf(gate.jobCommands, file),

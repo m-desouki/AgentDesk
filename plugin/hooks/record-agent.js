@@ -628,6 +628,15 @@ const trailMonitor = (config, event, options) => [config, ...otherMonitors(confi
 
 const isAgentTool = (event) => AGENT_TOOLS.includes(event.tool_name);
 
+// The refusal while the monitor's load guard holds this project (its file is fresh only while the server runs), or ''.
+const loadDanger = (config) => {
+  let guard;
+  try { guard = require('../monitor/lib/load-guard').readGuard(config.stateDir); } catch { return ''; }
+  if (!guard.active) return '';
+  const load = Number.isFinite(Number(guard.one)) ? ` (1-minute load ${Number(guard.one).toFixed(1)}, above ${guard.danger || '3 x the cores'})` : '';
+  return `AgentDesk: the machine load is in danger${load}, so no new agent starts in this project now; the monitor is easing this project's tests. Wait until the load falls (monitor_status shows the level), then launch again.`;
+};
+
 // A launch by the coordinator session with no TASK id in its description, or no model: said, never refused (the skill, "Agents" and
 // "Models"). Off with "coordinatorReminders": false. Not in auto mode, where the hook leaves its answer to a launch empty (see withRowKey).
 const launchNote = (config, event) => {
@@ -658,6 +667,13 @@ const HANDLERS = {
   // has (lib/credit-claims.js says why the launch is saved before the look).
   PreToolUse: (config, event) => {
     if (!isAgentTool(event) || !event.tool_use_id) return;
+    // The machine load is in danger (lib/load-guard.js, step 1): no new agent starts in this project until it ends. Asked first, so the
+    // refused launch leaves no row behind.
+    const danger = loadDanger(config);
+    if (danger) {
+      process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: danger } }));
+      return;
+    }
     const { rowKey, refusal } = saveLaunch(config, event);
     if (refusal) {
       process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: refusal } }));
