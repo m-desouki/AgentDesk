@@ -335,14 +335,14 @@
   .mdot.m-fable { background: var(--m-fable); } .mdot.m-opus { background: var(--m-opus); } .mdot.m-sonnet { background: var(--m-sonnet); } .mdot.m-haiku { background: var(--m-haiku); }
   .lane.only { padding: 0 4px; } .lane.only svg { width: 14px; height: 14px; }
   /* The key of the row icons and of the model clouds (TASK-505, TASK-271): its own line under the counts. The icons keep their colours
-     from the rows. One row where the panel has the room (from a 1280px window up); narrower, the rest wraps under it. */
+     from the rows. One row on a wide window; where the panel has not the room (narrower, or wider fonts) the clouds move under it as one block. */
   .ox > .ph:has(> .ilegend) { flex-wrap: wrap; height: auto; min-height: 28px; row-gap: 0; }
   .ox > .ph:has(> .ilegend) > h2 { min-height: 28px; }
   /* each icon with its word; the full sentence shows on hover (title) and on keyboard focus */
   .ilegend { order: 9; flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 0 4px; min-width: 0; margin: 0; padding: 1px 0 3px; border-top: 1px dashed var(--line); font-size: 12px; line-height: 21px; color: var(--muted); white-space: nowrap; }
   .ilegend > span { position: relative; display: inline-flex; flex: none; align-items: center; gap: 2px; height: 21px; }
   .ilegend > .il-models { gap: 4px; }
-  @media (max-width: 1279px) { .ilegend > .il-sep:has(+ .il-models) { display: none; } } /* the clouds wrap there: no line left dangling */
+  .il-models::before { content: ''; width: 1px; height: 12px; background: var(--line); } /* the divider is the clouds' own: it moves with them */
   .il-models > span { display: inline-flex; align-items: center; gap: 3px; direction: ltr; unicode-bidi: isolate; }
   .ilegend > span:focus-visible::after { content: attr(aria-label); position: absolute; top: 100%; inset-inline-start: 0; z-index: 20; width: max-content; max-width: 260px; padding: 3px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--text); white-space: normal; }
   .ilegend > span.tip-back:focus-visible::after { inset-inline: auto 0; } /* near the row's end the words grow back towards its start */
@@ -4742,7 +4742,7 @@ const iconLegendItems = () => [
   ['none', DASH],
 ];
 // after the icons, the model clouds of the rows' model column, each with its name
-const modelKeyHtml = () => `<i class="il-sep" aria-hidden="true"></i><span class="il-models" role="listitem" title="${esc(tx('legend.title'))}">${Object.entries(MODEL_NAME).map(([m, n]) => `<span data-model="${m}"><i class="mdot m-${m}" aria-hidden="true"></i><span>${n}</span></span>`).join('')}</span>`;
+const modelKeyHtml = () => `<span class="il-models" role="listitem" title="${esc(tx('legend.title'))}">${Object.entries(MODEL_NAME).map(([m, n]) => `<span data-model="${m}"><i class="mdot m-${m}" aria-hidden="true"></i><span>${n}</span></span>`).join('')}</span>`;
 let iconLegendHtml = '';
 const paintIconLegend = () => {
   const words = tx('ilegend.word'), tips = tx('ilegend.tip');
