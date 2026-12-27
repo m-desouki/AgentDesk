@@ -12,6 +12,7 @@ const { execFile } = require('child_process');
 const { appendLine, updateJson } = require('./safe-write');
 const { redact } = require('./redact');
 const { decisionFacts, isClosedStatus } = require('./decisions');
+const { envValue } = require('./env-names');
 const i18n = require('./i18n-safe');
 
 const MONITOR = path.join(__dirname, '..');
@@ -27,6 +28,13 @@ const ENDED = ['done', 'failed', 'stopped'];
 const REFUSED = /^refused:|EPERM|EACCES|not permitted|permission denied|sandbox|gave no answer|did not answer|is not installed/i;
 const resultOf = (problems) => (!problems.length ? 'ok' : problems.some((line) => REFUSED.test(line)) ? 'refused' : 'failed');
 const nodeBinary = () => (fs.existsSync(process.execPath) ? process.execPath : 'node');
+// The scripts run in config.root, where a config named by a relative path would be another file, or none: the one that was
+// loaded is named by its full path. With no config named they find it from their folder, as before.
+const childEnv = (config) => {
+  if (!envValue('AGENTDESK_CONFIG')) return process.env;
+  const { MONITOR_CONFIG: _old, ...env } = process.env;
+  return { ...env, AGENTDESK_CONFIG: config.file };
+};
 const run = (args, options) => new Promise((resolve) => {
   const done = (error, stdout = '', stderr = '') => resolve({ error, stdout: String(stdout), stderr: String(stderr) });
   try { execFile(nodeBinary(), args, { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, ...options }, done); } catch (e) { done(e); }
@@ -118,7 +126,7 @@ const createJanitorRuns = ({ config, stateDir, onChange = () => {}, script = pat
     }
     const due = asks.filter((ask) => !cards[ask.key] && (ask.kind === 'worktree' || (good && startedAt - Date.parse(seen[ask.key]) >= SERVICE_ASKED_FOR_MS)));
     for (const ask of due.slice(0, CARDS_PER_RUN)) {
-      const made = await run([cardScript, 'decision', JSON.stringify(cardFor(ask, config.language))], { cwd: config.root, timeout: CARD_TIMEOUT_MS });
+      const made = await run([cardScript, 'decision', JSON.stringify(cardFor(ask, config.language))], { cwd: config.root, env: childEnv(config), timeout: CARD_TIMEOUT_MS });
       if (made.error) { console.error(`janitor card failed: ${redact(made.stderr.trim().split('\n')[0] || made.error.message)}`); continue; }
       const card = (/decision-\d+/i.exec(made.stdout) || [''])[0];
       const date = (card && decisionFacts(config.backlogDir, card)?.date) || '';
@@ -131,7 +139,7 @@ const createJanitorRuns = ({ config, stateDir, onChange = () => {}, script = pat
 
   const once = async (trigger) => {
     const startedAt = now();
-    const outcome = outcomeOf(await run([script, '--apply', '--report'], { cwd: config.root, timeout: RUN_TIMEOUT_MS }));
+    const outcome = outcomeOf(await run([script, '--apply', '--report'], { cwd: config.root, env: childEnv(config), timeout: RUN_TIMEOUT_MS }));
     const at = new Date().toISOString();
     if (outcome.result !== 'ok' && outcome.reason !== last?.reason) console.error(`janitor run failed: ${outcome.result}: ${outcome.reason}`);
     last = { at, result: outcome.result, trigger, ...(outcome.reason ? { reason: outcome.reason } : {}) };

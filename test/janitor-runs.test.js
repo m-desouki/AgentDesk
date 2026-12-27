@@ -245,6 +245,15 @@ test('a card the owner answered keeps the answer when its ASK goes', needsBacklo
   assert.equal(statusOf(id), 'accepted');
 });
 
+test('a config named by a relative path does not send the card elsewhere', needsBacklogCli(), async (t) => {
+  const before = process.env.MONITOR_CONFIG;
+  t.after(() => { if (before === undefined) delete process.env.MONITOR_CONFIG; else process.env.MONITOR_CONFIG = before; });
+  const { run, ledger } = withBacklog('en');
+  process.env.MONITOR_CONFIG = 'test/fixture-project/.claude/monitor.json';
+  await run([ask]);
+  assert.match(String(ledger().cards[ask.key]?.card), /^decision-\d+$/, JSON.stringify(ledger()));
+});
+
 test('the card for an ASK row is one card.js accepts, in both languages', needsBacklogCli(), async () => {
   for (const language of ['ar', 'en']) {
     const { project, run, ledger } = withBacklog(language);
