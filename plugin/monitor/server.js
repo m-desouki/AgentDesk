@@ -1135,7 +1135,7 @@ const byUrgency = (a, b) => ROW_RANK[a.state] - ROW_RANK[b.state] || b.step - a.
 const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees = [], mergedOpen = new Map() }) => {
   const now = Date.now();
   const liveGates = new Set((machineCache && machineCache.gateIds) || []);
-  const gateRunning = (c) => !!c && c.result === 'running' && (liveGates.has(c.task) || now - Date.parse(c.startedAt || c.queuedAt || 0) < 20000);
+  const gateRunning = (c) => !!c && c.result === 'running' && (liveGates.has(c.task) || gateResult.isLiveRemote(c) || now - Date.parse(c.startedAt || c.queuedAt || 0) < 20000);
   // a gate waiting for the machine lock (phase 'queued', no startedAt yet) is no run: its row waits, with the wait's clock
   const gateQueued = (c) => gateRunning(c) && c.phase === 'queued';
   const fresh = (a) => a.status === 'working' && !isPresumedGone(a, now, agents);

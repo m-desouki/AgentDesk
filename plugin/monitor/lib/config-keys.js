@@ -9,7 +9,8 @@ const SWITCH = { enabled: 1 };
 const KNOWN = {
   name: 1, title: 1, port: 1, language: 1, root: 1, repo: 1, backlogDir: 1, worktreesDir: 1, mainBranch: 1, stateDir: 1, archiveDir: 1,
   openInBrowser: 1, notifications: 1, statusFromEvents: 1, remoteHosts: 1, protectedPorts: 1, protectedBranches: 1, permanentWorktrees: 1, pricing: 1,
-  gate: { lanes: { fast: LANE, full: LANE }, testDir: 1, testNames: 1, timeoutSeconds: 1, loadStartPerCore: 1, streamEvents: 1, jobCommands: 1, killGuard: 1, checkoutGuard: 1 },
+  gate: { lanes: { fast: LANE, full: LANE }, testDir: 1, testNames: 1, timeoutSeconds: 1, loadStartPerCore: 1, streamEvents: 1, jobCommands: 1, killGuard: 1, checkoutGuard: 1,
+    remote: { enabled: 1, host: 1, user: 1, runner: 1, identity: 1, allowedSigners: 1, allowedSkips: 1, macLane: 1, recheckOneIn: 1, timeoutSeconds: 1 } },
   deploy: { backupPattern: 1 },
   janitor: { enabled: 1, auto: 1, unscopedKinds: 1, mainCheckoutGateOnly: 1, fixtureScripts: 1, nextLauncherScripts: 1, plumbingScripts: 1, disposableIgnored: 1 },
   requests: { staleAfterHours: 1 },
