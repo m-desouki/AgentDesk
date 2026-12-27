@@ -14,6 +14,7 @@ const GUARDS = {
   'test/diagnostics.test.js': ['every error line the server process writes has its label'],
   'test/git-args.test.js': ['every git or helper call that takes a value is one that was looked at'],
   'test/unsupported-system.test.js': null,
+  'test/changelog-repeats.test.js': null,
 };
 
 const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

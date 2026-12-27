@@ -174,11 +174,18 @@ const startScript = (project, script, args = [], { env = {}, cwd = project.root,
 
 const readJson = (file, fallback = {}) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; } };
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const waitFor = async (check, { timeoutMs = 10000, everyMs = 50, what = 'condition' } = {}) => {
-  const deadline = Date.now() + timeoutMs;
+// progress(): for work that is many programs one after the other, so that no one number is right for all of it on a loaded machine. The time
+// is then counted from the last change of what it gives, and ten times over is the most in all: work that goes round for ever still fails.
+const waitFor = async (check, { timeoutMs = 10000, everyMs = 50, what = 'condition', progress } = {}) => {
+  const end = Date.now() + timeoutMs * 10;
+  let deadline = Date.now() + timeoutMs; let seen;
   for (;;) {
     const value = await check();
     if (value) return value;
+    if (progress) {
+      const now = progress();
+      if (now !== seen) { seen = now; deadline = Math.min(end, Date.now() + timeoutMs); }
+    }
     if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
     await sleep(everyMs);
   }
