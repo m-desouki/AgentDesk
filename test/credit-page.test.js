@@ -9,7 +9,7 @@ const { waitFor, tmpDir } = require('./helpers');
 const { createConsoleKey } = require('../plugin/monitor/lib/console-key');
 const { makeTools } = require('./support/credit-tools');
 const { forScript } = require('./support/for-script');
-const { SKIP, WAIT_MS, openPage, CUT_OFF_CREDIT_READS } = require('./support/browser-page');
+const { SKIP, WAIT_MS, TEST_MS, openPage, CUT_OFF_CREDIT_READS } = require('./support/browser-page');
 const i18n = require('../plugin/monitor/i18n');
 
 const html = fs.readFileSync(path.join(__dirname, '..', 'plugin', 'monitor', 'index.html'), 'utf8');
@@ -63,7 +63,7 @@ const openCredit = async (t, { language = 'en', fakePlan = 'done', tasks = [task
 const type = (value) => `(() => { const field = $('credit-cap-field'); field.focus(); field.value = '${value}'; field.dispatchEvent(new Event('input')); })()`;
 const FITS = "(() => { placeGear(); const menu = $('gear-menu'), box = menu.getBoundingClientRect(); return menu.scrollWidth <= menu.clientWidth && box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight; })()";
 
-test('the service does not answer: one line says so and when it tries again, on the task too, in both languages', { skip: SKIP, timeout: 120000 }, async (t) => {
+test('the service does not answer: one line says so and when it tries again, on the task too, in both languages', { skip: SKIP, timeout: TEST_MS }, async (t) => {
   for (const language of ['en', 'ar']) {
     const { run, eventually, size, tools } = await openCredit(t, { language });
     const say = (name, vars) => i18n.translate(language, name, vars);
@@ -92,7 +92,7 @@ test('the service does not answer: one line says so and when it tries again, on 
   }
 });
 
-test('from the key to the result: one yes, and the task runs by itself', { skip: SKIP, timeout: 120000 }, async (t) => {
+test('from the key to the result: one yes, and the task runs by itself', { skip: SKIP, timeout: TEST_MS }, async (t) => {
   const { run, eventually, key, size, tools, env } = await openCredit(t);
   await run(click('#gear'));
   await eventually(`${shown('#credit-open')} && ${text('#credit-line')} === 'Off'`, 'the row in the gear');
@@ -137,7 +137,7 @@ test('from the key to the result: one yes, and the task runs by itself', { skip:
   assert.equal(page.includes(KEY.slice(0, 24)), false, 'no part of the key on the page');
 });
 
-test('where work goes: chosen after the key, with the real count; the plan first is not there, and with the limit used up the share says that it pauses', { skip: SKIP, timeout: 120000 }, async (t) => {
+test('where work goes: chosen after the key, with the real count; the plan first is not there, and with the limit used up the share says that it pauses', { skip: SKIP, timeout: TEST_MS }, async (t) => {
   const agents = Object.fromEntries([1, 2, 3].map((n) => [`b${n}`, { id: `b${n}`, role: 'executor', status: 'done', task: `TASK-${20 + n}`, startedAt: `2026-12-0${n}T10:00:00Z`, updatedAt: `2026-12-0${n}T11:00:00Z` }]));
   const { run, eventually, key, size, tools } = await openCredit(t, { language: 'ar', tasks: [taskFile(7, 'x'), ['.monitor/state/archive/agents-before-20261204.json', JSON.stringify(agents)]] });
   const ar = (name, vars) => JSON.stringify(i18n.translate('ar', name, vars));
@@ -190,7 +190,7 @@ test('where work goes: chosen after the key, with the real count; the plan first
   assert.equal(await run(`${text('#credit-source-sub')} === ${JSON.stringify(`${i18n.translate('ar', 'credit.lastTen', { plan: 7, credit: 3 })} ${i18n.translate('ar', 'credit.otherGoesOn')}`)} && ${shown('[data-credit-source="plan"]')}`), true, 'as it will be');
 });
 
-test('a run at work is marked on its row and said over the work; stop all ends it, says why nothing starts, and one click asks again', { skip: SKIP, timeout: 120000 }, async (t) => {
+test('a run at work is marked on its row and said over the work; stop all ends it, says why nothing starts, and one click asks again', { skip: SKIP, timeout: TEST_MS }, async (t) => {
   const { run, eventually, tools } = await openCredit(t, { language: 'ar', fakePlan: 'hang', tasks: [taskFile(7, 'اجعل <b>المجموع</b> صحيحا'), taskFile(8, 'وحد الرسائل'), taskFile(9, 'x'), taskFile(10, 'y')] });
   const ar = (name, vars) => JSON.stringify(i18n.translate('ar', name, vars));
   tools.plan({ typed: KEY, confirm: 'yes' });
@@ -220,7 +220,7 @@ test('a run at work is marked on its row and said over the work; stop all ends i
   await eventually(`${text('#credit-switch-sub')} === ${ar('credit.switchOff')}`, 'off');
 });
 
-test('the limit: a slider and a number that are one value; it is saved by its button or Enter, a redraw keeps it, and 0 means no spending', { skip: SKIP, timeout: 120000 }, async (t) => {
+test('the limit: a slider and a number that are one value; it is saved by its button or Enter, a redraw keeps it, and 0 means no spending', { skip: SKIP, timeout: TEST_MS }, async (t) => {
   const { run, eventually, key, size, tools } = await openCredit(t, { language: 'ar', tasks: [] });
   const ar = (name, vars) => JSON.stringify(i18n.translate('ar', name, vars));
   // what is seen: the number, the slider and its words, is there something to save, the refusal
@@ -267,7 +267,7 @@ test('the limit: a slider and a number that are one value; it is saved by its bu
   assert.equal(await run("getComputedStyle($('credit-cap-field')).direction"), 'ltr');
 });
 
-test('the finished tasks of the credit are on the page: the row stays when the result is taken, and one line opens the older ones', { skip: SKIP, timeout: 120000 }, async (t) => {
+test('the finished tasks of the credit are on the page: the row stays when the result is taken, and one line opens the older ones', { skip: SKIP, timeout: TEST_MS }, async (t) => {
   for (const language of ['ar', 'en']) {
     const { run, eventually, size, key, tools, project } = await openCredit(t, { language, tasks: [taskFile(7, language === 'ar' ? 'صفحة <b>الطلبات</b>: تذكر آخر تصفية اختارها القارئ في كل مرة' : 'Orders page: <b>remember</b> the last filter the reader chose')] });
     const say = (name, vars) => i18n.translate(language, name, vars); const words = say('credit.review'); const why = say('credit.outcomes');
@@ -359,7 +359,7 @@ test('the finished tasks of the credit are on the page: the row stays when the r
   }
 });
 
-test('a running task names its stage in one word, and its mark is the model of the run that is on', { skip: SKIP, timeout: 120000 }, async (t) => {
+test('a running task names its stage in one word, and its mark is the model of the run that is on', { skip: SKIP, timeout: TEST_MS }, async (t) => {
   for (const [language, build, review, fix] of [['ar', 'بناء', 'مراجعة', 'تصحيح'], ['en', 'Building', 'Reviewing', 'Fixing']]) {
     const row = "document.querySelector('#now .ox-tr[data-item=\"TASK-7\"]')";
     const said = `[${row}?.querySelector('.sl')?.textContent, ${row}?.querySelector('.ox-who .mdot')?.getAttribute('aria-label'), ${row}?.querySelector('.sl')?.title, ${row}?.title.split(' ')[0]].join('|')`;
@@ -374,7 +374,7 @@ test('a running task names its stage in one word, and its mark is the model of t
   }
 });
 
-test('the switch is on only while the yes holds: off and faded without a key, and another key leads to the question at once', { skip: SKIP, timeout: 120000 }, async (t) => {
+test('the switch is on only while the yes holds: off and faded without a key, and another key leads to the question at once', { skip: SKIP, timeout: TEST_MS }, async (t) => {
   const { run, eventually, tools, size } = await openCredit(t, { tasks: [] });
   const sub = text('#credit-switch-sub'); const look = "[$('credit-switch').getAttribute('aria-checked'), $('credit-switch').disabled].join()";
   tools.plan({ typed: KEY, confirm: 'yes' });
@@ -403,7 +403,7 @@ test('the switch is on only while the yes holds: off and faded without a key, an
   for (const width of [360, 570]) { await size(width, 900); assert.equal(await run(FITS), true, `${width} px`); }
 });
 
-test('once the panel says why something was not done, the next click counts, however slow the server answers', { skip: SKIP, timeout: 120000 }, async (t) => {
+test('once the panel says why something was not done, the next click counts, however slow the server answers', { skip: SKIP, timeout: TEST_MS }, async (t) => {
   const { run, eventually, tools } = await openCredit(t, { tasks: [] });
   tools.plan({ typed: KEY, confirm: 'no' });
   await run(click('#gear')); await run(click('#credit-open'));
@@ -417,7 +417,7 @@ test('once the panel says why something was not done, the next click counts, how
   assert.equal(tools.asked().length, 2);
 });
 
-test('where the yes is missing, one click keeps the work off without a window, and nothing asks for the yes any more', { skip: SKIP, timeout: 120000 }, async (t) => {
+test('where the yes is missing, one click keeps the work off without a window, and nothing asks for the yes any more', { skip: SKIP, timeout: TEST_MS }, async (t) => {
   const { run, eventually, tools, base, size } = await openCredit(t, { tasks: [] });
   tools.plan({ typed: KEY, confirm: 'yes' });
   const next = async () => JSON.stringify(await (await fetch(`${base}/api/schedule/next`)).json());
@@ -438,7 +438,7 @@ test('where the yes is missing, one click keeps the work off without a window, a
   assert.equal(tools.asked().length, asked + 1);
 });
 
-test('how many tasks at once on the credit: plus and minus, quick clicks count, no window, and the agents of the gear stay as they are', { skip: SKIP, timeout: 120000 }, async (t) => {
+test('how many tasks at once on the credit: plus and minus, quick clicks count, no window, and the agents of the gear stay as they are', { skip: SKIP, timeout: TEST_MS }, async (t) => {
   const { run, eventually, tools, key, size } = await openCredit(t, { tasks: [] });
   tools.plan({ typed: KEY, confirm: 'yes' });
   const row = "[$('credit-at-once').textContent, $('credit-at-once-less').disabled, $('credit-at-once-more').disabled].join()";
@@ -457,7 +457,7 @@ test('how many tasks at once on the credit: plus and minus, quick clicks count, 
   assert.match(await run(text('#credit-at-once-sub')), /could not be read, so one task runs at a time/);
 });
 
-test('how to make the key: closed at first, three steps with fixed links, gone once a key is saved', { skip: SKIP, timeout: 120000 }, async (t) => {
+test('how to make the key: closed at first, three steps with fixed links, gone once a key is saved', { skip: SKIP, timeout: TEST_MS }, async (t) => {
   const checksWidths = process.platform === 'darwin'; // the fonts of macOS
   if (!checksWidths) t.diagnostic('text widths depend on macOS fonts');
   const PAGES = ['https://platform.claude.com/settings/workspaces', 'https://platform.claude.com/spending/spend-limits', 'https://platform.claude.com/keys/api-keys'];
@@ -487,7 +487,7 @@ test('how to make the key: closed at first, three steps with fixed links, gone o
   }
 });
 
-test('a saved limit stays: an answer from before the save, or a slow one after it, never shows the old limit or loses a click', { skip: SKIP, timeout: 120000 }, async (t) => {
+test('a saved limit stays: an answer from before the save, or a slow one after it, never shows the old limit or loses a click', { skip: SKIP, timeout: TEST_MS }, async (t) => {
   const { run, eventually, tools, base } = await openCredit(t, { tasks: [] });
   const shownLimit = () => run("[$('credit-cap-field').value, $('credit-cap-slider').value, $('credit-cap-field').disabled, $('credit-cap-save').hidden]");
   const stored = async () => (await (await fetch(`${base}/api/credit`)).json()).capUsd;

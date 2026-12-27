@@ -183,6 +183,8 @@ test('P1: a stranger who takes the door and writes the owner\'s stop back keeps 
 
 test('F1: a stranger at the door who moves the host\'s file away and back, between two looks, ends the host all the same', async (t) => {
   const it = await setUp(t, { fakePlan: 'hang' });
+  const log = path.join(it.project.stateDir, 'logs', 'server.log'); // the host says there why it ends, where the folder is
+  fs.mkdirSync(path.dirname(log), { recursive: true });
   const { pid } = await it.turnOn();
   const [call] = await calls(it);
   assert.deepEqual(await it.post('restart', {}, it.token()), { code: 200, isKept: true });
@@ -195,9 +197,11 @@ test('F1: a stranger at the door who moves the host\'s file away and back, betwe
   const file = hosts.hostFile(it.root, it.home);
   const words = fs.readFileSync(file, 'utf8');
   fs.renameSync(file, `${file}.away`);
-  assert.equal(fs.readFileSync(`${file}.away`, 'utf8'), words);
   fs.renameSync(`${file}.away`, file);
   await it.gone(pid, 'the end of the host', 4000);
+  // it ended for the move, and so left the file that was no longer its own, with the very same words
+  assert.match(fs.readFileSync(log, 'utf8'), /credit host: ended \(its file is not its own any more\)/);
+  assert.equal(fs.readFileSync(file, 'utf8'), words);
   await it.gone(call.pid, 'the end of claude');
   await it.start();
   assert.deepEqual([(await it.state()).isReady, it.host()], [false, null]);
