@@ -83,6 +83,20 @@ test('the state gives each card its pictures with absolute paths, and leaves out
   assert.equal(byId.bare.pictures, undefined);
 });
 
+// How PowerShell reads a single-quoted string that is the whole of `text`: any of ' \u2018 \u2019 \u201a \u201b opens and closes
+// it, and two of them in a row inside it are one. Anything left after the closing quote would be more PowerShell: null then.
+const PS_SINGLE = /['\u2018\u2019\u201a\u201b]/;
+const readPowershellLiteral = (text) => {
+  if (!PS_SINGLE.test(text[0])) return null;
+  let out = '';
+  for (let i = 1; i < text.length; i += 1) {
+    if (!PS_SINGLE.test(text[i])) { out += text[i]; continue; }
+    if (i + 1 < text.length && PS_SINGLE.test(text[i + 1])) { out += text[i]; i += 1; continue; }
+    return i === text.length - 1 ? out : null;
+  }
+  return null;
+};
+
 test('the page draws one row per picture: the file name and a button that copies the open command (macOS) or the path', () => {
   const page = fs.readFileSync(path.join(MONITOR_DIR, 'index.html'), 'utf8');
   const code = page.slice(page.indexOf('/* pictures:begin */'), page.indexOf('/* pictures:end */'));
@@ -90,7 +104,20 @@ test('the page draws one row per picture: the file name and a button that copies
   assert.equal(openCommand('/p/my docs/a.png', 'darwin'), 'open "/p/my docs/a.png"');
   assert.equal(openCommand('/p/my docs/a.png', 'linux'), "'/p/my docs/a.png'");
   assert.equal(openCommand('C:\\p\\my docs&\\a.png', 'win32'), '"C:\\p\\my docs&\\a.png"');
-  assert.equal(openCommand("C:\\$(x)'s\\a.png", 'win32'), "'C:\\$(x)''s\\a.png'");
+  // Windows: what double quotes hold in both cmd and PowerShell stays a quoted path, as before
+  for (const root of ['C:\\My (work)', 'C:\\a & b ^c', "C:\\it's", 'C:\\it\u2019s \u2018x\u2019']) assert.equal(openCommand(`${root}\\a.png`, 'win32'), `"${root}\\a.png"`);
+  // a path with what cmd or PowerShell still reads inside them is copied as an encoded command: letters, digits, + / = only
+  const btoa = (text) => Buffer.from(text, 'latin1').toString('base64');
+  const encoded = vm.runInNewContext(`${code}; openCommand`, { btoa, esc: (s) => s, tx: (key) => key });
+  for (const root of ['C:\\100% $(x) `y` !z! ^w & (v)', "C:\\$it's \u2018a\u2019 \u201ab\u201b", 'C:\\\u201cq\u201d \u201eq %PATH%', 'C:\\$env:USERPROFILE\\x\'; calc; \'']) {
+    const picture = `${root}\\shot.png`;
+    const command = encoded(picture, 'win32');
+    const [, base64] = command.match(/^powershell -NoProfile -EncodedCommand ([A-Za-z0-9+/=]+)$/) || [];
+    assert.ok(base64, command);
+    const script = Buffer.from(base64, 'base64').toString('utf16le');
+    const [, literal] = script.match(/^Invoke-Item -LiteralPath (.*)$/s) || [];
+    assert.equal(readPowershellLiteral(literal), picture, script);
+  }
   // what a shell would still read inside double quotes comes back as the one word it is
   const hostile = `/p/$(id) \`x\` "y" it's !\\a.png`;
   const echoed = spawnSync('sh', ['-c', `printf %s ${openCommand(hostile, 'darwin').slice('open '.length)}`], { encoding: 'utf8', cwd: tmpDir() });
@@ -100,6 +127,8 @@ test('the page draws one row per picture: the file name and a button that copies
   assert.equal(rows.match(/<div class="cmd">/g).length, 2);
   assert.match(rows, /<code title="open &quot;\/p\/a\.png&quot;">a\.png<\/code><button type="button" class="act copy" data-cmd="open &quot;\/p\/a\.png&quot;">btn\.copyOpen<\/button>/);
   assert.match(pictureRows([{ name: 'a.png', path: '/p/a.png' }], 'win32'), /data-cmd="&quot;\/p\/a\.png&quot;">btn\.copyPath</);
+  const windowsRow = vm.runInNewContext(`${code}; pictureRows`, { btoa, esc: (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])), tx: (key) => key })([{ name: 'a.png', path: 'C:\\100%\\a.png' }], 'win32');
+  assert.match(windowsRow, /<code title="Invoke-Item -LiteralPath 'C:\\100%\\a\.png'">a\.png<\/code><button type="button" class="act copy" data-cmd="powershell -NoProfile -EncodedCommand [A-Za-z0-9+\/=]+">btn\.copyOpen</);
   assert.equal(pictureRows(undefined, 'darwin'), '');
   assert.ok(!/<img|src=/.test(rows), 'no picture is loaded');
 });

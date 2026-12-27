@@ -48,7 +48,7 @@ The folder must be new. Then run the command after `start it:` and open the addr
 Fork the repository and make a branch for your change. Open the pull request against `main`.
 
 - One change per pull request, with a description of what the owner or the coordinator will see differently.
-- `npm test` and `claude plugin validate plugin` pass. GitHub runs `npm test` on Linux and macOS (`.github/workflows/test.yml`), and on Windows in a job that may fail.
+- `npm test` and `claude plugin validate plugin` pass (`npm test` with no file named runs the second too, where `claude` is on PATH). GitHub runs `npm test` on Linux and macOS (`.github/workflows/test.yml`), and on Windows in a job that may fail.
 - Docs updated when behaviour, a config key, a command or a tool changes: `README.md`, `docs/GUIDE.md`, `docs/REFERENCE.md`, their Arabic versions (`README.ar.md`, `docs/ar/`), and a line in `CHANGELOG.md`. What the plugin does on a user's machine (a hook, a file, a program, a network use) is listed in full in one place, `plugin/README.md`: change it there.
 - Commit messages: a short subject that says what changed for the user, then why.
 
@@ -73,6 +73,7 @@ On a scratch project (a new folder, a free port, a Backlog.md backlog), with the
 
 1. The checks by hand above.
    With the monitor of a real project running, run `node <AgentDesk folder>/scripts/page-truth.js` in that project's folder: it changes nothing and lists where the page contradicts git or the backlog (exit 1; 2 when it could not look).
+   Then compare the page with the published one: `node scripts/compare-page.js` (needs Chrome, Node 22 or later and the release tags: `git fetch --tags`; a few minutes). It shows the newest tag and this checkout the same made-up project at 360, 570 and 1400 px, in Arabic and English, tabs and panels, and lists each part the published page had and this one lacks, with pictures side by side in the folder it names. Anything missing stops the release (exit 1; 2 when it could not look). A removal the owner accepted goes in `.page-removals` (beside this file, not in git), one a line: `part | places | the owner's answer (the card's id)`, the part as printed, the places `*` or `en 1400 finished` (language, width, view; `*` for any field, commas between). The accepted lines appear in `report.txt`: keep it with the release. Words that differ are listed there as warnings and stop nothing; looks, icons and order are not compared: look at the pictures too.
 
 2. Update the version in `package.json`, `plugin/.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json` (the MCP server reads it from `plugin.json`), and add the section to `CHANGELOG.md`.
    Does the release mend a security fault in a file that `test/credit-host-files.json` lists? Then set `OLDEST_ACCEPTED` in `plugin/monitor/lib/credit-host-file.js` to its version. A credit host goes on with its old code after an update, and only this ends the older ones.

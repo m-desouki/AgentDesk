@@ -55,7 +55,7 @@ const stagesOf = ({ gate, deploy, gatesRunning = [], checks = {}, gateRuns, depl
 const stepOf = (task, row, runs, hasChanges) => {
   if (row) return { step: row.step, state: row.state, since: row.since, local: !!row.local, commit: row.commit || '', rereview: !!row.rereview, fix: !!row.fix };
   const check = task.check;
-  if (check && check.result === 'passed' && !task.merged) return { step: 3, state: 'wait', since: check.finishedAt };
+  if (check && check.result === 'passed' && task.merged === false) return { step: 3, state: 'wait', since: check.finishedAt };
   if (check && check.result === 'failed') return { step: 2, state: 'fail', since: check.finishedAt };
   const stage = task.status !== 'To Do' || hasChanges ? stageFromRuns(runs) : null;
   if (stage) return { step: stage.step, state: stage.state, since: stage.since, rereview: stage.rereview, fix: stage.fix };

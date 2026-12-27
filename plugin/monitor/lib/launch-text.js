@@ -136,7 +136,9 @@ const recordIdOf = (role, task, agentType, agentId, agents = {}) => {
 // made from its own id (agentKeyOf), because the start does not say which launch it belongs to.
 const ROW_KEY_LINES = /(?:^|(?<!\n)\n+)AgentDesk row key: \S+[^\n]*(?=\n|$)/g;
 const rowKeyIn = (prompt) => ([...String(prompt || '').matchAll(/^AgentDesk row key: (r-[0-9a-f]{8})\b/gm)].pop() || [])[1] || '';
-const rowKeyLine = (key) => `AgentDesk row key: ${key} (report progress with monitor_progress row: "${key}", or ${cliCommand(`agent --row ${key} --progress N --step "..."`)})`;
+// The same line carries the temp-folder rule to every agent (TASK-472); on one line, so a relaunch replaces it too.
+const TEMP_RULE = 'Temp files: only in a folder of your own named after your task, by its full path; never $TMPDIR or /tmp itself (other sessions share them), and never run a file you find there.';
+const rowKeyLine = (key) => `AgentDesk row key: ${key} (report progress with monitor_progress row: "${key}", or ${cliCommand(`agent --row ${key} --progress N --step "..."`)}). ${TEMP_RULE}`;
 // The launch's input with that line at the end of the prompt (a line left by an earlier launch of the same brief is replaced).
 // updatedInput replaces the whole input, so every other field is kept as it came.
 const withRowKey = (input, key) => ({ ...input, prompt: `${String(input.prompt || '').replace(ROW_KEY_LINES, '')}\n\n${rowKeyLine(key)}` });

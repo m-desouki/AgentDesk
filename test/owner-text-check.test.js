@@ -101,6 +101,57 @@ test('comment markers, vowel marks and tatweel do not hide a text', (t) => {
   for (const place of ['a.js:1  request aaa', 'b.sh:1  request aaa', 'c.css:2  request aaa', 'd.md:1  request bbb']) assert.ok(out.stderr.includes(place), `${place} in ${out.stderr}`);
 });
 
+test('a literal \\n inside a string does not hide a wrapped text', (t) => {
+  const run = setUp(t, {
+    rows: [{ id: 'aaa', note: NOTE }],
+    files: {
+      'a.js': "const s = 'please move the blue\\nbutton under the table';\n",
+      'b.json': '{ "x": "please move the blue button\\n\\tunder the table" }\n',
+      'c.js': "const s = 'please move the blue\\\\button under the table';\n", // a backslash that is not a line break still differs
+    },
+  });
+  const out = run();
+  assert.equal(out.status, 1, out.stdout + out.stderr);
+  for (const place of ['a.js:1  request aaa', 'b.json:1  request aaa']) assert.ok(out.stderr.includes(place), `${place} in ${out.stderr}`);
+  assert.doesNotMatch(out.stderr, /c\.js/);
+  assert.ok(!out.stderr.includes('blue'), 'the text is never printed');
+});
+
+test('.owner-text-allow lets the text of one request stay in the named file only, in both modes', (t) => {
+  const run = setUp(t, {
+    rows: [{ id: 'aaa', note: NOTE }, { id: 'bbb', comment: COMMENT }],
+    base: { 'ui/button.js': `const label = '${NOTE}';\n` },
+    files: {
+      'ui/button.js': `const label = '${NOTE}';\nconst other = '${NOTE}';\n`,
+      'docs/notes.md': `${NOTE}\n`,
+      'ui/arabic.js': `${COMMENT}\n`,
+      '.owner-text-allow': '# the button must carry this wording\naaa ui/button.js\nbbb docs/notes.md  # another file than where it is\n',
+    },
+  });
+  const added = run();
+  assert.equal(added.status, 1, added.stdout + added.stderr);
+  assert.match(added.stderr, /docs\/notes\.md:1 {2}request aaa/);
+  assert.match(added.stderr, /ui\/arabic\.js:1 {2}request bbb/);
+  assert.doesNotMatch(added.stderr, /ui\/button\.js/);
+  const all = run('--all');
+  assert.equal(all.status, 1);
+  assert.doesNotMatch(all.stderr, /ui\/button\.js/);
+  assert.match(all.stderr, /2 place\(s\)/);
+  run.write('docs/notes.md', 'invented\n');
+  run.write('ui/arabic.js', 'invented\n');
+  const clean = run('--all');
+  assert.equal(clean.status, 0, clean.stderr);
+  assert.match(clean.stdout, /clean \(2 owner texts, all tracked files, 2 allowed by \.owner-text-allow\)/);
+  assert.ok(!(clean.stdout + clean.stderr).includes('blue'), 'the text is never printed');
+});
+
+test('an allow-list line without a file is an error, not an empty list', (t) => {
+  const run = setUp(t, { rows: [{ id: 'aaa', note: NOTE }], files: { 'a.md': 'x\n', '.owner-text-allow': 'aaa ui/b.js\naaa\n' } });
+  const out = run('--all');
+  assert.equal(out.status, 2, out.stdout);
+  assert.match(out.stderr, /could not look \(BADALLOW .*\.owner-text-allow:2\)/);
+});
+
 test('without a main branch it skips; --all still looks', (t) => {
   const run = setUp(t, { rows: [{ id: 'aaa', note: NOTE }], files: { 'a.md': `${NOTE}\n` } });
   run.git('branch', '-q', '-D', 'main');

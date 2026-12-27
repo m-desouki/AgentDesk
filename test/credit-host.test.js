@@ -285,6 +285,17 @@ test('R2: after a start that fails, a server with no host goes on touching the r
   await waitFor(() => said.includes('touched'), { what: 'a touch of the record', timeoutMs: hosts.SELDOM_TOUCH_MS[1] + 3000 });
 });
 
+test('a host that cannot write its file says why in the server\'s log, and ends', async (t) => {
+  const it = await setUp(t, { by: 'control' }); // control.js makes the folder of the logs
+  fs.mkdirSync(hosts.hostFile(it.root, it.home), { recursive: true }); // a folder in its place: the write over it fails
+  assert.deepEqual(await it.post('setting', { enabled: true }), { code: 409, error: 'no-host' });
+  const log = fs.readFileSync(path.join(it.project.stateDir, 'logs', 'server.log'), 'utf8');
+  assert.match(log, /^\S+Z credit host: its file could not be written (EISDIR|ENOTEMPTY|EPERM|EEXIST)$/m);
+  assert.match((await (await fetch(`${it.base}/api/diagnostics`)).json()).text, /credit host: its file could not be written: (EISDIR|ENOTEMPTY|EPERM|EEXIST)/);
+  assert.equal(it.host(), null);
+  assertNoKey(log, 'the log');
+});
+
 test('R2: the host looks, and a server with no host touches, at irregular moments within their bounds', () => {
   for (const [after, [least, most]] of [[hosts.lookAfter, hosts.LOOK_MS], [hosts.seldomAfter, hosts.SELDOM_TOUCH_MS]]) {
     const seen = Array.from({ length: 200 }, after);

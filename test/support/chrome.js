@@ -13,4 +13,13 @@ const startChrome = (profile) => {
   return chrome;
 };
 
-module.exports = { CHROME, startChrome };
+// Kills Chrome and waits until it is gone. One that already ended never says 'exit' again, so it is not waited for; and no wait is for ever.
+const stopChrome = (chrome, ms = 10000) => new Promise((resolve) => {
+  if (chrome.exitCode !== null || chrome.signalCode !== null) { resolve(); return; }
+  const done = () => { clearTimeout(timer); resolve(); };
+  const timer = setTimeout(done, ms);
+  chrome.once('exit', done);
+  chrome.kill('SIGKILL');
+});
+
+module.exports = { CHROME, startChrome, stopChrome };

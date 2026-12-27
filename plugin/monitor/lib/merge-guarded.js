@@ -53,8 +53,10 @@ const failedOn = (config, task, commit) => {
 
 // Runs the project's gate on the checkout `dir` -> 'pass' | 'fail' | 'none' (it did not run, or somebody stopped it).
 // Always the full lane: a TASK-n gate would take the fast one where the project has it.
-const runFullGate = ({ config, task, dir, commit }) => new Promise((resolve) => {
-  const child = spawn(process.execPath, [...NO_DEBUGGER, VERIFY, task, dir], { env: { ...cleanEnv(), AGENTDESK_GATE_LANE: 'full' }, stdio: 'inherit' });
+// batch: the tasks of `merge TASK-a:branch-a TASK-b:branch-b` whose merges the commit holds (lib/merge-batch.js); the gate's log and record name them.
+const runFullGate = ({ config, task, dir, commit, batch = [] }) => new Promise((resolve) => {
+  const env = { ...cleanEnv(), AGENTDESK_GATE_LANE: 'full', ...(batch.length ? { AGENTDESK_GATE_BATCH: batch.join(',') } : {}) };
+  const child = spawn(process.execPath, [...NO_DEBUGGER, VERIFY, task, dir], { env, stdio: 'inherit' });
   // a stop goes to the gate, which ends its tests; this process lives on to remove its worktree
   const handlers = ['SIGTERM', 'SIGINT', 'SIGHUP'].map((signal) => [signal, () => { try { child.kill(signal); } catch { /* already gone */ } }]);
   for (const [signal, handler] of handlers) process.on(signal, handler);
@@ -126,7 +128,8 @@ const guardLedgerOf = (repo) => path.join(path.resolve(repo, git(repo, ['rev-par
 const main = async () => {
   endOnRefusal('merge');
   const args = process.argv.slice(2);
-  if (args.length !== 2 || !TASK_ID.test(args[0]) || !isBranchName(args[1])) { console.error(`usage: ${cliCommand('merge TASK-n <branch>')}`); process.exit(2); }
+  if (args.length && args.every((arg) => arg.includes(':'))) { await require('./merge-batch').main(args); return; }
+  if (args.length !== 2 || !TASK_ID.test(args[0]) || !isBranchName(args[1])) { console.error(`usage: ${cliCommand('merge TASK-n <branch>')}, or several in one gate: ${cliCommand('merge TASK-a:<branch-a> TASK-b:<branch-b> ...')}`); process.exit(2); }
   const config = require('./config').loadConfigOrExit('merge');
   const stale = staleHookWarning(config);
   if (stale) console.error(stale);
@@ -141,5 +144,9 @@ const main = async () => {
   }
 };
 
-module.exports = { LEDGER, guardLedgerOf, mergeGuarded, protectedBranchesOf };
+module.exports = {
+  LEDGER, TASK_ID, MergeRefused, guardLedgerOf, mergeGuarded, protectedBranchesOf,
+  // for lib/merge-batch.js
+  git, commitOf, currentBranch, positions, removeWorktree, runFullGate, whyOf,
+};
 if (require.main === module) main();

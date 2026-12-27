@@ -32,13 +32,14 @@ test('in PowerShell, which has no `exec`, every hook does nothing and ends with 
 });
 
 // On macOS and Linux "continue" is not quite the same as nothing: in Code Mode a hook that runs out of time refuses the call, and with
-// "continue" it no longer does. So a guard never gets the field.
+// "continue" it no longer does. So a guard never gets the field. "on-bash.sh temp" only warns: it has no field either, and guard-temp.js
+// ends its own check long before the hook's time is up.
 test('only the two hooks that record have "onFailure"; the guards do not', () => {
   assert.deepEqual(allHooks.filter((hook) => 'onFailure' in hook).map((hook) => [nameOf(hook), hook.onFailure]), [
     ['PreToolUse all on-agent-tool.sh start', 'continue'],
     ['PreToolUse Agent|Task record-agent.js', 'continue'],
   ]);
-  assert.deepEqual(allHooks.filter(({ event, matcher }) => event === 'PreToolUse' && matcher === 'Bash').map(nameOf), ['PreToolUse Bash on-bash.sh kill', 'PreToolUse Bash on-bash.sh checkout', 'PreToolUse Bash on-bash.sh branch', 'PreToolUse Bash on-bash.sh task']);
+  assert.deepEqual(allHooks.filter(({ event, matcher }) => event === 'PreToolUse' && matcher === 'Bash').map(nameOf), ['PreToolUse Bash on-bash.sh kill', 'PreToolUse Bash on-bash.sh checkout', 'PreToolUse Bash on-bash.sh branch', 'PreToolUse Bash on-bash.sh task', 'PreToolUse Bash on-bash.sh temp']);
 });
 
 // A copy of the files alone (an export) has no list and no attributes to ask git for.
