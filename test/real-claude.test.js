@@ -11,7 +11,7 @@ const { makeProject, tmpDir, git } = require('./helpers');
 const { accountHome } = require('../plugin/monitor/lib/session-binding');
 const { findClaude } = require('../plugin/monitor/lib/find-claude');
 const runner = require('../plugin/monitor/lib/credit-run');
-const { MAX_OUTPUT } = require('../plugin/monitor/lib/credit-models');
+const { MAX_OUTPUT, worstAnswer } = require('../plugin/monitor/lib/credit-models');
 
 const KEY = `sk-ant-api03-${'Fake_Key-0123456789abcdef'.repeat(3)}`;
 const WALL = '/usr/bin/sandbox-exec';
@@ -157,4 +157,7 @@ test('the real claude: tool calls that are cut off end the run as too long, not 
   assert.deepEqual([result.outcome, result.changed.sort(), Boolean(result.tip)], ['too-long', ['more.js', 'new.js'], true], result.message);
   assert.ok(seen.requests.length >= 5 && seen.requests.length <= 6, `${seen.requests.length} requests: it ends at the second cut call in a row`);
   assert.equal(git(project.root, 'show', `${result.branch}:more.js`), 'new');
+  // its sum after our stop is taken, far under the whole answer more that a run cut short counts; its diagnostics are not kept
+  assert.equal(result.message, '');
+  assert.ok(result.spentUsd >= result.reportedUsd && result.spentUsd < result.reportedUsd + worstAnswer('sonnet') / 2, `${result.spentUsd} against ${result.reportedUsd}`);
 });
