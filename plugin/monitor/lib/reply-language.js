@@ -20,7 +20,8 @@ const MIN_SHARE = 0.5;
 const NAMES = { ar: 'Arabic', en: 'English' };
 const LINE_HEAD = 'AgentDesk reply language:';
 const CORE_TERMS_TEXT = 'gate, deploy, commit, merge, push, TASK-n, file names, commands, model names and code';
-const ARABIC_NOTE = 'اكتب كل رد بالعربية، واترك المصطلحات الأساسية كما هي.';
+// The same rule in Arabic, added for an Arabic monitor (the words are in the dictionary, monitor/i18n.js).
+const ARABIC_NOTE = i18n.translate('ar', 'replyLanguage.note');
 
 const languageOf = (config) => i18n.normalize(config && config.language);
 const isOn = (config) => !(config && config.replyLanguage && config.replyLanguage.enabled === false);
@@ -47,7 +48,7 @@ const CORE_TERMS = [
   'pass', 'passed', 'fail', 'failed', 'ok', 'pr', 'ci', 'api', 'mcp', 'cli', 'ui', 'json', 'yaml', 'html', 'css', 'node', 'npm', 'git', 'github',
   'bash', 'ssh', 'sha', 'url', 'id', 'ids', 'todo', 'done', 'in', 'progress', 'to', 'do', 'stop', 'start', 'status', 'block', 'blocked',
 ];
-// An Arabic prefix written onto the term (والـ gate, وLinux) does not hide it.
+// An Arabic prefix written onto the term (waw or al- before "gate" or "Linux") does not hide it.
 const CORE = new RegExp(`(?<![\\p{Script=Latin}\\p{N}_])(?:${CORE_TERMS.join('|')})(?![\\p{Script=Latin}\\p{N}_])`, 'giu');
 
 // Order matters: code first (it may hold anything), then what holds slashes or dots, then words.

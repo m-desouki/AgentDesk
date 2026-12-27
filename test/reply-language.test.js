@@ -89,7 +89,9 @@ test('Stop holds an English last message once, with the request in place of "do 
   assert.equal(held.reason, offLanguageText('ar'));
   assert.doesNotMatch(held.reason, /Do not repeat/);
   assert.equal(stop(project, ENGLISH[0], { stop_hook_active: true }), null, 'never at a Stop that already goes on');
-  for (const message of [...ARABIC, ...UNJUDGED]) assert.equal(stop(project, message), null, message);
+  // Other checks may still hold some of these (a decision left with the owner): only the language request must never come.
+  const askedBack = (output) => Boolean(output && output.reason.includes(offLanguageText('ar')));
+  for (const message of [...ARABIC, ...UNJUDGED]) assert.equal(askedBack(stop(project, message)), false, message);
 });
 
 test('an English project holds an Arabic last message and lets English pass', () => {
