@@ -44,6 +44,30 @@ for (const [language, own, other] of [['ar', 'يقرأ كيف تحفظ الصف�
   });
 }
 
+// A waiting row's mark never takes the title's room, and a long title in the other language is cut after its last words that show.
+test('a waiting mark leaves the title its width, and a long English title on an Arabic phone runs in a box of its own', { skip: SKIP, timeout: 120000 }, async (t) => {
+  const { run, size, load } = await openPage(t, { language: 'ar' });
+  await load();
+  await run(`window.fetch = () => new Promise(() => {}); const at = new Date().toISOString();
+    const row = (id, title, change) => ({ id, title, status: 'In Progress', step: 0, state: 'wait', local: true, agent: null, lastNote: '', since: at, times: [], ...change });
+    lastState = { ...lastState, workers: [], pipeline: { loose: [], rows: [row('TASK-47', 'الفواتير: التنزيل بصيغة PDF', { waitingOn: 'TASK-43' }),
+      row('TASK-1234.12', 'Settings page: a very long English title that has to wrap over more than two lines of a narrow phone screen', { waitingOn: 'TASK-43' })] } };
+    renderNow(lastState)`);
+  const rows = `[...document.querySelectorAll('#now .ox-ops > .ox-tr')].map((row) => { const cell = row.querySelector('.ox-t').getBoundingClientRect(), words = row.querySelector('.ox-t > bdi'), mark = row.querySelector('.ox-t > .ox-wo').getBoundingClientRect(), box = words.getBoundingClientRect();
+    return { title: box.width, mark: mark.width > 0 && mark.left >= cell.left - 1 && mark.right <= cell.right + 1, over: box.left < mark.right - 1 && mark.left < box.right - 1 && box.top < mark.bottom - 1 && mark.top < box.bottom - 1, own: getComputedStyle(words).display }; })`;
+  for (const width of [375, 560, 561, 600, 700, 1280]) {
+    await size(width, 900);
+    const found = await run(rows);
+    assert.equal(found.length, 2);
+    for (const one of found) assert.ok(one.title >= 90 && one.mark, `${width}px: ${JSON.stringify(found)}`);
+    if (width > 560) assert.ok(found.every((one) => !one.over), `${width}px: ${JSON.stringify(found)}`);
+  }
+  await size(375, 900);
+  const [, english] = (await run(rows)).sort((a, b) => (a.own === 'inline' ? -1 : 1));
+  assert.notEqual(english.own, 'inline', 'the English title is a box of its own, so its cut falls at its end');
+  assert.equal(english.over, false);
+});
+
 test('from 544 to 760px the gate card keeps a long id whole on one line, with a bar for its percentage', { skip: SKIP, timeout: 120000 }, async (t) => {
   const { run, size, load } = await openPage(t, { language: 'ar' });
   await load();
