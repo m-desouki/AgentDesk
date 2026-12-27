@@ -8,7 +8,8 @@
 //       given(),            how many times the key was handed over
 //       close() }           no key from here on; the port is gone, also when this server dies, for nothing of it is on the disk
 //   ownsConnection(ends, root, signal)   is the other end of this connection held by `root` or a process below it. ends: as a socket of ours
-//                       names them, { remoteAddress, remotePort, localAddress, localPort }. An aborted signal ends the look with false
+//                       names them, { remoteAddress, remotePort, localAddress, localPort }. An aborted signal ends the look with false, and so
+//                       does a look that ran out of time
 //
 // WHO GETS IT
 //   Any program can connect to a port, so connecting proves nothing, and neither does anything the asker could say: the command can be
@@ -21,7 +22,8 @@
 //   connect to it from any address of this computer, also with the port number that the helper has at 127.0.0.1. So both ends must be
 //   127.0.0.1 before anybody looks. While a connection of ours is open no other can have the same four, and one whose other end
 //   closed during the look gets nothing. What we write goes to the connection that was looked up, never to a later one like it.
-//   Where the system does not answer, nobody gets the key and the run fails.
+//   Where the system does not answer, nobody gets the key and the run fails. Where it answers too slowly (a busy Mac), it is asked again
+//   with more time while the asker waits: only an answer can give the key, and after LOOK_ALL_MS nobody gets it.
 //   It has to be a port: Node.js can tell neither who is at the other end of a socket in the file system nor which end is which.
 const fs = require('fs');
 const net = require('net');
@@ -30,17 +32,26 @@ const { execFile } = require('child_process');
 const { NO_DEBUGGER } = require('./no-debugger');
 
 const HOST = '127.0.0.1';
-// An asker that is not proven by then loses its place: the time is for all that one look asks. On a very busy Mac lsof takes several seconds. key-ask.js waits longer than this
-// and SEND_MS together. Around it is claude, which runs that helper and has a limit of its own for it.
+// The time of the first look, for all that it asks. On a very busy Mac lsof takes several seconds, at a load of 40 more than ten. A look that
+// ran out of time (not one that was refused or named another process) is made again with twice the time, and an asker that is not proven by
+// LOOK_ALL_MS loses its place. key-ask.js waits longer than that and SEND_MS together. claude 2.1.358 waited 70 seconds for its helper.
 const LOOK_MS = 10000;
+const LOOK_ALL_MS = 60000;
+const MAX_LOOKS = 4; // 10, 20 and 30 seconds fill LOOK_ALL_MS already
 const SEND_MS = 2000;
 const MAX_ASKERS = 8; // at once; claude asks once at a time
 const MAX_DEPTH = 20;
 
-// lsof ends with 1 when it found nothing
-const output = (file, args, ms, signal) => new Promise((resolve) => {
+// A look that ran out of time. Nothing of what was written until then counts
+class LateError extends Error {}
+
+// lsof ends with 1 when it found nothing. Rejects with LateError when execFile killed it because its time was up
+const output = (file, args, ms, signal) => new Promise((resolve, reject) => {
   if (signal?.aborted) { resolve(''); return; }
-  const child = execFile(file, args, { env: { PATH: '/usr/bin:/bin' }, cwd: '/', timeout: ms, killSignal: 'SIGKILL', maxBuffer: 16 * 1024 * 1024 }, (error, stdout) => resolve(error ? '' : stdout));
+  const child = execFile(file, args, { env: { PATH: '/usr/bin:/bin' }, cwd: '/', timeout: ms, killSignal: 'SIGKILL', maxBuffer: 16 * 1024 * 1024 }, (error, stdout) => {
+    if (error?.killed && error.code == null && !signal?.aborted) reject(new LateError()); // a code: it wrote too much, or was not started
+    else resolve(error ? '' : stdout);
+  });
   signal?.addEventListener('abort', () => child.kill('SIGKILL'), { once: true }); // the option `signal` would only ask it to end
 });
 
@@ -83,8 +94,8 @@ const ownsInProc = (ports, root) => {
 
 // macOS: lsof names the processes that hold it (a line p<pid>, then n<address> for each connection of that one). ps comes before it and
 // after it, one after the other and never at once: lsof can take seconds.
-const ownsInLsof = async ({ from, to }, root, signal) => {
-  const until = performance.now() + LOOK_MS; // not the clock of the day, which can be set
+const ownsInLsof = async ({ from, to }, root, signal, ms) => {
+  const until = performance.now() + ms; // not the clock of the day, which can be set
   const ask = (file, args) => output(file, args, Math.max(1, Math.floor(until - performance.now())), signal);
   const chains = async () => {
     const rows = new Map((await ask('/bin/ps', ['-axo', 'pid=,ppid=,lstart='])).split('\n').map((line) => line.trim().split(/\s+/)).map(([pid, parent, ...start]) => [Number(pid), { parent: Number(parent), start: start.join(' ') }]));
@@ -103,10 +114,23 @@ const ownsInLsof = async ({ from, to }, root, signal) => {
 };
 const isLoopback = (address) => address === HOST || address === `::ffff:${HOST}`;
 const isInside = ({ remoteAddress, localAddress }) => isLoopback(remoteAddress) && isLoopback(localAddress);
-const ownsConnection = async (ends, root, signal) => {
-  if (!isInside(ends)) return false;
+// 'yes', 'no', or 'late': the system gave no answer within `ms`
+const lookAt = async (ends, root, signal, ms) => {
+  if (!isInside(ends)) return 'no';
   const ports = { from: ends.remotePort, to: ends.localPort };
-  try { return process.platform === 'linux' ? ownsInProc(ports, root) : await ownsInLsof(ports, root, signal); } catch { return false; }
+  try { return (process.platform === 'linux' ? ownsInProc(ports, root) : await ownsInLsof(ports, root, signal, ms)) ? 'yes' : 'no'; } catch (e) { return e instanceof LateError ? 'late' : 'no'; }
+};
+const ownsConnection = async (ends, root, signal) => (await lookAt(ends, root, signal, LOOK_MS)) === 'yes';
+// Looks again while the looks run out of time, each with twice the time of the one before, all within LOOK_ALL_MS
+const ownsAtLast = async (ends, root, signal, isOver) => {
+  const began = performance.now();
+  for (let [ms, looks] = [LOOK_MS, 0]; looks < MAX_LOOKS; [ms, looks] = [ms * 2, looks + 1]) {
+    const left = Math.floor(LOOK_ALL_MS - (performance.now() - began));
+    if (left < 1 || signal.aborted || isOver()) return false;
+    const seen = await lookAt(ends, root, signal, Math.min(ms, left));
+    if (seen !== 'late') return seen === 'yes';
+  }
+  return false;
 };
 
 // The helper goes along as words and not as a file: read here, once, for the credit host starts runs also after an update removed this folder.
@@ -126,9 +150,10 @@ const openKeyChannel = (key) => new Promise((resolve, reject) => {
     open.add(connection);
     let hasLeft = false;
     const look = new AbortController(); // who hangs up leaves no program behind that still looks
-    const limit = setTimeout(() => connection.destroy(), LOOK_MS + SEND_MS);
+    const limit = setTimeout(() => connection.destroy(), LOOK_ALL_MS + SEND_MS);
     connection.on('end', () => { hasLeft = true; connection.destroy(); }).on('close', () => { clearTimeout(limit); look.abort(); open.delete(connection); }).resume();
-    if (!await ownsConnection(connection, root, look.signal) || isClosed || hasLeft || connection.destroyed) { connection.destroy(); return; }
+    const isOver = () => isClosed || hasLeft || connection.destroyed;
+    if (!await ownsAtLast(connection, root, look.signal, isOver) || isOver()) { connection.destroy(); return; }
     count += 1;
     connection.end(`${key}\n`);
   };
@@ -147,4 +172,4 @@ const openKeyChannel = (key) => new Promise((resolve, reject) => {
   });
 });
 
-module.exports = { openKeyChannel, ownsConnection };
+module.exports = { openKeyChannel, ownsConnection, LOOK_MS, LOOK_ALL_MS };

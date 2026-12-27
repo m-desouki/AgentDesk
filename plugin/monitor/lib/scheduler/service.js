@@ -17,6 +17,8 @@ const { computeEta } = require('../eta');
 const { movesTask } = require('../task-stage');
 const { readStateJsonOr } = require('../state-file');
 const { countAgents, workFacts } = require('../work-settings');
+const { gateHoldOf, reviewedOf, mergeUnderWay } = require('../auto-gate');
+const { tasksOf } = require('../agent-tasks');
 
 const TASK_BRANCH = /^(?:task\/)?(TASK-\d+(?:\.\d+)*)$/i;
 const CURRENT_TTL_MS = 10 * 1000;
@@ -159,6 +161,48 @@ const createScheduler = (deps) => {
     return { ...short, ...creditFacts(beside()), room: { ...workFacts(deps.workSettings(), countAgents((await deps.getState()).workers)), ...short.room } };
   };
 
+  // The facts the Stop hook needs to see work that waits while nothing runs (hooks/session-guard.js, lib/idle-stop.js): the same list as
+  // next(), as fields and not words, with what runs and the owner's settings. Read only: no log line, no change.
+  const stopFacts = async () => {
+    const list = await current();
+    const state = await deps.getState();
+    const settings = deps.workSettings();
+    const workers = (state.workers || []).filter((worker) => worker && worker.active && !worker.fromWorktree);
+    // A line for the gate goes only by the rules the server's own batch gate uses (lib/auto-gate.js): its row waits for no machine, was
+    // not stopped on purpose and waits on no task, no hold label, and before a gate every review since the last build said `pass`.
+    const rows = new Map(((state.pipeline && state.pipeline.rows) || []).map((row) => [String(row.id).toUpperCase(), row]));
+    const tasks = new Map((state.tasks || []).map((task) => [String(task.id).toUpperCase(), task]));
+    const agents = Object.values(stateFile('agents.json')).filter((agent) => agent && typeof agent === 'object');
+    const gateHeld = [];
+    const fit = (line) => {
+      if (!['task-gate', 'merge'].includes(line.action)) return true;
+      const id = String(line.item).toUpperCase();
+      const beforeGate = line.action === 'task-gate' || line.noGate;
+      const why = gateHoldOf(rows.get(id), tasks.get(id)) || (beforeGate ? reviewedOf(agents.filter((agent) => tasksOf(agent).includes(id))).why || '' : '');
+      if (why) gateHeld.push({ item: line.item, why });
+      return !why;
+    };
+    const lines = (from) => (from || []).filter(fit).map(({ item, action }) => ({ item, action }));
+    // A `merge` building or testing in a temporary worktree (lib/merge-guarded.js, merge-batch.js) is a gate too, also one whose tests run
+    // remotely and take no local gate lock. A list that could not be read counts as one running.
+    let porcelain = null;
+    try { porcelain = await deps.git(deps.project, ['worktree', 'list', '--porcelain']); } catch { porcelain = null; }
+    const mergeRunning = porcelain === null || mergeUnderWay(porcelain);
+    return {
+      status: list.status,
+      mergeRunning,
+      ready: lines(list.ready),
+      idle: lines(list.idle), // ready, and nobody moved it for 6 hours
+      gateHeld,
+      load: list.room ? { level: list.room.load.level, high: list.room.load.high } : null,
+      gatesRunning: (state.machine && state.machine.gateIds) || [],
+      working: workers.map((worker) => ({ name: worker.name, ...(worker.kind ? { kind: worker.kind } : {}), ...(worker.credit ? { credit: true } : {}) })),
+      agents: { running: countAgents(state.workers), limit: settings.parallel ? settings.agents : 1, paused: Boolean(settings.paused), ...(settings.problem ? { problem: settings.problem } : {}) },
+      creditStarts: beside().next || [],
+      waits: state.taskWaits || {},
+    };
+  };
+
   const start = () => {
     if (cfg.mode === 'off' || !deps.writeEnabled) return;
     timer = setInterval(() => { current().catch((e) => console.error('scheduler refresh failed', e && e.message)); }, REFRESH_MS);
@@ -166,7 +210,7 @@ const createScheduler = (deps) => {
   };
   const stop = () => clearInterval(timer);
 
-  return { current, next, creditTasks: fitForCredit, start, stop };
+  return { current, next, stopFacts, creditTasks: fitForCredit, start, stop };
 };
 
 module.exports = { createScheduler, creditFacts };

@@ -678,6 +678,9 @@
   .al.warn > svg { color: var(--amber); } .al.bad > svg { color: var(--red); } .al.ok > svg { color: var(--green); }
   .al.ok { color: var(--muted); }
   .al .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .al .alsince { flex: none; display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-size: 11px; white-space: nowrap; }
+  .al .alsince svg { width: 12px; height: 12px; color: var(--muted); }
+  .al .alsince .agoc { color: inherit; }
   .al .go { display: inline-flex; align-items: center; gap: 3px; color: var(--muted); font-size: 11px; }
   .al .go svg { width: 12px; height: 12px; }
   .alerts .al.runal { align-items: center; gap: 0; padding: 0; padding-inline-end: 8px; }
@@ -3764,7 +3767,12 @@ const creditFailure = (run) => {
   return { kind: 'run', level: why ? 'bad' : runLevel(run.outcome), outcome: run.outcome, why, isWaiting, status: run.status || 0, error: run.error || '' };
 };
 // The alerts, worst first. A card waiting on the owner is not one of them: that is the hand icon's count.
-const computeAlerts = ({ rows = [], loose = [], gatesRecent = [], machine = {}, timing, lanes, now, lost = false, mainHead = '', stateWarnings = [], problems = [], creditStop = '', creditLostAt = '', keyAccepted = false, hidden = [] }) => {
+// The kinds of the server's health list (lib/health.js KINDS), and those drawn as one line for all their tasks, with where that line leads.
+const HEALTH_KINDS = ['watcher', 'undelivered', 'janitorFailed', 'janitorLate', 'guardStale', 'ready', 'sandbox', 'guardOff'];
+const HEALTH_LISTS = { undelivered: 'now-sec', ready: 'remaining-sec' };
+const earliest = (a, b) => (!a ? b || '' : !b ? a : Date.parse(b) < Date.parse(a) ? b : a);
+// since: when the problem began, where the data says it (a failed row, a gate's end, the server's health list); the strip shows it.
+const computeAlerts = ({ rows = [], loose = [], gatesRecent = [], machine = {}, timing, lanes, now, lost = false, mainHead = '', stateWarnings = [], problems = [], creditStop = '', creditLostAt = '', keyAccepted = false, hidden = [], health = [] }) => {
   const alerts = [];
   if (lost) alerts.push({ level: 'bad', kind: 'lost' });
   // a state file of the server that does not parse (state.stateWarnings): shown from its last good copy, or empty when there is none
@@ -3774,7 +3782,7 @@ const computeAlerts = ({ rows = [], loose = [], gatesRecent = [], machine = {}, 
     else alerts.push({ ...warning, level: warning.kind === 'git' ? 'warn' : 'bad', id: `${warning.kind}:${warning.name}` });
   }
   // errors of AgentDesk itself (state.problems): one line for the newest, whatever their number
-  if (problems.length) alerts.push({ level: 'warn', kind: 'problem', id: problems[0].key, source: problems[0].source, at: problems[0].at });
+  if (problems.length) alerts.push({ level: 'warn', kind: 'problem', id: problems[0].key, source: problems[0].source, at: problems[0].at, since: problems[0].at });
   const failedRows = rows.filter((row) => row.state === 'fail');
   // One banner per failure: tasks that failed in the same gate (several merges in one MAIN run) share it, nothing said twice.
   // A mark names one failure: hiding it does not hide the next one of the same task.
@@ -3786,22 +3794,24 @@ const computeAlerts = ({ rows = [], loose = [], gatesRecent = [], machine = {}, 
       const said = creditFailure(run);
       if (!said) continue;
       const mark = `run:${row.id}:${run.id || ''}:${run.endedAt || row.since || ''}`;
+      const since = run.endedAt || row.since || '';
       if (said.kind === 'key') {
         isKeyRefusalSaid = true;
-        if (!keyAccepted && !hidden.includes(mark)) refused.push({ ...said, id: row.id, mark });
-      } else if (!hidden.includes(mark)) alerts.push({ ...said, id: row.id, marks: [mark], go: 'now-sec' });
+        if (!keyAccepted && !hidden.includes(mark)) refused.push({ ...said, id: row.id, mark, since });
+      } else if (!hidden.includes(mark)) alerts.push({ ...said, id: row.id, marks: [mark], go: 'now-sec', since });
       continue;
     }
     const mark = `row:${row.id}:${row.step}:${row.since || ''}`;
     if (hidden.includes(mark)) continue;
     const key = row.gate && row.gate !== row.id ? `gate:${row.gate}:${row.step}` : `row:${row.id}`;
-    if (!failures.has(key)) failures.set(key, { step: row.step, ids: [], marks: [], role: row.agent?.role || '' });
+    if (!failures.has(key)) failures.set(key, { step: row.step, ids: [], marks: [], role: row.agent?.role || '', since: '' });
     failures.get(key).ids.push(row.id);
     failures.get(key).marks.push(mark);
+    failures.get(key).since = earliest(failures.get(key).since, row.since);
   }
   refused.sort((a, b) => a.id.localeCompare(b.id, 'en', { numeric: true }));
-  if (refused.length) alerts.push({ level: 'bad', kind: 'key', id: refused.map((item) => item.id).join(', '), why: refused[0].why, items: refused, marks: refused.map((item) => item.mark), go: 'now-sec' });
-  for (const { step, ids, marks, role } of failures.values()) alerts.push({ level: 'bad', kind: 'stepFailed', id: ids.join(', '), step, ...(role ? { role } : {}), marks, go: 'now-sec' });
+  if (refused.length) alerts.push({ level: 'bad', kind: 'key', id: refused.map((item) => item.id).join(', '), why: refused[0].why, items: refused, marks: refused.map((item) => item.mark), go: 'now-sec', since: refused.reduce((at, item) => earliest(at, item.since), '') });
+  for (const { step, ids, marks, role, since } of failures.values()) alerts.push({ level: 'bad', kind: 'stepFailed', id: ids.join(', '), step, ...(role ? { role } : {}), marks, go: 'now-sec', since });
   const latest = new Map();
   for (const gate of gatesRecent) if (!latest.has(gate.id)) latest.set(gate.id, gate);
   for (const gate of latest.values()) {
@@ -3810,12 +3820,12 @@ const computeAlerts = ({ rows = [], loose = [], gatesRecent = [], machine = {}, 
     if (!isCurrentMain && now - Date.parse(gate.finishedAt || 0) > FAILED_GATE_WINDOW_MS) continue;
     if (failedRows.some((row) => row.gate === gate.id || row.id === gate.id)) continue; // already said by its task's row
     if (gate.id === 'MAIN' && mainHead && gate.commit && !isCurrentMain) continue; // main moved on: the rows say it must run again
-    alerts.push({ level: 'bad', kind: 'gateFailed', id: gate.id, count: gate.summary?.fail ?? gate.fail ?? 0, go: 'tests-sec' });
+    alerts.push({ level: 'bad', kind: 'gateFailed', id: gate.id, count: gate.summary?.fail ?? gate.fail ?? 0, go: 'tests-sec', since: gate.finishedAt || '' });
   }
   for (const agent of loose) {
     if (agent.status !== 'failed' || now - Date.parse(agent.endedAt || 0) >= (agent.keepMs || 180000)) continue;
     const mark = `side:${agent.id}:${agent.endedAt || ''}`;
-    if (!hidden.includes(mark)) alerts.push({ level: 'bad', kind: 'sideFailed', id: agent.id, name: agent.note || agent.id, role: isJobAgent(agent) ? 'job' : agent.role || '', marks: [mark], go: 'now-sec' });
+    if (!hidden.includes(mark)) alerts.push({ level: 'bad', kind: 'sideFailed', id: agent.id, name: agent.note || agent.id, role: isJobAgent(agent) ? 'job' : agent.role || '', marks: [mark], go: 'now-sec', since: agent.endedAt || '' });
   }
   // the load level is the server's (lib/load-level.js, from the core count, with the danger state's time rule): high amber, danger red
   if (machine.level === 'high' || machine.level === 'danger') alerts.push({ level: machine.level === 'danger' ? 'bad' : 'warn', kind: 'load', load: Number(machine.one) || 0 });
@@ -3823,11 +3833,23 @@ const computeAlerts = ({ rows = [], loose = [], gatesRecent = [], machine = {}, 
   if (creditStop && creditStop !== 'owner' && !isSaidByKey) alerts.push({ level: 'warn', kind: 'creditStopped', why: creditStop, go: 'credit' }); // the owner knows about the own stop
   // A stop took the owner's yes (never an end that the owner chose): said until × or the owner acts on it.
   const lostMark = `creditLost:${creditLostAt}`;
-  if (creditLostAt && !hidden.includes(lostMark)) alerts.push({ level: 'warn', kind: 'creditLost', marks: [lostMark], go: 'credit' });
+  if (creditLostAt && !hidden.includes(lostMark)) alerts.push({ level: 'warn', kind: 'creditLost', marks: [lostMark], go: 'credit', since: creditLostAt });
   for (const row of rows) {
     if (row.state !== 'run' || !row.since || row.aside) continue; // a long search is not a fault
     const usual = rowUsual(row, timing, lanes).ms, elapsed = now - Date.parse(row.since);
-    if (paceOf(elapsed, usual) === 'late') alerts.push({ level: 'warn', kind: 'late', id: row.id, name: row.id, ratio: elapsed / usual, go: 'now-sec' });
+    if (paceOf(elapsed, usual) === 'late') alerts.push({ level: 'warn', kind: 'late', id: row.id, name: row.id, ratio: elapsed / usual, go: 'now-sec', since: new Date(Date.parse(row.since) + usual * LATE_USUAL).toISOString() });
+  }
+  // The server's health list (lib/health.js): already held for a minute there. The results not delivered and the ready tasks are one line
+  // each, naming every task; a guard that is off on purpose is info.
+  const grouped = new Map();
+  for (const item of health) {
+    if (!HEALTH_KINDS.includes(item?.kind)) continue;
+    if (!HEALTH_LISTS[item.kind]) { alerts.push({ level: item.level, kind: item.kind, id: item.name || '', ...(item.name ? { name: item.name } : {}), since: item.since || '' }); continue; }
+    if (!grouped.has(item.kind)) { grouped.set(item.kind, { level: item.level, kind: item.kind, ids: [], since: '', go: HEALTH_LISTS[item.kind] }); alerts.push(grouped.get(item.kind)); }
+    const line = grouped.get(item.kind);
+    line.ids.push(item.id);
+    line.since = earliest(line.since, item.since);
+    line.id = line.ids.join(', ');
   }
   // Side agents (no task) raise no over-time alert: their "usual" is the per-kind side median (from 3 runs) or a set time, and a long
   // review or search is not a fault. Their amber clock in the operations table stays.
@@ -3894,7 +3916,10 @@ const agentProgress = (agent, phase, timing, now, gateInfo, kind) => {
   if (!(usual > 0) || !(elapsed >= 0)) return { pct: null, estimated: true, over: false, step };
   return { pct: Math.min(PROGRESS_CAP, Math.round((elapsed / usual) * 100)), estimated: true, over, step };
 };
-const verdictOf = (alerts) => (alerts.some((alert) => alert.kind === 'lost') ? 'lost' : alerts.some((alert) => alert.level === 'bad') ? 'bad' : alerts.some((alert) => alert.level === 'warn') ? 'warn' : alerts.length ? 'info' : 'ok');
+// A guard the owner turned off on purpose is a muted line of the strip only: the header's number and colour leave it out.
+const QUIET_ALERTS = ['guardOff'];
+const countedAlerts = (alerts) => alerts.filter((alert) => !QUIET_ALERTS.includes(alert.kind));
+const verdictOf = (all) => { const alerts = countedAlerts(all); return (alerts.some((alert) => alert.kind === 'lost') ? 'lost' : alerts.some((alert) => alert.level === 'bad') ? 'bad' : alerts.some((alert) => alert.level === 'warn') ? 'warn' : alerts.length ? 'info' : 'ok'); };
 /* ops-logic:end */
 // The order of the live-operations table: what runs now on top (oldest start first), then what is held (a waiting or failed
 // stage, still open), then what ended (side work that finished, failed or stopped, and finished tasks), the latest end first.
@@ -4382,8 +4407,27 @@ const alertText = (alert) => alert.kind === 'lost' ? tx('lost')
   : alert.kind === 'problem' ? `${tx('report.alert')} · ${problemWords(alert)}`
   : alert.kind === 'creditLost' ? tx('alert.creditLost')
   : alert.kind === 'creditStopped' ? tx('credit.stoppedWhy', { why: tx('credit.stops')[alert.why] })
+  : alert.kind === 'undelivered' ? txn('alert.health.undelivered', alert.ids.length, { ids: alert.ids.join(tx('list.sep')) })
+  : alert.kind === 'ready' ? txn('alert.health.ready', alert.ids.length, { ids: alert.ids.join(tx('list.sep')) })
+  : alert.kind === 'guardOff' ? tx('alert.health.guardOff', { name: tx('alert.health.guards')[alert.name] || alert.name })
+  : tx('alert.health.lines')[alert.kind] ? tx('alert.health.lines')[alert.kind]
   : tx('alert.late', { name: isolated(alert.name), ratio: alert.ratio.toFixed(1) });
-const ALERT_ICON = { lost: 'alert', problem: 'alert', stateFile: 'alert', backlogRead: 'alert', backlogElsewhere: 'alert', git: 'alert', stepFailed: 'alert', key: 'key', run: 'alert', gateFailed: 'flask', sideFailed: 'alert', load: 'cpu', late: 'timer', lateSum: 'timer', creditStopped: 'key', creditLost: 'key' };
+const ALERT_ICON = { lost: 'alert', problem: 'alert', stateFile: 'alert', backlogRead: 'alert', backlogElsewhere: 'alert', git: 'alert', stepFailed: 'alert', key: 'key', run: 'alert', gateFailed: 'flask', sideFailed: 'alert', load: 'cpu', late: 'timer', lateSum: 'timer', creditStopped: 'key', creditLost: 'key', watcher: 'hand', undelivered: 'send', janitorFailed: 'eraser', janitorLate: 'eraser', guardStale: 'shieldX', guardOff: 'shieldX', ready: 'hourglass', sandbox: 'lock' };
+// When a problem began, at the end of its line: the clock time and how long ago. One with no time on record (a state file that cannot be
+// read, the load) shows when this page first saw it (alertSeen, kept while the alert lasts).
+const alertKeyOf = (alert) => `alert:${alert.kind}:${alert.id || ''}`;
+const alertSeen = new Map();
+const noteAlertsSeen = (alerts, now) => {
+  const keys = new Set(alerts.map(alertKeyOf));
+  for (const key of [...alertSeen.keys()]) if (!keys.has(key)) alertSeen.delete(key);
+  for (const key of keys) if (!alertSeen.has(key)) alertSeen.set(key, new Date(now).toISOString());
+};
+const sinceHtml = (alert) => {
+  const at = alert.since || alertSeen.get(alertKeyOf(alert)) || '';
+  if (!Number.isFinite(Date.parse(at))) return '';
+  const time = clockOf(new Date(at));
+  return `<span class="alsince" title="${esc(tx('alert.since', { time: new Date(at).toLocaleString(tx('locale')) }))}">${ico('clock')}<span class="num">${time}</span><span aria-hidden="true">·</span>${sinceC(at)}</span>`;
+};
 // The one over-time line: the label, then each task with its multiple in bold.
 const lateSumHtml = (alert) => `${esc(tx('alert.lateSum'))} ${alert.items.map((item) => `<span class="en">${esc(item.name)}</span> <b class="num">×${item.ratio.toFixed(1)}</b>`).join(' · ')}`;
 const lateSumText = (alert) => `${tx('alert.lateSum')} ${alert.items.map((item) => `${item.name} ×${item.ratio.toFixed(1)}`).join(' · ')}`;
@@ -4395,14 +4439,14 @@ const runLineHtml = (alert) => {
   const body = alert.kind === 'key'
     ? line('', `<b>${esc(tx('credit.stops')[alert.why])}</b>`) + alert.items.map((item, i) => line(i ? '' : ALERT_ICON.key, esc(`${item.id} · ${keyWords(item)}`))).join('')
     : line(alert.level === 'info' ? 'info' : alert.isWaiting ? 'clock' : ALERT_ICON[alert.kind], esc(alertText(alert)));
-  return `<div class="al ${alert.level} runal" role="listitem" data-key="${esc(key)}"><button type="button" class="al-go" data-jump="${alert.go}" data-key="${esc(`${key}:go`)}"><span class="t">${body}</span><span class="go">${OPS.view}${ico('chev')}</span></button><button type="button" class="al-x" data-hide-alert="${esc(JSON.stringify(alert.marks))}" data-key="${esc(`${key}:x`)}" title="${esc(tx('alert.hide'))}" aria-label="${esc(tx('alert.hide'))}">${ico('x')}</button></div>`;
+  return `<div class="al ${alert.level} runal" role="listitem" data-key="${esc(key)}"><button type="button" class="al-go" data-jump="${alert.go}" data-key="${esc(`${key}:go`)}"><span class="t">${body}</span>${sinceHtml(alert)}<span class="go">${OPS.view}${ico('chev')}</span></button><button type="button" class="al-x" data-hide-alert="${esc(JSON.stringify(alert.marks))}" data-key="${esc(`${key}:x`)}" title="${esc(tx('alert.hide'))}" aria-label="${esc(tx('alert.hide'))}">${ico('x')}</button></div>`;
 };
 const alertLineHtml = (alert) => alert.kind === 'problem' ? problemLineHtml(alert) : alert.marks ? runLineHtml(alert) : alert.kind === 'lateSum'
-  ? `<button type="button" class="al sum" role="listitem" data-jump="${alert.go}" data-key="alert:lateSum" title="${esc(lateSumText(alert))}">${ico(ALERT_ICON.lateSum)}<span class="t" dir="auto">${lateSumHtml(alert)}</span></button>`
-  : `<button type="button" class="al ${alert.level}" role="listitem"${alert.go ? ` data-jump="${alert.go}"` : ' disabled'} data-key="${esc(`alert:${alert.kind}:${alert.id || ''}`)}">${ico(ALERT_ICON[alert.kind])}<span class="t">${esc(alertText(alert))}</span>${alert.go ? `<span class="go">${OPS.view}${ico('chev')}</span>` : ''}</button>`;
+  ? `<button type="button" class="al sum" role="listitem" data-jump="${alert.go}" data-key="alert:lateSum" title="${esc(lateSumText(alert))}">${ico(ALERT_ICON.lateSum)}<span class="t" dir="auto">${lateSumHtml(alert)}</span>${sinceHtml(alert)}</button>`
+  : `<button type="button" class="al ${alert.level}" role="listitem"${alert.go ? ` data-jump="${alert.go}"` : ' disabled'} data-key="${esc(`alert:${alert.kind}:${alert.id || ''}`)}">${ico(ALERT_ICON[alert.kind])}<span class="t">${esc(alertText(alert))}</span>${sinceHtml(alert)}${alert.go ? `<span class="go">${OPS.view}${ico('chev')}</span>` : ''}</button>`;
 const VERDICT_ICON = { ok: 'circleCheck', info: 'info', warn: 'alert', bad: 'x', lost: 'alert' };
 // One set of inputs for the strip: renderHealth shows it and the clock counts it again. Two sets that differ make them call each other for ever.
-const alertsOf = (s, now) => computeAlerts({ rows: (s.pipeline?.rows || []).filter((r) => r.state !== 'done'), loose: s.pipeline?.loose || [], gatesRecent: gates?.recent || [], machine: s.machine || {}, timing: s.timing, lanes: gates?.lanes, now, lost: document.body.classList.contains('lost'), mainHead: s.deploy?.mainHead || '', stateWarnings: s.stateWarnings || [], problems: problemsNow(), creditStop: creditStopNow(), creditLostAt: creditLostNow(), keyAccepted: keyAcceptedNow(), hidden: alertsHidden });
+const alertsOf = (s, now) => computeAlerts({ rows: (s.pipeline?.rows || []).filter((r) => r.state !== 'done'), loose: s.pipeline?.loose || [], gatesRecent: gates?.recent || [], machine: s.machine || {}, timing: s.timing, lanes: gates?.lanes, now, lost: document.body.classList.contains('lost'), mainHead: s.deploy?.mainHead || '', stateWarnings: s.stateWarnings || [], problems: problemsNow(), creditStop: creditStopNow(), creditLostAt: creditLostNow(), keyAccepted: keyAcceptedNow(), hidden: alertsHidden, health: s.health?.items || [] });
 const renderHealth = () => {
   const s = lastState;
   if (!s) return;
@@ -4412,12 +4456,13 @@ const renderHealth = () => {
   const loose = s.pipeline?.loose || [];
   alertsNow = alertsOf(s, now);
   const verdict = verdictOf(alertsNow);
+  const counted = countedAlerts(alertsNow);
   const v = $('verdict');
   v.className = `verdict ${verdict}`;
-  const word = verdict === 'ok' ? tx('verdict.ok') : verdict === 'lost' ? tx('verdict.lost') : txn('verdict.alerts', alertsNow.length);
+  const word = verdict === 'ok' ? tx('verdict.ok') : verdict === 'lost' ? tx('verdict.lost') : txn('verdict.alerts', counted.length);
   const lastTime = clockOf(new Date(lastOk)), lastUpdate = verdict === 'lost' ? tx('verdict.last', { time: lastTime }) : '';
   v.innerHTML = `${ico(VERDICT_ICON[verdict])}<span>${word}${lastUpdate ? `<span class="v-long"> · ${lastUpdate}</span><span class="v-short"> · ${lastTime}</span>` : ''}</span>`;
-  verdictTip = alertsNow.length ? alertsNow.map(alertText).join(' · ') : tx('alert.none');
+  verdictTip = counted.length ? counted.map(alertText).join(' · ') : tx('alert.none');
   showLastUpdate();
   v.removeAttribute('title');
   // without the time while all is well: it moves with every poll, and a screen reader would keep talking
@@ -4496,6 +4541,7 @@ const renderHealth = () => {
     usageLines.join('\n'), '', `${OPS.usage}: ${usageLines.join(' · ')}`);
   setCells('hcells', [agents, gate, release, load, usage]);
   const stripNow = stripAlerts(alertsNow);
+  noteAlertsSeen(stripNow, now);
   keepingFocus($('alerts'), () => setHtml('alerts', stripNow.map(alertLineHtml).join('')));
   tickClocks();
 };
@@ -5499,7 +5545,7 @@ const stripAlerts = (alerts) => {
   if (late.length < 2) return shown;
   const at = shown.indexOf(late[0]);
   const rest = shown.filter((alert) => alert.kind !== 'late');
-  rest.splice(at, 0, { level: 'warn', kind: 'lateSum', items: late.map((alert) => ({ id: alert.id, name: alert.name, ratio: alert.ratio })), go: 'now-sec' });
+  rest.splice(at, 0, { level: 'warn', kind: 'lateSum', items: late.map((alert) => ({ id: alert.id, name: alert.name, ratio: alert.ratio })), go: 'now-sec', since: late.map((alert) => alert.since).filter(Boolean).sort()[0] || '' });
   return rest;
 };
 // The feed line's reference chip: a task or card id as it is; the scheduler's own lines say the scheduler's name, not the raw word.
@@ -6090,6 +6136,7 @@ const tick = async (force = false) => {
       if (body.unchanged && lastState) {
         lastState.machine = body.machine;
         lastState.net = body.net;
+        lastState.health = body.health;
         lastState.generatedAt = body.generatedAt;
         if (redraw) { render(rawState || lastState); lastFull = Date.now(); } else renderMachine(body.machine);
       } else if (!body.unchanged) {

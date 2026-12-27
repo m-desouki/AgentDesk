@@ -3,7 +3,7 @@
 // Exit codes: 0 installed or updated, 1 refused or failed, 2 wrong arguments or no config.
 const fs = require('fs');
 const path = require('path');
-const { execFileSync } = require('child_process');
+const { execFile, execFileSync } = require('child_process');
 const { protectedBranchesIn } = require('./branch-name');
 const { cliCommand } = require('./cli-command');
 const { loadConfig } = require('./config');
@@ -53,14 +53,23 @@ const versionLine = (text) => text.split('\n')[5]; // the line "# agentdesk-git-
 // One line for `start` and `merge` when the repository holds our hook from an older version, which may lack a check this one has
 // (before the list of the install was written into it, a commit could take its branch out of protectedBranches), or from a newer one.
 // Never a refusal.
-const staleHookWarning = (config) => {
+const warningIn = (config, hooksOut) => {
   try {
-    const hooks = path.resolve(config.repo, execFileSync('git', ['-C', config.repo, 'rev-parse', '--git-path', 'hooks'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim());
+    const hooks = path.resolve(config.repo, String(hooksOut).trim());
     const text = fs.readFileSync(path.join(hooks, 'reference-transaction'), 'utf8');
     if (!isOurHook(text) || versionLine(text) === versionLine(fs.readFileSync(SOURCE, 'utf8'))) return '';
     return `agentdesk guard: warning: ${path.join(hooks, 'reference-transaction')} was written by a different version of AgentDesk than this one, and may lack its checks; run \`${cliCommand('guard install')}\` again in the project's main folder`;
   } catch { return ''; } // no repository, or no hook
 };
+const staleHookWarning = (config) => {
+  try { return warningIn(config, execFileSync('git', ['-C', config.repo, 'rev-parse', '--git-path', 'hooks'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })); } catch { return ''; }
+};
+// The same for the server, which must go on answering while git hangs: '' also when git did not answer in a few seconds. Never rejects.
+const staleHookWarningAsync = (config) => new Promise((resolve) => {
+  try {
+    execFile('git', ['-C', config.repo, 'rev-parse', '--git-path', 'hooks'], { encoding: 'utf8', timeout: 5000, killSignal: 'SIGKILL' }, (e, stdout) => resolve(e ? '' : warningIn(config, stdout)));
+  } catch { resolve(''); }
+});
 
 const main = () => {
   const args = process.argv.slice(2);
@@ -104,5 +113,5 @@ const main = () => {
   } catch (e) { stop(1, `not installed: ${e.message}`); }
 };
 
-module.exports = { staleHookWarning, pushHookText };
+module.exports = { staleHookWarning, staleHookWarningAsync, pushHookText };
 if (require.main === module) main();

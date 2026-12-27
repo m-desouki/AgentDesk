@@ -5,6 +5,10 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { waitFor, tmpDir } = require('./helpers');
+// The real way of the key asks `ps` and `lsof` who is calling, within 10 s (lib/key-channel.js, which has its own tests). A loaded Mac can
+// take longer: then the run ends as 'no-key-given' and never pauses. This test is about state() alone, so the stand-in claude gets the key
+// from a command. In place before lib/credit-run.js is loaded, which takes the function once.
+require('../plugin/monitor/lib/key-channel').openKeyChannel = async (key) => ({ command: `printf %s '${key}'`, allow: () => {}, given: () => 1, close: () => {} });
 const { KEY, macKey, newService } = require('./support/credit-work');
 
 for (const slow of ['the key', 'the list of agents']) {
@@ -25,8 +29,9 @@ for (const slow of ['the key', 'the list of agents']) {
     let open; gate = new Promise((resolve) => { open = resolve; });
     const asked = made.service.state();
     fs.writeFileSync(go, '');
-    // the row is written in the same step that makes the run wait
-    await waitFor(() => made.rows().some((row) => row.stepKind === 'wait'), { what: 'the pause', timeoutMs: 60000 });
+    // the row is written in the same step that makes the run wait; a run that ends instead is said at once, not after the whole wait
+    await waitFor(() => made.rows().some((row) => row.stepKind === 'wait' || row.status !== 'working'), { what: 'the pause', timeoutMs: 60000 });
+    assert.deepEqual(made.rows().map((row) => [row.status, row.stepKind]), [['working', 'wait']]);
     gate = null; open();
     const answer = await asked;
     assert.deepEqual([answer.runs.map((run) => Boolean(run.waits)), answer.reservedUsd], [[true], 0]);
