@@ -2,7 +2,8 @@
 //   node --require ./scripts/demo-live.js plugin/monitor/server.js
 // It reads <state>/demo.json, which only make-demo.js writes, and does nothing without it. Work on Console credit is a stand-in that
 // only reads that file: no key, no account, no claude program, nothing of ~/.agentdesk/credit. The role line is written once the server
-// has its token, and the two demo gates get their id locks, held by this process.
+// has its token, and the two demo gates get their id locks, held by this process. The system line of the report window and the
+// connection are made up, so that a picture of the demo names no real computer and needs no network.
 const fs = require('fs');
 const path = require('path');
 
@@ -13,6 +14,13 @@ try { demo = JSON.parse(fs.readFileSync(path.join(stateDir, 'demo.json'), 'utf8'
 
 if (demo) {
   const lib = path.join(__dirname, '..', 'plugin', 'monitor', 'lib');
+  // read once by the server as it starts, so it is replaced here, before the server is loaded
+  const report = require(path.join(lib, 'problem-report.js'));
+  const { aboutThisInstall } = report;
+  report.aboutThisInstall = () => ({ ...aboutThisInstall(), system: 'macOS (Darwin 25.0.0), Node 22.0.0' });
+  // no ping goes out: the connection chip reads the same on every computer, with or without a network
+  const net = require(path.join(lib, 'net-ping.js'));
+  net.createNetProbe = () => ({ start: () => {}, stop: () => {}, tick: async () => false, snapshot: () => net.fakeSnapshot('{"ms":18}') });
   const { runs, ...sums } = demo.credit;
   const running = runs.filter((run) => run.phase === 'working').map((run) => ({ task: run.task, step: run.step, model: run.stepModel }));
   require(path.join(lib, 'credit-client.js')).createCredit = () => ({

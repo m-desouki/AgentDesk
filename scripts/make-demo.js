@@ -34,17 +34,21 @@ write('README.md', '# my-app\n\nA made-up project for the AgentDesk demo.\n');
 // Without it the backlog command calls the project not initialised, and a click on a decision never reaches the decision's file.
 write('backlog/config.yml', 'project_name: "my-app"\ndefault_status: "To Do"\nstatuses: ["To Do", "In Progress", "Done"]\nremote_operations: false\nauto_commit: false\ncheck_active_branches: false\ntask_prefix: "task"\n');
 
-const task = (n, title, status, { ago = HOUR, labels = [], done = 0, open = 0, description = '', deps = [], folder = 'tasks' } = {}) => write(`backlog/${folder}/task-${n} - demo.md`, [
+const task = (n, title, status, { ago = HOUR, labels = [], done = 0, open = 0, description = '', deps = [], folder = 'tasks', criteria = [] } = {}) => write(`backlog/${folder}/task-${n} - demo.md`, [
   '---', `id: TASK-${n}`, `title: '${title}'`, `status: ${status}`, 'assignee: []', `created_date: '${day(ago + DAY)}'`, `updated_date: '${day(ago)}'`,
   labels.length ? `labels:\n${labels.map((label) => `  - ${label}`).join('\n')}` : 'labels: []', deps.length ? `dependencies:\n${deps.map((id) => `  - ${id}`).join('\n')}` : 'dependencies: []', '---', '',
   '## Description', '', '<!-- SECTION:DESCRIPTION:BEGIN -->', description || title, '<!-- SECTION:DESCRIPTION:END -->', '',
   '## Acceptance Criteria', '<!-- AC:BEGIN -->',
-  ...Array.from({ length: done }, (_v, i) => `- [x] #${i + 1} ${pick('Criterion', 'شرط')} ${i + 1}`),
-  ...Array.from({ length: open }, (_v, i) => `- [ ] #${done + i + 1} ${pick('Criterion', 'شرط')} ${done + i + 1}`),
+  ...Array.from({ length: done }, (_v, i) => `- [x] #${i + 1} ${criteria[i] || `${pick('Criterion', 'شرط')} ${i + 1}`}`),
+  ...Array.from({ length: open }, (_v, i) => `- [ ] #${done + i + 1} ${criteria[done + i] || `${pick('Criterion', 'شرط')} ${done + i + 1}`}`),
   '<!-- AC:END -->', '',
 ].join('\n'));
 task(41, pick('Search: filter results by category', 'البحث: تصفية النتائج حسب القسم'), 'In Progress', { ago: 20 * MIN, done: 2, open: 2 });
-task(42, pick('Settings page: dark mode switch', 'صفحة الإعدادات: مفتاح الوضع الداكن'), 'In Progress', { ago: 35 * MIN, done: 3, open: 0 });
+task(42, pick('Settings page: dark mode switch', 'صفحة الإعدادات: مفتاح الوضع الداكن'), 'In Progress', { ago: 35 * MIN, done: 3, open: 0, criteria: [
+  pick('A switch in Settings turns dark mode on and off', 'مفتاح في الإعدادات يشغل الوضع الداكن ويوقفه'),
+  pick('The choice is still there after the page is opened again', 'يبقى الاختيار بعد فتح الصفحة من جديد'),
+  pick('With no choice made, the page follows the system setting', 'دون اختيار تتبع الصفحة إعداد النظام'),
+] });
 task(43, pick('Export orders as CSV', 'تصدير الطلبات بصيغة CSV'), 'To Do', { ago: 2 * HOUR, open: 3 });
 task(44, pick('Upgrade the payment library', 'ترقية مكتبة الدفع'), 'To Do', { ago: 3 * HOUR, labels: ['needs-decision'], open: 2 });
 task(45, pick('Order emails: add the delivery date', 'رسائل الطلبات: إضافة موعد التسليم'), 'In Progress', { ago: 50 * MIN, done: 3 });
@@ -216,7 +220,7 @@ json(state('demo.json'), {
 // The health list: a coordinator at work (a turn a moment ago) whose button watcher went 40 minutes ago, shown at once
 json(state('hook-nudges.json'), { sessions: { demo: { turn: { at: iso(1 * MIN) } } } });
 json(state('run/button-watcher.json'), { pid: 1, at: iso(40 * MIN) });
-json(state('health.json'), { open: Object.fromEntries(['watcher', 'guard:editGuard', 'undelivered:task-55', 'undelivered:55', 'undelivered:TASK-55'].map((key) => [key, { seenAt: iso(5 * MIN), said: true }])) });
+json(state('health.json'), { open: Object.fromEntries(['watcher', 'guard:editGuard', 'undelivered:TASK-55'].map((key) => [key, { seenAt: iso(5 * MIN), said: true }])) });
 
 // The page's settings are never read from the project itself. A folder the monitor would not take as its home is left out.
 const desk = `${fs.realpathSync(root)}-desk`;
