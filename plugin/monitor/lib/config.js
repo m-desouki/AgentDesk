@@ -299,6 +299,8 @@ const remoteGateOf = (value, { file, stateDir, root, confined }) => {
   if (!Array.isArray(allowedSkips) || allowedSkips.some((entry) => typeof entry !== 'string' || !entry.trim())) throw bad('allowedSkips', 'must be a list of skip reasons or test names');
   const macLane = raw.macLane ?? '';
   if (typeof macLane !== 'string') throw bad('macLane', 'must be a command, or ""');
+  // the runner cannot test what only macOS can: on, a merge would pass without those tests
+  if (enabled && !macLane.trim()) throw bad('macLane', 'is needed when gate.remote.enabled is true: the command of the tests only macOS can run (this project: "npm run test:mac")');
   const recheckOneIn = raw.recheckOneIn ?? 10;
   if (!Number.isInteger(recheckOneIn) || recheckOneIn < 0) throw bad('recheckOneIn', 'must be a whole number (0 = never)');
   const timeoutSeconds = raw.timeoutSeconds ?? 3600;

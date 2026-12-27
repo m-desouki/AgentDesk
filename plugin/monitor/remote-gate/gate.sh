@@ -76,7 +76,7 @@ keepalive=$!
 cleanup() { kill "$keepalive" 2>/dev/null; docker rm -f "$name" >/dev/null 2>&1; rm -rf "$run"; }
 # A short TMPDIR inside the container: Chrome dies on a socket path over ~100 characters.
 timeout -k 30 "$TIMEOUT_S" docker run --rm --name "$name" --network none --cpus "$CPUS" --cpu-shares 512 \
-  --memory "$MEMORY" --memory-swap "$MEMORY" --pids-limit 4096 --security-opt no-new-privileges --init --shm-size 1g \
+  --memory "$MEMORY" --memory-swap "$MEMORY" --pids-limit 4096 --security-opt no-new-privileges --cap-drop ALL --init --shm-size 1g \
   -e TMPDIR=/tmp -v "$run/src:/src:ro" "$IMAGE" \
   sh -c "cp -a /src/. /work/ && cd /work && exec npm test -- --test-reporter=tap --test-concurrency=$CONCURRENCY" >"$run/log" 2>&1 &
 wait $!
@@ -85,7 +85,7 @@ kill "$keepalive" 2>/dev/null
 finished=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 docker rm -f "$name" >/dev/null 2>&1
 
-docker run --rm --network none --user 0:0 --cpus 1 --memory 1g --security-opt no-new-privileges \
+docker run --rm --network none --user 0:0 --cpus 1 --memory 1g --security-opt no-new-privileges --cap-drop ALL \
   -v "$run/log:/gate/log:ro" -v "$LIB/summarize.js:/gate/summarize.js:ro" "$IMAGE" \
   node /gate/summarize.js /gate/log "$commit" "$tree" "$nonce" "$RUNNER" "$digest" "$status" "$started" "$finished" "$CPUS" "$CONCURRENCY" \
   >"$run/record.json" 2>"$run/summarize.err" || fail "the log could not be read: $(head -c 300 "$run/summarize.err")"

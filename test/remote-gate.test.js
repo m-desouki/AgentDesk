@@ -220,6 +220,48 @@ test('switched off by default: merge runs the local gate and never a runner; on,
   assert.deepEqual([line.result, line.lane, line.runner, line.commit], ['pass', 'remote', RUNNER, merged.commit]);
 });
 
+test('the run is on the page: running while it waits for the runner, then passed, failed or stopped in checks.json', { skip: NO_KEYGEN }, async () => {
+  const { isLiveRemote } = require('../plugin/monitor/lib/gate-result');
+  const setup = setUp();
+  const checks = () => JSON.parse(fs.readFileSync(path.join(setup.config.stateDir, 'checks.json'), 'utf8'));
+  let during;
+  const runner = runnerStub(setup, { change: (record) => { during = checks()['TASK-1']; return record; } });
+  await remote.runRemoteGate({ config: setup.config, task: 'TASK-1', dir: setup.dir, commit: setup.commit, batch: ['TASK-0', 'TASK-1'] }, { ...quiet, transport: runner.transport });
+  assert.deepEqual([during.result, during.lane, during.commit, during.owner, during.batch], ['running', 'remote', setup.commit, process.pid, ['TASK-0', 'TASK-1']]);
+  assert.equal(isLiveRemote(during), true, 'live while this process waits');
+  assert.equal(isLiveRemote({ ...during, owner: 999999999 }), false, 'not once its process is gone');
+  const done = checks()['TASK-1'];
+  assert.deepEqual([done.result, done.lane, done.commit, done.tree, done.runner, done.exitCode], ['passed', 'remote', setup.commit, setup.tree, RUNNER, 0]);
+  assert.ok(fs.existsSync(done.log) && done.finishedAt && done.nonce === runner.calls[0].nonce);
+  const failing = runnerStub(setup, { change: (record) => ({ ...record, result: 'fail', counts: { ...record.counts, fail: 1 }, failed: ['x'] }) });
+  await remote.runRemoteGate({ config: setup.config, task: 'TASK-2', dir: setup.dir, commit: setup.commit }, { ...quiet, transport: failing.transport });
+  assert.deepEqual([checks()['TASK-2'].result, checks()['TASK-2'].failedTests], ['failed', ['x']]);
+  assert.equal(require('../plugin/monitor/lib/today').todaySummary({ checks: { 'TASK-2': checks()['TASK-2'] } }).gatesFailed, 1, 'counted in the failed gates of the day');
+  await remote.runRemoteGate({ config: setup.config, task: 'TASK-3', dir: setup.dir, commit: setup.commit }, { ...quiet, transport: runnerStub(setup, { change: (record) => ({ ...record, nonce: 'f'.repeat(32) }) }).transport });
+  assert.equal(checks()['TASK-3'].result, 'stopped', 'a refused answer is no fail');
+  assert.match(checks()['TASK-3'].note, /remote gate refused: nonce is/);
+});
+
+test('a macOS lane that fails here while the recheck passes does not stop trusting the runner', { skip: NO_KEYGEN }, async () => {
+  const setup = setUp({ remoteConfig: { macLane: 'npm run test:mac' } });
+  const outcome = await remote.runRemoteGate({ config: setup.config, task: 'TASK-1', dir: setup.dir, commit: setup.commit }, { ...quiet, random: () => 0, transport: runnerStub(setup).transport, runMacLane: async () => 'fail', runLocalGate: async () => 'pass' });
+  assert.deepEqual([outcome.result, outcome.record.macLane, outcome.record.recheck], ['fail', 'fail', 'pass']);
+  assert.equal(fs.existsSync(path.join(setup.config.stateDir, remote.DISTRUST)), false);
+});
+
+test('on needs a macOS lane', () => {
+  assert.throws(() => loadConfig({ cwd: makeProject({ config: { gate: { remote: { enabled: true, host: 'h.example' } } } }).root, env: {} }), /"gate\.remote\.macLane" is needed when gate\.remote\.enabled is true/);
+  assert.equal(loadConfig({ cwd: makeProject({ config: { gate: { remote: { enabled: true, host: 'h.example', macLane: 'npm run test:mac' } } } }).root, env: {} }).gate.remote.enabled, true);
+});
+
+test('the macOS lane fails on an entry that ran no test and on any skip', () => {
+  const { tapProblems } = require('../scripts/test-mac');
+  const tests = [['test/a.test.js', 'one'], ['test/b.test.js', 'two']];
+  assert.deepEqual(tapProblems('ok 1 - one thing\nok 2 - two things\n', tests), []);
+  assert.deepEqual(tapProblems('ok 1 - one thing\nok 2 - two things # SKIP no wall here\n', tests), ['test/b.test.js: no test named "two..." ran', 'skipped: two things (no wall here)']);
+  assert.deepEqual(tapProblems('ok 1 - one thing\n    ok 1 - inner # SKIP\n', tests), ['test/b.test.js: no test named "two..." ran', 'skipped: inner']);
+});
+
 test('the runner\'s summary of a TAP log: counts from the last block, every skip with its reason, and when there is no result', () => {
   const text = `# pass 999\n${LOG.replace('ok 3 - c', 'not ok 3 - c \\# 2\n# Subtest: d\n    ok 1 - e # SKIP child reason')}`;
   const { counts, skipped, failed } = summarize(text);

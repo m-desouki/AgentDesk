@@ -162,6 +162,17 @@ const askRunner = async ({ config, dir, commit, transport = sshTransport, print 
   } finally { fs.rmSync(folder, { recursive: true, force: true }); }
 };
 
+// The run's checks.json record, as verify.js writes one, so that the page shows it: 'running' while it runs (live while `owner`, this
+// process, lives: lib/gate-result.js isLiveRemote), then passed / failed, or stopped when there is no result. lane 'remote' keeps
+// the server's times out of this computer's usual times.
+const recordRun = (config, task, batch, entry) => {
+  try {
+    const { updateJson } = require('./safe-write');
+    updateJson(path.join(config.stateDir, 'checks.json'), (checks) => { checks[task] = { task, lane: 'remote', ...entry, ...(batch.length ? { batch } : {}) }; });
+  } catch (error) { console.error(`remote gate: the record in checks.json could not be written: ${error.message}`); }
+};
+const RESULT_WORD = { pass: 'passed', fail: 'failed', none: 'stopped' };
+
 // runGate for lib/merge-guarded.js and lib/merge-batch.js. deps: for tests (transport, random, runLocalGate, runMacLane, print).
 const runRemoteGate = async ({ config, task, dir, commit, batch = [] }, deps = {}) => {
   const { random = Math.random, print = console.log } = deps;
@@ -174,32 +185,48 @@ const runRemoteGate = async ({ config, task, dir, commit, batch = [] }, deps = {
     const local = await runLocalGate({ config, task, dir, commit, batch });
     return { result: local, record: { lane: 'local', remoteDistrusted: true } };
   }
+  const startedAt = new Date().toISOString();
+  const tree = git(dir, ['rev-parse', '--verify', 'HEAD^{tree}']);
+  recordRun(config, task, batch, { result: 'running', commit, tree, startedAt, owner: process.pid, runner: settings.runner });
+  const finish = (result, fields, note) => {
+    recordRun(config, task, batch, { result: RESULT_WORD[result] || 'stopped', exitCode: result === 'pass' ? 0 : 1, commit, tree, startedAt, finishedAt: new Date().toISOString(),
+      seconds: Math.round((Date.now() - Date.parse(startedAt)) / 1000), runner: settings.runner, ...fields, ...(note ? { note } : {}) });
+    return { result, record: fields };
+  };
   let asked;
   try { asked = await askRunner({ config, dir, commit, transport: deps.transport, print }); }
-  catch (error) { if (!(error instanceof RemoteGateError)) throw error; asked = { result: 'none', record: null, problems: [error.message] }; }
+  catch (error) { if (!(error instanceof RemoteGateError)) { finish('none', null, `remote gate: ${error.message}`); throw error; } asked = { result: 'none', record: null, problems: [error.message] }; }
   for (const problem of asked.problems) print(`remote gate: refused: ${problem}`);
-  if (!asked.record || asked.problems.length) return { result: 'none', record: null };
+  if (!asked.record || asked.problems.length) {
+    finish('none', null, `remote gate refused: ${asked.problems.join('; ').slice(0, 400)}`);
+    return { result: 'none', record: null };
+  }
   const { record } = asked;
   const fields = { lane: 'remote', runner: record.runner, nonce: record.nonce, imageDigest: record.imageDigest, logSha256: record.logSha256, counts: record.counts };
+  const shown = { ...fields, log: asked.logFile, summary: record.counts, ...(record.failed?.length ? { failedTests: record.failed.slice(0, 20) } : {}) };
   let result = record.result;
   if (result === 'pass' && settings.macLane) {
     print(`remote gate: the macOS lane runs here: ${settings.macLane}`);
     const mac = await macLane({ dir, command: settings.macLane });
     fields.macLane = mac;
+    shown.macLane = mac;
     print(`remote gate: macOS lane: ${mac}`);
     if (mac !== 'pass') result = mac;
   }
-  if (['pass', 'fail'].includes(result) && settings.recheckOneIn > 0 && random() < 1 / settings.recheckOneIn) {
+  if (['pass', 'fail'].includes(record.result) && settings.recheckOneIn > 0 && random() < 1 / settings.recheckOneIn) {
     print(`remote gate: this gate is rechecked here (one in ${settings.recheckOneIn}): the full gate runs on this computer too`);
     const local = await runLocalGate({ config, task, dir, commit, batch });
     fields.recheck = local;
-    if (['pass', 'fail'].includes(local) && local !== result) {
+    shown.recheck = local;
+    // the runner's own answer is what is checked: a macOS lane that failed here says nothing about the runner
+    if (['pass', 'fail'].includes(local) && local !== record.result) {
       const why = `on ${commit.slice(0, 12)} the runner said ${record.result}, this computer ${local}`;
       fs.writeFileSync(distrustFile(config), `${JSON.stringify({ runner: record.runner, commit, remote: record.result, local, why, at: new Date().toISOString() }, null, 2)}\n`);
       print(`remote gate: the recheck differs (${why}): the runner is no longer trusted until ${DISTRUST} is removed from the state folder; the local result counts`);
-      return { result: local, record: { ...fields, lane: 'local' } };
+      return { result: local, record: { ...fields, lane: 'local' } }; // the record in checks.json is the local gate's own
     }
   }
+  finish(result, shown);
   return { result, record: fields };
 };
 
