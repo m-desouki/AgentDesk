@@ -181,6 +181,10 @@ test('a task is named as TASK-n with any hyphen and padding, as #n, or as n stan
   for (const text of ['المهمة 536 جاهزة', '536: built and reviewed', '| 536 | MERGE |', 'see #536', 'task 536 is done', 'TASK-0536 done', 'TASK\u2011536 done', 'TASK\u2010536 done', 'task-536 done']) assert.deepEqual(named(text), ['TASK-536'], text);
   for (const text of ['0.4.1 released', 'on 2026-12-27', 'at 10:30', 'v536', '5360 lines', '536.5 MB', 'TASK-5360']) assert.equal(named(text).includes('TASK-536'), false, text);
   assert.deepEqual(named('TASK-12.1 and TASK-003'), ['TASK-12.1', 'TASK-3']);
+  // Arabic joins a one-letter word to the next: the id is read all the same
+  assert.deepEqual(named('TASK-536 وTASK-537').sort(), ['TASK-536', 'TASK-537']);
+  for (const text of ['لـTASK-536', 'بTASK-536', 'للمهمةTASK-536', 'المهمة536', 'TASK-536وبعد', 'و#536']) assert.deepEqual(named(text), ['TASK-536'], text);
+  assert.equal(deliveryOf(openRow('TASK-537'), { message: 'تم TASK-536 وTASK-537' }), 'message');
   assert.equal(deliveryOf(openRow('TASK-003'), { message: 'TASK-3 is built.' }), 'message', 'padded row, plain message');
   assert.equal(deliveryOf(openRow('TASK-3'), { message: 'TASK-003 is built.' }), 'message', 'plain row, padded message');
   assert.equal(deliveryOf(openRow('TASK-536'), { message: '| 536 | MERGE |' }), 'message');

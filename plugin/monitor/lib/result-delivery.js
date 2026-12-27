@@ -30,10 +30,11 @@ const AGENTS_FILE = 'agents.json';
 const FEED_FILE = 'feed.jsonl';
 
 // The tasks a text names, as keys. Hyphens: -, U+2010, U+2011. A bare number is one standing alone: not part of a longer number, a decimal,
-// a version, a time, a date or another id.
-const TASK_TOKEN = /(?<![\p{L}\p{N}_])TASK[-\u2010\u2011](\d+(?:\.\d+)*)(?![\p{L}\p{N}_]|\.\d)/giu;
-const HASH_TOKEN = /(?<![\p{L}\p{N}_&])#(\d+)(?![\p{L}\p{N}_]|[.,]\d)/gu;
-const BARE_TOKEN = /(?<![\p{L}\p{N}_.,#/:\-\u2010\u2011])(\d+)(?![\p{L}\p{N}_]|[.,:/\-\u2010\u2011]\d)/gu;
+// a version, a time, a date or another id. Only Latin letters, digits and _ next to it refuse it: Arabic writes a one-letter word
+// (and, to, for) joined to the next one, as in "wTASK-537" with the Arabic letter waw.
+const TASK_TOKEN = /(?<![A-Za-z0-9_])TASK[-\u2010\u2011](\d+(?:\.\d+)*)(?![A-Za-z0-9_]|\.\d)/giu;
+const HASH_TOKEN = /(?<![A-Za-z0-9_&])#(\d+)(?![A-Za-z0-9_]|[.,]\d)/gu;
+const BARE_TOKEN = /(?<![A-Za-z0-9_.,#/:\-\u2010\u2011])(\d+)(?![A-Za-z0-9_]|[.,:/\-\u2010\u2011]\d)/gu;
 const namedKeys = (text) => {
   const said = String(text || '');
   const keys = new Set([...said.matchAll(TASK_TOKEN)].map((found) => keyOf(`TASK-${found[1]}`)));
