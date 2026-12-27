@@ -147,6 +147,17 @@ const gitCallValues = () => {
   return found;
 };
 
+// what `values` holds more often than `others`
+const beyond = (values = [], others = []) => {
+  const left = [...others];
+  return values.filter((value) => { const at = left.indexOf(value); if (at < 0) return true; left.splice(at, 1); return false; });
+};
+const editsOfList = (found) => Object.keys({ ...found, ...LOOKED_AT }).flatMap((file) => [
+  ...beyond(found[file], LOOKED_AT[file]).map((list) => `add "${list}" under LOOKED_AT['${file}'] in test/git-args.test.js, once no value in it can start with "-" (lib/branch-name.js)`),
+  ...beyond(LOOKED_AT[file], found[file]).map((list) => `remove "${list}" from LOOKED_AT['${file}'] in test/git-args.test.js (no such call any more)`),
+]);
+
 test('every git or helper call that takes a value is one that was looked at', () => {
-  assert.deepEqual(gitCallValues(), LOOKED_AT, 'a git call takes a new value: see that it cannot start with "-" (lib/branch-name.js), then list it here');
+  const found = gitCallValues();
+  assert.deepEqual(found, LOOKED_AT, editsOfList(found).join('\n') || 'LOOKED_AT in test/git-args.test.js: list the calls of each file in the order the file has them');
 });
