@@ -4,6 +4,7 @@ All notable changes. Versions follow [semantic versioning](https://semver.org): 
 
 ## Unreleased
 
+- **You set the push guard to block from your own terminal.** `agentdesk push-guard block` (or `warn`, `off`) in the project's folder saves the mode in the same file and the same way as the page, changes nothing else there, and says in one line what changed; the page shows it. Without a mode it prints the mode. Claude Code and its agents are refused (any of `CLAUDECODE`, `CLAUDE_CODE_ENTRYPOINT`, `CLAUDE_CODE_SESSION_ID`, or a `claude` process above the command), and so is an input that is not a terminal, so the guard cannot be turned down by what it guards. See [The push guard](docs/REFERENCE.md#the-push-guard).
 - **The coordinator gets the record at your every message, and a false state word is stopped once.** Each of your messages brings it the tasks in progress, the agents at work, the last gate and the Console credit. When its closing message says a task is done, merged, passed or running (or the Arabic words) and the record shows otherwise, the turn is refused once with the real value; any doubt is left alone. `"coordinatorReminders": false` turns both off.
 - **On Windows, a path that does not exist yet is no longer refused as outside the project.** The check read the drive letter twice (`C:\C:\…`).
 - **The push guard reads «ادمج» like «ارفع».** A merge word approves a merge only with no object, a pronoun alone or a git object (a pull request, #12, task-532, a branch, main): «ادمج الملفين», «ادمجهم مع بعض» and "merge the two files" approve nothing.
