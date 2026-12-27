@@ -203,11 +203,15 @@ test('every error line the server process writes has its label', () => {
     for (const match of fs.readFileSync(file, 'utf8').matchAll(/console\.error\((['"`])(.*?)\1[,)]/g)) {
       const line = match[2].replace(/^\$\{[^}]*\} /, '').replace(/\$\{[^}]*\}/g, '7');
       seen += 1;
-      if (isError(line) && !labelOf(line)) unlisted.push(`${path.basename(file)}: ${line}`);
+      if (isError(line) && !labelOf(line)) {
+        // the fixed words of the line, up to the first value or colon
+        const label = line.split(/:| 7/)[0].trim();
+        unlisted.push(`${path.relative(PLUGIN_DIR, file)} writes "${line}": add '${label}' to LABELS in plugin/monitor/lib/server-errors.js (to NOT_ERRORS there if it is no error)`);
+      }
     }
   }
   assert.ok(seen > 35, `${seen} lines found`);
-  assert.deepEqual(unlisted, []);
+  assert.deepEqual(unlisted, [], unlisted.join('\n'));
 });
 
 test('a server started in another container is named, not printed as other', () => {
