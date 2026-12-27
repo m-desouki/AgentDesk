@@ -14,7 +14,7 @@ umask 022
 LIB=/usr/local/libexec/agentdesk-gate
 IMAGE=agentdesk-gate:node22
 # The gate has all the server's cores: one test file per core. --cpu-shares 512 lets the server's own services go first when both
-# want the CPU. nproc: 6 on the first server (2 files at once took the load to only ~2 of 6).
+# want the CPU. nproc, not a fixed number: on 6 cores, 2 files at once load only about 2 of them.
 CORES=$(nproc)
 CPUS=$CORES
 CONCURRENCY=$CORES

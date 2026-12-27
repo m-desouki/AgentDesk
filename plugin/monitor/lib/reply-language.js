@@ -14,7 +14,7 @@
 const i18n = require('../i18n');
 const { roleText } = require('./coordinator-role');
 
-// Measured on the last messages of the coordinator sessions on record (TASK-565, TASK-566 review): every English reply had no Arabic
+// Measured on real coordinator replies: every English reply had no Arabic
 // letter at all once code and ids were out, while an Arabic reply full of English names, titles and test names can fall well under half.
 // A fifth keeps those silent and still holds a reply written in the other language. 30 letters: a short Arabic line with a few English
 // terms left in it is never judged; the cost is a short English line (one of the 7 measured had 27 letters) that is let through.
