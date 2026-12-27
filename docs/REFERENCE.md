@@ -202,7 +202,7 @@ Your last message is what counts: a system reminder, a scheduled or wake-up prom
 The setting is "Push guard" in the gear of the page, kept with the page's other settings in `~/.agentdesk/settings`, never in `.claude/monitor.json`:
 
 - **warn** (the default): nothing is refused. Each push that would be refused gives the session a warning, a line in `<state>/logs/push-guard.log` and a warning on the feed.
-- **block**: such a push is refused, and so is one the guard could not check. The page shows it when it is set; the switch on the page turns the guard on (warn) or off.
+- **block**: such a push is refused, and so is one the guard could not check. The refusal holds in every permission mode of Claude Code, `bypassPermissions` and `--dangerously-skip-permissions` included, and over an allow rule for Bash (tested with Claude Code 2.1.358 in `test/push-guard-modes.test.js`). The page shows it when it is set; the switch on the page turns the guard on (warn) or off.
 - **off**: nothing is checked.
 
 `agentdesk guard install` also puts a `pre-push` hook beside the git guard. It catches a push that the Bash hook could not read (a script, an alias, a program) when Claude Code runs it (`CLAUDE_CODE_SESSION_ID` is set), with the same ledger and setting. A push from your own terminal is never asked. A `pre-push` hook AgentDesk did not write is left as it is, with a warning. Without node the hook cannot read the setting and lets the push go on with a note.
