@@ -504,7 +504,7 @@ The browser tab's title starts with the number of cards waiting on you, for exam
 | **Work in parallel** | Off until you turn it on, see [How many agents at once](#how-many-agents-at-once-and-a-pause) | For this project, by the page's server |
 | **Most agents at once** | Plus and minus go one by one from 2 to 10; with the keyboard, the arrow keys. Faded while parallel work is off | For this project, by the page's server |
 | **Claude Console credit** | Off until you turn it on: the monitor starts tasks that fit by itself, paid with your own API key, up to a total for each key that you choose. The row shows what was spent of the limit, or why nothing starts, and opens a panel with the key, the limit and where work goes, see the same section | For this project, in `~/.agentdesk/credit`; the key in the system's store |
-| **Push guard** | On (warn, the default) or off; it shows block once that is set. See [The push guard](#the-push-guard) | For this project, by the page's server |
+| **Push guard** | On (warn, the default) or off; it shows block once that is set with `agentdesk push-guard block`. See [The push guard](#the-push-guard) | For this project, by the page's server |
 | **Desktop notifications** | Off until you turn them on: a new card waiting on you, a gate that failed, a deploy that finished. The browser asks for permission only when you turn this on. If the browser blocks them, the row says so and your choice is remembered: they work as soon as you allow them there. Nothing is shown while the page is in front and focused. `"notifications": false` in the config removes the row | In this browser |
 | **Sound** | A beep for a new card that waits on you and for a failed gate | In this browser |
 | **Report a problem** | A problem or a suggestion for the AgentDesk project | Opens the [report window](#a-report-about-agentdesk) |
@@ -906,10 +906,10 @@ The lock rules in full are in [JANITOR.md](JANITOR.md).
 
 A Bash hook, for the coordinator session and its agents alike, looks at every `git push` to a remote, `gh pr create`, `gh pr merge`, `gh release create`, `upload`, `edit` or `delete`, and `npm`, `pnpm` or `yarn publish`. It lets one through when your last message in that session asks for that kind of action in your own words: «ارفع» or "push it" a push, «ادمج #12» or "merge it" a merge, «ارفع 1.8.0» a release too. A question, a report of the past, a negation or a deferral approves nothing, and neither does a bare "ok" or «نعم», since the guard cannot see the question it answers. Approval is by kind, within the turn, not by name.
 
-The setting is **Push guard** under the gear, kept with the page's other settings in `~/.agentdesk/settings`:
+The setting is kept with the page's other settings in `~/.agentdesk/settings`. **Push guard** under the gear sets on (warn) or off; block is set only with `agentdesk push-guard block`, typed in your own terminal from the project folder (`warn` and `off` the same way; without a mode it prints the mode). Claude Code and its agents are refused that command:
 
 - **warn**, the default: nothing is refused. Each push that would be refused gives the session a warning, a line in `logs/push-guard.log` and a warning on the feed.
-- **block**: such a push is refused, and so is one the guard could not check, in every permission mode of Claude Code. The switch on the page does not set it: it only turns the guard on (warn) or off, and shows block once block is set on your decision.
+- **block**: such a push is refused, and so is one the guard could not check, in every permission mode of Claude Code. Set it with `agentdesk push-guard block` in your own terminal; the switch on the page shows block then, and a click on it turns the guard off.
 - **off**: nothing is checked.
 
 `agentdesk guard install` also adds a `pre-push` hook with the same check, for a push the Bash hook could not read. A push from your own terminal is never asked. Every rule is in the [reference](REFERENCE.md#the-push-guard).
@@ -982,7 +982,7 @@ The plugin registers these hooks. All of them do nothing in a project without `.
 | `PreToolUse` | `Bash` | The checkout guard ([section 7](#7-the-janitor-and-the-kill-guard)). The script only starts when the command text contains `checkout`, `switch`, `reset`, `merge`, `rebase` or `pull` |
 | `PreToolUse` | `Bash` | The branch guard: refuses a git command that merges into, pushes, resets, rebases or `update-ref`s a protected branch, and any git command with `--no-verify` or one that points git at other hooks (`core.hooksPath`); the way onto a protected branch is `agentdesk merge TASK-n` (`protectedBranches` in [REFERENCE.md](REFERENCE.md)). It reads command text, so it catches mistakes and is no security border. The script only starts when the command text contains `git` |
 | `PreToolUse` | `Bash` | The task cap: with `taskCap.open` set, refuses a `backlog task create` from the coordinator session or an agent once that many tasks are open; `agentdesk task new` checks the same cap ([A cap on open tasks](#a-cap-on-open-tasks)) |
-| `PreToolUse` | `Bash` | The push guard ([section 6](#the-push-guard)): checks a push, pull request, release or publish against your last message; warns only unless set to block |
+| `PreToolUse` | `Bash` | The push guard ([section 6](#the-push-guard)): checks a push, pull request, release or publish against your last message; warns only unless set to block with `agentdesk push-guard block` |
 | `PostToolUse` | `TaskStop\|SubagentHandback` | Closes the row of an agent that was stopped or handed its report back |
 | `PostToolUse` | `Bash` (background), `Monitor` | A long background job (a gate, a deploy) gets a row on the page, with the number of its process, or of the Claude Code that started it when the process is not found |
 | `PostToolUse` | `AskUserQuestion`, a `wrap_up` tool | Keeps the question asked, masked and cut to 500 characters, in `run/asked/`, for the check at the end of the turn. Deleted then |
