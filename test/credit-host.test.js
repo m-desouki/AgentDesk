@@ -10,6 +10,7 @@ const { makeProject, startScript, runScript, waitFor, tmpDir, pageCookie, git, s
 const { pidAlive } = require('../plugin/monitor/lib/pid-alive');
 const { makeTools } = require('./support/credit-tools');
 const { KEY, homeEnv, macKey } = require('./support/credit-work');
+const { forScript } = require('./support/for-script');
 const spend = require('../plugin/monitor/lib/credit-spend');
 const hosts = require('../plugin/monitor/lib/credit-host-file');
 const { isForHost, isFromHost, MAX_TO_HOST } = require('../plugin/monitor/lib/credit-wire');
@@ -479,7 +480,7 @@ const alone = async (t, { later = '', tasks = [], preload = '', hasLog = false }
   if (hasLog) fs.mkdirSync(path.join(project.stateDir, 'logs'), { recursive: true });
   const { args, env } = hostCommand({ root, repo: root }, projectEnv(project, home));
   const clock = path.join(tmpDir(), 'clock.js');
-  fs.writeFileSync(clock, later ? `const real = Date.now; const fs = require('fs'); Date.now = () => { let more = 0; try { more = Number(fs.readFileSync(${JSON.stringify(later)}, 'utf8')); } catch {} return real() + more; };` : preload);
+  fs.writeFileSync(clock, later ? `const real = Date.now; const fs = require('fs'); Date.now = () => { let more = 0; try { more = Number(fs.readFileSync(${forScript(later)}, 'utf8')); } catch {} return real() + more; };` : preload);
   const given = { ...env, AGENTDESK_GUARD_LOG: process.env.AGENTDESK_GUARD_LOG, TEST_OWNER_PID: String(process.pid), GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', NODE_OPTIONS: `${process.env.NODE_OPTIONS} --require ${path.join(__dirname, 'support', 'credit-tools.js')} --require ${clock}`, CREDIT_TOOLS: JSON.stringify({ platform: 'darwin', programs: tools.mac, claude: tools.claude, fakePlan: 'done' }) };
   const child = spawn('/bin/sh', args, { cwd: '/', env: given, detached: true, stdio: ['ignore', 'ignore', 'ignore', 'pipe'] });
   t.after(() => kill(child.pid));
@@ -566,7 +567,7 @@ test('SIGUSR1 opens no debugger of the host, at no moment after its start; with 
   await sleep(1500);
   assert.equal((await it.ask('state')).value.isReady, true, 'the signal does nothing');
   const flag = path.join(tmpDir(), 'open');
-  const other = await alone(t, { preload: `const fs = require('fs'); setInterval(() => { const inspector = require('inspector'); if (fs.existsSync(${JSON.stringify(flag)}) && !inspector.url() && process.argv[1]?.endsWith('credit-host.js')) inspector.open(0, '127.0.0.1'); }, 50).unref();` });
+  const other = await alone(t, { preload: `const fs = require('fs'); setInterval(() => { const inspector = require('inspector'); if (fs.existsSync(${forScript(flag)}) && !inspector.url() && process.argv[1]?.endsWith('credit-host.js')) inspector.open(0, '127.0.0.1'); }, 50).unref();` });
   assert.equal((await other.ask('setting', { enabled: true })).value.isReady, true);
   fs.writeFileSync(flag, '');
   await waitFor(async () => (await other.ask('state')).value.isReady === false, { what: 'the end of the yes' });
@@ -579,7 +580,7 @@ test('a format that is not known, or a host from before a mended fault, is ended
   it.server.child.kill('SIGTERM'); await it.server.exited;
   // a host of another format, as far as format 1 goes for ever: its file, and { end }
   const folder = tmpDir('agentdesk-h-'); const socket = path.join(folder, 's'); fs.chmodSync(folder, 0o700);
-  const script = `const net = require('net'); const fs = require('fs'); net.createServer((c) => { c.write(JSON.stringify({ hello: { format: 2, root: ${JSON.stringify(it.root)}, version: '9.0.0', since: '', pid: process.pid } }) + '\\n'); c.on('data', (d) => { if (String(d).includes('{"end":true}')) { fs.writeFileSync(${JSON.stringify(path.join(folder, 'told'))}, ''); process.exit(0); } }); c.on('error', () => {}); }).listen(${JSON.stringify(socket)}, () => console.log('on'));`;
+  const script = `const net = require('net'); const fs = require('fs'); net.createServer((c) => { c.write(JSON.stringify({ hello: { format: 2, root: ${forScript(it.root)}, version: '9.0.0', since: '', pid: process.pid } }) + '\\n'); c.on('data', (d) => { if (String(d).includes('{"end":true}')) { fs.writeFileSync(${forScript(path.join(folder, 'told'))}, ''); process.exit(0); } }); c.on('error', () => {}); }).listen(${forScript(socket)}, () => console.log('on'));`;
   const other = spawn(process.execPath, ['-e', script], { stdio: ['ignore', 'pipe', 'inherit'] });
   t.after(() => other.kill('SIGKILL'));
   await new Promise((resolve) => { other.stdout.once('data', resolve); });
@@ -634,7 +635,7 @@ test('Linux without a store: the key that was typed once stays over a restart', 
 // The release rule (CONTRIBUTING.md): a fault of security mended in one of these files raises OLDEST_ACCEPTED in lib/credit-host-file.js.
 test('test/credit-host-files.json lists every file of ours that a host loads, and it loads them all at its start', async (t) => {
   const list = path.join(tmpDir(), 'list');
-  const it = await alone(t, { tasks: [taskFile(7, LABELLED)], preload: `const fs = require('fs'); if (process.argv[1]?.endsWith('credit-host.js')) { const say = (name) => fs.writeFileSync(${JSON.stringify(list)} + name, JSON.stringify(Object.keys(require.cache))); setTimeout(() => say('.start'), 400); process.on('exit', () => say('.end')); }` });
+  const it = await alone(t, { tasks: [taskFile(7, LABELLED)], preload: `const fs = require('fs'); if (process.argv[1]?.endsWith('credit-host.js')) { const say = (name) => fs.writeFileSync(${forScript(list)} + name, JSON.stringify(Object.keys(require.cache))); setTimeout(() => say('.start'), 400); process.on('exit', () => say('.end')); }` });
   await sleep(600);
   await it.ask('state');
   assert.deepEqual(fs.existsSync(it.stateDir) ? fs.readdirSync(it.stateDir) : [], [], 'as a reader it writes nothing of the server\'s: no token, no list of clicks');

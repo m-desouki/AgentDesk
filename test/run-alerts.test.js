@@ -9,6 +9,7 @@ const vm = require('node:vm');
 const { waitFor } = require('./helpers');
 const { KEY, newOn, newService } = require('./support/credit-work');
 const { SKIP, WAIT_MS, openPage } = require('./support/browser-page');
+const { forScript } = require('./support/for-script');
 const { fromHost } = require('../plugin/monitor/lib/credit-from-host');
 const claims = require('../plugin/monitor/lib/credit-claims');
 const spend = require('../plugin/monitor/lib/credit-spend');
@@ -236,7 +237,7 @@ test('in the browser: the lost yes is said in both languages, another tab follow
     createKeyOwner({ root: project.root, name: '', env }).takeTyped(KEY);
     spend.changeCredit(project.root, { enabled: true, yesAt: at }, env);
     await load();
-    await eventually(`${lines}.some((line) => line.includes(${JSON.stringify(i18n.translate(language, 'alert.creditLost'))}))`, 'the alert').catch(async (error) => {
+    await eventually(`${lines}.some((line) => line.includes(${forScript(i18n.translate(language, 'alert.creditLost'))}))`, 'the alert').catch(async (error) => {
       // what the page knew, to tell a read that never answered from an alert that was not drawn
       throw new Error(`${error.message} (${language}); credit: ${await run('JSON.stringify(credit)')}; alerts: ${await run(`JSON.stringify(${lines})`)}`);
     });

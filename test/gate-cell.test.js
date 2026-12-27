@@ -7,6 +7,7 @@ const net = require('net');
 const path = require('path');
 const { makeProject, startScript, waitFor } = require('./helpers');
 const { SKIP, openPage } = require('./support/browser-page');
+const { forScript } = require('./support/for-script');
 const i18n = require('../plugin/monitor/i18n');
 const gateLock = require('../plugin/monitor/lib/gate-lock');
 
@@ -65,7 +66,7 @@ for (const language of ['ar', 'en']) {
       assert.ok(whereTip.includes(`${job('TASK-49')} (${words.gateWait})`), whereTip);
       assert.ok(whereTip.includes(job('TASK-48')) && !whereTip.includes(`${job('TASK-48')} (`), whereTip);
     }
-    const tagOf = (check) => `(() => { const box = document.createElement('div'); box.innerHTML = checkTag(${JSON.stringify(check)}); const tag = box.firstChild; const drawn = (name) => { const icon = document.createElement('span'); icon.innerHTML = ico(name); return tag.innerHTML === icon.innerHTML; }; return [tag.getAttribute('aria-label'), drawn('hourglass'), drawn('flask')]; })()`;
+    const tagOf = (check) => `(() => { const box = document.createElement('div'); box.innerHTML = checkTag(${forScript(check)}); const tag = box.firstChild; const drawn = (name) => { const icon = document.createElement('span'); icon.innerHTML = ico(name); return tag.innerHTML === icon.innerHTML; }; return [tag.getAttribute('aria-label'), drawn('hourglass'), drawn('flask')]; })()`;
     assert.deepEqual(await run(tagOf({ task: 'TASK-49', result: 'running', phase: 'queued' })), [waiting, true, false]);
     assert.deepEqual((await run(tagOf({ task: 'TASK-48', result: 'running' }))).slice(1), [false, true]);
   });
@@ -118,7 +119,7 @@ for (const language of ['ar', 'en']) {
     const { run, load } = await openPage(t, { language });
     await load();
     const tx = (name) => i18n.translate(language, name);
-    const under = (gate) => run(`(() => { const box = document.createElement('div'); box.innerHTML = runningGate(${JSON.stringify({ ...active, ...gate })}); return [...box.querySelectorAll('.ox-under')].map((line) => line.textContent); })()`);
+    const under = (gate) => run(`(() => { const box = document.createElement('div'); box.innerHTML = runningGate(${forScript({ ...active, ...gate })}); return [...box.querySelectorAll('.ox-under')].map((line) => line.textContent); })()`);
     assert.deepEqual(await under({ server: true }), [tx('gate.onServer')]);
     assert.deepEqual(await under({ here: true }), []);
     assert.deepEqual(await under({}), [tx('gate.oldRun')]);

@@ -122,7 +122,7 @@ test('the page draws the line with a cap and without one, and hides it with noth
   const box = { hidden: true, innerHTML: '' };
   const context = { $: () => box, tx: (key, vars) => i18n.translate('en', key, vars), esc: String, num: String, ico: () => '', clockOf: () => '03:04' };
   const draw = vm.runInNewContext(`${page.slice(from, to)}\nrenderPhase0;`, context);
-  const words = () => box.innerHTML.replace(/<[^>]*>/g, '');
+  const words = () => box.innerHTML.split('<').map((piece, index) => (index ? piece.slice(piece.indexOf('>') + 1) : piece)).join(''); // the text between the tags
   const en = (key, vars) => i18n.translate('en', key, vars);
   draw({ gate: { commit: PASSED, at: new Date(2026, 0, 2, 3, 4).toISOString() }, open: 5, cap: 12 });
   assert.equal(box.hidden, false);

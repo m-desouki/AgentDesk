@@ -16,6 +16,7 @@ const os = require('os');
 const path = require('path');
 const { spawn, execFileSync } = require('child_process');
 const { CHROME, startChrome } = require('../test/support/chrome');
+const { forScript } = require('../test/support/for-script');
 
 const REPO = path.join(__dirname, '..');
 // Attributes that say what a part is. Those that carry a time, a measure or a row's whole state (data-since, data-key) are left out.
@@ -88,7 +89,7 @@ const freePort = () => new Promise((resolve) => { const s = net.createServer(); 
 const connect = (url) => new Promise((resolve, reject) => {
   const ws = new WebSocket(url);
   let next = 0; const waiting = new Map();
-  ws.onmessage = (event) => { const message = JSON.parse(event.data); waiting.get(message.id)?.(message); waiting.delete(message.id); };
+  ws.onmessage = (event) => { const message = JSON.parse(event.data); const handler = waiting.get(message.id); if (typeof handler === 'function') handler(message); waiting.delete(message.id); };
   ws.onerror = () => reject(new Error('Chrome closed the connection'));
   ws.onopen = () => resolve({
     send: (method, params = {}) => new Promise((done, failed) => {
@@ -206,7 +207,7 @@ const lookAt = async (code, { languages, widths }, work, ends) => {
         await chrome.go(url, "typeof lastState !== 'undefined' && !!lastState && !!document.querySelector('#hcells > *')");
         await sleep(200);
         let there = true;
-        for (const selector of view.click) there = there && await chrome.run(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el || !el.checkVisibility()) return false; el.click(); return true; })()`);
+        for (const selector of view.click) there = there && await chrome.run(`(() => { const el = document.querySelector(${forScript(selector)}); if (!el || !el.checkVisibility()) return false; el.click(); return true; })()`);
         if (!there) continue; // no such button here: what it opens is then missing, and so is the button
         if (view.click.length) await sleep(400);
         for (const [spelled, text] of await chrome.run(COLLECT)) {
