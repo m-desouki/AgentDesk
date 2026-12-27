@@ -371,11 +371,13 @@
     'remaining.actions': { one: 'إجراء', two: 'إجراءان', few: '{n} إجراءات', many: '{n} إجراء', other: '{n} إجراء' },
     'remaining.approvals': { one: 'اعتماد', two: 'اعتمادان', few: '{n} اعتمادات', many: '{n} اعتمادا', other: '{n} اعتماد' },
     'remaining.and': '{a} و{b}',
+    'remaining.yourDecision': 'تنتظر قرارك',
+    'remaining.begun': 'بدأت',
     'remaining.waitingTip': { one: 'بانتظارك: بند واحد يحتاج قرارك أو إجراءك. افتح بانتظارك', two: 'بانتظارك: بندان يحتاجان قرارك أو إجراءك. افتح بانتظارك', few: 'بانتظارك: {n} بنود تحتاج قرارك أو إجراءك. افتح بانتظارك', many: 'بانتظارك: {n} بندا يحتاج قرارك أو إجراءك. افتح بانتظارك', other: 'بانتظارك: {n} بند يحتاج قرارك أو إجراءك. افتح بانتظارك' },
     'remaining.empty': 'لا مهام متبقية',
     'remaining.noBacklog': 'المهام وبطاقات القرار تحتاج إلى Backlog.md: ثبته، ثم نفذ {command} في المشروع',
     'remaining.status': { 'To Do': 'لم تبدأ', 'In Progress': 'قيد التنفيذ', later: 'مؤجلة' },
-    'remaining.reason': { mockup: 'ينتظر تصورا', notStarted: 'لا شروط سابقة', idle: 'لا أحد يعمل عليها', deferred: 'لا تبدأ إلا بقرارك', ran: 'أنهى مساعد عملا عليها ولم تتغير حالتها', runFailed: 'أخفق آخر مساعد عمل عليها', runStopped: 'أوقف آخر مساعد عمل عليها', checkFailed: 'أخفق فحصها', merged: 'مدمجة ولم تحدث حالتها', answered: 'أجبت، والمنسق لم ينفذ جوابك بعد', coordinator: 'عند المنسق', credit: 'نتيجة على رصيدك تنتظر المراجعة' },
+    'remaining.reason': { mockup: 'ينتظر تصورا', notStarted: 'لا شروط سابقة', idle: 'السبب غير مسجل', unattended: 'لا يعمل عليها أحد', deferred: 'لا تبدأ إلا بقرارك', putOff: 'أجلتها أنت', ran: 'أنهى مساعد عملا عليها ولم تتغير حالتها', runFailed: 'أخفق آخر مساعد عمل عليها', runStopped: 'أوقف آخر مساعد عمل عليها', checkFailed: 'أخفق فحصها', merged: 'مدمجة ولم تحدث حالتها', answered: 'أجبت، والمنسق لم ينفذ جوابك بعد', coordinator: 'عند المنسق', credit: 'نتيجة على رصيدك تنتظر المراجعة' },
     'remaining.cycle': 'اعتماد متبادل مع {id}، ولا تبدأ أي منهما حتى يصحح',
     'ops.deploys': 'النشر',
     'ops.changes': 'آخر التغييرات',
@@ -695,6 +697,11 @@
     'lguard.feed.gateWait': '{id} ينتظر انخفاض الحمل قبل أن يبدأ اختباراته: الحمل {load} فوق {limit} (عدد الأنوية)، ويحتفظ بدوره',
     'lguard.feed.gateStill': '{id} ما زال ينتظر انخفاض الحمل منذ {minutes}: الحمل {load} فوق {limit}',
     'lguard.feed.gateHeld': '{id} ينتظر انتهاء مستوى الخطر قبل أن يبدأ اختباراته',
+    'autogate.feed.start': 'بدأت المراقبة بنفسها فحص الفروع التي روجعت وتنتظر فحصها: {tasks} (دفعة واحدة، ويقسم الفحص عند الفشل)',
+    'autogate.feed.merged': 'نجح الفحص الذي بدأته المراقبة ودمج: {tasks}',
+    'autogate.feed.partly': 'انتهى الفحص الذي بدأته المراقبة: دمج {merged}؛ فشل {failed}؛ ترك {left}؛ لم يجرب {pending}. ولا تعيد المراقبة هذه الفروع حتى يتغير أحدها',
+    'autogate.feed.notRun': 'لم يعمل الفحص الذي بدأته المراقبة للمهام {tasks}: {why}. وتعيده المراقبة مرة واحدة بعد 10 دقائق، ثم لا تعيده حتى يتغير أحد الفروع',
+    'autogate.feed.unknown': 'انتهى الفحص الذي بدأته المراقبة للمهام {tasks} والمراقبة متوقفة: النتيجة في {log}',
     'lguard.feed.cardOpen': '{id} ينتظر انخفاض الحمل منذ أكثر من 30 دقيقة: فتحت المراقبة البطاقة {card} لتختار بين بدء الفحص الآن ومواصلة الانتظار',
     'lguard.feed.cardStart': '{id} يبدأ الآن بقرار المالك في البطاقة {card} رغم ارتفاع الحمل',
     'lguard.feed.cardSuperseded': 'انخفض الحمل فبدأ {id}، وأغلقت البطاقة {card} لأنها لم تعد مطلوبة',
@@ -1334,13 +1341,15 @@
     'remaining.actions': { one: 'a step', other: '{n} steps' },
     'remaining.approvals': { one: 'your approval', other: '{n} approvals' },
     'remaining.and': '{a} and {b}',
+    'remaining.yourDecision': 'Waiting for your decision',
+    'remaining.begun': 'Begun',
     'remaining.note': 'Not in Live operations',
     'remaining.group': { owner: 'Tasks waiting on you', review: 'Waiting for a review', notStarted: 'Not started', stalled: 'Stalled, nobody on it', deferred: 'Deferred' },
     'remaining.waitingTip': { one: 'Waiting on you: 1 item needs your decision or a step. Opens the waiting panel', other: 'Waiting on you: {n} items need your decision or a step. Opens the waiting panel' },
     'remaining.empty': 'No tasks left',
     'remaining.noBacklog': 'Tasks and decision cards need Backlog.md: install it, then run {command} in the project',
     'remaining.status': { 'To Do': 'Not started', 'In Progress': 'In progress', later: 'Deferred' },
-    'remaining.reason': { deferred: 'Starts only on your decision', mockup: 'Waiting for a mockup', notStarted: 'No prerequisites', idle: 'Nobody on it', ran: 'An agent finished work on it; its status was not changed', runFailed: 'The last agent on it failed', runStopped: 'The last agent on it was stopped', checkFailed: 'Its check failed', merged: 'Merged, status not updated', answered: 'You answered; the coordinator has not acted on it yet', coordinator: 'With the coordinator', credit: 'A result on your credit waits for a review' },
+    'remaining.reason': { deferred: 'Starts only on your decision', putOff: 'You put it off', mockup: 'Waiting for a mockup', notStarted: 'No prerequisites', idle: 'Reason not recorded', unattended: 'Nobody on it', ran: 'An agent finished work on it; its status was not changed', runFailed: 'The last agent on it failed', runStopped: 'The last agent on it was stopped', checkFailed: 'Its check failed', merged: 'Merged, status not updated', answered: 'You answered; the coordinator has not acted on it yet', coordinator: 'With the coordinator', credit: 'A result on your credit waits for a review' },
     'remaining.cycle': 'Depends on {id}, which depends on it: neither can start until that is corrected',
     'ops.deploys': 'Deploys',
     'ops.changes': 'Recent changes',
@@ -1650,6 +1659,11 @@
     'lguard.feed.gateWait': '{id} waits for the load to fall before its tests start: load {load} is above {limit} (the core count); it keeps its place',
     'lguard.feed.gateStill': '{id} has been waiting for the load to fall for {minutes}: load {load} is above {limit}',
     'lguard.feed.gateHeld': '{id} waits for the danger to end before its tests start',
+    'autogate.feed.start': 'The monitor started the gate itself for the reviewed branches waiting for it: {tasks} (one batch; a fail is bisected)',
+    'autogate.feed.merged': 'The gate the monitor started passed and merged: {tasks}',
+    'autogate.feed.partly': 'The gate the monitor started ended: merged {merged}; failing {failed}; left out {left}; not tried {pending}. The monitor does not try these branches again until one of them changes',
+    'autogate.feed.notRun': 'The gate the monitor started for {tasks} did not run: {why}. The monitor tries it once more in 10 minutes, then not again until one of the branches changes',
+    'autogate.feed.unknown': 'The gate the monitor started for {tasks} ended while the monitor was not running: the result is in {log}',
     'lguard.feed.cardOpen': '{id} has waited for the load to fall for over 30 minutes: the monitor opened {card} to choose between starting the gate now and waiting on',
     'lguard.feed.cardStart': '{id} starts now on the owner\'s choice in {card}, despite the load',
     'lguard.feed.cardSuperseded': 'The load fell, so {id} started, and {card} was closed as no longer needed',
@@ -1943,11 +1957,14 @@
   // …unless the label then takes it back by ending in «لكن لا» / «بس لا»; anything said after that «لا» is a condition, not a no
   const takenBack = `.*(?<![\\p{L}\\p{M}])(?:(?:و${marks})?${marked('لكن')}|${marked('بس')})${marks}[\\s،,:]+${laa}[\\s.!…]*(?![\\s\\S])`;
 
+  // «اتركها كما في التصميم», «سيبه زي ما هو» and «leave it as is» keep a thing the way it is: a choice, not a refusal
+  const keptAsIs = '(?!ا?\\s+(?:كما|ز[يى]\\s+ما(?:ه[ويى])?)(?![\\p{L}\\p{M}]))';
+
   // Not shown to anyone: patterns that recognise words in text the coordinator or an agent wrote (in either language).
   const match = {
     // a decision option that means "no / not now" is sent as rejected. \b only knows Latin letters: the Arabic «لا» and
     // «لأ» end where no letter, mark or digit follows, so «لا، اتركه» is a no while «لازم» and «لأن» are not
-    rejectOption: new RegExp(`^(?:(?=${yesPhrase}${takenBack})|(?!${yesPhrase})${laa}(?![\\p{L}\\p{M}\\p{N}])|رفض|ارفض|أج\\u0651?ل|اج\\u0651?ل|تأجيل|لاحق[\\u064B]?ا|اتركه|سيبه|ليس الآن|مش دلوقتي|no\\b|not now|reject|decline|defer|postpone|later\\b|leave it)`, 'iu'),
+    rejectOption: new RegExp(`^(?:(?=${yesPhrase}${takenBack})|(?!${yesPhrase})${laa}(?![\\p{L}\\p{M}\\p{N}])|رفض|ارفض|أج\\u0651?ل|اج\\u0651?ل|تأجيل|لاحق[\\u064B]?ا|اتركه${keptAsIs}|سيبه${keptAsIs}|ليس الآن|مش دلوقتي|no\\b|not now|reject|decline|defer|postpone|later\\b|leave it(?!\\s+as\\b))`, 'iu'),
     // of those, the ones that only put the choice off: no rejection (lib/rejected-card.js)
     postponeOption: /^(أج\u0651?ل|اج\u0651?ل|تأجيل|لاحق[\u064B]?ا|ليس الآن|مش دلوقتي|not now|defer|postpone|later\b)/i,
     // "recorded - will start after X": the first word is dropped from a start request's answer

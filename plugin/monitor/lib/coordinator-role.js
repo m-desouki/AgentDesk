@@ -1,7 +1,7 @@
 // The coordinator's role, in one place: the role lines the coordinator session is given at every owner prompt and at every session
 // start (also after a compaction or a resume), and asked to keep in the summary of a compaction (hooks/session-guard.js,
 // hooks/record-agent.js). And the border that goes with them: the coordinator session does not edit files itself (PreToolUse of Edit,
-// Write and NotebookEdit, hooks/session-guard.js), except in its own Claude memory folder and its plan files. "editGuard": false in
+// Write and NotebookEdit, hooks/session-guard.js), except in its own Claude memory folder, its plan files and its own scratchpad folder. "editGuard": false in
 // .claude/monitor.json turns the border off; the lines stay.
 // The border is a reminder the harness keeps, not a wall: Bash, MCP tools and any other tool that writes are not looked at.
 //
@@ -13,6 +13,7 @@
 const os = require('os');
 const path = require('path');
 const fs = require('fs');
+const crypto = require('crypto');
 const { EDIT_TOOLS } = require('./direct-edit');
 
 // What needs the owner's typed words, in one place: the fifth role line and the session note (lib/session-start-text.js) use it, and the
@@ -42,12 +43,19 @@ const compactInstructions = () => [
 ].join('\n');
 
 // ---- the border -----------------------------------------------------------------------------------------------------------
-const real = (target) => {
+// A link that points nowhere yet is followed too: a write through it lands where it points. After 40 links (a loop) the answer is ''.
+const real = (target, links = 0) => {
   try { return fs.realpathSync(target); } catch { /* not there yet: its folder may be */ }
+  try {
+    const to = fs.readlinkSync(target);
+    return links < 40 ? real(path.resolve(path.dirname(target), to), links + 1) : '';
+  } catch { /* not a link */ }
   const parent = path.dirname(target);
-  return parent === target ? target : path.join(real(parent), path.basename(target));
+  if (parent === target) return target;
+  const folder = real(parent, links);
+  return folder && path.join(folder, path.basename(target));
 };
-const isInside = (folder, target) => target.startsWith(`${folder}${path.sep}`);
+const isInside = (folder, target) => Boolean(folder) && target.startsWith(`${folder}${path.sep}`);
 
 // ---- the coordinator session ----------------------------------------------------------------------------------------------
 const started = (config) => fs.existsSync(path.join(config.stateDir, 'action-token'));
@@ -68,14 +76,54 @@ const claudeDirOf = (env) => (env.CLAUDE_CONFIG_DIR ? path.resolve(env.CLAUDE_CO
 // Claude Code's folder name for a project: every character that is not a letter or a digit becomes "-".
 const projectSlugOf = (dir) => path.resolve(dir).replace(/[^A-Za-z0-9]/g, '-');
 
-// The folders the coordinator session may still write in: its memory folder and the plan files. Claude Code names the memory folder
+// The folders the coordinator session may still write in: its memory folder, the plan files and its own scratchpad folder. Claude Code names the memory folder
 // after the project's root (of a linked worktree, the main checkout's), not after the folder the session started in: the project's
 // root, as written and as its real path, comes with the working folder and CLAUDE_PROJECT_DIR. The session's own files are never looked at.
+const slugsOf = (config, event, env) => {
+  const named = [event.cwd, env.CLAUDE_PROJECT_DIR, config.root, config.root && real(config.root)].filter((dir) => typeof dir === 'string' && dir);
+  return [...new Set(named.map(projectSlugOf))];
+};
+
+// The session's own scratchpad folder (TASK-528, decision-234), which Claude Code makes for each session in its temp folder:
+// <temp>/<project slug>/<session id>/scratchpad, or with the desktop app's short names <temp>/s/<12 digits>/scratchpad, the digits
+// being the first 16 hex digits of the sha256 of the session id, modulo 10^12. <temp>: CLAUDE_CODE_TMPDIR, claude-<uid> in it, or
+// /tmp/claude-<uid>. A folder counts only when it is there and every step of it under the temp folder is a folder, not a link, of this
+// user that no one else can write in; the temp folder itself is taken by its real path and must be such a folder too. No session id,
+// no uid (Windows), or no such folder: none, and the edit is refused as before. Another session's folder has another id; /tmp and the
+// temp folder themselves are never open.
+const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{7,79}$/;
+const shortScratchpadOf = (sessionId) => {
+  const digits = BigInt(`0x${crypto.createHash('sha256').update(sessionId).digest('hex').slice(0, 16)}`) % (10n ** 12n);
+  return String(digits).padStart(12, '0');
+};
+const isOwnFolder = (folder) => {
+  try { const stat = fs.lstatSync(folder); return stat.isDirectory() && stat.uid === process.getuid() && (stat.mode & 0o022) === 0; } catch { return false; }
+};
+const scratchpadsOf = (config, event, env) => {
+  const id = event.session_id;
+  if (typeof id !== 'string' || !SESSION_ID.test(id) || typeof process.getuid !== 'function') return [];
+  const uid = process.getuid();
+  const given = typeof env.CLAUDE_CODE_TMPDIR === 'string' && path.isAbsolute(env.CLAUDE_CODE_TMPDIR) ? env.CLAUDE_CODE_TMPDIR : '';
+  const temps = [...new Set([...(given ? [given, path.join(given, `claude-${uid}`)] : []), `/tmp/claude-${uid}`])];
+  const steps = [...slugsOf(config, event, env).map((slug) => [slug, id, 'scratchpad']), ['s', shortScratchpadOf(id), 'scratchpad']];
+  const found = [];
+  for (const temp of temps) {
+    let base;
+    try { base = fs.realpathSync(temp); } catch { continue; }
+    if (!isOwnFolder(base)) continue;
+    for (const names of steps) {
+      let at = base;
+      const own = names.every((name) => { at = path.join(at, name); return isOwnFolder(at); });
+      if (own) found.push(at);
+    }
+  }
+  return [...new Set(found)];
+};
+
 const openFolders = (config, event, env) => {
   const claudeDir = claudeDirOf(env);
-  const named = [event.cwd, env.CLAUDE_PROJECT_DIR, config.root, config.root && real(config.root)].filter((dir) => typeof dir === 'string' && dir);
-  const memory = [...new Set(named.map(projectSlugOf))].map((slug) => path.join(claudeDir, 'projects', slug, 'memory'));
-  return [...memory, path.join(claudeDir, 'plans')].map(real);
+  const memory = slugsOf(config, event, env).map((slug) => path.join(claudeDir, 'projects', slug, 'memory'));
+  return [...[...memory, path.join(claudeDir, 'plans')].map(real), ...scratchpadsOf(config, event, env)].filter(Boolean);
 };
 
 const targetOf = (event) => {
@@ -84,7 +132,7 @@ const targetOf = (event) => {
   return typeof named === 'string' && named ? real(path.resolve(event.cwd || process.cwd(), named)) : '';
 };
 
-const REFUSAL = 'AgentDesk: the coordinator session of a project with a running monitor does not edit files itself. This border is deliberate, not a fault: give the work to an agent whose description starts with a TASK id (or to a run on the Console credit), and keep the monitor true. Do not work around it with Bash or another tool. Only your Claude memory folder and plan files stay open to you; the backlog, CLAUDE.md, .claude and files outside the project are refused too (change the backlog through its commands). If this file is not project work, tell the owner instead of retrying.';
+const REFUSAL = 'AgentDesk: the coordinator session of a project with a running monitor does not edit files itself. This border is deliberate, not a fault: give the work to an agent whose description starts with a TASK id (or to a run on the Console credit), and keep the monitor true. Do not work around it with Bash or another tool. Only your Claude memory folder, plan files and this session\'s own scratchpad folder stay open to you; the backlog, CLAUDE.md, .claude and files outside the project are refused too (change the backlog through its commands). If this file is not project work, tell the owner instead of retrying.';
 
 // The refusal for this call, or '' when it may go on: not an edit, not the coordinator session, the border turned off, or a file in an
 // open folder.

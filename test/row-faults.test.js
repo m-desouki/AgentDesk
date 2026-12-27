@@ -101,7 +101,8 @@ for (const [name, records] of [['past its gate', { check: { result: 'passed' } }
   test(`an idle task ${name} waits on no dependency`, async (t) => {
     const status = name === 'past its gate' ? 'done' : 'stopped';
     const { left } = await view(t, { ...records, agents: [agent('exec-a', 'executor', { status })], extra: 'dependencies: [TASK-9]\n' });
-    assert.deepEqual([left.reason, left.waitingOn], ['idle', undefined]);
+    // no wait is named; a stopped run is the reason on record, a finished one records none
+    assert.deepEqual([left.reason, left.waitingOn], [status === 'stopped' ? 'runStopped' : 'idle', undefined]);
   });
 }
 
@@ -111,7 +112,7 @@ for (const status of ['To Do', 'Blocked']) {
     test(`a ${status} task with an open dependency after ${name}: it waits on it, no cycle`, async (t) => {
       const { left } = await view(t, { ...records, status, agents: [agent('exec-a', 'executor', { status: run })], extra: 'dependencies: [TASK-9]\n' });
       assert.deepEqual([left.waitingOn, left.cycleWith, left.reason === 'cycle'], ['TASK-9', undefined, false]);
-      assert.equal(left.checkFailed, status === 'To Do' && records.check?.result === 'failed' ? true : undefined);
+      assert.equal(left.checkFailed, records.check?.result === 'failed' ? true : undefined, 'the failed check is said beside the wait');
     });
   }
 }

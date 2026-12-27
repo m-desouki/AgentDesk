@@ -15,6 +15,7 @@ const os = require('os');
 const { StringDecoder } = require('string_decoder');
 const { writeTextAtomic: writeFileAtomic, updateJson } = require('./lib/safe-write');
 const { jobHost, isJob } = require('./lib/job-host');
+const { OPTION_KINDS } = require('./lib/option-kind');
 const { waitsOf, waitFieldsOf, taskRefOf, taskRefs, saysNone } = require('./lib/waiting-on');
 const { startOverlap } = require('./lib/start-overlap');
 const { watchTree } = require('./lib/watch-tree');
@@ -33,7 +34,7 @@ const { isCreditChange } = require('./lib/credit-changes');
 const { shownPath } = require('./lib/cli-command');
 const { named } = require('./lib/plain-name');
 const { isExpectedMs } = require('./lib/expected-time');
-const { drawnTaskIds, remainingTasks } = require('./lib/remaining');
+const { drawnTaskIds, remainingTasks, lastRunsOf } = require('./lib/remaining');
 const { awaitingReview } = require('./lib/scheduler/credit-fit');
 const { creditRows } = require('./lib/credit-rows');
 const { isClosedStatus, decisionStatus, decisionFacts, decisionFile, decisionFiles, appliedClicks, isApplied, rememberApplied, rememberReopened, answeredStatus, answerArgs, isRefusedStatus, plainAnswerArgs } = require('./lib/decisions');
@@ -51,7 +52,7 @@ const gateResult = require('./lib/gate-result');
 const { liveGateHoldersAsync } = require('./lib/gate-lock');
 const { parsePs, classify } = require('./lib/janitor-rules');
 const { allProcessesAsync } = require('./lib/platform');
-const { archiveAgents, archivedCount, recentlyArchived } = require('./lib/archive-agents');
+const { archiveAgents, archivedCount, archivedRows, recentlyArchived } = require('./lib/archive-agents');
 const { closeEndedAgents, endReasonOf } = require('./lib/ended-agents');
 const { sweepJobs, resultGoesTo } = require('./lib/background-jobs');
 const { createJanitorRuns } = require('./lib/janitor-runs');
@@ -1686,7 +1687,7 @@ const collectState = async () => {
     if (unsettled && canSettle(d.id)) settleCard(click);
     const options = decisionOptionLabels(d.id);
     const about = decisionAbout(d.id);
-    return { ...(about ? { about } : {}), id: d.id, title: d.title, status: d.status || '', date: d.date || d.created_date || '', open: !isClosedStatus(d.status) && !unsettled, ...(unsettled ? { answer: click.choice } : {}), deferred: deferredDecisionIds.has(d.id), ...(options.length ? { options } : {}), ...(options.length >= 2 && isCombinable(d.id) ? { combinable: true } : {}), ...picturesOf(d.id) };
+    return { ...(about ? { about } : {}), id: d.id, title: d.title, status: d.status || '', date: d.date || d.created_date || '', open: !isClosedStatus(d.status) && !unsettled, ...(unsettled ? { answer: click.choice } : {}), deferred: deferredDecisionIds.has(d.id), ...(options.length ? { options, ...decisionOptionKinds(d.id, options) } : {}), ...(options.length >= 2 && isCombinable(d.id) ? { combinable: true } : {}), ...picturesOf(d.id) };
   });
   // A task sent to the decisions list whose label is still missing: only while its request is open (a closed one may be old
   // history, and the label can have been removed on purpose since).
@@ -1733,11 +1734,8 @@ const collectState = async () => {
   const { unclosed, ...pipeline } = await buildPipeline({ tasks, agents, checks, merges, deploy, worktrees, mergedOpen });
   // «Remaining» on the Work tab (lib/remaining.js): every open task with why it waits and on whom.
   const saidByTask = new Map([...agentsByTask].map(([id, taskAgents]) => [id, saidWaitOf(taskAgents)]));
-  // how the last run of any kind on a task ended (deploys and background jobs aside); '' while one works
-  const lastRunByTask = new Map([...agentsByTask].map(([id, taskAgents]) => {
-    const runs = taskAgents.filter((a) => !isDeployAgent(a) && !isJob(a) && !a.sideOf).sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)));
-    return [id, runs.length ? runs[0].status : ''];
-  }));
+  // how the last run of any kind on a task ended. The archived rows too: a run of last week still means the task was begun.
+  const lastRunByTask = lastRunsOf([...Object.values(agents), ...Object.values(withStoredIds(archivedRows(), storedId))]);
   // a failed gate that no build or review came after: a task never moved from To Do has no row to show it on
   const gateOf = (id) => {
     const check = checks[id], last = stageRuns(agentsByTask.get(id) || [])[0];
@@ -1745,10 +1743,11 @@ const collectState = async () => {
   };
   // as on a pipeline row: no wait on a backlog dependency past the gate, or after a run that was stopped
   const ownWorkDone = (id) => !!gateOf(id) || (stageRuns(agentsByTask.get(id) || [])[0] || {}).status === 'stopped';
+  const branchOfTask = (t) => { const id = String(t.id).toUpperCase(); return taskBranchOf({ id, names: taskBranchNames(id), task: t, tips: refsCache.tips, agents: agentsByTask.get(id) || [], worktrees, mainBranch: MAIN_BRANCH }); };
   const creditResults = awaitingReview(credit.beside().left, workers);
   pipeline.rows = creditRows({ rows: pipeline.rows, results: credit.results((id) => tasks.get(id)?.status === 'Done'), tasks, waiting: creditResults }).sort(byUrgency);
   const isFreeAgain = (row) => Boolean(row.credit) && row.state === 'done'; // its result was dropped: the task is on «Remaining» too
-  const remaining = remainingTasks({ creditResults, ownerCount: waitingOnOwner.count, shownTaskIds: drawnTaskIds(workers, pipeline.rows), saidByTask, lastRunByTask, tasks: [...tasks.values()].map((t) => ({ ...t, deferred: deferredTaskIds.has(t.id), asked: askedOf(t), mergedUnclosed: unclosed.has(String(t.id).toUpperCase()), checkFailed: gateOf(String(t.id).toUpperCase()) === 'failed', ownWorkDone: ownWorkDone(String(t.id).toUpperCase()) })), decisions, userActions: userActionList, liveTaskIds, pipelineRows: pipeline.rows.filter((row) => !isFreeAgain(row)), requestsByTarget: newestRequest, staleAfterMs });
+  const remaining = remainingTasks({ putAway: archivedTasks, creditResults, ownerCount: waitingOnOwner.count, shownTaskIds: drawnTaskIds(workers, pipeline.rows), saidByTask, lastRunByTask, tasks: [...tasks.values()].map((t) => ({ ...t, deferred: deferredTaskIds.has(t.id), asked: askedOf(t), mergedUnclosed: unclosed.has(String(t.id).toUpperCase()), checkFailed: gateOf(String(t.id).toUpperCase()) === 'failed', ownWorkDone: ownWorkDone(String(t.id).toUpperCase()), ownBranch: refsCache.tips.has(branchOfTask(t)) })), decisions, userActions: userActionList, liveTaskIds, pipelineRows: pipeline.rows.filter((row) => !isFreeAgain(row)), requestsByTarget: newestRequest, staleAfterMs });
 
   // A click names its card by id; an answered card leaves the lists at once, so its title goes with the click.
   const answeredActions = new Map(readUserActions().map((a) => [a.id, a]));
@@ -1771,7 +1770,7 @@ const collectState = async () => {
     // deployState: 'pending' (merged, not live yet) | 'deployed' | '' (not merged, or no code merge to track).
     // branch: the task's own branch (lib/task-refs.js), '' when none is known; checkout: the checkout its file was read from
     // (before 0.2.1 `branch` was that checkout, so a merged task showed "main")
-    tasks: [...tasks.values()].map((t) => ({ ...t, ownerSettled: settledByOwner(newestRequest.get(t.id), { staleAfterMs }), branch: taskBranchOf({ id: String(t.id).toUpperCase(), names: taskBranchNames(String(t.id).toUpperCase()), task: t, tips: refsCache.tips, agents: agentsByTask.get(String(t.id).toUpperCase()) || [], worktrees, mainBranch: MAIN_BRANCH }), checkout: t.branch, deferred: deferredTaskIds.has(t.id), check: checks[t.id] || null, merged: t.status === 'Done' ? isMerged(t.id, merges) : false, deployState: deploy.states[t.id] || '', ...(mergedOpen.has(t.id) ? { mergedOnMain: mergedOpen.get(t.id) } : {}), ...(statusNotes.has(t.id) ? { statusNote: statusNotes.get(t.id) } : {}),...(askedOf(t) ? { asked: askedOf(t) } : {}), ...(unclosed.has(t.id) ? { mergedUnclosed: true } : {}), ...(undelivered.has(keyOf(t.id)) ? { resultUndelivered: undelivered.get(keyOf(t.id)) } : {}) })),
+    tasks: [...tasks.values()].map((t) => ({ ...t, ownerSettled: settledByOwner(newestRequest.get(t.id), { staleAfterMs }), branch: branchOfTask(t), checkout: t.branch, deferred: deferredTaskIds.has(t.id), check: checks[t.id] || null, merged: t.status === 'Done' ? isMerged(t.id, merges) : false, deployState: deploy.states[t.id] || '', ...(mergedOpen.has(t.id) ? { mergedOnMain: mergedOpen.get(t.id) } : {}), ...(statusNotes.has(t.id) ? { statusNote: statusNotes.get(t.id) } : {}),...(askedOf(t) ? { asked: askedOf(t) } : {}), ...(unclosed.has(t.id) ? { mergedUnclosed: true } : {}), ...(undelivered.has(keyOf(t.id)) ? { resultUndelivered: undelivered.get(keyOf(t.id)) } : {}) })),
     archivedTasks,
     taskWaits: waitsByStoredId, // TASK-n -> { on, target, why, at, until }
     deploy,
@@ -1905,7 +1904,7 @@ const GIT_ROOT_RE = /^(HEAD|packed-refs)$/;
 const GIT_WT_RE = /(^|[\\/])HEAD$/;
 const WATCH_SPECS = [
   { key: 'state', dir: STATE_DIR, recursive: false, re: STATE_RE }, // the state files sit directly in the folder; logs/ and reports/ below it are not watched
-  { key: 'config', dir: path.dirname(CONFIG_FILE), recursive: false, re: new RegExp(`^${path.basename(CONFIG_FILE).replace(/\./g, '\\.')}$`) },
+  { key: 'config', dir: path.dirname(CONFIG_FILE), recursive: false, re: new RegExp(`^${path.basename(CONFIG_FILE).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`) },
   { key: 'backlog', dir: BACKLOG_DIR, recursive: true, re: BACKLOG_RE },
   { key: 'git-root', dir: gitDir, recursive: false, re: GIT_ROOT_RE }, // dir, not file: git replaces HEAD/packed-refs via rename
   { key: 'git-heads', dir: () => path.join(gitDir(), 'refs', 'heads'), recursive: true, re: /./ },
@@ -1959,6 +1958,17 @@ const scheduler = createScheduler({
   getState: freshState, git: gitIn, gitRun: gitRunIn, listWorktrees, mainMerges, workSettings, beside: () => credit.beside(),
   writeEnabled: WRITES_ENABLED,
 });
+// The next batch gate, started by the server itself when "autoGate" is on (lib/auto-gate.js). Loaded at the start only: a reader, a
+// replay and a test-state instance never start a gate.
+const startAutoGate = () => {
+  if (!WRITES_ENABLED) return;
+  const { createAutoGate, serverDeps } = require('./lib/auto-gate');
+  createAutoGate({
+    ...serverDeps({ stateDir: STATE_DIR, configFile: CONFIG_FILE, repo: PROJECT, language: config.language, translate: i18n.translate }),
+    readState: freshState, git: (args) => gitIn(PROJECT, args),
+    readLines: async () => { const list = await scheduler.current(); return [...(list.ready || []), ...(list.idle || [])]; },
+  }).begin();
+};
 // A build that reflects everything written before this call (an in-flight build may have read the old files).
 const rebuildFresh = async () => { if (building) await building; return rebuild(); };
 
@@ -2166,6 +2176,12 @@ const decisionOptionLabels = (id) => {
   const labels = extra.options.map((o) => (o && typeof o === 'object' ? String(o.label || '').trim() : '')).filter((label) => label && label.length <= OPTION_LABEL_MAX);
   return [...new Set(labels)];
 };
+// The kinds the card gave its options, by label: a label without one is left out. Of a repeated label the first counts.
+const decisionOptionKinds = (id, labels) => {
+  const options = readDetails()[id]?.options;
+  const found = labels.map((label) => [label, options.find((o) => String(o?.label || '').trim() === label)?.kind]).filter(([, kind]) => OPTION_KINDS.includes(kind));
+  return found.length ? { kinds: Object.fromEntries(found) } : {};
+};
 // The pictures a card names, each with its absolute path: the page copies the command that opens it.
 const picturesOf = (id) => {
   const pictures = shownPictures(config, readDetails()[id]?.pictures);
@@ -2180,13 +2196,13 @@ const decisionAbout = (id) => {
 const isCombinable = (id) => readDetails()[id]?.combinable === true;
 const COMBINED_NOTE_MAX = 4000;
 // The content fingerprint of a card the owner can click: a short sha256 over what the card says, its title, its summary and its
-// options (label and effect, from details.json, and whether they can be combined). /api/state sends it as `fp` on each decision, user action and suggestion, and the
+// options (label, effect and kind, from details.json, and whether they can be combined). /api/state sends it as `fp` on each decision, user action and suggestion, and the
 // page sends it back with the click: a card whose text changed after the page drew it is refused, so a click is never applied to
 // words the owner did not see. kind: 'decision' | 'user_action' | 'suggestion'.
 const cardFingerprint = (kind, card) => {
   const extra = readDetails()[card.id];
   const own = extra && typeof extra === 'object' && !Array.isArray(extra) && (kind !== 'suggestion' || explainBelongsTo(extra, { ...card, kind })) ? extra : {};
-  const options = Array.isArray(own.options) ? own.options.filter((o) => o && typeof o === 'object').map((o) => [String(o.label || ''), String(o.effect || '')]) : [];
+  const options = Array.isArray(own.options) ? own.options.filter((o) => o && typeof o === 'object').map((o) => [String(o.label || ''), String(o.effect || ''), ...(o.kind ? [String(o.kind)] : [])]) : [];
   const summary = kind === 'user_action' ? [card.detail || '', card.command || '', card.risk || '', ...(card.phrase ? [card.phrase] : [])] : [card.summary || ''];
   const text = JSON.stringify([kind, card.id, String(card.title || ''), summary, typeof own.summary === 'string' ? own.summary : '', options, ...(own.combinable === true ? ['combinable'] : []), ...(Array.isArray(own.pictures) && own.pictures.length ? [['pictures', ...own.pictures]] : [])]);
   return crypto.createHash('sha256').update(text).digest('hex').slice(0, 16);
@@ -2788,6 +2804,7 @@ const serve = () => http.createServer((req, res) => {
   setTimeout(runStateArchive, 60 * 1000).unref?.();
   setInterval(runStateArchive, 6 * 60 * 60 * 1000).unref?.();
   scheduler.start();
+  startAutoGate();
   // the folders of credit runs that a killed server of this state folder left (not in tests, which run against the machine's own temp folder)
   if (WRITES_ENABLED && !process.env.AGENTDESK_KEEP_TEMP) setTimeout(() => removeLeftovers({ stateDir: STATE_DIR }).then((n) => n && console.log(`removed ${n} old folders of credit runs from the temp folder`)), 2000).unref?.();
   if (netProbe && !netFake) netProbe.start();

@@ -19,7 +19,8 @@ jobs:
   test:
     name: ${{ matrix.os }}, Node ${{ matrix.node }}${{ matrix.backlog && format(', Backlog.md {0}', matrix.backlog) }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    # above the time limit of the tests themselves (scripts/test.js), so a slow run ends with its own message
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
@@ -49,7 +50,8 @@ jobs:
           test "$(backlog --version)" = "$BACKLOG_VERSION"
         env:
           BACKLOG_VERSION: ${{ matrix.backlog }}
-      - run: npm test
+      # A hosted runner does nothing else, so the tests run as wide as node would by itself; scripts/test.js takes half the cores otherwise.
+      - run: npm test -- "--test-concurrency=$(node -p 'os.availableParallelism() - 1')"
         env:
           # where the command was installed its tests may not be skipped; empty elsewhere
           REQUIRE_BACKLOG_CLI: ${{ matrix.backlog && '1' || '' }}
