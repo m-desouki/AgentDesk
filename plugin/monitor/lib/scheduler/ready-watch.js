@@ -2,14 +2,16 @@
 // (ready.js) says can start. The server writes one feed line for it; lib/ready-told.js tells the coordinator and gives the page its age.
 // It also keeps since when a ready task has had a free agent place, for the reminder about ready work beside idle places.
 //
-// <state>/ready-tasks.json: { at, paused, tasks: { "TASK-9": entry } }, rewritten at each pass.
+// <state>/ready-tasks.json: { at, paused, free, places, tasks: { "TASK-9": entry } }, rewritten at each pass. free: an agent could start
+// now (a place, a safe load, no pause, the plan's limit not reached); places: how many could.
 //   { on: [ids], waited?, waitOn? }        it waits (on: the awaited tasks, [] for a wait on something else), or it is free of them
 //                                          but held: the line comes when the hold ends
-//   { from, since?, freeSince?, mark?, line?, quiet? }
+//   { from, since?, freeSince?, mark?, rank?, line?, due?, clock?, quiet? }
 //                                          ready since `from`; since: left out while something holds it for a while, so `from` stays the
 //                                          one readiness and nothing is said twice; line: it became ready by the end of a wait;
 //                                          freeSince: untouched beside a free agent place since then (mark: the task's updated_date);
-//                                          quiet: never told (what was ready at the first pass)
+//                                          quiet: never told (what was ready at the first pass); due: its feed line waits for `free`;
+//                                          rank: its place in «Ready now»; clock: `from` moved on by the time the work was paused
 // Nothing is announced that was not seen waiting, so a first start, or a restart, says nothing about what was ready before.
 // waited: the task's status while a recorded wait held it. A wait that goes with a move to another status than In Progress or Done
 // (lib/task-waits.js drops it) did not end: nothing is said of it.
@@ -18,6 +20,7 @@ const path = require('path');
 const { updateJson } = require('../safe-write');
 const { openDepsOf, depsOf } = require('./inputs');
 const { waitContext, lastRunsOf } = require('../remaining');
+const { labelsOf } = require('./rules');
 const { taskRefOf } = require('../waiting-on');
 const { saidWaitOf } = require('../task-stage');
 const { sameTask } = require('../task-id');
@@ -31,17 +34,17 @@ const LOCK_WAIT_MS = 100; // the next pass tries again
 
 const idOf = (task) => String((task && task.id) || '').toUpperCase();
 const isHeld = (task, cards) => {
-  const labels = task.labels || [];
+  const labels = labelsOf(task);
   return Boolean(task.deferred) || cards.has(taskRefOf(task.id)) || labels.some((label) => HOLD_LABELS.includes(label)) || (labels.includes('visual') && !labels.includes('mockup-ok'));
 };
 const startsOf = (lines) => (lines || []).filter((line) => START_ACTIONS.has(line.action)).map((line) => String(line.item).toUpperCase());
 
 // The next record and the ids to announce. state: /api/state; list: ready.js's answer; monitorStarts: tasks the monitor starts by itself
 // on the owner's Console credit; hasPlace: an agent could start now.
-const passOf = (before, { state, list, now, hasPlace, paused, monitorStarts = [] }) => {
+const passOf = (before, { state, list, now, hasPlace, places, paused, monitorStarts = [] }) => {
   const at = new Date(now).toISOString();
   const tasks = (state.tasks || []).filter((t) => t && taskRefOf(t.id));
-  if (!tasks.length) return { record: { ...before, at, paused }, announced: [] };
+  if (!tasks.length) return { record: { ...before, at, paused, free: hasPlace, places }, announced: [] };
   const byId = new Map(tasks.map((t) => [idOf(t), t]));
   const runs = new Map();
   for (const w of [...(state.workers || []), ...(state.archivedWorkers || [])]) {
@@ -66,7 +69,9 @@ const passOf = (before, { state, list, now, hasPlace, paused, monitorStarts = []
   // a task whose next step is a gate, a merge or a deploy is past starting
   const pastStart = new Set([...(list.ready || []), ...(list.idle || []), ...(list.waiting || [])].filter((l) => !START_ACTIONS.has(l.action)).map((l) => String(l.item).toUpperCase()));
   const isStale = !(now - Date.parse(before.at || '') <= STALE_MS);
-  const record = { at, paused, tasks: {} };
+  const order = [...(list.ready || []), ...(list.idle || [])].map((l) => String(l.item).toUpperCase());
+  const pausedMs = before.paused ? Math.max(0, now - Date.parse(before.at || '') || 0) : 0;
+  const record = { at, paused, free: hasPlace, places, tasks: {} };
   const announced = [];
   for (const task of tasks) {
     const id = idOf(task);
@@ -82,7 +87,12 @@ const passOf = (before, { state, list, now, hasPlace, paused, monitorStarts = []
       .filter((ref) => ref && ref !== id && !byId.has(ref) && !finished.has(ref) && (cancelled.has(ref) || (was.on || []).includes(ref)));
     const isAwaitedOpen = awaited && awaited !== id && byId.has(awaited) && byId.get(awaited).status !== 'Done';
     const on = [...new Set([...openDepsOf(task, byId, said), ...lost, ...(isAwaitedOpen ? [awaited] : []), ...(target && byId.get(target)?.status !== 'Done' && !finished.has(target) ? [target] : [])])];
-    if (on.length || recorded) { record.tasks[id] = { on, ...(recorded ? { waited: task.status, ...(target ? { waitOn: target } : {}) } : {}) }; continue; }
+    if (on.length || recorded) {
+      // lib/task-waits.js drops a wait on a put-away task: what was awaited is kept here until it really ends
+      const kept = recorded ? { waited: task.status, ...(target ? { waitOn: target } : {}) } : on.includes(was.waitOn) ? { waited: was.waited, waitOn: was.waitOn } : {};
+      record.tasks[id] = { on, ...kept };
+      continue;
+    }
     const isFree = startable.has(id) && !isHeld(task, cardsByTask);
     // what is ready at the first pass was not seen waiting: it counts as told
     if (isFirst) { record.tasks[id] = { from: at, quiet: true, ...(isFree ? { since: at } : {}) }; continue; }
@@ -91,18 +101,19 @@ const passOf = (before, { state, list, now, hasPlace, paused, monitorStarts = []
     const isMoved = was.waited !== undefined && task.status !== was.waited && !['In Progress', 'Done'].includes(task.status);
     let entry = null;
     if (was.on && isMoved) entry = { from: at, quiet: true, ...(isFree ? { since: at } : {}) };
-    else if (was.on) {
-      entry = isFree ? { from: at, since: at, line: true } : { on: was.on, ...(was.waited !== undefined ? { waited: was.waited } : {}) };
-      if (isFree) announced.push(id);
-    } else if (was.from) entry = { from: was.from, ...(was.line ? { line: true } : {}), ...(was.quiet ? { quiet: true } : {}), ...(isFree ? { since: was.since || at } : {}) };
+    else if (was.on) entry = isFree ? { from: at, since: at, line: true, due: true } : { on: was.on, ...(was.waited !== undefined ? { waited: was.waited } : {}) };
+    else if (was.from) entry = { from: was.from, ...(was.line ? { line: true } : {}), ...(was.due ? { due: true } : {}), ...(was.quiet ? { quiet: true } : {}), ...(isFree ? { since: was.since || at } : {}) };
     else if (isFree && ready.has(id)) entry = { from: at, since: at };
     if (!entry) continue;
+    if (entry.line) entry.clock = was.clock ? new Date(Math.min(now, Date.parse(was.clock) + pausedMs)).toISOString() : at;
+    // the feed line waits, as the reminder does, until an agent could start
+    if (entry.due && isFree && hasPlace) { delete entry.due; announced.push(id); }
     // how long it has been left alone beside a free place; a task whose last run failed or was stopped is not asked for again
     const isListed = entry.line ? startable.has(id) : ready.has(id) && !hasFailed(id);
     if (entry.from && !entry.quiet && isFree && isListed && hasPlace) {
       const mark = String(task.updated_date || '');
       const isUntouched = !isStale && was.freeSince && was.mark === mark;
-      Object.assign(entry, { freeSince: isUntouched ? was.freeSince : at, mark });
+      Object.assign(entry, { freeSince: isUntouched ? was.freeSince : at, mark, rank: order.indexOf(id) });
     }
     record.tasks[id] = entry;
   }
@@ -110,16 +121,17 @@ const passOf = (before, { state, list, now, hasPlace, paused, monitorStarts = []
 };
 
 // One pass, kept in the state folder. isOn false forgets everything, so turning it on again announces nothing old.
-const recordReady = (stateDir, { isOn, state, list, now, settings, running, monitorStarts, announce = () => {} }) => {
+const recordReady = (stateDir, { isOn, state, list, now, settings, running, isPlanReached = false, monitorStarts, announce = () => {} }) => {
   const file = path.join(stateDir, FILE);
   if (!isOn) { fs.rmSync(file, { force: true }); return []; }
   const paused = Boolean(settings.paused);
   const limit = settings.parallel ? settings.agents : 1;
-  const hasPlace = !paused && !settings.problem && running < limit && !list.room?.load.high;
+  const hasPlace = !paused && !settings.problem && running < limit && !list.room?.load.high && !isPlanReached;
+  const places = hasPlace ? limit - running : 0;
   let announced = [];
   updateJson(file, (stored) => {
     if (Date.parse(stored.at || '') > now) return stored; // a later pass wrote already
-    const pass = passOf(stored, { state, list, now, hasPlace, paused, monitorStarts });
+    const pass = passOf(stored, { state, list, now, hasPlace, places, paused, monitorStarts });
     announced = pass.announced;
     return pass.record;
   }, {}, { waitMs: LOCK_WAIT_MS, onCorrupt: 'reset' });

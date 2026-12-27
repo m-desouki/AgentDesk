@@ -1749,7 +1749,10 @@ const collectState = async () => {
   pipeline.rows = creditRows({ rows: pipeline.rows, results: credit.results((id) => tasks.get(id)?.status === 'Done'), tasks, waiting: creditResults }).sort(byUrgency);
   const isFreeAgain = (row) => Boolean(row.credit) && row.state === 'done'; // its result was dropped: the task is on «Remaining» too
   const remaining = remainingTasks({ putAway: archivedTasks, creditResults, ownerCount: waitingOnOwner.count, shownTaskIds: drawnTaskIds(workers, pipeline.rows), saidByTask, lastRunByTask, tasks: [...tasks.values()].map((t) => ({ ...t, deferred: deferredTaskIds.has(t.id), asked: askedOf(t), mergedUnclosed: unclosed.has(String(t.id).toUpperCase()), checkFailed: gateOf(String(t.id).toUpperCase()) === 'failed', ownWorkDone: ownWorkDone(String(t.id).toUpperCase()), ownBranch: refsCache.tips.has(branchOfTask(t)) })), decisions, userActions: userActionList, liveTaskIds, pipelineRows: pipeline.rows.filter((row) => !isFreeAgain(row)), requestsByTarget: newestRequest, staleAfterMs });
-  if (config.readyReminder.enabled) remaining.rows = withReadySince(remaining.rows, readyLedger(STATE_DIR), workSettings().paused);
+  if (config.readyReminder.enabled) { // no «ready, not started» while nothing could start it
+    const { paused, parallel, agents: limit } = workSettings();
+    remaining.rows = withReadySince(remaining.rows, readyLedger(STATE_DIR), paused || countAgents(workers) >= (parallel ? limit : 1));
+  }
 
   // A click names its card by id; an answered card leaves the lists at once, so its title goes with the click.
   const answeredActions = new Map(readUserActions().map((a) => [a.id, a]));
@@ -1955,10 +1958,11 @@ const workSettings = () => {
 };
 // The scheduler (lib/scheduler): the list «Ready now». It starts nothing; it answers GET /api/schedule (the page) and
 // /api/schedule/next (the coordinator), and keeps one small log. A replay or test-state instance computes but never writes.
+const isPlanReached = () => Boolean(planLimitFacts(readStateJsonOr(path.join(STATE_DIR, PLAN_LIMIT_FILE), null))?.now.some((limit) => limit.wholePlan));
 const scheduler = createScheduler({
   stateDir: STATE_DIR, config: config.scheduler, gate: config.gate, deploy: config.deploy, mainBranch: MAIN_BRANCH, project: PROJECT,
   getState: freshState, git: gitIn, gitRun: gitRunIn, listWorktrees, mainMerges, workSettings, beside: () => credit.beside(),
-  writeEnabled: WRITES_ENABLED, readyReminder: config.readyReminder.enabled,
+  writeEnabled: WRITES_ENABLED, readyReminder: config.readyReminder.enabled, isPlanReached,
   // auto: a line the monitor writes by itself tells the owner nothing about a result (lib/result-delivery.js)
   announceReady: (id) => postFeedEntry({ id: crypto.randomBytes(6).toString('hex'), at: new Date().toISOString(), kind: 'info', ref: id, text: i18n.translate(config.language, 'ready.feed', { id }), auto: true }),
 });
@@ -2459,7 +2463,7 @@ const credit = (reader.makeCredit || createCredit)({
   stateDir: STATE_DIR, work: workSettings, readTask: (id) => readItemDetails(id), findTasks: (left) => scheduler.creditTasks(left),
   readWorkers: async () => { const { workers, archivedWorkers } = await freshState(); return [...workers, ...archivedWorkers, ...recentlyArchived()]; },
   // chooses a moment at most, and is not asked yet (scheduler/credit-share.js)
-  isPlanReached: () => Boolean(planLimitFacts(readStateJsonOr(path.join(STATE_DIR, PLAN_LIMIT_FILE), null))?.now.some((limit) => limit.wholePlan)),
+  isPlanReached,
   isAsked: (id) => readRequests().some((request) => request.target === id && ['pending', 'picked'].includes(request.status)),
   post: (line) => postFeedEntry({ id: crypto.randomBytes(6).toString('hex'), at: new Date().toISOString(), ...line }),
   onChange: tellCreditChange,

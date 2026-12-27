@@ -49,7 +49,7 @@ const creditFacts = ({ isOn, stop = '', service = null, isHeld = false, atOnce =
 } : {});
 
 // deps: { stateDir, config (the scheduler block), gate and deploy (the config's blocks), mainBranch, project, getState, git, gitRun (dir, args -> { ok, out }), listWorktrees, mainMerges, workSettings, beside (the work on Console credit: { isOn, stop, service, isHeld, atOnce, running, left, next, yours, share, unlabelled, tooDear, wrongLabel, reviewsFile }), writeEnabled, now,
-// readyReminder: false turns it off; announceReady(id): writes the feed line «TASK-n is ready» (ready-watch.js) }
+// readyReminder: false turns it off; announceReady(id): writes the feed line «TASK-n is ready», isPlanReached(): the whole plan's usage limit is reached (ready-watch.js) }
 const createScheduler = (deps) => {
   const cfg = deps.config;
   const beside = deps.beside || (() => ({ isOn: false, running: [], left: [] }));
@@ -101,7 +101,7 @@ const createScheduler = (deps) => {
   const watchReady = (state, list, t) => {
     if (!deps.writeEnabled) return;
     try {
-      recordReady(deps.stateDir, { isOn: deps.readyReminder !== false, state, list, now: t, settings: deps.workSettings(), running: countAgents(state.workers), monitorStarts: beside().next || [], announce: deps.announceReady });
+      recordReady(deps.stateDir, { isOn: deps.readyReminder !== false, state, list, now: t, settings: deps.workSettings(), running: countAgents(state.workers), isPlanReached: Boolean(deps.isPlanReached?.()), monitorStarts: beside().next || [], announce: deps.announceReady });
     } catch (e) { console.error('ready tasks were not recorded', e && e.message); }
   };
 
