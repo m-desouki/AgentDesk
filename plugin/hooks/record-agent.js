@@ -169,7 +169,7 @@ const pastCredit = (config, event, credit) => {
     const launch = launchOf(config, event, '');
     const input = event.tool_input || {};
     const text = `${input.description || ''}\n${input.prompt || ''}`;
-    return creditFirstRefusal({ credit, agents: readAgents(config), isBad: subTagOf(input.description).isBad, launch: { role: describeLaunch(launch, launch.agentType).role, tasks: tasksOf(launch), text } });
+    return creditFirstRefusal({ credit, agents: readAgents(config), isBad: subTagOf(input.description).isBad, launch: { tasks: tasksOf(launch), text } });
   } catch (error) { logFailure(config, 'PreToolUse', error); return ''; }
 };
 

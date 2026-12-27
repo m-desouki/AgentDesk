@@ -3,8 +3,8 @@
 // agent on the subscription is refused: the task should be labelled credit-ok and left to the monitor. A run that truly cannot do it is
 // started again with "[sub: reason]" in its description (3 to 80 characters); the tag leaves the note like [~Nm], and the reason is kept on
 // the agent's row as creditReason.
-// Never refused: an agent started by an agent, a resumed one, a built-in helper, a launch with no task id, a reviewer of a result from the
-// credit, and any doubt: credit off or stopped, a record that cannot be read, a server that does not answer in time or is another
+// Never refused: an agent started by an agent, a resumed one, a built-in helper, a launch with no task id, a review or a fix of a result
+// from the credit (each task runs there once), and any doubt: credit off or stopped, a record that cannot be read, a server that does not answer in time or is another
 // project's, an older server that does not say whose turn it is. A wrong refusal stops the coordinator; a wrong pass costs one agent.
 // The answer comes from the credit record (lib/credit-spend.js) and the running server's /api/credit. The key is never read.
 const { readCredit } = require('./credit-spend');
@@ -67,15 +67,16 @@ const canTakeTask = (credit) => Boolean(credit) && credit.isReady === true && cr
   && Number.isFinite(credit.leftUsd) && Number.isFinite(credit.minReserveUsd) && credit.leftUsd >= credit.minReserveUsd
   && Number.isInteger(credit.atOnce) && credit.atOnce >= 1 && isCount(credit.results) && isCount(credit.maxResults) && Array.isArray(credit.runs) && hasPlace(credit);
 
-// launch: { role, tasks, text } (text: its description and brief); agents: agents.json; isBad: the [sub: …] tag had no usable reason.
+// launch: { tasks, text } (text: its description and brief); agents: agents.json; isBad: the [sub: …] tag had no usable reason.
 // Returns why the launch is refused, or ''.
-const creditFirstRefusal = ({ credit, launch: { role, tasks, text }, agents = {}, isBad = false }) => {
+const creditFirstRefusal = ({ credit, launch: { tasks, text }, agents = {}, isBad = false }) => {
   if (!tasks.length || !canTakeTask(credit)) return '';
   const isOnTask = (run) => Boolean(run) && tasks.some((task) => worksOn({ task: run.task }, task));
   if (credit.runs.some((run) => run?.phase === 'working' && isOnTask(run))) return ''; // the hook refuses it with words of its own
   const creditRows = Object.values(agents || {}).filter((row) => row && row.credit === true);
   const isOfCredit = credit.runs.some(isOnTask) || creditRows.some((row) => tasks.some((task) => worksOn(row, task))) || CREDIT_PLACE.test(text);
-  if (role === 'reviewer' && isOfCredit) return '';
+  // A result of the credit is the coordinator's to review, and to fix: each task runs there once, so a label would start nothing
+  if (isOfCredit) return '';
   const why = credit.source === 'share' ? 'it is the turn of the owner\'s Console credit in the share they chose' : 'the owner\'s choice is Console credit first';
   const bad = isBad ? ` The [sub: …] reason given was not used: it must be ${MIN_REASON} to ${MAX_REASON} characters.` : '';
   return `AgentDesk: ${why}, and a place is free there, so this agent was not started. Give the task the credit-ok label and a full description of its own, and the monitor starts it. If a run there truly cannot do it, start the agent again with the reason in its description: [sub: reason], ${MIN_REASON} to ${MAX_REASON} characters.${bad}`;

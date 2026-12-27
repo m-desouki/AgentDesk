@@ -75,7 +75,7 @@ test('the share: refused only on the credit\'s turn, with words of the share', (
   assert.equal(isCreditNext(['credit', 'plan'], 3), false);
 });
 
-test('a reviewer of a result from the credit is never refused; another reviewer is', () => {
+test('a review or a fix of a result from the credit is never refused; a review of other work is', () => {
   const credit = ready({ runs: [{ task: 'TASK-9', phase: 'ended', review: 'waits' }] });
   assert.equal(refusal(credit, { role: 'reviewer' }), '', 'its task has a run on the credit');
   assert.equal(refusal(ready(), { role: 'reviewer' }, { 'credit-TASK-9-1a2b3c4d': { credit: true, task: 'TASK-9' } }), '', 'a row of the credit is on its task');
@@ -83,7 +83,7 @@ test('a reviewer of a result from the credit is never refused; another reviewer 
   assert.equal(refusal(ready(), { role: 'reviewer', text: 'TASK-9 review\nbranch credit/task-9-1a2b3c4d' }), '', 'it names the run\'s branch');
   assert.equal(refusal(ready({ runs: [{ task: 'TASK-009', phase: 'ended' }] }), { role: 'reviewer' }), '', 'a zero-padded id is the same task');
   assert.match(refusal(ready(), { role: 'reviewer' }), /not started/, 'a review of work done on the subscription');
-  assert.match(refusal(credit), /not started/, 'a builder on a task with a result is no reviewer');
+  assert.equal(refusal(credit), '', 'a fix of a credit result: the task runs there only once');
 });
 
 test('a launch with no task id, and one on a task a credit run works on, are not refused here', () => {
