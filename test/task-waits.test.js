@@ -73,6 +73,22 @@ test('an ended wait is forgotten, one set anew in between stays', () => {
   assert.deepEqual(Object.keys(readJson(file)), ['TASK-9']);
 });
 
+// the server can hold an older, good value of a file that someone has just broken or is editing
+test('forgetting an ended wait leaves a file that is no JSON object as it is, and makes none', () => {
+  const { stateDir } = projectOf();
+  const file = path.join(stateDir, 'task-waits.json');
+  const set = setWait(stateDir, 'TASK-9', { ...parseOn('checks', 'TASK-9'), why: 'x' }, NOW);
+  setWait(stateDir, 'TASK-8', { ...parseOn('checks', 'TASK-8'), why: 'x' }, NOW); // the second write leaves a .prev copy
+  for (const text of ['{ broken', '[]', 'null', '"text"']) {
+    fs.writeFileSync(file, text);
+    forgetEnded(stateDir, [['TASK-9', set.at]]);
+    assert.equal(fs.readFileSync(file, 'utf8'), text);
+  }
+  fs.rmSync(file);
+  forgetEnded(stateDir, [['TASK-9', set.at]]);
+  assert.equal(fs.existsSync(file), false);
+});
+
 test('the command records each kind, replaces the wait of a task and clears it', () => {
   const project = projectOf();
   git(project.root, 'tag', 'v1.0.0');
@@ -151,11 +167,15 @@ test('the server gives the live waits, drops one that ended, and answers with a 
   await waitFor(async () => { const state = await read(); return state && !Object.keys(state.taskWaits).length; }, { what: 'both waits to end', timeoutMs: 90000 });
   await waitFor(() => !Object.keys(readJson(fileOf(project), { unread: 1 })).length, { what: 'the ended waits to leave the file' });
 
-  // the server writes the ended waits back from its last good value: let that value hold a live wait only, or it restores the broken file
-  assert.equal(wait(project, 'TASK-9', '--on', 'other', '--why', 'still waits').status, 0);
+  // a wait that ends while the file is broken is left off the page, and the broken file is not written over
+  assert.equal(wait(project, 'TASK-9', '--on', 'release', '--why', 'the next version').status, 0);
   await waitFor(async () => (await read())?.taskWaits['TASK-9'], { what: 'the server to read the new wait', timeoutMs: 90000 });
 
   fs.writeFileSync(fileOf(project), '{ broken');
   const broken = await waitFor(async () => { const state = await read(); return state?.stateWarnings.some((one) => one.name === 'task-waits.json') ? state : null; }, { what: 'the warning', timeoutMs: 90000 });
   assert.deepEqual(Object.keys(broken.taskWaits), ['TASK-9']);
+  git(project.root, 'tag', 'v1.1.0');
+  fs.writeFileSync(path.join(project.root, 'backlog/tasks/task-8 - B.md'), taskFile(8, 'To Do'));
+  await waitFor(async () => { const state = await read(); return state && !state.taskWaits['TASK-9']; }, { what: 'the wait to end', timeoutMs: 90000 });
+  assert.equal(fs.readFileSync(fileOf(project), 'utf8'), '{ broken');
 });

@@ -16,6 +16,7 @@ const { parseFrontmatter } = require('./frontmatter');
 const { readFolderFile } = require('./project-file');
 const { redact } = require('./redact');
 const { updateJson } = require('./safe-write');
+const { readStateJson } = require('./state-file');
 const { taskIdOfFile } = require('./task-bases');
 const { keyOf, sameTask } = require('./task-id');
 
@@ -102,12 +103,17 @@ const clearWait = (stateDir, id) => {
 };
 // ended: [[id, at]]; a wait set anew in between has another time and stays. An older entry of the same task under another spelling
 // goes with it, or it would count again.
-const forgetEnded = (stateDir, ended) => change(stateDir, (waits) => {
-  for (const [id, at] of ended) {
-    if (waits[id]?.at !== at) continue;
-    for (const key of Object.keys(waits)) if (key === id || (sameTask(key, id) && !(Date.parse(waits[key]?.at) > Date.parse(at)))) delete waits[key];
-  }
-}, { waitMs: SERVER_LOCK_WAIT_MS });
+// The server can have `ended` from an older, good value of the file. A file that is no JSON object now (broken, or half edited) is left
+// as it is: the write would put the .prev copy over it.
+const forgetEnded = (stateDir, ended) => {
+  try { if (!isPlain(readStateJson(fileOf(stateDir)))) return; } catch { return; }
+  change(stateDir, (waits) => {
+    for (const [id, at] of ended) {
+      if (waits[id]?.at !== at) continue;
+      for (const key of Object.keys(waits)) if (key === id || (sameTask(key, id) && !(Date.parse(waits[key]?.at) > Date.parse(at)))) delete waits[key];
+    }
+  }, { waitMs: SERVER_LOCK_WAIT_MS });
+};
 
 // ---- the evidence ----
 // The status in the task's own file of the main checkout, '' when there is none to read. Of two files the one written last counts.
