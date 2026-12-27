@@ -108,7 +108,11 @@ const openChrome = async (profile, ends) => {
     return answer.result.value;
   };
   let view = { width: 800, height: 600 };
-  const metrics = (width, height) => session.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+  // a busy machine's Chrome now and then does not answer this one call: it is asked once more
+  const metrics = (width, height) => {
+    const ask = () => session.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+    return ask().catch((error) => { if (!error.message.startsWith('Chrome did not answer')) throw error; return ask(); });
+  };
   const size = (width, height) => { view = { width, height }; return metrics(width, height); };
   const go = async (url, ready) => { await session.send('Page.navigate', { url }); await until(() => run(ready), url); };
   // the window is made as large as the page: a capture beyond the window comes out shifted on a right-to-left page
