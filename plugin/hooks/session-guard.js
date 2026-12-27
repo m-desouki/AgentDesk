@@ -301,7 +301,7 @@ const statedMatters = (config, sessionId, newIds, sinceMs) => {
     .map((record) => record.matters));
 };
 const tokenIn = (message, token) => new RegExp(`(?:^|[^\\p{L}\\p{N}_-])${token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}_-])`, 'iu').test(message);
-// A card named by its id, by the number of a decision-N alone ("القرار 230"), or by its whole title.
+// A card named by its id, by the number of a decision-N alone ("see 230"), or by its whole title.
 const namesCard = (message, card) => tokenIn(message, card.id)
   || (/^decision-\d+$/i.test(card.id) && tokenIn(message, card.id.replace(/^decision-/i, '')))
   || (card.title.length >= 3 && message.includes(card.title));
