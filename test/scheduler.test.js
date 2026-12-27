@@ -489,6 +489,17 @@ test('a real card holds its task in the list, the same moment «Remaining» puts
   assert.deepEqual(remaining.rows.map((r) => [r.id, r.reason]), [['TASK-1', 'owner'], ['TASK-2', 'dep']]);
 });
 
+test('a card reaches the list while a state file is written again and again, without a pause', async (t) => {
+  const { project, base } = await startServer(t);
+  // as ready-tasks.json is while the list is asked often: each write comes before the watcher's pause is over
+  const writes = setInterval(() => fs.writeFileSync(path.join(project.stateDir, 'owner-seen.json'), '{}'), 50);
+  t.after(() => clearInterval(writes));
+  const opened = runScript(project, 'card.js', ['action-open', JSON.stringify({ id: 'try-it', title: 'Try it on a phone', detail: 'Open the page on a phone and say what you see', task: 'TASK-1' })]);
+  assert.equal(opened.status, 0, opened.stderr);
+  // shorter than the server's 30-second refresh, which would read the card whatever the watcher does
+  await waitFor(async () => (await (await fetch(`${base}/api/schedule?fresh=1`)).json()).ready.length === 0, { what: 'the card in the list', timeoutMs: 10000 });
+});
+
 test('mode off: no list and no log, the expected finish is still there', async (t) => {
   const { project, base } = await startServer(t, { scheduler: { mode: 'off' } });
   const list = await (await fetch(`${base}/api/schedule`)).json();
