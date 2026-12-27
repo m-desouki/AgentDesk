@@ -53,6 +53,7 @@
   "monitor/lib/file-error.js",
   "monitor/lib/file-lock.js",
   "monitor/lib/find-claude.js",
+  "monitor/lib/finished-clicks.js",
   "monitor/lib/finished-since.js",
   "monitor/lib/forgotten-status.js",
   "monitor/lib/frontmatter.js",
