@@ -11,10 +11,11 @@ const { idOf, startingLaunches, workingRowOf } = require('./agent-limit');
 const { liveView, tasksOf } = require('./agent-tasks');
 const { timeOf } = require('./backlog-time');
 const { cliCommand } = require('./cli-command');
+const { translate } = require('./i18n-safe');
 const { parseFrontmatter } = require('./frontmatter');
 const { isJob } = require('./job-host');
 const { readFolderFile } = require('./project-file');
-const { readStateJsonOr } = require('./state-file');
+const { readStateJson, readStateJsonOr } = require('./state-file');
 const { taskIdOfFile } = require('./task-bases');
 const { keyOf } = require('./task-id');
 const { saidWaitOf } = require('./task-stage');
@@ -141,4 +142,80 @@ const overlapRefusal = ({ config, event, launch, agents, launches, now = Date.no
   return `AgentDesk: ${asked} depends or waits on ${running}${through}, which ${who} is working on. Do not start a build or fix on ${asked} now: wait until ${running} has no agent at work, then start this one. Only when the owner says in their own words to start it now: first take the link of ${task} to ${next} off the record: ${unlink}. Then start it.`;
 };
 
-module.exports = { runningTaskBehind, startOverlap, overlapRefusal };
+// ---- decision-232: a build does not start before the tasks recorded before it are Done ----
+// The owner, 2026-12-27 (decision-232): refuse outright. At the start of a build, every task in the `dependencies:` of its task must be Done, whether
+// an agent works on it or not; a task with none starts as usual. Only the first start of the work is held: once a build (an executor
+// row, or a run on Console credit) is on record for the task, in agents.json or its archive, a fix, a merge or a gate on it goes on, and a
+// review, research or plan run is never held. A dependency in backlog/completed is Done. One in backlog/archive/tasks was put away, not
+// done, and one with no file at all cannot be finished: neither holds the start (it would hold it for ever), and both are named in a note.
+// As everywhere here, a record that cannot be read holds nothing.
+
+// key -> the id as its file spells it, of the task files in a folder of the backlog
+const idsInFolder = (backlogDir, folder) => {
+  let names = [];
+  try { names = fs.readdirSync(path.join(backlogDir, folder)).filter((name) => name.endsWith('.md')); } catch { /* no such folder */ }
+  return new Map(names.map(taskIdOfFile).filter(Boolean).map((storedId) => [keyOf(storedId), storedId]).filter(([id]) => id));
+};
+
+const readDependencyRecord = (backlogDir) => ({
+  tasks: readTasks(path.join(backlogDir, 'tasks')),
+  completed: idsInFolder(backlogDir, 'completed'),
+  archived: idsInFolder(backlogDir, path.join('archive', 'tasks')),
+});
+
+// { open, archived, missing }: the dependencies of a task that are not Done, as the project spells them. A task that is unknown or Done has none.
+const dependenciesOf = (asked, record) => {
+  const id = plainId(asked);
+  const task = record.tasks.get(id);
+  const found = { open: [], archived: [], missing: [] };
+  if (!task || String(task.status || '') === 'Done') return found;
+  const ids = [...new Set([].concat(task.dependencies || []).map(plainId).filter((other) => other && other !== id))];
+  for (const other of ids) {
+    const dependency = record.tasks.get(other);
+    if (dependency) { if (String(dependency.status || '') !== 'Done') found.open.push(dependency.storedId || other); }
+    else if (record.completed.has(other)) continue;
+    else if (record.archived.has(other)) found.archived.push(record.archived.get(other));
+    else found.missing.push(other);
+  }
+  return found;
+};
+
+const ARCHIVED_AGENTS = /^agents-before-\d{8}\.json$/;
+// Whether a build of the task is on record: a row of an executor (a row with no role was one) or of a run on Console credit, in any state.
+const builtIn = (agents, id) => Object.values(agents || {}).some((row) => row && typeof row === 'object' && !isJob(row)
+  && (row.credit === true || !row.role || row.role === 'executor') && tasksOf(plainRow(row)).includes(id));
+const hasBuild = (config, agents, id) => {
+  if (builtIn(agents, id)) return true;
+  const folder = path.join(config.stateDir, 'archive');
+  let names = [];
+  try { names = fs.readdirSync(folder).filter((name) => ARCHIVED_AGENTS.test(name)).sort().reverse(); } catch { return false; }
+  return names.some((name) => { try { return builtIn(readStateJson(path.join(folder, name)), id); } catch { return false; } });
+};
+
+const listOf = (ids) => ids.join(', ');
+
+// { refusal, note }, each '' when there is nothing to say. launch: { role, task, alsoTasks }; agents: agents.json.
+// refusal: why this launch must not start (the first of its tasks with an unfinished dependency). note: the dependencies that are
+// archived or missing, of tasks that start. Only task ids are printed, never a text of the record. In the project's language.
+const dependencyRefusal = ({ config, launch, agents }) => {
+  const none = { refusal: '', note: '' };
+  const ids = launch.role === 'executor' ? [...new Set(tasksOf(launch).map(plainId).filter(Boolean))] : [];
+  if (!ids.length) return none;
+  const record = readDependencyRecord(config.backlogDir);
+  const notes = [];
+  for (const id of ids) {
+    const { open, archived, missing } = dependenciesOf(id, record);
+    if (!open.length && !archived.length && !missing.length) continue;
+    if (hasBuild(config, agents, id)) continue;
+    const task = shownId(record.tasks, id);
+    const putAway = [
+      archived.length ? translate(config.language, 'startDeps.archived', { task, list: listOf(archived) }) : '',
+      missing.length ? translate(config.language, 'startDeps.missing', { task, list: listOf(missing) }) : '',
+    ].filter(Boolean);
+    if (open.length) return { refusal: [translate(config.language, 'startDeps.refused', { task, list: listOf(open) }), ...putAway].join(' '), note: '' };
+    notes.push(...putAway);
+  }
+  return notes.length ? { refusal: '', note: notes.join('\n') } : none;
+};
+
+module.exports = { runningTaskBehind, startOverlap, overlapRefusal, dependencyRefusal, dependenciesOf, readDependencyRecord };

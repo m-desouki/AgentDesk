@@ -203,7 +203,12 @@ test('the hook denies a build or fix on a task behind a running one and saves no
   assert.deepEqual(Object.keys(readJson(path.join(project.stateDir, 'hook-launches.json'))), []);
   assert.match(launchHook(project, 'toolu_fix', 'TASK-2 fix the review findings'), /deny/);
   writeAgents(project, atWork('TASK-1', { status: 'done' }));
-  assert.doesNotMatch(launchHook(project, 'toolu_after', 'TASK-2 build the page'), /deny/);
+  // no agent on TASK-1 any more, but it is not Done: its dependency still holds the build (decision-232, test/start-dependencies.test.js)
+  const held = launchHook(project, 'toolu_after', 'TASK-2 build the page');
+  assert.match(held, /"permissionDecision":"deny"/);
+  assert.doesNotMatch(held, /depends or waits/);
+  fs.writeFileSync(path.join(project.root, 'backlog', 'tasks', 'task-1 - T.md'), taskFile(1, 'Done'));
+  assert.doesNotMatch(launchHook(project, 'toolu_done', 'TASK-2 build the page'), /deny/);
 });
 
 test('the hook lets a review, research or plan launch on the same task through', () => {

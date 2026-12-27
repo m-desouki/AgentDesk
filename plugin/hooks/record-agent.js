@@ -48,7 +48,7 @@ const { dropAsked } = require('../monitor/lib/asked-question');
 const { closedRow, markClosed } = require('../monitor/lib/ended-agents');
 const { creditRunOn } = require('../monitor/lib/credit-claims');
 const { limitRefusal, briefOf, isAhead } = require('../monitor/lib/agent-limit');
-const { overlapRefusal } = require('../monitor/lib/start-overlap');
+const { dependencyRefusal, overlapRefusal } = require('../monitor/lib/start-overlap');
 const { closeJobsOfAgent, stoppedFields } = require('../monitor/lib/background-jobs');
 const { modelNameOf } = require('../monitor/lib/model-name');
 const { tasksOf, alsoTasksOf, alsoTasksIn, taskGivenIn, rowOfAgent, worksOn } = require('../monitor/lib/agent-tasks');
@@ -156,7 +156,16 @@ const behindRunning = (config, event, launches) => {
   } catch (error) { logFailure(config, 'PreToolUse', error); return ''; }
 };
 
-// Returns { rowKey, refusal }. rowKey: the key to put in the prompt, '' when the prompt stays as it is. A refused launch is
+// Whether this launch is the start of a build whose recorded dependencies are not Done (lib/start-overlap.js, decision-232), as
+// { refusal, note }: note names dependencies that are archived or missing, which hold nothing. A record that cannot be read refuses nothing.
+const behindDependencies = (config, event) => {
+  try {
+    const launch = describeLaunch(launchOf(config, event, ''), event.tool_input?.subagent_type);
+    return dependencyRefusal({ config, launch, agents: readAgents(config) });
+  } catch (error) { logFailure(config, 'PreToolUse', error); return { refusal: '', note: '' }; }
+};
+
+// Returns { rowKey, refusal, note }. rowKey: the key to put in the prompt, '' when the prompt stays as it is. A refused launch is
 // not saved. The look and the save are under one lock, so of two launches made at once the second sees the first.
 const saveLaunch = (config, event) => {
   const now = Date.now();
@@ -164,9 +173,12 @@ const saveLaunch = (config, event) => {
   let rowKey = '';
   let keyAtStart = false;
   let refusal = '';
+  let note = '';
   updateLaunches(config, (launches) => {
     for (const [id, launch] of Object.entries(launches)) if (!launch || isOver(launch)) delete launches[id];
-    refusal = behindRunning(config, event, launches) || overLimit(config, event, launches);
+    const dependencies = behindDependencies(config, event);
+    refusal = behindRunning(config, event, launches) || dependencies.refusal || overLimit(config, event, launches);
+    note = dependencies.note;
     if (refusal) return;
     rowKey = launchKeyOf(config, launches, event);
     // a prompt that holds a key already: this launch's own needs no change, and another agent's (a copied brief) is replaced in any mode
@@ -174,7 +186,7 @@ const saveLaunch = (config, event) => {
     keyAtStart = event.permission_mode === 'auto' && (!held || held === rowKey);
     launches[event.tool_use_id] = launchOf(config, event, rowKey, keyAtStart);
   });
-  return { rowKey: keyAtStart ? '' : rowKey, refusal };
+  return { rowKey: keyAtStart ? '' : rowKey, refusal, note };
 };
 
 // The task of this launch that a run on Console credit works on now, or ''.
@@ -653,12 +665,12 @@ const HANDLERS = {
     process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext } }));
   },
   // (0.2.43) The launch is saved first: the prompt changes only when its row key is on record, and in auto mode it is left alone. No permissionDecision is given,
-  // so the call goes through the session's own permission rules as before; only the input changes. The three exceptions, where the
-  // launch is refused: an executor on a task behind a running one (lib/start-overlap.js), one over the owner's limit on agents at once (lib/agent-limit.js), and a task that a run on the owner's Console credit
+  // so the call goes through the session's own permission rules as before; only the input changes. The four exceptions, where the
+  // launch is refused: an executor on a task behind a running one (lib/start-overlap.js), the start of a build whose recorded dependencies are not Done (the same file, decision-232), one over the owner's limit on agents at once (lib/agent-limit.js), and a task that a run on the owner's Console credit
   // has (lib/credit-claims.js says why the launch is saved before the look).
   PreToolUse: (config, event) => {
     if (!isAgentTool(event) || !event.tool_use_id) return;
-    const { rowKey, refusal } = saveLaunch(config, event);
+    const { rowKey, refusal, note: dependencyNote } = saveLaunch(config, event);
     if (refusal) {
       process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: refusal } }));
       return;
@@ -672,6 +684,7 @@ const HANDLERS = {
     const input = event.tool_input;
     let note = '';
     try { note = launchNote(config, event); } catch (error) { logFailure(config, 'PreToolUse', error); }
+    note = [note, dependencyNote].filter(Boolean).join('\n');
     const changed = rowKey && input && typeof input === 'object' && typeof input.prompt === 'string';
     if (!changed && !note) return;
     process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', ...(changed ? { updatedInput: withRowKey(input, rowKey) } : {}), ...(note ? { additionalContext: note } : {}) } }));
