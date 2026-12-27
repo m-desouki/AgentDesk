@@ -27,7 +27,8 @@
 //     outcome  'done' | 'cap' | 'turns' | 'timeout' | 'owner' (they stopped it) | 'server' (the monitor stopped) | 'bad-key' | 'org-key' (it is for no single workspace) | 'no-credit' |
 //              'console-limit' | 'wrong-payer' | 'tampered' (also: a review after which something is changed) | 'off-limits' | 'unwatched' |
 //              'no-key-given' (claude could not get the key from us) | 'no-start' | 'no-result' | 'declined' (a safety check) | 'error' |
-//              'too-long' (an answer passed MAX_OUTPUT and claude gave up: what the run wrote is committed, lib/credit-service.js goes on once) |
+//              'too-long' (an answer passed MAX_OUTPUT and claude gave up, or MAX_CUT_CALLS answers in a row passed it inside a tool call: what
+//              the run wrote is committed, lib/credit-service.js goes on once) |
 //              'network' | 'overloaded': the service failed and not the work, so it may be tried again (lib/credit-wait.js)
 //     message  claude's last words, or its error: cleaned of the key and of anything shaped like one, at most 2000 characters
 //
@@ -80,6 +81,10 @@ const HARD_STOP_MS = 5000;
 const WATCH_ANSWER_MS = 10000;
 const WATCH_EXTRA_S = 15; // the watcher comes after our own limit, which lets claude report what it cost
 const MAX_LINE = 8 * 1024 * 1024;
+// An answer cut off inside a tool call does not end claude: it runs the call, tells the model that the input cannot be read, and asks
+// again, until the cap or the turns are used up (seen with 2.1.358). One such answer may be followed by smaller ones; this many in a row
+// end the run. Not more: three cut answers of Fable cost more than its slice, and three of Sonnet nearly all of theirs.
+const MAX_CUT_CALLS = 2;
 
 class RunError extends Error {
   constructor(code) { super(`credit run: ${code}`); this.code = code; }
@@ -122,7 +127,7 @@ const claudeArgs = (model, capUsd, keyCommand, isReview = false) => {
   const tools = (isReview ? REVIEW_TOOLS : TOOLS).join(',');
   return ['-p', '--restricted', '--strict-mcp-config', '--no-session-persistence', '--settings', JSON.stringify({ apiKeyHelper: keyCommand }),
     '--tools', tools, '--allowedTools', tools, '--permission-mode', 'dontAsk', '--model', id, '--effort', effort,
-    '--max-turns', String(turns), '--max-budget-usd', String(capUsd), '--output-format', 'stream-json', '--verbose', ...(isReview ? ['--json-schema', JSON.stringify(SCHEMA)] : [])];
+    '--max-turns', String(turns), '--max-budget-usd', String(capUsd), '--output-format', 'stream-json', '--include-partial-messages', '--verbose', ...(isReview ? ['--json-schema', JSON.stringify(SCHEMA)] : [])];
 };
 
 // No hook and no file watcher of the repository runs, and no GIT_* variable points it elsewhere.
@@ -295,7 +300,7 @@ const startRun = ({ claude, key, model, capUsd, prompt, repo, worktreesDir, base
     leaveWorktree(repo, tree, []);
     throw e;
   }
-  const run = { result: null, stopped: '', seen: new Map(), isStarted: false, retry: null, retries: [], isAborted: false };
+  const run = { result: null, stopped: '', seen: new Map(), isStarted: false, retry: null, retries: [], isAborted: false, lastBlock: '', cutCalls: 0 };
   const started = Date.now();
   let child = null;
   let channel = null;
@@ -313,6 +318,14 @@ const startRun = ({ claude, key, model, capUsd, prompt, repo, worktreesDir, base
   };
   const timer = setTimeout(() => stop('timeout'), minutes * 60000);
 
+  // Why an answer stopped is only in the events of the stream itself: the whole messages that claude prints have no stop_reason.
+  const onStream = (part) => {
+    if (part?.type === 'content_block_start') run.lastBlock = part.content_block?.type;
+    if (part?.type !== 'message_delta' || !part.delta?.stop_reason) return;
+    run.cutCalls = part.delta.stop_reason === 'max_tokens' && run.lastBlock === 'tool_use' ? run.cutCalls + 1 : 0;
+    if (run.cutCalls === MAX_CUT_CALLS && !run.stopped) stop('too-long');
+  };
+
   const onLine = (line) => {
     let event;
     try { event = JSON.parse(line); } catch { return; }
@@ -325,6 +338,7 @@ const startRun = ({ claude, key, model, capUsd, prompt, repo, worktreesDir, base
     if (event.type === 'assistant' && event.message?.model !== '<synthetic>') run.retry = null;
     if (event.type === 'assistant' && event.aborted) run.isAborted = true; // a part of an answer that was cut off
     if (event.type === 'assistant' && event.message?.usage) { run.seen.set(event.message.id, { usage: event.message.usage, model: event.message.model }); onEvent({ answers: answersOf(run.seen) }); }
+    if (event.type === 'stream_event') onStream(event.event);
     if (event.type === 'result') run.result = event;
   };
   let rest = '';
