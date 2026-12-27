@@ -35,6 +35,7 @@ const { shownPath } = require('./lib/cli-command');
 const { named } = require('./lib/plain-name');
 const { isExpectedMs } = require('./lib/expected-time');
 const { drawnTaskIds, remainingTasks, lastRunsOf } = require('./lib/remaining');
+const { readyLedger, withReadySince } = require('./lib/ready-told');
 const { awaitingReview } = require('./lib/scheduler/credit-fit');
 const { creditRows } = require('./lib/credit-rows');
 const { isClosedStatus, decisionStatus, decisionFacts, decisionFile, decisionFiles, appliedClicks, isApplied, rememberApplied, rememberReopened, answeredStatus, answerArgs, isRefusedStatus, plainAnswerArgs } = require('./lib/decisions');
@@ -1748,6 +1749,7 @@ const collectState = async () => {
   pipeline.rows = creditRows({ rows: pipeline.rows, results: credit.results((id) => tasks.get(id)?.status === 'Done'), tasks, waiting: creditResults }).sort(byUrgency);
   const isFreeAgain = (row) => Boolean(row.credit) && row.state === 'done'; // its result was dropped: the task is on «Remaining» too
   const remaining = remainingTasks({ putAway: archivedTasks, creditResults, ownerCount: waitingOnOwner.count, shownTaskIds: drawnTaskIds(workers, pipeline.rows), saidByTask, lastRunByTask, tasks: [...tasks.values()].map((t) => ({ ...t, deferred: deferredTaskIds.has(t.id), asked: askedOf(t), mergedUnclosed: unclosed.has(String(t.id).toUpperCase()), checkFailed: gateOf(String(t.id).toUpperCase()) === 'failed', ownWorkDone: ownWorkDone(String(t.id).toUpperCase()), ownBranch: refsCache.tips.has(branchOfTask(t)) })), decisions, userActions: userActionList, liveTaskIds, pipelineRows: pipeline.rows.filter((row) => !isFreeAgain(row)), requestsByTarget: newestRequest, staleAfterMs });
+  if (config.readyReminder.enabled) remaining.rows = withReadySince(remaining.rows, readyLedger(STATE_DIR));
 
   // A click names its card by id; an answered card leaves the lists at once, so its title goes with the click.
   const answeredActions = new Map(readUserActions().map((a) => [a.id, a]));
@@ -1898,7 +1900,7 @@ const kick = () => { clearTimeout(watchTimer); watchTimer = setTimeout(() => { r
 // fs.watch wrapper (lib/watch-tree.js for the recursive ones: Linux needs a watch per folder), one live watcher per key,
 // closed and re-armed on error (never leaks handles); ensureWatchers() re-arms missing ones (e.g. a dir created later).
 const gitDir = () => gitFolderOf(PROJECT, mainCheckoutOf); // asked each time: `git init` may come after the start
-const STATE_RE = /(^|[\\/])(agents|checks|deploy|details|user-actions|usage|owner-seen|task-waits|role-line)\.json$|(requests|feed|gate-ledger)\.jsonl$/;
+const STATE_RE = /(^|[\\/])(agents|checks|deploy|details|user-actions|usage|owner-seen|task-waits|ready-tasks|role-line)\.json$|(requests|feed|gate-ledger)\.jsonl$/;
 const BACKLOG_RE = /\.md$/;
 const GIT_ROOT_RE = /^(HEAD|packed-refs)$/;
 const GIT_WT_RE = /(^|[\\/])HEAD$/;
@@ -1956,7 +1958,9 @@ const workSettings = () => {
 const scheduler = createScheduler({
   stateDir: STATE_DIR, config: config.scheduler, gate: config.gate, deploy: config.deploy, mainBranch: MAIN_BRANCH, project: PROJECT,
   getState: freshState, git: gitIn, gitRun: gitRunIn, listWorktrees, mainMerges, workSettings, beside: () => credit.beside(),
-  writeEnabled: WRITES_ENABLED,
+  writeEnabled: WRITES_ENABLED, readyReminder: config.readyReminder.enabled,
+  // auto: a line the monitor writes by itself tells the owner nothing about a result (lib/result-delivery.js)
+  announceReady: (id) => postFeedEntry({ id: crypto.randomBytes(6).toString('hex'), at: new Date().toISOString(), kind: 'info', ref: id, text: i18n.translate(config.language, 'ready.feed', { id }), auto: true }),
 });
 // The next batch gate, started by the server itself when "autoGate" is on (lib/auto-gate.js). Loaded at the start only: a reader, a
 // replay and a test-state instance never start a gate.

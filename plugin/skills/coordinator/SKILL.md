@@ -125,6 +125,7 @@ agent → reviewer → task gate → merge → MAIN gate → deploy.
 - `decide`: already applied; do the work, remove `needs-decision`.
 - `cancel_task`: append the owner's reason in single quotes, so the shell expands nothing; stop its agent, archive. Never delete. `dismiss_suggestion`: append the reason the same way, archive the draft. `defer`/`undefer`: label `later`.
 - `UNVERIFIED` or `UNCHECKED`: do not act. The first: tell the owner. The second: start the server; the line comes again with its verdict.
+- `READY` lines: not a click. Start those tasks, or record what holds each one.
 - `DONE` lines: re-arm, read `next`. Check a stale request before reporting it.
 
 ## After every hand-back

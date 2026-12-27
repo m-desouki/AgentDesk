@@ -9,6 +9,7 @@ const { deployRecords } = require('../today');
 const { shownPath } = require('../cli-command');
 const { readyList, compactList } = require('./ready');
 const { append, listEntry } = require('./ready-log');
+const { recordReady } = require('./ready-watch');
 const { creditTasks, awaitingReview } = require('./credit-fit');
 const { unfinishedTasks } = require('./unfinished');
 const { stopText } = require('../credit-stop');
@@ -47,7 +48,8 @@ const creditFacts = ({ isOn, stop = '', service = null, isHeld = false, atOnce =
   ],
 } : {});
 
-// deps: { stateDir, config (the scheduler block), gate and deploy (the config's blocks), mainBranch, project, getState, git, gitRun (dir, args -> { ok, out }), listWorktrees, mainMerges, workSettings, beside (the work on Console credit: { isOn, stop, service, isHeld, atOnce, running, left, next, yours, share, unlabelled, tooDear, wrongLabel, reviewsFile }), writeEnabled, now }
+// deps: { stateDir, config (the scheduler block), gate and deploy (the config's blocks), mainBranch, project, getState, git, gitRun (dir, args -> { ok, out }), listWorktrees, mainMerges, workSettings, beside (the work on Console credit: { isOn, stop, service, isHeld, atOnce, running, left, next, yours, share, unlabelled, tooDear, wrongLabel, reviewsFile }), writeEnabled, now,
+// readyReminder: false turns it off; announceReady(id): writes the feed line «TASK-n is ready» (ready-watch.js) }
 const createScheduler = (deps) => {
   const cfg = deps.config;
   const beside = deps.beside || (() => ({ isOn: false, running: [], left: [] }));
@@ -95,6 +97,14 @@ const createScheduler = (deps) => {
     try { append(deps.stateDir, { at: list.at, ...entry }); loggedList = signature; } catch (e) { console.error('scheduler: the list was not logged', e && e.message); }
   };
 
+  // Which tasks just became ready (ready-watch.js). Its failure never costs the list.
+  const watchReady = (state, list, t) => {
+    if (!deps.writeEnabled) return;
+    try {
+      recordReady(deps.stateDir, { isOn: deps.readyReminder !== false, state, list, now: t, settings: deps.workSettings(), running: countAgents(state.workers), monitorStarts: beside().next || [], announce: deps.announceReady });
+    } catch (e) { console.error('ready tasks were not recorded', e && e.message); }
+  };
+
   const snapshotOf = async (state, t, gateRuns) => {
     const merges = await optional(deps.mainMerges, []);
     const mergedAt = new Map(merges.filter((m) => m.backlogId).reverse().map((m) => [m.backlogId, m.date])); // newest first: the last one set wins
@@ -116,6 +126,7 @@ const createScheduler = (deps) => {
     const list = { at, ...readyList(snapshot, cfg), eta };
     const listed = new Set(list.ready.map((line) => line.item));
     logList(list, { openDeps: snapshot.items.filter((i) => i.openDeps.length && listed.has(i.id)).map((i) => i.id), gates: snapshot.gatesRunning });
+    watchReady(state, list, t);
     return list;
   };
 

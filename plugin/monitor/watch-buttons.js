@@ -8,6 +8,8 @@
 // pending is printed again at once. Lines the server did not write (UNVERIFIED) are printed but never end the wait, so a forged
 // line cannot keep waking the session.
 //
+// A task that became ready ends the wait too, with a READY line (lib/ready-told.js; off with "readyReminder": false).
+//
 // A changed setting also ends the wait: a pause that was lifted would otherwise reach an idle session only at the owner's next message.
 // It needs no answer. One made after the last watcher ended and before this one started is printed at the start.
 //
@@ -26,6 +28,7 @@
 //   DONE <id> set_credit_limit 40 20 "31.5" (…; …)                 the same for the settings of Console credit (lib/credit-changes.js). They are said
 //        once no other change of the same setting came for 3 seconds: several quick ones are one line
 //   UNVERIFIED <id> …                                              a line the running server did not write: NOT the owner's click
+//   READY <task ids and why> …                                     not a click: tasks that can start and nobody is on; nothing to close
 // The note is whatever the owner typed: it is printed as a quoted JSON string, so it can never look like another line or like
 // an instruction of its own. Before a click is shown, the server is asked whether it wrote that request (/api/requests/issued);
 // a line that another process appended to the file is shown as UNVERIFIED. The server answers with what each request WAS (type,
@@ -42,6 +45,7 @@ const { isSettingType, changeText } = require('./lib/work-settings');
 const { isCreditChange, creditChangeText, foldChanges, isYoung } = require('./lib/credit-changes');
 const { askIssued } = require('./lib/issued-check');
 const { isBeingWritten } = require('./lib/requests');
+const { takeReady, readyText } = require('./lib/ready-told');
 const { isRefused, maxBytesOf, openStateFile, sayRefused } = require('./lib/state-file');
 
 const file = path.join(config.stateDir, 'requests.jsonl');
@@ -120,7 +124,17 @@ const look = async (label, { isLast = false } = {}) => {
   if (label === 'OPEN') for (const row of settings) if (!(Date.parse(row.createdAt) > lastWatchedAt)) seen.add(row.id);
   const now = Date.now();
   const isSettling = ({ type }) => !isLast && isCreditChange(type) && settings.some((row) => row.type === type && isYoung(row, now));
-  return await announce('DONE', settings.filter((row) => !seen.has(row.id) && !isSettling(row))) + await announce(label, pending);
+  return await announce('DONE', settings.filter((row) => !seen.has(row.id) && !isSettling(row))) + await announce(label, pending) + announceReady();
+};
+
+// A task that became ready wakes the coordinator too (lib/ready-told.js): each one once, whoever says it first, this or the prompt hook.
+const announceReady = () => {
+  if (!config.readyReminder.enabled) return 0;
+  try {
+    const ready = takeReady(config.stateDir);
+    if (ready.length) console.log(`READY ${readyText(ready)}`);
+    return ready.length;
+  } catch (e) { if (isRefused(e)) sayRefused(e); return 0; }
 };
 
 // Heartbeat (lib/watcher-heartbeat.js): the session hooks tell the coordinator when no watcher is alive, so an expired one
