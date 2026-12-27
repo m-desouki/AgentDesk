@@ -53,6 +53,7 @@ const { allProcessesAsync } = require('./lib/platform');
 const { archiveAgents, archivedCount, recentlyArchived } = require('./lib/archive-agents');
 const { closeEndedAgents, endReasonOf } = require('./lib/ended-agents');
 const { sweepJobs, resultGoesTo } = require('./lib/background-jobs');
+const { createJanitorRuns } = require('./lib/janitor-runs');
 const { refreshActivity, beatOf, closedByMonitor, lastActivityMs } = require('./lib/agent-activity');
 const { pruneBeats } = require('./lib/agent-beat');
 const { pruneAsked } = require('./lib/asked-question');
@@ -84,6 +85,7 @@ const { readProblems, aboutThisInstall } = require('./lib/problem-report');
 const { newerPluginVersion } = require('./lib/server-version');
 const { diagnosticsText } = require('./lib/diagnostics');
 const { finishedSince, SEEN_FILE } = require('./lib/finished-since');
+const { undeliveredByTask, sourcesOf: resultSourcesOf } = require('./lib/result-delivery');
 const { ownCheckouts, gitTrouble, otherBacklog, gitFolderOf } = require('./lib/checkouts');
 const { isCreditFolder, safeArgs } = require('./lib/credit-folder');
 const { settleTask } = require('./lib/task-copies');
@@ -1339,6 +1341,9 @@ const runEndedAgentsSweep = async () => {
       describe: ({ id, stall, agent }) => i18n.translate(config.language, 'server.stall.notice', { id, ref: agent.task || '', min: stall.quietMin }) });
   } catch (e) { console.error('stall notice failed', e && e.message); }
 };
+// The janitor's runs from the server (lib/janitor-runs.js). Never for a replay or a reader: they show what others do.
+const janitorRuns = !process.env.MONITOR_STATE_DIR && !process.env.MONITOR_REPLAY && !reader.isReader && process.env.AGENTDESK_JANITOR_AUTO !== 'off'
+  ? createJanitorRuns({ config, stateDir: STATE_DIR, onChange: () => rebuild() }) : null;
 const runAgentsArchive = () => {
   try { archiveAgents(); archivedAgentsCount = archivedCount(); } catch (e) { console.error('agents archive failed', e && e.message); }
 };
@@ -1498,6 +1503,7 @@ const collectState = async () => {
   const storedIds = new Map([...archivedTasks.map((t) => t.id), ...tasks.keys()].filter(keyOf).map((id) => [keyOf(id), id]));
   const storedId = (ref) => storedIds.get(keyOf(ref)) || ref;
   const recordedRows = withStoredIds(readJson(path.join(STATE_DIR, 'agents.json')), storedId);
+  janitorRuns?.see(recordedRows);
   const agents = liveView(recordedRows, { isDone: (id) => tasks.get(id)?.status === 'Done', isGone: (a) => isPresumedGone(a, Date.now(), recordedRows) });
   const waitsByStoredId = Object.fromEntries(Object.entries(await liveTaskWaits(waits, { tasks, archivedTasks, ownStatus, agents, storedId }))
     .map(([id, wait]) => [storedId(id), { ...wait, target: wait.target && storedId(wait.target) }]));
@@ -1752,6 +1758,11 @@ const collectState = async () => {
   };
   const newerPlugin = newerPluginVersion(STATE_DIR, ABOUT.version);
   const elsewhere = otherBacklog(config);
+  // tasks whose newest agent handed back a result that has not reached the owner (lib/result-delivery.js); the feed and cards are read only when one is open
+  // (keyed by lib/task-id.js keyOf on both sides: TASK-003 and TASK-3 are one task; a Done or archived task is not marked)
+  const closedKeys = new Set([...[...tasks.values()].filter((t) => t.status === 'Done'), ...archivedTasks].map((t) => keyOf(t.id)).filter(Boolean));
+  const undelivered = config.resultGuard?.enabled === false ? new Map()
+    : new Map([...undeliveredByTask(recordedRows, (sinceMs) => resultSourcesOf({ backlogDir: BACKLOG_DIR, stateDir: STATE_DIR }, sinceMs), (id) => closedKeys.has(keyOf(id)))].map(([id, open]) => [keyOf(id), open]));
   return {
     ownerWaiting: waitingOnOwner,
     project: config.name,
@@ -1759,7 +1770,7 @@ const collectState = async () => {
     // deployState: 'pending' (merged, not live yet) | 'deployed' | '' (not merged, or no code merge to track).
     // branch: the task's own branch (lib/task-refs.js), '' when none is known; checkout: the checkout its file was read from
     // (before 0.2.1 `branch` was that checkout, so a merged task showed "main")
-    tasks: [...tasks.values()].map((t) => ({ ...t, ownerSettled: settledByOwner(newestRequest.get(t.id), { staleAfterMs }), branch: taskBranchOf({ id: String(t.id).toUpperCase(), names: taskBranchNames(String(t.id).toUpperCase()), task: t, tips: refsCache.tips, agents: agentsByTask.get(String(t.id).toUpperCase()) || [], worktrees, mainBranch: MAIN_BRANCH }), checkout: t.branch, deferred: deferredTaskIds.has(t.id), check: checks[t.id] || null, merged: t.status === 'Done' ? isMerged(t.id, merges) : false, deployState: deploy.states[t.id] || '', ...(mergedOpen.has(t.id) ? { mergedOnMain: mergedOpen.get(t.id) } : {}), ...(statusNotes.has(t.id) ? { statusNote: statusNotes.get(t.id) } : {}),...(askedOf(t) ? { asked: askedOf(t) } : {}), ...(unclosed.has(t.id) ? { mergedUnclosed: true } : {}) })),
+    tasks: [...tasks.values()].map((t) => ({ ...t, ownerSettled: settledByOwner(newestRequest.get(t.id), { staleAfterMs }), branch: taskBranchOf({ id: String(t.id).toUpperCase(), names: taskBranchNames(String(t.id).toUpperCase()), task: t, tips: refsCache.tips, agents: agentsByTask.get(String(t.id).toUpperCase()) || [], worktrees, mainBranch: MAIN_BRANCH }), checkout: t.branch, deferred: deferredTaskIds.has(t.id), check: checks[t.id] || null, merged: t.status === 'Done' ? isMerged(t.id, merges) : false, deployState: deploy.states[t.id] || '', ...(mergedOpen.has(t.id) ? { mergedOnMain: mergedOpen.get(t.id) } : {}), ...(statusNotes.has(t.id) ? { statusNote: statusNotes.get(t.id) } : {}),...(askedOf(t) ? { asked: askedOf(t) } : {}), ...(unclosed.has(t.id) ? { mergedUnclosed: true } : {}), ...(undelivered.has(keyOf(t.id)) ? { resultUndelivered: undelivered.get(keyOf(t.id)) } : {}) })),
     archivedTasks,
     taskWaits: waitsByStoredId, // TASK-n -> { on, target, why, at, until }
     deploy,
@@ -1788,6 +1799,8 @@ const collectState = async () => {
     finished: finishedSince({ seen: readJson(path.join(STATE_DIR, SEEN_FILE)), agents, checks, deploy: readJson(DEPLOY_FILE) }),
     feed: readFeed(),
     feedTotal,
+    // the janitor's runs from this server: { on, running, last: { at, result, trigger, reason }, lastOkAt, lastAgentEndedAt }
+    janitorRuns: janitorRuns ? janitorRuns.status() : null,
     stateWarnings: [...stateWarnings(), ...(elsewhere ? [{ kind: 'backlogElsewhere', name: shownFolder(elsewhere), expected: shownFolder(BACKLOG_DIR) }] : [])],
     // errors of AgentDesk itself, cleaned for a public report, and the version and system the report names (lib/problem-report.js)
     problems: readProblems({ root: config.root, stateDir: STATE_DIR, name: config.name }),
@@ -2758,6 +2771,7 @@ const serve = () => http.createServer((req, res) => {
   runEndedAgentsSweep();
   setInterval(runEndedAgentsSweep, ENDED_AGENTS_SWEEP_MS).unref?.();
   setInterval(runAgentsArchive, 6 * 60 * 60 * 1000).unref?.();
+  janitorRuns?.start();
   beginUsage();
   // once now too, for steps whose handover was closed before the card said so
   if (!process.env.MONITOR_STATE_DIR && !process.env.MONITOR_REPLAY) try { closeHandledSteps(STATE_DIR); } catch (e) { console.error('could not close handed-over steps', e && e.message); }

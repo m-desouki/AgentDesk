@@ -46,6 +46,9 @@
 //                     - an agent handed back, its task is still To Do or In Progress, and nothing was recorded since (no newer status, wait,
 //                       card, dependency or live agent): one message for all such tasks, each hand-back once (lib/status-reminder.js
 //                       staleHandbacks). Off with "coordinatorReminders": false.
+//                     - a TASK agent the main session started handed back, and its result has not reached the owner: no feed line or card
+//                       names the task since, and no last message of a turn did (lib/result-delivery.js; the page marks the task too).
+//                       At most twice per hand-back; settled even at a Stop that goes on because of a Stop hook. Off with "resultGuard": false.
 //                     - the last message leaves work for later ("the next step is …") and names no tracked item such as TASK-12 or #12 (each once, 0.2.51).
 //                     Never when stop_hook_active is set (the turn already continues because of a Stop hook).
 //   PostToolUse(Bash, Monitor) a background shell (or a Monitor command, 0.2.2) running a long job (deploy, verify.js MAIN, bulk-approve, systemd-run) becomes a
@@ -96,6 +99,7 @@ const { statusMismatches, staleHandbacks, handbackText, behindText, idleText } =
 const { stashSharers, stashText } = require('../monitor/lib/shared-stash');
 const { noteResumed, noteTurnEnd } = require('../monitor/lib/plan-limit');
 const { noteOwnerMessage } = require('../monitor/lib/finished-since');
+const { settleResults, resultText } = require('../monitor/lib/result-delivery');
 const { olderPluginNote } = require('../monitor/lib/server-version');
 const { roleText, compactInstructions, editRefusalOf, isCoordinatorSession, HANDBACK_REMINDER } = require('../monitor/lib/coordinator-role');
 const { noteSession, noteOwnWork } = require('../monitor/lib/role-line');
@@ -210,6 +214,16 @@ const handbackAsk = (config, sessionId, turnAt) => {
     }
   }, {}, { onCorrupt: 'reset' });
   return given.length ? handbackText(given, cliCommand('wait TASK-n --on task:TASK-m|release|checks|review|time:<ISO>|other --why "..."')) : '';
+};
+
+// Results of TASK agents that have not reached the owner (lib/result-delivery.js). Settled at every Stop of the main session, also one
+// that goes on because of a Stop hook (its message may be the one that names the task); asked about only when this Stop may block,
+// at most MAX_ASKS times per hand-back. Kept apart from the other Stop checks, so that others can sit beside it.
+const resultAsk = (config, sessionId, event, mayAsk) => {
+  if (!config.resultGuard.enabled) return '';
+  const message = typeof event.last_assistant_message === 'string' ? event.last_assistant_message : '';
+  const asked = settleResults(config, sessionId, { message, ask: mayAsk });
+  return asked.length ? resultText(asked) : '';
 };
 
 // The current turn of a session, in its record: { at: when its prompt came, quiet: only /agentdesk:status or stop }. The prompt opens it.
@@ -368,7 +382,11 @@ const onStop = async (config, event) => {
   try { noteTurnEnd(config, { beganAt: turn.at, model: event.model }); } catch (error) { logFailure(config, 'Stop', error); }
   settleGoneJobs(config, event);
   for (const monitor of [config, ...othersOf(config, event)]) { noteRunningAgents(monitor, event); noteMissingAgents(monitor, event); }
-  if (!guardOn(config) || event.stop_hook_active) return; // the turn already goes on because of a Stop hook: never block again
+  const mayBlock = guardOn(config) && !event.stop_hook_active;
+  let undelivered = '';
+  // Its own failure must not take the reminders below with it.
+  try { undelivered = resultAsk(config, sessionId, event, mayBlock && !turn.quiet); } catch (error) { logFailure(config, 'Stop', error); }
+  if (!mayBlock) return; // the turn already goes on because of a Stop hook: never block again
   const watcher = watcherStatus(config.stateDir);
   const fresh = leftToWatcher(watcher, Date.now());
   const pending = pendingRequests(config).filter((row) => !fresh(row));
@@ -396,7 +414,7 @@ const onStop = async (config, event) => {
   let stale = '';
   // Its own failure must not take the reminders below with it.
   try { if (config.coordinatorReminders.enabled && !turn.quiet && !stillWaits(event)) stale = handbackAsk(config, sessionId, turn.at); } catch (error) { logFailure(config, 'Stop', error); }
-  if (!stale && !wanted.requests.length && !wanted.watcher && !wanted.questions.length && !wanted.step && !wanted.asks.length && !wanted.later) return;
+  if (!stale && !undelivered && !wanted.requests.length && !wanted.watcher && !wanted.questions.length && !wanted.step && !wanted.asks.length && !wanted.later) return;
   const given = takeNudges(config, event.session_id || 'session', wanted);
   const reasons = [];
   if (given.requests.length) {
@@ -409,6 +427,7 @@ const onStop = async (config, event) => {
   if (given.asks.length) reasons.push(asksText(given.asks));
   if (given.later) reasons.push(laterText(wanted.later, config.taskCap.open !== null));
   if (stale) reasons.push(stale);
+  if (undelivered) reasons.push(undelivered);
   if (reasons.length) say({ decision: 'block', reason: [...reasons, NO_REPEAT].join('\n\n') });
 };
 

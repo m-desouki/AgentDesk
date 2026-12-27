@@ -345,7 +345,7 @@ const clockOf = (iso) => { const at = new Date(iso); return Number.isNaN(at.getT
 const minutesText = (seconds) => require('./lib/i18n-safe').plural(config.language, 'mwait.minutes', Math.round(seconds / 60));
 const translate = (...args) => require('./lib/i18n-safe').translate(...args);
 const feedMachine = (kind, text) => {
-  try { require('./lib/safe-write').appendFeedLine(path.join(STATE, 'feed.jsonl'), { id: require('crypto').randomBytes(6).toString('hex'), at: now(), kind, ref: task, text }); }
+  try { require('./lib/safe-write').appendFeedLine(path.join(STATE, 'feed.jsonl'), { id: require('crypto').randomBytes(6).toString('hex'), at: now(), kind, ref: task, text, auto: true }); } // auto: the owner was told nothing (lib/result-delivery.js)
   catch { /* the feed is best effort */ }
 };
 const markQueued = (on) => { try { if (on) fs.writeFileSync(queuedMark(task), `${process.pid}\n`); else fs.rmSync(queuedMark(task), { force: true }); } catch { /* a sandbox: the gates behind only lose the free time */ } };

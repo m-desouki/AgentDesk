@@ -227,7 +227,7 @@ const mainBranchNameOf = (value, file) => {
   return value;
 };
 
-// dispatchReminder, coordinatorReminders, editGuard, roleLine: true, false, or { enabled }.
+// dispatchReminder, coordinatorReminders, editGuard, resultGuard, roleLine: true, false, or { enabled }.
 const switchOf = (value, file, key) => {
   const enabled = value && typeof value === 'object' && !Array.isArray(value) ? value.enabled : value;
   if (value === null || (enabled !== undefined && typeof enabled !== 'boolean')) throw new MonitorConfigError(`${file}: "${key}" must be true, false or { "enabled": true or false }`);
@@ -361,6 +361,8 @@ const normalize = (raw, file, explicit) => {
   // only a real true or false: "false" in quotes must not leave the janitor on without a word
   const janitorEnabled = raw.janitor?.enabled ?? true;
   if (typeof janitorEnabled !== 'boolean') throw new MonitorConfigError(`${file}: janitor.enabled must be true or false`);
+  const janitorAuto = raw.janitor?.auto ?? true;
+  if (typeof janitorAuto !== 'boolean') throw new MonitorConfigError(`${file}: janitor.auto must be true or false`);
   const unknownKinds = unscopedKinds.filter((kind) => !KNOWN_UNSCOPED_KINDS.includes(kind));
   if (unknownKinds.length) throw new MonitorConfigError(`${file}: janitor.unscopedKinds may only hold ${KNOWN_UNSCOPED_KINDS.join(', ')} (got ${unknownKinds.join(', ')})`);
   const extraPorts = Array.isArray(raw.protectedPorts) ? raw.protectedPorts.map((p) => requirePort(p, file, 'protectedPorts[]')) : [];
@@ -412,6 +414,7 @@ const normalize = (raw, file, explicit) => {
     deploy: { backupPattern: backupPatternOf(raw.deploy?.backupPattern, file) },
     janitor: {
       enabled: janitorEnabled, // false: nothing is closed or removed, by the watcher, a gate or --apply; the dry run still works
+      auto: janitorAuto, // false: the server starts no run of its own (lib/janitor-runs.js)
       unscopedKinds,
       // true: nobody but a gate should run a dev server in the main checkout, so a leftover there is closed whatever its age.
       // false (default): the main checkout is where people work; a dev server there is never closed, only asked about.
@@ -433,6 +436,8 @@ const normalize = (raw, file, explicit) => {
     coordinatorReminders: switchOf(raw.coordinatorReminders, file, 'coordinatorReminders'),
     // the main session's edits refused, except its memory folder and plan files (lib/coordinator-role.js); false, or { "enabled": false }, turns it off
     editGuard: switchOf(raw.editGuard, file, 'editGuard'),
+    // a TASK agent's result marked "not delivered" until the owner hears of it, and Stop's question about it (lib/result-delivery.js); false, or { "enabled": false }, turns it off
+    resultGuard: switchOf(raw.resultGuard, file, 'resultGuard'),
     // the role line on the Work tab (lib/role-line.js); false, or { "enabled": false }, turns it off
     roleLine: switchOf(raw.roleLine, file, 'roleLine'),
     // the header's internet-connection icon (a ping to 1.1.1.1 every 10 s, lib/net-ping.js); false, or { "enabled": false }, turns it off
