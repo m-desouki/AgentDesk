@@ -643,5 +643,8 @@ test('test/credit-host-files.json lists every file of ours that a host loads, an
   // read as text: the helper that asks for the key, and the script that watches a run
   const files = [...loaded('.end'), 'monitor/lib/key-ask.js', 'monitor/lib/credit-watch.sh'].sort();
   const known = path.join(__dirname, 'credit-host-files.json');
-  assert.deepEqual(files, JSON.parse(fs.readFileSync(known, 'utf8')), 'a file is new here, or gone: change the list, and think of the rule above');
+  const listed = JSON.parse(fs.readFileSync(known, 'utf8'));
+  const edits = [...files.filter((file) => !listed.includes(file)).map((file) => `add "${file}" to test/credit-host-files.json`),
+    ...listed.filter((file) => !files.includes(file)).map((file) => `remove "${file}" from test/credit-host-files.json`)];
+  assert.deepEqual(files, listed, `${edits.join('\n') || 'test/credit-host-files.json: each file once, in sorted order'}\n(a file is new here, or gone: think of the rule above this test)`);
 });
