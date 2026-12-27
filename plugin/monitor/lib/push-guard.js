@@ -8,7 +8,7 @@
 // is not a security boundary.
 //
 // What approves it: the session's last prompt was typed by the owner and, in their own words, asks for that kind of action (push, pull
-// request, merge, release, npm publish). Approval is by kind within the turn, not by name: «انشر ci/batch» allows a push of task-999 too.
+// request, merge, release, npm publish). Approval is by kind within the turn, not by name: a publish word with ci/batch allows a push of task-999 too.
 // The owner writes short Arabic or English and no magic word is asked for (the words: lib/push-words.js); in doubt nothing counts. Never
 // the owner's: system reminders, cron and wake-up prompts, agent and other sessions' messages, task notifications and agent hand-backs
 // (which leave the go-ahead before them), command output and a pasted block (only what is around it counts). The prompt text itself is
