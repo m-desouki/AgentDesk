@@ -618,7 +618,9 @@ One table with one row per running task and per side agent (an agent with no tas
 
   | It says | When |
   | --- | --- |
-  | Waits for review | The build has ended, or a review ended without a recorded verdict |
+  | Handed back 4m ago | A build or a review ended and nothing else is on record. A review with a passing verdict is not this: the next step is named |
+  | Waits for the review | Only when somebody recorded that the task waits for one (`agentdesk wait TASK-n --on review`) |
+  | Waits for the checks, for the release, until 18:00 | The recorded wait (`--on checks`, `release` or `time:…`; another day is said with its date). `--on other` shows its own reason, `--on task:TASK-9` reads «Waiting on TASK-9». A recorded wait stands in place of the next step's name. A wait for the checks, a review or another reason ends only by a build or fix on the task, a change of its status, or Done. The row also leaves a wait out when it was recorded before the row's latest step, when it is for a review the row is past, or while a gate that includes the task runs |
   | Ready for release | The last review was good (a task on the credit: the second model found it good), or the task is Done, and only the merge, the full gate or the deploy is left. The tooltip says which: a Done task with no review on record claims none |
   | Finished | Nothing is left to do |
   | Waits for you | One of your cards names it, or a label such as `needs-decision` holds a task on your credit that has begun |
@@ -629,6 +631,7 @@ One table with one row per running task and per side agent (an agent with no tas
   | Waits for its turn | A task on your credit goes on once another one there has ended |
   | Nobody on it | The task has begun, and no agent works on it |
   | Stopped, Failed | It was stopped, or a step failed; the step is named where it is known |
+  | No agent on it right now | Also at the review step, when a reviewer went silent and nothing was handed back |
 
   The tooltip says more, and the last column has how long ago that was.
 - A task whose own work is done and that **waits on another task** shows an hourglass and says «Waiting on TASK-9», not the pause icon (which stays for a task that was really stopped). The task it waits on is what the coordinator said (`agent.js --task TASK-12 --waiting-on TASK-9`, or `waitingOn` on `monitor_agent` / `monitor_progress`; `none` says it waits on nothing, a new run starts without it), else, before the task's gate, the first of the backlog task's `dependencies` that is not Done (never one that depends back on this task). Once that task is Done the row goes back to its own step. Until then «Ready now» lists it under «Waiting on other work»: «Waits for TASK-9».
@@ -636,7 +639,7 @@ One table with one row per running task and per side agent (an agent with no tas
 - **Show earlier finished tasks**, under the rows, opens the tasks that ran on your credit before those, up to 20 in all, with the same facts, what the review said and when each ended. The monitor says "Merged" only when a commit made on the run's branch is in the main branch. After a squash or a cherry-pick nothing links the two, so it says "Folder removed" until the task is Done. Tasks that ran before this was recorded show only what is known.
 - **A bug** (a task with the Backlog label `bug`; the title is never read for it) shows a bug icon where the status sign stands, in the same colour, and in Remaining in place of the sign in its tile. A row that waits for your answer keeps its sign, with the bug before the number. The task's details say "Bug".
 - A finished pipeline leaves the table after 30 minutes.
-- Beside the heading, a colour legend names the model colours (Haiku, Sonnet, Opus, Fable). Each row has a dot of its model's colour in the model column.
+- Under the heading, one key row puts a word beside each row icon that does not speak for itself (review, waits on a task, to close, stopped, handing over, no result, full and fast gate, no model), then the four model clouds with their names (Haiku, Sonnet, Opus, Fable). Hover over an icon, or reach it with the keyboard, for the full sentence. It is one row on wide windows; on narrower windows or wider fonts the model names move to a second line. Each row has a cloud of its model's colour in the model column.
 
 ### Remaining
 
