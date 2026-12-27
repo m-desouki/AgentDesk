@@ -3,7 +3,8 @@
 # rootless Docker. Every record names the image digest it ran in.
 # (the daemon has no bridge network and touches no firewall rules: --network host is for the build only;
 #  the suite runs with --network none.)
-FROM node:22-bookworm-slim
+# The base image by its tag and the digest of the tag's multi-arch index; the digest decides. To update: docs/REFERENCE.md, The remote gate.
+FROM node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e
 
 # Chrome for Testing's libraries, fonts (Latin + Arabic + emoji), and the tools the suite calls.
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -16,9 +17,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
  && rm -rf /var/lib/apt/lists/*
 
 # Chrome for Testing at a fixed version, from Google's own storage, so that the image can be built again the same.
+# CHROME_SHA256 is that of this version's linux64/chrome-linux64.zip: change both together. A zip that differs stops the build.
 ARG CHROME_VERSION=159.0.8154.112
+ARG CHROME_SHA256=6b10f4a9d82f26bff4c2ad4884f3ff955245de7cd8c9ec0745eee485fdd2f4eb
 RUN set -eux; \
     curl -fsSL -o /tmp/chrome.zip "https://storage.googleapis.com/chrome-for-testing-public/${CHROME_VERSION}/linux64/chrome-linux64.zip"; \
+    echo "${CHROME_SHA256}  /tmp/chrome.zip" | sha256sum -c -; \
     unzip -q /tmp/chrome.zip -d /opt; rm /tmp/chrome.zip; \
     /opt/chrome-linux64/chrome --version > /opt/chrome-version.txt; cat /opt/chrome-version.txt
 

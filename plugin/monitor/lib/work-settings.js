@@ -25,6 +25,10 @@ const ACTIONS = new Map([
 const isSettingType = (type) => ACTIONS.has(type);
 // What the click changes, or undefined when it is not one of the above.
 const changeOf = (type, target) => ACTIONS.get(type)?.get(target);
+// Block is lowered only by the owner, in a terminal of their own (agentdesk push-guard, decision-273): a click on the page, or a process
+// that holds the action token, cannot. The reason the server gives for such a click, or '' when the click may change the setting.
+const BLOCK_HELD = 'the push guard is set to block: lower it with agentdesk push-guard warn (or off) in your own terminal';
+const refusalOf = (type, target, settings) => (type === 'set_push_guard' && settings.pushGuard === 'block' && target !== 'block' ? BLOCK_HELD : '');
 
 const realPath = (dir) => { try { return fs.realpathSync.native(dir); } catch { return path.resolve(dir); } };
 const settingsFile = (root, env = process.env) => {
@@ -127,4 +131,4 @@ const CHANGE_WORDS = {
 };
 const changeText = (type, target) => (changeOf(type, target) ? CHANGE_WORDS[type]?.[target] || `at most ${target} agents at once` : '');
 
-module.exports = { DEFAULTS, isSettingType, changeOf, settingsFile, readWorkSettings, changeWorkSettings, agentLimitOf, countAgents, workFacts, changeText };
+module.exports = { DEFAULTS, isSettingType, changeOf, refusalOf, BLOCK_HELD, settingsFile, readWorkSettings, changeWorkSettings, agentLimitOf, countAgents, workFacts, changeText };
