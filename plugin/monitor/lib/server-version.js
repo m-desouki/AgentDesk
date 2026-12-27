@@ -118,4 +118,4 @@ const newerPluginVersion = (stateDir, serverVersion) => {
   return isOlder(serverVersion, pluginVersion) ? pluginVersion : '';
 };
 
-module.exports = { isOlder, versionInCommand, runningVersion, staleServerLine, staleServerNote, olderPluginNote, newerPluginVersion };
+module.exports = { getJson, isOlder, versionInCommand, runningVersion, staleServerLine, staleServerNote, olderPluginNote, newerPluginVersion };
