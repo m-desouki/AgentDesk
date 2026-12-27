@@ -50,7 +50,7 @@
 //                       names the task since, and no last message of a turn did (lib/result-delivery.js; the page marks the task too).
 //                       At most twice per hand-back; settled even at a Stop that goes on because of a Stop hook. Off with "resultGuard": false.
 //                     - the last message leaves work for later ("the next step is …") and names no tracked item such as TASK-12 or #12 (each once, 0.2.51).
-//                     - the coordinator's last message is not in the monitor's "language": fewer than a fifth of its prose letters, with code, ids,
+//                     - the coordinator's last message is not in the monitor's "language": fewer than a fifth (and fewer than 10) of its prose letters, with code, ids,
 //                       paths, quotes and core terms taken out, and at least 30 of them (lib/reply-language.js). Asks for the same answer
 //                       again in that language. Off with "replyLanguage": false; the same switch drops the language line under the role lines.
 //                     Never when stop_hook_active is set (the turn already continues because of a Stop hook).

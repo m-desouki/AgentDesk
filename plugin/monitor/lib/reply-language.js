@@ -6,7 +6,7 @@
 // The Stop check (offLanguage): the last message of the turn is read, with what is not prose taken out first: code blocks, inline code,
 // links, paths, file names, ids (TASK-12, decision-7, #12, a commit's sha), names written as code (camelCase, snake_case, dotted, with
 // digits, hyphenated like session-guard), quoted words («…», “…”, "…", someone else's words) and the core terms below. Of the Arabic and
-// Latin letters left, fewer than a fifth in the monitor's language: the turn is held once, asking for the same answer rewritten. Never
+// Latin letters left, fewer than a fifth, and fewer than 10, in the monitor's language: the turn is held once, asking for the same answer rewritten. Never
 // for fewer than MIN_LETTERS letters left (a short line, or one that is only code and ids), never at a Stop that already goes on because
 // of a Stop hook, never in a turn that is only /agentdesk:status or stop. A miss costs one English reply; a false hold costs the owner a
 // repeated answer, so every doubt goes to silence. "replyLanguage": false turns all of it off.
@@ -20,6 +20,9 @@ const { roleText } = require('./coordinator-role');
 // terms left in it is never judged; the cost is a short English line (one of the 7 measured had 27 letters) that is let through.
 const MIN_LETTERS = 30;
 const MIN_SHARE = 0.2;
+// And only with fewer than 10 prose letters of the monitor's language: a gate failure reported in Arabic around a long English error is
+// never held. Every English reply measured had none at all.
+const MAX_OWN_LETTERS = 10;
 
 const NAMES = { ar: 'Arabic', en: 'English' };
 const LINE_HEAD = 'AgentDesk reply language:';
@@ -90,8 +93,9 @@ const letterCounts = (message) => {
 const offLanguage = (message, language) => {
   const { arabic, latin } = letterCounts(message);
   const total = arabic + latin;
-  if (total < MIN_LETTERS) return false;
-  return (language === 'ar' ? arabic : latin) / total < MIN_SHARE;
+  const own = language === 'ar' ? arabic : latin;
+  if (total < MIN_LETTERS || own >= MAX_OWN_LETTERS) return false; // ten letters of its own language: the message is written in it
+  return own / total < MIN_SHARE;
 };
 
 // The reason Stop gives.
@@ -100,4 +104,4 @@ const offLanguageText = (language) => {
   return `Your last message is not in ${name}, the monitor's language ("language" in .claude/monitor.json). Write the same answer again in ${name}, word for word in meaning, nothing added; keep core terms as they are (${CORE_TERMS_TEXT}).${language === 'ar' ? ` ${ARABIC_NOTE}` : ''}`;
 };
 
-module.exports = { MIN_LETTERS, MIN_SHARE, LINE_HEAD, languageOf, isOn, languageLine, roleWithLanguage, compactLanguageNote, letterCounts, offLanguage, offLanguageText, prosePart };
+module.exports = { MIN_LETTERS, MIN_SHARE, MAX_OWN_LETTERS, LINE_HEAD, languageOf, isOn, languageLine, roleWithLanguage, compactLanguageNote, letterCounts, offLanguage, offLanguageText, prosePart };

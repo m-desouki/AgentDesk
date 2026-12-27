@@ -38,6 +38,8 @@ const HEAVY_ARABIC = [
   'فتحت بطاقة عنوانها Owner approves the public release of version two، وهي تنتظرك.',
   "الرسالة 'permission denied while opening the socket file' جاءت من macOS.",
   "كتب المالك: it's fine, don't worry about it now. فتركتها.",
+  'فشل الـ gate: AssertionError expected the watcher heartbeat to be fresh but found a stale one at line forty. أعدته للوكيل.',
+  'ناتج الأمر:\nlistening on port 7421\nbutton watcher started\nqueue empty, nothing to do\nall requests settled\nانتهى.',
 ];
 // Lines with too few prose letters to judge, whatever they are written in: never held.
 const UNJUDGED = [
