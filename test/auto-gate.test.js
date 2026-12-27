@@ -151,6 +151,10 @@ const GATE = "process.exit(require('fs').existsSync('bad.txt') ? 1 : 0)\n";
 const setUp = (files, extra = { autoGate: true }) => {
   const project = makeProject({ withGit: true, config: { language: 'en', ...extra, gate: { lanes: { full: { command: 'node gate.js' } } } } });
   const { root } = project;
+  // the merge commits are made by `merge` itself, whose HOME is the test's: without a name here git guesses one from the host,
+  // which works on a Mac and fails in a container ("Committer identity unknown")
+  git(root, 'config', 'user.name', 't');
+  git(root, 'config', 'user.email', 't@example.invalid');
   const commit = (name, text) => { fs.writeFileSync(path.join(root, name), text); git(root, 'add', '--', name); git(root, 'commit', '-q', '-m', name); };
   commit('gate.js', GATE);
   for (const [task, file] of Object.entries(files)) {

@@ -40,7 +40,7 @@ const LABELS = [
 ];
 // "merge: ", "usage: " and "agentdesk guard: " are what the commands in lib/merge-guarded.js and lib/guard-install.js print in a
 // terminal; the server never runs them.
-const NOT_ERRORS = [/^\| /, /^merge: /, /^usage: /, /^agentdesk guard: /, /^credit host: ended \(/, /^monitor for .* on http:/, /^archive: /, /^closed agent rows (?:that ended without a word|whose transcripts ended)/, /^closed background job rows whose shell has ended/, /^\d+ request line\(s\) in requests\.jsonl were not written by this server/];
+const NOT_ERRORS = [/^\| /, /^merge: /, /^remote[- ]gate(?: check)?: /, /^usage: /, /^agentdesk guard: /, /^credit host: ended \(/, /^monitor for .* on http:/, /^archive: /, /^closed agent rows (?:that ended without a word|whose transcripts ended)/, /^closed background job rows whose shell has ended/, /^\d+ request line\(s\) in requests\.jsonl were not written by this server/];
 
 const labelOf = (text) => {
   for (const [start, label] of LABELS) {
