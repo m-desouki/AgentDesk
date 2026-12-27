@@ -20,7 +20,7 @@ const { homeEnv, newRun, newOn } = require('./support/credit-work');
 const SONNET = reserveFor('sonnet', writerOf('sonnet').capUsd);
 const inPlan = (plan) => (t, more = {}) => { const made = newRun(t, 'done', { model: 'sonnet', ...more }); made.tools.plan(plan); return made; };
 const recordOf = ({ project, env }) => spend.readCredit(project.root, env);
-const waiting = (made) => waitFor(async () => (await made.service.state()).runs.find((run) => run.waits), { what: 'a task that waits' });
+const waiting = (made) => waitFor(async () => (await made.service.state()).runs.find((run) => run.waits), { what: 'a task that waits', timeoutMs: 60000, progress: () => claudes(made) });
 const claudes = ({ tools }) => tools.calls('claude').length;
 // A clock that the test moves, and pauses as in earnest.
 const clock = () => { const at = { ms: Date.now() }; return { now: () => at.ms, pass: (ms) => { at.ms += ms; } }; };
@@ -134,11 +134,13 @@ test('offline: nothing runs or is set aside in the pause, no other task starts, 
 });
 
 test('a build that was cut off goes on in its folder, a review comes after it, and all of it is one task whose costs add up', async (t) => {
-  const made = await newOn(t, { tasks: [], pauseOf: () => 300 });
+  const time = clock();
+  const made = await newOn(t, { tasks: [], now: time.now, pauseOf: () => 300 });
   made.tools.plan({ service: 'cut', partial: 'half.txt' });
   made.list.push('TASK-1');
   const wait = await waiting(made);
   made.tools.plan({});
+  time.pass(301);
   const [run] = await made.ended(1);
   assert.deepEqual([run.id, run.outcome, run.verdict, run.files], [wait.id, 'done', 'good', 2]);
   const record = recordOf(made).runs;
@@ -152,12 +154,14 @@ test('a build that was cut off goes on in its folder, a review comes after it, a
 
 test('a review and a fix that were cut off come again, the same round, and are not failures', async (t) => {
   for (const serviceFor of ['review', 'fix']) {
-    const made = await newOn(t, { tasks: [], pauseOf: () => 300 });
+    const time = clock();
+    const made = await newOn(t, { tasks: [], now: time.now, pauseOf: () => 300 });
     made.tools.plan({ service: 'overloaded', serviceFor, reviews: ['changes'] });
     if (serviceFor === 'review') made.tools.plan({ service: 'overloaded', serviceFor });
     made.list.push('TASK-1');
     await waiting(made);
     made.tools.plan(serviceFor === 'fix' ? { reviews: ['changes'] } : {});
+    time.pass(301);
     const [run] = await made.ended(1);
     assert.deepEqual([run.outcome, run.verdict, run.notReviewed], ['done', 'good', undefined], serviceFor);
     const cutOff = recordOf(made).runs.filter((one) => one.outcome === 'overloaded');
@@ -196,12 +200,14 @@ test('the limit is never passed, however often the connection is lost after mone
 test('a try that broke off frees its place: the credit does not stand still until a restart', async (t) => {
   const broken = { on: false };
   const readTask = async (id) => { if (broken.on) { broken.on = false; throw new Error('the task could not be read'); } return { id, title: 'x', description: 'y', status: 'To Do', labels: ['credit-ok'] }; };
-  const made = await newOn(t, { tasks: [], readTask, pauseOf: () => 300 });
+  const time = clock();
+  const made = await newOn(t, { tasks: [], readTask, now: time.now, pauseOf: () => 300 });
   made.tools.plan({ service: 'offline' });
   made.list.push('TASK-1');
   await waiting(made);
   made.tools.plan({});
   broken.on = true;
+  time.pass(301);
   await waitFor(() => !broken.on, { what: 'the try that breaks off' });
   made.list.splice(0, 1, 'TASK-2');
   await waitFor(async () => (await made.service.state()).runs.some((run) => run.task === 'TASK-2' && run.outcome === 'done'), { what: 'another task' });
@@ -238,12 +244,14 @@ test('a stop, turning it off and the monitor\'s end stop the waiting at once', a
 });
 
 test('what must stop at once still does: a refused key after a pause ends it, and nothing tries again', async (t) => {
-  const made = await newOn(t, { tasks: [], pauseOf: () => 300 });
+  const time = clock();
+  const made = await newOn(t, { tasks: [], now: time.now, pauseOf: () => 300 });
   made.tools.plan({ service: 'offline' });
   made.list.push('TASK-1');
   await waiting(made);
   made.now.FAKE_PLAN = 'badkey';
   made.tools.plan({});
+  time.pass(301);
   const [run] = await made.ended(1);
   const calls = claudes(made);
   await sleep(300);
@@ -352,10 +360,12 @@ test('the connection goes between two steps: the review waits without a run, use
 test('a task that waits and is given to the owner to decide does not begin, and begins once the label is off', async (t) => {
   const labels = ['credit-ok'];
   const readTask = async (id) => ({ id, title: 'x', description: 'y', status: 'To Do', labels: [...labels] });
-  const made = await newOn(t, { tasks: [], readTask, pauseOf: () => 300 });
+  const time = clock();
+  const made = await newOn(t, { tasks: [], readTask, now: time.now, pauseOf: () => 300 });
   made.tools.plan({ service: 'offlineOnce' }); made.list.push('TASK-1');
   await waiting(made);
   labels.push('needs-decision'); made.tools.plan({});
+  time.pass(301);
   await waitFor(async () => !(await made.service.state()).runs.some((run) => run.phase === 'working'), { what: 'the task lets go' });
   const calls = claudes(made); await sleep(400);
   assert.deepEqual([claudes(made), recordOf(made).tried], [calls, []]);
@@ -430,10 +440,12 @@ test('a task that is closed while its build runs, or in a pause, gets no other r
     assert.deepEqual([run.outcome, run.notReviewed, run.waits, fs.existsSync(run.worktree), claudes(made), recordOf(made).reservedUsd], ['done', 'changed', undefined, true, 1, 0], name);
   }
   const details = {};
-  const made = await labelled(t, { details: { 'TASK-1': details }, pauseOf: () => 300 });
+  const time = clock();
+  const made = await labelled(t, { details: { 'TASK-1': details }, now: time.now, pauseOf: () => 300 });
   made.tools.plan({ service: 'cut', partial: 'half.txt' }); made.list.push('TASK-1');
   const { worktree } = await waitFor(async () => { const run = await runOf(made, 'TASK-1'); return run?.waits && run; }, { what: 'the pause' });
   const calls = claudes(made); details.status = 'Done'; made.tools.plan({});
+  time.pass(301);
   await made.ended(1);
   assert.deepEqual([claudes(made), fs.existsSync(worktree)], [calls, true]);
 });
@@ -451,10 +463,12 @@ test('once the label is off the task no longer says that it waits for the owner,
 });
 
 test('work that the service cut off waits for the owner too, and goes on from what was done', async (t) => {
-  const made = await labelled(t, { pauseOf: () => 200 });
+  const time = clock();
+  const made = await labelled(t, { now: time.now, pauseOf: () => 200 });
   made.tools.plan({ service: 'cut', partial: 'half.txt' }); made.labels['TASK-1'] = { list: ['needs-decision'], comes: 2 }; made.list.push('TASK-1');
   await waitFor(async () => (await runOf(made, 'TASK-1'))?.waits, { what: 'the pause' });
   made.tools.plan({});
+  time.pass(201);
   await heldAt(made, 'TASK-1'); const calls = claudes(made);
   assert.equal((await made.service.state()).service, null, 'the service is not what it waits for');
   await sleep(500);
