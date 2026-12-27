@@ -65,6 +65,11 @@ const runFullGate = ({ config, task, dir, commit, batch = [] }) => new Promise((
   child.on('close', (status) => settle(status === 0 ? 'pass' : status === 1 && failedOn(config, task, commit) ? 'fail' : 'none'));
 });
 
+// The gate `merge` runs when no test passes its own: the remote one (lib/remote-gate.js) only when gate.remote.enabled is a real true.
+const gateFor = (config) => (config.gate?.remote?.enabled === true ? (run) => require('./remote-gate').runRemoteGate(run) : runFullGate);
+// A runGate gives 'pass' | 'fail' | 'none', or { result, record } with more fields for the ledger line (the remote gate's runner, nonce...).
+const gateOutcome = (given) => (given && typeof given === 'object' ? { result: given.result, extra: given.record || {} } : { result: given, extra: {} });
+
 // What must stay as it is while the gate runs. The reflog too: a HEAD that moved and came back is a move.
 const positions = (repo, dir, target) => JSON.stringify([
   commitOf(dir, 'HEAD'), orEmpty(() => git(dir, ['reflog', 'show', '--format=%H', 'HEAD'])),
@@ -81,7 +86,7 @@ const removeWorktree = (repo, parent, dir) => {
 
 // -> { outcome, line, commit }. outcome: 'merged' | 'failed' | 'not-run' | 'moved' (during the gate) | 'not-moved' (passed, but git refused
 // the last step). Throws MergeRefused before a gate ran. runGate: for tests, the same shape as runFullGate.
-const mergeGuarded = async ({ config, task: givenTask, branch, runGate = runFullGate }) => {
+const mergeGuarded = async ({ config, task: givenTask, branch, runGate = gateFor(config) }) => {
   if (!TASK_ID.test(givenTask || '')) throw new MergeRefused('the task must be written as TASK-n', { usage: true });
   if (!isBranchName(branch)) throw new MergeRefused('the branch must be the name of a git branch', { usage: true });
   const task = givenTask.toUpperCase();
@@ -108,16 +113,16 @@ const mergeGuarded = async ({ config, task: givenTask, branch, runGate = runFull
     const short = commit.slice(0, 12);
 
     const before = positions(repo, dir, target);
-    const result = await runGate({ config, task, dir, commit });
+    const { result, extra } = gateOutcome(await runGate({ config, task, dir, commit }));
     if (positions(repo, dir, target) !== before) return { outcome: 'moved', commit, line: `a HEAD or ${target} moved during the gate: nothing recorded, ${target} not moved by this command; run it again` };
     if (!['pass', 'fail'].includes(result)) return { outcome: 'not-run', commit, line: `the gate gave no result: nothing recorded, ${target} not moved` };
-    const entry = { commit, tree, task, result, at: new Date().toISOString() };
+    const entry = { ...extra, commit, tree, task, result, at: new Date().toISOString() };
     appendLine(path.join(config.stateDir, LEDGER), entry);
     appendLine(guardLedgerOf(repo), entry);
     if (result === 'fail') return { outcome: 'failed', commit, line: `the gate failed on ${short}: ${target} not moved` };
     try { git(repo, ['merge', '-q', '--ff-only', commit]); }
     catch (error) { return { outcome: 'not-moved', commit, line: `the gate passed on ${short}, but git did not move ${target}: ${whyOf(error)}` }; }
-    return { outcome: 'merged', commit, line: `${target} is now at ${short}, which passed the full gate` };
+    return { outcome: 'merged', commit, line: `${target} is now at ${short}, which passed the full gate${extra.lane === 'remote' ? ` on ${extra.runner}` : ''}` };
   } finally { removeWorktree(repo, parent, dir); }
 };
 
@@ -147,6 +152,6 @@ const main = async () => {
 module.exports = {
   LEDGER, TASK_ID, MergeRefused, guardLedgerOf, mergeGuarded, protectedBranchesOf,
   // for lib/merge-batch.js
-  git, commitOf, currentBranch, positions, removeWorktree, runFullGate, whyOf,
+  git, commitOf, currentBranch, positions, removeWorktree, runFullGate, whyOf, gateFor, gateOutcome,
 };
 if (require.main === module) main();

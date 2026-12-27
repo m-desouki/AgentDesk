@@ -8,7 +8,7 @@ const path = require('path');
 const { StringDecoder } = require('string_decoder');
 const { describeTest } = require('./test-names');
 const gateEstimate = require('./gate-estimate');
-const { readChecks: asRead } = require('./gate-result');
+const { readChecks: asRead, isLiveRemote } = require('./gate-result');
 const { parseRunnerLine } = require('./test-summary');
 const { readSmallFile } = require('./project-file');
 const { listCommands } = require('./platform');
@@ -276,7 +276,7 @@ const snapshot = (liveIds = [], limit = RECENT_SHOWN) => {
   const live = new Set(liveIds);
   const all = Object.values(checks).filter((c) => c && typeof c.task === 'string' && /^(TASK-\d+(?:\.\d+)*|MAIN)$/.test(c.task));
   // a gate that waits for the machine lock (phase 'queued') has no startedAt yet: it is listed while its process runs, by queuedAt
-  const running = all.filter((c) => c.result === 'running' && (live.has(c.task) || Date.now() - Date.parse(c.startedAt || c.queuedAt || 0) < 20000))
+  const running = all.filter((c) => c.result === 'running' && (live.has(c.task) || isLiveRemote(c) || Date.now() - Date.parse(c.startedAt || c.queuedAt || 0) < 20000))
     .sort((a, b) => String(a.startedAt || a.queuedAt).localeCompare(String(b.startedAt || b.queuedAt)))
     .map((c) => {
       const startedMs = Date.parse(c.startedAt || 0) || Date.now();
