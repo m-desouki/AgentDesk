@@ -13,10 +13,12 @@
 //   diffOf(tree)               the whole change since its base, as git has it. No program that the project's settings name runs for it
 //   unlockWorktree(repo, dir)  for a run that a server left behind: its worktree is an ordinary one again
 //   cleaned(text, key)         without the key, anything shaped like one, and control characters
-//   result   { outcome, model, spentUsd, basis, reportedUsd, answers, seconds, changed: [file], paths, worktree, branch, base, message, tip, answeredBy, structured,
-//              status, reason }
-//     tip      the commit that holds the work: made here when the run changed something and ended well, was cut off by the service, or ended
-//              as 'too-long', or reached its cap on an answer that was cut off, else ''
+//   result   { outcome, model, spentUsd, basis, reportedUsd, answers, seconds, changed: [file], paths, worktree, branch, base, message, tip, treeId, answeredBy,
+//              structured, status, reason }
+//     tip      the commit that holds the work: made here when the run changed something and ended well, was cut off by the service, ended
+//              as 'too-long', or used up its slice, its turns or its time (SLICE_ENDS), else ''
+//     treeId   the git tree of `tip`: what the folder holds then, whatever the commits on the way. '' without a tip (lib/credit-service.js tells
+//              by it whether a slice brought something new)
 //     status, reason   of an error: the HTTP status, and what claude said of it on one line, cleaned like message and at most 300
 //              characters. Text for people to read: it is in no prompt
 //     answeredBy  the ids of the models that really answered. structured: a review's answer as it came; nothing here looks into it
@@ -48,7 +50,7 @@
 //   (--bare would do that too, but it takes the tools for searching and creating files away.) So the run cannot start the project's
 //   tests: nobody has run them when it ends.
 //   Its environment and its home folder are made for the run and thrown away; the owner's settings and sign-in are not there. When it ended
-//   well, the service cut it off, or an answer was too long (also where the cap was reached first), this server commits its work on the run's own branch, hooks off, files that git ignores too, so that nothing
+//   well, the service cut it off, an answer was too long, or it used up its slice, its turns or its time, this server commits its work on the run's own branch, hooks off, files that git ignores too, so that nothing
 //   of it is unseen. The work of one that ended otherwise stays uncommitted. Both wait for a review like any agent's. A run that changed nothing leaves no worktree.
 //   'off-limits': it changed settings, hooks, instructions for agents or a place for keys (OFF_LIMITS). None of that has taken effect, but somebody has to see it
 //   before they open the folder, so the run counts as failed.
@@ -56,7 +58,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawn, execFileSync } = require('child_process');
-const { MODELS, MAX_OUTPUT, costOf, worstAnswer, reserveFor } = require('./credit-models');
+const { MODELS, MAX_OUTPUT, SLICE_ENDS, costOf, worstAnswer, reserveFor } = require('./credit-models');
 const { SCHEMA } = require('./credit-review');
 const { redact } = require('./redact');
 const { openKeyChannel } = require('./key-channel');
@@ -199,6 +201,7 @@ const commitWork = (tree, files, task, kind) => {
     return changedFiles(tree.worktree).length ? '' : tip;
   } catch (e) { console.error('credit: the work of a run could not be committed', (e && e.code) || 'error'); return ''; }
 };
+const treeOf = (tree, tip) => { try { return git(tree.worktree, ['rev-parse', '--verify', '--end-of-options', `${tip}^{tree}`]).trim(); } catch { return ''; } };
 const diffOf = (tree) => git(tree.worktree, ['diff', '--no-ext-diff', '--no-textconv', '--no-color', '--no-renames', '--ignore-submodules=all', tree.commit, tree.tip, '--']);
 const unlockWorktree = (repo, worktree) => { git(repo, ['worktree', 'unlock', '--', worktree]); };
 const lockWorktree = (repo, worktree) => { git(repo, ['worktree', 'lock', '--reason', 'a task on Console credit runs here', '--', worktree]); };
@@ -364,9 +367,8 @@ const startRun = ({ claude, key, model, capUsd, prompt, repo, worktreesDir, base
       const ended = outcomeOf(run);
       const isOffLimits = changed.some((file) => OFF_LIMITS.test(file)) && !['bad-key', 'org-key', 'no-credit', 'console-limit', 'wrong-payer'].includes(ended);
       const outcome = isTampered ? 'tampered' : isOffLimits ? 'off-limits' : ended;
-      // cut answers can spend the cap before claude gives up on them: what was paid for is kept all the same
-      const isCutAtCap = outcome === 'cap' && run.result.stop_reason === 'max_tokens';
-      if ((isCutAtCap || ['done', 'too-long', ...WAITS].includes(outcome)) && !isReview && changed.length) tip = commitWork(tree, changed, task, kind);
+      // what was paid for is kept, also where the slice, the turns or the time ran out in the middle of the work
+      if (['done', 'too-long', ...SLICE_ENDS, ...WAITS].includes(outcome) && !isReview && changed.length) tip = commitWork(tree, changed, task, kind);
       if (tip) tree.tip = tip;
       const isKept = isTampered || leaveWorktree(repo, tree, changed);
       const isAnswered = outcome === 'done' && run.result.subtype === 'success';
@@ -377,7 +379,7 @@ const startRun = ({ claude, key, model, capUsd, prompt, repo, worktreesDir, base
         outcome, model: MODELS[model].id, ...spentOf(run, model, capUsd, ended), answers: answersOf(run.seen), seconds: Math.round((Date.now() - started) / 1000),
         changed: changed.map((file) => cleaned(file, key)), worktree: isKept ? tree.worktree : '', branch: isKept ? tree.branch : '', base: tree.commit,
         message: said.slice(0, 2000), paths: isTampered || !isAsked ? null : changed,
-        tip, answeredBy: [...new Set([...run.seen.values()].map((answer) => answer.model).filter((name) => name !== '<synthetic>').map((name) => String(name || 'unknown').slice(0, 80)))],
+        tip, treeId: tip ? treeOf(tree, tip) : '', answeredBy: [...new Set([...run.seen.values()].map((answer) => answer.model).filter((name) => name !== '<synthetic>').map((name) => String(name || 'unknown').slice(0, 80)))],
         structured: isReview && isAnswered ? run.result.structured_output : undefined,
         ...(outcome !== 'done' && status && { status }), ...(EXPLAINED.includes(outcome) && said && { reason: reasonOf(said) }),
       });

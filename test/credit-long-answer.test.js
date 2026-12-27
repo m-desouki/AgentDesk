@@ -68,14 +68,15 @@ test('a rerun that adds nothing, also one the connection cut first, still has it
   }
 });
 
-test('cut answers that spend the cap: the work is committed, and there is no rerun', async (t) => {
+test('cut answers that spend the slice: the work is committed, and the next slice goes on from it', async (t) => {
   const made = await newOn(t, { tasks: [] });
-  made.tools.plan({ service: 'cutAtCap', partial: 'half.txt' });
+  made.tools.plan({ service: 'cutAtCap', serviceFor: 'build', serviceTimes: 1, partial: 'half.txt' });
   made.list.push('TASK-1');
   const [run] = await made.ended(1);
   await made.service.settled();
-  assert.deepEqual([run.outcome, recordOf(made).runs.length], ['cap', 1]);
+  assert.deepEqual([run.outcome, recordOf(made).runs.map(({ kind, outcome }) => `${kind} ${outcome}`)], ['done', ['build cap', 'build done', 'review done']]);
   assert.equal(git(made.project.root, 'show', `${run.branch}:half.txt`), 'half');
+  assert.match(inputs(made)[1], /^Go on with the task below/);
 });
 
 test('with nothing written the task begins once more, and is told why', async (t) => {

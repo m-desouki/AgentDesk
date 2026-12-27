@@ -17,7 +17,8 @@
 //                                                 holds it (yesAt), this process has no yes, and the owner did nothing about it since
 //       stopped,                                  why it was stopped: '' | 'owner' | 'failures' (two in a row) | 'empty' (three in a row that changed nothing) | 'bad-key' | 'org-key' | 'no-credit' |
 //                                                 'console-limit' | 'wrong-payer' | 'tampered'
-//       tooDear,                                  tasks whose model sets more aside than is left of the limit: they do not start, and on no weaker model
+//       tooDear, tooDearUsd,                      tasks whose model sets more aside than is left of the limit: they do not start, and on no weaker model.
+//                                                 tooDearUsd: the least that one of them sets aside, null with none
 //       source, sources, ofTen, shares,           where work starts ('share' | 'credit'), what may be chosen, how many of every 10 on the credit, [1,3,5,7,9]
 //       lastStarts: { credit, plan },             the sides of the last 10 tasks started, as they really were (scheduler/credit-share.js)
 //       isTurn,                                   false: a task fits, and it is the subscription's turn
@@ -38,7 +39,8 @@
 //     'stopped' | 'too-large' | 'error' | 'run' (it was cut short) | 'unknown' (an earlier server knew). isFixUnreviewed: a fix worked on it
 //     after that last review, so the verdict is about the work before it
 //     status, reason: of an error, the HTTP status and what claude said of it: text to show, cleaned and short. waits: { kind, until }
-//     while it waits for the service; nothing runs and nothing is set aside for it then
+//     while it waits for the service, { kind: 'credit', needUsd, leftUsd } while its next slice waits for money; nothing runs and nothing is
+//     set aside for it then. outcome 'stuck': its last slices showed nothing new, so it ended, with its work committed
 //     problem: the record cannot be used; it is off, and spentUsd is null. phase: 'working' | 'ended'. runs: newest first, at most 20. Those
 //     of an earlier server come from the record, without `title`, `message` and `changed`; 'server' and 'lost' are the ones a restart cut short.
 //     endedAt, files (how many it changed): only when they are known. review: what became of the work: 'waits' | 'merged' | 'removed' (not
@@ -97,6 +99,16 @@
 //   The look may only delay. Where it is unclear the run starts. After MAX_LOOKS times without a connection one start goes all the same, for a firewall
 //   may stop this program and not claude. If that one gets an answer the look is wrong here, and holds nothing back until it finds a connection itself.
 //
+// WHAT FOLLOWS A RUN THAT USED UP ITS SLICE ('cap', and 'turns' and 'timeout' alike: lib/credit-models.js SLICE_ENDS)
+//   The money is given a slice at a time. Such a run is no failure: what it wrote is committed (lib/credit-run.js), and the next slice of the same
+//   step follows, with all the checks above, while the work shows something new: a state of the folder (its git tree) that the task never had.
+//   The first slice of a step may go to reading alone. After that a slice without news gets one last slice, told to finish the smallest whole
+//   part; a last one that brings news goes on as before, one without ends the task as 'stuck', which is a failure, and its work is not reviewed.
+//   A review changes no file: it gets one more slice to give its verdict. What one task may cost (lib/credit-models.js taskCeilingOf) is worked out
+//   when it starts and kept on its build; what runs that the service cut off cost counts against the limit alone. Where what is left does not
+//   cover the next slice the task waits, with its work committed and nothing set aside, until the owner raises the limit or a reservation comes
+//   back; a stop, the end of the yes and a restart end that wait.
+//
 // WHAT FOLLOWS A RUN THAT ENDED BECAUSE AN ANSWER WAS TOO LONG ('too-long', lib/credit-run.js)
 //   The same run again, once for a task, at once and with all the checks above: it goes on from what the last one wrote, and is told why that
 //   one stopped. Its cost counts in full. The first is no failure; a second ends the task as one.
@@ -120,8 +132,8 @@ const claims = require('./credit-claims');
 const spend = require('./credit-spend');
 const { stopOf } = require('./credit-stop');
 const runner = require('./credit-run');
-const { MODELS, modelOfTask, writerOf, reviewerOf, reserveFor, LEAST_USD, isAsked: isFromAsked, nameOf } = require('./credit-models');
-const { MAX_PROMPT, MAX_DIFF, promptOf, reviewPromptOf, fixPromptOf, resumePromptOf, afterTooLong, findingsOf, verdictOf } = require('./credit-review');
+const { MODELS, MAX_SLICES, SLICE_ENDS, modelOfTask, writerOf, reviewerOf, reserveFor, taskCeilingOf, LEAST_USD, isAsked: isFromAsked, nameOf } = require('./credit-models');
+const { MAX_PROMPT, MAX_DIFF, promptOf, reviewPromptOf, fixPromptOf, resumePromptOf, afterTooLong, afterSlice, lastSlice, verdictNow, findingsOf, verdictOf } = require('./credit-review');
 const { lookAtService } = require('./credit-reach');
 const { WAITS, MAX_WAITS, MAX_LOOKS, pauseMs, reasonOf } = require('./credit-wait');
 const { updateJson } = require('./safe-write');
@@ -159,8 +171,8 @@ const isSameEnd = (endedBy, outcome) => outcome === endedBy || (REFUSED.includes
 const OWN_STOPS = ['debugger', 'key-changed'];
 // What the task ends with also when it was the review that ended so.
 const ENDS_REVIEW = ['tampered', ...REFUSED, ...OWN_STOPS];
-// The work was done and committed, and only the review did not get through.
-const isAllCommitted = (outcome, notReviewed) => outcome === 'done' || (Boolean(notReviewed) && ENDS_REVIEW.includes(outcome));
+// The work was done and committed, and only the review did not get through. A stuck task's work is committed too, and gets no review.
+const isAllCommitted = (outcome, notReviewed) => ['done', 'stuck'].includes(outcome) || (Boolean(notReviewed) && ENDS_REVIEW.includes(outcome));
 class CreditError extends Error {
   constructor(code, status = 400) { super(`credit: ${code}`); this.code = code; this.status = status; }
 }
@@ -357,7 +369,7 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
       service: serviceNow(), limits: spend.LIMITS, minReserveUsd: found?.least ?? reserveOf('sonnet'), isReady: Boolean(yes) && sums.enabled && !sums.stopped, isPaused: isPaused(),
       lostAt: !yes && !isReadOnly && sums.enabled && !sums.stopped ? sums.yesAt || '' : '',
       results, maxResults: MAX_RESULTS, fitting: found && yes ? found.fit.length : null, unlabelled: found && yes ? found.unlabelled : 0,
-      tooDear: yes && found ? found.tooDear.length : 0,
+      tooDear: yes && found ? found.tooDear.length : 0, tooDearUsd: yes && found ? found.tooDearUsd ?? null : null,
       key: { ...key, refused, isOrgWide: refused && asked.outcome === 'org-key' }, waiting: waiting ? { command: cliCommand(`credit-key add ${waiting.id}`), usd: waiting.capUsd } : null,
       typedError,
       claude: sums.enabled ? hasClaude() : null, runs: shown,
@@ -594,10 +606,13 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
   // One of the runs on a task has ended: its cost, and what the record knows of it. Gives the run that follows, or null.
   const settleStep = (run, result) => {
     const { shown, step, keyUsed } = run;
-    const { paths = null, structured, answeredBy = [], tip = '', changed = [], outcome: ended, spentUsd, basis, seconds: _seconds, message = '', status = null, reason = '', ...facts } = result;
+    const { paths = null, structured, answeredBy = [], tip = '', treeId = '', changed = [], outcome: ended, spentUsd, basis, seconds: _seconds, message = '', status = null, reason = '', ...facts } = result;
     // one that waits to hear its refusal may lose the connection instead: what ended it is still why it was to be stopped
-    const outcome = run.ownStop && (ended === 'owner' || (run.isStopped && WAITS.includes(ended))) ? run.ownStop : ended;
+    const endedAs = run.ownStop && (ended === 'owner' || (run.isStopped && WAITS.includes(ended))) ? run.ownStop : ended;
     const isReview = step.kind === 'review';
+    const slice = sliceAfter(run, { outcome: endedAs, isReview, changed, tip, treeId });
+    const outcome = slice === 'stuck' ? 'stuck' : endedAs;
+    const isSlice = Boolean(slice) && slice !== 'stuck';
     const judged = isReview ? verdictOf({ outcome, structured, answeredBy }, step.model, (text) => runner.cleaned(text, keyUsed)) : null;
     run.process = null;
     clearTimeout(run.grace);
@@ -612,7 +627,8 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
     // One more run after an answer that was too long, under the same condition; `wasTooLong`: there is no third.
     const mayRedo = outcome === 'too-long' && !run.wasTooLong && !run.isStopped && (isReview || !changed.length || Boolean(tip));
     if (outcome === 'too-long') run.wasTooLong = true;
-    if ((isCutOff || mayRedo) && tip) run.hasPart = true;
+    if ((isCutOff || mayRedo || isSlice) && tip) run.hasPart = true;
+    if (WAITS.includes(outcome)) run.waitsUsd += spentUsd; // it counts against the limit, not against what the task may cost
     if (WAITS.includes(outcome)) holdStarts(run, outcome); else if (hold?.probe === shown.id) hold = FROM_OUTSIDE.includes(outcome) || ended === 'owner' ? { ...hold, probe: '' } : null;
     run.isFreed = mayWait && step.kind === 'build' && !run.tree?.tip;
     Object.assign(shown, { spentUsd: shown.spentUsd + spentUsd, basis: shown.basis === 'reported' || !shown.basis ? basis : shown.basis });
@@ -627,12 +643,12 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
       Object.assign(shown, { ...facts, outcome, message, changed: [...new Set([...(shown.changed || []), ...changed])], model: run.model, ...(other && { answeredBy: other }), ...(run.paths && { files: run.paths.length }), ...(tip && { tip }), ...(step.kind === 'fix' && paths?.length !== 0 && { isFixUnreviewed: true }) });
     }
     const mayFix = isReview && judged.verdict === 'changes' && step.round < spend.MAX_FIXES;
-    const next = mayWait ? { kind: step.kind, round: step.round, isAgain: true } : mayRedo ? { kind: step.kind, round: step.round, isTooLong: true } : !isReview && outcome === 'done' && (tip || run.hasPart) ? { kind: 'review', round: step.round } : mayFix ? { kind: 'fix', round: step.round + 1 } : null;
+    const next = mayWait ? { kind: step.kind, round: step.round, isAgain: true } : mayRedo ? { kind: step.kind, round: step.round, isTooLong: true } : isSlice ? slice : !isReview && outcome === 'done' && (tip || run.hasPart) ? { kind: 'review', round: step.round } : mayFix ? { kind: 'fix', round: step.round + 1 } : null;
     const others = answeredBy.filter((id) => !isFromAsked(id, step.model)).slice(0, 4);
     const isRed = !next && outcome === 'done' && shown.verdict === 'changes';
     // done, with changes, and no commit of them: nothing goes on from it, so no review comes
     if (!isReview && !next && outcome === 'done' && changed.length) shown.notReviewed = 'error';
-    if (next && !next.isAgain && !next.isTooLong) run.hasPart = false; // the review looks at all of it
+    if (next && !next.isAgain && !next.isTooLong && !next.isSlice) Object.assign(run, { hasPart: false, stepSlices: 0, isLastSlice: false }); // the review looks at all of it; a new step has its own slices
     let stopped = '';
     // A record that cannot be written keeps the whole reservation: too much counted, never too little. And nothing more starts.
     try {
@@ -649,6 +665,22 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
       run.stopped = stopped;
     }
     return next;
+  };
+  // After a run that used up its slice, its turns or its time: the next slice of the same step, 'stuck', or null (it ends as it is). News is a state of
+  // the folder that the task never had: the git tree of its commit (lib/credit-run.js treeId), so a file changed and changed back is none. The first
+  // slice of a step may go to reading alone; after it a slice without news gets one last slice, and a last one without news makes the task stuck.
+  // News after a last slice goes on as before: a miss costs a slice, a wrong stop the work. A review changes no file: one more slice for its verdict.
+  const sliceAfter = (run, { outcome, isReview, changed, tip, treeId }) => {
+    if (!SLICE_ENDS.includes(outcome) || run.isStopped) return null;
+    const { kind, round } = run.step;
+    run.stepSlices += 1;
+    if (isReview) return run.stepSlices < spend.MAX_REVIEW_SLICES ? { kind, round, isSlice: true, isLast: true } : null;
+    if (changed.length && !tip) return null; // what it wrote could not be committed, so nothing can go on from it
+    const isNews = Boolean(treeId) && !run.trees.has(treeId);
+    if (treeId) run.trees.add(treeId);
+    if (run.stepSlices === 1 || isNews) { run.isLastSlice = false; return { kind, round, isSlice: true }; }
+    if (!run.isLastSlice) { run.isLastSlice = true; return { kind, round, isSlice: true, isLast: true }; }
+    return 'stuck';
   };
   // Every review, also one that found nothing: else an older one's findings would stand beside its verdict.
   const noteIn = (file, id, facts) => {
@@ -750,7 +782,10 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
     const { model: by, capUsd } = kind === 'review' ? reviewerOf(model) : writerOf(model);
     const id = isFirst ? shown.id : crypto.randomBytes(4).toString('hex');
     const reserveUsd = reserveFor(by, capUsd);
-    spend.reserve(root, { id, task: shown.task, model: by, reserveUsd, agreedUsd: yes.capUsd, key: keyOfYes(), capUsd, ceilingUsd: MODELS[model].ceilingUsd, taskUsd: shown.spentUsd, kind, round, of: isFirst ? '' : shown.id }, env);
+    // what the task may cost: from what is left when it starts, then the same for every run on it
+    const ceiling = isFirst ? { ceilingOf: (leftUsd) => taskCeilingOf(model, leftUsd) } : { ceilingUsd: run.ceiling ?? MAX_SLICES * writerOf(model).capUsd };
+    const reserved = spend.reserve(root, { id, task: shown.task, model: by, reserveUsd, agreedUsd: yes.capUsd, key: keyOfYes(), capUsd, ...ceiling, taskUsd: Math.max(0, shown.spentUsd - run.waitsUsd), kind, round, of: isFirst ? '' : shown.id }, env);
+    if (isFirst) run.ceiling = reserved.ceiling;
     delete shown.waits;
     run.isFreed = false;
     run.stepAnswers = 0;
@@ -780,20 +815,28 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
     return true;
   };
   // What the next run is told, or why there is none: { prompt, tree } or { why }.
-  const nextPrompt = async (run, { kind, isTooLong = false }) => {
-    const told = (prompt) => (isTooLong ? afterTooLong(prompt) : prompt);
+  const nextPrompt = async (run, { kind, isTooLong = false, isSlice = false, isLast = false }) => {
+    const { capUsd: usd } = kind === 'review' ? reviewerOf(run.model) : writerOf(run.model);
+    const told = (prompt) => {
+      if (kind === 'review') return isSlice ? verdictNow(prompt) : isTooLong ? afterTooLong(prompt) : prompt;
+      const said = isTooLong ? afterTooLong(prompt) : isSlice ? afterSlice(prompt) : prompt;
+      return isLast ? lastSlice(said) : said;
+    };
     if (kind === 'build' && !run.tree?.tip) { // it begins anew, maybe hours later: the task as it is now
       const details = await readTask(run.shown.task);
       if (!mayStart(details) || modelOfTask(details).model !== run.model) return { why: 'changed' };
-      const prompt = told(promptOf(details));
+      const prompt = told(promptOf(details, usd));
       run.details = details;
       return prompt.length > MAX_PROMPT ? { why: 'too-large' } : { prompt, tree: null };
     }
     let diff = '';
     try { diff = runner.diffOf(run.tree); } catch { return { why: 'error' }; }
-    if (kind === 'build') return { prompt: resumePromptOf(run.details, diff.length > MAX_DIFF ? '' : diff, isTooLong), tree: run.tree };
+    if (kind === 'build') {
+      const prompt = resumePromptOf(run.details, diff.length > MAX_DIFF ? '' : diff, isTooLong ? 'too-long' : isSlice ? 'slice' : 'service', usd);
+      return { prompt: isLast ? lastSlice(prompt) : prompt, tree: run.tree };
+    }
     if (diff.length > MAX_DIFF) return { why: 'too-large' };
-    return { prompt: told(kind === 'review' ? reviewPromptOf(run.details, diff) : fixPromptOf(run.details, diff, run.shown.findings)), tree: run.tree };
+    return { prompt: told(kind === 'review' ? reviewPromptOf(run.details, diff, usd) : fixPromptOf(run.details, diff, run.shown.findings, usd)), tree: run.tree };
   };
   // The review or the fix that comes next, or a run again that the service cut off. Gives why it does not start, or ''.
   const startNext = async (run, next) => {
@@ -804,6 +847,7 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
     if (!file || run.isStopped || run.isCut || isClosed || !yes || yes.since !== run.keySince || debuggerOpen() || !isAgreed(spend.readCredit(root, env))) return 'stopped';
     try { return launch(run, next, prompt, file, tree) ? '' : 'error'; } catch (e) {
       const code = e instanceof spend.SpendError ? e.code : 'error';
+      if (code === 'chain' && next.isSlice) return 'ceiling'; // the task had all the slices it may have
       return code === 'key' ? 'stopped' : ['cap', 'ceiling', 'stopped'].includes(code) ? code : 'error';
     }
   };
@@ -882,7 +926,7 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
     }
   };
   // A step that follows a run that ended well does not wait for a pause that others are in, only for the connection.
-  const goOn = async (run, next) => {
+  const goOnce = async (run, next) => {
     if (next.isAgain) run.waits += 1;
     else {
       const standing = await standingOf(run, next);
@@ -892,6 +936,35 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
       if (await canReach()) return startNext(run, next);
     }
     return tryAgain(run, next);
+  };
+  // The next slice of work that shows something new, where what is left does not cover it: no failure and no cut. It waits with its work
+  // committed, sets nothing aside, keeps its place among the tasks at once, and goes on when the owner raises the limit or other runs give back
+  // what they set aside. A stop, the end of the yes and a restart end the wait; the work stays in its commit.
+  const waitForCredit = async (run, next) => {
+    const { shown } = run;
+    const by = next.kind === 'review' ? reviewerOf(run.model) : writerOf(run.model);
+    const needUsd = reserveFor(by.model, by.capUsd);
+    try { claims.stepTask(stateDir, shown.id, { model: run.step.model, kind: 'wait', step: i18n.translate(language, 'credit.steps').credit }); } catch { /* the row says what it said before */ }
+    try {
+      for (;;) {
+        run.parked = 'credit';
+        shown.waits = { kind: 'credit', needUsd, leftUsd: leftNow() };
+        await nap(run, lookMs);
+        if (isOver(run)) return 'stopped';
+        if (spend.readCredit(root, env).leftUsd < needUsd) continue;
+        run.parked = '';
+        delete shown.waits;
+        const why = await goOnce(run, next);
+        if (why !== 'cap') return why;
+      }
+    } finally {
+      run.parked = '';
+      if (shown.waits?.kind === 'credit') delete shown.waits;
+    }
+  };
+  const goOn = async (run, next) => {
+    const why = await goOnce(run, next);
+    return why === 'cap' && next.isSlice ? waitForCredit(run, next) : why;
   };
   const followRun = async (run) => {
     for (;;) {
@@ -903,9 +976,10 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
       const why = next ? await goOn(run, next) : '';
       if (run.isCut) return;
       if (next && !why) continue;
-      if (why && (next.isAgain || next.isTooLong) && run.isStopped) run.shown.outcome = run.ownStop || 'owner';
+      if (why && (next.isAgain || next.isTooLong || next.isSlice) && run.isStopped) run.shown.outcome = run.ownStop || 'owner';
       if (['ceiling', 'error'].includes(why)) run.isDropped = true; // to begin anew would only cost the same again
-      if (why && next.kind === 'review') run.shown.notReviewed = next.isAgain && why === 'stopped' ? 'run' : why;
+      if (why && next.kind === 'review') run.shown.notReviewed = (next.isAgain || next.isSlice) && why === 'stopped' ? 'run' : why;
+      else if (why && next.isSlice && run.hasPart) run.shown.notReviewed = why; // its work is committed, and why it went no further is said
       break;
     }
     endTask(run);
@@ -915,9 +989,9 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
   const startTask = async (task, choice) => {
     const details = await readTask(task);
     if (!mayStart(details) || isAsked(task)) return;
-    const prompt = promptOf(details);
-    if (prompt.length > MAX_PROMPT) { isTooLong.add(task); return; }
     const { model } = modelOfTask(details);
+    const prompt = promptOf(details, writerOf(model).capUsd);
+    if (prompt.length > MAX_PROMPT) { isTooLong.add(task); return; }
     const file = await lookForClaude();
     if (!file || !await canReach()) return;
     // the note of the keys may have been edited during the waits above
@@ -927,7 +1001,7 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
     const id = crypto.randomBytes(4).toString('hex');
     const title = String(details.title || '');
     if (!claims.takeTask(stateDir, { id, task, model, title, expectedMs: expectedTagOf(details.description).expectedMs })) return;
-    const run = { model, details, shown: { id, task, title, model, phase: 'working', at: new Date(now()).toISOString(), answers: 0, spentUsd: 0, basis: '' }, process: null, finished: null, tree: null, waits: 0 };
+    const run = { model, details, shown: { id, task, title, model, phase: 'working', at: new Date(now()).toISOString(), answers: 0, spentUsd: 0, basis: '' }, process: null, finished: null, tree: null, waits: 0, waitsUsd: 0, stepSlices: 0, isLastSlice: false, trees: new Set() };
     let isStarted = false;
     try { isStarted = launch(run, { kind: 'build', round: 0 }, prompt, file, null); } catch (e) { freeProbe(id); claims.dropTask(stateDir, id); throw e; }
     runs.set(id, run);
@@ -944,7 +1018,7 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
     const mine = fit.filter((task) => task.length <= spend.MAX_TASK_ID && !tried.includes(task) && !isTooLong.has(task) && !active().some((run) => run.shown.task === task));
     const tooDear = mine.filter((task) => reserveOf(modelOf(task)) > leftUsd + reservedUsd);
     const free = mine.filter((task) => !tooDear.includes(task));
-    return { wrongLabel: [], ...rest, fit: free, tooDear, least: free.length ? Math.min(...free.map((task) => reserveOf(modelOf(task)))) : null };
+    return { wrongLabel: [], ...rest, fit: free, tooDear, tooDearUsd: tooDear.length ? Math.min(...tooDear.map((task) => reserveOf(modelOf(task)))) : null, least: free.length ? Math.min(...free.map((task) => reserveOf(modelOf(task)))) : null };
   };
   const startReady = async () => {
     if (!isOpen()) return; // with no room for another run it is still worked out whose turn it is: the coordinator goes by it
