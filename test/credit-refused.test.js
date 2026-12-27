@@ -96,6 +96,7 @@ test('a run that a wrong payer beside it ended is recorded as that, not as the o
 test('a run beside a wrong payer that had a wrong payer itself counts as a failed run', async (t) => {
   const made = await newOn(t, { plan: 'heldpayer', tasks: ['TASK-1'], atOnce: 2, work: { parallel: true, agents: 3 } });
   made.now.FAKE_RELEASE = path.join(tmpDir(), 'release');
+  t.after(() => fs.writeFileSync(made.now.FAKE_RELEASE, ''));
   await waitFor(() => made.tools.calls('claude').length === 1, { what: 'the first run has its task', timeoutMs: 60000 });
   made.now.FAKE_PLAN = 'payer';
   made.list.push('TASK-2');
