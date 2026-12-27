@@ -22,6 +22,7 @@
 //       source, sources, ofTen, shares,           where work starts ('share' | 'credit'), what may be chosen, how many of every 10 on the credit, [1,3,5,7,9]
 //       lastStarts: { credit, plan },             the sides of the last 10 tasks started, as they really were (scheduler/credit-share.js)
 //       isTurn,                                   false: a task fits, and it is the subscription's turn
+//       isCreditNext,                             the next task is the credit's, whether one fits or not: always with credit first (lib/credit-first.js asks)
 //       service: { kind, until } | null,          the service failed and not the work ('network' | 'overloaded', lib/credit-wait.js): what was cut off waits
 //                                                 until then and tries again by itself, and nothing else starts before one try got an answer
 //       isPaused, minReserveUsd,                  the owner's pause; the least that must be left for a task to start
@@ -144,7 +145,7 @@ const { expectedTagOf } = require('./expected-time');
 const { CREDIT_WORKTREE_NAME: WORKTREE } = require('./credit-folder');
 const { hasLabel, LABEL } = require('./scheduler/rules');
 const { isHeld } = require('./scheduler/credit-fit');
-const { IS_PLAN_LIMIT_TRUSTED, SHARES, sourcesOffered, lastStarts, countOf, shareOut } = require('./scheduler/credit-share');
+const { IS_PLAN_LIMIT_TRUSTED, SHARES, sourcesOffered, lastStarts, countOf, isCreditNext, shareOut } = require('./scheduler/credit-share');
 const { debuggerOpen } = require('./no-debugger');
 const { findClaude, trustedPath, networkEnv, certificatesEnv } = require('./find-claude');
 
@@ -364,8 +365,10 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
     const shown = [...earlier, ...[...runs.values()].map((run) => run.shown)].reverse().slice(0, SHOWN_RUNS).map((run) => withReview({ ...run }, left, noted.get(run.id))); // a copy: a live run changes on
     const asked = lastRefusal(record);
     const refused = key.saved && Boolean(asked) && !(Date.parse(key.since) > Date.parse(asked.at));
+    const sides = lastStarts({ workers, runs: record });
     return {
-      ...sums, sources: sourcesOffered(isPlanLimitTrusted), shares: SHARES, lastStarts: countOf(lastStarts({ workers, runs: record })), isTurn: !found || found.due > 0 || !found.fit.length,
+      ...sums, sources: sourcesOffered(isPlanLimitTrusted), shares: SHARES, lastStarts: countOf(sides), isTurn: !found || found.due > 0 || !found.fit.length,
+      isCreditNext: sums.source === 'credit' || (sums.source === 'share' && isCreditNext(sides, sums.ofTen)),
       service: serviceNow(), limits: spend.LIMITS, minReserveUsd: found?.least ?? reserveOf('sonnet'), isReady: Boolean(yes) && sums.enabled && !sums.stopped, isPaused: isPaused(),
       lostAt: !yes && !isReadOnly && sums.enabled && !sums.stopped ? sums.yesAt || '' : '',
       results, maxResults: MAX_RESULTS, fitting: found && yes ? found.fit.length : null, unlabelled: found && yes ? found.unlabelled : 0,
