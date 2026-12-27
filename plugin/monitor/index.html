@@ -341,14 +341,16 @@
      The icons keep their colours from the rows. The items are atoms of one balanced text block, so a wrapped line never holds one item. */
   .ox > .ph:has(> .ilegend) { flex-wrap: wrap; height: auto; min-height: 28px; row-gap: 0; }
   .ox > .ph:has(> .ilegend) > h2 { min-height: 28px; }
-  .ilegend { order: 9; flex: 1 0 100%; display: block; margin: 0; padding: 1px 0 3px; border-top: 1px dashed var(--line); font-size: 12px; line-height: 21px; color: var(--muted); white-space: normal; text-wrap: balance; }
-  .ilegend > span { display: inline-flex; align-items: center; gap: 5px; margin-inline-end: 10px; white-space: nowrap; vertical-align: middle; }
+  /* one row of icons; a word and its tip show on hover (title) and on keyboard focus */
+  .ilegend { order: 9; flex: 1 0 100%; display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; margin: 0; padding: 1px 0 3px; border-top: 1px dashed var(--line); font-size: 12px; line-height: 21px; color: var(--muted); white-space: nowrap; }
+  .ilegend > span { position: relative; display: inline-flex; flex: none; align-items: center; justify-content: center; min-width: 13px; height: 21px; }
+  .ilegend .mn { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .ilegend > span:focus-visible::after { content: attr(aria-label); position: absolute; top: 100%; inset-inline-start: 0; z-index: 20; width: max-content; max-width: 260px; padding: 3px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--text); white-space: normal; }
   .ilegend .ox-st, .ilegend .hdot { width: 13px; height: 13px; } .ilegend .ox-st svg, .ilegend .hdot svg { width: 12px; height: 12px; }
   .ilegend .ox-st.is-bug svg { width: 15px; height: 15px; margin: -1px; } .ilegend .il-bug { color: var(--text); }
   .ilegend .lane.only { height: 18px; padding: 0 3px; } .ilegend .lane.only svg { width: 12px; height: 12px; }
   .ilegend .ox-dash { display: inline-grid; place-items: center; width: 13px; }
-  .ilegend .il-sep { display: inline-block; width: 1px; height: 12px; margin-inline-end: 10px; background: var(--line); vertical-align: middle; }
-  @media (max-width: 480px) { .ilegend .mn { display: none; } .ilegend > span { margin-inline-end: 8px; } }
+  .ilegend .il-sep { display: inline-block; flex: none; width: 1px; height: 12px; background: var(--line); }
   .lane { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px; border-radius: 6px; font-size: 12px; font-weight: 600; background: var(--sunk); color: var(--muted); white-space: nowrap; flex: none; }
   .lane svg { width: 13px; height: 13px; stroke-width: 2; }
   .lane.full { background: var(--blue-bg); color: var(--blue); }
@@ -4753,9 +4755,10 @@ const paintIconLegend = () => {
   const html = iconLegendItems().map(([key, icon]) => {
     if (key === '|') return '<i class="il-sep" aria-hidden="true"></i>';
     const tip = tips[key] || (LANE_ICON[key] ? tx('lane.tip')[key] : '');
-    // the drawn icon keeps no name of its own: the item says it once, its word, and a plain sentence in its title where one helps
+    const name = tip ? `${words[key]} · ${tip}` : words[key];
+    // the drawn icon keeps no name of its own: the item says it once, its word and a plain sentence where one helps
     const drawn = icon.replace(/ (title|aria-label)="[^"]*"/g, '').replace(/ role="img"/, ' aria-hidden="true"');
-    return `<span role="listitem" data-legend="${key}"${tip ? ` title="${esc(tip)}"` : ''}>${drawn}<span class="mn">${esc(words[key])}</span></span>`;
+    return `<span role="listitem" tabindex="0" data-legend="${key}" title="${esc(name)}" aria-label="${esc(name)}">${drawn}<span class="mn">${esc(words[key])}</span></span>`;
   }).join('');
   if (html === iconLegendHtml) return;
   iconLegendHtml = html;

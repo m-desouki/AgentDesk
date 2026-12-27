@@ -499,9 +499,9 @@ test('0.2.41: a row done with its step says what it waits for; the pause icon is
 
 test('a waiting row writes what happened: handed back, a recorded wait for a review, stopped or nobody, never a review nobody recorded', () => {
   const cases = [
-    [{ step: 1, handedAt: 'x' }, 'send', 'Handed back 4m ago', 'سلّم نتيجته منذ 4 د'],
-    [{ step: 2, handedAt: 'x' }, 'send', 'Handed back 4m ago', 'سلّم نتيجته منذ 4 د'],
-    [{ step: 2, handedAt: 'x', local: true }, 'send', 'Handed back 4m ago', 'سلّم نتيجته منذ 4 د'],
+    [{ step: 1, handedAt: 'x' }, 'send', 'Handed back 4m ago', 'سلم نتيجته منذ 4 د'],
+    [{ step: 2, handedAt: 'x' }, 'send', 'Handed back 4m ago', 'سلم نتيجته منذ 4 د'],
+    [{ step: 2, handedAt: 'x', local: true }, 'send', 'Handed back 4m ago', 'سلم نتيجته منذ 4 د'],
     [{ step: 1, recordedWait: { on: 'review' } }, 'review', 'Waits for the review', 'تنتظر المراجعة'],
     [{ step: 2, recordedWait: { on: 'review' }, local: true }, 'review', 'Waits for the review', 'تنتظر المراجعة'],
     [{ step: 1, stopped: true }, 'wait', 'Stopped', 'أوقفت'],

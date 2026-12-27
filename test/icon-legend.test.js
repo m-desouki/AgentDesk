@@ -1,5 +1,6 @@
 // The key of the row icons of the operations list (TASK-505): each sign a row can show and each icon of its "who" place has an entry with a
-// short word in every language, drawn by the code that draws the rows, on its own line under the counts and never one item alone on a line.
+// short word in every language, drawn by the code that draws the rows, as one row of icons under the counts; the word and its tip show on
+// hover and on keyboard focus (TASK-271).
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -39,31 +40,38 @@ test('the key has a short word and a title for each entry, in both languages', (
 
 for (const language of ['ar', 'en']) {
   test(`the key stands under the counts of the operations list, one item per entry, and no wrapped line holds one item (${language})`, { skip: SKIP, timeout: 120000 }, async (t) => {
-    const checksWidths = process.platform === 'darwin'; // the fonts of macOS
-    if (!checksWidths) t.diagnostic('text widths depend on macOS fonts');
     const opened = await openPage(t, { language });
     await opened.load();
     const { run, size } = opened;
     await run('renderNow(lastState)');
     const words = i18n.translate(language, 'ilegend.word');
-    const items = await run("[...document.querySelectorAll('#now-sec > .ph > #icon-legend > [data-legend]')].map((el) => ({ key: el.dataset.legend, word: el.querySelector('.mn').textContent, title: el.title, named: el.querySelectorAll('[title], [aria-label]').length, drawn: !!el.querySelector('svg, .dot, .ox-dash') }))");
+    const items = await run("[...document.querySelectorAll('#now-sec > .ph > #icon-legend > [data-legend]')].map((el) => ({ key: el.dataset.legend, word: el.querySelector('.mn').textContent, title: el.title, label: el.getAttribute('aria-label'), wordWidth: el.querySelector('.mn').getBoundingClientRect().width, named: el.querySelectorAll('[title], [aria-label]').length, drawn: !!el.querySelector('svg, .dot, .ox-dash') }))");
     assert.deepEqual(items.map((item) => item.key), ['run', 'bug', ...SIGNS.slice(1), 'full', 'fast', 'deploy', 'host', 'none']);
     for (const item of items) {
       assert.equal(item.word, words[item.key]);
       assert.equal(item.named, 0, `${item.key}: the icon says nothing of its own`);
       assert.ok(item.drawn, `${item.key}: drawn`);
-      assert.ok(item.title && item.title !== item.word, `${item.key}: a title of its own`);
+      assert.ok(item.title.startsWith(item.word), `${item.key}: the title says the word`);
+      assert.equal(item.label, item.title, `${item.key}: the same words as its accessible name`);
+      assert.equal(item.wordWidth, 1, `${item.key}: an icon only, the word is not on the screen`);
     }
-    assert.equal(items.find((item) => item.key === 'full').title, i18n.translate(language, 'lane.tip').full);
+    assert.equal(items.find((item) => item.key === 'full').title, `${words.full} · ${i18n.translate(language, 'lane.tip').full}`);
+    // by the keyboard itself: Tab from the item before
+    await run("document.querySelector('#icon-legend [data-legend=\"stop\"]').focus()");
+    await opened.key('Tab', 9);
+    const focused = await run("[document.activeElement.dataset.legend, getComputedStyle(document.activeElement, '::after').content]");
+    assert.deepEqual(focused, ['send', `"${words.send} · ${i18n.translate(language, 'ilegend.tip').send}"`], 'keyboard focus shows the word and the tip');
     assert.equal(await run("document.querySelectorAll('#icon-legend [data-legend=\"host\"] .hdot').length"), await run("pickWhereOs(lastState?.machine?.platform) === 'linux' ? 1 : 2"), 'a background job of this machine and of the server');
     // where this machine is Linux, as the server is, the two draw the same icon: it stands once
     assert.equal(await run("(() => { const was = lastState.machine; lastState.machine = { ...was, platform: 'linux' }; renderNow(lastState); const n = document.querySelectorAll('#icon-legend [data-legend=\"host\"] .hdot').length; lastState.machine = was; renderNow(lastState); return n; })()"), 1);
     const below = await run("(() => { const h = document.querySelector('#now-sec > .ph > h2').getBoundingClientRect(), k = document.getElementById('icon-legend').getBoundingClientRect(); return k.top >= h.bottom - 1; })()");
     assert.ok(below, 'on its own line under the title and the counts');
-    for (const width of [1280, 1600, 900]) {
+    for (const width of [1280, 1600, 900, 560, 481]) {
       await size(width, 900);
       const lines = await run("Object.values([...document.querySelectorAll('#icon-legend > [data-legend]')].reduce((at, el) => { const top = Math.round(el.getBoundingClientRect().top); at[top] = (at[top] || 0) + 1; return at; }, {}))");
-      if (checksWidths) assert.ok(lines.every((n) => n >= 2), `${width}px: ${lines.join(' + ')}`);
+      assert.equal(lines.length, 1, `${width}px: one row, got ${lines.join(' + ')}`);
+      const spill = await run("(() => { const k = document.getElementById('icon-legend').getBoundingClientRect(); return [...document.querySelectorAll('#icon-legend > [data-legend]')].filter((el) => { const r = el.getBoundingClientRect(); return r.left < k.left - 1 || r.right > k.right + 1; }).length; })()");
+      assert.equal(spill, 0, `${width}px: every icon is in sight`);
     }
   });
 }

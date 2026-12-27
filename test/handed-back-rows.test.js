@@ -13,7 +13,8 @@ const freePort = () => new Promise((resolve) => { const s = net.createServer(); 
 const taskFile = (n) => `---\nid: TASK-${n}\ntitle: Work ${n}\nstatus: In Progress\ncreated_date: '2026-11-19T10:00:00Z'\nlabels: []\n---\n\n## Description\n\nwork\n`;
 const run = (task, role, extra = {}) => ({ id: `${role}-${task}`, role, status: 'done', task: `TASK-${task}`, model: 'sonnet', startedAt: iso(30), updatedAt: iso(4), ...extra });
 const reviewed = (task, extra) => [run(task, 'executor', { startedAt: iso(60), updatedAt: iso(40) }), run(task, 'reviewer', extra)];
-const wait = (on, extra = {}) => ({ on, target: null, why: 'recorded by the test', at: iso(2), until: null, status: 'In Progress', ...extra });
+// recorded after the run and the gate below ended, unless a case says another time
+const wait = (on, extra = {}) => ({ on, target: null, why: 'recorded by the test', at: iso(0.5), until: null, status: 'In Progress', ...extra });
 const LATER = iso(-24 * 60);
 
 const CASES = {
@@ -31,6 +32,10 @@ const CASES = {
   12: { agents: [run(12, 'executor')], wait: wait('other') },
   13: { agents: [run(13, 'executor')], wait: wait('task', { target: 'TASK-1' }) },
   14: { agents: [run(14, 'executor')], check: { result: 'passed', startedAt: iso(3), finishedAt: iso(1) }, wait: wait('checks') },
+  15: { agents: reviewed(15, { verdict: 'pass' }), wait: wait('review') }, // the row is past the review
+  16: { agents: [run(16, 'executor')], wait: wait('checks', { at: iso(10) }) }, // recorded before the build ended
+  17: { agents: reviewed(17, { verdict: 'pass' }), wait: wait('other'), check: { result: 'running', startedAt: iso(0), batch: ['TASK-17', 'TASK-18'], task: 'TASK-17' } },
+  18: { agents: reviewed(18, { verdict: 'pass' }), wait: wait('checks') }, // in the batch gate filed under TASK-17
 };
 
 test('a waiting row says a hand-back or a recorded wait for a review, and never one the records do not hold', async (t) => {
@@ -41,7 +46,7 @@ test('a waiting row says a hand-back or a recorded wait for a review, and never 
   const write = (name, value) => fs.writeFileSync(path.join(project.stateDir, name), JSON.stringify(value));
   write('agents.json', Object.fromEntries(numbers.flatMap((n) => CASES[n].agents).map((a) => [a.id, a])));
   write('task-waits.json', Object.fromEntries(numbers.filter((n) => CASES[n].wait).map((n) => [`TASK-${n}`, CASES[n].wait])));
-  write('checks.json', Object.fromEntries(numbers.filter((n) => CASES[n].check).map((n) => [`TASK-${n}`, { task: `TASK-${n}`, ...CASES[n].check }])));
+  write('checks.json', Object.fromEntries(numbers.filter((n) => CASES[n].check).map((n) => [`TASK-${n}`, { task: `TASK-${n}`, ...CASES[n].check, ...(CASES[n].check.result === 'running' ? { startedAt: new Date().toISOString() } : {}) }])));
   const server = startScript(project, 'server.js', []);
   t.after(async () => { server.child.kill('SIGTERM'); await server.exited; });
   const base = `http://127.0.0.1:${port}`;
@@ -63,4 +68,9 @@ test('a waiting row says a hand-back or a recorded wait for a review, and never 
   assert.deepEqual(told(14), [3, 'wait', 'checks'], 'a recorded wait past the gate too');
   assert.deepEqual(rows.get('TASK-11').recordedWait, { on: 'time', target: null, why: 'recorded by the test', until: LATER });
   assert.equal(rows.get('TASK-13').recordedWait.target, 'TASK-1');
+  assert.deepEqual(told(15), [2, 'wait', ''], 'a wait for a review ends where the row is past it');
+  assert.deepEqual(told(16), [1, 'wait', 'handed'], 'a wait recorded before the latest step is left out');
+  assert.equal(rows.get('TASK-17').state, 'run');
+  assert.equal(rows.get('TASK-17').recordedWait, undefined, 'its own gate runs');
+  assert.deepEqual(told(18), [2, 'wait', ''], 'the gate of the batch includes it');
 });

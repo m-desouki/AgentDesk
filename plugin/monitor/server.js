@@ -1271,7 +1271,13 @@ const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees 
     const also = state === 'done' ? [] : ags.filter((a) => fresh(a) && a !== agent && !(agent && a.id === agent.id)).sort((a, b) => String(a.startedAt).localeCompare(String(b.startedAt))).map((a) => agentView(a, id));
     // What a waiting row says: the recorded wait (lib/task-waits.js) when there is one, so it waits for a review only when that is
     // recorded. A run that ended with no passing verdict is a hand-back: nothing on record says what comes after it.
-    const recordedWait = state === 'wait' && !queued && !staleGate ? taskWaits[t.id] : undefined;
+    // A recorded wait is left out once it may have stopped being true: it was set before the row's latest step, it is for a review
+    // the row is past, or a gate runs that includes the task (checks.json files a batch under one of its tasks only).
+    const onRecord = taskWaits[t.id];
+    const stepAt = Date.parse(since || merge?.date || 0) || 0;
+    const inRunningGate = Object.values(checks).some((c) => gateRunning(c) && (c.task === id || (Array.isArray(c.batch) && c.batch.includes(id))));
+    const isOutdated = !onRecord || Date.parse(onRecord.at) < stepAt || (onRecord.on === 'review' && step > 1) || inRunningGate;
+    const recordedWait = state === 'wait' && !queued && !staleGate && !isOutdated ? onRecord : undefined;
     const handedAt = state === 'wait' && !recordedWait && step >= 1 && fromRun?.status === 'done' && fromRun.verdict !== 'pass' ? since : '';
     rows.push({
       id, title: String(t.title || ''), status: t.status || '', step, state, lane, gate, local,
