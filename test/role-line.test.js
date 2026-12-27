@@ -46,7 +46,7 @@ const routed = (root, eventName, command, more = {}) => {
   }
 };
 
-test('handed out and did itself are counted; a refused edit is marked', () => {
+test('handed out and own file edits are counted; a refused edit is marked', () => {
   const { root, config } = started();
   assert.equal(roleLineOf(config), null);
   launch(root);

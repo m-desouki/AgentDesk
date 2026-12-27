@@ -1,4 +1,4 @@
-// The coordinator's role line (Work tab): how many agents the coordinator session handed work to, and what it did itself, since the
+// The coordinator's role line (Work tab): how many agents the coordinator session handed work to, and which files it edited itself, since the
 // monitor's start. The hooks write <state>/role-line.json under its lock, the server reads it. Only the coordinator session counts
 // (lib/coordinator-role.js isCoordinatorSession); agents never do. "roleLine": false in .claude/monitor.json turns it off.
 //   { epoch, current: <session id>, sessions: { <id>: { at, handed, own, list: [{ at, tool, file, refused }] } } }
