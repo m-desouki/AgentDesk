@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
-const { remainingTasks, taskRefs } = require('../plugin/monitor/lib/remaining');
+const { remainingTasks, lastRunsOf, taskRefs } = require('../plugin/monitor/lib/remaining');
 const { askedByDecision, ownerWaiting } = require('../plugin/monitor/lib/owner-wait');
 const { buildSnapshot } = require('../plugin/monitor/lib/scheduler/inputs');
 const i18n = require('../plugin/monitor/i18n');
@@ -266,7 +266,7 @@ test('the page draws the groups, the count of listed tasks and the amber chip; t
   assert.equal(els['rem-wait'].hidden, false);
   assert.equal(els['rem-wait'].innerHTML, 'بطاقة بانتظارك');
   const list = els['rem-list'].innerHTML;
-  assert.match(list, /^<div class="rem-g"[^>]*><svg data-icon="user"><\/svg><span>مهام تنتظر ردك<\/span><span class="num">1<\/span><\/div><div class="row rem-r k-owner"[^>]*data-item="TASK-1"[\s\S]*?<span class="rem-why"[^>]*>بطاقة: قرار<\/span>/);
+  assert.match(list, /^<div class="rem-g"[^>]*><svg data-icon="user"><\/svg><span>مهام تنتظر ردك<\/span><span class="num">1<\/span><\/div><div class="row rem-r k-owner"[^>]*data-item="TASK-1"[\s\S]*?<span class="rem-why"[^>]*>تنتظر قرارك<\/span>/);
   assert.doesNotMatch(list, /rem-by|وكيل/, 'no constant «agent» pill, and no agent rows (Live operations shows them)');
   assert.equal(els['rem-toggle'].getAttribute('aria-expanded'), 'true');
   els['rem-toggle'].getAttribute('onclick')();
@@ -406,7 +406,7 @@ test('a task waiting on the owner says it also waits on tasks; several open depe
   const result = remainingTasks({ ...base, tasks, decisions: [{ id: 'decision-1', title: 'TASK-4: which way?' }] });
   const waits = (n) => { const r = reasonOf(result, `TASK-${n}`); return [r.group, r.waitingOn, r.waitingMore]; };
   assert.deepEqual([4, 5, 6].map(waits), [['owner', 'TASK-1', 1], ['owner', 'TASK-1', undefined], ['notStarted', 'TASK-1', 3]]);
-  for (const [language, texts] of [['en', ['1 card: a decision · Waiting on TASK-1 and 1 more', '1 card: your approval · Waiting on TASK-1', 'Waiting on TASK-1 and 3 more']], ['ar', ['بطاقة: قرار · تنتظر TASK-1 وواحدة أخرى', 'بطاقة: اعتماد · تنتظر TASK-1', 'تنتظر TASK-1 و3 غيرها']]]) {
+  for (const [language, texts] of [['en', ['Waiting for your decision · Waiting on TASK-1 and 1 more', '1 card: your approval · Waiting on TASK-1', 'Waiting on TASK-1 and 3 more']], ['ar', ['تنتظر قرارك · تنتظر TASK-1 وواحدة أخرى', 'بطاقة: اعتماد · تنتظر TASK-1', 'تنتظر TASK-1 و3 غيرها']]]) {
     const { els, render } = pageWith(null, language);
     render(result);
     const list = els['rem-list'].innerHTML;
@@ -486,4 +486,91 @@ test('a failed check is said beside the wait or the missing mockup, in both lang
     render(remaining);
     for (const text of both) assert.ok(els['rem-list'].innerHTML.includes(`>${text}</span>`), `${text}\n${els['rem-list'].innerHTML}`);
   }
+});
+
+// What the second line of each row says, per task id: [status word, reason].
+const linesOf = (remaining, language) => {
+  const { els, render } = pageWith(null, language);
+  render(remaining);
+  return new Map(els['rem-list'].innerHTML.split('<div class="row rem-r').slice(1).map((row) => [
+    row.match(/data-item="([^"]+)"/)[1],
+    [(row.match(/<div class="rem-2"><span>([^<]*)<\/span>/) || [])[1] || '', (row.match(/<span class="rem-why"[^>]*>([^<]*)<\/span>/) || [])[1] || ''],
+  ]));
+};
+const both = (remaining, id) => [linesOf(remaining, 'ar').get(id), linesOf(remaining, 'en').get(id)];
+
+test('one decision card and nothing else reads as waiting for your decision; other cards are still counted', () => {
+  const tasks = [task(1), task(2), task(3), task(4, { dependencies: ['TASK-5'] }), task(5)];
+  const decisions = ['TASK-1 colour', 'TASK-2 colour', 'TASK-2 size', 'TASK-3 colour', 'TASK-4 colour'].map((title, i) => ({ id: `decision-${i}`, title, open: true }));
+  const result = remainingTasks({ ...base, tasks, decisions, userActions: [{ id: 'ua-1', title: 'TASK-3 export', status: 'open' }] });
+  assert.deepEqual(both(result, 'TASK-1'), [['لم تبدأ', 'تنتظر قرارك'], ['Not started', 'Waiting for your decision']]);
+  assert.equal(linesOf(result, 'en').get('TASK-2')[1], '2 cards: 2 decisions');
+  assert.equal(linesOf(result, 'en').get('TASK-3')[1], '2 cards: a decision and a step');
+  assert.equal(linesOf(result, 'ar').get('TASK-4')[1], 'تنتظر قرارك · تنتظر TASK-5');
+});
+
+test('«you put it off» only after the owner\'s click; a task merely labelled later keeps its words', () => {
+  const labelled = { labels: ['needs-decision'], asked: 'open' };
+  const tasks = [task(1, { deferred: true }), task(2, { labels: ['later'] }), task(3, labelled), task(4, labelled)];
+  const decisions = [{ id: 'decision-3', title: 'TASK-3 plan', open: true, deferred: true }, { id: 'decision-4', title: 'TASK-4 plan', open: false }];
+  const result = remainingTasks({ ...base, tasks, decisions });
+  assert.deepEqual(both(result, 'TASK-1'), [['مؤجلة', 'أجلتها أنت'], ['Deferred', 'You put it off']]);
+  assert.deepEqual(both(result, 'TASK-2'), [['مؤجلة', 'لا تبدأ إلا بقرارك'], ['Deferred', 'Starts only on your decision']]);
+  // put off through its decision card: the task keeps its status word
+  assert.deepEqual(both(result, 'TASK-3'), [['لم تبدأ', 'أجلتها أنت'], ['Not started', 'You put it off']]);
+  assert.deepEqual(both(result, 'TASK-4'), [['لم تبدأ', 'لا تبدأ إلا بقرارك'], ['Not started', 'Starts only on your decision']]);
+});
+
+test('a stalled task with nothing recorded says the reason is not recorded', () => {
+  const result = remainingTasks({ ...base, tasks: [task(1, { status: 'In Progress' }), task(2, { status: 'Blocked' })] });
+  assert.deepEqual(both(result, 'TASK-1'), [['قيد التنفيذ', 'السبب غير مسجل'], ['In progress', 'Reason not recorded']]);
+  assert.equal(linesOf(result, 'ar').get('TASK-2')[1], 'السبب غير مسجل');
+});
+
+test('a task that was begun and has nobody on it is stalled as «begun»: a run, a branch, a checked criterion or a finished part', () => {
+  const tasks = [task(1), task(2, { ownBranch: true }), task(3, { acDone: 1 }), task(4), task('4.1', { status: 'Done' }), task(5), task(6, { acDone: 0, ownBranch: false }), task(7), task('7.1')];
+  const result = remainingTasks({ ...base, tasks, lastRunByTask: new Map([['TASK-1', 'done']]), putAway: [task('5.1', { status: 'Done' }), task('6.1')] });
+  for (const id of ['TASK-1', 'TASK-2', 'TASK-3', 'TASK-4', 'TASK-5']) {
+    assert.equal(reasonOf(result, id).group, 'stalled', id);
+    assert.deepEqual(both(result, id), [['بدأت', 'لا يعمل عليها أحد'], ['Begun', 'Nobody on it']]);
+  }
+  for (const id of ['TASK-6', 'TASK-7']) {
+    assert.equal(reasonOf(result, id).group, 'notStarted', id);
+    assert.deepEqual(both(result, id), [['لم تبدأ', 'لا شروط سابقة'], ['Not started', 'No prerequisites']]);
+  }
+});
+
+test('a begun task keeps what holds it; one somebody works on, or one put off, does not move', () => {
+  const tasks = [task(1, { acDone: 1, dependencies: ['TASK-9'] }), task(2), task(3, { acDone: 1, checkFailed: true }), task(4, { acDone: 1 }), task(5, { acDone: 1, labels: ['later'] }), task(9)];
+  const result = remainingTasks({ ...base, tasks, lastRunByTask: new Map([['TASK-2', 'failed']]), liveTaskIds: new Set(['TASK-4']) });
+  assert.deepEqual(both(result, 'TASK-1')[0], ['بدأت', 'تنتظر TASK-9']);
+  assert.deepEqual(both(result, 'TASK-2')[1], ['Begun', 'The last agent on it failed']);
+  assert.deepEqual(both(result, 'TASK-3')[1], ['Begun', 'Its check failed']);
+  assert.deepEqual([1, 2, 3, 4, 5].map((n) => reasonOf(result, `TASK-${n}`).group), ['stalled', 'stalled', 'stalled', 'notStarted', 'deferred']);
+});
+
+test('a begun task with no prerequisites is still offered as ready to start while there is no «Ready now» list', () => {
+  const { ctx } = pageWith(null);
+  const code = between('const schedStartable =', '// The line: what can start');
+  const remaining = remainingTasks({ ...base, tasks: [task(1, { acDone: 1 }), task(2), task(3, { status: 'In Progress' })] });
+  const ids = vm.runInNewContext(`const schedStartable =${code}; [...schedStartable(null, remaining)]`, Object.assign(ctx, { remaining }));
+  assert.deepEqual([...ids].sort(), ['TASK-1', 'TASK-2']);
+});
+
+test('a stalled task says the failure that is on record; «not recorded» only when there is none', () => {
+  const tasks = [1, 2, 3, 4, 5].map((n) => task(n, { status: 'In Progress', ...(n === 3 ? { checkFailed: true } : {}) })).concat(task(6, { status: 'Blocked' }));
+  const result = remainingTasks({ ...base, tasks, lastRunByTask: new Map([['TASK-1', 'failed'], ['TASK-2', 'stopped'], ['TASK-4', 'done'], ['TASK-6', 'failed']]) });
+  assert.deepEqual([1, 2, 3, 4, 5, 6].map((n) => linesOf(result, 'en').get(`TASK-${n}`)[1]),
+    ['The last agent on it failed', 'The last agent on it was stopped', 'Its check failed', 'Reason not recorded', 'Reason not recorded', 'The last agent on it failed']);
+  assert.equal(linesOf(result, 'ar').get('TASK-1')[1], 'أخفق آخر مساعد عمل عليها');
+  assert.equal(linesOf(result, 'ar').get('TASK-2')[1], 'أوقف آخر مساعد عمل عليها');
+});
+
+test('a run on the Console credit that never began is no run on the task', () => {
+  const run = (taskId, extra) => ({ id: `credit-${taskId}`, role: 'executor', task: taskId, status: 'failed', startedAt: '2026-11-29T10:00:00Z', credit: true, ...extra });
+  const lastRunByTask = lastRunsOf([run('TASK-1', { notStarted: 'no-key' }), run('TASK-2'), { id: 'job-x', task: 'TASK-3', status: 'done' }, { id: 'exec-h', task: 'TASK-3', sideOf: 'TASK-3', status: 'done' }]);
+  assert.deepEqual([...lastRunByTask], [['TASK-2', 'failed']]);
+  const result = remainingTasks({ ...base, tasks: [task(1), task(2)], lastRunByTask });
+  assert.deepEqual(both(result, 'TASK-1')[1], ['Not started', 'No prerequisites']);
+  assert.equal(reasonOf(result, 'TASK-2').group, 'stalled');
 });

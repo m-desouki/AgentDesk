@@ -34,7 +34,7 @@ const { isCreditChange } = require('./lib/credit-changes');
 const { shownPath } = require('./lib/cli-command');
 const { named } = require('./lib/plain-name');
 const { isExpectedMs } = require('./lib/expected-time');
-const { drawnTaskIds, remainingTasks } = require('./lib/remaining');
+const { drawnTaskIds, remainingTasks, lastRunsOf } = require('./lib/remaining');
 const { awaitingReview } = require('./lib/scheduler/credit-fit');
 const { creditRows } = require('./lib/credit-rows');
 const { isClosedStatus, decisionStatus, decisionFacts, decisionFile, decisionFiles, appliedClicks, isApplied, rememberApplied, rememberReopened, answeredStatus, answerArgs, isRefusedStatus, plainAnswerArgs } = require('./lib/decisions');
@@ -52,7 +52,7 @@ const gateResult = require('./lib/gate-result');
 const { liveGateHoldersAsync } = require('./lib/gate-lock');
 const { parsePs, classify } = require('./lib/janitor-rules');
 const { allProcessesAsync } = require('./lib/platform');
-const { archiveAgents, archivedCount, recentlyArchived } = require('./lib/archive-agents');
+const { archiveAgents, archivedCount, archivedRows, recentlyArchived } = require('./lib/archive-agents');
 const { closeEndedAgents, endReasonOf } = require('./lib/ended-agents');
 const { sweepJobs, resultGoesTo } = require('./lib/background-jobs');
 const { createJanitorRuns } = require('./lib/janitor-runs');
@@ -1734,11 +1734,8 @@ const collectState = async () => {
   const { unclosed, ...pipeline } = await buildPipeline({ tasks, agents, checks, merges, deploy, worktrees, mergedOpen });
   // «Remaining» on the Work tab (lib/remaining.js): every open task with why it waits and on whom.
   const saidByTask = new Map([...agentsByTask].map(([id, taskAgents]) => [id, saidWaitOf(taskAgents)]));
-  // how the last run of any kind on a task ended (deploys and background jobs aside); '' while one works
-  const lastRunByTask = new Map([...agentsByTask].map(([id, taskAgents]) => {
-    const runs = taskAgents.filter((a) => !isDeployAgent(a) && !isJob(a) && !a.sideOf).sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)));
-    return [id, runs.length ? runs[0].status : ''];
-  }));
+  // how the last run of any kind on a task ended. The archived rows too: a run of last week still means the task was begun.
+  const lastRunByTask = lastRunsOf([...Object.values(agents), ...Object.values(withStoredIds(archivedRows(), storedId))]);
   // a failed gate that no build or review came after: a task never moved from To Do has no row to show it on
   const gateOf = (id) => {
     const check = checks[id], last = stageRuns(agentsByTask.get(id) || [])[0];
@@ -1746,10 +1743,11 @@ const collectState = async () => {
   };
   // as on a pipeline row: no wait on a backlog dependency past the gate, or after a run that was stopped
   const ownWorkDone = (id) => !!gateOf(id) || (stageRuns(agentsByTask.get(id) || [])[0] || {}).status === 'stopped';
+  const branchOfTask = (t) => { const id = String(t.id).toUpperCase(); return taskBranchOf({ id, names: taskBranchNames(id), task: t, tips: refsCache.tips, agents: agentsByTask.get(id) || [], worktrees, mainBranch: MAIN_BRANCH }); };
   const creditResults = awaitingReview(credit.beside().left, workers);
   pipeline.rows = creditRows({ rows: pipeline.rows, results: credit.results((id) => tasks.get(id)?.status === 'Done'), tasks, waiting: creditResults }).sort(byUrgency);
   const isFreeAgain = (row) => Boolean(row.credit) && row.state === 'done'; // its result was dropped: the task is on «Remaining» too
-  const remaining = remainingTasks({ creditResults, ownerCount: waitingOnOwner.count, shownTaskIds: drawnTaskIds(workers, pipeline.rows), saidByTask, lastRunByTask, tasks: [...tasks.values()].map((t) => ({ ...t, deferred: deferredTaskIds.has(t.id), asked: askedOf(t), mergedUnclosed: unclosed.has(String(t.id).toUpperCase()), checkFailed: gateOf(String(t.id).toUpperCase()) === 'failed', ownWorkDone: ownWorkDone(String(t.id).toUpperCase()) })), decisions, userActions: userActionList, liveTaskIds, pipelineRows: pipeline.rows.filter((row) => !isFreeAgain(row)), requestsByTarget: newestRequest, staleAfterMs });
+  const remaining = remainingTasks({ putAway: archivedTasks, creditResults, ownerCount: waitingOnOwner.count, shownTaskIds: drawnTaskIds(workers, pipeline.rows), saidByTask, lastRunByTask, tasks: [...tasks.values()].map((t) => ({ ...t, deferred: deferredTaskIds.has(t.id), asked: askedOf(t), mergedUnclosed: unclosed.has(String(t.id).toUpperCase()), checkFailed: gateOf(String(t.id).toUpperCase()) === 'failed', ownWorkDone: ownWorkDone(String(t.id).toUpperCase()), ownBranch: refsCache.tips.has(branchOfTask(t)) })), decisions, userActions: userActionList, liveTaskIds, pipelineRows: pipeline.rows.filter((row) => !isFreeAgain(row)), requestsByTarget: newestRequest, staleAfterMs });
 
   // A click names its card by id; an answered card leaves the lists at once, so its title goes with the click.
   const answeredActions = new Map(readUserActions().map((a) => [a.id, a]));
@@ -1772,7 +1770,7 @@ const collectState = async () => {
     // deployState: 'pending' (merged, not live yet) | 'deployed' | '' (not merged, or no code merge to track).
     // branch: the task's own branch (lib/task-refs.js), '' when none is known; checkout: the checkout its file was read from
     // (before 0.2.1 `branch` was that checkout, so a merged task showed "main")
-    tasks: [...tasks.values()].map((t) => ({ ...t, ownerSettled: settledByOwner(newestRequest.get(t.id), { staleAfterMs }), branch: taskBranchOf({ id: String(t.id).toUpperCase(), names: taskBranchNames(String(t.id).toUpperCase()), task: t, tips: refsCache.tips, agents: agentsByTask.get(String(t.id).toUpperCase()) || [], worktrees, mainBranch: MAIN_BRANCH }), checkout: t.branch, deferred: deferredTaskIds.has(t.id), check: checks[t.id] || null, merged: t.status === 'Done' ? isMerged(t.id, merges) : false, deployState: deploy.states[t.id] || '', ...(mergedOpen.has(t.id) ? { mergedOnMain: mergedOpen.get(t.id) } : {}), ...(statusNotes.has(t.id) ? { statusNote: statusNotes.get(t.id) } : {}),...(askedOf(t) ? { asked: askedOf(t) } : {}), ...(unclosed.has(t.id) ? { mergedUnclosed: true } : {}), ...(undelivered.has(keyOf(t.id)) ? { resultUndelivered: undelivered.get(keyOf(t.id)) } : {}) })),
+    tasks: [...tasks.values()].map((t) => ({ ...t, ownerSettled: settledByOwner(newestRequest.get(t.id), { staleAfterMs }), branch: branchOfTask(t), checkout: t.branch, deferred: deferredTaskIds.has(t.id), check: checks[t.id] || null, merged: t.status === 'Done' ? isMerged(t.id, merges) : false, deployState: deploy.states[t.id] || '', ...(mergedOpen.has(t.id) ? { mergedOnMain: mergedOpen.get(t.id) } : {}), ...(statusNotes.has(t.id) ? { statusNote: statusNotes.get(t.id) } : {}),...(askedOf(t) ? { asked: askedOf(t) } : {}), ...(unclosed.has(t.id) ? { mergedUnclosed: true } : {}), ...(undelivered.has(keyOf(t.id)) ? { resultUndelivered: undelivered.get(keyOf(t.id)) } : {}) })),
     archivedTasks,
     taskWaits: waitsByStoredId, // TASK-n -> { on, target, why, at, until }
     deploy,
