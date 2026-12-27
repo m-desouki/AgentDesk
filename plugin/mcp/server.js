@@ -108,7 +108,7 @@ const checkArguments = (tool, input) => {
 };
 const explanationProperties = {
   summary: text('What this is about, for the owner, in the project language'),
-  options: { type: 'array', description: 'The choices', items: { type: 'object', properties: { label: text('The choice'), effect: text('What happens if chosen'), kind: { type: 'string', enum: ['yes', 'no', 'later'], description: 'What choosing it means, set on every option: yes goes ahead, no refuses, later puts it off (no refusal). Left out, the page guesses from the label' } }, required: ['label'] } },
+  options: { type: 'array', description: 'The choices', items: { type: 'object', properties: { label: text('The choice'), effect: text('What happens if chosen'), kind: { type: 'string', enum: ['yes', 'no', 'later'], description: 'What choosing it means, set on every option. yes: the owner picks a way to settle it, keeping a thing as it is included; no: only refuses the whole matter (no further card for the task); later: puts it off. Left out, the page guesses from the label' } }, required: ['label'] } },
   combinable: { type: 'boolean', description: 'true only when the owner may take all the options together (several fixes, say): the card then gets an "All" button. Leave it out when one option excludes another (this or that, delete or keep)' },
   recommend: text('The recommended choice and why'),
   task: text('Decisions only: the TASK-n the question is about (several with commas), or "none". A task its title only mentions then keeps its own start card'),

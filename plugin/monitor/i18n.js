@@ -1934,7 +1934,7 @@
   const takenBack = `.*(?<![\\p{L}\\p{M}])(?:(?:و${marks})?${marked('لكن')}|${marked('بس')})${marks}[\\s،,:]+${laa}[\\s.!…]*(?![\\s\\S])`;
 
   // «اتركها كما في الصورة», «سيبه زي ما هو» and «leave it as is» keep a thing the way it is: a choice, not a refusal
-  const keptAsIs = '(?!ا?\\s+(?:كما|زي\\s+ما)(?![\\p{L}\\p{M}]))';
+  const keptAsIs = '(?!ا?\\s+(?:كما|ز[يى]\\s+ما(?:ه[ويى])?)(?![\\p{L}\\p{M}]))';
 
   // Not shown to anyone: patterns that recognise words in text the coordinator or an agent wrote (in either language).
   const match = {
