@@ -19,7 +19,7 @@ test('the machine reading names the live gates that only wait for their turn', a
   for (const id of ['TASK-48', 'TASK-49']) assert.equal(gateLock.acquire(`id-${id}`, { dir: locks, info: { task: id } }).ok, true);
   fs.writeFileSync(path.join(project.stateDir, 'checks.json'), JSON.stringify({ 'TASK-48': { task: 'TASK-48', result: 'running' }, 'TASK-49': { task: 'TASK-49', result: 'running', phase: 'queued' } }));
   const server = startScript(project, 'server.js', []);
-  t.after(() => server.kill('SIGKILL'));
+  t.after(() => server.child.kill('SIGKILL'));
   const machine = await waitFor(async () => { try { return (await (await fetch(`http://127.0.0.1:${port}/api/state`, { signal: AbortSignal.timeout(3000) })).json()).machine; } catch { return null; } }, { what: 'the state', timeoutMs: 30000 });
   assert.deepEqual([[...machine.gateIds].sort(), machine.gateWaitIds, machine.gates], [['TASK-48', 'TASK-49'], ['TASK-49'], 2]);
 });

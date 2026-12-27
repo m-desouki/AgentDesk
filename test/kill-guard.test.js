@@ -198,7 +198,7 @@ test('a gate that waits for its turn is guarded all the same, and is not called 
   const project = makeProject();
   const gate = await startGate(project);
   t.after(gate.stop);
-  const said = () => fire(project, 'kill -1').permissionDecisionReason;
+  const said = () => fire(project, 'kill -9 -1').permissionDecisionReason;
   assert.match(said(), /gate MAIN is running in this project[^]*the running gate included/);
   fs.writeFileSync(path.join(project.stateDir, 'checks.json'), JSON.stringify({ MAIN: { task: 'MAIN', result: 'running', phase: 'queued' } }));
   assert.match(said(), /gate MAIN is waiting for its turn in this project[^]*the waiting gate included/);
