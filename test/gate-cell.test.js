@@ -112,3 +112,15 @@ for (const language of ['ar', 'en']) {
     assert.deepEqual(await run(CHIP([queued, onServer])), ['idle', tip(off, tx('gate.tipWait', { ids: 'TASK-49' }), server)]);
   });
 }
+
+for (const language of ['ar', 'en']) {
+  test(`the gates table: a server gate says where it runs, only an older local gate that it predates the update (${language})`, { skip: SKIP, timeout: 120000 }, async (t) => {
+    const { run, load } = await openPage(t, { language });
+    await load();
+    const tx = (name) => i18n.translate(language, name);
+    const under = (gate) => run(`(() => { const box = document.createElement('div'); box.innerHTML = runningGate(${JSON.stringify({ ...active, ...gate })}); return [...box.querySelectorAll('.ox-under')].map((line) => line.textContent); })()`);
+    assert.deepEqual(await under({ server: true }), [tx('gate.onServer')]);
+    assert.deepEqual(await under({ here: true }), []);
+    assert.deepEqual(await under({}), [tx('gate.oldRun')]);
+  });
+}

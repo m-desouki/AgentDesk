@@ -281,8 +281,9 @@ const snapshot = (liveIds = [], limit = RECENT_SHOWN) => {
     .map((c) => {
       const startedMs = Date.parse(c.startedAt || 0) || Date.now();
       const lane = LANES[c.lane] ? c.lane : 'full';
-      // server: it runs on the gate server now (lib/remote-gate.js), not on this computer; its lane still reads 'full'
-      const server = c.lane === 'remote' && !c.here ? { server: true } : {};
+      // of a remote gate (lib/remote-gate.js), whose lane still reads 'full': server, it runs on the gate server now; here, a part of it
+      // runs on this computer
+      const server = c.lane !== 'remote' ? {} : c.here ? { here: true } : { server: true };
       let mtime = 0;
       try { mtime = fs.statSync(path.join(LOGS_DIR, `${c.task}.log`)).mtimeMs; } catch {}
       // A gate started by the older verify.js writes its log only at the end: the file on disk is the previous run.
