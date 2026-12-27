@@ -11,6 +11,7 @@
 //                     and the newest, masked and cut short (lib/hooks-log-health.js; each kind of error once, only new bytes are read).
 //                     Two reminders about task statuses, once per task: To Do while an agent builds it, and In Progress with nobody on it
 //                     for hours (lib/status-reminder.js).
+//                     Tasks that became ready and that nobody started, once per task (lib/ready-told.js). Off with "readyReminder": false.
 //                     Work on the owner's Console credit that stopped by itself, with the reason: each stop once a session (lib/credit-stop.js).
 //                     It also writes the time of the owner's message, never the text (lib/finished-since.js), and when this turn started.
 //                     A prompt that Claude Code sends itself, with the result of a background task, closes that job's row.
@@ -108,6 +109,7 @@ const { stashSharers, stashText } = require('../monitor/lib/shared-stash');
 const { noteResumed, noteTurnEnd } = require('../monitor/lib/plan-limit');
 const { noteOwnerMessage } = require('../monitor/lib/finished-since');
 const { settleResults, resultText } = require('../monitor/lib/result-delivery');
+const { tellReady, readyText } = require('../monitor/lib/ready-told');
 const { olderPluginNote } = require('../monitor/lib/server-version');
 const { roleText, compactInstructions, editRefusalOf, isCoordinatorSession, HANDBACK_REMINDER } = require('../monitor/lib/coordinator-role');
 const { noteSession, noteOwnWork } = require('../monitor/lib/role-line');
@@ -468,6 +470,8 @@ const onUserPromptSubmit = async (config, event) => {
   try { const stop = creditStopNote(config, sessionId); if (stop) parts.push(stop); } catch (error) { logFailure(config, 'UserPromptSubmit', error); }
   // Its own failure must not take the reminders with it.
   try { const changes = await creditChangesNote(config, sessionId, watcher); if (changes) parts.push(changes); } catch (error) { logFailure(config, 'UserPromptSubmit', error); }
+  // Its own failure must not take the reminders with it.
+  try { if (config.readyReminder.enabled && !NO_WATCHER_NEEDED.test(command) && isCoordinatorSession(config, event)) { const ready = await tellReady(config.stateDir, config.port); if (ready.length) parts.push(`AgentDesk: ${readyText(ready)} Said once.`); } } catch (error) { logFailure(config, 'UserPromptSubmit', error); }
   if (config.coordinatorReminders.enabled) {
     // Its own failure must not take the reminders below with it.
     try { if (isCoordinatorSession(config, event) && agentResultIn(event.prompt)) parts.push(HANDBACK_REMINDER); } catch (error) { logFailure(config, 'UserPromptSubmit', error); }

@@ -21,7 +21,7 @@ const LABELS = [
     'schedule failed', 'schedule for the coordinator failed', 'schedule for the Stop hook failed', 'backlog freshness check failed', 'diagnostics failed',
     'request failed', 'unhandled', 'monitor server stopped by an uncaught error', 'state file', 'feed: archive skipped',
     'could not remove the ended waits',
-    'scheduler: git read failed', 'scheduler: the list was not logged', 'scheduler refresh failed',
+    'scheduler: git read failed', 'scheduler: the list was not logged', 'scheduler refresh failed', 'ready tasks were not recorded',
     'janitor run failed', 'janitor card failed',
     'load guard: feed line not written', 'load guard failed', 'load cards: sweep failed',
     'auto gate failed',
