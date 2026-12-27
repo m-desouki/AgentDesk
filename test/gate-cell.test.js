@@ -2,8 +2,27 @@
 // running ones, the one queued first even ahead of them, and is never called running.
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('fs');
+const net = require('net');
+const path = require('path');
+const { makeProject, startScript, waitFor } = require('./helpers');
 const { SKIP, openPage } = require('./support/browser-page');
 const i18n = require('../plugin/monitor/i18n');
+const gateLock = require('../plugin/monitor/lib/gate-lock');
+
+const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
+
+test('the machine reading names the live gates that only wait for their turn', async (t) => {
+  const port = await freePort();
+  const project = makeProject({ withGit: true, config: { port, net: false } });
+  const locks = path.join(project.stateDir, 'locks');
+  for (const id of ['TASK-48', 'TASK-49']) assert.equal(gateLock.acquire(`id-${id}`, { dir: locks, info: { task: id } }).ok, true);
+  fs.writeFileSync(path.join(project.stateDir, 'checks.json'), JSON.stringify({ 'TASK-48': { task: 'TASK-48', result: 'running' }, 'TASK-49': { task: 'TASK-49', result: 'running', phase: 'queued' } }));
+  const server = startScript(project, 'server.js', []);
+  t.after(() => server.kill('SIGKILL'));
+  const machine = await waitFor(async () => { try { return (await (await fetch(`http://127.0.0.1:${port}/api/state`, { signal: AbortSignal.timeout(3000) })).json()).machine; } catch { return null; } }, { what: 'the state', timeoutMs: 30000 });
+  assert.deepEqual([[...machine.gateIds].sort(), machine.gateWaitIds, machine.gates], [['TASK-48', 'TASK-49'], ['TASK-49'], 2]);
+});
 
 const CELL = `document.querySelector('#hcells .hc[data-jump="tests-sec"]')`;
 const queued = { id: 'TASK-49', lane: 'full', phase: 'queued', queuedAt: '2026-11-19T11:00:00Z', wait: { layer: 'machine', holder: null } };
@@ -15,6 +34,14 @@ const DRAW = (running) => `(() => {
   renderHealth();
   const cell = ${CELL};
   return [cell.querySelector('.gid').textContent, cell.querySelector('.kst').textContent, cell.querySelector('.bdg').className, cell.title];
+})()`;
+// The Load cell's tooltip and the header's where chip, from the machine reading (no gate list yet) and from the gate list.
+const ELSEWHERE = (running) => `(() => {
+  gates = ${JSON.stringify({ lanes: {}, running, recent: [] })};
+  lastState.machine = { ...lastState.machine, gateIds: ['TASK-49', 'TASK-48'], gateWaitIds: ['TASK-49'], heavyLocalWork: {} };
+  renderHealth();
+  updateWherePill();
+  return [document.querySelector('#hcells .hc[data-jump="health"]').title, document.getElementById('sp-where').dataset.tip];
 })()`;
 
 for (const language of ['ar', 'en']) {
@@ -30,5 +57,13 @@ for (const language of ['ar', 'en']) {
     assert.deepEqual(await run(DRAW([queued])), ['TASK-49', ` · ${words.gateWait}`, 'bdg wait', waiting]);
     const [id, word, square] = await run(DRAW([]));
     assert.deepEqual([id, word, square], ['TASK-47', ` · ${words.gateOk}`, 'bdg ok']);
+    const job = (gate) => tx('where.gate', { id: gate });
+    for (const list of [[queued, active], []]) {
+      const [loadTip, whereTip] = await run(ELSEWHERE(list));
+      const ran = tx('load.tip', { name: '', state: '', one: '', five: '', fifteen: '', cores: '', gates: 'TASK-48' }).split(' · ').pop();
+      assert.ok(loadTip.endsWith(`${ran} · ${waiting}`), loadTip);
+      assert.ok(whereTip.includes(`${job('TASK-49')} (${words.gateWait})`), whereTip);
+      assert.ok(whereTip.includes(job('TASK-48')) && !whereTip.includes(`${job('TASK-48')} (`), whereTip);
+    }
   });
 }

@@ -118,6 +118,9 @@ test('nothing starts while a gate or a merge runs, the load is not safe, the gua
   const safe = { gateIds: [], level: 'safe', guard: { active: false } };
   assert.equal(holdOf({ machine: safe, now: NOW }), '');
   assert.equal(holdOf({ machine: { ...safe, gateIds: ['MAIN'] }, now: NOW }), 'a gate runs (MAIN)');
+  const checks = { MAIN: { result: 'running', phase: 'queued' } };
+  assert.equal(holdOf({ machine: { ...safe, gateIds: ['MAIN'] }, checks, now: NOW }), 'a gate waits for its turn (MAIN)');
+  assert.equal(holdOf({ machine: { ...safe, gateIds: ['TASK-9', 'MAIN'] }, checks, now: NOW }), 'a gate runs (TASK-9), a gate waits for its turn (MAIN)');
   assert.equal(holdOf({ machine: safe, mergeBusy: true, now: NOW }), 'a merge is under way');
   assert.equal(holdOf({ machine: { ...safe, guard: { active: true } }, now: NOW }), 'the load guard acts');
   assert.equal(holdOf({ machine: { ...safe, level: 'high' }, now: NOW }), 'the load is high');

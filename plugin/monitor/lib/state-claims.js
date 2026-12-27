@@ -12,7 +12,7 @@ const { readStateJsonOr } = require('./state-file');
 const { readTasks } = require('./status-reminder');
 const { tasksOf } = require('./agent-tasks');
 const { isJob } = require('./job-host');
-const { readChecks } = require('./gate-result');
+const { readChecks, isQueued } = require('./gate-result');
 const { readCredit } = require('./credit-spend');
 const { WORDS, WORD, UNSURE_EN, UNSURE_AR, STAGE, MARK, GATE_OF, AFTER, TAIL, ENDS, CLAUSE_END, SENTENCES, HEADER_DOUBT, WORKS, STILL, FAILURE } = require('./state-claims-data');
 
@@ -187,6 +187,7 @@ const factsOf = (config, id, { background = [], tasks = readTasks(path.join(conf
       || (background || []).some((one) => names.test(`${one.command || ''} ${one.description || ''}`)),
     lastRun: newest ? newest.status : '',
     gate: check ? String(check.result || '') : '',
+    gateQueued: isQueued(check),
     reviewedSince: Boolean(check) && own.some((row) => row.verdict === 'pass' && timeOf(row.verdictAt) > (timeOf(check.finishedAt) || timeOf(check.startedAt))),
   };
 };
@@ -199,7 +200,7 @@ const mismatchOf = ({ state, gate }, facts) => {
   if (state === 'done') return ['To Do', 'In Progress'].includes(facts.status) && facts.agents > 0 ? `${status} and ${facts.agents === 1 ? 'an agent still works' : `${facts.agents} agents still work`} on it` : '';
   if (state === 'passed') {
     if (facts.gate === 'failed' && !facts.reviewedSince) return `${status} and its last gate failed`;
-    return gate && facts.gate === 'running' ? `${status} and its gate is still running` : '';
+    return gate && facts.gate === 'running' ? `${status} and its gate is still ${facts.gateQueued ? 'waiting for its turn' : 'running'}` : '';
   }
   if (facts.active || facts.gate === 'running' || !['failed', 'stopped'].includes(facts.lastRun)) return '';
   return `${status}, nothing works on it now and its last agent ${facts.lastRun === 'failed' ? 'failed' : 'was stopped'}`;

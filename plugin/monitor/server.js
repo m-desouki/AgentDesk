@@ -284,7 +284,9 @@ const readMachineLoad = async () => {
   const guard = loadGuardOf();
   if (guard) { try { view = guard.tick({ one, cores, loadStart }); } catch (e) { console.error('load guard failed', e && e.message); } }
   if (!view) { const limits = loadLevel.limitsOf({ cores, loadStart }); view = { level: loadLevel.levelOf(one, limits), limits, guard: { active: false, step: 0, since: '' } }; }
-  return { ...base, level: view.level, limits: { high: view.limits.high, danger: view.limits.danger }, guard: view.guard, gates: gateIds.length, gateIds, heavyLocalWork };
+  // gateIds: every live gate; gateWaitIds: those of them that only wait for their turn
+  const gateWaitIds = gateIds.length ? gateResult.waitingGates(gateIds, readJson(path.join(STATE_DIR, 'checks.json'))) : [];
+  return { ...base, level: view.level, limits: { high: view.limits.high, danger: view.limits.danger }, guard: view.guard, gates: gateIds.length, gateIds, gateWaitIds, heavyLocalWork };
 };
 
 const readUserActions = () => Object.values(readJson(USER_ACTIONS_FILE))

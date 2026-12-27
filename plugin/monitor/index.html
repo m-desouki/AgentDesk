@@ -3171,7 +3171,9 @@ const describeLocalWork = (s) => {
   const m = s.machine || {};
   const runningGates = gates?.running || [];
   const gateIds = runningGates.length ? runningGates.map((g) => g.id) : (m.gateIds || []);
-  const jobs = [...gateIds.map((id) => tx('where.gate', { id })), ...Object.keys(m.heavyLocalWork || {}).filter((kind) => HEAVY_LOCAL_KIND_AR[kind]).map((kind) => HEAVY_LOCAL_KIND_AR[kind])];
+  const waitingIds = runningGates.length ? splitGates(runningGates).queued.map((g) => g.id) : (m.gateWaitIds || []);
+  const gateJob = (id) => `${tx('where.gate', { id })}${waitingIds.includes(id) ? ` (${tx('ops').gateWait})` : ''}`;
+  const jobs = [...gateIds.map(gateJob), ...Object.keys(m.heavyLocalWork || {}).filter((kind) => HEAVY_LOCAL_KIND_AR[kind]).map((kind) => HEAVY_LOCAL_KIND_AR[kind])];
   if (jobs.length) return tx('where.local', { machine: describeMachine(m.platform), jobs: jobs.join(' + ') });
   return m.level === 'high' || m.level === 'danger' ? tx('where.highLoad', { load: m.one }) : ''; // the server's level (lib/load-level.js)
 };
@@ -4526,11 +4528,14 @@ const renderHealth = () => {
   const loadCls = loadLevel === 'danger' ? 'bad' : loadLevel === 'high' ? 'over' : '';
   const guardNote = m.guard && m.guard.active ? ` · ${tx('load.guardOn', { step: m.guard.step, since: isolated(String(new Date(m.guard.since).toTimeString()).slice(0, 5)) })}` : '';
   const loadState = { safe: tx('load.safe', { high: highAt }), high: tx('load.high', { high: highAt, danger: dangerAt }), danger: tx('load.danger', { danger: dangerAt }) }[loadLevel] + guardNote;
+  const waitingIds = m.gateWaitIds || [];
+  const runningIds = (m.gateIds || []).filter((id) => !waitingIds.includes(id));
+  const waitingTip = waitingIds.length ? ` · ${tx('gate.tipWait', { ids: waitingIds.join(tx('list.sep')) })}` : '';
   const load = cell('health', loadCls ? 'alert' : 'cpu', OPS.load,
     // High load is said here, once, by colour: the card's frame, square, number and bar turn amber (red when very high). No word beside the
     // number and no second line under the strip; the tooltip names the level.
     `${num(oneMinute.toFixed(1), loadCls === 'bad' ? 'bad' : loadCls ? 'warn' : '')}<span class="ox-meter" aria-hidden="true" style="--at:${((highAt / scale) * 100).toFixed(1)}%"><b${loadCls ? ` class="${loadCls}"` : ''} style="width:${Math.min(100, (oneMinute / scale) * 100).toFixed(1)}%"></b><u></u></span>`,
-    tx('load.tip', { name: tx('pill.load'), state: loadState, one: m.one, five: m.five, fifteen: m.fifteen, cores: m.cores, gates: (m.gateIds || []).join(tx('list.sep')) || tx('empty.none') }), loadCls === 'bad' ? 'bad' : loadCls ? 'hot' : '', `${OPS.load} ${oneMinute.toFixed(1)} · ${loadState}`, loadCls === 'bad' ? 'bad' : loadCls ? 'wait' : '');
+    tx('load.tip', { name: tx('pill.load'), state: loadState, one: m.one, five: m.five, fifteen: m.fifteen, cores: m.cores, gates: runningIds.join(tx('list.sep')) || tx('empty.none') }) + waitingTip, loadCls === 'bad' ? 'bad' : loadCls ? 'hot' : '', `${OPS.load} ${oneMinute.toFixed(1)} · ${loadState}`, loadCls === 'bad' ? 'bad' : loadCls ? 'wait' : '');
   // What this project has used, in all: the tokens of its Claude Code sessions without cache reads, since the monitor was activated here,
   // and the dollars of its runs on a Console key (from the same answer as the credit panel). A run on the key is a claude of its own with
   // a settings folder of its own, without this plugin, so its tokens are not in the first number. The panel the cell opens has the days.
