@@ -5,9 +5,10 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
+const { execFileSync } = require('child_process');
 const { git, makeProject, projectEnv, waitFor, readJson } = require('./helpers');
 const {
-  createAutoGate, serverDeps, pickBatch, holdOf, keyOf, verdictOf, mergeUnderWay, refsOf, resultOf, mergeSpawner, STATE_FILE, SETTLE_MS, MAX_BATCH,
+  createAutoGate, serverDeps, pickBatch, lastMove, branchesToRead, RETRY_AFTER_MS, holdOf, keyOf, verdictOf, mergeUnderWay, refsOf, resultOf, mergeSpawner, STATE_FILE, SETTLE_MS, MAX_BATCH,
 } = require('../plugin/monitor/lib/auto-gate');
 const { loadConfig } = require('../plugin/monitor/lib/config');
 
@@ -17,33 +18,80 @@ const build = (task, minutesAgo = 30) => ({ id: `b-${task}`, role: 'executor', s
 const review = (task, verdict = 'pass', minutesAgo = 20, extra = {}) => ({ id: `r-${task}`, role: 'reviewer', status: 'done', task, startedAt: at(minutesAgo), updatedAt: at(minutesAgo - 4), ...(verdict ? { verdict, verdictAt: at(minutesAgo - 5) } : {}), ...extra });
 const row = (id, extra = {}) => ({ id, step: 2, state: 'wait', local: false, branch: id.toLowerCase(), ...extra });
 const line = (item, action = 'task-gate') => ({ item, action });
-const refsFor = (ids, minutesAgo = 40) => new Map(ids.map((id) => [id.toLowerCase(), { tip: `${id.slice(5)}`.padEnd(40, 'a'), at: NOW - minutesAgo * 60000 }]));
+const tipOf = (id) => `${id.slice(5)}`.padEnd(40, 'a');
+const refsFor = (ids) => new Map(ids.map((id) => [id.toLowerCase(), { tip: tipOf(id) }]));
+// the branch's last move in its reflog, before the review began (it began 20 minutes ago)
+const movesFor = (ids, minutesAgo = 40) => new Map(ids.map((id) => [id.toLowerCase(), { tip: tipOf(id), at: NOW - minutesAgo * 60000 }]));
+const pick = ({ ids = ['TASK-1'], agents, rows, refs = refsFor(ids), moves = movesFor(ids), ...rest } = {}) => pickBatch({
+  lines: ids.map((id) => line(id)), rows: rows || ids.map((id) => row(id)), agents: agents || ids.flatMap((id) => [build(id), review(id)]), refs, moves, now: NOW, ...rest,
+});
 
-test('a reviewed branch with nothing after its pass verdict goes in, in the order of «Ready now»', () => {
-  const ids = ['TASK-2', 'TASK-1'];
-  const { pairs, skipped } = pickBatch({ lines: ids.map((id) => line(id)), rows: ids.map((id) => row(id)), agents: ids.flatMap((id) => [build(id), review(id)]), refs: refsFor(ids), now: NOW });
-  assert.deepEqual(pairs.map(({ task, branch }) => `${task}:${branch}`), ['TASK-2:task-2', 'TASK-1:task-1']);
+test('a reviewed branch that has not moved since its review goes in, in the order of «Ready now»', () => {
+  const { pairs, skipped } = pick({ ids: ['TASK-2', 'TASK-1'] });
+  assert.deepEqual(pairs.map(({ task, branch, tip }) => `${task}:${branch}@${tip.slice(0, 2)}`), ['TASK-2:task-2@2a', 'TASK-1:task-1@1a']);
   assert.deepEqual(skipped, []);
   assert.equal(keyOf(pairs), keyOf([...pairs].reverse()), 'the set, not its order');
 });
 
-test('never without a recorded pass, nor after a later commit, a later build or a resumed review', () => {
+test('never without a pass from every review since the last build, nor with a working one or no build before them', () => {
+  const second = (verdict, minutesAgo = 12, extra = {}) => ({ ...review('TASK-1', verdict, minutesAgo, extra), id: 'r2-TASK-1' });
   const cases = [
     ['no verdict', [build('TASK-1'), review('TASK-1', '')], 'no recorded review verdict'],
-    ['changes', [build('TASK-1'), review('TASK-1', 'changes')], 'the review verdict is changes'],
-    ['a build after the review', [review('TASK-1', 'pass', 40), build('TASK-1', 10)], 'no recorded review verdict'],
+    ['changes', [build('TASK-1'), review('TASK-1', 'changes')], 'a review verdict is changes'],
+    ['a build after the review', [review('TASK-1', 'pass', 40), build('TASK-1', 10)], 'no review after its last build'],
     ['resumed after its verdict', [build('TASK-1'), review('TASK-1', 'pass', 20, { resumedAt: at(2) })], 'no recorded review verdict'],
     ['still working', [build('TASK-1'), { ...review('TASK-1'), status: 'working' }], 'no recorded review verdict'],
+    ['no build at all', [review('TASK-1')], 'no build before its review'],
+    ['two reviews, the older says changes', [build('TASK-1'), review('TASK-1', 'changes'), second('pass')], 'a review verdict is changes'],
+    ['two reviews, the newer says changes', [build('TASK-1'), review('TASK-1'), second('changes')], 'a review verdict is changes'],
+    ['two reviews, a second one still working', [build('TASK-1'), review('TASK-1'), { ...second('pass'), status: 'working' }], 'no recorded review verdict'],
   ];
-  for (const [what, agents, why] of cases) {
-    const { pairs, skipped } = pickBatch({ lines: [line('TASK-1')], rows: [row('TASK-1')], agents, refs: refsFor(['TASK-1']), now: NOW });
-    assert.deepEqual([pairs, skipped], [[], [{ task: 'TASK-1', why }]], what);
-  }
-  const later = pickBatch({ lines: [line('TASK-1')], rows: [row('TASK-1')], agents: [build('TASK-1'), review('TASK-1')], refs: refsFor(['TASK-1'], 1), now: NOW });
-  assert.deepEqual(later.skipped, [{ task: 'TASK-1', why: 'commits after the review' }]);
-  const fresh = pickBatch({ lines: [line('TASK-1')], rows: [row('TASK-1')], agents: [build('TASK-1', 10), review('TASK-1', 'pass', 6)], refs: refsFor(['TASK-1'], 9), now: NOW });
-  assert.deepEqual(fresh.skipped, [{ task: 'TASK-1', why: 'reviewed a moment ago' }]);
+  for (const [what, agents, why] of cases) assert.deepEqual(Object.values(pick({ agents })), [[], [{ task: 'TASK-1', why }]], what);
+  assert.deepEqual(pick({ agents: [build('TASK-1'), review('TASK-1'), second('pass')] }).pairs.length, 1, 'two reviews, both pass');
+  // a changes before the last build is the past: the fix was built and reviewed again
+  assert.equal(pick({ agents: [review('TASK-1', 'changes', 60), build('TASK-1', 30), review('TASK-1')] }).pairs.length, 1);
   assert.equal(verdictOf([build('TASK-1'), review('TASK-1')]).verdict, 'pass');
+});
+
+test('the branch must not have moved since the review began, whatever date its commits carry', () => {
+  const skippedFor = (moves, agents) => pick({ moves, agents }).skipped;
+  // a commit made during the review (it began 20 minutes ago)
+  assert.deepEqual(skippedFor(movesFor(['TASK-1'], 18)), [{ task: 'TASK-1', why: 'task-1 moved after its review began' }]);
+  // reset afterwards to an older commit, one an earlier review asked changes for: the reset itself is a move
+  assert.deepEqual(skippedFor(movesFor(['TASK-1'], 1)), [{ task: 'TASK-1', why: 'task-1 moved after its review began' }]);
+  // a resumed review looks again from its resume, and the earliest look of several reviews counts
+  assert.equal(skippedFor(movesFor(['TASK-1'], 18), [build('TASK-1', 40), review('TASK-1', 'pass', 20, { resumedAt: at(17), verdictAt: at(10) })]).length, 0);
+  assert.deepEqual(skippedFor(movesFor(['TASK-1'], 18), [build('TASK-1', 40), review('TASK-1', 'pass', 20), { ...review('TASK-1', 'pass', 16), id: 'r2' }]), [{ task: 'TASK-1', why: 'task-1 moved after its review began' }]);
+  // no reflog, or one whose last entry is not the tip: not known, so not gated
+  assert.deepEqual(skippedFor(new Map()), [{ task: 'TASK-1', why: 'no reflog of task-1 that names its tip' }]);
+  assert.deepEqual(skippedFor(new Map([['task-1', { tip: 'b'.repeat(40), at: NOW - 40 * 60000 }]])), [{ task: 'TASK-1', why: 'no reflog of task-1 that names its tip' }]);
+  assert.deepEqual(pick({ agents: [build('TASK-1', 10), review('TASK-1', 'pass', 6)], moves: movesFor(['TASK-1'], 9) }).skipped, [{ task: 'TASK-1', why: 'reviewed a moment ago' }]);
+  assert.deepEqual(branchesToRead([line('TASK-1'), line('TASK-2', 'merge')], [row('TASK-1'), row('TASK-2'), row('TASK-3')]), ['task-1']);
+});
+
+test('real git: a commit dated before the review, made during it, and a reset to an older commit are both moves after it', async () => {
+  const project = makeProject({ withGit: true });
+  const { root } = project;
+  const read = (branch) => lastMove({ git: async (args) => { try { return git(root, ...args); } catch { return ''; } }, commonDir: path.join(root, '.git'), branch });
+  git(root, 'checkout', '-q', '-b', 'task-1');
+  fs.writeFileSync(path.join(root, 'a.txt'), 'a\n');
+  git(root, 'add', 'a.txt');
+  git(root, 'commit', '-q', '-m', 'reviewed with changes');
+  const old = git(root, 'rev-parse', 'HEAD');
+  const reviewBegan = Date.now() - 1000;
+  fs.writeFileSync(path.join(root, 'b.txt'), 'b\n');
+  git(root, 'add', 'b.txt');
+  execFileSync('git', ['commit', '-q', '-m', 'during the review'], { cwd: root, env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid', GIT_COMMITTER_DATE: '2001-01-01T00:00:00Z' } });
+  const during = await read('task-1');
+  assert.equal(during.tip, git(root, 'rev-parse', 'HEAD'));
+  assert.ok(during.at >= reviewBegan - 1000, 'the reflog has the time of the move, not the commit date');
+  git(root, 'reset', '-q', '--hard', old);
+  const reset = await read('task-1');
+  assert.equal(await read('nope'), null);
+  assert.deepEqual([reset.tip, reset.at >= reviewBegan - 1000], [old, true]);
+  const agents = [{ ...build('TASK-1'), startedAt: new Date(reviewBegan - 60000).toISOString() }, { ...review('TASK-1'), startedAt: new Date(reviewBegan).toISOString(), verdictAt: new Date(reviewBegan + 500).toISOString() }];
+  const skipped = pickBatch({ lines: [line('TASK-1')], rows: [row('TASK-1')], agents, refs: new Map([['task-1', { tip: old }]]), moves: new Map([['task-1', reset]]), now: Date.now() + SETTLE_MS * 2 }).skipped;
+  assert.deepEqual(skipped, [{ task: 'TASK-1', why: 'task-1 moved after its review began' }]);
 });
 
 test('rows that do not wait for their gate, held tasks, other steps and protected branches stay out', () => {
@@ -57,13 +105,11 @@ test('rows that do not wait for their gate, held tasks, other steps and protecte
     [row('TASK-1', { branch: 'main' }), 'no branch of its own'],
     [row('TASK-1', { branch: 'gone' }), 'no branch gone'],
   ];
-  const agents = [build('TASK-1'), review('TASK-1')];
-  for (const [given, why] of cases) assert.deepEqual(pickBatch({ lines: [line('TASK-1')], rows: [given], agents, refs: refsFor(['TASK-1']), now: NOW }).skipped, [{ task: 'TASK-1', why }], why);
-  const held = pickBatch({ lines: [line('TASK-1')], rows: [row('TASK-1')], tasks: [{ id: 'TASK-1', labels: ['hold'] }], agents, refs: refsFor(['TASK-1']), now: NOW });
-  assert.deepEqual(held.skipped, [{ task: 'TASK-1', why: 'it is held' }]);
-  assert.deepEqual(pickBatch({ lines: [line('TASK-1', 'merge'), line('TASK-1', 'start-review')], rows: [row('TASK-1')], agents, refs: refsFor(['TASK-1']), now: NOW }), { pairs: [], skipped: [] });
+  for (const [given, why] of cases) assert.deepEqual(pick({ rows: [given] }).skipped, [{ task: 'TASK-1', why }], why);
+  assert.deepEqual(pick({ tasks: [{ id: 'TASK-1', labels: ['hold'] }] }).skipped, [{ task: 'TASK-1', why: 'it is held' }]);
+  assert.deepEqual(pickBatch({ lines: [line('TASK-1', 'merge'), line('TASK-1', 'start-review')], rows: [row('TASK-1')], agents: [build('TASK-1'), review('TASK-1')], refs: refsFor(['TASK-1']), moves: movesFor(['TASK-1']), now: NOW }), { pairs: [], skipped: [] });
   const many = Array.from({ length: MAX_BATCH + 2 }, (_, i) => `TASK-${i + 1}`);
-  const full = pickBatch({ lines: many.map((id) => line(id)), rows: many.map((id) => row(id)), agents: many.flatMap((id) => [build(id), review(id)]), refs: refsFor(many), now: NOW });
+  const full = pick({ ids: many });
   assert.equal(full.pairs.length, MAX_BATCH);
   assert.deepEqual(full.skipped.map(({ why }) => why), ['the batch is full', 'the batch is full']);
 });
@@ -84,7 +130,7 @@ test('nothing starts while a gate or a merge runs, the load is not safe, the gua
   assert.equal(mergeUnderWay(porcelain('a merge is tested here')), true);
   assert.equal(mergeUnderWay(porcelain('a merge is tested here', 'prunable gitdir file points to non-existent location\n')), false, 'its folder is gone');
   assert.equal(mergeUnderWay(porcelain('someone else')), false);
-  assert.deepEqual([...refsOf('task-1\0abc\x001766829600\nmain\0def\x000\n')], [['task-1', { tip: 'abc', at: 1766829600000 }], ['main', { tip: 'def', at: 0 }]]);
+  assert.deepEqual([...refsOf('task-1\0abc\nmain\0def\n')], [['task-1', { tip: 'abc' }], ['main', { tip: 'def' }]]);
 });
 
 test('what `merge` printed is read back', () => {
@@ -94,6 +140,8 @@ test('what `merge` printed is read back', () => {
   assert.equal(resultOf('merge: 1 gate run(s); merged: none; failing: TASK-1; left out: none\n', 1).outcome, 'none');
   assert.deepEqual(resultOf('merge: the main checkout is on "x", not on a protected branch\n', 1), { outcome: 'not-run', merged: [], failed: [], left: [], pending: [], why: 'the main checkout is on "x", not on a protected branch' });
   assert.equal(resultOf('', 1).why, 'merge ended with code 1');
+  const stopped = resultOf('merge: 2 gate run(s); merged: TASK-1; failing: none; left out: none; not tried: TASK-2; stopped: moved\n', 1);
+  assert.deepEqual([stopped.outcome, stopped.merged, stopped.pending, stopped.why], ['not-run', ['TASK-1'], ['TASK-2'], 'stopped: moved']);
 });
 
 // A fixture project: main, a gate that fails when bad.txt is there, and one branch per task committed before its review.
@@ -115,16 +163,17 @@ const setUp = (files, extra = { autoGate: true }) => {
 const autoGateFor = (project, tasks, { now = () => Date.now() + 10 * 60000, alive = () => false, machine = { gateIds: [], level: 'safe' }, spawnMerge } = {}) => {
   const feed = [];
   const spawned = [];
-  const verdictAt = new Date(Date.now() + 60000).toISOString(); // after every commit of the fixture, and older than SETTLE_MS for now()
+  // the review began after every commit of the fixture, and its verdict is older than SETTLE_MS for now()
+  const reviewAt = new Date(Date.now() + 30000).toISOString(), verdictAt = new Date(Date.now() + 60000).toISOString();
   const spawner = mergeSpawner({ repo: project.root, configFile: project.configFile, env: projectEnv(project, { AGENTDESK_GATE_NO_PREFLIGHT: '1', AGENTDESK_GATE_NO_CAFFEINATE: '1', AGENTDESK_MACHINE_LOCK: 'off', AGENTDESK_GATE_LOCK_WAIT_S: '0' }) });
   const auto = createAutoGate({
     stateDir: project.stateDir,
     enabled: () => loadConfig({ cwd: project.root, env: {} }).autoGate.enabled,
     readState: async () => ({ machine, tasks: tasks.map((id) => ({ id, status: 'In Progress' })), pipeline: { rows: tasks.map((id) => row(id)) } }),
     readLines: async () => tasks.map((id) => line(id)),
-    readAgents: () => tasks.flatMap((id) => [{ ...build(id), startedAt: '2026-01-01T00:00:00Z' }, { ...review(id), startedAt: '2026-01-01T01:00:00Z', verdictAt }]),
+    readAgents: () => tasks.flatMap((id) => [{ ...build(id), startedAt: '2026-01-01T00:00:00Z' }, { ...review(id), startedAt: reviewAt, verdictAt }]),
     readChecks: () => readJson(path.join(project.stateDir, 'checks.json')),
-    git: async (args) => git(project.root, ...args),
+    repo: project.root, git: async (args) => git(project.root, ...args),
     protectedBranches: () => ['main'],
     spawnMerge: spawnMerge || ((args, fd) => { spawned.push(args); return spawner(args, fd); }),
     feed: (kind, ref, text) => feed.push({ kind, ref, text }),
@@ -138,7 +187,8 @@ test('the real `merge` on a fixture repo: one batch, bisected on its fail, a fee
   const project = setUp({ 'TASK-1': 'one.txt', 'TASK-2': 'bad.txt', 'TASK-3': 'three.txt' });
   const { auto, feed, spawned } = autoGateFor(project, ['TASK-1', 'TASK-2', 'TASK-3']);
   assert.equal(await auto.tick(), 'started');
-  assert.deepEqual(spawned, [['TASK-1:task-1', 'TASK-2:task-2', 'TASK-3:task-3']]);
+  const tips = ['task-1', 'task-2', 'task-3'].map((branch) => git(project.root, 'rev-parse', branch));
+  assert.deepEqual(spawned, [['TASK-1:task-1', 'TASK-2:task-2', 'TASK-3:task-3', ...tips.map((tip, i) => `--tip=TASK-${i + 1}:${tip}`)]]);
   assert.equal(await auto.tick(), 'its batch runs', 'one batch at a time, and no git while it runs');
   await waitFor(() => !auto.running() && feed.length === 2, { timeoutMs: 120000, what: 'the end of the batch' });
   assert.deepEqual(feed.map(({ kind, ref }) => [kind, ref]), [['info', ''], ['warn', '']]);
@@ -151,6 +201,34 @@ test('the real `merge` on a fixture repo: one batch, bisected on its fail, a fee
   // the records still say the same three wait (as a stale read would): the same tips are never started again
   assert.match(await auto.tick(), /^tried already: /);
   assert.equal(spawned.length, 1);
+});
+
+test('a set that stopped before it could say is tried once more after a wait; one that failed or merged never again', async () => {
+  const project = setUp({ 'TASK-1': 'one.txt' });
+  let clock = Date.now() + 10 * 60000;
+  const outputs = ['merge: 1 gate run(s); merged: none; failing: none; left out: none; not tried: TASK-1; stopped: not-run\n', 'merge: 1 gate run(s); merged: none; failing: none; left out: none; not tried: TASK-1; stopped: moved\n'];
+  const spawned = [];
+  const spawnMerge = (args, fd) => {
+    spawned.push(args);
+    fs.writeSync(fd, outputs[spawned.length - 1]);
+    const child = new (require('events'))();
+    child.pid = 0;
+    setImmediate(() => child.emit('close', 1));
+    return child;
+  };
+  const { auto, feed } = autoGateFor(project, ['TASK-1'], { now: () => clock, spawnMerge });
+  const ended = async (n) => waitFor(() => !auto.running() && feed.length === n, { what: `feed line ${n}` });
+  assert.equal(await auto.tick(), 'started');
+  await ended(2);
+  assert.match(feed[1].text, /^autogate\.feed\.notRun .*stopped: not-run/);
+  assert.match(await auto.tick(), /^tried already/, 'not at once');
+  clock += RETRY_AFTER_MS;
+  assert.equal(await auto.tick(), 'started', 'once more after the wait');
+  await ended(4);
+  clock += RETRY_AFTER_MS * 10;
+  assert.match(await auto.tick(), /^tried already/, 'and only once');
+  assert.equal(spawned.length, 2);
+  assert.deepEqual(readJson(path.join(project.stateDir, STATE_FILE)).tried.map(({ outcome, retry }) => [outcome, Boolean(retry)]), [['not-run', false], ['not-run', true]]);
 });
 
 test('off by default and when switched off; an earlier server\'s batch is waited for, and one that ended unseen gets its line', async () => {

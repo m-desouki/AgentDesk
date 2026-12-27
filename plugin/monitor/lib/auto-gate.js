@@ -7,15 +7,17 @@
 //   - «Ready now» lists its task with the step "task gate" (lib/scheduler: nothing holds it, no owner decision, no open dependency);
 //   - its row on the Work tab waits for the gate (step 2, not queued, not stopped on purpose, not waiting on another task), the task has
 //     no `hold` label, and the row names the branch;
-//   - the newest build or review run of the task is a reviewer that ended with the verdict `pass` (monitor_review_verdict). No verdict,
-//     or `changes`, and the branch is never gated from here;
-//   - nothing landed on the branch after that verdict (its tip's commit time is not later than the verdict), and the verdict is at
-//     least SETTLE_MS old, so a coordinator who acts on it at once goes first.
+//   - every review since the task's last build ended with the verdict `pass` (monitor_review_verdict): none still working, none with
+//     `changes` or no verdict. Without that the branch is never gated from here;
+//   - the branch has not moved since the first of those reviews began to look (its reflog's last entry names its tip, and the reflog
+//     file was last written before: lastMove),
+//     and the newest verdict is at least SETTLE_MS old, so a coordinator who acts on it at once goes first. The tips picked are handed
+//     to `merge` (--tip), which merges those very commits in every round and leaves out a branch that moved meanwhile.
 // And it starts nothing while: a gate of this project runs (its lock), a `merge` builds or tests in a temporary worktree, this server's
 // own batch runs (or an earlier server's, by its pid), the load is not `safe` or the load guard acts (lib/load-guard.js), or the last
 // gate ended less than SETTLE_MS ago.
-// One try per set of branch tips: the set (task, branch, tip of each) is written down before the start and never started again. A
-// batch that failed or did not run comes back only when a branch moves or the set changes. Every start and every end is a feed line.
+// One try per set of branch tips: the set (task, branch, tip of each) is written down before the start and not started again; only a
+// batch that stopped before it could say (interrupted, moved, no result, refused) gets one more try, RETRY_AFTER_MS after its end. Every start and every end is a feed line.
 // While a batch runs, a tick reads one small file and returns: no git, no process list.
 const fs = require('fs');
 const path = require('path');
@@ -23,6 +25,7 @@ const { spawn } = require('child_process');
 const { stageRuns } = require('./task-stage');
 const { tasksOf } = require('./agent-tasks');
 const { hasLabel, LABEL } = require('./scheduler/rules');
+const { isBranchName } = require('./branch-name');
 
 const STATE_FILE = 'auto-gate.json';
 const LOG_FILE = path.join('logs', 'auto-gate.log');
@@ -32,7 +35,9 @@ const MAX_BATCH = 6;
 const MAX_TRIED = 50;
 // the lock reasons of lib/merge-guarded.js and lib/merge-batch.js on their temporary worktrees
 const MERGE_WORKTREE = /^locked .*\bmerges?\b.*\b(?:tested|built) here$/;
-const SUMMARY = /^merge: (\d+) gate run\(s\); merged: (.*?); failing: (.*?); left out: (.*?)(?:; not tried: (.*))?$/;
+const SUMMARY = /^merge: (\d+) gate run\(s\); merged: (.*?); failing: (.*?); left out: (.*?)(?:; not tried: (.*?))?(?:; stopped: ([\w-]+))?$/;
+// A set whose batch said nothing (stopped: interrupted, moved, no result, refused) is tried once more, this long after its end.
+const RETRY_AFTER_MS = 10 * 60 * 1000;
 
 const ms = (iso) => Date.parse(String(iso || '')) || 0;
 const idOf = (value) => String(value || '').toUpperCase();
@@ -40,16 +45,33 @@ const listOf = (text) => (!text || text === 'none' ? [] : text.split(', ').filte
 
 // A verdict on a reviewer that was resumed afterwards is from before (agent.js hasVerdict).
 const hasVerdict = (row) => Boolean(row.verdict) && !(row.resumedAt && String(row.verdictAt || '') < row.resumedAt);
-// The verdict of the run that says where the task stands: { verdict, at }, or null when that run is no finished review with one.
+// When a review began to look: its start, or its resume when that is later (a resumed reviewer may look at a newer tip).
+const lookedFrom = (row) => Math.max(ms(row.startedAt), ms(row.resumedAt));
+// The reviews since the last build, all of them: { from (ms, the earliest look), at (ms, the newest verdict) }, or { why }. Every review
+// after the newest build must have ended with `pass`; one still working, one with `changes` or with none, or no build before them, and
+// there is nothing to gate.
+const reviewedOf = (runs) => {
+  const sorted = stageRuns(runs);
+  const build = sorted.findIndex((run) => run.role === 'executor');
+  const reviews = build < 0 ? sorted : sorted.slice(0, build);
+  if (!reviews.length) return { why: 'no review after its last build' };
+  if (build < 0) return { why: 'no build before its review' };
+  if (reviews.some((run) => run.status !== 'done' || !hasVerdict(run))) return { why: 'no recorded review verdict' };
+  const other = reviews.find((run) => run.verdict !== 'pass');
+  if (other) return { why: `a review verdict is ${other.verdict}` };
+  return { from: Math.min(...reviews.map(lookedFrom)), at: Math.max(...reviews.map((run) => ms(run.verdictAt))) };
+};
+// The newest one only, for whoever asks what it said: { verdict, at } or null.
 const verdictOf = (runs) => {
   const last = stageRuns(runs)[0];
-  if (!last || last.role !== 'reviewer' || last.status !== 'done' || !hasVerdict(last)) return null;
-  return { verdict: String(last.verdict), at: String(last.verdictAt || last.updatedAt || '') };
+  return last && last.role === 'reviewer' && last.status === 'done' && hasVerdict(last) ? { verdict: String(last.verdict), at: String(last.verdictAt || '') } : null;
 };
 
 // lines: «Ready now» lines, ready first (each { item, action }); rows: the Work tab's rows; tasks: backlog tasks; agents: agents.json rows;
-// refs: Map branch -> { tip, at (ms, the tip's commit time) }. -> { pairs: [{ task, branch, tip }], skipped: [{ task, why }] }. Pure.
-const pickBatch = ({ lines = [], rows = [], tasks = [], agents = [], refs = new Map(), protectedBranches = ['main'], now = Date.now(), settleMs = SETTLE_MS, maxBatch = MAX_BATCH }) => {
+// refs: Map branch -> { tip }; moves: Map branch -> { tip, at (ms) }, the branch's last move from its reflog (none: not known, never
+// gated). The branch must not have moved since the first review after its last build began to look: a commit during the review, a
+// reset to an older commit, all count, whatever date the commit carries. -> { pairs: [{ task, branch, tip }], skipped: [{ task, why }] }. Pure.
+const pickBatch = ({ lines = [], rows = [], tasks = [], agents = [], refs = new Map(), moves = new Map(), protectedBranches = ['main'], now = Date.now(), settleMs = SETTLE_MS, maxBatch = MAX_BATCH }) => {
   const rowOf = new Map(rows.map((row) => [idOf(row.id), row]));
   const taskOf = new Map(tasks.map((task) => [idOf(task.id), task]));
   const pairs = [], skipped = [];
@@ -69,17 +91,31 @@ const pickBatch = ({ lines = [], rows = [], tasks = [], agents = [], refs = new 
     if (!branch || protectedBranches.includes(branch)) { skip('no branch of its own'); continue; }
     const ref = refs.get(branch);
     if (!ref || !ref.tip) { skip(`no branch ${branch}`); continue; }
-    const verdict = verdictOf(agents.filter((agent) => agent && tasksOf(agent).includes(task)));
-    if (!verdict) { skip('no recorded review verdict'); continue; }
-    if (verdict.verdict !== 'pass') { skip(`the review verdict is ${verdict.verdict}`); continue; }
-    const verdictAt = ms(verdict.at);
-    if (!verdictAt || !(ref.at > 0) || ref.at > verdictAt) { skip('commits after the review'); continue; }
-    if (now - verdictAt < settleMs) { skip('reviewed a moment ago'); continue; }
+    const reviewed = reviewedOf(agents.filter((agent) => agent && tasksOf(agent).includes(task)));
+    if (reviewed.why) { skip(reviewed.why); continue; }
+    const move = moves.get(branch);
+    if (!move || move.tip !== ref.tip || !(move.at > 0)) { skip(`no reflog of ${branch} that names its tip`); continue; }
+    if (!reviewed.from || move.at > reviewed.from) { skip(`${branch} moved after its review began`); continue; }
+    if (!reviewed.at || now - reviewed.at < settleMs) { skip('reviewed a moment ago'); continue; }
     if (pairs.some((pair) => pair.branch === branch)) { skip(`${branch} is in the batch already`); continue; }
     if (pairs.length >= maxBatch) { skip('the batch is full'); continue; }
     pairs.push({ task, branch, tip: ref.tip });
   }
   return { pairs, skipped };
+};
+
+// The branches pickBatch may need a reflog for: those of the rows «Ready now» lists for a task gate.
+const branchesToRead = (lines, rows) => {
+  const listed = new Set(lines.filter((line) => line.action === 'task-gate').map((line) => idOf(line.item)));
+  return [...new Set(rows.filter((row) => listed.has(idOf(row.id)) && row.branch).map((row) => String(row.branch)))];
+};
+// A branch's last move: { tip (its reflog's last entry), at (ms, when git last wrote that reflog) } or null. The time is the reflog
+// file's own, not the date in its entry: that one is the committer date, which GIT_COMMITTER_DATE sets to anything. A reflog that gc
+// rewrote looks newer, which only keeps a branch out. commonDir: `git rev-parse --git-common-dir`, resolved.
+const lastMove = async ({ git, commonDir, branch }) => {
+  const tip = String((await git(['reflog', 'show', '--format=%H', '-n', '1', `refs/heads/${branch}`])) || '').trim();
+  if (!/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(tip)) return null;
+  try { return { tip, at: fs.statSync(path.join(commonDir, 'logs', 'refs', 'heads', ...branch.split('/'))).mtimeMs }; } catch { return null; }
 };
 
 // Why nothing may start now, or ''. machine: the server's reading (gateIds, level, guard); checks: checks.json.
@@ -101,24 +137,26 @@ const mergeUnderWay = (porcelain) => String(porcelain || '').split(/\n\s*\n/).so
   return lines.some((line) => MERGE_WORKTREE.test(line)) && !lines.some((line) => line.startsWith('prunable'));
 });
 
-// `git for-each-ref --format=%(refname:short)%00%(objectname)%00%(committerdate:unix) refs/heads` -> Map branch -> { tip, at }.
+// `git for-each-ref --format=%(refname:short)%00%(objectname) refs/heads` -> Map branch -> { tip }.
 const refsOf = (text) => new Map(String(text || '').split('\n').filter(Boolean).map((line) => {
-  const [name, tip, unix] = line.split('\0');
-  return [name, { tip, at: Number(unix) * 1000 || 0 }];
+  const [name, tip] = line.split('\0');
+  return [name, { tip }];
 }));
 
-// What `merge` printed -> { outcome: 'merged' | 'partly' | 'none' | 'not-run', merged, failed, left, pending, why }.
+// What `merge` printed -> { outcome: 'merged' | 'partly' | 'none' | 'not-run', merged, failed, left, pending, why }. 'not-run': it refused,
+// or stopped before it could say (a HEAD that moved, a gate with no result, a sleep): nothing is known of the tasks it did not settle.
 const resultOf = (output, code) => {
   const lines = String(output || '').split('\n').map((line) => line.trim()).filter((line) => line.startsWith('merge: '));
   const summary = lines.map((line) => SUMMARY.exec(line)).filter(Boolean).pop();
   if (!summary) return { outcome: 'not-run', merged: [], failed: [], left: [], pending: [], why: (lines.pop() || `merge ended with code ${code}`).replace(/^merge: /, '').slice(0, 160) };
-  const [, , merged, failed, left, pending] = summary;
-  const result = { merged: listOf(merged), failed: listOf(failed), left: listOf(left), pending: listOf(pending), why: '' };
+  const [, , merged, failed, left, pending, stopped] = summary;
+  const result = { merged: listOf(merged), failed: listOf(failed), left: listOf(left), pending: listOf(pending), why: stopped ? `stopped: ${stopped}` : '' };
+  if (stopped) return { outcome: 'not-run', ...result };
   const outcome = code === 0 && !result.failed.length && !result.left.length && !result.pending.length ? 'merged' : result.merged.length ? 'partly' : 'none';
   return { outcome, ...result };
 };
 
-// deps: { stateDir, enabled() -> bool, readState() -> { machine, pipeline, tasks }, readLines() -> «Ready now» lines, readAgents() -> rows,
+// deps: { stateDir, repo, enabled() -> bool, readState() -> { machine, pipeline, tasks }, readLines() -> «Ready now» lines, readAgents() -> rows,
 //   readChecks() -> checks.json, git(args) -> stdout or null, protectedBranches() -> names, spawnMerge(args, logFd) -> child process,
 //   feed(kind, ref, text), translate(language, key, vars) -> text, language, startOf(pid) -> its start time or '',
 //   alive(pid, start) -> the same process still runs, now() -> ms, log(text) }
@@ -154,17 +192,18 @@ const createAutoGate = (deps) => {
     last = { at: new Date(now()).toISOString(), why: `ended: ${result.outcome}` };
   };
 
-  const start = (pairs, key) => {
+  const start = (pairs, key, retry) => {
     const tasks = pairs.map(({ task }) => task);
     const state = read();
     const startedAt = new Date(now()).toISOString();
     fs.mkdirSync(path.dirname(logFile), { recursive: true });
     const fd = fs.openSync(logFile, 'w');
     let spawned;
-    try { spawned = deps.spawnMerge(pairs.map(({ task, branch }) => `${task}:${branch}`), fd); } finally { fs.closeSync(fd); }
+    // the tips it picked: a branch that moved since is left out by `merge` itself
+    try { spawned = deps.spawnMerge([...pairs.map(({ task, branch }) => `${task}:${branch}`), ...pairs.map(({ task, tip }) => `--tip=${task}:${tip}`)], fd); } finally { fs.closeSync(fd); }
     const run = { pid: spawned.pid, procStart: spawned.pid ? deps.startOf(spawned.pid) || '' : '', key, tasks, startedAt };
     // written before anything can end: a set that was started is never started again, whatever becomes of this server
-    write({ ...state, running: run, tried: [...(state.tried || []), { key, tasks, at: startedAt }].slice(-MAX_TRIED) });
+    write({ ...state, running: run, tried: [...(state.tried || []), { key, tasks, at: startedAt, ...(retry ? { retry: true } : {}) }].slice(-MAX_TRIED) });
     child = spawned;
     deps.feed('info', tasks.length === 1 ? tasks[0] : '', deps.translate(deps.language, 'autogate.feed.start', { tasks: tasks.join(', ') }));
     let settled = false;
@@ -198,16 +237,24 @@ const createAutoGate = (deps) => {
     const lines = (await deps.readLines()).filter((line) => line && line.action === 'task-gate');
     if (!lines.length) return 'no branch waits for a gate';
     if (mergeUnderWay(await deps.git(['worktree', 'list', '--porcelain']))) return 'a merge is under way';
-    const refs = refsOf(await deps.git(['for-each-ref', '--format=%(refname:short)%00%(objectname)%00%(committerdate:unix)', 'refs/heads']));
+    const refs = refsOf(await deps.git(['for-each-ref', '--format=%(refname:short)%00%(objectname)', 'refs/heads']));
+    const rows = (snapshot.pipeline && snapshot.pipeline.rows) || [];
+    const moves = new Map();
+    const commonDir = path.resolve(deps.repo, String((await deps.git(['rev-parse', '--git-common-dir'])) || '').trim() || '.git');
+    for (const branch of branchesToRead(lines, rows).filter((name) => refs.has(name) && isBranchName(name))) {
+      const move = await lastMove({ git: deps.git, commonDir, branch });
+      if (move) moves.set(branch, move);
+    }
     const { pairs, skipped } = pickBatch({
-      lines, rows: (snapshot.pipeline && snapshot.pipeline.rows) || [], tasks: snapshot.tasks || [], agents: deps.readAgents() || [],
-      refs, protectedBranches: deps.protectedBranches(), now: now(),
+      lines, rows, tasks: snapshot.tasks || [], agents: deps.readAgents() || [], refs, moves, protectedBranches: deps.protectedBranches(), now: now(),
     });
     if (!pairs.length) return skipped.length ? `nothing to gate: ${skipped.map(({ task, why }) => `${task} ${why}`).join('; ')}` : 'no branch waits for a gate';
     const key = keyOf(pairs);
-    if ((read().tried || []).some((entry) => entry.key === key)) return `tried already: ${pairs.map(({ task }) => task).join(', ')}`;
+    const before = (read().tried || []).filter((entry) => entry.key === key);
+    const retry = before.length === 1 && before[0].outcome === 'not-run' && now() - ms(before[0].endedAt) >= RETRY_AFTER_MS;
+    if (before.length && !retry) return `tried already: ${pairs.map(({ task }) => task).join(', ')}`;
     if (!deps.enabled()) return 'off';
-    start(pairs, key);
+    start(pairs, key, retry);
     return 'started';
   };
 
@@ -246,7 +293,7 @@ const serverDeps = ({ stateDir, configFile, repo, language, translate, env }) =>
   const { startOf } = require('./platform');
   const crypto = require('crypto');
   return {
-    stateDir,
+    stateDir, repo,
     enabled: () => { try { return readSwitch(configFile, 'autoGate', false).enabled; } catch { return false; } }, // half written: off until it reads
     readAgents: () => Object.values(readStateJsonOr(path.join(stateDir, 'agents.json'), {})),
     readChecks: () => readStateJsonOr(path.join(stateDir, 'checks.json'), {}),
@@ -261,4 +308,4 @@ const serverDeps = ({ stateDir, configFile, repo, language, translate, env }) =>
   };
 };
 
-module.exports = { createAutoGate, serverDeps, mergeSpawner, pickBatch, holdOf, keyOf, verdictOf, mergeUnderWay, refsOf, resultOf, STATE_FILE, LOG_FILE, SETTLE_MS, MAX_BATCH };
+module.exports = { createAutoGate, serverDeps, mergeSpawner, pickBatch, reviewedOf, lastMove, branchesToRead, RETRY_AFTER_MS, holdOf, keyOf, verdictOf, mergeUnderWay, refsOf, resultOf, STATE_FILE, LOG_FILE, SETTLE_MS, MAX_BATCH };
