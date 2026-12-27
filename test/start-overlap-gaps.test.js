@@ -77,6 +77,17 @@ test('details: words alone, startsNothing (said now or when the card was made), 
   assert.equal(card(withDecision(), 'details', { id: 'decision-1', summary: 's', task: 'TASK-5', options: START }).status, 0);
 });
 
+test('details: the same task and options sent again pass on a card with no stored startsNothing', () => {
+  const project = withDecision({ details: { task: 'TASK-2', summary: 's', options: START, recommendation: '' } });
+  const again = card(project, 'details', { id: 'decision-1', summary: 'better words', options: START });
+  assert.equal(again.status, 0, again.stderr);
+  assert.equal(detailsOf(project)['decision-1'].summary, 'better words');
+  const named = card(project, 'details', { id: 'decision-1', summary: 's', task: 'task-2', options: [{ label: START[0].label, effect: 'said another way' }] });
+  assert.equal(named.status, 0, named.stderr);
+  const other = card(project, 'details', { id: 'decision-1', summary: 's', options: [...START, { label: 'Start TASK-2 tonight' }] });
+  assert.match(other.stderr, /TASK-2 waits on TASK-1/);
+});
+
 test('details: startsNothing is a decision field, true or false', () => {
   const project = withDecision();
   const onTask = card(project, 'details', { id: 'TASK-5', summary: 's', startsNothing: true });

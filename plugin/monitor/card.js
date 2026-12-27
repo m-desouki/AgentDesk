@@ -174,17 +174,21 @@ const refuseOverlap = (input, title) => {
   const found = behindOf(task || title);
   if (found) throw new CardInputError(`${behindText(found)}. Do not offer to start it: record the wait and tell the owner. If no option of this card starts work on it, send startsNothing: true.`);
 };
-// The explanation of an open decision written again with another "task" or other options asks the same question as a new card: the same
-// check, unless the call or the card said startsNothing. Words alone (summary, recommend) are not checked, nor a decision that is closed.
+// The explanation of an open decision written again with another "task" or other option labels asks the same question as a new card: the
+// same check, unless the call or the card said startsNothing. The same task and labels sent again are not a change (a card made before
+// startsNothing was stored must stay rewritable). Words alone (summary, recommend) are not checked, nor a decision that is closed.
+const labelsOf = (options) => JSON.stringify(Array.isArray(options) ? options.map((o) => String(o?.label)).sort() : options);
 const refuseChangedOverlap = (id, input) => {
   if (!DECISION_ID.test(id)) return;
-  const isTaskGiven = input.task !== undefined && input.task !== null;
-  if (!isTaskGiven && input.options === undefined) return;
   const kept = readDetails()[id] || {};
   if ((startsNothingOf(input) ?? kept.startsNothing === true) === true) return;
+  const keptTask = String(kept.task ?? '').trim();
+  const task = String(input.task ?? '').trim() || keptTask;
+  const hasOtherTask = task.toUpperCase() !== keptTask.toUpperCase();
+  const hasOtherOptions = input.options !== undefined && labelsOf(input.options) !== labelsOf(kept.options || []);
+  if (!hasOtherTask && !hasOtherOptions) return;
   const decision = decisionFacts(config.backlogDir, id);
   if (!decision || isClosedStatus(decision.status)) return;
-  const task = String((isTaskGiven ? input.task : kept.task) ?? '').trim();
   const found = behindOf(task || decisionTitle(config.backlogDir, id));
   if (found) throw new CardInputError(`${behindText(found)}. ${id} must not offer to start it: nothing was changed. Record the wait and tell the owner. If no option of this card starts work on it, send startsNothing: true.`);
 };
