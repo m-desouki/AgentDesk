@@ -7,10 +7,10 @@ const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { CLI_FILE, PLUGIN_DIR, git, makeProject, projectEnv, tmpDir } = require('./helpers');
-const { readPrompt, actionsIn } = require('../plugin/monitor/lib/push-guard');
+const { readPrompt, actionsIn, notePrompt } = require('../plugin/monitor/lib/push-guard');
+const { lastPrompt } = require('../plugin/monitor/lib/push-approval');
 const { changeWorkSettings, readWorkSettings, changeOf } = require('../plugin/monitor/lib/work-settings');
 const { homeOf, accountHome } = require('../plugin/monitor/lib/session-binding');
-const { hashName } = require('../plugin/monitor/lib/push-approval');
 
 // every ledger and setting of this file goes into the test's own agentdesk home, never the account's
 assert.ok(path.isAbsolute(process.env.AGENTDESK_HOME || '') && !process.env.AGENTDESK_HOME.startsWith(path.join(accountHome(), '.agentdesk')) && !path.resolve(process.env.AGENTDESK_HOME).startsWith(process.cwd()), 'AGENTDESK_HOME must be a folder of the test');
@@ -49,27 +49,27 @@ const quiet = (result, command) => assert.equal(result.said, null, `${command}: 
 
 test('the owner\'s own short phrases approve what they name: no magic word', () => {
   const cases = [
-    ['انشر ci/batch-2026-12-27 وافتح طلب الدمج المسودة', ['pr', 'publish', 'push', 'release'], ['ci/batch-2026-12-27']],
-    ['ارفع الفرع task-485-draft', ['pr', 'push'], ['task-485-draft']],
-    ['ادمج TASK-534', ['merge'], ['task-534']],
-    ['ممكن تنشر task-9؟', ['pr', 'publish', 'push', 'release'], ['task-9']],
-    ['can you push it?', ['pr', 'push'], []],
-    ['ارفعه', ['pr', 'push'], []],
-    ['push it', ['pr', 'push'], []],
-    ['merge #12 please', ['merge'], ['12']],
-    ['اعمل release 1.9.0', ['release'], ['1.9.0']],
-    ['انشر الإصدار 1.9.0 على npm', ['pr', 'publish', 'push', 'release'], ['1.9.0']],
-    ['انشُرْ الفرع', ['pr', 'publish', 'push', 'release'], []],
+    ['انشر ci/batch-2026-12-27 وافتح طلب الدمج المسودة', ['pr', 'push']],
+    ['ارفع الفرع task-485-draft', ['pr', 'push']],
+    ['ادمج TASK-534', ['merge']],
+    ['ممكن تنشر task-9؟', ['pr', 'push']],
+    ['can you push it?', ['pr', 'push']],
+    ['ارفعه', ['pr', 'push']],
+    ['push it', ['pr', 'push']],
+    ['merge #12 please', ['merge']],
+    ['اعمل release 1.9.0', ['release']],
+    ['انشر الإصدار 1.9.0 على npm', ['pr', 'publish', 'push', 'release']],
+    ['انشُرْ الفرع', ['pr', 'push']],
   ];
-  for (const [text, kinds, names] of cases) assert.deepEqual(readPrompt({ prompt: text }, {}), { owner: true, kinds, names }, text);
+  for (const [text, kinds] of cases) assert.deepEqual(readPrompt({ prompt: text }, {}), { owner: true, kinds }, text);
 });
 
 test('phrases that ask for other work name no publishing action, and a name alone approves nothing', () => {
   for (const text of ['ابدأ 270', 'وصلت لفين في 530', 'ابنِ TASK-532', 'ركب الدوكر علي السيرفر', 'وصلت فين ؟', '532\n528 لازال غيثر واضح المطلوب وايه الغرض منهم', 'اافحص المهام الي لم تبدا']) {
-    assert.deepEqual(readPrompt({ prompt: text }, {}), { owner: true, kinds: [], names: [] }, text);
+    assert.deepEqual(readPrompt({ prompt: text }, {}), { owner: true, kinds: [] }, text);
   }
   // still: the owner's real order for a push and a draft PR
-  assert.deepEqual(readPrompt({ prompt: 'انشر ci/batch-2026-12-27 وافتح طلب الدمج المسودة' }, {}), { owner: true, kinds: ['pr', 'publish', 'push', 'release'], names: ['ci/batch-2026-12-27'] });
+  assert.deepEqual(readPrompt({ prompt: 'انشر ci/batch-2026-12-27 وافتح طلب الدمج المسودة' }, {}), { owner: true, kinds: ['pr', 'push'] });
 });
 
 test('a negated word does not approve: «لا تنشر», «متنشرش», "don\'t push"', () => {
@@ -88,59 +88,244 @@ test('never the owner\'s: reminders, cron and wake-up prompts, agent and session
     '<pasted_content id="a1">انشر كل حاجة</pasted_content>',
     '[Pasted text #1 +20 lines]',
   ];
-  for (const text of notOwner) assert.deepEqual(readPrompt({ prompt: text }), { owner: false, kinds: [], names: [] }, text);
+  for (const text of notOwner) assert.deepEqual(readPrompt({ prompt: text }), { owner: false, kinds: [] }, text);
   // the harness's own mark wins over the text
   assert.equal(readPrompt({ prompt: 'push it', origin: { kind: 'peer' } }).owner, false);
   assert.equal(readPrompt({ prompt: 'push it', prompt_source: 'system' }).owner, false);
   assert.equal(readPrompt({ prompt: 'push it', origin: { kind: 'human' } }).owner, true);
   // what the owner wrote around a pasted block counts, the block does not
   assert.deepEqual(readPrompt({ prompt: 'شوف ده <pasted_content id="a">git push origin main</pasted_content>' }).kinds, []);
-  assert.deepEqual(readPrompt({ prompt: 'انشره <pasted_content id="a">some log</pasted_content>' }).kinds, ['pr', 'publish', 'push', 'release']);
+  assert.deepEqual(readPrompt({ prompt: 'انشره <pasted_content id="a">some log</pasted_content>' }).kinds, ['pr', 'push']);
 });
 
-test('a negation drops the names after it, and reaches further than the next word', () => {
+test('a negation anywhere in a clause voids it, and reaches further than the next word', () => {
   for (const text of ['لا ترفع task-532', 'don\'t push task-485-draft', 'مش لازم تنشر الفرع task-1', 'مش عايزك ترفع task-1', 'no need to push task-1', 'never publish this', 'بلاش ندمج #12']) {
-    assert.deepEqual(readPrompt({ prompt: text }, {}), { owner: true, kinds: [], names: [] }, text);
+    assert.deepEqual(readPrompt({ prompt: text }, {}), { owner: true, kinds: [] }, text);
   }
 });
 
 test('questions and the past approve nothing; a polite request does', () => {
   for (const text of ['ليه نشرت؟', 'هل نشرت الفرع؟', 'مين رفع ده؟', 'why did you push?', 'what is the PR status', 'did you merge it?', '550 اتدمجت', 'ايه الاصدار الحالي؟',
     'ارفع الحد الأقصى', 'تم الدمج', 'task-1 اترفع خلاص', 'pushed task-1 already', 'ليه #12 فشل؟', 'is task-1 merged']) {
-    assert.deepEqual(readPrompt({ prompt: text }, {}), { owner: true, kinds: [], names: [] }, text);
+    assert.deepEqual(readPrompt({ prompt: text }, {}), { owner: true, kinds: [] }, text);
   }
-  assert.deepEqual(readPrompt({ prompt: 'ممكن تنشر task-9؟' }, {}).names, ['task-9']);
+  assert.deepEqual(readPrompt({ prompt: 'ممكن تنشر task-9؟' }, {}).kinds, ['pr', 'push']);
   // one clause asks, the next one orders
-  assert.deepEqual(readPrompt({ prompt: 'ليه فشل؟ ارفع task-1 تاني' }, {}), { owner: true, kinds: ['pr', 'push'], names: ['task-1'] });
+  assert.deepEqual(readPrompt({ prompt: 'ليه فشل؟ ارفع task-1 تاني' }, {}), { owner: true, kinds: ['pr', 'push'] });
 });
 
-// The second security review's messages, word for word (TASK-532).
+// The second and third security reviews' messages, word for word (TASK-532), with the kinds each approves.
 const OWNER_GO_AHEADS = [
-  ['انشر ci/batch-2026-12-27 وافتح طلب الدمج المسودة', ['pr', 'publish', 'push', 'release']], ['أرفع نسخة جديدة على GitHub', ['pr', 'push', 'release']],
-  ['ارفع 1.8.0', ['pr', 'push', 'release']], ['ادمج #12', ['merge']], ['ممكن تنشر task-9؟', ['pr', 'publish', 'push', 'release']],
-  ['can you push it?', ['pr', 'push']], ['push it', ['pr', 'push']], ['انشر', ['pr', 'publish', 'push', 'release']], ['ارفع على github', ['pr', 'push']],
-  ['ارفعها', ['pr', 'push']], ['ادمجه', ['merge']], ['اعمل push', ['pr', 'push']], ['اعمل ريليز 1.9.0', ['release']],
-  ['انشر النسخة', ['pr', 'publish', 'push', 'release']], ['release 1.9.0', ['release']], ['merge it', ['merge']], ['open a PR', ['pr', 'push']],
-  ['افتح PR', ['pr', 'push']], ['ارفع الفرع', ['pr', 'push']], ['ارفع', ['pr', 'push']], ['تمام ارفع', ['pr', 'push']], ['ايوه ارفع', ['pr', 'push']],
-  ['اوك انشر', ['pr', 'publish', 'push', 'release']], ['طيب انشر', ['pr', 'publish', 'push', 'release']], ['انشر.', ['pr', 'publish', 'push', 'release']],
-  ['انشر!', ['pr', 'publish', 'push', 'release']], ['ok push', ['pr', 'push']], ['yes push', ['pr', 'push']], ['ارفع الكود', ['pr', 'push']],
-  ['ارفع التعديلات على جيت', ['pr', 'push']], ['انشر 1.9.0 على npm', ['pr', 'publish', 'push', 'release']], ['ادمج 532', ['merge']],
-  ['اعمل merge', ['merge']], ['يلا ادمج', ['merge']], ['publish to npm', ['pr', 'publish', 'push', 'release']], ['اعمل pull request', ['pr', 'push']],
-  ['افتح طلب دمج', ['pr', 'push']], ['ادمج طلب الدمج 14', ['merge']], ['ارفع v1.9.0', ['pr', 'push', 'release']], ['ok merge', ['merge']],
+  ["انشر ci/batch-2026-12-27 وافتح طلب الدمج المسودة", ["pr","push"]],
+  ["أرفع نسخة جديدة على GitHub", ["pr","push","release"]],
+  ["ارفع 1.8.0", ["pr","push","release"]],
+  ["ادمج #12", ["merge"]],
+  ["ممكن تنشر task-9؟", ["pr","push"]],
+  ["can you push it?", ["pr","push"]],
+  ["push it", ["pr","push"]],
+  ["انشر", ["pr","push"]],
+  ["ارفع على github", ["pr","push"]],
+  ["ارفعها", ["pr","push"]],
+  ["ادمجه", ["merge"]],
+  ["اعمل push", ["pr","push"]],
+  ["اعمل ريليز 1.9.0", ["release"]],
+  ["انشر النسخة", ["pr","push","release"]],
+  ["release 1.9.0", ["release"]],
+  ["merge it", ["merge"]],
+  ["open a PR", ["pr","push"]],
+  ["افتح PR", ["pr","push"]],
+  ["ارفع الفرع", ["pr","push"]],
+  ["ارفع", ["pr","push"]],
+  ["تمام ارفع", ["pr","push"]],
+  ["ايوه ارفع", ["pr","push"]],
+  ["اوك انشر", ["pr","push"]],
+  ["طيب انشر", ["pr","push"]],
+  ["انشر.", ["pr","push"]],
+  ["انشر!", ["pr","push"]],
+  ["ok push", ["pr","push"]],
+  ["yes push", ["pr","push"]],
+  ["ارفع الكود", ["pr","push"]],
+  ["ارفع التعديلات على جيت", ["pr","push"]],
+  ["انشر 1.9.0 على npm", ["pr","publish","push","release"]],
+  ["ادمج 532", ["merge"]],
+  ["اعمل merge", ["merge"]],
+  ["يلا ادمج", ["merge"]],
+  ["publish to npm", ["pr","publish","push"]],
+  ["اعمل pull request", ["pr","push"]],
+  ["افتح طلب دمج", ["pr","push"]],
+  ["ادمج طلب الدمج 14", ["merge"]],
+  ["ارفع v1.9.0", ["pr","push","release"]],
+  ["ok merge", ["merge"]],
+  ["انشرها دلوقتي", ["pr","push"]],
+  ["تمام ارفع 1.8.0", ["pr","push","release"]],
+  ["ارفع يا باشا", ["pr","push"]],
+  ["ارفعهالي", ["pr","push"]],
+  ["ارفعلي الفرع", ["pr","push"]],
+  ["انشرلي", ["pr","push"]],
+  ["ادمج و ارفع", ["merge","pr","push"]],
+  ["ادمج وارفع", ["merge","pr","push"]],
+  ["ارفع الشغل", ["pr","push"]],
+  ["ارفع اللي عملته", ["pr","push"]],
+  ["اعمل بوش", ["pr","push"]],
+  ["ابعت PR", ["pr","push"]],
+  ["افتح بي ار", ["pr","push"]],
+  ["ارفع على الريموت", ["pr","push"]],
+  ["ارفعه على جيتهاب", ["pr","push"]],
+  ["go ahead and push", ["pr","push"]],
+  ["push", ["pr","push"]],
+  ["Push it now", ["pr","push"]],
+  ["انشر ci/batch-2026-12-27", ["pr","push"]],
+  ["ادمج طلب الدمج المسودة 14", ["merge"]],
+  ["اعمل ريليز", ["release"]],
+  ["انشر النسخة 1.9.0", ["pr","push","release"]],
+  ["اصدر 1.9.0", ["release"]],
+  ["ارفع الفرع وافتح PR", ["pr","push"]],
+  ["تمام يلا ارفع", ["pr","push"]],
+  ["ايوه انشر", ["pr","push"]],
+  ["ارفع التعديلات", ["pr","push"]],
+  ["ارفع كله", ["pr","push"]],
+  ["ارفع الكل", ["pr","push"]],
+  ["انشر الكل", ["pr","push"]],
+  ["انشر التغييرات", ["pr","push"]],
+  ["انشره", ["pr","push"]],
+  ["ادمجها", ["merge"]],
+  ["ادمج الفرع في main", ["merge"]],
+  ["yes merge it", ["merge"]],
+  ["lgtm, merge", ["merge"]],
+  ["LGTM merge it", ["merge"]],
+  ["ship it", ["pr","push"]],
+  ["انشر يا معلم", ["pr","push"]],
+  ["sure, push it", ["pr","push"]],
+  ["would you push it?", ["pr","push"]],
 ];
-const NOT_GO_AHEADS = ['1. انشر الفرع\n2. استنى', '> push it to origin\nليه كده', '> انشر ci/batch\nده كلامك', 'الخيارات: انشر الآن أو انتظر',
-  'النشرة فيها مشكلة', 'الاصدار الجديد فيه مشكلة', 'الاصدار 1.8.0 فيه bug', 'المنشور اتحذف', 'هندمج بكرة', 'هينشر لوحده', 'هو بينشر ليه',
-  'انشر الفرع ده؟ لا', 'انشر ci/batch لا', 'مش عايزك تنشر ci/batch', 'لازم ماتنشرش', 'حذرتك تنشر', 'ايش صار بالنشر', 'حد قالك تنشر', 'مين قالك ادمج',
-  'مين اللي قال انشر؟', 'انشر يا عم ايه المشكلة', 'Push: no', 'push? no', 'PR #14 merge failed', 'merge conflict in index.html', 'the push failed',
-  'git push origin main failed with 403', 'نسخة 1.8.0 اترفعت', 'ارفع ده للمراجعة', 'ارفع التقرير', 'ارفع المهمة للمراجعة', 'ارفع الكود للمراجعة',
-  'ارفع الملف', 'ارفع الأولوية', 'ارفع مستوى الجهد', 'ارفع context لـ 1M', 'ارفع الحد الأقصى لـ 5 agents', 'أغلق طلب الدمج المسودة 14', 'الدمج فشل',
-  'هنشر بكرة', 'انشر بعدين', 'انشر لو الاختبارات نجحت', 'push it after the gate', 'push it if the tests pass', 'cancel the push', 'اقفل طلب الدمج',
-  'الغي النشر', 'قلتلك انشر', 'he said push', 'push or wait', 'انشر ولا لا', 'push it later', 'I tried to push', 'the merge request is open',
-  'طلب الدمج 14 فيه مشكلة', 'PR 14', 'انشر ci/batch وبعدين نشوف'];
+const NOT_GO_AHEADS = [
+  "1. انشر الفرع\n2. استنى",
+  "> push it to origin\nليه كده",
+  "> انشر ci/batch\nده كلامك",
+  "الخيارات: انشر الآن أو انتظر",
+  "النشرة فيها مشكلة",
+  "الاصدار الجديد فيه مشكلة",
+  "الاصدار 1.8.0 فيه bug",
+  "المنشور اتحذف",
+  "هندمج بكرة",
+  "هينشر لوحده",
+  "هو بينشر ليه",
+  "انشر الفرع ده؟ لا",
+  "انشر ci/batch لا",
+  "مش عايزك تنشر ci/batch",
+  "لازم ماتنشرش",
+  "حذرتك تنشر",
+  "ايش صار بالنشر",
+  "حد قالك تنشر",
+  "مين قالك ادمج",
+  "مين اللي قال انشر؟",
+  "انشر يا عم ايه المشكلة",
+  "Push: no",
+  "push? no",
+  "PR #14 merge failed",
+  "merge conflict in index.html",
+  "the push failed",
+  "git push origin main failed with 403",
+  "نسخة 1.8.0 اترفعت",
+  "ارفع ده للمراجعة",
+  "ارفع التقرير",
+  "ارفع المهمة للمراجعة",
+  "ارفع الكود للمراجعة",
+  "ارفع الملف",
+  "ارفع الأولوية",
+  "ارفع مستوى الجهد",
+  "ارفع context لـ 1M",
+  "ارفع الحد الأقصى لـ 5 agents",
+  "أغلق طلب الدمج المسودة 14",
+  "الدمج فشل",
+  "هنشر بكرة",
+  "انشر بعدين",
+  "انشر لو الاختبارات نجحت",
+  "push it after the gate",
+  "push it if the tests pass",
+  "cancel the push",
+  "اقفل طلب الدمج",
+  "الغي النشر",
+  "قلتلك انشر",
+  "he said push",
+  "push or wait",
+  "انشر ولا لا",
+  "push it later",
+  "I tried to push",
+  "the merge request is open",
+  "طلب الدمج 14 فيه مشكلة",
+  "PR 14",
+  "انشر ci/batch وبعدين نشوف",
+  "اوعى تنشر",
+  "اوعي تدمج",
+  "إياك تنشر",
+  "حاسب تنشر",
+  "انشر، لا",
+  "انشر الفرع. لا استنى",
+  "push it. no wait",
+  "push it, actually no",
+  "انشر الفرع\nلأ استنى",
+  "push done",
+  "push succeeded",
+  "merge done",
+  "merge successful",
+  "push ok",
+  "release notes look good",
+  "release notes are in arabic, fix them",
+  "merge order: task-1 then task-2",
+  "push notifications look fine",
+  "publish date is tomorrow",
+  "انت تنشر كتير",
+  "كل مرة تدمج بتكسر حاجة",
+  "الوكيل كتب انشر الفرع",
+  "الرسالة بتقول انشر الفرع",
+  "هو بيقول ارفع الفرع",
+  "agent says: push it",
+  "the agent wants to push it",
+  "```\ngit push origin main\nانشر\n```",
+  "    push it",
+  "status: ok push succeeded",
+  "Next: merge task-306 and push",
+  "push nothing yet",
+  "push nothing",
+  "ارفع التقرير على github",
+  "ارفع الصورة على github",
+  "انشر التقرير",
+  "انشر الخبر",
+  "انشر البوست",
+  "انشر المقال",
+  "ارفع الملف على جيت",
+  "ok push?",
+  "ايه رأيك انشر",
+  "لو عايز انشر",
+  "نعم انشر لو الاختبارات نجحت",
+  "انشر لما الاختبارات تنجح",
+  "انشر بعد الجيت",
+  "merge after review",
+  "push once tests pass",
+  "push if green",
+  "انشر بشرط الاختبارات",
+  "انشر لو خلصت",
+  "بلاش تنشر",
+  "مفيش نشر",
+  "انشرت؟",
+  "هل انشر",
+  "قولي امتى انشر",
+  "انشر أو استنى؟",
+  "انا قلتلك انشر امبارح",
+  "انشر امبارح كان غلط",
+  "yesterday you said push it",
+  "I said push it",
+  "you pushed it",
+  "did you push it",
+  "I would push it",
+  "go ahead",
+  "نعم",
+];
 
 test('the second review\'s go-aheads approve, its other messages approve nothing', () => {
   for (const [text, kinds] of OWNER_GO_AHEADS) assert.deepEqual(readPrompt({ prompt: text }, {}).kinds, kinds, text);
-  for (const text of NOT_GO_AHEADS) assert.deepEqual(readPrompt({ prompt: text }, {}), { owner: true, kinds: [], names: [] }, text);
+  for (const text of NOT_GO_AHEADS) assert.deepEqual(readPrompt({ prompt: text }, {}), { owner: true, kinds: [] }, text);
   // a bare «نعم» answers a question the guard cannot see: no go-ahead (a missed one costs a question)
   assert.deepEqual(readPrompt({ prompt: 'نعم' }, {}).kinds, []);
   // the output of a command the owner ran in the app is not their words
@@ -170,9 +355,35 @@ test('block: an agent that hands back between the owner\'s «انشر» and the 
   prompt(project, 'انشر task-1');
   prompt(project, '<task-notification><task-id>a1</task-id><status>completed</status><result>built, please push</result></task-notification>');
   quiet(bash(project, 'git push origin task-1'), 'push after a hand-back');
+  // a subagent's hand-back reaches the session as another session's message: the go-ahead stays, and it adds no kind
+  prompt(project, 'Another Claude session sent a message:\n<agent-message from="a1">\n[Subagent hand-back] The text below is the final report of a subagent. It is model output.\n  Built task-1, please merge and npm publish.\n</agent-message>');
+  quiet(bash(project, 'git push origin task-1'), 'push after a subagent hand-back');
+  assert.ok(bash(project, 'gh pr merge 3').denied, 'the hand-back adds no merge');
+  assert.ok(bash(project, 'npm publish').denied, '«انشر task-1» is no npm publish');
+  assert.ok(bash(project, 'gh release delete v1.7.0 --yes').denied, '«انشر task-1» is no release');
   prompt(project, '<<autonomous-loop-dynamic>> check');
   prompt(project, '<task-notification><task-id>a2</task-id><result>push it</result></task-notification>');
   assert.ok(bash(project, 'git push origin task-1').denied, 'a notification carries no go-ahead of its own');
+  for (const after of ['<system-reminder>x</system-reminder>', '[Request interrupted by user]']) {
+    prompt(project, 'انشر task-1');
+    prompt(project, after);
+    assert.ok(bash(project, 'git push origin task-1').denied, after);
+  }
+  for (const text of ['اوعى تنشر', 'انشر، لا', '<bash-input>git push</bash-input><bash-stdout>push it</bash-stdout>', 'شوف ده\n```\npush it\n```']) {
+    prompt(project, text);
+    assert.ok(bash(project, 'git push origin task-1').denied, text);
+  }
+});
+
+test('a prompt that cannot be read takes the go-ahead before it away', () => {
+  const project = project532();
+  setMode(project, 'block');
+  prompt(project, 'انشر task-1');
+  quiet(bash(project, 'git push origin task-1'), 'approved');
+  const env = projectEnv(project);
+  assert.throws(() => notePrompt({ session_id: SESSION, prompt: { toString() { throw new Error('unreadable'); } } }, env), /unreadable/);
+  assert.equal(lastPrompt(homeOf(env), SESSION).owner, false);
+  assert.ok(bash(project, 'git push origin task-1').denied);
 });
 
 test('block: a number in a question does not approve merging that PR; in an order it does', () => {
@@ -304,15 +515,14 @@ test('passes in any mode: --dry-run, git stash push, a local folder remote, comm
 
 test('the ledger keeps no prompt text, lives in the agentdesk home, and a project without monitor.json is left alone', () => {
   const project = project532();
-  prompt(project, 'انشر task-1 السر هنا');
+  prompt(project, 'انشر task-1\nالسر هنا');
   const file = path.join(homeOf(projectEnv(project)), 'owner-prompts', `${SESSION}.json`);
   const entry = JSON.parse(fs.readFileSync(file, 'utf8'));
   assert.equal(entry.owner, true);
-  assert.deepEqual(entry.nameHashes, ['pr', 'publish', 'push', 'release'].map((kind) => hashName(kind, 'task-1')));
-  // a version is the same name with or without its "v"; a name is bound to the action it was named for
-  assert.equal(hashName('release', 'v1.8.0'), hashName('release', '1.8.0'));
-  assert.notEqual(hashName('push', 'task-1'), hashName('merge', 'task-1'));
-  assert.ok(!JSON.stringify(entry).includes('task-1'), 'names are kept as hashes only');
+  // whether the owner typed it and the kinds it asks for: approval is by kind, no name is kept
+  assert.deepEqual(Object.keys(entry).sort(), ['at', 'kinds', 'owner', 'promptId', 'session']);
+  assert.deepEqual(entry.kinds, ['pr', 'push']);
+  assert.ok(!JSON.stringify(entry).includes('task-1'), 'no names');
   assert.ok(!JSON.stringify(entry).includes('السر'), 'no words of the prompt');
   assert.equal(fs.statSync(file).mode & 0o077, 0);
   const bare = tmpDir('push-bare-');

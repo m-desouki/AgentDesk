@@ -48,18 +48,12 @@ const lastPrompt = (home, session) => {
   const entry = readOwnJson(ledgerFileIn(home, session));
   if (!entry || entry.session !== session) return null;
   return { promptId: String(entry.promptId || ""), at: String(entry.at || ""), owner: entry.owner === true,
-    kinds: Array.isArray(entry.kinds) ? entry.kinds.filter((kind) => KINDS.includes(kind)) : [],
-    nameHashes: Array.isArray(entry.nameHashes) ? entry.nameHashes.filter((name) => typeof name === "string") : [] };
+    kinds: Array.isArray(entry.kinds) ? entry.kinds.filter((kind) => KINDS.includes(kind)) : [] };
 };
 
-// A name with the action it was named for, as the ledger keeps it: lower case, without "#" or the "v" of a version (v1.8.0 is 1.8.0), hashed.
-const hashName = (kind, name) => crypto.createHash("sha256")
-  .update(`${kind}:${String(name).replace(/^#/, "").replace(/^v(?=\d)/i, "").toLowerCase()}`).digest("hex").slice(0, 32);
-
-// Whether that prompt approves an action of this kind on these targets (branch names, a release tag): the owner wrote it, and it names
-// the action, or one of the targets for this action.
-const approves = (entry, kind, targets = []) => !!entry && entry.owner
-  && (entry.kinds.includes(kind) || targets.some((target) => target && entry.nameHashes.includes(hashName(kind, target))));
+// Whether that prompt approves an action of this kind: the owner wrote it and asked for that kind. By kind, not by name: the words are
+// read for the kinds only (lib/push-words.js).
+const approves = (entry, kind) => !!entry && entry.owner && entry.kinds.includes(kind);
 
 // A remote that is a folder of this computer: a push there publishes nothing.
 const isLocalRemote = (url) => /^(?:\/|\.{1,2}(?:\/|$)|~\/|file:)/.test(String(url || "")) || /^[A-Za-z]:[\\/]/.test(String(url || ""));
@@ -77,4 +71,4 @@ const homeFor = (env, root) => {
   return path.join(own(), ".agentdesk");
 };
 
-module.exports = { hashName, KINDS, MODES, DEFAULT_MODE, SESSION_ID, settingsFileIn, ledgerFileIn, modeIn, lastPrompt, approves, isLocalRemote, homeFor, readOwnJson };
+module.exports = { KINDS, MODES, DEFAULT_MODE, SESSION_ID, settingsFileIn, ledgerFileIn, modeIn, lastPrompt, approves, isLocalRemote, homeFor, readOwnJson };

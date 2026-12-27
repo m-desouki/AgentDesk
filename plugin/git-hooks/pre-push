@@ -50,7 +50,7 @@ try {
   if (!targets.size) process.exit(0);
   const session = process.env.CLAUDE_CODE_SESSION_ID;
   const entry = approval.lastPrompt(home, session);
-  if (approval.approves(entry, "push", [...targets])) process.exit(0);
+  if (approval.approves(entry, "push")) process.exit(0);
   const why = !entry ? "no message of the owner is on record for this session" : !entry.owner ? "the last message of this turn was not typed by the owner" : "the owner\u0027s last message does not name a push";
   const what = `git push to ${remote} (${[...targets].join(", ")})`;
   try {

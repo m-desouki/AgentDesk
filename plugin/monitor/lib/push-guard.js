@@ -7,11 +7,12 @@
 // a push to a local folder. The words are read as guard-branch.js reads git: the text of the command, so it guards against mistakes; it
 // is not a security boundary.
 //
-// What approves it: the session's last prompt was typed by the owner and, in their own words, names the action (a branch, tag or PR
-// name counts only beside such a word, for that action). The owner writes short Arabic or English and no magic word is asked for (the
-// words: lib/push-words.js); in doubt nothing counts. Never the owner's: system reminders, cron and wake-up prompts, agent and other
-// sessions' messages, task notifications (which leave the go-ahead before them), command output and a pasted block (only what is around
-// it counts). The prompt text itself is never stored: only the kinds and the branch-like words it names, as hashes.
+// What approves it: the session's last prompt was typed by the owner and, in their own words, asks for that kind of action (push, pull
+// request, merge, release, npm publish). Approval is by kind within the turn, not by name: «انشر ci/batch» allows a push of task-999 too.
+// The owner writes short Arabic or English and no magic word is asked for (the words: lib/push-words.js); in doubt nothing counts. Never
+// the owner's: system reminders, cron and wake-up prompts, agent and other sessions' messages, task notifications and agent hand-backs
+// (which leave the go-ahead before them), command output and a pasted block (only what is around it counts). The prompt text itself is
+// never stored: only the kinds it asks for.
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -23,7 +24,6 @@ const { homeOf, writeOwn } = require('./session-binding');
 const approval = require('./push-approval');
 const { approvalIn, ASK_EXAMPLE } = require('./push-words');
 
-const MAX_NAMES = 20;
 const KEEP_MS = 30 * 24 * 3600 * 1000;
 
 // ---- the prompt ------------------------------------------------------------------------------------------------------------------------
@@ -43,41 +43,49 @@ const markedNotTyped = (event) => {
 
 // Output of commands the owner ran in the app (! commands, local slash commands), which the prompt carries: not their words.
 const COMMAND_OUTPUT = /<(bash-stdout|bash-stderr|local-command-stdout|local-command-stderr)\b[^>]*>[\s\S]*?<\/\1>/g;
-const AGENT_DONE = /^\s*<task-notification\b/;
+// An agent that finished: a task notification, or a subagent's hand-back that reaches the session as another session's message.
+const AGENT_DONE = /^\s*(?:<task-notification\b|Another Claude session sent a message:\s*<agent-message\b[^>]*>\s*\[Subagent hand-back\])/;
 // The owner's own words: without reminders, pasted blocks and command output.
 const ownWords = (prompt) => String(prompt || '').replace(REMINDERS, ' ').replace(PASTED, ' ').replace(COMMAND_OUTPUT, ' ');
 
 // A prompt that a program wrote: claude -p and the Agent SDK set CLAUDE_CODE_ENTRYPOINT to sdk-cli, sdk-ts, sdk-py (the desktop app: claude-desktop).
 const fromProgram = (env) => /^sdk/i.test(String(env.CLAUDE_CODE_ENTRYPOINT || ''));
 
-// { owner, kinds, names } of one prompt event: the actions and the branch, tag or PR names (lower case) its approving clauses hold
-// (lib/push-words.js).
+// { owner, kinds } of one prompt event: the kinds of action the owner's words ask for (lib/push-words.js).
 const readPrompt = (event, env = process.env) => {
   const prompt = String(event.prompt || '');
   const own = ownWords(prompt);
   const owner = isOwnerPrompt(prompt) && !NOT_TYPED.test(prompt.replace(REMINDERS, '')) && !markedNotTyped(event) && !fromProgram(env) && own.trim() !== '';
-  if (!owner) return { owner, kinds: [], names: [] };
-  const { kinds, names } = approvalIn(own);
-  return { owner, kinds, names: names.slice(0, MAX_NAMES) };
+  if (!owner) return { owner, kinds: [] };
+  return { owner, kinds: approvalIn(own).kinds };
 };
 
-// Writes the session's last prompt (UserPromptSubmit). Throws when it cannot: the caller logs it, and the guard then finds the prompt
-// before, or none.
+// Takes away the go-ahead on record: a non-owner entry over it, or no file when even that cannot be written.
+const dropApproval = (file, session, now) => {
+  try { writeOwn(file, { session, promptId: `p-failed-${now.toString(36)}`, at: new Date(now).toISOString(), owner: false, kinds: [] }); } catch {
+    try { fs.rmSync(file, { force: true }); } catch { /* the guard then reads what is there */ }
+  }
+};
+
+// Writes the session's last prompt (UserPromptSubmit). Throws when it cannot (the caller logs it); the go-ahead of the prompt before
+// is taken away first, so a prompt that could not be read or recorded never leaves it standing.
 const notePrompt = (event, env = process.env, now = Date.now()) => {
   const session = String(event.session_id || '');
   if (!approval.SESSION_ID.test(session)) return null;
-  const { owner, kinds, names } = readPrompt(event, env);
-  // An agent that finishes reaches the session as a prompt (<task-notification>): it is nobody's word, and the owner's go-ahead given
-  // before it (a publish word, then the build agent hands back, then the push) stays.
+  const file = approval.ledgerFileIn(homeOf(env), session);
+  let read;
+  try { read = readPrompt(event, env); } catch (error) { dropApproval(file, session, now); throw error; }
+  const { owner, kinds } = read;
+  // An agent that finishes reaches the session as a prompt (a task notification, a hand-back): it is nobody's word and adds no kind,
+  // and the owner's go-ahead given before it (a publish word, then the build agent hands back, then the push) stays.
   if (!owner && AGENT_DONE.test(String(event.prompt || '').replace(REMINDERS, ''))) {
     const before = approval.lastPrompt(homeOf(env), session);
     if (before && before.owner) return null;
   }
   const promptId = typeof event.prompt_id === 'string' && event.prompt_id ? event.prompt_id.slice(0, 128) : `p-${now.toString(36)}-${crypto.randomBytes(4).toString('hex')}`;
-  // the names as hashes only: the ledger holds no words of the prompt
-  const entry = { session, promptId, at: new Date(now).toISOString(), owner, kinds, nameHashes: kinds.flatMap((kind) => names.map((name) => approval.hashName(kind, name))) };
-  const file = approval.ledgerFileIn(homeOf(env), session);
-  writeOwn(file, entry);
+  // no words of the prompt: whether the owner typed it and the kinds it asks for
+  const entry = { session, promptId, at: new Date(now).toISOString(), owner, kinds };
+  try { writeOwn(file, entry); } catch (error) { dropApproval(file, session, now); throw error; }
   // the records of sessions without a prompt for 30 days go
   try {
     for (const name of fs.readdirSync(path.dirname(file))) {
@@ -160,7 +168,7 @@ const judge = ({ command, cwd, session, root, env = process.env }) => {
   const actions = actionsIn(command, cwd);
   if (!actions.length) return { mode, actions, missing: [], entry: null };
   const entry = approval.lastPrompt(home, session);
-  return { mode, actions, missing: actions.filter((action) => !approval.approves(entry, action.kind, action.targets)), entry };
+  return { mode, actions, missing: actions.filter((action) => !approval.approves(entry, action.kind)), entry };
 };
 
 const shortText = (text) => (text.length > 120 ? `${text.slice(0, 117)}...` : text);
