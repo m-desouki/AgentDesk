@@ -422,7 +422,7 @@ test('issue #3: a finished task waiting on another one shows an hourglass naming
   assert.equal(rowStatusKind({ ...released, waitingOn: 'nonsense' }), 'review', 'only a TASK-n counts');
   const script = scriptOf(html);
   assert.match(script, /const st = rowStatusKind\(r\);/, 'the task row takes its icon from the one rule');
-  assert.match(script, /\$\{waitingOnChip\(r\)\}<bdi\$\{bdiDir\(r\.title\)\}>\$\{esc\(r\.title\)\}<\/bdi>/);
+  assert.match(script, /\$\{waitingOnChip\(r\)\}\$\{resultTagOf\(r\.id\)\}<bdi\$\{bdiDir\(r\.title\)\}>\$\{esc\(r\.title\)\}<\/bdi>/);
   assert.match(script, /:\$\{r\.waitingOn \|\| ''\}`\)\}"/, 'the row is redrawn when what it waits on changes');
   assert.match(script, /const waiting = open\.filter\(\(r\) => rowStatusKind\(r\) === 'wait'\)\.length;/, 'the header\'s pause count leaves out the rows that wait on a task');
 });

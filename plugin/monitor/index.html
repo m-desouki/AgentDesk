@@ -495,6 +495,7 @@
   .today-cell b svg { width: 15px; height: 15px; color: var(--muted); }
   .today-cell.good b svg { color: var(--green); } .today-cell.bad b svg { color: var(--red); }
   .tag.ic { padding: 0 5px; }
+  .tag.result-undelivered { margin-inline-start: 6px; }
   .tag.ic svg { width: 14px; height: 14px; }
   .lastact { display: inline-flex; align-items: center; gap: 4px; }
   .lastact svg { width: 13px; height: 13px; }
@@ -850,7 +851,7 @@
     .ox-ops .ox-c-id > .bug-pre { position: absolute; inset-inline-end: 100%; margin: 0; }
     .ox-ops .ox-c-id > .bug-pre svg { width: 10px; height: 10px; vertical-align: top; }
     .ox-ops .ox-id, .ox-ops .ox-t > .bug-pre { display: none; }
-    .ox-ops .ox-t.ids > .ox-wo, .ox-ops .ox-t.ids > .cr-mark { order: 1; }
+    .ox-ops .ox-t.ids > .ox-wo, .ox-ops .ox-t.ids > .cr-mark, .ox-ops .ox-t.ids > .result-undelivered { order: 1; }
     .ox-ops .ox-t.ids > .cr-mark { margin: 0 0 0 6px; }
     [dir="rtl"] .ox-ops .ox-t.ids > .cr-mark { margin: 0 6px 0 0; }
     .ox-ops .cr-fin { grid-column: 4 / 6; }
@@ -858,7 +859,8 @@
     .ox-ops .ox-t.ids { flex-wrap: wrap; row-gap: 3px; }
     .ox-ops .ox-t.ids > bdi { flex: 1 1 8em; max-width: max-content; }
     .ox-ops .ox-t.ids > .ox-wo { flex: 0 1 auto; min-width: 0; margin-inline: 0; white-space: normal; }
-    .ox-ops .ox-t.ids:has(> .ox-wo) { column-gap: 8px; }
+    .ox-ops .ox-t.ids > .result-undelivered { flex: 0 1 auto; min-width: 0; margin-inline: 0; white-space: normal; }
+    .ox-ops .ox-t.ids:has(> .ox-wo, > .result-undelivered) { column-gap: 8px; }
   }
   @media (min-width: 561px) and (max-width: 999px) {
     .ox-ops { grid-template-columns: 24px max-content minmax(48px, 1fr) minmax(104px, 146px) 34px max-content; }
@@ -870,7 +872,9 @@
      The table takes this form up to 560 px: beside its other columns one line leaves the title no room. */
   @media (max-width: 560px) {
     .ox-ops .ox-id { display: inline-block; min-width: calc(var(--idn, 8) * 1ch); font: 12px var(--mono); white-space: nowrap; }
-    .ox-ops .ox-t > .bug-pre, .ox-ops .ox-t > .ox-wo, .ox-ops .ox-t > .cr-mark { float: inline-end; margin-block: 1px 0; margin-inline: 6px 0; }
+    .ox-ops .ox-t > .bug-pre, .ox-ops .ox-t > .ox-wo, .ox-ops .ox-t > .cr-mark, .ox-ops .ox-t > .result-undelivered { float: inline-end; margin-block: 1px 0; margin-inline: 6px 0; }
+    /* under a mark already there, never beside it, so the title keeps room; low enough that the two fit the title's two lines */
+    .ox-ops .ox-t > .result-undelivered { clear: inline-end; margin-block: 0; min-height: 18px; line-height: 16px; }
     .ox-ops .ox-t > .cr-mark { margin: 1px 0 0 6px; }
     [dir="rtl"] .ox-ops .ox-t > .cr-mark { margin: 1px 6px 0 0; }
     /* the further tasks as a count, as in the one-line row: their ids would leave the title no room beside the id */
@@ -1177,7 +1181,7 @@
     /* A title or a side-work note in the other language: its words run their own way in a box of their own, beside the number slot, so
        two lines are cut after the last words that show. The marks go to the end of the line, under the title when it would get too narrow. */
     .ox-ops .ox-tr > .ox-t:has(> bdi[data-line]) { display: flex; flex-wrap: wrap; align-items: baseline; row-gap: 3px; }
-    .ox-ops .ox-tr > .ox-t:has(> bdi[data-line]) > :is(.bug-pre, .ox-wo, .cr-mark, .stall) { order: 1; margin-inline-start: auto; }
+    .ox-ops .ox-tr > .ox-t:has(> bdi[data-line]) > :is(.bug-pre, .ox-wo, .cr-mark, .stall, .result-undelivered) { order: 1; margin-inline-start: auto; }
     .ox-ops .ox-tr > .ox-t:has(> bdi[data-line]) > bdi { flex: 1 1 8em; min-width: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-inline-end: -12px; padding-inline-end: 12px; } /* room for the "…" */
   }
   @media (max-width: 480px) {
@@ -1364,11 +1368,12 @@
     .hc .v { grid-column: 1 / -1; flex-wrap: wrap; gap: 2px 5px; height: auto; min-height: 24px; }
     .hc .v .pair { gap: 2px 6px; } .hc .v .ag-n, .hc .v .fig { gap: 2px; }
   }
-  /* Up to 760 px the gate card is too narrow for its state beside its name and for the percentage beside the task: the square says the state
-     (the tooltip says it in words), the id keeps its line whole, and the percentage is a thin bar under it. */
+  /* Up to 760 px the gate card is too narrow for the percentage beside the task: the id keeps its line whole, and the percentage is a thin bar
+     under it. While the gate runs, the state word goes too (the square and the bar say it); passed, failed and stopped keep their word, for
+     only the square's colour would tell them apart. */
   .hc .v .gbar { display: none; }
   @container health (min-width: 544px) and (max-width: 760px) {
-    .hc .kst, .hc[data-jump="tests-sec"] .v .pct { display: none; }
+    .hc[data-jump="tests-sec"]:has(.bdg.run) .kst, .hc[data-jump="tests-sec"] .v .pct { display: none; }
     .hc .v .gid { white-space: nowrap; }
     .hc .v .gbar { display: block; flex: 1 0 100%; height: 3px; margin-top: 3px; border-radius: 3px; background: var(--line-2); overflow: hidden; }
     .hc .v .gbar i { display: block; height: 100%; border-radius: inherit; background: var(--blue); }
@@ -2025,7 +2030,7 @@ const resultTag = (t) => {
   const open = t?.resultUndelivered;
   if (!open) return '';
   const tip = tx('tasks.resultUndeliveredTip', { when: ago(open.at) });
-  return `<span class="tag result-undelivered" style="margin-inline-start:6px;border-color:var(--amber);color:var(--amber)" title="${esc(tip)}" aria-label="${esc(tip)}">${tx('tasks.resultUndelivered')}</span>`;
+  return `<span class="tag result-undelivered" style="border-color:var(--amber);color:var(--amber)" title="${esc(tip)}" aria-label="${esc(tip)}">${tx('tasks.resultUndelivered')}</span>`;
 };
 const resultTagOf = (id) => resultTag((lastState?.tasks || []).find((t) => t.id === id));
 const DEPLOY_CHIP = { pending: [tx('deploy.chip').pending, 'var(--amber)'], deployed: [tx('deploy.chip').deployed, 'var(--green)'] };
@@ -4079,7 +4084,7 @@ const opsRow = (r) => {
   const doing = p.step || (r.aside || st === 'dep' ? pipeWhat(r) : labels[at]);
   return `<div class="row ox-tr${r.state === 'done' ? ' ox-quiet' : ''}${r.state === 'run' ? stallClass(a) : ''}" data-item="${esc(r.id)}" tabindex="0" data-key="${esc(`pipe:${r.id}:${r.step}:${r.state}:${resultTagOf(r.id) ? 'undelivered' : ''}:${r.waitingOn || ''}`)}" title="${esc(`${r.title}${note ? ` · ${note}` : ''}`)}">
     ${taskSign(st, isHeldRun(a) ? a.step : pipeWhat(r), r.id, asksOwner)}${idCell(r.id, pre)}
-    <span class="ox-t ids">${r.state === 'run' ? creditMark(a) : ''}${pre}<span class="ox-id"><span class="en">${esc(r.id)}</span></span>${alsoTasksChip(a)}${waitingOnChip(r)}<bdi${bdiDir(r.title)}>${esc(r.title)}</bdi>${resultTagOf(r.id)}${r.state === 'run' && a ? stallBadge(a.stall) : ''}</span>
+    <span class="ox-t ids">${r.state === 'run' ? creditMark(a) : ''}${pre}<span class="ox-id"><span class="en">${esc(r.id)}</span></span>${alsoTasksChip(a)}${waitingOnChip(r)}${resultTagOf(r.id)}<bdi${bdiDir(r.title)}>${esc(r.title)}</bdi>${r.state === 'run' && a ? stallBadge(a.stall) : ''}</span>
     <span class="ox-stage">${pctCell(key, p, `${cap} · ${pipeWhat(r)}`)}<span class="ox-bars" title="${esc(`${cap} · ${pipeWhat(r)}${r.staleGate ? ` · ${tx('pipe.staleGateTip', r.staleGate)}` : ''}`)}">${segs(stageStates(r, labels.length), cap)}<span class="sl ${r.state}"><span class="sn">${at + 1}/${labels.length}</span> · ${bdi(esc(doing))}</span></span></span>
     <span class="ox-who">${who}</span><span class="ox-end">${time}</span>
   </div>${(r.also || []).map((x) => alsoRow(r, x)).join('')}`;

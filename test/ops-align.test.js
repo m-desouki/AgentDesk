@@ -80,3 +80,47 @@ test('from 544 to 760px the gate card keeps a long id whole on one line, with a 
     assert.deepEqual(found, { whole: true, word: !narrow, pct: !narrow, bar: narrow }, `${width}px`);
   }
 });
+
+// A result that has not reached the owner is marked on the running row: the mark stays in sight, whole, beside a title of any length.
+for (const [language, title] of [['ar', 'صفحة الإعدادات: عنوان عربي طويل جدا يحتاج إلى أكثر من سطرين على شاشة هاتف ضيقة حتى يظهر القص في آخره'], ['en', 'Settings page: a very long English title that has to wrap over more than two lines of a narrow phone screen for sure'], ['ar', 'Settings page: a very long English title that has to wrap over more than two lines of a narrow phone screen for sure']]) {
+  test(`the "not delivered" mark is whole and in sight beside a long title (${language}, ${title.slice(0, 4)})`, { skip: SKIP, timeout: 120000 }, async (t) => {
+    const { run, size, load } = await openPage(t, { language });
+    await load();
+    await run(`window.fetch = () => new Promise(() => {}); const at = new Date().toISOString();
+      lastState = { ...lastState, workers: [], tasks: [{ id: 'TASK-1234.12', resultUndelivered: { at } }], pipeline: { loose: [], rows: [
+        { id: 'TASK-1234.12', title: ${JSON.stringify(title)}, status: 'In Progress', step: 0, state: 'wait', local: true, agent: null, lastNote: '', since: at, times: [] },
+        { id: 'TASK-1234.13', title: ${JSON.stringify(title)}, status: 'In Progress', step: 0, state: 'wait', local: true, agent: null, lastNote: '', since: at, times: [], waitingOn: 'TASK-43' }] } };
+      lastState.tasks.push({ id: 'TASK-1234.13', resultUndelivered: { at } });
+      renderNow(lastState)`);
+    for (const width of [375, 561, 643]) {
+      await size(width, 900);
+      const rows = await run(`[...document.querySelectorAll('#now .ox-ops > .ox-tr .ox-t')].map((cell) => { const mark = cell.querySelector('.result-undelivered'), words = cell.querySelector(':scope > bdi');
+        const c = cell.getBoundingClientRect(), m = mark.getBoundingClientRect();
+        return { inside: m.width > 0 && m.left >= c.left - 1 && m.right <= c.right + 1 && m.top >= c.top - 1 && m.bottom <= c.bottom + 1, uncut: mark.scrollWidth <= mark.clientWidth + 1,
+          clear: [...words.getClientRects()].every((w) => w.right < m.left + 1 || w.left > m.right - 1 || w.bottom < m.top + 2 || w.top > m.bottom - 2 || w.top >= c.bottom) }; })`);
+      assert.equal(rows.length, 2);
+      for (const found of rows) {
+        assert.equal(found.inside && found.uncut, true, `${width}px: ${JSON.stringify(rows)}`);
+        if (width > 560) assert.equal(found.clear, true, `${width}px: ${JSON.stringify(rows)}`);
+      }
+    }
+  });
+}
+
+test('from 544 to 760px only a running gate drops its state word: passed, failed and stopped keep it', { skip: SKIP, timeout: 120000 }, async (t) => {
+  for (const language of ['ar', 'en']) {
+    const { run, size, load } = await openPage(t, { language });
+    await load();
+    await run("window.fetch = () => new Promise(() => {})");
+    const shown = "document.querySelector('#hcells .hc[data-jump=tests-sec] .kst').getClientRects().length > 0";
+    for (const [result, word] of [[null, false], ['passed', true], ['failed', true], ['stopped', true]]) {
+      await run(result
+        ? `gates = { running: [], recent: [{ id: 'TASK-7', result: '${result}', finishedAt: new Date().toISOString() }] }; renderHealth()`
+        : "gates = { running: [{ id: 'TASK-7', startedAt: new Date().toISOString(), usualMs: 100000 }] }; renderHealth()");
+      for (const width of [561, 643, 760]) {
+        await size(width, 900);
+        assert.equal(await run(shown), word, `${language} ${width}px ${result || 'running'}`);
+      }
+    }
+  }
+});
