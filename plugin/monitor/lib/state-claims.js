@@ -14,6 +14,7 @@ const { tasksOf } = require('./agent-tasks');
 const { isJob } = require('./job-host');
 const { readChecks, isQueued } = require('./gate-result');
 const { readCredit } = require('./credit-spend');
+const { escapeRegExp } = require('./plain-name');
 const { WORDS, WORD, UNSURE_EN, UNSURE_AR, STAGE, MARK, GATE_OF, AFTER, TAIL, ENDS, CLAUSE_END, SENTENCES, HEADER_DOUBT, WORKS, STILL, FAILURE } = require('./state-claims-data');
 
 const rowsOf = (config) => Object.values(readStateJsonOr(path.join(config.stateDir, 'agents.json'), {}) || {}).filter((row) => row && typeof row === 'object');
@@ -146,7 +147,7 @@ const claimsIn = (message) => {
 // ---- against the record ----
 const GIT_MS = 2000;
 const git = (repo, args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', timeout: GIT_MS, stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 8 * 1024 * 1024 });
-const numberIn = (id) => id.replace(/^TASK-/i, '').replace(/\./g, '\\.');
+const numberIn = (id) => escapeRegExp(id.replace(/^TASK-/i, ''));
 
 // { merged, unmerged }. merged: a merge of the task stands on the main branch. unmerged, for the word "merged" alone, only when
 // nothing speaks for the work being there: the task has branches of its own name (a credit run's are attempts, not counted), each
@@ -174,7 +175,7 @@ const mergeFacts = (config, id) => {
 const factsOf = (config, id, { background = [], tasks = readTasks(path.join(config.backlogDir, 'tasks')), rows = rowsOf(config), checks = checksOf(config) } = {}) => {
   const task = tasks.get(id);
   if (!task) return null;
-  const names = new RegExp(`(?<![\\w-])${id.replace(/\./g, '\\.')}(?!\\w|\\.\\d)`, 'i');
+  const names = new RegExp(`(?<![\\w-])${escapeRegExp(id)}(?!\\w|\\.\\d)`, 'i');
   const own = rows.filter((row) => tasksOf(row).includes(id));
   const lastSign = (row) => Math.max(timeOf(row.startedAt), timeOf(row.resumedAt), timeOf(row.updatedAt), timeOf(row.endedAt));
   const newest = own.filter((row) => !isJob(row) && !row.sideOf).sort((one, other) => lastSign(other) - lastSign(one))[0];

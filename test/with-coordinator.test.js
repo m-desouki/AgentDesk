@@ -117,7 +117,7 @@ test('the card in the page: muted, with the answer and its options, and not coun
   ws = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
   let next = 0; const waiting = new Map();
-  ws.onmessage = (event) => { const msg = JSON.parse(event.data); waiting.get(msg.id)?.(msg); waiting.delete(msg.id); };
+  ws.onmessage = (event) => { const msg = JSON.parse(event.data); const handler = waiting.get(msg.id); if (typeof handler === 'function') handler(msg); waiting.delete(msg.id); };
   const send = (method, params = {}) => new Promise((done) => { const id = ++next; waiting.set(id, done); ws.send(JSON.stringify({ id, method, params })); });
   const run_ = async (expression) => (await send('Runtime.evaluate', { expression, returnByValue: true })).result?.result?.value;
   await send('Emulation.setDeviceMetricsOverride', { width: 570, height: 700, deviceScaleFactor: 1, mobile: false });

@@ -7,6 +7,7 @@ const net = require('net');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const { makeProject, needsBacklogCli, runScript, startScript, tmpDir, readJson, sleep, waitFor, MONITOR_DIR } = require('./helpers');
+const { forScript } = require('./support/for-script');
 const { createJanitorRuns, resultOf } = require('../plugin/monitor/lib/janitor-runs');
 const { decisionFacts } = require('../plugin/monitor/lib/decisions');
 const gateLock = require('../plugin/monitor/lib/gate-lock');
@@ -43,7 +44,7 @@ test('a result is ok, failed or refused', () => {
 test('runs never overlap, and what asks during a run gets one more', async (t) => {
   const project = makeProject();
   const marks = path.join(project.root, 'marks');
-  const fake = script('janitor.js', `const fs = require('fs'); const file = ${JSON.stringify(marks)}; fs.appendFileSync(file, 'begin\\n'); setTimeout(() => { fs.appendFileSync(file, 'end\\n'); ${report({ result: 'ok', reason: '', asks: [] })} }, 200);`);
+  const fake = script('janitor.js', `const fs = require('fs'); const file = ${forScript(marks)}; fs.appendFileSync(file, 'begin\\n'); setTimeout(() => { fs.appendFileSync(file, 'end\\n'); ${report({ result: 'ok', reason: '', asks: [] })} }, 200);`);
   fs.mkdirSync(project.stateDir, { recursive: true });
   const runs = createJanitorRuns({ config: configOf(project), stateDir: project.stateDir, script: fake });
   const first = runs.trigger('agent-ended');

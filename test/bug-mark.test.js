@@ -3,6 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { SKIP, openPage } = require('./support/browser-page');
+const { forScript } = require('./support/for-script');
 const i18n = require('../plugin/monitor/i18n');
 
 const taskFile = (dir, n, title, labels = []) => [`backlog/${dir}/task-${n} - Work.md`, `---\nid: TASK-${n}\ntitle: '${title}'\nstatus: To Do\n${labels.length ? `labels:\n${labels.map((label) => `  - ${label}\n`).join('')}` : ''}---\n\n## Description\n\n<!-- SECTION:DESCRIPTION:BEGIN -->\nThe total is wrong.\n<!-- SECTION:DESCRIPTION:END -->\n`];
@@ -87,7 +88,7 @@ for (const language of ['ar', 'en']) {
     await run('show([], [agent(1), agent(2)])');
     assert.deepEqual([(await run('sign(1)')).drawn, (await run('sign(2)')).drawn], ['bug', 'sign']);
     await run("var ended = (change) => ({ id: 'z', at: before(10), endedAt: before(9), outcome: 'done', model: 'sonnet', spentUsd: 1, ...change })");
-    const finished = (n, change) => run(`(() => { const one = drawnBox(finishedRow('TASK-${n}', 'x', ended(${JSON.stringify(change)}))); return { ...signOf(one), label: one.getAttribute('aria-label'), title: one.title }; })()`);
+    const finished = (n, change) => run(`(() => { const one = drawnBox(finishedRow('TASK-${n}', 'x', ended(${forScript(change)}))); return { ...signOf(one), label: one.getAttribute('aria-label'), title: one.title }; })()`);
     for (const n of [1, 4]) {
       const failed = await finished(n, { outcome: 'off-limits' });
       assert.deepEqual([failed.kind, failed.drawn, failed.before], ['ox-st fail is-bug', 'bug', []], `TASK-${n}`);

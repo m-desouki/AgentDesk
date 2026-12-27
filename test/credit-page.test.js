@@ -84,8 +84,8 @@ test('the service does not answer: one line says so and when it tries again, on 
     const drawnRow = `(() => { const row = document.querySelector('#now .ox-tr[data-item="TASK-7"]'); return row && [row.querySelector('.ox-st').className, row.querySelector('.sl').textContent.trim()].join('|'); })()`;
     await eventually(`${drawnRow} === ${JSON.stringify(`ox-st wait|${say('credit.steps').wait}`)}`, 'the row says that it waits, with the pause sign');
     // the same row for another reason, as a row of the table and as one of an agent; after a pause its clock is compared with nothing
-    const looksOf = (stepKind, step) => run(`(() => { const looks = (html) => { const box = document.createElement('div'); box.innerHTML = html; return [box.querySelector('.ox-st').className, box.querySelector('.sl').textContent.includes(${JSON.stringify(step)})]; };
-      const agent = { ...lastState.workers.find((one) => one.credit), stepKind: ${JSON.stringify(stepKind)}, step: ${JSON.stringify(step)} };
+    const looksOf = (stepKind, step) => run(`(() => { const looks = (html) => { const box = document.createElement('div'); box.innerHTML = html; return [box.querySelector('.ox-st').className, box.querySelector('.sl').textContent.includes(${forScript(step)})]; };
+      const agent = { ...lastState.workers.find((one) => one.credit), stepKind: ${forScript(stepKind)}, step: ${forScript(step)} };
       return [looks(agentRow(agent)), looks(opsRow({ id: 'TASK-7', title: 'x', state: 'run', step: 1, local: true, since: agent.startedAt, agent, times: [] })), agentUsual({ ...agent, expectedMs: 600000 }, null).ms]; })()`);
     for (const [kind, step] of [['wait', 'wait'], ['owner', 'owner'], ['turn', 'wait']]) assert.deepEqual(await looksOf(kind, say('credit.steps')[step]), [['ox-st wait', true], ['ox-st wait', true], 0], kind);
     assert.deepEqual((await looksOf('review', say('credit.steps').review)).slice(0, 2), [['ox-st run', true], ['ox-st run', true]]);
