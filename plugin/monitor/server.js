@@ -1972,20 +1972,26 @@ const scheduler = createScheduler({
 });
 // The facts of the health list (lib/health.js), looked at every HEALTH_EVERY_MS: a problem must show after its minute even when no file changes.
 const SERVER_STARTED_MS = Date.now();
-// A server started in a command sandbox may not list processes, for as long as it lives: looked at once.
+// A server started in a command sandbox may not list processes, for as long as it lives: known once `ps` answers, asked in the background
+// (a hanging `ps` must not hold the server up). Until it is known, and while `ps` does not answer, there is nothing to say.
 let sandboxed = null;
+let sandboxAsking = false;
 const isSandboxed = () => {
-  if (sandboxed === null) { try { sandboxed = require('./lib/platform').processListRefused(); } catch { sandboxed = false; } }
-  return sandboxed;
+  if (sandboxed === null && !sandboxAsking) {
+    sandboxAsking = true;
+    require('./lib/platform').processListRefusedAsync().then((refused) => { sandboxed = refused; }, () => {}).finally(() => { sandboxAsking = false; });
+  }
+  return sandboxed === true;
 };
-// Our git guard in the repository from another version of AgentDesk (lib/guard-install.js): runs git, so at most every 10 minutes.
+// Our git guard in the repository from another version of AgentDesk (lib/guard-install.js): runs git in the background, at most every
+// 10 minutes; the last answer stands meanwhile.
 let gitGuard = { at: 0, stale: false };
 const isGitGuardStale = () => {
-  if (Date.now() - gitGuard.at < 10 * 60 * 1000) return gitGuard.stale;
-  let stale = false;
-  try { stale = Boolean(require('./lib/guard-install').staleHookWarning(config)); } catch { /* no repository or no hook: nothing to say */ }
-  gitGuard = { at: Date.now(), stale };
-  return stale;
+  if (Date.now() - gitGuard.at >= 10 * 60 * 1000) {
+    gitGuard = { ...gitGuard, at: Date.now() };
+    require('./lib/guard-install').staleHookWarningAsync(config).then((text) => { gitGuard = { ...gitGuard, stale: Boolean(text) }; }, () => {});
+  }
+  return gitGuard.stale;
 };
 // «Ready now» runs git for some tasks: the health list takes it at most once a minute (the scheduler's own refresh is as often).
 const READY_FOR_HEALTH_MS = 60 * 1000;
