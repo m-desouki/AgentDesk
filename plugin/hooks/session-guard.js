@@ -120,6 +120,7 @@ const ASK_TOOL = /^AskUserQuestion$/;
 const WRAP_UP_TOOL = /(?:^|__)wrap_up$/;
 
 // Said once under whatever blocked: the owner has already read the answer.
+const mattersText = (said, cards) => `A card of this turn says your message leaves ${said} things with the owner, but ${cards === 1 ? 'only one card stands' : `only ${cards} cards stand`} for them (this turn's own cards, and open cards the message names by id or title). The owner follows the monitor, not the chat: open a card for each thing still missing, or name its open card by id, then end the turn with one line. If the number on the card was wrong, just end the turn.`;
 const NO_REPEAT = 'Do not repeat your whole answer after this: one line is enough.';
 
 const dispatchText = (file) => `You edited a project file yourself (${shownPath(file)}). In a project with an AgentDesk monitor the main session coordinates: give code, tests, docs, investigations, mockups, evaluations, comparisons and small pictures to a subagent whose description starts with TASK-n. Only subagents are recorded, so while you do the work the monitor looks idle. Nothing was blocked here (the edit border is off, or this session is not the coordinator); if the owner wants this done here, go on.`;
@@ -129,7 +130,7 @@ const nudgesFile = (config) => path.join(config.stateDir, 'hook-nudges.json');
 const hashOf = (text) => crypto.createHash('sha1').update(String(text)).digest('hex').slice(0, 16);
 
 const takeNudges = (config, sessionId, wanted) => {
-  const given = { requests: [], watcher: false, questions: [], step: false, asks: [], later: false };
+  const given = { requests: [], watcher: false, questions: [], step: false, asks: [], later: false, missing: false };
   const nowMs = Date.now();
   updateJson(nudgesFile(config), (nudges) => {
     nudges.requests = nudges.requests || {};
@@ -155,6 +156,10 @@ const takeNudges = (config, sessionId, wanted) => {
     if (wanted.later) {
       const key = hashOf(`later:${wanted.later}`);
       if (!session.questions.includes(key)) { session.questions = [...session.questions, key].slice(-KEEP_QUESTIONS); given.later = true; }
+    }
+    if (wanted.missing) {
+      const key = hashOf(`missing:${wanted.missing}`);
+      if (!session.questions.includes(key)) { session.questions = [...session.questions, key].slice(-KEEP_QUESTIONS); given.missing = true; }
     }
     nudges.sessions[sessionId] = { ...session, at };
   }, {}, { onCorrupt: 'reset' });
@@ -266,20 +271,53 @@ const CARD_TOOL = /(?:^|__)monitor_(?:decision_create|user_action_open)$/;
 const cardIdOf = (event) => (/decision_create$/.test(event.tool_name)
   ? (/decision-\d+/.exec(JSON.stringify(event.tool_response || '')) || [])[0]
   : String((event.tool_input || {}).id || ''));
+// TASK-523: "matters" is the coordinator's own count of the things its final message leaves with the owner, this card included.
+// Kept only from a session's main thread, and only a whole number from 1 to 20; anything else is as if it were left out.
+const MAX_MATTERS = 20;
+const mattersOf = (event) => {
+  const matters = (event.tool_input || {}).matters;
+  return !event.agent_id && Number.isInteger(matters) && matters >= 1 && matters <= MAX_MATTERS ? matters : 0;
+};
 const noteCardMaker = (config, event) => {
   const id = cardIdOf(event);
   if (!id) return;
   const by = [event.session_id || 'session', event.agent_id].filter(Boolean).join('/');
+  const matters = mattersOf(event);
   updateJson(nudgesFile(config), (nudges) => {
     const nowMs = Date.now();
     nudges.cards = nudges.cards || {};
     for (const [key, record] of Object.entries(nudges.cards)) if (nowMs - Date.parse(record.at || 0) > KEEP_NUDGES_MS) delete nudges.cards[key];
-    nudges.cards[id] = { by: [...new Set([...((nudges.cards[id] || {}).by || []), by])], at: new Date(nowMs).toISOString() };
+    const record = { by: [...new Set([...((nudges.cards[id] || {}).by || []), by])], at: new Date(nowMs).toISOString() };
+    nudges.cards[id] = matters ? { ...record, matters, mattersBy: event.session_id || 'session', mattersAt: record.at } : record;
   }, {}, { onCorrupt: 'reset' });
 };
 // The cards made by another session or by an agent only: none of them is this turn's own.
 const othersCards = (config, sessionId) => new Set(Object.entries(readStateJsonOr(nudgesFile(config), {}).cards || {})
   .filter(([, record]) => !record.by.includes(sessionId)).map(([id]) => id));
+// TASK-523: the most things a card of this turn, made by this session's main thread, said the message leaves with the owner (0: none
+// said), against the cards that stand for them: this turn's own new cards, and any other card the message names by id or title (one
+// an agent or another session opened in this turn included). Only a number given on a card call of this turn counts: a card opened
+// again some other way keeps no number from an earlier turn. No word of the message is weighed, so a line misjudged can only stay silent.
+const statedMatters = (config, sessionId, newIds, sinceMs) => {
+  const records = readStateJsonOr(nudgesFile(config), {}).cards || {};
+  return Math.max(0, ...newIds.map((id) => records[id])
+    .filter((record) => record && record.mattersBy === sessionId && Number.isInteger(record.matters) && Date.parse(record.mattersAt || '') >= sinceMs)
+    .map((record) => record.matters));
+};
+const tokenIn = (message, token) => new RegExp(`(?:^|[^\\p{L}\\p{N}_-])${token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}_-])`, 'iu').test(message);
+// A card named by its id, by the number of a decision-N alone ("see 230"), or by its whole title.
+const namesCard = (message, card) => tokenIn(message, card.id)
+  || (/^decision-\d+$/i.test(card.id) && tokenIn(message, card.id.replace(/^decision-/i, '')))
+  || (card.title.length >= 3 && message.includes(card.title));
+const missingCards = (config, sessionId, { cards, newIds, notOwn, message, sinceMs }) => {
+  const said = statedMatters(config, sessionId, newIds, sinceMs);
+  if (said < 2) return '';
+  const isMade = (card) => newIds.includes(card.id) && !notOwn.has(card.id);
+  const made = cards.filter(isMade).length;
+  const named = cards.filter((card) => !isMade(card) && card.id && namesCard(message, card)).length;
+  return made + named < said ? `${said}:${made + named}:${newIds.join(',')}` : '';
+};
+
 // The new cards that may stand for the one thing of this turn: its own, or, when it made none, another's that shares a word with it.
 const standingCards = (cards, notOwn, things) => {
   const own = cards.filter((card) => !notOwn.has(card.id));
@@ -416,7 +454,8 @@ const onStop = async (config, event) => {
   const rawStep = config.ownerSteps.enabled ? ownerStepLineOf(lastText, config.ownerSteps) : '';
   const notOwn = othersCards(config, sessionId);
   const newIds = newCardIds(dirs, about.sinceMs);
-  const newCards = cardsOf(dirs, about.sinceMs).filter((card) => newIds.includes(card.id));
+  const turnCards = cardsOf(dirs, about.sinceMs);
+  const newCards = turnCards.filter((card) => newIds.includes(card.id));
   const own = standingCards(newCards, notOwn, [...found.map((question) => question.text), rawStep, ...asks.map((ask) => ask.text)].join('\n'));
   const questions = withoutReworded(found, own.length === 1 ? own[0] : null);
   const lone = own.length === 1 && thingCount(questions.map((question) => question.line), rawStep, config.ownerSteps.enabled ? asks.map((ask) => ask.text) : []) === 1;
@@ -424,13 +463,15 @@ const onStop = async (config, event) => {
   const unanswered = questions.filter((question) => !covers(question.text)).map((question) => question.line);
   const stepLine = unanswered.length ? '' : rawStep;
   const step = stepLine && !covers(stepLine) ? stepLine : '';
-  const wanted = { requests: pending.map((row) => row.id), watcher: watcherWanted, questions: unanswered, step, asks: [], later: '' };
+  const wanted = { requests: pending.map((row) => row.id), watcher: watcherWanted, questions: unanswered, step, asks: [], later: '', missing: '' };
+  // Its own failure must not take the reminders below with it.
+  try { wanted.missing = missingCards(config, sessionId, { cards: turnCards, newIds, notOwn, message: lastText, sinceMs: about.sinceMs }); } catch (error) { logFailure(config, 'Stop', error); }
   if (config.ownerSteps.enabled) wanted.later = unrecordedWorkOf(lastText);
   if (config.ownerSteps.enabled) wanted.asks = asks.filter((ask) => ![...unanswered, step].some((line) => line.includes(ask.text)) && !askCovered(dirs, ask, { ...about, notOwn }));
   let stale = '';
   // Its own failure must not take the reminders below with it.
   try { if (config.coordinatorReminders.enabled && !turn.quiet && !stillWaits(event)) stale = handbackAsk(config, sessionId, turn.at); } catch (error) { logFailure(config, 'Stop', error); }
-  if (!stale && !undelivered && !wrongLanguage && !wanted.requests.length && !wanted.watcher && !wanted.questions.length && !wanted.step && !wanted.asks.length && !wanted.later) return;
+  if (!stale && !undelivered && !wrongLanguage && !wanted.requests.length && !wanted.watcher && !wanted.questions.length && !wanted.step && !wanted.asks.length && !wanted.later && !wanted.missing) return;
   const given = takeNudges(config, event.session_id || 'session', wanted);
   const reasons = [];
   if (given.requests.length) {
@@ -442,6 +483,7 @@ const onStop = async (config, event) => {
   if (given.step) reasons.push(stepText(wanted.step));
   if (given.asks.length) reasons.push(asksText(given.asks));
   if (given.later) reasons.push(laterText(wanted.later, config.taskCap.open !== null));
+  if (given.missing) reasons.push(mattersText(...wanted.missing.split(':').slice(0, 2).map(Number)));
   if (stale) reasons.push(stale);
   if (undelivered) reasons.push(undelivered);
   // The rewrite in the monitor's language takes the place of "do not repeat": it is the one thing to write again.
