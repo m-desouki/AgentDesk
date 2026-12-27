@@ -236,7 +236,10 @@ const runRemoteGate = async ({ config, task, dir, commit, batch = [] }, deps = {
   const fields = { lane: 'remote', runner: record.runner, nonce: record.nonce, imageDigest: record.imageDigest, logSha256: record.logSha256, counts: record.counts };
   const shown = { ...fields, log: asked.logFile, summary: record.counts, ...(record.failed?.length ? { failedTests: record.failed.slice(0, 20) } : {}) };
   let result = record.result;
+  // the record while part of this gate runs on this computer: lane stays 'remote', here says it is not on the server now (the page's where chip)
+  const runsHere = () => recordRun(config, task, batch, { result: 'running', commit, tree, startedAt, owner: process.pid, runner: settings.runner, here: true });
   if (result === 'pass' && settings.macLane) {
+    runsHere();
     print(`remote gate: the macOS lane runs here: ${settings.macLane}`);
     const mac = await macLane({ dir, command: settings.macLane });
     fields.macLane = mac;
@@ -246,6 +249,7 @@ const runRemoteGate = async ({ config, task, dir, commit, batch = [] }, deps = {
   }
   if (['pass', 'fail'].includes(record.result) && settings.recheckOneIn > 0 && random() < 1 / settings.recheckOneIn) {
     print(`remote gate: this gate is rechecked here (one in ${settings.recheckOneIn}): the full gate runs on this computer too`);
+    runsHere(); // until the local gate writes its own record
     const local = await runLocalGate({ config, task, dir, commit, batch });
     fields.recheck = local;
     shown.recheck = local;

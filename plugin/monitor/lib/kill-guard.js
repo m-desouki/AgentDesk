@@ -307,10 +307,15 @@ const quote = (text) => `\`${String(text).slice(0, 80)}\``;
 
 // reasons: [] = the command may run. A pattern is tried against the gate's tree only: what started the gate is a shell or the session
 // itself, whose command line holds the text of whatever it was asked to run, so a pattern hit there says nothing.
-const decide = (analysis, { procs = [], gatePids = [], waitingOnly = false } = {}) => {
+// waitingPids: the gatePids that only wait for their turn; waitingOnly: every guarded gate does.
+const decide = (analysis, { procs = [], gatePids = [], waitingPids = [], waitingOnly = false } = {}) => {
   const theGate = waitingOnly ? 'the waiting gate' : 'the running gate';
   const reasons = [];
   const { tree, ancestors, byPid } = gateTree(procs, gatePids);
+  // the gate a hit is on: the waiting one only when the pid is part of a waiting gate and of no running one
+  const partOf = (pids) => { const own = gateTree(procs, pids); return (pid) => pids.includes(pid) || own.tree.has(pid) || own.ancestors.has(pid); };
+  const inWaiting = partOf(waitingPids), inRunning = partOf(gatePids.filter((pid) => !waitingPids.includes(pid)));
+  const gateOf = (pid) => (inWaiting(pid) && !inRunning(pid) ? 'the waiting gate' : theGate);
   const guarded = procs.filter((proc) => tree.has(proc.pid));
   const listedGates = procs.filter((proc) => gatePids.includes(proc.pid));
   const gateProcs = listedGates.length ? listedGates : gatePids.map((pid) => ({ pid, ppid: 0, name: 'node', command: 'node monitor/verify.js' }));
@@ -321,7 +326,7 @@ const decide = (analysis, { procs = [], gatePids = [], waitingOnly = false } = {
     if (scopedToParent && !Number.isInteger(rule.parent)) continue; // `pkill -P $$ …`: its own children, whatever the pattern
     if (!scopedToParent && !rule.invert && isGenericPattern(rule.pattern)) { reasons.push(`${shown} is a kill by a generic name: it takes every such process on the machine, the gate's included`); continue; }
     const hit = guarded.find((proc) => patternPicks(rule, proc));
-    if (hit) reasons.push(`${shown} matches a process of ${theGate} (${describeProc(hit)})`);
+    if (hit) reasons.push(`${shown} matches a process of ${gateOf(hit.pid)} (${describeProc(hit)})`);
     // (0.2.42) the gate pids are not in `tree` (a plain kill of verify.js is allowed), so a KILL by pattern is tried against them here.
     // Without a process list the pattern is tried against what a gate's command line looks like.
     const gateHit = rule.hard && gateProcs.find((proc) => patternPicks(rule, proc));
@@ -330,18 +335,18 @@ const decide = (analysis, { procs = [], gatePids = [], waitingOnly = false } = {
   for (const rule of analysis.byName) {
     if (isGenericPattern(rule.name)) { reasons.push(`killall ${quote(rule.name)} is a kill by a generic name: it takes every such process on the machine, the gate's included`); continue; }
     const hit = guarded.find((proc) => namePicks(rule, proc));
-    if (hit) reasons.push(`killall ${quote(rule.name)} matches a process of ${theGate} (${describeProc(hit)})`);
+    if (hit) reasons.push(`killall ${quote(rule.name)} matches a process of ${gateOf(hit.pid)} (${describeProc(hit)})`);
   }
   for (const pid of analysis.pids) {
-    if (tree.has(pid)) reasons.push(`pid ${pid} belongs to ${theGate} (${describeProc(byPid.get(pid))})`);
-    else if (ancestors.has(pid)) reasons.push(`pid ${pid} is what started ${theGate} (${describeProc(byPid.get(pid))}): killing it takes the gate down`);
+    if (tree.has(pid)) reasons.push(`pid ${pid} belongs to ${gateOf(pid)} (${describeProc(byPid.get(pid))})`);
+    else if (ancestors.has(pid)) reasons.push(`pid ${pid} is what started ${gateOf(pid)} (${describeProc(byPid.get(pid))}): killing it takes the gate down`);
   }
   // A plain kill of verify.js stops the gate cleanly; SIGKILL leaves npm, node --test, servers and Chrome running as orphans.
   for (const pid of analysis.hardPids || []) {
     if (gatePids.includes(pid)) reasons.push(`kill -9 (SIGKILL) of the gate's verify.js pid ${pid} leaves its whole test tree running: use a plain \`kill ${pid}\` (SIGTERM)`);
   }
   for (const group of analysis.groups) {
-    if (tree.has(group)) reasons.push(`process group ${group} is ${theGate}'s own test tree`);
+    if (tree.has(group)) reasons.push(`process group ${group} is ${gateOf(group)}'s own test tree`);
   }
   for (const group of analysis.hardGroups || []) {
     if (gatePids.includes(group)) reasons.push(`kill -9 (SIGKILL) of process group ${group}, the gate's verify.js, leaves its whole test tree running: use a plain \`kill ${group}\` (SIGTERM)`);

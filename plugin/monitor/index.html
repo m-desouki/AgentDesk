@@ -3175,12 +3175,20 @@ const describeMachine = (platform) => WHERE_OS_NAMES[platform] ? tx('where.machi
 const describeLocalWork = (s) => {
   const m = s.machine || {};
   const runningGates = gates?.running || [];
-  const gateIds = runningGates.length ? runningGates.map((g) => g.id) : (m.gateIds || []);
+  // a gate on the gate server (g.server) is not work of this machine
+  const serverIds = runningGates.filter((g) => g.server).map((g) => g.id);
+  const gateIds = runningGates.length ? runningGates.filter((g) => !g.server).map((g) => g.id) : (m.gateIds || []);
   const waitingIds = runningGates.length ? splitGates(runningGates).queued.map((g) => g.id) : (m.gateWaitIds || []);
   const gateJob = (id) => `${tx('where.gate', { id })}${waitingIds.includes(id) ? ` (${tx('ops').gateWait})` : ''}`;
   const jobs = [...gateIds.map(gateJob), ...Object.keys(m.heavyLocalWork || {}).filter((kind) => HEAVY_LOCAL_KIND_AR[kind]).map((kind) => HEAVY_LOCAL_KIND_AR[kind])];
-  if (jobs.length) return tx('where.local', { machine: describeMachine(m.platform), jobs: jobs.join(' + ') });
-  return m.level === 'high' || m.level === 'danger' ? tx('where.highLoad', { load: m.one }) : ''; // the server's level (lib/load-level.js)
+  // gates that only wait for their turn put nothing in use: they are said after "not in use"
+  const busy = gateIds.some((id) => !waitingIds.includes(id)) || jobs.length > gateIds.length;
+  const highLoad = m.level === 'high' || m.level === 'danger' ? tx('where.highLoad', { load: m.one }) : ''; // the server's level (lib/load-level.js)
+  return {
+    local: busy ? tx('where.local', { machine: describeMachine(m.platform), jobs: jobs.join(' + ') }) : highLoad,
+    waiting: !busy && gateIds.length ? tx('gate.tipWait', { ids: gateIds.join(tx('list.sep')) }) : '',
+    server: serverIds.length ? tx('where.server', { jobs: serverIds.map((id) => tx('where.gate', { id })).join(' + ') }) : '',
+  };
 };
 const describeModelWork = (s) => {
   const thinkingAgents = workingAgents(s.workers).length;
@@ -3190,7 +3198,7 @@ const describeModelWork = (s) => {
 const updateWherePill = () => {
   const s = lastState;
   if (!s) return;
-  const localWork = describeLocalWork(s), modelWork = describeModelWork(s);
+  const { local: localWork, waiting, server } = describeLocalWork(s), modelWork = describeModelWork(s);
   const pill = $('sp-where');
   const osPath = $('w-local-path');
   const osKey = pickWhereOs(s.machine && s.machine.platform);
@@ -3198,8 +3206,10 @@ const updateWherePill = () => {
   pill.dataset.where = localWork && modelWork ? 'both' : localWork ? 'local' : modelWork ? 'model' : 'idle';
   const explanation = [
     localWork ? tx('where.on', { text: localWork }) : s.machine && s.machine.heavyLocalWork === null ? tx('where.localUnknown', { machine: describeMachine(s.machine.platform) }) : tx('where.localOff', { machine: describeMachine(s.machine && s.machine.platform) }),
+    waiting,
+    server ? tx('where.on', { text: server }) : '',
     modelWork ? tx('where.on', { text: modelWork }) : tx('where.modelOff'),
-  ].join(' · ');
+  ].filter(Boolean).join(' · ');
   pill.dataset.tip = tx('where.tip', { text: explanation });
   pill.setAttribute('aria-label', pill.dataset.tip);
 };
@@ -4935,7 +4945,8 @@ const runningGate = (g) => {
   const files = g.fileLabels || [];
   const step = g.streaming && !g.lint && !done ? 1 : 2; // the stages the gate log shows: start, lint, tests, result
   const what = `${GATE_STEPS[step]} · ${step === 1 ? tx('gate.whatLint') : g.streaming && pct !== null ? tx('gate.whatTests', { pct }) : tx('gate.whatRun')}`;
-  const nowLine = files.length ? `${tx('gate.nowRunning')}: ${files[0].label}${files.length > 1 ? ` ${txn('more', files.length - 1)}` : ''}` : g.streaming ? '' : tx('gate.oldRun');
+  // a remote gate has no log here to stream: on the server it says so, and never that it predates an update
+  const nowLine = g.server ? tx('gate.onServer') : files.length ? `${tx('gate.nowRunning')}: ${files[0].label}${files.length > 1 ? ` ${txn('more', files.length - 1)}` : ''}` : g.streaming || g.here ? '' : tx('gate.oldRun');
   return `<div class="ox-tr run" role="row" data-key="${esc('gate:' + g.id)}" title="${esc(`${gateTitle(g.id)} · ${what}`)}">${stIcon('run', what)}<span class="en strong">${esc(g.id)}</span><span>${laneChip(g.lane)}</span><span class="ox-c-commit en">${esc(g.commit || '')}</span>${g.streaming ? gateCounts(g.pass || 0, g.fail || 0, g.skipped || 0) : DASH}<span class="ox-dur" title="${esc(`${tx('gate.since')} · ${tx('meter.usual', { usual: fmtClock(g.usualMs) })} ${usualNote(g)} ${usualTitle(g)}`.trim())}"><span class="num tk" data-since="${esc(g.startedAt)}"></span>${bullet(Date.now() - Date.parse(g.startedAt), g.usualMs, 'run', ` data-since="${esc(g.startedAt)}" data-usual="${g.usualMs || 0}"`)}</span><span class="ox-end run"${pct === null ? '' : ` title="${esc(`${OPS.progress} ≈${pct}%`)}"`}>${pct === null ? ico('play') : num(`${pct}%`)}</span>${machineSaid ? `<span class="ox-under ${machineSaid.cls}" dir="auto">${esc(machineSaid.text)}</span>` : ''}${nowLine ? `<span class="ox-under m" dir="auto">${esc(nowLine)}</span>` : ''}${g.fail ? `<span class="ox-under">${failsBlock(g.failures, g.fail)}</span>` : ''}</div>`;
 };
 const GATE_HEAD = tx('gates.th');

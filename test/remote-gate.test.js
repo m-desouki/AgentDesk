@@ -448,3 +448,12 @@ test('gate.sh\'s info/attributes line makes a checkout as big as its blobs, what
   assert.ok(checkoutSize(false) > blobs * 5, 'without it, ident and crlf make the checkout many times its blobs');
   assert.equal(checkoutSize(true), blobs, 'with it, byte for byte');
 });
+
+test('while the macOS lane and the recheck run here the record says so; while the runner runs it does not', { skip: NO_KEYGEN }, async () => {
+  const setup = setUp({ remoteConfig: { macLane: 'true', recheckOneIn: 2 } });
+  const runner = runnerStub(setup);
+  const seen = [];
+  const here = () => { const check = JSON.parse(fs.readFileSync(path.join(setup.config.stateDir, 'checks.json'), 'utf8'))['TASK-1']; seen.push([check.result, check.lane, check.here === true]); return 'pass'; };
+  await remote.runRemoteGate({ config: setup.config, task: 'TASK-1', dir: setup.dir, commit: setup.commit }, { print: () => {}, random: () => 0, transport: (given) => { here(); return runner.transport(given); }, runMacLane: async () => here(), runLocalGate: async () => here() });
+  assert.deepEqual(seen, [['running', 'remote', false], ['running', 'remote', true], ['running', 'remote', true]]);
+});
