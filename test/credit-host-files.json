@@ -65,6 +65,7 @@
   "monitor/lib/i18n-safe.js",
   "monitor/lib/issued-ledger.js",
   "monitor/lib/janitor-rules.js",
+  "monitor/lib/janitor-runs.js",
   "monitor/lib/job-host.js",
   "monitor/lib/job-process.js",
   "monitor/lib/key-ask.js",

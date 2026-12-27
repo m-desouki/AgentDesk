@@ -11,7 +11,7 @@ const KNOWN = {
   openInBrowser: 1, notifications: 1, statusFromEvents: 1, remoteHosts: 1, protectedPorts: 1, protectedBranches: 1, permanentWorktrees: 1, pricing: 1,
   gate: { lanes: { fast: LANE, full: LANE }, testDir: 1, testNames: 1, timeoutSeconds: 1, loadStartPerCore: 1, streamEvents: 1, jobCommands: 1, killGuard: 1, checkoutGuard: 1 },
   deploy: { backupPattern: 1 },
-  janitor: { enabled: 1, unscopedKinds: 1, mainCheckoutGateOnly: 1, fixtureScripts: 1, nextLauncherScripts: 1, plumbingScripts: 1, disposableIgnored: 1 },
+  janitor: { enabled: 1, auto: 1, unscopedKinds: 1, mainCheckoutGateOnly: 1, fixtureScripts: 1, nextLauncherScripts: 1, plumbingScripts: 1, disposableIgnored: 1 },
   requests: { staleAfterHours: 1 },
   ownerSteps: { enabled: 1, verbs: 1, skipVerbs: 1 },
   closingCheck: { enabled: 1, verbs: 1, skipVerbs: 1 },

@@ -4,6 +4,8 @@
 //   node monitor/janitor.js            dry run, prints a table (never touches anything)
 //   node monitor/janitor.js --apply    closes leftovers, posts one feed line, appends to state/janitor.jsonl
 //   node monitor/janitor.js --watch    --apply every 5 minutes
+//   One --apply round at a time in a project (state/run/janitor-round.lock): the watcher, the server's runs, a gate and a hand run.
+//   --report adds a last line for the server (lib/janitor-runs.js): how the round ended and what waits on a decision (ASK)
 //   Inside a git worktree --apply and --watch refuse, unless --from-worktree is given (lib/from-worktree.js): they act on the whole project
 //   With janitor.enabled false in monitor.json, --apply and --watch say so and close nothing; the dry run and the claims still work.
 //   Worktrees (worktrees/TASK-n): merged + clean + idle 2h + no agent/gate -> `git worktree remove` and `git branch -d` (never forced);
@@ -33,6 +35,9 @@ const { realPath } = require('./lib/checkouts');
 const { boundWorkOf } = require('./lib/bound-agents');
 const { appendLine, updateJson } = require('./lib/safe-write');
 const i18n = require('./lib/i18n-safe');
+const gateLock = require('./lib/gate-lock');
+const { envValue } = require('./lib/env-names');
+const { REPORT_MARK, resultOf } = require('./lib/janitor-runs');
 // The node binary for child scripts: process.execPath disappears when Homebrew upgrades Node under a long-running process.
 const nodeBinary = () => (require('fs').existsSync(process.execPath) ? process.execPath : 'node');
 // Feed lines are stored, so they are written in the project's language (config `language`).
@@ -57,6 +62,10 @@ const run = (cmd, args, timeout = 15000) => {
 // The message of an error, for a line of the output: one from the system can hold any path, the janitor's own quote what they name.
 const whyOf = (e) => (isSystemError(e) ? systemErrorText(e) : e.message);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// What --report prints: what went wrong in this round, and the ASK rows found.
+const problems = [];
+const asks = [];
+const problem = (line) => { problems.push(line); console.log(line); };
 // a refused file ends the round: with no agents or gates in it, their processes and worktrees would look left over
 const readJson = (file, fallback) => { try { return readStateJson(file); } catch (e) { if (isRefused(e)) throw e; return fallback; } };
 
@@ -115,7 +124,7 @@ const originClaims = (inv, { record }) => {
       claimsRegistry.recordProcs(STATE, seen, 'observed');
       // a simulator claimed before it booted: pin the claim to this boot, so a later boot is not covered by it
       claimsRegistry.pinBootedSims(STATE, inv.sims.map((s) => ({ udid: s.udid, start: startOf(s.pid) })));
-    } catch (e) { console.log(`claims not recorded: ${whyOf(e)}`); }
+    } catch (e) { problem(`claims not recorded: ${whyOf(e)}`); }
   }
   const registry = claimsRegistry.readClaims(STATE);
   return {
@@ -280,18 +289,18 @@ const applyWorktreePlan = () => {
   let pruned = { ok: true, out: '' };
   if (unreachable.length) console.log(`worktree prune skipped: ${unreachable.map(shownPath).join(', ')} is on a volume that is not mounted`);
   else pruned = git(rules.MAIN_APP, ['worktree', 'prune', '-v']);
-  if (!pruned.ok) console.log(`worktree prune failed: ${inQuotes(pruned.error)}`);
+  if (!pruned.ok) problem(`worktree prune failed: ${inQuotes(pruned.error)}`);
   // planned after the prune and right before removing, so an agent or gate that just started keeps its worktree
   const { items, danglingLinks } = makeWorktreePlan() || { items: [], danglingLinks: [] };
   const done = [];
   for (const w of items.filter((i) => i.action === 'REMOVE')) {
     try { done.push({ name: w.name, branch: w.branch, idleSec: w.idleSec, why: w.why, ...removeWorktree(w) }); }
-    catch (e) { console.log(`failed worktree ${listedPath(w.name)}: ${whyOf(e)}`); }
+    catch (e) { problem(`failed worktree ${listedPath(w.name)}: ${whyOf(e)}`); }
   }
   for (const link of danglingLinks) {
     if (onMissingVolume(path.resolve(WORKTREES_DIR, link.target))) { console.log(`symlink ${listedPath(link.name)} kept: its volume is not mounted`); continue; }
     try { fs.unlinkSync(link.file); done.push({ name: link.name, why: `dangling symlink -> ${link.target}`, how: 'symlink removed' }); }
-    catch (e) { console.log(`failed symlink ${listedPath(link.name)}: ${whyOf(e)}`); }
+    catch (e) { problem(`failed symlink ${listedPath(link.name)}: ${whyOf(e)}`); }
   }
   const prunedText = (pruned.out || '').trim();
   if (done.length || prunedText) {
@@ -299,7 +308,9 @@ const applyWorktreePlan = () => {
     if (line) postFeed(line);
     appendLine(LOG, { at: new Date().toISOString(), worktrees: done, pruned: prunedText, line });
   }
-  announceNewAsks(items.filter((i) => i.action === 'ASK'));
+  const asked = items.filter((i) => i.action === 'ASK');
+  for (const w of asked) asks.push({ key: `worktree:${w.name}`, kind: 'worktree', name: w.name, why: askReason(w) });
+  announceNewAsks(asked);
   return done;
 };
 
@@ -366,7 +377,7 @@ const apply = async (items, kinds = null, options = undefined) => {
   const stillClose = new Set(makePlan({ ...options, record: false }).items.filter((i) => i.action === 'CLOSE').map(key));
   for (const s of items.filter((i) => i.action === 'CLOSE' && stillClose.has(key(i)) && (!kinds || kinds.includes(i.kind)))) {
     // 'gone' = it exited by itself (its parent was closed a moment ago, or another janitor run got there first): not ours to report
-    try { const how = await terminate(s); if (how !== 'gone') closed.push({ ...s, how }); } catch (e) { console.log(`failed ${s.kind} ${s.pid || s.udid}: ${whyOf(e)}`); }
+    try { const how = await terminate(s); if (how !== 'gone') closed.push({ ...s, how }); } catch (e) { problem(`failed ${s.kind} ${s.pid || s.udid}: ${whyOf(e)}`); }
   }
   if (!closed.length) return closed;
   const cpu = closed.reduce((sum, s) => sum + s.cpu, 0);
@@ -419,9 +430,24 @@ const once = async (doApply, kinds = null, { quietWhenUnchanged = false } = {}) 
     }
     return;
   }
+  if (inv.lsofProblem) problems.push(`no service is closed: ${inv.lsofProblem}`);
+  if (worktreeError) problems.push(`worktrees skipped: ${worktreeError}`);
+  for (const s of items.filter((i) => i.action === 'ASK')) asks.push({ key: `service:${s.kind}:${s.udid || s.pid}`, kind: 'service', name: s.kind, id: String(s.udid || s.pid), why: s.why });
   const closed = await apply(items, kinds, options);
-  const removedWorktrees = worktreePlan ? (() => { try { return applyWorktreePlan().length; } catch (e) { console.log(`worktrees skipped: ${whyOf(e)}`); return 0; } })() : 0;
+  const removedWorktrees = worktreePlan ? (() => { try { return applyWorktreePlan().length; } catch (e) { problem(`worktrees skipped: ${whyOf(e)}`); return 0; } })() : 0;
   if (!unchanged || closed.length || removedWorktrees) console.log(`closed ${closed.length}${worktreePlan ? `, worktrees removed ${removedWorktrees}` : ''}`);
+};
+
+// One --apply round at a time in this project. False when another one is still at work after waitMs.
+const inTurn = async (waitMs, work) => {
+  const dir = path.join(STATE, 'run');
+  if (!gateLock.acquire('janitor-round', { dir, waitMs, pollMs: 200 }).ok) return false;
+  try { await work(); return true; } finally { gateLock.release('janitor-round', { dir }); }
+};
+const printReport = (extra) => {
+  if (!process.argv.includes('--report')) return;
+  const all = [...problems, ...(extra ? [extra] : [])];
+  console.log(`${REPORT_MARK}${JSON.stringify({ result: resultOf(all), reason: redact(all.join('; ')).slice(0, 300), asks })}`);
 };
 
 const main = async () => {
@@ -435,15 +461,23 @@ const main = async () => {
   const valueOf = (flag) => { const at = flags.indexOf(flag); return at >= 0 ? flags[at + 1] || '' : null; };
   if (valueOf('--claim') !== null) { console.log(claim(valueOf('--claim'), valueOf('--note') || '')); return undefined; }
   if (valueOf('--unclaim') !== null) { claimsRegistry.unclaim(STATE, valueOf('--unclaim')); console.log(`unclaimed ${valueOf('--unclaim')}`); return undefined; }
-  if (doApply && !config.janitor.enabled) { console.log('janitor: off (janitor.enabled is false in monitor.json): nothing was closed or removed'); return undefined; }
+  if (doApply && !config.janitor.enabled) { console.log('janitor: off (janitor.enabled is false in monitor.json): nothing was closed or removed'); printReport('refused: janitor.enabled is false'); return undefined; }
   const refusal = doApply && refusalFromWorktree(config, { what: 'close leftover processes and remove merged worktrees of', args: flags });
   if (refusal) throw new Error(refusal);
-  if (!watch) return once(doApply, kinds);
+  if (!watch) {
+    if (!doApply) return once(false, kinds);
+    // a gate's pre-flight (--kinds) has 90 s in all
+    const waitMs = Number(envValue('AGENTDESK_JANITOR_LOCK_WAIT_S') ?? (kinds ? 30 : 120)) * 1000;
+    const ran = await inTurn(waitMs, () => once(true, kinds));
+    if (!ran) console.log('janitor: another run is at work: nothing was done');
+    return printReport(ran ? '' : 'refused: another janitor run is at work');
+  }
   // the same failure (no `ps`, say) comes back every 30 seconds: it is written again only when it changes
   let lastFailure = '';
   const failed = (message) => { if (message !== lastFailure) console.error(`janitor: ${message}`); lastFailure = message; };
   for (;;) {
-    try { await once(true, null, { quietWhenUnchanged: true }); lastFailure = ''; } catch (e) { failed(whyOf(e)); }
+    problems.length = 0; asks.length = 0; // --report is not for --watch
+    try { await inTurn(0, () => once(true, null, { quietWhenUnchanged: true })); lastFailure = ''; } catch (e) { failed(whyOf(e)); }
     // between cleaning rounds: only note which browsers/emulators the project is running, so their origin stays provable
     for (let waited = OBSERVE_MS; waited < WATCH_MS; waited += OBSERVE_MS) {
       await sleep(OBSERVE_MS);
@@ -453,4 +487,4 @@ const main = async () => {
   }
 };
 
-main().catch((e) => { console.error(`janitor: ${whyOf(e)}`); process.exit(e.exitCode || 1); });
+main().catch((e) => { console.error(`janitor: ${whyOf(e)}`); printReport(whyOf(e)); process.exitCode = e.exitCode || 1; });
