@@ -26,7 +26,7 @@ const commit = (value) => typeof value === 'string' && /^[0-9a-f]{40,64}$/.test(
 const isTask = (value) => text(100)(value) && /^[A-Za-z]+-[\d.]+$/.test(value);
 const isRunId = (value) => typeof value === 'string' && /^[\w-]{1,64}$/.test(value);
 const finding = (value) => isPlain(value) && text(1000)(value.file) && text(4000, false)(value.text) && (value.line === undefined || Number.isInteger(value.line));
-const waits = (value) => isPlain(value) && word(value.kind) && (value.until === undefined || time(value.until));
+const waits = (value) => isPlain(value) && word(value.kind) && (value.until === undefined || time(value.until)) && ['needUsd', 'leftUsd'].every((name) => value[name] === undefined || number(value[name]));
 
 // Each by its own shape; `worktree` and `branch` below, against this server's folder.
 const RUN = {
@@ -59,7 +59,7 @@ const fromHost = ({ worktreesDir, reviewsFile }) => {
   const STATE = {
     enabled: bool, capUsd: number, limits: (value) => isPlain(value) && number(value.min) && number(value.max), spentUsd: orNull(number), allUsd: orNull(number), reservedUsd: orNull(number),
     leftUsd: number, problem: text(500), since: time, month: word, monthUsd: orNull(number), tasksLeft: orNull(number), isReady: bool, stopped: word,
-    tooDear: number, source: word, sources: listOf(word, 10), ofTen: number, shares: listOf(number, 10), atOnce: number, isAtOnceBroken: bool,
+    tooDear: number, tooDearUsd: orNull(number), source: word, sources: listOf(word, 10), ofTen: number, shares: listOf(number, 10), atOnce: number, isAtOnceBroken: bool,
     lastStarts: (value) => isPlain(value) && number(value.credit) && number(value.plan), isTurn: bool,
     service: orNull((value) => isPlain(value) && word(value.kind) && time(value.until)), isPaused: bool, minReserveUsd: number, results: number,
     maxResults: number, fitting: orNull(number), unlabelled: number, claude: orNull(bool), typedError: word,

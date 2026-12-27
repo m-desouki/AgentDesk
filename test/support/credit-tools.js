@@ -43,6 +43,9 @@ const ZENITY = `if (args[0] === '--password') return plan.typed === undefined ? 
 // that answers instead of the one that was asked, all runs or { review, fix, build }. plan.fix 'nothing': a fix that changes nothing.
 // plan.service: how the service fails, for every run or only for the kind plan.serviceFor; the fields are those of the real claude 2.1.355. plan.partial: a
 // file that a build or a fix wrote before that. plan.serviceTimes: only so many runs end so, the later ones work. plan.leak: the error quotes the key.
+// plan.capRuns { build, fix, review }: the first so many runs of the kind use up their slice (total_cost_usd plan.capUsd, 0.5 when not given). What each of
+// them writes before: plan.capWrites, one word or a list by the run of the kind: 'new' (a file of its own: something new), 'same' (new file.txt again),
+// 'none', 'add:<file>' or 'drop:<file>'.
 const BEGUN = { input_tokens: 300, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 1 };
 const FAILURES = {
   offline: { api_error_status: null, api_error: 'connection_failed', result: 'API Error: Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED)' },
@@ -98,6 +101,17 @@ const CLAUDE = `const FAILURES = ${JSON.stringify(FAILURES)}; const send = (even
     if (service.hangs) { process.on('SIGINT', () => process.exit(130)); send({ type: 'assistant', message: { id: 'r1', model: '<synthetic>', usage: { input_tokens: 0, output_tokens: 0 } } }); setInterval(() => {}, 1000); return; }
     send({ type: 'assistant', message: { id: 'e1', model: '<synthetic>', usage: { input_tokens: 0, output_tokens: 0 } } });
     send({ type: 'result', subtype: 'success', is_error: true, total_cost_usd: plan.partial ? 0.02 : 0, usage: plan.partial && !isReview ? usage : { ...usage, input_tokens: 0, output_tokens: 0 }, ...service, result: service.result + (plan.leak ? ' ' + key : '') }); return;
+  }
+  const kindOfCall = (call) => (call.args.includes('--json-schema') ? 'review' : call.input.startsWith('A review asked') ? 'fix' : 'build');
+  const nth = before.filter((call) => kindOfCall(call) === kind).length - 1; // this call is the last of them
+  if (plan.capRuns && nth < (plan.capRuns[kind] || 0)) {
+    send({ type: 'assistant', message: { id: 'm1', model, usage } });
+    const writes = (Array.isArray(plan.capWrites) ? plan.capWrites[nth] : plan.capWrites) || 'new';
+    if (!isReview && writes === 'new') fs.writeFileSync('part ' + kind + ' ' + nth + '.txt', 'part');
+    if (!isReview && writes === 'same') fs.writeFileSync('new file.txt', 'work');
+    if (!isReview && writes.startsWith('add:')) fs.writeFileSync(writes.slice(4), 'added');
+    if (!isReview && writes.startsWith('drop:')) fs.rmSync(writes.slice(5), { force: true });
+    send({ type: 'result', subtype: 'error_max_budget_usd', is_error: true, result: '', total_cost_usd: 'capUsd' in plan ? plan.capUsd : 0.5 }); return;
   }
   // listening, or deaf, before the answer is out: a test stops the run as soon as the run has heard it
   if (what === 'hang') process.on('SIGINT', () => process.exit(130));

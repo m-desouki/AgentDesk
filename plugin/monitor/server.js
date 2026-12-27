@@ -1132,7 +1132,7 @@ const FAILED_RUN_MS = 24 * 3600 * 1000;
 const hasChainRecord = ({ checks, deploy, taskAgents }) => config.gate.hasOwnLanes || Object.keys(checks).length > 0 || Boolean(deploy.commit) || taskAgents.length > 0;
 const ROW_RANK = { run: 0, fail: 1, wait: 2, done: 3 };
 const byUrgency = (a, b) => ROW_RANK[a.state] - ROW_RANK[b.state] || b.step - a.step || String(b.lastActivity).localeCompare(String(a.lastActivity));
-const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees = [], mergedOpen = new Map() }) => {
+const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees = [], mergedOpen = new Map(), taskWaits = {} }) => {
   const now = Date.now();
   const liveGates = new Set((machineCache && machineCache.gateIds) || []);
   const gateRunning = (c) => !!c && c.result === 'running' && (liveGates.has(c.task) || gateResult.isLiveRemote(c) || now - Date.parse(c.startedAt || c.queuedAt || 0) < 20000);
@@ -1204,6 +1204,7 @@ const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees 
     const lastAt = last ? Date.parse(last.updatedAt || 0) || 0 : 0;
     const checkAt = check ? Date.parse(check.finishedAt || 0) || 0 : 0;
     let step = 0, state = 'wait', agent = null, since = '', lane = '', gate = '', staleGate = null;
+    let fromRun = null; // the run that put the row at its step, when no gate or merge record did
     let queued = false;
     if (gateQueued(check)) { step = 2; state = 'wait'; since = check.queuedAt || ''; lane = check.lane || 'fast'; gate = id; queued = true; }
     else if (gateRunning(check)) { step = 2; state = 'run'; since = check.startedAt; lane = check.lane || 'fast'; gate = id; }
@@ -1228,7 +1229,7 @@ const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees 
     } else if (check && check.result === 'passed' && checkAt >= lastAt) { step = 3; state = 'wait'; since = check.finishedAt; }
     else if (check && check.result === 'failed' && checkAt >= lastAt) { step = 2; state = 'fail'; since = check.finishedAt; gate = id; }
     else if (check && check.result === 'stopped' && checkAt >= lastAt) { step = 2; state = 'wait'; since = check.finishedAt; } // stopped on purpose: waits for a new run, no failure
-    else if (stage) { ({ step, state, since } = stage); if (state === 'fail') agent = last; }
+    else if (stage) { ({ step, state, since } = stage); fromRun = stage.run; if (state === 'fail') agent = last; }
     // a working agent of a merged task rides along on its merge-chain row (it does not change the step or the state)
     if (merge && !agent && state !== 'done') agent = live.find((a) => a.role !== 'reviewer' && !a.sideOf) || rev || null;
     // A gate that ran on the task (checks.json names it) shows it has code to gate, whatever its branch is called: without this a
@@ -1240,7 +1241,7 @@ const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees 
       step = 0; state = 'wait'; agent = null; since = '';
       if (rev) { step = 1; state = 'run'; agent = rev; since = rev.startedAt; }
       else if (exec) { step = 0; state = 'run'; agent = exec; since = exec.startedAt; }
-      else if (stage) { ({ step, state, since } = stage); if (state === 'fail') agent = last; }
+      else if (stage) { ({ step, state, since } = stage); fromRun = stage.run; if (state === 'fail') agent = last; }
     }
     // Nobody moves the task, but a planner or a researcher works on it now: the row runs and shows that agent, so it neither reads as
     // idle nor lists the task twice. `aside`: the step stays where it was, and the agent's progress and clock are its own, not the
@@ -1269,6 +1270,16 @@ const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees 
     // every other agent working on the task right now (a reviewer beside the executor): the row shows the chosen one in its cells and
     // these as sub-rows, so no working agent is counted in the header but missing from the table
     const also = state === 'done' ? [] : ags.filter((a) => fresh(a) && a !== agent && !(agent && a.id === agent.id)).sort((a, b) => String(a.startedAt).localeCompare(String(b.startedAt))).map((a) => agentView(a, id));
+    // What a waiting row says: the recorded wait (lib/task-waits.js) when there is one, so it waits for a review only when that is
+    // recorded. A run that ended with no passing verdict is a hand-back: nothing on record says what comes after it.
+    // A recorded wait is left out once it may have stopped being true: it was set before the row's latest step, it is for a review
+    // the row is past, or a gate runs that includes the task (checks.json files a batch under one of its tasks only).
+    const onRecord = taskWaits[t.id];
+    const stepAt = Date.parse(since || merge?.date || 0) || 0;
+    const inRunningGate = Object.values(checks).some((c) => gateRunning(c) && (c.task === id || (Array.isArray(c.batch) && c.batch.includes(id))));
+    const isOutdated = !onRecord || Date.parse(onRecord.at) < stepAt || (onRecord.on === 'review' && step > 1) || inRunningGate;
+    const recordedWait = state === 'wait' && !queued && !staleGate && !isOutdated ? onRecord : undefined;
+    const handedAt = state === 'wait' && !recordedWait && step >= 1 && fromRun?.status === 'done' && fromRun.verdict !== 'pass' ? since : '';
     rows.push({
       id, title: String(t.title || ''), status: t.status || '', step, state, lane, gate, local,
       ...(aside ? { aside } : {}),
@@ -1281,6 +1292,10 @@ const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees 
       // the last agent was stopped (TaskStop, or closed by hand): nobody is on the task, it waits for the coordinator
       // a task gate stopped on purpose is the same: nobody is on it (0.2.41: it showed the clock of a row waiting for its next step)
       ...((stoppedRun && state === 'wait' && !agent && !ags.some(fresh)) || (!local && state === 'wait' && step === 2 && check && check.result === 'stopped' && checkAt >= lastAt) ? { stopped: true } : {}),
+      // a finished row says «deployed» only with a record of it: its merge is in the deployed commit, or a deploy run of it ended well
+      ...(state === 'done' && !local && (deployed || ags.some((a) => isDeployAgent(a) && a.status === 'done')) ? { live: true } : {}),
+      ...(recordedWait ? { recordedWait: { on: recordedWait.on, target: recordedWait.target, why: recordedWait.why, until: recordedWait.until } } : {}),
+      ...(handedAt ? { handedAt } : {}),
       // the review it waits for is a second one: an executor ran again after the last review
       ...(step === 1 && state === 'wait' && stage && stage.rereview ? { rereview: true } : {}),
       // the build it waits for is a fix: the last review asked for changes
@@ -1732,7 +1747,7 @@ const collectState = async () => {
   const askedTasks = askedByDecision({ decisions, requestsByTarget: newestRequest, staleAfterMs });
   const askedOf = (t) => (settledByOwner(newestRequest.get(t.id), { staleAfterMs }) ? '' : askedTasks.get(String(t.id).toUpperCase()) || '');
   const waitingOnOwner = ownerWaiting({ tasks: [...tasks.values()].map((t) => ({ ...t, deferred: deferredTaskIds.has(t.id), asked: askedOf(t) })), decisions, userActions: userActionList, suggestions: suggestionList, liveTaskIds, requestsByTarget: newestRequest, staleAfterMs });
-  const { unclosed, ...pipeline } = await buildPipeline({ tasks, agents, checks, merges, deploy, worktrees, mergedOpen });
+  const { unclosed, ...pipeline } = await buildPipeline({ tasks, agents, checks, merges, deploy, worktrees, mergedOpen, taskWaits: waitsByStoredId });
   // «Remaining» on the Work tab (lib/remaining.js): every open task with why it waits and on whom.
   const saidByTask = new Map([...agentsByTask].map(([id, taskAgents]) => [id, saidWaitOf(taskAgents)]));
   // how the last run of any kind on a task ended. The archived rows too: a run of last week still means the task was begun.

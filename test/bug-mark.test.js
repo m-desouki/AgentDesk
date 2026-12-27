@@ -39,7 +39,8 @@ for (const language of ['ar', 'en']) {
 
   test(`live rows: the label puts the bug in the sign's place and colour, in words too, and no row gets taller (${language})`, { skip: SKIP, timeout: 120000 }, async (t) => {
     const { run, size } = await open(t, language);
-    await run('show([running(1), running(2), row(3, { step: 1 }), row(5, { step: 1 })])');
+    // TASK-3 waits for a review on record: without one the row claims none (TASK-271)
+    await run("show([running(1), running(2), row(3, { step: 1, recordedWait: { on: 'review' } }), row(5, { step: 1 })])");
     const [bug, plain, waiting] = [await run('sign(1)'), await run('sign(2)'), await run('sign(3)')];
     assert.deepEqual([bug.kind, bug.drawn, bug.before], ['ox-st run is-bug', 'bug', []]);
     assert.equal(bug.bug, say('bug.sign', { state: say('pipe.run')[0] }), 'the state is still said, after the word for a bug');

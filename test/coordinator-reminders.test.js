@@ -136,7 +136,7 @@ test('work on Console credit that stopped by itself is said at the next prompt, 
   const say = (event) => prompt(project, event);
   assert.equal(say(), '');
   spend.changeCredit(root, { enabled: true, capUsd: 50 }, env);
-  const fail = (n) => { spend.reserve(root, { id: `r${n}`, task: `TASK-${n}`, model: 'sonnet', reserveUsd: 1.38, agreedUsd: 50 }, env); spend.settle(root, `r${n}`, { spentUsd: 0.1, basis: 'reported', outcome: 'cap' }, env); };
+  const fail = (n) => { spend.reserve(root, { id: `r${n}`, task: `TASK-${n}`, model: 'sonnet', reserveUsd: 1.38, agreedUsd: 50 }, env); spend.settle(root, `r${n}`, { spentUsd: 0.1, basis: 'reported', outcome: 'error' }, env); };
   fail(1); assert.equal(say(), '');
   fail(2); assert.match(say(), /credit stopped by itself: two tasks in a row failed\. .*says yes/);
   assert.equal(say(), '', 'once'); assert.notEqual(say({ session_id: 's2' }), '');
