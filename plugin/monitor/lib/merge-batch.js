@@ -24,7 +24,7 @@ const { staleHookWarning } = require('./guard-install');
 const { inQuotes } = require('./plain-name');
 const { appendLine, updateJson } = require('./safe-write');
 const {
-  LEDGER, TASK_ID, MergeRefused, guardLedgerOf, protectedBranchesOf, git, commitOf, currentBranch, positions, removeWorktree, runFullGate, whyOf,
+  LEDGER, TASK_ID, MergeRefused, guardLedgerOf, protectedBranchesOf, git, commitOf, currentBranch, positions, removeWorktree, whyOf, gateFor, gateOutcome,
 } = require('./merge-guarded');
 
 // "TASK-n:branch" -> { task, branch }, or null. A branch name may hold no ':' (git refuses it), so the first one splits.
@@ -120,7 +120,7 @@ const restoreRecords = (config, saved, ids, failedCommits) => {
 //      pending: [task] (not tried, after a stop), gates: n, lines: [text] }. Throws MergeRefused before anything was built.
 // runGate: as in lib/merge-guarded.js (tests pass a stub). Each gate runs in a fresh worktree of its own, as in the single form: what
 // one gate's tests leave behind never reaches the next.
-const mergeBatch = async ({ config, pairs, runGate = runFullGate }) => {
+const mergeBatch = async ({ config, pairs, runGate = gateFor(config) }) => {
   const target = checkBatch({ config, pairs });
   const { repo } = config;
   const report = { merged: [], failed: [], left: [], pending: [], gates: 0, lines: [] };
@@ -142,13 +142,13 @@ const mergeBatch = async ({ config, pairs, runGate = runFullGate }) => {
     const before = positions(repo, dir, target);
     if (!saved.has(task)) saved.set(task, readChecks(config)[task] || null);
     report.gates += 1;
-    const result = await runGate({ config, task, dir, commit, batch });
+    const { result, extra } = gateOutcome(await runGate({ config, task, dir, commit, batch }));
     const named = batch.join(', ');
     if (positions(repo, dir, target) !== before) return { stop: 'moved', line: `a HEAD or ${target} moved during the gate on ${named}: nothing recorded, ${target} not moved by this run; run it again` };
     if (!['pass', 'fail'].includes(result)) return { stop: 'not-run', line: `the gate on ${named} gave no result: nothing recorded` };
     const record = readChecks(config)[task];
     if (record && record.dirty && record.commit && commit.startsWith(record.commit)) return { stop: 'not-run', line: `the gate on ${named} ran on a checkout that was not clean: nothing recorded` };
-    const entry = { commit, tree: git(dir, ['rev-parse', '--verify', 'HEAD^{tree}']), task, result, at: new Date().toISOString(), batch };
+    const entry = { ...extra, commit, tree: git(dir, ['rev-parse', '--verify', 'HEAD^{tree}']), task, result, at: new Date().toISOString(), batch };
     appendLine(path.join(config.stateDir, LEDGER), entry);
     appendLine(guardLedgerOf(repo), entry);
     report.lines.push(`gate ${result === 'pass' ? 'passed' : 'failed'} on ${commit.slice(0, 12)} (${named})`);

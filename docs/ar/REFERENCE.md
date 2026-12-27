@@ -66,6 +66,16 @@
 | `gate.streamEvents` | `true`, `false` | `true` | `false` | يطبع الفحص `GATE-STEP` / `GATE-FAIL` / `GATE-DONE` أسطر أحداث إلى جانب مخرجاته (منذ 0.2.2). الخيار `--no-stream` يوقفها لتشغيلة واحدة، و`--events-only` يطبعها دائما |
 | `gate.killGuard` | `"block"` أو `"warn"` أو `"off"` | `"block"` | `"warn"` | ما يفعله حارس الإيقاف أثناء عمل الفحص |
 | `gate.checkoutGuard` | `"block"` أو `"warn"` أو `"off"` | `"block"` | `"warn"` | ما يفعله حارس نسخة العمل مع `git checkout`/`switch`/`reset --hard`/`merge`/`rebase`/`pull` في نسخة عمل يختبرها فحص |
+| `gate.remote.enabled` | `true`, `false` | `false` | `true` | يشغّل `merge` فحصه الكامل على مشغّل Linux المذكور في `gate.remote` بدل هذا الجهاز، ويسجّل النتيجة الموقّعة (انظر [الفحص البعيد](#الفحص-البعيد)). لا يشغّله إلا `true` حقيقية، وما دام مطفأ لا تدمج أي نتيجة من المشغّل شيئا |
+| `gate.remote.host` | اسم خادم | `""` | `"gate.example.com"` | خادم المشغّل، يُوصل إليه بـ `ssh` وبإعدادات ssh الخاصة بك (ويسري `ProxyCommand`). مطلوب حين يكون `enabled` هو `true` |
+| `gate.remote.user` | اسم مستخدم | `"agentdesk-gate"` | `"gate"` | مستخدم المشغّل على ذلك الخادم |
+| `gate.remote.runner` | اسم | `"<user>@<host>"` | `"agentdesk-gate@gate.example.com"` | الاسم الذي يوقّع به المشغّل: سطره في `allowedSigners`، وحقل `runner` في كل سجل |
+| `gate.remote.identity` | مسار | `<stateDir>/remote-gate/id_ed25519` | `".monitor/state/remote-gate/id_ed25519"` | المفتاح الخاص لهذا الجهاز لمستخدم المشغّل، ولا يسمح له على الخادم إلا بتشغيل أمر الفحص |
+| `gate.remote.allowedSigners` | مسار | `<stateDir>/remote-gate/allowed_signers` | | ملف allowed-signers الخاص بـ `ssh-keygen` وفيه مفتاح التوقيع العام للمشغّل مع `namespaces="agentdesk-gate"` |
+| `gate.remote.allowedSkips` | قائمة نصوص | `[]` | `["no sandbox-exec here"]` | التخطيات المقبولة في النتيجة: كل اختبار مُتخطّى يجب أن يكون سببه هنا (أو اسمه، إن تُخطّي بلا سبب). وتُرفض النتيجة إن فيها أي تخطٍّ آخر |
+| `gate.remote.macLane` | أمر | `""` | `"npm run test:mac"` | يعمل هنا في نسخة الدمج بعد نجاح المشغّل: المسار القصير لما لا يُختبر إلا على macOS. وفشله يُفشل الفحص |
+| `gate.remote.recheckOneIn` | عدد صحيح، `0` = أبدا | `10` | `5` | فحص واحد من كل هذا العدد يُشغَّل كاملا على هذا الجهاز أيضا. وإن اختلفت النتيجة تتوقف الثقة بالمشغّل (`remote-gate-distrust.json` في مجلد الحالة) وتُعتمد النتيجة المحلية |
+| `gate.remote.timeoutSeconds` | رقم | `3600` | `2400` | إن لم يجب المشغّل خلال هذه المدة: لا نتيجة، ولا يُسجَّل شيء |
 
 لا يسمح إلا بالمسارين `fast` و`full`.
 
@@ -152,6 +162,7 @@
 | `card request-close '<json>'` | يرد على ضغطة: `picked`، ثم `done` أو `rejected`، مع رسالة قصيرة (حتى 300 حرف). والملاحظة المرسلة وحدها تحتاج إلى `message` عند إغلاقها: هي الرد الذي تعرضه بطاقتها، حتى 2000 حرف، وإغلاقها مرة أخرى برسالة أخرى يصحح الرد. الحقول: `id`، `status`، `message`، `by` (من يرد)، `asks` (`true`: الرد على الملاحظة سؤال لصاحب المشروع) | `agentdesk card request-close '{"id":"9c1d…","status":"done","message":"Started TASK-12"}'` |
 | `gate <TASK-n\|MAIN> [checkout] [--no-stream\|--events-only]` | يشغل الفحص ويسجله. رمز الخروج 0 عند النجاح. والفحص الذي لا ينجح بعد أن نام الجهاز أثناء اختباراته ينتهي منقطعا (رمز 5): يقول السجل `stopped` مع `interrupted: "sleep"` ولا يعد فشلا. وعلى جهاز Mac يعمل بالبطارية ينبه السجل إلى أن إغلاق الغطاء سينيمه. يطبع أسطر `GATE-STEP <step>` و`GATE-FAIL <lane> <file>:<line> "<test name>"` و`GATE-DONE passed\|failed\|interrupted <seconds>` (منذ 0.2.2؛ قيمة `<step>` هي `started <lane> lane` أو `cached` أو `waiting-for-lock` أو `waiting-for-machine-lock` (تشغيل ثقيل آخر من أي مشروع يمسك قفل الجهاز) أو `waiting-for-browser-lock` أو `waiting-for-load` أو `waiting-for-test-lock` (أمر الفحص ينتظر تشغيلا كاملا آخر لأمر `npm test` الخاص بمشروع AgentDesk) أو `lint-passed` (بعد سطر `Biome lint … passed`) أو `summary`، والاختبار المجهول مكانه يظهر `unknown:0`). الخيار `--events-only` يطبع هذه فقط على stdout والباقي على stderr لأداة Monitor، و`--no-stream` لا يطبع منها شيئا | `agentdesk gate TASK-12 worktrees/TASK-12` |
 | `guard install` | يضع [حارس git](#حارس-git) في مجلد hooks الخاص بالمستودع، ويُشغَّل في المجلد الرئيسي للمشروع | `agentdesk guard install` |
+| `remote-gate info` / `remote-gate check [<commit>]` | يسأل مشغّل [الفحص البعيد](#الفحص-البعيد) دون دمج أو تسجيل أي شيء، حتى لو كان `gate.remote.enabled` هو `false`: يطبع `info` اسمه وصورته، ويشغّل `check` الاختبارات كاملة هناك على الـ commit (افتراضيا `HEAD` في المجلد الرئيسي) ثم يطبع السجل الموقّع بعد فحصه | `agentdesk remote-gate check` |
 | `deploy <release> <commit> [backupStamp]` | يسجل نشرا مكتملا | `agentdesk deploy 2026-11-19-main abc1234` |
 | `janitor [--apply\|--watch] [--from-worktree]` | تشغيل تجريبي افتراضيا. `--apply` يغلق المتروك. `--watch` يكرر كل 5 دقائق. وإذا كانت `janitor.enabled` هي `false` فلا يعمل إلا التشغيل التجريبي. ويرفض `--apply` و`--watch` من داخل مجلد عمل مثل `stop` | `agentdesk janitor --apply` |
 | `janitor --claim <pid\|udid> [--note "who"]`، `janitor --unclaim <pid\|udid>` | يسجل أن هذا المشروع بدأ عملية أو محاكيا، أو يلغي ذلك. ويقصر `--kinds=<list>` التشغيلة على بعض [الأنواع](JANITOR.md) | `agentdesk janitor --claim 43122 --note "TASK-12 browser test"` |
@@ -193,6 +204,12 @@
 
 ولإزالة الحارس احذف الملف `reference-transaction` من مجلد hooks. رموز الخروج: 0 ثُبّت أو حُدّث، و1 رُفض أو فشل، و2 معاملات خاطئة أو لا إعدادات.
 
+#### الفحص البعيد
+
+حين يكون `gate.remote.enabled` هو `true` يشغّل `agentdesk merge` (لفرع واحد أو دفعة) الفحص الكامل لكل commit دمج على مشغّل Linux بدل هذا الجهاز، ويبقى هذا الجهاز الكاتب الوحيد لسجل الفحص (ledger). لكل فحص يرسل عبر `ssh` حزمة `git bundle` لذلك الـ commit بعينه مع nonce عشوائي جديد. يستخرج المشغّل الـ commit من الحزمة ويحسب الـ tree بنفسه، ويشغّل `npm test` في حاوية ثابتة (`docker run --network none` بحدود للمعالج والذاكرة و`TMPDIR` قصير)، ثم يجيب بسجل `{ commit, tree, nonce, result, counts, skipped, logSha256, runner, imageDigest, … }` موقّع بـ `ssh-keygen -Y sign -n agentdesk-gate` بمفتاح لا يغادر الخادم أبدا، ومعه السجل الكامل للاختبارات. وقبل كتابة أي شيء يتحقق هذا الجهاز من التوقيع مقابل `gate.remote.allowedSigners` للاسم `gate.remote.runner`، ومن أن الـ commit والـ tree هما ما بناه هو، وأن الـ nonce هو ما أرسله (فلا يمكن إعادة جواب قديم)، وأن سجل الاختبارات هو الذي يسمّيه السجل (ويُحفظ باسم `logs/remote-gate-<commit>-<nonce>.tap` في مجلد الحالة)، وأن كل تخطٍّ موجود في `gate.remote.allowedSkips`. وأي اختلاف يعني لا نتيجة: لا يُسجَّل شيء ولا يُدمج شيء ويُطبع السبب. وفشل اختبار على المشغّل فشل عادي. بعد النجاح يعمل `gate.remote.macLane` هنا على نسخة الدمج نفسها. وفحص واحد من كل `gate.remote.recheckOneIn` يُشغَّل كاملا هنا أيضا؛ وإن اختلفت النتيجة يُكتب `remote-gate-distrust.json` في مجلد الحالة وتُعتمد النتيجة المحلية، ويشغّل كل `merge` بعده الفحص الكامل هنا حتى تحذف ذلك الملف. ويحمل سطر الـ ledger للفحص البعيد أيضا `lane: "remote"` و`runner` و`nonce` و`imageDigest` و`logSha256` و`counts`. ولا يكتب الفحص البعيد في `checks.json`، فلا تظهر تشغيلته في صفحة المهمة.
+
+جانب الخادم في `plugin/monitor/remote-gate/`: يُشغَّل `setup-server.sh` مرة واحدة بصلاحية root، فينشئ مستخدما `agentdesk-gate` له Docker بلا root وبلا أي شبكة، ومفتاح توقيع المشغّل (يُطبع نصفه العام فقط لملف `allowedSigners`)، وسطرا في `authorized_keys` لا يسمح لمفتاح هذا الجهاز إلا بتشغيل أمر الفحص (`restrict,command=`). ويجرّب `agentdesk remote-gate check` ذلك كله دون دمج.
+
 ### رموز الخروج
 
 للرقم معنى واحد في كل الأوامر.
@@ -213,6 +230,7 @@
 | `task` | `task new`: أنشئت المهمة | بلغ حد المهام المفتوحة، أو فشل الأمر backlog | معاملات خاطئة، أو لا إعدادات | | | |
 | `merge` | انتقل الفرع المحمي إلى commit الدمج الذي نجح في الفحص (الدفعة: دُمجت كل المهام) | لم يدمج (الدفعة: فشلت مهمة أو تُركت أو لم ينتقل شيء): فشل الفحص أو لم يعط نتيجة، أو تحرك HEAD أو الفرع أثناءه، أو تعارض، أو لا شيء يدمج، أو نسخة العمل الرئيسية ليست على فرع محمي | معاملات خاطئة، أو `protectedBranches` ليست قائمة أسماء فروع، أو لا إعدادات | | | |
 | `guard` | ثُبّت الـ hook أو حُدّث | رُفض أو فشل: المجلد worktree، أو مجلد hooks داخل شجرة العمل أو خارج المستودع، أو يوجد hook لم تكتبه AgentDesk، أو تعذر استعمال `protectedBranches` | معاملات خاطئة، أو لا إعدادات | | | |
+| `remote-gate` | `info`: أجاب المشغّل؛ `check`: نجاح تم التحقق منه | `check`: فشل، أو لا نتيجة، أو سجل مرفوض | معاملات خاطئة، أو لا إعدادات، أو لا `gate.remote.host` | | | |
 | `watch`، `survey`، `feed`، `card`، `agent`، `wait`، `deploy`، `state-set`، `usage`، `janitor`، `ready-stats` | تم (`watch --once`: طبعت دفعة) | تعذر الإجراء أو رفض | معاملات خاطئة، أو لا إعدادات | | | |
 
 معنى «لا إعدادات» أن المجلد ليس له `.claude/monitor.json`، أو أن الملف لا يصلح للاستعمال، أو أن ربط الجلسة لا يمكن اتباعه. الكلمة التي ليست أمرا تخرج بالرمز 2، وإصدار Node الأقدم من 20 بالرمز 1. ويتجاهل `start` و`stop` و`restart` و`status` و`diagnostics` و`serve` و`watch` و`janitor` الكلمة الزائدة التي لا يقرؤها. والأمر الذي توقفه إشارة (`gate`، و`watch` من دون `--once`، و`janitor --watch`) ينتهي بتلك الإشارة.

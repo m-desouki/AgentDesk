@@ -274,6 +274,38 @@ const streamEventsOf = (value, file) => {
   return value;
 };
 
+// gate.remote (lib/remote-gate.js): the full gate on the owner's Linux server, checked here. Off unless "enabled" is a real true;
+// the keys and the allowed-signers file live in the state folder unless named.
+const REMOTE_HOST = /^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$/;
+const REMOTE_USER = /^[a-z_][a-z0-9_-]{0,31}$/;
+const remoteGateOf = (value, { file, stateDir, root, confined }) => {
+  const raw = value === undefined ? {} : value;
+  const bad = (key, why) => new MonitorConfigError(`${file}: "gate.remote${key ? `.${key}` : ''}" ${why}`);
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw bad('', 'must be an object');
+  const enabled = raw.enabled ?? false;
+  if (typeof enabled !== 'boolean') throw bad('enabled', 'must be true or false');
+  const host = raw.host ?? '';
+  if (typeof host !== 'string' || (host && !REMOTE_HOST.test(host))) throw bad('host', 'must be a host name');
+  if (enabled && !host) throw bad('host', 'is needed when gate.remote.enabled is true');
+  const user = raw.user ?? 'agentdesk-gate';
+  if (typeof user !== 'string' || !REMOTE_USER.test(user)) throw bad('user', 'must be a user name');
+  const runner = raw.runner ?? (host ? `${user}@${host}` : '');
+  if (typeof runner !== 'string' || (runner && !/^[A-Za-z0-9@._-]+$/.test(runner))) throw bad('runner', 'must be the principal of the runner key in the allowed-signers file');
+  const pathOf = (key, fallback) => {
+    if (raw[key] !== undefined && (typeof raw[key] !== 'string' || !raw[key])) throw bad(key, 'must be a path');
+    return confined(`gate.remote.${key}`, raw[key] ? path.resolve(root, raw[key]) : path.join(stateDir, 'remote-gate', fallback));
+  };
+  const allowedSkips = raw.allowedSkips ?? [];
+  if (!Array.isArray(allowedSkips) || allowedSkips.some((entry) => typeof entry !== 'string' || !entry.trim())) throw bad('allowedSkips', 'must be a list of skip reasons or test names');
+  const macLane = raw.macLane ?? '';
+  if (typeof macLane !== 'string') throw bad('macLane', 'must be a command, or ""');
+  const recheckOneIn = raw.recheckOneIn ?? 10;
+  if (!Number.isInteger(recheckOneIn) || recheckOneIn < 0) throw bad('recheckOneIn', 'must be a whole number (0 = never)');
+  const timeoutSeconds = raw.timeoutSeconds ?? 3600;
+  if (typeof timeoutSeconds !== 'number' || !(timeoutSeconds > 0)) throw bad('timeoutSeconds', 'must be a number of seconds');
+  return { enabled, host, user, runner, identity: pathOf('identity', 'id_ed25519'), allowedSigners: pathOf('allowedSigners', 'allowed_signers'), allowedSkips, macLane: macLane.trim(), recheckOneIn, timeoutSeconds };
+};
+
 const KILL_GUARD_MODES = ['block', 'warn', 'off'];
 const killGuardMode = (value, file, key = 'killGuard') => {
   if (value === undefined) return 'block';
@@ -410,6 +442,8 @@ const normalize = (raw, file, explicit) => {
       // hooks/guard-checkout.js, while a gate holds a checkout: 'block' refuses git checkout/switch/reset --hard/merge/
       // rebase/pull in that checkout, 'warn' lets it run with a warning, 'off' does nothing
       checkoutGuard: killGuardMode(gate.checkoutGuard, file, 'checkoutGuard'),
+      // the full gate of `merge` on a Linux runner, signed and checked here (lib/remote-gate.js); off by default
+      remote: remoteGateOf(gate.remote, { file, stateDir, root, confined }),
     },
     deploy: { backupPattern: backupPatternOf(raw.deploy?.backupPattern, file) },
     janitor: {
