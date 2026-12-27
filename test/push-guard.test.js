@@ -49,7 +49,7 @@ const quiet = (result, command) => assert.equal(result.said, null, `${command}: 
 
 test('the owner\'s own short phrases approve what they name: no magic word', () => {
   const cases = [
-    ['انشر ci/nightly-41 وافتح طلب الدمج المسودة', ['pr', 'push']],
+    ['انشر ci/nightly-41 واعمل طلب دمج مسودة', ['pr', 'push']],
     ['ارفع الفرع task-485-draft', ['pr', 'push']],
     ['ادمج TASK-534', ['merge']],
     ['ممكن تنشر task-9؟', ['pr', 'push']],
@@ -65,11 +65,11 @@ test('the owner\'s own short phrases approve what they name: no magic word', () 
 });
 
 test('phrases that ask for other work name no publishing action, and a name alone approves nothing', () => {
-  for (const text of ['ابدأ 270', 'وصلت لفين في 530', 'ابنِ TASK-532', 'ركب الدوكر علي السيرفر', 'وصلت فين ؟', '532\n528 لازال غيثر واضح المطلوب وايه الغرض منهم', 'اافحص المهام الي لم تبدا']) {
+  for (const text of ['جهّز 415', 'عملت ايه في 642', 'صلّح TASK-813', 'نضف اللوج علي الجهاز', 'خلصت ولا لسه ؟', '642\n639 برضه مش فاهمم ليه اتعملت ولا بتحل ايه', 'ررتب الملاحظات الي لسه مفتوحه']) {
     assert.deepEqual(readPrompt({ prompt: text }, {}), { owner: true, kinds: [] }, text);
   }
-  // still: the owner's real order for a push and a draft PR
-  assert.deepEqual(readPrompt({ prompt: 'انشر ci/nightly-41 وافتح طلب الدمج المسودة' }, {}), { owner: true, kinds: ['pr', 'push'] });
+  // still: a full order for a push and a draft PR
+  assert.deepEqual(readPrompt({ prompt: 'انشر ci/nightly-41 واعمل طلب دمج مسودة' }, {}), { owner: true, kinds: ['pr', 'push'] });
 });
 
 test('a negated word does not approve: «لا تنشر», «متنشرش», "don\'t push"', () => {
@@ -116,8 +116,8 @@ test('questions and the past approve nothing; a polite request does', () => {
 
 // The second to sixth security reviews' messages, word for word (TASK-532, TASK-568), with the kinds each approves.
 const OWNER_GO_AHEADS = [
-  ["انشر ci/nightly-41 وافتح طلب الدمج المسودة", ["pr","push"]],
-  ["أرفع نسخة جديدة على GitHub", ["pr","push","release"]],
+  ["انشر ci/nightly-41 واعمل طلب دمج مسودة", ["pr","push"]],
+  ["أرفع إصدار جديد على GitHub", ["pr","push","release"]],
   ["ارفع 1.8.0", ["pr","push","release"]],
   ["ادمج #12", ["merge"]],
   ["ممكن تنشر task-9؟", ["pr","push"]],
@@ -563,12 +563,12 @@ test('a merge word with one pronoun merges, with a plural pronoun or two pronoun
   assert.deepEqual(readPrompt({ prompt: 'ارفعهم' }, {}).kinds, ['pr', 'push']);
 });
 
-test('block: «ارفع 1.8.0» and «أرفع نسخة جديدة على GitHub» allow the release; «أغلق طلب الدمج المسودة 14» opens no PR and never blocks gh pr close', () => {
+test('block: «ارفع 1.8.0» and «أرفع إصدار جديد على GitHub» allow the release; «أغلق طلب الدمج المسودة 14» opens no PR and never blocks gh pr close', () => {
   const project = project532();
   setMode(project, 'block');
   prompt(project, 'ارفع 1.8.0');
   quiet(bash(project, 'gh release create v1.8.0 --repo owner/repo --target abcdef --title "1.8.0" --notes-file r.tmp'), 'release v1.8.0');
-  prompt(project, 'أرفع نسخة جديدة على GitHub');
+  prompt(project, 'أرفع إصدار جديد على GitHub');
   quiet(bash(project, 'gh release create v1.9.0 --repo owner/repo --title x --notes-file r'), 'release v1.9.0');
   prompt(project, 'أغلق طلب الدمج المسودة 14');
   quiet(bash(project, 'gh pr close 14'), 'pr close');
@@ -629,13 +629,13 @@ test('block: a number in a question does not approve merging that PR; in an orde
   quiet(bash(project, 'gh pr merge 12 --squash'), 'merge 12');
 });
 
-test('block: a task named without an action word approves no push of its branch: «ابنِ TASK-532», «ابدأ 270», «وصلت لفين في 530»', () => {
+test('block: a task named without an action word approves no push of its branch: «صلّح TASK-813», «جهّز 415», «عملت ايه في 642»', () => {
   const project = project532();
   setMode(project, 'block');
-  for (const [text, branch] of [['ابنِ TASK-532', 'task-532'], ['ابدأ 270', 'task-270'], ['وصلت لفين في 530', 'task-530'], ['شوف ci/nightly-41 كده', 'ci/nightly-41']]) {
+  for (const [text, branch] of [['صلّح TASK-813', 'task-813'], ['جهّز 415', 'task-415'], ['عملت ايه في 642', 'task-642'], ['شوف ci/nightly-41 كده', 'ci/nightly-41']]) {
     prompt(project, text);
     assert.ok(bash(project, `git push origin ${branch}`).denied, text);
-    assert.ok(bash(project, 'gh pr merge 530').denied, text);
+    assert.ok(bash(project, 'gh pr merge 642').denied, text);
   }
   prompt(project, 'ارفع TASK-1');
   quiet(bash(project, 'git push origin task-1'), 'an order with the name in any letter case');
@@ -697,11 +697,11 @@ test('block: a push to a feature branch is refused without approval, allowed aft
   const project = project532();
   setMode(project, 'block');
   assert.ok(bash(project, 'git push origin task-1').denied, 'no prompt on record');
-  prompt(project, 'ابنِ TASK-532');
+  prompt(project, 'صلّح TASK-813');
   const refused = bash(project, 'git push origin task-1');
   assert.ok(refused.denied);
   assert.match(refused.said.permissionDecisionReason, /does not name this action/);
-  prompt(project, 'انشر task-1 وافتح طلب الدمج المسودة');
+  prompt(project, 'انشر task-1 واعمل طلب دمج مسودة');
   quiet(bash(project, 'git push -u origin task-1'), 'approved push');
   quiet(bash(project, 'gh pr create --draft --head task-1'), 'approved draft PR');
   // an agent of the session in the same turn

@@ -906,13 +906,13 @@ The lock rules in full are in [JANITOR.md](JANITOR.md).
 
 A Bash hook, for the coordinator session and its agents alike, looks at every `git push` to a remote, `gh pr create`, `gh pr merge`, `gh release create`, `upload`, `edit` or `delete`, and `npm`, `pnpm` or `yarn publish`. It lets one through when your last message in that session asks for that kind of action in your own words: «ارفع» or "push it" a push, «ادمج #12» or "merge it" a merge, «ارفع 1.8.0» a release too. A question, a report of the past, a negation or a deferral approves nothing, and neither does a bare "ok" or «نعم», since the guard cannot see the question it answers. Approval is by kind, within the turn, not by name.
 
-The setting is kept with the page's other settings in `~/.agentdesk/settings`. **Push guard** under the gear sets on (warn) or off, but not out of block; block is set only with `agentdesk push-guard block`, typed in your own terminal from the project folder (`warn` and `off` the same way; without a mode it prints the mode). Claude Code and its agents are refused that command:
+The setting is kept with the page's other settings in `~/.agentdesk/settings`. **Push guard** under the gear sets on (warn) or off, but not out of block; block is set only with `agentdesk push-guard block`, typed in your own terminal from the project folder (`warn` and `off` the same way; without a mode it prints the mode). That command refuses when it sees that Claude Code or an agent runs it (environment, process tree, terminal), which catches mistakes but is not a lock against a program that hides what it is:
 
 - **warn**, the default: nothing is refused. Each push that would be refused gives the session a warning, a line in `logs/push-guard.log` and a warning on the feed.
 - **block**: such a push is refused, and so is one the guard could not check, in every permission mode of Claude Code. Set it with `agentdesk push-guard block` in your own terminal; the page then shows block with the switch disabled, and only `agentdesk push-guard warn` (or `off`) in your own terminal lowers it.
 - **off**: nothing is checked.
 
-`agentdesk guard install` also adds a `pre-push` hook with the same check, for a push the Bash hook could not read. A push from your own terminal is never asked. Every rule is in the [reference](REFERENCE.md#the-push-guard).
+`agentdesk guard install` also adds a `pre-push` hook with the same check, for a push the Bash hook could not read; it acts only inside a Claude Code session. A push from your own terminal is never asked. In block mode the `pre-push` hook only warns when it cannot see the `git push` process (a command sandbox may hide it); the Bash hook still refuses a push it can read. Every rule is in the [reference](REFERENCE.md#the-push-guard).
 
 ### A cap on open tasks
 

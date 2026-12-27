@@ -1,9 +1,9 @@
 // The words of the push guard (lib/push-guard.js, TASK-532): which kinds of action an owner's message approves, in Arabic or English.
 // Words the check matches in the owner's text; nothing in here is shown to the owner. No dependencies.
 //
-// No magic word is asked for, so it follows how the owner writes: «انشر ci/nightly-41 وافتح طلب الدمج المسودة» approves a push and
+// No magic word is asked for, so it follows how the owner writes: «انشر ci/nightly-41 واعمل طلب دمج مسودة» approves a push and
 // a pull request; «ادمج #12», "LGTM merge it" a merge; «ارفع», «تمام ارفع», «ارفعلي الفرع», «اعمل بوش», "ship it" a push; «ارفع 1.8.0»,
-// «أرفع نسخة جديدة على GitHub» a release too; «انشر 1.9.0 على npm» an npm publish too. «ممكن تنشر task-9؟» and "can you push it?" count.
+// «أرفع إصدار جديد على GitHub» a release too; «انشر 1.9.0 على npm» an npm publish too. «ممكن تنشر task-9؟» and "can you push it?" count.
 // When in doubt it approves nothing: a missed go-ahead costs one question, a wrong one a publish.
 //
 // Lines quoted with ">", lines inside ``` fences, indented lines and the items of a list of two or more are not read. The rest is read

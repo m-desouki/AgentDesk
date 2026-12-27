@@ -184,7 +184,7 @@ test('the push guard on block: shown on, the switch disabled, a line with the co
   assert.deepEqual(await run(`[${text('toast')}, document.querySelector('#fail-push-guard span').textContent]`), ['Not saved: The push guard is set to block, which the page cannot lower: run agentdesk push-guard warn (or off) in your own terminal', 'Not saved; still on']);
   await eventually("$('set-push-guard').disabled", 'the page to show block');
   assert.deepEqual(await run(row), ['true', true, true]);
-  assert.deepEqual(await run("[$('set-push-guard-held').innerText.trim(), $('set-push-guard-sub').textContent, $('set-push-guard').getAttribute('aria-describedby')]"), ['Block cannot be lowered here, only in your own terminal: agentdesk push-guard warn (or off).','Refuses each push, merge or publish without your typed word in that same message.', 'set-push-guard-sub set-push-guard-held']);
+  assert.deepEqual(await run("[$('set-push-guard-held').innerText.trim(), $('set-push-guard-sub').textContent, $('set-push-guard').getAttribute('aria-describedby')]"), ['Block cannot be lowered here, only in your own terminal: agentdesk push-guard warn (or off).','Refuses each push, merge or publish that Claude runs without your typed word in that same message.', 'set-push-guard-sub set-push-guard-held']);
   await run(click('set-push-guard'));
   await run("document.querySelector('label[for=\"set-push-guard\"]').click()");
   assert.equal(saved(), 'block', 'a disabled switch sends nothing');
