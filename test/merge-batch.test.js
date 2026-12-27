@@ -207,6 +207,44 @@ test('the command with the real gate: a batch with a failing task, and the singl
   assert.match(usage.stderr, /usage: .*merge TASK-n <branch>/);
 });
 
+// TASK-511b: the batch gate ran test/browser-lock.test.js for 30 min and more. `merge` gives its gate AGENTDESK_GATE_LANE=full and
+// AGENTDESK_GATE_BATCH; verify.js handed both on to its lane, so each TASK-n gate a test started there ran the full lane, not its own.
+// Here the full lane starts a TASK-n gate in a checkout of its own, as browser-lock.test.js does: that gate must run its fast lane,
+// without the outer gate's lane or batch, and the merge must end.
+const OUTER = `const { spawnSync, execFileSync } = require('child_process'); const path = require('path');
+if (process.env.NESTED_GATE) { console.error('the full lane ran inside a task gate'); process.exit(1); }
+const inner = path.join(process.cwd(), '..', 'inner');
+execFileSync('git', ['worktree', 'add', '-q', '--detach', inner, 'HEAD']);
+const run = spawnSync(process.execPath, [process.env.VERIFY_FILE, 'TASK-50', inner], { cwd: inner, stdio: 'inherit', timeout: 60000, env: { ...process.env, NESTED_GATE: '1' } });
+execFileSync('git', ['worktree', 'remove', '--force', inner]);
+process.exit(run.status === 0 ? 0 : 1);
+`;
+const INNER = "require('fs').appendFileSync(process.env.LANE_REPORT, JSON.stringify({ lane: process.env.AGENTDESK_GATE_LANE || null, batch: process.env.AGENTDESK_GATE_BATCH || null }) + '\\n');\n";
+
+test('a gate inside the batch gate\'s lane runs its own lane: the lane and the batch of `merge` do not reach it, and the merge ends', () => {
+  const project = setUp({ tasks: ['TASK-1', 'TASK-2'], config: { gate: { lanes: { full: { command: 'node outer.js' }, fast: { command: 'node inner.js' } } } } });
+  fs.writeFileSync(path.join(project.root, 'outer.js'), OUTER);
+  fs.writeFileSync(path.join(project.root, 'inner.js'), INNER);
+  git(project.root, 'add', 'outer.js', 'inner.js');
+  git(project.root, 'commit', '-q', '-m', 'gates');
+  const report = path.join(path.dirname(project.root), `${path.basename(project.root)}-lanes.jsonl`);
+  const out = spawnSync(process.execPath, [CLI_FILE, 'merge', 'TASK-1:task-1', 'TASK-2:task-2'], {
+    cwd: project.root, encoding: 'utf8', timeout: 120000,
+    env: projectEnv(project, {
+      AGENTDESK_GATE_NO_PREFLIGHT: '1', AGENTDESK_GATE_NO_CAFFEINATE: '1', AGENTDESK_MACHINE_LOCK: 'off', AGENTDESK_GATE_LOCK_WAIT_S: '0',
+      VERIFY_FILE: path.join(__dirname, '..', 'plugin', 'monitor', 'verify.js'), LANE_REPORT: report,
+    }),
+  });
+  assert.equal(out.error, undefined, 'the merge ended');
+  assert.equal(out.status, 0, `${out.stdout}\n${out.stderr}`);
+  assert.match(out.stdout, /merge: 1 gate run\(s\); merged: TASK-1, TASK-2/);
+  const lanes = fs.readFileSync(report, 'utf8').trimEnd().split('\n').map((line) => JSON.parse(line));
+  assert.deepEqual(lanes, [{ lane: null, batch: null }], 'the inner gate ran its fast lane once, with neither variable');
+  const record = project.checks()['TASK-2'];
+  assert.equal(record.lane, 'full', 'the batch gate itself still runs full');
+  assert.deepEqual(record.batch, ['TASK-1', 'TASK-2']);
+});
+
 test('each gate runs in a clean worktree of its own: what a gate\'s tests leave behind never reaches the next', async () => {
   const project = setUp({ tasks: ['TASK-1', 'TASK-2', 'TASK-3', 'TASK-4'] });
   const seen = [];

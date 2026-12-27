@@ -53,6 +53,7 @@ const { closeJobsOfAgent, stoppedFields } = require('../monitor/lib/background-j
 const { modelNameOf } = require('../monitor/lib/model-name');
 const { tasksOf, alsoTasksOf, alsoTasksIn, taskGivenIn, rowOfAgent, worksOn } = require('../monitor/lib/agent-tasks');
 const { rowKeyOf, agentKeyOf } = require('../monitor/lib/row-key');
+const { restoreArchived } = require('../monitor/lib/archived-row');
 const { expectedTagOf, isExpectedMs } = require('../monitor/lib/expected-time');
 const { noteFailure, noteTurnEnd } = require('../monitor/lib/plan-limit');
 const { moveOnLaunch, retryPending } = require('../monitor/lib/task-status-events');
@@ -241,6 +242,7 @@ const startOther = (agents, past, given, agentId, now) => {
 };
 const resume = (config, agentId, { given = null, isAnswer = false } = {}) => {
   let known = false;
+  if (!rowOfAgent(readAgents(config), agentId)) restoreArchived(config.stateDir, agentId, (row, agents) => recordIdOf(row.role, row.task, row.agentType, agentId, agents));
   const now = new Date().toISOString();
   updateJson(agentsFile(config), (agents) => {
     const id = findRecordId(agents, agentId);

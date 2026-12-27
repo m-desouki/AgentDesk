@@ -5,9 +5,13 @@
 //              text the project already had must not fail every gate. export-clean.sh uses --all.
 //   --project  the folder whose monitor state holds the requests (default: the main checkout of this repository)
 // Before comparing, on both sides: comment markers at the start of a line (//, #, *) and Arabic vowel marks and tatweel are dropped,
-// and whitespace is collapsed, so a text wrapped over several lines is found too. Texts under 20 characters are not searched, nor a
+// an escaped line break or tab inside a string (a literal \n, \r or \t) counts as a space, and whitespace is collapsed, so a text
+// wrapped over several lines, or over a string's escaped line breaks, is found too. Texts under 20 characters are not searched, nor a
 // single word (an address, a link, a path): that is a value the owner handed over, not their words; export-clean.sh looks for
 // addresses itself.
+// Allow list: .owner-text-allow in the root of the tree, one `<request id> <file>` per line (# starts a comment), for a note that
+// quotes text a file must hold (the wording of a button, say). That request's texts are not reported in that file, in either mode;
+// anywhere else they still are. It names ids and paths only, never the text. A line without both is an error (exit 2).
 // It prints file:line and the request id, never the text. It says so and passes where it has nothing to compare: the tree is not a git
 // checkout (a source zip), there is no monitor state (CI, another computer), or, without --all, there is no merge base with main.
 // Exit: 0 clean or skipped, 1 found, 2 could not look (an unreadable state file is this, never "no requests").
@@ -17,6 +21,7 @@ const { execFileSync } = require('child_process');
 
 const MIN_LENGTH = 20;
 const ARCHIVE_NAME = /^requests-\d{4}-\d{2}\.jsonl$/;
+const ALLOW_FILE = '.owner-text-allow';
 const REPO = path.join(__dirname, '..');
 
 const git = (cwd, ...args) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -35,8 +40,23 @@ const requestFiles = (project) => {
   return [path.join(state, 'requests.jsonl'), ...archived].filter((file) => ifThere(() => fs.statSync(file), null));
 };
 
+const safeId = (id) => String(id).replace(/[^\w.-]/g, '?');
+
+// The allowed pairs as "id file" keys. A malformed line throws: a typo must not pass for an empty list.
+const readAllowList = (tree) => {
+  const allowed = new Set();
+  ifThere(() => fs.readFileSync(path.join(tree, ALLOW_FILE), 'utf8'), '').split('\n').forEach((raw, at) => {
+    const line = raw.replace(/#.*/, '').trim();
+    if (!line) return;
+    const match = /^(\S+)\s+(.+)$/.exec(line);
+    if (!match) throw Object.assign(new Error('malformed allow list'), { code: 'BADALLOW', path: `${ALLOW_FILE}:${at + 1}` });
+    allowed.add(`${safeId(match[1])} ${match[2]}`);
+  });
+  return allowed;
+};
+
 const collapse = (text) => text.replace(/\s+/g, ' ').trim();
-const normaliseLine = (line) => collapse(line.replace(/^\s*(?:\/\/+|#+|\*+)/, '').replace(/[\u0640\u064B-\u065F\u0670\u06D6-\u06ED]/g, ''));
+const normaliseLine = (line) => collapse(line.replace(/^\s*(?:\/\/+|#+|\*+)/, '').replace(/\\[nrt]/g, ' ').replace(/[\u0640\u064B-\u065F\u0670\u06D6-\u06ED]/g, ''));
 const normalise = (text) => text.split('\n').map(normaliseLine).filter(Boolean).join(' ');
 
 // The texts by their first MIN_LENGTH characters, so one pass over a file looks for all of them at once.
@@ -53,7 +73,7 @@ const indexNotes = (files) => {
         seen.add(text);
         const start = text.slice(0, MIN_LENGTH);
         if (!index.has(start)) index.set(start, []);
-        index.get(start).push({ text, id: String(row.id).replace(/[^\w.-]/g, '?') });
+        index.get(start).push({ text, id: safeId(row.id) });
       }
     }
   }
@@ -126,16 +146,19 @@ const check = (tree, project, { all = false } = {}) => {
   const base = all ? '' : mergeBase(tree);
   if (!all && !base) return { skipped: 'no merge base with main', hits: [] };
   const { index, count } = indexNotes(files);
+  const allowList = readAllowList(tree);
   const hits = [];
+  let allowed = 0;
   if (count) {
     const added = all ? null : addedLines(tree, base);
     for (const file of all ? git(tree, 'ls-files', '-z').split('\0').filter(Boolean) : added.keys()) {
       for (const { line, lastLine, id } of findIn(trackedText(tree, file), index)) {
-        if (all || added.get(file).some(([first, last]) => line <= last && lastLine >= first)) hits.push({ file, line, id });
+        if (!all && !added.get(file).some(([first, last]) => line <= last && lastLine >= first)) continue;
+        if (allowList.has(`${id} ${file}`)) allowed += 1; else hits.push({ file, line, id });
       }
     }
   }
-  return { count, hits };
+  return { count, hits, allowed };
 };
 
 const main = (argv) => {
@@ -147,10 +170,11 @@ const main = (argv) => {
   const skip = (why) => { console.log(`owner-text-check: skipped, ${why}`); return 0; };
   try {
     if (!isCheckout(tree) || (!project && !isCheckout(REPO))) return skip('not a git checkout');
-    const { skipped, count, hits } = check(tree, project || mainCheckout(), { all });
+    const { skipped, count, hits, allowed } = check(tree, project || mainCheckout(), { all });
     if (skipped) return skip(skipped);
     const where = all ? 'all tracked files' : 'the lines added since main';
-    if (!hits.length) { console.log(`owner-text-check: clean (${count} owner texts, ${where})`); return 0; }
+    const allowedNote = allowed ? `, ${allowed} allowed by ${ALLOW_FILE}` : '';
+    if (!hits.length) { console.log(`owner-text-check: clean (${count} owner texts, ${where}${allowedNote})`); return 0; }
     console.error(`owner-text-check: ${hits.length} place(s) in ${where} hold the owner's words. Replace them with invented text:`);
     for (const { file, line, id } of hits) console.error(`  ${file}:${line}  request ${id}`);
     return 1;
