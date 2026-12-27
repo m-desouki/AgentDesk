@@ -211,14 +211,14 @@ run.done.then((result) => console.log(JSON.stringify(result)));`;
 for (const [how, { program = [], env = {}, outcome }] of Object.entries({
   'answers': { outcome: 'done' },
   'is refused by a sandbox': { program: ['/usr/bin/sandbox-exec', ...SANDBOX], outcome: 'no-key-given' },
-  'hangs': { env: { PS_HANGS: '1' }, outcome: 'no-key-given' },
+  'hangs': { env: { PS_HANGS: '1' }, outcome: 'no-key-given' }, // after the looks again with more time (LOOK_ALL_MS in key-channel.js)
 })) {
-  test(`a run on Console credit where ps ${how} ends as "${outcome}"`, { skip: !hasSandbox && 'no sandbox-exec here' }, () => {
+  test(`a run on Console credit where ps ${how} ends as "${outcome}"`, { skip: !hasSandbox && 'no sandbox-exec here', timeout: 180000 }, () => {
     const project = makeProject({ withGit: true });
     const tools = makeTools(tmpDir());
     const key = `sk-ant-api03-${'Fake_Key-0123456789abcdef'.repeat(3)}`;
     const [file, ...args] = [...program, process.execPath, '-e', RUN];
-    const done = spawnSync(file, args, { env: { ...process.env, ...env, LIB_FILE: path.join(MONITOR_DIR, 'lib', 'credit-run'), RUN_FACTS: JSON.stringify({ root: project.root, claude: tools.claude, key }) }, encoding: 'utf8', timeout: 90000 });
+    const done = spawnSync(file, args, { env: { ...process.env, ...env, LIB_FILE: path.join(MONITOR_DIR, 'lib', 'credit-run'), RUN_FACTS: JSON.stringify({ root: project.root, claude: tools.claude, key }) }, encoding: 'utf8', timeout: 150000 });
     assert.deepEqual([done.status, done.stderr], [0, ''], 'it ends, with no error that nobody handles');
     const result = JSON.parse(done.stdout);
     assert.equal(result.outcome, outcome);

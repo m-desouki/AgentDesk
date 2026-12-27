@@ -109,8 +109,10 @@ const makeProject = ({ config = {}, withGit = false, files = {}, alone = false }
 };
 
 // The same, for a project whose monitor was started once (its server left action-token): the session guard is silent before that.
-const makeStartedProject = (options) => {
-  const project = makeProject(options);
+// Its tests write English last messages in an Arabic project: the reply-language check (lib/reply-language.js) is off unless the
+// config turns it on (test/reply-language.test.js).
+const makeStartedProject = (options = {}) => {
+  const project = makeProject({ ...options, config: { replyLanguage: false, ...options.config } });
   fs.mkdirSync(project.stateDir, { recursive: true });
   fs.writeFileSync(path.join(project.stateDir, 'action-token'), 'x\n', { mode: 0o600 });
   return project;
@@ -239,11 +241,19 @@ const readsAttrSource = spawnSync('git', ['--attr-source=HEAD', 'version']).stat
 // notes read the text without them: '' when nothing else came, and the parsed output null.
 const { roleText } = require('../plugin/monitor/lib/coordinator-role');
 const { SNAPSHOT_HEAD } = require('../plugin/monitor/lib/state-claims');
+// The role lines, and the reply-language line under them (lib/reply-language.js), when they are there; then the record's
+// paragraph, which has its own tests.
 const withoutRole = (text) => {
   const role = roleText();
   if (typeof text !== 'string' || !text.startsWith(role)) return text;
-  const rest = text.slice(role.length).replace(/^\n\n/, '');
-  return rest.startsWith(SNAPSHOT_HEAD) ? rest.replace(/^.*(?:\n\n|$)/, '') : rest; // the record's paragraph has its own tests
+  const rest = text.slice(role.length).replace(/^
+AgentDesk reply language:[^
+]*/, '').replace(/^
+
+/, '');
+  return rest.startsWith(SNAPSHOT_HEAD) ? rest.replace(/^.*(?:
+
+|$)/, '') : rest;
 };
 const outputWithoutRole = (output) => {
   const context = output && output.hookSpecificOutput && output.hookSpecificOutput.additionalContext;
