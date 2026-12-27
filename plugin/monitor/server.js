@@ -1840,6 +1840,7 @@ const collectState = async () => {
 const SAFETY_REFRESH_MS = 30000;
 const MACHINE_REFRESH_MS = 5000;
 const DEBOUNCE_MS = 300;
+const DEBOUNCE_MAX_MS = 2000; // changes that never pause for DEBOUNCE_MS are read after this all the same
 let snapshot = null; // { json: string, state, at: ms, machineAt: number, rev: string, backlogStamp: string }
 let building = null;
 let rebuildQueued = false;
@@ -1925,7 +1926,14 @@ const backlogChangedSinceSnapshot = async (fresh = false) => !!snapshot && (awai
 
 const scheduleSafety = () => { setTimeout(async () => { ensureWatchers(); await rebuild(); scheduleSafety(); }, SAFETY_REFRESH_MS).unref?.(); };
 let watchTimer = null;
-const kick = () => { clearTimeout(watchTimer); watchTimer = setTimeout(() => { rebuild(); }, DEBOUNCE_MS); };
+let waitingSince = 0; // the first change no rebuild was started for yet
+// One rebuild for a burst of changes: each change waits DEBOUNCE_MS for the next, and never past DEBOUNCE_MAX_MS from the first.
+// Without that limit a file written again and again (ready-tasks.json at every pass of the list) puts the rebuild off for good.
+const kick = () => {
+  waitingSince = waitingSince || Date.now();
+  clearTimeout(watchTimer);
+  watchTimer = setTimeout(() => { waitingSince = 0; rebuild(); }, Math.min(DEBOUNCE_MS, waitingSince + DEBOUNCE_MAX_MS - Date.now()));
+};
 
 // fs.watch wrapper (lib/watch-tree.js for the recursive ones: Linux needs a watch per folder), one live watcher per key,
 // closed and re-armed on error (never leaks handles); ensureWatchers() re-arms missing ones (e.g. a dir created later).
