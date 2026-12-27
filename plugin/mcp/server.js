@@ -257,8 +257,8 @@ const TOOLS = [
     name: 'monitor_card_details',
     title: 'Write a card explanation',
     annotations: { ...CHANGES, idempotentHint: true },
-    description: 'Writes or replaces the explanation shown when the owner opens a decision, task or suggestion draft. `removes` and `pictures` left out keep the list the card has; [] takes it off. A DRAFT-n also needs the draft\'s exact title.',
-    inputSchema: { type: 'object', properties: { id: text('decision-n, TASK-n or DRAFT-n'), title: text('Exact draft title (DRAFT-n only)'), ...explanationProperties }, required: ['id', 'summary'] },
+    description: 'Writes or replaces the explanation shown when the owner opens a decision, task or suggestion draft. `removes` and `pictures` left out keep the list the card has; [] takes it off. A DRAFT-n also needs the draft\'s exact title. Another `task` or other `options` on an open decision are refused, as a new card would be, while a task it asks about depends or waits on one an agent is working on, unless the card or this call says `startsNothing`.',
+    inputSchema: { type: 'object', properties: { id: text('decision-n, TASK-n or DRAFT-n'), title: text('Exact draft title (DRAFT-n only)'), ...explanationProperties, startsNothing: { type: 'boolean', description: 'Decisions only: true when no option of the card starts work on a task it names; left out, the card keeps what it said' } }, required: ['id', 'summary'] },
     run: (input) => runScript('card.js', ['details', JSON.stringify(input)]),
   },
   {
