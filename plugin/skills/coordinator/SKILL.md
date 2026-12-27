@@ -60,7 +60,7 @@ The owner's settings are in `next.room`; CLAUDE.md wins.
 - **Write it whole and small:** goal, files, done means, what to leave alone; one matter, few files, well under its cost ceiling; an early first version and long files in parts (an over-long answer ends the run). Two tasks on one file depend on each other.
 - **Keep two fitting tasks ready**; never label an unfit one.
 - Start no agent on a task it runs. With a share set, it names its tasks.
-- **Credit first is held:** while it is the credit's turn and a place is free there, your launch of a task is refused. Label it `credit-ok`; if a run truly cannot do it, launch again with `[sub: reason]` (3 to 80 characters) in the description.
+- **Credit first is held:** while it is the credit's turn and a place is free there, the first build of a task it would take is refused (reviews, fixes, gates and merges never). Label it `credit-ok`; if a run truly cannot do it, launch again with `[sub: reason]` (3 to 80 characters) in the description.
 - **Results first:** send a reviewer to the worktree and branch it names; it reads the whole diff, new and ignored files too, before anything there is run, then runs the tests the run could not. A second run's verdict is an opinion, never a reason to merge. Merge it like any hand-back or remove the worktree, in the same turn. After 6 unreviewed results nothing starts.
 - A stop by itself shows why; only the owner restarts it. A failed connection retries by itself. After `set_credit…`: turned on, label fitting tasks; off, its unstarted tasks are yours.
 

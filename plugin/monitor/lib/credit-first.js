@@ -3,14 +3,18 @@
 // agent on the subscription is refused: the task should be labelled credit-ok and left to the monitor. A run that truly cannot do it is
 // started again with "[sub: reason]" in its description (3 to 80 characters); the tag leaves the note like [~Nm], and the reason is kept on
 // the agent's row as creditReason.
-// Never refused: an agent started by an agent, a resumed one, a built-in helper, a launch with no task id, a review or a fix of a result
-// from the credit (each task runs there once), and any doubt: credit off or stopped, a record that cannot be read, a server that does not answer in time or is another
+// Only the FIRST build of a task is refused: an executor on a task with no build on record. Never refused: an agent started by an agent, a
+// resumed one, a fork, a built-in helper, a launch with no task id, a review, research, plan, gate, merge or fix round, a review or a fix of a
+// result from the credit, a task the credit would not take with the label (tried there before, not To Do, held by a label, a dependency
+// that is not on main yet, or not found in the backlog), and any doubt: credit off or stopped, a record that cannot be read, a server that does not answer in time or is another
 // project's, an older server that does not say whose turn it is. A wrong refusal stops the coordinator; a wrong pass costs one agent.
 // The answer comes from the credit record (lib/credit-spend.js) and the running server's /api/credit. The key is never read.
 const { readCredit } = require('./credit-spend');
 const { getJson } = require('./server-version');
 const { isRootOf } = require('./checkouts');
 const { worksOn } = require('./agent-tasks');
+const { FORK_TYPE } = require('./launch-text');
+const { isHeld } = require('./scheduler/credit-fit');
 
 const ASK_MS = 600; // a hook must stay fast: no answer in this time is a doubt
 const SUB_TAG = /(?<!\s)\s*\[sub:([^[\]\r\n]*)\]/i;
@@ -38,6 +42,7 @@ const isExempt = (event) => {
   const input = event.tool_input && typeof event.tool_input === 'object' ? event.tool_input : {};
   return Boolean(event.agent_id) // started by an agent
     || Boolean(input.resume) // an agent that goes on
+    || String(input.subagent_type || '') === FORK_TYPE // the coordinator itself, with its context
     || HELPERS.has(String(input.subagent_type || '').toLowerCase())
     || Boolean(subTagOf(input.description).creditReason);
 };
@@ -46,11 +51,12 @@ const isExempt = (event) => {
 const askCredit = async (config, event, { env = process.env, timeoutMs = ASK_MS } = {}) => {
   try {
     if (isExempt(event)) return null;
-    const { enabled, stopped, problem, source } = readCredit(config.root, env);
+    const { enabled, stopped, problem, source, tried } = readCredit(config.root, env);
     if (problem || enabled !== true || stopped || !['credit', 'share'].includes(source)) return null;
     const signal = AbortSignal.timeout(timeoutMs);
     const [who, credit] = await Promise.all(['/api/whoami', '/api/credit'].map((name) => getJson(config.port, name, signal)));
-    return who && isRootOf(who.root, config.root) && credit && typeof credit === 'object' ? credit : null;
+    // tried: the tasks that ran there once, from the record (the server does not send them); such a task never starts there again by itself
+    return who && isRootOf(who.root, config.root) && credit && typeof credit === 'object' && Array.isArray(tried) ? { ...credit, tried } : null;
   } catch { return null; }
 };
 
@@ -67,16 +73,31 @@ const canTakeTask = (credit) => Boolean(credit) && credit.isReady === true && cr
   && Number.isFinite(credit.leftUsd) && Number.isFinite(credit.minReserveUsd) && credit.leftUsd >= credit.minReserveUsd
   && Number.isInteger(credit.atOnce) && credit.atOnce >= 1 && isCount(credit.results) && isCount(credit.maxResults) && Array.isArray(credit.runs) && hasPlace(credit);
 
-// launch: { tasks, text } (text: its description and brief); agents: agents.json; isBad: the [sub: …] tag had no usable reason.
-// Returns why the launch is refused, or ''.
-const creditFirstRefusal = ({ credit, launch: { tasks, text }, agents = {}, isBad = false }) => {
-  if (!tasks.length || !canTakeTask(credit)) return '';
+// Whether the credit would take this task once it is labelled: it is To Do, no label holds it, it never ran there, and every dependency is
+// in the completed folder (one still in the tasks folder may not be on main yet, and the credit waits for main). taskOf(id): its front
+// matter from the backlog, or undefined; isCompleted(id): the task is in backlog/completed.
+const wouldTake = (id, { credit, taskOf, isCompleted }) => {
+  const task = taskOf(id);
+  if (!task || String(task.status || '') !== 'To Do' || isHeld(task)) return false;
+  if (credit.tried.some((other) => worksOn({ task: other }, id))) return false;
+  const deps = [].concat(task.dependencies || []).map((dep) => String(dep).trim()).filter(Boolean);
+  return deps.every((dep) => isCompleted(dep));
+};
+
+// launch: { role, tasks, text } (text: its description and brief); agents: agents.json; isBad: the [sub: …] tag had no usable reason.
+// isBuilt(id): a build of the task is on record (lib/start-overlap.js hasBuild). taskOf, isCompleted: see wouldTake. Any of them left out,
+// or one that throws, refuses nothing. Returns why the launch is refused, or ''.
+const creditFirstRefusal = ({ credit, launch: { role, tasks, text }, agents = {}, isBad = false, isBuilt, taskOf, isCompleted }) => {
+  if (role !== 'executor' || !tasks.length || !canTakeTask(credit) || !Array.isArray(credit.tried)) return '';
+  if (![isBuilt, taskOf, isCompleted].every((fn) => typeof fn === 'function')) return '';
   const isOnTask = (run) => Boolean(run) && tasks.some((task) => worksOn({ task: run.task }, task));
   if (credit.runs.some((run) => run?.phase === 'working' && isOnTask(run))) return ''; // the hook refuses it with words of its own
   const creditRows = Object.values(agents || {}).filter((row) => row && row.credit === true);
   const isOfCredit = credit.runs.some(isOnTask) || creditRows.some((row) => tasks.some((task) => worksOn(row, task))) || CREDIT_PLACE.test(text);
   // A result of the credit is the coordinator's to review, and to fix: each task runs there once, so a label would start nothing
   if (isOfCredit) return '';
+  // only a first build, of tasks that all would start on the credit with the label
+  if (tasks.some((id) => isBuilt(id) || !wouldTake(id, { credit, taskOf, isCompleted }))) return '';
   const why = credit.source === 'share' ? 'it is the turn of the owner\'s Console credit in the share they chose' : 'the owner\'s choice is Console credit first';
   const bad = isBad ? ` The [sub: …] reason given was not used: it must be ${MIN_REASON} to ${MAX_REASON} characters.` : '';
   return `AgentDesk: ${why}, and a place is free there, so this agent was not started. Give the task the credit-ok label and a full description of its own, and the monitor starts it. If a run there truly cannot do it, start the agent again with the reason in its description: [sub: reason], ${MIN_REASON} to ${MAX_REASON} characters.${bad}`;

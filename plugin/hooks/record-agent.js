@@ -50,7 +50,7 @@ const { closedRow, markClosed } = require('../monitor/lib/ended-agents');
 const { creditRunOn } = require('../monitor/lib/credit-claims');
 const { limitRefusal, briefOf, isAhead } = require('../monitor/lib/agent-limit');
 const { subTagOf, askCredit, creditFirstRefusal } = require('../monitor/lib/credit-first');
-const { dependencyRefusal, overlapRefusal } = require('../monitor/lib/start-overlap');
+const { dependencyRefusal, overlapRefusal, readDependencyRecord, hasBuild, plainId } = require('../monitor/lib/start-overlap');
 const { closeJobsOfAgent, stoppedFields } = require('../monitor/lib/background-jobs');
 const { modelNameOf } = require('../monitor/lib/model-name');
 const { tasksOf, alsoTasksOf, alsoTasksIn, taskGivenIn, rowOfAgent, worksOn } = require('../monitor/lib/agent-tasks');
@@ -169,7 +169,15 @@ const pastCredit = (config, event, credit) => {
     const launch = launchOf(config, event, '');
     const input = event.tool_input || {};
     const text = `${input.description || ''}\n${input.prompt || ''}`;
-    return creditFirstRefusal({ credit, agents: readAgents(config), isBad: subTagOf(input.description).isBad, launch: { tasks: tasksOf(launch), text } });
+    const agents = readAgents(config);
+    const record = readDependencyRecord(config.backlogDir);
+    return creditFirstRefusal({
+      credit, agents, isBad: subTagOf(input.description).isBad,
+      launch: { role: describeLaunch(launch, launch.agentType).role, tasks: tasksOf(launch), text },
+      isBuilt: (id) => hasBuild(config, agents, plainId(id)),
+      taskOf: (id) => record.tasks.get(plainId(id)),
+      isCompleted: (id) => Boolean(plainId(id)) && record.completed.has(plainId(id)),
+    });
   } catch (error) { logFailure(config, 'PreToolUse', error); return ''; }
 };
 

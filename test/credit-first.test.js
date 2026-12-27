@@ -13,9 +13,12 @@ const { isCreditNext } = require('../plugin/monitor/lib/scheduler/credit-share')
 
 // What a server of this version says of a credit that takes a task now.
 const READY = Object.freeze({ isReady: true, isPaused: false, service: null, claude: true, source: 'credit', isCreditNext: true, leftUsd: 12, minReserveUsd: 1, atOnce: 2, results: 0, maxResults: 6, runs: [] });
-const ready = (change = {}) => ({ ...READY, ...change });
+// tried: from the credit record, which askCredit adds to the server's answer
+const ready = (change = {}) => ({ ...READY, tried: [], ...change });
 const launch = (extra = {}) => ({ role: 'executor', tasks: ['TASK-9'], text: 'TASK-9 build the filter', ...extra });
-const refusal = (credit, extra = {}, agents = {}, isBad = false) => creditFirstRefusal({ credit, launch: launch(extra), agents, isBad });
+// the backlog of these tests: TASK-9 is To Do with no dependency, and nothing of it was built
+const BACKLOG = { isBuilt: () => false, taskOf: (id) => (id === 'TASK-9' ? { status: 'To Do', labels: [] } : undefined), isCompleted: () => true };
+const refusal = (credit, extra = {}, agents = {}, isBad = false, backlog = {}) => creditFirstRefusal({ credit, launch: launch(extra), agents, isBad, ...BACKLOG, ...backlog });
 
 test('[sub: reason] is taken out of the description and kept; a reason of 3 to 80 characters only', () => {
   assert.deepEqual(subTagOf('TASK-9 [~30m] build it [sub: needs the test runner]'), { description: 'TASK-9 [~30m] build it', creditReason: 'needs the test runner', isBad: false });
@@ -75,14 +78,14 @@ test('the share: refused only on the credit\'s turn, with words of the share', (
   assert.equal(isCreditNext(['credit', 'plan'], 3), false);
 });
 
-test('a review or a fix of a result from the credit is never refused; a review of other work is', () => {
+test('a review or a fix of a result from the credit is never refused, nor a review of other work', () => {
   const credit = ready({ runs: [{ task: 'TASK-9', phase: 'ended', review: 'waits' }] });
   assert.equal(refusal(credit, { role: 'reviewer' }), '', 'its task has a run on the credit');
   assert.equal(refusal(ready(), { role: 'reviewer' }, { 'credit-TASK-9-1a2b3c4d': { credit: true, task: 'TASK-9' } }), '', 'a row of the credit is on its task');
   assert.equal(refusal(ready(), { role: 'reviewer', text: 'TASK-9 review\nRead worktrees/credit-TASK-9-1a2b3c4d' }), '', 'it names the run\'s worktree');
   assert.equal(refusal(ready(), { role: 'reviewer', text: 'TASK-9 review\nbranch credit/task-9-1a2b3c4d' }), '', 'it names the run\'s branch');
   assert.equal(refusal(ready({ runs: [{ task: 'TASK-009', phase: 'ended' }] }), { role: 'reviewer' }), '', 'a zero-padded id is the same task');
-  assert.match(refusal(ready(), { role: 'reviewer' }), /not started/, 'a review of work done on the subscription');
+  for (const role of ['reviewer', 'researcher', 'planner']) assert.equal(refusal(ready(), { role }), '', `a ${role} of work done on the subscription`);
   assert.equal(refusal(credit), '', 'a fix of a credit result: the task runs there only once');
 });
 
@@ -91,7 +94,23 @@ test('a launch with no task id, and one on a task a credit run works on, are not
   assert.equal(refusal(ready({ runs: [{ task: 'TASK-9', phase: 'working' }] })), '', 'the hook refuses it with words of its own');
 });
 
+test('only a first build is refused, of a task the credit would take with the label', () => {
+  assert.match(refusal(ready()), /not started/);
+  assert.equal(refusal(ready(), {}, {}, false, { isBuilt: () => true }), '', 'a second executor on a task built on the subscription before: a fix round, gate or merge');
+  assert.equal(refusal(ready({ tried: ['TASK-9'] })), '', 'it ran on the credit once: it never starts there again');
+  assert.equal(refusal(ready({ tried: ['TASK-009'] })), '', 'the same, zero-padded');
+  assert.equal(refusal(ready(), {}, {}, false, { taskOf: () => ({ status: 'In Progress' }) }), '', 'not To Do');
+  for (const label of ['hold', 'needs-decision', 'later', 'mockup']) assert.equal(refusal(ready(), {}, {}, false, { taskOf: () => ({ status: 'To Do', labels: [label] }) }), '', label);
+  assert.equal(refusal(ready(), {}, {}, false, { taskOf: () => ({ status: 'To Do', dependencies: ['TASK-3'] }), isCompleted: () => false }), '', 'a dependency not on main yet');
+  assert.match(refusal(ready(), {}, {}, false, { taskOf: () => ({ status: 'To Do', dependencies: ['TASK-3'] }) }), /not started/, 'a completed dependency');
+  assert.equal(refusal(ready(), { tasks: ['TASK-8'] }), '', 'a task not in the backlog');
+  assert.equal(refusal(ready(), { tasks: ['TASK-9', 'TASK-8'] }), '', 'one of its tasks the credit would not take');
+  assert.equal(refusal(ready(), {}, {}, false, { isBuilt: undefined }), '', 'nothing to look at: no refusal');
+  assert.equal(refusal(ready({ tried: undefined })), '', 'no record of what ran there');
+});
+
 test('launches that are never asked about', () => {
+  assert.equal(isExempt({ tool_input: { description: 'TASK-9 build', subagent_type: 'fork' } }), true, 'a fork');
   assert.equal(isExempt({ agent_id: 'a1', tool_input: { description: 'TASK-9 build' } }), true, 'started by an agent');
   assert.equal(isExempt({ tool_input: { description: 'TASK-9 build', resume: 'a1' } }), true, 'an agent that goes on');
   for (const type of ['claude-code-guide', 'web-fetch', 'Explore', 'Plan', 'statusline-setup']) assert.equal(isExempt({ tool_input: { description: 'TASK-9 look', subagent_type: type } }), true, type);
@@ -121,7 +140,7 @@ const setup = async (t, { credit = ready(), source = 'credit', enabled = true, d
   const env = { AGENTDESK_HOME: home };
   const holder = { root: '' };
   const port = await fakeServer(t, { rootOf: () => otherRoot || holder.root, credit, delayMs, status });
-  const project = makeProject({ withGit: true, config: { port } });
+  const project = makeProject({ withGit: true, config: { port }, files: { 'backlog/tasks/task-9 - Filter.md': '---\nid: TASK-9\ntitle: Filter\nstatus: To Do\nlabels: []\ndependencies: []\n---\n' } });
   holder.root = project.root;
   t.after(() => fs.rmSync(path.dirname(home), { recursive: true, force: true }));
   // never the owner's record: the file must be in the scratch home
@@ -180,7 +199,17 @@ test('the hook never refuses: an agent of an agent, a resumed one, a built-in he
   for (const type of ['claude-code-guide', 'web-fetch', 'Explore']) assert.doesNotMatch(await start({ description: 'TASK-9 look it up', subagent_type: type }), DENY, type);
   assert.doesNotMatch(await start({ description: 'TASK-5 [review] the credit result', prompt: 'Read worktrees/credit-TASK-5-1a2b3c4d' }), DENY, 'a reviewer of a credit result');
   assert.doesNotMatch(await start({ description: 'look at the logs' }), DENY, 'no task id');
-  assert.match(await start({ description: 'TASK-9 build the filter' }), DENY, 'the same project refuses a plain build');
+  assert.doesNotMatch(await start({ description: 'TASK-9 build the filter', subagent_type: 'fork' }), DENY, 'a fork');
+  assert.doesNotMatch(await start({ description: 'TASK-9 [review] the diff' }), DENY, 'a review of subscription work');
+  assert.doesNotMatch(await start({ description: 'TASK-9 [research] the options' }), DENY, 'research');
+  assert.match(await start({ description: 'TASK-9 build the filter' }), DENY, 'the same project refuses a plain first build');
+});
+
+test('the hook: a second executor on a task built on the subscription before is not refused', async (t) => {
+  const { start, project } = await setup(t);
+  assert.match(await start({ description: 'TASK-9 build the filter' }), DENY, 'a first build');
+  fs.writeFileSync(path.join(project.stateDir, 'agents.json'), JSON.stringify({ 'exec-task-9-a1': { id: 'exec-task-9-a1', role: 'executor', task: 'TASK-9', status: 'done', agentId: 'a1', recordedBy: 'hook', startedAt: new Date(Date.now() - 3600000).toISOString() } }));
+  assert.doesNotMatch(await start({ description: 'TASK-9 fix the review findings' }), DENY);
 });
 
 test('the hook: a message to an agent (SendMessage) is no launch and is never refused', async (t) => {
