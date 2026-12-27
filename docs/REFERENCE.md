@@ -244,7 +244,7 @@ Your last message is what counts: a system reminder, a scheduled or wake-up prom
 
 `--dry-run`, `git stash push`, a push to a local folder, and `gh release view`, `list` or `download` always pass.
 
-The setting is kept with the page's other settings in `~/.agentdesk/settings`, never in `.claude/monitor.json`. **Block is set, and lowered again, with a command you type in your own terminal**, in the project's folder: `agentdesk push-guard block`, and `agentdesk push-guard warn` or `off` to lower it (without a mode it prints the mode). Claude Code and its agents are refused, so the guard cannot be turned down by what it guards. "Push guard" in the gear of the page shows the mode and turns the guard on (warn) or off; while it is on block the switch is disabled and names the command, and the server refuses a click that would lower it:
+The setting is kept with the page's other settings in `~/.agentdesk/settings`, never in `.claude/monitor.json`. **Block is set, and lowered again, with a command you type in your own terminal**, in the project's folder: `agentdesk push-guard block`, and `agentdesk push-guard warn` or `off` to lower it (without a mode it prints the mode). Claude Code and its agents are refused, so the guard cannot be turned down by what it guards. "Push guard" in the gear of the page shows the mode and turns the guard on (warn) or off, but not out of block; while it is on block the switch is disabled and names the command, and the server refuses a click that would lower it:
 
 - **warn** (the default): nothing is refused. Each push that would be refused gives the session a warning, a line in `<state>/logs/push-guard.log` and a warning on the feed.
 - **block**: such a push is refused, and so is one the guard could not check. The refusal holds in every permission mode of Claude Code, `bypassPermissions` and `--dangerously-skip-permissions` included, and over an allow rule for Bash (tested with Claude Code 2.1.358 in `test/push-guard-modes.test.js`). Set it with `agentdesk push-guard block` and lower it with `agentdesk push-guard warn` (or `off`); the page shows it when it is set and cannot lower it.
@@ -484,7 +484,7 @@ What the page shows and what the hooks do, in short, with where each is set. The
 | On a card | A note to the coordinator and its answer, with **Read**; an option's kind (yes, no, later); tick boxes with **Send selected** and **All** on a `combinable` decision; "This removes: …"; a `phrase` with **Copy** and no hand-over; up to 6 `pictures`, each with **Copy open command** | [MCP tools](#4-mcp-tools) |
 | Suggestions (bulb) | Backlog.md drafts with **Do it**, **Later**, **Dismiss** | Backlog.md drafts |
 | Details drawer | A task's description, criteria, plan, notes, gate, merge and deploy state, and "Result not delivered to you"; a decision's note, answer and options; a step's detail and command | `/api/item/<id>`, `resultGuard` |
-| Gear | Pause new tasks, Work in parallel, Most agents at once (2 to 10), Claude Console credit, Push guard (on or off), desktop notifications, sound, Report a problem, Help, the version | `~/.agentdesk/settings`, `notifications` |
+| Gear | Pause new tasks, Work in parallel, Most agents at once (2 to 10), Claude Console credit, Push guard (on (warn) or off; disabled while block), desktop notifications, sound, Report a problem, Help, the version | `~/.agentdesk/settings`, `notifications` |
 | Credit panel | The switch, the key, the limit for the key, most tasks at once (1 to 5), where work goes (credit first or a share), **Keep it off**, **Stop all**, and how to make a key | `/api/credit`, `~/.agentdesk/credit` |
 | Report window | The newest error or your own text, **Open in GitHub**, and optional diagnostics with **Copy diagnostics** | `logs/hooks.log`, `/api/diagnostics` |
 | Theme and language | Dark or light after the Claude app or the system; English or Arabic, switched in the header | `language` |
@@ -509,7 +509,7 @@ The full table, event by event, is in the [guide, section 9](GUIDE.md#9-hooks-wh
 | Task cap | `backlog task create` at the cap | Yes | `taskCap.open` |
 | Kill and checkout guards | While a gate runs | Yes | `gate.killGuard`, `gate.checkoutGuard` |
 | Temp-folder warning | A script run straight from a shared temp folder | No | none |
-| Push guard | A push, pull request, release or publish without your word in your last message | In block mode only | Push guard in the gear: on (warn) or off; block: `agentdesk push-guard block` in your own terminal |
+| Push guard | A push, pull request, release or publish without your word in your last message | In block mode only | Push guard in the gear: on (warn) or off; disabled while block; block: `agentdesk push-guard block` in your own terminal |
 | End-of-turn checks | Pending clicks, questions and steps without a card, results not delivered, ready work with nothing running, a false state word, a reply in another language | Holds the turn | `coordinatorReminders`, `resultGuard`, `ownerSteps`, `replyLanguage`, `AGENTDESK_SESSION_GUARD` |
 | Plan usage limit | A turn ends at a limit of the Claude plan, or work goes on after it | No | none |
 | Token counts | Each answer of the model (a module, not a hook) | No | `usage.enabled` |
