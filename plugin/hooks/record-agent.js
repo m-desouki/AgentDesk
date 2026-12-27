@@ -42,6 +42,7 @@ const { waitForLocksUntil } = require('../monitor/lib/file-lock');
 const { redact } = require('../monitor/lib/redact');
 const { isCoordinatorSession, HANDBACK_REMINDER } = require('../monitor/lib/coordinator-role');
 const { noteHandedOut } = require('../monitor/lib/role-line');
+const { resultMarkOf } = require('../monitor/lib/result-delivery');
 const { HANDBACK_TOOL, AGENT_TOOLS, addBeat, ask, closeBeat, has, openBeat, readBeat, runningTasks, unask } = require('../monitor/lib/agent-beat');
 const { closedByMonitor, noteSeen, reopened } = require('../monitor/lib/agent-activity');
 const { dropAsked } = require('../monitor/lib/asked-question');
@@ -301,8 +302,11 @@ const recordStart = (config, event, claimOptions) => {
 // Once this run's final report was delivered (lib/agent-beat.js, `reported`), whatever ends the row afterwards, it is done.
 const isReported = (config, agentId) => Boolean(readBeat(config.stateDir, agentId)?.reported);
 
-const finish = (config, agentId, ending, extra = {}) => {
+// handedBack: the agent's report reached the coordinator (SubagentHandback, else SubagentStop): a TASK run's result is marked
+// "not delivered" until the owner hears of it (lib/result-delivery.js). Off with "resultGuard": false.
+const finish = (config, agentId, ending, extra = {}, { handedBack = false } = {}) => {
   const status = isReported(config, agentId) ? 'done' : ending;
+  const marks = handedBack && status === 'done' && config.resultGuard?.enabled !== false;
   const now = new Date().toISOString();
   updateJson(agentsFile(config), (agents) => {
     const id = findRecordId(agents, agentId);
@@ -312,7 +316,7 @@ const finish = (config, agentId, ending, extra = {}) => {
     // concluded by itself does not: this event knows better.
     if (current.status !== 'working' && !closedByMonitor(current)) return;
     const { waitingBackground: _waiting, beforeResume: _before, inTool: _inTool, endedBy: _endedBy, endReason: _endReason, ...kept } = current;
-    agents[id] = { ...kept, status, ...extra, endedAt: now, updatedAt: now };
+    agents[id] = { ...kept, status, ...extra, ...(marks ? resultMarkOf(current, now) : {}), endedAt: now, updatedAt: now };
   });
   closeBeat(config.stateDir, agentId);
 };
@@ -346,7 +350,7 @@ const recordStop = (config, event) => {
   const extra = model ? { model } : {};
   const pending = ownJobsRunning(config, event);
   if (pending) keepWaiting(config, event.agent_id, pending, extra);
-  else finish(config, event.agent_id, 'done', extra);
+  else finish(config, event.agent_id, 'done', extra, { handedBack: true });
   const running = runningTasks(event);
   if (running) closeJobsOfAgent(config, event.agent_id, new Set(running.map((task) => String(task.id))));
 };
@@ -595,7 +599,7 @@ const recordHandback = (config, event) => {
   if (!event.agent_id) return;
   // A background job of its own that goes on after the report wakes the agent again: whether one still runs is in its SubagentStop.
   if (readBeat(config.stateDir, event.agent_id)?.jobs.length) return;
-  finish(config, event.agent_id, 'done');
+  finish(config, event.agent_id, 'done', {}, { handedBack: true });
 };
 
 const recordTaskStop = (config, event) => {
