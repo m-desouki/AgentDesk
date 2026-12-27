@@ -12,6 +12,9 @@ const { PLUGIN_DIR, makeProject, needsBacklogCli, projectEnv, readJson, runScrip
 const taskFile = (n, status = 'To Do', dependencies = []) => `---\nid: TASK-${n}\ntitle: Task ${n}\nstatus: ${status}\ndependencies: [${dependencies.join(', ')}]\ncreated_date: '2026-11-01 10:00'\n---\n`;
 const tasks = (...list) => Object.fromEntries(list.map(([n, status, dependencies]) => [`backlog/tasks/task-${n} - T.md`, taskFile(n, status, dependencies)]));
 const agentOf = (task, more = {}) => ({ id: `exec-${task}`, task, role: 'executor', status: 'working', startedAt: '2030-01-01T10:00:00Z', updatedAt: '2030-01-01T10:00:00Z', ...more });
+// a row with a recent sign of life: the card and the hook count only such a row as an agent at work
+const isoAgo = (ms = 0) => new Date(Date.now() - ms).toISOString();
+const liveAgent = (task, more = {}) => agentOf(task, { startedAt: isoAgo(60000), updatedAt: isoAgo(1000), ...more });
 const projectOf = ({ list, agents = [], waits, files = {} }) => {
   const project = makeProject({ files: { 'backlog/config.yml': 'project_name: "temp"\nstatuses: ["To Do", "In Progress", "Done"]\nauto_commit: false\ncheck_active_branches: false\nremote_operations: false\n', ...tasks(...list), ...files } });
   fs.mkdirSync(project.stateDir, { recursive: true });
@@ -26,7 +29,7 @@ const callTool = (project, args) => {
     input: `${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'monitor_decision_create', arguments: args } })}\n` });
   return JSON.parse(out.stdout).result;
 };
-const behind = () => projectOf({ list: [[1, 'In Progress'], [2, 'To Do', ['TASK-1']]], agents: [agentOf('TASK-1')] });
+const behind = () => projectOf({ list: [[1, 'In Progress'], [2, 'To Do', ['TASK-1']]], agents: [liveAgent('TASK-1')] });
 const ask = { title: 'Start TASK-2 now?', summary: 's', options: [{ label: 'Start' }], task: 'TASK-2' };
 
 test('the tool refuses a card about a task behind a running one, and makes no decision file', () => {
@@ -105,9 +108,9 @@ test('an unknown task is behind nothing', () => {
 });
 
 test('a broken state file refuses nothing, and a broken wait file leaves the dependencies', () => {
-  const project = projectOf({ list: [[1, 'In Progress'], [2, 'To Do', ['TASK-1']]], agents: [agentOf('TASK-1')] });
+  const project = projectOf({ list: [[1, 'In Progress'], [2, 'To Do', ['TASK-1']]], agents: [liveAgent('TASK-1')] });
   const config = { backlogDir: path.join(project.root, 'backlog'), stateDir: project.stateDir };
-  const found = { task: 'TASK-2', running: 'TASK-1' };
+  const found = { task: 'TASK-2', running: 'TASK-1', credit: false };
   assert.deepEqual(startOverlap(config, ['TASK-2']), found);
   fs.writeFileSync(path.join(project.stateDir, 'task-waits.json'), '{ broken');
   assert.deepEqual(startOverlap(config, ['TASK-2']), found);
@@ -139,9 +142,9 @@ test('padded ids are the same tasks as plain ones', () => {
 
 test('a project with padded ids: the card is behind the running task', () => {
   const file = (n, dependencies = []) => [`backlog/tasks/task-${n} - T.md`, taskFile(n, 'To Do', dependencies)];
-  const project = projectOf({ list: [], files: Object.fromEntries([file('001'), file('002', ['TASK-001'])]), agents: [agentOf('TASK-001')] });
+  const project = projectOf({ list: [], files: Object.fromEntries([file('001'), file('002', ['TASK-001'])]), agents: [liveAgent('TASK-001')] });
   const config = { backlogDir: path.join(project.root, 'backlog'), stateDir: project.stateDir };
-  assert.deepEqual(startOverlap(config, ['TASK-2']), { task: 'TASK-002', running: 'TASK-001' });
+  assert.deepEqual(startOverlap(config, ['TASK-2']), { task: 'TASK-002', running: 'TASK-001', credit: false });
 });
 
 // ---- the launch hook (overlapRefusal, hooks/record-agent.js) ----

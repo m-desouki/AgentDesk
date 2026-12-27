@@ -26,7 +26,7 @@ test('macOS and Linux run every test file; Windows leaves out the listed ones on
 
 // A folder with the script and two test files of its own; the platform is set before the script starts. Each inner test writes its name
 // when it runs (`ran`): what is printed about a test that is left out differs between Node versions.
-const runScriptAs = (t, platform, args = []) => {
+const runScriptAs = (t, platform, args = [], extraEnv = {}) => {
   const root = tmpDir('test-script-');
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   for (const dir of ['scripts', 'test']) fs.mkdirSync(path.join(root, dir));
@@ -37,7 +37,7 @@ const runScriptAs = (t, platform, args = []) => {
   write('note.js', "module.exports = (name) => require('fs').appendFileSync(require('path').join(__dirname, 'ran.txt'), name + '\\n');");
   write('test/fails.test.js', "require('node:test')('this one fails', () => { require('../note')('fails'); throw new Error('no'); });");
   write('test/passes.test.js', "const test = require('node:test'), note = require('../note'); test('first', () => note('config is ' + process.env.MONITOR_CONFIG)); test('second', () => note('second'));");
-  const env = { ...process.env, MONITOR_CONFIG: 'of-the-shell', AGENTDESK_TEST_LOCK: 'off' }; // the lock has its own tests (test-lock.test.js)
+  const env = { ...process.env, MONITOR_CONFIG: 'of-the-shell', AGENTDESK_TEST_LOCK: 'off', ...extraEnv }; // the lock has its own tests (test-lock.test.js)
   delete env.NODE_TEST_CONTEXT; // set by the run this test is part of; with it the inner run would report to that one
   const out = spawnSync(process.execPath, ['--require', path.join(root, 'platform.js'), path.join(root, 'scripts', 'test.js'), '--test-reporter=tap', ...args], { cwd: root, env, encoding: 'utf8', timeout: 60000 });
   const ran = path.join(root, 'ran.txt');
@@ -85,7 +85,7 @@ test('a named file that is not there stops the run, also beside one that is', (t
 });
 
 // ---- the machine load (TASK-498) ----
-const { withConcurrency, loadBusy, inGate } = require('../scripts/test');
+const { withConcurrency, loadBusy, inGate, otherTestWork, testRunnerIn } = require('../scripts/test');
 
 test('node --test gets half the cores unless the caller chose', () => {
   assert.deepEqual(withConcurrency([], 10), ['--test-concurrency=5']);
@@ -119,4 +119,28 @@ test('a run of named files yields while a gate of this project waits or runs; a 
   assert.equal(inGate({ AGENTDESK_GATE_RUN: 'MAIN' }), true);
   assert.equal(inGate({ AGENTDESK_MACHINE_LOCK_TOKEN: 't' }), true);
   assert.equal(inGate({}), false);
+});
+
+test('a gate\'s full run keeps node\'s own parallelism only when nothing else tests (TASK-552)', (t) => {
+  assert.deepEqual(withConcurrency(['--test-reporter=tap'], 10, true), ['--test-reporter=tap'], 'full: no option of ours');
+  const stateDir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'full-'));
+  t.after(() => fs.rmSync(stateDir, { recursive: true, force: true }));
+  // this gate's own processes and others that are no test runner: the wrapper, the processes of test files, a shell, a program that only names it
+  const own = '  1 /sbin/launchd\n 20 node scripts/test.js\n 21 node scripts/test.js --test-name-pattern x\n 22 /opt/bin/node --test-concurrency=5 --test-isolation=process test/a.test.js\n 23 zsh -c node --test test/a.test.js\n 24 claude -p run node --test now\n';
+  const ask = (options) => otherTestWork({ stateDir, env: { AGENTDESK_GATE_RUN: 'MAIN' }, gates: () => ['MAIN'], list: () => own, ...options });
+  assert.equal(ask(), '');
+  assert.equal(testRunnerIn(own), '');
+  for (const line of [' 30 node --test --test-concurrency=2 test/a.test.js', '31 /opt/homebrew/bin/node --test', ' 32 node --require x.js --test a.js']) {
+    assert.match(ask({ list: () => `${own}${line}\n` }), /^another test run \(pid 3\d\)$/, line);
+  }
+  assert.equal(ask({ gates: () => ['MAIN', 'TASK-7'] }), 'another gate runs (TASK-7)');
+  assert.equal(ask({ list: () => { throw new Error('ps: Operation not permitted'); } }), 'the process list cannot be read');
+  fs.writeFileSync(path.join(stateDir, 'load-guard.json'), JSON.stringify({ active: true, step: 1, updatedAt: new Date().toISOString() }));
+  assert.equal(ask(), 'the load is at the danger level');
+});
+
+test('a gate\'s full run says in its log which parallelism it took; a run of named files says nothing', (t) => {
+  const gate = { AGENTDESK_GATE_RUN: 'MAIN' };
+  assert.match(runScriptAs(t, 'linux', [], gate).stdout, /^test concurrency: (full \(no other test run or gate seen\)|half the cores: .+)$/m);
+  assert.doesNotMatch(runScriptAs(t, 'linux', ['test/passes.test.js'], gate).stdout, /^test concurrency:/m);
 });

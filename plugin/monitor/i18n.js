@@ -471,7 +471,7 @@
 
     // answers of the server to a click (the server answers in English)
     'errors': {
-      forbidden: 'غير مسموح', 'unknown task': 'المهمة غير موجودة', 'task is not To Do': 'المهمة ليست في «لم تبدأ»', 'task runs on Console credit': 'تعمل هذه المهمة الآن على رصيدك في Console',
+      forbidden: 'غير مسموح', 'unknown task': 'المهمة غير موجودة', 'task is not To Do': 'المهمة ليست في «لم تبدأ»', 'task runs on Console credit': 'تعمل هذه المهمة الآن على رصيدك في Console', 'task waits on a task that is being worked on': 'هذه المهمة تنتظر مهمة يجري العمل عليها الآن. اضغط «ابدأ» مرة أخرى بعد أن تنتهي تلك المهمة',
       'task already needs a decision': 'المهمة تحتاج إلى قرار بالفعل', 'task is already deferred': 'المهمة مؤجلة بالفعل', 'task is not deferred': 'المهمة غير مؤجلة',
       'unknown suggestion': 'المقترح غير موجود', 'suggestion is already deferred': 'المقترح مؤجل بالفعل', 'suggestion is not deferred': 'المقترح غير مؤجل', 'invalid decision id': 'رقم القرار غير صحيح', 'unknown decision': 'القرار غير موجود', 'decision is not open': 'القرار مغلق',
       'decision is already deferred': 'القرار مؤجل بالفعل', 'decision is not deferred': 'القرار غير مؤجل', 'invalid user action id': 'رقم الخطوة غير صحيح',
@@ -1429,7 +1429,7 @@
     'day.yesterday': 'Yesterday',
 
     'errors': {
-      forbidden: 'Not allowed', 'unknown task': 'Task not found', 'task is not To Do': 'The task is not in «Not started»', 'task runs on Console credit': 'This task is running on your Console credit now',
+      forbidden: 'Not allowed', 'unknown task': 'Task not found', 'task is not To Do': 'The task is not in «Not started»', 'task runs on Console credit': 'This task is running on your Console credit now', 'task waits on a task that is being worked on': 'This task waits on a task that is being worked on now. Press “Start” again once that task has finished',
       'task already needs a decision': 'The task already needs a decision', 'task is already deferred': 'The task is already deferred', 'task is not deferred': 'The task is not deferred',
       'unknown suggestion': 'Suggestion not found', 'suggestion is already deferred': 'The suggestion is already deferred', 'suggestion is not deferred': 'The suggestion is not deferred', 'invalid decision id': 'Invalid decision id', 'unknown decision': 'Decision not found', 'decision is not open': 'The decision is closed',
       'decision is already deferred': 'The decision is already deferred', 'decision is not deferred': 'The decision is not deferred', 'invalid user action id': 'Invalid step id',
