@@ -70,6 +70,7 @@ const LOOKED_AT = {
     "'rev-parse', '--verify', '--end-of-options', `${base || 'HEAD'}^{commit}`",
     "'worktree', 'add', '-q', '--lock', '--reason', 'a task on Console credit runs here', '-b', branch, '--', worktree, commit",
     "...AS_US, 'commit', '-q', '--no-verify', '--no-gpg-sign', '-m', `${task}: ${kind === 'fix' ? 'what a review asked for' : 'work'}, by a run on Console credit`",
+    "'rev-parse', '--verify', '--end-of-options', `${tip}^{tree}`", // the commit made just before, after --end-of-options
     "'diff', '--no-ext-diff', '--no-textconv', '--no-color', '--no-renames', '--ignore-submodules=all', tree.commit, tree.tip, '--'", // both from rev-parse
     "'worktree', 'unlock', '--', worktree",
     "'worktree', 'lock', '--reason', 'a task on Console credit runs here', '--', worktree",
