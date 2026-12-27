@@ -152,5 +152,5 @@ test('a researcher past its usual time raises no late alert, at any step', () =>
 
 test('a row that waits on another task is not captioned with a step nobody is on', () => {
   assert.equal(caption({ ...plainRow, waitingOn: 'TASK-9' }), 'Waiting on TASK-9');
-  assert.equal(caption(plainRow), 'Review');
+  assert.equal(caption(plainRow), 'No agent on it right now', 'nobody on the review, and no wait for one on record');
 });

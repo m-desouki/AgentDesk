@@ -333,22 +333,23 @@
   .hdot svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
   .mdot { display: inline-block; width: 14px; height: 14px; background: var(--m-sonnet); flex: none; vertical-align: middle; }
   .mdot.m-fable { background: var(--m-fable); } .mdot.m-opus { background: var(--m-opus); } .mdot.m-sonnet { background: var(--m-sonnet); } .mdot.m-haiku { background: var(--m-haiku); }
-  .mlegend { display: inline-flex; flex-wrap: nowrap; align-items: center; gap: 10px; font-size: 12px; color: var(--muted); white-space: nowrap; min-width: 0; }
-  .mlegend .mdot { -webkit-mask: none; mask: none; width: 10px; height: 3px; border-radius: 2px; } /* the colour key is a small dash, not a cloud */
-  .mlegend span { display: inline-flex; align-items: center; gap: 5px; direction: ltr; unicode-bidi: isolate; }
   .lane.only { padding: 0 4px; } .lane.only svg { width: 14px; height: 14px; }
-  /* The key of the row icons (TASK-505): its own line under the counts and the model key, in the model key's look (size, colour, spacing).
-     The icons keep their colours from the rows. The items are atoms of one balanced text block, so a wrapped line never holds one item. */
+  /* The key of the row icons and of the model clouds (TASK-505, TASK-271): its own line under the counts. The icons keep their colours
+     from the rows. One row on a wide window; where the panel has not the room (narrower, or wider fonts) the clouds move under it as one block. */
   .ox > .ph:has(> .ilegend) { flex-wrap: wrap; height: auto; min-height: 28px; row-gap: 0; }
   .ox > .ph:has(> .ilegend) > h2 { min-height: 28px; }
-  .ilegend { order: 9; flex: 1 0 100%; display: block; margin: 0; padding: 1px 0 3px; border-top: 1px dashed var(--line); font-size: 12px; line-height: 21px; color: var(--muted); white-space: normal; text-wrap: balance; }
-  .ilegend > span { display: inline-flex; align-items: center; gap: 5px; margin-inline-end: 10px; white-space: nowrap; vertical-align: middle; }
-  .ilegend .ox-st, .ilegend .hdot { width: 13px; height: 13px; } .ilegend .ox-st svg, .ilegend .hdot svg { width: 12px; height: 12px; }
-  .ilegend .ox-st.is-bug svg { width: 15px; height: 15px; margin: -1px; } .ilegend .il-bug { color: var(--text); }
+  /* each icon with its word; the full sentence shows on hover (title) and on keyboard focus */
+  .ilegend { order: 9; flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 0 4px; min-width: 0; margin: 0; padding: 1px 0 3px; border-top: 1px dashed var(--line); font-size: 12px; line-height: 21px; color: var(--muted); white-space: nowrap; }
+  .ilegend > span { position: relative; display: inline-flex; flex: none; align-items: center; gap: 2px; height: 21px; }
+  .ilegend > .il-models { gap: 4px; }
+  .il-models::before { content: ''; width: 1px; height: 12px; background: var(--line); } /* the divider is the clouds' own: it moves with them */
+  .il-models > span { display: inline-flex; align-items: center; gap: 3px; direction: ltr; unicode-bidi: isolate; }
+  .ilegend > span:focus-visible::after { content: attr(aria-label); position: absolute; top: 100%; inset-inline-start: 0; z-index: 20; width: max-content; max-width: 260px; padding: 3px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--text); white-space: normal; }
+  .ilegend > span.tip-back:focus-visible::after { inset-inline: auto 0; } /* near the row's end the words grow back towards its start */
+  .ilegend .ox-st { width: 13px; height: 13px; } .ilegend .ox-st svg { width: 12px; height: 12px; }
   .ilegend .lane.only { height: 18px; padding: 0 3px; } .ilegend .lane.only svg { width: 12px; height: 12px; }
   .ilegend .ox-dash { display: inline-grid; place-items: center; width: 13px; }
-  .ilegend .il-sep { display: inline-block; width: 1px; height: 12px; margin-inline-end: 10px; background: var(--line); vertical-align: middle; }
-  @media (max-width: 480px) { .ilegend .mn { display: none; } .ilegend > span { margin-inline-end: 8px; } }
+  .ilegend .il-sep { display: inline-block; flex: none; width: 1px; height: 12px; background: var(--line); }
   .lane { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px; border-radius: 6px; font-size: 12px; font-weight: 600; background: var(--sunk); color: var(--muted); white-space: nowrap; flex: none; }
   .lane svg { width: 13px; height: 13px; stroke-width: 2; }
   .lane.full { background: var(--blue-bg); color: var(--blue); }
@@ -1015,7 +1016,6 @@
   @media (max-width: 519px) { .brand img { width: 24px; height: 28px; margin-block: 0; } }
   @media (max-width: 339px) { .brand { display: none; } } /* the row needs the room for "Disconnected" */
   @media (max-width: 480px) {
-    .mlegend { gap: 8px; } .mlegend .mn { display: none; }
     .ox-el .u { display: none; }
     .ox-gates { grid-template-columns: 24px minmax(64px, 96px) minmax(26px, max-content) minmax(max-content, 1fr) minmax(44px, max-content) 50px; }
     .ox-gates, .ox-gates .ox-th, .ox-gates .ox-tr { column-gap: 8px; }
@@ -1453,7 +1453,7 @@
     <section class="panel ox health" id="health" tabindex="-1" data-i18n-aria-label="ops.aria"><div class="hcells" id="hcells"></div><div class="hrest"><div class="alerts" id="alerts" role="list"></div><div class="pausebar creditbar" id="creditbar" role="status" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"/><path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/></svg><span id="creditbar-text"></span><button type="button" class="act no" id="creditbar-stop" data-i18n="credit.stopAll"></button></div><div class="pausebar" id="pausebar" role="status" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/></svg><span data-i18n="pause.line"></span><button type="button" class="act" id="pause-resume" data-i18n="pause.resume"></button></div><div id="roleline" hidden></div><div id="phase0line" hidden></div><div id="sched" hidden></div></div></section>
     <div class="col" id="dc1">
       <section class="panel ox since" id="since-sec" hidden><div class="ph rem-h"><button type="button" class="rem-fold" id="since-toggle" aria-expanded="false" aria-controls="since-list" data-i18n-title="since.toggle"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg><span id="since-title"></span></h2><span class="cnt" id="since-cnt"></span><span class="since-bad" id="since-bad" hidden></span></button><span class="since-at" id="since-at"></span><button type="button" class="since-read" id="since-read" data-i18n="since.read" data-i18n-title="since.readTip"></button><button type="button" class="rem-fold rem-chev-btn" id="since-chev" tabindex="-1" aria-hidden="true"><svg viewBox="0 0 24 24" class="rem-chev"><path d="m6 9 6 6 6-6"/></svg></button></div><div class="list since-list" id="since-list"></div></section>
-      <section class="panel ox" id="now-sec" tabindex="-1"><div class="ph"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8"/></svg><span data-i18n="ops.title"></span></h2><span class="cnt" id="ops-cnt"></span><span class="phsub" id="now-sub"></span><span class="ilegend" id="icon-legend" role="list"></span><span class="mlegend tail" id="model-legend" role="list"></span></div><div class="list"><div id="now"></div><button type="button" class="cr-older" id="older-toggle" aria-expanded="false" aria-controls="older" hidden></button><div id="older" hidden></div></div></section>
+      <section class="panel ox" id="now-sec" tabindex="-1"><div class="ph"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8"/></svg><span data-i18n="ops.title"></span></h2><span class="cnt" id="ops-cnt"></span><span class="phsub" id="now-sub"></span><span class="ilegend" id="icon-legend" role="list"></span></div><div class="list"><div id="now"></div><button type="button" class="cr-older" id="older-toggle" aria-expanded="false" aria-controls="older" hidden></button><div id="older" hidden></div></div></section>
       <section class="panel ox rem" id="remaining-sec" hidden><div class="ph rem-h"><button type="button" class="rem-fold" id="rem-toggle" aria-expanded="true" aria-controls="rem-list" data-i18n-title="remaining.toggle"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/><path d="M13 6h8"/><path d="M13 12h8"/><path d="M13 18h8"/></svg><span data-i18n="remaining.title"></span></h2><span class="cnt" id="rem-cnt"></span></button><span class="rem-note" data-i18n="remaining.note"></span><button type="button" class="rem-wait" id="rem-wait" hidden></button><button type="button" class="rem-fold rem-chev-btn" id="rem-chev" tabindex="-1" aria-hidden="true"><svg viewBox="0 0 24 24" class="rem-chev"><path d="m6 9 6 6 6-6"/></svg></button></div><div class="list rem-list" id="rem-list"></div></section>
       <section class="panel ox" id="tests-sec" tabindex="-1" hidden><div class="ph"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2v6a2 2 0 0 0 .245.96l5.51 10.08A2 2 0 0 1 18 22H6a2 2 0 0 1-1.755-2.96l5.51-10.08A2 2 0 0 0 10 8V2"/><path d="M6.453 15h11.094"/><path d="M8.5 2h7"/></svg><span id="gates-title"></span></h2><span class="cnt" id="gates-cnt"></span><span class="phsub tail" id="gates-sub"></span><button type="button" class="more" id="gates-more" hidden></button></div><div class="list" id="tests"></div></section>
       <section class="panel ox wide-only" id="recent-sec"><div class="ph"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></svg><span data-i18n="ops.recentAgents"></span></h2><span class="cnt" id="recent-cnt"></span><button type="button" class="more tail" data-jump="tab:team"><span data-i18n="feed.all"></span><svg viewBox="0 0 24 24" class="chev" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button></div><div class="list" id="recent"></div></section>
@@ -3656,18 +3656,22 @@ const FAILED_GATE_WINDOW_MS = 24 * 3600 * 1000; // a gate that failed longer ago
 // The status of a task row, one rule from the server's row: a finished one is ok; a waiting one whose own work is done and that waits on
 // another open task (row.waitingOn, set by the server: lib/waiting-on.js) is 'dep', an hourglass that names that task; every other wait
 // keeps the pause icon; run and fail as they are. When the awaited task is Done the server drops waitingOn and the row is itself again.
-// A waiting row says what it waits for (0.2.41): another task (dep, hourglass), its review (review, eye), its next pipeline step
-// (next, clock), or only to be closed (closing, double check). The pause icon is kept for a row nobody works on: stopped, a stale gate,
-// or a task that has not started.
+// A waiting row says what it waits for (0.2.41): the recorded wait (row.recordedWait: a task is dep, a review is review, any other is
+// next), else another task (dep, hourglass), its next pipeline step (next, clock), or only to be closed (closing, double check). After a run handed
+// back with nothing else on record (row.handedAt) it says just that (send). The pause icon is kept for a row nobody works on: stopped,
+// a stale gate, a task that has not started, or a review that gave no result.
 const rowStatusKind = (row) => {
   if (row.state === 'done') return 'ok';
   if (row.state === 'run' && isHeldRun(row.agent)) return 'wait';
   if (row.state !== 'wait') return row.state;
   if (row.staleGate) return 'wait';
+  const on = row.recordedWait?.on;
+  if (on) return on === 'task' ? 'dep' : on === 'review' ? 'review' : 'next';
   if (/^TASK-\d+(?:\.\d+)*$/.test(row.waitingOn || '')) return 'dep';
   if (row.stopped || !(row.step >= 1)) return 'wait';
+  if (row.handedAt) return 'send';
   if (row.local && row.step === 2) return 'closing';
-  return row.step === 1 ? 'review' : 'next';
+  return row.step === 1 ? 'wait' : 'next';
 };
 const stageStates = (row, count) => Array.from({ length: count }, (_step, i) => (row.state === 'done' || i < row.step ? 'done' : i === row.step ? row.state : 'todo'));
 // The usual time of the running step, only where a record says it: build and review from the median run of finished agents with the
@@ -3950,8 +3954,15 @@ const bugBefore = (id, asks) => (asks && isBug(id) ? `<span class="bug-pre" role
 const idCell = (id, pre) => (pre ? `<span class="ox-c-id">${pre}<span class="en">${esc(id)}</span></span>` : `<span class="ox-c-id en">${esc(id)}</span>`);
 /* bug-mark:end */
 // The task a row waits on, with how many others: "TASK-31 and 3 more".
-const waitingIds = (row) => (row.waitingMore ? txn('pipe.waitingIds', row.waitingMore, { id: row.waitingOn }) : row.waitingOn);
-const pipeWhat = (r) => r.queued && r.state === 'wait' ? tx('pipe.queued') : r.staleGate && r.state === 'wait' ? tx('pipe.staleGate') : rowStatusKind(r) === 'dep' ? tx('pipe.waitingOn', { id: waitingIds(r) }) : r.state === 'done' ? (r.local ? tx('pipe.done') : tx('pipe.live')) : r.local && r.state === 'wait' && r.step === 2 ? tx('pipe.localWait') : r.state === 'run' ? (r.aside ? tx('who.verb')[r.agent.role] : RUN_TEXT[r.step]) : r.state === 'fail' ? FAIL_TEXT[r.step] : WAIT_TEXT[r.step];
+const waitingIds = (row) => (row.recordedWait?.on === 'task' ? row.recordedWait.target : row.waitingMore ? txn('pipe.waitingIds', row.waitingMore, { id: row.waitingOn }) : row.waitingOn);
+// A waiting row says what is on record, under its bar too, instead of the next step's name: the recorded wait (a task's is the dep
+// words above), a hand-back and how long ago, else at the review step that nobody is on it.
+const saysRecord = (r) => r.state === 'wait' && !r.queued && !r.staleGate && Boolean(r.recordedWait || r.handedAt || r.step === 1);
+// A time of another day says its date too: the hour alone would read as today's.
+const untilWords = (iso) => { const d = new Date(iso); return d.toDateString() === new Date().toDateString() ? clockOf(d) : `${d.getDate()}/${d.getMonth() + 1} ${clockOf(d)}`; };
+const recordedWords = ({ on, why, until }) => (on === 'review' ? WAIT_TEXT[1] : on === 'checks' ? tx('pipe.waitChecks') : on === 'release' ? tx('pipe.waitRelease') : on === 'time' ? tx('pipe.waitTime', { time: untilWords(until) }) : why);
+const reviewStepWords = (r) => (r.recordedWait ? recordedWords(r.recordedWait) : r.handedAt ? tx('pipe.handed', { ago: plainText(sinceC(r.handedAt)) }) : r.stopped ? tx('ilegend.word').stop : WAIT_TEXT[0]);
+const pipeWhat = (r) => r.queued && r.state === 'wait' ? tx('pipe.queued') : r.staleGate && r.state === 'wait' ? tx('pipe.staleGate') : rowStatusKind(r) === 'dep' ? tx('pipe.waitingOn', { id: waitingIds(r) }) : r.state === 'done' ? (r.live ? tx('pipe.live') : tx('pipe.done')) : saysRecord(r) ? reviewStepWords(r) : r.local && r.state === 'wait' && r.step === 2 ? tx('pipe.localWait') : r.state === 'run' ? (r.aside ? tx('who.verb')[r.agent.role] : RUN_TEXT[r.step]) : r.state === 'fail' ? FAIL_TEXT[r.step] : WAIT_TEXT[r.step];
 const ROLE_ICON = { planner: 'clipboard', executor: 'hammer', reviewer: 'eye' };
 // The progress of a row: the number ("≈" in front of an estimate), and for side work one bar (a moving one when there is no basis).
 // progressSources keeps how to work each row's number out again, so the 1s timer moves it without a redraw.
@@ -4077,7 +4088,8 @@ const renderOlder = () => {
 $('older-toggle').onclick = () => { isOlderOpen = !isOlderOpen; renderOlder(); if (isOlderOpen) $('older').scrollIntoView({ block: 'nearest' }); };
 const opsRow = (r) => {
   // the last step of a task with no branch is "Done": until it is closed the row says it waits for that
-  const labels = !r.local ? STEPS : r.state === 'done' ? STEPS_LOCAL : [...STEPS_LOCAL.slice(0, -1), tx('pipe.localClose')];
+  // a finished task with no deploy on record ends on "Done" too, not on the live check
+  const labels = !r.local ? (r.state === 'done' && !r.live ? [...STEPS.slice(0, -1), tx('pipe.done')] : STEPS) : r.state === 'done' ? STEPS_LOCAL : [...STEPS_LOCAL.slice(0, -1), tx('pipe.localClose')];
   const at = Math.min(r.step, labels.length - 1);
   const a = r.agent;
   const usual = rowUsual(r, lastState?.timing, gates?.lanes);
@@ -4095,7 +4107,7 @@ const opsRow = (r) => {
   const p = source(Date.now());
   const cap = tx('pipe.cap', { n: at + 1, total: labels.length, name: labels[at] });
   // under the bar: who works beside the step, or what a waiting row waits on, never the name of a step nobody is doing
-  const doing = p.step || (r.aside || st === 'dep' ? pipeWhat(r) : labels[at]);
+  const doing = p.step || (r.aside || st === 'dep' || saysRecord(r) ? pipeWhat(r) : labels[at]);
   return `<div class="row ox-tr${r.state === 'done' ? ' ox-quiet' : ''}${r.state === 'run' ? stallClass(a) : ''}" data-item="${esc(r.id)}" tabindex="0" data-key="${esc(`pipe:${r.id}:${r.step}:${r.state}:${resultTagOf(r.id) ? 'undelivered' : ''}:${r.waitingOn || ''}`)}" title="${esc(`${r.title}${note ? ` · ${note}` : ''}`)}">
     ${taskSign(st, isHeldRun(a) ? a.step : pipeWhat(r), r.id, asksOwner)}${idCell(r.id, pre)}
     <span class="ox-t ids">${r.state === 'run' ? creditMark(a) : ''}${pre}<span class="ox-id"><span class="en">${esc(r.id)}</span></span>${alsoTasksChip(a)}${r.state === 'run' && a ? stallBadge(a.stall) : ''}${waitingOnChip(r)}${resultTagOf(r.id)}<bdi${bdiDir(r.title)}>${esc(r.title)}</bdi></span>
@@ -4648,7 +4660,7 @@ const renderNow = (s) => {
   const running = open.filter((r) => r.state === 'run').length + liveCount + others.length;
   const onTask = open.filter((r) => rowStatusKind(r) === 'dep').length;
   const waiting = open.filter((r) => rowStatusKind(r) === 'wait').length;
-  const ahead = open.filter((r) => ['review', 'next', 'closing'].includes(rowStatusKind(r))).length; // done with its step, waiting for the next
+  const ahead = open.filter((r) => ['review', 'send', 'next', 'closing'].includes(rowStatusKind(r))).length; // done with its step, waiting for the next
   const failed = open.filter((r) => r.state === 'fail').length + loose.filter((a) => loosePhase(a) === 'failed').length;
   $('ops-cnt').textContent = open.filter((r) => !isEndedCredit(r)).length + liveCount + others.length;
   progressSources.clear();
@@ -4724,40 +4736,44 @@ const laneIcon = (lane) => {
   const tip = `${LANE_AR[lane] || lane} · ${gates?.lanes?.[lane]?.explain || tx('lane.tip')[lane] || ''}`.replace(/ · $/, '');
   return `<span class="lane only${lane === 'full' ? ' full' : ''}" role="img" title="${esc(tip)}" aria-label="${esc(tip)}"><svg viewBox="0 0 24 24" aria-hidden="true">${LANE_ICON[lane] || ''}</svg></span>`;
 };
-$('model-legend').innerHTML = Object.entries(MODEL_NAME).map(([m, n]) => `<span role="listitem" title="${n}" aria-label="${n}"><i class="mdot m-${m}" aria-hidden="true"></i><span class="mn">${n}</span></span>`).join('');
-$('model-legend').title = tx('legend.title');
 /* icon-legend:begin */
-// The key of the row icons of the operations list, drawn by the same code as the rows, so it follows them. First the sign at a row's start:
-// one entry per icon of ST_ICON (two kinds that share one, closing and handed, stop and halt, are one entry, drawn as the first), the
-// pulsing dot of a running row, and the bug (taskSign). Then the "who" place: a model's cloud is the model key's, beside it; a gate's lane
-// (LANE_ICON), a deploy, a background job's machine (hostDot: this one and the server), and the dash of a row with no known model.
-const ICON_LEGEND_SIGNS = ['run', 'next', 'review', 'dep', 'closing', 'wait', 'ok', 'fail', 'stop', 'send', 'k-info', 'k-warn'];
-// one icon per drawing: where this machine is Linux too, both say the same, though each string names its own machine
-const hostIcons = () => [...new Map([hostDot('local'), hostDot('server')].filter(Boolean).map((dot) => [dot.slice(dot.indexOf('<svg')), dot])).values()].join('');
+// The key of the row icons of the operations list, drawn by the same code as the rows, so it follows them: signs of a row's start (ST_ICON),
+// then a gate's lanes (LANE_ICON), the dash of a row with no known model, and the clouds of the model column.
+// The key names only the signs that do not speak for themselves (decision-264): the running dot, the bug, the clock, the pause, the check,
+// the cross, the warning, the deploy and the machine of a background job keep their titles on the rows and have no entry here.
+const ICON_LEGEND_SIGNS = ['review', 'dep', 'closing', 'stop', 'send', 'k-info'];
 const iconLegendItems = () => [
-  ...ICON_LEGEND_SIGNS.slice(0, 1).map((kind) => [kind, stIcon(kind, '')]),
-  ['bug', `<span class="ox-st is-bug il-bug">${ico('bug')}</span>`],
-  ...ICON_LEGEND_SIGNS.slice(1).map((kind) => [kind, stIcon(kind, '')]),
+  ...ICON_LEGEND_SIGNS.map((kind) => [kind, stIcon(kind, '')]),
   ['|'],
   ...Object.keys(LANE_ICON).sort((a, b) => (a === 'full' ? -1 : b === 'full' ? 1 : 0)).map((lane) => [lane, laneIcon(lane)]),
-  ['deploy', DEPLOY_WHO()], ['host', hostIcons()], ['none', DASH],
+  ['none', DASH],
 ];
+// after the icons, the model clouds of the rows' model column, each with its name
+const modelKeyHtml = () => `<span class="il-models" role="listitem" title="${esc(tx('legend.title'))}">${Object.entries(MODEL_NAME).map(([m, n]) => `<span data-model="${m}"><i class="mdot m-${m}" aria-hidden="true"></i><span>${n}</span></span>`).join('')}</span>`;
 let iconLegendHtml = '';
 const paintIconLegend = () => {
   const words = tx('ilegend.word'), tips = tx('ilegend.tip');
   const html = iconLegendItems().map(([key, icon]) => {
     if (key === '|') return '<i class="il-sep" aria-hidden="true"></i>';
     const tip = tips[key] || (LANE_ICON[key] ? tx('lane.tip')[key] : '');
-    // the drawn icon keeps no name of its own: the item says it once, its word, and a plain sentence in its title where one helps
+    const name = tip ? `${words[key]} · ${tip}` : words[key];
+    // the drawn icon keeps no name of its own: the item says it once, its word and a plain sentence where one helps
     const drawn = icon.replace(/ (title|aria-label)="[^"]*"/g, '').replace(/ role="img"/, ' aria-hidden="true"');
-    return `<span role="listitem" data-legend="${key}"${tip ? ` title="${esc(tip)}"` : ''}>${drawn}<span class="mn">${esc(words[key])}</span></span>`;
-  }).join('');
+    return `<span role="listitem" tabindex="0" data-legend="${key}" title="${esc(name)}" aria-label="${esc(name)}">${drawn}<span class="mn">${esc(words[key])}</span></span>`;
+  }).join('') + modelKeyHtml();
   if (html === iconLegendHtml) return;
   iconLegendHtml = html;
   $('icon-legend').innerHTML = html;
 };
 $('icon-legend').setAttribute('aria-label', tx('ilegend.title'));
 /* icon-legend:end */
+// the focus words never leave the panel: an icon with less room ahead of it than they can take (their 260px and frame) opens them backwards
+$('icon-legend').addEventListener('focusin', (e) => {
+  const item = e.target.closest('[data-legend]');
+  if (!item) return;
+  const row = $('icon-legend').getBoundingClientRect(), at = item.getBoundingClientRect();
+  item.classList.toggle('tip-back', (getComputedStyle(item).direction === 'rtl' ? at.right - row.left : row.right - at.left) < 280);
+});
 const gateTitle = (id) => {
   if (id === 'MAIN') return tx('gate.titleMain');
   const t = (lastState?.tasks || []).find((x) => x.id === id);
@@ -5186,6 +5202,7 @@ const CREDIT_LINES = {
 };
 const endWhy = (run) => `${tx('credit.stops')[run.endedBy] || tx('credit.outcomes')[run.outcome] || run.outcome}${run.status ? ` (${run.status})` : ''}`;
 const runWords = (run) => {
+  if (run.waits?.kind === 'credit') return ['', tx('credit.runWaits', { why: tx('credit.holdsCredit', { need: dollars(run.waits.needUsd), left: dollars(run.waits.leftUsd) }) }), tx('credit.runWaitsSub', { usd: dollars(run.spentUsd) })];
   if (run.waits) return ['', tx('credit.runWaits', { why: tx('credit.holds')[run.waits.kind] || tx('credit.outcomes')[run.waits.kind] }), `${run.waits.until ? `${tryWords(run.waits.until)} ` : ''}${tx('credit.runWaitsSub', { usd: dollars(run.spentUsd) })}`];
   if (run.phase === 'working') return ['', tx('credit.runWorking'), tx('credit.runWorkingSub', { n: run.answers, usd: dollars(run.reserveUsd) })];
   const cost = run.basis === 'reported' ? tx('credit.runCost', { usd: dollars(run.spentUsd) }) : tx('credit.runCostMost', { usd: dollars(run.spentUsd) });
@@ -5259,7 +5276,7 @@ const renderLimit = (hasKey) => {
 const renderDrawerCredit = () => { const mine = drawerId && !drawerHistoric && credit ? credit.runs.filter((run) => run.task === drawerId) : []; setHtml('drawer-credit', shownRuns(mine).map(runHtml).join('')); };
 const tryWords = (until) => (Date.parse(until) > Date.now() ? tx('credit.tryAt', { time: clock24(until) }) : tx('credit.tryNow'));
 const serviceWords = () => `${tx('credit.waits')[credit.service.kind]} ${tryWords(credit.service.until)}`;
-const WAIT_WORDS = { network: serviceWords, overloaded: serviceWords, review: () => `${txn('credit.held', credit.results)}. ${tx('credit.heldMore')}`, tooDear: () => txn('credit.tooDear', credit.tooDear) };
+const WAIT_WORDS = { network: serviceWords, overloaded: serviceWords, review: () => `${txn('credit.held', credit.results)}. ${tx('credit.heldMore')}`, tooDear: () => [txn('credit.tooDear', credit.tooDear), Number.isFinite(credit.tooDearUsd) && tx('credit.tooDearSums', { need: dollars(credit.tooDearUsd), left: dollars(credit.leftUsd) })].filter(Boolean).join(' ') };
 const waitWords = () => {
   const wait = creditWait(credit);
   if (!wait || (credit.runs.some(isActiveRun) && !['typed', 'tooDear', 'network', 'overloaded'].includes(wait))) return ''; // work goes on: only what waits for the owner or for the service is said

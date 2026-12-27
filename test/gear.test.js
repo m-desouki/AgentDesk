@@ -215,3 +215,12 @@ for (const [language, words] of [['ar', 'شرح الصفحة'], ['en', 'Help']])
     assert.deepEqual(await run(state), [true, false, 'gear']);
   });
 }
+
+test('a wait that lets its check throw goes on to the next try, and the timeout tells what was thrown last', async () => {
+  let tries = 0;
+  const reloading = () => { if (++tries < 3) throw new TypeError('no document yet'); return tries; };
+  assert.equal(await waitFor(reloading, { everyMs: 1, retryThrows: true }), 3);
+  const broken = () => { throw new TypeError('no document'); };
+  await assert.rejects(waitFor(broken, { everyMs: 1, timeoutMs: 20, what: 'the page', retryThrows: true }), { message: 'timed out waiting for the page: no document' });
+  await assert.rejects(waitFor(broken), { message: 'no document' });
+});

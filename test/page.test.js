@@ -409,10 +409,10 @@ test('stage bar: steps before the current one are done, the current one carries 
 // Issue #3: a task whose own work is done and that waits on another task shows an hourglass that names that task, never the pause icon.
 const pageLine = (name) => { const script = scriptOf(html); const at = script.indexOf(`\nconst ${name} = `); assert.ok(at > 0, `${name} is in the page`); return script.slice(at + 1, script.indexOf('\n', at + 1)); };
 const rowLook = (language = 'ar') => vm.runInNewContext(`${between('/* ops-logic:begin */', '/* ops-logic:end */')}
-${['ST_ICON', 'stIcon', 'waitingIds', 'pipeWhat', 'waitingOnChip'].map(pageLine).join('\n')}
+${['ST_ICON', 'stIcon', 'waitingIds', 'saysRecord', 'clockOf', 'untilWords', 'recordedWords', 'reviewStepWords', 'pipeWhat', 'waitingOnChip'].map(pageLine).join('\n')}
 ; ({ rowStatusKind, stIcon, pipeWhat, waitingOnChip })`, {
   esc: escHtml, ico: (name) => `<svg data-icon="${name}"></svg>`, tx: (key, vars) => i18n.translate(language, key, vars),
-  txn: (key, n, vars) => i18n.plural(language, key, n, vars), RUN_TEXT: i18n.translate(language, 'pipe.run'), FAIL_TEXT: i18n.translate(language, 'pipe.fail'), WAIT_TEXT: i18n.translate(language, 'pipe.wait'),
+  txn: (key, n, vars) => i18n.plural(language, key, n, vars), plainText: (text) => text, sinceC: () => i18n.translate(language, 'ago.s.min', { n: 4 }), RUN_TEXT: i18n.translate(language, 'pipe.run'), FAIL_TEXT: i18n.translate(language, 'pipe.fail'), WAIT_TEXT: i18n.translate(language, 'pipe.wait'),
 });
 
 test('issue #3: a finished task waiting on another one shows an hourglass naming it; only a really paused or stopped one keeps the pause icon', () => {
@@ -429,8 +429,8 @@ test('issue #3: a finished task waiting on another one shows an hourglass naming
   assert.equal(rowLook('en').pipeWhat(waiting), 'Waiting on TASK-9');
   assert.equal(rowLook('en').pipeWhat({ ...waiting, waitingMore: 3 }), 'Waiting on TASK-9 and 3 more');
   assert.match(rowLook('en').waitingOnChip({ ...waiting, waitingMore: 1 }), />Waiting on TASK-9 and 1 more<\/span>$/);
-  // the awaited task is done: the server drops waitingOn and the row is back to its own step (here: waiting for review)
-  const released = { id: 'TASK-12', step: 1, state: 'wait' };
+  // the awaited task is done: the server drops waitingOn and the row is back to its own step (here: a recorded wait for a review)
+  const released = { id: 'TASK-12', step: 1, state: 'wait', recordedWait: { on: 'review' } };
   assert.equal(rowStatusKind(released), 'review', 'back to its own step: waiting for its review (0.2.41), not paused');
   assert.equal(waitingOnChip(released), '');
   assert.equal(pipeWhat(released), i18n.translate('ar', 'pipe.wait')[1]);
@@ -460,6 +460,8 @@ test('a task with no branch whose review passed says it waits to be closed, not 
   const nameOf = (language, row) => vm.runInNewContext(`(${labels})[2]`, { r: row, STEPS: i18n.translate(language, 'pipe.steps'), STEPS_LOCAL: i18n.translate(language, 'pipe.stepsLocal'), tx: (key) => i18n.translate(language, key) });
   assert.deepEqual(['en', 'ar'].map((language) => nameOf(language, { local: true, step: 2, state: 'wait' })), ['To be closed', 'بانتظار الإغلاق']);
   assert.deepEqual([nameOf('en', { local: true, step: 2, state: 'done' }), nameOf('en', { step: 2, state: 'wait' })], ['Done', 'Task gate']);
+  const lastOf = (row) => vm.runInNewContext(`(${labels})[6]`, { r: row, STEPS: i18n.translate('en', 'pipe.steps'), STEPS_LOCAL: [], tx: (key) => i18n.translate('en', key) });
+  assert.deepEqual([lastOf({ step: 6, state: 'done' }), lastOf({ step: 6, state: 'done', live: true })], ['Done', 'Live check']);
 });
 
 test('owner or agent text and page text on one line: each keeps its own direction', () => {
@@ -481,7 +483,9 @@ test('the short message after an action has a solid background, and sits over a 
 test('0.2.41: a row done with its step says what it waits for; the pause icon is only for a row nobody works on', () => {
   const { rowStatusKind, stIcon, pipeWhat } = rowLook('ar');
   const icon = (row) => (stIcon(rowStatusKind(row), pipeWhat(row)).match(/data-icon="(\w+)"/) || [])[1];
-  assert.equal(icon({ id: 'TASK-1', step: 1, state: 'wait' }), 'eye', 'build done, waiting for review');
+  assert.equal(icon({ id: 'TASK-1', step: 1, state: 'wait', recordedWait: { on: 'review' } }), 'eye', 'a wait for a review is recorded');
+  assert.equal(icon({ id: 'TASK-1', step: 1, state: 'wait', handedAt: 'x' }), 'send', 'handed back');
+  assert.equal(icon({ id: 'TASK-1', step: 1, state: 'wait' }), 'pause', 'neither on record: nobody is on it');
   assert.equal(icon({ id: 'TASK-1', step: 2, state: 'wait' }), 'clock', 'review done, waiting for the gate');
   assert.equal(icon({ id: 'TASK-1', step: 5, state: 'wait' }), 'clock');
   assert.equal(icon({ id: 'TASK-1', step: 2, state: 'wait', local: true }), 'checkCheck', 'a local task waiting only to be closed');
@@ -490,7 +494,53 @@ test('0.2.41: a row done with its step says what it waits for; the pause icon is
   assert.equal(icon({ id: 'TASK-1', step: 1, state: 'wait', stopped: true }), 'pause', 'stopped');
   assert.equal(icon({ id: 'TASK-1', step: 3, state: 'wait', staleGate: { commit: 'a', head: 'b' } }), 'pause', 'stale gate');
   const script = scriptOf(html);
-  assert.match(script, /const ahead = open\.filter\(\(r\) => \['review', 'next', 'closing'\]\.includes\(rowStatusKind\(r\)\)\)\.length;/, 'the header counts them apart from the paused rows');
+  assert.match(script, /const ahead = open\.filter\(\(r\) => \['review', 'send', 'next', 'closing'\]\.includes\(rowStatusKind\(r\)\)\)\.length;/, 'the header counts them apart from the paused rows');
+});
+
+test('a waiting row writes what happened: handed back, a recorded wait for a review, stopped or nobody, never a review nobody recorded', () => {
+  const cases = [
+    [{ step: 1, handedAt: 'x' }, 'send', 'Handed back 4m ago', 'سلم نتيجته منذ 4 د'],
+    [{ step: 2, handedAt: 'x' }, 'send', 'Handed back 4m ago', 'سلم نتيجته منذ 4 د'],
+    [{ step: 2, handedAt: 'x', local: true }, 'send', 'Handed back 4m ago', 'سلم نتيجته منذ 4 د'],
+    [{ step: 1, recordedWait: { on: 'review' } }, 'review', 'Waits for the review', 'تنتظر المراجعة'],
+    [{ step: 2, recordedWait: { on: 'review' }, local: true }, 'review', 'Waits for the review', 'تنتظر المراجعة'],
+    [{ step: 1, stopped: true }, 'wait', 'Stopped', 'أوقفت'],
+    [{ step: 1 }, 'wait', 'No agent on it right now', 'لا يعمل عليها مساعد الآن'],
+  ];
+  for (const [fields, kind, ...words] of cases) {
+    const row = { id: 'TASK-1', state: 'wait', ...fields };
+    for (const [at, language] of ['en', 'ar'].entries()) {
+      const { rowStatusKind, pipeWhat } = rowLook(language);
+      assert.deepEqual([rowStatusKind(row), pipeWhat(row)], [kind, words[at]], JSON.stringify(fields));
+    }
+  }
+  // every recorded kind replaces the next step's name, at any step and also on a stopped row
+  const later = new Date(Date.now() + 40 * 24 * 3600 * 1000);
+  later.setHours(9, 5, 0, 0);
+  const soon = new Date();
+  soon.setHours(23, 59, 0, 0);
+  const day = `${later.getDate()}/${later.getMonth() + 1} 09:05`;
+  const kinds = [
+    [{ step: 4 }, { on: 'checks' }, 'next', 'Waits for the checks', 'تنتظر نتيجة الاختبارات'],
+    [{ step: 1, handedAt: '' }, { on: 'release' }, 'next', 'Waits for the release', 'تنتظر الإصدار'],
+    [{ step: 0, stopped: true }, { on: 'time', until: soon.toISOString() }, 'next', 'Waits until 23:59', 'تنتظر حتى 23:59'],
+    [{ step: 0 }, { on: 'time', until: later.toISOString() }, 'next', `Waits until ${day}`, `تنتظر حتى ${day}`],
+    [{ step: 2, local: true }, { on: 'other', why: 'the owner is away' }, 'next', 'the owner is away', 'the owner is away'],
+    [{ step: 0, waitingOn: 'TASK-3', waitingMore: 2 }, { on: 'task', target: 'TASK-9' }, 'dep', 'Waiting on TASK-9', 'تنتظر TASK-9'],
+  ];
+  for (const [fields, recordedWait, kind, ...words] of kinds) {
+    const row = { id: 'TASK-1', state: 'wait', ...fields, recordedWait };
+    for (const [at, language] of ['en', 'ar'].entries()) {
+      const { rowStatusKind, pipeWhat } = rowLook(language);
+      assert.deepEqual([rowStatusKind(row), pipeWhat(row)], [kind, words[at]], JSON.stringify(recordedWait));
+    }
+  }
+  for (const [at, language] of ['en', 'ar'].entries()) {
+    const { pipeWhat } = rowLook(language);
+    assert.equal(pipeWhat({ id: 'TASK-1', step: 6, state: 'done' }), ['Done', 'اكتملت'][at], 'no deploy on record: not said to be deployed');
+    assert.equal(pipeWhat({ id: 'TASK-1', step: 6, state: 'done', live: true }), ['Deployed and verified', 'منشورة وتم التحقق'][at]);
+  }
+  assert.match(scriptOf(html), /const doing = p\.step \|\| \(r\.aside \|\| st === 'dep' \|\| saysRecord\(r\) \? pipeWhat\(r\) : labels\[at\]\);/, 'under the bar too, not the step\'s name');
 });
 
 test('usual time: build and review from the agents\' record, the two gates from their lane, nothing where no record exists', () => {
@@ -1032,7 +1082,7 @@ test('the agents cell: the number of working agents, a dash for none, and every 
   assert.match(cell, /\.\.\.named, limitText, \.\.\.\(onCredit\?\.lines \|\| \[\]\), keyOff, tx\('ops\.agentsTip'\)\]\.filter\(Boolean\)\.join\('\\n'\)/, 'the tooltip has one line per agent, the limit, and the credit when it is on');
   assert.match(cell, /\$\{agentsCount\}: \$\{named\.join\(tx\('list\.sep'\)\)\}/, 'the screen-reader label names them too');
   assert.doesNotMatch(html, /\.adots|\.gdot/, 'no row of marks that could be cut');
-  assert.ok(html.includes('.mlegend .mdot { -webkit-mask: none; mask: none; width: 10px; height: 3px; border-radius: 2px; }'), 'the legend key is a small dash');
+  assert.doesNotMatch(html, /mlegend|model-legend/, 'the model key is in the icon key row, not in the heading line');
   assert.match(html, /\.mdot \{ -webkit-mask: url\([^}]*border-radius: 0; \}/, 'the model mark is the filled cloud');
   const key = new Function(`${html.match(/const modelKey = [^\n]*/)[0]}; return modelKey;`)();
   assert.deepEqual(['claude-sonnet-5-5', 'Sonnet', 'opus[1m]', 'claude-haiku-5-5-20261001', 'fable', 'inherit', '', undefined].map(key), ['sonnet', 'sonnet', 'opus', 'haiku', 'fable', '', '', '']);

@@ -204,7 +204,7 @@ test('the spend record: a task once, two failures in a row or one that would onl
   const after = (outcome) => { n += 1; spend.reserve(root, take(String(n), 0.01), env); return spend.settle(root, String(n), { spentUsd: 0, basis: 'reported', outcome }, env); };
   const clear = () => spend.changeCredit(root, { enabled: true, stopped: '' }, env);
   clear();
-  assert.deepEqual([after('error'), after('done'), after('error'), after('owner'), after('timeout')], ['', '', '', '', 'failures'], 'a good end starts the count again, a stop by the owner says nothing');
+  assert.deepEqual([after('error'), after('done'), after('error'), after('owner'), after('timeout'), after('cap'), after('turns'), after('error')], ['', '', '', '', '', '', '', 'failures'], 'a good end starts the count again, a stop by the owner and a slice that ran out say nothing');
   assert.throws(() => spend.reserve(root, take('99', 1), env), { code: 'stopped' });
   clear();
   assert.throws(() => spend.reserve(root, take('1', 1), env), { code: 'tried' });
@@ -691,7 +691,7 @@ test('the reservation holds before every start: nothing starts once what is left
   await consoleKey.save(KEY); // first: what was spent before a key was added is not that key's (lib/credit-spend.js)
   spend.changeCredit(project.root, { enabled: true }, env);
   spend.reserve(project.root, take('90', 7.5), env); spend.settle(project.root, '90', { spentUsd: 7.5, basis: 'reported', outcome: 'done' }, env);
-  made.now.FAKE_PLAN = 'cap'; // counts $0.03, reserves $1.46
+  made.now.FAKE_PLAN = 'cap'; // counts $0.03 a slice, reserves $1.46: three slices, the last two with nothing new, make a stuck task
   await call('setting', { enabled: true });
   await ended(3); // the first is the one above
   assert.equal((await service.state()).stopped, 'failures');
@@ -700,7 +700,7 @@ test('the reservation holds before every start: nothing starts once what is left
   await call('setting', { enabled: true });
   await sleep(LONG_ENOUGH);
   const state = await service.state();
-  assert.deepEqual([state.isReady, state.leftUsd, state.minReserveUsd, started().length], [true, 1.04, 1.46, 2]);
+  assert.deepEqual([state.isReady, state.leftUsd, state.minReserveUsd, started().length], [true, 0.92, 1.46, 2]);
   assert.deepEqual(service.beside().next, [], 'the coordinator is not told to leave these tasks');
   await call('setting', { capUsd: 20 });
   await waitFor(() => started().length === 3, { what: 'the next task after the limit was raised' });
@@ -1107,11 +1107,12 @@ test('three runs in a row that change nothing stop it; one that changes somethin
 
 test('a run that a sleeping computer kept past its time ends when the computer is back', async (t) => {
   let ahead = 0;
-  const { service, working, ended } = await newOn(t, { plan: 'hang', tasks: ['TASK-1'], now: () => Date.now() + ahead });
-  await working(1);
+  const made = await newOn(t, { plan: 'hang', tasks: ['TASK-1'], now: () => Date.now() + ahead });
+  await made.working(1);
+  made.now.FAKE_PLAN = 'done'; // its time is up like a slice: what it did is kept, and the next slice goes on
   ahead = claims.RUN_LIVES_MS + 1000;
-  await ended(1);
-  assert.equal((await service.state()).runs[0].outcome, 'timeout');
+  const [run] = await made.ended(1);
+  assert.deepEqual([run.outcome, spend.readCredit(made.project.root, made.env).runs.map(({ outcome }) => outcome)], ['done', ['timeout', 'done', 'done']]);
 });
 
 test('a key that was deleted or replaced, on the page or in a terminal, is used no more', async (t) => {
