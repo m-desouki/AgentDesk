@@ -23,8 +23,10 @@
 // ("push notifications", "merge order", "release notes", "push ok"). «انشر», «ارفع», push, publish, upload, ship and release need no
 // object; an object they have must be something git has (a branch or version name, «الفرع», «الكود», «التعديلات», «الشغل», «كله», github,
 // the remote, it): «ارفع الحد الأقصى», «ارفع الملف على جيت», «انشر التقرير», "push the deadline", "release the lock", "push it to 5
-// agents" are not, and «للمراجعة» never. A merge of tasks, cards, notes, sections or duplicates, or of two names joined by «و», «مع», and,
-// into, with («ادمج المهمتين», «ادمج التاسكين», «ادمج المكرر», «ادمج 270 و 271», "merge TASK-1 into TASK-2") is no git merge. A pull request («طلب الدمج», PR, «بي ار») is asked for only after
+// agents" are not, and «للمراجعة» never. A merge word likewise needs no object, a pronoun alone («ادمجه», "merge it") or a git object (a
+// pull request, #12, task-532, 532, a branch name, «الفرع», main): «ادمج الملفين», «ادمج دول», «ادمجهم مع بعض», "merge the two files",
+// "merge them together" are no git merge, and neither are two names joined by «و», «مع», and, into, with («ادمج 270 و 271», "merge
+// TASK-1 into TASK-2"). A pull request («طلب الدمج», PR, «بي ار») is asked for only after
 // «افتح», «اعمل», «ابعت», open, create, make, raise.
 //
 // What each word approves: «انشر», «ارفع», publish, push, upload, ship: a push and a pull request; beside a version (1.8.0, v1.9.0),
@@ -98,10 +100,11 @@ const OBJECTS = new Set(['فرع', 'الفرع', 'الفروع', 'برانش', '
 const RELEASE_WORDS = new Set(['نسخه', 'النسخه', 'اصدار', 'الاصدار', 'ريليز', 'version', 'release', 'tag']);
 // Words around an order that are not its object: «تمام ارفع», «ايوه ارفع دلوقتي», «ادمج و ارفع».
 const FILLER = new Set(['تمام', 'ايوه', 'ايوا', 'اوك', 'اوكي', 'يلا', 'طيب', 'طب', 'ماشي', 'حلو', 'كده', 'خلصنا', 'خلاص', 'دلوقتي', 'دلوقت', 'الان', 'حالا',
-  'بقي', 'نعم', 'و', 'ok', 'okay', 'yes', 'yeah', 'sure', 'now', 'please', 'lgtm', 'and']);
-// What a merge word may not have as its object: a task, a card, a note, a section, duplicates («التاسكين», «الاتنين», «المكرر»); two names
-// joined by these.
-const NOT_GIT_MERGE = /^(?:ال)?(?:مهم|مهام|كارت|كروت|ملاحظ|قسم|اقسام|تاسك|اتنين|مكرر|تكرار)|^(?:cards?|tasks?|notes?|sections?|tickets?|duplicates?|dups?)$/;
+  'بقي', 'نعم', 'و', 'شكرا', 'ok', 'okay', 'yes', 'yeah', 'sure', 'now', 'please', 'lgtm', 'and', 'thanks', 'thx']);
+// The objects a merge word may have, besides a pull request, #12, task-532, 532 or a branch name: what else is a git merge.
+const MERGE_OBJECTS = new Set(['الفرع', 'فرع', 'المسوده', 'مسوده', 'draft', 'البرانش', 'برانش', 'branch', 'main', 'origin', 'it', 'this', 'that', 'them', 'the', 'in', 'into', 'to',
+  'في', 'علي', 'ل', 'الي']);
+// Two names joined by these are two tasks or cards made one («ادمج 270 و 271», "merge TASK-1 into TASK-2").
 const JOINERS = new Set(['و', 'مع', 'and', 'into', 'with']);
 const isForReview = (word) => /^(?:لل|ل)?مراجعه$/.test(word) || word === 'review';
 
@@ -185,8 +188,10 @@ const clauseKinds = (clause) => {
     if (found.includes('merge') || plain.every((word, at) => at <= from || fits(word, at))) found.forEach((kind) => kinds.add(kind));
   }
   if (kinds.has('merge')) {
-    const names = raw.filter((word) => isGitName(word) || /^#?\d+$/.test(word)).length;
-    if (plain.some((word) => NOT_GIT_MERGE.test(word)) || (names >= 2 && plain.some((word) => JOINERS.has(word)))) kinds.delete('merge');
+    const isName = (at) => isGitName(raw[at]) || /^#?\d+$/.test(raw[at]);
+    const names = plain.filter((word, at) => isName(at)).length;
+    const gitObject = (word, at) => used.has(at) || FILLER.has(word) || POLITE.has(word) || MERGE_OBJECTS.has(word) || isName(at);
+    if (!plain.every(gitObject) || (names >= 2 && plain.some((word) => JOINERS.has(word)))) kinds.delete('merge');
   }
   if (!kinds.size) return null;
   if (kinds.has('push')) {

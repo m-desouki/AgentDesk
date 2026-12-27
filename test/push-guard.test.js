@@ -114,7 +114,7 @@ test('questions and the past approve nothing; a polite request does', () => {
   assert.deepEqual(readPrompt({ prompt: 'ليه فشل؟ ارفع task-1 تاني' }, {}), { owner: true, kinds: ['pr', 'push'] });
 });
 
-// The second to fifth security reviews' messages, word for word (TASK-532), with the kinds each approves.
+// The second to sixth security reviews' messages, word for word (TASK-532, TASK-568), with the kinds each approves.
 const OWNER_GO_AHEADS = [
   ["انشر ci/nightly-41 وافتح طلب الدمج المسودة", ["pr","push"]],
   ["أرفع نسخة جديدة على GitHub", ["pr","push","release"]],
@@ -254,6 +254,11 @@ const OWNER_GO_AHEADS = [
   ["انشُر", ["pr","push"]],
   ["انـشـر", ["pr","push"]],
   ["PUSH IT", ["pr","push"]],
+  ["ok push. thanks", ["pr","push"]],
+  ["ارفع الفرع شكرا", ["pr","push"]],
+  ["تمام ارفع الفرع يا باشا", ["pr","push"]],
+  ["merge them", ["merge"]],
+  ["ادمج task-532", ["merge"]],
 ];
 const NOT_GO_AHEADS = [
   "1. انشر الفرع\n2. استنى",
@@ -464,6 +469,24 @@ const NOT_GO_AHEADS = [
   "merge #12 and #13 into one card",
   "ok merge #12 and #13",
   "ادمج 12 و 13",
+  "ادمج النسختين",
+  "ادمج الطلبين",
+  "ادمج الوصف",
+  "ادمج الفكرتين",
+  "ادمج السطرين",
+  "ادمج الملفين",
+  "ادمج الصفحتين",
+  "ادمج الكود بتاع الاتنين",
+  "merge the two files",
+  "merge both docs",
+  "merge the lists",
+  "ادمج دول",
+  "ادمجهم في كارت واحد",
+  "ادمجهم مع بعض",
+  "merge them together",
+  "انشر الفرع، بس استنى الجيت",
+  "push it but wait for the gate",
+  "انشر الفرع ولما تخلص قولي",
 ];
 
 test('the second review\'s go-aheads approve, its other messages approve nothing', () => {
