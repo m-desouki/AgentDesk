@@ -114,7 +114,7 @@ const compare = ({ state, tasks, git, mainBranch }) => {
     const inMain = new Set(git('for-each-ref', `--merged=refs/heads/${mainBranch}`, '--format=%(refname:short)', 'refs/heads').split('\n'));
     for (const [id, branch] of shown) {
       if (!id) continue;
-      const own = new RegExp(`(^|[/_-])${id.replace(/\./g, '\\.')}(?!\\.?\\d)`, 'i');
+      const own = new RegExp(`(^|[/_-])${id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?!\\.?\\d)`, 'i');
       const candidates = branches.includes(branch) ? [branch] : branches.filter((b) => own.test(b));
       if (candidates.length && !candidates.some((b) => inMain.has(b))) say(1, `${id} is shown as deployed, but branch ${candidates.join(', ')} is not in ${mainBranch}`);
     }

@@ -43,7 +43,11 @@ process.on('exit', () => {
 // No test reads this machine's git settings: GitHub's runners set `safe.directory = *` (in the system file on Linux, in the
 // account's own file on macOS), and with it git refuses no folder.
 process.env.GIT_CONFIG_NOSYSTEM = '1';
-process.env.GIT_CONFIG_GLOBAL = os.devNull;
+// Git for Windows cannot read the null device (\\.\nul) as a config file: there the global file is an empty one.
+if (process.platform === 'win32') {
+  process.env.GIT_CONFIG_GLOBAL = path.join(homeFolder, 'gitconfig');
+  fs.writeFileSync(process.env.GIT_CONFIG_GLOBAL, '');
+} else process.env.GIT_CONFIG_GLOBAL = os.devNull;
 
 // No test reaches the real keychain or opens a window of the system (lib/console-key.js).
 process.env.AGENTDESK_NO_SYSTEM_KEY = '1';
@@ -240,10 +244,14 @@ const readsAttrSource = spawnSync('git', ['--attr-source=HEAD', 'version']).stat
 // The coordinator's role lines come first in what a prompt and a session start add (lib/coordinator-role.js). The tests of the other
 // notes read the text without them: '' when nothing else came, and the parsed output null.
 const { roleText } = require('../plugin/monitor/lib/coordinator-role');
-// The role lines, and the reply-language line under them (lib/reply-language.js), when they are there.
+const { SNAPSHOT_HEAD } = require('../plugin/monitor/lib/state-claims');
+// The role lines, and the reply-language line under them (lib/reply-language.js), when they are there; then the record's
+// paragraph, which has its own tests.
 const withoutRole = (text) => {
   const role = roleText();
-  return typeof text === 'string' && text.startsWith(role) ? text.slice(role.length).replace(/^\nAgentDesk reply language:[^\n]*/, '').replace(/^\n\n/, '') : text;
+  if (typeof text !== 'string' || !text.startsWith(role)) return text;
+  const rest = text.slice(role.length).replace(/^\nAgentDesk reply language:[^\n]*/, '').replace(/^\n\n/, '');
+  return rest.startsWith(SNAPSHOT_HEAD) ? rest.replace(/^.*(?:\n\n|$)/, '') : rest;
 };
 const outputWithoutRole = (output) => {
   const context = output && output.hookSpecificOutput && output.hookSpecificOutput.additionalContext;

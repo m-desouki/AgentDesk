@@ -10,9 +10,11 @@ const MAX_LINKS = 40;
 const realTarget = (target) => {
   try { return fs.realpathSync(target); } catch { /* missing, dangling or a loop: walked below */ }
   const steps = (text) => text.split(path.sep).filter((step) => step && step !== '.');
+  // the root is where the walk starts, never one of its steps: on Windows it holds the drive ("C:\"), which would be walked twice
+  const below = (text) => steps(text.slice(path.parse(text).root.length));
   let real = path.parse(target).root;
   let links = 0;
-  const todo = steps(target);
+  const todo = below(target);
   while (todo.length) {
     const step = todo.shift();
     if (step === '..') { real = path.dirname(real); continue; }
@@ -23,7 +25,7 @@ const realTarget = (target) => {
     links += 1;
     if (links > MAX_LINKS) return path.parse(target).root; // a loop leads nowhere: never inside
     if (path.isAbsolute(link)) real = path.parse(link).root;
-    todo.unshift(...steps(link));
+    todo.unshift(...below(link));
   }
   return real;
 };
