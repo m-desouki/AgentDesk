@@ -103,8 +103,8 @@ const waitCyclesOf = (waits) => {
 // ---- the check -------------------------------------------------------------------------------------------------------------
 // facts: the server's answer; background: what the Stop event says still runs (the button watcher left out), null when Claude Code
 // does not say; agentIdOf(row name): the shell a job or wait row is tied to; jobs: this project's job rows still working (agents.json),
-// with agentId; planLimited, ownerPending: from the hook. The result, or null when the turn may end.
-const idleStopOf = ({ facts, background, agentIdOf = () => '', jobs = [], planLimited = false, ownerPending = false }) => {
+// with agentId; planLimited, ownerPending, autoGate (monitor.json "autoGate"): from the hook. The result, or null when the turn may end.
+const idleStopOf = ({ facts, background, agentIdOf = () => '', jobs = [], planLimited = false, ownerPending = false, autoGate = false }) => {
   if (!facts || typeof facts !== 'object' || !Array.isArray(facts.ready) || facts.status === 'off' || !Array.isArray(background)) return null;
   const { agents, load } = facts;
   if (planLimited || ownerPending || !agents || agents.problem || agents.paused || !load || load.high) return null;
@@ -121,7 +121,8 @@ const idleStopOf = ({ facts, background, agentIdOf = () => '', jobs = [], planLi
   const credit = new Set((facts.creditStarts || []).map((id) => String(id).toUpperCase()));
   const free = (line) => !waiting.has(String(line.item).toUpperCase());
   // a reviewed branch that waited 6 hours (the list's fold) is still one: that is the stall this is for. A start counts from the list only.
-  const gateReady = [...facts.ready, ...(Array.isArray(facts.idle) ? facts.idle : [])].filter((line) => GATE_ACTIONS.has(line.action) && free(line));
+  // With "autoGate" on, the server starts that gate by itself (lib/auto-gate.js): a wait that can still end, not the coordinator's step.
+  const gateReady = autoGate ? [] : [...facts.ready, ...(Array.isArray(facts.idle) ? facts.idle : [])].filter((line) => GATE_ACTIONS.has(line.action) && free(line));
   const startReady = facts.ready.filter((line) => START_ACTIONS.has(line.action) && free(line) && !credit.has(String(line.item).toUpperCase()));
   if (!gateReady.length && !startReady.length) return null;
   return { gateReady, startReady, places: Number(agents.limit) - Number(agents.running), deadWaits, cycles };

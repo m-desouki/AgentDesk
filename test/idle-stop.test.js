@@ -123,6 +123,12 @@ test('a reviewed branch under the 6-hour fold still counts; a task to start ther
   assert.equal(check({ ready: [], idle: [{ item: 'TASK-9', action: 'start-build' }] }), null);
 });
 
+test('with "autoGate" on the server starts the gate itself: only a task to start counts', () => {
+  assert.deepEqual(check({}, { autoGate: true }).gateReady, []);
+  assert.deepEqual(check({}, { autoGate: true }).startReady.map((l) => l.item), ['TASK-6']);
+  assert.equal(check({ ready: [{ item: 'TASK-5', action: 'task-gate' }] }, { autoGate: true }), null);
+});
+
 test('the key of a situation changes with its items, waits and cycles', () => {
   const one = keyOf(check());
   assert.equal(keyOf(check()), one);
@@ -235,6 +241,7 @@ test('the hook stays silent whenever the end is right or a fact cannot be read',
   await withServer({ load: { level: 'high', high: true } }, async (project) => assert.equal(await stop(project), '', 'load high'));
   await withServer({ gatesRunning: ['TASK-5'] }, async (project) => assert.equal(await stop(project), '', 'a gate runs'));
   await withServer({}, async (project) => assert.equal(await stop(project), ''), { config: { coordinatorReminders: false } });
+  await withServer({ ready: [{ item: 'TASK-5', action: 'task-gate' }] }, async (project) => assert.equal(await stop(project), '', 'the server gates it'), { config: { autoGate: true } });
   assert.equal(await stop(quietProject()), '', 'no server at all');
 });
 

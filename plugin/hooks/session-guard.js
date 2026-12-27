@@ -279,7 +279,7 @@ const idleAsk = async (config, event, ownerPending) => {
   const byName = new Map(Object.entries(rows).map(([key, row]) => [String((row && row.id) || key), row || {}]));
   const result = idleStopOf({
     facts, background: running,
-    agentIdOf: (name) => (byName.get(String(name)) || {}).agentId || '', jobs: workingJobs(rows),
+    agentIdOf: (name) => (byName.get(String(name)) || {}).agentId || '', jobs: workingJobs(rows), autoGate: Boolean(config.autoGate && config.autoGate.enabled),
   });
   if (!result || !takeIdleNudge(config, event.session_id || 'session', idleKeyOf(result))) return '';
   return idleStopText(result, cliCommand);
