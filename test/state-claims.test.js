@@ -102,7 +102,7 @@ test('a true claim passes: a merged task, a finished one, an agent at work', () 
   assert.equal(stopAt(project, 'TASK-5 merged.'), '');
   writeTask(project, 'TASK-5', 'In Progress');
   withAgents(project, agent('TASK-5'));
-  assert.equal(stopAt(project, 'TASK-5 شغالة.'), '');
+  assert.equal(stopAt(project, 'TASK-5 running.'), '');
 });
 
 test('running: refused only when the last agent failed or was stopped and nothing works on it', () => {
@@ -147,4 +147,34 @@ test('a gate still running is named only when the gate is named', () => {
   assert.equal(mismatchOf({ state: 'passed', gate: false }, facts), '');
   assert.match(mismatchOf({ state: 'passed', gate: true }, facts), /still running/);
   assert.equal(mismatchOf({ state: 'merged' }, null), '', 'a task that is not in the backlog');
+});
+
+test('merged work that reached main another way is never refused', () => {
+  const project = makeProject();
+  const run = (...args) => git(project.root, ...args);
+  const commit = (name) => { fs.writeFileSync(path.join(project.root, name), name); run('add', name); run('commit', '-q', '-m', name); };
+  const branch = (name, file) => { run('checkout', '-q', '-b', name); commit(file); run('checkout', '-q', 'main'); };
+  for (const n of [20, 21, 22, 23]) writeTask(project, `TASK-${n}`, 'In Progress');
+  branch('task-20', 'squashed');
+  run('merge', '-q', '--squash', 'task-20'); run('commit', '-q', '-m', 'TASK-20: title (#12)');
+  branch('task-21', 'picked'); commit('newer'); run('cherry-pick', 'task-21');
+  branch('credit/task-22-abc', 'attempt'); commit('by-hand');
+  branch('task-23', 'pushed'); run('update-ref', 'refs/remotes/origin/task-23', 'refs/heads/task-23');
+  for (const n of [20, 21, 22, 23]) assert.equal(stopAt(project, `TASK-${n} merged.`), '', `TASK-${n}`);
+});
+
+test('lines under a header of a plan, a goal or a condition are no claims', () => {
+  const lines = [
+    'TASK-574 passed, gate failed.', 'To close this, TASK-571 merged.', 'Left to do, TASK-571 merged.', 'الباقي — TASK-571 merged.', 'المطلوب: الدمج. TASK-571 اتدمجت.',
+    'Once the gate passes:\n- TASK-571 merged', 'بعد البوابة:\n- TASK-571 اتدمجت', 'Plan for tonight:\n1. TASK-571 merged\n2. TASK-570 done',
+    'الهدف:\n✅ TASK-571 اتدمجت', 'Not yet:\n- TASK-571 merged', 'اللي لسه ما خلصش:\n- TASK-570 خلصت', '**Goal:**\n\n- TASK-571 merged',
+    '## Plan\n- TASK-571 merged', 'لما تخلص البوابة:\n- TASK-571 اتدمجت', 'Plan:\n- first:\n- TASK-571 merged',
+  ];
+  for (const line of lines) assert.deepEqual(claimsIn(line), [], line);
+  for (const line of ['Plan:\n- TASK-1 later\n\n- TASK-5 merged.', 'الهدف:\n- TASK-1\nالحالة:\n- TASK-5 اتدمجت']) assert.deepEqual(claimsIn(line).map((claim) => claim.id), ['TASK-5'], line);
+});
+
+test('a bare «شغالة» is never read as running', () => {
+  for (const line of ['TASK-5 شغالة.', 'TASK-5 شغال', 'TASK-5 شغالة دلوقتي.', 'شغالة TASK-5.']) assert.deepEqual(claimsIn(line), [], line);
+  assert.deepEqual(claimsIn('TASK-5 لسه شغالة.').map((claim) => claim.state), ['running']);
 });

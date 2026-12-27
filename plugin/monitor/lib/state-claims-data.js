@@ -11,6 +11,14 @@ const UNSURE_EN = /\b(?:not|never|no|none|nothing|if|when|whether|once|after|unt
 const UNSURE_AR = /(?<![\p{L}])[وف]?(?:مش|مو|ما|مافيش|مفيش|لم|لن|لا|ليس|ليست|لو|إذا|اذا|إن|لما|عندما|بعد|بعدما|قبل|قبلها|حتى|لحد|أول|اول|امبارح|إمبارح|أمس|كان|كانت|كانوا|سابقا|سابقاً|مفروض|المفروض|لازم|ممكن|يمكن|قد|هل|مستني|مستنية|منتظر|منتظرة|غير|تقريبا|تقريباً|نص|قال|بيقول|تقرير|أظن|اظن|سوف|[هح][تين]\p{L}{2,})(?![\p{L}])/u;
 // "done" and "passed" of a stage of the work (a review, a build, a test) are not about the task.
 const STAGE = /\b(?:review\w*|build\w*|fix\w*|agent|research|plan\w*|tests?|step|part|stage|round|draft)\b|مراجع|المراجع|بناء|البناء|بنا|وكيل|الوكيل|بحث|البحث|اختبار|الاختبار|خطوة|جزء|مرحلة|جولة/iu;
+// A header line (it ends in ":", or is a markdown heading) with one of these, or with a doubt above, says that the lines under it
+// are a plan, a goal or a condition: none of them is read, up to a blank line or the next header.
+const HEADER_DOUBT = /\b(?:plan\w*|goal\w*|then|next|target\w*|todo|to do|yet|left|remaining|criteria|steps?|order|to close|to finish)\b|الهدف|هدف|الخطة|خطة|الخطوات|لسه|الباقي|باقي|المطلوب|عايزين|الجاي|الجاية|بعدين|المتوقع|ترتيب|(?<![\p{L}])[وف]?ه(?![\p{L}])/iu;
+// "شغالة" on its own says as often "it works" as "it is being worked on": only "لسه شغالة" is read as running.
+const WORKS = /^شغال/;
+const STILL = /(?<![\p{L}])لسه(?![\p{L}])/u;
+// "passed" in a line that also speaks of a failure says which part passed, not that the gate did.
+const FAILURE = /\bfail\w*|فشل|فاشل|وقع/iu;
 const SENTENCES = /(?<=[.!])\s+|(?<=[؛])/u;
 const MARK = String.raw`(?:(?:[-+•]|\p{Nd}+[.)])\s+)?[\s✅✔☑🟢❌️]*(?:(?:and|now|و|تم|دلوقتي)\s+)?`;
 const GATE_OF = String.raw`(?:(?:the\s+)?gate\s+(?:of|for)\s+|(?:ال)?بوابة\s+)`;
@@ -19,4 +27,4 @@ const TAIL = /^\s*(?:(?:(?:into|to|on)\s+main|(?:في|على|ف)\s+main|now|succ
 const ENDS = /^\s*(?:(?:(?:into|to|on)\s+main|(?:في|على|ف)\s+main|now|successfully|دلوقتي|بنجاح)(?![\p{L}\p{N}_]))?\s*[✅✔️]*\s*[.!]?\s*$/u;
 const CLAUSE_END = /[.!;؛،,]\s|[;؛،]|\s[—–-]\s/gu;
 
-module.exports = { WORDS, WORD, UNSURE_EN, UNSURE_AR, STAGE, MARK, GATE_OF, AFTER, TAIL, ENDS, CLAUSE_END, SENTENCES };
+module.exports = { WORDS, WORD, UNSURE_EN, UNSURE_AR, STAGE, MARK, GATE_OF, AFTER, TAIL, ENDS, CLAUSE_END, SENTENCES, HEADER_DOUBT, WORKS, STILL, FAILURE };

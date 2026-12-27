@@ -14,7 +14,7 @@ const { tasksOf } = require('./agent-tasks');
 const { isJob } = require('./job-host');
 const { readChecks } = require('./gate-result');
 const { readCredit } = require('./credit-spend');
-const { WORDS, WORD, UNSURE_EN, UNSURE_AR, STAGE, MARK, GATE_OF, AFTER, TAIL, ENDS, CLAUSE_END, SENTENCES } = require('./state-claims-data');
+const { WORDS, WORD, UNSURE_EN, UNSURE_AR, STAGE, MARK, GATE_OF, AFTER, TAIL, ENDS, CLAUSE_END, SENTENCES, HEADER_DOUBT, WORKS, STILL, FAILURE } = require('./state-claims-data');
 
 const rowsOf = (config) => Object.values(readStateJsonOr(path.join(config.stateDir, 'agents.json'), {}) || {}).filter((row) => row && typeof row === 'object');
 const checksOf = (config) => readChecks(readStateJsonOr(path.join(config.stateDir, 'checks.json'), {}));
@@ -94,25 +94,48 @@ const claimOfMatch = (line, match) => {
     word = first[1]; rest = after;
   }
   const state = stateOf(word);
+  if (WORKS.test(word) && !(said && STILL.test(said[0]))) return null;
   // "done" must end the line: "done, the review runs" is a hand-over, not a finished task
   if (!state || !(state === 'done' ? ENDS : TAIL).test(rest)) return null;
   return { id: match[0].toUpperCase(), state, gate, word };
 };
 
 // [{ id, state: 'merged' | 'done' | 'passed' | 'running', gate, word }], one for each id and state.
+const LIST_ITEM = /^(?:[-*+•]|\p{Nd}+[.)]|[✅✔☑🟢❌])\s*/u;
+const isDoubt = (text) => HEADER_DOUBT.test(text) || UNSURE_EN.test(text) || UNSURE_AR.test(text);
+
+// The lines that may hold a claim: not those under a header that makes them a plan, a goal or a condition.
+const readableLines = (text) => {
+  let silent = false; let items = 0;
+  return text.split('\n').map((raw) => raw.trim().slice(0, MAX_LINE)).filter((line) => {
+    if (!line) { if (items) silent = false; return false; } // a blank line between the header and its first item ends nothing
+    const plain = line.replace(/\*+|__|~~/g, '').replace(HARAKAT, '').trim();
+    const isHeading = plain.startsWith('#');
+    if (isHeading || /[:：]$/.test(plain)) {
+      // an item that ends in ":" is still under the header above it
+      if (isHeading || !LIST_ITEM.test(plain)) { silent = isDoubt(plain); items = 0; } else if (isDoubt(plain)) silent = true;
+      return false;
+    }
+    if (silent) items += 1;
+    return !silent;
+  });
+};
+
 const claimsIn = (message) => {
   const text = String(message || '').replace(/(```|~~~)[\s\S]*?(?:\1|$)/g, '\n');
   const found = new Map();
-  for (const raw of text.split('\n')) {
-    let line = raw.trim().slice(0, MAX_LINE);
-    if (!line || /^(?:>|\||#)/.test(line) || /[?\u061F]/.test(line)) continue;
+  for (const raw of readableLines(text)) {
+    let line = raw;
+    if (/^(?:>|\|)/.test(line) || /[?\u061F]/.test(line)) continue;
     line = line.replace(QUOTED, ' § ').replace(/\*+|__|~~/g, '').replace(HARAKAT, '');
     const staged = STAGE.test(line);
+    const failing = FAILURE.test(line);
     for (const sentence of line.split(SENTENCES)) {
       if (UNSURE_EN.test(sentence) || UNSURE_AR.test(sentence)) continue;
       for (const match of sentence.matchAll(ID)) {
-        const claim = claimOfMatch(sentence, match);
-        if (claim && !(staged && (claim.state === 'done' || claim.state === 'passed'))) found.set(`${claim.id} ${claim.state}`, claim);
+        // a plan or a goal said ahead of the id on its own line ("Left to do, …")
+        const claim = HEADER_DOUBT.test(line.slice(0, line.indexOf(sentence) + match.index)) ? null : claimOfMatch(sentence, match);
+        if (claim && !(staged && (claim.state === 'done' || claim.state === 'passed')) && !(failing && claim.state === 'passed')) found.set(`${claim.id} ${claim.state}`, claim);
         if (found.size >= MAX_CLAIMS) return [...found.values()];
       }
     }
@@ -125,17 +148,26 @@ const GIT_MS = 2000;
 const git = (repo, args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', timeout: GIT_MS, stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 8 * 1024 * 1024 });
 const numberIn = (id) => id.replace(/^TASK-/i, '').replace(/\./g, '\\.');
 
-// { merged, unmerged }: a merge of the task stands on the main branch; a branch of the task holds commits the main branch does not.
-// Throws when git cannot say, and then nothing is judged.
+// { merged, unmerged }. merged: a merge of the task stands on the main branch. unmerged, for the word "merged" alone, only when
+// nothing speaks for the work being there: the task has branches of its own name (a credit run's are attempts, not counted), each
+// holds a change the main branch lacks (git cherry: a cherry-picked or squashed commit is not lacking), no subject on a main branch
+// names the task (a squash, a hand-written merge), and no branch of the task was pushed (it may have been merged where git here does
+// not see it). Throws when git cannot say, and then nothing is judged.
 const mergeFacts = (config, id) => {
-  const main = `refs/heads/${config.mainBranch || 'main'}`;
+  const name = config.mainBranch || 'main';
+  const main = `refs/heads/${name}`;
   const number = numberIn(id);
   const isMerge = new RegExp(`^Merge (?:(?:remote-tracking )?branch ')?(?:task[-/])?(?:TASK-)?${number}(?![\\d.])(?!.* into (?!(?:main|master)\\b))`, 'i');
-  const merged = git(config.repo, ['log', main, '--format=%s', '-i', '--grep=^Merge ', '--max-count=3000']).split('\n').some((subject) => isMerge.test(subject));
-  if (merged) return { merged: true, unmerged: false };
-  const isOwn = new RegExp(`(?:^|/)task[-_/]?(?:TASK-)?${number}(?![\\d.])`, 'i');
-  const branches = git(config.repo, ['for-each-ref', 'refs/heads', '--format=%(refname)']).split('\n').filter((ref) => isOwn.test(ref.slice('refs/heads/'.length)));
-  return { merged: false, unmerged: branches.some((ref) => Number(git(config.repo, ['rev-list', '--count', `${main}..${ref}`])) > 0) };
+  const names = new RegExp(`(?<![a-z0-9])task[-_/ ]?${number}(?![\\d]|\\.\\d)`, 'i');
+  const refs = git(config.repo, ['for-each-ref', 'refs/heads', 'refs/remotes', '--format=%(refname)']).split('\n').filter(Boolean);
+  const mains = [main, ...refs.filter((ref) => ref.startsWith('refs/remotes/') && ref.endsWith(`/${name}`))];
+  const subjects = mains.flatMap((ref) => git(config.repo, ['log', ref, '--format=%s', '-i', '--grep=task', '--max-count=5000']).split('\n'));
+  if (subjects.some((subject) => isMerge.test(subject))) return { merged: true, unmerged: false };
+  const isOwn = new RegExp(`^refs/(?:heads|remotes/[^/]+)/task[-_/](?:TASK-)?${number}(?![\\d.])`, 'i');
+  const own = refs.filter((ref) => isOwn.test(ref));
+  const lacks = (ref) => git(config.repo, ['cherry', main, ref]).split('\n').some((line) => line.startsWith('+'));
+  const unmerged = own.length > 0 && !subjects.some((subject) => names.test(subject)) && own.every((ref) => ref.startsWith('refs/heads/') && lacks(ref));
+  return { merged: false, unmerged };
 };
 
 // What the record holds about one task. background: the running tasks Claude Code names at the end of the turn.

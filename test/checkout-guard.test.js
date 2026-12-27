@@ -137,21 +137,22 @@ test('hooks.json starts the checkout guard only for a Bash command that names on
 
 test('a project folder named after the moves and kill: ordinary commands are not refused, warned about or recorded', (t) => {
   const made = makeProject({ withGit: true });
-  const root = path.join(path.dirname(made.root), 'task-9-merge-rebase-pull-checkout-switch-reset-kill');
+  const root = path.join(path.dirname(made.root), 'task-9-merge-rebase-pull-push-checkout-switch-reset-kill');
   fs.renameSync(made.root, root);
   const project = { root, stateDir: path.join(root, '.monitor', 'state') };
   t.after(holdCheckout(project, root));
   const hooks = JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'hooks', 'hooks.json'), 'utf8')).hooks;
   const guards = hooks.PreToolUse.filter((hook) => hook.matcher === 'Bash').map((hook) => hook.hooks[0].command);
-  // the fourth refuses a direct `backlog task create` where a cap is set, the fifth warns of a script in a shared temp folder; both must stay silent here too
-  assert.equal(guards.length, 5, 'the kill guard, the checkout guard, the branch guard, the task guard and the temp-folder warning');
+  // the fourth refuses a direct `backlog task create` where a cap is set, the fifth warns of a script in a shared temp folder, the sixth
+  // is the push guard (the folder's name holds "push", so its node hook runs); all must stay silent here too
+  assert.equal(guards.length, 6, 'the kill guard, the checkout guard, the branch guard, the task guard, the temp-folder warning and the push guard');
   const viaShell = (guard, command) => spawnSync('sh', ['-c', guard], { cwd: root, encoding: 'utf8', timeout: 30000, input: JSON.stringify({ session_id: 's1', cwd: root, hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command } }), env: projectEnv(project, { CLAUDE_PLUGIN_ROOT: PLUGIN_DIR, CLAUDE_PROJECT_DIR: root }) });
 
   for (const guard of guards) for (const command of ['npm test', 'git status', `ls "${root}"`, `cd "${root}" && git log --oneline`, `git -C "${root}" diff`]) {
     const { status, stdout, stderr } = viaShell(guard, command);
     assert.deepEqual([status, stdout, stderr], [0, '', ''], command);
   }
-  for (const log of ['checkout-guard.log', 'kill-guard.log', 'hooks.log']) assert.equal(fs.existsSync(path.join(project.stateDir, 'logs', log)), false, log);
+  for (const log of ['checkout-guard.log', 'kill-guard.log', 'push-guard.log', 'hooks.log']) assert.equal(fs.existsSync(path.join(project.stateDir, 'logs', log)), false, log);
 
   // the guard is awake in this folder: a real move is still refused
   const refused = guards.map((guard) => viaShell(guard, 'git checkout main').stdout).filter(Boolean);

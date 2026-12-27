@@ -40,7 +40,7 @@ test('only the two hooks that record have "onFailure"; the guards do not', () =>
     ['PreToolUse Agent|Task record-agent.js', 'continue'],
   ], 'a guard never gets "onFailure": take it off that hook in plugin/hooks/*.json. Only a hook that records has it: then edit the onFailure list in test/unsupported-system.test.js');
   const bashGuards = allHooks.filter(({ event, matcher }) => event === 'PreToolUse' && matcher === 'Bash').map(nameOf);
-  const listed = ['PreToolUse Bash on-bash.sh kill', 'PreToolUse Bash on-bash.sh checkout', 'PreToolUse Bash on-bash.sh branch', 'PreToolUse Bash on-bash.sh task', 'PreToolUse Bash on-bash.sh temp'];
+  const listed = ['PreToolUse Bash on-bash.sh kill', 'PreToolUse Bash on-bash.sh checkout', 'PreToolUse Bash on-bash.sh branch', 'PreToolUse Bash on-bash.sh task', 'PreToolUse Bash on-bash.sh temp', 'PreToolUse Bash on-bash.sh push'];
   const edits = [...bashGuards.filter((name) => !listed.includes(name)).map((name) => `add '${name}' to`), ...listed.filter((name) => !bashGuards.includes(name)).map((name) => `remove '${name}' from`)]
     .map((edit) => `${edit} the list of PreToolUse Bash hooks in test/unsupported-system.test.js`);
   assert.deepEqual(bashGuards, listed, edits.join('\n') || 'test/unsupported-system.test.js: list the PreToolUse Bash hooks in the order of plugin/hooks/hooks.json');
