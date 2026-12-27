@@ -13,12 +13,14 @@
 //        "pictures": ["backlog/docs/…/x.png"] the card gets a button per file that copies the command that opens it (lib/card-pictures.js)
 //   card.js details      '{"id":"decision-12","summary":"…","options":[…],"recommend":"…"}'
 //        (re)writes the explanation of an existing decision / task / draft; "removes" and "pictures" replace their list, [] takes it off; a DRAFT-n also needs "title" (draft ids are reused)
+//        Another "task" or other options on an open decision are refused as a new card would be, unless it or this call says "startsNothing": true
 //   card.js suggestion-start '{"id":"DRAFT-3","title":"…"}'
 //        work starts on a suggestion: the draft becomes a task (backlog draft promote), so it leaves the suggestions list;
 //        prints the new task id. "title" is optional: when given it must be the draft's title (draft ids are reused)
 //   card.js action-open  '{"id":"renew-cert","title":"…","detail":"…","command":"…","risk":"…","question":false,"delegatable":true,"task":"TASK-12"}'
 //        a step the owner must do by hand (or a question that needs a typed answer). A card the owner already answered is opened
 //        again: it shows as new, and the old click no longer settles it
+//        a "task" that depends or waits on one an agent is working on opens the card, with a note that no build or fix starts on it
 //   card.js action-done  '{"id":"renew-cert"}'
 //   card.js request-close '{"id":"<request id>","status":"picked|done|rejected","message":"…"}'
 //        every click gets a closing line: picked when work starts, then done or rejected.
@@ -32,7 +34,7 @@ const { execFileSync } = require('child_process');
 const { updateJson } = require('./lib/safe-write');
 const { closeRequest, NOTE_TYPE, RequestError, CLOSING_STATUSES, withLeftOverNote, withAnswerNote } = require('./lib/requests');
 const { latestRequests } = require('./lib/open-requests');
-const { isClosedStatus, decisionFacts, isOfEarlierDecision, isApplied, rememberApplied, answeredStatus, answerArgs, isRefusedStatus, plainAnswerArgs, isChoiceStatus, appliedClicks } = require('./lib/decisions');
+const { isClosedStatus, decisionFacts, decisionTitle, isOfEarlierDecision, isApplied, rememberApplied, answeredStatus, answerArgs, isRefusedStatus, plainAnswerArgs, isChoiceStatus, appliedClicks } = require('./lib/decisions');
 const { clickThatClosed } = require('./lib/note-answers');
 const { cliCommand } = require('./lib/cli-command');
 const { inQuotes, named } = require('./lib/plain-name');
@@ -72,6 +74,12 @@ const ownerAskedOf = ({ ownerAsked }) => {
   if ([...words].length < OWNER_ASKED.min || [...words].length > OWNER_ASKED.max) throw new CardUsageError(`"ownerAsked" must be the owner's words, ${OWNER_ASKED.min} to ${OWNER_ASKED.max} characters`);
   return words;
 };
+// true or false as given, undefined when left out
+const startsNothingOf = ({ startsNothing }) => {
+  if (startsNothing === undefined || startsNothing === null) return undefined;
+  if (typeof startsNothing !== 'boolean') throw new CardUsageError('"startsNothing" must be true or false');
+  return startsNothing;
+};
 const REMOVES = { items: 20, length: 100 };
 const removesOf = ({ removes }) => {
   if (removes === undefined || removes === null) return [];
@@ -98,6 +106,7 @@ const explanationOf = (input, keptPictures) => {
   return withRemoves({
     ...(task ? { task: task.toUpperCase() } : {}),
     ...(ownerAsked ? { ownerAsked } : {}),
+    ...(startsNothingOf(input) === true ? { startsNothing: true } : {}),
     summary: requireText(input, 'summary'),
     options: options.map((o) => ({ label: o.label, effect: String(o.effect || '') })),
     ...(input.combinable === true ? { combinable: true } : {}),
@@ -113,17 +122,20 @@ const writeDetails = (id, input, { keepTask = false } = {}) => {
   const isDecision = DECISION_ID.test(id);
   if (/^(TASK|DRAFT)-/i.test(id) && input.pictures !== undefined && input.pictures !== null) throw new CardUsageError('"pictures" are shown on decision and step cards only, not on a task or a draft');
   if (input.task && !isDecision) throw new CardUsageError('"task" says what a decision is about; it goes on a decision only');
+  if (startsNothingOf(input) !== undefined && !isDecision) throw new CardUsageError('"startsNothing" says that no option of a decision starts work; it goes on a decision only');
   updateJson(stateFile('details.json'), (details) => {
-    // a decision's explanation written again keeps what it is about, what it removes and the words that asked for it; a new decision
-    // starts clean, even on a reused id
-    const { task, removes, ownerAsked } = (isDecision && keepTask && details[id]) || {};
+    // a decision's explanation written again keeps what it is about, what it removes, the words that asked for it and that it starts
+    // nothing; a new decision starts clean, even on a reused id
+    const { task, removes, ownerAsked, startsNothing } = (isDecision && keepTask && details[id]) || {};
     // "pictures" left out keeps the list of any card; [] takes it off
     const keptPictures = keepTask && (input.pictures === undefined || input.pictures === null) ? details[id]?.pictures : undefined;
     // "removes" left out keeps the list; another list replaces it, and [] takes it off
     const isNewList = Array.isArray(input.removes);
     const said = isNewList ? withoutRemoves(input, removes, config.language) : { ...(removes ? { removes } : {}), ...input };
     if (isNewList && !input.removes.length) delete said.removes;
-    details[id] = { ...(task ? { task } : {}), ...explanationOf({ ...(ownerAsked ? { ownerAsked } : {}), ...said }, keptPictures) };
+    // "startsNothing" left out keeps what the card said; false takes it off
+    const nothing = startsNothingOf(input) ?? startsNothing === true;
+    details[id] = { ...(task ? { task } : {}), ...explanationOf({ ...(ownerAsked ? { ownerAsked } : {}), ...said, startsNothing: nothing }, keptPictures) };
   });
 };
 
@@ -152,13 +164,38 @@ const refuseRejected = (input, title) => {
 };
 
 // A card must not offer to start a task that is behind a running one. Which tasks a card asks about: its "task", else those its
-// title names (the rule of askedTasksOf, lib/waiting-on.js).
+// title names (the rule of askedTasksOf, lib/waiting-on.js). Only a row with a sign of an agent at work holds (lib/start-overlap.js), so
+// a row left "working" after its agent died refuses nothing; a run on the owner's Console credit holds like an agent.
+const behindText = (found) => `${found.task} waits on ${found.running}, which ${found.credit ? "a run on the owner's Console credit" : 'an agent'} is working on`;
+const behindOf = (tasks) => startOverlap(config, taskRefs(tasks), { session: sessionIdIn() });
 const refuseOverlap = (input, title) => {
-  if (input.startsNothing !== undefined && input.startsNothing !== null && typeof input.startsNothing !== 'boolean') throw new CardUsageError('"startsNothing" must be true or false');
-  if (input.startsNothing === true) return;
+  if (startsNothingOf(input) === true) return;
   const task = String(input.task ?? '').trim();
-  const found = startOverlap(config, taskRefs(task || title));
-  if (found) throw new CardInputError(`${found.task} waits on ${found.running}, which an agent is working on. Do not offer to start it: record the wait and tell the owner. If no option of this card starts work on it, send startsNothing: true.`);
+  const found = behindOf(task || title);
+  if (found) throw new CardInputError(`${behindText(found)}. Do not offer to start it: record the wait and tell the owner. If no option of this card starts work on it, send startsNothing: true.`);
+};
+// The explanation of an open decision written again with another "task" or other options asks the same question as a new card: the same
+// check, unless the call or the card said startsNothing. Words alone (summary, recommend) are not checked, nor a decision that is closed.
+const refuseChangedOverlap = (id, input) => {
+  if (!DECISION_ID.test(id)) return;
+  const isTaskGiven = input.task !== undefined && input.task !== null;
+  if (!isTaskGiven && input.options === undefined) return;
+  const kept = readDetails()[id] || {};
+  if ((startsNothingOf(input) ?? kept.startsNothing === true) === true) return;
+  const decision = decisionFacts(config.backlogDir, id);
+  if (!decision || isClosedStatus(decision.status)) return;
+  const task = String((isTaskGiven ? input.task : kept.task) ?? '').trim();
+  const found = behindOf(task || decisionTitle(config.backlogDir, id));
+  if (found) throw new CardInputError(`${behindText(found)}. ${id} must not offer to start it: nothing was changed. Record the wait and tell the owner. If no option of this card starts work on it, send startsNothing: true.`);
+};
+
+// A step card's "task" is the task the step blocks, and a task that waits may rightly have one: the card opens, and the coordinator is told
+// that neither the step nor a click on it starts work there. Never a refusal: a step starts no agent, and the launch hook holds the build.
+const stepBehindLine = (task) => {
+  const id = String(task || '').trim();
+  if (!/^TASK-\d{1,6}(?:\.\d+)*$/i.test(id)) return '';
+  const found = behindOf(id);
+  return found ? `. NOTE: ${behindText(found)}: do not start a build or fix on ${found.task} for this step, nor when the owner hands it to you, until ${found.running} has no agent at work` : '';
 };
 
 // The backlog CLI is the only writer of backlog files.
@@ -283,7 +320,7 @@ const openedLine = (plain, kind, id, createdAt) => {
 // The fields each verb reads. Any other name is refused: a misspelled "options" used to make a card with no choices, without a word.
 const FIELDS = {
   decision: ['title', 'summary', 'options', 'combinable', 'recommend', 'recommendation', 'task', 'startsNothing', 'ownerAsked', 'removes', 'pictures'],
-  details: ['id', 'title', 'summary', 'options', 'combinable', 'recommend', 'recommendation', 'task', 'removes', 'pictures'],
+  details: ['id', 'title', 'summary', 'options', 'combinable', 'recommend', 'recommendation', 'task', 'startsNothing', 'removes', 'pictures'],
   'suggestion-start': ['id', 'title'],
   'action-open': ['id', 'title', 'detail', 'command', 'phrase', 'risk', 'question', 'delegatable', 'task', 'pictures'],
   'action-done': ['id'],
@@ -322,7 +359,9 @@ const VERBS = {
     return openedLine(`decision ${id} created with its explanation`, 'decision', id);
   },
   details: (input) => {
-    writeDetails(requireText(input, 'id'), input, { keepTask: true });
+    const id = requireText(input, 'id');
+    refuseChangedOverlap(id, input);
+    writeDetails(id, input, { keepTask: true });
     return `details saved for ${input.id}`;
   },
   'suggestion-start': startSuggestion,
@@ -349,7 +388,7 @@ const VERBS = {
     });
     writeStepPictures(id, pictures, { isAnew });
     if (!wasOpen) dropDeferral(id);
-    return openedLine(`user action ${id} is open`, 'user_action', id, createdAt);
+    return `${openedLine(`user action ${id} is open`, 'user_action', id, createdAt)}${stepBehindLine(input.task)}`;
   },
   'action-done': (input) => {
     const id = requireText(input, 'id');

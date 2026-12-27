@@ -69,6 +69,12 @@ const decisionFacts = (backlogDir, id) => {
   const front = parseFrontmatter(text);
   return { status: fieldOf(front, 'status'), date: fieldOf(front, 'date') };
 };
+// The title of a decision, '' when there is no file or no title.
+const decisionTitle = (backlogDir, id) => {
+  const name = decisionFile(backlogDir, id);
+  const text = name ? readFolderFile(path.join(backlogDir, 'decisions'), name) : null;
+  return text === null ? '' : String(fieldOf(parseFrontmatter(text), 'title') || '');
+};
 const decisionStatus = (backlogDir, id) => { const facts = decisionFacts(backlogDir, id); return facts && facts.status; };
 
 // A decision's id is used again once its file is deleted, and a click made before the new decision existed answers the old one. A click
@@ -156,4 +162,4 @@ const rememberReopened = (stateDir, request) => {
   updateJson(path.join(stateDir, APPLIED_FILE), (saved) => { saved[reopenedKey(request.target)] = request.id; }, {}, { onCorrupt: 'reset' });
 };
 
-module.exports = { markedDecision, CLOSED_DECISION, isClosedStatus, isChoiceStatus, decisionFiles, decisionFile, decisionFacts, decisionStatus, isOfEarlierDecision, appliedClicks, isApplied, rememberApplied, reopenedClick, rememberReopened, answeredStatus, answerArgs, isRefusedStatus, plainAnswerArgs };
+module.exports = { decisionTitle, markedDecision, CLOSED_DECISION, isClosedStatus, isChoiceStatus, decisionFiles, decisionFile, decisionFacts, decisionStatus, isOfEarlierDecision, appliedClicks, isApplied, rememberApplied, reopenedClick, rememberReopened, answeredStatus, answerArgs, isRefusedStatus, plainAnswerArgs };
