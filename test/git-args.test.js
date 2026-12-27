@@ -78,6 +78,12 @@ const LOOKED_AT = {
     "'branch', '-d', '--', tree.branch",
   ],
   // refs/heads/ before a checked branch name or the word HEAD, commits from rev-parse, a full path made here, and a message after its -m
+  'monitor/lib/remote-gate.js': [
+    "'bundle', 'create', '-q', bundle, 'HEAD'",
+    "'rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`",
+    "'worktree', 'add', '-q', '--detach', '--', dir, commit",
+    "'worktree', 'remove', '--force', '--', dir",
+  ],
   'monitor/lib/merge-guarded.js': [
     "'rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`",
     "'worktree', 'remove', '--force', '--force', '--', dir",
