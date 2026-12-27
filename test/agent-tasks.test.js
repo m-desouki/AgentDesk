@@ -153,11 +153,12 @@ const row = (id, role, task, extra = {}) => {
   const at = new Date(Date.now() - 2 * MIN).toISOString();
   return { id, agentId: id, role, status: 'working', task, note: id, model: 'sonnet', startedAt: new Date(Date.now() - 20 * MIN).toISOString(), updatedAt: at, lastActivity: at, ...extra };
 };
-const boardOf = async (t, statuses, rows) => {
+const boardOf = async (t, statuses, rows, prepare = () => {}) => {
   const port = await freePort();
   const project = makeProject({ withGit: true, config: { port }, files: Object.fromEntries(Object.entries(statuses).map(([n, status]) => [`backlog/tasks/task-${n} - Work-${n}.md`, taskFile(n, status)])) });
   fs.mkdirSync(project.stateDir, { recursive: true });
   fs.writeFileSync(path.join(project.stateDir, 'agents.json'), JSON.stringify(Object.fromEntries(rows.map((r) => [r.id, r]))));
+  prepare(project);
   const server = startScript(project, 'server.js', []);
   t.after(async () => { server.child.kill('SIGTERM'); await server.exited; });
   const get = async (route) => (await fetch(`http://127.0.0.1:${port}${route}`)).json();
@@ -228,4 +229,14 @@ test('a task file in a linked worktree with a made-up id: the board still answer
     return list.some((w) => w.name === 'layout') && list.some((w) => (w.worktrees || []).includes('search')) && list;
   }, { what: 'both worktrees on the board', timeoutMs: 20000 });
   assert.deepEqual(workers.map((w) => [w.name, w.worktrees || []]).sort(), [[name, ['search']], ['layout', []]]);
+});
+
+test('a run whose row moved to the day archive still means the task was begun', async (t) => {
+  const old = new Date(Date.now() - 10 * 24 * 60 * MIN).toISOString();
+  const archived = { 'exec-old': { id: 'exec-old', role: 'executor', status: 'done', task: 'TASK-1', startedAt: old, updatedAt: old } };
+  const board = await boardOf(t, { 1: 'To Do', 2: 'To Do' }, [], (project) => {
+    fs.mkdirSync(path.join(project.stateDir, 'archive'), { recursive: true });
+    fs.writeFileSync(path.join(project.stateDir, 'archive', 'agents-before-20260101.json'), JSON.stringify(archived));
+  });
+  assert.deepEqual(board.state.remaining.rows.map((r) => [r.id, r.group, r.begun === true]), [['TASK-2', 'notStarted', false], ['TASK-1', 'stalled', true]]);
 });
