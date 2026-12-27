@@ -70,3 +70,45 @@ for (const language of ['ar', 'en']) {
     assert.deepEqual((await run(tagOf({ task: 'TASK-48', result: 'running' }))).slice(1), [false, true]);
   });
 }
+
+// TASK-580: a gate on the gate server has no process here; the gates answer says so, and the where chip does not call it local work.
+test('the gates answer names the gate that runs on the gate server, not one whose remote run is on this computer now', async (t) => {
+  const port = await freePort();
+  const project = makeProject({ withGit: true, config: { port, net: false } });
+  const remote = { result: 'running', lane: 'remote', startedAt: new Date().toISOString(), owner: process.pid };
+  fs.mkdirSync(project.stateDir, { recursive: true });
+  fs.writeFileSync(path.join(project.stateDir, 'checks.json'), JSON.stringify({ 'TASK-51': { task: 'TASK-51', ...remote }, 'TASK-52': { task: 'TASK-52', ...remote, here: true } }));
+  const server = startScript(project, 'server.js', []);
+  t.after(() => server.child.kill('SIGKILL'));
+  const running = await waitFor(async () => { try { return (await (await fetch(`http://127.0.0.1:${port}/api/gates`, { signal: AbortSignal.timeout(3000) })).json()).running; } catch { return null; } }, { what: 'the gates', timeoutMs: 30000 });
+  assert.deepEqual(running.map((g) => [g.id, g.lane, g.server]).sort(), [['TASK-51', 'full', true], ['TASK-52', 'full', undefined]]);
+});
+
+// The where chip from a gate list and an idle machine: what it lights and what it says.
+const CHIP = (running) => `(() => {
+  gates = ${JSON.stringify({ lanes: {}, running, recent: [] })};
+  lastState.machine = { ...lastState.machine, platform: 'darwin', level: 'ok', gateIds: [], gateWaitIds: [], heavyLocalWork: {} };
+  lastState.workers = [];
+  updateWherePill();
+  const pill = document.getElementById('sp-where');
+  return [pill.dataset.where, pill.dataset.tip];
+})()`;
+
+for (const language of ['ar', 'en']) {
+  test(`the where chip: a server gate is said to be on the server, a waiting one is not in use (${language})`, { skip: SKIP, timeout: 120000 }, async (t) => {
+    const { run, load } = await openPage(t, { language });
+    await load();
+    const tx = (name, vars) => i18n.translate(language, name, vars);
+    const on = (text) => tx('where.on', { text });
+    const job = (id) => tx('where.gate', { id });
+    const machine = tx('where.machineOs', { os: 'macOS' });
+    const tip = (...parts) => tx('where.tip', { text: [...parts, tx('where.modelOff')].join(' · ') });
+    const onServer = { ...active, id: 'TASK-51', server: true };
+    const off = tx('where.localOff', { machine });
+    const server = on(tx('where.server', { jobs: job('TASK-51') }));
+    assert.deepEqual(await run(CHIP([onServer])), ['idle', tip(off, server)]);
+    assert.deepEqual(await run(CHIP([onServer, active])), ['local', tip(on(tx('where.local', { machine, jobs: job('TASK-48') })), server)]);
+    assert.deepEqual(await run(CHIP([queued])), ['idle', tip(off, tx('gate.tipWait', { ids: 'TASK-49' }))]);
+    assert.deepEqual(await run(CHIP([queued, onServer])), ['idle', tip(off, tx('gate.tipWait', { ids: 'TASK-49' }), server)]);
+  });
+}

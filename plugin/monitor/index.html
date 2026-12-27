@@ -3175,12 +3175,20 @@ const describeMachine = (platform) => WHERE_OS_NAMES[platform] ? tx('where.machi
 const describeLocalWork = (s) => {
   const m = s.machine || {};
   const runningGates = gates?.running || [];
-  const gateIds = runningGates.length ? runningGates.map((g) => g.id) : (m.gateIds || []);
+  // a gate on the gate server (g.server) is not work of this machine
+  const serverIds = runningGates.filter((g) => g.server).map((g) => g.id);
+  const gateIds = runningGates.length ? runningGates.filter((g) => !g.server).map((g) => g.id) : (m.gateIds || []);
   const waitingIds = runningGates.length ? splitGates(runningGates).queued.map((g) => g.id) : (m.gateWaitIds || []);
   const gateJob = (id) => `${tx('where.gate', { id })}${waitingIds.includes(id) ? ` (${tx('ops').gateWait})` : ''}`;
   const jobs = [...gateIds.map(gateJob), ...Object.keys(m.heavyLocalWork || {}).filter((kind) => HEAVY_LOCAL_KIND_AR[kind]).map((kind) => HEAVY_LOCAL_KIND_AR[kind])];
-  if (jobs.length) return tx('where.local', { machine: describeMachine(m.platform), jobs: jobs.join(' + ') });
-  return m.level === 'high' || m.level === 'danger' ? tx('where.highLoad', { load: m.one }) : ''; // the server's level (lib/load-level.js)
+  // gates that only wait for their turn put nothing in use: they are said after "not in use"
+  const busy = gateIds.some((id) => !waitingIds.includes(id)) || jobs.length > gateIds.length;
+  const highLoad = m.level === 'high' || m.level === 'danger' ? tx('where.highLoad', { load: m.one }) : ''; // the server's level (lib/load-level.js)
+  return {
+    local: busy ? tx('where.local', { machine: describeMachine(m.platform), jobs: jobs.join(' + ') }) : highLoad,
+    waiting: !busy && gateIds.length ? tx('gate.tipWait', { ids: gateIds.join(tx('list.sep')) }) : '',
+    server: serverIds.length ? tx('where.server', { jobs: serverIds.map((id) => tx('where.gate', { id })).join(' + ') }) : '',
+  };
 };
 const describeModelWork = (s) => {
   const thinkingAgents = workingAgents(s.workers).length;
@@ -3190,7 +3198,7 @@ const describeModelWork = (s) => {
 const updateWherePill = () => {
   const s = lastState;
   if (!s) return;
-  const localWork = describeLocalWork(s), modelWork = describeModelWork(s);
+  const { local: localWork, waiting, server } = describeLocalWork(s), modelWork = describeModelWork(s);
   const pill = $('sp-where');
   const osPath = $('w-local-path');
   const osKey = pickWhereOs(s.machine && s.machine.platform);
@@ -3198,8 +3206,10 @@ const updateWherePill = () => {
   pill.dataset.where = localWork && modelWork ? 'both' : localWork ? 'local' : modelWork ? 'model' : 'idle';
   const explanation = [
     localWork ? tx('where.on', { text: localWork }) : s.machine && s.machine.heavyLocalWork === null ? tx('where.localUnknown', { machine: describeMachine(s.machine.platform) }) : tx('where.localOff', { machine: describeMachine(s.machine && s.machine.platform) }),
+    waiting,
+    server ? tx('where.on', { text: server }) : '',
     modelWork ? tx('where.on', { text: modelWork }) : tx('where.modelOff'),
-  ].join(' · ');
+  ].filter(Boolean).join(' · ');
   pill.dataset.tip = tx('where.tip', { text: explanation });
   pill.setAttribute('aria-label', pill.dataset.tip);
 };
