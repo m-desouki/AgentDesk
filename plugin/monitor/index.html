@@ -851,7 +851,7 @@
     .ox-ops .ox-c-id > .bug-pre { position: absolute; inset-inline-end: 100%; margin: 0; }
     .ox-ops .ox-c-id > .bug-pre svg { width: 10px; height: 10px; vertical-align: top; }
     .ox-ops .ox-id, .ox-ops .ox-t > .bug-pre { display: none; }
-    .ox-ops .ox-t.ids > .ox-wo, .ox-ops .ox-t.ids > .cr-mark, .ox-ops .ox-t.ids > .result-undelivered { order: 1; }
+    .ox-ops .ox-t.ids > .ox-wo, .ox-ops .ox-t.ids > .cr-mark, .ox-ops .ox-t.ids > .stall, .ox-ops .ox-t.ids > .result-undelivered { order: 1; }
     .ox-ops .ox-t.ids > .cr-mark { margin: 0 0 0 6px; }
     [dir="rtl"] .ox-ops .ox-t.ids > .cr-mark { margin: 0 6px 0 0; }
     .ox-ops .cr-fin { grid-column: 4 / 6; }
@@ -859,8 +859,8 @@
     .ox-ops .ox-t.ids { flex-wrap: wrap; row-gap: 3px; }
     .ox-ops .ox-t.ids > bdi { flex: 1 1 8em; max-width: max-content; }
     .ox-ops .ox-t.ids > .ox-wo { flex: 0 1 auto; min-width: 0; margin-inline: 0; white-space: normal; }
-    .ox-ops .ox-t.ids > .result-undelivered { flex: 0 1 auto; min-width: 0; margin-inline: 0; white-space: normal; }
-    .ox-ops .ox-t.ids:has(> .ox-wo, > .result-undelivered) { column-gap: 8px; }
+    .ox-ops .ox-t.ids > .stall, .ox-ops .ox-t.ids > .result-undelivered { flex: 0 1 auto; min-width: 0; margin-inline: 0; white-space: normal; }
+    .ox-ops .ox-t.ids:has(> .ox-wo, > .stall, > .result-undelivered) { column-gap: 8px; }
   }
   @media (min-width: 561px) and (max-width: 999px) {
     .ox-ops { grid-template-columns: 24px max-content minmax(48px, 1fr) minmax(104px, 146px) 34px max-content; }
@@ -872,9 +872,10 @@
      The table takes this form up to 560 px: beside its other columns one line leaves the title no room. */
   @media (max-width: 560px) {
     .ox-ops .ox-id { display: inline-block; min-width: calc(var(--idn, 8) * 1ch); font: 12px var(--mono); white-space: nowrap; }
-    .ox-ops .ox-t > .bug-pre, .ox-ops .ox-t > .ox-wo, .ox-ops .ox-t > .cr-mark, .ox-ops .ox-t > .result-undelivered { float: inline-end; margin-block: 1px 0; margin-inline: 6px 0; }
+    .ox-ops .ox-t > .bug-pre, .ox-ops .ox-t > .ox-wo, .ox-ops .ox-t > .cr-mark, .ox-ops .ox-t > .stall, .ox-ops .ox-t > .result-undelivered { float: inline-end; margin-block: 1px 0; margin-inline: 6px 0; }
     /* under a mark already there, never beside it, so the title keeps room; low enough that the two fit the title's two lines */
-    .ox-ops .ox-t > .result-undelivered { clear: inline-end; margin-block: 0; min-height: 18px; line-height: 16px; }
+    .ox-ops .ox-t > .stall, .ox-ops .ox-t > .result-undelivered { margin-block: 0; min-height: 18px; line-height: 16px; }
+    .ox-ops .ox-t > .result-undelivered { clear: inline-end; }
     .ox-ops .ox-t > .cr-mark { margin: 1px 0 0 6px; }
     [dir="rtl"] .ox-ops .ox-t > .cr-mark { margin: 1px 6px 0 0; }
     /* the further tasks as a count, as in the one-line row: their ids would leave the title no room beside the id */
@@ -3975,7 +3976,7 @@ const alsoRow = (r, a) => {
   const said = (a.note || '').replace(new RegExp(`^${r.id}(?![\\w.])[\\s:·—–-]*`, 'i'), '') || verb;
   return `<div class="row ox-tr ox-sub${stallClass(a)}" data-item="${esc(r.id)}" tabindex="0" data-key="${esc(`also:${r.id}:${a.id}`)}" title="${esc(`${verb} ${r.id}${a.note ? ` · ${a.note}` : ''}`)}">
     ${stIcon('run', WORKER_STATUS.working)}${idCell(r.id, '')}
-    <span class="ox-t ids">${creditMark(a)}<span class="ox-id"><span class="en">${esc(r.id)}</span></span>${alsoTasksChip(a)}<bdi${bdiDir(said)}>${esc(said)}</bdi>${stallBadge(a.stall)}</span>
+    <span class="ox-t ids">${creditMark(a)}<span class="ox-id"><span class="en">${esc(r.id)}</span></span>${alsoTasksChip(a)}${stallBadge(a.stall)}<bdi${bdiDir(said)}>${esc(said)}</bdi></span>
     <span class="ox-stage">${pctCell(key, p, verb)}<span class="ox-bars">${barCell(p, 'run')}<span class="sl" dir="auto"${stageTip(a, p.step || verb)}>${esc(p.step || verb)}</span></span></span>
     <span class="ox-who">${modelDot(a.model) || hostDot(a.host) || DASH}</span><span class="ox-end">${elapsedCell(a.startedAt, agentUsual(a, lastState?.timing, gates, a.sideOf ? 'side' : 'task'))}</span>
   </div>`;
@@ -4084,7 +4085,7 @@ const opsRow = (r) => {
   const doing = p.step || (r.aside || st === 'dep' ? pipeWhat(r) : labels[at]);
   return `<div class="row ox-tr${r.state === 'done' ? ' ox-quiet' : ''}${r.state === 'run' ? stallClass(a) : ''}" data-item="${esc(r.id)}" tabindex="0" data-key="${esc(`pipe:${r.id}:${r.step}:${r.state}:${resultTagOf(r.id) ? 'undelivered' : ''}:${r.waitingOn || ''}`)}" title="${esc(`${r.title}${note ? ` · ${note}` : ''}`)}">
     ${taskSign(st, isHeldRun(a) ? a.step : pipeWhat(r), r.id, asksOwner)}${idCell(r.id, pre)}
-    <span class="ox-t ids">${r.state === 'run' ? creditMark(a) : ''}${pre}<span class="ox-id"><span class="en">${esc(r.id)}</span></span>${alsoTasksChip(a)}${waitingOnChip(r)}${resultTagOf(r.id)}<bdi${bdiDir(r.title)}>${esc(r.title)}</bdi>${r.state === 'run' && a ? stallBadge(a.stall) : ''}</span>
+    <span class="ox-t ids">${r.state === 'run' ? creditMark(a) : ''}${pre}<span class="ox-id"><span class="en">${esc(r.id)}</span></span>${alsoTasksChip(a)}${r.state === 'run' && a ? stallBadge(a.stall) : ''}${waitingOnChip(r)}${resultTagOf(r.id)}<bdi${bdiDir(r.title)}>${esc(r.title)}</bdi></span>
     <span class="ox-stage">${pctCell(key, p, `${cap} · ${pipeWhat(r)}`)}<span class="ox-bars" title="${esc(`${cap} · ${pipeWhat(r)}${r.staleGate ? ` · ${tx('pipe.staleGateTip', r.staleGate)}` : ''}`)}">${segs(stageStates(r, labels.length), cap)}<span class="sl ${r.state}"><span class="sn">${at + 1}/${labels.length}</span> · ${bdi(esc(doing))}</span></span></span>
     <span class="ox-who">${who}</span><span class="ox-end">${time}</span>
   </div>${(r.also || []).map((x) => alsoRow(r, x)).join('')}`;
@@ -4127,7 +4128,7 @@ const looseRow = (a) => {
   const what = phase === 'run' ? `${tx('loose.title')}${role ? ` · ${role}` : ''}` : phase === 'report' ? tx('loose.handing') : phaseText;
   return `<div class="ox-tr${phase === 'handed' ? ' ox-quiet' : ''}${phase === 'run' ? stallClass(a) : ''}" data-loose-phase="${phase}" data-key="${esc('loose:' + a.id)}" title="${esc(`${a.note || a.id}${clock24(a.startedAt) ? ` · ${tx('loose.started', { time: clock24(a.startedAt) })}` : ''}`)}">
     ${stIcon(icon, phaseText)}<span class="ox-c-id en">${a.ref ? esc(a.ref) : ''}</span>
-    <span class="ox-t ids">${NO_ID}${a.note ? `<bdi${bdiDir(a.note)}>${esc(a.note)}</bdi>` : `<span class="en">${esc(a.id)}</span>`}${phase === 'run' ? stallBadge(a.stall) : ''}</span>
+    <span class="ox-t ids">${NO_ID}${phase === 'run' ? stallBadge(a.stall) : ''}${a.note ? `<bdi${bdiDir(a.note)}>${esc(a.note)}</bdi>` : `<span class="en">${esc(a.id)}</span>`}</span>
     <span class="ox-stage">${pctCell(key, p, phase === 'ended' ? what : `${what} · ${phaseText}`)}<span class="ox-bars">${barCell(p, seg)}<span class="sl ${seg === 'fail' ? 'fail' : ''}" dir="auto"${['run', 'ended'].includes(phase) ? stageTip(a, p.step || what) : ''}>${esc(p.step || what)}</span></span></span>
     <span class="ox-who">${modelDot(a.model) || hostDot(a.host) || DASH}</span><span class="ox-end">${time}</span>
   </div>`;
@@ -4155,7 +4156,7 @@ const agentRow = (w) => {
   const pre = w.taskId ? bugBefore(w.taskId, asksOwner) : '';
   return `<div class="${w.taskId ? 'row ' : ''}ox-tr${stallClass(w)}"${w.taskId ? ` data-item="${esc(w.taskId)}" tabindex="0"` : ''} data-key="${esc('who:' + w.name)}" title="${esc(`${verb}${w.taskId ? ` ${w.taskId}` : ''}${w.note ? ` · ${w.note}` : ''}`)}">
     ${taskSign(isHeldRun(w) ? 'wait' : 'run', isHeldRun(w) ? verb : WORKER_STATUS.working, w.taskId || '', asksOwner)}${idCell(w.taskId || '', pre)}
-    <span class="ox-t ids">${creditMark(w)}${w.taskId ? `${pre}<span class="ox-id"><span class="en">${esc(w.taskId)}</span></span>` : NO_ID}${alsoTasksChip(w)}<bdi${bdiDir(w.note || w.task?.title || verb)}>${esc(w.note || w.task?.title || verb)}</bdi>${stallBadge(w.stall)}</span>
+    <span class="ox-t ids">${creditMark(w)}${w.taskId ? `${pre}<span class="ox-id"><span class="en">${esc(w.taskId)}</span></span>` : NO_ID}${alsoTasksChip(w)}${stallBadge(w.stall)}<bdi${bdiDir(w.note || w.task?.title || verb)}>${esc(w.note || w.task?.title || verb)}</bdi></span>
     <span class="ox-stage">${pctCell(key, p, words)}<span class="ox-bars">${barCell(p, 'run')}<span class="sl" dir="auto"${w.credit ? ` title="${esc(words)}"` : stageTip(w, p.step || verb)}>${esc(p.step || verb)}</span></span></span>
     <span class="ox-who">${modelDot(w.model) || hostDot(w.host) || DASH}</span><span class="ox-end">${elapsedCell(w.startedAt, agentUsual(w, lastState?.timing, gates))}</span>
   </div>`;

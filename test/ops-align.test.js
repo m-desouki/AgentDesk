@@ -124,3 +124,23 @@ test('from 544 to 760px only a running gate drops its state word: passed, failed
     }
   }
 });
+
+// The stall badge of a running row stays whole and in sight in the side pane and in a window, also beside the "not delivered" mark.
+for (const [language, title] of [['ar', 'صفحة الإعدادات: عنوان عربي طويل جدا يحتاج إلى أكثر من سطرين في اللوحة الجانبية الضيقة حتى يظهر القص في آخره'], ['en', 'Settings page: a very long English title that has to wrap over more than two lines of a narrow side pane for sure']]) {
+  test(`the stall badge is whole and in sight beside a long title (${language})`, { skip: SKIP, timeout: 120000 }, async (t) => {
+    const { run, size, load } = await openPage(t, { language });
+    await load();
+    await run(`window.fetch = () => new Promise(() => {}); const at = new Date().toISOString();
+      const row = (id) => ({ id, title: ${JSON.stringify(title)}, status: 'In Progress', step: 1, state: 'run', local: true, lastNote: '', since: at, times: [],
+        agent: { id, role: 'executor', model: 'opus', status: 'working', note: '', stall: { level: 'bad', quietMin: 40, limitMin: 30 } } });
+      lastState = { ...lastState, workers: [], tasks: [{ id: 'TASK-1234.13', resultUndelivered: { at } }], pipeline: { loose: [], rows: [row('TASK-1234.12'), row('TASK-1234.13')] } };
+      lastState.pipeline.rows[1].agent.credit = { key: 'x' }; // and the Console credit mark: three marks on one row
+      renderNow(lastState)`);
+    for (const width of [500, 561, 643]) {
+      await size(width, 900);
+      const marks = await run(`[...document.querySelectorAll('#now .ox-ops > .ox-tr .ox-t > :is(.stall, .result-undelivered)')].map((mark) => { const c = mark.parentElement.getBoundingClientRect(), m = mark.getBoundingClientRect();
+        return m.width > 0 && m.left >= c.left - 1 && m.right <= c.right + 1 && m.top >= c.top - 1 && m.bottom <= c.bottom + 1 && mark.scrollWidth <= mark.clientWidth + 1; })`);
+      assert.deepEqual(marks, [true, true, true], `${width}px`);
+    }
+  });
+}
