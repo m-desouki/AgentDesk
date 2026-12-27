@@ -78,7 +78,9 @@ const notePrompt = (event, env = process.env, now = Date.now()) => {
   const { owner, kinds } = read;
   // An agent that finishes reaches the session as a prompt (a task notification, a hand-back): it is nobody's word and adds no kind,
   // and the owner's go-ahead given before it (a publish word, then the build agent hands back, then the push) stays.
-  if (!owner && AGENT_DONE.test(String(event.prompt || '').replace(REMINDERS, ''))) {
+  // A prompt of system reminders only is the harness's too: it adds no kind and leaves the go-ahead ([Request interrupted does not).
+  const bare = String(event.prompt || '').replace(REMINDERS, '');
+  if (!owner && (AGENT_DONE.test(bare) || (bare.trim() === '' && /<system-reminder\b/.test(String(event.prompt || ''))))) {
     const before = approval.lastPrompt(homeOf(env), session);
     if (before && before.owner) return null;
   }

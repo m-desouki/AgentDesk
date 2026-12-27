@@ -14,15 +14,17 @@
 //   - holds anywhere a negation, a prohibition or a deferral («لا», «مش», «اوعى», «إياك», «حاسب», «بعدين», «بكرة», «لما», «لو», no, not,
 //     later, until, if …), a word that closes or cancels («اغلق», «الغي», «وقف», close, cancel, revert …), reported speech («قال»,
 //     «قلتلك», «كتب», «بيقول», said, says, told …) or a choice («او», «ولا», or, option …).
-// A clause with a negation or a deferral also takes back every clause before it: «انشر، لا», «انشر الفرع. لا استنى», "push it. no wait".
+// A clause with a negation or a deferral takes back the whole message: «انشر، لا», «انشر الفرع. لا استنى», "push it. no wait", «لا، انشر».
 //
 // In what is left, an Arabic action word counts only as an order («انشر», «وارفع», «ادمجه», «ارفعلي») or as a request to "you" («تنشر»)
 // at the start of its clause or in a polite one; never as another person, a future, a noun, a past or a statement («ينشر», «هنشر»,
 // «النشرة», «انت تنشر كتير»). A noun counts after «اعمل» («اعمل ريليز», «اعمل بوش»). An English action word counts at the start of its
 // clause or after ok, yes, sure, please, now, then, and, lgtm, go ahead, can/could/would you, let's — and not before a noun or a report
-// ("push notifications", "merge order", "release notes", "push ok"). «انشر» and «ارفع» need no object; an object they have must be
-// something git has (a branch or version name, «الفرع», «الكود», «التعديلات», «الشغل», «كله», github, the remote): «ارفع الحد الأقصى»,
-// «ارفع الملف على جيت», «انشر التقرير» are not, and «للمراجعة» never. A pull request («طلب الدمج», PR, «بي ار») is asked for only after
+// ("push notifications", "merge order", "release notes", "push ok"). «انشر», «ارفع», push, publish, upload, ship and release need no
+// object; an object they have must be something git has (a branch or version name, «الفرع», «الكود», «التعديلات», «الشغل», «كله», github,
+// the remote, it): «ارفع الحد الأقصى», «ارفع الملف على جيت», «انشر التقرير», "push the deadline", "release the lock", "push it to 5
+// agents" are not, and «للمراجعة» never. A merge of tasks, cards, notes or sections, or of two names joined by «و», «مع», and, into, with
+// («ادمج المهمتين», «ادمج 270 و 271», "merge TASK-1 into TASK-2") is no git merge. A pull request («طلب الدمج», PR, «بي ار») is asked for only after
 // «افتح», «اعمل», «ابعت», open, create, make, raise.
 //
 // What each word approves: «انشر», «ارفع», publish, push, upload, ship: a push and a pull request; beside a version (1.8.0, v1.9.0),
@@ -40,7 +42,7 @@ const VERBS = [
   { stem: 'رفع', kinds: PUSH, needsObject: true },
   { stem: 'دمج', kinds: ['merge'] },
 ];
-const ENDINGS = '(ه|ها|هم|هوم|وا|ي|يه|يها|لي|هالي|هولي|ولي|هلي|هملي)?';
+const ENDINGS = '(ه|ها|هم|هوم|وا|ي|يه|يها|لي|هالي|هولي|ولي|هلي|هملي|لنا|هالنا|هملنا)?';
 const verbOf = (word) => {
   for (const verb of VERBS) {
     const match = new RegExp(`^([ات])${verb.stem}${ENDINGS}$`).exec(word);
@@ -92,11 +94,14 @@ const POLITE = new Set(['ممكن', 'سمحت', 'فضلك', 'ياريت', 'عا�
 const OBJECTS = new Set(['فرع', 'الفرع', 'الفروع', 'برانش', 'البرانش', 'الكود', 'التغييرات', 'التعديلات', 'المسوده', 'مسوده', 'الريموت', 'جيت', 'جيتهاب',
   'github', 'git', 'origin', 'remote', 'branch', 'commits', 'الكوميتات', 'npm', 'main', 'الشغل', 'شغلي', 'كله', 'كلها', 'الكل', 'كل', 'اللي', 'عملته',
   'عملتها', 'تاني', 'كمان', 'نسخه', 'النسخه', 'اصدار', 'الاصدار', 'ريليز', 'version', 'release', 'tag', 'جديده', 'الجديده', 'جديد', 'الجديد',
-  'علي', 'في', 'ل', 'الي', 'to', 'it', 'them', 'this', 'that', 'the']);
+  'علي', 'في', 'ل', 'الي', 'to', 'it', 'them', 'this', 'that', 'the', 'changes', 'code', 'commit', 'everything', 'all', 'again', 'tags', 'my', 'your', 'our']);
 const RELEASE_WORDS = new Set(['نسخه', 'النسخه', 'اصدار', 'الاصدار', 'ريليز', 'version', 'release', 'tag']);
 // Words around an order that are not its object: «تمام ارفع», «ايوه ارفع دلوقتي», «ادمج و ارفع».
-const FILLER = new Set(['تمام', 'ايوه', 'ايوا', 'اوك', 'اوكي', 'يلا', 'طيب', 'خلاص', 'دلوقتي', 'دلوقت', 'الان', 'حالا', 'بقي', 'نعم', 'و', 'ok', 'okay',
-  'yes', 'yeah', 'sure', 'now', 'please', 'lgtm', 'and']);
+const FILLER = new Set(['تمام', 'ايوه', 'ايوا', 'اوك', 'اوكي', 'يلا', 'طيب', 'طب', 'ماشي', 'حلو', 'كده', 'خلصنا', 'خلاص', 'دلوقتي', 'دلوقت', 'الان', 'حالا',
+  'بقي', 'نعم', 'و', 'ok', 'okay', 'yes', 'yeah', 'sure', 'now', 'please', 'lgtm', 'and']);
+// What a merge word may not have as its object: a task, a card, a note, a section; two names joined by these.
+const NOT_GIT_MERGE = /^(?:ال)?(?:مهم|مهام|كارت|كروت|ملاحظ|قسم|اقسام)|^(?:cards?|tasks?|notes?|sections?|tickets?)$/;
+const JOINERS = new Set(['و', 'مع', 'and', 'into', 'with']);
 const isForReview = (word) => /^(?:لل|ل)?مراجعه$/.test(word) || word === 'review';
 
 // A word only git has: a branch, tag or version (ci/batch-2026-12-27, task-7, 1.8.0, v1.9.0, #12); not 1M or 403.
@@ -142,6 +147,7 @@ const clauseKinds = (clause) => {
   const kinds = new Set();
   const used = new Set(); // the words that are actions or forms of address, not objects
   let needsObject = null; // «انشر», «ارفع»: decided once their objects are known
+  const english = []; // [at, kinds] of English action words: decided once the words after them are known
   plain.forEach((word, at) => {
     if (used.has(at)) return;
     const before = plain[at - 1];
@@ -168,12 +174,18 @@ const clauseKinds = (clause) => {
     }
     if (ENGLISH.has(word) && (at === firstWord || ENGLISH_LEAD.has(before) || MAKE.has(before)) && !ENGLISH_NOUN_AFTER.has(plain[at + 1])) {
       used.add(at);
-      ENGLISH.get(word).forEach((kind) => kinds.add(kind));
+      english.push([at, ENGLISH.get(word)]);
     }
   });
-  if (needsObject) {
-    const fits = (word, at) => used.has(at) || FILLER.has(word) || POLITE.has(word) || OBJECTS.has(word) || isGitName(raw[at]) || isVersion(word);
-    if (plain.every(fits) && !plain.some(isForReview)) needsObject.kinds.forEach((kind) => kinds.add(kind));
+  const fits = (word, at) => used.has(at) || FILLER.has(word) || POLITE.has(word) || OBJECTS.has(word) || isGitName(raw[at]) || isVersion(word);
+  if (needsObject && plain.every(fits) && !plain.some(isForReview)) needsObject.kinds.forEach((kind) => kinds.add(kind));
+  for (const [from, found] of english) {
+    // a merge has its own check below; the others: the words after them must be what git has ("push it", "publish to npm", "release 1.9.0")
+    if (found.includes('merge') || plain.every((word, at) => at <= from || fits(word, at))) found.forEach((kind) => kinds.add(kind));
+  }
+  if (kinds.has('merge')) {
+    const names = raw.filter((word) => isGitName(word) || /^#?\d+$/.test(word)).length;
+    if (plain.some((word) => NOT_GIT_MERGE.test(word)) || (names >= 2 && plain.some((word) => JOINERS.has(word)))) kinds.delete('merge');
   }
   if (!kinds.size) return null;
   if (kinds.has('push')) {
@@ -184,13 +196,13 @@ const clauseKinds = (clause) => {
   return kinds;
 };
 
-// { kinds } a text approves, sorted. A clause that takes back drops what the clauses before it approved.
+// { kinds } a text approves, sorted. A clause that takes back voids the whole message.
 const approvalIn = (text) => {
-  let kinds = new Set();
+  const kinds = new Set();
   for (const clause of clausesOf(text)) {
     const found = clauseKinds(clause);
-    if (found === 'retract') kinds = new Set();
-    else if (found instanceof Set) found.forEach((kind) => kinds.add(kind));
+    if (found === 'retract') return { kinds: [] };
+    if (found instanceof Set) found.forEach((kind) => kinds.add(kind));
   }
   return { kinds: [...kinds].sort() };
 };
