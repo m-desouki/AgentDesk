@@ -42,8 +42,8 @@
 //                            row, three runs in a row that changed nothing (isEmpty), or one end that the next run would only repeat
 //                            (STOPS_AT_ONCE), set `stopped`. Returns that reason when it is new. more: another run on the task is to follow, so a
 //                            good end does not start the count of failures again yet. isRed: the last review still asks for changes, a failure.
-//                            isUnanswered: the key was refused before any answer, so the task may come again. isBeside: ended because the key of
-//                            another run was refused: no failure of its own, and it stops nothing more.
+//                            isUnanswered: the key was refused before any answer, so the task may come again. isBeside: ended with what ended another
+//                            run (a refused key, a wrong payer, a changed git link): no failure of its own, and it stops nothing more.
 //                            A review that came to no answer (its cap, the time, an error, one that cannot be read) leaves that count as it was. It ends
 //                            its task, and every task runs once, so such reviews spend no more than the limit either
 //                            A run that ended because an answer was too long ('too-long') is followed once by the same run, and is no
@@ -334,7 +334,7 @@ const settle = (root, id, { spentUsd, basis, outcome, isEmpty = false, files = n
     const failures = isFailure ? record.failures + 1 : outcome === 'done' && !more && !saysNothing ? 0 : record.failures;
     const isBuild = kind === 'build';
     const empties = outcome === 'done' && isEmpty ? record.empties + 1 : saysNothing || !isBuild ? record.empties : 0;
-    // a run beside the refused one stops nothing more: the owner may have said yes again, with another key, while it ended
+    // a run beside the one that stopped the work stops nothing more: the owner may have said yes again while it ended
     const reason = !isBeside && STOPS_AT_ONCE.includes(outcome) ? outcome : failures >= MAX_FAILURES ? 'failures' : empties >= MAX_EMPTIES ? 'empty' : '';
     if (reason && !record.stopped) isNew = reason;
     return { ...record, failures, empties, stopped: record.stopped || reason, tried: isFreed && WAITS.includes(outcome) ? record.tried.filter((one) => one !== task) : record.tried, costs: addCosts([{ basis, spentUsd: cents(spentUsd), kind, outcome }], record.costs), runs: record.runs.map((run) => (run.id === id ? { ...run, spentUsd: cents(spentUsd), basis, outcome, endedAt: new Date(now).toISOString(), ...(files === null ? {} : { files }), ...(verdict && { verdict }), ...(why && { why }), ...(answeredBy.length && { answeredBy }), ...(status !== null && { status }), ...(isUnanswered && { isUnanswered }) } : run)) };

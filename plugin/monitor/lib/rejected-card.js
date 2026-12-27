@@ -4,7 +4,8 @@
 // both clicks are on file their times decide; else it lifts only when it carries ownerAsked and is the newer card.
 const fs = require('fs');
 const path = require('path');
-const { decisionFiles, isChoiceStatus, isOfEarlierDecision, markedDecision } = require('./decisions');
+const { decisionFiles, isChoiceStatus, isOfEarlierDecision, markedDecision, answeredStatus } = require('./decisions');
+const { OPTION_KINDS } = require('./option-kind');
 const WORDS = require('./i18n-safe').match;
 const { parseFrontmatter, fieldOf } = require('./frontmatter');
 const { latestRequests } = require('./open-requests');
@@ -45,6 +46,17 @@ const takenOption = ({ status, text }, click, details) => {
   return (details?.options || []).some((option) => String(option?.label || '').trim() === last) ? last : '';
 };
 
+// Did taking that option only put the choice off? The card's own kind says it; an option without one is read from its words.
+// The status holds a label as answeredStatus writes it (spaces collapsed, secrets hidden), so both forms are looked for.
+const isPostponed = (taken, details) => {
+  const written = (label) => answeredStatus({ choice: 'rejected', note: label }, details).replace(/^rejected(: )?/, '');
+  const option = (details?.options || []).find((each) => {
+    const label = String(each?.label || '').trim();
+    return label && (label === taken || written(label) === taken);
+  });
+  return OPTION_KINDS.includes(option?.kind) ? option.kind === 'later' : WORDS.postponeOption.test(taken);
+};
+
 // The newest rejected decision still holding one of these tasks: { id, title, task, date, at }, or null. requests: the newest line
 // of each request. Cards are taken by number, but two can be open at once, so "later" is told by the clicks.
 const rejectedCard = (config, tasks, requests) => {
@@ -74,7 +86,7 @@ const rejectedCard = (config, tasks, requests) => {
     const at = timeOfClick(click);
     const lifts = (yes) => (at && yes.at ? yes.at > at : yes.ownerAsked && yes.id.localeCompare(id, 'en', { numeric: true }) > 0);
     const task = aboutOf(card).find((each) => tasks.includes(each) && !accepted.some((yes) => yes.about.includes(each) && lifts(yes)));
-    if (!task || WORDS.postponeOption.test(takenOption({ status, text }, click, details[id]))) continue;
+    if (!task || isPostponed(takenOption({ status, text }, click, details[id]), details[id])) continue;
     return { id, title, date, task, at };
   }
   return null;
