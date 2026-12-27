@@ -60,9 +60,18 @@ const checkRoleOf = (lead) => {
   if (isNounOfWork(WORDS.reviewOf, lead)) return 'reviewer';
   return WORDS.checkVerb.test(lead) || isNounOfWork(WORDS.checkOf, lead) ? 'researcher' : '';
 };
+// The coordinator's label at the end ("... (agent: review)", in either language) counts first: a review, plan or research word that
+// opens it gives that role, one followed by a fix ("research and fix") is an executor; any other label leaves the rules below.
+const labelRoleOf = (description) => {
+  const label = WORDS.agentLabel.exec(String(description || ''));
+  if (!label) return '';
+  if (WORDS.thenBuilds.test(` ${label[1]}`)) return 'executor';
+  return ROLE_ORDER.find((role) => opensWith(WORDS[role], label[1].trim())) || '';
+};
 const roleOf = (agentType, description) => {
   const lead = String(description || '').replace(LEADING_TASKS, '').trim();
-  return ROLE_ORDER.find((role) => opensWith(WORDS[role], lead))
+  return labelRoleOf(description)
+    || ROLE_ORDER.find((role) => opensWith(WORDS[role], lead))
     || ROLE_ORDER.find((role) => nearStart(WORDS[role], lead))
     || checkRoleOf(lead)
     || ROLE_ORDER.find((role) => WORDS[role].test(String(agentType || '')))

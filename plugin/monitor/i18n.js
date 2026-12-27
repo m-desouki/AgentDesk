@@ -885,7 +885,7 @@
     'jobs.feed.agentResult': 'انتهى، ونتيجته تصل إلى المساعد الذي بدأه: {title}',
 
     // the launch hook refuses a build whose recorded dependencies are not Done (lib/start-overlap.js, decision-232); read by the coordinator
-    'startDeps.refused': 'AgentDesk: لا يبدأ بناء {task} الآن، فالمهام المسجلة قبلها لم تنته: {list}. ابدأه بعد أن تصير كلها Done، واشتغل الآن على مهمة أخرى. هذا لا يمنع مراجعة {task} ولا إصلاحها ولا البحث فيها. فقط إذا قال المالك بكلماته أن يبدأ الآن: احذف هذه المهام من dependencies المهمة {task} في backlog، ثم ابدأه.',
+    'startDeps.refused': 'AgentDesk: لا يبدأ بناء {task} الآن، فالمهام المسجلة قبلها لم تنته: {list}. ابدأه بعد أن تصير كلها Done، واشتغل الآن على مهمة أخرى. تمر مراجعة {task} أو بحث أو تخطيط عليها (ضع في الوصف [review] أو [research] أو [plan])، ويمر إصلاحها متى كان بناء {task} مسجلا. فقط إذا قال المالك بكلماته أن يبدأ الآن: احذف هذه المهام من dependencies المهمة {task} في backlog، ثم ابدأه.',
     'startDeps.archived': 'AgentDesk: في dependencies المهمة {task} مهام مؤرشفة: {list}. المؤرشفة لم تنته لكنها لا تمنع البدء؛ إن كان عملها ما زال مطلوبا فأعدها من الأرشيف أو سجلها من جديد.',
     'startDeps.missing': 'AgentDesk: في dependencies المهمة {task} أرقام لا مهمة لها في backlog: {list}. لا تمنع البدء؛ صحح الرقم أو احذفه من dependencies.',
 
@@ -1813,7 +1813,7 @@
     'jobs.feed.agentResult': 'Ended, its result goes to the agent that started it: {title}',
 
     // the launch hook refuses a build whose recorded dependencies are not Done (lib/start-overlap.js, decision-232); read by the coordinator
-    'startDeps.refused': 'AgentDesk: do not start the build of {task} now: tasks recorded before it are not Done: {list}. Start it when they are all Done, and work on another task meanwhile. This never holds a review, fix or research run on {task}. Only when the owner says in their own words to start it now: remove these tasks from the dependencies of {task} in the backlog, then start it.',
+    'startDeps.refused': 'AgentDesk: do not start the build of {task} now: tasks recorded before it are not Done: {list}. Start it when they are all Done, and work on another task meanwhile. A review, research or plan run on {task} passes (tag it [review], [research] or [plan]), and so does a fix once a build of {task} is on record. Only when the owner says in their own words to start it now: remove these tasks from the dependencies of {task} in the backlog, then start it.',
     'startDeps.archived': 'AgentDesk: the dependencies of {task} name archived tasks: {list}. An archived task was not finished, but it does not hold the start; if its work is still needed, bring it back from the archive or record it again.',
     'startDeps.missing': 'AgentDesk: the dependencies of {task} name ids with no task in the backlog: {list}. They do not hold the start; correct the id or remove it from the dependencies.',
 
@@ -1911,6 +1911,8 @@
     checkVerb: /^(?:(?:check|scan|verify|evaluate|inspect)(?:ing)?(?![\w-])(?!\s+(?:constraints?|marks?|box(?:es)?|buttons?|pages?|screens?|fields?|icons?|forms?|lists?|endpoints?|results?|digits?)\b)|التحقق من|(?:ال)?تدقيق(?![\p{L}]))/iu,
     checkOf: /^((?:[\w.-]+\s+){0,4}?)(?:check|scan|evaluation|inspection|verification)\s+(?:of|before|after|against)\b/i,
     reviewOf: /^((?:[\w.-]+\s+){0,4}?)review\s+(?:of|before|after|against)\b/i,
+    // the coordinator's label at the end of a description: «(وكيل: مراجعة)», «(agent: review)»; its words are read for the role (lib/launch-text.js)
+    agentLabel: /\((?:وكيل|agent)\s*:\s*([^()]{1,80})\)\s*$/i,
     thenBuilds: /(?:\b(?:and|then)|[,;+&])\s+(?:then\s+)?(?:fix|repair|build|implement|update|change|add|write|correct)\b|\sو(?:إصلاح|اصلاح|بناء|تنفيذ|تعديل)/i,
     // which ids in a description are its work: see lib/agent-tasks.js
     taskIsContext: /(?:\b(?:after|before|from|since|like|until|once|when|unlike|see|than|without)|بعد|قبل|منذ|مثل|بدون)(?:\s+[\p{L}]+)?\s*$/iu,

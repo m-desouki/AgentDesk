@@ -24,7 +24,7 @@ test('a build whose dependency is not Done is refused, naming every unfinished o
   const project = projectOf({ list: [['TASK-1', 'In Progress'], ['TASK-3', 'To Do'], ['TASK-4', 'Done'], ['TASK-2', 'To Do', ['TASK-1', 'TASK-3', 'TASK-4']]] });
   const { refusal, note } = ask(project);
   assert.match(refusal, /do not start the build of TASK-2 now: tasks recorded before it are not Done: TASK-1, TASK-3\./);
-  assert.match(refusal, /never holds a review, fix or research run on TASK-2.*owner says in their own words.*remove these tasks from the dependencies of TASK-2/);
+  assert.match(refusal, /A review, research or plan run on TASK-2 passes \(tag it \[review\], \[research\] or \[plan\]\), and so does a fix once a build of TASK-2 is on record\..*owner says in their own words.*remove these tasks from the dependencies of TASK-2/);
   assert.doesNotMatch(refusal, /TASK-4/);
   assert.equal(note, '');
   // a further task of the launch is checked too
@@ -102,7 +102,7 @@ test('the hook denies the build in the project language and saves no launch; a r
   assert.equal(denied.permissionDecision, 'deny');
   assert.match(denied.permissionDecisionReason, /^AgentDesk: \p{Script=Arabic}.*TASK-2.*TASK-1/u);
   assert.deepEqual(launchesOf(project), []);
-  for (const [n, [description, type]] of [['TASK-2 review the diff'], ['TASK-2 the diff [review]'], ['TASK-2 work', 'Plan'], ['TASK-2 research the cause']].entries()) {
+  for (const [n, [description, type]] of [['TASK-2 review the diff'], ['TASK-2 the diff [review]'], ['TASK-2 work', 'Plan'], ['TASK-2 research the cause'], ['TASK-2 the diff (\u0648\u0643\u064a\u0644: \u0645\u0631\u0627\u062c\u0639\u0629)'], ['TASK-2 the cause (\u0648\u0643\u064a\u0644: \u0628\u062d\u062b)']].entries()) {
     assert.notEqual(launchHook(project, `toolu_${n}`, description, type).permissionDecision, 'deny', description);
   }
   // once TASK-1 is Done the build starts
@@ -120,4 +120,16 @@ test('the hook: a fix after the build goes through, an archived dependency is to
   const broken = projectOf({ list: [['TASK-1', 'To Do'], ['TASK-2', 'To Do', ['TASK-1']]] });
   fs.writeFileSync(path.join(broken.stateDir, 'agents.json'), '{ broken');
   assert.notEqual(launchHook(broken, 'toolu_two', 'TASK-2 build').permissionDecision, 'deny');
+});
+
+test('the role reads the coordinator label at the end of a description, in either language', () => {
+  const { roleOf } = require('../plugin/monitor/lib/launch-text');
+  const label = (words) => `TASK-2 a long title of the task here (\u0648\u0643\u064a\u0644: ${words})`;
+  assert.equal(roleOf('general-purpose', label('\u0645\u0631\u0627\u062c\u0639\u0629')), 'reviewer');
+  assert.equal(roleOf('general-purpose', label('\u0645\u0631\u0627\u062c\u0639\u0629 \u0623\u0645\u0627\u0646')), 'reviewer');
+  assert.equal(roleOf('general-purpose', label('\u0628\u062d\u062b')), 'researcher');
+  assert.equal(roleOf('general-purpose', label('\u0628\u062d\u062b \u0648\u0625\u0635\u0644\u0627\u062d')), 'executor', 'research and fix');
+  assert.equal(roleOf('general-purpose', label('\u0625\u0635\u0644\u0627\u062d')), 'executor');
+  assert.equal(roleOf('general-purpose', label('\u0628\u0646\u0627\u0621')), 'executor');
+  assert.equal(roleOf('general-purpose', 'TASK-2 a long title of the task here (agent: review)'), 'reviewer');
 });
