@@ -56,6 +56,8 @@ for (const language of ['ar', 'en']) {
     }
     assert.equal(items.find((item) => item.key === 'full').title, i18n.translate(language, 'lane.tip').full);
     assert.equal(await run("document.querySelectorAll('#icon-legend [data-legend=\"host\"] .hdot').length"), await run("pickWhereOs(lastState?.machine?.platform) === 'linux' ? 1 : 2"), 'a background job of this machine and of the server');
+    // where this machine is Linux, as the server is, the two draw the same icon: it stands once
+    assert.equal(await run("(() => { const was = lastState.machine; lastState.machine = { ...was, platform: 'linux' }; renderNow(lastState); const n = document.querySelectorAll('#icon-legend [data-legend=\"host\"] .hdot').length; lastState.machine = was; renderNow(lastState); return n; })()"), 1);
     const below = await run("(() => { const h = document.querySelector('#now-sec > .ph > h2').getBoundingClientRect(), k = document.getElementById('icon-legend').getBoundingClientRect(); return k.top >= h.bottom - 1; })()");
     assert.ok(below, 'on its own line under the title and the counts');
     for (const width of [1280, 1600, 900]) {

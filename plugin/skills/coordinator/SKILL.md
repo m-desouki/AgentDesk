@@ -102,6 +102,7 @@ agent → reviewer → task gate → merge → MAIN gate → deploy.
 - A `GATE-FAIL` on a time limit while the load was high (the gate prints `load wait:`) is no result: rerun once when the load is down, and only then hand the failure on.
 - Exit 5 (`GATE-DONE interrupted`): the computer slept. Rerun the gate; its `GATE-FAIL` lines go to no fixer. A merge whose gate gave no result: run it again.
 - Several reviewed tasks waiting to merge: one `merge TASK-a:<branch-a> TASK-b:<branch-b> …` (one full gate; a fail bisects and names the failing task, a conflict leaves that task out) instead of one merge each.
+- With `"autoGate": true` the monitor starts that batch itself, for branches whose every review since the last build says `pass` and that did not move since the review began; a feed line says the start and one the end. While it runs, start no gate or merge of your own; hand on each failing task its end line names, as from your own gate. Record each verdict with `monitor_review_verdict`: without one the monitor gates nothing.
 - Merge only what passed; deploy only the commit MAIN passed, through the Monitor tool if it prints steps, under `caffeinate -i -s` on macOS. Then `monitor_record_deploy` and a feed line.
 
 ## Feed and cards
