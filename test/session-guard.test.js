@@ -1458,3 +1458,45 @@ test('(TASK-484) an added wait about the matter already asked stays silent', () 
     assert.equal(stopWith(project, line), null, line);
   }
 });
+
+// TASK-523: the coordinator states on the card call how many things its message leaves with the owner ("matters"). Only that number
+// blocks, never a guess from words: the 29 TASK-484 lines stay silent with "matters" 1 as without it, and a stated 2 with one card
+// blocks once.
+const SECOND_MATTER = 'mcp__plugin_agentdesk_monitor__monitor_user_action_open';
+const mattersStop = (line, { matters, agent, cards = ['one'], older = [], title = 'نشر الإصدار الجديد' } = {}) => {
+  const project = stepProject();
+  const actions = {};
+  for (const id of older) actions[id] = { id, title: `Older ${id}`, status: 'open', createdAt: minutesAgo(30) };
+  for (const id of cards) actions[id] = { id, title: id === 'one' ? title : 'اختيار المكتبة', status: 'open', createdAt: minutesAgo(0) };
+  writeActions(project, actions);
+  for (const id of cards) fire(project, { hook_event_name: 'PostToolUse', tool_name: SECOND_MATTER, tool_input: { id, ...(matters ? { matters } : {}) }, tool_response: {}, ...(agent ? { agent_id: 'a1' } : {}) });
+  return { project, output: stopWith(project, line) };
+};
+test('(TASK-523) "matters" 1 on the card keeps every TASK-484 line silent', () => {
+  const source = fs.readFileSync(__filename, 'utf8');
+  const block = source.slice(source.indexOf("test('(TASK-484)"), source.indexOf('// TASK-523: the coordinator states'));
+  const lines = [...block.matchAll(/\[(PUBLISH_AR|PUBLISH_EN|'[^']+'), (.+)\], \/\/ ([ae]\d\d)/g)];
+  assert.equal(lines.length, 29);
+  const ASK_AR = 'تحب أنشر الإصدار الجديد؟ ';
+  const ASK_EN = 'Should I publish the release? ';
+  const named = { PUBLISH_AR: 'نشر الإصدار الجديد', PUBLISH_EN: 'Publish the release' };
+  for (const [, titleExpr, expr, label] of lines) {
+    const title = named[titleExpr] || titleExpr.slice(1, -1);
+    const line = Function('ASK_AR', 'ASK_EN', `return ${expr};`)(ASK_AR, ASK_EN);
+    assert.equal(mattersStop(line, { matters: 1, title }).output, null, `${label}: ${line}`);
+  }
+});
+test('(TASK-523) "matters" 2 with one card blocks once; two cards, an open card named by id or title or no number stay silent; an agent\'s number counts for nothing', () => {
+  const miss = 'أوقف المهام الجديدة؟ وكمان محتاج قرارك في المكتبة.';
+  const { project, output } = mattersStop(miss, { matters: 2 });
+  assert.equal(output?.decision, 'block');
+  assert.match(output.reason, /leaves 2 things with the owner, but only one card stands/);
+  assert.equal(stopWith(project, miss), null, 'once a turn');
+  assert.equal(mattersStop(miss, { matters: 2, cards: ['one', 'two'] }).output, null);
+  assert.equal(mattersStop(`${miss} المكتبة في البطاقة lib-pick.`, { matters: 2, older: ['lib-pick'] }).output, null);
+  assert.equal(mattersStop(`${miss} وهي في «Older lib-pick».`, { matters: 2, older: ['lib-pick'] }).output, null, 'or by its title');
+  // an agent's card already does not cover a question of the main session (TASK-460); its number adds nothing
+  assert.doesNotMatch(mattersStop(miss, { matters: 2, agent: true }).output?.reason || '', /things with the owner/);
+  assert.equal(mattersStop(miss).output, null, 'no number: as before TASK-523');
+  assert.equal(mattersStop(miss, { matters: '2' }).output, null, 'not a whole number: as if left out');
+});

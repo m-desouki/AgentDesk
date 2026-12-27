@@ -204,3 +204,12 @@ test('every field an MCP card tool offers is one card.js reads', () => {
   assert.deepEqual(shared.filter((name) => !fields.decision.includes(name) || !fields.details.includes(name)), []);
   assert.ok(shared.length >= 4);
 });
+
+test('(TASK-523) card.js takes "matters" on a decision and a step card, refuses anything but 1 to 20, and keeps it nowhere', () => {
+  const project = makeProject();
+  const run = (verb, input) => runScript(project, 'card.js', [verb, JSON.stringify(input)]);
+  for (const matters of [0, 21, 1.5, '2']) assert.match(run('action-open', { id: 'm1', title: 'Step', matters }).stderr, /"matters" must be a whole number from 1 to 20/);
+  assert.equal(run('action-open', { id: 'm1', title: 'Step', matters: 2 }).status, 0);
+  assert.equal(JSON.stringify(JSON.parse(fs.readFileSync(path.join(project.stateDir, 'user-actions.json'), 'utf8'))).includes('matters'), false);
+  assert.match(run('details', { id: 'TASK-1', summary: 's', matters: 2 }).stderr, /has no field "matters"/);
+});

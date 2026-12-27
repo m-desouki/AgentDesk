@@ -328,10 +328,10 @@ const openedLine = (plain, kind, id, createdAt) => {
 
 // The fields each verb reads. Any other name is refused: a misspelled "options" used to make a card with no choices, without a word.
 const FIELDS = {
-  decision: ['title', 'summary', 'options', 'combinable', 'recommend', 'recommendation', 'task', 'startsNothing', 'ownerAsked', 'removes', 'pictures'],
+  decision: ['title', 'summary', 'options', 'combinable', 'recommend', 'recommendation', 'task', 'startsNothing', 'ownerAsked', 'removes', 'pictures', 'matters'],
   details: ['id', 'title', 'summary', 'options', 'combinable', 'recommend', 'recommendation', 'task', 'startsNothing', 'removes', 'pictures'],
   'suggestion-start': ['id', 'title'],
-  'action-open': ['id', 'title', 'detail', 'command', 'phrase', 'risk', 'question', 'delegatable', 'task', 'pictures'],
+  'action-open': ['id', 'title', 'detail', 'command', 'phrase', 'risk', 'question', 'delegatable', 'task', 'pictures', 'matters'],
   'action-done': ['id'],
   'request-close': ['id', 'status', 'message', 'by', 'asks'],
 };
@@ -436,6 +436,8 @@ const main = () => {
   try { input = JSON.parse(json || ''); } catch { throw new CardUsageError('the argument must be one JSON object'); }
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new CardUsageError('the argument must be one JSON object');
   refuseUnknown(input, FIELDS[verb], `card ${verb}`);
+  // TASK-523: read only by the Stop check (hooks/session-guard.js), never stored with the card
+  if (input.matters !== undefined && !(Number.isInteger(input.matters) && input.matters >= 1 && input.matters <= 20)) throw new CardUsageError('"matters" must be a whole number from 1 to 20, or left out');
   console.log(`card: ${VERBS[verb](input)}`);
 };
 
