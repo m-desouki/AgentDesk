@@ -1493,6 +1493,8 @@ const liveTaskWaits = async (waits, { tasks, archivedTasks, ownStatus, agents, s
   if (ended.length && SETTLE_ENABLED) try { forgetEnded(STATE_DIR, ended); } catch (e) { console.error('could not remove the ended waits', e && e.message); }
   return live;
 };
+// The open results of the last build with what was done on their tasks since, for the health list (lib/health.js undeliveredForHealth).
+let healthUndelivered = [];
 const collectState = async () => {
   const waits = waitsIn(readJson(path.join(STATE_DIR, TASK_WAITS_FILE))); // first: what is read after it is never older than a wait
   const worktrees = await listWorktrees();
@@ -1763,6 +1765,7 @@ const collectState = async () => {
   const closedKeys = new Set([...[...tasks.values()].filter((t) => t.status === 'Done'), ...archivedTasks].map((t) => keyOf(t.id)).filter(Boolean));
   const undelivered = config.resultGuard?.enabled === false ? new Map()
     : new Map([...undeliveredByTask(recordedRows, (sinceMs) => resultSourcesOf({ backlogDir: BACKLOG_DIR, stateDir: STATE_DIR }, sinceMs), (id) => closedKeys.has(keyOf(id)))].map(([id, open]) => [keyOf(id), open]));
+  if (health) healthUndelivered = require('./lib/health').undeliveredForHealth({ undelivered, tasks: [...tasks.values()], rows: recordedRows, waits: waitsByStoredId });
   return {
     ownerWaiting: waitingOnOwner,
     project: config.name,
@@ -1828,6 +1831,10 @@ const buildFailureHint = () => (buildFailure && /EPERM|EACCES|not permitted/i.te
 const netProbe = config.net.enabled ? createNetProbe({ onError: (e) => console.error('net probe failed', e && e.message) }) : null;
 const netFake = process.env.MONITOR_STATE_DIR && process.env.MONITOR_NET_FAKE ? fakeSnapshot(process.env.MONITOR_NET_FAKE) : null;
 const currentNet = () => netFake || (netProbe && netProbe.snapshot()) || undefined;
+// The health list (lib/health.js): merged into the state at serve time like the machine load, from its own 15-second look (runHealth). Only
+// the server that writes has one: a replay, a test-state instance and a reader show none (and the credit host, a reader, loads none of it).
+const health = !process.env.MONITOR_STATE_DIR && !process.env.MONITOR_REPLAY && !reader.isReader ? require('./lib/health').createHealth({ stateDir: STATE_DIR, language: config.language }) : null;
+const healthOf = () => ({ items: health ? health.items() : [] });
 let machineCache = null; // latest readMachineLoad() result, refreshed on its own timer
 let machineAt = 0;
 const rebuild = async () => {
@@ -1857,12 +1864,16 @@ const currentJson = () => {
   if (!snapshot) return null;
   const net = currentNet();
   const netKey = JSON.stringify(net || null);
-  if ((machineCache && snapshot.machineAt !== machineAt) || snapshot.netKey !== netKey) {
+  const healthNow = healthOf();
+  const healthKey = JSON.stringify(healthNow);
+  if ((machineCache && snapshot.machineAt !== machineAt) || snapshot.netKey !== netKey || snapshot.healthKey !== healthKey) {
     if (machineCache) snapshot.state.machine = machineCache;
     snapshot.state.net = net;
+    snapshot.state.health = healthNow;
     snapshot.json = JSON.stringify(wireState(snapshot.state));
     snapshot.machineAt = machineAt;
     snapshot.netKey = netKey;
+    snapshot.healthKey = healthKey;
   }
   return snapshot.json;
 };
@@ -1958,6 +1969,51 @@ const scheduler = createScheduler({
   getState: freshState, git: gitIn, gitRun: gitRunIn, listWorktrees, mainMerges, workSettings, beside: () => credit.beside(),
   writeEnabled: WRITES_ENABLED,
 });
+// The facts of the health list (lib/health.js), looked at every HEALTH_EVERY_MS: a problem must show after its minute even when no file changes.
+const HEALTH_EVERY_MS = 15 * 1000;
+const SERVER_STARTED_MS = Date.now();
+// A server started in a command sandbox may not list processes, for as long as it lives: looked at once.
+let sandboxed = null;
+const isSandboxed = () => {
+  if (sandboxed === null) { try { sandboxed = require('./lib/platform').processListRefused(); } catch { sandboxed = false; } }
+  return sandboxed;
+};
+// Our git guard in the repository from another version of AgentDesk (lib/guard-install.js): runs git, so at most every 10 minutes.
+let gitGuard = { at: 0, stale: false };
+const isGitGuardStale = () => {
+  if (Date.now() - gitGuard.at < 10 * 60 * 1000) return gitGuard.stale;
+  let stale = false;
+  try { stale = Boolean(require('./lib/guard-install').staleHookWarning(config)); } catch { /* no repository or no hook: nothing to say */ }
+  gitGuard = { at: Date.now(), stale };
+  return stale;
+};
+// «Ready now» runs git for some tasks: the health list takes it at most once a minute (the scheduler's own refresh is as often).
+const READY_FOR_HEALTH_MS = 60 * 1000;
+let readyForHealth = { at: 0, list: {} };
+const healthFacts = async () => {
+  const state = snapshot.state;
+  if (Date.now() - readyForHealth.at >= READY_FOR_HEALTH_MS) {
+    try { readyForHealth = { at: Date.now(), list: await scheduler.current() }; } catch (e) { readyForHealth = { at: Date.now(), list: {} }; console.error('health: the ready list failed', e && e.message); }
+  }
+  const list = readyForHealth.list || {};
+  return {
+    now: Date.now(), startedMs: SERVER_STARTED_MS,
+    ownerSeen: readStateJsonOr(path.join(STATE_DIR, SEEN_FILE), {}), nudges: readStateJsonOr(path.join(STATE_DIR, 'hook-nudges.json'), {}),
+    watcher: require('./lib/watcher-heartbeat').watcherStatus(STATE_DIR), lastSeenMs: require('./lib/watcher-heartbeat').lastSeenAt(STATE_DIR),
+    janitor: janitorRuns ? janitorRuns.status() : null,
+    config, env: process.env, gitHookStale: isGitGuardStale(),
+    undelivered: healthUndelivered,
+    ready: list.status === 'off' ? [] : list.ready || [],
+    tasks: state.tasks || [], waits: state.taskWaits || {}, work: workSettings(), running: countAgents(state.workers), load: (machineCache || state.machine || {}).level || 'safe',
+    sandboxed: isSandboxed(),
+  };
+};
+let healthRunning = false;
+const runHealth = async () => {
+  if (!health || healthRunning || !snapshot) return;
+  healthRunning = true;
+  try { health.run(await healthFacts()); } catch (e) { console.error('health failed', e && e.message); } finally { healthRunning = false; }
+};
 // The next batch gate, started by the server itself when "autoGate" is on (lib/auto-gate.js). Loaded at the start only: a reader, a
 // replay and a test-state instance never start a gate.
 const startAutoGate = () => {
@@ -1989,7 +2045,7 @@ const sendState = (res, since, acceptEncoding = '') => {
   const unchanged = Boolean(since && since === snapshot.rev);
   const packed = !unchanged && acceptsGzip(acceptEncoding) ? gzipState(json) : null;
   res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'X-Monitor-Page': page, 'Vary': 'Accept-Encoding', ...(packed ? { 'Content-Encoding': 'gzip' } : {}) });
-  if (unchanged) return res.end(JSON.stringify({ unchanged: true, rev: snapshot.rev, machine: snapshot.state.machine, net: currentNet(), generatedAt: snapshot.state.generatedAt }));
+  if (unchanged) return res.end(JSON.stringify({ unchanged: true, rev: snapshot.rev, machine: snapshot.state.machine, net: currentNet(), health: snapshot.state.health, generatedAt: snapshot.state.generatedAt }));
   res.end(packed || json);
 };
 
@@ -2804,6 +2860,7 @@ const serve = () => http.createServer((req, res) => {
   setTimeout(runStateArchive, 60 * 1000).unref?.();
   setInterval(runStateArchive, 6 * 60 * 60 * 1000).unref?.();
   scheduler.start();
+  if (health) setInterval(runHealth, HEALTH_EVERY_MS).unref?.();
   startAutoGate();
   // the folders of credit runs that a killed server of this state folder left (not in tests, which run against the machine's own temp folder)
   if (WRITES_ENABLED && !process.env.AGENTDESK_KEEP_TEMP) setTimeout(() => removeLeftovers({ stateDir: STATE_DIR }).then((n) => n && console.log(`removed ${n} old folders of credit runs from the temp folder`)), 2000).unref?.();

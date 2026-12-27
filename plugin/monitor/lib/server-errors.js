@@ -36,6 +36,7 @@ const LABELS = [
   [/^agent activity: cannot read/, 'agent activity: cannot read'],
   [/^stall notice for .*? not posted/, 'stall notice not posted'],
   [/^test-names: could not read/, 'test names: could not read'],
+  [/^health(?=:| failed)/, 'health failed'],
 ];
 // "merge: ", "usage: " and "agentdesk guard: " are what the commands in lib/merge-guarded.js and lib/guard-install.js print in a
 // terminal; the server never runs them.
