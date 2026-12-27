@@ -483,13 +483,20 @@ The header is one row: the icon and the project's name, the verdict, the tabs (W
 
 Decisions and suggestions have no zone on the page. They open only from the hand and the bulb, one panel at a time; `Esc` or a click outside closes the panel.
 
+<img src="images/search-en.webp" width="560" alt="Search: the word order typed, and four tasks that match, each with its status and age">
+
+<img src="images/all-tasks-en.webp" width="560" alt="All tasks: each task with its status, how long ago, whether it is merged, and its gate mark">
+
+<img src="images/archive-en.webp" width="560" alt="The archive: archived agents with their task, model and result, and archived tasks">
+
+
 If the page gets no answer for a minute, the icons of the **Where** chip turn grey and the verdict says so.
 
 The browser tab's title starts with the number of cards waiting on you, for example `(3) AgentDesk - my-app`, and has no number at 0. It is the hand's count: a card you have clicked leaves the count at once, before the coordinator answers.
 
 ### The gear
 
-<img src="images/panel-settings-en.webp" width="480" alt="The gear's menu in three groups. Work: pause new tasks, work in parallel, most agents at once set to 3. Spending: Claude Console credit, off. Alerts in this browser: desktop notifications and sound. At the foot: report a problem, help, and the version">
+<img src="images/panel-settings-en.webp" width="480" alt="The gear's menu in three groups. Work: pause new tasks, work in parallel, most agents at once set to 3, push guard on. Spending: Claude Console credit, $14.20 of $50. Alerts in this browser: desktop notifications and sound. At the foot: report a problem, help, and the version">
 
 | Row | What it does | Where it is kept |
 | --- | --- | --- |
@@ -497,11 +504,15 @@ The browser tab's title starts with the number of cards waiting on you, for exam
 | **Work in parallel** | Off until you turn it on, see [How many agents at once](#how-many-agents-at-once-and-a-pause) | For this project, by the page's server |
 | **Most agents at once** | Plus and minus go one by one from 2 to 10; with the keyboard, the arrow keys. Faded while parallel work is off | For this project, by the page's server |
 | **Claude Console credit** | Off until you turn it on: the monitor starts tasks that fit by itself, paid with your own API key, up to a total for each key that you choose. The row shows what was spent of the limit, or why nothing starts, and opens a panel with the key, the limit and where work goes, see the same section | For this project, in `~/.agentdesk/credit`; the key in the system's store |
+| **Push guard** | On (warn, the default) or off; it shows block once that is set. See [The push guard](#the-push-guard) | For this project, by the page's server |
 | **Desktop notifications** | Off until you turn them on: a new card waiting on you, a gate that failed, a deploy that finished. The browser asks for permission only when you turn this on. If the browser blocks them, the row says so and your choice is remembered: they work as soon as you allow them there. Nothing is shown while the page is in front and focused. `"notifications": false` in the config removes the row | In this browser |
 | **Sound** | A beep for a new card that waits on you and for a failed gate | In this browser |
 | **Report a problem** | A problem or a suggestion for the AgentDesk project | Opens the [report window](#a-report-about-agentdesk) |
 
 Beside **Report a problem** at the foot of the menu, **Help** closes the menu and opens a short window on how to use the page; `Esc` or its close button closes it.
+
+<img src="images/help-window-en.webp" width="560" alt="The Help window: what to watch, and a table of what each kind of card means and what to do">
+
 
 `Esc`, a click outside or a second click on the gear closes the menu; so does switching to another tab. In a low window it scrolls.
 
@@ -511,12 +522,12 @@ Each row is one line. What it does in full is in its tooltip, and a screen reade
 
 Five cells in one row at the top of the Work tab. Each has an icon, a label and one value. A cell is a button: it jumps to the part of the page that explains it.
 
-<img src="images/top-strip-en.webp" width="860" alt="The header in one row and the five cells: Agents, Gate, Deploy, Load and Usage">
+<img src="images/top-strip-en.webp" width="860" alt="The five cells: Agents, Gate, Deploy, Load and Usage, with the alert lines, the credit bar, the role and status lines under them">
 
 | Cell | Value |
 | --- | --- |
 | **Agents** | How many agents are working (a dash when none works), with a thin bar that shows that number out of the most that may work at once (1 when parallel work is off). The tooltip says that limit in words and names each agent with its task and model. Background jobs (a gate, a deploy, a long command or a wait) and unclaimed edits in a worktree are not counted. An agent counts even when another one is on the same task, so the number can be higher than the running rows of Live operations. While work on your Console credit is on (your yes holds), the cell shows two halves: the robot with the number of working agents, and an amber key with the number of tasks running on the credit, a half at 0 dimmed. With a key saved and the work off, the key's half stays, dimmed, and says "off" |
-| **Gate** | The running gate's id with its percentage and a thin bar. When none runs, the id of the last gate, with "passed", "failed" or "stopped" beside the label; a dash when there is no gate on record |
+| **Gate** | The running gate's id with its percentage and a thin bar. When none runs, the id of the last gate, with "passed", "failed" or "stopped" beside the label; a dash when there is no gate on record. A gate that waits for the machine or the load shows its id with "waiting" |
 | **Deploy** | The label says where the deploy stands: **Deployed** with a green check, **To deploy** with the number of merged tasks that wait (the tooltip names them), or **Deploying** with a spinner. With no deploy on record it says **Deploy**, "Not deployed" |
 | **Load** | The 1-minute load average with a bar and a mark where "high" starts (the machine's core count, or `scheduler.loadStart`). The cell turns amber when the load is high and red in danger (above 3 times the core count for a minute). The tooltip has the level, the 1, 5 and 15 minute averages, the cores and the gates that run. See [the load levels](REFERENCE.md) |
 | **Usage** | What this project has used in all, in two figures. The robot: the tokens of its sessions since the monitor was activated here, without cache reads (input, output, cache write), in short form such as 222.9M; a dash before anything is counted. The amber key: the dollars of its tasks on your Console credit with the project's current key, since the first one with it, an estimate; the bill is in Console. It shows once a key is saved or something was spent, "$0.00" before the first task, and the tokens of those tasks are not in the robot's number. The tooltip has the full numbers and the dates. A click opens the **Model usage** panel on the Agents tab, which has today and the last 7 days too |
@@ -525,7 +536,7 @@ While a task runs on your Console credit, a bar under the cells says how many ru
 
 The page shows tokens, not dollars, except for work on your Console credit. See [section 8](#8-token-usage).
 
-<img src="images/credit-run-en.webp" width="860" alt="Work on Console credit in progress: the bar with Stop all under the cells, and API rows under Live operations">
+<img src="images/credit-run-en.webp" width="860" alt="Work on Console credit in progress: the bar with Stop all, and API rows under Live operations">
 
 ### The role line and the status line
 
@@ -563,9 +574,12 @@ After the computer slept, every wait above counts from the wake, not from before
 
 Every line ends with when the problem began, as a clock time and how long ago; a line with no time on record shows when the page first saw it.
 
-<img src="images/health-list-en.webp" width="860" alt="The alert lines with the server's health list: a stopped watcher, a result not delivered, a late janitor, each with since when">
+<img src="images/health-list-en.webp" width="860" alt="The alert lines with the server's health list: a stopped watcher, a result not delivered, the edit guard turned off on purpose (a muted line), each with since when">
 
 When only the schedule cannot be refreshed, a bar at the top says since when, and the figures that come from it (the gate figures) turn grey: they are old. After a minute without any answer the icons in the header go grey. The page goes on by itself once the server answers again; no reload is needed.
+
+<img src="images/disconnected-en.webp" width="860" alt="The page without an answer: the verdict reads Disconnected with the last update, a bar says the schedule could not be refreshed, and the first alert says the monitor is not updating">
+
 
 ### Ready now
 
@@ -600,9 +614,12 @@ The settings under **Work** in the gear's menu, for this project, tell the coord
 - **Work in parallel:** off by default, which means one task after another. Turned on, at most 2 to 10 agents work at once (2 unless you change it); while it is off the number shows faded and cannot be changed. The coordinator fills the free places with tasks that suit each other. Tasks that may touch the same files run one after the other. Every working agent counts, reviewers too; background jobs and gates do not. More agents at once use your plan's limits faster and load the computer more. Lowering the number stops nobody: the agents already at work go on. Once you have chosen here, by turning parallel work on or off or by the number, it is a real limit: an agent that the main session starts over it is refused (with parallel work off the limit is 1), and the coordinator is told who works, and waits or ends a finished one. A pause alone sets no limit. Agents that an agent starts itself and work on your Console credit are not refused, and neither is a finished agent that goes on after a message. In doubt an agent starts: one that delivered its report and only waits on a background command, or that gave no sign for 12 minutes (45 inside one long tool call), takes no place, so now and then one more than your number can work.
 - **Pause new tasks:** no new task starts until you lift the pause. A task already under way goes on through its review, fixes, gate and merge as usual; only tasks not yet started wait. What you ask for in the chat, or start with a **Start** button, still starts. While it is on, a line above "Ready now" says so and has a button that lifts it.
 
+<img src="images/pause-bar-en.webp" width="860" alt="The line New tasks are paused with its Resume button, under the alert lines and above the role line">
+
+
 **Work on your Claude Console credit** (Console below) works only with a key from Anthropic's Claude Console. It is extra, and off until you turn it on under the same gear. Then the server starts ready tasks by itself, paid with your Console API key, until your limit is used up. You say yes once, in a window of the system that names the amount, "with this key until you raise it", the models and the project, and again when you raise the limit, or after a stop, a crash or a restart of the computer. A restart of the monitor with `agentdesk restart`, also after an update, does not ask again.
 
-<img src="images/panel-credit-en.webp" width="480" alt="The Claude Console credit panel, turned on: the key is saved, $0.73 of the $20 limit is spent, at most 2 tasks at once, and work goes to the credit first">
+<img src="images/panel-credit-en.webp" width="480" alt="The Claude Console credit panel, turned on: the key is saved, $14.20 of the $50 limit for this key is spent, at most 2 tasks at once, and 3 of every 10 tasks go to the credit (Share)">
 
 - **The spending limit is a total for each key:** everything spent on the credit in this project with its current key counts against it, and what the runs at work have set aside. It does not start again with a new month or after a restart. Each key is counted on its own: a new key starts a fresh count, and needs your yes again; what earlier keys spent stays in the record and in the list of tasks but no longer counts. Deleting a key and adding the same one again does not start the count again: keys are told apart by the fingerprint described under **One key, one project**, never by the key itself. When what is left does not cover one more task, the work on your credit stops, the panel says so, and raising the limit starts it again. Choose it with the slider (up to $100, in steps of $5) or type it: whole dollars from $5 to $10,000. It is $10 until you change it. Nothing changes before you press **Save**: a lower limit then holds at once, a higher one asks in a window of the system while tasks may start. 0 means no spending: no task starts, those at work may finish, their results stay, and this cannot be turned on until you choose a higher limit. $1 to $4 is refused, because one run of Sonnet sets aside $1.46 and its review as much again. Once at least three runs of this project have a known cost, the panel also says about how many tasks the rest is enough for, from their average. That is an estimate too.
 - **One key, one project.** Each project has a key of its own in the system's store, and its git worktrees use the same one. A key that another project on this computer uses is refused, with that project's name, also where the key is only typed. Make a new key in Console for this project, or first delete the key in the other one: on its page, or with `agentdesk credit-key delete` in its folder. Deleting or replacing a key frees it. A project whose folder is gone, or on a disk that is not connected, does not hold its key: another project may take it, and if the folder comes back that project needs a new key. To compare, AgentDesk keeps a fingerprint of each key in `~/.agentdesk/credit/key-owners.json`; the key cannot be worked out from it. If that file is damaged, no key is saved, used or deleted until you delete the file and add each project's key again; the keys of the other projects stay in the system's store until each is saved again or deleted with `agentdesk credit-key delete`. This stops mistakes and is not a boundary: other computers do not know of it, and any program of your account can change the file.
@@ -668,6 +685,9 @@ Every open task (any status but `Done`) that Live operations does not show, in f
 | **Deferred** | You deferred it or the decision that names it ("You put it off"), or it is labelled `later` ("Starts only on your decision") |
 
 A task whose agent failed is first a red row in Live operations with an alert, for a day; then it is here.
+
+<img src="images/remaining-en.webp" width="560" alt="Remaining in four groups: tasks waiting on you, not started, stalled with nobody on it, and deferred, each row with its reason">
+
 
 #### Agents report their own progress
 
@@ -741,6 +761,9 @@ The hooks never stop your session when they fail; they write the error to `logs/
 
 The window never opens by itself. **Report a problem** under the gear opens it at any time, for a problem the page did not notice or for a suggestion.
 
+<img src="images/report-window-en.webp" width="560" alt="The report window: Problem or Suggestion, what you were doing, what happened, the versions added automatically, optional diagnostics, and Open in GitHub">
+
+
 Before the text reaches the page, folder paths, the project's name, your user and machine names, addresses and values that look like secrets are replaced with marks such as `<project>`. This works by pattern and can miss something, so read the text before you send it. A text too long for a link is copied instead, for you to paste in the form.
 
 #### Diagnostics
@@ -762,6 +785,9 @@ When the page does not open, run `node "<plugin folder>/cli/agentdesk.js" diagno
 ### The suggestions panel (bulb icon)
 
 Every Backlog.md draft of the project is an idea here, with or without a label; one labelled `later` is listed among those for later. An idea is something that would help the project and that nobody asked for. The coordinator writes one when work or a review shows it, and takes a short look after a release or a finished batch, with at most three new ones open at a time. **Do it** turns the draft into a task and starts it, **Later** parks it and **Back to suggestions** returns it, **Dismiss** archives it after asking for a reason. Answering is optional.
+
+<img src="images/suggestions-en.webp" width="560" alt="The suggestions panel: two ideas from the coordinator with their priority, each with Do it, Later and Dismiss">
+
 
 ### The details drawer
 
@@ -850,7 +876,7 @@ agentdesk gate MAIN --events-only            # only GATE-STEP / GATE-FAIL / GATE
 - **Exit code.** 0 when the command passes. The record goes to `checks.json` and the output to `logs/<id>.log`.
 - **Cache.** A pass is remembered by git tree, Node.js major version and lane command. A clean checkout whose tree already passed is recorded as passed without running (for example main right after merging a branch that was gated). A full pass also satisfies a fast gate, not the other way round. A dirty checkout always runs. `AGENTDESK_GATE_NO_CACHE=1` forces a run.
 - **Locks.** One gate per id and per checkout, and one full-lane gate at a time in the project. A second one waits (by default 15 minutes for the same id or checkout, 45 for the full lane or the browser lock), then usually returns the first one's cached pass.
-- **One heavy run on the computer.** A full gate of any project, and AgentDesk's own `npm test`, also take the machine lock, so two projects' full suites do not run at once. A waiting gate shows on the page who holds it and about how long it has left ("Waiting for the machine: project teampulse (MAIN) is being checked since 10:42, about 4 minutes left"), and reports `GATE-STEP waiting-for-machine-lock`. The wait never fails a gate: after 60 minutes in all, or at once when the holder is past its own time limit, the gate runs anyway and says so in amber. The rules are in the [reference](REFERENCE.md).
+- **One heavy run on the computer.** A full gate of any project, and AgentDesk's own `npm test`, also take the machine lock, so two projects' full suites do not run at once. A waiting gate shows on the page who holds it and about how long it has left ("Waiting for the machine: project shop-api (MAIN) is being checked since 10:42, about 4 minutes left"), and reports `GATE-STEP waiting-for-machine-lock`. The wait never fails a gate: after 60 minutes in all, or at once when the holder is past its own time limit, the gate runs anyway and says so in amber. The rules are in the [reference](REFERENCE.md).
 - **node_modules.** In a project with dependencies, a worktree without `node_modules` gets a link to the main checkout's, and `/node_modules` is added to git's `info/exclude`. With nothing to link, or a broken link, the gate fails as not run and says what to do.
 - **Busy machine.** Every gate, task or `MAIN`, waits before its tests while the 1-minute load average is above the machine's core count (`gate.loadStartPerCore` times the cores; `AGENTDESK_GATE_LOAD_MAX` overrides it), looking every 30 seconds (`AGENTDESK_GATE_LOAD_POLL_S`), with no time limit unless `AGENTDESK_GATE_LOAD_WAIT_S` sets one. After 30 minutes it opens one decision card that asks whether to start now (`AGENTDESK_GATE_LOAD_CARD_S`). The wait comes before the machine lock. See [the load levels](REFERENCE.md).
 - **Sleep.** On macOS the gate starts `caffeinate -i -s -w <its pid>`, so the Mac does not sleep while it runs. On Linux it holds a `systemd-inhibit` lock against idle and sleep, if that command exists and the system allows it; otherwise (a container, no systemd, some ssh sessions) the gate runs normally and the machine may sleep. The line `keep awake:` in the gate's log says which. `AGENTDESK_GATE_NO_CAFFEINATE=1` turns it off on both.
@@ -862,7 +888,7 @@ agentdesk gate MAIN --events-only            # only GATE-STEP / GATE-FAIL / GATE
 - **Live view.** With Node's test runner the page shows tests as they finish. Other runners still get a time bar and the final result.
 - **Before it starts** the gate runs the janitor for leftover dev servers, fixture servers and headless browsers, so a stale server cannot fail the run.
 
-<img src="images/gates-en.webp" width="860" alt="A running gate: its steps, the tests that run now, the failed ones grouped by file, and a gate that waits for the machine lock">
+<img src="images/gates-en.webp" width="860" alt="The Gates table: a fast gate that runs, a full gate that waits for the machine lock, and past passes">
 
 The lock rules in full are in [JANITOR.md](JANITOR.md).
 

@@ -170,7 +170,7 @@ From here, work as usual: ask Claude to start agents, and they appear on the pag
 
 ### The whole day on one page
 
-<img src="docs/images/monitor-en.webp" width="860" alt="The monitor in a wide window: usage, live operations, gates, deploys and recent changes">
+<img src="docs/images/monitor-en.webp" width="860" alt="The monitor in a wide window: usage, live operations, deploys and recent changes">
 
 *In a wide window the page uses two columns: the work, then deploys and news.*
 
@@ -237,7 +237,7 @@ You need not watch the page: under the gear you can turn on desktop notification
 - **On your own Linux server.** With `gate.remote` the full suite runs in a container without network on a server of yours, and only a signed result that matches the commit can merge.
 - **A git hook as well.** `agentdesk guard install` adds a git hook that refuses to move the main branch to any commit without a passed gate, whoever runs git.
 
-<img src="docs/images/gates-en.webp" width="860" alt="A running gate: its steps, the tests that run now and the failed ones by file">
+<img src="docs/images/gates-en.webp" width="860" alt="The Gates table: a fast gate that runs, a full gate that waits for the machine lock, and past passes">
 
 **It runs your tests as a gate.** It shows the run live, remembers a pass for the same tree, never runs two gates in one checkout, and lets only one heavy test run use the computer at a time, across your projects. When the machine is busy, a gate waits before its tests and keeps its place.
 
@@ -258,7 +258,7 @@ All the rules are on the [janitor page](docs/JANITOR.md).
 - **The monitor itself** starts nothing unless you turn on one of two things: [work on your Console credit](docs/GUIDE.md#how-many-agents-at-once-and-a-pause), where it starts tasks that fit, paid with your own key from Anthropic's Claude Console (the only kind of key it takes), and `autoGate`, where it starts the next batch gate and merge.
 - **Nothing** deploys, pushes or publishes by itself. AgentDesk also does not record every tool call; for full traces, use an observability tool beside it.
 
-<img src="docs/images/panel-credit-en.webp" width="480" alt="The Claude Console credit panel, turned on: the key is saved, $0.73 of the $20 limit is spent, at most 2 tasks at once, and work goes to the credit first">
+<img src="docs/images/panel-credit-en.webp" width="480" alt="The Claude Console credit panel, turned on: the key is saved, $14.20 of the $50 limit for this key is spent, at most 2 tasks at once, and 3 of every 10 tasks go to the credit (Share)">
 
 While tasks run on your credit, a bar under the five cells says how many run and how many results wait for review, with **Stop all**. The runs show under Live operations with an "API" badge and their cost.
 

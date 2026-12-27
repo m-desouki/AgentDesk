@@ -127,7 +127,7 @@ This janitor works while the monitor runs: its watcher every 5 minutes, before a
 
 ### Work on your Console credit
 
-Off until you turn it on. It works only with a key from Anthropic's Claude Console. Once it is on, the monitor starts ready tasks by itself with your Console API key instead of your plan, until your limit is used up. The limit is a total and does not start again each month. You say yes once, in a window of the system that names the amount, "in all until you raise it", the models and the project, and again only when you raise the limit, or after a stop, a crash or a restart of the computer. A planned restart of the monitor (`restart`), also after an update, does not ask again. There is no question for each task.
+Off until you turn it on. It works only with a key from Anthropic's Claude Console. Once it is on, the monitor starts ready tasks by itself with your Console API key instead of your plan, until your limit is used up. The limit is a total for each key and does not start again each month. You say yes once, in a window of the system that names the amount, "with this key until you raise it", the models and the project, and again only when you raise the limit, or after a stop, a crash or a restart of the computer. A planned restart of the monitor (`restart`), also after an update, does not ask again. There is no question for each task.
 
 - **First, in Console:** make a workspace for this project, set its spend limit, and make the key in it. That limit is the only one that always holds.
 - **One key, one project.** Each project has a key of its own. A key that another project on this computer uses is refused, with that project's name: make a new key, or delete it there first. This stops mistakes; it is not a boundary.
