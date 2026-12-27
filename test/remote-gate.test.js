@@ -71,8 +71,10 @@ const runnerStub = (setup, { change = (record) => record, key = setup.runnerKey,
 };
 
 const quiet = { print: () => {}, random: () => 1 };
+// the runner's records are signed and checked with ssh-keygen (OpenSSH 8.2 or newer); the gate image has it
+const NO_KEYGEN = require('child_process').spawnSync('ssh-keygen', ['-Y', 'help'], { encoding: 'utf8' }).error ? 'no ssh-keygen here' : false;
 
-test('a signed pass for this commit, tree and nonce counts, and its runner, nonce and digest go to the ledger line', async () => {
+test('a signed pass for this commit, tree and nonce counts, and its runner, nonce and digest go to the ledger line', { skip: NO_KEYGEN }, async () => {
   const setup = setUp();
   const runner = runnerStub(setup);
   const lines = [];
@@ -88,13 +90,13 @@ test('a signed pass for this commit, tree and nonce counts, and its runner, nonc
   assert.notEqual(second.calls[0].nonce, runner.calls[0].nonce, 'a new nonce for each run');
 });
 
-test('a failing test on the runner is a normal fail', async () => {
+test('a failing test on the runner is a normal fail', { skip: NO_KEYGEN }, async () => {
   const setup = setUp();
   const runner = runnerStub(setup, { change: (record) => ({ ...record, result: 'fail', exitStatus: 1, counts: { ...record.counts, fail: 2 }, failed: ['the key stands under the counts (ar)'] }) });
   assert.equal((await remote.runRemoteGate({ config: setup.config, task: 'TASK-1', dir: setup.dir, commit: setup.commit }, { ...quiet, transport: runner.transport })).result, 'fail');
 });
 
-test('no result, and nothing for the ledger, when the commit, tree, nonce, runner, log or skips do not match', async (t) => {
+test('no result, and nothing for the ledger, when the commit, tree, nonce, runner, log or skips do not match', { skip: NO_KEYGEN }, async (t) => {
   const setup = setUp();
   const cases = {
     'an old answer (another nonce)': { change: (record) => ({ ...record, nonce: 'f'.repeat(32) }), why: /nonce is "f+", not/ },
@@ -117,7 +119,7 @@ test('no result, and nothing for the ledger, when the commit, tree, nonce, runne
   }
 });
 
-test('the signature must be the runner\'s, over these very bytes, for the agentdesk-gate namespace', async (t) => {
+test('the signature must be the runner\'s, over these very bytes, for the agentdesk-gate namespace', { skip: NO_KEYGEN }, async (t) => {
   const setup = setUp();
   const run = async (transport) => {
     const lines = [];
@@ -153,7 +155,7 @@ test('the signature must be the runner\'s, over these very bytes, for the agentd
   });
 });
 
-test('after a pass the macOS lane runs here, and its fail fails the gate', async () => {
+test('after a pass the macOS lane runs here, and its fail fails the gate', { skip: NO_KEYGEN }, async () => {
   const setup = setUp({ remoteConfig: { macLane: 'npm run test:mac' } });
   const asked = [];
   const runMacLane = async (given) => { asked.push(given); return 'fail'; };
@@ -165,7 +167,7 @@ test('after a pass the macOS lane runs here, and its fail fails the gate', async
   assert.equal((await remote.runMacLane({ dir: setup.dir, command: 'exit 3' })), 'fail');
 });
 
-test('a recheck here that differs stops trusting the runner, and the local result counts until the file is removed', async () => {
+test('a recheck here that differs stops trusting the runner, and the local result counts until the file is removed', { skip: NO_KEYGEN }, async () => {
   const setup = setUp();
   const local = [];
   const runLocalGate = async (given) => { local.push(given.commit); return 'fail'; };
@@ -180,7 +182,7 @@ test('a recheck here that differs stops trusting the runner, and the local resul
   assert.deepEqual(next, { result: 'pass', record: { lane: 'local', remoteDistrusted: true } });
 });
 
-test('a recheck that agrees is noted, and recheckOneIn 0 never rechecks', async () => {
+test('a recheck that agrees is noted, and recheckOneIn 0 never rechecks', { skip: NO_KEYGEN }, async () => {
   const setup = setUp();
   const outcome = await remote.runRemoteGate({ config: setup.config, task: 'TASK-1', dir: setup.dir, commit: setup.commit }, { ...quiet, random: () => 0, transport: runnerStub(setup).transport, runLocalGate: async () => 'pass' });
   assert.deepEqual([outcome.result, outcome.record.recheck, fs.existsSync(path.join(setup.config.stateDir, remote.DISTRUST))], ['pass', 'pass', false]);
@@ -189,7 +191,7 @@ test('a recheck that agrees is noted, and recheckOneIn 0 never rechecks', async 
   assert.equal(asked.record.recheck, undefined);
 });
 
-test('switched off by default: merge runs the local gate and never a runner; on, it records the runner\'s fields', async () => {
+test('switched off by default: merge runs the local gate and never a runner; on, it records the runner\'s fields', { skip: NO_KEYGEN }, async () => {
   assert.equal(gateFor(loadConfig({ cwd: makeProject().root, env: {} })), runFullGate);
   const off = setUp();
   assert.equal(off.config.gate.remote.enabled, false);
