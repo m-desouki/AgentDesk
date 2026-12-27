@@ -72,6 +72,7 @@ const { shownPictures } = require('./lib/card-pictures');
 const { isRefused, maxBytesOf, openStateFile, readStateJson, readStateJsonOr, readStateText, sayRefused } = require('./lib/state-file');
 const { taskRefsOf, mergedBranchOf, taskBranchOf, taskMergeOf, claimMerges } = require('./lib/task-refs');
 const { isPutOnTip, undoneBy } = require('./lib/merge-proof');
+const { createShipped } = require('./lib/shipped');
 const { createRevertLookup } = require('./lib/revert-lookup');
 const { issuedCopy, loadIssued, pruneIssued, saveLedger } = require('./lib/issued-ledger');
 const { createClientClicks } = require('./lib/client-clicks');
@@ -758,17 +759,20 @@ const spentClickCheck = () => {
 };
 
 // Branch tips and the set merged into main, read with two git calls and reused for a second (one state build).
-let refsCache = { at: 0, tips: new Map(), merged: new Set() };
+// What git proves has shipped (lib/shipped.js): kept until a branch or tag moves; a slow or failing git keeps the old answer.
+const shipped = createShipped({ run: (args) => gitRun(PROJECT, args), main: MAIN_BRANCH });
+let refsCache = { at: 0, tips: new Map(), merged: new Set(), shipped: shipped.last() };
 // Always `await branchRefs()` once before using the sync helpers below (isBranchMerged / isMerged read the cache).
 const branchRefs = async () => {
   if (Date.now() - refsCache.at < 1000) return refsCache;
-  const [tipsOut, mergedOut] = await Promise.all([
+  const [tipsOut, mergedOut, proof] = await Promise.all([
     git(PROJECT, ['for-each-ref', '--format=%(refname:short) %(objectname)', 'refs/heads']),
     git(PROJECT, ['branch', '--merged', MAIN_BRANCH, '--format=%(refname:short)']),
+    shipped.read(),
   ]);
   const tips = new Map(tipsOut.split('\n').filter(Boolean).map((l) => l.split(' ')));
   const merged = new Set(mergedOut.split('\n').map((l) => l.trim()).filter(Boolean));
-  refsCache = { at: Date.now(), tips, merged };
+  refsCache = { at: Date.now(), tips, merged, shipped: proof };
   return refsCache;
 };
 
@@ -785,9 +789,18 @@ const visibleRequests = (all) => {
   return [...open, ...closed].sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
 };
 
-// A task branch counts as merged when it is an ancestor of main, or when no branch exists.
-const isMerged = (id) => {
-  const { tips, merged } = refsCache;
+// Whether a Done task is in main, as git proves it (lib/shipped.js): true, false only when its branch has work of its own newer than
+// main, null when a branch exists and nothing is proven (the page then says nothing about shipping). No task branch at all (an empty
+// branch is none): true. Nothing proven from the branches, but a merge on main that names the task and was not reverted: true.
+// merges: mainMerges() rows after claimMerges. Until git gave its first answer, the old rule: the first task branch that exists counts
+// when it is an ancestor of main.
+const isMerged = (id, merges = []) => {
+  const { tips, merged, shipped: proof } = refsCache;
+  if (proof.key) {
+    const said = proof.tasks.get(id);
+    if (said === '' && merges.some((m) => !m.undone && m.backlogId === id)) return true;
+    return said === 'in' ? true : said === 'out' ? false : said === '' ? null : true;
+  }
   for (const name of taskBranchNames(id)) {
     if (!tips.has(name)) continue;
     return merged.has(name);
@@ -1105,7 +1118,7 @@ const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees 
   const gateRunning = (c) => !!c && c.result === 'running' && (liveGates.has(c.task) || now - Date.parse(c.startedAt || c.queuedAt || 0) < 20000);
   // a gate waiting for the machine lock (phase 'queued', no startedAt yet) is no run: its row waits, with the wait's clock
   const gateQueued = (c) => gateRunning(c) && c.phase === 'queued';
-  const fresh = (a) => a.status === 'working' && !isPresumedGone(a, now);
+  const fresh = (a) => a.status === 'working' && !isPresumedGone(a, now, agents);
   const list = Object.values(agents).filter((a) => a && typeof a === 'object' && typeof a.id === 'string');
   const byTask = new Map();
   for (const a of list) {
@@ -1461,7 +1474,8 @@ const collectState = async () => {
 
   const { tasks, archivedTasks, ownStatus } = await readTasks(worktrees);
 
-  const agents = liveView(readJson(path.join(STATE_DIR, 'agents.json')), { isDone: (id) => tasks.get(id)?.status === 'Done', isGone: (a) => isPresumedGone(a) });
+  const recordedRows = readJson(path.join(STATE_DIR, 'agents.json'));
+  const agents = liveView(recordedRows, { isDone: (id) => tasks.get(id)?.status === 'Done', isGone: (a) => isPresumedGone(a, Date.now(), recordedRows) });
   const taskWaits = await liveTaskWaits(waits, { tasks, archivedTasks, ownStatus, agents });
   for (const id of finishedAgentIds) if (!agents[id]) finishedAgentIds.delete(id); // archived: forget it
   const checks = gateResult.readChecks(readJson(path.join(STATE_DIR, 'checks.json')));
@@ -1511,7 +1525,7 @@ const collectState = async () => {
     const startedAfterMerge = !!mergeDate && Date.parse(a.startedAt || 0) > Date.parse(mergeDate);
     const taskFinished = a.status === 'working' && TASK_IN.test(taskId) && !/^deploy-/.test(a.id) && a.role !== 'deploy'
       && ((taskRow?.status === 'Done' && !startedAfterDone) || (mergeDate !== undefined && !startedAfterMerge && !stillWorksAfterMerge(a) && !alsoTasksOf(a).some((id) => tasks.has(id) && tasks.get(id).status !== 'Done')));
-    const silent = !taskFinished && isPresumedGone(a);
+    const silent = !taskFinished && isPresumedGone(a, Date.now(), agents);
     if (taskFinished) finishedAgentIds.add(a.id); else finishedAgentIds.delete(a.id);
     // The agent's own id wins; when its branch task/<id> really holds another backlog task, the title would be wrong, so show only the id.
     const held = TASK_IN.test(taskId) && branchFor.has(taskId) ? heldOf(branchFor.get(taskId)) : '';
@@ -1720,10 +1734,11 @@ const collectState = async () => {
     // deployState: 'pending' (merged, not live yet) | 'deployed' | '' (not merged, or no code merge to track).
     // branch: the task's own branch (lib/task-refs.js), '' when none is known; checkout: the checkout its file was read from
     // (before 0.2.1 `branch` was that checkout, so a merged task showed "main")
-    tasks: [...tasks.values()].map((t) => ({ ...t, ownerSettled: settledByOwner(newestRequest.get(t.id), { staleAfterMs }), branch: taskBranchOf({ id: String(t.id).toUpperCase(), names: taskBranchNames(String(t.id).toUpperCase()), task: t, tips: refsCache.tips, agents: agentsByTask.get(String(t.id).toUpperCase()) || [], worktrees, mainBranch: MAIN_BRANCH }), checkout: t.branch, deferred: deferredTaskIds.has(t.id), check: checks[t.id] || null, merged: t.status === 'Done' ? isMerged(t.id) : false, deployState: deploy.states[t.id] || '', ...(mergedOpen.has(t.id) ? { mergedOnMain: mergedOpen.get(t.id) } : {}), ...(statusNotes.has(t.id) ? { statusNote: statusNotes.get(t.id) } : {}),...(askedOf(t) ? { asked: askedOf(t) } : {}), ...(unclosed.has(t.id) ? { mergedUnclosed: true } : {}) })),
+    tasks: [...tasks.values()].map((t) => ({ ...t, ownerSettled: settledByOwner(newestRequest.get(t.id), { staleAfterMs }), branch: taskBranchOf({ id: String(t.id).toUpperCase(), names: taskBranchNames(String(t.id).toUpperCase()), task: t, tips: refsCache.tips, agents: agentsByTask.get(String(t.id).toUpperCase()) || [], worktrees, mainBranch: MAIN_BRANCH }), checkout: t.branch, deferred: deferredTaskIds.has(t.id), check: checks[t.id] || null, merged: t.status === 'Done' ? isMerged(t.id, merges) : false, deployState: deploy.states[t.id] || '', ...(mergedOpen.has(t.id) ? { mergedOnMain: mergedOpen.get(t.id) } : {}), ...(statusNotes.has(t.id) ? { statusNote: statusNotes.get(t.id) } : {}),...(askedOf(t) ? { asked: askedOf(t) } : {}), ...(unclosed.has(t.id) ? { mergedUnclosed: true } : {}) })),
     archivedTasks,
     taskWaits, // TASK-n -> { on, target, why, at, until }
     deploy,
+    releases: refsCache.shipped.releases, // version tags v* on main, newest first: [{ name, time }] (lib/shipped.js)
     // ownerSettled on each decision, task, step and suggestion: the owner's click settled it, worked out from every request (the page gets
     // only the newest closed ones in "requests", too few to tell)
     decisions: decisions.map((d) => ({ ...d, fp: cardFingerprint('decision', d), ownerSettled: settledByOwner(newestRequest.get(d.id), { staleAfterMs }) })),
@@ -2185,6 +2200,13 @@ const taskDocOf = (text) => {
     lists: { acceptanceCriteria: parseChecklist(between(body, '<!-- AC:BEGIN -->', '<!-- AC:END -->')), definitionOfDone: parseDod(body) },
   };
 };
+// The tasks merges are claimed against (claimMerges), as the task list has them: the last state's rows, with this task as it reads now.
+const tasksForClaims = (id, created, meta) => {
+  const self = { ...meta, id, ...(created ? { created_date: created } : {}), ...taskRefsOf('', meta) };
+  const listed = (snapshot?.state?.tasks || []).filter((t) => String(t.id).toUpperCase() !== String(id).toUpperCase());
+  const row = (snapshot?.state?.tasks || []).find((t) => String(t.id).toUpperCase() === String(id).toUpperCase());
+  return [...listed, row ? { ...row, ...self, refCommit: self.refCommit || row.refCommit || '' } : self];
+};
 // Same rule as the task list (readTasks): main's file with what the worktrees' branches changed in it; the archive last.
 const readTaskDetails = async (id) => {
   await branchRefs();
@@ -2213,11 +2235,12 @@ const readTaskDetails = async (id) => {
     ...(updated ? { updated_date: updated } : {}),
     archived, description, plan, finalSummary, notes, ...lists,
     check: check && {
-      result: check.result || '', ...(check.interrupted ? { interrupted: true } : {}), commit: check.commit || '', exitCode: check.exitCode ?? null, finishedAt: check.finishedAt || '',
+      result: check.result || '', ...(check.interrupted ? { interrupted: true } : {}), commit: check.commit || '',
+      ...(Array.isArray(check.batch) ? { batch: check.batch.filter((one) => typeof one === 'string' && /^TASK-\d+(?:\.\d+)*$/i.test(one)) } : {}), exitCode: check.exitCode ?? null, finishedAt: check.finishedAt || '',
       ...['passed', 'failed', 'skipped', 'total'].reduce((o, k) => (typeof check[k] === 'number' ? { ...o, [k]: check[k] } : o), {}),
       log: typeof check.log === 'string' && path.resolve(check.log).startsWith(STATE_DIR + path.sep) ? check.log : '',
     },
-    merged: meta.status === 'Done' ? isMerged(id) : false,
+    merged: meta.status === 'Done' ? isMerged(id, claimMerges(await mainMerges(), tasksForClaims(id, created, meta))) : false,
   };
 };
 

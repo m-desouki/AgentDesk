@@ -14,6 +14,7 @@
 #     Put project names, host names, people's names and ports there. The list itself is never copied.
 #   - what the owner typed on the monitor, in every file (scripts/owner-text-check.js --all; skipped where there is no monitor
 #     state). It fails the export like the others: what is published cannot be taken back.
+#     A file that must hold such a text (a button's wording) is named with its request id in .owner-text-allow; see that script.
 # It creates no remote and pushes nothing.
 set -euo pipefail
 

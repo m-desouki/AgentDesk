@@ -5,7 +5,7 @@
 // a wait for a background job when the agent works again, and reopens a row the monitor had closed when its agent gives a new sign.
 // Silent ("no updates", presumed gone: lib/agent-stall.js isPresumedGone):
 //   - an agent inside a tool call that never answered: quiet for UPDATE_QUIET_MS (a long test run or foreground sub-agent sends
-//     nothing until the tool answers);
+//     nothing until the tool answers); one that waits for a working agent of its own is not silent (isPresumedGone);
 //   - a row recorded by hand with no trail: no updatedAt for UPDATE_QUIET_MS;
 //   - a row the hooks recorded, with no sign of its agent yet: only after NO_SIGN_QUIET_MS. Its session may still run the hooks of an older
 //     version, which give none: nothing can be said of that agent, so it is not hidden.

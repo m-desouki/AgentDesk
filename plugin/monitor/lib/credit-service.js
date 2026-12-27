@@ -146,6 +146,8 @@ const NAP_MS = 1000;
 const TOUCH_MS = 60 * 1000;
 const MAX_RESULTS = 6;
 const SHOWN_RUNS = 20;
+// A run beside a refused one that has had no answer hears its own refusal, which says what it cost: claude takes about 5 s for that.
+const REFUSAL_GRACE_MS = 30 * 1000;
 // Something is wrong that the other runs share: they end too.
 const REFUSED = ['bad-key', 'org-key'];
 const ENDS_ALL = [...REFUSED, 'wrong-payer', 'tampered'];
@@ -167,7 +169,7 @@ class CreditError extends Error {
 // onMove: something that beside() or parts() tells may be another now. isWithoutYes: the monitor's server, which leaves the yes and the key to
 // the credit host (lib/credit-client.js): whatever is asked, no yes is taken here.
 // extraEnv, consoleKey, typedKeyMs, lookMs, pauseOf, reach: for the tests.
-const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, base = '', language, readTask, findTasks, readWorkers = async () => [], isPlanReached = () => false, isPlanLimitTrusted = IS_PLAN_LIMIT_TRUSTED, isAsked = () => false, work, post, onChange = () => {}, onMove = () => {}, isWithoutYes = false, isReadOnly = false, env = process.env, consoleKey = createConsoleKey({ root, name, language, env }), claude, extraEnv = {}, typedKeyMs = TYPED_KEY_MS, lookMs = LOOK_FOR_TASKS_MS, pauseOf = pauseMs, reach = lookAtService, now = Date.now }) => {
+const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, base = '', language, readTask, findTasks, readWorkers = async () => [], isPlanReached = () => false, isPlanLimitTrusted = IS_PLAN_LIMIT_TRUSTED, isAsked = () => false, work, post, onChange = () => {}, onMove = () => {}, isWithoutYes = false, isReadOnly = false, env = process.env, consoleKey = createConsoleKey({ root, name, language, env }), claude, extraEnv = {}, typedKeyMs = TYPED_KEY_MS, lookMs = LOOK_FOR_TASKS_MS, pauseOf = pauseMs, refusalGraceMs = REFUSAL_GRACE_MS, reach = lookAtService, now = Date.now }) => {
   const runs = new Map(); // id of the build -> { shown, process, finished, ... }: a task with all its runs
   const projects = [root, repo];
   let yes = null; // { key, since, capUsd, tag }: what the owner said yes to, the key that was read with it, and the tag its runs count with
@@ -321,14 +323,14 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
     const isProof = (run) => run.basis === 'reported' && run.spentUsd > 0 && ![...REFUSED, 'wrong-payer'].includes(run.outcome);
     return last && !ended.some((run) => isProof(run) && Date.parse(run.endedAt) > Date.parse(last.endedAt)) ? last : undefined;
   };
-  // A task whose build Console refused the key of did nothing: it may begin once more when another key was saved since, or a later run has
+  // A task whose build Console refused the key of changed nothing and had no answer, or cost nothing: it may begin once more when another key was saved since, or a later run has
   // shown that the key is taken (lastRefusal). Never for the same refused key, so it cannot go round.
   const reopenRefused = () => {
     const { runs: record, tried } = spend.readCredit(root, env);
     const isAccepted = (run) => new Date(yes.since).getTime() > Date.parse(run.endedAt) || !lastRefusal(record);
     for (const task of tried) {
       const last = record.filter((run) => run.task === task).at(-1);
-      if (last && !last.of && REFUSED.includes(last.outcome) && last.spentUsd === 0 && !last.files && isAccepted(last)) spend.reopenTask(root, task, env);
+      if (last && !last.of && REFUSED.includes(last.outcome) && (last.spentUsd === 0 || last.isUnanswered) && !last.files && isAccepted(last)) spend.reopenTask(root, task, env);
     }
   };
   const sidesNow = async (record) => lastStarts({ workers: await readWorkers(), runs: record });
@@ -402,7 +404,7 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
     } catch (e) { console.error('credit: the limit could not be put back', e.code || 'error'); }
   };
   // Between two runs on a task there is no process to stop: then the next one does not start.
-  const stopRun = (run, reason) => { run.isStopped = true; run.process?.stop(reason); run.wake?.(); };
+  const stopRun = (run, reason) => { clearTimeout(run.grace); run.grace = null; run.isStopped = true; run.process?.stop(reason); run.wake?.(); };
   // ownStop: why, when it was not the owner who asked. A run that is stopped already keeps what stopped it.
   const stopFor = (run, ownStop) => {
     if (ownStop && !run.isStopped) run.ownStop = ownStop;
@@ -410,10 +412,22 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
   };
   const endRuns = (ownStop) => { for (const run of active()) stopFor(run, ownStop); };
   // What stopped the work for every task ends the other runs too. The owner did not stop those: the record says what did.
+  // A cut-off answer is billed and missing in claude's sum, so a run that is stopped counts one more. A refused key is refused to the others
+  // too: one that waits for its first answer is left to hear that, and nothing is guessed. An answer, or the end of the wait, stops it.
   const endOthers = (from, why) => {
     for (const run of active()) {
       if (run === from || run.isStopped) continue;
       run.endedBy = why;
+      if (REFUSED.includes(why)) {
+        run.ownStop = why;
+        const working = run.process;
+        if (working?.isSent && !run.stepAnswers) {
+          run.isStopped = true;
+          run.grace = setTimeout(() => stopRun(run, 'owner'), refusalGraceMs);
+          run.grace.unref();
+          continue;
+        }
+      }
       stopRun(run, 'owner');
     }
   };
@@ -551,7 +565,7 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
   const say = (line) => { try { post(line); } catch (e) { console.error('credit: the update could not be posted', e.code || 'error'); } };
   const tell = (shown) => {
     const vars = { task: shown.task, usd: dollars(shown.spentUsd) };
-    const why = i18n.translate(language, 'credit.outcomes')[shown.outcome] || shown.outcome;
+    const why = shown.endedBy && shown.outcome === 'owner' ? i18n.translate(language, 'credit.stops')[shown.endedBy] : i18n.translate(language, 'credit.outcomes')[shown.outcome] || shown.outcome;
     const text = shown.outcome === 'done' && shown.changed.length ? i18n.translate(language, 'credit.feed.done', { ...vars, n: shown.changed.length, branch: shown.branch })
       : shown.outcome === 'done' ? i18n.translate(language, 'credit.feed.unchanged', vars)
         : i18n.translate(language, 'credit.feed.ended', { ...vars, why: shown.status ? `${why} (${shown.status})` : why });
@@ -565,10 +579,14 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
   const settleStep = (run, result) => {
     const { shown, step, keyUsed } = run;
     const { paths = null, structured, answeredBy = [], tip = '', changed = [], outcome: ended, spentUsd, basis, seconds: _seconds, message = '', status = null, reason = '', ...facts } = result;
-    const outcome = ended === 'owner' && run.ownStop ? run.ownStop : ended;
+    // one that waits to hear its refusal may lose the connection instead: what ended it is still why it was to be stopped
+    const outcome = run.ownStop && (ended === 'owner' || (run.isStopped && WAITS.includes(ended))) ? run.ownStop : ended;
     const isReview = step.kind === 'review';
     const judged = isReview ? verdictOf({ outcome, structured, answeredBy }, step.model, (text) => runner.cleaned(text, keyUsed)) : null;
     run.process = null;
+    clearTimeout(run.grace);
+    run.grace = null;
+    const isBeside = REFUSED.includes(run.endedBy) && REFUSED.includes(outcome); // another end of its own is judged like any
     for (const name of ['status', 'reason']) delete shown[name];
     if (outcome !== 'done') Object.assign(shown, status && { status }, reason && { reason });
     // The service cut it off: the same run comes again, unless what it changed could not be committed and so nothing can go on from it.
@@ -601,7 +619,7 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
     let stopped = '';
     // A record that cannot be written keeps the whole reservation: too much counted, never too little. And nothing more starts.
     try {
-      stopped = spend.settle(root, step.id, { spentUsd, basis, outcome, isEmpty: step.kind === 'build' && !changed.length && !run.tree?.tip, files: isReview ? null : paths && paths.length, status, isFreed: run.isFreed, verdict: judged?.verdict, why: judged?.why, answeredBy: others, more: Boolean(next), isRed }, env);
+      stopped = spend.settle(root, step.id, { spentUsd, basis, outcome, isEmpty: step.kind === 'build' && !changed.length && !run.tree?.tip, files: isReview ? null : paths && paths.length, status, isFreed: run.isFreed, isUnanswered: REFUSED.includes(outcome) && result.answers === 0, isBeside, verdict: judged?.verdict, why: judged?.why, answeredBy: others, more: Boolean(next), isRed }, env);
       if (tip) spend.note(root, shown.id, { tip }, env);
       if (step.kind === 'build' && step.id !== shown.id && run.paths) spend.note(root, shown.id, { files: run.paths.length }, env);
     } catch (e) { forget(); console.error('credit: the cost of a run could not be recorded', e.code || 'error'); }
@@ -633,18 +651,19 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
     run.process = null;
     for (const name of ['step', 'stepModel', 'waits']) delete shown[name];
     Object.assign(shown, { phase: 'ended', endedAt: new Date(now()).toISOString() });
-    if (run.endedBy && shown.outcome === 'owner') {
+    if (run.endedBy && (shown.outcome === 'owner' || REFUSED.includes(shown.outcome))) {
       shown.endedBy = run.endedBy;
       try { spend.note(root, shown.id, { endedBy: run.endedBy }, env); } catch (e) { console.error('credit: why a run was stopped could not be noted', e.code || 'error'); }
     }
-    // It waited and had done nothing: no row and no line, and the task may begin anew once work may start here again.
+    // It waited and had done nothing: no row, and the task may begin anew once work may start here again. No line either, unless money was counted.
     if (run.isFreed && !run.isDropped) {
+      if (shown.spentUsd && !run.isCut) tell(shown);
       try { claims.dropTask(stateDir, shown.id); } catch (e) { console.error('credit: the row of a run could not be removed', e.code || 'error'); }
       return;
     }
     if (run.isFreed) { try { spend.closeTask(root, shown.task, env); } catch (e) { console.error('credit: a task could not be marked as tried', e.code || 'error'); } }
     const notStarted = shown.outcome === 'not-started' ? shown.error : undefined;
-    try { claims.endTask(stateDir, shown.id, ROW_STATUS[shown.outcome] || 'failed', { model: run.model, step: '', notStarted }); } catch (e) { console.error('credit: the row of a run could not be closed', e.code || 'error'); }
+    try { claims.endTask(stateDir, shown.id, (shown.endedBy ? 'stopped' : ROW_STATUS[shown.outcome]) || 'failed', { model: run.model, step: '', notStarted }); } catch (e) { console.error('credit: the row of a run could not be closed', e.code || 'error'); }
     if (!run.isCut && shown.outcome !== 'not-started') tell(shown);
     if (run.stopped) say({ kind: 'warn', ref: '', text: i18n.translate(language, 'credit.feed.stopped', { why: i18n.translate(language, 'credit.stops')[run.stopped] || run.stopped }) });
   };
@@ -717,13 +736,14 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
     spend.reserve(root, { id, task: shown.task, model: by, reserveUsd, agreedUsd: yes.capUsd, key: keyOfYes(), capUsd, ceilingUsd: MODELS[model].ceilingUsd, taskUsd: shown.spentUsd, kind, round, of: isFirst ? '' : shown.id }, env);
     delete shown.waits;
     run.isFreed = false;
+    run.stepAnswers = 0;
     onMove();
     if (hold) hold.probe = shown.id;
     Object.assign(run, { step: { id, kind, round, model: by }, keySince: yes.since, keyUsed: yes.key, stepAt: new Date(now()).toISOString(), touchedAt: now() });
     Object.assign(shown, { step: kind, stepModel: by, round, reserveUsd });
     if (!isFirst) { try { claims.stepTask(stateDir, shown.id, { model: by, kind, step: i18n.translate(language, 'credit.steps')[kind] || '' }); } catch { /* the row says what it said before */ } }
     const answered = shown.answers;
-    const onEvent = ({ answers }) => { shown.answers = answered + answers; if (!answers || hold?.probe !== shown.id) return; isLookWrong = isLookWrong || isTriedAnyway; hold = null; };
+    const onEvent = ({ answers }) => { shown.answers = answered + answers; run.stepAnswers = answers; if (answers && run.grace) stopRun(run, 'owner'); if (!answers || hold?.probe !== shown.id) return; isLookWrong = isLookWrong || isTriedAnyway; hold = null; };
     try {
       run.process = runner.startRun({ claude: file, key: yes.key, model: by, capUsd, prompt, repo, worktreesDir, base, task: shown.task, id: tree ? id : shown.id, extraEnv: runEnv(), onEvent, kind, tree, stateDir });
     } catch (e) {

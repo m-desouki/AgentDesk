@@ -40,7 +40,9 @@ const gateLock = require('./lib/gate-lock');
 const machineLock = require('./lib/machine-lock');
 const gateEstimate = require('./lib/gate-estimate');
 const gateEvents = require('./lib/gate-events');
-const { envValue, envName } = require('./lib/env-names');
+const { envValue, envName, OLD_NAMES } = require('./lib/env-names');
+// set for one gate (by `merge`, or by hand); its lane does not get them (see laneEnv)
+const GATE_CHOICE_NAMES = ['AGENTDESK_GATE_LANE', OLD_NAMES.AGENTDESK_GATE_LANE, 'AGENTDESK_GATE_BATCH'];
 const backgroundJobs = require('./lib/background-jobs');
 const { describePreflight, ensureNodeModules } = require('./lib/gate-preflight');
 const gateSafety = require('./lib/gate-safety');
@@ -77,8 +79,13 @@ const emitDone = (ok, word = ok ? 'passed' : 'failed') => emitEvent(`GATE-DONE $
 const GATE_ID = /^[A-Za-z0-9][\w.-]{0,63}$/;
 if (!GATE_ID.test(task)) { console.error(`verify: invalid gate id ${JSON.stringify(task)} (use TASK-n, MAIN, or letters, digits, dot, dash, underscore)`); process.exit(2); }
 
+// AGENTDESK_GATE_BATCH=TASK-a,TASK-b: `merge TASK-a:<branch> TASK-b:<branch>` (lib/merge-batch.js) runs this one gate for the merges of
+// all these tasks; the record and the log name them.
+const batch = (envValue('AGENTDESK_GATE_BATCH') || '').split(',').filter(Boolean);
+if (batch.some((id) => !/^TASK-\d+(?:\.\d+)*$/i.test(id))) { console.error(`${envName('AGENTDESK_GATE_BATCH')} must be TASK-n ids separated by commas`); process.exit(2); }
+const batchLine = batch.length ? `batch: one gate for the merges of ${batch.join(', ')}` : '';
 const now = () => new Date().toISOString();
-const record = (entry) => updateJson(FILE, (c) => { c[task] = { task, ...entry }; });
+const record = (entry) => updateJson(FILE, (c) => { c[task] = { task, ...entry, ...(batch.length ? { batch } : {}) }; });
 
 fs.mkdirSync(LOGS, { recursive: true });
 const log = path.join(LOGS, `${task}.log`);
@@ -513,6 +520,7 @@ const expectedLine = `expected about ${expected.seconds}s (${expected.source ===
 record({ result: 'running', commit, tree, lane, ...dirtyFlag(!tested.clean), startedAt: now(), ...(queuedAt ? { queuedAt } : {}), ...(machineRecord ? { machine: machineRecord } : {}) });
 for (const line of machineLines) console.log(`${task}: ${line}`);
 console.log(`${task}: ${laneLine}`);
+if (batchLine) console.log(`${task}: ${batchLine}`);
 console.log(`${task}: ${expectedLine}`);
 console.log(`${task}: ${preflightLine}`);
 if (batteryLine) console.log(`${task}: ${batteryLine}`);
@@ -543,9 +551,12 @@ const logFd = openToAppend(log);
 const machineEnv = machine ? { ...machine.laneEnv, AGENTDESK_TEST_TIMEOUT_S: '0' } : {};
 // a test that runs AgentDesk itself must find its own project, not the monitor this session is bound to
 const baseEnv = config.bound ? require('./lib/session-binding').withoutSession() : process.env;
+// The lane and the batch are this gate's own choice, never its lane's: a gate inside the lane (a test that runs one) picks its own.
+// `merge` sets both; left in, the inner TASK-n gates of test/browser-lock.test.js ran full and one waited for ever (TASK-511b).
 // AGENTDESK_GATE_RUN: a test run inside this lane is this gate's (scripts/test.js does not record it for the load guard on its own)
-const spawnOptions = { cwd: target, env: { ...baseEnv, ...machineEnv, AGENTDESK_GATE_RUN: task }, stdio: ['ignore', logFd, logFd], detached: true };
-fs.writeSync(logFd, `${laneLine}\n${preflightLine}\n${[browserPlanLine, keepAwakeLine, batteryLine, ...machineLines, launch.line, shellLine, loadWaitLine, modules.line].filter(Boolean).map((line) => `${line}\n`).join('')}`);
+const laneEnv = Object.fromEntries(Object.entries({ ...baseEnv, ...machineEnv }).filter(([name]) => !GATE_CHOICE_NAMES.includes(name)));
+const spawnOptions = { cwd: target, env: { ...laneEnv, AGENTDESK_GATE_RUN: task }, stdio: ['ignore', logFd, logFd], detached: true };
+fs.writeSync(logFd, `${laneLine}\n${preflightLine}\n${[batchLine, browserPlanLine, keepAwakeLine, batteryLine, ...machineLines, launch.line, shellLine, loadWaitLine, modules.line].filter(Boolean).map((line) => `${line}\n`).join('')}`);
 
 let timedOut = false;
 

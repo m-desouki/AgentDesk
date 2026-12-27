@@ -80,6 +80,13 @@ const LOOKED_AT = {
     "'merge', '-q', '--no-ff', '--no-edit', '-m', message, tip",
     "'merge', '-q', '--ff-only', commit",
   ],
+  // branch names checked with lib/branch-name.js only after refs/heads/ or in a message after its -m; commits from rev-parse; paths made here
+  'monitor/lib/merge-batch.js': [
+    "'merge', '-q', '--no-ff', '--no-edit', '-m', message, tip",
+    "'reset', '-q', '--hard', before",
+    "'worktree', 'add', '-q', '--lock', '--reason', reason, '--detach', '--', dir, commit",
+    "'merge', '-q', '--ff-only', commit",
+  ],
   'monitor/lib/scheduler/service.js': [
     "'merge-base', deps.mainBranch, 'HEAD'",
     "'diff', '--name-only', base",
@@ -87,6 +94,10 @@ const LOOKED_AT = {
   // the checked main branch before "..", then refs/heads/<branch> or the word HEAD
   'monitor/lib/scheduler/unfinished.js': [
     "'rev-list', '--count', `${mainBranch}..${ref}`",
+  ],
+  // constants only: the format, "refs/heads/" and "refs/tags/v*"
+  'monitor/lib/shipped.js': [
+    "'for-each-ref', REF_FORMAT, HEADS, `${TAGS}v*`",
   ],
   'monitor/lib/survey.js': [
     "'rev-parse', '--verify', '--quiet', `${name}^{commit}`",

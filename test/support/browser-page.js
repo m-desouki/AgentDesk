@@ -4,7 +4,7 @@ const fs = require('fs');
 const net = require('net');
 const path = require('path');
 const { makeProject, startScript, waitFor, tmpDir } = require('../helpers');
-const { CHROME, startChrome } = require('./chrome');
+const { CHROME, startChrome, stopChrome } = require('./chrome');
 
 const SKIP = (!CHROME && 'no Chrome here') || (typeof WebSocket !== 'function' && 'this Node has no WebSocket (22 and later do)');
 const connect = (url) => new Promise((resolve, reject) => {
@@ -34,8 +34,7 @@ const openPage = async (t, config = {}, { files, moreEnv = () => ({}), preload =
   let session;
   t.after(async () => {
     session?.close();
-    const exited = new Promise((resolve) => chrome.once('exit', resolve));
-    chrome.kill('SIGKILL'); await exited;
+    await stopChrome(chrome);
     server.child.kill('SIGTERM'); await server.exited;
     try { fs.chmodSync(env.AGENTDESK_HOME, 0o700); } catch { /* not made */ }
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });

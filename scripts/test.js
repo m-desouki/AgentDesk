@@ -10,6 +10,7 @@
 // says so, and keeps the limit.
 // With no file named it first looks for the owner's words in the lines added since main (scripts/owner-text-check.js): the gate
 // runs `npm test` before a merge. A run of named files leaves it out: it is a quick run while working, and the gate still looks.
+// Then, again only with no file named, `claude plugin validate plugin` where `claude` is on PATH (scripts/plugin-validate.js).
 // On Windows the suite leaves out the files listed in test/windows-skips.json, each printed with its reason; a named file runs.
 // The machine load (TASK-498): `node --test` gets --test-concurrency=<half the cores> unless the caller passed one. A run of named files
 // takes the light lock (scripts/test-lock.js: at most two of this project at once, none while the load is above 3 x the cores) instead
@@ -117,6 +118,10 @@ const main = () => {
   if (!named.length && fs.existsSync(path.join(__dirname, 'owner-text-check.js'))) {
     const found = require('./owner-text-check').main([ROOT]);
     if (found) { process.exitCode = found; return; }
+  }
+  if (!named.length && fs.existsSync(path.join(__dirname, 'plugin-validate.js'))) {
+    const failed = require('./plugin-validate').main(ROOT);
+    if (failed) { process.exitCode = failed; return; }
   }
   const run = named.length ? named : suiteFiles();
   // with no file named, `node --test` would look for tests by itself and run the skipped ones too
