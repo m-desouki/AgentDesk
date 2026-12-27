@@ -4,7 +4,7 @@ All notable changes. Versions follow [semantic versioning](https://semver.org): 
 
 ## Unreleased
 
-- **A decision option now says whether it means yes, no or later.** The coordinator sets `kind` on each option, and the buttons and the refusal of a second card after a rejection follow it instead of guessing from the words. An option without one, on any older card, is read as before.
+- **A decision option now says whether it means yes, no or later.** The coordinator sets `kind` on each option, and the buttons and the refusal of a second card after a rejection follow it instead of guessing from the words. An option without one, on any older card, is read as before, except that «اتركها كما في الصورة», «سيبه زي ما هو» and "leave it as is" are no longer taken for a refusal.
 - **The coordinator creates fewer tasks.** A small side issue in the files a task touches is fixed in that task, a reviewer's FIX items go back to the same builder, and what of one hand-back's leftovers earns a task goes into one grouped task (or joins an open one). A new task is for a problem that affects your real use (a wrong result, a false block, lost data, security); nits and wording are dropped, with the reason said.
 - **More «لا» options are read right.** «لا ضرر», «لا مشاكل» and «لا مانِع» or «لا بَأس» with tashkeel on the second word are a yes, and «لا مانع لدي لكن لا» is a no.
 - **A broken `task-waits.json` is no longer written over by the server.** When a recorded wait ended while the file did not read as JSON, for example while someone was editing it, the server replaced the file with its previous copy. It now leaves the file as it is and removes the ended waits once it reads again.

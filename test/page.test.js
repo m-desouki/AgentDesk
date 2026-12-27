@@ -166,6 +166,14 @@ test('the kind the card gave an option wins over its words; an option without on
   assert.deepEqual(buttons({ 'Wait for it': 'later' }, true).map((b) => b.cls), ['ok', 'pick all', 'no']);
 });
 
+test('an older card\'s option to keep a thing as it is does not read as a refusal; a bare «اتركه» still does', () => {
+  const choices = (labels) => labels.map((label) => `${label}=${buttonsOf(decisionButtons('decision-6', [label, 'تاني']))[0].choice}`);
+  const yes = ['اتركها كما في الصورة', 'اتركه كما هو', 'اتركها كما هي', 'سيبه زي ما هو', 'سيبها كما هي', 'Leave it as is', 'leave it as in the picture'];
+  assert.deepEqual(choices(yes), yes.map((label) => `${label}=accepted`));
+  const no = ['اتركه', 'اتركها', 'سيبه', 'اتركها كمان شوية', 'اتركه، كما قلت', 'لا، اتركه كما هو', 'leave it', 'Leave it for now', 'leave it aside'];
+  assert.deepEqual(choices(no), no.map((label) => `${label}=rejected`));
+});
+
 test('an option is kept apart with the direction of its own words, on a button and nowhere in the click', () => {
   const markup = decisionButtons('decision-4', ['الإبقاء على «القديم»', 'Keep "old"', '1.4']);
   assert.match(markup, /<bdi dir="rtl">الإبقاء على «القديم»<\/bdi><\/button>/);
