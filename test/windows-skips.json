@@ -26,6 +26,7 @@
   "credit-fate.test.js": "starts stand-ins for programs that have no .exe",
   "credit-leftovers.test.js": "removes folders by their owner, which Windows does not give",
   "credit-page.test.js": "starts the server, which uses ps, and a headless Chrome",
+  "plugin-validate.test.js": "fake claude is a sh script",
   "run-alerts.test.js": "starts stand-in programs, the server, which uses ps, and a headless Chrome",
   "credit-host.test.js": "there is no credit host on Windows: needs sh, ps and Unix sockets",
   "credit-record.test.js": "the record is guarded for the credit host alone, which Windows does not have",

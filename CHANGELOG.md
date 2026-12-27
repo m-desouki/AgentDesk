@@ -19,6 +19,7 @@ All notable changes. Versions follow [semantic versioning](https://semver.org): 
 - New rules in the skill: a gate waits while the load is high or an agent runs a full test suite, a gate that failed on a time limit under load is rerun once before it counts, and before saying two tasks can run together the coordinator compares the files their branches change (`git diff --name-only`). `/agentdesk:start` now points to the skill instead of repeating its rules in other words.
 - The idle-task reminder no longer offers to set a task back to To Do; only the owner does that.
 - **If you installed the git guard, run `agentdesk guard install` again in the project's main folder.** A hook from an earlier version keeps running its old script. The guard now reads its ledger from `.git/agentdesk/gate-ledger.jsonl`, which `agentdesk merge` writes beside the one in the state folder: git replaces an ignored file with the copy a commit holds, so a merged commit could bring a ledger whose pass line let a second merge through. A commit gated before the update has no line there; merge it again with `agentdesk merge`. `agentdesk start` and `agentdesk merge` now warn when the hook is ours but from another version; they never refuse because of it.
+- For people who work on AgentDesk: `npm test` with no file named, and so the gate, now also runs `claude plugin validate plugin` where `claude` is on PATH, without your sign-in.
 
 ## 1.8.0 (2026-12-25)
 
