@@ -10,6 +10,7 @@
   "engines": { "node": ">=20" },
   "scripts": {
     "test": "node scripts/test.js",
+    "test:mac": "node scripts/test-mac.js",
     "guards": "node scripts/guards.js",
     "validate": "claude plugin validate plugin"
   }
