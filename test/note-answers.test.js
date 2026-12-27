@@ -6,7 +6,7 @@ const fs = require('fs');
 const net = require('net');
 const path = require('path');
 const { makeProject, runScript, startScript, waitFor, readJson, withCardFp, pageCookie, tmpDir } = require('./helpers');
-const { CHROME, startChrome } = require('./support/chrome');
+const { CHROME, startChrome, stopChrome } = require('./support/chrome');
 const { latestNotes, CLOSED_CARD_MS } = require('../plugin/monitor/lib/note-answers');
 
 const NOTE = 'aaaaaaaaaaaaaa01', CLICK = 'bbbbbbbbbbbbbb02';
@@ -268,8 +268,7 @@ const openPage = async (t, base) => {
   let ws;
   t.after(async () => {
     ws?.close();
-    const exited = new Promise((resolve) => chrome.once('exit', resolve));
-    chrome.kill('SIGKILL'); await exited;
+    await stopChrome(chrome);
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
   const devtools = await waitFor(() => { try { return fs.readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0].trim() || null; } catch { return null; } }, { what: 'Chrome to start', timeoutMs: 30000 });

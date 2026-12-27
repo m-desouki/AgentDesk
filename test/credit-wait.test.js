@@ -295,7 +295,7 @@ test('a server killed during a pause: nothing stays set aside, what was spent co
     const before = recordOf(made);
     assert.deepEqual([before.reservedUsd, before.spentUsd > 0], [0, true]);
     child.kill('SIGKILL');
-    await new Promise((resolve) => { child.on('exit', resolve); });
+    if (child.exitCode === null && child.signalCode === null) await new Promise((resolve) => { child.on('exit', resolve); });
     made.tools.plan({});
     const next = await newOn(t, { tasks: ['TASK-1'], project: made.project, env: made.env });
     assert.ok(recordOf(next).spentUsd >= before.spentUsd, 'the money stays counted');
