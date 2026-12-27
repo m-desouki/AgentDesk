@@ -50,8 +50,8 @@
 //                       names the task since, and no last message of a turn did (lib/result-delivery.js; the page marks the task too).
 //                       At most twice per hand-back; settled even at a Stop that goes on because of a Stop hook. Off with "resultGuard": false.
 //                     - the last message leaves work for later ("the next step is …") and names no tracked item such as TASK-12 or #12 (each once, 0.2.51).
-//                     - the coordinator's last message is not in the monitor's "language": fewer than half of its prose letters, with code, ids,
-//                       paths, quotes and core terms taken out, and at least 20 of them (lib/reply-language.js). Asks for the same answer
+//                     - the coordinator's last message is not in the monitor's "language": fewer than a fifth of its prose letters, with code, ids,
+//                       paths, quotes and core terms taken out, and at least 30 of them (lib/reply-language.js). Asks for the same answer
 //                       again in that language. Off with "replyLanguage": false; the same switch drops the language line under the role lines.
 //                     Never when stop_hook_active is set (the turn already continues because of a Stop hook).
 //   PostToolUse(Bash, Monitor) a background shell (or a Monitor command, 0.2.2) running a long job (deploy, verify.js MAIN, bulk-approve, systemd-run) becomes a
@@ -379,7 +379,8 @@ const onUserPromptSubmit = async (config, event) => {
 };
 
 // The last message in another language than the monitor's (lib/reply-language.js): asked once to be written again. Only in the coordinator
-// session, which is told the language; only at a Stop that may block, so never twice in a turn. Kept apart from the other Stop checks.
+// session, which is told the language; only at a Stop that may block, so never twice in a turn, and not in a quiet turn (only
+// /agentdesk:status or stop). Kept apart from the other Stop checks.
 const languageAsk = (config, event) => {
   if (!replyLanguageOn(config) || !isCoordinatorSession(config, event)) return '';
   const language = languageOf(config);
@@ -401,7 +402,7 @@ const onStop = async (config, event) => {
   if (!mayBlock) return; // the turn already goes on because of a Stop hook: never block again
   let wrongLanguage = '';
   // Its own failure must not take the reminders below with it.
-  try { wrongLanguage = languageAsk(config, event); } catch (error) { logFailure(config, 'Stop', error); }
+  try { if (!turn.quiet) wrongLanguage = languageAsk(config, event); } catch (error) { logFailure(config, 'Stop', error); }
   const watcher = watcherStatus(config.stateDir);
   const fresh = leftToWatcher(watcher, Date.now());
   const pending = pendingRequests(config).filter((row) => !fresh(row));

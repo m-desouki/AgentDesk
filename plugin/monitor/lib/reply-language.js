@@ -5,17 +5,21 @@
 //
 // The Stop check (offLanguage): the last message of the turn is read, with what is not prose taken out first: code blocks, inline code,
 // links, paths, file names, ids (TASK-12, decision-7, #12, a commit's sha), names written as code (camelCase, snake_case, dotted, with
-// digits), quoted words («…», “…”, "…", someone else's words) and the core terms below. Of the Arabic and Latin letters left, fewer than
-// half in the monitor's language: the turn is held once, asking for the same answer rewritten. Never for fewer than MIN_LETTERS letters
-// left (a short line, or one that is only code and ids), never at a Stop that already goes on because of a Stop hook. A miss costs one
-// English reply; a false hold costs the owner a repeated answer, so every doubt goes to silence. "replyLanguage": false turns all of it off.
+// digits, hyphenated like session-guard), quoted words («…», “…”, "…", someone else's words) and the core terms below. Of the Arabic and
+// Latin letters left, fewer than a fifth in the monitor's language: the turn is held once, asking for the same answer rewritten. Never
+// for fewer than MIN_LETTERS letters left (a short line, or one that is only code and ids), never at a Stop that already goes on because
+// of a Stop hook, never in a turn that is only /agentdesk:status or stop. A miss costs one English reply; a false hold costs the owner a
+// repeated answer, so every doubt goes to silence. "replyLanguage": false turns all of it off.
+// The language is the one in monitor.json, not the switch each viewer has on the page.
 const i18n = require('../i18n');
 const { roleText } = require('./coordinator-role');
 
-// Measured on 920 last messages of one coordinator session (TASK-565): 7 English ones had 27 to 637 prose letters, the Arabic ones
-// never had a Latin majority at any length; 20 holds all 7 and leaves the shortest lines alone.
-const MIN_LETTERS = 20;
-const MIN_SHARE = 0.5;
+// Measured on the last messages of the coordinator sessions on record (TASK-565, TASK-566 review): every English reply had no Arabic
+// letter at all once code and ids were out, while an Arabic reply full of English names, titles and test names can fall well under half.
+// A fifth keeps those silent and still holds a reply written in the other language. 30 letters: a short Arabic line with a few English
+// terms left in it is never judged; the cost is a short English line (one of the 7 measured had 27 letters) that is let through.
+const MIN_LETTERS = 30;
+const MIN_SHARE = 0.2;
 
 const NAMES = { ar: 'Arabic', en: 'English' };
 const LINE_HEAD = 'AgentDesk reply language:';
@@ -63,11 +67,13 @@ const NOT_PROSE = [
   /«[^»\n]{0,400}»/g, // quoted words: someone else's
   /“[^”\n]{0,400}”/g,
   /"[^"\n]{0,400}"/g,
+  /(?<![\p{Script=Latin}\p{N}])'[^'\n]{1,400}'(?![\p{Script=Latin}\p{N}])/gu, // 'single quotes', not the apostrophe of it's
   /\b(?:TASK|decision|action|task|r)-[\w-]+/g, // ids
   /#\d+/g,
   /\b[0-9a-f]{7,40}\b/g, // a commit's sha
   /[\p{L}\p{N}_-]*[_\p{N}.][\p{L}\p{N}_.-]*[\p{L}\p{N}_]/gu, // names with digits, underscores or dots (file.js, v0.2.3, max_turns)
   /\b\p{Ll}+\p{Lu}[\p{L}\p{N}]*/gu, // camelCase
+  /\b[a-z]+(?:-[a-z]+)+\b/g, // hyphenated names (session-guard, record-agent)
   /\b\p{Lu}{2,}[\p{Lu}\p{N}]*\b/gu, // ACRONYMS
   /--?[a-z][\w-]*/gi, // command options
 ];

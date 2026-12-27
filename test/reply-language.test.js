@@ -26,6 +26,19 @@ const ARABIC = [
   'تم. https://github.com/example/project/pull/12 جاهز للمراجعة، وفيه commit واحد.',
   'دمجت 69d8e266 وa014712d في main، ونجح `node --test test/session-guard.test.js`.',
 ];
+// Arabic replies heavy with English that a reviewer found held by a first version (TASK-566 review): never held.
+const HEAVY_ARABIC = [
+  'الـ reviewer طلب FIX بسبب race condition في الـ watcher عند الإيقاف.',
+  'عدّلت session-guard وrecord-agent وrole-line وpending-clicks وstatus-reminder، ولم ألمس غيرها.',
+  'فشل الفحص بهذه الرسالة: AssertionError expected the hook to stay silent but it returned a block decision instead. أرسلته للوكيل.',
+  'هذه الاختبارات نجحت:\n- prompt carries the language line\n- compaction keeps the language line\n- english project is mirrored\n- subagent is never asked\nكلها سليمة.',
+  '| المهمة | العنوان |\n|---|---|\n| TASK-8 | Fix stale watcher heartbeat |\n| TASK-9 | Add load bar threshold mark |\n| TASK-10 | Remove old settings page |\nثلاث مهام مفتوحة.',
+  'آخر ما دُمج:\n- Merge TASK-41: branch task-41\n- Merge TASK-40: branch task-40\n- Fix watcher restart after sleep on macOS\nكل شيء على main.',
+  'ناتج التشغيل:\nserver listening on port 7421\nbutton watcher started\nqueue empty, nothing left to do\nانتهى بدون أخطاء.',
+  'فتحت بطاقة عنوانها Owner approves the public release of version two، وهي تنتظرك.',
+  "الرسالة 'permission denied while opening the socket file' جاءت من macOS.",
+  "كتب المالك: it's fine, don't worry about it now. فتركتها.",
+];
 // Lines with too few prose letters to judge, whatever they are written in: never held.
 const UNJUDGED = [
   `${fence}\nnode plugin/monitor/verify.js MAIN --lane full\n${fence}`,
@@ -44,7 +57,7 @@ const ENGLISH = [
 ];
 
 test('Arabic replies of every measured shape are never held in an Arabic project', () => {
-  for (const message of ARABIC) assert.equal(offLanguage(message, 'ar'), false, message);
+  for (const message of [...ARABIC, ...HEAVY_ARABIC]) assert.equal(offLanguage(message, 'ar'), false, message);
 });
 
 test('code, ids and short lines are never held, in either language', () => {
@@ -91,7 +104,7 @@ test('Stop holds an English last message once, with the request in place of "do 
   assert.equal(stop(project, ENGLISH[0], { stop_hook_active: true }), null, 'never at a Stop that already goes on');
   // Other checks may still hold some of these (a decision left with the owner): only the language request must never come.
   const askedBack = (output) => Boolean(output && output.reason.includes(offLanguageText('ar')));
-  for (const message of [...ARABIC, ...UNJUDGED]) assert.equal(askedBack(stop(project, message)), false, message);
+  for (const message of [...ARABIC, ...HEAVY_ARABIC, ...UNJUDGED]) assert.equal(askedBack(stop(project, message)), false, message);
 });
 
 test('an English project holds an Arabic last message and lets English pass', () => {
@@ -105,6 +118,10 @@ test('not held: "replyLanguage": false, a subagent, a session outside the checko
   assert.equal(stop(projectIn('ar'), ENGLISH[0], { agent_id: 'a1' }), null);
   assert.equal(stop(projectIn('ar'), ENGLISH[0], { cwd: require('os').tmpdir() }), null);
   assert.equal(stop(projectIn('fr'), ENGLISH[0]), null);
+  const quiet = projectIn('ar');
+  fire(quiet, { hook_event_name: 'UserPromptSubmit', prompt: '/agentdesk:status' });
+  const output = stop(quiet, ENGLISH[0]);
+  assert.ok(!output || !output.reason.includes(offLanguageText('ar')), 'a turn that is only /agentdesk:status');
 });
 
 test('the coordinator is told the language at every prompt, at a session start and in a compaction, right under the role lines', () => {
