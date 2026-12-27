@@ -213,7 +213,7 @@ const TOOLS = [
     name: 'monitor_task_wait',
     title: 'Record why a task waits',
     annotations: CHANGES,
-    description: 'Records why a task waits while no agent works on it: on another task, the release, the checks, a review, a moment or something else, with a short reason. A task has one wait, and a new one replaces it. The wait ends by itself once an agent starts on the task, its status changes (not to In Progress while a review, research or plan run is on it) or it is Done, the awaited task is Done, a new v* tag is on the main branch (release), or the moment has passed (time); clear ends it by hand.',
+    description: 'Records why a task waits while no agent works on it: on another task, the release, the checks, a review, a moment or something else, with a short reason. A task has one wait, and a new one replaces it. The wait ends by itself once an agent starts on the task, its status changes (not to In Progress) or it is Done, the awaited task is Done, a new v* tag is on the main branch (release), or the moment has passed (time); clear ends it by hand.',
     inputSchema: { type: 'object', properties: { task: text('TASK-n that waits'), on: text('What it waits on: task:TASK-n, release, checks, review, time:<ISO time with its zone> or other'), why: text('The reason, at most 200 characters on one line, in the project language'), clear: { type: 'boolean', description: 'true ends the wait; on and why are then left out' } }, required: ['task'] },
     run: ({ task, on, why, clear }) => runScript('wait.js', [task, ...(clear ? ['--clear'] : []), ...(on != null ? ['--on', on] : []), ...(why != null ? ['--why', why] : [])]),
   },

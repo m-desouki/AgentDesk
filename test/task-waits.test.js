@@ -36,7 +36,9 @@ test('every kind ends when a build or fix starts on the task, its status changes
     for (const more of [{ role: 'reviewer' }, { role: 'researcher' }, { role: 'planner' }, { role: 'executor', sideOf: 'TASK-9' }]) {
       assert.equal(isLive(one, { agents: [{ ...agent(at(1)), ...more }] }), true, `${one.on}: ${JSON.stringify(more)} leaves it`);
     }
-    assert.equal(isLive(one, { own: { 'TASK-9': 'In Progress' } }), false, `${one.on}: the status changed`);
+    assert.equal(isLive(one, { own: { 'TASK-9': 'Blocked' } }), false, `${one.on}: the status changed`);
+    // the status is often set before the run's row exists: In Progress alone says nothing about who works on it
+    assert.equal(isLive(one, { own: { 'TASK-9': 'In Progress' } }), true, `${one.on}: In Progress`);
     assert.equal(isLive(one, { board: { 'TASK-9': 'Done' } }), false, `${one.on}: Done`);
   }
 });
@@ -145,7 +147,7 @@ test('the server gives the live waits, drops one that ended, and answers with a 
   assert.deepEqual(Object.keys(first.taskWaits['TASK-9']).sort(), ['at', 'on', 'target', 'until', 'why']);
 
   git(project.root, 'tag', 'v1.0.0');
-  fs.writeFileSync(path.join(project.root, 'backlog/tasks/task-8 - B.md'), taskFile(8, 'In Progress'));
+  fs.writeFileSync(path.join(project.root, 'backlog/tasks/task-8 - B.md'), taskFile(8, 'Blocked'));
   await waitFor(async () => { const state = await read(); return state && !Object.keys(state.taskWaits).length; }, { what: 'both waits to end', timeoutMs: 90000 });
   await waitFor(() => !Object.keys(readJson(fileOf(project), { unread: 1 })).length, { what: 'the ended waits to leave the file' });
 
