@@ -65,4 +65,4 @@ const shareOut = ({ source, ofTen, fit, others, sides, isPlanReached = false }) 
   return { credit, due, plan };
 };
 
-module.exports = { IS_PLAN_LIMIT_TRUSTED, SOURCES, SHARES, sourcesOffered, lastStarts, countOf, shareOut };
+module.exports = { IS_PLAN_LIMIT_TRUSTED, SOURCES, SHARES, sourcesOffered, lastStarts, countOf, isCreditNext, shareOut };
