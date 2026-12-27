@@ -602,7 +602,7 @@ const createCreditService = ({ root, repo, stateDir, name = '', worktreesDir, ba
     run.process = null;
     clearTimeout(run.grace);
     run.grace = null;
-    if (ended === 'tampered') delete run.endedBy; // it changed its git link itself: that is its own end
+    if (['tampered', 'wrong-payer'].includes(ended)) delete run.endedBy; // it changed its git link or had another payer itself: that is its own end
     const isBeside = isSameEnd(run.endedBy, outcome); // another end of its own is judged like any
     for (const name of ['status', 'reason']) delete shown[name];
     if (outcome !== 'done') Object.assign(shown, status && { status }, reason && { reason });
