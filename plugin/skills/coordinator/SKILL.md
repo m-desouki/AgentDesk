@@ -106,6 +106,7 @@ agent → reviewer → task gate → merge → MAIN gate → deploy.
 - Merge only what passed; deploy only the commit MAIN passed, through the Monitor tool if it prints steps, under `caffeinate -i -s` on macOS. Then `monitor_record_deploy` and a feed line.
 
 ## Feed and cards
+- Write to the owner in the monitor's `language` (the line under your role lines names it), the short lines between tool calls too; core terms stay as they are: gate, deploy, commit, merge, push, TASK-n, file names, commands, model names, code. A last message in another language is asked back once, to be written again.
 - One `monitor_feed` line per step the owner wants (dispatched, reviewed, gate, merged, deployed, blocked): kind `info`, `done`, `warn` or `need`, with `ref`, short, in the project language.
 - Before asking the owner to try something, an agent tries it.
 - A choice: `monitor_decision_create` with summary, options and effects (set each option's `kind`: `yes` picks a way to settle it, keeping a thing as it is included; `no` only refuses the whole matter; `later` puts it off), recommendation, `task` (or `"none"`); `combinable` only if all may be taken. A manual step: `monitor_user_action_open`; a typed answer: the same with `question: true`.

@@ -50,6 +50,9 @@
 //                       names the task since, and no last message of a turn did (lib/result-delivery.js; the page marks the task too).
 //                       At most twice per hand-back; settled even at a Stop that goes on because of a Stop hook. Off with "resultGuard": false.
 //                     - the last message leaves work for later ("the next step is …") and names no tracked item such as TASK-12 or #12 (each once, 0.2.51).
+//                     - the coordinator's last message is not in the monitor's "language": fewer than half of its prose letters, with code, ids,
+//                       paths, quotes and core terms taken out, and at least 20 of them (lib/reply-language.js). Asks for the same answer
+//                       again in that language. Off with "replyLanguage": false; the same switch drops the language line under the role lines.
 //                     Never when stop_hook_active is set (the turn already continues because of a Stop hook).
 //   PostToolUse(Bash, Monitor) a background shell (or a Monitor command, 0.2.2) running a long job (deploy, verify.js MAIN, bulk-approve, systemd-run) becomes a
 //                     row on the monitor (lib/background-jobs.js); UserPromptSubmit closes it with the result, Stop when it no longer runs.
@@ -101,7 +104,8 @@ const { noteResumed, noteTurnEnd } = require('../monitor/lib/plan-limit');
 const { noteOwnerMessage } = require('../monitor/lib/finished-since');
 const { settleResults, resultText } = require('../monitor/lib/result-delivery');
 const { olderPluginNote } = require('../monitor/lib/server-version');
-const { roleText, compactInstructions, editRefusalOf, isCoordinatorSession, HANDBACK_REMINDER } = require('../monitor/lib/coordinator-role');
+const { compactInstructions, editRefusalOf, isCoordinatorSession, HANDBACK_REMINDER } = require('../monitor/lib/coordinator-role');
+const { roleWithLanguage, compactLanguageNote, isOn: replyLanguageOn, languageOf, offLanguage, offLanguageText } = require('../monitor/lib/reply-language');
 const { noteSession, noteOwnWork } = require('../monitor/lib/role-line');
 const { SERVER_CHECK_MS, NO_WATCHER_NEEDED, latestRequests, pendingRequests, describePending, leftToWatcher, pendingText, watcherText, serverListening, monitorExpected } = require('../monitor/lib/pending-clicks');
 const { turnFacts, askedText, thingCount, questionText, stepText, asksText, laterText } = require('../monitor/lib/turn-analysis');
@@ -351,7 +355,7 @@ const onUserPromptSubmit = async (config, event) => {
   // Its own failure must not take the reminders below with it.
   try { noteOwnerMessage(config, event.prompt); } catch (error) { logFailure(config, 'UserPromptSubmit', error); }
   roleNote(config, 'UserPromptSubmit', () => noteSession(config, event));
-  const parts = isCoordinatorSession(config, event) ? [roleText()] : [];
+  const parts = isCoordinatorSession(config, event) ? [roleWithLanguage(config)] : [];
   if (!guardOn(config)) return;
   const pending = pendingRequests(config);
   if (pending.length) parts.push(pendingText(await describePending(config, pending), pending.length));
@@ -374,6 +378,14 @@ const onUserPromptSubmit = async (config, event) => {
   if (parts.length) say({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: parts.join('\n\n') } });
 };
 
+// The last message in another language than the monitor's (lib/reply-language.js): asked once to be written again. Only in the coordinator
+// session, which is told the language; only at a Stop that may block, so never twice in a turn. Kept apart from the other Stop checks.
+const languageAsk = (config, event) => {
+  if (!replyLanguageOn(config) || !isCoordinatorSession(config, event)) return '';
+  const language = languageOf(config);
+  return offLanguage(event.last_assistant_message, language) ? offLanguageText(language) : '';
+};
+
 const onStop = async (config, event) => {
   const sessionId = event.session_id || 'session';
   const turn = { ...turnOf(config, sessionId), ...readAsked(config.stateDir, event.session_id) };
@@ -387,6 +399,9 @@ const onStop = async (config, event) => {
   // Its own failure must not take the reminders below with it.
   try { undelivered = resultAsk(config, sessionId, event, mayBlock && !turn.quiet); } catch (error) { logFailure(config, 'Stop', error); }
   if (!mayBlock) return; // the turn already goes on because of a Stop hook: never block again
+  let wrongLanguage = '';
+  // Its own failure must not take the reminders below with it.
+  try { wrongLanguage = languageAsk(config, event); } catch (error) { logFailure(config, 'Stop', error); }
   const watcher = watcherStatus(config.stateDir);
   const fresh = leftToWatcher(watcher, Date.now());
   const pending = pendingRequests(config).filter((row) => !fresh(row));
@@ -414,7 +429,7 @@ const onStop = async (config, event) => {
   let stale = '';
   // Its own failure must not take the reminders below with it.
   try { if (config.coordinatorReminders.enabled && !turn.quiet && !stillWaits(event)) stale = handbackAsk(config, sessionId, turn.at); } catch (error) { logFailure(config, 'Stop', error); }
-  if (!stale && !undelivered && !wanted.requests.length && !wanted.watcher && !wanted.questions.length && !wanted.step && !wanted.asks.length && !wanted.later) return;
+  if (!stale && !undelivered && !wrongLanguage && !wanted.requests.length && !wanted.watcher && !wanted.questions.length && !wanted.step && !wanted.asks.length && !wanted.later) return;
   const given = takeNudges(config, event.session_id || 'session', wanted);
   const reasons = [];
   if (given.requests.length) {
@@ -428,7 +443,8 @@ const onStop = async (config, event) => {
   if (given.later) reasons.push(laterText(wanted.later, config.taskCap.open !== null));
   if (stale) reasons.push(stale);
   if (undelivered) reasons.push(undelivered);
-  if (reasons.length) say({ decision: 'block', reason: [...reasons, NO_REPEAT].join('\n\n') });
+  // The rewrite in the monitor's language takes the place of "do not repeat": it is the one thing to write again.
+  if (reasons.length || wrongLanguage) say({ decision: 'block', reason: [...reasons, wrongLanguage || NO_REPEAT].join('\n\n') });
 };
 
 const onEdit = (config, event) => {
@@ -480,7 +496,7 @@ const onPreToolUse = (config, event) => {
 };
 
 // What PreCompact prints is added to the instructions of the summary.
-const onPreCompact = (config, event) => { if (isCoordinatorSession(config, event)) process.stdout.write(compactInstructions()); };
+const onPreCompact = (config, event) => { if (isCoordinatorSession(config, event)) process.stdout.write(`${compactInstructions()}${compactLanguageNote(config)}`); };
 
 // A command that failed may have written before it did: counted on the role line, and nothing else.
 const onPostToolUseFailure = (config, event) => { if (event.tool_name === 'Bash') roleNote(config, 'PostToolUseFailure', () => noteOwnWork(config, event)); };
