@@ -114,7 +114,7 @@ const workFacts = (settings, running) => {
   return {
     agents: settings.parallel ? `${running} of ${settings.agents} (${source})` : `${running} working; parallel work is off, one task after another (${source})`,
     ...(settings.paused ? { paused: true } : {}),
-    ...(settings.pushGuard && settings.pushGuard !== DEFAULTS.pushGuard ? { pushGuard: settings.pushGuard === 'off' ? 'the push guard is off (set on the page)' : 'the push guard refuses a push or publish without the owner\'s typed word in that turn (set on the page)' } : {}),
+    ...(settings.pushGuard && settings.pushGuard !== DEFAULTS.pushGuard ? { pushGuard: settings.pushGuard === 'off' ? 'the push guard is off (set on the page or with agentdesk push-guard)' : 'the push guard refuses a push or publish without the owner\'s typed word in that turn (set with agentdesk push-guard)' } : {}),
     ...(settings.problem ? { settings: `the file of the page's settings could not be used (${settings.problem}), these are the defaults` } : {}),
   };
 };
