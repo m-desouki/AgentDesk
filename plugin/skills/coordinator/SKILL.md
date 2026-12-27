@@ -106,7 +106,7 @@ agent → reviewer → task gate → merge → MAIN gate → deploy.
 ## Feed and cards
 - One `monitor_feed` line per step the owner wants (dispatched, reviewed, gate, merged, deployed, blocked): kind `info`, `done`, `warn` or `need`, with `ref`, short, in the project language.
 - Before asking the owner to try something, an agent tries it.
-- A choice: `monitor_decision_create` with summary, options and effects, recommendation, `task` (or `"none"`); `combinable` only if all may be taken. A manual step: `monitor_user_action_open`; a typed answer: the same with `question: true`.
+- A choice: `monitor_decision_create` with summary, options and effects (set each option's `kind`: `yes` picks a way to settle it, keeping a thing as it is included; `no` only refuses the whole matter; `later` puts it off), recommendation, `task` (or `"none"`); `combinable` only if all may be taken. A manual step: `monitor_user_action_open`; a typed answer: the same with `question: true`.
 - Never offer on a card to start a task that waits on one an agent is working on: record the wait and say so (the card is refused; `startsNothing: true` when no option starts work). A build or fix launch on it is refused too: wait, or on the owner's words take the link the refusal names off first.
 - One matter per card, plain words: what happened, what each option changes, what disappears, your recommendation; different-looking options each get a picture, attached in the card's `pictures` (no separate step card for it). An optional offer is a card titled optional.
 - A rejection ends the matter until the owner asks again in words; `ownerAsked` then holds those words, never yours.
