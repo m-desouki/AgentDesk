@@ -17,7 +17,9 @@
 //                     Work on the owner's Console credit that stopped by itself, with the reason: each stop once a session (lib/credit-stop.js).
 //                     It also writes the time of the owner's message, never the text (lib/finished-since.js), and when this turn started.
 //                     A prompt that Claude Code sends itself, with the result of a background task, closes that job's row.
-//                     Before all of it, in the coordinator session only, its role lines (lib/coordinator-role.js), and when the
+//                     Before all of it, in the coordinator session only, its role lines (lib/coordinator-role.js); at an owner's prompt,
+//                     the record in one short paragraph: tasks in progress, agents at work, the last gate, the credit
+//                     (lib/state-claims.js; off with "coordinatorReminders": false); and when the
 //                     prompt brings a background agent's result, a reminder to look at it before the owner gets it (off with
 //                     "coordinatorReminders": false; a foreground agent's comes from hooks/record-agent.js).
 //   PreCompact        prints the same role lines as instructions to the summary, so that the session after a compaction keeps them.
@@ -52,6 +54,9 @@
 //                     - a TASK agent the main session started handed back, and its result has not reached the owner: no feed line or card
 //                       names the task since, and no last message of a turn did (lib/result-delivery.js; the page marks the task too).
 //                       At most twice per hand-back; settled even at a Stop that goes on because of a Stop hook. Off with "resultGuard": false.
+//                     - in the coordinator session, a line of the last message gives a task a state word (done, merged, passed, running,
+//                       or the Arabic ones) that the record shows to be false (lib/state-claims.js; each once, any doubt is silence,
+//                       TASK-539). Off with "coordinatorReminders": false.
 //                     - the last message leaves work for later ("the next step is …") and names no tracked item such as TASK-12 or #12 (each once, 0.2.51).
 //                     - the coordinator's last message is not in the monitor's "language": fewer than a fifth (and fewer than 10) of its prose letters, with code, ids,
 //                       paths, quotes and core terms taken out, and at least 30 of them (lib/reply-language.js). Asks for the same answer
@@ -124,6 +129,7 @@ const { turnFacts, askedText, thingCount, questionText, stepText, asksText, late
 const { idleStopOf, idleStopText, patternsIn, keyOf: idleKeyOf, MAX_REFUSALS: MAX_IDLE_REFUSALS } = require('../monitor/lib/idle-stop');
 const { planLimitFacts } = require('../monitor/lib/plan-limit');
 const { isRootOf } = require('../monitor/lib/checkouts');
+const { snapshotOf, falseClaims, claimsText } = require('../monitor/lib/state-claims');
 
 const NUDGE_EVERY_MS = 30 * 60 * 1000;
 const KEEP_NUDGES_MS = 14 * 24 * 3600 * 1000;
@@ -145,7 +151,7 @@ const nudgesFile = (config) => path.join(config.stateDir, 'hook-nudges.json');
 const hashOf = (text) => crypto.createHash('sha1').update(String(text)).digest('hex').slice(0, 16);
 
 const takeNudges = (config, sessionId, wanted) => {
-  const given = { requests: [], watcher: false, questions: [], step: false, asks: [], later: false, missing: false };
+  const given = { requests: [], watcher: false, questions: [], step: false, asks: [], claims: [], later: false, missing: false };
   const nowMs = Date.now();
   updateJson(nudgesFile(config), (nudges) => {
     nudges.requests = nudges.requests || {};
@@ -167,6 +173,10 @@ const takeNudges = (config, sessionId, wanted) => {
     for (const ask of wanted.asks) {
       const key = hashOf(`ask:${ask.text}`);
       if (!session.questions.includes(key)) { session.questions = [...session.questions, key].slice(-KEEP_QUESTIONS); given.asks.push(ask); }
+    }
+    for (const claim of wanted.claims) {
+      const key = hashOf(`claim:${claim.id} ${claim.state} ${claim.record}`);
+      if (!session.questions.includes(key)) { session.questions = [...session.questions, key].slice(-KEEP_QUESTIONS); given.claims.push(claim); }
     }
     if (wanted.later) {
       const key = hashOf(`later:${wanted.later}`);
@@ -468,6 +478,8 @@ const onUserPromptSubmit = async (config, event) => {
   roleNote(config, 'UserPromptSubmit', () => noteSession(config, event));
   const parts = isCoordinatorSession(config, event) ? [roleWithLanguage(config)] : [];
   if (!guardOn(config)) return;
+  // The owner's prompts only, not the ones that bring a background result. Its own failure must not take the reminders with it.
+  try { if (parts.length && config.coordinatorReminders.enabled && !taskNotifications(event.prompt).size) { const snapshot = snapshotOf(config); if (snapshot) parts.push(snapshot); } } catch (error) { logFailure(config, 'UserPromptSubmit', error); }
   const pending = pendingRequests(config);
   if (pending.length) parts.push(pendingText(await describePending(config, pending), pending.length));
   const watcher = watcherStatus(config.stateDir);
@@ -538,7 +550,9 @@ const onStop = async (config, event) => {
   const unanswered = questions.filter((question) => !covers(question.text)).map((question) => question.line);
   const stepLine = unanswered.length ? '' : rawStep;
   const step = stepLine && !covers(stepLine) ? stepLine : '';
-  const wanted = { requests: pending.map((row) => row.id), watcher: watcherWanted, questions: unanswered, step, asks: [], later: '', missing: '' };
+  const wanted = { requests: pending.map((row) => row.id), watcher: watcherWanted, questions: unanswered, step, asks: [], claims: [], later: '', missing: '' };
+  // Its own failure must not take the reminders below with it.
+  try { if (config.coordinatorReminders.enabled && !turn.quiet && isCoordinatorSession(config, event)) wanted.claims = falseClaims(config, lastText, { background: runningTasks(event) }); } catch (error) { logFailure(config, 'Stop', error); }
   // Its own failure must not take the reminders below with it.
   try { wanted.missing = missingCards(config, sessionId, { cards: turnCards, newIds, notOwn, message: lastText, sinceMs: about.sinceMs }); } catch (error) { logFailure(config, 'Stop', error); }
   if (config.ownerSteps.enabled) wanted.later = unrecordedWorkOf(lastText);
@@ -552,7 +566,7 @@ const onStop = async (config, event) => {
     const ownerPending = found.length > 0 || asks.length > 0 || Boolean(rawStep) || newCards.length > 0 || wanted.requests.length > 0 || Boolean(wanted.missing);
     if (config.coordinatorReminders.enabled && !turn.quiet && isCoordinatorSession(config, event)) idle = await idleAsk(config, event, ownerPending);
   } catch (error) { logFailure(config, 'Stop', error); }
-  if (!idle && !stale && !undelivered && !wrongLanguage && !wanted.requests.length && !wanted.watcher && !wanted.questions.length && !wanted.step && !wanted.asks.length && !wanted.later && !wanted.missing) return;
+  if (!idle && !stale && !undelivered && !wrongLanguage && !wanted.requests.length && !wanted.watcher && !wanted.questions.length && !wanted.step && !wanted.asks.length && !wanted.claims.length && !wanted.later && !wanted.missing) return;
   const given = takeNudges(config, event.session_id || 'session', wanted);
   const reasons = [];
   if (given.requests.length) {
@@ -563,6 +577,7 @@ const onStop = async (config, event) => {
   reasons.push(...given.questions.map(questionText));
   if (given.step) reasons.push(stepText(wanted.step));
   if (given.asks.length) reasons.push(asksText(given.asks));
+  if (given.claims.length) reasons.push(claimsText(given.claims));
   if (given.later) reasons.push(laterText(wanted.later, config.taskCap.open !== null));
   if (given.missing) reasons.push(mattersText(...wanted.missing.split(':').slice(0, 2).map(Number)));
   if (stale) reasons.push(stale);
