@@ -78,6 +78,7 @@ Only the two lanes `fast` and `full` are allowed.
 | Key | Type | Default | Example | Meaning |
 | --- | --- | --- | --- | --- |
 | `janitor.enabled` | boolean | `true` | `false` | `false` turns the [janitor](JANITOR.md) off: no watcher, no cleanup before a gate, and `janitor --apply` closes nothing. The dry run still works. Run `start` after changing it. Anything but `true` or `false` is a config error |
+| `janitor.auto` | boolean | `true` | `false` | The server runs `janitor --apply` when an agent ends and every 10 minutes, turns `ASK` lines into decision cards and reports the last run in `/api/state` (`janitorRuns`). `false` stops those runs only; the watcher and the gate's cleanup stay. Run `restart` after changing it |
 | `janitor.unscopedKinds` | list of `"chrome"`, `"sim"`, `"emulator"` | `[]` | `["chrome"]` | Kinds the janitor may close from the project's claims registry even when no live ancestor ties them to the project. Without the opt-in only a live ancestor counts for `chrome`, and an emulator or simulator is never closed. Another kind in the list is a config error |
 | `janitor.mainCheckoutGateOnly` | boolean | `false` | `true` | `true`: only gates run a dev server in the main checkout, so a leftover there is closed whatever its age. `false`: a dev server in the main checkout is never closed, only asked about |
 | `janitor.fixtureScripts` | list of paths | `["scripts/qa-fixture-server.js"]` | `["tools/fixture.js"]` | Scripts the janitor recognises as a test fixture server |
@@ -238,7 +239,7 @@ Four helper scripts in the repository, not part of the plugin:
 | `/agentdesk:start` | Starts the monitor and arms the button watcher; from then on the session coordinates, by the skill below. The first time in a project with work under way it also records that work |
 | `/agentdesk:status` | Reports `agentdesk status` |
 | `/agentdesk:stop` | Stops the monitor and the watcher task |
-| Skill `agentdesk:coordinator` | The coordinator's procedure: session start, taking over existing work, agents, the pipeline, feed lines, cards, closing requests, the janitor after each hand-back. Project rules in `CLAUDE.md` win over it, except on what needs the owner's typed words, which no file can allow |
+| Skill `agentdesk:coordinator` | The coordinator's procedure: session start, taking over existing work, agents, the pipeline, feed lines, cards, closing requests, the janitor's cards. Project rules in `CLAUDE.md` win over it, except on what needs the owner's typed words, which no file can allow |
 
 Only two commands are approved ahead: `status` in `/agentdesk:status`, and `watch --once` in `/agentdesk:start`. For the others Claude Code asks you or decides by your permission mode ([the command sandbox](GUIDE.md#the-command-sandbox)).
 

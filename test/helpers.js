@@ -51,6 +51,9 @@ process.env.AGENTDESK_NO_SYSTEM_KEY = '1';
 // No test's server removes old folders of credit runs from the machine's temp folder (lib/credit-leftovers.js).
 process.env.AGENTDESK_KEEP_TEMP = '1';
 
+// No test's server starts janitor runs of its own (lib/janitor-runs.js); test/janitor-runs.test.js turns them back on.
+process.env.AGENTDESK_JANITOR_AUTO = 'off';
+
 // What a test starts ends with it, also when the run is cut off: support/ends-with-tests.js. The test file itself ends when the run it is part of is gone.
 process.env.TEST_OWNER_PID = String(process.pid);
 process.env.NODE_OPTIONS = [process.env.NODE_OPTIONS, ...['ends-with-tests.js', 'real-home-guard.js'].map((file) => `--require ${JSON.stringify(path.join(__dirname, 'support', file))}`)].filter(Boolean).join(' ');
