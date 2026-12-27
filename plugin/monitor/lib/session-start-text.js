@@ -5,7 +5,8 @@ const { isTakeoverPending, TAKEOVER_NOTE } = require('./takeover');
 const { cliCommand, shownPath } = require('./cli-command');
 const { plainName, oneWord } = require('./plain-name');
 const { staleServerNote, olderPluginNote } = require('./server-version');
-const { roleText, isCoordinatorSession, TYPED_WORDS } = require('./coordinator-role');
+const { isCoordinatorSession, TYPED_WORDS } = require('./coordinator-role');
+const { roleWithLanguage } = require('./reply-language');
 const { hostWords } = require('./credit-host-file');
 const { oldNameNote } = require('./marketplace-name');
 const { findLaunchEntry } = require('./launch-config');
@@ -71,7 +72,7 @@ const sessionStartText = async (config, event, left, logFailure) => {
   try { host = hostWords(config.root); } catch (error) { logFailure(config, 'SessionStart', error); }
   if (host) host = `A credit host is ${host}${serverUp ? '' : '. No monitor is there, so nobody sees its work on the page'}.`;
   const withRole = isCoordinatorSession(config, event);
-  return `${withRole ? `${roleText()}\n\n` : ''}${sessionContext(config, serverUp, [oldServer, oldName, host].filter(Boolean).join(' '), left, withRole)}`;
+  return `${withRole ? `${roleWithLanguage(config)}\n\n` : ''}${sessionContext(config, serverUp, [oldServer, oldName, host].filter(Boolean).join(' '), left, withRole)}`;
 };
 
 module.exports = { leftBinding, sessionStartText };

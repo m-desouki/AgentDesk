@@ -608,7 +608,7 @@ test('alerts: failed steps and gates, a failed side job, high load, a clock past
 
   const script = scriptOf(html);
   // the strip is fed from the state and the gates the page already holds, and a waiting card is only the hand icon's count
-  assert.match(script, /const alertsOf = \(s, now\) => computeAlerts\(\{ rows: \(s\.pipeline\?\.rows \|\| \[\]\)\.filter\(\(r\) => r\.state !== 'done'\), loose: s\.pipeline\?\.loose \|\| \[\], gatesRecent: gates\?\.recent \|\| \[\], machine: s\.machine \|\| \{\}, timing: s\.timing, lanes: gates\?\.lanes, now, lost: document\.body\.classList\.contains\('lost'\), mainHead: s\.deploy\?\.mainHead \|\| '', stateWarnings: s\.stateWarnings \|\| \[\], problems: problemsNow\(\), creditStop: creditStopNow\(\), creditLostAt: creditLostNow\(\), keyAccepted: keyAcceptedNow\(\), hidden: alertsHidden \}\);/);
+  assert.match(script, /const alertsOf = \(s, now\) => computeAlerts\(\{ rows: \(s\.pipeline\?\.rows \|\| \[\]\)\.filter\(\(r\) => r\.state !== 'done'\), loose: s\.pipeline\?\.loose \|\| \[\], gatesRecent: gates\?\.recent \|\| \[\], machine: s\.machine \|\| \{\}, timing: s\.timing, lanes: gates\?\.lanes, now, lost: document\.body\.classList\.contains\('lost'\), mainHead: s\.deploy\?\.mainHead \|\| '', stateWarnings: s\.stateWarnings \|\| \[\], problems: problemsNow\(\), creditStop: creditStopNow\(\), creditLostAt: creditLostNow\(\), keyAccepted: keyAcceptedNow\(\), hidden: alertsHidden, health: s\.health\?\.items \|\| \[\] \}\);/);
   assert.match(script, /alertsNow = alertsOf\(s, now\);/);
   assert.match(script, /const late = alertsOf\(lastState, now\);/);
   assert.equal(script.match(/computeAlerts\(\{/g).length, 1, 'one call, so the clock and the strip cannot differ');
@@ -971,7 +971,7 @@ test('high load is said once: its cell turns amber or red, and the strip under t
   assert.deepEqual(Array.from(pane.stripAlerts(alerts), (alert) => alert.kind), ['gateFailed', 'late']);
   assert.equal(opsLogic.verdictOf(alerts.filter((alert) => alert.kind === 'load')), 'warn', 'the verdict in the header still counts it');
   const script = scriptOf(html);
-  assert.match(script, /const stripNow = stripAlerts\(alertsNow\);\n  keepingFocus\(\$\('alerts'\), \(\) => setHtml\('alerts', stripNow\.map\(alertLineHtml\)\.join\(''\)\)\);/);
+  assert.match(script, /const stripNow = stripAlerts\(alertsNow\);\n  noteAlertsSeen\(stripNow, now\);\n  keepingFocus\(\$\('alerts'\), \(\) => setHtml\('alerts', stripNow\.map\(alertLineHtml\)\.join\(''\)\)\);/);
   assert.match(script, /loadCls === 'bad' \? 'bad' : loadCls \? 'hot' : '', `\$\{OPS\.load\} \$\{oneMinute\.toFixed\(1\)\} · \$\{loadState\}`, /, 'the screen-reader name says the level');
   assert.match(html, /\.hc\.hot \{ box-shadow: [^}]*var\(--amber\)/, 'a frame, no fill');
   assert.match(html, /\.hc\.bad \{ box-shadow: [^}]*var\(--red\)/);

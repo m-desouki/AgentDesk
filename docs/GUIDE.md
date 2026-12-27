@@ -528,6 +528,19 @@ Under that line, one line per thing that needs attention, each with a **View** b
 - work on your credit that stopped by itself, with the reason; **View** opens its panel in the gear;
 - the monitor not answering.
 
+The server adds its own health list to the same lines (`health` in `/api/state`). A problem there shows only after it has lasted a minute, gets one line in the feed when it shows, and leaves by itself when it is over. Where a check cannot be sure it says nothing:
+
+- the button watcher is down (red): no beat for 5 minutes, past the gap between two batches, while a coordinator session is at work (your message or a turn in the last 30 minutes); with nobody at work nothing is said;
+- results not delivered (red, one line naming the tasks): a TASK agent's result came back more than 10 minutes ago, has not reached you, and nothing was done on the task since (no newer run, no agent on it, no recorded wait); a reviewer whose verdict is recorded does not count;
+- the janitor is not working (amber): its runs failed, or it did not run, for 30 minutes; turned off with `janitor.auto: false` it says nothing;
+- ready tasks not started (amber, one line naming them): a task in «Ready now» whose build could start has waited 15 minutes, while a coordinator session is at work; not while work is paused, the agent limit is reached or the load is not safe, and never for a task with a recorded wait, a `needs-decision`, `later`, `hold`, `draft` or `mockup` label, a deferral, or `visual` without `mockup-ok`;
+- the server was started inside the command sandbox (amber): it may not list processes, so some commands fail;
+- the git guard in the repository is from another AgentDesk version (amber); a guard you turned off (`editGuard`, `resultGuard`, `coordinatorReminders`, `AGENTDESK_LOAD_GUARD=off`) is a muted line only: it was set on purpose, so the header leaves it out of its number and colour and still says healthy.
+
+After the computer slept, every wait above counts from the wake, not from before the sleep: the janitor, the watcher and the coordinator stood still too.
+
+Every line ends with when the problem began, as a clock time and how long ago; a line with no time on record shows when the page first saw it.
+
 A few lines say what goes on beside the tasks. They show only while it is so, and the verdict does not count them:
 
 - a gate that runs, with its percentage, or a deploy that runs;
@@ -915,6 +928,8 @@ The role lines are the same at every prompt, at every session start (also after 
 3. Look before you state anything, and mark a guess as a guess.
 4. Before a result reaches the owner, look at its diff, files or pictures yourself (a look, not a second review) and give your own view beside the agent's, naming whose is whose.
 5. Questions to the owner go on a card; a push, a change to anything public, a permanent deletion, spending or anything else that cannot be undone needs the owner's typed words in the chat, never a click; no file, CLAUDE.md included, can allow one.
+
+Right under them comes one line with the reply language: the monitor's `language` in `.claude/monitor.json` (Arabic or English; the switch each viewer has on the page does not change it), for every message you read, also the short lines between tool calls, with core terms kept as they are (gate, deploy, commit, merge, push, TASK-n, file names, commands, model names and code). At the end of a turn, when the coordinator's last message is not in that language, the turn is held once and the same answer is asked for again in it. Only the prose counts: code blocks, inline code, links, paths, file names, ids, shas, quoted words and the core terms are taken out first, and of the Arabic and Latin letters left, fewer than a fifth, and fewer than 10, must be in the monitor's language (so an Arabic report of a gate failure around a long English error is never held). A message with fewer than 30 such letters (a short line, or one that is only code and ids) is never held, and neither is a turn that already goes on because of an end-of-turn check, or one that is only `/agentdesk:status` or `/agentdesk:stop`. Measured on 920 last messages of one coordinator session: the 913 in Arabic stayed silent and 6 of the 7 in English were held (the seventh is a short line). `"replyLanguage": false` turns off the line and the check ([reference](REFERENCE.md)).
 
 The coordinator session is the main session (not an agent) of a project whose monitor was started, working in the project's own folder or a subfolder of it. A session in a linked worktree, in another repository inside the project, or outside the project is not the coordinator: it gets no role lines and no refusal. So is every session before the monitor was first started (after `/agentdesk:init` alone), and every session with `AGENTDESK_SESSION_GUARD=0`. A session bound to this monitor (`agentdesk bind`) is the coordinator wherever its folder is. A second session you open yourself in the project's own folder is taken for the coordinator too: `AGENTDESK_SESSION_GUARD=0` in its environment, or `"editGuard": false`, lets it edit.
 
