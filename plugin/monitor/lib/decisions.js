@@ -69,6 +69,12 @@ const decisionFacts = (backlogDir, id) => {
   const front = parseFrontmatter(text);
   return { status: fieldOf(front, 'status'), date: fieldOf(front, 'date') };
 };
+// The title of a decision, '' when there is no file or no title.
+const decisionTitle = (backlogDir, id) => {
+  const name = decisionFile(backlogDir, id);
+  const text = name ? readFolderFile(path.join(backlogDir, 'decisions'), name) : null;
+  return text === null ? '' : String(fieldOf(parseFrontmatter(text), 'title') || '');
+};
 const decisionStatus = (backlogDir, id) => { const facts = decisionFacts(backlogDir, id); return facts && facts.status; };
 
 // A decision's id is used again once its file is deleted, and a click made before the new decision existed answers the old one. A click
@@ -81,6 +87,7 @@ const isOfEarlierDecision = (request, date) => request.decisionDate !== date && 
 // after .monitor is deleted. Backlog.md 2 refuses such a status: see plainAnswerArgs. extra: the card's entry in details.json. Only its
 // own option labels are written, never a typed note.
 const MAX_ANSWER = 200;
+const MAX_ANSWER_LIST = 4000; // several options taken together: as long as the note of the click may be, so none is cut away
 // The labels an "All: Notify users, Send mail" click lists. A label counts only as a whole item, so "No" is not found in "Notify"; the
 // longest that fits is taken first, so a label with a comma of its own is one item.
 const ITEM_END = /^\s*(?:[,\u060C;]|$)/;
@@ -102,8 +109,9 @@ const answeredStatus = ({ choice, note }, extra) => {
   const said = String(note || '').trim();
   const labels = (Array.isArray(extra?.options) ? extra.options : []).map((option) => String(option?.label || '').trim()).filter(Boolean);
   const taken = labels.includes(said) ? [said] : extra?.combinable === true ? listedLabels(said, labels) : [];
+  const max = taken.length > 1 ? MAX_ANSWER_LIST : MAX_ANSWER;
   const text = [...redact(taken.join('; '), { prose: true }).replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim()];
-  return text.length ? `${choice}: ${text.length > MAX_ANSWER ? `${text.slice(0, MAX_ANSWER - 1).join('')}…` : text.join('')}` : choice;
+  return text.length ? `${choice}: ${text.length > max ? `${text.slice(0, max - 1).join('')}…` : text.join('')}` : choice;
 };
 
 // `backlog decision edit` with that status, and what to run when it is refused. Backlog.md 2 knows four statuses and takes no words after
@@ -154,4 +162,4 @@ const rememberReopened = (stateDir, request) => {
   updateJson(path.join(stateDir, APPLIED_FILE), (saved) => { saved[reopenedKey(request.target)] = request.id; }, {}, { onCorrupt: 'reset' });
 };
 
-module.exports = { CLOSED_DECISION, isClosedStatus, isChoiceStatus, decisionFiles, decisionFile, decisionFacts, decisionStatus, isOfEarlierDecision, appliedClicks, isApplied, rememberApplied, reopenedClick, rememberReopened, answeredStatus, answerArgs, isRefusedStatus, plainAnswerArgs };
+module.exports = { decisionTitle, markedDecision, CLOSED_DECISION, isClosedStatus, isChoiceStatus, decisionFiles, decisionFile, decisionFacts, decisionStatus, isOfEarlierDecision, appliedClicks, isApplied, rememberApplied, reopenedClick, rememberReopened, answeredStatus, answerArgs, isRefusedStatus, plainAnswerArgs };

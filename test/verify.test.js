@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
-const { git, makeProject, runScript, startScript, readJson, waitFor } = require('./helpers');
+const { git, makeProject, runScript, startScript, readJson, waitFor, FLAG_GATE, endsWithTest } = require('./helpers');
 const gateLock = require('../plugin/monitor/lib/gate-lock');
 
 const GATE_ENV = { VERIFY_NO_PREFLIGHT: '1' };
@@ -78,7 +78,8 @@ test('HEAD moves while the gate waits for the checkout lock: the record and the 
 
 test('HEAD moves while the tests run: no pass is recorded and nothing is cached', async () => {
   const project = gateProject('node wait-for-flag.js');
-  fs.writeFileSync(path.join(project.root, 'wait-for-flag.js'), "const fs = require('fs'); const t = setInterval(() => { if (fs.existsSync('.monitor/go')) { clearInterval(t); process.exit(0); } }, 30);\n");
+  fs.writeFileSync(path.join(project.root, 'wait-for-flag.js'), FLAG_GATE);
+  endsWithTest(project.root);
   git(project.root, 'add', '-A'); git(project.root, 'commit', '-q', '-m', 'gate script');
   const gate = startScript(project, 'verify.js', ['MAIN'], { env: GATE_ENV });
   await waitFor(() => checksOf(project).MAIN?.result === 'running', { what: 'the gate to start' });

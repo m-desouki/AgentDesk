@@ -1,11 +1,14 @@
 {
-  "description": "What an older Claude Code does not know: Interrupt, from 2.1.335, in hooks.json made such a version drop every hook. Hence this file of its own, named in plugin.json. The notification that Claude Code goes on after a usage limit is new too.",
+  "description": "What an older Claude Code does not know: Interrupt, from 2.1.335, in hooks.json made such a version drop every hook. Hence this file of its own, named in plugin.json. The notification that Claude Code goes on after a usage limit is new too, and PreCompact (the role lines kept in the summary of a compaction) is kept here as well.",
   "hooks": {
     "Interrupt": [
       { "hooks": [{ "type": "command", "command": "exec node \"${CLAUDE_PLUGIN_ROOT}/hooks/record-agent.js\"; exit 0", "timeout": 10 }] }
     ],
     "Notification": [
       { "matcher": "quota_auto_resume_fired", "hooks": [{ "type": "command", "command": "exec node \"${CLAUDE_PLUGIN_ROOT}/hooks/session-guard.js\"; exit 0", "timeout": 10 }] }
+    ],
+    "PreCompact": [
+      { "hooks": [{ "type": "command", "command": "exec node \"${CLAUDE_PLUGIN_ROOT}/hooks/session-guard.js\"; exit 0", "timeout": 10 }] }
     ]
   }
 }

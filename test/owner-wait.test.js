@@ -16,7 +16,7 @@ const NOW = Date.parse('2026-11-20T12:00:00Z');
 const opts = { now: NOW, staleAfterMs: 6 * HOUR };
 const iso = (hoursAgo) => new Date(NOW - hoursAgo * HOUR).toISOString();
 
-const TYPES = ['decide', 'user_done', 'delegate_step', 'skip_step', 'accept_suggestion', 'dismiss_suggestion', 'start_task', 'cancel_task', 'to_decision', 'merge_task', 'note'];
+const TYPES = ['decide', 'user_done', 'delegate_step', 'skip_step', 'accept_suggestion', 'dismiss_suggestion', 'start_task', 'cancel_task', 'to_decision', 'note'];
 const STATUSES = ['pending', 'picked', 'done', 'rejected', 'superseded'];
 
 test('server and page agree on every request type and status, fresh and stale', () => {
@@ -40,6 +40,14 @@ test('a decision or suggestion click that is pending, picked or done is never wa
     assert.deepEqual([count().decisions, count().ideas], [2, 1], status);
   }
   assert.equal(count().count, 2, 'ideas are not in the hand count');
+});
+
+test('a step handed to the coordinator and refused waits on the owner again (server and page)', () => {
+  const request = { type: 'delegate_step', status: 'rejected', createdAt: iso(1), updatedAt: iso(1) };
+  for (const fn of [settledByOwner, page.settledByOwner]) {
+    assert.equal(fn(request, opts), false);
+    for (const status of ['pending', 'picked', 'done']) assert.equal(fn({ ...request, status }, opts), true, status);
+  }
 });
 
 test('a suggestion request older than the draft belongs to an earlier draft that had the same id', () => {

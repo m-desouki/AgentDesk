@@ -15,6 +15,7 @@ const { redact } = require('./redact');
 const { leadsOutside } = require('./config');
 const { readFolderFile } = require('./project-file');
 const { safeArgs } = require('./credit-folder');
+const { otherBacklog } = require('./checkouts');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const RECENT_DAYS = 30; // a branch without a commit for longer than this is an old one
@@ -267,9 +268,12 @@ const survey = (config, { now = Date.now() } = {}) => {
   const isGit = Boolean(git(repo, ['rev-parse', '--git-dir']));
   const main = isGit ? mainBranchOf(repo, config.mainBranch) : '';
   const trees = isGit ? linkedWorktrees(repo) : [];
-  const tasks = readTasks(config.backlogDir, (text) => problems.push(text));
+  // the configured folder, or the one the page's server would name when that does not exist
+  const elsewhere = otherBacklog(config, { empty: true });
+  const backlogDir = elsewhere && !leadsOutside(config.root, elsewhere) ? elsewhere : config.backlogDir;
+  const tasks = readTasks(backlogDir, (text) => problems.push(text));
   // the monitor's own files, the backlog's and the linked worktrees (each looked at by itself) are not uncommitted work
-  const ownFolders = [relative(config.backlogDir), relative(config.stateDir), relative(config.archiveDir), ...trees.map((tree) => tree.relative)];
+  const ownFolders = [relative(backlogDir), relative(config.stateDir), relative(config.archiveDir), ...trees.map((tree) => tree.relative)];
   const context = { repo, now, tasks, failed: (text) => problems.push(text), skip: (file) => OWN_FILES.has(file) || ownFolders.some((folder) => inside(file, folder)) };
   const branches = readBranches(repo, main, context);
   const open = tasks.filter((task) => task.status !== 'Done');
@@ -278,7 +282,7 @@ const survey = (config, { now = Date.now() } = {}) => {
     commits: main ? Number(git(repo, ['rev-list', '--count', main])) || 0 : 0,
     mainBranch: main,
     ...(main && main !== config.mainBranch ? { configuredMainBranch: config.mainBranch } : {}),
-    backlog: { present: fs.existsSync(config.backlogDir), open: open.map(({ id, title, status, updated }) => ({ id, title: clip(title), status, updated })), done: tasks.length - open.length },
+    backlog: { present: fs.existsSync(backlogDir), open: open.map(({ id, title, status, updated }) => ({ id, title: clip(title), status, updated })), done: tasks.length - open.length },
     contradictions: contradictionsOf(repo, main, { tasks, branches }),
     branches,
     worktrees: readWorktrees(trees, context),

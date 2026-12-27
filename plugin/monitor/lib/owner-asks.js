@@ -1,7 +1,7 @@
 // Finds what a message hands to the owner without a question mark and without an instruction: something that waits on them
 // ("TASK-7 needs your decision") and offers ("if you'd like to finish it, …"). The session guard asks for a card for each.
 // It also finds work the message leaves for later without naming a task (unrecordedWorkOf).
-// Questions are found in hooks/session-guard.js, instructions in lib/owner-steps.js. No dependencies; the word lists live in
+// Questions are found in lib/turn-analysis.js, instructions in lib/owner-steps.js. No dependencies; the word lists live in
 // owner-steps-data.js.
 const D = require('./owner-steps-data');
 const { normalizeWord, withoutWayBack } = require('./owner-steps');

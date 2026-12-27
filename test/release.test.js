@@ -2,6 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { releaseNotes } = require('../scripts/release-notes');
@@ -42,4 +43,25 @@ test('the script fails, and prints no notes, for a version the CHANGELOG does no
     assert.equal(out.stdout, '');
     assert.match(out.stderr, /release-notes/);
   }
+});
+
+test('two branches that each add an Unreleased line merge without a conflict', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agentdesk-changelog-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const git = (...args) => {
+    const run = spawnSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@t.invalid', '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8' });
+    assert.equal(run.status, 0, run.stdout + run.stderr);
+  };
+  const changelog = (...lines) => ['## Unreleased', '', ...lines, '- old', '', '## 1.0.0', ''].join('\n');
+  const commit = (...lines) => { fs.writeFileSync(path.join(dir, 'CHANGELOG.md'), changelog(...lines)); git('add', '-A'); git('commit', '-qm', 'c'); };
+  git('init', '-q', '-b', 'main');
+  fs.copyFileSync(path.join(ROOT, '.gitattributes'), path.join(dir, '.gitattributes'));
+  commit();
+  for (const name of ['one', 'two']) {
+    git('checkout', '-q', '-b', name, 'main');
+    commit(`- ${name}`);
+  }
+  git('checkout', '-q', 'main');
+  for (const name of ['one', 'two']) git('merge', '-q', '--no-ff', '--no-edit', name);
+  assert.equal(fs.readFileSync(path.join(dir, 'CHANGELOG.md'), 'utf8'), changelog('- one', '- two'));
 });

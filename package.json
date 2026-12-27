@@ -1,6 +1,6 @@
 {
   "name": "agentdesk",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "private": true,
   "license": "MIT",
   "repository": { "type": "git", "url": "git+https://github.com/m-desouki/AgentDesk.git" },
@@ -10,6 +10,8 @@
   "engines": { "node": ">=20" },
   "scripts": {
     "test": "node scripts/test.js",
+    "test:mac": "node scripts/test-mac.js",
+    "guards": "node scripts/guards.js",
     "validate": "claude plugin validate plugin"
   }
 }

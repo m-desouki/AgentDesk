@@ -4,16 +4,21 @@
 // deletes them a month after their last change.
 const fs = require('fs');
 const path = require('path');
-const { buildSnapshot, durationsOf } = require('./inputs');
+const { buildSnapshot, durationsOf, stagesOf } = require('./inputs');
+const { deployRecords } = require('../today');
 const { shownPath } = require('../cli-command');
 const { readyList, compactList } = require('./ready');
 const { append, listEntry } = require('./ready-log');
+const { recordReady } = require('./ready-watch');
 const { creditTasks, awaitingReview } = require('./credit-fit');
+const { unfinishedTasks } = require('./unfinished');
 const { stopText } = require('../credit-stop');
 const { computeEta } = require('../eta');
 const { movesTask } = require('../task-stage');
 const { readStateJsonOr } = require('../state-file');
 const { countAgents, workFacts } = require('../work-settings');
+const { gateHoldOf, reviewedOf, mergeUnderWay } = require('../auto-gate');
+const { tasksOf } = require('../agent-tasks');
 
 const TASK_BRANCH = /^(?:task\/)?(TASK-\d+(?:\.\d+)*)$/i;
 const CURRENT_TTL_MS = 10 * 1000;
@@ -23,15 +28,17 @@ const REFRESH_MS = 60 * 1000; // with no page open the log still follows the lis
 // The work on the owner's Console credit, as facts for the coordinator. The words are fixed; the ids and the folder are ours.
 const firstOf = (ids) => `${ids.slice(0, 5).join(', ')}${ids.length > 5 ? ` and ${ids.length - 5} more` : ''}`;
 const nameOfModel = (model) => (model ? `${model[0].toUpperCase()}${model.slice(1)}` : 'another model');
-const resultFacts = ({ id, task, worktree, branch, outcome, isCommitted, hasCommits, spentUsd = null, verdict, reviewedBy, findings = 0, notReviewed = '', isFixUnreviewed = false }, reviewsFile) => {
+const resultFacts = ({ id, task, worktree, branch, outcome, status, isCommitted, hasCommits, spentUsd = null, verdict, reviewedBy, findings = 0, notReviewed = '', isFixUnreviewed = false }, reviewsFile) => {
   const cost = Number.isFinite(spentUsd) ? `, our estimate $${spentUsd.toFixed(2)}` : '';
   const said = verdict ? `. A second run (${nameOfModel(reviewedBy)}) looked at ${isFixUnreviewed ? 'the work before the last fix' : 'it'}: ${verdict}${findings ? `, ${findings} ${findings === 1 ? 'finding' : 'findings'} in ${shownPath(reviewsFile)} under ${id}` : ''}. That is an opinion and approves nothing${isFixUnreviewed ? '. The fix after it was not reviewed' : ''}` : notReviewed ? '. No second run reviewed it' : '';
-  return `${task}: a run on Console credit ended (${outcome}${cost}); its work waits for your review, ${isCommitted ? 'committed' : hasCommits ? 'partly committed' : 'uncommitted'}, in ${shownPath(worktree)} on branch ${branch}${said}`;
+  return `${task}: a run on Console credit ended (${outcome}${status ? ` ${status}` : ''}${cost}); its work waits for your review, ${isCommitted ? 'committed' : hasCommits ? 'partly committed' : 'uncommitted'}, in ${shownPath(worktree)} on branch ${branch}${said}`;
 };
-const creditFacts = ({ isOn, stop = '', isHeld = false, atOnce = 0, running, left, next = [], yours = [], share = null, unlabelled = 0, tooDear = [], wrongLabel = [], reviewsFile = '' }) => (isOn || stop || running.length || left.length ? {
+const serviceFacts = ({ kind, until, waiting }) => `${kind === 'overloaded' ? 'Claude\'s service is overloaded' : 'the connection to Claude\'s service failed'}, so work on Console credit waits and tries again by itself, next at ${until}${waiting.length ? ` (${firstOf(waiting)}: cut off, no failed ${waiting.length === 1 ? 'task' : 'tasks'})` : ''}. Nothing is spent meanwhile and no new yes is needed: leave it alone, and do not ask the owner`;
+const creditFacts = ({ isOn, stop = '', service = null, isHeld = false, atOnce = 0, running, left, next = [], yours = [], share = null, unlabelled = 0, tooDear = [], wrongLabel = [], reviewsFile = '' }) => (isOn || stop || running.length || left.length ? {
   consoleCredit: [
     ...(stop ? [stopText(stop)] : []),
-    ...running.map(({ task }) => `${task}: a run on the owner's Console credit is on it; start no agent on it`),
+    ...(service ? [serviceFacts(service)] : []),
+    ...running.map(({ task, isHeld: isLabelled }) => (isLabelled ? `${task}: its work on Console credit waits because a label holds the task (needs-decision, hold, later or mockup); once the label is off it goes on by itself. Start no agent on it` : `${task}: a run on the owner's Console credit is on it; start no agent on it`)),
     ...(isHeld ? [`credit work is held until results are reviewed: ${left.length} wait for review (${left.map(({ task }) => task).join(', ')}). A result counts until its worktree is removed (or git shows its work in the main branch), so when its commit was taken over, remove the worktree`] : []),
     ...(share ? [`the owner wants ${share.ofTen} of every 10 tasks started on Console credit and the others on the subscription; of the last ${share.started} started, ${share.credit} were on credit. A task that no line here names is yours as usual`] : []),
     ...(next.length ? [`${firstOf(next)}: labelled credit-ok, the monitor starts them on the owner's Console credit by itself${share ? ' when their turn in the share comes' : ''}${atOnce ? `, at most ${atOnce} at once beside your agents` : ''}; leave them to it`] : []),
@@ -43,7 +50,8 @@ const creditFacts = ({ isOn, stop = '', isHeld = false, atOnce = 0, running, lef
   ],
 } : {});
 
-// deps: { stateDir, config (the scheduler block), mainBranch, project, getState, git, listWorktrees, mainMerges, workSettings, beside (the work on Console credit: { isOn, stop, isHeld, atOnce, running, left, next, yours, share, unlabelled, tooDear, wrongLabel, reviewsFile }), writeEnabled, now }
+// deps: { stateDir, config (the scheduler block), gate and deploy (the config's blocks), mainBranch, project, getState, git, gitRun (dir, args -> { ok, out }), listWorktrees, mainMerges, workSettings, beside (the work on Console credit: { isOn, stop, service, isHeld, atOnce, running, left, next, yours, share, unlabelled, tooDear, wrongLabel, reviewsFile }), writeEnabled, now,
+// readyReminder: false turns it off; announceReady(id): writes the feed line «TASK-n is ready», isPlanReached(): the whole plan's usage limit is reached (ready-watch.js) }
 const createScheduler = (deps) => {
   const cfg = deps.config;
   const beside = deps.beside || (() => ({ isOn: false, running: [], left: [] }));
@@ -91,6 +99,14 @@ const createScheduler = (deps) => {
     try { append(deps.stateDir, { at: list.at, ...entry }); loggedList = signature; } catch (e) { console.error('scheduler: the list was not logged', e && e.message); }
   };
 
+  // Which tasks just became ready (ready-watch.js). Its failure never costs the list.
+  const watchReady = (state, list, t) => {
+    if (!deps.writeEnabled) return;
+    try {
+      recordReady(deps.stateDir, { isOn: deps.readyReminder !== false, state, list, now: t, settings: deps.workSettings(), running: countAgents(state.workers), isPlanReached: Boolean(deps.isPlanReached?.()), monitorStarts: beside().next || [], announce: deps.announceReady });
+    } catch (e) { console.error('ready tasks were not recorded', e && e.message); }
+  };
+
   const snapshotOf = async (state, t, gateRuns) => {
     const merges = await optional(deps.mainMerges, []);
     const mergedAt = new Map(merges.filter((m) => m.backlogId).reverse().map((m) => [m.backlogId, m.date])); // newest first: the last one set wins
@@ -105,12 +121,14 @@ const createScheduler = (deps) => {
     const t = now();
     const at = new Date(t).toISOString();
     const gateRuns = stateFile('gate-runs.json');
-    const eta = computeEta({ rows: (state.pipeline && state.pipeline.rows) || [], durations: durationsOf({ timing: state.timing, gateRuns }), timing: state.timing, now: t, load: state.machine, highLoad: cfg.loadStart || undefined });
+    const has = stagesOf({ gate: deps.gate, deploy: deps.deploy, gatesRunning: (state.machine && state.machine.gateIds) || [], checks: stateFile('checks.json'), gateRuns, deploys: deployRecords(stateFile('deploy.json')) });
+    const eta = computeEta({ rows: (state.pipeline && state.pipeline.rows) || [], durations: durationsOf({ timing: state.timing, gateRuns, has }), timing: state.timing, now: t, load: state.machine, highLoad: cfg.loadStart || undefined });
     if (cfg.mode === 'off') return { at, status: 'off', ready: [], idle: [], waiting: [], eta };
     const snapshot = await snapshotOf(state, t, gateRuns);
     const list = { at, ...readyList(snapshot, cfg), eta };
     const listed = new Set(list.ready.map((line) => line.item));
     logList(list, { openDeps: snapshot.items.filter((i) => i.openDeps.length && listed.has(i.id)).map((i) => i.id), gates: snapshot.gatesRunning });
+    watchReady(state, list, t);
     return list;
   };
 
@@ -126,7 +144,12 @@ const createScheduler = (deps) => {
   const fitForCredit = async (left) => {
     const state = await deps.getState();
     const { ready, idle } = readyList(await snapshotOf(state, now(), stateFile('gate-runs.json')), cfg);
-    return creditTasks({ lines: [...ready, ...idle], state, left });
+    const lines = [...ready, ...idle];
+    const unfinished = await unfinishedTasks({
+      workers: [...(state.workers || []), ...(state.archivedWorkers || [])], records: stateFile('agents.json'), ids: new Set(lines.map((line) => String(line.item).toUpperCase())),
+      git: deps.gitRun, root: deps.project, mainBranch: deps.mainBranch,
+    });
+    return creditTasks({ lines, state, left, unfinished });
   };
 
   // The coordinator's copy (monitor_status asks for it, through monitor/next.js). Every read is logged: ready-stats counts them.
@@ -138,6 +161,48 @@ const createScheduler = (deps) => {
     return { ...short, ...creditFacts(beside()), room: { ...workFacts(deps.workSettings(), countAgents((await deps.getState()).workers)), ...short.room } };
   };
 
+  // The facts the Stop hook needs to see work that waits while nothing runs (hooks/session-guard.js, lib/idle-stop.js): the same list as
+  // next(), as fields and not words, with what runs and the owner's settings. Read only: no log line, no change.
+  const stopFacts = async () => {
+    const list = await current();
+    const state = await deps.getState();
+    const settings = deps.workSettings();
+    const workers = (state.workers || []).filter((worker) => worker && worker.active && !worker.fromWorktree);
+    // A line for the gate goes only by the rules the server's own batch gate uses (lib/auto-gate.js): its row waits for no machine, was
+    // not stopped on purpose and waits on no task, no hold label, and before a gate every review since the last build said `pass`.
+    const rows = new Map(((state.pipeline && state.pipeline.rows) || []).map((row) => [String(row.id).toUpperCase(), row]));
+    const tasks = new Map((state.tasks || []).map((task) => [String(task.id).toUpperCase(), task]));
+    const agents = Object.values(stateFile('agents.json')).filter((agent) => agent && typeof agent === 'object');
+    const gateHeld = [];
+    const fit = (line) => {
+      if (!['task-gate', 'merge'].includes(line.action)) return true;
+      const id = String(line.item).toUpperCase();
+      const beforeGate = line.action === 'task-gate' || line.noGate;
+      const why = gateHoldOf(rows.get(id), tasks.get(id)) || (beforeGate ? reviewedOf(agents.filter((agent) => tasksOf(agent).includes(id))).why || '' : '');
+      if (why) gateHeld.push({ item: line.item, why });
+      return !why;
+    };
+    const lines = (from) => (from || []).filter(fit).map(({ item, action }) => ({ item, action }));
+    // A `merge` building or testing in a temporary worktree (lib/merge-guarded.js, merge-batch.js) is a gate too, also one whose tests run
+    // remotely and take no local gate lock. A list that could not be read counts as one running.
+    let porcelain = null;
+    try { porcelain = await deps.git(deps.project, ['worktree', 'list', '--porcelain']); } catch { porcelain = null; }
+    const mergeRunning = porcelain === null || mergeUnderWay(porcelain);
+    return {
+      status: list.status,
+      mergeRunning,
+      ready: lines(list.ready),
+      idle: lines(list.idle), // ready, and nobody moved it for 6 hours
+      gateHeld,
+      load: list.room ? { level: list.room.load.level, high: list.room.load.high } : null,
+      gatesRunning: (state.machine && state.machine.gateIds) || [],
+      working: workers.map((worker) => ({ name: worker.name, ...(worker.kind ? { kind: worker.kind } : {}), ...(worker.credit ? { credit: true } : {}) })),
+      agents: { running: countAgents(state.workers), limit: settings.parallel ? settings.agents : 1, paused: Boolean(settings.paused), ...(settings.problem ? { problem: settings.problem } : {}) },
+      creditStarts: beside().next || [],
+      waits: state.taskWaits || {},
+    };
+  };
+
   const start = () => {
     if (cfg.mode === 'off' || !deps.writeEnabled) return;
     timer = setInterval(() => { current().catch((e) => console.error('scheduler refresh failed', e && e.message)); }, REFRESH_MS);
@@ -145,7 +210,7 @@ const createScheduler = (deps) => {
   };
   const stop = () => clearInterval(timer);
 
-  return { current, next, creditTasks: fitForCredit, start, stop };
+  return { current, next, stopFacts, creditTasks: fitForCredit, start, stop };
 };
 
 module.exports = { createScheduler, creditFacts };

@@ -81,12 +81,20 @@ test('the server\'s own questions never throw: a refused ps is told to the one w
   const one = withPrograms((_name, _tool, _args, _options, answer) => answer(null, ' 42 1 00:05 0.0 501 node x.js\n'));
   assert.equal(await one.posix.oneProcessAsync(42), ' 42 1 00:05 0.0 501 node x.js\n');
   assert.deepEqual(one.calls.map((call) => call.slice(0, 4)), [['execFile', 'ps', ['-ww', '-o', COLUMNS, '-p', '42'], { encoding: 'utf8', timeout: 5000, killSignal: 'SIGKILL' }]]);
+  // is ps refused here (the health list's sandbox line): true, false, or null when not known
+  assert.equal(await withPrograms(refused).posix.processListRefusedAsync(), true);
+  assert.equal(await withPrograms((_name, _tool, _args, _options, answer) => answer(Object.assign(new Error('spawn ps EPERM'), { code: 'EPERM' }))).posix.processListRefusedAsync(), true);
+  const asked = withPrograms((_name, _tool, _args, _options, answer) => answer(null));
+  assert.equal(await asked.posix.processListRefusedAsync(), false);
+  assert.deepEqual(asked.calls.map((call) => call.slice(0, 4)), [['execFile', 'ps', ['-p', ME], { timeout: 3000, killSignal: 'SIGKILL', stdio: 'ignore' }]]);
+  assert.equal(await withPrograms((_name, _tool, _args, _options, answer) => answer(Object.assign(new Error('killed'), { killed: true, signal: 'SIGKILL' }))).posix.processListRefusedAsync(), null, 'a ps that hung is not a sandbox');
+  assert.equal(await withPrograms((_name, _tool, _args, _options, answer) => answer(Object.assign(new Error('exit 1'), { code: 1 }))).posix.processListRefusedAsync(), false);
 });
 
 test('the server\'s own questions end also when a ps cannot be ended', async () => {
   const { posix } = withPrograms(() => 'a child that never says it is over');
   const began = Date.now();
-  assert.deepEqual(await Promise.all([posix.oneProcessAsync(42), posix.inspectPidsAsync([42])]), ['', new Map()]);
+  assert.deepEqual(await Promise.all([posix.oneProcessAsync(42), posix.inspectPidsAsync([42]), posix.processListRefusedAsync()]), ['', new Map(), null]);
   assert.ok(Date.now() - began < 8000);
 });
 
@@ -95,7 +103,7 @@ test('no pids, no call; every question is in the lists above', () => {
   assert.deepEqual([posix.inspectPids([]), posix.workingDirsOf([])], [new Map(), {}]);
   assert.deepEqual(calls, []);
   const functions = Object.keys(posix).filter((name) => typeof posix[name] === 'function');
-  assert.deepEqual(functions.sort(), ['toolProblem', 'ageSeconds', ...new Set(QUESTIONS.map(([name]) => name)), ...LISTS.map(([name]) => name), 'inspectPidsAsync', 'oneProcessAsync'].sort());
+  assert.deepEqual(functions.sort(), ['toolProblem', 'ageSeconds', ...new Set(QUESTIONS.map(([name]) => name)), ...LISTS.map(([name]) => name), 'inspectPidsAsync', 'oneProcessAsync', 'processListRefusedAsync'].sort());
 });
 
 test('what ps and lsof print is read as it is, also when they end with an error', () => {

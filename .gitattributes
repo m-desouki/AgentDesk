@@ -4,3 +4,5 @@
 *.sh text eol=lf
 *.png binary
 *.webp binary
+# Every branch adds its "Unreleased" line in the same spot: keep the lines of both sides instead of a conflict.
+CHANGELOG.md merge=union

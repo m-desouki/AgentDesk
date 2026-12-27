@@ -6,7 +6,7 @@ const fs = require('fs');
 const net = require('net');
 const os = require('os');
 const path = require('path');
-const { spawn, spawnSync } = require('child_process');
+const { spawn, spawnSync, execFile } = require('child_process');
 const { makeProject, startScript, runScript, waitFor, tmpDir, pageCookie, git, sleep, projectEnv, MONITOR_DIR, PLUGIN_DIR } = require('./helpers');
 const { pidAlive } = require('../plugin/monitor/lib/pid-alive');
 const { makeTools } = require('./support/credit-tools');
@@ -17,8 +17,10 @@ const runner = require('../plugin/monitor/lib/credit-run');
 const { MODELS, reserveFor } = require('../plugin/monitor/lib/credit-models');
 const { openKeyChannel, ownsConnection } = require('../plugin/monitor/lib/key-channel');
 const claims = require('../plugin/monitor/lib/credit-claims');
+const { hostThere } = require('../plugin/monitor/lib/credit-host-file');
 const { removeLeftovers } = require('../plugin/monitor/lib/credit-leftovers');
 const { creditTasks } = require('../plugin/monitor/lib/scheduler/credit-fit');
+const { unfinishedTasks } = require('../plugin/monitor/lib/scheduler/unfinished');
 const { waitForKey, waitingMonitors, giveKey } = require('../plugin/monitor/lib/key-hand-over');
 
 // No piece of the key of 12 characters or more, so a cut one counts too.
@@ -157,7 +159,7 @@ test('the spend record: the month it is now is never folded into the older sum, 
 test('the limit is a total: used up in December it is used up in January, in every other month, and by any clock', () => {
   const env = homeEnv(); const root = tmpDir();
   const december = Date.parse('2026-12-31T23:59:00Z'); const january = Date.parse('2027-01-01T00:01:00Z');
-  const refusedAt = (id, now, usd = 1.38) => assert.throws(() => spend.reserve(root, take(id, usd), env, now), { code: 'cap' }, new Date(now).toISOString());
+  const refusedAt = (id, now, usd = 1.46) => assert.throws(() => spend.reserve(root, take(id, usd), env, now), { code: 'cap' }, new Date(now).toISOString());
   const spent = (id, usd, now) => { spend.reserve(root, take(id, usd), env, now); spend.settle(root, id, { spentUsd: usd, basis: 'reported', outcome: 'done' }, env, now); };
   spend.changeCredit(root, { enabled: true }, env, december);
   spent('1', 6, december);
@@ -169,9 +171,9 @@ test('the limit is a total: used up in December it is used up in January, in eve
   for (const change of [{ enabled: false }, { enabled: true, stopped: '' }, { capUsd: 5 }, { capUsd: 10 }]) { spend.changeCredit(root, change, env, january); assert.ok(spend.readCredit(root, env, january).leftUsd <= 1); }
   refusedAt('3', january);
   spend.changeCredit(root, { capUsd: 20 }, env, january);
-  assert.throws(() => spend.reserve(root, take('3', 1.38, { agreedUsd: 10 }), env, january), { code: 'cap' }, 'not before the yes to it');
-  spent('3', 1.38, january);
-  assert.equal(spend.readCredit(root, env, january).leftUsd, 9.62);
+  assert.throws(() => spend.reserve(root, take('3', 1.46, { agreedUsd: 10 }), env, january), { code: 'cap' }, 'not before the yes to it');
+  spent('3', 1.46, january);
+  assert.equal(spend.readCredit(root, env, january).leftUsd, 9.54);
 });
 
 test('the limit is a total: also after so many runs that they are sums of months, and with a clock that jumps between them', () => {
@@ -194,7 +196,7 @@ test('a record from 1.6.0, whose limit was meant for a month: the same number as
   fs.writeFileSync(file, JSON.stringify(old), { mode: 0o600 });
   const { problem, enabled, capUsd, spentUsd, monthUsd, leftUsd } = spend.readCredit(root, env, january);
   assert.deepEqual([problem, enabled, capUsd, spentUsd, monthUsd, leftUsd], [undefined, true, 20, 19, 0, 1]);
-  assert.throws(() => spend.reserve(root, take('2', 1.38), env, january), { code: 'cap' });
+  assert.throws(() => spend.reserve(root, take('2', 1.46), env, january), { code: 'cap' });
 });
 
 test('the spend record: a task once, two failures in a row or one that would only repeat stop it, and the file stays small enough to read', () => {
@@ -202,7 +204,7 @@ test('the spend record: a task once, two failures in a row or one that would onl
   const after = (outcome) => { n += 1; spend.reserve(root, take(String(n), 0.01), env); return spend.settle(root, String(n), { spentUsd: 0, basis: 'reported', outcome }, env); };
   const clear = () => spend.changeCredit(root, { enabled: true, stopped: '' }, env);
   clear();
-  assert.deepEqual([after('error'), after('done'), after('error'), after('owner'), after('timeout')], ['', '', '', '', 'failures'], 'a good end starts the count again, a stop by the owner says nothing');
+  assert.deepEqual([after('error'), after('done'), after('error'), after('owner'), after('timeout'), after('cap'), after('turns'), after('error')], ['', '', '', '', '', '', '', 'failures'], 'a good end starts the count again, a stop by the owner and a slice that ran out say nothing');
   assert.throws(() => spend.reserve(root, take('99', 1), env), { code: 'stopped' });
   clear();
   assert.throws(() => spend.reserve(root, take('1', 1), env), { code: 'tried' });
@@ -496,7 +498,7 @@ test('who hangs up during the look leaves nothing running, and nothing more is s
 test('the limits are on the command line', () => {
   const args = runner.claudeArgs('sonnet', 1, 'ask').join(' ');
   for (const part of ['--restricted', '--settings {"apiKeyHelper":"ask"}', '--strict-mcp-config', '--tools Read,Edit,Write,Glob,Grep --allowedTools Read,Edit,Write,Glob,Grep', '--permission-mode dontAsk', '--model claude-sonnet-5-6', '--max-budget-usd 1 ']) assert.ok(args.includes(part), part);
-  assert.deepEqual([reserveFor('opus', 0.5), reserveFor('sonnet', 0.5)], [2.7, 1.38], 'the cap and one whole answer more');
+  assert.deepEqual([reserveFor('opus', 0.5), reserveFor('sonnet', 0.5)], [2.9, 1.46], 'the cap and one whole answer more');
 });
 
 test('how a run ends: its outcome, what it counts, and what is left behind', async (t) => {
@@ -514,12 +516,13 @@ test('how a run ends: its outcome, what it counts, and what is left behind', asy
 
 test('a stop ends the process, also one that does not listen, and counts one whole answer more', async (t) => {
   for (const plan of ['hang', 'deaf']) {
-    const { run, tools } = newRun(t, plan);
-    await waitFor(() => tools.calls('claude').length === 1, { what: 'claude' }); await sleep(700); // its pid is there before it has read the task
+    let isAnswered = false; // claude has its key, listens (or is deaf) and its answer has arrived
+    const { run } = newRun(t, plan, { onEvent: () => { isAnswered = true; } });
+    await waitFor(() => isAnswered, { what: 'an answer of claude', timeoutMs: 60000 });
     run.stop('owner');
     if (plan === 'deaf') run.stop('owner');
     const result = await run.done;
-    assert.deepEqual([result.outcome, result.basis, result.spentUsd > 2.2 && result.spentUsd <= 2.7], ['owner', 'highest', true], plan);
+    assert.deepEqual([result.outcome, result.basis, result.spentUsd > 2.4 && result.spentUsd <= 2.9], ['owner', 'highest', true], plan);
     assert.throws(() => process.kill(run.pid, 0), plan);
   }
 });
@@ -559,12 +562,12 @@ test('off by default, and off means that nothing starts', async (t) => {
   assert.deepEqual([(await service.state()).enabled, started(), tools.calls('claude').length], [false, [], 0]);
 });
 
-test('one yes that names the amount in all; then the ready tasks run one after another, each once, and the key is read once', async (t) => {
+test('one yes that names the amount for this key; then the ready tasks run one after another, each once, and the key is read once', async (t) => {
   const { tools, service, started, ended, lines, project, env, rows, list } = await newOn(t, { name: 'Shop', tasks: ['TASK-1', 'TASK-2'] });
   await ended(2);
   await sleep(LONG_ENOUGH);
   assert.deepEqual(started(), ['TASK-1', 'TASK-2']);
-  assert.deepEqual(tools.asked(), ['Let tasks of this project run on your Console credit by themselves, up to $10 in all until you raise it? The label of a task chooses its model: Haiku, Sonnet, Opus or Fable. You are not asked for each task. Project: Shop']);
+  assert.deepEqual(tools.asked(), ['Let tasks of this project run on your Console credit by themselves, up to $10 with this key until you raise it? The label of a task chooses its model: Haiku, Sonnet, Opus or Fable. You are not asked for each task. Project: Shop']);
   assert.equal(tools.calls('security').filter(({ args }) => args.includes('-w')).length, 1);
   const state = await service.state();
   assert.deepEqual([state.isReady, state.spentUsd, state.reservedUsd, state.results, state.fitting, state.runs.map((run) => [run.task, run.model, run.outcome, run.title])],
@@ -609,7 +612,7 @@ test('a limit of 0: nothing starts, runs at work finish, results stay, and going
   await call('setting', { capUsd: 0 });
   tools.plan({ confirm: 'no' });
   assert.equal((await call('setting', { capUsd: 10000 })).error, 'refused');
-  assert.match(tools.asked().at(-1), /from \$0 to \$10000 in all\?/);
+  assert.match(tools.asked().at(-1), /from \$0 to \$10000 for this key\?/);
   tools.plan({});
   assert.equal((await call('setting', { capUsd: 10000 })).capUsd, 10000);
 });
@@ -626,7 +629,7 @@ test('a higher limit chosen while something holds the starts never raises the ye
   await sleep(LONG_ENOUGH);
   assert.deepEqual([(await service.state()).isReady, started(), tools.asked().length], [false, [], 1]);
   await call('setting', { enabled: true });
-  assert.match(tools.asked().at(-1), /up to \$10000 in all until/);
+  assert.match(tools.asked().at(-1), /up to \$10000 with this key until/);
 });
 
 test('a run at work goes on to its end when the limit is set to 0', async (t) => {
@@ -668,7 +671,7 @@ test('the limit: asked again only when it is raised while tasks may start; lower
   await call('setting', { capUsd: 50 });
   assert.deepEqual(await now(), [50, false, 0]);
   await call('setting', { enabled: true });
-  assert.match(tools.asked()[0], /up to \$50 in all until/);
+  assert.match(tools.asked()[0], /up to \$50 with this key until/);
   tools.plan({ confirm: 'no' });
   assert.equal((await call('setting', { capUsd: 100 })).error, 'refused');
   assert.deepEqual(await now(), [50, true, 2]);
@@ -677,7 +680,7 @@ test('the limit: asked again only when it is raised while tasks may start; lower
   tools.plan({ confirmMs: 500 });
   const [raised, second, third] = await Promise.all([call('setting', { capUsd: 50 }), sleep(150).then(() => call('key', { do: 'delete' })), sleep(150).then(() => call('setting', { capUsd: 100 }))]);
   assert.deepEqual([raised.capUsd, second.error, third.error], [50, 'asking', 'asking'], 'one window at a time, and no other change behind it');
-  assert.equal(tools.asked().at(-1), 'Raise the limit for work on your Console credit from $20 to $50 in all? The label of a task chooses its model: Haiku, Sonnet, Opus or Fable. You are not asked for each task. Project: Shop');
+  assert.equal(tools.asked().at(-1), 'Raise the limit for work on your Console credit from $20 to $50 for this key? The label of a task chooses its model: Haiku, Sonnet, Opus or Fable. You are not asked for each task. Project: Shop');
   // a higher limit that somebody wrote into the file is not what the owner said yes to
   spend.changeCredit(project.root, { capUsd: 100 }, env);
   await waitFor(async () => !(await service.state()).isReady, { what: 'the end of the yes' });
@@ -685,10 +688,11 @@ test('the limit: asked again only when it is raised while tasks may start; lower
 
 test('the reservation holds before every start: nothing starts once what is left does not cover a whole run', async (t) => {
   const made = newService(t); const { project, env, consoleKey, call, service, started, ended } = made;
+  await consoleKey.save(KEY); // first: what was spent before a key was added is not that key's (lib/credit-spend.js)
   spend.changeCredit(project.root, { enabled: true }, env);
   spend.reserve(project.root, take('90', 7.5), env); spend.settle(project.root, '90', { spentUsd: 7.5, basis: 'reported', outcome: 'done' }, env);
-  made.now.FAKE_PLAN = 'cap'; // counts $0.03, reserves $1.38
-  await consoleKey.save(KEY); await call('setting', { enabled: true });
+  made.now.FAKE_PLAN = 'cap'; // counts $0.03 a slice, reserves $1.46: three slices, the last two with nothing new, make a stuck task
+  await call('setting', { enabled: true });
   await ended(3); // the first is the one above
   assert.equal((await service.state()).stopped, 'failures');
   spend.changeCredit(project.root, { enabled: true, stopped: '' }, env);
@@ -696,7 +700,7 @@ test('the reservation holds before every start: nothing starts once what is left
   await call('setting', { enabled: true });
   await sleep(LONG_ENOUGH);
   const state = await service.state();
-  assert.deepEqual([state.isReady, state.leftUsd, state.minReserveUsd, started().length], [true, 1.04, 1.38, 2]);
+  assert.deepEqual([state.isReady, state.leftUsd, state.minReserveUsd, started().length], [true, 0.92, 1.46, 2]);
   assert.deepEqual(service.beside().next, [], 'the coordinator is not told to leave these tasks');
   await call('setting', { capUsd: 20 });
   await waitFor(() => started().length === 3, { what: 'the next task after the limit was raised' });
@@ -736,7 +740,7 @@ test('how many at once: the number of its own, 3 when nothing was chosen, whatev
 
 test('how many at once permits no money, no start without a yes and no seventh result', async (t) => {
   const tasks = Array.from({ length: 9 }, (_, i) => `TASK-${i + 1}`);
-  // $5 covers three times the most a run can cost ($1.38), not four times
+  // $5 covers three times the most a run can cost ($1.46), not four times
   const poor = newService(t, { atOnce: 5, plan: 'hang', tasks });
   await poor.consoleKey.save(KEY);
   await poor.call('setting', { capUsd: 5 });
@@ -747,7 +751,7 @@ test('how many at once permits no money, no start without a yes and no seventh r
   await poor.working(3);
   await sleep(LONG_ENOUGH);
   const { runs, reservedUsd } = await poor.service.state();
-  assert.deepEqual([runs.length, reservedUsd], [3, 4.14]);
+  assert.deepEqual([runs.length, reservedUsd], [3, 4.38]);
   poor.service.close();
   const full = await newOn(t, { atOnce: 5, tasks });
   await full.ended(6);
@@ -928,7 +932,7 @@ test('a run that cannot start at all is a failure too, costs nothing and frees t
   await ended(2);
   const state = await service.state();
   assert.deepEqual([state.stopped, state.spentUsd, state.reservedUsd, state.runs.map((run) => [run.outcome, run.error])], ['failures', 0, 0, [['not-started', 'no-worktree'], ['not-started', 'no-worktree']]]);
-  assert.deepEqual(rows().map((row) => row.status), ['failed', 'failed']);
+  assert.deepEqual(rows().map((row) => [row.status, row.notStarted]), [['failed', 'no-worktree'], ['failed', 'no-worktree']], 'the row says why, also after a restart');
 });
 
 test('no more than 6 results wait for a review, runs at work counted and results of earlier months too', async (t) => {
@@ -982,7 +986,7 @@ test('after a restart nothing starts before one new yes; the runs of the old ser
   await next.consoleKey.save(KEY);
   await sleep(LONG_ENOUGH);
   const state = await next.service.state();
-  assert.deepEqual([state.enabled, state.isReady, state.stopped, state.spentUsd, state.runs.map((run) => [run.outcome, run.basis]), next.started()], [true, false, '', 1.38, [['server', 'lost']], []]);
+  assert.deepEqual([state.enabled, state.isReady, state.stopped, state.spentUsd, state.runs.map((run) => [run.outcome, run.basis]), next.started()], [true, false, '', 1.46, [['server', 'lost']], []]);
   await next.call('setting', { enabled: true });
   await next.ended(4);
   assert.deepEqual([next.started(), next.tools.asked().length], [['TASK-2', 'TASK-3', 'TASK-4'], 1]);
@@ -1019,7 +1023,7 @@ test('deleting or replacing the key, on the page or in a terminal, ends the runs
     await change(made);
     await made.ended(2);
     const state = await made.service.state();
-    assert.deepEqual([state.isReady, state.runs.map((run) => run.outcome), made.started().length], [false, ['owner', 'owner'], 2], what);
+    assert.deepEqual([state.isReady, state.runs.map((run) => run.outcome), made.started().length], [false, ['key-changed', 'key-changed'], 2], what);
     for (const { pid } of made.tools.calls('claude')) assert.throws(() => process.kill(pid, 0), what);
     made.service.close();
   }
@@ -1039,7 +1043,7 @@ test('a limit that somebody raised in the file is not asked for in the next wind
     await waitFor(async () => !(await service.state()).isReady, { what: 'the end of the yes' });
     assert.equal((await service.state()).capUsd, 10, how);
     await call('setting', { enabled: true });
-    assert.match(tools.asked().at(-1), /up to \$10 in all until/);
+    assert.match(tools.asked().at(-1), /up to \$10 with this key until/);
   }
 });
 
@@ -1103,11 +1107,12 @@ test('three runs in a row that change nothing stop it; one that changes somethin
 
 test('a run that a sleeping computer kept past its time ends when the computer is back', async (t) => {
   let ahead = 0;
-  const { service, working, ended } = await newOn(t, { plan: 'hang', tasks: ['TASK-1'], now: () => Date.now() + ahead });
-  await working(1);
+  const made = await newOn(t, { plan: 'hang', tasks: ['TASK-1'], now: () => Date.now() + ahead });
+  await made.working(1);
+  made.now.FAKE_PLAN = 'done'; // its time is up like a slice: what it did is kept, and the next slice goes on
   ahead = claims.RUN_LIVES_MS + 1000;
-  await ended(1);
-  assert.equal((await service.state()).runs[0].outcome, 'timeout');
+  const [run] = await made.ended(1);
+  assert.deepEqual([run.outcome, spend.readCredit(made.project.root, made.env).runs.map(({ outcome }) => outcome)], ['done', ['timeout', 'done', 'done']]);
 });
 
 test('a key that was deleted or replaced, on the page or in a terminal, is used no more', async (t) => {
@@ -1144,6 +1149,73 @@ test('which tasks fit: labelled, To Do, not begun by anybody, waiting for nobody
   const state = { tasks, workers: [{ taskId: 'TASK-90', alsoTasks: ['TASK-11'] }], archivedWorkers: [{ taskId: 'TASK-12' }], requests: [{ target: 'TASK-13', status: 'pending' }, { target: 'TASK-1', status: 'done' }] };
   const lines = tasks.map(({ id }) => ({ item: id, action: id === 'TASK-15' ? 'start-review' : 'start-build' }));
   assert.deepEqual(creditTasks({ lines, state, left: ['TASK-24'] }), { fit: ['TASK-1', 'TASK-7'], models: { 'TASK-1': 'sonnet', 'TASK-7': 'sonnet' }, wrongLabel: [], unlabelled: 1, builds: tasks.length - 1 });
+});
+
+test('which tasks fit: an agent that was stopped or failed holds no task, and a failed build may start again', () => {
+  const statuses = ['stopped', 'failed', 'done', 'working', 'silent', 'idle'];
+  const tasks = statuses.flatMap((status, i) => [{ id: `TASK-${i}`, status: 'To Do', labels: ['credit-ok'] }, { id: `TASK-${i}.1`, status: 'To Do', labels: ['credit-ok'] }]);
+  const agents = (suffix) => statuses.map((status, i) => ({ taskId: `TASK-${i}${suffix}`, status }));
+  const lines = tasks.map(({ id }) => ({ item: id, action: 'start-build' }));
+  assert.deepEqual(creditTasks({ lines, state: { tasks, workers: agents(''), archivedWorkers: agents('.1') }, unfinished: new Set() }).fit, ['TASK-0', 'TASK-0.1', 'TASK-1', 'TASK-1.1']);
+  const both = [{ taskId: 'TASK-0', status: 'stopped' }, { taskId: 'TASK-0', status: 'working' }];
+  assert.deepEqual(creditTasks({ lines, state: { tasks, workers: both }, unfinished: new Set() }).fit.includes('TASK-0'), false, 'another agent is still on it');
+  assert.deepEqual(creditTasks({ lines, state: { tasks, workers: agents('') } }).fit.includes('TASK-0'), false, 'nothing is known of its work');
+  const fixes = [{ item: 'TASK-0', action: 'start-fix', failedStage: 'build' }, { item: 'TASK-1', action: 'start-fix', failedStage: 'review' }, { item: 'TASK-2', action: 'start-fix', failedStage: 'gate' }];
+  assert.deepEqual(creditTasks({ lines: fixes, state: { tasks } }).fit, ['TASK-0']);
+});
+
+for (const plan of ['badkey', 'orgkey']) {
+  test(`a task whose try was refused the key (${plan}) starts again after the key was saved anew, not without that`, async (t) => {
+    const { service, call, consoleKey, now, started, ended } = await newOn(t, { plan, tasks: ['TASK-1'] });
+    await ended(1);
+    now.FAKE_PLAN = 'nothing';
+    await call('setting', { enabled: true });
+    await sleep(LONG_ENOUGH);
+    assert.deepEqual(started(), ['TASK-1'], 'no key was saved since the refusal');
+    await consoleKey.save(KEY);
+    await call('setting', { enabled: true });
+    await ended(2);
+    await sleep(LONG_ENOUGH);
+    assert.deepEqual([started(), (await service.state()).runs.map((run) => run.outcome).at(0)], [['TASK-1', 'TASK-1'], 'done']);
+  });
+}
+
+test('a task whose try was refused the key starts again once a later run has shown that the key is taken', async (t) => {
+  const { service, call, now, started, ended } = await newOn(t, { plan: 'badkey', tasks: ['TASK-1', 'TASK-2'] });
+  await ended(1);
+  now.FAKE_PLAN = 'done';
+  await call('setting', { enabled: true });
+  await waitFor(() => started().length === 3, { what: 'the refused task again', timeoutMs: 60000 });
+  assert.deepEqual(started(), ['TASK-1', 'TASK-2', 'TASK-1']);
+  await waitFor(async () => (await service.state()).runs.every((run) => run.phase === 'ended'), { what: 'the last run', timeoutMs: 60000 });
+});
+
+test('a stopped or failed agent holds its tasks while its work is not on main, and only then', async (t) => {
+  const run = (dir, args) => new Promise((resolve) => { execFile('git', args, { cwd: dir }, (error, out) => resolve({ ok: !error, out: String(out) })); });
+  const { root } = makeProject({ withGit: true, files: { 'a.txt': 'a\n', '.gitignore': 'worktrees/\n' } });
+  const add = (name, branch) => { const dir = path.join(root, 'worktrees', name); git(root, 'worktree', 'add', '-q', dir, '-b', branch, 'main'); return dir; };
+  const commit = (dir) => { const name = path.basename(dir); fs.writeFileSync(path.join(dir, `${name}.txt`), name); git(dir, 'add', '.'); git(dir, '-c', 'user.name=t', '-c', 'user.email=t@t.invalid', 'commit', '-qm', 'work'); };
+  commit(add('task-1', 'task/TASK-1'));                             // commits ahead
+  fs.writeFileSync(path.join(add('task-2', 'task-2'), 'a.txt'), 'changed\n'); // dirty
+  add('task-3', 'task-3');                                          // clean, nothing ahead
+  const merged = add('task-4', 'task-4'); commit(merged); git(root, 'merge', '-q', '--no-ff', '-m', 'merge', 'task-4');
+  fs.writeFileSync(path.join(add('named', 'other/work'), 'new.txt'), 'x\n'); // a worktree the brief names, with an untracked file
+  const gone = add('task-7', 'task-7'); commit(gone); git(root, 'worktree', 'remove', gone); // a branch alone
+  const ids = ['TASK-1', 'TASK-2', 'TASK-3', 'TASK-4', 'TASK-5', 'TASK-6', 'TASK-7', 'TASK-8'];
+  for (const status of ['stopped', 'failed']) {
+    const workers = ['TASK-1', 'TASK-2', 'TASK-3', 'TASK-4', 'TASK-6', 'TASK-7'].map((taskId) => ({ name: taskId, taskId, status, ...(taskId === 'TASK-1' && { alsoTasks: ['TASK-5'] }) }));
+    const records = { 'TASK-6': { worktrees: ['named'] } };
+    const find = (gitRun) => unfinishedTasks({ workers, records, ids: new Set(ids), git: gitRun, root, mainBranch: 'main' });
+    const unfinished = await find(run);
+    assert.deepEqual([...unfinished].sort(), ['TASK-1', 'TASK-2', 'TASK-5', 'TASK-6', 'TASK-7'], status);
+    const tasks = ids.map((id) => ({ id, status: 'To Do', labels: ['credit-ok'] }));
+    const lines = ids.map((item) => ({ item, action: 'start-build' }));
+    assert.deepEqual(creditTasks({ lines, state: { tasks, workers }, unfinished }).fit, ['TASK-3', 'TASK-4', 'TASK-8'], status);
+    assert.deepEqual([...await find(async () => ({ ok: false, out: '' }))].sort(), ['TASK-1', 'TASK-2', 'TASK-3', 'TASK-4', 'TASK-5', 'TASK-6', 'TASK-7'], 'git cannot be read');
+    const asked = [];
+    const option = await unfinishedTasks({ workers, records, ids: new Set(ids), git: (dir, args) => { asked.push(...args); return run(dir, args); }, root, mainBranch: '--output=x' });
+    assert.deepEqual([option.has('TASK-3'), asked.some((arg) => arg.startsWith('--output'))], [true, false], 'a main branch that reads as an option');
+  }
 });
 
 const newTyped = (t, options = {}) => newService(t, { typedKeyMs: 4000, tasks: ['TASK-1'], keyOf: (_tools, home, root) => createConsoleKey({ root, env: home, platform: 'linux', programs: {} }), ...options });
@@ -1282,11 +1354,13 @@ test('the server: after the yes the labelled task runs by itself; the token of l
   const page = async () => (await fetch(`${base}/api/state`)).json();
   const [row] = await waitFor(async () => { const { rows } = (await page()).pipeline; return rows.some(({ credit }) => credit) && rows; }, { what: 'the result among the live work' });
   const { id, at, endedAt, ...facts } = row.credit;
-  assert.deepEqual([row.id, row.state, row.step, Boolean(id && at && endedAt), facts], ['TASK-7', 'wait', 1, true, { spentUsd: 0.06, model: 'sonnet', verdict: 'good', reviewedBy: 'sonnet', outcome: 'done', review: 'waits' }]);
+  assert.deepEqual([row.id, row.state, row.step, Boolean(id && at && endedAt), facts], ['TASK-7', 'wait', 1, true, { spentUsd: 0.06, model: 'sonnet', verdict: 'good', reviewedBy: 'sonnet', basis: 'reported', outcome: 'done', review: 'waits' }]);
   assert.deepEqual((await page()).remaining.rows.map(({ id }) => id), ['TASK-8'], 'said once');
   // the coordinator is done with it: a finished row, and the task, which is still To Do, is open again
   git(project.root, 'worktree', 'remove', '--force', ended.runs[0].worktree);
-  const done = await waitFor(async () => { const now = await page(); return now.pipeline.rows.some(({ id, state: how }) => id === 'TASK-7' && how === 'done') && now; }, { what: 'the finished row' });
+  // The server may not watch .git/worktrees yet (the folder came after its start), and its sweep of the worktrees may have seen this one
+  // already: then only the safety rebuild (30 s) shows the removal, for a look at a removed worktree that fails starts no rebuild.
+  const done = await waitFor(async () => { const now = await page(); return now.pipeline.rows.some(({ id, state: how }) => id === 'TASK-7' && how === 'done') && now; }, { what: 'the finished row', timeoutMs: 45000 });
   assert.deepEqual(done.remaining.rows.map(({ id }) => id).sort(), ['TASK-7', 'TASK-8']);
   server.child.kill('SIGTERM');
   const { stdout, stderr } = await server.exited;
@@ -1307,7 +1381,7 @@ test('the server answers also when the state of the credit cannot be read, witho
 
 // Whether a process of this group still runs. One that ended and that nobody collected (a container without an init process) does not.
 const groupRuns = (group) => spawnSync('ps', ['-axo', 'pgid=,stat='], { encoding: 'utf8' }).stdout.split('\n').map((line) => line.trim().split(/\s+/)).some(([id, stat]) => Number(id) === group && !/^[ZX]/.test(stat));
-test('beside the coordinator: no agent starts on the task; a run ends when the monitor is killed, and the next monitor counts it in full, frees its worktree and waits for a yes', async (t) => {
+test('beside the coordinator: no agent starts on the task; a run ends when the monitor and the credit host are killed, and the next monitor counts it in full, frees its worktree and waits for a yes', async (t) => {
   const { project, tools, env, temp, base, server, start, cookie, post, state, next } = await startCreditServer('hang');
   t.after(() => server.child.kill('SIGTERM'));
   await post('setting', { enabled: true }, cookie);
@@ -1325,6 +1399,8 @@ test('beside the coordinator: no agent starts on the task; a run ends when the m
   for (const [description, id] of [['TASK-7 build it', 'toolu_1'], ['TASK-9 and TASK-7 fix both', 'toolu_2']]) { const denied = launch(description, id); assert.deepEqual([denied.permissionDecision, /TASK-7 runs on the owner's Console credit/.test(denied.permissionDecisionReason)], ['deny', true], description); }
   assert.equal(launch('TASK-8 build it', 'toolu_3').permissionDecision, undefined);
   assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(path.join(project.stateDir, 'hook-launches.json'), 'utf8'))), ['toolu_3'], 'a refused launch holds nothing');
+  // both at once, as when the computer loses its power; a host whose monitor alone is killed closes its runs itself (credit-host.test.js)
+  process.kill(hostThere(project.root, env).pid, 'SIGKILL');
   server.child.kill('SIGKILL');
   await server.exited;
   await waitFor(() => !pidAlive(pid), { what: 'the end of claude', ms: 5000 });
@@ -1334,13 +1410,13 @@ test('beside the coordinator: no agent starts on the task; a run ends when the m
   const second = await start();
   t.after(() => second.child.kill('SIGTERM'));
   const { runs: [run], isReady, enabled } = await state();
-  assert.deepEqual([run.outcome, run.basis, run.spentUsd, git(project.root, 'worktree', 'list', '--porcelain').includes('locked'), enabled, isReady], ['lost', 'lost', 1.38, false, true, false]);
+  assert.deepEqual([run.outcome, run.basis, run.spentUsd, git(project.root, 'worktree', 'list', '--porcelain').includes('locked'), enabled, isReady], ['lost', 'lost', 1.46, false, true, false]);
   assert.equal(JSON.parse(fs.readFileSync(path.join(project.stateDir, 'agents.json'), 'utf8'))[`credit-${run.id}`].status, 'stopped');
   assert.equal(launch('TASK-7 build it', 'toolu_4').permissionDecision, undefined);
   // the folder of the run that was cut is what a later server removes, once it is a day old (lib/credit-leftovers.js)
   const left = () => fs.readdirSync(temp).filter((name) => name.startsWith('agentdesk-credit-')).length;
   assert.equal(left(), 1, 'the killed monitor left its folder');
-  assert.deepEqual([await removeLeftovers({ tmp: temp, env, now: Date.now() + 2 * 24 * 60 * 60 * 1000 }), left()], [process.getuid ? 1 : 0, process.getuid ? 0 : 1], 'a folder as a run really leaves it is known');
+  assert.deepEqual([await removeLeftovers({ stateDir: project.stateDir, tmp: temp, env, now: Date.now() + 2 * 24 * 60 * 60 * 1000 }), left()], [process.getuid ? 1 : 0, process.getuid ? 0 : 1], 'a folder as a run really leaves it is known');
 });
 
 test('the watcher ends the run when its time is up, and only then; a run whose watcher is ended is stopped', async (t) => {
@@ -1406,16 +1482,77 @@ test('credit-key add in a real terminal: nothing pasted is ever shown, a second 
   const handed = await type([['Key: ', `${KEY}\r`]], 'linux', {}, ['bbbbbbbb']);
   assert.deepEqual([handed.status, waitingMonitors(env).map(({ id }) => id), heard], [0, ['aaaaaaaa'], '']);
   assert.equal((await mine.key).key, KEY);
-  assert.match(handed.stdout, /runs tasks by itself, with no question for each:\s+project Shop2J, up to \$20 in all until you raise it/);
+  assert.match(handed.stdout, /runs tasks by itself, with no question for each:\s+project Shop2J, up to \$20 with this key until you raise it/);
   forged.cancel(); assert.equal(await forged.key, null);
 });
 
 test('no tool and no command starts a run or says yes; credit-key takes no key as an argument and reads none that is piped in', () => {
   const sources = fs.readdirSync(path.join(PLUGIN_DIR), { recursive: true }).filter((file) => /\.m?js$/.test(file)).map((file) => [file, fs.readFileSync(path.join(PLUGIN_DIR, file), 'utf8')]);
-  assert.deepEqual(sources.filter(([, text]) => /require\('[^']*credit-(?:service|run)'\)/.test(text)).map(([file]) => path.basename(file)).sort(), ['credit-service.js', 'server.js']);
+  assert.deepEqual(sources.filter(([, text]) => /require\('[^']*credit-(?:service|run)'\)/.test(text)).map(([file]) => path.basename(file)).sort(), ['credit-client.js', 'credit-host.js', 'credit-service.js']);
+  assert.deepEqual(sources.filter(([, text]) => /require\('[^']*credit-client'\)|credit-host\.js'/.test(text)).map(([file]) => path.basename(file)).sort(), ['credit-client.js', 'server.js']);
   const project = makeProject();
   for (const args of [['add', KEY], [KEY], [`--key=${KEY}`], []]) { const { status, stdout, stderr } = runScript(project, 'credit-key.js', args); assert.equal(status, 2); assertNoKey(stdout + stderr, 'the output'); }
   const piped = runScript(project, 'credit-key.js', ['add'], { input: `${KEY}\n` });
   assert.deepEqual([piped.status, /in a terminal of your own/.test(piped.stdout)], [2, true]);
   assert.match(runScript(project, 'credit-key.js', ['status']).stdout, /^No key is saved/);
+});
+
+test('a yes that a stop of the monitor took is told (lostAt), until the owner does something about it', async (t) => {
+  const first = await newOn(t, { tasks: [] });
+  assert.equal((await first.service.state()).lostAt, '', 'nothing is lost while the yes holds');
+  const again = () => newService(t, { tasks: [], project: first.project, env: first.env, keyOf: () => first.consoleKey });
+  first.service.close(); // the monitor stops, and with it the yes
+  const second = again();
+  const lost = await second.service.state();
+  assert.deepEqual([lost.enabled, lost.isReady, lost.stopped], [true, false, '']);
+  assert.ok(Date.parse(lost.lostAt), 'the stop is told, with the yes it took');
+  second.service.close();
+  let next = again();
+  assert.equal((await next.service.state()).lostAt, lost.lostAt, 'also after the next start, as the same one');
+  for (const [name, body] of [['setting', { enabled: false }], ['stop', {}], ['key', { do: 'delete' }]]) {
+    await first.consoleKey.save(KEY);
+    assert.equal((await next.call('setting', { enabled: true })).code, 200, name);
+    next.service.close();
+    next = again();
+    assert.ok((await next.service.state()).lostAt, name);
+    assert.equal((await next.call(name, body)).code, 200, name);
+    assert.equal((await next.service.state()).lostAt, '', name);
+  }
+});
+
+test('turned off or stopped by the owner, or never turned on: no stop of the monitor is told', async (t) => {
+  assert.equal((await newService(t, { tasks: [] }).service.state()).lostAt, '');
+  for (const [name, body] of [['setting', { enabled: false }], ['stop', {}]]) {
+    const first = await newOn(t, { tasks: [] });
+    await first.call(name, body);
+    first.service.close();
+    const next = newService(t, { tasks: [], project: first.project, env: first.env, keyOf: () => first.consoleKey });
+    assert.equal((await next.service.state()).lostAt, '', name);
+  }
+});
+
+test('a stopped or failed agent holds its tasks while its own isolation worktree holds work, also new files git is told not to show', async () => {
+  const run = (dir, args) => new Promise((resolve) => { execFile('git', args, { cwd: dir }, (error, out) => resolve({ ok: !error, out: String(out) })); });
+  const { root } = makeProject({ withGit: true, files: { 'a.txt': 'a\n', '.gitignore': 'worktrees/\n.claude/\n' } });
+  git(root, 'config', 'status.showUntrackedFiles', 'no');
+  // as Claude Code makes them: the folder and the branch carry the id of the agent, not the task
+  const add = (folder, branch) => { const dir = path.join(root, folder); git(root, 'worktree', 'add', '-q', dir, '-b', branch, 'main'); return dir; };
+  const isolated = (id) => add(path.join('.claude', 'worktrees', `agent-${id}`), `worktree-agent-${id}`);
+  const newFile = (dir) => { fs.mkdirSync(path.join(dir, 'new', 'deeper'), { recursive: true }); fs.writeFileSync(path.join(dir, 'new', 'deeper', 'file.txt'), 'x\n'); };
+  const edited = isolated('a1111111111111111'); fs.writeFileSync(path.join(edited, 'a.txt'), 'changed\n');
+  const added = isolated('a2222222222222222'); newFile(added);
+  const committed = isolated('a3333333333333333'); newFile(committed); git(committed, 'add', '.'); git(committed, 'commit', '-qm', 'work');
+  git(root, 'worktree', 'remove', committed); // its branch alone
+  isolated('a4444444444444444'); // nothing done in it
+  newFile(add(path.join('worktrees', 'task-5'), 'task-5')); // named after its task, only a new file
+  const workers = [1, 2, 3, 4, 5].map((n) => ({ name: `row-${n}`, taskId: `TASK-${n}`, status: n % 2 ? 'stopped' : 'failed' }));
+  const records = Object.fromEntries([1, 2, 3, 4].map((n) => [`row-${n}`, { agentId: `a${String(n).repeat(16)}` }]));
+  const ids = workers.map((worker) => worker.taskId);
+  const unfinished = await unfinishedTasks({ workers, records, ids: new Set(ids), git: run, root, mainBranch: 'main' });
+  assert.deepEqual([...unfinished].sort(), ['TASK-1', 'TASK-2', 'TASK-3', 'TASK-5']);
+  const tasks = ids.map((id) => ({ id, status: 'To Do', labels: ['credit-ok'] }));
+  const lines = ids.map((item) => ({ item, action: 'start-build' }));
+  assert.deepEqual(creditTasks({ lines, state: { tasks, workers }, unfinished }).fit, ['TASK-4']);
+  assert.equal(fs.readFileSync(path.join(edited, 'a.txt'), 'utf8'), 'changed\n');
+  assert.ok(fs.existsSync(path.join(added, 'new', 'deeper', 'file.txt')));
 });

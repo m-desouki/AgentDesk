@@ -3,8 +3,9 @@
 //
 // INTERFACE
 //   startRun({ claude (its real path, from lib/find-claude.js), key, model (a name in lib/credit-models.js, which also has its turns, minutes and
-//              effort), capUsd, prompt, repo, worktreesDir, base, task, id, extraEnv, onEvent, kind, tree }) ->
-//     { pid (undefined until it started), worktree, branch, base, tree, stop(reason), kill(), leave(), done: Promise<result> }     throws RunError
+//              effort), capUsd, prompt, repo, worktreesDir, base, task, id, extraEnv, onEvent, kind, tree, stateDir }) ->
+//     stateDir  the server's state folder: the run's throwaway folder is named for it, so only that server removes it later
+//     { pid (undefined until it started), isSent (claude has the task), worktree, branch, base, tree, stop(reason), kill(), leave(), done: Promise<result> }     throws RunError
 //     'no-worktree' or 'not-clean' before anything is spent
 //     kind     'build' (a new worktree), 'fix' or 'review': these two go on in the `tree` of a run before, which must stand at its last commit
 //              with nothing beside it. A review has no tool that writes, and answers with the schema of lib/credit-review.js
@@ -12,14 +13,22 @@
 //   diffOf(tree)               the whole change since its base, as git has it. No program that the project's settings name runs for it
 //   unlockWorktree(repo, dir)  for a run that a server left behind: its worktree is an ordinary one again
 //   cleaned(text, key)         without the key, anything shaped like one, and control characters
-//   result   { outcome, model, spentUsd, basis, reportedUsd, answers, seconds, changed: [file], paths, worktree, branch, base, message, tip, answeredBy, structured }
-//     tip      the commit that holds the work: made here when the run ended well and changed something, else ''
+//   result   { outcome, model, spentUsd, basis, reportedUsd, answers, seconds, changed: [file], paths, worktree, branch, base, message, tip, treeId, answeredBy,
+//              structured, status, reason }
+//     tip      the commit that holds the work: made here when the run changed something and ended well, was cut off by the service, ended
+//              as 'too-long', or used up its slice, its turns or its time (SLICE_ENDS), else ''
+//     treeId   the git tree of `tip`: what the folder holds then, whatever the commits on the way. '' without a tip (lib/credit-service.js tells
+//              by it whether a slice brought something new)
+//     status, reason   of an error: the HTTP status, and what claude said of it on one line, cleaned like message and at most 300
+//              characters. Text for people to read: it is in no prompt
 //     answeredBy  the ids of the models that really answered. structured: a review's answer as it came; nothing here looks into it
 //     paths    the files as they are named, for git alone: `changed` is cleaned for the page. null when git was not asked:
 //              after a run that changed a .gitattributes it is not, and `changed` has only those files
 //     outcome  'done' | 'cap' | 'turns' | 'timeout' | 'owner' (they stopped it) | 'server' (the monitor stopped) | 'bad-key' | 'org-key' (it is for no single workspace) | 'no-credit' |
 //              'console-limit' | 'wrong-payer' | 'tampered' (also: a review after which something is changed) | 'off-limits' | 'unwatched' |
-//              'no-key-given' (claude could not get the key from us) | 'no-start' | 'no-result' | 'error'
+//              'no-key-given' (claude could not get the key from us) | 'no-start' | 'no-result' | 'declined' (a safety check) | 'error' |
+//              'too-long' (an answer passed MAX_OUTPUT and claude gave up: what the run wrote is committed, lib/credit-service.js goes on once) |
+//              'network' | 'overloaded': the service failed and not the work, so it may be tried again (lib/credit-wait.js)
 //     message  claude's last words, or its error: cleaned of the key and of anything shaped like one, at most 2000 characters
 //
 // WHERE THE KEY GOES
@@ -41,19 +50,20 @@
 //   (--bare would do that too, but it takes the tools for searching and creating files away.) So the run cannot start the project's
 //   tests: nobody has run them when it ends.
 //   Its environment and its home folder are made for the run and thrown away; the owner's settings and sign-in are not there. When it ended
-//   well, this server commits its work on the run's own branch, hooks off, files that git ignores too, so that nothing of it is unseen. The
-//   work of one that ended otherwise stays uncommitted. Both wait for a review like any agent's. A run that changed nothing leaves no worktree.
+//   well, the service cut it off, an answer was too long, or it used up its slice, its turns or its time, this server commits its work on the run's own branch, hooks off, files that git ignores too, so that nothing
+//   of it is unseen. The work of one that ended otherwise stays uncommitted. Both wait for a review like any agent's. A run that changed nothing leaves no worktree.
 //   'off-limits': it changed settings, hooks, instructions for agents or a place for keys (OFF_LIMITS). None of that has taken effect, but somebody has to see it
 //   before they open the folder, so the run counts as failed.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawn, execFileSync } = require('child_process');
-const { MODELS, MAX_OUTPUT, costOf, worstAnswer, reserveFor } = require('./credit-models');
+const { MODELS, MAX_OUTPUT, SLICE_ENDS, costOf, worstAnswer, reserveFor } = require('./credit-models');
 const { SCHEMA } = require('./credit-review');
 const { redact } = require('./redact');
 const { openKeyChannel } = require('./key-channel');
-const { PREFIX, STAND_INS, standIn } = require('./credit-leftovers');
+const { prefixOf, STAND_INS, standIn } = require('./credit-leftovers');
+const { WAITS, serviceEnd, mayHideAnswer, reasonOf } = require('./credit-wait');
 
 const TOOLS = ['Read', 'Edit', 'Write', 'Glob', 'Grep'];
 const REVIEW_TOOLS = ['Read', 'Glob', 'Grep'];
@@ -93,8 +103,8 @@ const childEnv = (scratch, extra = {}, minutes = 60) => ({
   CLAUDE_CODE_API_KEY_HELPER_TTL_MS: String(2 * minutes * 60000), // longer than a run: it asks for the key once
   ...extra,
 });
-const makeScratch = () => {
-  const scratch = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), PREFIX));
+const makeScratch = (stateDir) => {
+  const scratch = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), prefixOf(stateDir)));
   for (const name of ['bin', 'home', 'config', 'tmp']) fs.mkdirSync(path.join(scratch, name), { mode: 0o700 });
   // claude looks for a saved sign-in by these names. With a home of its own it must find none, and open no window of the system
   for (const [name, code] of STAND_INS) fs.writeFileSync(path.join(scratch, 'bin', name), standIn(code), { mode: 0o700 });
@@ -191,6 +201,7 @@ const commitWork = (tree, files, task, kind) => {
     return changedFiles(tree.worktree).length ? '' : tip;
   } catch (e) { console.error('credit: the work of a run could not be committed', (e && e.code) || 'error'); return ''; }
 };
+const treeOf = (tree, tip) => { try { return git(tree.worktree, ['rev-parse', '--verify', '--end-of-options', `${tip}^{tree}`]).trim(); } catch { return ''; } };
 const diffOf = (tree) => git(tree.worktree, ['diff', '--no-ext-diff', '--no-textconv', '--no-color', '--no-renames', '--ignore-submodules=all', tree.commit, tree.tip, '--']);
 const unlockWorktree = (repo, worktree) => { git(repo, ['worktree', 'unlock', '--', worktree]); };
 const lockWorktree = (repo, worktree) => { git(repo, ['worktree', 'lock', '--reason', 'a task on Console credit runs here', '--', worktree]); };
@@ -207,7 +218,14 @@ const leaveWorktree = (repo, tree, changed) => {
 // `redact` masks what is shaped like a key; the key itself goes first, in case it is cut or joined to other text.
 const cleaned = (text, key) => redact(String(text ?? '').split(key).join('***')).replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g, ' ');
 
-const outcomeOf = ({ stopped, isStarted, result }) => {
+const wordsOf = (result) => String(result.result || (Array.isArray(result.errors) ? result.errors.join(' ') : ''));
+const statusOf = (value) => (Number.isInteger(value) && value >= 100 && value <= 599 ? value : null);
+// The ends that claude itself says something about; of the others we know the reason.
+const EXPLAINED = [...WAITS, 'declined', 'error', 'no-result', 'no-key-given', 'bad-key', 'org-key', 'no-credit', 'console-limit'];
+
+// retry: claude's last word was that it asks again, and no answer came since. A run whose time was up in that state waited for the service.
+const outcomeOf = ({ stopped, isStarted, result, retry }) => {
+  if (stopped === 'timeout' && retry) return serviceEnd({ status: retry.status }) || 'network';
   if (stopped) return stopped;
   if (!isStarted) return 'no-start';
   if (!result) return 'no-result';
@@ -219,22 +237,32 @@ const outcomeOf = ({ stopped, isStarted, result }) => {
   if (result.api_error_status === 401 || /invalid.{0,3}api.key|authentication/i.test(text)) return 'bad-key';
   if (/not scoped to a workspace/i.test(text)) return 'org-key'; // the API then wants a header that names one, and we send none
   if (/credit balance/i.test(text)) return 'no-credit';
-  return /usage limits|spend limit/i.test(text) ? 'console-limit' : 'error';
+  if (/usage limits|spend limit/i.test(text)) return 'console-limit';
+  // claude 2.1.358 gives the name; the words are its own about its request
+  if (result.api_error === 'max_output_tokens' || /^API Error: Claude's response exceeded the \d+ output token maximum/.test(text)) return 'too-long';
+  return serviceEnd({ status: statusOf(result.api_error_status), code: result.api_error, stop: result.stop_reason, text: wordsOf(result) }) || 'error';
 };
+// claude writes its own words about an error as an answer of the model '<synthetic>'.
+const answersOf = (seen) => [...seen.values()].filter((answer) => answer.model !== '<synthetic>').length;
 // An answer that was cut off is billed, but claude's sum does not have it: such a run counts one whole answer more.
+// So does one that the service cut off, unless it is certain that no request of the run was answered beyond what claude counted (lib/credit-wait.js).
 // Each answer costs what the model that gave it costs: claude can go on with another one than we asked for.
-const spentOf = ({ result, seen, stopped, isStarted }, model, capUsd) => {
+const spentOf = ({ result, seen, stopped, isStarted, retries, isAborted }, model, capUsd, ended) => {
   const arrived = [...seen.values()].reduce((sum, answer) => sum + costOf(answer.model, answer.usage, model), 0);
   const reported = result && Number.isFinite(result.total_cost_usd) && result.total_cost_usd >= 0 ? result.total_cost_usd : null;
   const known = Math.max(arrived, reported ?? 0);
   if (!isStarted) return { spentUsd: 0, basis: 'reported', reportedUsd: null };
-  if (reported !== null && !stopped) return { spentUsd: known, basis: 'reported', reportedUsd: reported };
+  const answers = [...seen.values()].filter((answer) => answer.model !== '<synthetic>').map((answer) => answer.usage);
+  const isLost = WAITS.includes(ended) && !stopped && mayHideAnswer({ ended, text: wordsOf(result), retries, usage: result.usage, answers, isAborted });
+  if (reported !== null && !stopped && !isLost) return { spentUsd: known, basis: 'reported', reportedUsd: reported };
   return { spentUsd: Math.max(known, Math.min(reserveFor(model, capUsd), known + worstAnswer(model))), basis: 'highest', reportedUsd: reported };
 };
 
 // { ready, watch(pid), release(), onGone }. `ready` and `watch` give false when it does not answer.
+// The watcher's words are read here, once: the credit host lives on after an update removed this folder (credit-host.js), and starts runs then too.
+const WATCH = fs.readFileSync(path.join(__dirname, 'credit-watch.sh'), 'utf8').split('\n').filter((line) => line && !line.startsWith('#')).join('\n');
 const startWatcher = (seconds) => {
-  const child = spawn('/bin/sh', [path.join(__dirname, 'credit-watch.sh'), String(seconds)], { cwd: '/', env: { PATH: '/usr/bin:/bin' }, stdio: ['pipe', 'pipe', 'ignore'], detached: true });
+  const child = spawn('/bin/sh', ['-c', WATCH, 'credit-watch.sh', String(seconds)], { cwd: '/', env: { PATH: '/usr/bin:/bin' }, stdio: ['pipe', 'pipe', 'ignore'], detached: true });
   const heard = { text: '', isGone: false, wake: () => {} };
   const watcher = { onGone: () => {} };
   // its timer is a process of its own, and must not outlive it
@@ -251,7 +279,7 @@ const startWatcher = (seconds) => {
   });
 };
 
-const startRun = ({ claude, key, model, capUsd, prompt, repo, worktreesDir, base, task, id, extraEnv, onEvent = () => {}, kind = 'build', tree: before = null }) => {
+const startRun = ({ claude, key, model, capUsd, prompt, repo, worktreesDir, base, task, id, extraEnv, onEvent = () => {}, kind = 'build', tree: before = null, stateDir }) => {
   if (before && !isAtTip(before)) throw new RunError('not-clean');
   const isReview = kind === 'review';
   const { minutes } = MODELS[model];
@@ -260,14 +288,14 @@ const startRun = ({ claude, key, model, capUsd, prompt, repo, worktreesDir, base
   let scratch = '';
   let watcher;
   try {
-    scratch = makeScratch();
+    scratch = makeScratch(stateDir);
     watcher = startWatcher(minutes * 60 + WATCH_EXTRA_S);
   } catch (e) { // a worktree that stays locked is never cleaned
     removeScratch(scratch);
     leaveWorktree(repo, tree, []);
     throw e;
   }
-  const run = { result: null, stopped: '', seen: new Map(), isStarted: false };
+  const run = { result: null, stopped: '', seen: new Map(), isStarted: false, retry: null, retries: [], isAborted: false };
   const started = Date.now();
   let child = null;
   let channel = null;
@@ -289,11 +317,14 @@ const startRun = ({ claude, key, model, capUsd, prompt, repo, worktreesDir, base
     let event;
     try { event = JSON.parse(line); } catch { return; }
     if (!event || typeof event !== 'object') return;
+    if (event.type === 'system' && event.subtype === 'api_retry') { run.retry = { status: statusOf(event.error_status), error: String(event.error) }; run.retries.push(run.retry); }
     // anything but the key we handed over would mean that somebody else pays
     if (event.type === 'system' && event.subtype === 'init' && event.apiKeySource !== 'apiKeyHelper') { stop('wrong-payer'); kill(); }
     // what claude says itself, such as an error, is no answer of the model
     if (event.type === 'assistant' && event.message?.model !== '<synthetic>' && !channel.given()) { stop('wrong-payer'); kill(); }
-    if (event.type === 'assistant' && event.message?.usage) { run.seen.set(event.message.id, { usage: event.message.usage, model: event.message.model }); onEvent({ answers: run.seen.size }); }
+    if (event.type === 'assistant' && event.message?.model !== '<synthetic>') run.retry = null;
+    if (event.type === 'assistant' && event.aborted) run.isAborted = true; // a part of an answer that was cut off
+    if (event.type === 'assistant' && event.message?.usage) { run.seen.set(event.message.id, { usage: event.message.usage, model: event.message.model }); onEvent({ answers: answersOf(run.seen) }); }
     if (event.type === 'result') run.result = event;
   };
   let rest = '';
@@ -336,17 +367,21 @@ const startRun = ({ claude, key, model, capUsd, prompt, repo, worktreesDir, base
       const ended = outcomeOf(run);
       const isOffLimits = changed.some((file) => OFF_LIMITS.test(file)) && !['bad-key', 'org-key', 'no-credit', 'console-limit', 'wrong-payer'].includes(ended);
       const outcome = isTampered ? 'tampered' : isOffLimits ? 'off-limits' : ended;
-      if (outcome === 'done' && !isReview && changed.length) tip = commitWork(tree, changed, task, kind);
+      // what was paid for is kept, also where the slice, the turns or the time ran out in the middle of the work
+      if (['done', 'too-long', ...SLICE_ENDS, ...WAITS].includes(outcome) && !isReview && changed.length) tip = commitWork(tree, changed, task, kind);
       if (tip) tree.tip = tip;
       const isKept = isTampered || leaveWorktree(repo, tree, changed);
       const isAnswered = outcome === 'done' && run.result.subtype === 'success';
-      const words = run.result ? run.result.result || (Array.isArray(run.result.errors) ? run.result.errors.join(' ') : '') : outcome === 'no-result' ? complaint : '';
+      const words = run.result ? wordsOf(run.result) : outcome === 'no-result' ? complaint : '';
+      const said = cleaned(words, key).trim();
+      const status = run.result ? statusOf(run.result.api_error_status) : WAITS.includes(outcome) ? run.retry?.status : null;
       resolve({
-        outcome, model: MODELS[model].id, ...spentOf(run, model, capUsd), answers: run.seen.size, seconds: Math.round((Date.now() - started) / 1000),
+        outcome, model: MODELS[model].id, ...spentOf(run, model, capUsd, ended), answers: answersOf(run.seen), seconds: Math.round((Date.now() - started) / 1000),
         changed: changed.map((file) => cleaned(file, key)), worktree: isKept ? tree.worktree : '', branch: isKept ? tree.branch : '', base: tree.commit,
-        message: cleaned(words, key).trim().slice(0, 2000), paths: isTampered || !isAsked ? null : changed,
-        tip, answeredBy: [...new Set([...run.seen.values()].map((answer) => answer.model).filter((name) => name !== '<synthetic>').map((name) => String(name || 'unknown').slice(0, 80)))],
+        message: said.slice(0, 2000), paths: isTampered || !isAsked ? null : changed,
+        tip, treeId: tip ? treeOf(tree, tip) : '', answeredBy: [...new Set([...run.seen.values()].map((answer) => answer.model).filter((name) => name !== '<synthetic>').map((name) => String(name || 'unknown').slice(0, 80)))],
         structured: isReview && isAnswered ? run.result.structured_output : undefined,
+        ...(outcome !== 'done' && status && { status }), ...(EXPLAINED.includes(outcome) && said && { reason: reasonOf(said) }),
       });
     };
     const begin = async () => {
@@ -369,7 +404,7 @@ const startRun = ({ claude, key, model, capUsd, prompt, repo, worktreesDir, base
     };
     begin().catch(finish);
   });
-  return { get pid() { return child?.pid; }, worktree: tree.worktree, branch: tree.branch, base: tree.commit, tree, stop, kill, leave, done };
+  return { get pid() { return child?.pid; }, get isSent() { return run.isStarted; }, worktree: tree.worktree, branch: tree.branch, base: tree.commit, tree, stop, kill, leave, done };
 };
 
 module.exports = { OFF_LIMITS, RunError, cleaned, diffOf, childEnv, claudeArgs, startWatcher, startRun, unlockWorktree };

@@ -55,7 +55,11 @@ const { inQuotes, named } = require('./lib/plain-name');
 const { cliCommand } = require('./lib/cli-command');
 const { alsoTasksOf, tasksOf, worksOn } = require('./lib/agent-tasks');
 const { agentKeyOf } = require('./lib/row-key');
-const FILE = path.join(loadConfigOrExit('agent').stateDir, 'agents.json');
+const { sameTask, storedIdOf } = require('./lib/task-id');
+const config = loadConfigOrExit('agent');
+const FILE = path.join(config.stateDir, 'agents.json');
+// a task id as the project stores it; anything else as it is
+const stored = (ref) => (/^TASK-\d+(?:\.\d+)*$/i.test(ref || '') ? storedIdOf(config.backlogDir, ref) : ref);
 
 // 2: wrong arguments; 1: they are fine, and the rows do not allow it
 const usage = (why, code = 2) => {
@@ -92,13 +96,13 @@ const flag = (name) => {
 };
 const progressText = flag('progress');
 const stepText = flag('step');
-const byTask = flag('task');
+const byTask = stored(flag('task'));
 const byAgent = flag('agent');
 const byMatch = flag('match');
 const byRow = flag('row');
 if (byRow !== undefined && !ID.test(byRow)) usage(`invalid --row ${JSON.stringify(byRow)}`);
 const verdictText = flag('verdict');
-const addTask = flag('add-task')?.trim().toUpperCase();
+const addTask = stored(flag('add-task')?.trim().toUpperCase());
 if (addTask !== undefined && !/^TASK-\d+(?:\.\d+)*$/.test(addTask)) usage(`invalid --add-task ${JSON.stringify(addTask)} (TASK-n)`);
 // On a row with no task of its own (none, or its parent's: sideOf) the added one becomes its task.
 const withTask = (row) => {
@@ -113,18 +117,18 @@ const expectMin = expectText === undefined ? undefined : Number(expectText);
 if (expectMin !== undefined && !(/^\d+$/.test(expectText) && Number.isInteger(expectMin) && expectMin >= 1 && expectMin <= MAX_EXPECT_MIN)) usage(`invalid --expect ${JSON.stringify(expectText)} (whole minutes from 1 to ${MAX_EXPECT_MIN})`);
 const waitingText = flag('waiting-on');
 // 'TASK-9' (any case) → 'TASK-9'; 'none' → 'none' (kept on the row: it also hides the backlog dependencies); undefined when absent.
-const waitingOn = waitingText === undefined ? undefined : /^none$/i.test(waitingText.trim()) ? 'none' : /^TASK-\d+(?:\.\d+)*$/i.test(waitingText.trim()) ? waitingText.trim().toUpperCase() : null;
+const waitingOn = waitingText === undefined ? undefined : /^none$/i.test(waitingText.trim()) ? 'none' : /^TASK-\d+(?:\.\d+)*$/i.test(waitingText.trim()) ? stored(waitingText.trim()) : null;
 if (waitingOn === null) usage(`invalid --waiting-on ${JSON.stringify(waitingText)} (TASK-n, or none)`);
 const withWaiting = (row) => (waitingOn === undefined ? row : { ...row, waitingOn, waitingAt: new Date().toISOString() });
 const waitingSaid = () => (waitingOn === 'none' ? 'not waiting' : `waiting on ${waitingOn}`);
-const waitsOnSelf = (task) => waitingOn !== undefined && waitingOn !== 'none' && waitingOn === String(task || '').toUpperCase();
+const waitsOnSelf = (task) => waitingOn !== undefined && waitingOn !== 'none' && sameTask(waitingOn, task);
 // The page reads the wait from the task's newest row only (server.js: by startedAt, deploy and job rows left out): a value on any
 // other row, or on a row with no TASK-n, would be accepted and never shown. row: the row as it will be written; '' when it may take the wait.
 const waitRefusal = (agents, row) => {
   if (waitingOn === undefined) return '';
   const task = String(row.task || '').toUpperCase();
   if (!/^TASK-\d+(?:\.\d+)*$/.test(task)) return `${rowName(row)} has no TASK-n: --waiting-on goes on a task's row`;
-  const newest = Object.values({ ...agents, [row.id]: row }).filter((a) => a && !isJob(a) && !a.sideOf && String(a.task || '').toUpperCase() === task).sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)))[0];
+  const newest = Object.values({ ...agents, [row.id]: row }).filter((a) => a && !isJob(a) && !a.sideOf && sameTask(a.task, task)).sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)))[0];
   return newest && newest.id !== row.id ? `${rowName(row)} is not the newest row of ${task} (${rowName(newest)} is): say the wait alone, --task ${task} --waiting-on ${waitingOn}` : '';
 };
 const VERDICTS = ['pass', 'changes'];
@@ -157,7 +161,7 @@ const rowsOfTask = (rows, task, afterRun, isVerdict) => {
   const agents = own.length ? own : of;
   if (isVerdict) return reviewsInRound(agents);
   if (afterRun) return agents.slice(0, 1);
-  const first = agents.filter((a) => String(a.task || '').toUpperCase() === task.toUpperCase());
+  const first = agents.filter((a) => sameTask(a.task, task));
   return first.length === 1 ? first : agents;
 };
 // Progress only: one existing row, found by its id or by one of the selectors; nothing else on the row changes.
@@ -217,7 +221,7 @@ if (mi >= 0) {
 }
 const args = argv;
 const [id, role, status, givenTask = '', givenNote = '', model6 = ''] = args;
-const task = /^task-\d+(?:\.\d+)*$/i.test(givenTask) ? givenTask.toUpperCase() : givenTask; // task-12 is TASK-12
+const task = stored(givenTask); // task-12 is TASK-12, or TASK-012 where the project pads
 const note = redact(String(givenNote ?? ''), { prose: true }).slice(0, 4000); // masked before it is cut: half a secret is not recognised
 if (model6) model = model6;
 model = model.toLowerCase();
