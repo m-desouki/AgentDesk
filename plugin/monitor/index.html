@@ -3907,7 +3907,10 @@ const agentProgress = (agent, phase, timing, now, gateInfo, kind) => {
   if (!(usual > 0) || !(elapsed >= 0)) return { pct: null, estimated: true, over: false, step };
   return { pct: Math.min(PROGRESS_CAP, Math.round((elapsed / usual) * 100)), estimated: true, over, step };
 };
-const verdictOf = (alerts) => (alerts.some((alert) => alert.kind === 'lost') ? 'lost' : alerts.some((alert) => alert.level === 'bad') ? 'bad' : alerts.some((alert) => alert.level === 'warn') ? 'warn' : alerts.length ? 'info' : 'ok');
+// A guard the owner turned off on purpose is a muted line of the strip only: the header's number and colour leave it out.
+const QUIET_ALERTS = ['guardOff'];
+const countedAlerts = (alerts) => alerts.filter((alert) => !QUIET_ALERTS.includes(alert.kind));
+const verdictOf = (all) => { const alerts = countedAlerts(all); return (alerts.some((alert) => alert.kind === 'lost') ? 'lost' : alerts.some((alert) => alert.level === 'bad') ? 'bad' : alerts.some((alert) => alert.level === 'warn') ? 'warn' : alerts.length ? 'info' : 'ok'); };
 /* ops-logic:end */
 // The order of the live-operations table: what runs now on top (oldest start first), then what is held (a waiting or failed
 // stage, still open), then what ended (side work that finished, failed or stopped, and finished tasks), the latest end first.
@@ -4436,12 +4439,13 @@ const renderHealth = () => {
   const loose = s.pipeline?.loose || [];
   alertsNow = alertsOf(s, now);
   const verdict = verdictOf(alertsNow);
+  const counted = countedAlerts(alertsNow);
   const v = $('verdict');
   v.className = `verdict ${verdict}`;
-  const word = verdict === 'ok' ? tx('verdict.ok') : verdict === 'lost' ? tx('verdict.lost') : txn('verdict.alerts', alertsNow.length);
+  const word = verdict === 'ok' ? tx('verdict.ok') : verdict === 'lost' ? tx('verdict.lost') : txn('verdict.alerts', counted.length);
   const lastTime = clockOf(new Date(lastOk)), lastUpdate = verdict === 'lost' ? tx('verdict.last', { time: lastTime }) : '';
   v.innerHTML = `${ico(VERDICT_ICON[verdict])}<span>${word}${lastUpdate ? `<span class="v-long"> · ${lastUpdate}</span><span class="v-short"> · ${lastTime}</span>` : ''}</span>`;
-  verdictTip = alertsNow.length ? alertsNow.map(alertText).join(' · ') : tx('alert.none');
+  verdictTip = counted.length ? counted.map(alertText).join(' · ') : tx('alert.none');
   showLastUpdate();
   v.removeAttribute('title');
   // without the time while all is well: it moves with every poll, and a screen reader would keep talking

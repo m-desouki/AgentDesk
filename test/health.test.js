@@ -187,7 +187,7 @@ test('one feed line per new problem, marked as the monitor\'s own; none again af
   const stateDir = tmpDir('agentdesk-health-');
   const feed = () => (fs.existsSync(path.join(stateDir, 'feed.jsonl')) ? fs.readFileSync(path.join(stateDir, 'feed.jsonl'), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : []);
   const problem = calm({ watcher: { alive: false, graceLeftMs: 0 }, lastSeenMs: NOW - 20 * MIN, undelivered: [{ task: 'TASK-41', at: at(15) }], config: { editGuard: { enabled: false } } });
-  const first = createHealth({ stateDir, language: 'en' });
+  const first = createHealth({ stateDir, language: 'en', everyMs: MIN }); // runs here are a minute apart: no wake
   assert.deepEqual(first.run(problem), [], 'seen, not held yet');
   assert.deepEqual(feed(), []);
   const shown = first.run({ ...problem, now: NOW + HOLD_MS });
@@ -197,7 +197,7 @@ test('one feed line per new problem, marked as the monitor\'s own; none again af
     ['warn', 'TASK-41', 'TASK-41: its result came back from the agent and has not reached you', true],
   ], 'a guard off on purpose has no feed line');
   first.run({ ...problem, now: NOW + 2 * MIN });
-  const again = createHealth({ stateDir, language: 'en' }); // a restarted server
+  const again = createHealth({ stateDir, language: 'en', everyMs: MIN }); // a restarted server
   assert.deepEqual(again.run({ ...problem, now: NOW + 3 * MIN }).map((item) => item.kind), ['watcher', 'undelivered', 'guardOff'], 'shown at once: it held before');
   assert.equal(feed().length, 2, 'said once');
   assert.deepEqual(again.run(calm({ now: NOW + 4 * MIN })), [], 'cleared by itself');
@@ -205,6 +205,44 @@ test('one feed line per new problem, marked as the monitor\'s own; none again af
   again.run({ ...problem, now: NOW + 5 * MIN });
   again.run({ ...problem, now: NOW + 6 * MIN });
   assert.equal(feed().length, 4, 'back again: one new line each');
+});
+
+// ---- after the computer slept: the timers stood still, so no wait counts the sleep ----
+// The server runs the list every 15 seconds; the sleep is a gap of two hours between two runs. Every fact still says what it said before
+// the sleep (the janitor's last run, the watcher's last beat, a result, a ready task), as on a real wake.
+const afterSleep = (before, more = {}) => {
+  const it = createHealth({ stateDir: tmpDir('agentdesk-health-'), language: 'en', writes: false, everyMs: 15 * 1000 });
+  it.run({ ...before, now: NOW });
+  const woke = NOW + 120 * MIN;
+  const shownAt = (minutes) => { let shown = []; for (let t = woke; t <= woke + minutes * MIN; t += 15 * 1000) shown = it.run({ ...before, ...more, ownerSeen: { at: new Date(t - MIN).toISOString() }, now: t }); return shown.map((item) => item.kind); };
+  return { it, woke, shownAt };
+};
+test('after a sleep: the janitor that could not run while the computer slept is no alarm for 30 minutes after the wake', () => {
+  const before = calm({ janitor: { on: true, running: false, last: { at: at(5), result: 'ok' }, lastOkAt: at(5) } });
+  const { it, woke, shownAt } = afterSleep(before);
+  assert.deepEqual(shownAt(10), [], 'ten minutes after the wake: silent, though the last run is 2 hours old');
+  assert.equal(it.wokeAt(), woke, 'the gap was seen as a wake');
+  assert.deepEqual(afterSleep(before).shownAt(32), ['janitorLate'], 'still no run 31 minutes after the wake: now it is said');
+  const failing = calm({ janitor: { on: true, running: false, last: { at: at(1), result: 'failed' }, lastOkAt: at(20) } });
+  assert.deepEqual(afterSleep(failing).shownAt(10), [], 'a failed run before the sleep waits its 30 minutes from the wake too');
+});
+test('after a sleep: the watcher, a result and a ready task count from the wake too', () => {
+  const watcher = calm({ watcher: { alive: false, graceLeftMs: 0 }, lastSeenMs: NOW - MIN });
+  assert.deepEqual(afterSleep(watcher).shownAt(4), [], 'the watcher has 5 minutes after the wake to beat again');
+  assert.deepEqual(afterSleep(watcher).shownAt(7), ['watcher'], 'and is said when it does not');
+  const result = calm({ undelivered: [{ task: 'TASK-41', at: at(2) }] });
+  assert.deepEqual(afterSleep(result).shownAt(8), [], 'a result handed back just before the sleep');
+  assert.deepEqual(afterSleep(result).shownAt(12), ['undelivered']);
+  const ready = calm({ ready: [readyLine('TASK-43', 5)], tasks: [readyTask('TASK-43')] });
+  assert.deepEqual(afterSleep(ready).shownAt(13), [], 'a task that became ready just before the sleep');
+  assert.deepEqual(afterSleep(ready).shownAt(17), ['ready']);
+});
+test('runs 15 seconds apart are no wake', () => {
+  const it = createHealth({ stateDir: tmpDir('agentdesk-health-'), language: 'en', writes: false, everyMs: 15 * 1000 });
+  for (let t = NOW; t < NOW + 5 * MIN; t += 15 * 1000) it.run(calm({ now: t }));
+  assert.ok(!Number.isFinite(it.wokeAt()));
+  it.run(calm({ now: NOW + 4 * MIN + 45 * 1000 + 29 * 1000 }));
+  assert.ok(!Number.isFinite(it.wokeAt()), 'a run late by less than twice the interval is none either');
 });
 
 test('a replay or reader instance computes the list and writes nothing', () => {
@@ -226,7 +264,7 @@ test('since: when the problem began, as its check knows it, else when it was fir
 // ---- the page: the same strip, one list ----
 const html = fs.readFileSync(path.join(__dirname, '..', 'plugin', 'monitor', 'index.html'), 'utf8');
 const between = (from, to) => html.slice(html.indexOf(from), html.indexOf(to));
-const { computeAlerts, verdictOf } = vm.runInNewContext(`${between('/* ops-logic:begin */', '/* ops-logic:end */')}; ({ computeAlerts, verdictOf })`);
+const { computeAlerts, verdictOf, countedAlerts } = vm.runInNewContext(`${between('/* ops-logic:begin */', '/* ops-logic:end */')}; ({ computeAlerts, verdictOf, countedAlerts })`);
 const translate = (lang) => (name, vars) => i18n.translate(lang, name, vars);
 const alertTextIn = (lang) => vm.runInNewContext(`${between('const failedWork = (role) =>', 'const ALERT_ICON')}; alertText`,
   { tx: translate(lang), txn: (name, n, vars) => i18n.plural(lang, name, n, vars), FAIL_TEXT: {}, WORKER_STATUS: { failed: 'Failed' }, isolated: String, problemWords: String, creditWhy: String });
@@ -256,7 +294,9 @@ test('the page: the health list joins the one alert strip, red first, each with 
     ['info', 'guardOff', 'The edit guard (editGuard) is off, set so on purpose', at(120)],
   ]);
   assert.equal(verdictOf(alerts), 'bad');
-  assert.equal(verdictOf(computeAlerts({ now: NOW, health: [items.at(-2)] })), 'info', 'a guard off on purpose alone leaves the header neutral');
+  assert.equal(verdictOf(computeAlerts({ now: NOW, health: [items.at(-2)] })), 'ok', 'a guard off on purpose alone leaves the header healthy');
+  assert.equal(verdictOf(computeAlerts({ now: NOW, health: [items.at(-2), items[6]] })), 'warn', 'beside a real problem it does not change the colour');
+  assert.equal(countedAlerts(computeAlerts({ now: NOW, health: [items.at(-2), items[6]] })).length, 1, 'nor the number');
   const ar = alertTextIn('ar');
   assert.equal(ar(alerts[2]), 'نتيجتان لم تسلما: TASK-41، TASK-42 عادتا من وكيليهما ولم تصلا إليك');
   assert.equal(ar(alerts[1]), 'مراقب الأزرار متوقف: نقراتك في الصفحة لا تصل إلى المنسق');

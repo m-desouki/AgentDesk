@@ -47,28 +47,32 @@ const lastAtWork = ({ ownerSeen = {}, nudges = {} } = {}) => newest(
 const isAtWork = (facts, now) => { const at = lastAtWork(facts); return at > 0 && now - at <= PRESENT_MS; };
 
 // ---- the checks: each gives [{ key, kind, level, since, ...words }] ----
+// A timer does not run while the computer sleeps (macOS stops setInterval with it): the janitor, the watcher's beat and the coordinator
+// all stood still too. So a wait is counted from the computer's last wake (wokeMs, createHealth) when that is later than where it began;
+// the line still says when the problem began.
+const counted = (began, wokeMs) => (Number.isFinite(wokeMs) && wokeMs > began ? wokeMs : began);
 
 // watcher: { alive, graceLeftMs } from watcherStatus; lastSeenMs from lastSeenAt (null: never ran here)
-const checkWatcher = ({ watcher, lastSeenMs, atWork, startedMs, now }) => {
+const checkWatcher = ({ watcher, lastSeenMs, atWork, startedMs, wokeMs, now }) => {
   if (!atWork || !watcher || watcher.alive || watcher.graceLeftMs > 0) return [];
   const goneSince = Number.isFinite(lastSeenMs) && lastSeenMs > 0 ? lastSeenMs : startedMs;
-  if (!Number.isFinite(goneSince) || now - goneSince < WATCHER_GONE_MS) return [];
+  if (!Number.isFinite(goneSince) || now - counted(goneSince, wokeMs) < WATCHER_GONE_MS) return [];
   return [{ key: 'watcher', kind: 'watcher', level: 'bad', since: iso(goneSince) }];
 };
 
 // janitor: janitorRuns.status() ({ on, running, last: { at, result }, lastOkAt }), or null where the server runs none
-const checkJanitor = ({ janitor, startedMs, now }) => {
+const checkJanitor = ({ janitor, startedMs, wokeMs, now }) => {
   if (!janitor || !janitor.on || janitor.running) return [];
   const last = janitor.last || null;
   const lastOk = ms(janitor.lastOkAt);
   if (last && last.result !== 'ok') {
     const since = Number.isFinite(lastOk) ? lastOk : startedMs;
-    if (Number.isFinite(since) && now - since >= JANITOR_LATE_MS) return [{ key: 'janitor', kind: 'janitorFailed', level: 'warn', since: iso(since) }];
+    if (Number.isFinite(since) && now - counted(since, wokeMs) >= JANITOR_LATE_MS) return [{ key: 'janitor', kind: 'janitorFailed', level: 'warn', since: iso(since) }];
     return [];
   }
   const lastAt = last ? ms(last.at) : NaN;
   const since = Number.isFinite(lastAt) ? lastAt : startedMs;
-  if (!Number.isFinite(startedMs) || now - startedMs < JANITOR_LATE_MS || !Number.isFinite(since) || now - since < JANITOR_LATE_MS) return [];
+  if (!Number.isFinite(startedMs) || now - counted(startedMs, wokeMs) < JANITOR_LATE_MS || !Number.isFinite(since) || now - counted(since, wokeMs) < JANITOR_LATE_MS) return [];
   return [{ key: 'janitor', kind: 'janitorLate', level: 'warn', since: iso(since) }];
 };
 
@@ -103,8 +107,8 @@ const undeliveredForHealth = ({ undelivered = new Map(), tasks = [], rows = {}, 
 };
 
 // undelivered: [{ task, at, settled }] from undeliveredForHealth
-const checkUndelivered = ({ undelivered = [], now }) => undelivered
-  .filter((one) => one && one.task && !one.settled && Number.isFinite(ms(one.at)) && now - ms(one.at) >= DELIVERY_GRACE_MS)
+const checkUndelivered = ({ undelivered = [], wokeMs, now }) => undelivered
+  .filter((one) => one && one.task && !one.settled && Number.isFinite(ms(one.at)) && now - counted(ms(one.at), wokeMs) >= DELIVERY_GRACE_MS)
   .map((one) => ({ key: `undelivered:${keyOf(one.task) || one.task}`, kind: 'undelivered', level: 'bad', id: one.task, since: iso(ms(one.at)) }));
 
 const labelsOf = (task) => (Array.isArray(task && task.labels) ? task.labels : []).map((label) => String(label).toLowerCase());
@@ -114,14 +118,14 @@ const isHeldTask = (task) => {
 };
 // ready: the lines of «Ready now» (lib/scheduler/ready.js); tasks: state.tasks; waits: state.taskWaits; work: { paused, parallel, agents };
 // running: the agents that count (lib/work-settings.js countAgents); load: machine.level
-const checkReady = ({ ready = [], tasks = [], waits = {}, work = {}, running = 0, load = 'safe', atWork, now }) => {
+const checkReady = ({ ready = [], tasks = [], waits = {}, work = {}, running = 0, load = 'safe', atWork, wokeMs, now }) => {
   if (!atWork || work.paused || (load && load !== 'safe')) return [];
   const limit = work.parallel ? Number(work.agents) || 1 : 1;
   if (running >= limit) return [];
   const byKey = new Map(tasks.filter(Boolean).map((task) => [keyOf(task.id), task]));
   const waiting = new Set(Object.keys(waits || {}).map(keyOf));
   return ready
-    .filter((line) => line && line.action === 'start-build' && Number.isFinite(ms(line.readyAt)) && now - ms(line.readyAt) >= READY_GRACE_MS)
+    .filter((line) => line && line.action === 'start-build' && Number.isFinite(ms(line.readyAt)) && now - counted(ms(line.readyAt), wokeMs) >= READY_GRACE_MS)
     .filter((line) => !waiting.has(keyOf(line.item)) && !isHeldTask(byKey.get(keyOf(line.item))))
     .map((line) => ({ key: `ready:${keyOf(line.item)}`, kind: 'ready', level: 'warn', id: line.item, since: line.readyAt }));
 };
@@ -177,13 +181,18 @@ const feedLineOf = (item, language) => {
 };
 
 // The server's side: run() takes the facts, keeps the file, writes the feed lines and returns the list for /api/state.
-// writes: false on a replay or reader instance (it computes, writes nothing).
-const createHealth = ({ stateDir, language = 'en', writes = true, onError = (what, e) => console.error(`health: ${what} failed`, e && e.message) }) => {
+// writes: false on a replay or reader instance (it computes, writes nothing). everyMs: how often the server runs it; a gap of more than
+// twice that between two runs is the computer waking from sleep (wokeMs, kept for the checks above; a slow look only delays an alarm).
+const createHealth = ({ stateDir, language = 'en', writes = true, everyMs = 15 * 1000, onError = (what, e) => console.error(`health: ${what} failed`, e && e.message) }) => {
   const file = path.join(stateDir, HEALTH_FILE);
   let open = readStateJsonOr(file, {}).open || {};
   let items = [];
+  let lastRunMs = NaN;
+  let wokeMs = NaN;
   const run = (facts) => {
-    const result = track(open, checkAll(facts, onError), facts.now);
+    if (Number.isFinite(lastRunMs) && facts.now - lastRunMs > 2 * everyMs) wokeMs = facts.now;
+    lastRunMs = facts.now;
+    const result = track(open, checkAll({ ...facts, wokeMs }, onError), facts.now);
     const changed = JSON.stringify(result.open) !== JSON.stringify(open);
     open = result.open;
     items = result.shown;
@@ -197,7 +206,7 @@ const createHealth = ({ stateDir, language = 'en', writes = true, onError = (wha
     }
     return items;
   };
-  return { run, items: () => items };
+  return { run, items: () => items, wokeAt: () => wokeMs };
 };
 
 module.exports = {

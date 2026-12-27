@@ -1833,7 +1833,8 @@ const netFake = process.env.MONITOR_STATE_DIR && process.env.MONITOR_NET_FAKE ? 
 const currentNet = () => netFake || (netProbe && netProbe.snapshot()) || undefined;
 // The health list (lib/health.js): merged into the state at serve time like the machine load, from its own 15-second look (runHealth). Only
 // the server that writes has one: a replay, a test-state instance and a reader show none (and the credit host, a reader, loads none of it).
-const health = !process.env.MONITOR_STATE_DIR && !process.env.MONITOR_REPLAY && !reader.isReader ? require('./lib/health').createHealth({ stateDir: STATE_DIR, language: config.language }) : null;
+const HEALTH_EVERY_MS = 15 * 1000;
+const health = !process.env.MONITOR_STATE_DIR && !process.env.MONITOR_REPLAY && !reader.isReader ? require('./lib/health').createHealth({ stateDir: STATE_DIR, language: config.language, everyMs: HEALTH_EVERY_MS }) : null;
 const healthOf = () => ({ items: health ? health.items() : [] });
 let machineCache = null; // latest readMachineLoad() result, refreshed on its own timer
 let machineAt = 0;
@@ -1970,7 +1971,6 @@ const scheduler = createScheduler({
   writeEnabled: WRITES_ENABLED,
 });
 // The facts of the health list (lib/health.js), looked at every HEALTH_EVERY_MS: a problem must show after its minute even when no file changes.
-const HEALTH_EVERY_MS = 15 * 1000;
 const SERVER_STARTED_MS = Date.now();
 // A server started in a command sandbox may not list processes, for as long as it lives: looked at once.
 let sandboxed = null;
