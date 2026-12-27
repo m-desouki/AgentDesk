@@ -1269,10 +1269,10 @@ const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees 
     // every other agent working on the task right now (a reviewer beside the executor): the row shows the chosen one in its cells and
     // these as sub-rows, so no working agent is counted in the header but missing from the table
     const also = state === 'done' ? [] : ags.filter((a) => fresh(a) && a !== agent && !(agent && a.id === agent.id)).sort((a, b) => String(a.startedAt).localeCompare(String(b.startedAt))).map((a) => agentView(a, id));
-    // What a waiting row may say of a review: that it waits for one only when such a wait is recorded (lib/task-waits.js). A run that
-    // ended with no passing verdict is a hand-back: nothing on record says what comes after it.
-    const reviewWait = state === 'wait' && !merge && (step === 1 || step === 2) && taskWaits[t.id]?.on === 'review';
-    const handedAt = state === 'wait' && !reviewWait && step >= 1 && fromRun?.status === 'done' && fromRun.verdict !== 'pass' ? since : '';
+    // What a waiting row says: the recorded wait (lib/task-waits.js) when there is one, so it waits for a review only when that is
+    // recorded. A run that ended with no passing verdict is a hand-back: nothing on record says what comes after it.
+    const recordedWait = state === 'wait' && !queued && !staleGate ? taskWaits[t.id] : undefined;
+    const handedAt = state === 'wait' && !recordedWait && step >= 1 && fromRun?.status === 'done' && fromRun.verdict !== 'pass' ? since : '';
     rows.push({
       id, title: String(t.title || ''), status: t.status || '', step, state, lane, gate, local,
       ...(aside ? { aside } : {}),
@@ -1287,7 +1287,7 @@ const buildPipeline = async ({ tasks, agents, checks, merges, deploy, worktrees 
       ...((stoppedRun && state === 'wait' && !agent && !ags.some(fresh)) || (!local && state === 'wait' && step === 2 && check && check.result === 'stopped' && checkAt >= lastAt) ? { stopped: true } : {}),
       // a finished row says «deployed» only with a record of it: its merge is in the deployed commit, or a deploy run of it ended well
       ...(state === 'done' && !local && (deployed || ags.some((a) => isDeployAgent(a) && a.status === 'done')) ? { live: true } : {}),
-      ...(reviewWait ? { reviewWait } : {}),
+      ...(recordedWait ? { recordedWait: { on: recordedWait.on, target: recordedWait.target, why: recordedWait.why, until: recordedWait.until } } : {}),
       ...(handedAt ? { handedAt } : {}),
       // the review it waits for is a second one: an executor ran again after the last review
       ...(step === 1 && state === 'wait' && stage && stage.rereview ? { rereview: true } : {}),

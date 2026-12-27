@@ -409,7 +409,7 @@ test('stage bar: steps before the current one are done, the current one carries 
 // Issue #3: a task whose own work is done and that waits on another task shows an hourglass that names that task, never the pause icon.
 const pageLine = (name) => { const script = scriptOf(html); const at = script.indexOf(`\nconst ${name} = `); assert.ok(at > 0, `${name} is in the page`); return script.slice(at + 1, script.indexOf('\n', at + 1)); };
 const rowLook = (language = 'ar') => vm.runInNewContext(`${between('/* ops-logic:begin */', '/* ops-logic:end */')}
-${['ST_ICON', 'stIcon', 'waitingIds', 'saysRecord', 'reviewStepWords', 'pipeWhat', 'waitingOnChip'].map(pageLine).join('\n')}
+${['ST_ICON', 'stIcon', 'waitingIds', 'saysRecord', 'clockOf', 'untilWords', 'recordedWords', 'reviewStepWords', 'pipeWhat', 'waitingOnChip'].map(pageLine).join('\n')}
 ; ({ rowStatusKind, stIcon, pipeWhat, waitingOnChip })`, {
   esc: escHtml, ico: (name) => `<svg data-icon="${name}"></svg>`, tx: (key, vars) => i18n.translate(language, key, vars),
   txn: (key, n, vars) => i18n.plural(language, key, n, vars), plainText: (text) => text, sinceC: () => i18n.translate(language, 'ago.s.min', { n: 4 }), RUN_TEXT: i18n.translate(language, 'pipe.run'), FAIL_TEXT: i18n.translate(language, 'pipe.fail'), WAIT_TEXT: i18n.translate(language, 'pipe.wait'),
@@ -430,7 +430,7 @@ test('issue #3: a finished task waiting on another one shows an hourglass naming
   assert.equal(rowLook('en').pipeWhat({ ...waiting, waitingMore: 3 }), 'Waiting on TASK-9 and 3 more');
   assert.match(rowLook('en').waitingOnChip({ ...waiting, waitingMore: 1 }), />Waiting on TASK-9 and 1 more<\/span>$/);
   // the awaited task is done: the server drops waitingOn and the row is back to its own step (here: a recorded wait for a review)
-  const released = { id: 'TASK-12', step: 1, state: 'wait', reviewWait: true };
+  const released = { id: 'TASK-12', step: 1, state: 'wait', recordedWait: { on: 'review' } };
   assert.equal(rowStatusKind(released), 'review', 'back to its own step: waiting for its review (0.2.41), not paused');
   assert.equal(waitingOnChip(released), '');
   assert.equal(pipeWhat(released), i18n.translate('ar', 'pipe.wait')[1]);
@@ -483,7 +483,7 @@ test('the short message after an action has a solid background, and sits over a 
 test('0.2.41: a row done with its step says what it waits for; the pause icon is only for a row nobody works on', () => {
   const { rowStatusKind, stIcon, pipeWhat } = rowLook('ar');
   const icon = (row) => (stIcon(rowStatusKind(row), pipeWhat(row)).match(/data-icon="(\w+)"/) || [])[1];
-  assert.equal(icon({ id: 'TASK-1', step: 1, state: 'wait', reviewWait: true }), 'eye', 'a wait for a review is recorded');
+  assert.equal(icon({ id: 'TASK-1', step: 1, state: 'wait', recordedWait: { on: 'review' } }), 'eye', 'a wait for a review is recorded');
   assert.equal(icon({ id: 'TASK-1', step: 1, state: 'wait', handedAt: 'x' }), 'send', 'handed back');
   assert.equal(icon({ id: 'TASK-1', step: 1, state: 'wait' }), 'pause', 'neither on record: nobody is on it');
   assert.equal(icon({ id: 'TASK-1', step: 2, state: 'wait' }), 'clock', 'review done, waiting for the gate');
@@ -502,8 +502,8 @@ test('a waiting row writes what happened: handed back, a recorded wait for a rev
     [{ step: 1, handedAt: 'x' }, 'send', 'Handed back 4m ago', 'سلّم نتيجته منذ 4 د'],
     [{ step: 2, handedAt: 'x' }, 'send', 'Handed back 4m ago', 'سلّم نتيجته منذ 4 د'],
     [{ step: 2, handedAt: 'x', local: true }, 'send', 'Handed back 4m ago', 'سلّم نتيجته منذ 4 د'],
-    [{ step: 1, reviewWait: true }, 'review', 'Waits for the review', 'تنتظر المراجعة'],
-    [{ step: 2, reviewWait: true, local: true }, 'review', 'Waits for the review', 'تنتظر المراجعة'],
+    [{ step: 1, recordedWait: { on: 'review' } }, 'review', 'Waits for the review', 'تنتظر المراجعة'],
+    [{ step: 2, recordedWait: { on: 'review' }, local: true }, 'review', 'Waits for the review', 'تنتظر المراجعة'],
     [{ step: 1, stopped: true }, 'wait', 'Stopped', 'أوقفت'],
     [{ step: 1 }, 'wait', 'No agent on it right now', 'لا يعمل عليها مساعد الآن'],
   ];
@@ -512,6 +512,27 @@ test('a waiting row writes what happened: handed back, a recorded wait for a rev
     for (const [at, language] of ['en', 'ar'].entries()) {
       const { rowStatusKind, pipeWhat } = rowLook(language);
       assert.deepEqual([rowStatusKind(row), pipeWhat(row)], [kind, words[at]], JSON.stringify(fields));
+    }
+  }
+  // every recorded kind replaces the next step's name, at any step and also on a stopped row
+  const later = new Date(Date.now() + 40 * 24 * 3600 * 1000);
+  later.setHours(9, 5, 0, 0);
+  const soon = new Date();
+  soon.setHours(23, 59, 0, 0);
+  const day = `${later.getDate()}/${later.getMonth() + 1} 09:05`;
+  const kinds = [
+    [{ step: 4 }, { on: 'checks' }, 'next', 'Waits for the checks', 'تنتظر نتيجة الاختبارات'],
+    [{ step: 1, handedAt: '' }, { on: 'release' }, 'next', 'Waits for the release', 'تنتظر الإصدار'],
+    [{ step: 0, stopped: true }, { on: 'time', until: soon.toISOString() }, 'next', 'Waits until 23:59', 'تنتظر حتى 23:59'],
+    [{ step: 0 }, { on: 'time', until: later.toISOString() }, 'next', `Waits until ${day}`, `تنتظر حتى ${day}`],
+    [{ step: 2, local: true }, { on: 'other', why: 'the owner is away' }, 'next', 'the owner is away', 'the owner is away'],
+    [{ step: 0, waitingOn: 'TASK-3', waitingMore: 2 }, { on: 'task', target: 'TASK-9' }, 'dep', 'Waiting on TASK-9', 'تنتظر TASK-9'],
+  ];
+  for (const [fields, recordedWait, kind, ...words] of kinds) {
+    const row = { id: 'TASK-1', state: 'wait', ...fields, recordedWait };
+    for (const [at, language] of ['en', 'ar'].entries()) {
+      const { rowStatusKind, pipeWhat } = rowLook(language);
+      assert.deepEqual([rowStatusKind(row), pipeWhat(row)], [kind, words[at]], JSON.stringify(recordedWait));
     }
   }
   for (const [at, language] of ['en', 'ar'].entries()) {

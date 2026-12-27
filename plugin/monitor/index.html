@@ -3649,8 +3649,8 @@ const FAILED_GATE_WINDOW_MS = 24 * 3600 * 1000; // a gate that failed longer ago
 // The status of a task row, one rule from the server's row: a finished one is ok; a waiting one whose own work is done and that waits on
 // another open task (row.waitingOn, set by the server: lib/waiting-on.js) is 'dep', an hourglass that names that task; every other wait
 // keeps the pause icon; run and fail as they are. When the awaited task is Done the server drops waitingOn and the row is itself again.
-// A waiting row says what it waits for (0.2.41): another task (dep, hourglass), a review somebody recorded that it waits for
-// (row.reviewWait; review, eye), its next pipeline step (next, clock), or only to be closed (closing, double check). After a run handed
+// A waiting row says what it waits for (0.2.41): the recorded wait (row.recordedWait: a task is dep, a review is review, any other is
+// next), else another task (dep, hourglass), its next pipeline step (next, clock), or only to be closed (closing, double check). After a run handed
 // back with nothing else on record (row.handedAt) it says just that (send). The pause icon is kept for a row nobody works on: stopped,
 // a stale gate, a task that has not started, or a review that gave no result.
 const rowStatusKind = (row) => {
@@ -3658,8 +3658,9 @@ const rowStatusKind = (row) => {
   if (row.state === 'run' && isHeldRun(row.agent)) return 'wait';
   if (row.state !== 'wait') return row.state;
   if (row.staleGate) return 'wait';
+  const on = row.recordedWait?.on;
+  if (on) return on === 'task' ? 'dep' : on === 'review' ? 'review' : 'next';
   if (/^TASK-\d+(?:\.\d+)*$/.test(row.waitingOn || '')) return 'dep';
-  if (row.reviewWait) return 'review';
   if (row.stopped || !(row.step >= 1)) return 'wait';
   if (row.handedAt) return 'send';
   if (row.local && row.step === 2) return 'closing';
@@ -3946,11 +3947,14 @@ const bugBefore = (id, asks) => (asks && isBug(id) ? `<span class="bug-pre" role
 const idCell = (id, pre) => (pre ? `<span class="ox-c-id">${pre}<span class="en">${esc(id)}</span></span>` : `<span class="ox-c-id en">${esc(id)}</span>`);
 /* bug-mark:end */
 // The task a row waits on, with how many others: "TASK-31 and 3 more".
-const waitingIds = (row) => (row.waitingMore ? txn('pipe.waitingIds', row.waitingMore, { id: row.waitingOn }) : row.waitingOn);
-// Around the review a waiting row says what is on record, under its bar too: a recorded wait for one, a hand-back and how long ago,
-// else that nobody is on it.
-const saysRecord = (r) => r.state === 'wait' && !r.queued && !r.staleGate && Boolean(r.reviewWait || r.handedAt || r.step === 1);
-const reviewStepWords = (r) => (r.reviewWait ? WAIT_TEXT[1] : r.handedAt ? tx('pipe.handed', { ago: plainText(sinceC(r.handedAt)) }) : r.stopped ? tx('ilegend.word').stop : WAIT_TEXT[0]);
+const waitingIds = (row) => (row.recordedWait?.on === 'task' ? row.recordedWait.target : row.waitingMore ? txn('pipe.waitingIds', row.waitingMore, { id: row.waitingOn }) : row.waitingOn);
+// A waiting row says what is on record, under its bar too, instead of the next step's name: the recorded wait (a task's is the dep
+// words above), a hand-back and how long ago, else at the review step that nobody is on it.
+const saysRecord = (r) => r.state === 'wait' && !r.queued && !r.staleGate && Boolean(r.recordedWait || r.handedAt || r.step === 1);
+// A time of another day says its date too: the hour alone would read as today's.
+const untilWords = (iso) => { const d = new Date(iso); return d.toDateString() === new Date().toDateString() ? clockOf(d) : `${d.getDate()}/${d.getMonth() + 1} ${clockOf(d)}`; };
+const recordedWords = ({ on, why, until }) => (on === 'review' ? WAIT_TEXT[1] : on === 'checks' ? tx('pipe.waitChecks') : on === 'release' ? tx('pipe.waitRelease') : on === 'time' ? tx('pipe.waitTime', { time: untilWords(until) }) : why);
+const reviewStepWords = (r) => (r.recordedWait ? recordedWords(r.recordedWait) : r.handedAt ? tx('pipe.handed', { ago: plainText(sinceC(r.handedAt)) }) : r.stopped ? tx('ilegend.word').stop : WAIT_TEXT[0]);
 const pipeWhat = (r) => r.queued && r.state === 'wait' ? tx('pipe.queued') : r.staleGate && r.state === 'wait' ? tx('pipe.staleGate') : rowStatusKind(r) === 'dep' ? tx('pipe.waitingOn', { id: waitingIds(r) }) : r.state === 'done' ? (r.live ? tx('pipe.live') : tx('pipe.done')) : saysRecord(r) ? reviewStepWords(r) : r.local && r.state === 'wait' && r.step === 2 ? tx('pipe.localWait') : r.state === 'run' ? (r.aside ? tx('who.verb')[r.agent.role] : RUN_TEXT[r.step]) : r.state === 'fail' ? FAIL_TEXT[r.step] : WAIT_TEXT[r.step];
 const ROLE_ICON = { planner: 'clipboard', executor: 'hammer', reviewer: 'eye' };
 // The progress of a row: the number ("≈" in front of an estimate), and for side work one bar (a moving one when there is no basis).

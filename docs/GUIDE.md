@@ -620,6 +620,7 @@ One table with one row per running task and per side agent (an agent with no tas
   | --- | --- |
   | Handed back 4m ago | A build or a review ended and nothing else is on record. A review with a passing verdict is not this: the next step is named |
   | Waits for the review | Only when somebody recorded that the task waits for one (`agentdesk wait TASK-n --on review`) |
+  | Waits for the checks, for the release, until 18:00 | The recorded wait (`--on checks`, `release` or `time:…`; another day is said with its date). `--on other` shows its own reason, `--on task:TASK-9` reads «Waiting on TASK-9». A recorded wait stands in place of the next step's name |
   | Ready for release | The last review was good (a task on the credit: the second model found it good), or the task is Done, and only the merge, the full gate or the deploy is left. The tooltip says which: a Done task with no review on record claims none |
   | Finished | Nothing is left to do |
   | Waits for you | One of your cards names it, or a label such as `needs-decision` holds a task on your credit that has begun |
