@@ -66,6 +66,17 @@ for (const language of ['ar', 'en']) {
     assert.equal(await run("(() => { const was = lastState.machine; lastState.machine = { ...was, platform: 'linux' }; renderNow(lastState); const n = document.querySelectorAll('#icon-legend [data-legend=\"host\"] .hdot').length; lastState.machine = was; renderNow(lastState); return n; })()"), 1);
     const below = await run("(() => { const h = document.querySelector('#now-sec > .ph > h2').getBoundingClientRect(), k = document.getElementById('icon-legend').getBoundingClientRect(); return k.top >= h.bottom - 1; })()");
     assert.ok(below, 'on its own line under the title and the counts');
+    for (const width of [1024, 1100]) {
+      await size(width, 900);
+      const out = await run(`[...document.querySelectorAll('#icon-legend > [data-legend]')].filter((el) => {
+        el.blur(); el.focus();
+        const tip = getComputedStyle(el, '::after'), panel = document.getElementById('now-sec').getBoundingClientRect();
+        const left = el.getBoundingClientRect().left + parseFloat(tip.left);
+        const wide = tip.boxSizing === 'border-box' ? parseFloat(tip.width) : ['width', 'paddingLeft', 'paddingRight', 'borderLeftWidth', 'borderRightWidth'].reduce((sum, key) => sum + parseFloat(tip[key]), 0);
+        return tip.content === 'none' || !(left >= panel.left && left + wide <= panel.right);
+      }).map((el) => el.dataset.legend)`);
+      assert.deepEqual(out, [], `${width}px: every icon's focus words stay inside the panel`);
+    }
     for (const width of [1280, 1600, 900, 560, 481]) {
       await size(width, 900);
       const lines = await run("Object.values([...document.querySelectorAll('#icon-legend > [data-legend]')].reduce((at, el) => { const top = Math.round(el.getBoundingClientRect().top); at[top] = (at[top] || 0) + 1; return at; }, {}))");

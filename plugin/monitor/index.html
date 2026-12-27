@@ -346,6 +346,7 @@
   .ilegend > span { position: relative; display: inline-flex; flex: none; align-items: center; justify-content: center; min-width: 13px; height: 21px; }
   .ilegend .mn { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .ilegend > span:focus-visible::after { content: attr(aria-label); position: absolute; top: 100%; inset-inline-start: 0; z-index: 20; width: max-content; max-width: 260px; padding: 3px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--text); white-space: normal; }
+  .ilegend > span.tip-back:focus-visible::after { inset-inline: auto 0; } /* near the row's end the words grow back towards its start */
   .ilegend .ox-st, .ilegend .hdot { width: 13px; height: 13px; } .ilegend .ox-st svg, .ilegend .hdot svg { width: 12px; height: 12px; }
   .ilegend .ox-st.is-bug svg { width: 15px; height: 15px; margin: -1px; } .ilegend .il-bug { color: var(--text); }
   .ilegend .lane.only { height: 18px; padding: 0 3px; } .ilegend .lane.only svg { width: 12px; height: 12px; }
@@ -4766,6 +4767,13 @@ const paintIconLegend = () => {
 };
 $('icon-legend').setAttribute('aria-label', tx('ilegend.title'));
 /* icon-legend:end */
+// the focus words never leave the panel: an icon with less room ahead of it than they can take (their 260px and frame) opens them backwards
+$('icon-legend').addEventListener('focusin', (e) => {
+  const item = e.target.closest('[data-legend]');
+  if (!item) return;
+  const row = $('icon-legend').getBoundingClientRect(), at = item.getBoundingClientRect();
+  item.classList.toggle('tip-back', (getComputedStyle(item).direction === 'rtl' ? at.right - row.left : row.right - at.left) < 280);
+});
 const gateTitle = (id) => {
   if (id === 'MAIN') return tx('gate.titleMain');
   const t = (lastState?.tasks || []).find((x) => x.id === id);
