@@ -246,14 +246,8 @@ const { SNAPSHOT_HEAD } = require('../plugin/monitor/lib/state-claims');
 const withoutRole = (text) => {
   const role = roleText();
   if (typeof text !== 'string' || !text.startsWith(role)) return text;
-  const rest = text.slice(role.length).replace(/^
-AgentDesk reply language:[^
-]*/, '').replace(/^
-
-/, '');
-  return rest.startsWith(SNAPSHOT_HEAD) ? rest.replace(/^.*(?:
-
-|$)/, '') : rest;
+  const rest = text.slice(role.length).replace(/^\nAgentDesk reply language:[^\n]*/, '').replace(/^\n\n/, '');
+  return rest.startsWith(SNAPSHOT_HEAD) ? rest.replace(/^.*(?:\n\n|$)/, '') : rest;
 };
 const outputWithoutRole = (output) => {
   const context = output && output.hookSpecificOutput && output.hookSpecificOutput.additionalContext;

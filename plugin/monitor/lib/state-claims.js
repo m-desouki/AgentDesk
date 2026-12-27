@@ -105,7 +105,7 @@ const claimsIn = (message) => {
   const found = new Map();
   for (const raw of text.split('\n')) {
     let line = raw.trim().slice(0, MAX_LINE);
-    if (!line || /^(?:>|\||#)/.test(line) || /[?؟]/.test(line)) continue;
+    if (!line || /^(?:>|\||#)/.test(line) || /[?\u061F]/.test(line)) continue;
     line = line.replace(QUOTED, ' § ').replace(/\*+|__|~~/g, '').replace(HARAKAT, '');
     const staged = STAGE.test(line);
     for (const sentence of line.split(SENTENCES)) {
