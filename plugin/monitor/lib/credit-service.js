@@ -172,8 +172,9 @@ const isSameEnd = (endedBy, outcome) => outcome === endedBy || (REFUSED.includes
 const OWN_STOPS = ['debugger', 'key-changed'];
 // What the task ends with also when it was the review that ended so.
 const ENDS_REVIEW = ['tampered', ...REFUSED, ...OWN_STOPS];
-// The work was done and committed, and only the review did not get through. A stuck task's work is committed too, and gets no review.
-const isAllCommitted = (outcome, notReviewed) => ['done', 'stuck'].includes(outcome) || (Boolean(notReviewed) && ENDS_REVIEW.includes(outcome));
+// The work was done and committed, and only the review did not get through. A stuck task's work is committed too, and gets no review, and so is
+// that of a task that ended on a slice: why it went no further is said only after a committed one.
+const isAllCommitted = (outcome, notReviewed) => ['done', 'stuck'].includes(outcome) || (Boolean(notReviewed) && (ENDS_REVIEW.includes(outcome) || SLICE_ENDS.includes(outcome)));
 class CreditError extends Error {
   constructor(code, status = 400) { super(`credit: ${code}`); this.code = code; this.status = status; }
 }

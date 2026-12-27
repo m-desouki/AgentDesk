@@ -155,6 +155,7 @@ test('a task that keeps bringing news ends at what it may cost: six slices, not 
   const [run] = await made.ended(1);
   assert.deepEqual([run.outcome, run.notReviewed, ends(made).length, failuresOf(made)], ['cap', 'ceiling', 6, 0]);
   assert.equal(recordOf(made).runs[0].ceiling, 3);
+  assert.equal(made.service.beside().left[0].isCommitted, true, 'every slice was committed');
   assert.equal(git(made.project.root, 'show', `${run.branch}:part build 5.txt`), 'part');
 });
 
