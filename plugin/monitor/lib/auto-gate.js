@@ -123,7 +123,8 @@ const holdOf = ({ machine = {}, checks = {}, mergeBusy = false, now = Date.now()
   if ((machine.gateIds || []).length) return `a gate runs (${machine.gateIds.join(', ')})`;
   if (mergeBusy) return 'a merge is under way';
   if (machine.guard && machine.guard.active) return 'the load guard acts';
-  if (machine.level && machine.level !== 'safe') return `the load is ${machine.level}`;
+  // no reading yet counts as not safe: a gate missed now starts at the next look, a false start cannot be taken back
+  if (machine.level !== 'safe') return `the load is ${machine.level || 'not known yet'}`;
   const lastEnd = Math.max(0, ...Object.values(checks).map((check) => ms(check && check.finishedAt)));
   if (now - lastEnd < settleMs) return 'a gate ended a moment ago';
   return '';

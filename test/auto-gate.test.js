@@ -121,6 +121,8 @@ test('nothing starts while a gate or a merge runs, the load is not safe, the gua
   assert.equal(holdOf({ machine: safe, mergeBusy: true, now: NOW }), 'a merge is under way');
   assert.equal(holdOf({ machine: { ...safe, guard: { active: true } }, now: NOW }), 'the load guard acts');
   assert.equal(holdOf({ machine: { ...safe, level: 'high' }, now: NOW }), 'the load is high');
+  assert.equal(holdOf({ machine: { gateIds: [] }, now: NOW }), 'the load is not known yet');
+  assert.equal(holdOf({ now: NOW }), 'the load is not known yet');
   assert.equal(holdOf({ machine: safe, checks: { 'TASK-1': { finishedAt: at(1) } }, now: NOW }), 'a gate ended a moment ago');
   assert.equal(holdOf({ machine: safe, checks: { 'TASK-1': { finishedAt: new Date(NOW - SETTLE_MS - 1000).toISOString() } }, now: NOW }), '');
 
