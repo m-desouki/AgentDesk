@@ -23,8 +23,8 @@
 // ("push notifications", "merge order", "release notes", "push ok"). «انشر», «ارفع», push, publish, upload, ship and release need no
 // object; an object they have must be something git has (a branch or version name, «الفرع», «الكود», «التعديلات», «الشغل», «كله», github,
 // the remote, it): «ارفع الحد الأقصى», «ارفع الملف على جيت», «انشر التقرير», "push the deadline", "release the lock", "push it to 5
-// agents" are not, and «للمراجعة» never. A merge of tasks, cards, notes or sections, or of two names joined by «و», «مع», and, into, with
-// («ادمج المهمتين», «ادمج 270 و 271», "merge TASK-1 into TASK-2") is no git merge. A pull request («طلب الدمج», PR, «بي ار») is asked for only after
+// agents" are not, and «للمراجعة» never. A merge of tasks, cards, notes, sections or duplicates, or of two names joined by «و», «مع», and,
+// into, with («ادمج المهمتين», «ادمج التاسكين», «ادمج المكرر», «ادمج 270 و 271», "merge TASK-1 into TASK-2") is no git merge. A pull request («طلب الدمج», PR, «بي ار») is asked for only after
 // «افتح», «اعمل», «ابعت», open, create, make, raise.
 //
 // What each word approves: «انشر», «ارفع», publish, push, upload, ship: a push and a pull request; beside a version (1.8.0, v1.9.0),
@@ -99,8 +99,9 @@ const RELEASE_WORDS = new Set(['نسخه', 'النسخه', 'اصدار', 'الا
 // Words around an order that are not its object: «تمام ارفع», «ايوه ارفع دلوقتي», «ادمج و ارفع».
 const FILLER = new Set(['تمام', 'ايوه', 'ايوا', 'اوك', 'اوكي', 'يلا', 'طيب', 'طب', 'ماشي', 'حلو', 'كده', 'خلصنا', 'خلاص', 'دلوقتي', 'دلوقت', 'الان', 'حالا',
   'بقي', 'نعم', 'و', 'ok', 'okay', 'yes', 'yeah', 'sure', 'now', 'please', 'lgtm', 'and']);
-// What a merge word may not have as its object: a task, a card, a note, a section; two names joined by these.
-const NOT_GIT_MERGE = /^(?:ال)?(?:مهم|مهام|كارت|كروت|ملاحظ|قسم|اقسام)|^(?:cards?|tasks?|notes?|sections?|tickets?)$/;
+// What a merge word may not have as its object: a task, a card, a note, a section, duplicates («التاسكين», «الاتنين», «المكرر»); two names
+// joined by these.
+const NOT_GIT_MERGE = /^(?:ال)?(?:مهم|مهام|كارت|كروت|ملاحظ|قسم|اقسام|تاسك|اتنين|مكرر|تكرار)|^(?:cards?|tasks?|notes?|sections?|tickets?|duplicates?|dups?)$/;
 const JOINERS = new Set(['و', 'مع', 'and', 'into', 'with']);
 const isForReview = (word) => /^(?:لل|ل)?مراجعه$/.test(word) || word === 'review';
 
