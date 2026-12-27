@@ -34,7 +34,7 @@ const { isCreditChange } = require('./lib/credit-changes');
 const { shownPath } = require('./lib/cli-command');
 const { named } = require('./lib/plain-name');
 const { isExpectedMs } = require('./lib/expected-time');
-const { drawnTaskIds, remainingTasks } = require('./lib/remaining');
+const { drawnTaskIds, remainingTasks, lastRunsOf } = require('./lib/remaining');
 const { awaitingReview } = require('./lib/scheduler/credit-fit');
 const { creditRows } = require('./lib/credit-rows');
 const { isClosedStatus, decisionStatus, decisionFacts, decisionFile, decisionFiles, appliedClicks, isApplied, rememberApplied, rememberReopened, answeredStatus, answerArgs, isRefusedStatus, plainAnswerArgs } = require('./lib/decisions');
@@ -52,7 +52,7 @@ const gateResult = require('./lib/gate-result');
 const { liveGateHoldersAsync } = require('./lib/gate-lock');
 const { parsePs, classify } = require('./lib/janitor-rules');
 const { allProcessesAsync } = require('./lib/platform');
-const { archiveAgents, archivedCount, recentlyArchived } = require('./lib/archive-agents');
+const { archiveAgents, archivedCount, archivedRows, recentlyArchived } = require('./lib/archive-agents');
 const { closeEndedAgents, endReasonOf } = require('./lib/ended-agents');
 const { sweepJobs, resultGoesTo } = require('./lib/background-jobs');
 const { createJanitorRuns } = require('./lib/janitor-runs');
@@ -1734,11 +1734,8 @@ const collectState = async () => {
   const { unclosed, ...pipeline } = await buildPipeline({ tasks, agents, checks, merges, deploy, worktrees, mergedOpen });
   // «Remaining» on the Work tab (lib/remaining.js): every open task with why it waits and on whom.
   const saidByTask = new Map([...agentsByTask].map(([id, taskAgents]) => [id, saidWaitOf(taskAgents)]));
-  // how the last run of any kind on a task ended (deploys and background jobs aside); '' while one works
-  const lastRunByTask = new Map([...agentsByTask].map(([id, taskAgents]) => {
-    const runs = taskAgents.filter((a) => !isDeployAgent(a) && !isJob(a) && !a.sideOf).sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)));
-    return [id, runs.length ? runs[0].status : ''];
-  }));
+  // how the last run of any kind on a task ended. The archived rows too: a run of last week still means the task was begun.
+  const lastRunByTask = lastRunsOf([...Object.values(agents), ...Object.values(withStoredIds(archivedRows(), storedId))]);
   // a failed gate that no build or review came after: a task never moved from To Do has no row to show it on
   const gateOf = (id) => {
     const check = checks[id], last = stageRuns(agentsByTask.get(id) || [])[0];

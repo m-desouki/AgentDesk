@@ -29,6 +29,7 @@
 // "Waiting" is the hand's rule (lib/owner-wait.js): open, not deferred, not settled by the owner's click.
 const { settledByOwner } = require('./owner-wait');
 const { tasksOf } = require('./agent-tasks');
+const { isJob } = require('./job-host');
 const { taskRefOf, taskRefs, askedTasksOf, waitsOf, waitFieldsOf, saysNone } = require('./waiting-on');
 
 const GROUP_ORDER = ['owner', 'review', 'notStarted', 'stalled', 'deferred'];
@@ -130,6 +131,20 @@ const startHold = (task, context) => {
 
 const RUN_REASON = { done: 'ran', failed: 'runFailed', stopped: 'runStopped' };
 
+// How the last run on each task ended, from agent rows, live and archived: Map TASK id -> its status. Deploys, background jobs and
+// helpers are no work on the task, and neither is a run on the Console credit that never began (`notStarted`, lib/credit-claims.js).
+const lastRunsOf = (rows) => {
+  const last = new Map();
+  for (const run of rows) {
+    if (!run || run.sideOf || run.notStarted || isJob(run)) continue;
+    for (const id of tasksOf(run)) {
+      const key = normalId(id) || id;
+      if (!last.has(key) || String(run.startedAt).localeCompare(String(last.get(key).startedAt)) > 0) last.set(key, run);
+    }
+  }
+  return new Map([...last].map(([id, run]) => [id, run.status || '']));
+};
+
 // Work on a task that is on record: a run of any kind (deploys, background jobs and helpers aside), a branch of its own, a checked
 // criterion, or a sub-task that is Done.
 const hasBegun = (task, { lastRunByTask, finishedParts }) => {
@@ -166,11 +181,15 @@ const remainingTasks = ({ ownerCount, tasks = [], decisions = [], userActions = 
     .filter((t) => !live.has(shownId(t.id)))
     .map((task) => {
       const settled = classify(task, context);
-      const ran = settled.reason === 'notStarted' && RUN_REASON[lastRunByTask.get(shownId(task.id))];
-      const failedCheck = settled.reason === 'notStarted' && task.checkFailed && 'checkFailed';
+      // `idle`: nobody is on a task that left To Do. A failed check, or a run that failed or was stopped, is the reason on record then;
+      // one that merely ended says nothing about why the task stands.
+      const idle = settled.reason === 'idle' && !settled.waitingOn;
+      const ended = lastRunByTask.get(shownId(task.id));
+      const ran = (settled.reason === 'notStarted' || (idle && ended !== 'done')) && RUN_REASON[ended];
+      const failedCheck = (settled.reason === 'notStarted' || idle) && task.checkFailed && 'checkFailed';
       const said = failedCheck || ran;
       // a wait or a missing mockup keeps its reason, and the failed check is said beside it: neither hides the other
-      const beside = task.status === 'To Do' && task.checkFailed && ['dep', 'mockup', 'cycle'].includes(settled.reason);
+      const beside = task.checkFailed && ((task.status === 'To Do' && ['dep', 'mockup', 'cycle'].includes(settled.reason)) || (settled.reason === 'idle' && !!settled.waitingOn));
       // a To Do task that was begun and that nobody is on is not «not started»
       const begun = shownStatus(task) === 'To Do' && !liveTaskIds.has(task.id) && !['deferred', 'credit'].includes(settled.reason) && hasBegun(task, work);
       const why = { ...settled, ...(said ? { reason: said } : {}), ...(beside ? { checkFailed: true } : {}), ...(begun ? { begun: true } : {}) };
@@ -189,4 +208,4 @@ const drawnTaskIds = (workers, pipelineRows = []) => {
   return new Set(drawn.flatMap((w) => tasksOf({ task: w.taskId, alsoTasks: w.alsoTasks })));
 };
 
-module.exports = { remainingTasks, drawnTaskIds, waitContext, startHold, taskRefs, GROUP_ORDER };
+module.exports = { remainingTasks, lastRunsOf, drawnTaskIds, waitContext, startHold, taskRefs, GROUP_ORDER };

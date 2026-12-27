@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
-const { remainingTasks, taskRefs } = require('../plugin/monitor/lib/remaining');
+const { remainingTasks, lastRunsOf, taskRefs } = require('../plugin/monitor/lib/remaining');
 const { askedByDecision, ownerWaiting } = require('../plugin/monitor/lib/owner-wait');
 const { buildSnapshot } = require('../plugin/monitor/lib/scheduler/inputs');
 const i18n = require('../plugin/monitor/i18n');
@@ -555,4 +555,22 @@ test('a begun task with no prerequisites is still offered as ready to start whil
   const remaining = remainingTasks({ ...base, tasks: [task(1, { acDone: 1 }), task(2), task(3, { status: 'In Progress' })] });
   const ids = vm.runInNewContext(`const schedStartable =${code}; [...schedStartable(null, remaining)]`, Object.assign(ctx, { remaining }));
   assert.deepEqual([...ids].sort(), ['TASK-1', 'TASK-2']);
+});
+
+test('a stalled task says the failure that is on record; «not recorded» only when there is none', () => {
+  const tasks = [1, 2, 3, 4, 5].map((n) => task(n, { status: 'In Progress', ...(n === 3 ? { checkFailed: true } : {}) })).concat(task(6, { status: 'Blocked' }));
+  const result = remainingTasks({ ...base, tasks, lastRunByTask: new Map([['TASK-1', 'failed'], ['TASK-2', 'stopped'], ['TASK-4', 'done'], ['TASK-6', 'failed']]) });
+  assert.deepEqual([1, 2, 3, 4, 5, 6].map((n) => linesOf(result, 'en').get(`TASK-${n}`)[1]),
+    ['The last agent on it failed', 'The last agent on it was stopped', 'Its check failed', 'Reason not recorded', 'Reason not recorded', 'The last agent on it failed']);
+  assert.equal(linesOf(result, 'ar').get('TASK-1')[1], 'أخفق آخر مساعد عمل عليها');
+  assert.equal(linesOf(result, 'ar').get('TASK-2')[1], 'أوقف آخر مساعد عمل عليها');
+});
+
+test('a run on the Console credit that never began is no run on the task', () => {
+  const run = (taskId, extra) => ({ id: `credit-${taskId}`, role: 'executor', task: taskId, status: 'failed', startedAt: '2026-11-29T10:00:00Z', credit: true, ...extra });
+  const lastRunByTask = lastRunsOf([run('TASK-1', { notStarted: 'no-key' }), run('TASK-2'), { id: 'job-x', task: 'TASK-3', status: 'done' }, { id: 'exec-h', task: 'TASK-3', sideOf: 'TASK-3', status: 'done' }]);
+  assert.deepEqual([...lastRunByTask], [['TASK-2', 'failed']]);
+  const result = remainingTasks({ ...base, tasks: [task(1), task(2)], lastRunByTask });
+  assert.deepEqual(both(result, 'TASK-1')[1], ['Not started', 'No prerequisites']);
+  assert.equal(reasonOf(result, 'TASK-2').group, 'stalled');
 });
