@@ -8,8 +8,9 @@
 # (~/.agentdesk/settings): warn (the default) only writes a warning; block refuses (exit 1); off does nothing. Without node the setting
 # cannot be read, so the push goes on with a note.
 [ -n "$CLAUDE_CODE_SESSION_ID" ] || exit 0
-# git push --dry-run runs this hook too, and publishes nothing
-case " $(ps -o args= -p "$PPID" 2>/dev/null) " in *' --dry-run '*|*' -n '*) exit 0 ;; esac
+# git push --dry-run (-n, -un …) runs this hook too, and publishes nothing: the words of git push itself are read below. A command
+# sandbox may hide that process: with no words this hook never refuses, it only warns.
+PUSH_WORDS=$(ps -o args= -p "$PPID" 2>/dev/null)
 CONFIG_FILE=''
 NODE=''
 PLACES='/opt/homebrew/bin/node /usr/local/bin/node'
@@ -30,14 +31,16 @@ const approval = (() => {
   // @push-approval
   return module.exports;
 })();
-const [configFile, remote, url] = process.argv.slice(1);
+const [configFile, remote, url, pushWords] = process.argv.slice(1);
 const ZERO = /^0+$/;
 let mode = "warn";
 try {
   if (approval.isLocalRemote(url || remote)) process.exit(0);
+  if (/(?:^|\s)(?:--dry-run|-[a-zA-Z]*n[a-zA-Z]*)(?=\s|$)/.test(pushWords || "")) process.exit(0);
   const root = path.dirname(path.dirname(configFile));
   const home = approval.homeFor(process.env, root);
   mode = approval.modeIn(home, root);
+  if (mode === "block" && !String(pushWords || "").trim()) mode = "warn";
   if (mode === "off") process.exit(0);
   const targets = new Set();
   for (const line of fs.readFileSync(0, "utf8").split("\n").filter(Boolean)) {
@@ -67,4 +70,4 @@ try {
   console.error(`agentdesk push guard: could not check this push (${e.message})${mode === "block" ? ": refused" : "; it goes on"}`);
   if (mode === "block") process.exit(1);
 }
-' "$CONFIG_FILE" "$1" "$2"
+' "$CONFIG_FILE" "$1" "$2" "$PUSH_WORDS"

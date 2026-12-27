@@ -1,12 +1,13 @@
 // The owner-prompt ledger of the push guard (TASK-532), as both of its readers need it: hooks/guard-push.js (PreToolUse, Bash) and the
 // pre-push git hook (git-hooks/pre-push), which carries a copy of this file in its text (`agentdesk guard install`). So: no require but
 // node's own.
-//   <home>/owner-prompts/<session id>.json   { session, promptId, at, owner, kinds, names }: the LAST prompt of that session, written by
+//   <home>/owner-prompts/<session id>.json   { session, promptId, at, owner, kinds, nameHashes }: the LAST prompt of that session, written by
 //                                            the prompt hook (lib/push-guard.js notePrompt). A turn is the time up to the next prompt,
 //                                            so a cron or wake-up prompt after the owner's replaces it, and nothing it says is the owner's.
 //     owner   the owner typed it (not a reminder, a cron or wake-up prompt, an agent message or a pasted block alone)
 //     kinds   the actions it names in the owner's own words: push, pr, merge, release, publish
-//     names   the branch-like words it holds (ci/batch-2026-12-27, task-485-draft): a push of a branch it names is approved too
+//     nameHashes  hashes of the branch, tag and PR names its approving clauses hold (ci/batch-2026-12-27, task-485-draft, 12), in any
+//             letter case: a push of a branch it names is approved too. The names themselves are not kept.
 //   <home>/settings/<hash of the project path>.json   { pushGuard: "warn" | "block" | "off" }, set on the page (lib/work-settings.js)
 // <home> is ~/.agentdesk: no file of the project can approve a push, and a sandboxed agent cannot write there.
 const fs = require("fs");
@@ -48,13 +49,16 @@ const lastPrompt = (home, session) => {
   if (!entry || entry.session !== session) return null;
   return { promptId: String(entry.promptId || ""), at: String(entry.at || ""), owner: entry.owner === true,
     kinds: Array.isArray(entry.kinds) ? entry.kinds.filter((kind) => KINDS.includes(kind)) : [],
-    names: Array.isArray(entry.names) ? entry.names.filter((name) => typeof name === "string") : [] };
+    nameHashes: Array.isArray(entry.nameHashes) ? entry.nameHashes.filter((name) => typeof name === "string") : [] };
 };
+
+// A name as the ledger keeps it: lower case, hashed.
+const hashName = (name) => crypto.createHash("sha256").update(String(name).replace(/^#/, "").toLowerCase()).digest("hex").slice(0, 32);
 
 // Whether that prompt approves an action of this kind on these targets (branch names, a release tag): the owner wrote it, and it names
 // the action or one of the targets.
 const approves = (entry, kind, targets = []) => !!entry && entry.owner
-  && (entry.kinds.includes(kind) || targets.some((target) => target && entry.names.includes(target)));
+  && (entry.kinds.includes(kind) || targets.some((target) => target && entry.nameHashes.includes(hashName(target))));
 
 // A remote that is a folder of this computer: a push there publishes nothing.
 const isLocalRemote = (url) => /^(?:\/|\.{1,2}(?:\/|$)|~\/|file:)/.test(String(url || "")) || /^[A-Za-z]:[\\/]/.test(String(url || ""));
@@ -72,4 +76,4 @@ const homeFor = (env, root) => {
   return path.join(own(), ".agentdesk");
 };
 
-module.exports = { KINDS, MODES, DEFAULT_MODE, SESSION_ID, settingsFileIn, ledgerFileIn, modeIn, lastPrompt, approves, isLocalRemote, homeFor, readOwnJson };
+module.exports = { hashName, KINDS, MODES, DEFAULT_MODE, SESSION_ID, settingsFileIn, ledgerFileIn, modeIn, lastPrompt, approves, isLocalRemote, homeFor, readOwnJson };

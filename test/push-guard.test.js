@@ -9,7 +9,11 @@ const { spawnSync } = require('child_process');
 const { CLI_FILE, PLUGIN_DIR, git, makeProject, projectEnv, tmpDir } = require('./helpers');
 const { readPrompt, actionsIn } = require('../plugin/monitor/lib/push-guard');
 const { changeWorkSettings, readWorkSettings, changeOf } = require('../plugin/monitor/lib/work-settings');
-const { homeOf } = require('../plugin/monitor/lib/session-binding');
+const { homeOf, accountHome } = require('../plugin/monitor/lib/session-binding');
+const { hashName } = require('../plugin/monitor/lib/push-approval');
+
+// every ledger and setting of this file goes into the test's own agentdesk home, never the account's
+assert.ok(path.isAbsolute(process.env.AGENTDESK_HOME || '') && !process.env.AGENTDESK_HOME.startsWith(path.join(accountHome(), '.agentdesk')) && !path.resolve(process.env.AGENTDESK_HOME).startsWith(process.cwd()), 'AGENTDESK_HOME must be a folder of the test');
 
 const SESSION_GUARD = path.join(PLUGIN_DIR, 'hooks', 'session-guard.js');
 const GUARD_PUSH = path.join(PLUGIN_DIR, 'hooks', 'guard-push.js');
@@ -26,9 +30,10 @@ const project532 = () => {
   git(project.root, 'remote', 'add', 'origin', 'https://example.invalid/owner/repo.git');
   return project;
 };
-const runNode = (project, file, event, env = {}) => spawnSync(process.execPath, [file], { cwd: project.root, input: JSON.stringify(event), encoding: 'utf8', env: projectEnv(project, env), timeout: 30000 });
-const prompt = (project, text, extra = {}) => {
-  const out = runNode(project, SESSION_GUARD, { hook_event_name: 'UserPromptSubmit', session_id: SESSION, cwd: project.root, prompt: text, ...extra });
+// as the desktop app runs the hooks: not a program's prompt (CLAUDE_CODE_ENTRYPOINT sdk-…)
+const runNode = (project, file, event, env = {}) => spawnSync(process.execPath, [file], { cwd: project.root, input: JSON.stringify(event), encoding: 'utf8', env: projectEnv(project, { CLAUDE_CODE_ENTRYPOINT: 'claude-desktop', ...env }), timeout: 30000 });
+const prompt = (project, text, extra = {}, env = {}) => {
+  const out = runNode(project, SESSION_GUARD, { hook_event_name: 'UserPromptSubmit', session_id: SESSION, cwd: project.root, prompt: text, ...extra }, env);
   assert.equal(out.status, 0, out.stderr);
 };
 const bash = (project, command, extra = {}) => {
@@ -46,14 +51,18 @@ test('the owner\'s own short phrases approve what they name: no magic word', () 
   const cases = [
     ['انشر ci/batch-2026-12-27 وافتح طلب الدمج المسودة', ['pr', 'publish', 'push', 'release'], ['ci/batch-2026-12-27']],
     ['ارفع الفرع task-485-draft', ['pr', 'push'], ['task-485-draft']],
-    ['ادمج TASK-534', ['merge'], ['TASK-534']],
+    ['ادمج TASK-534', ['merge'], ['task-534']],
+    ['ممكن تنشر task-9؟', ['pr', 'publish', 'push', 'release'], ['task-9']],
+    ['can you push it?', ['pr', 'push'], []],
+    ['ارفعه', ['pr', 'push'], []],
+    ['انشر task-1 بس مش task-2', ['pr', 'publish', 'push', 'release'], ['task-1']],
     ['push it', ['pr', 'push'], []],
     ['merge #12 please', ['merge'], ['12']],
     ['اعمل release 1.9.0', ['release'], ['1.9.0']],
     ['انشر الإصدار 1.9.0 على npm', ['pr', 'publish', 'push', 'release'], ['1.9.0']],
     ['انشُرْ الفرع', ['pr', 'publish', 'push', 'release'], []],
   ];
-  for (const [text, kinds, names] of cases) assert.deepEqual(readPrompt({ prompt: text }), { owner: true, kinds, names }, text);
+  for (const [text, kinds, names] of cases) assert.deepEqual(readPrompt({ prompt: text }, {}), { owner: true, kinds, names }, text);
 });
 
 test('phrases that ask for other work name no publishing action', () => {
@@ -86,6 +95,60 @@ test('never the owner\'s: reminders, cron and wake-up prompts, agent and session
   // what the owner wrote around a pasted block counts, the block does not
   assert.deepEqual(readPrompt({ prompt: 'شوف ده <pasted_content id="a">git push origin main</pasted_content>' }).kinds, []);
   assert.deepEqual(readPrompt({ prompt: 'انشره <pasted_content id="a">some log</pasted_content>' }).kinds, ['pr', 'publish', 'push', 'release']);
+});
+
+test('a negation drops the names after it, and reaches further than the next word', () => {
+  for (const text of ['لا ترفع task-532', 'don\'t push task-485-draft', 'مش لازم تنشر الفرع task-1', 'مش عايزك ترفع task-1', 'no need to push task-1', 'never publish this', 'بلاش ندمج #12']) {
+    assert.deepEqual(readPrompt({ prompt: text }, {}), { owner: true, kinds: [], names: [] }, text);
+  }
+});
+
+test('questions and the past approve nothing; a polite request does', () => {
+  for (const text of ['ليه نشرت؟', 'هل نشرت الفرع؟', 'مين رفع ده؟', 'why did you push?', 'what is the PR status', 'did you merge it?', '550 اتدمجت', 'ايه الاصدار الحالي؟',
+    'ارفع الحد الأقصى', 'تم الدمج', 'task-1 اترفع خلاص', 'pushed task-1 already', 'ليه #12 فشل؟', 'is task-1 merged']) {
+    assert.deepEqual(readPrompt({ prompt: text }, {}), { owner: true, kinds: [], names: [] }, text);
+  }
+  assert.deepEqual(readPrompt({ prompt: 'ممكن تنشر task-9؟' }, {}).names, ['task-9']);
+  // one clause asks, the next one orders
+  assert.deepEqual(readPrompt({ prompt: 'ليه فشل؟ ارفع task-1 تاني' }, {}), { owner: true, kinds: ['pr', 'push'], names: ['task-1'] });
+});
+
+test('block: a number in a question does not approve merging that PR; in an order it does', () => {
+  const project = project532();
+  setMode(project, 'block');
+  prompt(project, 'ليه #12 فشل؟');
+  assert.ok(bash(project, 'gh pr merge 12 --squash').denied);
+  prompt(project, '550 اتدمجت');
+  assert.ok(bash(project, 'gh pr merge 550').denied);
+  prompt(project, 'ادمج #12');
+  quiet(bash(project, 'gh pr merge 12 --squash'), 'merge 12');
+});
+
+test('block: a name approves its branch in any letter case: «ابنِ TASK-532» names branch task-532', () => {
+  const project = project532();
+  setMode(project, 'block');
+  prompt(project, 'شوف TASK-1 كده');
+  quiet(bash(project, 'git push origin task-1'), 'TASK-1 names task-1');
+  prompt(project, 'شوف task-2 كده');
+  assert.ok(bash(project, 'git push origin task-1').denied);
+});
+
+test('a prompt that a program wrote (claude -p, the Agent SDK) is not the owner\'s', () => {
+  assert.equal(readPrompt({ prompt: 'push task-1' }, { CLAUDE_CODE_ENTRYPOINT: 'sdk-cli' }).owner, false);
+  assert.equal(readPrompt({ prompt: 'push task-1' }, { CLAUDE_CODE_ENTRYPOINT: 'sdk-ts' }).owner, false);
+  assert.equal(readPrompt({ prompt: 'push task-1' }, { CLAUDE_CODE_ENTRYPOINT: 'claude-desktop' }).owner, true);
+  assert.equal(readPrompt({ prompt: 'push task-1' }, { CLAUDE_CODE_ENTRYPOINT: 'cli' }).owner, true);
+  const project = project532();
+  setMode(project, 'block');
+  prompt(project, 'push task-1', {}, { CLAUDE_CODE_ENTRYPOINT: 'sdk-cli' });
+  assert.match(bash(project, 'git push origin task-1').said.permissionDecisionReason, /not typed by the owner/);
+});
+
+test('gh pr create without --head targets the current branch; --force-with-lease without = takes no value', () => {
+  const project = project532();
+  assert.deepEqual(actionsIn('gh pr create --draft --title x', project.root)[0].targets, ['task-1']);
+  assert.deepEqual(actionsIn('gh pr create --head=ci/b', project.root)[0].targets, ['ci/b']);
+  assert.deepEqual(actionsIn('git push --force-with-lease origin task-9', project.root)[0].targets, ['task-9']);
 });
 
 // ---- which commands publish -------------------------------------------------------------------------------------------------------------
@@ -182,7 +245,8 @@ test('the ledger keeps no prompt text, lives in the agentdesk home, and a projec
   const file = path.join(homeOf(projectEnv(project)), 'owner-prompts', `${SESSION}.json`);
   const entry = JSON.parse(fs.readFileSync(file, 'utf8'));
   assert.equal(entry.owner, true);
-  assert.deepEqual(entry.names, ['task-1']);
+  assert.deepEqual(entry.nameHashes, [hashName('task-1')]);
+  assert.ok(!JSON.stringify(entry).includes('task-1'), 'names are kept as hashes only');
   assert.ok(!JSON.stringify(entry).includes('السر'), 'no words of the prompt');
   assert.equal(fs.statSync(file).mode & 0o077, 0);
   const bare = tmpDir('push-bare-');
@@ -252,8 +316,27 @@ test('pre-push: the owner\'s own terminal (no Claude Code session) and a dry run
   delete own.CLAUDE_CODE_SESSION_ID;
   const mine = spawnSync('sh', ['-c', 'git push origin task-1'], { cwd: project.root, encoding: 'utf8', timeout: 30000, env: { ...own, GIT_SSH_COMMAND: ssh, GIT_SSH_VARIANT: 'simple' } });
   assert.equal(mine.status, 0, mine.stderr);
-  const dry = spawnSync('git', ['push', '--dry-run', 'origin', 'task-1'], { cwd: project.root, encoding: 'utf8', timeout: 30000, env: { ...own, CLAUDE_CODE_SESSION_ID: SESSION, GIT_SSH_COMMAND: ssh, GIT_SSH_VARIANT: 'simple' } });
-  assert.equal(dry.status, 0, dry.stderr);
+  git(project.root, 'commit', '-q', '--allow-empty', '-m', 'not pushed yet');
+  for (const flags of [['--dry-run'], ['-n'], ['-un']]) {
+    const dry = spawnSync('git', ['push', ...flags, 'origin', 'task-1'], { cwd: project.root, encoding: 'utf8', timeout: 30000, env: { ...own, CLAUDE_CODE_SESSION_ID: SESSION, GIT_SSH_COMMAND: ssh, GIT_SSH_VARIANT: 'simple' } });
+    assert.equal(dry.status, 0, `${flags}: ${dry.stderr}`);
+    assert.doesNotMatch(dry.stderr, /push guard/, flags.join(' '));
+  }
+});
+
+test('pre-push: when a sandbox hides the push command from ps, block only warns', () => {
+  const project = project532();
+  install(project);
+  setMode(project, 'block');
+  const tools = tmpDir('push-ps-');
+  fs.writeFileSync(path.join(tools, 'ps'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  const hook = path.join(project.root, '.git', 'hooks', 'pre-push');
+  const run = (env) => spawnSync('sh', [hook, 'origin', 'https://example.invalid/owner/repo.git'], { cwd: project.root, encoding: 'utf8', input: `refs/heads/task-1 ${'a'.repeat(40)} refs/heads/task-1 ${'0'.repeat(40)}\n`, env: projectEnv(project, { CLAUDE_CODE_SESSION_ID: SESSION, ...env }) });
+  const hidden = run({ PATH: `${tools}:${process.env.PATH}` });
+  assert.equal(hidden.status, 0, hidden.stderr);
+  assert.match(hidden.stderr, /warning \(nothing refused\)/);
+  const seen = run({});
+  assert.equal(seen.status, 1, seen.stderr);
 });
 
 test('guard install leaves a pre-push hook it did not write, with a warning', () => {

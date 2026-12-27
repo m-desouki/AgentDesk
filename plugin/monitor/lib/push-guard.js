@@ -11,7 +11,7 @@
 // acts on. The owner writes short Arabic or English and no magic word is asked for (the words: lib/push-words.js); a negated
 // word does not count. Never the owner's: system reminders, cron and wake-up prompts, agent and other sessions' messages, task
 // notifications, and a pasted block (only what is around it counts). The prompt text itself is never stored: only the kinds and the
-// branch-like words it names.
+// branch-like words it names, as hashes.
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -21,7 +21,7 @@ const { simpleCommands, wordsOf, programWords } = require('./gate-command');
 const { gitCalls, substitutions } = require('./checkout-guard');
 const { homeOf, writeOwn } = require('./session-binding');
 const approval = require('./push-approval');
-const { kindsIn, ASK_EXAMPLE } = require('./push-words');
+const { approvalIn, ASK_EXAMPLE } = require('./push-words');
 
 const MAX_NAMES = 20;
 const KEEP_MS = 30 * 24 * 3600 * 1000;
@@ -44,19 +44,18 @@ const markedNotTyped = (event) => {
 // The owner's own words: without reminders and pasted blocks.
 const ownWords = (prompt) => String(prompt || '').replace(REMINDERS, ' ').replace(PASTED, ' ');
 
-// Branch-like words: ci/batch-2026-12-27, task-485-draft, v1.9.0, #12 (a PR). As written: a match is exact.
-const namesIn = (prompt) => {
-  const text = String(prompt || '').replace(REMINDERS, ' ').replace(PASTED, ' ');
-  const found = text.match(/#?[A-Za-z0-9][\w./-]*[\w]/g) || [];
-  return [...new Set(found.filter((word) => word.length <= 100 && /[/.\-#]|\d/.test(word)).map((word) => word.replace(/^#/, '')))].slice(0, MAX_NAMES);
-};
+// A prompt that a program wrote: claude -p and the Agent SDK set CLAUDE_CODE_ENTRYPOINT to sdk-cli, sdk-ts, sdk-py (the desktop app: claude-desktop).
+const fromProgram = (env) => /^sdk/i.test(String(env.CLAUDE_CODE_ENTRYPOINT || ''));
 
-// { owner, kinds, names } of one prompt event.
-const readPrompt = (event) => {
+// { owner, kinds, names } of one prompt event: the actions and the branch, tag or PR names (lower case) its approving clauses hold
+// (lib/push-words.js).
+const readPrompt = (event, env = process.env) => {
   const prompt = String(event.prompt || '');
   const own = ownWords(prompt);
-  const owner = isOwnerPrompt(prompt) && !NOT_TYPED.test(prompt.replace(REMINDERS, '')) && !markedNotTyped(event) && own.trim() !== '';
-  return { owner, kinds: owner ? kindsIn(own) : [], names: owner ? namesIn(prompt) : [] };
+  const owner = isOwnerPrompt(prompt) && !NOT_TYPED.test(prompt.replace(REMINDERS, '')) && !markedNotTyped(event) && !fromProgram(env) && own.trim() !== '';
+  if (!owner) return { owner, kinds: [], names: [] };
+  const { kinds, names } = approvalIn(own);
+  return { owner, kinds, names: names.slice(0, MAX_NAMES) };
 };
 
 // Writes the session's last prompt (UserPromptSubmit). Throws when it cannot: the caller logs it, and the guard then finds the prompt
@@ -64,9 +63,10 @@ const readPrompt = (event) => {
 const notePrompt = (event, env = process.env, now = Date.now()) => {
   const session = String(event.session_id || '');
   if (!approval.SESSION_ID.test(session)) return null;
-  const { owner, kinds, names } = readPrompt(event);
+  const { owner, kinds, names } = readPrompt(event, env);
   const promptId = typeof event.prompt_id === 'string' && event.prompt_id ? event.prompt_id.slice(0, 128) : `p-${now.toString(36)}-${crypto.randomBytes(4).toString('hex')}`;
-  const entry = { session, promptId, at: new Date(now).toISOString(), owner, kinds, names };
+  // the names as hashes only: the ledger holds no words of the prompt
+  const entry = { session, promptId, at: new Date(now).toISOString(), owner, kinds, nameHashes: names.map(approval.hashName) };
   const file = approval.ledgerFileIn(homeOf(env), session);
   writeOwn(file, entry);
   // the records of sessions without a prompt for 30 days go
@@ -86,7 +86,8 @@ const orEmpty = (read) => { try { return read(); } catch { return ''; } };
 const plainOf = (words, withValue = []) => words.filter((word, at) => !word.startsWith('-') && !withValue.includes(words[at - 1]));
 const unquote = (word) => word.replace(/^['"]|['"]$/g, '');
 
-const PUSH_WITH_VALUE = ['-o', '--push-option', '--repo', '--receive-pack', '--exec', '--force-with-lease'];
+// --force-with-lease takes its value only after = (one word)
+const PUSH_WITH_VALUE = ['-o', '--push-option', '--repo', '--receive-pack', '--exec'];
 // [{ kind, text, targets }] for one `git push`, or [] when it publishes nothing.
 const pushOf = ({ rest, dir }) => {
   const args = rest.map(unquote);
@@ -112,9 +113,11 @@ const otherOf = (words, dir) => {
     const text = `gh ${args.join(' ')}`;
     if (group === 'pr' && verb === 'merge') return [{ kind: 'merge', text, targets: rest }];
     if (group === 'pr' && verb === 'create') {
-      const head = args[args.findIndex((word) => word === '--head' || word === '-H') + 1];
+      const headAt = args.findIndex((word) => word === '--head' || word === '-H');
+      const joined = args.find((word) => word.startsWith('--head='));
+      const head = headAt >= 0 ? args[headAt + 1] : joined ? joined.slice('--head='.length) : '';
       const current = !/[$`]/.test(dir) && fs.existsSync(dir) ? orEmpty(() => git(dir, 'symbolic-ref', '--short', '-q', 'HEAD')) : '';
-      return [{ kind: 'pr', text, targets: [head && args.includes(head) ? head : current].filter(Boolean) }];
+      return [{ kind: 'pr', text, targets: [head || current].filter(Boolean) }];
     }
     if (group === 'release' && GH_RELEASE_WRITES.has(verb)) return [{ kind: 'release', text, targets: rest.slice(0, 1) }];
     return [];
@@ -161,4 +164,4 @@ const warnText = ({ missing, entry }) => `Warning from the AgentDesk push guard 
 const denyText = ({ missing, entry }) => `Refused by the AgentDesk push guard: ${missing.map((action) => `\`${shortText(action.text)}\``).join(', ')} publishes, and ${whyNot(entry)}. ${ASK} The guard is switched on the page (gear, "Push guard").`;
 const logLine = ({ mode, missing, entry }, { session, agent = '', at = new Date() }) => `${at.toISOString()} push-guard ${mode === 'block' ? 'refused' : 'would refuse'}: ${missing.map((action) => action.text).join(' ; ').slice(0, 300)} | session ${session || '-'}${agent ? ` agent ${agent}` : ''} | prompt ${entry ? `${entry.promptId} owner=${entry.owner} kinds=${entry.kinds.join(',') || '-'}` : 'none'}\n`;
 
-module.exports = { readPrompt, kindsIn, namesIn, notePrompt, actionsIn, judge, warnText, denyText, logLine };
+module.exports = { readPrompt, notePrompt, actionsIn, judge, warnText, denyText, logLine };
