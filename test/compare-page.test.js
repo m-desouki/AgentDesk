@@ -59,6 +59,8 @@ test('a button taken off the page stops the release until accepted; changed word
   const missing = stopped.stdout.split('\n').filter((line) => line.startsWith('MISSING')).map((line) => line.slice(9).split('  (')[0]);
   assert.ok(missing.includes('#ideas-btn'), stopped.stdout);
   assert.match(stopped.stdout, /CHANGED .*"Feed" -> "Stream"/);
+  // each side has folders of its own: a part that copies a path is still one part
+  assert.doesNotMatch(stopped.stdout, /^(MISSING|new|CHANGED) .*agentdesk-compare-/m);
   assert.ok(fs.existsSync(path.join(dir, 'out', 'en-570-now.png')));
   assert.deepEqual(left(), [], 'no temp folder stays');
   fs.writeFileSync(list, missing.map((part) => `${part} | en 570 * | decision-1`).join('\n'));

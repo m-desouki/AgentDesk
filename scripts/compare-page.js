@@ -69,6 +69,12 @@ const judge = (missing, accepted) => ({
 });
 
 // ---- the browser ----
+// A part's name can hold a path (data-cmd copies one), and each side runs from folders of its own: such a folder is given a name of
+// its role, so one part is named the same on both sides. A folder is replaced as written and as resolved, the longest first.
+const unplaced = (folders) => {
+  const spellings = folders.flatMap(([folder, as]) => [...new Set([folder, fs.realpathSync(folder)])].map((spelling) => [spelling, as])).sort((a, b) => b[0].length - a[0].length);
+  return (text) => spellings.reduce((out, [spelling, as]) => out.split(spelling).join(as), text);
+};
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const until = async (get, what, timeoutMs = 30000) => {
   for (const end = Date.now() + timeoutMs; ;) {
@@ -191,6 +197,7 @@ const lookAt = async (code, { languages, widths }, work, ends) => {
   const chrome = await openChrome(path.join(work, 'profile'), ends);
   for (const language of languages) {
     const url = await startSide(code, language, path.join(work, language), ends);
+    const name = unplaced([[path.join(work, language), '<demo>'], [code, '<agentdesk>']]);
     for (const width of widths) {
       await chrome.size(width, width >= 1000 ? 1400 : 900);
       for (const view of VIEWS) {
@@ -202,7 +209,8 @@ const lookAt = async (code, { languages, widths }, work, ends) => {
         for (const selector of view.click) there = there && await chrome.run(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el || !el.checkVisibility()) return false; el.click(); return true; })()`);
         if (!there) continue; // no such button here: what it opens is then missing, and so is the button
         if (view.click.length) await sleep(400);
-        for (const [part, text] of await chrome.run(COLLECT)) {
+        for (const [spelled, text] of await chrome.run(COLLECT)) {
+          const part = name(spelled);
           if (!found.has(part)) found.set(part, new Map());
           found.get(part).set(place, text);
         }
