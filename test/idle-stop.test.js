@@ -69,7 +69,7 @@ test('recorded waits that wait on each other: each cycle once, a chain into it a
 
 const FACTS = () => ({
   status: 'ok', ready: [{ item: 'TASK-5', action: 'task-gate' }, { item: 'TASK-6', action: 'start-build' }, { item: 'DEPLOY', action: 'deploy' }],
-  load: { level: 'safe', high: false }, gatesRunning: [], working: [], agents: { running: 0, limit: 2, paused: false }, creditStarts: [], waits: {},
+  load: { level: 'safe', high: false }, gatesRunning: [], mergeRunning: false, working: [], agents: { running: 0, limit: 2, paused: false }, creditStarts: [], waits: {},
 });
 const check = (change = {}, extra = {}) => idleStopOf({ facts: { ...FACTS(), ...change }, background: [], ...extra });
 
@@ -141,6 +141,20 @@ test('a reviewed branch under the 6-hour fold still counts; a task to start ther
   assert.equal(check({ ready: [], idle: [{ item: 'TASK-9', action: 'start-build' }] }), null);
 });
 
+test('a merge under way in a temporary worktree: queued shells may be past their loop, so nothing is called dead', () => {
+  const ring = [shell('b1', LOOP('agentdesk.js merge', 'node agentdesk.js merge TASK-527:t')), shell('b2', LOOP('agentdesk.js merge', 'node agentdesk.js merge TASK-540:t'))];
+  const facts = { ready: [{ item: 'TASK-527', action: 'task-gate' }, { item: 'TASK-540', action: 'task-gate' }] };
+  assert.equal(check({ ...facts, mergeRunning: true }, { background: ring, platform: 'linux' }), null, 'one of them merges (a remote gate takes no local lock)');
+  assert.equal(check({ ...facts, mergeRunning: undefined }, { background: ring, platform: 'linux' }), null, 'an older server does not say');
+  assert.deepEqual(check(facts, { background: ring, platform: 'linux' }).deadWaits.map((wait) => wait.id), ['b1', 'b2']);
+});
+
+test('a pgrep loop under `timeout N sh -c` is bounded', () => {
+  assert.deepEqual(deadWaitsOf([shell('b1', 'timeout 600 sh -c \'while pgrep -f "vitest" >/dev/null; do sleep 5; done\'')], 'linux'), []);
+  assert.deepEqual(deadWaitsOf([shell('b1', 'timeout -k 5 30m bash -c "while pgrep -f vitest; do sleep 5; done"')], 'linux'), []);
+  assert.deepEqual(deadWaitsOf([shell('b1', 'timeout 600 sh -c "sleep 1"; while pgrep -f vitest; do sleep 5; done')], 'linux').map((wait) => wait.id), ['b1'], 'a loop outside the timeout is not');
+});
+
 test('with "autoGate" on the server starts the gate itself: only a task to start counts', () => {
   assert.deepEqual(check({}, { autoGate: true }).gateReady, []);
   assert.deepEqual(check({}, { autoGate: true }).startReady.map((l) => l.item), ['TASK-6']);
@@ -168,6 +182,22 @@ test('stopFacts: the list «Ready now» as fields, with what runs and the owner\
   assert.deepEqual([facts.ready, facts.idle], [[{ item: 'TASK-1', action: 'start-build' }], []], 'the owner\'s tasks are not in the list');
   assert.deepEqual([facts.status, facts.gatesRunning, facts.working, facts.agents, facts.creditStarts, facts.waits], ['ok', ['TASK-9'], [{ name: 'job-x', kind: 'job' }], { running: 0, limit: 3, paused: false }, ['TASK-1'], { 'TASK-1': { on: 'checks' } }]);
   assert.deepEqual(facts.load, { level: 'safe', high: false });
+  assert.equal(facts.mergeRunning, false, 'git lists no merge worktree');
+});
+
+test('stopFacts: a merge worktree, or a list git could not give, is a merge running', async () => {
+  const state = { tasks: [], workers: [], pipeline: { rows: [] }, machine: { one: 1, cores: 10, gateIds: [] } };
+  const facts = (git) => createScheduler({
+    stateDir: tmpDir(), config: loadConfig({ cwd: makeProject({}).root, env: {} }).scheduler, mainBranch: 'main', project: '/r', getState: async () => state, git,
+    listWorktrees: async () => [], mainMerges: async () => [], workSettings: () => ({ parallel: true, agents: 3, paused: false }), beside: () => ({ isOn: false, running: [], left: [] }), writeEnabled: false,
+  }).stopFacts();
+  const porcelain = 'worktree /r\nHEAD 1\nbranch refs/heads/main\n\nworktree /t/tree\nHEAD 2\ndetached\nlocked a batch of merges is built here\n';
+  let asked = null;
+  assert.equal((await facts(async (dir, args) => { asked = [dir, args]; return porcelain; })).mergeRunning, true);
+  assert.deepEqual(asked, ['/r', ['worktree', 'list', '--porcelain']]);
+  assert.equal((await facts(async () => null)).mergeRunning, true, 'not known: running');
+  assert.equal((await facts(async () => { throw new Error('x'); })).mergeRunning, true);
+  assert.equal((await facts(async () => 'worktree /r\nHEAD 1\nbranch refs/heads/main\n')).mergeRunning, false);
 });
 
 test('stopFacts: a reviewed branch is for the gate only by the batch gate\'s rules (hold, stopped, queued, a review with no verdict)', async () => {

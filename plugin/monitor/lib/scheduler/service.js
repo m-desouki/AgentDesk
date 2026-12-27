@@ -16,7 +16,7 @@ const { computeEta } = require('../eta');
 const { movesTask } = require('../task-stage');
 const { readStateJsonOr } = require('../state-file');
 const { countAgents, workFacts } = require('../work-settings');
-const { gateHoldOf, reviewedOf } = require('../auto-gate');
+const { gateHoldOf, reviewedOf, mergeUnderWay } = require('../auto-gate');
 const { tasksOf } = require('../agent-tasks');
 
 const TASK_BRANCH = /^(?:task\/)?(TASK-\d+(?:\.\d+)*)$/i;
@@ -172,8 +172,14 @@ const createScheduler = (deps) => {
       return !why;
     };
     const lines = (from) => (from || []).filter(fit).map(({ item, action }) => ({ item, action }));
+    // A `merge` building or testing in a temporary worktree (lib/merge-guarded.js, merge-batch.js) is a gate too, also one whose tests run
+    // remotely and take no local gate lock. A list that could not be read counts as one running.
+    let porcelain = null;
+    try { porcelain = await deps.git(deps.project, ['worktree', 'list', '--porcelain']); } catch { porcelain = null; }
+    const mergeRunning = porcelain === null || mergeUnderWay(porcelain);
     return {
       status: list.status,
+      mergeRunning,
       ready: lines(list.ready),
       idle: lines(list.idle), // ready, and nobody moved it for 6 hours
       gateHeld,

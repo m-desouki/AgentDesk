@@ -27,7 +27,8 @@ const MAX_NAMED = 8;
 // `while pgrep -f P` (or `until ! pgrep -f P`) goes on while any process's command line matches P. Two such shells whose patterns match
 // each other's command lines wait for ever (last night). Its own shell matches too, except where pgrep leaves out its own ancestors: BSD
 // pgrep (macOS) does, unless -a is given; procps pgrep (Linux) leaves out only itself. A loop with another way out (`&& [ $n -lt 20 ]`
-// in its condition, or a break or exit in its body) is bounded and ends.
+// in its condition, a break or exit in its body, or run under `timeout N sh -c`) is bounded and ends. Nothing is called dead while a merge
+// builds or tests in a temporary worktree (facts.mergeRunning): one of the queued shells may be past its loop and merging.
 const PGREP_WAIT = /\b(?:while|until\s+!)\s+(?:command\s+)?pgrep\b([^;&|\n]*)/g;
 const PGREP_LOOP = /\b(?:while|until\s+!)\s+((?:command\s+)?pgrep\b[^\n]*?)(?:;|\n)\s*do\b([\s\S]*?)\bdone\b/g;
 const TOKEN = /"((?:\\.|[^"\\])*)"|'([^']*)'|(\S+)/g;
@@ -54,7 +55,9 @@ const pgrepOf = (args) => {
 };
 const patternsIn = (command) => [...String(command || '').matchAll(PGREP_WAIT)].map((found) => pgrepOf(found[1]).pattern).filter(Boolean);
 // The unbounded pgrep -f wait loops of a command: [{ pattern, ancestors }].
-const loopsIn = (command) => [...String(command || '').matchAll(PGREP_LOOP)].flatMap(([, condition, body]) => {
+// `timeout 600 sh -c "while pgrep …"` ends when its time is up: bounded too.
+const TIMED = /\btimeout\s+(?:-\S+\s+(?:\d+[smhd]?\s+)?)*\d+[smhd]?\s+(?:\S*\/)?(?:ba|z)?sh\s+-c\s+(["'])([\s\S]*?)\1/g;
+const loopsIn = (command) => [...String(command || '').replace(TIMED, ' ').matchAll(PGREP_LOOP)].flatMap(([, condition, body]) => {
   const args = condition.replace(/^(?:command\s+)?pgrep\b/, '');
   const ownArgs = args.split(/[;&|]/)[0];
   if (args.slice(ownArgs.length).match(/&&|\|\|/) || /\b(?:break|exit|return)\b/.test(body)) return [];
@@ -124,7 +127,7 @@ const idleStopOf = ({ facts, background, agentIdOf = () => '', jobs = [], planLi
   if (!facts || typeof facts !== 'object' || !Array.isArray(facts.ready) || facts.status === 'off' || !Array.isArray(background)) return null;
   const { agents, load } = facts;
   if (planLimited || ownerPending || !agents || agents.problem || agents.paused || !load || load.high) return null;
-  if (!(Number(agents.running) < Number(agents.limit)) || (facts.gatesRunning || []).length) return null;
+  if (!(Number(agents.running) < Number(agents.limit)) || (facts.gatesRunning || []).length || facts.mergeRunning !== false) return null;
   const deadWaits = deadWaitsOf(background, platform);
   const dead = new Set(deadWaits.map((wait) => wait.id));
   if (background.some((task) => !dead.has(String(task.id)))) return null;
