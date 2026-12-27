@@ -284,25 +284,33 @@ const noteCardMaker = (config, event) => {
     nudges.cards = nudges.cards || {};
     for (const [key, record] of Object.entries(nudges.cards)) if (nowMs - Date.parse(record.at || 0) > KEEP_NUDGES_MS) delete nudges.cards[key];
     const record = { by: [...new Set([...((nudges.cards[id] || {}).by || []), by])], at: new Date(nowMs).toISOString() };
-    nudges.cards[id] = matters ? { ...record, matters, mattersBy: event.session_id || 'session' } : record;
+    nudges.cards[id] = matters ? { ...record, matters, mattersBy: event.session_id || 'session', mattersAt: record.at } : record;
   }, {}, { onCorrupt: 'reset' });
 };
 // The cards made by another session or by an agent only: none of them is this turn's own.
 const othersCards = (config, sessionId) => new Set(Object.entries(readStateJsonOr(nudgesFile(config), {}).cards || {})
   .filter(([, record]) => !record.by.includes(sessionId)).map(([id]) => id));
 // TASK-523: the most things a card of this turn, made by this session's main thread, said the message leaves with the owner (0: none
-// said), against the cards that stand for them: this turn's own new cards, and any other card the message names by id or title. Only a
-// count stated on the card call blocks; no word of the message is weighed, so a line it misjudges can only stay silent.
-const statedMatters = (config, sessionId, newIds) => {
+// said), against the cards that stand for them: this turn's own new cards, and any other card the message names by id or title (one
+// an agent or another session opened in this turn included). Only a number given on a card call of this turn counts: a card opened
+// again some other way keeps no number from an earlier turn. No word of the message is weighed, so a line misjudged can only stay silent.
+const statedMatters = (config, sessionId, newIds, sinceMs) => {
   const records = readStateJsonOr(nudgesFile(config), {}).cards || {};
-  return Math.max(0, ...newIds.map((id) => records[id]).filter((record) => record && record.mattersBy === sessionId && Number.isInteger(record.matters)).map((record) => record.matters));
+  return Math.max(0, ...newIds.map((id) => records[id])
+    .filter((record) => record && record.mattersBy === sessionId && Number.isInteger(record.matters) && Date.parse(record.mattersAt || '') >= sinceMs)
+    .map((record) => record.matters));
 };
-const namesCard = (message, id) => new RegExp(`(?:^|[^\\p{L}\\p{N}_-])${id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}_-])`, 'iu').test(message);
-const missingCards = (config, sessionId, { cards, newIds, notOwn, message }) => {
-  const said = statedMatters(config, sessionId, newIds);
+const tokenIn = (message, token) => new RegExp(`(?:^|[^\\p{L}\\p{N}_-])${token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}_-])`, 'iu').test(message);
+// A card named by its id, by the number of a decision-N alone ("القرار 230"), or by its whole title.
+const namesCard = (message, card) => tokenIn(message, card.id)
+  || (/^decision-\d+$/i.test(card.id) && tokenIn(message, card.id.replace(/^decision-/i, '')))
+  || (card.title.length >= 3 && message.includes(card.title));
+const missingCards = (config, sessionId, { cards, newIds, notOwn, message, sinceMs }) => {
+  const said = statedMatters(config, sessionId, newIds, sinceMs);
   if (said < 2) return '';
-  const made = cards.filter((card) => newIds.includes(card.id) && !notOwn.has(card.id)).length;
-  const named = cards.filter((card) => !newIds.includes(card.id) && card.id && (namesCard(message, card.id) || (card.title.length >= 3 && message.includes(card.title)))).length;
+  const isMade = (card) => newIds.includes(card.id) && !notOwn.has(card.id);
+  const made = cards.filter(isMade).length;
+  const named = cards.filter((card) => !isMade(card) && card.id && namesCard(message, card)).length;
   return made + named < said ? `${said}:${made + named}:${newIds.join(',')}` : '';
 };
 
@@ -441,7 +449,7 @@ const onStop = async (config, event) => {
   const step = stepLine && !covers(stepLine) ? stepLine : '';
   const wanted = { requests: pending.map((row) => row.id), watcher: watcherWanted, questions: unanswered, step, asks: [], later: '', missing: '' };
   // Its own failure must not take the reminders below with it.
-  try { wanted.missing = missingCards(config, sessionId, { cards: turnCards, newIds, notOwn, message: lastText }); } catch (error) { logFailure(config, 'Stop', error); }
+  try { wanted.missing = missingCards(config, sessionId, { cards: turnCards, newIds, notOwn, message: lastText, sinceMs: about.sinceMs }); } catch (error) { logFailure(config, 'Stop', error); }
   if (config.ownerSteps.enabled) wanted.later = unrecordedWorkOf(lastText);
   if (config.ownerSteps.enabled) wanted.asks = asks.filter((ask) => ![...unanswered, step].some((line) => line.includes(ask.text)) && !askCovered(dirs, ask, { ...about, notOwn }));
   let stale = '';

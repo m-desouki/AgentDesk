@@ -1500,3 +1500,33 @@ test('(TASK-523) "matters" 2 with one card blocks once; two cards, an open card 
   assert.equal(mattersStop(miss).output, null, 'no number: as before TASK-523');
   assert.equal(mattersStop(miss, { matters: '2' }).output, null, 'not a whole number: as if left out');
 });
+test('(TASK-523) a card an agent or another session opened this turn, named in the message, stands for a matter; an old decision named by its number alone too', () => {
+  const miss = 'أوقف المهام الجديدة؟ وكمان محتاج قرارك في المكتبة';
+  for (const by of [{ agent_id: 'a1' }, { session_id: 's2' }]) {
+    const project = stepProject();
+    writeActions(project, {
+      one: { id: 'one', title: 'نشر الإصدار الجديد', status: 'open', createdAt: minutesAgo(0) },
+      'lib-pick': { id: 'lib-pick', title: 'Card lib', status: 'open', createdAt: minutesAgo(0) },
+    });
+    fire(project, { hook_event_name: 'PostToolUse', tool_name: SECOND_MATTER, tool_input: { id: 'one', matters: 2 }, tool_response: {} });
+    fire(project, { hook_event_name: 'PostToolUse', tool_name: SECOND_MATTER, tool_input: { id: 'lib-pick' }, tool_response: {}, ...by });
+    assert.equal(stopWith(project, `${miss}، وهي في lib-pick.`), null, JSON.stringify(by));
+  }
+  const project = stepProject();
+  const dir = path.join(project.root, 'backlog', 'decisions');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'decision-230 - Lib.md'), "---\nid: decision-230\ntitle: Pick the library\ndate: '2026-12-01 10:00'\nstatus: proposed\n---\n");
+  writeActions(project, { one: { id: 'one', title: 'نشر الإصدار الجديد', status: 'open', createdAt: minutesAgo(0) } });
+  fire(project, { hook_event_name: 'PostToolUse', tool_name: SECOND_MATTER, tool_input: { id: 'one', matters: 2 }, tool_response: {} });
+  assert.equal(stopWith(project, `${miss}، وهي في القرار 230.`), null);
+});
+test('(TASK-523) a number given on an earlier turn does not count for a card opened again this turn without a card call', () => {
+  const project = stepProject();
+  writeActions(project, { one: { id: 'one', title: 'نشر الإصدار الجديد', status: 'open', createdAt: minutesAgo(0) } });
+  fire(project, { hook_event_name: 'PostToolUse', tool_name: SECOND_MATTER, tool_input: { id: 'one', matters: 3 }, tool_response: {} });
+  const file = path.join(project.stateDir, 'hook-nudges.json');
+  const nudges = JSON.parse(fs.readFileSync(file, 'utf8'));
+  nudges.cards.one = { ...nudges.cards.one, at: minutesAgo(30), mattersAt: minutesAgo(30) }; // as card.js action-open leaves it: no PostToolUse this turn
+  fs.writeFileSync(file, JSON.stringify(nudges));
+  assert.equal(stopWith(project, 'أوقف المهام الجديدة؟ وكمان محتاج قرارك في المكتبة.'), null);
+});
