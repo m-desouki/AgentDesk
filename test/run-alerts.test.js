@@ -12,9 +12,9 @@ const { SKIP, WAIT_MS, openPage } = require('./support/browser-page');
 const { fromHost } = require('../plugin/monitor/lib/credit-from-host');
 const claims = require('../plugin/monitor/lib/credit-claims');
 const spend = require('../plugin/monitor/lib/credit-spend');
-const { createKeyOwner } = require('../plugin/monitor/lib/key-owners');
 const { creditRows } = require('../plugin/monitor/lib/credit-rows');
 const i18n = require('../plugin/monitor/i18n');
+const { createKeyOwner } = require('../plugin/monitor/lib/key-owners');
 
 const html = fs.readFileSync(path.join(__dirname, '..', 'plugin', 'monitor', 'index.html'), 'utf8');
 const between = (from, to) => html.slice(html.indexOf(from), html.indexOf(to));
@@ -232,11 +232,14 @@ test('in the browser: the lost yes is said in both languages, another tab follow
   for (const language of ['ar', 'en']) {
     const { project, env, run, load, eventually } = await openPage(t, { language });
     const at = '2026-12-26T10:00:00.000Z';
-    // with no key for the project the server turns the work off within a second (watchKey), before a slow page has read the lost yes
-    createKeyOwner({ root: project.root, env }).takeTyped(KEY);
+    // with no key held the server takes the yes back at its next look at the key: a typed one stays held
+    createKeyOwner({ root: project.root, name: '', env }).takeTyped(KEY);
     spend.changeCredit(project.root, { enabled: true, yesAt: at }, env);
     await load();
-    await eventually(`${lines}.some((line) => line.includes(${JSON.stringify(i18n.translate(language, 'alert.creditLost'))}))`, 'the alert');
+    await eventually(`${lines}.some((line) => line.includes(${JSON.stringify(i18n.translate(language, 'alert.creditLost'))}))`, 'the alert').catch(async (error) => {
+      // what the page knew, to tell a read that never answered from an alert that was not drawn
+      throw new Error(`${error.message} (${language}); credit: ${await run('JSON.stringify(credit)')}; alerts: ${await run(`JSON.stringify(${lines})`)}`);
+    });
     assert.equal(await run("document.querySelectorAll('#alerts .al.warn button.al-x').length"), 1);
     // the × of another tab: it writes the store, and this tab hears of it
     await run(`(() => { store.set(HIDDEN_ALERTS_KEY, JSON.stringify(['creditLost:${at}'])); dispatchEvent(new StorageEvent('storage', { key: HIDDEN_ALERTS_KEY })); })()`);

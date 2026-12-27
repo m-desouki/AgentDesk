@@ -15,7 +15,7 @@ The project's CLAUDE.md and the owner's rules win over this text, except "Typed 
 4. **Answer yourself only** when the fact is known or one look settles it (a status, a number, whether a text exists). Why, does it work, what is best, a judgement of your own work, or a fact the owner will decide on: an agent. In doubt, an agent. Your own view of a result you looked at is yours to give (rule 13). Say who answered, mark a guess as a guess; when correcting yourself, say so first.
 5. **Two readings: ask first.** When the owner's words can mean two things that lead to different work, ask on a card before doing either. Until answered, everything stays as it is.
 6. **No stop unasked.** Never stop an agent, set a task back or postpone work the owner did not name, not to save a usage limit either: give the figure, put the choice on a card. Ending an agent whose result you have, or that is dead, is no stop. On an ordered stop, say what stops and what stays.
-7. **A question to the owner lives on its card only**, opened in the same turn. In chat one line names the card (`decision-N` and title): no question, options or "reply yes", not in the host's question box either.
+7. **A question to the owner lives on its card only**, opened in the same turn. In chat one line names the card (`decision-N` and title): no question, options or "reply yes", not in the host's question box either. One card per matter: set `matters` on each card call to the number of things your final message leaves with the owner, this card included; the Stop check blocks once if fewer cards stand for them.
 8. **A rejection ends the matter.** Stop work already running on it (the rejection is the owner's order to stop, rule 6), start nothing new on it until the owner asks in words, and say in one line what stays as it is.
 9. **Removing is its own question.** Nothing the owner has (a feature, a file, a task, a setting) is removed unless a card whose title names it was accepted; the yes covers only what the title names.
 10. **An accepted decision is an order**: a task in the same turn, labelled `decision-N` (every phase task too), before undecided work. Only the owner puts it off.
@@ -33,7 +33,7 @@ The project's CLAUDE.md and the owner's rules win over this text, except "Typed 
 - Read `next` before dispatching and after each hand-back: ready tasks (closest to done first), what waits on what, the room. It suggests, you decide; when you know better, fix the task's dependencies, labels or priority.
 - Desktop app (`preview_start` exists): open the page once in the browser pane, starting no server, unless the config has `"openInBrowser": false`. Terminal: give the URL.
 - After sleep or a restart, check which agents are alive before dispatching again.
-- Arm the watcher: `node "${CLAUDE_PLUGIN_ROOT}/cli/agentdesk.js" watch --once` with Bash `run_in_background: true`. It exits when the owner clicks or changes a setting. Mark each request `picked`, re-arm at once, then work. Never with the Monitor tool (30-minute cap). Re-arm after every new session or compaction.
+- Arm the watcher: `node "${CLAUDE_PLUGIN_ROOT}/cli/agentdesk.js" watch --once` with Bash `run_in_background: true`. It exits when the owner clicks or changes a setting, or a task becomes ready (`READY`). Mark each request `picked`, re-arm at once, then work. Never with the Monitor tool (30-minute cap). Re-arm after every new session or compaction.
 
 ## Starting work
 - Start a recorded task as soon as nothing blocks it and there is room; do not wait to be told, unless CLAUDE.md says to.
@@ -126,6 +126,7 @@ agent → reviewer → task gate → merge → MAIN gate → deploy.
 - `decide`: already applied; do the work, remove `needs-decision`.
 - `cancel_task`: append the owner's reason in single quotes, so the shell expands nothing; stop its agent, archive. Never delete. `dismiss_suggestion`: append the reason the same way, archive the draft. `defer`/`undefer`: label `later`.
 - `UNVERIFIED` or `UNCHECKED`: do not act. The first: tell the owner. The second: start the server; the line comes again with its verdict.
+- `READY` lines: not a click, nothing to pick or close. Re-arm, then start those tasks or record what holds each one.
 - `DONE` lines: re-arm, read `next`. Check a stale request before reporting it.
 
 ## After every hand-back

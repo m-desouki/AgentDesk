@@ -17,6 +17,9 @@ const ms = (value) => { const text = String(value || '').trim(); const bare = BA
 const idOf = (task) => String((task && task.id) || '').toUpperCase();
 // A task's dependencies as a list: a one-value front-matter line is a string.
 const depsOf = (t) => (Array.isArray(t && t.dependencies) ? t.dependencies : String((t && t.dependencies) || '').split(',')).map((d) => String(d).trim().toUpperCase()).filter(Boolean);
+// The open tasks its backlog dependencies still wait for. The coordinator's "waits on nothing" (lib/waiting-on.js) sets them aside.
+// byId: Map id → task; said: what the coordinator said on the task.
+const openDepsOf = (task, byId, said) => (said === 'none' ? [] : depsOf(task).filter((d) => d !== idOf(task) && byId.has(d) && byId.get(d).status !== 'Done'));
 const median = (xs) => { const s = xs.slice().sort((a, b) => a - b); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 
 // ---- durations (minutes) from the records: medians once there are 3 samples ----
@@ -128,8 +131,7 @@ const buildSnapshot = (state, extra = {}) => {
     const action = isCreditResult ? 'start-review' : actionOf(where, gates);
     if (!action) continue;
     const deps = depsOf(task).filter((d) => byId.has(d));
-    // The coordinator's "waits on nothing" (lib/waiting-on.js) sets the backlog dependencies aside.
-    const openDeps = saidByTask.get(id) === 'none' ? [] : deps.filter((d) => d !== id && byId.get(d).status !== 'Done');
+    const openDeps = openDepsOf(task, byId, saidByTask.get(id));
     // Ready since: its last step ended, it was merged, or (not started yet) it was last written or its last dependency was finished.
     const written = ms(task.updated_date) || ms(task.created_date);
     const freed = Math.max(written, ...deps.filter((d) => byId.get(d).status === 'Done').map((d) => ms(byId.get(d).updated_date)));
@@ -182,4 +184,4 @@ const buildSnapshot = (state, extra = {}) => {
   return { now, load: { one: Number(machine.one) || 0, cores: Number(machine.cores) || 0, ...(machine.level ? { level: machine.level } : {}) }, gatesRunning, running, items };
 };
 
-module.exports = { buildSnapshot, durationsOf, stagesOf, DEFAULT_MINUTES };
+module.exports = { buildSnapshot, durationsOf, stagesOf, openDepsOf, depsOf, DEFAULT_MINUTES };

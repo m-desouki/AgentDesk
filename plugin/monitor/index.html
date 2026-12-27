@@ -1370,6 +1370,11 @@
     .hc .k { align-self: center; } .hc .kt { white-space: normal; }
     .hc .v { grid-column: 1 / -1; flex-wrap: wrap; gap: 2px 5px; height: auto; min-height: 24px; }
     .hc .v .pair { gap: 2px 6px; } .hc .v .ag-n, .hc .v .fig { gap: 2px; }
+    /* A name whose longest word has no room beside the square goes under it and has the card's width: it is not cut, in any font. Not the
+       usage card: its column is as wide as its content, which a wrapping row would add up in one line. */
+    .hc:not(:last-child) { display: flex; flex-wrap: wrap; align-content: flex-start; }
+    .hc:not(:last-child) .k { flex: 1 1 0; min-width: min-content; }
+    .hc:not(:last-child) .v { flex: 0 0 100%; }
   }
   /* Up to 760 px the gate card is too narrow for the percentage beside the task: the id keeps its line whole, and the percentage is a thin bar
      under it. While the gate runs, the state word goes too (the square and the bar say it); passed, failed and stopped keep their word, for
@@ -4523,7 +4528,9 @@ const remReason = (row) => {
   if (row.group === 'owner') return [cards || remCards(row.cards), waits].filter(Boolean).join(' · ');
   // begun with no other reason: nobody is on it; deferred by the owner's click: said as theirs
   const key = row.begun && ['notStarted', 'ran'].includes(row.reason) ? 'unattended' : row.byClick ? 'putOff' : row.reason;
-  const own = waits || (row.reason === 'cycle' ? (row.cycleWith ? tx('remaining.cycle', { id: row.cycleWith }) : '') : tx('remaining.reason')[key] || '');
+  // ready since its last dependency or wait ended, and nobody started it
+  const ready = row.readySince && !waits && txn('remaining.ready', Math.max(1, Math.floor((Date.now() - Date.parse(row.readySince)) / 60000)));
+  const own = ready || waits || (row.reason === 'cycle' ? (row.cycleWith ? tx('remaining.cycle', { id: row.cycleWith }) : '') : tx('remaining.reason')[key] || '');
   return [own, row.checkFailed ? tx('remaining.reason').checkFailed : ''].filter(Boolean).join(' · ');
 };
 const remRow = (row) => {
