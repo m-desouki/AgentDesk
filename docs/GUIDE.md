@@ -511,6 +511,8 @@ Each row is one line. What it does in full is in its tooltip, and a screen reade
 
 Five cells in one row at the top of the Work tab. Each has an icon, a label and one value. A cell is a button: it jumps to the part of the page that explains it.
 
+<img src="images/top-strip-en.webp" width="860" alt="The header in one row and the five cells: Agents, Gate, Deploy, Load and Usage">
+
 | Cell | Value |
 | --- | --- |
 | **Agents** | How many agents are working (a dash when none works), with a thin bar that shows that number out of the most that may work at once (1 when parallel work is off). The tooltip says that limit in words and names each agent with its task and model. Background jobs (a gate, a deploy, a long command or a wait) and unclaimed edits in a worktree are not counted. An agent counts even when another one is on the same task, so the number can be higher than the running rows of Live operations. While work on your Console credit is on (your yes holds), the cell shows two halves: the robot with the number of working agents, and an amber key with the number of tasks running on the credit, a half at 0 dimmed. With a key saved and the work off, the key's half stays, dimmed, and says "off" |
@@ -561,7 +563,7 @@ After the computer slept, every wait above counts from the wake, not from before
 
 Every line ends with when the problem began, as a clock time and how long ago; a line with no time on record shows when the page first saw it.
 
-<img src="images/health-en.webp" width="860" alt="The alert lines with the server's health list: a stopped watcher, a result not delivered, a late janitor, each with since when">
+<img src="images/health-list-en.webp" width="860" alt="The alert lines with the server's health list: a stopped watcher, a result not delivered, a late janitor, each with since when">
 
 When only the schedule cannot be refreshed, a bar at the top says since when, and the figures that come from it (the gate figures) turn grey: they are old. After a minute without any answer the icons in the header go grey. The page goes on by itself once the server answers again; no reload is needed.
 
@@ -645,7 +647,7 @@ One table with one row per running task and per side agent (an agent with no tas
 - The **usual time** of an agent's run is, in this order: the time the coordinator set for it (`[~60m]` in the Agent description, `agentdesk agent <id>|--task TASK-n --expect 60`, or `expectedMinutes` on `monitor_progress` / `monitor_agent`; whole minutes, 1 to 360; a new run starts without it); else the median of at least 3 finished runs with the same role, model and kind of work (task runs and side runs are counted apart); else none, and the clock runs without colour or alert. The clock's tooltip says which one it is. Gates and deploys keep their lane and deploy medians.
 - **A task that runs on your Console credit** has the "API" badge and reports no percentage. A time in the task's description (`[~60m]`) is its usual time.
 - **A row that does not run** keeps its percentage and bar, and its icon says what kind of wait it is. Under the bar, or in the tooltip, it says what it waits for: the recorded wait ("Waits for the checks", "Waits for the release", "Waits until 18:00", "Waits for the review", "Waiting on TASK-9", or the reason given), "Handed back 4m ago" when a run ended and nothing else is on record, "No agent on it right now", or the next step, such as "Gate passed, waiting for merge". A step that failed is named ("Review failed"). A finished task reads "Done", or "Deployed and verified" when its deploy is on record.
-<img src="images/recorded-wait-en.webp" width="860" alt="Rows that wait: Waits for the checks, Waits until 18:00, and Waiting on TASK-9 with an hourglass">
+<img src="images/live-operations-en.webp" width="860" alt="Live operations: running rows with their stage bars, and rows that wait with what they wait for">
 
 - A task whose own work is done and that **waits on another task** shows an hourglass and says «Waiting on TASK-9», not the pause icon (which stays for a task that was really stopped). The task it waits on is what the coordinator said (`agent.js --task TASK-12 --waiting-on TASK-9`, or `waitingOn` on `monitor_agent` / `monitor_progress`; `none` says it waits on nothing, a new run starts without it), else, before the task's gate, the first of the backlog task's `dependencies` that is not Done (never one that depends back on this task). Once that task is Done the row goes back to its own step. Until then «Ready now» lists it under «Waiting on other work»: «Waits for TASK-9».
 - **A task that ended on your Console credit** stays here with the "API" badge and its cost, our estimate, its reviews and fixes included. One that ended well has the green check and says "Finished · Waits for review" until Claude has taken its result; an amber sign takes the place of the check when the reviewing model found something to change, and a small sign beside the words says that it was not sure. For 30 minutes after that it says "Finished and merged", with the green check, when git proves that, and "Finished, folder removed" when only the folder is gone, which does not prove a review. Once the task is Done and its result was taken over, it has the green check and says only "Finished", like other finished work: that claims no review, and the tooltip keeps what the review said and what became of the folder. One that did not start, failed or was stopped says why, and one that no second model looked at says "Finished, not reviewed"; none of these has the green check. What the reviewing model said, what became of the work, the model and how long it took are in the tooltip. A click opens the task. Such rows are not counted in the number beside the heading.
@@ -722,7 +724,11 @@ Any card, a decision or a step, can carry up to six pictures, files under `backl
 
 <img src="images/card-phrase-en.webp" width="480" alt="A step card that shows the exact words to type in the chat, with a Copy button">
 
-<img src="images/card-pictures-en.webp" width="480" alt="A decision with tick boxes, Send selected and All, a This removes line, and Copy open command buttons for its pictures">
+<img src="images/card-pictures-en.webp" width="480" alt="A card with Copy open command buttons for its pictures">
+
+<img src="images/card-ticks-en.webp" width="480" alt="A decision whose options are tick boxes, with Send selected and All">
+
+<img src="images/card-removes-en.webp" width="480" alt="A decision whose summary starts with This removes">
 
 After a click the row shows the request's state: waiting for the coordinator → in progress → done or rejected, with the coordinator's message. Defer and Restore are applied by the server at once and need no answer, and so are **Later** on an idea and **Back to suggestions**: the server adds or removes the label `later` on the draft. When Backlog.md is missing or that write fails, the click on an idea waits for the coordinator instead. A request the coordinator picked but never closed for 6 hours (`requests.staleAfterHours`) is tagged "Old, check it". A click no session picked up for that long is tagged "No session picked it up", with a tooltip that says what helps: open the project's Claude session and type `/agentdesk:start`. In both cases the card counts as waiting again, and its buttons (a task's Start too) work again.
 
@@ -758,6 +764,8 @@ When the page does not open, run `node "<plugin folder>/cli/agentdesk.js" diagno
 Every Backlog.md draft of the project is an idea here, with or without a label; one labelled `later` is listed among those for later. An idea is something that would help the project and that nobody asked for. The coordinator writes one when work or a review shows it, and takes a short look after a release or a finished batch, with at most three new ones open at a time. **Do it** turns the draft into a task and starts it, **Later** parks it and **Back to suggestions** returns it, **Dismiss** archives it after asking for a reason. Answering is optional.
 
 ### The details drawer
+
+<img src="images/task-details-en.webp" width="560" alt="The details of a task: gate result, merge and deploy state">
 
 Clicking any row opens a side panel: for a task its description, acceptance criteria, plan, notes, gate result and merge/deploy state; for a decision your last note with the coordinator's answer, the summary, the options with their effects and the recommendation; for a step the detail and the command (Skip shows the risk). The same buttons as the row are at the top. While it is open it follows the files: a ticked criterion or a new note shows within seconds, at the same scroll place. `Esc` closes it.
 
@@ -854,7 +862,7 @@ agentdesk gate MAIN --events-only            # only GATE-STEP / GATE-FAIL / GATE
 - **Live view.** With Node's test runner the page shows tests as they finish. Other runners still get a time bar and the final result.
 - **Before it starts** the gate runs the janitor for leftover dev servers, fixture servers and headless browsers, so a stale server cannot fail the run.
 
-<img src="images/gate-running-en.webp" width="860" alt="A running gate: its steps, the tests that run now, the failed ones grouped by file, and a gate that waits for the machine lock">
+<img src="images/gates-en.webp" width="860" alt="A running gate: its steps, the tests that run now, the failed ones grouped by file, and a gate that waits for the machine lock">
 
 The lock rules in full are in [JANITOR.md](JANITOR.md).
 

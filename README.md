@@ -237,7 +237,7 @@ You need not watch the page: under the gear you can turn on desktop notification
 - **On your own Linux server.** With `gate.remote` the full suite runs in a container without network on a server of yours, and only a signed result that matches the commit can merge.
 - **A git hook as well.** `agentdesk guard install` adds a git hook that refuses to move the main branch to any commit without a passed gate, whoever runs git.
 
-<img src="docs/images/gate-running-en.webp" width="860" alt="A running gate: its steps, the tests that run now and the failed ones by file">
+<img src="docs/images/gates-en.webp" width="860" alt="A running gate: its steps, the tests that run now and the failed ones by file">
 
 **It runs your tests as a gate.** It shows the run live, remembers a pass for the same tree, never runs two gates in one checkout, and lets only one heavy test run use the computer at a time, across your projects. When the machine is busy, a gate waits before its tests and keeps its place.
 
