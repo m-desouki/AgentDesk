@@ -6,7 +6,7 @@ const fs = require('fs');
 const net = require('net');
 const path = require('path');
 const { makeProject, runScript, startScript, waitFor, readJson, withCardFp, pageCookie, tmpDir } = require('./helpers');
-const { CHROME, startChrome, stopChrome } = require('./support/chrome');
+const { CHROME, startChrome, closeChrome } = require('./support/chrome');
 const { archiveClosedRequests } = require('../plugin/monitor/lib/requests');
 const { isWithCoordinator, ownerWaiting, askedByDecision } = require('../plugin/monitor/lib/owner-wait');
 
@@ -110,8 +110,7 @@ test('the card in the page: muted, with the answer and its options, and not coun
   let ws;
   t.after(async () => {
     ws?.close();
-    await stopChrome(chrome);
-    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    await closeChrome(chrome, dir);
   });
   const devtools = await waitFor(() => { try { return fs.readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0].trim() || null; } catch { return null; } }, { what: 'Chrome to start', timeoutMs: 30000 });
   const target = await waitFor(async () => { try { return (await (await fetch(`http://127.0.0.1:${devtools}/json/list`)).json()).find((x) => x.type === 'page'); } catch { return null; } }, { what: 'a page target' });
