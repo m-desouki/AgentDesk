@@ -434,7 +434,7 @@ const normalize = (raw, file, explicit) => {
     dispatchReminder: switchOf(raw.dispatchReminder, file, 'dispatchReminder'),
     // the reminders about task statuses, a shared git stash and new kinds of hook errors (hooks/session-guard.js); false turns them off
     coordinatorReminders: switchOf(raw.coordinatorReminders, file, 'coordinatorReminders'),
-    // the main session's edits refused, except its memory folder and plan files (lib/coordinator-role.js); false, or { "enabled": false }, turns it off
+    // the main session's edits refused, except its memory folder, plan files and own scratchpad (lib/coordinator-role.js); false, or { "enabled": false }, turns it off
     editGuard: switchOf(raw.editGuard, file, 'editGuard'),
     // the role line on the Work tab (lib/role-line.js); false, or { "enabled": false }, turns it off
     roleLine: switchOf(raw.roleLine, file, 'roleLine'),

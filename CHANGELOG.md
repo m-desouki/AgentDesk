@@ -4,6 +4,7 @@ All notable changes. Versions follow [semantic versioning](https://semver.org): 
 
 ## Unreleased
 
+- **The coordinator may write in its own scratchpad folder.** The edit guard now lets the coordinator session's `Edit`, `Write` and `NotebookEdit` through inside the scratchpad folder Claude Code made for that session, and nowhere else new: project files, another session's folder, the temp folder itself, `/tmp`, and a way out through a link or `..` stay refused. Without a session id, or when the folder is a link or others can write in it, nothing is opened.
 - **The coordinator creates fewer tasks.** A small side issue in the files a task touches is fixed in that task, a reviewer's FIX items go back to the same builder, and what of one hand-back's leftovers earns a task goes into one grouped task (or joins an open one). A new task is for a problem that affects your real use (a wrong result, a false block, lost data, security); nits and wording are dropped, with the reason said.
 - **The monitor runs the janitor by itself.** The server now runs `janitor --apply` when an agent ends and every 10 minutes, one run at a time, records each run in `janitor.jsonl` as `ok`, `failed` or `refused`, puts the last result in `/api/state`, and turns the janitor's `ASK` lines into decision cards. Turn it off with `janitor.auto: false`. The coordinator no longer runs it after each hand-back.
 - **More «لا» options are read right.** «لا ضرر», «لا مشاكل» and «لا مانِع» or «لا بَأس» with tashkeel on the second word are a yes, and «لا مانع لدي لكن لا» is a no.
