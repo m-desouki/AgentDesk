@@ -148,6 +148,26 @@ const createScheduler = (deps) => {
     return { ...short, ...creditFacts(beside()), room: { ...workFacts(deps.workSettings(), countAgents((await deps.getState()).workers)), ...short.room } };
   };
 
+  // The facts the Stop hook needs to see work that waits while nothing runs (hooks/session-guard.js, lib/idle-stop.js): the same list as
+  // next(), as fields and not words, with what runs and the owner's settings. Read only: no log line, no change.
+  const stopFacts = async () => {
+    const list = await current();
+    const state = await deps.getState();
+    const settings = deps.workSettings();
+    const workers = (state.workers || []).filter((worker) => worker && worker.active && !worker.fromWorktree);
+    return {
+      status: list.status,
+      ready: (list.ready || []).map(({ item, action }) => ({ item, action })),
+      idle: (list.idle || []).map(({ item, action }) => ({ item, action })), // ready, and nobody moved it for 6 hours
+      load: list.room ? { level: list.room.load.level, high: list.room.load.high } : null,
+      gatesRunning: (state.machine && state.machine.gateIds) || [],
+      working: workers.map((worker) => ({ name: worker.name, ...(worker.kind ? { kind: worker.kind } : {}), ...(worker.credit ? { credit: true } : {}) })),
+      agents: { running: countAgents(state.workers), limit: settings.parallel ? settings.agents : 1, paused: Boolean(settings.paused), ...(settings.problem ? { problem: settings.problem } : {}) },
+      creditStarts: beside().next || [],
+      waits: state.taskWaits || {},
+    };
+  };
+
   const start = () => {
     if (cfg.mode === 'off' || !deps.writeEnabled) return;
     timer = setInterval(() => { current().catch((e) => console.error('scheduler refresh failed', e && e.message)); }, REFRESH_MS);
@@ -155,7 +175,7 @@ const createScheduler = (deps) => {
   };
   const stop = () => clearInterval(timer);
 
-  return { current, next, creditTasks: fitForCredit, start, stop };
+  return { current, next, stopFacts, creditTasks: fitForCredit, start, stop };
 };
 
 module.exports = { createScheduler, creditFacts };

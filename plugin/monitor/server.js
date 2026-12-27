@@ -2748,6 +2748,10 @@ const route = (req, res) => {
     const fresh = new URLSearchParams(query).get('fresh') === '1';
     return scheduler.current({ fresh }).then((plan) => sendJson(res, 200, plan), (e) => { console.error('schedule failed', e && e.message); sendJson(res, 500, { error: 'schedule unavailable' }); });
   }
+  // the Stop hook's facts (lib/idle-stop.js): the same list as /api/schedule/next, as fields; root: the hook asks only its own project's monitor
+  if (pathname === '/api/schedule/stop-facts') {
+    return scheduler.stopFacts().then((facts) => sendJson(res, 200, { root: config.root, ...facts }), (e) => { console.error('schedule for the Stop hook failed', e && e.message); sendJson(res, 500, { error: 'schedule unavailable' }); });
+  }
   if (pathname === '/api/schedule/next') {
     return scheduler.next().then((list) => sendJson(res, 200, list), (e) => { console.error('schedule for the coordinator failed', e && e.message); sendJson(res, 500, { error: 'schedule unavailable' }); });
   }

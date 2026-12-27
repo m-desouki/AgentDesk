@@ -1,0 +1,249 @@
+// The end of a coordinator turn while work is ready and nothing runs (TASK-549): lib/idle-stop.js, the scheduler's stopFacts and the
+// Stop hook (hooks/session-guard.js). It refuses only when nothing can still move the work, and never on a guess.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const http = require('http');
+const path = require('path');
+const { spawn } = require('child_process');
+const { PLUGIN_DIR, makeStartedProject, makeProject, projectEnv, readJson, tmpDir } = require('./helpers');
+const { patternsIn, deadWaitsOf, waitCyclesOf, idleStopOf, idleStopText, keyOf } = require('../plugin/monitor/lib/idle-stop');
+const { createScheduler } = require('../plugin/monitor/lib/scheduler/service');
+const { loadConfig } = require('../plugin/monitor/lib/config');
+
+const { hooks } = readJson(path.join(PLUGIN_DIR, 'hooks', 'hooks.json'));
+const STOP = hooks.Stop[0].hooks[0].command;
+const MINUTE = 60000;
+const ago = (ms) => new Date(Date.now() - ms).toISOString();
+const IDLE = /work is ready and nothing of this project runs/;
+
+// ---- the pure part ----
+const LOOP = (pattern, then = 'node /p/cli/agentdesk.js merge TASK-527:task-527') => `while pgrep -f "${pattern}" >/dev/null; do sleep 30; done; ${then}`;
+const shell = (id, command) => ({ id, type: 'shell', status: 'running', description: 'x', command });
+
+test('the pattern of a pgrep -f wait loop, and nothing for other commands', () => {
+  assert.deepEqual(patternsIn(LOOP('agentdesk.js merge TASK')), ['agentdesk.js merge TASK']);
+  assert.deepEqual(patternsIn("until ! pgrep -fl 'verify.js MAIN'; do sleep 5; done"), ['verify.js MAIN']);
+  assert.deepEqual(patternsIn('while pgrep -u me -f -- gate; do sleep 1; done'), ['gate']);
+  assert.deepEqual(patternsIn('while pgrep node; do sleep 1; done'), [], 'without -f pgrep reads the process name only');
+  assert.deepEqual(patternsIn('pgrep -f verify.js && echo running'), [], 'a look, not a wait');
+  assert.deepEqual(patternsIn('until grep -q "^merge:" /s/out.txt; do sleep 10; done'), []);
+});
+
+test('background waits that can never end: a loop that matches itself, a ring, and one that waits on a dead one', () => {
+  const self = shell('b1', LOOP('agentdesk.js merge TASK'));
+  const quiet = shell('b2', LOOP('[a]gentdesk.js merge TASK-9', 'echo'));
+  assert.deepEqual(deadWaitsOf([quiet]), [], 'written not to match itself, and nothing else matches: it ends');
+  assert.deepEqual(deadWaitsOf([self]).map((wait) => [wait.id, wait.self]), [['b1', true]]);
+  const ringA = shell('r1', LOOP('[s]tep-two', 'echo step-one'));
+  const ringB = shell('r2', LOOP('[s]tep-one', 'echo step-two'));
+  assert.deepEqual(deadWaitsOf([ringA, ringB]).map((wait) => [wait.id, wait.self, wait.on]), [['r1', false, ['r2']], ['r2', false, ['r1']]]);
+  const onDead = shell('b3', LOOP('[a]gentdesk.js merge TASK-527', 'echo'));
+  assert.deepEqual(deadWaitsOf([self, onDead]).map((wait) => wait.id), ['b1', 'b3'], 'b3 waits on b1, which never ends');
+  assert.deepEqual(deadWaitsOf([shell('g', 'gh run watch 1'), shell('s', 'sleep 600')]), []);
+});
+
+test('recorded waits that wait on each other: each cycle once, a chain into it and other waits are not one', () => {
+  const waits = { 'TASK-540': { on: 'task', target: 'TASK-527' }, 'TASK-527': { on: 'task', target: 'TASK-540' }, 'TASK-9': { on: 'task', target: 'TASK-527' }, 'TASK-3': { on: 'checks' } };
+  assert.deepEqual(waitCyclesOf(waits), [['TASK-527', 'TASK-540']]);
+  assert.deepEqual(waitCyclesOf({ 'TASK-1': { on: 'task', target: 'TASK-2' }, 'TASK-2': { on: 'task', target: 'TASK-3' }, 'TASK-3': { on: 'task', target: 'TASK-1' } }), [['TASK-1', 'TASK-2', 'TASK-3']]);
+  assert.deepEqual(waitCyclesOf({ 'TASK-1': { on: 'task', target: 'TASK-2' } }), []);
+  assert.deepEqual(waitCyclesOf(null), []);
+});
+
+const FACTS = () => ({
+  status: 'ok', ready: [{ item: 'TASK-5', action: 'task-gate' }, { item: 'TASK-6', action: 'start-build' }, { item: 'DEPLOY', action: 'deploy' }],
+  load: { level: 'safe', high: false }, gatesRunning: [], working: [], agents: { running: 0, limit: 2, paused: false }, creditStarts: [], waits: {},
+});
+const check = (change = {}, extra = {}) => idleStopOf({ facts: { ...FACTS(), ...change }, background: [], ...extra });
+
+test('refused: a gate-ready and a start-ready item while nothing runs; the deploy is the owner\'s call', () => {
+  const result = check();
+  assert.deepEqual([result.gateReady.map((l) => l.item), result.startReady.map((l) => l.item), result.places], [['TASK-5'], ['TASK-6'], 2]);
+  const text = idleStopText(result, (args) => `agentdesk ${args}`);
+  assert.match(text, /ready for the gate \(reviewed, not merged\): TASK-5/);
+  assert.match(text, /ready to start \(2 agent places free\): TASK-6 build/);
+  assert.match(text, /Next step: run the gate on the reviewed branch: agentdesk merge TASK-5:<branch>\./);
+  assert.doesNotMatch(text, /DEPLOY/);
+  const startOnly = idleStopText(check({ ready: [{ item: 'TASK-6', action: 'start-review' }] }), (args) => args);
+  assert.match(startOnly, /Next step: start TASK-6 \(review\) with an agent whose description starts with TASK-6\./);
+});
+
+test('never refused when something can still move the work, or a fact is missing', () => {
+  const never = {
+    'off': { status: 'off' },
+    'nothing ready': { ready: [] },
+    'only the deploy and the MAIN gate': { ready: [{ item: 'DEPLOY', action: 'deploy' }, { item: 'MAIN', action: 'main-gate' }] },
+    'paused': { agents: { running: 0, limit: 2, paused: true } },
+    'agent limit reached': { agents: { running: 2, limit: 2, paused: false } },
+    'settings unreadable': { agents: { running: 0, limit: 2, paused: false, problem: 'x' } },
+    'load high': { load: { level: 'high', high: true } },
+    'load unknown': { load: null },
+    'a gate runs': { gatesRunning: ['TASK-5'] },
+    'an agent runs': { working: [{ name: 'exec-1' }] },
+    'a credit run': { working: [{ name: 'credit-1', credit: true }] },
+    'a recorded -wait row': { working: [{ name: 'gate-527-wait' }] },
+    'a job row': { working: [{ name: 'job-gate-1', kind: 'job' }] },
+    'the ready ones wait on something recorded': { waits: { 'TASK-5': { on: 'checks' }, 'TASK-6': { on: 'release' } } },
+    'the start-ready one starts on credit by itself': { ready: [{ item: 'TASK-6', action: 'start-build' }], creditStarts: ['TASK-6'] },
+  };
+  for (const [why, change] of Object.entries(never)) assert.equal(check(change), null, why);
+  assert.equal(check({}, { background: null }), null, 'Claude Code did not say what still runs');
+  assert.equal(check({}, { background: [shell('b1', 'gh run watch 12')] }), null, 'a background shell runs');
+  assert.equal(check({}, { background: [{ id: 'a1', type: 'agent', status: 'running' }] }), null, 'a background agent runs');
+  assert.equal(check({}, { jobs: [{ id: 'job-1', agentId: 'b9' }] }), null, 'a job row of another session');
+  assert.equal(check({}, { planLimited: true }), null);
+  assert.equal(check({}, { ownerPending: true }), null);
+  assert.equal(idleStopOf({ facts: null, background: [] }), null);
+  assert.equal(idleStopOf({ facts: { status: 'ok' }, background: [] }), null, 'an old server: no list');
+});
+
+test('last night: queued gates that wait on each other with pgrep are no live work, and are named with the way out', () => {
+  const background = [shell('b1', LOOP('agentdesk.js merge TASK', 'node agentdesk.js merge TASK-527:task-527')), shell('b2', LOOP('agentdesk.js merge TASK', 'node agentdesk.js merge TASK-540:task-540'))];
+  const rows = { 'gate-527-wait': 'b1' };
+  const facts = { ready: [{ item: 'TASK-527', action: 'task-gate' }, { item: 'TASK-540', action: 'task-gate' }], working: [{ name: 'gate-527-wait' }] };
+  const result = check(facts, { background, agentIdOf: (name) => rows[name] || '', jobs: [{ id: 'job-x', agentId: 'b2' }] });
+  assert.deepEqual(result.deadWaits.map((wait) => wait.id), ['b1', 'b2']);
+  const text = idleStopText(result, (args) => args);
+  assert.match(text, /background waits that can never end: b1 \(pgrep -f "agentdesk\.js merge TASK" matches its own command line\), b2/);
+  assert.match(text, /Next step: stop b1, b2 \(TaskStop\), then run the gate on the reviewed branches as one batch: merge TASK-527:<branch> TASK-540:<branch>\./);
+  assert.equal(check(facts, { background: [...background, shell('b3', 'sleep 60')], agentIdOf: (name) => rows[name] || '' }), null, 'another shell still runs');
+});
+
+test('recorded waits in a cycle hold nothing and are named; other waits hold their own task only', () => {
+  const waits = { 'TASK-5': { on: 'task', target: 'TASK-6' }, 'TASK-6': { on: 'task', target: 'TASK-5' } };
+  const result = check({ waits });
+  assert.deepEqual([result.gateReady.map((l) => l.item), result.startReady.map((l) => l.item), result.cycles], [['TASK-5'], ['TASK-6'], [['TASK-5', 'TASK-6']]]);
+  assert.match(idleStopText(result, (args) => args), /recorded waits that wait on each other: TASK-5 → TASK-6 → TASK-5[\s\S]*clear one wait of each cycle \(wait TASK-n --clear\)/);
+  assert.deepEqual(check({ waits: { 'TASK-5': { on: 'checks' } } }).gateReady, [], 'TASK-5 waits on the load; TASK-6 still counts');
+});
+
+test('a reviewed branch under the 6-hour fold still counts; a task to start there does not', () => {
+  assert.deepEqual(check({ ready: [], idle: [{ item: 'TASK-8', action: 'merge' }] }).gateReady, [{ item: 'TASK-8', action: 'merge' }]);
+  assert.equal(check({ ready: [], idle: [{ item: 'TASK-9', action: 'start-build' }] }), null);
+});
+
+test('the key of a situation changes with its items, waits and cycles', () => {
+  const one = keyOf(check());
+  assert.equal(keyOf(check()), one);
+  assert.notEqual(keyOf(check({ ready: [{ item: 'TASK-5', action: 'task-gate' }] })), one);
+});
+
+// ---- the scheduler's facts ----
+test('stopFacts: the list «Ready now» as fields, with what runs and the owner\'s settings', async () => {
+  const task = (n, extra = {}) => ({ id: `TASK-${n}`, title: `Work ${n}`, status: 'To Do', labels: [], dependencies: [], created_date: ago(30 * MINUTE), ...extra });
+  const state = {
+    tasks: [task(1), task(2, { labels: ['needs-decision'] }), task(3, { labels: ['later'] }), task(4, { labels: ['visual'] })],
+    workers: [{ name: 'job-x', kind: 'job', active: true }, { name: 'old', active: false }],
+    pipeline: { rows: [] }, machine: { one: 1, cores: 10, gateIds: ['TASK-9'] }, taskWaits: { 'TASK-1': { on: 'checks' } },
+  };
+  const facts = await createScheduler({
+    stateDir: tmpDir(), config: loadConfig({ cwd: makeProject({}).root, env: {} }).scheduler, mainBranch: 'main', getState: async () => state, git: async () => '',
+    listWorktrees: async () => [], mainMerges: async () => [], workSettings: () => ({ parallel: true, agents: 3, paused: false }), beside: () => ({ isOn: true, running: [], left: [], next: ['TASK-1'] }), writeEnabled: false,
+  }).stopFacts();
+  assert.deepEqual([facts.ready, facts.idle], [[{ item: 'TASK-1', action: 'start-build' }], []], 'the owner\'s tasks are not in the list');
+  assert.deepEqual([facts.status, facts.gatesRunning, facts.working, facts.agents, facts.creditStarts, facts.waits], ['ok', ['TASK-9'], [{ name: 'job-x', kind: 'job' }], { running: 0, limit: 3, paused: false }, ['TASK-1'], { 'TASK-1': { on: 'checks' } }]);
+  assert.deepEqual(facts.load, { level: 'safe', high: false });
+});
+
+// ---- the Stop hook, with a stand-in for the monitor server ----
+const writeState = (project, name, value) => { fs.mkdirSync(path.dirname(path.join(project.stateDir, name)), { recursive: true }); fs.writeFileSync(path.join(project.stateDir, name), typeof value === 'string' ? value : JSON.stringify(value)); };
+const quietProject = (options) => {
+  const project = makeStartedProject(options);
+  writeState(project, path.join('run', 'button-watcher.json'), { pid: 1, at: new Date().toISOString() });
+  writeState(project, 'hook-nudges.json', { sessions: { s1: { questions: [], turn: { at: ago(MINUTE) }, at: ago(0) } } });
+  return project;
+};
+const serve = async (project, answer) => {
+  const port = readJson(project.configFile).port;
+  const server = http.createServer((req, res) => {
+    const body = typeof answer === 'function' ? answer(req) : answer;
+    if (req.url !== '/api/schedule/stop-facts' || body === null) { res.writeHead(404); res.end('{}'); return; }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(body));
+  });
+  await new Promise((resolve) => server.listen(port, '127.0.0.1', resolve));
+  return server;
+};
+// Runs the Stop hook as the harness does, without blocking this process (the stand-in server answers in it); why it blocks, '' for silence.
+const stop = (project, event = {}, env = {}) => new Promise((resolve, reject) => {
+  const child = spawn('sh', ['-c', STOP], { cwd: project.root, env: projectEnv(project, { CLAUDE_PLUGIN_ROOT: PLUGIN_DIR, CLAUDE_PROJECT_DIR: project.root, ...env }) });
+  let out = '';
+  let err = '';
+  child.stdout.on('data', (chunk) => { out += chunk; });
+  child.stderr.on('data', (chunk) => { err += chunk; });
+  const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error('the hook did not end')); }, 30000);
+  child.on('close', (code) => {
+    clearTimeout(timer);
+    try {
+      assert.deepEqual([code, err], [0, '']);
+      if (!out) return resolve('');
+      const output = JSON.parse(out);
+      assert.equal(output.decision, 'block');
+      return resolve(output.reason);
+    } catch (error) { return reject(error); }
+  });
+  child.stdin.end(JSON.stringify({ hook_event_name: 'Stop', session_id: 's1', cwd: project.root, background_tasks: [], last_assistant_message: 'Fine.', ...event }));
+});
+const withServer = async (change, work, options) => {
+  const project = quietProject(options);
+  const server = await serve(project, typeof change === 'function' ? change : { root: project.root, ...FACTS(), ...change });
+  try { return await work(project); } finally { await new Promise((resolve) => server.close(resolve)); }
+};
+
+test('the hook refuses with the items and the next step, twice for one situation, and again when it changes', async () => {
+  let facts = FACTS();
+  await withServer(() => facts, async (project) => {
+    facts = { root: project.root, ...FACTS() };
+    const said = await stop(project);
+    assert.match(said, IDLE);
+    assert.match(said, /TASK-5[\s\S]*TASK-6 build[\s\S]*Next step: run the gate on the reviewed branch: .*merge TASK-5:<branch>/);
+    assert.match(await stop(project), IDLE);
+    assert.equal(await stop(project), '', 'at most twice for the same situation');
+    assert.equal(await stop(project, { stop_hook_active: true }), '');
+    facts = { ...facts, ready: [{ item: 'TASK-7', action: 'start-fix' }] };
+    assert.match(await stop(project), /TASK-7 fix/);
+  });
+});
+
+test('the hook stays silent whenever the end is right or a fact cannot be read', async () => {
+  await withServer({}, async (project) => {
+    assert.equal(await stop(project, { background_tasks: [shell('b1', 'gh run watch 12 --exit-status')] }), '', 'a background shell runs');
+    assert.equal(await stop(project, { background_tasks: undefined }), '', 'an older Claude Code');
+    assert.doesNotMatch(await stop(project, { last_assistant_message: 'Shall I merge TASK-5 now?' }), IDLE, 'a question to the owner');
+    writeState(project, 'user-actions.json', { 'ua-1': { id: 'ua-1', title: 'Type the release words for TASK-5', status: 'open', createdAt: new Date().toISOString() } });
+    assert.equal(await stop(project), '', 'a card made in this turn');
+    fs.rmSync(path.join(project.stateDir, 'user-actions.json'));
+    writeState(project, 'agents.json', '{ broken');
+    assert.equal(await stop(project), '', 'agents.json cannot be read');
+    writeState(project, 'agents.json', { 'job-1': { id: 'job-1', recordedBy: 'hook-job', status: 'working', agentId: 'b7', session: 's2', startedAt: new Date().toISOString() } });
+    assert.equal(await stop(project), '', 'a job of another session runs');
+    fs.rmSync(path.join(project.stateDir, 'agents.json'));
+    writeState(project, 'plan-limit.json', { limits: { '5-hour': { reachedAt: ago(10 * MINUTE), lastSeenAt: new Date().toISOString(), resetsAt: new Date(Date.now() + 60 * MINUTE).toISOString() } } });
+    assert.equal(await stop(project), '', 'the plan\'s limit is reached');
+    fs.rmSync(path.join(project.stateDir, 'plan-limit.json'));
+    writeState(project, 'hook-nudges.json', { sessions: { s1: { questions: [], turn: { at: ago(MINUTE), quiet: true }, at: ago(0) } } });
+    assert.equal(await stop(project), '', 'a turn that is only /agentdesk:status');
+    writeState(project, 'hook-nudges.json', { sessions: { s1: { questions: [], turn: { at: ago(MINUTE) }, at: ago(0) } } });
+    assert.equal(await stop(project, {}, { AGENTDESK_SESSION_GUARD: '0' }), '');
+    assert.equal(await stop(project, { cwd: path.join(project.root, '..') }), '', 'a session outside the project');
+    assert.match(await stop(project), IDLE, 'and with all of that gone it refuses');
+  });
+  await withServer((req) => ({ root: '/another/project', ...FACTS() }), async (project) => assert.equal(await stop(project), '', 'another project\'s monitor'));
+  await withServer(() => null, async (project) => assert.equal(await stop(project), '', 'an older server without the route'));
+  await withServer({ agents: { running: 0, limit: 2, paused: true } }, async (project) => assert.equal(await stop(project), '', 'paused'));
+  await withServer({ load: { level: 'high', high: true } }, async (project) => assert.equal(await stop(project), '', 'load high'));
+  await withServer({ gatesRunning: ['TASK-5'] }, async (project) => assert.equal(await stop(project), '', 'a gate runs'));
+  await withServer({}, async (project) => assert.equal(await stop(project), ''), { config: { coordinatorReminders: false } });
+  assert.equal(await stop(quietProject()), '', 'no server at all');
+});
+
+test('the hook names last night\'s deadlock: pgrep waits that match each other, and their job row, are no live work', async () => {
+  await withServer({ ready: [{ item: 'TASK-527', action: 'task-gate' }, { item: 'TASK-540', action: 'task-gate' }], working: [{ name: 'job-w1', kind: 'job' }] }, async (project) => {
+    writeState(project, 'agents.json', { 'job-w1': { id: 'job-w1', recordedBy: 'hook-job', status: 'working', agentId: 'b1', session: 's1', startedAt: new Date().toISOString() } });
+    const background = [shell('b1', LOOP('agentdesk.js merge TASK')), shell('b2', LOOP('agentdesk.js merge TASK', 'node agentdesk.js merge TASK-540:task-540'))];
+    const said = await stop(project, { background_tasks: background });
+    assert.match(said, /background waits that can never end: b1 .*matches its own command line/);
+    assert.match(said, /Next step: stop b1, b2 \(TaskStop\), then run the gate on the reviewed branches as one batch: .*merge TASK-527:<branch> TASK-540:<branch>/);
+  });
+});
