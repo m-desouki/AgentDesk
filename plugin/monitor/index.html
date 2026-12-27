@@ -2163,20 +2163,26 @@ const answerLine = (target) => {
 const actButton = (label, type, target, choice, cls = '', isAnswer = false, note = '', attrs = '', off = false) =>
   `<button type="button" class="act ${cls}" data-type="${type}" data-target="${esc(target)}"${isAnswer ? ' data-answer="1"' : ''}${choice ? ` data-choice="${choice}"` : ''}${note ? ` data-note="${esc(note)}"` : ''}${attrs}${off || isBusy(target) ? ' disabled' : ''}>${label}</button>`;
 // A decision option that means "no / not now" is sent as rejected; any other option as accepted, with the option's label as the note.
+// What it means is the kind the card gave it (decision.kinds, by label: yes, no, later); only a label without one is read.
 const REJECT_OPTION = I18N.match.rejectOption;
-const optionChoice = (label) => (REJECT_OPTION.test(label.trim()) ? 'rejected' : 'accepted');
+const optionChoice = (label, kinds) => {
+  const kind = kinds && Object.prototype.hasOwnProperty.call(kinds, label) ? kinds[label] : '';
+  if (kind) return kind === 'yes' ? 'accepted' : 'rejected';
+  return REJECT_OPTION.test(label.trim()) ? 'rejected' : 'accepted';
+};
 // The answer buttons of an open decision, the same in the "waiting on you" row and in the drawer. A card with 2 or more options
 // (decision.options, the labels from details.json) gets one button per option: "Approve" says nothing when the question is
 // "which one?". "Reject" stays, unless one of the options already means no. Fewer than 2 options: plain Approve / Reject.
 const COMBINED_NOTE_LIMIT = 4000; // the server's limit for the note of a click on a card whose options can be combined
 const ticked = new Map(); // decision -> the labels ticked on its card; kept here, so a redraw draws them again
-const decisionButtons = (id, options, combinable = false) => {
+const decisionButtons = (id, options, combinable = false, kinds = undefined) => {
   const labels = (options || []).filter((label) => typeof label === 'string' && label.trim());
   const reject = actButton(tx('btn.reject'), 'decide', id, 'rejected', 'no');
   if (labels.length < 2) return actButton(tx('btn.approve'), 'decide', id, 'accepted', 'ok') + reject;
-  const hasNo = labels.some((label) => optionChoice(label) === 'rejected');
-  const pick = (label) => actButton(ownText(label), 'decide', id, optionChoice(label), optionChoice(label) === 'rejected' ? 'no' : 'pick', false, label);
-  const wanted = labels.filter((label) => optionChoice(label) === 'accepted');
+  const isNo = (label) => optionChoice(label, kinds) === 'rejected';
+  const hasNo = labels.some(isNo);
+  const pick = (label) => actButton(ownText(label), 'decide', id, optionChoice(label, kinds), isNo(label) ? 'no' : 'pick', false, label);
+  const wanted = labels.filter((label) => !isNo(label));
   if (!combinable || wanted.length < 2) return labels.map(pick).join('') + (hasNo ? '' : reject);
   // Only on a card whose options can be taken together (decision.combinable, set by the coordinator; the server refuses a list
   // elsewhere). The options that are not a "no" are tick boxes, and a tick sends nothing. "Send selected" and "All" are each one
@@ -2188,7 +2194,7 @@ const decisionButtons = (id, options, combinable = false) => {
   const send = actButton(tx('decision.sendPicked', { n: chosen.length }), 'decide', id, 'accepted', 'ok', false, chosen.length ? listNote(tx('decision.chosen'), chosen) : '', ' data-tick-send', !chosen.length);
   const allNote = listNote(tx('decision.all'), wanted);
   const all = allNote.length <= COMBINED_NOTE_LIMIT ? actButton(tx('decision.all'), 'decide', id, 'accepted', 'pick all', false, allNote) : '';
-  const noes = labels.filter((label) => optionChoice(label) === 'rejected').map(pick).join('');
+  const noes = labels.filter(isNo).map(pick).join('');
   return `${boxes}<div class="pickbar">${send}${all}${noes || reject}</div>`;
 };
 /* decision-buttons:end */
@@ -2855,7 +2861,7 @@ const drawerButtons = (id) => {
   if (d) {
     if (d.open === false) return '';
     if (d.deferred) return actButton(tx('btn.restore'), 'undefer_decision', id);
-    return decisionButtons(id, d.options, d.combinable) + actButton(tx('btn.defer'), 'defer_decision', id);
+    return decisionButtons(id, d.options, d.combinable, d.kinds) + actButton(tx('btn.defer'), 'defer_decision', id);
   }
   const u = (s.userActions || []).find((x) => x.id === id);
   if (u?.deferred) return actButton(tx('btn.restore'), 'undefer_user_action', id);
@@ -3494,7 +3500,7 @@ const renderState = (s) => {
   const decisionRow = (d) => `<div class="row${d.withCoordinator ? ' with-coord' : ''}" data-item="${esc(d.id)}" tabindex="0" data-key="${esc('inbox:decision:' + d.id)}">${d.withCoordinator ? `<span class="rtag">${tx('decision.withCoordinator')}</span>` : ''}
     <span class="dot"${d.withCoordinator ? '' : ' style="background:var(--red)"'}></span>
     <div class="grow"><div class="title">${ownText(d.title)}</div><div class="sub"><span class="en">${esc(d.id)}</span> · ${agoI(d.date || d.created_date)}${d.options?.length ? ` · <button type="button" class="more-link" data-open-item>${tx('decision.more')}</button>` : ''}${d.deferred ? ` · ${tx('deferred.m')}` : reqStatus(d.id)}</div>${pictureRows(d.pictures, s.machine?.platform)}</div>
-    ${d.deferred ? actButton(tx('btn.restore'), 'undefer_decision', d.id) : (d.options || []).length >= 2 ? `<div class="opts" role="group" aria-label="${tx('decision.optionsAria')}">${decisionButtons(d.id, d.options, d.combinable)}${actButton(tx('btn.defer'), 'defer_decision', d.id)}</div>` : decisionButtons(d.id, d.options, d.combinable) + actButton(tx('btn.defer'), 'defer_decision', d.id)}
+    ${d.deferred ? actButton(tx('btn.restore'), 'undefer_decision', d.id) : (d.options || []).length >= 2 ? `<div class="opts" role="group" aria-label="${tx('decision.optionsAria')}">${decisionButtons(d.id, d.options, d.combinable, d.kinds)}${actButton(tx('btn.defer'), 'defer_decision', d.id)}</div>` : decisionButtons(d.id, d.options, d.combinable, d.kinds) + actButton(tx('btn.defer'), 'defer_decision', d.id)}
     ${answerBlock(d.id)}${d.deferred ? '' : noteBox(d.id)}
   </div>`;
   // closed before its answer was read: no buttons and not counted, says who closed it, gone with "Hide card"

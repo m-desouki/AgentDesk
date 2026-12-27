@@ -232,7 +232,7 @@ backlog init
 
 ## كيف يعمل
 
-**تتحدث إلى جلسة Claude Code واحدة هي المنسق. المنسق ينسق فقط، والمساعدون هم من ينفذون العمل.** يبدأ مساعدا لكل عمل، ويشغل الفحوص، ويدمج، ويبقي الصفحة محدثة. وبعد تشغيل اللوحة تعطيه الإضافة أسطرا قليلة عن دوره عند كل رسالة وكل بدء جلسة، وترفض أن يعدل الملفات بنفسه (<code dir="ltr">Edit</code> و<code dir="ltr">Write</code> و<code dir="ltr">NotebookEdit</code>؛ ولا تمنع Bash): العمل يذهب إلى مساعد له رقم مهمة TASK. ولا تمس الجلسات التي تعمل في worktree مرتبط. ويبقى مجلد ذاكرة Claude وملفات الخطط مفتوحة له، والقيمة <code dir="ltr">"editGuard": false</code> في <code dir="ltr">.claude/monitor.json</code> توقف الرفض ([الإعدادات](docs/ar/REFERENCE.md)).
+**تتحدث إلى جلسة Claude Code واحدة هي المنسق. المنسق ينسق فقط، والمساعدون هم من ينفذون العمل.** يبدأ مساعدا لكل عمل، ويشغل الفحوص، ويدمج، ويبقي الصفحة محدثة. وبعد تشغيل اللوحة تعطيه الإضافة أسطرا قليلة عن دوره عند كل رسالة وكل بدء جلسة، وترفض أن يعدل الملفات بنفسه (<code dir="ltr">Edit</code> و<code dir="ltr">Write</code> و<code dir="ltr">NotebookEdit</code>؛ ولا تمنع Bash): العمل يذهب إلى مساعد له رقم مهمة TASK. ولا تمس الجلسات التي تعمل في worktree مرتبط. ويبقى مجلد ذاكرة Claude وملفات الخطط ومجلد المسودات الخاص بجلسته مفتوحة له، والقيمة <code dir="ltr">"editGuard": false</code> في <code dir="ltr">.claude/monitor.json</code> توقف الرفض ([الإعدادات](docs/ar/REFERENCE.md)).
 
 <img src="docs/images/how-it-works-ar.webp" width="860" alt="تتحدث مع جلسة Claude Code وهي المنسق. تبدأ الجلسة المساعدين، وتسجلهم hooks على صفحة AgentDesk، وترسل إليها الأخبار والبطاقات. وتعود ضغطاتك إلى الجلسة.">
 

@@ -99,6 +99,21 @@ test('an option that says no still holds, and a postponement hides no earlier re
   }
 });
 
+const withOption = (label, kind, status = `'rejected: ${label}'`) => [1, status, { ...about('TASK-9'), options: [{ label, effect: '', ...(kind ? { kind } : {}) }] }];
+
+test('the kind of the taken option wins over its words: "no" holds, "later" holds nothing', needsBacklogCli(), () => {
+  for (const label of ['لا ضرر من التأجيل', 'لا مشاكل لكن أجّل', 'Wait  for it']) {
+    created(card(projectOf([withOption(label, 'later', `'rejected: ${label.replace(/\s+/g, ' ')}'`)]), ask));
+    created(card(projectOf([withOption(label, 'later', 'rejected')], { requests: [click(label)] }), ask));
+  }
+  for (const label of ['Later', 'تأجيل الحذف نهائيا']) {
+    assert.match(card(projectOf([withOption(label, 'no')]), ask).stderr, /decision-1 /, label);
+    // an older card, with no kind: the words, as before
+    created(card(projectOf([withOption(label)]), ask));
+  }
+  assert.match(card(projectOf([withOption('Keep it')]), ask).stderr, /decision-1 /);
+});
+
 const yes = (n, at) => ({ id: `bbbbbbb${n}`, type: 'decide', target: `decision-${n}`, choice: 'accepted', status: 'done', createdAt: at });
 const askedFor = (task) => ({ ...about(task), ownerAsked: 'Show me another one' });
 
