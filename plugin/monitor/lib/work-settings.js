@@ -1,5 +1,5 @@
 // How this project's work is started, as the owner set it on the page: parallel work on or off, how many agents at once, and a pause.
-//   <home>/settings/<hash of the project's real path>.json   { project, parallel, agents, paused, at }; 7 agents: agents 6 and isSeven; 9 and 10: agents 8 and above;
+//   <home>/settings/<hash of the project's real path>.json   { project, parallel, agents, paused, pushGuard, at }; 7 agents: agents 6 and isSeven; 9 and 10: agents 8 and above;
 //                                        isLimit: true once the owner chose how many agents work at once, by either setting
 // <home> is ~/.agentdesk (lib/session-binding.js), never a place in the project: a file that comes with a cloned repository must not
 // be able to start agents or to pause. A copy of the project in another folder is another project. Nothing is written before the first
@@ -12,12 +12,15 @@ const path = require('path');
 const { homeOf, readOwn, writeOwn } = require('./session-binding');
 const { isJob } = require('./job-host');
 
-const DEFAULTS = Object.freeze({ parallel: false, agents: 2, paused: false });
+// pushGuard: the push guard (lib/push-guard.js): warn (the default, never refuses), block or off.
+const PUSH_GUARD_MODES = ['warn', 'block', 'off'];
+const DEFAULTS = Object.freeze({ parallel: false, agents: 2, paused: false, pushGuard: 'warn' });
 // The clicks that change a setting: their type, and the only targets each one takes.
 const ACTIONS = new Map([
   ['set_parallel', new Map([['on', { parallel: true }], ['off', { parallel: false }]])],
   ['set_agents', new Map([2, 3, 4, 5, 6, 7, 8, 9, 10].map((agents) => [String(agents), { agents }]))],
   ['set_pause', new Map([['on', { paused: true }], ['off', { paused: false }]])],
+  ['set_push_guard', new Map(PUSH_GUARD_MODES.map((mode) => [mode, { pushGuard: mode }]))],
 ]);
 const isSettingType = (type) => ACTIONS.has(type);
 // What the click changes, or undefined when it is not one of the above.
@@ -57,7 +60,8 @@ const readWorkSettings = (root, env = process.env) => {
     if (!value && isUnseen(file)) throw new Error('it cannot be seen from here');
     if (!value) return { ...DEFAULTS };
     if (value.project !== realPath(root) || !isAllowed(value)) throw new Error('it holds something else than these settings');
-    return { parallel: value.parallel, agents: agentsIn(value), paused: value.paused, isSet: true };
+    // a file of 1.8.0 or older has no pushGuard, and a value this version does not know is the default, which never refuses
+    return { parallel: value.parallel, agents: agentsIn(value), paused: value.paused, pushGuard: PUSH_GUARD_MODES.includes(value.pushGuard) ? value.pushGuard : DEFAULTS.pushGuard, isSet: true };
   } catch (e) { return { ...DEFAULTS, problem: e.message }; }
 };
 
@@ -84,7 +88,7 @@ const changeWorkSettings = (root, change, env = process.env) => {
   const before = readWorkSettings(root, env);
   const hadLimit = hasLimit(root, env);
   const setsLimit = LIMIT_KEYS.some((key) => key in change);
-  const write = ({ parallel, agents, paused }, isLimit) => writeOwn(file, { project: realPath(root), parallel, ...toFile(agents), paused, ...(isLimit ? { isLimit } : {}), at: new Date().toISOString() });
+  const write = ({ parallel, agents, paused, pushGuard }, isLimit) => writeOwn(file, { project: realPath(root), parallel, ...toFile(agents), paused, pushGuard, ...(isLimit ? { isLimit } : {}), at: new Date().toISOString() });
   const after = { ...before, ...change };
   if (!before.problem && Object.keys(DEFAULTS).every((key) => before[key] === after[key])) return { changed: false, undo: () => {} };
   write(after, hadLimit || setsLimit);
@@ -110,6 +114,7 @@ const workFacts = (settings, running) => {
   return {
     agents: settings.parallel ? `${running} of ${settings.agents} (${source})` : `${running} working; parallel work is off, one task after another (${source})`,
     ...(settings.paused ? { paused: true } : {}),
+    ...(settings.pushGuard && settings.pushGuard !== DEFAULTS.pushGuard ? { pushGuard: settings.pushGuard === 'off' ? 'the push guard is off (set on the page)' : 'the push guard refuses a push or publish without the owner\'s typed word in that turn (set on the page)' } : {}),
     ...(settings.problem ? { settings: `the file of the page's settings could not be used (${settings.problem}), these are the defaults` } : {}),
   };
 };
@@ -118,6 +123,7 @@ const workFacts = (settings, running) => {
 const CHANGE_WORDS = {
   set_parallel: { on: 'parallel work is on', off: 'parallel work is off: one task after another' },
   set_pause: { on: 'paused: no new task starts, those under way go on', off: 'the pause is lifted' },
+  set_push_guard: { warn: 'the push guard warns: a push or publish without the owner\'s typed word in that turn gets a warning, nothing is refused', block: 'the push guard blocks: a push or publish without the owner\'s typed word in that turn is refused', off: 'the push guard is off' },
 };
 const changeText = (type, target) => (changeOf(type, target) ? CHANGE_WORDS[type]?.[target] || `at most ${target} agents at once` : '');
 

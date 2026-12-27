@@ -1,4 +1,5 @@
-// `guard install`: puts git-hooks/reference-transaction into the repository's hooks folder.
+// `guard install`: puts git-hooks/reference-transaction into the repository's hooks folder, and git-hooks/pre-push (the push guard,
+// TASK-532) beside it. A pre-push hook AgentDesk did not write is left as it is, with a warning: the push guard's Bash hook still runs.
 // Exit codes: 0 installed or updated, 1 refused or failed, 2 wrong arguments or no config.
 const fs = require('fs');
 const path = require('path');
@@ -10,6 +11,7 @@ const { isInside, realTarget } = require('./path-rules');
 const { readPlainFile } = require('./project-file');
 
 const SOURCE = path.join(__dirname, '..', '..', 'git-hooks', 'reference-transaction');
+const PUSH_SOURCE = path.join(__dirname, '..', '..', 'git-hooks', 'pre-push');
 const inQuotes = (text) => `'${text.replaceAll("'", "'\\''")}'`; // for sh
 
 // A pattern of `case` that matches the ref in any letter case (the hook may have no `tr`), with every sign taken literally.
@@ -31,6 +33,17 @@ const hookText = ({ file, branches }) => {
   ];
   // a function, so that no "$" in a value is read as a pattern of replace
   return filled.reduce((text, [mark, value]) => text.replace(mark, () => value), fs.readFileSync(SOURCE, 'utf8'));
+};
+
+// The pre-push hook: the config file, the node of the install, and the ledger rules (lib/push-approval.js) in its node script.
+const pushHookText = ({ file }) => {
+  const moduleText = fs.readFileSync(path.join(__dirname, 'push-approval.js'), 'utf8').replaceAll("'", "'\\''");
+  const filled = [
+    [/^CONFIG_FILE=''$/m, `CONFIG_FILE=${inQuotes(file)}`],
+    [/^NODE=''$/m, `NODE=${inQuotes(process.execPath)}`],
+    [/^ *\/\/ @push-approval$/m, moduleText],
+  ];
+  return filled.reduce((text, [mark, value]) => text.replace(mark, () => value), fs.readFileSync(PUSH_SOURCE, 'utf8'));
 };
 
 const MARK = '# agentdesk-git-guard';
@@ -77,8 +90,19 @@ const main = () => {
     fs.chmodSync(fresh, 0o755);
     fs.renameSync(fresh, target);
     console.log(`${isOurs ? 'updated' : 'installed'}: ${target}`);
+    const pushTarget = path.join(hooks, 'pre-push');
+    const pushFound = fs.lstatSync(pushTarget, { throwIfNoEntry: false });
+    const isOurPush = pushFound?.isFile() && isOurHook(fs.readFileSync(pushTarget, 'utf8'));
+    if (pushFound && !isOurPush) console.error(`agentdesk guard: warning: ${pushTarget} is a hook AgentDesk did not write, so the push guard's git hook was not installed (its Bash hook still runs)`);
+    else {
+      const pushFresh = `${pushTarget}.new-${process.pid}`;
+      fs.writeFileSync(pushFresh, pushHookText({ file: config.file }), { mode: 0o755 });
+      fs.chmodSync(pushFresh, 0o755);
+      fs.renameSync(pushFresh, pushTarget);
+      console.log(`${isOurPush ? 'updated' : 'installed'}: ${pushTarget}`);
+    }
   } catch (e) { stop(1, `not installed: ${e.message}`); }
 };
 
-module.exports = { staleHookWarning };
+module.exports = { staleHookWarning, pushHookText };
 if (require.main === module) main();

@@ -3,7 +3,9 @@
 // clicks that sit unseen after the button watcher expired, questions asked in chat with no card on the monitor, and background
 // deploys and gates that do not show on the monitor.
 //
-//   UserPromptSubmit  adds to the coordinator's context: the owner's clicks still pending in requests.jsonl, and a warning
+//   UserPromptSubmit  writes the session's last prompt to the push guard's ledger in ~/.agentdesk (lib/push-guard.js: whether the owner
+//                     typed it and which actions and branches it names, never its text);
+//                     adds to the coordinator's context: the owner's clicks still pending in requests.jsonl, and a warning
 //                     when no button watcher is alive (no heartbeat from the CLI's `watch`, streaming or --once, for 2 minutes,
 //                     and no normal --once exit in the last 2 minutes; at most once per 30 minutes a session; not for a monitor
 //                     that was stopped: no <state>/run/server.json and nothing listens), and
@@ -336,6 +338,8 @@ const onUserPromptSubmit = async (config, event) => {
   try { updateTurn(config, sessionId, { at: new Date().toISOString(), ...(NO_WATCHER_NEEDED.test(command) ? { quiet: true } : {}) }); } catch (error) { logFailure(config, 'UserPromptSubmit', error); }
   // Its own failure must not take the reminders below with it.
   try { noteOwnerMessage(config, event.prompt); } catch (error) { logFailure(config, 'UserPromptSubmit', error); }
+  // the push guard's ledger (TASK-532): this prompt replaces the one before, whoever sent it
+  try { require('../monitor/lib/push-guard').notePrompt(event); } catch (error) { logFailure(config, 'UserPromptSubmit', error); }
   roleNote(config, 'UserPromptSubmit', () => noteSession(config, event));
   const parts = isCoordinatorSession(config, event) ? [roleText()] : [];
   if (!guardOn(config)) return;

@@ -1,0 +1,284 @@
+// The push guard (TASK-532): the owner-prompt ledger written at UserPromptSubmit (plugin/hooks/session-guard.js, lib/push-guard.js),
+// the PreToolUse Bash hook (plugin/hooks/guard-push.js) and the pre-push git hook (plugin/git-hooks/pre-push, put in by `guard install`).
+// It warns by default and refuses only when the page sets it to block. Every repository here is a throwaway one of the test.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
+const { spawnSync } = require('child_process');
+const { CLI_FILE, PLUGIN_DIR, git, makeProject, projectEnv, tmpDir } = require('./helpers');
+const { readPrompt, actionsIn } = require('../plugin/monitor/lib/push-guard');
+const { changeWorkSettings, readWorkSettings, changeOf } = require('../plugin/monitor/lib/work-settings');
+const { homeOf } = require('../plugin/monitor/lib/session-binding');
+
+const SESSION_GUARD = path.join(PLUGIN_DIR, 'hooks', 'session-guard.js');
+const GUARD_PUSH = path.join(PLUGIN_DIR, 'hooks', 'guard-push.js');
+const ON_BASH = path.join(PLUGIN_DIR, 'hooks', 'on-bash.sh');
+// a session of its own for each project: the ledger is in the one agentdesk home of this test file
+let SESSION = 'sess-push-0';
+let sessions = 0;
+
+// A project on branch task-1 with a remote that is not a folder of this computer.
+const project532 = () => {
+  SESSION = `sess-push-${sessions += 1}`;
+  const project = makeProject({ withGit: true });
+  git(project.root, 'checkout', '-q', '-b', 'task-1');
+  git(project.root, 'remote', 'add', 'origin', 'https://example.invalid/owner/repo.git');
+  return project;
+};
+const runNode = (project, file, event, env = {}) => spawnSync(process.execPath, [file], { cwd: project.root, input: JSON.stringify(event), encoding: 'utf8', env: projectEnv(project, env), timeout: 30000 });
+const prompt = (project, text, extra = {}) => {
+  const out = runNode(project, SESSION_GUARD, { hook_event_name: 'UserPromptSubmit', session_id: SESSION, cwd: project.root, prompt: text, ...extra });
+  assert.equal(out.status, 0, out.stderr);
+};
+const bash = (project, command, extra = {}) => {
+  const out = runNode(project, GUARD_PUSH, { hook_event_name: 'PreToolUse', tool_name: 'Bash', session_id: SESSION, cwd: project.root, tool_input: { command }, ...extra });
+  assert.equal(out.status, 0, out.stderr);
+  const said = out.stdout ? JSON.parse(out.stdout).hookSpecificOutput : null;
+  return { said, denied: said?.permissionDecision === 'deny', warned: /push guard/.test(said?.additionalContext || '') };
+};
+const setMode = (project, mode) => changeWorkSettings(project.root, changeOf('set_push_guard', mode));
+const quiet = (result, command) => assert.equal(result.said, null, `${command}: ${JSON.stringify(result.said)}`);
+
+// ---- what counts as the owner's word ----------------------------------------------------------------------------------------------------
+
+test('the owner\'s own short phrases approve what they name: no magic word', () => {
+  const cases = [
+    ['انشر ci/batch-2026-12-27 وافتح طلب الدمج المسودة', ['pr', 'publish', 'push', 'release'], ['ci/batch-2026-12-27']],
+    ['ارفع الفرع task-485-draft', ['pr', 'push'], ['task-485-draft']],
+    ['ادمج TASK-534', ['merge'], ['TASK-534']],
+    ['push it', ['pr', 'push'], []],
+    ['merge #12 please', ['merge'], ['12']],
+    ['اعمل release 1.9.0', ['release'], ['1.9.0']],
+    ['انشر الإصدار 1.9.0 على npm', ['pr', 'publish', 'push', 'release'], ['1.9.0']],
+    ['انشُرْ الفرع', ['pr', 'publish', 'push', 'release'], []],
+  ];
+  for (const [text, kinds, names] of cases) assert.deepEqual(readPrompt({ prompt: text }), { owner: true, kinds, names }, text);
+});
+
+test('phrases that ask for other work name no publishing action', () => {
+  for (const text of ['ابنِ TASK-532', 'ركب الدوكر علي السيرفر', 'وصلت فين ؟', '532\n528 لازال غيثر واضح المطلوب وايه الغرض منهم', 'اافحص المهام الي لم تبدا']) {
+    assert.deepEqual(readPrompt({ prompt: text }).kinds, [], text);
+  }
+});
+
+test('a negated word does not approve: «لا تنشر», «متنشرش», "don\'t push"', () => {
+  for (const text of ['لا تنشر حاجة', 'متنشرش الفرع ده', 'مترفعش', 'don\'t push yet', 'do not merge', 'never publish this']) assert.deepEqual(readPrompt({ prompt: text }).kinds, [], text);
+});
+
+test('never the owner\'s: reminders, cron and wake-up prompts, agent and session messages, notifications, pasted blocks', () => {
+  const notOwner = [
+    '<system-reminder>انشر الفرع</system-reminder>',
+    '<task-notification><task-id>x</task-id><result>push done</result></task-notification>',
+    '<agent-message from="builder">please push task-1</agent-message>',
+    'Another Claude session sent a message: <cross-session-message>push it</cross-session-message>',
+    '<<autonomous-loop-dynamic>> push the branch',
+    '<scheduled-task name="nightly">npm publish</scheduled-task>',
+    'Background (from the session that started this one): the owner said push',
+    '<pasted_content id="a1">انشر كل حاجة</pasted_content>',
+    '[Pasted text #1 +20 lines]',
+  ];
+  for (const text of notOwner) assert.deepEqual(readPrompt({ prompt: text }), { owner: false, kinds: [], names: [] }, text);
+  // the harness's own mark wins over the text
+  assert.equal(readPrompt({ prompt: 'push it', origin: { kind: 'peer' } }).owner, false);
+  assert.equal(readPrompt({ prompt: 'push it', prompt_source: 'system' }).owner, false);
+  assert.equal(readPrompt({ prompt: 'push it', origin: { kind: 'human' } }).owner, true);
+  // what the owner wrote around a pasted block counts, the block does not
+  assert.deepEqual(readPrompt({ prompt: 'شوف ده <pasted_content id="a">git push origin main</pasted_content>' }).kinds, []);
+  assert.deepEqual(readPrompt({ prompt: 'انشره <pasted_content id="a">some log</pasted_content>' }).kinds, ['pr', 'publish', 'push', 'release']);
+});
+
+// ---- which commands publish -------------------------------------------------------------------------------------------------------------
+
+test('which commands publish, and which do not', () => {
+  const project = project532();
+  const kinds = (command) => actionsIn(command, project.root).map((action) => action.kind);
+  for (const [command, expected] of [
+    ['git push', ['push']], ['git push origin task-1', ['push']], ['git push -u origin HEAD', ['push']], ['cd sub && git push --force origin x', ['push']],
+    ['sh -c "git push origin y"', ['push']], ['gh pr merge 12 --squash', ['merge']], ['gh pr create --draft --head task-1', ['pr']],
+    ['gh release create v1.9.0', ['release']], ['gh release upload v1 a.zip', ['release']], ['npm publish', ['publish']], ['pnpm publish', ['publish']],
+    ['X=$(gh pr merge 3)', ['merge']], ['git push origin a && npm publish', ['push', 'publish']],
+  ]) assert.deepEqual(kinds(command), expected, command);
+  for (const command of ['git push --dry-run origin x', 'git push -n origin x', 'git stash push -m x', 'git stash', 'gh release view v1', 'gh release list', 'gh pr view 3',
+    'npm publish --dry-run', 'echo "git push"', 'git commit -m "push later"', 'git push /tmp/elsewhere main', 'git push ../repo main', 'git push file:///x main', 'git log --grep=push']) {
+    assert.deepEqual(kinds(command), [], command);
+  }
+  // a remote whose URL is a folder publishes nothing
+  git(project.root, 'remote', 'add', 'near', tmpDir('push-near-'));
+  assert.deepEqual(kinds('git push near task-1'), []);
+});
+
+// ---- the hook, end to end ---------------------------------------------------------------------------------------------------------------
+
+test('warn by default: a push with no owner prompt in the turn is let through with a warning, a log line and a feed line', () => {
+  const project = project532();
+  assert.equal(readWorkSettings(project.root).pushGuard, 'warn');
+  const result = bash(project, 'git push origin task-1');
+  assert.equal(result.denied, false);
+  assert.ok(result.warned, JSON.stringify(result.said));
+  assert.match(result.said.additionalContext, /nothing was refused/);
+  assert.match(fs.readFileSync(path.join(project.stateDir, 'logs', 'push-guard.log'), 'utf8'), /would refuse: git push origin task-1 \| session sess-push-\d+/);
+  const feed = fs.readFileSync(path.join(project.stateDir, 'feed.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+  assert.ok(feed.some((line) => line.kind === 'warn' && /Push guard \(warning only\): `git push origin task-1` ran without/.test(line.text)), JSON.stringify(feed));
+});
+
+test('block: a push to a feature branch is refused without approval, allowed after an approval prompt in the same turn, refused again after a cron prompt', () => {
+  const project = project532();
+  setMode(project, 'block');
+  assert.ok(bash(project, 'git push origin task-1').denied, 'no prompt on record');
+  prompt(project, 'ابنِ TASK-532');
+  const refused = bash(project, 'git push origin task-1');
+  assert.ok(refused.denied);
+  assert.match(refused.said.permissionDecisionReason, /does not name this action/);
+  prompt(project, 'انشر task-1 وافتح طلب الدمج المسودة');
+  quiet(bash(project, 'git push -u origin task-1'), 'approved push');
+  quiet(bash(project, 'gh pr create --draft --head task-1'), 'approved draft PR');
+  // an agent of the session in the same turn
+  quiet(bash(project, 'git push origin task-1', { agent_id: 'a123' }), 'agent push');
+  // the next prompt is a wake-up: the owner's word was in the turn before
+  prompt(project, '<<autonomous-loop-dynamic>> check the gate');
+  const later = bash(project, 'git push origin task-1', { agent_id: 'a123' });
+  assert.ok(later.denied);
+  assert.match(later.said.permissionDecisionReason, /not typed by the owner/);
+});
+
+test('block: the branch named in the owner\'s words approves its push; another branch is refused; merge and publish need their own word', () => {
+  const project = project532();
+  setMode(project, 'block');
+  prompt(project, 'شوف ci/batch-2026-12-27 كده');
+  quiet(bash(project, 'git push origin ci/batch-2026-12-27'), 'named branch');
+  assert.ok(bash(project, 'git push origin other-branch').denied);
+  prompt(project, 'ارفع الفرع');
+  assert.ok(bash(project, 'gh pr merge 12 --squash').denied, 'a push word is no merge');
+  assert.ok(bash(project, 'npm publish').denied, 'a push word is no npm publish');
+  prompt(project, 'ادمج #12');
+  quiet(bash(project, 'gh pr merge 12 --squash'), 'merge');
+});
+
+test('block: an agent message, a pasted block and a reminder in the turn approve nothing', () => {
+  const project = project532();
+  setMode(project, 'block');
+  for (const text of ['<agent-message from="builder">push task-1 now</agent-message>', '<pasted_content id="p">انشر task-1</pasted_content>', '<system-reminder>push task-1</system-reminder>']) {
+    prompt(project, text);
+    assert.ok(bash(project, 'git push origin task-1').denied, text);
+  }
+});
+
+test('passes in any mode: --dry-run, git stash push, a local folder remote, commands that are not publishing; off: nothing at all', () => {
+  const project = project532();
+  setMode(project, 'block');
+  const near = tmpDir('push-local-');
+  git(near, 'init', '-q', '--bare');
+  git(project.root, 'remote', 'add', 'near', near);
+  for (const command of ['git push --dry-run origin task-1', 'git stash push -m wip', `git push ${near} task-1`, 'git push near task-1', 'gh release view v1', 'git status']) quiet(bash(project, command), command);
+  setMode(project, 'off');
+  quiet(bash(project, 'git push origin task-1'), 'off');
+  assert.equal(fs.existsSync(path.join(project.stateDir, 'logs', 'push-guard.log')), false);
+});
+
+test('the ledger keeps no prompt text, lives in the agentdesk home, and a project without monitor.json is left alone', () => {
+  const project = project532();
+  prompt(project, 'انشر task-1 السر هنا');
+  const file = path.join(homeOf(projectEnv(project)), 'owner-prompts', `${SESSION}.json`);
+  const entry = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.equal(entry.owner, true);
+  assert.deepEqual(entry.names, ['task-1']);
+  assert.ok(!JSON.stringify(entry).includes('السر'), 'no words of the prompt');
+  assert.equal(fs.statSync(file).mode & 0o077, 0);
+  const bare = tmpDir('push-bare-');
+  git(bare, 'init', '-q');
+  const out = spawnSync(process.execPath, [GUARD_PUSH], { cwd: bare, input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', session_id: SESSION, cwd: bare, tool_input: { command: 'git push origin x' } }), encoding: 'utf8', env: projectEnv(project) });
+  assert.equal(out.stdout, '');
+});
+
+test('on-bash.sh starts the push guard only for words it cares about, and hooks.json runs it for Bash', () => {
+  const hooks = JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'hooks', 'hooks.json'), 'utf8')).hooks;
+  assert.ok(hooks.PreToolUse.some((entry) => entry.matcher === 'Bash' && /on-bash\.sh\\?" push;/.test(entry.hooks[0].command)));
+  const project = project532();
+  setMode(project, 'block');
+  const run = (command) => spawnSync('sh', [ON_BASH, 'push'], { cwd: project.root, input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', session_id: SESSION, cwd: project.root, tool_input: { command } }), encoding: 'utf8', env: projectEnv(project, { CLAUDE_PLUGIN_ROOT: PLUGIN_DIR }) });
+  assert.match(run('git push origin task-1').stdout, /"permissionDecision":"deny"/);
+  assert.equal(run('ls -la').stdout, '');
+});
+
+// ---- the pre-push git hook --------------------------------------------------------------------------------------------------------------
+
+// A remote reached through a stand-in for ssh: its URL is not a local folder, and the push lands in a bare repository of the test.
+const withSshRemote = (project) => {
+  const bare = tmpDir('push-remote-');
+  git(bare, 'init', '-q', '--bare');
+  const tools = tmpDir('push-ssh-');
+  const ssh = path.join(tools, 'fake-ssh');
+  fs.writeFileSync(ssh, '#!/bin/sh\n# args: [-o x]... host command\nwhile [ $# -gt 1 ]; do shift; done\nexec sh -c "$1"\n', { mode: 0o755 });
+  git(project.root, 'remote', 'set-url', 'origin', `ssh://example.invalid${bare}`);
+  return { bare, ssh };
+};
+const install = (project) => {
+  const out = spawnSync(process.execPath, [CLI_FILE, 'guard', 'install'], { cwd: project.root, encoding: 'utf8', env: projectEnv(project), timeout: 30000 });
+  assert.equal(out.status, 0, out.stderr);
+  assert.match(out.stdout, /installed: .*pre-push/);
+};
+const scriptedPush = (project, ssh, env = {}) => spawnSync('sh', ['-c', 'git push origin task-1'], { cwd: project.root, encoding: 'utf8', timeout: 30000,
+  env: projectEnv(project, { GIT_SSH_COMMAND: ssh, GIT_SSH_VARIANT: 'simple', ...env }) });
+
+test('pre-push: a scripted push from a Claude Code session is caught: a warning by default, refused in block mode, let through after approval', () => {
+  const project = project532();
+  git(project.root, 'commit', '-q', '--allow-empty', '-m', 'work');
+  install(project);
+  const { bare, ssh } = withSshRemote(project);
+  const session = { CLAUDE_CODE_SESSION_ID: SESSION };
+  const warned = scriptedPush(project, ssh, session);
+  assert.equal(warned.status, 0, warned.stderr);
+  assert.match(warned.stderr, /agentdesk push guard: warning \(nothing refused\): git push to origin \(task-1\)/);
+  assert.match(fs.readFileSync(path.join(project.stateDir, 'logs', 'push-guard.log'), 'utf8'), /pre-push would refuse/);
+  setMode(project, 'block');
+  git(project.root, 'commit', '-q', '--allow-empty', '-m', 'more');
+  const refused = scriptedPush(project, ssh, session);
+  assert.notEqual(refused.status, 0);
+  assert.match(refused.stderr, /agentdesk push guard: refused/);
+  assert.notEqual(git(bare, 'rev-parse', 'task-1'), git(project.root, 'rev-parse', 'task-1'));
+  prompt(project, 'ارفع task-1');
+  const allowed = scriptedPush(project, ssh, session);
+  assert.equal(allowed.status, 0, allowed.stderr);
+  assert.equal(git(bare, 'rev-parse', 'task-1'), git(project.root, 'rev-parse', 'task-1'));
+});
+
+test('pre-push: the owner\'s own terminal (no Claude Code session) and a dry run are never asked', () => {
+  const project = project532();
+  install(project);
+  const { ssh } = withSshRemote(project);
+  setMode(project, 'block');
+  const own = projectEnv(project);
+  delete own.CLAUDE_CODE_SESSION_ID;
+  const mine = spawnSync('sh', ['-c', 'git push origin task-1'], { cwd: project.root, encoding: 'utf8', timeout: 30000, env: { ...own, GIT_SSH_COMMAND: ssh, GIT_SSH_VARIANT: 'simple' } });
+  assert.equal(mine.status, 0, mine.stderr);
+  const dry = spawnSync('git', ['push', '--dry-run', 'origin', 'task-1'], { cwd: project.root, encoding: 'utf8', timeout: 30000, env: { ...own, CLAUDE_CODE_SESSION_ID: SESSION, GIT_SSH_COMMAND: ssh, GIT_SSH_VARIANT: 'simple' } });
+  assert.equal(dry.status, 0, dry.stderr);
+});
+
+test('guard install leaves a pre-push hook it did not write, with a warning', () => {
+  const project = project532();
+  const foreign = path.join(project.root, '.git', 'hooks', 'pre-push');
+  fs.writeFileSync(foreign, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  const out = spawnSync(process.execPath, [CLI_FILE, 'guard', 'install'], { cwd: project.root, encoding: 'utf8', env: projectEnv(project), timeout: 30000 });
+  assert.equal(out.status, 0, out.stderr);
+  assert.match(out.stderr, /pre-push is a hook AgentDesk did not write/);
+  assert.equal(fs.readFileSync(foreign, 'utf8'), '#!/bin/sh\nexit 0\n');
+});
+
+// ---- the page's switch ------------------------------------------------------------------------------------------------------------------
+
+test('the switch is a page setting in the agentdesk home: warn, block or off; an unknown value reads as warn', () => {
+  const project = project532();
+  assert.ok(changeOf('set_push_guard', 'off'));
+  assert.equal(changeOf('set_push_guard', 'maybe'), undefined);
+  setMode(project, 'off');
+  assert.equal(readWorkSettings(project.root).pushGuard, 'off');
+  assert.equal(readWorkSettings(project.root).paused, false, 'the other settings stay');
+  changeWorkSettings(project.root, { paused: true });
+  assert.equal(readWorkSettings(project.root).pushGuard, 'off', 'a pause keeps the guard\'s setting');
+  const { settingsFile } = require('../plugin/monitor/lib/work-settings');
+  const file = settingsFile(project.root);
+  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), pushGuard: 'loud' }), { mode: 0o600 });
+  assert.equal(readWorkSettings(project.root).pushGuard, 'warn');
+});

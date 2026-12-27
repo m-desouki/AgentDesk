@@ -191,6 +191,24 @@ It guards against mistakes, it is not a lock:
 
 To take the guard away, delete the `reference-transaction` file from the hooks folder. Exit codes: 0 installed or updated, 1 refused or failed, 2 wrong arguments or no config.
 
+#### The push guard
+
+Nothing should be published without your own word in the same message. A Bash hook, for the coordinator session and its agents alike, looks at every `git push` to a remote that is not a folder of this computer, `gh pr merge`, `gh pr create`, `gh release create`, `upload`, `edit` or `delete`, and `npm`, `pnpm` or `yarn publish`. It lets one through when your last message in that session names the action or what it acts on, in your own words: «انشر ci/batch-2026-12-27 وافتح طلب الدمج المسودة» approves the push of that branch and the draft pull request, «ادمج #12» or "merge #12" the merge, «ارفع task-485-draft» or "push it" a push. There is no magic word. A negated word («لا تنشر», «متنشرش», "don't push") does not count. A publish word (انشر, publish) covers a push, a pull request, a release and `npm publish`; a push word (ارفع, push) a push and a pull request; a merge word (ادمج, merge) a merge, and «طلب الدمج» is a pull request, not a merge. A branch, tag or pull request number written in your message approves the push or merge of that one.
+
+Your last message is what counts: a system reminder, a scheduled or wake-up prompt, a message from an agent or another session, a task notification or a pasted block that comes after it replaces it and approves nothing. What you write around a pasted block still counts. Each prompt is recorded in `~/.agentdesk/owner-prompts/<session id>.json`: whether you typed it, the kinds of action it names and its branch-like words, never its text; the file of a session goes after 30 days without a prompt. A file in the project cannot approve a push, and an agent in the command sandbox cannot write there.
+
+`--dry-run`, `git stash push`, a push to a local folder, and `gh release view`, `list` or `download` always pass.
+
+The setting is "Push guard" in the gear of the page, kept with the page's other settings in `~/.agentdesk/settings`, never in `.claude/monitor.json`:
+
+- **warn** (the default): nothing is refused. Each push that would be refused gives the session a warning, a line in `<state>/logs/push-guard.log` and a warning on the feed.
+- **block**: such a push is refused, and so is one the guard could not check. The page shows it when it is set; the switch on the page turns the guard on (warn) or off.
+- **off**: nothing is checked.
+
+`agentdesk guard install` also puts a `pre-push` hook beside the git guard. It catches a push that the Bash hook could not read (a script, an alias, a program) when Claude Code runs it (`CLAUDE_CODE_SESSION_ID` is set), with the same ledger and setting. A push from your own terminal is never asked. A `pre-push` hook AgentDesk did not write is left as it is, with a warning. Without node the hook cannot read the setting and lets the push go on with a note.
+
+Like the branch guard it reads the text of a command: it guards against mistakes, it is not a lock. A push hidden in `eval` or a variable reaches the `pre-push` hook only.
+
 ### Exit codes
 
 A number means the same in every command.
