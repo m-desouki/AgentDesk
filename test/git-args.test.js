@@ -55,6 +55,10 @@ const LOOKED_AT = {
     "'worktree', 'remove', '--', w.dir",
     "'branch', '-d', '--', w.branch",
   ],
+  // the branch of a Work tab row, written after refs/heads/ and checked with isBranchName first
+  'monitor/lib/auto-gate.js': [
+    "'reflog', 'show', '--format=%H', '-n', '1', `refs/heads/${branch}`",
+  ],
   // a branch is always written after refs/heads/, and the main branch comes after --end-of-options
   'monitor/lib/credit-fate.js': [
     "'log', '-g', '-n', '200', '--no-show-signature', '--no-patch', '--format=%H%x1f%gs', `refs/heads/${branch}`, '--'",

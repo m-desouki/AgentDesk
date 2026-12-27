@@ -2,6 +2,9 @@
 //   askHidden({ question, problemOf, tries }) -> the text, null when it was cancelled, '' when no try gave a usable one
 // From the start to the end the terminal is in raw mode and this is its only reader, so nothing is echoed by the terminal: not a
 // second paste, and not one that comes late. What answers no question is dropped, and must not reach the shell afterwards.
+const fs = require('fs');
+const tty = require('tty');
+
 const keyboard = { question: null, escape: '', lastInput: 0, isInterrupted: false };
 
 const interrupt = () => { keyboard.isInterrupted = true; if (keyboard.question) answer(null); };
@@ -42,7 +45,12 @@ const open = () => {
   // terminal that is gone never returns, so no signal handler runs either.
   process.stderr.on('error', () => {});
   stdin.on('error', interrupt).on('end', interrupt);
-  process.on('exit', () => { try { stdin.setRawMode(false); } catch { /* the terminal is gone */ } });
+  const terminals = [0, 1, 2].filter((fd) => tty.isatty(fd));
+  process.on('exit', () => {
+    try { stdin.setRawMode(false); } catch { /* the terminal is gone */ }
+    // Node 20 aborts (signal 6) when it cannot set back a terminal that is gone; it leaves a closed one alone.
+    for (const fd of terminals.filter((each) => !tty.isatty(each))) try { fs.closeSync(fd); } catch { /* closed already */ }
+  });
   for (const name of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGQUIT']) process.on(name, interrupt);
   stdin.setRawMode(true);
   stdin.setEncoding('utf8');

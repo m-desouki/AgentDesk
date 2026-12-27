@@ -3,6 +3,8 @@
 //   1. in a temporary worktree, on the protected branch's commit, each branch is merged in the order given: one merge commit per task,
 //      "Merge TASK-n: branch <branch>" (what lib/merged-tasks.js reads). A branch that conflicts is left out (the merge is aborted) and
 //      named; the others go on. A branch the protected branch already holds is left out too.
+//      Each branch's tip is read once, at the start (or given: `--tip=TASK-n:<sha>`, a branch now elsewhere is left out), and every
+//      round of the bisect merges that very commit: a branch that moves meanwhile changes nothing of this run.
 //   2. the full gate runs once, on the last merge commit. Its gate id is the last task of the batch; AGENTDESK_GATE_BATCH names all of
 //      them, so the gate's log and its checks.json record say which tasks the run was for.
 //   3. a pass: the protected branch moves there (`git merge --ff-only`). A fail: bisect. The merge commits are a chain, so each prefix
@@ -57,11 +59,11 @@ const checkBatch = ({ config, pairs }) => {
 };
 
 // Merges each pair onto HEAD of `dir` -> { steps: [{ task, branch, commit }], left: [{ task, branch, why }] }.
-const buildChain = (dir, pairs, repo) => {
+// pairs carry the tip pinned at the start (mergeBatch).
+const buildChain = (dir, pairs) => {
   const steps = [], left = [];
-  for (const { task, branch } of pairs) {
+  for (const { task, branch, tip } of pairs) {
     const before = commitOf(dir, 'HEAD');
-    const tip = commitOf(repo, `refs/heads/${branch}`);
     const message = `Merge ${task}: branch ${branch}`;
     try { git(dir, ['merge', '-q', '--no-ff', '--no-edit', '-m', message, tip]); }
     catch (error) {
@@ -71,7 +73,7 @@ const buildChain = (dir, pairs, repo) => {
     }
     const commit = commitOf(dir, 'HEAD');
     if (commit === before) left.push({ task, branch, why: 'already in the protected branch' });
-    else steps.push({ task, branch, commit });
+    else steps.push({ task, branch, tip, commit });
   }
   return { steps, left };
 };
@@ -125,7 +127,15 @@ const mergeBatch = async ({ config, pairs, runGate = gateFor(config) }) => {
   const { repo } = config;
   const report = { merged: [], failed: [], left: [], pending: [], gates: 0, lines: [] };
   const saved = new Map(); // gate id -> its checks.json record before this run's first gate with that id
-  let queue = pairs;
+  // each tip once: a tip given by the caller must still be the branch's, else that branch is left out
+  let queue = [];
+  for (const pair of pairs) {
+    const now = commitOf(repo, `refs/heads/${pair.branch}`);
+    if (pair.tip && pair.tip !== now) {
+      report.left.push({ task: pair.task, branch: pair.branch, why: `${pair.branch} moved since it was picked (it is at ${now.slice(0, 12)}, not ${pair.tip.slice(0, 12)})` });
+      report.lines.push(`${pair.task} left out: ${pair.branch} moved since it was picked`);
+    } else queue.push({ task: pair.task, branch: pair.branch, tip: now });
+  }
   const end = (outcome, line) => {
     if (line) report.lines.push(line);
     if (outcome) {
@@ -134,7 +144,7 @@ const mergeBatch = async ({ config, pairs, runGate = gateFor(config) }) => {
       if (report.pending.length) report.lines.push(`not tried: ${report.pending.join(', ')}`);
     }
     const all = report.failed.length + report.left.length + report.pending.length === 0;
-    return { ...report, outcome: outcome || (all ? 'merged' : report.merged.length ? 'partly' : 'none') };
+    return { ...report, outcome: outcome || (all ? 'merged' : report.merged.length ? 'partly' : 'none'), ...(outcome ? { stopped: outcome } : {}) };
   };
 
   // gate on `commit`, the first merges up to `task` -> 'pass' | 'fail', or { stop, line } when nothing can be said
@@ -159,7 +169,7 @@ const mergeBatch = async ({ config, pairs, runGate = gateFor(config) }) => {
     const base = commitOf(repo, `refs/heads/${target}`);
     // the build worktree stays while its gates run: its HEAD keeps the chain of merge commits reachable
     const round = await inWorktree(repo, base, 'a batch of merges is built here', async (dir) => {
-      const { steps, left } = buildChain(dir, queue, repo);
+      const { steps, left } = buildChain(dir, queue);
       report.left.push(...left);
       for (const { task, why } of left) report.lines.push(`${task} left out: ${why}`);
       if (!steps.length) return { next: [] };
@@ -192,7 +202,7 @@ const mergeBatch = async ({ config, pairs, runGate = gateFor(config) }) => {
       if (!fail) return { next: [] };
       report.failed.push(steps[fail - 1].task);
       report.lines.push(`${steps[fail - 1].task} fails the gate${pass ? ` on top of ${steps[pass - 1].task}` : ''}: not merged`);
-      const next = steps.slice(fail).map(({ task, branch }) => ({ task, branch }));
+      const next = steps.slice(fail).map(({ task, branch, tip }) => ({ task, branch, tip }));
       if (next.length) report.lines.push(`again, on the new ${target}: ${next.map(({ task }) => task).join(', ')}`);
       return { next };
     });
@@ -203,12 +213,19 @@ const mergeBatch = async ({ config, pairs, runGate = gateFor(config) }) => {
 };
 
 // Exit codes: 0 all merged, 1 some or none merged, 2 wrong arguments or config.
+// "--tip=TASK-n:<full sha>" -> { task, tip }, or null.
+const TIP = /^--tip=(TASK-\d+(?:\.\d+)*):([0-9a-f]{40}|[0-9a-f]{64})$/i;
+const tipOf = (arg) => { const found = TIP.exec(arg); return found ? { task: found[1].toUpperCase(), tip: found[2].toLowerCase() } : null; };
+
 const main = async (args) => {
-  const pairs = args.map(pairOf);
-  if (pairs.some((pair) => !pair)) {
-    console.error(`usage: ${cliCommand('merge TASK-a:<branch-a> TASK-b:<branch-b> ...')} (or ${cliCommand('merge TASK-n <branch>')} for one)`);
+  const tips = args.filter((arg) => arg.startsWith('--tip=')).map(tipOf);
+  const pairs = args.filter((arg) => !arg.startsWith('--tip=')).map(pairOf);
+  const named = new Set(pairs.filter(Boolean).map(({ task }) => task));
+  if (!pairs.length || pairs.some((pair) => !pair) || tips.some((tip) => !tip || !named.has(tip.task))) {
+    console.error(`usage: ${cliCommand('merge TASK-a:<branch-a> TASK-b:<branch-b> ... [--tip=TASK-a:<sha>]')} (or ${cliCommand('merge TASK-n <branch>')} for one)`);
     process.exit(2);
   }
+  for (const { task, tip } of tips) pairs.find((pair) => pair.task === task).tip = tip;
   const config = require('./config').loadConfigOrExit('merge');
   const stale = staleHookWarning(config);
   if (stale) console.error(stale);
@@ -216,7 +233,7 @@ const main = async (args) => {
     const result = await mergeBatch({ config, pairs });
     const say = result.outcome === 'merged' ? console.log : console.error;
     for (const line of result.lines) say(`merge: ${line}`);
-    say(`merge: ${result.gates} gate run(s); merged: ${result.merged.join(', ') || 'none'}; failing: ${result.failed.join(', ') || 'none'}; left out: ${result.left.map(({ task }) => task).join(', ') || 'none'}${result.pending.length ? `; not tried: ${result.pending.join(', ')}` : ''}`);
+    say(`merge: ${result.gates} gate run(s); merged: ${result.merged.join(', ') || 'none'}; failing: ${result.failed.join(', ') || 'none'}; left out: ${result.left.map(({ task }) => task).join(', ') || 'none'}${result.pending.length ? `; not tried: ${result.pending.join(', ')}` : ''}${result.stopped ? `; stopped: ${result.stopped}` : ''}`);
     process.exitCode = result.outcome === 'merged' ? 0 : 1;
   } catch (error) {
     if (!(error instanceof MergeRefused)) throw error;
@@ -225,4 +242,4 @@ const main = async (args) => {
   }
 };
 
-module.exports = { mergeBatch, pairOf, main };
+module.exports = { mergeBatch, pairOf, tipOf, main };
