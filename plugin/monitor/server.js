@@ -1945,6 +1945,17 @@ const scheduler = createScheduler({
   getState: freshState, git: gitIn, gitRun: gitRunIn, listWorktrees, mainMerges, workSettings, beside: () => credit.beside(),
   writeEnabled: WRITES_ENABLED,
 });
+// The next batch gate, started by the server itself when "autoGate" is on (lib/auto-gate.js). Loaded at the start only: a reader, a
+// replay and a test-state instance never start a gate.
+const startAutoGate = () => {
+  if (!WRITES_ENABLED) return;
+  const { createAutoGate, serverDeps } = require('./lib/auto-gate');
+  createAutoGate({
+    ...serverDeps({ stateDir: STATE_DIR, configFile: CONFIG_FILE, repo: PROJECT, language: config.language, translate: i18n.translate }),
+    readState: freshState, git: (args) => gitIn(PROJECT, args),
+    readLines: async () => { const list = await scheduler.current(); return [...(list.ready || []), ...(list.idle || [])]; },
+  }).begin();
+};
 // A build that reflects everything written before this call (an in-flight build may have read the old files).
 const rebuildFresh = async () => { if (building) await building; return rebuild(); };
 
@@ -2764,6 +2775,7 @@ const serve = () => http.createServer((req, res) => {
   setTimeout(runStateArchive, 60 * 1000).unref?.();
   setInterval(runStateArchive, 6 * 60 * 60 * 1000).unref?.();
   scheduler.start();
+  startAutoGate();
   // the folders of credit runs that a killed server of this state folder left (not in tests, which run against the machine's own temp folder)
   if (WRITES_ENABLED && !process.env.AGENTDESK_KEEP_TEMP) setTimeout(() => removeLeftovers({ stateDir: STATE_DIR }).then((n) => n && console.log(`removed ${n} old folders of credit runs from the temp folder`)), 2000).unref?.();
   if (netProbe && !netFake) netProbe.start();
