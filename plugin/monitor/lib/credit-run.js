@@ -87,6 +87,7 @@ const MAX_LINE = 8 * 1024 * 1024;
 // again, until the cap or the turns are used up (seen with 2.1.358). One such answer may be followed by smaller ones; this many in a row
 // end the run. Not more: three cut answers of Fable cost more than its slice, and three of Sonnet nearly all of theirs.
 const MAX_CUT_CALLS = 2;
+const NEXT_MARGIN = 16000; // tokens of a next request that no line of claude shows, for the bound after our stop
 
 class RunError extends Error {
   constructor(code) { super(`credit run: ${code}`); this.code = code; }
@@ -255,20 +256,23 @@ const INPUT_TOKENS = ['input_tokens', 'cache_read_input_tokens', 'cache_creation
 const tokensOf = (usage, name) => (Number.isFinite(usage?.[name]) && usage[name] > 0 ? usage[name] : 0);
 // After our own stop for cut tool calls claude still says what the run came to. That is taken when every answer that began also ended and its
 // count of tokens holds them all; else null. The stop comes after claude announced its next request: of that one no answer began, so claude
-// has not counted it, and it may be billed. Its input counts at the most it can be: the last answer's, what that one said, and one more
-// answer's length for what the tools gave back. More than one such request, or none announced at all: null.
-const cutStopSpent = ({ result, seen, streamed, requests }, model, reported, known) => {
+// has not counted it, and it may be billed. It counts at the most it can cost. Its input: the last answer's, what that one said, the bytes of
+// what the tools gave back since it began (a token is a byte or more), and a margin for what claude adds itself. Its output: one whole answer.
+// null also with more than one such request or none announced at all, after a try again inside claude, and where a line was too long to read.
+const cutStopSpent = ({ result, seen, streamed, requests, retries, isLineLost }, model, reported, known) => {
   const answers = [...streamed.values()];
   const unanswered = requests - answers.length;
-  const isWhole = reported !== null && answers.length > 0 && (unanswered === 0 || unanswered === 1) && answers.every((answer) => answer.isEnded)
+  const isWhole = reported !== null && answers.length > 0 && !retries.length && !isLineLost && (unanswered === 0 || unanswered === 1) && answers.every((answer) => answer.isEnded)
     && [...seen].every(([id, answer]) => answer.model === '<synthetic>' || streamed.has(id))
     && [...INPUT_TOKENS, 'output_tokens'].every((name) => tokensOf(result.usage, name) >= answers.reduce((sum, answer) => sum + tokensOf(answer.usage, name), 0));
   if (!isWhole) return null;
   const counted = Math.max(known, answers.reduce((sum, answer) => sum + costOf(answer.model, answer.usage, model), 0));
   if (!unanswered) return { spentUsd: counted, basis: 'reported', reportedUsd: reported };
   const last = answers.at(-1);
-  const input = Math.min(CONTEXT_TOKENS, [...INPUT_TOKENS, 'output_tokens'].reduce((sum, name) => sum + tokensOf(last.usage, name), MAX_OUTPUT));
-  return { spentUsd: counted + costOf(last.model, { cache_creation_input_tokens: input }, model), basis: 'highest', reportedUsd: reported };
+  const input = Math.min(CONTEXT_TOKENS, [...INPUT_TOKENS, 'output_tokens'].reduce((sum, name) => sum + tokensOf(last.usage, name), last.toldBytes + NEXT_MARGIN));
+  const next = { cache_creation_input_tokens: input, output_tokens: MAX_OUTPUT };
+  // at the dearest price of a model that may answer it
+  return { spentUsd: counted + Math.max(costOf(last.model, next, model), costOf('', next, model)), basis: 'highest', reportedUsd: reported };
 };
 // An answer that was cut off is billed, but claude's sum does not have it: such a run counts one whole answer more.
 // So does one that the service cut off, unless it is certain that no request of the run was answered beyond what claude counted (lib/credit-wait.js).
@@ -324,7 +328,7 @@ const startRun = ({ claude, key, model, capUsd, prompt, repo, worktreesDir, base
     leaveWorktree(repo, tree, []);
     throw e;
   }
-  const run = { result: null, stopped: '', seen: new Map(), isStarted: false, retry: null, retries: [], isAborted: false, lastBlock: '', cutCalls: 0, requests: 0, streamed: new Map(), answering: null };
+  const run = { result: null, stopped: '', seen: new Map(), isStarted: false, retry: null, retries: [], isAborted: false, lastBlock: '', cutCalls: 0, requests: 0, streamed: new Map(), answering: null, isLineLost: false };
   const started = Date.now();
   let child = null;
   let channel = null;
@@ -345,7 +349,7 @@ const startRun = ({ claude, key, model, capUsd, prompt, repo, worktreesDir, base
   // Why an answer stopped is only in the events of the stream itself: the whole messages that claude prints have no stop_reason.
   const onStream = (part) => {
     if (part?.type === 'message_start' && part.message?.id) {
-      run.answering = { model: part.message.model, usage: { ...part.message.usage }, isEnded: false };
+      run.answering = { model: part.message.model, usage: { ...part.message.usage }, isEnded: false, toldBytes: 0 };
       run.streamed.set(part.message.id, run.answering);
     }
     if (part?.type === 'message_delta' && run.answering) {
@@ -372,6 +376,7 @@ const startRun = ({ claude, key, model, capUsd, prompt, repo, worktreesDir, base
     if (event.type === 'assistant' && event.aborted) run.isAborted = true; // a part of an answer that was cut off
     if (event.type === 'assistant' && event.message?.usage) { run.seen.set(event.message.id, { usage: event.message.usage, model: event.message.model }); onEvent({ answers: answersOf(run.seen) }); }
     if (event.type === 'stream_event') onStream(event.event);
+    if (event.type === 'user' && run.answering) run.answering.toldBytes += Buffer.byteLength(JSON.stringify(event.message?.content ?? ''));
     if (event.type === 'result') run.result = event;
   };
   let rest = '';
@@ -380,7 +385,7 @@ const startRun = ({ claude, key, model, capUsd, prompt, repo, worktreesDir, base
     child.stdout.setEncoding('utf8').on('data', (chunk) => {
       const lines = (rest + chunk).split('\n');
       rest = lines.pop();
-      if (rest.length > MAX_LINE) rest = '';
+      if (rest.length > MAX_LINE) { rest = ''; run.isLineLost = true; }
       lines.forEach(onLine);
     });
     child.stderr.setEncoding('utf8').on('data', (chunk) => { complaint = (complaint + chunk).slice(-20000); });

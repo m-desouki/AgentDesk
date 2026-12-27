@@ -110,14 +110,21 @@ test('a review that was too long comes once more', async (t) => {
   assert.deepEqual(recordOf(made).runs.map(({ kind, outcome }) => [kind, outcome]), [['build', 'done'], ['review', 'too-long'], ['review', 'done']]);
 });
 
-// The two cut answers of the stand-in on Sonnet: 1000 tokens in and 16000 out each. The next request, at most: 1000 + 16000 + one answer more.
+// The two cut answers of the stand-in on Sonnet: 1000 tokens in and 16000 out each. The next request, at most: in, the last answer's 1000 and
+// 16000, what the tools gave back and 16000 more; out, one whole answer.
 const CUT_USD = 2 * (1000 * 2 + 16000 * 10) / 1e6;
-const NEXT_USD = (1000 + 16000 + MAX_OUTPUT) * 4 / 1e6;
+const nextUsd = (toldBytes) => ((1000 + 16000 + toldBytes + 16000) * 4 + MAX_OUTPUT * 10) / 1e6;
 
 test('our stop for cut tool calls: the sum claude reports counts, with the input of the request it had announced; nothing of its diagnostics is kept', async (t) => {
   for (const [cutCalls, spentUsd, basis] of [
     [{ total: 0.33, isNextAsked: false }, 0.33, 'reported'],
-    [{ total: 0.33 }, 0.33 + NEXT_USD, 'highest'],
+    [{ total: 0.33 }, 0.33 + nextUsd(0), 'highest'],
+    // a large tool result within the last cut answer is in the next request's input: its bytes, with the two quotes of the JSON
+    [{ total: 0.33, toldBytes: 100000 }, 0.33 + nextUsd(100002), 'highest'],
+    // never past what a context holds
+    [{ total: 0.33, toldBytes: 1000000 }, 0.33 + worstAnswer('sonnet'), 'highest'],
+    // claude tried a request again: the run counts as any that was cut short
+    [{ total: 0.33, isRetried: true }, 0.33 + worstAnswer('sonnet'), 'highest'],
     // a sum under what the answers cost by the list prices: never less than those
     [{ total: 0.3, isNextAsked: false }, CUT_USD, 'reported'],
     // a count of tokens that does not hold both answers: the run counts one whole answer more, as any run that was cut short
@@ -133,10 +140,10 @@ test('our stop for cut tool calls: the sum claude reports counts, with the input
 
 test('after our stop for cut tool calls the one rerun also happens where little credit is left', async (t) => {
   const made = await newOn(t, { tasks: [] });
-  // $2 of the smallest limit are left
+  // $2.35 of the smallest limit are left: enough for the rerun and the review after the bound, not for one whole answer more
   spend.changeCredit(made.project.root, { capUsd: 5 }, made.env);
-  spend.reserve(made.project.root, { id: 'before00', task: 'TASK-99', model: 'sonnet', reserveUsd: 3, agreedUsd: 5 }, made.env);
-  spend.settle(made.project.root, 'before00', { spentUsd: 3, basis: 'reported', outcome: 'done' }, made.env);
+  spend.reserve(made.project.root, { id: 'before00', task: 'TASK-99', model: 'sonnet', reserveUsd: 2.65, agreedUsd: 5 }, made.env);
+  spend.settle(made.project.root, 'before00', { spentUsd: 2.65, basis: 'reported', outcome: 'done' }, made.env);
   made.tools.plan({ cutCalls: { total: 0.33 } });
   made.list.push('TASK-1');
   const run = (await made.ended(2)).find(({ task }) => task === 'TASK-1'); // the other is the money spent before
