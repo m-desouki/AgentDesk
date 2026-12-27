@@ -5114,7 +5114,6 @@ document.addEventListener('click', (e) => {
 // tasks may start, and it never says anything of the key but whether there is one.
 let credit = null; // the last GET /api/credit
 let creditTimer = 0;
-let creditMisses = 0; // reads that brought nothing while nothing is known yet: asked again, up to 30 times
 let creditTurn = 0; // counts the reads and the changes: an answer to a read that began before the newest of them is old, and is not shown
 let isCreditShown = false;
 let isCreditAsking = false; // a window of the system is open for something on the panel
@@ -5138,8 +5137,6 @@ const readCredit = async () => {
   clearTimeout(creditTimer);
   const isBusy = credit?.runs.some(isActiveRun) || isCreditShown;
   if (isBusy || credit?.enabled) creditTimer = setTimeout(readCredit, isBusy ? 1500 : credit.isReady ? 5000 : 20000);
-  // With no first answer no later read would be set, and a lost yes would never be said.
-  else if (credit === null && (creditMisses += 1) <= 30) creditTimer = setTimeout(readCredit, 2000);
 };
 // The answer, or an Error with the owner's words. There is no time limit: some answers wait for a window of the system.
 const askCredit = async (name, body) => {
