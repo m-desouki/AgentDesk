@@ -652,8 +652,9 @@ const finish = (status, signal) => {
 // A plain command (`npm run verify`) is started directly, exactly as before; one that needs a shell (pipes, &&, quotes) goes through sh.
 // Running it through a shell is intended: it is the project owner's own gate command, from .claude/monitor.json on this computer
 // (or the file AGENTDESK_CONFIG names; `npm run verify` when none is set), never from the page or a request.
-const sleep = gateSafety.sleepWatch();
-const sleepTimer = setInterval(sleep.sample, gateSafety.SLEEP_SAMPLE_MS);
+const sleepSampleMs = Number(process.env.MONITOR_SLEEP_SAMPLE_MS) || gateSafety.SLEEP_SAMPLE_MS; // the variables: tests
+const sleep = gateSafety.sleepWatch({ sampleMs: sleepSampleMs, jumpMs: Number(process.env.MONITOR_SLEEP_JUMP_MS) || undefined });
+const sleepTimer = setInterval(sleep.sample, sleepSampleMs);
 sleepTimer.unref();
 const child = spawn(launch.command, launch.args, spawnOptions);
 // the holder file now names the test group (a gate killed outright leaves it running: the next holder waits for it) and the real start,
