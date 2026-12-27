@@ -361,6 +361,8 @@ const normalize = (raw, file, explicit) => {
   // only a real true or false: "false" in quotes must not leave the janitor on without a word
   const janitorEnabled = raw.janitor?.enabled ?? true;
   if (typeof janitorEnabled !== 'boolean') throw new MonitorConfigError(`${file}: janitor.enabled must be true or false`);
+  const janitorAuto = raw.janitor?.auto ?? true;
+  if (typeof janitorAuto !== 'boolean') throw new MonitorConfigError(`${file}: janitor.auto must be true or false`);
   const unknownKinds = unscopedKinds.filter((kind) => !KNOWN_UNSCOPED_KINDS.includes(kind));
   if (unknownKinds.length) throw new MonitorConfigError(`${file}: janitor.unscopedKinds may only hold ${KNOWN_UNSCOPED_KINDS.join(', ')} (got ${unknownKinds.join(', ')})`);
   const extraPorts = Array.isArray(raw.protectedPorts) ? raw.protectedPorts.map((p) => requirePort(p, file, 'protectedPorts[]')) : [];
@@ -412,6 +414,7 @@ const normalize = (raw, file, explicit) => {
     deploy: { backupPattern: backupPatternOf(raw.deploy?.backupPattern, file) },
     janitor: {
       enabled: janitorEnabled, // false: nothing is closed or removed, by the watcher, a gate or --apply; the dry run still works
+      auto: janitorAuto, // false: the server starts no run of its own (lib/janitor-runs.js)
       unscopedKinds,
       // true: nobody but a gate should run a dev server in the main checkout, so a leftover there is closed whatever its age.
       // false (default): the main checkout is where people work; a dev server there is never closed, only asked about.
