@@ -53,6 +53,7 @@ const { subTagOf, askCredit, creditFirstRefusal } = require('../monitor/lib/cred
 const { dependencyRefusal, overlapRefusal, readDependencyRecord, hasBuild, plainId } = require('../monitor/lib/start-overlap');
 const { closeJobsOfAgent, stoppedFields } = require('../monitor/lib/background-jobs');
 const { modelNameOf } = require('../monitor/lib/model-name');
+const { launchModel } = require('../monitor/lib/task-model');
 const { tasksOf, alsoTasksOf, alsoTasksIn, taskGivenIn, rowOfAgent, worksOn } = require('../monitor/lib/agent-tasks');
 const { rowKeyOf, agentKeyOf } = require('../monitor/lib/row-key');
 const { restoreArchived } = require('../monitor/lib/archived-row');
@@ -190,9 +191,26 @@ const behindDependencies = (config, event) => {
   } catch (error) { logFailure(config, 'PreToolUse', error); return { refusal: '', note: '' }; }
 };
 
+// The task's own model for this launch (lib/task-model.js), as { write, note }. Only a build or fix the main session starts: a review,
+// research or plan run takes its model by its role, and an agent picks its helpers' models itself. A record that cannot be read changes
+// nothing. The note is off with "coordinatorReminders": false; the model is written all the same.
+const taskModel = (config, event) => {
+  const nothing = { write: '', note: '' };
+  try {
+    const input = event.tool_input;
+    if (event.agent_id || !input || typeof input !== 'object') return nothing;
+    const launch = describeLaunch(launchOf(config, event, ''), input.subagent_type);
+    const id = plainId(launch.task);
+    if (launch.role !== 'executor' || !id) return nothing;
+    const task = readDependencyRecord(config.backlogDir).tasks.get(id);
+    const said = launchModel({ id, task, asked: input.model, isFork: String(input.subagent_type || '') === FORK_TYPE, isAuto: event.permission_mode === 'auto' });
+    return config.coordinatorReminders.enabled ? said : { ...said, note: '' };
+  } catch (error) { logFailure(config, 'PreToolUse', error); return nothing; }
+};
+
 // Returns { rowKey, refusal, note }. rowKey: the key to put in the prompt, '' when the prompt stays as it is. A refused launch is
 // not saved. The look and the save are under one lock, so of two launches made at once the second sees the first.
-const saveLaunch = (config, event, credit = null) => {
+const saveLaunch = (config, event, { credit = null, model = '' } = {}) => {
   const now = Date.now();
   const isOver = ({ at, claimedBy }) => isAhead(Date.parse(at), now) || !(now - Date.parse(at) <= (claimedBy ? LAUNCH_KEEP_MS : LAUNCH_WAIT_MS)); // a date that cannot be read is over too
   let rowKey = '';
@@ -209,7 +227,7 @@ const saveLaunch = (config, event, credit = null) => {
     // a prompt that holds a key already: this launch's own needs no change, and another agent's (a copied brief) is replaced in any mode
     const held = rowKeyIn(event.tool_input && event.tool_input.prompt);
     keyAtStart = event.permission_mode === 'auto' && (!held || held === rowKey);
-    launches[event.tool_use_id] = launchOf(config, event, rowKey, keyAtStart);
+    launches[event.tool_use_id] = { ...launchOf(config, event, rowKey, keyAtStart), ...(model ? { model } : {}) };
   });
   return { rowKey: keyAtStart ? '' : rowKey, refusal, note };
 };
@@ -714,7 +732,8 @@ const HANDLERS = {
       process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: danger } }));
       return;
     }
-    const { rowKey, refusal, note: dependencyNote } = saveLaunch(config, event, await askCredit(config, event));
+    const own = taskModel(config, event);
+    const { rowKey, refusal, note: dependencyNote } = saveLaunch(config, event, { credit: await askCredit(config, event), model: own.write });
     if (refusal) {
       process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: refusal } }));
       return;
@@ -725,13 +744,14 @@ const HANDLERS = {
       process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: `AgentDesk: ${taken} runs on the owner's Console credit now, so no agent starts on it. When that run has ended, review its work (monitor_status, consoleCredit). Go on with another task.` } }));
       return;
     }
-    const input = event.tool_input;
+    const input = own.write ? { ...event.tool_input, model: own.write } : event.tool_input;
     let note = '';
-    try { note = launchNote(config, event); } catch (error) { logFailure(config, 'PreToolUse', error); }
-    note = [note, dependencyNote].filter(Boolean).join('\n');
-    const changed = rowKey && input && typeof input === 'object' && typeof input.prompt === 'string';
+    try { note = launchNote(config, { ...event, tool_input: input }); } catch (error) { logFailure(config, 'PreToolUse', error); }
+    note = [note, own.note, dependencyNote].filter(Boolean).join('\n');
+    const keyed = Boolean(rowKey && input && typeof input === 'object' && typeof input.prompt === 'string');
+    const changed = keyed || Boolean(own.write);
     if (!changed && !note) return;
-    process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', ...(changed ? { updatedInput: withRowKey(input, rowKey) } : {}), ...(note ? { additionalContext: note } : {}) } }));
+    process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', ...(changed ? { updatedInput: keyed ? withRowKey(input, rowKey) : input } : {}), ...(note ? { additionalContext: note } : {}) } }));
   },
   PostToolUse: (config, event) => {
     if (isAgentTool(event) && event.tool_use_id) {

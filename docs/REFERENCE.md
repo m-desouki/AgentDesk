@@ -136,6 +136,20 @@ One more key, `root`, is accepted only in a file named by `AGENTDESK_CONFIG`: it
 
 One row on the Work tab, above «Ready now»: how many agents the coordinator session handed work to and how many times it edited files itself, since the monitor's start. It counts the session that was heard from last. Handed out: its `Agent` launches that went through (a refused or failed one is not counted; a background launch counts at once, a foreground one when its agent ends). Edited files itself: its `Edit`, `Write` and `NotebookEdit` calls, refused ones marked, and `Bash` commands that write files (`>`, `>>`, `tee`, `sed -i`, `cp` or `mv` into the project), also when the command then failed. A `sed -i` whose files come from `xargs` or `find -exec` shows as `*`. The reading of `Bash` is conservative: a script or another program that writes is not seen, and neither is a target named by a variable. Devices, temporary folders outside the project, the session's memory folder and plan files are not counted. Agents never count. When the session edited files itself the row turns red and «Show» lists time, tool and file. `"roleLine": false` turns it off.
 
+### The model of a task
+
+A task can carry the model its builds run on, as one label: `model-haiku`, `model-sonnet`, `model-opus` or `model-fable`, given when it is created (`agentdesk task new "title" -l model-opus`, or `backlog task create` with `-l`). When the main session starts a build or fix on that task with no `model` in the call, the launch hook writes the label's model into the call. It reads the label from the main checkout's task file and takes the task as for the row: the id in the description, else the `Task: TASK-n` line.
+
+It never refuses a launch. The call stays as Claude wrote it when:
+
+- the call names a `model`: that one is used, and a line says so when it is not the label's;
+- the task has no such label, its file cannot be read, or it has two or an unknown one (a line says which);
+- the run is a review, research or plan run, or an agent starts it;
+- it is a `fork`, which runs on its parent's model (a line says so);
+- the session is in auto mode, where a changed call can be refused: the line names the model to pass.
+
+A message that resumes an agent is not a launch, so that agent keeps its model. `"coordinatorReminders": false` drops the lines; the model is still written. The `credit-…` labels are apart: they choose the model of work on Console credit only.
+
 ## 2. Commands
 
 The command is a script inside the plugin: `node "<plugin folder>/cli/agentdesk.js" <command> [args]`. It is not on the PATH. Claude gets the full path at session start, and `/agentdesk:status` prints it. The table writes it as `agentdesk <command>`, the name of the [shell function for your own terminal](GUIDE.md#step-3-optional-the-command-in-your-own-terminal). Every command acts on the project that owns the working directory. If the command sandbox blocks one of them, Claude is told to run it outside the sandbox and to say which command and why; [who approves that](GUIDE.md#the-command-sandbox) depends on your permission mode and rules.
