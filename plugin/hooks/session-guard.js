@@ -55,7 +55,7 @@
 //                       end (a pgrep -f loop that matches itself or another waiter) and recorded waits in a cycle, and the one next step
 //                       (lib/idle-stop.js; the facts from the server's /api/schedule/stop-facts, the list «Ready now»). Never when paused,
 //                       load high, no agent place, the plan's limit reached, the message leaves something with the owner or a card was
-//                       made in this turn, or a fact cannot be read. The same situation at most twice a session. Off with
+//                       made in this turn, a wake-up of the session's own (session_crons), or a fact cannot be read. The same situation at most twice a session. Off with
 //                       "coordinatorReminders": false (TASK-549).
 //                     Never when stop_hook_active is set (the turn already continues because of a Stop hook).
 //   PostToolUse(Bash, Monitor) a background shell (or a Monitor command, 0.2.2) running a long job (deploy, verify.js MAIN, bulk-approve, systemd-run) becomes a
@@ -254,20 +254,28 @@ const askStopFacts = (port) => new Promise((resolve) => {
 // A state file that is there but cannot be read: undefined, so that nothing is blocked on a guess.
 const readOrMissing = (file, missing) => (fs.existsSync(file) ? readStateJsonOr(file, undefined) : missing);
 // The same situation (the same items, waits and cycles) is refused at most MAX_IDLE_REFUSALS times a session; another one starts afresh.
+const KEEP_IDLE_KEYS = 30;
 const takeIdleNudge = (config, sessionId, key) => {
   let given = false;
   updateJson(nudgesFile(config), (nudges) => {
     nudges.sessions = nudges.sessions || {};
     const session = nudges.sessions[sessionId] || { questions: [] };
-    const before = session.idleStop && session.idleStop.key === key ? session.idleStop.count : 0;
+    // one count for each situation, so that two that take turns do not start each other afresh; the last KEEP_IDLE_KEYS are kept
+    const counts = session.idleStop && session.idleStop.counts && typeof session.idleStop.counts === 'object' ? { ...session.idleStop.counts } : {};
+    const before = Number(counts[key]) || 0;
     given = before < MAX_IDLE_REFUSALS;
-    nudges.sessions[sessionId] = { ...session, idleStop: { key, count: before + (given ? 1 : 0) }, at: new Date().toISOString() };
+    delete counts[key];
+    counts[key] = before + (given ? 1 : 0);
+    const kept = Object.fromEntries(Object.entries(counts).slice(-KEEP_IDLE_KEYS));
+    nudges.sessions[sessionId] = { ...session, idleStop: { counts: kept }, at: new Date().toISOString() };
   }, {}, { onCorrupt: 'reset' });
   return given;
 };
 const idleAsk = async (config, event, ownerPending) => {
   const background = runningTasks(event);
   if (!background || ownerPending) return ''; // an older Claude Code does not say what still runs
+  // a wake-up the session set itself (ScheduleWakeup, CronCreate, /loop) brings the coordinator back: a wait that can still end
+  if (Array.isArray(event.session_crons) && event.session_crons.length) return '';
   const running = background.filter((task) => !BUTTON_WATCHER.test(String(task.command || '')));
   if (running.some((task) => !patternsIn(task.command).length)) return ''; // something runs that is no pgrep wait: no need to ask the server
   const limits = readOrMissing(path.join(config.stateDir, 'plan-limit.json'), null);

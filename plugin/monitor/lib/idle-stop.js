@@ -9,8 +9,11 @@
 //     wait (monitor_task_wait) is not, unless that wait is in a cycle; a task the monitor starts by itself on the owner's Console credit is not;
 //   - nothing of this project runs: no agent (any session, reviewers, credit runs, `-wait` rows), no gate, no background job or shell of
 //     the session, except a background wait that can never end (deadWaits below) and a job row tied to one;
+//   - a line for the gate goes by the server's own batch-gate rules (lib/auto-gate.js gateHoldOf, reviewedOf, applied in stopFacts): no
+//     hold label, its gate not stopped on purpose nor queued for the machine, and before a gate every review since the build said `pass`;
 //   - and none of the things that make an end right: paused, load high, every agent place taken, the plan's usage limit reached, the
-//     message asks the owner something or a card was made in this turn, or a fact that could not be read.
+//     message asks the owner something or a card was made in this turn, a wake-up the session set itself (the hook: session_crons),
+//     or a fact that could not be read.
 // The list «Ready now» already leaves out what waits on the owner: a card naming the task (a decision, a step, typed words), needs-decision,
 // later or deferred, visual without mockup-ok, hold on a merge, open dependencies (lib/remaining.js startHold).
 // Pure, no I/O.
@@ -21,15 +24,19 @@ const STEP_WORD = { 'start-build': 'build', 'start-fix': 'fix', 'start-review': 
 const MAX_NAMED = 8;
 
 // ---- background waits that can never end -------------------------------------------------------------------------------
-// `while pgrep -f P` (or `until ! pgrep -f P`) goes on while any process's command line matches P. The waiting shell's own command line
-// holds P, so it matches itself unless the pattern is written not to ([a]gentdesk); two such shells match each other. Such a wait never ends.
+// `while pgrep -f P` (or `until ! pgrep -f P`) goes on while any process's command line matches P. Two such shells whose patterns match
+// each other's command lines wait for ever (last night). Its own shell matches too, except where pgrep leaves out its own ancestors: BSD
+// pgrep (macOS) does, unless -a is given; procps pgrep (Linux) leaves out only itself. A loop with another way out (`&& [ $n -lt 20 ]`
+// in its condition, or a break or exit in its body) is bounded and ends.
 const PGREP_WAIT = /\b(?:while|until\s+!)\s+(?:command\s+)?pgrep\b([^;&|\n]*)/g;
+const PGREP_LOOP = /\b(?:while|until\s+!)\s+((?:command\s+)?pgrep\b[^\n]*?)(?:;|\n)\s*do\b([\s\S]*?)\bdone\b/g;
 const TOKEN = /"((?:\\.|[^"\\])*)"|'([^']*)'|(\S+)/g;
 const VALUE_FLAGS = new Set(['-u', '-U', '-g', '-G', '-P', '-s', '-t', '-d', '-F', '-J', '-M', '-N', '-c']);
 
-// The pattern of one `pgrep ...` argument list when it has -f (or --full), else ''.
-const patternOf = (args) => {
+// The pattern of one `pgrep ...` argument list when it has -f (or --full), else '', and whether -a (ancestors too, on BSD) is given.
+const pgrepOf = (args) => {
   let full = false;
+  let ancestors = false;
   let options = true;
   const tokens = [...String(args).matchAll(TOKEN)];
   for (let i = 0; i < tokens.length; i++) {
@@ -39,26 +46,35 @@ const patternOf = (args) => {
       if (bare === '--') { options = false; continue; }
       if (bare === '--full') { full = true; continue; }
       if (VALUE_FLAGS.has(bare)) { i += 1; continue; }
-      if (/^-[A-Za-z]+$/.test(bare)) { if (bare.slice(1).includes('f')) full = true; continue; }
+      if (/^-[A-Za-z]+$/.test(bare)) { if (bare.slice(1).includes('f')) full = true; if (bare.slice(1).includes('a')) ancestors = true; continue; }
     }
-    return full ? (double !== undefined ? double.replace(/\\(.)/g, '$1') : single !== undefined ? single : bare) : '';
+    return { pattern: full ? (double !== undefined ? double.replace(/\\(.)/g, '$1') : single !== undefined ? single : bare) : '', ancestors };
   }
-  return '';
+  return { pattern: '', ancestors };
 };
-const patternsIn = (command) => [...String(command || '').matchAll(PGREP_WAIT)].map((found) => patternOf(found[1])).filter(Boolean);
+const patternsIn = (command) => [...String(command || '').matchAll(PGREP_WAIT)].map((found) => pgrepOf(found[1]).pattern).filter(Boolean);
+// The unbounded pgrep -f wait loops of a command: [{ pattern, ancestors }].
+const loopsIn = (command) => [...String(command || '').matchAll(PGREP_LOOP)].flatMap(([, condition, body]) => {
+  const args = condition.replace(/^(?:command\s+)?pgrep\b/, '');
+  const ownArgs = args.split(/[;&|]/)[0];
+  if (args.slice(ownArgs.length).match(/&&|\|\|/) || /\b(?:break|exit|return)\b/.test(body)) return [];
+  const found = pgrepOf(ownArgs);
+  return found.pattern ? [found] : [];
+});
 // pgrep reads an extended regular expression; what JavaScript cannot read is taken as plain text.
 const matcherOf = (pattern) => {
   try { const re = new RegExp(pattern); return (text) => re.test(text); } catch { return (text) => text.includes(pattern); }
 };
 
 // tasks: the running background tasks ({ id, command }). [{ id, pattern, self, on: [ids of the other dead waits it matches] }].
-// A wait is dead when it matches itself, when it is in a ring of waits that match each other, or when it matches a dead one.
-const deadWaitsOf = (tasks) => {
+// A wait is dead when it matches itself (see above), when it is in a ring of waits that match each other, or when it matches a dead one.
+// platform: process.platform, which says whether pgrep leaves out the shell that waits (darwin, without -a).
+const deadWaitsOf = (tasks, platform = process.platform) => {
   const all = (tasks || []).filter((task) => task && task.id).map((task) => ({ id: String(task.id), command: String(task.command || '') }));
-  const waiters = all.map((task) => ({ ...task, patterns: patternsIn(task.command) })).filter((task) => task.patterns.length);
+  const waiters = all.map((task) => ({ ...task, loops: loopsIn(task.command) })).filter((task) => task.loops.length).map((task) => ({ ...task, patterns: task.loops.map((loop) => loop.pattern) }));
   const targets = new Map(waiters.map((waiter) => {
-    const matches = waiter.patterns.map(matcherOf);
-    return [waiter.id, all.filter((task) => matches.some((match) => match(task.command))).map((task) => task.id)];
+    const matches = waiter.loops.map((loop) => ({ match: matcherOf(loop.pattern), self: platform !== 'darwin' || loop.ancestors }));
+    return [waiter.id, all.filter((task) => matches.some(({ match, self }) => (self || task.id !== waiter.id) && match(task.command))).map((task) => task.id)];
   }));
   const reaches = (from, to) => {
     const seen = new Set();
@@ -104,12 +120,12 @@ const waitCyclesOf = (waits) => {
 // facts: the server's answer; background: what the Stop event says still runs (the button watcher left out), null when Claude Code
 // does not say; agentIdOf(row name): the shell a job or wait row is tied to; jobs: this project's job rows still working (agents.json),
 // with agentId; planLimited, ownerPending, autoGate (monitor.json "autoGate"): from the hook. The result, or null when the turn may end.
-const idleStopOf = ({ facts, background, agentIdOf = () => '', jobs = [], planLimited = false, ownerPending = false, autoGate = false }) => {
+const idleStopOf = ({ facts, background, agentIdOf = () => '', jobs = [], planLimited = false, ownerPending = false, autoGate = false, platform = process.platform }) => {
   if (!facts || typeof facts !== 'object' || !Array.isArray(facts.ready) || facts.status === 'off' || !Array.isArray(background)) return null;
   const { agents, load } = facts;
   if (planLimited || ownerPending || !agents || agents.problem || agents.paused || !load || load.high) return null;
   if (!(Number(agents.running) < Number(agents.limit)) || (facts.gatesRunning || []).length) return null;
-  const deadWaits = deadWaitsOf(background);
+  const deadWaits = deadWaitsOf(background, platform);
   const dead = new Set(deadWaits.map((wait) => wait.id));
   if (background.some((task) => !dead.has(String(task.id)))) return null;
   const isDeadRow = (agentId) => Boolean(agentId) && dead.has(String(agentId));

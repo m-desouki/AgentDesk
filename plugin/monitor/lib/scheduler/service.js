@@ -16,6 +16,8 @@ const { computeEta } = require('../eta');
 const { movesTask } = require('../task-stage');
 const { readStateJsonOr } = require('../state-file');
 const { countAgents, workFacts } = require('../work-settings');
+const { gateHoldOf, reviewedOf } = require('../auto-gate');
+const { tasksOf } = require('../agent-tasks');
 
 const TASK_BRANCH = /^(?:task\/)?(TASK-\d+(?:\.\d+)*)$/i;
 const CURRENT_TTL_MS = 10 * 1000;
@@ -155,10 +157,26 @@ const createScheduler = (deps) => {
     const state = await deps.getState();
     const settings = deps.workSettings();
     const workers = (state.workers || []).filter((worker) => worker && worker.active && !worker.fromWorktree);
+    // A line for the gate goes only by the rules the server's own batch gate uses (lib/auto-gate.js): its row waits for no machine, was
+    // not stopped on purpose and waits on no task, no hold label, and before a gate every review since the last build said `pass`.
+    const rows = new Map(((state.pipeline && state.pipeline.rows) || []).map((row) => [String(row.id).toUpperCase(), row]));
+    const tasks = new Map((state.tasks || []).map((task) => [String(task.id).toUpperCase(), task]));
+    const agents = Object.values(stateFile('agents.json')).filter((agent) => agent && typeof agent === 'object');
+    const gateHeld = [];
+    const fit = (line) => {
+      if (!['task-gate', 'merge'].includes(line.action)) return true;
+      const id = String(line.item).toUpperCase();
+      const beforeGate = line.action === 'task-gate' || line.noGate;
+      const why = gateHoldOf(rows.get(id), tasks.get(id)) || (beforeGate ? reviewedOf(agents.filter((agent) => tasksOf(agent).includes(id))).why || '' : '');
+      if (why) gateHeld.push({ item: line.item, why });
+      return !why;
+    };
+    const lines = (from) => (from || []).filter(fit).map(({ item, action }) => ({ item, action }));
     return {
       status: list.status,
-      ready: (list.ready || []).map(({ item, action }) => ({ item, action })),
-      idle: (list.idle || []).map(({ item, action }) => ({ item, action })), // ready, and nobody moved it for 6 hours
+      ready: lines(list.ready),
+      idle: lines(list.idle), // ready, and nobody moved it for 6 hours
+      gateHeld,
       load: list.room ? { level: list.room.load.level, high: list.room.load.high } : null,
       gatesRunning: (state.machine && state.machine.gateIds) || [],
       working: workers.map((worker) => ({ name: worker.name, ...(worker.kind ? { kind: worker.kind } : {}), ...(worker.credit ? { credit: true } : {}) })),
