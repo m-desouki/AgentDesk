@@ -3649,18 +3649,21 @@ const FAILED_GATE_WINDOW_MS = 24 * 3600 * 1000; // a gate that failed longer ago
 // The status of a task row, one rule from the server's row: a finished one is ok; a waiting one whose own work is done and that waits on
 // another open task (row.waitingOn, set by the server: lib/waiting-on.js) is 'dep', an hourglass that names that task; every other wait
 // keeps the pause icon; run and fail as they are. When the awaited task is Done the server drops waitingOn and the row is itself again.
-// A waiting row says what it waits for (0.2.41): another task (dep, hourglass), its review (review, eye), its next pipeline step
-// (next, clock), or only to be closed (closing, double check). The pause icon is kept for a row nobody works on: stopped, a stale gate,
-// or a task that has not started.
+// A waiting row says what it waits for (0.2.41): another task (dep, hourglass), a review somebody recorded that it waits for
+// (row.reviewWait; review, eye), its next pipeline step (next, clock), or only to be closed (closing, double check). After a run handed
+// back with nothing else on record (row.handedAt) it says just that (send). The pause icon is kept for a row nobody works on: stopped,
+// a stale gate, a task that has not started, or a review that gave no result.
 const rowStatusKind = (row) => {
   if (row.state === 'done') return 'ok';
   if (row.state === 'run' && isHeldRun(row.agent)) return 'wait';
   if (row.state !== 'wait') return row.state;
   if (row.staleGate) return 'wait';
   if (/^TASK-\d+(?:\.\d+)*$/.test(row.waitingOn || '')) return 'dep';
+  if (row.reviewWait) return 'review';
   if (row.stopped || !(row.step >= 1)) return 'wait';
+  if (row.handedAt) return 'send';
   if (row.local && row.step === 2) return 'closing';
-  return row.step === 1 ? 'review' : 'next';
+  return row.step === 1 ? 'wait' : 'next';
 };
 const stageStates = (row, count) => Array.from({ length: count }, (_step, i) => (row.state === 'done' || i < row.step ? 'done' : i === row.step ? row.state : 'todo'));
 // The usual time of the running step, only where a record says it: build and review from the median run of finished agents with the
@@ -3944,7 +3947,11 @@ const idCell = (id, pre) => (pre ? `<span class="ox-c-id">${pre}<span class="en"
 /* bug-mark:end */
 // The task a row waits on, with how many others: "TASK-31 and 3 more".
 const waitingIds = (row) => (row.waitingMore ? txn('pipe.waitingIds', row.waitingMore, { id: row.waitingOn }) : row.waitingOn);
-const pipeWhat = (r) => r.queued && r.state === 'wait' ? tx('pipe.queued') : r.staleGate && r.state === 'wait' ? tx('pipe.staleGate') : rowStatusKind(r) === 'dep' ? tx('pipe.waitingOn', { id: waitingIds(r) }) : r.state === 'done' ? (r.local ? tx('pipe.done') : tx('pipe.live')) : r.local && r.state === 'wait' && r.step === 2 ? tx('pipe.localWait') : r.state === 'run' ? (r.aside ? tx('who.verb')[r.agent.role] : RUN_TEXT[r.step]) : r.state === 'fail' ? FAIL_TEXT[r.step] : WAIT_TEXT[r.step];
+// Around the review a waiting row says what is on record, under its bar too: a recorded wait for one, a hand-back and how long ago,
+// else that nobody is on it.
+const saysRecord = (r) => r.state === 'wait' && !r.queued && !r.staleGate && Boolean(r.reviewWait || r.handedAt || r.step === 1);
+const reviewStepWords = (r) => (r.reviewWait ? WAIT_TEXT[1] : r.handedAt ? tx('pipe.handed', { ago: plainText(sinceC(r.handedAt)) }) : r.stopped ? tx('ilegend.word').stop : WAIT_TEXT[0]);
+const pipeWhat = (r) => r.queued && r.state === 'wait' ? tx('pipe.queued') : r.staleGate && r.state === 'wait' ? tx('pipe.staleGate') : rowStatusKind(r) === 'dep' ? tx('pipe.waitingOn', { id: waitingIds(r) }) : r.state === 'done' ? (r.live ? tx('pipe.live') : tx('pipe.done')) : saysRecord(r) ? reviewStepWords(r) : r.local && r.state === 'wait' && r.step === 2 ? tx('pipe.localWait') : r.state === 'run' ? (r.aside ? tx('who.verb')[r.agent.role] : RUN_TEXT[r.step]) : r.state === 'fail' ? FAIL_TEXT[r.step] : WAIT_TEXT[r.step];
 const ROLE_ICON = { planner: 'clipboard', executor: 'hammer', reviewer: 'eye' };
 // The progress of a row: the number ("≈" in front of an estimate), and for side work one bar (a moving one when there is no basis).
 // progressSources keeps how to work each row's number out again, so the 1s timer moves it without a redraw.
@@ -4070,7 +4077,8 @@ const renderOlder = () => {
 $('older-toggle').onclick = () => { isOlderOpen = !isOlderOpen; renderOlder(); if (isOlderOpen) $('older').scrollIntoView({ block: 'nearest' }); };
 const opsRow = (r) => {
   // the last step of a task with no branch is "Done": until it is closed the row says it waits for that
-  const labels = !r.local ? STEPS : r.state === 'done' ? STEPS_LOCAL : [...STEPS_LOCAL.slice(0, -1), tx('pipe.localClose')];
+  // a finished task with no deploy on record ends on "Done" too, not on the live check
+  const labels = !r.local ? (r.state === 'done' && !r.live ? [...STEPS.slice(0, -1), tx('pipe.done')] : STEPS) : r.state === 'done' ? STEPS_LOCAL : [...STEPS_LOCAL.slice(0, -1), tx('pipe.localClose')];
   const at = Math.min(r.step, labels.length - 1);
   const a = r.agent;
   const usual = rowUsual(r, lastState?.timing, gates?.lanes);
@@ -4088,7 +4096,7 @@ const opsRow = (r) => {
   const p = source(Date.now());
   const cap = tx('pipe.cap', { n: at + 1, total: labels.length, name: labels[at] });
   // under the bar: who works beside the step, or what a waiting row waits on, never the name of a step nobody is doing
-  const doing = p.step || (r.aside || st === 'dep' ? pipeWhat(r) : labels[at]);
+  const doing = p.step || (r.aside || st === 'dep' || saysRecord(r) ? pipeWhat(r) : labels[at]);
   return `<div class="row ox-tr${r.state === 'done' ? ' ox-quiet' : ''}${r.state === 'run' ? stallClass(a) : ''}" data-item="${esc(r.id)}" tabindex="0" data-key="${esc(`pipe:${r.id}:${r.step}:${r.state}:${resultTagOf(r.id) ? 'undelivered' : ''}:${r.waitingOn || ''}`)}" title="${esc(`${r.title}${note ? ` · ${note}` : ''}`)}">
     ${taskSign(st, isHeldRun(a) ? a.step : pipeWhat(r), r.id, asksOwner)}${idCell(r.id, pre)}
     <span class="ox-t ids">${r.state === 'run' ? creditMark(a) : ''}${pre}<span class="ox-id"><span class="en">${esc(r.id)}</span></span>${alsoTasksChip(a)}${r.state === 'run' && a ? stallBadge(a.stall) : ''}${waitingOnChip(r)}${resultTagOf(r.id)}<bdi${bdiDir(r.title)}>${esc(r.title)}</bdi></span>
@@ -4639,7 +4647,7 @@ const renderNow = (s) => {
   const running = open.filter((r) => r.state === 'run').length + liveCount + others.length;
   const onTask = open.filter((r) => rowStatusKind(r) === 'dep').length;
   const waiting = open.filter((r) => rowStatusKind(r) === 'wait').length;
-  const ahead = open.filter((r) => ['review', 'next', 'closing'].includes(rowStatusKind(r))).length; // done with its step, waiting for the next
+  const ahead = open.filter((r) => ['review', 'send', 'next', 'closing'].includes(rowStatusKind(r))).length; // done with its step, waiting for the next
   const failed = open.filter((r) => r.state === 'fail').length + loose.filter((a) => loosePhase(a) === 'failed').length;
   $('ops-cnt').textContent = open.filter((r) => !isEndedCredit(r)).length + liveCount + others.length;
   progressSources.clear();

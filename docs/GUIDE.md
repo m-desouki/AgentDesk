@@ -617,7 +617,8 @@ One table with one row per running task and per side agent (an agent with no tas
 
   | It says | When |
   | --- | --- |
-  | Waits for review | The build has ended, or a review ended without a recorded verdict |
+  | Handed back 4m ago | A build or a review ended and nothing else is on record. A review with a passing verdict is not this: the next step is named |
+  | Waits for the review | Only when somebody recorded that the task waits for one (`agentdesk wait TASK-n --on review`) |
   | Ready for release | The last review was good (a task on the credit: the second model found it good), or the task is Done, and only the merge, the full gate or the deploy is left. The tooltip says which: a Done task with no review on record claims none |
   | Finished | Nothing is left to do |
   | Waits for you | One of your cards names it, or a label such as `needs-decision` holds a task on your credit that has begun |
@@ -628,6 +629,7 @@ One table with one row per running task and per side agent (an agent with no tas
   | Waits for its turn | A task on your credit goes on once another one there has ended |
   | Nobody on it | The task has begun, and no agent works on it |
   | Stopped, Failed | It was stopped, or a step failed; the step is named where it is known |
+  | No agent on it right now | Also at the review step, when a reviewer went silent and nothing was handed back |
 
   The tooltip says more, and the last column has how long ago that was.
 - A task whose own work is done and that **waits on another task** shows an hourglass and says «Waiting on TASK-9», not the pause icon (which stays for a task that was really stopped). The task it waits on is what the coordinator said (`agent.js --task TASK-12 --waiting-on TASK-9`, or `waitingOn` on `monitor_agent` / `monitor_progress`; `none` says it waits on nothing, a new run starts without it), else, before the task's gate, the first of the backlog task's `dependencies` that is not Done (never one that depends back on this task). Once that task is Done the row goes back to its own step. Until then «Ready now» lists it under «Waiting on other work»: «Waits for TASK-9».
