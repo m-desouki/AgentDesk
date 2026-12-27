@@ -22,6 +22,7 @@ const { spawn, spawnSync, execFileSync } = require('child_process');
 const NAMESPACE = 'agentdesk-gate';
 const DISTRUST = 'remote-gate-distrust.json';
 const MAX_REPLY = 64 * 1024 * 1024;
+const MAX_LOG = 256 * 1024 * 1024; // the unpacked log of a run
 const HEX = (n) => new RegExp(`^[0-9a-f]{${n}}$`);
 const REPO_VARIABLES = ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_OBJECT_DIRECTORY', 'GIT_NAMESPACE', 'GIT_PREFIX'];
 const cleanEnv = () => Object.fromEntries(Object.entries(process.env).filter(([name]) => !REPO_VARIABLES.includes(name)));
@@ -30,15 +31,23 @@ const sha256 = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex'
 
 class RemoteGateError extends Error {}
 
-// The framed answer of gate.sh -> { recordText, signature, log (Buffer) }. Throws RemoteGateError.
+// The framed answer of gate.sh -> { recordText, signature, packedLog (the gzip as sent: readLog unpacks it, only after the signature
+// is checked) }. Throws RemoteGateError.
 const parseReply = (text) => {
   const said = /^AGENTDESK-GATE-ERROR (.*)$/m.exec(text);
   if (said) throw new RemoteGateError(`the runner refused: ${said[1].slice(0, 300)}`);
   const framed = /^AGENTDESK-GATE-RECORD\n(\{.*\})\nAGENTDESK-GATE-SIGNATURE\n(-----BEGIN SSH SIGNATURE-----\n[A-Za-z0-9+/=\n]+?\n-----END SSH SIGNATURE-----)\nAGENTDESK-GATE-LOG\n([A-Za-z0-9+/=\n]*?)\n?AGENTDESK-GATE-END\n?$/m.exec(text);
   if (!framed) throw new RemoteGateError('the runner gave no signed record');
-  let log;
-  try { log = zlib.gunzipSync(Buffer.from(framed[3].replace(/\n/g, ''), 'base64')); } catch { throw new RemoteGateError('the log of the run could not be read'); }
-  return { recordText: `${framed[1]}\n`, signature: `${framed[2]}\n`, log };
+  return { recordText: `${framed[1]}\n`, signature: `${framed[2]}\n`, packedLog: Buffer.from(framed[3].replace(/\n/g, ''), 'base64') };
+};
+
+// The gzipped log of a run -> its bytes, never more than maxBytes: a few bytes that unpack to gigabytes stop at the limit. Throws RemoteGateError.
+const readLog = (packedLog, maxBytes = MAX_LOG) => {
+  try { return zlib.gunzipSync(packedLog, { maxOutputLength: maxBytes }); }
+  catch (error) {
+    if (error.code === 'ERR_BUFFER_TOO_LARGE' || error instanceof RangeError) throw new RemoteGateError(`the log of the run unpacks to more than ${Math.round(maxBytes / 1048576)} MB`);
+    throw new RemoteGateError('the log of the run could not be read');
+  }
 };
 
 // ssh-keygen -Y verify: is recordText signed by `runner`, as allowedSigners names it, for this namespace?
@@ -102,10 +111,19 @@ const runProcess = (program, args, { input, cwd, stdio, timeoutMs, maxBytes = MA
   child.on('close', (status, signal) => settle(status, signal));
 });
 
-// The ssh call to the runner; the bundle is its stdin. The user's ssh config applies (a ProxyCommand, the known host key).
+// The options of both ssh calls: only this key, never a question, and only a server key that is already in known_hosts
+// (StrictHostKeyChecking=yes: an unknown or changed key stops the call instead of being accepted). The user's ssh config applies
+// (a ProxyCommand, the known_hosts file).
+const sshOptions = (settings) => ['-T', '-i', settings.identity, '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=30'];
+
+// ssh's own words when the server's key is not one it knows, or changed -> what the owner does about it; '' for any other error.
+const hostKeyAdvice = (stderr, settings) => (/Host key verification failed|host key is known|REMOTE HOST IDENTIFICATION HAS CHANGED/i.test(stderr || '')
+  ? `the key of the server ${settings.host} is not in your known_hosts, or it changed, so ssh stopped before sending anything: on the server, read its fingerprint (ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub); then run ssh ${settings.user}@${settings.host} once in a terminal and answer yes only when it shows the same fingerprint`
+  : '');
+
+// The ssh call to the runner; the bundle is its stdin.
 const sshTransport = ({ settings, commit, nonce, bundle }) => runProcess('ssh', [
-  '-T', '-i', settings.identity, '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=30',
-  '-o', 'ServerAliveInterval=30', '-o', 'ServerAliveCountMax=10', `${settings.user}@${settings.host}`, `run ${commit} ${nonce}`,
+  ...sshOptions(settings), '-o', 'ServerAliveInterval=30', '-o', 'ServerAliveCountMax=10', `${settings.user}@${settings.host}`, `run ${commit} ${nonce}`,
 ], { input: bundle, timeoutMs: settings.timeoutSeconds * 1000 });
 
 // The short lane of what only macOS can test, in the merge checkout -> 'pass' | 'fail' | 'none' (stopped).
@@ -147,15 +165,20 @@ const askRunner = async ({ config, dir, commit, transport = sshTransport, print 
     const seconds = Math.round((Date.now() - started) / 1000);
     if (reply.timedOut) return { result: 'none', record: null, problems: [`no answer within gate.remote.timeoutSeconds (${settings.timeoutSeconds})`] };
     if (reply.error || reply.signal) return { result: 'none', record: null, problems: [`ssh did not run to its end: ${reply.error ? reply.error.message : reply.signal}`] };
+    const advice = hostKeyAdvice(reply.stderr, settings);
+    if (advice) return { result: 'none', record: null, problems: [advice] };
     let parsed;
     try { parsed = parseReply(reply.stdout); }
     catch (error) { return { result: 'none', record: null, problems: [`${error.message}${reply.stderr.trim() ? ` (ssh: ${reply.stderr.trim().split('\n').slice(-2).join(' ').slice(0, 300)})` : ''}`] }; }
+    // the signature first: nothing of an answer that is not the runner's is unpacked
     try { verifySignature({ recordText: parsed.recordText, signature: parsed.signature, allowedSigners: settings.allowedSigners, runner: settings.runner }); }
     catch (error) { return { result: 'none', record: null, problems: [error.message] }; }
     let record;
     try { record = JSON.parse(parsed.recordText); } catch { return { result: 'none', record: null, problems: ['the signed record is not JSON'] }; }
-    const logFile = saveLog(config, commit, nonce, parsed.log);
-    const problems = recordProblems({ record, commit, tree, nonce, runner: settings.runner, log: parsed.log, allowedSkips: settings.allowedSkips });
+    let log;
+    try { log = readLog(parsed.packedLog); } catch (error) { return { result: 'none', record: null, problems: [error.message] }; }
+    const logFile = saveLog(config, commit, nonce, log);
+    const problems = recordProblems({ record, commit, tree, nonce, runner: settings.runner, log, allowedSkips: settings.allowedSkips });
     print(`remote gate: signed answer of ${record.runner} after ${seconds}s: ${record.result} (${countsLine(record)}); log ${logFile}`);
     for (const name of (record.failed || []).slice(0, 10)) print(`remote gate: failed: ${name}`);
     return { result: problems.length ? 'none' : record.result, record, problems, logFile };
@@ -251,9 +274,11 @@ const main = async () => {
   const settings = config.gate.remote;
   if (!settings.host) { console.error('remote-gate: gate.remote.host is not set in monitor.json'); process.exit(2); }
   if (verb === 'info') {
-    const reply = await runProcess('ssh', ['-T', '-i', settings.identity, '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=30', `${settings.user}@${settings.host}`, 'info'], { timeoutMs: 120000 });
+    const reply = await runProcess('ssh', [...sshOptions(settings), `${settings.user}@${settings.host}`, 'info'], { timeoutMs: 120000 });
     process.stdout.write(reply.stdout);
     if (reply.stderr.trim()) process.stderr.write(reply.stderr);
+    const advice = hostKeyAdvice(reply.stderr, settings);
+    if (advice) console.error(`remote-gate: ${advice}`);
     process.exitCode = /^AGENTDESK-GATE-INFO /m.test(reply.stdout) ? 0 : 1;
     return;
   }
@@ -273,5 +298,5 @@ const main = async () => {
   }
 };
 
-module.exports = { NAMESPACE, DISTRUST, RemoteGateError, parseReply, verifySignature, recordProblems, askRunner, runRemoteGate, runMacLane, sshTransport };
+module.exports = { NAMESPACE, DISTRUST, MAX_LOG, RemoteGateError, parseReply, readLog, sshOptions, hostKeyAdvice, verifySignature, recordProblems, askRunner, runRemoteGate, runMacLane, sshTransport };
 if (require.main === module) main();

@@ -21,6 +21,9 @@ CONCURRENCY=$CORES
 MEMORY=8g
 TIMEOUT_S=2700
 MAX_BUNDLE=$((256 * 1024 * 1024))
+# what the bundle's commit may unpack to (its checkout), and the run's log: the Mac refuses a log over 256 MB too
+MAX_TREE=$((1024 * 1024 * 1024))
+MAX_LOG=$((256 * 1024 * 1024))
 KEY="$HOME/.gate/runner_signing_key"
 RUNNER=$(cat "$LIB/runner" 2>/dev/null)
 export XDG_RUNTIME_DIR="/run/user/$(id -u)"
@@ -62,7 +65,13 @@ size=$(stat -c %s "$run/in.bundle")
 git init -q "$run/src" && cd "$run/src" || fail "git init"
 git bundle verify -q "$run/in.bundle" >/dev/null 2>&1 || fail "not a complete git bundle"
 git fetch -q --no-tags "$run/in.bundle" "+HEAD:refs/remotes/bundle/head" 2>/dev/null || fail "the bundle could not be read"
+git cat-file -e "$commit^{commit}" 2>/dev/null || fail "the bundle does not hold $commit"
+# the objects stay packed until the checkout: what it would write is summed first, and what it wrote is measured after
+unpacked=$(git ls-tree -r -l "$commit" | awk '$4 ~ /^[0-9]+$/ { s += $4 } END { print s + 0 }')
+[ "$unpacked" -le "$MAX_TREE" ] || fail "the commit unpacks to $unpacked bytes, more than $MAX_TREE"
 git -c advice.detachedHead=false checkout -q -B main "$commit" 2>/dev/null || fail "the bundle does not hold $commit"
+unpacked=$(du -sb --exclude=.git "$run/src" | cut -f1)
+[ "$unpacked" -le "$MAX_TREE" ] || fail "the checkout is $unpacked bytes, more than $MAX_TREE"
 tree=$(git rev-parse --verify "$commit^{tree}") || fail "no tree"
 git update-ref -d refs/remotes/bundle/head
 rm -f "$run/in.bundle"
@@ -75,15 +84,23 @@ main_pid=$$
 keepalive=$!
 cleanup() { kill "$keepalive" 2>/dev/null; docker rm -f "$name" >/dev/null 2>&1; rm -rf "$run"; }
 # A short TMPDIR inside the container: Chrome dies on a socket path over ~100 characters.
-timeout -k 30 "$TIMEOUT_S" docker run --rm --name "$name" --network none --cpus "$CPUS" --cpu-shares 512 \
-  --memory "$MEMORY" --memory-swap "$MEMORY" --pids-limit 4096 --security-opt no-new-privileges --cap-drop ALL --init --shm-size 1g \
-  -e TMPDIR=/tmp -v "$run/src:/src:ro" "$IMAGE" \
-  sh -c "cp -a /src/. /work/ && cd /work && exec npm test -- --test-reporter=tap --test-concurrency=$CONCURRENCY" >"$run/log" 2>&1 &
+# The log keeps at most MAX_LOG + 1 bytes: past that the container is removed (which ends the run) and the rest is thrown away.
+( timeout -k 30 "$TIMEOUT_S" docker run --rm --name "$name" --network none --cpus "$CPUS" --cpu-shares 512 \
+    --memory "$MEMORY" --memory-swap "$MEMORY" --pids-limit 4096 --security-opt no-new-privileges --cap-drop ALL --init --shm-size 1g \
+    -e TMPDIR=/tmp -v "$run/src:/src:ro" "$IMAGE" \
+    sh -c "cp -a /src/. /work/ && cd /work && exec npm test -- --test-reporter=tap --test-concurrency=$CONCURRENCY" 2>&1
+  echo $? >"$run/status"
+) | (
+  head -c $((MAX_LOG + 1)) >"$run/log"
+  [ "$(stat -c %s "$run/log")" -le "$MAX_LOG" ] || docker rm -f "$name" >/dev/null 2>&1
+  cat >/dev/null
+) &
 wait $!
-status=$?
+status=$(cat "$run/status" 2>/dev/null || echo 1)
 kill "$keepalive" 2>/dev/null
 finished=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 docker rm -f "$name" >/dev/null 2>&1
+[ "$(stat -c %s "$run/log")" -le "$MAX_LOG" ] || fail "log too large: the run wrote more than $MAX_LOG bytes"
 
 docker run --rm --network none --user 0:0 --cpus 1 --memory 1g --security-opt no-new-privileges --cap-drop ALL \
   -v "$run/log:/gate/log:ro" -v "$LIB/summarize.js:/gate/summarize.js:ro" "$IMAGE" \
