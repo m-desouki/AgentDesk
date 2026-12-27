@@ -233,6 +233,9 @@ test('the run is on the page: running while it waits for the runner, then passed
   const done = checks()['TASK-1'];
   assert.deepEqual([done.result, done.lane, done.commit, done.tree, done.runner, done.exitCode], ['passed', 'remote', setup.commit, setup.tree, RUNNER, 0]);
   assert.ok(fs.existsSync(done.log) && done.finishedAt && done.nonce === runner.calls[0].nonce);
+  const runs = JSON.parse(fs.readFileSync(path.join(setup.config.stateDir, 'gate-runs.json'), 'utf8'));
+  assert.deepEqual([runs.remote.length, runs.remote[0].task, runs.remote[0].commit, runs.full], [1, 'TASK-1', setup.commit, undefined]);
+  assert.equal(require('../plugin/monitor/lib/today').todaySummary({ gateRuns: runs }).gatesPassed, 1, 'counted in the passed gates of the day');
   const failing = runnerStub(setup, { change: (record) => ({ ...record, result: 'fail', counts: { ...record.counts, fail: 1 }, failed: ['x'] }) });
   await remote.runRemoteGate({ config: setup.config, task: 'TASK-2', dir: setup.dir, commit: setup.commit }, { ...quiet, transport: failing.transport });
   assert.deepEqual([checks()['TASK-2'].result, checks()['TASK-2'].failedTests], ['failed', ['x']]);

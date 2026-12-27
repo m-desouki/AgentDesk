@@ -189,8 +189,16 @@ const runRemoteGate = async ({ config, task, dir, commit, batch = [] }, deps = {
   const tree = git(dir, ['rev-parse', '--verify', 'HEAD^{tree}']);
   recordRun(config, task, batch, { result: 'running', commit, tree, startedAt, owner: process.pid, runner: settings.runner });
   const finish = (result, fields, note) => {
-    recordRun(config, task, batch, { result: RESULT_WORD[result] || 'stopped', exitCode: result === 'pass' ? 0 : 1, commit, tree, startedAt, finishedAt: new Date().toISOString(),
-      seconds: Math.round((Date.now() - Date.parse(startedAt)) / 1000), runner: settings.runner, ...fields, ...(note ? { note } : {}) });
+    const finishedAt = new Date().toISOString();
+    const seconds = Math.round((Date.now() - Date.parse(startedAt)) / 1000);
+    recordRun(config, task, batch, { result: RESULT_WORD[result] || 'stopped', exitCode: result === 'pass' ? 0 : 1, commit, tree, startedAt, finishedAt, seconds, runner: settings.runner, ...fields, ...(note ? { note } : {}) });
+    // a pass is one of the day's passed gates (gate-runs.json); its own lane keeps the server's times out of this computer's estimates
+    if (result === 'pass') {
+      try {
+        const { runsFile, addRun } = require('./gate-estimate');
+        require('./safe-write').updateJson(runsFile(config.stateDir), (runs) => { addRun(runs, 'remote', { seconds: Math.max(1, seconds), at: finishedAt, task, commit }); }, {}, { onCorrupt: 'reset' });
+      } catch (error) { console.error(`remote gate: gate-runs.json could not be written: ${error.message}`); }
+    }
     return { result, record: fields };
   };
   let asked;
