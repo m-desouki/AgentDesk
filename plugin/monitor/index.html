@@ -4723,13 +4723,15 @@ $('model-legend').title = tx('legend.title');
 // pulsing dot of a running row, and the bug (taskSign). Then the "who" place: a model's cloud is the model key's, beside it; a gate's lane
 // (LANE_ICON), a deploy, a background job's machine (hostDot: this one and the server), and the dash of a row with no known model.
 const ICON_LEGEND_SIGNS = ['run', 'next', 'review', 'dep', 'closing', 'wait', 'ok', 'fail', 'stop', 'send', 'k-info', 'k-warn'];
+// one icon per drawing: where this machine is Linux too, both say the same, though each string names its own machine
+const hostIcons = () => [...new Map([hostDot('local'), hostDot('server')].filter(Boolean).map((dot) => [dot.slice(dot.indexOf('<svg')), dot])).values()].join('');
 const iconLegendItems = () => [
   ...ICON_LEGEND_SIGNS.slice(0, 1).map((kind) => [kind, stIcon(kind, '')]),
   ['bug', `<span class="ox-st is-bug il-bug">${ico('bug')}</span>`],
   ...ICON_LEGEND_SIGNS.slice(1).map((kind) => [kind, stIcon(kind, '')]),
   ['|'],
   ...Object.keys(LANE_ICON).sort((a, b) => (a === 'full' ? -1 : b === 'full' ? 1 : 0)).map((lane) => [lane, laneIcon(lane)]),
-  ['deploy', DEPLOY_WHO()], ['host', [...new Set([hostDot('local'), hostDot('server')].filter(Boolean))].join('')], ['none', DASH],
+  ['deploy', DEPLOY_WHO()], ['host', hostIcons()], ['none', DASH],
 ];
 let iconLegendHtml = '';
 const paintIconLegend = () => {

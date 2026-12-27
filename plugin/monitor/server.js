@@ -1904,7 +1904,7 @@ const GIT_ROOT_RE = /^(HEAD|packed-refs)$/;
 const GIT_WT_RE = /(^|[\\/])HEAD$/;
 const WATCH_SPECS = [
   { key: 'state', dir: STATE_DIR, recursive: false, re: STATE_RE }, // the state files sit directly in the folder; logs/ and reports/ below it are not watched
-  { key: 'config', dir: path.dirname(CONFIG_FILE), recursive: false, re: new RegExp(`^${path.basename(CONFIG_FILE).replace(/\./g, '\\.')}$`) },
+  { key: 'config', dir: path.dirname(CONFIG_FILE), recursive: false, re: new RegExp(`^${path.basename(CONFIG_FILE).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`) },
   { key: 'backlog', dir: BACKLOG_DIR, recursive: true, re: BACKLOG_RE },
   { key: 'git-root', dir: gitDir, recursive: false, re: GIT_ROOT_RE }, // dir, not file: git replaces HEAD/packed-refs via rename
   { key: 'git-heads', dir: () => path.join(gitDir(), 'refs', 'heads'), recursive: true, re: /./ },

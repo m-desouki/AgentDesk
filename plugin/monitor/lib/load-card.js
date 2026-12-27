@@ -109,7 +109,8 @@ const forgetCard = (stateDir, task) => { try { fs.rmSync(cardFile(stateDir, task
 // (anything that writes the state folder can write one), so the decision itself must say so: its own title is this code's title for
 // that gate id, its explanation (details.json) offers exactly this code's two options, it is still open, and the backlog dated it no
 // earlier than the minute the gate started. Anything else is never closed: only the file goes.
-const titlePattern = (template, task) => new RegExp(`^${template.split(/(\{\w+\})/).map((part) => (part === '{id}' ? task.replace(/[.]/g, '\\.') : /^\{\w+\}$/.test(part) ? '.+' : part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))).join('')}$`);
+const literal = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const titlePattern = (template, task) => new RegExp(`^${template.split(/(\{\w+\})/).map((part) => (part === '{id}' ? literal(task) : /^\{\w+\}$/.test(part) ? '.+' : literal(part))).join('')}$`);
 const isLoadCard = ({ backlogDir, stateDir, card, task, gateStart, translate, language }) => {
   const decisions = require('./decisions');
   const name = decisions.decisionFile(backlogDir, card);
