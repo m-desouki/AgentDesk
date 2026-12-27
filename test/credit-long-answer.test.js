@@ -110,6 +110,38 @@ test('a review that was too long comes once more', async (t) => {
   assert.deepEqual(recordOf(made).runs.map(({ kind, outcome }) => [kind, outcome]), [['build', 'done'], ['review', 'too-long'], ['review', 'done']]);
 });
 
+// The two cut answers of the stand-in on Sonnet: 1000 tokens in and 16000 out each. The next request, at most: 1000 + 16000 + one answer more.
+const CUT_USD = 2 * (1000 * 2 + 16000 * 10) / 1e6;
+const NEXT_USD = (1000 + 16000 + MAX_OUTPUT) * 4 / 1e6;
+
+test('our stop for cut tool calls: the sum claude reports counts, with the input of the request it had announced; nothing of its diagnostics is kept', async (t) => {
+  for (const [cutCalls, spentUsd, basis] of [
+    [{ total: 0.33, isNextAsked: false }, 0.33, 'reported'],
+    [{ total: 0.33 }, 0.33 + NEXT_USD, 'highest'],
+    // a sum under what the answers cost is not taken: the run counts one whole answer more, as any run that was cut short
+    [{ total: CUT_USD - 0.1 }, CUT_USD - 0.1 + worstAnswer('sonnet'), 'highest'],
+  ]) {
+    const { run, tools } = newRun(t, 'done', { model: 'sonnet', capUsd: 2 });
+    tools.plan({ cutCalls });
+    const result = await run.done;
+    assert.deepEqual([result.outcome, result.basis, result.message, result.reason, Boolean(result.tip)], ['too-long', basis, '', undefined, true], JSON.stringify(cutCalls));
+    if (cutCalls.total >= CUT_USD) assert.ok(Math.abs(result.spentUsd - spentUsd) < 1e-9, `${result.spentUsd}, not ${spentUsd}`);
+    assert.ok(result.spentUsd >= cutCalls.total && result.spentUsd >= CUT_USD - 1e-9, String(result.spentUsd));
+    if (cutCalls.total < CUT_USD) assert.ok(result.spentUsd > worstAnswer('sonnet'), String(result.spentUsd));
+  }
+});
+
+test('after our stop for cut tool calls the one rerun also happens where little credit is left', async (t) => {
+  const made = await newOn(t, { tasks: [] });
+  spend.changeCredit(made.project.root, { capUsd: 2 }, made.env);
+  made.tools.plan({ cutCalls: { total: 0.33 } });
+  made.list.push('TASK-1');
+  const [run] = await made.ended(1);
+  const { runs } = recordOf(made);
+  assert.deepEqual([run.outcome, runs.map(({ kind, outcome }) => `${kind} ${outcome}`)], ['done', ['build too-long', 'build done', 'review done']]);
+  assert.ok(runs[0].spentUsd >= 0.33, String(runs[0].spentUsd));
+});
+
 test('the record takes one more run after a run that was too long, never a third', () => {
   const env = { AGENTDESK_HOME: require('path').join(require('./helpers').tmpDir('credit-long-'), 'desk') };
   const root = require('./helpers').tmpDir();

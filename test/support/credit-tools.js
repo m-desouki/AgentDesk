@@ -46,6 +46,8 @@ const ZENITY = `if (args[0] === '--password') return plan.typed === undefined ? 
 // plan.capRuns { build, fix, review }: the first so many runs of the kind use up their slice (total_cost_usd plan.capUsd, 0.5 when not given). What each of
 // them writes before: plan.capWrites, one word or a list by the run of the kind: 'new' (a file of its own: something new), 'same' (new file.txt again),
 // 'none', 'add:<file>' or 'drop:<file>'.
+// plan.cutCalls { total, isNextAsked }: the first build answers with tool calls that are cut off, as 2.1.358 prints them, and waits for our stop; then it
+// says `total` as what it all cost. isNextAsked false: it had not announced a next request.
 const BEGUN = { input_tokens: 300, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 1 };
 const FAILURES = {
   offline: { api_error_status: null, api_error: 'connection_failed', result: 'API Error: Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED)' },
@@ -104,6 +106,22 @@ const CLAUDE = `const FAILURES = ${JSON.stringify(FAILURES)}; const send = (even
   }
   const kindOfCall = (call) => (call.args.includes('--json-schema') ? 'review' : call.input.startsWith('A review asked') ? 'fix' : 'build');
   const nth = before.filter((call) => kindOfCall(call) === kind).length - 1; // this call is the last of them
+  if (plan.cutCalls && kind === 'build' && nth === 0) {
+    const stream = (event) => send({ type: 'stream_event', event }); const ask = () => send({ type: 'system', subtype: 'status', status: 'requesting' });
+    fs.writeFileSync('half.txt', 'half');
+    const waiting = setInterval(() => {}, 1000);
+    process.on('SIGINT', () => { clearInterval(waiting); send({ type: 'result', subtype: 'error_during_execution', is_error: true, stop_reason: 'max_tokens', errors: ['[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=max_tokens'],
+      usage: { ...usage, input_tokens: 2000, output_tokens: 32000 }, total_cost_usd: plan.cutCalls.total }); });
+    for (const id of ['c1', 'c2']) {
+      ask();
+      stream({ type: 'message_start', message: { id, model, usage: { ...usage, output_tokens: 1 } } });
+      send({ type: 'assistant', message: { id, model, usage: { ...usage, output_tokens: 1 } } });
+      stream({ type: 'content_block_start', content_block: { type: 'tool_use' } });
+      stream({ type: 'message_delta', delta: { stop_reason: 'max_tokens' }, usage: { output_tokens: 16000 } });
+    }
+    if (plan.cutCalls.isNextAsked !== false) ask();
+    return;
+  }
   if (plan.capRuns && nth < (plan.capRuns[kind] || 0)) {
     send({ type: 'assistant', message: { id: 'm1', model, usage } });
     const writes = (Array.isArray(plan.capWrites) ? plan.capWrites[nth] : plan.capWrites) || 'new';

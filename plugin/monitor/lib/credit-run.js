@@ -30,7 +30,9 @@
 //              'too-long' (an answer passed MAX_OUTPUT and claude gave up, or MAX_CUT_CALLS answers in a row passed it inside a tool call: what
 //              the run wrote is committed, lib/credit-service.js goes on once) |
 //              'network' | 'overloaded': the service failed and not the work, so it may be tried again (lib/credit-wait.js)
-//     message  claude's last words, or its error: cleaned of the key and of anything shaped like one, at most 2000 characters
+//     message  claude's last words, or its error: cleaned of the key and of anything shaped like one, at most 2000 characters. '' after our own
+//              stop for cut tool calls: what claude says then is a note for its makers
+//     basis    'reported': spentUsd is claude's own sum. 'highest': the most the run can have cost
 //
 // WHERE THE KEY GOES
 //   From this server's memory to that one claude, which asks for it with its apiKeyHelper (lib/key-channel.js) when it gets the task, and
@@ -59,7 +61,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawn, execFileSync } = require('child_process');
-const { MODELS, MAX_OUTPUT, SLICE_ENDS, costOf, worstAnswer, reserveFor } = require('./credit-models');
+const { MODELS, MAX_OUTPUT, CONTEXT_TOKENS, SLICE_ENDS, costOf, worstAnswer, reserveFor } = require('./credit-models');
 const { SCHEMA } = require('./credit-review');
 const { redact } = require('./redact');
 const { openKeyChannel } = require('./key-channel');
@@ -249,10 +251,30 @@ const outcomeOf = ({ stopped, isStarted, result, retry }) => {
 };
 // claude writes its own words about an error as an answer of the model '<synthetic>'.
 const answersOf = (seen) => [...seen.values()].filter((answer) => answer.model !== '<synthetic>').length;
+const INPUT_TOKENS = ['input_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens'];
+const tokensOf = (usage, name) => (Number.isFinite(usage?.[name]) && usage[name] > 0 ? usage[name] : 0);
+// After our own stop for cut tool calls claude still says what the run came to. That is taken when every answer that began also ended and its
+// count of tokens holds them all; else null. The stop comes after claude announced its next request: of that one no answer began, so claude
+// has not counted it, and it may be billed. Its input counts at the most it can be: the last answer's, what that one said, and one more
+// answer's length for what the tools gave back. More than one such request, or none announced at all: null.
+const cutStopSpent = ({ result, seen, streamed, requests }, model, reported, known) => {
+  const answers = [...streamed.values()];
+  const unanswered = requests - answers.length;
+  const isWhole = reported !== null && answers.length > 0 && (unanswered === 0 || unanswered === 1) && answers.every((answer) => answer.isEnded)
+    && [...seen].every(([id, answer]) => answer.model === '<synthetic>' || streamed.has(id))
+    && [...INPUT_TOKENS, 'output_tokens'].every((name) => tokensOf(result.usage, name) >= answers.reduce((sum, answer) => sum + tokensOf(answer.usage, name), 0));
+  if (!isWhole) return null;
+  const counted = Math.max(known, answers.reduce((sum, answer) => sum + costOf(answer.model, answer.usage, model), 0));
+  if (!unanswered) return { spentUsd: counted, basis: 'reported', reportedUsd: reported };
+  const last = answers.at(-1);
+  const input = Math.min(CONTEXT_TOKENS, [...INPUT_TOKENS, 'output_tokens'].reduce((sum, name) => sum + tokensOf(last.usage, name), MAX_OUTPUT));
+  return { spentUsd: counted + costOf(last.model, { cache_creation_input_tokens: input }, model), basis: 'highest', reportedUsd: reported };
+};
 // An answer that was cut off is billed, but claude's sum does not have it: such a run counts one whole answer more.
 // So does one that the service cut off, unless it is certain that no request of the run was answered beyond what claude counted (lib/credit-wait.js).
 // Each answer costs what the model that gave it costs: claude can go on with another one than we asked for.
-const spentOf = ({ result, seen, stopped, isStarted, retries, isAborted }, model, capUsd, ended) => {
+const spentOf = (run, model, capUsd, ended) => {
+  const { result, seen, stopped, isStarted, retries, isAborted } = run;
   const arrived = [...seen.values()].reduce((sum, answer) => sum + costOf(answer.model, answer.usage, model), 0);
   const reported = result && Number.isFinite(result.total_cost_usd) && result.total_cost_usd >= 0 ? result.total_cost_usd : null;
   const known = Math.max(arrived, reported ?? 0);
@@ -260,6 +282,8 @@ const spentOf = ({ result, seen, stopped, isStarted, retries, isAborted }, model
   const answers = [...seen.values()].filter((answer) => answer.model !== '<synthetic>').map((answer) => answer.usage);
   const isLost = WAITS.includes(ended) && !stopped && mayHideAnswer({ ended, text: wordsOf(result), retries, usage: result.usage, answers, isAborted });
   if (reported !== null && !stopped && !isLost) return { spentUsd: known, basis: 'reported', reportedUsd: reported };
+  const ownStop = stopped === 'too-long' ? cutStopSpent(run, model, reported, known) : null;
+  if (ownStop) return ownStop;
   return { spentUsd: Math.max(known, Math.min(reserveFor(model, capUsd), known + worstAnswer(model))), basis: 'highest', reportedUsd: reported };
 };
 
@@ -300,7 +324,7 @@ const startRun = ({ claude, key, model, capUsd, prompt, repo, worktreesDir, base
     leaveWorktree(repo, tree, []);
     throw e;
   }
-  const run = { result: null, stopped: '', seen: new Map(), isStarted: false, retry: null, retries: [], isAborted: false, lastBlock: '', cutCalls: 0 };
+  const run = { result: null, stopped: '', seen: new Map(), isStarted: false, retry: null, retries: [], isAborted: false, lastBlock: '', cutCalls: 0, requests: 0, streamed: new Map(), answering: null };
   const started = Date.now();
   let child = null;
   let channel = null;
@@ -320,6 +344,14 @@ const startRun = ({ claude, key, model, capUsd, prompt, repo, worktreesDir, base
 
   // Why an answer stopped is only in the events of the stream itself: the whole messages that claude prints have no stop_reason.
   const onStream = (part) => {
+    if (part?.type === 'message_start' && part.message?.id) {
+      run.answering = { model: part.message.model, usage: { ...part.message.usage }, isEnded: false };
+      run.streamed.set(part.message.id, run.answering);
+    }
+    if (part?.type === 'message_delta' && run.answering) {
+      Object.assign(run.answering.usage, part.usage);
+      if (part.delta?.stop_reason) run.answering.isEnded = true;
+    }
     if (part?.type === 'content_block_start') run.lastBlock = part.content_block?.type;
     if (part?.type !== 'message_delta' || !part.delta?.stop_reason) return;
     run.cutCalls = part.delta.stop_reason === 'max_tokens' && run.lastBlock === 'tool_use' ? run.cutCalls + 1 : 0;
@@ -330,6 +362,7 @@ const startRun = ({ claude, key, model, capUsd, prompt, repo, worktreesDir, base
     let event;
     try { event = JSON.parse(line); } catch { return; }
     if (!event || typeof event !== 'object') return;
+    if (event.type === 'system' && event.subtype === 'status' && event.status === 'requesting') run.requests += 1;
     if (event.type === 'system' && event.subtype === 'api_retry') { run.retry = { status: statusOf(event.error_status), error: String(event.error) }; run.retries.push(run.retry); }
     // anything but the key we handed over would mean that somebody else pays
     if (event.type === 'system' && event.subtype === 'init' && event.apiKeySource !== 'apiKeyHelper') { stop('wrong-payer'); kill(); }
@@ -386,7 +419,8 @@ const startRun = ({ claude, key, model, capUsd, prompt, repo, worktreesDir, base
       if (tip) tree.tip = tip;
       const isKept = isTampered || leaveWorktree(repo, tree, changed);
       const isAnswered = outcome === 'done' && run.result.subtype === 'success';
-      const words = run.result ? wordsOf(run.result) : outcome === 'no-result' ? complaint : '';
+      // claude's words after our stop for cut tool calls are its own diagnostics; the outcome says why the run ended
+      const words = run.stopped === 'too-long' ? '' : run.result ? wordsOf(run.result) : outcome === 'no-result' ? complaint : '';
       const said = cleaned(words, key).trim();
       const status = run.result ? statusOf(run.result.api_error_status) : WAITS.includes(outcome) ? run.retry?.status : null;
       resolve({
