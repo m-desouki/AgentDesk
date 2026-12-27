@@ -2,7 +2,8 @@
 // Claude Code hook (PreToolUse, Bash), for the main session and its agents alike: `git push` to a remote that is not a local folder,
 // `gh pr merge`, `gh pr create`, `gh release create|upload|edit|delete` and `npm|pnpm|yarn publish` need the owner's own word in the
 // session's last prompt (rules: monitor/lib/push-guard.js; ledger: monitor/lib/push-approval.js, written by session-guard.js).
-// Setting: "Push guard" in the gear of the page, kept in ~/.agentdesk/settings (lib/work-settings.js pushGuard), never in the project:
+// Setting: `agentdesk push-guard warn|block|off`, typed by the owner in a terminal of their own (monitor/push-guard.js), or "Push guard"
+// in the gear of the page (on = warn, or off); kept in ~/.agentdesk/settings (lib/work-settings.js pushGuard), never in the project:
 //   warn   (the default) nothing is refused; each would-be refusal gives the session a warning, a line in <state>/logs/push-guard.log and a
 //          feed line
 //   block  refused; a check that fails is refused too (fails closed)

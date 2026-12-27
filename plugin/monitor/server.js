@@ -10,6 +10,7 @@ const { pruneDetails, finishedCards, openCards, restoreDetails } = require('./li
 const { wireState, acceptsGzip, createGzipCache } = require('./lib/state-wire');
 const { roleLineOf } = require('./lib/role-line');
 const { phase0Of } = require('./lib/phase0-status');
+const { lastResult } = require('./lib/last-result');
 const vm = require('vm');
 const os = require('os');
 const { StringDecoder } = require('string_decoder');
@@ -2066,6 +2067,10 @@ const startAutoGate = () => {
 };
 // A build that reflects everything written before this call (an in-flight build may have read the old files).
 const rebuildFresh = async () => { if (building) await building; return rebuild(); };
+// GET /api/schedule/ready-pass: anything on this computer can ask, so a pass runs at most once in READY_PASS_GAP_MS; a call while one
+// runs, or within that time after it, gets its plan
+const READY_PASS_GAP_MS = 3000;
+const readyPass = lastResult(() => rebuildFresh().then(() => scheduler.current({ fresh: true })), { gapMs: READY_PASS_GAP_MS });
 
 const sendJson = (res, code, body) => {
   res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
@@ -2863,9 +2868,9 @@ const route = (req, res) => {
   if (pathname === '/api/schedule/stop-facts') {
     return scheduler.stopFacts().then((facts) => sendJson(res, 200, { root: config.root, ...facts }), (e) => { console.error('schedule for the Stop hook failed', e && e.message); sendJson(res, 500, { error: 'schedule unavailable' }); });
   }
-  // a pass now over what the files say now, asked before a ready task is said (lib/ready-told.js)
+  // a pass now over what the files say now, asked before a ready task is said (lib/ready-told.js); one real pass in READY_PASS_GAP_MS
   if (pathname === '/api/schedule/ready-pass') {
-    return rebuildFresh().then(() => scheduler.current({ fresh: true })).then((plan) => sendJson(res, 200, { at: plan.at }), (e) => { console.error('schedule failed', e && e.message); sendJson(res, 500, { error: 'schedule unavailable' }); });
+    return readyPass().then((plan) => sendJson(res, 200, { at: plan.at }), (e) => { console.error('schedule failed', e && e.message); sendJson(res, 500, { error: 'schedule unavailable' }); });
   }
   if (pathname === '/api/schedule/next') {
     return scheduler.next().then((list) => sendJson(res, 200, list), (e) => { console.error('schedule for the coordinator failed', e && e.message); sendJson(res, 500, { error: 'schedule unavailable' }); });

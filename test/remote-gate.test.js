@@ -282,3 +282,162 @@ test('the macOS lane names tests that are still there', () => {
   const { MAC_TESTS } = require('../scripts/test-mac');
   for (const [file, name] of MAC_TESTS) assert.ok(fs.readFileSync(path.join(__dirname, '..', file), 'utf8').includes(name), `${file}: ${name}`);
 });
+
+// TASK-574: the signature before the log is unpacked, a limit on what the log unpacks to, the server's key, and the server scripts' limits.
+// A gzip bomb: gzip members of 1 MB of zeros, one after the other, each about 1 KB: a small answer that unpacks to `megabytes` MB.
+const gzipBomb = (megabytes) => { const member = zlib.gzipSync(Buffer.alloc(1024 * 1024)); return Buffer.concat(Array.from({ length: megabytes }, () => member)); };
+// Counts the gunzips of lib/remote-gate.js (it calls zlib.gunzipSync through the module) and passes the limit they ask for to `run`.
+const watchGunzip = (t, run = (real, bytes, options) => real(bytes, options)) => {
+  const real = zlib.gunzipSync;
+  const calls = [];
+  zlib.gunzipSync = (bytes, options) => { calls.push(options); return run(real, bytes, options); };
+  t.after(() => { zlib.gunzipSync = real; });
+  return calls;
+};
+const replyWithPackedLog = ({ key, record, packed }) => [
+  'AGENTDESK-GATE-RECORD', JSON.stringify(record), 'AGENTDESK-GATE-SIGNATURE', sign(key, `${JSON.stringify(record)}\n`).trimEnd(),
+  'AGENTDESK-GATE-LOG', packed.toString('base64').replace(/.{76}/g, '$&\n').trimEnd(), 'AGENTDESK-GATE-END', '',
+].join('\n');
+
+test('a log that unpacks past the limit is refused, and the limit is 256 MB', (t) => {
+  assert.equal(remote.MAX_LOG, 256 * 1024 * 1024);
+  const bomb = gzipBomb(8);
+  assert.ok(bomb.length < 64 * 1024, `a small input (${bomb.length} bytes)`);
+  assert.throws(() => remote.readLog(bomb, 4 * 1024 * 1024), (error) => error instanceof remote.RemoteGateError && /unpacks to more than 4 MB/.test(error.message));
+  assert.equal(remote.readLog(bomb, 16 * 1024 * 1024).length, 8 * 1024 * 1024, 'under the limit it is read whole');
+  assert.throws(() => remote.readLog(Buffer.from('not gzip')), /the log of the run could not be read/);
+  const calls = watchGunzip(t);
+  remote.readLog(zlib.gzipSync(LOG));
+  assert.deepEqual(calls, [{ maxOutputLength: remote.MAX_LOG }]);
+});
+
+test('a gzip bomb in a signed answer is refused at the limit, and the answer counts for nothing', { skip: NO_KEYGEN }, async (t) => {
+  const setup = setUp();
+  // the real limit is 256 MB: the test unpacks at most 4 MB of it, and the refusal still names the real limit
+  const calls = watchGunzip(t, (real, bytes, options) => real(bytes, { ...options, maxOutputLength: Math.min(options.maxOutputLength, 4 * 1024 * 1024) }));
+  const transport = async (given) => ({ status: 0, stderr: '', stdout: replyWithPackedLog({ key: setup.runnerKey, record: recordFor({ commit: given.commit, tree: setup.tree, nonce: given.nonce }), packed: gzipBomb(300) }) });
+  const lines = [];
+  const outcome = await remote.runRemoteGate({ config: setup.config, task: 'TASK-1', dir: setup.dir, commit: setup.commit }, { ...quiet, print: (line) => lines.push(line), transport });
+  assert.deepEqual(outcome, { result: 'none', record: null });
+  assert.match(lines.join('\n'), /the log of the run unpacks to more than 256 MB/);
+  assert.deepEqual(calls.map((options) => options.maxOutputLength), [remote.MAX_LOG]);
+  assert.equal(fs.existsSync(path.join(setup.config.stateDir, 'logs')), false, 'no log is kept');
+});
+
+test('an answer that is not signed by the runner is never unpacked', { skip: NO_KEYGEN }, async (t) => {
+  const setup = setUp();
+  const calls = watchGunzip(t);
+  for (const [key, packed] of [[setup.strangerKey, gzipBomb(300)], [setup.strangerKey, Buffer.from('not gzip at all')]]) {
+    const transport = async (given) => ({ status: 0, stderr: '', stdout: replyWithPackedLog({ key, record: recordFor({ commit: given.commit, tree: setup.tree, nonce: given.nonce }), packed }) });
+    const lines = [];
+    const outcome = await remote.runRemoteGate({ config: setup.config, task: 'TASK-1', dir: setup.dir, commit: setup.commit }, { ...quiet, print: (line) => lines.push(line), transport });
+    assert.equal(outcome.result, 'none');
+    assert.match(lines.join('\n'), /the signature is not one of/);
+  }
+  assert.equal(calls.length, 0, 'gunzip was not called');
+  assert.equal('log' in remote.parseReply(replyWithPackedLog({ key: setup.runnerKey, record: { v: 1 }, packed: Buffer.from('x') })), false, 'parsing does not unpack');
+});
+
+test('both ssh calls take only a server key already in known_hosts, and an unknown key says what to do', async (t) => {
+  const settings = { identity: '/keys/id', user: 'agentdesk-gate', host: 'gate.example.invalid', timeoutSeconds: 30 };
+  const options = remote.sshOptions(settings);
+  for (const option of ['BatchMode=yes', 'StrictHostKeyChecking=yes', 'IdentitiesOnly=yes']) assert.ok(options.includes(option), option);
+  assert.equal(options[options.indexOf('StrictHostKeyChecking=yes') - 1], '-o');
+  // the transport, with an ssh that prints the arguments it got
+  const bin = fs.mkdtempSync(path.join(require('os').tmpdir(), 'agentdesk-fake-ssh-'));
+  t.after(() => fs.rmSync(bin, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(bin, 'ssh'), '#!/bin/sh\ncat >/dev/null\nfor a in "$@"; do printf "%s\\n" "$a"; done\n', { mode: 0o755 });
+  const bundle = path.join(bin, 'b');
+  fs.writeFileSync(bundle, 'x');
+  const before = process.env.PATH;
+  process.env.PATH = `${bin}${path.delimiter}${before}`;
+  t.after(() => { process.env.PATH = before; });
+  const reply = await remote.sshTransport({ settings, commit: 'c'.repeat(40), nonce: 'n'.repeat(32), bundle });
+  const args = reply.stdout.trim().split('\n');
+  assert.deepEqual(args.slice(0, options.length), options);
+  assert.deepEqual(args.slice(-2), [`${settings.user}@${settings.host}`, `run ${'c'.repeat(40)} ${'n'.repeat(32)}`]);
+  // `remote-gate info` builds its call from the same options
+  const source = fs.readFileSync(path.join(__dirname, '..', 'plugin', 'monitor', 'lib', 'remote-gate.js'), 'utf8');
+  assert.equal(source.match(/runProcess\('ssh'/g).length, 2);
+  assert.equal(source.match(/runProcess\('ssh', \[\s*\.\.\.sshOptions\(settings\)/g).length, 2);
+  // ssh's words for an unknown or changed key
+  for (const said of ['Host key verification failed.', 'No ED25519 host key is known for gate.example.invalid and you have requested strict checking.', '@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @']) {
+    assert.match(remote.hostKeyAdvice(said, settings), /not in your known_hosts, or it changed.*ssh-keygen -lf .*ssh -i \/keys\/id agentdesk-gate@gate\.example\.invalid info once in a terminal.*UserKnownHostsFile \/dev\/null/, said);
+  }
+  assert.equal(remote.hostKeyAdvice('Connection refused', settings), '');
+});
+
+test('a gate stopped by an unknown server key tells the owner what to do', { skip: NO_KEYGEN }, async () => {
+  const setup = setUp();
+  const lines = [];
+  const outcome = await remote.runRemoteGate({ config: setup.config, task: 'TASK-1', dir: setup.dir, commit: setup.commit }, { ...quiet, print: (line) => lines.push(line), transport: async () => ({ status: 255, stdout: '', stderr: 'Host key verification failed.\n' }) });
+  assert.deepEqual(outcome, { result: 'none', record: null });
+  assert.match(lines.join('\n'), /remote gate: refused: the key of the server gate\.example\.invalid is not in your known_hosts/);
+});
+
+test('the server scripts: the run log and the unpacked commit have limits, and root writes no symbolic link in the gate user\'s home', () => {
+  const folder = path.join(__dirname, '..', 'plugin', 'monitor', 'remote-gate');
+  for (const script of ['gate.sh', 'setup-server.sh']) execFileSync('bash', ['-n', path.join(folder, script)]);
+  const gate = fs.readFileSync(path.join(folder, 'gate.sh'), 'utf8');
+  assert.match(gate, /^MAX_LOG=\$\(\(256 \* 1024 \* 1024\)\)$/m);
+  assert.match(gate, /\| \(\n\s+head -c \$\(\(MAX_LOG \+ 1\)\) >"\$run\/log"/, 'the run\'s output goes through head -c');
+  assert.match(gate, /fail "log too large: the run wrote more than \$MAX_LOG bytes"/);
+  const sum = gate.indexOf('git ls-tree -r -l "$commit"');
+  const checkout = gate.indexOf('checkout -q -B main "$commit"');
+  assert.ok(sum > 0 && sum < checkout, 'what the checkout would write is summed before it');
+  assert.ok(gate.indexOf('du -sb --exclude=.git "$run/src"') > checkout, 'and measured after it');
+  const attributes = gate.indexOf("printf '* -text -ident -filter -working-tree-encoding\\n' >.git/info/attributes");
+  assert.ok(attributes > 0 && attributes < sum, 'the commit\'s own attributes are overridden before the sum and the checkout');
+  assert.match(gate, /^MAX_ENTRIES=200000 /m);
+  const entries = gate.indexOf('entries=$(git ls-tree -r "$commit" | wc -l)');
+  assert.ok(entries > 0 && entries < checkout && gate.includes('[ "$entries" -le "$MAX_ENTRIES" ] || fail'), 'the number of files is capped before the checkout');
+  const setupText = fs.readFileSync(path.join(folder, 'setup-server.sh'), 'utf8');
+  // each root write in /home/agentdesk-gate comes after a refuse_link of its path
+  const before = (check, write) => { const at = setupText.indexOf(write); assert.ok(at > 0 && setupText.lastIndexOf(check, at) >= 0 && setupText.lastIndexOf(check, at) < at, `${check} before ${write}`); };
+  before('refuse_link "/home/$U"\n', 'chmod 700 "/home/$U"');
+  before('refuse_link "/home/$U" "/home/$U/.ssh"', 'install -d -o root -g root -m 755 "/home/$U/.ssh"');
+  before('refuse_link "/home/$U/.ssh" "/home/$U/.ssh/authorized_keys"', '> "/home/$U/.ssh/authorized_keys"');
+  assert.match(setupText, /chown -h root:root "\/home\/\$U\/\.ssh\/authorized_keys"/);
+  assert.doesNotMatch(setupText, /^chmod 600 /m, 'the signing key\'s mode is set by its own user');
+  assert.match(setupText, /as_user chmod 600 "\/home\/\$U\/\.gate\/runner_signing_key"/);
+  assert.match(fs.readFileSync(path.join(folder, 'Dockerfile'), 'utf8'), /npm install -g --ignore-scripts backlog\.md@/);
+});
+
+test('start warns when git does not ignore the state folder, which holds the remote gate\'s key', () => {
+  const { stateNotIgnored } = require('../plugin/monitor/lib/state-ignored');
+  const project = makeProject({ withGit: true });
+  const config = loadConfig({ cwd: project.root, env: {} });
+  assert.equal(stateNotIgnored(config), '', '.monitor/ is in .gitignore');
+  fs.writeFileSync(path.join(project.root, '.gitignore'), 'node_modules/\n');
+  assert.match(stateNotIgnored(config), /^warning: git does not ignore the state folder \.monitor\/state: .*remote gate's key and allowed_signers \(\.monitor\/state\/remote-gate\)\. Add \.monitor\/ to \.gitignore$/);
+  assert.equal(stateNotIgnored({ ...config, stateDir: path.join(path.dirname(project.root), 'elsewhere') }), '', 'outside the repository');
+  const plain = makeProject();
+  assert.equal(stateNotIgnored({ repo: plain.root, stateDir: plain.stateDir }), '', 'no repository: git cannot tell');
+  assert.match(fs.readFileSync(path.join(__dirname, '..', 'plugin', 'monitor', 'control.js'), 'utf8'), /const notIgnored = stateNotIgnored\(config\);\n\s+if \(notIgnored\) console\.error\(notIgnored\);/);
+});
+
+test('gate.sh\'s info/attributes line makes a checkout as big as its blobs, whatever the commit\'s own .gitattributes say', () => {
+  const gate = fs.readFileSync(path.join(__dirname, '..', 'plugin', 'monitor', 'remote-gate', 'gate.sh'), 'utf8');
+  const line = /^mkdir -p \.git\/info && (printf .*>\.git\/info\/attributes) \|\|/m.exec(gate)[1];
+  const project = makeProject({ withGit: true });
+  const ids = Array.from({ length: 2000 }, () => '$Id$').join('\n');
+  fs.writeFileSync(path.join(project.root, '.gitattributes'), '* ident eol=crlf\n');
+  fs.writeFileSync(path.join(project.root, 'ids.txt'), `${ids}\n`);
+  git(project.root, 'add', '-A');
+  git(project.root, 'commit', '-q', '-m', 'ids');
+  const commit = git(project.root, 'rev-parse', 'HEAD');
+  const rows = git(project.root, 'ls-tree', '-r', '-l', commit).split('\n').map((row) => row.split(/\s+/));
+  const blobs = rows.reduce((sum, row) => sum + Number(row[3]), 0);
+  const checkoutSize = (withLine) => {
+    const dir = path.join(fs.mkdtempSync(path.join(require('os').tmpdir(), 'agentdesk-attr-')), 'src');
+    execFileSync('git', ['init', '-q', dir]);
+    execFileSync('git', ['fetch', '-q', '--no-tags', project.root, `+${commit}:refs/remotes/bundle/head`], { cwd: dir });
+    if (withLine) execFileSync('bash', ['-c', `mkdir -p .git/info && ${line}`], { cwd: dir });
+    execFileSync('git', ['-c', 'advice.detachedHead=false', 'checkout', '-q', '-B', 'main', commit], { cwd: dir });
+    const size = rows.reduce((sum, row) => sum + fs.statSync(path.join(dir, row.slice(4).join(' '))).size, 0);
+    fs.rmSync(path.dirname(dir), { recursive: true, force: true });
+    return size;
+  };
+  assert.ok(checkoutSize(false) > blobs * 5, 'without it, ident and crlf make the checkout many times its blobs');
+  assert.equal(checkoutSize(true), blobs, 'with it, byte for byte');
+});

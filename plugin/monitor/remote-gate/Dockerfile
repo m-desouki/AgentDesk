@@ -26,7 +26,7 @@ RUN set -eux; \
 RUN printf '#!/bin/sh\nexec /opt/chrome-linux64/chrome --no-sandbox "$@"\n' > /usr/local/bin/chrome && chmod 755 /usr/local/bin/chrome
 
 # The backlog CLI, so that its 14 tests run instead of being skipped.
-RUN npm install -g backlog.md@1.55.3 && npm cache clean --force && backlog --version
+RUN npm install -g --ignore-scripts backlog.md@1.55.3 && npm cache clean --force && backlog --version
 
 ENV CHROME_PATH=/usr/local/bin/chrome
 # The suite runs as the node user (uid 1000), never root; the code is copied into /work by the run.
