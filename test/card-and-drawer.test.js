@@ -41,7 +41,7 @@ test('an answered question keeps its title in the requests of the state, and a d
 });
 
 test('the page names the damaged file and the task that names another one back, in both languages', () => {
-  for (const language of ['ar', 'en']) {
+  for (const language of i18n.languages) {
     assert.ok(i18n.translate(language, 'alert.backlogFile', { name: 'backlog/tasks', file: 'task-2 - Work.md' }).includes('task-2 - Work.md'));
     assert.ok(i18n.translate(language, 'remaining.cycle', { id: 'TASK-2' }).includes('TASK-2'));
     for (const reason of ['ran', 'runFailed', 'runStopped']) assert.ok(i18n.translate(language, 'remaining.reason')[reason], reason);

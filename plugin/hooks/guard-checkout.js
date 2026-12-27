@@ -51,7 +51,8 @@ const judge = (config, moves, event, command) => {
   for (const move of moves) {
     const holder = gateHolding(gateLock, locksDir, checkoutsOf(move.dir));
     if (!holder) continue;
-    const message = require('../monitor/lib/checkout-guard').blockMessage(move, holder);
+    const queued = /^[A-Za-z0-9][\w.-]{0,63}$/.test(String(holder.task)) && fs.existsSync(path.join(locksDir, `id-${holder.task}.queued`));
+    const message = require('../monitor/lib/checkout-guard').blockMessage(move, holder, { queued });
     const warnOnly = config.gate.checkoutGuard === 'warn';
     const { redact } = require('../monitor/lib/redact');
     logLine(config, 'checkout-guard.log', `${warnOnly ? 'warned' : 'blocked'} agent=${event.agent_type || 'main'} gate=${holder.task || '?'} ${JSON.stringify(redact(command).slice(0, 300))}`);

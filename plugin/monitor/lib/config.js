@@ -15,9 +15,10 @@ const { isBranchName } = require('./branch-name');
 const { cliCommand, shownPath } = require('./cli-command');
 const { inQuotes } = require('./plain-name');
 const { envValue } = require('./env-names');
-const { unknownKeys } = require('./config-keys');
+const { configNotes } = require('./config-keys');
 const { readHead, readPlainFile } = require('./project-file');
-const { realPath, realTarget, isSameFolder } = require('./checkouts');
+const { realPath, isSameFolder, otherBacklog } = require('./checkouts');
+const { isInside, leadsOutside, confinedProblem, ROOT_ONLY_EXPLICIT } = require('./path-rules');
 const { BindingError, bindingUnknown, readBinding, sessionIdIn } = require('./session-binding');
 
 const CONFIG_RELATIVE_PATH = path.join('.claude', 'monitor.json');
@@ -127,10 +128,14 @@ const requirePort = (value, file, field = 'port') => {
 
 // Whether somebody set a gate command for this project: one that is neither built in nor written by `init`.
 const hasOwnLanes = (lanes) => Boolean(lanes && typeof lanes === 'object') && Object.entries(lanes)
+  .filter(([, lane]) => lane?.command !== undefined) // a lane without one keeps the built-in command
   .some(([name, lane]) => ![DEFAULT_LANES, INIT_LANES].some((known) => known[name]?.command === String(lane?.command || '').trim()));
 
 const normalizeLanes = (lanes, file) => {
   const source = { ...DEFAULT_LANES, ...(lanes && typeof lanes === 'object' ? lanes : {}) };
+  // a full lane given in part (only usualSeconds, say) keeps what it does not say from the built-in one
+  const { full } = source;
+  if (full && typeof full === 'object' && !Array.isArray(full) && full.command === undefined) source.full = { ...DEFAULT_LANES.full, ...full };
   const unknownLanes = Object.keys(source).filter((name) => !LANE_NAMES.includes(name));
   if (unknownLanes.length) throw new MonitorConfigError(`${file}: gate.lanes may only hold ${LANE_NAMES.join(' and ')} (got ${unknownLanes.join(', ')})`);
   const out = {};
@@ -146,6 +151,8 @@ const normalizeLanes = (lanes, file) => {
       // A command run in the checkout before the lane that prints {"browserFiles": [...]}; a non-empty list (or a plan that
       // cannot be read) makes the gate take the project's browser lock. Without it a non-full lane never takes that lock.
       planCommand: typeof lane.planCommand === 'string' ? lane.planCommand.trim() : '',
+      // Takes the machine lock (lib/machine-lock.js): one heavy run of any project at a time on this computer. Default: full yes, fast no.
+      machineLock: typeof lane.machineLock === 'boolean' ? lane.machineLock : name === 'full',
     };
   }
   return out;
@@ -157,10 +164,6 @@ const staleAfterHours = (raw, file) => {
   if (typeof value !== 'number' || !(value > 0)) throw new MonitorConfigError(`${file}: "requests.staleAfterHours" must be a number above 0`);
   return value;
 };
-
-const isInside = (root, target) => target === root || target.startsWith(`${root}${path.sep}`);
-
-const leadsOutside = (root, target) => !isInside(realTarget(root), realTarget(target));
 
 // The first link in a folder the monitor writes to that would carry a write away, or null: one that leads outside the project, or one in the
 // place of a state file that leads to another file of it (a cloned repository may bring run/server.pid -> .git/config). Looked at: the folder
@@ -224,11 +227,11 @@ const mainBranchNameOf = (value, file) => {
   return value;
 };
 
-// dispatchReminder, coordinatorReminders: true, false, or { enabled }.
-const switchOf = (value, file, key) => {
+// dispatchReminder, coordinatorReminders, editGuard, resultGuard, readyReminder, replyLanguage, roleLine, autoGate: true, false, or { enabled }. fallback: when it is not set.
+const switchOf = (value, file, key, fallback = true) => {
   const enabled = value && typeof value === 'object' && !Array.isArray(value) ? value.enabled : value;
   if (value === null || (enabled !== undefined && typeof enabled !== 'boolean')) throw new MonitorConfigError(`${file}: "${key}" must be true, false or { "enabled": true or false }`);
-  return { enabled: enabled !== false };
+  return { enabled: enabled === undefined ? fallback : enabled };
 };
 
 const scriptList = (value, fallback, file, field) => {
@@ -251,6 +254,14 @@ const jobCommandsOf = (value, file) => {
   });
 };
 
+// deploy.backupPattern: absent or "" means a deploy records no backup. Anything else must hold {stamp}: a pattern that is dropped or
+// never filled in would lose the backup requirement or the stamp without a word.
+const backupPatternOf = (value, file) => {
+  if (value === undefined || value === '') return '';
+  if (typeof value !== 'string' || !value.includes('{stamp}')) throw new MonitorConfigError(`${file}: "deploy.backupPattern" must be a string that holds {stamp}, or left out`);
+  return value;
+};
+
 const gateTimeoutSeconds = (value, file) => {
   if (value === undefined) return DEFAULT_GATE_TIMEOUT_SECONDS;
   if (typeof value !== 'number' || !(value >= 0)) throw new MonitorConfigError(`${file}: "gate.timeoutSeconds" must be a number of seconds (0 = no limit)`);
@@ -261,6 +272,40 @@ const streamEventsOf = (value, file) => {
   if (value === undefined) return true;
   if (typeof value !== 'boolean') throw new MonitorConfigError(`${file}: "gate.streamEvents" must be true or false`);
   return value;
+};
+
+// gate.remote (lib/remote-gate.js): the full gate on the owner's Linux server, checked here. Off unless "enabled" is a real true;
+// the keys and the allowed-signers file live in the state folder unless named.
+const REMOTE_HOST = /^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$/;
+const REMOTE_USER = /^[a-z_][a-z0-9_-]{0,31}$/;
+const remoteGateOf = (value, { file, stateDir, root, confined }) => {
+  const raw = value === undefined ? {} : value;
+  const bad = (key, why) => new MonitorConfigError(`${file}: "gate.remote${key ? `.${key}` : ''}" ${why}`);
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw bad('', 'must be an object');
+  const enabled = raw.enabled ?? false;
+  if (typeof enabled !== 'boolean') throw bad('enabled', 'must be true or false');
+  const host = raw.host ?? '';
+  if (typeof host !== 'string' || (host && !REMOTE_HOST.test(host))) throw bad('host', 'must be a host name');
+  if (enabled && !host) throw bad('host', 'is needed when gate.remote.enabled is true');
+  const user = raw.user ?? 'agentdesk-gate';
+  if (typeof user !== 'string' || !REMOTE_USER.test(user)) throw bad('user', 'must be a user name');
+  const runner = raw.runner ?? (host ? `${user}@${host}` : '');
+  if (typeof runner !== 'string' || (runner && !/^[A-Za-z0-9@._-]+$/.test(runner))) throw bad('runner', 'must be the principal of the runner key in the allowed-signers file');
+  const pathOf = (key, fallback) => {
+    if (raw[key] !== undefined && (typeof raw[key] !== 'string' || !raw[key])) throw bad(key, 'must be a path');
+    return confined(`gate.remote.${key}`, raw[key] ? path.resolve(root, raw[key]) : path.join(stateDir, 'remote-gate', fallback));
+  };
+  const allowedSkips = raw.allowedSkips ?? [];
+  if (!Array.isArray(allowedSkips) || allowedSkips.some((entry) => typeof entry !== 'string' || !entry.trim())) throw bad('allowedSkips', 'must be a list of skip reasons or test names');
+  const macLane = raw.macLane ?? '';
+  if (typeof macLane !== 'string') throw bad('macLane', 'must be a command, or ""');
+  // the runner cannot test what only macOS can: on, a merge would pass without those tests
+  if (enabled && !macLane.trim()) throw bad('macLane', 'is needed when gate.remote.enabled is true: the command of the tests only macOS can run (this project: "npm run test:mac")');
+  const recheckOneIn = raw.recheckOneIn ?? 10;
+  if (!Number.isInteger(recheckOneIn) || recheckOneIn < 0) throw bad('recheckOneIn', 'must be a whole number (0 = never)');
+  const timeoutSeconds = raw.timeoutSeconds ?? 3600;
+  if (typeof timeoutSeconds !== 'number' || !(timeoutSeconds > 0)) throw bad('timeoutSeconds', 'must be a number of seconds');
+  return { enabled, host, user, runner, identity: pathOf('identity', 'id_ed25519'), allowedSigners: pathOf('allowedSigners', 'allowed_signers'), allowedSkips, macLane: macLane.trim(), recheckOneIn, timeoutSeconds };
 };
 
 const KILL_GUARD_MODES = ['block', 'warn', 'off'];
@@ -301,17 +346,38 @@ const schedulerOf = (value, file) => {
   };
 };
 
+// How many tasks may be open (lib/task-new.js) and running at once. No "open" is no cap (null), the default. A wrong value stops: a
+// cap that falls back in silence is no cap.
+const taskCapOf = (value, file) => {
+  const cap = { open: null, running: 3 };
+  if (value === undefined) return cap;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new MonitorConfigError(`${file}: "taskCap" must be an object like { "open": 12, "running": 3 }`);
+  for (const key of Object.keys(cap)) {
+    if (value[key] === undefined) continue;
+    if (!Number.isInteger(value[key]) || value[key] < 1 || value[key] > 1000) throw new MonitorConfigError(`${file}: "taskCap.${key}" must be a whole number from 1 to 1000`);
+    cap[key] = value[key];
+  }
+  return cap;
+};
+
+// Without "backlogDir": `backlog`, or the other folder Backlog.md uses in the repo ('.backlog', one named in backlog.config.yml).
+// One that leads out of the project is not taken by itself.
+const defaultBacklog = (root, repo) => {
+  const usual = path.resolve(repo, 'backlog');
+  const other = otherBacklog({ root: repo, repo, backlogDir: usual }, { empty: true });
+  return other && !leadsOutside(root, other) ? other : usual;
+};
+
 const normalize = (raw, file, explicit) => {
   if (typeof raw.name !== 'string' || !raw.name.trim()) throw new MonitorConfigError(`${file}: "name" is required`);
-  if (raw.root !== undefined && !explicit) throw new MonitorConfigError(`${file}: "root" is only allowed in a file named by AGENTDESK_CONFIG; a project config's root is its own folder`);
+  if (raw.root !== undefined && !explicit) throw new MonitorConfigError(`${file}: ${ROOT_ONLY_EXPLICIT}`);
   const root = raw.root ? path.resolve(raw.root) : path.dirname(path.dirname(file));
   if (isTooWideRoot(root)) throw new MonitorConfigError(`${file}: the project root would be ${root}; a monitor project cannot be the home folder, a folder around it or the disk root (everything below would belong to it)`);
   // A project file may only point inside its own root: a cloned repo's config must not be able to make the hooks write, or the
   // server read, anywhere else. A file named by AGENTDESK_CONFIG is the user's own choice and is not limited.
   const confined = (field, target) => {
-    if (!explicit && !isInside(root, target)) throw new MonitorConfigError(`${file}: "${field}" points outside the project root (${target}); that is only allowed in a file named by AGENTDESK_CONFIG`);
-    // the written path can be inside while a symlink on the way (one a cloned repository brought along) leads out
-    if (!explicit && leadsOutside(root, target)) throw new MonitorConfigError(`${file}: "${field}" (${target}) leads outside the project root through a symlink; that is only allowed in a file named by AGENTDESK_CONFIG`);
+    const problem = explicit ? '' : confinedProblem(root, field, target);
+    if (problem) throw new MonitorConfigError(`${file}: ${problem}`);
     return target;
   };
   const confinedStore = (field, target) => {
@@ -329,13 +395,15 @@ const normalize = (raw, file, explicit) => {
   // only a real true or false: "false" in quotes must not leave the janitor on without a word
   const janitorEnabled = raw.janitor?.enabled ?? true;
   if (typeof janitorEnabled !== 'boolean') throw new MonitorConfigError(`${file}: janitor.enabled must be true or false`);
+  const janitorAuto = raw.janitor?.auto ?? true;
+  if (typeof janitorAuto !== 'boolean') throw new MonitorConfigError(`${file}: janitor.auto must be true or false`);
   const unknownKinds = unscopedKinds.filter((kind) => !KNOWN_UNSCOPED_KINDS.includes(kind));
   if (unknownKinds.length) throw new MonitorConfigError(`${file}: janitor.unscopedKinds may only hold ${KNOWN_UNSCOPED_KINDS.join(', ')} (got ${unknownKinds.join(', ')})`);
   const extraPorts = Array.isArray(raw.protectedPorts) ? raw.protectedPorts.map((p) => requirePort(p, file, 'protectedPorts[]')) : [];
   return {
     file,
     root,
-    unknownKeys: unknownKeys(raw), // misspelled, most likely: said by init, start and status, never refused
+    notes: () => configNotes(raw), // what in the file has no effect: said by init, start and status, never refused
     name: raw.name.trim(),
     title: typeof raw.title === 'string' && raw.title.trim() ? raw.title.trim().replace(/^(.+) - AgentDesk$/, 'AgentDesk - $1') : `AgentDesk - ${raw.name.trim()}`,
     language: typeof raw.language === 'string' ? raw.language : 'en',
@@ -343,9 +411,11 @@ const normalize = (raw, file, explicit) => {
     openInBrowser: raw.openInBrowser !== false,
     // false: the page offers no desktop notifications (the bell is not shown)
     notifications: raw.notifications !== false,
+    // false: a builder's confirmed launch no longer moves its task from To Do to In Progress (lib/task-status-events.js)
+    statusFromEvents: raw.statusFromEvents !== false,
     port,
     repo,
-    backlogDir: confined('backlogDir', path.resolve(repo, typeof raw.backlogDir === 'string' && raw.backlogDir ? raw.backlogDir : 'backlog')),
+    backlogDir: confined('backlogDir', typeof raw.backlogDir === 'string' && raw.backlogDir ? path.resolve(repo, raw.backlogDir) : defaultBacklog(root, repo)),
     worktreesDir: confined('worktreesDir', inRoot(raw.worktreesDir, 'worktrees')),
     mainBranch: mainBranchNameOf(raw.mainBranch, file),
     stateDir,
@@ -363,6 +433,8 @@ const normalize = (raw, file, explicit) => {
       testNamesFile: typeof gate.testNames === 'string' && gate.testNames ? confined('gate.testNames', path.resolve(root, gate.testNames)) : '',
       // verify.js stops a gate that runs longer than this (a hung test would otherwise keep the checkout lock for ever); 0 = no limit
       timeoutSeconds: gateTimeoutSeconds(gate.timeoutSeconds, file),
+      // a gate starts its tests only while the 1-minute load is at most this many times the core count (verify.js); 1 = the core count
+      loadStartPerCore: numberIn(gate.loadStartPerCore, 0.1, 100, 1),
       // 0.2.2: the gate prints GATE-STEP / GATE-FAIL / GATE-DONE event lines (lib/gate-events.js); false = only with --events-only
       streamEvents: streamEventsOf(gate.streamEvents, file),
       jobCommands: jobCommandsOf(gate.jobCommands, file),
@@ -372,10 +444,13 @@ const normalize = (raw, file, explicit) => {
       // hooks/guard-checkout.js, while a gate holds a checkout: 'block' refuses git checkout/switch/reset --hard/merge/
       // rebase/pull in that checkout, 'warn' lets it run with a warning, 'off' does nothing
       checkoutGuard: killGuardMode(gate.checkoutGuard, file, 'checkoutGuard'),
+      // the full gate of `merge` on a Linux runner, signed and checked here (lib/remote-gate.js); off by default
+      remote: remoteGateOf(gate.remote, { file, stateDir, root, confined }),
     },
-    deploy: { backupPattern: typeof raw.deploy?.backupPattern === 'string' ? raw.deploy.backupPattern : '' },
+    deploy: { backupPattern: backupPatternOf(raw.deploy?.backupPattern, file) },
     janitor: {
       enabled: janitorEnabled, // false: nothing is closed or removed, by the watcher, a gate or --apply; the dry run still works
+      auto: janitorAuto, // false: the server starts no run of its own (lib/janitor-runs.js)
       unscopedKinds,
       // true: nobody but a gate should run a dev server in the main checkout, so a leftover there is closed whatever its age.
       // false (default): the main checkout is where people work; a dev server there is never closed, only asked about.
@@ -395,6 +470,18 @@ const normalize = (raw, file, explicit) => {
     dispatchReminder: switchOf(raw.dispatchReminder, file, 'dispatchReminder'),
     // the reminders about task statuses, a shared git stash and new kinds of hook errors (hooks/session-guard.js); false turns them off
     coordinatorReminders: switchOf(raw.coordinatorReminders, file, 'coordinatorReminders'),
+    // the main session's edits refused, except its memory folder, plan files and own scratchpad (lib/coordinator-role.js); false, or { "enabled": false }, turns it off
+    editGuard: switchOf(raw.editGuard, file, 'editGuard'),
+    // a TASK agent's result marked "not delivered" until the owner hears of it, and Stop's question about it (lib/result-delivery.js); false, or { "enabled": false }, turns it off
+    resultGuard: switchOf(raw.resultGuard, file, 'resultGuard'),
+    // «TASK-n is ready»: the feed line, the coordinator's reminder and the page's age (lib/scheduler/ready-watch.js)
+    readyReminder: switchOf(raw.readyReminder, file, 'readyReminder'),
+    // the coordinator told to reply in "language", and Stop's one request to rewrite a last message in another (lib/reply-language.js); false, or { "enabled": false }, turns it off
+    replyLanguage: switchOf(raw.replyLanguage, file, 'replyLanguage'),
+    // the role line on the Work tab (lib/role-line.js); false, or { "enabled": false }, turns it off
+    roleLine: switchOf(raw.roleLine, file, 'roleLine'),
+    // the server starts the next batch gate by itself (lib/auto-gate.js); off unless true, or { "enabled": true }
+    autoGate: switchOf(raw.autoGate, file, 'autoGate', false),
     // the header's internet-connection icon (a ping to 1.1.1.1 every 10 s, lib/net-ping.js); false, or { "enabled": false }, turns it off
     net: { enabled: raw.net !== false && raw.net?.enabled !== false },
     usage: {
@@ -407,6 +494,7 @@ const normalize = (raw, file, explicit) => {
     // million tokens ({ "model-id": { input, output, cacheWrite, cacheRead } }); see lib/prices.js for the built-in table
     pricing: pricingOf(raw.pricing, file),
     scheduler: schedulerOf(raw.scheduler, file),
+    taskCap: taskCapOf(raw.taskCap, file),
     pages: { map: typeof raw.pages?.map === 'string' && raw.pages.map ? confined('pages.map', path.resolve(root, raw.pages.map)) : '' },
   };
 };
@@ -423,6 +511,9 @@ const loadConfig = (options = {}) => {
   if (useCache) cached = config;
   return config;
 };
+
+// One on/off key as the file says it now, for what the running server follows without a restart.
+const readSwitch = (file, key, fallback = true) => switchOf(readRawConfig(file)[key], file, key, fallback);
 
 const loadConfigFile = (file) => normalize(readRawConfig(file), file, false); // another project's, named by its file
 
@@ -474,4 +565,4 @@ const loadConfigOrExit = (scriptName) => {
   }
 };
 
-module.exports = { loadConfig, loadConfigFile, loadConfigIfPresent, otherMonitors, guardedMonitors, bindingHint, sayBindingUnknown, loadConfigOrExit, findConfigFile, mainCheckoutOf, isTooWideRoot, leadsOutside, MonitorConfigError, CONFIG_RELATIVE_PATH, INIT_LANES };
+module.exports = { loadConfig, locateConfigFile, readSwitch, loadConfigFile, loadConfigIfPresent, otherMonitors, guardedMonitors, bindingHint, sayBindingUnknown, loadConfigOrExit, findConfigFile, mainCheckoutOf, isTooWideRoot, leadsOutside, MonitorConfigError, CONFIG_RELATIVE_PATH, INIT_LANES };

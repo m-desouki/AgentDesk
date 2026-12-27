@@ -1,6 +1,7 @@
 // The list "Ready now": what can start, what waits and for what, and how much room is left. Pure, no I/O.
 // It starts nothing and picks nothing: the coordinator decides. The load and the heavy agents are shown, and never shorten the list.
 const { HEAVY_MODELS, PRIORITIES } = require('./rules');
+const { limitsOf, levelOf, LEVELS } = require('../load-level');
 
 const IDLE_MS = 6 * 60 * 60 * 1000; // ready this long and nobody moved it: listed under a fold
 const FALLBACK_LOAD_LIMIT = 8; // only when the machine does not say how many cores it has
@@ -30,12 +31,15 @@ const holdOf = (item, { mainRunning, running }) => {
   return isBuild(item) ? areaHold(item, running) : null;
 };
 
-const roomOf = ({ load, running, gatesRunning }, { maxHeavy = 3, loadStart = null } = {}) => {
-  const limit = loadStart || load.cores || FALLBACK_LOAD_LIMIT;
+// The load part is lib/load-level.js, the one definition the page and the gate use too: the server's own level (with the danger state's
+// time rule) when the snapshot has it, else the level of the reading.
+const roomOf = ({ load, running, gatesRunning, gatesWaiting = [] }, { maxHeavy = 3, loadStart = null } = {}) => {
+  const limits = limitsOf({ cores: load.cores || FALLBACK_LOAD_LIMIT, loadStart });
+  const level = LEVELS.includes(load.level) ? load.level : levelOf(load.one, limits);
   return {
     heavy: { running: running.filter((r) => HEAVY_MODELS.has(r.model)).length, limit: maxHeavy },
-    load: { one: load.one, limit, cores: load.cores, high: load.one >= limit },
-    main: { running: gatesRunning.includes('MAIN') },
+    load: { one: load.one, limit: limits.high, danger: limits.danger, cores: load.cores, level, high: level !== 'safe' },
+    main: { running: gatesRunning.includes('MAIN'), ...(gatesWaiting.includes('MAIN') ? { waiting: true } : {}) },
   };
 };
 
@@ -66,7 +70,7 @@ const readyList = (snapshot, config = {}) => {
     ready: ready.map(lineOf),
     idle: idle.map(lineOf),
     waiting: waiting.map(({ item, hold }) => ({ ...lineOf(item), hold })),
-    room: roomOf({ load: snapshot.load || { one: 0, cores: 0 }, running, gatesRunning }, config),
+    room: roomOf({ load: snapshot.load || { one: 0, cores: 0 }, running, gatesRunning, gatesWaiting: snapshot.gatesWaiting }, config),
   };
 };
 
@@ -79,7 +83,7 @@ const stepText = (line) => [
   STEP_WORD[line.action] || line.action,
   line.rereview ? '(again, after the fix)' : line.failedStage ? `(after the ${line.failedStage})` : line.noGate ? '(no gate recorded in this project)' : '',
 ].filter(Boolean).join(' ');
-const holdText = (hold) => (hold.code === 'area' ? `${hold.on[0]} (same area: ${hold.area})` : hold.code === 'main' ? 'the running MAIN gate' : hold.code === 'status' ? `a change of its status (${hold.status})` : hold.code === 'cycle' ? `${hold.on.join(', ')} (they depend on each other)` : hold.on ? hold.on.join(', ') : HOLD_WORD[hold.code] || hold.code);
+const holdText = (hold) => (hold.code === 'area' ? `${hold.on[0]} (same area: ${hold.area})` : hold.code === 'main' ? 'the MAIN gate' : hold.code === 'status' ? `a change of its status (${hold.status})` : hold.code === 'cycle' ? `${hold.on.join(', ')} (they depend on each other)` : hold.on ? hold.on.join(', ') : HOLD_WORD[hold.code] || hold.code);
 const capped = (lines, toText) => [...lines.slice(0, MAX_LINES).map(toText), ...(lines.length > MAX_LINES ? [`+${lines.length - MAX_LINES} more`] : [])];
 
 const compactList = (list) => {
@@ -89,7 +93,7 @@ const compactList = (list) => {
     ready: capped(list.ready, (line) => `${line.item}: ${stepText(line)}, ${line.priority} priority${line.dependents ? `, ${line.dependents} waiting on it` : ''}`),
     waiting: capped(list.waiting, (line) => `${line.item}: ${stepText(line)} waits on ${holdText(line.hold)}`),
     ...(list.idle.length ? { idleOver6h: capped(list.idle, (line) => `${line.item}: ${stepText(line)}`) } : {}),
-    room: { heavyAgents: `${heavy.running} of ${heavy.limit}`, load: `${load.one} of ${load.limit}${load.high ? ' (high)' : ''}`, mainGate: main.running ? 'running' : 'free' },
+    room: { heavyAgents: `${heavy.running} of ${heavy.limit}`, load: `${load.one} of ${load.limit}${load.level === 'danger' ? ` (danger, above ${load.danger}: the monitor intervenes on this project's tests)` : load.high ? ' (high)' : ''}`, mainGate: main.waiting ? 'waiting for its turn' : main.running ? 'running' : 'free' },
   };
 };
 

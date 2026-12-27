@@ -76,7 +76,8 @@ const spread = (stage) => (stage.running ? RUNNING_SPREAD : FIXED_SPREAD);
 
 const computeEta = ({ rows, durations, timing, now = Date.now(), load, highLoad = DEFAULT_HIGH_LOAD } = {}) => {
   // a planner or a researcher shown on a row (`aside`) runs no step: the task is timed as waiting at it
-  const live = liveRows((rows || []).map((row) => (row && row.aside ? { ...row, state: 'wait', agent: null, since: '' } : row)));
+  // a task on Console credit that waits between two runs (stepKind) runs nothing, and nobody knows when it goes on
+  const live = liveRows((rows || []).filter((row) => !(row && row.agent && row.agent.credit && ['wait', 'owner', 'turn'].includes(row.agent.stepKind))).map((row) => (row && row.aside ? { ...row, state: 'wait', agent: null, since: '' } : row)));
   if (!live.length) return { idle: true };
   const chains = live.map((row) => ({ id: row.id, step: Number(row.step) || 0, local: !!row.local, stages: stageList(row, durations, now) }));
   const shipped = chains.filter((c) => !c.local); // only these go through the MAIN gate and the deploy
@@ -91,6 +92,8 @@ const computeEta = ({ rows, durations, timing, now = Date.now(), load, highLoad 
     tail.push({ kind: 'main', expected: gateFull, remaining: mainRunning ? Math.max(gateFull * REMAINING_FLOOR, gateFull - elapsed) : gateFull, running: false, over: false });
   }
   if (deploy > 0 && shipped.length) tail.push({ kind: 'deploy', expected: deploy, remaining: deploy, running: false, over: false, covers: shipped.map((c) => c.id) });
+  // a project with no MAIN gate or deploy may have nothing left to time: no finish of "now"
+  if (!tail.length && chains.every((c) => !c.stages.length)) return { idle: true };
 
   const sum = (stages, pick) => stages.reduce((total, s) => total + pick(s), 0);
   const nominal = (s) => s.remaining;

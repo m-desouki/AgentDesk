@@ -38,7 +38,7 @@ test('the demo allows as many agents as it shows at work, by settings of its own
   const { root, made } = demo(t);
   const home = `${fs.realpathSync(root)}-desk`;
   assert.ok(made.stdout.includes(`AGENTDESK_HOME=${home} AGENTDESK_CONFIG=`), made.stdout);
-  assert.deepEqual(readWorkSettings(root, { AGENTDESK_HOME: home }), { parallel: true, agents: 3, paused: false, isSet: true });
+  assert.deepEqual(readWorkSettings(root, { AGENTDESK_HOME: home }), { parallel: true, agents: 3, paused: false, pushGuard: 'warn', isSet: true });
 });
 
 test('a click on a decision can be written to the demo\'s backlog', needsBacklogCli(), (t) => {

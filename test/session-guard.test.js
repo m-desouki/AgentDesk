@@ -5,13 +5,14 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const net = require('net');
 const path = require('path');
-const { PLUGIN_DIR, makeStartedProject: makeProject, projectEnv, runScript, startScript, readJson, waitFor, cpuMs } = require('./helpers');
+const { outputWithoutRole, PLUGIN_DIR, makeStartedProject: makeProject, projectEnv, runScript, startScript, readJson, waitFor, cpuMs } = require('./helpers');
+const { cliCommand } = require('../plugin/monitor/lib/cli-command');
 
 const HOOK = path.join(PLUGIN_DIR, 'hooks', 'session-guard.js');
 const fireOne = (project, event, { env = {} } = {}) => {
   const result = runScript(project, HOOK, [], { input: JSON.stringify({ session_id: 's1', cwd: project.root, ...event }), env: { CLAUDE_PROJECT_DIR: project.root, ...env } });
   assert.equal(result.status, 0, 'a hook always exits 0');
-  const output = result.stdout.trim() ? JSON.parse(result.stdout) : null;
+  const output = result.stdout.trim() ? outputWithoutRole(JSON.parse(result.stdout)) : null; // the role lines: test/coordinator-role.test.js
   return { output, stderr: result.stderr };
 };
 // turn: what the turn held before this event (turnOf below), sent as its own events first
@@ -35,6 +36,11 @@ const aliveWatcher = (project) => {
 };
 
 // A turn: the owner's prompt a minute ago, then what Claude did and said.
+// The record `start` writes and `stop` removes: with nothing listening, it is what a crashed server leaves.
+const serverRecord = (project) => {
+  fs.mkdirSync(path.join(project.stateDir, 'run'), { recursive: true });
+  fs.writeFileSync(path.join(project.stateDir, 'run', 'server.json'), JSON.stringify({ pid: 1 }));
+};
 const turnOf = (...blocks) => ({ blocks, startedMs: Date.now() - 60000 });
 // Its start as the prompt's own hook notes it, without the other notes that hook makes.
 const setTurnStart = (project, startedMs) => {
@@ -75,6 +81,7 @@ test('a session that opens on a running monitor, with no /agentdesk:start: the n
     assert.match(said, /clicks on the page reach this session only while a watcher runs in it: `node "[^"]+" watch --once` with Bash run_in_background: true/);
     assert.match(said, /A question to the owner goes on a card of the page/);
   } finally { server.close(); }
+  serverRecord(project);
   assert.match(contextOf(fire(project, { hook_event_name: 'UserPromptSubmit', prompt: 'hello' }).output), /button watcher is NOT running.*Re-arm it now: run `node "[^"]+" watch --once`/s);
   aliveWatcher(project);
   const { output } = fire(project, { hook_event_name: 'Stop', last_assistant_message: 'Should the export keep the old column names?' });
@@ -84,6 +91,7 @@ test('a session that opens on a running monitor, with no /agentdesk:start: the n
 
 test('UserPromptSubmit lists pending clicks (not picked or closed ones) and says when no watcher is alive', () => {
   const project = makeProject();
+  serverRecord(project);
   writeRequests(project, [click('aaaaaaaa01'), click('bbbbbbbb02', { target: 'decision-8' }), { id: 'bbbbbbbb02', status: 'picked', at: new Date().toISOString() }, click('cccccccc03', { type: 'note', target: 'decision-9', comment: 'ملاحظة' })]);
   const { output } = fire(project, { hook_event_name: 'UserPromptSubmit' });
   const context = contextOf(output);
@@ -93,6 +101,14 @@ test('UserPromptSubmit lists pending clicks (not picked or closed ones) and says
   assert.doesNotMatch(context, /bbbbbbbb02/, 'a picked request is not pending');
   assert.match(context, /unchecked/, 'no server: the line says it could not be checked');
   assert.match(context, /button watcher is NOT running/);
+});
+
+test('a click the server still writes is not pending yet; a mark dated in the future, or left behind, counts for nothing', () => {
+  const project = makeProject();
+  const at = (seconds) => new Date(Date.now() + seconds * 1000).toISOString();
+  writeRequests(project, [click('aaaaaaaa01', { writing: true, createdAt: at(-1) }), click('bbbbbbbb02', { writing: true, createdAt: at(3600) }), click('cccccccc03', { writing: true, createdAt: at(-120) })]);
+  const context = contextOf(fire(project, { hook_event_name: 'UserPromptSubmit' }).output);
+  assert.deepEqual(['aaaaaaaa01', 'bbbbbbbb02', 'cccccccc03'].map((id) => context.includes(id)), [false, true, true]);
 });
 
 test('nothing pending and a live watcher: UserPromptSubmit says nothing; AGENTDESK_SESSION_GUARD=0 silences it', () => {
@@ -105,7 +121,7 @@ test('nothing pending and a live watcher: UserPromptSubmit says nothing; AGENTDE
 
 test('a stale heartbeat counts as no watcher', () => {
   const project = makeProject();
-  fs.mkdirSync(path.join(project.stateDir, 'run'), { recursive: true });
+  serverRecord(project);
   fs.writeFileSync(path.join(project.stateDir, 'run', 'button-watcher.json'), JSON.stringify({ pid: 1, at: new Date(Date.now() - 10 * 60000).toISOString() }));
   assert.match(contextOf(fire(project, { hook_event_name: 'UserPromptSubmit' }).output), /last heartbeat 10 min ago/);
 });
@@ -192,15 +208,19 @@ test('no false alarms: statements, questions inside code or quotes, a URL query;
   assert.equal(blocked.decision, 'block');
 });
 
-test('an AskUserQuestion call counts as a question; a wrap_up ask (the host app\'s own question box) does not, nor the same question in the text (0.2.1)', () => {
+test('an AskUserQuestion call and a wrap_up ask (the host app\'s own question box) both count as a question; the same question in the text is one question', () => {
   const project = makeProject();
   aliveWatcher(project);
   const asked = turnOf(toolUse('AskUserQuestion', { questions: [{ question: 'Which colour?' }] }), text('Done.'));
   assert.equal(fire(project, { hook_event_name: 'Stop', turn: asked }).output.decision, 'block');
   const wrapUp = turnOf(toolUse('mcp__ccd_turn__wrap_up', { recap: 'r', ask: 'Deploy now' }), text('Done.'));
-  assert.equal(fire(project, { hook_event_name: 'Stop', turn: wrapUp }).output, null);
+  const said = fire(project, { hook_event_name: 'Stop', turn: wrapUp }).output;
+  assert.equal(said.decision, 'block');
+  assert.match(said.reason, /wrap-up ask: Deploy now/);
   const repeated = turnOf(toolUse('mcp__ccd_turn__wrap_up', { recap: 'r', ask: 'Should I deploy the fix now?' }), text('All set.\nShould I deploy the fix now?'));
-  assert.equal(fire(project, { hook_event_name: 'Stop', turn: repeated }).output, null);
+  const once = fire(project, { hook_event_name: 'Stop', turn: repeated }).output;
+  assert.equal(once.decision, 'block');
+  assert.equal(once.reason.split('Should I deploy the fix now?').length, 2, 'named once');
 });
 
 test('a question an open card already asks is not flagged; a closed card does not count (0.2.1)', () => {
@@ -220,6 +240,7 @@ test('a question an open card already asks is not flagged; a closed card does no
 
 test('the watcher warning: none for 2 minutes after a normal --once exit, then once per 30 minutes on the prompt path (0.2.1)', () => {
   const project = makeProject();
+  serverRecord(project);
   const record = (exitedMinutesAgo) => {
     fs.mkdirSync(path.join(project.stateDir, 'run'), { recursive: true });
     fs.writeFileSync(path.join(project.stateDir, 'run', 'button-watcher.json'), JSON.stringify({ pid: 1, at: new Date(Date.now() - (exitedMinutesAgo + 0.2) * 60000).toISOString(), exitedAt: new Date(Date.now() - exitedMinutesAgo * 60000).toISOString() }));
@@ -272,6 +293,28 @@ test('Stop asks to re-arm a dead watcher only while the server runs, at most onc
   } finally { await new Promise((resolve) => server.close(resolve)); }
   const noServer = makeProject({ config: { port: await freePort() } });
   assert.equal(fire(noServer, { hook_event_name: 'Stop' }).output, null, 'no server: nothing to watch');
+});
+
+test('a stopped monitor asks for no watcher; a crashed one and a running one do, unless a watcher runs', async () => {
+  const prompt = { hook_event_name: 'UserPromptSubmit', prompt: 'hello' };
+  const stopped = makeProject({ config: { port: await freePort() } });
+  assert.equal(fire(stopped, prompt).output, null, 'stopped: no prompt asks');
+  assert.equal(fire(stopped, { hook_event_name: 'Stop' }).output, null, 'stopped: the end of a turn does not either');
+  serverRecord(stopped);
+  assert.match(contextOf(fire(stopped, prompt).output), /NOT running/, 'crashed, and the silence before did not use up the reminder');
+
+  const server = net.createServer((socket) => socket.destroy());
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const { port } = server.address();
+    // no record: a server started by hand still counts while it listens
+    assert.match(contextOf(fire(makeProject({ config: { port } }), prompt).output), /NOT running/);
+    const watched = makeProject({ config: { port } });
+    serverRecord(watched);
+    aliveWatcher(watched);
+    assert.equal(fire(watched, prompt).output, null);
+    assert.equal(fire(watched, { hook_event_name: 'Stop' }).output, null);
+  } finally { server.close(); }
 });
 
 const bash = (command, response = { backgroundTaskId: 'bg12345' }, background = true) => ({ hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_use_id: 'tool-bg', tool_input: { command, run_in_background: background, description: 'x' }, tool_response: response });
@@ -813,6 +856,20 @@ test('a card about something else does not cover it; its own card does', () => {
   assert.equal(stopWith(project, "If you'd like, I can tidy the logs."), null);
 });
 
+test('a card made in this turn covers a question only when it is the one new card and the question the one thing asked', () => {
+  const lone = stepProject();
+  writeActions(lone, { one: { id: 'one', title: 'Header colour', status: 'open', createdAt: minutesAgo(0) } });
+  assert.equal(stopWith(lone, 'Which colour do you want for the header?'), null, 'one question, one new card');
+  const two = stepProject();
+  writeActions(two, {
+    logs: { id: 'logs', title: 'Optional: tidy the logs', status: 'open', createdAt: minutesAgo(0) },
+    port: { id: 'port', title: 'Move the server to another port', status: 'open', createdAt: minutesAgo(0) },
+  });
+  const said = stopWith(two, 'Which colour do you want for the header?');
+  assert.equal(said?.decision, 'block', 'two new cards about other matters do not silence it');
+  assert.match(said.reason, /If an open card already asks it, name that card in one line\. If it is not a question to the owner, end the turn\./);
+});
+
 test('several asks are listed in one block, once', () => {
   const project = stepProject();
   const message = 'TASK-7 needs your decision.\nTASK-8 is waiting for your approval.';
@@ -860,6 +917,15 @@ test('work left for later must name its task or draft', () => {
     assert.match(blocked.reason, /backlog task create/);
   }
   for (const line of ['The next step is the weekly report (TASK-4).', 'The next step is ABC-12.', 'The next step is the report, see #12.', 'الخطوة الجاية هي التقرير، وهي DRAFT-2.', 'The gate closes what is left running.', 'The row shows the suggested next step.']) assert.equal(stopWith(stepProject(), `Merged.\n${line}`), null, line);
+});
+
+test('work left for later: without a cap the reminder names the backlog command, with one the command of the plugin, by its path', () => {
+  const said = (config) => stopWith(stepProject(config), 'Merged.\nThe next step is the weekly report.').reason;
+  const capped = cliCommand('task new "title" -d "description"');
+  assert.match(said(), /record it now \(backlog task create, or/);
+  assert.doesNotMatch(said(), /task new/);
+  assert.ok(said({ taskCap: { open: 3 } }).includes(`record it now (${capped}, or`));
+  assert.doesNotMatch(said({ taskCap: { open: 3 } }), /backlog task create/);
 });
 
 test('a sentence that says nothing is left, or how the code behaves, leaves nothing for later', () => {
@@ -1207,4 +1273,260 @@ test('a review that waits for the owner, and an answer named first, ask for a ca
     'موافقتك على الرفع مش مطلوبة', 'موافقتك على الرفع لم تعد مطلوبة', 'موافقتك غير مطلوبة', 'لو موافقتك مطلوبة هيظهر كارت', 'موافقتك مطلوبة لكل رفع', 'your approval is pending no longer', 'your approval is required no more.', 'The card says: your approval is required.', 'الكارت بيقول: موافقتك مطلوبة.', 'الصفحة بتعرض: TASK-7 جاهزة وموافقتك مطلوبة', 'مراجعتك وصلت', 'المراجعة مطلوبة']) assert.deepEqual(waits(line), [], line);
   const slow = ['your approval ', 'موافقتك على ', 'موافقتك على ا ا ا ', ', your review is '].map((words) => cpuMs(() => ownerAsksOf(words.repeat(5000))));
   assert.ok(Math.max(...slow) < 1000, 'no pattern gets slow on a long line');
+});
+
+test('(TASK-460) one line read as a question and as an ask is one thing: the one new card covers it', () => {
+  for (const line of ['- Do you want me to delete the old logs?', 'Should I deploy now? I am waiting for your approval.']) {
+    const project = stepProject();
+    writeActions(project, { one: { id: 'one', title: 'Release step', status: 'open', createdAt: minutesAgo(0) } });
+    assert.equal(stopWith(project, line), null, line);
+  }
+});
+
+test('(TASK-460) a card made by another session or by an agent in the same turn does not count against the one own card', () => {
+  const made = (project, id, extra) => fire(project, { hook_event_name: 'PostToolUse', tool_name: 'mcp__plugin_agentdesk_monitor__monitor_user_action_open', tool_input: { id }, tool_response: {}, ...extra });
+  for (const other of [{ session_id: 's2' }, { agent_id: 'a1' }]) {
+    const project = stepProject();
+    writeActions(project, {
+      one: { id: 'one', title: 'Release step', status: 'open', createdAt: minutesAgo(0) },
+      two: { id: 'two', title: 'Move the server to another port', status: 'open', createdAt: minutesAgo(0) },
+    });
+    made(project, 'one');
+    made(project, 'two', other);
+    assert.equal(stopWith(project, 'Which colour do you want for the header?'), null, JSON.stringify(other));
+  }
+  const both = stepProject();
+  writeActions(both, {
+    one: { id: 'one', title: 'Release step', status: 'open', createdAt: minutesAgo(0) },
+    two: { id: 'two', title: 'Move the server to another port', status: 'open', createdAt: minutesAgo(0) },
+  });
+  made(both, 'one');
+  made(both, 'two');
+  assert.equal(stopWith(both, 'Which colour do you want for the header?')?.decision, 'block', 'two own cards');
+});
+
+test('(TASK-460) a decision made by an agent is read from the tool answer', () => {
+  const project = stepProject({});
+  const dir = path.join(project.root, 'backlog', 'decisions');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'decision-8 - Port.md'), `---\nid: decision-8\ntitle: Move the server to another port\ndate: '${new Date().toISOString().slice(0, 16).replace('T', ' ')}'\nstatus: proposed\n---\n`);
+  writeActions(project, { one: { id: 'one', title: 'Release step', status: 'open', createdAt: minutesAgo(0) } });
+  fire(project, { hook_event_name: 'PostToolUse', tool_name: 'mcp__plugin_agentdesk_monitor__monitor_decision_create', tool_input: { title: 'Move the server to another port' }, tool_response: [{ type: 'text', text: 'card: decision decision-8 created with its explanation' }], agent_id: 'a1' });
+  assert.equal(stopWith(project, 'Which colour do you want for the header?'), null);
+});
+
+test('(TASK-460) the message asks one thing and the wrap-up box another: each needs its card', () => {
+  const turn = () => turnOf(toolUse('mcp__ccd_turn__wrap_up', { recap: 'r', ask: 'Publish the release notes' }), text('Which colour do you want for the header?'));
+  const colour = { id: 'colour', title: 'Which colour do you want for the header?', status: 'open', createdAt: minutesAgo(0) };
+  const one = stepProject();
+  writeActions(one, { colour });
+  const said = fire(one, { hook_event_name: 'Stop', turn: turn() }).output;
+  assert.equal(said?.decision, 'block');
+  assert.match(said.reason, /wrap-up ask: Publish the release notes/);
+  assert.doesNotMatch(said.reason, /asks the owner a question \("Which colour/);
+  const none = fire(stepProject(), { hook_event_name: 'Stop', turn: turn() }).output;
+  assert.match(none.reason, /Which colour do you want for the header\?/);
+  assert.match(none.reason, /wrap-up ask: Publish the release notes/);
+  const two = stepProject();
+  writeActions(two, { colour, notes: { id: 'notes', title: 'Publish the release notes', status: 'open', createdAt: minutesAgo(0) } });
+  assert.equal(fire(two, { hook_event_name: 'Stop', turn: turn() }).output, null);
+});
+
+test('(TASK-460) a failure of the agent-result reminder is logged and costs no other reminder', () => {
+  const project = stepProject();
+  writeRequests(project, [click('abcd1234')]);
+  const preload = path.join(project.root, 'fail-handback.js');
+  const notes = JSON.stringify(path.join(PLUGIN_DIR, 'monitor', 'lib', 'task-notes'));
+  fs.writeFileSync(preload, `const notes = require(${notes});\nconst read = notes.taskNotifications;\nnotes.taskNotifications = (text) => { if (new Error().stack.includes('agentResultIn')) throw new Error('boom'); return read(text); };\n`);
+  fs.mkdirSync(path.join(project.stateDir, 'logs'), { recursive: true });
+  const { output } = fire(project, { hook_event_name: 'UserPromptSubmit', prompt: 'hello' }, { env: { NODE_OPTIONS: `--require ${JSON.stringify(preload)}` } });
+  assert.match(contextOf(output), /still pending/);
+  assert.match(fs.readFileSync(path.join(project.stateDir, 'logs', 'hooks.log'), 'utf8'), /session-guard UserPromptSubmit: boom/);
+});
+
+const boxTurn = (message, ask) => turnOf(toolUse('mcp__ccd_turn__wrap_up', { recap: 'r', ask }), text(message));
+const stopBoxed = (title, message, ask) => {
+  const project = stepProject();
+  writeActions(project, { one: { id: 'one', title, status: 'open', createdAt: minutesAgo(0) } });
+  return fire(project, { hook_event_name: 'Stop', turn: boxTurn(message, ask) }).output;
+};
+
+test('(TASK-460) a wrap-up box that rewords the question of the message needs no second card, in English and Arabic', () => {
+  for (const [title, message, ask] of [
+    ['Publish the release', 'Should I publish the release now?', 'Approve publishing the release'],
+    ['Old logs', 'Do you want me to delete the old logs?', 'Delete logs?'],
+    ['Header colour', 'Which colour do you want for the header?', 'Pick the header color'],
+    ['Database migration', 'Shall I run the migration tonight?', 'Run migrations'],
+    ['نشر الإصدار', 'هل أنشر الإصدار الجديد دلوقتي؟', 'موافقتك على إصدار النسخة'],
+    ['السجلات القديمة', 'تحب أمسح السجلات القديمة؟', 'مسح السجلات'],
+    ['لون العنوان', 'أي لون تريد للعنوان؟', 'اختيار اللون'],
+  ]) assert.equal(stopBoxed(title, message, ask), null, ask);
+});
+
+test('(TASK-460) a wrap-up box about another matter still needs its own card', () => {
+  for (const [title, message, ask] of [
+    ['Header colour', 'Which colour do you want for the header?', 'Should I delete the old logs now?'],
+    ['لون العنوان', 'أي لون تريد للعنوان؟', 'هل أمسح السجلات القديمة؟'],
+  ]) assert.match(stopBoxed(title, message, ask)?.reason || '', /wrap-up ask: /, ask);
+});
+
+test('(TASK-460) a question and an ask about another matter in one line are two things: one unrelated card silences neither', () => {
+  for (const line of [
+    'Which colour do you want for the footer? The library needs your decision.',
+    'The plan is waiting for your approval. Do you want me to delete the logs?',
+    'تحب أمسح السجلات؟ مستني قرارك في المكتبة.',
+  ]) {
+    const project = stepProject();
+    writeActions(project, { one: { id: 'one', title: 'Release step', status: 'open', createdAt: minutesAgo(0) } });
+    assert.equal(stopWith(project, line)?.decision, 'block', line);
+  }
+});
+
+test('(TASK-460) a card made only by an agent does not cover, a question or an ask', () => {
+  for (const line of ['Which colour do you want for the header?', "If you'd like, I can tidy the logs."]) {
+    const project = stepProject();
+    writeActions(project, { one: { id: 'one', title: 'Release step', status: 'open', createdAt: minutesAgo(0) } });
+    fire(project, { hook_event_name: 'PostToolUse', tool_name: 'mcp__plugin_agentdesk_monitor__monitor_user_action_open', tool_input: { id: 'one' }, tool_response: {}, agent_id: 'a1' });
+    assert.equal(stopWith(project, line)?.decision, 'block', line);
+  }
+});
+
+test('(TASK-460) a wait for the answer beside a question is the same matter, also as a noun of its verb or with what it waits for', () => {
+  for (const [title, line] of [
+    ['نشر الإصدار الجديد', 'تحب أنشر دلوقتي؟ مستني موافقتك على النشر.'],
+    ['نشر الإصدار الجديد', 'أنشر الإصدار دلوقتي؟ مستني ردك عشان أرفعه.'],
+    ['نشر الإصدار الجديد', 'أنشر الإصدار؟ مستني ردك بنعم أو لأ.'],
+    ['نشر الإصدار الجديد', 'أنشر الإصدار؟ مستني ردك قبل ما أبدأ الرفع.'],
+    ['دمج حارس الفروع', 'الدمج مستني موافقتك. أدمج دلوقتي؟'],
+    ['دمج حارس الفروع', 'تحب أدمج الفرع؟ مستني موافقتك على الدمج.'],
+  ]) {
+    const project = stepProject();
+    writeActions(project, { one: { id: 'one', title, status: 'open', createdAt: minutesAgo(0) } });
+    assert.equal(stopWith(project, line), null, line);
+  }
+});
+
+test('(TASK-460) an agent\'s card covers the lone question only when it shares a word with it; a box sharing only «new» is another matter', () => {
+  const project = stepProject();
+  writeActions(project, { one: { id: 'one', title: 'نقل الخادم إلى منفذ آخر', status: 'open', createdAt: minutesAgo(0) } });
+  fire(project, { hook_event_name: 'PostToolUse', tool_name: 'mcp__plugin_agentdesk_monitor__monitor_user_action_open', tool_input: { id: 'one' }, tool_response: {}, agent_id: 'a1' });
+  assert.equal(stopWith(project, 'تحب أغير المنفذ؟'), null);
+  assert.match(stopBoxed('نشر الإصدار الجديد', 'أنشر الإصدار الجديد؟', 'أحذف الفرع الجديد؟')?.reason || '', /wrap-up ask: /);
+});
+
+// TASK-484: words alone cannot tell a second matter from the asked one said in other words (a synonym, "merging" for merge,
+// "the above"), so these stay silent. A rule that catches added matters has to keep every one of them passing.
+test('(TASK-484) an added wait about the matter already asked stays silent', () => {
+  const PUBLISH_AR = 'نشر الإصدار الجديد';
+  const PUBLISH_EN = 'Publish the release';
+  const ASK_AR = 'تحب أنشر الإصدار الجديد؟ ';
+  const ASK_EN = 'Should I publish the release? ';
+  for (const [title, line] of [
+    [PUBLISH_AR, ASK_AR + 'وكمان الفحص نجح.'], // a01
+    [PUBLISH_AR, ASK_AR + 'برضه المراجع وافق.'], // a02
+    [PUBLISH_AR, ASK_AR + 'كمان المراجع وافق، ومستني قرارك.'], // a03
+    [PUBLISH_AR, ASK_AR + 'وكمان الفحص نجح ومستني قرارك في الإطلاق.'], // a04
+    [PUBLISH_AR, ASK_AR + 'برضه المراجع وافق، فمستني قرارك في الخيارين.'], // a05
+    [PUBLISH_AR, ASK_AR + 'وكمان محتاج رأيك في الاختيارات اللي فوق.'], // a06
+    [PUBLISH_AR, ASK_AR + 'وكمان مستني رأيك في اللي فوق.'], // a07
+    [PUBLISH_AR, ASK_AR + 'الفحص نجح كمان، ومستني موافقتك على العملية.'], // a08
+    [PUBLISH_AR, ASK_AR + 'وأيضاً أنتظر، وبانتظار قرارك بخصوص الأمر المذكور.'], // a09
+    [PUBLISH_AR, ASK_AR + 'وكذلك نجحت الاختبارات، وبانتظار موافقتك على الإطلاق.'], // a10
+    [PUBLISH_AR, ASK_AR + 'المراجع برضه شايف إنه جاهز، ومستني ردك على السؤال.'], // a11
+    [PUBLISH_AR, ASK_AR + 'وكمان محتاج قرارك في الطريقة.'], // a12
+    [PUBLISH_AR, ASK_AR + 'ده كمان مستني قرارك في ساعة النشر.'], // a13
+    [PUBLISH_AR, ASK_AR + 'وكمان محتاج رأيك في العرض.'], // a14
+    ['دمج الفرع', 'أدمج الفرع؟ وكمان الفحص نجح ومستني موافقتك على الدمج.'], // a15
+    ['حذف السجلات القديمة', 'أمسح السجلات القديمة؟ وكمان محتاج قرارك في المسح.'], // a16
+    [PUBLISH_AR, ASK_AR + 'والنسخة برضه جاهزة، مستني قرارك في النسخة.'], // a17
+    [PUBLISH_EN, 'Also, the gate passed. ' + ASK_EN], // e01
+    [PUBLISH_EN, ASK_EN + 'Also, the reviewer approved.'], // e02
+    [PUBLISH_EN, ASK_EN + 'The reviewer also approved, and I am waiting for your decision on publishing.'], // e03
+    [PUBLISH_EN, ASK_EN + 'Also waiting for your decision on the above.'], // e04
+    [PUBLISH_EN, ASK_EN + 'The gate passed as well, so I need your call on shipping it.'], // e05
+    [PUBLISH_EN, ASK_EN + 'I also need your input on how to proceed.'], // e06
+    [PUBLISH_EN, ASK_EN + 'I also need your decision on whether to go ahead.'], // e07
+    [PUBLISH_EN, ASK_EN + 'Separately, the gate passed, so I am waiting for your approval for the deploy.'], // e08
+    [PUBLISH_EN, ASK_EN + 'I also need your thoughts on the two choices.'], // e09
+    ['Merge the branch', 'Merge the branch? Also, I need your approval for merging.'], // e10
+    [PUBLISH_EN, ASK_EN + 'Also waiting for your decision on which to pick.'], // e11
+    [PUBLISH_EN, ASK_EN + 'Also, I need your view on the above plan.'], // e12
+  ]) {
+    const project = stepProject();
+    writeActions(project, { one: { id: 'one', title, status: 'open', createdAt: minutesAgo(0) } });
+    fire(project, { hook_event_name: 'PostToolUse', tool_name: 'mcp__plugin_agentdesk_monitor__monitor_user_action_open', tool_input: { id: 'one' }, tool_response: {} });
+    assert.equal(stopWith(project, line), null, line);
+  }
+});
+
+// TASK-523: the coordinator states on the card call how many things its message leaves with the owner ("matters"). Only that number
+// blocks, never a guess from words: the 29 TASK-484 lines stay silent with "matters" 1 as without it, and a stated 2 with one card
+// blocks once.
+const SECOND_MATTER = 'mcp__plugin_agentdesk_monitor__monitor_user_action_open';
+const mattersStop = (line, { matters, agent, cards = ['one'], older = [], title = 'نشر الإصدار الجديد' } = {}) => {
+  const project = stepProject();
+  const actions = {};
+  for (const id of older) actions[id] = { id, title: `Older ${id}`, status: 'open', createdAt: minutesAgo(30) };
+  for (const id of cards) actions[id] = { id, title: id === 'one' ? title : 'اختيار المكتبة', status: 'open', createdAt: minutesAgo(0) };
+  writeActions(project, actions);
+  for (const id of cards) fire(project, { hook_event_name: 'PostToolUse', tool_name: SECOND_MATTER, tool_input: { id, ...(matters ? { matters } : {}) }, tool_response: {}, ...(agent ? { agent_id: 'a1' } : {}) });
+  return { project, output: stopWith(project, line) };
+};
+test('(TASK-523) "matters" 1 on the card keeps every TASK-484 line silent', () => {
+  const source = fs.readFileSync(__filename, 'utf8');
+  const block = source.slice(source.indexOf("test('(TASK-484)"), source.indexOf('// TASK-523: the coordinator states'));
+  const lines = [...block.matchAll(/\[(PUBLISH_AR|PUBLISH_EN|'[^']+'), (.+)\], \/\/ ([ae]\d\d)/g)];
+  assert.equal(lines.length, 29);
+  const ASK_AR = 'تحب أنشر الإصدار الجديد؟ ';
+  const ASK_EN = 'Should I publish the release? ';
+  const named = { PUBLISH_AR: 'نشر الإصدار الجديد', PUBLISH_EN: 'Publish the release' };
+  for (const [, titleExpr, expr, label] of lines) {
+    const title = named[titleExpr] || titleExpr.slice(1, -1);
+    const line = Function('ASK_AR', 'ASK_EN', `return ${expr};`)(ASK_AR, ASK_EN);
+    assert.equal(mattersStop(line, { matters: 1, title }).output, null, `${label}: ${line}`);
+  }
+});
+test('(TASK-523) "matters" 2 with one card blocks once; two cards, an open card named by id or title or no number stay silent; an agent\'s number counts for nothing', () => {
+  const miss = 'أوقف المهام الجديدة؟ وكمان محتاج قرارك في المكتبة.';
+  const { project, output } = mattersStop(miss, { matters: 2 });
+  assert.equal(output?.decision, 'block');
+  assert.match(output.reason, /leaves 2 things with the owner, but only one card stands/);
+  assert.equal(stopWith(project, miss), null, 'once a turn');
+  assert.equal(mattersStop(miss, { matters: 2, cards: ['one', 'two'] }).output, null);
+  assert.equal(mattersStop(`${miss} المكتبة في البطاقة lib-pick.`, { matters: 2, older: ['lib-pick'] }).output, null);
+  assert.equal(mattersStop(`${miss} وهي في «Older lib-pick».`, { matters: 2, older: ['lib-pick'] }).output, null, 'or by its title');
+  // an agent's card already does not cover a question of the main session (TASK-460); its number adds nothing
+  assert.doesNotMatch(mattersStop(miss, { matters: 2, agent: true }).output?.reason || '', /things with the owner/);
+  assert.equal(mattersStop(miss).output, null, 'no number: as before TASK-523');
+  assert.equal(mattersStop(miss, { matters: '2' }).output, null, 'not a whole number: as if left out');
+});
+test('(TASK-523) a card an agent or another session opened this turn, named in the message, stands for a matter; an old decision named by its number alone too', () => {
+  const miss = 'أوقف المهام الجديدة؟ وكمان محتاج قرارك في المكتبة';
+  for (const by of [{ agent_id: 'a1' }, { session_id: 's2' }]) {
+    const project = stepProject();
+    writeActions(project, {
+      one: { id: 'one', title: 'نشر الإصدار الجديد', status: 'open', createdAt: minutesAgo(0) },
+      'lib-pick': { id: 'lib-pick', title: 'Card lib', status: 'open', createdAt: minutesAgo(0) },
+    });
+    fire(project, { hook_event_name: 'PostToolUse', tool_name: SECOND_MATTER, tool_input: { id: 'one', matters: 2 }, tool_response: {} });
+    fire(project, { hook_event_name: 'PostToolUse', tool_name: SECOND_MATTER, tool_input: { id: 'lib-pick' }, tool_response: {}, ...by });
+    assert.equal(stopWith(project, `${miss}، وهي في lib-pick.`), null, JSON.stringify(by));
+  }
+  const project = stepProject();
+  const dir = path.join(project.root, 'backlog', 'decisions');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'decision-230 - Lib.md'), "---\nid: decision-230\ntitle: Pick the library\ndate: '2026-12-01 10:00'\nstatus: proposed\n---\n");
+  writeActions(project, { one: { id: 'one', title: 'نشر الإصدار الجديد', status: 'open', createdAt: minutesAgo(0) } });
+  fire(project, { hook_event_name: 'PostToolUse', tool_name: SECOND_MATTER, tool_input: { id: 'one', matters: 2 }, tool_response: {} });
+  assert.equal(stopWith(project, `${miss}، وهي في القرار 230.`), null);
+});
+test('(TASK-523) a number given on an earlier turn does not count for a card opened again this turn without a card call', () => {
+  const project = stepProject();
+  writeActions(project, { one: { id: 'one', title: 'نشر الإصدار الجديد', status: 'open', createdAt: minutesAgo(0) } });
+  fire(project, { hook_event_name: 'PostToolUse', tool_name: SECOND_MATTER, tool_input: { id: 'one', matters: 3 }, tool_response: {} });
+  const file = path.join(project.stateDir, 'hook-nudges.json');
+  const nudges = JSON.parse(fs.readFileSync(file, 'utf8'));
+  nudges.cards.one = { ...nudges.cards.one, at: minutesAgo(30), mattersAt: minutesAgo(30) }; // as card.js action-open leaves it: no PostToolUse this turn
+  fs.writeFileSync(file, JSON.stringify(nudges));
+  assert.equal(stopWith(project, 'أوقف المهام الجديدة؟ وكمان محتاج قرارك في المكتبة.'), null);
 });

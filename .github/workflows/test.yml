@@ -19,7 +19,8 @@ jobs:
   test:
     name: ${{ matrix.os }}, Node ${{ matrix.node }}${{ matrix.backlog && format(', Backlog.md {0}', matrix.backlog) }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    # above the time limit of the tests themselves (AGENTDESK_TEST_TIMEOUT_S below), so a slow run ends with its own message
+    timeout-minutes: 55
     strategy:
       fail-fast: false
       matrix:
@@ -49,10 +50,13 @@ jobs:
           test "$(backlog --version)" = "$BACKLOG_VERSION"
         env:
           BACKLOG_VERSION: ${{ matrix.backlog }}
-      - run: npm test
+      # A hosted runner does nothing else, so the tests run as wide as node would by itself; scripts/test.js takes half the cores otherwise.
+      - run: npm test -- "--test-concurrency=$(node -p 'os.availableParallelism() - 1')"
         env:
           # where the command was installed its tests may not be skipped; empty elsewhere
           REQUIRE_BACKLOG_CLI: ${{ matrix.backlog && '1' || '' }}
+          # a hosted macOS runner took 1521 s of the default 1800 s (scripts/test.js), which stays the limit everywhere else
+          AGENTDESK_TEST_TIMEOUT_S: '2700'
 
   # Windows is not supported yet. This job shows how far the tests get there: the files listed in test/windows-skips.json are left out,
   # and a failure here does not fail the run.

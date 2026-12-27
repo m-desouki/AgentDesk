@@ -27,14 +27,15 @@ const newService = (t, { plan = 'done', keyOf = macKey, tasks = ['TASK-1', 'TASK
   const tools = makeTools(tmpDir()); const lines = []; const now = { FAKE_PLAN: plan };
   if (atOnce) spend.changeCredit(project.root, { atOnce }, env);
   const consoleKey = keyOf(tools, env, project.root); const settings = { parallel: false, agents: 2, paused: false, ...work }; const list = [...tasks];
-  const service = createCreditService({ root: project.root, repo: project.root, stateDir: project.stateDir, worktreesDir: path.join(project.root, 'worktrees'), base: 'main', language: 'en', env, consoleKey, claude: tools.claude, extraEnv: now, lookMs: 50,
+  const service = createCreditService({ root: project.root, repo: project.root, stateDir: project.stateDir, worktreesDir: path.join(project.root, 'worktrees'), base: 'main', language: 'en', env, consoleKey, claude: tools.claude, extraEnv: now, lookMs: 50, reach: async () => 'yes',
     work: () => settings, findTasks: async () => ({ fit: [...list], unlabelled: 0, builds: list.length + others }), readWorkers: async () => workers,
     readTask: async (id) => ({ id, title: `Fix ${id}`, description: 'The total is wrong.', acceptanceCriteria: [{ text: 'It adds up' }], status: 'To Do', labels: ['credit-ok'], ...details[id] }), post: (line) => lines.push(line), ...options });
   t.after(() => service.close());
   const call = async (name, body, proof = { hasCookie: true }) => { const [code, answer] = await service.handle(name, body, proof); return { code, ...answer }; };
-  // each run starts claude and git: a test with twelve of them takes 8 s alone, and the whole suite beside it is slower than the 10 s of waitFor
-  const ended = async (count) => waitFor(async () => { const { runs } = await service.state(); return runs.filter((run) => run.phase === 'ended').length >= count && runs; }, { what: `${count} ended runs`, timeoutMs: 60000 });
-  const working = (count) => waitFor(async () => (await service.state()).runs.filter((run) => run.phase === 'working').length === count, { what: `${count} runs at work` });
+  // each run starts claude and git, and a test has up to twelve of them one after the other: the time is counted from the last one that started
+  const progress = () => tools.calls('claude').length;
+  const ended = async (count) => waitFor(async () => { const { runs } = await service.state(); return runs.filter((run) => run.phase === 'ended').length >= count && runs; }, { what: `${count} ended runs`, timeoutMs: 60000, progress });
+  const working = (count) => waitFor(async () => (await service.state()).runs.filter((run) => run.phase === 'working').length === count, { what: `${count} runs at work`, timeoutMs: 60000, progress });
   // the tasks that began, without the reviews and the fixes (test/credit-review.test.js)
   const started = () => tools.calls('claude').filter(({ input }) => input.startsWith('Do the task')).map(({ input }) => /^# (TASK-\d+)/m.exec(input)[1]);
   const rows = () => Object.values(JSON.parse(fs.readFileSync(path.join(project.stateDir, 'agents.json'), 'utf8')));

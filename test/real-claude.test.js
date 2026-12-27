@@ -11,6 +11,7 @@ const { makeProject, tmpDir, git } = require('./helpers');
 const { accountHome } = require('../plugin/monitor/lib/session-binding');
 const { findClaude } = require('../plugin/monitor/lib/find-claude');
 const runner = require('../plugin/monitor/lib/credit-run');
+const { MAX_OUTPUT, worstAnswer } = require('../plugin/monitor/lib/credit-models');
 
 const KEY = `sk-ant-api03-${'Fake_Key-0123456789abcdef'.repeat(3)}`;
 const WALL = '/usr/bin/sandbox-exec';
@@ -39,9 +40,9 @@ const startAnthropic = async (t, steps) => {
       res.writeHead(200, { 'content-type': 'text/event-stream' });
       send('message_start', { message: { id: `msg_${step}`, type: 'message', role: 'assistant', model: JSON.parse(body).model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 300, cache_creation_input_tokens: 1000, cache_read_input_tokens: 1000, output_tokens: 1 } } });
       send('content_block_start', { index: 0, content_block: isTool ? { ...block, input: {} } : { type: 'text', text: '' } });
-      send('content_block_delta', { index: 0, delta: isTool ? { type: 'input_json_delta', partial_json: JSON.stringify(block.input) } : { type: 'text_delta', text: block.text } });
+      send('content_block_delta', { index: 0, delta: isTool ? { type: 'input_json_delta', partial_json: JSON.stringify(block.input).slice(0, block.isCut ? -4 : undefined) } : { type: 'text_delta', text: block.text } });
       send('content_block_stop', { index: 0 });
-      send('message_delta', { delta: { stop_reason: isTool ? 'tool_use' : 'end_turn', stop_sequence: null }, usage: { output_tokens: 200 } });
+      send('message_delta', { delta: { stop_reason: block.isCut ? 'max_tokens' : isTool ? 'tool_use' : 'end_turn', stop_sequence: null }, usage: { output_tokens: block.isCut ? JSON.parse(body).max_tokens : 200 } });
       send('message_stop', {});
       res.end();
     });
@@ -106,4 +107,57 @@ test('the real claude: it works in the worktree, and reaches nothing outside it'
   assert.deepEqual(told.slice(0, 7).map((part) => Boolean(part.is_error)), [false, false, true, true, true, true, true], JSON.stringify(told.map((part) => part.content)).slice(0, 3000));
   assert.deepEqual([JSON.stringify(asked[0].body).includes('PROMPT-MARKER'), JSON.stringify(asked[0].body).includes('MEMORY-MARKER')], [false, false], 'a clean context');
   assert.deepEqual([fs.readdirSync(aside), git(cwd, 'status', '--porcelain', '--ignored')], [['outside.txt'], '']);
+});
+
+test('the real claude: an answer that is cut off again and again ends the run as too long, with the limit we gave', { skip: !hasWall && 'no wall of the system here', timeout: 180000 }, async (t) => {
+  const claude = await findClaude({ isClaude: () => true });
+  if (!claude) { t.skip('no claude on this machine'); return; }
+  const project = makeProject({ withGit: true, files: { 'a.js': 'let total = 1;\n' } });
+  const { url, seen } = await startAnthropic(t, Array.from({ length: 20 }, () => ({ type: 'text', text: 'and so on', isCut: true })));
+  const tools = fs.realpathSync(tmpDir('real-wall-')); const rules = makeWall(tools);
+  const wrapper = path.join(tools, 'claude'); fs.writeFileSync(wrapper, `#!/bin/sh\nexec ${WALL} -f '${rules}' '${claude.file}' "$@"\n`, { mode: 0o755 });
+  const run = runner.startRun({ claude: wrapper, key: KEY, model: 'opus', capUsd: 5, prompt: 'PROMPT-MARKER', repo: project.root, worktreesDir: path.join(fs.realpathSync(project.root), 'worktrees'), base: 'main', task: 'TASK-9', id: 'ab12cd34', extraEnv: { ANTHROPIC_BASE_URL: url, HTTPS_PROXY: url, HTTP_PROXY: url, NO_PROXY: '127.0.0.1' } });
+  t.after(() => run.kill());
+  const result = await run.done;
+  assert.deepEqual([result.outcome, result.basis], ['too-long', 'reported'], result.message);
+  assert.ok(seen.requests.length > 1, 'claude asked the model to go on before it gave up');
+  assert.ok(seen.requests.every((request) => request.body.max_tokens === MAX_OUTPUT && request.key === KEY));
+});
+
+test('the real claude: cut answers that spend the cap of Sonnet end as cap, and what was written is committed', { skip: !hasWall && 'no wall of the system here', timeout: 180000 }, async (t) => {
+  const claude = await findClaude({ isClaude: () => true });
+  if (!claude) { t.skip('no claude on this machine'); return; }
+  const project = makeProject({ withGit: true, files: { 'a.js': 'let total = 1;\n' } });
+  const worktrees = path.join(fs.realpathSync(project.root), 'worktrees');
+  const write = use('Write', { file_path: `${worktrees}/credit-TASK-9-ab12cd34/new.js`, content: 'new\n' });
+  const { url } = await startAnthropic(t, [write, ...Array.from({ length: 20 }, () => ({ type: 'text', text: 'and so on', isCut: true }))]);
+  const tools = fs.realpathSync(tmpDir('real-wall-')); const rules = makeWall(tools);
+  const wrapper = path.join(tools, 'claude'); fs.writeFileSync(wrapper, `#!/bin/sh\nexec ${WALL} -f '${rules}' '${claude.file}' "$@"\n`, { mode: 0o755 });
+  const run = runner.startRun({ claude: wrapper, key: KEY, model: 'sonnet', capUsd: 0.5, prompt: 'PROMPT-MARKER', repo: project.root, worktreesDir: worktrees, base: 'main', task: 'TASK-9', id: 'ab12cd34', extraEnv: { ANTHROPIC_BASE_URL: url, HTTPS_PROXY: url, HTTP_PROXY: url, NO_PROXY: '127.0.0.1' } });
+  t.after(() => run.kill());
+  const result = await run.done;
+  assert.deepEqual([result.outcome, result.changed, Boolean(result.tip)], ['cap', ['new.js'], true], result.message);
+  assert.equal(git(project.root, 'show', `${result.branch}:new.js`), 'new');
+});
+
+test('the real claude: tool calls that are cut off end the run as too long, not as cap, and what was written is committed', { skip: !hasWall && 'no wall of the system here', timeout: 180000 }, async (t) => {
+  const claude = await findClaude({ isClaude: () => true });
+  if (!claude) { t.skip('no claude on this machine'); return; }
+  const project = makeProject({ withGit: true, files: { 'a.js': 'let total = 1;\n' } });
+  const worktrees = path.join(fs.realpathSync(project.root), 'worktrees');
+  const write = (name, more) => ({ ...use('Write', { file_path: `${worktrees}/credit-TASK-9-ab12cd34/${name}`, content: 'new\n' }), ...more });
+  const cut = Array.from({ length: 20 }, () => write('big.js', { isCut: true }));
+  // one cut call that the model recovers from does not count against the next one
+  const { url, seen } = await startAnthropic(t, [write('new.js'), cut[0], write('more.js'), ...cut]);
+  const tools = fs.realpathSync(tmpDir('real-wall-')); const rules = makeWall(tools);
+  const wrapper = path.join(tools, 'claude'); fs.writeFileSync(wrapper, `#!/bin/sh\nexec ${WALL} -f '${rules}' '${claude.file}' "$@"\n`, { mode: 0o755 });
+  const run = runner.startRun({ claude: wrapper, key: KEY, model: 'sonnet', capUsd: 1, prompt: 'PROMPT-MARKER', repo: project.root, worktreesDir: worktrees, base: 'main', task: 'TASK-9', id: 'ab12cd34', extraEnv: { ANTHROPIC_BASE_URL: url, HTTPS_PROXY: url, HTTP_PROXY: url, NO_PROXY: '127.0.0.1' } });
+  t.after(() => run.kill());
+  const result = await run.done;
+  assert.deepEqual([result.outcome, result.changed.sort(), Boolean(result.tip)], ['too-long', ['more.js', 'new.js'], true], result.message);
+  assert.ok(seen.requests.length >= 5 && seen.requests.length <= 6, `${seen.requests.length} requests: it ends at the second cut call in a row`);
+  assert.equal(git(project.root, 'show', `${result.branch}:more.js`), 'new');
+  // its sum after our stop is taken, far under the whole answer more that a run cut short counts; its diagnostics are not kept
+  assert.equal(result.message, '');
+  assert.ok(result.spentUsd >= result.reportedUsd && result.spentUsd < result.reportedUsd + worstAnswer('sonnet') / 2, `${result.spentUsd} against ${result.reportedUsd}`);
 });
