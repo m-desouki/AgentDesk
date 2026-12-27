@@ -528,6 +528,19 @@ Under that line, one line per thing that needs attention, each with a **View** b
 - work on your credit that stopped by itself, with the reason; **View** opens its panel in the gear;
 - the monitor not answering.
 
+The server adds its own health list to the same lines (`health` in `/api/state`). A problem there shows only after it has lasted a minute, gets one line in the feed when it shows, and leaves by itself when it is over. Where a check cannot be sure it says nothing:
+
+- the button watcher is down (red): no beat for 5 minutes, past the gap between two batches, while a coordinator session is at work (your message or a turn in the last 30 minutes); with nobody at work nothing is said;
+- results not delivered (red, one line naming the tasks): a TASK agent's result came back more than 10 minutes ago, has not reached you, and nothing was done on the task since (no newer run, no agent on it, no recorded wait); a reviewer whose verdict is recorded does not count;
+- the janitor is not working (amber): its runs failed, or it did not run, for 30 minutes; turned off with `janitor.auto: false` it says nothing;
+- ready tasks not started (amber, one line naming them): a task in «Ready now» whose build could start has waited 15 minutes, while a coordinator session is at work; not while work is paused, the agent limit is reached or the load is not safe, and never for a task with a recorded wait, a `needs-decision`, `later`, `hold`, `draft` or `mockup` label, a deferral, or `visual` without `mockup-ok`;
+- the server was started inside the command sandbox (amber): it may not list processes, so some commands fail;
+- the git guard in the repository is from another AgentDesk version (amber); a guard you turned off (`editGuard`, `resultGuard`, `coordinatorReminders`, `AGENTDESK_LOAD_GUARD=off`) is a muted line only: it was set on purpose, so the header leaves it out of its number and colour and still says healthy.
+
+After the computer slept, every wait above counts from the wake, not from before the sleep: the janitor, the watcher and the coordinator stood still too.
+
+Every line ends with when the problem began, as a clock time and how long ago; a line with no time on record shows when the page first saw it.
+
 A few lines say what goes on beside the tasks. They show only while it is so, and the verdict does not count them:
 
 - a gate that runs, with its percentage, or a deploy that runs;

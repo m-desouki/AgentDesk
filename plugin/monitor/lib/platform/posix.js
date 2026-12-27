@@ -33,6 +33,19 @@ const processListRefused = () => {
   try { execFileSync('ps', ['-p', String(process.pid)], { timeout: 5000, stdio: 'ignore' }); return false; }
   catch (e) { return e.code === 'EPERM' || e.code === 'EACCES'; }
 };
+// The same for the server, which must go on answering while a `ps` hangs: true, false, or null when `ps` did not answer in time (not known:
+// ask again later). It never rejects and always ends.
+const processListRefusedAsync = () => new Promise((resolve) => {
+  const limit = setTimeout(resolve, ANSWER_MS, null);
+  const answer = (value) => { clearTimeout(limit); resolve(value); };
+  try {
+    execFile('ps', ['-p', String(process.pid)], { timeout: 3000, killSignal: 'SIGKILL', stdio: 'ignore' }, (e) => {
+      if (!e) answer(false);
+      else if (e.code === 'EPERM' || e.code === 'EACCES') answer(true);
+      else answer(e.killed || e.signal ? null : false);
+    });
+  } catch (e) { answer(e.code === 'EPERM' || e.code === 'EACCES'); }
+});
 
 // ---- One process, or a few ----
 
@@ -182,7 +195,7 @@ const namedProcesses = () => {
 };
 
 module.exports = {
-  toolProblem, processListRefused, startOf, inspectPids, inspectPidsAsync, parentOf, workingDirOf, listenersOn, ageSeconds, LSTART_WIDTH,
+  toolProblem, processListRefused, processListRefusedAsync, startOf, inspectPids, inspectPidsAsync, parentOf, workingDirOf, listenersOn, ageSeconds, LSTART_WIDTH,
   PS_COLUMNS, allProcesses, oneProcess, oneProcessAsync, allProcessesAsync, listeningPorts, workingDirsOf,
   listWithAge, listStates, listCommands, listWithStart, namedProcesses,
 };
