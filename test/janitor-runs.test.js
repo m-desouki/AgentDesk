@@ -5,8 +5,10 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const net = require('net');
 const path = require('path');
+const { execFileSync } = require('child_process');
 const { makeProject, needsBacklogCli, runScript, startScript, tmpDir, readJson, sleep, waitFor, MONITOR_DIR } = require('./helpers');
 const { createJanitorRuns, resultOf } = require('../plugin/monitor/lib/janitor-runs');
+const { decisionFacts } = require('../plugin/monitor/lib/decisions');
 const gateLock = require('../plugin/monitor/lib/gate-lock');
 const { loadConfig } = require('../plugin/monitor/lib/config');
 const { inspectPids } = require('../plugin/monitor/lib/file-lock');
@@ -186,18 +188,63 @@ test('an ASK row gets one card, and again only after a good run without it', asy
   assert.equal(lines(made).length, 2);
 });
 
-test('the card for an ASK row is one card.js accepts', needsBacklogCli(), async () => {
-  const project = makeProject({ config: { language: 'ar' }, files: { 'backlog/config.yml': 'project_name: "temp"\nstatuses: ["To Do", "In Progress", "Done"]\nauto_commit: false\ncheck_active_branches: false\nremote_operations: false\n' } });
+const BACKLOG = { 'backlog/config.yml': 'project_name: "temp"\nstatuses: ["To Do", "In Progress", "Done"]\nauto_commit: false\ncheck_active_branches: false\nremote_operations: false\n' };
+// A project with a real backlog, one run at a time with the real card.js.
+const withBacklog = (language) => {
+  const project = makeProject({ config: { language }, files: BACKLOG });
   fs.mkdirSync(project.stateDir, { recursive: true });
-  const service = { key: 'service:next-dev:12', kind: 'service', name: 'next-dev', id: '12', why: 'its starter is gone' };
-  const ids = [];
-  // the second run forgets the first one's key: it no longer asks about it
-  for (const [language, one] of [['ar', ask], ['en', service]]) {
-    const config = { ...configOf(project), language };
-    await createJanitorRuns({ config, stateDir: project.stateDir, script: asking([one]), cardScript: path.join(MONITOR_DIR, 'card.js') }).trigger('timer');
-    const { cards } = readJson(path.join(project.stateDir, 'janitor-cards.json'));
-    assert.match(String(cards[one.key]?.card), /^decision-\d+$/, JSON.stringify(cards));
-    ids.push(cards[one.key].card);
+  const config = configOf(project);
+  const run = (asks, result) => createJanitorRuns({ config, stateDir: project.stateDir, script: asking(asks, result), cardScript: path.join(MONITOR_DIR, 'card.js') }).trigger('timer');
+  const ledger = () => readJson(path.join(project.stateDir, 'janitor-cards.json'));
+  const decisions = () => { try { return fs.readdirSync(path.join(project.root, 'backlog', 'decisions')); } catch { return []; } };
+  const statusOf = (id) => decisionFacts(config.backlogDir, id).status;
+  return { project, run, ledger, decisions, statusOf };
+};
+const service = (id, why) => ({ key: `service:next-dev:${id}`, kind: 'service', name: 'next-dev', id: String(id), why });
+
+test('a service ASK is carded on the second good run in a row, a worktree at once; a card is superseded when its ASK goes', needsBacklogCli(), async (t) => {
+  quiet(t);
+  const { run, ledger, decisions, statusOf } = withBacklog('en');
+  const passing = [
+    service(1, 'no task id, but 2 agents are working (a, b): it may be theirs'),
+    service(2, 'up >30 min while an agent mentions it'),
+    service(3, 'agent r-1 (failed) mentions it'),
+    service(4, 'agent r-2 is stopped, not done'),
+  ];
+  await run(passing);
+  assert.deepEqual(decisions(), [], 'no card on first sight');
+  await run(passing, 'failed');
+  assert.deepEqual(decisions(), [], 'a run that did not go well is not one of the two');
+  await run([]);
+  await run([passing[0]]);
+  assert.deepEqual(decisions(), [], 'gone in between: counted from the start again');
+  await run([passing[0], ask]);
+  assert.equal(decisions().length, 2);
+  const ids = [passing[0].key, ask.key].map((key) => ledger().cards[key].card);
+  await run([], 'failed');
+  assert.deepEqual(ids.map(statusOf), ['proposed', 'proposed']);
+  await run([]);
+  assert.deepEqual(ids.map(statusOf), ['superseded', 'superseded']);
+  assert.deepEqual(ledger().cards, {});
+});
+
+test('a card the owner answered keeps the answer when its ASK goes', needsBacklogCli(), async () => {
+  const { project, run, ledger, statusOf } = withBacklog('en');
+  await run([ask]);
+  const id = ledger().cards[ask.key].card;
+  execFileSync('backlog', ['decision', 'edit', id, '-s', 'accepted'], { cwd: project.root, stdio: 'ignore' });
+  await run([]);
+  assert.equal(statusOf(id), 'accepted');
+});
+
+test('the card for an ASK row is one card.js accepts, in both languages', needsBacklogCli(), async () => {
+  for (const language of ['ar', 'en']) {
+    const { project, run, ledger } = withBacklog(language);
+    const one = service(12, 'its starter is gone');
+    await run([ask, one]);
+    await run([ask, one]);
+    const ids = [ask.key, one.key].map((key) => ledger().cards[key]?.card);
+    for (const id of ids) assert.match(String(id), /^decision-\d+$/, JSON.stringify(ledger()));
+    assert.equal(readJson(path.join(project.stateDir, 'details.json'))[ids[0]].options.length, 2);
   }
-  assert.equal(readJson(path.join(project.stateDir, 'details.json'))[ids[0]].options.length, 2);
 });

@@ -1,12 +1,16 @@
 // The server runs the janitor (`janitor.js --apply --report`) when an agent's row ends and every 10 minutes, one run at a time
 // (janitor.js also holds a lock against its watcher, a gate and a hand run). Each run's end is a line of <state>/janitor.jsonl:
 // { at, run: 'ok'|'failed'|'refused', trigger, reason }, and status() is what /api/state says of it. An ASK row becomes a
-// decision card, once for as long as the janitor keeps asking (<state>/janitor-cards.json). Off: janitor.auto or janitor.enabled.
+// decision card, once for as long as the janitor keeps asking (<state>/janitor-cards.json); when it stops asking, the card nobody
+// answered is superseded. A service row is carded only on the second good run in a row that asks about it: most of them pass by
+// themselves (an agent still at work, a simulator just booted). A worktree row has been idle for a day and is carded at once.
+// Off: janitor.auto or janitor.enabled.
 const fs = require('fs');
 const path = require('path');
 const { execFile } = require('child_process');
 const { appendLine, updateJson } = require('./safe-write');
 const { redact } = require('./redact');
+const { decisionFacts, isClosedStatus } = require('./decisions');
 const i18n = require('./i18n-safe');
 
 const MONITOR = path.join(__dirname, '..');
@@ -15,6 +19,7 @@ const RUN_EVERY_MS = 10 * 60 * 1000;
 const RUN_TIMEOUT_MS = 5 * 60 * 1000;
 const CARD_TIMEOUT_MS = 60 * 1000;
 const CARDS_PER_RUN = 5; // the rest on the next run
+const SERVICE_RUNS_BEFORE_CARD = 2;
 const LOG_TAIL_BYTES = 64 * 1024;
 const ENDED = ['done', 'failed', 'stopped'];
 // The janitor was not let to do its work (a sandbox, a missing tool, another run), as against work that went wrong.
@@ -84,19 +89,41 @@ const createJanitorRuns = ({ config, stateDir, onChange = () => {}, script = pat
   let seen = null; // the ended rows already known; null until the first look, which starts nothing
   let lastAgentEndedAt = '';
 
-  const openCards = async ({ result, asks = [] }) => {
-    let known = {};
-    updateJson(ledger, (state) => {
-      const now = new Set(asks.map((ask) => ask.key));
-      // a run that did not go well may not have seen everything: nothing is forgotten on it
-      known = Object.fromEntries(Object.entries(state.cards || {}).filter(([key]) => result !== 'ok' || now.has(key)));
-      return { cards: known };
+  // True once nothing is left to close. Only the janitor's own card, still unanswered: an id that was given again has another date.
+  const supersede = async ({ card, date }) => {
+    const facts = card ? decisionFacts(config.backlogDir, card) : null;
+    if (!facts || facts.date !== date || isClosedStatus(facts.status)) return true;
+    const error = await new Promise((resolve) => {
+      try { execFile('backlog', ['decision', 'edit', card, '-s', 'superseded'], { cwd: config.repo, timeout: CARD_TIMEOUT_MS }, resolve); } catch (e) { resolve(e); }
     });
-    for (const ask of asks.filter((one) => !known[one.key]).slice(0, CARDS_PER_RUN)) {
+    if (error) console.error(`janitor card failed: ${card} was not superseded: ${redact(error.message.split('\n')[0])}`);
+    return !error;
+  };
+
+  // The ledger: cards = the rows that have their card, seen = in how many good runs in a row the others were asked about.
+  const openCards = async ({ result, asks = [] }) => {
+    const good = result === 'ok'; // a run that did not go well may not have seen everything: nothing is forgotten or counted on it
+    const asked = new Set(asks.map((ask) => ask.key));
+    let cards = {}, seen = {};
+    updateJson(ledger, (state) => {
+      cards = state.cards || {};
+      seen = good ? Object.fromEntries(asks.filter((ask) => !cards[ask.key]).map((ask) => [ask.key, (state.seen?.[ask.key] || 0) + 1])) : state.seen || {};
+      return { cards, seen };
+    });
+    for (const [key, entry] of good ? Object.entries(cards).filter(([one]) => !asked.has(one)) : []) {
+      if (!(await supersede(entry))) continue; // tried again on the next good run
+      updateJson(ledger, (state) => { const { [key]: _gone, ...rest } = state.cards || {}; return { ...state, cards: rest }; });
+    }
+    const due = asks.filter((ask) => !cards[ask.key] && (ask.kind === 'worktree' || seen[ask.key] >= SERVICE_RUNS_BEFORE_CARD));
+    for (const ask of due.slice(0, CARDS_PER_RUN)) {
       const made = await run([cardScript, 'decision', JSON.stringify(cardFor(ask, config.language))], { cwd: config.root, timeout: CARD_TIMEOUT_MS });
       if (made.error) { console.error(`janitor card failed: ${redact(made.stderr.trim().split('\n')[0] || made.error.message)}`); continue; }
       const card = (/decision-\d+/i.exec(made.stdout) || [''])[0];
-      updateJson(ledger, (state) => ({ cards: { ...state.cards, [ask.key]: { card, at: new Date().toISOString() } } }));
+      const date = (card && decisionFacts(config.backlogDir, card)?.date) || '';
+      updateJson(ledger, (state) => {
+        const { [ask.key]: _counted, ...others } = state.seen || {};
+        return { cards: { ...state.cards, [ask.key]: { card, date, at: new Date().toISOString() } }, seen: others };
+      });
     }
   };
 
