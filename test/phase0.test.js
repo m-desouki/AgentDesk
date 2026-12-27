@@ -3,8 +3,9 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
+const vm = require('vm');
 const { spawnSync } = require('child_process');
-const { CLI_FILE, PLUGIN_DIR, makeProject, makeStartedProject, projectEnv, runScript, tmpDir } = require('./helpers');
+const { CLI_FILE, MONITOR_DIR, PLUGIN_DIR, makeProject, makeStartedProject, projectEnv, runScript, tmpDir } = require('./helpers');
 const { loadConfig } = require('../plugin/monitor/lib/config');
 const { LEDGER } = require('../plugin/monitor/lib/merge-guarded');
 const { GATE_LEDGER, lastPassOf, phase0Of } = require('../plugin/monitor/lib/phase0-status');
@@ -111,4 +112,23 @@ test('status prints the line, in both languages, also before the first pass', ()
     writeLedger(project, [{ commit: PASSED, result: 'pass', at: new Date(2026, 0, 2, 3, 4).toISOString() }]);
     assert.ok(status().includes(`${i18n.translate(language, 'phase0.gate', { commit: PASSED.slice(0, 12), time: '2026-01-02 03:04' })} · ${tasks}`));
   }
+});
+
+test('the page draws the line with a cap and without one, and hides it with nothing to say', () => {
+  const page = fs.readFileSync(path.join(MONITOR_DIR, 'index.html'), 'utf8');
+  const [from, to] = [page.indexOf("let phase0Painted = '';"), page.indexOf('const renderState = (s) => {')];
+  assert.ok(from > 0 && to > from, 'the code of the line is in the page');
+  // the page's own code, run with stand-ins for what the page gives it
+  const box = { hidden: true, innerHTML: '' };
+  const context = { $: () => box, tx: (key, vars) => i18n.translate('en', key, vars), esc: String, num: String, ico: () => '', clockOf: () => '03:04' };
+  const draw = vm.runInNewContext(`${page.slice(from, to)}\nrenderPhase0;`, context);
+  const words = () => box.innerHTML.replace(/<[^>]*>/g, '');
+  const en = (key, vars) => i18n.translate('en', key, vars);
+  draw({ gate: { commit: PASSED, at: new Date(2026, 0, 2, 3, 4).toISOString() }, open: 5, cap: 12 });
+  assert.equal(box.hidden, false);
+  assert.equal(words(), `${en('phase0.gate', { commit: PASSED.slice(0, 12), time: '2026-01-02 03:04' })}·${en('phase0.tasks', { n: 5, cap: 12 })}`);
+  draw({ gate: null, open: 5, cap: null });
+  assert.equal(words(), `${en('phase0.noGate')}·${en('phase0.tasksNoCap', { n: 5 })}`);
+  draw(undefined);
+  assert.equal(box.hidden, true);
 });
