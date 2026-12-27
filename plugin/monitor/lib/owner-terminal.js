@@ -7,9 +7,9 @@
 //
 // Claude Code sets CLAUDECODE, CLAUDE_CODE_ENTRYPOINT and CLAUDE_CODE_SESSION_ID for every command it runs, its agents' too. A process
 // can drop them, so the processes above this one are looked at as well: one of them named claude (the program of the terminal, of the
-// desktop app and of the SDK), or the npm package of Claude Code, refuses. When the processes cannot be seen (a command sandbox hides
-// them) that is refused too: the owner's terminal can always see them. It reads names, so it stops mistakes and agents that follow
-// their rules; it is not a lock against a program that hides what it is.
+// desktop app and of the SDK), or the npm package of Claude Code, refuses. When the processes cannot be read (a command sandbox hides
+// // them, or `ps` runs out of time on a busy computer) that is refused too: the owner's terminal can see them, and can try again. It reads
+// names, so it stops mistakes and agents that follow their rules; it is not a lock against a program that hides what it is.
 const path = require('path');
 
 const AGENT_VARIABLES = ['CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SESSION_ID'];
@@ -43,7 +43,7 @@ const agentRunsThis = ({ env = process.env, ppid = process.ppid, listProcesses =
   const variable = variableSet(env);
   if (variable) return `${variable} is set: Claude Code or one of its agents runs this`;
   const processes = listProcesses();
-  if (!processes.length) return 'the processes above this one cannot be seen from here (a command sandbox hides them), so it cannot be told that no agent runs this';
+  if (!processes.length) return 'the processes above this one could not be read (a command sandbox hides them, or the computer is too busy for `ps` to answer in time), so it cannot be told that no agent runs this. Run it again';
   const claude = claudeAbove(ppid, processes);
   if (claude?.lost) return 'the processes above this one cannot all be seen from here, so it cannot be told that no agent runs this';
   return claude ? `a claude process (pid ${claude.pid}) runs this` : '';

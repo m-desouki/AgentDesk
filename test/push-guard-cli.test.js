@@ -55,7 +55,7 @@ test('owner terminal: each variable of Claude Code refuses, and so does a claude
 });
 
 test('owner terminal: processes that cannot be seen, or a line of parents that breaks, refuse', () => {
-  assert.match(agentRunsThis({ env: ownerEnv(), ppid: 40, listProcesses: () => [] }), /cannot be seen from here/);
+  assert.match(agentRunsThis({ env: ownerEnv(), ppid: 40, listProcesses: () => [] }), /could not be read \(a command sandbox hides them, or the computer is too busy .*\. Run it again$/);
   assert.match(agentRunsThis({ env: ownerEnv(), ppid: 40, listProcesses: () => TERMINAL.filter((one) => one.pid !== 20) }), /cannot all be seen/);
   const loop = TERMINAL.map((one) => (one.pid === 10 ? { ...one, ppid: 30 } : one));
   assert.match(agentRunsThis({ env: ownerEnv(), ppid: 40, listProcesses: () => loop }), /cannot all be seen/);
@@ -71,6 +71,7 @@ test('push-guard: prints the mode, sets block through the page\'s file, and leav
   changeWorkSettings(project.root, { paused: true }, env);
   const file = settingsFile(project.root, env);
   const before = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.match(run(project, []).out, /^Push guard of "temp": warn \(the default\)\./, 'other settings saved: the guard is still the default');
 
   const set = run(project, ['block']);
   assert.equal(set.status, 0, set.err);
@@ -84,7 +85,9 @@ test('push-guard: prints the mode, sets block through the page\'s file, and leav
   assert.deepEqual(run(project, ['block']), { status: 0, out: 'Push guard of "temp" is already block. Nothing was changed.', err: '' });
   assert.equal(run(project, ['off']).status, 0);
   assert.equal(readWorkSettings(project.root, env).pushGuard, 'off');
+  assert.match(run(project, []).out, /: off \(set on the page or with this command\)\./);
   assert.equal(run(project, ['warn']).status, 0);
+  assert.match(run(project, []).out, /: warn \(the default\)\./);
   assert.deepEqual(readWorkSettings(project.root, env), { parallel: true, agents: 7, paused: true, pushGuard: 'warn', isSet: true });
 });
 
@@ -102,7 +105,7 @@ test('push-guard: a wrong value, an agent, or an input that is not a terminal ch
     assert.match(refused.err, new RegExp(`^push-guard: refused, ${name} is set: Claude Code or one of its agents runs this\\. Nothing was changed\\.\\nOnly the owner chooses the push guard\\. Run it in your own terminal, not in Claude Code:\\n  node ".*agentdesk\\.js" push-guard block$`));
   }
   assert.match(run(project, ['block'], { listProcesses: () => underClaude({ name: 'claude', command: 'claude' }) }).err, /refused, a claude process \(pid 25\) runs this/);
-  assert.match(run(project, ['block'], { listProcesses: () => [] }).err, /refused, the processes above this one cannot be seen/);
+  assert.match(run(project, ['block'], { listProcesses: () => [] }).err, /refused, the processes above this one could not be read/);
   const piped = run(project, ['block'], { isTTY: false });
   assert.equal(piped.status, 1);
   assert.match(piped.err, /^push-guard: refused, its input is not a terminal\. Nothing was changed\./);
@@ -136,7 +139,7 @@ test('push-guard through the CLI: refused under each variable of Claude Code and
   child.stderr.on('data', (chunk) => { stderr += chunk; });
   const status = await new Promise((resolve) => child.on('close', resolve));
   assert.equal(status, 1, stderr);
-  if (toolProblem('ps')) assert.match(stderr, /refused, the processes above this one cannot be seen/);
+  if (toolProblem('ps')) assert.match(stderr, /refused, the processes above this one could not be read/);
   else assert.match(stderr, new RegExp(`refused, a claude process \\(pid ${child.pid}\\) runs this`));
   assert.equal(fs.existsSync(settingsFile(project.root, env())), false);
 });
