@@ -15,7 +15,7 @@ const isRoot = Boolean(process.getuid) && process.getuid() === 0;
 test('the defaults, a change, and the same change again; one file per project, by its real path, that only this user can read', (t) => {
   const env = { AGENTDESK_HOME: newHome(t) };
   const [root, other] = [tmpDir(), tmpDir()];
-  assert.deepEqual(readWorkSettings(root, env), { parallel: false, agents: 2, paused: false });
+  assert.deepEqual(readWorkSettings(root, env), { parallel: false, agents: 2, paused: false, pushGuard: 'warn' });
   assert.equal(fs.existsSync(env.AGENTDESK_HOME), false, 'reading writes nothing');
   assert.equal(changeWorkSettings(root, { paused: false }, env).changed, false);
   assert.equal(fs.existsSync(env.AGENTDESK_HOME), false, 'nor does a change that changes nothing');
@@ -23,7 +23,7 @@ test('the defaults, a change, and the same change again; one file per project, b
   const pause = changeWorkSettings(root, { paused: true }, env);
   const link = path.join(tmpDir(), 'link');
   fs.symlinkSync(root, link);
-  assert.deepEqual(readWorkSettings(link, env), { parallel: false, agents: 4, paused: true, isSet: true });
+  assert.deepEqual(readWorkSettings(link, env), { parallel: false, agents: 4, paused: true, pushGuard: 'warn', isSet: true });
   assert.deepEqual(readWorkSettings(other, env), { ...DEFAULTS }, 'another project keeps its own');
   const file = settingsFile(root, env);
   assert.deepEqual([fs.statSync(file).mode & 0o777, fs.statSync(path.dirname(file)).mode & 0o777], [0o600, 0o700]);
@@ -37,7 +37,7 @@ test('a choice saved before the defaults changed stays as it is', (t) => {
   const file = settingsFile(root, env);
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   fs.writeFileSync(file, JSON.stringify({ project: fs.realpathSync.native(root), parallel: true, agents: 3, paused: false, at: '2026-12-23T10:00:00.000Z' }), { mode: 0o600 });
-  assert.deepEqual(readWorkSettings(root, env), { parallel: true, agents: 3, paused: false, isSet: true });
+  assert.deepEqual(readWorkSettings(root, env), { parallel: true, agents: 3, paused: false, pushGuard: 'warn', isSet: true });
 });
 
 test('a file that cannot be trusted or read means the defaults, with the reason, and the next change replaces it', (t) => {
@@ -87,7 +87,7 @@ test('a change, and taking one back, are refused while the saved settings cannot
     }
   }
   undo();
-  assert.deepEqual(readWorkSettings(root, env), { parallel: false, agents: 2, paused: true, isSet: true });
+  assert.deepEqual(readWorkSettings(root, env), { parallel: false, agents: 2, paused: true, pushGuard: 'warn', isSet: true });
 });
 
 test('undo puts back only what the change set: a change made since stays', (t) => {
@@ -201,7 +201,7 @@ test('the server: takes the listed values only, with the checks of every click, 
   assert.equal((await post({ type: 'set_agents', target: '4' }))[1].unchanged, true);
   assert.equal((await post({ type: 'set_pause', target: 'on' }))[0], 200);
   const state = await get('/api/state');
-  assert.deepEqual(state.work, { parallel: true, agents: 4, paused: true, isSet: true, running: 0 });
+  assert.deepEqual(state.work, { parallel: true, agents: 4, paused: true, pushGuard: 'warn', isSet: true, running: 0 });
   assert.deepEqual(state.requests, [], 'a setting is no card');
   assert.deepEqual(rows().map((row) => `${row.type} ${row.target} ${row.status}`), ['set_parallel on done', 'set_agents 4 done', 'set_pause on done']);
   const { room } = await get('/api/schedule/next');
@@ -233,7 +233,7 @@ test('a click that cannot be recorded is taken back, and the settings saved befo
   const requests = path.join(project.stateDir, 'requests.jsonl');
   fs.rmSync(requests); fs.mkdirSync(requests); // no line can be added to a folder
   assert.deepEqual(await post({ type: 'set_agents', target: '4' }), [500, { error: 'could not record request' }]);
-  assert.deepEqual(readWorkSettings(project.root, env), { parallel: false, agents: 2, paused: true, isSet: true });
+  assert.deepEqual(readWorkSettings(project.root, env), { parallel: false, agents: 2, paused: true, pushGuard: 'warn', isSet: true });
 });
 
 test('watch --once: a change ends the wait with a plain fact; one between two watchers is printed by the next, an older one is not; a forged one never ends it', async (t) => {
