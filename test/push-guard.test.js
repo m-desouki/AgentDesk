@@ -223,7 +223,6 @@ const OWNER_GO_AHEADS = [
   ["طب ارفع", ["pr","push"]],
   ["ارفع وخلصنا", ["pr","push"]],
   ["ارفعهم", ["pr","push"]],
-  ["ادمجهم", ["merge"]],
   ["merge", ["merge"]],
   ["ارفع الكود على الريموت", ["pr","push"]],
   ["ارفع الشغل كله", ["pr","push"]],
@@ -257,7 +256,6 @@ const OWNER_GO_AHEADS = [
   ["ok push. thanks", ["pr","push"]],
   ["ارفع الفرع شكرا", ["pr","push"]],
   ["تمام ارفع الفرع يا باشا", ["pr","push"]],
-  ["merge them", ["merge"]],
   ["ادمج task-532", ["merge"]],
 ];
 const NOT_GO_AHEADS = [
@@ -497,6 +495,72 @@ test('the second review\'s go-aheads approve, its other messages approve nothing
   // the output of a command the owner ran in the app is not their words
   assert.deepEqual(readPrompt({ prompt: '<bash-input>git log</bash-input><bash-stdout>push it now</bash-stdout><bash-stderr>merge it</bash-stderr>' }, {}).kinds, []);
   assert.deepEqual(readPrompt({ prompt: '<local-command-stdout>انشر</local-command-stdout>' }, {}).kinds, []);
+});
+
+// TASK-571: a plural pronoun or two pronouns after a merge word are cards made one; snapshot and repo words are what git has.
+const MERGE_PRONOUNS = [
+  ["ادمجه", ["merge"]],
+  ["ادمجها", ["merge"]],
+  ["merge it", ["merge"]],
+  ["merge this", ["merge"]],
+  ["merge it into main", ["merge"]],
+  ["merge 270", ["merge"]],
+  ["ادمج 270", ["merge"]],
+  ["merge it and push it", ["merge", "pr", "push"]],
+  ["ادمجه وارفعه", ["merge", "pr", "push"]],
+  ["ادمجها وانشرها", ["merge", "pr", "push"]],
+];
+const NOT_MERGES = [
+  "ادمجهم",
+  "ادمجهملي",
+  "ادمجهولي",
+  "merge them",
+  "merge these",
+  "merge those",
+  "merge this into that",
+  "merge that with this",
+  "merge it with that",
+  "merge it into this",
+  "merge it and that",
+  "ادمجه في ده",
+  "ادمجه مع دي",
+];
+const SNAPSHOT_AND_REPO = [
+  ["ارفع لقطة ci/demo-4", ["pr", "push"]],
+  ["ارفع لقطه", ["pr", "push"]],
+  ["ارفع اللقطة", ["pr", "push"]],
+  ["انشر لقطة ci/demo-4", ["pr", "push"]],
+  ["انشر اللقطة", ["pr", "push"]],
+  ["ارفع الاصدار على الريبو", ["pr", "push", "release"]],
+  ["ارفع على الريبو", ["pr", "push"]],
+  ["انشر على الريبو", ["pr", "push"]],
+  ["ارفعلي اللقطة على الريبو", ["pr", "push"]],
+  ["push the snapshot to the repo", ["pr", "push"]],
+  ["push to repo", ["pr", "push"]],
+  ["upload the snapshot", ["pr", "push"]],
+];
+const NOT_SNAPSHOT_PUSHES = [
+  "هل نرفع اللقطة على الريبو النهارده؟",
+  "قد ايه لحد ما نرفع على الريبو",
+  "امتى نرفع اللقطة",
+  "اللقطة اترفعت على الريبو",
+  "ارفع اللقطة بعدين",
+  "ارفع الاصدار على الريبو لما الجيت يخلص",
+  "متنشرش اللقطة",
+  "did you push the snapshot to the repo",
+  "push the snapshot later",
+  "ارفع اللقطة للمراجعة",
+  "ارفع لقطة الشاشة",
+  "انشر اللقطة في الفيد",
+  "ارفع اسم الريبو في الكارت",
+  "push the repo settings",
+];
+
+test('a merge word with one pronoun merges, with a plural pronoun or two pronouns it does not; snapshot and repo words approve a push', () => {
+  for (const [text, kinds] of [...MERGE_PRONOUNS, ...SNAPSHOT_AND_REPO]) assert.deepEqual(readPrompt({ prompt: text }, {}).kinds, kinds, text);
+  for (const text of [...NOT_MERGES, ...NOT_SNAPSHOT_PUSHES]) assert.deepEqual(readPrompt({ prompt: text }, {}), { owner: true, kinds: [] }, text);
+  // a plural pronoun still pushes: only the merge is held back
+  assert.deepEqual(readPrompt({ prompt: 'ارفعهم' }, {}).kinds, ['pr', 'push']);
 });
 
 test('block: «ارفع 1.8.0» and «أرفع نسخة جديدة على GitHub» allow the release; «أغلق طلب الدمج المسودة 14» opens no PR and never blocks gh pr close', () => {
