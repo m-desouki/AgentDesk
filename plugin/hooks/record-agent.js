@@ -49,6 +49,7 @@ const { dropAsked } = require('../monitor/lib/asked-question');
 const { closedRow, markClosed } = require('../monitor/lib/ended-agents');
 const { creditRunOn } = require('../monitor/lib/credit-claims');
 const { limitRefusal, briefOf, isAhead } = require('../monitor/lib/agent-limit');
+const { subTagOf, askCredit, creditFirstRefusal } = require('../monitor/lib/credit-first');
 const { dependencyRefusal, overlapRefusal } = require('../monitor/lib/start-overlap');
 const { closeJobsOfAgent, stoppedFields } = require('../monitor/lib/background-jobs');
 const { modelNameOf } = require('../monitor/lib/model-name');
@@ -110,11 +111,13 @@ const describeLaunch = (launch, agentType) => {
   const expectedMs = launch && isExpectedMs(launch.expectedMs) ? launch.expectedMs : 0;
   const role = launch && KNOWN_ROLES.includes(launch.role) ? launch.role : roleOf(agentType, description);
   const rowKey = launch && typeof launch.rowKey === 'string' ? launch.rowKey : '';
-  return { description, task, role, model: launch ? launch.model : '', worktrees: launch && Array.isArray(launch.worktrees) ? launch.worktrees : [], expectedMs, rowKey, alsoTasks: alsoTasksOf({ task, alsoTasks: launch?.alsoTasks }), parent: String(launch?.parent || '') };
+  return { description, task, role, model: launch ? launch.model : '', worktrees: launch && Array.isArray(launch.worktrees) ? launch.worktrees : [], expectedMs, rowKey, creditReason: launch && typeof launch.creditReason === 'string' ? launch.creditReason : '', alsoTasks: alsoTasksOf({ task, alsoTasks: launch?.alsoTasks }), parent: String(launch?.parent || '') };
 };
 
 const launchOf = (config, event, rowKey, keyAtStart = false) => {
-  const input = event.tool_input || {};
+  // the [sub: reason] tag first (lib/credit-first.js): an id or a role word in the reason binds nothing
+  const sub = subTagOf(event.tool_input?.description);
+  const input = event.tool_input?.description ? { ...event.tool_input, description: sub.description } : event.tool_input || {};
   // the [~Nm] and role tags are read before the note is clipped and masked, so a long description cannot cut them in half
   const timed = input.description ? expectedTagOf(input.description) : { description: '', expectedMs: 0 };
   const roleTag = roleTagOf(timed.description);
@@ -126,6 +129,7 @@ const launchOf = (config, event, rowKey, keyAtStart = false) => {
     description: clip(redact(tagged.description || firstLine(input.prompt)), MAX_NOTE), // masked before it is cut: half a secret is not recognised
     ...(tagged.expectedMs ? { expectedMs: tagged.expectedMs } : {}),
     ...(roleTag.role ? { role: roleTag.role } : {}),
+    ...(sub.creditReason ? { creditReason: redact(sub.creditReason) } : {}),
     // the prompt itself is not kept: only the task id and the worktree names found in it (a brief can hold things that do not belong in a state file)
     task: taskRefOf(input.description, input.prompt),
     ...(alsoTasks.length ? { alsoTasks } : {}),
@@ -134,7 +138,7 @@ const launchOf = (config, event, rowKey, keyAtStart = false) => {
     model: askedModelOf(input),
     ...(input.run_in_background === true ? { background: true } : {}),
     rowKey,
-    brief: briefOf(input),
+    brief: briefOf(event.tool_input || {}), // as sent: lib/agent-limit.js compares it with the call as it comes
     ...(keyAtStart ? { keyAtStart } : {}),
     at: new Date().toISOString(),
     claimedBy: '',
@@ -157,6 +161,18 @@ const behindRunning = (config, event, launches) => {
   } catch (error) { logFailure(config, 'PreToolUse', error); return ''; }
 };
 
+// Why the owner's choice "credit first" refuses this launch (lib/credit-first.js), or ''. credit: what the server said before the lock was
+// taken, null when it was not asked or gave no sure answer. A record that cannot be read refuses nothing.
+const pastCredit = (config, event, credit) => {
+  if (!credit) return '';
+  try {
+    const launch = launchOf(config, event, '');
+    const input = event.tool_input || {};
+    const text = `${input.description || ''}\n${input.prompt || ''}`;
+    return creditFirstRefusal({ credit, agents: readAgents(config), isBad: subTagOf(input.description).isBad, launch: { role: describeLaunch(launch, launch.agentType).role, tasks: tasksOf(launch), text } });
+  } catch (error) { logFailure(config, 'PreToolUse', error); return ''; }
+};
+
 // Whether this launch is the start of a build whose recorded dependencies are not Done (lib/start-overlap.js, decision-232), as
 // { refusal, note }: note names dependencies that are archived or missing, which hold nothing. A record that cannot be read refuses nothing.
 const behindDependencies = (config, event) => {
@@ -168,7 +184,7 @@ const behindDependencies = (config, event) => {
 
 // Returns { rowKey, refusal, note }. rowKey: the key to put in the prompt, '' when the prompt stays as it is. A refused launch is
 // not saved. The look and the save are under one lock, so of two launches made at once the second sees the first.
-const saveLaunch = (config, event) => {
+const saveLaunch = (config, event, credit = null) => {
   const now = Date.now();
   const isOver = ({ at, claimedBy }) => isAhead(Date.parse(at), now) || !(now - Date.parse(at) <= (claimedBy ? LAUNCH_KEEP_MS : LAUNCH_WAIT_MS)); // a date that cannot be read is over too
   let rowKey = '';
@@ -178,7 +194,7 @@ const saveLaunch = (config, event) => {
   updateLaunches(config, (launches) => {
     for (const [id, launch] of Object.entries(launches)) if (!launch || isOver(launch)) delete launches[id];
     const dependencies = behindDependencies(config, event);
-    refusal = behindRunning(config, event, launches) || dependencies.refusal || overLimit(config, event, launches);
+    refusal = behindRunning(config, event, launches) || dependencies.refusal || overLimit(config, event, launches) || pastCredit(config, event, credit);
     note = dependencies.note;
     if (refusal) return;
     rowKey = launchKeyOf(config, launches, event);
@@ -283,14 +299,14 @@ const resume = (config, agentId, { given = null, isAnswer = false } = {}) => {
 const recordStart = (config, event, claimOptions) => {
   const keyAtStart = event.hook_event_name === 'SubagentStart' && mayNeedKey(config, event); // read before the launch is used up
   const known = claimLaunch(config, event, claimOptions);
-  const { description, task, role, model, worktrees, expectedMs, rowKey } = known;
+  const { description, task, role, model, worktrees, expectedMs, rowKey, creditReason } = known;
   const now = new Date().toISOString();
   updateJson(agentsFile(config), (agents) => {
     if (findRecordId(agents, event.agent_id)) return;
     const id = recordIdOf(role, task, event.agent_type, event.agent_id, agents);
     openBeat(config.stateDir, event.agent_id);
     if (!known.certain) ask(config.stateDir, event.agent_id, 'unsure'); // until PostToolUse, or a report with its row key, says which launch this is
-    agents[id] = { id, role, status: 'working', ...placeOf(agents, known), note: description, ...(model ? { model } : {}), ...(worktrees.length ? { worktrees } : {}), ...(expectedMs ? { expectedMs } : {}), ...(rowKey ? { rowKey } : {}), ...(keyAtStart ? { keyAtStart } : {}), startedAt: now, updatedAt: now, agentId: event.agent_id, agentType: event.agent_type, session: event.session_id || '', recordedBy: 'hook' };
+    agents[id] = { id, role, status: 'working', ...placeOf(agents, known), note: description, ...(model ? { model } : {}), ...(worktrees.length ? { worktrees } : {}), ...(expectedMs ? { expectedMs } : {}), ...(rowKey ? { rowKey } : {}), ...(creditReason ? { creditReason } : {}), ...(keyAtStart ? { keyAtStart } : {}), startedAt: now, updatedAt: now, agentId: event.agent_id, agentType: event.agent_type, session: event.session_id || '', recordedBy: 'hook' };
   });
   if (keyAtStart) startKeyNote(event.agent_id);
   // PostToolUse came first (a background launch): the launch is used up here, so the task is moved here
@@ -419,7 +435,7 @@ const reopen = (config, agentId) => {
   updateJson(agentsFile(config), (agents) => { const id = findRecordId(agents, agentId); if (id && closedByMonitor(agents[id])) agents[id] = reopened(agents[id]); });
 };
 
-const LAUNCH_FIELDS = ['role', 'task', 'note', 'model', 'worktrees', 'expectedMs', 'rowKey', 'parentAgentId'];
+const LAUNCH_FIELDS = ['role', 'task', 'note', 'model', 'worktrees', 'expectedMs', 'rowKey', 'creditReason', 'parentAgentId'];
 const sameLaunchFields = (row, corrected) => LAUNCH_FIELDS.every((field) => JSON.stringify(row[field] ?? null) === JSON.stringify(corrected[field] ?? null));
 
 // The launch PostToolUse confirmed for this agent, applied to its row when the row exists (then the launch is used up).
@@ -435,14 +451,14 @@ const applyConfirmedLaunch = (config, agentId) => {
     hasRow = true;
     if (!launch) return;
     const known = describeLaunch(launch, launch.agentType);
-    const { description, task, role, worktrees, expectedMs, rowKey } = known;
+    const { description, task, role, worktrees, expectedMs, rowKey, creditReason } = known;
     const model = modelNameOf(readBeat(config.stateDir, agentId)?.model) || known.model; // what its own events name comes first
     if (agents[id].recordedBy !== 'hook') return;
     // the wrongly guessed launch's model, worktrees, expected time, further tasks and parent go with it; on a row that had no launch, the
     // further tasks were given by hand (agent.js --add-task) and stay
-    const { model: _model, worktrees: _worktrees, expectedMs: _expectedMs, rowKey: guessed, alsoTasks: _alsoTasks, parentAgentId: _parent, sideOf: _sideOf, ...own } = agents[id];
+    const { model: _model, worktrees: _worktrees, expectedMs: _expectedMs, rowKey: guessed, creditReason: _creditReason, alsoTasks: _alsoTasks, parentAgentId: _parent, sideOf: _sideOf, ...own } = agents[id];
     const alsoTasks = alsoTasksOf({ task, alsoTasks: [...known.alsoTasks, ...(guessed ? [] : alsoTasksOf(agents[id]))] });
-    const corrected = { ...own, role, ...placeOf(agents, { ...known, alsoTasks }), note: description, ...(model ? { model } : {}), ...(worktrees.length ? { worktrees } : {}), ...(expectedMs ? { expectedMs } : {}), ...(rowKey ? { rowKey } : {}) };
+    const corrected = { ...own, role, ...placeOf(agents, { ...known, alsoTasks }), note: description, ...(model ? { model } : {}), ...(worktrees.length ? { worktrees } : {}), ...(expectedMs ? { expectedMs } : {}), ...(rowKey ? { rowKey } : {}), ...(creditReason ? { creditReason } : {}) };
     // (0.2.42) not the note alone: two launches with the same description ("TASK-5 review") can differ in model, task or worktrees
     if (sameLaunchFields(agents[id], corrected)) return;
     const correctedId = recordIdOf(role, task, corrected.agentType, agentId, agents);
@@ -678,10 +694,10 @@ const HANDLERS = {
     process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext } }));
   },
   // (0.2.43) The launch is saved first: the prompt changes only when its row key is on record, and in auto mode it is left alone. No permissionDecision is given,
-  // so the call goes through the session's own permission rules as before; only the input changes. The four exceptions, where the
-  // launch is refused: an executor on a task behind a running one (lib/start-overlap.js), the start of a build whose recorded dependencies are not Done (the same file, decision-232), one over the owner's limit on agents at once (lib/agent-limit.js), and a task that a run on the owner's Console credit
+  // so the call goes through the session's own permission rules as before; only the input changes. The five exceptions, where the
+  // launch is refused: an executor on a task behind a running one (lib/start-overlap.js), the start of a build whose recorded dependencies are not Done (the same file, decision-232), one over the owner's limit on agents at once (lib/agent-limit.js), one that passes by the owner's choice "credit first" (lib/credit-first.js), and a task that a run on the owner's Console credit
   // has (lib/credit-claims.js says why the launch is saved before the look).
-  PreToolUse: (config, event) => {
+  PreToolUse: async (config, event) => {
     if (!isAgentTool(event) || !event.tool_use_id) return;
     // The machine load is in danger (lib/load-guard.js, step 1): no new agent starts in this project until it ends. Asked first, so the
     // refused launch leaves no row behind.
@@ -690,7 +706,7 @@ const HANDLERS = {
       process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: danger } }));
       return;
     }
-    const { rowKey, refusal, note: dependencyNote } = saveLaunch(config, event);
+    const { rowKey, refusal, note: dependencyNote } = saveLaunch(config, event, await askCredit(config, event));
     if (refusal) {
       process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: refusal } }));
       return;
