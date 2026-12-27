@@ -8,9 +8,8 @@
 // is not a security boundary.
 //
 // What approves it: the session's last prompt was typed by the owner and, in their own words, names the action or the branch, tag or PR it
-// acts on. The owner writes short Arabic or English and no magic word is asked for: «انشر ci/batch-2026-12-27 وافتح طلب الدمج المسودة»
-// approves the push of that branch and the draft PR; «ادمج» a merge; «push it» a push. A word under a negation («لا تنشر», «متنشرش»,
-// "don't push") does not count. Never the owner's: system reminders, cron and wake-up prompts, agent and other sessions' messages, task
+// acts on. The owner writes short Arabic or English and no magic word is asked for (the words: lib/push-words.js); a negated
+// word does not count. Never the owner's: system reminders, cron and wake-up prompts, agent and other sessions' messages, task
 // notifications, and a pasted block (only what is around it counts). The prompt text itself is never stored: only the kinds and the
 // branch-like words it names.
 const fs = require('fs');
@@ -22,6 +21,7 @@ const { simpleCommands, wordsOf, programWords } = require('./gate-command');
 const { gitCalls, substitutions } = require('./checkout-guard');
 const { homeOf, writeOwn } = require('./session-binding');
 const approval = require('./push-approval');
+const { kindsIn, ASK_EXAMPLE } = require('./push-words');
 
 const MAX_NAMES = 20;
 const KEEP_MS = 30 * 24 * 3600 * 1000;
@@ -41,37 +41,8 @@ const markedNotTyped = (event) => {
     || event.host_says_not_typed === true || event.hostSaysNotTyped === true || ['system'].includes(event.prompt_source || event.promptSource);
 };
 
-// The owner's own words: without reminders and pasted blocks, one form for Arabic letters (no marks, one alef), lower case.
-const ownWords = (prompt) => String(prompt || '').replace(REMINDERS, ' ').replace(PASTED, ' ')
-  .replace(/[\u064B-\u065F\u0670\u0640]/g, '').replace(/[أإآٱ]/g, 'ا').toLowerCase();
-
-// The stems of each kind, matched inside a word (Arabic takes prefixes and suffixes: انشر، ينشر، النشر، ارفعه، ادمجها).
-const STEMS = [
-  // publish: also a push, a PR, a release and an npm publish
-  { kinds: ['push', 'pr', 'release', 'publish'], test: /نشر|^publish/ },
-  { kinds: ['push', 'pr'], test: /رفع|^push|^upload/ },
-  { kinds: ['pr', 'push'], test: /^pr$|^prs$|^pull-request/ },
-  { kinds: ['merge'], test: /دمج|^merge/ },
-  { kinds: ['release'], test: /اصدار|اصدر|^release|ريليز/ },
-  { kinds: ['publish'], test: /^npm$/ },
-];
-// «طلب الدمج» and "pull/merge request" are a PR, not a merge.
-const PR_PHRASE = /طلب\s+(?:ال)?دمج|(?:pull|merge)\s+request/g;
-const NEGATIONS = new Set(['لا', 'ما', 'مش', 'بلاش', 'بدون', 'متنساش', 'don\'t', 'dont', 'do not', 'not', 'never', 'no', 'without']);
-// Egyptian negation wraps the verb: متنشرش، مترفعش، متدمجهاش.
-const isWrappedNegation = (word) => /^م.+ش$/.test(word) && word.length > 3;
-
-const kindsIn = (text) => {
-  const kinds = new Set();
-  const plain = text.replace(PR_PHRASE, ' pull-request ').replace(/do not/g, 'don\'t');
-  const words = plain.split(/[\s،,.!?؟:;()"«»]+/).filter(Boolean);
-  words.forEach((word, at) => {
-    if (NEGATIONS.has(words[at - 1]) || isWrappedNegation(word)) return;
-    const bare = word.replace(/^(?:و|ف)(?=.{3})/, ''); // «وافتح»، «فانشر»
-    for (const { kinds: found, test } of STEMS) if (test.test(bare) || test.test(word)) found.forEach((kind) => kinds.add(kind));
-  });
-  return [...kinds].sort();
-};
+// The owner's own words: without reminders and pasted blocks.
+const ownWords = (prompt) => String(prompt || '').replace(REMINDERS, ' ').replace(PASTED, ' ');
 
 // Branch-like words: ci/batch-2026-12-27, task-485-draft, v1.9.0, #12 (a PR). As written: a match is exact.
 const namesIn = (prompt) => {
@@ -184,7 +155,7 @@ const shortText = (text) => (text.length > 120 ? `${text.slice(0, 117)}...` : te
 const whyNot = (entry) => (!entry ? 'no message of the owner is on record for this session'
   : !entry.owner ? 'the last message of this turn was not typed by the owner (a reminder, a schedule, an agent or a pasted block)'
     : 'the owner\'s last message does not name this action or its branch');
-const ASK = 'Ask the owner in chat for a typed go-ahead that names the action or the branch (for example «انشر <branch>» or "push <branch>"), then run it again in that turn.';
+const ASK = `Ask the owner in chat for a typed go-ahead that names the action or the branch (for example ${ASK_EXAMPLE}), then run it again in that turn.`;
 
 const warnText = ({ missing, entry }) => `Warning from the AgentDesk push guard (warn mode, nothing was refused): ${missing.map((action) => `\`${shortText(action.text)}\``).join(', ')} publishes, and ${whyNot(entry)}. Once blocking is switched on on the page this is refused. ${ASK}`;
 const denyText = ({ missing, entry }) => `Refused by the AgentDesk push guard: ${missing.map((action) => `\`${shortText(action.text)}\``).join(', ')} publishes, and ${whyNot(entry)}. ${ASK} The guard is switched on the page (gear, "Push guard").`;

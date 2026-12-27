@@ -5006,7 +5006,7 @@ const renderWork = () => {
   failLine('fail-pause', 'set_pause');
   // the push guard (TASK-532): on is warn, the default; block is shown as on with its own line
   setSwitch('set-push-guard', work.pushGuard !== 'off');
-  explain('set-push-guard', tx(work.pushGuard === 'off' ? 'gear.pushGuardOff' : work.pushGuard === 'block' ? 'gear.pushGuardBlock' : 'gear.pushGuardWarn'), work.pushGuard === 'off' || work.pushGuard === 'block');
+  explain('set-push-guard', work.pushGuard === 'off' ? tx('gear.pushGuardOff') : work.pushGuard === 'block' ? tx('gear.pushGuardBlock') : tx('gear.pushGuardWarn'), work.pushGuard === 'off' || work.pushGuard === 'block');
   failLine('fail-push-guard', 'set_push_guard');
   placeGear();
 };
