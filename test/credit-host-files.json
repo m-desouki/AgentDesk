@@ -71,6 +71,7 @@
   "monitor/lib/key-hand-over.js",
   "monitor/lib/key-owners.js",
   "monitor/lib/kill-guard.js",
+  "monitor/lib/load-level.js",
   "monitor/lib/merge-proof.js",
   "monitor/lib/model-name.js",
   "monitor/lib/nearest-word.js",
