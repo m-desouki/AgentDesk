@@ -8,7 +8,7 @@ const inspector = require('inspector');
 const vm = require('node:vm');
 const { waitFor } = require('./helpers');
 const { KEY, newOn, newService } = require('./support/credit-work');
-const { SKIP, openPage } = require('./support/browser-page');
+const { SKIP, WAIT_MS, openPage } = require('./support/browser-page');
 const { fromHost } = require('../plugin/monitor/lib/credit-from-host');
 const claims = require('../plugin/monitor/lib/credit-claims');
 const spend = require('../plugin/monitor/lib/credit-spend');
@@ -210,7 +210,7 @@ test('in the browser: × is a button of its own, and what it hid stays hidden af
   assert.equal(await run("storedHiddenAlerts().includes('hidden-in-another-tab') && storedHiddenAlerts().length === 2"), true, 'the other tab\'s × is not erased');
   assert.equal((await run(lines)).length, 2);
   await load();
-  await waitFor(async () => (await run(lines)).length === 2, { what: 'two alerts after the reload' });
+  await waitFor(async () => (await run(lines)).length === 2, { what: 'two alerts after the reload', timeoutMs: WAIT_MS });
   assert.match((await run(lines)).join(' '), /did not start: a folder[\s\S]*Console refused the key/);
   await run("document.querySelector('#alerts .al-x').click()");
   await run("document.querySelector('#alerts .al-x').click()");
