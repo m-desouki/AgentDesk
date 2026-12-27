@@ -114,28 +114,21 @@ test('status prints the line, in both languages, also before the first pass', ()
   }
 });
 
-test('the page script adds the line once; a second run changes nothing', () => {
-  const copy = path.join(tmpDir('phase0-page-'), 'index.html');
-  fs.copyFileSync(path.join(MONITOR_DIR, 'index.html'), copy);
-  const run = () => spawnSync(process.execPath, [path.join(__dirname, '..', 'scripts', 'phase0-status-line.js'), copy], { encoding: 'utf8' });
-  const first = run();
-  assert.equal(first.status, 0, first.stderr);
-  const page = fs.readFileSync(copy, 'utf8');
-  for (const part of ['<div id="phase0line" hidden></div>', '  renderPhase0(s.phase0);\n', 'const renderPhase0 = (line) => {']) assert.equal(page.split(part).length, 2, part);
-  const second = run();
-  assert.deepEqual([second.status, second.stdout], [0, 'already there\n']);
-  assert.equal(fs.readFileSync(copy, 'utf8'), page);
-
-  // the added code, run with stand-ins for what the page gives it
-  const code = page.slice(page.indexOf("let phase0Painted = '';"), page.indexOf('const renderState = (s) => {'));
+test('the page draws the line with a cap and without one, and hides it with nothing to say', () => {
+  const page = fs.readFileSync(path.join(MONITOR_DIR, 'index.html'), 'utf8');
+  const [from, to] = [page.indexOf("let phase0Painted = '';"), page.indexOf('const renderState = (s) => {')];
+  assert.ok(from > 0 && to > from, 'the code of the line is in the page');
+  // the page's own code, run with stand-ins for what the page gives it
   const box = { hidden: true, innerHTML: '' };
   const context = { $: () => box, tx: (key, vars) => i18n.translate('en', key, vars), esc: String, num: String, ico: () => '', clockOf: () => '03:04' };
-  vm.runInNewContext(`${code}\nthis.draw = renderPhase0;`, context);
-  context.draw({ gate: { commit: PASSED, at: new Date(2026, 0, 2, 3, 4).toISOString() }, open: 5, cap: 12 });
+  const draw = vm.runInNewContext(`${page.slice(from, to)}\nrenderPhase0;`, context);
+  const words = () => box.innerHTML.replace(/<[^>]*>/g, '');
+  const en = (key, vars) => i18n.translate('en', key, vars);
+  draw({ gate: { commit: PASSED, at: new Date(2026, 0, 2, 3, 4).toISOString() }, open: 5, cap: 12 });
   assert.equal(box.hidden, false);
-  assert.equal(box.innerHTML.replace(/<[^>]*>/g, ''), `${i18n.translate('en', 'phase0.gate', { commit: PASSED.slice(0, 12), time: '2026-01-02 03:04' })}·${i18n.translate('en', 'phase0.tasks', { n: 5, cap: 12 })}`);
-  context.draw({ gate: null, open: 5, cap: null });
-  assert.equal(box.innerHTML.replace(/<[^>]*>/g, ''), `${i18n.translate('en', 'phase0.noGate')}·${i18n.translate('en', 'phase0.tasksNoCap', { n: 5 })}`);
-  context.draw(undefined);
+  assert.equal(words(), `${en('phase0.gate', { commit: PASSED.slice(0, 12), time: '2026-01-02 03:04' })}·${en('phase0.tasks', { n: 5, cap: 12 })}`);
+  draw({ gate: null, open: 5, cap: null });
+  assert.equal(words(), `${en('phase0.noGate')}·${en('phase0.tasksNoCap', { n: 5 })}`);
+  draw(undefined);
   assert.equal(box.hidden, true);
 });

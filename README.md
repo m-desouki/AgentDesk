@@ -4,26 +4,34 @@
 
 # AgentDesk
 
-**One page that shows what your Claude Code agents are doing, and what is waiting for you.**
+**Run Claude Code as a team lead: agents do the work, a local page shows it, and your main branch moves only to work that passed its tests.**
 
 [![Tests](https://github.com/m-desouki/AgentDesk/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/m-desouki/AgentDesk/actions/workflows/test.yml)
 
-[Install](#install) · [What you see](#what-you-see) · [Privacy](#privacy-and-safety) · [Guide](docs/GUIDE.md) · [العربية](README.ar.md)
+[Install](#install) · [What you see](#what-you-see) · [What keeps you safe](#what-keeps-you-safe) · [Privacy](#privacy-and-safety) · [Guide](docs/GUIDE.md) · [العربية](README.ar.md)
 
 </div>
 
-When Claude Code runs several agents on your project, the chat soon stops telling you who is working, what is finished and what needs an answer. AgentDesk is a Claude Code plugin that puts this on a small web page on your own machine:
+AgentDesk is a Claude Code plugin. You talk to one Claude session, the coordinator; it gives the work to agents, and a small web page on your own machine shows what runs, what is finished and what waits for you.
 
-- **Follow** every agent and task, from the first line of code to the deploy.
-- **Decide** by clicking a card. Your answer goes straight back to the Claude session.
-- **Talk to one session.** It only coordinates: it hands the work to agents and brings you the results.
-- **Trust the result**: run your tests before a merge, and watch them run.
+- **See everything.** Agents, tasks, test gates, deploys and what the project used, on one page that updates by itself. [What you see](#what-you-see)
+- **Decide with a click.** Decisions, questions and steps come as cards, and your answer goes straight back to the session. [Cards](#cards-that-wait-for-you)
+- **A coordinator that stays a coordinator.** The session hands every edit to an agent, brings each result to you, and runs as many agents at once as you allow, or none while you pause. [How it works](#how-it-works)
+- **The main branch stays green.** `agentdesk merge` runs the full test gate on the merge commit and moves the branch only on a pass. Several reviewed branches share one gate, and the gate can start by itself or run on a Linux server of yours. [Merging](#the-main-branch-moves-only-on-a-passed-gate)
+- **Optional: work on your Console credit.** The monitor starts tasks that fit on your own Claude Console key, up to a limit you choose, and a second model reviews each result. [Console credit](docs/GUIDE.md#how-many-agents-at-once-and-a-pause)
 
 It is free, has no dependencies, needs no account, and keeps its data in your project folder.
 
 <img src="docs/images/beside-chat-en.webp" width="860" alt="The chat on the left and the monitor in the browser pane on the right">
 
 *Beside the chat, in the Claude desktop app: the recommended way to use it. The page is real with demo data; the chat is drawn.*
+
+### Before you install, know this
+
+- **It starts work by itself.** After `/agentdesk:start` the session starts recorded tasks that nothing blocks without asking each time, and that uses your plan's limits. **Pause new tasks** under the gear holds it; to decide each start yourself, write in your `CLAUDE.md`: "Do not start recorded tasks until I say so."
+- **It refuses some things.** In a project you set up, the coordinator's own file edits and any git command that would move the main branch by hand are refused. Every guard and its switch is in [What keeps you safe](#what-keeps-you-safe).
+- **Paid work is off until you turn it on.** Work on your Console credit needs your key and a yes in a window of the system. Until then nothing is spent beyond what your Claude sessions use anyway.
+- **It stays on your machine.** The page listens on `127.0.0.1` only. No telemetry, no account; one `ping` to 1.1.1.1 feeds the connection icon (`"net": false` turns it off).
 
 ## Install
 
@@ -162,15 +170,18 @@ From here, work as usual: ask Claude to start agents, and they appear on the pag
 
 ### The whole day on one page
 
-<img src="docs/images/monitor-en.webp" width="860" alt="The monitor in a wide window: usage, live operations, gates, deploys and recent changes">
+<img src="docs/images/monitor-en.webp" width="860" alt="The monitor in a wide window: usage, live operations, deploys and recent changes">
 
 *In a wide window the page uses two columns: the work, then deploys and news.*
 
 | On the page | What it tells you |
 | --- | --- |
-| **The top line** | What the project has used. Under it, only when there is something to say: a failed gate or agent, a run past its usual time, high load, a gate that runs, work that waits for a deploy |
+| **The top of the page** | Five cells: agents at work, the gate, the deploy, the machine's load and what the project has used. Under them, only when there is something to say: a failed gate or agent, a run far past its usual time, and the server's own health list, such as a click watcher that stopped or a result that has not reached you, each with when it began |
+| **The role line** | How many agents the coordinator handed work to, and how many times it edited files itself. It turns red when it did, and **Show** lists the edits |
+| **The status line** | The last commit that passed the full gate, and how many tasks are open, against your cap when you set one |
+| **Ready now** | What could start now, in order, and what each other task waits for. A click opens the whole list |
 | **Finished since your last message** | What ended while you were away, the failed ones first |
-| **Live operations** | Each running task: one bar with its progress and where the time stands, its stage, and how much time is left. A task that does not run says in a word what it waits for. ≈ marks an estimate |
+| **Live operations** | Each running task: its progress and stage, its model, and the elapsed time against the usual time. A task that does not run shows what it waits for. ≈ marks an estimate |
 | **Remaining** | Open tasks that are not running, and what each one waits for |
 | **Gates** | Test runs, live and past |
 | **Deploys and recent changes** | The last release and a feed of short updates |
@@ -192,7 +203,13 @@ When Claude needs you, a card appears under the hand icon:
 - **A question** to answer in your own words.
 - **A step** only you can do, such as renewing a key.
 
-Click or type, and the session receives it and carries on.
+Click or type, and the session receives it and carries on. A card can also:
+
+- let you tick several options of one decision and send them with **Send selected**, when they can be taken together;
+- say what you lose with a choice, in a line that starts "This removes:";
+- show the exact words to type in the chat, with **Copy**, for what needs your own words;
+- carry up to six pictures, each with a button that copies the command to open it;
+- take a note from you beside its buttons, and show the coordinator's answer to it.
 
 You need not watch the page: under the gear you can turn on desktop notifications and a sound for a new card or a failed gate.
 
@@ -209,13 +226,24 @@ You need not watch the page: under the gear you can turn on desktop notification
 
 **It keeps the record.** Agents are recorded when they start and finish: task, role, model, time. Tokens are counted per model from what Claude Code reports for each answer.
 
-**It follows a task to the end.** Build → review → task gate → merge → full gate → deploy → verified live, worked out from the agents, the test results, git and the deploy record.
+**It follows a task to the end.** Build → review → task gate → merge with the full gate → deploy → verified live, worked out from the agents, the test results, git and the deploy record.
 
-**It runs your tests as a gate.** Before a merge the coordinator runs your project's test command, shows it live, remembers a pass, and never runs two gates in one checkout.
+### The main branch moves only on a passed gate
 
-**It shows what is ready now**: the tasks that can start, in order, what each of the others waits for, and how much room the machine has. It only suggests.
+`agentdesk merge TASK-n <branch>` merges the task's branch in a temporary worktree, runs the full gate on that merge commit, and moves the main branch there only when it passes. A merge or push onto the main branch by hand is refused ([the branch guard](#what-keeps-you-safe)).
 
-**It cleans up.** Agents leave things running. The janitor runs with the monitor, every 5 minutes, before each test gate, and when an agent finishes:
+- **Several branches, one gate.** `agentdesk merge TASK-a:<branch-a> TASK-b:<branch-b> …` tests them together. On a fail it splits the batch until it finds the task to blame, merges the part that passes and tries the rest again.
+- **The gate can start by itself.** With `"autoGate": true` the monitor runs that batch when no gate runs and reviewed branches wait. Off by default, because it moves the branch without anyone asking at that moment.
+- **On your own Linux server.** With `gate.remote` the full suite runs in a container without network on a server of yours, and only a signed result that matches the commit can merge.
+- **A git hook as well.** `agentdesk guard install` adds a git hook that refuses to move the main branch to any commit without a passed gate, whoever runs git.
+
+<img src="docs/images/gates-en.webp" width="860" alt="The Gates table: a fast gate that runs, a full gate that waits for the machine lock, and past passes">
+
+**It runs your tests as a gate.** It shows the run live, remembers a pass for the same tree, never runs two gates in one checkout, and lets only one heavy test run use the computer at a time, across your projects. When the machine is busy, a gate waits before its tests and keeps its place.
+
+**It shows what is ready now**: the tasks that can start, in order, what each of the others waits for, and how much room the machine has. When a task becomes ready, the feed and the coordinator are told once. The list itself starts nothing.
+
+**It cleans up.** Agents leave things running. The janitor runs with the monitor: its watcher every 5 minutes, before each test gate, and from the server when an agent ends and every 10 minutes. What it is not sure about becomes a decision card:
 
 - **Closes** Next.js dev servers, test servers, headless browsers and test runs that started in this project and that nobody uses any more. **Removes** a worktree only when it is merged, clean and idle for 2 hours.
 - **Never touches** other projects, your own browser, a running gate, or work that is not merged. When in doubt it reports and leaves it alone.
@@ -224,9 +252,37 @@ You need not watch the page: under the gear you can turn on desktop notification
 
 All the rules are on the [janitor page](docs/JANITOR.md).
 
-**What it does not do.** It does not start agents, merge or deploy by itself: your Claude session does. One thing is different, and off until you turn it on: [work on your Console credit](docs/GUIDE.md#how-many-agents-at-once-and-a-pause), where the monitor itself starts tasks that fit, paid with your own key from Anthropic's Claude Console, the only kind of key it takes. While the credit comes first and has a free place, the first build that your session starts for a task the credit would take is refused until the task is left to the credit or the launch says why it cannot be. After `/agentdesk:start`, or once Claude loads the plugin's coordinator skill, that session starts recorded tasks that nothing blocks without asking each time, which uses tokens. It is told not to start a task that waits for your decision, an idea you only noted (a draft), or the build of a visual change before you approve a picture of it. It takes one task after another unless you turn on parallel work on the page, with 2 to 8 agents at once. There you can also [pause new tasks](docs/GUIDE.md#how-many-agents-at-once-and-a-pause); to decide each start yourself, write in your `CLAUDE.md`: "Do not start recorded tasks until I say so." It also does not record every tool call; for full traces, use an observability tool beside it.
+### What starts by itself
 
-<img src="docs/images/panel-credit-en.webp" width="480" alt="The Claude Console credit panel, turned on: the key is saved, $0.73 of the $20 limit is spent, at most 2 tasks at once, and work goes to the credit first">
+- **Your session** starts recorded tasks that nothing blocks, after `/agentdesk:start` or once Claude loads the plugin's coordinator skill, without asking each time. That uses tokens. It is told not to start a task that waits for your decision, an idea you only noted (a draft), or the build of a visual change before you approve a picture of it. It takes one task after another unless you turn on parallel work under the gear, with 2 to 10 agents at once. There you can also [pause new tasks](docs/GUIDE.md#how-many-agents-at-once-and-a-pause). To decide each start yourself, write in your `CLAUDE.md`: "Do not start recorded tasks until I say so."
+- **The monitor itself** starts nothing unless you turn on one of two things: [work on your Console credit](docs/GUIDE.md#how-many-agents-at-once-and-a-pause), where it starts tasks that fit, paid with your own key from Anthropic's Claude Console (the only kind of key it takes), and `autoGate`, where it starts the next batch gate and merge.
+- **Nothing** deploys, pushes or publishes by itself. AgentDesk also does not record every tool call; for full traces, use an observability tool beside it.
+
+<img src="docs/images/panel-credit-en.webp" width="480" alt="The Claude Console credit panel, turned on: the key is saved, $14.20 of the $50 limit for this key is spent, at most 2 tasks at once, and 3 of every 10 tasks go to the credit (Share)">
+
+While tasks run on your credit, a bar under the five cells says how many run and how many results wait for review, with **Stop all**. The runs show under Live operations with an "API" badge and their cost.
+
+<img src="docs/images/credit-run-en.webp" width="860" alt="Work on Console credit in progress: the bar with Stop all, and API rows under Live operations">
+
+### What keeps you safe
+
+In a project you set up, these guards act by themselves. Each reads what Claude is about to do; they guard against mistakes and are no security boundary.
+
+| Guard | What it does | When | To change it |
+| --- | --- | --- | --- |
+| **Edit guard** | Refuses the coordinator session's own `Edit`, `Write` and `NotebookEdit`, so the work goes to an agent with a TASK id. Its memory folder, plan files and its own scratchpad stay open | Always, in the coordinator session | `"editGuard": false` |
+| **Branch guard** | Refuses a git command of Claude's that merges into, pushes, resets or rebases a protected branch, and any git command with `--no-verify` | Always | `protectedBranches` names the branches |
+| **Git guard** | A git hook that refuses to move a protected branch to a commit without a passed full gate, whoever runs git | After `agentdesk guard install` | Delete the hook file |
+| **Launch checks** | Refuse an agent over your number at once, the first build of a task whose recorded dependencies are not Done, a build on work that waits for a running task, an agent on a task your credit runs, and, while your credit comes first, a first build the credit would take | Always; the limit once you choose parallel work on or off | The gear's settings |
+| **Kill and checkout guards** | Refuse a command that would kill a running gate's tests, or switch or reset the checkout it tests | While a gate runs | `gate.killGuard`, `gate.checkoutGuard`: `"warn"` or `"off"` |
+| **Push guard** | Checks a push, pull request, release or publish of Claude's against your last message: it must ask for that kind of action in your own words. Warns by default; refuses only once set to block | Always | **Push guard** under the gear (on or off; disabled while block); block: `agentdesk push-guard block` |
+| **Task cap** | Refuses a new task once as many tasks as your cap are open | Only with `taskCap.open` | Leave it unset |
+| **End-of-turn checks** | Hold the coordinator's turn when a click or a question without a card would be missed, a result has not reached you (up to twice), ready work waits while nothing runs, a closing line calls a task done or merged against the record, or the reply is not in the monitor's language | Coordinator session | `coordinatorReminders`, `resultGuard`, `replyLanguage`: `false`; all with `AGENTDESK_SESSION_GUARD=0` |
+| **Load guard** | When the load stays above three times the core count: refuses new agents, holds new gates, then slows, pauses and requeues this project's task test runs | Machine load in danger | `AGENTDESK_LOAD_GUARD=off` |
+| **Machine lock** | One heavy test run at a time on this computer, across projects | Full gates and AgentDesk's own `npm test` | `gate.lanes.<lane>.machineLock` |
+| **Janitor** | Closes leftover dev servers, headless browsers and test runs of this project, and removes merged, idle worktrees | With the monitor | `"janitor": { "enabled": false }` |
+
+**The push guard.** A Bash hook checks each `git push` to a remote, `gh pr create`, `gh pr merge`, `gh release` and `npm publish` of the coordinator and its agents against your last message in that session: it must ask for that kind of action in your own words («انشر», «ادمج», "push it", "merge it"). By default it only warns, on the feed and in its log. It refuses only once it is set to block, with `agentdesk push-guard block` typed in your own terminal from the project folder; Claude Code and its agents are refused that command. **Push guard** under the gear sets it on (warn) or off, except from block: then the switch is disabled, and only `agentdesk push-guard warn` (or `off`) in your own terminal lowers it. The rules are in the [reference](docs/REFERENCE.md#the-push-guard).
 
 ## How it works
 
@@ -248,7 +304,7 @@ Each project has its own port and its own files, so several projects on one mach
 | Where | Details |
 | --- | --- |
 | ✅ Claude Code | In the terminal, and in the Code tab of the Claude desktop app |
-| ✅ macOS, Linux | Developed on macOS. On Linux: the full test suite in a Debian 12 container, and daily use on an Ubuntu 24.04 server; a Linux desktop has not been tried |
+| ✅ macOS, Linux | Developed on macOS. The full test suite runs on Ubuntu and macOS in GitHub Actions at every change; a Linux desktop has not been tried |
 | ❌ Windows | Not supported |
 | ❌ claude.ai web chat, cloud sessions | The page must run on the same machine as Claude Code |
 | ❌ Codex, Gemini CLI, Cursor, Copilot | The plugin is built on Claude Code's own hooks and tools |
@@ -268,8 +324,8 @@ Any way of running Claude Code works: a subscription or an API key. AgentDesk co
 A plugin runs code on your machine, so here is what it does. In a project without `.claude/monitor.json` the hooks do nothing.
 
 - **Reads** what Claude Code hands to its hooks (messages, tool calls, when agents start and stop), to follow agents and background jobs and to notice a question that has no card. For each answer of the model it takes the token counts and the model's name, not the text; in a project without a monitor it drops them at once. It never opens Claude Code's session files. From your message it saves only the time, never the text.
-- **Adds** one line with a row key to the prompt of each agent it records (in auto mode, to what the agent is told at its start), and reminders to the session. At the end of a turn it can keep Claude going once, when a click or a question without a card would be missed. `AGENTDESK_SESSION_GUARD=0` turns off the reminders and that hold.
-- **Refuses**, only while a gate runs, a command that would kill the tests or switch the checkout under them. You can set this to warn or turn it off.
+- **Adds** one line with a row key to the prompt of each agent it records (in auto mode, to what the agent is told at its start), and reminders to the session. The coordinator session also gets its role lines and the line about your reply language at each prompt, at session start and in the summary of a compaction. At the end of a turn it can hold Claude: once when a click or a question without a card would be missed, up to twice when a result has not reached you, once when ready work waits while nothing runs, and once when the reply is not in the monitor's language. `AGENTDESK_SESSION_GUARD=0` turns off the role lines, the reminders and those holds for a session.
+- **Refuses** what [What keeps you safe](#what-keeps-you-safe) lists: the coordinator's own file edits, git commands onto a protected branch, launches over your limits, a new task over your cap, and, while a gate runs, a command that would kill its tests or switch its checkout. Each has its switch there.
 - **Stores** plain files in the project's `.monitor/` folder: agents and background jobs with a one-line description, updates, cards, test results and token counts. Never your prompts or Claude's answers in full. It also keeps one entry in `.claude/launch.json`, so that the desktop app can show the page.
 
 **The full list is on the [plugin's own page](plugin/README.md#what-the-plugin-does-on-your-machine)**: every hook, file, program and network use, and which commands may need to run outside the sandbox and [who approves that](plugin/README.md#the-sandbox). See also the [privacy policy](PRIVACY.md).

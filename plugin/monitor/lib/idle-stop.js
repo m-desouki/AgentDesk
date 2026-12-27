@@ -1,6 +1,6 @@
-// The end of a coordinator turn while work is ready and nothing runs (TASK-549). Last night's 5.5 hours: four reviewed branches sat
-// unmerged because each queued gate waited, with `while pgrep -f "agentdesk.js merge TASK"`, on the others, and on itself; nothing else ran
-// and nothing woke the coordinator. The Stop hook (hooks/session-guard.js) refuses such an end with the items and the one next step.
+// The end of a coordinator turn while work is ready and nothing runs. Reviewed branches can stay unmerged for hours when each queued gate
+// waits, with `while pgrep -f "agentdesk.js merge TASK"`, on the others and on itself: nothing else runs and nothing wakes the
+// coordinator. The Stop hook (hooks/session-guard.js) refuses such an end with the items and the one next step.
 //
 // It refuses only when all of these hold:
 //   - an item of the list «Ready now» (the scheduler's own list, lib/scheduler: the server's /api/schedule/stop-facts) is gate-ready
@@ -25,7 +25,7 @@ const MAX_NAMED = 8;
 
 // ---- background waits that can never end -------------------------------------------------------------------------------
 // `while pgrep -f P` (or `until ! pgrep -f P`) goes on while any process's command line matches P. Two such shells whose patterns match
-// each other's command lines wait for ever (last night). Its own shell matches too, except where pgrep leaves out its own ancestors: BSD
+// each other's command lines wait for ever. Its own shell matches too, except where pgrep leaves out its own ancestors: BSD
 // pgrep (macOS) does, unless -a is given; procps pgrep (Linux) leaves out only itself. A loop with another way out (`&& [ $n -lt 20 ]`
 // in its condition, a break or exit in its body, or run under `timeout N sh -c`) is bounded and ends. Nothing is called dead while a merge
 // builds or tests in a temporary worktree (facts.mergeRunning): one of the queued shells may be past its loop and merging.

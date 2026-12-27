@@ -156,8 +156,8 @@ const overlapRefusal = ({ config, event, launch, agents, launches, now = Date.no
   return `AgentDesk: ${asked} depends or waits on ${running}${through}, which ${who} is working on. Do not start a build or fix on ${asked} now: wait until ${running} has no agent at work, then start this one. Only when the owner says in their own words to start it now: first take the link of ${task} to ${next} off the record: ${unlink}. Then start it.`;
 };
 
-// ---- decision-232: a build does not start before the tasks recorded before it are Done ----
-// The owner, 2026-12-27 (decision-232): refuse outright. At the start of a build, every task in the `dependencies:` of its task must be Done, whether
+// ---- a build does not start before the tasks recorded before it are Done ----
+// Such a start is refused outright. At the start of a build, every task in the `dependencies:` of its task must be Done, whether
 // an agent works on it or not; a task with none starts as usual. Only the first start of the work is held: once a build (an executor
 // row, or a run on Console credit) is on record for the task, in agents.json or its archive, a fix, a merge or a gate on it goes on, and a
 // review, research or plan run is never held. A dependency in backlog/completed is Done. One in backlog/archive/tasks was put away, not
