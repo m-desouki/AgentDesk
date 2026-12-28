@@ -336,7 +336,7 @@ test('durations: medians from the records once there are 3 samples, the built-in
 
 test('a load that is not known (Windows) is said so, and is never high', () => {
   const list = listOf({ tasks: [], machine: { one: null, cores: 8 } });
-  assert.deepEqual(list.room.load, { one: null, limit: 8, cores: 8, high: false });
+  assert.deepEqual(list.room.load, { one: null, limit: 8, danger: 24, cores: 8, level: 'safe', high: false });
   assert.equal(compactList(list).room.load, 'not known on this system');
 });
 

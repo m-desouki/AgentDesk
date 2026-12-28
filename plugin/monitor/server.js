@@ -2962,8 +2962,9 @@ const serve = () => http.createServer((req, res) => {
   if (WRITES_ENABLED && !process.env.AGENTDESK_KEEP_TEMP) setTimeout(() => removeLeftovers({ stateDir: STATE_DIR }).then((n) => n && console.log(`removed ${n} old folders of credit runs from the temp folder`)), 2000).unref?.();
   if (netProbe && !netFake) netProbe.start();
 });
+// also asked for by handleStop, where no process is stopped from outside (Windows)
+const shutdown = () => { stopAll(); netProbe && netProbe.stop(); scheduler.stop(); process.exit(0); };
 const ownProcess = () => {
-  const shutdown = () => { stopAll(); netProbe && netProbe.stop(); scheduler.stop(); process.exit(0); };
   process.on('SIGTERM', shutdown);
   process.on('SIGINT', shutdown);
   process.on('unhandledRejection', (e) => console.error('unhandled', e && e.message));

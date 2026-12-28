@@ -7,7 +7,7 @@ const path = require('path');
 // kept as written). A dangling link counts as the place it names: writing to it would create that place. Walked one step at a
 // time like the system does, because "link/.." is the parent of the link's target, not the folder that holds the link.
 const MAX_LINKS = 40;
-const IS_WINDOWS = process.platform === 'win32';
+const IS_WINDOWS = path.sep === '\\'; // the disk's rules, not the system's name: a test may say win32 on another disk
 // The same rules as lib/platform/windows-files.js (key, linkTarget), written out here because this file may require nothing of ours. On
 // Windows letter case and the kind of slash do not matter, and a link's text is read from the folder that holds the link.
 const upper = (text) => Array.from(text, (char) => { const big = char.toUpperCase(); return big.length === char.length ? big : char; }).join('');
