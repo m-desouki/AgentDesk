@@ -77,7 +77,7 @@ All notable changes. Versions follow [semantic versioning](https://semver.org): 
 
 **Update: a lost connection no longer fails your work on Console credit, and the page shows at a glance what runs and what waits.** The top of the page is now one quiet line, a running task has one bar with the time left, and a task that does not run says in a word what it waits for. The limit of agents at once that you set is now enforced, and many faults are fixed, so everyone should update.
 
-To update, run `claude plugin marketplace update agentdesk`, then `claude plugin update agentdesk@agentdesk` (`claude plugin list` shows the name you have). Then restart Claude Code and run `/agentdesk:stop` and `/agentdesk:start` in the project's main folder. If `monitor.json` has a `deploy.backupPattern` without `{stamp}`, correct it or remove the key: it is now a config error. If you added the optional permission rule for the wait for your clicks, change the version in it.
+To update, run `claude plugin marketplace update agentdesk`, then `claude plugin update agentdesk@agentdesk` (`claude plugin list` shows the name you have). Then restart Claude Code and run `/agentdesk:stop` and `/agentdesk:start` in the project's main folder. If `monitor.json` has a `deploy.backupPattern` without `{stamp}`, correct it or remove the key: it is now a config error. If you added the optional permission rule for the wait for your clicks, change the version in it. AgentDesk now needs Node.js 22 or newer: check with `node --version` before you update.
 
 ### A new look for Live operations
 

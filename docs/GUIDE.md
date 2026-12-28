@@ -496,7 +496,7 @@ The browser tab's title starts with the number of cards waiting on you, for exam
 
 ### The gear
 
-The menu has three groups: **Work** (the first four rows), **Spending** (Claude Console credit) and **Alerts in this browser** (notifications and sound).
+The menu has three groups: **Work** (the first four rows: Pause new tasks, Work in parallel, Most agents at once, Push guard), **Spending** (Claude Console credit) and **Alerts in this browser** (notifications and sound).
 
 <img src="images/panel-settings-en.webp" width="480" alt="The gear's menu in three groups. Work: pause new tasks, work in parallel, most agents at once set to 3, push guard on. Spending: Claude Console credit, $14.20 of $50. Alerts in this browser: desktop notifications and sound. At the foot: report a problem, help, and the version">
 
@@ -987,7 +987,7 @@ The plugin registers these hooks. All of them do nothing in a project without `.
 | `PreToolUse` | `Bash` | The push guard ([section 6](#the-push-guard)): checks a push, pull request, release or publish against your last message; warns only unless set to block with `agentdesk push-guard block` |
 | `PreToolUse` | `Bash` | The temp-folder warning: warns, never refuses, when a command runs a script that sits directly in `$TMPDIR`, `/tmp` or the macOS per-user temp folder. The script only starts when the command text names a temp folder |
 | `PostToolUse` | `TaskStop\|SubagentHandback` | Closes the row of an agent that was stopped or handed its report back |
-| `PostToolUse`, `PostToolUseFailure` | `Bash` (background), `Monitor` | A long background job (a gate, a deploy) gets a row on the page, with the number of its process, or of the Claude Code that started it when the process is not found |
+| `PostToolUse` (`Bash` also on `PostToolUseFailure`) | `Bash` (background), `Monitor` | A long background job (a gate, a deploy) gets a row on the page, with the number of its process, or of the Claude Code that started it when the process is not found |
 | `PostToolUse` | `AskUserQuestion`, a `wrap_up` tool, `monitor_decision_create`, `monitor_user_action_open` | Keeps the question asked, masked and cut to 500 characters, in `run/asked/`, for the check at the end of the turn. Deleted then. For the two card tools: notes which session or agent made the card, so the end-of-turn check counts only this turn's own cards |
 | `PostToolUse` | `Bash` with `git stash` | Reminds the main session, once a session, that the worktrees of a repository share one stash, when there is more than one. It never blocks, and `list`, `show` and `apply` do not count. Node does not start for an agent's command. `"coordinatorReminders": false` turns it off |
 | `PostToolUse` | `Edit\|Write\|NotebookEdit` | When the main session edits a project file itself, reminds it to give the work to an agent, at most once per 30 minutes a session (the time is kept in `hook-nudges.json`). It never blocks. Not for an agent's edits, files outside the project, the backlog, the monitor's own folders (state, archive, share), `.claude` or a `CLAUDE.md`. Node does not start for an agent's edit. `"dispatchReminder": false` turns it off, and so does `AGENTDESK_SESSION_GUARD=0` |
