@@ -1,5 +1,5 @@
-// Runs the test suite: `npm test`, on every system. cmd.exe knows no `NAME=value command`, and Node 20 does not expand `*.test.js`
-// itself, so both are done here. Arguments that are no option and no option's value are the files to run, and then no other file
+// Runs the test suite: `npm test`, on every system. cmd.exe knows no `NAME=value command` and expands no
+// `*.test.js`, and some files are left out on Windows, so both are done here. Arguments that are no option and no option's value are the files to run, and then no other file
 // runs: node scripts/test.js test/cli.test.js. One that is not there stops the run. Options go to `node --test`:
 // npm test -- --test-name-pattern "a name".
 // One heavy run at a time on this computer: a second one, or one beside a full gate of any project, waits (scripts/test-lock.js).

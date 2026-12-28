@@ -1,5 +1,5 @@
 // The gear's menu: its rules as plain functions, and the built page in a real browser against a real server (headless Chrome over the
-// DevTools protocol; skipped where no Chrome is installed, and on Node 20, which has no WebSocket).
+// DevTools protocol; skipped where no Chrome is installed).
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');

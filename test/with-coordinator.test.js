@@ -1,5 +1,5 @@
 // A card whose note the coordinator closed waits on the coordinator, not on the owner: the rule, the server's counts, and the card in
-// a real browser (headless Chrome over the DevTools protocol; skipped where no Chrome is installed, and on Node 20).
+// a real browser (headless Chrome over the DevTools protocol; skipped where no Chrome is installed).
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -96,7 +96,7 @@ test('the server: a closed note takes the card off the owner\'s count until some
   await counted(1, 'the card was rewritten');
 });
 
-test('the card in the page: muted, with the answer and its options, and not counted', { skip: !CHROME || typeof WebSocket === 'undefined' }, async (t) => {
+test('the card in the page: muted, with the answer and its options, and not counted', { skip: !CHROME }, async (t) => {
   const { base, sendNote, run, counted, writeCard, written } = await serve(t);
   writeCard('Two layouts.');
   await written();

@@ -47,12 +47,12 @@ command -v ps lsof
 backlog --version
 ```
 
-يجب أن يكون إصدار Node.js هو v20 أو أحدث، وأن يطبع `command -v ps lsof` مسارين. إذا نقص شيء: [تثبيت الناقص](#تثبيت-الناقص). `backlog --version` اختياري: 1.55.3 أو أحدث.
+يجب أن يكون إصدار Node.js هو v22 أو أحدث، وأن يطبع `command -v ps lsof` مسارين. إذا نقص شيء: [تثبيت الناقص](#تثبيت-الناقص). `backlog --version` اختياري: 1.55.3 أو أحدث.
 
 | | المطلوب | ما اختبر معه |
 | --- | --- | --- |
 | Claude Code | إصدار حديث يدعم الإضافات: hooks، وخادم MCP تابع للإضافة، وأوامر Bash الخلفية | 2.1.312 (macOS) و2.1.326 (Linux). أقل إصدار يعمل معه **لم يتحقق منه**. والإصدارات الأقدم تخبر hooks بأقل من ذلك: انظر [القسم 9](#9-hooks-ما-الذي-يعمل-ومتى) |
-| Node.js | 20 أو أحدث | 26، وكذلك 20.20.2 (Linux). لا يعاد اختباره على 20 مع كل تغيير |
+| Node.js | 22 أو أحدث | 22 و26 |
 | git | أي إصدار حديث | 2.56 |
 | النظام | macOS أو Linux. Windows غير مدعوم | طور على macOS. وعلى Linux: راجع [ما جرب فعلا](#12-الحدود-والمشكلات-المعروفة) |
 | `ps` و`lsof` | على PATH. في macOS: <code dir="ltr">/bin/ps</code> و<code dir="ltr">/usr/sbin/lsof</code> جزء من النظام، وإذا فشل الفحص فراجع [macOS](#macos) أدناه. وفي Linux: بعض التوزيعات ومعظم صور الحاويات تحتاج إلى الحزمتين `procps` (في Fedora وRHEL: <code dir="ltr">procps-ng</code>) و`lsof`. نسخة `ps` في BusyBox لا تكفي | procps 4.0 |
@@ -135,7 +135,7 @@ curl -fsSL https://claude.ai/install.sh | bash
 echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc && source ~/.bashrc
 ```
 
-Node.js 24. قد تكون حزمة `nodejs` في توزيعتك أقدم من 20، لذلك تأخذه هذه الأوامر من [NodeSource](https://github.com/nodesource/distributions). بعدها يجب أن يطبع `node --version` إصدار v24:
+Node.js 24. قد تكون حزمة `nodejs` في توزيعتك أقدم من 22، لذلك تأخذه هذه الأوامر من [NodeSource](https://github.com/nodesource/distributions). بعدها يجب أن يطبع `node --version` إصدار v24:
 
 ```bash
 setup="$(mktemp)" && curl -fsSL https://deb.nodesource.com/setup_24.x -o "$setup" && sudo bash "$setup" && sudo apt install -y nodejs
@@ -158,7 +158,7 @@ curl -fsSL https://claude.ai/install.sh | bash
 echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc && source ~/.bashrc
 ```
 
-Node.js 24. قد تكون حزمة `nodejs` في توزيعتك أقدم من 20، لذلك تأخذه هذه الأوامر من [NodeSource](https://github.com/nodesource/distributions). بعدها يجب أن يطبع `node --version` إصدار v24:
+Node.js 24. قد تكون حزمة `nodejs` في توزيعتك أقدم من 22، لذلك تأخذه هذه الأوامر من [NodeSource](https://github.com/nodesource/distributions). بعدها يجب أن يطبع `node --version` إصدار v24:
 
 ```bash
 setup="$(mktemp)" && curl -fsSL https://rpm.nodesource.com/setup_24.x -o "$setup" && sudo bash "$setup" && sudo dnf install -y nodejs

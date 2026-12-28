@@ -4,6 +4,7 @@ All notable changes. Versions follow [semantic versioning](https://semver.org): 
 
 ## Unreleased
 
+- **Node.js 22 or newer is now required.** Node 20 is past its end of life; the tests run on Node 22 and 26. The remote gate's image is now built on Node 26: a server gets it when you build the image there again and run `setup-server.sh` again.
 - **The header chip no longer calls a gate on your server local work.** While a remote gate runs on the server, the chip says `Server (Linux): gate TASK-n` and does not light this machine; its macOS lane and its recheck run here and are listed as local. A gate that only waits for its turn is said as waiting, not as "In use: Local", and the kill guard names the waiting gate when the hit is on its process. The row of a running server gate in the Gates table says it runs on the gate server, not that it started before an update.
 - **The page no longer lowers block on the push guard.** While the mode is block, the page's switch shows it on, is disabled and names the command: `agentdesk push-guard warn` (or `off`). The server refuses a click, or any request with the page's token, that would set warn or off, says why, and leaves the file as it was. Between warn and off the switch works as before.
 - **The remote gate's image is pinned.** The Dockerfile names its base image by digest and checks the sha256 of the Chrome zip before unpacking it; a different file stops the build. A server's image changes only when you build it again.
