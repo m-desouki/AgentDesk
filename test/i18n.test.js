@@ -241,3 +241,13 @@ test('one name for the waiting panel, and no English words for the lanes, the ga
     if (typeof value === 'string') assert.doesNotMatch(value, /مستنياك|\bMAIN\b|\bGate\b|\bDeploy\b|\bMerge\b/, key);
   }
 });
+
+test('the help window names every button of an idea card, in the words of the buttons', () => {
+  for (const words of [ar, en]) {
+    for (const key of ['btn.doIt', 'btn.later', 'btn.dismiss']) {
+      assert.ok(words['help.r5.see'].includes(words[key]), `help.r5.see names ${key}`);
+      assert.ok(words['help.r5.do'].includes(`«${words[key]}»`), `help.r5.do says what ${key} does`);
+    }
+    assert.ok(words['help.r5.do'].includes(`«${words['btn.backToSuggestions']}»`), 'and how a parked idea comes back');
+  }
+});

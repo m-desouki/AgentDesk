@@ -65,6 +65,60 @@ test('card suggestion-start: the draft becomes a task in one step and is gone fr
   assert.match(again.stderr, /no draft /);
   assert.equal(runScript(project, 'card.js', ['suggestion-start', JSON.stringify({ id: 'TASK-1' })]).status, 2);
   assert.equal(names('tasks').length, 2);
+
+  // the real CLI keeps the draft's labels on the task: an idea put off for later loses `later` on the way
+  backlog('draft', 'create', 'third idea', '-l', 'suggestion,later');
+  const thirdId = names('drafts').map((name) => name.split(' ')[0].toUpperCase()).find((id) => id !== secondId);
+  const third = runScript(project, 'card.js', ['suggestion-start', JSON.stringify({ id: thirdId, title: 'third idea' })]);
+  assert.equal(third.status, 0, third.stderr);
+  const thirdTask = (/is now (TASK-\d+) /.exec(third.stdout) || [])[1];
+  const thirdFile = names('tasks').find((name) => name.toUpperCase().startsWith(`${thirdTask} `));
+  const head = fs.readFileSync(path.join(project.root, 'backlog', 'tasks', thirdFile), 'utf8').split('\n---')[0];
+  assert.match(head, /suggestion/);
+  assert.doesNotMatch(head, /later/);
+});
+
+// The stand-in for `backlog` (test/support/fake-backlog.js) first in PATH; every call it gets is in calls.jsonl.
+const fakeBacklogEnv = () => {
+  const stand = tmpDir('agentdesk-fake-backlog-');
+  fs.writeFileSync(path.join(stand, 'backlog'), `#!/bin/sh\nexec "${process.execPath}" "${path.join(__dirname, 'support', 'fake-backlog.js')}" "$@"\n`, { mode: 0o755 });
+  const calls = () => { try { return fs.readFileSync(path.join(stand, 'calls.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line)); } catch { return []; } };
+  return { stand, calls, env: { PATH: `${stand}${path.delimiter}${process.env.PATH}`, FAKE_BACKLOG_DIR: stand } };
+};
+
+test('card suggestion-start: «Do it» on an idea put off for later gives a task without `later`, so it can start', () => {
+  const idea = (n, labels) => `---\nid: DRAFT-${n}\ntitle: Idea ${n}\nstatus: Draft\ncreated_date: '2026-12-20 10:00'\nlabels:\n${labels.map((l) => `  - ${l}\n`).join('')}priority: medium\n---\n\nwords\n`;
+  const project = makeProject({ files: {
+    'backlog/tasks/task-1 - Older.md': '---\nid: TASK-1\ntitle: Older\nstatus: To Do\nlabels: []\n---\n',
+    'backlog/drafts/draft-1 - Idea-1.md': idea(1, ['suggestion', 'later', 'ui']),
+    'backlog/drafts/draft-2 - Idea-2.md': idea(2, ['suggestion']),
+  } });
+  const { calls, env } = fakeBacklogEnv();
+  const labelsOf = (n) => (/^labels:\n((?: {2}- .*\n)*)/m.exec(fs.readFileSync(path.join(project.root, 'backlog/tasks', fs.readdirSync(path.join(project.root, 'backlog/tasks')).find((name) => name.startsWith(`task-${n} `))), 'utf8')) || [])[1];
+
+  const later = runScript(project, 'card.js', ['suggestion-start', JSON.stringify({ id: 'DRAFT-1', title: 'Idea 1' })], { env });
+  assert.equal(later.status, 0, later.stderr);
+  assert.match(later.stdout, /is now TASK-2 and left the suggestions list/);
+  assert.equal(labelsOf(2), '  - suggestion\n  - ui\n');
+  assert.deepEqual(calls().at(-1), ['task', 'edit', 'TASK-2', '--remove-label', 'later']);
+
+  const plain = runScript(project, 'card.js', ['suggestion-start', JSON.stringify({ id: 'DRAFT-2' })], { env });
+  assert.equal(plain.status, 0, plain.stderr);
+  assert.match(plain.stdout, /is now TASK-3 /);
+  assert.equal(labelsOf(3), '  - suggestion\n');
+  assert.deepEqual(calls().at(-1), ['draft', 'promote', 'DRAFT-2'], 'no label to take off: no edit');
+});
+
+test('card suggestion-start: when `later` cannot be taken off, the error says the task exists and how to free it', () => {
+  const project = makeProject({ files: { 'backlog/drafts/draft-1 - Idea-1.md': "---\nid: DRAFT-1\ntitle: Idea 1\nstatus: Draft\nlabels: [suggestion, later]\n---\n" } });
+  const { env } = fakeBacklogEnv();
+  // the stand-in fails from the third call on: view and promote go through, the label edit does not
+  const script = path.join(project.root, 'backlog-wrapper.sh');
+  fs.writeFileSync(script, `#!/bin/sh\nn=$(cat "$FAKE_BACKLOG_DIR/count" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$FAKE_BACKLOG_DIR/count"\n[ $n -ge 3 ] && touch "$FAKE_BACKLOG_DIR/fail"\nexec "${process.execPath}" "${path.join(__dirname, 'support', 'fake-backlog.js')}" "$@"\n`, { mode: 0o755 });
+  fs.copyFileSync(script, path.join(env.FAKE_BACKLOG_DIR, 'backlog'));
+  const result = runScript(project, 'card.js', ['suggestion-start', JSON.stringify({ id: 'DRAFT-1' })], { env });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /DRAFT-1 is now TASK-1, but its label `later` is still there.*backlog task edit TASK-1 --remove-label later/s);
 });
 
 // One JSON-RPC call to the MCP server, with the project as CLAUDE_PROJECT_DIR.
