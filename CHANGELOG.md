@@ -124,7 +124,6 @@ To update, run `claude plugin marketplace update agentdesk`, then `claude plugin
 - After a project folder was moved or renamed while its monitor ran, `start` and `stop` work again; they end only a process proven to be this project's.
 - `init` refuses an option it does not know (exit 2), as the reference says, instead of ignoring it: `--lang ar` no longer sets up an English project.
 - `init` and the monitor find a Backlog.md folder of another name (`.backlog`, or the one in `backlog.config.yml`) when `backlogDir` is not set, and an entry of your own in `.claude/launch.json` is never replaced.
-- The hidden key question no longer ends by an abort when its terminal closes (seen on Node 20), and a config file name with characters such as `(` or `+` is watched as written.
 
 ## 1.7.0 (2026-12-24)
 
