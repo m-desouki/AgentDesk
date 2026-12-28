@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { tmpDir, waitFor } = require('./helpers');
-const { CHROME, startChrome } = require('./support/chrome');
+const { CHROME, startChrome, closeChrome } = require('./support/chrome');
 
 const html = fs.readFileSync(path.join(__dirname, '..', 'plugin', 'monitor', 'index.html'), 'utf8');
 const setHtmlCode = html.slice(html.indexOf('const drawnHtml = new Map();'), html.indexOf('// The health strip is patched cell by cell'));
@@ -37,7 +37,7 @@ test('a press across a redraw is exactly one click with setHtml (and none with a
   </script>`);
   const profile = path.join(dir, 'profile');
   const chrome = startChrome(profile);
-  t.after(async () => { const exited = new Promise((resolve) => chrome.once('exit', resolve)); chrome.kill('SIGKILL'); await exited; fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
+  t.after(async () => { await closeChrome(chrome, dir); });
   const portFile = path.join(profile, 'DevToolsActivePort');
   const port = await waitFor(() => { try { return fs.readFileSync(portFile, 'utf8').split('\n')[0].trim() || null; } catch { return null; } }, { what: 'Chrome to start', timeoutMs: 30000 });
   const target = await waitFor(async () => { try { return (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find((x) => x.type === 'page'); } catch { return null; } }, { what: 'a page target' });

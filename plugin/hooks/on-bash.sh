@@ -14,7 +14,11 @@
 # It lives in a file, not inline in hooks.json, because a hook command there may only name files under the plugin root.
 #   on-bash.sh kill        PreToolUse   -> guard-kill.js
 #   on-bash.sh checkout    PreToolUse   -> guard-checkout.js
-#   on-bash.sh background  PostToolUse  -> session-guard.js
+#   on-bash.sh branch      PreToolUse   -> guard-branch.js
+#   on-bash.sh task        PreToolUse   -> guard-task.js
+#   on-bash.sh temp        PreToolUse   -> guard-temp.js
+#   on-bash.sh push        PreToolUse   -> guard-push.js
+#   on-bash.sh background  PostToolUse, PostToolUseFailure -> session-guard.js
 # A guard that could not run (no node, a file of the plugin missing, node crashed) refuses the command, but only while a gate of this
 # project runs. With no gate there is nothing to guard, and a broken install must not cost the user every kill and git command.
 event=$(cat)
@@ -22,6 +26,7 @@ newline='
 '
 names_kill() { case "$1" in *kill*|*fuser*) return 0 ;; esac; return 1; }
 names_move() { case "$1" in *checkout*|*switch*|*reset*|*merge*|*rebase*|*pull*) return 0 ;; esac; return 1; }
+names_task() { case "$1" in *backlog*create*) return 0 ;; esac; return 1; }
 
 # Everything from here to guard() is used only after a guard failed.
 
@@ -118,8 +123,18 @@ guard() {
 case "$1" in
   kill) ! names_kill "$event" || guard kill guard-kill.js killGuard id names_kill ;;
   checkout) ! names_move "$event" || guard checkout guard-checkout.js checkoutGuard dir names_move ;;
+  # has nothing to do with a running gate, so without node it lets the command through (node's own exit code is never 2)
+  branch) case "$event" in *git*) printf '%s' "$event" | node "${CLAUDE_PLUGIN_ROOT}/hooks/guard-branch.js" ;; esac ;;
+  # not a guard of a gate: when node cannot run it, the command goes on
+  task) ! names_task "$event" || printf '%s' "$event" | node "${CLAUDE_PLUGIN_ROOT}/hooks/guard-task.js" ;;
+  # only warns, so like task it lets the command through when node cannot run it
+  temp) case "$event" in *TMPDIR*|*/tmp*|*/var/folders/*) printf '%s' "$event" | node "${CLAUDE_PLUGIN_ROOT}/hooks/guard-temp.js" ;; esac ;;
+  # warns by default (TASK-532); when node cannot run, the command goes on: the shell cannot read the page's setting. In block mode the
+  # node hook refuses a check that fails (fails closed) as long as node itself starts.
+  push) case "$event" in *push*|*publish*|*'gh '*) printf '%s' "$event" | node "${CLAUDE_PLUGIN_ROOT}/hooks/guard-push.js" ;; esac ;;
   background)
     case "$event" in *run_in_background*|*'"backgroundTaskId":"'*) printf '%s' "$event" | node "${CLAUDE_PLUGIN_ROOT}/hooks/session-guard.js"; exit 0 ;; esac
-    # git stash is a reminder for the main session only: a subagent's event has a real "agent_id" field
-    case "$event" in *'"agent_id":"'*) ;; *git*stash*) printf '%s' "$event" | node "${CLAUDE_PLUGIN_ROOT}/hooks/session-guard.js" ;; esac ;;
+    # git stash is a reminder, and what the main session writes is counted on the role line (lib/role-line.js): the main session only,
+    # a subagent's event has a real "agent_id" field
+    case "$event" in *'"agent_id":"'*) ;; *git*stash*|*'>'*|*'tee '*|*'sed '*|*'cp '*|*'mv '*) printf '%s' "$event" | node "${CLAUDE_PLUGIN_ROOT}/hooks/session-guard.js" ;; esac ;;
 esac

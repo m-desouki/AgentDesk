@@ -10,7 +10,7 @@
 // may still run and read transcripts every minute, the ones of new sessions too. So while its last read (`scannedAt`, which nothing else
 // writes) is recent, a new answer waits in `pending`: it is dropped when a later read has passed its time, and counted when no read came.
 const fs = require('fs');
-const { PRICES_CHECKED_ON, priceFor } = require('./prices');
+const { PRICES_CHECKED_ON, priceFor, sourceOf } = require('./prices');
 const path = require('path');
 const { inQuotes, named } = require('./plain-name');
 const { reportCorrupt, updateJson } = require('./safe-write');
@@ -152,22 +152,41 @@ const resetUsage = (config, { now = Date.now() } = {}) => {
 // cache_creation_input_token_cost, cache_read_input_token_cost } }, USD per token). A model the file does not list, or lists
 // without all four prices, gets no cost. Nothing is fetched.
 const PRICE_FIELDS = { input: 'input_cost_per_token', output: 'output_cost_per_token', cacheWrite: 'cache_creation_input_token_cost', cacheRead: 'cache_read_input_token_cost' };
-const readPrices = (file) => {
-  if (!file) return null;
+// { prices, problem }: problem says in plain words why the file could not be read, and is '' when it was (or none is set).
+const readPriceFile = (file) => {
+  const failed = (why) => ({ prices: null, problem: `usage.pricesFile could not be read (${why}), so the built-in prices were used` });
+  if (!file) return { prices: null, problem: '' };
   let raw;
-  try { raw = JSON.parse(readPlainFile(file)); } catch { return null; }
+  try { raw = JSON.parse(readPlainFile(file)); } catch (e) {
+    if (e instanceof SyntaxError) return failed('it is not valid JSON');
+    if (e.code === 'ENOENT') return failed('there is no file at that path');
+    if (e.code === 'EACCES' || e.code === 'EPERM') return failed('there is no permission to read it');
+    return failed('the path is not a readable file');
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return failed('it does not hold an object of models');
   const prices = {};
-  for (const [model, entry] of Object.entries(raw && typeof raw === 'object' ? raw : {})) {
+  for (const [model, entry] of Object.entries(raw)) {
     if (!entry || typeof entry !== 'object') continue;
     const price = Object.fromEntries(Object.entries(PRICE_FIELDS).map(([key, field]) => [key, entry[field]]));
     if (Object.values(price).every((value) => Number.isFinite(value) && value >= 0)) prices[model.replace(/^anthropic\//, '')] = price;
   }
-  return prices;
+  return { prices, problem: '' };
 };
+const readPrices = (file) => readPriceFile(file).prices;
 const costOf = (counts, price) => (price ? Math.round((counts.input * price.input + counts.output * price.output + counts.cacheWrite * price.cacheWrite + counts.cacheRead * price.cacheRead) * 100) / 100 : null);
 
 // Said wherever a cost is printed: it is tokens × list price, not an invoice.
-const COST_NOTE = (checkedOn) => `est. cost: tokens at Claude API list prices${checkedOn ? ` (checked ${checkedOn})` : ''}, an estimate. It is not your bill: a Pro or Max subscription is not charged per token. "-" = no price known for the model; "+" = the total leaves such a model out.`;
+const COST_NOTE = (checkedOn, sources = []) => {
+  const names = {
+    list: `Claude API list prices${checkedOn ? ` (checked ${checkedOn})` : ''}`,
+    file: 'the prices in usage.pricesFile',
+    project: 'the project\'s own "pricing"',
+  };
+  const used = Object.keys(names).filter((source) => sources.includes(source)).map((source) => names[source]);
+  if (!used.length) used.push(names.list);
+  const said = used.length > 1 ? `${used.slice(0, -1).join(', ')} and ${used.at(-1)} (by model)` : used[0];
+  return `est. cost: tokens at ${said}, an estimate. It is not your bill: a Pro or Max subscription is not charged per token. "-" = no price known for the model; "+" = the total leaves such a model out.`;
+};
 
 const WEEK_DAYS = 7;
 const withTotal = (counts, price) => ({ ...counts, total: counts.input + counts.output + counts.cacheWrite + counts.cacheRead, ...(price ? { costUsd: costOf(counts, price) } : {}) });
@@ -204,7 +223,7 @@ const summarizeUsage = (index, { now = Date.now(), prices = null } = {}) => {
     activatedAt: index.activatedAt || '', activatedFrom: index.activatedFrom || '',
     scannedAt: [index.scannedAt || '', index.recordedAt || ''].sort().pop(), // when the numbers last changed
     hasCost: models.some((row) => row.all.costUsd !== undefined),
-    ...(prices ? { pricesCheckedOn: PRICES_CHECKED_ON } : {}),
+    ...(prices ? { pricesCheckedOn: PRICES_CHECKED_ON, priceSources: [...new Set(models.filter((row) => row.all.total > 0 && row.all.costUsd !== undefined).map((row) => sourceOf(priceFor(prices, row.model))).filter(Boolean))] } : {}),
     models, totals: { today: sum('today'), week: sum('week'), all: sum('all') },
   };
 };
@@ -223,8 +242,8 @@ const formatUsage = (summary, projectName = '') => {
     const widths = table[0].map((_, column) => Math.max(...table.map((row) => row[column].length)));
     lines.push('', `${label}:`, ...table.map((row) => `  ${row.map((cell, column) => (column ? cell.padStart(widths[column]) : cell.padEnd(widths[column]))).join('  ')}`));
   }
-  if (summary.hasCost) lines.push('', COST_NOTE(summary.pricesCheckedOn));
+  if (summary.hasCost) lines.push('', COST_NOTE(summary.pricesCheckedOn, summary.priceSources));
   return lines.join('\n');
 };
 
-module.exports = { COST_NOTE, recordUsage, startUsage, resetUsage, readIndex, indexOf, lostNote, RECENT_IDS, summarizeUsage, formatUsage, readPrices, detectActivation, dayKey, INDEX_NAME, SEEN_NAME };
+module.exports = { COST_NOTE, recordUsage, startUsage, resetUsage, readIndex, indexOf, lostNote, RECENT_IDS, summarizeUsage, formatUsage, readPrices, readPriceFile, detectActivation, dayKey, INDEX_NAME, SEEN_NAME };

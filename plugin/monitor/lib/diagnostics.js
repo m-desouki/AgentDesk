@@ -149,12 +149,14 @@ const boardLines = ({ state, agents, plan, now }) => {
   const working = listOf(state.workers).filter((worker) => worker.active).length;
   const silent = listOf(state.workers).filter((worker) => worker.status === 'silent').length;
   const machine = state.machine || {};
+  const waitingGates = Array.isArray(machine.gateWaitIds) ? machine.gateWaitIds.length : 0;
+  const runningGates = Number.isFinite(machine.gates) ? machine.gates - waitingGates : machine.gates;
   const warningsOf = (...kinds) => listOf(state.stateWarnings).filter((warning) => kinds.includes(warning.kind || 'stateFile'));
   const backlogTrouble = warningsOf('backlogRead', 'backlogElsewhere').length;
   const [gitTrouble] = warningsOf('git');
   return [
     `State: built in ${count(state.computeMs)} ms, unreadable files ${warningsOf('stateFile').length}${backlogTrouble ? `, backlog folders not read in full ${backlogTrouble}` : ''}${gitTrouble ? `, git ${oneOf(gitTrouble.name, GIT_TROUBLE)}` : ''}`,
-    `Load: ${count(machine.one)} on ${count(machine.cores)} cores, gates running ${count(machine.gates)}`,
+    `Load: ${count(machine.one)} on ${count(machine.cores)} cores, gates running ${count(runningGates)}${waitingGates ? `, waiting for their turn ${waitingGates}` : ''}`,
     `Tasks: ${totals(tasks.map((task) => wordOf(task.status, TASK_STATUS)), Object.values(TASK_STATUS))}; page: live ${live}, remaining ${listOf(state.remaining?.rows).length}, waiting on owner ${count(state.ownerWaiting?.count)}`,
     `Agents: ${totals(rows.map((agent) => oneOf(agent.status, AGENT_STATUS)), AGENT_STATUS)}; page: ${working} working${silent ? `, ${silent} silent` : ''}`,
     `Agents with no task, last ${MAX_AGENTS}: ${agentWords(agentsByTask.get('') || [], context)}`,

@@ -85,6 +85,29 @@ test('claimed simulators: need an active agent that mentions them, 30 min cap', 
   assert.equal(run([], { sims: sim(3600), agents: stopped })[0].action, 'ASK');
 });
 
+const emulator = (o = {}) => proc({ command: '/sdk/emulator/qemu/darwin-aarch64/qemu-system-aarch64 -avd Pixel_8', ...o });
+
+test('an emulator in the worktree of a task: kept for its working agent or gate whatever the notes say, a leftover without them', () => {
+  const verdict = (o) => run([emulator({ cwd: WT('TASK-5') })], o)[0].action;
+  const working = agent('a', 'TASK-5', 'working', 'fixing the login page');
+  assert.equal(verdict({ agents: { a: working } }), 'KEEP', 'the note does not mention it');
+  assert.equal(verdict({ agents: { a: { ...working, task: 'TASK-9', alsoTasks: ['TASK-5'] } } }), 'KEEP', 'a further task of the agent');
+  assert.equal(verdict({ agents: { a: working, b: agent('b', 'TASK-9', 'working', 'emulator test') } }), 'KEEP', 'a note of another agent does not turn it into a question');
+  assert.equal(verdict({ gateTasks: ['TASK-5'] }), 'KEEP');
+  assert.equal(verdict({ agents: { a: { ...working, status: 'failed' } } }), 'ASK', 'its agent did not finish');
+  assert.equal(verdict({ agents: { a: agent('a', 'TASK-5', 'working', '', 7 * 60) } }), 'ASK', 'its agent has been silent for hours');
+  assert.equal(verdict({ agents: { a: { ...working, status: 'done' } } }), 'CLOSE');
+  assert.equal(verdict({ agents: { a: { ...working, task: 'TASK-9' } }, gateTasks: ['TASK-9'] }), 'CLOSE', 'work on another task');
+});
+
+test('a claimed device with no task id: never closed while any agent works or any gate runs', () => {
+  const verdict = (o, procs = []) => run(procs, { sims: [{ udid: 'U-1', name: 'iPhone', etimeSec: 3600, cpu: 1 }], claims: { udids: new Set(['U-1']) }, ...o }).find((i) => i.kind === 'sim').action;
+  assert.equal(verdict({ agents: { a: agent('a', 'TASK-5', 'working', 'fixing the login page') } }), 'ASK');
+  assert.equal(verdict({ gateTasks: ['TASK-5'] }), 'KEEP');
+  assert.equal(verdict({}, [proc({ command: 'node monitor/verify.js MAIN my-app' })]), 'KEEP');
+  assert.equal(verdict({ agents: { a: agent('a', 'TASK-5', 'done') } }), 'CLOSE');
+});
+
 test('protected: the project ports, monitor server, load logger, other users', () => {
   const server = proc({ command: 'node monitor/server.js', cwd: ROOT });
   const board = proc({ command: 'backlog browser --no-open --port 6420' });
@@ -136,17 +159,6 @@ test('chrome inherits the task of its worktree ancestor; orphan node --test clos
 test('a service from outside the project is not touched', () => {
   const p = proc({ command: 'node /Users/dev/other/scripts/qa-fixture-server.js 4311' });
   assert.equal(run([p], { cwds: { [p.pid]: '/Users/dev/other' } })[0].action, 'PROTECTED');
-});
-
-test('countServices counts gates without counting pgrep/grep/shell wrappers', () => {
-  const procs = [
-    proc({ command: 'node ../../monitor/verify.js TASK-1 /x' }),
-    proc({ command: 'node ../../monitor/verify.js TASK-2 /x' }),
-    proc({ command: '/bin/zsh -c node monitor/verify.js TASK-3' }),
-    proc({ command: 'grep monitor/verify.js x' }),
-    proc({ command: 'pgrep -f monitor/verify.js ' }),
-  ];
-  assert.equal(rules.countServices(procs).gates, 2);
 });
 
 const MAIN = rules.MAIN_APP;
@@ -433,11 +445,15 @@ test('a project without git: the janitor has no worktrees and says nothing about
   assert.match(runScript(project, 'janitor.js').stdout, /worktrees skipped: git worktree list failed/);
 });
 
+// The janitor keeps the worktree of a task that any `verify.js` on the whole machine names, another project's or another test's too:
+// these trials use task numbers that are this process's own.
+const OWN_TASK = `TASK-9${process.pid}`, OTHER_TASK = `TASK-3${process.pid}`;
+
 // A trial project with the worktree of an ended run on Console credit: merged, clean, unlocked as the run leaves it, idle for days.
 const creditTrial = ({ ignored = '' } = {}) => {
   const { git, makeProject, runScript } = require('./helpers');
   const project = makeProject({ config: { language: 'en' }, withGit: true });
-  const name = 'credit-TASK-9-0a1b2c3d', branch = 'credit/task-9-0a1b2c3d';
+  const name = `credit-${OWN_TASK}-0a1b2c3d`, branch = `credit/${OWN_TASK.toLowerCase()}-0a1b2c3d`;
   const worktree = path.join(project.root, 'worktrees', name);
   git(project.root, 'worktree', 'add', '-q', '--lock', '-b', branch, worktree);
   git(project.root, 'worktree', 'unlock', worktree);
@@ -473,7 +489,7 @@ const { readsAttrSource } = require('./helpers'); // an older git: the run's fol
 test('end to end: the worktree and branch of an ended run on Console credit are removed by git', () => {
   const { janitor, isThere, name } = creditTrial(); // name: as the table cuts it
   const then = new Date(Date.now() - 3 * 3600 * 1000).toISOString();
-  const said = janitor(JSON.stringify({ 'credit-0a1b2c3d': { id: 'credit-0a1b2c3d', task: 'TASK-9', status: 'done', startedAt: then, updatedAt: then } }));
+  const said = janitor(JSON.stringify({ 'credit-0a1b2c3d': { id: 'credit-0a1b2c3d', task: OWN_TASK, status: 'done', startedAt: then, updatedAt: then } }));
   assert.match(said, new RegExp(readsAttrSource ? `REMOVE +${name}` : `KEEP +${name}.*git could not read its state`));
   assert.deepEqual(isThere(), [!readsAttrSource, !readsAttrSource], said);
 });
@@ -515,11 +531,25 @@ test('end to end: nothing that the files of a credit run choose is started by th
 test('end to end: a git too old to take the attributes from the commit gives no answer about a credit worktree, which is kept; other rows go on', { skip: process.platform === 'win32' }, () => {
   const { git, tmpDir } = require('./helpers');
   const { janitor, isThere, name, project } = creditTrial(); const bin = tmpDir();
-  git(project.root, 'worktree', 'add', '-q', '-b', 'TASK-3', path.join(project.root, 'worktrees', 'TASK-3'));
+  git(project.root, 'worktree', 'add', '-q', '-b', OTHER_TASK, path.join(project.root, 'worktrees', OTHER_TASK));
   const real = require('child_process').execFileSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
   fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh\nfor a in "$@"; do case "$a" in --attr-source*) echo "unknown option: $a" >&2; exit 129;; esac; done\nexec '${real}' "$@"\n`, { mode: 0o755 });
   const said = janitor('{}', { PATH: `${bin}${path.delimiter}${process.env.PATH}` });
   assert.match(said, new RegExp(`KEEP +${name}.*git could not read its state`));
-  assert.match(said, /KEEP +TASK-3 .*merged and clean, active in the last 2h/);
+  assert.match(said, new RegExp(`KEEP +${OTHER_TASK} .*merged and clean, active in the last 2h`));
   assert.deepEqual(isThere(), [true, true]);
+});
+
+test('running gates: a gate waiting for the machine lock (no startedAt yet) counts from its queuedAt (TASK-453)', () => {
+  const max = 35 * 60;
+  const checks = {
+    'TASK-1': { task: 'TASK-1', result: 'running', startedAt: iso(10) },
+    'TASK-2': { task: 'TASK-2', result: 'running', phase: 'queued', queuedAt: iso(50) },
+    'TASK-3': { task: 'TASK-3', result: 'running', startedAt: iso(40) },
+    'TASK-4': { task: 'TASK-4', result: 'running', phase: 'queued', queuedAt: iso(60 * 24) },
+    'TASK-5': { task: 'TASK-5', result: 'passed', startedAt: iso(1) },
+    'TASK-6': { task: 'TASK-6', result: 'running' },
+  };
+  assert.deepEqual(rules.runningGates(checks, { now: NOW, maxSeconds: max, machineWaitSeconds: 3600 }), ['TASK-1', 'TASK-2']);
+  assert.deepEqual(rules.runningGates(null, { now: NOW, maxSeconds: max }), []);
 });

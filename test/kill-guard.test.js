@@ -25,6 +25,15 @@ const PROCS = [
   { pid: 301, ppid: 200, name: 'Google Chrome for Testing', command: `${CHROME} --headless --remote-debugging-pipe --user-data-dir=/var/folders/a/T/playwright_chromiumdev_profile-MINE7` },
 ];
 const verdict = (command, procs = PROCS) => guard.decide(guard.analyze(command), { procs, gatePids: [100] });
+test('a hit on a waiting gate\'s process names the waiting gate, one on the running gate\'s the running gate', () => {
+  const procs = [...PROCS, { pid: 400, ppid: 200, name: 'node', command: 'node monitor/verify.js TASK-2' }, { pid: 401, ppid: 400, name: 'node', command: 'node wait-probe.js' }];
+  const said = (command) => guard.decide(guard.analyze(command), { procs, gatePids: [100, 400], waitingPids: [400] }).join('\n');
+  assert.match(said('kill 401'), /pid 401 belongs to the waiting gate/);
+  assert.match(said('pkill -f wait-probe'), /a process of the waiting gate/);
+  assert.match(said('killall node-nothing; kill 102'), /pid 102 belongs to the running gate/);
+  assert.match(said('kill 200'), /what started the waiting gate/);
+  assert.match(said('kill 50'), /what started the running gate/); // it started both
+});
 const blocked = (command) => assert.notDeepEqual(verdict(command), [], `should be refused: ${command}`);
 const allowed = (command) => assert.deepEqual(verdict(command), [], `should run: ${command}`);
 
@@ -192,6 +201,17 @@ test('the command in hooks.json: no node process for a Bash call without "kill" 
   assert.notEqual(viaShell('pkill -f chrome', { CLAUDE_PLUGIN_ROOT: filterOnly }).stderr, '');
   const ordinary = viaShell('npm test', { CLAUDE_PLUGIN_ROOT: filterOnly });
   assert.deepEqual([ordinary.status, ordinary.stdout, ordinary.stderr], [0, '', '']);
+});
+
+test('a gate that waits for its turn is guarded all the same, and is not called running', async (t) => {
+  const project = makeProject();
+  const gate = await startGate(project);
+  t.after(gate.stop);
+  const said = () => fire(project, 'kill -9 -1').permissionDecisionReason;
+  assert.match(said(), /gate MAIN is running in this project[^]*the running gate included/);
+  fs.writeFileSync(path.join(project.stateDir, 'checks.json'), JSON.stringify({ MAIN: { task: 'MAIN', result: 'running', phase: 'queued' } }));
+  assert.match(said(), /gate MAIN is waiting for its turn in this project[^]*the waiting gate included/);
+  assert.match(guard.blockMessage(['x'], ['TASK-1', 'MAIN'], ['MAIN']), /: gate TASK-1 is running and gate MAIN is waiting for its turn in this project/);
 });
 
 test('gate.killGuard: warn lets the command run with a warning, off does nothing, anything else is a config error', async (t) => {

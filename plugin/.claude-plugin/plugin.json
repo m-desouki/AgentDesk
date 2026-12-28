@@ -1,7 +1,7 @@
 {
   "name": "agentdesk",
   "displayName": "AgentDesk",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "description": "A local page that shows what your Claude Code agents do and what waits for you. Records subagents, shows test gates and deploys, gives you cards to answer. After /agentdesk:start Claude starts ready tasks by itself; you can pause that. Also stops leftover processes and removes merged worktrees. Does nothing in a project until you run /agentdesk:init there. macOS and Linux, needs Node.js 20+.",
   "author": {
     "name": "Mohamed Desouki",

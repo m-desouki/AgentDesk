@@ -31,6 +31,50 @@ const listOf = ({ tasks, rows = [], workers = [], machine = {}, extra = {}, conf
 const names = (lines) => lines.map((line) => `${line.item}:${line.action}`);
 const holdOf = (list, n) => (list.waiting.find((line) => line.item === `TASK-${n}`) || {}).hold;
 
+// ---------- the expected finish counts only the stages the project has ----------
+
+// A scheduler over one project: its monitor.json and the records in its state folder.
+const etaProject = ({ config = {}, records = {}, rows = [row(1, 2)], gateIds = [] } = {}) => {
+  const loaded = loadConfig({ cwd: makeProject({ config }).root, env: {} });
+  const stateDir = tmpDir();
+  const record = (name, value) => fs.writeFileSync(path.join(stateDir, name), JSON.stringify(value));
+  for (const [name, value] of Object.entries(records)) record(name, value);
+  const state = { tasks: [task(1)], workers: [], pipeline: { rows }, machine: { one: 1, cores: 10, gateIds } };
+  const scheduler = createScheduler({ stateDir, config: loaded.scheduler, gate: loaded.gate, deploy: loaded.deploy, mainBranch: 'main', getState: async () => state, git: async () => '', listWorktrees: async () => [], mainMerges: async () => [], workSettings: () => ({ parallel: false, agents: 2, paused: false }), writeEnabled: false });
+  const eta = async () => (await scheduler.current({ fresh: true })).eta;
+  const kinds = async () => ((await eta()).stages || []).map((stage) => stage.kind);
+  return { eta, kinds, record };
+};
+const DEPLOYED = { deployedAt: ago(HOUR), commit: 'abc1234', history: [] };
+
+test('expected finish: a project with neither a gate nor a deploy counts the merge only', async () => {
+  const project = etaProject({ records: { 'deploy.json': { history: [] }, 'checks.json': {} } });
+  assert.deepEqual(await project.kinds(), ['merge']);
+  assert.equal((await project.eta()).minutes, 0.5);
+  assert.deepEqual(await etaProject({ rows: [row(1, 4)] }).eta(), { idle: true }, 'merged: nothing is left to time');
+});
+
+test('expected finish: a gate only, set up or on record or running, and no deploy', async () => {
+  const gated = ['gateFast', 'merge', 'main'];
+  assert.deepEqual(await etaProject({ config: { gate: { lanes: { full: { command: 'make check' } } } } }).kinds(), gated);
+  assert.deepEqual(await etaProject({ records: { 'gate-runs.json': GATED } }).kinds(), gated);
+  assert.deepEqual(await etaProject({ records: { 'checks.json': { 'TASK-9': { result: 'passed' } } } }).kinds(), gated);
+  assert.deepEqual(await etaProject({ gateIds: ['TASK-9'] }).kinds(), gated);
+});
+
+test('expected finish: a gate and a deploy, set up or on record', async () => {
+  const all = ['gateFast', 'merge', 'main', 'deploy'];
+  assert.deepEqual(await etaProject({ records: { 'gate-runs.json': GATED, 'deploy.json': DEPLOYED } }).kinds(), all);
+  assert.deepEqual(await etaProject({ records: { 'gate-runs.json': GATED }, config: { deploy: { backupPattern: 'backup-{stamp}' } } }).kinds(), all);
+});
+
+test('expected finish: the deploy counts once the first one is recorded', async () => {
+  const project = etaProject({ records: { 'deploy.json': { history: [] } } });
+  assert.deepEqual(await project.kinds(), ['merge']);
+  project.record('deploy.json', DEPLOYED);
+  assert.deepEqual(await project.kinds(), ['merge', 'deploy']);
+});
+
 // ---------- beside the agents: runs on the owner's Console credit ----------
 
 test('a task a run on Console credit is on is not listed, its area is taken, and it is no heavy agent', () => {
@@ -161,6 +205,9 @@ test('while the MAIN gate runs, merges and the next MAIN gate wait; builds and r
   assert.deepEqual(names(busy.waiting), ['MAIN:main-gate', 'TASK-1:merge']);
   assert.deepEqual(busy.waiting.map((l) => l.hold.code), ['main', 'main']);
   assert.equal(busy.room.main.running, true);
+  assert.equal(compactList(busy).room.mainGate, 'running');
+  const queued = listOf({ ...input, machine: { gateIds: ['MAIN'], gateWaitIds: ['MAIN'] } });
+  assert.deepEqual([queued.room.main.running, compactList(queued).room.mainGate, names(queued.waiting)], [true, 'waiting for its turn', names(busy.waiting)]);
 });
 
 test('areas come from labels only: a build waits for running work or an earlier ready build of its area, never for an idle one, and a review never does', () => {
@@ -230,6 +277,30 @@ test('a card, "later" and an open dependency hold a review or a merge too; the c
   assert.deepEqual(names(listOfState(state({ ownerSettled: true })).ready), ['TASK-4:start-review', 'TASK-1:start-review']);
 });
 
+test('needs-decision holds the build, fix, review and merge of a task until it is taken off', () => {
+  const state = (labels, extra = {}) => ({
+    tasks: [task(1, { labels, ...extra }), ...[2, 3, 4].map((n) => task(n, { status: 'In Progress', labels, ...extra }))],
+    pipeline: { rows: [row(2, 1, 'fail'), row(3, 1), row(4, 3)] },
+  });
+  const held = listOfState(state(['needs-decision']));
+  assert.deepEqual([names(held.ready), [1, 2, 3, 4].map((n) => holdOf(held, n).code)], [[], ['owner', 'owner', 'owner', 'owner']]);
+  assert.deepEqual(names(listOfState(state([])).ready).sort(), ['TASK-1:start-build', 'TASK-2:start-fix', 'TASK-3:start-review', 'TASK-4:merge']);
+  // the owner's click frees the build it asked about, nothing of a begun task
+  assert.deepEqual(names(listOfState(state(['needs-decision'], { ownerSettled: true })).ready), ['TASK-1:start-build']);
+});
+
+test('needs-decision holds the review of a result from the Console credit, with the reason of the label', () => {
+  const tasks = [task(1, { labels: ['needs-decision'] }), task(2, { status: 'In Progress', labels: ['needs-decision'] })];
+  const list = listOf({ tasks, extra: { creditResults: new Set(['TASK-1', 'TASK-2']) } });
+  assert.deepEqual([names(list.ready), holdOf(list, 1).code, holdOf(list, 2).code], [[], 'owner', 'owner']);
+});
+
+test('needs-decision leaves the MAIN gate and the deploy of merged work as they are', () => {
+  const nd = { status: 'In Progress', labels: ['needs-decision'] };
+  const list = listOf({ tasks: [task(1, nd), task(2, nd)], rows: [row(1, 4), row(2, 5)], extra: { checks: { MAIN: { result: 'passed', commit: 'def56789aa' } } } });
+  assert.deepEqual(names(list.ready).sort(), ['DEPLOY:deploy', 'MAIN:main-gate']);
+});
+
 // ---------- load and room ----------
 
 test('load: a warning from the core count that never shortens the list; loadStart moves it; heavy agents are only counted', () => {
@@ -237,11 +308,15 @@ test('load: a warning from the core count that never shortens the list; loadStar
   const heavy = [4, 5, 6, 7].map((n) => worker(n, { model: n % 2 ? 'claude-opus-5-6' : 'claude-fable-5-2' }));
   const list = listOf({ tasks: [...tasks, ...[4, 5, 6, 7].map((n) => task(n, { status: 'In Progress' }))], workers: heavy, machine: { one: 25 } });
   assert.deepEqual(names(list.ready), ['TASK-1:start-build', 'TASK-2:start-build'], 'load 25 of 10 and 4 of 3 heavy agents hold nothing back');
-  assert.deepEqual(list.room, { heavy: { running: 4, limit: 3 }, load: { one: 25, limit: 10, cores: 10, high: true }, main: { running: false } });
+  assert.deepEqual(list.room, { heavy: { running: 4, limit: 3 }, load: { one: 25, limit: 10, danger: 30, cores: 10, level: 'high', high: true }, main: { running: false } });
   const high = (one, config, machine = {}) => { const { load } = listOf({ tasks, machine: { one, ...machine }, config }).room; return [load.limit, load.high]; };
   assert.deepEqual(high(9.9, {}), [10, false]);
   assert.deepEqual(high(5, { loadStart: 4 }), [4, true]);
   assert.deepEqual(high(5, {}, { cores: 0 }), [8, false], 'an unknown core count');
+  const room = (machine) => listOf({ tasks, machine }).room.load;
+  assert.equal(room({ one: 31 }).level, 'danger', 'above 3n from the reading alone');
+  assert.equal(room({ one: 26, level: 'danger' }).level, 'danger', 'the server\'s level (time rule) wins over the reading');
+  assert.equal(room({ one: 7, cores: 8 }).danger, 24);
 });
 
 // ---------- inputs ----------
@@ -415,6 +490,17 @@ test('a real card holds its task in the list, the same moment «Remaining» puts
   assert.deepEqual(list.waiting.map((l) => [l.item, l.hold.code]), [['TASK-1', 'owner'], ['TASK-2', 'deps']]);
   const { remaining } = await (await fetch(`${base}/api/state`)).json();
   assert.deepEqual(remaining.rows.map((r) => [r.id, r.reason]), [['TASK-1', 'owner'], ['TASK-2', 'dep']]);
+});
+
+test('a card reaches the list while a state file is written again and again, without a pause', async (t) => {
+  const { project, base } = await startServer(t);
+  // as ready-tasks.json is while the list is asked often: each write comes before the watcher's pause is over
+  const writes = setInterval(() => fs.writeFileSync(path.join(project.stateDir, 'owner-seen.json'), '{}'), 50);
+  t.after(() => clearInterval(writes));
+  const opened = runScript(project, 'card.js', ['action-open', JSON.stringify({ id: 'try-it', title: 'Try it on a phone', detail: 'Open the page on a phone and say what you see', task: 'TASK-1' })]);
+  assert.equal(opened.status, 0, opened.stderr);
+  // shorter than the server's 30-second refresh, which would read the card whatever the watcher does
+  await waitFor(async () => (await (await fetch(`${base}/api/schedule?fresh=1`)).json()).ready.length === 0, { what: 'the card in the list', timeoutMs: 10000 });
 });
 
 test('mode off: no list and no log, the expected finish is still there', async (t) => {

@@ -1,6 +1,7 @@
 // Guards around one gate run (verify.js), each for a failure seen in real use:
 // - keepAwake: the Mac slept mid-gate; `caffeinate -i -s -w <pid>` keeps it awake while the gate's
 //   process lives and ends by itself when it exits, however it exits. On Linux `systemd-inhibit` does the same, where it works.
+// - sleepWatch: caffeinate does not stop a closed lid on battery, so a gate notices a sleep afterwards and does not call its failures the code's.
 // - reflog: a reviewer ran `git checkout` in the main checkout during the MAIN gate. Comparing HEAD at the start and the
 //   end misses a checkout that came back; the HEAD reflog does not.
 // - waitForLoad: on a very busy machine a MAIN gate takes up to twice as long, and slow tests fail on time limits. A MAIN gate waits
@@ -47,6 +48,31 @@ const keepAwake = (pid, { platform = process.platform, env = process.env, spawn 
   } catch (error) { return `keep awake: could not start caffeinate (${error.message})`; }
 };
 
+// A sleep shows as a gap: the wall clock moved far more between two samples than the sample interval. No monotonic clock beside it:
+// Node's includes the time asleep on the macOS tried (26.x), so the two move together across a sleep there.
+const SLEEP_SAMPLE_MS = 3000;
+const SLEEP_JUMP_MS = 20000;
+const sleepWatch = ({ now = Date.now, sampleMs = SLEEP_SAMPLE_MS, jumpMs = SLEEP_JUMP_MS } = {}) => {
+  let last = now();
+  let slept = 0;
+  const sample = () => {
+    const at = now();
+    const extra = at - last - sampleMs;
+    if (extra > jumpMs) slept += extra;
+    last = at;
+  };
+  return { sample, sleptMs: () => slept };
+};
+
+// '' unless this is a Mac on battery, where keepAwake cannot stop a closed lid from putting it to sleep. Never throws.
+const batteryWarning = ({ platform = process.platform, spawnSync = require('child_process').spawnSync } = {}) => {
+  if (platform !== 'darwin') return '';
+  try {
+    const out = String(spawnSync('pmset', ['-g', 'batt'], { encoding: 'utf8', timeout: 5000 }).stdout || '');
+    return /'Battery Power'/.test(out) ? 'warning: on battery power: closing the lid puts the Mac to sleep and interrupts this gate' : '';
+  } catch { return ''; }
+};
+
 // Run the gate's test commands at background priority so the Mac stays usable while a gate runs. macOS: `taskpolicy -b`
 // (background QoS: low CPU/IO priority; children, Chrome and Next included, inherit it). Elsewhere: `nice -n 10`.
 // OPT-IN for now (its cost on timing tests is unmeasured): only AGENTDESK_GATE_BACKGROUND_QOS=1|true|on|yes turns it on. Returns { command, args, line }: spawn(command, args). Never throws.
@@ -77,21 +103,27 @@ const describeReflog = (entries, max = 3) => {
   return subjects.length > max ? `${shown}; and ${subjects.length - max} more` : shown;
 };
 
-// Wait while the load is above `max`, checking every pollMs, at most waitMs. onWait(load) is called once, when the wait starts.
-// Returns { load, waitedMs, waited, gaveUp }: gaveUp means the time ran out and the gate runs on a busy machine.
-const waitForLoad = ({ max, waitMs, pollMs, load = () => os.loadavg()[0], sleep, now = Date.now, onWait = () => {} }) => {
+// Wait while the load is above `max` (or while busy(load) says so), checking every pollMs, at most waitMs (Infinity: until it is quiet).
+// onWait(load) is called once, when the wait starts; onStill(load, waitedMs) every remindMs after that, so a long wait is never silent;
+// onPoll(load, waitedMs) after every check. Returns { load, waitedMs, waited, gaveUp }: gaveUp means the time ran out and the gate runs
+// on a busy machine.
+const waitForLoad = ({ max, waitMs, pollMs, load = () => os.loadavg()[0], busy = null, sleep, now = Date.now, onWait = () => {}, onStill = () => {}, onPoll = () => {}, remindMs = Infinity }) => {
   const started = now();
+  const isBusy = busy || ((value) => max > 0 && value > max);
   let current = load();
-  if (!(max > 0) || current <= max) return { load: current, waitedMs: 0, waited: false, gaveUp: false };
+  if (!isBusy(current)) return { load: current, waitedMs: 0, waited: false, gaveUp: false };
   if (!(waitMs > 0)) return { load: current, waitedMs: 0, waited: false, gaveUp: true };
   onWait(current);
-  while (current > max) {
+  let reminded = started;
+  while (isBusy(current)) {
     const left = waitMs - (now() - started);
     if (left <= 0) return { load: current, waitedMs: now() - started, waited: true, gaveUp: true };
     sleep(Math.min(pollMs, left));
     current = load();
+    onPoll(current, now() - started);
+    if (now() - reminded >= remindMs && isBusy(current)) { reminded = now(); onStill(current, now() - started); }
   }
   return { load: current, waitedMs: now() - started, waited: true, gaveUp: false };
 };
 
-module.exports = { keepAwake, backgroundPriority, readReflog, reflogSince, describeReflog, waitForLoad, REFLOG_DEPTH };
+module.exports = { keepAwake, sleepWatch, SLEEP_SAMPLE_MS, batteryWarning, backgroundPriority, readReflog, reflogSince, describeReflog, waitForLoad, REFLOG_DEPTH };

@@ -15,4 +15,16 @@ const isStoppedCheck = (check) => !!check && typeof check === 'object' && (check
 const readCheck = (check) => (isStoppedCheck(check) && check.result !== 'stopped' ? { ...check, result: 'stopped' } : check);
 const readChecks = (checks) => Object.fromEntries(Object.entries(checks || {}).map(([key, check]) => [key, readCheck(check)]));
 
-module.exports = { isStoppedCheck, readCheck, readChecks };
+// A remote gate (lib/remote-gate.js) has no verify.js process to look for: its 'running' record names the process that waits for the
+// runner (owner); it is live while that process lives.
+const isLiveRemote = (check) => {
+  if (!check || check.result !== 'running' || check.lane !== 'remote' || !Number.isInteger(check.owner) || check.owner <= 1) return false;
+  try { process.kill(check.owner, 0); return true; } catch (error) { return error.code === 'EPERM'; }
+};
+
+// A gate that only waits for its turn (verify.js: the machine lock or the load) records 'running' with phase 'queued': it holds its locks
+// but runs nothing yet. waitingGates: those of these live gate ids.
+const isQueued = (check) => !!check && check.result === 'running' && check.phase === 'queued';
+const waitingGates = (ids, checks) => ids.filter((id) => isQueued(checks && checks[id]));
+
+module.exports = { isStoppedCheck, readCheck, readChecks, isLiveRemote, isQueued, waitingGates };

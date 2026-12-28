@@ -160,3 +160,11 @@ test('a local chain longer than the shipped ones does not get the MAIN and Deplo
   assert.equal(long.minutes, 13);
   assert.deepEqual(kinds(long), ['main', 'deploy']);
 });
+
+test('a task on Console credit that waits between two runs is no part of the finish: nobody knows when it goes on', () => {
+  const row = (id, stepKind) => ({ id, step: 0, state: 'run', since: '2026-12-01T10:00:00.000Z', agent: { id: `credit-${id}`, role: 'executor', model: 'sonnet', startedAt: '2026-12-01T10:00:00.000Z', ...(stepKind ? { credit: true, stepKind } : {}) } });
+  const now = Date.parse('2026-12-01T10:00:00.000Z'); const durations = { 'build|sonnet': 3, 'review|sonnet': 2 };
+  for (const stepKind of ['wait', 'owner', 'turn']) assert.deepEqual(computeEta({ rows: [row('TASK-1', stepKind)], durations, now }), { idle: true }, stepKind);
+  assert.equal(computeEta({ rows: [row('TASK-1', 'review')], durations, now }).minutes > 0, true);
+  assert.equal(computeEta({ rows: [row('TASK-1', 'wait'), row('TASK-2')], durations, now }).chain, 'TASK-2');
+});

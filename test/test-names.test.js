@@ -3,10 +3,15 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
-const { describeTest, generate, NAMES } = require('../plugin/monitor/lib/test-names');
+const { loadConfigIfPresent } = require('../plugin/monitor/lib/config');
 
 // TEST_DIR=<a project's test folder> also checks that project's map is complete (run it with the project's AGENTDESK_CONFIG).
 const TEST_DIR = process.env.TEST_DIR || '';
+
+// A config with no gate.testNames leaves nothing to check: use the fixture project's map. Not with TEST_DIR, which checks that project's own.
+// Set before test-names is required: it reads the config on load. `env` keeps this first read out of the config cache.
+if (!TEST_DIR && !loadConfigIfPresent({ env: process.env })?.gate?.testNamesFile) process.env.AGENTDESK_CONFIG = path.join(__dirname, 'fixture-project', '.claude', 'monitor.json');
+const { describeTest, generate, NAMES } = require('../plugin/monitor/lib/test-names');
 const ARABIC = /[ء-ي]/;
 const NON_WESTERN_DIGITS = /[٠-٩۰-۹]/;
 
@@ -18,6 +23,7 @@ test('every test file has a name in the project map', { skip: !TEST_DIR && 'set 
 });
 
 test('every name is short, has Western digits, and no two files share one', () => {
+  assert.ok(Object.keys(NAMES).length > 0, 'no names loaded: the gate.testNames file is missing, unreadable or empty');
   const seen = new Map();
   for (const [file, label] of Object.entries(NAMES)) {
     assert.match(file, /^[\w.-]+\.test\.js$/, file);

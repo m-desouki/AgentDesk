@@ -91,6 +91,8 @@ test('free text in a state, a role, a model, a code or an id prints as other, or
   assert.match(text, /^TASK-2 other \| needs none \| page remaining:other \| next other\(held:other\)/m);
   assert.match(text, /^Agents with no task, last 3: other\/other\/done\/\?$/m);
   assert.match(text, /^Load: \? on \? cores, gates running \?$/m);
+  const waits = textOf({ state: { ...board(), machine: { one: 5, cores: 10, gates: 2, gateWaitIds: ['TASK-9'] } }, agents: boardAgents(), plan: PLAN });
+  assert.match(waits, /^Load: 5 on 10 cores, gates running 1, waiting for their turn 1$/m);
 });
 
 test('damaged state: nothing built, wrong shapes, no scheduler answer', () => {
@@ -163,6 +165,7 @@ test('nothing private survives from hook errors and server errors', () => {
 test('what helps to find the fault stays: our own file, the kind of error, the code around it', () => {
   const kept = [
     ["EACCES: permission denied, open '<state>/agents.json'", 'EACCES: permission denied, open <state>/agents.json'],
+    ["open '<state>/task-waits.json'", 'open <state>/task-waits.json'],
     ["rename '<state>/agents.json.12.tmp' -> '<state>/agents.json'", 'rename <state>/agents.json -> <state>/agents.json'],
     ["Cannot find module '<plugin>/hooks/x.js'", 'Cannot find module <plugin>/hooks/x.js'],
     ["open '<state>/logs/TASK-1-lane.log'", 'open <state>/<path>'],
@@ -202,11 +205,15 @@ test('every error line the server process writes has its label', () => {
     for (const match of fs.readFileSync(file, 'utf8').matchAll(/console\.error\((['"`])(.*?)\1[,)]/g)) {
       const line = match[2].replace(/^\$\{[^}]*\} /, '').replace(/\$\{[^}]*\}/g, '7');
       seen += 1;
-      if (isError(line) && !labelOf(line)) unlisted.push(`${path.basename(file)}: ${line}`);
+      if (isError(line) && !labelOf(line)) {
+        // the fixed words of the line, up to the first value or colon
+        const label = line.split(/:| 7/)[0].trim();
+        unlisted.push(`${path.relative(PLUGIN_DIR, file)} writes "${line}": add '${label}' to LABELS in plugin/monitor/lib/server-errors.js (to NOT_ERRORS there if it is no error)`);
+      }
     }
   }
   assert.ok(seen > 35, `${seen} lines found`);
-  assert.deepEqual(unlisted, []);
+  assert.deepEqual(unlisted, [], unlisted.join('\n'));
 });
 
 test('a server started in another container is named, not printed as other', () => {

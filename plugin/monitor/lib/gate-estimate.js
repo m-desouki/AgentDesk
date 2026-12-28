@@ -25,14 +25,15 @@ const median = (values) => {
 const isSample = (run) => Boolean(run) && typeof run === 'object' && Number.isFinite(run.seconds) && run.seconds > 0 && Number.isFinite(Date.parse(run.at || ''));
 
 // Passed runs of one lane, newest first. `history` is the content of gate-runs.json, `checks` the content of checks.json.
-// A checks.json record is a sample when it really ran (not served from the cache) and is not already in the history.
+// A checks.json record is a sample when it really ran (not served from the cache), is not a copy of another task's batch gate
+// ("batchGate", lib/merge-batch.js) and is not already in the history.
 // isFallbackRun(check): a gate that ran this lane only because its own lane was missing in that checkout (a TASK branch
 // without the fast script ran full) tested an older suite. The history file never holds such a run; checks.json can.
 const samplesOf = (lane, { history = {}, checks = {}, isFallbackRun = () => false } = {}) => {
   const fromHistory = (Array.isArray(history && history[lane]) ? history[lane] : []).filter(isSample).map((run) => ({ seconds: run.seconds, at: run.at, task: run.task || '' }));
   const known = new Set(fromHistory.map((run) => `${run.task}|${run.at}`));
   const fromChecks = Object.values(checks && typeof checks === 'object' ? checks : {})
-    .filter((check) => check && check.lane === lane && check.result === 'passed' && !check.cached && !isFallbackRun(check))
+    .filter((check) => check && check.lane === lane && check.result === 'passed' && !check.cached && !check.batchGate && !isFallbackRun(check))
     .map((check) => ({ seconds: check.seconds, at: check.finishedAt, task: check.task || '' }))
     .filter((run) => isSample(run) && !known.has(`${run.task}|${run.at}`));
   return [...fromHistory, ...fromChecks].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));

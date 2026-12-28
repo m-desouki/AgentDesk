@@ -24,6 +24,12 @@ const logLine = (config, file, line) => {
   } catch { /* nowhere left to report; the session must go on */ }
 };
 
+// Which of these gates only wait for their turn. It changes the words alone: a record that cannot be read calls them running.
+const waitingOf = (config, gateIds) => {
+  try { return require('../monitor/lib/gate-result').waitingGates(gateIds, require('../monitor/lib/state-file').readStateJsonOr(path.join(config.stateDir, 'checks.json'), {})); }
+  catch (error) { logLine(config, 'hooks.log', `guard-kill: ${error && error.message}`); return []; }
+};
+
 const main = () => {
   let config = null;
   let warning = '';
@@ -41,10 +47,13 @@ const main = () => {
       const gates = require('../monitor/lib/gate-lock').liveGateHolders(path.join(config.stateDir, 'locks'));
       if (!gates.length) continue; // no gate is running: nothing to guard
       // the list is empty when ps is not allowed: the guard then judges by the command text alone
-      const reasons = guard.decide(analysis, { procs: require('../monitor/lib/platform').namedProcesses(), gatePids: gates.filter((gate) => !gate.elsewhere).map((gate) => gate.pid) });
+      const gateIds = [...new Set(gates.map((gate) => gate.id))];
+      const waitingIds = waitingOf(config, gateIds);
+      const here = gates.filter((gate) => !gate.elsewhere);
+      const reasons = guard.decide(analysis, { procs: require('../monitor/lib/platform').namedProcesses(), gatePids: here.map((gate) => gate.pid), waitingPids: here.filter((gate) => waitingIds.includes(gate.id)).map((gate) => gate.pid), waitingOnly: waitingIds.length === gateIds.length });
       if (!reasons.length) continue;
       const warnOnly = config.gate.killGuard === 'warn';
-      const message = guard.blockMessage(reasons, [...new Set(gates.map((gate) => gate.id))]);
+      const message = guard.blockMessage(reasons, gateIds, waitingIds);
       const { redact } = require('../monitor/lib/redact');
       logLine(config, 'kill-guard.log', `${warnOnly ? 'warned' : 'blocked'} agent=${event.agent_type || 'main'} ${JSON.stringify(redact(command).slice(0, 300))} :: ${reasons.join(' | ')}`);
       if (!warnOnly) { say({ permissionDecision: 'deny', permissionDecisionReason: message }); return; }

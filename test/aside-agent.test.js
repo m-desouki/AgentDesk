@@ -129,7 +129,7 @@ ${between('const waitingIds = (row)', 'const ROLE_ICON')}
 ${between('const opsRow =', '// Side work (agents')}
 ; ({ opsRow, rowUsual, computeAlerts })`, {
     tx, txn: (key, _n, vars) => tx(key, vars), STEPS: tx('pipe.steps'), STEPS_LOCAL: tx('pipe.stepsLocal'), RUN_TEXT: tx('pipe.run'), WAIT_TEXT: tx('pipe.wait'), FAIL_TEXT: tx('pipe.fail'),
-    lastState: null, gates: null, progressSources: new Map(), DASH: '—', esc: text, bdi: text, bdiDir: () => '', ico: () => '', stIcon: () => '', alsoRow: () => '', alsoTasksChip: () => '', waitingOnChip: () => '',
+    lastState: null, gates: null, progressSources: new Map(), DASH: '—', esc: text, bdi: text, bdiDir: () => '', ico: () => '', stIcon: () => '', taskSign: () => '', bugBefore: () => '', idCell: () => '', alsoRow: () => '', alsoTasksChip: () => '', waitingOnChip: () => '', resultTagOf: () => '',
     creditMark: () => '', stallBadge: () => '', stallClass: () => '', segs: () => '', sinceC: () => '', elapsedCell: (_since, usual) => `usual=${usual.ms}`, modelDot: (model) => `model=${model}`, laneIcon: () => '', pctCell: (_key, p) => `pct=${p.pct};`,
   });
 };
@@ -152,5 +152,5 @@ test('a researcher past its usual time raises no late alert, at any step', () =>
 
 test('a row that waits on another task is not captioned with a step nobody is on', () => {
   assert.equal(caption({ ...plainRow, waitingOn: 'TASK-9' }), 'Waiting on TASK-9');
-  assert.equal(caption(plainRow), 'Review');
+  assert.equal(caption(plainRow), 'No agent on it right now', 'nobody on the review, and no wait for one on record');
 });

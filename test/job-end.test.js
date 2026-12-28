@@ -8,12 +8,15 @@ const path = require('path');
 const { spawn } = require('child_process');
 const { MONITOR_DIR, makeProject, startScript, tmpDir, waitFor } = require('./helpers');
 const { session, shellTask, resultPrompt, agentsOf, rowOf } = require('./support/hook-events');
-const { sweepJobs } = require(path.join(MONITOR_DIR, 'lib', 'background-jobs'));
+const { sweepJobs, settleJobs, STALE_JOB_MS } = require(path.join(MONITOR_DIR, 'lib', 'background-jobs'));
 const { shellIn, lookAtShells, elapsedMs } = require(path.join(MONITOR_DIR, 'lib', 'job-process'));
 const { stallOf, isPresumedGone } = require(path.join(MONITOR_DIR, 'lib', 'agent-stall'));
 const { closeEndedAgents } = require(path.join(MONITOR_DIR, 'lib', 'ended-agents'));
 const { pidSpace } = require(path.join(MONITOR_DIR, 'lib', 'file-lock'));
+const { processListRefused } = require(path.join(MONITOR_DIR, 'lib', 'platform'));
 
+// A command sandbox may refuse `ps`, and without it no job is ever seen to end: those tests cannot say anything there.
+const NEEDS_PS = { skip: processListRefused() && '`ps` is refused here (a command sandbox?): run outside it' };
 const MIN = 60 * 1000;
 const AGENT = { id: 'abc123def456' };
 const OTHER = { id: 'fff123def456' };
@@ -44,7 +47,7 @@ const record = (project, s, agent, taskId, job) => {
 };
 const startAgent = (s, agent) => { s.launch(`call-${agent.id}`, { description: 'TASK-7 build', run_in_background: true }); s.start(agent); s.answer(`call-${agent.id}`, agent, 'async_launched'); };
 
-test('JE1: a subagent\'s job that ended is closed at the next sweep, while its agent still works; one that runs is not', async () => {
+test('JE1: a subagent\'s job that ended is closed at the next sweep, while its agent still works; one that runs is not', NEEDS_PS, async () => {
   const project = makeProject({ config: GATE });
   const s = session(project, AS_CLAUDE);
   startAgent(s, AGENT);
@@ -63,7 +66,7 @@ test('JE1: a subagent\'s job that ended is closed at the next sweep, while its a
   await runs.finish();
 });
 
-test('JE2: a job that runs for hours without a word stays open, with no silence notice and not as "no updates"', async () => {
+test('JE2: a job that runs for hours without a word stays open, with no silence notice and not as "no updates"', NEEDS_PS, async () => {
   const project = makeProject({ config: GATE });
   const s = session(project, AS_CLAUDE);
   const job = await startJob('bquiet');
@@ -103,7 +106,7 @@ test('JE4: an older Claude Code sends no list with the stop: nothing is conclude
   assert.equal(jobOf(project, 'bjob1').status, 'working');
 });
 
-test('JE5: the session\'s own job has five minutes for its result, and a result that comes later still counts', async () => {
+test('JE5: the session\'s own job has five minutes for its result, and a result that comes later still counts', NEEDS_PS, async () => {
   const project = makeProject({ config: GATE });
   const s = session(project, AS_CLAUDE);
   const job = await startJob('bmain1');
@@ -120,15 +123,34 @@ test('JE5: the session\'s own job has five minutes for its result, and a result 
   assert.deepEqual([jobOf(project, 'bmain1').status, jobOf(project, 'bmain1').noResult], ['done', undefined]);
 });
 
-test('JE6: a job that failed before the hook looked is closed once Claude Code has no unexplained child from that moment', async () => {
+test('a job older than the stale limit stays open while it gives signs of life; one closed for silence still takes its result', () => {
+  const project = makeProject();
+  const s = session(project);
+  s.background(null, 'ssh srv systemd-run z', 'blong1');
+  const now = Date.now();
+  const old = new Date(now - STALE_JOB_MS - 60 * MIN).toISOString();
+  edit(project, (agents) => {
+    for (const row of Object.values(agents)) Object.assign(row, { startedAt: old, updatedAt: old, lastActivity: new Date(now - MIN).toISOString() });
+  });
+  assert.deepEqual(settleJobs(configOf(project), new Map(), now), [], 'it ran a minute ago');
+  assert.equal(jobOf(project, 'blong1').status, 'working');
+  assert.equal(settleJobs(configOf(project), new Map(), now + STALE_JOB_MS).length, 1);
+  assert.deepEqual([jobOf(project, 'blong1').status, jobOf(project, 'blong1').noResult], ['stopped', true]);
+  s.prompt(resultPrompt('blong1', 'completed', 0));
+  assert.deepEqual([jobOf(project, 'blong1').status, jobOf(project, 'blong1').noResult], ['done', undefined]);
+});
+
+test('JE6: a job that failed before the hook looked is closed once Claude Code has no unexplained child from that moment', NEEDS_PS, async () => {
   const project = makeProject({ config: GATE });
   const s = session(project, AS_CLAUDE);
+  // the other shell starts before the row is written: after it, it has only 2 s to start (CLOCK_SLACK_MS), and a loaded machine takes longer
+  const otherFrom = Date.now();
+  const other = await startJob('bother');
   record(project, s, AGENT, 'bfast1', { command: 'cd /nowhere-at-all && npm test' });
   assert.deepEqual(jobOf(project, 'bfast1').shell, { pid: 0, space: pidSpace(), parent: process.pid });
-  const other = await startJob('bother');
   assert.deepEqual(await sweepJobs(configOf(project)), [], 'the hook may only have failed to know that shell again');
-  const { id, startedAt, ...row } = jobOf(project, 'bfast1');
-  const earlier = { ...row, id, startedAt: new Date(Date.parse(startedAt) - 10 * 1000).toISOString() };
+  const { id, ...row } = jobOf(project, 'bfast1');
+  const earlier = { ...row, id, startedAt: new Date(otherFrom - 10 * 1000).toISOString() };
   assert.equal((await lookAtShells([earlier])).get(id), false, 'a program that started after the row was written is not its shell');
   record(project, s, AGENT, 'bother', other);
   assert.deepEqual(await sweepJobs(configOf(project)), [jobOf(project, 'bfast1').id], 'it is another job\'s');
@@ -136,7 +158,7 @@ test('JE6: a job that failed before the hook looked is closed once Claude Code h
   await other.finish();
 });
 
-test('JE7: what cannot be told closes nothing: another machine\'s process numbers, a Claude Code that is gone, a look that fails', async () => {
+test('JE7: what cannot be told closes nothing: another machine\'s process numbers, a Claude Code that is gone, a look that fails', NEEDS_PS, async () => {
   const project = makeProject();
   const s = session(project);
   s.background(AGENT, 'npm run deploy -- deploy 1a2b3c4', 'bjob1');
@@ -150,7 +172,7 @@ test('JE7: what cannot be told closes nothing: another machine\'s process number
   assert.equal((await sweepJobs(configOf(project))).length, 1, 'the same row, when ps answers');
 });
 
-test('JE8: a process number the system gave to a later program does not keep the job open', async () => {
+test('JE8: a process number the system gave to a later program does not keep the job open', NEEDS_PS, async () => {
   const row = { id: 'job-x', agentId: 'b1', shell: { pid: process.pid, space: pidSpace() } };
   assert.equal((await lookAtShells([{ ...row, startedAt: new Date().toISOString() }])).get('job-x'), true);
   assert.equal((await lookAtShells([{ ...row, startedAt: new Date(Date.now() - 24 * 60 * MIN).toISOString() }])).get('job-x'), false);
@@ -187,7 +209,7 @@ test('JE11: a short command is not taken for an older child of Claude Code, nor 
 });
 
 const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
-test('JE10: the server closes the job that ended, keeps the one that runs, and posts no silence notice for either', async (t) => {
+test('JE10: the server closes the job that ended, keeps the one that runs, and posts no silence notice for either', NEEDS_PS, async (t) => {
   const port = await freePort();
   const project = makeProject({ withGit: true, config: { ...GATE, port, language: 'en' } });
   const s = session(project, AS_CLAUDE);
