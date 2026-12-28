@@ -16,7 +16,7 @@ const net = require('net');
 const os = require('os');
 const path = require('path');
 const { spawn, execFileSync } = require('child_process');
-const { CHROME, startChrome } = require('../test/support/chrome');
+const { CHROME, startChrome, stopChrome } = require('../test/support/chrome');
 const { forScript } = require('../test/support/for-script');
 
 const REPO = path.join(__dirname, '..');
@@ -107,7 +107,7 @@ const connect = (url) => new Promise((resolve, reject) => {
 // The pages come from a local server: a cache gains nothing here.
 const openChrome = async (profile, ends) => {
   const chrome = startChrome(profile, ['--disk-cache-size=1']);
-  ends.push(() => new Promise((resolve) => { if (chrome.exitCode !== null || chrome.signalCode) return resolve(); chrome.once('exit', resolve); chrome.kill('SIGKILL'); }));
+  ends.push(() => stopChrome(chrome)); // its whole process group, and waits until it is gone: a child writes to the profile after Chrome ended
   const port = await until(() => fs.readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0].trim(), 'Chrome to start');
   const target = await until(async () => (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find((x) => x.type === 'page'), 'a Chrome page');
   const session = await connect(target.webSocketDebuggerUrl);
