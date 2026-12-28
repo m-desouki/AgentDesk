@@ -155,7 +155,7 @@ test('the signature must be the runner\'s, over these very bytes, for the agentd
   });
 });
 
-test('after a pass the macOS lane runs here, and its fail fails the gate', { skip: NO_KEYGEN }, async () => {
+test('after a pass the macOS lane runs here, and its fail fails the gate', { skip: NO_KEYGEN || (process.platform === 'win32' && 'the lane runs /bin/sh, which Windows has not') }, async () => {
   const setup = setUp({ remoteConfig: { macLane: 'npm run test:mac' } });
   const asked = [];
   const runMacLane = async (given) => { asked.push(given); return 'fail'; };
@@ -338,7 +338,7 @@ test('an answer that is not signed by the runner is never unpacked', { skip: NO_
   assert.equal('log' in remote.parseReply(replyWithPackedLog({ key: setup.runnerKey, record: { v: 1 }, packed: Buffer.from('x') })), false, 'parsing does not unpack');
 });
 
-test('both ssh calls take only a server key already in known_hosts, and an unknown key says what to do', async (t) => {
+test('both ssh calls take only a server key already in known_hosts, and an unknown key says what to do', { skip: process.platform === 'win32' && 'its stand-in for ssh runs by /bin/sh, which Windows has not' }, async (t) => {
   const settings = { identity: '/keys/id', user: 'agentdesk-gate', host: 'gate.example.invalid', timeoutSeconds: 30 };
   const options = remote.sshOptions(settings);
   for (const option of ['BatchMode=yes', 'StrictHostKeyChecking=yes', 'IdentitiesOnly=yes']) assert.ok(options.includes(option), option);
@@ -416,7 +416,7 @@ test('start warns when git does not ignore the state folder, which holds the rem
   const config = loadConfig({ cwd: project.root, env: {} });
   assert.equal(stateNotIgnored(config), '', '.monitor/ is in .gitignore');
   fs.writeFileSync(path.join(project.root, '.gitignore'), 'node_modules/\n');
-  assert.match(stateNotIgnored(config), /^warning: git does not ignore the state folder \.monitor\/state: .*remote gate's key and allowed_signers \(\.monitor\/state\/remote-gate\)\. Add \.monitor\/ to \.gitignore$/);
+  assert.match(stateNotIgnored(config), /^warning: git does not ignore the state folder \.monitor[\\/]state: .*remote gate's key and allowed_signers \(\.monitor[\\/]state[\\/]remote-gate\)\. Add \.monitor\/ to \.gitignore$/);
   assert.equal(stateNotIgnored({ ...config, stateDir: path.join(path.dirname(project.root), 'elsewhere') }), '', 'outside the repository');
   const plain = makeProject();
   assert.equal(stateNotIgnored({ repo: plain.root, stateDir: plain.stateDir }), '', 'no repository: git cannot tell');

@@ -193,7 +193,7 @@ const autoGateFor = (project, tasks, { now = () => Date.now() + 10 * 60000, aliv
   return { auto, feed, spawned };
 };
 
-test('the real `merge` on a fixture repo: one batch, bisected on its fail, a feed line at the start and at the end, and no second try', async () => {
+test('the real `merge` on a fixture repo: one batch, bisected on its fail, a feed line at the start and at the end, and no second try', { skip: process.platform === 'win32' && 'the gate does not start on Windows' }, async () => {
   const project = setUp({ 'TASK-1': 'one.txt', 'TASK-2': 'bad.txt', 'TASK-3': 'three.txt' });
   const { auto, feed, spawned } = autoGateFor(project, ['TASK-1', 'TASK-2', 'TASK-3']);
   assert.equal(await auto.tick(), 'started');
@@ -257,7 +257,7 @@ test('off by default and when switched off; an earlier server\'s batch is waited
   assert.equal(await waiting.auto.tick(), 'a batch of an earlier server runs');
   const busy = autoGateFor(on, ['TASK-1'], { machine: { gateIds: ['TASK-9'], level: 'safe' } });
   assert.equal(await busy.auto.tick(), 'a gate runs (TASK-9)');
-  assert.deepEqual(busy.feed.map(({ kind, text }) => [kind, text]), [['warn', 'autogate.feed.unknown {"tasks":"TASK-7","log":"logs/auto-gate.log"}']]);
+  assert.deepEqual(busy.feed.map(({ kind, text }) => [kind, text]), [['warn', `autogate.feed.unknown ${JSON.stringify({ tasks: 'TASK-7', log: path.join('logs', 'auto-gate.log') })}`]]);
   assert.equal(readJson(path.join(on.stateDir, STATE_FILE)).running, null);
   const high = autoGateFor(on, ['TASK-1'], { machine: { gateIds: [], level: 'high' } });
   assert.equal(await high.auto.tick(), 'the load is high');
