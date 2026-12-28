@@ -74,6 +74,7 @@ All notable changes. Versions follow [semantic versioning](https://semver.org): 
 - The idle-task reminder no longer offers to set a task back to To Do; only the owner does that.
 - **If you installed the git guard, run `agentdesk guard install` again in the project's main folder.** A hook from an earlier version keeps running its old script. The guard now reads its ledger from `.git/agentdesk/gate-ledger.jsonl`, which `agentdesk merge` writes beside the one in the state folder: git replaces an ignored file with the copy a commit holds, so a merged commit could bring a ledger whose pass line let a second merge through. A commit gated before the update has no line there; merge it again with `agentdesk merge`. `agentdesk start` and `agentdesk merge` now warn when the hook is ours but from another version; they never refuse because of it.
 - For people who work on AgentDesk: `npm test` with no file named, and so the gate, now also runs `claude plugin validate plugin` where `claude` is on PATH, without your sign-in.
+- For people who work on AgentDesk: `scripts/compare-page.js` keeps its result when a temp folder cannot be removed and only warns, and its Chrome writes almost no disk cache.
 
 ## 1.8.0 (2026-12-25)
 
