@@ -69,6 +69,9 @@ const resize = async ({ size, eventually }, width) => {
   await size(width, 900);
   await eventually(`innerWidth === ${width}`, `the width of ${width}px`);
 };
+// The strip follows a container query on its own width, and a classic scrollbar (Linux, Windows) takes 15 px of it once the page is taller
+// than the window: hidden, the width a test names is the layout width on every system.
+const NO_SCROLLBAR = "document.head.insertAdjacentHTML('beforeend', '<style>html { scrollbar-width: none; }</style>')";
 // What is wrong with the agents cell as drawn.
 const CHECK = `(() => {
   const cell = ${CELL}, value = cell.querySelector('.v'), box = value.getBoundingClientRect(), outer = cell.getBoundingClientRect(), wrong = [];
@@ -139,6 +142,7 @@ for (const language of ['ar', 'en']) {
   test(`the two halves are whole at every width, with two digits and a wider font (${language})`, { skip: SKIP, timeout: 120000 }, async (t) => {
     const page = await open(t, language);
     const { run } = page;
+    await run(NO_SCROLLBAR);
     const worse = {};
     for (const font of ['system', 'wider']) {
       if (font === 'wider') await run("document.head.insertAdjacentHTML('beforeend', '<style id=wide-numbers>.hc .v .num { font-size: 16px !important; }</style>')");
@@ -176,13 +180,14 @@ test('the strip is one row or the phone layout, and no card is cut in either', {
   for (const language of ['ar', 'en']) {
     const page = await open(t, language);
     const { run } = page;
+    await run(NO_SCROLLBAR);
     for (const width of [360, 559, 560, 570, 643, 768, 1000, 1178, 1280]) {
       await resize(page, width);
       const [rows, cut, layout] = await drawn(run, STATES.two, `(() => {
         const cards = [...document.querySelectorAll('#hcells .hc')];
         const cut = [...document.querySelectorAll('#hcells :is(.kt, .v)')].filter((el) => el.scrollWidth > el.clientWidth).map((el) => el.textContent);
         const strip = document.querySelector('.panel.health').getBoundingClientRect().width; // said when it fails
-        return [cards.map((c) => Math.round(c.getBoundingClientRect().top)).reduce((all, top) => ({ ...all, [top]: (all[top] || 0) + 1 }), {}), cut, \`window \${innerWidth}, strip \${strip}, columns \${getComputedStyle(document.getElementById('hcells')).gridTemplateColumns}\`];
+        return [cards.map((c) => Math.round(c.getBoundingClientRect().top)).reduce((all, top) => ({ ...all, [top]: (all[top] || 0) + 1 }), {}), cut, \`window \${innerWidth}, layout \${document.documentElement.clientWidth}, strip \${strip}, columns \${getComputedStyle(document.getElementById('hcells')).gridTemplateColumns}\`];
       })()`);
       assert.deepEqual(Object.values(rows), width < 560 ? [2, 2, 1] : [5], `${language} ${width}px: ${layout}`);
       if (checksWidths && width >= 560) assert.deepEqual(cut, [], `${language} ${width}px: ${layout}`);
