@@ -84,3 +84,16 @@ test('jobOf: only a real deploy start becomes a deploy job, with its sha', () =>
   assert.equal(job.sha, 'abc1234');
   assert.equal(jobOf('until ! pgrep -f "verify.js MAIN" && ! pgrep -f "npm run deploy"; do sleep 60; done', 'en'), null);
 });
+
+// Backslashes as bash reads them: a Windows path in double quotes stays whole (macOS guards read the same words)
+test('a backslash is read as bash reads it, inside and outside double quotes', () => {
+  const { simpleCommands, wordsOf } = require('../plugin/monitor/lib/gate-command');
+  const words = (command) => simpleCommands(command).map(wordsOf);
+  assert.deepEqual(words('git -C "C:\\Users\\x" merge t'), [['git', '-C', 'C:\\Users\\x', 'merge', 't']]);
+  assert.deepEqual(words('cd "C:\\work\\a b" && git merge x'), [['cd', 'C:\\work\\a', 'b'], ['git', 'merge', 'x']]);
+  assert.deepEqual(words('echo "a\\"b \\$HOME \\\\ c"'), [['echo', 'a"b', '$HOME', '\\', 'c']]);
+  assert.deepEqual(words('cd C:\\work\\x && git merge y'), [['cd', 'C:workx'], ['git', 'merge', 'y']], 'unquoted: the backslash goes, the letter stays');
+  assert.deepEqual(words('echo a\\;b; git push'), [['echo', 'a;b'], ['git', 'push']], 'an escaped ; splits nothing');
+  assert.deepEqual(words('git merge \\\nx'), [['git', 'merge', 'x']], 'a line continuation');
+  assert.deepEqual(words("echo 'C:\\x'"), [['echo', 'C:\\x']], 'single quotes keep everything');
+});

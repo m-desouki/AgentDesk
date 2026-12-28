@@ -32,12 +32,14 @@ const scanQuotes = (command) => {
     const ch = text[i];
     if (quote) {
       if (ch === quote) quote = '';
-      else if (ch === '\\' && quote === '"' && i + 1 < text.length) { i += 1; current += text[i]; }
+      // as bash: inside double quotes a backslash escapes only $ ` " \ and a newline; before anything else it stays (C:\Users stays whole)
+      else if (ch === '\\' && quote === '"' && i + 1 < text.length && '$`"\\\n'.includes(text[i + 1])) { i += 1; if (text[i] !== '\n') current += text[i]; }
       else current += ch;
       continue;
     }
     if (ch === '"' || ch === "'") { quote = ch; continue; }
-    if (ch === '\\') { i += 1; if (text[i] === '\n') current += ' '; continue; }
+    // outside quotes a backslash goes and the character after it stays, as a plain character (\; splits nothing); a line continuation is a space
+    if (ch === '\\') { i += 1; if (text[i] === '\n') current += ' '; else if (i < text.length) current += text[i]; continue; }
     if (ch === '#' && (current === '' || /\s$/.test(current))) { while (i + 1 < text.length && text[i + 1] !== '\n') i += 1; continue; }
     if (ch === '<' && text[i + 1] === '<' && text[i + 2] !== '<') {
       const heredoc = HEREDOC.exec(text.slice(i));

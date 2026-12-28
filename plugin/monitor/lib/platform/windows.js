@@ -135,6 +135,7 @@ const listWithStart = (done) => listLater((running) => textOf(running.values(), 
 // The shell of a background job is not looked for: Git Bash runs a program in a new process, so a shell with the number that was recorded can be
 // gone while its job runs, and the job would be called ended. Not known, so nothing is recorded and no job is closed by it.
 const listWithAge = () => null;
+const listsAges = false; // so a reader of listWithAge tells "never known here" from "did not answer this time"
 const listStates = (done) => { setImmediate(done, new Error('the shells of background jobs are not known on Windows'), ''); };
 
 // [{ pid, ppid, name, command }]: the name without .exe, and in the place of a command line that cannot be read.
@@ -196,6 +197,6 @@ const toolProblem = (tool, { run = spawnSync } = {}) => {
 module.exports = {
   toolProblem, processListRefused, processListRefusedAsync, stopRefusal, startOf, inspectPids, inspectPidsAsync, parentOf, workingDirOf, listenersOn, systemProgram, ageSeconds, LSTART_WIDTH, LOOK_EVERY_MS,
   PS_COLUMNS, allProcesses, oneProcess, oneProcessAsync, allProcessesAsync, listeningPorts, workingDirsOf,
-  listWithAge, listStates, listCommands, listWithStart, namedProcesses,
+  listWithAge, listsAges, listStates, listCommands, listWithStart, namedProcesses,
   parseProcesses, parseListeners, // for the tests
 };

@@ -114,7 +114,7 @@ test('as on Windows: a file that cannot be opened reads as empty, not as the fil
   assert.equal(stdout, '<>\n<# Read>\n');
 });
 
-test('as on Windows: node starts for the main session\'s edit and a background job, on the whole event, and never for a guard', AS_WINDOWS, (t) => {
+test('as on Windows: node starts for the main session\'s edit and a background job, on the whole event, and never for a gate guard', AS_WINDOWS, (t) => {
   const { run } = windowsLike(t);
   const file = `C:\\work\\project\\${'long '.repeat(40000)}é`;
   const [, edit] = run('PostToolUse', 'Edit', { agent: '', input: { file_path: file } });
@@ -122,7 +122,10 @@ test('as on Windows: node starts for the main session\'s edit and a background j
   assert.deepEqual(run('PostToolUse', 'Edit', { input: { file_path: 'x' } }), ['', ''], 'an agent\'s edit');
   assert.deepEqual(run('PostToolUse', 'Edit', { agent: '', dir: 'C:\\Users', input: { file_path: 'x' } }), ['', ''], 'no monitor there');
   assert.match(run('PostToolUse', 'Bash', { agent: '', input: { command: 'x', run_in_background: true } })[1], /^session-guard\.js /);
-  assert.deepEqual(run('PreToolUse', 'Bash', { agent: '', input: { command: 'pkill node; git checkout main' } }), ['', '', '']);
+  // kill and checkout (the gate guards) end without node; the branch guard reads a git command, the others see no word of theirs
+  const pre = run('PreToolUse', 'Bash', { agent: '', input: { command: 'pkill node; git checkout main' } });
+  assert.equal(pre.length, 7);
+  assert.deepEqual(pre.map((line, at) => (at === 3 ? line.startsWith('guard-branch.js |') : line)), ['', '', '', true, '', '', '']);
 });
 
 // Both halves together: the recorder is node with paths and files as on Windows (support/windows-disk.js), the filters are the shell's. They meet in the

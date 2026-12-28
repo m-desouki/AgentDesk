@@ -24,8 +24,8 @@
 # project runs. With no gate there is nothing to guard, and a broken install must not cost the user every kill and git command.
 # read by the shell that Claude Code starts; should that be zsh, a pattern without a file would end the hook without a word
 [ -z "${ZSH_VERSION:-}" ] || emulate sh 2>/dev/null
-# On Windows no gate starts yet (stopRefusal in lib/platform/windows.js), so the guards have nothing to protect: they end here, without
-# node, and the start of a session says so (record-agent.js).
+# On Windows no gate starts yet (stopRefusal in lib/platform/windows.js), so the gate guards (kill, checkout) have nothing to protect:
+# they end here, without node, and the start of a session says so (record-agent.js). The other guards run as elsewhere.
 if [ -d /proc/registry/HKEY_LOCAL_MACHINE ] && [ -r "${CLAUDE_PLUGIN_ROOT}/hooks/windows.sh" ]; then . "${CLAUDE_PLUGIN_ROOT}/hooks/windows.sh"; case "$1" in kill|checkout) exit 0 ;; esac
 else event=$(cat); fi
 newline='
