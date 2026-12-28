@@ -58,7 +58,17 @@ const DRAW = ({ agents, limit, runs, atOnce }, on = true) => `(() => {
   credit = ${on} ? { enabled: true, isReady: true, atOnce: ${atOnce}, key: { saved: true, mode: 'keychain' }, runs: Array.from({ length: ${runs} }, (_, i) => ({ id: 'r' + i, task: 'TASK-' + i, title: 'x', model: 'sonnet', phase: 'working' })), totalUsd: 0 } : { enabled: false, key: { saved: true }, totalUsd: 0, runs: [] }; // a key in both: the usage cell is the same
   renderHealth();
 })()`;
-const drawn = (run, state, then, on) => run(`[${DRAW(state, on)}, ${then}][1]`);
+// Drawn, given two frames to lay out, and drawn again with the measure: a first layout after a new width can still be half the old one.
+const drawn = (run, state, then, on) => run(`(async () => {
+  ${DRAW(state, on)};
+  await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+  return [${DRAW(state, on)}, ${then}][1];
+})()`);
+// The new width reaches the page after the call for it has returned, on a busy machine also after two frames: the page is waited for.
+const resize = async ({ size, eventually }, width) => {
+  await size(width, 900);
+  await eventually(`innerWidth === ${width}`, `the width of ${width}px`);
+};
 // What is wrong with the agents cell as drawn.
 const CHECK = `(() => {
   const cell = ${CELL}, value = cell.querySelector('.v'), box = value.getBoundingClientRect(), outer = cell.getBoundingClientRect(), wrong = [];
@@ -127,14 +137,15 @@ test('the key half: its count while on, the word for off with a saved key, and n
 
 for (const language of ['ar', 'en']) {
   test(`the two halves are whole at every width, with two digits and a wider font (${language})`, { skip: SKIP, timeout: 120000 }, async (t) => {
-    const { run, size } = await open(t, language);
+    const page = await open(t, language);
+    const { run } = page;
     const worse = {};
     for (const font of ['system', 'wider']) {
       if (font === 'wider') await run("document.head.insertAdjacentHTML('beforeend', '<style id=wide-numbers>.hc .v .num { font-size: 16px !important; }</style>')");
       for (const [digits, state] of Object.entries(STATES)) {
         for (const width of WIDTHS) {
           const at = `${font}, ${digits} digits, ${width}px`;
-          await size(width, 900);
+          await resize(page, width);
           const before = await drawn(run, state, OTHERS, false);
           const [found, others] = await drawn(run, state, `[${CHECK}, ${OTHERS}]`);
           assert.equal(found.cells, 5);
@@ -149,7 +160,7 @@ for (const language of ['ar', 'en']) {
     // Where the row is narrowest, a label wider than its column must not widen this cell's column at the cost of the others.
     await run("$('wide-numbers').remove()");
     for (const width of [441, 480]) {
-      await size(width, 900);
+      await resize(page, width);
       const before = await drawn(run, STATES.one, `[${WIDEN}, ${OTHERS}][1]`, false);
       const [others, { wrong }] = await drawn(run, STATES.one, `[${OTHERS}, ${CHECK}]`);
       assert.deepEqual([others.filter((by, i) => by > before[i]), wrong], [[], []], `wide labels, ${width}px`);
@@ -163,17 +174,18 @@ test('the strip is one row or the phone layout, and no card is cut in either', {
   const checksWidths = process.platform === 'darwin'; // the fonts of macOS
   if (!checksWidths) t.diagnostic('text widths depend on macOS fonts');
   for (const language of ['ar', 'en']) {
-    const { run, size } = await open(t, language);
+    const page = await open(t, language);
+    const { run } = page;
     for (const width of [360, 559, 560, 570, 643, 768, 1000, 1178, 1280]) {
-      await size(width, 900);
-      await run('new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))'); // else a busy machine reads the width before (559 px for 560)
-      const [rows, cut] = await drawn(run, STATES.two, `(() => {
+      await resize(page, width);
+      const [rows, cut, layout] = await drawn(run, STATES.two, `(() => {
         const cards = [...document.querySelectorAll('#hcells .hc')];
         const cut = [...document.querySelectorAll('#hcells :is(.kt, .v)')].filter((el) => el.scrollWidth > el.clientWidth).map((el) => el.textContent);
-        return [cards.map((c) => Math.round(c.getBoundingClientRect().top)).reduce((all, top) => ({ ...all, [top]: (all[top] || 0) + 1 }), {}), cut];
+        const strip = document.querySelector('.panel.health').getBoundingClientRect().width; // said when it fails
+        return [cards.map((c) => Math.round(c.getBoundingClientRect().top)).reduce((all, top) => ({ ...all, [top]: (all[top] || 0) + 1 }), {}), cut, \`window \${innerWidth}, strip \${strip}, columns \${getComputedStyle(document.getElementById('hcells')).gridTemplateColumns}\`];
       })()`);
-      assert.deepEqual(Object.values(rows), width < 560 ? [2, 2, 1] : [5], `${language} ${width}px`);
-      if (checksWidths && width >= 560) assert.deepEqual(cut, [], `${language} ${width}px`);
+      assert.deepEqual(Object.values(rows), width < 560 ? [2, 2, 1] : [5], `${language} ${width}px: ${layout}`);
+      if (checksWidths && width >= 560) assert.deepEqual(cut, [], `${language} ${width}px: ${layout}`);
       // the usage card's two figures stay on one line in the one row
       if (checksWidths && width >= 560) assert.equal(await drawn(run, STATES.two, `new Set([...document.querySelectorAll('#hcells .fig')].map((f) => Math.round(f.getBoundingClientRect().top))).size`), 1, `${language} ${width}px`);
     }
