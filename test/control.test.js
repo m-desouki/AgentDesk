@@ -405,6 +405,20 @@ test('restart stops the old server, starts a new one and waits for /api/state 20
   } finally { runScript(project, 'control.js', ['stop']); }
 });
 
+// TASK-599: a test's `control.js stop` ended the owner's monitor and server.log said nothing; now every stop by a signal leaves a dated line.
+test('stop leaves a dated line in server.log that names the signal and the server\'s pid', { skip: (!psWorks && 'ps is blocked here (sandbox)') || (process.platform === 'win32' && 'Windows ends a process without a signal it can catch') }, async () => {
+  const project = makeProject({ withGit: true, config: { port: await freePort() } });
+  try {
+    const start = runScript(project, 'control.js', ['start']);
+    assert.equal(start.status, 0, start.stderr);
+    const { pid } = readJson(path.join(project.stateDir, 'run', 'server.json'));
+    const stop = runScript(project, 'control.js', ['stop']);
+    assert.equal(stop.status, 0, stop.stderr + stop.stdout);
+    const log = fs.readFileSync(path.join(project.stateDir, 'logs', 'server.log'), 'utf8');
+    assert.match(log, new RegExp(`^\\d{4}-\\d\\d-\\d\\dT[\\d:.]+Z monitor server stopped by SIGTERM \\(pid ${pid}, port \\d+, up \\d+s\\)$`, 'm'), log);
+  } finally { runScript(project, 'control.js', ['stop']); }
+});
+
 test('restart refuses while a gate runs, and leaves the server alone', { skip: !psWorks && 'ps is blocked here (sandbox)' }, async () => {
   const project = makeProject({ config: { port: await freePort() } });
   const gate = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });

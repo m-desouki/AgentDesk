@@ -348,7 +348,6 @@
   .ilegend > span.tip-back:focus-visible::after { inset-inline: auto 0; } /* near the row's end the words grow back towards its start */
   .ilegend .ox-st { width: 13px; height: 13px; } .ilegend .ox-st svg { width: 12px; height: 12px; }
   .ilegend .lane.only { height: 18px; padding: 0 3px; } .ilegend .lane.only svg { width: 12px; height: 12px; }
-  .ilegend .ox-dash { display: inline-grid; place-items: center; width: 13px; }
   .ilegend .il-sep { display: inline-block; flex: none; width: 1px; height: 12px; background: var(--line); }
   .lane { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px; border-radius: 6px; font-size: 12px; font-weight: 600; background: var(--sunk); color: var(--muted); white-space: nowrap; flex: none; }
   .lane svg { width: 13px; height: 13px; stroke-width: 2; }
@@ -2115,13 +2114,14 @@ const isBusy = (target) => {
 // waiting list and the hand badge, and is listed under "waiting for the coordinator" while the coordinator has not closed the request.
 //   decide / user_done / delegate_step / skip_step: settled for good (a later done or rejected from the coordinator never brings the card back;
 //   but a delegate_step the coordinator rejected is the owner's step again)
-//   start_task / cancel_task: settled while the request is open (pending or picked) and fresh
+//   start_task / cancel_task / suggestion_to_decision: settled while the request is open (pending or picked) and fresh; an idea sent to
+//   the decisions list stays off its list while the decision card made from it is open (the server's inDecision)
 // A request left open longer than staleAfterMs was probably forgotten: its card comes back (with its "old, check it" tag).
 // to_decision and the like only move a card between lists, so they never settle one.
 // (Kept free of page state so test/page.test.js can run it; lib/owner-wait.js has the same rule for the server.)
 /* waiting-split:begin */
 const OWNER_FINAL_TYPES = ['decide', 'user_done', 'delegate_step', 'skip_step', 'accept_suggestion', 'dismiss_suggestion'];
-const OWNER_OPEN_TYPES = ['start_task', 'cancel_task'];
+const OWNER_OPEN_TYPES = ['start_task', 'cancel_task', 'suggestion_to_decision'];
 const openFreshRequest = (request, now, staleAfterMs) => ['pending', 'picked'].includes(request.status) && !(now - Date.parse(request.updatedAt || request.createdAt || 0) >= staleAfterMs);
 const settledByOwner = (request, { now, staleAfterMs }) => {
   if (!request) return false;
@@ -2569,7 +2569,7 @@ const cardFp = (target) => {
   return '';
 };
 const withFp = (body) => { const fp = cardFp(body.target); return fp ? { ...body, fp } : body; };
-const OPTIMISTIC_TYPES = new Set(['decide', 'user_done', 'delegate_step', 'skip_step', 'start_task', 'cancel_task', 'accept_suggestion', 'dismiss_suggestion', ...Object.keys({ defer_decision: 1, defer_user_action: 1, defer_task: 1, defer_suggestion: 1 })]);
+const OPTIMISTIC_TYPES = new Set(['decide', 'user_done', 'delegate_step', 'skip_step', 'start_task', 'cancel_task', 'accept_suggestion', 'suggestion_to_decision', 'dismiss_suggestion', ...Object.keys({ defer_decision: 1, defer_user_action: 1, defer_task: 1, defer_suggestion: 1 })]);
 const sendAction = async (btn) => {
   const { type, target, choice } = btn.dataset;
   if (isBusy(target)) return;
@@ -2767,7 +2767,8 @@ const priorityTag = (p) => {
 };
 const suggestionButtons = (id) => {
   const deferred = (lastState?.suggestions || []).find((x) => x.id === id)?.deferred;
-  return actButton(tx('btn.doIt'), 'accept_suggestion', id, null, 'ok')
+  // «To decisions»: the coordinator opens a decision card from the idea, and the work starts only when the owner says yes there
+  return actButton(tx('btn.toDecisions'), 'suggestion_to_decision', id, null, 'ok')
     + (deferred ? actButton(tx('btn.backToSuggestions'), 'undefer_suggestion', id) : actButton(tx('btn.later'), 'defer_suggestion', id))
     + actButton(tx('btn.dismiss'), 'dismiss_suggestion', id, null, 'no');
 };
@@ -2871,6 +2872,8 @@ const drawerButtons = (id) => {
     return mergeChip(t);
   }
   const sg = (s.suggestions || []).find((x) => x.id === id);
+  // an idea a decision card holds is answered on that card: its own buttons would only be refused
+  if (sg?.inDecision) return `<span class="sub">${tx('sugg.inDecision', { id: isolated(esc(sg.inDecision)) })}</span>`;
   if (sg) return suggestionButtons(id);
   const d = s.decisions.find((x) => x.id === id);
   if (d) {
@@ -3441,8 +3444,10 @@ const renderState = (s) => {
   const activeWorkers = s.workers.filter((w) => w.active);
 
   const allSuggestions = s.suggestions || [];
-  const suggestions = allSuggestions.filter((x) => !x.deferred && !suggestionSettledNow(x, requestsByTarget.get(x.id), freshness)); // the owner's accept / dismiss click settles it at once
-  const deferredSuggestions = allSuggestions.filter((x) => x.deferred);
+  const suggestions = allSuggestions.filter((x) => !x.deferred && !x.inDecision && !suggestionSettledNow(x, requestsByTarget.get(x.id), freshness)); // the owner's click settles it at once
+  // one parked for later and sent to the decisions list leaves too: its decision card asks the question now
+  const sentToDecision = (x) => x.inDecision || (requestsByTarget.get(x.id)?.type === 'suggestion_to_decision' && suggestionSettledNow(x, requestsByTarget.get(x.id), freshness));
+  const deferredSuggestions = allSuggestions.filter((x) => x.deferred && !sentToDecision(x));
   $('ideas-cnt').textContent = suggestions.length;
 
   const workerTask = (w) => w.task ? ownText(w.task.title)
@@ -3606,7 +3611,7 @@ const renderState = (s) => {
   // (a decision the server already closed is not in the lists), never counted in the hand icon.
   const cardOf = (id) => s.decisions.find((d) => d.id === id) || allUserActions.find((u) => u.id === id) || s.tasks.find((t) => t.id === id) || allSuggestions.find((x) => x.id === id) || null;
   const idea = [tx('chip.suggestion'), ''];
-  const coordKinds = { decide: [tx('chip.decision'), 't-dec'], user_done: [tx('chip.step'), 't-step'], delegate_step: [tx('chip.step'), 't-step'], skip_step: [tx('chip.step'), 't-step'], start_task: [tx('chip.task'), 't-task'], cancel_task: [tx('chip.task'), 't-task'], accept_suggestion: idea, dismiss_suggestion: idea, defer_suggestion: idea, undefer_suggestion: idea };
+  const coordKinds = { decide: [tx('chip.decision'), 't-dec'], user_done: [tx('chip.step'), 't-step'], delegate_step: [tx('chip.step'), 't-step'], skip_step: [tx('chip.step'), 't-step'], start_task: [tx('chip.task'), 't-task'], cancel_task: [tx('chip.task'), 't-task'], accept_suggestion: idea, suggestion_to_decision: idea, dismiss_suggestion: idea, defer_suggestion: idea, undefer_suggestion: idea };
   const coordRow = (r) => {
     const card = cardOf(r.target);
     const [label, cls] = (card || r).isQuestion ? [tx('chip.question'), 't-step'] : coordKinds[r.type];
@@ -3969,6 +3974,8 @@ const stallBadge = (stall) => {
 const stallClass = (agent) => (agent?.stall ? ` stalled-${agent.stall.level}` : '');
 const num = (value, cls = '') => `<span class="num${cls ? ` ${cls}` : ''}">${value}</span>`;
 const DASH = '<span class="ox-dash">—</span>';
+// the dash of the model column says why there is no cloud; other empty cells keep the bare DASH
+const NO_MODEL = `<span class="ox-dash" role="img" title="${esc(tx('model.none'))}" aria-label="${esc(tx('model.none'))}">—</span>`;
 // The "who" place of a running deploy's row.
 const DEPLOY_WHO = () => `<span class="lane">${ico('rocket')}</span>`;
 // The slot of a row with no model (a background job): the icon of where it runs, from the row's host ('local' = this machine, by its platform; 'server' = Linux). A row with no host keeps the dash.
@@ -4044,7 +4051,7 @@ const alsoRow = (r, a) => {
     ${stIcon('run', WORKER_STATUS.working)}${idCell(r.id, '')}
     <span class="ox-t ids">${creditMark(a)}<span class="ox-id"><span class="en">${esc(r.id)}</span></span>${alsoTasksChip(a)}${stallBadge(a.stall)}<bdi${bdiDir(said)}>${esc(said)}</bdi></span>
     <span class="ox-stage">${pctCell(key, p, verb)}<span class="ox-bars">${barCell(p, 'run')}<span class="sl" dir="auto"${stageTip(a, p.step || verb)}>${esc(p.step || verb)}</span></span></span>
-    <span class="ox-who">${modelDot(a.model) || hostDot(a.host) || DASH}</span><span class="ox-end">${elapsedCell(a.startedAt, agentUsual(a, lastState?.timing, gates, a.sideOf ? 'side' : 'task'))}</span>
+    <span class="ox-who">${modelDot(a.model) || hostDot(a.host) || NO_MODEL}</span><span class="ox-end">${elapsedCell(a.startedAt, agentUsual(a, lastState?.timing, gates, a.sideOf ? 'side' : 'task'))}</span>
   </div>`;
 };
 // The other tasks the row's agent works on, beside its main one: they have no row of their own while it runs. In a narrow one-line row it is a count, so the title keeps its place; the tooltip names them.
@@ -4135,8 +4142,8 @@ const opsRow = (r) => {
   const at = Math.min(r.step, labels.length - 1);
   const a = r.agent;
   const usual = rowUsual(r, lastState?.timing, gates?.lanes);
-  const who = r.state === 'run' && a ? (/^deploy-/.test(a.id) ? DEPLOY_WHO() : modelDot(a.model) || DASH)
-    : r.state === 'run' && r.gate ? laneIcon(r.lane === 'full' ? 'full' : 'fast') : DASH;
+  const who = r.state === 'run' && a ? (/^deploy-/.test(a.id) ? DEPLOY_WHO() : modelDot(a.model) || NO_MODEL)
+    : r.state === 'run' && r.gate ? laneIcon(r.lane === 'full' ? 'full' : 'fast') : NO_MODEL;
   const time = r.state === 'run' && r.since ? elapsedCell(r.since, usual) : r.since ? sinceC(r.since) : '';
   const note = (r.state === 'run' && a ? a.note : r.lastNote) || '';
   const st = rowStatusKind(r);
@@ -4197,7 +4204,7 @@ const looseRow = (a) => {
     ${stIcon(icon, phaseText)}<span class="ox-c-id en">${a.ref ? esc(a.ref) : ''}</span>
     <span class="ox-t ids">${NO_ID}${phase === 'run' ? stallBadge(a.stall) : ''}${a.note ? `<bdi${bdiDir(a.note)}>${esc(a.note)}</bdi>` : `<span class="en">${esc(a.id)}</span>`}</span>
     <span class="ox-stage">${pctCell(key, p, phase === 'ended' ? what : `${what} · ${phaseText}`)}<span class="ox-bars">${barCell(p, seg)}<span class="sl ${seg === 'fail' ? 'fail' : ''}" dir="auto"${['run', 'ended'].includes(phase) ? stageTip(a, p.step || what) : ''}>${esc(p.step || what)}</span></span></span>
-    <span class="ox-who">${modelDot(a.model) || hostDot(a.host) || DASH}</span><span class="ox-end">${time}</span>
+    <span class="ox-who">${modelDot(a.model) || hostDot(a.host) || NO_MODEL}</span><span class="ox-end">${time}</span>
   </div>`;
 };
 // A live agent that is neither side work nor the agent of a task row above (for example a second agent on the same task).
@@ -4225,7 +4232,7 @@ const agentRow = (w) => {
     ${taskSign(isHeldRun(w) ? 'wait' : 'run', isHeldRun(w) ? verb : WORKER_STATUS.working, w.taskId || '', asksOwner)}${idCell(w.taskId || '', pre)}
     <span class="ox-t ids">${creditMark(w)}${w.taskId ? `${pre}<span class="ox-id"><span class="en">${esc(w.taskId)}</span></span>` : NO_ID}${alsoTasksChip(w)}${stallBadge(w.stall)}<bdi${bdiDir(w.note || w.task?.title || verb)}>${esc(w.note || w.task?.title || verb)}</bdi></span>
     <span class="ox-stage">${pctCell(key, p, words)}<span class="ox-bars">${barCell(p, 'run')}<span class="sl" dir="auto"${w.credit ? ` title="${esc(words)}"` : stageTip(w, p.step || verb)}>${esc(p.step || verb)}</span></span></span>
-    <span class="ox-who">${modelDot(w.model) || hostDot(w.host) || DASH}</span><span class="ox-end">${elapsedCell(w.startedAt, agentUsual(w, lastState?.timing, gates))}</span>
+    <span class="ox-who">${modelDot(w.model) || hostDot(w.host) || NO_MODEL}</span><span class="ox-end">${elapsedCell(w.startedAt, agentUsual(w, lastState?.timing, gates))}</span>
   </div>`;
 };
 const OPS_HEAD = tx('ops.th');
@@ -4327,7 +4334,7 @@ const renderToday = (s) => {
 const REPORT_NEW_ISSUE = 'https://github.com/m-desouki/AgentDesk/issues/new';
 const REPORT_URL_MAX = 6000; // GitHub refuses a longer address; an Arabic letter takes six characters in it
 const REPORT_TITLE_MAX = 120;
-const REPORT_QUIET_MS = 7 * 24 * 60 * 60 * 1000; // an error the owner ignored or reported stays quiet this long
+const REPORT_QUIET_MS = 7 * 24 * 60 * 60 * 1000; // an error the owner ignored stays quiet this long
 // The parts the hooks are named by in the log, in the words of a report (English: the form is one page for everyone).
 const problemText = (problem) => [`Hook: ${problem.source}${problem.event ? ` (${problem.event})` : ''}`, `Error: ${problem.message}`, `Seen: ${problem.count} time${problem.count === 1 ? '' : 's'} in the last 24 hours`].join('\n');
 const cutText = (text, max) => { const chars = [...text]; return chars.length > max ? `${chars.slice(0, max - 1).join('')}…` : text; };
@@ -4349,8 +4356,16 @@ const buildReport = (values, about, problem = null) => {
   const text = [main, bug ? clean(values.steps) : clean(values.why), `AgentDesk ${about.version || '?'}, ${about.system || '?'}`].filter(Boolean).join('\n\n');
   return { missing, long, text, url: long ? address({ template: base.template, version: base.version, ...(bug ? { system: fields.system } : {}) }) : full };
 };
-// The errors the owner has not ignored or reported lately. quiet: { key: when }.
+// The errors the owner has not ignored lately. quiet: { key: when }.
 const openProblems = (problems, quiet, now) => (problems || []).filter((problem) => !(now - (quiet[problem.key] || 0) < REPORT_QUIET_MS));
+// The alert line names the newest open error, and both of its buttons act on that one: Review report opens it, Ignore quiets it (the line
+// then names the next one, if any). Open in GitHub quiets nothing: the page cannot know whether the owner pressed Submit there.
+//   -> { open: the error to show in the report, or null; quiet: the keys to quiet }
+const problemAct = (act, problems) => {
+  const newest = (problems || [])[0];
+  if (!newest) return { open: null, quiet: [] };
+  return { open: act === 'review' ? newest : null, quiet: act === 'ignore' ? [newest.key] : [] };
+};
 /* report:end */
 /* diagnostics:begin */
 // The diagnostics text comes from the server (/api/diagnostics, lib/diagnostics.js), which cannot know the page: these two lines are put in here.
@@ -4770,7 +4785,7 @@ const renderRecentAgents = (s) => {
   setHtml('recent', all.length ? `<div class="ox-agents" role="table"><div class="ox-th" role="row"><span></span>${AGENTS_HEAD.map((label, i) => `<span${i > 2 ? ' class="ox-end"' : ''}>${label}</span>`).join('')}</div>${all.slice(0, WIDE_WALL() ? RECENT_AGENTS_WALL : RECENT_AGENTS).map((w) => {
     const st = w.active ? 'run' : AGENT_ST[w.status] || 'wait';
     const took = st === 'run' ? `<span class="num tk" data-since="${esc(w.startedAt)}"></span>` : num(fmtClock(Date.parse(w.lastActivity || w.startedAt) - Date.parse(w.startedAt)), 'm');
-    return `<div class="${w.taskId ? 'row ' : ''}ox-tr"${w.taskId ? ` data-item="${esc(w.taskId)}" tabindex="0"` : ''} title="${esc(w.name)}">${agentStIcon(w, st)}<span class="ox-t"${lineDir(w.note || w.task?.title || w.name)}>${esc(w.note || w.task?.title || w.name)}${isResultUnknown(w) ? `<span class="m">${noResultNote(w)}</span>` : ''}</span><span class="en">${esc(w.taskId || '')}</span><span>${modelBadge(w.model) || hostDot(w.host) || DASH}</span><span class="ox-end">${took}</span><span class="ox-end m">${num(clock24(w.startedAt) || '—')}</span></div>`;
+    return `<div class="${w.taskId ? 'row ' : ''}ox-tr"${w.taskId ? ` data-item="${esc(w.taskId)}" tabindex="0"` : ''} title="${esc(w.name)}">${agentStIcon(w, st)}<span class="ox-t"${lineDir(w.note || w.task?.title || w.name)}>${esc(w.note || w.task?.title || w.name)}${isResultUnknown(w) ? `<span class="m">${noResultNote(w)}</span>` : ''}</span><span class="en">${esc(w.taskId || '')}</span><span>${modelBadge(w.model) || hostDot(w.host) || NO_MODEL}</span><span class="ox-end">${took}</span><span class="ox-end m">${num(clock24(w.startedAt) || '—')}</span></div>`;
   }).join('')}</div>` : `<div class="empty">${tx('ops.recentEmpty')}</div>`);
 };
 // The latest changes: the top of the feed, one line each (the clock, the kind, the text); a click opens the whole text. The Feed tab has all of it.
@@ -4807,15 +4822,15 @@ const laneIcon = (lane) => {
 };
 /* icon-legend:begin */
 // The key of the row icons of the operations list, drawn by the same code as the rows, so it follows them: signs of a row's start (ST_ICON),
-// then a gate's lanes (LANE_ICON), the dash of a row with no known model, and the clouds of the model column.
+// then a gate's lanes (LANE_ICON) and the clouds of the model column.
 // The key names only the signs that do not speak for themselves (decision-264): the running dot, the bug, the clock, the pause, the check,
 // the cross, the warning, the deploy and the machine of a background job keep their titles on the rows and have no entry here.
-const ICON_LEGEND_SIGNS = ['review', 'dep', 'closing', 'stop', 'send', 'k-info'];
+// Nor have the unknown result (k-info) and the dash of a row with no known model: taken out so the key holds one line (TASK-592).
+const ICON_LEGEND_SIGNS = ['review', 'dep', 'closing', 'stop', 'send'];
 const iconLegendItems = () => [
   ...ICON_LEGEND_SIGNS.map((kind) => [kind, stIcon(kind, '')]),
   ['|'],
   ...Object.keys(LANE_ICON).sort((a, b) => (a === 'full' ? -1 : b === 'full' ? 1 : 0)).map((lane) => [lane, laneIcon(lane)]),
-  ['none', DASH],
 ];
 // after the icons, the model clouds of the rows' model column, each with its name
 const modelKeyHtml = () => `<span class="il-models" role="listitem" title="${esc(tx('legend.title'))}">${Object.entries(MODEL_NAME).map(([m, n]) => `<span data-model="${m}"><i class="mdot m-${m}" aria-hidden="true"></i><span>${n}</span></span>`).join('')}</span>`;
@@ -5886,8 +5901,10 @@ document.addEventListener('click', (e) => {
   const kind = e.target.closest('[data-report-kind]');
   if (kind) { $('report-drawer').dataset.kind = kind.dataset.reportKind; drawReport(); return; }
   const act = e.target.closest('[data-problem-act]')?.dataset.problemAct;
-  if (act === 'review' && problemsNow().length) openReport(problemsNow()[0]);
-  if (act === 'ignore') quietProblems(problemsNow().map((problem) => problem.key));
+  if (!act) return;
+  const { open, quiet } = problemAct(act, problemsNow());
+  if (open) openReport(open);
+  if (quiet.length) quietProblems(quiet);
 });
 const copyReport = async (text, done) => { try { await navigator.clipboard.writeText(text); showToast(done); } catch { showToast(tx('copy.fail')); } };
 $('report-copy').onclick = () => copyReport(withDiagnostics(currentReport().text, chosenDiagnostics()), tx('copy.done'));
@@ -5905,7 +5922,6 @@ $('report-send').addEventListener('click', (e) => {
   $('report-send').href = report.url;
   const diagnostics = chosenDiagnostics();
   if (report.long) copyReport(withDiagnostics(report.text, diagnostics), diagnostics.trim() ? tx('report.longBoth') : tx('report.long'));
-  if (reportProblem) quietProblems([reportProblem.key]);
 });
 
 // The sound. It plays for two things only:

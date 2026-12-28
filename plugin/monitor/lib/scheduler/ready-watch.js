@@ -3,7 +3,7 @@
 // It also keeps since when a ready task has had a free agent place, for the reminder about ready work beside idle places.
 //
 // <state>/ready-tasks.json: { at, paused, free, places, tasks: { "TASK-9": entry } }, rewritten at each pass. free: an agent could start
-// now (a place, a safe load, no pause, the plan's limit not reached); places: how many could.
+// now (a place, a load not in danger, no pause, the plan's limit not reached); places: how many could.
 //   { on: [ids], waited?, waitOn? }        it waits (on: the awaited tasks, [] for a wait on something else), or it is free of them
 //                                          but held: the line comes when the hold ends
 //   { from, since?, freeSince?, mark?, rank?, line?, due?, clock?, quiet? }
@@ -126,7 +126,7 @@ const recordReady = (stateDir, { isOn, state, list, now, settings, running, isPl
   if (!isOn) { fs.rmSync(file, { force: true }); return []; }
   const paused = Boolean(settings.paused);
   const limit = settings.parallel ? settings.agents : 1;
-  const hasPlace = !paused && !settings.problem && running < limit && !list.room?.load.high && !isPlanReached;
+  const hasPlace = !paused && !settings.problem && running < limit && list.room?.load.level !== 'danger' && !isPlanReached;
   const places = hasPlace ? limit - running : 0;
   let announced = [];
   updateJson(file, (stored) => {

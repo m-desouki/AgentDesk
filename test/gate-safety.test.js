@@ -30,13 +30,13 @@ test('backgroundPriority: off unless VERIFY_BACKGROUND_QOS is 1/true/on/yes; the
 
 test('backgroundPriority: a real child still runs and exits with its own code through the wrapper', () => {
   const { spawnSync } = require('child_process');
-  const launch = safety.backgroundPriority(process.execPath, ['-e', 'process.exit(7)'], { env: { VERIFY_BACKGROUND_QOS: '1' } });
+  const launch = safety.backgroundPriority('/bin/sh', ['-c', 'exit 7'], { env: { VERIFY_BACKGROUND_QOS: '1' } });
   assert.equal(spawnSync(launch.command, launch.args).status, 7);
 });
 
 test('backgroundPriority: SIGTERM reaches the command through the wrapper', async () => {
   const { spawn } = require('child_process');
-  const launch = safety.backgroundPriority(process.execPath, ['-e', 'setTimeout(()=>{},9e4)'], { env: { VERIFY_BACKGROUND_QOS: '1' } });
+  const launch = safety.backgroundPriority('sleep', ['90'], { env: { VERIFY_BACKGROUND_QOS: '1' } });
   const child = spawn(launch.command, launch.args, { stdio: 'ignore' });
   await new Promise((resolve) => setTimeout(resolve, 500));
   child.kill('SIGTERM');

@@ -13,4 +13,12 @@ const envValue = (name, env = process.env) => env[name] || env[OLD_NAMES[name]];
 // The name the value came from, for a message about it.
 const envName = (name, env = process.env) => (!env[name] && env[OLD_NAMES[name]] !== undefined ? OLD_NAMES[name] : name);
 
-module.exports = { OLD_NAMES, envValue, envName };
+// The names that point AgentDesk at a project or at a state folder: the config file (and its old name), the replay instance's state,
+// the old transcripts folder, and Claude Code's project folder (a hook's fallback). A gate's lane and `npm test` drop them all: the code
+// under test must find the project it is run in, never the one whose monitor started the gate. Left in, AGENTDESK_CONFIG of the auto
+// gate reached test/linux.test.js and its `control.js stop` stopped the owner's real monitor without a word (TASK-599).
+// AGENTDESK_HOME stays: it names the account's folder (machine lock, sessions), not a project. scripts/test.js keeps a copy of this list.
+const PROJECT_POINTERS = ['AGENTDESK_CONFIG', 'MONITOR_CONFIG', 'MONITOR_STATE_DIR', 'MONITOR_REPLAY', 'AGENTDESK_TRANSCRIPTS_DIR', 'MONITOR_TRANSCRIPTS_DIR', 'CLAUDE_PROJECT_DIR'];
+const withoutProjectPointers = (env = process.env) => Object.fromEntries(Object.entries(env).filter(([name]) => !PROJECT_POINTERS.includes(name)));
+
+module.exports = { OLD_NAMES, envValue, envName, PROJECT_POINTERS, withoutProjectPointers };

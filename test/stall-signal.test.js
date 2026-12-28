@@ -6,7 +6,7 @@ const path = require('path');
 const vm = require('vm');
 const i18n = require('../plugin/monitor/i18n');
 const { stallOf, stallNoticesDue, announceStalls, isPresumedGone, spellOf, STALL_TIMEOUT_MS } = require('../plugin/monitor/lib/agent-stall');
-const { tmpDir } = require('./helpers');
+const { tmpDir, projectEnv } = require('./helpers');
 
 const MIN = 60 * 1000;
 const NOW = Date.parse('2026-11-29T12:00:00Z');
@@ -93,7 +93,7 @@ test('stall: a replay instance never posts into a feed that is not its own', () 
   assert.match(server, /if \(!process\.env\.MONITOR_STATE_DIR && !process\.env\.MONITOR_REPLAY\) try \{[\s\S]*?announceStalls\(/);
   const replayDir = tmpDir('agentdesk-replay-');
   const script = `require(${JSON.stringify(path.join(__dirname, '..', 'plugin', 'monitor', 'lib', 'archive-feed.js'))}).postFeedEntry({ id: 'x', at: new Date().toISOString(), kind: 'info', ref: '', text: 'replay' })`;
-  const run = require('child_process').spawnSync(process.execPath, ['-e', script], { env: { ...process.env, MONITOR_STATE_DIR: replayDir }, encoding: 'utf8' });
+  const run = require('child_process').spawnSync(process.execPath, ['-e', script], { env: projectEnv(null, { MONITOR_STATE_DIR: replayDir }), encoding: 'utf8' });
   assert.equal(run.status, 0, run.stderr);
   assert.match(fs.readFileSync(path.join(replayDir, 'feed.jsonl'), 'utf8'), /"text":"replay"/, 'the post landed in the replay folder');
 });

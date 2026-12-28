@@ -6,7 +6,7 @@ const fs = require('fs');
 const net = require('net');
 const path = require('path');
 const { execFileSync } = require('child_process');
-const { PLUGIN_DIR, makeProject, runScript, startScript, waitFor, readJson, cpuMs } = require('./helpers');
+const { PLUGIN_DIR, makeProject, runScript, startScript, waitFor, readJson, cpuMs, projectEnv } = require('./helpers');
 const { alsoTasksIn, tasksOf, namesTask, liveView } = require('../plugin/monitor/lib/agent-tasks');
 
 const HOOK = path.join(PLUGIN_DIR, 'hooks', 'record-agent.js');
@@ -123,7 +123,7 @@ test('liveView: a helper leaves the task when its parent ends; an agent whose ma
 });
 
 const callTool = async (project, args) => {
-  const child = require('child_process').spawn(process.execPath, [path.join(PLUGIN_DIR, 'mcp', 'server.js')], { cwd: project.root, env: { ...process.env, MONITOR_CONFIG: project.configFile, CLAUDE_PROJECT_DIR: project.root } });
+  const child = require('child_process').spawn(process.execPath, [path.join(PLUGIN_DIR, 'mcp', 'server.js')], { cwd: project.root, env: projectEnv(project, { MONITOR_CONFIG: project.configFile, CLAUDE_PROJECT_DIR: project.root }) });
   let out = '';
   child.stdout.on('data', (chunk) => { out += chunk; });
   child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'monitor_agent', arguments: args } })}\n`);

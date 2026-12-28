@@ -11,9 +11,10 @@
 //     the session, except a background wait that can never end (deadWaits below) and a job row tied to one;
 //   - a line for the gate goes by the server's own batch-gate rules (lib/auto-gate.js gateHoldOf, reviewedOf, applied in stopFacts): no
 //     hold label, its gate not stopped on purpose nor queued for the machine, and before a gate every review since the build said `pass`;
-//   - and none of the things that make an end right: paused, load high, every agent place taken, the plan's usage limit reached, the
+//   - and none of the things that make an end right: paused, load in danger (no new agent starts), every agent place taken, the plan's usage limit reached, the
 //     message asks the owner something or a card was made in this turn, a wake-up the session set itself (the hook: session_crons),
 //     or a fact that could not be read.
+// A high load (under danger) holds only the gate-ready items; a start-ready one is refused all the same.
 // The list «Ready now» already leaves out what waits on the owner: a card naming the task (a decision, a step, typed words), needs-decision,
 // later or deferred, visual without mockup-ok, hold on a merge, open dependencies (lib/remaining.js startHold).
 // Pure, no I/O.
@@ -126,7 +127,7 @@ const waitCyclesOf = (waits) => {
 const idleStopOf = ({ facts, background, agentIdOf = () => '', jobs = [], planLimited = false, ownerPending = false, autoGate = false, platform = process.platform }) => {
   if (!facts || typeof facts !== 'object' || !Array.isArray(facts.ready) || facts.status === 'off' || !Array.isArray(background)) return null;
   const { agents, load } = facts;
-  if (planLimited || ownerPending || !agents || agents.problem || agents.paused || !load || load.high) return null;
+  if (planLimited || ownerPending || !agents || agents.problem || agents.paused || !load || load.level === 'danger') return null;
   if (!(Number(agents.running) < Number(agents.limit)) || (facts.gatesRunning || []).length || facts.mergeRunning !== false) return null;
   const deadWaits = deadWaitsOf(background, platform);
   const dead = new Set(deadWaits.map((wait) => wait.id));
@@ -140,8 +141,9 @@ const idleStopOf = ({ facts, background, agentIdOf = () => '', jobs = [], planLi
   const credit = new Set((facts.creditStarts || []).map((id) => String(id).toUpperCase()));
   const free = (line) => !waiting.has(String(line.item).toUpperCase());
   // a reviewed branch that waited 6 hours (the list's fold) is still one: that is the stall this is for. A start counts from the list only.
+  // High load holds gates only, never a build, fix or review.
   // With "autoGate" on, the server starts that gate by itself (lib/auto-gate.js): a wait that can still end, not the coordinator's step.
-  const gateReady = autoGate ? [] : [...facts.ready, ...(Array.isArray(facts.idle) ? facts.idle : [])].filter((line) => GATE_ACTIONS.has(line.action) && free(line));
+  const gateReady = autoGate || load.high ? [] : [...facts.ready, ...(Array.isArray(facts.idle) ? facts.idle : [])].filter((line) => GATE_ACTIONS.has(line.action) && free(line));
   const startReady = facts.ready.filter((line) => START_ACTIONS.has(line.action) && free(line) && !credit.has(String(line.item).toUpperCase()));
   if (!gateReady.length && !startReady.length) return null;
   return { gateReady, startReady, places: Number(agents.limit) - Number(agents.running), deadWaits, cycles };

@@ -16,7 +16,7 @@ const NOW = Date.parse('2026-11-20T12:00:00Z');
 const opts = { now: NOW, staleAfterMs: 6 * HOUR };
 const iso = (hoursAgo) => new Date(NOW - hoursAgo * HOUR).toISOString();
 
-const TYPES = ['decide', 'user_done', 'delegate_step', 'skip_step', 'accept_suggestion', 'dismiss_suggestion', 'start_task', 'cancel_task', 'to_decision', 'note'];
+const TYPES = ['decide', 'user_done', 'delegate_step', 'skip_step', 'accept_suggestion', 'suggestion_to_decision', 'dismiss_suggestion', 'start_task', 'cancel_task', 'to_decision', 'note'];
 const STATUSES = ['pending', 'picked', 'done', 'rejected', 'superseded'];
 
 test('server and page agree on every request type and status, fresh and stale', () => {

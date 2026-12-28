@@ -122,7 +122,7 @@ test('a wait on a cancelled task did not end', async () => {
   assert.deepEqual(await w.pass(), []);
 });
 
-test('told only after 3 minutes with a free place, a safe load and the task untouched', async () => {
+test('told only after 3 minutes with a free place and the task untouched, whatever the load', async () => {
   const w = world({ settings: { parallel: true, agents: 1, paused: false } });
   await w.pass();
   w.done(1);
@@ -132,10 +132,6 @@ test('told only after 3 minutes with a free place, a safe load and the task unto
   await w.settle();
   assert.deepEqual(w.take(), [], 'at the agent limit');
   w.state.workers = [];
-  w.state.machine = { one: 100, cores: 10, gateIds: [], level: 'danger' };
-  await w.settle();
-  assert.deepEqual(w.take(), [], 'under high load');
-  w.state.machine = { one: 1, cores: 10, gateIds: [] };
   await w.pass();
   await w.pass(2);
   w.change(2, { updated_date: at(w.clock()) });
@@ -328,10 +324,19 @@ test('a wait on a cancelled task stays unended over later passes', async () => {
   assert.deepEqual(await w.pass(), ['TASK-2'], 'finished after all: it ended');
 });
 
-test('the feed line waits until an agent could start: a place, a safe load, no pause, the plan not at its limit', async () => {
+test('a high load holds no start: the feed line and the reminder come all the same', async () => {
+  const w = world();
+  await w.pass();
+  w.state.machine = { one: 15, cores: 10, gateIds: [], level: 'high' };
+  w.done(1);
+  assert.deepEqual(await w.settle(), ['TASK-2']);
+  assert.deepEqual(ids(w.take()), ['TASK-2']);
+});
+
+test('the feed line waits until an agent could start: a place, a load not in danger, no pause, the plan not at its limit', async () => {
   const blockers = {
     full: [(w) => { w.state.workers = [worker(9), worker(8), worker(7)]; }, (w) => { w.state.workers = []; }],
-    load: [(w) => { w.state.machine = { one: 100, cores: 10, gateIds: [], level: 'danger' }; }, (w) => { w.state.machine = { one: 1, cores: 10, gateIds: [] }; }],
+    danger: [(w) => { w.state.machine = { one: 100, cores: 10, gateIds: [], level: 'danger' }; }, (w) => { w.state.machine = { one: 1, cores: 10, gateIds: [] }; }],
     paused: [(w) => { w.settings.paused = true; }, (w) => { w.settings.paused = false; }],
     plan: [(w) => { w.plan.reached = true; }, (w) => { w.plan.reached = false; }],
   };

@@ -93,7 +93,6 @@ test('never refused when something can still move the work, or a fact is missing
     'paused': { agents: { running: 0, limit: 2, paused: true } },
     'agent limit reached': { agents: { running: 2, limit: 2, paused: false } },
     'settings unreadable': { agents: { running: 0, limit: 2, paused: false, problem: 'x' } },
-    'load high': { load: { level: 'high', high: true } },
     'load unknown': { load: null },
     'a gate runs': { gatesRunning: ['TASK-5'] },
     'an agent runs': { working: [{ name: 'exec-1' }] },
@@ -112,6 +111,15 @@ test('never refused when something can still move the work, or a fact is missing
   assert.equal(check({}, { ownerPending: true }), null);
   assert.equal(idleStopOf({ facts: null, background: [] }), null);
   assert.equal(idleStopOf({ facts: { status: 'ok' }, background: [] }), null, 'an old server: no list');
+});
+
+test('a high load holds the gate only: a build, fix or review still counts', () => {
+  const load = { level: 'high', high: true };
+  const result = check({ load });
+  assert.deepEqual([result.gateReady, result.startReady.map((l) => l.item)], [[], ['TASK-6']]);
+  assert.doesNotMatch(idleStopText(result, (args) => args), /ready for the gate/);
+  assert.equal(check({ load, ready: [{ item: 'TASK-5', action: 'task-gate' }] }), null, 'a gate alone waits');
+  assert.equal(check({ load: { level: 'danger', high: true } }), null, 'in danger no new agent starts');
 });
 
 test('last night: queued gates that wait on each other with pgrep are no live work, and are named with the way out', () => {
@@ -319,7 +327,7 @@ test('the hook stays silent whenever the end is right or a fact cannot be read',
   await withServer((req) => ({ root: '/another/project', ...FACTS() }), async (project) => assert.equal(await stop(project), '', 'another project\'s monitor'));
   await withServer(() => null, async (project) => assert.equal(await stop(project), '', 'an older server without the route'));
   await withServer({ agents: { running: 0, limit: 2, paused: true } }, async (project) => assert.equal(await stop(project), '', 'paused'));
-  await withServer({ load: { level: 'high', high: true } }, async (project) => assert.equal(await stop(project), '', 'load high'));
+  await withServer({ load: { level: 'high', high: true } }, async (project) => assert.match(await stop(project), IDLE, 'load high: a start-ready task still counts'));
   await withServer({ gatesRunning: ['TASK-5'] }, async (project) => assert.equal(await stop(project), '', 'a gate runs'));
   await withServer({}, async (project) => assert.equal(await stop(project), ''), { config: { coordinatorReminders: false } });
   await withServer({ ready: [{ item: 'TASK-5', action: 'task-gate' }] }, async (project) => assert.equal(await stop(project), '', 'the server gates it'), { config: { autoGate: true } });

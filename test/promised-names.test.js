@@ -48,7 +48,7 @@ const TOOLS = {
   monitor_record_deploy: 'release commit backupStamp',
 };
 const ENVIRONMENT = words(`AGENTDESK_HOOKS_USE_MONITOR_CONFIG AGENTDESK_HOME AGENTDESK_SESSION_GUARD`);
-const LINES = { 'lib/watch-verdict.js': words('UNVERIFIED UNCHECKED'), 'watch-buttons.js': words('NEW OPEN DONE'), 'lib/gate-events.js': words('GATE-STEP GATE-FAIL'), 'verify.js': words('GATE-DONE') };
+const LINES = { 'lib/watch-verdict.js': words('UNVERIFIED UNCHECKED'), 'watch-buttons.js': words('NEW OPEN DONE'), 'lib/watch-blocked.js': words('BLOCKED'), 'lib/gate-events.js': words('GATE-STEP GATE-FAIL'), 'verify.js': words('GATE-DONE') };
 
 const sources = () => fs.readdirSync(PLUGIN_DIR, { recursive: true }).filter((file) => /\.(?:js|sh)$/.test(file))
   .map((file) => fs.readFileSync(path.join(PLUGIN_DIR, file), 'utf8')).join('\n');

@@ -2,6 +2,44 @@
 
 All notable changes. Versions follow [semantic versioning](https://semver.org): from 1.0.0 on, the names listed under [Stability](docs/REFERENCE.md#7-stability) change only with a new major version. The 0.2.x releases promised nothing.
 
+## 1.8.1 (2026-12-29)
+
+**Update: an idea goes to a decision card before any work starts, the button watcher says so when a sandbox cuts it off from the monitor, a high load no longer holds new work, and the report button sees and hides more.** A gate's tests can no longer reach your running monitor, and the push guard keeps a release named after a merge. Everyone should update.
+
+To update, run `claude plugin marketplace update agentdesk`, then `claude plugin update agentdesk@agentdesk` (`claude plugin list` shows the name you have). Then restart Claude Code and run `/agentdesk:stop` and `/agentdesk:start` in the project's main folder. If you added the optional permission rule for the wait for your clicks, change the version in it.
+
+### The page
+
+- **An idea goes to the decisions list instead of starting at once.** On an idea card and in its details, **To decisions** replaces **Do it** (Later and Dismiss stay). The coordinator opens a decision card from the idea (Do it / No, and Defer); the idea leaves the suggestions panel while that card is open, and the work starts only when you say yes there. New click type `suggestion_to_decision`; `monitor_decision_create` takes `idea`.
+- **Dismiss on an idea is applied by the server, like Later.** It keeps your reason in the draft's notes and archives the draft, so the idea cannot come back after 14 days; when that write fails, the click waits for the coordinator as before. The help window names all three buttons and says what **Later** does.
+- **An idea parked for later that becomes a task loses the label `later`**, so it can start instead of staying held (`monitor_suggestion_start`).
+- **The icon key above Running operations holds one line again.** «No result» and the dash for «no model» are gone from it. The rows keep their icons, and the dash in the model column now says in its tooltip that nobody works on the task or that the model is not known.
+- **The report button sees every hook's errors and hides more before you send.** Errors of the push, temp-folder and task-creation guards (`guard-push`, `guard-temp`, `guard-task`) now reach the alert line, the report and the diagnostics; a hook not known by name shows as "A part of the plugin failed". The cleaning also hides OpenAI, Slack, Google and npm keys and JSON web tokens (everywhere secrets are masked), and in the report text relative paths, branch names, gate hosts, internal host names, IPv6 addresses and your full name. The window now says it tried to hide these and may miss some. **Ignore** and **Review report** both act on the newest error the line names, and **Open in GitHub** no longer hides the error for 7 days, since the page cannot know whether you pressed Submit.
+
+### The coordinator
+
+- **The button watcher no longer waits for ever where it cannot reach the monitor.** On Linux the command sandbox has its own network, so `watch --once` run inside it printed each click once as UNCHECKED, said wrongly that the server was not running, and never woke the session (issue 19). Now, when the server runs but cannot be reached from there, it prints one `BLOCKED` line and exits with code 3, and the coordinator runs it again outside the sandbox; a click is still never shown as real without the server's check. The diagnostics text has a line with the watcher's heartbeat, the clicks still pending and the sandbox state.
+- **A high machine load holds only gates and full test suites.** New builds, reviews and fixes still start: the coordinator's instructions, its `next` answer, the ready feed line and reminder, and the end-of-turn check no longer stop them on high load. A load in danger still refuses a new agent, as before.
+- **A fault in AgentDesk itself now comes with a suggestion to report it.** The coordinator opens one optional card per kind of fault, pointing to gear → **Report a problem** with a text ready to paste; only you send it. The note about new hooks-log errors names the same button.
+- **The coordinator writes ideas again.** Its instructions say when: as soon as work or a review shows something worth your choice that nobody asked for, and in a short look after each release or finished batch, one idea per draft and never with an agent started only to hunt for them. The rule had been lost in a rewrite of the instructions, and no idea was written since.
+- **The coordinator keeps the backlog through its commands only.** Its instructions now say it never writes, copies or moves files with Bash, `backlog/docs` included: the agent that made a file puts it there.
+
+### Gates and guards
+
+- **A gate's tests can no longer reach your running monitor.** The automatic gate gave its tests the project's own config, and one test stopped the real monitor with no word in its log. A gate's lane, the remote gate's macOS lane and `npm test` now drop `AGENTDESK_CONFIG` and every other variable that names a project or a state folder, and the server writes a dated line to `server.log` when a signal stops it.
+- **A go-ahead that names a merge and then a release keeps both.** The push guard read «ادمج 18 وارفع 1.8.0» as a merge only, so it would have stopped the release.
+- **The credit host starts with no shell command line built from paths.** It is started through a fixed script, `credit-host-start.sh`, that takes the paths only as arguments and still forbids files of its memory; two tests do the same. This answers the four code-scanning alerts on the public repository, which were all false positives.
+
+### Other changes
+
+- **The privacy policy names everything AgentDesk keeps outside the project.** [PRIVACY.md](PRIVACY.md), [plugin/README.md](plugin/README.md) and the guide now name the push guard's record of your messages in `~/.agentdesk/owner-prompts/` (whether you typed a message and which kinds of action it asks for, never its text), and say that the Console key is held by the credit host, a separate small process, not by the monitor's server. The steps to remove everything now include `~/.agentdesk`.
+- **A checklist for an early Windows trial (beta).** [docs/WINDOWS-BETA.md](docs/WINDOWS-BETA.md), also in Arabic, gives a volunteer the steps to try on a real computer and says what does not work. Windows is still not supported, and the list has not been done on a real computer.
+
+### For people who work on AgentDesk
+
+- **A pull request whose macOS tests got no machine is run again by itself.** The retry that covered pushes to `main` now covers pull requests too, only when no job that ran failed, and never when the branch has a newer run.
+- Two browser tests that failed now and then on GitHub's macOS machines (the credit page's limit and the agents tile's width) wait for what they click and for the new width, and a test checks that each Bash guard passes on the status of a node that aborted before it ran (a notice, never a refusal).
+
 ## 1.8.0 (2026-12-28)
 
 **Update: work on your Console credit holds up far better, and new guards keep the coordinator to its role and your main branch to work that passed its gate.** A lost connection, a cut-off answer or a slow check no longer fails a paid run, your yes outlives a planned restart, and money goes out a slice at a time. The coordinator hands work to agents instead of editing files itself, says what it waits for, and its turn cannot end with ready work and nothing running. `agentdesk merge` moves main only to a commit that passed the full gate, an optional git hook holds to that, and a push guard checks the pushes and releases that Claude runs against your own words. Many faults are fixed, so everyone should update.

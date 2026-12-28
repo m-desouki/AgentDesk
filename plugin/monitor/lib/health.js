@@ -11,7 +11,7 @@
 //   undelivered a TASK agent's result has not reached the owner (lib/result-delivery.js) for DELIVERY_GRACE_MS, and nothing was done on
 //               the task since (no newer run, no agent on it, no recorded wait), and it is not a reviewer whose verdict is on record.
 //   ready       a task in «Ready now» that only needs its build started, ready for READY_GRACE_MS, while a coordinator is at work, work is
-//               not paused, the agent limit is not reached and the load is safe; not a task held by a label, a recorded wait, a
+//               not paused, the agent limit is not reached and the load is not in danger; not a task held by a label, a recorded wait, a
 //               deferral, or a visual task without mockup-ok.
 //   sandbox     the server was started where it may not list processes (a command sandbox).
 // No dependencies beyond the monitor's own lib.
@@ -119,7 +119,7 @@ const isHeldTask = (task) => {
 // ready: the lines of «Ready now» (lib/scheduler/ready.js); tasks: state.tasks; waits: state.taskWaits; work: { paused, parallel, agents };
 // running: the agents that count (lib/work-settings.js countAgents); load: machine.level
 const checkReady = ({ ready = [], tasks = [], waits = {}, work = {}, running = 0, load = 'safe', atWork, wokeMs, now }) => {
-  if (!atWork || work.paused || (load && load !== 'safe')) return [];
+  if (!atWork || work.paused || load === 'danger') return [];
   const limit = work.parallel ? Number(work.agents) || 1 : 1;
   if (running >= limit) return [];
   const byKey = new Map(tasks.filter(Boolean).map((task) => [keyOf(task.id), task]));

@@ -344,7 +344,7 @@ test('the compact list: steps, holds and room in short English lines, no titles,
   assert.deepEqual([compact.ready.length, compact.ready.at(-1)], [13, '+4 more']);
   assert.deepEqual(compact.waiting, ['TASK-2: build waits on TASK-1']);
   assert.deepEqual(compact.idleOver6h, ['TASK-3: build']);
-  assert.deepEqual(compact.room, { heavyAgents: '0 of 3', load: '12.4 of 10 (high)', mainGate: 'free' });
+  assert.deepEqual(compact.room, { heavyAgents: '0 of 3', load: '12.4 of 10 (high: gates and full test suites wait, tasks still start)', mainGate: 'free' });
   assert.equal(JSON.stringify(compact).includes('Work '), false, 'no titles');
   assert.deepEqual(Object.keys(compactList({ status: 'off' })), ['off']);
 });

@@ -103,6 +103,23 @@ test('UserPromptSubmit lists pending clicks (not picked or closed ones) and says
   assert.match(context, /button watcher is NOT running/);
 });
 
+test('after a watcher ended BLOCKED, the reminder says to re-arm it outside the sandbox; any other end keeps the plain re-arm', () => {
+  const project = makeProject();
+  serverRecord(project);
+  const file = path.join(project.stateDir, 'run', 'button-watcher.json');
+  const ended = (extra) => fs.writeFileSync(file, JSON.stringify({ pid: 999999, at: new Date(Date.now() - 10 * 60000).toISOString(), exitedAt: new Date(Date.now() - 9 * 60000).toISOString(), ...extra }));
+  ended({ blocked: true });
+  const blocked = contextOf(fire(project, { hook_event_name: 'UserPromptSubmit', prompt: 'hello' }).output);
+  assert.match(blocked, /button watcher is NOT running.*Re-arm it now: run `node "[^"]+" watch --once`.*ended BLOCKED.*run the same command outside the sandbox this time; it only reads the state folder and talks to 127\.0\.0\.1/s);
+  const other = makeProject();
+  serverRecord(other);
+  fs.mkdirSync(path.join(other.stateDir, 'run'), { recursive: true });
+  fs.writeFileSync(path.join(other.stateDir, 'run', 'button-watcher.json'), JSON.stringify({ pid: 999999, at: new Date(Date.now() - 10 * 60000).toISOString(), exitedAt: new Date(Date.now() - 9 * 60000).toISOString() }));
+  const plain = contextOf(fire(other, { hook_event_name: 'UserPromptSubmit', prompt: 'hello' }).output);
+  assert.match(plain, /button watcher is NOT running/);
+  assert.doesNotMatch(plain, /outside the sandbox/);
+});
+
 test('a click the server still writes is not pending yet; a mark dated in the future, or left behind, counts for nothing', () => {
   const project = makeProject();
   const at = (seconds) => new Date(Date.now() + seconds * 1000).toISOString();

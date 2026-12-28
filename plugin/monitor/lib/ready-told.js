@@ -3,7 +3,7 @@
 // No more are named than agents could start, the closest to done first: one told and not yet started keeps its place for IDLE_MS.
 //   told after GRACE_MS  a task that became ready by the end of its last dependency or recorded wait
 //   told after IDLE_MS   any other ready task
-// Both times count only while an agent place is free, the load is safe and nobody touched the task. Before anything is said, the server
+// Both times count only while an agent place is free, the load is not in danger and nobody touched the task. Before anything is said, the server
 // is asked for a pass of its own (askPass), so a pause, a hold or a full house of a moment ago counts. Nothing is told while the owner
 // paused the work, or from a record the server has not written for FRESH_MS.
 const http = require('http');

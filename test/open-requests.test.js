@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
-const { quietPort, tmpDir } = require('./helpers');
+const { quietPort, tmpDir, projectEnv } = require('./helpers');
 const { spawnSync } = require('child_process');
 const { latestRequests, splitOpenRequests, STALE_HINT } = require('../plugin/monitor/lib/open-requests');
 const { loadConfig, MonitorConfigError } = require('../plugin/monitor/lib/config');
@@ -67,7 +67,7 @@ test('monitor_status over MCP separates openRequests from staleRequests', () => 
   ].map((r) => (r.id === 'o' ? { ...r, createdAt: new Date(Date.now() - 40 * 3600e3).toISOString(), at: new Date(Date.now() - 30 * 3600e3).toISOString() } : r)))}\n`);
   const call = { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'monitor_status', arguments: {} } };
   const res = spawnSync(process.execPath, [path.join(__dirname, '..', 'plugin', 'mcp', 'server.js')], {
-    input: `${JSON.stringify(call)}\n`, encoding: 'utf8', cwd: dir, env: { ...process.env, CLAUDE_PROJECT_DIR: dir, MONITOR_CONFIG: '' }, timeout: 15000,
+    input: `${JSON.stringify(call)}\n`, encoding: 'utf8', cwd: dir, env: projectEnv(null, { CLAUDE_PROJECT_DIR: dir }), timeout: 15000,
   });
   const reply = JSON.parse(res.stdout.trim().split('\n').find((l) => l.includes('"id":1')));
   const out = JSON.parse(reply.result.content[0].text);

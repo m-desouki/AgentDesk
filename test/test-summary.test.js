@@ -1,4 +1,5 @@
 // Vitest and pytest summary lines for the live test view (plugin/monitor/lib/test-summary.js) and background gate jobs.
+delete process.env.AGENTDESK_CONFIG; // it beats MONITOR_CONFIG: one from the shell or a gate would replace the fixture (TASK-599)
 process.env.MONITOR_CONFIG = process.env.MONITOR_CONFIG || require('path').join(__dirname, 'fixture-project', '.claude', 'monitor.json'); // hermetic: these files load the project config when required, so they must not depend on npm test's env
 const test = require('node:test');
 const assert = require('node:assert/strict');

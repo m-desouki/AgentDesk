@@ -55,6 +55,13 @@ const choseConcurrency = (options) => options.some((option) => option === '--tes
 const withConcurrency = (options, cores = coreCount(), full = false) => (full || choseConcurrency(options)
   ? options : [`--test-concurrency=${Math.max(1, Math.floor(cores / 2))}`, ...options]);
 
+// The names that point AgentDesk at a project or a state folder: a copy of PROJECT_POINTERS in plugin/monitor/lib/env-names.js (a copy of this
+// script without the plugin folder, in its own tests, needs it here; test/test-script.test.js keeps the two the same). The tests get none
+// of them from the shell or the gate: an AGENTDESK_CONFIG left in beat the fixture's MONITOR_CONFIG, and a test's `control.js stop`
+// stopped the owner's real monitor (TASK-599).
+const PROJECT_POINTERS = ['AGENTDESK_CONFIG', 'MONITOR_CONFIG', 'MONITOR_STATE_DIR', 'MONITOR_REPLAY', 'AGENTDESK_TRANSCRIPTS_DIR', 'MONITOR_TRANSCRIPTS_DIR', 'CLAUDE_PROJECT_DIR'];
+const testsEnv = (env = process.env) => ({ ...Object.fromEntries(Object.entries(env).filter(([name]) => !PROJECT_POINTERS.includes(name))), MONITOR_CONFIG: 'test/fixture-project/.claude/monitor.json' });
+
 // The state folder of the project this checkout belongs to (a worktree finds its main folder), '' when none: found from the folder
 // only, never from the session's binding or CLAUDE_PROJECT_DIR, so a copy of this script never writes into another project.
 const projectStateDir = () => {
@@ -178,7 +185,7 @@ const main = () => {
   const child = spawn(process.execPath, ['--test', ...withConcurrency(options, coreCount(), full), ...run], {
     cwd: ROOT, stdio,
     // a test that runs this script is part of this run: it must not wait for the lock its own run holds
-    env: { ...process.env, MONITOR_CONFIG: 'test/fixture-project/.claude/monitor.json', AGENTDESK_TEST_LOCK: 'off', ...(locks ? locks.machine.laneEnv : {}) },
+    env: { ...testsEnv(), AGENTDESK_TEST_LOCK: 'off', ...(locks ? locks.machine.laneEnv : {}) },
   });
   // the old lock is the tests', not this script's: killed outright, it leaves them running and still holding it
   if (child.pid) locks?.handTo(child.pid);
@@ -230,5 +237,5 @@ const main = () => {
   });
 };
 
-module.exports = { selectTests, timeLimitSeconds, withConcurrency, loadBusy, inGate, projectGates, otherTestWork, testRunnerIn };
+module.exports = { PROJECT_POINTERS, testsEnv, selectTests, timeLimitSeconds, withConcurrency, loadBusy, inGate, projectGates, otherTestWork, testRunnerIn };
 if (require.main === module) main();

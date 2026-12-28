@@ -7,6 +7,7 @@ const { spawn, spawnSync, execFileSync } = require('child_process');
 const MONITOR_DIR = path.join(__dirname, '..', 'plugin', 'monitor');
 const PLUGIN_DIR = path.join(__dirname, '..', 'plugin');
 const CLI_FILE = path.join(PLUGIN_DIR, 'cli', 'agentdesk.js');
+const { PROJECT_POINTERS } = require('../plugin/monitor/lib/env-names');
 
 // The suite may run inside a Claude Code session, which may even be bound to a monitor: no test follows that, or writes to the account's own folder.
 delete process.env.CLAUDE_CODE_SESSION_ID;
@@ -144,10 +145,9 @@ require('node:test').afterEach(() => {
 // Environment for a child script: this project only, nothing inherited that could point at another one.
 const projectEnv = (project, extra = {}) => {
   const env = { ...process.env, ...extra };
-  delete env.MONITOR_CONFIG;
-  delete env.AGENTDESK_CONFIG;
-  delete env.CLAUDE_PROJECT_DIR;
-  delete env.MONITOR_STATE_DIR;
+  // every name that points at a project or a state folder (AGENTDESK_CONFIG, MONITOR_CONFIG, CLAUDE_PROJECT_DIR, MONITOR_STATE_DIR, ...):
+  // the script finds `project` from its folder; `extra` gives one back when the test means it
+  for (const name of PROJECT_POINTERS) delete env[name];
   delete env.AGENTDESK_MACHINE_LOCK; // given back below when the test asks for it
   delete env.AGENTDESK_MACHINE_LOCK_TOKEN;
   // a MAIN gate waits up to 10 minutes on a busy machine (verify.js); the tests run on one, so only a test that asks for it waits
@@ -217,7 +217,7 @@ const cpuMs = (work) => {
 
 // A click on a decision, user-action or suggestion card carries the card's content fingerprint, as the page sends it: taken from
 // /api/state (a card that is not there gets a well-formed one that matches nothing). A body that names `fp` itself is kept as is.
-const CARD_TYPES = /^(decide|note|(un)?defer_decision|user_done|delegate_step|skip_step|(un)?defer_user_action|accept_suggestion|dismiss_suggestion|(un)?defer_suggestion)$/;
+const CARD_TYPES = /^(decide|note|(un)?defer_decision|user_done|delegate_step|skip_step|(un)?defer_user_action|accept_suggestion|suggestion_to_decision|dismiss_suggestion|(un)?defer_suggestion)$/;
 const withCardFp = async (base, body) => {
   if (!body || typeof body !== 'object' || 'fp' in body || !CARD_TYPES.test(body.type)) return body;
   const state = await (await fetch(`${base}/api/state`)).json();

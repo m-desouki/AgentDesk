@@ -93,7 +93,7 @@ const VOIDING = new Set([
 const isWrappedNegation = (word) => /^م.+ش$/.test(word) && word.length > 3;
 
 const ARABIC_QUESTIONS = new Set(['ليه', 'لماذا', 'لمه', 'ليش', 'مين', 'هل', 'ايه', 'ايش', 'امتي', 'متي', 'فين', 'اين', 'ازاي', 'كيف', 'كام', 'انهي']);
-const ENGLISH_QUESTIONS = new Set(['why', 'who', 'whom', 'whose', 'what', 'what\'s', 'whats', 'when', 'where', 'how', 'which', 'did', 'didn\'t', 'does', 'do', 'is', 'are', 'was', 'were', 'has', 'have', 'hasn\'t', 'haven\'t', 'isn\'t']);
+const ENGLISH_QUESTIONS = new Set(['why', 'who', 'whom', 'whose', 'what', 'what\'s', 'whats', 'when', 'where', 'how', 'which', 'did', 'didn\'t', 'does', 'do', 'is', 'are', 'was', 'were', 'has', 'have', 'hasn\'t', 'haven\'t', 'isn\'t', 'should', 'shall', 'may']);
 const POLITE = new Set(['ممكن', 'سمحت', 'فضلك', 'ياريت', 'عايزك', 'عاوزك', 'محتاجك', 'تقدر', 'can', 'could', 'would', 'will', 'please', 'pls']);
 // The objects «انشر» and «ارفع» may have: what git has, all of the work, a version, a place on the remote.
 const OBJECTS = new Set(['لقطه', 'اللقطه', 'snapshot', 'ريبو', 'الريبو', 'repo', 'فرع', 'الفرع', 'الفروع', 'برانش', 'البرانش', 'الكود', 'التغييرات', 'التعديلات', 'المسوده', 'مسوده', 'الريموت', 'جيت', 'جيتهاب',
@@ -138,18 +138,33 @@ const clausesOf = (text) => [...ownLines(text).matchAll(/((?:[^\n!?؟;،,.]|\.(?
 const voidOf = (words, plain, asks) => {
   if (words.some((word, at) => RETRACTING.has(word) || RETRACTING.has(plain[at]) || isWrappedNegation(word))) return 'retract';
   const polite = plain.some((word) => POLITE.has(word));
-  if (plain.some((word) => ARABIC_QUESTIONS.has(word)) || ENGLISH_QUESTIONS.has(plain[0]) || (asks && !polite)) return 'void';
+  // a question is read from the first word that is no filler: "ok should I …". "so" is skipped here only: in FILLER, "so push it" would be an order
+  const lead = plain.findIndex((word) => !FILLER.has(word) && word !== 'so');
+  // "can I …", "could I …" ask for leave; "can you …" is a polite request
+  const asksLeave = (plain[lead] === 'can' || plain[lead] === 'could') && plain[lead + 1] === 'i';
+  if (plain.some((word) => ARABIC_QUESTIONS.has(word)) || ENGLISH_QUESTIONS.has(plain[lead]) || asksLeave || (asks && !polite)) return 'void';
   if (words.some((word, at) => VOIDING.has(word) || VOIDING.has(plain[at]) || REPORTS.has(word) || ENGLISH_PAST.test(word))) return 'void';
   // the past of an Arabic verb: «نشرت», «رفعته», «اتدمجت», «اترفعت», «انشرت», «تم الدمج»
   if (plain.some((word) => (/^ا?ت(?:نشر|رفع|دمج)/.test(word) && !verbOf(word)) || /^ا?(?:نشر|رفع|دمج)ت/.test(word) || word === 'تم')) return 'void';
   return '';
 };
 
+const namesRelease = (raw, plain) => raw.some(isVersion) || plain.some((word) => RELEASE_WORDS.has(word));
+const isMergeWord = (word) => word === 'merge' || verbOf(word)?.stem === 'دمج';
+const isActionWord = (word) => Boolean(word) && (ENGLISH.has(word) || Boolean(verbOf(word)));
+// «ادمج 18 وبعدين ارفع 1.8.0», «ثم ارفع», "merge 18 then release 1.8.0": an order of steps, not a deferral; read as "and". Only between
+// a merge word and an action word, in a clause that names a release: «وبعدين» anywhere else still takes the message back.
+const isThen = (words, plain, at) => (plain[at] === 'then' || plain[at] === 'ثم' || words[at] === 'وبعدين' || (words[at] === 'بعدين' && words[at - 1] === 'و'))
+  && isActionWord(plain[at + 1]) && plain.slice(0, at).some(isMergeWord);
+
 // The kinds one clause asks for (a Set), 'retract', 'void', or null.
 const clauseKinds = (clause) => {
-  const raw = clause.text.split(/\s+/).map((word) => word.replace(PUNCTUATION, '')).filter(Boolean);
-  const words = raw.map(normalized);
-  const plain = words.map((word) => word.replace(CONJUNCTION, ''));
+  const written = clause.text.split(/\s+/).map((word) => word.replace(PUNCTUATION, '')).filter(Boolean);
+  const writtenWords = written.map(normalized);
+  const writtenPlain = writtenWords.map((word) => word.replace(CONJUNCTION, ''));
+  const releasing = namesRelease(written, writtenPlain);
+  const then = writtenPlain.map((word, at) => releasing && isThen(writtenWords, writtenPlain, at));
+  const [raw, words, plain] = [written, writtenWords, writtenPlain].map((list) => list.map((word, at) => (then[at] ? 'and' : word)));
   const why = voidOf(words, plain, clause.asks);
   if (why) return why;
   const polite = plain.some((word) => POLITE.has(word));
@@ -198,7 +213,12 @@ const clauseKinds = (clause) => {
       if (word === 'merge') merges.push([at, 0, false]);
     }
   });
-  const fits = (word, at) => used.has(at) || FILLER.has(word) || POLITE.has(word) || OBJECTS.has(word) || isGitName(raw[at]) || isVersion(word);
+  // the action word a word belongs to: the last one before it
+  const actionBefore = (at) => actions.filter((from) => from < at).pop();
+  const afterMerge = (at) => merges.some(([from]) => from === actionBefore(at));
+  // «ادمج 18 وارفع 1.8.0»: the merge's number is no object of the «ارفع» (only where a release is named)
+  const fits = (word, at) => used.has(at) || FILLER.has(word) || POLITE.has(word) || OBJECTS.has(word) || isGitName(raw[at]) || isVersion(word)
+    || (releasing && /^\d+$/.test(word) && afterMerge(at));
   if (needsObject && plain.every(fits) && !plain.some(isForReview)) needsObject.kinds.forEach((kind) => kinds.add(kind));
   for (const [from, found] of english) {
     // a merge has its own check below; the others: the words after them must be what git has ("push it", "publish to npm", "release 1.9.0")
@@ -206,8 +226,11 @@ const clauseKinds = (clause) => {
   }
   if (kinds.has('merge')) {
     const isName = (at) => isGitName(raw[at]) || /^#?\d+$/.test(raw[at]);
-    const names = plain.filter((word, at) => isName(at)).length;
-    const gitObject = (word, at) => used.has(at) || FILLER.has(word) || POLITE.has(word) || MERGE_OBJECTS.has(word) || isName(at);
+    // a version after another action word is what that one releases or pushes, not a second name to merge
+    const names = plain.filter((word, at) => isName(at) && !(isVersion(word) && actionBefore(at) !== undefined && !afterMerge(at))).length;
+    // «ادمج 18 وارفع النسخة»: the release word is the object of the later action, not of the merge
+    const gitObject = (word, at) => used.has(at) || FILLER.has(word) || POLITE.has(word) || MERGE_OBJECTS.has(word) || isName(at)
+      || (RELEASE_WORDS.has(word) && actionBefore(at) !== undefined && !afterMerge(at));
     // the pronouns after each merge word, up to the next action word: «ادمجه وارفعه», "merge it and push it" have one each
     const manyPronouns = merges.some(([from, pronouns, plural]) => {
       const next = actions.find((at) => at > from) ?? plain.length;
@@ -219,7 +242,7 @@ const clauseKinds = (clause) => {
   if (!kinds.size) return null;
   if (kinds.has('push')) {
     // «ارفع 1.8.0», «انشر النسخة», "push the release": a release too; «انشر على npm»: an npm publish too
-    if (raw.some(isVersion) || plain.some((word) => RELEASE_WORDS.has(word))) kinds.add('release');
+    if (releasing) kinds.add('release');
     if (plain.includes('npm')) kinds.add('publish');
   }
   return kinds;

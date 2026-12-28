@@ -147,11 +147,11 @@ lifecycle('ready tasks not started', readyFacts(), 'ready');
 test('ready tasks not started: amber, one per task', () => {
   assert.deepEqual(kindsOf(readyFacts()), ['warn:ready:TASK-43', 'warn:ready:TASK-48']);
 });
-test('ready tasks not started: silent while paused, at the agent limit, under load, or with nobody at work', () => {
+test('ready tasks not started: silent while paused, at the agent limit, load in danger, or with nobody at work', () => {
   assert.deepEqual(kindsOf(readyFacts({ work: { paused: true, parallel: true, agents: 3 } })), [], 'paused');
   assert.deepEqual(kindsOf(readyFacts({ running: 3 })), [], 'three of three agents');
   assert.deepEqual(kindsOf(readyFacts({ work: { paused: false, parallel: false, agents: 3 }, running: 1 })), [], 'one at a time, and one runs');
-  assert.deepEqual(kindsOf(readyFacts({ load: 'high' })), [], 'load high');
+  assert.deepEqual(kindsOf(readyFacts({ load: 'high' })), ['warn:ready:TASK-43', 'warn:ready:TASK-48'], 'a high load holds no start');
   assert.deepEqual(kindsOf(readyFacts({ load: 'danger' })), [], 'load in danger');
   assert.deepEqual(kindsOf(readyFacts({ ownerSeen: {} })), [], 'no coordinator session at work');
 });

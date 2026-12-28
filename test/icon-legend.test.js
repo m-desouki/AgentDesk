@@ -13,8 +13,8 @@ const literal = (name) => new Function(`return ${page.match(new RegExp(`const ${
 const ST_ICON = literal('ST_ICON');
 const SIGNS = literal('ICON_LEGEND_SIGNS');
 const LANES = [...page.match(/const LANE_ICON = \{([\s\S]*?)\n\};/)[1].matchAll(/^ {2}(\w+): '/gm)].map((m) => m[1]);
-const KEYS = [...SIGNS, ...LANES, 'none'];
-const PLAIN = ['run', 'next', 'wait', 'ok', 'fail', 'k-warn']; // these say themselves and are left out, as are the bug, a deploy and a job's machine
+const KEYS = [...SIGNS, ...LANES];
+const PLAIN = ['run', 'next', 'wait', 'ok', 'fail', 'k-warn', 'k-info']; // these are left out, as are the bug, a deploy and a job's machine
 
 test('every row sign (ST_ICON) and gate lane (LANE_ICON) is in the key or is one that says itself', () => {
   const covered = new Set([...SIGNS, ...PLAIN].map((kind) => ST_ICON[kind]));
@@ -45,8 +45,8 @@ for (const language of ['ar', 'en']) {
     const { run, size } = opened;
     await run('renderNow(lastState)');
     const words = i18n.translate(language, 'ilegend.word');
-    const items = await run("[...document.querySelectorAll('#now-sec > .ph > #icon-legend > [data-legend]')].map((el) => ({ key: el.dataset.legend, word: el.querySelector('.mn').textContent, title: el.title, label: el.getAttribute('aria-label'), wordWidth: el.querySelector('.mn').getBoundingClientRect().width, named: el.querySelectorAll('[title], [aria-label]').length, drawn: !!el.querySelector('svg, .ox-dash') }))");
-    assert.deepEqual(items.map((item) => item.key), [...SIGNS, 'full', 'fast', 'none']);
+    const items = await run("[...document.querySelectorAll('#now-sec > .ph > #icon-legend > [data-legend]')].map((el) => ({ key: el.dataset.legend, word: el.querySelector('.mn').textContent, title: el.title, label: el.getAttribute('aria-label'), wordWidth: el.querySelector('.mn').getBoundingClientRect().width, named: el.querySelectorAll('[title], [aria-label]').length, drawn: !!el.querySelector('svg') }))");
+    assert.deepEqual(items.map((item) => item.key), [...SIGNS, 'full', 'fast']);
     for (const item of items) {
       assert.equal(item.word, words[item.key]);
       assert.equal(item.named, 0, `${item.key}: the icon says nothing of its own`);
@@ -60,6 +60,9 @@ for (const language of ['ar', 'en']) {
     assert.deepEqual(models, ['fable', 'opus', 'sonnet', 'haiku'].map((m) => [m, m[0].toUpperCase() + m.slice(1), `mdot m-${m}`, '14px', true, true]), 'the cloud of the model column, each with its name');
     assert.equal(await run("getComputedStyle(document.querySelector('#icon-legend > .il-models'), '::before').width"), '1px', 'the divider belongs to the clouds, so it never ends a line alone');
     assert.equal(await run("document.querySelectorAll('#now-sec > .ph > :not(#icon-legend) .mdot, #model-legend').length"), 0, 'no model colours in the heading line');
+    // the dash of the model column says for itself what the key once said
+    const none = i18n.translate(language, 'model.none');
+    assert.deepEqual(await run("(() => { const box = document.createElement('div'); box.innerHTML = NO_MODEL; const el = box.firstElementChild; return [el.textContent, el.title, el.getAttribute('aria-label')]; })()"), ['—', none, none]);
     // by the keyboard itself: Tab from the item before
     await run("document.querySelector('#icon-legend [data-legend=\"stop\"]').focus()");
     await opened.key('Tab', 9);
@@ -70,9 +73,12 @@ for (const language of ['ar', 'en']) {
     for (const width of [1280, 1440, 1600, 1920, 1100, 1024]) {
       await size(width, 900);
       const lines = await run("new Set([...document.querySelectorAll('#icon-legend > *')].filter((el) => el.getClientRects().length).map((el) => { const r = el.getBoundingClientRect(); return Math.round((r.top + r.bottom) / 2 / 8); })).size");
-      // the fonts differ between machines: one row is owed from 1440 up, below that the clouds may take a second one
-      if (width >= 1440) assert.equal(lines, 1, `${width}px: one row`);
-      else assert.ok(lines <= 2, `${width}px: two rows at most, got ${lines}`);
+      // the fonts differ between machines: one row is owed from 1280 up, below that the clouds may take a second one
+      if (width >= 1280) {
+        assert.equal(lines, 1, `${width}px: one row`);
+        // the model clouds stand on the icons' own line, not under them
+        assert.ok(await run("(() => { const mid = (el) => { const r = el.getBoundingClientRect(); return (r.top + r.bottom) / 2; }; return Math.abs(mid(document.querySelector('#icon-legend > [data-legend]')) - mid(document.querySelector('#icon-legend > .il-models'))) < 4; })()"), `${width}px: the clouds share the icons' row`);
+      } else assert.ok(lines <= 2, `${width}px: two rows at most, got ${lines}`);
       assert.equal(await run("new Set([...document.querySelectorAll('#icon-legend [data-model]')].map((el) => Math.round(el.getBoundingClientRect().top))).size"), 1, `${width}px: the four clouds stay together`);
       const spill = await run("(() => { const k = document.getElementById('icon-legend'), box = k.getBoundingClientRect(), panel = document.getElementById('now-sec').getBoundingClientRect(); return [k.scrollWidth - k.clientWidth > 0, box.left < panel.left || box.right > panel.right, [...k.querySelectorAll(':scope > *, [data-model]')].filter((el) => el.getClientRects().length).filter((el) => { const r = el.getBoundingClientRect(); return r.left < box.left - 1 || r.right > box.right + 1 || r.bottom > box.bottom + 1; }).length]; })()");
       assert.deepEqual(spill, [false, false, 0], `${width}px: nothing is clipped or runs over`);

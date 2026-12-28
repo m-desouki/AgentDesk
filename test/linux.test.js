@@ -1,5 +1,6 @@
 // What AgentDesk gets wrong when it assumes a Mac: cut user names, subreapers, containers with their own process numbers, tools that are
 // not installed, file watches that follow a file instead of its name. Runs on every platform; the Linux facts are fed in where needed.
+delete process.env.AGENTDESK_CONFIG; // it beats MONITOR_CONFIG: one from the shell or a gate would replace the fixture (TASK-599)
 process.env.MONITOR_CONFIG = process.env.MONITOR_CONFIG || require('path').join(__dirname, 'fixture-project', '.claude', 'monitor.json');
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -8,7 +9,7 @@ const http = require('http');
 const net = require('net');
 const path = require('path');
 const { spawn, execFileSync } = require('child_process');
-const { makeProject, runScript, tmpDir, git, readJson, waitFor, sleep, PLUGIN_DIR, aloneDir } = require('./helpers');
+const { makeProject, runScript, tmpDir, git, readJson, waitFor, sleep, PLUGIN_DIR, aloneDir, projectEnv } = require('./helpers');
 const rules = require('../plugin/monitor/lib/janitor-rules');
 const fileLock = require('../plugin/monitor/lib/file-lock');
 const gateLock = require('../plugin/monitor/lib/gate-lock');
@@ -155,7 +156,7 @@ test('stop never signals by a pid that belongs to another container', needsPs, a
   const server = http.createServer((_req, res) => { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ project: 'temp', root: project.root, pid: process.pid, pidSpace: 'linux-other' })); });
   await new Promise((resolve) => server.listen(port, '127.0.0.1', resolve));
   try {
-    const child = spawn(process.execPath, [path.join(PLUGIN_DIR, 'monitor', 'control.js'), 'stop'], { cwd: project.root, env: { ...process.env, MONITOR_CONFIG: '' }, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(process.execPath, [path.join(PLUGIN_DIR, 'monitor', 'control.js'), 'stop'], { cwd: project.root, env: projectEnv(project), stdio: ['ignore', 'pipe', 'pipe'] });
     let err = ''; child.stderr.on('data', (chunk) => { err += chunk; });
     assert.equal(await new Promise((resolve) => child.on('close', resolve)), 1);
     assert.match(err, /server: NOT stopped, it still answers on port \d+: it runs in another container or sandbox/);

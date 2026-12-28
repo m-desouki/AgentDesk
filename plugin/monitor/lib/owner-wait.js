@@ -4,12 +4,14 @@
 //   FINAL_TYPES  one answer finishes the owner's part for good: a later close (done OR rejected) never brings the card back.
 //                Except a step handed to the coordinator (delegate_step) and rejected: the step is the owner's again.
 //   OPEN_TYPES   settled while the request is open (pending/picked) and not stale; the card then leaves or changes on its own
+//                suggestion_to_decision: the idea goes to the coordinator, who opens a decision card from it; while that card is
+//                open (the server's `inDecision`) the idea stays off the list too
 //   other types (to_decision...) move a card between lists: the owner is still the one to act, so they never settle
 //   a note settles nothing by itself, but a note the coordinator closed leaves its card with the coordinator (isWithCoordinator)
 const { timeOf } = require('./backlog-time');
 const { askedTasksOf } = require('./waiting-on');
 const FINAL_TYPES = new Set(['decide', 'user_done', 'delegate_step', 'skip_step', 'accept_suggestion', 'dismiss_suggestion']);
-const OPEN_TYPES = new Set(['start_task', 'cancel_task']);
+const OPEN_TYPES = new Set(['start_task', 'cancel_task', 'suggestion_to_decision']);
 
 const isOpenFresh = (request, now, staleAfterMs) => ['pending', 'picked'].includes(request.status)
   && !(now - Date.parse(request.updatedAt || request.createdAt || 0) >= staleAfterMs);
@@ -58,7 +60,7 @@ const askedByDecision = ({ decisions = [], requestsByTarget = new Map(), now = D
 
 // The counts the hand icon shows, worked out from the state's lists and the newest request per target.
 //   count = decisions + steps + triage: the hand's number, and nothing else is ever shown in it (0 when nothing waits);
-//   ideas = suggestions (the bulb's number): not deferred and not settled by the owner's accept / dismiss click
+//   ideas = suggestions (the bulb's number): not deferred, not settled by the owner's click and not on a decision card (inDecision)
 //   ids, ideaIds = the cards behind count and ideas
 // A task's `asked` (askedByDecision below) takes its start card away: one question, one card.
 const ownerWaiting = ({ tasks = [], decisions = [], userActions = [], suggestions = [], liveTaskIds = new Set(), requestsByTarget, now = Date.now(), staleAfterMs }) => {
@@ -67,7 +69,7 @@ const ownerWaiting = ({ tasks = [], decisions = [], userActions = [], suggestion
   const waitingDecisions = decisions.filter((d) => d.open !== false && waits(d));
   const waitingSteps = userActions.filter(waits); // taskDone is only a hint for the coordinator: the card still counts
   const waitingTriage = tasks.filter(needsDecision).filter(waits);
-  const waitingIdeas = suggestions.filter((sg) => !sg.deferred && !suggestionSettled(sg, requestsByTarget.get(sg.id), { now, staleAfterMs }));
+  const waitingIdeas = suggestions.filter((sg) => !sg.deferred && !sg.inDecision && !suggestionSettled(sg, requestsByTarget.get(sg.id), { now, staleAfterMs }));
   const result = {
     decisions: waitingDecisions.length,
     steps: waitingSteps.length,

@@ -59,6 +59,7 @@ ${PAGE_LINE}
 Hook errors, 24 h: none
 Server errors, 24 h: no log file
 ${PAGE_ERRORS_LINE}
+Watcher: no heartbeat; clicks pending 0; sandbox here ${process.env.SANDBOX_RUNTIME ? 'set' : 'not set'}
 
 State: built in 62 ms, unreadable files 0
 Load: 5 on 10 cores, gates running 0
@@ -133,6 +134,13 @@ test('at most 15 tasks, the open ones first, and under 60 lines with every error
   assert.deepEqual([lines.includes('Hook errors, 24 h, last 5:'), lines.includes('Server errors, 24 h, last 5:')], [true, true]);
 });
 
+test('the errors of guard-push, guard-temp and guard-task are listed under their own names; an unknown hook prints as other', () => {
+  const hooks = ['guard-push', 'guard-temp', 'guard-task', 'guard-future'].map((name, i) => `${minutesAgo(i + 1)} ${name}: boom ${i}`);
+  const lines = textOf({ logs: { 'hooks.log': hooks } }).split('\n');
+  assert.ok(lines.includes('Hook errors, 24 h, last 4:'), lines.join('\n'));
+  assert.deepEqual(lines.filter((line) => line.startsWith('- ') && line.includes('boom')).map((line) => line.split(' ')[2].replace(/:$/, '')).sort(), ['guard-push', 'guard-task', 'guard-temp', 'other']);
+});
+
 // ---- hostile error messages ----
 const NAMES = ['feature/refund-flow', 'refundflow', 'exec-task-9-c0ffee', 'Refund the invoice twice', 'vault-01'];
 const HOSTILE = [
@@ -145,6 +153,7 @@ const HOSTILE = [
   'Command failed: git commit -m zeta secret words', 'row exec-task-9-c0ffee is gone', 'Refund the invoice twice was not found', 'cannot open /Users/casey/zeta-shop/.monitor/state/gates/zeta-gate.json',
   `long ${'zeta/'.repeat(4000)}`, `"${'zeta '.repeat(400)}`, '\u001b[31mred\u0007 \u0000end',
   'mac 0a:1b:2c:3d:4e:5f', 'gate zeta-full-lane-7 is held', 'commit c0ffee1234567 is gone',
+  `slack xoxb-1234-${'zeta1'.repeat(4)} and npm_${'zeta1'.repeat(8)}`, `jwt eyJ${'zeta1'.repeat(3)}.eyJ${'zeta2'.repeat(3)}.${'zeta3'.repeat(3)}`, 'ref refs/heads/zeta-x gone', 'ssh build.zeta.internal', 'connect [fe80::1ff:fe23]:22 refused',
 ];
 const PRIVATE = [/zeta/i, /casey/i, /refund/i, /c0ffee/i, /a1B2/, /secret/i, /10\.1\.2\.3/, /fe80/, /https?:/, /Users/, /vault-01/, /0a:1b/, /[\p{Cc}\p{Cf}]/u];
 const assertPrivate = (text, from) => { for (const line of text.split('\n')) for (const pattern of PRIVATE) assert.doesNotMatch(line, pattern, from); };

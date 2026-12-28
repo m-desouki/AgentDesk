@@ -61,7 +61,9 @@ const pendingText = (lines, total) => [
 ].join('\n');
 
 // ---- the button watcher --------------------------------------------------------------------------------------------------
-const watcherText = (status) => `The button watcher is NOT running (${status.ageMs === null ? 'no heartbeat from it' : `last heartbeat ${Math.round(status.ageMs / 60000)} min ago`}), so the owner's clicks on the monitor are not reaching you. Re-arm it now: ${WATCH_HOW}.`;
+// After a BLOCKED end (the watcher could not reach the server from the command sandbox) a re-arm inside would only end the same way.
+const WATCH_OUTSIDE = 'the last one ended BLOCKED: it cannot reach the monitor from the command sandbox (sandboxed network), so run the same command outside the sandbox this time; it only reads the state folder and talks to 127.0.0.1';
+const watcherText = (status) => `The button watcher is NOT running (${status.ageMs === null ? 'no heartbeat from it' : `last heartbeat ${Math.round(status.ageMs / 60000)} min ago`}), so the owner's clicks on the monitor are not reaching you. Re-arm it now: ${WATCH_HOW}${status.blocked ? `; ${WATCH_OUTSIDE}` : ''}.`;
 
 // These two commands ask for one answer, not for a watcher; the next turn is checked as always.
 const NO_WATCHER_NEEDED = /^\/agentdesk:(?:status|stop)$/;

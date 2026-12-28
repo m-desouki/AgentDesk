@@ -65,6 +65,7 @@
   "monitor/lib/gate-lock.js",
   "monitor/lib/gate-result.js",
   "monitor/lib/i18n-safe.js",
+  "monitor/lib/idea-decision.js",
   "monitor/lib/issued-ledger.js",
   "monitor/lib/janitor-rules.js",
   "monitor/lib/janitor-runs.js",
