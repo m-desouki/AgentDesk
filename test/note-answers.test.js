@@ -1,5 +1,5 @@
 // The coordinator's answer to a note the owner sent alone: closing the note with it, the server's list of notes, "Read", and the
-// card in a real browser (headless Chrome over the DevTools protocol; skipped where no Chrome is installed, and on Node 20).
+// card in a real browser (headless Chrome over the DevTools protocol; skipped where no Chrome is installed).
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -261,7 +261,7 @@ test('after the update: an old answer is no news, on an open or a closed card, u
   await waitFor(async () => (await noteOf('decision-1')).isNew, { what: 'the corrected answer to be new' });
 });
 
-const SKIP = (!CHROME && 'no Chrome here') || (typeof WebSocket !== 'function' && 'this Node has no WebSocket (22 and later do)');
+const SKIP = !CHROME && 'no Chrome here';
 const openPage = async (t, base) => {
   const dir = tmpDir('agentdesk-answers-'), profile = path.join(dir, 'profile');
   const chrome = startChrome(profile);

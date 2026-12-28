@@ -262,7 +262,7 @@
 
 جانب الخادم في `plugin/monitor/remote-gate/`: يُشغَّل `setup-server.sh` مرة واحدة بصلاحية root، فينشئ مستخدما `agentdesk-gate` له Docker بلا root وبلا أي شبكة، ومفتاح توقيع المشغّل (يُطبع نصفه العام فقط لملف `allowedSigners`)، وسطرا في `authorized_keys` لا يسمح لمفتاح هذا الجهاز إلا بتشغيل أمر الفحص (`restrict,command=`). ويجرّب `agentdesk remote-gate check` ذلك كله دون دمج.
 
-تُبنى الصورة من تنزيلين مثبَّتين في `remote-gate/Dockerfile`: الصورة الأساسية ببصمتها (`FROM node:22-bookworm-slim@sha256:…`)، وملف Chrome for Testing المضغوط بـ `ARG CHROME_SHA256`، فأي ملف تغيّر يوقف البناء. لتحديث الصورة الأساسية: اقرأ البصمة الحالية للوسم بالأمر `docker buildx imagetools inspect node:22-bookworm-slim` (سطر `Digest:` الخاص بالفهرس، لا بمنصة واحدة) وضعها مكان البصمة في `FROM`؛ الوسم بجانبها يبيّن فقط ما ثُبِّت، وDocker يعتمد البصمة. ولتحديث Chrome غيّر `CHROME_VERSION` و`CHROME_SHA256` معا: لا تنشر Google قيمة sha256، فاحسبها بنفسك بالأمر `curl -fsSL https://storage.googleapis.com/chrome-for-testing-public/<version>/linux64/chrome-linux64.zip | shasum -a 256`. ولا يتغير شيء على الخادم حتى تُبنى الصورة هناك من جديد.
+تُبنى الصورة من تنزيلين مثبَّتين في `remote-gate/Dockerfile`: الصورة الأساسية ببصمتها (`FROM node:26-bookworm-slim@sha256:…`)، وملف Chrome for Testing المضغوط بـ `ARG CHROME_SHA256`، فأي ملف تغيّر يوقف البناء. لتحديث الصورة الأساسية: اقرأ البصمة الحالية للوسم بالأمر `docker buildx imagetools inspect node:26-bookworm-slim` (سطر `Digest:` الخاص بالفهرس، لا بمنصة واحدة) وضعها مكان البصمة في `FROM`؛ الوسم بجانبها يبيّن فقط ما ثُبِّت، وDocker يعتمد البصمة. ولتحديث Chrome غيّر `CHROME_VERSION` و`CHROME_SHA256` معا: لا تنشر Google قيمة sha256، فاحسبها بنفسك بالأمر `curl -fsSL https://storage.googleapis.com/chrome-for-testing-public/<version>/linux64/chrome-linux64.zip | shasum -a 256`. ولا يتغير شيء على الخادم حتى تُبنى الصورة هناك من جديد.
 
 ### رموز الخروج
 
@@ -288,7 +288,7 @@
 | `remote-gate` | `info`: أجاب المشغّل؛ `check`: نجاح تم التحقق منه | `check`: فشل، أو لا نتيجة، أو سجل مرفوض | معاملات خاطئة، أو لا إعدادات، أو لا `gate.remote.host` | | | |
 | `watch`، `survey`، `feed`، `card`، `agent`، `wait`، `deploy`، `state-set`، `usage`، `janitor`، `ready-stats` | تم (`watch --once`: طبعت دفعة) | تعذر الإجراء أو رفض | معاملات خاطئة، أو لا إعدادات | | | |
 
-معنى «لا إعدادات» أن المجلد ليس له `.claude/monitor.json`، أو أن الملف لا يصلح للاستعمال، أو أن ربط الجلسة لا يمكن اتباعه. الكلمة التي ليست أمرا تخرج بالرمز 2، وإصدار Node الأقدم من 20 بالرمز 1. ويتجاهل `start` و`stop` و`restart` و`status` و`diagnostics` و`serve` و`watch` و`janitor` الكلمة الزائدة التي لا يقرؤها. والأمر الذي توقفه إشارة (`gate`، و`watch` من دون `--once`، و`janitor --watch`) ينتهي بتلك الإشارة.
+معنى «لا إعدادات» أن المجلد ليس له `.claude/monitor.json`، أو أن الملف لا يصلح للاستعمال، أو أن ربط الجلسة لا يمكن اتباعه. الكلمة التي ليست أمرا تخرج بالرمز 2، وإصدار Node الأقدم من 22 بالرمز 1. ويتجاهل `start` و`stop` و`restart` و`status` و`diagnostics` و`serve` و`watch` و`janitor` الكلمة الزائدة التي لا يقرؤها. والأمر الذي توقفه إشارة (`gate`، و`watch` من دون `--once`، و`janitor --watch`) ينتهي بتلك الإشارة.
 
 خمسة سكربتات مساعدة في المستودع، ليست جزءا من الإضافة:
 

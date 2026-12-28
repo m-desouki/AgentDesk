@@ -58,7 +58,7 @@ const cdp = (url) => new Promise((resolve, reject) => {
   });
 });
 
-test('the page shows the phrase whole with Copy, in the row and in the details, without a reply box or a hand-over', { skip: (!CHROME && 'no Chrome here') || (typeof WebSocket !== 'function' && 'this Node has no WebSocket (22 and later do)'), timeout: 60000 }, async (t) => {
+test('the page shows the phrase whole with Copy, in the row and in the details, without a reply box or a hand-over', { skip: !CHROME && 'no Chrome here', timeout: 60000 }, async (t) => {
   const project = makeProject({ config: { port: await freePort(), language: 'ar' } });
   assert.equal(open(project, { phrase: PHRASE, detail: 'للموافقة اكتب العبارة التالية في المحادثة.' }).status, 0);
   const base = await serve(t, project);

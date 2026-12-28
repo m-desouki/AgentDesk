@@ -78,6 +78,7 @@ To update, run `claude plugin marketplace update agentdesk`, then `claude plugin
 
 ### Other changes
 
+- **Node.js 22 or newer is now required.** Node 20 is past its end of life; the tests run on Node 22 and 26. The remote gate's image is now built on Node 26: a server gets it when you build the image there again and run `setup-server.sh` again.
 - **A `deploy.backupPattern` without `{stamp}` in `monitor.json` is now a config error**: nothing runs until you correct it or remove the key. An empty one still means no backup.
 - A `language` in `monitor.json` that AgentDesk does not have, and a `true` or `false` written in quotes, are now named by `init`, `start` and `status`.
 - Zero-padded task ids work: with Backlog's `zero_padded_ids`, `TASK-3` and `TASK-003` are the same task.
