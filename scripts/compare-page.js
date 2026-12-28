@@ -9,6 +9,7 @@
 // printed, then " | ", where it is accepted ("*", or "en 1400 finished" with * for any field), " | " and the owner's answer.
 // A line that starts with // is a comment. Words that differ are listed as warnings and stop nothing.
 'use strict';
+require('../plugin/monitor/lib/node-version').requireNode();
 
 const fs = require('fs');
 const net = require('net');
