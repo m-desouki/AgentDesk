@@ -97,3 +97,14 @@ test('a backslash is read as bash reads it, inside and outside double quotes', (
   assert.deepEqual(words('git merge \\\nx'), [['git', 'merge', 'x']], 'a line continuation');
   assert.deepEqual(words("echo 'C:\\x'"), [['echo', 'C:\\x']], 'single quotes keep everything');
 });
+
+test('an escaped blank stays in its word, a line continuation joins, and <<< is no heredoc', () => {
+  const { simpleCommands, wordsOf } = require('../plugin/monitor/lib/gate-command');
+  const words = (command) => simpleCommands(command).map(wordsOf);
+  assert.deepEqual(words('X=a\\ b git push origin main'), [['X=a b', 'git', 'push', 'origin', 'main']]);
+  assert.deepEqual(words('echo a\\ #b ; git merge x'), [['echo', 'a #b'], ['git', 'merge', 'x']], 'no comment after an escaped blank');
+  assert.deepEqual(words('git\\ push origin main'), [['git push', 'origin', 'main']], 'one word, as bash runs it');
+  assert.deepEqual(words('git push origin ma\\\nin'), [['git', 'push', 'origin', 'main']]);
+  assert.deepEqual(words('g\\\nit merge x'), [['git', 'merge', 'x']]);
+  assert.deepEqual(words('grep -c x <<<"$y"\ngit push origin main'), [['grep', '-c', 'x', '<<<$y'], ['git', 'push', 'origin', 'main']]);
+});

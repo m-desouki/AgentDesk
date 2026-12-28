@@ -137,7 +137,8 @@ case "$1" in
   temp) case "$event" in *TMPDIR*|*/tmp*|*/var/folders/*) printf '%s' "$event" | node "${CLAUDE_PLUGIN_ROOT}/hooks/guard-temp.js" ;; esac ;;
   # warns by default (TASK-532); when node cannot run, the command goes on: the shell cannot read the page's setting. In block mode the
   # node hook refuses a check that fails (fails closed) as long as node itself starts.
-  push) case "$event" in *push*|*publish*|*'gh '*) printf '%s' "$event" | node "${CLAUDE_PLUGIN_ROOT}/hooks/guard-push.js" ;; esac ;;
+  # also a word that a backslash or a quote splits (pu\sh, pu"s"h: push to the shell); the guard reads them exactly
+  push) case "$event" in *push*|*publish*|*'gh '*|*p[\\\"\']*u*s*h*|*pu[\\\"\']*s*h*|*pus[\\\"\']*h*) printf '%s' "$event" | node "${CLAUDE_PLUGIN_ROOT}/hooks/guard-push.js" ;; esac ;;
   background)
     case "$event" in *run_in_background*|*'"backgroundTaskId":"'*) printf '%s' "$event" | node "${CLAUDE_PLUGIN_ROOT}/hooks/session-guard.js"; exit 0 ;; esac
     # git stash is a reminder, and what the main session writes is counted on the role line (lib/role-line.js): the main session only,

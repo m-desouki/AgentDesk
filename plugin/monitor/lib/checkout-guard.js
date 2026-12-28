@@ -63,7 +63,7 @@ const substitutions = (command, plain = false) => {
     if (!plain && ch === '"') { quoted = !quoted; continue; }
     if (!plain && !quoted && ch === "'") { const end = text.indexOf("'", i + 1); if (end < 0) break; i = end; continue; }
     if (!plain && !quoted && ch === '#' && (i === 0 || /\s/.test(text[i - 1]))) { const end = text.indexOf('\n', i); if (end < 0) break; i = end - 1; continue; }
-    if (!plain && !quoted && ch === '<' && text[i + 1] === '<' && text[i + 2] !== '<') {
+    if (!plain && !quoted && ch === '<' && text[i + 1] === '<' && text[i + 2] !== '<' && text[i - 1] !== '<') { // <<< is a here-string
       const heredoc = HEREDOC_START.exec(text.slice(i));
       if (heredoc) { heredocs.push({ word: heredoc[2] || heredoc[3] || heredoc[4] || heredoc[5], tabs: heredoc[1] === '-', expands: Boolean(heredoc[5]) }); i += heredoc[0].length - 1; continue; }
     }

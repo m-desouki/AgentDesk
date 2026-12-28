@@ -873,3 +873,10 @@ test('the switch is a page setting in the agentdesk home: warn, block or off; an
   fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), pushGuard: 'loud' }), { mode: 0o600 });
   assert.equal(readWorkSettings(project.root).pushGuard, 'warn');
 });
+
+test('a push word that a backslash or quotes split is still a push', () => {
+  const project = project532();
+  for (const command of ['git pu\\sh origin main', 'git pu"s"h origin main', "git pu's'h origin main"]) {
+    assert.deepEqual(actionsIn(command, project.root).map(({ kind }) => kind), ['push'], command);
+  }
+});

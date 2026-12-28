@@ -219,3 +219,9 @@ test('hooks.json starts the branch guard for Bash', () => {
   const ordinary = viaShell('npm test');
   assert.deepEqual([ordinary.status, ordinary.stdout, ordinary.stderr], [0, '', '']);
 });
+
+test('an escaped blank, a joined line and a here-string hide no merge into main', () => {
+  const project = projectOn('main');
+  refused(project, ['git -c user.name=A\\ B merge x', 'X=a\\ b git merge x', 'echo a\\ #b ; git merge x', 'g\\\nit merge x', 'grep -c x <<<"$y"\ngit merge x']);
+  allowed(project, ['git checkout\\ main', 'git commit -m a\\ --no-verify']);
+});

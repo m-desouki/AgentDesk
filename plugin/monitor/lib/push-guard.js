@@ -154,8 +154,10 @@ const otherCalls = (command, depth = 0) => {
 // Every publishing action of a Bash command: [{ kind, text, targets }].
 const actionsIn = (command, cwd) => {
   const text = String(command || '');
-  if (!/push|publish|gh\b/.test(text)) return [];
-  const pushes = /push/.test(text) ? gitCalls(text, cwd).filter((call) => call.subcommand === 'push').flatMap(pushOf) : [];
+  // a quick look first, with backslashes and quotes taken out: the shell runs `pu\sh` and `pu"s"h` as push
+  const loose = text.replace(/[\\'"]/g, '');
+  if (!/push|publish|gh\b/.test(loose)) return [];
+  const pushes = /push/.test(loose) ? gitCalls(text, cwd).filter((call) => call.subcommand === 'push').flatMap(pushOf) : [];
   const all = [...pushes, ...otherCalls(text).flatMap((words) => otherOf(words, cwd))];
   return all.filter((action, at) => all.findIndex((other) => other.kind === action.kind && other.text === action.text) === at); // `sh -c "..."` is read twice
 
