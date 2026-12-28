@@ -166,7 +166,9 @@ test('the strip is one row or the phone layout, and no card is cut in either', {
     const { run, size } = await open(t, language);
     for (const width of [360, 559, 560, 570, 643, 768, 1000, 1178, 1280]) {
       await size(width, 900);
-      await run('new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))'); // else a busy machine reads the width before (559 px for 560)
+      // else a busy machine reads the width before (559 px for 560): wait, at most 5 s, until the page has the new width, then two frames
+      const at = await run(`new Promise((done) => { const until = Date.now() + 5000; const look = () => (innerWidth === ${width} || Date.now() > until ? requestAnimationFrame(() => requestAnimationFrame(() => done(innerWidth))) : setTimeout(look, 20)); look(); })`);
+      assert.equal(at, width, `${language}: the page took ${width}px`);
       const [rows, cut] = await drawn(run, STATES.two, `(() => {
         const cards = [...document.querySelectorAll('#hcells .hc')];
         const cut = [...document.querySelectorAll('#hcells :is(.kt, .v)')].filter((el) => el.scrollWidth > el.clientWidth).map((el) => el.textContent);

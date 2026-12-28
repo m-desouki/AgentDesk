@@ -108,6 +108,7 @@ To update, run `claude plugin marketplace update agentdesk`, then `claude plugin
 - `scripts/compare-page.js` compares the page with the published release before a release, and `scripts/page-truth.js` lists where a running monitor's page contradicts git or the backlog.
 - `npm test` with no file named also runs `claude plugin validate plugin` where `claude` is on PATH; `node scripts/test.js <files>` runs only the named files; `npm run guards` runs the list-keeping tests in seconds; `npm run test:mac` is the macOS lane. Test runs use half the cores unless nothing else tests.
 - `scripts/owner-text-check.js` fails when a note typed on the monitor appears word for word in added lines.
+- `scripts/compare-page.js` keeps its result when a temp folder cannot be removed and only warns, and its Chrome writes almost no disk cache.
 - `CHANGELOG.md` merges with git's union driver, and a test guards against repeated bullets.
 
 ## 1.7.0 (2026-12-24)
