@@ -112,10 +112,10 @@ for (const shell of SHELLS) test(`${shell}: a failed guard finds the gate from a
 });
 
 // node can abort before it runs anything (a library replaced under it: SIGABRT). With no gate, each PreToolUse guard passes that code on:
-// a notice, never a refusal.
-for (const shell of SHELLS) test(`${shell}: a node that aborts (SIGABRT, 134) is passed on by each Bash guard`, (t) => {
+// a notice, never a refusal. The stand-in only exits with that status: a real abort would leave a crash report on macOS.
+for (const shell of SHELLS) test(`${shell}: the status of an aborted node (SIGABRT, 134) is passed on by each Bash guard`, (t) => {
   const project = makeProject({ withGit: true });
-  const PATH = toolsWith(t, 'kill -ABRT $$');
+  const PATH = toolsWith(t, 'exit 134');
   const command = 'ls /tmp/x; pkill z; git checkout main; backlog task create q; gh pr merge 1'; // a word for every guard
   for (const guard of ['kill', 'checkout', 'branch', 'task', 'temp', 'push']) {
     const out = fire(shell, project, guard, command, { PATH });
