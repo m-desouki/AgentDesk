@@ -111,6 +111,19 @@ const announce = async (label, rows) => {
   return lines.filter((line) => !line.startsWith('UNVERIFIED')).length;
 };
 
+// The reason of a dismissed idea the server archived, id -> text, taken from the server's copy only: the file can be written by
+// any local process, so a reason it alone holds is not printed. Server down, id unknown or a copy that differs: no reason.
+const serverReasons = async (rows) => {
+  const asked = rows.filter((row) => row.type === 'dismiss_suggestion' && String(row.note || '').trim() && /^[0-9a-f]{8,32}$/.test(row.id));
+  if (!asked.length) return new Map();
+  let check;
+  try { check = await askServer(asked.map((row) => row.id)); } catch { return new Map(); }
+  if (!check || check.unreachable) return new Map();
+  const copyOf = (row) => (check.known?.has(row.id) ? check.requests?.[row.id] : null);
+  const vouched = asked.filter((row) => { const copy = copyOf(row); return copy && copy.type === row.type && copy.target === row.target && String(copy.note || '').trim(); });
+  return new Map(vouched.map((row) => [row.id, String(copyOf(row).note).trim()]));
+};
+
 // async: an error thrown while reading (the file is unreadable for a moment) is a failed look, not the end of the watcher
 // isLast: this watcher does not look again, so nothing is left for later.
 const look = async (label, { isLast = false } = {}) => {
@@ -120,7 +133,10 @@ const look = async (label, { isLast = false } = {}) => {
   // Defer/undefer clicks are applied by the server and logged as done; they are printed too so the coordinator sees them.
   const applied = rows.filter((row) => SELF_APPLIED.test(row.type || '') && row.status === 'done' && !seen.has(row.id));
   // At the start only those made since the last watcher ended are told; they never end the wait.
-  for (const row of applied) { seen.add(row.id); if (label === 'NEW' || Date.parse(row.createdAt) > lastWatchedAt) console.log(`DONE ${field(row.id)} ${field(row.type)} ${field(row.target)}${row.type === 'dismiss_suggestion' && String(row.note || '').trim() ? ` ${quoted(String(row.note).trim())}` : ''}`); }
+  const told = applied.filter((row) => label === 'NEW' || Date.parse(row.createdAt) > lastWatchedAt);
+  const reasons = await serverReasons(told);
+  for (const row of applied) seen.add(row.id);
+  for (const row of told) console.log(`DONE ${field(row.id)} ${field(row.type)} ${field(row.target)}${reasons.has(row.id) ? ` ${quoted(reasons.get(row.id))}` : ''}`);
   const settings = rows.filter((row) => (isSettingType(row.type) || isCreditChange(row.type)) && row.status === 'done' && !seen.has(row.id));
   if (label === 'OPEN') for (const row of settings) if (!(Date.parse(row.createdAt) > lastWatchedAt)) seen.add(row.id);
   const now = Date.now();
