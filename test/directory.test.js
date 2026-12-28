@@ -63,12 +63,15 @@ test('the listing page is in the plugin folder and links only to full addresses:
   for (const [, target] of readme.matchAll(/\]\(([^)\s]+)\)/g)) assert.match(target, /^(?:https:\/\/|mailto:|#)/, target);
 });
 
-test('the contact address is in the two manifests and on the listing page, and nowhere else', () => {
-  const contact = manifest.author.email;
+test('the contact address is the no-reply one in both manifests, and no tracked file links a mail address', () => {
+  const owner = JSON.parse(fs.readFileSync(path.join(REPO, '.claude-plugin', 'marketplace.json'), 'utf8')).owner;
+  assert.equal(manifest.author.email, 'noreply@agentdesk.invalid');
+  assert.equal(owner.email, 'noreply@agentdesk.invalid');
   const tracked = execFileSync('git', ['ls-files', '-co', '--exclude-standard'], { cwd: REPO, encoding: 'utf8' }).split('\n').filter(Boolean);
   const isRegularFile = (file) => fs.existsSync(path.join(REPO, file)) && fs.statSync(path.join(REPO, file)).isFile();
-  const holders = tracked.filter((file) => isRegularFile(file) && fs.readFileSync(path.join(REPO, file)).includes(contact));
-  assert.deepEqual(holders.sort(), ['.claude-plugin/marketplace.json', 'plugin/.claude-plugin/plugin.json', 'plugin/README.md']);
+  const mailLink = ['mail', 'to:'].join('');
+  const holders = tracked.filter((file) => /\.md$/.test(file) && isRegularFile(file) && fs.readFileSync(path.join(REPO, file), 'utf8').includes(mailLink));
+  assert.deepEqual(holders, []);
 });
 
 // Claude Code 2.1.145 refuses the whole of hooks.json over one event it does not know, and then no hook of the plugin runs. These are the
