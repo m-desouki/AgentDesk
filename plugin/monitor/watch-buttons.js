@@ -134,8 +134,8 @@ const look = async (label, { isLast = false } = {}) => {
   const applied = rows.filter((row) => SELF_APPLIED.test(row.type || '') && row.status === 'done' && !seen.has(row.id));
   // At the start only those made since the last watcher ended are told; they never end the wait.
   const told = applied.filter((row) => label === 'NEW' || Date.parse(row.createdAt) > lastWatchedAt);
-  const reasons = await serverReasons(told);
   for (const row of applied) seen.add(row.id);
+  const reasons = await serverReasons(told);
   for (const row of told) console.log(`DONE ${field(row.id)} ${field(row.type)} ${field(row.target)}${reasons.has(row.id) ? ` ${quoted(reasons.get(row.id))}` : ''}`);
   const settings = rows.filter((row) => (isSettingType(row.type) || isCreditChange(row.type)) && row.status === 'done' && !seen.has(row.id));
   if (label === 'OPEN') for (const row of settings) if (!(Date.parse(row.createdAt) > lastWatchedAt)) seen.add(row.id);
