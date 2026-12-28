@@ -286,7 +286,7 @@ A number means the same in every command.
 | `remote-gate` | `info`: the runner answered; `check`: a verified pass | `check`: a fail, no result, or a record that was refused | wrong arguments, no config, or no `gate.remote.host` | | | |
 | `watch`, `survey`, `feed`, `card`, `agent`, `wait`, `deploy`, `state-set`, `usage`, `janitor`, `ready-stats` | done (`watch --once`: a batch was printed) | the action could not be done or was refused | wrong arguments, or no config | | | |
 
-"No config" means there is no `.claude/monitor.json` for the folder, it cannot be used, or the session's binding cannot be followed. `agent --task` that fits several working rows also exits 2. A word that is not a command exits 2, Node older than 20 exits 1. `start`, `stop`, `restart`, `status`, `diagnostics`, `serve`, `watch` and `janitor` ignore an extra word they do not read. A command stopped by a signal (`gate`, `watch` without `--once`, `janitor --watch`) ends by that signal.
+"No config" means there is no `.claude/monitor.json` for the folder, it cannot be used, or the session's binding cannot be followed. `agent --task` that fits several working rows also exits 2. A word that is not a command exits 2, Node older than 22 exits 1. `start`, `stop`, `restart`, `status`, `diagnostics`, `serve`, `watch` and `janitor` ignore an extra word they do not read. A command stopped by a signal (`gate`, `watch` without `--once`, `janitor --watch`) ends by that signal.
 
 Five helper scripts in the repository, not part of the plugin:
 
