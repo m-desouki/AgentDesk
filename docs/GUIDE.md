@@ -45,12 +45,12 @@ command -v ps lsof
 backlog --version
 ```
 
-Node.js must be v20 or newer, and `command -v ps lsof` prints two paths. Anything missing: [install what is missing](#install-what-is-missing). `backlog --version` is optional: 1.55.3 or newer.
+Node.js must be v22 or newer, and `command -v ps lsof` prints two paths. Anything missing: [install what is missing](#install-what-is-missing). `backlog --version` is optional: 1.55.3 or newer.
 
 | | Needed | Tested with |
 | --- | --- | --- |
 | Claude Code | A recent version with plugin support: plugin hooks, a plugin MCP server, and Bash background commands | 2.1.312 (macOS), 2.1.326 (Linux). The lowest version that works is **not verified**. Older versions tell the hooks less: see [section 9](#9-hooks-what-fires-when) |
-| Node.js | 20 or later | 26; also 20.20.2 (Linux). Not re-tested on 20 at every change |
+| Node.js | 22 or later | 22 and 26 |
 | git | Any recent version | 2.56 |
 | System | macOS or Linux. Windows is not supported | Developed on macOS. On Linux: see [what was tried](#12-limits-and-known-issues) |
 | `ps`, `lsof` | On the PATH. macOS: `/bin/ps` and `/usr/sbin/lsof`, part of the system; if the check fails, see [macOS](#macos) below. Linux: some installs, and most container images, need the packages `procps` (Fedora and RHEL: `procps-ng`) and `lsof`. BusyBox's own `ps` is not enough | procps 4.0 |
@@ -133,7 +133,7 @@ curl -fsSL https://claude.ai/install.sh | bash
 echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc && source ~/.bashrc
 ```
 
-Node.js 24. The `nodejs` package of your distribution can be older than 20, so this takes it from [NodeSource](https://github.com/nodesource/distributions). Then `node --version` must print v24:
+Node.js 24. The `nodejs` package of your distribution can be older than 22, so this takes it from [NodeSource](https://github.com/nodesource/distributions). Then `node --version` must print v24:
 
 ```bash
 setup="$(mktemp)" && curl -fsSL https://deb.nodesource.com/setup_24.x -o "$setup" && sudo bash "$setup" && sudo apt install -y nodejs
@@ -156,7 +156,7 @@ curl -fsSL https://claude.ai/install.sh | bash
 echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc && source ~/.bashrc
 ```
 
-Node.js 24. The `nodejs` package of your distribution can be older than 20, so this takes it from [NodeSource](https://github.com/nodesource/distributions). Then `node --version` must print v24:
+Node.js 24. The `nodejs` package of your distribution can be older than 22, so this takes it from [NodeSource](https://github.com/nodesource/distributions). Then `node --version` must print v24:
 
 ```bash
 setup="$(mktemp)" && curl -fsSL https://rpm.nodesource.com/setup_24.x -o "$setup" && sudo bash "$setup" && sudo dnf install -y nodejs

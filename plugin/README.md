@@ -8,7 +8,7 @@ This page says how to start and exactly what the plugin does on your machine. Pi
 
 ## Requirements
 
-Claude Code (terminal, or the Code tab of the desktop app) on macOS or Linux, Node.js 20 or later, and git. [Backlog.md](https://github.com/MrLesk/Backlog.md) is optional and adds tasks and decision cards. Windows, claude.ai chat and cloud sessions are not supported: the page has to run on the same machine as Claude Code. It also needs `ps` and `lsof`. Commands to check and install everything: the [guide](https://github.com/m-desouki/AgentDesk/blob/main/docs/GUIDE.md#step-1-check-the-requirements).
+Claude Code (terminal, or the Code tab of the desktop app) on macOS or Linux, Node.js 22 or later, and git. [Backlog.md](https://github.com/MrLesk/Backlog.md) is optional and adds tasks and decision cards. Windows, claude.ai chat and cloud sessions are not supported: the page has to run on the same machine as Claude Code. It also needs `ps` and `lsof`. Commands to check and install everything: the [guide](https://github.com/m-desouki/AgentDesk/blob/main/docs/GUIDE.md#step-1-check-the-requirements).
 
 ## Install
 

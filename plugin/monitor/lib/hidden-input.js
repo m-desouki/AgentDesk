@@ -48,7 +48,7 @@ const open = () => {
   const terminals = [0, 1, 2].filter((fd) => tty.isatty(fd));
   process.on('exit', () => {
     try { stdin.setRawMode(false); } catch { /* the terminal is gone */ }
-    // Node 20 aborts (signal 6) when it cannot set back a terminal that is gone; it leaves a closed one alone.
+    // Node may abort (signal 6, seen on Node 20) when it cannot set back a terminal that is gone; it leaves a closed one alone.
     for (const fd of terminals.filter((each) => !tty.isatty(each))) try { fs.closeSync(fd); } catch { /* closed already */ }
   });
   for (const name of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGQUIT']) process.on(name, interrupt);

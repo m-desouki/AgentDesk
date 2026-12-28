@@ -66,7 +66,7 @@ test('the optional Windows job is not looked at: red, it does not stop a rerun; 
     assert.equal(run([passed, windows]).reruns, '');
     assert.equal(run([failed, neverRan, windows]).reruns, '');
   }
-  assert.equal(run([neverRan, { ...failed, name: 'macos-latest, Node lts/*' }]).reruns, '', 'another job that failed still stops it');
+  assert.equal(run([neverRan, { ...failed, name: 'macos-latest, Node 26' }]).reruns, '', 'another job that failed still stops it');
 });
 
 test('the name the retry leaves out is the name of the optional job in the Tests workflow', () => {

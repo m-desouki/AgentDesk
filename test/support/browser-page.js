@@ -1,12 +1,11 @@
-// The page in a real browser: headless Chrome over the DevTools protocol. SKIP says why not: no Chrome here, or Node 20, which has no
-// WebSocket.
+// The page in a real browser: headless Chrome over the DevTools protocol. SKIP says why not: no Chrome here.
 const fs = require('fs');
 const net = require('net');
 const path = require('path');
 const { makeProject, startScript, waitFor, tmpDir } = require('../helpers');
 const { CHROME, startChrome, stopChrome, removeDir } = require('./chrome');
 
-const SKIP = (!CHROME && 'no Chrome here') || (typeof WebSocket !== 'function' && 'this Node has no WebSocket (22 and later do)');
+const SKIP = !CHROME && 'no Chrome here';
 const connect = (url) => new Promise((resolve, reject) => {
   const ws = new WebSocket(url);
   let next = 0; const waiting = new Map();

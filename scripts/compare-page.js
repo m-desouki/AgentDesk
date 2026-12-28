@@ -261,7 +261,6 @@ const main = async (argv) => {
     options[name] = argv[i + 1];
   }
   if (!CHROME) throw new Error('no Chrome here (set CHROME_PATH)');
-  if (typeof WebSocket !== 'function') throw new Error('this Node has no WebSocket (22 and later do)');
   const what = { widths: (options.widths || '360,570,1400').split(',').map(Number), languages: (options.languages || 'ar,en').split(',') };
   const listFile = acceptedFile(options.accept);
   if (options.accept && !fs.existsSync(listFile)) throw new Error(`no such file: ${listFile}`);

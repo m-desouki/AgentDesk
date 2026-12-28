@@ -1,10 +1,10 @@
-# The image of the remote gate (agentdesk-gate:node22): Node 22, Chrome for Testing, fonts, git, jq and the backlog CLI.
-# Built by root with: docker build --network host -t agentdesk-gate:node22 <this folder>; setup-server.sh copies it to the runner's
+# The image of the remote gate (agentdesk-gate:node26): Node 26, Chrome for Testing, fonts, git, jq and the backlog CLI.
+# Built by root with: docker build --network host -t agentdesk-gate:node26 <this folder>; setup-server.sh copies it to the runner's
 # rootless Docker. Every record names the image digest it ran in.
 # (the daemon has no bridge network and touches no firewall rules: --network host is for the build only;
 #  the suite runs with --network none.)
 # The base image by its tag and the digest of the tag's multi-arch index; the digest decides. To update: docs/REFERENCE.md, The remote gate.
-FROM node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e
+FROM node:26-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214
 
 # Chrome for Testing's libraries, fonts (Latin + Arabic + emoji), and the tools the suite calls.
 RUN apt-get update && apt-get install -y --no-install-recommends \
