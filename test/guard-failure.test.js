@@ -110,3 +110,15 @@ for (const shell of SHELLS) test(`${shell}: a failed guard finds the gate from a
   fs.writeFileSync(lock, `${JSON.stringify({ ...JSON.parse(fs.readFileSync(lock, 'utf8')), procStart: 'Wed Nov 18 22:00:00 2026' })}\n`);
   assert.equal(fire(shell, project, 'kill', 'pkill node', incomplete).status, 1);
 });
+
+// node can abort before it runs anything (a library replaced under it: SIGABRT). With no gate, each PreToolUse guard passes that code on:
+// a notice, never a refusal.
+for (const shell of SHELLS) test(`${shell}: a node that aborts (SIGABRT, 134) is passed on by each Bash guard`, (t) => {
+  const project = makeProject({ withGit: true });
+  const PATH = toolsWith(t, 'kill -ABRT $$');
+  const command = 'ls /tmp/x; pkill z; git checkout main; backlog task create q; gh pr merge 1'; // a word for every guard
+  for (const guard of ['kill', 'checkout', 'branch', 'task', 'temp', 'push']) {
+    const out = fire(shell, project, guard, command, { PATH });
+    assert.deepEqual([out.status, out.stdout], [134, ''], `${guard}: ${out.stderr}`);
+  }
+});
