@@ -729,7 +729,18 @@ const applyIdeaLater = async (target, later) => {
   if (ok && !written) console.error(`backlog draft edit ${target} ended without an error, and the draft does not show the change`);
   return written;
 };
-const ideasBeingWritten = new Map(); // id -> Later or back: the state shows it at once, and another click on the idea waits
+// «Dismiss» on an idea: the owner's reason goes into the draft's notes, then the draft is archived. True only when the draft
+// is then gone from the drafts folder; the request stays for the coordinator otherwise.
+const archiveIdea = async (target, reason) => {
+  if (!SETTLE_ENABLED) return false;
+  // one argument with `=`: a reason that starts with a dash is not read as an option
+  if (reason && !(await runBacklog(['draft', 'edit', target, `--append-notes=${reason}`])).ok) return false;
+  const { ok } = await runBacklog(['draft', 'archive', target]);
+  const archived = ok && !readSuggestions().some((idea) => idea.id === target);
+  if (ok && !archived) console.error(`backlog draft archive ${target} ended without an error, and the draft is still there`);
+  return archived;
+};
+const ideasBeingWritten = new Map(); // id -> Later or not while its draft is written: the state shows it at once, and another click on the idea waits
 const settling = new Set();
 const settleTries = new Map(); // target -> { count, nextAt }, only while the backlog write keeps failing
 const canSettle = (target) => {
@@ -2113,6 +2124,8 @@ const USER_ACTION_DEFER_TYPES = new Set(['defer_user_action', 'undefer_user_acti
 const { read: deferredTasks, set: setTaskDeferred } = deferredList('deferred-tasks.json');
 const TASK_DEFER_TYPES = new Set(['defer_task', 'undefer_task']);
 const IDEA_DEFER_TYPES = new Set(['defer_suggestion', 'undefer_suggestion']); // written to the draft, so not always applied
+const IDEA_DISMISS = 'dismiss_suggestion'; // the draft is archived by the server, so not always applied either
+const IDEA_WRITE_TYPES = new Set([...IDEA_DEFER_TYPES, IDEA_DISMISS]);
 const SELF_APPLIED_TYPES = new Set([...DECISION_DEFER_TYPES, ...USER_ACTION_DEFER_TYPES, ...TASK_DEFER_TYPES]);
 
 // "Read" on the coordinator's answer to a note: applied here and not logged as a request, so it neither reaches the session nor waits for it.
@@ -2586,12 +2599,12 @@ const applySetting = (action) => {
 const settingFailure = (e) => (['EPERM', 'EACCES', 'EROFS'].includes(e && e.code)
   ? { code: e.code, hint: 'The monitor server may not read or write ~/.agentdesk. It was probably started inside the command sandbox: stop it, then start it outside the sandbox.' }
   : { hint: 'The file under ~/.agentdesk could not be written. The server log says why.' });
-// «Later» on an idea, after its request is on file (marked `writing`) and the click is answered. A write that fails leaves the request
-// pending: the idea goes back to where its draft says, and the click waits for the coordinator.
+// «Later», «Back to suggestions» or «Dismiss» on an idea, after its request is on file (marked `writing`) and the click is answered.
+// A write that fails leaves the request pending: the idea goes back to where its draft says, and the click waits for the coordinator.
 const writeIdea = async (request) => {
   let written = false;
-  try { written = await applyIdeaLater(request.target, request.type === 'defer_suggestion'); }
-  catch (e) { console.error('could not write Later on the idea', request.target, e && e.message); }
+  try { written = request.type === IDEA_DISMISS ? await archiveIdea(request.target, request.note) : await applyIdeaLater(request.target, request.type === 'defer_suggestion'); }
+  catch (e) { console.error('could not write the click on the idea', request.target, e && e.message); }
   try { endWrite(REQUESTS_FILE, request.id, written); }
   catch (e) { console.error('could not record the end of the write', request.target, e && e.message); }
   ideasBeingWritten.delete(request.target);
@@ -2627,7 +2640,7 @@ const runAction = async (action, clientId) => {
     ...(action.type === NOTE_TYPE ? { cardFp: action.fp } : {}), // what the card said when the note was sent (lib/owner-wait.js)
     createdAt: new Date().toISOString(),
     status: SELF_APPLIED_TYPES.has(action.type) || isSettingType(action.type) ? 'done' : 'pending',
-    ...(IDEA_DEFER_TYPES.has(action.type) ? { writing: true } : {}), // the watcher passes over it until the draft is written
+    ...(IDEA_WRITE_TYPES.has(action.type) ? { writing: true } : {}), // the watcher passes over it until the draft is written
   };
   let setting = null;
   if (isSettingType(action.type)) {
@@ -2651,9 +2664,11 @@ const runAction = async (action, clientId) => {
     if (DECISION_DEFER_TYPES.has(action.type)) setDecisionDeferred(action.target, action.type === 'defer_decision');
     else if (USER_ACTION_DEFER_TYPES.has(action.type)) setUserActionDeferred(action.target, action.type === 'defer_user_action');
     else if (TASK_DEFER_TYPES.has(action.type)) setTaskDeferred(action.target, action.type === 'defer_task');
-    else if (IDEA_DEFER_TYPES.has(action.type)) {
-      ideasBeingWritten.set(action.target, action.type === 'defer_suggestion'); // in the same tick as the check above
-      writeIdea(request).catch((e) => console.error('could not write Later on the idea', action.target, e && e.message));
+    else if (IDEA_WRITE_TYPES.has(action.type)) {
+      // in the same tick as the check above; a dismissed idea keeps its place until its draft is archived
+      const later = action.type === IDEA_DISMISS ? Boolean(readSuggestions().find((idea) => idea.id === action.target)?.deferred) : action.type === 'defer_suggestion';
+      ideasBeingWritten.set(action.target, later);
+      writeIdea(request).catch((e) => console.error('could not write the click on the idea', action.target, e && e.message));
     }
     // started in this same tick (no await since the request was written), so a state build cannot start a second write
     if (settlesCard) settled = settleCard(request);

@@ -85,6 +85,55 @@ test('Later on an idea and back are written to the draft by the server: the othe
   assert.doesNotMatch(watcher.output(), /^(NEW|OPEN) /m, 'nothing for the coordinator to do');
 });
 
+const archivedPath = (n) => `backlog/archive/drafts/draft-${n} - Idea-${n}.md`;
+
+test('Dismiss on an idea: answered at once, then the server keeps the reason in the draft and archives it', async (t) => {
+  const s = await boot(t);
+  const watcher = startScript(s.project, 'watch-buttons.js', [], { env: s.env });
+  t.after(async () => { watcher.child.kill('SIGTERM'); await watcher.exited; });
+  await new Promise((resolve) => setTimeout(resolve, 500)); // a click made after the watcher's first look is a DONE line
+
+  s.tell('hold');
+  assert.deepEqual(await s.click({ type: 'dismiss_suggestion', target: 'DRAFT-1', note: '-not now, maybe never' }), [200, 'pending']);
+  assert.ok(fs.existsSync(path.join(s.project.root, draftPath(1))), 'answered before the draft is archived');
+  const during = await s.state();
+  assert.deepEqual(during.requests.map((r) => [r.target, r.writing]), [['DRAFT-1', true]]);
+  assert.ok(!during.ownerWaiting.ideaIds.includes('DRAFT-1'));
+  assert.deepEqual(await s.click({ type: 'accept_suggestion', target: 'DRAFT-1' }), [400, 'a request for this target is already pending']);
+  s.release();
+  await s.written();
+
+  assert.equal(fs.existsSync(path.join(s.project.root, draftPath(1))), false);
+  const archived = fs.readFileSync(path.join(s.project.root, archivedPath(1)), 'utf8');
+  assert.match(archived, /<!-- SECTION:NOTES:BEGIN -->\n-not now, maybe never\n<!-- SECTION:NOTES:END -->/);
+  assert.ok(archived.includes(BODY.trimEnd()), 'the text stays');
+  assert.ok(!(await s.state()).suggestions.some((idea) => idea.id === 'DRAFT-1'));
+  assert.equal(s.requests().at(-1).status, 'done');
+
+  assert.deepEqual(await s.later({ type: 'dismiss_suggestion', target: 'DRAFT-3', note: '' }), [200, 'pending', 'done']);
+  assert.ok(fs.existsSync(path.join(s.project.root, archivedPath(3))));
+  const calls = fs.readFileSync(path.join(s.stand, 'calls.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+  assert.deepEqual(calls, [['draft', 'edit', 'DRAFT-1', '--append-notes=-not now, maybe never'], ['draft', 'archive', 'DRAFT-1'], ['draft', 'archive', 'DRAFT-3']], 'no reason, no notes');
+
+  await waitFor(() => (watcher.output().match(/^DONE /gm) || []).length === 2, { what: 'the two DONE lines' });
+  assert.match(watcher.output(), /^DONE [0-9a-f]{16} dismiss_suggestion DRAFT-1$/m);
+  assert.doesNotMatch(watcher.output(), /^(NEW|OPEN) /m, 'nothing for the coordinator to do');
+});
+
+for (const [name, how] of [['the archive fails', 'fail'], ['the CLI ends well and archives nothing', 'idle']]) {
+  test(`Dismiss: when ${name}, the draft stays and the click waits for the coordinator`, async (t) => {
+    const s = await boot(t);
+    s.tell(how);
+    const before = s.read(2);
+    assert.deepEqual(await s.later({ type: 'dismiss_suggestion', target: 'DRAFT-2', note: 'no' }), [200, 'pending', 'pending']);
+    assert.equal(s.read(2), before);
+    assert.ok((await s.state()).suggestions.some((idea) => idea.id === 'DRAFT-2'));
+    const watcher = startScript(s.project, 'watch-buttons.js', ['--once'], { env: s.env });
+    const { stdout } = await watcher.exited;
+    assert.match(stdout, /^OPEN [0-9a-f]{16} dismiss_suggestion DRAFT-2 .*"no"$/m);
+  });
+}
+
 test('a click that says what the idea already is, or meets an idea archived meanwhile, is refused and writes nothing', async (t) => {
   const s = await boot(t);
   assert.deepEqual(await s.click({ type: 'undefer_suggestion', target: 'DRAFT-1' }), [400, 'suggestion is not deferred']);
@@ -217,4 +266,11 @@ test('the real backlog CLI adds and removes the label and keeps the draft', need
   assert.deepEqual(await s.later({ type: 'undefer_suggestion', target: 'DRAFT-1' }), [200, 'pending', 'done']);
   assert.doesNotMatch(headOf(s.read(1)), /later/);
   for (const words of ['loose words', 'summary', '## Extra', 'kept as it is']) assert.ok(s.read(1).includes(words), words);
+
+  assert.deepEqual(await s.later({ type: 'dismiss_suggestion', target: 'DRAFT-1', note: 'not for this project' }), [200, 'pending', 'done']);
+  assert.equal(fs.existsSync(path.join(s.project.root, draftPath(1))), false);
+  const archive = path.join(s.project.root, 'backlog/archive/drafts');
+  const archived = fs.readFileSync(path.join(archive, fs.readdirSync(archive).find((name) => /^draft-1\b/i.test(name))), 'utf8');
+  assert.ok(archived.includes('not for this project'), archived);
+  assert.ok(archived.includes('kept as it is'), archived);
 });

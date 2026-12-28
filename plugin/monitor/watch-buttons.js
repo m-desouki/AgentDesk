@@ -22,8 +22,8 @@
 //        … note: "<typed note>"                                    an option picked with the owner's typed note
 //   NEW  <id> note <decision> "<typed note>"                       a note sent alone: the card stays open; close it with the answer as message
 //   OPEN <id> …                                                    the same, for requests already waiting when the watcher started
-//   DONE <id> <type> <target>                                      a defer/undefer the server already applied
-//   (a «Later» on an idea is not printed while the server is writing it on the draft)
+//   DONE <id> <type> <target>                                      a defer/undefer, or a dismissed idea archived, the server already applied
+//   (a «Later» or «Dismiss» on an idea is not printed while the server is writing it on the draft)
 //   DONE <id> set_agents 4 (at most 4 agents at once; …)           a setting of the page the server already applied (lib/work-settings.js)
 //   DONE <id> set_credit_limit 40 20 "31.5" (…; …)                 the same for the settings of Console credit (lib/credit-changes.js). They are said
 //        once no other change of the same setting came for 3 seconds: several quick ones are one line
@@ -51,7 +51,7 @@ const { isRefused, maxBytesOf, openStateFile, sayRefused } = require('./lib/stat
 const file = path.join(config.stateDir, 'requests.jsonl');
 const POLL_MS = Number(process.env.MONITOR_WATCH_POLL_MS) || 2000; // the variable: tests
 const CHECK_TIMEOUT_MS = 1500;
-const SELF_APPLIED = /^(un)?defer_(decision|user_action|task|suggestion)$/;
+const SELF_APPLIED = /^((un)?defer_(decision|user_action|task|suggestion)|dismiss_suggestion)$/;
 const ONCE = process.argv.slice(2).includes('--once');
 const BATCH_SETTLE_MS = Number(process.env.MONITOR_WATCH_SETTLE_MS) || 3000; // the variable: tests
 

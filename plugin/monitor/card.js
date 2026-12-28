@@ -17,7 +17,7 @@
 //        Another "task" or other options on an open decision are refused as a new card would be, unless it or this call says "startsNothing": true
 //   card.js suggestion-start '{"id":"DRAFT-3","title":"…"}'
 //        work starts on a suggestion: the draft becomes a task (backlog draft promote), so it leaves the suggestions list;
-//        prints the new task id. "title" is optional: when given it must be the draft's title (draft ids are reused)
+//        prints the new task id. The label `later` of an idea put off is taken off the task, so it can start. "title" is optional: when given it must be the draft's title (draft ids are reused)
 //   card.js action-open  '{"id":"renew-cert","title":"…","detail":"…","command":"…","risk":"…","question":false,"delegatable":true,"task":"TASK-12"}'
 //        a step the owner must do by hand (or a question that needs a typed answer). A card the owner already answered is opened
 //        again: it shows as new, and the old click no longer settles it
@@ -38,6 +38,7 @@ const { latestRequests } = require('./lib/open-requests');
 const { isClosedStatus, decisionFacts, decisionTitle, isOfEarlierDecision, isApplied, rememberApplied, answeredStatus, answerArgs, isRefusedStatus, plainAnswerArgs, isChoiceStatus, appliedClicks } = require('./lib/decisions');
 const { clickThatClosed } = require('./lib/note-answers');
 const { cliCommand } = require('./lib/cli-command');
+const { parseFrontmatter } = require('./lib/frontmatter');
 const { inQuotes, named } = require('./lib/plain-name');
 const { isSystemError, systemErrorText } = require('./lib/file-error');
 const { sessionIdIn } = require('./lib/session-binding');
@@ -235,6 +236,16 @@ const taskFileIds = () => {
   try { return fs.readdirSync(path.join(config.backlogDir, 'tasks')).map((name) => (/^task-(\d+(?:\.\d+)*)\b/i.exec(name) || [])[1]).filter(Boolean); }
   catch { return []; }
 };
+const LATER = 'later';
+// The labels of the task file whose number is given; none when it cannot be read.
+const taskLabels = (number) => {
+  const dir = path.join(config.backlogDir, 'tasks');
+  try {
+    const name = fs.readdirSync(dir).find((n) => (/^task-(\d+(?:\.\d+)*)\b/i.exec(n) || [])[1] === number);
+    const labels = name ? parseFrontmatter(fs.readFileSync(path.join(dir, name), 'utf8').replace(/\r\n/g, '\n')).labels : [];
+    return Array.isArray(labels) ? labels.map(String) : [];
+  } catch { return []; }
+};
 // Backlog.md 1 prints "Task DRAFT-3 - Title" and says nothing about a missing draft; version 2 prints "# DRAFT-3 - Title" and fails.
 const draftTitle = (id) => {
   let shown = '';
@@ -252,8 +263,15 @@ const startSuggestion = (input) => {
   const before = new Set(taskFileIds());
   backlog(['draft', 'promote', id]);
   const created = taskFileIds().filter((number) => !before.has(number));
-  if (created.length !== 1) return `suggestion ${id} ${inQuotes(title)} was promoted to a task and left the suggestions list (new task id not found: see \`backlog task list\`)`;
-  return `suggestion ${id} ${inQuotes(title)} is now TASK-${created[0]} and left the suggestions list`;
+  if (created.length !== 1) return `suggestion ${id} ${inQuotes(title)} was promoted to a task and left the suggestions list (new task id not found: see \`backlog task list\`; take the label \`${LATER}\` off it if it has one)`;
+  const taskId = `TASK-${created[0]}`;
+  // «Do it» on an idea put off for later: the task keeps the draft's labels, and `later` would hold it (lib/health.js HOLD_LABELS)
+  try { if (taskLabels(created[0]).includes(LATER)) backlog(['task', 'edit', taskId, '--remove-label', LATER]); }
+  catch (e) {
+    if (!(e instanceof CardInputError)) throw e;
+    throw new CardInputError(`suggestion ${id} is now ${taskId}, but its label \`${LATER}\` is still there and holds it: ${e.message}. Take it off: backlog task edit ${taskId} --remove-label ${LATER}`);
+  }
+  return `suggestion ${id} ${inQuotes(title)} is now ${taskId} and left the suggestions list`;
 };
 
 // Safety net (docs/KNOWN-ISSUES.md, 8): the server sets a decision's status when the owner clicks. If that write did not

@@ -266,7 +266,7 @@ const TOOLS = [
     name: 'monitor_suggestion_start',
     title: 'Turn a suggestion into a task',
     annotations: CHANGES,
-    description: 'Turns a suggestion (a DRAFT-n on the suggestions list) into a backlog task in one step, so it leaves the list, and returns the new TASK-n. Applies when the owner clicked the suggestion or asked for it in chat, before the work starts. It starts no agent, and no other task is needed for the same idea.',
+    description: 'Turns a suggestion (a DRAFT-n on the suggestions list) into a backlog task in one step, so it leaves the list, and returns the new TASK-n; an idea parked for later loses the label `later`, so the task can start. Applies when the owner clicked the suggestion or asked for it in chat, before the work starts. It starts no agent, and no other task is needed for the same idea.',
     inputSchema: { type: 'object', properties: { id: text('DRAFT-n'), title: text('The draft\'s exact title (optional guard: draft ids are reused)') }, required: ['id'] },
     run: (input) => runScript('card.js', ['suggestion-start', JSON.stringify(input)]),
   },

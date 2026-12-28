@@ -76,7 +76,7 @@ const addRequest = (file, request, { staleAfterHours, now = Date.now(), isOutdat
   return { busy: null, superseded: open.map((row) => row.id) };
 });
 
-// A «Later» on an idea is on file before the server writes it on the draft, marked `writing`: until the write ends it is nobody's
+// A «Later» or «Dismiss» on an idea is on file before the server writes it on the draft, marked `writing`: until the write ends it is nobody's
 // to act on. A mark older than any write (its server did not live to end it), or dated in the
 // future, counts for nothing.
 const WRITE_MAX_MS = 30 * 1000;

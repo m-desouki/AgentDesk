@@ -472,9 +472,9 @@
     'help.r4.see': '⏳ بانتظار: …',
     'help.r4.means': 'طلبت بدء المهمة والمنسق رد',
     'help.r4.do': 'لا شيء، ستبدأ تلقائيا',
-    'help.r5.see': '💡 نفذ / تجاهل',
+    'help.r5.see': '💡 نفذ / لاحقا / تجاهل',
     'help.r5.means': 'مقترح من المنسق (الرد اختياري)',
-    'help.r5.do': '«نفذ» يحوله إلى مهمة ويبدؤها، و«تجاهل» يؤرشفه',
+    'help.r5.do': '«نفذ» يحوله إلى مهمة ويبدؤها، و«لاحقا» ينقله إلى المؤجلة («إعادة إلى المقترحات» يرجعه)، و«تجاهل» يؤرشفه',
     'help.outro': 'لم يتضح شيء؟ اضغط على عنوانه لعرض الشرح.',
 
     // time
@@ -1478,9 +1478,9 @@
     'help.r4.see': '⏳ Waiting: …',
     'help.r4.means': 'You asked to start the task and the coordinator answered',
     'help.r4.do': 'Nothing; it starts by itself',
-    'help.r5.see': '💡 Do it / Dismiss',
+    'help.r5.see': '💡 Do it / Later / Dismiss',
     'help.r5.means': 'A suggestion from the coordinator (optional)',
-    'help.r5.do': '«Do it» turns it into a task and starts it; «Dismiss» archives it',
+    'help.r5.do': '«Do it» turns it into a task and starts it; «Later» parks it («Back to suggestions» returns it); «Dismiss» archives it',
     'help.outro': 'Something unclear? Click its title for the explanation.',
 
     'ago.seconds': 'seconds ago',
