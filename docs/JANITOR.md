@@ -11,7 +11,7 @@ Finds services we started and closes the ones whose work is finished, so leftove
 
 ## In short
 
-- **When it runs:** a full round when the monitor starts and then every 5 minutes, until `agentdesk stop`. A gate runs it before the tests, for dev servers, fixture servers and headless browsers only. The coordinator runs a full round after each agent finishes.
+- **When it runs:** a full round when the monitor starts and then every 5 minutes, until `agentdesk stop`. A gate runs it before the tests, for dev servers, fixture servers and headless browsers only. The monitor server runs a full round when an agent's row ends and every 10 minutes (off with `janitor.auto: false`).
 - **What it closes:** `next dev`, `next build` and `next start`, the test fixture server, headless Chrome, orphaned `node --test` runs and the search tests' Meilisearch, once they are older than 10 minutes and no gate or working agent uses them. Emulators and simulators only when the project lists them in `janitor.unscopedKinds`.
 - **What it removes:** merged, clean worktrees that were idle for 2 hours, with their branch; links in the worktrees folder that point nowhere; git's records of worktrees whose folder is gone.
 - **What it never touches:** other projects, other users' processes, your real browser, the monitor, protected ports, running gates, unmerged or uncommitted work. Without `lsof` it closes no process at all.
@@ -40,6 +40,8 @@ agentdesk janitor --apply --kinds=next-dev,fixture,chrome   # only these kinds (
 agentdesk janitor --claim <pid|simulator udid> [--note "who"]   # record that this project started it
 agentdesk janitor --unclaim <pid|udid>
 ```
+
+Kinds for `--kinds`: `sim`, `emulator`, `fixture`, `chrome`, `next-dev`, `next-build`, `next-start`, `node-test`, `meili`. Any other word is a usage error (exit 2). The server also runs `janitor.js --apply --report`, which adds a last line for the server: how the round ended and which rows wait on a decision (`ASK`). It is internal.
 
 Inside a git worktree, `--apply` and `--watch` refuse without `--from-worktree`.
 
@@ -94,7 +96,7 @@ Every run without `--kinds` also looks at the git worktrees directly under `work
 ## How it closes things
 - Process: SIGTERM, then SIGKILL after 10 seconds if still alive. The pid is re-checked before each signal (same command, and at least as old as it was in the plan, so a recycled pid is never signalled), and the plan is rebuilt right before killing so a gate or agent that started in between saves the service.
 - iOS simulator: `xcrun simctl shutdown <udid>`. Android emulator: `adb emu kill` (SIGTERM if it survives).
-- `--apply` posts `node monitor/feed.js "🧹 ..."` (in the project language: what was closed and the CPU freed) and appends one JSON line to `monitor/state/janitor.jsonl`. Nothing closed means no feed line.
+- `--apply` posts `node monitor/feed.js "🧹 ..."` (in the project language: what was closed and the CPU freed) and appends one JSON line to `state/janitor.jsonl`. Nothing closed means no feed line.
 
 ## Runs by the server
 With `janitor.auto` (on by default) the server runs `janitor.js --apply` when an agent row ends and every 10 minutes (`lib/janitor-runs.js`). One `--apply` round runs at a time in a project (`state/run/janitor-round.lock`): the server's, the watcher's, a gate's and a hand run wait for each other, and a watcher round that finds it taken is skipped. Each server run ends as one line of `state/janitor.jsonl`, `{ at, run, trigger, reason }`, where `run` is `ok`, `failed` or `refused` (a sandbox, a missing tool, another run at work). `/api/state` says the last one as `janitorRuns`. Each `ASK` row becomes a decision card, once for as long as the janitor keeps asking (`state/janitor-cards.json`), at most 5 new cards a run: a worktree at once, a service only once good runs at least 10 minutes apart ask about it, and every good one between them. When the janitor stops asking, a card nobody answered is set to `superseded`.
@@ -106,14 +108,14 @@ Before spawning npm (and not on a cache hit), `monitor/verify.js` runs `janitor.
 The commit, the tree and the cache key are read after both locks are held, and looked at again when the run ends, so the record in `checks.json` and the entry in `gate-cache.json` name exactly what was tested. If HEAD moved while the tests ran, or the HEAD reflog gained entries (a checkout that left and came back), the gate fails with a note (nobody knows which commit they covered). A full-lane gate (any lane with `machineLock`) then takes the machine lock, so one heavy run of any project runs on the computer at a time (`~/.agentdesk/locks/heavy.klock`, see the reference). A `MAIN` gate, and every gate that took the machine lock, then waits while the load average is above `AGENTDESK_GATE_LOAD_MAX` (10), at most `AGENTDESK_GATE_LOAD_WAIT_S` (600 s), and on macOS keeps the machine awake with `caffeinate -i -s -w <pid>`; these are lines in the gate log after the pre-flight line. A full-lane gate takes the project's `lane-full` lock after the id, checkout and machine locks and after that wait, so only one full suite runs at a time in the project. A checkout that was edited during the run can pass but is not cached. A gate on a checkout with uncommitted or untracked files records `dirty: true` (a `git status` that fails counts as dirty). A gate id must be a plain name. A gate that runs longer than `gate.timeoutSeconds` (default 3600, `AGENTDESK_GATE_TIMEOUT_S`) is stopped and fails. The limit counts the test command only, not the waits before it.
 
 ## One gate per id and per checkout (verify.js, lib/gate-lock.js)
-Two gates in the same checkout collide (`.next`, the dev-server lock, ports), and two gates with the same id share `state/logs/<ID>.log`. So a gate that has to run (no cache hit) first takes two lock files in `monitor/state/locks/`, always in this order: `id-<ID>.lock`, then `dir-<name>-<hash of the real path>.lock`. Each holds the pid, its start time, the id and the target.
+Two gates in the same checkout collide (`.next`, the dev-server lock, ports), and two gates with the same id share `state/logs/<ID>.log`. So a gate that has to run (no cache hit) first takes two lock files in `state/locks/`, always in this order: `id-<ID>.lock`, then `dir-<name>-<hash of the real path>.lock`. Each holds the pid, its start time, the id and the target.
 - Busy: the second gate prints `waiting, another gate is running…` and waits (`AGENTDESK_GATE_LOCK_WAIT_S`, default 900 seconds; `0` refuses at once). It writes nothing to the log or to `checks.json` while it waits. When it gets the locks it checks the cache again, so the same tree returns the first gate's pass.
 - Wait ran out: exit 1 and `not run: another gate is still running…`. The other gate's record and log are untouched.
 - Stale: a lock whose pid is gone (or was recycled: different start time) is taken over. The removal is done under `<lock>.break` and the lock is re-read there, so two waiters cannot both take it.
 - Stopping a gate (SIGTERM from `timeout`, Ctrl-C, SIGHUP): verify.js stops the whole npm process group (SIGKILL after 8 seconds), records `stopped` with `note: stopped by …` (a gate stopped by its time limit is `failed`), releases the locks and exits by the same signal. `kill -9` cannot be caught: the tree becomes an orphan (closed by the rule above) and the lock goes stale.
 - Each lock also names the process space it was written in (on Linux: the pid namespace). A lock from another container or sandbox cannot be checked, so it is trusted for 3 hours, then treated as stale. The short locks around a state file write work the same way with 2 minutes.
 - When `ps` is blocked (a sandbox) a live pid cannot be told from a reused one: such a lock is trusted for 3 hours, then treated as stale.
-- Stuck lock by hand: check `pgrep -fl monitor/verify.js`, then delete the file in `monitor/state/locks/`.
+- Stuck lock by hand: check `pgrep -fl monitor/verify.js`, then delete the file in `state/locks/`.
 
 ## Restarting the watcher
 `agentdesk stop` then `agentdesk start`. The watcher runs detached; its output goes to `state/logs/janitor-watch.log`, which only gets a full table when something changed since the last round and is moved to `janitor-watch.log.1` at start once it passes 5 MB. Its pid file (`state/run/janitor.json`) holds the start time too: `stop` only signals a process that still has that pid, that start time and `janitor.js` in its command line.

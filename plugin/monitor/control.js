@@ -605,7 +605,8 @@ const diagnostics = async (config) => {
   console.log(offlineText({ config, processState: state === 'foreign' ? 'gone' : state, portState, names: projectWords(config) }));
 };
 
-// `--flag value` pairs; a word on its own is the port when it is a number, else the name, each of them said once.
+const INIT_FLAGS = ['name', 'port', 'repo', 'title', 'language'];
+// `--flag value` pairs (only the options of INIT_FLAGS); a word on its own is the port when it is a number, else the name, each of them said once.
 const readFlags = (argv) => {
   const flags = {};
   const words = [];
@@ -613,6 +614,7 @@ const readFlags = (argv) => {
     const word = argv[i];
     if (!word.startsWith('-')) { words.push(word); continue; }
     if (!word.startsWith('--') || argv[i + 1] === undefined) throw new ControlError(`init: expected --flag value pairs, got ${word}`, EXIT.USAGE);
+    if (!INIT_FLAGS.includes(word.slice(2))) throw new ControlError(`init: unknown option ${word}; the options are ${INIT_FLAGS.map((flag) => `--${flag}`).join(', ')}`, EXIT.USAGE);
     flags[word.slice(2)] = argv[++i];
   }
   for (const word of words) {

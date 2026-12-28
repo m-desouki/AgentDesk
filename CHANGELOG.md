@@ -94,12 +94,13 @@ To update, run `claude plugin marketplace update agentdesk`, then `claude plugin
 - **Later** on a suggestion is applied and answered at once by the monitor.
 - `usage` says why `usage.pricesFile` could not be read, and your own `pricing` wins for the dated ids of a model.
 - A monitor you stopped no longer asks Claude for a button watcher. A background job that still gives signs of life is no longer closed after 12 hours, and time the machine slept does not count as an agent's silence. An agent waiting for its own child agent is no longer taken for gone.
+- `init` refuses an option it does not know (exit 2), as the reference says, instead of ignoring it: `--lang ar` no longer sets up an English project.
 - `init` and the monitor find a Backlog.md folder of another name when `backlogDir` is not set, and an entry of your own in `.claude/launch.json` is never replaced.
 - A new card no longer waits up to 30 seconds to show while other files keep changing: a change on disk is read within 2 seconds.
 - `GET /api/schedule/ready-pass` runs one real pass every 3 seconds, so a loop of requests cannot keep the scheduler rebuilding.
 - A broken `task-waits.json` is no longer written over by the server. A demo or test server no longer removes another server's temporary folders.
 - On Windows, a path that does not exist yet is no longer refused as outside the project.
-- On Node 20 the hidden key question no longer ends by an abort when its terminal closes, and a config file name with characters such as `(` or `+` is watched as written.
+- The hidden key question no longer ends by an abort when its terminal closes (seen on Node 20), and a config file name with characters such as `(` or `+` is watched as written.
 - The reference, the guide, the janitor page and the coordinator skill agree with the code where they did not.
 
 ### For people who work on AgentDesk

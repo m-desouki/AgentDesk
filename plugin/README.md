@@ -203,6 +203,5 @@ It is a tool for one user on one machine, not a security boundary. The page has 
 - [Guide and troubleshooting](https://github.com/m-desouki/AgentDesk/blob/main/docs/GUIDE.md), also [in Arabic](https://github.com/m-desouki/AgentDesk/blob/main/docs/ar/GUIDE.md)
 - [Report a problem or an idea](https://github.com/m-desouki/AgentDesk/issues)
 - [Report a security problem privately](https://github.com/m-desouki/AgentDesk/security)
-- Contact: [eng.mohameddesouki@gmail.com](mailto:eng.mohameddesouki@gmail.com)
 
 MIT licence. An independent project, not affiliated with or endorsed by Anthropic.
