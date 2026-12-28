@@ -17,6 +17,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
+const { programPath } = require('./program-path');
 const { isOwnerPrompt } = require('./finished-since');
 const { simpleCommands, wordsOf, programWords } = require('./gate-command');
 const { gitCalls, substitutions } = require('./checkout-guard');
@@ -100,7 +101,7 @@ const notePrompt = (event, env = process.env, now = Date.now()) => {
 
 // ---- the command -----------------------------------------------------------------------------------------------------------------------
 
-const git = (dir, ...words) => execFileSync('git', ['-C', dir, ...words], { encoding: 'utf8', timeout: 4000, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+const git = (dir, ...words) => execFileSync(programPath('git'), ['-C', dir, ...words], { windowsHide: true, encoding: 'utf8', timeout: 4000, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
 const orEmpty = (read) => { try { return read(); } catch { return ''; } };
 const plainOf = (words, withValue = []) => words.filter((word, at) => !word.startsWith('-') && !withValue.includes(words[at - 1]));
 const unquote = (word) => word.replace(/^['"]|['"]$/g, '');

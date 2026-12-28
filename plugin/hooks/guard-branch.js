@@ -21,6 +21,7 @@
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
+const { programPath } = require('../monitor/lib/program-path');
 
 const DEFAULT_BRANCHES = ['main'];
 
@@ -52,7 +53,7 @@ const argumentsOf = (words) => {
 const plainWords = (words, withValue = []) => words.filter((word, at) => !word.startsWith('-') && !withValue.includes(words[at - 1]));
 
 const currentBranch = (dir) => {
-  try { return execFileSync('git', ['-C', dir, 'symbolic-ref', '--short', '-q', 'HEAD'], { encoding: 'utf8', timeout: 4000, stdio: ['ignore', 'pipe', 'ignore'] }).trim(); }
+  try { return execFileSync(programPath('git'), ['-C', dir, 'symbolic-ref', '--short', '-q', 'HEAD'], { windowsHide: true, encoding: 'utf8', timeout: 4000, stdio: ['ignore', 'pipe', 'ignore'] }).trim(); }
   catch { return ''; } // no branch checked out, or not a git folder
 };
 
