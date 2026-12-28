@@ -47,6 +47,9 @@ const processListRefusedAsync = () => new Promise((resolve) => {
   } catch (e) { answer(e.code === 'EPERM' || e.code === 'EACCES'); }
 });
 
+// Why nothing may be stopped on this system, '' where stopping works. Asked before a signal is sent.
+const stopRefusal = () => '';
+
 // ---- One process, or a few ----
 
 // Its start time as `ps` prints it, or '' when ps is not allowed (sandbox) or the pid is gone. The text follows the language and time zone
@@ -67,7 +70,7 @@ const inspected = (out) => {
   return found;
 };
 
-// pid -> { start, command } for the pids ps still knows, in ONE ps call; empty when ps fails.
+// pid -> { start, command } for the pids ps still knows, in ONE ps call; empty when ps fails. (Windows adds `unreadable`: see there.)
 const inspectPids = (pids) => {
   if (!pids.length) return new Map();
   let out = '';
@@ -133,6 +136,7 @@ const oneProcess = (pid, timeout = 15000) => printed('ps', oneArgs(pid), timeout
 const oneProcessAsync = (pid) => psAnswer(oneArgs(pid));
 // The same lines for the page, cut at the width ps chooses. done(error, text), also when `ps` cannot be started: a refused one makes
 // execFile throw at once (a sandbox: EPERM), and the server's state build waits for this answer.
+const LOOK_EVERY_MS = 5000; // how often the server takes this look
 const allProcessesAsync = (done) => {
   try { return execFile('ps', ['-axo', PS_COLUMNS], { timeout: 3000, maxBuffer: 16 * MB }, done); } catch (e) { done(e); return null; }
 };
@@ -195,7 +199,7 @@ const namedProcesses = () => {
 };
 
 module.exports = {
-  toolProblem, processListRefused, processListRefusedAsync, startOf, inspectPids, inspectPidsAsync, parentOf, workingDirOf, listenersOn, ageSeconds, LSTART_WIDTH,
+  toolProblem, processListRefused, processListRefusedAsync, stopRefusal, startOf, inspectPids, inspectPidsAsync, parentOf, workingDirOf, listenersOn, ageSeconds, LSTART_WIDTH, LOOK_EVERY_MS,
   PS_COLUMNS, allProcesses, oneProcess, oneProcessAsync, allProcessesAsync, listeningPorts, workingDirsOf,
   listWithAge, listStates, listCommands, listWithStart, namedProcesses,
 };

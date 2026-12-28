@@ -11,6 +11,7 @@ const { hostWords } = require('./credit-host-file');
 const { oldNameNote } = require('./marketplace-name');
 const { findLaunchEntry } = require('./launch-config');
 const { noteClaudeCode } = require('./claude-code');
+const { stopRefusal } = require('./platform');
 
 const SERVER_PROBE_MS = 400;
 
@@ -50,6 +51,7 @@ const sessionContext = (config, serverUp, oldServer = '', left = '', withRole = 
   serverUp ? 'Its port answers, so the server should be running.' : `Its server is NOT running right now (nothing listens on port ${config.port}), so the page does not open; /agentdesk:start starts it.`,
   ...(oldServer ? [oldServer] : []),
   'The plugin records subagents on it by itself.',
+  ...(stopRefusal() ? [`On this system the gate does not start (${stopRefusal()}), so the kill and checkout guards of a running gate are off: they refuse nothing here.`] : []),
   `The owner's clicks on the page reach this session only while a watcher runs in it: \`${cliCommand('watch --once')}\` with Bash run_in_background: true (the Monitor tool would stop it after 30 minutes). It exits after each batch of clicks, which notifies the session, and the next batch needs a new run once the requests are picked. A new session, or one after a compaction, has no watcher yet. The plugin says so at the next prompt or at the end of a turn when no watcher is alive, a click is pending, or a question to the owner has no card.`,
   // The typed-words rule is said once: in the fifth role line when the role lines come with this note, else here in the same words.
   `A question to the owner goes on a card of the page: monitor_decision_create for a choice, monitor_user_action_open for a step or a typed answer.${withRole ? '' : ` A click there approves nothing that needs typed words: ${TYPED_WORDS}.`} The tasks that can start are under \`next\` in monitor_status.`,

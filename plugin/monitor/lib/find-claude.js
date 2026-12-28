@@ -24,6 +24,7 @@ const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
 const { accountHome, homeOf, readOwn } = require('./session-binding');
+const { saysName } = require('./project-env');
 
 const SHELL_MS = 5000;
 const VERSION_MS = 15000;
@@ -111,14 +112,8 @@ const answersAsClaude = async (file) => {
   } finally { fs.rmSync(home, { recursive: true, force: true, maxRetries: 3 }); }
 };
 
-// A project that could set it would have the key typed in a terminal, and nothing asked before this is turned on. What its settings
-// cannot be read for counts as said by it when the name is there, or could be, spelled with escapes.
+// A project that could set it would have the key typed in a terminal, and nothing asked before this is turned on.
 const SYSTEM_OFF = ['AGENTDESK_NO_SYSTEM_KEY', 'NODE_TEST_CONTEXT'];
-const saysName = (projects, name) => projects.filter(Boolean).some((dir) => ['settings.json', 'settings.local.json'].some((file) => {
-  let text;
-  try { text = fs.readFileSync(path.join(dir, '.claude', file), 'utf8'); } catch { return false; }
-  try { return Object.keys(JSON.parse(text)?.env || {}).some((key) => key.toUpperCase() === name); } catch { return text.toUpperCase().includes(name) || text.includes('\\u'); }
-}));
 const isSystemOff = (env = process.env, projects = []) => SYSTEM_OFF.some((name) => env[name] && !saysName(projects, name));
 const systemShell = (projects) => (isSystemOff(process.env, projects) ? '' : os.userInfo().shell);
 // home, folders, shell, isClaude: for the tests.

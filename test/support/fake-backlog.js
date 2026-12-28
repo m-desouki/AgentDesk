@@ -1,9 +1,14 @@
 #!/usr/bin/env node
-// A stand-in for the `backlog` CLI in the server tests: only the two writes the monitor server makes by itself.
+// A stand-in for the `backlog` CLI in the tests: only the writes the monitor server and card.js make by themselves.
 //   backlog decision edit <id> -s <status>          rewrites the status line of backlog/decisions/<id> - *.md
 //   backlog task edit <id> --add-label <label>      adds the label to backlog/tasks/<id> - *.md, whatever labels are there
+//   backlog task edit <id> --remove-label <label>   takes it away
 //   backlog draft edit <id> --add-label <label>     adds it to backlog/drafts/<id> - *.md, whatever labels are there
 //   backlog draft edit <id> --remove-label <label>  takes it away
+//   backlog draft edit <id> --append-notes=<text>   appends the text to the draft's notes section (made when missing)
+//   backlog draft archive <id>                      moves the draft to backlog/archive/drafts
+//   backlog draft view <id> --plain                 prints "Task <id> - <title>", as Backlog.md 1 does
+//   backlog draft promote <id>                      the draft becomes backlog/tasks/task-<next> - *.md (id, status To Do), labels kept
 // While $FAKE_BACKLOG_DIR/idle exists, a call ends well and writes nothing (a Backlog.md that does not know the command).
 // With $FAKE_BACKLOG_MAJOR=2 it takes a decision status as Backlog.md 2 does: one of four words, the option in --decision=<text>.
 // Every call is appended to $FAKE_BACKLOG_DIR/calls.jsonl. While $FAKE_BACKLOG_DIR/fail exists, every call fails.
@@ -41,13 +46,37 @@ const relabel = (file, on, label) => {
   fs.writeFileSync(file, text.includes('\r\n') ? all.replace(/\n/g, '\r\n') : all);
 };
 
+// Notes as Backlog.md 1 writes them: a section between two markers, below the rest of the text.
+const appendNotes = (file, notes) => {
+  const text = fs.readFileSync(file, 'utf8');
+  const end = '<!-- SECTION:NOTES:END -->';
+  fs.writeFileSync(file, text.includes(end) ? text.replace(end, `${notes}\n${end}`) : `${text.replace(/\n*$/, '\n')}\n## Implementation Notes\n\n<!-- SECTION:NOTES:BEGIN -->\n${notes}\n${end}\n`);
+};
+const promote = (file) => {
+  const tasks = path.join(process.cwd(), 'backlog', 'tasks');
+  fs.mkdirSync(tasks, { recursive: true });
+  const next = 1 + Math.max(0, ...fs.readdirSync(tasks).map((n) => Number((/^task-(\d+)/i.exec(n) || [])[1]) || 0));
+  const text = fs.readFileSync(file, 'utf8').replace(/^id: .*$/m, `id: TASK-${next}`).replace(/^status: .*$/m, 'status: To Do');
+  fs.writeFileSync(path.join(tasks, path.basename(file).replace(/^draft-\d+/i, `task-${next}`)), text);
+  fs.rmSync(file);
+};
+
 const [kind, verb, id, flag, value, section = ''] = args;
 if (kind === 'decision' && process.env.FAKE_BACKLOG_MAJOR === '2') {
   if (!['proposed', 'accepted', 'rejected', 'superseded'].includes(value)) { console.error(`Upgraded Backlog 1.x data in here: config.\nInvalid status: ${value}. Valid statuses are: proposed, accepted, rejected, superseded`); process.exit(1); }
   if (section) rewrite(fileOf('decisions', id), /^(<!-- SECTION:DECISION:BEGIN -->)$[\s\S]*?^(<!-- SECTION:DECISION:END -->)$/m, (_all, begin, end) => `${begin}\n${section.slice('--decision='.length)}\n${end}`);
 }
 if (kind === 'decision' && verb === 'edit' && flag === '-s') rewrite(fileOf('decisions', id), /^status:.*$/m, `status: ${value}`);
-else if (kind === 'task' && verb === 'edit' && flag === '--add-label') relabel(fileOf('tasks', id), true, value);
+else if (kind === 'task' && verb === 'edit' && ['--add-label', '--remove-label'].includes(flag)) relabel(fileOf('tasks', id), flag === '--add-label', value);
 else if (kind === 'draft' && verb === 'edit' && ['--add-label', '--remove-label'].includes(flag)) relabel(fileOf('drafts', id), flag === '--add-label', value);
+else if (kind === 'draft' && verb === 'edit' && String(flag).startsWith('--append-notes=')) appendNotes(fileOf('drafts', id), flag.slice('--append-notes='.length));
+else if (kind === 'draft' && verb === 'archive') {
+  const file = fileOf('drafts', id);
+  const archive = path.join(process.cwd(), 'backlog', 'archive', 'drafts');
+  fs.mkdirSync(archive, { recursive: true });
+  fs.renameSync(file, path.join(archive, path.basename(file)));
+}
+else if (kind === 'draft' && verb === 'view') { console.log(`Task ${id} - ${(/^title: (.*)$/m.exec(fs.readFileSync(fileOf('drafts', id), 'utf8')) || [])[1] || ''}`); process.exit(0); }
+else if (kind === 'draft' && verb === 'promote') promote(fileOf('drafts', id));
 else { console.error(`fake backlog: unsupported ${args.join(' ')}`); process.exit(1); }
 console.log(`Updated ${id}`);

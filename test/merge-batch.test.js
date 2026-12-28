@@ -204,7 +204,7 @@ const realProject = (files) => {
   return { ...project, base: project.head() };
 };
 
-test('the command with the real gate: a batch with a failing task, and the single form', () => {
+test('the command with the real gate: a batch with a failing task, and the single form', { skip: process.platform === 'win32' && 'the gate does not start on Windows' }, () => {
   const project = realProject({ 'TASK-1': 'one.txt', 'TASK-2': 'bad.txt', 'TASK-3': 'three.txt' });
   const out = cli(project, 'TASK-1:task-1', 'TASK-2:task-2', 'TASK-3:task-3');
   assert.equal(out.status, 1, out.stderr);
@@ -246,7 +246,7 @@ process.exit(run.status === 0 ? 0 : 1);
 `;
 const INNER = "require('fs').appendFileSync(process.env.LANE_REPORT, JSON.stringify({ lane: process.env.AGENTDESK_GATE_LANE || null, batch: process.env.AGENTDESK_GATE_BATCH || null }) + '\\n');\n";
 
-test('a gate inside the batch gate\'s lane runs its own lane: the lane and the batch of `merge` do not reach it, and the merge ends', () => {
+test('a gate inside the batch gate\'s lane runs its own lane: the lane and the batch of `merge` do not reach it, and the merge ends', { skip: process.platform === 'win32' && 'the gate does not start on Windows' }, () => {
   const project = setUp({ tasks: ['TASK-1', 'TASK-2'], config: { gate: { lanes: { full: { command: 'node outer.js' }, fast: { command: 'node inner.js' } } } } });
   fs.writeFileSync(path.join(project.root, 'outer.js'), OUTER);
   fs.writeFileSync(path.join(project.root, 'inner.js'), INNER);

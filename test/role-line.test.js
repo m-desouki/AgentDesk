@@ -66,7 +66,8 @@ test('an edit the guard lets through counts unmarked', () => {
   assert.equal(roleLineOf(config).list[0].refused, undefined);
 });
 
-test('a write in the session\'s own scratchpad is not counted; a Bash write into the project still is', (t) => {
+// the scratchpad's folder name needs process.getuid, which Windows does not have: a later Windows gap (TASK-86.7)
+test('a write in the session\'s own scratchpad is not counted; a Bash write into the project still is', { skip: process.platform === 'win32' && 'no scratchpad without process.getuid (Windows gap, later)' }, (t) => {
   const { root, config } = started();
   const temp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'role-line-temp-')));
   t.after(() => fs.rmSync(temp, { recursive: true, force: true }));

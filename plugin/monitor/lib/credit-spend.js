@@ -100,6 +100,7 @@ const { VERDICTS } = require('./credit-review');
 const { SLICE_ENDS, MAX_SLICES } = require('./credit-models');
 const { WAITS, MAX_WAITS } = require('./credit-wait');
 const { homeOf, readOwn, writeOwn } = require('./session-binding');
+const files = require('./platform/files');
 
 const LIMITS = Object.freeze({ min: 5, max: 10000 });
 // min: one run of Sonnet sets aside $1.46, so a limit of a few dollars would be used up at once. max: the limit is a total that only grows, so
@@ -267,7 +268,8 @@ const sumsOf = (record, now, key) => {
 // Reads, changes and writes under one lock: two runs that start together cannot both take the last dollars.
 const change = (root, env, now, work) => {
   const file = creditFile(root, env);
-  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  if (files.isWindows) { try { files.privateFolder(path.dirname(file)); } catch (e) { throw new SpendError('unusable', e.message); } }
+  else fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   return withFileLock(`${file}.lock`, () => {
     let record;
     try { record = load(root, env); } catch (e) { throw e instanceof SpendError ? e : new SpendError('unusable', e.message); }

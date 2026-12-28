@@ -19,6 +19,7 @@ const { configNotes } = require('./config-keys');
 const { readHead, readPlainFile } = require('./project-file');
 const { realPath, isSameFolder, otherBacklog } = require('./checkouts');
 const { isInside, leadsOutside, confinedProblem, ROOT_ONLY_EXPLICIT } = require('./path-rules');
+const files = require('./platform/files');
 const { BindingError, bindingUnknown, readBinding, sessionIdIn } = require('./session-binding');
 
 const CONFIG_RELATIVE_PATH = path.join('.claude', 'monitor.json');
@@ -56,6 +57,7 @@ const mainCheckoutOf = (dir) => {
   const found = /^gitdir:\s*(.+?)\s*$/m.exec(text);
   if (!found) return '';
   const gitDir = path.resolve(dir, found[1]);
+  if (files.leavesComputer(dir, gitDir)) return '';
   const worktreesDir = path.dirname(gitDir);
   if (path.basename(worktreesDir) !== 'worktrees') return '';
   const commonDir = path.dirname(worktreesDir);
@@ -70,8 +72,8 @@ const findConfigFile = (startDir) => {
   const jumped = new Set();
   let jumps = 0;
   for (;;) {
-    const main = jumped.has(dir) ? '' : mainCheckoutOf(dir);
-    if (main && main !== dir) { if (++jumps > MAX_JUMPS) return ''; jumped.add(dir); jumped.add(main); dir = main; continue; }
+    const main = jumped.has(files.key(dir)) ? '' : mainCheckoutOf(dir);
+    if (main && files.key(main) !== files.key(dir)) { if (++jumps > MAX_JUMPS) return ''; jumped.add(files.key(dir)); jumped.add(files.key(main)); dir = main; continue; }
     const candidate = path.join(dir, CONFIG_RELATIVE_PATH);
     if (fs.existsSync(candidate)) return candidate;
     const parent = path.dirname(dir);
@@ -176,7 +178,7 @@ const leakingEntry = (root, store) => {
   for (const dir of [store, ...WRITTEN_SUBFOLDERS.map((name) => path.join(store, name))]) {
     let entries;
     try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { continue; }
-    for (const { name } of entries.filter((entry) => entry.isSymbolicLink())) {
+    for (const { name } of entries.filter((entry) => files.isLinkEntry(entry, path.join(dir, entry.name)))) {
       const link = path.join(dir, name);
       if (leadsOutside(root, link)) return { link, why: 'is a symlink that leads outside the project root' };
       if (STATE_FILE_NAME.test(name) && !leadsToFolder(link)) return { link, why: 'is a symlink in the place of a file the monitor writes' };
@@ -198,9 +200,9 @@ const holdsHome = (folder, home) => {
 const homeOfAccount = () => { try { return os.userInfo().homedir; } catch { return ''; } };
 const isTooWideRoot = (root) => {
   const real = realPath(root);
-  if (real === path.parse(real).root) return true;
+  if (files.key(real) === files.key(path.parse(real).root)) return true;
   const [account, named] = [homeOfAccount(), os.homedir()].map((home) => (home && path.isAbsolute(home) ? realPath(home) : ''));
-  return Boolean(account && holdsHome(real, account)) || Boolean(named && (real === named || isSameFolder(real, named)));
+  return Boolean(account && holdsHome(real, account)) || Boolean(named && (files.key(real) === files.key(named) || isSameFolder(real, named)));
 };
 
 // ownerSteps: false, true, or { enabled, verbs: { ar, en }, skipVerbs: { ar, en } }. "verbs" are added to the built-in step verbs,
@@ -532,8 +534,8 @@ const otherMonitors = (config, options = {}) => {
   if (!binding) return [];
   const load = (read) => { try { return read(); } catch { return null; } };
   const found = [load(() => loadConfig({ ...options, ignoreBinding: true })), ...[binding.config, ...binding.earlier].filter(Boolean).map((file) => load(() => loadConfigFile(file)))];
-  const files = new Set(config ? [config.file] : []);
-  return found.filter((other) => other && !files.has(other.file) && files.add(other.file));
+  const seen = new Set(config ? [files.key(config.file)] : []);
+  return found.filter((other) => other && !seen.has(files.key(other.file)) && seen.add(files.key(other.file)));
 };
 
 // The monitors whose gates a hook protects: the one in use and the others above. A binding that cannot be followed takes no

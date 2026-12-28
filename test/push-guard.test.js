@@ -765,7 +765,7 @@ test('the ledger keeps no prompt text, lives in the agentdesk home, and a projec
 
 test('on-bash.sh starts the push guard only for words it cares about, and hooks.json runs it for Bash', () => {
   const hooks = JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'hooks', 'hooks.json'), 'utf8')).hooks;
-  assert.ok(hooks.PreToolUse.some((entry) => entry.matcher === 'Bash' && /on-bash\.sh\\?" push;/.test(entry.hooks[0].command)));
+  assert.ok(hooks.PreToolUse.some((entry) => entry.matcher === 'Bash' && /^set -- push "[^"]*\/on-bash\.sh"; eval /.test(entry.hooks[0].command)));
   const project = project532();
   setMode(project, 'block');
   const run = (command) => spawnSync('sh', [ON_BASH, 'push'], { cwd: project.root, input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', session_id: SESSION, cwd: project.root, tool_input: { command } }), encoding: 'utf8', env: projectEnv(project, { CLAUDE_PLUGIN_ROOT: PLUGIN_DIR }) });
@@ -872,4 +872,11 @@ test('the switch is a page setting in the agentdesk home: warn, block or off; an
   const file = settingsFile(project.root);
   fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), pushGuard: 'loud' }), { mode: 0o600 });
   assert.equal(readWorkSettings(project.root).pushGuard, 'warn');
+});
+
+test('a push word that a backslash or quotes split is still a push', () => {
+  const project = project532();
+  for (const command of ['git pu\\sh origin main', 'git pu"s"h origin main', "git pu's'h origin main"]) {
+    assert.deepEqual(actionsIn(command, project.root).map(({ kind }) => kind), ['push'], command);
+  }
 });

@@ -53,7 +53,8 @@ const gateLive = require('./lib/gate-live');
 const gateResult = require('./lib/gate-result');
 const { liveGateHoldersAsync } = require('./lib/gate-lock');
 const { parsePs, classify } = require('./lib/janitor-rules');
-const { allProcessesAsync } = require('./lib/platform');
+const { allProcessesAsync, LOOK_EVERY_MS, stopRefusal } = require('./lib/platform');
+const { isWindows, writePrivate } = require('./lib/platform/files');
 const { archiveAgents, archivedCount, archivedRows, recentlyArchived } = require('./lib/archive-agents');
 const { closeEndedAgents, endReasonOf } = require('./lib/ended-agents');
 const { sweepJobs, resultGoesTo } = require('./lib/background-jobs');
@@ -73,7 +74,9 @@ const { createScheduler } = require('./lib/scheduler/service');
 const { removeOldFiles } = require('./lib/scheduler/old-files');
 const { mergedButOpen } = require('./lib/forgotten-status');
 const { parseFrontmatter } = require('./lib/frontmatter');
-const { isReadableFile, isInFolder, readFolderFile, readHead } = require('./lib/project-file');
+const { isReadableFile, isInFolder, readFolderFile, readHead, plainText } = require('./lib/project-file');
+const { programPath, backlogCommand } = require('./lib/program-path');
+const { STOP_PATH, refusalOf: stopRequestRefusal } = require('./lib/stop-request');
 const { shownPictures } = require('./lib/card-pictures');
 const { isRefused, maxBytesOf, openStateFile, readStateJson, readStateJsonOr, readStateText, sayRefused } = require('./lib/state-file');
 const { taskRefsOf, mergedBranchOf, taskBranchOf, taskMergeOf, claimMerges } = require('./lib/task-refs');
@@ -142,10 +145,12 @@ const PAGE_COOKIE = `agentdesk_page_${PORT}`;
 const PAGE_COOKIES = [TOKEN_COOKIE_HEADER, `${PAGE_COOKIE}=${PAGE_SECRET}; Path=/; HttpOnly; SameSite=Strict`];
 // created 0600 and chmod-ed again (a file left by an older server may be wider); a replay instance shares the live state folder
 // and must not replace the live server's token
+let tokenIsPrivate = true; // false on Windows, where it must be proven that nobody else can read the file: then no click is taken
 const writeTokenFile = () => {
   if (REPLAY || reader.isReader) return;
   try {
     fs.mkdirSync(STATE_DIR, { recursive: true });
+    if (isWindows) { tokenIsPrivate = false; writePrivate(TOKEN_FILE, `${ACTION_TOKEN}\n`); tokenIsPrivate = true; return; }
     const temp = `${TOKEN_FILE}.${process.pid}.tmp`;
     fs.rmSync(temp, { force: true });
     fs.writeFileSync(temp, `${ACTION_TOKEN}\n`, { mode: 0o600, flag: 'wx' });
@@ -165,7 +170,7 @@ const cookieOf = (req, name) => {
   return '';
 };
 const cookieToken = (req) => cookieOf(req, TOKEN_COOKIE);
-const tokenMatches = (req) => sameToken(cookieToken(req)) || sameToken(req.headers['x-monitor-token']);
+const tokenMatches = (req) => tokenIsPrivate && (sameToken(cookieToken(req)) || sameToken(req.headers['x-monitor-token']));
 const DRAFTS_DIR = path.join(BACKLOG_DIR, 'drafts');
 const PRIORITY_RANK = { high: 0, medium: 1, low: 2 };
 
@@ -278,7 +283,8 @@ const loadGuardOf = () => {
 const readMachineLoad = async () => {
   const [one, five, fifteen] = os.loadavg();
   const cores = loadLevel.coreCount();
-  const base = { platform: process.platform, one: Math.round(one * 10) / 10, five: Math.round(five * 10) / 10, fifteen: Math.round(fifteen * 10) / 10, cores };
+  const tenths = (load) => (process.platform === 'win32' ? null : Math.round(load * 10) / 10); // Windows keeps no load average: node says 0 there, which is not known
+  const base = { platform: process.platform, one: tenths(one), five: tenths(five), fifteen: tenths(fifteen), cores };
   const [gateIds, heavyLocalWork] = await Promise.all([readRunningGateIds(), readHeavyLocalWork()]);
   const loadStart = config.scheduler?.loadStart || null;
   let view = null;
@@ -376,7 +382,7 @@ const gitPump = () => {
   while (gitRunning < GIT_CONCURRENCY && gitQueue.length) {
     const job = gitQueue.shift();
     gitRunning++;
-    const child = execFile('git', job.args, { cwd: job.cwd, encoding: job.raw ? 'buffer' : 'utf8', timeout: GIT_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024, ...(job.env ? { env: { ...process.env, ...job.env } } : {}) }, (err, stdout, stderr) => {
+    const child = execFile(programPath('git'), job.args, { cwd: job.cwd, windowsHide: true, encoding: job.raw ? 'buffer' : 'utf8', timeout: GIT_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024, ...(job.env ? { env: { ...process.env, ...job.env } } : {}) }, (err, stdout, stderr) => {
       gitRunning--;
       job.resolve(err ? { ok: false, out: '', code: err.code, stderr: String(stderr || '') } : { ok: true, out: job.raw ? stdout : String(stdout).trim() });
       gitPump();
@@ -425,16 +431,19 @@ const rowsByHash = new Map();
 const rowDetails = new WeakMap(); // row -> { blob, items: [{ text, done }] }
 let internedSinceSweep = 0;
 const countItems = (items) => ({ acDone: items.filter((item) => item.done).length, acTotal: items.length });
-const internRow = (text) => {
-  const key = crypto.createHash('sha1').update(text).digest('base64');
+// On Windows git usually checks a file out with \r\n and keeps it with \n: its id there is the id of the second.
+const asCommitted = (written) => (process.platform === 'win32' ? plainText(written) : written);
+const internRow = (written) => {
+  const key = crypto.createHash('sha1').update(written).digest('base64');
   let row = rowsByHash.get(key);
   if (!row) {
+    const text = plainText(written);
     const meta = parseFrontmatter(text);
     const items = [...text.matchAll(/^- \[([x ])\] #\d*[ \t]*(.*)$/gm)].map(([, mark, words]) => ({ text: words.trim(), done: mark === 'x' }));
     const { refBranch, refCommit } = taskRefsOf(text, meta);
     row = JSON.parse(JSON.stringify({ ...meta, ...countItems(items), ...(refBranch ? { refBranch } : {}), ...(refCommit ? { refCommit } : {}) }));
     rowsByHash.set(key, row);
-    rowDetails.set(row, { blob: blobIdOf(text), items: JSON.parse(JSON.stringify(items)) });
+    rowDetails.set(row, { blob: blobIdOf(asCommitted(written)), items: JSON.parse(JSON.stringify(items)) });
     // Now and then, forget the rows no cached file uses any more (older versions of edited files).
     if (++internedSinceSweep >= 2000) {
       internedSinceSweep = 0;
@@ -694,10 +703,11 @@ const NEEDS_DECISION = 'needs-decision';
 const LATER = 'later';
 // A replay instance shows recorded state: it never writes to the backlog.
 const SETTLE_ENABLED = !process.env.MONITOR_STATE_DIR && !process.env.MONITOR_REPLAY && !reader.isReader;
-const runBacklog = (args, isExpected = () => false) => new Promise((resolve) => {
+const runBacklog = (args, isExpected = () => false, timeoutMs = BACKLOG_TIMEOUT_MS) => new Promise((resolve) => {
   const failed = (why) => { if (!isExpected(why)) console.error(`backlog ${args.slice(0, 3).join(' ')} failed: ${String(why).trim().split('\n')[0]}`); resolve({ ok: false, why }); };
   // where no child process can be started (a sandbox) execFile throws at once
-  try { execFile('backlog', args, { cwd: config.repo, encoding: 'utf8', timeout: BACKLOG_TIMEOUT_MS }, (err, _out, stderr) => (err ? failed(stderr || err.message) : resolve({ ok: true }))); }
+  const command = backlogCommand(args);
+  try { execFile(command.program, command.args, { cwd: config.repo, windowsHide: true, encoding: 'utf8', timeout: timeoutMs }, (err, _out, stderr) => (err ? failed(stderr || err.message) : resolve({ ok: true }))); }
   catch (e) { failed(e && e.message); }
 });
 const writeAnswer = async (request) => {
@@ -729,7 +739,21 @@ const applyIdeaLater = async (target, later) => {
   if (ok && !written) console.error(`backlog draft edit ${target} ended without an error, and the draft does not show the change`);
   return written;
 };
-const ideasBeingWritten = new Map(); // id -> Later or back: the state shows it at once, and another click on the idea waits
+// «Dismiss» on an idea: the owner's reason goes into the draft's notes, then the draft is archived. True only when the draft
+// is then gone from the drafts folder; the request stays for the coordinator otherwise.
+// Both calls end within the 30 seconds a write may take (lib/requests.js WRITE_MAX_MS): after that the click is the coordinator's.
+const IDEA_CALL_TIMEOUT_MS = 12 * 1000;
+const archiveIdea = async (target, note) => {
+  if (!SETTLE_ENABLED) return false;
+  const reason = String(note || '').trim();
+  // one argument with `=`: a reason that starts with a dash is not read as an option
+  if (reason && !(await runBacklog(['draft', 'edit', target, `--append-notes=${reason}`], undefined, IDEA_CALL_TIMEOUT_MS)).ok) return false;
+  const { ok } = await runBacklog(['draft', 'archive', target], undefined, IDEA_CALL_TIMEOUT_MS);
+  const archived = ok && !readSuggestions().some((idea) => idea.id === target);
+  if (ok && !archived) console.error(`backlog draft archive ${target} ended without an error, and the draft is still there`);
+  return archived;
+};
+const ideasBeingWritten = new Map(); // id -> Later or not while its draft is written: the state shows it at once, and another click on the idea waits
 const settling = new Set();
 const settleTries = new Map(); // target -> { count, nextAt }, only while the backlog write keeps failing
 const canSettle = (target) => {
@@ -1841,7 +1865,7 @@ const collectState = async () => {
 // ---- Background snapshot: rebuilt only when a watched file/ref changes (debounced), plus a 30s safety rebuild. ----
 // /api/state serves the latest snapshot instantly; machine load lives outside it and is merged in at serve time.
 const SAFETY_REFRESH_MS = 30000;
-const MACHINE_REFRESH_MS = 5000;
+const MACHINE_REFRESH_MS = LOOK_EVERY_MS;
 const DEBOUNCE_MS = 300;
 const DEBOUNCE_MAX_MS = 2000; // changes that never pause for DEBOUNCE_MS are read after this all the same
 let snapshot = null; // { json: string, state, at: ms, machineAt: number, rev: string, backlogStamp: string }
@@ -2113,6 +2137,8 @@ const USER_ACTION_DEFER_TYPES = new Set(['defer_user_action', 'undefer_user_acti
 const { read: deferredTasks, set: setTaskDeferred } = deferredList('deferred-tasks.json');
 const TASK_DEFER_TYPES = new Set(['defer_task', 'undefer_task']);
 const IDEA_DEFER_TYPES = new Set(['defer_suggestion', 'undefer_suggestion']); // written to the draft, so not always applied
+const IDEA_DISMISS = 'dismiss_suggestion'; // the draft is archived by the server, so not always applied either
+const IDEA_WRITE_TYPES = new Set([...IDEA_DEFER_TYPES, IDEA_DISMISS]);
 const SELF_APPLIED_TYPES = new Set([...DECISION_DEFER_TYPES, ...USER_ACTION_DEFER_TYPES, ...TASK_DEFER_TYPES]);
 
 // "Read" on the coordinator's answer to a note: applied here and not logged as a request, so it neither reaches the session nor waits for it.
@@ -2325,10 +2351,11 @@ const findItemFiles = (dir, prefix, id) => {
     let full;
     try { full = fs.realpathSync(path.join(dir, name)); } catch { continue; }
     if (!isInFolder(root, full) || !isReadableFile(fs.statSync(full))) continue;
-    let text;
-    try { text = fs.readFileSync(full, 'utf8'); } catch { continue; } // unreadable: the state's warnings say so
+    let written;
+    try { written = fs.readFileSync(full, 'utf8'); } catch { continue; } // unreadable: the state's warnings say so
+    const text = plainText(written);
     const meta = parseFrontmatter(text);
-    if (String(meta.id || '').toLowerCase() === id.toLowerCase()) out.push({ full, text, meta });
+    if (String(meta.id || '').toLowerCase() === id.toLowerCase()) out.push({ full, text, blob: blobIdOf(asCommitted(written)), meta });
   }
   return out;
 };
@@ -2384,7 +2411,7 @@ const readTaskDetails = async (id) => {
   const away = completed || newest(ARCHIVED_TASKS_DIR);
   const theirs = linked.map((wt) => ({ wt, file: newest(tasksDirOf(wt)) })).filter(({ file }) => file && file.text !== own?.text);
   const files = await taskBases.filesAt(main.head, theirs.map(({ wt }) => wt.head));
-  const copies = theirs.map((copy) => ({ ...copy, blobs: files.get(copy.wt.head)?.get(id) || [] })).filter(({ file, blobs }) => !own || !blobs.includes(blobIdOf(file.text)));
+  const copies = theirs.map((copy) => ({ ...copy, blobs: files.get(copy.wt.head)?.get(id) || [] })).filter(({ file, blobs }) => !own || !blobs.includes(file.blob));
   const olds = await taskBases.readTexts(copies.flatMap(({ blobs }) => blobs.slice(0, 1)));
   const settled = settleTask({
     main: own && taskDocOf(own.text), away: away && taskDocOf(away.text), mainUnread: !own && filesOfTasks(await markdownNames(tasksDirOf(main))).has(id),
@@ -2586,12 +2613,12 @@ const applySetting = (action) => {
 const settingFailure = (e) => (['EPERM', 'EACCES', 'EROFS'].includes(e && e.code)
   ? { code: e.code, hint: 'The monitor server may not read or write ~/.agentdesk. It was probably started inside the command sandbox: stop it, then start it outside the sandbox.' }
   : { hint: 'The file under ~/.agentdesk could not be written. The server log says why.' });
-// «Later» on an idea, after its request is on file (marked `writing`) and the click is answered. A write that fails leaves the request
-// pending: the idea goes back to where its draft says, and the click waits for the coordinator.
+// «Later», «Back to suggestions» or «Dismiss» on an idea, after its request is on file (marked `writing`) and the click is answered.
+// A write that fails leaves the request pending: the idea goes back to where its draft says, and the click waits for the coordinator.
 const writeIdea = async (request) => {
   let written = false;
-  try { written = await applyIdeaLater(request.target, request.type === 'defer_suggestion'); }
-  catch (e) { console.error('could not write Later on the idea', request.target, e && e.message); }
+  try { written = request.type === IDEA_DISMISS ? await archiveIdea(request.target, request.note) : await applyIdeaLater(request.target, request.type === 'defer_suggestion'); }
+  catch (e) { console.error('could not write the click on the idea', request.target, e && e.message); }
   try { endWrite(REQUESTS_FILE, request.id, written); }
   catch (e) { console.error('could not record the end of the write', request.target, e && e.message); }
   ideasBeingWritten.delete(request.target);
@@ -2627,7 +2654,7 @@ const runAction = async (action, clientId) => {
     ...(action.type === NOTE_TYPE ? { cardFp: action.fp } : {}), // what the card said when the note was sent (lib/owner-wait.js)
     createdAt: new Date().toISOString(),
     status: SELF_APPLIED_TYPES.has(action.type) || isSettingType(action.type) ? 'done' : 'pending',
-    ...(IDEA_DEFER_TYPES.has(action.type) ? { writing: true } : {}), // the watcher passes over it until the draft is written
+    ...(IDEA_WRITE_TYPES.has(action.type) ? { writing: true } : {}), // the watcher passes over it until the draft is written
   };
   let setting = null;
   if (isSettingType(action.type)) {
@@ -2651,9 +2678,11 @@ const runAction = async (action, clientId) => {
     if (DECISION_DEFER_TYPES.has(action.type)) setDecisionDeferred(action.target, action.type === 'defer_decision');
     else if (USER_ACTION_DEFER_TYPES.has(action.type)) setUserActionDeferred(action.target, action.type === 'defer_user_action');
     else if (TASK_DEFER_TYPES.has(action.type)) setTaskDeferred(action.target, action.type === 'defer_task');
-    else if (IDEA_DEFER_TYPES.has(action.type)) {
-      ideasBeingWritten.set(action.target, action.type === 'defer_suggestion'); // in the same tick as the check above
-      writeIdea(request).catch((e) => console.error('could not write Later on the idea', action.target, e && e.message));
+    else if (IDEA_WRITE_TYPES.has(action.type)) {
+      // in the same tick as the check above; a dismissed idea keeps its place until its draft is archived
+      const later = action.type === IDEA_DISMISS ? Boolean(readSuggestions().find((idea) => idea.id === action.target)?.deferred) : action.type === 'defer_suggestion';
+      ideasBeingWritten.set(action.target, later);
+      writeIdea(request).catch((e) => console.error('could not write the click on the idea', action.target, e && e.message));
     }
     // started in this same tick (no await since the request was written), so a state build cannot start a second write
     if (settlesCard) settled = settleCard(request);
@@ -2775,7 +2804,7 @@ const loadSavedPage = () => {
   return saved && typeof saved.html === 'string' ? { key: '', version: String(saved.version || ''), html: saved.html } : null;
 };
 const mainPage = () => {
-  const pageFile = path.join(__dirname, process.env.MONITOR_INDEX || 'index.html');
+  const pageFile = path.resolve(__dirname, process.env.MONITOR_INDEX || 'index.html');
   const stats = [pageFile, I18N_FILE].map((f) => fs.statSync(f));
   const key = stats.map((st) => `${st.mtimeMs}:${st.size}`).join('|');
   if (goodPage && goodPage.key === key) return goodPage;
@@ -2833,6 +2862,18 @@ const handleDiagnostics = async (res) => {
   }) });
 };
 
+// Only where no process is stopped from outside (lib/stop-request.js). The answer goes out first; a caller that keeps the line open is not waited for.
+const handleStop = (req, res, query) => {
+  const isToken = (sent) => tokenMatches(req) && sameToken(sent);
+  const refusal = stopRequestRefusal({ method: req.method, headers: req.headers, pid: new URLSearchParams(query).get('pid') }, { isToken, isTokenPrivate: tokenIsPrivate });
+  if (refusal) return sendJson(res, refusal.status, { error: refusal.error });
+  console.log(`${new Date().toISOString()} asked to stop, with this project's token`);
+  res.setHeader('Connection', 'close');
+  req.socket.once('close', shutdown);
+  setTimeout(shutdown, 500);
+  return sendJson(res, 200, { stopping: true, pid: process.pid });
+};
+
 const route = (req, res) => {
   if (!ALLOWED_HOSTS.has(String(req.headers.host || '').toLowerCase())) return sendJson(res, 403, { error: 'forbidden host' });
   const [pathname, query = ''] = String(req.url || '').split('#')[0].split('?');
@@ -2843,6 +2884,7 @@ const route = (req, res) => {
     if (req.method !== 'POST') return sendJson(res, 405, { error: 'POST only' });
     return handleAction(req, res);
   }
+  if (pathname === STOP_PATH && stopRefusal()) return handleStop(req, res, query);
   if (pathname === '/api/credit' || pathname.startsWith('/api/credit/')) return handleCredit(req, res, pathname.slice('/api/credit/'.length));
   if (req.method !== 'GET' && req.method !== 'HEAD') return sendJson(res, 405, { error: 'method not allowed' });
   if (pathname === '/api/requests/issued') return handleIssued(res, query);
@@ -2920,8 +2962,9 @@ const serve = () => http.createServer((req, res) => {
   if (WRITES_ENABLED && !process.env.AGENTDESK_KEEP_TEMP) setTimeout(() => removeLeftovers({ stateDir: STATE_DIR }).then((n) => n && console.log(`removed ${n} old folders of credit runs from the temp folder`)), 2000).unref?.();
   if (netProbe && !netFake) netProbe.start();
 });
+// also asked for by handleStop, where no process is stopped from outside (Windows)
+const shutdown = () => { stopAll(); netProbe && netProbe.stop(); scheduler.stop(); process.exit(0); };
 const ownProcess = () => {
-  const shutdown = () => { stopAll(); netProbe && netProbe.stop(); scheduler.stop(); process.exit(0); };
   process.on('SIGTERM', shutdown);
   process.on('SIGINT', shutdown);
   process.on('unhandledRejection', (e) => console.error('unhandled', e && e.message));

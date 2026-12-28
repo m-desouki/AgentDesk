@@ -93,7 +93,7 @@ const compactList = (list) => {
     ready: capped(list.ready, (line) => `${line.item}: ${stepText(line)}, ${line.priority} priority${line.dependents ? `, ${line.dependents} waiting on it` : ''}`),
     waiting: capped(list.waiting, (line) => `${line.item}: ${stepText(line)} waits on ${holdText(line.hold)}`),
     ...(list.idle.length ? { idleOver6h: capped(list.idle, (line) => `${line.item}: ${stepText(line)}`) } : {}),
-    room: { heavyAgents: `${heavy.running} of ${heavy.limit}`, load: `${load.one} of ${load.limit}${load.level === 'danger' ? ` (danger, above ${load.danger}: the monitor intervenes on this project's tests)` : load.high ? ' (high)' : ''}`, mainGate: main.waiting ? 'waiting for its turn' : main.running ? 'running' : 'free' },
+    room: { heavyAgents: `${heavy.running} of ${heavy.limit}`, load: load.one === null ? 'not known on this system' : `${load.one} of ${load.limit}${load.level === 'danger' ? ` (danger, above ${load.danger}: the monitor intervenes on this project's tests)` : load.high ? ' (high)' : ''}`, mainGate: main.waiting ? 'waiting for its turn' : main.running ? 'running' : 'free' },
   };
 };
 

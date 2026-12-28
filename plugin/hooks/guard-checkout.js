@@ -26,7 +26,7 @@ const logLine = (config, file, line) => {
 // The checkouts a directory belongs to, as a gate names them: its git top level, and the directory itself.
 const checkoutsOf = (dir) => {
   const found = [];
-  try { found.push(require('child_process').execFileSync('git', ['-C', dir, 'rev-parse', '--show-toplevel'], { encoding: 'utf8', timeout: 4000, stdio: ['ignore', 'pipe', 'ignore'] }).trim()); } catch { /* not a git folder, or git is missing */ }
+  try { found.push(require('child_process').execFileSync(require('../monitor/lib/program-path').programPath('git'), ['-C', dir, 'rev-parse', '--show-toplevel'], { encoding: 'utf8', timeout: 4000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }).trim()); } catch { /* not a git folder, or git is missing */ }
   found.push(dir);
   return [...new Set(found.filter(Boolean))];
 };

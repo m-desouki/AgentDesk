@@ -3,6 +3,7 @@
 // The last results give: latency (ms), loss (% of the recent window) and, after FAILS_FOR_DOWN failures in a row, when the outage began.
 // No dependencies.
 const { execFile } = require('child_process');
+const { systemProgram = (name) => name } = require('./platform'); // Windows only: elsewhere the name is enough
 
 const HOST = '1.1.1.1';
 const INTERVAL_MS = 10000;
@@ -11,10 +12,11 @@ const FAILS_FOR_DOWN = 3;
 const KILL_AFTER_MS = 5000;
 const SPAWN_FAILURES = ['ENOENT', 'EPERM', 'EACCES'];
 
-// `-W` is seconds on Linux and milliseconds on macOS/BSD: the same two-second wait needs a different number.
-const pingArgs = (host, platform = process.platform) => ['-c', '1', '-W', platform === 'linux' ? '2' : '2000', host];
+// `-W` is seconds on Linux and milliseconds on macOS/BSD: the same two-second wait needs a different number. Windows has other letters.
+const pingArgs = (host, platform = process.platform) => (platform === 'win32' ? ['-n', '1', '-w', '2000', host] : ['-c', '1', '-W', platform === 'linux' ? '2' : '2000', host]);
+// Windows writes the word before the number in the language of the computer ("time=14ms", "Zeit<1ms"): only the number counts.
 const parseLatency = (text) => {
-  const found = /time[=<]\s*([\d.]+)\s*ms/i.exec(String(text || ''));
+  const found = /[=<]\s*([\d.]+)\s*ms/i.exec(String(text || ''));
   return found ? Math.max(0, Math.round(Number(found[1]))) : null;
 };
 
@@ -52,7 +54,7 @@ const createNetProbe = ({ exec = execFile, host = HOST, intervalMs = INTERVAL_MS
       const at = now();
       const finish = (result) => { child = null; running = false; if (!stopped) record({ ...result, at }); resolve(true); };
       try {
-        child = exec('ping', pingArgs(host, platform), { timeout: KILL_AFTER_MS, encoding: 'utf8' }, (error, stdout) => {
+        child = exec(platform === 'win32' ? systemProgram('PING.EXE') : 'ping', pingArgs(host, platform), { windowsHide: true, timeout: KILL_AFTER_MS, encoding: 'utf8' }, (error, stdout) => {
           if (error && SPAWN_FAILURES.includes(error.code)) { giveUp(error); return finish({ ok: false, ms: null }); }
           const ms = error ? null : parseLatency(stdout);
           finish({ ok: !error && ms !== null, ms });

@@ -79,6 +79,10 @@ const emitDone = (ok, word = ok ? 'passed' : 'failed') => emitEvent(`GATE-DONE $
 const GATE_ID = /^[A-Za-z0-9][\w.-]{0,63}$/;
 if (!GATE_ID.test(task)) { console.error(`verify: invalid gate id ${JSON.stringify(task)} (use TASK-n, MAIN, or letters, digits, dot, dash, underscore)`); process.exit(2); }
 
+// a gate that is stopped or runs out of time must take its tests with it
+const { stopRefusal } = require('./lib/platform');
+if (stopRefusal()) { console.error(`gate: not started: ${stopRefusal()}, and a gate must be able to stop its tests`); emitDone(false); process.exit(1); }
+
 // AGENTDESK_GATE_BATCH=TASK-a,TASK-b: `merge TASK-a:<branch> TASK-b:<branch>` (lib/merge-batch.js) runs this one gate for the merges of
 // all these tasks; the record and the log name them.
 const batch = (envValue('AGENTDESK_GATE_BATCH') || '').split(',').filter(Boolean);

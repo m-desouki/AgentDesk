@@ -22,7 +22,7 @@ const AT_WORK = [{ phase: 'working' }];
 test('the line in the gear: the most urgent thing first, and nothing before the server has answered', () => {
   const cases = [[null, ''], [state(), 'on'], [state({ enabled: false }), 'offKey'], [state({ enabled: false }, { saved: false }), 'off'], [state({ isReady: false }, { saved: false }), 'noKey'],
     [state({}, { saved: false, mode: 'typed' }), 'on'], [state({ isReady: false }, { refused: true }), 'refused'], [state({ isReady: false }), 'yes'], [state({ capUsd: 0, leftUsd: 0 }), 'zero'], [state({ capUsd: 0, leftUsd: 0, isReady: false }), 'zero'], [state({ claude: false }), 'noClaude'], [state({ claude: null }), 'on'], [state({ leftUsd: 0.5 }), 'cap'],
-    [state({ leftUsd: 0.5, reservedUsd: 1 }), 'on'], [state({ results: 6 }), 'review'], [state({ results: 5 }), 'on'], [state({ results: 6, isPaused: true }), 'on'], [state({ enabled: false, problem: 'x' }), 'broken'], [state({ runs: AT_WORK }), 'running']];
+    [state({ leftUsd: 0.5, reservedUsd: 1 }), 'on'], [state({ results: 6 }), 'review'], [state({ results: 5 }), 'on'], [state({ results: 6, isPaused: true }), 'on'], [state({ enabled: false, problem: 'x' }), 'broken'], [state({ runs: AT_WORK }), 'running'], [state({ enabled: false, problem: 'x', isUnsupported: true }), 'unsupported']];
   for (const [credit, line] of cases) assert.equal(creditLine(credit), line, JSON.stringify(credit));
 });
 
@@ -51,11 +51,11 @@ const click = (selector) => `document.querySelector('${selector}').click()`;
 const text = (selector) => `document.querySelector('${selector}').textContent`;
 const shown = (selector) => `!!document.querySelector('${selector}')?.offsetParent`;
 const taskFile = (n, title) => [`backlog/tasks/task-${n} - Fix.md`, `---\nid: TASK-${n}\ntitle: ${title}\nstatus: To Do\nlabels:\n  - credit-ok\n---\n\n## Description\n\n<!-- SECTION:DESCRIPTION:BEGIN -->\nThe total is wrong.\n<!-- SECTION:DESCRIPTION:END -->\n`];
-const openCredit = async (t, { language = 'en', fakePlan = 'done', tasks = [taskFile(7, 'Fix the total')] } = {}) => {
+const openCredit = async (t, { language = 'en', fakePlan = 'done', isUnsupported = false, tasks = [taskFile(7, 'Fix the total')] } = {}) => {
   let tools;
   const page = await openPage(t, { net: false, language }, {
     files: Object.fromEntries(tasks), preload: ['credit-tools.js'],
-    moreEnv: (dir) => { const at = path.join(dir, 'tools'); fs.mkdirSync(at); tools = makeTools(at); return { CREDIT_TOOLS: JSON.stringify({ platform: 'darwin', programs: tools.mac, claude: tools.claude, fakePlan }) }; },
+    moreEnv: (dir) => { const at = path.join(dir, 'tools'); fs.mkdirSync(at); tools = makeTools(at); return { CREDIT_TOOLS: JSON.stringify({ platform: 'darwin', isUnsupported, programs: tools.mac, claude: tools.claude, fakePlan }) }; },
   });
   await page.load();
   return { ...page, tools };
@@ -137,6 +137,20 @@ test('from the key to the result: one yes, and the task runs by itself', { skip:
   assert.equal(page.includes(KEY.slice(0, 24)), false, 'no part of the key on the page');
 });
 
+test('where a run could not be stopped the panel says why it is off, and offers nothing', { skip: SKIP, timeout: TEST_MS }, async (t) => {
+  for (const language of ['en', 'ar']) {
+    const { run, eventually, size } = await openCredit(t, { language, isUnsupported: true });
+    await run(click('#gear'));
+    await eventually(`${shown('#credit-open')} && ${text('#credit-line')} === ${JSON.stringify(i18n.translate(language, 'credit.lineUnsupported'))}`, 'the row in the gear');
+    await run(click('#credit-open'));
+    assert.equal(await run(text('#credit-switch-sub')), i18n.translate(language, 'credit.unsupported'));
+    const offered = await run("[...document.querySelectorAll('#gear-credit button')].filter((b) => b.offsetParent && !b.disabled).map((b) => b.id)");
+    assert.deepEqual(offered, ['credit-back']);
+    await size(360, 500);
+    assert.equal(await run(FITS), true);
+  }
+});
+
 test('where work goes: chosen after the key, with the real count; the plan first is not there, and with the limit used up the share says that it pauses', { skip: SKIP, timeout: TEST_MS }, async (t) => {
   const agents = Object.fromEntries([1, 2, 3].map((n) => [`b${n}`, { id: `b${n}`, role: 'executor', status: 'done', task: `TASK-${20 + n}`, startedAt: `2026-12-0${n}T10:00:00Z`, updatedAt: `2026-12-0${n}T11:00:00Z` }]));
   const { run, eventually, key, size, tools } = await openCredit(t, { language: 'ar', tasks: [taskFile(7, 'x'), ['.monitor/state/archive/agents-before-20261204.json', JSON.stringify(agents)]] });
@@ -150,11 +164,12 @@ test('where work goes: chosen after the key, with the real count; the plan first
   await eventually("!document.querySelector('[data-credit-source=\"share\"]').disabled", 'the key');
   assert.equal(await run(pressed), 'credit');
   await run("document.querySelector('[data-credit-source=\"share\"]').focus()"); await key('Enter', 13, { text: '\r' });
-  await eventually(`${pressed} === 'share,3'`, 'the share');
+  // the buttons of the panel take no click while a change is on its way, and a poll can show its outcome before: wait for both
+  await eventually(`${pressed} === 'share,3' && !isCreditAsking`, 'the share');
   assert.equal(await run('document.activeElement.dataset.creditSource'), 'share', 'the focus stays');
   assert.equal(await run(`${text('#credit-source-sub')} === ${count({ plan: 3, credit: 0 })}`), true, 'the agents of the project, those of the archive too');
   await run(click('[data-credit-share="7"]'));
-  await eventually(`${pressed} === 'share,7'`, 'seven');
+  await eventually(`${pressed} === 'share,7' && !isCreditAsking`, 'seven');
   assert.deepEqual([await run("$('credit-sides').lastChild.style.width"), await run(`${text('#credit-side-credit')} === ${ar('credit.sideCredit', { n: '70%' })}`), tools.asked().length], ['70%', true, 0]);
   await run(click('#credit-switch'));
   await eventually(`${text('#credit-source-sub')} === ${count({ plan: 3, credit: 1 })}`, 'the real count');
@@ -210,7 +225,7 @@ test('a run at work is marked on its row and said over the work; stop all ends i
   await eventually(`!${shown('#creditbar')} && ${text('#credit-switch-sub')} === ${JSON.stringify(stoppedWords)}`, 'the end, and why');
   assert.deepEqual([tools.calls('claude').length, await run("$('credit-switch').getAttribute('aria-checked') + $('credit-switch').disabled")], [3, 'falsefalse'], 'the switch does not look on');
   await run(click('#credit-switch'));
-  await eventually(shown('#creditbar'), 'the next task after the new yes');
+  await eventually(`${shown('#creditbar')} && !isCreditAsking`, 'the next task after the new yes');
   assert.equal(tools.asked().length, 2);
   await run(click('#gear'));
   await run(click('#creditbar-stop'));
@@ -256,7 +271,8 @@ test('the limit: a slider and a number that are one value; it is saved by its bu
   assert.equal(await run(text('#credit-left')), JSON.parse(ar('credit.left', { left: '\u2068$250\u2069' })));
   // 0
   await run("{ const slider = $('credit-cap-slider'); slider.value = 0; slider.dispatchEvent(new Event('input')); }"); await run(click('#credit-cap-save'));
-  await eventually(`credit.capUsd === 0 && ${text('#credit-full')} === ${ar('credit.zero')} && ${shown('#credit-full')} && ${text('#credit-line')} === ${ar('credit.zero')}`, 'no spending');
+  // a poll can show the 0 while the save is still on its way, and the switch takes no click then
+  await eventually(`!isCreditAsking && credit.capUsd === 0 && ${text('#credit-full')} === ${ar('credit.zero')} && ${shown('#credit-full')} && ${text('#credit-line')} === ${ar('credit.zero')}`, 'no spending');
   assert.equal(tools.asked().length, 3, 'lowering asks nothing');
   await run(click('#credit-switch')); await eventually('!credit.enabled && !isCreditAsking', 'off'); await run(click('#credit-switch'));
   await eventually(`${text('#credit-note')}.includes(${ar('credit.refusals')}['no-limit'])`, 'why it is not turned on');
@@ -384,7 +400,8 @@ test('the switch is on only while the yes holds: off and faded without a key, an
   await run(type('50')); await run(click('#credit-cap-save')); await eventually('credit.capUsd === 50 && !isCreditAsking', 'the limit');
   await run(click('#credit-switch')); await eventually(`credit.isReady && ${look} === 'true,false'`, 'on');
   await run(click('#credit-delete'));
-  await eventually(`!credit.key.saved && ${look} === 'false,true' && ${sub} === 'All work is on the subscription. Add the key first.'`, 'off by itself, and why');
+  // after a change of the key the buttons are drawn again only by the next read: the button itself is waited for
+  await eventually(`!$('credit-add').disabled && !credit.key.saved && ${look} === 'false,true' && ${sub} === 'All work is on the subscription. Add the key first.'`, 'off by itself, and why');
   assert.deepEqual([await run('credit.enabled'), await run('credit.capUsd'), await run("getComputedStyle($('credit-switch')).opacity < 0.6"), await run(text('#credit-line'))], [false, 50, true, 'Off']);
   await run(click('#credit-add')); await eventually(`credit.key.saved && !isCreditAsking && ${look} === 'false,false'`, 'a new key, still off');
   const asked = tools.asked().length;

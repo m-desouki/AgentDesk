@@ -13,15 +13,17 @@ const MAX_FILE_BYTES = 1024 * 1024;
 const isReadableFile = (stat) => stat.isFile() && stat.size <= MAX_FILE_BYTES;
 // full: the file's real path; root: its folder's.
 const isInFolder = (root, full) => path.dirname(full) === root;
+// git on Windows checks files out with \r\n, and Windows editors put a mark (BOM) at the start: the same text without both.
+const plainText = (text) => (text.startsWith('\uFEFF') ? text.slice(1) : text).replace(/\r\n/g, '\n');
 
 // The text, or null when the file is not one to read. A file that is gone or not permitted throws, as fs does.
-const readSmallFile = (file) => (isReadableFile(fs.statSync(file)) ? fs.readFileSync(file, 'utf8') : null);
+const readSmallFile = (file) => (isReadableFile(fs.statSync(file)) ? plainText(fs.readFileSync(file, 'utf8')) : null);
 const readFolderFile = (dir, name) => (isInFolder(fs.realpathSync(dir), fs.realpathSync(path.join(dir, name))) ? readSmallFile(path.join(dir, name)) : null);
 // The text, or an error for a pipe or a device. A folder keeps the error fs has for it (EISDIR).
 const readPlainFile = (file) => {
   const stat = fs.statSync(file);
   if (!stat.isFile() && !stat.isDirectory()) throw Object.assign(new Error('it is not a plain file'), { code: 'ENOTFILE' });
-  return fs.readFileSync(file, 'utf8');
+  return plainText(fs.readFileSync(file, 'utf8'));
 };
 
 const HEAD_BYTES = 4096;
@@ -34,4 +36,4 @@ const readHead = (file) => {
   } finally { fs.closeSync(fd); }
 };
 
-module.exports = { MAX_FILE_BYTES, isReadableFile, isInFolder, readSmallFile, readFolderFile, readHead, readPlainFile };
+module.exports = { MAX_FILE_BYTES, plainText, isReadableFile, isInFolder, readSmallFile, readFolderFile, readHead, readPlainFile };

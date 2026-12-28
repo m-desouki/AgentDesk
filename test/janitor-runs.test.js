@@ -16,6 +16,8 @@ const { inspectPids } = require('../plugin/monitor/lib/file-lock');
 
 const psWorks = inspectPids([process.pid]).has(process.pid);
 const skip = !psWorks && 'ps is blocked here (sandbox)';
+// the janitor ends no process on Windows (stopRefusal in lib/platform/windows.js)
+const skipStop = skip || (process.platform === 'win32' && 'the janitor stops nothing on Windows');
 const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 const lines = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean) : []);
 const runLines = (stateDir) => lines(path.join(stateDir, 'janitor.jsonl')).map((line) => JSON.parse(line)).filter((row) => row.run);
@@ -117,7 +119,7 @@ test('janitor.auto false or janitor.enabled false: no run of the server’s own;
   assert.throws(() => configOf(makeProject({ config: { janitor: { auto: 'no' } } })), /janitor\.auto must be true or false/);
 });
 
-test('one --apply round at a time: with the lock held a run closes nothing and says refused', { skip }, () => {
+test('one --apply round at a time: with the lock held a run closes nothing and says refused', { skip: skipStop }, () => {
   const { project, isThere } = withLeftover();
   const dir = path.join(project.stateDir, 'run');
   assert.ok(gateLock.acquire('janitor-round', { dir }).ok);
@@ -135,7 +137,7 @@ test('one --apply round at a time: with the lock held a run closes nothing and s
   assert.ok(!fs.existsSync(path.join(dir, 'janitor-round.lock')));
 });
 
-test('the server runs the janitor when a row ends and says the result in /api/state', { skip }, async (t) => {
+test('the server runs the janitor when a row ends and says the result in /api/state', { skip: skipStop }, async (t) => {
   const port = await freePort();
   const { project, isThere } = withLeftover({ port, net: false, openInBrowser: false });
   const agents = path.join(project.stateDir, 'agents.json');
