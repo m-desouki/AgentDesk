@@ -68,30 +68,39 @@ const archivedCount = () => {
   return n;
 };
 
-// The rows of the last day archives, as the page's workers name their fields: for the count of the last tasks started (scheduler/credit-share.js),
-// which must not forget a task because a day has passed. A file is read again only when it changed.
+// The rows of the day archives, with what their readers need. A file is read again only when it changed.
 const RECENT_FILES = 14;
 const readRows = new Map(); // file -> { stamp, rows }
-const recentlyArchived = () => {
-  let names = [];
-  try { names = fs.readdirSync(ARCHIVE_DIR).filter((name) => /^agents-before-\d{8}\.json$/.test(name)).sort().slice(-RECENT_FILES); } catch { /* nothing archived yet */ }
-  for (const name of readRows.keys()) if (!names.includes(name)) readRows.delete(name);
-  return names.flatMap((name) => {
-    try {
-      const file = path.join(ARCHIVE_DIR, name);
-      const { mtimeMs, size } = fs.statSync(file);
-      const stamp = `${mtimeMs} ${size}`;
-      if (readRows.get(name)?.stamp !== stamp) {
-        const rows = Object.values(readStateJsonOr(file, {})).filter((row) => row && row.role === 'executor')
-          .map(({ id, role, kind, task, alsoTasks, sideOf, credit, startedAt }) => ({ name: id, role, kind, taskId: task, alsoTasks, sideOf, credit: credit === true, startedAt }));
-        readRows.set(name, { stamp, rows });
-      }
-      return readRows.get(name).rows;
-    } catch { return []; } // moved aside in between
-  });
+const dayNames = () => {
+  try { return fs.readdirSync(ARCHIVE_DIR).filter((name) => /^agents-before-\d{8}\.json$/.test(name)).sort(); } catch { return []; } // nothing archived yet
+};
+const rowsOfDay = (name) => {
+  try {
+    const file = path.join(ARCHIVE_DIR, name);
+    const { mtimeMs, size } = fs.statSync(file);
+    const stamp = `${mtimeMs} ${size}`;
+    if (readRows.get(name)?.stamp !== stamp) {
+      const rows = Object.values(readStateJsonOr(file, {})).filter((row) => row && typeof row === 'object')
+        .map(({ id, role, kind, task, alsoTasks, sideOf, credit, status, notStarted, startedAt }) => ({ id, role, kind, task, alsoTasks, sideOf, credit, status, notStarted, startedAt }));
+      readRows.set(name, { stamp, rows });
+    }
+    return readRows.get(name).rows;
+  } catch { return []; } // moved aside in between
 };
 
-module.exports = { archiveAgents, archivedCount, recentlyArchived };
+// Every archived row: for «Remaining», which must not forget that work on a task was begun because a day has passed.
+const archivedRows = () => {
+  const names = dayNames();
+  for (const name of readRows.keys()) if (!names.includes(name)) readRows.delete(name);
+  return names.flatMap(rowsOfDay);
+};
+
+// The rows of the last day archives, as the page's workers name their fields: for the count of the last tasks started (scheduler/credit-share.js),
+// which must not forget a task because a day has passed.
+const recentlyArchived = () => dayNames().slice(-RECENT_FILES).flatMap(rowsOfDay).filter((row) => row.role === 'executor')
+  .map(({ id, role, kind, task, alsoTasks, sideOf, credit, startedAt }) => ({ name: id, role, kind, taskId: task, alsoTasks, sideOf, credit: credit === true, startedAt }));
+
+module.exports = { archiveAgents, archivedCount, archivedRows, recentlyArchived };
 
 if (require.main === module) {
   const r = archiveAgents();

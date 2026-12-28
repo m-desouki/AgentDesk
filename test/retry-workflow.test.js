@@ -18,15 +18,25 @@ const failed = job('failure', 8);
 const WINDOWS = 'windows-latest, Node lts/*';
 const onWindows = (one) => ({ ...one, name: WINDOWS });
 
-// gh answers the two `api` calls from files, with the script's own filters, and writes down each call and a rerun
-function run(jobs, { apiError = false, rerunError = false, now = { run_attempt: 1, status: 'completed' } } = {}) {
+// one run of the list of runs; `repo` is the repository its branch is in
+const listed = (id, repo = 100) => ({ id, head_repository: { id: repo } });
+
+// gh answers the `api` calls from files, with the script's own filters, and writes down each call and a rerun
+function run(jobs, { apiError = false, rerunError = false, now = { run_attempt: 1, status: 'completed' }, event = 'push', branch = 'main', runs = [listed(7)], runsError = false } = {}) {
   const dir = tmpDir('agentdesk-retry-');
   const fake = (name, body) => fs.writeFileSync(path.join(dir, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
   fs.writeFileSync(path.join(dir, 'jobs.json'), JSON.stringify({ jobs }));
   fs.writeFileSync(path.join(dir, 'run.json'), JSON.stringify(now));
+  fs.writeFileSync(path.join(dir, 'runs.json'), JSON.stringify({ workflow_runs: runs }));
   fake('gh', `if [ "$1" = api ]; then
   echo "$2" >> '${dir}/calls'
   ${apiError ? 'echo "gh: HTTP 502" >&2; exit 1' : ':'}
+  if [ "$2" = -X ]; then
+    printf '%s\\n' "$@" > '${dir}/query'
+    ${runsError ? 'echo "gh: HTTP 500" >&2; exit 1' : ':'}
+    [ "$3 $4" = 'GET repos/o/r/actions/workflows/9/runs' ] && [ "\${11}" = --jq ] && exec jq -r "\${12}" '${dir}'/runs.json
+    exit 2
+  fi
   case "$2" in
     'repos/o/r/actions/runs/7/attempts/1/jobs?per_page=100') file=jobs.json ;;
     repos/o/r/actions/runs/7) file=run.json ;;
@@ -39,9 +49,9 @@ echo "$*" >> '${dir}/reruns'
 ${rerunError ? 'echo "gh: HTTP 403" >&2; exit 1' : ''}`);
   fake('sleep', ':');
   // -e is what GitHub gives a run step
-  const out = spawnSync('bash', ['-e', '-c', script], { encoding: 'utf8', env: { PATH: `${dir}:${process.env.PATH}`, GH_REPO: 'o/r', RUN_ID: '7', ATTEMPT: '1' } });
-  const log = path.join(dir, 'reruns');
-  return { status: out.status, stderr: out.stderr, reruns: fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim() : '' };
+  const out = spawnSync('bash', ['-e', '-c', script], { encoding: 'utf8', cwd: dir, env: { PATH: `${dir}:${process.env.PATH}`, GH_REPO: 'o/r', RUN_ID: '7', ATTEMPT: '1', EVENT: event, BRANCH: branch, HEAD_REPO_ID: '100', WORKFLOW_ID: '9' } });
+  const log = (name) => (fs.existsSync(path.join(dir, name)) ? fs.readFileSync(path.join(dir, name), 'utf8').trim() : '');
+  return { dir, status: out.status, stderr: out.stderr, reruns: log('reruns'), query: log('query').split('\n') };
 }
 
 test('jobs that never ran are rerun', { skip: noJq }, () => {
@@ -66,7 +76,7 @@ test('the optional Windows job is not looked at: red, it does not stop a rerun; 
     assert.equal(run([passed, windows]).reruns, '');
     assert.equal(run([failed, neverRan, windows]).reruns, '');
   }
-  assert.equal(run([neverRan, { ...failed, name: 'macos-latest, Node lts/*' }]).reruns, '', 'another job that failed still stops it');
+  assert.equal(run([neverRan, { ...failed, name: 'macos-latest, Node 26' }]).reruns, '', 'another job that failed still stops it');
 });
 
 test('the name the retry leaves out is the name of the optional job in the Tests workflow', () => {
@@ -90,9 +100,51 @@ test('an error of gh fails the step', { skip: noJq }, () => {
   assert.notEqual(run([neverRan], { rerunError: true }).status, 0);
 });
 
-test('the retry workflow starts only for a failed push run on main, at most twice, and may write to Actions only', () => {
-  assert.ok(retry.includes("\n    if: github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 3\n"));
-  assert.ok(retry.includes('\non:\n  workflow_run:\n    workflows: [Tests]\n    types: [completed]\n    branches: [main]\n\npermissions:\n  actions: write\n\njobs:\n'));
+test('the newest run of a pull request is rerun; a newer run of another fork with the same branch name does not count', { skip: noJq }, () => {
+  for (const runs of [[listed(7), listed(5)], [listed(8, 200), listed(7)]]) {
+    const out = run([neverRan], { event: 'pull_request', branch: 'fix', runs });
+    assert.equal(out.status, 0, out.stderr);
+    assert.equal(out.reruns, 'run rerun 7 --failed', JSON.stringify(runs));
+    assert.deepEqual(out.query.slice(4, 10), ['-f', 'event=pull_request', '-f', 'branch=fix', '-f', 'per_page=50']);
+  }
+});
+
+test('a run of a pull request is left alone when its head has a newer run, or none of its own is listed', { skip: noJq }, () => {
+  for (const runs of [[listed(8), listed(7)], [listed(7), listed(8)], [listed(7, 200)], []]) {
+    const out = run([neverRan], { event: 'pull_request', runs });
+    assert.equal(out.status, 0, out.stderr);
+    assert.equal(out.reruns, '', JSON.stringify(runs));
+  }
+});
+
+test('on a pull request too, a job that failed beside one that got no machine means no rerun', { skip: noJq }, () => {
+  const out = run([passed, neverRan, failed], { event: 'pull_request' });
+  assert.equal(out.status, 0, out.stderr);
+  assert.equal(out.reruns, '');
+});
+
+test('a push run asks for no list of runs; an error of that question fails a pull request run without a rerun', { skip: noJq }, () => {
+  const push = run([neverRan], { runsError: true });
+  assert.equal(push.reruns, 'run rerun 7 --failed');
+  assert.deepEqual(push.query, ['']);
+  const pull = run([neverRan], { event: 'pull_request', runsError: true });
+  assert.notEqual(pull.status, 0);
+  assert.equal(pull.reruns, '');
+  assert.match(pull.stderr, /HTTP 500/);
+});
+
+test('a branch name with spaces and shell characters is passed on as data', { skip: noJq }, () => {
+  const branch = 'a b $(touch owned) `touch owned` ; "\' *';
+  const out = run([neverRan], { event: 'pull_request', branch });
+  assert.equal(out.status, 0, out.stderr);
+  assert.equal(out.reruns, 'run rerun 7 --failed');
+  assert.ok(out.query.includes(`branch=${branch}`), out.query.join('|'));
+  assert.equal(fs.existsSync(path.join(out.dir, 'owned')), false);
+});
+
+test('the retry workflow starts only for a failed run of a pull request or of a push on main, at most twice, and may write to Actions only', () => {
+  assert.ok(retry.includes("\n    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 3 && (github.event.workflow_run.event == 'pull_request' || (github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main'))\n"));
+  assert.ok(retry.includes('\non:\n  workflow_run:\n    workflows: [Tests]\n    types: [completed]\n\npermissions:\n  actions: write\n\njobs:\n'));
   assert.equal(retry.match(/permissions:/g).length, 1);
   assert.ok(retry.includes('ATTEMPT: ${{ github.event.workflow_run.run_attempt }}\n'));
 });

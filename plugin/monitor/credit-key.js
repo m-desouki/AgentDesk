@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The Console key from the owner's own terminal, where the page's window cannot be opened: agentdesk credit-key add [id] | status | delete
 //   add      reads the key hidden and saves it in the system's store. Where there is no such store, it says which project's
-//            monitor waits for a key and up to what amount in all, and hands it over (lib/key-hand-over.js); it is kept in no file.
+//            monitor waits for a key and up to what amount for that key, and hands it over (lib/key-hand-over.js); it is kept in no file.
 //            Typing it is the yes to that amount. `id` is the one the page shows, needed when more than one waits
 //   status   whether a key is saved for this project, and since when
 //   delete   deletes this project's key, after a yes in a window of the system, frees it for another project, and turns the work on
@@ -30,7 +30,7 @@ const FAILURES = {
   'not-waiting': 'Nothing is waiting for a key.\nThis computer has no place to keep the key, so it is typed each time the monitor starts.\nTurn the work on, on the page, then type this command again.',
   gone: 'That project does not wait any more. The key was not used.',
   'no-project': 'No AgentDesk project can be read in this folder. Go to the folder of the project, then type this command again.',
-  'key-record': 'The list of which project uses which key cannot be read. Nothing was changed.\nDelete ~/.agentdesk/credit/key-owners.json, then add the key of each project again.\nThe keys of the other projects stay in the system store until each is saved again or deleted with credit-key delete.',
+  'key-record': 'The list of which project uses which key cannot be read. Nothing was changed.\nDelete ~/.agentdesk/credit/key-owners.json, then add the key of each project again.\nDeleting it makes a new random value: once a key is added again and you say yes, what was spent with it before no longer counts, in this project and in the others.\nThe keys of the other projects stay in the system store until each is saved again or deleted with credit-key delete.',
   busy: 'Another window or terminal is saving a key now. Nothing was changed. Try again in a moment.',
   debugger: 'A debugger is open on this command or on the monitor, and another program could read the key through it. Nothing was asked or changed.\nOpen another terminal, without NODE_OPTIONS, and type the command again. If it says so again, restart the monitor.',
   refused: 'Cancelled. Nothing was changed.',
@@ -46,7 +46,7 @@ const usage = () => { say(`usage: ${cliCommand('credit-key add [id]|status|delet
 
 // What a typed key says yes to is shown before the key is asked for: a question the owner did not ask for could be waiting too.
 const plain = (text) => String(text).replace(/[^\w.$-]/g, '').slice(0, 40);
-const nameOf = ({ id, project, usd }) => `project ${plain(project) || plain(id)}, up to ${plain(usd)} in all until you raise it`;
+const nameOf = ({ id, project, usd }) => `project ${plain(project) || plain(id)}, up to ${plain(usd)} with this key until you raise it`;
 const chooseWaiting = (id) => {
   const chosen = waitingMonitors().filter((waiting) => !id || waiting.id === id);
   if (!chosen.length) { fail('not-waiting'); return null; }
@@ -59,7 +59,7 @@ const chooseWaiting = (id) => {
 };
 const handOver = async (waiting, key) => {
   if (!await giveKey(waiting, key)) return fail('gone');
-  say('The key was handed over. It is not saved: after a restart you type it again.');
+  say('The key was handed over. It is not saved: after a stop, a crash or a restart of the computer you type it again.');
   return 0;
 };
 
@@ -108,7 +108,7 @@ const main = async (args, consoleKey = createConsoleKey({ ...projectHere(), proj
     const { saved, since, mode } = verb === 'delete' ? await consoleKey.remove() : await consoleKey.status();
     if (verb === 'delete') turnOff();
     if (verb === 'delete') say('This project uses no key now. The key it had can be used in another project.');
-    else say(saved ? `A Console key for this project is saved on this computer since ${since.slice(0, 10)}.` : mode === 'typed' ? 'No key is saved. This computer has no place to keep one, so it is typed each time the monitor starts.' : 'No Console key is saved for this project.');
+    else say(saved ? `A Console key for this project is saved on this computer since ${since.slice(0, 10)}.` : mode === 'typed' ? 'No key is saved. This computer has no place to keep one, so it is typed when the work on the credit is turned on.' : 'No Console key is saved for this project.');
     return 0;
   } catch (e) { return failed(e); }
 };

@@ -1,6 +1,7 @@
 #!/bin/sh
-# Claude Code hook (PostToolUse of Edit, Write, NotebookEdit): a cheap filter in front of session-guard.js. Node starts only for an
-# edit by the main session in a project that has a monitor; a subagent's edit, or any other project, ends here silently.
+# Claude Code hook (PreToolUse and PostToolUse of Edit, Write, NotebookEdit): a cheap filter in front of session-guard.js. Node starts
+# only for an edit by the main session in a project that has a monitor; a subagent's edit, or any other project, ends here silently.
+# PreToolUse refuses the main session's edit there (lib/coordinator-role.js), PostToolUse reminds it to dispatch.
 # read by the shell that Claude Code starts; should that be zsh, a pattern without a file would end the hook without a word
 [ -z "${ZSH_VERSION:-}" ] || emulate sh 2>/dev/null
 home=$HOME

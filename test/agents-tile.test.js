@@ -22,19 +22,22 @@ const open = async (t, language) => {
 const click = (selector) => `document.querySelector('${selector}').click()`;
 const CELL = `document.querySelector('#hcells .hc[data-jump="now-sec"]')`;
 // Each half: its number, how full its bar is, and whether it is dimmed.
-const HALVES = `[...${CELL}.querySelectorAll('.ag')].map((half) => [half.querySelector('.num').textContent, half.querySelector('.ag-bar i').style.width, half.classList.contains('zero')])`;
+const HALVES = `[...${CELL}.querySelectorAll('.ag')].map((half) => [half.querySelector('.num, .m').textContent, half.querySelector('.ag-bar i').style.width, half.classList.contains('zero')])`;
 const read = `[${HALVES}, ${CELL}.title, ${CELL}.getAttribute('aria-label')]`;
 
-test('two halves only while the yes holds, and the running task is named', { skip: SKIP, timeout: 120000 }, async (t) => {
+test('two halves while the yes holds, and the running task is named', { skip: SKIP, timeout: 120000 }, async (t) => {
   const { run, eventually, tools } = await open(t, 'ar');
   const ar = (name, vars) => i18n.translate('ar', name, vars);
   const plural = (name, n) => i18n.plural('ar', name, n);
-  const asBefore = async (why) => assert.deepEqual(await run(`[${CELL}.querySelector('.v').textContent, ${CELL}.querySelectorAll('.ag').length, getComputedStyle(${CELL}.querySelector('.k svg')).display]`), ['—', 0, 'none'], why);
+  const asBefore = async (why) => assert.deepEqual(await run(`[${CELL}.querySelector('.v').textContent, ${CELL}.querySelectorAll('.ag').length, ${CELL}.querySelectorAll('.bdg svg').length]`), ['—', 0, 1], why);
   await asBefore('credit off');
   tools.plan({ typed: KEY, confirm: 'yes' });
   await run(click('#gear')); await run(click('#credit-open'));
   await run(click('#credit-add')); await eventually("!$('credit-switch').disabled", 'the key');
-  await asBefore('a key alone is not a yes');
+  const off = () => eventually(`${CELL}.querySelector('.ag.off') && true`, 'the key half, off');
+  const offHalves = [['0', '0%', true], [i18n.translate('ar', 'ops').creditOff, '0%', true]];
+  await off();
+  assert.deepEqual(await run(HALVES), offHalves, 'a key alone is not a yes: its half is there, off');
   await run(click('#credit-switch'));
   await eventually(`${CELL}.querySelectorAll('.ag .num')[1]?.textContent === '1'`, 'the task on the credit');
   const [halves, tip, spoken] = await run(read);
@@ -43,20 +46,32 @@ test('two halves only while the yes holds, and the running task is named', { ski
   for (const said of words) { assert.ok(tip.includes(said), `tooltip: ${said}`); assert.ok(spoken.includes(said), `name: ${said}`); }
   for (const text of [tip, spoken]) assert.match(text, /TASK-7 · Fix the total 7/);
   await run(click('#creditbar-stop'));
-  await eventually(`!${CELL}.querySelector('.ag')`, 'stopped: the yes is gone, and the halves with it');
-  await asBefore('stopped');
+  await off();
+  assert.deepEqual(await run(HALVES), offHalves, 'stopped: the yes is gone, the card keeps its shape');
 });
 
 // Puts the state on the page and draws the strip with all its cells. What is measured of it goes in the same evaluation (drawn): the page's
-// own reads of the state and the schedule would put the server's answer back between two, and the Finish cell would be gone.
+// own reads of the state and the schedule would put the server's answer back between two, and the drawn state would be gone.
 const DRAW = ({ agents, limit, runs, atOnce }, on = true) => `(() => {
   lastState.work = { parallel: true, agents: ${limit}, paused: false };
   lastState.workers = Array.from({ length: ${agents} }, (_, i) => ({ name: 'exec-' + i, active: true, model: 'sonnet', role: 'executor' }));
   credit = ${on} ? { enabled: true, isReady: true, atOnce: ${atOnce}, key: { saved: true, mode: 'keychain' }, runs: Array.from({ length: ${runs} }, (_, i) => ({ id: 'r' + i, task: 'TASK-' + i, title: 'x', model: 'sonnet', phase: 'working' })), totalUsd: 0 } : { enabled: false, key: { saved: true }, totalUsd: 0, runs: [] }; // a key in both: the usage cell is the same
-  schedData = { eta: { minutes: 48, at: new Date(Date.now() + 2880000).toISOString(), confidence: { level: 2, samples: 4 }, stages: [], lo: 30, hi: 60 } };
   renderHealth();
 })()`;
-const drawn = (run, state, then, on) => run(`[${DRAW(state, on)}, ${then}][1]`);
+// Drawn, given two frames to lay out, and drawn again with the measure: a first layout after a new width can still be half the old one.
+const drawn = (run, state, then, on) => run(`(async () => {
+  ${DRAW(state, on)};
+  await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+  return [${DRAW(state, on)}, ${then}][1];
+})()`);
+// The new width reaches the page after the call for it has returned, on a busy machine also after two frames: the page is waited for.
+const resize = async ({ size, eventually }, width) => {
+  await size(width, 900);
+  await eventually(`innerWidth === ${width}`, `the width of ${width}px`);
+};
+// The strip follows a container query on its own width, and a classic scrollbar (Linux, Windows) takes 15 px of it once the page is taller
+// than the window: hidden, the width a test names is the layout width on every system.
+const NO_SCROLLBAR = "document.head.insertAdjacentHTML('beforeend', '<style>html { scrollbar-width: none; }</style>')";
 // What is wrong with the agents cell as drawn.
 const CHECK = `(() => {
   const cell = ${CELL}, value = cell.querySelector('.v'), box = value.getBoundingClientRect(), outer = cell.getBoundingClientRect(), wrong = [];
@@ -102,19 +117,42 @@ test('the bar is the running ones of the most at once, full beyond it, and a 0 i
   }
 });
 
+test('the key half: its count while on, the word for off with a saved key, and no half without a key', { skip: SKIP, timeout: 120000 }, async (t) => {
+  for (const language of ['ar', 'en']) {
+    const { run } = await open(t, language);
+    const word = i18n.translate(language, 'ops').creditOff;
+    assert.equal(word, { ar: 'مقفول', en: 'off' }[language]);
+    const state = { agents: 2, limit: 4, runs: 1, atOnce: 3 };
+    assert.deepEqual(await drawn(run, state, HALVES), [['2', '50%', false], ['1', '33%', false]], 'on');
+    // the number running alone, with no total and no slash; the total is in the tooltip and the screen-reader label
+    const [shown, title, label] = await drawn(run, state, `[[...${CELL}.querySelectorAll('.ag')].map((half) => half.textContent), ${CELL}.title, ${CELL}.getAttribute('aria-label')]`);
+    assert.deepEqual(shown, ['2', '1']);
+    for (const said of [i18n.translate(language, 'ops.planOf', { n: 2, max: 4 }), i18n.translate(language, 'ops.creditOf', { n: 1, max: 3 })]) assert.ok(title.includes(said) && label.includes(said), said);
+    const line = i18n.translate(language, 'ops.creditIsOff');
+    for (const [why, patch] of [['not enabled', 'enabled: false'], ['not ready', 'isReady: false'], ['a problem', "problem: 'x'"]]) {
+      const [halves, tip, spoken] = await drawn(run, state, `[(Object.assign(credit, { ${patch} }), renderHealth(), ${HALVES}), ${CELL}.title, ${CELL}.getAttribute('aria-label')]`);
+      assert.deepEqual(halves, [['2', '50%', false], [word, '0%', true]], why);
+      assert.ok(tip.includes(line) && spoken.includes(line), why);
+    }
+    assert.deepEqual(await drawn(run, state, `(credit.key = { saved: false }, renderHealth(), ${HALVES})`, false), [['2', '50%', false]], 'no key');
+  }
+});
+
 for (const language of ['ar', 'en']) {
   test(`the two halves are whole at every width, with two digits and a wider font (${language})`, { skip: SKIP, timeout: 120000 }, async (t) => {
-    const { run, size } = await open(t, language);
+    const page = await open(t, language);
+    const { run } = page;
+    await run(NO_SCROLLBAR);
     const worse = {};
     for (const font of ['system', 'wider']) {
-      if (font === 'wider') await run("document.head.insertAdjacentHTML('beforeend', '<style id=wide-numbers>.hc .v .num { font-size: 15px !important; }</style>')");
+      if (font === 'wider') await run("document.head.insertAdjacentHTML('beforeend', '<style id=wide-numbers>.hc .v .num { font-size: 16px !important; }</style>')");
       for (const [digits, state] of Object.entries(STATES)) {
         for (const width of WIDTHS) {
           const at = `${font}, ${digits} digits, ${width}px`;
-          await size(width, 900);
+          await resize(page, width);
           const before = await drawn(run, state, OTHERS, false);
           const [found, others] = await drawn(run, state, `[${CHECK}, ${OTHERS}]`);
-          assert.equal(found.cells, 6);
+          assert.equal(found.cells, 5);
           assert.deepEqual(found.wrong, [], at);
           if (width > 440) assert.equal(found.heights.length, 1, at);
           others.forEach((by, i) => { if (by > before[i]) (worse[`${font}-${digits}`] ||= []).push(`${width}: ${i} ${before[i]} to ${by}`); });
@@ -126,7 +164,7 @@ for (const language of ['ar', 'en']) {
     // Where the row is narrowest, a label wider than its column must not widen this cell's column at the cost of the others.
     await run("$('wide-numbers').remove()");
     for (const width of [441, 480]) {
-      await size(width, 900);
+      await resize(page, width);
       const before = await drawn(run, STATES.one, `[${WIDEN}, ${OTHERS}][1]`, false);
       const [others, { wrong }] = await drawn(run, STATES.one, `[${OTHERS}, ${CHECK}]`);
       assert.deepEqual([others.filter((by, i) => by > before[i]), wrong], [[], []], `wide labels, ${width}px`);
@@ -134,3 +172,27 @@ for (const language of ['ar', 'en']) {
     }
   });
 }
+
+// Five cards in one row from the narrowest width they fit in, never three and two; below it two, two and one.
+test('the strip is one row or the phone layout, and no card is cut in either', { skip: SKIP, timeout: 120000 }, async (t) => {
+  const checksWidths = process.platform === 'darwin'; // the fonts of macOS
+  if (!checksWidths) t.diagnostic('text widths depend on macOS fonts');
+  for (const language of ['ar', 'en']) {
+    const page = await open(t, language);
+    const { run } = page;
+    await run(NO_SCROLLBAR);
+    for (const width of [360, 559, 560, 570, 643, 768, 1000, 1178, 1280]) {
+      await resize(page, width);
+      const [rows, cut, layout] = await drawn(run, STATES.two, `(() => {
+        const cards = [...document.querySelectorAll('#hcells .hc')];
+        const cut = [...document.querySelectorAll('#hcells :is(.kt, .v)')].filter((el) => el.scrollWidth > el.clientWidth).map((el) => el.textContent);
+        const strip = document.querySelector('.panel.health').getBoundingClientRect().width; // said when it fails
+        return [cards.map((c) => Math.round(c.getBoundingClientRect().top)).reduce((all, top) => ({ ...all, [top]: (all[top] || 0) + 1 }), {}), cut, \`window \${innerWidth}, layout \${document.documentElement.clientWidth}, strip \${strip}, columns \${getComputedStyle(document.getElementById('hcells')).gridTemplateColumns}\`];
+      })()`);
+      assert.deepEqual(Object.values(rows), width < 560 ? [2, 2, 1] : [5], `${language} ${width}px: ${layout}`);
+      if (checksWidths && width >= 560) assert.deepEqual(cut, [], `${language} ${width}px: ${layout}`);
+      // the usage card's two figures stay on one line in the one row
+      if (checksWidths && width >= 560) assert.equal(await drawn(run, STATES.two, `new Set([...document.querySelectorAll('#hcells .fig')].map((f) => Math.round(f.getBoundingClientRect().top))).size`), 1, `${language} ${width}px`);
+    }
+  }
+});

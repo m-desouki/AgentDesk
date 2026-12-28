@@ -19,7 +19,7 @@ const stopOf = (record, { isAgreed = true } = {}) => {
 const YES = 'Nothing starts there until the owner turns it on again in the credit panel of the monitor and says yes in the window that opens';
 const WORDS = {
   limit: 'what is left of the spending limit covers no more task. Nothing starts there until the owner raises the limit in the credit panel of the monitor',
-  restart: `the monitor started again or the key changed, and the yes ended with that. ${YES}`,
+  restart: `the monitor was stopped or ended, the computer restarted, or the key changed, and the yes ended with that. ${YES}`,
 };
 const stopText = (reason) => `work on the owner's Console credit stopped by itself: ${WORDS[reason] || `${i18n.translate('en', 'credit.stops')[reason] || reason}. ${YES}`}. Only the owner can do that: tell them once, with the reason. Until then its tasks are yours to start`;
 const stopKey = (record, reason) => `${reason} ${reason === 'limit' ? record.capUsd : record.runs.at(-1)?.id || ''}`;

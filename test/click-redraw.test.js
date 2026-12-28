@@ -1,12 +1,12 @@
 // H4 in a real browser: a press that starts on a row, spans the 5 s redraw and ends on it is one click. The page's own
 // setHtml runs in headless Chrome, driven over the DevTools protocol (real mouse events, so the browser itself decides what a click
-// is). Skipped where no Chrome is installed, and on Node 20, which has no WebSocket. No dependencies: Node's WebSocket and fetch.
+// is). Skipped where no Chrome is installed. No dependencies: Node's WebSocket and fetch.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { tmpDir, waitFor } = require('./helpers');
-const { CHROME, startChrome } = require('./support/chrome');
+const { CHROME, startChrome, closeChrome } = require('./support/chrome');
 
 const html = fs.readFileSync(path.join(__dirname, '..', 'plugin', 'monitor', 'index.html'), 'utf8');
 const setHtmlCode = html.slice(html.indexOf('const drawnHtml = new Map();'), html.indexOf('// The health strip is patched cell by cell'));
@@ -22,7 +22,7 @@ const cdp = (url) => new Promise((resolve, reject) => {
   });
 });
 
-test('a press across a redraw is exactly one click with setHtml (and none with a plain innerHTML rebuild)', { skip: (!CHROME && 'no Chrome here') || (typeof WebSocket !== 'function' && 'this Node has no WebSocket (22 and later do)'), timeout: 60000 }, async (t) => {
+test('a press across a redraw is exactly one click with setHtml (and none with a plain innerHTML rebuild)', { skip: !CHROME && 'no Chrome here', timeout: 60000 }, async (t) => {
   const dir = tmpDir('agentdesk-chrome-');
   const page = path.join(dir, 'page.html');
   fs.writeFileSync(page, `<!doctype html><meta charset="utf-8"><div id="steps"></div><script>
@@ -37,7 +37,7 @@ test('a press across a redraw is exactly one click with setHtml (and none with a
   </script>`);
   const profile = path.join(dir, 'profile');
   const chrome = startChrome(profile);
-  t.after(async () => { const exited = new Promise((resolve) => chrome.once('exit', resolve)); chrome.kill('SIGKILL'); await exited; fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
+  t.after(async () => { await closeChrome(chrome, dir); });
   const portFile = path.join(profile, 'DevToolsActivePort');
   const port = await waitFor(() => { try { return fs.readFileSync(portFile, 'utf8').split('\n')[0].trim() || null; } catch { return null; } }, { what: 'Chrome to start', timeoutMs: 30000 });
   const target = await waitFor(async () => { try { return (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find((x) => x.type === 'page'); } catch { return null; } }, { what: 'a page target' });

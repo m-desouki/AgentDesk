@@ -153,7 +153,8 @@ test('view only: the line opens the drawer and nothing else; one GET, no POST, n
   assert.equal(/postAction|sendAction|actButton|method:|class="act\b|data-type=/.test(code), false);
   assert.equal(count(PAGES.en.schedBodyHtml(busy, NOW), '<button'), 0);
   assert.match(code, /if \(e\.target\.closest\('#sched-open'\)\) openSched\(\);/);
-  assert.match(html, /<div class="alerts" id="alerts" role="list"><\/div><div class="pausebar creditbar" .*<\/div><div class="pausebar" .*<\/div><div id="sched" hidden><\/div><\/section>/);
+  // inside the health section, the last of the lines under its cards (their panel closes, then the section)
+  assert.match(html, /id="health" [^\n]*<div class="alerts" id="alerts" role="list"><\/div><div class="pausebar creditbar" .*<\/div><div class="pausebar" .*<\/div><div id="sched" hidden><\/div><\/div><\/section>/);
   const drawer = between('<aside class="drawer sched-drawer" id="sched-drawer" role="dialog"', '</aside>');
   assert.equal(/role="tab/.test(drawer), false);
   assert.match(drawer, /class="sd-foot">.*data-i18n="sched\.ui\.foot"/);

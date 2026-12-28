@@ -1,12 +1,11 @@
-// The page in a real browser: headless Chrome over the DevTools protocol. SKIP says why not: no Chrome here, or Node 20, which has no
-// WebSocket.
+// The page in a real browser: headless Chrome over the DevTools protocol. SKIP says why not: no Chrome here.
 const fs = require('fs');
 const net = require('net');
 const path = require('path');
 const { makeProject, startScript, waitFor, tmpDir } = require('../helpers');
-const { CHROME, startChrome } = require('./chrome');
+const { CHROME, startChrome, stopChrome, removeDir } = require('./chrome');
 
-const SKIP = (!CHROME && 'no Chrome here') || (typeof WebSocket !== 'function' && 'this Node has no WebSocket (22 and later do)');
+const SKIP = !CHROME && 'no Chrome here';
 const connect = (url) => new Promise((resolve, reject) => {
   const ws = new WebSocket(url);
   let next = 0; const waiting = new Map();
@@ -21,6 +20,12 @@ const freePort = () => new Promise((resolve) => { const s = net.createServer(); 
 // the page, no next read is booked, and a new one never comes back. Clicks still reach the server.
 const CUT_OFF_CREDIT_READS = "{ creditTurn += 1; clearTimeout(creditTimer); const realFetch = window.fetch; window.fetch = (url, ...rest) => (url === '/api/credit' ? new Promise(() => {}) : realFetch(url, ...rest)); }";
 
+// A wait for the page ends the moment what it waits for is there. The most it takes is longer than the server's safety rebuild (30 s,
+// server.js): what a lost file event or a busy machine leaves to that rebuild is still seen.
+const WAIT_MS = 45000;
+// The limit of a whole test, which waits for the page several times: room for some slow waits, so that the one that fails is the one named.
+const TEST_MS = 5 * WAIT_MS;
+
 // The built page in Chrome, against a server of its own. config, files: of the project. moreEnv(dir), preload: for the server.
 const openPage = async (t, config = {}, { files, moreEnv = () => ({}), preload = [] } = {}) => {
   const port = await freePort();
@@ -34,11 +39,10 @@ const openPage = async (t, config = {}, { files, moreEnv = () => ({}), preload =
   let session;
   t.after(async () => {
     session?.close();
-    const exited = new Promise((resolve) => chrome.once('exit', resolve));
-    chrome.kill('SIGKILL'); await exited;
+    await stopChrome(chrome);
     server.child.kill('SIGTERM'); await server.exited;
     try { fs.chmodSync(env.AGENTDESK_HOME, 0o700); } catch { /* not made */ }
-    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    await removeDir(dir);
   });
   const base = `http://127.0.0.1:${port}`;
   await waitFor(async () => { try { return (await fetch(`${base}/api/state`)).ok; } catch { return false; } }, { what: 'the server', timeoutMs: 20000 });
@@ -51,10 +55,10 @@ const openPage = async (t, config = {}, { files, moreEnv = () => ({}), preload =
   const key = async (name, code, extra = {}) => { for (const type of ['keyDown', 'keyUp']) await session.send('Input.dispatchKeyEvent', { type, key: name, code: name, windowsVirtualKeyCode: code, ...extra }); };
   const load = async () => {
     await session.send('Page.navigate', { url: base });
-    await waitFor(() => run("typeof lastState !== 'undefined' && !!lastState && !document.getElementById('gear-project').hidden").catch(() => false), { what: 'the page', timeoutMs: 20000 });
+    await waitFor(() => run("typeof lastState !== 'undefined' && !!lastState && !document.getElementById('gear-project').hidden").catch(() => false), { what: 'the page', timeoutMs: WAIT_MS });
   };
   await size(570, 900);
-  return { project, env, base, session, run, size, permission, key, load, eventually: (expression, what) => waitFor(() => run(expression), { what, timeoutMs: 15000 }) };
+  return { project, env, base, session, run, size, permission, key, load, eventually: (expression, what) => waitFor(() => run(expression), { what, timeoutMs: WAIT_MS, retryThrows: true }) };
 };
 
-module.exports = { SKIP, openPage, CUT_OFF_CREDIT_READS };
+module.exports = { SKIP, WAIT_MS, TEST_MS, openPage, CUT_OFF_CREDIT_READS };

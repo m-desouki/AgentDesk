@@ -33,15 +33,29 @@ const processListRefused = () => {
   try { execFileSync('ps', ['-p', String(process.pid)], { timeout: 5000, stdio: 'ignore' }); return false; }
   catch (e) { return e.code === 'EPERM' || e.code === 'EACCES'; }
 };
+// The same for the server, which must go on answering while a `ps` hangs: true, false, or null when `ps` did not answer in time (not known:
+// ask again later). It never rejects and always ends.
+const processListRefusedAsync = () => new Promise((resolve) => {
+  const limit = setTimeout(resolve, ANSWER_MS, null);
+  const answer = (value) => { clearTimeout(limit); resolve(value); };
+  try {
+    execFile('ps', ['-p', String(process.pid)], { timeout: 3000, killSignal: 'SIGKILL', stdio: 'ignore' }, (e) => {
+      if (!e) answer(false);
+      else if (e.code === 'EPERM' || e.code === 'EACCES') answer(true);
+      else answer(e.killed || e.signal ? null : false);
+    });
+  } catch (e) { answer(e.code === 'EPERM' || e.code === 'EACCES'); }
+});
 
 // Why nothing may be stopped on this system, '' where stopping works. Asked before a signal is sent.
 const stopRefusal = () => '';
 
 // ---- One process, or a few ----
 
-// Its start time as `ps` prints it, or '' when ps is not allowed (sandbox) or the pid is gone.
-const startOf = (pid) => {
-  try { return execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', timeout: 5000, stdio: QUIET }).trim(); } catch { return ''; }
+// Its start time as `ps` prints it, or '' when ps is not allowed (sandbox) or the pid is gone. The text follows the language and time zone
+// of who asks: `env` fixes them for a caller that compares the text with another process's answer.
+const startOf = (pid, { env } = {}) => {
+  try { return execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', timeout: 5000, stdio: QUIET, ...(env ? { env } : {}) }).trim(); } catch { return ''; }
 };
 
 const LSTART_WIDTH = 24; // `Wed Nov 18 22:00:00 2026`
@@ -185,7 +199,7 @@ const namedProcesses = () => {
 };
 
 module.exports = {
-  toolProblem, processListRefused, stopRefusal, startOf, inspectPids, inspectPidsAsync, parentOf, workingDirOf, listenersOn, ageSeconds, LSTART_WIDTH, LOOK_EVERY_MS,
+  toolProblem, processListRefused, processListRefusedAsync, stopRefusal, startOf, inspectPids, inspectPidsAsync, parentOf, workingDirOf, listenersOn, ageSeconds, LSTART_WIDTH, LOOK_EVERY_MS,
   PS_COLUMNS, allProcesses, oneProcess, oneProcessAsync, allProcessesAsync, listeningPorts, workingDirsOf,
   listWithAge, listStates, listCommands, listWithStart, namedProcesses,
 };

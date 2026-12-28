@@ -307,20 +307,26 @@ const quote = (text) => `\`${String(text).slice(0, 80)}\``;
 
 // reasons: [] = the command may run. A pattern is tried against the gate's tree only: what started the gate is a shell or the session
 // itself, whose command line holds the text of whatever it was asked to run, so a pattern hit there says nothing.
-const decide = (analysis, { procs = [], gatePids = [] } = {}) => {
+// waitingPids: the gatePids that only wait for their turn; waitingOnly: every guarded gate does.
+const decide = (analysis, { procs = [], gatePids = [], waitingPids = [], waitingOnly = false } = {}) => {
+  const theGate = waitingOnly ? 'the waiting gate' : 'the running gate';
   const reasons = [];
   const { tree, ancestors, byPid } = gateTree(procs, gatePids);
+  // the gate a hit is on: the waiting one only when the pid is part of a waiting gate and of no running one
+  const partOf = (pids) => { const own = gateTree(procs, pids); return (pid) => pids.includes(pid) || own.tree.has(pid) || own.ancestors.has(pid); };
+  const inWaiting = partOf(waitingPids), inRunning = partOf(gatePids.filter((pid) => !waitingPids.includes(pid)));
+  const gateOf = (pid) => (inWaiting(pid) && !inRunning(pid) ? 'the waiting gate' : theGate);
   const guarded = procs.filter((proc) => tree.has(proc.pid));
   const listedGates = procs.filter((proc) => gatePids.includes(proc.pid));
   const gateProcs = listedGates.length ? listedGates : gatePids.map((pid) => ({ pid, ppid: 0, name: 'node', command: 'node monitor/verify.js' }));
-  if (analysis.everything) reasons.push('`kill -1` signals every process you own, the running gate included');
+  if (analysis.everything) reasons.push(`\`kill -1\` signals every process you own, ${theGate} included`);
   for (const rule of analysis.byPattern) {
     const shown = `${rule.tool}${rule.full ? ' -f' : ''} ${quote(rule.pattern || `-P ${rule.parent}`)}`;
     const scopedToParent = rule.parent !== '';
     if (scopedToParent && !Number.isInteger(rule.parent)) continue; // `pkill -P $$ …`: its own children, whatever the pattern
     if (!scopedToParent && !rule.invert && isGenericPattern(rule.pattern)) { reasons.push(`${shown} is a kill by a generic name: it takes every such process on the machine, the gate's included`); continue; }
     const hit = guarded.find((proc) => patternPicks(rule, proc));
-    if (hit) reasons.push(`${shown} matches a process of the running gate (${describeProc(hit)})`);
+    if (hit) reasons.push(`${shown} matches a process of ${gateOf(hit.pid)} (${describeProc(hit)})`);
     // (0.2.42) the gate pids are not in `tree` (a plain kill of verify.js is allowed), so a KILL by pattern is tried against them here.
     // Without a process list the pattern is tried against what a gate's command line looks like.
     const gateHit = rule.hard && gateProcs.find((proc) => patternPicks(rule, proc));
@@ -329,24 +335,24 @@ const decide = (analysis, { procs = [], gatePids = [] } = {}) => {
   for (const rule of analysis.byName) {
     if (isGenericPattern(rule.name)) { reasons.push(`killall ${quote(rule.name)} is a kill by a generic name: it takes every such process on the machine, the gate's included`); continue; }
     const hit = guarded.find((proc) => namePicks(rule, proc));
-    if (hit) reasons.push(`killall ${quote(rule.name)} matches a process of the running gate (${describeProc(hit)})`);
+    if (hit) reasons.push(`killall ${quote(rule.name)} matches a process of ${gateOf(hit.pid)} (${describeProc(hit)})`);
   }
   for (const pid of analysis.pids) {
-    if (tree.has(pid)) reasons.push(`pid ${pid} belongs to the running gate (${describeProc(byPid.get(pid))})`);
-    else if (ancestors.has(pid)) reasons.push(`pid ${pid} is what started the running gate (${describeProc(byPid.get(pid))}): killing it takes the gate down`);
+    if (tree.has(pid)) reasons.push(`pid ${pid} belongs to ${gateOf(pid)} (${describeProc(byPid.get(pid))})`);
+    else if (ancestors.has(pid)) reasons.push(`pid ${pid} is what started ${gateOf(pid)} (${describeProc(byPid.get(pid))}): killing it takes the gate down`);
   }
   // A plain kill of verify.js stops the gate cleanly; SIGKILL leaves npm, node --test, servers and Chrome running as orphans.
   for (const pid of analysis.hardPids || []) {
     if (gatePids.includes(pid)) reasons.push(`kill -9 (SIGKILL) of the gate's verify.js pid ${pid} leaves its whole test tree running: use a plain \`kill ${pid}\` (SIGTERM)`);
   }
   for (const group of analysis.groups) {
-    if (tree.has(group)) reasons.push(`process group ${group} is the running gate's own test tree`);
+    if (tree.has(group)) reasons.push(`process group ${group} is ${gateOf(group)}'s own test tree`);
   }
   for (const group of analysis.hardGroups || []) {
     if (gatePids.includes(group)) reasons.push(`kill -9 (SIGKILL) of process group ${group}, the gate's verify.js, leaves its whole test tree running: use a plain \`kill ${group}\` (SIGTERM)`);
   }
   for (const finder of analysis.byPort || []) {
-    reasons.push(`${quote(finder)} kills by port: the guard cannot see whose port it is, and the gate's servers listen on ports too, so no kill by port runs while a gate runs. Kill the pid you kept when you started the server`);
+    reasons.push(`${quote(finder)} kills by port: the guard cannot see whose port it is, and the gate's servers listen on ports too, so no kill by port runs while a gate ${waitingOnly ? 'waits for its turn' : 'runs'}. Kill the pid you kept when you started the server`);
   }
   return [...new Set(reasons)];
 };
@@ -354,8 +360,14 @@ const decide = (analysis, { procs = [], gatePids = [] } = {}) => {
 // Cheap first look, before anything is loaded or parsed: can this text kill at all?
 const mentionsKill = (text) => /(?:^|[^\w.-])(?:p?kill|killall|fuser)(?![\w.-])/.test(String(text)); // fuser -k (0.2.42)
 
-const blockMessage = (reasons, gateIds) => [
-  `Blocked by the AgentDesk kill guard: gate ${gateIds.map((id) => oneWord(id, '?')).join(', ')} is running in this project, and this command would hit processes you did not start.`,
+// waitingIds: the gates of gateIds that only wait for their turn; they are guarded like the running ones.
+const gatesSaid = (gateIds, waitingIds) => {
+  const named = (ids, state) => (ids.length ? `gate ${ids.map((id) => oneWord(id, '?')).join(', ')} is ${state}` : '');
+  return [named(gateIds.filter((id) => !waitingIds.includes(id)), 'running'), named(gateIds.filter((id) => waitingIds.includes(id)), 'waiting for its turn')].filter(Boolean).join(' and ');
+};
+
+const blockMessage = (reasons, gateIds, waitingIds = []) => [
+  `Blocked by the AgentDesk kill guard: ${gatesSaid(gateIds, waitingIds)} in this project, and this command would hit processes you did not start.`,
   ...reasons.map((reason) => `- ${reason}`),
   'Close only what you started: keep the pid when you start something (`cmd & pid=$!`, or `browser.close()` / `server.close()` in the script) and kill that pid.',
   'Never kill Chrome, Chromium or node by name or pattern while a gate runs. Leftovers from other work are the janitor\'s job (the AgentDesk `janitor` command), and it leaves a running gate alone.',

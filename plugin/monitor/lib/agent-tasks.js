@@ -5,15 +5,16 @@
 //               task and never moves its stage (lib/task-stage.js); once the parent has ended it no longer counts for the task.
 // Pure.
 const WORDS = require('./i18n-safe').match;
+const { sameTask } = require('./task-id');
 
 const TASK_ID = /^TASK-\d+(?:\.\d+)*$/;
 const idOf = (ref) => String(ref || '').trim().toUpperCase();
 const alsoTasksOf = (row) => {
   const main = idOf(row && row.task);
-  return [...new Set((row && Array.isArray(row.alsoTasks) ? row.alsoTasks : []).map(idOf))].filter((id) => TASK_ID.test(id) && id !== main);
+  return [...new Set((row && Array.isArray(row.alsoTasks) ? row.alsoTasks : []).map(idOf))].filter((id) => TASK_ID.test(id) && id !== main && !sameTask(id, main));
 };
 const tasksOf = (row) => [idOf(row && row.task), ...alsoTasksOf(row)].filter(Boolean);
-const worksOn = (row, id) => tasksOf(row).includes(idOf(id));
+const worksOn = (row, id) => tasksOf(row).some((task) => task === idOf(id) || sameTask(task, id));
 // Whether an agent's name ("exec-task-1.2-page") holds the number of the task: TASK-1 is not in the name of TASK-1.2's agent. The numbers are
 // read from the name and compared as text, so the id is never part of a pattern.
 const namesTask = (name, id) => TASK_ID.test(id) && [...String(name).matchAll(/task-?(\d+(?:\.\d+)*)/gi)].some(([, number]) => `TASK-${number}` === id);
@@ -92,4 +93,4 @@ const liveView = (agents, { isDone = () => false, isGone } = {}) => Object.fromE
   return [key, { ...row, task: open[0], alsoTasks: tasksOf(row).filter((id) => id !== open[0]) }];
 }));
 
-module.exports = { tasksOf, alsoTasksOf, worksOn, namesTask, alsoTasksIn, taskGivenIn, rowOfAgent, liveView };
+module.exports = { TASK_ID, tasksOf, alsoTasksOf, worksOn, namesTask, alsoTasksIn, taskGivenIn, rowOfAgent, liveView };

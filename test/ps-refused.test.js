@@ -41,7 +41,6 @@ const STAND_INS = {
 const OTHER_STAND_INS = {
   'says nothing': (ps) => fs.writeFileSync(ps, '#!/bin/sh\nexit 0\n', { mode: 0o755 }),
   'prints other words': (ps) => fs.writeFileSync(ps, '#!/bin/sh\necho "ps: no answer today"\nexit 1\n', { mode: 0o755 }),
-  'counts': (ps) => fs.writeFileSync(ps, '#!/bin/sh\necho call >> "$0.calls"\nexec /bin/ps "$@"\n', { mode: 0o755 }),
   'answers late': (ps) => fs.writeFileSync(ps, '#!/bin/sh\nsaid=$(/bin/ps "$@")\n/bin/sleep 4\necho "$said"\n', { mode: 0o755 }),
 };
 const linkTool = (bin, tool) => fs.symlinkSync(execFileSync('/bin/sh', ['-c', `command -v ${tool}`], { encoding: 'utf8' }).trim(), path.join(bin, tool));
@@ -150,16 +149,33 @@ test('while ps hangs the hook still refuses an agent on the task of a quiet run,
   assert.equal(JSON.parse(hook.stdout).hookSpecificOutput.permissionDecision, 'deny');
 });
 
+// The hook's look with `ps` answered inside the process: no program is started, so what is counted and timed does not depend on how busy the
+// machine is. A `ps` that hangs takes all the time it was given, on a clock that only it moves.
+const LOOK = `const childProcess = require('child_process'); const { execFileSync } = childProcess;
+let clock = Date.now(); Date.now = () => clock;
+const asked = [];
+childProcess.execFileSync = (file, args, options) => {
+  if (file !== 'ps') return execFileSync(file, args, options);
+  const pid = Number(args.at(-1));
+  asked.push(pid);
+  if (!process.env.PS_HANGS) return pid + ' 1 00:01 0.0 0 node';
+  clock += options.timeout;
+  throw new Error('spawnSync ps ETIMEDOUT');
+};
+const began = clock; const row = require(process.env.LIB_FILE).creditRunOn(JSON.parse(process.env.ROWS), ['TASK-7']);
+console.log(JSON.stringify({ found: row && row.id, asked, waited: clock - began }));`;
+
 test('the hook waits for ps once in all, not once for each quiet run, and asks about each server once', (t) => {
   const long = new Date(Date.now() - RUN_LIVES_MS - 60 * 1000).toISOString(); // past the life of a run: each of them is asked about
   const [one, two, three] = [runningProgram(t), runningProgram(t), runningProgram(t)].map(({ pid }) => pid);
   const rows = Object.fromEntries([one, one, two, three].map((serverPid, i) => [`credit-${i}`, { id: `credit-${i}`, task: 'TASK-7', status: 'working', credit: true, serverPid, startedAt: long, updatedAt: long }]));
-  const look = `const began = Date.now(); const row = claims.creditRunOn(${JSON.stringify(rows)}, ['TASK-7']); console.log(JSON.stringify([row && row.id, Date.now() - began]));`;
-  const [, waited] = JSON.parse(withClaims(tmpDir(), look, onPathWith('hangs')).stdout);
-  assert.ok(waited < 4500, `${waited} ms`);
-  const bin = onPathWith('counts');
-  assert.equal(JSON.parse(withClaims(tmpDir(), look, bin).stdout)[0], null, 'they began after their rows');
-  assert.equal(fs.readFileSync(path.join(bin, 'ps.calls'), 'utf8').trim().split('\n').length, 3);
+  const look = (env) => {
+    const done = spawnSync(process.execPath, ['-e', LOOK], { env: { ...process.env, ...env, LIB_FILE: path.join(MONITOR_DIR, 'lib', 'credit-claims'), ROWS: JSON.stringify(rows) }, encoding: 'utf8' });
+    assert.equal(done.status, 0, done.stderr);
+    return JSON.parse(done.stdout);
+  };
+  assert.deepEqual(look({ PS_HANGS: '1' }), { found: null, asked: [one], waited: 3000 }, 'the first question takes all the time: no other is put');
+  assert.deepEqual(look(), { found: null, asked: [one, two, three], waited: 0 }, 'they began after their rows');
 });
 
 test('an answer of ps that says nothing about the server, or comes late, takes no task from a run', (t) => {
@@ -195,14 +211,14 @@ run.done.then((result) => console.log(JSON.stringify(result)));`;
 for (const [how, { program = [], env = {}, outcome }] of Object.entries({
   'answers': { outcome: 'done' },
   'is refused by a sandbox': { program: ['/usr/bin/sandbox-exec', ...SANDBOX], outcome: 'no-key-given' },
-  'hangs': { env: { PS_HANGS: '1' }, outcome: 'no-key-given' },
+  'hangs': { env: { PS_HANGS: '1' }, outcome: 'no-key-given' }, // after the looks again with more time (LOOK_ALL_MS in key-channel.js)
 })) {
-  test(`a run on Console credit where ps ${how} ends as "${outcome}"`, { skip: !hasSandbox && 'no sandbox-exec here' }, () => {
+  test(`a run on Console credit where ps ${how} ends as "${outcome}"`, { skip: !hasSandbox && 'no sandbox-exec here', timeout: 180000 }, () => {
     const project = makeProject({ withGit: true });
     const tools = makeTools(tmpDir());
     const key = `sk-ant-api03-${'Fake_Key-0123456789abcdef'.repeat(3)}`;
     const [file, ...args] = [...program, process.execPath, '-e', RUN];
-    const done = spawnSync(file, args, { env: { ...process.env, ...env, LIB_FILE: path.join(MONITOR_DIR, 'lib', 'credit-run'), RUN_FACTS: JSON.stringify({ root: project.root, claude: tools.claude, key }) }, encoding: 'utf8', timeout: 90000 });
+    const done = spawnSync(file, args, { env: { ...process.env, ...env, LIB_FILE: path.join(MONITOR_DIR, 'lib', 'credit-run'), RUN_FACTS: JSON.stringify({ root: project.root, claude: tools.claude, key }) }, encoding: 'utf8', timeout: 150000 });
     assert.deepEqual([done.status, done.stderr], [0, ''], 'it ends, with no error that nobody handles');
     const result = JSON.parse(done.stdout);
     assert.equal(result.outcome, outcome);

@@ -83,6 +83,8 @@ test('before the monitor was ever started the session guard says nothing; after 
   fs.mkdirSync(project.stateDir, { recursive: true });
   fs.writeFileSync(path.join(project.stateDir, 'action-token'), 'x\n');
   assert.match(fire(stop), /"decision":"block"/);
+  fs.mkdirSync(path.join(project.stateDir, 'run'), { recursive: true });
+  fs.writeFileSync(path.join(project.stateDir, 'run', 'server.json'), '{"pid":1}\n'); // left by a server that crashed
   assert.match(fire({ hook_event_name: 'UserPromptSubmit', prompt: 'hello' }), /button watcher/);
 });
 

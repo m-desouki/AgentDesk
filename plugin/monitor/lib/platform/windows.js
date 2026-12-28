@@ -174,6 +174,7 @@ const systemProgram = (name) => path.join(SYSTEM, name);
 const workingDirOf = () => '';
 const workingDirsOf = () => ({});
 const processListRefused = () => false; // Claude Code has no command sandbox here
+const processListRefusedAsync = () => Promise.resolve(false); // the server's form of the same answer
 
 // Why nothing is stopped, for whoever would send a signal. A signal here ends one process at once and leaves its children.
 const stopRefusal = () => 'AgentDesk does not stop processes on Windows yet';
@@ -193,7 +194,7 @@ const toolProblem = (tool, { run = spawnSync } = {}) => {
 };
 
 module.exports = {
-  toolProblem, processListRefused, stopRefusal, startOf, inspectPids, inspectPidsAsync, parentOf, workingDirOf, listenersOn, systemProgram, ageSeconds, LSTART_WIDTH, LOOK_EVERY_MS,
+  toolProblem, processListRefused, processListRefusedAsync, stopRefusal, startOf, inspectPids, inspectPidsAsync, parentOf, workingDirOf, listenersOn, systemProgram, ageSeconds, LSTART_WIDTH, LOOK_EVERY_MS,
   PS_COLUMNS, allProcesses, oneProcess, oneProcessAsync, allProcessesAsync, listeningPorts, workingDirsOf,
   listWithAge, listStates, listCommands, listWithStart, namedProcesses,
   parseProcesses, parseListeners, // for the tests

@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { PLUGIN_DIR, filterOnlyRoot, git, makeStartedProject: makeProject, projectEnv, readJson, tmpDir } = require('./helpers');
+const { withoutRole, PLUGIN_DIR, filterOnlyRoot, git, makeStartedProject: makeProject, projectEnv, readJson, tmpDir } = require('./helpers');
 const { loadConfig } = require('../plugin/monitor/lib/config');
 
 const { hooks } = readJson(path.join(PLUGIN_DIR, 'hooks', 'hooks.json'));
@@ -27,7 +27,7 @@ const run = (project, command, event, { root = PLUGIN_DIR, env = {} } = {}) => {
   const output = JSON.parse(result.stdout);
   assert.deepEqual(Object.keys(output), ['hookSpecificOutput'], 'a reminder only: nothing is refused');
   assert.deepEqual(Object.keys(output.hookSpecificOutput).sort(), ['additionalContext', 'hookEventName']);
-  return output.hookSpecificOutput.additionalContext;
+  return withoutRole(output.hookSpecificOutput.additionalContext);
 };
 const prompt = (project, event = {}, options) => run(project, PROMPT, { hook_event_name: 'UserPromptSubmit', prompt: 'go on', ...event }, options);
 
@@ -136,7 +136,7 @@ test('work on Console credit that stopped by itself is said at the next prompt, 
   const say = (event) => prompt(project, event);
   assert.equal(say(), '');
   spend.changeCredit(root, { enabled: true, capUsd: 50 }, env);
-  const fail = (n) => { spend.reserve(root, { id: `r${n}`, task: `TASK-${n}`, model: 'sonnet', reserveUsd: 1.38, agreedUsd: 50 }, env); spend.settle(root, `r${n}`, { spentUsd: 0.1, basis: 'reported', outcome: 'cap' }, env); };
+  const fail = (n) => { spend.reserve(root, { id: `r${n}`, task: `TASK-${n}`, model: 'sonnet', reserveUsd: 1.38, agreedUsd: 50 }, env); spend.settle(root, `r${n}`, { spentUsd: 0.1, basis: 'reported', outcome: 'error' }, env); };
   fail(1); assert.equal(say(), '');
   fail(2); assert.match(say(), /credit stopped by itself: two tasks in a row failed\. .*says yes/);
   assert.equal(say(), '', 'once'); assert.notEqual(say({ session_id: 's2' }), '');

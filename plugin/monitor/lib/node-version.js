@@ -1,6 +1,6 @@
 // Stops with one line when Node.js is older than AgentDesk needs, instead of a SyntaxError or a failure somewhere later.
 // Loaded before anything else, so this file (and the script that loads it) keeps to syntax that old versions can still read.
-var REQUIRED_MAJOR = 20; // package.json "engines"
+var REQUIRED_MAJOR = 22; // package.json "engines"
 
 function nodeProblem(version) {
   var major = Number(String(version).replace(/^v/, '').split('.')[0]);

@@ -71,14 +71,17 @@ const readOwn = (file) => {
   } catch (e) { throw e instanceof BindingError ? e : new BindingError(e instanceof SyntaxError ? 'it is not valid JSON' : e.message); }
   finally { fs.closeSync(fd); }
 };
+// Gives the text it wrote.
 const writeOwn = (file, value) => {
-  if (files.isWindows) { files.privateFolder(path.dirname(file)); files.writePrivate(file, `${JSON.stringify(value, null, 2)}\n`); return; }
+  const text = `${JSON.stringify(value, null, 2)}\n`;
+  if (files.isWindows) { files.privateFolder(path.dirname(file)); files.writePrivate(file, text); return text; }
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   fs.chmodSync(path.dirname(file), 0o700);
   const temp = `${file}.${process.pid}.tmp`;
   fs.rmSync(temp, { force: true });
-  try { fs.writeFileSync(temp, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600, flag: 'wx' }); fs.renameSync(temp, file); }
+  try { fs.writeFileSync(temp, text, { mode: 0o600, flag: 'wx' }); fs.renameSync(temp, file); }
   catch (e) { fs.rmSync(temp, { force: true }); throw e; }
+  return text;
 };
 
 // The record of a session, or null when it was never bound. config is '' when it is not bound now. A record that cannot be used throws

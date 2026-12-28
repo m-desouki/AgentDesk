@@ -74,7 +74,7 @@ test('monitor_progress: the tool writes the same two fields, and refuses a numbe
 
 test('the monitor hands the report to the page with the agent, and leaves out anything that is not a 0-100 number or a line of text', () => {
   const server = fs.readFileSync(path.join(MONITOR_DIR, 'server.js'), 'utf8');
-  const reportedProgress = new Function(`${server.slice(server.indexOf('const reportedProgress ='), server.indexOf('const reportedProgress =') + server.slice(server.indexOf('const reportedProgress =')).indexOf('\n});') + 4)}; return reportedProgress;`)();
+  const reportedProgress = new Function('isExpectedMs', `${server.slice(server.indexOf('const reportedProgress ='), server.indexOf('const reportedProgress =') + server.slice(server.indexOf('const reportedProgress =')).indexOf('\n});') + 4)}; return reportedProgress;`)(require('../plugin/monitor/lib/expected-time').isExpectedMs);
   assert.deepEqual(reportedProgress({ progress: 40, step: ' writing tests ' }), { progress: 40, step: 'writing tests' });
   assert.deepEqual(reportedProgress({ progress: '40', step: 7 }), {});
   assert.deepEqual(reportedProgress({ progress: 120 }), {});
@@ -145,7 +145,7 @@ test('issue #2: monitor_progress and monitor_agent take expectedMinutes; the wir
 
   const server = fs.readFileSync(path.join(MONITOR_DIR, 'server.js'), 'utf8');
   const from = server.indexOf('const reportedProgress =');
-  const reportedProgress = new Function(`${server.slice(from, from + server.slice(from).indexOf('\n});') + 4)}; return reportedProgress;`)();
+  const reportedProgress = new Function('isExpectedMs', `${server.slice(from, from + server.slice(from).indexOf('\n});') + 4)}; return reportedProgress;`)(require('../plugin/monitor/lib/expected-time').isExpectedMs);
   assert.deepEqual(reportedProgress({ expectedMs: 60 * 60000 }), { expectedMs: 60 * 60000 });
   for (const bad of [0, 30000, 361 * 60000, '3600000', 90000.5, null]) assert.deepEqual(reportedProgress({ expectedMs: bad }), {}, String(bad));
 });
@@ -235,7 +235,7 @@ test('issue #3: monitor_agent and monitor_progress take waitingOn (TASK-n or non
 
   const server = fs.readFileSync(path.join(MONITOR_DIR, 'server.js'), 'utf8');
   const from = server.indexOf('const reportedProgress =');
-  const reportedProgress = new Function(`${server.slice(from, from + server.slice(from).indexOf('\n});') + 4)}; return reportedProgress;`)();
+  const reportedProgress = new Function('isExpectedMs', `${server.slice(from, from + server.slice(from).indexOf('\n});') + 4)}; return reportedProgress;`)(require('../plugin/monitor/lib/expected-time').isExpectedMs);
   assert.deepEqual(reportedProgress({ waitingOn: 'task-9' }), { waitingOn: 'TASK-9' });
   for (const bad of ['', 'DRAFT-2', 'TASK-9 ', 9, null, '<b>TASK-9</b>']) assert.equal(reportedProgress({ waitingOn: bad }).waitingOn, bad === 'TASK-9 ' ? 'TASK-9' : undefined, String(bad));
 });

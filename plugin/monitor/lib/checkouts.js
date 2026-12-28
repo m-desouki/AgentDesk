@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const { readHead } = require('./project-file');
 const files = require('./platform/files');
+const { realTarget, isInside } = require('./path-rules');
 
 // The folder's one true path: links followed, and on a disk that ignores letter case, the case it was made with.
 const realPath = (dir) => { try { return fs.realpathSync.native(dir); } catch { return path.resolve(dir); } };
@@ -16,42 +17,12 @@ const isSameFolder = (one, other) => {
 // Whether the root that a server names (/api/whoami) is the root of this config, which may itself be written through a link. The server's
 // word is not followed: a link in it can lead somewhere else than when that server started, and its project would be taken for this one.
 const isRootOf = (answered, root) => typeof answered === 'string' && path.isAbsolute(answered) && [root, realPath(root)].some((own) => files.key(own) === files.key(path.resolve(answered)));
-// Where a path really leads once every symlink on the way is followed, for a path that may not exist yet (its missing tail is
-// kept as written). A dangling link counts as the place it names: writing to it would create that place. Walked one step at a
-// time like the system does, because "link/.." is the parent of the link's target, not the folder that holds the link.
-const MAX_LINKS = 40;
-const followed = (target) => {
-  try { return fs.realpathSync(target); } catch { /* missing, dangling or a loop: walked below */ }
-  const steps = (text) => text.slice(path.parse(text).root.length).split(path.sep).filter((step) => step && step !== '.');
-  let real = path.parse(target).root;
-  let links = 0;
-  const todo = steps(target);
-  while (todo.length) {
-    const step = todo.shift();
-    if (step === '..') { real = path.dirname(real); continue; }
-    const at = path.join(real, step);
-    let link = null;
-    try { link = files.linkTarget(at, fs.readlinkSync(at)); } catch { /* not a link */ }
-    if (link === null) { real = at; continue; }
-    links += 1;
-    if (links > MAX_LINKS) return path.parse(target).root; // a loop leads nowhere: never inside
-    if (path.isAbsolute(link)) real = path.parse(link).root;
-    todo.unshift(...steps(link));
-  }
-  return real;
-};
 // The same with the case the disk has, as realPath gives it: that of the nearest folder that is there, and the rest as written.
 const realPlace = (target) => {
-  const place = files.isWindows ? followed(path.resolve(target)) : followed(target); // Windows takes `x\..` away before it looks at the disk
+  const place = realTarget(target);
   for (let at = place; ; at = path.dirname(at)) {
     try { return path.join(fs.realpathSync.native(at), path.relative(at, place)); } catch { if (at === path.dirname(at)) return place; }
   }
-};
-// On Windows a folder has more names than its real one: letter case, a short name (LONGNA~1), a drive letter for a share.
-const realTarget = files.isWindows ? realPlace : followed;
-const isInside = (folder, target) => {
-  const [outer, inner] = [folder, target].map(files.key);
-  return inner === outer || inner.startsWith(outer.endsWith(path.sep) ? outer : `${outer}${path.sep}`);
 };
 
 // `git worktree list --porcelain` -> [{ path, branch, head }], the main checkout first, as git names them.
@@ -89,12 +60,15 @@ const firstText = (file) => { try { return readHead(file); } catch { return ''; 
 
 // Another backlog folder of this project that holds tasks, for a configured one that does not exist; '' when there is none.
 const BACKLOG_SETTINGS = 'backlog.config.yml'; // Backlog.md writes it in the project's root when the folder has another name
-const otherBacklog = ({ root, repo, backlogDir }) => {
+// empty: without one that holds tasks, a backlog that has none yet counts too (a fresh `backlog init`).
+const otherBacklog = ({ root, repo, backlogDir }, { empty = false } = {}) => {
   if (fs.existsSync(backlogDir)) return '';
   const named = (dir) => ((/^backlog_directory:[ \t]*(\S[^\n]*)$/m.exec(firstText(path.join(dir, BACKLOG_SETTINGS))) || [])[1] || '').trim().replace(/^['"]|['"]$/g, '');
   const hasTasks = (dir) => { try { return fs.readdirSync(path.join(dir, 'tasks')).some((name) => name.endsWith('.md')); } catch { return false; } };
   const places = [...new Set([repo, root])].flatMap((dir) => [named(dir), 'backlog', '.backlog'].filter(Boolean).map((name) => path.resolve(dir, name)));
-  return places.find((dir) => isInside(root, dir) && hasTasks(dir)) || '';
+  const isBacklog = (dir) => ['tasks', 'config.yml'].some((name) => fs.existsSync(path.join(dir, name)));
+  const within = places.filter((dir) => isInside(root, dir));
+  return within.find(hasTasks) || (empty && within.find(isBacklog)) || '';
 };
 
 // The .git folder that holds the project's branches, found from the project's folder upwards; its own `.git` when there is none yet
