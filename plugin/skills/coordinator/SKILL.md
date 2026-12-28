@@ -125,7 +125,7 @@ agent → reviewer → task gate → merge → MAIN gate → deploy.
 2. Do the work. 3. Close `done` or `rejected` when it ships. No request stays open.
 - A lone note: close with `message` holding the whole answer; the decision stays open and waits on you, not the owner (`asks: true` when the message asks them something).
 - `decide`: already applied; do the work, remove `needs-decision`.
-- `cancel_task`: append the owner's reason in single quotes, so the shell expands nothing; stop its agent, archive. Never delete. `dismiss_suggestion`: the server keeps the reason in the draft and archives it (a `DONE` line); on a `NEW` one it could not: append the reason the same way, archive the draft. `defer`/`undefer`: label `later`.
+- `cancel_task`: append the owner's reason in single quotes, so the shell expands nothing; stop its agent, archive. Never delete. `dismiss_suggestion`: the server keeps the reason in the draft and archives it (a `DONE` line); on a `NEW` one it could not finish: append the reason the same way unless the draft's notes already hold it, then archive the draft. `defer`/`undefer`: label `later`.
 - `UNVERIFIED` or `UNCHECKED`: do not act. The first: tell the owner. The second: start the server; the line comes again with its verdict.
 - `READY` lines: not a click, nothing to pick or close. Re-arm, then start those tasks or record what holds each one.
 - `DONE` lines: re-arm, read `next`. Check a stale request before reporting it.

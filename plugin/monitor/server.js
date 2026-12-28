@@ -694,10 +694,10 @@ const NEEDS_DECISION = 'needs-decision';
 const LATER = 'later';
 // A replay instance shows recorded state: it never writes to the backlog.
 const SETTLE_ENABLED = !process.env.MONITOR_STATE_DIR && !process.env.MONITOR_REPLAY && !reader.isReader;
-const runBacklog = (args, isExpected = () => false) => new Promise((resolve) => {
+const runBacklog = (args, isExpected = () => false, timeoutMs = BACKLOG_TIMEOUT_MS) => new Promise((resolve) => {
   const failed = (why) => { if (!isExpected(why)) console.error(`backlog ${args.slice(0, 3).join(' ')} failed: ${String(why).trim().split('\n')[0]}`); resolve({ ok: false, why }); };
   // where no child process can be started (a sandbox) execFile throws at once
-  try { execFile('backlog', args, { cwd: config.repo, encoding: 'utf8', timeout: BACKLOG_TIMEOUT_MS }, (err, _out, stderr) => (err ? failed(stderr || err.message) : resolve({ ok: true }))); }
+  try { execFile('backlog', args, { cwd: config.repo, encoding: 'utf8', timeout: timeoutMs }, (err, _out, stderr) => (err ? failed(stderr || err.message) : resolve({ ok: true }))); }
   catch (e) { failed(e && e.message); }
 });
 const writeAnswer = async (request) => {
@@ -731,11 +731,14 @@ const applyIdeaLater = async (target, later) => {
 };
 // «Dismiss» on an idea: the owner's reason goes into the draft's notes, then the draft is archived. True only when the draft
 // is then gone from the drafts folder; the request stays for the coordinator otherwise.
-const archiveIdea = async (target, reason) => {
+// Both calls end within the 30 seconds a write may take (lib/requests.js WRITE_MAX_MS): after that the click is the coordinator's.
+const IDEA_CALL_TIMEOUT_MS = 12 * 1000;
+const archiveIdea = async (target, note) => {
   if (!SETTLE_ENABLED) return false;
+  const reason = String(note || '').trim();
   // one argument with `=`: a reason that starts with a dash is not read as an option
-  if (reason && !(await runBacklog(['draft', 'edit', target, `--append-notes=${reason}`])).ok) return false;
-  const { ok } = await runBacklog(['draft', 'archive', target]);
+  if (reason && !(await runBacklog(['draft', 'edit', target, `--append-notes=${reason}`], undefined, IDEA_CALL_TIMEOUT_MS)).ok) return false;
+  const { ok } = await runBacklog(['draft', 'archive', target], undefined, IDEA_CALL_TIMEOUT_MS);
   const archived = ok && !readSuggestions().some((idea) => idea.id === target);
   if (ok && !archived) console.error(`backlog draft archive ${target} ended without an error, and the draft is still there`);
   return archived;

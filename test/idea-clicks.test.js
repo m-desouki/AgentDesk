@@ -110,13 +110,14 @@ test('Dismiss on an idea: answered at once, then the server keeps the reason in 
   assert.ok(!(await s.state()).suggestions.some((idea) => idea.id === 'DRAFT-1'));
   assert.equal(s.requests().at(-1).status, 'done');
 
-  assert.deepEqual(await s.later({ type: 'dismiss_suggestion', target: 'DRAFT-3', note: '' }), [200, 'pending', 'done']);
+  assert.deepEqual(await s.later({ type: 'dismiss_suggestion', target: 'DRAFT-3', note: '  \n ' }), [200, 'pending', 'done']);
   assert.ok(fs.existsSync(path.join(s.project.root, archivedPath(3))));
   const calls = fs.readFileSync(path.join(s.stand, 'calls.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
-  assert.deepEqual(calls, [['draft', 'edit', 'DRAFT-1', '--append-notes=-not now, maybe never'], ['draft', 'archive', 'DRAFT-1'], ['draft', 'archive', 'DRAFT-3']], 'no reason, no notes');
+  assert.deepEqual(calls, [['draft', 'edit', 'DRAFT-1', '--append-notes=-not now, maybe never'], ['draft', 'archive', 'DRAFT-1'], ['draft', 'archive', 'DRAFT-3']], 'a blank reason writes no notes');
 
   await waitFor(() => (watcher.output().match(/^DONE /gm) || []).length === 2, { what: 'the two DONE lines' });
-  assert.match(watcher.output(), /^DONE [0-9a-f]{16} dismiss_suggestion DRAFT-1$/m);
+  assert.match(watcher.output(), /^DONE [0-9a-f]{16} dismiss_suggestion DRAFT-1 "-not now, maybe never"$/m, 'the reason, quoted as on a NEW line');
+  assert.match(watcher.output(), /^DONE [0-9a-f]{16} dismiss_suggestion DRAFT-3$/m);
   assert.doesNotMatch(watcher.output(), /^(NEW|OPEN) /m, 'nothing for the coordinator to do');
 });
 
@@ -273,4 +274,19 @@ test('the real backlog CLI adds and removes the label and keeps the draft', need
   const archived = fs.readFileSync(path.join(archive, fs.readdirSync(archive).find((name) => /^draft-1\b/i.test(name))), 'utf8');
   assert.ok(archived.includes('not for this project'), archived);
   assert.ok(archived.includes('kept as it is'), archived);
+});
+
+test('a write that ends after the coordinator took the click does not mark it done over the coordinator\'s status', () => {
+  const { addRequest, closeRequest, endWrite } = require('../plugin/monitor/lib/requests');
+  const { latestRequests } = require('../plugin/monitor/lib/open-requests');
+  const file = path.join(tmpDir('agentdesk-end-write-'), 'requests.jsonl');
+  const row = (id, target) => ({ id, type: 'dismiss_suggestion', target, choice: null, note: 'no', createdAt: new Date().toISOString(), status: 'pending', writing: true });
+  addRequest(file, row('aaaaaaaaaaaaaaaa', 'DRAFT-1'));
+  addRequest(file, row('bbbbbbbbbbbbbbbb', 'DRAFT-2'));
+  addRequest(file, row('cccccccccccccccc', 'DRAFT-3'));
+  closeRequest(file, { id: 'aaaaaaaaaaaaaaaa', status: 'picked' });
+  closeRequest(file, { id: 'bbbbbbbbbbbbbbbb', status: 'rejected', message: 'kept' });
+  for (const id of ['aaaaaaaaaaaaaaaa', 'bbbbbbbbbbbbbbbb', 'cccccccccccccccc']) endWrite(file, id, true);
+  const status = Object.fromEntries(latestRequests(fs.readFileSync(file, 'utf8')).map((r) => [r.target, [r.status, r.writing]]));
+  assert.deepEqual(status, { 'DRAFT-1': ['picked', false], 'DRAFT-2': ['rejected', false], 'DRAFT-3': ['done', false] });
 });

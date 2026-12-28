@@ -23,6 +23,7 @@
 //   NEW  <id> note <decision> "<typed note>"                       a note sent alone: the card stays open; close it with the answer as message
 //   OPEN <id> …                                                    the same, for requests already waiting when the watcher started
 //   DONE <id> <type> <target>                                      a defer/undefer, or a dismissed idea archived, the server already applied
+//        … "<reason>"                                              a dismissed idea's reason, quoted as on a NEW line
 //   (a «Later» or «Dismiss» on an idea is not printed while the server is writing it on the draft)
 //   DONE <id> set_agents 4 (at most 4 agents at once; …)           a setting of the page the server already applied (lib/work-settings.js)
 //   DONE <id> set_credit_limit 40 20 "31.5" (…; …)                 the same for the settings of Console credit (lib/credit-changes.js). They are said
@@ -40,7 +41,7 @@ const fs = require('fs');
 const path = require('path');
 const { StringDecoder } = require('string_decoder');
 const config = require('./lib/config').loadConfigOrExit('watch-buttons');
-const { describe, field, verdictLine } = require('./lib/watch-verdict');
+const { describe, field, quoted, verdictLine } = require('./lib/watch-verdict');
 const { isSettingType, changeText } = require('./lib/work-settings');
 const { isCreditChange, creditChangeText, foldChanges, isYoung } = require('./lib/credit-changes');
 const { askIssued } = require('./lib/issued-check');
@@ -119,7 +120,7 @@ const look = async (label, { isLast = false } = {}) => {
   // Defer/undefer clicks are applied by the server and logged as done; they are printed too so the coordinator sees them.
   const applied = rows.filter((row) => SELF_APPLIED.test(row.type || '') && row.status === 'done' && !seen.has(row.id));
   // At the start only those made since the last watcher ended are told; they never end the wait.
-  for (const row of applied) { seen.add(row.id); if (label === 'NEW' || Date.parse(row.createdAt) > lastWatchedAt) console.log(`DONE ${field(row.id)} ${field(row.type)} ${field(row.target)}`); }
+  for (const row of applied) { seen.add(row.id); if (label === 'NEW' || Date.parse(row.createdAt) > lastWatchedAt) console.log(`DONE ${field(row.id)} ${field(row.type)} ${field(row.target)}${row.type === 'dismiss_suggestion' && String(row.note || '').trim() ? ` ${quoted(String(row.note).trim())}` : ''}`); }
   const settings = rows.filter((row) => (isSettingType(row.type) || isCreditChange(row.type)) && row.status === 'done' && !seen.has(row.id));
   if (label === 'OPEN') for (const row of settings) if (!(Date.parse(row.createdAt) > lastWatchedAt)) seen.add(row.id);
   const now = Date.now();
