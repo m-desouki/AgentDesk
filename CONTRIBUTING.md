@@ -48,7 +48,7 @@ The folder must be new. Then run the command after `start it:` and open the addr
 Fork the repository and make a branch for your change. Open the pull request against `main`.
 
 - One change per pull request, with a description of what the owner or the coordinator will see differently.
-- `npm test` and `claude plugin validate plugin` pass (`npm test` with no file named runs the second too, where `claude` is on PATH). GitHub runs `npm test` on Linux and macOS (`.github/workflows/test.yml`), and on Windows in a job that may fail.
+- `npm test` and `claude plugin validate plugin` pass (`npm test` with no file named runs the second too, where `claude` is on PATH). GitHub runs `npm test` on Linux and macOS (`.github/workflows/test.yml`), and on Windows in a job that may fail. A macOS job cancelled after 15 minutes with no steps got no machine; no test ran. It is rerun automatically when nothing else failed.
 - Docs updated when behaviour, a config key, a command or a tool changes: `README.md`, `docs/GUIDE.md`, `docs/REFERENCE.md`, their Arabic versions (`README.ar.md`, `docs/ar/`), and a line in `CHANGELOG.md`. What the plugin does on a user's machine (a hook, a file, a program, a network use) is listed in full in one place, `plugin/README.md`: change it there.
 - Commit messages: a short subject that says what changed for the user, then why.
 
@@ -79,7 +79,7 @@ On a scratch project (a new folder, a free port, a Backlog.md backlog), with the
    Does the release mend a security fault in a file that `test/credit-host-files.json` lists? Then set `OLDEST_ACCEPTED` in `plugin/monitor/lib/credit-host-file.js` to its version. A credit host goes on with its old code after an update, and only this ends the older ones.
 3. `npm test`, `claude plugin validate plugin --profile directory --strict`.
 4. If the public repository is published from a clean copy, run `scripts/export-clean.sh` and check its output.
-5. After the push to `main`, wait until the tests pass on GitHub for that commit. They run after the push, so a failure is fixed in a new version, and the failed one is not released.
+5. After the push to `main`, wait until the tests pass on GitHub for that commit. They run after the push, so a failure is fixed in a new version, and the failed one is not released. A macOS job that got no machine is not a failure: a local macOS `npm test` of the same commit counts. A red Linux job stops the release.
 6. Make the release. Only a maintainer with write access to the repository does this, and it is public at once. The tag is the version with a `v` (`v1.0.0`), on the commit of `main` that brought that version in (the full 40-character hash). Run this in a checkout that has that version's `CHANGELOG.md`:
 
 ```
