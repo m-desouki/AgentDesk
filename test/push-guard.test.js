@@ -765,7 +765,7 @@ test('the ledger keeps no prompt text, lives in the agentdesk home, and a projec
 
 test('on-bash.sh starts the push guard only for words it cares about, and hooks.json runs it for Bash', () => {
   const hooks = JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'hooks', 'hooks.json'), 'utf8')).hooks;
-  assert.ok(hooks.PreToolUse.some((entry) => entry.matcher === 'Bash' && /on-bash\.sh\\?" push;/.test(entry.hooks[0].command)));
+  assert.ok(hooks.PreToolUse.some((entry) => entry.matcher === 'Bash' && /^set -- push "[^"]*\/on-bash\.sh"; eval /.test(entry.hooks[0].command)));
   const project = project532();
   setMode(project, 'block');
   const run = (command) => spawnSync('sh', [ON_BASH, 'push'], { cwd: project.root, input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', session_id: SESSION, cwd: project.root, tool_input: { command } }), encoding: 'utf8', env: projectEnv(project, { CLAUDE_PLUGIN_ROOT: PLUGIN_DIR }) });

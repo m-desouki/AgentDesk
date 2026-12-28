@@ -206,7 +206,7 @@ test('the hook answers deny, and lets through what it does not refuse or cannot 
 
 test('hooks.json starts the branch guard for Bash', () => {
   const { hooks } = JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'hooks', 'hooks.json'), 'utf8'));
-  const entry = hooks.PreToolUse.find((hook) => hook.matcher === 'Bash' && /on-bash\.sh" branch; exit 0$/.test(hook.hooks[0].command));
+  const entry = hooks.PreToolUse.find((hook) => hook.matcher === 'Bash' && /^set -- branch "[^"]*\/on-bash\.sh"; eval /.test(hook.hooks[0].command));
   assert.ok(entry, 'PreToolUse has a Bash entry for the branch guard');
   const project = projectOn('main');
   const viaShell = (command) => spawnSync('sh', ['-c', entry.hooks[0].command], { cwd: project.root, encoding: 'utf8', timeout: 30000, input: eventOf(project, command), env: projectEnv(project, { CLAUDE_PLUGIN_ROOT: PLUGIN_DIR, CLAUDE_PROJECT_DIR: project.root }) });
