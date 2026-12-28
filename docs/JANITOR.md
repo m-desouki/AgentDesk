@@ -11,7 +11,7 @@ Finds services we started and closes the ones whose work is finished, so leftove
 
 ## In short
 
-- **When it runs:** a full round when the monitor starts and then every 5 minutes, until `agentdesk stop`. A gate runs it before the tests, for dev servers, fixture servers and headless browsers only. The monitor server runs a full round when an agent's row ends and every 10 minutes (off with `janitor.auto: false`).
+- **When it runs:** the watcher that `agentdesk start` starts runs a full round at once and then every 5 minutes, until `agentdesk stop`. A gate runs it before the tests, for dev servers, fixture servers and headless browsers only. The monitor server also runs a full round of its own when an agent's row ends and every 10 minutes (off with `janitor.auto: false`).
 - **What it closes:** `next dev`, `next build` and `next start`, the test fixture server, headless Chrome, orphaned `node --test` runs and the search tests' Meilisearch, once they are older than 10 minutes and no gate or working agent uses them. Emulators and simulators only when the project lists them in `janitor.unscopedKinds`.
 - **What it removes:** merged, clean worktrees that were idle for 2 hours, with their branch; links in the worktrees folder that point nowhere; git's records of worktrees whose folder is gone.
 - **What it never touches:** other projects, other users' processes, your real browser, the monitor, protected ports, running gates, unmerged or uncommitted work. Without `lsof` it closes no process at all.
