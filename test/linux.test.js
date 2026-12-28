@@ -242,8 +242,9 @@ test('no git, no repository, no commit: one line each from init, start and the g
 });
 
 test('an old Node.js is named with the version that is needed, before anything else runs', () => {
-  assert.match(nodeProblem('v18.19.0'), /needs Node\.js 20 or newer; .* v18\.19\.0/);
-  assert.equal(nodeProblem('v20.0.0'), '');
+  assert.match(nodeProblem('v18.19.0'), /needs Node\.js 22 or newer; .* v18\.19\.0/);
+  assert.match(nodeProblem('v20.20.2'), /needs Node\.js 22 or newer/);
+  assert.equal(nodeProblem('v22.0.0'), '');
   assert.equal(nodeProblem('v26.1.0'), '');
   const { engines } = require('../package.json');
   assert.equal(engines.node, `>=${require('../plugin/monitor/lib/node-version').REQUIRED_MAJOR}`);
@@ -253,7 +254,7 @@ test('an old Node.js is named with the version that is needed, before anything e
   for (const [script, args] of [['control.js', ['status']], ['verify.js', ['MAIN']], ['janitor.js', []]]) {
     const out = runScript(project, script, args, { env: { NODE_OPTIONS: `--require ${preload}` } });
     assert.equal(out.status, 1, script);
-    assert.match(out.stderr, /^agentdesk: AgentDesk needs Node\.js 20 or newer[^\n]*\n$/);
+    assert.match(out.stderr, /^agentdesk: AgentDesk needs Node\.js 22 or newer[^\n]*\n$/);
   }
 });
 

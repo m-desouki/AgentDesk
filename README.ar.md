@@ -37,7 +37,7 @@ AgentDesk إضافة لـ Claude Code. تتحدث إلى جلسة Claude واح�
 
 ## التثبيت
 
-تحتاج إلى Claude Code على macOS أو Linux، وNode.js 20 أو أحدث، وgit و`ps` و`lsof`. أما Backlog.md فاختياري: من دونه لا توجد مهام ولا بطاقات قرار. ([المتطلبات كاملة](docs/ar/GUIDE.md#الخطوة-1-التحقق-من-المتطلبات))
+تحتاج إلى Claude Code على macOS أو Linux، وNode.js 22 أو أحدث، وgit و`ps` و`lsof`. أما Backlog.md فاختياري: من دونه لا توجد مهام ولا بطاقات قرار. ([المتطلبات كاملة](docs/ar/GUIDE.md#الخطوة-1-التحقق-من-المتطلبات))
 
 ### قبل أن تبدأ
 
@@ -99,7 +99,7 @@ curl -fsSL https://claude.ai/install.sh | bash
 echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc && source ~/.bashrc
 ```
 
-Node.js 24 من NodeSource (قد تكون حزمة `nodejs` في توزيعتك أقدم من 20):
+Node.js 24 من NodeSource (قد تكون حزمة `nodejs` في توزيعتك أقدم من 22):
 
 ```bash
 setup="$(mktemp)" && curl -fsSL https://deb.nodesource.com/setup_24.x -o "$setup" && sudo bash "$setup" && sudo apt install -y nodejs
@@ -336,7 +336,7 @@ backlog init
 
 AgentDesk أداة لمستخدم واحد، وليس حدا أمنيا. **الضغطة وسيلة للتيسير، وليست دليلا على أنك أنت من ضغط**: أي برنامج يعمل باسم مستخدمك يستطيع إرسال ضغطة. فاجعل الحذف والإنفاق وتغييرات بيئة الإنتاج مشروطة بكلام تكتبه في المحادثة، واذكر ذلك في <code dir="ltr">CLAUDE.md</code>.
 
-التفاصيل في [SECURITY.md](SECURITY.md)، و[قائمة hooks الكاملة](docs/ar/GUIDE.md#9-hooks-ما-الذي-يعمل-ومتى)، و[المشكلات المعروفة](docs/KNOWN-ISSUES.md).
+التفاصيل في [SECURITY.md](SECURITY.md)، و[قائمة hooks الكاملة](docs/ar/GUIDE.md#9-hooks-ما-الذي-يعمل-ومتى)، و[المشكلات المعروفة](docs/KNOWN-ISSUES.md) (بالإنجليزية).
 
 ## التحديث أو الإزالة
 

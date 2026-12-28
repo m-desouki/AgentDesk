@@ -8,7 +8,7 @@ This page says how to start and exactly what the plugin does on your machine. Pi
 
 ## Requirements
 
-Claude Code (terminal, or the Code tab of the desktop app) on macOS or Linux, Node.js 20 or later, and git. [Backlog.md](https://github.com/MrLesk/Backlog.md) is optional and adds tasks and decision cards. Windows, claude.ai chat and cloud sessions are not supported: the page has to run on the same machine as Claude Code. It also needs `ps` and `lsof`. Commands to check and install everything: the [guide](https://github.com/m-desouki/AgentDesk/blob/main/docs/GUIDE.md#step-1-check-the-requirements).
+Claude Code (terminal, or the Code tab of the desktop app) on macOS or Linux, Node.js 22 or later, and git. [Backlog.md](https://github.com/MrLesk/Backlog.md) is optional and adds tasks and decision cards. Windows, claude.ai chat and cloud sessions are not supported: the page has to run on the same machine as Claude Code. It also needs `ps` and `lsof`. Commands to check and install everything: the [guide](https://github.com/m-desouki/AgentDesk/blob/main/docs/GUIDE.md#step-1-check-the-requirements).
 
 ## Install
 
@@ -203,6 +203,5 @@ It is a tool for one user on one machine, not a security boundary. The page has 
 - [Guide and troubleshooting](https://github.com/m-desouki/AgentDesk/blob/main/docs/GUIDE.md), also [in Arabic](https://github.com/m-desouki/AgentDesk/blob/main/docs/ar/GUIDE.md)
 - [Report a problem or an idea](https://github.com/m-desouki/AgentDesk/issues)
 - [Report a security problem privately](https://github.com/m-desouki/AgentDesk/security)
-- Contact: [eng.mohameddesouki@gmail.com](mailto:eng.mohameddesouki@gmail.com)
 
 MIT licence. An independent project, not affiliated with or endorsed by Anthropic.

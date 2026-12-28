@@ -14,7 +14,7 @@
 # Run it again to update the scripts or the key; it keeps an existing signing key.
 set -euo pipefail
 U=agentdesk-gate
-IMAGE=agentdesk-gate:node22
+IMAGE=agentdesk-gate:node26
 LIB=/usr/local/libexec/agentdesk-gate
 HERE=$(cd "$(dirname "$0")" && pwd)
 CLIENT_KEY=${1:?the Mac runner public key}

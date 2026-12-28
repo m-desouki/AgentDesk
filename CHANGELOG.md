@@ -6,7 +6,7 @@ All notable changes. Versions follow [semantic versioning](https://semver.org): 
 
 **Update: work on your Console credit holds up far better, and new guards keep the coordinator to its role and your main branch to work that passed its gate.** A lost connection, a cut-off answer or a slow check no longer fails a paid run, your yes outlives a planned restart, and money goes out a slice at a time. The coordinator hands work to agents instead of editing files itself, says what it waits for, and its turn cannot end with ready work and nothing running. `agentdesk merge` moves main only to a commit that passed the full gate, an optional git hook holds to that, and a push guard checks the pushes and releases that Claude runs against your own words. Many faults are fixed, so everyone should update.
 
-To update, run `claude plugin marketplace update agentdesk`, then `claude plugin update agentdesk@agentdesk` (`claude plugin list` shows the name you have). Then restart Claude Code and run `/agentdesk:stop` and `/agentdesk:start` in the project's main folder. If `monitor.json` has a `deploy.backupPattern` without `{stamp}`, correct it or remove the key: it is now a config error. If you added the optional permission rule for the wait for your clicks, change the version in it.
+To update, run `claude plugin marketplace update agentdesk`, then `claude plugin update agentdesk@agentdesk` (`claude plugin list` shows the name you have). Then restart Claude Code and run `/agentdesk:stop` and `/agentdesk:start` in the project's main folder. If `monitor.json` has a `deploy.backupPattern` without `{stamp}`, correct it or remove the key: it is now a config error. If you added the optional permission rule for the wait for your clicks, change the version in it. AgentDesk now needs Node.js 22 or newer: check with `node --version` before you update.
 
 ### Work on your Console credit
 
@@ -78,6 +78,7 @@ To update, run `claude plugin marketplace update agentdesk`, then `claude plugin
 
 ### Other changes
 
+- **Node.js 22 or newer is now required.** Node 20 is past its end of life; the tests run on Node 22 and 26. The remote gate's image is now built on Node 26: a server gets it when you build the image there again and run `setup-server.sh` again.
 - **A `deploy.backupPattern` without `{stamp}` in `monitor.json` is now a config error**: nothing runs until you correct it or remove the key. An empty one still means no backup.
 - A `language` in `monitor.json` that AgentDesk does not have, and a `true` or `false` written in quotes, are now named by `init`, `start` and `status`.
 - Zero-padded task ids work: with Backlog's `zero_padded_ids`, `TASK-3` and `TASK-003` are the same task.
@@ -93,12 +94,13 @@ To update, run `claude plugin marketplace update agentdesk`, then `claude plugin
 - **Later** on a suggestion is applied and answered at once by the monitor.
 - `usage` says why `usage.pricesFile` could not be read, and your own `pricing` wins for the dated ids of a model.
 - A monitor you stopped no longer asks Claude for a button watcher. A background job that still gives signs of life is no longer closed after 12 hours, and time the machine slept does not count as an agent's silence. An agent waiting for its own child agent is no longer taken for gone.
+- `init` refuses an option it does not know (exit 2), as the reference says, instead of ignoring it: `--lang ar` no longer sets up an English project.
 - `init` and the monitor find a Backlog.md folder of another name when `backlogDir` is not set, and an entry of your own in `.claude/launch.json` is never replaced.
 - A new card no longer waits up to 30 seconds to show while other files keep changing: a change on disk is read within 2 seconds.
 - `GET /api/schedule/ready-pass` runs one real pass every 3 seconds, so a loop of requests cannot keep the scheduler rebuilding.
 - A broken `task-waits.json` is no longer written over by the server. A demo or test server no longer removes another server's temporary folders.
 - On Windows, a path that does not exist yet is no longer refused as outside the project.
-- On Node 20 the hidden key question no longer ends by an abort when its terminal closes, and a config file name with characters such as `(` or `+` is watched as written.
+- The hidden key question no longer ends by an abort when its terminal closes (seen on Node 20), and a config file name with characters such as `(` or `+` is watched as written.
 - The reference, the guide, the janitor page and the coordinator skill agree with the code where they did not.
 
 ### For people who work on AgentDesk
@@ -106,6 +108,7 @@ To update, run `claude plugin marketplace update agentdesk`, then `claude plugin
 - `scripts/compare-page.js` compares the page with the published release before a release, and `scripts/page-truth.js` lists where a running monitor's page contradicts git or the backlog.
 - `npm test` with no file named also runs `claude plugin validate plugin` where `claude` is on PATH; `node scripts/test.js <files>` runs only the named files; `npm run guards` runs the list-keeping tests in seconds; `npm run test:mac` is the macOS lane. Test runs use half the cores unless nothing else tests.
 - `scripts/owner-text-check.js` fails when a note typed on the monitor appears word for word in added lines.
+- `scripts/compare-page.js` keeps its result when a temp folder cannot be removed and only warns, and its Chrome writes almost no disk cache.
 - `CHANGELOG.md` merges with git's union driver, and a test guards against repeated bullets.
 
 ## 1.7.0 (2026-12-24)

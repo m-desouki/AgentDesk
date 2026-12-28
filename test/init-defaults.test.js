@@ -90,6 +90,19 @@ test('a port that is given and taken is refused, and unclear words are a usage e
   assert.equal(fs.existsSync(path.join(root, '.claude')), false);
 });
 
+test('an option init does not know is a usage error, and nothing is written', (t) => {
+  const root = folder(t, 'h');
+  for (const args of [['--lang', 'ar'], ['--name=foo', 'x'], ['--title', 'T', '--colour', 'red']]) {
+    const out = init(root, ...args);
+    assert.equal(out.status, 2, args.join(' '));
+    assert.match(out.stderr, /unknown option --/);
+  }
+  assert.equal(fs.existsSync(path.join(root, '.claude')), false);
+  const known = init(root, '--name', 'h', '--title', 'H', '--language', 'ar', '--repo', '.');
+  assert.equal(known.status, 0, known.stderr);
+  assert.equal(config(root).language, 'ar');
+});
+
 test('two projects that ended with one port: the second start says whose it is', { skip: !psWorks && 'ps is blocked here (sandbox)' }, async (t) => {
   const roots = [folder(t, 'f'), folder(t, 'g')];
   const port = String(quietPort());

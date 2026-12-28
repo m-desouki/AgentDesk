@@ -35,7 +35,7 @@ It is free, has no dependencies, needs no account, and keeps its data in your pr
 
 ## Install
 
-You need Claude Code on macOS or Linux, Node.js 20 or later, git, `ps` and `lsof`. Backlog.md is optional: without it there are no tasks and no decision cards. ([Full requirements](docs/GUIDE.md#step-1-check-the-requirements))
+You need Claude Code on macOS or Linux, Node.js 22 or later, git, `ps` and `lsof`. Backlog.md is optional: without it there are no tasks and no decision cards. ([Full requirements](docs/GUIDE.md#step-1-check-the-requirements))
 
 ### Before you start
 
@@ -97,7 +97,7 @@ curl -fsSL https://claude.ai/install.sh | bash
 echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc && source ~/.bashrc
 ```
 
-Node.js 24, from NodeSource (the `nodejs` package of your distribution can be older than 20):
+Node.js 24, from NodeSource (the `nodejs` package of your distribution can be older than 22):
 
 ```bash
 setup="$(mktemp)" && curl -fsSL https://deb.nodesource.com/setup_24.x -o "$setup" && sudo bash "$setup" && sudo apt install -y nodejs

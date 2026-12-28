@@ -51,7 +51,7 @@ test('plugin.json has only documented fields, its icon exists and its links are 
 test('the description says what the plugin shows, starts, stops and removes, and is the same in both manifests', () => {
   const market = JSON.parse(fs.readFileSync(path.join(REPO, '.claude-plugin', 'marketplace.json'), 'utf8')).plugins[0];
   assert.equal(market.description, manifest.description);
-  for (const fact of [/After \/agentdesk:start Claude starts ready tasks by itself/, /stops leftover processes/, /removes merged worktrees/, /Does nothing in a project until you run \/agentdesk:init/, /macOS and Linux, needs Node\.js 20/]) assert.match(manifest.description, fact);
+  for (const fact of [/After \/agentdesk:start Claude starts ready tasks by itself/, /stops leftover processes/, /removes merged worktrees/, /Does nothing in a project until you run \/agentdesk:init/, /macOS and Linux, needs Node\.js 22/]) assert.match(manifest.description, fact);
   assert.ok(manifest.description.length <= 400, `${manifest.description.length} characters`);
   const readme = fs.readFileSync(path.join(PLUGIN_DIR, 'README.md'), 'utf8');
   for (const fact of [/links in the worktrees folder that point nowhere/, /git worktree prune/, /deletes 30 days after/]) assert.match(readme, fact);
@@ -63,12 +63,15 @@ test('the listing page is in the plugin folder and links only to full addresses:
   for (const [, target] of readme.matchAll(/\]\(([^)\s]+)\)/g)) assert.match(target, /^(?:https:\/\/|mailto:|#)/, target);
 });
 
-test('the contact address is in the two manifests and on the listing page, and nowhere else', () => {
-  const contact = manifest.author.email;
+test('the contact address is the no-reply one in both manifests, and no tracked file links a mail address', () => {
+  const owner = JSON.parse(fs.readFileSync(path.join(REPO, '.claude-plugin', 'marketplace.json'), 'utf8')).owner;
+  assert.equal(manifest.author.email, 'noreply@agentdesk.invalid');
+  assert.equal(owner.email, 'noreply@agentdesk.invalid');
   const tracked = execFileSync('git', ['ls-files', '-co', '--exclude-standard'], { cwd: REPO, encoding: 'utf8' }).split('\n').filter(Boolean);
   const isRegularFile = (file) => fs.existsSync(path.join(REPO, file)) && fs.statSync(path.join(REPO, file)).isFile();
-  const holders = tracked.filter((file) => isRegularFile(file) && fs.readFileSync(path.join(REPO, file)).includes(contact));
-  assert.deepEqual(holders.sort(), ['.claude-plugin/marketplace.json', 'plugin/.claude-plugin/plugin.json', 'plugin/README.md']);
+  const mailLink = ['mail', 'to:'].join('');
+  const holders = tracked.filter((file) => /\.md$/.test(file) && isRegularFile(file) && fs.readFileSync(path.join(REPO, file), 'utf8').includes(mailLink));
+  assert.deepEqual(holders, []);
 });
 
 // Claude Code 2.1.145 refuses the whole of hooks.json over one event it does not know, and then no hook of the plugin runs. These are the
