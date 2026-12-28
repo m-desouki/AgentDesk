@@ -59,6 +59,9 @@ const DRAW = ({ agents, limit, runs, atOnce }, on = true) => `(() => {
   renderHealth();
 })()`;
 const drawn = (run, state, then, on) => run(`[${DRAW(state, on)}, ${then}][1]`);
+// The strip follows a container query on its own width, and a classic scrollbar (Linux, Windows) takes 15 px of it once the page is taller
+// than the window: hidden, the width a test names is the layout width on every system.
+const NO_SCROLLBAR = "document.head.insertAdjacentHTML('beforeend', '<style>html { scrollbar-width: none; }</style>')";
 // What is wrong with the agents cell as drawn.
 const CHECK = `(() => {
   const cell = ${CELL}, value = cell.querySelector('.v'), box = value.getBoundingClientRect(), outer = cell.getBoundingClientRect(), wrong = [];
@@ -128,6 +131,7 @@ test('the key half: its count while on, the word for off with a saved key, and n
 for (const language of ['ar', 'en']) {
   test(`the two halves are whole at every width, with two digits and a wider font (${language})`, { skip: SKIP, timeout: 120000 }, async (t) => {
     const { run, size } = await open(t, language);
+    await run(NO_SCROLLBAR);
     const worse = {};
     for (const font of ['system', 'wider']) {
       if (font === 'wider') await run("document.head.insertAdjacentHTML('beforeend', '<style id=wide-numbers>.hc .v .num { font-size: 16px !important; }</style>')");
@@ -164,17 +168,18 @@ test('the strip is one row or the phone layout, and no card is cut in either', {
   if (!checksWidths) t.diagnostic('text widths depend on macOS fonts');
   for (const language of ['ar', 'en']) {
     const { run, size } = await open(t, language);
+    await run(NO_SCROLLBAR);
     for (const width of [360, 559, 560, 570, 643, 768, 1000, 1178, 1280]) {
       await size(width, 900);
       // else a busy machine reads the width before (559 px for 560): wait, at most 5 s, until the page has the new width, then two frames
       const at = await run(`new Promise((done) => { const until = Date.now() + 5000; const look = () => (innerWidth === ${width} || Date.now() > until ? requestAnimationFrame(() => requestAnimationFrame(() => done(innerWidth))) : setTimeout(look, 20)); look(); })`);
       assert.equal(at, width, `${language}: the page took ${width}px`);
-      const [rows, cut] = await drawn(run, STATES.two, `(() => {
+      const [rows, cut, layout] = await drawn(run, STATES.two, `(() => {
         const cards = [...document.querySelectorAll('#hcells .hc')];
         const cut = [...document.querySelectorAll('#hcells :is(.kt, .v)')].filter((el) => el.scrollWidth > el.clientWidth).map((el) => el.textContent);
-        return [cards.map((c) => Math.round(c.getBoundingClientRect().top)).reduce((all, top) => ({ ...all, [top]: (all[top] || 0) + 1 }), {}), cut];
+        return [cards.map((c) => Math.round(c.getBoundingClientRect().top)).reduce((all, top) => ({ ...all, [top]: (all[top] || 0) + 1 }), {}), cut, document.documentElement.clientWidth];
       })()`);
-      assert.deepEqual(Object.values(rows), width < 560 ? [2, 2, 1] : [5], `${language} ${width}px`);
+      assert.deepEqual(Object.values(rows), width < 560 ? [2, 2, 1] : [5], `${language} ${width}px, layout ${layout}px`);
       if (checksWidths && width >= 560) assert.deepEqual(cut, [], `${language} ${width}px`);
       // the usage card's two figures stay on one line in the one row
       if (checksWidths && width >= 560) assert.equal(await drawn(run, STATES.two, `new Set([...document.querySelectorAll('#hcells .fig')].map((f) => Math.round(f.getBoundingClientRect().top))).size`), 1, `${language} ${width}px`);
