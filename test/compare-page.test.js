@@ -69,3 +69,20 @@ test('a button taken off the page stops the release until accepted; changed word
   assert.match(fs.readFileSync(path.join(dir, 'out', 'report.txt'), 'utf8'), /^accepted #ideas-btn \| en 570 \* \| decision-1$/m);
   assert.deepEqual(left(), []);
 });
+
+test('a temp folder that cannot be removed is a warning and keeps the result', { skip: SKIP, timeout: 180000 }, () => {
+  const dir = tmpDir('agentdesk-compare-test-');
+  const temp = path.join(dir, 'temp');
+  fs.mkdirSync(temp);
+  const env = { ...process.env, TMPDIR: temp, TMP: temp, TEMP: temp };
+  delete env.AGENTDESK_KEEP_TEMP;
+  const list = path.join(dir, 'accepted');
+  fs.writeFileSync(list, '');
+  // every removal in the script's temp folder throws ENOTEMPTY, as a Chrome cache still being written did
+  const run = spawnSync(process.execPath, ['--require', path.join(__dirname, 'support', 'rm-fails.js'), path.join(REPO, 'scripts', 'compare-page.js'), '--published', REPO, '--candidate', REPO,
+    '--widths', '570', '--languages', 'en', '--accept', list, '--out', path.join(dir, 'out')], { encoding: 'utf8', env, timeout: 110000 });
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.match(run.stdout, /^missing: 0;/m);
+  assert.match(run.stderr, /compare-page: warning: could not remove \S*agentdesk-compare-\S+: ENOTEMPTY/);
+  assert.doesNotMatch(run.stderr, /could not look/);
+});
