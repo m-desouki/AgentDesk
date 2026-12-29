@@ -21,8 +21,8 @@ const inMainCheckout = (file) => {
   return file;
 };
 
-// The file's path from the project root, or '' when the edit is the coordinator's own business: another place, the backlog, the
-// monitor's own folders, .claude or a CLAUDE.md.
+// The file's path from the project root, or '' when it gets no dispatch reminder: another place, the backlog, the monitor's own
+// folders, .claude or a CLAUDE.md. That does not open them to the coordinator: coordinator-role.js refuses its edits there too.
 const directEditOf = (config, event) => {
   if (!EDIT_TOOLS.includes(event.tool_name)) return '';
   const input = event.tool_input || {};

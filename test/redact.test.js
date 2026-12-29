@@ -28,6 +28,27 @@ test('bare tokens are masked by their shape, with no name before them; the prefi
   assert.equal(redact('password: hunter2', { prose: true }), 'password: ***');
 });
 
+test('more bare tokens: OpenAI, Slack, Google and npm keys and a JSON web token; look-alike words stay', () => {
+  const body = 'a1B2'.repeat(10);
+  const jwt = `eyJ${'hbGciOiJIUzI1NiJ9'}.eyJ${'zdWIiOiIxMjM0NTY3ODkwIn0'}.${'SflKxwRJSMeKKF2QT4fwpM'}`;
+  const cases = [
+    [`key sk-${body} here`, 'key sk-*** here'],
+    [`key sk-proj-${body}_x-y`, 'key sk-proj-***'],
+    [`slack xoxb-1234-5678-${body}`, 'slack xoxb-***'],
+    [`slack xoxp-${body}`, 'slack xoxp-***'],
+    [`maps AIza${'Sy'.repeat(18)}`, 'maps AIza***'],
+    [`npm npm_${body}`, 'npm npm_***'],
+    [`Bearer-less ${jwt} sent`, 'Bearer-less eyJ*** sent'],
+    [`gh gho_${body}`, 'gh gho_***'],
+  ];
+  for (const [text, expected] of cases) assert.equal(redact(text), expected);
+  assert.equal(redact(`sk-${'abcd1234'.repeat(4)}`), 'sk-***', 'a lower-case key with no dash is still a key');
+  assert.equal(redact(`sk-proj-${'aB3d-eF6h_'.repeat(4)}`), 'sk-proj-***', 'a key may hold dashes when it has capitals');
+  const hex = (n) => '0a1b2c3d4e5f6789'.repeat(8).slice(0, n);
+  for (const key of [`sk-or-v1-${hex(64)}`, `sk-proj-${hex(20)}-${hex(20)}`, `sk-live-${hex(24)}`]) assert.equal(redact(`key ${key} end`).includes(hex(20)), false, key);
+  for (const text of ['sk-learn-models-are-fine-here', 'sk-refactor-payment-flow-2', 'sk-test-fixtures-for-phase-2', 'task sk-fix-the-login-page-v3 done', 'sk-short1', 'xoxb-1', 'AIza is a prefix', 'npm_config_cache', 'eyJ.x.y', 'node_modules/eyJabc']) assert.equal(redact(text), text);
+});
+
 test('agent.js masks a token in the note and the step; feed.js masks it in the line', () => {
   const project = makeProject();
   const set = runScript(project, 'agent.js', ['exec-1', 'executor', 'working', 'TASK-7', `deploy with ${ANTHROPIC}`]);
@@ -55,7 +76,7 @@ test('(0.2.42) in prose a plain value after "name: " stays readable; a value sha
 });
 
 test('masking takes time in proportion to the text: one unbroken run of 400,000 characters is quick', () => {
-  const runs = ['a', '-', 'a-', '-a', 'a.', 'secret-', 'token', 'key ', 'a://', 'key="', ' -u ', '/abc', ' '];
+  const runs = ['a', '-', 'a-', '-a', 'a.', 'secret-', 'token', 'key ', 'a://', 'key="', ' -u ', '/abc', ' ', 'sk-', 'sk-a', 'eyJ', 'eyJaaaaaaaaa.', '-eyJ', '-eyJaaaaaaaa', '-sk-a1', 'xoxb-', 'AIza', 'npm_'];
   const ms = cpuMs(() => { for (const run of runs) for (const prose of [false, true]) redact(run.repeat(Math.floor(400000 / run.length)), { prose }); });
   assert.ok(ms < 3000, '80,000 characters used to take up to 18 s');
   // the names are still found wherever the word stands in them

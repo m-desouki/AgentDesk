@@ -1126,8 +1126,8 @@ test('the model column of the operations table centres every icon and its header
   assert.match(html, /\.ox-who \{ display: flex; align-items: center; justify-content: center; \}/);
   const script = scriptOf(html);
   assert.match(script, /<span class="ox-who">\$\{who\}<\/span>/);
-  assert.match(script, /<span class="ox-who">\$\{modelDot\(a\.model\) \|\| hostDot\(a\.host\) \|\| DASH\}<\/span>/);
-  assert.match(script, /<span class="ox-who">\$\{modelDot\(w\.model\) \|\| hostDot\(w\.host\) \|\| DASH\}<\/span>/);
+  assert.match(script, /<span class="ox-who">\$\{modelDot\(a\.model\) \|\| hostDot\(a\.host\) \|\| NO_MODEL\}<\/span>/);
+  assert.match(script, /<span class="ox-who">\$\{modelDot\(w\.model\) \|\| hostDot\(w\.host\) \|\| NO_MODEL\}<\/span>/);
   assert.match(script, /i === 2 \? ' class="ox-who"'/);
 });
 
@@ -2010,7 +2010,7 @@ for (const language of ['en', 'ar']) {
       num: String, bdiDir: () => '', textDir: () => '', fmtClock: () => '1:00', clock24: () => '', titleOf: () => '', deployNote: String, agentLabel: () => '', gateTitle: String,
       stIcon: (kind, label) => `<icon ${kind} ${label}>`, taskSign: (kind, label) => `<icon ${kind} ${label}>`, bugBefore: () => '', idCell: () => '', barCell: (p, seg) => `<bar ${seg}>`, pctCell: () => '', elapsedCell: () => '', agoC: () => '', ago: () => '',
       agentProgress: (a, phase) => ({ step: phase === 'run' ? a.step : '' }), agentUsual: () => null, stallClass: () => '', stallBadge: () => '', lineDir: () => '', modelDot: () => '', hostDot: () => '', modelBadge: () => '',
-      workerProgress: () => '', agentName: () => '', workerTask: () => '', DASH: '', ROLE: {}, ROLE_ICON: {}, ROLE_COLOR: {}, WHO_VERB: {}, workWord: pane.workWord, roleName: () => '', progressSources: new Map(), lastState: null, gates: null,
+      workerProgress: () => '', agentName: () => '', workerTask: () => '', DASH: '', NO_MODEL: '', ROLE: {}, ROLE_ICON: {}, ROLE_COLOR: {}, WHO_VERB: {}, workWord: pane.workWord, roleName: () => '', progressSources: new Map(), lastState: null, gates: null,
       clockOf: () => '', document: {}, Date, Object,
     });
     const job = (status, extra = {}) => ({ id: 'job-gate-1', name: 'job-gate-1', role: 'executor', note: 'x', status, live: status === 'working', startedAt: new Date(now - 90000).toISOString(), endedAt: new Date(now - 5000).toISOString(), ...extra });

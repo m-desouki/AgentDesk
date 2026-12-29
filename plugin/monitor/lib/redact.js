@@ -16,7 +16,19 @@ const BARE_TOKENS = [
   /\b(gh[pousr]_)[A-Za-z0-9]{16,}/g,
   /\b(github_pat_)[A-Za-z0-9_]{16,}/g,
   /\b((?:AKIA|ASIA))[0-9A-Z]{16}\b/g,
+  // Slack bot and user tokens, Google API keys, npm tokens, and a JSON web token (three base64url parts; the first one always
+  // starts with eyJ, the encoded `{"`). Not \b before it: \b holds after every dash, and a long run of -eyJ would be read again from each.
+  /\b(xox[abposr]-)[A-Za-z0-9-]{10,}/g,
+  /\b(AIza)[0-9A-Za-z_-]{30,}/g,
+  /\b(npm_)[A-Za-z0-9]{30,}/g,
+  /(?<![A-Za-z0-9_-])(eyJ)[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g,
 ];
+// OpenAI-style keys (sk-, sk-proj-, sk-svcacct-, sk-admin-; also sk-or-v1-, sk-live-): only a long run that holds a digit, and a
+// capital letter, no dash, or one dash-separated part of 20+ characters with a digit (sk-or-v1-<hex>), so dashed lower-case names like
+// sk-learn-models or sk-refactor-payment-flow-2 stay. The run is matched whole and only then looked at, so a run that is no key is
+// read once.
+const SK_KEY = /\b(sk-(?:proj-|svcacct-|admin-)?)([A-Za-z0-9_-]{20,})/g;
+const isKeyBody = (body) => /\d/.test(body) && (/[A-Z]/.test(body) || !body.includes('-') || body.split('-').some((part) => part.length >= 20 && /\d/.test(part)));
 // curl -u user:pass / --user user:pass (the user name stays)
 const USER_PASSWORD = /((?:^|\s)(?:-u|--user)(?:\s+|=))(?!\d+:\d+\b)(["']?)([^\s:"']+):[^\s"']+\2/g; // not `-u 1000:1000` (uid:gid)
 const MASK = '***';
@@ -30,6 +42,7 @@ const looksSecret = (value) => /^["']/.test(value) || (value.length >= 8 && /\d/
 // A bare word after a name is only masked when the name is a flag or is followed by = or : (so "the key idea" stays readable).
 // prose: text people wrote (a note, a feed line), where a short name followed by ": " is not taken for a secret.
 const redact = (text, { prose = false } = {}) => BARE_TOKENS.reduce((out, pattern) => out.replace(pattern, `$1${MASK}`), String(text ?? ''))
+  .replace(SK_KEY, (match, prefix, body) => (isKeyBody(body) ? `${prefix}${MASK}` : match))
   .replace(USER_PASSWORD, `$1$2$3:${MASK}$2`)
   .replace(URL_PASSWORD, `$1:${MASK}@`)
   .replace(BEARER, `$1 ${MASK}`)

@@ -538,7 +538,9 @@ test('its start: nothing of the environment that could change the program, the f
   const theirs = { PATH: '/opt/x:relative:/usr/bin', HOME: '/h', NODE_OPTIONS: '--inspect', NODE_PATH: '/evil', DYLD_INSERT_LIBRARIES: '/evil', LD_PRELOAD: '/evil', BASH_ENV: '/evil', ENV: '/evil', ANTHROPIC_API_KEY: KEY, CLAUDE_CODE_SESSION_ID: 's', GIT_DIR: '/evil', AGENTDESK_HOME: '/home/desk' };
   const { args, env } = hostCommand({ root: '/r', repo: '/r' }, theirs);
   assert.deepEqual(env, { LANG: 'en_US.UTF-8', PATH: '/opt/x:/usr/bin:/usr/bin:/bin', HOME: '/h', AGENTDESK_HOME: '/home/desk', CLAUDE_PROJECT_DIR: '/r' });
-  assert.deepEqual(args.slice(4), [...NO_DEBUGGER, path.join(MONITOR_DIR, 'credit-host.js')]);
+  const start = path.join(MONITOR_DIR, 'credit-host-start.sh');
+  assert.deepEqual(args, [start, process.execPath, ...NO_DEBUGGER, path.join(MONITOR_DIR, 'credit-host.js')], 'a fixed file for sh; the paths only as its arguments');
+  assert.deepEqual(fs.readFileSync(start, 'utf8').split('\n').filter((line) => line && !line.startsWith('#')), ['ulimit -c 0 || exit 1', 'exec "$@"']);
   // the same command with a program that says what it was given
   const extra = fs.openSync(__filename, 'r');
   t.after(() => fs.closeSync(extra));

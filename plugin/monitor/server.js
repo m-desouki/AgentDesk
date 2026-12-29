@@ -27,6 +27,7 @@ const { addRequest, closeRequest, endWrite, archiveClosedRequests } = require('.
 const { finishedClicks } = require('./lib/finished-clicks');
 const { isStaleRequest } = require('./lib/open-requests');
 const { settledByOwner, suggestionSettled, askedByDecision, isWithCoordinator, ownerWaiting } = require('./lib/owner-wait');
+const { ideaDecisions, inDecisionOf } = require('./lib/idea-decision');
 const { spentCheck, deferredIds, closeHandledSteps } = require('./lib/card-visibility');
 const { latestNotes, isOfThisDecision, markAnswerRead, readStamps } = require('./lib/note-answers');
 const { plainCommand } = require('./lib/plain-command');
@@ -694,10 +695,10 @@ const NEEDS_DECISION = 'needs-decision';
 const LATER = 'later';
 // A replay instance shows recorded state: it never writes to the backlog.
 const SETTLE_ENABLED = !process.env.MONITOR_STATE_DIR && !process.env.MONITOR_REPLAY && !reader.isReader;
-const runBacklog = (args, isExpected = () => false) => new Promise((resolve) => {
+const runBacklog = (args, isExpected = () => false, timeoutMs = BACKLOG_TIMEOUT_MS) => new Promise((resolve) => {
   const failed = (why) => { if (!isExpected(why)) console.error(`backlog ${args.slice(0, 3).join(' ')} failed: ${String(why).trim().split('\n')[0]}`); resolve({ ok: false, why }); };
   // where no child process can be started (a sandbox) execFile throws at once
-  try { execFile('backlog', args, { cwd: config.repo, encoding: 'utf8', timeout: BACKLOG_TIMEOUT_MS }, (err, _out, stderr) => (err ? failed(stderr || err.message) : resolve({ ok: true }))); }
+  try { execFile('backlog', args, { cwd: config.repo, encoding: 'utf8', timeout: timeoutMs }, (err, _out, stderr) => (err ? failed(stderr || err.message) : resolve({ ok: true }))); }
   catch (e) { failed(e && e.message); }
 });
 const writeAnswer = async (request) => {
@@ -729,7 +730,21 @@ const applyIdeaLater = async (target, later) => {
   if (ok && !written) console.error(`backlog draft edit ${target} ended without an error, and the draft does not show the change`);
   return written;
 };
-const ideasBeingWritten = new Map(); // id -> Later or back: the state shows it at once, and another click on the idea waits
+// «Dismiss» on an idea: the owner's reason goes into the draft's notes, then the draft is archived. True only when the draft
+// is then gone from the drafts folder; the request stays for the coordinator otherwise.
+// Both calls end within the 30 seconds a write may take (lib/requests.js WRITE_MAX_MS): after that the click is the coordinator's.
+const IDEA_CALL_TIMEOUT_MS = 12 * 1000;
+const archiveIdea = async (target, note) => {
+  if (!SETTLE_ENABLED) return false;
+  const reason = String(note || '').trim();
+  // one argument with `=`: a reason that starts with a dash is not read as an option
+  if (reason && !(await runBacklog(['draft', 'edit', target, `--append-notes=${reason}`], undefined, IDEA_CALL_TIMEOUT_MS)).ok) return false;
+  const { ok } = await runBacklog(['draft', 'archive', target], undefined, IDEA_CALL_TIMEOUT_MS);
+  const archived = ok && !readSuggestions().some((idea) => idea.id === target);
+  if (ok && !archived) console.error(`backlog draft archive ${target} ended without an error, and the draft is still there`);
+  return archived;
+};
+const ideasBeingWritten = new Map(); // id -> Later or not while its draft is written: the state shows it at once, and another click on the idea waits
 const settling = new Set();
 const settleTries = new Map(); // target -> { count, nextAt }, only while the backlog write keeps failing
 const canSettle = (target) => {
@@ -1746,7 +1761,12 @@ const collectState = async () => {
   // Tasks the recorder moved to In Progress (lib/task-status-events.js): a status set by hand since then, or a build finished and not handed over.
   const statusNotes = config.statusFromEvents === false ? new Map()
     : statusNotesOf(readJson(path.join(STATE_DIR, TASK_STATUS_LEDGER)), (id) => tasks.get(id)?.status || '', (id) => agentsByTask.get(id) || [], (id) => tasks.get(id)?.created_date || '');
-  const suggestionList = notYetStarted(readSuggestions(), [...tasks.values()]).map((sg) => ({ ...sg, deferred: ideasBeingWritten.get(sg.id) ?? sg.deferred, ownerSettled: suggestionSettled(sg, newestRequest.get(sg.id), { staleAfterMs }) }));
+  // an idea the owner sent to the decisions list is off the list while the decision card made from it is open (lib/idea-decision.js)
+  const ideasHeld = ideaDecisions({ decisions, details: readDetails(), requestsByTarget: newestRequest, staleAfterMs });
+  const suggestionList = notYetStarted(readSuggestions(), [...tasks.values()]).map((sg) => {
+    const inDecision = inDecisionOf(sg, ideasHeld);
+    return { ...sg, deferred: ideasBeingWritten.get(sg.id) ?? sg.deferred, ownerSettled: Boolean(inDecision) || suggestionSettled(sg, newestRequest.get(sg.id), { staleAfterMs }), ...(inDecision ? { inDecision } : {}) };
+  });
   // The tasks a decision card already asks about (lib/owner-wait.js). The hand, «Remaining», «Ready now» and the page all read `asked`.
   // Not one the owner has started by a click: that click is the answer.
   const askedTasks = askedByDecision({ decisions, requestsByTarget: newestRequest, staleAfterMs });
@@ -1828,8 +1848,9 @@ const collectState = async () => {
     // the janitor's runs from this server: { on, running, last: { at, result, trigger, reason }, lastOkAt, lastAgentEndedAt }
     janitorRuns: janitorRuns ? janitorRuns.status() : null,
     stateWarnings: [...stateWarnings(), ...(elsewhere ? [{ kind: 'backlogElsewhere', name: shownFolder(elsewhere), expected: shownFolder(BACKLOG_DIR) }] : [])],
-    // errors of AgentDesk itself, cleaned for a public report, and the version and system the report names (lib/problem-report.js)
-    problems: readProblems({ root: config.root, stateDir: STATE_DIR, name: config.name }),
+    // errors of AgentDesk itself, cleaned for a public report (branch names and gate hosts too), and the version and system the
+    // report names (lib/problem-report.js)
+    problems: readProblems({ root: config.root, stateDir: STATE_DIR, name: config.name, names: [...refsCache.tips.keys(), ...config.remoteHosts] }),
     // no backlog folder: the page says what tasks and decision cards need, instead of "No tasks left"
     backlogMissing: !require('fs').existsSync(BACKLOG_DIR),
     // newer: the plugin was updated after this server started, and a session has seen it (lib/server-version.js)
@@ -2113,12 +2134,16 @@ const USER_ACTION_DEFER_TYPES = new Set(['defer_user_action', 'undefer_user_acti
 const { read: deferredTasks, set: setTaskDeferred } = deferredList('deferred-tasks.json');
 const TASK_DEFER_TYPES = new Set(['defer_task', 'undefer_task']);
 const IDEA_DEFER_TYPES = new Set(['defer_suggestion', 'undefer_suggestion']); // written to the draft, so not always applied
+const IDEA_DISMISS = 'dismiss_suggestion'; // the draft is archived by the server, so not always applied either
+// «To decisions» on an idea: the coordinator opens a decision card from it (lib/idea-decision.js); the request carries the draft's title
+const IDEA_TO_DECISION = 'suggestion_to_decision';
+const IDEA_WRITE_TYPES = new Set([...IDEA_DEFER_TYPES, IDEA_DISMISS]);
 const SELF_APPLIED_TYPES = new Set([...DECISION_DEFER_TYPES, ...USER_ACTION_DEFER_TYPES, ...TASK_DEFER_TYPES]);
 
 // "Read" on the coordinator's answer to a note: applied here and not logged as a request, so it neither reaches the session nor waits for it.
 const READ_ANSWER = 'read_answer';
-const ACTION_TYPES = new Set([READ_ANSWER, 'start_task', 'decide', 'note', 'user_done', 'to_decision', 'cancel_task', 'delegate_step', 'skip_step', 'accept_suggestion', 'dismiss_suggestion', 'defer_suggestion', 'undefer_suggestion', 'defer_decision', 'undefer_decision', 'defer_user_action', 'undefer_user_action', 'defer_task', 'undefer_task']);
-const SUGGESTION_TYPES = new Set(['accept_suggestion', 'dismiss_suggestion', 'defer_suggestion', 'undefer_suggestion']);
+const ACTION_TYPES = new Set([READ_ANSWER, 'start_task', 'decide', 'note', 'user_done', 'to_decision', 'cancel_task', 'delegate_step', 'skip_step', 'accept_suggestion', 'suggestion_to_decision', 'dismiss_suggestion', 'defer_suggestion', 'undefer_suggestion', 'defer_decision', 'undefer_decision', 'defer_user_action', 'undefer_user_action', 'defer_task', 'undefer_task']);
+const SUGGESTION_TYPES = new Set(['accept_suggestion', IDEA_TO_DECISION, 'dismiss_suggestion', 'defer_suggestion', 'undefer_suggestion']);
 const STEP_TYPES = new Set(['user_done', 'delegate_step', 'skip_step']);
 const TASK_ID = /^TASK-\d{1,6}(?:\.\d+)*$/;
 const DECISION_ID = /^decision-\d{1,6}$/;
@@ -2202,6 +2227,8 @@ const validateAction = (a, state) => {
     if (cardFingerprint('suggestion', suggestion) !== a.fp) return CARD_CHANGED_ERROR;
     if (a.type === 'defer_suggestion' && suggestion.deferred) return 'suggestion is already deferred';
     if (a.type === 'undefer_suggestion' && !suggestion.deferred) return 'suggestion is not deferred';
+    if (a.type === IDEA_TO_DECISION && a.note !== undefined) return 'suggestion_to_decision takes no note';
+    if (suggestion.inDecision) return 'suggestion already has a decision card';
     if (ideasBeingWritten.has(a.target)) return BUSY_ERROR;
   } else if (DECISION_DEFER_TYPES.has(a.type)) {
     if (!DECISION_ID.test(a.target)) return 'invalid decision id';
@@ -2586,17 +2613,18 @@ const applySetting = (action) => {
 const settingFailure = (e) => (['EPERM', 'EACCES', 'EROFS'].includes(e && e.code)
   ? { code: e.code, hint: 'The monitor server may not read or write ~/.agentdesk. It was probably started inside the command sandbox: stop it, then start it outside the sandbox.' }
   : { hint: 'The file under ~/.agentdesk could not be written. The server log says why.' });
-// «Later» on an idea, after its request is on file (marked `writing`) and the click is answered. A write that fails leaves the request
-// pending: the idea goes back to where its draft says, and the click waits for the coordinator.
+// «Later», «Back to suggestions» or «Dismiss» on an idea, after its request is on file (marked `writing`) and the click is answered.
+// A write that fails leaves the request pending: the idea goes back to where its draft says, and the click waits for the coordinator.
 const writeIdea = async (request) => {
   let written = false;
-  try { written = await applyIdeaLater(request.target, request.type === 'defer_suggestion'); }
-  catch (e) { console.error('could not write Later on the idea', request.target, e && e.message); }
+  try { written = request.type === IDEA_DISMISS ? await archiveIdea(request.target, request.note) : await applyIdeaLater(request.target, request.type === 'defer_suggestion'); }
+  catch (e) { console.error('could not write the click on the idea', request.target, e && e.message); }
   try { endWrite(REQUESTS_FILE, request.id, written); }
   catch (e) { console.error('could not record the end of the write', request.target, e && e.message); }
   ideasBeingWritten.delete(request.target);
   await rebuildFresh();
 };
+const ideaTitleOf = (id) => String(readSuggestions().find((idea) => idea.id === id)?.title || '').replace(/\s+/g, ' ').trim().slice(0, 300);
 const runAction = async (action, clientId) => {
   let error;
   try {
@@ -2620,14 +2648,15 @@ const runAction = async (action, clientId) => {
     type: action.type,
     target: action.target,
     choice: action.type === 'decide' ? action.choice : null,
-    note: STEP_TYPES.has(action.type) ? (action.note || '').trim() : action.note || '',
+    // «To decisions»: the draft's title, written here, so the coordinator can check it against the draft (draft ids are reused)
+    note: action.type === IDEA_TO_DECISION ? ideaTitleOf(action.target) : STEP_TYPES.has(action.type) ? (action.note || '').trim() : action.note || '',
     ...(action.comment !== undefined ? { comment: cleanComment(action.comment).comment } : {}),
     ...(clientId ? { clientId } : {}),
     ...(action.type === 'decide' || action.type === NOTE_TYPE ? { decisionDate: decisionFacts(BACKLOG_DIR, action.target)?.date || '' } : {}), // which decision had this id (lib/decisions.js)
     ...(action.type === NOTE_TYPE ? { cardFp: action.fp } : {}), // what the card said when the note was sent (lib/owner-wait.js)
     createdAt: new Date().toISOString(),
     status: SELF_APPLIED_TYPES.has(action.type) || isSettingType(action.type) ? 'done' : 'pending',
-    ...(IDEA_DEFER_TYPES.has(action.type) ? { writing: true } : {}), // the watcher passes over it until the draft is written
+    ...(IDEA_WRITE_TYPES.has(action.type) ? { writing: true } : {}), // the watcher passes over it until the draft is written
   };
   let setting = null;
   if (isSettingType(action.type)) {
@@ -2651,9 +2680,11 @@ const runAction = async (action, clientId) => {
     if (DECISION_DEFER_TYPES.has(action.type)) setDecisionDeferred(action.target, action.type === 'defer_decision');
     else if (USER_ACTION_DEFER_TYPES.has(action.type)) setUserActionDeferred(action.target, action.type === 'defer_user_action');
     else if (TASK_DEFER_TYPES.has(action.type)) setTaskDeferred(action.target, action.type === 'defer_task');
-    else if (IDEA_DEFER_TYPES.has(action.type)) {
-      ideasBeingWritten.set(action.target, action.type === 'defer_suggestion'); // in the same tick as the check above
-      writeIdea(request).catch((e) => console.error('could not write Later on the idea', action.target, e && e.message));
+    else if (IDEA_WRITE_TYPES.has(action.type)) {
+      // in the same tick as the check above; a dismissed idea keeps its place until its draft is archived
+      const later = action.type === IDEA_DISMISS ? Boolean(readSuggestions().find((idea) => idea.id === action.target)?.deferred) : action.type === 'defer_suggestion';
+      ideasBeingWritten.set(action.target, later);
+      writeIdea(request).catch((e) => console.error('could not write the click on the idea', action.target, e && e.message));
     }
     // started in this same tick (no await since the request was written), so a state build cannot start a second write
     if (settlesCard) settled = settleCard(request);
@@ -2921,9 +2952,14 @@ const serve = () => http.createServer((req, res) => {
   if (netProbe && !netFake) netProbe.start();
 });
 const ownProcess = () => {
-  const shutdown = () => { stopAll(); netProbe && netProbe.stop(); scheduler.stop(); process.exit(0); };
-  process.on('SIGTERM', shutdown);
-  process.on('SIGINT', shutdown);
+  // A dated line in server.log for every stop by a signal (`control.js stop` sends SIGTERM): one that came from a test with the wrong
+  // config stopped the owner's monitor with no word in the log, and its cause took an hour to find (TASK-599). SIGHUP ends the server
+  // as before, now with the line. Written before anything else: a stop that hangs still leaves it.
+  const shutdown = (signal) => {
+    console.error(`${new Date().toISOString()} monitor server stopped by ${signal} (pid ${process.pid}, port ${PORT}, up ${Math.round(process.uptime())}s)`);
+    stopAll(); netProbe && netProbe.stop(); scheduler.stop(); process.exit(0);
+  };
+  for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(signal, () => shutdown(signal));
   process.on('unhandledRejection', (e) => console.error('unhandled', e && e.message));
   // Nothing restarts this server: at least leave a dated line saying why it ended (the SessionStart hook tells the coordinator it is down).
   process.on('uncaughtException', (e) => {

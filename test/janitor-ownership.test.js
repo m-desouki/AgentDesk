@@ -1,5 +1,6 @@
 // Who a service belongs to: the janitor closes a headless Chrome, an emulator or a simulator only with proof
 // that this project started it, never closes what a person started, and skips rows that are history.
+delete process.env.AGENTDESK_CONFIG; // it beats MONITOR_CONFIG: one from the shell or a gate would replace the fixture (TASK-599)
 process.env.MONITOR_CONFIG = process.env.MONITOR_CONFIG || require('path').join(__dirname, 'fixture-project', '.claude', 'monitor.json'); // hermetic: these files load the project config when required, so they must not depend on npm test's env
 const test = require('node:test');
 const assert = require('node:assert/strict');

@@ -8,13 +8,15 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { readProblems, aboutThisInstall } = require('./problem-report');
+const { readProblems, aboutThisInstall, HOOK_SOURCES, HOOK_EVENTS } = require('./problem-report');
 const { SERVER_LOG } = require('./server-errors');
 const { strictClean, namesPattern } = require('./strict-clean');
 const { readClaudeCode } = require('./claude-code');
 const { taskRefOf } = require('./waiting-on');
 const { isJob } = require('./job-host');
 const { tasksOf } = require('./agent-tasks');
+const { readStateJsonOr, readStateTextOr } = require('./state-file');
+const { latestRequests } = require('./open-requests');
 
 const MAX_TASKS = 15;
 const MAX_NEEDS = 6;
@@ -35,8 +37,8 @@ const REMAINING_GROUPS = ['owner', 'review', 'notStarted', 'stalled', 'deferred'
 // The scheduler's own words: the actions of lib/scheduler/inputs.js, the hold codes of lib/remaining.js startHold and lib/scheduler/ready.js.
 const ACTIONS = ['start-build', 'start-fix', 'start-review', 'task-gate', 'merge', 'main-gate', 'deploy'];
 const HOLDS = ['owner', 'answered', 'deferred', 'deps', 'cycle', 'mockup', 'status', 'held', 'main', 'noGatePassed', 'area', 'credit'];
-const HOOKS = ['record-agent', 'record-tokens', 'session-guard', 'guard-kill', 'guard-checkout'];
-const EVENTS = ['SessionStart', 'SessionEnd', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'SubagentStart', 'SubagentStop', 'Stop', 'StopFailure', 'Interrupt', 'Notification'];
+const HOOKS = HOOK_SOURCES;
+const EVENTS = HOOK_EVENTS;
 const ENTRYPOINTS = { 'claude-desktop': 'desktop app', cli: 'terminal', 'claude-vscode': 'IDE extension' };
 
 const HEADING = 'AgentDesk diagnostics (numbers and states, and cleaned error messages; ages in m, h, d)';
@@ -197,6 +199,19 @@ const claudeCodeLine = (stateDir) => {
   return /^\d{1,4}\.\d{1,4}\.\d{1,6}$/.test(version) ? `Claude Code ${version}, ${wordOf(entrypoint, ENTRYPOINTS)}` : 'Claude Code version unknown';
 };
 
+// ---- the button watcher: can clicks reach the session (issue 19: a watcher in a Linux command sandbox never could) ----
+// Sandbox: whether SANDBOX_RUNTIME is set for the process that builds this text, and for the last watcher (its heartbeat says).
+const watcherLine = (stateDir, { now, env = process.env }) => {
+  const beat = readStateJsonOr(path.join(stateDir, 'run', 'button-watcher.json'), null);
+  const sandboxOf = (value) => (typeof value === 'boolean' ? (value ? 'set' : 'not set') : 'unknown');
+  const end = !beat ? '' : beat.blocked ? ', exited BLOCKED' : beat.exitedAt ? ', exited' : '';
+  const watcher = beat && typeof beat.at === 'string' ? `heartbeat ${ageOf(beat.at, now)}${end}, its sandbox ${sandboxOf(beat.sandbox)}` : 'no heartbeat';
+  const pending = latestRequests(readStateTextOr(path.join(stateDir, 'requests.jsonl'), '')).filter((row) => row.type && row.status === 'pending');
+  const oldest = Math.min(...pending.map((row) => Date.parse(row.createdAt || '')).filter(Number.isFinite));
+  const clicks = `clicks pending ${pending.length}${Number.isFinite(oldest) ? `, oldest ${span(Math.max(0, now - oldest))}` : ''}`;
+  return `Watcher: ${watcher}; ${clicks}; sandbox here ${env.SANDBOX_RUNTIME ? 'set' : 'not set'}`;
+};
+
 const headLines = ({ about, uptime, stateDir }) => [HEADING, `AgentDesk ${about.version || '?'}, ${uptime}`, about.system, claudeCodeLine(stateDir), PAGE_LINE];
 
 // state: the server's own state, null while it cannot be built (buildFailure then says since when); agents: agents.json as it is.
@@ -204,7 +219,8 @@ const diagnosticsText = ({ config, state, agents, plan = null, names = [], build
   const failing = buildFailure ? [`State: the build fails now, ${count(buildFailure.count)} times since ${ageOf(buildFailure.since, now)}: ${strictClean(buildFailure.message, namesPattern(names))}`] : [];
   return [
     ...headLines({ about, uptime: `server up ${uptimeMs < 60000 ? '0m' : span(uptimeMs)}`, stateDir: config.stateDir }), '',
-    ...errorsOf(config, { names, now, identity }), PAGE_ERRORS_LINE, '',
+    ...errorsOf(config, { names, now, identity }), PAGE_ERRORS_LINE,
+    watcherLine(config.stateDir, { now }), '',
     ...failing, ...(state ? boardLines({ state, agents, plan, now }) : ['State: not built']),
   ].join('\n');
 };
@@ -214,6 +230,7 @@ const offlineText = ({ config, processState, portState, names = [], about = abou
   ...headLines({ about, uptime: 'the server does not answer', stateDir: config.stateDir }), '',
   `Server process: ${oneOf(processState, ['running', 'gone', 'unknown', 'elsewhere'])}; port: ${portState}`, '',
   ...errorsOf(config, { names, now, identity }), PAGE_ERRORS_LINE,
+  watcherLine(config.stateDir, { now }),
 ].join('\n');
 
-module.exports = { diagnosticsText, offlineText, nextStepOf, ACTIONS, HOLDS, claudeCodeLine, PAGE_LINE, PAGE_ERRORS_LINE, MAX_TASKS };
+module.exports = { diagnosticsText, offlineText, watcherLine, nextStepOf, ACTIONS, HOLDS, claudeCodeLine, PAGE_LINE, PAGE_ERRORS_LINE, MAX_TASKS };

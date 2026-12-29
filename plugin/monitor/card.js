@@ -12,12 +12,15 @@
 //        "removes": ["…"] what the owner has today and loses with this choice: the card's text begins with it (lib/card-removes.js)
 //        "pictures": ["backlog/docs/…/x.png"] the card gets a button per file that copies the command that opens it (lib/card-pictures.js)
 //        An option may carry "kind": "yes", "no" or "later" (put off: no rejection); without it the label's words are read
+//        "idea": "DRAFT-3" when the card was made from an idea the owner sent to the decisions list (suggestion_to_decision): the idea
+//        is off the suggestions list while the card is open (lib/idea-decision.js). Refused for a draft that is gone, or that another
+//        open card already holds
 //   card.js details      '{"id":"decision-12","summary":"…","options":[…],"recommend":"…"}'
 //        (re)writes the explanation of an existing decision / task / draft; "removes" and "pictures" replace their list, [] takes it off; a DRAFT-n also needs "title" (draft ids are reused)
 //        Another "task" or other options on an open decision are refused as a new card would be, unless it or this call says "startsNothing": true
 //   card.js suggestion-start '{"id":"DRAFT-3","title":"…"}'
 //        work starts on a suggestion: the draft becomes a task (backlog draft promote), so it leaves the suggestions list;
-//        prints the new task id. "title" is optional: when given it must be the draft's title (draft ids are reused)
+//        prints the new task id. The label `later` of an idea put off is taken off the task, so it can start. "title" is optional: when given it must be the draft's title (draft ids are reused)
 //   card.js action-open  '{"id":"renew-cert","title":"…","detail":"…","command":"…","risk":"…","question":false,"delegatable":true,"task":"TASK-12"}'
 //        a step the owner must do by hand (or a question that needs a typed answer). A card the owner already answered is opened
 //        again: it shows as new, and the old click no longer settles it
@@ -38,6 +41,7 @@ const { latestRequests } = require('./lib/open-requests');
 const { isClosedStatus, decisionFacts, decisionTitle, isOfEarlierDecision, isApplied, rememberApplied, answeredStatus, answerArgs, isRefusedStatus, plainAnswerArgs, isChoiceStatus, appliedClicks } = require('./lib/decisions');
 const { clickThatClosed } = require('./lib/note-answers');
 const { cliCommand } = require('./lib/cli-command');
+const { parseFrontmatter } = require('./lib/frontmatter');
 const { inQuotes, named } = require('./lib/plain-name');
 const { isSystemError, systemErrorText } = require('./lib/file-error');
 const { sessionIdIn } = require('./lib/session-binding');
@@ -49,6 +53,7 @@ const { rejectedCard } = require('./lib/rejected-card');
 const { OPTION_KINDS } = require('./lib/option-kind');
 const { withRemoves, withoutRemoves } = require('./lib/card-removes');
 const { checkPictures } = require('./lib/card-pictures');
+const { ideaOf, titleKey } = require('./lib/idea-decision');
 const config = require('./lib/config').loadConfigOrExit('card');
 
 const ITEM_ID = /^(TASK-\d{1,6}(?:\.\d+)*|DRAFT-\d{1,6}|decision-\d{1,6}|[\w.-]{1,64})$/;
@@ -121,7 +126,7 @@ const explanationOf = (input, keptPictures) => {
   }, removesOf(input), config.language);
 };
 
-const writeDetails = (id, input, { keepTask = false } = {}) => {
+const writeDetails = (id, input, { keepTask = false, idea = null } = {}) => {
   if (!ITEM_ID.test(id)) throw new CardUsageError(`invalid id ${JSON.stringify(id)}`);
   if (/^DRAFT-/.test(id) && !input.title) throw new CardUsageError('a DRAFT explanation needs "title" (the draft\'s exact title): draft ids are reused');
   const isDecision = DECISION_ID.test(id);
@@ -131,7 +136,8 @@ const writeDetails = (id, input, { keepTask = false } = {}) => {
   updateJson(stateFile('details.json'), (details) => {
     // a decision's explanation written again keeps what it is about, what it removes, the words that asked for it and that it starts
     // nothing; a new decision starts clean, even on a reused id
-    const { task, removes, ownerAsked, startsNothing } = (isDecision && keepTask && details[id]) || {};
+    const { task, removes, ownerAsked, startsNothing, idea: keptIdea } = (isDecision && keepTask && details[id]) || {};
+    const heldIdea = idea || keptIdea;
     // "pictures" left out keeps the list of any card; [] takes it off
     const keptPictures = keepTask && (input.pictures === undefined || input.pictures === null) ? details[id]?.pictures : undefined;
     // "removes" left out keeps the list; another list replaces it, and [] takes it off
@@ -140,7 +146,7 @@ const writeDetails = (id, input, { keepTask = false } = {}) => {
     if (isNewList && !input.removes.length) delete said.removes;
     // "startsNothing" left out keeps what the card said; false takes it off
     const nothing = startsNothingOf(input) ?? startsNothing === true;
-    details[id] = { ...(task ? { task } : {}), ...explanationOf({ ...(ownerAsked ? { ownerAsked } : {}), ...said, startsNothing: nothing }, keptPictures) };
+    details[id] = { ...(task ? { task } : {}), ...explanationOf({ ...(ownerAsked ? { ownerAsked } : {}), ...said, startsNothing: nothing }, keptPictures), ...(heldIdea ? { idea: heldIdea } : {}) };
   });
 };
 
@@ -235,12 +241,34 @@ const taskFileIds = () => {
   try { return fs.readdirSync(path.join(config.backlogDir, 'tasks')).map((name) => (/^task-(\d+(?:\.\d+)*)\b/i.exec(name) || [])[1]).filter(Boolean); }
   catch { return []; }
 };
+const LATER = 'later';
+// The labels of the task file whose number is given; none when it cannot be read.
+const taskLabels = (number) => {
+  const dir = path.join(config.backlogDir, 'tasks');
+  try {
+    const name = fs.readdirSync(dir).find((n) => (/^task-(\d+(?:\.\d+)*)\b/i.exec(n) || [])[1] === number);
+    const labels = name ? parseFrontmatter(fs.readFileSync(path.join(dir, name), 'utf8').replace(/\r\n/g, '\n')).labels : [];
+    return Array.isArray(labels) ? labels.map(String) : [];
+  } catch { return []; }
+};
 // Backlog.md 1 prints "Task DRAFT-3 - Title" and says nothing about a missing draft; version 2 prints "# DRAFT-3 - Title" and fails.
 const draftTitle = (id) => {
   let shown = '';
   try { shown = backlog(['draft', 'view', id, '--plain']); }
   catch (e) { if (!/not found/i.test(e.message)) throw e; }
   return ((/^(?:Task|#) DRAFT-\d+ - (.*)$/im.exec(shown) || [])[1] || '').trim();
+};
+// The idea a decision card is made from ("idea": "DRAFT-n"): { id, title } as the draft is now, or null when not given.
+const ideaInputOf = (input) => {
+  if (input.idea === undefined || input.idea === null) return null;
+  const id = typeof input.idea === 'string' ? input.idea.trim().toUpperCase() : '';
+  if (!DRAFT_ID.test(id)) throw new CardUsageError('"idea" must be the DRAFT-n the card was made from');
+  const title = draftTitle(id);
+  if (!title) throw new CardInputError(`no draft ${id} (already promoted or archived?): the card was not created`);
+  const holder = Object.entries(readDetails()).find(([other, entry]) => DECISION_ID.test(other) && ideaOf(entry)?.id === id && ideaOf(entry).title === titleKey(title)
+    && !isClosedStatus(decisionFacts(config.backlogDir, other)?.status ?? 'closed'));
+  if (holder) throw new CardInputError(`${holder[0]} is already open for ${id} ${inQuotes(title)}: the card was not created`);
+  return { id, title: titleKey(title) };
 };
 const startSuggestion = (input) => {
   const id = requireText(input, 'id').toUpperCase();
@@ -252,8 +280,15 @@ const startSuggestion = (input) => {
   const before = new Set(taskFileIds());
   backlog(['draft', 'promote', id]);
   const created = taskFileIds().filter((number) => !before.has(number));
-  if (created.length !== 1) return `suggestion ${id} ${inQuotes(title)} was promoted to a task and left the suggestions list (new task id not found: see \`backlog task list\`)`;
-  return `suggestion ${id} ${inQuotes(title)} is now TASK-${created[0]} and left the suggestions list`;
+  if (created.length !== 1) return `suggestion ${id} ${inQuotes(title)} was promoted to a task and left the suggestions list (new task id not found: see \`backlog task list\`; take the label \`${LATER}\` off it if it has one)`;
+  const taskId = `TASK-${created[0]}`;
+  // «Do it» on an idea put off for later: the task keeps the draft's labels, and `later` would hold it (lib/health.js HOLD_LABELS)
+  try { if (taskLabels(created[0]).includes(LATER)) backlog(['task', 'edit', taskId, '--remove-label', LATER]); }
+  catch (e) {
+    if (!(e instanceof CardInputError)) throw e;
+    throw new CardInputError(`suggestion ${id} is now ${taskId}, but its label \`${LATER}\` is still there and holds it: ${e.message}. Take it off: backlog task edit ${taskId} --remove-label ${LATER}`);
+  }
+  return `suggestion ${id} ${inQuotes(title)} is now ${taskId} and left the suggestions list`;
 };
 
 // Safety net (docs/KNOWN-ISSUES.md, 8): the server sets a decision's status when the owner clicks. If that write did not
@@ -284,6 +319,17 @@ const settleDecisionOf = (requestId) => {
   }
   rememberApplied(config.stateDir, request);
   return `; ${request.target} was still ${inQuotes(status)} and is now ${request.choice}`;
+};
+
+// The owner's answer on a card made from an idea (card.js decision with "idea"): what is left to do with the draft, said at every close of
+// that click (picked first), so it is not lost when the session forgets the earlier suggestion_to_decision.
+const ideaLine = (requestId) => {
+  const request = savedRequests().find((row) => row.id === requestId);
+  if (!request || request.type !== 'decide' || !DECISION_ID.test(String(request.target))) return '';
+  const idea = ideaOf(readDetails()[request.target]);
+  if (!idea) return '';
+  const what = request.choice === 'accepted' ? `on yes: monitor_suggestion_start {"id":"${idea.id}","title":${JSON.stringify(idea.title)}}` : `on no: backlog draft archive ${idea.id}`;
+  return `. ${request.target} was made from idea ${idea.id} ${inQuotes(idea.title)}: ${what} (a postponement leaves the draft as it is)`;
 };
 
 // When a card counts as opened: now, for a new one, a closed one, or one the owner answered since (his click is then older than
@@ -328,7 +374,7 @@ const openedLine = (plain, kind, id, createdAt) => {
 
 // The fields each verb reads. Any other name is refused: a misspelled "options" used to make a card with no choices, without a word.
 const FIELDS = {
-  decision: ['title', 'summary', 'options', 'combinable', 'recommend', 'recommendation', 'task', 'startsNothing', 'ownerAsked', 'removes', 'pictures', 'matters'],
+  decision: ['title', 'summary', 'options', 'combinable', 'recommend', 'recommendation', 'task', 'startsNothing', 'ownerAsked', 'removes', 'pictures', 'idea', 'matters'],
   details: ['id', 'title', 'summary', 'options', 'combinable', 'recommend', 'recommendation', 'task', 'startsNothing', 'removes', 'pictures'],
   'suggestion-start': ['id', 'title'],
   'action-open': ['id', 'title', 'detail', 'command', 'phrase', 'risk', 'question', 'delegatable', 'task', 'pictures', 'matters'],
@@ -363,9 +409,11 @@ const VERBS = {
     explanationOf(input); // reject a bad explanation before the backlog file exists
     refuseRejected(input, title);
     refuseOverlap(input, title);
+    const idea = ideaInputOf(input);
     const id = createBacklogDecision(title);
-    writeDetails(id, { ...input, title: undefined });
-    return openedLine(`decision ${id} created with its explanation`, 'decision', id);
+    writeDetails(id, { ...input, title: undefined, idea: undefined }, { idea });
+    const from = idea ? `, made from ${idea.id} (the idea is off the suggestions list while the card is open; on yes: monitor_suggestion_start ${idea.id}, on no: backlog draft archive ${idea.id})` : '';
+    return openedLine(`decision ${id} created with its explanation${from}`, 'decision', id);
   },
   details: (input) => {
     const id = requireText(input, 'id');
@@ -425,7 +473,8 @@ const VERBS = {
     let stepNote = '';
     if (input.status === 'done') try { closeHandledSteps(config.stateDir); } catch (e) { stepNote = `. NOTE: the card of a handed-over step could not be closed (${inQuotes(e.message, 200)}); the monitor tries again by itself`; }
     const said = isNote && input.status !== 'picked' ? `${withAnswerNote(note)}${unchosenLine(id)}` : note;
-    return input.status === 'done' ? withLeftOverNote(`${said}${stepNote}${settleDecisionOf(id)}`) : said;
+    const fromIdea = ideaLine(id);
+    return input.status === 'done' ? withLeftOverNote(`${said}${stepNote}${settleDecisionOf(id)}${fromIdea}`) : `${said}${fromIdea}`;
   },
 };
 

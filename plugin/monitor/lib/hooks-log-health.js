@@ -85,6 +85,6 @@ const newHookErrors = (config, sessionId, { now = Date.now(), nudgesFile } = {})
   } catch { return none; }
 };
 
-const hookErrorsText = (config, { count, newest, more }) => `AgentDesk: ${more ? 'at least ' : ''}${count} new error line${count === 1 ? '' : 's'} in the hooks log (${shownPath(hooksLogOf(config))}) since the last prompt; the newest: ${inQuotes(newest, MAX_NEWEST)}. The monitor may be missing rows or reminders: look at the log, and tell the owner if it keeps failing. The same kind of error is not said again in this session.`;
+const hookErrorsText = (config, { count, newest, more }) => `AgentDesk: ${more ? 'at least ' : ''}${count} new error line${count === 1 ? '' : 's'} in the hooks log (${shownPath(hooksLogOf(config))}) since the last prompt; the newest: ${inQuotes(newest, MAX_NEWEST)}. The monitor may be missing rows or reminders: look at the log, and if it keeps failing, tell the owner and suggest the page's report button (gear → Report a problem). The same kind of error is not said again in this session.`;
 
 module.exports = { newHookErrors, hookErrorsText, hooksLogOf, MAX_READ_BYTES, FIRST_LOOK_MS };

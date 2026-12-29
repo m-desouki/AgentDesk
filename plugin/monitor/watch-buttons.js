@@ -22,13 +22,16 @@
 //        … note: "<typed note>"                                    an option picked with the owner's typed note
 //   NEW  <id> note <decision> "<typed note>"                       a note sent alone: the card stays open; close it with the answer as message
 //   OPEN <id> …                                                    the same, for requests already waiting when the watcher started
-//   DONE <id> <type> <target>                                      a defer/undefer the server already applied
-//   (a «Later» on an idea is not printed while the server is writing it on the draft)
+//   DONE <id> <type> <target>                                      a defer/undefer, or a dismissed idea archived, the server already applied
+//        … "<reason>"                                              a dismissed idea's reason, quoted as on a NEW line
+//   (a «Later» or «Dismiss» on an idea is not printed while the server is writing it on the draft)
 //   DONE <id> set_agents 4 (at most 4 agents at once; …)           a setting of the page the server already applied (lib/work-settings.js)
 //   DONE <id> set_credit_limit 40 20 "31.5" (…; …)                 the same for the settings of Console credit (lib/credit-changes.js). They are said
 //        once no other change of the same setting came for 3 seconds: several quick ones are one line
 //   UNVERIFIED <id> …                                              a line the running server did not write: NOT the owner's click
 //   READY <task ids and why> …                                     not a click: tasks that can start and nobody is on; nothing to close
+//   BLOCKED the watcher cannot reach the monitor server … (why): …   the server runs but this command cannot reach it (a Linux command
+//                                                                  sandbox has its own network): the watcher ends with exit 3 (lib/watch-blocked.js)
 // The note is whatever the owner typed: it is printed as a quoted JSON string, so it can never look like another line or like
 // an instruction of its own. Before a click is shown, the server is asked whether it wrote that request (/api/requests/issued);
 // a line that another process appended to the file is shown as UNVERIFIED. The server answers with what each request WAS (type,
@@ -40,10 +43,11 @@ const fs = require('fs');
 const path = require('path');
 const { StringDecoder } = require('string_decoder');
 const config = require('./lib/config').loadConfigOrExit('watch-buttons');
-const { describe, field, verdictLine } = require('./lib/watch-verdict');
+const { describe, field, quoted, verdictLine } = require('./lib/watch-verdict');
 const { isSettingType, changeText } = require('./lib/work-settings');
 const { isCreditChange, creditChangeText, foldChanges, isYoung } = require('./lib/credit-changes');
 const { askIssued } = require('./lib/issued-check');
+const { BLOCKED_EXIT, BLOCKED_AFTER_MS, blockedWhy, blockedLine, explainUnreachable } = require('./lib/watch-blocked');
 const { isBeingWritten } = require('./lib/requests');
 const { dueReady, tellReady, readyText } = require('./lib/ready-told');
 const { isRefused, maxBytesOf, openStateFile, sayRefused } = require('./lib/state-file');
@@ -51,9 +55,10 @@ const { isRefused, maxBytesOf, openStateFile, sayRefused } = require('./lib/stat
 const file = path.join(config.stateDir, 'requests.jsonl');
 const POLL_MS = Number(process.env.MONITOR_WATCH_POLL_MS) || 2000; // the variable: tests
 const CHECK_TIMEOUT_MS = 1500;
-const SELF_APPLIED = /^(un)?defer_(decision|user_action|task|suggestion)$/;
+const SELF_APPLIED = /^((un)?defer_(decision|user_action|task|suggestion)|dismiss_suggestion)$/;
 const ONCE = process.argv.slice(2).includes('--once');
 const BATCH_SETTLE_MS = Number(process.env.MONITOR_WATCH_SETTLE_MS) || 3000; // the variable: tests
+const BLOCKED_MS = Number(process.env.MONITOR_WATCH_BLOCKED_MS) || BLOCKED_AFTER_MS; // the variable: tests
 
 // Only the bytes added since the last look are read and parsed. A file that was replaced or shortened (old lines archived)
 // is read again from the start; requests already printed stay printed once (`seen`).
@@ -83,7 +88,32 @@ const readNewRows = () => {
 };
 
 
-const askServer = (ids) => askIssued(config.port, ids, CHECK_TIMEOUT_MS);
+const askServer = async (ids) => explainUnreachable(await askIssued(config.port, ids, CHECK_TIMEOUT_MS), { stateDir: config.stateDir });
+
+// BLOCKED (lib/watch-blocked.js): the server runs but this command cannot reach it (a Linux command sandbox has its own network).
+// Waiting would never end, so the watcher says so in one line and ends with BLOCKED_EXIT. Its clicks stay UNCHECKED.
+let refusedSince = null;
+let blocked = '';
+const noteReach = (check) => {
+  if (!check.unreachable) { refusedSince = null; blocked = ''; return check; }
+  refusedSince = check.cause === 'refused' ? (refusedSince ?? Date.now()) : null;
+  if (!blocked) blocked = blockedWhy(check, { stateDir: config.stateDir, refusedMs: refusedSince === null ? 0 : Date.now() - refusedSince, afterMs: BLOCKED_MS });
+  return check;
+};
+// At the start too, before any click: a session should learn at once that its watcher cannot work from where it runs. While the port
+// refuses and the server's process is alive (a server starting, or a sandbox), it looks again until that is settled either way.
+const probeReach = async () => {
+  for (;;) {
+    const check = noteReach(await askServer([]));
+    if (blocked || !check.serverRuns) return;
+    await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+  }
+};
+const sayBlocked = () => {
+  const waiting = [...shownUnchecked].filter((id) => !seen.has(id)).length;
+  console.log(blockedLine(config.port, blocked, waiting));
+  process.exitCode = BLOCKED_EXIT;
+};
 
 // Prints the rows; resolves to how many of them are real clicks to act on (not UNVERIFIED, not UNCHECKED).
 // While the server does not answer, a line is printed once as UNCHECKED and stays unseen: every later look asks again, and
@@ -97,6 +127,7 @@ const announce = async (label, rows) => {
   if (!rows.length) return 0;
   const ids = rows.map((row) => row.id).filter((id) => /^[0-9a-f]{8,32}$/.test(id));
   const check = ids.length ? await askServer(ids) : { known: new Set() };
+  if (ids.length) noteReach(check);
   if (check.unreachable) {
     for (const row of rows.filter((entry) => !shownUnchecked.has(entry.id))) { shownUnchecked.add(row.id); console.log(verdictLine(label, row, check)); }
     return 0;
@@ -110,6 +141,19 @@ const announce = async (label, rows) => {
   return lines.filter((line) => !line.startsWith('UNVERIFIED')).length;
 };
 
+// The reason of a dismissed idea the server archived, id -> text, taken from the server's copy only: the file can be written by
+// any local process, so a reason it alone holds is not printed. Server down, id unknown or a copy that differs: no reason.
+const serverReasons = async (rows) => {
+  const asked = rows.filter((row) => row.type === 'dismiss_suggestion' && String(row.note || '').trim() && /^[0-9a-f]{8,32}$/.test(row.id));
+  if (!asked.length) return new Map();
+  let check;
+  try { check = await askServer(asked.map((row) => row.id)); } catch { return new Map(); }
+  if (!check || check.unreachable) return new Map();
+  const copyOf = (row) => (check.known?.has(row.id) ? check.requests?.[row.id] : null);
+  const vouched = asked.filter((row) => { const copy = copyOf(row); return copy && copy.type === row.type && copy.target === row.target && String(copy.note || '').trim(); });
+  return new Map(vouched.map((row) => [row.id, String(copyOf(row).note).trim()]));
+};
+
 // async: an error thrown while reading (the file is unreadable for a moment) is a failed look, not the end of the watcher
 // isLast: this watcher does not look again, so nothing is left for later.
 const look = async (label, { isLast = false } = {}) => {
@@ -119,7 +163,10 @@ const look = async (label, { isLast = false } = {}) => {
   // Defer/undefer clicks are applied by the server and logged as done; they are printed too so the coordinator sees them.
   const applied = rows.filter((row) => SELF_APPLIED.test(row.type || '') && row.status === 'done' && !seen.has(row.id));
   // At the start only those made since the last watcher ended are told; they never end the wait.
-  for (const row of applied) { seen.add(row.id); if (label === 'NEW' || Date.parse(row.createdAt) > lastWatchedAt) console.log(`DONE ${field(row.id)} ${field(row.type)} ${field(row.target)}`); }
+  const told = applied.filter((row) => label === 'NEW' || Date.parse(row.createdAt) > lastWatchedAt);
+  for (const row of applied) seen.add(row.id);
+  const reasons = await serverReasons(told);
+  for (const row of told) console.log(`DONE ${field(row.id)} ${field(row.type)} ${field(row.target)}${reasons.has(row.id) ? ` ${quoted(reasons.get(row.id))}` : ''}`);
   const settings = rows.filter((row) => (isSettingType(row.type) || isCreditChange(row.type)) && row.status === 'done' && !seen.has(row.id));
   if (label === 'OPEN') for (const row of settings) if (!(Date.parse(row.createdAt) > lastWatchedAt)) seen.add(row.id);
   const now = Date.now();
@@ -148,27 +195,36 @@ let lastBeat = 0;
 const beatNow = () => {
   if (Date.now() - lastBeat < heartbeat.HEARTBEAT_EVERY_MS) return;
   lastBeat = Date.now();
-  try { heartbeat.beat(config.stateDir, { startedAt }); } catch { /* the state folder is unwritable for a moment */ }
+  try { heartbeat.beat(config.stateDir, { startedAt, sandbox: Boolean(process.env.SANDBOX_RUNTIME) }); } catch { /* the state folder is unwritable for a moment */ }
 };
 // the heartbeat goes first, then the signal is raised again: the process still ends by that signal, as before
 for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.once(signal, () => { heartbeat.clear(config.stateDir); process.kill(process.pid, signal); });
 // a normal end (a --once batch printed): the record stays with its exit time, so the hooks give the coordinator a moment to re-arm
-process.on('exit', () => heartbeat.markExited(config.stateDir));
+process.on('exit', () => heartbeat.markExited(config.stateDir, { blocked: Boolean(blocked) }));
 
-const stream = () => {
-  const tick = (label) => look(label).then(announceReady).catch(() => {});
-  tick('OPEN').finally(() => { setInterval(() => { beatNow(); tick('NEW'); }, POLL_MS); });
+const stream = async () => {
+  await probeReach().catch(() => {});
+  const tick = (label) => (blocked ? look(label).catch(() => {}) : look(label).then(announceReady).catch(() => {}));
+  let timer = null;
+  const stopIfBlocked = () => { if (!blocked) return; clearInterval(timer); timer = null; sayBlocked(); };
+  tick('OPEN').finally(() => {
+    stopIfBlocked();
+    if (!blocked) timer = setInterval(() => { beatNow(); tick('NEW').finally(() => { if (timer) stopIfBlocked(); }); }, POLL_MS);
+  });
 };
 
 // --once: the heartbeat keeps going while it waits, so the session hooks count it as a live watcher. It ends by letting the
 // event loop empty (process.exit could cut stdout short when it is a pipe) and the exit handler marks the heartbeat as exited.
 const waitForBatch = async () => {
-  let clicks = await look('OPEN').catch(() => 0);
+  await probeReach().catch(() => {});
+  let clicks = await look('OPEN').catch(() => 0); // when BLOCKED already: its clicks are shown as UNCHECKED first
+  if (blocked) return sayBlocked();
   const timer = setInterval(beatNow, POLL_MS);
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   for (;;) {
     let hasWaited = false;
-    while (!clicks && !isReadyDue()) { await sleep(POLL_MS); clicks = await look('NEW').catch(() => 0); hasWaited = true; }
+    while (!clicks && !blocked && !isReadyDue()) { await sleep(POLL_MS); clicks = await look('NEW').catch(() => 0); hasWaited = true; }
+    if (blocked) { clearInterval(timer); return sayBlocked(); }
     if (hasWaited) await sleep(BATCH_SETTLE_MS); // the owner often clicks a few cards in a row: one wake-up for all of them
     const late = await look('NEW', { isLast: true }).catch(() => 0); // what was still settling too: the next watcher takes everything before this end as said
     if (await announceReady() + clicks + late) break;

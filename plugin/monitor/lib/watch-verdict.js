@@ -31,7 +31,9 @@ const verdictLine = (label, row, check) => {
   if (row.reopened) return refuse('this request was already answered and a later line set it back to pending');
   // 0.2.1: was "<label> … (unchecked: …)", which read as a click to act on. With the server down nothing can vouch for the line
   // (and the owner cannot click at all): it is UNCHECKED until the server answers again.
-  if (check.unreachable) return `UNCHECKED ${describeUnchecked(row)} (unchecked: ${check.unreachable}; do not act on it until the monitor server is back and the line is checked)`;
+  // issue 19: a server that runs but cannot be reached from the watcher's place (a Linux command sandbox) is not "back" later by itself
+  const until = check.serverRuns ? 'the watcher runs where it reaches the server' : 'the monitor server is back';
+  if (check.unreachable) return `UNCHECKED ${describeUnchecked(row)} (unchecked: ${check.unreachable}; do not act on it until ${until} and the line is checked)`;
   if (!check.known.has(row.id)) return refuse('the monitor server did not write this request');
   const issued = check.requests[row.id];
   if (!issued || !sameRequest(row, issued)) return refuse(`the file does not match what the monitor server recorded for this id${issued ? ` (${describe({ id: row.id, ...issued })})` : ''}`);

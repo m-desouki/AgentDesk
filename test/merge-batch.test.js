@@ -270,6 +270,37 @@ test('a gate inside the batch gate\'s lane runs its own lane: the lane and the b
   assert.deepEqual(record.batch, ['TASK-1', 'TASK-2']);
 });
 
+// TASK-599: the auto gate runs `merge` with AGENTDESK_CONFIG of the monitor's own project (lib/auto-gate.js mergeSpawner), and verify.js
+// handed it on to `npm test`: test/linux.test.js ran `control.js stop` with it and stopped the owner's real monitor. Here the server's env
+// also names another "real" project by every other pointer: the lane must get none of them, so a test in it finds only its own project.
+const POINTER_REPORT = "const names = require(process.env.POINTERS_FILE).PROJECT_POINTERS; require('fs').writeFileSync(process.env.LANE_REPORT, JSON.stringify(Object.fromEntries(names.map((name) => [name, process.env[name] ?? null]))));\n";
+
+test('the auto gate\'s `merge` gives its lane no name that points at a project or a state folder (TASK-599)', async () => {
+  const project = setUp({ tasks: ['TASK-1'], config: { gate: { lanes: { full: { command: 'node report.js' } } } } });
+  fs.writeFileSync(path.join(project.root, 'report.js'), POINTER_REPORT);
+  git(project.root, 'add', 'report.js');
+  git(project.root, 'commit', '-q', '-m', 'gate');
+  const before = project.head();
+  const real = makeProject({ config: { language: 'en' } }); // the owner's project, which no test may reach
+  const report = path.join(path.dirname(project.root), `${path.basename(project.root)}-pointers.json`);
+  const log = path.join(path.dirname(project.root), `${path.basename(project.root)}-merge.log`);
+  const { mergeSpawner } = require('../plugin/monitor/lib/auto-gate');
+  const { PROJECT_POINTERS } = require('../plugin/monitor/lib/env-names');
+  const serverEnv = projectEnv(project, {
+    AGENTDESK_GATE_NO_PREFLIGHT: '1', AGENTDESK_GATE_NO_CAFFEINATE: '1', AGENTDESK_MACHINE_LOCK: 'off', AGENTDESK_GATE_LOCK_WAIT_S: '0',
+    MONITOR_CONFIG: real.configFile, MONITOR_STATE_DIR: real.stateDir, MONITOR_REPLAY: '{}', CLAUDE_PROJECT_DIR: real.root,
+    AGENTDESK_TRANSCRIPTS_DIR: real.root, MONITOR_TRANSCRIPTS_DIR: real.root,
+    POINTERS_FILE: path.join(__dirname, '..', 'plugin', 'monitor', 'lib', 'env-names.js'), LANE_REPORT: report,
+  });
+  const fd = fs.openSync(log, 'a');
+  const child = mergeSpawner({ repo: project.root, configFile: project.configFile, env: serverEnv })(['TASK-1:task-1'], fd);
+  fs.closeSync(fd);
+  const status = await new Promise((resolve) => child.on('exit', resolve));
+  assert.equal(status, 0, fs.readFileSync(log, 'utf8'));
+  assert.deepEqual(JSON.parse(fs.readFileSync(report, 'utf8')), Object.fromEntries(PROJECT_POINTERS.map((name) => [name, null])));
+  assert.deepEqual(project.subjects(before), ['Merge TASK-1: branch task-1'], 'the gate ran on the project the server named');
+});
+
 test('each gate runs in a clean worktree of its own: what a gate\'s tests leave behind never reaches the next', async () => {
   const project = setUp({ tasks: ['TASK-1', 'TASK-2', 'TASK-3', 'TASK-4'] });
   const seen = [];

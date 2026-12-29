@@ -94,6 +94,10 @@ test('what is approved ahead is not sent outside the sandbox', () => {
   assert.doesNotMatch(read('commands/status.md'), /again outside the sandbox/);
   assert.match(read('commands/start.md'), /watch --once` with Bash `run_in_background: true`[^\n]*This one stays inside the sandbox/);
   assert.match(read('skills/coordinator/SKILL.md'), /Two commands stay inside: `status` and `watch --once`/);
+  // issue 19: a Linux command sandbox has its own network, where the watcher cannot reach the monitor
+  assert.match(read('commands/start.md'), /This one stays inside the sandbox[^\n]*when it prints `BLOCKED` \(exit 3; on Linux with the sandbox on it comes at once\)[^\n]*run the same command again outside the sandbox/);
+  assert.match(read('skills/coordinator/SKILL.md'), /Except a `BLOCKED` from `watch --once` \(at once on Linux with the sandbox on[^\n]*\): run the same command again outside the sandbox/);
+  assert.match(read('skills/coordinator/SKILL.md'), /^- `BLOCKED`: [^\n]*run the same command again outside the sandbox/m);
 });
 
 test('no text says that leaving the sandbox takes the user\'s approval: an allowed command leaves it without a question', () => {

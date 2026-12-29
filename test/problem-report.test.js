@@ -8,12 +8,14 @@ const os = require('os');
 const path = require('path');
 const vm = require('vm');
 const { MONITOR_DIR, makeStartedProject: makeProject, startScript, waitFor, cpuMs } = require('./helpers');
-const { readProblems, aboutThisInstall, cleanText, privateWords, parseLine, MAX_MESSAGE } = require('../plugin/monitor/lib/problem-report');
+const { execFileSync } = require('child_process');
+const { readProblems, aboutThisInstall, cleanText, privateWords, parseLine, HOOK_SOURCES, MAX_MESSAGE } = require('../plugin/monitor/lib/problem-report');
+const i18n = require('../plugin/monitor/i18n');
 
 const ROOT_DIR = path.join(__dirname, '..');
 const HOME = '/Users/casey';
 const PROJECT = { root: `${HOME}/work/secret-shop`, stateDir: `${HOME}/work/secret-shop/.monitor/state`, name: 'Secret Shop' };
-const IDENTITY = { home: HOME, user: 'casey', host: 'caseys-laptop.local', pluginRoot: `${HOME}/.claude/plugins/cache/agentdesk/0.2.49` };
+const IDENTITY = { home: HOME, user: 'casey', fullName: '', host: 'caseys-laptop.local', pluginRoot: `${HOME}/.claude/plugins/cache/agentdesk/0.2.49` };
 const clean = (text, project = PROJECT, identity = IDENTITY) => cleanText(text, privateWords(project, identity));
 
 const writeLog = (stateDir, lines) => {
@@ -58,6 +60,9 @@ test('a very long line does not hold the server up, and an unchanged log is clea
   const at = new Date().toISOString();
   writeLog(project.stateDir, ['token-', 'a.', '/a ', 'a@', '"/', "'~/x' "].map((piece) => `${at} Stop: ${piece.repeat(8000 / piece.length)}`));
   const ms = cpuMs(() => assert.equal(readProblems(config).length, 5));
+  writeLog(project.stateDir, ['a/', '1:', 'a::', 'x.local', 'a-b.corp ', 'Casey ', 'ENOTFOUND '].map((piece) => `${at} Stop: ${piece.repeat(8000 / piece.length)}`));
+  const more = cpuMs(() => assert.equal(readProblems({ ...config, names: ['feature/zeta-billing'] }).length, 5));
+  assert.ok(more < 3000, `${more} ms`);
   assert.ok(ms < 3000, `${ms} ms`);
   const again = cpuMs(() => { for (let i = 0; i < 100; i++) readProblems(config); });
   assert.ok(again < 200, `${again} ms`);
@@ -69,6 +74,56 @@ test('the inner folder wins wherever the plugin and the state folder are, and a 
   assert.equal(clean("open '/srv/app-one/plugin/monitor/server.js'", inside, identity), "open '<plugin>/monitor/server.js'");
   assert.equal(clean("open '/var/state/app-one/feed.jsonl'", inside, identity), "open '<state>/feed.jsonl'");
   assert.equal(clean("open '/srv/app-one-private/x'", inside, identity), "open '<path>'");
+});
+
+test('relative paths, branch names, internal hosts, IPv6 addresses and a full name are hidden too; ordinary words stay', () => {
+  const project = { ...PROJECT, names: ['feature/zeta-billing', 'zeta-hotfix', 'gate1.acme.net', 'main', 'task-12'] };
+  const identity = { ...IDENTITY, user: 'jane', fullName: 'Jane Doe' };
+  const cases = [
+    ['git: pathspec feature/zeta-billing did not match', 'git: pathspec <name> did not match'],
+    ["checkout 'zeta-hotfix' failed", "checkout '<name>' failed"],
+    ['ssh gate1.acme.net refused', 'ssh <name> refused'],
+    ['main and task-12 stay', 'main and task-12 stay'],
+    ['refs/heads/other-branch missing', '<path> missing'],
+    ['ENOENT: src/billing/refunds.ts', 'ENOENT: <path>'],
+    ["Cannot find module './lib/x.js'", "Cannot find module '<path>'"],
+    ['and/or 3/4 retry', 'and/or 3/4 retry'],
+    ["open '<state>/agents.json'", "open '<state>/agents.json'"],
+    ['getaddrinfo ENOTFOUND db.prod.acme.io', 'getaddrinfo ENOTFOUND <host>'],
+    ['connect to build.corp failed', 'connect to <host> failed'],
+    ['connect ECONNREFUSED [fe80::1ab:3]:22', 'connect ECONNREFUSED [<ip>]:22'],
+    ['from 2001:db8:0:0:0:0:2:1 now', 'from <ip> now'],
+    ['::1 at 12:30:45 a::b', '::1 at 12:30:45 a::b'],
+    ['Jane Doe cannot write', '<user> cannot write'],
+    ['Doe, Jane: no', '<user>, <user>: no'],
+    ['rows.map is not a function', 'rows.map is not a function'],
+    [`key sk-proj-${'a1B2'.repeat(8)} and xoxb-12345-${'a1B2'.repeat(4)}`, 'key sk-proj-*** and xoxb-***'],
+  ];
+  for (const [text, expected] of cases) assert.equal(clean(text, project, identity), expected);
+  // only the user's own name parts go: another capitalised word after the login stays, or the meaning would change
+  assert.equal(clean('user casey Cannot write'), 'user <user> Cannot write');
+});
+
+test('every hook that writes hooks.log under its own name is read as that hook, and the page has words for it', () => {
+  const hooksDir = path.join(ROOT_DIR, 'plugin', 'hooks');
+  const named = new Set();
+  for (const file of fs.readdirSync(hooksDir).filter((name) => name.endsWith('.js'))) {
+    const code = fs.readFileSync(path.join(hooksDir, file), 'utf8');
+    if (!code.includes("'hooks.log'")) continue;
+    for (const [, name] of code.matchAll(/[`'](?:\$\{[^}]+\} )?([a-z][a-z0-9]*(?:-[a-z0-9]+)+)(?: \$\{eventName\})?: \$\{/g)) named.add(name);
+  }
+  assert.ok(['guard-push', 'guard-temp', 'guard-task', 'guard-kill'].every((name) => named.has(name)), [...named].join(' '));
+  assert.deepEqual([...named].filter((name) => !HOOK_SOURCES.includes(name)), [], 'a hook that writes hooks.log is missing from HOOK_SOURCES');
+  const at = '2026-01-02T03:04:05.678Z';
+  for (const name of HOOK_SOURCES.filter((source) => source !== 'record-agent')) assert.deepEqual(parseLine(`${at} ${name}: boom`), { at, source: name, event: '', message: 'boom' });
+  assert.equal(parseLine(`${at} guard-future: boom`).source, 'other', 'a new hook still reaches the page, under other');
+  assert.deepEqual(parseLine(`${at} Zeta_private: boom`), { at, source: 'record-agent', event: 'other', message: 'boom' }, 'an event not in the list never reaches the report as text');
+  assert.deepEqual(parseLine(`${at} session-guard zetaThing: boom`), { at, source: 'session-guard', event: 'other', message: 'boom' });
+  for (const language of i18n.languages) {
+    const words = i18n.strings[language]['report.sources'];
+    for (const source of HOOK_SOURCES) assert.ok(words[source], `${language}: words for ${source}`);
+    assert.ok(words.other);
+  }
 });
 
 test('log lines: which hook, which event, what it said; other lines are not errors', () => {
@@ -104,7 +159,7 @@ test('the same error is one problem with a count, the newest first; old lines an
 // ---- the page's side ----
 const html = fs.readFileSync(path.join(MONITOR_DIR, 'index.html'), 'utf8');
 const block = html.slice(html.indexOf('/* report:begin */'), html.indexOf('/* report:end */'));
-const page = vm.runInNewContext(`${block}; ({ buildReport, problemText, openProblems, REPORT_URL_MAX, REPORT_QUIET_MS })`);
+const page = vm.runInNewContext(`${block}; ({ buildReport, problemText, openProblems, problemAct, REPORT_URL_MAX, REPORT_QUIET_MS })`);
 const ABOUT = { version: '9.9.9', system: 'macOS (Darwin 1.2), Node 24.0.0' };
 const PROBLEM = { key: 'k1', source: 'record-agent', event: 'PreToolUse', message: "open '<state>/agents.json' & more", count: 3 };
 // The ids and the required fields of a GitHub form, read from its file.
@@ -152,7 +207,21 @@ test('an empty report is not sent; a text too long for an address opens the form
   assert.ok(long.text.includes('ش'.repeat(1500)) && long.text.includes('first') && long.text.includes('9.9.9'));
 });
 
-test('an error the owner ignored or reported stays quiet for a week; another one still shows', () => {
+test('Review report and Ignore act on the same error, the newest one the line names; Open in GitHub quiets nothing', () => {
+  const older = { ...PROBLEM, key: 'k0' };
+  const plain = (value) => JSON.parse(JSON.stringify(value));
+  assert.deepEqual(plain(page.problemAct('review', [PROBLEM, older])), { open: PROBLEM, quiet: [] });
+  assert.deepEqual(plain(page.problemAct('ignore', [PROBLEM, older])), { open: null, quiet: ['k1'] });
+  for (const act of ['review', 'ignore']) assert.deepEqual(plain(page.problemAct(act, [])), { open: null, quiet: [] });
+  const line = html.slice(html.indexOf('const problemLineHtml'), html.indexOf('const alertLineHtml'));
+  assert.match(line, /problemWords\(alert\)/, 'the line names the newest error');
+  const send = html.slice(html.indexOf("$('report-send').addEventListener('click'"), html.indexOf('// The sound.'));
+  assert.ok(send.length > 0 && !send.includes('quietProblems'), 'Open in GitHub does not hide the error');
+  const clicks = html.slice(html.indexOf("const act = e.target.closest('[data-problem-act]')"));
+  assert.match(clicks.slice(0, 300), /problemAct\(act, problemsNow\(\)\)/);
+});
+
+test('an error the owner ignored stays quiet for a week; another one still shows', () => {
   const now = 1e12;
   const other = { ...PROBLEM, key: 'k2' };
   const keys = (quiet) => Array.from(page.openProblems([PROBLEM, other], quiet, now), (problem) => problem.key);
@@ -165,12 +234,17 @@ test('an error the owner ignored or reported stays quiet for a week; another one
 test('a logged hook error reaches /api/state cleaned, with the version and the system beside it', async (t) => {
   const port = await new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port: free } = s.address(); s.close(() => resolve(free)); }); });
   const project = makeProject({ withGit: true, config: { port } });
-  writeLog(project.stateDir, [`${new Date().toISOString()} PreToolUse: EACCES: permission denied, open '${project.stateDir}/agents.json' in ${os.homedir()}/private`]);
+  execFileSync('git', ['-C', project.root, 'branch', 'feature/zeta-billing']);
+  writeLog(project.stateDir, [
+    `${new Date(Date.now() - 1000).toISOString()} guard-push: no ref named feature/zeta-billing`,
+    `${new Date().toISOString()} PreToolUse: EACCES: permission denied, open '${project.stateDir}/agents.json' in ${os.homedir()}/private`,
+  ]);
   const server = startScript(project, 'server.js');
   t.after(async () => { server.child.kill('SIGTERM'); await server.exited; });
   const state = await waitFor(async () => { const res = await fetch(`http://127.0.0.1:${port}/api/state`).catch(() => null); return res && res.ok ? res.json() : null; }, { what: 'the state' });
-  assert.equal(state.problems.length, 1);
+  assert.equal(state.problems.length, 2);
   assert.equal(state.problems[0].message, "EACCES: permission denied, open '<state>/agents.json' in <path>");
+  assert.deepEqual([state.problems[1].source, state.problems[1].message], ['guard-push', 'no ref named <name>'], 'the branch the server knows is hidden');
   assert.deepEqual(state.about, aboutThisInstall());
   assert.equal(state.about.version, JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8')).version);
 });

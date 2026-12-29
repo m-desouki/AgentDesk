@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { tmpDir } = require('./helpers');
-const { selectTests } = require('../scripts/test');
+const { selectTests, PROJECT_POINTERS } = require('../scripts/test');
 
 const SKIPS = JSON.parse(fs.readFileSync(path.join(__dirname, 'windows-skips.json'), 'utf8'));
 const FILES = fs.readdirSync(__dirname).filter((name) => name.endsWith('.test.js'));
@@ -36,7 +36,7 @@ const runScriptAs = (t, platform, args = [], extraEnv = {}) => {
   write('test/windows-skips.json', JSON.stringify({ 'fails.test.js': 'needs ps' }));
   write('note.js', "module.exports = (name) => require('fs').appendFileSync(require('path').join(__dirname, 'ran.txt'), name + '\\n');");
   write('test/fails.test.js', "require('node:test')('this one fails', () => { require('../note')('fails'); throw new Error('no'); });");
-  write('test/passes.test.js', "const test = require('node:test'), note = require('../note'); test('first', () => note('config is ' + process.env.MONITOR_CONFIG)); test('second', () => note('second'));");
+  write('test/passes.test.js', "const test = require('node:test'), note = require('../note'); test('first', () => note('config is ' + process.env.MONITOR_CONFIG + ['AGENTDESK_CONFIG', 'MONITOR_STATE_DIR', 'MONITOR_REPLAY', 'CLAUDE_PROJECT_DIR'].filter((name) => name in process.env).map((name) => ' and ' + name).join(''))); test('second', () => note('second'));");
   const env = { ...process.env, MONITOR_CONFIG: 'of-the-shell', AGENTDESK_TEST_LOCK: 'off', ...extraEnv }; // the lock has its own tests (test-lock.test.js)
   delete env.NODE_TEST_CONTEXT; // set by the run this test is part of; with it the inner run would report to that one
   const out = spawnSync(process.execPath, ['--require', path.join(root, 'platform.js'), path.join(root, 'scripts', 'test.js'), '--test-reporter=tap', ...args], { cwd: root, env, encoding: 'utf8', timeout: 60000 });
@@ -45,6 +45,29 @@ const runScriptAs = (t, platform, args = [], extraEnv = {}) => {
 };
 
 const CONFIG_LINE = 'config is test/fixture-project/.claude/monitor.json';
+
+// TASK-599: a gate's AGENTDESK_CONFIG (the project of the monitor that started it) beat the fixture's MONITOR_CONFIG, and a test that
+// ran `control.js stop` with it stopped the owner's real monitor. The script hands its tests none of the names that point at a project.
+test('the tests get the fixture\'s config and no other name that points at a project or a state folder, whatever the shell has', (t) => {
+  const real = tmpDir('test-script-real-');
+  t.after(() => fs.rmSync(real, { recursive: true, force: true }));
+  const pointers = { AGENTDESK_CONFIG: path.join(real, '.claude', 'monitor.json'), MONITOR_STATE_DIR: path.join(real, '.monitor', 'state'), MONITOR_REPLAY: '{}', CLAUDE_PROJECT_DIR: real };
+  const { status, stdout, stderr, ran } = runScriptAs(t, 'linux', ['test/passes.test.js'], pointers);
+  assert.equal(status, 0, stdout + stderr);
+  assert.deepEqual(ran, [CONFIG_LINE, 'second']);
+});
+
+// The same, seen from inside: this file runs under `npm test` (or a gate's lane), and its process must hold no name that sends AgentDesk
+// code to another project. Run by hand from a shell that exports one, it fails on purpose: every test that spawns AgentDesk would reach it.
+test('this test process has no AGENTDESK_CONFIG, state folder or replay, and MONITOR_CONFIG is the fixture\'s or none', () => {
+  assert.deepEqual(['AGENTDESK_CONFIG', 'MONITOR_STATE_DIR', 'MONITOR_REPLAY'].filter((name) => process.env[name] !== undefined), [],
+    'npm test (scripts/test.js) and a gate\'s lane drop these; unset them in the shell that runs node --test');
+  assert.ok([undefined, 'test/fixture-project/.claude/monitor.json'].includes(process.env.MONITOR_CONFIG), `MONITOR_CONFIG is ${process.env.MONITOR_CONFIG}`);
+});
+
+test('the script\'s list of those names is the plugin\'s own (lib/env-names.js), which a gate\'s lane drops too', () => {
+  assert.deepEqual(PROJECT_POINTERS, require('../plugin/monitor/lib/env-names').PROJECT_POINTERS);
+});
 
 test('on Windows a listed file is named with its reason and not run', (t) => {
   const { status, stdout, stderr, ran } = runScriptAs(t, 'win32');

@@ -40,7 +40,7 @@ const gateLock = require('./lib/gate-lock');
 const machineLock = require('./lib/machine-lock');
 const gateEstimate = require('./lib/gate-estimate');
 const gateEvents = require('./lib/gate-events');
-const { envValue, envName, OLD_NAMES } = require('./lib/env-names');
+const { envValue, envName, OLD_NAMES, withoutProjectPointers } = require('./lib/env-names');
 // set for one gate (by `merge`, or by hand); its lane does not get them (see laneEnv)
 const GATE_CHOICE_NAMES = ['AGENTDESK_GATE_LANE', OLD_NAMES.AGENTDESK_GATE_LANE, 'AGENTDESK_GATE_BATCH'];
 const backgroundJobs = require('./lib/background-jobs');
@@ -269,7 +269,7 @@ const browserPlan = (checkout) => {
   if (checkout.lane === 'full') return { browser: true, line: '' };
   const command = config.gate.lanes[checkout.lane].planCommand;
   if (!command) return { browser: false, line: '' };
-  const run = spawnSync(command, { cwd: target, shell: true, encoding: 'utf8', timeout: 120000, stdio: ['ignore', 'pipe', 'pipe'] });
+  const run = spawnSync(command, { cwd: target, env: withoutProjectPointers(), shell: true, encoding: 'utf8', timeout: 120000, stdio: ['ignore', 'pipe', 'pipe'] });
   let files = null;
   if (run.status === 0) {
     try { const plan = JSON.parse(String(run.stdout).trim().split('\n').pop()); if (Array.isArray(plan.browserFiles)) files = plan.browserFiles.map(String); } catch { /* not a plan line */ }
@@ -554,7 +554,9 @@ const baseEnv = config.bound ? require('./lib/session-binding').withoutSession()
 // The lane and the batch are this gate's own choice, never its lane's: a gate inside the lane (a test that runs one) picks its own.
 // `merge` sets both; left in, the inner TASK-n gates of test/browser-lock.test.js ran full and one waited for ever (TASK-511b).
 // AGENTDESK_GATE_RUN: a test run inside this lane is this gate's (scripts/test.js does not record it for the load guard on its own)
-const laneEnv = Object.fromEntries(Object.entries({ ...baseEnv, ...machineEnv }).filter(([name]) => !GATE_CHOICE_NAMES.includes(name)));
+// No name that points at a project or a state folder (lib/env-names.js PROJECT_POINTERS): `merge` runs this gate with the monitor's own
+// AGENTDESK_CONFIG, and a test that runs AgentDesk with it reached the owner's real monitor and stopped it (TASK-599).
+const laneEnv = Object.fromEntries(Object.entries(withoutProjectPointers({ ...baseEnv, ...machineEnv })).filter(([name]) => !GATE_CHOICE_NAMES.includes(name)));
 const spawnOptions = { cwd: target, env: { ...laneEnv, AGENTDESK_GATE_RUN: task }, stdio: ['ignore', logFd, logFd], detached: true };
 fs.writeSync(logFd, `${laneLine}\n${preflightLine}\n${[batchLine, browserPlanLine, keepAwakeLine, batteryLine, ...machineLines, launch.line, shellLine, loadWaitLine, modules.line].filter(Boolean).map((line) => `${line}\n`).join('')}`);
 

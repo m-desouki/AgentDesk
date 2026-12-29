@@ -248,8 +248,9 @@ test('a card the owner answered keeps the answer when its ASK goes', needsBacklo
 });
 
 test('a config named by a relative path does not send the card elsewhere', needsBacklogCli(), async (t) => {
-  const before = process.env.MONITOR_CONFIG;
-  t.after(() => { if (before === undefined) delete process.env.MONITOR_CONFIG; else process.env.MONITOR_CONFIG = before; });
+  const before = process.env.MONITOR_CONFIG, beforeNew = process.env.AGENTDESK_CONFIG;
+  t.after(() => { if (before === undefined) delete process.env.MONITOR_CONFIG; else process.env.MONITOR_CONFIG = before; if (beforeNew !== undefined) process.env.AGENTDESK_CONFIG = beforeNew; });
+  delete process.env.AGENTDESK_CONFIG; // it beats MONITOR_CONFIG (TASK-599)
   const { run, ledger } = withBacklog('en');
   process.env.MONITOR_CONFIG = 'test/fixture-project/.claude/monitor.json';
   await run([ask]);

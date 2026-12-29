@@ -17,10 +17,11 @@ const EXIT_GRACE_MS = 2 * 60 * 1000;
 const heartbeatFile = (stateDir) => path.join(stateDir, 'run', 'button-watcher.json');
 const readRecord = (stateDir) => readStateJsonOr(heartbeatFile(stateDir), null);
 
-const beat = (stateDir, { pid = process.pid, startedAt, now = Date.now() } = {}) => {
+// sandbox: whether the watcher runs with SANDBOX_RUNTIME set (for the diagnostics text only).
+const beat = (stateDir, { pid = process.pid, startedAt, sandbox, now = Date.now() } = {}) => {
   const file = heartbeatFile(stateDir);
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  writeJsonAtomic(file, { pid, at: new Date(now).toISOString(), ...(startedAt ? { startedAt } : {}) });
+  writeJsonAtomic(file, { pid, at: new Date(now).toISOString(), ...(startedAt ? { startedAt } : {}), ...(typeof sandbox === 'boolean' ? { sandbox } : {}) });
 };
 
 // Removes the file only when it is this watcher's own (another watcher may have taken over meanwhile).
@@ -29,22 +30,24 @@ const clear = (stateDir, pid = process.pid) => {
   try { if (readStateJson(file).pid === pid) fs.unlinkSync(file); } catch { /* gone or unreadable */ }
 };
 
-// A normal end: the record stays, marked with when the watcher exited. Only this watcher's own record.
-const markExited = (stateDir, { pid = process.pid, now = Date.now() } = {}) => {
+// A normal end: the record stays, marked with when the watcher exited. Only this watcher's own record. blocked: it ended because it could
+// not reach the server (BLOCKED, lib/watch-blocked.js).
+const markExited = (stateDir, { pid = process.pid, now = Date.now(), blocked = false } = {}) => {
   const record = readRecord(stateDir);
   if (!record || record.pid !== pid) return;
-  try { writeJsonAtomic(heartbeatFile(stateDir), { ...record, exitedAt: new Date(now).toISOString() }); } catch { /* the state folder is unwritable for a moment */ }
+  try { writeJsonAtomic(heartbeatFile(stateDir), { ...record, exitedAt: new Date(now).toISOString(), ...(blocked ? { blocked: true } : {}) }); } catch { /* the state folder is unwritable for a moment */ }
 };
 
-// { alive, ageMs, pid, exited, graceLeftMs } — alive when a running watcher wrote a heartbeat within ALIVE_WITHIN_MS. A missing
-// or broken file is "not alive". exited: the last watcher ended normally; graceLeftMs > 0 while that end is recent.
+// { alive, ageMs, pid, exited, blocked, graceLeftMs } — alive when a running watcher wrote a heartbeat within ALIVE_WITHIN_MS. A missing
+// or broken file is "not alive". exited: the last watcher ended normally; graceLeftMs > 0 while that end is recent. blocked: it ended
+// with BLOCKED (it could not reach the server from the command sandbox, lib/watch-blocked.js).
 const watcherStatus = (stateDir, now = Date.now()) => {
   const record = readRecord(stateDir);
   const at = record ? Date.parse(record.at) : NaN;
   if (Number.isNaN(at)) return { alive: false, ageMs: null, exited: false, graceLeftMs: 0 };
   const ageMs = Math.max(0, now - at);
   const exitedAt = Date.parse(record.exitedAt || '');
-  if (!Number.isNaN(exitedAt)) return { alive: false, ageMs, pid: record.pid, exited: true, graceLeftMs: Math.max(0, EXIT_GRACE_MS - Math.max(0, now - exitedAt)) };
+  if (!Number.isNaN(exitedAt)) return { alive: false, ageMs, pid: record.pid, exited: true, blocked: record.blocked === true, graceLeftMs: Math.max(0, EXIT_GRACE_MS - Math.max(0, now - exitedAt)) };
   return { alive: ageMs <= ALIVE_WITHIN_MS, ageMs, pid: record.pid, exited: false, graceLeftMs: 0 };
 };
 

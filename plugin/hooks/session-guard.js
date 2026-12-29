@@ -65,7 +65,7 @@
 //                       and nothing of this project runs and no wait can still end: names the items, background waits that can never
 //                       end (a pgrep -f loop that matches itself or another waiter) and recorded waits in a cycle, and the one next step
 //                       (lib/idle-stop.js; the facts from the server's /api/schedule/stop-facts, the list «Ready now»). Never when paused,
-//                       load high, no agent place, the plan's limit reached, the message leaves something with the owner or a card was
+//                       load in danger, no agent place, the plan's limit reached, the message leaves something with the owner or a card was
 //                       made in this turn, a wake-up of the session's own (session_crons), or a fact cannot be read. The same situation at most twice a session. Off with
 //                       "coordinatorReminders": false (TASK-549).
 //                     Never when stop_hook_active is set (the turn already continues because of a Stop hook).

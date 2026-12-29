@@ -1,3 +1,4 @@
+delete process.env.AGENTDESK_CONFIG; // it beats MONITOR_CONFIG: one from the shell or a gate would replace the fixture (TASK-599)
 process.env.MONITOR_CONFIG = process.env.MONITOR_CONFIG || require('path').join(__dirname, 'fixture-project', '.claude', 'monitor.json'); // hermetic: these files load the project config when required, so they must not depend on npm test's env
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -418,7 +419,7 @@ test('work of a session bound to another monitor: what would be closed or remove
 });
 
 test('a project reached through a link knows its worktrees and what runs in them', () => {
-  const { git, makeProject, runScript, tmpDir } = require('./helpers');
+  const { git, makeProject, runScript, tmpDir, projectEnv } = require('./helpers');
   const project = makeProject({ config: { language: 'en', worktreesDir: 'trees' }, withGit: true });
   git(project.root, 'worktree', 'add', '-q', path.join(project.root, 'trees', 'TASK-3'), '-b', 'x');
   const link = path.join(tmpDir(), 'link');
@@ -428,7 +429,7 @@ test('a project reached through a link knows its worktrees and what runs in them
   assert.match(seen.stdout, /KEEP +TASK-3 +x /, seen.stderr);
   const script = `const r = require('./lib/janitor-rules'); const at = (cwd) => ({ cwd, command: '' });
     console.log(JSON.stringify([${JSON.stringify(project.root)}, ${JSON.stringify(link)}].map((root) => [r.inProject(at(root + '/a')), r.isMainCheckout(root + '/a'), r.taskOf(at(root + '/trees/TASK-3/a')), r.inProject(at(root + '-old/a'))])))`;
-  const said = require('child_process').execFileSync(process.execPath, ['-e', script], { cwd: path.join(__dirname, '..', 'plugin', 'monitor'), encoding: 'utf8', env: { ...process.env, MONITOR_CONFIG } });
+  const said = require('child_process').execFileSync(process.execPath, ['-e', script], { cwd: path.join(__dirname, '..', 'plugin', 'monitor'), encoding: 'utf8', env: projectEnv(project, { MONITOR_CONFIG }) });
   assert.deepEqual(JSON.parse(said), [[true, true, 'TASK-3', false], [true, true, 'TASK-3', false]]);
 });
 

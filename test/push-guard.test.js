@@ -563,6 +563,58 @@ test('a merge word with one pronoun merges, with a plural pronoun or two pronoun
   assert.deepEqual(readPrompt({ prompt: 'ارفعهم' }, {}).kinds, ['pr', 'push']);
 });
 
+test('a merge then a release keeps both, in either order; no release is added where none is named', () => {
+  const both = ['merge', 'pr', 'push', 'release'];
+  const cases = [
+    ['ادمج 18 وارفع 1.8.0', both],
+    ['ادمج طلب الدمج 18 وارفع 1.8.0', both],
+    ['ارفع 1.8.0 وادمجه', both],
+    ['ارفع 1.8.0 وادمج 18', both],
+    ['ادمج 18 و ارفع 1.8.0', both],
+    ['merge 18 and push 1.8.0', both],
+    ['push 1.8.0 and merge 18', both],
+    ['merge 18 and release 1.8.0', ['merge', 'release']],
+    ['ادمج 18 وارفع', ['merge']],
+    ['ادمج 18', ['merge']],
+    ['ادمج 270 و 271', []],
+    ['merge 270 and 271', []],
+    ['release 1.8.0 and push 5 agents', []],
+    ['ادمج 18 وارفع النسخة', both],
+    ['merge PR 18 then release 1.8.0', ['merge', 'release']],
+    ['merge 18 and then release 1.8.0', ['merge', 'release']],
+    ['merge 18 then push 1.8.0', both],
+    ['ادمج 18 وبعدين ارفع 1.8.0', both],
+    ['ادمج 18 و بعدين ارفع 1.8.0', both],
+    ['ادمج 18 ثم ارفع 1.8.0', both],
+    // «بعدين» alone, or with no merge before it and no release named, is still a deferral or unread
+    ['ادمج 18 بعدين ارفع 1.8.0', []],
+    ['ادمج 18 وبعدين', []],
+    ['ادمج 18 وبعدين ارفع', []],
+    ['ارفع 1.8.0 وبعدين', []],
+    ['وبعدين ارفع 1.8.0', []],
+    ['ادمج 18 وبعدين متنشرش 1.8.0', []],
+    ['merge 18 then release it later', []],
+    // a question about whether to do it is no order; "can you" still is
+    ['should I release 1.8.0', []],
+    ['should I merge 18 and release 1.8.0', []],
+    ['shall I merge 18 and release 1.8.0', []],
+    ['may I push', []],
+    ['can I merge 18 and release 1.8.0', []],
+    ['could I merge 18 and release 1.8.0', []],
+    ['can you release 1.8.0', ['release']],
+    ['can you push', ['pr', 'push']],
+    // a filler before the question changes nothing
+    ['ok should I merge 18 and release 1.8.0', []],
+    ['ok can I open a PR', []],
+    ['so should I open a PR', []],
+    ['so can I merge 18 and release 1.8.0', []],
+    ['ok, push', ['pr', 'push']],
+    ['yes, push it', ['pr', 'push']],
+    ['so push it', []],
+  ];
+  for (const [text, kinds] of cases) assert.deepEqual(readPrompt({ prompt: text }, {}).kinds, kinds, text);
+});
+
 test('block: «ارفع 1.8.0» and «أرفع إصدار جديد على GitHub» allow the release; «أغلق طلب الدمج المسودة 14» opens no PR and never blocks gh pr close', () => {
   const project = project532();
   setMode(project, 'block');

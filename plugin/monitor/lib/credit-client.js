@@ -21,8 +21,9 @@
 //               until it is gone (lib/credit-host-file.js); until then no other is started, and nothing can be turned on
 //
 // HOW IT IS STARTED
-//   By /bin/sh, which forbids files of its memory for good (ulimit -c 0), as a process group of its own, in the folder /, with an environment built from
-//   nothing: no NODE_OPTIONS or NODE_PATH, and no name of the loader's, reaches it. Of this server's descriptors it gets none, but one end of a pipe.
+//   By /bin/sh running the fixed file credit-host-start.sh, which forbids files of its memory for good (ulimit -c 0) and then becomes node; the paths
+//   reach it only as arguments, never in a command line. As a process group of its own, in the folder /, with an environment built from nothing: no
+//   NODE_OPTIONS or NODE_PATH, and no name of the loader's, reaches it. Of this server's descriptors it gets none, but one end of a pipe.
 const fs = require('fs');
 const net = require('net');
 const path = require('path');
@@ -37,6 +38,7 @@ const { networkEnv, isSystemOff } = require('./find-claude');
 const { NO_DEBUGGER } = require('./no-debugger');
 
 const HOST_SCRIPT = path.join(__dirname, '..', 'credit-host.js');
+const START_SCRIPT = path.join(__dirname, '..', 'credit-host-start.sh');
 const START_MS = 20 * 1000;
 const HELLO_MS = 5 * 1000;
 const FIND_MS = 3 * 1000;
@@ -53,7 +55,7 @@ const hostCommand = ({ root, repo }, env = process.env) => {
   const projects = [root, repo];
   const config = env.AGENTDESK_CONFIG || env.MONITOR_CONFIG;
   return {
-    args: ['-c', 'ulimit -c 0 || exit 1; exec "$@"', 'sh', process.execPath, ...NO_DEBUGGER, HOST_SCRIPT],
+    args: [START_SCRIPT, process.execPath, ...NO_DEBUGGER, HOST_SCRIPT],
     env: {
       LANG: 'en_US.UTF-8',
       PATH: [...String(env.PATH || '').split(':').filter((dir) => path.isAbsolute(dir)), '/usr/bin', '/bin'].join(':'),
@@ -220,4 +222,4 @@ const createCredit = ({ version, ...options }) => {
   };
 };
 
-module.exports = { createCredit, hostCommand, meetHost, HOST_SCRIPT };
+module.exports = { createCredit, hostCommand, meetHost, HOST_SCRIPT, START_SCRIPT };

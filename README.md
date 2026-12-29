@@ -191,7 +191,7 @@ Also on the page:
 - Click a task's row for its plan, acceptance criteria, notes and gate result, updated as they change.
 - A task labelled `bug` shows a bug icon on its row, so a bug is told from other work at a glance.
 - Search tasks, decisions and suggestions, archived tasks and closed decisions too.
-- The bulb holds ideas that Claude writes down, with **Do it**, **Later** and **Dismiss**. It needs Backlog.md.
+- The bulb holds ideas that Claude writes down, with **To decisions** (a decision card asks you before work starts), **Later** and **Dismiss**. It needs Backlog.md.
 
 ### Cards that wait for you
 
@@ -305,7 +305,7 @@ Each project has its own port and its own files, so several projects on one mach
 | --- | --- |
 | ✅ Claude Code | In the terminal, and in the Code tab of the Claude desktop app |
 | ✅ macOS, Linux | Developed on macOS. The full test suite runs on Ubuntu and macOS in GitHub Actions at every change; a Linux desktop has not been tried |
-| ❌ Windows | Not supported |
+| ❌ Windows | Not supported. [Early trial (beta) and what does not work](docs/WINDOWS-BETA.md) |
 | ❌ claude.ai web chat, cloud sessions | The page must run on the same machine as Claude Code |
 | ❌ Codex, Gemini CLI, Cursor, Copilot | The plugin is built on Claude Code's own hooks and tools |
 

@@ -90,8 +90,8 @@ const recordProblems = ({ record, commit, tree, nonce, runner, log, allowedSkips
 };
 
 // A process with the gate's signals forwarded and a time limit -> { status, signal, stdout, stderr, timedOut }.
-const runProcess = (program, args, { input, cwd, stdio, timeoutMs, maxBytes = MAX_REPLY }) => new Promise((resolve) => {
-  const child = spawn(program, args, { cwd, env: cleanEnv(), stdio: stdio || [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'] });
+const runProcess = (program, args, { input, cwd, stdio, timeoutMs, maxBytes = MAX_REPLY, env = cleanEnv() }) => new Promise((resolve) => {
+  const child = spawn(program, args, { cwd, env, stdio: stdio || [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'] });
   const out = [];
   const err = [];
   let size = 0;
@@ -126,9 +126,11 @@ const sshTransport = ({ settings, commit, nonce, bundle }) => runProcess('ssh', 
   ...sshOptions(settings), '-o', 'ServerAliveInterval=30', '-o', 'ServerAliveCountMax=10', `${settings.user}@${settings.host}`, `run ${commit} ${nonce}`,
 ], { input: bundle, timeoutMs: settings.timeoutSeconds * 1000 });
 
-// The short lane of what only macOS can test, in the merge checkout -> 'pass' | 'fail' | 'none' (stopped).
+// The short lane of what only macOS can test, in the merge checkout -> 'pass' | 'fail' | 'none' (stopped). Like a local lane (verify.js), it
+// gets no name that points at a project or a state folder: its tests must find their own project, never the monitor's (TASK-599).
 const runMacLane = async ({ dir, command }) => {
-  const { status, signal, error } = await runProcess('/bin/sh', ['-c', command], { cwd: dir, stdio: ['ignore', 'inherit', 'inherit'] });
+  const env = require('./env-names').withoutProjectPointers(cleanEnv());
+  const { status, signal, error } = await runProcess('/bin/sh', ['-c', command], { cwd: dir, env, stdio: ['ignore', 'inherit', 'inherit'] });
   if (error || signal) return 'none';
   return status === 0 ? 'pass' : 'fail';
 };

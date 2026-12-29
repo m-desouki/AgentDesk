@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { git, makeProject, runScript, tmpDir } = require('./helpers');
+const { git, makeProject, runScript, tmpDir, projectEnv } = require('./helpers');
 const { loadConfig, findConfigFile, mainCheckoutOf, isTooWideRoot, MonitorConfigError } = require('../plugin/monitor/lib/config');
 
 const NO_ENV = {};
@@ -70,7 +70,7 @@ test('a hook writes nothing outside a project whose state folder is a symlink ou
   fs.symlinkSync(outside, path.join(project.root, '.monitor'));
   const input = JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_use_id: 'toolu_1', session_id: 's1', cwd: project.root, tool_input: { description: 'TASK-9 try', prompt: 'x', subagent_type: 'general-purpose' } });
   for (const hook of ['record-agent.js', 'session-guard.js']) {
-    require('child_process').spawnSync(process.execPath, [path.join(__dirname, '..', 'plugin', 'hooks', hook)], { input, cwd: project.root, encoding: 'utf8', env: { ...process.env, MONITOR_CONFIG: '', CLAUDE_PROJECT_DIR: project.root } });
+    require('child_process').spawnSync(process.execPath, [path.join(__dirname, '..', 'plugin', 'hooks', hook)], { input, cwd: project.root, encoding: 'utf8', env: projectEnv(project, { CLAUDE_PROJECT_DIR: project.root }) });
   }
   assert.deepEqual(fs.readdirSync(outside), []);
 });
